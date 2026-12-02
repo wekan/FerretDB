@@ -4,6 +4,13 @@
 
 ## Upcoming FerretDB release
 
+### Fixed 🐛
+
+- **Remove the vulnerable ar reader from the Debian packaging tool**
+  ([GHSA-8r27-mm5g-38ww](https://github.com/advisories/GHSA-8r27-mm5g-38ww)).
+  nFPM uses a local copy of the archive writer for DEB packaging.
+  by @xet7. Thanks to dependabot and xet7.
+
 ### Other Changes 🤖
 
 - **Bump the all-in-one Docker image to PostgreSQL 19.0** (#66)

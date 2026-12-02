@@ -216,3 +216,7 @@ require (
 	rsc.io/markdown v0.0.0-20231214224604-88bb533a6020 // indirect
 	software.sslmate.com/src/go-pkcs12 v0.7.3 // indirect
 )
+
+// nFPM only writes ar archives. Keep the writer from 809d4375e1fb
+// without the vulnerable reader (GHSA-8r27-mm5g-38ww).
+replace github.com/blakesmith/ar => ./third_party/ar
