@@ -2,6 +2,22 @@
 
 <!-- markdownlint-disable MD024 MD034 -->
 
+## Upcoming FerretDB release
+
+### Other Changes 🤖
+
+- **Bump the all-in-one Docker image to PostgreSQL 19.0** (#66)
+  by @dependabot. Thanks to dependabot.
+- **Bump SAP go-hdb to 1.23.1, go-sql-driver/mysql to 1.11.0, and
+  modernc.org/sqlite to 1.63.0** in the main module (#67)
+  by @dependabot. Thanks to dependabot.
+- **Bump the development and test images to MariaDB 13.1.2 and
+  PostgreSQL 19.0** (#68) by @dependabot. Thanks to dependabot.
+- **Sync the integration module with the updated database drivers**
+  ([77194fc1](https://github.com/wekan/FerretDB/commit/77194fc11b0dd28a37778ef1d69487d6e13be1ac))
+  so the integration tests can run with read-only module metadata.
+  by @xet7. Thanks to xet7.
+
 ## [v1.116.0](https://github.com/wekan/FerretDB/releases/tag/v1.116.0) (2026-11-26)
 
 ### New Features 🎉
