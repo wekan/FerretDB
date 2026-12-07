@@ -1,15 +1,16 @@
 # FerretDB v1 Fork by xet7
 
-Tested to work with WeKan:
+WeKan has been tested with MongoDB 3–9 across WeKan releases.
+
+FerretDB v1 backends tested with WeKan:
 
 - SQLite
 - PostgreSQL
-
-Someone please test:
-
 - MySQL
 - MariaDB
-- SAP Hana
+- SAP HANA
+- SQL Server
+- Oracle
 
 # Download
 
