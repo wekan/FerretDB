@@ -52,6 +52,10 @@ type Config struct {
 	// SQLite URI (directory) for `sqlite` handler.
 	// See https://www.sqlite.org/uri.html.
 	SQLiteURL string // For example: `file:data/`.
+
+	// These handlers require building with the ferretdb_enterprise_sql tag.
+	OracleURL    string
+	SQLServerURL string
 }
 
 // ListenerConfig represents listener configuration.
@@ -127,7 +131,9 @@ func New(config *Config) (*FerretDB, error) {
 
 		PostgreSQLURL: config.PostgreSQLURL,
 
-		SQLiteURL: config.SQLiteURL,
+		SQLiteURL:    config.SQLiteURL,
+		OracleURL:    config.OracleURL,
+		SQLServerURL: config.SQLServerURL,
 
 		TestOpts: registry.TestOpts{
 			CappedCleanupPercentage: 10,

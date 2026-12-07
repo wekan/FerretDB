@@ -185,6 +185,15 @@ var hanaFlags struct {
 	HANAURL string `name:"hana-url" help:"SAP HANA URL for 'hana' handler"`
 }
 
+// The SQL storage flags are registered by main_sqlstore.go.
+var oracleFlags struct {
+	OracleURL string `name:"oracle-url" help:"Oracle Database URL for the oracle handler."`
+}
+
+var sqlServerFlags struct {
+	SQLServerURL string `name:"sqlserver-url" help:"SQL Server URL for the sqlserver handler."`
+}
+
 // handlerFlags is a map of handler names to their flags.
 var handlerFlags = map[string]any{}
 
@@ -582,6 +591,9 @@ func run() {
 		HANAURL: hanaFlags.HANAURL,
 
 		MySQLURL: mySQLFlags.MySQLURL,
+
+		OracleURL:    oracleFlags.OracleURL,
+		SQLServerURL: sqlServerFlags.SQLServerURL,
 
 		TestOpts: registry.TestOpts{
 			DisablePushdown:         cli.Test.DisablePushdown,

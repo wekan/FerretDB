@@ -439,7 +439,7 @@ func handleMaxTimeMSError(err error, maxTimeMS int64, cmd string) error {
 	switch {
 	case err == nil:
 		return nil
-	case maxTimeMS != 0 && errors.Is(err, context.Canceled):
+	case maxTimeMS != 0 && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)):
 		return handlererrors.NewCommandErrorMsgWithArgument(
 			handlererrors.ErrMaxTimeMSExpired,
 			"Executor error during "+cmd+" command :: caused by :: operation exceeded time limit",

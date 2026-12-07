@@ -66,7 +66,7 @@ var (
 
 // Other globals.
 var (
-	allBackends = []string{"ferretdb-postgresql", "ferretdb-sqlite", "ferretdb-mysql", "ferretdb-hana", "mongodb"}
+	allBackends = []string{"ferretdb-postgresql", "ferretdb-sqlite", "ferretdb-mysql", "ferretdb-hana", "ferretdb-oracle", "ferretdb-sqlserver", "mongodb"}
 )
 
 // SetupOpts represents setup options.
@@ -95,6 +95,9 @@ type SetupOpts struct {
 
 // BackendOpts represents backend configuration used for test setup.
 type BackendOpts struct {
+	// ReplSetName enables oplog recording for tests that exercise replication.
+	ReplSetName string
+
 	// Capped collections cleanup interval.
 	CappedCleanupInterval time.Duration
 

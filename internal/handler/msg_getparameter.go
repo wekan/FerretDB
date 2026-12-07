@@ -48,6 +48,9 @@ func (h *Handler) MsgGetParameter(connCtx context.Context, msg *wire.OpMsg) (*wi
 	common.Ignored(document, h.L, "comment")
 
 	mechanisms := must.NotFail(types.NewArray("PLAIN"))
+	if h.DisablePlainAuth {
+		mechanisms = types.MakeArray(0)
+	}
 	if h.EnableNewAuth {
 		mechanisms = must.NotFail(types.NewArray("SCRAM-SHA-1", "SCRAM-SHA-256"))
 	}

@@ -90,6 +90,11 @@ func (h *Handler) saslStart(ctx context.Context, dbName string, document *types.
 
 	switch mechanism {
 	case "PLAIN":
+		if h.DisablePlainAuth {
+			return nil, handlererrors.NewCommandErrorMsgWithArgument(
+				handlererrors.ErrAuthenticationFailed, fmt.Sprintf("Unsupported authentication mechanism %q", mechanism), "mechanism",
+			)
+		}
 		if err = saslStartPlain(ctx, dbName, document); err != nil {
 			return nil, err
 		}

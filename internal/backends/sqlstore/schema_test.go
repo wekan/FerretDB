@@ -1,0 +1,284 @@
+// Copyright 2021 FerretDB Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package sqlstore
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"fmt"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/types"
+	"github.com/FerretDB/FerretDB/internal/util/iterator"
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+)
+
+func TestOracle(t *testing.T) {
+	testSchema(t, Oracle, "FERRETDB_ORACLE_URL")
+}
+
+func TestSQLServer(t *testing.T) {
+	testSchema(t, SQLServer, "FERRETDB_SQLSERVER_URL")
+}
+
+func testSchema(t *testing.T, dialect Dialect, environment string) {
+	t.Helper()
+
+	url := os.Getenv(environment)
+	if url == "" {
+		t.Skipf("set %s to a dedicated test database", environment)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+	db, err := dialect.Open(ctx, url)
+	require.NoError(t, err)
+	defer db.Close()
+	require.NoError(t, dialect.Initialize(ctx, db))
+
+	c := catalog{db: db, dialect: dialect}
+	database := "ferret_test_" + uuid.NewString()
+	defer func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = c.dropDatabase(cleanup, database)
+	}()
+
+	// A maximal character-count collection name can exceed 900 UTF-8 bytes.
+	original := strings.Repeat("😀", 234) + " "
+	params := &backends.CreateCollectionParams{Name: original, CappedSize: 4096, CappedDocuments: 10}
+	require.NoError(t, c.createCollection(ctx, database, params))
+	require.ErrorContains(t, c.createCollection(ctx, database, params), backends.ErrorCodeCollectionAlreadyExists.String())
+	databases, err := c.databases(ctx, database)
+	require.NoError(t, err)
+	require.Equal(t, []backends.DatabaseInfo{{Name: database}}, databases)
+
+	collections, err := c.collections(ctx, database, original)
+	require.NoError(t, err)
+	require.Len(t, collections, 1)
+	require.Equal(t, original, collections[0].Name)
+	require.EqualValues(t, 4096, collections[0].CappedSize)
+	require.EqualValues(t, 10, collections[0].CappedDocuments)
+
+	p1, p2, p3 := dialect.bind(1), dialect.bind(2), dialect.bind(3)
+	var collectionID int64
+	err = db.QueryRowContext(ctx,
+		"SELECT collection_id FROM ferret_collections WHERE database_name = "+p1+" AND collection_name = "+p2,
+		[]byte(database), []byte(original),
+	).Scan(&collectionID)
+	require.NoError(t, err)
+
+	payload := bytes.Repeat([]byte{0, 0xff, 0x7f, 0x10}, 4096)
+	key := sha256.Sum256([]byte("document key"))
+	_, err = db.ExecContext(ctx, fmt.Sprintf("INSERT INTO ferret_documents (collection_id, document_key, document) VALUES (%s, %s, %s)", p1, p2, p3),
+		collectionID, key[:], dialect.binaryValue(payload))
+	require.NoError(t, err)
+
+	rename := &backends.RenameCollectionParams{OldName: original, NewName: "renamed"}
+	require.NoError(t, c.renameCollection(ctx, database, rename))
+	renamed, err := c.collections(ctx, database, rename.NewName)
+	require.NoError(t, err)
+	require.Len(t, renamed, 1)
+	require.Equal(t, collections[0].UUID, renamed[0].UUID)
+
+	var recordID int64
+	var stored []byte
+	err = db.QueryRowContext(ctx, "SELECT record_id, document FROM ferret_documents WHERE collection_id = "+p1, collectionID).
+		Scan(&recordID, &stored)
+	require.NoError(t, err)
+	require.Positive(t, recordID)
+	require.Equal(t, payload, stored)
+
+	require.NoError(t, c.dropCollection(ctx, database, rename.NewName))
+	var documents int
+	err = db.QueryRowContext(ctx, "SELECT COUNT(*) FROM ferret_documents WHERE collection_id = "+p1, collectionID).Scan(&documents)
+	require.NoError(t, err)
+	require.Zero(t, documents)
+	require.ErrorContains(t, c.dropCollection(ctx, database, rename.NewName), backends.ErrorCodeCollectionDoesNotExist.String())
+
+	databases, err = c.databases(ctx, database)
+	require.NoError(t, err)
+	require.Equal(t, []backends.DatabaseInfo{{Name: database}}, databases)
+
+	require.NoError(t, c.createCollection(ctx, database, params))
+	require.NoError(t, c.dropDatabase(ctx, database))
+	databases, err = c.databases(ctx, database)
+	require.NoError(t, err)
+	require.Empty(t, databases)
+
+	testDocuments(t, ctx, &collection{db: db, dialect: dialect, database: database, name: "documents"})
+}
+
+func testDocuments(t *testing.T, ctx context.Context, c *collection) {
+	t.Helper()
+
+	makeDoc := func(id, text string) *types.Document {
+		t.Helper()
+		doc, err := types.NewDocument("_id", id, "text", text)
+		require.NoError(t, err)
+		return doc
+	}
+
+	// Creating the collection and batch insertion share a transaction.
+	_, err := c.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{makeDoc("a", "1"), makeDoc("a", "2")}})
+	require.True(t, backends.ErrorCodeIs(err, backends.ErrorCodeInsertDuplicateID), "%v", err)
+	catalog := catalog{db: c.db, dialect: c.dialect}
+	_, err = catalog.collectionID(ctx, c.database, c.name)
+	require.ErrorIs(t, err, sql.ErrNoRows)
+
+	_, err = c.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{
+		makeDoc("a", "first"),
+		makeDoc("b", "second"),
+	}})
+	require.NoError(t, err)
+	_, err = c.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{
+		makeDoc("c", "rollback"),
+		makeDoc("b", "duplicate"),
+	}})
+	require.True(t, backends.ErrorCodeIs(err, backends.ErrorCodeInsertDuplicateID), "%v", err)
+
+	count, err := c.CountAll(ctx, nil)
+	require.NoError(t, err)
+	require.EqualValues(t, 2, count.Count)
+	stats, err := c.Stats(ctx, nil)
+	require.NoError(t, err)
+	require.EqualValues(t, count.Count, stats.CountDocuments)
+	require.Positive(t, stats.SizeCollection)
+
+	updated, err := c.UpdateAll(ctx, &backends.UpdateAllParams{Docs: []*types.Document{makeDoc("b", "edited")}})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, updated.Updated)
+
+	idFilter, err := types.NewDocument("_id", "b")
+	require.NoError(t, err)
+	point, err := c.Query(ctx, &backends.QueryParams{Filter: idFilter})
+	require.NoError(t, err)
+	_, matched, err := point.Iter.Next()
+	require.NoError(t, err)
+	id, err := matched.Get("_id")
+	require.NoError(t, err)
+	require.Equal(t, "b", id)
+	_, _, err = point.Iter.Next()
+	require.ErrorIs(t, err, iterator.ErrIteratorDone)
+	point.Iter.Close()
+
+	plan, err := c.Explain(ctx, &backends.ExplainParams{Filter: idFilter})
+	require.NoError(t, err)
+	require.True(t, plan.FilterPushdown)
+
+	reverse, err := types.NewDocument("$natural", int64(-1))
+	require.NoError(t, err)
+	res, err := c.Query(ctx, &backends.QueryParams{Sort: reverse, Limit: 1})
+	require.NoError(t, err)
+	_, doc, err := res.Iter.Next()
+	require.NoError(t, err)
+	value, err := doc.Get("text")
+	require.NoError(t, err)
+	require.Equal(t, "edited", value)
+	bRecord := doc.RecordID()
+	_, _, err = res.Iter.Next()
+	require.ErrorIs(t, err, iterator.ErrIteratorDone)
+	res.Iter.Close()
+
+	res, err = c.Query(ctx, &backends.QueryParams{OnlyRecordIDs: true, StartRecordID: bRecord})
+	require.NoError(t, err)
+	_, doc, err = res.Iter.Next()
+	require.NoError(t, err)
+	require.Equal(t, bRecord, doc.RecordID())
+	require.Zero(t, doc.Len())
+	_, _, err = res.Iter.Next()
+	require.ErrorIs(t, err, iterator.ErrIteratorDone)
+	res.Iter.Close()
+
+	deleted, err := c.DeleteAll(ctx, &backends.DeleteAllParams{IDs: []any{"a", "a", "missing"}})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, deleted.Deleted)
+	deleted, err = c.DeleteAll(ctx, &backends.DeleteAllParams{RecordIDs: []int64{bRecord}})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, deleted.Deleted)
+
+	res, err = c.Query(ctx, &backends.QueryParams{})
+	require.NoError(t, err)
+	defer res.Iter.Close()
+	_, _, err = res.Iter.Next()
+	require.ErrorIs(t, err, iterator.ErrIteratorDone)
+
+	testEqualityIndex(t, ctx, c)
+}
+
+func testEqualityIndex(t *testing.T, ctx context.Context, c *collection) {
+	t.Helper()
+
+	tags, err := types.NewArray("active", "active", "review")
+	require.NoError(t, err)
+	id := types.NewObjectID()
+	member, err := types.NewDocument("_id", id, "tags", tags)
+	require.NoError(t, err)
+	other, err := types.NewDocument("_id", "other", "tags", "done")
+	require.NoError(t, err)
+	_, err = c.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{member, other}})
+	require.NoError(t, err)
+
+	index := backends.IndexInfo{Name: "tags_and_rank", Key: []backends.IndexKeyPair{
+		{Field: "tags"}, {Field: "rank"},
+	}}
+	_, err = c.CreateIndexes(ctx, &backends.CreateIndexesParams{Indexes: []backends.IndexInfo{index}})
+	require.NoError(t, err)
+
+	terms, err := types.NewArray("active", "missing")
+	require.NoError(t, err)
+	in, err := types.NewDocument("$in", terms)
+	require.NoError(t, err)
+	filter, err := types.NewDocument("tags", in)
+	require.NoError(t, err)
+	query := func() types.DocumentsIterator {
+		t.Helper()
+		result, err := c.Query(ctx, &backends.QueryParams{Filter: filter})
+		require.NoError(t, err)
+		t.Cleanup(result.Iter.Close)
+		return result.Iter
+	}
+
+	rows := query()
+	_, match, err := rows.Next()
+	require.NoError(t, err)
+	actual, err := match.Get("_id")
+	require.NoError(t, err)
+	require.Equal(t, id, actual)
+	_, _, err = rows.Next()
+	require.ErrorIs(t, err, iterator.ErrIteratorDone)
+
+	changed, err := types.NewDocument("_id", id, "tags", "review")
+	require.NoError(t, err)
+	_, err = c.UpdateAll(ctx, &backends.UpdateAllParams{Docs: []*types.Document{changed}})
+	require.NoError(t, err)
+	rows = query()
+	_, _, err = rows.Next()
+	require.ErrorIs(t, err, iterator.ErrIteratorDone)
+
+	_, err = c.DropIndexes(ctx, &backends.DropIndexesParams{Indexes: []string{index.Name}})
+	require.NoError(t, err)
+	rows = query()
+	_, _, err = rows.Next()
+	require.NoError(t, err, "without the index the handler receives candidates for residual filtering")
+	rows.Close()
+}

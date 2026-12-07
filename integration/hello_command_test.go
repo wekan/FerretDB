@@ -187,8 +187,10 @@ func TestHelloWithSupportedMechsPLAIN(tt *testing.T) {
 	actual := ConvertDocument(t, res)
 
 	v, err := actual.Get("saslSupportedMechs")
+	if setup.IsSQLStore(t) {
+		require.Error(t, err)
+		return
+	}
 	require.NoError(t, err)
-
-	mechanisms := v.(*types.Array)
-	require.Equal(t, must.NotFail(types.NewArray("PLAIN")), mechanisms)
+	require.Equal(t, must.NotFail(types.NewArray("PLAIN")), v)
 }

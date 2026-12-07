@@ -34,7 +34,11 @@ import (
 func TestOplogUpdate(t *testing.T) {
 	t.Parallel()
 
-	ctx, coll := setup.Setup(t, shareddata.Composites)
+	s := setup.SetupWithOpts(t, &setup.SetupOpts{
+		Providers:      []shareddata.Provider{shareddata.Composites},
+		BackendOptions: &setup.BackendOpts{ReplSetName: "integration"},
+	})
+	ctx, coll := s.Ctx, s.Collection
 	local := coll.Database().Client().Database("local")
 	ns := fmt.Sprintf("%s.%s", coll.Database().Name(), coll.Name())
 	opts := options.FindOne().SetSort(bson.D{{"$natural", -1}})

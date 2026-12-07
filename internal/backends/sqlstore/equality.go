@@ -1,0 +1,287 @@
+// Copyright 2021 FerretDB Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package sqlstore
+
+import (
+	"context"
+	"database/sql"
+	"strconv"
+	"strings"
+
+	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/handler/commonpath"
+	"github.com/FerretDB/FerretDB/internal/types"
+)
+
+// maxEqualityFieldBytes matches the equality_field column in both dialects.
+const maxEqualityFieldBytes = 940
+
+type equalityIndex struct {
+	key   []byte
+	field string
+}
+
+// equalityField returns the leading field for which the index can supply
+// candidates. Special indexes retain their usual handler fallback.
+func equalityField(index backends.IndexInfo) string {
+	if len(index.Key) == 0 || index.PartialFilterExpression != nil || index.Collation != nil {
+		return ""
+	}
+	key := index.Key[0]
+	if key.Text || key.Sphere2D || !isEqualityField(key.Field) {
+		return ""
+	}
+	return key.Field
+}
+
+func isEqualityField(field string) bool {
+	if field == "" || len(field) > maxEqualityFieldBytes || field == "_id" || strings.HasPrefix(field, "$") {
+		return false
+	}
+	_, err := types.NewPathFromString(field)
+	return err == nil
+}
+
+func equalityScalar(value any) bool {
+	switch value.(type) {
+	case string, types.ObjectID, bool:
+		return true
+	default:
+		return false
+	}
+}
+
+// equalityValues includes immediate array elements because matching a scalar
+// predicate against a field also matches members of that field's array.
+func equalityValues(doc *types.Document, field string) ([]any, error) {
+	path, err := types.NewPathFromString(field)
+	if err != nil {
+		return nil, err
+	}
+	values, err := commonpath.FindValues(doc, path, &commonpath.FindValuesOpts{
+		FindArrayIndex: true, FindArrayDocuments: true,
+	})
+	if err != nil {
+		return nil, err
+	}
+	var result []any
+	for _, value := range values {
+		array, ok := value.(*types.Array)
+		if !ok {
+			result = append(result, value)
+			continue
+		}
+		for i := range array.Len() {
+			element, err := array.Get(i)
+			if err != nil {
+				return nil, err
+			}
+			result = append(result, element)
+		}
+	}
+	return result, nil
+}
+
+func (c *collection) putEqualityKeys(ctx context.Context, tx *sql.Tx, id int64, document []byte, doc *types.Document, indexes []equalityIndex) error {
+	p := c.dialect.bind
+	query := "INSERT INTO ferret_equality_keys (collection_id, index_key, value_key, document_key) VALUES (" +
+		p(1) + ", " + p(2) + ", " + p(3) + ", " + p(4) + ")"
+	for _, index := range indexes {
+		values, err := equalityValues(doc, index.field)
+		if err != nil {
+			return err
+		}
+		seen := map[string]bool{}
+		for _, value := range values {
+			if !equalityScalar(value) {
+				continue
+			}
+			key, err := documentKey(value)
+			if err != nil {
+				return err
+			}
+			if seen[string(key)] {
+				continue
+			}
+			seen[string(key)] = true
+			if _, err := tx.ExecContext(ctx, query, id, index.key, key, document); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (c *collection) removeEqualityKeys(ctx context.Context, tx *sql.Tx, id int64, document []byte) error {
+	p := c.dialect.bind
+	_, err := tx.ExecContext(ctx, "DELETE FROM ferret_equality_keys WHERE collection_id = "+p(1)+" AND document_key = "+p(2), id, document)
+	return err
+}
+
+type documentIndexes struct {
+	unique   []uniqueIndex
+	equality []equalityIndex
+}
+
+func (i documentIndexes) empty() bool {
+	return len(i.unique) == 0 && len(i.equality) == 0
+}
+
+func (c *collection) loadDocumentIndexes(ctx context.Context, tx *sql.Tx, id int64) (documentIndexes, error) {
+	var result documentIndexes
+	query := "SELECT index_key, equality_field, definition FROM ferret_indexes WHERE collection_id = " + c.dialect.bind(1)
+	rows, err := tx.QueryContext(ctx, query, id)
+	if err != nil {
+		return result, err
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var key, field, raw []byte
+		if err := rows.Scan(&key, &field, &raw); err != nil {
+			return result, err
+		}
+		if len(field) != 0 {
+			result.equality = append(result.equality, equalityIndex{key: key, field: string(field)})
+		}
+		index, err := unmarshalIndex(raw)
+		if err != nil {
+			return result, err
+		}
+		if index.Unique {
+			unique, err := makeUniqueIndex(index)
+			if err != nil {
+				return result, err
+			}
+			result.unique = append(result.unique, unique)
+		}
+	}
+	return result, rows.Err()
+}
+
+func (c *collection) putDocumentIndexKeys(ctx context.Context, tx *sql.Tx, id int64, document []byte, doc *types.Document, indexes documentIndexes) error {
+	if err := c.putUniqueKeys(ctx, tx, id, document, doc, indexes.unique); err != nil {
+		return err
+	}
+	return c.putEqualityKeys(ctx, tx, id, document, doc, indexes.equality)
+}
+
+func (c *collection) removeDocumentIndexKeys(ctx context.Context, tx *sql.Tx, id int64, document []byte) error {
+	if err := c.removeUniqueKeys(ctx, tx, id, document); err != nil {
+		return err
+	}
+	return c.removeEqualityKeys(ctx, tx, id, document)
+}
+
+// equalityTerms returns the scalar values for an exact match or a bounded
+// membership test. Mixed numeric, null and regex comparisons use the handler.
+func equalityTerms(value any) []any {
+	if ops, ok := value.(*types.Document); ok && ops.Len() == 1 {
+		if eq, err := ops.Get("$eq"); err == nil && equalityScalar(eq) {
+			return []any{eq}
+		}
+		raw, _ := ops.Get("$in")
+		array, ok := raw.(*types.Array)
+		if !ok || array.Len() == 0 || array.Len() > 16 {
+			return nil
+		}
+		terms := make([]any, 0, array.Len())
+		for i := range array.Len() {
+			element, err := array.Get(i)
+			if err != nil || !equalityScalar(element) {
+				return nil
+			}
+			terms = append(terms, element)
+		}
+		return terms
+	}
+	if equalityScalar(value) {
+		return []any{value}
+	}
+	return nil
+}
+
+type equalityPredicate struct {
+	field string
+	terms []any
+}
+
+// positivePredicates only extracts necessary conditions. In particular,
+// individual index matches from an elemMatch need not come from the same
+// element; the handler must still evaluate the original elemMatch.
+func positivePredicates(filter *types.Document) []equalityPredicate {
+	var predicates []equalityPredicate
+	for _, field := range filter.Keys() {
+		if !isEqualityField(field) {
+			continue
+		}
+		value, _ := filter.Get(field)
+		if terms := equalityTerms(value); len(terms) != 0 {
+			predicates = append(predicates, equalityPredicate{field: field, terms: terms})
+			continue
+		}
+		operators, ok := value.(*types.Document)
+		if !ok || operators.Len() != 1 || strings.Contains(field, ".") {
+			continue
+		}
+		raw, _ := operators.Get("$elemMatch")
+		match, ok := raw.(*types.Document)
+		if !ok {
+			continue
+		}
+		for _, child := range match.Keys() {
+			probe := field + "." + child
+			// A numeric dotted component can select an array position,
+			// whereas elemMatch tests that key on each embedded document.
+			_, indexErr := strconv.Atoi(child)
+			if indexErr == nil || strings.HasPrefix(child, "$") || strings.Contains(child, ".") || !isEqualityField(probe) {
+				continue
+			}
+			value, _ := match.Get(child)
+			if terms := equalityTerms(value); len(terms) != 0 {
+				predicates = append(predicates, equalityPredicate{field: probe, terms: terms})
+			}
+		}
+	}
+	return predicates
+}
+
+// filterCandidates keeps any document if there is no suitable index for a
+// predicate. Looking up index metadata and entries in the same statement also
+// keeps the fallback valid if an index is concurrently dropped and recreated.
+func (c *collection) filterCandidates(query string, args []any, filter *types.Document) (string, []any, error) {
+	p := c.dialect.bind
+	for _, predicate := range positivePredicates(filter) {
+		fieldMarker := p(len(args) + 1)
+		args = append(args, []byte(predicate.field))
+		markers := make([]string, len(predicate.terms))
+		for i, term := range predicate.terms {
+			key, err := documentKey(term)
+			if err != nil {
+				return "", nil, err
+			}
+			markers[i] = p(len(args) + 1)
+			args = append(args, key)
+		}
+		query += " AND NOT EXISTS (SELECT 1 FROM ferret_indexes i WHERE i.collection_id = d.collection_id" +
+			" AND i.equality_field = " + fieldMarker + " AND NOT EXISTS (" +
+			"SELECT 1 FROM ferret_equality_keys k WHERE k.collection_id = i.collection_id AND k.index_key = i.index_key" +
+			" AND k.value_key IN (" + strings.Join(markers, ", ") + ") AND k.document_key = d.document_key))"
+		if len(args) >= 32 {
+			break // Leave large conjunctions to the residual matcher.
+		}
+	}
+	return query, args, nil
+}

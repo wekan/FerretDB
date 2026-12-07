@@ -507,6 +507,10 @@ func TestAuthenticationPLAIN(t *testing.T) {
 			c := client.Database(db.Name()).Collection(cName)
 			_, err = c.InsertOne(ctx, bson.D{{"ping", "pong"}})
 
+			if setup.IsSQLStore(t) && tc.mechanism == "PLAIN" {
+				require.ErrorContains(t, err, "Unsupported authentication mechanism")
+				return
+			}
 			if tc.errMessage != "" {
 				require.ErrorContains(t, err, tc.errMessage)
 				return

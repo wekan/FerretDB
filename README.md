@@ -72,6 +72,38 @@ published for it. A repository's first push creates it with the registry's
 default visibility (private on Quay.io and GHCR), so a new image name has to be
 made public once after its first release.
 
+# Oracle and SQL Server development builds
+
+Build the experimental handlers with:
+
+```sh
+./build.sh build-enterprise-sql
+```
+
+The command writes `bin/ferretdb-enterprise-sql`. Use `--handler=oracle --oracle-url="$FERRETDB_ORACLE_URL"` or
+`--handler=sqlserver --sqlserver-url="$FERRETDB_SQLSERVER_URL"`. The Oracle URL
+includes a pluggable database service, for example
+`oracle://user:password@localhost:1521/FREEPDB1`. The SQL Server URL includes
+the database, for example `sqlserver://user:password@localhost:1433?database=ferretdb`.
+FerretDB creates its own tables in the connected schema. On Oracle, the user
+needs tablespace quota and permission to create tables and sequences. On SQL
+Server, grant permission to create tables in the user's default schema.
+
+The storage URL is the SQL service account. To authenticate MongoDB clients,
+enable `--test-enable-new-auth` and configure an initial SCRAM-SHA-256 user with
+the `--setup-database`, `--setup-username`, and `--setup-password` options.
+
+Point the URL at a dedicated test database before running these commands:
+
+```sh
+./build.sh test-oracle
+./build.sh test-sqlserver
+./build.sh test-oracle '^Test(InsertFind|UpdateCommentMethod|DeleteSimple)$'
+```
+
+The optional Go test regex also selects cases from the existing FerretDB
+integration suite. Use `'.'` to include all integration tests.
+
 # Roadmap
 
 [ROADMAP](ROADMAP.md)

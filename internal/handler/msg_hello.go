@@ -87,6 +87,9 @@ func (h *Handler) hello(ctx context.Context, doc *types.Document, tcpHost, name 
 		}
 
 		resSupportedMechs = must.NotFail(types.NewArray("PLAIN"))
+		if h.DisablePlainAuth {
+			resSupportedMechs = types.MakeArray(0)
+		}
 
 		if h.EnableNewAuth {
 			if resSupportedMechs, err = h.getUserSupportedMechs(ctx, db, username); err != nil {

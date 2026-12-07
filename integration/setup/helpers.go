@@ -41,6 +41,11 @@ func IsSQLite(tb testtb.TB) bool {
 	return *targetBackendF == "ferretdb-sqlite"
 }
 
+// IsSQLStore reports whether the target uses Oracle or SQL Server storage.
+func IsSQLStore(tb testtb.TB) bool {
+	return *targetBackendF == "ferretdb-oracle" || *targetBackendF == "ferretdb-sqlserver"
+}
+
 // IsMongoDB returns true if the current test is running for MongoDB.
 //
 // This function should not be used lightly.

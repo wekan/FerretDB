@@ -28,8 +28,9 @@ type resultPushdown uint8
 
 const (
 	// List of supported backends.
-	pgPushdown     resultPushdown = 1 << iota // 0000 0001
-	sqlitePushdown                            // 0000 0010
+	pgPushdown       resultPushdown = 1 << iota // 0000 0001
+	sqlitePushdown                              // 0000 0010
+	sqlStorePushdown                            // 0000 0100
 
 	// No pushdown expected.
 	noPushdown resultPushdown = 0 // 0000 0000
@@ -62,6 +63,8 @@ func (res resultPushdown) pushdownExpected(t testtb.TB) bool {
 		return res&pgPushdown == pgPushdown
 	case setup.IsSQLite(t):
 		return res&sqlitePushdown == sqlitePushdown
+	case setup.IsSQLStore(t):
+		return res&sqlStorePushdown == sqlStorePushdown
 	case setup.IsMongoDB(t):
 		return false
 	case setup.IsHana(t):

@@ -875,8 +875,12 @@ func TestGetParameterCommandAuthenticationMechanismsPLAIN(tt *testing.T) {
 	}).Decode(&res)
 	require.NoError(t, err)
 
+	mechanisms := bson.A{"PLAIN"}
+	if setup.IsSQLStore(t) {
+		mechanisms = bson.A{}
+	}
 	expected := bson.D{
-		{"authenticationMechanisms", bson.A{"PLAIN"}},
+		{"authenticationMechanisms", mechanisms},
 		{"ok", float64(1)},
 	}
 	require.Equal(t, expected, res)

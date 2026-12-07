@@ -283,7 +283,7 @@ func (cc *collectionContract) UpdateAll(ctx context.Context, params *UpdateAllPa
 		span.SetStatus(otelcodes.Error, "")
 	}
 
-	checkError(err)
+	checkError(err, ErrorCodeInsertDuplicateID)
 
 	return res, err
 }

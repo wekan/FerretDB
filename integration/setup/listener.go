@@ -51,7 +51,7 @@ func unixSocketPath(tb testtb.TB) string {
 }
 
 // listenerMongoDBURI builds MongoDB URI for in-process FerretDB.
-func listenerMongoDBURI(tb testtb.TB, hostPort, unixSocketPath, newAuthDB string, tlsAndAuth bool) string {
+func listenerMongoDBURI(tb testtb.TB, hostPort, unixSocketPath, newAuthDB string, tlsAndAuth, direct bool) string {
 	tb.Helper()
 
 	var host string
@@ -69,14 +69,19 @@ func listenerMongoDBURI(tb testtb.TB, hostPort, unixSocketPath, newAuthDB string
 	if tlsAndAuth {
 		require.Empty(tb, unixSocketPath, "unixSocketPath cannot be used with TLS")
 
-		// we don't separate TLS and auth just for simplicity of our test configurations
 		q = url.Values{
 			"tls":                   []string{"true"},
 			"tlsCertificateKeyFile": []string{filepath.Join(testutil.BuildCertsDir, "client.pem")},
 			"tlsCaFile":             []string{filepath.Join(testutil.BuildCertsDir, "rootCA-cert.pem")},
-			"authMechanism":         []string{"PLAIN"},
 		}
-		user = url.UserPassword("username", "password")
+		if newAuthDB != "" || !IsSQLStore(tb) {
+			user = url.UserPassword("username", "password")
+			q.Set("authMechanism", "PLAIN")
+		}
+	}
+
+	if direct {
+		q.Set("directConnection", "true")
 	}
 
 	path := "/"
@@ -108,7 +113,7 @@ func setupListener(tb testtb.TB, ctx context.Context, logger *slog.Logger, opts 
 
 	require.Empty(tb, *targetURLF, "-target-url must be empty for in-process FerretDB")
 
-	var handler string
+	var handler, oracleURL, sqlServerURL string
 
 	switch *targetBackendF {
 	case "ferretdb-postgresql":
@@ -138,6 +143,21 @@ func setupListener(tb testtb.TB, ctx context.Context, logger *slog.Logger, opts 
 		require.Empty(tb, *mysqlURLF, "-mysql-url must be empty for %q", *targetBackendF)
 		require.NotEmpty(tb, *hanaURLF, "-hana-url must be set for %q", *targetBackendF)
 		handler = "hana"
+
+	case "ferretdb-oracle", "ferretdb-sqlserver":
+		require.Empty(tb, *postgreSQLURLF)
+		require.Empty(tb, *sqliteURLF)
+		require.Empty(tb, *mysqlURLF)
+		require.Empty(tb, *hanaURLF)
+		if *targetBackendF == "ferretdb-oracle" {
+			handler = "oracle"
+			oracleURL = os.Getenv("FERRETDB_ORACLE_URL")
+			require.NotEmpty(tb, oracleURL, "set FERRETDB_ORACLE_URL")
+		} else {
+			handler = "sqlserver"
+			sqlServerURL = os.Getenv("FERRETDB_SQLSERVER_URL")
+			require.NotEmpty(tb, sqlServerURL, "set FERRETDB_SQLSERVER_URL")
+		}
 
 	case "mongodb":
 		tb.Fatal("can't start in-process MongoDB")
@@ -178,11 +198,14 @@ func setupListener(tb testtb.TB, ctx context.Context, logger *slog.Logger, opts 
 		Logger:        logger,
 		ConnMetrics:   listenerMetrics.ConnMetrics,
 		StateProvider: sp,
+		ReplSetName:   opts.ReplSetName,
 
 		PostgreSQLURL: postgreSQLURLF,
 		SQLiteURL:     sqliteURL,
 		MySQLURL:      mysqlURL,
 		HANAURL:       *hanaURLF,
+		OracleURL:     oracleURL,
+		SQLServerURL:  sqlServerURL,
 
 		TestOpts: registry.TestOpts{
 			DisablePushdown:         *disablePushdownF,
@@ -271,7 +294,7 @@ func setupListener(tb testtb.TB, ctx context.Context, logger *slog.Logger, opts 
 		hostPort = l.TCPAddr().String()
 	}
 
-	uri := listenerMongoDBURI(tb, hostPort, unixSocketPath, handlerOpts.SetupDatabase, tlsAndAuth)
+	uri := listenerMongoDBURI(tb, hostPort, unixSocketPath, handlerOpts.SetupDatabase, tlsAndAuth, opts.ReplSetName != "")
 
 	logger.InfoContext(ctx, "Listener started", slog.String("handler", handler), slog.String("uri", uri))
 

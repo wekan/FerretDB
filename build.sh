@@ -6,6 +6,7 @@
 #   ./build.sh              # interactive menu
 #   ./build.sh <command>    # run one action non-interactively, e.g.:
 #   ./build.sh deps | build | run | goenv | unit | lint | docker | clean
+#   ./build.sh build-enterprise-sql    # build with Oracle and SQL Server handlers
 #   ./build.sh build-sqlite            # SQLite-only build -> bin/ferretdb-sqlite
 #   ./build.sh no-lfs                  # fail if anything is stored in Git LFS (also part of lint)
 #   ./build.sh telemetry-check       # review source and run no-network behavior tests
@@ -19,6 +20,8 @@
 #   ./build.sh test                    # integration tests, parallel (default)
 #   ./build.sh test-seq                # integration tests, sequential (one at a time)
 #   ./build.sh test-par [N]            # integration tests, parallel with N workers
+#   ./build.sh test-oracle [regex]    # Oracle live tests (FERRETDB_ORACLE_URL)
+#   ./build.sh test-sqlserver [regex] # SQL Server live tests (FERRETDB_SQLSERVER_URL)
 #   ./build.sh test-one <Test> [seq|par]   # one integration test (default parallel)
 #
 # Test parallelism can also be set with TEST_PARALLEL=<N> (defaults to CPU count).
@@ -172,6 +175,18 @@ act_build() {
   go build -mod=readonly -tags ferretdb_hana -o bin/ferretdb ./cmd/ferretdb || return 1
   python3 "$ROOT/build/ferretdb/check-telemetry.py" --kind ferretdb bin/ferretdb || { rm -f bin/ferretdb; return 1; }
   info "Built bin/ferretdb"
+}
+
+act_build_enterprise_sql() {
+  act_telemetry_check || return 1
+  info "Building FerretDB with Oracle and SQL Server -> bin/ferretdb-enterprise-sql ..."
+  mkdir -p bin
+  go build -mod=readonly -tags ferretdb_hana,ferretdb_enterprise_sql -o bin/ferretdb-enterprise-sql ./cmd/ferretdb || return 1
+  python3 "$ROOT/build/ferretdb/check-telemetry.py" --kind ferretdb bin/ferretdb-enterprise-sql || {
+    rm -f bin/ferretdb-enterprise-sql
+    return 1
+  }
+  info "Built bin/ferretdb-enterprise-sql"
 }
 
 # The SQLite-only binary the ferretdb-sqlite-<arch> release assets are: the
@@ -754,6 +769,20 @@ act_release_ferretdb() {
   bash "$ROOT/releases/release-all.sh" "$@"
 }
 
+act_test_sqlstore() {
+  local url_var="$1" test_name="$2" backend="$3" integration_filter="${4:-}"
+  if [ -z "${!url_var:-}" ]; then
+    err "$url_var must point to a dedicated test database."
+    return 2
+  fi
+  ensure_go
+  go test -p 1 -tags ferretdb_enterprise_sql -count=1 -run "^Test${test_name}$" ./internal/backends/sqlstore ./ferretdb || return
+  if [ -n "$integration_filter" ]; then
+    (cd integration && go test -tags ferretdb_enterprise_sql -p 1 -parallel 1 -count=1 -timeout=20m \
+      -run "$integration_filter" ./... -target-backend="ferretdb-$backend" -target-tls -log-level=INFO)
+  fi
+}
+
 # ---- menu ----------------------------------------------------------------
 menu() {
   while true; do
@@ -782,6 +811,9 @@ menu() {
  17) Release All Missing         (audit, commit, push and complete release)
  15) Release All                 (audit, rename Upcoming, commit + push,
                                     then run 13 Release + 14 Docker via GitHub Actions)
+ 21) Build with Oracle and SQL Server (-> bin/ferretdb-enterprise-sql)
+ 19) Run Oracle live tests        (FERRETDB_ORACLE_URL)
+ 20) Run SQL Server live tests    (FERRETDB_SQLSERVER_URL)
   g) Show / install Go toolchain
   0) Exit
 EOF
@@ -808,6 +840,9 @@ EOF
       14) act_release_docker ;;
       15) act_release_ferretdb ;;
       17) bash "$ROOT/releases/release-all-missing.sh" ;;
+      21) act_build_enterprise_sql ;;
+      19) act_test_sqlstore FERRETDB_ORACLE_URL Oracle oracle ;;
+      20) act_test_sqlstore FERRETDB_SQLSERVER_URL SQLServer sqlserver ;;
       g|G) act_goenv ;;
       0|q|Q) info "Bye."; exit 0 ;;
       *) warn "Unknown option: $choice" ;;
@@ -829,6 +864,7 @@ case "${1:-}" in
   telemetry-check) act_telemetry_check ;;
   build)      act_build ;;
   build-sqlite) act_build_sqlite ;;
+  build-enterprise-sql) act_build_enterprise_sql ;;
   run)        act_run ;;
   dist)       act_dist seq ;;
   dist-seq)   act_dist seq ;;
@@ -842,6 +878,8 @@ case "${1:-}" in
   test-all)   act_test_all ;;
   test-par)   shift; [ -n "${1:-}" ] && export TEST_PARALLEL="$1"; act_test par ;;
   test-one)   shift; act_test_one "${1:-}" "${2:-par}" ;;
+  test-oracle) act_test_sqlstore FERRETDB_ORACLE_URL Oracle oracle "${2:-}" ;;
+  test-sqlserver) act_test_sqlstore FERRETDB_SQLSERVER_URL SQLServer sqlserver "${2:-}" ;;
   unit)       act_unit ;;
   lint)       act_lint ;;
   no-lfs)     act_no_lfs ;;
@@ -849,6 +887,6 @@ case "${1:-}" in
   clean)      act_clean ;;
   goenv)      act_goenv ;;
   -h|--help|help)
-    sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//' ;;
+    sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//' ;;
   *) err "Unknown command: $1"; err "Run '$0 --help' for usage."; exit 2 ;;
 esac

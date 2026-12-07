@@ -1,0 +1,442 @@
+// Copyright 2021 FerretDB Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package sqlstore
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"errors"
+	"sync"
+
+	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/handler/sjson"
+	"github.com/FerretDB/FerretDB/internal/types"
+	"github.com/FerretDB/FerretDB/internal/util/iterator"
+	"github.com/sijms/go-ora/v2/network"
+)
+
+type collection struct {
+	db             *sql.DB
+	dialect        Dialect
+	database, name string
+}
+
+const documentsByDatabase = " FROM ferret_documents d JOIN ferret_collections c ON d.collection_id = c.collection_id WHERE c.database_name = "
+
+func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*backends.QueryResult, error) {
+	p := c.dialect.bind
+	query := "SELECT d.record_id"
+	if !params.OnlyRecordIDs {
+		query += ", d.document"
+	}
+	query += documentsByDatabase + p(1) + " AND c.collection_name = " + p(2)
+	args := []any{[]byte(c.database), []byte(c.name)}
+	if id, ok := exactDocumentID(params.Filter); ok {
+		key, err := documentKey(id)
+		if err != nil {
+			return nil, err
+		}
+		query += " AND d.document_key = " + p(len(args)+1)
+		args = append(args, key)
+	} else {
+		var err error
+		query, args, err = c.filterCandidates(query, args, params.Filter)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if params.StartRecordID != 0 {
+		query += " AND d.record_id >= " + p(len(args)+1)
+		args = append(args, params.StartRecordID)
+	}
+	query += " ORDER BY d.record_id"
+	if params.Sort.Map()["$natural"] == int64(-1) {
+		query += " DESC"
+	}
+	// The handler rechecks the filter. With a filter we must leave limiting to
+	// the handler because an early limit could hide valid matches.
+	if params.Limit > 0 && params.Filter.Len() == 0 {
+		if c.dialect == SQLServer {
+			query += " OFFSET 0 ROWS FETCH NEXT "
+		} else {
+			query += " FETCH FIRST "
+		}
+		query += p(len(args)+1) + " ROWS ONLY"
+		args = append(args, params.Limit)
+	}
+	rows, err := c.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, queryError(ctx, err)
+	}
+	return &backends.QueryResult{Iter: &documentRows{ctx: ctx, rows: rows, onlyIDs: params.OnlyRecordIDs}}, nil
+}
+
+// Drivers can return a server cancellation error instead of the context error.
+// Preserve the latter so the handler can report maxTimeMS expiration.
+func queryError(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	var oracleErr *network.OracleError
+	if errors.As(err, &oracleErr) && oracleErr.ErrCode == 1013 {
+		return context.Canceled
+	}
+	return err
+}
+
+type documentRows struct {
+	ctx     context.Context
+	mu      sync.Mutex
+	rows    *sql.Rows
+	onlyIDs bool
+}
+
+func (it *documentRows) Next() (struct{}, *types.Document, error) {
+	it.mu.Lock()
+	defer it.mu.Unlock()
+
+	var key struct{}
+	if it.rows == nil {
+		return key, nil, iterator.ErrIteratorDone
+	}
+	if !it.rows.Next() {
+		err := queryError(it.ctx, it.rows.Err())
+		it.close()
+		if err == nil {
+			err = iterator.ErrIteratorDone
+		}
+		return key, nil, err
+	}
+
+	var recordID int64
+	var data []byte
+	destinations := []any{&recordID}
+	if !it.onlyIDs {
+		destinations = append(destinations, &data)
+	}
+	if err := it.rows.Scan(destinations...); err != nil {
+		it.close()
+		return key, nil, queryError(it.ctx, err)
+	}
+
+	var doc *types.Document
+	var err error
+	if it.onlyIDs {
+		doc, err = types.NewDocument()
+	} else {
+		doc, err = sjson.Unmarshal(data)
+	}
+	if err != nil {
+		it.close()
+		return key, nil, err
+	}
+	doc.SetRecordID(recordID)
+	return key, doc, nil
+}
+
+func (it *documentRows) Close() {
+	it.mu.Lock()
+	defer it.mu.Unlock()
+	it.close()
+}
+
+func (it *documentRows) close() {
+	if it.rows != nil {
+		it.rows.Close()
+		it.rows = nil
+	}
+}
+
+// exactDocumentID recognizes predicates whose MongoDB equality matches
+// the stored key encoding. Other types, notably cross-type numeric values,
+// still use the handler's comparator over the complete result set.
+func exactDocumentID(filter *types.Document) (any, bool) {
+	if filter.Len() == 0 {
+		return nil, false
+	}
+	id, err := filter.Get("_id")
+	if err != nil {
+		return nil, false
+	}
+	if ops, ok := id.(*types.Document); ok && ops.Len() == 1 {
+		id, err = ops.Get("$eq")
+		if err != nil {
+			return nil, false
+		}
+	}
+	switch id.(type) {
+	case string, types.ObjectID:
+		return id, true
+	default:
+		return nil, false
+	}
+}
+
+func documentKey(id any) ([]byte, error) {
+	encoded, err := sjson.MarshalSingleValue(id)
+	if err != nil {
+		return nil, err
+	}
+	sum := sha256.Sum256(encoded)
+	return sum[:], nil
+}
+
+func encodeDocument(doc *types.Document) (key, data []byte, err error) {
+	id, err := doc.Get("_id")
+	if err != nil {
+		return nil, nil, err
+	}
+	key, err = documentKey(id)
+	if err != nil {
+		return nil, nil, err
+	}
+	data, err = sjson.Marshal(doc)
+	return key, data, err
+}
+
+func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllParams) (*backends.InsertAllResult, error) {
+	if len(params.Docs) == 0 {
+		return &backends.InsertAllResult{}, nil
+	}
+	err := c.insert(ctx, params.Docs)
+	if backends.ErrorCodeIs(err, backends.ErrorCodeCollectionAlreadyExists) {
+		// A concurrent first insert created the collection. Retry in a fresh
+		// transaction, since a duplicate may have invalidated the first one.
+		err = c.insert(ctx, params.Docs)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &backends.InsertAllResult{}, nil
+}
+
+func (c *collection) insert(ctx context.Context, docs []*types.Document) error {
+	return c.writeDocuments(ctx, true, func(tx *sql.Tx, id int64) error {
+		indexes, err := c.loadDocumentIndexes(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		p := c.dialect.bind
+		query := "INSERT INTO ferret_documents (collection_id, document_key, document) VALUES (" + p(1) + ", " + p(2) + ", " + p(3) + ")"
+		for _, doc := range docs {
+			key, data, err := encodeDocument(doc)
+			if err != nil {
+				return err
+			}
+			if _, err = tx.ExecContext(ctx, query, id, key, c.dialect.binaryValue(data)); err != nil {
+				return duplicateDocumentError(err)
+			}
+			if err := c.putDocumentIndexKeys(ctx, tx, id, key, doc, indexes); err != nil {
+				return duplicateDocumentError(err)
+			}
+		}
+		return nil
+	})
+}
+
+func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllParams) (*backends.UpdateAllResult, error) {
+	result := new(backends.UpdateAllResult)
+	err := c.writeDocuments(ctx, false, func(tx *sql.Tx, id int64) error {
+		indexes, err := c.loadDocumentIndexes(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		p := c.dialect.bind
+		query := "UPDATE ferret_documents SET document = " + p(1) + " WHERE collection_id = " + p(2) + " AND document_key = " + p(3)
+		for _, doc := range params.Docs {
+			key, data, err := encodeDocument(doc)
+			if err != nil {
+				return err
+			}
+			n, err := execCount(ctx, tx, query, c.dialect.binaryValue(data), id, key)
+			if err != nil {
+				return err
+			}
+			if n == 0 {
+				continue
+			}
+			if !indexes.empty() {
+				if err := c.removeDocumentIndexKeys(ctx, tx, id, key); err != nil {
+					return err
+				}
+				if err := c.putDocumentIndexKeys(ctx, tx, id, key, doc, indexes); err != nil {
+					return duplicateDocumentError(err)
+				}
+			}
+			result.Updated += n
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+func (c *collection) DeleteAll(ctx context.Context, params *backends.DeleteAllParams) (*backends.DeleteAllResult, error) {
+	result := new(backends.DeleteAllResult)
+	err := c.writeDocuments(ctx, false, func(tx *sql.Tx, id int64) error {
+		p := c.dialect.bind
+		query := "DELETE FROM ferret_documents WHERE collection_id = " + p(1)
+		for _, record := range params.RecordIDs {
+			var key []byte
+			err := tx.QueryRowContext(ctx,
+				"SELECT document_key FROM ferret_documents WHERE collection_id = "+p(1)+" AND record_id = "+p(2),
+				id, record,
+			).Scan(&key)
+			if errors.Is(err, sql.ErrNoRows) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			if err := c.removeDocumentIndexKeys(ctx, tx, id, key); err != nil {
+				return err
+			}
+			n, err := execCount(ctx, tx, query+" AND record_id = "+p(2), id, record)
+			if err != nil {
+				return err
+			}
+			result.Deleted += n
+		}
+		for _, documentID := range params.IDs {
+			key, err := documentKey(documentID)
+			if err != nil {
+				return err
+			}
+			if err := c.removeDocumentIndexKeys(ctx, tx, id, key); err != nil {
+				return err
+			}
+			n, err := execCount(ctx, tx, query+" AND document_key = "+p(2), id, key)
+			if err != nil {
+				return err
+			}
+			result.Deleted += n
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+func (c *collection) writeDocuments(ctx context.Context, create bool, write func(*sql.Tx, int64) error) error {
+	tx, err := c.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	catalog := catalog{db: tx, dialect: c.dialect}
+	id, err := catalog.lockCollection(ctx, c.database, c.name)
+	if errors.Is(err, sql.ErrNoRows) {
+		if !create {
+			return nil
+		}
+		if err = catalog.createCollection(ctx, c.database, &backends.CreateCollectionParams{Name: c.name}); err != nil {
+			return err
+		}
+		id, err = catalog.lockCollection(ctx, c.database, c.name)
+	}
+	if err != nil {
+		return err
+	}
+	if err = write(tx, id); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func duplicateDocumentError(err error) error {
+	if isUniqueViolation(err) {
+		return backends.NewError(backends.ErrorCodeInsertDuplicateID, err)
+	}
+	return err
+}
+
+func execCount(ctx context.Context, tx *sql.Tx, query string, args ...any) (int32, error) {
+	result, err := tx.ExecContext(ctx, query, args...)
+	if err != nil {
+		return 0, err
+	}
+	n, err := result.RowsAffected()
+	return int32(n), err
+}
+
+func (c *collection) CountAll(ctx context.Context, _ *backends.CountAllParams) (*backends.CountAllResult, error) {
+	p := c.dialect.bind
+	query := "SELECT " + c.dialect.countRows() + documentsByDatabase + p(1) + " AND c.collection_name = " + p(2)
+	result := new(backends.CountAllResult)
+	if err := c.db.QueryRowContext(ctx, query, []byte(c.database), []byte(c.name)).Scan(&result.Count); err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+func (c *collection) Stats(ctx context.Context, _ *backends.CollectionStatsParams) (*backends.CollectionStatsResult, error) {
+	catalog := catalog{db: c.db, dialect: c.dialect}
+	id, err := catalog.collectionID(ctx, c.database, c.name)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, backends.NewError(backends.ErrorCodeCollectionDoesNotExist, nil)
+	}
+	if err != nil {
+		return nil, err
+	}
+	count, size, err := catalog.documentStats(ctx, c.database, c.name)
+	if err != nil {
+		return nil, err
+	}
+	indexes, err := c.indexSizes(ctx, id, count)
+	if err != nil {
+		return nil, err
+	}
+	var indexBytes int64
+	for _, index := range indexes {
+		indexBytes += index.Size
+	}
+	return &backends.CollectionStatsResult{
+		CountDocuments: count, SizeCollection: size, SizeIndexes: indexBytes,
+		SizeTotal: size + indexBytes, IndexSizes: indexes,
+	}, nil
+}
+
+func (c catalog) documentStats(ctx context.Context, database, name string) (count, size int64, err error) {
+	p := c.dialect.bind
+	query := "SELECT " + c.dialect.countRows() + ", COALESCE(SUM(" + c.dialect.documentLength() +
+		"), 0)" + documentsByDatabase + p(1)
+	args := []any{[]byte(database)}
+	if name != "" {
+		query += " AND c.collection_name = " + p(2)
+		args = append(args, []byte(name))
+	}
+	err = c.db.QueryRowContext(ctx, query, args...).Scan(&count, &size)
+	return count, size, err
+}
+
+func (d Dialect) countRows() string {
+	if d == SQLServer {
+		return "COUNT_BIG(*)"
+	}
+	return "COUNT(*)"
+}
+
+func (d Dialect) documentLength() string {
+	if d == SQLServer {
+		return "DATALENGTH(d.document)"
+	}
+	return "DBMS_LOB.GETLENGTH(d.document)"
+}

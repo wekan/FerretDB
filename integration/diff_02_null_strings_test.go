@@ -34,7 +34,7 @@ func TestDiffNullStrings(t *testing.T) {
 		{"a", string([]byte{0})},
 	})
 
-	if setup.IsMongoDB(t) || setup.IsSQLite(t) {
+	if setup.IsMongoDB(t) || setup.IsSQLite(t) || setup.IsSQLStore(t) {
 		require.NoError(t, err)
 		return
 	}

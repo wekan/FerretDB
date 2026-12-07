@@ -104,6 +104,10 @@ type NewOpts struct {
 	ConnMetrics   *connmetrics.ConnMetrics
 	StateProvider *state.Provider
 
+	// DisablePlainAuth is set when the backend always uses its service account
+	// and cannot validate legacy PLAIN credentials against SQL accounts.
+	DisablePlainAuth bool
+
 	// test options
 	DisablePushdown      bool
 	EnableNestedPushdown bool

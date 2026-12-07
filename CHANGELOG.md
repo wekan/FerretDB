@@ -2,6 +2,16 @@
 
 <!-- markdownlint-disable MD024 MD034 -->
 
+## Upcoming FerretDB release
+
+### New Features 🎉
+
+- **Add Oracle Database and Microsoft SQL Server storage backends** with
+  transactional writes, unique indexes, and indexed equality and membership
+  queries. Build them with `./build.sh build-enterprise-sql` and run live
+  tests with `./build.sh test-oracle` and `./build.sh test-sqlserver`.
+  by @xet7. Thanks to xet7.
+
 ## [v1.117.0](https://github.com/wekan/FerretDB/releases/tag/v1.117.0) (2026-12-02)
 
 ### Fixed 🐛

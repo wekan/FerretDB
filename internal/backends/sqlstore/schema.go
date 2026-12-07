@@ -1,0 +1,238 @@
+// Copyright 2021 FerretDB Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+// Package sqlstore provides BSON document storage for Oracle and SQL Server.
+package sqlstore
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+
+	_ "github.com/microsoft/go-mssqldb"
+	goora "github.com/sijms/go-ora/v2"
+)
+
+// Dialect identifies the SQL syntax used by the storage engine.
+type Dialect uint8
+
+const (
+	Oracle Dialect = iota + 1
+	SQLServer
+)
+
+// Open connects using the dialect's native driver and initializes storage.
+func (d Dialect) Open(ctx context.Context, uri string) (*sql.DB, error) {
+	var driver string
+	switch d {
+	case Oracle:
+		driver = "oracle"
+	case SQLServer:
+		driver = "sqlserver"
+	default:
+		return nil, errors.New("unsupported SQL dialect")
+	}
+
+	db, err := sql.Open(driver, uri)
+	if err != nil {
+		return nil, err
+	}
+	if err = d.Initialize(ctx, db); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return db, nil
+}
+
+// binaryValue binds an arbitrary BSON payload as a large binary object.
+func (d Dialect) binaryValue(payload []byte) any {
+	if d == Oracle {
+		return goora.Blob{Data: payload, Valid: true}
+	}
+	return payload
+}
+
+// bind returns a database/sql parameter marker.
+func (d Dialect) bind(position int) string {
+	switch d {
+	case Oracle:
+		return fmt.Sprintf(":%d", position)
+	case SQLServer:
+		return fmt.Sprintf("@p%d", position)
+	default:
+		panic("unsupported SQL dialect")
+	}
+}
+
+// schemaStatements returns idempotent DDL in foreign-key dependency order.
+// Names are stored as bytes to preserve case and trailing spaces regardless
+// of the database collation. A collection ID keeps document and index
+// references stable during rename. Document IDs provide natural order.
+type schemaStatement struct {
+	name string
+	kind string
+	sql  string
+}
+
+func (d Dialect) schemaStatements() ([]schemaStatement, error) {
+	switch d {
+	case Oracle:
+		return []schemaStatement{
+			{name: "ferret_databases", kind: "TABLE", sql: `CREATE TABLE IF NOT EXISTS ferret_databases (
+				database_name RAW(63) PRIMARY KEY
+			)`},
+			{name: "ferret_collections", kind: "TABLE", sql: `CREATE TABLE IF NOT EXISTS ferret_collections (
+				collection_id NUMBER(19) GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+				database_name RAW(63) NOT NULL REFERENCES ferret_databases(database_name) ON DELETE CASCADE,
+				collection_name RAW(940) NOT NULL,
+				options RAW(256) NOT NULL,
+				UNIQUE (database_name, collection_name)
+			)`},
+			{name: "ferret_documents", kind: "TABLE", sql: `CREATE TABLE IF NOT EXISTS ferret_documents (
+				record_id NUMBER(19) GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+				collection_id NUMBER(19) NOT NULL REFERENCES ferret_collections(collection_id) ON DELETE CASCADE,
+				document_key RAW(32) NOT NULL,
+				document BLOB NOT NULL,
+				UNIQUE (collection_id, document_key)
+			)`},
+			{name: "ferret_indexes", kind: "TABLE", sql: `CREATE TABLE IF NOT EXISTS ferret_indexes (
+				collection_id NUMBER(19) NOT NULL REFERENCES ferret_collections(collection_id) ON DELETE CASCADE,
+				index_key RAW(32) NOT NULL,
+				equality_field RAW(940),
+				definition BLOB NOT NULL,
+				PRIMARY KEY (collection_id, index_key)
+			)`},
+			{name: "ferret_unique_keys", kind: "TABLE", sql: `CREATE TABLE IF NOT EXISTS ferret_unique_keys (
+				collection_id NUMBER(19) NOT NULL,
+				index_key RAW(32) NOT NULL,
+				value_key RAW(32) NOT NULL,
+				document_key RAW(32) NOT NULL,
+				PRIMARY KEY (collection_id, index_key, value_key),
+				FOREIGN KEY (collection_id, index_key)
+					REFERENCES ferret_indexes(collection_id, index_key) ON DELETE CASCADE
+			)`},
+			{name: "ferret_equality_keys", kind: "TABLE", sql: `CREATE TABLE IF NOT EXISTS ferret_equality_keys (
+				collection_id NUMBER(19) NOT NULL,
+				index_key RAW(32) NOT NULL,
+				value_key RAW(32) NOT NULL,
+				document_key RAW(32) NOT NULL,
+				PRIMARY KEY (collection_id, index_key, value_key, document_key),
+				FOREIGN KEY (collection_id, index_key)
+					REFERENCES ferret_indexes(collection_id, index_key) ON DELETE CASCADE
+			)`},
+			{name: "ferret_documents_natural", kind: "INDEX", sql: `CREATE INDEX IF NOT EXISTS ferret_documents_natural
+				ON ferret_documents (collection_id, record_id)`},
+			{name: "ferret_unique_by_document", kind: "INDEX", sql: `CREATE INDEX IF NOT EXISTS ferret_unique_by_document
+				ON ferret_unique_keys (collection_id, document_key)`},
+			{name: "ferret_eq_by_document", kind: "INDEX", sql: `CREATE INDEX IF NOT EXISTS ferret_eq_by_document
+				ON ferret_equality_keys (collection_id, document_key)`},
+		}, nil
+	case SQLServer:
+		return []schemaStatement{
+			{sql: `IF OBJECT_ID(N'ferret_databases', N'U') IS NULL
+			CREATE TABLE ferret_databases (
+				database_name VARBINARY(63) PRIMARY KEY
+			)`},
+			{sql: `IF OBJECT_ID(N'ferret_collections', N'U') IS NULL
+			CREATE TABLE ferret_collections (
+				collection_id BIGINT IDENTITY PRIMARY KEY,
+				database_name VARBINARY(63) NOT NULL REFERENCES ferret_databases(database_name) ON DELETE CASCADE,
+				collection_name VARBINARY(940) NOT NULL,
+				options VARBINARY(256) NOT NULL,
+				UNIQUE NONCLUSTERED (database_name, collection_name)
+			)`},
+			{sql: `IF OBJECT_ID(N'ferret_documents', N'U') IS NULL
+			CREATE TABLE ferret_documents (
+				record_id BIGINT IDENTITY PRIMARY KEY,
+				collection_id BIGINT NOT NULL REFERENCES ferret_collections(collection_id) ON DELETE CASCADE,
+				document_key BINARY(32) NOT NULL,
+				document VARBINARY(MAX) NOT NULL,
+				UNIQUE (collection_id, document_key)
+			)`},
+			{sql: `IF OBJECT_ID(N'ferret_indexes', N'U') IS NULL
+			CREATE TABLE ferret_indexes (
+				collection_id BIGINT NOT NULL REFERENCES ferret_collections(collection_id) ON DELETE CASCADE,
+				index_key BINARY(32) NOT NULL,
+				equality_field VARBINARY(940),
+				definition VARBINARY(MAX) NOT NULL,
+				PRIMARY KEY (collection_id, index_key)
+			)`},
+			{sql: `IF OBJECT_ID(N'ferret_unique_keys', N'U') IS NULL
+			CREATE TABLE ferret_unique_keys (
+				collection_id BIGINT NOT NULL,
+				index_key BINARY(32) NOT NULL,
+				value_key BINARY(32) NOT NULL,
+				document_key BINARY(32) NOT NULL,
+				PRIMARY KEY (collection_id, index_key, value_key),
+				FOREIGN KEY (collection_id, index_key)
+					REFERENCES ferret_indexes(collection_id, index_key) ON DELETE CASCADE
+			)`},
+			{sql: `IF OBJECT_ID(N'ferret_equality_keys', N'U') IS NULL
+			CREATE TABLE ferret_equality_keys (
+				collection_id BIGINT NOT NULL,
+				index_key BINARY(32) NOT NULL,
+				value_key BINARY(32) NOT NULL,
+				document_key BINARY(32) NOT NULL,
+				PRIMARY KEY (collection_id, index_key, value_key, document_key),
+				FOREIGN KEY (collection_id, index_key)
+					REFERENCES ferret_indexes(collection_id, index_key) ON DELETE CASCADE
+			)`},
+			{sql: `IF NOT EXISTS (SELECT 1 FROM sys.indexes
+				WHERE object_id = OBJECT_ID(N'ferret_documents') AND name = N'ferret_documents_natural')
+			CREATE INDEX ferret_documents_natural ON ferret_documents (collection_id, record_id)`},
+			{sql: `IF NOT EXISTS (SELECT 1 FROM sys.indexes
+				WHERE object_id = OBJECT_ID(N'ferret_unique_keys') AND name = N'ferret_unique_by_document')
+			CREATE INDEX ferret_unique_by_document ON ferret_unique_keys (collection_id, document_key)`},
+			{sql: `IF NOT EXISTS (SELECT 1 FROM sys.indexes
+				WHERE object_id = OBJECT_ID(N'ferret_equality_keys') AND name = N'ferret_eq_by_document')
+			CREATE INDEX ferret_eq_by_document ON ferret_equality_keys (collection_id, document_key)`},
+		}, nil
+	default:
+		return nil, errors.New("unsupported SQL dialect")
+	}
+}
+
+// Initialize creates the catalog and document tables in the connected schema.
+func (d Dialect) Initialize(ctx context.Context, db *sql.DB) error {
+	statements, err := d.schemaStatements()
+	if err != nil {
+		return err
+	}
+
+	for i, stmt := range statements {
+		if d == Oracle {
+			// Even CREATE IF NOT EXISTS can acquire a DDL lock. Skip it
+			// on established schemas so startup can overlap ordinary writes.
+			var found int
+			err := db.QueryRowContext(ctx,
+				"SELECT COUNT(*) FROM user_objects WHERE object_name = :1 AND object_type = :2",
+				strings.ToUpper(stmt.name), stmt.kind,
+			).Scan(&found)
+			if err != nil {
+				return fmt.Errorf("check storage object %s: %w", stmt.name, err)
+			}
+			if found != 0 {
+				continue
+			}
+		}
+
+		if _, err := db.ExecContext(ctx, stmt.sql); err != nil {
+			return fmt.Errorf("initialize storage object %d: %w", i+1, err)
+		}
+	}
+
+	return nil
+}

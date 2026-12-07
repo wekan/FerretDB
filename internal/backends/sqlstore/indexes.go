@@ -1,0 +1,241 @@
+// Copyright 2021 FerretDB Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package sqlstore
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
+	"github.com/FerretDB/FerretDB/internal/handler/sjson"
+)
+
+type indexDefinition struct {
+	backends.IndexInfo
+	Collation               []byte
+	PartialFilterExpression []byte
+}
+
+func marshalIndex(index backends.IndexInfo) ([]byte, error) {
+	def := indexDefinition{IndexInfo: index}
+	var err error
+	if index.Collation != nil {
+		def.Collation, err = sjson.Marshal(index.Collation)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if index.PartialFilterExpression != nil {
+		def.PartialFilterExpression, err = sjson.Marshal(index.PartialFilterExpression)
+		if err != nil {
+			return nil, err
+		}
+	}
+	def.IndexInfo.Collation = nil
+	def.IndexInfo.PartialFilterExpression = nil
+	return json.Marshal(def)
+}
+
+func unmarshalIndex(raw []byte) (backends.IndexInfo, error) {
+	var def indexDefinition
+	if err := json.Unmarshal(raw, &def); err != nil {
+		return backends.IndexInfo{}, err
+	}
+	var err error
+	if len(def.Collation) > 0 {
+		def.IndexInfo.Collation, err = sjson.Unmarshal(def.Collation)
+		if err != nil {
+			return backends.IndexInfo{}, err
+		}
+	}
+	if len(def.PartialFilterExpression) > 0 {
+		def.IndexInfo.PartialFilterExpression, err = sjson.Unmarshal(def.PartialFilterExpression)
+	}
+	return def.IndexInfo, err
+}
+
+func (c *collection) ListIndexes(ctx context.Context, _ *backends.ListIndexesParams) (*backends.ListIndexesResult, error) {
+	catalog := catalog{db: c.db, dialect: c.dialect}
+	id, err := catalog.collectionID(ctx, c.database, c.name)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, backends.NewError(backends.ErrorCodeCollectionDoesNotExist, nil)
+	}
+	if err != nil {
+		return nil, err
+	}
+	rows, err := c.db.QueryContext(ctx,
+		"SELECT definition FROM ferret_indexes WHERE collection_id = "+c.dialect.bind(1), id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	result := &backends.ListIndexesResult{Indexes: []backends.IndexInfo{{
+		Name: backends.DefaultIndexName, Key: []backends.IndexKeyPair{{Field: "_id"}}, Unique: true,
+	}}}
+	for rows.Next() {
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			return nil, err
+		}
+		index, err := unmarshalIndex(raw)
+		if err != nil {
+			return nil, err
+		}
+		result.Indexes = append(result.Indexes, index)
+	}
+	slices.SortFunc(result.Indexes, func(a, b backends.IndexInfo) int { return strings.Compare(a.Name, b.Name) })
+	return result, rows.Err()
+}
+
+func (c *collection) CreateIndexes(ctx context.Context, params *backends.CreateIndexesParams) (*backends.CreateIndexesResult, error) {
+	create := func(tx *sql.Tx, id int64) error {
+		p := c.dialect.bind
+		query := "INSERT INTO ferret_indexes (collection_id, index_key, equality_field, definition) VALUES (" +
+			p(1) + ", " + p(2) + ", " + p(3) + ", " + p(4) + ")"
+		for _, index := range params.Indexes {
+			if index.Name == backends.DefaultIndexName {
+				continue
+			}
+			raw, err := marshalIndex(index)
+			if err != nil {
+				return err
+			}
+			key := sha256.Sum256([]byte(index.Name))
+			var existing []byte
+			err = tx.QueryRowContext(ctx,
+				"SELECT definition FROM ferret_indexes WHERE collection_id = "+p(1)+" AND index_key = "+p(2),
+				id, key[:],
+			).Scan(&existing)
+			switch {
+			case err == nil && bytes.Equal(existing, raw):
+				continue
+			case err == nil:
+				return handlererrors.NewCommandErrorMsg(handlererrors.ErrIndexOptionsConflict,
+					fmt.Sprintf("index %q already exists with different options", index.Name))
+			case !errors.Is(err, sql.ErrNoRows):
+				return err
+			}
+			var field []byte
+			var indexes documentIndexes
+			if leading := equalityField(index); leading != "" {
+				field = []byte(leading)
+				indexes.equality = []equalityIndex{{key: key[:], field: leading}}
+			}
+			if _, err := tx.ExecContext(ctx, query, id, key[:], field, c.dialect.binaryValue(raw)); err != nil {
+				return err
+			}
+			if index.Unique {
+				unique, err := makeUniqueIndex(index)
+				if err != nil {
+					return err
+				}
+				indexes.unique = []uniqueIndex{unique}
+			}
+			if indexes.empty() {
+				continue
+			}
+			if err := c.backfillIndex(ctx, tx, id, indexes); err != nil {
+				if isUniqueViolation(err) {
+					return handlererrors.NewCommandErrorMsg(handlererrors.ErrDuplicateKeyInsert,
+						fmt.Sprintf("E11000 duplicate key error collection: %s.%s index: %s", c.database, c.name, index.Name))
+				}
+				return err
+			}
+		}
+		return nil
+	}
+	err := c.writeDocuments(ctx, true, create)
+	if backends.ErrorCodeIs(err, backends.ErrorCodeCollectionAlreadyExists) {
+		err = c.writeDocuments(ctx, true, create)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return new(backends.CreateIndexesResult), nil
+}
+
+func (c *collection) DropIndexes(ctx context.Context, params *backends.DropIndexesParams) (*backends.DropIndexesResult, error) {
+	err := c.writeDocuments(ctx, false, func(tx *sql.Tx, id int64) error {
+		p := c.dialect.bind
+		query := "DELETE FROM ferret_indexes WHERE collection_id = " + p(1) + " AND index_key = " + p(2)
+		for _, name := range params.Indexes {
+			key := sha256.Sum256([]byte(name))
+			if _, err := tx.ExecContext(ctx, query, id, key[:]); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return new(backends.DropIndexesResult), nil
+}
+
+// indexSizes estimates bytes attributable to each logical index. The SQL
+// engines share physical tables across collections, so per-index page
+// allocation cannot be attributed directly to a logical collection.
+func (c *collection) indexSizes(ctx context.Context, id, documents int64) ([]backends.IndexSize, error) {
+	p := c.dialect.bind
+	keyCounts := func(table string, bind int) string {
+		return "SELECT collection_id, index_key, " + c.dialect.countRows() + " AS key_count FROM " + table +
+			" WHERE collection_id = " + p(bind) + " GROUP BY collection_id, index_key"
+	}
+	query := "SELECT i.definition, COALESCE(u.key_count, 0) + COALESCE(e.key_count, 0) FROM ferret_indexes i" +
+		" LEFT JOIN (" + keyCounts("ferret_unique_keys", 1) + ") u ON i.collection_id = u.collection_id AND i.index_key = u.index_key" +
+		" LEFT JOIN (" + keyCounts("ferret_equality_keys", 2) + ") e ON i.collection_id = e.collection_id AND i.index_key = e.index_key" +
+		" WHERE i.collection_id = " + p(3)
+	rows, err := c.db.QueryContext(ctx, query, id, id, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	// Each stored primary key contains the collection ID, the SHA-256 key
+	// and the row identifier.
+	result := []backends.IndexSize{{Name: backends.DefaultIndexName, Size: estimatedIndexPages(documents * (8 + 32 + 8))}}
+	for rows.Next() {
+		var raw []byte
+		var keys int64
+		if err := rows.Scan(&raw, &keys); err != nil {
+			return nil, err
+		}
+		index, err := unmarshalIndex(raw)
+		if err != nil {
+			return nil, err
+		}
+		// Each secondary key stores the collection ID and three hashes.
+		size := int64(len(raw)) + keys*(8+3*32)
+		result = append(result, backends.IndexSize{Name: index.Name, Size: estimatedIndexPages(size)})
+	}
+	slices.SortFunc(result, func(a, b backends.IndexSize) int { return strings.Compare(a.Name, b.Name) })
+	return result, rows.Err()
+}
+
+// estimatedIndexPages expresses each logical index's footprint in 8 KiB page
+// equivalents. The underlying SQL indexes share pages across collections.
+func estimatedIndexPages(bytes int64) int64 {
+	const page = 8 * 1024
+	return (bytes + page - 1) / page * page
+}
