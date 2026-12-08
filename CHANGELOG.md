@@ -2,7 +2,7 @@
 
 <!-- markdownlint-disable MD024 MD034 -->
 
-## Upcoming FerretDB release
+## [v1.118.0](https://github.com/wekan/FerretDB/releases/tag/v1.118.0) (2026-12-08)
 
 ### New Features 🎉
 
