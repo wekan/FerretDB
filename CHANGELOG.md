@@ -6,6 +6,10 @@
 
 ### New Features 🎉
 
+- **Add Percona Server and YugabyteDB YSQL to the database test matrix.**
+  The tests cover Percona Server 8.0 and 8.4, and YugabyteDB 2025.2 and
+  2026.1, through the existing handlers. by @xet7. Thanks to xet7.
+
 - **Add a Tests submenu and database version matrix** for checking queries,
   measuring speed, and streaming build and test output into timestamped logs.
   by @xet7. Thanks to xet7.

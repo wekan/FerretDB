@@ -81,8 +81,9 @@ type Registry struct {
 	// One global lock should be replaced by more granular locks – one per database or even one per collection.
 	// But that requires some redesign.
 	// TODO https://github.com/FerretDB/FerretDB/issues/2755
-	rw    sync.RWMutex
-	colls map[string]map[string]*Collection // database name -> collection name -> collection
+	rw         sync.RWMutex
+	colls      map[string]map[string]*Collection // database name -> collection name -> collection
+	yugabyteDB bool
 }
 
 // NewRegistry creates a registry for PostgreSQL databases with a given base URI.
@@ -153,6 +154,12 @@ func (r *Registry) getPool(ctx context.Context) (*pgxpool.Pool, error) {
 		return nil, lazyerrors.Error(err)
 	}
 
+	var version string
+	if err = p.QueryRow(ctx, "SELECT version()").Scan(&version); err != nil {
+		return nil, lazyerrors.Error(err)
+	}
+	r.yugabyteDB = strings.Contains(version, "-YB-")
+
 	r.colls = make(map[string]map[string]*Collection, len(dbNames))
 	for _, dbName := range dbNames {
 		if err = r.initCollections(ctx, dbName, p); err != nil {
@@ -161,6 +168,26 @@ func (r *Registry) getPool(ctx context.Context) (*pgxpool.Pool, error) {
 	}
 
 	return p, nil
+}
+
+// YugabyteDB reports whether the connected PostgreSQL-compatible server is YugabyteDB.
+func (r *Registry) YugabyteDB() bool {
+	r.rw.RLock()
+	defer r.rw.RUnlock()
+	return r.yugabyteDB
+}
+
+// YugabyteIndexExpression retains the JSON representation, including string
+// quotes, so a JSON string and a number with the same spelling are distinct.
+func YugabyteIndexExpression(expr string) string {
+	return fmt.Sprintf(`((%s)::text COLLATE "C")`, expr)
+}
+
+func (r *Registry) indexExpression(expr string) string {
+	if r.yugabyteDB {
+		return YugabyteIndexExpression(expr)
+	}
+	return "(" + expr + ")"
 }
 
 // initDBs returns a list of database names using schema information.
@@ -337,39 +364,24 @@ func (r *Registry) databaseGetOrCreate(ctx context.Context, p *pgxpool.Pool, dbN
 		return nil, lazyerrors.Error(err)
 	}
 
-	q = fmt.Sprintf(
-		`CREATE TABLE %s (%s jsonb)`,
-		pgx.Identifier{dbName, metadataTableName}.Sanitize(),
-		DefaultColumn,
-	)
-
+	table := pgx.Identifier{dbName, metadataTableName}.Sanitize()
+	q = fmt.Sprintf(`CREATE TABLE %s (%s jsonb)`, table, DefaultColumn)
 	if _, err = p.Exec(ctx, q); err != nil {
-		_, _ = r.databaseDrop(ctx, p, dbName)
 		return nil, lazyerrors.Error(err)
 	}
 
-	q = fmt.Sprintf(
-		`CREATE UNIQUE INDEX %s ON %s (((%s)))`,
-		pgx.Identifier{metadataTableName + "_id_idx"}.Sanitize(),
-		pgx.Identifier{dbName, metadataTableName}.Sanitize(),
-		IDColumn,
-	)
-
-	if _, err = p.Exec(ctx, q); err != nil {
-		_, _ = r.databaseDrop(ctx, p, dbName)
-		return nil, lazyerrors.Error(err)
-	}
-
-	q = fmt.Sprintf(
-		`CREATE UNIQUE INDEX %s ON %s (((%s->'table')))`,
-		pgx.Identifier{metadataTableName + "_table_idx"}.Sanitize(),
-		pgx.Identifier{dbName, metadataTableName}.Sanitize(),
-		DefaultColumn,
-	)
-
-	if _, err = p.Exec(ctx, q); err != nil {
-		_, _ = r.databaseDrop(ctx, p, dbName)
-		return nil, lazyerrors.Error(err)
+	for _, index := range []struct{ suffix, expression string }{
+		{"_id_idx", IDColumn}, {"_table_idx", DefaultColumn + "->'table'"},
+	} {
+		q = fmt.Sprintf(`CREATE UNIQUE INDEX %s ON %s ((%s))`,
+			pgx.Identifier{metadataTableName + index.suffix}.Sanitize(),
+			table, r.indexExpression(index.expression))
+		if _, err = p.Exec(ctx, q); err != nil {
+			// Only the table created above belongs to this attempt. Preserve
+			// the schema in case it existed before this call.
+			_, _ = p.Exec(ctx, "DROP TABLE "+table)
+			return nil, lazyerrors.Error(err)
+		}
 	}
 
 	r.colls[dbName] = map[string]*Collection{}
@@ -869,7 +881,7 @@ func (r *Registry) indexesCreate(ctx context.Context, p *pgxpool.Pool, dbName, c
 				transformedParts[j] = quoteString(f)
 			}
 
-			columns[i] = fmt.Sprintf("((%s->%s))", DefaultColumn, strings.Join(transformedParts, " -> "))
+			columns[i] = "(" + r.indexExpression(DefaultColumn+"->"+strings.Join(transformedParts, " -> ")) + ")"
 			if key.Descending {
 				columns[i] += " DESC"
 			}

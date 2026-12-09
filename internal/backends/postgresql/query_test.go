@@ -580,3 +580,30 @@ func TestPrepareWhereClauseOrDotted(t *testing.T) {
 	assert.Contains(t, where, `_jsonb->'type'`)
 	assert.NotContains(t, where, "items")
 }
+
+func TestYugabyteIDFilter(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		id      any
+		indexed bool
+	}{
+		{"42", true},
+		{must.NotFail(types.NewDocument("$eq", "42")), true},
+		{int32(42), false},
+		{must.NotFail(types.NewDocument("$ne", "42")), false},
+	} {
+		var p metadata.Placeholder
+		filter := must.NotFail(types.NewDocument("_id", tc.id))
+		where, args, err := prepareWhereClause(&p, filter)
+		require.NoError(t, err)
+		got, gotArgs, err := yugabyteIDFilter(&p, filter, where, args)
+		require.NoError(t, err)
+		if tc.indexed {
+			assert.Contains(t, got, " AND "+metadata.YugabyteIndexExpression(metadata.IDColumn)+" = ")
+			assert.Equal(t, `"42"`, gotArgs[len(gotArgs)-1])
+		} else {
+			assert.Equal(t, where, got)
+			assert.Equal(t, args, gotArgs)
+		}
+	}
+}

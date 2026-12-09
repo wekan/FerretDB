@@ -80,6 +80,8 @@ targets. Check the run summary for pass, failure, and skip results.
 | SQLite | Embedded version selected by `modernc.org/sqlite` in [go.mod](../go.mod) | FerretDB v1 |
 | PostgreSQL | 14, 15, 16, 17, 18, and `latest` | FerretDB v1 |
 | MySQL | 8.0, 8.4, and `latest` | FerretDB v1, experimental |
+| Percona Server for MySQL | 8.0 and 8.4 | FerretDB v1 MySQL handler, experimental |
+| YugabyteDB YSQL | 2025.2 LTS (`2025.2.6.0-b111`) and 2026.1 (`2026.1.3.2-b1`) | FerretDB v1 PostgreSQL handler, experimental |
 | MariaDB | 10.11, 11.4, 11.8, and `latest` | FerretDB v1 MySQL handler, experimental |
 | SAP HANA Express | 2.00.088.00.20251110.1 | FerretDB v1, experimental |
 | Oracle Database | 21c XE (`21.3.0-xe`) and Free (`latest`) | FerretDB v1 enterprise build, experimental |

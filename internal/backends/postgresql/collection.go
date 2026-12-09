@@ -87,7 +87,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 	var where string
 	var args []any
 
-	where, args, err = prepareWhereClause(&placeholder, params.Filter)
+	where, args, err = c.prepareReadWhere(&placeholder, params.Filter)
 	if err != nil {
 		return nil, lazyerrors.Error(err)
 	}
@@ -123,6 +123,38 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 	return &backends.QueryResult{
 		Iter: newQueryIterator(ctx, rows, params.OnlyRecordIDs),
 	}, nil
+}
+
+// prepareReadWhere keeps the JSONB filter and adds the index predicate for
+// string IDs on YugabyteDB. Other values still use native JSONB comparisons.
+func (c *collection) prepareReadWhere(p *metadata.Placeholder, filter *types.Document) (string, []any, error) {
+	where, args, err := prepareWhereClause(p, filter)
+	if err != nil || !c.r.YugabyteDB() {
+		return where, args, err
+	}
+	return yugabyteIDFilter(p, filter, where, args)
+}
+
+func yugabyteIDFilter(p *metadata.Placeholder, filter *types.Document, where string, args []any) (string, []any, error) {
+	id, _ := filter.Get("_id")
+	if equal, ok := id.(*types.Document); ok {
+		id, _ = equal.Get("$eq")
+	}
+	value, ok := id.(string)
+	if !ok {
+		return where, args, nil
+	}
+	encoded, err := sjson.MarshalSingleValue(value)
+	if err != nil {
+		return "", nil, err
+	}
+	condition := metadata.YugabyteIndexExpression(metadata.IDColumn) + " = " + p.Next()
+	if where == "" {
+		where = " WHERE " + condition
+	} else {
+		where += " AND " + condition
+	}
+	return where, append(args, string(encoded)), nil
 }
 
 // InsertAll implements backends.Collection interface.
@@ -345,7 +377,7 @@ func (c *collection) Explain(ctx context.Context, params *backends.ExplainParams
 
 	var placeholder metadata.Placeholder
 
-	where, args, err := prepareWhereClause(&placeholder, params.Filter)
+	where, args, err := c.prepareReadWhere(&placeholder, params.Filter)
 	if err != nil {
 		return nil, lazyerrors.Error(err)
 	}
