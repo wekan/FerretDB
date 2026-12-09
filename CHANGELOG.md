@@ -2,6 +2,13 @@
 
 <!-- markdownlint-disable MD024 MD034 -->
 
+## Upcoming FerretDB release
+
+### Fixed 🐛
+
+- **Fix the release preflight check for full portable binaries.** Verify
+  the HANA and enterprise SQL build tags. by @xet7. Thanks to xet7.
+
 ## [v1.120.0](https://github.com/wekan/FerretDB/releases/tag/v1.120.0) (2026-12-09)
 
 ### New Features 🎉

@@ -139,11 +139,10 @@ class BuildAttachesEachBinary(unittest.TestCase):
         self.assertEqual(lines, expected)
 
     def test_every_target_has_a_full_and_a_sqlite_only_build(self):
-        # ferretdb-<arch> keeps every handler (hana is opt-in by tag);
-        # ferretdb-sqlite-<arch> leaves out PostgreSQL and MySQL and never adds
-        # hana, so the SQLite handler is the only one in it.
+        # The full build enables HANA and the enterprise SQL handlers.
+        # The SQLite build excludes PostgreSQL and MySQL and omits both opt-in tags.
         self.assertEqual(variants(), [
-            ('ferretdb', 'ferretdb_hana'),
+            ('ferretdb', 'ferretdb_hana,ferretdb_enterprise_sql'),
             ('ferretdb-sqlite', 'ferretdb_no_postgresql,ferretdb_no_mysql'),
         ])
         text = (ROOT / 'build.sh').read_text()
