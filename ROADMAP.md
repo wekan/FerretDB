@@ -395,8 +395,8 @@ detail):
 
 - **MongoDB wire-protocol compatibility layer in Go** — reports MongoDB ~5.0
   (FCV 7.0); `hello`/`isMaster`, `saslStart`/`saslContinue` auth, Stable API.
-- **Pluggable storage backends** — SQLite (embedded, complete), PostgreSQL
-  (vanilla, mature), MySQL (beta), SAP HANA (experimental).
+- **Pluggable storage backends** — see the [database version test matrix](docs/understanding-ferretdb.md#database-version-test-matrix)
+  for the backends and versions that passed live WeKan checks in this fork.
 - **Core CRUD + cursors** — `find`/`insert`/`update`/`delete`,
   `findAndModify`/`findOneAndUpdate` (`$inc`, `upsert`, `returnDocument`),
   `count`, `distinct`, `getMore`, `killCursors`, `rawCollection()`.
@@ -444,8 +444,8 @@ where one exists. Unless stated otherwise, **v1 feature rows are exercised on th
 SQLite backend** in this stack; the Go compatibility layer is backend-independent, and
 **both SQLite and vanilla PostgreSQL are confirmed working with WeKan** (see
 [wekan/wekan#6509](https://github.com/wekan/wekan/issues/6509)) — SQLite is what CI runs
-here, PostgreSQL was verified by running WeKan against it (MySQL/HANA remain partial
-backends). Source paths in `v1` cells are relative to this repo; WeKan sources link to
+here and PostgreSQL was verified by running WeKan against it. The [live query and index checks](docs/understanding-ferretdb.md#database-version-test-matrix)
+cover more backends. Source paths in `v1` cells are relative to this repo; WeKan sources link to
 `github.com/wekan/wekan`.
 
 ---
@@ -601,7 +601,7 @@ the missing `$group` accumulators and both MySQL/MariaDB blockers.
 | SQLite (embedded, single file) | ✅ (this stack) | ✅ **complete, confirmed working with WeKan and the CI target**: full CRUD, single/compound/unique + capped collections, and the **only** backend that persists & round-trips this fork's new index options (text `weights`/`default_language`, `hidden`, `collation`, `partialFilterExpression`, `2dsphere`) via `sqlite/metadata` + `sqlite/collection.go`. All `integration/` tests run here | ❌ no `internal/backends` |
 | PostgreSQL (vanilla, no extension) | ✅ (works) | ✅ complete & mature (`internal/backends/postgresql`: full CRUD, indexes, capped) and **confirmed working with WeKan** ([wekan/wekan#6509](https://github.com/wekan/wekan/issues/6509)); CI here still runs SQLite, and this fork's new index options (text `weights`/`default_language`, `hidden`, `collation`, `partialFilterExpression`, `2dsphere`) are round-tripped only by the SQLite backend | ❌ requires the DocumentDB extension |
 | PostgreSQL + DocumentDB extension | — | ❌ | ✅ the only engine (`internal/documentdb/`) |
-| MySQL / MariaDB | — | ⚠️ experimental (`internal/backends/mysql`): implements the full `Collection` interface (CRUD/indexes/stats/compact). It could not store anything at all until it quoted identifiers as MySQL does and kept the driver's defaults (2026-07); **MariaDB runs on this same backend**, with a generated-column fallback for the OpLog `ts` index it cannot build as a functional key part. New index options not threaded; live verification still outstanding | ❌ |
+| MySQL / MariaDB | — | ⚠️ experimental (`internal/backends/mysql`): implements the full `Collection` interface (CRUD/indexes/stats/compact). It could not store anything at all until it quoted identifiers as MySQL does and kept the driver's defaults (2026-07); **MariaDB runs on this same backend**, with a generated-column fallback for the OpLog `ts` index it cannot build as a functional key part. New index options not threaded. See [live query and index checks](docs/understanding-ferretdb.md#database-version-test-matrix) for passing versions | ❌ |
 | SAP HANA | — | ⚠️ experimental (`internal/backends/hana`): CRUD as string-built SQL keyed on `_id`, `Compact` is a no-op, column-mode collections "not supported yet", no `metadata`/`insert.go`; new index options not threaded. The handler is behind the `ferretdb_hana` build tag — the released binaries carry it since 2026-07, a binary built elsewhere without the tag answers `--handler=hana` with "unknown handler" | ❌ |
 | Embeddable / no external DB server | ✅ | ✅ (SQLite in-process) | ❌ (needs PostgreSQL) |
 | MongoDB wire target | — | ~5.0 (reports FCV 7.0) | 5.0+ |

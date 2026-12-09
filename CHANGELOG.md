@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+### Documentation 📄
+
+- **Document the database versions that passed live WeKan checks**, including
+  the versions behind rolling Docker tags. by @xet7. Thanks to xet7.
+
 ### New Features 🎉
 
 - **Add a pure-Go Firebird backend** and test Firebird 3.0, 4.0, and 5.0

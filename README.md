@@ -3,8 +3,8 @@
 WeKan has been tested with MongoDB 3–9 across WeKan releases.
 
 See the [database version test matrix](docs/understanding-ferretdb.md#database-version-test-matrix)
-for the FerretDB v1 storage backends, version lines, and direct MongoDB
-comparison servers covered by the WeKan checkout's Tests menu.
+for the FerretDB v1 backends and versions that passed live WeKan query and index
+checks, plus the opt-in SAP HANA target and separate MongoDB comparisons.
 
 # Download
 
@@ -25,8 +25,8 @@ The SQLite-only binary is built with
 
 Two images, both multi-arch and both defaulting to SQLite in `/state`:
 `ferretdb` (every handler) and `ferretdb-sqlite` (the SQLite handler only, made
-of the `ferretdb-sqlite-<arch>` binaries). Use `ferretdb-sqlite` unless you need
-PostgreSQL, MySQL, MariaDB, SAP HANA, Oracle, SQL Server or Firebird.
+of the `ferretdb-sqlite-<arch>` binaries). Use the full image for the external
+databases in the [version matrix](docs/understanding-ferretdb.md#database-version-test-matrix).
 
 - [GitHub](https://ghcr.io/wekan/ferretdb-sqlite)
 ```

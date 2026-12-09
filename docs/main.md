@@ -25,20 +25,13 @@ With FerretDB, users can run the same MongoDB protocol queries without needing t
 FerretDB is compatible with MongoDB drivers and can be used as a direct replacement for MongoDB 5.0+.
 We are constantly adding features to increase compatibility based on user feedback.
 
-In this fork (`wekan/FerretDB`, `main-v1`), **both v1 backends are confirmed working**:
-the embedded **SQLite** backend (the default, and what CI runs here) and the vanilla
-**PostgreSQL** backend — see
-[wekan/wekan#6509](https://github.com/wekan/wekan/issues/6509).
-MySQL, MariaDB and SAP HANA remain experimental. MySQL and MariaDB became able to
-store anything at all in 2026-07 — the backend had been quoting identifiers the way
-PostgreSQL does, which MySQL rejects outright — and MariaDB runs on that same `mysql`
-backend. SAP HANA needs a binary built with the `ferretdb_hana` build tag; the
-`ferretdb-<arch>` releases of this fork carry it. The `ferretdb-sqlite-<arch>`
-releases and the `ferretdb-sqlite` image carry only the SQLite handler.
-
-The full release binary includes the experimental Oracle and SQL Server handlers.
-See the [database version test matrix](understanding-ferretdb.md#database-version-test-matrix)
-for the version lines covered by the WeKan checkout's database checks.
+In this fork (`wekan/FerretDB`, `main-v1`), embedded SQLite and vanilla
+PostgreSQL work with a real Meteor 3 client
+([wekan/wekan#6509](https://github.com/wekan/wekan/issues/6509)).
+The [database version test matrix](understanding-ferretdb.md#database-version-test-matrix)
+lists all versions that passed live WeKan query and index checks. The full
+binary includes the external handlers and opt-in SAP HANA support. The
+SQLite-only binary and image carry only the embedded handler.
 
 See our [public roadmap](https://github.com/orgs/FerretDB/projects/2/views/1),
 a list of [known differences with MongoDB](diff.md),

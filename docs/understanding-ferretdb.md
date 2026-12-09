@@ -75,23 +75,34 @@ Each container image is pulled again for the host architecture. Entries for
 rolling tags use the version the registry currently serves. These are test
 targets. Check the run summary for pass, failure, and skip results.
 
-| Database | Version lines with menu tests | Connection |
+The following FerretDB v1 configurations passed live WeKan checks on
+December 9, 2026. Rolling Docker tags are shown as the versions they served at
+the time. MySQL 26.10.0, MariaDB 13.1.2, PostgreSQL 19.0, TiDB 7.5.1,
+Dolt 2.8.0, and Oracle 26ai Free came from rolling tags.
+
+| Database | Versions that passed | FerretDB handler |
 | --- | --- | --- |
-| SQLite | Embedded version selected by `modernc.org/sqlite` in [go.mod](../go.mod) | FerretDB v1 |
-| PostgreSQL | 14, 15, 16, 17, 18, and `latest` | FerretDB v1 |
-| MySQL | 8.0, 8.4, and `latest` | FerretDB v1, experimental |
-| Percona Server for MySQL | 8.0 and 8.4 | FerretDB v1 MySQL handler, experimental |
-| YugabyteDB YSQL | 2025.2 LTS (`2025.2.6.0-b111`) and 2026.1 (`2026.1.3.2-b1`) | FerretDB v1 PostgreSQL handler, experimental |
-| MariaDB | 10.11, 11.4, 11.8, and `latest` | FerretDB v1 MySQL handler, experimental |
-| SAP HANA Express | 2.00.088.00.20251110.1 | FerretDB v1, experimental |
-| Oracle Database | 21c XE (`21.3.0-xe`) and Free (`latest`) | FerretDB v1 enterprise build, experimental |
-| Firebird | 3.0, 4.0, and 5.0 (official tags `3`, `4`, `5`) | FerretDB v1, experimental |
-| Microsoft SQL Server | 2017, 2019, 2022 and 2025, using each release's `-latest` tag | FerretDB v1 enterprise build, experimental |
-| pgrust | `v0.4-beta` | FerretDB v1 PostgreSQL handler, experimental |
-| TiDB | `latest` | FerretDB v1 MySQL handler, experimental |
-| Dolt SQL Server | `latest` | FerretDB v1 MySQL handler, experimental |
-| MongoDB | 6.0, 7, 8.0, 9.0, and `latest` | Direct MongoDB comparison |
-| FerretDB 2 with DocumentDB | FerretDB tag `2` and PostgreSQL DocumentDB tag `17` | FerretDB 2 comparison |
+| SQLite | 3.54.1 (embedded) | `sqlite` |
+| PostgreSQL | 14, 15, 16, 17, 18, 19.0 | `postgresql` |
+| pgrust | 0.4 beta | `postgresql` |
+| YugabyteDB YSQL | 2025.2.6.0-b111, 2026.1.3.2-b1 | `postgresql` |
+| MySQL | 8.0, 8.4, 9.7.4, 26.10.0 | `mysql` |
+| MariaDB | 10.11, 11.4, 11.8, 12.3.4, 13.1.2 | `mysql` |
+| Percona Server for MySQL | 8.0, 8.4 | `mysql` |
+| TiDB | 7.5.1 | `mysql` |
+| Dolt SQL Server | 2.8.0 | `mysql` |
+| Firebird | 3.0, 4.0, 5.0 | `firebird` |
+| Oracle Database | 21c XE (21.3), 26ai Free | `oracle` |
+| Microsoft SQL Server | 2017, 2019, 2022, 2025 | `sqlserver` |
+
+SQLite and vanilla PostgreSQL also work with a real Meteor 3 client. The
+remaining backends in the table are experimental. The full build includes the
+external handlers. SAP HANA Express `2.00.088.00.20251110.1` is an opt-in
+test target and was skipped in these runs. Db2 and Informix have experimental
+driver probes and no storage handlers.
+
+The same menu can check direct MongoDB (6.0, 7, 8.0, 9.0, and `latest`)
+and FerretDB 2 with PostgreSQL DocumentDB (`17`) as separate comparisons.
 
 The checks verify exact documents and counts for four representative WeKan
 card queries, confirm the board index is registered, and check the card
