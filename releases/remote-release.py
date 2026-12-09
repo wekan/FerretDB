@@ -135,6 +135,19 @@ def audit(root, config):
           (' with warnings; release may continue.' if warnings else '; no metadata changes found.'), flush=True)
 
 
+def prepared_ferretdb_version(text, config):
+    if config['kind'] != 'ferretdb' or config['upcoming'] in text.splitlines():
+        return ''
+    first = re.search(r'^## .*$', text, re.M)
+    if not first:
+        return ''
+    match = re.fullmatch(
+        r'## \[(v1\.\d+\.\d+)\]\(https://github\.com/' + re.escape(config['repo']) +
+        r'/releases/tag/\1\) \(\d{4}-\d{2}-\d{2}\)', first.group(),
+    )
+    return match.group(1) if match else ''
+
+
 def notes(root, config, missing=False):
     text = (root / 'CHANGELOG.md').read_text()
     heading = config['upcoming']
@@ -142,12 +155,14 @@ def notes(root, config, missing=False):
         # Completing a release does not require new notes or a new version.
         if re.search(r'^#{1,2} (?:\[)?(?:v\d|main-|[0-9a-f]{40})', text, re.M):
             return text
+    if prepared_ferretdb_version(text, config):
+        heading = re.search(r'^## .*$', text, re.M).group()
     if text.splitlines().count(heading) != 1:
         raise ValueError('CHANGELOG.md must have exactly one ' + heading)
     rest = text.split(heading + '\n', 1)[1]
     body = re.split(r'^#{1,2} (?!#)', rest, maxsplit=1, flags=re.M)[0]
     if not re.search(r'<summary>.*?<a href=|^- \S', body, re.M):
-        raise ValueError('Upcoming must contain real changelog entries before releasing.')
+        raise ValueError('The release section must contain real changelog entries before releasing.')
     return text
 
 
@@ -216,15 +231,20 @@ def prepare_version(root, config, text, missing, requested):
             raise ValueError('Release All Missing needs an existing published release.')
         return version
     if kind == 'ferretdb':
+        prepared = prepared_ferretdb_version(text, config)
+        if prepared in published:
+            raise ValueError('Release ' + prepared + ' is already published; add an Upcoming section for a new release.')
         local = re.findall(r'^## \[(v1\.\d+\.\d+)\]\(https://github.com/wekan/FerretDB/', text, re.M)
         remote_tags = run(root, 'git', 'ls-remote', '--tags', 'origin', 'refs/tags/v1.*')
         remote = re.findall(r'refs/tags/(v1\.\d+\.\d+)(?:\^\{\})?(?:\n|$)', remote_tags)
         versions = [v for v in published + local + remote + run(root, 'git', 'tag', '--list').splitlines()
-                    if re.fullmatch(r'v1\.\d+\.\d+', v)]
+                    if v != prepared and re.fullmatch(r'v1\.\d+\.\d+', v)]
         if not versions:
             raise ValueError('No previous FerretDB v1 version found.')
         newest = max(versions, key=lambda v: tuple(map(int, v[1:].split('.'))))
         version = run(root, 'bash', 'build/ferretdb/next-version.sh', newest)
+        if prepared and prepared != version:
+            raise ValueError('Prepared release ' + prepared + ' does not match the next version ' + version)
     else:
         versions = published + re.findall(r'^# (v\d+) ', text, re.M)
         version = 'v' + str(max([int(v[1:]) for v in versions if re.fullmatch(r'v\d+', v)] + [0]) + 1)
@@ -235,7 +255,7 @@ def prepare_version(root, config, text, missing, requested):
 
 def publish(root, config, text, version, missing):
     branch = config['branch']
-    if not missing:
+    if not missing and not prepared_ferretdb_version(text, config):
         date = datetime.date.today().isoformat()
         if config['kind'] == 'ferretdb':
             heading = f"## [{version}](https://github.com/{config['repo']}/releases/tag/{version}) ({date})"
