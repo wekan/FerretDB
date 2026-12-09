@@ -96,6 +96,14 @@ Dolt 2.8.0, and Oracle 26ai Free came from rolling tags.
 | Oracle Database | 21c XE (21.3), 26ai Free | `oracle` |
 | Microsoft SQL Server | 2017, 2019, 2022, 2025 | `sqlserver` |
 | SAP HANA Express | 2.0 SPS 08 (revision 88, image `2.00.088.00.20251110.1`) | `hana-sql` |
+| Turso Database | Go bindings `v0.8.4`, local database file | `turso` |
+| DuckDB | Go driver `v2.20001.0`, local database file | `duckdb` |
+| libSQL Server | `sqld 0.24.33`, official Docker image | `libsql` |
+
+Turso Database, DuckDB and libSQL Server matched SQLite in all 115
+functional cases. The Turso Cloud handler passed a local HTTPS and bearer
+token test against libSQL Server. Running against the hosted service
+requires a disposable cloud database and a valid token.
 
 SQLite and vanilla PostgreSQL also work with a real Meteor 3 client. The
 remaining backends in the table are experimental. The full build includes the

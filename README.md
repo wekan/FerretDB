@@ -14,7 +14,7 @@ Every platform has two binaries, each with a `<name>.sha256sum` beside it:
 
 | Asset | Handlers |
 | --- | --- |
-| `ferretdb-<arch>`, `ferretdb-<arch>.exe` | all: SQLite, PostgreSQL, MySQL/MariaDB, SAP HANA SQL and Document Store, Oracle, SQL Server, Firebird |
+| `ferretdb-<arch>`, `ferretdb-<arch>.exe` | SQLite, PostgreSQL, MySQL/MariaDB, SAP HANA SQL and Document Store, Oracle, SQL Server, Firebird, libSQL Server, Turso Cloud |
 | `ferretdb-sqlite-<arch>`, `ferretdb-sqlite-<arch>.exe` | SQLite only: smaller, and `--handler` defaults to `sqlite` |
 
 The SQLite-only binary is built with
@@ -123,6 +123,35 @@ existing test instance, set `FERRETDB_HANA_SQL_URL` and run:
 ```sh
 ./build.sh test-hana-sql '^Test(InsertFind|UpdateCommentMethod|DeleteSimple)$'
 ```
+
+## Turso Database, DuckDB, libSQL Server and Turso Cloud
+
+These experimental handlers use the shared BSON SQL storage schema.
+
+| Handler | Binary | Storage connection flag |
+| --- | --- | --- |
+| `turso` | `./build.sh build-turso` → `bin/ferretdb-turso` | `--turso-url=/path/to/turso.db` |
+| `duckdb` | `./build.sh build-duckdb` → `bin/ferretdb-duckdb` | `--duckdb-url=/path/to/duckdb.db` |
+| `libsql` | Full binary | `--libsql-url=http://127.0.0.1:8080` |
+| `turso-cloud` | Full binary | `--turso-cloud-url=libsql://DATABASE-ORG.turso.io` |
+
+The Turso build uses a bundled native Rust library without CGO. DuckDB's
+build requires CGO and a compatible C/C++ toolchain. The remote libSQL and
+Turso Cloud handlers use Go networking and do not load a native engine.
+Use a dedicated database or file for each FerretDB installation. These
+handlers create their own tables and indexes. Use one FerretDB writer per
+storage database or file.
+
+Set `FERRETDB_TURSO_CLOUD_AUTH_TOKEN` for Turso Cloud. For an authenticated
+self-hosted libSQL endpoint, set `FERRETDB_LIBSQL_AUTH_TOKEN`. Supply tokens
+as environment variables. The [official libSQL Docker image](https://github.com/tursodatabase/libsql/blob/main/docs/DOCKER.md)
+can be used for a local test.
+
+In the WeKan checkout, run `./build.sh test-db turso,duckdb,libsql` to test
+both native builds and a temporary libSQL Docker instance. To test managed
+Turso Cloud, set `FERRETDB_TURSO_CLOUD_URL` and
+`FERRETDB_TURSO_CLOUD_AUTH_TOKEN` for a disposable database, then run
+`./build.sh test-db turso-cloud`.
 
 ## IBM driver compatibility probes
 

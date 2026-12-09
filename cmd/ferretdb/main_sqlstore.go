@@ -16,8 +16,20 @@
 
 package main
 
+import "github.com/FerretDB/FerretDB/internal/handler/registry"
+
 func init() {
 	handlerFlags["hana-sql"] = &hanaSQLFlags
+	handlerFlags["libsql"] = &libSQLFlags
+	handlerFlags["turso-cloud"] = &tursoCloudFlags
+	for _, name := range registry.Handlers() {
+		switch name {
+		case "turso":
+			handlerFlags[name] = &tursoFlags
+		case "duckdb":
+			handlerFlags[name] = &duckDBFlags
+		}
+	}
 	handlerFlags["firebird"] = &firebirdFlags
 	handlerFlags["oracle"] = &oracleFlags
 	handlerFlags["sqlserver"] = &sqlServerFlags

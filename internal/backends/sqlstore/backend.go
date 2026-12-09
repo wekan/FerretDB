@@ -97,8 +97,22 @@ func (b *backend) ListDatabases(ctx context.Context, params *backends.ListDataba
 }
 
 func (b *backend) DropDatabase(ctx context.Context, params *backends.DropDatabaseParams) error {
-	c := catalog{db: b.db, dialect: b.dialect}
-	return c.dropDatabase(ctx, params.Name)
+	return b.updateCatalog(ctx, func(c catalog) error { return c.dropDatabase(ctx, params.Name) })
+}
+
+func (b *backend) updateCatalog(ctx context.Context, update func(catalog) error) error {
+	if !b.dialect.explicitCascades() {
+		return update(catalog{db: b.db, dialect: b.dialect})
+	}
+	tx, err := b.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := update(catalog{db: tx, dialect: b.dialect}); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 type database struct {
@@ -140,8 +154,7 @@ func (d *database) CreateCollection(ctx context.Context, params *backends.Create
 }
 
 func (d *database) DropCollection(ctx context.Context, params *backends.DropCollectionParams) error {
-	c := catalog{db: d.b.db, dialect: d.b.dialect}
-	return c.dropCollection(ctx, d.name, params.Name)
+	return d.b.updateCatalog(ctx, func(c catalog) error { return c.dropCollection(ctx, d.name, params.Name) })
 }
 
 func (d *database) RenameCollection(ctx context.Context, params *backends.RenameCollectionParams) error {

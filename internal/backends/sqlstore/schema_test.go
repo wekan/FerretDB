@@ -21,6 +21,8 @@ import (
 	"database/sql"
 	"fmt"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -50,6 +52,30 @@ func TestOracleDDLVersion(t *testing.T) {
 
 func TestHANA(t *testing.T) {
 	testSchema(t, HANA, "FERRETDB_HANA_SQL_URL")
+}
+
+func TestTurso(t *testing.T) {
+	if !slices.Contains(sql.Drivers(), "turso") {
+		t.Skip("build with ferretdb_turso")
+	}
+	t.Setenv("FERRETDB_TURSO_URL", filepath.Join(t.TempDir(), "turso.db"))
+	testSchema(t, Turso, "FERRETDB_TURSO_URL")
+}
+
+func TestDuckDB(t *testing.T) {
+	if !slices.Contains(sql.Drivers(), "duckdb") {
+		t.Skip("build with ferretdb_duckdb")
+	}
+	t.Setenv("FERRETDB_DUCKDB_URL", filepath.Join(t.TempDir(), "duckdb.db"))
+	testSchema(t, DuckDB, "FERRETDB_DUCKDB_URL")
+}
+
+func TestLibSQL(t *testing.T) {
+	testSchema(t, LibSQL, "FERRETDB_LIBSQL_URL")
+}
+
+func TestTursoCloud(t *testing.T) {
+	testSchema(t, TursoCloud, "FERRETDB_TURSO_CLOUD_URL")
 }
 
 func TestOracle(t *testing.T) {
@@ -221,6 +247,12 @@ func testDocuments(t *testing.T, ctx context.Context, c *collection) {
 		makeDoc("c", "rollback"),
 		makeDoc("b", "duplicate"),
 	}})
+	require.True(t, backends.ErrorCodeIs(err, backends.ErrorCodeInsertDuplicateID), "%v", err)
+
+	unique := backends.IndexInfo{Name: "unique_text", Unique: true, Key: []backends.IndexKeyPair{{Field: "text"}}}
+	_, err = c.CreateIndexes(ctx, &backends.CreateIndexesParams{Indexes: []backends.IndexInfo{unique}})
+	require.NoError(t, err)
+	_, err = c.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{makeDoc("c", "first")}})
 	require.True(t, backends.ErrorCodeIs(err, backends.ErrorCodeInsertDuplicateID), "%v", err)
 
 	count, err := c.CountAll(ctx, nil)

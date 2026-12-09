@@ -64,9 +64,13 @@ type NewHandlerOpts struct {
 	// for `mysql` handler
 	MySQLURL string
 
-	OracleURL    string
-	SQLServerURL string
-	FirebirdURL  string
+	OracleURL     string
+	SQLServerURL  string
+	TursoURL      string
+	DuckDBURL     string
+	LibSQLURL     string
+	TursoCloudURL string
+	FirebirdURL   string
 
 	TestOpts
 
@@ -112,7 +116,7 @@ func Handlers() []string {
 	res := make([]string, 0, len(registry))
 
 	// double check registered names and return them in the right order
-	for _, h := range []string{"postgresql", "sqlite", "hana", "mysql", "oracle", "sqlserver", "firebird", "hana-sql"} {
+	for _, h := range []string{"postgresql", "sqlite", "hana", "mysql", "oracle", "sqlserver", "firebird", "turso", "duckdb", "libsql", "turso-cloud", "hana-sql"} {
 		if _, ok := registry[h]; !ok {
 			continue
 		}

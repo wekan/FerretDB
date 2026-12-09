@@ -433,9 +433,9 @@ func (d Dialect) documentLength() string {
 	switch d {
 	case SQLServer:
 		return "DATALENGTH(d.document)"
-	case Firebird:
+	case Firebird, DuckDB:
 		return "OCTET_LENGTH(d.document)"
-	case HANA:
+	case HANA, Turso, LibSQL, TursoCloud:
 		return "LENGTH(d.document)"
 	}
 	return "DBMS_LOB.GETLENGTH(d.document)"

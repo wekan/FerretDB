@@ -26,12 +26,13 @@ import (
 )
 
 type uniqueIndex struct {
-	key    [32]byte
+	key    []byte
 	fields []types.Path
 }
 
 func makeUniqueIndex(index backends.IndexInfo) (uniqueIndex, error) {
-	result := uniqueIndex{key: sha256.Sum256([]byte(index.Name))}
+	key := sha256.Sum256([]byte(index.Name))
+	result := uniqueIndex{key: key[:]}
 	for _, field := range index.Key {
 		path, err := types.NewPathFromString(field.Field)
 		if err != nil {
@@ -74,7 +75,7 @@ func (c *collection) putUniqueKeys(ctx context.Context, tx *sql.Tx, id int64, do
 		if value == nil {
 			continue
 		}
-		if _, err := tx.ExecContext(ctx, query, id, index.key[:], value, documentKey); err != nil {
+		if _, err := tx.ExecContext(ctx, query, id, index.key, value, documentKey); err != nil {
 			return err
 		}
 	}

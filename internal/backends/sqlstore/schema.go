@@ -20,11 +20,14 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net/url"
+	"os"
 	"strconv"
 	"strings"
 
 	_ "github.com/microsoft/go-mssqldb"
 	goora "github.com/sijms/go-ora/v2"
+	"github.com/tursodatabase/libsql-client-go/libsql"
 )
 
 // Dialect identifies the SQL syntax used by the storage engine.
@@ -35,6 +38,10 @@ const (
 	SQLServer
 	Firebird
 	HANA
+	Turso
+	LibSQL
+	TursoCloud
+	DuckDB
 )
 
 // Open connects using the dialect's native driver and initializes storage.
@@ -49,11 +56,45 @@ func (d Dialect) Open(ctx context.Context, uri string) (*sql.DB, error) {
 		driver = "firebirdsql"
 	case HANA:
 		driver = "hdb"
+	case Turso:
+		driver = "turso"
+	case LibSQL, TursoCloud:
+		driver = "libsql"
+	case DuckDB:
+		driver = "duckdb"
 	default:
 		return nil, errors.New("unsupported SQL dialect")
 	}
 
-	db, err := sql.Open(driver, uri)
+	var db *sql.DB
+	var err error
+	if driver == "libsql" {
+		parsed, parseErr := url.Parse(uri)
+		if parseErr != nil || parsed.Host == "" || parsed.User != nil {
+			return nil, errors.New("expected a remote libSQL URL without credentials")
+		}
+		token := os.Getenv("FERRETDB_LIBSQL_AUTH_TOKEN")
+		if d == TursoCloud {
+			if parsed.Scheme != "libsql" && parsed.Scheme != "https" && parsed.Scheme != "wss" {
+				return nil, errors.New("Turso Cloud requires a TLS URL")
+			}
+			token = os.Getenv("FERRETDB_TURSO_CLOUD_AUTH_TOKEN")
+			if token == "" {
+				return nil, errors.New("FERRETDB_TURSO_CLOUD_AUTH_TOKEN is required")
+			}
+		}
+		var options []libsql.Option
+		if token != "" {
+			options = append(options, libsql.WithAuthToken(token))
+		}
+		connector, connectorErr := libsql.NewConnector(uri, options...)
+		if connectorErr != nil {
+			return nil, connectorErr
+		}
+		db = sql.OpenDB(connector)
+	} else {
+		db, err = sql.Open(driver, uri)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -79,7 +120,7 @@ func (d Dialect) bind(position int) string {
 		return fmt.Sprintf(":%d", position)
 	case SQLServer:
 		return fmt.Sprintf("@p%d", position)
-	case Firebird, HANA:
+	case Firebird, HANA, Turso, LibSQL, TursoCloud, DuckDB:
 		return "?"
 	default:
 		panic("unsupported SQL dialect")
@@ -89,7 +130,7 @@ func (d Dialect) bind(position int) string {
 // limitRows limits a query whose order is already specified.
 func (d Dialect) limitRows(count string) string {
 	switch d {
-	case HANA:
+	case HANA, Turso, LibSQL, TursoCloud, DuckDB:
 		return " LIMIT " + count
 	case SQLServer:
 		return " OFFSET 0 ROWS FETCH NEXT " + count + " ROWS ONLY"
@@ -110,6 +151,8 @@ type schemaStatement struct {
 
 func (d Dialect) schemaStatements() ([]schemaStatement, error) {
 	switch d {
+	case Turso, LibSQL, TursoCloud, DuckDB:
+		return d.portableSchema(), nil
 	case Oracle:
 		return []schemaStatement{
 			{name: "ferret_databases", kind: "TABLE", sql: `CREATE TABLE IF NOT EXISTS ferret_databases (
@@ -438,4 +481,37 @@ func hanaStorageObjectExists(ctx context.Context, db *sql.DB, stmt schemaStateme
 	var count int
 	err := db.QueryRowContext(ctx, query, strings.ToUpper(stmt.name)).Scan(&count)
 	return count != 0, err
+}
+
+func (d Dialect) explicitCascades() bool {
+	return d == DuckDB || d == Turso || d == LibSQL || d == TursoCloud
+}
+
+func (d Dialect) portableSchema() []schemaStatement {
+	id := "INTEGER PRIMARY KEY AUTOINCREMENT"
+	var statements []schemaStatement
+	if d == DuckDB {
+		id = "BIGINT PRIMARY KEY DEFAULT nextval('%s')"
+		statements = append(statements,
+			schemaStatement{sql: "CREATE SEQUENCE IF NOT EXISTS ferret_collection_ids"},
+			schemaStatement{sql: "CREATE SEQUENCE IF NOT EXISTS ferret_record_ids"})
+	}
+	identity := func(sequence string) string {
+		if d == DuckDB {
+			return fmt.Sprintf(id, sequence)
+		}
+		return id
+	}
+	return append(statements,
+		schemaStatement{sql: "CREATE TABLE IF NOT EXISTS ferret_databases (database_name BLOB PRIMARY KEY NOT NULL)"},
+		schemaStatement{sql: "CREATE TABLE IF NOT EXISTS ferret_collections (collection_id " + identity("ferret_collection_ids") +
+			", database_name BLOB NOT NULL, collection_name BLOB NOT NULL, options BLOB NOT NULL, UNIQUE (database_name, collection_name))"},
+		schemaStatement{sql: "CREATE TABLE IF NOT EXISTS ferret_documents (record_id " + identity("ferret_record_ids") +
+			", collection_id BIGINT NOT NULL, document_key BLOB NOT NULL, document BLOB NOT NULL, UNIQUE (collection_id, document_key))"},
+		schemaStatement{sql: "CREATE TABLE IF NOT EXISTS ferret_indexes (collection_id BIGINT NOT NULL, index_key BLOB NOT NULL, equality_field BLOB, definition BLOB NOT NULL, PRIMARY KEY (collection_id, index_key))"},
+		schemaStatement{sql: "CREATE TABLE IF NOT EXISTS ferret_unique_keys (collection_id BIGINT NOT NULL, index_key BLOB NOT NULL, value_key BLOB NOT NULL, document_key BLOB NOT NULL, PRIMARY KEY (collection_id, index_key, value_key))"},
+		schemaStatement{sql: "CREATE TABLE IF NOT EXISTS ferret_equality_keys (collection_id BIGINT NOT NULL, index_key BLOB NOT NULL, value_key BLOB NOT NULL, document_key BLOB NOT NULL, PRIMARY KEY (collection_id, index_key, value_key, document_key))"},
+		schemaStatement{sql: "CREATE INDEX IF NOT EXISTS ferret_documents_natural ON ferret_documents (collection_id, record_id)"},
+		schemaStatement{sql: "CREATE INDEX IF NOT EXISTS ferret_unique_by_document ON ferret_unique_keys (collection_id, document_key)"},
+		schemaStatement{sql: "CREATE INDEX IF NOT EXISTS ferret_eq_by_document ON ferret_equality_keys (collection_id, document_key)"})
 }

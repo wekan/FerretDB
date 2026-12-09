@@ -18,7 +18,9 @@ package registry
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/FerretDB/FerretDB/internal/backends/sqlstore"
@@ -29,6 +31,14 @@ import (
 
 func init() {
 	registry["hana-sql"] = newSQLHandler("hana-sql", sqlstore.HANA, func(opts *NewHandlerOpts) string { return opts.HANASQLURL })
+	if slices.Contains(sql.Drivers(), "turso") {
+		registry["turso"] = newSQLHandler("turso", sqlstore.Turso, func(opts *NewHandlerOpts) string { return opts.TursoURL })
+	}
+	if slices.Contains(sql.Drivers(), "duckdb") {
+		registry["duckdb"] = newSQLHandler("duckdb", sqlstore.DuckDB, func(opts *NewHandlerOpts) string { return opts.DuckDBURL })
+	}
+	registry["libsql"] = newSQLHandler("libsql", sqlstore.LibSQL, func(opts *NewHandlerOpts) string { return opts.LibSQLURL })
+	registry["turso-cloud"] = newSQLHandler("turso-cloud", sqlstore.TursoCloud, func(opts *NewHandlerOpts) string { return opts.TursoCloudURL })
 	registry["firebird"] = newSQLHandler("firebird", sqlstore.Firebird, func(opts *NewHandlerOpts) string { return opts.FirebirdURL })
 	registry["oracle"] = newSQLHandler("oracle", sqlstore.Oracle, func(opts *NewHandlerOpts) string { return opts.OracleURL })
 	registry["sqlserver"] = newSQLHandler("sqlserver", sqlstore.SQLServer, func(opts *NewHandlerOpts) string { return opts.SQLServerURL })

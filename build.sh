@@ -7,6 +7,8 @@
 #   ./build.sh <command>    # run one action non-interactively, e.g.:
 #   ./build.sh deps | build | run | goenv | unit | lint | docker | clean
 #   ./build.sh build-enterprise-sql    # build with Oracle and SQL Server handlers
+#   ./build.sh build-turso            # build the optional Turso Database handler
+#   ./build.sh build-duckdb           # build the optional DuckDB handler (CGO)
 #   ./build.sh build-sqlite            # SQLite-only build -> bin/ferretdb-sqlite
 #   ./build.sh no-lfs                  # fail if anything is stored in Git LFS (also part of lint)
 #   ./build.sh telemetry-check       # review source and run no-network behavior tests
@@ -175,7 +177,7 @@ act_telemetry_check() {
 
 act_build() {
   act_telemetry_check || return 1
-  info "Building FerretDB (all database handlers) -> bin/ferretdb ..."
+  info "Building FerretDB (portable handlers) -> bin/ferretdb ..."
   mkdir -p bin
   # Same build tag as the release build below, so a local binary answers the same
   # --handler values the released ones do.
@@ -194,6 +196,16 @@ act_build_enterprise_sql() {
     return 1
   }
   info "Built bin/ferretdb-enterprise-sql"
+}
+
+# Optional native engines are built separately from portable release binaries.
+act_build_native_sql() {
+  local name="$1" cgo="$2"
+  act_telemetry_check || return 1
+  mkdir -p bin
+  CGO_ENABLED="$cgo" go build -mod=readonly -tags "ferretdb_hana,ferretdb_enterprise_sql,ferretdb_$name" \
+    -o "bin/ferretdb-$name" ./cmd/ferretdb || return 1
+  python3 "$ROOT/build/ferretdb/check-telemetry.py" --kind ferretdb "bin/ferretdb-$name"
 }
 
 # The SQLite-only binary the ferretdb-sqlite-<arch> release assets are: the
@@ -909,7 +921,7 @@ menu() {
     printf "\n${B}FerretDB v1 (SQLite) — build.sh${N}\n"
     cat <<EOF
   1) Install dependencies         (go mod download: root + integration + tools)
-  2) Build FerretDB               (-> bin/ferretdb, every handler)
+  2) Build FerretDB               (-> bin/ferretdb, portable handlers)
  18) Build FerretDB SQLite-only   (-> bin/ferretdb-sqlite, sqlite handler only)
   3) Run FerretDB                 (SQLite backend on $LISTEN_ADDR)
   4) Tests
@@ -966,6 +978,8 @@ case "${1:-}" in
   telemetry-check) act_telemetry_check ;;
   build)      act_build ;;
   build-sqlite) act_build_sqlite ;;
+  build-turso) act_build_native_sql turso 0 ;;
+  build-duckdb) act_build_native_sql duckdb 1 ;;
   build-enterprise-sql) act_build_enterprise_sql ;;
   run)        act_run ;;
   dist)       act_dist seq ;;

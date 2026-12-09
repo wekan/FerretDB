@@ -155,6 +155,11 @@ func (c catalog) renameCollection(ctx context.Context, database string, params *
 
 func (c catalog) dropCollection(ctx context.Context, database, name string) error {
 	p := c.dialect.bind
+	if c.dialect.explicitCascades() {
+		if err := c.deleteCollectionData(ctx, "database_name = "+p(1)+" AND collection_name = "+p(2), []byte(database), []byte(name)); err != nil {
+			return err
+		}
+	}
 	result, err := c.db.ExecContext(ctx,
 		"DELETE FROM ferret_collections WHERE database_name = "+p(1)+" AND collection_name = "+p(2),
 		[]byte(database), []byte(name),
@@ -163,10 +168,28 @@ func (c catalog) dropCollection(ctx context.Context, database, name string) erro
 }
 
 func (c catalog) dropDatabase(ctx context.Context, database string) error {
+	if c.dialect.explicitCascades() {
+		predicate := "database_name = " + c.dialect.bind(1)
+		if err := c.deleteCollectionData(ctx, predicate, []byte(database)); err != nil {
+			return err
+		}
+		if _, err := c.db.ExecContext(ctx, "DELETE FROM ferret_collections WHERE "+predicate, []byte(database)); err != nil {
+			return err
+		}
+	}
 	result, err := c.db.ExecContext(ctx,
 		"DELETE FROM ferret_databases WHERE database_name = "+c.dialect.bind(1), []byte(database),
 	)
 	return requireAffected(result, err, backends.ErrorCodeDatabaseDoesNotExist)
+}
+
+func (c catalog) deleteCollectionData(ctx context.Context, predicate string, args ...any) error {
+	for _, table := range []string{"ferret_unique_keys", "ferret_equality_keys", "ferret_indexes", "ferret_documents"} {
+		if _, err := c.db.ExecContext(ctx, "DELETE FROM "+table+" WHERE collection_id IN (SELECT collection_id FROM ferret_collections WHERE "+predicate+")", args...); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func requireAffected(result sql.Result, err error, code backends.ErrorCode) error {
@@ -181,6 +204,14 @@ func requireAffected(result sql.Result, err error, code backends.ErrorCode) erro
 }
 
 func isUniqueViolation(err error) bool {
+	if err != nil {
+		message := strings.ToLower(err.Error())
+		if strings.Contains(message, "unique constraint failed:") ||
+			strings.Contains(message, "duplicate key") && strings.Contains(message, "constraint") ||
+			strings.Contains(message, "primary key or unique constraint violation") {
+			return true
+		}
+	}
 	var oracleErr *network.OracleError
 	var sqlServerErr mssql.Error
 	var firebirdErr *firebirdsql.FbError
@@ -226,5 +257,9 @@ func (c catalog) lockCollection(ctx context.Context, database, name string) (int
 
 	var id int64
 	err := c.db.QueryRowContext(ctx, query, []byte(database), []byte(name)).Scan(&id)
+	if err == nil && c.dialect.explicitCascades() {
+		// Make concurrent document mutations and collection drops contend on the catalog row.
+		_, err = c.db.ExecContext(ctx, "UPDATE ferret_collections SET options = options WHERE collection_id = "+p(1), id)
+	}
 	return id, err
 }

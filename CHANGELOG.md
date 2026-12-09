@@ -11,6 +11,11 @@
 
 ### New Features 🎉
 
+- **Add Turso Database, DuckDB, libSQL Server and Turso Cloud handlers.**
+  Both embedded engines use optional builds. The remote handlers are included
+  in the full portable binary. Local Turso Database, DuckDB and libSQL Server
+  matched SQLite in all 115 WeKan functional checks. by @xet7. Thanks to xet7.
+
 - **Add a SQL table handler for SAP HANA Express.** The `hana-sql` handler
   uses the pure-Go SAP driver and ordinary SQL indexes. It matched SQLite
   across all 115 WeKan query cases. The `hana` handler continues to use

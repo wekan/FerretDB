@@ -54,10 +54,14 @@ type Config struct {
 	SQLiteURL string // For example: `file:data/`.
 
 	// These handlers require building with the ferretdb_enterprise_sql tag.
-	OracleURL    string
-	SQLServerURL string
-	FirebirdURL  string
-	HANASQLURL   string
+	OracleURL     string
+	SQLServerURL  string
+	TursoURL      string
+	DuckDBURL     string
+	LibSQLURL     string
+	TursoCloudURL string
+	FirebirdURL   string
+	HANASQLURL    string
 }
 
 // ListenerConfig represents listener configuration.
@@ -133,11 +137,15 @@ func New(config *Config) (*FerretDB, error) {
 
 		PostgreSQLURL: config.PostgreSQLURL,
 
-		SQLiteURL:    config.SQLiteURL,
-		OracleURL:    config.OracleURL,
-		SQLServerURL: config.SQLServerURL,
-		FirebirdURL:  config.FirebirdURL,
-		HANASQLURL:   config.HANASQLURL,
+		SQLiteURL:     config.SQLiteURL,
+		OracleURL:     config.OracleURL,
+		SQLServerURL:  config.SQLServerURL,
+		TursoURL:      config.TursoURL,
+		DuckDBURL:     config.DuckDBURL,
+		LibSQLURL:     config.LibSQLURL,
+		TursoCloudURL: config.TursoCloudURL,
+		FirebirdURL:   config.FirebirdURL,
+		HANASQLURL:    config.HANASQLURL,
 
 		TestOpts: registry.TestOpts{
 			CappedCleanupPercentage: 10,

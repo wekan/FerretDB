@@ -194,6 +194,22 @@ var hanaSQLFlags struct {
 	HANASQLURL string `name:"hana-sql-url" help:"SAP HANA URL for the SQL table storage handler."`
 }
 
+var tursoFlags struct {
+	TursoURL string `name:"turso-url" help:"Database URL or path for the turso handler."`
+}
+
+var duckDBFlags struct {
+	DuckDBURL string `name:"duckdb-url" help:"Database URL or path for the duckdb handler."`
+}
+
+var libSQLFlags struct {
+	LibSQLURL string `name:"libsql-url" help:"Database URL or path for the libsql handler."`
+}
+
+var tursoCloudFlags struct {
+	TursoCloudURL string `name:"turso-cloud-url" help:"Database URL or path for the turso-cloud handler."`
+}
+
 var firebirdFlags struct {
 	FirebirdURL string `name:"firebird-url" help:"Firebird database URL for the firebird handler."`
 }
@@ -601,9 +617,13 @@ func run() {
 
 		MySQLURL: mySQLFlags.MySQLURL,
 
-		OracleURL:    oracleFlags.OracleURL,
-		SQLServerURL: sqlServerFlags.SQLServerURL,
-		FirebirdURL:  firebirdFlags.FirebirdURL,
+		OracleURL:     oracleFlags.OracleURL,
+		SQLServerURL:  sqlServerFlags.SQLServerURL,
+		TursoURL:      tursoFlags.TursoURL,
+		DuckDBURL:     duckDBFlags.DuckDBURL,
+		LibSQLURL:     libSQLFlags.LibSQLURL,
+		TursoCloudURL: tursoCloudFlags.TursoCloudURL,
+		FirebirdURL:   firebirdFlags.FirebirdURL,
 
 		TestOpts: registry.TestOpts{
 			DisablePushdown:         cli.Test.DisablePushdown,

@@ -181,6 +181,13 @@ func (c *collection) DropIndexes(ctx context.Context, params *backends.DropIndex
 		query := "DELETE FROM ferret_indexes WHERE collection_id = " + p(1) + " AND index_key = " + p(2)
 		for _, name := range params.Indexes {
 			key := sha256.Sum256([]byte(name))
+			if c.dialect.explicitCascades() {
+				for _, table := range []string{"ferret_unique_keys", "ferret_equality_keys"} {
+					if _, err := tx.ExecContext(ctx, "DELETE FROM "+table+" WHERE collection_id = "+p(1)+" AND index_key = "+p(2), id, key[:]); err != nil {
+						return err
+					}
+				}
+			}
 			if _, err := tx.ExecContext(ctx, query, id, key[:]); err != nil {
 				return err
 			}
