@@ -65,6 +65,7 @@ type NewHandlerOpts struct {
 
 	OracleURL    string
 	SQLServerURL string
+	FirebirdURL  string
 
 	TestOpts
 
@@ -110,7 +111,7 @@ func Handlers() []string {
 	res := make([]string, 0, len(registry))
 
 	// double check registered names and return them in the right order
-	for _, h := range []string{"postgresql", "sqlite", "hana", "mysql", "oracle", "sqlserver"} {
+	for _, h := range []string{"postgresql", "sqlite", "hana", "mysql", "oracle", "sqlserver", "firebird"} {
 		if _, ok := registry[h]; !ok {
 			continue
 		}

@@ -52,6 +52,10 @@ func TestOracle(t *testing.T) {
 	testSchema(t, Oracle, "FERRETDB_ORACLE_URL")
 }
 
+func TestFirebird(t *testing.T) {
+	testSchema(t, Firebird, "FERRETDB_FIREBIRD_URL")
+}
+
 func TestSQLServer(t *testing.T) {
 	testSchema(t, SQLServer, "FERRETDB_SQLSERVER_URL")
 }

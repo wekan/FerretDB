@@ -14,7 +14,7 @@ Every platform has two binaries, each with a `<name>.sha256sum` beside it:
 
 | Asset | Handlers |
 | --- | --- |
-| `ferretdb-<arch>`, `ferretdb-<arch>.exe` | all: SQLite, PostgreSQL, MySQL/MariaDB, SAP HANA |
+| `ferretdb-<arch>`, `ferretdb-<arch>.exe` | all: SQLite, PostgreSQL, MySQL/MariaDB, SAP HANA, Oracle, SQL Server, Firebird |
 | `ferretdb-sqlite-<arch>`, `ferretdb-sqlite-<arch>.exe` | SQLite only: smaller, and `--handler` defaults to `sqlite` |
 
 The SQLite-only binary is built with
@@ -26,7 +26,7 @@ The SQLite-only binary is built with
 Two images, both multi-arch and both defaulting to SQLite in `/state`:
 `ferretdb` (every handler) and `ferretdb-sqlite` (the SQLite handler only, made
 of the `ferretdb-sqlite-<arch>` binaries). Use `ferretdb-sqlite` unless you need
-PostgreSQL, MySQL, MariaDB or SAP HANA.
+PostgreSQL, MySQL, MariaDB, SAP HANA, Oracle, SQL Server or Firebird.
 
 - [GitHub](https://ghcr.io/wekan/ferretdb-sqlite)
 ```
@@ -69,7 +69,8 @@ made public once after its first release.
 
 # Oracle and SQL Server development builds
 
-Build the experimental handlers with:
+The full binary and image include the experimental Oracle and SQL Server
+handlers. To build a local binary that includes them, run:
 
 ```sh
 ./build.sh build-enterprise-sql
@@ -96,8 +97,36 @@ Point the URL at a dedicated test database before running these commands:
 ./build.sh test-oracle '^Test(InsertFind|UpdateCommentMethod|DeleteSimple)$'
 ```
 
+For Firebird, use `--handler=firebird --firebird-url="$FERRETDB_FIREBIRD_URL"`.
+For example, use
+`firebird://SYSDBA:PASSWORD@localhost:3050/var/lib/firebird/data/ferretdb.fdb`
+with an existing dedicated database. `./build.sh test-firebird` runs the live
+schema and wire tests. The official images tagged `3`, `4`, and `5` are in
+the WeKan database matrix.
+
 The optional Go test regex also selects cases from the existing FerretDB
 integration suite. Use `'.'` to include all integration tests.
+
+## IBM driver compatibility probes
+
+The tools module has opt-in tests for pure-Go DRDA drivers against IBM Db2
+Community Edition and Informix Developer Edition. They require a disposable
+database where the test user can create and drop a table. Set the applicable
+URL and run `./build.sh test-ibm-drivers`.
+
+| URL variable | Driver | Official server image |
+| --- | --- | --- |
+| `FERRETDB_DB2_PROBE_URL` | `github.com/go-db2/go-db2` | `icr.io/db2_community/db2:latest` |
+| `FERRETDB_DB2_DALIBO_PROBE_URL` | `gitlab.com/dalibo/go-drda` | `icr.io/db2_community/db2:latest` |
+| `FERRETDB_INFORMIX_PROBE_URL` | `github.com/go-db2/go-db2` | `icr.io/informix/informix-developer-database:latest` |
+| `FERRETDB_INFORMIX_DALIBO_PROBE_URL` | `gitlab.com/dalibo/go-drda` | `icr.io/informix/informix-developer-database:latest` |
+
+Both drivers connected to Db2 12.1.6. The go-db2 probe could insert and read
+small binary payloads, but larger inserts reported success without a readable
+row. The Dalibo driver rejected table creation. On Informix 15.0.1, go-db2
+could query the catalog but rejected bound writes, and the Dalibo driver
+failed to decode the query reply. These tests are separate from the release
+build and from the supported-backend matrix.
 
 # Roadmap
 

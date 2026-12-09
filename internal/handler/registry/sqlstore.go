@@ -28,6 +28,7 @@ import (
 )
 
 func init() {
+	registry["firebird"] = newSQLHandler("firebird", sqlstore.Firebird, func(opts *NewHandlerOpts) string { return opts.FirebirdURL })
 	registry["oracle"] = newSQLHandler("oracle", sqlstore.Oracle, func(opts *NewHandlerOpts) string { return opts.OracleURL })
 	registry["sqlserver"] = newSQLHandler("sqlserver", sqlstore.SQLServer, func(opts *NewHandlerOpts) string { return opts.SQLServerURL })
 }

@@ -66,7 +66,7 @@ var (
 
 // Other globals.
 var (
-	allBackends = []string{"ferretdb-postgresql", "ferretdb-sqlite", "ferretdb-mysql", "ferretdb-hana", "ferretdb-oracle", "ferretdb-sqlserver", "mongodb"}
+	allBackends = []string{"ferretdb-postgresql", "ferretdb-sqlite", "ferretdb-mysql", "ferretdb-hana", "ferretdb-oracle", "ferretdb-sqlserver", "ferretdb-firebird", "mongodb"}
 )
 
 // SetupOpts represents setup options.

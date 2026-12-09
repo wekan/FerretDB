@@ -22,6 +22,8 @@
 #   ./build.sh test-par [N]            # integration tests, parallel with N workers
 #   ./build.sh test-oracle [regex]    # Oracle live tests (FERRETDB_ORACLE_URL)
 #   ./build.sh test-sqlserver [regex] # SQL Server live tests (FERRETDB_SQLSERVER_URL)
+#   ./build.sh test-firebird [regex]  # Firebird live tests (FERRETDB_FIREBIRD_URL)
+#   ./build.sh test-ibm-drivers        # opt-in Db2/Informix compatibility probes
 #   ./build.sh test-one <Test> [seq|par]   # one integration test (default parallel)
 #
 #   ./build.sh test-db [backend [tag]]     # all databases, or one from test-db-list
@@ -172,11 +174,11 @@ act_telemetry_check() {
 
 act_build() {
   act_telemetry_check || return 1
-  info "Building FerretDB (sqlite, postgresql, mysql, hana handlers) -> bin/ferretdb ..."
+  info "Building FerretDB (all database handlers) -> bin/ferretdb ..."
   mkdir -p bin
   # Same build tag as the release build below, so a local binary answers the same
   # --handler values the released ones do.
-  go build -mod=readonly -tags ferretdb_hana -o bin/ferretdb ./cmd/ferretdb || return 1
+  go build -mod=readonly -tags ferretdb_hana,ferretdb_enterprise_sql -o bin/ferretdb ./cmd/ferretdb || return 1
   python3 "$ROOT/build/ferretdb/check-telemetry.py" --kind ferretdb bin/ferretdb || { rm -f bin/ferretdb; return 1; }
   info "Built bin/ferretdb"
 }
@@ -258,7 +260,7 @@ FERRETDB_DIST_TARGETS=(
 # Every target is built twice, as two release assets:
 #
 #   ferretdb-<arch>[.exe]         every handler: sqlite, postgresql, mysql and
-#                                 hana (-tags ferretdb_hana)
+#                                 hana, oracle, sqlserver and firebird (-tags ferretdb_hana,ferretdb_enterprise_sql)
 #   ferretdb-sqlite-<arch>[.exe]  ONLY the sqlite handler
 #                                 (-tags ferretdb_no_postgresql,ferretdb_no_mysql,
 #                                 no ferretdb_hana): no pgx, MySQL or go-hdb
@@ -272,7 +274,7 @@ FERRETDB_DIST_TARGETS=(
 # attach-finished.sh and release-all-missing.yml, which rebuild the asset name
 # as ferretdb-<entry>, need no list of their own.
 FERRETDB_DIST_VARIANTS=(
-  "ferretdb ferretdb_hana"
+  "ferretdb ferretdb_hana,ferretdb_enterprise_sql"
   "ferretdb-sqlite ferretdb_no_postgresql,ferretdb_no_mysql"
 )
 
@@ -316,11 +318,8 @@ build_ferretdb_variant() {
     return 0
   fi
   # -tags "$tags" from FERRETDB_DIST_VARIANTS. The full build has
-  # ferretdb_hana: the "hana" handler is behind that build tag, so without it
-  # the released binaries answer `--handler=hana` with "unknown handler" - which
-  # is what a client compose file for SAP HANA would hit. go-hdb is pure Go, so
-  # it cross-compiles with CGO_ENABLED=0 like the rest. The SQLite-only build
-  # leaves that tag out and adds ferretdb_no_postgresql,ferretdb_no_mysql.
+  # The full binary enables HANA and the additional SQL drivers. All are
+  # pure Go, so both variants cross-compile with CGO_ENABLED=0.
   # -ldflags "-s -w": no symbol table and no DWARF debug data. The binary was
   # 57.7 MB with them and 40.3 MB without (amd64), in every WeKan bundle, image
   # and snap. A panic still prints a full stack trace with function names: those
@@ -835,6 +834,11 @@ act_test_db() {
   TMPDIR="$wekan/.tools/tmp" WEKAN_LOGDIR="$dir/$mode" WEKAN_DB_SUITE="$mode"     WEKAN_DB_BACKENDS="$backend" WEKAN_DB_IMAGE_TAG="$tag" logged "$dir/$mode/run.log" bash "$wekan/releases/db-conformance.sh"
 }
 
+act_test_ibm_drivers() {
+  ensure_go
+  (cd "$ROOT/tools" && CGO_ENABLED=0 go test -mod=readonly -count=1 -v ./ibm-driver-probe)
+}
+
 tests_menu() {
   local choice name names test_name mode
   local -a backends=()
@@ -853,6 +857,8 @@ tests_menu() {
   7) Telemetry behavior checks
   8) Oracle live tests (FERRETDB_ORACLE_URL)
   9) SQL Server live tests (FERRETDB_SQLSERVER_URL)
+  f) Firebird live tests (FERRETDB_FIREBIRD_URL)
+  i) IBM driver compatibility probes (external test URLs)
   a) Check all databases (SAP HANA requires WEKAN_CONFORMANCE_HANA=1)
   s) Rank database speeds (four queries, three timed passes)
   v) Check a specific Docker image tag
@@ -877,6 +883,8 @@ EOF
       7) test_with_log telemetry act_telemetry_check ;;
       8) test_with_log oracle-live act_test_sqlstore FERRETDB_ORACLE_URL Oracle oracle ;;
       9) test_with_log sqlserver-live act_test_sqlstore FERRETDB_SQLSERVER_URL SQLServer sqlserver ;;
+      f|F) test_with_log firebird-live act_test_sqlstore FERRETDB_FIREBIRD_URL Firebird firebird ;;
+      i|I) test_with_log ibm-driver-probe act_test_ibm_drivers ;;
       a|A) act_test_db quick-check ;;
       s|S) act_test_db quick-speed ;;
       v|V) printf 'Database name: '; read -r name || return 0
@@ -976,6 +984,8 @@ case "${1:-}" in
   test-one)   shift; act_test_one "${1:-}" "${2:-par}" ;;
   test-oracle) act_test_sqlstore FERRETDB_ORACLE_URL Oracle oracle "${2:-}" ;;
   test-sqlserver) act_test_sqlstore FERRETDB_SQLSERVER_URL SQLServer sqlserver "${2:-}" ;;
+  test-firebird) act_test_sqlstore FERRETDB_FIREBIRD_URL Firebird firebird "${2:-}" ;;
+  test-ibm-drivers) test_with_log ibm-driver-probe act_test_ibm_drivers ;;
   unit)       act_unit ;;
   lint)       act_lint ;;
   no-lfs)     act_no_lfs ;;
@@ -983,6 +993,6 @@ case "${1:-}" in
   clean)      act_clean ;;
   goenv)      act_goenv ;;
   -h|--help|help)
-    sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//' ;;
+    sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//' ;;
   *) err "Unknown command: $1"; err "Run '$0 --help' for usage."; exit 2 ;;
 esac

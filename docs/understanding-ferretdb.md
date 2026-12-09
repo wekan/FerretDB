@@ -85,6 +85,7 @@ targets. Check the run summary for pass, failure, and skip results.
 | MariaDB | 10.11, 11.4, 11.8, and `latest` | FerretDB v1 MySQL handler, experimental |
 | SAP HANA Express | 2.00.088.00.20251110.1 | FerretDB v1, experimental |
 | Oracle Database | 21c XE (`21.3.0-xe`) and Free (`latest`) | FerretDB v1 enterprise build, experimental |
+| Firebird | 3.0, 4.0, and 5.0 (official tags `3`, `4`, `5`) | FerretDB v1, experimental |
 | Microsoft SQL Server | 2017, 2019, 2022 and 2025, using each release's `-latest` tag | FerretDB v1 enterprise build, experimental |
 | pgrust | `v0.4-beta` | FerretDB v1 PostgreSQL handler, experimental |
 | TiDB | `latest` | FerretDB v1 MySQL handler, experimental |

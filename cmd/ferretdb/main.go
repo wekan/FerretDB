@@ -190,6 +190,10 @@ var oracleFlags struct {
 	OracleURL string `name:"oracle-url" help:"Oracle Database URL for the oracle handler."`
 }
 
+var firebirdFlags struct {
+	FirebirdURL string `name:"firebird-url" help:"Firebird database URL for the firebird handler."`
+}
+
 var sqlServerFlags struct {
 	SQLServerURL string `name:"sqlserver-url" help:"SQL Server URL for the sqlserver handler."`
 }
@@ -594,6 +598,7 @@ func run() {
 
 		OracleURL:    oracleFlags.OracleURL,
 		SQLServerURL: sqlServerFlags.SQLServerURL,
+		FirebirdURL:  firebirdFlags.FirebirdURL,
 
 		TestOpts: registry.TestOpts{
 			DisablePushdown:         cli.Test.DisablePushdown,

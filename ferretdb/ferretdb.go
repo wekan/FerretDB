@@ -56,6 +56,7 @@ type Config struct {
 	// These handlers require building with the ferretdb_enterprise_sql tag.
 	OracleURL    string
 	SQLServerURL string
+	FirebirdURL  string
 }
 
 // ListenerConfig represents listener configuration.
@@ -134,6 +135,7 @@ func New(config *Config) (*FerretDB, error) {
 		SQLiteURL:    config.SQLiteURL,
 		OracleURL:    config.OracleURL,
 		SQLServerURL: config.SQLServerURL,
+		FirebirdURL:  config.FirebirdURL,
 
 		TestOpts: registry.TestOpts{
 			CappedCleanupPercentage: 10,

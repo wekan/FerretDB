@@ -38,6 +38,14 @@ func TestOracle(t *testing.T) {
 	testSQLHandler(t, &ferretdb.Config{Handler: "oracle", OracleURL: uri})
 }
 
+func TestFirebird(t *testing.T) {
+	uri := os.Getenv("FERRETDB_FIREBIRD_URL")
+	if uri == "" {
+		t.Skip("set FERRETDB_FIREBIRD_URL to a dedicated test database")
+	}
+	testSQLHandler(t, &ferretdb.Config{Handler: "firebird", FirebirdURL: uri})
+}
+
 func TestSQLServer(t *testing.T) {
 	uri := os.Getenv("FERRETDB_SQLSERVER_URL")
 	if uri == "" {

@@ -6,6 +6,13 @@
 
 ### New Features 🎉
 
+- **Add a pure-Go Firebird backend** and test Firebird 3.0, 4.0, and 5.0
+  with native SQL and MongoDB-wire tests. by @xet7. Thanks to xet7.
+
+- **Include every handler in the full release binary and image.** Oracle and
+  SQL Server join SQLite, PostgreSQL, MySQL/MariaDB, SAP HANA, and Firebird. The
+  separate SQLite-only release assets remain available. by @xet7. Thanks to xet7.
+
 - **Add Percona Server and YugabyteDB YSQL to the database test matrix.**
   The tests cover Percona Server 8.0 and 8.4, and YugabyteDB 2025.2 and
   2026.1, through the existing handlers. by @xet7. Thanks to xet7.

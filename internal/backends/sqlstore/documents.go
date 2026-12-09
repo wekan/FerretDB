@@ -435,8 +435,11 @@ func (d Dialect) countRows() string {
 }
 
 func (d Dialect) documentLength() string {
-	if d == SQLServer {
+	switch d {
+	case SQLServer:
 		return "DATALENGTH(d.document)"
+	case Firebird:
+		return "OCTET_LENGTH(d.document)"
 	}
 	return "DBMS_LOB.GETLENGTH(d.document)"
 }
