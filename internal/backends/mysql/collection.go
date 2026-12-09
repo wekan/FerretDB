@@ -19,8 +19,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"sort"
 	"slices"
+	"sort"
 	"strings"
 
 	"github.com/go-sql-driver/mysql"
@@ -74,6 +74,34 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 		}, nil
 	}
 
+	query, fallback, err := c.selectQuery(meta, params)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := p.QueryContext(ctx, query.sql, query.args...)
+	if fallback.sql != "" && unknownColumn(err) {
+		rows, err = p.QueryContext(ctx, fallback.sql, fallback.args...)
+	}
+	if err != nil {
+		return nil, lazyerrors.Error(err)
+	}
+
+	return &backends.QueryResult{
+		Iter: newQueryIterator(ctx, rows, params.OnlyRecordIDs),
+	}, nil
+}
+
+type selectStatement struct {
+	sql            string
+	args           []any
+	filterPushdown bool
+}
+
+// selectQuery builds the SELECT and the retry for tables with older index columns.
+// Explain uses the same SQL, including index narrowing and the legacy fallback.
+func (c *collection) selectQuery(meta *metadata.Collection, params *backends.QueryParams) (
+	query, fallback selectStatement, err error,
+) {
 	q := prepareSelectClause(&selectParams{
 		Schema:        c.dbName,
 		Table:         meta.TableName,
@@ -82,17 +110,14 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 		OnlyRecordIDs: params.OnlyRecordIDs,
 	})
 
-	var where string
-	var args []any
-
-	where, args, err = prepareWhereClauseWith(params.Filter, whereOptions{textJSON: c.r.TextJSON()})
+	where, args, err := prepareWhereClauseWith(params.Filter, whereOptions{textJSON: c.r.TextJSON()})
 	if err != nil {
-		return nil, lazyerrors.Error(err)
+		return query, fallback, lazyerrors.Error(err)
 	}
 
 	sort, sortArgs := prepareOrderByClause(params.Sort)
 
-	build := func(narrow string, narrowArgs []any) (string, []any) {
+	build := func(narrow string, narrowArgs []any) selectStatement {
 		w, a := where, slices.Clone(args)
 		if narrow != "" {
 			if w == "" {
@@ -111,7 +136,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 			a = append(a, params.Limit)
 		}
 
-		return query, a
+		return selectStatement{sql: query, args: a, filterPushdown: w != ""}
 	}
 
 	// The field indexes answer equalities through their generated columns
@@ -141,21 +166,11 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 		narrowArgs = append(narrowArgs, mkArgs...)
 	}
 
-	query, queryArgs := build(narrow, narrowArgs)
-
-	rows, err := p.QueryContext(ctx, query, queryArgs...)
-	if narrow != "" && unknownColumn(err) {
-		query, queryArgs = build("", nil)
-		rows, err = p.QueryContext(ctx, query, queryArgs...)
+	query = build(narrow, narrowArgs)
+	if narrow != "" {
+		fallback = build("", nil)
 	}
-
-	if err != nil {
-		return nil, lazyerrors.Error(err)
-	}
-
-	return &backends.QueryResult{
-		Iter: newQueryIterator(ctx, rows, params.OnlyRecordIDs),
-	}, nil
+	return query, fallback, nil
 }
 
 // InsertAll implements backends.Collection interface.
@@ -420,49 +435,30 @@ func (c *collection) Explain(ctx context.Context, params *backends.ExplainParams
 		}, nil
 	}
 
-	res := new(backends.ExplainResult)
-
-	opts := &selectParams{
-		Schema: c.dbName,
-		Table:  meta.TableName,
-		Capped: meta.Capped(),
+	query, fallback, err := c.selectQuery(meta, &backends.QueryParams{
+		Filter: params.Filter,
+		Sort:   params.Sort,
+		Limit:  params.Limit,
+	})
+	if err != nil {
+		return nil, err
 	}
 
-	q := `EXPLAIN FORMAT=JSON ` + prepareSelectClause(opts)
-
-	where, args, err := prepareWhereClauseWith(params.Filter, whereOptions{textJSON: c.r.TextJSON()})
+	format := c.r.ExplainFormat()
+	plan, err := explainQuery(ctx, p, query, format)
+	if fallback.sql != "" && unknownColumn(err) {
+		query = fallback
+		plan, err = explainQuery(ctx, p, query, format)
+	}
 	if err != nil {
 		return nil, lazyerrors.Error(err)
 	}
 
-	res.FilterPushdown = where != ""
-
-	q += where
-
-	sort, sortArgs := prepareOrderByClause(params.Sort)
-
-	q += sort
-	args = append(args, sortArgs...)
-
-	if params.Limit != 0 {
-		q += ` LIMIT ?`
-		args = append(args, params.Limit)
-		res.LimitPushdown = true
-	}
-
-	var b []byte
-	if err = p.QueryRowContext(ctx, q, args...).Scan(&b); err != nil {
-		return nil, lazyerrors.Error(err)
-	}
-
-	queryPlan, err := unmarshalExplain(b)
-	if err != nil {
-		return nil, lazyerrors.Error(err)
-	}
-
-	res.QueryPlanner = queryPlan
-
-	return res, nil
+	return &backends.ExplainResult{
+		QueryPlanner:   plan,
+		FilterPushdown: query.filterPushdown,
+		LimitPushdown:  params.Limit != 0,
+	}, nil
 }
 
 // Stats implements backends.Collection interface.

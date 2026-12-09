@@ -12,6 +12,10 @@
 
 ### Fixed 🐛
 
+- **Explain the same indexed reads the MySQL backend executes.** Preserve
+  the chosen key in MySQL plans and select compatible plan output for
+  MariaDB, TiDB, and Dolt. by @xet7. Thanks to xet7.
+
 - **Use compatible schema creation SQL on older Oracle Database releases**
   based on the version the server reports. by @xet7. Thanks to xet7.
 

@@ -15,15 +15,129 @@
 package mysql
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"golang.org/x/exp/maps"
 
 	"github.com/FerretDB/FerretDB/internal/types"
+	"github.com/FerretDB/FerretDB/internal/util/fsql"
 	"github.com/FerretDB/FerretDB/internal/util/lazyerrors"
 )
+
+// explainQuery preserves native JSON plans when supported. Some wire-compatible
+// servers only support tabular or text EXPLAIN.
+func explainQuery(ctx context.Context, db *fsql.DB, query selectStatement, format string) (*types.Document, error) {
+	switch format {
+	case "row":
+		return explainRows(ctx, db, "EXPLAIN "+query.sql, query.args)
+	case "TREE":
+		return explainRows(ctx, db, "EXPLAIN FORMAT=TREE "+query.sql, query.args)
+	}
+
+	var raw []byte
+	err := db.QueryRowContext(ctx, "EXPLAIN FORMAT=JSON "+query.sql, query.args...).Scan(&raw)
+	if err != nil {
+		return nil, err
+	}
+	plan, err := unmarshalExplain(raw)
+	if err != nil {
+		return nil, err
+	}
+
+	// MySQL's JSON v2 output can fold a unique lookup into a constant.
+	// The traditional output still exposes the key chosen by the optimizer.
+	if access, _ := plan.GetByPath(types.NewStaticPath("query_plan", "access_type")); access == "rows_fetched_before_execution" {
+		traditional, err := explainRows(ctx, db, "EXPLAIN FORMAT=TRADITIONAL "+query.sql, query.args)
+		if err != nil {
+			return nil, err
+		}
+		plan.Set("traditional", traditional)
+	}
+	return plan, nil
+}
+
+func explainRows(ctx context.Context, db *fsql.DB, query string, args []any) (*types.Document, error) {
+	rows, err := db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	columns, err := rows.Columns()
+	if err != nil {
+		return nil, err
+	}
+	values := make([]sql.NullString, len(columns))
+	dest := make([]any, len(columns))
+	for i := range values {
+		dest[i] = &values[i]
+	}
+
+	plan := types.MakeArray(0)
+	for rows.Next() {
+		if err = rows.Scan(dest...); err != nil {
+			return nil, err
+		}
+		row := types.MakeDocument(len(columns))
+		for i, column := range columns {
+			if values[i].Valid {
+				row.Set(column, values[i].String)
+			} else {
+				row.Set(column, types.Null)
+			}
+		}
+		if explainRowUsesIndex(columns, values) {
+			row.Set("stage", "IXSCAN")
+		}
+		plan.Append(row)
+	}
+	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+	if plan.Len() == 0 {
+		return nil, errors.New("no execution plan returned")
+	}
+	return types.NewDocument("rows", plan)
+}
+
+func explainRowUsesIndex(columns []string, values []sql.NullString) bool {
+	var key, accessType string
+	for i, column := range columns {
+		value := values[i].String
+		switch column {
+		case "key":
+			key = value
+		case "type":
+			accessType = value
+		case "id":
+			// TiDB's tabular plan identifies actual operators in the id column.
+			operator := strings.TrimLeft(value, " ├─└│")
+			for _, name := range []string{"Point_Get", "Batch_Point_Get", "IndexRangeScan", "IndexFullScan"} {
+				if strings.HasPrefix(operator, name+"_") {
+					return true
+				}
+			}
+		case "plan":
+			// Dolt emits an operator tree, one line per row.
+			for _, line := range strings.Split(value, "\n") {
+				if strings.HasPrefix(strings.TrimLeft(line, " ├─└│"), "IndexedTableAccess(") {
+					return true
+				}
+			}
+		}
+	}
+	switch accessType {
+	case "const", "eq_ref", "ref", "ref_or_null", "range", "index", "index_merge", "unique_subquery", "index_subquery":
+		return key != ""
+	default:
+		return false
+	}
+}
 
 // unmarshalExplain unmarshalls the plan from EXPLAIN MySQL command.
 // EXPLAIN result is not sjson, so it cannot be unmarshaled by sjson.Unmarshal.

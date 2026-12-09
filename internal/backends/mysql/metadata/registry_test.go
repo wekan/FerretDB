@@ -493,3 +493,11 @@ func TestLongIndexNames(t *testing.T) {
 		})
 	}
 }
+
+func TestServerExplainFormat(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, "row", serverExplainFormat("8.0.11-TiDB-v7.5.1", ""))
+	assert.Equal(t, "TREE", serverExplainFormat("8.0.31", "Dolt"))
+	assert.Equal(t, "JSON", serverExplainFormat("8.4.0", "MySQL Community Server"))
+	assert.Equal(t, "JSON", serverExplainFormat("13.1.2-MariaDB", "MariaDB Server"))
+}

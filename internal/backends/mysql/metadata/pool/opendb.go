@@ -18,9 +18,10 @@ import (
 	"context"
 	"database/sql"
 	"log/slog"
+	"strings"
 	"time"
 
-	_ "github.com/go-sql-driver/mysql" // register database/sql driver
+	"github.com/go-sql-driver/mysql"
 
 	"github.com/FerretDB/FerretDB/internal/util/fsql"
 	"github.com/FerretDB/FerretDB/internal/util/lazyerrors"
@@ -41,14 +42,35 @@ func openDB(uri string, l *slog.Logger, sp *state.Provider) (*fsql.DB, error) {
 		return nil, lazyerrors.Error(err)
 	}
 
+	if err = db.Ping(); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+
+	// Dolt can close the connection on a prepared EXPLAIN. Let the driver bind
+	// arguments in its text protocol for this server instead.
+	var comment string
+	if err = db.QueryRowContext(context.Background(), `SELECT @@version_comment`).Scan(&comment); err == nil &&
+		strings.HasPrefix(strings.ToLower(comment), "dolt") {
+		_ = db.Close()
+		cfg, parseErr := mysql.ParseDSN(mysqlURL)
+		if parseErr != nil {
+			return nil, parseErr
+		}
+		cfg.InterpolateParams = true
+		db, err = sql.Open("mysql", cfg.FormatDSN())
+		if err != nil {
+			return nil, err
+		}
+		if err = db.Ping(); err != nil {
+			_ = db.Close()
+			return nil, err
+		}
+	}
+
 	db.SetConnMaxIdleTime(1 * time.Minute)
 	db.SetMaxIdleConns(50)
 	db.SetMaxOpenConns(50)
-
-	if err = db.Ping(); err != nil {
-		_ = db.Close()
-		return nil, lazyerrors.Error(err)
-	}
 
 	// set backend version
 	if sp.Get().BackendVersion == "" {

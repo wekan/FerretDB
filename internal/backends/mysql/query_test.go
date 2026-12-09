@@ -15,6 +15,7 @@
 package mysql
 
 import (
+	"database/sql"
 	"fmt"
 	"math"
 	"testing"
@@ -23,6 +24,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/backends/mysql/metadata"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/must"
@@ -355,7 +357,7 @@ func TestPrepareWhereClause(t *testing.T) {
 			// candidate is JSON_EXTRACT(?, '$'), so it must be what the document holds -
 			// a Go bool would otherwise be sent as 1 and never match `true`), the
 			// path of the stored TYPE, and the type name.
-			args: []any{`$."v"`, "1.7976931348623157e+308", `$."$s"."p"."v"."t"`, "double"},
+			args:     []any{`$."v"`, "1.7976931348623157e+308", `$."$s"."p"."v"."t"`, "double"},
 			expected: whereNotEq,
 		},
 		"NeBool": {
@@ -476,5 +478,49 @@ func TestPrepareOrderByClause(t *testing.T) {
 			assert.Equal(t, tc.orderBy, orderBy)
 			assert.Equal(t, tc.args, args)
 		})
+	}
+}
+
+func TestSelectQueryIndexedAndLegacy(t *testing.T) {
+	t.Parallel()
+	c := collection{r: new(metadata.Registry), dbName: "db"}
+	meta := &metadata.Collection{TableName: "cards", Indexes: []metadata.IndexInfo{
+		{Name: "_id_", Key: []metadata.IndexKeyPair{{Field: "_id"}}},
+	}}
+	query, fallback, err := c.selectQuery(meta, &backends.QueryParams{
+		Filter: must.NotFail(types.NewDocument("_id", "first")),
+		Limit:  2,
+	})
+	require.NoError(t, err)
+	id := metadata.QuoteIdent(metadata.SafeColumnName("_id"))
+	assert.Contains(t, query.sql, id+" = ?")
+	assert.NotContains(t, fallback.sql, id)
+	assert.Contains(t, fallback.sql, "JSON_CONTAINS")
+	assert.True(t, query.filterPushdown)
+	assert.True(t, fallback.filterPushdown)
+	assert.EqualValues(t, 2, query.args[len(query.args)-1])
+	assert.EqualValues(t, 2, fallback.args[len(fallback.args)-1])
+}
+
+func TestExplainRowUsesIndex(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		columns []string
+		values  []string
+		indexed bool
+	}{
+		{[]string{"id"}, []string{"  └─Point_Get_5"}, true},
+		{[]string{"id"}, []string{"  └─TableFullScan_5"}, false},
+		{[]string{"plan"}, []string{"Filter\n └─ IndexedTableAccess(tab)"}, true},
+		{[]string{"plan"}, []string{"Filter\n └─ Table(tab)"}, false},
+		{[]string{"type", "key"}, []string{"const", "cards_id"}, true},
+		{[]string{"type", "possible_keys"}, []string{"ALL", "cards_id"}, false},
+		{[]string{"type", "key"}, []string{"const", ""}, false},
+	} {
+		values := make([]sql.NullString, len(tc.values))
+		for i, value := range tc.values {
+			values[i] = sql.NullString{String: value, Valid: value != ""}
+		}
+		assert.Equal(t, tc.indexed, explainRowUsesIndex(tc.columns, values), "%v", tc.values)
 	}
 }

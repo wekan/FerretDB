@@ -86,7 +86,8 @@ type Registry struct {
 	multikey map[string]struct{}
 
 	// textJSON is set for a server that keeps JSON as text (MariaDB); see TextJSON.
-	textJSON bool
+	textJSON      bool
+	explainFormat string
 }
 
 // NewRegistry creates a registry for the MySQL databases with a given base URI.
@@ -157,6 +158,14 @@ func (r *Registry) getPool(ctx context.Context) (*fsql.DB, error) {
 	if err = p.QueryRowContext(ctx, `SELECT VERSION()`).Scan(&version); err == nil {
 		r.textJSON = strings.Contains(strings.ToLower(version), "mariadb")
 	}
+
+	// The wire-compatible servers expose different server identifiers.
+	// Dolt advertises a MySQL version number and identifies itself in the comment.
+	var versionComment string
+	if !strings.Contains(strings.ToLower(version), "tidb") {
+		_ = p.QueryRowContext(ctx, `SELECT @@version_comment`).Scan(&versionComment)
+	}
+	r.explainFormat = serverExplainFormat(version, versionComment)
 
 	r.colls = make(map[string]map[string]*Collection, len(dbNames))
 	for _, dbName := range dbNames {
@@ -1272,4 +1281,23 @@ func (r *Registry) TextJSON() bool {
 	defer r.rw.RUnlock()
 
 	return r.textJSON
+}
+
+// ExplainFormat returns the native execution-plan format for the server.
+func (r *Registry) ExplainFormat() string {
+	r.rw.RLock()
+	defer r.rw.RUnlock()
+
+	return r.explainFormat
+}
+
+func serverExplainFormat(version, comment string) string {
+	switch {
+	case strings.Contains(strings.ToLower(version), "tidb"):
+		return "row"
+	case strings.HasPrefix(strings.ToLower(comment), "dolt"):
+		return "TREE"
+	default:
+		return "JSON"
+	}
 }
