@@ -2,19 +2,15 @@
 
 <!-- markdownlint-disable MD024 MD034 -->
 
-## [v1.120.0](https://github.com/wekan/FerretDB/releases/tag/v1.120.0) (2026-12-09)
-
-### Documentation 📄
-
-- **Document the database versions that passed live WeKan checks**, including
-  the versions behind rolling Docker tags. by @xet7. Thanks to xet7.
+## Upcoming FerretDB release
 
 ### New Features 🎉
 
 - **Add Turso Database, DuckDB, libSQL Server and Turso Cloud handlers.**
   Both embedded engines use optional builds. The remote handlers are included
   in the full portable binary. Local Turso Database, DuckDB and libSQL Server
-  matched SQLite in all 115 WeKan functional checks. by @xet7. Thanks to xet7.
+  matched SQLite in all 115 WeKan functional checks. The Turso Cloud handler
+  passed a local HTTPS and bearer-token test. by @xet7. Thanks to xet7.
 
 - **Add a SQL table handler for SAP HANA Express.** The `hana-sql` handler
   uses the pure-Go SAP driver and ordinary SQL indexes. It matched SQLite
@@ -24,16 +20,21 @@
 - **Add a pure-Go Firebird backend** and test Firebird 3.0, 4.0, and 5.0
   with native SQL and MongoDB-wire tests. by @xet7. Thanks to xet7.
 
-- **Include every handler in the full release binary and image.** Oracle and
-  SQL Server join SQLite, PostgreSQL, MySQL/MariaDB, SAP HANA, and Firebird. The
-  separate SQLite-only release assets remain available. by @xet7. Thanks to xet7.
+- **Include Oracle Database, SQL Server and Firebird in the full portable
+  release binary and image.** The separate SQLite-only release assets remain
+  available. by @xet7. Thanks to xet7.
 
 - **Add Percona Server and YugabyteDB YSQL to the database test matrix.**
   The tests cover Percona Server 8.0 and 8.4, and YugabyteDB 2025.2 and
-  2026.1, through the existing handlers. by @xet7. Thanks to xet7.
+  2026.1. The PostgreSQL handler uses JSON text expressions for YugabyteDB
+  indexes and preserves the JSONB filter for exact matches. by @xet7. Thanks to xet7.
 
 - **Add a Tests submenu and database version matrix** for checking queries,
   measuring speed, and streaming build and test output into timestamped logs.
+  by @xet7. Thanks to xet7.
+
+- **Add opt-in pure-Go driver probes for IBM Db2 and Informix.** The probes
+  test the official images and expose write compatibility failures.
   by @xet7. Thanks to xet7.
 
 ### Fixed 🐛
@@ -44,6 +45,11 @@
 
 - **Use compatible schema creation SQL on older Oracle Database releases**
   based on the version the server reports. by @xet7. Thanks to xet7.
+
+### Documentation 📄
+
+- **Document the database versions that passed live WeKan checks**, including
+  the versions behind rolling Docker tags. by @xet7. Thanks to xet7.
 
 ## [v1.119.0](https://github.com/wekan/FerretDB/releases/tag/v1.119.0) (2026-12-09)
 
