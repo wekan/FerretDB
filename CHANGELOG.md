@@ -2,6 +2,16 @@
 
 <!-- markdownlint-disable MD024 MD034 -->
 
+## Upcoming FerretDB release
+
+### Fixed 🐛
+
+- **Disable usage telemetry and version-check requests in the Trivy build tool** (#69).
+  by @xet7. Thanks to dependabot and xet7.
+- **Align server and integration test dependency versions** after the updates
+  in #71 and #72 so integration tests exercise the same dependencies as the server.
+  by @xet7. Thanks to dependabot and xet7.
+
 ## [v1.118.0](https://github.com/wekan/FerretDB/releases/tag/v1.118.0) (2026-12-08)
 
 ### New Features 🎉

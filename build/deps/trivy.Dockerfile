@@ -1,2 +1,4 @@
 FROM aquasec/trivy:0.77.0
+ENV TRIVY_DISABLE_TELEMETRY=true \
+    TRIVY_SKIP_VERSION_CHECK=true
 WORKDIR /workdir
