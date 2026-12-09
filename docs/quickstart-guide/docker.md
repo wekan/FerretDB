@@ -15,7 +15,7 @@ three registries:
 | Image | Binary | Handlers |
 | --- | --- | --- |
 | `wekanteam/ferretdb-sqlite`, `quay.io/wekan/ferretdb-sqlite`, `ghcr.io/wekan/ferretdb-sqlite` | `ferretdb-sqlite-<arch>` | SQLite only |
-| `wekanteam/ferretdb`, `quay.io/wekan/ferretdb`, `ghcr.io/wekan/ferretdb` | `ferretdb-<arch>` | All [FerretDB v1 handlers and tested versions](../understanding-ferretdb.md#database-version-test-matrix), plus opt-in SAP HANA |
+| `wekanteam/ferretdb`, `quay.io/wekan/ferretdb`, `ghcr.io/wekan/ferretdb` | `ferretdb-<arch>` | All [FerretDB v1 handlers and tested versions](../understanding-ferretdb.md#database-version-test-matrix) |
 
 Each push is independent, so one registry failing does not block the others. Both
 images default to the **SQLite** backend (`FERRETDB_HANDLER=sqlite`, state in

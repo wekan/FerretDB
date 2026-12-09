@@ -69,12 +69,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 	// The handler rechecks the filter. With a filter we must leave limiting to
 	// the handler because an early limit could hide valid matches.
 	if params.Limit > 0 && params.Filter.Len() == 0 {
-		if c.dialect == SQLServer {
-			query += " OFFSET 0 ROWS FETCH NEXT "
-		} else {
-			query += " FETCH FIRST "
-		}
-		query += p(len(args)+1) + " ROWS ONLY"
+		query += c.dialect.limitRows(p(len(args) + 1))
 		args = append(args, params.Limit)
 	}
 	rows, err := c.db.QueryContext(ctx, query, args...)
@@ -440,6 +435,8 @@ func (d Dialect) documentLength() string {
 		return "DATALENGTH(d.document)"
 	case Firebird:
 		return "OCTET_LENGTH(d.document)"
+	case HANA:
+		return "LENGTH(d.document)"
 	}
 	return "DBMS_LOB.GETLENGTH(d.document)"
 }

@@ -23,6 +23,7 @@
 #   ./build.sh test-oracle [regex]    # Oracle live tests (FERRETDB_ORACLE_URL)
 #   ./build.sh test-sqlserver [regex] # SQL Server live tests (FERRETDB_SQLSERVER_URL)
 #   ./build.sh test-firebird [regex]  # Firebird live tests (FERRETDB_FIREBIRD_URL)
+#   ./build.sh test-hana-sql [regex]  # HANA SQL live tests (FERRETDB_HANA_SQL_URL)
 #   ./build.sh test-ibm-drivers        # opt-in Db2/Informix compatibility probes
 #   ./build.sh test-one <Test> [seq|par]   # one integration test (default parallel)
 #
@@ -985,6 +986,7 @@ case "${1:-}" in
   test-oracle) act_test_sqlstore FERRETDB_ORACLE_URL Oracle oracle "${2:-}" ;;
   test-sqlserver) act_test_sqlstore FERRETDB_SQLSERVER_URL SQLServer sqlserver "${2:-}" ;;
   test-firebird) act_test_sqlstore FERRETDB_FIREBIRD_URL Firebird firebird "${2:-}" ;;
+  test-hana-sql) act_test_sqlstore FERRETDB_HANA_SQL_URL HANA hana-sql "${2:-}" ;;
   test-ibm-drivers) test_with_log ibm-driver-probe act_test_ibm_drivers ;;
   unit)       act_unit ;;
   lint)       act_lint ;;

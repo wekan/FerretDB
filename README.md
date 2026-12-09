@@ -4,7 +4,7 @@ WeKan has been tested with MongoDB 3–9 across WeKan releases.
 
 See the [database version test matrix](docs/understanding-ferretdb.md#database-version-test-matrix)
 for the FerretDB v1 backends and versions that passed live WeKan query and index
-checks, plus the opt-in SAP HANA target and separate MongoDB comparisons.
+checks, including the opt-in SAP HANA Express target and separate MongoDB comparisons.
 
 # Download
 
@@ -14,7 +14,7 @@ Every platform has two binaries, each with a `<name>.sha256sum` beside it:
 
 | Asset | Handlers |
 | --- | --- |
-| `ferretdb-<arch>`, `ferretdb-<arch>.exe` | all: SQLite, PostgreSQL, MySQL/MariaDB, SAP HANA, Oracle, SQL Server, Firebird |
+| `ferretdb-<arch>`, `ferretdb-<arch>.exe` | all: SQLite, PostgreSQL, MySQL/MariaDB, SAP HANA SQL and Document Store, Oracle, SQL Server, Firebird |
 | `ferretdb-sqlite-<arch>`, `ferretdb-sqlite-<arch>.exe` | SQLite only: smaller, and `--handler` defaults to `sqlite` |
 
 The SQLite-only binary is built with
@@ -106,6 +106,23 @@ the WeKan database matrix.
 
 The optional Go test regex also selects cases from the existing FerretDB
 integration suite. Use `'.'` to include all integration tests.
+
+## SAP HANA Express
+
+Use `--handler=hana-sql --hana-sql-url="$FERRETDB_HANA_SQL_URL"` with a
+dedicated HANA schema. Grant the storage user permission to create tables and
+indexes. FerretDB stores BSON in SQL tables and uses ordinary SQL indexes.
+The `hana` handler continues to open existing Document Store collections
+using `--hana-url`. The two handlers use separate storage layouts.
+
+In a WeKan checkout, `./build.sh test-db sap-hana` starts the tested Docker
+image and runs the WeKan query and index checks. This command accepts SAP's
+license at container startup. To run the SQL and MongoDB-wire tests against an
+existing test instance, set `FERRETDB_HANA_SQL_URL` and run:
+
+```sh
+./build.sh test-hana-sql '^Test(InsertFind|UpdateCommentMethod|DeleteSimple)$'
+```
 
 ## IBM driver compatibility probes
 

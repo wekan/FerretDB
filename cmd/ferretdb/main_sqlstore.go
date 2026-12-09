@@ -17,6 +17,7 @@
 package main
 
 func init() {
+	handlerFlags["hana-sql"] = &hanaSQLFlags
 	handlerFlags["firebird"] = &firebirdFlags
 	handlerFlags["oracle"] = &oracleFlags
 	handlerFlags["sqlserver"] = &sqlServerFlags

@@ -30,7 +30,7 @@ PostgreSQL work with a real Meteor 3 client
 ([wekan/wekan#6509](https://github.com/wekan/wekan/issues/6509)).
 The [database version test matrix](understanding-ferretdb.md#database-version-test-matrix)
 lists all versions that passed live WeKan query and index checks. The full
-binary includes the external handlers and opt-in SAP HANA support. The
+binary includes the external handlers, including SAP HANA SQL and Document Store. The
 SQLite-only binary and image carry only the embedded handler.
 
 See our [public roadmap](https://github.com/orgs/FerretDB/projects/2/views/1),

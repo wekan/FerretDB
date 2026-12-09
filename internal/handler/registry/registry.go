@@ -58,7 +58,8 @@ type NewHandlerOpts struct {
 	SQLiteURL string
 
 	// for `hana` handler
-	HANAURL string
+	HANAURL    string
+	HANASQLURL string
 
 	// for `mysql` handler
 	MySQLURL string
@@ -111,7 +112,7 @@ func Handlers() []string {
 	res := make([]string, 0, len(registry))
 
 	// double check registered names and return them in the right order
-	for _, h := range []string{"postgresql", "sqlite", "hana", "mysql", "oracle", "sqlserver", "firebird"} {
+	for _, h := range []string{"postgresql", "sqlite", "hana", "mysql", "oracle", "sqlserver", "firebird", "hana-sql"} {
 		if _, ok := registry[h]; !ok {
 			continue
 		}

@@ -11,6 +11,11 @@
 
 ### New Features 🎉
 
+- **Add a SQL table handler for SAP HANA Express.** The `hana-sql` handler
+  uses the pure-Go SAP driver and ordinary SQL indexes. It matched SQLite
+  across all 115 WeKan query cases. The `hana` handler continues to use
+  Document Store collections. by @xet7. Thanks to xet7.
+
 - **Add a pure-Go Firebird backend** and test Firebird 3.0, 4.0, and 5.0
   with native SQL and MongoDB-wire tests. by @xet7. Thanks to xet7.
 

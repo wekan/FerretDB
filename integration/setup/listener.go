@@ -113,7 +113,7 @@ func setupListener(tb testtb.TB, ctx context.Context, logger *slog.Logger, opts 
 
 	require.Empty(tb, *targetURLF, "-target-url must be empty for in-process FerretDB")
 
-	var handler, oracleURL, sqlServerURL, firebirdURL string
+	var handler, oracleURL, sqlServerURL, firebirdURL, hanaSQLURL string
 
 	switch *targetBackendF {
 	case "ferretdb-postgresql":
@@ -144,7 +144,7 @@ func setupListener(tb testtb.TB, ctx context.Context, logger *slog.Logger, opts 
 		require.NotEmpty(tb, *hanaURLF, "-hana-url must be set for %q", *targetBackendF)
 		handler = "hana"
 
-	case "ferretdb-oracle", "ferretdb-sqlserver", "ferretdb-firebird":
+	case "ferretdb-oracle", "ferretdb-sqlserver", "ferretdb-firebird", "ferretdb-hana-sql":
 		require.Empty(tb, *postgreSQLURLF)
 		require.Empty(tb, *sqliteURLF)
 		require.Empty(tb, *mysqlURLF)
@@ -158,6 +158,10 @@ func setupListener(tb testtb.TB, ctx context.Context, logger *slog.Logger, opts 
 			handler = "sqlserver"
 			sqlServerURL = os.Getenv("FERRETDB_SQLSERVER_URL")
 			require.NotEmpty(tb, sqlServerURL, "set FERRETDB_SQLSERVER_URL")
+		case "ferretdb-hana-sql":
+			handler = "hana-sql"
+			hanaSQLURL = os.Getenv("FERRETDB_HANA_SQL_URL")
+			require.NotEmpty(tb, hanaSQLURL, "set FERRETDB_HANA_SQL_URL")
 		case "ferretdb-firebird":
 			handler = "firebird"
 			firebirdURL = os.Getenv("FERRETDB_FIREBIRD_URL")
@@ -212,6 +216,7 @@ func setupListener(tb testtb.TB, ctx context.Context, logger *slog.Logger, opts 
 		OracleURL:     oracleURL,
 		SQLServerURL:  sqlServerURL,
 		FirebirdURL:   firebirdURL,
+		HANASQLURL:    hanaSQLURL,
 
 		TestOpts: registry.TestOpts{
 			DisablePushdown:         *disablePushdownF,

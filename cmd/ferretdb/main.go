@@ -190,6 +190,10 @@ var oracleFlags struct {
 	OracleURL string `name:"oracle-url" help:"Oracle Database URL for the oracle handler."`
 }
 
+var hanaSQLFlags struct {
+	HANASQLURL string `name:"hana-sql-url" help:"SAP HANA URL for the SQL table storage handler."`
+}
+
 var firebirdFlags struct {
 	FirebirdURL string `name:"firebird-url" help:"Firebird database URL for the firebird handler."`
 }
@@ -592,7 +596,8 @@ func run() {
 
 		SQLiteURL: sqliteFlags.SQLiteURL,
 
-		HANAURL: hanaFlags.HANAURL,
+		HANAURL:    hanaFlags.HANAURL,
+		HANASQLURL: hanaSQLFlags.HANASQLURL,
 
 		MySQLURL: mySQLFlags.MySQLURL,
 

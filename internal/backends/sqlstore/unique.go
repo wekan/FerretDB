@@ -120,11 +120,7 @@ func (c *collection) indexPage(ctx context.Context, tx *sql.Tx, id, after int64)
 	p := c.dialect.bind
 	query := "SELECT record_id, document_key, document FROM ferret_documents WHERE collection_id = " + p(1) +
 		" AND record_id > " + p(2) + " ORDER BY record_id"
-	if c.dialect == SQLServer {
-		query += " OFFSET 0 ROWS FETCH NEXT 64 ROWS ONLY"
-	} else {
-		query += " FETCH FIRST 64 ROWS ONLY"
-	}
+	query += c.dialect.limitRows("64")
 
 	rows, err := tx.QueryContext(ctx, query, id, after)
 	if err != nil {

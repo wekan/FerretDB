@@ -23,6 +23,7 @@ import (
 	"strings"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/SAP/go-hdb/driver"
 	"github.com/google/uuid"
 	mssql "github.com/microsoft/go-mssqldb"
 	"github.com/nakagami/firebirdsql"
@@ -183,9 +184,11 @@ func isUniqueViolation(err error) bool {
 	var oracleErr *network.OracleError
 	var sqlServerErr mssql.Error
 	var firebirdErr *firebirdsql.FbError
+	var hanaErr driver.Error
 	return (errors.As(err, &oracleErr) && oracleErr.ErrCode == 1) ||
 		(errors.As(err, &sqlServerErr) && (sqlServerErr.Number == 2601 || sqlServerErr.Number == 2627)) ||
-		(errors.As(err, &firebirdErr) && firebirdErr.SQLCode == -803)
+		(errors.As(err, &firebirdErr) && firebirdErr.SQLCode == -803) ||
+		(errors.As(err, &hanaErr) && hanaErr.Code() == 301)
 }
 
 func collectionConflict(err error) error {
@@ -215,7 +218,7 @@ func (c catalog) lockCollection(ctx context.Context, database, name string) (int
 	}
 	query += " WHERE database_name = " + p(1) + " AND collection_name = " + p(2)
 	switch c.dialect {
-	case Oracle:
+	case Oracle, HANA:
 		query += " FOR UPDATE"
 	case Firebird:
 		query += " WITH LOCK"

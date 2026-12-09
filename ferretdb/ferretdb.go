@@ -57,6 +57,7 @@ type Config struct {
 	OracleURL    string
 	SQLServerURL string
 	FirebirdURL  string
+	HANASQLURL   string
 }
 
 // ListenerConfig represents listener configuration.
@@ -136,6 +137,7 @@ func New(config *Config) (*FerretDB, error) {
 		OracleURL:    config.OracleURL,
 		SQLServerURL: config.SQLServerURL,
 		FirebirdURL:  config.FirebirdURL,
+		HANASQLURL:   config.HANASQLURL,
 
 		TestOpts: registry.TestOpts{
 			CappedCleanupPercentage: 10,

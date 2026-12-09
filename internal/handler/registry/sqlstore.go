@@ -28,6 +28,7 @@ import (
 )
 
 func init() {
+	registry["hana-sql"] = newSQLHandler("hana-sql", sqlstore.HANA, func(opts *NewHandlerOpts) string { return opts.HANASQLURL })
 	registry["firebird"] = newSQLHandler("firebird", sqlstore.Firebird, func(opts *NewHandlerOpts) string { return opts.FirebirdURL })
 	registry["oracle"] = newSQLHandler("oracle", sqlstore.Oracle, func(opts *NewHandlerOpts) string { return opts.OracleURL })
 	registry["sqlserver"] = newSQLHandler("sqlserver", sqlstore.SQLServer, func(opts *NewHandlerOpts) string { return opts.SQLServerURL })

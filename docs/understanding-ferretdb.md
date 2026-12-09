@@ -61,11 +61,12 @@ MongoDB documents are mapped to rows with a single [JSON1](https://www.sqlite.or
 Those mappings will change as we work on improving compatibility and performance,
 but no breaking changes will be introduced without a major version bump.
 
-### SAP HANA (alpha)
+### SAP HANA
 
-Currently, [we are also working](https://blogs.sap.com/2022/12/13/introduction-to-sap-hana-compatibility-layer-for-mongodb-wire-protocol/)
-with SAP on HANA compatibility.
-It is not officially supported yet.
+The experimental `hana-sql` handler works on SAP HANA Express using SQL row
+tables and ordinary indexes. The `hana` handler uses SAP HANA Document Store
+collections. SAP HANA Express revision 88 rejected native Document Store
+index creation in the live test.
 
 ### Database version test matrix
 
@@ -94,12 +95,12 @@ Dolt 2.8.0, and Oracle 26ai Free came from rolling tags.
 | Firebird | 3.0, 4.0, 5.0 | `firebird` |
 | Oracle Database | 21c XE (21.3), 26ai Free | `oracle` |
 | Microsoft SQL Server | 2017, 2019, 2022, 2025 | `sqlserver` |
+| SAP HANA Express | 2.0 SPS 08 (revision 88, image `2.00.088.00.20251110.1`) | `hana-sql` |
 
 SQLite and vanilla PostgreSQL also work with a real Meteor 3 client. The
 remaining backends in the table are experimental. The full build includes the
-external handlers. SAP HANA Express `2.00.088.00.20251110.1` is an opt-in
-test target and was skipped in these runs. Db2 and Informix have experimental
-driver probes and no storage handlers.
+external handlers. SAP HANA Express remains an opt-in test target. Db2 and
+Informix have experimental driver probes and no storage handlers.
 
 The same menu can check direct MongoDB (6.0, 7, 8.0, 9.0, and `latest`)
 and FerretDB 2 with PostgreSQL DocumentDB (`17`) as separate comparisons.

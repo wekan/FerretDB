@@ -48,6 +48,10 @@ func TestOracleDDLVersion(t *testing.T) {
 	require.ErrorContains(t, err, "unrecognized Oracle version")
 }
 
+func TestHANA(t *testing.T) {
+	testSchema(t, HANA, "FERRETDB_HANA_SQL_URL")
+}
+
 func TestOracle(t *testing.T) {
 	testSchema(t, Oracle, "FERRETDB_ORACLE_URL")
 }
@@ -127,6 +131,9 @@ func testSchema(t *testing.T, dialect Dialect, environment string) {
 	require.NoError(t, err)
 	require.Positive(t, recordID)
 	require.Equal(t, payload, stored)
+	if dialect == HANA {
+		testHANAIndexPlan(t, ctx, db, database, rename.NewName, key[:])
+	}
 
 	require.NoError(t, c.dropCollection(ctx, database, rename.NewName))
 	var documents int
@@ -146,6 +153,46 @@ func testSchema(t *testing.T, dialect Dialect, environment string) {
 	require.Empty(t, databases)
 
 	testDocuments(t, ctx, &collection{db: db, dialect: dialect, database: database, name: "documents"})
+}
+
+// testHANAIndexPlan checks the HANA optimizer for the real lookup query.
+func testHANAIndexPlan(t *testing.T, ctx context.Context, db *sql.DB, database, collection string, key []byte) {
+	t.Helper()
+
+	conn, err := db.Conn(ctx)
+	require.NoError(t, err)
+	defer conn.Close()
+
+	const statement = "FERRET_HANA_LOOKUP"
+	query := fmt.Sprintf(
+		"SELECT d.record_id, d.document"+documentsByDatabase+
+			"X'%X' AND c.collection_name = X'%X' AND d.document_key = X'%X' ORDER BY d.record_id",
+		[]byte(database), []byte(collection), key,
+	)
+	_, err = conn.ExecContext(ctx, "EXPLAIN PLAN SET STATEMENT_NAME = '"+statement+"' FOR "+query)
+	require.NoError(t, err)
+	defer func() {
+		_, err := conn.ExecContext(ctx, "DELETE FROM EXPLAIN_PLAN_TABLE WHERE STATEMENT_NAME = ?", statement)
+		require.NoError(t, err)
+	}()
+
+	rows, err := conn.QueryContext(ctx, "SELECT OPERATOR_NAME, COALESCE(TO_NVARCHAR(OPERATOR_DETAILS), '') FROM EXPLAIN_PLAN_TABLE WHERE STATEMENT_NAME = ? AND TABLE_NAME = 'FERRET_DOCUMENTS'", statement)
+	require.NoError(t, err)
+	defer rows.Close()
+
+	var operators []string
+	var documentKeyIndex bool
+	for rows.Next() {
+		var name, details string
+		require.NoError(t, rows.Scan(&name, &details))
+		name = strings.TrimSpace(name)
+		operators = append(operators, name+": "+details)
+		if (name == "CPBTREE INDEX SEARCH" || name == "CPBTREE INDEX JOIN") && strings.Contains(details, "DOCUMENT_KEY") {
+			documentKeyIndex = true
+		}
+	}
+	require.NoError(t, rows.Err())
+	require.True(t, documentKeyIndex, "HANA lookup plan: %v", operators)
 }
 
 func testDocuments(t *testing.T, ctx context.Context, c *collection) {
