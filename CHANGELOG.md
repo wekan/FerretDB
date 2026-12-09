@@ -39,6 +39,9 @@
 
 ### Fixed 🐛
 
+- **Resume Release All after an interrupted FerretDB release preparation.**
+  Retry the unpublished version using its prepared notes. by @xet7. Thanks to xet7.
+
 - **Explain the same indexed reads the MySQL backend executes.** Preserve
   the chosen key in MySQL plans and select compatible plan output for
   MariaDB, TiDB, and Dolt. by @xet7. Thanks to xet7.
