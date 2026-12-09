@@ -2,15 +2,9 @@
 
 WeKan has been tested with MongoDB 3–9 across WeKan releases.
 
-FerretDB v1 backends tested with WeKan:
-
-- SQLite
-- PostgreSQL
-- MySQL
-- MariaDB
-- SAP HANA
-- SQL Server
-- Oracle
+See the [database version test matrix](docs/understanding-ferretdb.md#database-version-test-matrix)
+for the FerretDB v1 storage backends, version lines, and direct MongoDB
+comparison servers covered by the WeKan checkout's Tests menu.
 
 # Download
 

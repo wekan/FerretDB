@@ -67,6 +67,48 @@ Currently, [we are also working](https://blogs.sap.com/2022/12/13/introduction-t
 with SAP on HANA compatibility.
 It is not officially supported yet.
 
+### Database version test matrix
+
+In a WeKan checkout, open `./build.sh` from `.tools/w/FerretDB` and choose
+**Tests**. The all-database check runs the available entries sequentially.
+Each container image is pulled again for the host architecture. Entries for
+rolling tags use the version the registry currently serves. These are test
+targets. Check the run summary for pass, failure, and skip results.
+
+| Database | Version lines with menu tests | Connection |
+| --- | --- | --- |
+| SQLite | Embedded version selected by `modernc.org/sqlite` in [go.mod](../go.mod) | FerretDB v1 |
+| PostgreSQL | 14, 15, 16, 17, 18, and `latest` | FerretDB v1 |
+| MySQL | 8.0, 8.4, and `latest` | FerretDB v1, experimental |
+| MariaDB | 10.11, 11.4, 11.8, and `latest` | FerretDB v1 MySQL handler, experimental |
+| SAP HANA Express | 2.00.088.00.20251110.1 | FerretDB v1, experimental |
+| Oracle Database | 21c XE (`21.3.0-xe`) and Free (`latest`) | FerretDB v1 enterprise build, experimental |
+| Microsoft SQL Server | 2017, 2019, 2022 and 2025, using each release's `-latest` tag | FerretDB v1 enterprise build, experimental |
+| pgrust | `v0.4-beta` | FerretDB v1 PostgreSQL handler, experimental |
+| TiDB | `latest` | FerretDB v1 MySQL handler, experimental |
+| Dolt SQL Server | `latest` | FerretDB v1 MySQL handler, experimental |
+| MongoDB | 6.0, 7, 8.0, 9.0, and `latest` | Direct MongoDB comparison |
+| FerretDB 2 with DocumentDB | FerretDB tag `2` and PostgreSQL DocumentDB tag `17` | FerretDB 2 comparison |
+
+The checks verify exact documents and counts for four representative WeKan
+card queries, confirm the board index is registered, and check the card
+lookup plan for index use. The speed option times three passes over the same
+four queries on the default image for each database.
+
+Use **Check a specific Docker image tag** or run
+`./build.sh test-db sqlserver 2019-latest` to try another tag from a backend's
+repository. `./build.sh test-db-list` lists the backend names. An explicit tag
+uses that backend's existing startup configuration. Images without a build
+for the host architecture are skipped. Include SAP HANA in a batch by
+setting `WEKAN_CONFORMANCE_HANA=1`. Its image requires SAP's licence and
+about 16 GB of RAM.
+
+FerretDB detects the connected Oracle version and uses schema creation SQL
+compatible with it. SQL Server uses the same storage SQL across the listed
+versions. The test runner records versions reported by the running servers
+where available. Build output, server output, results, and speed rankings
+are saved under `.tools/log/FerretDB/<datetime>/` in WeKan.
+
 ## Documents
 
 Documents are self-describing records containing both data types and a description of the data being stored.

@@ -32,6 +32,22 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestOracleDDLVersion(t *testing.T) {
+	const statement = "CREATE TABLE IF NOT EXISTS example (id NUMBER)"
+	for _, version := range []string{"19.0.0.0.0", "21.0.0.0.0"} {
+		got, err := oracleDDL(statement, version)
+		require.NoError(t, err)
+		require.Equal(t, "CREATE TABLE example (id NUMBER)", got)
+	}
+	for _, version := range []string{"23.0.0.0.0", "26.0.0.0.0"} {
+		got, err := oracleDDL(statement, version)
+		require.NoError(t, err)
+		require.Equal(t, statement, got)
+	}
+	_, err := oracleDDL(statement, "unknown")
+	require.ErrorContains(t, err, "unrecognized Oracle version")
+}
+
 func TestOracle(t *testing.T) {
 	testSchema(t, Oracle, "FERRETDB_ORACLE_URL")
 }

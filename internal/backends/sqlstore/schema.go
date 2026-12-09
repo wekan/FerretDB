@@ -20,6 +20,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	_ "github.com/microsoft/go-mssqldb"
@@ -205,11 +206,35 @@ func (d Dialect) schemaStatements() ([]schemaStatement, error) {
 	}
 }
 
+// oracleDDL uses catalog checks with ordinary CREATE statements on releases
+// that predate Oracle's CREATE IF NOT EXISTS syntax.
+func oracleDDL(statement, version string) (string, error) {
+	major, _, _ := strings.Cut(version, ".")
+	n, err := strconv.Atoi(major)
+	if err != nil {
+		return "", fmt.Errorf("unrecognized Oracle version %q: %w", version, err)
+	}
+	if n < 23 {
+		statement = strings.Replace(statement, " IF NOT EXISTS ", " ", 1)
+	}
+	return statement, nil
+}
+
 // Initialize creates the catalog and document tables in the connected schema.
 func (d Dialect) Initialize(ctx context.Context, db *sql.DB) error {
 	statements, err := d.schemaStatements()
 	if err != nil {
 		return err
+	}
+
+	var oracleVersion string
+	if d == Oracle {
+		err = db.QueryRowContext(ctx,
+			"SELECT version FROM product_component_version WHERE product LIKE 'Oracle Database%' AND ROWNUM = 1",
+		).Scan(&oracleVersion)
+		if err != nil {
+			return fmt.Errorf("detect Oracle Database version: %w", err)
+		}
 	}
 
 	for i, stmt := range statements {
@@ -226,6 +251,10 @@ func (d Dialect) Initialize(ctx context.Context, db *sql.DB) error {
 			}
 			if found != 0 {
 				continue
+			}
+			stmt.sql, err = oracleDDL(stmt.sql, oracleVersion)
+			if err != nil {
+				return err
 			}
 		}
 

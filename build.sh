@@ -24,6 +24,10 @@
 #   ./build.sh test-sqlserver [regex] # SQL Server live tests (FERRETDB_SQLSERVER_URL)
 #   ./build.sh test-one <Test> [seq|par]   # one integration test (default parallel)
 #
+#   ./build.sh test-db [backend [tag]]     # all databases, or one from test-db-list
+#   ./build.sh test-db-list         # database menu choices
+#   ./build.sh test-db-speed [backend] # short benchmark, ranked fastest first
+#
 # Test parallelism can also be set with TEST_PARALLEL=<N> (defaults to CPU count).
 # It self-installs a local Go toolchain under ./.goroot if `go` is not found.
 
@@ -528,53 +532,31 @@ act_unit() {
 # so it must run without a menu and return a meaningful exit code: 0 only when
 # every stage passed.
 act_test_all() {
-  go_env
-
-  # .tools/log/<datetime>/ - the same place every WeKan test run writes, so an
-  # admin looking for the newest test logs finds all stages in one directory. WEKAN_LOGDIR is
-  # set when WeKan's build.sh is driving this, so one run shares one directory.
-  local logdir="${WEKAN_LOGDIR:-}"
-  if [ -z "$logdir" ]; then
-    # Find the WeKan checkout that holds this clone, rather than counting ../.
-    # This repo has moved twice - wekan/FerretDB, then wekan/.tools/FerretDB,
-    # now wekan/.tools/w/FerretDB - and each move changed what "$ROOT/../../log"
-    # pointed at, so a fixed count of ../ quietly writes the logs somewhere no
-    # other test run looks. Walking up until a WeKan checkout is recognised (a
-    # .meteor directory beside a build.sh) keeps working wherever the companion
-    # repos are kept next.
-    local wekan_dir="" d="$ROOT"
-    local _i
-    for _i in 1 2 3 4 5; do
-      d="$(cd "$d/.." 2>/dev/null && pwd)" || break
-      [ -n "$d" ] || break
-      if [ -d "$d/.meteor" ] && [ -f "$d/build.sh" ]; then wekan_dir="$d"; break; fi
-    done
-    local stamp
-    stamp="$(date '+%Y-%m-%d_%H-%M-%S')"
-    if [ -n "$wekan_dir" ]; then
-      # Keep standalone FerretDB runs beside every other WeKan test run.
-      logdir="$wekan_dir/.tools/log/$stamp"
-    else
-      # Not inside a WeKan checkout at all: keep the logs with this repo.
-      logdir="$ROOT/tmp/log/$stamp"
-    fi
+  local logdir
+  logdir="$(test_log_dir)" || return
+  local unit_log="$logdir/ferretdb-unit.log"
+  local vet_log="$logdir/ferretdb-vet.log"
+  local integration_log="$logdir/ferretdb-integration.log"
+  if [ -z "${WEKAN_LOGDIR:-}" ]; then
+    mkdir -p "$logdir/unit" "$logdir/vet" "$logdir/integration" || return
+    unit_log="$logdir/unit/run.log"
+    vet_log="$logdir/vet/run.log"
+    integration_log="$logdir/integration/run.log"
   fi
-  mkdir -p "$logdir" 2>/dev/null || logdir="$ROOT/tmp"
-  logdir="$(cd "$logdir" && pwd)"
 
   local failed=""
 
-  info "=== 1/3 unit tests ===   -> $logdir/ferretdb-unit.log"
-  act_unit 2>&1 | tee "$logdir/ferretdb-unit.log"
-  [ "${PIPESTATUS[0]}" -eq 0 ] || failed="$failed unit"
+  info "=== 1/3 unit tests ===   -> $unit_log"
+  logged "$unit_log" act_unit
+  [ "$?" -eq 0 ] || failed="$failed unit"
 
-  info "=== 2/3 vet ===          -> $logdir/ferretdb-vet.log"
-  { "$ROOT/.github/scripts/test-vet.sh" && act_lint; } 2>&1 | tee "$logdir/ferretdb-vet.log"
-  [ "${PIPESTATUS[0]}" -eq 0 ] || failed="$failed vet"
+  info "=== 2/3 vet ===          -> $vet_log"
+  logged "$vet_log" act_test_vet
+  [ "$?" -eq 0 ] || failed="$failed vet"
 
-  info "=== 3/3 integration tests (SQLite, sequential) === -> $logdir/ferretdb-integration.log"
-  act_test seq 2>&1 | tee "$logdir/ferretdb-integration.log"
-  [ "${PIPESTATUS[0]}" -eq 0 ] || failed="$failed integration"
+  info "=== 3/3 integration tests (SQLite, sequential) === -> $integration_log"
+  logged "$integration_log" act_test seq
+  [ "$?" -eq 0 ] || failed="$failed integration"
 
   if [ -n "$failed" ]; then
     err "FerretDB tests FAILED:$failed  (logs: $logdir/)"
@@ -783,6 +765,135 @@ act_test_sqlstore() {
   fi
 }
 
+# ---- test menu and logs --------------------------------------------------
+wekan_checkout() {
+  local dir="$ROOT"
+  while [ "$dir" != / ]; do
+    if [ -f "$dir/releases/db-conformance.sh" ] && [ -d "$dir/.meteor" ]; then
+      printf '%s\n' "$dir"
+      return 0
+    fi
+    dir="$(dirname "$dir")"
+  done
+  return 1
+}
+
+test_log_dir() {
+  local base stamp
+  if [ -n "${WEKAN_LOGDIR:-}" ]; then
+    mkdir -p "$WEKAN_LOGDIR" && (cd "$WEKAN_LOGDIR" && pwd)
+    return
+  fi
+  if base="$(wekan_checkout)"; then
+    base="$base/.tools/log/FerretDB"
+  else
+    base="$ROOT/tmp/log"
+  fi
+  stamp="$(date '+%Y-%m-%d_%H-%M-%S')"
+  mkdir -p "$base" && mktemp -d "$base/$stamp.XXXXXX"
+}
+
+logged() (
+  set -o pipefail
+  local wekan
+  if wekan="$(wekan_checkout)"; then
+    mkdir -p "$wekan/.tools/tmp" || return
+    export TMPDIR="$wekan/.tools/tmp"
+  fi
+  local log="$1"
+  shift
+  "$@" 2>&1 | tee "$log"
+)
+
+test_with_log() {
+  local kind="$1" dir
+  shift
+  dir="$(test_log_dir)" || return
+  mkdir -p "$dir/$kind" || return
+  info "Logs: $dir/$kind/"
+  logged "$dir/$kind/run.log" "$@"
+}
+
+act_test_vet() {
+  ensure_go
+  "$ROOT/.github/scripts/test-vet.sh" && act_lint
+}
+
+act_test_db() {
+  local mode="$1" backend="${2:-}" tag="${3:-}" wekan dir
+  wekan="$(wekan_checkout)" || {
+    err "Database menu tests require an enclosing WeKan checkout."
+    return 1
+  }
+  if [ "$mode" = --list-backends ]; then
+    WEKAN_DB_SUITE=quick-check bash "$wekan/releases/db-conformance.sh" --list-backends
+    return
+  fi
+  dir="$(test_log_dir)" || return
+  mkdir -p "$dir/$mode" "$wekan/.tools/tmp" || return
+  info "Logs: $dir/$mode/"
+  TMPDIR="$wekan/.tools/tmp" WEKAN_LOGDIR="$dir/$mode" WEKAN_DB_SUITE="$mode"     WEKAN_DB_BACKENDS="$backend" WEKAN_DB_IMAGE_TAG="$tag" logged "$dir/$mode/run.log" bash "$wekan/releases/db-conformance.sh"
+}
+
+tests_menu() {
+  local choice name names test_name mode
+  local -a backends=()
+  if names="$(act_test_db --list-backends)"; then
+    while IFS= read -r name; do backends+=("$name"); done <<< "$names"
+  fi
+  while true; do
+    printf '\nTests\n'
+    cat <<EOF
+  1) All FerretDB tests (unit, vet and sequential integration)
+  2) Unit tests
+  3) Lint / vet
+  4) Integration tests (parallel)
+  5) Integration tests (sequential)
+  6) One integration test
+  7) Telemetry behavior checks
+  8) Oracle live tests (FERRETDB_ORACLE_URL)
+  9) SQL Server live tests (FERRETDB_SQLSERVER_URL)
+  a) Check all databases (SAP HANA requires WEKAN_CONFORMANCE_HANA=1)
+  s) Rank database speeds (four queries, three timed passes)
+  v) Check a specific Docker image tag
+EOF
+    local i
+    for i in "${!backends[@]}"; do
+      printf ' %2d) Check %s\n' "$((i + 10))" "${backends[i]}"
+    done
+    printf '  0) Back\nSelect: '
+    read -r choice || return 0
+    case "$choice" in
+      0|q|Q) return 0 ;;
+      1) act_test_all ;;
+      2) test_with_log unit act_unit ;;
+      3) test_with_log vet act_test_vet ;;
+      4) test_with_log integration act_test par ;;
+      5) test_with_log integration act_test seq ;;
+      6) printf "Test name / regex: "; read -r test_name || return 0
+         printf "Mode - [P]arallel / [s]equential: "; read -r mode || return 0
+         case "$mode" in [sS]*) mode=seq ;; *) mode=par ;; esac
+         test_with_log integration act_test_one "$test_name" "$mode" ;;
+      7) test_with_log telemetry act_telemetry_check ;;
+      8) test_with_log oracle-live act_test_sqlstore FERRETDB_ORACLE_URL Oracle oracle ;;
+      9) test_with_log sqlserver-live act_test_sqlstore FERRETDB_SQLSERVER_URL SQLServer sqlserver ;;
+      a|A) act_test_db quick-check ;;
+      s|S) act_test_db quick-speed ;;
+      v|V) printf 'Database name: '; read -r name || return 0
+           printf 'Docker image tag: '; read -r test_name || return 0
+           act_test_db quick-check "$name" "$test_name" ;;
+      *)
+        for i in "${!backends[@]}"; do
+          if [ "$choice" = "$((i + 10))" ]; then
+            act_test_db quick-check "${backends[i]}"
+            continue 2
+          fi
+        done
+        warn "Unknown option: $choice" ;;
+    esac
+  done
+}
+
 # ---- menu ----------------------------------------------------------------
 menu() {
   while true; do
@@ -792,15 +903,8 @@ menu() {
   2) Build FerretDB               (-> bin/ferretdb, every handler)
  18) Build FerretDB SQLite-only   (-> bin/ferretdb-sqlite, sqlite handler only)
   3) Run FerretDB                 (SQLite backend on $LISTEN_ADDR)
-  4) Run integration tests        — PARALLEL (all tests, $(cpu_count) workers)
-  5) Run integration tests        — SEQUENTIAL (one at a time)
-  6) Run ONE integration test     (enter a Test name / regex, pick par/seq)
-  7) Run unit tests               (./internal/... ./cmd/...)
-  8) Lint / vet
+  4) Tests
   9) Build & run with Docker      (docker compose up --build)
- 16) Run all FerretDB tests      — SEQUENTIAL (unit + vet + integration, one at a
-                                    time; logs to ../log/<datetime>/ with WeKan's,
-                                    and the same thing WeKan's build.sh runs)
  10) Clean build artifacts
  11) Build per-arch binaries      — SEQUENTIAL (all platforms, one at a time)
  12) Build per-arch binaries      — PARALLEL (all platforms at once)
@@ -812,26 +916,17 @@ menu() {
  15) Release All                 (audit, rename Upcoming, commit + push,
                                     then run 13 Release + 14 Docker via GitHub Actions)
  21) Build with Oracle and SQL Server (-> bin/ferretdb-enterprise-sql)
- 19) Run Oracle live tests        (FERRETDB_ORACLE_URL)
- 20) Run SQL Server live tests    (FERRETDB_SQLSERVER_URL)
   g) Show / install Go toolchain
   0) Exit
 EOF
     printf "Select: "
-    read -r choice
+    read -r choice || return 0
     case "$choice" in
       1) act_deps ;;
       2) act_build ;;
       18) act_build_sqlite ;;
       3) act_run ;;
-      4) act_test par ;;
-      5) act_test seq ;;
-      6) printf "Test name / regex (e.g. TestSessions): "; read -r t
-         printf "Mode - [P]arallel / [s]equential: "; read -r m
-         case "$m" in [sS]*) act_test_one "$t" seq ;; *) act_test_one "$t" par ;; esac ;;
-      7) act_unit ;;
-      8) act_lint ;;
-      16) act_test_all ;;
+      4) tests_menu ;;
       9) act_docker ;;
       10) act_clean ;;
       11) act_dist seq ;;
@@ -841,8 +936,6 @@ EOF
       15) act_release_ferretdb ;;
       17) bash "$ROOT/releases/release-all-missing.sh" ;;
       21) act_build_enterprise_sql ;;
-      19) act_test_sqlstore FERRETDB_ORACLE_URL Oracle oracle ;;
-      20) act_test_sqlstore FERRETDB_SQLSERVER_URL SQLServer sqlserver ;;
       g|G) act_goenv ;;
       0|q|Q) info "Bye."; exit 0 ;;
       *) warn "Unknown option: $choice" ;;
@@ -873,6 +966,9 @@ case "${1:-}" in
   docker-release) shift; act_release_docker "${1:-}" ;;
   release-ferretdb|release-all) shift; act_release_ferretdb "$@" ;;
   release-all-missing) shift; bash "$ROOT/releases/release-all-missing.sh" "$@" ;;
+  test-db)    act_test_db quick-check "${2:-}" "${3:-}" ;;
+  test-db-list) act_test_db --list-backends ;;
+  test-db-speed) act_test_db quick-speed "${2:-}" ;;
   test)       act_test par ;;
   test-seq)   act_test seq ;;
   test-all)   act_test_all ;;
@@ -887,6 +983,6 @@ case "${1:-}" in
   clean)      act_clean ;;
   goenv)      act_goenv ;;
   -h|--help|help)
-    sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//' ;;
+    sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//' ;;
   *) err "Unknown command: $1"; err "Run '$0 --help' for usage."; exit 2 ;;
 esac

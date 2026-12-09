@@ -2,6 +2,19 @@
 
 <!-- markdownlint-disable MD024 MD034 -->
 
+## Upcoming FerretDB release
+
+### New Features 🎉
+
+- **Add a Tests submenu and database version matrix** for checking queries,
+  measuring speed, and streaming build and test output into timestamped logs.
+  by @xet7. Thanks to xet7.
+
+### Fixed 🐛
+
+- **Use compatible schema creation SQL on older Oracle Database releases**
+  based on the version the server reports. by @xet7. Thanks to xet7.
+
 ## [v1.119.0](https://github.com/wekan/FerretDB/releases/tag/v1.119.0) (2026-12-09)
 
 ### Fixed 🐛

@@ -36,6 +36,10 @@ backend. SAP HANA needs a binary built with the `ferretdb_hana` build tag; the
 `ferretdb-<arch>` releases of this fork carry it. The `ferretdb-sqlite-<arch>`
 releases and the `ferretdb-sqlite` image carry only the SQLite handler.
 
+Oracle and SQL Server are available in the experimental enterprise build.
+See the [database version test matrix](understanding-ferretdb.md#database-version-test-matrix)
+for the version lines covered by the WeKan checkout's database checks.
+
 See our [public roadmap](https://github.com/orgs/FerretDB/projects/2/views/1),
 a list of [known differences with MongoDB](diff.md),
 and [contributing guidelines](https://github.com/FerretDB/FerretDB/blob/main-v1/CONTRIBUTING.md).
