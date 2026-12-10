@@ -2,6 +2,12 @@
 
 <!-- markdownlint-disable MD024 MD034 -->
 
+## Upcoming FerretDB release
+
+### New Features 🎉
+
+- [Replace duplicate release builds and stop active builds](https://github.com/wekan/FerretDB/commit/e4d44fe48ef4db58e20a28cb306efa948f963568). Thanks to xet7.
+
 ## [v1.121.0](https://github.com/wekan/FerretDB/releases/tag/v1.121.0) (2026-12-09)
 
 ### Fixed 🐛
