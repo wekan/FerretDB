@@ -741,6 +741,7 @@ act_release() {
     printf "Release tag (e.g. v1.25.0; empty = git describe on the runner): "
     read -r version
   fi
+  bash "$ROOT/releases/stop-builds.sh" --wait || return
   trigger_workflow release-all.yml "$version"
 }
 
