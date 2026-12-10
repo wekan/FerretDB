@@ -6,6 +6,8 @@
 
 ### New Features 🎉
 
+- [Stop active builds before dispatching a release](https://github.com/wekan/FerretDB/commit/0e2286cd0d1bf6f8e9043fc2b4f296c82172d95a). Thanks to xet7.
+
 - [Replace duplicate release builds and stop active builds](https://github.com/wekan/FerretDB/commit/e4d44fe48ef4db58e20a28cb306efa948f963568). Thanks to xet7.
 
 ## [v1.121.0](https://github.com/wekan/FerretDB/releases/tag/v1.121.0) (2026-12-09)
