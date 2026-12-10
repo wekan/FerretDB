@@ -54,7 +54,7 @@ env:
 
 concurrency:
   group: ferretdb-release-${{ inputs.version || github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   # Build the per-arch binaries (all platforms) and publish the GitHub Release.

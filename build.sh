@@ -936,6 +936,7 @@ menu() {
  17) Release All Missing         (audit, commit, push and complete release)
  15) Release All                 (audit, rename Upcoming, commit + push,
                                     then run 13 Release + 14 Docker via GitHub Actions)
+ 22) Stop all builds in GitHub Actions
  21) Build with Oracle and SQL Server (-> bin/ferretdb-enterprise-sql)
   g) Show / install Go toolchain
   0) Exit
@@ -956,6 +957,7 @@ EOF
       14) act_release_docker ;;
       15) act_release_ferretdb ;;
       17) bash "$ROOT/releases/release-all-missing.sh" ;;
+      22) bash "$ROOT/releases/stop-builds.sh" ;;
       21) act_build_enterprise_sql ;;
       g|G) act_goenv ;;
       0|q|Q) info "Bye."; exit 0 ;;
@@ -988,6 +990,7 @@ case "${1:-}" in
   release)    shift; act_release "${1:-}" ;;
   docker-release) shift; act_release_docker "${1:-}" ;;
   release-ferretdb|release-all) shift; act_release_ferretdb "$@" ;;
+  stop-builds) shift; bash "$ROOT/releases/stop-builds.sh" "$@" ;;
   release-all-missing) shift; bash "$ROOT/releases/release-all-missing.sh" "$@" ;;
   test-db)    act_test_db quick-check "${2:-}" "${3:-}" ;;
   test-db-list) act_test_db --list-backends ;;
