@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+### Fixed 🐛
+
+- [Build with Go 1.27.5 and x/net 0.64.0](https://github.com/wekan/FerretDB/commit/feb371292c597e229318ac0f3d41ec18a58323c3).
+  The release pins and dependency floor tests track the patched versions. Thanks to xet7.
+
 ### New Features 🎉
 
 - [Stop active builds before dispatching a release](https://github.com/wekan/FerretDB/commit/0e2286cd0d1bf6f8e9043fc2b4f296c82172d95a). Thanks to xet7.
