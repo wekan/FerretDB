@@ -2,6 +2,13 @@
 
 <!-- markdownlint-disable MD024 MD034 -->
 
+## Upcoming FerretDB release
+
+### Other Changes 🤖
+
+- **Document Amazon DocumentDB 8.0 proxy setup and compatibility.** Cover TLS,
+  WeKan Compose, vector search and local test coverage. by @xet7. Thanks to xet7.
+
 ## [v1.123.0](https://github.com/wekan/FerretDB/releases/tag/v1.123.0) (2026-12-15)
 
 ### New Features 🎉

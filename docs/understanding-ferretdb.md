@@ -68,6 +68,13 @@ tables and ordinary indexes. The `hana` handler uses SAP HANA Document Store
 collections. SAP HANA Express revision 88 rejected native Document Store
 index creation in the live test.
 
+### Amazon DocumentDB 8.0
+
+[Amazon DocumentDB 8.0](amazon-documentdb.md) is a managed upstream database
+for FerretDB proxy mode. Traffic goes to the AWS cluster over TLS. Local
+proxy tests cover TLS and wire forwarding. AWS is outside the live WeKan
+test matrix below.
+
 ### Database version test matrix
 
 In a WeKan checkout, open `./build.sh` from `.tools/w/FerretDB` and choose

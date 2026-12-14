@@ -137,21 +137,8 @@ collection using the same server-owned mapping.
 
 ## Amazon DocumentDB
 
-Run FerretDB in proxy mode on a host with network access to the DocumentDB
-cluster. Use the cluster endpoint and the AWS CA bundle to verify the upstream
-TLS connection.
-
-```sh
-ferretdb --mode=proxy \
-  --proxy-addr=CLUSTER_ENDPOINT:27017 \
-  --proxy-tls-ca-file=/path/to/global-bundle.pem
-```
-
-Applications connect to the FerretDB listener with valid DocumentDB credentials.
-Use `directConnection=true` to keep the driver on the proxy and
-`retryWrites=false` for DocumentDB. Configure listener TLS separately if clients
-connect over a network. The proxy uses one upstream connection per client
-connection. Proxy mode does not start a local storage backend.
+See [Amazon DocumentDB 8.0 setup](amazon-documentdb.md) for the proxy command,
+TLS and connection settings.
 
 - DocumentDB 8.0 accepts the supported MongoDB `$vectorSearch` fields directly.
   Create the corresponding HNSW vector index in DocumentDB.

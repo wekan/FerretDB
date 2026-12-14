@@ -33,6 +33,9 @@ lists all versions that passed live WeKan query and index checks. The full
 binary includes the external handlers, including SAP HANA SQL and Document Store. The
 SQLite-only binary and image carry only the embedded handler.
 
+[Amazon DocumentDB 8.0](amazon-documentdb.md) is available as an upstream
+database in proxy mode. The guide covers setup and compatibility.
+
 See [vector search](vector-search.md) for local aggregation and Amazon DocumentDB proxy setup.
 
 See our [public roadmap](https://github.com/orgs/FerretDB/projects/2/views/1),

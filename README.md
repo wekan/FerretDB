@@ -67,6 +67,12 @@ published for it. A repository's first push creates it with the registry's
 default visibility (private on Quay.io and GHCR), so a new image name has to be
 made public once after its first release.
 
+# Amazon DocumentDB 8.0
+
+FerretDB v1 can proxy MongoDB wire traffic to an existing Amazon DocumentDB
+8.0 cluster over verified TLS. See the [setup and compatibility guide](docs/amazon-documentdb.md)
+for connection strings, Docker Compose, vector search and change-stream limits.
+
 # Oracle and SQL Server development builds
 
 The full binary and image include the experimental Oracle and SQL Server

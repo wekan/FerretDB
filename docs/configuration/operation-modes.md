@@ -18,7 +18,9 @@ are processed only by FerretDB and returned to the client.
 ## Proxy
 
 Proxy is another MongoDB-compatible database, accessible from the machine.
-You can specify its connection URL with `--proxy-addr` flag or with the `FERRETDB_PROXY_ADDR` variable.
+You can specify its host and port with `--proxy-addr` flag or with the `FERRETDB_PROXY_ADDR` variable.
+
+For a managed AWS upstream, see the [Amazon DocumentDB 8.0 setup guide](../amazon-documentdb.md).
 
 To forward all requests to proxy and return them to the client, use `proxy` operation mode.
 
