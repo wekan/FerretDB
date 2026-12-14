@@ -10,6 +10,11 @@
   translate MongoDB vector queries for DocumentDB 5.0, and run exact cosine search across
   FerretDB storage backends. by @xet7. Thanks to xet7.
 
+### Other Changes 🤖
+
+- **Document tenant-scoped vector search in Meteor.** Show membership checks,
+  FerretDB prefiltering and DocumentDB collection isolation. by @xet7. Thanks to xet7.
+
 ## [v1.122.0](https://github.com/wekan/FerretDB/releases/tag/v1.122.0) (2026-12-14)
 
 ### Fixed 🐛
