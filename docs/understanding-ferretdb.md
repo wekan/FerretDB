@@ -75,6 +75,13 @@ for FerretDB proxy mode. Traffic goes to the AWS cluster over TLS. Local
 proxy tests cover TLS and wire forwarding. AWS is outside the live WeKan
 test matrix below.
 
+### Azure Cosmos DB for MongoDB (RU)
+
+[Azure Cosmos DB for MongoDB](azure-cosmos-db.md) exposes a MongoDB-compatible
+endpoint. WeKan can be configured to connect directly with polling. The
+generic FerretDB proxy is an option to evaluate. Both paths remain outside
+the live WeKan test matrix.
+
 ### Database version test matrix
 
 In a WeKan checkout, open `./build.sh` from `.tools/w/FerretDB` and choose

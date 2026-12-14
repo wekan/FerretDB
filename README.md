@@ -73,6 +73,12 @@ FerretDB v1 can proxy MongoDB wire traffic to an existing Amazon DocumentDB
 8.0 cluster over verified TLS. See the [setup and compatibility guide](docs/amazon-documentdb.md)
 for connection strings, Docker Compose, vector search and change-stream limits.
 
+# Azure Cosmos DB for MongoDB (RU)
+
+See the [Cosmos DB connection guide](docs/azure-cosmos-db.md) for direct
+Meteor and WeKan configuration and the generic FerretDB proxy option.
+Live Cosmos DB verification is pending.
+
 # Oracle and SQL Server development builds
 
 The full binary and image include the experimental Oracle and SQL Server

@@ -2,6 +2,13 @@
 
 <!-- markdownlint-disable MD024 MD034 -->
 
+## Upcoming FerretDB release
+
+### Other Changes 🤖
+
+- **Document Azure Cosmos DB for MongoDB connection options.** Cover direct
+  WeKan connections, TLS proxy configuration and polling. by @xet7. Thanks to xet7.
+
 ## [v1.124.0](https://github.com/wekan/FerretDB/releases/tag/v1.124.0) (2026-12-15)
 
 ### Other Changes 🤖
