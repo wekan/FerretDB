@@ -195,6 +195,12 @@ func (h *Handler) MsgAggregate(connCtx context.Context, msg *wire.OpMsg) (*wire.
 			)
 		}
 
+		if d.Has("$vectorSearch") && i != 0 {
+			return nil, handlererrors.NewCommandErrorMsgWithArgument(
+				handlererrors.ErrBadValue, "$vectorSearch must be the first stage", "aggregate",
+			)
+		}
+
 		var s aggregations.Stage
 
 		if s, err = stages.NewStage(d); err != nil {

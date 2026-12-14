@@ -36,6 +36,7 @@ import (
 	"github.com/FerretDB/FerretDB/build/version"
 	"github.com/FerretDB/FerretDB/internal/clientconn"
 	"github.com/FerretDB/FerretDB/internal/clientconn/connmetrics"
+	"github.com/FerretDB/FerretDB/internal/handler"
 	"github.com/FerretDB/FerretDB/internal/handler/registry"
 	"github.com/FerretDB/FerretDB/internal/util/ctxutil"
 	"github.com/FerretDB/FerretDB/internal/util/debug"
@@ -92,6 +93,7 @@ var cli struct {
 		TLSCertFile string `default:"" help:"Proxy TLS cert file path."`
 		TLSKeyFile  string `default:"" help:"Proxy TLS key file path."`
 		TLSCaFile   string `default:"" help:"Proxy TLS CA file path."`
+		DocumentDB5 bool   `name:"documentdb5" default:"false" help:"Translate MongoDB vector queries to Amazon DocumentDB 5.0 HNSW syntax."`
 	} `embed:"" prefix:"proxy-"`
 
 	DebugAddr string `default:"127.0.0.1:8088" help:"Listen address for HTTP handlers for metrics, profiling, etc."`
@@ -596,50 +598,56 @@ func run() {
 		// r.Run(ctx)
 	}()
 
-	h, closeBackend, err := registry.NewHandler(cli.Handler, &registry.NewHandlerOpts{
-		Logger:        logger,
-		ConnMetrics:   metrics.ConnMetrics,
-		StateProvider: stateProvider,
-		TCPHost:       cli.Listen.Addr,
-		ReplSetName:   cli.ReplSetName,
+	var h *handler.Handler
+	if clientconn.Mode(cli.Mode) != clientconn.ProxyMode {
+		var closeBackend registry.CloseBackendFunc
+		var err error
+		h, closeBackend, err = registry.NewHandler(cli.Handler, &registry.NewHandlerOpts{
+			Logger:        logger,
+			ConnMetrics:   metrics.ConnMetrics,
+			StateProvider: stateProvider,
+			TCPHost:       cli.Listen.Addr,
+			ReplSetName:   cli.ReplSetName,
 
-		SetupDatabase: cli.Setup.Database,
-		SetupUsername: cli.Setup.Username,
-		SetupPassword: password.WrapPassword(cli.Setup.Password),
-		SetupTimeout:  cli.Setup.Timeout,
+			SetupDatabase: cli.Setup.Database,
+			SetupUsername: cli.Setup.Username,
+			SetupPassword: password.WrapPassword(cli.Setup.Password),
+			SetupTimeout:  cli.Setup.Timeout,
 
-		PostgreSQLURL: postgreSQLFlags.PostgreSQLURL,
+			PostgreSQLURL: postgreSQLFlags.PostgreSQLURL,
 
-		SQLiteURL: sqliteFlags.SQLiteURL,
+			SQLiteURL: sqliteFlags.SQLiteURL,
 
-		HANAURL:    hanaFlags.HANAURL,
-		HANASQLURL: hanaSQLFlags.HANASQLURL,
+			HANAURL:    hanaFlags.HANAURL,
+			HANASQLURL: hanaSQLFlags.HANASQLURL,
 
-		MySQLURL: mySQLFlags.MySQLURL,
+			MySQLURL: mySQLFlags.MySQLURL,
 
-		OracleURL:     oracleFlags.OracleURL,
-		SQLServerURL:  sqlServerFlags.SQLServerURL,
-		TursoURL:      tursoFlags.TursoURL,
-		DuckDBURL:     duckDBFlags.DuckDBURL,
-		LibSQLURL:     libSQLFlags.LibSQLURL,
-		TursoCloudURL: tursoCloudFlags.TursoCloudURL,
-		FirebirdURL:   firebirdFlags.FirebirdURL,
+			OracleURL:     oracleFlags.OracleURL,
+			SQLServerURL:  sqlServerFlags.SQLServerURL,
+			TursoURL:      tursoFlags.TursoURL,
+			DuckDBURL:     duckDBFlags.DuckDBURL,
+			LibSQLURL:     libSQLFlags.LibSQLURL,
+			TursoCloudURL: tursoCloudFlags.TursoCloudURL,
+			FirebirdURL:   firebirdFlags.FirebirdURL,
 
-		TestOpts: registry.TestOpts{
-			DisablePushdown:         cli.Test.DisablePushdown,
-			EnableNestedPushdown:    cli.Test.EnableNestedPushdown,
-			CappedCleanupInterval:   cli.Test.CappedCleanup.Interval,
-			CappedCleanupPercentage: cli.Test.CappedCleanup.Percentage,
-			EnableNewAuth:           cli.Test.EnableNewAuth,
-			BatchSize:               cli.Test.BatchSize,
-			MaxBsonObjectSizeBytes:  cli.Test.MaxBsonObjectSizeMiB * 1024 * 1024,
-		},
-	})
-	if err != nil {
-		logger.LogAttrs(ctx, logging.LevelFatal, "Failed to construct handler", logging.Error(err))
+			TestOpts: registry.TestOpts{
+				DisablePushdown:         cli.Test.DisablePushdown,
+				EnableNestedPushdown:    cli.Test.EnableNestedPushdown,
+				CappedCleanupInterval:   cli.Test.CappedCleanup.Interval,
+				CappedCleanupPercentage: cli.Test.CappedCleanup.Percentage,
+				EnableNewAuth:           cli.Test.EnableNewAuth,
+				BatchSize:               cli.Test.BatchSize,
+				MaxBsonObjectSizeBytes:  cli.Test.MaxBsonObjectSizeMiB * 1024 * 1024,
+			},
+		})
+		if err != nil {
+			logger.LogAttrs(ctx, logging.LevelFatal, "Failed to construct handler", logging.Error(err))
+		}
+
+		defer closeBackend()
+
 	}
-
-	defer closeBackend()
 
 	l, err := clientconn.Listen(&clientconn.NewListenerOpts{
 		TCP:  cli.Listen.Addr,
@@ -654,6 +662,7 @@ func run() {
 		ProxyTLSCertFile: cli.Proxy.TLSCertFile,
 		ProxyTLSKeyFile:  cli.Proxy.TLSKeyFile,
 		ProxyTLSCAFile:   cli.Proxy.TLSCaFile,
+		ProxyDocumentDB5: cli.Proxy.DocumentDB5,
 
 		Mode:           clientconn.Mode(cli.Mode),
 		Metrics:        metrics,

@@ -47,6 +47,7 @@ var Stages = map[string]newStageFunc{
 	"$sortByCount":     newSortByCount,
 	"$unset":           newUnset,
 	"$unwind":          newUnwind,
+	"$vectorSearch":    newVectorSearch,
 	// please keep sorted alphabetically
 }
 

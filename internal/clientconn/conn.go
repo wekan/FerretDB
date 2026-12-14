@@ -100,23 +100,24 @@ type newConnOpts struct {
 	proxyTLSCertFile string
 	proxyTLSKeyFile  string
 	proxyTLSCAFile   string
+	proxyDocumentDB5 bool
 
 	testRecordsDir string // if empty, no records are created
 }
 
 // newConn creates a new client connection for given net.Conn.
-func newConn(opts *newConnOpts) (*conn, error) {
+func newConn(ctx context.Context, opts *newConnOpts) (*conn, error) {
 	if opts.mode == "" {
 		panic("mode required")
 	}
-	if opts.handler == nil {
+	if opts.handler == nil && opts.mode != ProxyMode {
 		panic("handler required")
 	}
 
 	var p *proxy.Router
 	if opts.mode != NormalMode {
 		var err error
-		if p, err = proxy.New(opts.proxyAddr, opts.proxyTLSCertFile, opts.proxyTLSKeyFile, opts.proxyTLSCAFile); err != nil {
+		if p, err = proxy.New(ctx, opts.proxyAddr, opts.proxyTLSCertFile, opts.proxyTLSKeyFile, opts.proxyTLSCAFile, opts.proxyDocumentDB5); err != nil {
 			return nil, lazyerrors.Error(err)
 		}
 	}
@@ -233,6 +234,10 @@ func (c *conn) run(ctx context.Context) (err error) {
 	}
 
 	bufw := bufio.NewWriter(c.netConn)
+	if c.proxy != nil {
+		stop := context.AfterFunc(ctx, c.proxy.Close)
+		defer stop()
+	}
 
 	defer func() {
 		if e := bufw.Flush(); err == nil {
@@ -277,7 +282,17 @@ func (c *conn) run(ctx context.Context) (err error) {
 				panic("proxy addr was nil")
 			}
 
-			proxyHeader, proxyBody = c.proxy.Route(ctx, reqHeader, reqBody)
+			proxyHeader, proxyBody, err = c.proxy.Route(ctx, reqHeader, reqBody)
+			if err != nil {
+				return
+			}
+			if proxyHeader == nil {
+				if c.mode == ProxyMode {
+					continue
+				}
+				err = errors.New("unacknowledged writes are unsupported in diff mode")
+				return
+			}
 		}
 
 		// handle request unless we are in proxy mode
@@ -348,12 +363,22 @@ func (c *conn) run(ctx context.Context) (err error) {
 			panic("no response to send to client")
 		}
 
-		if err = wire.WriteMessage(bufw, resHeader, resBody); err != nil {
-			return
-		}
+		for {
+			if err = wire.WriteMessage(bufw, resHeader, resBody); err != nil {
+				return
+			}
+			if err = bufw.Flush(); err != nil {
+				return
+			}
 
-		if err = bufw.Flush(); err != nil {
-			return
+			msg, ok := resBody.(*wire.OpMsg)
+			if c.mode != ProxyMode || !ok || !msg.Flags.FlagSet(wire.OpMsgMoreToCome) {
+				break
+			}
+			resHeader, resBody, err = c.proxy.ReadResponse()
+			if err != nil {
+				return
+			}
 		}
 
 		if resCloseConn {

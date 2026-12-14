@@ -150,6 +150,10 @@ func newUnionWithObject(specDoc *types.Document) (aggregations.Stage, error) {
 			)
 		}
 
+		if stageDoc.Has("$vectorSearch") && i != 0 {
+			return nil, vectorSearchError("$vectorSearch must be the first stage in the $unionWith pipeline")
+		}
+
 		// Note: a nested stage that itself needs database-handle injection (such as a $lookup or a
 		// further $unionWith) does NOT receive that injection here, since msg_aggregate.go only
 		// injects into top-level pipeline stages. Such nested stages are effectively unsupported and

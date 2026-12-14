@@ -2,6 +2,14 @@
 
 <!-- markdownlint-disable MD024 MD034 -->
 
+## Upcoming FerretDB release
+
+### New Features 🎉
+
+- **Add Amazon DocumentDB proxy support and vector search.** Connect with the AWS CA bundle,
+  translate MongoDB vector queries for DocumentDB 5.0, and run exact cosine search across
+  FerretDB storage backends. by @xet7. Thanks to xet7.
+
 ## [v1.122.0](https://github.com/wekan/FerretDB/releases/tag/v1.122.0) (2026-12-14)
 
 ### Fixed 🐛

@@ -33,6 +33,8 @@ lists all versions that passed live WeKan query and index checks. The full
 binary includes the external handlers, including SAP HANA SQL and Document Store. The
 SQLite-only binary and image carry only the embedded handler.
 
+See [vector search](vector-search.md) for local aggregation and Amazon DocumentDB proxy setup.
+
 See our [public roadmap](https://github.com/orgs/FerretDB/projects/2/views/1),
 a list of [known differences with MongoDB](diff.md),
 and [contributing guidelines](https://github.com/FerretDB/FerretDB/blob/main-v1/CONTRIBUTING.md).

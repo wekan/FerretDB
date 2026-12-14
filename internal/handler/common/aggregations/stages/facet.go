@@ -43,6 +43,7 @@ var facetDisallowedStages = map[string]struct{}{
 	"$collStats":    {},
 	"$geoNear":      {},
 	"$changeStream": {},
+	"$vectorSearch": {},
 }
 
 // facetField represents a single named sub-pipeline of a $facet stage.

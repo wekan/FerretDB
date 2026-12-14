@@ -68,6 +68,7 @@ type NewListenerOpts struct {
 	ProxyTLSCertFile string
 	ProxyTLSKeyFile  string
 	ProxyTLSCAFile   string
+	ProxyDocumentDB5 bool
 
 	Mode           Mode
 	Metrics        *connmetrics.ListenerMetrics
@@ -78,6 +79,12 @@ type NewListenerOpts struct {
 
 // Listen creates a new listener and starts listening on configured interfaces.
 func Listen(opts *NewListenerOpts) (*Listener, error) {
+	if opts.Mode == ProxyMode && opts.ProxyAddr == "" {
+		return nil, fmt.Errorf("proxy mode requires an upstream address")
+	}
+	if opts.ProxyDocumentDB5 && (opts.Mode != ProxyMode || opts.ProxyTLSCAFile == "") {
+		return nil, fmt.Errorf("DocumentDB 5.0 translation requires proxy mode and an upstream TLS CA file")
+	}
 	ll := logging.WithName(opts.Logger, "listener")
 	l := &Listener{
 		NewListenerOpts:   opts,
@@ -93,7 +100,7 @@ func Listen(opts *NewListenerOpts) (*Listener, error) {
 	ctx := context.Background()
 
 	defer func() {
-		if err != nil {
+		if err != nil && l.Handler != nil {
 			l.Handler.Close()
 		}
 	}()
@@ -212,7 +219,9 @@ func (l *Listener) Run(ctx context.Context) {
 	l.ll.InfoContext(ctx, "Waiting for all connections to stop...")
 	wg.Wait()
 
-	l.Handler.Close()
+	if l.Handler != nil {
+		l.Handler.Close()
+	}
 }
 
 // acceptLoop runs listener's connection accepting loop until context is canceled.
@@ -279,11 +288,12 @@ func acceptLoop(ctx context.Context, listener net.Listener, wg *sync.WaitGroup, 
 				proxyTLSCertFile: l.ProxyTLSCertFile,
 				proxyTLSKeyFile:  l.ProxyTLSKeyFile,
 				proxyTLSCAFile:   l.ProxyTLSCAFile,
+				proxyDocumentDB5: l.ProxyDocumentDB5,
 
 				testRecordsDir: l.TestRecordsDir,
 			}
 
-			conn, connErr := newConn(opts)
+			conn, connErr := newConn(connCtx, opts)
 			if connErr != nil {
 				l.ll.WarnContext(ctx, "Failed to create connection", slog.String("conn", connID), logging.Error(connErr))
 				return
@@ -329,13 +339,17 @@ func (l *Listener) TLSAddr() net.Addr {
 // Describe implements [prometheus.Collector].
 func (l *Listener) Describe(ch chan<- *prometheus.Desc) {
 	l.Metrics.Describe(ch)
-	l.Handler.Describe(ch)
+	if l.Handler != nil {
+		l.Handler.Describe(ch)
+	}
 }
 
 // Collect implements [prometheus.Collector].
 func (l *Listener) Collect(ch chan<- prometheus.Metric) {
 	l.Metrics.Collect(ch)
-	l.Handler.Collect(ch)
+	if l.Handler != nil {
+		l.Handler.Collect(ch)
+	}
 }
 
 // check interfaces

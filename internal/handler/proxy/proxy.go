@@ -19,7 +19,10 @@ import (
 	"bufio"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
+	"fmt"
 	"net"
+	"os"
 
 	"github.com/FerretDB/wire"
 
@@ -29,20 +32,21 @@ import (
 
 // Router "handles" messages by sending them to another wire protocol compatible service.
 type Router struct {
-	conn net.Conn
-	bufr *bufio.Reader
-	bufw *bufio.Writer
+	documentDB5 bool
+	conn        net.Conn
+	bufr        *bufio.Reader
+	bufw        *bufio.Writer
 }
 
 // New creates a new Router for a service with given address.
-func New(addr, certFile, keyFile, caFile string) (*Router, error) {
+func New(ctx context.Context, addr, certFile, keyFile, caFile string, documentDB5 bool) (*Router, error) {
 	var conn net.Conn
 	var err error
 
-	if certFile != "" {
-		conn, err = dialTLS(addr, certFile, keyFile, caFile)
+	if certFile != "" || keyFile != "" || caFile != "" {
+		conn, err = dialTLS(ctx, addr, certFile, keyFile, caFile)
 	} else {
-		conn, err = net.Dial("tcp", addr)
+		conn, err = new(net.Dialer).DialContext(ctx, "tcp", addr)
 	}
 
 	if err != nil {
@@ -50,25 +54,36 @@ func New(addr, certFile, keyFile, caFile string) (*Router, error) {
 	}
 
 	return &Router{
-		conn: conn,
-		bufr: bufio.NewReader(conn),
-		bufw: bufio.NewWriter(conn),
+		documentDB5: documentDB5,
+		conn:        conn,
+		bufr:        bufio.NewReader(conn),
+		bufw:        bufio.NewWriter(conn),
 	}, nil
 }
 
 // dialTLS connects to the given address using TLS.
-func dialTLS(addr, certFile, keyFile, caFile string) (net.Conn, error) {
-	config, err := tlsutil.Config(certFile, keyFile, caFile)
-	if err != nil {
-		return nil, err
+func dialTLS(ctx context.Context, addr, certFile, keyFile, caFile string) (net.Conn, error) {
+	config := &tls.Config{}
+	if certFile != "" || keyFile != "" {
+		var err error
+		config, err = tlsutil.Config(certFile, keyFile, caFile)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		pem, err := os.ReadFile(caFile)
+		if err != nil {
+			return nil, err
+		}
+		config.RootCAs = x509.NewCertPool()
+		if !config.RootCAs.AppendCertsFromPEM(pem) {
+			return nil, fmt.Errorf("proxy TLS CA file contains no certificates")
+		}
 	}
 
-	conn, err := tls.Dial("tcp", addr, config)
+	dialer := &tls.Dialer{Config: config}
+	conn, err := dialer.DialContext(ctx, "tcp", addr)
 	if err != nil {
-		return nil, lazyerrors.Error(err)
-	}
-
-	if err = conn.Handshake(); err != nil {
 		return nil, lazyerrors.Error(err)
 	}
 
@@ -81,22 +96,42 @@ func (r *Router) Close() {
 }
 
 // Route routes the message by sending it to another wire protocol compatible service.
-func (r *Router) Route(ctx context.Context, header *wire.MsgHeader, body wire.MsgBody) (*wire.MsgHeader, wire.MsgBody) {
+func (r *Router) Route(ctx context.Context, header *wire.MsgHeader, body wire.MsgBody) (*wire.MsgHeader, wire.MsgBody, error) {
+	msg, _ := body.(*wire.OpMsg)
+	noReply := msg != nil && msg.Flags.FlagSet(wire.OpMsgMoreToCome)
+	if r.documentDB5 && msg != nil && !noReply {
+		translated, err := documentDB5(msg)
+		if err != nil {
+			response := wire.MustOpMsg("ok", float64(0), "code", int32(2), "codeName", "BadValue", "errmsg", err.Error())
+			return &wire.MsgHeader{OpCode: wire.OpCodeMsg, ResponseTo: header.RequestID,
+				MessageLength: int32(wire.MsgHeaderLen + response.Size())}, response, nil
+		}
+		if translated != msg {
+			updated := *header
+			updated.MessageLength = int32(wire.MsgHeaderLen + translated.Size())
+			header, body = &updated, translated
+		}
+	}
 	deadline, _ := ctx.Deadline()
-	r.conn.SetDeadline(deadline)
+	if err := r.conn.SetDeadline(deadline); err != nil {
+		return nil, nil, err
+	}
 
 	if err := wire.WriteMessage(r.bufw, header, body); err != nil {
-		panic(err)
+		return nil, nil, err
 	}
 
 	if err := r.bufw.Flush(); err != nil {
-		panic(err)
+		return nil, nil, err
+	}
+	if noReply {
+		return nil, nil, nil
 	}
 
-	resHeader, resBody, err := wire.ReadMessage(r.bufr)
-	if err != nil {
-		panic(err)
-	}
+	return r.ReadResponse()
+}
 
-	return resHeader, resBody
+// ReadResponse reads the next frame from the upstream, including exhaust replies.
+func (r *Router) ReadResponse() (*wire.MsgHeader, wire.MsgBody, error) {
+	return wire.ReadMessage(r.bufr)
 }

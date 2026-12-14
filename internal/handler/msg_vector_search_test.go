@@ -1,0 +1,90 @@
+// Copyright 2021 FerretDB Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package handler
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/backends/sqlite"
+	"github.com/FerretDB/FerretDB/internal/clientconn/conninfo"
+	"github.com/FerretDB/FerretDB/internal/clientconn/cursor"
+	"github.com/FerretDB/FerretDB/internal/types"
+	"github.com/FerretDB/FerretDB/internal/util/must"
+	"github.com/FerretDB/FerretDB/internal/util/state"
+	"github.com/FerretDB/FerretDB/internal/util/testutil"
+)
+
+func TestAggregateVectorSearch(t *testing.T) {
+	t.Parallel()
+	ctx := conninfo.Ctx(testutil.Ctx(t), conninfo.New())
+	logger := testutil.Logger(t)
+	provider := must.NotFail(state.NewProvider(""))
+	backend := must.NotFail(sqlite.NewBackend(&sqlite.NewBackendParams{
+		URI: testutil.TestSQLiteURI(t, ""), L: logger, P: provider, BatchSize: 100,
+	}))
+	t.Cleanup(backend.Close)
+	h := &Handler{NewOpts: &NewOpts{L: logger}, b: backend, cursors: cursor.NewRegistry(logger)}
+	t.Cleanup(h.cursors.Close)
+
+	doc := func(pairs ...any) *types.Document { return must.NotFail(types.NewDocument(pairs...)) }
+	arr := func(values ...any) *types.Array { return must.NotFail(types.NewArray(values...)) }
+	x := arr(int32(1), int32(0))
+	y := arr(int32(0), int32(1))
+	db := must.NotFail(backend.Database("test"))
+	coll := must.NotFail(db.Collection("embeddings"))
+	_, err := coll.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{
+		doc("_id", "blocked", "group", "private", "embedding", x),
+		doc("_id", "orthogonal", "group", "public", "embedding", y),
+		doc("_id", "nearest", "group", "public", "embedding", x),
+		doc("_id", "wrong dimensions", "group", "public", "embedding", arr(int32(1))),
+	}})
+	require.NoError(t, err)
+
+	pipeline := func(stages ...any) (*types.Document, error) {
+		request := doc("aggregate", "embeddings", "pipeline", arr(stages...), "cursor", doc(), "$db", "test")
+		reply, err := h.MsgAggregate(ctx, must.NotFail(documentOpMsg(request)))
+		if err != nil {
+			return nil, err
+		}
+		return opMsgDocument(reply)
+	}
+	spec := doc("path", "embedding", "queryVector", x, "limit", int32(1), "exact", true, "filter", doc("group", "public"))
+	vector := doc("$vectorSearch", spec)
+
+	reply, err := pipeline(vector, doc("$project", doc("_id", int32(1))))
+	require.NoError(t, err)
+	cursorDoc := must.NotFail(reply.Get("cursor")).(*types.Document)
+	batch := must.NotFail(cursorDoc.Get("firstBatch")).(*types.Array)
+	require.Equal(t, 1, batch.Len())
+	first := must.NotFail(batch.Get(0)).(*types.Document)
+	require.Equal(t, "nearest", must.NotFail(first.Get("_id")))
+
+	reply, err = pipeline(vector, doc("$match", doc("_id", "orthogonal")))
+	require.NoError(t, err)
+	cursorDoc = must.NotFail(reply.Get("cursor")).(*types.Document)
+	batch = must.NotFail(cursorDoc.Get("firstBatch")).(*types.Array)
+	require.Zero(t, batch.Len(), "a later match must not filter candidates before ranking")
+
+	_, err = pipeline(doc("$limit", int32(1)), vector)
+	require.ErrorContains(t, err, "must be the first stage")
+
+	invalid := spec.DeepCopy()
+	invalid.Set("queryVector", arr(int32(0), int32(0)))
+	_, err = pipeline(doc("$vectorSearch", invalid))
+	require.ErrorContains(t, err, "non-zero array")
+}
