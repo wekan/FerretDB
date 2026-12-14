@@ -22,7 +22,7 @@ back silently.
   security scanner in WeKan's image, through arl/statsviz in the debug
   handler. The fix has no release tag, only that commit of the main branch,
   so the floor is its pseudo-version.
-- Go itself < 1.27.4 (GO-2026-6859, net/http): every place that picks the Go a
+- Go itself < 1.27.5 (GO-2026-7051 and GO-2026-7052, net/http): every place that picks the Go a
   release is built with - the go directives, the Dockerfiles, build.sh and the
   release workflows - so no binary is built with the affected stdlib.
 """
@@ -39,7 +39,7 @@ spec.loader.exec_module(sync)
 FLOORS = {
     'github.com/go-jose/go-jose/v4': 'v4.1.6',
     'github.com/klauspost/compress': 'v1.20.2',
-    'golang.org/x/net': 'v0.62.0',
+    'golang.org/x/net': 'v0.64.0',
     'go.opentelemetry.io/otel': 'v1.47.0',
     'go.opentelemetry.io/otel/trace': 'v1.47.0',
     'go.opentelemetry.io/otel/metric': 'v1.47.0',
@@ -49,7 +49,7 @@ FLOORS = {
     'github.com/gorilla/websocket': 'v1.5.4-0.20240701034025-d67f41855da4',
 }
 
-GO_FLOOR = (1, 27, 4)
+GO_FLOOR = (1, 27, 5)
 
 # Where the Go that builds a release is chosen, and how to read it there. The
 # tools module only builds developer tools, so its directive is not checked.
@@ -82,7 +82,7 @@ def below_floor(requirements, where):
 
 def go_mods():
     return sorted(p for p in ROOT.glob('**/go.mod')
-                  if not any(part in ('.goroot', 'tmp', 'bin', '.git') for part in p.relative_to(ROOT).parts))
+                  if not any(part in ('.goroot', '.gomodcache', 'tmp', 'bin', '.git') for part in p.relative_to(ROOT).parts))
 
 
 class DependencyFloors(unittest.TestCase):
@@ -116,7 +116,7 @@ class DependencyFloors(unittest.TestCase):
                                       'golang.org/x/net': 'v0.61.0'}, 'tools/go.mod'),
                          ['tools/go.mod: github.com/klauspost/compress v1.20.1 < v1.20.2',
                           'tools/go.mod: go.opentelemetry.io/otel/trace v1.45.0 < v1.47.0',
-                          'tools/go.mod: golang.org/x/net v0.61.0 < v0.62.0'])
+                          'tools/go.mod: golang.org/x/net v0.61.0 < v0.64.0'])
 
     def test_releases_are_built_with_a_patched_go(self):
         problems = []
@@ -133,11 +133,11 @@ class DependencyFloors(unittest.TestCase):
         self.assertNotRegex((ROOT / 'Dockerfile.release').read_text(), r'(?m)^FROM\s+(--platform=\S+\s+)?golang:')
 
     def test_detects_affected_go(self):
-        # Negative test: the toolchain govulncheck reported GO-2026-6859 for.
-        self.assertEqual(go_below_floor('go 1.27.3\n', GO_PINS[0][1], 'go.mod')[1], ['go.mod: Go 1.27.3 < 1.27.4'])
-        self.assertEqual(go_below_floor('FROM golang:1.26.11 AS x', GO_PINS[2][1], 'D')[1], ['D: Go 1.26.11 < 1.27.4'])
-        self.assertEqual(go_below_floor('go 1.27\n', GO_PINS[0][1], 'go.mod')[1], ['go.mod: Go 1.27 < 1.27.4'])
-        self.assertEqual(go_below_floor("GO_VERSION: '1.27.4'", GO_PINS[5][1], 'w')[1], [])
+        # Negative test: the toolchain govulncheck reported GO-2026-7052 for.
+        self.assertEqual(go_below_floor('go 1.27.4\n', GO_PINS[0][1], 'go.mod')[1], ['go.mod: Go 1.27.4 < 1.27.5'])
+        self.assertEqual(go_below_floor('FROM golang:1.26.11 AS x', GO_PINS[2][1], 'D')[1], ['D: Go 1.26.11 < 1.27.5'])
+        self.assertEqual(go_below_floor('go 1.27\n', GO_PINS[0][1], 'go.mod')[1], ['go.mod: Go 1.27 < 1.27.5'])
+        self.assertEqual(go_below_floor("GO_VERSION: '1.27.5'", GO_PINS[5][1], 'w')[1], [])
         self.assertEqual(go_below_floor('GO_VERSION="1.28.0"', GO_PINS[4][1], 'b')[1], [])
 
 
