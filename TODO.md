@@ -31,8 +31,10 @@ newest push, and the platforms each test image publishes from its registry.
   filtered positional updates support `$[]` and `$[identifier]`, including
   change descriptions for multiple matches and exact array equalities in
   upsert conjunctions. The original positional `$` resolves conjunctive
-  predicates and same-path equality disjunctions. Verify the remaining
-  match-expression and cross-array positional cases. Pipeline updates use the supported
+  predicates and same-path equality disjunctions. `$elemMatch` binds scalar
+  comparisons and negations to one element and supports logical predicates
+  on embedded documents. Verify the remaining match-expression and
+  cross-array positional cases. Pipeline updates use the supported
   aggregation expressions and image-derived deltas. Nested object specifications
   in `$set` and `$addFields` preserve sibling fields. Pipeline expressions
   include array selection

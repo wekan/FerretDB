@@ -155,6 +155,8 @@ func TestUpdatePositionalLogicalMatch(t *testing.T) {
 		{"OrDifferentPaths", logical("$or", b, a), -1},
 		{"OrWithScalar", logical("$or", active, b), -1},
 		{"ElemMatch", logical("$and", active, bson.D{{"rows", bson.M{"$elemMatch": bson.M{"a": 1, "b": 1}}}}), 2},
+		{"ElemMatchNegation", bson.D{{"rows", bson.M{"$elemMatch": bson.M{"b": bson.M{"$ne": 0}}}}}, 1},
+		{"ElemMatchOr", bson.D{{"rows", bson.M{"$elemMatch": logical("$or", bson.D{{"a", 9}}, bson.D{{"b", 1}})}}}, 1},
 		{"ExplicitIndex", bson.D{{"rows.1.b", 1}}, -1},
 		{"Negation", bson.D{{"rows.a", bson.M{"$ne": 99}}}, -1},
 		{"OrSameField", logical("$or", b, bson.D{{"rows.b", 0}}), 0},

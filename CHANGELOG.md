@@ -6,6 +6,11 @@
 
 ### Fixed 🐛
 
+- **Evaluate `$elemMatch` against one array element.** Scalar conditions
+  must all match the same element. Scalar negation and logical predicates
+  on embedded documents also work in queries and positional updates.
+  by @xet7. Thanks to xet7.
+
 - **Resolve positional `$` from compound queries.** Conjunctions and
   same-path equality disjunctions can supply the matching array index.
   `$elemMatch` still binds all its conditions to one element. Separate

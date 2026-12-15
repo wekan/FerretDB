@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -1870,88 +1871,69 @@ func filterFieldExprElemMatch(doc *types.Document, filterKey, filterSuffix strin
 		)
 	}
 
-	// fieldForm is true when $elemMatch uses the document/field form ({field: value})
-	// rather than the operator form ({$gt: value}); it selects how the array elements
-	// are matched below.
-	fieldForm := false
-
-	for _, key := range expr.Keys() {
-		if slices.Contains([]string{"$text", "$where"}, key) {
-			return false, handlererrors.NewCommandErrorMsgWithArgument(
-				handlererrors.ErrBadValue,
-				fmt.Sprintf("%s can only be applied to the top-level document", key),
-				"$elemMatch",
-			)
-		}
-
-		// TODO https://github.com/FerretDB/FerretDB/issues/730
-		if slices.Contains([]string{"$and", "$or", "$nor"}, key) {
-			return false, handlererrors.NewCommandErrorMsgWithArgument(
-				handlererrors.ErrNotImplemented,
-				fmt.Sprintf("$elemMatch: support for %s not implemented yet", key),
-				"$elemMatch",
-			)
-		}
-
-		// TODO https://github.com/FerretDB/FerretDB/issues/731
-		if slices.Contains([]string{"$ne", "$not"}, key) {
-			return false, handlererrors.NewCommandErrorMsgWithArgument(
-				handlererrors.ErrNotImplemented,
-				fmt.Sprintf("$elemMatch: support for %s not implemented yet", key),
-				"$elemMatch",
-			)
-		}
-
-		if !strings.HasPrefix(key, "$") {
-			// Document/field form, e.g. {a: 1, b: 2}. It is matched below by testing
-			// whole array-element documents against the sub-query, so it must NOT be
-			// rejected here as an unknown operator (the previous behaviour, which broke
-			// common queries like {members: {$elemMatch: {userId: X, isActive: true}}}).
-			fieldForm = true
-		}
+	if err := checkElemMatchScope(expr); err != nil {
+		return false, err
 	}
 
-	value, err := doc.Get(filterSuffix)
-	if err != nil {
-		return false, nil
-	}
-
+	value, _ := doc.Get(filterSuffix)
 	arr, ok := value.(*types.Array)
 	if !ok {
 		return false, nil
 	}
 
-	// Document/field form: {arr: {$elemMatch: {a: 1, b: 2}}} matches when the array
-	// contains a document element that satisfies the WHOLE sub-query on the same
-	// element. filterFieldExpr below only understands operator keys and would reject a
-	// plain field with "unknown operator: <field>", so match the elements here.
-	if fieldForm {
-		for i := 0; i < arr.Len(); i++ {
-			elem, err := arr.Get(i)
-			if err != nil {
-				return false, lazyerrors.Error(err)
+	// A leading field or a pathless logical operator describes a document.
+	// Otherwise the predicates apply directly to one array element.
+	first := expr.Command()
+	fieldForm := !strings.HasPrefix(first, "$") || first == "$and" || first == "$or" || first == "$nor" || first == "$comment"
+	probe := types.MakeDocument(1)
+	for i := 0; i < arr.Len(); i++ {
+		element := must.NotFail(arr.Get(i))
+		var matched bool
+		var err error
+		if fieldForm {
+			switch element := element.(type) {
+			case *types.Document:
+				matched, err = FilterDocument(element, expr)
+			case *types.Array:
+				// BSON arrays also have document keys for their indexes.
+				indexed := types.MakeDocument(element.Len())
+				for j := 0; j < element.Len(); j++ {
+					indexed.Set(strconv.Itoa(j), must.NotFail(element.Get(j)))
+				}
+				matched, err = FilterDocument(indexed, expr)
 			}
+		} else {
+			probe.Set(filterSuffix, element)
+			matched, err = filterFieldExpr(probe, filterKey, filterSuffix, expr)
+		}
+		if matched || err != nil {
+			return matched, err
+		}
+	}
+	return false, nil
+}
 
-			elemDoc, ok := elem.(*types.Document)
-			if !ok {
-				continue
-			}
-
-			matches, err := FilterDocument(elemDoc, expr)
-			if err != nil {
-				return false, err
-			}
-
-			if matches {
-				return true, nil
+// checkElemMatchScope rejects top-level-only operators even in logical branches
+// that would not be visited during element matching.
+func checkElemMatchScope(expr *types.Document) error {
+	for _, key := range expr.Keys() {
+		switch key {
+		case "$text", "$where", "$expr":
+			return handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue,
+				fmt.Sprintf("%s can only be applied to the top-level document", key), "$elemMatch")
+		case "$and", "$or", "$nor":
+			if branches, ok := must.NotFail(expr.Get(key)).(*types.Array); ok {
+				for i := 0; i < branches.Len(); i++ {
+					if branch, ok := must.NotFail(branches.Get(i)).(*types.Document); ok {
+						if err := checkElemMatchScope(branch); err != nil {
+							return err
+						}
+					}
+				}
 			}
 		}
-
-		return false, nil
 	}
-
-	// Operator form, e.g. {$gt: value}: keep the existing behavior.
-	return filterFieldExpr(doc, filterKey, filterSuffix, expr)
+	return nil
 }
 
 // negationOperators hold for a multi-valued path only when they hold for every value.

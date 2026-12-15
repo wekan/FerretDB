@@ -18,6 +18,8 @@ import (
 	"math"
 	"testing"
 
+	"github.com/FerretDB/FerretDB/integration/setup"
+	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 )
@@ -304,4 +306,45 @@ func TestQueryArrayCompatAll(t *testing.T) {
 	}
 
 	testQueryCompat(t, testCases)
+}
+
+func TestQueryElemMatchElementBinding(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertMany(ctx, []any{
+		bson.M{"_id": "split", "values": bson.A{1, 9}, "rows": bson.A{bson.M{"active": true, "score": 1}, bson.M{"active": false, "score": 9}}},
+		bson.M{"_id": "same", "values": bson.A{5}, "rows": bson.A{bson.M{"active": true, "score": 5}}},
+		bson.M{"_id": "empty", "values": bson.A{}, "rows": bson.A{}},
+		bson.M{"_id": "scalar", "values": 5, "rows": bson.M{"active": true, "score": 5}},
+		bson.M{"_id": "missing"},
+	})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name, field string
+		criteria    bson.D
+		ids         []string
+	}{
+		{"SameScalar", "values", bson.D{{"$gte", 3}, {"$lte", 6}}, []string{"same"}},
+		{"ScalarNe", "values", bson.D{{"$ne", 5}}, []string{"split"}},
+		{"ScalarNot", "values", bson.D{{"$not", bson.M{"$gte": 5}}}, []string{"split"}},
+		{"ScalarNin", "values", bson.D{{"$nin", bson.A{1, 5}}}, []string{"split"}},
+		{"DocumentAnd", "rows", bson.D{{"$and", bson.A{bson.M{"active": true}, bson.M{"score": bson.M{"$gte": 3}}}}}, []string{"same"}},
+		{"DocumentOr", "rows", bson.D{{"$or", bson.A{bson.M{"score": 1}, bson.M{"score": 5}}}}, []string{"same", "split"}},
+		{"DocumentNor", "rows", bson.D{{"$nor", bson.A{bson.M{"score": 1}, bson.M{"active": false}}}}, []string{"same"}},
+		{"EmptyDocument", "rows", bson.D{}, []string{"same", "split"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cur, err := collection.Find(ctx, bson.M{tc.field: bson.M{"$elemMatch": tc.criteria}})
+			require.NoError(t, err)
+			var rows []struct {
+				ID string `bson:"_id"`
+			}
+			require.NoError(t, cur.All(ctx, &rows))
+			ids := make([]string, 0, len(rows))
+			for _, row := range rows {
+				ids = append(ids, row.ID)
+			}
+			require.ElementsMatch(t, tc.ids, ids)
+		})
+	}
 }

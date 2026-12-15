@@ -388,8 +388,12 @@ the nested changes from the resulting before and after images.
 ### Update array elements with positional paths
 
 The original positional `$` updates one element found by the query. Use
-`$elemMatch` when several conditions must match the same element. Separate
-conjunctive predicates can match different elements. A negation by itself
+`$elemMatch` when several conditions must match the same element. For example,
+`{ scores: { $elemMatch: { $gte: 3, $lte: 6 } } }` matches only if one
+score is between 3 and 6. Scalar element predicates can use `$ne`, `$nin`,
+or `$not`. For embedded documents, use `$and`, `$or`, or `$nor` to combine
+predicates on the element's fields. Separate conjunctive predicates outside
+`$elemMatch` can match different elements. A negation by itself
 or a predicate that already names an explicit array index supplies no
 position for `$`.
 
