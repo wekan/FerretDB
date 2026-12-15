@@ -103,9 +103,9 @@ func UpdateDocument(ctx context.Context, c backends.Collection, cmd string, iter
 			}
 
 			if err == nil {
-				modified, err = processUpdateOperator(cmd, doc, update, upsert)
+				modified, err = processUpdateOperator(cmd, doc, update, upsert, &assignedFields)
 				if err == nil && modified && !upsert {
-					assignedFields = wholeValueUpdatePaths(update)
+					assignedFields = append(assignedFields, wholeValueUpdatePaths(update)...)
 				}
 			}
 		}
@@ -199,6 +199,13 @@ func wholeValueUpdatePaths(update *types.Document) []string {
 		case "$pop", "$pull", "$pullAll":
 			fields, _ := update.Get(operator)
 			paths = append(paths, fields.(*types.Document).Keys()...)
+		case "$rename":
+			value, _ := update.Get(operator)
+			fields := value.(*types.Document)
+			for _, key := range fields.Keys() {
+				destination, _ := fields.Get(key)
+				paths = append(paths, destination.(string))
+			}
 		case "$set":
 			value, _ := update.Get(operator)
 			fields := value.(*types.Document)
@@ -305,7 +312,7 @@ func processReplacementDoc(command string, doc, update *types.Document) (bool, e
 // Returns true if the document is changed.
 // Returns CommandError if the command is findAndModify, otherwise returns WriteError.
 // TODO https://github.com/FerretDB/FerretDB/issues/3044
-func processUpdateOperator(command string, doc, update *types.Document, upsert bool) (bool, error) {
+func processUpdateOperator(command string, doc, update *types.Document, upsert bool, assignedFields *[]string) (bool, error) {
 	var docUpdated bool
 	var err error
 
@@ -389,7 +396,7 @@ func processUpdateOperator(command string, doc, update *types.Document, upsert b
 			}
 
 		case "$push":
-			updated, err = processPushArrayUpdateExpression(command, doc, key, value)
+			updated, err = processPushArrayUpdateExpression(command, doc, key, value, assignedFields)
 			if err != nil {
 				return false, err
 			}

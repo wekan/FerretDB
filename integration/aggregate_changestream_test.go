@@ -16,6 +16,7 @@ package integration
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -307,6 +308,20 @@ func TestAggregateChangeStreamUpdateDescription(t *testing.T) {
 		update(bson.M{"$push": bson.M{"scores": int32(28)}})
 	}
 
+	sliced := update(bson.M{"$push": bson.M{"scores": bson.M{"$each": bson.A{}, "$slice": len(prefix)}}})
+	require.Equal(t, bson.M{"scores": prefix}, sliced["updatedFields"])
+	require.Empty(t, sliced["truncatedArrays"])
+
+	positioned := update(bson.M{"$push": bson.M{"scores": bson.M{"$each": bson.A{int32(28)}, "$position": len(prefix)}}})
+	withLast := append(append(bson.A(nil), prefix...), int32(28))
+	require.Equal(t, bson.M{"scores": withLast}, positioned["updatedFields"])
+
+	reordered := update(bson.M{"$push": bson.M{"scores": bson.M{"$each": bson.A{}, "$sort": -1}}})
+	reversed := append(bson.A(nil), withLast...)
+	slices.Reverse(reversed)
+	require.Equal(t, bson.M{"scores": reversed}, reordered["updatedFields"])
+	update(bson.M{"$set": bson.M{"scores": withLast}})
+
 	shortened := update(mongo.Pipeline{bson.D{{"$set", bson.M{"scores": prefix}}}})
 	require.Empty(t, shortened["updatedFields"])
 	require.Equal(t, bson.A{bson.M{"field": "scores", "newSize": int32(len(prefix))}}, shortened["truncatedArrays"])
@@ -354,6 +369,48 @@ func TestAggregateChangeStreamModifierSetDescription(t *testing.T) {
 		require.Empty(t, description["removedFields"])
 		require.Empty(t, description["truncatedArrays"])
 	}
+}
+
+func TestAggregateChangeStreamModifierRenameDescription(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("change stream update descriptions require a supported change journal or MongoDB")
+	}
+	env := setup.SetupWithOpts(t, nil)
+	ctx, cancel := context.WithTimeout(env.Ctx, 15*time.Second)
+	defer cancel()
+	items := env.Collection
+	requireChangeStreamTopology(t, ctx, items.Database())
+
+	object := bson.M{"shared": true, "added": 1}
+	array := bson.A{1}
+	_, err := items.InsertOne(ctx, bson.M{
+		"_id": "item", "sourceObject": object, "sourceArray": array,
+		"target":  bson.M{"object": bson.M{"shared": true, "old": 1}, "array": bson.A{1, 2}},
+		"padding": strings.Repeat("x", 1024),
+	})
+	require.NoError(t, err)
+	stream, err := items.Watch(ctx, mongo.Pipeline{})
+	require.NoError(t, err)
+	defer stream.Close(ctx)
+	_, err = items.UpdateOne(ctx, bson.M{"_id": "item"}, bson.M{"$rename": bson.M{
+		"sourceObject": "target.object", "sourceArray": "target.array", "missing": "target.unmodified",
+	}})
+	require.NoError(t, err)
+	require.True(t, stream.Next(ctx), "%v", stream.Err())
+	var event struct {
+		OperationType     string `bson:"operationType"`
+		UpdateDescription struct {
+			UpdatedFields   bson.M   `bson:"updatedFields"`
+			RemovedFields   []string `bson:"removedFields"`
+			TruncatedArrays []bson.M `bson:"truncatedArrays"`
+		} `bson:"updateDescription"`
+	}
+	require.NoError(t, stream.Decode(&event))
+	require.Equal(t, "update", event.OperationType)
+	require.Equal(t, bson.M{"target.object": bson.M{"shared": true, "added": int32(1)}, "target.array": bson.A{int32(1)}}, event.UpdateDescription.UpdatedFields)
+	require.ElementsMatch(t, []string{"sourceObject", "sourceArray"}, event.UpdateDescription.RemovedFields)
+	require.Empty(t, event.UpdateDescription.TruncatedArrays)
 }
 
 func TestAggregateDatabaseChangeStream(t *testing.T) {

@@ -190,7 +190,7 @@ func checkUnsuitableValueInArray(command string, array *types.Array, fullPath, p
 // If the document was changed it returns true.
 //
 // It supports the $each modifier together with the $position, $sort and $slice modifiers.
-func processPushArrayUpdateExpression(command string, doc *types.Document, key string, pushVal any) (bool, error) {
+func processPushArrayUpdateExpression(command string, doc *types.Document, key string, pushVal any, assignedFields *[]string) (bool, error) {
 	var (
 		each *types.Array
 
@@ -304,6 +304,11 @@ func processPushArrayUpdateExpression(command string, doc *types.Document, key s
 		}
 	}
 
+	// An explicit position equal to the old length uses MongoDB's whole-array
+	// update path. Positions greater than the length use its append path.
+	positioned := len(toInsert) != 0 && hasPosition &&
+		must.NotFail(handlerparams.GetWholeNumberParam(positionVal)) <= int64(len(original))
+
 	combined := make([]any, 0, len(original)+len(toInsert))
 	combined = append(combined, original[:insertAt]...)
 	combined = append(combined, toInsert...)
@@ -339,6 +344,10 @@ func processPushArrayUpdateExpression(command string, doc *types.Document, key s
 				break
 			}
 		}
+	}
+
+	if changed && assignedFields != nil && (positioned || hasSort || result.Len() < len(combined)) {
+		*assignedFields = append(*assignedFields, key)
 	}
 
 	return changed, nil

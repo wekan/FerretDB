@@ -13,6 +13,13 @@
 
 ### New Features 🎉
 
+- **Preserve renamed values in change stream update descriptions.**
+  `$rename` reports the complete object or array written to an existing
+  destination in `updatedFields` and the source path in `removedFields`.
+  Positional, sorted and truncating `$push` updates retain the complete
+  resulting array.
+  by @xet7. Thanks to xet7.
+
 - **Apply prefilters during PostgreSQL HNSW vector search.** The full MongoDB
   predicate runs before candidates count toward `numCandidates`, including
   in `$unionWith`. pgvector 0.8 and later can continue scanning the index

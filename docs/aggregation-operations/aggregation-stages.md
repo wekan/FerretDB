@@ -437,7 +437,11 @@ For SQLite and PostgreSQL update events, explicit `$set` assignments of
 whole documents or arrays appear as complete values in `updatedFields`,
 including after resumption. Array removals with `$pop`, `$pull`, and
 `$pullAll` report the complete resulting array, even when removing only
-a suffix. For other cases, FerretDB compares the recorded images.
+a suffix. A `$rename` event reports the complete changed destination in
+`updatedFields` and the old path in `removedFields`. A `$push` that inserts
+at an explicit position within the old array or at its end, sorts the array,
+or removes elements with `$slice` reports the complete resulting array.
+For other cases, FerretDB compares the recorded images.
 Array element edits and appends to a populated array use indexed paths in
 `updatedFields`. If a shorter array retains its original prefix,
 `truncatedArrays` reports its new length. If removal shifts the remaining

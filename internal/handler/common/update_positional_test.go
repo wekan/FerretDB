@@ -138,7 +138,7 @@ func TestPositionalUpdateApplied(t *testing.T) {
 	resolved, err := resolvePositional(doc, filter, update)
 	require.NoError(t, err)
 
-	_, err = processUpdateOperator("update", doc, resolved, false)
+	_, err = processUpdateOperator("update", doc, resolved, false, nil)
 	require.NoError(t, err)
 
 	items := must.NotFail(doc.Get("items")).(*types.Array)
