@@ -19,7 +19,6 @@ import (
 	"math"
 	"time"
 
-	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -69,18 +68,31 @@ func newAdd(args ...any) (Operator, error) {
 
 // Process implements Operator interface.
 func (o *add) Process(doc *types.Document) (any, error) {
-	numbers := make([]any, 0, len(o.args))
-
+	var integerTotal int64
+	var doubleTotal float64
+	var hasDate, hasLong, useDouble bool
 	for _, arg := range o.args {
 		v, err := evaluateExpression(arg, doc)
 		if err != nil {
 			return nil, err
 		}
-
 		if isNullValue(v) {
 			return types.Null, nil
 		}
 
+		if date, ok := v.(time.Time); ok {
+			if hasDate {
+				return nil, handlererrors.NewCommandErrorMsg(16612, "only one date allowed in an $add expression")
+			}
+			if useDouble {
+				integerTotal, err = roundedDateMilliseconds(doubleTotal)
+				if err != nil {
+					return nil, err
+				}
+			}
+			hasDate = true
+			v = date.UnixMilli()
+		}
 		if !numberValue(v) {
 			return nil, handlererrors.NewCommandErrorMsgWithArgument(
 				handlererrors.ErrTypeMismatch,
@@ -88,11 +100,53 @@ func (o *add) Process(doc *types.Document) (any, error) {
 				"$add",
 			)
 		}
+		if hasDate {
+			delta, err := roundedDateMilliseconds(v)
+			if err != nil {
+				return nil, err
+			}
+			var ok bool
+			integerTotal, ok = checkedAdd(integerTotal, delta)
+			if !ok {
+				return nil, handlererrors.NewCommandErrorMsg(15, "date overflow")
+			}
+			continue
+		}
 
-		numbers = append(numbers, v)
+		if useDouble {
+			doubleTotal += toFloat64(v)
+			continue
+		}
+		if f, ok := v.(float64); ok {
+			doubleTotal = float64(integerTotal) + f
+			useDouble = true
+			continue
+		}
+		_, isLong := v.(int64)
+		hasLong = hasLong || isLong
+		if result, ok := checkedAdd(integerTotal, intValue(v)); ok {
+			integerTotal = result
+		} else {
+			doubleTotal = float64(integerTotal) + toFloat64(v)
+			useDouble = true
+		}
 	}
 
-	return aggregations.SumNumbers(numbers...), nil
+	switch {
+	case hasDate:
+		return time.UnixMilli(integerTotal).UTC(), nil
+	case useDouble:
+		return doubleTotal, nil
+	case hasLong:
+		return integerTotal, nil
+	default:
+		return intResult(integerTotal), nil
+	}
+}
+
+func checkedAdd(a, b int64) (int64, bool) {
+	result := a + b
+	return result, (a^result)&(b^result) >= 0
 }
 
 // subtract represents `$subtract` operator.
@@ -162,16 +216,25 @@ func checkedSubtract(a, b int64) (int64, bool) {
 }
 
 func subtractDateMilliseconds(date time.Time, value any) (time.Time, error) {
+	delta, err := roundedDateMilliseconds(value)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if result, ok := checkedSubtract(date.UnixMilli(), delta); ok {
+		return time.UnixMilli(result).UTC(), nil
+	}
+	return time.Time{}, handlererrors.NewCommandErrorMsg(15, "date overflow")
+}
+
+func roundedDateMilliseconds(value any) (int64, error) {
 	if n, ok := value.(float64); ok {
 		value = math.Round(n)
 	}
 	delta, err := coerceNumericLong(value)
-	if err == nil {
-		if result, ok := checkedSubtract(date.UnixMilli(), delta); ok {
-			return time.UnixMilli(result).UTC(), nil
-		}
+	if err != nil {
+		return 0, handlererrors.NewCommandErrorMsg(15, "date overflow")
 	}
-	return time.Time{}, handlererrors.NewCommandErrorMsg(15, "date overflow")
+	return delta, nil
 }
 
 // multiply represents `$multiply` operator.

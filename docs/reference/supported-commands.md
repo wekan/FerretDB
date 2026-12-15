@@ -417,8 +417,8 @@ before any document matches.
 | `$accumulator`            | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1467) |
 | `$acos`                   | ✅     | Computes arccosine for inputs from -1 through 1. |
 | `$acosh`                  | ✅     | Computes the inverse hyperbolic cosine for inputs of at least 1. |
-| `$add` (arithmetic)       | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1453) |
-| `$add` (date)             | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1460) |
+| `$add` (arithmetic)       | ✅     | Adds numeric operands in order, promoting the running total to double when it encounters a double or overflows int64. |
+| `$add` (date)             | ✅     | Adds numeric millisecond offsets to one date. Fractional offsets round in evaluation order. Duplicate dates or a date overflow raise an error. |
 | `$addToSet`               | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1468) |
 | `$allElementsTrue`        | ✅     | Supported |
 | `$and`                    | ✅     | Supported |

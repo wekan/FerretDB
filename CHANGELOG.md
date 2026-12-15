@@ -117,6 +117,12 @@
 
 ### Added
 
+- **Support dates in `$add`.** Accept one date and numeric millisecond
+  offsets, round fractional offsets in evaluation order, and report
+  duplicate dates and date overflow. Numeric `$add` now promotes its
+  running total as MongoDB 8.0 does.
+  by @xet7. Thanks to xet7.
+
 - **Support regex lookaround and backreferences.** Query `$regex` and the
   aggregation regex expressions support lookahead, fixed-length lookbehind,
   and numbered and named backreferences through a PCRE2 fallback.

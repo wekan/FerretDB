@@ -496,3 +496,54 @@ func TestAggregateNumericOverflow(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateAddDateAndNumericPromotion(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.D{{"_id", 1}, {"date", primitive.DateTime(20)}, {"offset", 0.5}})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name string
+		args bson.A
+		want any
+		code int32
+	}{
+		{"dateWithIntegers", bson.A{1, "$date", int64(-3)}, primitive.DateTime(18), 0},
+		{"roundBeforeDate", bson.A{0.5, 0.5, "$date"}, primitive.DateTime(21), 0},
+		{"roundAfterDate", bson.A{"$date", "$offset", 0.5}, primitive.DateTime(22), 0},
+		{"negativeHalf", bson.A{"$date", -0.5}, primitive.DateTime(19), 0},
+		{"dateAlone", bson.A{"$date"}, primitive.DateTime(20), 0},
+		{"twoDates", bson.A{"$date", primitive.DateTime(10)}, nil, 16612},
+		{"nullOperand", bson.A{"$date", "$missing", primitive.DateTime(10)}, nil, 0},
+		{"invalidType", bson.A{"$date", true}, nil, 14},
+		{"dateOverflow", bson.A{primitive.DateTime(math.MaxInt64), 1}, nil, 15},
+		{"dateUnderflow", bson.A{primitive.DateTime(math.MinInt64), -1}, nil, 15},
+		{"offsetInfinity", bson.A{"$date", math.Inf(1)}, nil, 15},
+		{"offsetNaN", bson.A{math.NaN(), "$date"}, nil, 15},
+		{"priorNumericOverflow", bson.A{int64(math.MaxInt64), 1, "$date"}, nil, 15},
+		{"numericIdentity", bson.A{}, int32(0), 0},
+		{"int32Promotion", bson.A{int32(math.MaxInt32), 1}, int64(math.MaxInt32) + 1, 0},
+		{"int64InputPreserved", bson.A{int64(1), -1}, int64(0), 0},
+		{"doublePromotionInOrder", bson.A{int64(9007199254740993), float64(0), int64(-9007199254740992)}, float64(0), 0},
+		{"int64OverflowIsSticky", bson.A{int64(math.MaxInt64), 1, -1}, float64(1 << 63), 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cursor, err := collection.Aggregate(ctx, bson.A{
+				bson.D{{"$project", bson.D{{"_id", false}, {"result", bson.D{{"$add", tc.args}}}}}},
+			})
+			var rows []bson.D
+			if err == nil {
+				err = cursor.All(ctx, &rows)
+			}
+			if tc.code != 0 {
+				var commandErr mongo.CommandError
+				require.ErrorAs(t, err, &commandErr)
+				require.Equal(t, tc.code, commandErr.Code)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, []bson.D{{{"result", tc.want}}}, rows)
+		})
+	}
+}
