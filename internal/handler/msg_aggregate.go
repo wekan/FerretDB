@@ -217,10 +217,28 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 	for _, name := range vars.Keys() {
 		scope[name] = true
 	}
+	var watching, diagnosticSource bool
+	if len(aggregationStages) != 0 {
+		first, _ := aggregationStages[0].(*types.Document)
+		watching = first != nil && first.Has("$changeStream")
+		diagnosticSource = first != nil && (first.Has("$listLocalSessions") || first.Has("$currentOp"))
+	}
 	for i, entry := range aggregationStages {
 		if stage, ok := entry.(*types.Document); ok {
 			if i != 0 && stage.Len() == 1 && stage.Has("$changeStream") {
 				return nil, changeStreamError(handlererrors.ErrorCode(40602), "$changeStream is only valid as the first stage in a pipeline")
+			}
+			if stage.Len() == 1 && stage.Has("$changeStreamSplitLargeEvent") {
+				value, _ := stage.Get("$changeStreamSplitLargeEvent")
+				spec, ok := value.(*types.Document)
+				switch {
+				case !ok || spec.Len() != 0:
+					return nil, changeStreamError(handlererrors.ErrChangeStreamSplitSpec, "$changeStreamSplitLargeEvent spec should be an empty object")
+				case !watching:
+					return nil, changeStreamError(handlererrors.ErrIllegalOperation, "$changeStreamSplitLargeEvent can only be used in a $changeStream pipeline")
+				case i != len(aggregationStages)-1:
+					return nil, changeStreamError(handlererrors.ErrChangeStreamSplitPosition, "$changeStreamSplitLargeEvent must be the last stage in the pipeline")
+				}
 			}
 			if err := stages.ValidateStageVariables(stage, scope); err != nil {
 				return nil, err
@@ -234,12 +252,6 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 		return nil, err
 	}
 
-	var watching, diagnosticSource bool
-	if len(aggregationStages) != 0 {
-		first, _ := aggregationStages[0].(*types.Document)
-		watching = first != nil && first.Has("$changeStream")
-		diagnosticSource = first != nil && (first.Has("$listLocalSessions") || first.Has("$currentOp"))
-	}
 	documentsExpr, err := stages.CollectionlessSource(aggregationStages, !collectionLevel && !watching && !diagnosticSource)
 	if err != nil {
 		return nil, err

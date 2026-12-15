@@ -598,6 +598,12 @@ const (
 	// ErrOpQueryCollectionSuffixMissing indicates that op query collection does not contain .$cmd suffix.
 	ErrOpQueryCollectionSuffixMissing = ErrorCode(5739101) // Location5739101
 
+	// ErrChangeStreamSplitSpec indicates that the split stage argument is not an empty document.
+	ErrChangeStreamSplitSpec = ErrorCode(7182800) // Location7182800
+
+	// ErrChangeStreamSplitPosition indicates that the split stage is not last.
+	ErrChangeStreamSplitPosition = ErrorCode(7182802) // Location7182802
+
 	// ErrStageIndexedStringVectorDuplicate indicates that input to IndexedStringVector contained duplicate values.
 	ErrStageIndexedStringVectorDuplicate = ErrorCode(7582300) // Location7582300
 )

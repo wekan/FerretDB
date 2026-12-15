@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Match MongoDB errors for invalid `$changeStreamSplitLargeEvent` arguments,
+  use outside a change stream, and placement before the end of the pipeline.
+
 - Support `$redact` in change-stream pipelines and return MongoDB error
   code 40602 when `$changeStream` appears after the first stage.
 

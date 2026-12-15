@@ -1821,3 +1821,36 @@ func TestAggregateChangeStreamPipelineStages(t *testing.T) {
 	require.Equal(t, bson.M{"_id": "redacted", "public": bson.M{"value": "visible"}}, event["fullDocument"])
 	require.NotEmpty(t, stream.ResumeToken())
 }
+
+func TestAggregateChangeStreamSplitStageValidation(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires native change streams")
+	}
+	ctx, items := setup.Setup(t)
+	requireChangeStreamTopology(t, ctx, items.Database())
+
+	change := bson.D{{"$changeStream", bson.D{}}}
+	match := bson.D{{"$match", bson.D{}}}
+	split := bson.D{{"$changeStreamSplitLargeEvent", bson.D{}}}
+	for _, tc := range []struct {
+		name     string
+		pipeline mongo.Pipeline
+		code     int32
+		codeName string
+	}{
+		{"without stream", mongo.Pipeline{split}, 20, "IllegalOperation"},
+		{"before final", mongo.Pipeline{change, split, match}, 7182802, "Location7182802"},
+		{"repeated", mongo.Pipeline{change, split, split}, 7182802, "Location7182802"},
+		{"nonempty", mongo.Pipeline{change, bson.D{{"$changeStreamSplitLargeEvent", bson.D{{"limit", 1}}}}}, 7182800, "Location7182800"},
+		{"wrong type", mongo.Pipeline{change, bson.D{{"$changeStreamSplitLargeEvent", true}}}, 7182800, "Location7182800"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := items.Aggregate(ctx, tc.pipeline)
+			var commandErr mongo.CommandError
+			require.ErrorAs(t, err, &commandErr)
+			require.Equal(t, tc.code, commandErr.Code, "%v", err)
+			require.Equal(t, tc.codeName, commandErr.Name)
+		})
+	}
+}

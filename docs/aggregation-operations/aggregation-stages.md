@@ -485,8 +485,9 @@ The PostgreSQL role must own the collection tables so FerretDB can install the
 recording triggers. Writes to a watched PostgreSQL collection serialize on
 its journal to preserve event order. YugabyteDB change streams remain pending.
 
-Add `{ $changeStreamSplitLargeEvent: {} }` as the final pipeline stage to
-split events that exceed the BSON response budget. Each fragment has its own
+Add `{ $changeStreamSplitLargeEvent: {} }` as the final stage of a change-stream
+pipeline to split events that exceed the BSON response budget. The stage takes
+an empty document and can appear only once. Each fragment has its own
 `_id` resume token and `splitEvent: { fragment, of }` metadata. Intermediate
 tokens resume within the retained event. The final token resumes after it.
 Use the same pipeline and image options when resuming. An `updateLookup`

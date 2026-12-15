@@ -124,18 +124,13 @@ func parseChangeStream(pipeline []any) (changeStreamOptions, error) {
 			return opts, err
 		}
 	}
-	for i, value := range pipeline[1:] {
+	for _, value := range pipeline[1:] {
 		stage, ok := value.(*types.Document)
 		if !ok || stage.Len() != 1 {
 			return opts, changeStreamError(handlererrors.ErrStageInvalid, "Expected a single-field change stream pipeline stage")
 		}
 		switch stage.Command() {
 		case "$changeStreamSplitLargeEvent":
-			value, _ := stage.Get("$changeStreamSplitLargeEvent")
-			spec, ok := value.(*types.Document)
-			if !ok || spec.Len() != 0 || i != len(pipeline)-2 {
-				return opts, changeStreamError(handlererrors.ErrBadValue, "$changeStreamSplitLargeEvent must be empty and last")
-			}
 			opts.splitLargeEvents = true
 		case "$match", "$project", "$redact", "$addFields", "$set", "$unset", "$replaceRoot", "$replaceWith":
 			parsed, err := stages.NewStage(stage)
