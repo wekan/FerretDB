@@ -435,13 +435,13 @@ returns `BSONObjectTooLarge`. See the [MongoDB split event reference](https://ww
 
 For SQLite and PostgreSQL update events, explicit `$set` assignments of
 whole documents or arrays appear as complete values in `updatedFields`,
-including after resumption. Otherwise, FerretDB compares the recorded
-before and after documents.
+including after resumption. Array removals with `$pop`, `$pull`, and
+`$pullAll` report the complete resulting array, even when removing only
+a suffix. For other cases, FerretDB compares the recorded images.
 Array element edits and appends to a populated array use indexed paths in
 `updatedFields`. If a shorter array retains its original prefix,
 `truncatedArrays` reports its new length. If removal shifts the remaining
-elements, `updatedFields` carries the resulting array. Other modifiers
-still use image-based descriptions.
+elements, `updatedFields` carries the resulting array.
 
 Use `showExpandedEvents: true` to include `disambiguatedPaths` when a field name
 contains a dot or a nested field name looks like an array index. The path

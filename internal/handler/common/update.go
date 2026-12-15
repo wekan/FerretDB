@@ -94,16 +94,8 @@ func UpdateDocument(ctx context.Context, c backends.Collection, cmd string, iter
 
 			if err == nil {
 				modified, err = processUpdateOperator(cmd, doc, update, upsert)
-				if set, _ := update.Get("$set"); err == nil && modified {
-					if fields, ok := set.(*types.Document); ok {
-						for _, key := range fields.Keys() {
-							value, _ := fields.Get(key)
-							switch value.(type) {
-							case *types.Array, *types.Document:
-								assignedFields = append(assignedFields, key)
-							}
-						}
-					}
+				if err == nil && modified && !upsert {
+					assignedFields = wholeValueUpdatePaths(update)
 				}
 			}
 		}
@@ -148,6 +140,30 @@ func UpdateDocument(ctx context.Context, c backends.Collection, cmd string, iter
 			}
 		}
 	}
+}
+
+// wholeValueUpdatePaths identifies modifier targets whose complete new value
+// belongs in the change description. The journal compares images to skip no-ops.
+func wholeValueUpdatePaths(update *types.Document) []string {
+	var paths []string
+	for _, operator := range update.Keys() {
+		switch operator {
+		case "$pop", "$pull", "$pullAll":
+			fields, _ := update.Get(operator)
+			paths = append(paths, fields.(*types.Document).Keys()...)
+		case "$set":
+			value, _ := update.Get(operator)
+			fields := value.(*types.Document)
+			for _, key := range fields.Keys() {
+				value, _ := fields.Get(key)
+				switch value.(type) {
+				case *types.Array, *types.Document:
+					paths = append(paths, key)
+				}
+			}
+		}
+	}
+	return paths
 }
 
 // processFilterEqualityCondition copies the fields with equality condition from filter to doc.

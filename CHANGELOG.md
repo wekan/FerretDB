@@ -6,6 +6,11 @@
 
 ### New Features 🎉
 
+- **Report whole-array changes for array removal modifiers.** SQLite and
+  PostgreSQL report the resulting array in `updatedFields` after `$pop`,
+  `$pull`, or `$pullAll`, including when the removed elements form a suffix.
+  by @xet7. Thanks to xet7.
+
 - **Preserve whole-value `$set` assignments in change streams.** SQLite and
   PostgreSQL report assigned documents and arrays as complete values in
   `updatedFields`, including on replay. Document comparison also detects

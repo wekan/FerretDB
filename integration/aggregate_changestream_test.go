@@ -296,13 +296,22 @@ func TestAggregateChangeStreamUpdateDescription(t *testing.T) {
 	appendedValues := append(append(bson.A(nil), prefix[2:]...), int32(28))
 	update(bson.M{"$push": bson.M{"scores": bson.M{"$each": appendedValues}}})
 
-	var truncate any = bson.M{"$pop": bson.M{"scores": int32(1)}}
-	if setup.IsMongoDB(t) {
-		truncate = mongo.Pipeline{bson.D{{"$set", bson.M{"scores": prefix}}}}
+	for _, spec := range []bson.M{
+		{"$pop": bson.M{"scores": int32(1)}},
+		{"$pull": bson.M{"scores": int32(28)}},
+		{"$pullAll": bson.M{"scores": bson.A{int32(28)}}},
+	} {
+		shortened := update(spec)
+		require.Equal(t, bson.M{"scores": prefix}, shortened["updatedFields"])
+		require.Empty(t, shortened["truncatedArrays"])
+		update(bson.M{"$push": bson.M{"scores": int32(28)}})
 	}
-	shortened := update(truncate)
-	require.Empty(t, shortened["updatedFields"])
-	require.Equal(t, bson.A{bson.M{"field": "scores", "newSize": int32(len(prefix))}}, shortened["truncatedArrays"])
+
+	if setup.IsMongoDB(t) {
+		shortened := update(mongo.Pipeline{bson.D{{"$set", bson.M{"scores": prefix}}}})
+		require.Empty(t, shortened["updatedFields"])
+		require.Equal(t, bson.A{bson.M{"field": "scores", "newSize": int32(len(prefix))}}, shortened["truncatedArrays"])
+	}
 }
 
 func TestAggregateChangeStreamModifierSetDescription(t *testing.T) {
