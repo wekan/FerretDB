@@ -4,6 +4,8 @@
 
 ## Upcoming FerretDB release
 
+- Support Decimal128 inputs and results in `$asinh` and `$acosh`.
+
 - Support Decimal128 inputs and results in `$sinh` and `$cosh`.
 
 - Support Decimal128 inputs and results in `$tanh` and `$atanh`.

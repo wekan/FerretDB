@@ -149,6 +149,97 @@ func decimalHyperbolicSineCosine(name string, value types.Decimal128) (types.Dec
 	return primitive.ParseDecimal128(x.String())
 }
 
+// The exact half of the least binary128 subnormal, rounded up to the
+// next representable Decimal128 input.
+var asinhUnderflowThreshold = must.NotFail(DecimalOperand(
+	must.NotFail(primitive.ParseDecimal128("3.237587559719012555462219479113824E-4966")),
+))
+
+// decimalInverseHyperbolic uses extra precision around 0 and 1, and
+// avoids squaring large arguments whose logarithms are representable.
+func decimalInverseHyperbolic(name string, value types.Decimal128) (types.Decimal128, error) {
+	if value.IsNaN() {
+		return value, nil
+	}
+	x, err := DecimalOperand(value)
+	if err != nil {
+		return types.Decimal128{}, err
+	}
+	one := apd.New(1, 0)
+	sine := name == "$asinh"
+	negative := x.Negative
+	if sine {
+		x.Negative = false
+		if x.IsZero() {
+			x.Exponent = primitive.MinDecimal128Exp
+			x.Negative = negative
+			return primitive.ParseDecimal128(x.String())
+		}
+		// MongoDB's asinh uses a binary128 intermediate. Values below
+		// half its smallest subnormal round to zero before evaluation.
+		if x.Cmp(asinhUnderflowThreshold) < 0 {
+			x.SetInt64(0)
+			x.Negative = negative
+			return primitive.ParseDecimal128(x.String())
+		}
+		if x.Form == apd.Infinite {
+			return value, nil
+		}
+		if x.Cmp(apd.New(1, -18)) <= 0 {
+			// The correction to x rounds away. Encode the result at
+			// full precision, as for the other finite results.
+			exponent := x.Exponent + int32(x.NumDigits()) - int32(decimalContext.Precision)
+			x.Negative = negative
+			if _, err := decimalContext.Quantize(x, x, exponent); err != nil {
+				return types.Decimal128{}, err
+			}
+			return primitive.ParseDecimal128(x.String())
+		}
+	} else {
+		switch x.Cmp(one) {
+		case -1:
+			return types.Decimal128{}, handlererrors.NewCommandErrorMsg(50989,
+				fmt.Sprintf("cannot apply %s to %s, value must be in [1, inf]", name, value))
+		case 0:
+			return primitive.ParseDecimal128("0")
+		}
+		if x.Form == apd.Infinite {
+			return value, nil
+		}
+	}
+
+	ctx := decimalContext.WithPrecision(64)
+	ops := apd.MakeErrDecimal(ctx)
+	var root, other apd.Decimal
+	if x.Cmp(apd.New(1, 18)) >= 0 {
+		// The relative correction to log(2*x) is below Decimal128 precision.
+		ops.Ln(&other, apd.New(2, 0))
+		ops.Ln(x, x)
+		ops.Add(x, x, &other)
+	} else {
+		if sine {
+			ops.Mul(&root, x, x)
+			ops.Add(&root, &root, one)
+		} else {
+			// Factoring x² - 1 retains the difference when x is close to 1.
+			ops.Sub(&root, x, one)
+			ops.Add(&other, x, one)
+			ops.Mul(&root, &root, &other)
+		}
+		ops.Sqrt(&root, &root)
+		ops.Add(x, x, &root)
+		ops.Ln(x, x)
+	}
+	if err := ops.Err(); err != nil {
+		return types.Decimal128{}, handlererrors.NewCommandErrorMsg(2, err.Error())
+	}
+	x.Negative = negative
+	if _, err := decimalContext.Round(x, x); err != nil {
+		return types.Decimal128{}, err
+	}
+	return primitive.ParseDecimal128(x.String())
+}
+
 // decimalHyperbolicTangent evaluates the two odd functions at the absolute
 // input, retaining extra precision for the subtraction near zero.
 func decimalHyperbolicTangent(name string, value types.Decimal128) (types.Decimal128, error) {

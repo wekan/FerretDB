@@ -386,3 +386,50 @@ func TestAggregateDecimalHyperbolicSineCosine(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateDecimalInverseHyperbolic(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.D{{"_id", 1}})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		operator, input, want string
+	}{
+		{"$asinh", "-0.5", "-0.4812118250596034474977589134243684"},
+		{"$asinh", "-1E-6176", "-0"},
+		{"$asinh", "1E-400", "1.000000000000000000000000000000000E-400"},
+		{"$asinh", "-0", "-0E-6176"},
+		{"$asinh", "-Infinity", "-Infinity"},
+		{"$asinh", "1E+6144", "14147.77595853597662791595672970219"},
+		{"$acosh", "1E+6144", "14147.77595853597662791595672970219"},
+		{"$acosh", "Infinity", "Infinity"},
+		{"$acosh", "NaN", "NaN"},
+		{"$acosh", "2", "1.316957896924816708625046347307968"},
+		{"$acosh", "1.000000000000000000000000000000001", "4.472135954999579392818347337462552E-17"},
+		{"$acosh", "1", "0"},
+		{"$acosh", "0.9999999999999999999999999999999999", ""},
+		{"$acosh", "-Infinity", ""},
+	} {
+		t.Run(tc.operator+"/"+tc.input, func(t *testing.T) {
+			input, err := primitive.ParseDecimal128(tc.input)
+			require.NoError(t, err)
+			cursor, err := collection.Aggregate(ctx, bson.A{
+				bson.D{{"$project", bson.D{{"result", bson.D{{tc.operator, input}}}}}},
+			})
+			if tc.want == "" {
+				var commandErr mongo.CommandError
+				require.ErrorAs(t, err, &commandErr)
+				require.EqualValues(t, 50989, commandErr.Code)
+				return
+			}
+			require.NoError(t, err)
+			defer cursor.Close(ctx)
+			var rows []bson.M
+			require.NoError(t, cursor.All(ctx, &rows))
+			require.Len(t, rows, 1)
+			got, ok := rows[0]["result"].(primitive.Decimal128)
+			require.True(t, ok)
+			require.Equal(t, tc.want, got.String())
+		})
+	}
+}
