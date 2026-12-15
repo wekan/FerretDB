@@ -336,8 +336,15 @@ func coveringDistinctIndex(index IndexInfo) bool {
 }
 
 // HashedKeyExpr builds the same SQLite expression for indexes and lookups.
-func HashedKeyExpr(field string) string {
-	return fmt.Sprintf("%s(json(%s), '%s')", pool.HashedKeyFunction, DefaultColumn, strings.ReplaceAll(field, "'", "''"))
+func HashedKeyExpr(field string, keys []IndexKeyPair) string {
+	quote := func(field string) string { return "'" + strings.ReplaceAll(field, "'", "''") + "'" }
+	args := []string{"json(" + DefaultColumn + ")", quote(field)}
+	for _, key := range keys {
+		if !key.Hashed {
+			args = append(args, quote(key.Field))
+		}
+	}
+	return pool.HashedKeyFunction + "(" + strings.Join(args, ", ") + ")"
 }
 
 func indexCreateSQL(table string, index IndexInfo) string {
@@ -350,7 +357,7 @@ func indexCreateSQL(table string, index IndexInfo) string {
 	columns := make([]string, len(index.Key))
 	for i, key := range index.Key {
 		if key.Hashed {
-			columns[i] = HashedKeyExpr(key.Field)
+			columns[i] = HashedKeyExpr(key.Field, index.Key)
 			continue
 		}
 		fields := strings.Split(key.Field, ".")

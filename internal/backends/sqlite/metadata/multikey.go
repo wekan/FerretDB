@@ -60,12 +60,13 @@ var plainName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]*$`)
 // MultikeyPath returns ARRAY and FIELD of an index whose leading key is the
 // two-segment dotted path ARRAY.FIELD, the only shape a side table is kept for.
 func MultikeyPath(index IndexInfo) (string, string, bool) {
-	if len(index.Key) == 0 || index.TextOptions != nil {
+	if len(index.Key) == 0 || index.TextOptions != nil ||
+		slices.ContainsFunc(index.Key, func(key IndexKeyPair) bool { return key.Hashed }) {
 		return "", "", false
 	}
 
 	key := index.Key[0]
-	if key.Text || key.Sphere2D || key.Plane2D || key.Hashed {
+	if key.Text || key.Sphere2D || key.Plane2D {
 		return "", "", false
 	}
 

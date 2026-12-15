@@ -42,39 +42,59 @@ func MapHashedIndexError(err error) error {
 }
 
 func init() {
-	sqlite.MustRegisterDeterministicScalarFunction(HashedKeyFunction, 2,
+	sqlite.MustRegisterDeterministicScalarFunction(HashedKeyFunction, -1,
 		func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
+			if len(args) < 2 {
+				return nil, errors.New("hashed key requires a JSON document and field path")
+			}
 			document, ok := args[0].(string)
 			if !ok {
 				return nil, errors.New("hashed key requires a JSON document")
 			}
-			path, ok := args[1].(string)
-			if !ok {
-				return nil, errors.New("hashed key requires a field path")
+			paths := make([]string, len(args)-1)
+			for i, arg := range args[1:] {
+				path, ok := arg.(string)
+				if !ok {
+					return nil, errors.New("hashed key requires string field paths")
+				}
+				paths[i] = path
 			}
-			return hashedKey(document, path)
+			return hashedKey(document, paths[0], paths[1:]...)
 		})
 }
 
-// hashedKey rejects arrays anywhere along the indexed path. Missing
+// hashedKey rejects arrays anywhere along any indexed path. Missing
 // values, including paths through a scalar, hash as BSON null.
-func hashedKey(document, path string) (int64, error) {
-	fields := strings.Split(path, ".")
-	doc, err := sjson.UnmarshalFields([]byte(document), fields[:1])
+func hashedKey(document, path string, otherPaths ...string) (int64, error) {
+	paths := append([]string{path}, otherPaths...)
+	fields := make([][]string, len(paths))
+	top := make([]string, len(paths))
+	for i, path := range paths {
+		fields[i] = strings.Split(path, ".")
+		top[i] = fields[i][0]
+	}
+	doc, err := sjson.UnmarshalFields([]byte(document), top)
 	if err != nil {
 		return 0, err
 	}
 
-	var value any = doc
-	for i, field := range fields {
-		current, ok := value.(*types.Document)
-		if !ok {
-			return bson.HashedIndexKey(nil)
+	var key any
+	for i, path := range fields {
+		var value any = doc
+		for j, field := range path {
+			current, ok := value.(*types.Document)
+			if !ok {
+				value = nil
+				break
+			}
+			value, _ = current.Get(field)
+			if _, array := value.(*types.Array); array {
+				return 0, fmt.Errorf("%s. Found array at path: %s", hashedArrayError, strings.Join(path[:j+1], "."))
+			}
 		}
-		value, _ = current.Get(field)
-		if _, array := value.(*types.Array); array {
-			return 0, fmt.Errorf("%s. Found array at path: %s", hashedArrayError, strings.Join(fields[:i+1], "."))
+		if i == 0 {
+			key = value
 		}
 	}
-	return bson.HashedIndexKey(value)
+	return bson.HashedIndexKey(key)
 }

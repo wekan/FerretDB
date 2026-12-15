@@ -135,3 +135,68 @@ func TestCommandsHashedIndexes(t *testing.T) {
 	_, err = collection.Indexes().CreateOne(ctx, model)
 	check(err)
 }
+
+func TestCommandsCompoundHashedIndexes(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires SQLite or MongoDB")
+	}
+	ctx, collection := setup.Setup(t)
+	key := bson.D{{"tenant", int32(1)}, {"value", "hashed"}, {"rank", int32(-1)}}
+	model := mongo.IndexModel{Keys: key, Options: options.Index().SetName("tenant_hash")}
+	_, err := collection.InsertMany(ctx, []any{
+		bson.D{{"_id", int32(1)}, {"tenant", "a"}, {"value", 7.1}, {"rank", 2}},
+		bson.D{{"_id", int32(2)}, {"tenant", "a"}, {"value", 7.9}, {"rank", 1}},
+		bson.D{{"_id", int32(3)}, {"tenant", "b"}, {"value", 7.9}, {"rank", 1}},
+	})
+	require.NoError(t, err)
+	name, err := collection.Indexes().CreateOne(ctx, model)
+	require.NoError(t, err)
+	require.Equal(t, "tenant_hash", name)
+	cursor, err := collection.Indexes().List(ctx)
+	require.NoError(t, err)
+	var indexes []struct {
+		Name string
+		Key  bson.D
+	}
+	require.NoError(t, cursor.All(ctx, &indexes))
+	require.Len(t, indexes, 2)
+	require.Equal(t, key, indexes[1].Key)
+
+	readStats := func() int64 {
+		t.Helper()
+		cursor, err := collection.Aggregate(ctx, bson.A{
+			bson.M{"$indexStats": bson.M{}},
+			bson.M{"$match": bson.M{"name": name}},
+		})
+		require.NoError(t, err)
+		var entries []struct{ Accesses struct{ Ops int64 } }
+		require.NoError(t, cursor.All(ctx, &entries))
+		require.Len(t, entries, 1)
+		return entries[0].Accesses.Ops
+	}
+	var before int64
+	if setup.IsSQLite(t) {
+		before = readStats()
+	}
+	var doc struct {
+		ID int32 `bson:"_id"`
+	}
+	require.NoError(t, collection.FindOne(ctx, bson.M{"tenant": "a", "value": 7.9}).Decode(&doc))
+	require.Equal(t, int32(2), doc.ID)
+	if setup.IsSQLite(t) {
+		require.Greater(t, readStats(), before)
+	}
+
+	for _, field := range []string{"tenant", "value", "rank"} {
+		_, err := collection.UpdateOne(ctx, bson.M{"_id": int32(2)}, bson.M{"$set": bson.M{field: bson.A{1}}})
+		var serverErr mongo.ServerError
+		require.ErrorAs(t, err, &serverErr)
+		require.True(t, serverErr.HasErrorCode(16766), "%s: %v", field, err)
+	}
+	_, err = collection.Indexes().CreateOne(ctx, mongo.IndexModel{
+		Keys:    bson.D{{"tenant", "hashed"}, {"value", "hashed"}},
+		Options: options.Index().SetName("two_hashed_keys"),
+	})
+	require.Error(t, err)
+}

@@ -263,6 +263,13 @@ func TestSQLiteHashedKeyExpressionIndex(t *testing.T) {
 			err = db.QueryRow("SELECT count(*) FROM documents INDEXED BY hash_idx WHERE ferret_hashed_key(doc, 'nested.value') = ?", int64(2338878944348059895)).Scan(&count)
 			require.NoError(t, err)
 			require.Equal(t, 1, count)
+
+			_, err = db.Exec("CREATE INDEX compound_hash ON documents (ferret_hashed_key(doc, 'nested.value', 'tenant'))")
+			require.NoError(t, err)
+			raw, err = sjson.Marshal(must.NotFail(types.NewDocument("tenant", must.NotFail(types.NewArray(int32(1))))))
+			require.NoError(t, err)
+			_, err = db.Exec("INSERT INTO documents VALUES (?)", string(raw))
+			require.ErrorContains(t, err, "Found array at path: tenant")
 		})
 	}
 }

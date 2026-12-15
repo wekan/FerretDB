@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Support compound hashed indexes on SQLite.** Accept one hashed key
+  alongside ascending or descending keys. Reject arrays on any indexed path
+  and use the index for eligible scalar hash lookups.
+  by @xet7. Thanks to xet7.
+
 - **Use SQLite hashed indexes for scalar equality.** Accelerate direct
   equality, `$eq` and small scalar `$in` filters, then recheck BSON values
   to discard hash collisions.

@@ -32,10 +32,22 @@ func hashedCandidates(meta *metadata.Collection, filter *types.Document) (string
 		return "", nil, ""
 	}
 	for _, index := range meta.Settings.Indexes {
-		if index.Hidden || len(index.Key) != 1 || !index.Key[0].Hashed {
+		if index.Hidden {
 			continue
 		}
-		field := index.Key[0].Field
+		var field string
+		for _, key := range index.Key {
+			if key.Hashed {
+				field = key.Field
+				break
+			}
+			if !filter.Has(key.Field) {
+				break
+			}
+		}
+		if field == "" {
+			continue
+		}
 		if strings.HasPrefix(field, "$") {
 			continue
 		}
@@ -79,7 +91,7 @@ func hashedCandidates(meta *metadata.Collection, filter *types.Document) (string
 			continue
 		}
 
-		expr := metadata.HashedKeyExpr(field)
+		expr := metadata.HashedKeyExpr(field, index.Key)
 		name := meta.TableName + "_" + index.Name
 		if len(hashes) == 1 {
 			return expr + " = ?", hashes, name

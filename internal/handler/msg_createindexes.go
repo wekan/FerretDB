@@ -131,10 +131,24 @@ func (h *Handler) MsgCreateIndexes(connCtx context.Context, msg *wire.OpMsg) (*w
 			return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrCannotCreateIndex,
 				"Hashed indexes cannot be unique", command)
 		}
-		if !backends.SupportsHashedIndexes(c) || len(index.Key) != 1 || index.Collation != nil ||
+		var hashedKeys int
+		for _, key := range index.Key {
+			if key.Text || key.Plane2D || key.Sphere2D {
+				return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrCannotCreateIndex,
+					"Hashed indexes cannot contain text or geospatial keys", command)
+			}
+			if key.Hashed {
+				hashedKeys++
+			}
+		}
+		if hashedKeys != 1 {
+			return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrCannotCreateIndex,
+				"An index may contain only one hashed key", command)
+		}
+		if !backends.SupportsHashedIndexes(c) || index.Collation != nil ||
 			index.PartialFilterExpression != nil || index.ExpireAfterSeconds != nil {
 			return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrNotImplemented,
-				"Only single-field hashed indexes without collation, partial filters or expiration are supported on SQLite", command)
+				"Hashed indexes without collation, partial filters or expiration are supported on SQLite", command)
 		}
 	}
 

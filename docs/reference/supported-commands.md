@@ -589,12 +589,12 @@ before any document matches.
 
 ## Administration commands
 
-SQLite supports creating, listing, maintaining, and dropping single-field
-hashed indexes with a key such as `{ "account.id": "hashed" }`. SQLite rejects
-array-valued indexed fields and arrays along the indexed path. Hashed indexes
-must be non-unique. Compound hashed indexes, sparse or partial definitions,
-custom collation, and automatic expiration remain unsupported. Eligible scalar
-equality and small scalar `$in` filters can use the index. The BSON filter
+SQLite supports single-field and compound hashed indexes with one hashed key,
+such as `{ "tenant": 1, "account.id": "hashed" }`. Hashed indexes must be
+non-unique, and no indexed path may traverse or end in an array. Sparse or
+partial definitions, custom collation, and automatic expiration remain
+unsupported. Eligible scalar equality and small scalar `$in` filters can use
+the index when the filter includes the preceding compound keys. The BSON filter
 checks candidates for collisions before returning results.
 
 | Command                           | Argument / Option              | Property                  | Status | Comments                                                  |
