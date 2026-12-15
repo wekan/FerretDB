@@ -6,6 +6,10 @@
 
 ### New Features 🎉
 
+- **Search GeoJSON lines, polygons, and geometry collections with
+  `$geoNear`.** Measure spherical edge distances and handle polygon
+  interiors and holes. by @xet7. Thanks to xet7.
+
 - **Manage named vector search definitions.** Create, list, update and drop
   persistent definitions. Use their dimensions and cosine, dot-product,
   or Euclidean metric in local `$vectorSearch` scans.

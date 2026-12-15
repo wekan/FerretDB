@@ -357,6 +357,19 @@ func (g *geoNear) nearest(value any, best *geoNearResult) error {
 			}
 			return nil
 		}
+		if kind != "Point" {
+			angle, err := geoGeometryDistance(g.near, doc)
+			if err != nil {
+				return err
+			}
+			if g.geoJSON {
+				angle *= geoEarthRadiusMeters
+			}
+			if angle < best.distance {
+				best.distance, best.location = angle, value
+			}
+			return nil
+		}
 	}
 
 	point, geoJSON, err := parseGeoPoint(value)

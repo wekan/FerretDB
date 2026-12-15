@@ -164,19 +164,19 @@ using spherical distance. A `2d` index uses planar coordinate units by
 default. Set `spherical: true` to use radians with a `2d` index. Distance
 bounds apply before `distanceMultiplier` scales the reported value.
 
-Stored locations can contain a GeoJSON Point, a MultiPoint on a spherical
-index, a legacy coordinate pair, or an array of points. FerretDB uses the
-nearest eligible point and returns results nearest first. Missing, null
-and empty indexed values are skipped. The stage requires a visible,
-non-partial geospatial index. Use `key` to select the field when multiple
-indexes would otherwise match.
+A spherical index accepts GeoJSON points, lines, polygons, their multi-geometry
+forms, and geometry collections. It measures the shortest spherical distance
+to the geometry. A query point inside a polygon has distance zero. A query
+point inside a hole is measured to the closest ring. Legacy coordinate pairs
+and arrays of points also work. Missing, null, and empty indexed values are
+skipped. The stage requires a visible, non-partial geospatial index. Use
+`key` to select the field when multiple indexes would otherwise match.
 
 FerretDB uses index metadata to select the field, then scans and sorts
 matching documents in the aggregation engine. Native spatial index
-acceleration, line and polygon geometries, partial index selection and
-command-level `let` are pending. PostgreSQL and MySQL geospatial indexes
-created before their metadata stored the key type need to be recreated
-for `$geoNear` to recognize them.
+acceleration, partial index selection and command-level `let` are pending.
+PostgreSQL and MySQL geospatial indexes created before their metadata stored
+the key type need to be recreated for `$geoNear` to recognize them.
 
 [MongoDB `$geoNear` reference](https://www.mongodb.com/docs/manual/reference/operator/aggregation/geonear/)
 

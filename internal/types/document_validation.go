@@ -129,10 +129,21 @@ func (d *Document) validateData(isTopLevel bool) error {
 				return newValidationError(ErrWrongIDType, fmt.Errorf("The '_id' value cannot be of type array"))
 			}
 
-			// GeoJSON MultiPoint coordinates are arrays of numeric positions.
-			// Keep the exception local to that data shape.
-			if key == "coordinates" && d.Map()["type"] == "MultiPoint" && validateMultiPointCoordinates(value) {
-				continue
+			// GeoJSON shapes use nested coordinate arrays with a fixed structure.
+			if key == "coordinates" {
+				kind, _ := d.Get("type")
+				depth := 0
+				switch kind {
+				case "MultiPoint", "LineString":
+					depth = 1
+				case "MultiLineString", "Polygon":
+					depth = 2
+				case "MultiPolygon":
+					depth = 3
+				}
+				if depth != 0 && validateGeoCoordinates(value, depth) {
+					continue
+				}
 			}
 
 			for i := 0; i < value.Len(); i++ {
@@ -182,28 +193,32 @@ func (d *Document) validateData(isTopLevel bool) error {
 	return nil
 }
 
-// validateMultiPointCoordinates recognizes GeoJSON positions and normalizes negative zero.
-func validateMultiPointCoordinates(coordinates *Array) bool {
-	for i := 0; i < coordinates.Len(); i++ {
-		value := must.NotFail(coordinates.Get(i))
-		position, ok := value.(*Array)
-		if !ok || position.Len() < 2 {
-			return false
-		}
-		for j := 0; j < position.Len(); j++ {
-			coordinate := must.NotFail(position.Get(j))
-			switch n := coordinate.(type) {
-			case int32, int64:
-			case float64:
-				if math.IsNaN(n) || math.IsInf(n, 0) {
-					return false
-				}
-				if n == 0 && math.Signbit(n) {
-					must.NoError(position.Set(j, float64(0)))
-				}
-			default:
+// validateGeoCoordinates recognizes nested numeric positions and normalizes negative zero.
+func validateGeoCoordinates(coordinates *Array, depth int) bool {
+	if depth != 0 {
+		for i := 0; i < coordinates.Len(); i++ {
+			member, ok := must.NotFail(coordinates.Get(i)).(*Array)
+			if !ok || !validateGeoCoordinates(member, depth-1) {
 				return false
 			}
+		}
+		return true
+	}
+	if coordinates.Len() < 2 {
+		return false
+	}
+	for i := 0; i < coordinates.Len(); i++ {
+		switch number := must.NotFail(coordinates.Get(i)).(type) {
+		case int32, int64:
+		case float64:
+			if math.IsNaN(number) || math.IsInf(number, 0) {
+				return false
+			}
+			if number == 0 && math.Signbit(number) {
+				must.NoError(coordinates.Set(i, float64(0)))
+			}
+		default:
+			return false
 		}
 	}
 	return true

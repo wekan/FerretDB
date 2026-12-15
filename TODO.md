@@ -9,11 +9,9 @@ newest push, and the platforms each test image publishes from its registry.
 
 ## MongoDB compatibility
 
-- **Geospatial parity:** extend `$geoNear` beyond point and multipoint
-  searches to line, polygon and collection geometries. Add native spatial
-  index execution and validation, partial index selection, configurable
-  planar index options and command-level `let`. Verify on live backends
-  and against MongoDB.
+- **Geospatial parity:** add native spatial index execution and validation,
+  partial index selection, configurable planar index options and
+  command-level `let`. Verify on live backends and against MongoDB.
 - **Native change stream parity:** SQLite and PostgreSQL support collection-level
   streams for existing collections with filtering and durable resumption.
   Add database and deployment streams, watches opened before collection

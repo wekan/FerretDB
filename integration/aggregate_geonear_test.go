@@ -127,3 +127,63 @@ func TestAggregateGeoNear(t *testing.T) {
 		require.ErrorContains(t, err, "Longitude and latitude")
 	})
 }
+
+func TestAggregateGeoNearGeometries(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	pos := func(x, y float64) bson.A { return bson.A{x, y} }
+	geometry := func(kind string, coordinates bson.A) bson.M {
+		return bson.M{"type": kind, "coordinates": coordinates}
+	}
+	line := bson.A{pos(179, 0), pos(-179, 0)}
+	farLine := bson.A{pos(20, 0), pos(30, 0)}
+	ring := bson.A{pos(-2, -2), pos(2, -2), pos(2, 2), pos(-2, 2), pos(-2, -2)}
+	hole := bson.A{pos(-1, -1), pos(-1, 1), pos(1, 1), pos(1, -1), pos(-1, -1)}
+	farRing := bson.A{pos(20, 20), pos(22, 20), pos(22, 22), pos(20, 22), pos(20, 20)}
+	collectionGeometry := bson.M{"type": "GeometryCollection", "geometries": bson.A{
+		geometry("Point", pos(40, 0)), geometry("LineString", line),
+	}}
+	fixtures := map[string]bson.M{
+		"line":              geometry("LineString", line),
+		"multiline":         geometry("MultiLineString", bson.A{farLine, line}),
+		"polygon":           geometry("Polygon", bson.A{ring}),
+		"polygon-with-hole": geometry("Polygon", bson.A{ring, hole}),
+		"multipolygon":      geometry("MultiPolygon", bson.A{bson.A{farRing}, bson.A{ring}}),
+		"collection":        collectionGeometry,
+	}
+	var docs []any
+	for name, shape := range fixtures {
+		docs = append(docs, bson.M{"_id": name, "shape": shape})
+	}
+	_, err := collection.InsertMany(ctx, docs)
+	require.NoError(t, err)
+	_, err = collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"shape", "2dsphere"}}})
+	require.NoError(t, err)
+
+	for _, test := range []struct {
+		id       string
+		lon, lat float64
+		degrees  float64
+	}{
+		{"line", 180, 1, 1},
+		{"line", 178, 0, 1},
+		{"multiline", 180, 1, 1},
+		{"polygon", 3, 0, 1},
+		{"polygon", 0, 0, 0},
+		{"polygon-with-hole", 0, 0, 1},
+		{"multipolygon", 3, 0, 1},
+		{"collection", 180, 1, 1},
+	} {
+		cursor, err := collection.Aggregate(ctx, []bson.M{{"$geoNear": bson.M{
+			"near": geometry("Point", pos(test.lon, test.lat)), "key": "shape",
+			"distanceField": "distance", "includeLocs": "matched",
+			"query": bson.M{"_id": test.id},
+		}}})
+		require.NoError(t, err, test.id)
+		var rows []bson.M
+		require.NoError(t, cursor.All(ctx, &rows), test.id)
+		require.Len(t, rows, 1, test.id)
+		require.InDelta(t, 6_378_100*test.degrees*math.Pi/180, rows[0]["distance"], 0.001, "%s from (%g,%g)", test.id, test.lon, test.lat)
+		require.Equal(t, fixtures[test.id], rows[0]["matched"], test.id)
+	}
+}
