@@ -58,7 +58,7 @@ func TestUnionForeignReadsOnDemand(t *testing.T) {
 					return &backends.QueryResult{Iter: iterator.Values(iterator.ForSlice([]*types.Document{doc("n", int32(1))}))}, nil
 				}
 				ctx := t.Context()
-				require.NoError(t, BindForeignDocuments(ctx, compiled, nil, open))
+				require.NoError(t, BindForeignDocuments(ctx, compiled, nil, true, open))
 
 				var want []string
 				if scope == "Scoped" {
@@ -78,10 +78,10 @@ func TestUnionForeignReadsOnDemand(t *testing.T) {
 				closer.Close()
 				require.NoError(t, err)
 				if limit == 2 {
-					want = append(want, "nested")
 					if scope != "Inline" {
 						want = append(want, "union")
 					}
+					want = append(want, "nested")
 					if scope == "Scoped" {
 						want = append(want, "union")
 					}

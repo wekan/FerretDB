@@ -506,7 +506,7 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 	if stageStats != nil {
 		bindingStats = stageStats[len(stageStats)-len(collStatsDocuments):]
 	}
-	if err = stages.BindForeignDocuments(ctx, collStatsDocuments, bindingStats, func(ctx context.Context, name string, search *stages.VectorSearch, params *backends.QueryParams) (*backends.QueryResult, error) {
+	if err = stages.BindForeignDocuments(ctx, collStatsDocuments, bindingStats, !h.DisablePushdown, func(ctx context.Context, name string, search *stages.VectorSearch, params *backends.QueryParams) (*backends.QueryResult, error) {
 		if search.HasNativeCandidates() {
 			return &backends.QueryResult{Iter: iterator.Values(iterator.ForSlice([]*types.Document(nil)))}, nil
 		}

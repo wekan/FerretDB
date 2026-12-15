@@ -138,7 +138,7 @@ func lookupLeadingEquality(pipeline []any) (string, func(*types.Document) any) {
 		if op, ok := value.(*types.Document); ok && op.Len() == 1 {
 			value, _ = op.Get("$eq")
 		}
-		if isLookupID(value) {
+		if isLookupScalarKey(value) {
 			return field, func(*types.Document) any { return value }
 		}
 		return "", nil
@@ -172,7 +172,7 @@ func lookupLeadingEquality(pipeline []any) (string, func(*types.Document) any) {
 	if literal, ok := right.(*types.Document); ok && literal.Len() == 1 {
 		if literal.Has("$literal") || literal.Has("$const") {
 			value := must.NotFail(literal.Get(literal.Command()))
-			if isLookupID(value) {
+			if isLookupScalarKey(value) {
 				return field, func(*types.Document) any { return value }
 			}
 		}
@@ -180,7 +180,7 @@ func lookupLeadingEquality(pipeline []any) (string, func(*types.Document) any) {
 	if text, ok := right.(string); ok && strings.HasPrefix(text, "$") {
 		return "", nil
 	}
-	if isLookupID(right) {
+	if isLookupScalarKey(right) {
 		return field, func(*types.Document) any { return right }
 	}
 	return "", nil
@@ -355,12 +355,12 @@ func (l *Lookup) runLookupPipeline(ctx context.Context, doc *types.Document, sta
 		var filter *types.Document
 		var field string
 		var value any
-		if l.equality && l.foreignField == "_id" && isLookupID(localValue) {
-			field, value = "_id", localValue
+		if l.equality && lookupFieldCanPushDown(l.foreignField) && isLookupScalarKey(localValue) {
+			field, value = l.foreignField, localValue
 		} else if l.matchValue != nil {
 			field, value = l.matchField, l.matchValue(vars)
 		}
-		if isLookupID(value) {
+		if isLookupScalarKey(value) {
 			filter = must.NotFail(types.NewDocument(field, value))
 		}
 		source, err = l.readCandidates(ctx, filter, lookupStats)

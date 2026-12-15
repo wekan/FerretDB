@@ -6,6 +6,12 @@
 
 ### Added
 
+- **Use storage indexes for top-level foreign equality join keys.**
+  Simple and pipeline-form `$lookup` narrow candidates for scalar string
+  and ObjectID keys. Foreign array matches are preserved, and disabling
+  pushdown retains a single full-source read.
+  by @xet7. Thanks to xet7.
+
 - **Push leading lookup equality matches on top-level foreign fields into storage.**
   Literal and correlated expression matches can use registered indexes.
   Array candidates still pass through the original match semantics.

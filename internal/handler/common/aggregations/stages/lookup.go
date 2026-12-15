@@ -156,7 +156,7 @@ func (l *Lookup) ProcessWithStats(ctx context.Context, iter types.DocumentsItera
 		if stats != nil {
 			sourceStats = stats.LookupSource
 		}
-		foreign, err = l.readCandidates(ctx, l.idLookupFilter(docs), sourceStats)
+		foreign, err = l.readCandidates(ctx, l.lookupKeyFilter(docs), sourceStats)
 		if err != nil {
 			return nil, err
 		}
@@ -197,9 +197,9 @@ func (l *Lookup) ProcessWithStats(ctx context.Context, iter types.DocumentsItera
 	return resIter, nil
 }
 
-const maxLookupIDs = 256
+const maxLookupKeys = 256
 
-func isLookupID(value any) bool {
+func isLookupScalarKey(value any) bool {
 	switch value.(type) {
 	case string, types.ObjectID:
 		return true
@@ -208,29 +208,29 @@ func isLookupID(value any) bool {
 	}
 }
 
-// idLookupFilter builds one bounded request for scalar IDs. Other inputs use
+// lookupKeyFilter builds one bounded request for scalar join keys. Other inputs use
 // the full source so array, document, and cross-numeric equality are preserved.
-func (l *Lookup) idLookupFilter(input []*types.Document) *types.Document {
-	ids := types.MakeArray(min(len(input), maxLookupIDs))
+func (l *Lookup) lookupKeyFilter(input []*types.Document) *types.Document {
+	ids := types.MakeArray(min(len(input), maxLookupKeys))
 	seen := make(map[any]struct{})
 	for _, doc := range input {
 		value, ok := getFieldValue(doc, l.localField)
 		if !ok {
 			continue
 		}
-		if !isLookupID(value) {
+		if !isLookupScalarKey(value) {
 			return nil
 		}
 		if _, exists := seen[value]; exists {
 			continue
 		}
-		if len(seen) == maxLookupIDs {
+		if len(seen) == maxLookupKeys {
 			return nil
 		}
 		seen[value] = struct{}{}
 		ids.Append(value)
 	}
-	return must.NotFail(types.NewDocument("_id", must.NotFail(types.NewDocument("$in", ids))))
+	return must.NotFail(types.NewDocument(l.foreignField, must.NotFail(types.NewDocument("$in", ids))))
 }
 
 // getFieldValue returns the value of the given field (supporting dot notation) in the document,

@@ -477,7 +477,7 @@ func TestAggregateLookupIDCandidates(t *testing.T) {
 		err = local.Database().RunCommand(ctx, bson.D{{"explain", cmd}, {"verbosity", "executionStats"}}).Decode(&plan)
 		require.NoError(t, err)
 		lookup := plan.Stages[len(plan.Stages)-1]
-		if array {
+		if array || setup.PushdownDisabled() {
 			require.EqualValues(t, 3, lookup["totalDocsExamined"])
 		} else {
 			require.EqualValues(t, 2, lookup["nCandidatesRead"])
@@ -544,8 +544,13 @@ func TestAggregateLookupPipelineByID(t *testing.T) {
 	require.Len(t, plan.Stages, 1)
 	lookup := plan.Stages[0]
 	require.EqualValues(t, 3, lookup["nReturned"])
-	require.EqualValues(t, 2, lookup["nCandidatesRead"])
-	require.Equal(t, bson.A{"_id_"}, lookup["indexesUsed"])
+	if setup.PushdownDisabled() {
+		require.EqualValues(t, 3, lookup["totalDocsExamined"])
+		require.EqualValues(t, 1, lookup["collectionScans"])
+	} else {
+		require.EqualValues(t, 2, lookup["nCandidatesRead"])
+		require.Equal(t, bson.A{"_id_"}, lookup["indexesUsed"])
+	}
 	nested := lookup["$lookup"].(bson.M)["pipeline"].(bson.A)
 	require.Len(t, nested, 1)
 	require.EqualValues(t, 2, nested[0].(bson.M)["nReturned"])
@@ -609,20 +614,20 @@ func TestAggregateLookupLeadingIDMatch(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, plan.Stages, 1)
 			lookup := plan.Stages[0]
-			if tc.optimized {
+			if tc.optimized && !setup.PushdownDisabled() {
 				require.EqualValues(t, tc.candidates, lookup["nCandidatesRead"])
 				require.Equal(t, bson.A{"_id_"}, lookup["indexesUsed"])
 			} else {
-				require.EqualValues(t, tc.candidates, lookup["totalDocsExamined"])
+				require.EqualValues(t, 3, lookup["totalDocsExamined"])
 				require.EqualValues(t, 1, lookup["collectionScans"])
 			}
 		})
 	}
 }
 
-// TestAggregateLookupLeadingFieldEquality checks that storage narrowing keeps
+// TestAggregateLookupFieldEquality checks that storage narrowing keeps
 // array candidates and the residual match applies the original semantics.
-func TestAggregateLookupLeadingFieldEquality(t *testing.T) {
+func TestAggregateLookupFieldEquality(t *testing.T) {
 	t.Parallel()
 	ctx, local := setup.Setup(t)
 	foreign := local.Database().Collection(local.Name() + "_foreign")
@@ -647,7 +652,12 @@ func TestAggregateLookupLeadingFieldEquality(t *testing.T) {
 		pipeline   bson.A
 		ids        []string
 		candidates int
+		equality   bool
 	}{
+		{name: "Join", equality: true,
+			ids: []string{"scalar-a", "array-a", "scalar-a", "array-a", "scalar-b"}, candidates: 3},
+		{name: "JoinWithPipeline", equality: true, pipeline: bson.A{bson.D{{"$project", bson.D{{"_id", 1}}}}},
+			ids: []string{"scalar-a", "array-a", "scalar-a", "array-a", "scalar-b"}, candidates: 4},
 		{name: "Literal", pipeline: bson.A{bson.D{{"$match", bson.D{{"joinKey", "a"}}}}}, ids: []string{
 			"scalar-a", "array-a", "scalar-a", "array-a", "scalar-a", "array-a",
 		}, candidates: 2},
@@ -657,10 +667,16 @@ func TestAggregateLookupLeadingFieldEquality(t *testing.T) {
 			ids: []string{"scalar-a", "scalar-a", "scalar-b"}, candidates: 4},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			pipeline := bson.A{bson.D{{"$lookup", bson.D{
-				{"from", foreign.Name()}, {"as", "joined"}, {"let", bson.D{{"local", "$key"}}},
-				{"pipeline", tc.pipeline},
-			}}}}
+			lookup := bson.D{{"from", foreign.Name()}, {"as", "joined"}}
+			if tc.equality {
+				lookup = append(lookup, bson.E{Key: "localField", Value: "key"}, bson.E{Key: "foreignField", Value: "joinKey"})
+			} else {
+				lookup = append(lookup, bson.E{Key: "let", Value: bson.D{{"local", "$key"}}})
+			}
+			if tc.pipeline != nil {
+				lookup = append(lookup, bson.E{Key: "pipeline", Value: tc.pipeline})
+			}
+			pipeline := bson.A{bson.D{{"$lookup", lookup}}}
 			cursor, err := local.Aggregate(ctx, pipeline)
 			require.NoError(t, err)
 			var rows []struct {
@@ -686,9 +702,15 @@ func TestAggregateLookupLeadingFieldEquality(t *testing.T) {
 			err = local.Database().RunCommand(ctx, bson.D{{"explain", cmd}, {"verbosity", "executionStats"}}).Decode(&plan)
 			require.NoError(t, err)
 			require.Len(t, plan.Stages, 1)
-			lookup := plan.Stages[0]
-			require.EqualValues(t, tc.candidates, lookup["nCandidatesRead"])
-			require.Equal(t, bson.A{index}, lookup["indexesUsed"])
+			explained := plan.Stages[0]
+			if setup.PushdownDisabled() {
+				require.EqualValues(t, 4, explained["totalDocsExamined"])
+				require.EqualValues(t, 1, explained["collectionScans"])
+				require.NotContains(t, explained, "nCandidatesRead")
+			} else {
+				require.EqualValues(t, tc.candidates, explained["nCandidatesRead"])
+				require.Equal(t, bson.A{index}, explained["indexesUsed"])
+			}
 		})
 	}
 }
