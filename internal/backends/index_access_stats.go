@@ -17,6 +17,7 @@ package backends
 import (
 	"context"
 	"errors"
+	"time"
 )
 
 // ErrIndexAccessStatsUnavailable indicates that a backend cannot measure index usage.
@@ -26,6 +27,7 @@ var ErrIndexAccessStatsUnavailable = errors.New("index usage counters are unavai
 type IndexAccessStats struct {
 	Index IndexInfo
 	Scans int64
+	Since time.Time
 }
 
 // ReadIndexAccessStats retrieves native counters when the collection supports them.

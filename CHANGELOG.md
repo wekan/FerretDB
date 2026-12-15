@@ -6,6 +6,12 @@
 
 ### Added
 
+- **Report SQLite index usage with `$indexStats`.** The first call
+  begins tracking planner-selected indexes for that collection's reads.
+  Each executed read counts once per selected index. Dropped and recreated
+  indexes start with fresh counters.
+  by @xet7. Thanks to xet7.
+
 - **Report PostgreSQL index usage with `$indexStats`.** Map PostgreSQL
   index scan counters back to their FerretDB index names and specifications.
   The stage requires PostgreSQL statistics collection to be enabled.

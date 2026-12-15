@@ -209,10 +209,14 @@ func (iter *orderedIterator) Close() {
 	iter.batch = nil
 }
 
+func orderedRowIDQuery(table, suffix string) string {
+	return fmt.Sprintf(`SELECT rowid FROM %q%s`, table, suffix)
+}
+
 // queryOrdered runs the query sorted by rowid key: the sorted rowids first, then
 // the documents.
 func queryOrdered(ctx context.Context, db *fsql.DB, table, suffix string, args []any, decodeFields []string) (types.DocumentsIterator, error) {
-	rows, err := db.QueryContext(ctx, fmt.Sprintf(`SELECT rowid FROM %q%s`, table, suffix), args...)
+	rows, err := db.QueryContext(ctx, orderedRowIDQuery(table, suffix), args...)
 	if err != nil {
 		return nil, lazyerrors.Error(err)
 	}

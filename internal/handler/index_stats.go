@@ -42,6 +42,9 @@ func (h *Handler) indexStatsDocuments(ctx context.Context, collection backends.C
 	for _, stat := range stats {
 		spec := stat.Index.Document()
 		accesses := must.NotFail(types.NewDocument("ops", stat.Scans))
+		if !stat.Since.IsZero() {
+			accesses.Set("since", stat.Since.UTC())
+		}
 		documents = append(documents, must.NotFail(types.NewDocument(
 			"name", stat.Index.Name, "key", must.NotFail(spec.Get("key")), "host", host, "accesses", accesses, "spec", spec,
 		)))

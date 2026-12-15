@@ -15,6 +15,7 @@
 package integration
 
 import (
+	"strconv"
 	"testing"
 	"time"
 
@@ -31,7 +32,7 @@ func TestAggregateIndexStats(t *testing.T) {
 	ctx, collection := setup.Setup(t)
 	docs := make([]any, 768)
 	for i := range docs {
-		docs[i] = bson.M{"_id": i, "value": i, "padding": "large enough to exercise indexed selection"}
+		docs[i] = bson.M{"_id": i, "value": "v" + strconv.Itoa(i), "padding": "large enough to exercise indexed selection"}
 	}
 	_, err := collection.InsertMany(ctx, docs)
 	require.NoError(t, err)
@@ -57,7 +58,7 @@ func TestAggregateIndexStats(t *testing.T) {
 	}
 
 	source := bson.M{"$indexStats": bson.M{}}
-	if !setup.IsMongoDB(t) && !setup.IsPostgreSQL(t) {
+	if !setup.IsMongoDB(t) && !setup.IsPostgreSQL(t) && !setup.IsSQLite(t) {
 		_, err := collection.Aggregate(ctx, bson.A{source})
 		require.ErrorContains(t, err, "native index usage counters")
 		return
@@ -68,7 +69,10 @@ func TestAggregateIndexStats(t *testing.T) {
 		Key      bson.D
 		Spec     bson.M
 		Host     string
-		Accesses struct{ Ops int64 }
+		Accesses struct {
+			Ops   int64
+			Since time.Time
+		}
 	}
 
 	list := func() ([]stats, error) {
@@ -84,6 +88,10 @@ func TestAggregateIndexStats(t *testing.T) {
 		return records, err
 	}
 
+	if setup.IsSQLite(t) {
+		require.NoError(t, collection.FindOne(ctx, bson.M{"value": "v500"}).Err())
+	}
+
 	initial, err := list()
 	require.NoError(t, err)
 	require.Len(t, initial, 1)
@@ -93,18 +101,52 @@ func TestAggregateIndexStats(t *testing.T) {
 	require.NotEmpty(t, initial[0].Host)
 	require.GreaterOrEqual(t, initial[0].Accesses.Ops, int64(0))
 
+	if setup.IsSQLite(t) {
+		require.Equal(t, int64(0), initial[0].Accesses.Ops)
+		require.False(t, initial[0].Accesses.Since.IsZero())
+	}
+
 	// Filtering by value can only use the named secondary index.
 	require.Eventually(t, func() bool {
-		if err := collection.FindOne(ctx, bson.M{"value": 500}, options.FindOne().SetSort(bson.M{"value": 1})).Err(); err != nil {
+		if err := collection.FindOne(ctx, bson.M{"value": "v500"}, options.FindOne().SetSort(bson.M{"value": 1})).Err(); err != nil {
 			return false
 		}
 		records, err := list()
 		return err == nil && len(records) == 1 && records[0].Accesses.Ops > initial[0].Accesses.Ops
 	}, 5*time.Second, 80*time.Millisecond)
 
+	if setup.IsSQLite(t) {
+		before, err := list()
+		require.NoError(t, err)
+		require.Len(t, before, 1)
+
+		require.NoError(t, collection.FindOne(ctx, bson.M{"value": "v500"}).Err())
+		after, err := list()
+		require.NoError(t, err)
+		require.Len(t, after, 1)
+		require.Equal(t, before[0].Accesses.Ops+1, after[0].Accesses.Ops)
+
+		require.NoError(t, collection.FindOne(ctx, bson.M{"padding": "large enough to exercise indexed selection"}).Err())
+		scan, err := list()
+		require.NoError(t, err)
+		require.Len(t, scan, 1)
+		require.Equal(t, after[0].Accesses.Ops, scan[0].Accesses.Ops)
+	}
+
 	_, err = collection.Indexes().DropOne(ctx, "value_index")
 	require.NoError(t, err)
 	result, err := list()
 	require.NoError(t, err)
 	require.Empty(t, result)
+	if setup.IsSQLite(t) {
+		_, err := collection.Indexes().CreateOne(ctx, mongo.IndexModel{
+			Keys: bson.D{{"value", 1}}, Options: options.Index().SetName("value_index"),
+		})
+		require.NoError(t, err)
+		recreated, err := list()
+		require.NoError(t, err)
+		require.Len(t, recreated, 1)
+		require.Equal(t, int64(0), recreated[0].Accesses.Ops)
+		require.False(t, recreated[0].Accesses.Since.Before(initial[0].Accesses.Since))
+	}
 }

@@ -70,6 +70,9 @@ type Registry struct {
 	// TODO https://github.com/FerretDB/FerretDB/issues/2755
 	rw    sync.RWMutex
 	colls map[string]map[string]*Collection // database name -> collection name -> collection
+
+	usageMu sync.Mutex
+	usage   map[string]*indexUsage
 }
 
 // NewRegistry creates a registry for SQLite databases in the directory specified by SQLite URI.
@@ -472,6 +475,9 @@ func (r *Registry) DatabaseDrop(ctx context.Context, dbName string) (bool, error
 	if err != nil || dropped {
 		return false, err
 	}
+	for _, c := range r.colls[dbName] {
+		r.resetIndexUsage(c.Settings.UUID, nil)
+	}
 	delete(r.colls, dbName)
 	if retained {
 		return true, nil
@@ -801,6 +807,7 @@ func (r *Registry) collectionDrop(ctx context.Context, dbName, collectionName st
 		return false, lazyerrors.Error(err)
 	}
 
+	r.resetIndexUsage(c.Settings.UUID, nil)
 	delete(r.colls[dbName], collectionName)
 
 	return true, nil
@@ -904,12 +911,12 @@ func (r *Registry) indexesCreate(ctx context.Context, dbName, collectionName str
 		panic("collection does not exist")
 	}
 
+	var added []IndexInfo
 	if err := db.InTransaction(ctx, func(tx *fsql.Tx) error {
 		if err := readIndexSettings(ctx, tx, c); err != nil {
 			return err
 		}
 		existing := c.Settings.Indexes
-		var added []IndexInfo
 		var multikey []IndexInfo
 		for _, index := range indexes {
 			if slices.ContainsFunc(c.Settings.Indexes, func(i IndexInfo) bool { return index.Name == i.Name }) {
@@ -932,6 +939,13 @@ func (r *Registry) indexesCreate(ctx context.Context, dbName, collectionName str
 		return lazyerrors.Error(err)
 	}
 
+	if len(added) != 0 {
+		names := make([]string, len(added))
+		for i, index := range added {
+			names[i] = index.Name
+		}
+		r.indexUsageCreated(c.Settings.UUID, names)
+	}
 	r.colls[dbName][collectionName] = c
 
 	return nil
@@ -995,6 +1009,9 @@ func (r *Registry) indexesDrop(ctx context.Context, dbName, collectionName strin
 		return lazyerrors.Error(err)
 	}
 
+	if len(indexNames) != 0 {
+		r.resetIndexUsage(c.Settings.UUID, indexNames)
+	}
 	r.colls[dbName][collectionName] = c
 
 	return nil

@@ -67,6 +67,8 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 		}, nil
 	}
 
+	tracker := c.r.IndexUsageTracker(meta.Settings.UUID)
+
 	distinctPushdown := params.DistinctField != "" && len(params.DecodeFields) != 0 &&
 		!params.OnlyRecordIDs && !meta.Capped()
 	index := ""
@@ -131,9 +133,18 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 	if params.OrderBy.Len() > 0 && params.Sort.Len() == 0 && params.Limit == 0 &&
 		!meta.Capped() && !params.OnlyRecordIDs && !distinctPushdown {
 		if orderBy := orderByClause(params.OrderBy); orderBy != "" {
-			iter, err := queryOrdered(ctx, db, meta.TableName, indexClause+whereClause+orderBy, args, params.DecodeFields)
+			suffix := indexClause + whereClause + orderBy
+			var indexes []string
+			if tracker != nil {
+				indexes = sqlitePlanIndexes(ctx, db, meta, orderedRowIDQuery(meta.TableName, suffix), args)
+			}
+			iter, err := queryOrdered(ctx, db, meta.TableName, suffix, args, params.DecodeFields)
 			if err != nil {
 				return nil, lazyerrors.Error(err)
+			}
+
+			if len(indexes) != 0 {
+				tracker(indexes)
 			}
 
 			return &backends.QueryResult{Iter: iter, Ordered: true}, nil
@@ -152,6 +163,11 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 		q = prepareDistinctSelectClause(meta.TableName, params.Comment, params.DecodeFields, suffix)
 	} else {
 		q = prepareSelectClause(meta.TableName, params.Comment, meta.Capped(), params.OnlyRecordIDs) + suffix
+	}
+
+	var indexes []string
+	if tracker != nil {
+		indexes = sqlitePlanIndexes(ctx, db, meta, q, args)
 	}
 
 	queryStarted := time.Now()
@@ -180,8 +196,13 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 		})
 	}
 
+	var result types.DocumentsIterator = iter
+	if len(indexes) != 0 {
+		result = &indexUsageIterator{DocumentsIterator: iter, record: func() { tracker(indexes) }}
+	}
+
 	return &backends.QueryResult{
-		Iter: iter,
+		Iter: result,
 	}, nil
 }
 
