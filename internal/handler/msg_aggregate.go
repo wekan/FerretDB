@@ -213,6 +213,8 @@ func (h *Handler) MsgAggregate(connCtx context.Context, msg *wire.OpMsg) (*wire.
 	stagesDocuments := make([]aggregations.Stage, 0, len(aggregationStages))
 	collStatsDocuments := make([]aggregations.Stage, 0, len(aggregationStages))
 
+	var listSpec *types.Document
+
 	for i, v := range aggregationStages {
 		var d *types.Document
 
@@ -232,6 +234,17 @@ func (h *Handler) MsgAggregate(connCtx context.Context, msg *wire.OpMsg) (*wire.
 			return nil, handlererrors.NewCommandErrorMsgWithArgument(
 				handlererrors.ErrBadValue, "$vectorSearch must be the first stage", "aggregate",
 			)
+		}
+
+		if d.Has("$listSearchIndexes") {
+			if i != 0 || d.Len() != 1 {
+				return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "$listSearchIndexes must be the first stage")
+			}
+			listSpec, err = common.GetRequiredParam[*types.Document](d, "$listSearchIndexes")
+			if err != nil {
+				return nil, err
+			}
+			continue
 		}
 
 		var s aggregations.Stage
@@ -302,6 +315,23 @@ func (h *Handler) MsgAggregate(connCtx context.Context, msg *wire.OpMsg) (*wire.
 			return nil, err
 		}
 		return indexes.Indexes, nil
+	}); err != nil {
+		closer.Close()
+		return nil, handleMaxTimeMSError(err, maxTimeMS, "aggregate")
+	}
+
+	var initial types.DocumentsIterator
+	if listSpec != nil {
+		records, err := listSearchIndexes(ctx, db, cName, listSpec)
+		if err != nil {
+			closer.Close()
+			return nil, handleMaxTimeMSError(err, maxTimeMS, "aggregate")
+		}
+		initial = iterator.Values(iterator.ForSlice(records))
+		closer.Add(initial)
+	}
+	if err := stages.BindVectorSearchIndexes(stagesDocuments, cName, func(name string, search *stages.VectorSearch) error {
+		return bindVectorSearch(ctx, db, name, search)
 	}); err != nil {
 		closer.Close()
 		return nil, handleMaxTimeMSError(err, maxTimeMS, "aggregate")
@@ -435,7 +465,7 @@ func (h *Handler) MsgAggregate(connCtx context.Context, msg *wire.OpMsg) (*wire.
 		}
 
 		iter, err = processStagesDocuments(ctx, closer, &stagesDocumentsParams{
-			c, qp, stagesDocuments, !h.DisablePushdown && countPipelineMatchesAll(aggregationStages),
+			c, qp, stagesDocuments, !h.DisablePushdown && countPipelineMatchesAll(aggregationStages), initial,
 		})
 	} else {
 		// TODO https://github.com/FerretDB/FerretDB/issues/2423
@@ -566,13 +596,16 @@ type stagesDocumentsParams struct {
 	stages []aggregations.Stage
 	// countAll: the pipeline only counts the whole collection (count_all.go).
 	countAll bool
+	initial  types.DocumentsIterator
 }
 
 // processStagesDocuments retrieves the documents from the database and then processes them through the stages.
 func processStagesDocuments(ctx context.Context, closer *iterator.MultiCloser, p *stagesDocumentsParams) (types.DocumentsIterator, error) { //nolint:lll // for readability
 	var iter types.DocumentsIterator
 
-	if p.countAll {
+	if p.initial != nil {
+		iter = p.initial
+	} else if p.countAll {
 		// countDocuments({}): counted by the database (count_all.go).
 		counted, err := countedDocuments(ctx, p.c)
 		if err != nil {

@@ -88,3 +88,36 @@ func TestAggregateVectorSearch(t *testing.T) {
 	_, err = pipeline(doc("$vectorSearch", invalid))
 	require.ErrorContains(t, err, "non-zero array")
 }
+
+func TestSearchIndexCatalogPersists(t *testing.T) {
+	t.Parallel()
+	ctx := conninfo.Ctx(testutil.Ctx(t), conninfo.New())
+	logger := testutil.Logger(t)
+	provider := must.NotFail(state.NewProvider(""))
+	uri := testutil.TestSQLiteURI(t, "")
+	params := &sqlite.NewBackendParams{URI: uri, L: logger, P: provider, BatchSize: 10}
+
+	func() {
+		backend := must.NotFail(sqlite.NewBackend(params))
+		defer backend.Close()
+		db := must.NotFail(backend.Database("test"))
+		require.NoError(t, db.CreateCollection(ctx, &backends.CreateCollectionParams{Name: "embeddings"}))
+		h := &Handler{NewOpts: &NewOpts{L: logger}, b: backend}
+		field := must.NotFail(types.NewDocument("type", "vector", "path", "embedding", "numDimensions", int32(2), "similarity", "euclidean"))
+		definition := must.NotFail(types.NewDocument("fields", must.NotFail(types.NewArray(field))))
+		spec := must.NotFail(types.NewDocument("name", "nearest", "type", "vectorSearch", "definition", definition))
+		command := must.NotFail(types.NewDocument("createSearchIndexes", "embeddings", "$db", "test",
+			"indexes", must.NotFail(types.NewArray(spec))))
+		_, err := h.MsgCreateSearchIndexes(ctx, must.NotFail(documentOpMsg(command)))
+		require.NoError(t, err)
+	}()
+
+	backend := must.NotFail(sqlite.NewBackend(params))
+	t.Cleanup(backend.Close)
+	db := must.NotFail(backend.Database("test"))
+	indexes, err := listSearchIndexes(ctx, db, "embeddings", must.NotFail(types.NewDocument("name", "nearest")))
+	require.NoError(t, err)
+	require.Len(t, indexes, 1)
+	require.Equal(t, "nearest", must.NotFail(indexes[0].Get("name")))
+	require.Equal(t, "READY", must.NotFail(indexes[0].Get("status")))
+}

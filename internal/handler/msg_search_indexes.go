@@ -1,0 +1,404 @@
+// Copyright 2021 FerretDB Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package handler
+
+import (
+	"context"
+	"errors"
+	"strings"
+
+	"github.com/FerretDB/wire"
+	"github.com/google/uuid"
+
+	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/handler/common"
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/stages"
+	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
+	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
+	"github.com/FerretDB/FerretDB/internal/types"
+	"github.com/FerretDB/FerretDB/internal/util/iterator"
+	"github.com/FerretDB/FerretDB/internal/util/must"
+	"github.com/FerretDB/FerretDB/internal/vector"
+)
+
+type vectorIndexDefinition struct {
+	path, metric string
+	dimensions   int64
+}
+
+func parseVectorIndex(definition *types.Document) (vectorIndexDefinition, error) {
+	var index vectorIndexDefinition
+	bad := func(message string) error {
+		return handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, message)
+	}
+	if definition.Len() != 1 {
+		return index, bad("A vector index definition must contain only fields")
+	}
+	fields, err := common.GetRequiredParam[*types.Array](definition, "fields")
+	if err != nil {
+		return index, err
+	}
+	paths := make(map[string]bool)
+	for i := 0; i < fields.Len(); i++ {
+		v, _ := fields.Get(i)
+		field, ok := v.(*types.Document)
+		if !ok {
+			return index, bad("Vector index fields must be documents")
+		}
+		path, err := common.GetRequiredParam[string](field, "path")
+		if err != nil {
+			return index, err
+		}
+		if _, err := types.NewPathFromString(path); err != nil || path == "" || strings.HasPrefix(path, "$") || paths[path] {
+			return index, bad("Vector index field paths must be valid and unique")
+		}
+		paths[path] = true
+		kind, err := common.GetRequiredParam[string](field, "type")
+		if err != nil {
+			return index, err
+		}
+		switch kind {
+		case "filter":
+			if field.Len() != 2 {
+				return index, bad("A vector index filter field accepts only type and path")
+			}
+		case "vector":
+			if index.path != "" {
+				return index, bad("The index must have exactly one vector field")
+			}
+			for _, key := range field.Keys() {
+				switch key {
+				case "path", "type", "numDimensions", "similarity", "indexingMethod", "quantization":
+				default:
+					return index, bad("Unknown vector index field option: " + key)
+				}
+			}
+			method, err := common.GetOptionalParam(field, "indexingMethod", "flat")
+			if err != nil || method != "flat" {
+				return index, bad("Local vector search indexes support indexingMethod flat")
+			}
+			quantization, err := common.GetOptionalParam(field, "quantization", "none")
+			if err != nil || quantization != "none" {
+				return index, bad("Local vector search indexes support quantization none")
+			}
+			dimensions, _ := field.Get("numDimensions")
+			index.dimensions, err = handlerparams.GetWholeNumberParam(dimensions)
+			if err != nil || index.dimensions < 1 || index.dimensions > vector.MaxDimensions {
+				return index, bad("numDimensions must be an integer from 1 to 4096")
+			}
+			index.metric, err = common.GetRequiredParam[string](field, "similarity")
+			if err != nil {
+				return index, err
+			}
+			switch index.metric {
+			case "cosine", "dotProduct", "euclidean":
+			default:
+				return index, bad("Unknown vector search similarity: " + index.metric)
+			}
+			index.path = path
+		default:
+			return index, bad("Vector index fields must have type vector or filter")
+		}
+	}
+	if index.path == "" {
+		return index, bad("The index must have exactly one vector field")
+	}
+	return index, nil
+}
+
+type searchIndexCatalog struct {
+	collection backends.Collection
+	owner      string
+}
+
+func openSearchIndexCatalog(ctx context.Context, db backends.Database, name string) (searchIndexCatalog, error) {
+	result, err := db.ListCollections(ctx, &backends.ListCollectionsParams{Name: name})
+	if err != nil {
+		return searchIndexCatalog{}, err
+	}
+	if len(result.Collections) == 0 {
+		return searchIndexCatalog{}, handlererrors.NewCommandErrorMsg(handlererrors.ErrNamespaceNotFound, "Collection does not exist: "+name)
+	}
+	if result.Collections[0].UUID == "" {
+		return searchIndexCatalog{}, handlererrors.NewCommandErrorMsg(handlererrors.ErrNotImplemented, "Search indexes require a collection UUID")
+	}
+	collection, err := backends.SearchIndexCatalog(db)
+	return searchIndexCatalog{collection, result.Collections[0].UUID}, err
+}
+
+type searchIndexSelector struct {
+	name, id string
+}
+
+func parseSearchIndexSelector(spec *types.Document, required bool) (searchIndexSelector, error) {
+	var selector searchIndexSelector
+	var err error
+	if spec.Has("name") {
+		selector.name, err = common.GetRequiredParam[string](spec, "name")
+		if err != nil {
+			return selector, err
+		}
+	}
+	if spec.Has("id") {
+		selector.id, err = common.GetRequiredParam[string](spec, "id")
+		if err != nil {
+			return selector, err
+		}
+	}
+	if (spec.Has("name") && selector.name == "") || (spec.Has("id") && selector.id == "") ||
+		(spec.Has("name") && spec.Has("id")) || (required && selector == (searchIndexSelector{})) {
+		return selector, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "Specify one non-empty search index name or id")
+	}
+	return selector, nil
+}
+
+func (c searchIndexCatalog) read(ctx context.Context, selector searchIndexSelector) ([]*types.Document, error) {
+	filter := must.NotFail(types.NewDocument("owner", c.owner))
+	if selector.name != "" {
+		filter.Set("_id", c.owner+"/"+selector.name)
+	}
+	if selector.id != "" {
+		filter.Set("id", selector.id)
+	}
+	query, err := c.collection.Query(ctx, &backends.QueryParams{Operation: "find", Filter: filter})
+	if err != nil {
+		return nil, err
+	}
+	defer query.Iter.Close()
+	var indexes []*types.Document
+	for {
+		_, doc, err := query.Iter.Next()
+		if errors.Is(err, iterator.ErrIteratorDone) {
+			return indexes, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		match, err := common.FilterDocument(doc, filter)
+		if err != nil {
+			return nil, err
+		}
+		if match {
+			indexes = append(indexes, doc)
+		}
+	}
+}
+
+func (h *Handler) searchIndexCommand(ctx context.Context, msg *wire.OpMsg) (*types.Document, searchIndexCatalog, error) {
+	doc, err := opMsgDocument(msg)
+	if err != nil {
+		return nil, searchIndexCatalog{}, err
+	}
+	dbName, err := common.GetRequiredParam[string](doc, "$db")
+	if err != nil {
+		return nil, searchIndexCatalog{}, err
+	}
+	name, err := common.GetRequiredParam[string](doc, doc.Command())
+	if err != nil {
+		return nil, searchIndexCatalog{}, err
+	}
+	db, err := h.b.Database(dbName)
+	if err != nil {
+		if backends.ErrorCodeIs(err, backends.ErrorCodeDatabaseNameIsInvalid) {
+			err = handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidNamespace, "Invalid database name: "+dbName)
+		}
+		return nil, searchIndexCatalog{}, err
+	}
+	if _, err := db.Collection(name); err != nil {
+		if backends.ErrorCodeIs(err, backends.ErrorCodeCollectionNameIsInvalid) {
+			err = handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidNamespace, "Invalid collection name: "+name)
+		}
+		return nil, searchIndexCatalog{}, err
+	}
+	catalog, err := openSearchIndexCatalog(ctx, db, name)
+	return doc, catalog, err
+}
+
+// MsgCreateSearchIndexes implements createSearchIndexes for local vector indexes.
+func (h *Handler) MsgCreateSearchIndexes(ctx context.Context, msg *wire.OpMsg) (*wire.OpMsg, error) {
+	h.searchIndexesMu.Lock()
+	defer h.searchIndexesMu.Unlock()
+	doc, catalog, err := h.searchIndexCommand(ctx, msg)
+	if err != nil {
+		return nil, err
+	}
+	indexes, err := common.GetRequiredParam[*types.Array](doc, "indexes")
+	if err != nil {
+		return nil, err
+	}
+	if indexes.Len() == 0 {
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "indexes must contain at least one definition")
+	}
+	records := make([]*types.Document, 0, indexes.Len())
+	created := types.MakeArray(indexes.Len())
+	for i := 0; i < indexes.Len(); i++ {
+		value, _ := indexes.Get(i)
+		spec, ok := value.(*types.Document)
+		if !ok {
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "Search index specifications must be documents")
+		}
+		for _, key := range spec.Keys() {
+			if key != "name" && key != "type" && key != "definition" {
+				return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "Unknown search index option: "+key)
+			}
+		}
+		kind, err := common.GetOptionalParam(spec, "type", "search")
+		if err != nil || kind != "vectorSearch" {
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrNotImplemented, "Only vectorSearch indexes are supported")
+		}
+		name, err := common.GetOptionalParam(spec, "name", "default")
+		if err != nil || name == "" || len(name) > 255 {
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "Search index name must contain 1 to 255 bytes")
+		}
+		definition, err := common.GetRequiredParam[*types.Document](spec, "definition")
+		if err != nil {
+			return nil, err
+		}
+		if _, err := parseVectorIndex(definition); err != nil {
+			return nil, err
+		}
+		id := uuid.NewString()
+		records = append(records, must.NotFail(types.NewDocument(
+			"_id", catalog.owner+"/"+name, "owner", catalog.owner, "id", id, "name", name, "definition", definition,
+		)))
+		created.Append(must.NotFail(types.NewDocument("id", id, "name", name)))
+	}
+	if _, err := catalog.collection.InsertAll(ctx, &backends.InsertAllParams{Docs: records}); err != nil {
+		if backends.ErrorCodeIs(err, backends.ErrorCodeInsertDuplicateID) {
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrIndexOptionsConflict, "A search index with this name already exists")
+		}
+		return nil, err
+	}
+	return documentOpMsg(must.NotFail(types.NewDocument("indexesCreated", created, "ok", float64(1))))
+}
+
+// MsgUpdateSearchIndex replaces a local vector index definition.
+func (h *Handler) MsgUpdateSearchIndex(ctx context.Context, msg *wire.OpMsg) (*wire.OpMsg, error) {
+	return h.modifySearchIndex(ctx, msg, false)
+}
+
+// MsgDropSearchIndex drops a local vector index.
+func (h *Handler) MsgDropSearchIndex(ctx context.Context, msg *wire.OpMsg) (*wire.OpMsg, error) {
+	return h.modifySearchIndex(ctx, msg, true)
+}
+
+func (h *Handler) modifySearchIndex(ctx context.Context, msg *wire.OpMsg, drop bool) (*wire.OpMsg, error) {
+	h.searchIndexesMu.Lock()
+	defer h.searchIndexesMu.Unlock()
+	doc, catalog, err := h.searchIndexCommand(ctx, msg)
+	if err != nil {
+		return nil, err
+	}
+	selector, err := parseSearchIndexSelector(doc, true)
+	if err != nil {
+		return nil, err
+	}
+	records, err := catalog.read(ctx, selector)
+	if err != nil {
+		return nil, err
+	}
+	missing := handlererrors.NewCommandErrorMsg(handlererrors.ErrIndexNotFound, "Search index does not exist")
+	if len(records) == 0 {
+		return nil, missing
+	}
+	record := records[0]
+	if drop {
+		id := must.NotFail(record.Get("_id"))
+		result, err := catalog.collection.DeleteAll(ctx, &backends.DeleteAllParams{IDs: []any{id}})
+		if err != nil {
+			return nil, err
+		}
+		if result.Deleted == 0 {
+			return nil, missing
+		}
+	} else {
+		kind, err := common.GetOptionalParam(doc, "type", "vectorSearch")
+		if err != nil || kind != "vectorSearch" {
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "Cannot change the search index type")
+		}
+		definition, err := common.GetRequiredParam[*types.Document](doc, "definition")
+		if err != nil {
+			return nil, err
+		}
+		if _, err := parseVectorIndex(definition); err != nil {
+			return nil, err
+		}
+		record = record.DeepCopy()
+		record.Set("definition", definition)
+		result, err := catalog.collection.UpdateAll(ctx, &backends.UpdateAllParams{Docs: []*types.Document{record}})
+		if err != nil {
+			return nil, err
+		}
+		if result.Updated == 0 {
+			return nil, missing
+		}
+	}
+	return documentOpMsg(must.NotFail(types.NewDocument("ok", float64(1))))
+}
+
+func listSearchIndexes(ctx context.Context, db backends.Database, name string, spec *types.Document) ([]*types.Document, error) {
+	for _, key := range spec.Keys() {
+		if key != "name" && key != "id" {
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "Unknown $listSearchIndexes option: "+key)
+		}
+	}
+	selector, err := parseSearchIndexSelector(spec, false)
+	if err != nil {
+		return nil, err
+	}
+	catalog, err := openSearchIndexCatalog(ctx, db, name)
+	if err != nil {
+		return nil, err
+	}
+	records, err := catalog.read(ctx, selector)
+	if err != nil {
+		return nil, err
+	}
+	results := make([]*types.Document, 0, len(records))
+	for _, record := range records {
+		results = append(results, must.NotFail(types.NewDocument(
+			"id", must.NotFail(record.Get("id")), "name", must.NotFail(record.Get("name")),
+			"type", "vectorSearch", "status", "READY", "queryable", true,
+			"latestDefinition", must.NotFail(record.Get("definition")),
+		)))
+	}
+	return results, nil
+}
+
+func bindVectorSearch(ctx context.Context, db backends.Database, name string, search *stages.VectorSearch) error {
+	if search.Index() == "" {
+		return nil
+	}
+	catalog, err := openSearchIndexCatalog(ctx, db, name)
+	if err != nil {
+		return err
+	}
+	records, err := catalog.read(ctx, searchIndexSelector{name: search.Index()})
+	if err != nil {
+		return err
+	}
+	if len(records) == 0 {
+		return handlererrors.NewCommandErrorMsg(handlererrors.ErrIndexNotFound, "Search index does not exist: "+search.Index())
+	}
+	definition, err := common.GetRequiredParam[*types.Document](records[0], "definition")
+	if err != nil {
+		return err
+	}
+	index, err := parseVectorIndex(definition)
+	if err != nil {
+		return err
+	}
+	return search.SetIndex(index.path, index.metric, index.dimensions)
+}

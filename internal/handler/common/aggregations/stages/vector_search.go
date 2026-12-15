@@ -19,6 +19,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 
 	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
@@ -29,12 +30,15 @@ import (
 	"github.com/FerretDB/FerretDB/internal/vector"
 )
 
-// vectorSearch ranks documents by cosine similarity using an exact scan.
-type vectorSearch struct {
-	path   types.Path
-	query  []float64
-	limit  int64
-	filter *types.Document
+// VectorSearch ranks documents by vector similarity using an exact scan.
+type VectorSearch struct {
+	index    string
+	metric   string
+	pathName string
+	path     types.Path
+	query    []float64
+	limit    int64
+	filter   *types.Document
 }
 
 func vectorSearchError(message string) error {
@@ -64,8 +68,8 @@ func newVectorSearch(stage *types.Document) (aggregations.Stage, error) {
 		return nil, vectorSearchError("path must be a non-empty field path")
 	}
 	queryValue, _ := spec.Get("queryVector")
-	query := unitVector(queryValue, 0)
-	if query == nil {
+	query := vector.Decode(queryValue)
+	if len(query) == 0 {
 		return nil, vectorSearchError("queryVector must be a non-zero array or BSON vector of 1 to 4096 finite numbers")
 	}
 	limitValue, _ := spec.Get("limit")
@@ -74,8 +78,9 @@ func newVectorSearch(stage *types.Document) (aggregations.Stage, error) {
 		return nil, vectorSearchError("limit must be a positive integer")
 	}
 
+	var index string
 	if spec.Has("index") {
-		index, err := common.GetRequiredParam[string](spec, "index")
+		index, err = common.GetRequiredParam[string](spec, "index")
 		if err != nil || index == "" {
 			return nil, vectorSearchError("index must be a non-empty string")
 		}
@@ -102,16 +107,39 @@ func newVectorSearch(stage *types.Document) (aggregations.Stage, error) {
 		}
 	}
 
-	return &vectorSearch{path: path, query: query, limit: limit, filter: filter}, nil
+	return &VectorSearch{index: index, pathName: pathName, path: path, query: query, limit: limit, filter: filter}, nil
 }
 
-// unitVector normalizes an embedding without overflowing on large coordinates.
-func unitVector(value any, dimensions int) []float64 {
-	vec := vector.Decode(value)
-	if (dimensions != 0 && len(vec) != dimensions) || !vector.Normalize(vec) {
-		return nil
+// BindVectorSearchIndexes resolves named indexes for a pipeline and its unions.
+func BindVectorSearchIndexes(list []aggregations.Stage, name string, bind func(string, *VectorSearch) error) error {
+	for _, stage := range list {
+		switch stage := stage.(type) {
+		case *VectorSearch:
+			if err := bind(name, stage); err != nil {
+				return err
+			}
+		case *UnionWith:
+			if err := BindVectorSearchIndexes(stage.pipeline, stage.Coll(), bind); err != nil {
+				return err
+			}
+		}
 	}
-	return vec
+	return nil
+}
+
+// Index returns the explicitly selected search index name.
+func (s *VectorSearch) Index() string { return s.index }
+
+// SetIndex applies the selected search index's vector field definition.
+func (s *VectorSearch) SetIndex(path, metric string, dimensions int64) error {
+	if path != s.pathName {
+		return vectorSearchError("path does not match the vector index definition")
+	}
+	if int64(len(s.query)) != dimensions {
+		return vectorSearchError("queryVector dimensions do not match the vector index definition")
+	}
+	s.metric = metric
+	return nil
 }
 
 type vectorHit struct {
@@ -140,7 +168,18 @@ func (h *vectorHits) Pop() any {
 	return hit
 }
 
-func (s *vectorSearch) Process(ctx context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser) (types.DocumentsIterator, error) {
+func (s *VectorSearch) Process(ctx context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser) (types.DocumentsIterator, error) {
+	if s.index != "" && s.metric == "" {
+		return nil, vectorSearchError("The search index was not resolved for this pipeline")
+	}
+	cosine := s.metric == "" || s.metric == "cosine"
+	query := s.query
+	if cosine {
+		query = append([]float64(nil), s.query...)
+		if !vector.Normalize(query) {
+			return nil, vectorSearchError("queryVector must be a non-zero array or BSON vector for cosine similarity")
+		}
+	}
 	var best vectorHits
 	for order := uint64(0); ; order++ {
 		if err := ctx.Err(); err != nil {
@@ -157,8 +196,8 @@ func (s *vectorSearch) Process(ctx context.Context, iter types.DocumentsIterator
 		if err != nil {
 			continue
 		}
-		vec := unitVector(value, len(s.query))
-		if vec == nil {
+		vec := vector.Decode(value)
+		if len(vec) != len(query) || (cosine && !vector.Normalize(vec)) {
 			continue
 		}
 		if s.filter != nil {
@@ -171,7 +210,15 @@ func (s *vectorSearch) Process(ctx context.Context, iter types.DocumentsIterator
 			}
 		}
 
-		score := vector.DotProduct(vec, s.query)
+		var score float64
+		if s.metric == "euclidean" {
+			score = -vector.Euclidean(vec, query)
+		} else {
+			score = vector.DotProduct(vec, query)
+			if math.IsNaN(score) {
+				continue
+			}
+		}
 		hit := vectorHit{doc: doc, score: score, order: order}
 		if int64(len(best)) < s.limit {
 			heap.Push(&best, hit)
@@ -185,11 +232,20 @@ func (s *vectorSearch) Process(ctx context.Context, iter types.DocumentsIterator
 	for i := len(docs) - 1; i >= 0; i-- {
 		hit := heap.Pop(&best).(vectorHit)
 		docs[i] = hit.doc.DeepCopy()
-		docs[i].SetVectorSearchScore((1 + min(1, max(-1, hit.score))) / 2)
+		score := hit.score
+		switch {
+		case cosine:
+			score = (1 + min(1, max(-1, score))) / 2
+		case s.metric == "euclidean":
+			score = 1 / (1 - score)
+		default:
+			score = (1 + score) / 2
+		}
+		docs[i].SetVectorSearchScore(score)
 	}
 	result := iterator.Values(iterator.ForSlice(docs))
 	closer.Add(result)
 	return result, nil
 }
 
-var _ aggregations.Stage = (*vectorSearch)(nil)
+var _ aggregations.Stage = (*VectorSearch)(nil)

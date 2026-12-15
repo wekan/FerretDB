@@ -96,6 +96,10 @@ func (h *Handler) initCommands() {
 			Handler: h.MsgCreateIndexes,
 			Help:    "Creates indexes on a collection.",
 		},
+		"createSearchIndexes": {
+			Handler: h.MsgCreateSearchIndexes,
+			Help:    "Creates local vector search indexes.",
+		},
 		"currentOp": {
 			Handler: h.MsgCurrentOp,
 			Help:    "Returns information about operations currently in progress.",
@@ -135,6 +139,10 @@ func (h *Handler) initCommands() {
 		"dropIndexes": {
 			Handler: h.MsgDropIndexes,
 			Help:    "Drops indexes on a collection.",
+		},
+		"dropSearchIndex": {
+			Handler: h.MsgDropSearchIndex,
+			Help:    "Drops a local vector search index.",
 		},
 		"endSessions": {
 			Handler: h.MsgEndSessions,
@@ -286,6 +294,10 @@ func (h *Handler) initCommands() {
 		"update": {
 			Handler: h.MsgUpdate,
 			Help:    "Updates documents that are matched by the query.",
+		},
+		"updateSearchIndex": {
+			Handler: h.MsgUpdateSearchIndex,
+			Help:    "Updates a local vector search index.",
 		},
 		"validate": {
 			Handler: h.MsgValidate,

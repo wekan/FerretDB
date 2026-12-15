@@ -6,6 +6,11 @@
 
 ### New Features 🎉
 
+- **Manage named vector search definitions.** Create, list, update and drop
+  persistent definitions. Use their dimensions and cosine, dot-product,
+  or Euclidean metric in local `$vectorSearch` scans.
+  by @xet7. Thanks to xet7.
+
 - **Compare vector pairs in aggregation expressions.** Add
   `$similarityCosine`, `$similarityDotProduct`, and `$similarityEuclidean`
   for numeric arrays and BSON vectors, with optional score normalization.

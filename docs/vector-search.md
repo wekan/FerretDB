@@ -19,14 +19,15 @@ db.items.aggregate([
 ])
 ```
 
-FerretDB scans the collection and ranks matching embeddings by cosine similarity
-in the shared aggregation engine. This works independently of the storage
+FerretDB scans the collection and ranks matching embeddings in the shared
+aggregation engine. This works independently of the storage
 engine or installed extensions. Ranking retains up to `limit` documents in
 memory and scans every eligible document. Query and stored embeddings can be
 numeric arrays or BSON binary subtype 9 with float32, int8, or packed-bit
 elements. Embeddings must have the same size as the query vector, with 1 to
-4,096 dimensions. Missing, invalid, empty, and zero-magnitude stored vectors
-are skipped. A filter applies before ranking. Later pipeline stages operate on
+4,096 dimensions. Missing, invalid, and empty stored vectors are skipped.
+Cosine search also skips vectors with zero magnitude. A filter applies
+before ranking. Later pipeline stages operate on
 the ranked results. See the [BSON vector specification](https://specifications.readthedocs.io/en/latest/bson-binary-vector/bson-binary-vector/).
 
 To return the score, use `$meta` in an aggregation expression after
@@ -40,9 +41,43 @@ and score.
 The score is `(1 + cosineSimilarity) / 2` and ranges from 0 to 1.
 It stays in aggregation metadata until the pipeline requests it.
 
-An approximate request with `numCandidates` also uses exact ranking. The optional
-`index` field is accepted for query compatibility and has no effect on ranking.
-Search index management and additional similarity metrics remain pending.
+An approximate request with `numCandidates` uses exact ranking.
+
+### Named vector search indexes
+
+Create and manage local definitions with `createSearchIndexes`,
+`updateSearchIndex`, and `dropSearchIndex`. Use `$listSearchIndexes`
+as the first stage of a collection pipeline to read the current definitions.
+
+```javascript
+db.runCommand({
+  createSearchIndexes: "items",
+  indexes: [{
+    name: "items_embedding",
+    type: "vectorSearch",
+    definition: {
+      fields: [
+        { type: "vector", path: "embedding", numDimensions: 3, similarity: "euclidean" },
+        { type: "filter", path: "tenantId" }
+      ]
+    }
+  }]
+})
+db.items.aggregate([{ $listSearchIndexes: { name: "items_embedding" } }])
+```
+
+Set `index: "items_embedding"` in `$vectorSearch` to validate the vector path
+and dimensions and use the definition's `cosine`, `dotProduct`, or `euclidean`
+metric. Omitting `index` uses cosine similarity. The server persists definitions
+in the storage backend and binds them to the collection UUID. Dropping and
+recreating a collection starts with an empty set of definitions. A backend
+that supplies collection UUIDs is required for named indexes.
+
+Definitions support one vector field and optional filter fields. Local
+search evaluates filters against stored documents and scans vectors even
+when a named definition is used. It supports `indexingMethod: "flat"` and
+`quantization: "none"`. Approximate indexing and filter acceleration remain
+pending. See the [MongoDB search index command reference](https://www.mongodb.com/docs/manual/reference/command/createsearchindexes/).
 
 ### Comparing vector pairs in aggregation
 

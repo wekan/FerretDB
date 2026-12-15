@@ -116,6 +116,12 @@ func (dbc *databaseContract) ListCollections(ctx context.Context, params *ListCo
 		span.SetStatus(otelcodes.Error, "")
 	}
 
+	if res != nil {
+		res.Collections = slices.DeleteFunc(res.Collections, func(info CollectionInfo) bool {
+			return info.Name == searchIndexCatalogName
+		})
+	}
+
 	checkError(err)
 
 	if res != nil && len(res.Collections) > 0 {

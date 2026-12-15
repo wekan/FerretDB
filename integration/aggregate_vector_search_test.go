@@ -20,6 +20,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
+	"go.mongodb.org/mongo-driver/mongo"
+	"go.mongodb.org/mongo-driver/mongo/options"
 
 	"github.com/FerretDB/FerretDB/integration/setup"
 )
@@ -138,4 +140,111 @@ func TestAggregateVectorSimilarityExpressions(t *testing.T) {
 		_, err := coll.Aggregate(ctx, []bson.M{{"$project": bson.M{"bad": invalid}}})
 		require.Error(t, err)
 	}
+}
+
+func TestAggregateVectorSearchIndexLifecycle(t *testing.T) {
+	t.Parallel()
+	if setup.IsMongoDB(t) {
+		t.Skip("requires the local vector search implementation")
+	}
+	ctx, coll := setup.Setup(t)
+	db := coll.Database()
+	_, err := coll.InsertMany(ctx, []any{
+		bson.M{"_id": "near", "embedding": bson.A{1, 0}},
+		bson.M{"_id": "large", "embedding": bson.A{3, 0}},
+	})
+	require.NoError(t, err)
+
+	definition := func(metric string, dimensions int) bson.M {
+		return bson.M{"fields": bson.A{bson.M{
+			"type": "vector", "path": "embedding", "numDimensions": dimensions, "similarity": metric,
+		}}}
+	}
+	index := func(name, metric string) bson.M {
+		return bson.M{"name": name, "type": "vectorSearch", "definition": definition(metric, 2)}
+	}
+	command := func(name string, fields ...bson.E) *mongo.SingleResult {
+		t.Helper()
+		return db.RunCommand(ctx, append(bson.D{{name, coll.Name()}}, fields...))
+	}
+	list := func(selector bson.M) []bson.M {
+		t.Helper()
+		cursor, err := coll.Aggregate(ctx, []bson.M{{"$listSearchIndexes": selector}}, options.Aggregate().SetBatchSize(1))
+		require.NoError(t, err)
+		var indexes []bson.M
+		require.NoError(t, cursor.All(ctx, &indexes))
+		return indexes
+	}
+	require.Empty(t, list(bson.M{}))
+	var created struct {
+		Indexes []struct{ ID, Name string } `bson:"indexesCreated"`
+	}
+	require.NoError(t, command("createSearchIndexes", bson.E{Key: "indexes", Value: bson.A{
+		index("nearest", "euclidean"), index("cosine", "cosine"),
+	}}).Decode(&created))
+	require.Len(t, created.Indexes, 2)
+	require.NotEmpty(t, created.Indexes[0].ID)
+	require.Len(t, list(bson.M{}), 2)
+	require.Len(t, list(bson.M{"id": created.Indexes[0].ID}), 1)
+
+	names, err := db.ListCollectionNames(ctx, bson.M{})
+	require.NoError(t, err)
+	require.Contains(t, names, coll.Name())
+	require.NotContains(t, names, "_ferretdb_search_indexes")
+	_, err = db.Collection("_ferretdb_search_indexes").Find(ctx, bson.M{})
+	require.Error(t, err)
+
+	err = command("createSearchIndexes", bson.E{Key: "indexes", Value: bson.A{
+		index("rollback", "cosine"), index("nearest", "cosine"),
+	}}).Err()
+	require.ErrorContains(t, err, "IndexOptionsConflict")
+	require.Empty(t, list(bson.M{"name": "rollback"}))
+
+	query := bson.M{"index": "nearest", "path": "embedding", "queryVector": bson.A{1, 0}, "exact": true, "limit": 2}
+	search := func() ([]bson.M, error) {
+		t.Helper()
+		cursor, err := coll.Aggregate(ctx, []bson.M{
+			{"$vectorSearch": query},
+			{"$project": bson.M{"score": bson.M{"$meta": "vectorSearchScore"}}},
+		})
+		if err != nil {
+			return nil, err
+		}
+		var docs []bson.M
+		err = cursor.All(ctx, &docs)
+		return docs, err
+	}
+	rows, err := search()
+	require.NoError(t, err)
+	require.Equal(t, []bson.M{{"_id": "near", "score": float64(1)}, {"_id": "large", "score": float64(1.0 / 3)}}, rows)
+
+	require.NoError(t, command("updateSearchIndex",
+		bson.E{Key: "id", Value: created.Indexes[0].ID}, bson.E{Key: "definition", Value: definition("dotProduct", 2)},
+	).Err())
+	rows, err = search()
+	require.NoError(t, err)
+	require.Equal(t, []bson.M{{"_id": "large", "score": float64(2)}, {"_id": "near", "score": float64(1)}}, rows)
+	indexes := list(bson.M{"name": "nearest"})
+	require.Len(t, indexes, 1)
+	require.Equal(t, created.Indexes[0].ID, indexes[0]["id"])
+	require.Equal(t, true, indexes[0]["queryable"])
+
+	query["queryVector"] = bson.A{1}
+	_, err = search()
+	require.ErrorContains(t, err, "dimensions do not match")
+	query["queryVector"] = bson.A{1, 0}
+	query["path"] = "missing"
+	_, err = search()
+	require.ErrorContains(t, err, "path does not match")
+	query["path"] = "embedding"
+
+	require.NoError(t, command("dropSearchIndex", bson.E{Key: "name", Value: "nearest"}).Err())
+	_, err = search()
+	require.ErrorContains(t, err, "IndexNotFound")
+	require.Empty(t, list(bson.M{"name": "nearest"}))
+
+	require.NoError(t, coll.Drop(ctx))
+	_, err = coll.InsertOne(ctx, bson.M{"_id": "recreated"})
+	require.NoError(t, err)
+	require.Empty(t, list(bson.M{}))
 }

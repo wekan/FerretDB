@@ -74,8 +74,9 @@ type Handler struct {
 	commands map[string]*command
 	wg       sync.WaitGroup
 
-	mutationOnce sync.Once
-	mutationGate chan struct{}
+	searchIndexesMu sync.Mutex
+	mutationOnce    sync.Once
+	mutationGate    chan struct{}
 
 	cappedCleanupStop             chan struct{}
 	cleanupCappedCollectionsDocs  *prometheus.CounterVec

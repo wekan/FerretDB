@@ -40,6 +40,11 @@ func (db *database) Collection(name string) (backends.Collection, error) {
 	return newCollection(c), nil
 }
 
+// SearchIndexCatalog delegates internal catalog access without recording it in the oplog.
+func (db *database) SearchIndexCatalog() (backends.Collection, error) {
+	return backends.SearchIndexCatalog(db.db)
+}
+
 // ListCollections implements backends.Database interface.
 //
 //nolint:lll // for readability
