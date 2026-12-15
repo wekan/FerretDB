@@ -28,9 +28,14 @@ const MaxDimensions = 4096
 // Decode reads a finite numeric array or a BSON binary subtype 9 vector.
 // Invalid data or a vector larger than MaxDimensions returns nil.
 func Decode(value any) []float64 {
+	return DecodeWithLimit(value, MaxDimensions)
+}
+
+// DecodeWithLimit validates a vector using the destination engine's dimension limit.
+func DecodeWithLimit(value any, maxDimensions int) []float64 {
 	switch value := value.(type) {
 	case *types.Array:
-		if value.Len() > MaxDimensions {
+		if value.Len() > maxDimensions {
 			return nil
 		}
 		vec := make([]float64, value.Len())
@@ -56,7 +61,7 @@ func Decode(value any) []float64 {
 			return nil
 		}
 		vec, err := ParseBinary(value.B)
-		if err != nil || vec.Len() > MaxDimensions || vec.Len() == 0 && value.B[1] != 0 {
+		if err != nil || vec.Len() > maxDimensions || vec.Len() == 0 && value.B[1] != 0 {
 			return nil
 		}
 		result := make([]float64, vec.Len())

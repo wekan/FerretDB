@@ -101,6 +101,7 @@ type newConnOpts struct {
 	proxyTLSKeyFile  string
 	proxyTLSCAFile   string
 	proxyDocumentDB5 bool
+	proxyDocumentDB8 bool
 
 	testRecordsDir string // if empty, no records are created
 }
@@ -117,7 +118,14 @@ func newConn(ctx context.Context, opts *newConnOpts) (*conn, error) {
 	var p *proxy.Router
 	if opts.mode != NormalMode {
 		var err error
-		if p, err = proxy.New(ctx, opts.proxyAddr, opts.proxyTLSCertFile, opts.proxyTLSKeyFile, opts.proxyTLSCAFile, opts.proxyDocumentDB5); err != nil {
+		var documentDBVersion proxy.DocumentDBVersion
+		switch {
+		case opts.proxyDocumentDB5:
+			documentDBVersion = proxy.DocumentDB5
+		case opts.proxyDocumentDB8:
+			documentDBVersion = proxy.DocumentDB8
+		}
+		if p, err = proxy.New(ctx, opts.proxyAddr, opts.proxyTLSCertFile, opts.proxyTLSKeyFile, opts.proxyTLSCAFile, documentDBVersion); err != nil {
 			return nil, lazyerrors.Error(err)
 		}
 	}

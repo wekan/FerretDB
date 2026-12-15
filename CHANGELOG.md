@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Add `--proxy-documentdb8` to convert BSON binary query vectors to numeric
+  arrays while retaining the native Amazon DocumentDB 8.0 search stage.
+
 - Convert BSON subtype 9 query vectors to numeric arrays for Amazon DocumentDB
   5.0 and validate the HNSW dimension limit before forwarding.
 

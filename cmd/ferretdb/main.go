@@ -94,6 +94,7 @@ var cli struct {
 		TLSKeyFile  string `default:"" help:"Proxy TLS key file path."`
 		TLSCaFile   string `default:"" help:"Proxy TLS CA file path."`
 		DocumentDB5 bool   `name:"documentdb5" default:"false" help:"Translate MongoDB vector queries to Amazon DocumentDB 5.0 HNSW syntax."`
+		DocumentDB8 bool   `name:"documentdb8" default:"false" help:"Convert BSON query vectors to arrays for Amazon DocumentDB 8.0."`
 	} `embed:"" prefix:"proxy-"`
 
 	DebugAddr string `default:"127.0.0.1:8088" help:"Listen address for HTTP handlers for metrics, profiling, etc."`
@@ -663,6 +664,7 @@ func run() {
 		ProxyTLSKeyFile:  cli.Proxy.TLSKeyFile,
 		ProxyTLSCAFile:   cli.Proxy.TLSCaFile,
 		ProxyDocumentDB5: cli.Proxy.DocumentDB5,
+		ProxyDocumentDB8: cli.Proxy.DocumentDB8,
 
 		Mode:           clientconn.Mode(cli.Mode),
 		Metrics:        metrics,

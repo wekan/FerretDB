@@ -69,6 +69,7 @@ type NewListenerOpts struct {
 	ProxyTLSKeyFile  string
 	ProxyTLSCAFile   string
 	ProxyDocumentDB5 bool
+	ProxyDocumentDB8 bool
 
 	Mode           Mode
 	Metrics        *connmetrics.ListenerMetrics
@@ -82,8 +83,11 @@ func Listen(opts *NewListenerOpts) (*Listener, error) {
 	if opts.Mode == ProxyMode && opts.ProxyAddr == "" {
 		return nil, fmt.Errorf("proxy mode requires an upstream address")
 	}
-	if opts.ProxyDocumentDB5 && (opts.Mode != ProxyMode || opts.ProxyTLSCAFile == "") {
-		return nil, fmt.Errorf("DocumentDB 5.0 translation requires proxy mode and an upstream TLS CA file")
+	if opts.ProxyDocumentDB5 && opts.ProxyDocumentDB8 {
+		return nil, fmt.Errorf("DocumentDB 5.0 and 8.0 translation modes are mutually exclusive")
+	}
+	if (opts.ProxyDocumentDB5 || opts.ProxyDocumentDB8) && (opts.Mode != ProxyMode || opts.ProxyTLSCAFile == "") {
+		return nil, fmt.Errorf("DocumentDB translation requires proxy mode and an upstream TLS CA file")
 	}
 	ll := logging.WithName(opts.Logger, "listener")
 	l := &Listener{
@@ -289,6 +293,7 @@ func acceptLoop(ctx context.Context, listener net.Listener, wg *sync.WaitGroup, 
 				proxyTLSKeyFile:  l.ProxyTLSKeyFile,
 				proxyTLSCAFile:   l.ProxyTLSCAFile,
 				proxyDocumentDB5: l.ProxyDocumentDB5,
+				proxyDocumentDB8: l.ProxyDocumentDB8,
 
 				testRecordsDir: l.TestRecordsDir,
 			}

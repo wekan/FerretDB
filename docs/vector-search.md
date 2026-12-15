@@ -282,7 +282,10 @@ See [Amazon DocumentDB 8.0 setup](amazon-documentdb.md) for the proxy command,
 TLS and connection settings.
 
 - DocumentDB 8.0 accepts the supported MongoDB `$vectorSearch` fields directly.
-  Create the corresponding HNSW vector index in DocumentDB.
+  Create the corresponding HNSW vector index in DocumentDB. Use
+  `--proxy-documentdb8` if clients send BSON subtype 9 query vectors.
+  The proxy converts them to numeric arrays while retaining the native stage
+  and its search options.
 - For DocumentDB 5.0, add `--proxy-documentdb5`. FerretDB translates
   `$vectorSearch` to `$search.vectorSearch` for approximate cosine HNSW queries.
   It maps `queryVector` to `vector`, `limit` to `k` and `numCandidates` to

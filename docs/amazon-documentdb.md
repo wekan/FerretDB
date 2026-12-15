@@ -85,7 +85,10 @@ From the FerretDB repository, run the proxy tests with:
 The mock TLS endpoint verifies upstream CA trust and a wire-protocol round trip.
 The suite also exercises DocumentDB 5.0 vector query translation, including
 BSON values passed through unchanged outside the translated stage. The 8.0
-configuration uses native AWS syntax and leaves `--proxy-documentdb5` off.
+configuration uses native AWS syntax. If a client sends BSON subtype 9
+query vectors, add `--proxy-documentdb8` to the proxy command so FerretDB
+converts them to AWS numeric arrays. Use only one DocumentDB translation
+mode at a time.
 
 [LocalStack's DocumentDB emulation](https://docs.localstack.cloud/aws/services/docdb/)
 uses MongoDB for storage. Use it for local connectivity and basic CRUD tests.

@@ -44,6 +44,8 @@ Some default values are overridden in [our Docker image](../quickstart-guide/doc
 | `--proxy-tls-cert-file`  | Proxy TLS cert file path                                                                  | `FERRETDB_PROXY_TLS_CERT_FILE`  |                                              |
 | `--proxy-tls-key-file`   | Proxy TLS key file path                                                                   | `FERRETDB_PROXY_TLS_KEY_FILE`   |                                              |
 | `--proxy-tls-ca-file`    | Proxy TLS CA file path                                                                    | `FERRETDB_PROXY_TLS_CA_FILE`    |                                              |
+| `--proxy-documentdb5`   | Translate MongoDB vector queries to Amazon DocumentDB 5.0 HNSW syntax                     | `FERRETDB_PROXY_DOCUMENTDB5`     | `false`                                      |
+| `--proxy-documentdb8`   | Convert BSON query vectors to arrays for Amazon DocumentDB 8.0                             | `FERRETDB_PROXY_DOCUMENTDB8`     | `false`                                      |
 | `--debug-addr`           | Listen address for HTTP handlers for metrics, profiling, etc<br />(set to `-` to disable) | `FERRETDB_DEBUG_ADDR`           | `127.0.0.1:8088`<br />(`:8088` for Docker)   |
 
 ## Backend handlers

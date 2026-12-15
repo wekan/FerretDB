@@ -50,7 +50,7 @@ func TestDocumentDB5(t *testing.T) {
 		return must.NotFail(wire.NewOpMsg(must.NotFail(bson.FromDocument(request))))
 	}
 	request := command(doc("$vectorSearch", spec), project)
-	reply, err := documentDB5(request)
+	reply, err := rewriteDocumentDBVector(request, DocumentDB5)
 	require.NoError(t, err)
 	decoded := must.NotFail(bson.ToDocument(must.NotFail(reply.Section0())))
 	pipeline := must.NotFail(decoded.Get("pipeline")).(*types.Array)
@@ -66,16 +66,16 @@ func TestDocumentDB5(t *testing.T) {
 	require.Equal(t, "test", must.NotFail(decoded.Get("$db")))
 
 	ordinary := command(project)
-	forwarded, err := documentDB5(ordinary)
+	forwarded, err := rewriteDocumentDBVector(ordinary, DocumentDB5)
 	require.NoError(t, err)
 	require.Same(t, ordinary, forwarded)
 
-	_, err = documentDB5(command(project, doc("$vectorSearch", spec)))
+	_, err = rewriteDocumentDBVector(command(project, doc("$vectorSearch", spec)), DocumentDB5)
 	require.ErrorContains(t, err, "standalone first stage")
 
 	filtered := spec.DeepCopy()
 	filtered.Set("filter", doc("visibility", "private"))
-	_, err = documentDB5(command(doc("$vectorSearch", filtered)))
+	_, err = rewriteDocumentDBVector(command(doc("$vectorSearch", filtered)), DocumentDB5)
 	require.ErrorContains(t, err, "cannot translate")
 }
 
@@ -144,7 +144,7 @@ func TestDocumentDB5PreservesOtherBSON(t *testing.T) {
 		msg, err := wire.NewOpMsg(wirebson.RawDocument(raw))
 		require.NoError(t, err)
 		msg.Flags = wire.OpMsgFlags(wire.OpMsgExhaustAllowed)
-		forwarded, err := documentDB5(msg)
+		forwarded, err := rewriteDocumentDBVector(msg, DocumentDB5)
 		require.NoError(t, err)
 		if len(pipeline) == 1 {
 			require.Same(t, msg, forwarded)
@@ -164,8 +164,57 @@ func TestDocumentDB5PreservesOtherBSON(t *testing.T) {
 	}
 }
 
+func TestDocumentDB8QueryVector(t *testing.T) {
+	t.Parallel()
+	optionKeys := mongobson.D{
+		{Key: "index", Value: "native_index"}, {Key: "exact", Value: true},
+		{Key: "path", Value: "embedding"}, {Key: "limit", Value: int32(7)},
+	}
+	tail := mongobson.D{{Key: "$project", Value: mongobson.D{{Key: "name", Value: int32(1)}}}}
+	command := func(query any) *wire.OpMsg {
+		t.Helper()
+		spec := append(append(mongobson.D(nil), optionKeys...), mongobson.E{Key: "queryVector", Value: query})
+		raw, err := mongobson.Marshal(mongobson.D{
+			{Key: "aggregate", Value: "items"},
+			{Key: "pipeline", Value: mongobson.A{mongobson.D{{Key: "$vectorSearch", Value: spec}}, tail}},
+			{Key: "cursor", Value: mongobson.D{}},
+			{Key: "$db", Value: "test"},
+		})
+		require.NoError(t, err)
+		msg, err := wire.NewOpMsg(wirebson.RawDocument(raw))
+		require.NoError(t, err)
+		return msg
+	}
+
+	ordinary := command(mongobson.A{0.0, -2.0})
+	passthrough, err := rewriteDocumentDBVector(ordinary, DocumentDB8)
+	require.NoError(t, err)
+	require.Same(t, ordinary, passthrough)
+
+	binary := command(mongobson.Binary{Subtype: byte(types.BinaryVector), Data: []byte{vector.Int8, 0, 0, 254}})
+	translated, err := rewriteDocumentDBVector(binary, DocumentDB8)
+	require.NoError(t, err)
+	require.Equal(t, ordinary.Section0Raw(), translated.Section0Raw())
+
+	invalid := command(mongobson.Binary{Subtype: byte(types.BinaryVector), Data: []byte{vector.Int8, 1, 0}})
+	_, err = rewriteDocumentDBVector(invalid, DocumentDB8)
+	require.ErrorContains(t, err, "queryVector")
+}
+
 func TestDocumentDBProxyUsesCAWithoutClientCertificate(t *testing.T) {
 	t.Parallel()
+	t.Run("classic", func(t *testing.T) {
+		t.Parallel()
+		testDocumentDBProxyTLS(t, DocumentDB5, "$search")
+	})
+	t.Run("native", func(t *testing.T) {
+		t.Parallel()
+		testDocumentDBProxyTLS(t, DocumentDB8, "$vectorSearch")
+	})
+}
+
+func testDocumentDBProxyTLS(t *testing.T, version DocumentDBVersion, stageName string) {
+	t.Helper()
 	// Reuse the standard test certificate for a mock upstream that speaks the wire protocol.
 	seed := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	defer seed.Close()
@@ -208,14 +257,14 @@ func TestDocumentDBProxyUsesCAWithoutClientCertificate(t *testing.T) {
 		received <- upstreamRequest{body: body, err: err}
 	}()
 
-	router, err := New(context.Background(), upstream.Addr().String(), "", "", ca, true)
+	router, err := New(context.Background(), upstream.Addr().String(), "", "", ca, version)
 	require.NoError(t, err)
 	defer router.Close()
 
 	d := func(pairs ...any) *types.Document { return must.NotFail(types.NewDocument(pairs...)) }
-	vector := must.NotFail(types.NewArray(float64(1), float64(0)))
+	query := types.Binary{Subtype: types.BinaryVector, B: []byte{vector.Int8, 0, 1, 0}}
 	stage := d("$vectorSearch", d("index", "cosine_index", "path", "embedding",
-		"queryVector", vector, "limit", int32(2), "numCandidates", int32(40)))
+		"queryVector", query, "limit", int32(2), "numCandidates", int32(40)))
 	pipeline := must.NotFail(types.NewArray(stage))
 	request := d("aggregate", "items", "pipeline", pipeline, "cursor", d(), "$db", "test")
 	msg := must.NotFail(wire.NewOpMsg(must.NotFail(bson.FromDocument(request))))
@@ -232,5 +281,9 @@ func TestDocumentDBProxyUsesCAWithoutClientCertificate(t *testing.T) {
 	require.NoError(t, forwarded.err)
 	decoded := must.NotFail(bson.ToDocument(must.NotFail(forwarded.body.(*wire.OpMsg).Section0())))
 	first := must.NotFail(must.NotFail(decoded.Get("pipeline")).(*types.Array).Get(0)).(*types.Document)
-	require.Equal(t, "$search", first.Command())
+	require.Equal(t, stageName, first.Command())
+	if version == DocumentDB8 {
+		options := must.NotFail(first.Get(stageName)).(*types.Document)
+		require.Equal(t, must.NotFail(types.NewArray(float64(1), float64(0))), must.NotFail(options.Get("queryVector")))
+	}
 }

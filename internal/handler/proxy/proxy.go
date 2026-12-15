@@ -32,14 +32,14 @@ import (
 
 // Router "handles" messages by sending them to another wire protocol compatible service.
 type Router struct {
-	documentDB5 bool
-	conn        net.Conn
-	bufr        *bufio.Reader
-	bufw        *bufio.Writer
+	documentDBVersion DocumentDBVersion
+	conn              net.Conn
+	bufr              *bufio.Reader
+	bufw              *bufio.Writer
 }
 
 // New creates a new Router for a service with given address.
-func New(ctx context.Context, addr, certFile, keyFile, caFile string, documentDB5 bool) (*Router, error) {
+func New(ctx context.Context, addr, certFile, keyFile, caFile string, documentDBVersion DocumentDBVersion) (*Router, error) {
 	var conn net.Conn
 	var err error
 
@@ -54,10 +54,10 @@ func New(ctx context.Context, addr, certFile, keyFile, caFile string, documentDB
 	}
 
 	return &Router{
-		documentDB5: documentDB5,
-		conn:        conn,
-		bufr:        bufio.NewReader(conn),
-		bufw:        bufio.NewWriter(conn),
+		documentDBVersion: documentDBVersion,
+		conn:              conn,
+		bufr:              bufio.NewReader(conn),
+		bufw:              bufio.NewWriter(conn),
 	}, nil
 }
 
@@ -99,8 +99,8 @@ func (r *Router) Close() {
 func (r *Router) Route(ctx context.Context, header *wire.MsgHeader, body wire.MsgBody) (*wire.MsgHeader, wire.MsgBody, error) {
 	msg, _ := body.(*wire.OpMsg)
 	noReply := msg != nil && msg.Flags.FlagSet(wire.OpMsgMoreToCome)
-	if r.documentDB5 && msg != nil && !noReply {
-		translated, err := documentDB5(msg)
+	if r.documentDBVersion != 0 && msg != nil && !noReply {
+		translated, err := rewriteDocumentDBVector(msg, r.documentDBVersion)
 		if err != nil {
 			response := wire.MustOpMsg("ok", float64(0), "code", int32(2), "codeName", "BadValue", "errmsg", err.Error())
 			return &wire.MsgHeader{OpCode: wire.OpCodeMsg, ResponseTo: header.RequestID,

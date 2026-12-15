@@ -28,8 +28,17 @@ import (
 	"github.com/FerretDB/FerretDB/internal/vector"
 )
 
-// documentDB5 rewrites a MongoDB vector query to the classic DocumentDB HNSW syntax.
-func documentDB5(msg *wire.OpMsg) (*wire.OpMsg, error) {
+// DocumentDBVersion selects the upstream vector query adaptation.
+type DocumentDBVersion uint8
+
+const (
+	// DocumentDB5 uses the classic nested HNSW search stage.
+	DocumentDB5 DocumentDBVersion = 5
+	// DocumentDB8 keeps the native stage and adapts binary vectors.
+	DocumentDB8 DocumentDBVersion = 8
+)
+
+func rewriteDocumentDBVector(msg *wire.OpMsg, version DocumentDBVersion) (*wire.OpMsg, error) {
 	request := mongobson.Raw(msg.Section0Raw())
 	command, err := request.IndexErr(0)
 	if err != nil {
@@ -58,6 +67,21 @@ func documentDB5(msg *wire.OpMsg) (*wire.OpMsg, error) {
 		if err != nil {
 			continue
 		}
+		spec, ok := rawSpec.DocumentOK()
+		if !ok {
+			if version == DocumentDB8 {
+				continue
+			}
+			return nil, fmt.Errorf("$vectorSearch must be an object")
+		}
+		var vectorData []byte
+		if version == DocumentDB8 {
+			subtype, data, ok := spec.Lookup("queryVector").BinaryOK()
+			if !ok || subtype != byte(types.BinaryVector) {
+				continue
+			}
+			vectorData = data
+		}
 		fields, err := stage.Elements()
 		if err != nil {
 			return nil, err
@@ -65,31 +89,14 @@ func documentDB5(msg *wire.OpMsg) (*wire.OpMsg, error) {
 		if i != 0 || len(fields) != 1 {
 			return nil, fmt.Errorf("$vectorSearch must be a standalone first stage")
 		}
-		specDoc, ok := rawSpec.DocumentOK()
-		if !ok {
-			return nil, fmt.Errorf("$vectorSearch must be an object")
+		if version == DocumentDB5 {
+			replacement, err = rewriteClassicVector(spec)
+		} else {
+			replacement, err = rewriteBinaryQueryVector(spec, vectorData)
 		}
-		decoded, err := wirebson.RawDocument(specDoc).Decode()
 		if err != nil {
 			return nil, err
 		}
-		spec, err := bson.ToDocument(decoded)
-		if err != nil {
-			return nil, err
-		}
-		translated, err := documentDB5Stage(spec)
-		if err != nil {
-			return nil, err
-		}
-		encoded, err := bson.FromDocument(translated)
-		if err != nil {
-			return nil, err
-		}
-		raw, err := encoded.Encode()
-		if err != nil {
-			return nil, err
-		}
-		replacement = mongobson.Raw(raw)
 	}
 	if replacement == nil {
 		return msg, nil
@@ -127,6 +134,49 @@ func documentDB5(msg *wire.OpMsg) (*wire.OpMsg, error) {
 	}
 	reply.Flags = msg.Flags &^ wire.OpMsgFlags(wire.OpMsgChecksumPresent)
 	return reply, nil
+}
+
+func rewriteClassicVector(specDoc mongobson.Raw) (mongobson.Raw, error) {
+	decoded, err := wirebson.RawDocument(specDoc).Decode()
+	if err != nil {
+		return nil, err
+	}
+	spec, err := bson.ToDocument(decoded)
+	if err != nil {
+		return nil, err
+	}
+	stage, err := documentDB5Stage(spec)
+	if err != nil {
+		return nil, err
+	}
+	encoded, err := bson.FromDocument(stage)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := encoded.Encode()
+	return mongobson.Raw(raw), err
+}
+
+func rewriteBinaryQueryVector(spec mongobson.Raw, data []byte) (mongobson.Raw, error) {
+	// DocumentDB can store up to 16,000 dimensions without a vector index.
+	// Let the upstream apply its index and query-specific limits.
+	components := vector.DecodeWithLimit(types.Binary{Subtype: types.BinaryVector, B: data}, 16000)
+	if len(components) == 0 {
+		return nil, fmt.Errorf("queryVector must be a BSON vector of 1 to 16000 finite numbers")
+	}
+	fields, err := spec.Elements()
+	if err != nil {
+		return nil, err
+	}
+	result := make(mongobson.D, 0, len(fields))
+	for _, field := range fields {
+		var value any = field.Value()
+		if field.Key() == "queryVector" {
+			value = components
+		}
+		result = append(result, mongobson.E{Key: field.Key(), Value: value})
+	}
+	return mongobson.Marshal(mongobson.D{{Key: "$vectorSearch", Value: result}})
 }
 
 func documentDB5Stage(spec *types.Document) (*types.Document, error) {
