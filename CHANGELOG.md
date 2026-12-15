@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Accept whole Decimal128 `$graphLookup` depth limits and match Decimal128
+  traversal keys after spilling to disk.
+
 - Require constant `initArgs` for JavaScript `$accumulator` in `$bucketAuto`,
   including when the input is empty.
 

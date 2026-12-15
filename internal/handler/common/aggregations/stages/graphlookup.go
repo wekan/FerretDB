@@ -26,6 +26,7 @@ import (
 	"github.com/FerretDB/FerretDB/internal/bson"
 	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
 	"github.com/FerretDB/FerretDB/internal/handler/commonpath"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
@@ -95,9 +96,9 @@ func newGraphLookup(stage *types.Document) (aggregations.Stage, error) {
 	}
 	if spec.Has("maxDepth") {
 		value, _ := spec.Get("maxDepth")
-		g.maxDepth, err = handlerparams.GetWholeNumberParam(value)
-		if err != nil || g.maxDepth < 0 {
-			return nil, graphLookupError("maxDepth must be a non-negative integer")
+		g.maxDepth, err = graphLookupDepth(value)
+		if err != nil {
+			return nil, err
 		}
 	}
 	if spec.Has("restrictSearchWithMatch") {
@@ -107,6 +108,30 @@ func newGraphLookup(stage *types.Document) (aggregations.Stage, error) {
 		}
 	}
 	return g, nil
+}
+
+func graphLookupDepth(value any) (int64, error) {
+	if !windowStatisticsNumeric(value) {
+		return 0, handlererrors.NewCommandErrorMsg(40100, "$graphLookup maxDepth must be numeric")
+	}
+	var depth int64
+	var err error
+	if decimal, ok := value.(types.Decimal128); ok {
+		number, parseErr := operators.DecimalOperand(decimal)
+		if parseErr != nil {
+			return 0, parseErr
+		}
+		depth, err = number.Int64()
+	} else {
+		depth, err = handlerparams.GetWholeNumberParam(value)
+	}
+	if err != nil {
+		return 0, handlererrors.NewCommandErrorMsg(40102, "$graphLookup maxDepth must be a non-negative integer representable as a long long")
+	}
+	if depth < 0 {
+		return 0, handlererrors.NewCommandErrorMsg(40101, "$graphLookup maxDepth requires a non-negative argument")
+	}
+	return depth, nil
 }
 
 // BindGraphLookupSource attaches a reader for the aggregation database to graph stages, including sub-pipelines.

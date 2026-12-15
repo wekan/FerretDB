@@ -20,6 +20,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.mongodb.org/mongo-driver/bson/primitive"
 
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
@@ -28,11 +29,18 @@ import (
 
 func TestGraphLookupSpill(t *testing.T) {
 	t.Parallel()
+	decimal := func(value string) types.Decimal128 {
+		return must.NotFail(primitive.ParseDecimal128(value))
+	}
 	docs := []*types.Document{
 		must.NotFail(types.NewDocument("_id", int32(1), "key", int32(7), "next", "branch")),
 		must.NotFail(types.NewDocument("_id", int32(2), "key", "branch", "next", int64(7))),
 		must.NotFail(types.NewDocument("_id", int32(3), "key", "branch", "next", "leaf")),
 		must.NotFail(types.NewDocument("_id", int32(4), "key", "leaf")),
+		must.NotFail(types.NewDocument("_id", int32(5), "key", decimal("7.00"), "next", decimal("8"))),
+		must.NotFail(types.NewDocument("_id", int32(6), "key", int64(8), "next", decimal("1.0E+400"))),
+		must.NotFail(types.NewDocument("_id", int32(7), "key", decimal("1E+400"))),
+		must.NotFail(types.NewDocument("_id", int32(8), "key", decimal("2E+400"))),
 	}
 	start := must.NotFail(types.NewArray(float64(7), types.Regex{Pattern: "^lea"}))
 	g := &graphLookup{
@@ -78,7 +86,7 @@ func TestGraphLookupSpill(t *testing.T) {
 		resultValue, err := result.Get("matches")
 		require.NoError(t, err)
 		array := resultValue.(*types.Array)
-		require.Equal(t, len(docs), array.Len())
+		require.Equal(t, len(docs)-1, array.Len())
 		depths := make(map[int32]int64)
 		for i := 0; i < array.Len(); i++ {
 			value, err := array.Get(i)
@@ -92,7 +100,7 @@ func TestGraphLookupSpill(t *testing.T) {
 		}
 		return depths
 	}
-	require.Equal(t, map[int32]int64{1: 0, 2: 1, 3: 1, 4: 0}, walk(disk))
+	require.Equal(t, map[int32]int64{1: 0, 2: 1, 3: 1, 4: 0, 5: 0, 6: 1, 7: 2}, walk(disk))
 	require.Equal(t, walk(mem), walk(disk))
 	path := disk.disk.file.Name()
 	disk.disk.Close()

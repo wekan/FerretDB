@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
+	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
 
 	"github.com/FerretDB/FerretDB/integration/setup"
@@ -226,5 +227,60 @@ func TestAggregateGraphLookupInLookup(t *testing.T) {
 				require.Equal(t, want, got)
 			}
 		})
+	}
+}
+
+func TestAggregateGraphLookupDecimal(t *testing.T) {
+	t.Parallel()
+	ctx, roots := setup.Setup(t)
+	nodes := roots.Database().Collection("nodes_" + roots.Name())
+	decimal := func(value string) primitive.Decimal128 {
+		d, err := primitive.ParseDecimal128(value)
+		require.NoError(t, err)
+		return d
+	}
+	_, err := roots.InsertOne(ctx, bson.M{"seed": int32(7)})
+	require.NoError(t, err)
+	_, err = nodes.InsertMany(ctx, []any{
+		bson.M{"_id": "a", "key": decimal("7.00"), "next": decimal("8")},
+		bson.M{"_id": "b", "key": int64(8), "next": decimal("1E+400")},
+		bson.M{"_id": "c", "key": decimal("1.0E+400")},
+	})
+	require.NoError(t, err)
+	run := func(limit any) ([]bson.M, error) {
+		t.Helper()
+		cursor, err := roots.Aggregate(ctx, bson.A{bson.M{"$graphLookup": bson.M{
+			"from": nodes.Name(), "startWith": "$seed", "maxDepth": limit,
+			"connectFromField": "next", "connectToField": "key", "depthField": "depth", "as": "matches",
+		}}})
+		if err != nil {
+			return nil, err
+		}
+		defer cursor.Close(ctx)
+		var rows []bson.M
+		err = cursor.All(ctx, &rows)
+		return rows, err
+	}
+
+	rows, err := run(decimal("1.00"))
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	depths := make(map[string]int64)
+	for _, item := range rows[0]["matches"].(bson.A) {
+		node := item.(bson.M)
+		depths[node["_id"].(string)] = node["depth"].(int64)
+	}
+	require.Equal(t, map[string]int64{"a": 0, "b": 1}, depths)
+
+	for _, tc := range []struct {
+		limit any
+		code  int32
+	}{
+		{"1", 40100}, {decimal("-1"), 40101}, {decimal("1.5"), 40102},
+	} {
+		_, err := run(tc.limit)
+		var commandErr mongo.CommandError
+		require.ErrorAs(t, err, &commandErr)
+		require.Equal(t, tc.code, commandErr.Code)
 	}
 }

@@ -114,6 +114,11 @@ func graphBucketKey(key any) string {
 		return graphBucketKey(float64(key))
 	case int64:
 		return graphBucketKey(float64(key))
+	case types.Decimal128:
+		// The same rounded double for equivalent numeric keys gives a
+		// common hash bucket; BSON comparison still decides equality.
+		number, _ := strconv.ParseFloat(key.String(), 64)
+		return graphBucketKey(number)
 	case float64:
 		if key == 0 {
 			key = 0 // Collapse negative and positive zero.

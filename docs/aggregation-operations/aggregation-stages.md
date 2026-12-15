@@ -143,6 +143,8 @@ db.employees.aggregate([
 ```
 
 The first match has depth zero. Use `maxDepth: 0` for direct matches only.
+Decimal128 depth limits must be non-negative whole numbers. Equivalent
+numeric link values match across BSON numeric types in memory and on disk.
 An array in `startWith` or `connectFromField` supplies multiple links.
 The traversal visits each matching document once, even when links converge
 or form cycles. The query filter applies before following links, so
