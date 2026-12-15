@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Clean up legacy HANA DocStore search index records after a collection
+  drop and check the owner before and after writing new records.
+
 - Remove shared SQL search index metadata in the collection drop transaction
   and reject index writes for dropped collection UUIDs.
 

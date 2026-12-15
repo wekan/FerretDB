@@ -22,6 +22,7 @@ import (
 
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/types"
+	"github.com/FerretDB/FerretDB/internal/util/iterator"
 	"github.com/FerretDB/FerretDB/internal/util/must"
 	"github.com/FerretDB/FerretDB/internal/util/testutil"
 )
@@ -132,7 +133,24 @@ func TestHANACollectionUUIDLifecycle(t *testing.T) {
 	first := id("original")
 	require.NoError(t, db.RenameCollection(ctx, &backends.RenameCollectionParams{OldName: "original", NewName: "renamed"}))
 	require.Equal(t, first, id("renamed"))
+	require.NoError(t, db.CreateCollection(ctx, &backends.CreateCollectionParams{Name: "retained"}))
+	retained := id("retained")
+	catalog := must.NotFail(backends.SearchIndexCatalog(db))
+	record := func(owner string) *types.Document {
+		return must.NotFail(types.NewDocument("_id", owner+"/index", "owner", owner))
+	}
+	_, err = catalog.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{record(first), record(retained)}})
+	require.NoError(t, err)
+
 	require.NoError(t, db.DropCollection(ctx, &backends.DropCollectionParams{Name: "renamed"}))
 	require.NoError(t, db.CreateCollection(ctx, &backends.CreateCollectionParams{Name: "renamed"}))
 	require.NotEqual(t, first, id("renamed"))
+	_, err = catalog.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{record(first)}})
+	require.ErrorContains(t, err, "Search index collection no longer exists")
+	query := must.NotFail(catalog.Query(ctx, &backends.QueryParams{}))
+	rows, err := iterator.ConsumeValues(query.Iter)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Equal(t, retained, must.NotFail(rows[0].Get("owner")))
+
 }

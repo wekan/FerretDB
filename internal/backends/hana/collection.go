@@ -23,6 +23,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/sjson"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/fsql"
@@ -111,6 +112,23 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 
 // InsertAll implements backends.Collection interface.
 func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllParams) (*backends.InsertAllResult, error) {
+	var owners map[string]struct{}
+	if c.name == backends.SearchIndexCatalogName && len(params.Docs) != 0 {
+		owners = make(map[string]struct{})
+		for _, doc := range params.Docs {
+			value, _ := doc.Get("owner")
+			owner, ok := value.(string)
+			if !ok || owner == "" {
+				return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "Search index record requires a collection owner")
+			}
+			owners[owner] = struct{}{}
+		}
+		db := database{hdb: c.hdb, name: c.database}
+		if err := db.checkSearchIndexOwners(ctx, owners, false); err != nil {
+			return nil, err
+		}
+	}
+
 	err := createDatabaseIfNotExists(ctx, c.hdb, c.database)
 	if err != nil {
 		return nil, lazyerrors.Error(err)
@@ -134,6 +152,13 @@ func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllPa
 		_, err = c.hdb.ExecContext(ctx, line)
 		if err != nil {
 			return nil, lazyerrors.Error(err)
+		}
+	}
+
+	if len(owners) != 0 {
+		db := database{hdb: c.hdb, name: c.database}
+		if err := db.checkSearchIndexOwners(ctx, owners, true); err != nil {
+			return nil, err
 		}
 	}
 

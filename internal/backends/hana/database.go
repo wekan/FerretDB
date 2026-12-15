@@ -25,6 +25,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/util/fsql"
 	"github.com/FerretDB/FerretDB/internal/util/lazyerrors"
 )
@@ -163,6 +164,17 @@ func (db *database) CreateCollection(ctx context.Context, params *backends.Creat
 
 // DropCollection implements backends.Database interface.
 func (db *database) DropCollection(ctx context.Context, params *backends.DropCollectionParams) error {
+	// Capture the identity before the DDL removes it from the system catalog.
+	var owner string
+	if params.Name != backends.SearchIndexCatalogName {
+		collections, err := db.ListCollections(ctx, &backends.ListCollectionsParams{Name: params.Name})
+		if err != nil {
+			return err
+		}
+		if len(collections.Collections) != 0 {
+			owner = collections.Collections[0].UUID
+		}
+	}
 	dropped, err := dropCollection(ctx, db.hdb, db.name, params.Name)
 	if err != nil {
 		return getHanaErrorIfExists(err)
@@ -172,6 +184,52 @@ func (db *database) DropCollection(ctx context.Context, params *backends.DropCol
 		return backends.NewError(backends.ErrorCodeCollectionDoesNotExist, err)
 	}
 
+	if owner != "" {
+		// Collection DDL and catalog cleanup are separate operations.
+		if err := db.removeSearchIndexOwner(ctx, owner); err != nil {
+			db.l.WarnContext(ctx, "Failed to clean up dropped collection search indexes", slog.Any("error", err))
+		}
+	}
+
+	return nil
+}
+
+func (db *database) removeSearchIndexOwner(ctx context.Context, owner string) error {
+	query := fmt.Sprintf(`DELETE FROM %q.%q WHERE "owner" = CAST(? AS NVARCHAR)`, db.name, backends.SearchIndexCatalogName)
+	_, err := db.hdb.ExecContext(ctx, query, owner)
+	if err != nil && !hanaErrorCollectionNotExist(err) {
+		return lazyerrors.Error(err)
+	}
+	return nil
+}
+
+// checkSearchIndexOwners validates reserved catalog writes against the current
+// collection incarnations. After writing it also removes any records that
+// raced with a collection drop.
+func (db *database) checkSearchIndexOwners(ctx context.Context, owners map[string]struct{}, written bool) error {
+	result, err := db.ListCollections(ctx, nil)
+	if err != nil {
+		return err
+	}
+	live := make(map[string]struct{}, len(result.Collections))
+	for _, collection := range result.Collections {
+		live[collection.UUID] = struct{}{}
+	}
+	var missing bool
+	for owner := range owners {
+		if _, ok := live[owner]; ok {
+			continue
+		}
+		missing = true
+		if written {
+			if err := db.removeSearchIndexOwner(ctx, owner); err != nil {
+				return err
+			}
+		}
+	}
+	if missing {
+		return handlererrors.NewCommandErrorMsg(handlererrors.ErrNamespaceNotFound, "Search index collection no longer exists")
+	}
 	return nil
 }
 

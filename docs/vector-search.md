@@ -77,8 +77,9 @@ table, and rejects writes for a dropped UUID. Dropping and
 recreating a collection starts with an empty set of definitions. A backend
 that supplies collection UUIDs is required for named indexes. The legacy
 HANA JSON DocStore backend derives a UUID from the schema, object ID,
-collection ID, and creation time reported by its system catalog. Its live
-rename and recreate test runs when `FERRETDB_HANA_URL` is set for
+collection ID, and creation time reported by its system catalog. It
+checks index owners before and after recording them and attempts cleanup
+after a collection drop. Its live rename, recreate, and cleanup test runs when `FERRETDB_HANA_URL` is set for
 `build.sh unit`.
 
 Definitions support one vector field and optional filter fields. SQLite,
