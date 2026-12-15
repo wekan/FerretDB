@@ -452,13 +452,13 @@ Related [issue](https://github.com/FerretDB/FerretDB/issues/1917).
 | `$dayOfWeek`              | ✅     | Supported |
 | `$dayOfYear`              | ✅     | Supported |
 | `$degreesToRadians`       | ✅     | Supported |
-| `$denseRank`              | ❌     | Not implemented |
-| `$derivative`             | ❌     | Not implemented |
+| `$denseRank`              | ✅️     | In `$setWindowFields` |
+| `$derivative`             | ✅️     | In `$setWindowFields` |
 | `$divide`                 | ✅     | Supported |
-| `$documentNumber`         | ❌     | Not implemented |
+| `$documentNumber`         | ✅️     | In `$setWindowFields` |
 | `$eq`                     | ✅     | Added in FerretDB v1 |
 | `$exp`                    | ✅     | Supported |
-| `$expMovingAvg`           | ❌     | Not implemented |
+| `$expMovingAvg`           | ✅️     | In `$setWindowFields` |
 | `$filter`                 | ✅     | Supported |
 | `$first` (accumulator)    | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1467) |
 | `$first` (array operator) | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1454) |
@@ -474,7 +474,7 @@ Related [issue](https://github.com/FerretDB/FerretDB/issues/1917).
 | `$indexOfArray`           | ✅     | Supported |
 | `$indexOfBytes`           | ✅     | Supported |
 | `$indexOfCP`              | ✅     | Supported |
-| `$integral`               | ❌     | Not implemented |
+| `$integral`               | ✅️     | In `$setWindowFields` |
 | `$isArray`                | ✅     | Supported |
 | `$isNumber`               | ✅     | Supported |
 | `$isoDayOfWeek`           | ✅     | Supported |
@@ -484,10 +484,10 @@ Related [issue](https://github.com/FerretDB/FerretDB/issues/1917).
 | `$last` (array operator)  | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1454) |
 | `$lastN`                  | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1467) |
 | `$let`                    | ✅     | Supported |
-| `$linearFill`             | ❌     | Not implemented |
+| `$linearFill`             | ✅️     | In `$setWindowFields` |
 | `$literal`                | ✅     | Supported |
 | `$ln`                     | ✅     | Supported |
-| `$locf`                   | ❌     | Not implemented |
+| `$locf`                   | ✅️     | In `$setWindowFields` |
 | `$log`                    | ✅     | Supported |
 | `$log10`                  | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1453) |
 | `$lt`                     | ✅     | Supported |
@@ -514,7 +514,7 @@ Related [issue](https://github.com/FerretDB/FerretDB/issues/1917).
 | `$radiansToDegrees`       | ✅     | Supported |
 | `$rand`                   | ✅     | Takes an empty object or array and returns a fresh double in [0, 1) per evaluation. |
 | `$range`                  | ✅     | Supported |
-| `$rank`                   | ❌     | Not implemented |
+| `$rank`                   | ✅️     | In `$setWindowFields` |
 | `$reduce`                 | ✅     | Supported |
 | `$regexFind`              | ⚠️     | Returns a match, code-point index, and captures. Uses Go regular expression syntax and the `i`, `m`, `s`, and `x` options, including scoped inline `x` and `xx` switches. Inline `xx` also ignores unescaped spaces and tabs inside character classes. Supports inline comments, `(?^)` resets, and PCRE whitespace escapes `\h`, `\H`, `\v`, and `\V`. |
 | `$regexFindAll`           | ⚠️     | Returns nonoverlapping matches, including zero-width matches. Uses the same regex syntax and options as `$regexFind`. |
@@ -531,7 +531,7 @@ Related [issue](https://github.com/FerretDB/FerretDB/issues/1917).
 | `$setIntersection`        | ✅     | Supported |
 | `$setIsSubset`            | ✅     | Supported |
 | `$setUnion`               | ✅     | Supported |
-| `$shift`                  | ❌     | Not implemented |
+| `$shift`                  | ✅️     | In `$setWindowFields` |
 | `$sin`                    | ✅     | Supported |
 | `$sinh`                   | ✅     | Supported |
 | `$size`                   | ✅     | Supported |
