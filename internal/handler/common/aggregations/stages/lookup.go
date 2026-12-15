@@ -38,6 +38,7 @@ type Lookup struct {
 	inherited      *types.Document
 	outputPath     types.Path
 	readCandidates func(context.Context, *types.Document, *aggregations.LookupSourceStats) ([]*types.Document, error)
+	canPushdown    func(string) bool
 	matchField     string
 	matchValue     func(*types.Document) any
 }

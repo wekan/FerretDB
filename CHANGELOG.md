@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Use SQLite indexes for dotted foreign lookup fields.**
+  Dotted equality joins and leading equality matches use the backend's
+  candidate filter while retaining unresolved paths for residual matching.
+  by @xet7. Thanks to xet7.
+
 - **Use storage indexes for top-level foreign equality join keys.**
   Simple and pipeline-form `$lookup` narrow candidates for scalar string
   and ObjectID keys. Foreign array matches are preserved, and disabling

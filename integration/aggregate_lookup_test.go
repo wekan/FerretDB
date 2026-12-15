@@ -629,19 +629,36 @@ func TestAggregateLookupLeadingIDMatch(t *testing.T) {
 // array candidates and the residual match applies the original semantics.
 func TestAggregateLookupFieldEquality(t *testing.T) {
 	t.Parallel()
+	t.Run("TopLevel", func(t *testing.T) { testAggregateLookupFieldEquality(t, "joinKey") })
+	t.Run("Dotted", func(t *testing.T) { testAggregateLookupFieldEquality(t, "meta.joinKey") })
+}
+
+func testAggregateLookupFieldEquality(t *testing.T, field string) {
+	t.Helper()
 	ctx, local := setup.Setup(t)
 	foreign := local.Database().Collection(local.Name() + "_foreign")
 	t.Cleanup(func() { _ = foreign.Drop(ctx) })
-	_, err := foreign.InsertMany(ctx, []any{
-		bson.D{{"_id", "scalar-a"}, {"joinKey", "a"}},
-		bson.D{{"_id", "array-a"}, {"joinKey", bson.A{"a"}}},
-		bson.D{{"_id", "scalar-b"}, {"joinKey", "b"}},
-		bson.D{{"_id", "unused"}, {"joinKey", "unused"}},
-	})
+	dotted := field == "meta.joinKey"
+	document := func(id string, value any) bson.D {
+		if dotted {
+			return bson.D{{"_id", id}, {"meta", bson.D{{"joinKey", value}}}}
+		}
+		return bson.D{{"_id", id}, {field, value}}
+	}
+	docs := []any{
+		document("scalar-a", "a"),
+		document("array-a", bson.A{"a"}),
+		document("scalar-b", "b"),
+		document("unused", "unused"),
+	}
+	if dotted {
+		docs = append(docs, bson.D{{"_id", "unresolved"}})
+	}
+	_, err := foreign.InsertMany(ctx, docs)
 	require.NoError(t, err)
 	const index = "foreign_join"
 	_, err = foreign.Indexes().CreateOne(ctx, mongo.IndexModel{
-		Keys: bson.D{{"joinKey", 1}}, Options: options.Index().SetName(index),
+		Keys: bson.D{{field, 1}}, Options: options.Index().SetName(index),
 	})
 	require.NoError(t, err)
 	_, err = local.InsertMany(ctx, []any{bson.D{{"key", "a"}}, bson.D{{"key", "a"}}, bson.D{{"key", "b"}}})
@@ -658,18 +675,18 @@ func TestAggregateLookupFieldEquality(t *testing.T) {
 			ids: []string{"scalar-a", "array-a", "scalar-a", "array-a", "scalar-b"}, candidates: 3},
 		{name: "JoinWithPipeline", equality: true, pipeline: bson.A{bson.D{{"$project", bson.D{{"_id", 1}}}}},
 			ids: []string{"scalar-a", "array-a", "scalar-a", "array-a", "scalar-b"}, candidates: 4},
-		{name: "Literal", pipeline: bson.A{bson.D{{"$match", bson.D{{"joinKey", "a"}}}}}, ids: []string{
+		{name: "Literal", pipeline: bson.A{bson.D{{"$match", bson.D{{field, "a"}}}}}, ids: []string{
 			"scalar-a", "array-a", "scalar-a", "array-a", "scalar-a", "array-a",
 		}, candidates: 2},
 		{name: "Expression", pipeline: bson.A{
-			bson.D{{"$match", bson.D{{"$expr", bson.D{{"$eq", bson.A{"$joinKey", "$$local"}}}}}}},
+			bson.D{{"$match", bson.D{{"$expr", bson.D{{"$eq", bson.A{"$" + field, "$$local"}}}}}}},
 		},
 			ids: []string{"scalar-a", "scalar-a", "scalar-b"}, candidates: 4},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			lookup := bson.D{{"from", foreign.Name()}, {"as", "joined"}}
 			if tc.equality {
-				lookup = append(lookup, bson.E{Key: "localField", Value: "key"}, bson.E{Key: "foreignField", Value: "joinKey"})
+				lookup = append(lookup, bson.E{Key: "localField", Value: "key"}, bson.E{Key: "foreignField", Value: field})
 			} else {
 				lookup = append(lookup, bson.E{Key: "let", Value: bson.D{{"local", "$key"}}})
 			}
@@ -704,11 +721,19 @@ func TestAggregateLookupFieldEquality(t *testing.T) {
 			require.Len(t, plan.Stages, 1)
 			explained := plan.Stages[0]
 			if setup.PushdownDisabled() {
-				require.EqualValues(t, 4, explained["totalDocsExamined"])
+				require.EqualValues(t, len(docs), explained["totalDocsExamined"])
 				require.EqualValues(t, 1, explained["collectionScans"])
 				require.NotContains(t, explained, "nCandidatesRead")
 			} else {
-				require.EqualValues(t, tc.candidates, explained["nCandidatesRead"])
+				want := tc.candidates
+				if dotted {
+					// The SQLite superset keeps unresolved paths for the residual filter.
+					want++
+					if tc.name == "Expression" || tc.name == "JoinWithPipeline" {
+						want++
+					}
+				}
+				require.EqualValues(t, want, explained["nCandidatesRead"])
 				require.Equal(t, bson.A{index}, explained["indexesUsed"])
 			}
 		})

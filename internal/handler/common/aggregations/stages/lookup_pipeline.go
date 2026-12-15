@@ -118,7 +118,7 @@ func newPipelineLookup(spec *types.Document, from string) (*Lookup, error) {
 }
 
 // lookupLeadingEquality recognizes a single leading equality predicate on a
-// top-level field. The original match still validates and compares documents.
+// foreign field. The original match still validates and compares documents.
 func lookupLeadingEquality(pipeline []any) (string, func(*types.Document) any) {
 	if len(pipeline) == 0 {
 		return "", nil
@@ -199,7 +199,11 @@ func lookupFieldReference(operand any) string {
 }
 
 func lookupFieldCanPushDown(field string) bool {
-	return field != "" && !strings.ContainsAny(field, ".\x00$")
+	if strings.ContainsAny(field, "\x00$") {
+		return false
+	}
+	_, err := types.NewPathFromString(field)
+	return err == nil
 }
 
 func newForeignPipeline(from string, raw *types.Array) (foreignPipeline, error) {
@@ -355,9 +359,9 @@ func (l *Lookup) runLookupPipeline(ctx context.Context, doc *types.Document, sta
 		var filter *types.Document
 		var field string
 		var value any
-		if l.equality && lookupFieldCanPushDown(l.foreignField) && isLookupScalarKey(localValue) {
+		if l.equality && l.canPushdown(l.foreignField) && isLookupScalarKey(localValue) {
 			field, value = l.foreignField, localValue
-		} else if l.matchValue != nil {
+		} else if l.matchValue != nil && l.canPushdown(l.matchField) {
 			field, value = l.matchField, l.matchValue(vars)
 		}
 		if isLookupScalarKey(value) {

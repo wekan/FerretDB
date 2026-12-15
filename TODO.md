@@ -33,9 +33,10 @@ newest push, and the platforms each test image publishes from its registry.
   candidates delivered by storage, after backend pushdown, and registered
   index names for executed SQLite, PostgreSQL, and MySQL document reads.
   Extend index usage reporting to the remaining backends and MySQL-compatible
-  plan formats. Extend indexed foreign reads to dotted join keys, other BSON
-  key types, and additional predicates inside `$lookup` pipelines. Top-level
-  equality joins and leading equality predicates can already use indexed reads.
+  plan formats. Extend indexed foreign reads to other BSON key types and
+  additional predicates inside `$lookup` pipelines. SQLite supports dotted
+  candidate reads. Verify array traversal in dotted equality joins and add
+  safe dotted pushdown to the remaining backends.
   Unfiltered prefetches report foreign document and collection scan counts
   once per lookup. Verify expanded inline source plans against later MongoDB
   versions and aggregation optimizations.

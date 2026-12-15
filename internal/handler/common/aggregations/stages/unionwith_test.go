@@ -58,7 +58,7 @@ func TestUnionForeignReadsOnDemand(t *testing.T) {
 					return &backends.QueryResult{Iter: iterator.Values(iterator.ForSlice([]*types.Document{doc("n", int32(1))}))}, nil
 				}
 				ctx := t.Context()
-				require.NoError(t, BindForeignDocuments(ctx, compiled, nil, true, open))
+				require.NoError(t, BindForeignDocuments(ctx, compiled, nil, func(string) bool { return true }, open))
 
 				var want []string
 				if scope == "Scoped" {
