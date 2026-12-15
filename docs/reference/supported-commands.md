@@ -444,7 +444,7 @@ before any document matches.
 | `$concat`                 | ✅     | Supported |
 | `$concatArrays`           | ✅     | Supported |
 | `$cond`                   | ✅     | Supported |
-| `$convert`                | ✅     | Supports binary subtype targets and the `uuid`, `hex`, `utf8`, `base64`, and `base64url` formats. Binary-to-string conversion also accepts `auto` and emits uppercase hexadecimal for `hex`. |
+| `$convert`                | ✅     | Supports binary subtype targets and the `uuid`, `hex`, `utf8`, `base64`, and `base64url` formats. Binary-to-string conversion also accepts `auto` and emits uppercase hexadecimal for `hex`. Numeric binary conversion supports int, long, and double, with `byteOrder: "little"` by default or `"big"`. Binary inputs accept 1, 2, or 4 bytes for int, 1, 2, 4, or 8 for long, and 4 or 8 for double. |
 | `$cos`                    | ✅     | Computes cosine in radians. Infinite arguments raise a domain error. |
 | `$cosh`                   | ✅     | Supported |
 | `$count`                  | ✅    | Supported |

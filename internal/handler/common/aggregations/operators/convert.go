@@ -360,11 +360,12 @@ func (o *toOp) Process(doc *types.Document) (any, error) {
 
 // convert represents `$convert` operator.
 type convert struct {
-	input   any
-	to      any
-	format  any
-	onError any
-	onNull  any
+	input     any
+	to        any
+	format    any
+	byteOrder any
+	onError   any
+	onNull    any
 }
 
 // newConvert returns `$convert` operator.
@@ -408,7 +409,8 @@ func newConvert(args ...any) (Operator, error) {
 	}
 
 	format, _ := spec.Get("format")
-	op := &convert{input: input, to: to, format: format}
+	byteOrder, _ := spec.Get("byteOrder")
+	op := &convert{input: input, to: to, format: format, byteOrder: byteOrder}
 
 	if spec.Has("onError") {
 		op.onError, _ = spec.Get("onError")
@@ -523,7 +525,7 @@ func (o *convert) Process(doc *types.Document) (any, error) {
 	}
 
 	_, binaryInput := input.(types.Binary)
-	if code == handlerparams.TypeCodeBinData || binaryInput && code == handlerparams.TypeCodeString {
+	if code == handlerparams.TypeCodeBinData || binaryInput && binaryConversionTarget(code) {
 		return o.convertBinary(doc, input, code, rawSubtype)
 	}
 

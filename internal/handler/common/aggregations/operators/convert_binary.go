@@ -16,8 +16,10 @@ package operators
 
 import (
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
 	"fmt"
+	"math"
 	"strings"
 	"unicode/utf8"
 
@@ -30,7 +32,42 @@ import (
 
 const conversionFailure = handlererrors.ErrorCode(241)
 
-// convertBinary handles binary targets and conversions from binary to string.
+// binaryConversionTarget reports which scalar types can be decoded from binary.
+func binaryConversionTarget(code handlerparams.TypeCode) bool {
+	switch code {
+	case handlerparams.TypeCodeString, handlerparams.TypeCodeInt, handlerparams.TypeCodeLong, handlerparams.TypeCodeDouble:
+		return true
+	default:
+		return false
+	}
+}
+
+func (o *convert) binaryByteOrder(doc *types.Document) (binary.ByteOrder, error) {
+	if o.byteOrder == nil {
+		return binary.LittleEndian, nil
+	}
+	v, err := evaluateExpression(o.byteOrder, doc)
+	if err != nil {
+		return nil, err
+	}
+	if isNullValue(v) {
+		return binary.LittleEndian, nil
+	}
+	order, ok := v.(string)
+	if !ok {
+		return nil, handlererrors.NewCommandErrorMsg(9130001, "$convert requires that 'byteOrder' be a string")
+	}
+	switch order {
+	case "little":
+		return binary.LittleEndian, nil
+	case "big":
+		return binary.BigEndian, nil
+	default:
+		return nil, handlererrors.NewCommandErrorMsg(9130002, "Invalid 'byteOrder' argument for $convert")
+	}
+}
+
+// convertBinary handles binary targets and conversions from binary to strings or numbers.
 func (o *convert) convertBinary(doc *types.Document, input any, code handlerparams.TypeCode, rawSubtype any) (any, error) {
 	var subtype types.BinarySubtype
 	if code == handlerparams.TypeCodeBinData && !isNullValue(rawSubtype) {
@@ -67,17 +104,82 @@ func (o *convert) convertBinary(doc *types.Document, input any, code handlerpara
 	if format == "" && (code == handlerparams.TypeCodeString || stringInput) {
 		return nil, handlererrors.NewCommandErrorMsg(4341115, "Format must be specified for string and binary conversion")
 	}
+	order, err := o.binaryByteOrder(doc)
+	if err != nil {
+		return nil, err
+	}
 	var res any
-	var err error
-	if code == handlerparams.TypeCodeString {
+	switch code {
+	case handlerparams.TypeCodeString:
 		res, err = decodeBinary(input.(types.Binary), format)
-	} else {
+	case handlerparams.TypeCodeBinData:
+		if b := encodeBinaryNumber(input, subtype, order); b.B != nil {
+			return b, nil
+		}
 		res, err = encodeBinary(input, subtype, format)
+	default:
+		res, err = decodeBinaryNumber(input.(types.Binary).B, code, order)
 	}
 	if err != nil && o.onError != nil {
 		return evaluateExpression(o.onError, doc)
 	}
 	return res, err
+}
+
+// encodeBinaryNumber preserves the width and representation of a BSON number.
+// A nil byte slice indicates that the input was not a supported numeric type.
+func encodeBinaryNumber(input any, subtype types.BinarySubtype, order binary.ByteOrder) types.Binary {
+	var data []byte
+	switch input := input.(type) {
+	case int32:
+		data = make([]byte, 4)
+		order.PutUint32(data, uint32(input))
+	case int64:
+		data = make([]byte, 8)
+		order.PutUint64(data, uint64(input))
+	case float64:
+		data = make([]byte, 8)
+		order.PutUint64(data, math.Float64bits(input))
+	}
+	return types.Binary{B: data, Subtype: subtype}
+}
+
+func decodeBinaryNumber(data []byte, code handlerparams.TypeCode, order binary.ByteOrder) (any, error) {
+	if code == handlerparams.TypeCodeDouble {
+		switch len(data) {
+		case 4:
+			return float64(math.Float32frombits(order.Uint32(data))), nil
+		case 8:
+			return math.Float64frombits(order.Uint64(data)), nil
+		}
+	} else {
+		var n int64
+		switch len(data) {
+		case 1:
+			n = int64(int8(data[0]))
+		case 2:
+			n = int64(int16(order.Uint16(data)))
+		case 4:
+			n = int64(int32(order.Uint32(data)))
+		case 8:
+			if code == handlerparams.TypeCodeInt {
+				return nil, binaryNumericLengthError(len(data))
+			}
+			n = int64(order.Uint64(data))
+		default:
+			return nil, binaryNumericLengthError(len(data))
+		}
+		if code == handlerparams.TypeCodeInt {
+			return int32(n), nil
+		}
+		return n, nil
+	}
+	return nil, binaryNumericLengthError(len(data))
+}
+
+func binaryNumericLengthError(length int) error {
+	return handlererrors.NewCommandErrorMsg(conversionFailure,
+		fmt.Sprintf("Failed to convert BinData because of invalid length: %d", length))
 }
 
 func encodeBinary(input any, subtype types.BinarySubtype, format string) (types.Binary, error) {

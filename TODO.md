@@ -18,8 +18,8 @@ newest push, and the platforms each test image publishes from its registry.
   expressions and additional accumulator merge and window edge cases. Verify
   compound multikey sort behavior with collations and backend ordering.
   Decimal128 still needs a BSON representation and numeric expression support.
-  Verify binary `$convert` behavior across MongoDB versions and add numeric
-  conversions with byte-order controls introduced in MongoDB 8.1.
+  Verify version-specific binary subtype conversion behavior and numeric
+  shorthand operators on binary inputs.
   Array search, range, set operations, object/array conversions, and minimum and maximum
   folds follow the verified cases. Set expressions compare whole array elements.
   `$indexOfArray` also validates constant array operands with document-dependent

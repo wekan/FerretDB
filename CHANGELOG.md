@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Convert numbers and BSON binary values with `$convert`.**
+  Supports int, long, and double in both directions. The `byteOrder`
+  option defaults to little endian and also accepts big endian.
+  by @xet7. Thanks to xet7.
+
 - **Convert binary input with `$toString`.**
   The shorthand and `$convert` with `format: "auto"` format 16-byte subtype 4
   UUIDs as UUID strings and encode other binary values as Base64.

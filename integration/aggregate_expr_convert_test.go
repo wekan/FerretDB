@@ -551,3 +551,68 @@ func TestAggregateToStringBinary(t *testing.T) {
 		})
 	}
 }
+
+// TestAggregateConvertBinaryNumber covers numeric BSON conversion and byte order.
+func TestAggregateConvertBinaryNumber(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	if setup.IsMongoDB(t) {
+		var info struct {
+			VersionArray []int `bson:"versionArray"`
+		}
+		require.NoError(t, collection.Database().RunCommand(ctx, bson.D{{"buildInfo", 1}}).Decode(&info))
+		require.GreaterOrEqual(t, len(info.VersionArray), 2)
+		if info.VersionArray[0] < 8 || info.VersionArray[0] == 8 && info.VersionArray[1] < 1 {
+			t.Skip("Numeric binary conversions require MongoDB 8.1 or later")
+		}
+	}
+
+	_, err := collection.InsertOne(ctx, bson.D{{"_id", "doc"}, {"number", int64(42)}, {"order", "big"}})
+	require.NoError(t, err)
+	bin := func(data ...byte) primitive.Binary { return primitive.Binary{Data: data} }
+	for _, tc := range []struct {
+		name  string
+		in    any
+		to    any
+		order any
+		want  any
+		code  int32
+	}{
+		{name: "IntLittle", in: int32(-2), to: "binData", want: bin(254, 255, 255, 255)},
+		{name: "EncodeLongBig", in: "$number", to: "binData", order: "$order", want: bin(0, 0, 0, 0, 0, 0, 0, 42)},
+		{name: "DoubleLittle", in: 42.0, to: "binData", want: bin(0, 0, 0, 0, 0, 0, 69, 64)},
+		{name: "IntOneByte", in: bin(255), to: "int", want: int32(-1)},
+		{name: "IntBig", in: bin(255, 254), to: "int", order: "big", want: int32(-2)},
+		{name: "LongLittle", in: bin(254, 255, 255, 255), to: "long", want: int64(-2)},
+		{name: "LongBig", in: bin(0, 0, 0, 0, 0, 0, 0, 42), to: "long", order: "big", want: int64(42)},
+		{name: "FloatBig", in: bin(0x3f, 0xc0, 0, 0), to: "double", order: "big", want: 1.5},
+		{name: "DoubleToNumber", in: bin(0, 0, 0, 0, 0, 0, 69, 64), to: "double", want: 42.0},
+		{name: "BadLength", in: bin(1, 2, 3), to: "long", want: "bad length"},
+		{name: "TooWide", in: bin(1, 2, 3, 4, 5, 6, 7, 8), to: "int", want: "bad length"},
+		{name: "Subtype", in: int32(7), to: bson.D{{"type", "binData"}, {"subtype", 128}}, want: primitive.Binary{Subtype: 128, Data: []byte{7, 0, 0, 0}}},
+		{name: "BadOrder", in: int32(7), to: "binData", order: "middle", code: 9130002},
+		{name: "NumericOrder", in: int32(7), to: "binData", order: 2, code: 9130001},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := bson.D{{"input", tc.in}, {"to", tc.to}, {"onError", "bad length"}}
+			if tc.order != nil {
+				spec = append(spec, bson.E{Key: "byteOrder", Value: tc.order})
+			}
+			cursor, err := collection.Aggregate(ctx, bson.A{
+				bson.D{{"$project", bson.D{{"_id", 0}, {"r", bson.D{{"$convert", spec}}}}}},
+			})
+			var res []bson.D
+			if err == nil {
+				err = cursor.All(ctx, &res)
+			}
+			if tc.code != 0 {
+				var cmdErr mongo.CommandError
+				require.ErrorAs(t, err, &cmdErr)
+				require.Equal(t, tc.code, cmdErr.Code)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, []bson.D{{{"r", tc.want}}}, res)
+		})
+	}
+}
