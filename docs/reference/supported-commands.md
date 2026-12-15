@@ -568,7 +568,7 @@ before any document matches.
 | `$toDate`                 | ✅     | Supported |
 | `$toDecimal`              | ❌     | Not implemented |
 | `$toDouble`               | ✅     | Supported |
-| `$toHashedIndexKey`       | ✅     | Computes a BSON long for supported BSON values |
+| `$toHashedIndexKey`       | ✅     | Computes a BSON long during expression evaluation. Missing input hashes as null. |
 | `$toInt`                  | ✅     | Supported |
 | `$toLong`                 | ✅     | Supported |
 | `$toLower`                | ✅     | ASCII case conversion with string, numeric, date, timestamp, and null inputs. Constant operands are evaluated before reading documents. |

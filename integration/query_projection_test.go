@@ -1024,6 +1024,21 @@ func TestQueryConstantProjectionErrors(t *testing.T) {
 		require.Equal(t, int32(2), commandErr.Code)
 	})
 
+	t.Run("HashedKeyEvaluatesOnMatch", func(t *testing.T) {
+		projection := bson.D{{"value", bson.M{"$divide": bson.A{1, bson.M{"$subtract": bson.A{
+			bson.M{"$toHashedIndexKey": int32(7)}, int64(9174449368162552349),
+		}}}}}}
+		cursor, err := collection.Find(ctx, bson.M{"_id": -1}, options.Find().SetProjection(projection))
+		require.NoError(t, err)
+		require.False(t, cursor.Next(ctx))
+		require.NoError(t, cursor.Err())
+
+		var cmd mongo.CommandError
+		err = collection.FindOne(ctx, bson.D{}, options.FindOne().SetProjection(projection)).Err()
+		require.ErrorAs(t, err, &cmd)
+		require.Equal(t, int32(2), cmd.Code)
+	})
+
 	t.Run("SuccessfulFolds", func(t *testing.T) {
 		projection := bson.D{
 			{"_id", 0}, {"literal", bson.M{"$literal": divide}},
@@ -1057,7 +1072,7 @@ func TestQueryConstantProjectionErrors(t *testing.T) {
 				"startDate": dstEnd, "amount": "$_id", "unit": "day", "timezone": "America/New_York",
 			}}}}},
 			{"formattedDate", bson.M{"$dateToString": bson.M{
-				"date": bson.M{"$dateFromString": bson.M{"dateString": "2024-01-01T00:00:00Z"}},
+				"date":   bson.M{"$dateFromString": bson.M{"dateString": "2024-01-01T00:00:00Z"}},
 				"format": "%Y-%m-%d", "timezone": "America/New_York",
 			}}},
 			{"dynamicDateFallback", bson.M{"$dateFromString": bson.M{"dateString": "invalid", "onError": "$_id"}}},
