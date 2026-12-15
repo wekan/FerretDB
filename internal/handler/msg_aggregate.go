@@ -192,6 +192,12 @@ func (h *Handler) MsgAggregate(connCtx context.Context, msg *wire.OpMsg) (*wire.
 	}
 
 	aggregationStages := must.NotFail(iterator.ConsumeValues(pipeline.Iterator()))
+	if referencesNow(pipeline) {
+		now := time.Now().UTC().Truncate(time.Millisecond)
+		if err := stages.BindPipelineNow(aggregationStages, now); err != nil {
+			return nil, err
+		}
+	}
 	var watching bool
 	if len(aggregationStages) != 0 {
 		first, _ := aggregationStages[0].(*types.Document)

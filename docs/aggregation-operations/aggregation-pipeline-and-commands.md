@@ -74,6 +74,18 @@ including across `getMore` calls. MongoDB 8.0.40 reports an error for
 
 ## Aggregation pipelines
 
+In an aggregation pipeline, `$$NOW` is set once for the command.
+Stages such as `$match`, `$project`, and `$addFields` see the same value,
+as do nested `$lookup`, `$unionWith`, and `$facet` pipelines. Later
+cursor batches keep the original timestamp.
+
+```js
+db.sales.aggregate([
+  { $match: { $expr: { $lte: ['$saleDate', '$$NOW'] } } },
+  { $project: { price: 1, reportedAt: '$$NOW' } }
+])
+```
+
 Aggregation operations involve performing various operations on a large number of data records, such as data grouping, sorting, restructuring, or modifying.
 These operations pass through one or more stages, which make up a pipeline.
 

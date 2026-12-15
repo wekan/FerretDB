@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Use `$$NOW` in aggregation pipelines.** The top-level pipeline and
+  nested stages such as `$lookup`, `$unionWith`, and `$facet` share one
+  BSON datetime through all cursor batches.
+  by @xet7. Thanks to xet7.
+
 - **Use `$$NOW` in find.** Filters and computed projections share one
   BSON datetime for the query, including subsequent cursor batches.
   by @xet7. Thanks to xet7.

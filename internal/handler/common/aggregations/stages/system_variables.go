@@ -1,0 +1,161 @@
+// Copyright 2021 FerretDB Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package stages
+
+import (
+	"errors"
+	"time"
+
+	"github.com/FerretDB/FerretDB/internal/types"
+	"github.com/FerretDB/FerretDB/internal/util/iterator"
+	"github.com/FerretDB/FerretDB/internal/util/must"
+)
+
+// BindPipelineNow fixes the timestamp of $$NOW in expression slots before
+// constructing stages. The same value is used in each nested pipeline.
+func BindPipelineNow(pipeline []any, now time.Time) error {
+	literal := must.NotFail(types.NewDocument("$literal", now))
+	for i, stage := range pipeline {
+		value, err := bindStageNow(stage, literal)
+		if err != nil {
+			return err
+		}
+		pipeline[i] = value
+	}
+	return nil
+}
+
+func bindStageNow(value any, literal *types.Document) (any, error) {
+	stage, ok := value.(*types.Document)
+	if !ok || stage.Len() != 1 {
+		return value, nil
+	}
+
+	bind := func(value any) (any, error) {
+		return bindNowExpression(value, literal)
+	}
+	name := stage.Command()
+	spec := must.NotFail(stage.Get(name))
+	switch name {
+	case "$documents":
+		bound, err := bind(spec)
+		if err != nil {
+			return nil, err
+		}
+		return types.NewDocument(name, bound)
+	case "$lookup", "$unionWith", "$facet", "$geoNear", "$bucket", "$bucketAuto":
+		fields, ok := spec.(*types.Document)
+		if !ok {
+			return stage, nil
+		}
+		fields = fields.DeepCopy()
+		switch name {
+		case "$lookup", "$unionWith":
+			if name == "$lookup" {
+				if err := bindExpressionFields(fields, bind, "let"); err != nil {
+					return nil, err
+				}
+			}
+			if err := bindNestedPipelineNow(fields, "pipeline", literal); err != nil {
+				return nil, err
+			}
+		case "$facet":
+			for _, key := range fields.Keys() {
+				if err := bindNestedPipelineNow(fields, key, literal); err != nil {
+					return nil, err
+				}
+			}
+		case "$geoNear":
+			if err := bindExpressionFields(fields, bind, "near", "minDistance", "maxDistance"); err != nil {
+				return nil, err
+			}
+			if query, _ := fields.Get("query"); query != nil {
+				if query, ok := query.(*types.Document); ok {
+					bound, err := bindQueryExpressions(query, bind)
+					if err != nil {
+						return nil, err
+					}
+					fields.Set("query", bound)
+				}
+			}
+		case "$bucket", "$bucketAuto":
+			if err := bindExpressionFields(fields, bind, "groupBy", "output"); err != nil {
+				return nil, err
+			}
+		}
+		return types.NewDocument(name, fields)
+	default:
+		return bindStageExpressions(stage, bind, false)
+	}
+}
+
+func bindNestedPipelineNow(spec *types.Document, key string, literal *types.Document) error {
+	value, _ := spec.Get(key)
+	pipeline, ok := value.(*types.Array)
+	if !ok {
+		return nil
+	}
+	bound := types.MakeArray(pipeline.Len())
+	for i := 0; i < pipeline.Len(); i++ {
+		stage, err := bindStageNow(must.NotFail(pipeline.Get(i)), literal)
+		if err != nil {
+			return err
+		}
+		bound.Append(stage)
+	}
+	spec.Set(key, bound)
+	return nil
+}
+
+func bindNowExpression(value any, literal *types.Document) (any, error) {
+	switch value := value.(type) {
+	case string:
+		if value == "$$NOW" {
+			return literal, nil
+		}
+	case *types.Document:
+		if value.Len() == 1 && (value.Has("$literal") || value.Has("$const")) {
+			return value, nil
+		}
+		fields := make([]any, 0, 2*value.Len())
+		iter := value.Iterator()
+		defer iter.Close()
+		for {
+			key, operand, err := iter.Next()
+			if errors.Is(err, iterator.ErrIteratorDone) {
+				return types.NewDocument(fields...)
+			}
+			if err != nil {
+				return nil, err
+			}
+			bound, err := bindNowExpression(operand, literal)
+			if err != nil {
+				return nil, err
+			}
+			fields = append(fields, key, bound)
+		}
+	case *types.Array:
+		bound := types.MakeArray(value.Len())
+		for i := 0; i < value.Len(); i++ {
+			elem, err := bindNowExpression(must.NotFail(value.Get(i)), literal)
+			if err != nil {
+				return nil, err
+			}
+			bound.Append(elem)
+		}
+		return bound, nil
+	}
+	return value, nil
+}

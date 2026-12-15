@@ -16,6 +16,7 @@ package integration
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/bson"
@@ -82,4 +83,89 @@ func TestAggregateDocumentsInLookup(t *testing.T) {
 	lookup["from"] = collection.Name()
 	_, err = collection.Aggregate(ctx, bson.A{bson.M{"$lookup": lookup}})
 	require.Error(t, err)
+}
+
+func TestAggregateSystemNow(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertMany(ctx, []any{
+		bson.D{{"_id", 1}, {"text", "$$NOW"}},
+		bson.D{{"_id", 2}, {"text", "$$NOW"}},
+		bson.D{{"_id", 3}, {"text", "other"}},
+	})
+	require.NoError(t, err)
+
+	t.Run("LookupAndGetMore", func(t *testing.T) {
+		pipeline := bson.A{
+			bson.M{"$match": bson.M{"text": "$$NOW", "$expr": bson.M{"$gte": bson.A{"$$NOW", time.Unix(0, 0)}}}},
+			bson.M{"$sort": bson.D{{"_id", 1}}},
+			bson.M{"$lookup": bson.M{
+				"from": collection.Name(), "as": "joined", "let": bson.M{"outerID": "$_id", "timestamp": "$$NOW"},
+				"pipeline": bson.A{
+					bson.M{"$match": bson.M{"$expr": bson.M{"$eq": bson.A{"$_id", "$$outerID"}}}},
+					bson.M{"$project": bson.M{"now": "$$NOW", "outerNow": "$$timestamp"}},
+				},
+			}},
+			bson.M{"$project": bson.M{"now": "$$NOW", "joined": 1, "literal": bson.M{"$literal": "$$NOW"}}},
+		}
+		cursor, err := collection.Aggregate(ctx, pipeline, options.Aggregate().SetBatchSize(1))
+		require.NoError(t, err)
+		defer cursor.Close(ctx)
+		require.NotZero(t, cursor.ID())
+
+		var timestamp time.Time
+		for _, id := range []int{1, 2} {
+			var row struct {
+				ID      int `bson:"_id"`
+				Now     time.Time
+				Literal string
+				Joined  []struct {
+					ID       int `bson:"_id"`
+					Now      time.Time
+					OuterNow time.Time `bson:"outerNow"`
+				}
+			}
+			require.True(t, cursor.Next(ctx), "batch for document %d: %v", id, cursor.Err())
+			require.NoError(t, cursor.Decode(&row))
+			require.Equal(t, id, row.ID)
+			require.False(t, row.Now.IsZero())
+			require.Equal(t, "$$NOW", row.Literal)
+			require.Len(t, row.Joined, 1)
+			require.Equal(t, id, row.Joined[0].ID)
+			require.Equal(t, row.Now, row.Joined[0].Now)
+			require.Equal(t, row.Now, row.Joined[0].OuterNow)
+			if id == 1 {
+				timestamp = row.Now
+				time.Sleep(20 * time.Millisecond)
+			}
+			require.Equal(t, timestamp, row.Now)
+		}
+		require.False(t, cursor.Next(ctx))
+		require.NoError(t, cursor.Err())
+	})
+
+	t.Run("DocumentsUnionAndFacet", func(t *testing.T) {
+		pipeline := bson.A{
+			bson.M{"$documents": bson.A{bson.M{"now": "$$NOW"}}},
+			bson.M{"$unionWith": bson.M{"pipeline": bson.A{bson.M{"$documents": bson.A{bson.M{"now": "$$NOW"}}}}}},
+			bson.M{"$facet": bson.M{"records": bson.A{bson.M{"$addFields": bson.M{"again": "$$NOW"}}}}},
+		}
+		cursor, err := collection.Database().Aggregate(ctx, pipeline)
+		require.NoError(t, err)
+		var records []struct {
+			Records []struct {
+				Now   time.Time
+				Again time.Time
+			}
+		}
+		require.NoError(t, cursor.All(ctx, &records))
+		require.Len(t, records, 1)
+		require.Len(t, records[0].Records, 2)
+		timestamp := records[0].Records[0].Now
+		require.False(t, timestamp.IsZero())
+		for _, row := range records[0].Records {
+			require.Equal(t, timestamp, row.Now)
+			require.Equal(t, timestamp, row.Again)
+		}
+	})
 }

@@ -336,6 +336,14 @@ func (p *foreignPipeline) run(ctx context.Context, docs []*types.Document, vars 
 
 // BindStageExpressions rewrites only slots that use aggregation expressions.
 func BindStageExpressions(stage, vars *types.Document) (*types.Document, error) {
+	return bindStageExpressions(stage, func(value any) (any, error) {
+		return operators.BindLookupExpression(value, vars)
+	}, true)
+}
+
+type expressionBinder func(any) (any, error)
+
+func bindStageExpressions(stage *types.Document, bind expressionBinder, validateShiftDefault bool) (*types.Document, error) {
 	name := stage.Command()
 	spec := must.NotFail(stage.Get(name))
 	var bound any
@@ -346,10 +354,10 @@ func BindStageExpressions(stage, vars *types.Document) (*types.Document, error) 
 		if !ok {
 			return stage, nil
 		}
-		bound, err = BindQueryExpressions(filter, vars)
+		bound, err = bindQueryExpressions(filter, bind)
 
 	case "$replaceWith", "$sortByCount":
-		bound, err = operators.BindLookupExpression(spec, vars)
+		bound, err = bind(spec)
 
 	case "$project", "$addFields", "$set", "$group", "$replaceRoot":
 		fields, ok := spec.(*types.Document)
@@ -360,7 +368,7 @@ func BindStageExpressions(stage, vars *types.Document) (*types.Document, error) 
 		for _, key := range fields.Keys() {
 			expr := must.NotFail(fields.Get(key))
 			if name != "$replaceRoot" || key == "newRoot" {
-				expr, err = operators.BindLookupExpression(expr, vars)
+				expr, err = bind(expr)
 				if err != nil {
 					return nil, err
 				}
@@ -375,7 +383,7 @@ func BindStageExpressions(stage, vars *types.Document) (*types.Document, error) 
 			return stage, nil
 		}
 		replacement := fields.DeepCopy()
-		err = bindLookupFields(replacement, vars, "startWith")
+		err = bindExpressionFields(replacement, bind, "startWith")
 		bound = replacement
 
 	case "$fill", "$setWindowFields":
@@ -383,7 +391,7 @@ func BindStageExpressions(stage, vars *types.Document) (*types.Document, error) 
 		if !ok {
 			return stage, nil
 		}
-		bound, err = bindLookupPartitionedStage(fields, vars, name == "$fill")
+		bound, err = bindPartitionedStage(fields, bind, name == "$fill", validateShiftDefault)
 
 	default:
 		return stage, nil
@@ -394,11 +402,11 @@ func BindStageExpressions(stage, vars *types.Document) (*types.Document, error) 
 	return types.NewDocument(name, bound)
 }
 
-// bindLookupPartitionedStage binds partition keys and output expressions while
+// bindPartitionedStage binds partition keys and output expressions while
 // preserving sort directions, fill methods, shift offsets, and window bounds.
-func bindLookupPartitionedStage(fields, vars *types.Document, fill bool) (*types.Document, error) {
+func bindPartitionedStage(fields *types.Document, bind expressionBinder, fill, validateShiftDefault bool) (*types.Document, error) {
 	result := fields.DeepCopy()
-	if err := bindLookupFields(result, vars, "partitionBy"); err != nil {
+	if err := bindExpressionFields(result, bind, "partitionBy"); err != nil {
 		return nil, err
 	}
 	output, _ := result.Get("output")
@@ -414,7 +422,7 @@ func bindLookupPartitionedStage(fields, vars *types.Document, fill bool) (*types
 			continue
 		}
 		if fill {
-			if err := bindLookupFields(spec, vars, "value"); err != nil {
+			if err := bindExpressionFields(spec, bind, "value"); err != nil {
 				return nil, err
 			}
 			continue
@@ -424,10 +432,14 @@ func bindLookupPartitionedStage(fields, vars *types.Document, fill bool) (*types
 			case operator == "$shift":
 				config := must.NotFail(spec.Get(operator))
 				if shift, ok := config.(*types.Document); ok {
-					if err := bindLookupFields(shift, vars, "output"); err != nil {
+					keys := []string{"output"}
+					if !validateShiftDefault {
+						keys = append(keys, "default")
+					}
+					if err := bindExpressionFields(shift, bind, keys...); err != nil {
 						return nil, err
 					}
-					if fallback, err := shift.Get("default"); err == nil {
+					if fallback, err := shift.Get("default"); err == nil && validateShiftDefault {
 						if _, err := operators.EvaluateConstant(fallback, types.MakeDocument(0)); err != nil {
 							return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrFailedToParse,
 								"$shift default expression must yield a constant value", "$setWindowFields (stage)")
@@ -435,7 +447,7 @@ func bindLookupPartitionedStage(fields, vars *types.Document, fill bool) (*types
 					}
 				}
 			case isAccumulatorWindowOperator(operator) && operator != "$count":
-				if err := bindLookupFields(spec, vars, operator); err != nil {
+				if err := bindExpressionFields(spec, bind, operator); err != nil {
 					return nil, err
 				}
 			}
@@ -444,13 +456,13 @@ func bindLookupPartitionedStage(fields, vars *types.Document, fill bool) (*types
 	return result, nil
 }
 
-func bindLookupFields(doc, vars *types.Document, keys ...string) error {
+func bindExpressionFields(doc *types.Document, bind expressionBinder, keys ...string) error {
 	for _, key := range keys {
 		value, err := doc.Get(key)
 		if err != nil {
 			continue
 		}
-		bound, err := operators.BindLookupExpression(value, vars)
+		bound, err := bind(value)
 		if err != nil {
 			return err
 		}
@@ -462,6 +474,12 @@ func bindLookupFields(doc, vars *types.Document, keys ...string) error {
 // BindQueryExpressions rewrites expressions in query predicates without touching
 // literal values in ordinary field comparisons.
 func BindQueryExpressions(filter, vars *types.Document) (*types.Document, error) {
+	return bindQueryExpressions(filter, func(value any) (any, error) {
+		return operators.BindLookupExpression(value, vars)
+	})
+}
+
+func bindQueryExpressions(filter *types.Document, bind expressionBinder) (*types.Document, error) {
 	fields := make([]any, 0, filter.Len()*2)
 	iter := filter.Iterator()
 	defer iter.Close()
@@ -475,7 +493,7 @@ func BindQueryExpressions(filter, vars *types.Document) (*types.Document, error)
 		}
 		switch key {
 		case "$expr":
-			bound, err := operators.BindLookupExpression(value, vars)
+			bound, err := bind(value)
 			if err != nil {
 				return nil, err
 			}
@@ -487,7 +505,7 @@ func BindQueryExpressions(filter, vars *types.Document) (*types.Document, error)
 					clause := must.NotFail(clauses.Get(i))
 					if predicate, ok := clause.(*types.Document); ok {
 						var err error
-						clause, err = BindQueryExpressions(predicate, vars)
+						clause, err = bindQueryExpressions(predicate, bind)
 						if err != nil {
 							return nil, err
 						}

@@ -53,7 +53,7 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 		return nil, err
 	}
 
-	if params.Let != nil || referencesFindNow(params.Filter) || referencesFindNow(params.Projection) {
+	if params.Let != nil || referencesNow(params.Filter) || referencesNow(params.Projection) {
 		vars, err := operators.ConstantBindings(params.Let)
 		if err != nil {
 			return nil, err
@@ -257,9 +257,9 @@ type findCursorData struct {
 	notification <-chan struct{}
 }
 
-// referencesFindNow detects potential $$NOW references so that queries
+// referencesNow detects potential $$NOW references so that queries
 // without variables can keep using the ordinary filter and projection paths.
-func referencesFindNow(value any) bool {
+func referencesNow(value any) bool {
 	switch value := value.(type) {
 	case string:
 		return value == "$$NOW" || strings.HasPrefix(value, "$$NOW.")
@@ -271,13 +271,13 @@ func referencesFindNow(value any) bool {
 			if err != nil {
 				return false
 			}
-			if referencesFindNow(operand) {
+			if referencesNow(operand) {
 				return true
 			}
 		}
 	case *types.Array:
 		for i := 0; i < value.Len(); i++ {
-			if referencesFindNow(must.NotFail(value.Get(i))) {
+			if referencesNow(must.NotFail(value.Get(i))) {
 				return true
 			}
 		}
