@@ -61,6 +61,7 @@ type UnionWith struct {
 	vars     *types.Document
 
 	openSource func(context.Context) (types.DocumentsIterator, error)
+	bindBranch func(context.Context, []aggregations.StageExecutionStats) error
 }
 
 // newUnionWith creates a new $unionWith stage.
@@ -197,6 +198,19 @@ func (u *UnionWith) ProcessWithStats(ctx context.Context, iter types.DocumentsIt
 			return u.inline.runUnion(ctx, branch, u.vars, stats)
 		}
 
+		var measured []aggregations.StageExecutionStats
+		if stats != nil && len(u.pipeline) != 0 {
+			if stats.Pipeline == nil {
+				stats.Pipeline = make([]aggregations.StageExecutionStats, len(u.pipeline))
+			}
+			measured = stats.Pipeline
+		}
+		if u.bindBranch != nil {
+			if err := u.bindBranch(ctx, measured); err != nil {
+				return nil, err
+			}
+		}
+
 		var source types.DocumentsIterator
 		if u.openSource == nil {
 			source = iterator.Values(iterator.ForSlice([]*types.Document(nil)))
@@ -208,14 +222,6 @@ func (u *UnionWith) ProcessWithStats(ctx context.Context, iter types.DocumentsIt
 			}
 		}
 		branch.Add(source)
-
-		var measured []aggregations.StageExecutionStats
-		if stats != nil && len(u.pipeline) != 0 {
-			if stats.Pipeline == nil {
-				stats.Pipeline = make([]aggregations.StageExecutionStats, len(u.pipeline))
-			}
-			measured = stats.Pipeline
-		}
 		return aggregations.ProcessPipelineWithStats(ctx, source, branch, u.pipeline, measured)
 	})
 	return out, nil

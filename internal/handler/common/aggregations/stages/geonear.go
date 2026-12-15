@@ -482,20 +482,10 @@ func sphereAngle(a, b geoPoint) float64 {
 
 var _ aggregations.Stage = (*geoNear)(nil)
 
+type foreignCollectionReader func(context.Context, string, *VectorSearch, bool) (*backends.QueryResult, error)
+
 // BindForeignDocuments prefetches lookup sources and binds readers for unions.
-func BindForeignDocuments(ctx context.Context, pipeline []aggregations.Stage, stats []aggregations.StageExecutionStats, open func(context.Context, string, *VectorSearch, bool) (*backends.QueryResult, error)) error {
-	fetch := func(ctx context.Context, name string, stats *aggregations.LookupSourceStats) ([]*types.Document, error) {
-		result, err := open(ctx, name, nil, stats != nil)
-		if err != nil {
-			return nil, err
-		}
-		docs, err := iterator.ConsumeValues(result.Iter)
-		if stats != nil && err == nil {
-			stats.DocsExamined = int64(len(docs))
-			stats.CollectionScanned = result.CollectionScanned
-		}
-		return docs, err
-	}
+func BindForeignDocuments(ctx context.Context, pipeline []aggregations.Stage, stats []aggregations.StageExecutionStats, open foreignCollectionReader) error {
 	for i, stage := range pipeline {
 		var stat *aggregations.StageExecutionStats
 		if stats != nil {
@@ -503,7 +493,7 @@ func BindForeignDocuments(ctx context.Context, pipeline []aggregations.Stage, st
 		}
 		switch s := stage.(type) {
 		case *Lookup:
-			if err := s.foreignPipeline.bindForeignDocuments(ctx, fetch, stat, true); err != nil {
+			if err := s.bindLookupDocuments(ctx, open, stat); err != nil {
 				return err
 			}
 		case *facet:
@@ -514,9 +504,7 @@ func BindForeignDocuments(ctx context.Context, pipeline []aggregations.Stage, st
 			}
 		case *UnionWith:
 			if s.inline != nil {
-				if err := s.inline.bindForeignDocuments(ctx, fetch, stat, false); err != nil {
-					return err
-				}
+				s.inline.bindUnionReader(open)
 				continue
 			}
 			search := FirstVectorSearch(s.pipeline)
@@ -527,51 +515,72 @@ func BindForeignDocuments(ctx context.Context, pipeline []aggregations.Stage, st
 				}
 				return result.Iter, nil
 			}
-			var nested []aggregations.StageExecutionStats
-			if stat != nil && len(s.pipeline) != 0 {
-				nested = make([]aggregations.StageExecutionStats, len(s.pipeline))
-				stat.Pipeline = nested
-			}
-			if err := BindForeignDocuments(ctx, s.pipeline, nested, open); err != nil {
-				return err
+			s.bindBranch = func(ctx context.Context, branchStats []aggregations.StageExecutionStats) error {
+				return BindForeignDocuments(ctx, s.pipeline, branchStats, open)
 			}
 		}
 	}
 	return nil
 }
 
-func (p *foreignPipeline) bindForeignDocuments(ctx context.Context, fetch func(context.Context, string, *aggregations.LookupSourceStats) ([]*types.Document, error), stat *aggregations.StageExecutionStats, lookup bool) error {
-	var sourceStats *aggregations.LookupSourceStats
-	if lookup && stat != nil {
-		sourceStats = new(aggregations.LookupSourceStats)
-		stat.LookupSource = sourceStats
+func (p *foreignPipeline) bindLookupDocuments(ctx context.Context, open foreignCollectionReader, stat *aggregations.StageExecutionStats) error {
+	if stat != nil {
+		stat.LookupSource = new(aggregations.LookupSourceStats)
 	}
 	if p.documents == nil {
-		docs, err := fetch(ctx, p.from, sourceStats)
+		result, err := open(ctx, p.from, nil, stat != nil)
+		if err != nil {
+			return err
+		}
+		docs, err := iterator.ConsumeValues(result.Iter)
 		if err != nil {
 			return err
 		}
 		p.fromDocs = docs
+		if stat != nil {
+			stat.LookupSource.DocsExamined = int64(len(docs))
+			stat.LookupSource.CollectionScanned = result.CollectionScanned
+		}
 	}
 	nested, _ := p.executionStats(stat)
-	return p.bindForeignChildren(ctx, fetch, nested)
+	return p.bindForeignChildren(ctx, open, nested)
 }
 
-func (p *foreignPipeline) bindForeignChildren(ctx context.Context, fetch func(context.Context, string, *aggregations.LookupSourceStats) ([]*types.Document, error), stats []aggregations.StageExecutionStats) error {
+func (p *foreignPipeline) bindUnionReader(open foreignCollectionReader) {
+	if p.documents == nil {
+		p.unionReader = open
+	}
+	// Repeated correlated invocations share the prefetched nested lookups.
+	bound := false
+	p.bindUnionChildren = func(ctx context.Context, stats []aggregations.StageExecutionStats) error {
+		if bound {
+			return nil
+		}
+		if err := p.bindForeignChildren(ctx, open, stats); err != nil {
+			return err
+		}
+		bound = true
+		return nil
+	}
+}
+
+func (p *foreignPipeline) bindForeignChildren(ctx context.Context, open foreignCollectionReader, stats []aggregations.StageExecutionStats) error {
 	for i, child := range p.nested {
 		var childStat *aggregations.StageExecutionStats
 		if stats != nil {
 			childStat = &stats[i]
 		}
-		if source := child.source(); source != nil {
-			if err := source.bindForeignDocuments(ctx, fetch, childStat, child.lookup != nil); err != nil {
+		switch {
+		case child.lookup != nil:
+			if err := child.lookup.bindLookupDocuments(ctx, open, childStat); err != nil {
 				return err
 			}
-		}
-		if child.facet != nil {
+		case child.union != nil:
+			child.union.bindUnionReader(open)
+		case child.facet != nil:
 			for _, field := range child.facet.fields {
 				branch := child.facet.branchExecutionStats(childStat, field)
-				if err := field.scoped.bindForeignChildren(ctx, fetch, branch); err != nil {
+				if err := field.scoped.bindForeignChildren(ctx, open, branch); err != nil {
 					return err
 				}
 			}

@@ -32,14 +32,16 @@ import (
 
 // foreignPipeline is a prepared collection source and scoped aggregation pipeline.
 type foreignPipeline struct {
-	from         string
-	pipeline     []any
-	nested       []foreignPipelineChild
-	fromDocs     []*types.Document
-	documents    any
-	geoIndexes   []backends.IndexInfo
-	graphSource  func(context.Context, string) (types.DocumentsIterator, error)
-	allowDiskUse bool
+	from              string
+	pipeline          []any
+	nested            []foreignPipelineChild
+	fromDocs          []*types.Document
+	documents         any
+	geoIndexes        []backends.IndexInfo
+	graphSource       func(context.Context, string) (types.DocumentsIterator, error)
+	allowDiskUse      bool
+	unionReader       foreignCollectionReader
+	bindUnionChildren func(context.Context, []aggregations.StageExecutionStats) error
 }
 
 type foreignPipelineChild struct {
@@ -277,26 +279,41 @@ func (p *foreignPipeline) readSource(vars *types.Document) ([]*types.Document, e
 }
 
 func (p *foreignPipeline) runUnion(ctx context.Context, closer *iterator.MultiCloser, vars *types.Document, stats *aggregations.StageExecutionStats) (types.DocumentsIterator, error) {
-	start := time.Now()
-	source, err := p.readSource(vars)
-	if err != nil {
-		return nil, err
-	}
-	i := 0
-	var iter types.DocumentsIterator = iterator.ForFunc(func() (struct{}, *types.Document, error) {
-		if i >= len(source) {
-			return struct{}{}, nil, iterator.ErrIteratorDone
-		}
-		doc := source[i].DeepCopy()
-		i++
-		return struct{}{}, doc, nil
-	})
-	closer.Add(iter)
 	pipelineStats, sourceStats := p.executionStats(stats)
-	if sourceStats != nil {
-		sourceStats.Elapsed += time.Since(start)
-		iter = sourceStats.MeasureOutput(iter)
+	if p.bindUnionChildren != nil {
+		if err := p.bindUnionChildren(ctx, pipelineStats); err != nil {
+			return nil, err
+		}
 	}
+
+	var iter types.DocumentsIterator
+	if p.unionReader != nil {
+		result, err := p.unionReader(ctx, p.from, nil, false)
+		if err != nil {
+			return nil, err
+		}
+		iter = result.Iter
+	} else {
+		start := time.Now()
+		source, err := p.readSource(vars)
+		if err != nil {
+			return nil, err
+		}
+		i := 0
+		iter = iterator.ForFunc(func() (struct{}, *types.Document, error) {
+			if i >= len(source) {
+				return struct{}{}, nil, iterator.ErrIteratorDone
+			}
+			doc := source[i].DeepCopy()
+			i++
+			return struct{}{}, doc, nil
+		})
+		if sourceStats != nil {
+			sourceStats.Elapsed += time.Since(start)
+			iter = sourceStats.MeasureOutput(iter)
+		}
+	}
+	closer.Add(iter)
 	return p.process(ctx, iter, closer, vars, pipelineStats)
 }
 

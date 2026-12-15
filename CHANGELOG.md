@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Defer foreign reads in `$unionWith` branches.**
+  Scoped union collections and nested lookup sources open only when the
+  union branch is reached.
+  by @xet7. Thanks to xet7.
+
 - **Stream `$unionWith` and start subpipelines on demand.**
   A downstream limit can skip or stop reading a union branch. Explain
   reports subpipeline execution statistics only when the branch starts.
