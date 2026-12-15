@@ -6,6 +6,11 @@
 
 ### Added
 
+- **List the current user's local logical sessions.** Use
+  `$listLocalSessions` as the first stage of a database-level pipeline
+  to read active session IDs and their last-use times.
+  by @xet7. Thanks to xet7.
+
 - **Sample documents with `$sampleRate`.** Use a probability between zero
   and one in query filters and aggregation `$match` stages. A rate of zero
   matches no documents, and one matches every eligible document.

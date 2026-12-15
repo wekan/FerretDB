@@ -202,12 +202,13 @@ func (h *Handler) MsgAggregate(connCtx context.Context, msg *wire.OpMsg) (*wire.
 		return nil, err
 	}
 
-	var watching bool
+	var watching, listingLocalSessions bool
 	if len(aggregationStages) != 0 {
 		first, _ := aggregationStages[0].(*types.Document)
 		watching = first != nil && first.Has("$changeStream")
+		listingLocalSessions = first != nil && first.Has("$listLocalSessions")
 	}
-	documentsExpr, err := stages.CollectionlessSource(aggregationStages, !collectionLevel && !watching)
+	documentsExpr, err := stages.CollectionlessSource(aggregationStages, !collectionLevel && !watching && !listingLocalSessions)
 	if err != nil {
 		return nil, err
 	}
@@ -270,7 +271,7 @@ func (h *Handler) MsgAggregate(connCtx context.Context, msg *wire.OpMsg) (*wire.
 	var listSpec *types.Document
 
 	for i, v := range aggregationStages {
-		if !collectionLevel {
+		if documentsExpr != nil {
 			i++ // $documents was consumed as the initial source.
 		}
 		var d *types.Document
@@ -281,6 +282,27 @@ func (h *Handler) MsgAggregate(connCtx context.Context, msg *wire.OpMsg) (*wire.
 				"Each element of the 'pipeline' array must be an object",
 				document.Command(),
 			)
+		}
+
+		if d.Len() == 1 && d.Has("$listLocalSessions") {
+			if i != 0 {
+				return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrorCode(40602),
+					"$listLocalSessions is only valid as the first stage in a pipeline")
+			}
+			if collectionLevel {
+				return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidNamespace,
+					"$listLocalSessions must be run against the database with {aggregate: 1}, not a collection")
+			}
+			if document.Has("autocommit") {
+				return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrorCode(263),
+					"$listLocalSessions cannot be used in a transaction")
+			}
+			spec := must.NotFail(d.Get("$listLocalSessions"))
+			supplied, err = h.listLocalSessionDocuments(connCtx, spec)
+			if err != nil {
+				return nil, err
+			}
+			continue
 		}
 
 		if d.Has("$geoNear") && i != 0 {

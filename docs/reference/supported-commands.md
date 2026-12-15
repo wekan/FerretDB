@@ -380,7 +380,7 @@ Related [issue](https://github.com/FerretDB/FerretDB/issues/1917).
 | `$group`             | ⚠️    | Supported; accumulators limited to `$sum` and `$count` |
 | `$indexStats`        | ❌     | Not implemented |
 | `$limit`             | ✅    | Supported |
-| `$listLocalSessions` | ❌     | Not implemented |
+| `$listLocalSessions` | ⚠️     | First stage of a database-level pipeline. Lists active in-memory sessions for the current identity. Cross-user listing requires role-based authorization, which is pending. |
 | `$listSessions`      | ❌     | Not implemented |
 | `$lookup`            | ✅     | Equality join (from/localField/foreignField/as); pipeline form unsupported |
 | `$match`             | ✅     | Supported |

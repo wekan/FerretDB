@@ -103,6 +103,30 @@ func NewRegistry(timeout time.Duration, l *slog.Logger) *Registry {
 	return r
 }
 
+// LocalSession is a snapshot of a live logical session belonging to the caller.
+type LocalSession struct {
+	ID      uuid.UUID
+	User    UserID
+	LastUse time.Time
+}
+
+// LocalSessions returns active sessions for the current connection's user.
+func (r *Registry) LocalSessions(ctx context.Context) []LocalSession {
+	user := getUserID(ctx)
+	now := time.Now()
+	r.rw.RLock()
+	defer r.rw.RUnlock()
+
+	sessions := r.sessions[user]
+	result := make([]LocalSession, 0, len(sessions))
+	for id, info := range sessions {
+		if id != uuid.Nil && !info.ended && now.Sub(info.lastUsed) <= r.timeout {
+			result = append(result, LocalSession{ID: id, User: user, LastUse: info.lastUsed})
+		}
+	}
+	return result
+}
+
 // NewSession creates a new session with a freshly generated ID and adds it to the registry.
 func (r *Registry) NewSession(ctx context.Context) uuid.UUID {
 	r.rw.Lock()

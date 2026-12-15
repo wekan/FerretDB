@@ -53,6 +53,8 @@ newest push, and the platforms each test image publishes from its registry.
   between nested deltas, complete values, and replacement events.
   Extend atomic recording to the other backends and
   verify Meteor reconnects on supported hosted backends.
+- **Session listing parity:** authorize cross-user `$listLocalSessions`
+  through role-based privileges and implement persistent `$listSessions`.
 - **Multi-document transactions:** bind logical sessions to backend
   transactions. Cover commit, abort, isolation, retries and failure recovery
   on the storage backends.

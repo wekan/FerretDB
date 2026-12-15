@@ -1,0 +1,90 @@
+// Copyright 2021 FerretDB Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package integration
+
+import (
+	"crypto/rand"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/bson/primitive"
+	"go.mongodb.org/mongo-driver/mongo"
+	"go.mongodb.org/mongo-driver/mongo/options"
+
+	"github.com/FerretDB/FerretDB/integration/setup"
+)
+
+func TestAggregateListLocalSessions(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	admin := collection.Database().Client().Database("admin")
+	id := make([]byte, 16)
+	_, err := rand.Read(id)
+	require.NoError(t, err)
+	wireID := primitive.Binary{Subtype: 4, Data: id}
+	require.NoError(t, admin.RunCommand(ctx, bson.D{
+		{"refreshSessions", bson.A{bson.D{{"id", wireID}}}},
+	}).Err())
+
+	type row struct {
+		ID struct {
+			ID  primitive.Binary
+			UID primitive.Binary
+		} `bson:"_id"`
+		LastUse time.Time `bson:"lastUse"`
+	}
+	list := func(t *testing.T) []row {
+		t.Helper()
+		cursor, err := admin.Aggregate(ctx, bson.A{
+			bson.M{"$listLocalSessions": bson.M{}},
+			bson.M{"$match": bson.M{"_id.id": wireID}},
+		}, options.Aggregate().SetBatchSize(1))
+		require.NoError(t, err)
+		var rows []row
+		require.NoError(t, cursor.All(ctx, &rows))
+		return rows
+	}
+
+	rows := list(t)
+	require.Len(t, rows, 1)
+	require.Equal(t, wireID, rows[0].ID.ID)
+	require.Equal(t, uint8(0), rows[0].ID.UID.Subtype)
+	require.Len(t, rows[0].ID.UID.Data, 32)
+	require.False(t, rows[0].LastUse.IsZero())
+
+	_, err = collection.Aggregate(ctx, bson.A{bson.M{"$listLocalSessions": bson.M{}}})
+	var commandErr mongo.CommandError
+	require.ErrorAs(t, err, &commandErr)
+	require.Equal(t, int32(73), commandErr.Code)
+
+	_, err = admin.Aggregate(ctx, bson.A{bson.M{"$documents": bson.A{bson.M{}}}, bson.M{"$listLocalSessions": bson.M{}}})
+	require.ErrorAs(t, err, &commandErr)
+	require.Equal(t, int32(40602), commandErr.Code)
+
+	if !setup.IsMongoDB(t) {
+		_, err = admin.Aggregate(ctx, bson.A{bson.M{"$listLocalSessions": bson.M{
+			"users": bson.A{bson.M{"user": "someone-else", "db": "admin"}},
+		}}})
+		require.ErrorAs(t, err, &commandErr)
+		require.Equal(t, int32(13), commandErr.Code)
+
+		require.NoError(t, admin.RunCommand(ctx, bson.D{
+			{"endSessions", bson.A{bson.D{{"id", wireID}}}},
+		}).Err())
+		require.Empty(t, list(t))
+	}
+}

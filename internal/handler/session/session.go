@@ -124,12 +124,14 @@ func getSessionUUID(spec *types.Document) (uuid.UUID, error) {
 	return sessionID, nil
 }
 
-// getUserID gets the username from conninfo and returns the hash of <username>@admin.
+// getUserID returns the hash of the connection username and authentication database.
 // If there is no logged-in user, it returns a hash of an empty string.
 func getUserID(ctx context.Context) UserID {
-	username := conninfo.Get(ctx).Username()
-
-	return GetUIDFromUsername("admin", username)
+	username, _, _, db := conninfo.Get(ctx).Auth()
+	if db == "" {
+		db = "admin"
+	}
+	return GetUIDFromUsername(db, username)
 }
 
 // GetUIDFromUsername returns the hash of <username>@<database>.
