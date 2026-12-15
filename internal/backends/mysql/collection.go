@@ -193,6 +193,12 @@ func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllPa
 	}
 
 	err = p.InTransaction(ctx, func(tx *fsql.Tx) error {
+		current, err := metadata.LockCollectionIndexes(ctx, tx, c.dbName, meta.TableName, false)
+		if err != nil {
+			return err
+		}
+		hashed := current.HashedIndexes()
+
 		const batchSize = 100
 
 		var batch []*types.Document
@@ -205,7 +211,7 @@ func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllPa
 			var q string
 			var args []any
 
-			q, args, err = prepareInsertStatement(c.dbName, meta.TableName, meta.Capped(), batch)
+			q, args, err = prepareInsertStatement(c.dbName, meta.TableName, meta.Capped(), batch, hashed...)
 			if err != nil {
 				return lazyerrors.Error(err)
 			}
@@ -250,14 +256,20 @@ func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllPa
 		return &res, nil
 	}
 
-	q := fmt.Sprintf(
-		`UPDATE %s.%s SET %s = ? WHERE %s`,
-		metadata.QuoteIdent(c.dbName), metadata.QuoteIdent(meta.TableName),
-		metadata.DefaultColumn,
-		idEquals(),
-	)
-
 	err = p.InTransaction(ctx, func(tx *fsql.Tx) error {
+		current, err := metadata.LockCollectionIndexes(ctx, tx, c.dbName, meta.TableName, false)
+		if err != nil {
+			return err
+		}
+		hashed := current.HashedIndexes()
+		assignments := []string{metadata.DefaultColumn + " = ?"}
+		for _, index := range hashed {
+			assignments = append(assignments, metadata.QuoteIdent(index.HashedColumn())+" = ?")
+		}
+		base := fmt.Sprintf("UPDATE %s.%s SET %s WHERE ",
+			metadata.QuoteIdent(c.dbName), metadata.QuoteIdent(meta.TableName), strings.Join(assignments, ", "))
+		q := base + idEquals()
+
 		for _, doc := range params.Docs {
 			var b []byte
 
@@ -271,17 +283,16 @@ func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllPa
 
 			arg := must.NotFail(sjson.MarshalSingleValue(id))
 
+			keys, err := metadata.HashIndexKeys(doc, hashed)
+			if err != nil {
+				return err
+			}
+			args := append([]any{b}, keys...)
 			var stats sql.Result
-
-			stats, err = tx.ExecContext(ctx, q, b, string(arg), string(arg))
+			stats, err = tx.ExecContext(ctx, q, append(args, string(arg), string(arg))...)
 			if unknownColumn(err) {
 				// A table made before the generated column had its current name.
-				q = fmt.Sprintf(
-					`UPDATE %s.%s SET %s = ? WHERE %s = JSON_EXTRACT(?, '$')`,
-					metadata.QuoteIdent(c.dbName), metadata.QuoteIdent(meta.TableName),
-					metadata.DefaultColumn, metadata.IDColumn,
-				)
-				stats, err = tx.ExecContext(ctx, q, b, string(arg))
+				stats, err = tx.ExecContext(ctx, base+metadata.IDColumn+" = JSON_EXTRACT(?, '$')", append(args, string(arg))...)
 			}
 
 			if err != nil {
@@ -637,6 +648,9 @@ func (c *collection) Compact(ctx context.Context, params *backends.CompactParams
 	return new(backends.CompactResult), nil
 }
 
+// SupportsHashedIndexes reports that MySQL stores hashes alongside documents.
+func (c *collection) SupportsHashedIndexes() bool { return true }
+
 // SupportsPlanarIndexes reports that 2d index metadata is persisted.
 func (c *collection) SupportsPlanarIndexes() bool { return true }
 
@@ -699,6 +713,7 @@ func (c *collection) CreateIndexes(ctx context.Context, params *backends.CreateI
 				Descending: key.Descending,
 				Sphere2D:   key.Sphere2D,
 				Plane2D:    key.Plane2D,
+				Hashed:     key.Hashed,
 			}
 		}
 	}

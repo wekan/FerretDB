@@ -27,36 +27,39 @@ import (
 // prepareInsertStatement returns a statement and arguments for inserting the given documents.
 //
 // If capped is true, it returns a statement and arguments for inserting record IDs and documents.
-func prepareInsertStatement(schema, tableName string, capped bool, docs []*types.Document) (string, []any, error) {
+func prepareInsertStatement(schema, tableName string, capped bool, docs []*types.Document, hashed ...metadata.IndexInfo) (string, []any, error) {
 	var args []any
-	rows := make([]string, len(docs))
+	columns := []string{metadata.DefaultColumn}
+	if capped {
+		columns = []string{metadata.RecordIDColumn, metadata.DefaultColumn}
+	}
+	for _, index := range hashed {
+		columns = append(columns, metadata.QuoteIdent(index.HashedColumn()))
+	}
 
+	rows := make([]string, len(docs))
+	placeholders := "(" + strings.Repeat("?, ", len(columns)-1) + "?)"
 	for i, doc := range docs {
 		b, err := sjson.Marshal(doc)
 		if err != nil {
 			return "", nil, lazyerrors.Error(err)
 		}
-
 		if capped {
-			rows[i] = "(?, ?)"
-			args = append(args, doc.RecordID(), string(b))
-
-			continue
+			args = append(args, doc.RecordID())
 		}
-
-		rows[i] = "(?)"
 		args = append(args, string(b))
-	}
-
-	columns := metadata.DefaultColumn
-	if capped {
-		columns = strings.Join([]string{metadata.RecordIDColumn, metadata.DefaultColumn}, ", ")
+		keys, err := metadata.HashIndexKeys(doc, hashed)
+		if err != nil {
+			return "", nil, err
+		}
+		args = append(args, keys...)
+		rows[i] = placeholders
 	}
 
 	return fmt.Sprintf(
 		`INSERT INTO %s.%s (%s) VALUES %s`,
 		metadata.QuoteIdent(schema), metadata.QuoteIdent(tableName),
-		columns,
+		strings.Join(columns, ", "),
 		strings.Join(rows, ", "),
 	), args, nil
 }

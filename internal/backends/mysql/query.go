@@ -26,8 +26,8 @@ import (
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
 	"github.com/FerretDB/FerretDB/internal/util/lazyerrors"
-	"github.com/FerretDB/FerretDB/internal/util/sqlguard"
 	"github.com/FerretDB/FerretDB/internal/util/must"
+	"github.com/FerretDB/FerretDB/internal/util/sqlguard"
 )
 
 // selectParams contains params that specify how prepareSelectClause function will
@@ -881,6 +881,9 @@ func indexedFields(indexes metadata.Indexes) map[string]struct{} {
 
 	for _, index := range indexes {
 		for _, key := range index.Key {
+			if key.Hashed {
+				continue
+			}
 			if !strings.ContainsRune(key.Field, '.') {
 				res[key.Field] = struct{}{}
 			}

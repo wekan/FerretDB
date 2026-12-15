@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Build and maintain hashed indexes on MySQL.** Backfill BSON hash keys for
+  single-field and compound indexes and maintain them atomically with document
+  writes. Reject arrays along every indexed path during builds and writes.
+  by @xet7. Thanks to xet7.
+
 - **Use shared SQL hashed indexes inside logical filters.** Discover hashed
   equality conditions in nested `$and` and bounded `$or` branches, keeping
   every candidate when a disjunction does not constrain the hashed key.

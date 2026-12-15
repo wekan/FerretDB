@@ -62,9 +62,9 @@ newest push, and the platforms each test image publishes from its registry.
   indexes and uses them for eligible scalar equality and membership filters.
   Expand prefix planning beyond supported scalar equality and membership,
   and implement maintenance and lookups on the remaining backend paths.
-  MySQL can round-trip hashed key definitions internally. Add transactional
-  key storage, backfill, write maintenance, and collision-safe lookups before
-  enabling hashed index creation there.
+  MySQL builds and backfills native hashed indexes and maintains keys in the
+  document write transaction. Add collision-safe equality query planning,
+  and verify the lifecycle on MariaDB and other MySQL-compatible engines.
   The shared SQL catalog supports hash-key maintenance and direct scalar
   lookups, including bounded logical filters; verify hosted dialects and
   extend compound planning. PostgreSQL uses

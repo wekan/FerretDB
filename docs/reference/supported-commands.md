@@ -604,6 +604,11 @@ collisions before returning results. Indexed predicates can come from separate o
 `$and` clauses, or from small `$or` filters where every branch constrains the
 required index keys.
 
+MySQL supports creating, listing, maintaining, and dropping single-field
+and compound hashed indexes. Inserts and updates maintain hash keys in the
+document transaction. Equality queries still use ordinary planning.
+This lifecycle is verified on MySQL 8.4.
+
 The shared SQL catalog used by DuckDB, Turso, libSQL, Oracle, SQL Server,
 Firebird, and SAP HANA SQL also stores single-field and compound hashed
 indexes. Its query planner uses scalar equality, `$eq`, and small

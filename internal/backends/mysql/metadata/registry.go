@@ -24,6 +24,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/prometheus/client_golang/prometheus"
@@ -895,6 +896,36 @@ func (r *Registry) indexesCreate(ctx context.Context, p *fsql.DB, dbName, collec
 	}
 
 	created := make([]string, 0, len(indexes))
+	var createdIndexes, hashedIndexes []IndexInfo
+	var published bool
+	defer func() {
+		if published || len(hashedIndexes) == 0 {
+			return
+		}
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		// If COMMIT returned a connection error, check the durable catalog
+		// before dropping a physical index that might have been published.
+		var current *Collection
+		if err := p.InTransaction(cleanup, func(tx *fsql.Tx) error {
+			var err error
+			current, err = LockCollectionIndexes(cleanup, tx, dbName, c.TableName, true)
+			return err
+		}); err != nil {
+			return
+		}
+		for _, index := range createdIndexes {
+			if slices.ContainsFunc(current.Indexes, func(existing IndexInfo) bool { return existing.Index == index.Index }) {
+				continue
+			}
+			if index.hashed() {
+				_ = dropHashedIndex(cleanup, p, dbName, c.TableName, index)
+			} else {
+				q := fmt.Sprintf("DROP INDEX %s ON %s.%s", QuoteIdent(index.Index), QuoteIdent(dbName), QuoteIdent(c.TableName))
+				_, _ = p.ExecContext(cleanup, q)
+			}
+		}
+	}()
 
 	for _, index := range indexes {
 		if coll, ok := allIndexes[index.Name]; ok && coll == collectionName {
@@ -987,6 +1018,14 @@ func (r *Registry) indexesCreate(ctx context.Context, p *fsql.DB, dbName, collec
 		columns := make([]string, len(index.Key))
 
 		for i, key := range index.Key {
+			if key.Hashed {
+				column := index.HashedColumn()
+				if !slices.Contains(allColumns, column) {
+					adds = append(adds, "ADD COLUMN "+QuoteIdent(column)+" BIGINT")
+				}
+				columns[i] = QuoteIdent(column)
+				continue
+			}
 			columnName := SafeColumnName(key.Field)
 
 			// ensure that the column hasn't already been extracted
@@ -1019,7 +1058,7 @@ func (r *Registry) indexesCreate(ctx context.Context, p *fsql.DB, dbName, collec
 			}
 		}
 
-		if len(adds) > 0 {
+		if len(adds) > 0 && !index.hashed() {
 			q = fmt.Sprintf(
 				`ALTER TABLE %s.%s %s`,
 				QuoteIdent(dbName), QuoteIdent(c.TableName),
@@ -1039,7 +1078,18 @@ func (r *Registry) indexesCreate(ctx context.Context, p *fsql.DB, dbName, collec
 		// index keeps whole values: on prefixes, two different values would be
 		// duplicates.
 		if !index.Unique {
-			columns = PrefixedKeyColumns(columns)
+			var textColumns []string
+			for i, key := range index.Key {
+				if !key.Hashed {
+					textColumns = append(textColumns, columns[i])
+				}
+			}
+			textColumns = PrefixedKeyColumns(textColumns)
+			for i, key := range index.Key {
+				if !key.Hashed {
+					columns[i], textColumns = textColumns[0], textColumns[1:]
+				}
+			}
 		}
 
 		q = "CREATE "
@@ -1057,15 +1107,48 @@ func (r *Registry) indexesCreate(ctx context.Context, p *fsql.DB, dbName, collec
 			strings.Join(columns, ", "),
 		)
 
+		if index.hashed() {
+			adds = append(adds, fmt.Sprintf("ADD INDEX %s (%s)", QuoteIdent(index.Index), strings.Join(columns, ", ")))
+			q = fmt.Sprintf("ALTER TABLE %s.%s %s", QuoteIdent(dbName), QuoteIdent(c.TableName), strings.Join(adds, ", "))
+		}
+
 		if _, err = p.ExecContext(ctx, q); err != nil {
 			_ = r.indexesDrop(ctx, p, dbName, collectionName, created)
 			return lazyerrors.Error(err)
 		}
 
 		created = append(created, index.Name)
+		createdIndexes = append(createdIndexes, index)
+		if index.hashed() {
+			hashedIndexes = append(hashedIndexes, index)
+		}
 		c.Indexes = append(c.Indexes, index)
 		allIndexes[index.Name] = collectionName
 		allMySQLIndexes[index.Index] = collectionName
+	}
+
+	if len(hashedIndexes) != 0 {
+		var updated *Collection
+		err := p.InTransaction(ctx, func(tx *fsql.Tx) error {
+			var err error
+			updated, err = LockCollectionIndexes(ctx, tx, dbName, c.TableName, true)
+			if err != nil {
+				return err
+			}
+			if err := backfillHashedIndexes(ctx, tx, dbName, c.TableName, hashedIndexes); err != nil {
+				return err
+			}
+			updated.Indexes = append(updated.Indexes, createdIndexes...)
+			return storeCollectionIndexes(ctx, tx, dbName, updated)
+		})
+		if err != nil {
+			return err
+		}
+		published = true
+
+		r.colls[dbName][collectionName] = updated
+		r.ensureMultikey(ctx, p, dbName, c.TableName, updated.Indexes)
+		return nil
 	}
 
 	b, err := sjson.Marshal(c.marshal())
@@ -1129,12 +1212,17 @@ func (r *Registry) indexesDrop(ctx context.Context, p *fsql.DB, dbName, collecti
 		return nil
 	}
 
-	var dropped []IndexInfo
+	var dropped, droppedHashed []IndexInfo
 
 	// find the collection in the list of collections
 	for _, name := range indexNames {
 		i := slices.IndexFunc(c.Indexes, func(i IndexInfo) bool { return name == i.Name })
 		if i < 0 {
+			continue
+		}
+
+		if c.Indexes[i].hashed() {
+			droppedHashed = append(droppedHashed, c.Indexes[i])
 			continue
 		}
 
@@ -1153,6 +1241,31 @@ func (r *Registry) indexesDrop(ctx context.Context, p *fsql.DB, dbName, collecti
 
 		dropped = append(dropped, c.Indexes[i])
 		c.Indexes = slices.Delete(c.Indexes, i, i+1)
+	}
+
+	if len(droppedHashed) != 0 {
+		var updated *Collection
+		err := p.InTransaction(ctx, func(tx *fsql.Tx) error {
+			var err error
+			updated, err = LockCollectionIndexes(ctx, tx, dbName, c.TableName, true)
+			if err != nil {
+				return err
+			}
+			updated.Indexes = slices.DeleteFunc(updated.Indexes, func(index IndexInfo) bool {
+				return slices.Contains(indexNames, index.Name)
+			})
+			return storeCollectionIndexes(ctx, tx, dbName, updated)
+		})
+		if err != nil {
+			return err
+		}
+		r.colls[dbName][collectionName] = updated
+		for _, index := range droppedHashed {
+			if err := dropHashedIndex(ctx, p, dbName, c.TableName, index); err != nil {
+				return err
+			}
+		}
+		return r.dropMultikey(ctx, p, dbName, c.TableName, dropped, updated.Indexes)
 	}
 
 	if err := r.dropMultikey(ctx, p, dbName, c.TableName, dropped, c.Indexes); err != nil {

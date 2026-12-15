@@ -481,7 +481,7 @@ act_dist() {
 # number of parallel test workers; override with TEST_PARALLEL.
 cpu_count() { nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4; }
 
-# Integration tests use SQLite by default. Set TEST_POSTGRESQL_URL to use a dedicated PostgreSQL database.
+# Integration tests use SQLite by default. Set TEST_POSTGRESQL_URL or TEST_MYSQL_URL to use a dedicated SQL server.
 # -target-tls is REQUIRED (otherwise the client hits SCRAM auth with no
 # credentials and the run hangs). Certs live in build/certs/.
 #
@@ -497,6 +497,9 @@ run_integration() {
   if [ -n "${TEST_POSTGRESQL_URL:-}" ]; then
     backend=PostgreSQL
     args+=(-target-backend=ferretdb-postgresql -postgresql-url="$TEST_POSTGRESQL_URL")
+  elif [ -n "${TEST_MYSQL_URL:-}" ]; then
+    backend=MySQL
+    args+=(-target-backend=ferretdb-mysql -mysql-url="$TEST_MYSQL_URL")
   else
     rm -rf "$SQLITE_TEST_DIR"; mkdir -p "$SQLITE_TEST_DIR"
     args+=(-target-backend=ferretdb-sqlite -sqlite-url="file:../tmp/sqlite-tests/")
@@ -548,6 +551,9 @@ act_unit() {
   # FerretDB's own `task test-unit` builds with.
   info "Running unit tests (./internal/... ./cmd/..., -tags ferretdb_debug) ..."
   go test -count=1 -short -tags=ferretdb_debug ./internal/... ./cmd/... || return
+  if [ -n "${TEST_MYSQL_URL:-}" ]; then
+    go test -count=1 -tags=ferretdb_debug -run '^TestMySQLHashedIndexKeys$' ./internal/backends/mysql || return
+  fi
   if [ -n "${TEST_POSTGRESQL_URL:-}" ]; then
     go test -count=1 -tags=ferretdb_debug -run '^Test(ChangeJournalTransactions|PostgreSQLHashedKey)$' ./internal/backends/postgresql/metadata || return
     go test -count=1 -tags=ferretdb_debug -run '^Test(NativeVectorIndex|PostgreSQLHashedSearchPlan)$' ./internal/backends/postgresql

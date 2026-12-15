@@ -30,8 +30,8 @@ import (
 
 func TestCommandsHashedIndexes(t *testing.T) {
 	t.Parallel()
-	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
-		t.Skip("requires SQLite, PostgreSQL, or MongoDB")
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMySQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires SQLite, PostgreSQL, MySQL, or MongoDB")
 	}
 	ctx, collection := setup.Setup(t)
 	key := bson.D{{"nested.value", "hashed"}}
@@ -137,12 +137,17 @@ func TestCommandsHashedIndexes(t *testing.T) {
 	require.NoError(t, err)
 	_, err = collection.Indexes().CreateOne(ctx, model)
 	check(err)
+	_, err = collection.UpdateOne(ctx, id, bson.M{"$set": bson.M{"nested.value": int32(7)}})
+	require.NoError(t, err)
+	name, err = collection.Indexes().CreateOne(ctx, model)
+	require.NoError(t, err)
+	require.Equal(t, "hashed_value", name)
 }
 
 func TestCommandsCompoundHashedIndexes(t *testing.T) {
 	t.Parallel()
-	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
-		t.Skip("requires SQLite, PostgreSQL, or MongoDB")
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMySQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires SQLite, PostgreSQL, MySQL, or MongoDB")
 	}
 	ctx, collection := setup.Setup(t)
 	key := bson.D{{"tenant", int32(1)}, {"value", "hashed"}, {"rank", int32(-1)}}
