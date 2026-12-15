@@ -292,7 +292,7 @@ func (r *Registry) initCollections(ctx context.Context, dbName string, p *pgxpoo
 //
 // If the user is not authenticated, it returns error.
 func (r *Registry) DatabaseList(ctx context.Context) ([]string, error) {
-	_, err := r.getPool(ctx)
+	p, err := r.getPool(ctx)
 	if err != nil {
 		return nil, lazyerrors.Error(err)
 	}
@@ -301,6 +301,23 @@ func (r *Registry) DatabaseList(ctx context.Context) ([]string, error) {
 	defer r.rw.RUnlock()
 
 	res := maps.Keys(r.colls)
+	if !r.yugabyteDB && len(res) != 0 {
+		rows, err := p.Query(ctx, `SELECT n.nspname::text FROM pg_catalog.pg_class c
+			JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+			WHERE c.relname = $1 AND n.nspname::text = ANY($2)`, droppedDatabase, res)
+		if err != nil {
+			return nil, lazyerrors.Error(err)
+		}
+		dropped, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return nil, lazyerrors.Error(err)
+		}
+		invisible := make(map[string]bool, len(dropped))
+		for _, name := range dropped {
+			invisible[name] = true
+		}
+		res = slices.DeleteFunc(res, func(name string) bool { return invisible[name] })
+	}
 	sort.Strings(res)
 
 	return res, nil
@@ -419,13 +436,40 @@ func (r *Registry) databaseDrop(ctx context.Context, p *pgxpool.Pool, dbName str
 		return false, nil
 	}
 
-	q := fmt.Sprintf(
-		`DROP SCHEMA %s CASCADE`,
-		pgx.Identifier{dbName}.Sanitize(),
-	)
-
-	if _, err := p.Exec(ctx, q); err != nil {
-		return false, lazyerrors.Error(err)
+	drop := "DROP SCHEMA " + pgx.Identifier{dbName}.Sanitize() + " CASCADE"
+	if r.yugabyteDB {
+		if _, err := p.Exec(ctx, drop); err != nil {
+			return false, lazyerrors.Error(err)
+		}
+	} else {
+		var retained, dropped bool
+		err := pool.InTransaction(ctx, p, func(tx pgx.Tx) error {
+			if err := lockDatabaseJournalDDL(ctx, tx, dbName); err != nil {
+				return err
+			}
+			state := pgx.Identifier{dbName, databaseJournalState}.Sanitize()
+			archive := pgx.Identifier{dbName, retiredCollectionJournals}.Sanitize()
+			marker := pgx.Identifier{dbName, droppedDatabase}.Sanitize()
+			q := "SELECT to_regclass($1) IS NOT NULL OR to_regclass($2) IS NOT NULL, to_regclass($3) IS NOT NULL"
+			if err := tx.QueryRow(ctx, q, state, archive, marker).Scan(&retained, &dropped); err != nil {
+				return err
+			}
+			if dropped {
+				return nil
+			}
+			if retained {
+				return dropDatabaseWithHistory(ctx, tx, dbName)
+			}
+			_, err := tx.Exec(ctx, drop)
+			return err
+		})
+		if err != nil || dropped {
+			return false, err
+		}
+		if retained {
+			clear(db)
+			return true, nil
+		}
 	}
 
 	delete(r.colls, dbName)
@@ -602,6 +646,9 @@ func (r *Registry) collectionCreate(ctx context.Context, p *pgxpool.Pool, params
 			}
 			c.Indexes = Indexes{primaryIndex}
 			if _, err := tx.Exec(ctx, register, c); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, "DROP TABLE IF EXISTS "+pgx.Identifier{dbName, droppedDatabase}.Sanitize()); err != nil {
 				return err
 			}
 			if err := installDatabaseJournalTriggers(ctx, tx, dbName, tableName); err != nil {

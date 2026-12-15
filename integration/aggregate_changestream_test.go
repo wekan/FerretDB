@@ -548,8 +548,8 @@ func TestAggregateDatabaseCollectionLifecycle(t *testing.T) {
 
 func TestAggregateDatabaseDropChangeStreams(t *testing.T) {
 	t.Parallel()
-	if !setup.IsMongoDB(t) && !setup.IsSQLite(t) {
-		t.Skip("database-drop change streams require SQLite or MongoDB")
+	if !setup.IsMongoDB(t) && !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) {
+		t.Skip("database-drop change streams require SQLite, PostgreSQL, or MongoDB")
 	}
 
 	env := setup.SetupWithOpts(t, nil)

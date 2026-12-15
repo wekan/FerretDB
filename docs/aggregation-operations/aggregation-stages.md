@@ -357,15 +357,15 @@ mutation. A `createIndexes` event lists the indexes created by the batch in
 index. Failed index operations and requests that leave all indexes unchanged
 produce no index event.
 
-On SQLite, dropping a database emits a `drop` event for each collection,
+On SQLite and PostgreSQL, dropping a database emits a `drop` event for each collection,
 followed by `dropDatabase` and `invalidate` on a database watch. A watch on
 a dropped collection sees its own `drop` and `invalidate`. Earlier tokens
 can replay the terminal events. Use `startAfter` with the database invalidate
-token to watch the next incarnation of the database. SQLite keeps the
-bounded journal history internally and hides the dropped database from
+token to watch the next incarnation of the database. Both backends keep the
+bounded journal history internally and hide the dropped database from
 `listDatabases` until a collection is recreated.
 
-Database-drop events on PostgreSQL and deployment-wide watches remain pending.
+Deployment-wide watches remain pending.
 
 
 ```javascript
@@ -404,8 +404,8 @@ event and then `invalidate`. The cursor closes even if the pipeline filters
 out those events. Use `startAfter` with the invalidate token to watch the
 next collection created under the original name. Earlier tokens can replay
 the retired journal, including its terminal events. Each database retains
-the eight most recently retired journals. On SQLite this includes both
-collection and database journals. The stream polls the
+the eight most recently retired journals across collections and database
+incarnations. The stream polls the
 journal when waiting for a `getMore` batch.
 
 The SQLite and PostgreSQL integration suites verify Go driver reconnect and

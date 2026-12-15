@@ -43,6 +43,11 @@ func (db *database) OpenDatabaseChangeJournal(ctx context.Context) (backends.Cha
 	return db.r.OpenDatabaseJournal(ctx, db.name)
 }
 
+// OpenArchivedChangeJournal implements backends.ChangeJournalArchive.
+func (db *database) OpenArchivedChangeJournal(ctx context.Context, id string) (backends.ChangeJournal, string, error) {
+	return db.r.OpenArchivedJournal(ctx, db.name, backends.DatabaseChangeJournalNamespace, id)
+}
+
 // Collection implements backends.Database interface.
 func (db *database) Collection(name string) (backends.Collection, error) {
 	return newCollection(db.r, db.name, name), nil

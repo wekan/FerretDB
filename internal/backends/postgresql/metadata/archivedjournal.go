@@ -52,12 +52,17 @@ func retireCollectionJournal(ctx context.Context, tx pgx.Tx, dbName string, c *C
 	if err := next.reserve(ctx, tx); err != nil {
 		return false, err
 	}
+	return true, archiveJournal(ctx, tx, dbName, change.Name, id, next.id)
+}
+
+func archiveJournal(ctx context.Context, tx pgx.Tx, dbName, name, id, next string) error {
 	retired := pgx.Identifier{dbName, retiredCollectionJournals}.Sanitize()
+	table := changeJournalName(dbName, id)
 	q := "INSERT INTO " + retired + " (id, name, successor, final_seq) SELECT $1, $2, $3, total FROM " + table + " WHERE seq = 0"
-	if _, err := tx.Exec(ctx, q, id, change.Name, next.id); err != nil {
-		return false, err
+	if _, err := tx.Exec(ctx, q, id, name, next); err != nil {
+		return err
 	}
-	return true, pruneRetiredJournals(ctx, tx, dbName, retired)
+	return pruneRetiredJournals(ctx, tx, dbName, retired)
 }
 
 func pruneRetiredJournals(ctx context.Context, tx pgx.Tx, dbName, retired string) error {
@@ -90,7 +95,7 @@ func (r *Registry) OpenArchivedJournal(ctx context.Context, dbName, name, id str
 		return nil, "", err
 	}
 
-	journal := &changeJournal{pool: p, dbName: dbName, name: name, id: id, table: changeJournalName(dbName, id)}
+	journal := &changeJournal{pool: p, dbName: dbName, name: name, id: id, table: changeJournalName(dbName, id), databaseWide: name == backends.DatabaseChangeJournalNamespace}
 	var next string
 	err = p.QueryRow(ctx, "SELECT final_seq, successor FROM "+retired+" WHERE name = $1 AND id = $2", name, id).
 		Scan(&journal.position, &next)

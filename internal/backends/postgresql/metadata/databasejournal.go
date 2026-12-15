@@ -48,6 +48,9 @@ func (r *Registry) OpenDatabaseJournal(ctx context.Context, dbName string) (back
 		if err := lockDatabaseJournalDDL(ctx, tx, dbName); err != nil {
 			return err
 		}
+		if err := ensureRetiredJournals(ctx, tx, dbName); err != nil {
+			return err
+		}
 		id, err := databaseJournalID(ctx, tx, dbName)
 		if err != nil {
 			return err
@@ -166,4 +169,80 @@ func appendLifecycleEvent(ctx context.Context, tx pgx.Tx, id, dbName string, cha
 	 (old.seq <= event.seq - 10000 OR old.bytes <= event.bytes - 67108864)`, changeJournalName(dbName, id), fields, values)
 	_, err = tx.Exec(ctx, q, args...)
 	return err
+}
+
+const droppedDatabase = backends.ReservedPrefix + "dropped_database"
+
+func dropDatabaseWithHistory(ctx context.Context, tx pgx.Tx, dbName string) error {
+	metadata := pgx.Identifier{dbName, metadataTableName}.Sanitize()
+	rows, err := tx.Query(ctx, "SELECT "+DefaultColumn+" FROM "+metadata+" ORDER BY "+IDColumn)
+	if err != nil {
+		return err
+	}
+	collections, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Collection, error) {
+		var c Collection
+		err := row.Scan(&c)
+		return c, err
+	})
+	if err != nil {
+		return err
+	}
+
+	// Acquire all collection table locks before appending events. A writer can
+	// hold a collection lock while waiting for the database journal head.
+	for _, c := range collections {
+		source := pgx.Identifier{dbName, c.TableName}.Sanitize()
+		if _, err := tx.Exec(ctx, "DROP TABLE "+source+" CASCADE"); err != nil {
+			return err
+		}
+	}
+	for i := range collections {
+		c := &collections[i]
+		change := backends.CollectionChange{Operation: "drop", Name: c.Name, UUID: c.UUID}
+		retired, err := retireCollectionJournal(ctx, tx, dbName, c, change)
+		if err != nil {
+			return err
+		}
+		if retired {
+			if _, err := tx.Exec(ctx, "DROP FUNCTION "+changeJournalName(dbName, c.changeJournalID())+"()"); err != nil {
+				return err
+			}
+		}
+		if err := recordCollectionChange(ctx, tx, dbName, change); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(ctx, "DELETE FROM "+metadata); err != nil {
+		return err
+	}
+	if err := retireDatabaseJournal(ctx, tx, dbName); err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, "CREATE TABLE "+pgx.Identifier{dbName, droppedDatabase}.Sanitize()+" (marker integer)")
+	return err
+}
+
+func retireDatabaseJournal(ctx context.Context, tx pgx.Tx, dbName string) error {
+	id, err := databaseJournalID(ctx, tx, dbName)
+	if err != nil || id == "" {
+		return err
+	}
+	for _, operation := range []string{"dropDatabase", "invalidate"} {
+		if err := appendLifecycleEvent(ctx, tx, id, dbName, backends.CollectionChange{Operation: operation}, true); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(ctx, "DROP FUNCTION "+changeJournalName(dbName, id)+"()"); err != nil {
+		return err
+	}
+	next := &changeJournal{dbName: dbName, id: uuid.NewString(), databaseWide: true}
+	next.table = changeJournalName(dbName, next.id)
+	if err := next.create(ctx, tx); err != nil {
+		return err
+	}
+	state := pgx.Identifier{dbName, databaseJournalState}.Sanitize()
+	if _, err := tx.Exec(ctx, "UPDATE "+state+" SET id = $1 WHERE slot = 1", next.id); err != nil {
+		return err
+	}
+	return archiveJournal(ctx, tx, dbName, backends.DatabaseChangeJournalNamespace, id, next.id)
 }

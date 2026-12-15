@@ -279,7 +279,11 @@ func (j *changeJournal) Read(ctx context.Context, sequence int64, limit int) (ba
 func (j *changeJournal) collectionJournalScope(sequence int64, limit int) (string, string, []any, error) {
 	args := []any{sequence, limit}
 	if j.databaseWide {
-		return "TRUE", "FALSE", args, nil
+		state := pgx.Identifier{j.dbName, databaseJournalState}.Sanitize()
+		retired := pgx.Identifier{j.dbName, retiredCollectionJournals}.Sanitize()
+		closed := "EXISTS(SELECT 1 FROM " + retired + " WHERE id = $3 AND name = $4)"
+		valid := "EXISTS(SELECT 1 FROM " + state + " WHERE slot = 1 AND id = $3) OR " + closed
+		return valid, closed, append(args, j.id, backends.DatabaseChangeJournalNamespace), nil
 	}
 	key, err := sjson.MarshalSingleValue(j.name)
 	if err != nil {
