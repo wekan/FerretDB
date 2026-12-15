@@ -657,29 +657,13 @@ func TestProjectionMeta(t *testing.T) {
 	})
 }
 
-// TestProjectionOperatorStillUnsupported is the other half of the change: an
-// operator this handler does NOT implement must keep failing exactly as it did,
-// rather than being quietly ignored because the value happens to be a document.
-func TestProjectionOperatorStillUnsupported(t *testing.T) {
+func TestProjectionRejectsMultipleOperators(t *testing.T) {
 	t.Parallel()
 
-	for name, projection := range map[string]*types.Document{
-		"a plain sub-document": must.NotFail(types.NewDocument(
-			"v", must.NotFail(types.NewDocument("foo", int32(1))),
-		)),
-		"two operators in one value": must.NotFail(types.NewDocument(
-			"v", must.NotFail(types.NewDocument("$slice", int32(1), "$meta", "textScore")),
-		)),
-		"an empty document": must.NotFail(types.NewDocument(
-			"v", new(types.Document),
-		)),
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
+	expression := must.NotFail(types.NewDocument("$slice", int32(1), "$meta", "textScore"))
+	projection := must.NotFail(types.NewDocument("v", expression))
 
-			_, _, err := ValidateProjection(projection)
-			require.Error(t, err)
-			assert.Contains(t, err.Error(), "is not supported")
-		})
-	}
+	_, _, err := ValidateProjection(projection)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "is not supported")
 }

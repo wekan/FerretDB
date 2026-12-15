@@ -626,6 +626,7 @@ the missing `$group` accumulators and both MySQL/MariaDB blockers.
 | `$text` | — | ⚠️ partial (`filterTextOperator`): matches `$search` terms against the doc's string fields (recurses into sub-docs/arrays); multi-term OR, case-insensitive whole-word, `$caseSensitive`, quoted phrases, leading `-` negation. No stemming and it does not consult the text index; `$meta:"textScore"` IS produced now, counted from this same matching · `query_text_test.go` | ✅ᴰ (full-text-search guides) |
 | geospatial (`$near` / `$geoWithin` / `2dsphere` query) | — | ❌ | ✅ᴰ (DocumentDB; not sourced in FerretDB/main) |
 | **— Projection operators (`find`) —** | | | |
+| Nested inclusion and exclusion syntax | — | ✅ | |
 | Computed top-level fields using supported aggregation expressions | — | ✅ | |
 | fields, dot notation, `_id` inclusion/exclusion | ✅ | ✅ `common/projection.go` | ✅ᴰ |
 | `$` (positional) | — | ✅ `includeProjection` / `getPositionalProjection` | ✅ᴰ |

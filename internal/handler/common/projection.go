@@ -21,12 +21,57 @@ import (
 	"strings"
 	"time"
 
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
 	"github.com/FerretDB/FerretDB/internal/util/lazyerrors"
 	"github.com/FerretDB/FerretDB/internal/util/must"
 )
+
+type projectionField struct {
+	path  string
+	value any
+}
+
+// flattenProjection expands nested projection syntax into dotted paths while
+// preserving field order and duplicates for path conflict validation.
+func flattenProjection(fields []projectionField, prefix string, projection *types.Document) ([]projectionField, error) {
+	iter := projection.Iterator()
+	defer iter.Close()
+	for {
+		key, value, err := iter.Next()
+		if errors.Is(err, iterator.ErrIteratorDone) {
+			return fields, nil
+		}
+		if err != nil {
+			return nil, lazyerrors.Error(err)
+		}
+		if key == "" {
+			return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrEmptyFieldPath,
+				"FieldPath cannot be constructed with empty string", "projection")
+		}
+
+		path := prefix + key
+		nested, ok := value.(*types.Document)
+		if !ok || operators.IsOperator(nested) {
+			fields = append(fields, projectionField{path, value})
+			continue
+		}
+		if strings.HasSuffix(path, ".$") {
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrPositionalProjectionExpression,
+				"positional projection cannot be used with an expression or sub object")
+		}
+		if nested.Len() == 0 {
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrEmptySubProject,
+				"Invalid empty sub-projection: "+key)
+		}
+		fields, err = flattenProjection(fields, path+".", nested)
+		if err != nil {
+			return nil, err
+		}
+	}
+}
 
 // ValidateProjection check projection document.
 // Document fields could be either included or excluded but not both.
@@ -77,26 +122,12 @@ func ValidateProjection(projection *types.Document) (*types.Document, bool, erro
 		return nil
 	}
 
-	iter := projection.Iterator()
-	defer iter.Close()
-
-	for {
-		key, value, err := iter.Next()
-		if errors.Is(err, iterator.ErrIteratorDone) {
-			break
-		}
-
-		if err != nil {
-			return nil, false, lazyerrors.Error(err)
-		}
-
-		if key == "" {
-			return nil, false, handlererrors.NewCommandErrorMsgWithArgument(
-				handlererrors.ErrEmptyFieldPath,
-				"FieldPath cannot be constructed with empty string",
-				"projection",
-			)
-		}
+	fields, err := flattenProjection(nil, "", projection)
+	if err != nil {
+		return nil, false, err
+	}
+	for _, field := range fields {
+		key, value := field.path, field.value
 
 		positionalProjection := strings.HasSuffix(key, ".$")
 
@@ -248,7 +279,7 @@ func ValidateProjection(projection *types.Document) (*types.Document, bool, erro
 			return nil, false, lazyerrors.Errorf("unsupported operation %s %value (%T)", key, value, value)
 		}
 
-		if projection.Len() == 1 && key == "_id" {
+		if len(fields) == 1 && key == "_id" {
 			return validated, inclusionField, nil
 		}
 
@@ -397,31 +428,38 @@ func ProjectDocument(doc, projection, filter *types.Document, inclusion bool) (*
 		}
 	}
 
-	projectedWithoutID, err := projectDocumentWithoutID(doc, projection, filter, inclusion)
+	nestedID := slices.ContainsFunc(projection.Keys(), func(key string) bool {
+		return strings.HasPrefix(key, "_id.")
+	})
+	fields, err := projectDocumentFields(doc, projection, filter, inclusion, nestedID)
 	if err != nil {
 		return nil, err
 	}
 
-	for _, key := range projectedWithoutID.Keys() {
-		projected.Set(key, must.NotFail(projectedWithoutID.Get(key)))
+	if nestedID && !fields.Has("_id") {
+		projected.Remove("_id")
+	}
+	for _, key := range fields.Keys() {
+		projected.Set(key, must.NotFail(fields.Get(key)))
 	}
 
 	return projected, nil
 }
 
-// projectDocumentWithoutID applies projection to the copy of the document and returns projected document.
-// It ignores _id field in the projection.
-func projectDocumentWithoutID(doc *types.Document, projection, filter *types.Document, inclusion bool) (*types.Document, error) {
+// projectDocumentFields applies projection paths other than the exact _id field.
+func projectDocumentFields(doc *types.Document, projection, filter *types.Document, inclusion, nestedID bool) (*types.Document, error) {
 	projectionWithoutID := projection.DeepCopy()
 	projectionWithoutID.Remove("_id")
 
-	docWithoutID := doc.DeepCopy()
-	docWithoutID.Remove("_id")
+	source := doc.DeepCopy()
+	if !nestedID {
+		source.Remove("_id")
+	}
 
 	projected := types.MakeDocument(0)
 
 	if !inclusion {
-		projected = docWithoutID.DeepCopy()
+		projected = source.DeepCopy()
 	}
 
 	type elemMatchField struct {
@@ -467,7 +505,7 @@ func projectDocumentWithoutID(doc *types.Document, projection, filter *types.Doc
 				elemMatches = append(elemMatches, elemMatchField{path: path, condition: arg.(*types.Document)})
 				continue
 			}
-			if err = applyProjectionOperator(operator, arg, path, docWithoutID, projected, filter, inclusion); err != nil {
+			if err = applyProjectionOperator(operator, arg, path, source, projected, filter, inclusion); err != nil {
 				return nil, err
 			}
 
@@ -477,7 +515,7 @@ func projectDocumentWithoutID(doc *types.Document, projection, filter *types.Doc
 
 		case bool: // field: bool
 			if inclusion {
-				// inclusion projection copies the field on the path from docWithoutID to projected.
+				// inclusion projection copies the field on the path from source to projected.
 				position := -1
 				if path.Suffix() == "$" {
 					position, err = matchingPositionalIndex(doc, filter)
@@ -485,7 +523,7 @@ func projectDocumentWithoutID(doc *types.Document, projection, filter *types.Doc
 						return nil, err
 					}
 				}
-				if _, err = includeProjection(path, 0, docWithoutID, projected, position); err != nil {
+				if _, err = includeProjection(path, 0, source, projected, position); err != nil {
 					return nil, err
 				}
 
@@ -507,7 +545,7 @@ func projectDocumentWithoutID(doc *types.Document, projection, filter *types.Doc
 
 	// MongoDB appends fields projected with $elemMatch after the ordinary inclusions.
 	for _, match := range elemMatches {
-		if err := applyProjectionOperator(projectionElemMatch, match.condition, match.path, docWithoutID, projected, filter, inclusion); err != nil {
+		if err := applyProjectionOperator(projectionElemMatch, match.condition, match.path, source, projected, filter, inclusion); err != nil {
 			return nil, err
 		}
 	}

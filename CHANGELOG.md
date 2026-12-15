@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Use nested syntax in find projections.** Include or exclude embedded
+  fields with projections such as `{profile: {name: 1}}`. This also applies
+  to arrays of embedded documents and document-valued `_id` fields.
+  by @xet7. Thanks to xet7.
+
 - **Compute top-level fields in find projections.** Use supported aggregation
   expressions, field references and arrays in a find projection. Expressions
   can read input fields that the projection omits from the result.

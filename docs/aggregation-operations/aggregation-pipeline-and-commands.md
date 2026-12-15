@@ -4,6 +4,20 @@ sidebar_position: 1
 
 # Aggregation pipeline and commands
 
+## Nested fields in find projections
+
+Use a nested document to include or exclude fields inside an embedded
+document. These queries both return `profile.name` and omit `_id`.
+
+```js
+db.users.find({}, { _id: 0, profile: { name: 1 } })
+db.users.find({}, { _id: 0, 'profile.name': 1 })
+```
+
+A projection of `{profile: {phone: 0}}` omits `phone` and keeps the
+remaining fields. If `profile` contains an array of embedded documents,
+the inclusion or exclusion applies to each embedded document.
+
 ## Computed fields in find projections
 
 Use supported aggregation expressions as values for top-level output fields

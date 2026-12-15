@@ -380,3 +380,61 @@ func TestQueryComputedFindProjection(t *testing.T) {
 		})
 	}
 }
+
+func TestQueryNestedFindProjection(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	id := bson.D{{"a", int32(1)}, {"b", int32(2)}}
+	obj := bson.D{{"a", bson.D{{"x", int32(1)}, {"y", int32(2)}}}, {"b", int32(3)}}
+	arr := bson.A{bson.D{{"x", int32(1)}, {"y", int32(2)}}, bson.D{{"y", int32(3)}}, int32(9)}
+	_, err := collection.InsertOne(ctx, bson.D{{"_id", id}, {"obj", obj}, {"arr", arr}})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name       string
+		projection bson.D
+		want       bson.D
+	}{
+		{"NestedObject", bson.D{{"obj", bson.D{{"a", bson.D{{"x", 1}}}}}},
+			bson.D{{"_id", id}, {"obj", bson.D{{"a", bson.D{{"x", int32(1)}}}}}}},
+		{"NestedDottedKey", bson.D{{"obj", bson.D{{"a.x", 1}}}},
+			bson.D{{"_id", id}, {"obj", bson.D{{"a", bson.D{{"x", int32(1)}}}}}}},
+		{"NestedExclusion", bson.D{{"obj", bson.D{{"a.x", 0}}}},
+			bson.D{{"_id", id}, {"obj", bson.D{{"a", bson.D{{"y", int32(2)}}}, {"b", int32(3)}}}, {"arr", arr}}},
+		{"IncludeArrayFields", bson.D{{"arr", bson.D{{"x", 1}}}},
+			bson.D{{"_id", id}, {"arr", bson.A{bson.D{{"x", int32(1)}}, bson.D{}}}}},
+		{"ExcludeArrayFields", bson.D{{"arr", bson.D{{"x", 0}}}},
+			bson.D{{"_id", id}, {"obj", obj}, {"arr", bson.A{bson.D{{"y", int32(2)}}, bson.D{{"y", int32(3)}}, int32(9)}}}},
+		{"IncludeIDField", bson.D{{"_id", bson.D{{"b", 1}}}},
+			bson.D{{"_id", bson.D{{"b", int32(2)}}}}},
+		{"ExcludeIDField", bson.D{{"_id", bson.D{{"b", 0}}}},
+			bson.D{{"_id", bson.D{{"a", int32(1)}}}, {"obj", obj}, {"arr", arr}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got bson.D
+			require.NoError(t, collection.FindOne(ctx, bson.D{}, options.FindOne().SetProjection(tc.projection)).Decode(&got))
+			require.Equal(t, tc.want, got)
+		})
+	}
+
+	for _, tc := range []struct {
+		name       string
+		projection bson.D
+		code       int32
+		message    string
+	}{
+		{"MixedInclusion", bson.D{{"_id", bson.D{{"b", 0}}}, {"obj", 1}}, 31253, "Cannot do inclusion on field obj in exclusion projection"},
+		{"EmptyField", bson.D{{"obj", bson.D{{"", 1}}}}, 40352, "FieldPath cannot be constructed with empty string"},
+		{"EmptySubProjection", bson.D{{"obj", bson.D{{"a", bson.D{}}}}}, 51270, "Invalid empty sub-projection: a"},
+		{"PositionalSubProjection", bson.D{{"obj.$", bson.D{{"a", 1}}}}, 31271, "positional projection cannot be used with an expression or sub object"},
+		{"DuplicatePath", bson.D{{"obj", bson.D{{"a", 1}}}, {"obj.a", 1}}, 31250, "Path collision at obj.a"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := collection.Find(ctx, bson.D{}, options.Find().SetProjection(tc.projection))
+			var commandErr mongo.CommandError
+			require.ErrorAs(t, err, &commandErr)
+			require.Equal(t, tc.code, commandErr.Code)
+			require.Equal(t, tc.message, commandErr.Message)
+		})
+	}
+}
