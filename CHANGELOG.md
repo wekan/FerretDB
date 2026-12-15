@@ -6,6 +6,14 @@
 
 ### Fixed 🐛
 
+- **Resolve positional `$` from compound queries.** Conjunctions and
+  same-path equality disjunctions can supply the matching array index.
+  `$elemMatch` still binds all its conditions to one element. Separate
+  range predicates on a dotted array path can match different elements.
+  Negation-only
+  and explicit-index predicates no longer pick an unrelated element.
+  by @xet7. Thanks to xet7.
+
 - **Infer array values for positional upserts from conjunctions.** An exact
   array equality inside `$and` or alongside other predicates can seed the
   inserted document. Repeated and overlapping equality paths fail instead

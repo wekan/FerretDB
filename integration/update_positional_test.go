@@ -129,3 +129,65 @@ func TestUpdateDottedArraySelector(t *testing.T) {
 		require.Zero(t, count, field)
 	}
 }
+
+func TestUpdatePositionalLogicalMatch(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	logical := func(op string, filters ...bson.D) bson.D {
+		clauses := make(bson.A, len(filters))
+		for i, filter := range filters {
+			clauses[i] = filter
+		}
+		return bson.D{{op, clauses}}
+	}
+	a := bson.D{{"rows.a", 1}}
+	b := bson.D{{"rows.b", 1}}
+	active := bson.D{{"active", true}}
+	filters := []struct {
+		name   string
+		filter bson.D
+		index  int
+	}{
+		{"And", logical("$and", a, b), 1},
+		{"NestedAnd", logical("$and", active, logical("$and", b, a)), 1},
+		{"ImplicitAnd", bson.D{{"rows.a", 1}, {"rows.b", 1}}, 1},
+		{"ReverseImplicitAnd", bson.D{{"rows.b", 1}, {"rows.a", 1}}, 1},
+		{"OrDifferentPaths", logical("$or", b, a), -1},
+		{"OrWithScalar", logical("$or", active, b), -1},
+		{"ElemMatch", logical("$and", active, bson.D{{"rows", bson.M{"$elemMatch": bson.M{"a": 1, "b": 1}}}}), 2},
+		{"ExplicitIndex", bson.D{{"rows.1.b", 1}}, -1},
+		{"Negation", bson.D{{"rows.a", bson.M{"$ne": 99}}}, -1},
+		{"OrSameField", logical("$or", b, bson.D{{"rows.b", 0}}), 0},
+		{"ExpressionOrder", bson.D{{"rows.a", bson.M{"$gt": 0}}, {"rows.b", 1}}, 0},
+		{"Range", bson.D{{"rows.a", bson.M{"$gte": 1, "$lte": 0}}}, 0},
+	}
+	for i, tc := range filters {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := collection.InsertOne(ctx, bson.M{"_id": i, "active": true, "rows": bson.A{
+				bson.M{"a": 1, "b": 0}, bson.M{"a": 0, "b": 1}, bson.M{"a": 1, "b": 1},
+			}})
+			require.NoError(t, err)
+			filter := append(bson.D{{"_id", i}}, tc.filter...)
+			result, err := collection.UpdateOne(ctx, filter, bson.M{"$set": bson.M{"rows.$.selected": true}})
+			if tc.index >= 0 {
+				require.NoError(t, err)
+				require.EqualValues(t, 1, result.ModifiedCount)
+			} else {
+				var serverErr mongo.ServerError
+				require.ErrorAs(t, err, &serverErr)
+				require.True(t, serverErr.HasErrorCode(2), "%v", err)
+			}
+			var stored struct{ Rows []struct{ Selected bool } }
+			require.NoError(t, collection.FindOne(ctx, bson.M{"_id": i}).Decode(&stored))
+			require.Len(t, stored.Rows, 3)
+			for j, row := range stored.Rows {
+				require.Equal(t, j == tc.index, row.Selected, "row %d", j)
+			}
+		})
+	}
+	_, err := collection.UpdateOne(ctx, bson.M{"_id": 0, "rows.a": 1}, bson.M{"$set": bson.M{"rows.$.selected": false, "rows.0.selected": true}})
+	var conflict mongo.ServerError
+	require.ErrorAs(t, err, &conflict)
+	require.True(t, conflict.HasErrorCode(40), "%v", err)
+
+}

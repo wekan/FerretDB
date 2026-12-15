@@ -110,7 +110,7 @@ func filterDocumentPair(doc *types.Document, filterKey string, filterValue any) 
 		// of them ({"a.b": {$ne: 1}} matches when NO element's b is 1); any
 		// other operator holds when it holds for one. Each operator of the
 		// expression is quantified on its own, and the expression is their AND.
-		if len(docs) > 1 && hasNegationOperator(filterValue) {
+		if len(docs) > 1 && operators.IsOperator(filterValue) {
 			return filterQuantified(docs, filterKey, filterSuffix, filterValue)
 		}
 
@@ -1957,22 +1957,11 @@ func filterFieldExprElemMatch(doc *types.Document, filterKey, filterSuffix strin
 // negationOperators hold for a multi-valued path only when they hold for every value.
 var negationOperators = []string{"$ne", "$nin", "$not"}
 
-// hasNegationOperator reports whether expr is an operator expression with a negation.
-func hasNegationOperator(expr *types.Document) bool {
-	for _, k := range expr.Keys() {
-		if slices.Contains(negationOperators, k) {
-			return true
-		}
-	}
-
-	return false
-}
-
 // filterQuantified evaluates each operator of expr over docs - every value for a
 // negation, any value otherwise - and ANDs them. $options travels with $regex.
 func filterQuantified(docs []*types.Document, filterKey, filterSuffix string, expr *types.Document) (bool, error) {
 	for _, k := range expr.Keys() {
-		if k == "$options" {
+		if k == "$options" && expr.Has("$regex") {
 			continue
 		}
 

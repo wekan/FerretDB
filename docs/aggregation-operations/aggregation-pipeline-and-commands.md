@@ -387,6 +387,12 @@ the nested changes from the resulting before and after images.
 
 ### Update array elements with positional paths
 
+The original positional `$` updates one element found by the query. Use
+`$elemMatch` when several conditions must match the same element. Separate
+conjunctive predicates can match different elements. A negation by itself
+or a predicate that already names an explicit array index supplies no
+position for `$`.
+
 In modifier updates and `findAndModify`, `$[]` targets every element of
 an array and `$[identifier]` targets the elements that match a corresponding
 `arrayFilters` document. For example:

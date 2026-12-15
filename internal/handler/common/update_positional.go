@@ -15,9 +15,12 @@
 package common
 
 import (
+	"cmp"
+	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/lazyerrors"
@@ -67,6 +70,10 @@ func resolvePositional(doc, filter, update *types.Document) (*types.Document, er
 				return nil, err
 			}
 
+			if resolved.Has(k) {
+				return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrConflictingUpdateOperators,
+					"conflicting positional updates at '"+k+"'")
+			}
 			resolved.Set(k, value)
 		}
 
@@ -149,58 +156,158 @@ func resolvePositionalPath(doc, filter *types.Document, path string) (string, er
 	return strings.Join(segments, "."), nil
 }
 
-// positionalIndex is the index of the first element of the array at prefix
-// that satisfies the filter's conditions on that array: the conditions on
-// prefix itself and on paths under it, each element tried as if it were the
-// array's only one.
-func positionalIndex(doc, filter *types.Document, prefix string) (int, error) {
-	if filter == nil {
-		return 0, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, errPositionalNoMatch)
-	}
+type positionalPredicate struct {
+	key   string
+	value any
+	rank  int
+}
 
-	sub := must.NotFail(types.NewDocument())
+// MongoDB orders the positive match expressions by type and then by path.
+// Each matching conjunct can supply a position, so the last such predicate
+// supplies the index. $elemMatch itself remains a single predicate.
+var positionalPredicateOrder = []string{
+	"$elemMatch", "$size", "$eq", "$lte", "$lt", "$gt", "$gte", "$regex", "$mod",
+	"$exists", "$in", "$bitsAllSet", "$bitsAllClear", "$bitsAnySet", "$bitsAnyClear", "$type",
+}
 
+func positionalPredicates(filter *types.Document, prefix string) []positionalPredicate {
+	var candidates []positionalPredicate
 	for _, key := range filter.Keys() {
-		if key == prefix || strings.HasPrefix(key, prefix+".") {
-			sub.Set(key, must.NotFail(filter.Get(key)))
+		value := must.NotFail(filter.Get(key))
+		switch key {
+		case "$and", "$or":
+			clauses, ok := value.(*types.Array)
+			if !ok {
+				continue
+			}
+			if key == "$and" || clauses.Len() == 1 {
+				for i := 0; i < clauses.Len(); i++ {
+					if child, ok := must.NotFail(clauses.Get(i)).(*types.Document); ok {
+						candidates = append(candidates, positionalPredicates(child, prefix)...)
+					}
+				}
+			} else if field, values, ok := positionalOrEqualities(clauses); ok {
+				synthetic := must.NotFail(types.NewDocument(field, must.NotFail(types.NewDocument("$in", values))))
+				candidates = append(candidates, positionalPredicates(synthetic, prefix)...)
+			}
+			continue
+		}
+
+		if key != prefix {
+			suffix, ok := strings.CutPrefix(key, prefix+".")
+			index, _, _ := strings.Cut(suffix, ".")
+			if !ok || parsePositionalIndex(index) {
+				continue
+			}
+		}
+		switch expr := value.(type) {
+		case *types.Document:
+			if operators.IsOperator(expr) {
+				for _, op := range expr.Keys() {
+					rank := slices.Index(positionalPredicateOrder, op)
+					if rank < 0 || op == "$exists" && must.NotFail(expr.Get(op)) == false {
+						continue
+					}
+					single := must.NotFail(types.NewDocument(op, must.NotFail(expr.Get(op))))
+					if op == "$regex" && expr.Has("$options") {
+						single.Set("$options", must.NotFail(expr.Get("$options")))
+					}
+					candidates = append(candidates, positionalPredicate{key: key, value: single, rank: rank})
+				}
+				continue
+			}
+		case types.Regex:
+			candidates = append(candidates, positionalPredicate{key: key, value: value, rank: slices.Index(positionalPredicateOrder, "$regex")})
+			continue
+		}
+		candidates = append(candidates, positionalPredicate{key: key, value: value, rank: slices.Index(positionalPredicateOrder, "$eq")})
+	}
+	return candidates
+}
+
+func parsePositionalIndex(segment string) bool {
+	if segment == "" || len(segment) > 1 && segment[0] == '0' {
+		return false
+	}
+	for i := range len(segment) {
+		if segment[i] < '0' || segment[i] > '9' {
+			return false
 		}
 	}
+	return true
+}
 
-	if sub.Len() == 0 {
+// An OR of equalities on the same path can supply a position through the
+// equivalent IN predicate. Other disjunctions do not supply a match key.
+func positionalOrEqualities(clauses *types.Array) (string, *types.Array, bool) {
+	values := types.MakeArray(clauses.Len())
+	var field string
+	for i := 0; i < clauses.Len(); i++ {
+		doc, ok := must.NotFail(clauses.Get(i)).(*types.Document)
+		if !ok || doc.Len() != 1 {
+			return "", nil, false
+		}
+		key := doc.Keys()[0]
+		if strings.HasPrefix(key, "$") || i > 0 && key != field {
+			return "", nil, false
+		}
+		value := must.NotFail(doc.Get(key))
+		if expr, ok := value.(*types.Document); ok && operators.IsOperator(expr) {
+			var err error
+			if expr.Len() != 1 {
+				return "", nil, false
+			}
+			value, err = expr.Get("$eq")
+			if err != nil {
+				return "", nil, false
+			}
+		} else if _, regex := value.(types.Regex); regex {
+			return "", nil, false
+		}
+		field = key
+		values.Append(value)
+	}
+	return field, values, values.Len() != 0
+}
+
+func positionalIndex(doc, filter *types.Document, prefix string) (int, error) {
+	noMatch := func() (int, error) {
 		return 0, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, errPositionalNoMatch)
 	}
-
+	candidates := positionalPredicates(filter, prefix)
+	if len(candidates) == 0 {
+		return noMatch()
+	}
 	path, err := types.NewPathFromString(prefix)
 	if err != nil {
-		return 0, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, errPositionalNoMatch)
+		return noMatch()
 	}
-
-	v, err := doc.GetByPath(path)
-	if err != nil {
-		return 0, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, errPositionalNoMatch)
-	}
-
-	arr, ok := v.(*types.Array)
+	value, _ := doc.GetByPath(path)
+	arr, ok := value.(*types.Array)
 	if !ok {
-		return 0, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, errPositionalNoMatch)
+		return noMatch()
 	}
-
-	for i := 0; i < arr.Len(); i++ {
-		probe := doc.DeepCopy()
-
-		if err = probe.SetByPath(path, must.NotFail(types.NewArray(must.NotFail(arr.Get(i))))); err != nil {
-			return 0, lazyerrors.Error(err)
+	slices.SortStableFunc(candidates, func(a, b positionalPredicate) int {
+		if n := cmp.Compare(a.rank, b.rank); n != 0 {
+			return n
 		}
-
-		matched, err := FilterDocument(probe, sub)
-		if err != nil {
-			return 0, lazyerrors.Error(err)
-		}
-
-		if matched {
-			return i, nil
+		return strings.Compare(a.key, b.key)
+	})
+	probe := doc.DeepCopy()
+	for j := len(candidates) - 1; j >= 0; j-- {
+		candidate := candidates[j]
+		for i := 0; i < arr.Len(); i++ {
+			if err := probe.SetByPath(path, must.NotFail(types.NewArray(must.NotFail(arr.Get(i))))); err != nil {
+				return 0, lazyerrors.Error(err)
+			}
+			matched, err := filterDocumentPair(probe, candidate.key, candidate.value)
+			if err != nil {
+				return 0, lazyerrors.Error(err)
+			}
+			if matched {
+				return i, nil
+			}
 		}
 	}
-
-	return 0, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, errPositionalNoMatch)
+	return noMatch()
 }
