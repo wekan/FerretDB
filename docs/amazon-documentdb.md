@@ -84,7 +84,9 @@ From the FerretDB repository, run the proxy tests with:
 
 The mock TLS endpoint verifies upstream CA trust and a wire-protocol round trip.
 The suite also exercises DocumentDB 5.0 vector query translation, including
-BSON values passed through unchanged outside the translated stage. The 8.0
+BSON values passed through unchanged outside the translated stage in both
+regular and debug builds. Proxy response logging reads the status directly
+from raw BSON so it can forward fields supported only by the upstream. The 8.0
 configuration uses native AWS syntax. If a client sends BSON subtype 9
 query vectors, add `--proxy-documentdb8` to the proxy command so FerretDB
 converts them to AWS numeric arrays. Use only one DocumentDB translation

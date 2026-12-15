@@ -33,6 +33,21 @@ import (
 	"github.com/FerretDB/FerretDB/integration/shareddata"
 )
 
+func TestQueryUnsupportedCommandBSON(t *testing.T) {
+	t.Parallel()
+	setup.SkipForMongoDB(t, "native FerretDB BSON decoding error")
+	s := setup.SetupWithOpts(t, nil)
+	db := s.Collection.Database()
+
+	err := db.RunCommand(s.Ctx, bson.D{{Key: "ping", Value: 1}, {Key: "comment", Value: primitive.MinKey{}}}).Err()
+	var commandErr mongo.CommandError
+	require.ErrorAs(t, err, &commandErr)
+	require.Equal(t, "FailedToParse", commandErr.Name)
+	require.Contains(t, commandErr.Message, "MinKey")
+
+	require.NoError(t, db.RunCommand(s.Ctx, bson.D{{Key: "ping", Value: 1}}).Err())
+}
+
 func TestQueryBadFindType(t *testing.T) {
 	t.Parallel()
 	s := setup.SetupWithOpts(t, nil)

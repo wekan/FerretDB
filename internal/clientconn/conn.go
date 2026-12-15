@@ -33,6 +33,7 @@ import (
 
 	"github.com/FerretDB/wire"
 	"github.com/pmezard/go-difflib/difflib"
+	mongobson "go.mongodb.org/mongo-driver/v2/bson"
 	"go.opentelemetry.io/otel"
 	otelattribute "go.opentelemetry.io/otel/attribute"
 	otelcodes "go.opentelemetry.io/otel/codes"
@@ -269,6 +270,8 @@ func (c *conn) run(ctx context.Context) (err error) {
 		var resBody wire.MsgBody
 
 		// TODO https://github.com/FerretDB/FerretDB/issues/2412
+		// Read the wire frame here. Native routing decodes the BSON it handles,
+		// while proxy routing can forward BSON that only the upstream supports.
 		reqHeader, reqBody, err = wire.ReadMessage(bufr)
 		if err != nil {
 			return
@@ -448,10 +451,13 @@ func (c *conn) route(connCtx context.Context, reqHeader *wire.MsgHeader, reqBody
 
 		resHeader.OpCode = wire.OpCodeMsg
 
-		// decoded successfully already in [run] [wire.ReadMessage] [UnmarshalBinaryNocopy] [check]
-		doc := must.NotFail(msg.Section0())
-
-		document, err = bson.ToDocument(doc)
+		doc, decodeErr := msg.Section0()
+		if decodeErr != nil {
+			err = handlererrors.NewCommandError(handlererrors.ErrFailedToParse, decodeErr)
+		} else {
+			command = doc.Command()
+			document, err = bson.ToDocument(doc)
+		}
 
 		if err == nil {
 			comment, _ := common.GetOptionalParam(document, "comment", "")
@@ -465,8 +471,6 @@ func (c *conn) route(connCtx context.Context, reqHeader *wire.MsgHeader, reqBody
 		}
 
 		connCtx, span = otel.Tracer("").Start(connCtx, "")
-
-		command = doc.Command()
 
 		if err == nil {
 			// do not store typed nil in interface, it makes it non-nil
@@ -643,21 +647,12 @@ func (c *conn) logResponse(ctx context.Context, who string, resHeader *wire.MsgH
 	level := slog.LevelDebug
 
 	if resHeader.OpCode == wire.OpCodeMsg {
-		doc := must.NotFail(must.NotFail(resBody.(*wire.OpMsg).RawDocument()).Decode())
-
-		var ok bool
-
-		v := doc.Get("ok")
-		switch v := v.(type) {
-		case float64:
-			ok = v == 1
-		case int32:
-			ok = v == 1
-		case int64:
-			ok = v == 1
-		}
-
-		if !ok {
+		raw := resBody.(*wire.OpMsg).Section0Raw()
+		ok := mongobson.Raw(raw).Lookup("ok")
+		f, _ := ok.DoubleOK()
+		i32, _ := ok.Int32OK()
+		i64, _ := ok.Int64OK()
+		if f != 1 && i32 != 1 && i64 != 1 {
 			level = slog.LevelWarn
 		}
 	}

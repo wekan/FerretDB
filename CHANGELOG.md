@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Preserve upstream BSON types in proxy requests in debug builds, including
+  during DocumentDB vector rewrites. Return a command error for unsupported
+  BSON in native requests.
+
 - Spill document buffers to disk for `$rankFusion` and `$scoreFusion`,
   honoring `allowDiskUse` and reporting spills in execution statistics.
 

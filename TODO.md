@@ -12,9 +12,6 @@ newest push, and the platforms each test image publishes from its registry.
 - **Extended JSON:** add wrappers for MinKey, MaxKey, Undefined, Code, Code
   with Scope, Symbol, and DBPointer when those BSON types can round-trip
   through the native wire codec and storage.
-  Cover opaque BSON in DocumentDB proxy requests with the debug wire codec.
-  The existing DocumentDB 5 preservation test reaches a MinKey decode error
-  before the proxy can rewrite the request in a debug build.
 
 - **Expression parity:** extend constant folding beyond the supported
   arithmetic, trigonometric, comparison, string, type, size and conversion

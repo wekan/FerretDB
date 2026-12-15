@@ -21,20 +21,14 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/FerretDB/wire"
 	"github.com/FerretDB/wire/wirebson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 
 	"github.com/FerretDB/FerretDB/internal/types"
-	"github.com/FerretDB/FerretDB/internal/util/debugbuild"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
 	"github.com/FerretDB/FerretDB/internal/util/lazyerrors"
 	"github.com/FerretDB/FerretDB/internal/util/must"
 )
-
-func init() {
-	wire.Debug = debugbuild.Enabled
-}
 
 // DocumentSize returns the BSON encoding size without materializing a wire document.
 func DocumentSize(doc *types.Document) int64 {

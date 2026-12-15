@@ -18,6 +18,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/tls"
+	"encoding/binary"
 	"encoding/pem"
 	"math"
 	"net/http"
@@ -141,16 +142,25 @@ func TestDocumentDB5PreservesOtherBSON(t *testing.T) {
 			{Key: "$db", Value: "test"},
 		})
 		require.NoError(t, err)
-		msg, err := wire.NewOpMsg(wirebson.RawDocument(raw))
-		require.NoError(t, err)
-		msg.Flags = wire.OpMsgFlags(wire.OpMsgExhaustAllowed)
-		forwarded, err := rewriteDocumentDBVector(msg, DocumentDB5)
+		// Parse the raw wire body as a server would, including opaque BSON in
+		// both the command and its nested pipeline.
+		// Four flag bytes followed by a section of kind 0.
+		body := append(make([]byte, 5), raw...)
+		binary.LittleEndian.PutUint32(body, uint32(wire.OpMsgExhaustAllowed))
+		var msg wire.OpMsg
+		require.NoError(t, msg.UnmarshalBinaryNocopy(body))
+		require.Equal(t, wire.OpMsgFlags(wire.OpMsgExhaustAllowed), msg.Flags)
+		forwarded, err := rewriteDocumentDBVector(&msg, DocumentDB5)
 		require.NoError(t, err)
 		if len(pipeline) == 1 {
-			require.Same(t, msg, forwarded)
+			require.Same(t, &msg, forwarded)
 			continue
 		}
-		out := mongobson.Raw(forwarded.Section0Raw())
+		outBody, err := forwarded.MarshalBinary()
+		require.NoError(t, err)
+		var received wire.OpMsg
+		require.NoError(t, received.UnmarshalBinaryNocopy(outBody))
+		out := mongobson.Raw(received.Section0Raw())
 		in := mongobson.Raw(raw)
 		require.Equal(t, msg.Flags, forwarded.Flags)
 		require.Equal(t, in.Lookup("comment"), out.Lookup("comment"))
