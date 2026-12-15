@@ -139,7 +139,7 @@ func (o *caseConv) Process(doc *types.Document) (any, error) {
 		return nil, err
 	}
 
-	s, err := coerceCaseString(v)
+	s, err := coerceExpressionString(v)
 	if err != nil {
 		return nil, err
 	}
@@ -155,8 +155,8 @@ func (o *caseConv) Process(doc *types.Document) (any, error) {
 	}, s), nil
 }
 
-// coerceCaseString applies the string coercion used by the case operators.
-func coerceCaseString(value any) (string, error) {
+// coerceExpressionString applies MongoDB string coercion for string expressions.
+func coerceExpressionString(value any) (string, error) {
 	switch value := value.(type) {
 	case types.NullType:
 		return "", nil
@@ -167,10 +167,16 @@ func coerceCaseString(value any) (string, error) {
 	case int64:
 		return strconv.FormatInt(value, 10), nil
 	case float64:
-		if math.IsInf(value, 1) {
+		switch {
+		case math.IsInf(value, 1):
 			return "inf", nil
+		case math.IsInf(value, -1):
+			return "-inf", nil
+		case math.IsNaN(value):
+			return "nan", nil
+		default:
+			return strconv.FormatFloat(value, 'g', 6, 64), nil
 		}
-		return strconv.FormatFloat(value, 'g', 6, 64), nil
 	case time.Time:
 		return value.UTC().Format(isoDateLayout), nil
 	case types.Timestamp:
@@ -348,90 +354,118 @@ func newSubstrCP(args ...any) (Operator, error) {
 
 // Process implements Operator interface.
 func (o *substr) Process(doc *types.Document) (any, error) {
-	strVal, err := evaluateExpression(o.args[0], doc)
+	values := [3]any{}
+	for i, arg := range o.args {
+		value, err := EvaluateExpressionPreservingMissing(arg, doc)
+		if err != nil {
+			return nil, err
+		}
+		values[i] = value
+	}
+
+	input := values[0]
+	if input == nil {
+		input = types.Null
+	}
+	s, err := coerceExpressionString(input)
 	if err != nil {
 		return nil, err
-	}
-
-	s, isNull, isString := stringValue(strVal)
-	if isNull {
-		return "", nil
-	}
-
-	if !isString {
-		return nil, stringTypeError(o.name, strVal)
-	}
-
-	start, err := o.intArg(o.args[1], doc)
-	if err != nil {
-		return nil, err
-	}
-
-	length, err := o.intArg(o.args[2], doc)
-	if err != nil {
-		return nil, err
-	}
-
-	if start < 0 {
-		return "", nil
-	}
-
-	if start > int64(len(s)) {
-		return "", nil
 	}
 
 	if o.codePoints {
+		start, err := substrCodePointBound(values[1], "starting index", 34450, 34451)
+		if err != nil {
+			return nil, err
+		}
+		length, err := substrCodePointBound(values[2], "length", 34452, 34453)
+		if err != nil {
+			return nil, err
+		}
+		if length < 0 {
+			return nil, handlererrors.NewCommandErrorMsg(34454, "$substrCP: length must be a nonnegative integer.")
+		}
+		if start < 0 {
+			return nil, handlererrors.NewCommandErrorMsg(34455, "$substrCP: the starting index must be nonnegative integer.")
+		}
 		return substrCodePoints(s, start, length)
 	}
 
-	return substrBytes(s, start, length), nil
+	for i, field := range []struct {
+		name string
+		code handlererrors.ErrorCode
+	}{{"starting index", 16034}, {"length", 16035}} {
+		if !numberValue(values[i+1]) {
+			return nil, substrBoundTypeError("$substrBytes", field.name, field.code, values[i+1])
+		}
+	}
+	start, err := substrByteBound(values[1])
+	if err != nil {
+		return nil, err
+	}
+	if start < 0 {
+		return nil, handlererrors.NewCommandErrorMsg(50752,
+			fmt.Sprintf("$substrBytes:  starting index must be non-negative (got: %d)", start))
+	}
+	length, err := substrByteBound(values[2])
+	if err != nil {
+		return nil, err
+	}
+	return substrBytes(s, start, length)
 }
 
-// intArg evaluates arg and returns it as an int64, requiring a whole numeric value.
-func (o *substr) intArg(arg any, doc *types.Document) (int64, error) {
-	v, err := evaluateExpression(arg, doc)
-	if err != nil {
-		return 0, err
+func substrBoundTypeError(operator, name string, code handlererrors.ErrorCode, value any) error {
+	alias := "missing"
+	if value != nil {
+		alias = handlerparams.AliasFromType(value)
 	}
+	return handlererrors.NewCommandErrorMsg(code,
+		fmt.Sprintf("%s: %s must be a numeric type (is BSON type %s)", operator, name, alias))
+}
 
-	if isNullValue(v) {
-		return 0, nil
+func substrCodePointBound(value any, name string, typeCode, rangeCode handlererrors.ErrorCode) (int64, error) {
+	if !numberValue(value) {
+		return 0, substrBoundTypeError("$substrCP", name, typeCode, value)
 	}
-
-	n, err := handlerparams.GetWholeNumberParam(v)
-	if err != nil {
-		return 0, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrTypeMismatch,
-			fmt.Sprintf("%s requires numeric starting and length arguments, found: %s", o.name, handlerparams.AliasFromType(v)),
-			o.name,
-		)
+	n, err := handlerparams.GetWholeNumberParam(value)
+	if err != nil || n < math.MinInt32 || n > math.MaxInt32 {
+		return 0, handlererrors.NewCommandErrorMsg(rangeCode,
+			fmt.Sprintf("$substrCP: %s cannot be represented as a 32-bit integral value: %s", name, types.FormatAnyValue(value)))
 	}
-
 	return n, nil
 }
 
-// substrBytes returns the byte-offset substring of s starting at start with the
-// given length; a negative length means the rest of the string.
-func substrBytes(s string, start, length int64) string {
-	if start >= int64(len(s)) {
-		return ""
-	}
-
-	end := len(s)
-	startInt, err := strconv.Atoi(strconv.FormatInt(start, 10))
-	if err != nil {
-		return ""
-	}
-	if length >= 0 && length < int64(end-startInt) {
-		lengthInt, convErr := strconv.Atoi(strconv.FormatInt(length, 10))
-		if convErr != nil {
-			return s[startInt:]
+// substrByteBound truncates doubles toward zero after checking their range.
+func substrByteBound(value any) (int64, error) {
+	switch n := value.(type) {
+	case int32:
+		return int64(n), nil
+	case int64:
+		return n, nil
+	case float64:
+		if n >= math.MinInt64 && n < -float64(math.MinInt64) {
+			return int64(n), nil
 		}
-
-		end = startInt + lengthInt
 	}
+	return 0, handlererrors.NewCommandErrorMsg(31109,
+		fmt.Sprintf("Can't coerce out of range value %s to long", types.FormatAnyValue(value)))
+}
 
-	return s[startInt:end]
+func substrBytes(s string, start, length int64) (string, error) {
+	if start >= int64(len(s)) {
+		return "", nil
+	}
+	begin := int(start)
+	end := len(s)
+	if length >= 0 && length < int64(end-begin) {
+		end = begin + int(length)
+	}
+	if isUTF8Continuation(s[begin]) {
+		return "", handlererrors.NewCommandErrorMsg(28656, "$substrBytes:  Invalid range, starting index is a UTF-8 continuation byte.")
+	}
+	if end < len(s) && isUTF8Continuation(s[end]) {
+		return "", handlererrors.NewCommandErrorMsg(28657, "$substrBytes:  Invalid range, ending index is in the middle of a UTF-8 character.")
+	}
+	return s[begin:end], nil
 }
 
 // isUTF8Continuation reports whether b begins with the UTF-8 continuation prefix.
@@ -462,7 +496,7 @@ func substrCodePoints(s string, start, length int64) (string, error) {
 	}
 
 	end := offset
-	for i := int64(0); (length < 0 || i < length) && end < len(s); i++ {
+	for i := int64(0); i < length && end < len(s); i++ {
 		width, err := substrCodePointWidth(s[end], 34458, 34459)
 		if err != nil {
 			return "", err

@@ -6,6 +6,12 @@
 
 ### Fixed
 
+- **Match MongoDB 8.0 substring arguments.** `$substr`, `$substrBytes`,
+  and `$substrCP` coerce supported inputs to strings and report MongoDB
+  errors for invalid numeric bounds. Byte substrings reject offsets inside
+  UTF-8 characters and accept fractional bounds by truncating toward zero.
+  by @xet7. Thanks to xet7.
+
 - **Match MongoDB 8.0 code-point operations on malformed UTF-8.**
   `$strLenCP` counts non-continuation bytes, `$indexOfCP` checks the
   full input for unexpected continuation bytes, and `$substrCP` preserves

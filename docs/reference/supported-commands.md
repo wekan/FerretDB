@@ -554,9 +554,9 @@ before any document matches.
 | `$strcasecmp`             | ✅     | Supported |
 | `$strLenBytes`            | ✅     | Constant operands are evaluated before reading documents. |
 | `$strLenCP`               | ✅     | Constant operands are evaluated before reading documents. Counts non-continuation bytes, including when a string contains malformed UTF-8. |
-| `$substr`                 | ✅     | Supported |
-| `$substrBytes`            | ✅     | Supported |
-| `$substrCP`               | ✅     | Preserves the original bytes and checks each code-point boundary it traverses for unexpected continuation bytes and invalid lead-byte widths. |
+| `$substr`                 | ✅     | Alias for `$substrBytes`. |
+| `$substrBytes`            | ✅     | Coerces supported inputs to strings. Numeric bounds truncate toward zero. A negative length takes the rest of the string. The start and end offsets cannot point to UTF-8 continuation bytes. |
+| `$substrCP`               | ✅     | Coerces supported inputs to strings. Start and length must be nonnegative integral 32-bit values. Preserves input bytes and checks the code-point boundaries it traverses. |
 | `$subtract` (arithmetic)  | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1453) |
 | `$subtract` (date)        | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1460) |
 | `$sum` (accumulator)      | ✅️    |                                                           |

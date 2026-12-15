@@ -456,3 +456,59 @@ func TestAggregateCodePointMalformedUTF8(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateSubstringArguments(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.D{{"_id", 1}, {"start", 1}, {"text", "éa"}})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name, operator string
+		args           bson.A
+		want           any
+		code           int32
+	}{
+		{"byteNumberInput", "$substrBytes", bson.A{12345, 1, 2}, "23", 0},
+		{"codePointNumberInput", "$substrCP", bson.A{12345, "$start", 2}, "23", 0},
+		{"negativeInfinityInput", "$substrBytes", bson.A{math.Inf(-1), 0, 4}, "-inf", 0},
+		{"nanInput", "$substrCP", bson.A{math.NaN(), 0, 3}, "nan", 0},
+		{"dateInput", "$substrCP", bson.A{primitive.DateTime(0), 0, 10}, "1970-01-01", 0},
+		{"nullInput", "$substrBytes", bson.A{nil, 0, 2}, "", 0},
+		{"missingInput", "$substrCP", bson.A{"$missing", 0, 2}, "", 0},
+		{"invalidInput", "$substrBytes", bson.A{true, 0, 2}, nil, 16007},
+		{"byteFraction", "$substrBytes", bson.A{"abc", 1.9, 1.9}, "b", 0},
+		{"byteNegativeLength", "$substr", bson.A{"$text", 2, -1}, "a", 0},
+		{"byteNegativeStart", "$substr", bson.A{"$text", -1, 1}, nil, 50752},
+		{"byteNullStart", "$substrBytes", bson.A{"$text", nil, 1}, nil, 16034},
+		{"byteNullLength", "$substrBytes", bson.A{"$text", 0, nil}, nil, 16035},
+		{"byteOutOfRangeDouble", "$substrBytes", bson.A{"abc", 1e30, 1}, nil, 31109},
+		{"byteContinuationStart", "$substr", bson.A{"$text", "$start", 1}, nil, 28656},
+		{"byteContinuationEnd", "$substrBytes", bson.A{"$text", 0, "$start"}, nil, 28657},
+		{"codePointFractionStart", "$substrCP", bson.A{"abc", 1.5, 1}, nil, 34451},
+		{"codePointFractionLength", "$substrCP", bson.A{"abc", 0, 1.5}, nil, 34453},
+		{"codePointWideStart", "$substrCP", bson.A{"abc", int64(1) << 31, 1}, nil, 34451},
+		{"codePointNullStart", "$substrCP", bson.A{"abc", nil, 1}, nil, 34450},
+		{"codePointMissingLength", "$substrCP", bson.A{"abc", 0, "$missing"}, nil, 34452},
+		{"codePointNegativeLength", "$substrCP", bson.A{"abc", 0, -1}, nil, 34454},
+		{"codePointNegativeStart", "$substrCP", bson.A{"abc", -1, 1}, nil, 34455},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cursor, err := collection.Aggregate(ctx, bson.A{
+				bson.D{{"$project", bson.D{{"_id", false}, {"result", bson.D{{tc.operator, tc.args}}}}}},
+			})
+			var rows []bson.D
+			if err == nil {
+				err = cursor.All(ctx, &rows)
+			}
+			if tc.code != 0 {
+				var commandErr mongo.CommandError
+				require.ErrorAs(t, err, &commandErr)
+				require.Equal(t, tc.code, commandErr.Code)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, []bson.D{{{"result", tc.want}}}, rows)
+		})
+	}
+}

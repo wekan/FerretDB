@@ -41,11 +41,13 @@ func TestConversionBounds(t *testing.T) {
 	})
 
 	t.Run("SubstringFractionRejected", func(t *testing.T) {
-		op, err := newSubstrBytesOp("abc", 1.5, int32(1))
+		op, err := newSubstrCP("abc", 1.5, int32(1))
 		require.NoError(t, err)
 
 		_, err = op.Process(doc)
-		require.Error(t, err)
+		var commandErr *handlererrors.CommandError
+		require.ErrorAs(t, err, &commandErr)
+		require.Equal(t, handlererrors.ErrorCode(34451), commandErr.Code())
 	})
 
 	t.Run("IndexLargeBounds", func(t *testing.T) {
