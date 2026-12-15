@@ -6,6 +6,7 @@
 
 - Push eligible nested `$and` vector prefilters into ordinary SQLite
   and PostgreSQL queries, including vector searches inside `$unionWith`.
+  Verify filtering before the vector limit against both live backends.
 
 - Defer document-dependent `$mergeObjects` validation in aggregation
   `$expr` matches until a document reaches the filter.

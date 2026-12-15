@@ -146,7 +146,8 @@ newest push, and the platforms each test image publishes from its registry.
   Extend native ANN to other backends. Extend filter
   acceleration beyond SQLite and PostgreSQL and the persistent catalog to
   collections without a UUID. Verify lifecycle
-  and ranking across backends.
+  and ranking across backends. Exact nested conjunction ranking is covered
+  on SQLite and PostgreSQL. Verify the native ANN path with pgvector.
 - **Replica sets and sharding:** implement actual multi-node topology,
   replication, elections and failover, then shard routing and distribution
   with integration tests for node and network failures.

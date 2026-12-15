@@ -258,8 +258,8 @@ func TestAggregateVectorSearchIndexedPrefilter(t *testing.T) {
 	ctx, coll := setup.Setup(t)
 	_, err := coll.InsertMany(ctx, []any{
 		bson.M{"_id": "blocked", "tenant": "private", "access": bson.M{"tenant": "private"}, "embedding": bson.A{1, 0}},
-		bson.M{"_id": "array-tenant", "tenant": bson.A{"public", "shared"}, "access": bson.A{bson.M{"tenant": "public"}}, "embedding": bson.A{2, 1}},
-		bson.M{"_id": "scalar-tenant", "tenant": "public", "access": bson.M{"tenant": "public"}, "embedding": bson.A{1, 1}},
+		bson.M{"_id": "array-tenant", "active": false, "tenant": bson.A{"public", "shared"}, "access": bson.A{bson.M{"tenant": "public"}}, "embedding": bson.A{2, 1}},
+		bson.M{"_id": "scalar-tenant", "active": true, "tenant": "public", "access": bson.M{"tenant": "public"}, "embedding": bson.A{1, 1}},
 		bson.M{"_id": "invalid-vector", "tenant": "public", "access": bson.M{"tenant": "public"}, "embedding": bson.A{1}},
 		bson.M{"_id": "missing-access", "embedding": bson.A{1, 0}},
 		bson.M{"_id": "denied-access", "access": bson.A{bson.M{"tenant": "private"}}, "embedding": bson.A{1, 0}},
@@ -267,6 +267,7 @@ func TestAggregateVectorSearchIndexedPrefilter(t *testing.T) {
 	require.NoError(t, err)
 	_, err = coll.Indexes().CreateMany(ctx, []mongo.IndexModel{
 		{Keys: bson.D{{"tenant", 1}}},
+		{Keys: bson.D{{"active", 1}}},
 		{Keys: bson.D{{"access.tenant", 1}}},
 	})
 	require.NoError(t, err)
@@ -277,6 +278,7 @@ func TestAggregateVectorSearchIndexedPrefilter(t *testing.T) {
 			"definition": bson.M{"fields": bson.A{
 				bson.M{"type": "vector", "path": "embedding", "numDimensions": 2, "similarity": "cosine"},
 				bson.M{"type": "filter", "path": "tenant"},
+				bson.M{"type": "filter", "path": "active"},
 				bson.M{"type": "filter", "path": "access.tenant"},
 			}},
 		}}},
@@ -333,6 +335,15 @@ func TestAggregateVectorSearchIndexedPrefilter(t *testing.T) {
 		require.Equal(t, "array-tenant", hits[0]["_id"])
 		require.Equal(t, search(source, "", filter), search(source, "embedding_by_tenant", filter))
 	}
+
+	// The strongest tenant match fails the second predicate. A filter
+	// applied after the vector limit would incorrectly return no document.
+	active := bson.M{"$and": bson.A{bson.M{"tenant": "public"}, bson.M{"active": true}}}
+	hits := search(coll, "embedding_by_tenant", active)
+	require.Len(t, hits, 1)
+	require.Equal(t, hits, search(coll, "", active))
+	require.Equal(t, "scalar-tenant", hits[0]["_id"])
+	require.Equal(t, []bson.M{{"_id": "source"}, hits[0]}, search(source, "embedding_by_tenant", active))
 
 }
 
