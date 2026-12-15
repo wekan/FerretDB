@@ -84,5 +84,10 @@ db.temperature.createIndex(
 );
 ```
 
-SQLite supports metadata equality, range, type, membership, existence, and planar
-`$geoWithin` predicates using `$box`, `$center`, or `$polygon`, including `$and` and `$or` combinations of those predicates.
+SQLite supports metadata equality, range, type, membership, existence, and
+`$geoWithin` predicates, including `$and` and `$or` combinations. Use `$box`,
+`$center`, or `$polygon` for planar regions.
+
+Use `$centerSphere` for circular filters on longitude and latitude. Supply the
+radius in radians. FerretDB matches legacy coordinate pairs and GeoJSON
+`Point` values.

@@ -288,12 +288,14 @@ func TestTimeSeriesPartialTTL(t *testing.T) {
 	polygon := bson.D{{"$geoWithin", bson.D{{"$polygon", bson.A{
 		bson.A{50, 0}, bson.A{60, 0}, bson.A{60, 5}, bson.A{55, 5}, bson.A{55, 10}, bson.A{50, 10},
 	}}}}}
+	sphere := bson.D{{"$geoWithin", bson.D{{"$centerSphere", bson.A{bson.A{179, 0}, 0.06}}}}}
 	filter := bson.D{{"$or", bson.A{
 		bson.D{{"sensor.policy", "short"}},
 		bson.D{{"sensor.policy", bson.D{{"$in", bson.A{"temporary", "ephemeral"}}}}},
 		bson.D{{"sensor.location", box}},
 		bson.D{{"sensor.location", circle}},
 		bson.D{{"sensor.location", polygon}},
+		bson.D{{"sensor.location", sphere}},
 	}}}
 	var cmdErr mongo.CommandError
 	for _, test := range []struct {
@@ -342,6 +344,8 @@ func TestTimeSeriesPartialTTL(t *testing.T) {
 		bson.D{{"_id", 7}, {"t", old}, {"sensor", bson.D{{"location", bson.A{34, 4}}}}, {"label", "keep"}},
 		bson.D{{"_id", 7}, {"t", old}, {"sensor", bson.D{{"location", bson.A{52, 8}}}}, {"label", "expired"}},
 		bson.D{{"_id", 7}, {"t", old}, {"sensor", bson.D{{"location", bson.A{58, 8}}}}, {"label", "keep"}},
+		bson.D{{"_id", 7}, {"t", old}, {"sensor", bson.D{{"location", bson.A{-179, 0}}}}, {"label", "expired"}},
+		bson.D{{"_id", 7}, {"t", old}, {"sensor", bson.D{{"location", bson.A{-170, 0}}}}, {"label", "keep"}},
 		bson.D{{"_id", 7}, {"t", future}, {"sensor", bson.D{{"policy", "short"}}}, {"label", "keep"}},
 	})
 	require.NoError(t, err)
@@ -353,7 +357,7 @@ func TestTimeSeriesPartialTTL(t *testing.T) {
 	require.NoError(t, err)
 	var docs []bson.D
 	require.NoError(t, remaining.All(ctx, &docs))
-	require.Len(t, docs, 5)
+	require.Len(t, docs, 6)
 }
 
 func TestGeoWithinPlanarCenter(t *testing.T) {
@@ -414,5 +418,34 @@ func TestGeoWithinPlanarPolygon(t *testing.T) {
 	}
 	require.ElementsMatch(t, []string{"inside", "several"}, ids)
 	_, err = collection.Find(ctx, filter(polygon[:2]))
+	require.Error(t, err)
+}
+
+func TestGeoWithinSphericalCenter(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertMany(ctx, []any{
+		bson.D{{"_id", "legacy"}, {"location", bson.A{-179, 0}}},
+		bson.D{{"_id", "geojson"}, {"location", bson.D{{"type", "Point"}, {"coordinates", bson.A{178, 1}}}}},
+		bson.D{{"_id", "outside"}, {"location", bson.A{-170, 0}}},
+		bson.D{{"_id", "missing"}},
+	})
+	require.NoError(t, err)
+
+	filter := func(radius float64) bson.D {
+		return bson.D{{"location", bson.D{{"$geoWithin", bson.D{{"$centerSphere", bson.A{bson.A{179, 0}, radius}}}}}}}
+	}
+	cursor, err := collection.Find(ctx, filter(0.06))
+	require.NoError(t, err)
+	var results []struct {
+		ID string `bson:"_id"`
+	}
+	require.NoError(t, cursor.All(ctx, &results))
+	var ids []string
+	for _, result := range results {
+		ids = append(ids, result.ID)
+	}
+	require.ElementsMatch(t, []string{"legacy", "geojson"}, ids)
+	_, err = collection.Find(ctx, filter(-1))
 	require.Error(t, err)
 }

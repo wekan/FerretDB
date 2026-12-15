@@ -21,7 +21,10 @@ import (
 	"github.com/FerretDB/FerretDB/internal/types"
 )
 
-type geoWithinRegion func(x, y float64) bool
+type geoWithinRegion struct {
+	test      func(x, y float64) bool
+	spherical bool
+}
 
 // ValidateGeoWithin validates the supported planar regions.
 func ValidateGeoWithin(value any) error {
@@ -32,7 +35,7 @@ func ValidateGeoWithin(value any) error {
 func parseGeoWithin(value any) (geoWithinRegion, error) {
 	doc, ok := value.(*types.Document)
 	if !ok || doc.Len() != 1 {
-		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue,
+		return geoWithinRegion{}, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue,
 			"$geoWithin requires a single supported geometry")
 	}
 
@@ -43,7 +46,7 @@ func parseGeoWithin(value any) (geoWithinRegion, error) {
 	}
 	pair, ok := arg.(*types.Array)
 	if !ok || pair.Len() != 2 {
-		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue,
+		return geoWithinRegion{}, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue,
 			"$geoWithin requires two arguments for "+key)
 	}
 	first, _ := pair.Get(0)
@@ -54,27 +57,53 @@ func parseGeoWithin(value any) (geoWithinRegion, error) {
 		case "$box":
 			x2, y2, ok := geoWithinPoint(second)
 			if ok {
-				return func(px, py float64) bool {
+				return geoWithinRegion{test: func(px, py float64) bool {
 					return px >= min(x, x2) && px <= max(x, x2) && py >= min(y, y2) && py <= max(y, y2)
-				}, nil
+				}}, nil
 			}
 		case "$center":
 			radius := planarCoordinate(second)
 			if radius >= 0 && !math.IsInf(radius, 0) {
-				return func(px, py float64) bool {
+				return geoWithinRegion{test: func(px, py float64) bool {
 					return math.Hypot(px-x, py-y) <= radius
-				}, nil
+				}}, nil
+			}
+		case "$centerSphere":
+			radius := planarCoordinate(second)
+			if validSphericalCoordinates(x, y) && radius >= 0 && !math.IsInf(radius, 0) {
+				return sphericalGeoWithinCircle(x, y, radius), nil
 			}
 		}
 	}
 
-	return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "invalid $geoWithin geometry "+key)
+	return geoWithinRegion{}, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "invalid $geoWithin geometry "+key)
+}
+
+func validSphericalCoordinates(lon, lat float64) bool {
+	return math.Abs(lon) <= 180 && math.Abs(lat) <= 90
+}
+
+func sphericalGeoWithinCircle(lon, lat, radius float64) geoWithinRegion {
+	const radians = math.Pi / 180
+	centerLat := lat * radians
+	centerCos := math.Cos(centerLat)
+	return geoWithinRegion{spherical: true, test: func(pointLon, pointLat float64) bool {
+		if !validSphericalCoordinates(pointLon, pointLat) {
+			return false
+		}
+		dLat := (pointLat - lat) * radians
+		dLon := math.Remainder(pointLon-lon, 360) * radians
+		sinLat, sinLon := math.Sin(dLat/2), math.Sin(dLon/2)
+		h := sinLat*sinLat + centerCos*math.Cos(pointLat*radians)*sinLon*sinLon
+		angle := 2 * math.Asin(math.Sqrt(min(1, max(0, h))))
+		return angle <= radius
+	}}
 }
 
 func parseGeoWithinPolygon(value any) (geoWithinRegion, error) {
 	array, ok := value.(*types.Array)
 	if !ok || array.Len() < 3 {
-		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue,
+		return geoWithinRegion{}, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue,
 			"$polygon requires at least three finite coordinate pairs")
 	}
 
@@ -84,13 +113,13 @@ func parseGeoWithinPolygon(value any) (geoWithinRegion, error) {
 		point, _ := array.Get(i)
 		x, y, ok := geoWithinPoint(point)
 		if !ok {
-			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue,
+			return geoWithinRegion{}, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue,
 				"$polygon vertices must be finite coordinate pairs")
 		}
 		vertices[i] = vertex{x, y}
 	}
 
-	return func(x, y float64) bool {
+	return geoWithinRegion{test: func(x, y float64) bool {
 		inside := false
 		prior := vertices[len(vertices)-1]
 		for _, next := range vertices {
@@ -110,7 +139,7 @@ func parseGeoWithinPolygon(value any) (geoWithinRegion, error) {
 			prior = next
 		}
 		return inside
-	}, nil
+	}}, nil
 }
 
 func geoWithinPoint(value any) (float64, float64, bool) {
@@ -136,14 +165,26 @@ func geoWithinPoint(value any) (float64, float64, bool) {
 	return x, y, !math.IsNaN(x) && !math.IsNaN(y) && !math.IsInf(x, 0) && !math.IsInf(y, 0)
 }
 
+func (region geoWithinRegion) point(value any) (float64, float64, bool) {
+	if region.spherical {
+		if doc, ok := value.(*types.Document); ok {
+			kind, _ := doc.Get("type")
+			if kind == "Point" {
+				value, _ = doc.Get("coordinates")
+			}
+		}
+	}
+	return geoWithinPoint(value)
+}
+
 func (region geoWithinRegion) contains(value any) bool {
-	if x, y, ok := geoWithinPoint(value); ok {
-		return region(x, y)
+	if x, y, ok := region.point(value); ok {
+		return region.test(x, y)
 	}
 	if array, ok := value.(*types.Array); ok {
 		for i := 0; i < array.Len(); i++ {
 			point, _ := array.Get(i)
-			if x, y, ok := geoWithinPoint(point); ok && region(x, y) {
+			if x, y, ok := region.point(point); ok && region.test(x, y) {
 				return true
 			}
 		}

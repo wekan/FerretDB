@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Support spherical `$geoWithin` circles for points.** Use `$centerSphere`
+  with coordinate pairs and GeoJSON Point values in queries and SQLite
+  time-series partial TTL filters.
+  by @xet7. Thanks to xet7.
+
 - **Support planar `$geoWithin` polygons in filters.** Use `$polygon` in
   queries and SQLite time-series partial TTL filters.
   by @xet7. Thanks to xet7.
