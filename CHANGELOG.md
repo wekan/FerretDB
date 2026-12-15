@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Reject conflicting and duplicate `$project` paths with MongoDB collision
+  errors. Apply nested inclusions, exclusions, and computed document fields
+  alongside dotted projection paths.
+
 - Validate `$project` paths and nested projection objects before folding
   expressions. Match MongoDB's errors for empty sub-projections and invalid
   paths while accepting permitted dollar-prefixed names and names ending in a

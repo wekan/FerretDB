@@ -1410,3 +1410,52 @@ func TestAggregateAssignmentPathConflicts(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateProjectPathCollisions(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	for _, tc := range []struct {
+		name, message string
+		spec          bson.D
+		code          int32
+	}{
+		{"ParentFirst", "Path collision at a.b remaining portion b", bson.D{{"a", 1}, {"a.b", 1}}, 31249},
+		{"ChildFirst", "Path collision at a", bson.D{{"a.b", 1}, {"a", 1}}, 31250},
+		{"Duplicate", "Path collision at a", bson.D{{"a", 1}, {"a", 1}}, 31250},
+		{"NestedAndDotted", "Path collision at a.b", bson.D{{"a", bson.D{{"b", 1}}}, {"a.b", 1}}, 31250},
+		{"DottedAndNested", "Path collision at b", bson.D{{"a.b", 1}, {"a", bson.D{{"b", 1}}}}, 31250},
+		{"DeepPrefix", "Path collision at a.b.c remaining portion b.c", bson.D{{"a.b", 1}, {"a.b.c", 1}}, 31249},
+		{"NestedBranchUnderLeaf", "Path collision at a", bson.D{{"a", 1}, {"a", bson.D{{"b", 1}}}}, 31250},
+		{"ComputedLeaf", "Path collision at a.c remaining portion c", bson.D{
+			{"a", bson.D{{"$literal", bson.D{{"b", 1}}}}}, {"a.c", 1},
+		}, 31249},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := collection.Aggregate(ctx, bson.A{bson.D{{"$project", tc.spec}}})
+			var cmdErr mongo.CommandError
+			require.ErrorAs(t, err, &cmdErr)
+			require.Equal(t, tc.code, cmdErr.Code)
+			require.Equal(t, "Invalid $project :: caused by :: "+tc.message, cmdErr.Message)
+		})
+	}
+
+	_, err := collection.InsertOne(ctx, bson.M{"_id": 1, "a": bson.M{"b": 1, "c": 2, "d": 3}})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name string
+		spec bson.D
+		want bson.M
+	}{
+		{"Include", bson.D{{"_id", 0}, {"a.b", 1}, {"a", bson.D{{"c", 1}}}}, bson.M{"b": int32(1), "c": int32(2)}},
+		{"Exclude", bson.D{{"_id", 0}, {"a.b", 0}, {"a", bson.D{{"c", 0}}}}, bson.M{"d": int32(3)}},
+		{"Compute", bson.D{{"_id", 0}, {"a.b", 1}, {"a", bson.D{{"c", "$a.d"}}}}, bson.M{"b": int32(1), "c": int32(3)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cursor, err := collection.Aggregate(ctx, bson.A{bson.D{{"$project", tc.spec}}})
+			require.NoError(t, err)
+			var rows []bson.M
+			require.NoError(t, cursor.All(ctx, &rows))
+			require.Equal(t, []bson.M{{"a": tc.want}}, rows)
+		})
+	}
+}

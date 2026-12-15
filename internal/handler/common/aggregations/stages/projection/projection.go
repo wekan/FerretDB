@@ -30,9 +30,16 @@ import (
 	"github.com/FerretDB/FerretDB/internal/util/must"
 )
 
-// ValidatePaths checks projection field names and sub-projection shapes without
-// evaluating expressions.
+// ValidatePaths checks projection field names, sub-projection shapes, and
+// overlapping paths without evaluating expressions.
 func ValidatePaths(spec *types.Document) error {
+	return make(projectionPaths).validate(spec, "", nil)
+}
+
+// A nil child is a leaf. A non-nil child can contain more projected fields.
+type projectionPaths map[string]projectionPaths
+
+func (paths projectionPaths) validate(spec *types.Document, prefix string, flattened *types.Document) error {
 	iter := spec.Iterator()
 	defer iter.Close()
 
@@ -60,13 +67,49 @@ func ValidatePaths(spec *types.Document) error {
 		if code, message := aggregations.FieldPathError(key); message != "" {
 			return projectPathError(code, message)
 		}
-		if isObject && (nested.Len() != 1 || !operators.IsOperator(nested)) {
-			if err := ValidatePaths(nested); err != nil {
+		subProjection := isObject && (nested.Len() != 1 || !operators.IsOperator(nested))
+		child, err := paths.add(key, subProjection)
+		if err != nil {
+			return err
+		}
+		if subProjection {
+			if err := child.validate(nested, prefix+key+".", flattened); err != nil {
 				return err
 			}
+		} else if flattened != nil {
+			flattened.Set(prefix+key, value)
 		}
 	}
 	return nil
+}
+
+func (paths projectionPaths) add(path string, branch bool) (projectionPaths, error) {
+	_, tail, _ := strings.Cut(path, ".")
+	for rest := path; ; {
+		part, next, hasNext := strings.Cut(rest, ".")
+		child, exists := paths[part]
+		if !hasNext {
+			if exists && (child == nil || !branch) {
+				return nil, projectPathError(handlererrors.ErrUnsetPathOverwrite, "Path collision at "+path)
+			}
+			if !exists {
+				if branch {
+					child = make(projectionPaths)
+				}
+				paths[part] = child
+			}
+			return child, nil
+		}
+		if exists && child == nil {
+			return nil, projectPathError(handlererrors.ErrUnsetPathCollision,
+				"Path collision at "+path+" remaining portion "+tail)
+		}
+		if !exists {
+			child = make(projectionPaths)
+			paths[part] = child
+		}
+		paths, rest = child, next
+	}
 }
 
 func projectPathError(code handlererrors.ErrorCode, message string) error {
@@ -99,13 +142,14 @@ func ValidateProjection(projection *types.Document) (*types.Document, bool, erro
 		)
 	}
 
-	if err := ValidatePaths(projection); err != nil {
+	flattened := types.MakeDocument(projection.Len())
+	if err := make(projectionPaths).validate(projection, "", flattened); err != nil {
 		return nil, false, err
 	}
 
 	var projectionVal *bool
 
-	iter := projection.Iterator()
+	iter := flattened.Iterator()
 	defer iter.Close()
 
 	for {
@@ -169,7 +213,7 @@ func ValidateProjection(projection *types.Document) (*types.Document, bool, erro
 			return nil, false, lazyerrors.Errorf("unsupported operation %s %value (%T)", key, value, value)
 		}
 
-		if projection.Len() == 1 && key == "_id" {
+		if flattened.Len() == 1 && key == "_id" {
 			return validated, result, nil
 		}
 
@@ -325,7 +369,9 @@ func projectDocumentWithoutID(doc *types.Document, projection *types.Document, i
 		switch value := value.(type) { // found in the projection
 		case *types.Document: // field: { $elemMatch: { field2: value }}
 			if !operators.IsOperator(value) {
-				projected.Set(key, types.CopyValue(value))
+				if err := projected.SetByPath(path, types.CopyValue(value)); err != nil {
+					return nil, err
+				}
 				break
 			}
 
@@ -338,7 +384,9 @@ func projectDocumentWithoutID(doc *types.Document, projection *types.Document, i
 				return nil, err
 			}
 			if v != nil {
-				projected.Set(key, types.CopyValue(v))
+				if err := projected.SetByPath(path, types.CopyValue(v)); err != nil {
+					return nil, err
+				}
 			}
 
 		case *types.Array, string:
@@ -347,7 +395,9 @@ func projectDocumentWithoutID(doc *types.Document, projection *types.Document, i
 				return nil, processOperatorError(err)
 			}
 			if computed != nil {
-				projected.Set(key, types.CopyValue(computed))
+				if err := projected.SetByPath(path, types.CopyValue(computed)); err != nil {
+					return nil, err
+				}
 			}
 
 		case types.Binary, types.ObjectID,
