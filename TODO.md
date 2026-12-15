@@ -14,7 +14,7 @@ newest push, and the platforms each test image publishes from its registry.
   operators and the supported array, date extraction, arithmetic and conversion
   expressions.
   Match which string operators MongoDB folds, including when evaluation errors
-  surface. Support
+  surface. Check constant folding for the bitwise operators. Support
   `$$CLUSTER_TIME`, `$$SEARCH_META`, and `$$USER_ROLES`.
   Role expressions depend on a role catalog and authenticated role lookup.
 

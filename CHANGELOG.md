@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Evaluate bitwise aggregation expressions.** Support `$bitAnd`, `$bitOr`,
+  `$bitXor` and `$bitNot` on BSON integers and longs, including mixed widths
+  and null operands.
+  by @xet7. Thanks to xet7.
+
 - **Fold constant date conversions.** Optimize `$dateFromParts`,
   `$dateFromString`, `$dateToParts` and `$dateToString` when their operands
   are document-independent, including their optional fallback expressions.

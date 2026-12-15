@@ -433,6 +433,10 @@ before any document matches.
 | `$binarySize`             | ✅     | Supported |
 | `$bottom`                 | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1467) |
 | `$bottomN`                | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1467) |
+| `$bitAnd`                  | ✅     | BSON int and long operands |
+| `$bitNot`                  | ✅     | BSON int and long operands |
+| `$bitOr`                   | ✅     | BSON int and long operands |
+| `$bitXor`                  | ✅     | BSON int and long operands |
 | `$bsonSize`               | ✅     | Supported |
 | `$ceil`                   | ✅     | Supported |
 | `$cmp`                    | ✅     | Supported |
