@@ -17,9 +17,11 @@ package integration
 import (
 	"math"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
 
@@ -252,6 +254,33 @@ func TestCommandsCompoundHashedIndexes(t *testing.T) {
 		}
 		require.Equal(t, tc.ids, ids)
 	}
+
+	date := time.UnixMilli(-1234).UTC()
+	stamp := primitive.Timestamp{T: 100, I: 7}
+	bin := primitive.Binary{Subtype: 0x80, Data: []byte{1, 2, 3}}
+	empty := primitive.Binary{Subtype: 0x80, Data: []byte{}}
+	_, err = collection.InsertMany(ctx, []any{
+		bson.D{{"_id", int32(40)}, {"tenant", date}, {"value", 7.9}},
+		bson.D{{"_id", int32(41)}, {"tenant", int64(-1234)}, {"value", 7.9}},
+		bson.D{{"_id", int32(42)}, {"tenant", stamp}, {"value", 7.9}},
+		bson.D{{"_id", int32(43)}, {"tenant", primitive.Timestamp{T: 100, I: 8}}, {"value", 7.9}},
+		bson.D{{"_id", int32(44)}, {"tenant", bin}, {"value", 7.9}},
+		bson.D{{"_id", int32(45)}, {"tenant", primitive.Binary{Subtype: 0x81, Data: bin.Data}}, {"value", 7.9}},
+		bson.D{{"_id", int32(46)}, {"tenant", empty}, {"value", 7.9}},
+		bson.D{{"_id", int32(47)}, {"tenant", nil}, {"value", 7.9}},
+	})
+	require.NoError(t, err)
+	cursor, err = collection.Find(ctx, bson.M{
+		"tenant": bson.M{"$in": bson.A{date, stamp, bin, empty}}, "value": 7.9,
+	}, options.Find().SetSort(bson.D{{"_id", 1}}))
+	require.NoError(t, err)
+	matches = nil
+	require.NoError(t, cursor.All(ctx, &matches))
+	var ids []int32
+	for _, match := range matches {
+		ids = append(ids, match.ID)
+	}
+	require.Equal(t, []int32{40, 42, 44, 46}, ids)
 
 	for _, field := range []string{"tenant", "value", "rank"} {
 		_, err := collection.UpdateOne(ctx, bson.M{"_id": int32(2)}, bson.M{"$set": bson.M{field: bson.A{1}}})

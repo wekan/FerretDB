@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Use date, timestamp and binary compound hash prefixes.** SQLite and
+  PostgreSQL use these BSON types for equality and small `$in` lookups
+  while rechecking binary subtypes and other BSON types after the index read.
+  by @xet7. Thanks to xet7.
+
 - **Use finite numeric prefixes in compound PostgreSQL hashed lookups.**
   Preserve equality across BSON integers and doubles that have different
   JSON encodings.

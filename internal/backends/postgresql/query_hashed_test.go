@@ -76,6 +76,7 @@ func TestPostgreSQLHashedSearchPlan(t *testing.T) {
 	}{
 		{"String", "org", []any{`"org"`, int64(9174449368162552349)}},
 		{"Numeric", int64(9223372036854774784), []any{"9223372036854774784", "9223372036854775000", int64(9174449368162552349)}},
+		{"Binary", types.Binary{Subtype: 0x80, B: []byte{1, 2, 3}}, []any{`"AQID"`, int64(9174449368162552349)}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var p metadata.Placeholder

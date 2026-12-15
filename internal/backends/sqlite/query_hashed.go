@@ -16,6 +16,7 @@ package sqlite
 
 import (
 	"strings"
+	"time"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/backends/sqlite/metadata"
@@ -91,7 +92,13 @@ func hashedPrefixCondition(filter *types.Document, field string) (string, []any)
 			if !pushdownSafeString(v) {
 				return "", nil
 			}
-		case types.ObjectID, bool:
+		case types.ObjectID, bool, time.Time, types.Timestamp:
+		case types.Binary:
+			if len(v.B) == 0 {
+				// SJSON can encode an empty binary payload as either null or "".
+				args = append(args, "null", `""`)
+				continue
+			}
 		case int32, int64, float64:
 			var ok bool
 			args, ok = backends.AppendNumericEqualityJSON(args, value)

@@ -597,7 +597,7 @@ unsupported. PostgreSQL requires permission to create functions in the collectio
 schema. Both backends can use the indexes for eligible scalar equality and
 small scalar `$in` filters. Preceding compound keys support direct equality,
 `$eq`, and small `$in` filters on strings, ObjectIDs, booleans, finite numbers,
-or null. SQLite restricts string prefixes to values with matching JSON
+dates, timestamps, binary values, or null. SQLite restricts string prefixes to values with matching JSON
 serialization. A null
 prefix also matches a missing field. The BSON filter checks candidates for
 collisions before returning results.

@@ -16,6 +16,7 @@ package postgresql
 
 import (
 	"strings"
+	"time"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/backends/postgresql/metadata"
@@ -81,7 +82,13 @@ func hashedPrefixWhere(p *metadata.Placeholder, field string, values []any) (str
 			if strings.ContainsRune(v, 0) {
 				return "", nil
 			}
-		case bool, types.ObjectID:
+		case types.ObjectID, bool, time.Time, types.Timestamp:
+		case types.Binary:
+			if len(v.B) == 0 {
+				// SJSON can encode an empty binary payload as either null or "".
+				args = append(args, "null", `""`)
+				continue
+			}
 		case int32, int64, float64:
 			var ok bool
 			args, ok = backends.AppendNumericEqualityJSON(args, value)
