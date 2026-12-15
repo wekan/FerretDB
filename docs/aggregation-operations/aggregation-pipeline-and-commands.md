@@ -75,3 +75,22 @@ db.collection.aggregate([
   { $group: { _id: '$category', total: { $sum: '$quantity' } } }
 ])
 ```
+
+### Array selection expressions
+
+In aggregation and update pipelines, use `$firstN` and `$lastN` to select
+elements in their original order. Use `$minN` or `$maxN` to select values in
+ascending or descending BSON order. The latter two skip nulls.
+
+Each expression accepts `{ input: <array expression>, n: <count expression> }`.
+The count must resolve to a positive integer. For example, an update pipeline
+can store a preview per document using its own `previewSize` field.
+
+```javascript
+db.items.updateMany({}, [
+  { $set: { preview: { $firstN: { input: "$items", n: "$previewSize" } } } }
+])
+```
+
+These are the array expression forms. Group accumulators and window functions
+with the same names remain on the compatibility backlog.

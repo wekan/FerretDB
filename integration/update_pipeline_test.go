@@ -88,6 +88,61 @@ func TestUpdatePipeline(t *testing.T) {
 	}
 }
 
+func TestUpdatePipelineArraySelection(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.M{
+		"_id": "item", "count": int32(3),
+		"values": bson.A{int32(3), nil, "z", int32(-1), int32(3)},
+	})
+	require.NoError(t, err)
+
+	pipeline := mongo.Pipeline{{{"$set", bson.M{
+		"first": bson.M{"$firstN": bson.M{"input": "$values", "n": "$count"}},
+		"last":  bson.M{"$lastN": bson.M{"input": "$values", "n": "$count"}},
+		"min":   bson.M{"$minN": bson.M{"input": "$values", "n": "$count"}},
+		"max":   bson.M{"$maxN": bson.M{"input": "$values", "n": "$count"}},
+		"all":   bson.M{"$maxN": bson.M{"input": "$values", "n": int64(9007199254740993)}},
+		"empty": bson.M{"$minN": bson.M{"input": bson.A{nil, nil}, "n": int32(1)}},
+	}}}}
+	result, err := collection.UpdateOne(ctx, bson.M{"_id": "item"}, pipeline)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, result.ModifiedCount)
+	var updated bson.M
+	require.NoError(t, collection.FindOne(ctx, bson.M{"_id": "item"}).Decode(&updated))
+	require.Equal(t, bson.A{int32(3), nil, "z"}, updated["first"])
+	require.Equal(t, bson.A{"z", int32(-1), int32(3)}, updated["last"])
+	require.Equal(t, bson.A{int32(-1), int32(3), int32(3)}, updated["min"])
+	require.Equal(t, bson.A{"z", int32(3), int32(3)}, updated["max"])
+	require.Equal(t, bson.A{"z", int32(3), int32(3), int32(-1)}, updated["all"])
+	require.Equal(t, bson.A{}, updated["empty"])
+
+	minimum := bson.M{"$minN": bson.M{"input": "$values", "n": "$count"}}
+	cursor, err := collection.Aggregate(ctx, mongo.Pipeline{
+		{{"$project", bson.M{"_id": false, "result": minimum, "size": bson.M{"$size": minimum}}}},
+	})
+	require.NoError(t, err)
+	var projected []bson.M
+	require.NoError(t, cursor.All(ctx, &projected))
+	require.Equal(t, []bson.M{{"result": updated["min"], "size": int32(3)}}, projected)
+
+	for _, spec := range []bson.M{
+		{"input": bson.A{1}, "n": 0},
+		{"input": bson.A{1}, "n": 1.5},
+		{"input": bson.A{1}, "n": nil},
+		{"input": 1, "n": 1},
+		{"input": nil, "n": 1},
+		{"input": "$missing", "n": 1},
+		{"input": "$values"},
+		{"input": "$values", "n": 1, "unknown": true},
+	} {
+		_, err := collection.UpdateOne(ctx, bson.M{"_id": "item"}, mongo.Pipeline{
+			{{"$set", bson.M{"bad": bson.M{"$firstN": spec}}}},
+		})
+		require.Error(t, err, "%v", spec)
+	}
+}
+
 func TestUpdatePipelineVariables(t *testing.T) {
 	t.Parallel()
 	ctx, collection := setup.Setup(t)

@@ -163,14 +163,16 @@ func ValidateProjection(projection *types.Document) (*types.Document, bool, erro
 				return nil, false, err
 			}
 
-			sample := must.NotFail(types.NewDocument("key", "value"))
-			// The validation sample must supply metadata for expressions that read it.
-			sample.SetVectorSearchScore(0.5)
-			_, err = op.Process(sample)
-			if err = processOperatorError(err); err != nil {
-				return nil, false, err
-			}
+			if !containsArraySelection(value) {
+				sample := must.NotFail(types.NewDocument("key", "value"))
+				// The validation sample must supply metadata for expressions that read it.
+				sample.SetVectorSearchScore(0.5)
+				_, err = op.Process(sample)
+				if err = processOperatorError(err); err != nil {
+					return nil, false, err
+				}
 
+			}
 			// validate operators later
 			validated.Set(key, value)
 
@@ -623,6 +625,32 @@ func setBySourceOrder(key string, val any, source, projected *types.Document) {
 		projected.Set(key, must.NotFail(tmp.Get(tmp.Keys()[i])))
 		i++
 	}
+}
+
+// containsArraySelection reports whether the expression has an array selection
+// whose operands must be evaluated against the actual input document.
+func containsArraySelection(value any) bool {
+	switch value := value.(type) {
+	case *types.Document:
+		switch value.Command() {
+		case "$literal", "$const":
+			return false
+		case "$firstN", "$lastN", "$minN", "$maxN":
+			return true
+		}
+		for _, key := range value.Keys() {
+			if containsArraySelection(must.NotFail(value.Get(key))) {
+				return true
+			}
+		}
+	case *types.Array:
+		for i := range value.Len() {
+			if containsArraySelection(must.NotFail(value.Get(i))) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // processOperatorError takes internal error related to operator evaluation and

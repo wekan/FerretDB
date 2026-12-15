@@ -9,6 +9,9 @@ newest push, and the platforms each test image publishes from its registry.
 
 ## MongoDB compatibility
 
+- **Ranked and positional accumulators:** add the accumulator and window forms
+  of `$firstN`, `$lastN`, `$minN` and `$maxN`.
+
 - **Geospatial parity:** add native spatial index execution and validation,
   broader partial-filter implication, and backend-native coordinate enforcement.
   Verify on live backends and against MongoDB.
@@ -27,7 +30,8 @@ newest push, and the platforms each test image publishes from its registry.
   appended element paths even when the existing array was empty. `$unset`
   keeps array positions and reports the null assignment. Extend update operation
   provenance to the remaining modifiers. Pipeline updates use the supported
-  aggregation expressions and image-derived deltas. Command-level `let` and
+  aggregation expressions and image-derived deltas, including array selection
+  with `$firstN`, `$lastN`, `$minN` and `$maxN`. Command-level `let` and
   per-update `c` are supported. Complete expression and change event parity
   for pipeline updates.
   Extend atomic recording to the other backends and

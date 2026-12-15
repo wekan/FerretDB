@@ -13,6 +13,11 @@
 
 ### New Features 🎉
 
+- **Select array elements with `$firstN`, `$lastN`, `$minN` and `$maxN`.**
+  The expression forms work in aggregation and update pipelines and accept
+  an expression for the element count.
+  by @xet7. Thanks to xet7.
+
 - **Preserve array positions in updates and change streams.** A positional
   `$unset` writes null to the array slot. `$addToSet` reports newly added
   elements by index when the target array already exists, including when it
