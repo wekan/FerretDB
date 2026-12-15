@@ -126,14 +126,14 @@ func TestAggregateGraphLookup(t *testing.T) {
 
 	t.Run("failed traversal closes the cursor", func(t *testing.T) {
 		stage := spec()
-		stage["restrictSearchWithMatch"] = bson.M{"$invalidOperator": true}
+		stage["restrictSearchWithMatch"] = bson.M{"$expr": bson.M{"$divide": bson.A{1, bson.M{"$cond": bson.A{"$active", 0, 1}}}}}
 		pipeline := []bson.M{{"$graphLookup": stage}}
 		cursor, err := roots.Aggregate(ctx, pipeline, options.Aggregate().SetBatchSize(0))
 		require.NoError(t, err)
 		id := cursor.ID()
 		require.NotZero(t, id)
 		require.False(t, cursor.Next(ctx))
-		require.ErrorContains(t, cursor.Err(), "$invalidOperator")
+		require.ErrorContains(t, cursor.Err(), "divide by zero")
 
 		err = roots.Database().RunCommand(ctx, bson.D{{"getMore", id}, {"collection", roots.Name()}}).Err()
 		require.ErrorContains(t, err, "CursorNotFound")
@@ -282,5 +282,54 @@ func TestAggregateGraphLookupDecimal(t *testing.T) {
 		var commandErr mongo.CommandError
 		require.ErrorAs(t, err, &commandErr)
 		require.Equal(t, tc.code, commandErr.Code)
+	}
+}
+
+func TestAggregateGraphLookupFilterValidation(t *testing.T) {
+	t.Parallel()
+	ctx, roots := setup.Setup(t)
+	_, err := roots.InsertOne(ctx, bson.M{"seed": 1})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name   string
+		filter any
+		code   int32
+	}{
+		{"nonObject", true, 40185},
+		{"unknownOperator", bson.M{"$invalidOperator": true}, 2},
+		{"invalidLogicalBranch", bson.M{"$and": bson.A{bson.M{"key": 0}, bson.M{"$invalidOperator": true}}}, 2},
+		{"invalidFieldOperator", bson.M{"key": bson.D{{"$eq", 0}, {"$invalidOperator", true}}}, 2},
+		{"invalidIn", bson.M{"key": bson.M{"$in": 1}}, 2},
+		{"invalidMod", bson.M{"key": bson.M{"$mod": 1}}, 2},
+		{"where", bson.M{"$or": bson.A{bson.M{"key": 0}, bson.M{"$where": "return true;"}}}, 2},
+		{"text", bson.M{"$text": bson.M{"$search": "x"}}, 2},
+		{"validExpression", bson.M{"$expr": bson.M{"$gt": bson.A{"$key", 0}}}, 0},
+		{"validLiteralDocument", bson.M{"key": bson.M{"nested": bson.M{"$invalidOperator": true}}}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := options.Aggregate()
+			if tc.code != 0 {
+				opts.SetBatchSize(0)
+			}
+			cursor, err := roots.Aggregate(ctx, bson.A{
+				bson.M{"$graphLookup": bson.M{
+					"from": "missing_" + roots.Name(), "startWith": "$seed",
+					"connectFromField": "next", "connectToField": "key", "as": "matches",
+					"restrictSearchWithMatch": tc.filter,
+				}},
+			}, opts)
+			if tc.code != 0 {
+				var commandErr mongo.CommandError
+				require.ErrorAs(t, err, &commandErr)
+				require.Equal(t, tc.code, commandErr.Code)
+				return
+			}
+			require.NoError(t, err)
+			defer cursor.Close(ctx)
+			var rows []bson.M
+			require.NoError(t, cursor.All(ctx, &rows))
+			require.Len(t, rows, 1)
+			require.Empty(t, rows[0]["matches"])
+		})
 	}
 }

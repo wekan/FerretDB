@@ -148,7 +148,9 @@ numeric link values match across BSON numeric types in memory and on disk.
 An array in `startWith` or `connectFromField` supplies multiple links.
 The traversal visits each matching document once, even when links converge
 or form cycles. The query filter applies before following links, so
-excluded documents cannot lead the search to other documents.
+excluded documents cannot lead the search to other documents. The stage
+validates `restrictSearchWithMatch` before reading the foreign collection.
+This filter rejects the `$where` and `$text` query extensions.
 Treat the result array as unordered.
 
 FerretDB scans the foreign collection and starts with an in-memory lookup

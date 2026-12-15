@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Validate `$graphLookup` traversal predicates before reading documents.
+  Reject malformed predicates and unsupported query extensions even when
+  the foreign collection is empty.
+
 - Accept whole Decimal128 `$graphLookup` depth limits and match Decimal128
   traversal keys after spilling to disk.
 

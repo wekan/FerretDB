@@ -35,6 +35,143 @@ import (
 	"github.com/FerretDB/FerretDB/internal/util/must"
 )
 
+// ValidateGraphLookupFilter checks traversal predicates without evaluating
+// expressions or depending on the contents of the foreign collection.
+func ValidateGraphLookupFilter(filter *types.Document) error {
+	for _, key := range filter.Keys() {
+		value := must.NotFail(filter.Get(key))
+		switch key {
+		case "$and", "$or", "$nor":
+			branches, ok := value.(*types.Array)
+			if !ok || branches.Len() == 0 {
+				return handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "$and/$or/$nor must be a nonempty array")
+			}
+			for i := range branches.Len() {
+				branch, ok := must.NotFail(branches.Get(i)).(*types.Document)
+				if !ok {
+					return handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "$and/$or/$nor entries need to be full objects")
+				}
+				if err := ValidateGraphLookupFilter(branch); err != nil {
+					return err
+				}
+			}
+		case "$where", "$text":
+			return handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, key+" is not allowed in this context")
+		case "$expr":
+			if err := validateGraphFilterExpression(value); err != nil {
+				return err
+			}
+		case "$sampleRate":
+			if _, err := parseSampleRate(value); err != nil {
+				return err
+			}
+		default:
+			switch {
+			case strings.HasPrefix(key, "$"):
+				if _, err := filterOperator(types.MakeDocument(0), key, value); err != nil {
+					return err
+				}
+			default:
+				switch value := value.(type) {
+				case *types.Document:
+					if operators.IsOperator(value) {
+						if err := validateGraphFieldFilter(key, value); err != nil {
+							return err
+						}
+					}
+				case types.Regex:
+					if _, err := filterFieldRegex(types.Null, value); err != nil {
+						return err
+					}
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// Validate each operator separately to avoid the matcher's normal short
+// circuit when an earlier predicate would reject the probe document.
+func validateGraphFieldFilter(field string, predicates *types.Document) error {
+	probe := types.MakeDocument(0)
+	for _, name := range predicates.Keys() {
+		operand := must.NotFail(predicates.Get(name))
+		switch name {
+		case "$options":
+			if !predicates.Has("$regex") {
+				return handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "$options needs a $regex")
+			}
+			continue
+		case "$not":
+			if inner, ok := operand.(*types.Document); ok {
+				if inner.Len() == 0 || !operators.IsOperator(inner) {
+					return handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "$not needs a regex or a document with operators")
+				}
+				if err := validateGraphFieldFilter(field, inner); err != nil {
+					return err
+				}
+				continue
+			}
+		case "$elemMatch":
+			if inner, ok := operand.(*types.Document); ok {
+				key := inner.Command()
+				switch key {
+				case "$and", "$or", "$nor", "$comment", "$expr", "$where", "$text", "$sampleRate":
+					if err := checkElemMatchScope(inner); err != nil {
+						return err
+					}
+					if err := ValidateGraphLookupFilter(inner); err != nil {
+						return err
+					}
+				default:
+					if strings.HasPrefix(key, "$") {
+						if err := validateGraphFieldFilter(field, inner); err != nil {
+							return err
+						}
+					} else if err := ValidateGraphLookupFilter(inner); err != nil {
+						return err
+					}
+				}
+				continue
+			}
+		}
+		single := must.NotFail(types.NewDocument(name, operand))
+		if name == "$regex" && predicates.Has("$options") {
+			single.Set("$options", must.NotFail(predicates.Get("$options")))
+		}
+		if _, err := filterFieldExpr(probe, field, field, single); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateGraphFilterExpression(value any) error {
+	switch value := value.(type) {
+	case *types.Document:
+		if operators.IsOperator(value) {
+			if _, err := operators.NewOperator(value); err != nil {
+				return handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, err.Error())
+			}
+			if value.Command() == "$literal" || value.Command() == "$const" {
+				return nil
+			}
+		}
+		for _, key := range value.Keys() {
+			if err := validateGraphFilterExpression(must.NotFail(value.Get(key))); err != nil {
+				return err
+			}
+		}
+	case *types.Array:
+		for i := range value.Len() {
+			if err := validateGraphFilterExpression(must.NotFail(value.Get(i))); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // FilterDocument returns true if given document satisfies given filter expression.
 //
 // Passed arguments must not be modified.
@@ -1509,7 +1646,10 @@ func isInvalidBitwiseValue(value float64) bool {
 
 // filterFieldMod handles {field: {$mod: [divisor, remainder]}} filter.
 func filterFieldMod(fieldValue, exprValue any) (bool, error) {
-	arr := exprValue.(*types.Array)
+	arr, ok := exprValue.(*types.Array)
+	if !ok {
+		return false, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue, "$mod needs an array", "$mod")
+	}
 	if arr.Len() < 2 {
 		return false, handlererrors.NewCommandErrorMsgWithArgument(
 			handlererrors.ErrBadValue,
