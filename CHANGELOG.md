@@ -64,6 +64,12 @@
 
 ### Fixed
 
+- **Check the destination index for explicit `$merge.on` keys in explain.**
+  Explain requires a matching unique index with the same keys, without a
+  partial filter, and permits the default `_id` key on a new destination.
+  The check reads metadata only.
+  by @xet7. Thanks to xet7.
+
 - **Validate `$merge.whenMatched` pipelines in explain.** Check stage
   syntax and variable declarations, including the default `$$new` and
   explicit `let` bindings, without evaluating the matched pipeline.

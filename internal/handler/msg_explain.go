@@ -404,7 +404,7 @@ func (h *Handler) explainAggregatePipeline(ctx context.Context, reply *types.Doc
 				return handlererrors.NewCommandErrorMsg(handlererrors.ErrStageMustBeLast,
 					name+" can only be the final stage in the pipeline")
 			}
-			if err := validateExplainWriteTarget(name, must.NotFail(stage.Get(name)), params.Command); err != nil {
+			if err := h.validateExplainWriteTarget(ctx, name, must.NotFail(stage.Get(name)), params.Command); err != nil {
 				return err
 			}
 			terminal = stage

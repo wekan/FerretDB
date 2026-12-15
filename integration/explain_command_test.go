@@ -636,6 +636,78 @@ func TestExplainAggregateWriteTargetValidation(t *testing.T) {
 	}
 }
 
+// TestExplainMergeDestinationIndex checks exactly the destination metadata used
+// to justify explicit merge keys.
+func TestExplainMergeDestinationIndex(t *testing.T) {
+	t.Parallel()
+	ctx, source := setup.Setup(t)
+	db := source.Database()
+	_, err := source.InsertOne(ctx, bson.D{{"_id", "source"}, {"a", 1}, {"b", 2}})
+	require.NoError(t, err)
+
+	pair := bson.D{{"b", -1}, {"a", 1}}
+	for _, tc := range []struct {
+		name      string
+		on        any
+		index     *mongo.IndexModel
+		wantError bool
+	}{
+		{name: "MissingCustomKey", on: "a", wantError: true},
+		{name: "MissingDefaultKey", on: "_id"},
+		{name: "NonUnique", on: "a", index: &mongo.IndexModel{Keys: bson.D{{"a", 1}}}, wantError: true},
+		{name: "ExactCompound", on: bson.A{"a", "b"}, index: &mongo.IndexModel{
+			Keys: pair, Options: options.Index().SetUnique(true),
+		}},
+		{name: "ExtraIndexKey", on: "a", index: &mongo.IndexModel{
+			Keys: pair, Options: options.Index().SetUnique(true),
+		}, wantError: true},
+		{name: "DifferentCollation", on: "a", index: &mongo.IndexModel{
+			Keys: bson.D{{"a", 1}}, Options: options.Index().SetUnique(true).SetCollation(&options.Collation{Locale: "en"}),
+		}, wantError: true},
+		{name: "PartialUnique", on: "a", index: &mongo.IndexModel{
+			Keys: bson.D{{"a", 1}}, Options: options.Index().SetUnique(true).SetPartialFilterExpression(bson.D{{"b", 2}}),
+		}, wantError: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			name := source.Name() + "_" + tc.name
+			target := db.Collection(name)
+			if tc.index != nil {
+				_, err := target.Indexes().CreateOne(ctx, *tc.index)
+				require.NoError(t, err)
+				defer target.Drop(ctx)
+			}
+			command := bson.D{
+				{"aggregate", source.Name()},
+				{"pipeline", bson.A{bson.D{{"$merge", bson.D{
+					{"into", bson.D{{"db", db.Name()}, {"coll", name}}}, {"on", tc.on},
+				}}}}},
+				{"cursor", bson.D{}},
+			}
+			for _, mode := range []string{"queryPlanner", "executionStats"} {
+				err := db.RunCommand(ctx, bson.D{{"explain", command}, {"verbosity", mode}}).Err()
+				if tc.wantError {
+					var cmdErr mongo.CommandError
+					require.ErrorAs(t, err, &cmdErr)
+					require.EqualValues(t, 51183, cmdErr.Code)
+					require.Equal(t, "Location51183", cmdErr.Name)
+				} else {
+					require.NoError(t, err)
+				}
+			}
+			if tc.index == nil {
+				names, err := db.ListCollectionNames(ctx, bson.D{{"name", name}})
+				require.NoError(t, err)
+				require.Empty(t, names)
+			} else {
+				count, err := target.CountDocuments(ctx, bson.D{})
+				require.NoError(t, err)
+				require.Zero(t, count)
+			}
+		})
+	}
+}
+
 // TestExplainCollectionlessAggregate verifies that explain handles an explicit
 // documents source without opening a collection or returning a cursor.
 func TestExplainCollectionlessAggregate(t *testing.T) {

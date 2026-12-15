@@ -182,6 +182,9 @@ const (
 	// ErrMergeModeCombination indicates the two merge modes are incompatible.
 	ErrMergeModeCombination = ErrorCode(51181) // Location51181
 
+	// ErrMergeUniqueIndexRequired indicates that no destination index supports the merge keys.
+	ErrMergeUniqueIndexRequired = ErrorCode(51183) // Location51183
+
 	// ErrMergeKeysType indicates the merge keys are neither string nor array.
 	ErrMergeKeysType = ErrorCode(51186) // Location51186
 

@@ -15,10 +15,12 @@
 package handler
 
 import (
+	"context"
 	"fmt"
 	"maps"
 	"strings"
 
+	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/stages"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
@@ -27,8 +29,8 @@ import (
 	"github.com/FerretDB/FerretDB/internal/util/must"
 )
 
-// validateExplainWriteTarget checks static options without opening the destination.
-func validateExplainWriteTarget(stage string, target any, command *types.Document) error {
+// validateExplainWriteTarget checks options and reads index metadata when required.
+func (h *Handler) validateExplainWriteTarget(ctx context.Context, stage string, target any, command *types.Document) error {
 	switch value := target.(type) {
 	case string:
 		return validateExplainTargetCollection(stage, value)
@@ -36,7 +38,7 @@ func validateExplainWriteTarget(stage string, target any, command *types.Documen
 		if stage == "$out" {
 			return validateExplainTargetNamespace(stage, "$out", value)
 		}
-		return validateExplainMerge(value, command)
+		return h.validateExplainMerge(ctx, value, command)
 	default:
 		if stage == "$out" {
 			return handlererrors.NewCommandErrorMsg(handlererrors.ErrOutTargetType,
@@ -103,10 +105,11 @@ func validateExplainTargetCollection(stage, collection string) error {
 }
 
 // validateExplainMerge validates the destination, merge keys, and mode combinations.
-func validateExplainMerge(spec, command *types.Document) error {
+func (h *Handler) validateExplainMerge(ctx context.Context, spec, command *types.Document) error {
 	matched, notMatched := "merge", "insert"
 	var let *types.Document
 	var matchedPipeline *types.Array
+	var keys map[string]struct{}
 	for _, key := range spec.Keys() {
 		value := must.NotFail(spec.Get(key))
 		switch key {
@@ -125,7 +128,8 @@ func validateExplainMerge(spec, command *types.Document) error {
 				return err
 			}
 		case "on":
-			if err := validateExplainMergeKeys(value); err != nil {
+			var err error
+			if keys, err = parseExplainMergeKeys(value); err != nil {
 				return err
 			}
 		case "whenMatched":
@@ -182,7 +186,12 @@ func validateExplainMerge(spec, command *types.Document) error {
 		}
 	}
 	if matchedPipeline != nil {
-		return validateExplainMergePipeline(matchedPipeline, let, command, notMatched == "insert")
+		if err := validateExplainMergePipeline(matchedPipeline, let, command, notMatched == "insert"); err != nil {
+			return err
+		}
+	}
+	if len(keys) != 0 {
+		return h.validateExplainMergeIndex(ctx, must.NotFail(spec.Get("into")), command, keys)
 	}
 	return nil
 }
@@ -233,14 +242,14 @@ func validateExplainMergePipeline(pipeline *types.Array, let, command *types.Doc
 	return nil
 }
 
-func validateExplainMergeKeys(value any) error {
+func parseExplainMergeKeys(value any) (map[string]struct{}, error) {
 	var keys []string
 	switch v := value.(type) {
 	case string:
 		keys = []string{v}
 	case *types.Array:
 		if v.Len() == 0 {
-			return handlererrors.NewCommandErrorMsg(handlererrors.ErrMergeKeysEmpty,
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrMergeKeysEmpty,
 				"If explicitly specifying $merge 'on', must include at least one field")
 		}
 		keys = make([]string, v.Len())
@@ -248,26 +257,112 @@ func validateExplainMergeKeys(value any) error {
 			elem := must.NotFail(v.Get(i))
 			key, ok := elem.(string)
 			if !ok {
-				return handlererrors.NewCommandErrorMsg(handlererrors.ErrMergeKeyType,
+				return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrMergeKeyType,
 					fmt.Sprintf("$merge 'on' array elements must be strings, but found %s", handlerparams.AliasFromType(elem)))
 			}
 			keys[i] = key
 		}
 	default:
-		return handlererrors.NewCommandErrorMsg(handlererrors.ErrMergeKeysType,
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrMergeKeysType,
 			fmt.Sprintf("$merge 'on' field must be either a string or an array of strings, but found %s", handlerparams.AliasFromType(value)))
 	}
 	seen := make(map[string]struct{}, len(keys))
 	for _, key := range keys {
 		if key == "" {
-			return handlererrors.NewCommandErrorMsg(handlererrors.ErrEmptyFieldPath, "FieldPath cannot be constructed with empty string")
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrEmptyFieldPath, "FieldPath cannot be constructed with empty string")
 		}
 		if _, ok := seen[key]; ok {
-			return handlererrors.NewCommandErrorMsg(handlererrors.ErrMergeDuplicateKey, fmt.Sprintf("Found a duplicate field '%s'", key))
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrMergeDuplicateKey, fmt.Sprintf("Found a duplicate field '%s'", key))
 		}
 		seen[key] = struct{}{}
 	}
-	return nil
+	return seen, nil
+}
+
+// validateExplainMergeIndex checks an explicit merge key against ready index metadata.
+// No destination collection or index is created by the dry run.
+func (h *Handler) validateExplainMergeIndex(ctx context.Context, into any, command *types.Document, keys map[string]struct{}) error {
+	database := must.NotFail(command.Get("$db")).(string)
+	var collection string
+	switch target := into.(type) {
+	case string:
+		collection = target
+	case *types.Document:
+		collection = must.NotFail(target.Get("coll")).(string)
+		if value, err := target.Get("db"); err == nil {
+			database = value.(string)
+		}
+	}
+
+	db, err := h.b.Database(database)
+	if err != nil {
+		return err
+	}
+	coll, err := db.Collection(collection)
+	if err != nil {
+		return err
+	}
+	indexes, err := coll.ListIndexes(ctx, nil)
+	switch {
+	case backends.ErrorCodeIs(err, backends.ErrorCodeCollectionDoesNotExist, backends.ErrorCodeDatabaseDoesNotExist):
+		if _, ok := keys["_id"]; ok && len(keys) == 1 {
+			// A new destination would be created with its unique _id index.
+			return nil
+		}
+	case err != nil:
+		return err
+	default:
+		var collation *types.Document
+		if value, err := command.Get("collation"); err == nil {
+			var ok bool
+			if collation, ok = value.(*types.Document); !ok {
+				return explainWriteFieldType("aggregate.collation", value, "object")
+			}
+		}
+
+		for _, index := range indexes.Indexes {
+			if mergeIndexSupportsKeys(index, keys, collation) {
+				return nil
+			}
+		}
+	}
+	return handlererrors.NewCommandErrorMsg(handlererrors.ErrMergeUniqueIndexRequired,
+		"Cannot find index to verify that join fields will be unique")
+}
+
+func mergeIndexSupportsKeys(index backends.IndexInfo, keys map[string]struct{}, collation *types.Document) bool {
+	implicitID := index.Name == "_id_" && len(index.Key) == 1 && index.Key[0].Field == "_id"
+	if (!index.Unique && !implicitID) || len(index.Key) != len(keys) || index.PartialFilterExpression != nil ||
+		!mergeIndexMatchesCollation(index.Collation, collation) {
+		return false
+	}
+	for _, key := range index.Key {
+		if _, ok := keys[key.Field]; !ok || key.Hashed || key.Text || key.Sphere2D || key.Plane2D {
+			return false
+		}
+	}
+	return true
+}
+
+// mergeIndexMatchesCollation compares stored collation options, ignoring option order.
+func mergeIndexMatchesCollation(index, requested *types.Document) bool {
+	normalize := func(spec *types.Document) *types.Document {
+		if locale, _ := spec.Get("locale"); locale == "simple" && spec.Len() == 1 {
+			return nil
+		}
+		return spec
+	}
+	index, requested = normalize(index), normalize(requested)
+	if index.Len() != requested.Len() {
+		return false
+	}
+	for _, key := range index.Keys() {
+		value, err := requested.Get(key)
+		if err != nil || !types.Identical(value, must.NotFail(index.Get(key))) {
+			return false
+		}
+	}
+	return true
 }
 
 func missingExplainWriteField(field string) error {
