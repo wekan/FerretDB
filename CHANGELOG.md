@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Support `$redact` in change-stream pipelines and return MongoDB error
+  code 40602 when `$changeStream` appears after the first stage.
+
 - Resolve change-stream `updateLookup` by collection name even after a rename.
   A document with the same key in a recreated collection can satisfy the lookup.
 

@@ -1784,3 +1784,40 @@ func TestAggregateChangeStreamUpdateLookupAfterRename(t *testing.T) {
 	next("rename")
 	next("invalidate")
 }
+
+func TestAggregateChangeStreamPipelineStages(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires native change streams")
+	}
+	ctx, items := setup.Setup(t)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	requireChangeStreamTopology(t, ctx, items.Database())
+
+	change := bson.D{{"$changeStream", bson.D{}}}
+	match := bson.D{{"$match", bson.D{}}}
+	for _, pipeline := range []mongo.Pipeline{{match, change}, {change, change}} {
+		_, err := items.Aggregate(ctx, pipeline)
+		var commandErr mongo.CommandError
+		require.ErrorAs(t, err, &commandErr)
+		require.EqualValues(t, 40602, commandErr.Code, "%v", err)
+	}
+
+	redaction := bson.D{{"$cond", bson.A{
+		bson.D{{"$eq", bson.A{"$private", true}}}, "$$PRUNE", "$$DESCEND",
+	}}}
+	stream, err := items.Watch(ctx, mongo.Pipeline{{{"$redact", redaction}}}, options.ChangeStream().SetBatchSize(1))
+	require.NoError(t, err)
+	defer stream.Close(ctx)
+	_, err = items.InsertOne(ctx, bson.M{
+		"_id": "redacted", "public": bson.M{"value": "visible"}, "secret": bson.M{"private": true},
+	})
+	require.NoError(t, err)
+	require.True(t, stream.Next(ctx), "change stream error: %v", stream.Err())
+	var event bson.M
+	require.NoError(t, stream.Decode(&event))
+	require.Equal(t, "insert", event["operationType"])
+	require.Equal(t, bson.M{"_id": "redacted", "public": bson.M{"value": "visible"}}, event["fullDocument"])
+	require.NotEmpty(t, stream.ResumeToken())
+}

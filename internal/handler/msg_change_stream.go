@@ -137,7 +137,7 @@ func parseChangeStream(pipeline []any) (changeStreamOptions, error) {
 				return opts, changeStreamError(handlererrors.ErrBadValue, "$changeStreamSplitLargeEvent must be empty and last")
 			}
 			opts.splitLargeEvents = true
-		case "$match", "$project", "$addFields", "$set", "$unset", "$replaceRoot", "$replaceWith":
+		case "$match", "$project", "$redact", "$addFields", "$set", "$unset", "$replaceRoot", "$replaceWith":
 			parsed, err := stages.NewStage(stage)
 			if err != nil {
 				return opts, err

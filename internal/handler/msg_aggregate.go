@@ -217,8 +217,11 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 	for _, name := range vars.Keys() {
 		scope[name] = true
 	}
-	for _, entry := range aggregationStages {
+	for i, entry := range aggregationStages {
 		if stage, ok := entry.(*types.Document); ok {
+			if i != 0 && stage.Len() == 1 && stage.Has("$changeStream") {
+				return nil, changeStreamError(handlererrors.ErrorCode(40602), "$changeStream is only valid as the first stage in a pipeline")
+			}
 			if err := stages.ValidateStageVariables(stage, scope); err != nil {
 				return nil, err
 			}
