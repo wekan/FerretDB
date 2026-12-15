@@ -19,11 +19,11 @@ newest push, and the platforms each test image publishes from its registry.
   compound multikey sort behavior with collations and backend ordering.
   Verify NaN payload translation between BSON double and Decimal128.
   Verify last-digit rounding of Decimal128 fractional powers at extreme
-  magnitudes. Decimal128 still needs `$sin`, `$cos`, `$tan`, `$asin`,
-  `$acos`, other accumulators, and verification
+  magnitudes. Decimal128 still needs `$sin`, `$cos`, `$tan`, other
+  accumulators, and verification
   of indexed queries and mixed numeric comparisons across storage backends.
   Verify last-place rounding parity for Decimal128 `$tanh`, `$atanh`,
-  `$sinh`, `$cosh`, `$asinh`, `$acosh`, `$atan`, and `$atan2`. Verify intermediate
+  `$sinh`, `$cosh`, `$asinh`, `$acosh`, `$atan`, `$atan2`, `$asin`, and `$acos`. Verify intermediate
   rounding for `$asinh` within the binary128 subnormal range.
   Verify version-specific binary subtype conversion behavior.
   Align covariance intermediate rounding and result type with MongoDB when

@@ -415,7 +415,7 @@ before any document matches.
 | ------------------------- | ------ | --------------------------------------------------------- |
 | `$abs`                    | ✅     | Returns the absolute value. The minimum int32 input widens to int64. The minimum int64 input raises an overflow error. Supports Decimal128 and preserves its scale. |
 | `$accumulator`            | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1467) |
-| `$acos`                   | ✅     | Computes arccosine for inputs from -1 through 1. |
+| `$acos`                   | ✅     | Computes arccosine for inputs from -1 through 1. Decimal128 inputs return Decimal128. |
 | `$acosh`                  | ✅     | Computes the inverse hyperbolic cosine for inputs of at least 1. Decimal128 inputs return Decimal128. |
 | `$add` (arithmetic)       | ✅     | Adds numeric operands in order, promoting the running total to double when it encounters a double or overflows int64. A Decimal128 operand promotes the running total to Decimal128. |
 | `$add` (date)             | ✅     | Adds numeric millisecond offsets to one date. Fractional offsets round in evaluation order. Decimal128 offsets round ties to even. Duplicate dates or a date overflow raise an error. |
@@ -425,7 +425,7 @@ before any document matches.
 | `$anyElementTrue`         | ✅     | Added in FerretDB v1 |
 | `$arrayElemAt`            | ✅     | Supported |
 | `$arrayToObject`          | ✅     | Supported |
-| `$asin`                   | ✅     | Computes arcsine for inputs from -1 through 1. |
+| `$asin`                   | ✅     | Computes arcsine for inputs from -1 through 1. Decimal128 inputs return Decimal128. |
 | `$asinh`                  | ✅     | Decimal128 inputs return Decimal128. Rounding near the binary128 underflow boundary can differ from MongoDB. |
 | `$atan`                   | ✅     | Decimal128 inputs return Decimal128. |
 | `$atan2`                  | ✅     | Computes the quadrant-aware arctangent of two numeric operands, supplied as y then x. Returns Decimal128 when either operand is Decimal128. |

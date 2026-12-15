@@ -350,6 +350,11 @@ func trigDomainError(name string, x float64) error {
 }
 
 var (
+	decimalWorkingPi = func() *apd.Decimal {
+		pi, _, err := apd.NewFromString("3.141592653589793238462643383279502884197169399375105820974944592307816406")
+		must.NoError(err)
+		return pi
+	}()
 	decimalPi = must.NotFail(DecimalOperand(
 		must.NotFail(primitive.ParseDecimal128("3.141592653589793238462643383279503")),
 	))
@@ -357,6 +362,81 @@ var (
 		must.NotFail(primitive.ParseDecimal128("1.570796326794896619231321691639751")),
 	))
 )
+
+// decimalInverseCircular keeps 1-|x| exact near the endpoints, where
+// rounding x through a binary float can discard the entire difference.
+func decimalInverseCircular(name string, value types.Decimal128) (types.Decimal128, error) {
+	if value.IsNaN() {
+		return value, nil
+	}
+	x, err := DecimalOperand(value)
+	if err != nil {
+		return types.Decimal128{}, err
+	}
+	negative := x.Negative
+	x.Negative = false
+	one := apd.New(1, 0)
+	sine := name == "$asin"
+	switch x.Cmp(one) {
+	case 1:
+		return types.Decimal128{}, handlererrors.NewCommandErrorMsg(50989,
+			fmt.Sprintf("cannot apply %s to %s, value must be in [-1, 1]", name, value))
+	case 0:
+		if sine {
+			x.Set(decimalHalfPi)
+			x.Negative = negative
+		} else if negative {
+			x.Set(decimalPi)
+		} else {
+			x.SetFinite(0, primitive.MinDecimal128Exp)
+		}
+		return primitive.ParseDecimal128(x.String())
+	}
+	if sine && x.Cmp(apd.New(1, -18)) <= 0 {
+		if !x.IsZero() {
+			return value, nil
+		}
+		// MongoDB's tiny-input operation multiplies by a factor
+		// with exponent -40 before adding the original zero.
+		x.Exponent = max(primitive.MinDecimal128Exp, x.Exponent-40)
+		x.Negative = negative
+		return primitive.ParseDecimal128(x.String())
+	}
+	ctx := decimalContext.WithPrecision(64)
+	ops := apd.MakeErrDecimal(ctx)
+	var low, high, angle apd.Decimal
+	ops.Sub(&low, one, x)
+	ops.Add(&high, one, x)
+	if sine {
+		ops.Mul(&low, &low, &high)
+		ops.Sqrt(&low, &low)
+		ops.Quo(&angle, x, &low)
+	} else {
+		ops.Quo(&angle, &low, &high)
+		ops.Sqrt(&angle, &angle)
+	}
+	if err := ops.Err(); err != nil {
+		return types.Decimal128{}, err
+	}
+	if err := decimalAtanPositive(ctx, &angle); err != nil {
+		return types.Decimal128{}, err
+	}
+	if sine {
+		angle.Negative = negative
+	} else {
+		ops.Mul(&angle, &angle, apd.New(2, 0))
+		if negative {
+			ops.Sub(&angle, decimalWorkingPi, &angle)
+		}
+	}
+	if err := ops.Err(); err != nil {
+		return types.Decimal128{}, err
+	}
+	if _, err := decimalContext.Round(&angle, &angle); err != nil {
+		return types.Decimal128{}, err
+	}
+	return primitive.ParseDecimal128(angle.String())
+}
 
 // decimalAtan2 handles the Decimal128 path for both arctangent expressions.
 func decimalAtan2(yValue, xValue any, unary bool) (types.Decimal128, error) {
@@ -403,7 +483,10 @@ func decimalAtan2(yValue, xValue any, unary bool) (types.Decimal128, error) {
 		if result.Cmp(apd.New(1, 36)) > 0 {
 			result.Set(decimalHalfPi)
 		} else {
-			if err := decimalAtanPositive(&result); err != nil {
+			if err := decimalAtanPositive(decimalContext.WithPrecision(64), &result); err != nil {
+				return types.Decimal128{}, err
+			}
+			if _, err := decimalContext.Round(&result, &result); err != nil {
 				return types.Decimal128{}, err
 			}
 			if xNegative {
@@ -419,16 +502,11 @@ func decimalAtan2(yValue, xValue any, unary bool) (types.Decimal128, error) {
 
 // decimalAtanPositive reduces the Taylor series argument below 0.2 with
 // two half-angle transformations. Terms then shrink by more than 25-fold.
-func decimalAtanPositive(ratio *apd.Decimal) error {
+func decimalAtanPositive(ctx *apd.Context, ratio *apd.Decimal) error {
 	if ratio.Cmp(apd.New(1, -18)) <= 0 {
 		return nil
 	}
-	ctx := decimalContext.WithPrecision(64)
 	ops := apd.MakeErrDecimal(ctx)
-	pi, _, err := apd.NewFromString("3.141592653589793238462643383279502884197169399375105820974944592307816406")
-	if err != nil {
-		return err
-	}
 	one := apd.New(1, 0)
 	inverted := ratio.Cmp(one) > 0
 	if inverted {
@@ -455,14 +533,11 @@ func decimalAtanPositive(ratio *apd.Decimal) error {
 		ops.Mul(ratio, ratio, apd.New(4, 0))
 	}
 	if inverted {
-		ops.Quo(pi, pi, apd.New(2, 0))
-		ops.Sub(ratio, pi, ratio)
+		var halfPi apd.Decimal
+		ops.Quo(&halfPi, decimalWorkingPi, apd.New(2, 0))
+		ops.Sub(ratio, &halfPi, ratio)
 	}
-	if err := ops.Err(); err != nil {
-		return err
-	}
-	_, err = decimalContext.Round(ratio, ratio)
-	return err
+	return ops.Err()
 }
 
 // atan2Op represents the `$atan2` operator: `{$atan2: [<y>, <x>]}`.

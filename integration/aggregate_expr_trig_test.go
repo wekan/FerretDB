@@ -481,3 +481,52 @@ func TestAggregateDecimalArctangent(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateDecimalInverseCircular(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.D{{"_id", 1}})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		operator, input, want string
+	}{
+		{"$asin", "-0.5", "-0.5235987755982988730771072305465838"},
+		{"$acos", "0.5", "1.047197551196597746154214461093168"},
+		{"$asin", "-0", "-0E-40"},
+		{"$asin", "-0.00", "-0E-42"},
+		{"$asin", "1E-6176", "1E-6176"},
+		{"$asin", "1", "1.570796326794896619231321691639751"},
+		{"$asin", "-1", "-1.570796326794896619231321691639751"},
+		{"$acos", "1", "0E-6176"},
+		{"$acos", "-1", "3.141592653589793238462643383279503"},
+		{"$acos", "0", "1.570796326794896619231321691639751"},
+		{"$asin", "0.9999999999999999999999999999999999", "1.570796326794896605089186067908801"},
+		{"$acos", "0.9999999999999999999999999999999999", "1.414213562373095048801688724209698E-17"},
+		{"$acos", "1.000000000000000000000000000000001", ""},
+		{"$asin", "-1.000000000000000000000000000000001", ""},
+		{"$acos", "NaN", "NaN"},
+		{"$asin", "Infinity", ""},
+	} {
+		t.Run(tc.operator+"/"+tc.input, func(t *testing.T) {
+			input, err := primitive.ParseDecimal128(tc.input)
+			require.NoError(t, err)
+			cursor, err := collection.Aggregate(ctx, bson.A{
+				bson.D{{"$project", bson.D{{"result", bson.D{{tc.operator, input}}}}}},
+			})
+			if tc.want == "" {
+				var commandErr mongo.CommandError
+				require.ErrorAs(t, err, &commandErr)
+				require.EqualValues(t, 50989, commandErr.Code)
+				return
+			}
+			require.NoError(t, err)
+			defer cursor.Close(ctx)
+			var rows []bson.M
+			require.NoError(t, cursor.All(ctx, &rows))
+			require.Len(t, rows, 1)
+			got, ok := rows[0]["result"].(primitive.Decimal128)
+			require.True(t, ok)
+			require.Equal(t, tc.want, got.String())
+		})
+	}
+}
