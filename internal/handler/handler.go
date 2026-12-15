@@ -118,7 +118,10 @@ type NewOpts struct {
 	// where the path does not resolve to a single value (an array on the way,
 	// a missing field) - so dotted filter keys can be passed to it safely.
 	// Without it they are removed and filtered in Go only.
-	NestedPushdownSuperset  bool
+	NestedPushdownSuperset bool
+
+	// VectorPrefilterPushdown enables ordinary indexed predicates for vector candidates.
+	VectorPrefilterPushdown bool
 	CappedCleanupInterval   time.Duration
 	CappedCleanupPercentage uint8
 	TTLCleanupInterval      time.Duration

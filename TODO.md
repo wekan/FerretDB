@@ -31,9 +31,10 @@ newest push, and the platforms each test image publishes from its registry.
   transactions. Cover commit, abort, isolation, retries and failure recovery
   on the storage backends.
 - **Indexed vector search:** implement approximate nearest-neighbor
-  execution and accelerate filter fields. Extend the persistent catalog
-  to collections without a UUID. Verify lifecycle and ranking across
-  backends.
+  execution. SQLite and PostgreSQL can push eligible top-level named-index
+  prefilters to ordinary indexes. Extend filter acceleration to nested fields,
+  union branches, and other backends. Extend the persistent catalog to
+  collections without a UUID. Verify lifecycle and ranking across backends.
 - **Replica sets and sharding:** implement actual multi-node topology,
   replication, elections and failover, then shard routing and distribution
   with integration tests for node and network failures.

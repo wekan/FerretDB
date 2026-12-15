@@ -248,3 +248,58 @@ func TestAggregateVectorSearchIndexLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, list(bson.M{}))
 }
+
+func TestAggregateVectorSearchIndexedPrefilter(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) {
+		t.Skip("vector candidate pushdown requires SQLite or PostgreSQL")
+	}
+	ctx, coll := setup.Setup(t)
+	_, err := coll.InsertMany(ctx, []any{
+		bson.M{"_id": "blocked", "tenant": "private", "embedding": bson.A{1, 0}},
+		bson.M{"_id": "array-tenant", "tenant": bson.A{"public", "shared"}, "embedding": bson.A{2, 1}},
+		bson.M{"_id": "scalar-tenant", "tenant": "public", "embedding": bson.A{1, 1}},
+		bson.M{"_id": "invalid-vector", "tenant": "public", "embedding": bson.A{1}},
+	})
+	require.NoError(t, err)
+	_, err = coll.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"tenant", 1}}})
+	require.NoError(t, err)
+	require.NoError(t, coll.Database().RunCommand(ctx, bson.D{
+		{"createSearchIndexes", coll.Name()},
+		{"indexes", bson.A{bson.M{
+			"name": "embedding_by_tenant", "type": "vectorSearch",
+			"definition": bson.M{"fields": bson.A{
+				bson.M{"type": "vector", "path": "embedding", "numDimensions": 2, "similarity": "cosine"},
+				bson.M{"type": "filter", "path": "tenant"},
+			}},
+		}}},
+	}).Err())
+
+	search := func(index string, filter bson.M) []bson.M {
+		t.Helper()
+		spec := bson.M{"path": "embedding", "queryVector": bson.A{1, 0}, "filter": filter, "exact": true, "limit": 1}
+		if index != "" {
+			spec["index"] = index
+		}
+		cursor, err := coll.Aggregate(ctx, mongo.Pipeline{
+			{{"$vectorSearch", spec}},
+			{{"$project", bson.M{"score": bson.M{"$meta": "vectorSearchScore"}}}},
+		})
+		require.NoError(t, err)
+		var hits []bson.M
+		require.NoError(t, cursor.All(ctx, &hits))
+		return hits
+	}
+	for _, predicate := range []any{
+		"public",
+		bson.M{"$eq": "public"},
+		bson.M{"$in": bson.A{"public", "other"}},
+		bson.M{"$regex": "^pub"},
+	} {
+		filter := bson.M{"tenant": predicate}
+		hits := search("embedding_by_tenant", filter)
+		require.Equal(t, search("", filter), hits)
+		require.Len(t, hits, 1)
+		require.Equal(t, "array-tenant", hits[0]["_id"])
+	}
+}

@@ -13,6 +13,11 @@
 
 ### New Features 🎉
 
+- **Push named vector search prefilters to SQLite and PostgreSQL.** Eligible
+  equality and membership predicates can use ordinary collection indexes.
+  FerretDB rechecks candidates before exact ranking.
+  by @xet7. Thanks to xet7.
+
 - **Bind variables in update commands.** `update` and `findAndModify` accept
   command-level `let` in pipeline expressions and `$expr` selectors. Individual
   pipeline updates can supply literal constants through `c`.

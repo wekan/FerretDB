@@ -410,6 +410,12 @@ func (h *Handler) MsgAggregate(connCtx context.Context, msg *wire.OpMsg) (*wire.
 	} else if len(collStatsDocuments) == len(stagesDocuments) {
 		filter, sort := aggregations.GetPushdownQuery(aggregationStages)
 
+		if !h.DisablePushdown && h.VectorPrefilterPushdown && len(stagesDocuments) > 0 {
+			if search, ok := stagesDocuments[0].(*stages.VectorSearch); ok {
+				filter = search.CandidateFilter()
+			}
+		}
+
 		// only documents stages or no stages - fetch documents from the DB and apply stages to them
 		qp := &backends.QueryParams{Operation: "aggregate"}
 

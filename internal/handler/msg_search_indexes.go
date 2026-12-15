@@ -36,6 +36,7 @@ import (
 type vectorIndexDefinition struct {
 	path, metric string
 	dimensions   int64
+	filterPaths  []string
 }
 
 func parseVectorIndex(definition *types.Document) (vectorIndexDefinition, error) {
@@ -74,6 +75,7 @@ func parseVectorIndex(definition *types.Document) (vectorIndexDefinition, error)
 			if field.Len() != 2 {
 				return index, bad("A vector index filter field accepts only type and path")
 			}
+			index.filterPaths = append(index.filterPaths, path)
 		case "vector":
 			if index.path != "" {
 				return index, bad("The index must have exactly one vector field")
@@ -400,5 +402,5 @@ func bindVectorSearch(ctx context.Context, db backends.Database, name string, se
 	if err != nil {
 		return err
 	}
-	return search.SetIndex(index.path, index.metric, index.dimensions)
+	return search.SetIndex(index.path, index.metric, index.dimensions, index.filterPaths)
 }

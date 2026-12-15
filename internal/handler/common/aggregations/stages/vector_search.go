@@ -20,6 +20,8 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
+	"strings"
 
 	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
@@ -27,18 +29,20 @@ import (
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
+	"github.com/FerretDB/FerretDB/internal/util/must"
 	"github.com/FerretDB/FerretDB/internal/vector"
 )
 
 // VectorSearch ranks documents by vector similarity using an exact scan.
 type VectorSearch struct {
-	index    string
-	metric   string
-	pathName string
-	path     types.Path
-	query    []float64
-	limit    int64
-	filter   *types.Document
+	index       string
+	metric      string
+	pathName    string
+	path        types.Path
+	query       []float64
+	limit       int64
+	filter      *types.Document
+	filterPaths []string
 }
 
 func vectorSearchError(message string) error {
@@ -131,7 +135,7 @@ func BindVectorSearchIndexes(list []aggregations.Stage, name string, bind func(s
 func (s *VectorSearch) Index() string { return s.index }
 
 // SetIndex applies the selected search index's vector field definition.
-func (s *VectorSearch) SetIndex(path, metric string, dimensions int64) error {
+func (s *VectorSearch) SetIndex(path, metric string, dimensions int64, filterPaths []string) error {
 	if path != s.pathName {
 		return vectorSearchError("path does not match the vector index definition")
 	}
@@ -139,7 +143,64 @@ func (s *VectorSearch) SetIndex(path, metric string, dimensions int64) error {
 		return vectorSearchError("queryVector dimensions do not match the vector index definition")
 	}
 	s.metric = metric
+	s.filterPaths = filterPaths
 	return nil
+}
+
+// CandidateFilter returns a prefilter that can use the backend's ordinary
+// indexes. The original filter still runs when the vectors are ranked.
+func (s *VectorSearch) CandidateFilter() *types.Document {
+	if s.filter.Len() == 0 || len(s.filterPaths) == 0 {
+		return nil
+	}
+	for _, field := range s.filter.Keys() {
+		if strings.ContainsRune(field, '.') || !slices.Contains(s.filterPaths, field) {
+			return nil
+		}
+		value := must.NotFail(s.filter.Get(field))
+		if !vectorCandidateCondition(value) {
+			return nil
+		}
+	}
+	return s.filter
+}
+
+func vectorCandidateCondition(value any) bool {
+	expression, ok := value.(*types.Document)
+	if !ok {
+		return vectorCandidateScalar(value)
+	}
+	if expression.Len() != 1 {
+		return false
+	}
+	operator := expression.Command()
+	value = must.NotFail(expression.Get(operator))
+	switch operator {
+	case "$eq":
+		return vectorCandidateScalar(value)
+	case "$in":
+		values, ok := value.(*types.Array)
+		if !ok || values.Len() == 0 {
+			return false
+		}
+		for i := 0; i < values.Len(); i++ {
+			if !vectorCandidateScalar(must.NotFail(values.Get(i))) {
+				return false
+			}
+		}
+		return true
+	default:
+		return false
+	}
+}
+
+func vectorCandidateScalar(value any) bool {
+	switch value.(type) {
+	case string, bool, types.ObjectID, int32:
+		return true
+	default:
+		return false
+	}
 }
 
 type vectorHit struct {

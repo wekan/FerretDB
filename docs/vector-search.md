@@ -73,11 +73,18 @@ in the storage backend and binds them to the collection UUID. Dropping and
 recreating a collection starts with an empty set of definitions. A backend
 that supplies collection UUIDs is required for named indexes.
 
-Definitions support one vector field and optional filter fields. Local
-search evaluates filters against stored documents and scans vectors even
-when a named definition is used. It supports `indexingMethod: "flat"` and
-`quantization: "none"`. Approximate indexing and filter acceleration remain
-pending. See the [MongoDB search index command reference](https://www.mongodb.com/docs/manual/reference/command/createsearchindexes/).
+Definitions support one vector field and optional filter fields. For a
+top-level search using a named definition, SQLite and PostgreSQL pass
+eligible prefilters to the storage query before ranking. That query can use
+an existing ordinary index on the filter field. For example, add an ordinary
+index with `db.items.createIndex({ tenantId: 1 })` for the definition above.
+
+Pushdown applies to top-level fields declared in the named definition,
+using equality or a non-empty `$in` over strings, booleans, ObjectIDs, and
+32-bit integers. FerretDB rechecks the full prefilter before scoring.
+Other filter shapes use the shared scan. Local definitions support
+`indexingMethod: "flat"` and `quantization: "none"`. Approximate vector
+indexing remains pending. See the [MongoDB search index command reference](https://www.mongodb.com/docs/manual/reference/command/createsearchindexes/).
 
 ### Comparing vector pairs in aggregation
 
