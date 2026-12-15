@@ -120,7 +120,8 @@ func NewOperator(doc *types.Document) (Operator, error) {
 	expr := must.NotFail(doc.Get(operator))
 
 	// These operators consume the raw operand, including arrays.
-	if operator == "$literal" || operator == "$const" || operator == "$rand" {
+	switch operator {
+	case "$literal", "$const", "$rand", "$replaceOne", "$replaceAll":
 		return newOperator(expr)
 	}
 

@@ -6,6 +6,12 @@
 
 ### Fixed
 
+- **Match MongoDB 8.0 string replacement behavior.** `$replaceOne` and
+  `$replaceAll` return null for null or missing operands, report
+  argument-specific errors, and defer operand type validation until a
+  document is read. An empty `$replaceAll` search inserts at byte boundaries.
+  by @xet7. Thanks to xet7.
+
 - **Match MongoDB regex anchors around final newlines.** Query and
   aggregation regexes use PCRE2 anchor semantics, including matching `$`
   before a final newline and excluding a trailing empty line from multiline

@@ -862,32 +862,38 @@ func newReplaceOp(name string, all bool) newOperatorFunc {
 
 		spec, ok := args[0].(*types.Document)
 		if !ok {
-			return nil, handlererrors.NewCommandErrorMsgWithArgument(
-				handlererrors.ErrFailedToParse,
+			return nil, handlererrors.NewCommandErrorMsg(
+				handlererrors.ErrorCode(51751),
 				fmt.Sprintf("%s requires an object as an argument, found: %s", name, handlerparams.AliasFromType(args[0])),
-				name,
 			)
 		}
 
-		op := &replace{name: name, all: all}
+		for _, key := range spec.Keys() {
+			switch key {
+			case "input", "find", "replacement":
+			default:
+				return nil, handlererrors.NewCommandErrorMsg(
+					handlererrors.ErrorCode(51750), fmt.Sprintf("%s found an unknown argument: %s", name, key),
+				)
+			}
+		}
 
+		op := &replace{name: name, all: all}
 		for _, field := range []struct {
-			key string
-			dst *any
+			key  string
+			dst  *any
+			code handlererrors.ErrorCode
 		}{
-			{"input", &op.input},
-			{"find", &op.find},
-			{"replacement", &op.replacement},
+			{"input", &op.input, 51749},
+			{"find", &op.find, 51748},
+			{"replacement", &op.replacement, 51747},
 		} {
 			v, err := spec.Get(field.key)
 			if err != nil {
-				return nil, handlererrors.NewCommandErrorMsgWithArgument(
-					handlererrors.ErrFailedToParse,
-					fmt.Sprintf("%s requires '%s' to be specified", name, field.key),
-					name,
+				return nil, handlererrors.NewCommandErrorMsg(
+					field.code, fmt.Sprintf("%s requires '%s' to be specified", name, field.key),
 				)
 			}
-
 			*field.dst = v
 		}
 
@@ -907,45 +913,57 @@ func newReplaceAll(args ...any) (Operator, error) {
 
 // Process implements Operator interface.
 func (o *replace) Process(doc *types.Document) (any, error) {
-	inputVal, err := evaluateExpression(o.input, doc)
-	if err != nil {
-		return nil, err
+	fields := [...]struct {
+		key  string
+		expr any
+		code handlererrors.ErrorCode
+	}{
+		{"input", o.input, 51746},
+		{"find", o.find, 51745},
+		{"replacement", o.replacement, 51744},
+	}
+	var values [len(fields)]any
+	for i, field := range fields {
+		value, err := evaluateExpression(field.expr, doc)
+		if err != nil {
+			return nil, err
+		}
+		values[i] = value
 	}
 
-	input, inputNull, inputString := stringValue(inputVal)
-	if !inputNull && !inputString {
-		return nil, stringTypeError(o.name, inputVal)
+	var texts [len(fields)]string
+	var null bool
+	for i, field := range fields {
+		text, isNull, isString := stringValue(values[i])
+		if !isNull && !isString {
+			return nil, handlererrors.NewCommandErrorMsg(
+				field.code,
+				fmt.Sprintf("%s requires that '%s' be a string, found: %s", o.name, field.key, types.FormatAnyValue(values[i])),
+			)
+		}
+		null = null || isNull
+		texts[i] = text
 	}
-
-	findVal, err := evaluateExpression(o.find, doc)
-	if err != nil {
-		return nil, err
-	}
-
-	find, findNull, findString := stringValue(findVal)
-	if !findNull && !findString {
-		return nil, stringTypeError(o.name, findVal)
-	}
-
-	replacementVal, err := evaluateExpression(o.replacement, doc)
-	if err != nil {
-		return nil, err
-	}
-
-	replacement, replacementNull, replacementString := stringValue(replacementVal)
-	if !replacementNull && !replacementString {
-		return nil, stringTypeError(o.name, replacementVal)
-	}
-
-	if inputNull || findNull {
+	if null {
 		return types.Null, nil
 	}
 
-	if o.all {
+	input, find, replacement := texts[0], texts[1], texts[2]
+	if !o.all {
+		return strings.Replace(input, find, replacement, 1), nil
+	}
+	if find != "" || replacement == "" {
 		return strings.ReplaceAll(input, find, replacement), nil
 	}
 
-	return strings.Replace(input, find, replacement, 1), nil
+	// MongoDB 8.0 inserts around individual bytes when the search is empty.
+	var result strings.Builder
+	for i := 0; i < len(input); i++ {
+		result.WriteString(replacement)
+		result.WriteByte(input[i])
+	}
+	result.WriteString(replacement)
+	return result.String(), nil
 }
 
 // check interfaces

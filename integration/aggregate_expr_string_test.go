@@ -271,3 +271,80 @@ func TestAggregateExprString(t *testing.T) {
 		}
 	})
 }
+
+// TestAggregateStringReplacement checks replacement evaluation and error timing.
+func TestAggregateStringReplacement(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.D{{"_id", 1}, {"text", "é"}})
+	require.NoError(t, err)
+
+	pipeline := func(name string, spec any, id int) bson.A {
+		return bson.A{
+			bson.D{{"$match", bson.D{{"_id", id}}}},
+			bson.D{{"$project", bson.D{{"_id", false}, {"result", bson.D{{name, spec}}}}}},
+		}
+	}
+	for _, name := range []string{"$replaceOne", "$replaceAll"} {
+		t.Run(name, func(t *testing.T) {
+			for _, tc := range []struct {
+				name        string
+				replacement any
+				want        any
+			}{
+				{"null", nil, nil},
+				{"missing", "$missing", nil},
+				{"emptyFind", "-", "-é"},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					find := "é"
+					want := tc.want
+					if tc.name == "emptyFind" {
+						find = ""
+						if name == "$replaceAll" {
+							want = "-\xc3-\xa9-"
+						}
+					}
+					spec := bson.D{{"input", "$text"}, {"find", find}, {"replacement", tc.replacement}}
+					cursor, err := collection.Aggregate(ctx, pipeline(name, spec, 1))
+					require.NoError(t, err)
+					var rows []bson.D
+					require.NoError(t, cursor.All(ctx, &rows))
+					require.Equal(t, []bson.D{{{"result", want}}}, rows)
+				})
+			}
+
+			for _, tc := range []struct {
+				name string
+				spec any
+				code int32
+				id   int
+			}{
+				{"nonObject", true, 51751, 2},
+				{"arrayInsteadOfObject", bson.A{bson.D{{"input", "a"}, {"find", "a"}, {"replacement", "b"}}}, 51751, 2},
+				{"unknown", bson.D{{"extra", 1}}, 51750, 2},
+				{"missingInput", bson.D{}, 51749, 2},
+				{"missingFind", bson.D{{"input", "a"}}, 51748, 2},
+				{"missingReplacement", bson.D{{"input", "a"}, {"find", "a"}}, 51747, 2},
+				{"invalidInput", bson.D{{"input", 1}, {"find", nil}, {"replacement", nil}}, 51746, 1},
+				{"invalidFind", bson.D{{"input", nil}, {"find", 1}, {"replacement", nil}}, 51745, 1},
+				{"invalidReplacement", bson.D{{"input", nil}, {"find", nil}, {"replacement", 1}}, 51744, 1},
+				{"constantErrorDeferred", bson.D{{"input", nil}, {"find", nil}, {"replacement", 1}}, 0, 2},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					cursor, err := collection.Aggregate(ctx, pipeline(name, tc.spec, tc.id))
+					if err == nil {
+						err = cursor.All(ctx, &[]bson.D{})
+					}
+					if tc.code == 0 {
+						require.NoError(t, err)
+						return
+					}
+					var commandErr mongo.CommandError
+					require.ErrorAs(t, err, &commandErr)
+					require.Equal(t, tc.code, commandErr.Code)
+				})
+			}
+		})
+	}
+}

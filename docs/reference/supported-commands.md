@@ -529,8 +529,8 @@ before any document matches.
 | `$regexFind`              | ⚠️     | Returns a match, code-point index, and captures. Uses Go regular expressions where supported and falls back to PCRE2 for constructs such as lookaround and numbered and named backreferences. Lookbehind requires a fixed length. `$` can match before a final newline, while `\z` requires the absolute end of the string. With multiline mode, `^` matches the start of the input and positions after internal newlines. Accepts the `i`, `m`, `s`, `x`, and `u` options. UTF-8 is enabled by default. Supports scoped inline `x` and `xx` switches. Inline `xx` also ignores unescaped spaces and tabs inside character classes. Supports inline comments, `(?^)` resets, inline no-auto-capture mode `(?n)`, and PCRE whitespace escapes `\h`, `\H`, `\v`, and `\V`. Also supports `\N` for non-newlines and code point escapes `\N{U+...}`, `\o{...}`, and `\cX`. |
 | `$regexFindAll`           | ⚠️     | Returns nonoverlapping matches, including zero-width matches. Uses the same regex syntax and options as `$regexFind`. |
 | `$regexMatch`             | ✅     | Uses the same regex syntax and options as `$regexFind`. |
-| `$replaceAll`             | ✅     | Supported |
-| `$replaceOne`             | ✅     | Supported |
+| `$replaceAll`             | ✅     | Replaces all literal occurrences. An empty search inserts at byte boundaries as in MongoDB 8.0. Returns null when any operand is null or missing. |
+| `$replaceOne`             | ✅     | Replaces the first literal occurrence. An empty search inserts at the beginning. Returns null when any operand is null or missing. |
 | `$reverseArray`           | ✅     | Supported |
 | `$round`                  | ✅     | Supported |
 | `$rtrim`                  | ✅     | Supported |
