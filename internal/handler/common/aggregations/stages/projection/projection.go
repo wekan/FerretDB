@@ -410,7 +410,7 @@ func requiresProjectionInput(value any) bool {
 		case "$literal", "$const":
 			return false
 		case "$convert", "$toBool", "$toDate", "$toDecimal", "$toDouble", "$toInt", "$toLong", "$toObjectId", "$toString", "$toUUID",
-			"$mergeObjects", "$firstN", "$lastN", "$minN", "$maxN", "$top", "$topN", "$bottom", "$bottomN",
+			"$hash", "$hexHash", "$mergeObjects", "$firstN", "$lastN", "$minN", "$maxN", "$top", "$topN", "$bottom", "$bottomN",
 			"$strLenBytes", "$strLenCP", "$replaceOne", "$replaceAll", "$indexOfArray", "$indexOfBytes", "$indexOfCP", "$tsIncrement", "$tsSecond",
 			"$substr", "$substrBytes", "$substrCP", "$strcasecmp", "$toLower", "$toUpper", "$regexMatch", "$regexFind", "$regexFindAll",
 			"$trim", "$ltrim", "$rtrim", "$abs", "$ceil", "$floor", "$exp", "$sqrt", "$ln", "$log10",

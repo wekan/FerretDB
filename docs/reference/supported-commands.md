@@ -478,6 +478,8 @@ before any document matches.
 | `$getField`               | ✅     | Supports computed field names and preserves missing results in projections and `$type`. |
 | `$gt`                     | ✅     | Supported |
 | `$gte`                    | ✅     | Supported |
+| `$hash`                   | ✅     | Hashes a UTF-8 string or BSON binary payload with `md5`, `sha256`, or `xxh64`. Returns binary subtype 0. Null or missing input returns null. |
+| `$hexHash`                | ✅     | Returns the same digest as uppercase hexadecimal. |
 | `$hour`                   | ✅     | Supported |
 | `$ifNull`                 | ✅     | Added in FerretDB v1 |
 | `$in`                     | ✅     | Supported |

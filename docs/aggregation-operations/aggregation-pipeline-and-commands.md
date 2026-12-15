@@ -675,3 +675,20 @@ in `scores`. A missing index or an index outside the projected array
 returns an error. Specify at most one positional path in a projection,
 and use either positional projection or `$elemMatch` in the same query.
 Overlapping paths such as `{ scores: 1, "scores.$": 1 }` are rejected.
+
+### Hash strings and binary data
+
+Use `$hash` to return a BSON binary digest with subtype 0 or `$hexHash` to
+return the same digest as uppercase hexadecimal. Both accept UTF-8 strings
+or BSON binary payloads. Null or missing input returns null. The algorithm
+can be an expression that resolves to `md5`, `sha256`, or `xxh64`.
+
+```javascript
+db.items.aggregate([
+  { $project: { digest: { $hexHash: { input: "$payload", algorithm: "sha256" } } } }
+])
+```
+
+XXH64 uses seed zero and emits its eight bytes in big-endian order. MD5 is
+disabled when Go FIPS mode is enabled. Use SHA-256 when the hash needs
+cryptographic properties.

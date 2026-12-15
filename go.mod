@@ -13,6 +13,7 @@ require (
 	github.com/SAP/go-hdb v1.23.2
 	github.com/alecthomas/kong v1.17.0
 	github.com/arl/statsviz v0.8.2
+	github.com/cespare/xxhash/v2 v2.3.0
 	github.com/cockroachdb/apd/v3 v3.2.3
 	github.com/dop251/goja v0.0.0-20261021140635-64adc8bb4d51
 	github.com/duckdb/duckdb-go/v2 v2.20001.0
@@ -57,7 +58,6 @@ require (
 	github.com/apache/arrow-go/v18 v18.5.2 // indirect
 	github.com/beorn7/perks v1.0.1 // indirect
 	github.com/cenkalti/backoff/v7 v7.0.3 // indirect
-	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/coder/websocket v1.8.12 // indirect
 	github.com/dlclark/regexp2/v2 v2.8.1 // indirect
 	github.com/duckdb/duckdb-go-bindings v0.20001.0 // indirect

@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Add MongoDB 8.3 `$hash` and `$hexHash` aggregation expressions for UTF-8
+  strings and BSON binary data using MD5, SHA-256, or XXH64.
+
 - Allow the Meteor reconnect integration test to run against an Amazon
   DocumentDB endpoint through a local FerretDB TLS proxy.
 
