@@ -188,6 +188,7 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 		"$convert", "$toBool", "$toDate", "$toDouble", "$toInt", "$toLong", "$toObjectId", "$toString",
 		"$concat", "$ltrim", "$rtrim", "$split", "$strcasecmp",
 		"$strLenBytes", "$strLenCP", "$toLower", "$toUpper", "$trim",
+		"$dateAdd", "$dateDiff", "$dateSubtract", "$dateTrunc",
 		"$dayOfMonth", "$dayOfWeek", "$dayOfYear", "$hour", "$isoDayOfWeek", "$isoWeek", "$isoWeekYear",
 		"$millisecond", "$minute", "$month", "$second", "$week", "$year",
 		"$stdDevPop", "$stdDevSamp", "$tsIncrement", "$tsSecond":

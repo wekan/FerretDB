@@ -6,6 +6,10 @@
 
 ### Added
 
+- **Fold constant date arithmetic.** Optimize `$dateAdd`, `$dateSubtract`,
+  `$dateDiff` and `$dateTrunc` when their operands are document-independent.
+  by @xet7. Thanks to xet7.
+
 - **Fold constant date-part expressions.** Optimize date-part operators such
   as `$year`, `$hour` and `$isoWeekYear` with document-independent dates and
   timezones. Return `$isoWeekYear` as a BSON long to match MongoDB.

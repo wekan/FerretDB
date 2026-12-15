@@ -11,8 +11,9 @@ newest push, and the platforms each test image publishes from its registry.
 
 - **Expression parity:** extend constant folding beyond the supported
   arithmetic, trigonometric, comparison, string, type, size and conversion
-  operators and the supported array and date-part expressions. Match which string operators
-  MongoDB folds, including when evaluation errors surface. Support
+  operators and the supported array, date-part and date arithmetic expressions.
+  Match which string operators MongoDB folds, including when evaluation errors
+  surface. Support
   `$$CLUSTER_TIME`, `$$SEARCH_META`, and `$$USER_ROLES`.
   Role expressions depend on a role catalog and authenticated role lookup.
 

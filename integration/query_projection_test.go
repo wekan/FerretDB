@@ -926,6 +926,8 @@ func TestQueryConstantProjectionErrors(t *testing.T) {
 
 	divide := bson.M{"$divide": bson.A{1, 0}}
 	date := time.Date(2024, time.January, 1, 0, 0, 0, 0, time.UTC)
+	dstStart := time.Date(2024, time.March, 9, 17, 0, 0, 0, time.UTC)
+	dstEnd := time.Date(2024, time.March, 10, 16, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
 		name       string
 		expression any
@@ -943,6 +945,12 @@ func TestQueryConstantProjectionErrors(t *testing.T) {
 		{"FoldedDateHour", bson.M{"$divide": bson.A{1, bson.M{"$hour": bson.M{
 			"date": date, "timezone": "UTC",
 		}}}}, 2, "can't $divide by zero"},
+		{"FoldedDateDiff", bson.M{"$divide": bson.A{1, bson.M{"$dateDiff": bson.M{
+			"startDate": date, "endDate": date, "unit": "day",
+		}}}}, 2, "can't $divide by zero"},
+		{"FoldedDateTrunc", bson.M{"$divide": bson.A{1, bson.M{"$hour": bson.M{"$dateTrunc": bson.M{
+			"date": dstStart, "unit": "day",
+		}}}}}, 2, "can't $divide by zero"},
 		{"FoldedTrim", bson.M{"$divide": bson.A{1, bson.M{"$strLenCP": bson.M{
 			"$trim": bson.M{"input": "ää", "chars": "ä"},
 		}}}}, 2, "can't $divide by zero"},
@@ -1023,6 +1031,14 @@ func TestQueryConstantProjectionErrors(t *testing.T) {
 			{"trimUTF8", bson.M{"$ltrim": bson.M{"input": "ääxä", "chars": "ä"}}},
 			{"replaceUTF8", bson.M{"$replaceOne": bson.M{"input": "ää", "find": "ä", "replacement": "ö"}}},
 			{"dynamicConcat", bson.M{"$concat": bson.A{"id=", bson.M{"$toString": "$_id"}}}},
+			{"dstDayHours", bson.M{"$dateDiff": bson.M{
+				"startDate": dstStart, "endDate": bson.M{"$dateAdd": bson.M{
+					"startDate": dstStart, "amount": 1, "unit": "day", "timezone": "America/New_York",
+				}}, "unit": "hour",
+			}}},
+			{"dynamicDateSubtract", bson.M{"$eq": bson.A{dstStart, bson.M{"$dateSubtract": bson.M{
+				"startDate": dstEnd, "amount": "$_id", "unit": "day", "timezone": "America/New_York",
+			}}}}},
 			{"localYear", bson.M{"$year": bson.M{"date": date, "timezone": "America/New_York"}}},
 			{"isoWeekYear", bson.M{"$isoWeekYear": bson.M{"date": date, "timezone": "America/New_York"}}},
 			{"dynamicHour", bson.M{"$hour": bson.M{"date": date, "timezone": bson.M{"$cond": bson.A{
@@ -1037,6 +1053,7 @@ func TestQueryConstantProjectionErrors(t *testing.T) {
 			{"missingElementType", "missing"}, {"lastElement", int32(2)}, {"array", bson.A{int32(2), int32(1)}},
 			{"literalDollar", "$_id"}, {"dynamicFallback", int32(1)},
 			{"literalDollarConcat", "$_id"}, {"trimUTF8", "xä"}, {"replaceUTF8", "öä"}, {"dynamicConcat", "id=1"},
+			{"dstDayHours", int64(23)}, {"dynamicDateSubtract", true},
 			{"localYear", int32(2023)}, {"isoWeekYear", int64(2023)}, {"dynamicHour", int32(5)},
 		}, got)
 	})
