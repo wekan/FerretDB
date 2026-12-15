@@ -55,13 +55,14 @@ type setWindowFields struct {
 
 // windowOutput represents a single field computed by a window operator.
 type windowOutput struct {
-	field     string
-	op        string
-	input     any // operand expression for accumulators
-	selection accumulators.Accumulator
-	calculus  *windowCalculus
-	shift     *shiftSpec  // set only when op is $shift
-	window    *windowSpec // nil means the default (full partition) window
+	field      string
+	op         string
+	input      any // operand expression for accumulators
+	selection  accumulators.Accumulator
+	calculus   *windowCalculus
+	statistics *windowStatistics
+	shift      *shiftSpec  // set only when op is $shift
+	window     *windowSpec // nil means the default (full partition) window
 	// needsSort is true for operators that require a sortBy.
 	needsSort bool
 	// isRankKind is true for $rank/$denseRank/$documentNumber.
@@ -113,17 +114,14 @@ var accumulatorWindowOperators = map[string]struct{}{
 // deferredWindowOperators lists window operators that are recognized by MongoDB but
 // not yet implemented by this fork. They return a clear not-implemented error.
 var deferredWindowOperators = map[string]struct{}{
-	"$expMovingAvg":   {},
-	"$covariancePop":  {},
-	"$covarianceSamp": {},
-	"$median":         {},
-	"$percentile":     {},
-	"$top":            {},
-	"$topN":           {},
-	"$bottom":         {},
-	"$bottomN":        {},
-	"$addToSet":       {},
-	"$mergeObjects":   {},
+	"$median":       {},
+	"$percentile":   {},
+	"$top":          {},
+	"$topN":         {},
+	"$bottom":       {},
+	"$bottomN":      {},
+	"$addToSet":     {},
+	"$mergeObjects": {},
 }
 
 // newSetWindowFields creates a new $setWindowFields stage.
@@ -303,6 +301,21 @@ func parseWindowOutput(field string, v any) (*windowOutput, error) {
 	case isRankOperator(opName):
 		out.needsSort = true
 		out.isRankKind = true
+
+	case opName == "$expMovingAvg" || opName == "$covariancePop" || opName == "$covarianceSamp":
+		statistics, err := parseWindowStatistics(opName, opValue)
+		if err != nil {
+			return nil, err
+		}
+		if opName == "$expMovingAvg" && windowDoc != nil {
+			return nil, windowRangeError("$expMovingAvg uses an implicit window")
+		}
+		window, err := parseWindow(windowDoc)
+		if err != nil {
+			return nil, err
+		}
+		out.statistics, out.window = statistics, window
+		out.needsSort = opName == "$expMovingAvg"
 
 	case opName == "$derivative" || opName == "$integral":
 		if opName == "$derivative" && windowDoc == nil {
@@ -616,6 +629,11 @@ func (s *setWindowFields) computePartition(ctx context.Context, part []*types.Do
 
 		case out.calculus != nil:
 			if err := s.computeCalculus(ctx, part, outputs, out); err != nil {
+				return err
+			}
+
+		case out.statistics != nil:
+			if err := computeWindowStatistics(ctx, part, outputs, out); err != nil {
 				return err
 			}
 

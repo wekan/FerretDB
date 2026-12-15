@@ -13,6 +13,12 @@
 
 ### New Features 🎉
 
+- **Support moving averages and covariance in `$setWindowFields`.**
+  `$expMovingAvg` accepts `N` or `alpha`. `$covariancePop` and
+  `$covarianceSamp` work in document and range frames, ignore incomplete
+  numeric pairs, and recover when non-finite observations leave a moving frame.
+  by @xet7. Thanks to xet7.
+
 - **Calculate rates and areas with `$derivative` and `$integral`.**
   Document and range windows can use a numeric sort axis or a date axis
   with fixed-duration units. Both operators preserve differences between

@@ -15,6 +15,7 @@
 package integration
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -328,7 +329,7 @@ func TestAggregateSetWindowFields(t *testing.T) {
 			"DeferredWindowOperator": {
 				swf: bson.D{
 					{"sortBy", bson.D{{"qty", int32(1)}}},
-					{"output", bson.D{{"x", bson.D{{"$expMovingAvg", bson.D{{"input", "$qty"}, {"N", int32(2)}}}}}}},
+					{"output", bson.D{{"x", bson.D{{"$percentile", bson.D{{"input", "$qty"}, {"p", bson.A{0.5}}, {"method", "approximate"}}}}}}},
 				},
 			},
 			"OutputNotDocument": {
@@ -712,4 +713,106 @@ func TestAggregateSetWindowFieldsCalculus(t *testing.T) {
 		_, err := run(tc.sort, bson.M{"result": tc.out})
 		require.Error(t, err, "%v %v", tc.sort, tc.out)
 	}
+}
+
+func TestAggregateSetWindowFieldsMovingStatistics(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	const large = int64(1 << 42)
+	_, err := collection.InsertMany(ctx, []any{
+		bson.M{"_id": 0, "part": "A", "x": nil, "y": 2},
+		bson.M{"_id": 1, "part": "A", "x": large, "y": 1, "reading": 10},
+		bson.M{"_id": 2, "part": "A", "x": large + 1, "y": 3, "reading": "ignored"},
+		bson.M{"_id": 3, "part": "A", "x": large + 2, "y": 5, "reading": 22},
+		bson.M{"_id": 4, "part": "A", "x": math.Inf(1), "y": 5},
+		bson.M{"_id": 5, "part": "A", "x": math.Inf(-1), "y": 5},
+		bson.M{"_id": 6, "part": "A", "x": math.NaN(), "y": 5},
+		bson.M{"_id": 7, "part": "A", "x": large + 3, "y": 7, "reading": nil},
+		bson.M{"_id": 8, "part": "A", "x": large + 4, "y": 9, "reading": 4},
+		bson.M{"_id": 9, "part": "B", "x": 1, "y": nil, "reading": 100},
+	})
+	require.NoError(t, err)
+	run := func(sort bson.D, output bson.M) ([]bson.M, error) {
+		t.Helper()
+		stage := bson.M{"output": output, "partitionBy": "$part"}
+		if sort != nil {
+			stage["sortBy"] = sort
+		}
+		cursor, err := collection.Aggregate(ctx, bson.A{
+			bson.M{"$setWindowFields": stage}, bson.M{"$sort": bson.M{"_id": 1}},
+		})
+		if err != nil {
+			return nil, err
+		}
+		defer cursor.Close(ctx)
+		var rows []bson.M
+		err = cursor.All(ctx, &rows)
+		return rows, err
+	}
+	ascending := bson.D{{"_id", 1}}
+	rows, err := run(ascending, bson.M{
+		"avgN":     bson.M{"$expMovingAvg": bson.M{"input": "$reading", "N": 3}},
+		"avgAlpha": bson.M{"$expMovingAvg": bson.M{"input": bson.M{"$multiply": bson.A{"$y", 2}}, "alpha": 0.25}},
+	})
+	require.NoError(t, err)
+	require.Len(t, rows, 10)
+	require.Nil(t, rows[0]["avgN"])
+	for i, want := range map[int]float64{1: 10, 2: 10, 3: 16, 7: 16, 8: 10, 9: 100} {
+		require.InDelta(t, want, rows[i]["avgN"], 1e-14)
+	}
+	require.InDelta(t, 3.5, rows[1]["avgAlpha"], 1e-14)
+	require.Nil(t, rows[9]["avgAlpha"])
+	rows, err = run(ascending, bson.M{"avg": bson.M{"$expMovingAvg": bson.M{"input": "$reading", "alpha": 0.25}}})
+	require.NoError(t, err)
+	require.InDelta(t, 13, rows[3]["avg"], 1e-14)
+	require.InDelta(t, 10.75, rows[8]["avg"], 1e-14)
+
+	window := bson.M{"documents": bson.A{-1, "current"}}
+	rows, err = run(ascending, bson.M{
+		"pop":   bson.M{"$covariancePop": bson.A{"$x", "$y"}, "window": window},
+		"samp":  bson.M{"$covarianceSamp": bson.A{"$x", bson.M{"$add": bson.A{"$y", 1}}}, "window": window},
+		"range": bson.M{"$covariancePop": bson.A{"$x", "$y"}, "window": bson.M{"range": bson.A{-2, 0}}},
+		"wide":  bson.M{"$covariancePop": bson.A{"$x", "$y"}, "window": bson.M{"documents": bson.A{-4, "current"}}},
+	})
+	require.NoError(t, err)
+	require.Nil(t, rows[0]["pop"])
+	require.EqualValues(t, 0, rows[1]["pop"])
+	require.Nil(t, rows[1]["samp"])
+	require.InDelta(t, 0.5, rows[2]["pop"], 1e-14)
+	require.InDelta(t, 1, rows[2]["samp"], 1e-14)
+	require.InDelta(t, 4.0/3, rows[3]["range"], 1e-14)
+	require.EqualValues(t, 0, rows[4]["pop"])
+	require.Nil(t, rows[4]["samp"])
+	require.Nil(t, rows[5]["pop"])
+	require.EqualValues(t, 0, rows[7]["pop"])
+	require.True(t, math.IsInf(rows[4]["wide"].(float64), 1))
+	require.True(t, math.IsNaN(rows[5]["wide"].(float64)))
+	require.True(t, math.IsNaN(rows[7]["wide"].(float64)))
+	require.InDelta(t, 0.5, rows[8]["pop"], 1e-14)
+	require.Nil(t, rows[9]["samp"])
+
+	rows, err = run(ascending, bson.M{
+		"wrongLength": bson.M{"$covariancePop": bson.A{"$x"}},
+		"scalar":      bson.M{"$covarianceSamp": "$x"},
+	})
+	require.NoError(t, err)
+	for _, row := range rows {
+		require.Nil(t, row["wrongLength"])
+		require.Nil(t, row["scalar"])
+	}
+
+	for _, spec := range []bson.M{
+		{"$expMovingAvg": bson.M{"input": "$reading", "N": 0}},
+		{"$expMovingAvg": bson.M{"input": "$reading", "N": 2.5}},
+		{"$expMovingAvg": bson.M{"input": "$reading", "alpha": 0}},
+		{"$expMovingAvg": bson.M{"input": "$reading", "alpha": 1}},
+		{"$expMovingAvg": bson.M{"input": "$reading", "N": 2, "alpha": 0.5}},
+		{"$expMovingAvg": bson.M{"input": "$reading"}},
+		{"$expMovingAvg": bson.M{"input": "$reading", "N": 2}, "window": window},
+	} {
+		_, err := run(ascending, bson.M{"invalid": spec})
+		require.Error(t, err, "%v", spec)
+	}
+	_, err = run(nil, bson.M{"avg": bson.M{"$expMovingAvg": bson.M{"input": "$reading", "N": 2}}})
+	require.Error(t, err)
 }

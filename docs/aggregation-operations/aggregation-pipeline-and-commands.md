@@ -161,3 +161,33 @@ db.readings.aggregate([
   } }
 ])
 ```
+
+
+### Moving averages and covariance
+
+`$expMovingAvg` smooths readings in the partition's configured sort order.
+Specify either a positive integer `N` or an `alpha` strictly between 0 and 1.
+The implicit window runs from the beginning of the partition to the current
+row. Missing, null, and nonnumeric readings leave the previous result in
+place. The result is null until the first numeric reading.
+
+`$covariancePop` and `$covarianceSamp` measure how two expressions vary
+together. The input expression should produce a two-element numeric array.
+Rows with missing, null, or nonnumeric components are skipped. For example, to calculate
+sample covariance over the current row and up to four previous rows:
+
+```javascript
+db.readings.aggregate([
+  { $setWindowFields: {
+    partitionBy: "$station",
+    sortBy: { recordedAt: 1 },
+    output: {
+      smoothed: { $expMovingAvg: { input: "$temperature", N: 4 } },
+      covariance: {
+        $covarianceSamp: ["$temperature", "$humidity"],
+        window: { documents: [-4, "current"] }
+      }
+    }
+  } }
+])
+```
