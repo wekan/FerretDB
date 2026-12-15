@@ -40,7 +40,7 @@ import (
 // MsgGetMore implements `getMore` command.
 //
 // The passed context is canceled when the client connection is closed.
-func (h *Handler) MsgGetMore(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg, error) {
+func (h *Handler) MsgGetMore(connCtx context.Context, msg *wire.OpMsg) (response *wire.OpMsg, resultErr error) {
 	document, err := opMsgDocument(msg)
 	if err != nil {
 		return nil, lazyerrors.Error(err)
@@ -194,6 +194,23 @@ func (h *Handler) MsgGetMore(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 			),
 			document.Command(),
 		)
+	}
+
+	if err := h.sessions.TouchCursorSession(connCtx, document, c.Session); err != nil {
+		return nil, err
+	}
+	if c.Session != nil {
+		var cancel context.CancelFunc
+		connCtx, cancel = context.WithCancel(connCtx)
+		stop := context.AfterFunc(c.Session.Context(), cancel)
+		defer cancel()
+		defer stop()
+		defer func() {
+			if resultErr != nil && c.Session.Context().Err() != nil {
+				resultErr = handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrCursorNotFound,
+					fmt.Sprintf("cursor id %d belongs to an ended session", cursorID), document.Command())
+			}
+		}()
 	}
 
 	if !c.BeginBatch() {

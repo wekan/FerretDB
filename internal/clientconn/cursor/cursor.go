@@ -158,7 +158,7 @@ func (c *Cursor) EndBatch() {
 
 // armIdleTimer starts a new idle period. The caller holds statsMu.
 func (c *Cursor) armIdleTimer() {
-	if c.closing || c.NoCursorTimeout || c.SessionBound {
+	if c.closing || c.NoCursorTimeout || c.Session != nil {
 		return
 	}
 	c.idleDeadline = time.Now().Add(c.r.idleTimeout)

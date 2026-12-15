@@ -15,7 +15,6 @@
 package cursors
 
 import (
-	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -23,81 +22,46 @@ import (
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
 
-	"github.com/FerretDB/FerretDB/internal/util/testutil/teststress"
-
-	"github.com/FerretDB/FerretDB/integration"
 	"github.com/FerretDB/FerretDB/integration/setup"
 )
 
-// TestTailableCursorsBetweenSessions runs multiple cursors in parallel, that should spawn in different sessions,
-// and result in error.
-func TestTailableCursorsBetweenSessions(tt *testing.T) {
-	tt.Parallel()
-
-	t := setup.FailsForFerretDB(tt, "https://github.com/FerretDB/FerretDB/issues/153")
-
-	s := setup.SetupWithOpts(tt, nil)
+// TestTailableCursorsBetweenSessions verifies that a tailable cursor can only
+// be resumed from the session that opened it.
+func TestTailableCursorsBetweenSessions(t *testing.T) {
+	t.Parallel()
+	s := setup.SetupWithOpts(t, nil)
 	db, ctx := s.Collection.Database(), s.Ctx
-
 	opts := options.CreateCollection().SetCapped(true).SetSizeInBytes(10000)
-	err := db.CreateCollection(s.Ctx, tt.Name(), opts)
-	require.NoError(tt, err)
+	require.NoError(t, db.CreateCollection(ctx, s.Collection.Name(), opts))
+	_, err := s.Collection.InsertMany(ctx, []any{bson.M{"v": 1}, bson.M{"v": 2}})
+	require.NoError(t, err)
 
-	collection := db.Collection(tt.Name())
+	owner, err := db.Client().StartSession()
+	require.NoError(t, err)
+	defer owner.EndSession(ctx)
+	other, err := db.Client().StartSession()
+	require.NoError(t, err)
+	defer other.EndSession(ctx)
 
-	bsonArr, _ := integration.GenerateDocuments(0, 50)
+	var reply struct{ Cursor struct{ ID int64 } }
+	find := bson.D{{Key: "find", Value: s.Collection.Name()}, {Key: "batchSize", Value: 1}, {Key: "tailable", Value: true}}
+	require.NoError(t, mongo.WithSession(ctx, owner, func(sc mongo.SessionContext) error {
+		return db.RunCommand(sc, find).Decode(&reply)
+	}))
+	id := reply.Cursor.ID
+	require.NotZero(t, id)
+	defer func() {
+		require.NoError(t, db.RunCommand(ctx, bson.D{{Key: "killCursors", Value: s.Collection.Name()}, {Key: "cursors", Value: bson.A{id}}}).Err())
+	}()
 
-	_, err = collection.InsertMany(ctx, bsonArr)
-	require.NoError(tt, err)
-
-	var passed atomic.Bool
-
-	teststress.StressN(t, 10, func(ready chan<- struct{}, start <-chan struct{}) {
-		findCmd := bson.D{
-			{"find", collection.Name()},
-			{"batchSize", 1},
-			{"tailable", true},
-		}
-
-		var res bson.D
-		err := db.RunCommand(ctx, findCmd).Decode(&res)
-		require.NoError(t, err)
-
-		_, cursorID := getFirstBatch(t, res)
-		require.NotEmpty(t, cursorID)
-
-		t.Cleanup(func() {
-			killCursorCmd := bson.D{
-				{"killCursors", collection.Name()},
-				{"cursors", bson.A{cursorID}},
-			}
-
-			err = db.RunCommand(ctx, killCursorCmd).Decode(&res)
-			require.NoError(t, err)
-		})
-
-		getMoreCmd := bson.D{
-			{"getMore", cursorID},
-			{"collection", collection.Name()},
-			{"batchSize", 1},
-		}
-
-		ready <- struct{}{}
-		<-start
-
-		for i := 1; i < 50; i++ {
-			err = db.RunCommand(ctx, getMoreCmd).Err()
-			if err != nil {
-				integration.AssertMatchesCommandError(t, mongo.CommandError{Code: 13, Name: "Unauthorized"}, err)
-
-				passed.Store(true)
-				return
-			}
-		}
-
-		err = db.RunCommand(ctx, getMoreCmd).Err()
-		require.NoError(t, err)
+	getMore := bson.D{{Key: "getMore", Value: id}, {Key: "collection", Value: s.Collection.Name()}, {Key: "batchSize", Value: 1}}
+	err = mongo.WithSession(ctx, other, func(sc mongo.SessionContext) error {
+		return db.RunCommand(sc, getMore).Err()
 	})
-
-	require.True(t, passed.Load(), "Expected cross-session cursor error in at least one goroutine")
+	var commandErr mongo.CommandError
+	require.ErrorAs(t, err, &commandErr)
+	require.EqualValues(t, 50738, commandErr.Code)
+	require.NoError(t, mongo.WithSession(ctx, owner, func(sc mongo.SessionContext) error {
+		return db.RunCommand(sc, getMore).Err()
+	}))
 }

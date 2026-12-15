@@ -57,6 +57,11 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 		return nil, err
 	}
 
+	cursorSession, err := h.sessions.OpenCursorSession(connCtx, document)
+	if err != nil {
+		return nil, err
+	}
+
 	username := conninfo.Get(connCtx).Username()
 
 	db, err := h.b.Database(params.DB)
@@ -166,7 +171,7 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 		Type:            t,
 		ShowRecordID:    params.ShowRecordId,
 		NoCursorTimeout: params.NoCursorTimeout,
-		SessionBound:    document.Has("lsid"),
+		Session:         cursorSession,
 	})
 
 	cursorID := c.ID

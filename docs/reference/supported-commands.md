@@ -58,7 +58,7 @@ replacement, comparable to FerretDB v2 (PostgreSQL).
 |                 | `showRecordId`             | ✅     |                                                           |
 |                 | `tailable`                 | ✅     |                                                           |
 |                 | `oplogReplay`              | ⚠️     | Ignored                                                   |
-|                 | `noCursorTimeout`          | ✅     | Opts out of the ten-minute idle timeout for sessionless cursors. Active batches do not count as idle time. Session-bound cursor cleanup is tracked separately. |
+|                 | `noCursorTimeout`          | ✅     | Opts out of the ten-minute idle timeout for sessionless cursors. Active batches do not count as idle time. Session expiry or termination closes session-bound cursors. |
 |                 | `awaitData`                | ✅     |                                                           |
 |                 | `allowPartialResults`      | ❌     | Unimplemented                                             |
 |                 | `collation`                | 🟡     | Supports binary collation with `locale: "simple"`.         |
@@ -79,7 +79,7 @@ replacement, comparable to FerretDB v2 (PostgreSQL).
 |                 | `hint`                     | ⚠️     | Ignored                                                   |
 |                 | `comment`                  | ⚠️     |                                                           |
 |                 | `let`                      | ⚠️     | Unimplemented                                             |
-| `getMore`       |                            | ✅     | Basic command is fully supported                          |
+| `getMore`       |                            | ✅     | Requires the same logical session as the originating command. |
 |                 | `batchSize`                | ✅     | Caps the number of documents. Batches target 16 MiB of BSON, including when no count is supplied. |
 |                 | `maxTimeMS`                | ✅     | Sets the wait time for awaitable cursors. Ordinary cursors use the originating `find` or `aggregate` time budget across active batches. |
 |                 | `comment`                  | ⚠️     | Unimplemented                                             |
@@ -342,12 +342,12 @@ Related [issue](https://github.com/FerretDB/FerretDB/issues/153).
 |                            | `writeConcern` | ⚠️     |                                                           |
 |                            | `autocommit`   | ⚠️     |                                                           |
 |                            | `comment`      | ⚠️     |                                                           |
-| `endSessions`              |                | ⚠️     | Compatibility no-op (accepted, ignored) |
-| `killAllSessions`          |                | ⚠️     | Compatibility no-op (accepted, ignored) |
-| `killAllSessionsByPattern` |                | ⚠️     | Compatibility no-op (accepted, ignored) |
-| `killSessions`             |                | ⚠️     | Compatibility no-op (accepted, ignored) |
-| `refreshSessions`          |                | ⚠️     | Compatibility no-op (accepted, ignored) |
-| `startSession`             |                | ⚠️     | Compatibility no-op (accepted, ignored) |
+| `endSessions`              |                | ⚠️     | Ends the selected sessions and closes their cursors. |
+| `killAllSessions`          |                | ⚠️     | Closes cursors for the sessions selected for termination. |
+| `killAllSessionsByPattern` |                | ⚠️     | Closes cursors for matching sessions selected for termination. |
+| `killSessions`             |                | ⚠️     | Terminates the selected sessions and closes their cursors. |
+| `refreshSessions`          |                | ⚠️     | Refreshes local session activity and extends the session idle timeout. |
+| `startSession`             |                | ⚠️     | Creates a local logical session with a 30-minute idle timeout. |
 
 ## Aggregation pipelines
 

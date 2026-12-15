@@ -38,9 +38,6 @@ const (
 
 // Registry stores logical sessions.
 //
-// Cursor-association tracking from FerretDB v2 is intentionally omitted; the
-// registry manages only the session lifecycle.
-//
 //nolint:vet // for readability
 type Registry struct {
 	rw sync.RWMutex
@@ -50,6 +47,8 @@ type Registry struct {
 	sessions map[UserID]map[uuid.UUID]*sessionInfo // userID -> sessionID -> sessionInfo, empty UUID for no lsid
 
 	timeout time.Duration
+	stop    chan struct{}
+	stopped chan struct{}
 
 	l     *slog.Logger
 	token *resource.Token
@@ -63,6 +62,8 @@ func NewRegistry(timeout time.Duration, l *slog.Logger) *Registry {
 	r := &Registry{
 		sessions: map[UserID]map[uuid.UUID]*sessionInfo{},
 		timeout:  timeout,
+		stop:     make(chan struct{}),
+		stopped:  make(chan struct{}),
 		l:        logging.WithName(l, "session"),
 		token:    resource.NewToken(),
 
@@ -99,8 +100,22 @@ func NewRegistry(timeout time.Duration, l *slog.Logger) *Registry {
 	}
 
 	resource.Track(r, r.token)
-
+	go r.reapExpired()
 	return r
+}
+
+func (r *Registry) reapExpired() {
+	defer close(r.stopped)
+	ticker := time.NewTicker(min(r.timeout, time.Minute))
+	defer ticker.Stop()
+	for {
+		select {
+		case <-r.stop:
+			return
+		case <-ticker.C:
+			r.DeleteExpired()
+		}
+	}
 }
 
 // LocalSession is a snapshot of a live logical session belonging to the caller.
@@ -165,7 +180,9 @@ func (r *Registry) EndSessions(ctx context.Context, sessionIDs []uuid.UUID) {
 			continue
 		}
 
-		r.sessions[userID][sessionID].ended = true
+		info := r.sessions[userID][sessionID]
+		info.ended = true
+		info.cancel()
 	}
 }
 
@@ -209,16 +226,22 @@ func (r *Registry) CreateOrUpdateSessions(ctx context.Context, sessionIDs []uuid
 // It does not hold RWMutex, hence the caller should hold RWMutex.
 func (r *Registry) createOrUpdateSessions(ctx context.Context, userID UserID, sessionIDs []uuid.UUID) {
 	for _, sessionID := range sessionIDs {
-		if _, ok := r.sessions[userID][sessionID]; ok {
-			r.sessions[userID][sessionID].lastUsed = time.Now()
+		if info := r.sessions[userID][sessionID]; info != nil {
+			if info.ended {
+				r.deleteSessions(userID, []uuid.UUID{sessionID}, "ended")
+			} else if time.Since(info.lastUsed) > r.timeout {
+				r.deleteSessions(userID, []uuid.UUID{sessionID}, "expired")
+			} else {
+				info.lastUsed = time.Now()
 
-			r.l.DebugContext(
-				ctx,
-				"Session refreshed",
-				slog.String("user_id", userID.String()), slog.String("session_id", sessionID.String()),
-			)
+				r.l.DebugContext(
+					ctx,
+					"Session refreshed",
+					slog.String("user_id", userID.String()), slog.String("session_id", sessionID.String()),
+				)
 
-			continue
+				continue
+			}
 		}
 
 		if _, ok := r.sessions[userID]; !ok {
@@ -327,6 +350,8 @@ func (r *Registry) DeleteExpired() {
 
 // Stop stops the registry and deletes all sessions.
 func (r *Registry) Stop() {
+	close(r.stop)
+	<-r.stopped
 	r.DeleteAllSessions()
 	r.sessions = nil
 

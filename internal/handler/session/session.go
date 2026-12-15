@@ -52,6 +52,8 @@ type sessionInfo struct {
 	created  time.Time
 	lastUsed time.Time
 	ended    bool
+	ctx      context.Context
+	cancel   context.CancelFunc
 
 	token *resource.Token
 }
@@ -59,10 +61,13 @@ type sessionInfo struct {
 // newSessionInfo returns new session information.
 func newSessionInfo() *sessionInfo {
 	now := time.Now()
+	ctx, cancel := context.WithCancel(context.Background())
 
 	s := &sessionInfo{
 		created:  now,
 		lastUsed: now,
+		ctx:      ctx,
+		cancel:   cancel,
 		token:    resource.NewToken(),
 	}
 
@@ -73,6 +78,7 @@ func newSessionInfo() *sessionInfo {
 
 // close untracks the session information.
 func (s *sessionInfo) close() {
+	s.cancel()
 	resource.Untrack(s, s.token)
 }
 

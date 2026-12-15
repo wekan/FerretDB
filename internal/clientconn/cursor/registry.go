@@ -25,6 +25,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"golang.org/x/exp/maps"
 
+	"github.com/FerretDB/FerretDB/internal/handler/session"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/debugbuild"
 )
@@ -132,7 +133,7 @@ type NewParams struct {
 	Type            Type
 	ShowRecordID    bool
 	NoCursorTimeout bool
-	SessionBound    bool
+	Session         *session.CursorSession
 
 	_ struct{} // prevent unkeyed literals
 }
@@ -175,6 +176,11 @@ func (r *Registry) NewCursor(ctx context.Context, iter types.DocumentsIterator, 
 
 		select {
 		case <-ctx.Done():
+			r.CloseAndRemove(c)
+		case <-params.Session.Context().Done():
+			if params.Cancel != nil {
+				params.Cancel(nil)
+			}
 			r.CloseAndRemove(c)
 		case <-c.removed: // for c.Close() and normal cursors
 		}

@@ -19,9 +19,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/FerretDB/FerretDB/internal/clientconn/conninfo"
+	"github.com/FerretDB/FerretDB/internal/handler/session"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
 	"github.com/FerretDB/FerretDB/internal/util/iterator/testiterator"
@@ -295,9 +298,8 @@ func TestCursorIdleTimeout(t *testing.T) {
 	idle := open(&NewParams{Type: Normal})
 	active := open(&NewParams{Type: Normal})
 	retained := open(&NewParams{Type: Normal, NoCursorTimeout: true})
-	session := open(&NewParams{Type: Normal, SessionBound: true})
 	require.True(t, active.BeginBatch())
-	for _, c := range []*Cursor{idle, active, retained, session} {
+	for _, c := range []*Cursor{idle, active, retained} {
 		c.RecordBatch(1)
 	}
 
@@ -305,10 +307,31 @@ func TestCursorIdleTimeout(t *testing.T) {
 	require.False(t, idle.BeginBatch())
 	require.Same(t, active, r.Get(active.ID))
 	require.Same(t, retained, r.Get(retained.ID))
-	require.Same(t, session, r.Get(session.ID))
 
 	active.EndBatch()
 	require.Eventually(t, func() bool { return r.Get(active.ID) == nil }, time.Second, time.Millisecond)
 	require.Same(t, retained, r.Get(retained.ID))
-	require.Same(t, session, r.Get(session.ID))
+}
+
+func TestSessionExpirationRemovesCursor(t *testing.T) {
+	t.Parallel()
+	ctx := conninfo.Ctx(testutil.Ctx(t), conninfo.New())
+	sessions := session.NewRegistry(30*time.Millisecond, testutil.Logger(t))
+	t.Cleanup(sessions.Stop)
+	r := NewRegistry(testutil.Logger(t))
+	t.Cleanup(r.Close)
+
+	id := uuid.New()
+	request := must.NotFail(types.NewDocument("lsid",
+		must.NotFail(types.NewDocument("id", types.Binary{Subtype: types.BinaryUUID, B: id[:]}))))
+	lease, err := sessions.OpenCursorSession(ctx, request)
+	require.NoError(t, err)
+	cursorCtx, cancel := context.WithCancelCause(ctx)
+	c := r.NewCursor(cursorCtx, iterator.Values(iterator.ForSlice([]*types.Document(nil))), &NewParams{
+		Type: Normal, Session: lease, NoCursorTimeout: true, Cancel: cancel,
+	})
+	t.Cleanup(func() { r.CloseAndRemove(c) })
+	c.RecordBatch(0)
+	require.Eventually(t, func() bool { return r.Get(c.ID) == nil }, time.Second, time.Millisecond)
+	require.ErrorIs(t, cursorCtx.Err(), context.Canceled)
 }

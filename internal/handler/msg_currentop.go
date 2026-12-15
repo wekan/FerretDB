@@ -125,6 +125,14 @@ func (h *Handler) BeginOperation(ctx context.Context, request *types.Document) (
 	if user == "" {
 		authDB = ""
 	}
+	if h.sessions != nil && request.Has("lsid") {
+		switch name {
+		case "find", "aggregate", "getMore":
+			// Cursor commands validate and refresh their session explicitly.
+		default:
+			h.sessions.NoteActivity(ctx, request)
+		}
+	}
 	db, _ := common.GetOptionalParam(request, "$db", "")
 	op := activeOperation{connectionID: info.ID, user: user, authDB: authDB, database: db, name: name,
 		namespace: db + ".$cmd", target: int32(1), start: time.Now(),

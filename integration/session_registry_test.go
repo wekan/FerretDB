@@ -143,3 +143,47 @@ func TestSessionRegistry(t *testing.T) {
 		assert.Equal(t, int32(14), cmdErr.Code, "wrong type should return TypeMismatch (14)")
 	})
 }
+
+func TestCursorSessionLifecycle(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	db := collection.Database()
+	_, err := collection.InsertMany(ctx, []any{bson.M{"v": 1}, bson.M{"v": 2}})
+	require.NoError(t, err)
+	client := db.Client()
+	owner, err := client.StartSession()
+	require.NoError(t, err)
+	defer owner.EndSession(ctx)
+	other, err := client.StartSession()
+	require.NoError(t, err)
+	defer other.EndSession(ctx)
+
+	var reply struct{ Cursor struct{ ID int64 } }
+	open := func() int64 {
+		t.Helper()
+		cmd := bson.D{{Key: "find", Value: collection.Name()}, {Key: "batchSize", Value: 0}, {Key: "noCursorTimeout", Value: true}}
+		require.NoError(t, mongo.WithSession(ctx, owner, func(sc mongo.SessionContext) error {
+			return db.RunCommand(sc, cmd).Decode(&reply)
+		}))
+		require.NotZero(t, reply.Cursor.ID)
+		return reply.Cursor.ID
+	}
+	getMore := func(s mongo.Session, id int64) error {
+		return mongo.WithSession(ctx, s, func(sc mongo.SessionContext) error {
+			return db.RunCommand(sc, bson.D{{Key: "getMore", Value: id}, {Key: "collection", Value: collection.Name()}, {Key: "batchSize", Value: 1}}).Err()
+		})
+	}
+	for _, command := range []string{"endSessions", "killSessions"} {
+		t.Run(command, func(t *testing.T) {
+			id := open()
+			var commandError mongo.CommandError
+			require.ErrorAs(t, getMore(other, id), &commandError)
+			require.EqualValues(t, 50738, commandError.Code)
+			require.NoError(t, getMore(owner, id))
+
+			require.NoError(t, db.RunCommand(ctx, bson.D{{Key: command, Value: bson.A{owner.ID()}}}).Err())
+			require.ErrorAs(t, getMore(owner, id), &commandError)
+			require.EqualValues(t, 43, commandError.Code)
+		})
+	}
+}

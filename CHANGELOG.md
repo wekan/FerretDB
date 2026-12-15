@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Bind cursors to their logical sessions. Reject `getMore` from a different
+  session and close cursors when their session ends, is killed, or expires.
+
 - Expire sessionless cursors after ten minutes of inactivity and support
   `find.noCursorTimeout` to opt out. Active batches pause idle expiration.
 
