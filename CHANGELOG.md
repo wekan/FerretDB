@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Defer document-dependent `$mergeObjects` validation in aggregation
+  `$expr` matches until a document reaches the filter.
+
 - Defer array selection operands until a document reaches the expression.
   Fold constant `$mergeObjects` expressions without evaluating
   document-dependent merges against a sample document.

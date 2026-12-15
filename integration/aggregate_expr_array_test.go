@@ -1118,3 +1118,41 @@ func TestAggregateArraySelectionConstantTiming(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateExprDeferredOperandValidation(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.D{{"_id", 1}, {"values", bson.A{1}}})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name       string
+		expression bson.D
+		code       int32
+	}{
+		{"Merge", bson.D{{"$mergeObjects", bson.A{1, "$values"}}}, 40400},
+		{"ArraySelection", bson.D{{"$firstN", bson.D{{"input", "$values"}, {"n", 0}}}}, 5787908},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, id := range []int{0, 1} {
+				pipeline := bson.A{
+					bson.D{{"$match", bson.D{{"_id", id}}}},
+					bson.D{{"$limit", 1}},
+					bson.D{{"$match", bson.D{{"$expr", bson.D{{"$eq", bson.A{tc.expression, bson.D{}}}}}}}},
+				}
+				cursor, err := collection.Aggregate(ctx, pipeline)
+				var rows []bson.D
+				if err == nil {
+					err = cursor.All(ctx, &rows)
+				}
+				if id == 0 {
+					require.NoError(t, err)
+					require.Empty(t, rows)
+					continue
+				}
+				var cmdErr mongo.CommandError
+				require.ErrorAs(t, err, &cmdErr)
+				require.Equal(t, tc.code, cmdErr.Code)
+			}
+		})
+	}
+}

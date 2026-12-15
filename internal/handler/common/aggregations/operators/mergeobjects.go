@@ -32,6 +32,10 @@ func newMergeObjects(args ...any) (Operator, error) {
 }
 
 func (m *mergeObjects) Process(doc *types.Document) (any, error) {
+	if doc == nil {
+		return types.Null, nil // Accumulator and $expr validators supply no input document.
+	}
+
 	result := types.MakeDocument(0)
 	for _, operand := range m.operands {
 		value, err := EvaluateExpression(operand, doc)
