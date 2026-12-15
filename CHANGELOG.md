@@ -6,6 +6,10 @@
 
 ### Added
 
+- **Use persisted SQLite bucket totals when assigning measurements.** Check
+  count and size limits directly from the bucket catalog during insertion.
+  by @xet7. Thanks to xet7.
+
 - **List SQLite time-series bucket namespaces.** Include the internal
   collection and its time-series options in `listCollections`.
   by @xet7. Thanks to xet7.

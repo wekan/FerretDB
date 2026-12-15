@@ -41,7 +41,7 @@ db.temperature.find({ sensor: "roof", measuredAt: { $gte: ISODate("2026-01-01T00
   Cleanup runs on the configured TTL interval.
 - SQLite persists each assigned bucket's start, time bounds, measurement
   count, and stored byte count. These summaries are kept in step with
-  measurement writes and used for collection-wide expiration.
+  measurement writes and used for rollover and collection-wide expiration.
 - Inspect assigned buckets with `db.getCollection("system.buckets.temperature").find()`.
   SQLite renders the bucket's control fields and version 1 uncompressed BSON
   columns from individual measurements. `listCollections` exposes the internal

@@ -47,7 +47,7 @@ func EnsureTimeSeriesBucketAssignment(ctx context.Context, tx *fsql.Tx, table st
 		return nil
 	}
 
-	trigger := table + "__ferretdb_bucket_assign_bytes"
+	trigger := table + "__ferretdb_bucket_assign_catalog"
 	var installed bool
 	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'trigger' AND name = ?)", trigger).Scan(&installed); err != nil {
 		return err
@@ -58,7 +58,7 @@ func EnsureTimeSeriesBucketAssignment(ctx context.Context, tx *fsql.Tx, table st
 	}
 
 	tableID := journalIdentifier(table)
-	for _, suffix := range []string{"__ferretdb_bucket_assign", "__ferretdb_bucket_assign_count"} {
+	for _, suffix := range []string{"__ferretdb_bucket_assign", "__ferretdb_bucket_assign_count", "__ferretdb_bucket_assign_bytes"} {
 		if _, err := tx.ExecContext(ctx, "DROP TRIGGER IF EXISTS "+journalIdentifier(table+suffix)); err != nil {
 			return err
 		}
@@ -92,31 +92,42 @@ func EnsureTimeSeriesBucketAssignment(ctx context.Context, tx *fsql.Tx, table st
 	conditions := ""
 	if opts.HasMetaField {
 		value, schema := timeSeriesMetadataExpressions(opts.MetaField)
-		conditions = fmt.Sprintf(" AND candidate.%s IS NEW.%s AND candidate.%s IS NEW.%s", value, value, schema, schema)
+		conditions = fmt.Sprintf(` AND EXISTS (
+			SELECT 1 FROM %s AS member WHERE member.%s = candidate.id
+				AND member.%s IS NEW.%s AND member.%s IS NEW.%s
+		)`, tableID, timeSeriesBucketID, value, value, schema, schema)
 	}
 
 	// Measure actual SQLite storage bytes. The target can be exceeded while
 	// a bucket has fewer than ten measurements, subject to the hard cap.
-	totalBytes := fmt.Sprintf("sum(length(CAST(candidate.%[1]s AS BLOB))) + length(CAST(NEW.%[1]s AS BLOB))", DefaultColumn)
-	sizeLimits := fmt.Sprintf(" AND (%[1]s) <= %[2]d AND (count(*) < %[3]d OR (%[1]s) <= %[4]d)",
+	totalBytes := fmt.Sprintf("candidate.bytes + length(CAST(NEW.%s AS BLOB))", DefaultColumn)
+	sizeLimits := fmt.Sprintf(" AND (%[1]s) <= %[2]d AND (candidate.measurements < %[3]d OR (%[1]s) <= %[4]d)",
 		totalBytes, timeSeriesBucketMaxSize, timeSeriesBucketMinCount, timeSeriesBucketTargetSize)
+
+	if err := ensureTimeSeriesBucketCatalog(ctx, tx, table, keys); err != nil {
+		return err
+	}
+
+	startIndex := fmt.Sprintf("CREATE INDEX IF NOT EXISTS %s ON %s (start, id)",
+		journalIdentifier(table+"__ferretdb_bucket_catalog_start"), timeSeriesBucketCatalog(table))
+	if _, err := tx.ExecContext(ctx, startIndex); err != nil {
+		return err
+	}
 
 	q = fmt.Sprintf(`CREATE TRIGGER %[1]s AFTER INSERT ON %[2]s BEGIN
 		UPDATE %[2]s SET (%[3]s, %[4]s) = (
 			SELECT start, id FROM (
-				SELECT candidate.%[3]s AS start, candidate.%[4]s AS id, 0 AS fallback
-				FROM %[2]s AS candidate
-				WHERE candidate.%[4]s IS NOT NULL AND candidate.%[3]s <= %[5]s
-					AND %[5]s - candidate.%[3]s < %[6]d%[7]s
-				GROUP BY candidate.%[3]s, candidate.%[4]s HAVING count(*) < %[8]d%[11]s
+				SELECT candidate.start, candidate.id, 0 AS fallback
+				FROM %[12]s AS candidate
+				WHERE candidate.start <= %[5]s
+					AND %[5]s - candidate.start < %[6]d%[7]s
+					AND candidate.measurements < %[8]d%[11]s
 				UNION ALL SELECT %[9]s, NEW.%[10]s, 1
 			) ORDER BY fallback, start DESC, id DESC LIMIT 1
 		) WHERE %[10]s = NEW.%[10]s;
 	END`, journalIdentifier(trigger), tableID, timeSeriesBucketStart, timeSeriesBucketID,
-		timestamp, opts.BucketMaxSpanSeconds*1000, conditions, timeSeriesBucketLimit, rounded, RecordIDColumn, sizeLimits)
+		timestamp, opts.BucketMaxSpanSeconds*1000, conditions, timeSeriesBucketLimit, rounded, RecordIDColumn, sizeLimits, timeSeriesBucketCatalog(table))
 
-	if _, err := tx.ExecContext(ctx, q); err != nil {
-		return err
-	}
-	return ensureTimeSeriesBucketCatalog(ctx, tx, table, keys)
+	_, err := tx.ExecContext(ctx, q)
+	return err
 }

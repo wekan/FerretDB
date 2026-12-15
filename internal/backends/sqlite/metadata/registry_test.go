@@ -240,7 +240,7 @@ func TestTimeSeriesOverlappingBucketAssignment(t *testing.T) {
 		"DROP TRIGGER " + journalIdentifier(collection.TableName+"__ferretdb_bucket_catalog_update"),
 		"DROP INDEX " + journalIdentifier(collection.TableName+"__ferretdb_bucket_catalog_members"),
 		"DROP TABLE " + timeSeriesBucketCatalog(collection.TableName),
-		"DROP TRIGGER " + journalIdentifier(collection.TableName+"__ferretdb_bucket_assign_bytes"),
+		"DROP TRIGGER " + journalIdentifier(collection.TableName+"__ferretdb_bucket_assign_catalog"),
 		"DROP INDEX " + journalIdentifier(collection.TableName+"__ferretdb_bucket_members"),
 		"ALTER TABLE " + table + " DROP COLUMN " + timeSeriesBucketID,
 		"ALTER TABLE " + table + " DROP COLUMN " + timeSeriesBucketStart,
@@ -339,13 +339,13 @@ func TestTimeSeriesBucketByteRollover(t *testing.T) {
 			collection := mustCollectionGet(t, ctx, r, dbName, name)
 			table := journalIdentifier(collection.TableName)
 			db := r.DatabaseGetExisting(ctx, dbName)
-			// A count-only installation already has bucket membership columns.
+			// A previous installation already has bucket membership columns.
 			// Replacing its trigger must reuse those columns.
 			if tc.name == "TargetSize" {
-				_, err = db.ExecContext(ctx, "DROP TRIGGER "+journalIdentifier(collection.TableName+"__ferretdb_bucket_assign_bytes"))
+				_, err = db.ExecContext(ctx, "DROP TRIGGER "+journalIdentifier(collection.TableName+"__ferretdb_bucket_assign_catalog"))
 				require.NoError(t, err)
 				prior := fmt.Sprintf("CREATE TRIGGER %s AFTER INSERT ON %s BEGIN SELECT 1; END",
-					journalIdentifier(collection.TableName+"__ferretdb_bucket_assign_count"), table)
+					journalIdentifier(collection.TableName+"__ferretdb_bucket_assign_bytes"), table)
 				_, err = db.ExecContext(ctx, prior)
 				require.NoError(t, err)
 				require.NoError(t, db.InTransaction(ctx, func(tx *fsql.Tx) error {
@@ -353,7 +353,7 @@ func TestTimeSeriesBucketByteRollover(t *testing.T) {
 				}))
 				var triggers int
 				err = db.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema WHERE name = ?",
-					collection.TableName+"__ferretdb_bucket_assign_count").Scan(&triggers)
+					collection.TableName+"__ferretdb_bucket_assign_bytes").Scan(&triggers)
 				require.NoError(t, err)
 				require.Zero(t, triggers)
 			}
