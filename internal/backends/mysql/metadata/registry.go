@@ -580,10 +580,19 @@ func (r *Registry) collectionCreate(ctx context.Context, p *fsql.DB, params *Col
 		tableName = fmt.Sprintf("%s%s", tableName, suffixHash)
 
 		if !slices.ContainsFunc(list, func(c *Collection) bool { return c.TableName == tableName }) {
-			break
+			// A rename can commit before physical cleanup completes.
+			var occupied bool
+			if err := p.QueryRowContext(ctx,
+				"SELECT EXISTS(SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?)",
+				dbName, tableName,
+			).Scan(&occupied); err != nil {
+				return false, lazyerrors.Error(err)
+			}
+			if !occupied {
+				break
+			}
 		}
 
-		// table already exists, generate a new table by incrementing the hash
 		s++
 	}
 
@@ -794,38 +803,14 @@ func (r *Registry) collectionDrop(ctx context.Context, p *fsql.DB, dbName, colle
 		return false, nil
 	}
 
-	arg, err := sjson.MarshalSingleValue(c.Name)
-	if err != nil {
+	if err := r.dropCollectionTables(ctx, p, dbName, c); err != nil {
 		return false, lazyerrors.Error(err)
 	}
-
-	q := fmt.Sprintf(
-		`DROP TABLE IF EXISTS %s.%s`,
-		QuoteIdent(dbName), QuoteIdent(c.TableName),
-	)
-
-	if _, err := p.ExecContext(ctx, q); err != nil {
-		return false, lazyerrors.Error(err)
-	}
-
-	// The table's triggers went with it; its side tables did not.
-	if err := r.dropMultikey(ctx, p, dbName, c.TableName, c.Indexes, nil); err != nil {
-		return false, lazyerrors.Error(err)
-	}
-
-	q = fmt.Sprintf(
-		`DELETE FROM %s.%s WHERE %s IN (?)`,
-		dbName, metadataTableName,
-		IDIndexColumn,
-	)
 
 	// DDL commits implicitly. Keep both metadata deletions in the same
 	// transaction, and allow a retry if the table has already been dropped.
 	if err := p.InTransaction(ctx, func(tx *fsql.Tx) error {
-		if _, err := tx.ExecContext(ctx, q, string(arg)); err != nil {
-			return err
-		}
-		return deleteSearchIndexRecords(ctx, tx, dbName, c.UUID)
+		return deleteCollectionMetadata(ctx, tx, dbName, c)
 	}); err != nil {
 		return false, lazyerrors.Error(err)
 	}
@@ -833,6 +818,26 @@ func (r *Registry) collectionDrop(ctx context.Context, p *fsql.DB, dbName, colle
 	delete(r.colls[dbName], collectionName)
 
 	return true, nil
+}
+
+func (r *Registry) dropCollectionTables(ctx context.Context, p *fsql.DB, dbName string, c *Collection) error {
+	q := fmt.Sprintf("DROP TABLE IF EXISTS %s.%s", QuoteIdent(dbName), QuoteIdent(c.TableName))
+	if _, err := p.ExecContext(ctx, q); err != nil {
+		return err
+	}
+	return r.dropMultikey(ctx, p, dbName, c.TableName, c.Indexes, nil)
+}
+
+func deleteCollectionMetadata(ctx context.Context, tx *fsql.Tx, dbName string, c *Collection) error {
+	arg, err := sjson.MarshalSingleValue(c.Name)
+	if err != nil {
+		return err
+	}
+	q := fmt.Sprintf("DELETE FROM %s.%s WHERE %s IN (?)", QuoteIdent(dbName), QuoteIdent(metadataTableName), IDIndexColumn)
+	if _, err := tx.ExecContext(ctx, q, string(arg)); err != nil {
+		return err
+	}
+	return deleteSearchIndexRecords(ctx, tx, dbName, c.UUID)
 }
 
 // CollectionRename renames a collection in the database.
@@ -843,7 +848,7 @@ func (r *Registry) collectionDrop(ctx context.Context, p *fsql.DB, dbName, colle
 // If database or collection did not exist, (false, nil) is returned.
 //
 // If the user is not authenticated, it returns error.
-func (r *Registry) CollectionRename(ctx context.Context, dbName, oldCollectionName, newCollectionName string) (bool, error) {
+func (r *Registry) CollectionRename(ctx context.Context, dbName, oldCollectionName, newCollectionName string, dropTarget bool) (bool, error) {
 	p, err := r.getPool(ctx)
 	if err != nil {
 		return false, lazyerrors.Error(err)
@@ -862,35 +867,61 @@ func (r *Registry) CollectionRename(ctx context.Context, dbName, oldCollectionNa
 		return false, nil
 	}
 
-	if db[newCollectionName] != nil {
+	target := r.collectionGet(dbName, newCollectionName)
+	if target != nil && (!dropTarget || oldCollectionName == newCollectionName) {
 		return false, backends.NewError(backends.ErrorCodeCollectionAlreadyExists, nil)
 	}
 
-	c.Name = newCollectionName
-
-	b, err := sjson.Marshal(c.marshal())
-	if err != nil {
-		return false, lazyerrors.Error(err)
-	}
-
+	q := fmt.Sprintf("UPDATE %s.%s SET %s = ? WHERE %s = ?",
+		QuoteIdent(dbName), QuoteIdent(metadataTableName), DefaultColumn, IDIndexColumn)
 	arg, err := sjson.MarshalSingleValue(oldCollectionName)
 	if err != nil {
 		return false, lazyerrors.Error(err)
 	}
-
-	q := fmt.Sprintf(
-		`UPDATE %s.%s SET %s = ? WHERE %s = ?`,
-		dbName, metadataTableName,
-		DefaultColumn,
-		IDIndexColumn,
-	)
-
-	if _, err := p.ExecContext(ctx, q, string(b), arg); err != nil {
-		return false, lazyerrors.Error(err)
+	err = p.InTransaction(ctx, func(tx *fsql.Tx) error {
+		current, err := LockCollectionIndexes(ctx, tx, dbName, c.TableName, true)
+		if errors.Is(err, sql.ErrNoRows) || err == nil && current.Name != oldCollectionName {
+			return backends.NewError(backends.ErrorCodeCollectionDoesNotExist, nil)
+		}
+		if err != nil {
+			return err
+		}
+		c = current
+		if target != nil {
+			current, err = LockCollectionIndexes(ctx, tx, dbName, target.TableName, true)
+			if err != nil {
+				return err
+			}
+			if current.Name != newCollectionName {
+				return backends.NewError(backends.ErrorCodeCollectionAlreadyExists, nil)
+			}
+			target = current
+			if err := deleteCollectionMetadata(ctx, tx, dbName, target); err != nil {
+				return err
+			}
+		}
+		c.Name = newCollectionName
+		data, err := sjson.Marshal(c.marshal())
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, q, string(data), arg)
+		return err
+	})
+	if err != nil {
+		return false, err
 	}
 
 	r.colls[dbName][newCollectionName] = c
 	delete(r.colls[dbName], oldCollectionName)
+
+	// MySQL DDL commits implicitly. Remove the detached table only after
+	// the logical namespace and vector catalog changes have committed.
+	if target != nil {
+		if err := r.dropCollectionTables(ctx, p, dbName, target); err != nil {
+			r.l.WarnContext(ctx, "Failed to clean up replaced collection table", slog.Any("error", err))
+		}
+	}
 
 	return true, nil
 }

@@ -72,7 +72,7 @@ metric. Omitting `index` uses cosine similarity. The server persists definitions
 in the storage backend and binds them to the collection UUID. Renaming a
 collection within the same database preserves its search index definitions
 and IDs. A collection created under the old name receives its own UUID and
-starts with no search indexes. On SQLite, PostgreSQL, and the shared SQL backends, `renameCollection` with
+starts with no search indexes. On SQLite, PostgreSQL, MySQL, and the shared SQL backends, `renameCollection` with
 `dropTarget: true` discards the replaced collection’s indexes in the
 same transaction and preserves the source’s indexes.
 

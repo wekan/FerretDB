@@ -374,7 +374,7 @@ func TestRenameCollection(t *testing.T) {
 
 	t.Run("CollectionRename", func(t *testing.T) {
 		var renamed bool
-		renamed, err = r.CollectionRename(ctx, dbName, oldCollectionName, newCollectionName)
+		renamed, err = r.CollectionRename(ctx, dbName, oldCollectionName, newCollectionName, false)
 		require.NoError(t, err)
 		require.True(t, renamed)
 	})

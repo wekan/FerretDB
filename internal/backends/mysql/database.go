@@ -121,9 +121,12 @@ func (db *database) DropCollection(ctx context.Context, params *backends.DropCol
 	return nil
 }
 
+// SupportsRenameDropTarget reports that logical collection names can be replaced transactionally.
+func (db *database) SupportsRenameDropTarget() bool { return true }
+
 // RenameCollection implements backends.Database interface.
 func (db *database) RenameCollection(ctx context.Context, params *backends.RenameCollectionParams) error {
-	renamed, err := db.r.CollectionRename(ctx, db.name, params.OldName, params.NewName)
+	renamed, err := db.r.CollectionRename(ctx, db.name, params.OldName, params.NewName, params.DropTarget)
 	if err != nil {
 		return err
 	}

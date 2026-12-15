@@ -278,7 +278,7 @@ func TestAggregateVectorSearchIndexLifecycle(t *testing.T) {
 	require.ErrorContains(t, err, "NamespaceExists")
 	require.Equal(t, indexes, list(bson.M{"name": "cosine"}))
 
-	if setup.IsSQLite(t) || setup.IsPostgreSQL(t) {
+	if setup.IsSQLite(t) || setup.IsPostgreSQL(t) || setup.IsMySQL(t) {
 		require.NoError(t, db.Client().Database("admin").RunCommand(ctx, bson.D{
 			{"renameCollection", db.Name() + "." + renamed.Name()},
 			{"to", db.Name() + "." + original.Name()},

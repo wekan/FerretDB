@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Support MySQL `renameCollection` with `dropTarget: true` by replacing
+  the namespace and search index metadata in one transaction. Remove the
+  detached physical table after commit.
+
 - Support atomic `renameCollection` target replacement in the shared SQL
   backend and preserve the source’s documents and named vector indexes.
 
