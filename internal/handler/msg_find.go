@@ -160,11 +160,13 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 			notifier:     notifier,
 			notification: notification,
 		},
-		DB:           params.DB,
-		Collection:   params.Collection,
-		Username:     username,
-		Type:         t,
-		ShowRecordID: params.ShowRecordId,
+		DB:              params.DB,
+		Collection:      params.Collection,
+		Username:        username,
+		Type:            t,
+		ShowRecordID:    params.ShowRecordId,
+		NoCursorTimeout: params.NoCursorTimeout,
+		SessionBound:    document.Has("lsid"),
 	})
 
 	cursorID := c.ID

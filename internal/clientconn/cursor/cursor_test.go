@@ -280,3 +280,35 @@ func TestByteLimitedBatchPreservesCheckpoint(t *testing.T) {
 	require.Equal(t, docs[1:], second)
 	require.EqualValues(t, 102, c.LastRecordID())
 }
+
+func TestCursorIdleTimeout(t *testing.T) {
+	t.Parallel()
+	r := NewRegistry(testutil.Logger(t))
+	r.idleTimeout = 30 * time.Millisecond
+	t.Cleanup(r.Close)
+	open := func(params *NewParams) *Cursor {
+		c := r.NewCursor(testutil.Ctx(t), iterator.Values(iterator.ForSlice([]*types.Document(nil))), params)
+		t.Cleanup(func() { r.CloseAndRemove(c) })
+		return c
+	}
+
+	idle := open(&NewParams{Type: Normal})
+	active := open(&NewParams{Type: Normal})
+	retained := open(&NewParams{Type: Normal, NoCursorTimeout: true})
+	session := open(&NewParams{Type: Normal, SessionBound: true})
+	require.True(t, active.BeginBatch())
+	for _, c := range []*Cursor{idle, active, retained, session} {
+		c.RecordBatch(1)
+	}
+
+	require.Eventually(t, func() bool { return r.Get(idle.ID) == nil }, time.Second, time.Millisecond)
+	require.False(t, idle.BeginBatch())
+	require.Same(t, active, r.Get(active.ID))
+	require.Same(t, retained, r.Get(retained.ID))
+	require.Same(t, session, r.Get(session.ID))
+
+	active.EndBatch()
+	require.Eventually(t, func() bool { return r.Get(active.ID) == nil }, time.Second, time.Millisecond)
+	require.Same(t, retained, r.Get(retained.ID))
+	require.Same(t, session, r.Get(session.ID))
+}

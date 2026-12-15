@@ -60,8 +60,7 @@ type FindParams struct {
 	OplogReplay         bool `ferretdb:"oplogReplay,ignored"`
 	AllowPartialResults bool `ferretdb:"allowPartialResults,unimplemented-non-default"`
 
-	// TODO https://github.com/FerretDB/FerretDB/issues/4035
-	NoCursorTimeout bool `ferretdb:"noCursorTimeout,unimplemented-non-default"`
+	NoCursorTimeout bool `ferretdb:"noCursorTimeout,opt"`
 
 	// PointLookupSort permits skipping sort-key evaluation after the filter
 	// confirms that the direct _id lookup produced at most one document.

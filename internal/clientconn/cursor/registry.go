@@ -33,6 +33,8 @@ import (
 const (
 	namespace = "ferretdb"
 	subsystem = "cursors"
+
+	defaultIdleTimeout = 10 * time.Minute
 )
 
 // Global last cursor ID.
@@ -49,8 +51,9 @@ func init() {
 //
 //nolint:vet // for readability
 type Registry struct {
-	rw sync.RWMutex
-	m  map[int64]*Cursor
+	rw          sync.RWMutex
+	m           map[int64]*Cursor
+	idleTimeout time.Duration
 
 	l  *slog.Logger
 	wg sync.WaitGroup
@@ -62,8 +65,9 @@ type Registry struct {
 // NewRegistry creates a new Registry.
 func NewRegistry(l *slog.Logger) *Registry {
 	return &Registry{
-		m: map[int64]*Cursor{},
-		l: l,
+		m:           map[int64]*Cursor{},
+		idleTimeout: defaultIdleTimeout,
+		l:           l,
 		created: prometheus.NewCounterVec(
 			prometheus.CounterOpts{
 				Namespace: namespace,
@@ -125,8 +129,10 @@ type NewParams struct {
 	AuthDB     string
 	Origin     string
 
-	Type         Type
-	ShowRecordID bool
+	Type            Type
+	ShowRecordID    bool
+	NoCursorTimeout bool
+	SessionBound    bool
 
 	_ struct{} // prevent unkeyed literals
 }
@@ -197,6 +203,7 @@ func (r *Registry) All() []*Cursor {
 
 // CloseAndRemove closes the given cursors, then removes it from the registry.
 func (r *Registry) CloseAndRemove(c *Cursor) {
+	c.stopIdleTimer()
 	c.Close()
 
 	r.rw.Lock()

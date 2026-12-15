@@ -288,7 +288,7 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 				readCtx, cancel = context.WithTimeout(connCtx, time.Duration(maxTimeMS)*time.Millisecond)
 				defer cancel()
 			}
-			result, err := h.openChangeStream(connCtx, readCtx, dbName, cName, username, db, c, opts, batchSize)
+			result, err := h.openChangeStream(connCtx, readCtx, dbName, cName, username, db, c, opts, batchSize, document.Has("lsid"))
 			return result, handleMaxTimeMSError(err, maxTimeMS, "aggregate")
 		}
 	}
@@ -694,14 +694,15 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 	closer.Add(results)
 
 	cursor := h.cursors.NewCursor(ctx, iterator.WithClose(results, closer.Close), &cursor.NewParams{
-		AuthDB:     cursorAuthDB(ctx),
-		Origin:     "aggregate",
-		Budget:     budget,
-		Cancel:     retainOperation(ctx),
-		DB:         dbName,
-		Collection: cName,
-		Username:   username,
-		Type:       cursor.Normal,
+		AuthDB:       cursorAuthDB(ctx),
+		Origin:       "aggregate",
+		Budget:       budget,
+		Cancel:       retainOperation(ctx),
+		DB:           dbName,
+		Collection:   cName,
+		Username:     username,
+		Type:         cursor.Normal,
+		SessionBound: document.Has("lsid"),
 	})
 
 	cursorID := cursor.ID

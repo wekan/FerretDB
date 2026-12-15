@@ -231,7 +231,7 @@ func changeMetadataSource(path string, prefix []aggregations.Stage) (string, boo
 }
 
 func (h *Handler) openChangeStream(connCtx, readCtx context.Context, db, name, username string,
-	database backends.Database, collection backends.Collection, opts changeStreamOptions, batchSize int64,
+	database backends.Database, collection backends.Collection, opts changeStreamOptions, batchSize int64, sessionBound bool,
 ) (*wire.OpMsg, error) {
 	var journal backends.ChangeJournal
 	var archive backends.ChangeJournalArchive
@@ -358,10 +358,11 @@ func (h *Handler) openChangeStream(connCtx, readCtx context.Context, db, name, u
 	}
 	empty := iterator.Values(iterator.ForSlice([]*types.Document(nil)))
 	c := h.cursors.NewCursor(ctx, iterator.WithClose(empty, func() { empty.Close(); cancel() }), &cursor.NewParams{
-		AuthDB: cursorAuthDB(ctx),
-		Origin: "aggregate",
-		Cancel: retainOperation(ctx),
-		DB:     db, Collection: name, Username: username, Type: cursor.Normal, Data: stream,
+		AuthDB:       cursorAuthDB(ctx),
+		Origin:       "aggregate",
+		Cancel:       retainOperation(ctx),
+		SessionBound: sessionBound,
+		DB:           db, Collection: name, Username: username, Type: cursor.Normal, Data: stream,
 	})
 	response, err := changeStreamReply(c.ID, db+"."+name, "firstBatch", batch)
 	if err != nil {

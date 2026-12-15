@@ -71,6 +71,10 @@ type Cursor struct {
 	lastAccess        time.Time
 	batchesReturned   int64
 	documentsReturned int64
+	idleTimer         *time.Timer // protected by statsMu
+	idleDeadline      time.Time   // protected by statsMu
+	activeBatches     int         // protected by statsMu
+	closing           bool        // protected by statsMu
 
 	created time.Time
 	iter    types.DocumentsIterator // protected by m
@@ -114,6 +118,75 @@ func (c *Cursor) RecordBatch(documents int) {
 	c.lastAccess = time.Now()
 	c.batchesReturned++
 	c.documentsReturned += int64(documents)
+	if c.activeBatches == 0 {
+		c.armIdleTimer()
+	}
+}
+
+// BeginBatch marks a cursor as active before getMore uses it. It returns
+// false if the cursor is already being removed.
+func (c *Cursor) BeginBatch() bool {
+	c.statsMu.Lock()
+	if c.closing {
+		c.statsMu.Unlock()
+		return false
+	}
+	if !c.idleDeadline.IsZero() && !time.Now().Before(c.idleDeadline) {
+		c.closing = true
+		c.statsMu.Unlock()
+		c.r.CloseAndRemove(c)
+		return false
+	}
+	c.activeBatches++
+	c.idleDeadline = time.Time{}
+	if c.idleTimer != nil {
+		c.idleTimer.Stop()
+	}
+	c.statsMu.Unlock()
+	return true
+}
+
+// EndBatch makes a cursor eligible for idle expiration after getMore returns.
+func (c *Cursor) EndBatch() {
+	c.statsMu.Lock()
+	defer c.statsMu.Unlock()
+	c.activeBatches--
+	if c.activeBatches == 0 {
+		c.armIdleTimer()
+	}
+}
+
+// armIdleTimer starts a new idle period. The caller holds statsMu.
+func (c *Cursor) armIdleTimer() {
+	if c.closing || c.NoCursorTimeout || c.SessionBound {
+		return
+	}
+	c.idleDeadline = time.Now().Add(c.r.idleTimeout)
+	if c.idleTimer == nil {
+		c.idleTimer = time.AfterFunc(time.Until(c.idleDeadline), c.expireIfIdle)
+	} else {
+		c.idleTimer.Reset(time.Until(c.idleDeadline))
+	}
+}
+
+func (c *Cursor) expireIfIdle() {
+	c.statsMu.Lock()
+	if c.closing || c.idleDeadline.IsZero() || time.Now().Before(c.idleDeadline) {
+		c.statsMu.Unlock()
+		return
+	}
+	c.closing = true
+	c.statsMu.Unlock()
+	c.r.CloseAndRemove(c)
+}
+
+func (c *Cursor) stopIdleTimer() {
+	c.statsMu.Lock()
+	defer c.statsMu.Unlock()
+	c.closing = true
+	if c.idleTimer != nil {
+		c.idleTimer.Stop()
+	}
 }
 
 // Diagnostics provides cursor statistics without locking the iterator.

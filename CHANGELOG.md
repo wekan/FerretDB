@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Expire sessionless cursors after ten minutes of inactivity and support
+  `find.noCursorTimeout` to opt out. Active batches pause idle expiration.
+
 - Limit `find`, `aggregate`, and `getMore` cursor batches by BSON bytes.
   A document deferred to the next batch keeps its place in cursor order.
 

@@ -58,7 +58,7 @@ replacement, comparable to FerretDB v2 (PostgreSQL).
 |                 | `showRecordId`             | ✅     |                                                           |
 |                 | `tailable`                 | ✅     |                                                           |
 |                 | `oplogReplay`              | ⚠️     | Ignored                                                   |
-|                 | `noCursorTimeout`          | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/4035) |
+|                 | `noCursorTimeout`          | ✅     | Opts out of the ten-minute idle timeout for sessionless cursors. Active batches do not count as idle time. Session-bound cursor cleanup is tracked separately. |
 |                 | `awaitData`                | ✅     |                                                           |
 |                 | `allowPartialResults`      | ❌     | Unimplemented                                             |
 |                 | `collation`                | 🟡     | Supports binary collation with `locale: "simple"`.         |

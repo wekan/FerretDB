@@ -112,3 +112,29 @@ func TestCursorBatchBSONLimit(t *testing.T) {
 		require.Zero(t, result.Cursor.ID)
 	})
 }
+
+func TestFindNoCursorTimeout(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	db := collection.Database()
+	_, err := collection.InsertOne(ctx, bson.M{"value": 1})
+	require.NoError(t, err)
+
+	find := bson.D{
+		{Key: "find", Value: collection.Name()},
+		{Key: "noCursorTimeout", Value: true},
+		{Key: "batchSize", Value: 0},
+	}
+	var result struct {
+		Cursor struct {
+			ID        int64
+			NextBatch []bson.M
+		}
+	}
+	require.NoError(t, db.RunCommand(ctx, find).Decode(&result))
+	require.NotZero(t, result.Cursor.ID)
+	getMore := bson.D{{Key: "getMore", Value: result.Cursor.ID}, {Key: "collection", Value: collection.Name()}}
+	require.NoError(t, db.RunCommand(ctx, getMore).Decode(&result))
+	require.Len(t, result.Cursor.NextBatch, 1)
+	require.Zero(t, result.Cursor.ID)
+}

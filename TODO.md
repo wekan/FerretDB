@@ -143,6 +143,8 @@ newest push, and the platforms each test image publishes from its registry.
   `$accumulator` callbacks and group-key evaluation honor operation cancellation.
 - **Session listing parity:** authorize cross-user `$listLocalSessions`
   through role-based privileges and implement persistent `$listSessions`.
+  Couple session-bound cursor cleanup to session expiry and termination.
+  Sessionless cursors use a ten-minute idle timeout and honor `noCursorTimeout`.
 - **Time-series collections:** add physical bucket storage,
   MongoDB-compatible columnar size accounting, and
   remaining partial TTL filter operators and geospatial shapes. SQLite stores

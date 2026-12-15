@@ -196,6 +196,13 @@ func (h *Handler) MsgGetMore(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 		)
 	}
 
+	if !c.BeginBatch() {
+		return nil, handlererrors.NewCommandErrorMsgWithArgument(
+			handlererrors.ErrCursorNotFound, fmt.Sprintf("cursor id %d not found", cursorID), document.Command(),
+		)
+	}
+	defer c.EndBatch()
+
 	if c.Cancel != nil {
 		interrupt := func() {
 			if errors.Is(context.Cause(connCtx), errOperationKilled) {
