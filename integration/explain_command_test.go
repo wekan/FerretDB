@@ -584,23 +584,88 @@ func TestExplainUnionExecutionStats(t *testing.T) {
 						require.EqualValues(t, 1, last["nReturned"])
 						require.Contains(t, last, "executionTimeMillisEstimate")
 					}
-					if !setup.IsMongoDB(t) && tc.inline {
-						require.Len(t, nested, 2)
-						require.Contains(t, nested[0], "$documents")
+					if tc.inline {
+						require.Len(t, nested, 5)
+						for i, name := range []string{"$queue", "$project", "$unwind", "$replaceRoot"} {
+							require.Contains(t, nested[i], name)
+						}
 						switch limit {
 						case 0:
-							require.EqualValues(t, 2, nested[0]["nReturned"])
+							require.EqualValues(t, 2, nested[2]["nReturned"])
 						case 1:
-							require.NotContains(t, nested[0], "nReturned")
+							for _, source := range nested[:4] {
+								require.NotContains(t, source, "nReturned")
+							}
 						case 2:
-							require.EqualValues(t, 1, nested[0]["nReturned"])
+							sourceRows := 1
+							if setup.IsMongoDB(t) {
+								// The MongoDB union explain consumes the inline source through the match.
+								sourceRows = 2
+							}
+							require.EqualValues(t, sourceRows, nested[2]["nReturned"])
 						}
 					}
 				}
 				require.True(t, found)
 			}
+			if tc.inline {
+				command := bson.D{{"aggregate", collection.Name()}, {"pipeline", bson.A{bson.D{{"$unionWith", tc.spec}}}}, {"cursor", bson.D{}}}
+				var plan struct {
+					Stages []struct {
+						Union *struct {
+							Pipeline []bson.M
+						} `bson:"$unionWith"`
+					}
+				}
+				err := collection.Database().RunCommand(ctx, bson.D{{"explain", command}, {"verbosity", "queryPlanner"}}).Decode(&plan)
+				require.NoError(t, err)
+				var found bool
+				for _, stage := range plan.Stages {
+					if stage.Union == nil {
+						continue
+					}
+					found = true
+					require.Len(t, stage.Union.Pipeline, 5)
+					require.Equal(t, bson.A{bson.M{}}, stage.Union.Pipeline[0]["$queue"])
+					require.NotContains(t, stage.Union.Pipeline[2], "nReturned")
+				}
+				require.True(t, found)
+			}
+
 		})
 	}
+}
+
+// TestExplainScopedInlineUnion verifies source counts across correlated invocations.
+func TestExplainScopedInlineUnion(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertMany(ctx, []any{bson.D{{"n", 1}}, bson.D{{"n", 2}}})
+	require.NoError(t, err)
+	union := bson.D{{"$unionWith", bson.D{{"pipeline", bson.A{
+		bson.D{{"$documents", bson.A{bson.D{{"n", "$$local"}}, bson.D{{"n", 0}}}}},
+	}}}}}
+	lookup := bson.D{{"$lookup", bson.D{
+		{"as", "joined"}, {"let", bson.D{{"local", "$n"}}},
+		{"pipeline", bson.A{bson.D{{"$documents", bson.A{}}}, union}},
+	}}}
+	command := bson.D{{"aggregate", collection.Name()}, {"pipeline", bson.A{lookup}}, {"cursor", bson.D{}}}
+	var res struct{ Stages []bson.M }
+	err = collection.Database().RunCommand(ctx, bson.D{{"explain", command}, {"verbosity", "executionStats"}}).Decode(&res)
+	require.NoError(t, err)
+	last := res.Stages[len(res.Stages)-1]
+	lookupPipeline := last["$lookup"].(bson.M)["pipeline"].(bson.A)
+	require.Contains(t, lookupPipeline[0].(bson.M), "$documents")
+	if setup.IsMongoDB(t) {
+		return
+	}
+	branch := lookupPipeline[1].(bson.M)["$unionWith"].(bson.M)["pipeline"].(bson.A)
+	require.Len(t, branch, 4)
+	for i, want := range []int{2, 2, 4, 4} {
+		require.EqualValues(t, want, branch[i].(bson.M)["nReturned"])
+	}
+	project := branch[1].(bson.M)["$project"].(bson.M)
+	require.Equal(t, bson.A{bson.M{"n": "$$local"}, bson.M{"n": int32(0)}}, project["_tempDocumentsField"])
 }
 
 // TestExplainLookupExecutionStats verifies counters accumulate across correlated invocations.

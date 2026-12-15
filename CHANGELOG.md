@@ -6,6 +6,12 @@
 
 ### Added
 
+- **Expand inline `$unionWith` sources in explain.**
+  Planner and skipped branches show the logical source stages. Executed
+  branches measure source output, including repeated correlated invocations.
+  Inline `$lookup` retains its submitted `$documents` stage.
+  by @xet7. Thanks to xet7.
+
 - **Expand the `$documents` source in collectionless aggregation explain.**
   Planner and execution modes show the queue, projection, unwind, and root
   replacement. Execution reports how many inline documents were consumed.

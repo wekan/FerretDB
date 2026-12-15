@@ -405,7 +405,7 @@ func (h *Handler) explainCollectionlessAggregate(ctx context.Context, params *co
 		}
 		expr := documentsExplainExpression(must.NotFail(source.Get("$documents")), vars)
 		report := must.NotFail(reply.Get("stages")).(*types.Array)
-		reply.Set("stages", expandDocumentsExplain(report, documentsExplainSource(expr), nil))
+		reply.Set("stages", expandDocumentsExplain(report, documentsExplainSource(expr), nil, 0))
 	}
 	return documentOpMsg(reply)
 }
@@ -442,7 +442,7 @@ func documentsExplainSource(expr any) *types.Array {
 
 // expandDocumentsExplain substitutes the source's logical stages and keeps
 // execution metrics for the rest of the submitted pipeline.
-func expandDocumentsExplain(report, source *types.Array, measured *aggregations.StageExecutionStats) *types.Array {
+func expandDocumentsExplain(report, source *types.Array, measured *aggregations.StageExecutionStats, invocations int64) *types.Array {
 	if measured != nil {
 		for i := 0; i < source.Len(); i++ {
 			stage := must.NotFail(source.Get(i)).(*types.Document)
@@ -451,9 +451,9 @@ func expandDocumentsExplain(report, source *types.Array, measured *aggregations.
 			switch i {
 			case 0:
 				stage.Set("$queue", types.MakeArray(0))
-				returned = 1
+				returned = invocations
 			case 1:
-				returned = 1
+				returned = invocations
 				elapsed = measured.Elapsed.Milliseconds()
 			}
 			stage.Set("nReturned", returned)
@@ -464,6 +464,79 @@ func expandDocumentsExplain(report, source *types.Array, measured *aggregations.
 		source.Append(must.NotFail(report.Get(i)))
 	}
 	return source
+}
+
+// inlineUnionSource recognizes the original source stage without changing the branch.
+func inlineUnionSource(pipeline *types.Array, vars *types.Document) *types.Array {
+	first, _ := pipeline.Get(0)
+	stage, ok := first.(*types.Document)
+	if !ok || !stage.Has("$documents") {
+		return nil
+	}
+	expr := documentsExplainExpression(must.NotFail(stage.Get("$documents")), vars)
+	return documentsExplainSource(expr)
+}
+
+// expandUnionPlans expands source plans for unmeasured branches, including skipped
+// branches and planner-only explains. Measured branches are already expanded.
+func expandUnionPlans(pipeline *types.Array, vars *types.Document) (*types.Array, bool) {
+	var rewritten *types.Array
+	for i := 0; i < pipeline.Len(); i++ {
+		stage, ok := must.NotFail(pipeline.Get(i)).(*types.Document)
+		if !ok || stage.Len() == 0 {
+			continue
+		}
+		name := stage.Command()
+		switch name {
+		case "$lookup", "$unionWith", "$facet":
+		default:
+			continue
+		}
+		var updated *types.Document
+		raw, _ := stage.Get(name)
+		spec, ok := raw.(*types.Document)
+		if !ok {
+			continue
+		}
+		branchVars := vars
+		keys := []string{"pipeline"}
+		switch name {
+		case "$lookup":
+			branchVars = nil
+		case "$facet":
+			keys = spec.Keys()
+		}
+		for _, key := range keys {
+			raw, _ := spec.Get(key)
+			branch, ok := raw.(*types.Array)
+			if !ok {
+				continue
+			}
+			expanded, changed := expandUnionPlans(branch, branchVars)
+			if name == "$unionWith" {
+				if source := inlineUnionSource(branch, branchVars); source != nil {
+					expanded = expandDocumentsExplain(expanded, source, nil, 0)
+					changed = true
+				}
+			}
+			if changed {
+				if updated == nil {
+					updated = stage.DeepCopy()
+				}
+				must.NotFail(updated.Get(name)).(*types.Document).Set(key, expanded)
+			}
+		}
+		if updated != nil {
+			if rewritten == nil {
+				rewritten = pipeline.DeepCopy()
+			}
+			must.NoError(rewritten.Set(i, updated))
+		}
+	}
+	if rewritten == nil {
+		return pipeline, false
+	}
+	return rewritten, true
 }
 
 // setAggregateExecutionStats attaches the measured stage plan and execution summary.
@@ -481,6 +554,21 @@ func (h *Handler) aggregateExecutionStats(ctx context.Context, command *types.Do
 		return nil, err
 	}
 	return opMsgDocument(response)
+}
+
+// setUnmeasuredUnionPlans adds expanded union source plans to an explain reply.
+func setUnmeasuredUnionPlans(reply *types.Document, params *common.ExplainParams) {
+	raw, _ := reply.Get("stages")
+	pipeline, ok := raw.(*types.Array)
+	if !ok {
+		pipeline = must.NotFail(types.NewArray(params.StagesDocs...))
+	}
+	value, _ := params.Command.Get("let")
+	bindings, _ := value.(*types.Document)
+	vars, _ := operators.ConstantBindings(bindings)
+	if expanded, changed := expandUnionPlans(pipeline, vars); changed {
+		reply.Set("stages", expanded)
+	}
 }
 
 // explainAggregatePipeline executes only the finite, read-only part of a pipeline.
@@ -515,6 +603,7 @@ func (h *Handler) explainAggregatePipeline(ctx context.Context, reply *types.Doc
 		reply.Set("stages", must.NotFail(types.NewArray(params.StagesDocs...)))
 	}
 	if stream || params.Verbosity == "queryPlanner" {
+		setUnmeasuredUnionPlans(reply, params)
 		return nil
 	}
 
@@ -547,6 +636,7 @@ func (h *Handler) explainAggregatePipeline(ctx context.Context, reply *types.Doc
 		stats.Set("nReturned", int64(0))
 	}
 	setAggregateExecutionStats(reply, stats)
+	setUnmeasuredUnionPlans(reply, params)
 	return nil
 }
 

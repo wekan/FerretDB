@@ -43,12 +43,12 @@ type LookupSourceStats struct {
 
 // StageExecutionStats measures consumed output and elapsed time for one stage.
 type StageExecutionStats struct {
-	UnionStarted  bool
-	LookupSource  *LookupSourceStats
-	Returned      int64
-	Elapsed       time.Duration
-	Pipeline      []StageExecutionStats
-	FacetBranches map[string][]StageExecutionStats
+	UnionInvocations int64
+	LookupSource     *LookupSourceStats
+	Returned         int64
+	Elapsed          time.Duration
+	Pipeline         []StageExecutionStats
+	FacetBranches    map[string][]StageExecutionStats
 }
 
 // ProcessPipelineWithStats executes the pipeline and optionally measures each stage.

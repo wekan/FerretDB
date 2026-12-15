@@ -639,9 +639,9 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 		}
 		summary := explainExecutionSummary(returned, start)
 		if len(stageStats) != 0 {
-			report := aggregateStageReport(pipeline, stageStats)
+			report := aggregateStageReport(pipeline, stageStats, vars)
 			if documentsPlan != nil {
-				report = expandDocumentsExplain(report, documentsPlan, &stageStats[0])
+				report = expandDocumentsExplain(report, documentsPlan, &stageStats[0], 1)
 			}
 			summary.Set("stages", report)
 		}
@@ -714,7 +714,7 @@ func processMeasuredAggregatePipeline(ctx context.Context, iter types.DocumentsI
 }
 
 // aggregateStageReport combines submitted stage specifications with measurements.
-func aggregateStageReport(pipeline *types.Array, stats []aggregations.StageExecutionStats) *types.Array {
+func aggregateStageReport(pipeline *types.Array, stats []aggregations.StageExecutionStats, vars *types.Document) *types.Array {
 	report := types.MakeArray(len(stats))
 	for i, stat := range stats {
 		spec := must.NotFail(pipeline.Get(i)).(*types.Document).DeepCopy()
@@ -722,13 +722,24 @@ func aggregateStageReport(pipeline *types.Array, stats []aggregations.StageExecu
 			branches := must.NotFail(spec.Get("$facet")).(*types.Document)
 			for _, name := range branches.Keys() {
 				branch := must.NotFail(branches.Get(name)).(*types.Array)
-				branches.Set(name, aggregateStageReport(branch, stat.FacetBranches[name]))
+				branches.Set(name, aggregateStageReport(branch, stat.FacetBranches[name], vars))
 			}
 		}
-		if stat.Pipeline != nil && (!spec.Has("$unionWith") || stat.UnionStarted) {
+		if stat.Pipeline != nil && (!spec.Has("$unionWith") || stat.UnionInvocations != 0) {
 			nested := must.NotFail(spec.Get(spec.Keys()[0])).(*types.Document)
 			branch := must.NotFail(nested.Get("pipeline")).(*types.Array)
-			nested.Set("pipeline", aggregateStageReport(branch, stat.Pipeline))
+			branchVars := vars
+			if spec.Has("$lookup") {
+				// Correlated bindings can differ across invocations of this pipeline.
+				branchVars = nil
+			}
+			measured := aggregateStageReport(branch, stat.Pipeline, branchVars)
+			if spec.Has("$unionWith") {
+				if source := inlineUnionSource(branch, branchVars); source != nil {
+					measured = expandDocumentsExplain(measured, source, &stat.Pipeline[0], stat.UnionInvocations)
+				}
+			}
+			nested.Set("pipeline", measured)
 		}
 		if source := stat.LookupSource; source != nil {
 			var scans int64

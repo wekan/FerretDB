@@ -243,7 +243,7 @@ func unionDocuments(ctx context.Context, upstream types.DocumentsIterator, close
 			}
 			upstream = nil
 			if stats != nil {
-				stats.UnionStarted = true
+				stats.UnionInvocations++
 			}
 			downstream, openErr = open(branch)
 		}
