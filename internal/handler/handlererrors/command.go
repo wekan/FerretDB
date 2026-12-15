@@ -97,6 +97,11 @@ func (e *CommandError) Document() *wirebson.Document {
 		must.NoError(d.Add("codeName", e.code.String()))
 	}
 
+	if e.code == ErrChangeStreamFatal {
+		labels := must.NotFail(wirebson.NewArray("NonResumableChangeStreamError"))
+		must.NoError(d.Add("errorLabels", labels))
+	}
+
 	return d
 }
 

@@ -35,6 +35,9 @@ const (
 	// For ProtocolError only.
 	errInternalError = ErrorCode(1) // InternalError
 
+	// ErrChangeStreamFatal indicates a non-resumable change stream failure.
+	ErrChangeStreamFatal = ErrorCode(280) // ChangeStreamFatalError
+
 	// ErrChangeStreamHistoryLost indicates that a resume position is no longer available.
 	ErrChangeStreamHistoryLost = ErrorCode(286) // ChangeStreamHistoryLost
 

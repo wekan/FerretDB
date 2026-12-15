@@ -548,7 +548,7 @@ func (c *changeStreamCursor) event(ctx context.Context, record backends.ChangeRe
 	}
 	value, err := event.Get("_id")
 	if err != nil || !types.Identical(value, c.token(record.Sequence)) {
-		return nil, changeStreamError(handlererrors.ErrBadValue, "A change stream pipeline must preserve the resume token")
+		return nil, changeStreamError(handlererrors.ErrChangeStreamFatal, "A change stream pipeline must preserve the resume token")
 	}
 	return event, nil
 }

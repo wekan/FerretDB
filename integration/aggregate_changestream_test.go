@@ -1854,3 +1854,36 @@ func TestAggregateChangeStreamSplitStageValidation(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateChangeStreamModifiedResumeToken(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires native change streams")
+	}
+	ctx, items := setup.Setup(t)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	requireChangeStreamTopology(t, ctx, items.Database())
+
+	for _, tc := range []struct {
+		name  string
+		stage bson.D
+	}{
+		{"removed", bson.D{{"$unset", "_id"}}},
+		{"replaced", bson.D{{"$set", bson.D{{"_id", bson.D{{"_data", "replacement"}}}}}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stream, err := items.Watch(ctx, mongo.Pipeline{tc.stage})
+			require.NoError(t, err)
+			defer stream.Close(ctx)
+			_, err = items.InsertOne(ctx, bson.M{"_id": tc.name})
+			require.NoError(t, err)
+			require.False(t, stream.Next(ctx))
+			var commandErr mongo.CommandError
+			require.ErrorAs(t, stream.Err(), &commandErr)
+			require.EqualValues(t, 280, commandErr.Code, "%+v labels=%v", commandErr, commandErr.Labels)
+			require.Equal(t, "ChangeStreamFatalError", commandErr.Name)
+			require.Equal(t, []string{"NonResumableChangeStreamError"}, commandErr.Labels)
+		})
+	}
+}

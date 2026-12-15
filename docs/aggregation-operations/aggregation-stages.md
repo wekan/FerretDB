@@ -375,7 +375,9 @@ using `watch()` or a pipeline that starts with `$changeStream`. The stage
 delivers committed inserts, operator updates, replacements and deletes.
 Use post-batch or event resume tokens to resume on a new connection.
 Use `$match` to filter events and `$project` or `$redact` to remove fields
-from them. Keep the event's `_id` resume token intact.
+from them. If a pipeline removes or modifies an event's `_id` resume token, the
+stream closes with `ChangeStreamFatalError` and the
+`NonResumableChangeStreamError` label.
 
 On SQLite and PostgreSQL, use `db.watch()` to observe committed document mutations across
 collections in one database. The stream can include collections created after

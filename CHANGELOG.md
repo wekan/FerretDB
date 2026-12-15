@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Return `ChangeStreamFatalError` with the `NonResumableChangeStreamError` label
+  when a change-stream pipeline removes or changes the event resume token.
+
 - Match MongoDB errors for invalid `$changeStreamSplitLargeEvent` arguments,
   use outside a change stream, and placement before the end of the pipeline.
 
