@@ -49,6 +49,11 @@ operator is an error even if the filter matches zero documents. Wrap a constant
 array or document in `$literal` to return it verbatim, including dollar-prefixed
 keys such as `{ $literal: [{ $example: 1 }] }`.
 
+Local variables introduced by `$let`, `$map`, `$filter`, and `$reduce`
+are available in their expression bodies. Inputs and initializers can refer
+to variables from an enclosing expression. For example, a `$map` alias
+introduced by `as: 'item'` is available as `$$item` in `in`.
+
 ## Aggregation pipelines
 
 Aggregation operations involve performing various operations on a large number of data records, such as data grouping, sorting, restructuring, or modifying.

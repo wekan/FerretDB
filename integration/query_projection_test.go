@@ -535,3 +535,60 @@ func TestQueryValidateNestedComputedProjection(t *testing.T) {
 		}, got)
 	})
 }
+
+func TestQueryComputedProjectionVariableScope(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.D{{"_id", 1}})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name       string
+		expression any
+		code       int32
+		message    string
+	}{
+		{"UndefinedVariablePath", "$$missing.path", 17276, "Use of undefined variable: missing"},
+		{"EmptyVariable", "$$", 9, "empty variable names are not allowed"},
+		{"InvalidVariable", "$$$x", 9, "'$x' starts with an invalid character"},
+		{"EmptyPath", "$", 16872, "'$' by itself is not a valid FieldPath"},
+		{"EmptyPathElement", "$a..b", 15998, "FieldPath field names may not be empty strings"},
+		{"TrailingDot", "$$ROOT.", 40353, "FieldPath must not end with a '.'"},
+		{"DollarPathElement", "$_id.$bad", 16410, "FieldPath field names may not start with '$'"},
+		{"MapInput", bson.M{"$map": bson.M{"input": "$$item", "as": "item", "in": "$$item"}}, 17276, "Use of undefined variable: item"},
+		{"FilterLimit", bson.M{"$filter": bson.M{"input": bson.A{1}, "limit": "$$this", "cond": true}}, 17276, "Use of undefined variable: this"},
+		{"ReduceInitializer", bson.M{"$reduce": bson.M{"input": bson.A{1}, "initialValue": "$$value", "in": "$$value"}}, 17276, "Use of undefined variable: value"},
+		{"LetSibling", bson.M{"$let": bson.M{"vars": bson.D{{"a", 1}, {"b", "$$a"}}, "in": "$$b"}}, 17276, "Use of undefined variable: a"},
+		{"InvalidAlias", bson.M{"$map": bson.M{"input": bson.A{1}, "as": "Bad", "in": 1}}, 9, "'Bad' starts with an invalid character"},
+		{"EmptyAlias", bson.M{"$map": bson.M{"input": bson.A{1}, "as": "", "in": "$$this"}}, 9, "empty variable names are not allowed"},
+		{"InvalidBinding", bson.M{"$let": bson.M{"vars": bson.M{"Bad": 1}, "in": 1}}, 9, "'Bad' starts with an invalid character"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := collection.Find(ctx, bson.M{"_id": -1}, options.Find().SetProjection(bson.D{{"value", tc.expression}}))
+			var commandErr mongo.CommandError
+			require.ErrorAs(t, err, &commandErr)
+			require.Equal(t, tc.code, commandErr.Code)
+			require.Contains(t, commandErr.Message, tc.message)
+		})
+	}
+
+	t.Run("NestedBindings", func(t *testing.T) {
+		projection := bson.D{
+			{"_id", 0},
+			{"mapped", bson.M{"$let": bson.M{"vars": bson.M{"item": 2}, "in": bson.M{"$map": bson.M{
+				"input": bson.A{"$$item", 3}, "as": "item", "in": bson.M{"$multiply": bson.A{"$$item", 2}},
+			}}}}},
+			{"filtered", bson.M{"$filter": bson.M{"input": bson.A{1, 2}, "cond": bson.M{"$gt": bson.A{"$$this", 1}}}}},
+			{"reduced", bson.M{"$reduce": bson.M{"input": bson.A{1, 2}, "initialValue": 10, "in": bson.M{"$add": bson.A{"$$value", "$$this"}}}}},
+			{"literal", bson.M{"$let": bson.M{"vars": bson.M{"item": 2}, "in": bson.M{"$literal": "$$item"}}}},
+			{"boundString", bson.M{"$let": bson.M{"vars": bson.M{"item": bson.M{"$literal": "$_id"}}, "in": "$$item"}}},
+			{"rootID", "$$ROOT._id"}, {"removed", "$$REMOVE"},
+		}
+		var got bson.D
+		require.NoError(t, collection.FindOne(ctx, bson.M{"_id": 1}, options.FindOne().SetProjection(projection)).Decode(&got))
+		require.Equal(t, bson.D{
+			{"mapped", bson.A{int32(4), int32(6)}}, {"filtered", bson.A{int32(2)}}, {"reduced", int32(13)},
+			{"literal", "$$item"}, {"boundString", "$_id"}, {"rootID", int32(1)},
+		}, got)
+	})
+}

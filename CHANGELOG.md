@@ -23,6 +23,12 @@
 
 ### Fixed 🐛
 
+- **Validate variable scope in computed find projections.** Reject undefined
+  variables and invalid field paths before returning a cursor. Inner
+  `$let`, `$map`, `$filter`, and `$reduce` bodies can shadow an outer
+  variable without changing the scope of their inputs and initializers.
+  by @xet7. Thanks to xet7.
+
 - **Reject invalid nested expressions in find projections.** Check nested
   operators and their argument counts when parsing the query, even when it
   matches no documents. Keep literal payloads intact, including singleton

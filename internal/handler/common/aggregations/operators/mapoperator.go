@@ -24,6 +24,7 @@ import (
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
 	"github.com/FerretDB/FerretDB/internal/util/lazyerrors"
+	"github.com/FerretDB/FerretDB/internal/util/must"
 )
 
 // mapOp represents `$map` operator.
@@ -161,6 +162,16 @@ func (m *mapOp) Process(doc *types.Document) (any, error) {
 func bindVars(v any, name string, elem any) (any, error) {
 	switch v := v.(type) {
 	case *types.Document:
+		if v.Len() == 1 {
+			switch operator := v.Command(); operator {
+			case "$literal", "$const":
+				return v, nil
+			case "$let", "$map", "$filter", "$reduce":
+				if spec, ok := must.NotFail(v.Get(operator)).(*types.Document); ok {
+					return bindScopedVariable(operator, spec, name, elem)
+				}
+			}
+		}
 		res := new(types.Document)
 
 		iter := v.Iterator()
@@ -214,7 +225,7 @@ func bindVars(v any, name string, elem any) (any, error) {
 		variable := "$$" + name
 
 		if v == variable {
-			return elem, nil
+			return boundVariableValue(elem), nil
 		}
 
 		if strings.HasPrefix(v, variable+".") {
@@ -235,13 +246,87 @@ func bindVars(v any, name string, elem any) (any, error) {
 				return types.Null, nil
 			}
 
-			return resolved, nil
+			return boundVariableValue(resolved), nil
 		}
 
 		return v, nil
 	default:
 		return v, nil
 	}
+}
+
+// bindScopedVariable substitutes an inherited binding without taking over
+// the body of an operator that declares the same name.
+func bindScopedVariable(operator string, spec *types.Document, name string, elem any) (*types.Document, error) {
+	body := "in"
+	var shadows bool
+	switch operator {
+	case "$let":
+		bindings, _ := spec.Get("vars")
+		if bindings, ok := bindings.(*types.Document); ok {
+			shadows = bindings.Has(name)
+		}
+	case "$reduce":
+		shadows = name == "this" || name == "value"
+	case "$map", "$filter":
+		if operator == "$filter" {
+			body = "cond"
+		}
+		alias, _ := spec.Get("as")
+		local, _ := alias.(string)
+		if local == "" {
+			local = "this"
+		}
+		shadows = name == local
+	}
+
+	result := types.MakeDocument(spec.Len())
+	for _, key := range spec.Keys() {
+		value := must.NotFail(spec.Get(key))
+		if !(key == body && shadows) && key != "as" {
+			var err error
+			if bindings, ok := value.(*types.Document); operator == "$let" && key == "vars" && ok {
+				// Binding names are keys, even when they resemble operator names.
+				rewritten := types.MakeDocument(bindings.Len())
+				iter := bindings.Iterator()
+				defer iter.Close()
+				for {
+					variable, expr, err := iter.Next()
+					if errors.Is(err, iterator.ErrIteratorDone) {
+						break
+					}
+					if err != nil {
+						return nil, err
+					}
+					bound, err := bindVars(expr, name, elem)
+					if err != nil {
+						return nil, err
+					}
+					rewritten.Set(variable, bound)
+				}
+				value = rewritten
+			} else {
+				value, err = bindVars(value, name, elem)
+				if err != nil {
+					return nil, err
+				}
+			}
+		}
+		result.Set(key, value)
+	}
+	return types.NewDocument(operator, result)
+}
+
+func boundVariableValue(value any) any {
+	switch value := value.(type) {
+	case *types.Document, *types.Array:
+		return constantLiteral(value)
+	case string:
+		if strings.HasPrefix(value, "$") {
+			return constantLiteral(value)
+		}
+	}
+	return value
 }
 
 // check interfaces

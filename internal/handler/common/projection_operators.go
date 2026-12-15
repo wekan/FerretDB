@@ -17,6 +17,8 @@ package common
 import (
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
@@ -97,7 +99,7 @@ func projectionExpressionError(err error) error {
 // validateComputedProjection parses expression operands without evaluating
 // them against a document. Every branch is parsed, including branches that
 // may never run and expressions in queries that match no documents.
-func validateComputedProjection(value any, fieldOperator bool) error {
+func validateComputedProjection(value any, fieldOperator bool, scope []string) error {
 	switch value := value.(type) {
 	case *types.Document:
 		if operators.IsOperator(value) {
@@ -116,6 +118,10 @@ func validateComputedProjection(value any, fieldOperator bool) error {
 			switch value.Command() {
 			case "$literal", "$const":
 				return nil
+			case "$let", "$map", "$filter", "$reduce":
+				if spec, ok := must.NotFail(value.Get(value.Command())).(*types.Document); ok {
+					return validateScopedProjection(value.Command(), spec, scope)
+				}
 			}
 		}
 		iter := value.Iterator()
@@ -128,18 +134,142 @@ func validateComputedProjection(value any, fieldOperator bool) error {
 			if err != nil {
 				return err
 			}
-			if err = validateComputedProjection(operand, false); err != nil {
+			if err = validateComputedProjection(operand, false, scope); err != nil {
 				return err
 			}
 		}
 	case *types.Array:
 		for i := 0; i < value.Len(); i++ {
-			if err := validateComputedProjection(must.NotFail(value.Get(i)), false); err != nil {
+			if err := validateComputedProjection(must.NotFail(value.Get(i)), false, scope); err != nil {
 				return err
 			}
 		}
+	case string:
+		return validateProjectionReference(value, scope)
 	}
 	return nil
+}
+
+// projectionVariableName checks the spelling rules for declarations and references.
+func projectionVariableName(name string, declaration bool) error {
+	if name == "" {
+		return handlererrors.NewCommandErrorMsg(handlererrors.ErrFailedToParse, "empty variable names are not allowed")
+	}
+	for i, r := range name {
+		if r >= 128 || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' && (!declaration || i != 0) {
+			continue
+		}
+		if i != 0 && (r >= '0' && r <= '9' || r == '_') {
+			continue
+		}
+		message := fmt.Sprintf("'%s' contains an invalid character for a variable name: '%c'", name, r)
+		if i == 0 {
+			message = fmt.Sprintf("'%s' starts with an invalid character for a user variable name", name)
+		}
+		return handlererrors.NewCommandErrorMsg(handlererrors.ErrFailedToParse, message)
+	}
+	return nil
+}
+
+func validateProjectionReference(value string, scope []string) error {
+	path, reference := strings.CutPrefix(value, "$")
+	if !reference {
+		return nil
+	}
+	if path == "" {
+		return handlererrors.NewCommandErrorMsg(handlererrors.ErrGroupInvalidFieldPath, "'$' by itself is not a valid FieldPath")
+	}
+	if variable, ok := strings.CutPrefix(path, "$"); ok {
+		name, rest, nested := strings.Cut(variable, ".")
+		if err := projectionVariableName(name, false); err != nil {
+			return err
+		}
+		switch name {
+		case "ROOT", "CURRENT", "REMOVE", "NOW", "CLUSTER_TIME", "SEARCH_META", "USER_ROLES", "DESCEND", "PRUNE", "KEEP":
+			// System variables need no local declaration.
+		default:
+			if !slices.Contains(scope, name) {
+				return handlererrors.NewCommandErrorMsg(handlererrors.ErrGroupUndefinedVariable, "Use of undefined variable: "+name)
+			}
+		}
+		if !nested {
+			return nil
+		}
+		path = rest
+	}
+	if path == "" || strings.HasSuffix(path, ".") {
+		return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidFieldPath, "FieldPath must not end with a '.'.")
+	}
+	const hint = "Consider using $getField or $setField for a field path with '.' or '$'. :: caused by :: "
+	for _, part := range strings.Split(path, ".") {
+		switch part {
+		case "":
+			return handlererrors.NewCommandErrorMsg(handlererrors.ErrPathContainsEmptyElement, hint+"FieldPath field names may not be empty strings.")
+		case "$ref", "$id", "$db", "$sortKey", "$recordId", "$searchSortValues", "$searchScore":
+			continue
+		}
+		if strings.HasPrefix(part, "$") {
+			return handlererrors.NewCommandErrorMsg(handlererrors.ErrFieldPathInvalidName,
+				hint+fmt.Sprintf("FieldPath field names may not start with '$', given '%s'.", part))
+		}
+		if strings.ContainsRune(part, 0) {
+			return handlererrors.NewCommandErrorMsg(handlererrors.ErrorCode(16411), hint+`FieldPath field names may not contain '\0'.`)
+		}
+	}
+	return nil
+}
+
+// validateScopedProjection applies local names only to the operator body.
+// Binding initializers and array inputs resolve names in the enclosing scope.
+func validateScopedProjection(operator string, spec *types.Document, scope []string) error {
+	body := "in"
+	var names []string
+	switch operator {
+	case "$let":
+		bindings := must.NotFail(spec.Get("vars")).(*types.Document)
+		iter := bindings.Iterator()
+		defer iter.Close()
+		for {
+			name, expr, err := iter.Next()
+			if errors.Is(err, iterator.ErrIteratorDone) {
+				break
+			}
+			if err != nil {
+				return err
+			}
+			if err := projectionVariableName(name, name != "CURRENT"); err != nil {
+				return err
+			}
+			if err := validateComputedProjection(expr, false, scope); err != nil {
+				return err
+			}
+			names = append(names, name)
+		}
+	case "$reduce":
+		names = []string{"this", "value"}
+	case "$map", "$filter":
+		if operator == "$filter" {
+			body = "cond"
+		}
+		name := "this"
+		if alias, err := spec.Get("as"); err == nil {
+			name = alias.(string)
+			if err := projectionVariableName(name, name != "CURRENT"); err != nil {
+				return err
+			}
+		}
+		names = []string{name}
+	}
+
+	for _, key := range spec.Keys() {
+		if key == "as" || key == "vars" || key == body {
+			continue
+		}
+		if err := validateComputedProjection(must.NotFail(spec.Get(key)), false, scope); err != nil {
+			return err
+		}
+	}
+	return validateComputedProjection(must.NotFail(spec.Get(body)), false, append(slices.Clone(scope), names...))
 }
 
 // validateProjectionOperator checks the operator's argument, so a bad one is
@@ -147,7 +277,7 @@ func validateComputedProjection(value any, fieldOperator bool) error {
 func validateProjectionOperator(operator string, arg any) error {
 	switch operator {
 	case projectionComputed:
-		return validateComputedProjection(arg, true)
+		return validateComputedProjection(arg, true, nil)
 	case projectionSlice:
 		_, _, err := sliceProjectionBounds(arg, 0)
 

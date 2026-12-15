@@ -253,7 +253,7 @@ func ValidateProjection(projection *types.Document) (*types.Document, bool, erro
 
 		case *types.Array, string, types.Binary, types.ObjectID,
 			time.Time, types.NullType, types.Regex, types.Timestamp: // all these types are treated as new fields value
-			if err := validateComputedProjection(value, false); err != nil {
+			if err := validateComputedProjection(value, false, nil); err != nil {
 				return nil, false, err
 			}
 			inclusionField, computed = true, true
