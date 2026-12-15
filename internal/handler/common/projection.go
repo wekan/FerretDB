@@ -387,7 +387,14 @@ func projectDocumentWithoutID(doc *types.Document, projection, filter *types.Doc
 		case bool: // field: bool
 			if inclusion {
 				// inclusion projection copies the field on the path from docWithoutID to projected.
-				if _, err = includeProjection(path, 0, docWithoutID, projected, filter); err != nil {
+				position := -1
+				if path.Suffix() == "$" {
+					position, err = matchingPositionalIndex(doc, filter, "")
+					if err != nil {
+						return nil, err
+					}
+				}
+				if _, err = includeProjection(path, 0, docWithoutID, projected, position); err != nil {
 					return nil, err
 				}
 
@@ -420,10 +427,8 @@ func projectDocumentWithoutID(doc *types.Document, projection, filter *types.Doc
 // If the projected contains field that is not expected in source, it panics.
 //
 // Command error codes:
-//   - ErrBadPositionalProjection when array or filter at positional projection path is empty.
-//   - ErrBadPositionalProjection when there is no filter field key for positional projection path.
-//     If positional projection is `v.$`, the filter must contain `v` in the filter key such as `{v: 42}`.
-//   - ErrElementMismatchPositionalProjection when unexpected array was found on positional projection path.
+//   - ErrBadPositionalProjection when the query did not supply a matching index.
+//   - ErrElementMismatchPositionalProjection when the selected index is outside the projected array.
 //
 // Example: "v.foo" path inclusion projection:
 //
@@ -439,7 +444,7 @@ func projectDocumentWithoutID(doc *types.Document, projection, filter *types.Doc
 // Example: "v.$" positional projection with filter {v: float64(2)}:
 //
 //	{v: [int64(1), int64(2), int32(2)]} -> {v: [int64(2)]}
-func includeProjection(path types.Path, curIndex int, source any, projected, filter *types.Document) (*types.Array, error) {
+func includeProjection(path types.Path, curIndex int, source any, projected *types.Document, position int) (*types.Array, error) {
 	key := path.Slice()[curIndex]
 
 	switch source := source.(type) {
@@ -479,7 +484,7 @@ func includeProjection(path types.Path, curIndex int, source any, projected, fil
 
 		// when next index has an array use returned value arr,
 		// if it has a document, field in the doc is set by includeProjection.
-		arr, err := includeProjection(path, curIndex+1, embeddedSource, doc, filter)
+		arr, err := includeProjection(path, curIndex+1, embeddedSource, doc, position)
 		if err != nil {
 			return nil, err
 		}
@@ -494,7 +499,7 @@ func includeProjection(path types.Path, curIndex int, source any, projected, fil
 		return nil, nil
 	case *types.Array:
 		if key == "$" {
-			v, err := getPositionalProjection(source, filter, path.String())
+			v, err := getPositionalProjection(source, position)
 			if err != nil {
 				return nil, err
 			}
@@ -554,7 +559,7 @@ func includeProjection(path types.Path, curIndex int, source any, projected, fil
 				arr.Append(doc)
 			}
 
-			if _, err = includeProjection(path, curIndex, arrElem, doc, filter); err != nil {
+			if _, err = includeProjection(path, curIndex, arrElem, doc, position); err != nil {
 				return nil, err
 			}
 

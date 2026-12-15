@@ -34,8 +34,9 @@ newest push, and the platforms each test image publishes from its registry.
   predicates and same-path equality disjunctions. `$elemMatch` binds scalar
   comparisons and negations to one element and supports logical predicates
   on embedded documents. Its projection form returns the first matching
-  element. Verify the remaining match-expression and cross-array positional
-  cases. Pipeline updates use the supported
+  element. Positional find projections use the query's array match index,
+  including matches from other arrays. Verify remaining match-expression
+  cases and cross-array positional modifier updates. Pipeline updates use the supported
   aggregation expressions and image-derived deltas. Nested object specifications
   in `$set` and `$addFields` preserve sibling fields. Pipeline expressions
   include array selection

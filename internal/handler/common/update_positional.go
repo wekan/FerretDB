@@ -172,8 +172,9 @@ var positionalPredicateOrder = []string{
 
 func positionalPredicates(filter *types.Document, prefix string) []positionalPredicate {
 	var candidates []positionalPredicate
-	for _, key := range filter.Keys() {
-		value := must.NotFail(filter.Get(key))
+	values := filter.Values()
+	for i, key := range filter.Keys() {
+		value := values[i]
 		switch key {
 		case "$and", "$or":
 			clauses, ok := value.(*types.Array)
@@ -193,7 +194,7 @@ func positionalPredicates(filter *types.Document, prefix string) []positionalPre
 			continue
 		}
 
-		if key != prefix {
+		if prefix != "" && key != prefix {
 			suffix, ok := strings.CutPrefix(key, prefix+".")
 			index, _, _ := strings.Cut(suffix, ".")
 			if !ok || parsePositionalIndex(index) {
@@ -271,43 +272,82 @@ func positionalOrEqualities(clauses *types.Array) (string, *types.Array, bool) {
 }
 
 func positionalIndex(doc, filter *types.Document, prefix string) (int, error) {
-	noMatch := func() (int, error) {
+	index, err := matchingPositionalIndex(doc, filter, prefix)
+	if err != nil {
+		return 0, err
+	}
+	if index < 0 {
 		return 0, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, errPositionalNoMatch)
 	}
+	return index, nil
+}
+
+// matchingPositionalIndex locates the array index supplied by the query. A
+// prefix limits updates to their own array. Find projections can use an index
+// from a different array named by the query.
+func matchingPositionalIndex(doc, filter *types.Document, prefix string) (int, error) {
 	candidates := positionalPredicates(filter, prefix)
-	if len(candidates) == 0 {
-		return noMatch()
-	}
-	path, err := types.NewPathFromString(prefix)
-	if err != nil {
-		return noMatch()
-	}
-	value, _ := doc.GetByPath(path)
-	arr, ok := value.(*types.Array)
-	if !ok {
-		return noMatch()
-	}
 	slices.SortStableFunc(candidates, func(a, b positionalPredicate) int {
 		if n := cmp.Compare(a.rank, b.rank); n != 0 {
 			return n
 		}
 		return strings.Compare(a.key, b.key)
 	})
-	probe := doc.DeepCopy()
 	for j := len(candidates) - 1; j >= 0; j-- {
 		candidate := candidates[j]
+		arrayPath := prefix
+		if arrayPath == "" {
+			arrayPath = positionalArrayPath(doc, candidate.key)
+			if arrayPath == "" {
+				continue
+			}
+		}
+		path, err := types.NewPathFromString(arrayPath)
+		if err != nil {
+			return -1, err
+		}
+		value, _ := doc.GetByPath(path)
+		arr, ok := value.(*types.Array)
+		if !ok {
+			continue
+		}
+		probe := types.MakeDocument(1)
 		for i := 0; i < arr.Len(); i++ {
 			if err := probe.SetByPath(path, must.NotFail(types.NewArray(must.NotFail(arr.Get(i))))); err != nil {
-				return 0, lazyerrors.Error(err)
+				return -1, lazyerrors.Error(err)
 			}
 			matched, err := filterDocumentPair(probe, candidate.key, candidate.value)
 			if err != nil {
-				return 0, lazyerrors.Error(err)
+				return -1, lazyerrors.Error(err)
 			}
 			if matched {
 				return i, nil
 			}
 		}
 	}
-	return noMatch()
+	return -1, nil
+}
+
+func positionalArrayPath(doc *types.Document, key string) string {
+	path, err := types.NewPathFromString(key)
+	if err != nil {
+		return ""
+	}
+	var prefix types.Path
+	parts := path.Slice()
+	for i, part := range parts {
+		prefix = prefix.Append(part)
+		value, err := doc.GetByPath(prefix)
+		if err != nil {
+			return ""
+		}
+		if _, ok := value.(*types.Array); ok {
+			if i+1 < len(parts) && parsePositionalIndex(parts[i+1]) {
+				// Explicit array indexes do not supply a positional match key.
+				return ""
+			}
+			return prefix.String()
+		}
+	}
+	return ""
 }

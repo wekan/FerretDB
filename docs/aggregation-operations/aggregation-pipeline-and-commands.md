@@ -432,3 +432,10 @@ db.items.find({ active: true }, { scores: { $elemMatch: { $gte: 3, $lte: 6 } } }
 
 If no element matches, the result omits the field. Matching array fields
 appear after ordinary included fields.
+
+Use a positional projection such as `{ "scores.$": 1 }` to use the match
+from the query itself. For example, `db.items.find({ scores: { $gte: 3 } },
+{ "scores.$": 1 })` returns the score at the matching index. If the query
+gets its index from a different array, the projection uses that same index
+in `scores`. A missing index or an index outside the projected array
+returns an error.

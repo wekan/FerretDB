@@ -6,6 +6,12 @@
 
 ### Fixed 🐛
 
+- **Use query matches for positional find projections.** A `field.$`
+  projection uses the index supplied by the query, including queries with
+  conjunctions or `$elemMatch` and queries that match a different array.
+  Missing and out-of-range match indexes return distinct MongoDB errors.
+  by @xet7. Thanks to xet7.
+
 - **Project the first scalar element that matches `$elemMatch`.** Find
   projections use the same matcher as queries and append matching fields
   after ordinary inclusions. Dotted `$elemMatch` projection paths return

@@ -390,3 +390,42 @@ func TestQueryElemMatchProjectionBinding(t *testing.T) {
 	require.ErrorAs(t, err, &serverErr)
 	require.True(t, serverErr.HasErrorCode(31275), "%v", err)
 }
+
+func TestQueryPositionalProjectionLogicalMatch(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	rows := []bson.D{
+		{{"a", int32(1)}, {"b", int32(0)}}, {{"a", int32(0)}, {"b", int32(1)}}, {{"a", int32(1)}, {"b", int32(1)}},
+	}
+	_, err := collection.InsertOne(ctx, bson.D{{"_id", 1}, {"active", true}, {"rows", bson.A{rows[0], rows[1], rows[2]}},
+		{"other", bson.A{10, 20, 30}}, {"short", bson.A{10}}})
+	require.NoError(t, err)
+	a, b := bson.D{{"rows.a", 1}}, bson.D{{"rows.b", 1}}
+	for _, tc := range []struct {
+		name, field string
+		filter      bson.D
+		index, code int
+	}{
+		{"And", "rows", bson.D{{"$and", bson.A{a, b}}}, 1, 0},
+		{"ElemMatch", "rows", bson.D{{"rows", bson.M{"$elemMatch": bson.M{"a": 1, "b": 1}}}}, 2, 0},
+		{"Or", "rows", bson.D{{"$or", bson.A{b, bson.D{{"rows.b", 0}}}}}, 0, 0},
+		{"Scalar", "rows", bson.D{{"active", true}}, -1, 51246},
+		{"CrossArray", "rows", bson.D{{"other", 20}}, 1, 0},
+		{"CrossArrayOutOfBounds", "short", bson.D{{"other", 20}}, -1, 51247},
+		{"BothArrays", "rows", bson.D{{"other", 20}, {"rows.a", 1}}, 0, 0},
+		{"Negated", "rows", bson.D{{"rows.a", bson.M{"$ne": 99}}}, -1, 51246},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got bson.D
+			err := collection.FindOne(ctx, tc.filter, options.FindOne().SetProjection(bson.M{tc.field + ".$": 1})).Decode(&got)
+			if tc.code != 0 {
+				var serverErr mongo.ServerError
+				require.ErrorAs(t, err, &serverErr)
+				require.True(t, serverErr.HasErrorCode(tc.code), "%v", err)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, bson.D{{"_id", int32(1)}, {"rows", bson.A{rows[tc.index]}}}, got)
+		})
+	}
+}

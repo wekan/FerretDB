@@ -18,7 +18,11 @@ func TestGetPositionalProjectionNestedFilter(t *testing.T) {
 	arr := must.NotFail(types.NewArray(first, matching))
 	filter := must.NotFail(types.NewDocument("services.resume.loginTokens.hashedToken", "wanted"))
 
-	actual, err := getPositionalProjection(arr, filter, "services.resume.loginTokens.$")
+	doc := types.MakeDocument(1)
+	require.NoError(t, doc.SetByPath(types.NewStaticPath("services", "resume", "loginTokens"), arr))
+	index, err := matchingPositionalIndex(doc, filter, "")
+	require.NoError(t, err)
+	actual, err := getPositionalProjection(arr, index)
 	require.NoError(t, err)
 	require.Equal(t, 1, actual.Len())
 	assert.Equal(t, matching, must.NotFail(actual.Get(0)))
@@ -30,7 +34,11 @@ func TestGetPositionalProjectionNestedFilterNoMatch(t *testing.T) {
 	arr := must.NotFail(types.NewArray(must.NotFail(types.NewDocument("hashedToken", "old"))))
 	filter := must.NotFail(types.NewDocument("services.resume.loginTokens.hashedToken", "missing"))
 
-	actual, err := getPositionalProjection(arr, filter, "services.resume.loginTokens.$")
+	doc := types.MakeDocument(1)
+	require.NoError(t, doc.SetByPath(types.NewStaticPath("services", "resume", "loginTokens"), arr))
+	index, err := matchingPositionalIndex(doc, filter, "")
 	require.NoError(t, err)
-	assert.Equal(t, 0, actual.Len())
+	actual, err := getPositionalProjection(arr, index)
+	require.Error(t, err)
+	assert.Nil(t, actual)
 }
