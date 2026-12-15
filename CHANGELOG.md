@@ -6,6 +6,11 @@
 
 ### New Features 🎉
 
+- **Report expanded lifecycle events on collection watches.** SQLite and
+  PostgreSQL emit collection creation and index creation or removal events
+  when `showExpandedEvents` is enabled.
+  by @xet7. Thanks to xet7.
+
 - **Close collection watches with `invalidate`.** SQLite and PostgreSQL emit
   the final drop or rename event and retain enough journal history to replay it
   or use `startAfter` for the next collection under the original name.

@@ -618,10 +618,16 @@ func (r *Registry) collectionCreate(ctx context.Context, params *CollectionCreat
 		if err := installDatabaseJournalTriggers(ctx, tx, tableName); err != nil {
 			return err
 		}
-		return recordCollectionChange(ctx, tx, dbName, backends.CollectionChange{
+		change := backends.CollectionChange{
 			Operation: "create", Name: collectionName, UUID: settings.UUID,
 			CappedSize: params.CappedSize, CappedDocuments: params.CappedDocuments,
-		})
+		}
+		if id != "" {
+			if err := appendLifecycleEvent(ctx, tx, id, dbName, change, false); err != nil {
+				return err
+			}
+		}
+		return recordCollectionChange(ctx, tx, dbName, change)
 	}); err != nil {
 		// The conflicting registration may have committed after discovery.
 		// Never drop a physical table that another connection may now own.
@@ -987,7 +993,20 @@ func finishIndexChange(ctx context.Context, tx *fsql.Tx, dbName string, c *Colle
 		}
 		public = append(public, info)
 	}
+	journalID := c.Settings.changeJournalID()
+	var recording bool
+	if journalID != "" {
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name = ? AND type = 'table')",
+			backends.ReservedPrefix+"changes_"+journalID).Scan(&recording); err != nil {
+			return err
+		}
+	}
 	for _, change := range backends.CollectionIndexChanges(operation, c.Name, c.Settings.UUID, public) {
+		if recording {
+			if err := appendLifecycleEvent(ctx, tx, journalID, dbName, change, false); err != nil {
+				return err
+			}
+		}
 		if err := recordCollectionChange(ctx, tx, dbName, change); err != nil {
 			return err
 		}

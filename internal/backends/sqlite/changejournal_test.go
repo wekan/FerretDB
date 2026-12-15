@@ -126,7 +126,7 @@ func TestChangeJournalCommittedMutations(t *testing.T) {
 	recreated, err := collection.(backends.ChangeJournalCollection).OpenChangeJournal(ctx)
 	require.NoError(t, err)
 	require.Equal(t, successor, recreated.CollectionID())
-	require.EqualValues(t, 1, recreated.Position())
+	require.EqualValues(t, 2, recreated.Position())
 
 	for i := 0; i < backends.RetiredChangeJournalLimit; i++ {
 		require.NoError(t, db.DropCollection(ctx, &backends.DropCollectionParams{Name: "items"}))
@@ -203,10 +203,11 @@ func TestDatabaseChangeJournalPersistsAcrossRestart(t *testing.T) {
 	active, err := second.(backends.ChangeJournalCollection).OpenChangeJournal(ctx)
 	require.NoError(t, err)
 	require.Equal(t, pending.CollectionID(), active.CollectionID())
-	require.EqualValues(t, 1, active.Position())
+	require.EqualValues(t, 2, active.Position())
 	firstEvent, err := active.Read(ctx, 0, 10)
 	require.NoError(t, err)
-	require.Len(t, firstEvent.Records, 1)
-	require.Equal(t, "after-restart", must.NotFail(firstEvent.Records[0].After.Get("_id")))
+	require.Len(t, firstEvent.Records, 2)
+	require.Equal(t, "create", firstEvent.Records[0].Operation)
+	require.Equal(t, "after-restart", must.NotFail(firstEvent.Records[1].After.Get("_id")))
 
 }

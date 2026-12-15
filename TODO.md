@@ -17,8 +17,8 @@ newest push, and the platforms each test image publishes from its registry.
   resumption, including collection watches opened before creation.
   Database streams also record collection creation, same-database rename, and
   drop, along with index creation and removal. Add deployment streams,
-  database-drop events and invalidation on database drops, other expanded
-  DDL events on collection streams, and MongoDB-compatible timestamps.
+  database-drop events and invalidation on database drops, and
+  MongoDB-compatible timestamps.
   Preserve update operation provenance for exact modifier and pipeline
   update descriptions. Extend atomic recording to the other backends. Verify
   that an existing Meteor subscription catches up after writes during a

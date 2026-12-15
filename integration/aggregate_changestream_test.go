@@ -743,3 +743,58 @@ func TestAggregateCollectionStreamInvalidation(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateCollectionStreamExpandedDDL(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("collection change streams require SQLite, PostgreSQL, or MongoDB")
+	}
+	env := setup.SetupWithOpts(t, nil)
+	ctx, cancel := context.WithTimeout(env.Ctx, 15*time.Second)
+	defer cancel()
+	db := env.Collection.Database()
+	requireChangeStreamTopology(t, ctx, db)
+	items := db.Collection("expanded_ddl")
+
+	open := func(expanded bool) *mongo.ChangeStream {
+		t.Helper()
+		opts := options.ChangeStream().SetShowExpandedEvents(expanded).SetBatchSize(1).SetMaxAwaitTime(60 * time.Millisecond)
+		stream, err := items.Watch(ctx, mongo.Pipeline{}, opts)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = stream.Close(ctx) })
+		return stream
+	}
+	next := func(stream *mongo.ChangeStream, op string) bson.M {
+		t.Helper()
+		require.True(t, stream.Next(ctx), "change stream error: %v", stream.Err())
+		var event bson.M
+		require.NoError(t, stream.Decode(&event))
+		require.Equal(t, op, event["operationType"])
+		require.Equal(t, bson.M{"db": db.Name(), "coll": items.Name()}, event["ns"])
+		return event
+	}
+	checkIndex := func(event bson.M, name string) {
+		t.Helper()
+		indexes := event["operationDescription"].(bson.M)["indexes"].(bson.A)
+		require.Len(t, indexes, 1)
+		require.Equal(t, name, indexes[0].(bson.M)["name"])
+	}
+
+	expanded, plain := open(true), open(false)
+	require.NoError(t, db.CreateCollection(ctx, items.Name()))
+	name, err := items.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"category", 1}}})
+	require.NoError(t, err)
+	_, err = items.InsertOne(ctx, bson.M{"_id": "first"})
+	require.NoError(t, err)
+	_, err = items.Indexes().DropOne(ctx, name)
+	require.NoError(t, err)
+
+	create := next(expanded, "create")
+	require.Equal(t, "collection", create["nsType"])
+	checkIndex(next(expanded, "createIndexes"), name)
+	next(expanded, "insert")
+	checkIndex(next(expanded, "dropIndexes"), name)
+	next(plain, "insert")
+	require.False(t, plain.TryNext(ctx))
+	require.NoError(t, plain.Err())
+}

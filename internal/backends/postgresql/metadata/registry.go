@@ -607,10 +607,16 @@ func (r *Registry) collectionCreate(ctx context.Context, p *pgxpool.Pool, params
 			if err := installDatabaseJournalTriggers(ctx, tx, dbName, tableName); err != nil {
 				return err
 			}
-			return recordCollectionChange(ctx, tx, dbName, backends.CollectionChange{
+			change := backends.CollectionChange{
 				Operation: "create", Name: collectionName, UUID: c.UUID,
 				CappedSize: params.CappedSize, CappedDocuments: params.CappedDocuments,
-			})
+			}
+			if id != "" {
+				if err := appendLifecycleEvent(ctx, tx, id, dbName, change, false); err != nil {
+					return err
+				}
+			}
+			return recordCollectionChange(ctx, tx, dbName, change)
 		})
 		if err != nil {
 			return false, lazyerrors.Error(err)
@@ -1165,7 +1171,19 @@ func finishIndexChange(ctx context.Context, exec indexExecutor, dbName string, c
 	for _, index := range indexes {
 		public = append(public, index.BackendInfo())
 	}
+	journalID := c.changeJournalID()
+	var recording bool
+	if journalID != "" {
+		if err := tx.QueryRow(ctx, "SELECT to_regclass($1) IS NOT NULL", changeJournalName(dbName, journalID)).Scan(&recording); err != nil {
+			return err
+		}
+	}
 	for _, change := range backends.CollectionIndexChanges(operation, c.Name, c.UUID, public) {
+		if recording {
+			if err := appendLifecycleEvent(ctx, tx, journalID, dbName, change, false); err != nil {
+				return err
+			}
+		}
 		if err := recordCollectionChange(ctx, tx, dbName, change); err != nil {
 			return err
 		}
