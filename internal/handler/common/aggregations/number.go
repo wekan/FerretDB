@@ -36,6 +36,24 @@ func DecimalContext() apd.Context {
 	}
 }
 
+// DecimalQuo divides two decimals, retaining the preferred exponent for an
+// exact quotient instead of padding it to the full context precision.
+func DecimalQuo(ctx *apd.Context, result, x, y *apd.Decimal) (apd.Condition, error) {
+	preferred := x.Exponent - y.Exponent
+	flags, err := ctx.Quo(result, x, y)
+	if err != nil || flags.Inexact() || result.Form != apd.Finite || result.IsZero() {
+		return flags, err
+	}
+	var reduced apd.Decimal
+	reduced.Reduce(result)
+	exponent := max(primitive.MinDecimal128Exp, min(preferred, reduced.Exponent, primitive.MaxDecimal128Exp))
+	if exponent <= result.Exponent {
+		return flags, nil
+	}
+	adjusted, err := ctx.Quantize(result, result, exponent)
+	return flags | adjusted, err
+}
+
 var decimalTotalContext = DecimalContext()
 
 // NumericTotal accumulates BSON numbers for $sum and $avg.
@@ -156,7 +174,7 @@ func (t *NumericTotal) Average() any {
 	}
 	if t.decimal != nil {
 		total := t.decimalSum()
-		must.NotFail(decimalTotalContext.Quo(total, total, apd.New(int64(t.count), 0)))
+		must.NotFail(DecimalQuo(&decimalTotalContext, total, total, apd.New(int64(t.count), 0)))
 		return must.NotFail(primitive.ParseDecimal128(total.String()))
 	}
 	return t.doubleSum() / float64(t.count)

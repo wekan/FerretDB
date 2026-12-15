@@ -21,6 +21,7 @@ import (
 
 	"github.com/cockroachdb/apd/v3"
 
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -405,7 +406,7 @@ func (o *divide) Process(doc *types.Document) (any, error) {
 	}
 
 	if leftDecimal || rightDecimal {
-		return decimalArithmetic((*apd.Context).Quo, first, second)
+		return decimalArithmetic(aggregations.DecimalQuo, first, second)
 	}
 
 	return toFloat64(first) / toFloat64(second), nil

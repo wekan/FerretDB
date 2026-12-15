@@ -16,6 +16,7 @@ package aggregations
 
 import (
 	"math"
+	"strconv"
 
 	"github.com/FerretDB/FerretDB/internal/types"
 )
@@ -27,20 +28,30 @@ type StandardDeviation struct {
 	squaredDeviation float64
 }
 
-// Add includes numeric values and ignores other BSON values.
-func (s *StandardDeviation) Add(value any) {
-	var number float64
+// deviationNumber converts a numeric value to double and reports whether the
+// input itself was non-finite. A finite Decimal128 can overflow as a double.
+func deviationNumber(value any) (number float64, numeric, nonFinite bool) {
 	switch value := value.(type) {
 	case int32:
-		number = float64(value)
+		return float64(value), true, false
 	case int64:
-		number = float64(value)
+		return float64(value), true, false
 	case float64:
-		number = value
+		return value, true, math.IsNaN(value) || math.IsInf(value, 0)
+	case types.Decimal128:
+		number, _ = strconv.ParseFloat(value.String(), 64)
+		return number, true, value.IsNaN() || value.IsInf() != 0
 	default:
+		return 0, false, false
+	}
+}
+
+// Add includes numeric values and ignores other BSON values.
+func (s *StandardDeviation) Add(value any) {
+	number, numeric, _ := deviationNumber(value)
+	if !numeric {
 		return
 	}
-
 	s.count++
 	delta := number - s.mean
 	s.mean += delta / float64(s.count)
@@ -58,4 +69,36 @@ func (s *StandardDeviation) Result(sample bool) any {
 		return types.Null
 	}
 	return math.Sqrt(s.squaredDeviation / float64(divisor))
+}
+
+// WindowStandardDeviation applies the window update formula while scanning
+// the current frame. The first value initializes the sum without affecting
+// the squared deviations.
+func WindowStandardDeviation(values []any, sample bool) any {
+	var total, squared NumericTotal
+	var count int64
+	for _, value := range values {
+		number, numeric, nonFinite := deviationNumber(value)
+		if !numeric {
+			continue
+		}
+		if nonFinite {
+			return types.Null
+		}
+
+		if count != 0 {
+			delta := float64(count)*number - total.doubleSum()
+			squared.addDouble(delta * delta / (float64(count) * float64(count+1)))
+		}
+		total.addDouble(number)
+		count++
+	}
+	divisor := count
+	if sample {
+		divisor--
+	}
+	if divisor <= 0 {
+		return types.Null
+	}
+	return math.Sqrt(squared.doubleSum() / float64(divisor))
 }

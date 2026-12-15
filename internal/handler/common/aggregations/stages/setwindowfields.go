@@ -18,7 +18,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"math/big"
 
 	"github.com/FerretDB/FerretDB/internal/handler/common"
@@ -1041,10 +1040,10 @@ func computeWindowValue(op string, input any, windowDocs []*types.Document) any 
 		return minMaxValues(values, false)
 
 	case "$stdDevPop":
-		return stdDev(values, false)
+		return aggregations.WindowStandardDeviation(values, false)
 
 	case "$stdDevSamp":
-		return stdDev(values, true)
+		return aggregations.WindowStandardDeviation(values, true)
 	}
 
 	return types.Null
@@ -1096,19 +1095,6 @@ func minMaxValues(values []any, min bool) any {
 	}
 
 	return result
-}
-
-// stdDev computes the deviation of a window, whose result is null if
-// any numeric input is non-finite or there are too few numeric inputs.
-func stdDev(values []any, sample bool) any {
-	var deviation aggregations.StandardDeviation
-	for _, v := range values {
-		if f, ok := v.(float64); ok && (math.IsNaN(f) || math.IsInf(f, 0)) {
-			return types.Null
-		}
-		deviation.Add(v)
-	}
-	return deviation.Result(sample)
 }
 
 // toFloat64 converts a numeric value to float64.

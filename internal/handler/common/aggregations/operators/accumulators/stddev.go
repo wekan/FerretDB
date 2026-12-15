@@ -82,7 +82,7 @@ func newStdDev(sample bool, name string, args ...any) (Accumulator, error) {
 		if accumulator.expression, err = aggregations.NewExpression(arg, nil); err != nil {
 			accumulator.expression = nil
 		}
-	case float64, int32, int64:
+	case float64, int32, int64, types.Decimal128:
 		accumulator.number = arg
 	default:
 		// A non-numeric constant measures nothing.

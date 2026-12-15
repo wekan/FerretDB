@@ -70,7 +70,7 @@ func (o *convert) binaryByteOrder(doc *types.Document) (binary.ByteOrder, error)
 // convertBinary handles binary targets and conversions from binary to strings or numbers.
 func (o *convert) convertBinary(doc *types.Document, input any, code handlerparams.TypeCode, rawSubtype any) (any, error) {
 	var subtype types.BinarySubtype
-	if code == handlerparams.TypeCodeBinData && !isNullValue(rawSubtype) {
+	if code == handlerparams.TypeCodeBinData && rawSubtype != nil && !isNullValue(rawSubtype) {
 		n, err := handlerparams.GetWholeNumberParam(rawSubtype)
 		if err != nil {
 			return nil, handlererrors.NewCommandErrorMsg(4341108, "Binary subtype must be a whole number")

@@ -21,6 +21,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/bson/primitive"
 
 	"github.com/FerretDB/FerretDB/integration/setup"
 )
@@ -31,6 +32,11 @@ func TestAggregateExprStdDev(t *testing.T) {
 	_, err := collection.InsertOne(ctx, bson.M{"_id": 1, "values": bson.A{1, 3, "ignored", bson.A{100}}})
 	require.NoError(t, err)
 
+	decimal := func(s string) primitive.Decimal128 {
+		d, err := primitive.ParseDecimal128(s)
+		require.NoError(t, err)
+		return d
+	}
 	for _, tc := range []struct {
 		name       string
 		input      any
@@ -41,6 +47,10 @@ func TestAggregateExprStdDev(t *testing.T) {
 		{"MultipleOperands", bson.A{"$values", 4, 8}, float64(2), math.Sqrt(8)},
 		{"SingleOperandList", bson.A{"$values"}, float64(1), math.Sqrt(2)},
 		{"ConstantList", bson.A{4, 8}, float64(2), math.Sqrt(8)},
+		{"DecimalOperands", bson.A{decimal("4.00"), 8}, float64(2), math.Sqrt(8)},
+		{"DecimalSingleton", bson.A{decimal("4.00")}, float64(0), nil},
+		{"DecimalNaN", bson.A{decimal("NaN"), 1}, math.NaN(), math.NaN()},
+		{"DecimalInfinity", bson.A{decimal("Infinity"), 1}, math.NaN(), math.NaN()},
 		{"Empty", bson.A{}, nil, nil},
 		{"Missing", "$missing", nil, nil},
 		{"Singleton", bson.A{4}, float64(0), nil},
@@ -133,4 +143,65 @@ func TestWindowStdDevNonFinite(t *testing.T) {
 		require.InDelta(t, 1, docs[i]["population"], 1e-14, "row %d", i+1)
 		require.InDelta(t, math.Sqrt2, docs[i]["sample"], 1e-14, "row %d", i+1)
 	}
+}
+
+func TestAggregateDecimalStdDev(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	decimal := func(s string) primitive.Decimal128 {
+		d, err := primitive.ParseDecimal128(s)
+		require.NoError(t, err)
+		return d
+	}
+	_, err := collection.InsertMany(ctx, []any{
+		bson.M{"_id": 1, "n": decimal("2.00")},
+		bson.M{"_id": 2, "n": 4},
+		bson.M{"_id": 3, "n": decimal("NaN")},
+		bson.M{"_id": 4, "n": decimal("Infinity")},
+		bson.M{"_id": 5, "n": decimal("1E+400")},
+		bson.M{"_id": 6, "n": 8},
+	})
+	require.NoError(t, err)
+
+	t.Run("Group", func(t *testing.T) {
+		cursor, err := collection.Aggregate(ctx, bson.A{
+			bson.M{"$match": bson.M{"_id": bson.M{"$lte": 2}}},
+			bson.M{"$group": bson.M{
+				"_id":        nil,
+				"population": bson.M{"$stdDevPop": "$n"},
+				"sample":     bson.M{"$stdDevSamp": "$n"},
+				"constant":   bson.M{"$stdDevPop": decimal("2.50")},
+			}},
+		})
+		require.NoError(t, err)
+		var docs []bson.M
+		require.NoError(t, cursor.All(ctx, &docs))
+		require.Equal(t, []bson.M{{"_id": nil, "population": float64(1), "sample": math.Sqrt2, "constant": float64(0)}}, docs)
+	})
+	t.Run("Window", func(t *testing.T) {
+		frame := bson.M{"documents": bson.A{-1, "current"}}
+		cursor, err := collection.Aggregate(ctx, bson.A{
+			bson.M{"$setWindowFields": bson.M{
+				"sortBy": bson.M{"_id": 1},
+				"output": bson.M{
+					"population": bson.M{"$stdDevPop": "$n", "window": frame},
+					"sample":     bson.M{"$stdDevSamp": "$n", "window": frame},
+				},
+			}},
+			bson.M{"$sort": bson.M{"_id": 1}},
+			bson.M{"$project": bson.M{"_id": 0, "population": 1, "sample": 1}},
+		})
+		require.NoError(t, err)
+		var docs []bson.M
+		require.NoError(t, cursor.All(ctx, &docs))
+		require.Len(t, docs, 6)
+		require.InDelta(t, 0, docs[0]["population"], 0)
+		require.Contains(t, docs[0], "sample")
+		require.Nil(t, docs[0]["sample"])
+		require.Equal(t, bson.M{"population": float64(1), "sample": math.Sqrt2}, docs[1])
+		for _, row := range docs[2:5] {
+			require.Equal(t, bson.M{"population": nil, "sample": nil}, row)
+		}
+		require.Equal(t, bson.M{"population": math.Inf(1), "sample": math.Inf(1)}, docs[5])
+	})
 }

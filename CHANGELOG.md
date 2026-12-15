@@ -2,9 +2,23 @@
 
 <!-- markdownlint-disable MD024 MD034 -->
 
-## Upcoming FerretDB release
+## [v1.126.0](https://github.com/wekan/FerretDB/releases/tag/v1.126.0) (2026-12-15)
+
+### Fixed
+
+- **Default omitted binary subtypes and retain exact Decimal128 quotient scale.**
+  Binary conversions use subtype 0 when a target subtype is absent.
+  Exact decimal division and averaging keep the preferred exponent
+  without padding the result to 34 digits.
+  by @xet7. Thanks to xet7.
 
 ### Added
+
+- **Include Decimal128 in standard deviation calculations.**
+  `$stdDevPop` and `$stdDevSamp` include decimals in group, window,
+  and expression forms using double arithmetic. Windows containing
+  non-finite numeric inputs return null.
+  by @xet7. Thanks to xet7.
 
 - **Preserve Decimal128 results in `$pow`.**
   Supports mixed decimal and non-decimal operands, integral and
