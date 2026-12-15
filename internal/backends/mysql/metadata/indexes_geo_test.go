@@ -44,3 +44,25 @@ func TestGeospatialIndexMetadata(t *testing.T) {
 	copy[2].PartialFilterExpression.Set("active", false)
 	require.Equal(t, true, must.NotFail(decoded[2].PartialFilterExpression.Get("active")))
 }
+
+func TestHashedIndexMetadata(t *testing.T) {
+	t.Parallel()
+	original := Indexes{
+		{Name: "ordinary", Index: "ordinary_physical", Key: []IndexKeyPair{{Field: "tenant"}}},
+		{Name: "tenant_hash", Index: "tenant_hash_physical", Hidden: true,
+			Key: []IndexKeyPair{{Field: "tenant.id"}, {Field: "account.id", Hashed: true}, {Field: "rank", Descending: true}}},
+	}
+	encoded := original.marshal()
+	ordinary := must.NotFail(encoded.Get(0)).(*types.Document)
+	key := must.NotFail(ordinary.Get("key")).(*types.Document)
+	require.Equal(t, int32(1), must.NotFail(key.Get("tenant")))
+
+	var decoded Indexes
+	require.NoError(t, decoded.unmarshal(encoded))
+	require.Equal(t, original, decoded)
+	info := decoded[1].BackendInfo()
+	require.True(t, info.Hidden)
+	require.Equal(t, "hashed", must.NotFail(must.NotFail(info.Document().Get("key")).(*types.Document).Get("account.id")))
+	_, _, multikey := MultikeyPath(decoded[1])
+	require.False(t, multikey)
+}

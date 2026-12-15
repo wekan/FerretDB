@@ -17,25 +17,22 @@ package pool
 import (
 	"database/sql/driver"
 	"errors"
-	"fmt"
 	"strings"
 
 	"modernc.org/sqlite"
 
+	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/bson"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/sjson"
-	"github.com/FerretDB/FerretDB/internal/types"
 )
 
 // HashedKeyFunction is the deterministic SQL function for BSON hashed keys.
 const HashedKeyFunction = "ferret_hashed_key"
 
-const hashedArrayError = "hashed indexes do not currently support array values"
-
 // MapHashedIndexError translates a SQLite expression-index error to its wire code.
 func MapHashedIndexError(err error) error {
-	if err != nil && strings.Contains(err.Error(), hashedArrayError) {
+	if err != nil && strings.Contains(err.Error(), backends.HashedIndexArrayMessage) {
 		return handlererrors.NewCommandErrorMsg(handlererrors.ErrHashedIndexArray, err.Error())
 	}
 	return err
@@ -80,17 +77,9 @@ func hashedKey(document, path string, otherPaths ...string) (int64, error) {
 
 	var key any
 	for i, path := range fields {
-		var value any = doc
-		for j, field := range path {
-			current, ok := value.(*types.Document)
-			if !ok {
-				value = nil
-				break
-			}
-			value, _ = current.Get(field)
-			if _, array := value.(*types.Array); array {
-				return 0, fmt.Errorf("%s. Found array at path: %s", hashedArrayError, strings.Join(path[:j+1], "."))
-			}
+		value, err := backends.HashedIndexPathValue(doc, path)
+		if err != nil {
+			return 0, err
 		}
 		if i == 0 {
 			key = value

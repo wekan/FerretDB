@@ -61,7 +61,8 @@ const multikeyValueChars = 255
 // MultikeyPath returns ARRAY and FIELD of an index whose leading key is the
 // two-segment dotted path ARRAY.FIELD, the only shape a side table is kept for.
 func MultikeyPath(index IndexInfo) (string, string, bool) {
-	if len(index.Key) == 0 || index.Key[0].Sphere2D || index.Key[0].Plane2D {
+	if len(index.Key) == 0 || index.Key[0].Sphere2D || index.Key[0].Plane2D ||
+		slices.ContainsFunc(index.Key, func(key IndexKeyPair) bool { return key.Hashed }) {
 		return "", "", false
 	}
 

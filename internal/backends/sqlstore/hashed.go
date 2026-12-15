@@ -22,7 +22,6 @@ import (
 
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/bson"
-	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/must"
 )
@@ -48,19 +47,9 @@ func hashedEqualityIndex(nameKey []byte, index backends.IndexInfo) (equalityInde
 func (i equalityIndex) hashedValue(doc *types.Document) (int64, error) {
 	var hashed any
 	for _, key := range i.hashedKeys {
-		var value any = doc
-		path := strings.Split(key.Field, ".")
-		for pos, part := range path {
-			parent, ok := value.(*types.Document)
-			if !ok {
-				value = nil
-				break
-			}
-			value, _ = parent.Get(part)
-			if _, array := value.(*types.Array); array {
-				return 0, handlererrors.NewCommandErrorMsg(handlererrors.ErrHashedIndexArray,
-					fmt.Sprintf("hashed indexes do not currently support array values. Found array at path: %s", strings.Join(path[:pos+1], ".")))
-			}
+		value, err := backends.HashedIndexPathValue(doc, strings.Split(key.Field, "."))
+		if err != nil {
+			return 0, err
 		}
 		if key.Hashed {
 			hashed = value

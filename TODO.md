@@ -61,7 +61,10 @@ newest push, and the platforms each test image publishes from its registry.
 - **Hashed indexes:** SQLite maintains single-field and compound hashed
   indexes and uses them for eligible scalar equality and membership filters.
   Expand prefix planning beyond supported scalar equality and membership,
-  and implement maintenance and lookups on MySQL and the other backend paths.
+  and implement maintenance and lookups on the remaining backend paths.
+  MySQL can round-trip hashed key definitions internally. Add transactional
+  key storage, backfill, write maintenance, and collision-safe lookups before
+  enabling hashed index creation there.
   The shared SQL catalog supports hash-key maintenance and direct scalar
   lookups, including bounded logical filters; verify hosted dialects and
   extend compound planning. PostgreSQL uses
