@@ -426,6 +426,15 @@ func newConvert(args ...any) (Operator, error) {
 		)
 	}
 
+	for _, key := range spec.Keys() {
+		switch key {
+		case "input", "to", "format", "byteOrder", "onError", "onNull":
+		default:
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrFailedToParse,
+				fmt.Sprintf("$convert found an unknown argument: %s", key))
+		}
+	}
+
 	input, err := spec.Get("input")
 	if err != nil {
 		return nil, handlererrors.NewCommandErrorMsgWithArgument(

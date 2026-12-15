@@ -34,8 +34,7 @@ newest push, and the platforms each test image publishes from its registry.
   conversion against MongoDB.
   Verify binary subtype conversion against MongoDB 8.1 and later.
   MongoDB 8.0.29 retags the binary while keeping its bytes in the tested cases.
-  Verify `$convert` error precedence during projection preparation and
-  compare byteOrder behavior against later versions.
+  Compare `$convert` byteOrder behavior against later versions.
   Align covariance intermediate rounding and result type with MongoDB when
   Decimal128 pairs enter or leave removable frames.
   Array search, range, set operations, object/array conversions, and minimum and maximum

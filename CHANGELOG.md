@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Defer document-dependent conversions in `$project` until input is read.
+  Continue to validate `$convert` options and fold constant conversions
+  even for pipelines with empty input.
+
 - Accept exact Decimal128 BSON type codes in `$convert`. Report malformed
   targets as argument errors and route unsupported conversions to valid
   BSON targets through `onError`.

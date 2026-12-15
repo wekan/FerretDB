@@ -1135,3 +1135,52 @@ func TestAggregateConvertEvaluationOrder(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateConvertProjectionPreparation(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.M{"_id": 1, "key": "42", "zero": 0})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name       string
+		emptyInput bool
+		expression bson.M
+		want       any
+		code       int32
+	}{
+		{name: "ReadsOnlyActualDocuments", expression: bson.M{"$convert": bson.M{"input": "$key", "to": "int"}}, want: int32(42)},
+		{name: "NestedShortcutReadsActualDocument", expression: bson.M{"$eq": bson.A{42, bson.M{"$toInt": "$key"}}}, want: true},
+		{name: "EmptyInputDefersDependentError", emptyInput: true, expression: bson.M{"$convert": bson.M{"input": "$key", "to": false}}},
+		{name: "EmptyInputStillFoldsConstants", emptyInput: true, expression: bson.M{"$convert": bson.M{"input": "42", "to": false}}, code: 9},
+		{name: "EmptyInputStillRejectsUnknownOption", emptyInput: true, expression: bson.M{"$convert": bson.M{"input": "$key", "to": "int", "unknown": true}}, code: 9},
+		{name: "EmptyInputStillRejectsNestedUnknownOption", emptyInput: true, expression: bson.M{"$eq": bson.A{42, bson.M{"$convert": bson.M{"input": "$key", "to": "int", "unknown": true}}}}, code: 9},
+		{name: "RuntimeErrorBeforeTargetValidation", expression: bson.M{"$convert": bson.M{"input": bson.M{"$divide": bson.A{1, "$zero"}}, "to": false}}, code: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pipeline := bson.A{}
+			if tc.emptyInput {
+				pipeline = append(pipeline, bson.M{"$match": bson.M{"_id": 0}})
+			}
+			pipeline = append(pipeline, bson.M{"$project": bson.M{"result": tc.expression}})
+			cursor, err := collection.Aggregate(ctx, pipeline)
+			var rows []bson.M
+			if err == nil {
+				err = cursor.All(ctx, &rows)
+			}
+			if tc.code != 0 {
+				var cmdErr mongo.CommandError
+				require.ErrorAs(t, err, &cmdErr)
+				require.Equal(t, tc.code, cmdErr.Code)
+				return
+			}
+			require.NoError(t, err)
+			if tc.emptyInput {
+				require.Empty(t, rows)
+				return
+			}
+			require.Len(t, rows, 1)
+			require.Equal(t, tc.want, rows[0]["result"])
+		})
+	}
+}
