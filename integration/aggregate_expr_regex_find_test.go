@@ -86,13 +86,20 @@ func TestRegexExtendedOption(t *testing.T) {
 		pattern string
 		match   string
 		miss    string
+		options string
 	}{
-		{"Comments", "^ a # a comment with [\n b $", "ab", "a b"},
-		{"EscapedCharacters", `^ a\ \# b $`, "a #b", "ab"},
-		{"CharacterClass", `^ [ #] [[:digit:] #] $`, " #", " a"},
-		{"QuotedLiteral", `^ \Qa # b\E $`, "a # b", "ab"},
-		{"NonASCIIWhitespace", "^ a  b $", "a b", "ab"},
-		{"TrailingComment", "^ a $ # trailing [", "a", "ab"},
+		{"Comments", "^ a # a comment with [\n b $", "ab", "a b", "x"},
+		{"EscapedCharacters", `^ a\ \# b $`, "a #b", "ab", "x"},
+		{"CharacterClass", `^ [ #] [[:digit:] #] $`, " #", " a", "x"},
+		{"QuotedLiteral", `^ \Qa # b\E $`, "a # b", "ab", "x"},
+		{"NonASCIIWhitespace", "^ a  b $", "a b", "ab", "x"},
+		{"TrailingComment", "^ a $ # trailing [", "a", "ab", "x"},
+		{"InlineEnable", "(?x)^ a # comment\n b $", "ab", "a b", ""},
+		{"InlineDisable", `^ a (?-x: # ) b $`, "a # b", "a#b", "x"},
+		{"NestedScope", `^a(?x: b (?-x: # ) c ) d$`, "ab # c d", "ab # cd", ""},
+		{"CombinedFlags", `^(?ix:a b)(?-ix: # )c$`, "Ab # c", "Ab#c", ""},
+		{"BareToggleInsideGroup", "(?x)^ (?:a (?-x) # ) b $", "a # b", "a#b", ""},
+		{"LiteralToggle", `^ (?x) \Q(?-x) #\E $`, " (?-x) #", "(?-x) #", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := collection.InsertMany(ctx, []any{
@@ -100,20 +107,20 @@ func TestRegexExtendedOption(t *testing.T) {
 				bson.M{"case": tc.name, "input": tc.miss},
 			})
 			require.NoError(t, err)
-			regex := primitive.Regex{Pattern: tc.pattern, Options: "x"}
+			regex := primitive.Regex{Pattern: tc.pattern, Options: tc.options}
 			var found bson.M
 			require.NoError(t, collection.FindOne(ctx, bson.M{"case": tc.name, "input": regex}).Decode(&found))
 			require.Equal(t, tc.match, found["input"])
-			count, err := collection.CountDocuments(ctx, bson.M{"case": tc.name, "input": bson.M{"$regex": tc.pattern, "$options": "x"}})
+			count, err := collection.CountDocuments(ctx, bson.M{"case": tc.name, "input": bson.M{"$regex": tc.pattern, "$options": tc.options}})
 			require.NoError(t, err)
 			require.Equal(t, int64(1), count)
 
 			cursor, err := collection.Aggregate(ctx, bson.A{
 				bson.M{"$match": bson.M{"case": tc.name, "input": tc.match}},
 				bson.M{"$project": bson.M{"_id": 0,
-					"result": bson.M{"$regexMatch": bson.M{"input": "$input", "regex": tc.pattern, "options": "x"}},
+					"result": bson.M{"$regexMatch": bson.M{"input": "$input", "regex": tc.pattern, "options": tc.options}},
 					"first":  bson.M{"$regexFind": bson.M{"input": "$input", "regex": regex}},
-					"all":    bson.M{"$regexFindAll": bson.M{"input": "$input", "regex": tc.pattern, "options": "x"}},
+					"all":    bson.M{"$regexFindAll": bson.M{"input": "$input", "regex": tc.pattern, "options": tc.options}},
 				}},
 			})
 			require.NoError(t, err)

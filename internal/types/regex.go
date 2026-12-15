@@ -78,8 +78,8 @@ func (r Regex) Compile() (*regexp.Regexp, error) {
 	}
 
 	expr := r.Pattern
-	if extended {
-		expr = stripExtendedRegex(expr)
+	if extended || (strings.Contains(expr, "(?") && strings.ContainsRune(expr, 'x')) {
+		expr = rewriteExtendedRegex(expr, extended)
 	}
 	if opts != "" {
 		expr = "(?" + opts + ")" + expr
@@ -123,10 +123,11 @@ func (r Regex) Compile() (*regexp.Regexp, error) {
 	return nil, lazyerrors.Error(err)
 }
 
-// stripExtendedRegex removes unescaped comments and pattern whitespace
-// outside character classes and quoted literals.
-func stripExtendedRegex(pattern string) string {
+// rewriteExtendedRegex applies extended mode outside classes and quoted literals,
+// tracking inline option changes until the enclosing group ends.
+func rewriteExtendedRegex(pattern string, extended bool) string {
 	var result strings.Builder
+	var groupModes []bool
 	inClass, classStart, quoted := false, false, false
 	for i := 0; i < len(pattern); i++ {
 		c := pattern[i]
@@ -163,14 +164,36 @@ func stripExtendedRegex(pattern string) string {
 			inClass, classStart = true, true
 			result.WriteByte(c)
 
-		case c == '#':
+		case c == '(':
+			if remaining, mode, scoped, size := extendedRegexOptions(pattern[i:], extended); size != 0 {
+				if scoped {
+					groupModes = append(groupModes, extended)
+					result.WriteString("(?" + remaining + ":")
+				} else if remaining != "" {
+					result.WriteString("(?" + remaining + ")")
+				}
+				extended = mode
+				i += size - 1
+			} else {
+				groupModes = append(groupModes, extended)
+				result.WriteByte(c)
+			}
+
+		case c == ')':
+			if n := len(groupModes); n > 0 {
+				extended = groupModes[n-1]
+				groupModes = groupModes[:n-1]
+			}
+			result.WriteByte(c)
+
+		case extended && c == '#':
 			if end := strings.IndexByte(pattern[i:], '\n'); end >= 0 {
 				i += end
 			} else {
 				return result.String()
 			}
 
-		case c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\f':
+		case extended && strings.ContainsRune(" \t\r\n\f", rune(c)):
 			// Extended mode ignores these ASCII whitespace characters.
 
 		default:
@@ -178,6 +201,53 @@ func stripExtendedRegex(pattern string) string {
 		}
 	}
 	return result.String()
+}
+
+// extendedRegexOptions consumes an inline option group containing x. It
+// returns the other flags for Go and the new mode for the pattern scanner.
+func extendedRegexOptions(pattern string, extended bool) (flags string, mode, scoped bool, size int) {
+	if !strings.HasPrefix(pattern, "(?") {
+		return "", extended, false, 0
+	}
+
+	var enable, disable strings.Builder
+	seenX, negated := false, false
+	mode = extended
+	for i := 2; i < len(pattern); i++ {
+		c := pattern[i]
+		switch c {
+		case 'x':
+			if seenX {
+				// PCRE's xx mode also changes character classes.
+				return "", extended, false, 0
+			}
+			seenX = true
+			mode = !negated
+		case 'i', 'm', 's', 'U':
+			if negated {
+				disable.WriteByte(c)
+			} else {
+				enable.WriteByte(c)
+			}
+		case '-':
+			if negated || i+1 == len(pattern) || !strings.ContainsRune("imsUx", rune(pattern[i+1])) {
+				return "", extended, false, 0
+			}
+			negated = true
+		case ':', ')':
+			if !seenX {
+				return "", extended, false, 0
+			}
+			flags = enable.String()
+			if disable.Len() != 0 {
+				flags += "-" + disable.String()
+			}
+			return flags, mode, c == ':', i + 1
+		default:
+			return "", extended, false, 0
+		}
+	}
+	return "", extended, false, 0
 }
 
 // LogValue implements [slog.LogValuer].

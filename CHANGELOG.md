@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Support inline regex extended-mode switches.** Use `(?x)`, `(?-x)`,
+  and their scoped forms in query filters and aggregation regex expressions.
+  The enclosing mode is restored when a group ends.
+  by @xet7. Thanks to xet7.
+
 - **Support the extended regex option.** The `x` option in query filters
   and aggregation regex expressions ignores unescaped pattern whitespace
   and comments outside character classes and quoted literals.
