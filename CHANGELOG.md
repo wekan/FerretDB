@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Use shared SQL hashed indexes inside logical filters.** Discover hashed
+  equality conditions in nested `$and` and bounded `$or` branches, keeping
+  every candidate when a disjunction does not constrain the hashed key.
+  by @xet7. Thanks to xet7.
+
 - **Maintain hashed indexes in the shared SQL catalog.** Store BSON hashed
   keys transactionally for single-field and compound indexes and use them
   for eligible scalar equality and small `$in` lookups. Reject arrays along

@@ -606,8 +606,9 @@ required index keys.
 
 The shared SQL catalog used by DuckDB, Turso, libSQL, Oracle, SQL Server,
 Firebird, and SAP HANA SQL also stores single-field and compound hashed
-indexes. Its query planner uses direct scalar equality, `$eq`, and small
-`$in` filters on the hashed field and rechecks the full BSON filter.
+indexes. Its query planner uses scalar equality, `$eq`, and small
+`$in` filters on the hashed field, including in nested `$and` and eligible
+`$or` filters. FerretDB rechecks the full BSON filter.
 The catalog implementation is tested locally with DuckDB and Turso.
 
 | Command                           | Argument / Option              | Property                  | Status | Comments                                                  |

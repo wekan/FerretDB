@@ -410,10 +410,8 @@ func testHashedIndex(t *testing.T, ctx context.Context, c *collection) {
 	require.Len(t, listed.Indexes, 2)
 	require.Equal(t, index, listed.Indexes[1])
 
-	candidates := func(value any) []any {
+	fetch := func(filter *types.Document) []any {
 		t.Helper()
-		filter, err := types.NewDocument("value", value)
-		require.NoError(t, err)
 		list, err := c.Query(ctx, &backends.QueryParams{Filter: filter})
 		require.NoError(t, err)
 		defer list.Iter.Close()
@@ -429,8 +427,28 @@ func testHashedIndex(t *testing.T, ctx context.Context, c *collection) {
 			result = append(result, id)
 		}
 	}
+	condition := func(field string, value any) *types.Document {
+		t.Helper()
+		doc, err := types.NewDocument(field, value)
+		require.NoError(t, err)
+		return doc
+	}
+	logical := func(operator string, branches ...any) *types.Document {
+		t.Helper()
+		array, err := types.NewArray(branches...)
+		require.NoError(t, err)
+		return condition(operator, array)
+	}
+	candidates := func(value any) []any { return fetch(condition("value", value)) }
 	// A hash collision supplies a candidate, while unrelated hash keys are pruned.
 	require.ElementsMatch(t, []any{"a", "b"}, candidates(7.9))
+	require.ElementsMatch(t, []any{"a", "b"}, fetch(logical("$and",
+		condition("tenant", "org"), logical("$and", condition("value", 7.9)))))
+	require.ElementsMatch(t, []any{"a", "b"}, fetch(logical("$or",
+		condition("value", 7.9), condition("value", int32(11)))))
+	require.ElementsMatch(t, []any{"a", "b", "different"}, fetch(logical("$or",
+		condition("value", 7.9), condition("tenant", "org"))))
+	require.ElementsMatch(t, []any{"a", "b", "different"}, fetch(logical("$nor", condition("value", 7.9))))
 	var commandErr *handlererrors.CommandError
 	err = insert(build("bad", types.MakeArray(0), int32(7)), build("rollback", "org", int32(7)))
 	require.ErrorAs(t, err, &commandErr)

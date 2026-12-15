@@ -24,6 +24,7 @@ import (
 	"github.com/FerretDB/FerretDB/internal/bson"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
+	"github.com/FerretDB/FerretDB/internal/util/must"
 )
 
 // The marker cannot collide with an ordinary equality index field and fits
@@ -78,7 +79,9 @@ func sqlHashedValueKey(hash int64) []byte {
 }
 
 func (c *collection) hashedFilterCandidates(query string, args []any, filter *types.Document) (string, []any) {
-	for _, field := range filter.Keys() {
+	var fields []string
+	collectHashedFields(filter, make(map[string]bool), &fields)
+	for _, field := range fields {
 		if len(args) >= 32 {
 			break
 		}
@@ -99,4 +102,30 @@ func (c *collection) hashedFilterCandidates(query string, args []any, filter *ty
 		}
 	}
 	return query, args
+}
+
+// collectHashedFields visits positive query branches only. The operand
+// extractor then proves that each candidate field is necessary for a match.
+func collectHashedFields(filter *types.Document, seen map[string]bool, fields *[]string) {
+	for _, key := range filter.Keys() {
+		if !strings.HasPrefix(key, "$") {
+			if !seen[key] {
+				seen[key] = true
+				*fields = append(*fields, key)
+			}
+			continue
+		}
+		if key != "$and" && key != "$or" {
+			continue
+		}
+		branches, ok := must.NotFail(filter.Get(key)).(*types.Array)
+		if !ok {
+			continue
+		}
+		for i := 0; i < branches.Len(); i++ {
+			if branch, ok := must.NotFail(branches.Get(i)).(*types.Document); ok {
+				collectHashedFields(branch, seen, fields)
+			}
+		}
+	}
 }
