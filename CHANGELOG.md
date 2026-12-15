@@ -13,6 +13,11 @@
 
 ### New Features 🎉
 
+- **Stream vector candidates in `$unionWith` branches.** A collection-backed
+  branch starting with `$vectorSearch` reads candidates directly into the
+  ranker and uses eligible storage prefilters on SQLite and PostgreSQL.
+  by @xet7. Thanks to xet7.
+
 - **Push named vector search prefilters to SQLite and PostgreSQL.** Eligible
   equality and membership predicates can use ordinary collection indexes.
   FerretDB rechecks candidates before exact ranking.

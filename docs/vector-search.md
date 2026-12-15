@@ -73,9 +73,11 @@ in the storage backend and binds them to the collection UUID. Dropping and
 recreating a collection starts with an empty set of definitions. A backend
 that supplies collection UUIDs is required for named indexes.
 
-Definitions support one vector field and optional filter fields. For a
-top-level search using a named definition, SQLite and PostgreSQL pass
-eligible prefilters to the storage query before ranking. That query can use
+Definitions support one vector field and optional filter fields. SQLite and
+PostgreSQL pass eligible prefilters for named searches to the storage query
+before ranking, including when a collection-backed `$unionWith` branch
+starts with `$vectorSearch`. A vector-search branch streams its candidates
+into the ranker. The storage query can use
 an existing ordinary index on the filter field. For example, add an ordinary
 index with `db.items.createIndex({ tenantId: 1 })` for the definition above.
 

@@ -275,16 +275,24 @@ func TestAggregateVectorSearchIndexedPrefilter(t *testing.T) {
 		}}},
 	}).Err())
 
-	search := func(index string, filter bson.M) []bson.M {
+	source := coll.Database().Collection("vector_union_source")
+	_, err = source.InsertOne(ctx, bson.M{"_id": "source"})
+	require.NoError(t, err)
+
+	search := func(collection *mongo.Collection, index string, filter bson.M) []bson.M {
 		t.Helper()
 		spec := bson.M{"path": "embedding", "queryVector": bson.A{1, 0}, "filter": filter, "exact": true, "limit": 1}
 		if index != "" {
 			spec["index"] = index
 		}
-		cursor, err := coll.Aggregate(ctx, mongo.Pipeline{
+		pipeline := mongo.Pipeline{
 			{{"$vectorSearch", spec}},
 			{{"$project", bson.M{"score": bson.M{"$meta": "vectorSearchScore"}}}},
-		})
+		}
+		if collection != coll {
+			pipeline = mongo.Pipeline{{{"$unionWith", bson.M{"coll": coll.Name(), "pipeline": pipeline}}}}
+		}
+		cursor, err := collection.Aggregate(ctx, pipeline)
 		require.NoError(t, err)
 		var hits []bson.M
 		require.NoError(t, cursor.All(ctx, &hits))
@@ -297,9 +305,13 @@ func TestAggregateVectorSearchIndexedPrefilter(t *testing.T) {
 		bson.M{"$regex": "^pub"},
 	} {
 		filter := bson.M{"tenant": predicate}
-		hits := search("embedding_by_tenant", filter)
-		require.Equal(t, search("", filter), hits)
+		hits := search(coll, "embedding_by_tenant", filter)
+		require.Equal(t, search(coll, "", filter), hits)
 		require.Len(t, hits, 1)
 		require.Equal(t, "array-tenant", hits[0]["_id"])
+
+		union := search(source, "embedding_by_tenant", filter)
+		require.Equal(t, []bson.M{{"_id": "source"}, hits[0]}, union)
+		require.Equal(t, search(source, "", filter), union)
 	}
 }

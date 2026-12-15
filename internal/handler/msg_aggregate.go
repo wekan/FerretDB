@@ -397,8 +397,20 @@ func (h *Handler) MsgAggregate(connCtx context.Context, msg *wire.OpMsg) (*wire.
 	})
 
 	bindForeign := func() error {
-		return stages.BindForeignDocuments(ctx, stagesDocuments, func(ctx context.Context, name string) ([]*types.Document, error) {
-			return fetchAllDocuments(ctx, db, name)
+		return stages.BindForeignDocuments(ctx, stagesDocuments, func(ctx context.Context, name string, search *stages.VectorSearch) (types.DocumentsIterator, error) {
+			var filter *types.Document
+			if search != nil && !h.DisablePushdown && h.VectorPrefilterPushdown {
+				filter = search.CandidateFilter()
+			}
+			coll, err := db.Collection(name)
+			if err != nil {
+				return nil, err
+			}
+			result, err := coll.Query(ctx, &backends.QueryParams{Operation: "aggregate", Filter: filter})
+			if err != nil {
+				return nil, err
+			}
+			return result.Iter, nil
 		})
 	}
 
@@ -601,34 +613,6 @@ func aggregateBatchSize(document *types.Document) (int64, error) {
 	}
 
 	return handlerparams.GetValidatedNumberParamWithMinValue(document.Command(), "batchSize", v, 0)
-}
-
-// fetchAllDocuments reads and returns all documents of the named collection in the given database.
-//
-// It is used to pre-fetch the `from` collection for the $lookup aggregation stage, which itself
-// has no access to the database handle. The whole collection is loaded into memory (full scan,
-// no index use); this is acceptable for small joins.
-//
-// If the database or collection does not exist, an empty slice is returned.
-func fetchAllDocuments(ctx context.Context, db backends.Database, cName string) ([]*types.Document, error) {
-	c, err := db.Collection(cName)
-	if err != nil {
-		return nil, lazyerrors.Error(err)
-	}
-
-	queryRes, err := c.Query(ctx, &backends.QueryParams{Operation: "aggregate"})
-	if err != nil {
-		return nil, lazyerrors.Error(err)
-	}
-
-	defer queryRes.Iter.Close()
-
-	docs, err := iterator.ConsumeValues(queryRes.Iter)
-	if err != nil {
-		return nil, lazyerrors.Error(err)
-	}
-
-	return docs, nil
 }
 
 // stagesDocumentsParams contains the parameters for processStagesDocuments.

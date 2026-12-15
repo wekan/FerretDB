@@ -51,12 +51,8 @@ var unionWithDisallowedStages = map[string]struct{}{
 // the `coll` collection; if a `pipeline` is present, those documents are first run through the
 // sub-pipeline.
 //
-// Because an aggregation stage only receives the incoming document iterator and has no access to
-// the database/backend handle, the documents of the `coll` collection cannot be fetched by the
-// stage itself. They are pre-fetched in msg_aggregate.go (which does have the database handle)
-// and injected via SetFromDocuments before Process runs. If injection did not happen (e.g. a
-// $unionWith nested inside a $facet sub-pipeline, or on the non-documents/$collStats path),
-// fromDocs stays nil and the unioned side contributes no documents.
+// The command binds the collection source before Process runs. Ordinary
+// union sources are pre-fetched. A vector-search source is opened on demand.
 type UnionWith struct {
 	coll     string
 	pipeline []aggregations.Stage
@@ -64,7 +60,8 @@ type UnionWith struct {
 	vars     *types.Document
 
 	// fromDocs holds all documents of the `coll` collection, injected via SetFromDocuments.
-	fromDocs []*types.Document
+	fromDocs         []*types.Document
+	openVectorSource func(context.Context) (types.DocumentsIterator, error)
 }
 
 // newUnionWith creates a new $unionWith stage.
@@ -201,28 +198,34 @@ func (u *UnionWith) Process(ctx context.Context, iter types.DocumentsIterator, c
 			return u.inline.runUnion(ctx, u.vars)
 		}
 
-		// Build the unioned side from the injected `coll` documents. Copy them so the sub-pipeline
-		// cannot mutate the shared injected slice.
-		unionDocs := make([]*types.Document, len(u.fromDocs))
-		for i, doc := range u.fromDocs {
-			unionDocs[i] = doc.DeepCopy()
-		}
-
-		if len(u.pipeline) > 0 {
-			subIter := iterator.Values(iterator.ForSlice(unionDocs))
-			closer.Add(subIter)
-
-			for _, s := range u.pipeline {
-				var err error
-				if subIter, err = s.Process(ctx, subIter, closer); err != nil {
-					return nil, err
-				}
+		var subIter types.DocumentsIterator
+		if u.openVectorSource != nil {
+			source, err := u.openVectorSource(ctx)
+			if err != nil {
+				return nil, err
 			}
-
-			return iterator.ConsumeValues(subIter)
+			defer source.Close()
+			subIter = source
+		} else {
+			// A sub-pipeline can mutate documents, so copy the injected slice's values.
+			unionDocs := make([]*types.Document, len(u.fromDocs))
+			for i, doc := range u.fromDocs {
+				unionDocs[i] = doc.DeepCopy()
+			}
+			if len(u.pipeline) == 0 {
+				return unionDocs, nil
+			}
+			subIter = iterator.Values(iterator.ForSlice(unionDocs))
+			closer.Add(subIter)
 		}
 
-		return unionDocs, nil
+		for _, stage := range u.pipeline {
+			var err error
+			if subIter, err = stage.Process(ctx, subIter, closer); err != nil {
+				return nil, err
+			}
+		}
+		return iterator.ConsumeValues(subIter)
 	})
 }
 
