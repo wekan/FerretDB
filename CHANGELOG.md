@@ -6,6 +6,11 @@
 
 ### Fixed
 
+- **Use `count.query` and `distinct.query` in explain plans.**
+  Explain validates these requests with their command parsers and passes the
+  query to the backend planner when pushdown is enabled.
+  by @xet7. Thanks to xet7.
+
 - **Match MongoDB's `$setField` and `$unsetField` validation.**
   Both require constant string keys and validate their options before reading
   documents. A missing `$setField` value removes the key, while BSON null

@@ -62,7 +62,6 @@ func (h *Handler) MsgExplain(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 	))
 
 	cmd := params.Command
-	cmd.Set("$db", params.DB)
 
 	db, err := h.b.Database(params.DB)
 	if err != nil {
@@ -94,8 +93,8 @@ func (h *Handler) MsgExplain(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 		qp.Filter = params.Filter
 	}
 
-	if !h.EnableNestedPushdown && !h.NestedPushdownSuperset && params.Filter != nil {
-		qp.Filter = params.Filter.DeepCopy()
+	if !h.EnableNestedPushdown && !h.NestedPushdownSuperset && qp.Filter != nil {
+		qp.Filter = qp.Filter.DeepCopy()
 
 		for _, k := range qp.Filter.Keys() {
 			if !strings.ContainsRune(k, '.') {
@@ -159,7 +158,7 @@ func (h *Handler) MsgExplain(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 	//  - `filter` is set, it must fetch all documents to filter them in memory;
 	//  - `sort` is set, it must fetch all documents and sort them in memory;
 	//  - `skip` is non-zero value, skip pushdown is not supported yet.
-	if !h.DisablePushdown && params.Filter.Len() == 0 && params.Sort.Len() == 0 && params.Skip == 0 {
+	if cmd.Command() != "count" && !h.DisablePushdown && params.Filter.Len() == 0 && params.Sort.Len() == 0 && params.Skip == 0 {
 		qp.Limit = params.Limit
 	}
 

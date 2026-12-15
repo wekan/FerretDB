@@ -71,17 +71,29 @@ func GetExplainParams(document *types.Document, l *slog.Logger) (*ExplainParams,
 		return nil, lazyerrors.Error(err)
 	}
 
-	var explain, filter, sort *types.Document
-
-	cmd, err = GetRequiredParam[*types.Document](document, document.Command())
-	if err != nil {
-		return nil, lazyerrors.Error(err)
+	// Use the original command's parser for commands with a query argument.
+	cmd = cmd.DeepCopy()
+	cmd.Set("$db", db)
+	params := &ExplainParams{DB: db, Collection: collection, Command: cmd}
+	switch cmd.Command() {
+	case "count":
+		count, err := GetCountParams(cmd, l)
+		if err != nil {
+			return nil, err
+		}
+		params.Filter, params.Skip, params.Limit = count.Filter, count.Skip, count.Limit
+		return params, nil
+	case "distinct":
+		distinct, err := GetDistinctParams(cmd, l)
+		if err != nil {
+			return nil, err
+		}
+		params.Filter = distinct.Filter
+		return params, nil
 	}
 
-	explain, err = GetRequiredParam[*types.Document](document, "explain")
-	if err != nil {
-		return nil, lazyerrors.Error(err)
-	}
+	explain := cmd
+	var filter, sort *types.Document
 
 	filter, err = GetOptionalParam(explain, "filter", filter)
 	if err != nil {

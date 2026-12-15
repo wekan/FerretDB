@@ -143,3 +143,34 @@ func TestExplainLimitInt(t *testing.T) {
 	assert.NoError(t, err)
 	assert.NotNil(t, res)
 }
+
+// TestExplainQueryOption covers the query used by count and distinct.
+func TestExplainQueryOption(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.D{{"_id", "matching"}})
+	require.NoError(t, err)
+
+	for _, command := range []bson.D{
+		{{"count", collection.Name()}},
+		{{"distinct", collection.Name()}, {"key", "_id"}},
+	} {
+		t.Run(command[0].Key, func(t *testing.T) {
+			t.Parallel()
+			valid := append(append(bson.D{}, command...), bson.E{Key: "query", Value: bson.D{{"_id", "matching"}}})
+			var res bson.M
+			err := collection.Database().RunCommand(ctx, bson.D{{"explain", valid}, {"verbosity", "queryPlanner"}}).Decode(&res)
+			require.NoError(t, err)
+			require.Contains(t, res, "queryPlanner")
+			if setup.IsSQLite(t) {
+				require.Equal(t, !setup.PushdownDisabled(), res["filterPushdown"])
+			}
+
+			invalid := append(append(bson.D{}, command...), bson.E{Key: "query", Value: "invalid"})
+			err = collection.Database().RunCommand(ctx, bson.D{{"explain", invalid}, {"verbosity", "queryPlanner"}}).Err()
+			var cmdErr mongo.CommandError
+			require.ErrorAs(t, err, &cmdErr)
+			require.EqualValues(t, 14, cmdErr.Code)
+		})
+	}
+}

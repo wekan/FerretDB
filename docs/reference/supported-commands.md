@@ -800,7 +800,7 @@ The catalog implementation is tested locally with DuckDB and Turso.
 |                      | `scale`                | ✅     | MongoDB 8.3 rules: truncate fractions and require a factor between 1 and 2^50 |
 |                      | `freeStorage`          | ⚠️     | Unimplemented                    |
 | `driverOIDTest`      |                        | ⚠️     | Unimplemented                    |
-| `explain`            |                        | ✅     | Basic command is fully supported |
+| `explain`            |                        | 🟡     | Returns planner information. For `count` and `distinct`, the planner uses the nested command's `query` filter. Execution statistics are unavailable. |
 |                      | `verbosity`            | ⚠️     | Ignored                          |
 |                      | `comment`              | ⚠️     | Unimplemented                    |
 | `features`           |                        | ❌     | Unimplemented                    |
