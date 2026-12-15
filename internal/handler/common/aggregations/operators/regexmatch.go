@@ -99,14 +99,8 @@ func (o *regexExpression) Process(doc *types.Document) (any, error) {
 
 	for _, opt := range options {
 		switch opt {
-		case 'i', 'm', 's':
-			// supported by the Go regexp engine
-		case 'x':
-			return nil, handlererrors.NewCommandErrorMsgWithArgument(
-				handlererrors.ErrNotImplemented,
-				o.name+" does not support the 'x' regex option",
-				o.name,
-			)
+		case 'i', 'm', 's', 'x':
+			// Supported by types.Regex.Compile.
 		default:
 			return nil, handlererrors.NewCommandErrorMsgWithArgument(
 				handlererrors.ErrBadValue,

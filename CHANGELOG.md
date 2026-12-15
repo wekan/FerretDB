@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Support the extended regex option.** The `x` option in query filters
+  and aggregation regex expressions ignores unescaped pattern whitespace
+  and comments outside character classes and quoted literals.
+  by @xet7. Thanks to xet7.
+
 - **Find regex matches and capture groups in expressions.** Use
   `$regexFind` and `$regexFindAll` with the same Go regex engine as
   `$regexMatch`. Match indexes count Unicode code points and unmatched

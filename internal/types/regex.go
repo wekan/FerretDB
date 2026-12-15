@@ -19,14 +19,12 @@ import (
 	"log/slog"
 	"regexp"
 	"regexp/syntax"
+	"strings"
 
 	"github.com/FerretDB/FerretDB/internal/util/lazyerrors"
 )
 
 var (
-	// ErrOptionNotImplemented indicates unimplemented regex option.
-	ErrOptionNotImplemented = fmt.Errorf("regex: option not implemented")
-
 	// ErrMissingParen indicates missing parentheses in regex expression.
 	ErrMissingParen = fmt.Errorf("Regular expression is invalid: missing )")
 
@@ -67,19 +65,22 @@ type Regex struct {
 // Compile returns Go Regexp object.
 func (r Regex) Compile() (*regexp.Regexp, error) {
 	var opts string
+	extended := false
 	for _, o := range r.Options {
 		switch o {
 		case 'i', 'm', 's':
 			opts += string(o)
 		case 'x':
-			// TODO https://github.com/FerretDB/FerretDB/issues/592
-			return nil, ErrOptionNotImplemented
+			extended = true
 		default:
 			continue
 		}
 	}
 
 	expr := r.Pattern
+	if extended {
+		expr = stripExtendedRegex(expr)
+	}
 	if opts != "" {
 		expr = "(?" + opts + ")" + expr
 	}
@@ -120,6 +121,63 @@ func (r Regex) Compile() (*regexp.Regexp, error) {
 	}
 
 	return nil, lazyerrors.Error(err)
+}
+
+// stripExtendedRegex removes unescaped comments and pattern whitespace
+// outside character classes and quoted literals.
+func stripExtendedRegex(pattern string) string {
+	var result strings.Builder
+	inClass, classStart, quoted := false, false, false
+	for i := 0; i < len(pattern); i++ {
+		c := pattern[i]
+		switch {
+		case quoted:
+			result.WriteByte(c)
+			if c == '\\' && i+1 < len(pattern) && pattern[i+1] == 'E' {
+				result.WriteByte('E')
+				i++
+				quoted = false
+			}
+
+		case c == '\\' && i+1 < len(pattern):
+			result.WriteString(pattern[i : i+2])
+			i++
+			quoted = pattern[i] == 'Q'
+			classStart = false
+
+		case inClass:
+			if c == '[' && i+1 < len(pattern) && pattern[i+1] == ':' {
+				if end := strings.Index(pattern[i+2:], ":]"); end >= 0 {
+					end += i + 4
+					result.WriteString(pattern[i:end])
+					i = end - 1
+					classStart = false
+					continue
+				}
+			}
+			inClass = c != ']' || classStart
+			classStart = classStart && c == '^' && i > 0 && pattern[i-1] == '['
+			result.WriteByte(c)
+
+		case c == '[':
+			inClass, classStart = true, true
+			result.WriteByte(c)
+
+		case c == '#':
+			if end := strings.IndexByte(pattern[i:], '\n'); end >= 0 {
+				i += end
+			} else {
+				return result.String()
+			}
+
+		case c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\f':
+			// Extended mode ignores these ASCII whitespace characters.
+
+		default:
+			result.WriteByte(c)
+		}
+	}
+	return result.String()
 }
 
 // LogValue implements [slog.LogValuer].

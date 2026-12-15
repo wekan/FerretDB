@@ -1169,13 +1169,6 @@ func filterFieldRegex(fieldValue any, regex types.Regex) (bool, error) {
 	}
 
 	re, err := regex.Compile()
-	if err != nil && err == types.ErrOptionNotImplemented {
-		return false, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrNotImplemented,
-			`option 'x' not implemented`,
-			"$options",
-		)
-	}
 	if err != nil {
 		return false, handlererrors.NewCommandErrorMsgWithArgument(
 			handlererrors.ErrRegexMissingParen,

@@ -77,3 +77,50 @@ func TestAggregateRegexFind(t *testing.T) {
 		})
 	}
 }
+
+func TestRegexExtendedOption(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	for _, tc := range []struct {
+		name    string
+		pattern string
+		match   string
+		miss    string
+	}{
+		{"Comments", "^ a # a comment with [\n b $", "ab", "a b"},
+		{"EscapedCharacters", `^ a\ \# b $`, "a #b", "ab"},
+		{"CharacterClass", `^ [ #] [[:digit:] #] $`, " #", " a"},
+		{"QuotedLiteral", `^ \Qa # b\E $`, "a # b", "ab"},
+		{"NonASCIIWhitespace", "^ a  b $", "a b", "ab"},
+		{"TrailingComment", "^ a $ # trailing [", "a", "ab"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := collection.InsertMany(ctx, []any{
+				bson.M{"case": tc.name, "input": tc.match},
+				bson.M{"case": tc.name, "input": tc.miss},
+			})
+			require.NoError(t, err)
+			regex := primitive.Regex{Pattern: tc.pattern, Options: "x"}
+			var found bson.M
+			require.NoError(t, collection.FindOne(ctx, bson.M{"case": tc.name, "input": regex}).Decode(&found))
+			require.Equal(t, tc.match, found["input"])
+			count, err := collection.CountDocuments(ctx, bson.M{"case": tc.name, "input": bson.M{"$regex": tc.pattern, "$options": "x"}})
+			require.NoError(t, err)
+			require.Equal(t, int64(1), count)
+
+			cursor, err := collection.Aggregate(ctx, bson.A{
+				bson.M{"$match": bson.M{"case": tc.name, "input": tc.match}},
+				bson.M{"$project": bson.M{"_id": 0,
+					"result": bson.M{"$regexMatch": bson.M{"input": "$input", "regex": tc.pattern, "options": "x"}},
+					"first":  bson.M{"$regexFind": bson.M{"input": "$input", "regex": regex}},
+					"all":    bson.M{"$regexFindAll": bson.M{"input": "$input", "regex": tc.pattern, "options": "x"}},
+				}},
+			})
+			require.NoError(t, err)
+			var docs []bson.M
+			require.NoError(t, cursor.All(ctx, &docs))
+			match := bson.M{"match": tc.match, "idx": int32(0), "captures": bson.A{}}
+			require.Equal(t, []bson.M{{"result": true, "first": match, "all": bson.A{match}}}, docs)
+		})
+	}
+}
