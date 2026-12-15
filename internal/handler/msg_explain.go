@@ -89,6 +89,9 @@ func (h *Handler) MsgExplain(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 	qp := new(backends.ExplainParams)
 
 	if params.Aggregate {
+		if _, err := aggregateBatchSize(cmd); err != nil {
+			return nil, err
+		}
 		params.Filter, params.Sort = aggregations.GetPushdownQuery(params.StagesDocs)
 	}
 
@@ -247,9 +250,30 @@ func (h *Handler) MsgExplain(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 			"nReturned", returned,
 			"executionTimeMillis", time.Since(start).Milliseconds(),
 		)))
+	} else if params.Aggregate && params.Verbosity != "queryPlanner" && canExecuteAggregateExplain(params.StagesDocs) {
+		response, err := h.runAggregate(connCtx, cmd, true)
+		if err != nil {
+			return nil, err
+		}
+		stats, err := opMsgDocument(response)
+		if err != nil {
+			return nil, lazyerrors.Error(err)
+		}
+		reply.Set("executionStats", stats)
 	}
 
 	return documentOpMsg(reply)
+}
+
+// canExecuteAggregateExplain excludes pipelines with a terminal write or a stream source.
+func canExecuteAggregateExplain(pipeline []any) bool {
+	for _, raw := range pipeline {
+		stage := raw.(*types.Document) // GetExplainParams checks stage types.
+		if stage.Has("$out") || stage.Has("$merge") || stage.Has("$changeStream") {
+			return false
+		}
+	}
+	return true
 }
 
 // explainFindExecution consumes a find without registering a client cursor.
@@ -273,21 +297,32 @@ func (h *Handler) explainFindExecution(ctx context.Context, coll backends.Collec
 		return nil, handleMaxTimeMSError(err, find.MaxTimeMS, "find")
 	}
 
+	returned, err := countExplainResults(iter)
+	if err != nil {
+		return nil, handleMaxTimeMSError(err, find.MaxTimeMS, "find")
+	}
+	return explainExecutionSummary(returned, start), nil
+}
+
+// countExplainResults drains the pipeline without materializing its output.
+func countExplainResults(iter types.DocumentsIterator) (int64, error) {
 	var returned int64
 	for {
 		_, _, err := iter.Next()
 		if errors.Is(err, iterator.ErrIteratorDone) {
-			break
+			return returned, nil
 		}
 		if err != nil {
-			return nil, handleMaxTimeMSError(err, find.MaxTimeMS, "find")
+			return 0, err
 		}
 		returned++
 	}
+}
 
-	return types.NewDocument(
+func explainExecutionSummary(returned int64, start time.Time) *types.Document {
+	return must.NotFail(types.NewDocument(
 		"executionSuccess", true,
 		"nReturned", returned,
 		"executionTimeMillis", time.Since(start).Milliseconds(),
-	)
+	))
 }

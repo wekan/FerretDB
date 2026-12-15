@@ -400,3 +400,89 @@ func TestExplainDistinctExecutionStats(t *testing.T) {
 		})
 	}
 }
+
+// TestExplainAggregateExecutionStats covers complete read-only pipeline execution.
+func TestExplainAggregateExecutionStats(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertMany(ctx, []any{
+		bson.D{{"_id", 1}, {"group", "a"}},
+		bson.D{{"_id", 2}, {"group", "a"}},
+		bson.D{{"_id", 3}, {"group", "b"}},
+	})
+	require.NoError(t, err)
+
+	t.Run("MissingCursor", func(t *testing.T) {
+		t.Parallel()
+		aggregate := bson.D{{"aggregate", collection.Name()}, {"pipeline", bson.A{}}}
+		err := collection.Database().RunCommand(ctx, bson.D{{"explain", aggregate}, {"verbosity", "queryPlanner"}}).Err()
+		var cmdErr mongo.CommandError
+		require.ErrorAs(t, err, &cmdErr)
+		require.EqualValues(t, 9, cmdErr.Code)
+	})
+
+	for _, tc := range []struct {
+		name     string
+		pipeline bson.A
+		count    int64
+	}{
+		{name: "All", pipeline: bson.A{}, count: 3},
+		{name: "Filter", pipeline: bson.A{bson.D{{"$match", bson.D{{"group", "a"}}}}}, count: 2},
+		{name: "Group", pipeline: bson.A{bson.D{{"$group", bson.D{{"_id", "$group"}}}}}, count: 2},
+		{name: "NoMatch", pipeline: bson.A{bson.D{{"$match", bson.D{{"group", "absent"}}}}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			for _, mode := range []string{"queryPlanner", "executionStats", "allPlansExecution"} {
+				aggregate := bson.D{{"aggregate", collection.Name()}, {"pipeline", tc.pipeline}, {"cursor", bson.D{{"batchSize", 0}}}}
+				var res struct {
+					Stats *struct {
+						Success  bool  `bson:"executionSuccess"`
+						Returned int64 `bson:"nReturned"`
+						Millis   int64 `bson:"executionTimeMillis"`
+					} `bson:"executionStats"`
+					Cursor bson.Raw `bson:"cursor"`
+				}
+				err := collection.Database().RunCommand(ctx, bson.D{{"explain", aggregate}, {"verbosity", mode}}).Decode(&res)
+				require.NoError(t, err, "mode %q", mode)
+				require.Empty(t, res.Cursor)
+				if mode == "queryPlanner" {
+					require.Nil(t, res.Stats)
+					continue
+				}
+				require.NotNil(t, res.Stats, "mode %q", mode)
+				require.True(t, res.Stats.Success)
+				require.Equal(t, tc.count, res.Stats.Returned)
+				require.GreaterOrEqual(t, res.Stats.Millis, int64(0))
+			}
+		})
+	}
+}
+
+// TestExplainAggregateWriteStages verifies that explain leaves the target collection alone.
+func TestExplainAggregateWriteStages(t *testing.T) {
+	t.Parallel()
+	ctx, source := setup.Setup(t)
+	target := source.Database().Collection(source.Name() + "_target")
+	_, err := source.InsertOne(ctx, bson.D{{"_id", "source"}})
+	require.NoError(t, err)
+	_, err = target.InsertOne(ctx, bson.D{{"_id", "existing"}})
+	require.NoError(t, err)
+
+	for _, stage := range []string{"$out", "$merge"} {
+		t.Run(stage, func(t *testing.T) {
+			t.Parallel()
+			aggregate := bson.D{
+				{"aggregate", source.Name()},
+				{"pipeline", bson.A{bson.D{{stage, target.Name()}}}},
+				{"cursor", bson.D{}},
+			}
+			err := source.Database().RunCommand(ctx, bson.D{{"explain", aggregate}, {"verbosity", "executionStats"}}).Err()
+			require.NoError(t, err)
+			count, err := target.CountDocuments(ctx, bson.D{})
+			require.NoError(t, err)
+			require.EqualValues(t, 1, count)
+			require.NoError(t, target.FindOne(ctx, bson.D{{"_id", "existing"}}).Err())
+		})
+	}
+}

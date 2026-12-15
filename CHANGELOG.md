@@ -6,6 +6,12 @@
 
 ### Added
 
+- **Report execution statistics for read-only collection aggregation.**
+  Explain runs the pipeline to completion and reports final output count
+  and elapsed time. Pipelines containing write stages or change streams
+  continue to receive planner information.
+  by @xet7. Thanks to xet7.
+
 - **Report execution statistics for `distinct` explain.** Execution modes
   report elapsed time and the number of matching documents consumed by the
   distinct stage. The command and explain share filtering and value extraction.

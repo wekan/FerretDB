@@ -50,9 +50,16 @@ func (h *Handler) MsgAggregate(connCtx context.Context, msg *wire.OpMsg) (*wire.
 		return nil, lazyerrors.Error(err)
 	}
 
+	return h.runAggregate(connCtx, document, false)
+}
+
+// runAggregate executes a pipeline for either a cursor reply or an explain summary.
+func (h *Handler) runAggregate(connCtx context.Context, document *types.Document, explainExecution bool) (*wire.OpMsg, error) {
+	start := time.Now()
+
 	common.Ignored(document, h.L, "lsid")
 
-	if err = common.Unimplemented(document, "explain", "collation"); err != nil {
+	if err := common.Unimplemented(document, "explain", "collation"); err != nil {
 		return nil, err
 	}
 
@@ -234,6 +241,9 @@ func (h *Handler) MsgAggregate(connCtx context.Context, msg *wire.OpMsg) (*wire.
 
 	if len(aggregationStages) != 0 {
 		if first, ok := aggregationStages[0].(*types.Document); ok && first.Has("$changeStream") {
+			if explainExecution {
+				return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrNotImplemented, "Execution statistics are unavailable for change streams")
+			}
 			opts, err := parseChangeStream(aggregationStages)
 			if err != nil {
 				return nil, err
@@ -613,6 +623,15 @@ func (h *Handler) MsgAggregate(connCtx context.Context, msg *wire.OpMsg) (*wire.
 	}
 
 	closer.Add(iter)
+
+	if explainExecution {
+		defer closer.Close()
+		returned, err := countExplainResults(iter)
+		if err != nil {
+			return nil, handleMaxTimeMSError(err, maxTimeMS, "aggregate")
+		}
+		return documentOpMsg(explainExecutionSummary(returned, start))
+	}
 
 	cursor := h.cursors.NewCursor(ctx, iterator.WithClose(iter, closer.Close), &cursor.NewParams{
 		AuthDB:     cursorAuthDB(ctx),
