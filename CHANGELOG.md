@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Support `$toHashedIndexKey`.** Compute MongoDB-compatible BSON long hash
+  keys for supported BSON values, including nested documents and arrays.
+  Match MongoDB's numeric normalization and hash missing inputs as null.
+  by @xet7. Thanks to xet7.
+
 - **Evaluate bitwise aggregation expressions.** Support `$bitAnd`, `$bitOr`,
   `$bitXor` and `$bitNot` on BSON integers and longs, including mixed widths
   and null operands. Fold constant operands during projection and pipeline

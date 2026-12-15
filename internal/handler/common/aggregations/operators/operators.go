@@ -303,6 +303,7 @@ var Operators = map[string]newOperatorFunc{
 	"$toBool":           newToBool,
 	"$toDate":           newToDate,
 	"$toDouble":         newToDouble,
+	"$toHashedIndexKey": newToHashedIndexKey,
 	"$toInt":            newToInt,
 	"$toLong":           newToLong,
 	"$toLower":          newToLower,
