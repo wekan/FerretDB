@@ -675,169 +675,87 @@ func newIndexOf(name string, codePoints bool) newOperatorFunc {
 
 // Process implements Operator interface.
 func (o *indexOf) Process(doc *types.Document) (any, error) {
-	strVal, err := evaluateExpression(o.args[0], doc)
+	inputVal, err := EvaluateExpressionPreservingMissing(o.args[0], doc)
 	if err != nil {
 		return nil, err
 	}
-
-	s, isNull, isString := stringValue(strVal)
-	if isNull {
+	if inputVal == nil || isNullValue(inputVal) {
 		return types.Null, nil
 	}
 
-	if !isString {
-		return nil, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrTypeMismatch,
-			fmt.Sprintf("%s requires a string as the first argument, found: %s", o.name, handlerparams.AliasFromType(strVal)),
-			o.name,
-		)
+	input, ok := inputVal.(string)
+	if !ok {
+		return nil, o.operandTypeError(inputVal, false)
 	}
 
-	subVal, err := evaluateExpression(o.args[1], doc)
+	tokenVal, err := EvaluateExpressionPreservingMissing(o.args[1], doc)
 	if err != nil {
 		return nil, err
 	}
+	token, ok := tokenVal.(string)
+	if !ok {
+		return nil, o.operandTypeError(tokenVal, true)
+	}
 
-	sub, subNull, subString := stringValue(subVal)
-	if subNull {
+	start, end := 0, len(input)
+	if len(o.args) > 2 {
+		start, err = indexOfBound(o.args[2], doc, o.name, "starting index")
+		if err != nil {
+			return nil, err
+		}
+	}
+	if len(o.args) > 3 {
+		end, err = indexOfBound(o.args[3], doc, o.name, "ending index")
+		if err != nil {
+			return nil, err
+		}
+		end = min(end, len(input))
+	}
+
+	if start > end {
+		return int32(-1), nil
+	}
+	if !o.codePoints {
+		if index := strings.Index(input[start:end], token); index >= 0 {
+			return aggregationIndex(start + index), nil
+		}
 		return int32(-1), nil
 	}
 
-	if !subString {
-		return nil, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrTypeMismatch,
-			fmt.Sprintf("%s requires a string as the second argument, found: %s", o.name, handlerparams.AliasFromType(subVal)),
-			o.name,
-		)
+	if input == "" && token == "" {
+		return int32(0), nil
 	}
-
-	if o.codePoints {
-		return o.indexCP([]rune(s), []rune(sub), doc)
-	}
-
-	return o.indexBytes(s, sub, doc)
-}
-
-// bounds evaluates the optional start and end arguments, returning them clamped
-// to [0, length].
-func (o *indexOf) bounds(length int, doc *types.Document) (start, end int, err error) {
-	start = 0
-	end = length
-
-	if len(o.args) >= 3 {
-		v, err := evaluateExpression(o.args[2], doc)
-		if err != nil {
-			return 0, 0, err
+	// The code-point end bound restricts the start of a match. The
+	// search token itself may extend beyond that bound.
+	index := 0
+	for offset := range input {
+		if index >= end {
+			break
 		}
-
-		if !isNullValue(v) {
-			n, convErr := handlerparams.GetWholeNumberParam(v)
-			if convErr != nil {
-				return 0, 0, handlererrors.NewCommandErrorMsgWithArgument(
-					handlererrors.ErrTypeMismatch,
-					fmt.Sprintf("%s requires an integral starting index", o.name),
-					o.name,
-				)
-			}
-
-			switch {
-			case n < 0:
-				start = 0
-			case n > int64(length):
-				start = length
-			default:
-				start, convErr = strconv.Atoi(strconv.FormatInt(n, 10))
-				if convErr != nil {
-					return 0, 0, convErr
-				}
-			}
+		if index >= start && strings.HasPrefix(input[offset:], token) {
+			return aggregationIndex(index), nil
 		}
+		index++
 	}
-
-	if len(o.args) >= 4 {
-		v, err := evaluateExpression(o.args[3], doc)
-		if err != nil {
-			return 0, 0, err
-		}
-
-		if !isNullValue(v) {
-			n, convErr := handlerparams.GetWholeNumberParam(v)
-			if convErr != nil {
-				return 0, 0, handlererrors.NewCommandErrorMsgWithArgument(
-					handlererrors.ErrTypeMismatch,
-					fmt.Sprintf("%s requires an integral ending index", o.name),
-					o.name,
-				)
-			}
-
-			switch {
-			case n < 0:
-				end = 0
-			case n > int64(length):
-				end = length
-			default:
-				end, convErr = strconv.Atoi(strconv.FormatInt(n, 10))
-				if convErr != nil {
-					return 0, 0, convErr
-				}
-			}
-		}
-	}
-
-	if start < 0 {
-		start = 0
-	}
-
-	if start > length {
-		start = length
-	}
-
-	if end > length {
-		end = length
-	}
-
-	if end < start {
-		end = start
-	}
-
-	return start, end, nil
-}
-
-// indexBytes returns the byte index of the first occurrence of sub in s within
-// the requested bounds, or -1.
-func (o *indexOf) indexBytes(s, sub string, doc *types.Document) (any, error) {
-	start, end, err := o.bounds(len(s), doc)
-	if err != nil {
-		return nil, err
-	}
-
-	idx := strings.Index(s[start:end], sub)
-	if idx < 0 {
-		return int32(-1), nil
-	}
-
-	return int32(start + idx), nil
-}
-
-// indexCP returns the code-point index of the first occurrence of sub in s
-// within the requested bounds, or -1.
-func (o *indexOf) indexCP(s, sub []rune, doc *types.Document) (any, error) {
-	start, end, err := o.bounds(len(s), doc)
-	if err != nil {
-		return nil, err
-	}
-
-	if len(sub) == 0 {
-		return aggregationIndex(start), nil
-	}
-
-	for i := start; i+len(sub) <= end; i++ {
-		if string(s[i:i+len(sub)]) == string(sub) {
-			return aggregationIndex(i), nil
-		}
-	}
-
 	return int32(-1), nil
+}
+
+func (o *indexOf) operandTypeError(value any, second bool) error {
+	code := handlererrors.ErrorCode(40091)
+	position := "first"
+	if second {
+		code++
+		position = "second"
+	}
+	if o.codePoints {
+		code += 2
+	}
+	alias := "missing"
+	if value != nil {
+		alias = handlerparams.AliasFromType(value)
+	}
+	return handlererrors.NewCommandErrorMsg(code,
+		fmt.Sprintf("%s requires a string as the %s argument, found: %s", o.name, position, alias))
 }
 
 // replace represents the `$replaceOne` and `$replaceAll` operators.

@@ -651,7 +651,7 @@ func requiresProjectionInput(value any) bool {
 		case "$literal", "$const":
 			return false
 		case "$firstN", "$lastN", "$minN", "$maxN", "$top", "$topN", "$bottom", "$bottomN",
-			"$strLenBytes", "$strLenCP", "$replaceOne", "$replaceAll", "$tsIncrement", "$tsSecond",
+			"$strLenBytes", "$strLenCP", "$replaceOne", "$replaceAll", "$indexOfBytes", "$indexOfCP", "$tsIncrement", "$tsSecond",
 			"$setEquals", "$zip", "$sortArray", "$filter", "$map", "$reduce":
 			return true
 		}

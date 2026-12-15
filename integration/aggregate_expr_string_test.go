@@ -348,3 +348,68 @@ func TestAggregateStringReplacement(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateStringSearchBounds(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.D{{"_id", 1}, {"text", "éab"}, {"bad", 10}})
+	require.NoError(t, err)
+
+	for _, op := range []struct {
+		name                 string
+		inputCode, tokenCode int32
+		crossing, terminal   int32
+	}{
+		{"$indexOfBytes", 40091, 40092, -1, 4},
+		{"$indexOfCP", 40093, 40094, 1, -1},
+	} {
+		t.Run(op.name, func(t *testing.T) {
+			terminal := 4
+			crossingEnd := 3
+			if op.name == "$indexOfCP" {
+				terminal = 3
+				crossingEnd = 2
+			}
+			for _, tc := range []struct {
+				name string
+				args bson.A
+				want any
+				code int32
+			}{
+				{"crossingEnd", bson.A{"$text", "ab", 0, crossingEnd}, op.crossing, 0},
+				{"emptyAtTerminal", bson.A{"$text", "", terminal}, op.terminal, 0},
+				{"emptyPastTerminal", bson.A{"$text", "", terminal + 1}, int32(-1), 0},
+				{"emptyBeforeStart", bson.A{"$text", "", 2, 1}, int32(-1), 0},
+				{"emptyInput", bson.A{"", ""}, int32(0), 0},
+				{"missingInput", bson.A{"$missing", nil, -1}, nil, 0},
+				{"invalidInput", bson.A{"$bad", ""}, nil, op.inputCode},
+				{"nullToken", bson.A{"$text", nil}, nil, op.tokenCode},
+				{"missingToken", bson.A{"$text", "$missing"}, nil, op.tokenCode},
+				{"validDynamicToken", bson.A{"$text", "$text"}, int32(0), 0},
+				{"negativeStart", bson.A{"$text", "", -1}, nil, 40097},
+				{"negativeEnd", bson.A{"$text", "", 0, -1}, nil, 40097},
+				{"nullEnd", bson.A{"$text", "", 0, nil}, nil, 40096},
+				{"fractionalStart", bson.A{"$text", "", 1.5}, nil, 40096},
+				{"wideEnd", bson.A{"$text", "", 0, int64(1) << 31}, nil, 40096},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					cursor, err := collection.Aggregate(ctx, bson.A{
+						bson.D{{"$project", bson.D{{"_id", false}, {"result", bson.D{{op.name, tc.args}}}}}},
+					})
+					var rows []bson.D
+					if err == nil {
+						err = cursor.All(ctx, &rows)
+					}
+					if tc.code != 0 {
+						var commandErr mongo.CommandError
+						require.ErrorAs(t, err, &commandErr)
+						require.Equal(t, tc.code, commandErr.Code)
+						return
+					}
+					require.NoError(t, err)
+					require.Equal(t, []bson.D{{{"result", tc.want}}}, rows)
+				})
+			}
+		})
+	}
+}

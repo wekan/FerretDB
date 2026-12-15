@@ -52,9 +52,10 @@ func TestConversionBounds(t *testing.T) {
 		op, err := newIndexOfBytes("abc", "a", int64(math.MaxInt64), int64(math.MaxInt64))
 		require.NoError(t, err)
 
-		actual, err := op.Process(doc)
-		require.NoError(t, err)
-		assert.Equal(t, int32(-1), actual)
+		_, err = op.Process(doc)
+		var commandErr *handlererrors.CommandError
+		require.ErrorAs(t, err, &commandErr)
+		require.Equal(t, handlererrors.ErrIndexOfArrayIntegralBound, commandErr.Code())
 	})
 
 	t.Run("ArrayElementLargeIndex", func(t *testing.T) {

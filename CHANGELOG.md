@@ -6,6 +6,11 @@
 
 ### Fixed
 
+- **Match MongoDB 8.0 string search bounds.** `$indexOfBytes` and
+  `$indexOfCP` validate search operands and bounds with the MongoDB error
+  codes. Preserve the different end-bound rules for bytes and code points.
+  by @xet7. Thanks to xet7.
+
 - **Match MongoDB 8.0 string replacement behavior.** `$replaceOne` and
   `$replaceAll` return null for null or missing operands, report
   argument-specific errors, and defer operand type validation until a

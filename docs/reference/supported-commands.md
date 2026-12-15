@@ -482,8 +482,8 @@ before any document matches.
 | `$ifNull`                 | ✅     | Added in FerretDB v1 |
 | `$in`                     | ✅     | Supported |
 | `$indexOfArray`           | ✅     | Supported |
-| `$indexOfBytes`           | ✅     | Supported |
-| `$indexOfCP`              | ✅     | Supported |
+| `$indexOfBytes`           | ✅     | Returns the first byte offset. The full match must fit in the requested byte range. Bounds must be nonnegative integral 32-bit values. |
+| `$indexOfCP`              | ✅     | Returns the first code-point offset. The exclusive end bound limits where a match may start. Bounds must be nonnegative integral 32-bit values. |
 | `$integral`               | ✅️     | In `$setWindowFields` |
 | `$isArray`                | ✅     | Supported |
 | `$isNumber`               | ✅     | Supported |

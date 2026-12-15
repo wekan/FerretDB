@@ -640,13 +640,13 @@ func (o *indexOfArray) Process(doc *types.Document) (any, error) {
 
 	start, end := 0, arr.Len()
 	if len(o.args) >= 3 {
-		start, err = indexOfArrayBound(o.args[2], doc, "starting index")
+		start, err = indexOfBound(o.args[2], doc, "$indexOfArray", "starting index")
 		if err != nil {
 			return nil, err
 		}
 	}
 	if len(o.args) == 4 {
-		end, err = indexOfArrayBound(o.args[3], doc, "ending index")
+		end, err = indexOfBound(o.args[3], doc, "$indexOfArray", "ending index")
 		if err != nil {
 			return nil, err
 		}
@@ -669,7 +669,7 @@ func (o *indexOfArray) Process(doc *types.Document) (any, error) {
 	return int32(-1), nil
 }
 
-func indexOfArrayBound(arg any, doc *types.Document, name string) (int, error) {
+func indexOfBound(arg any, doc *types.Document, operator, name string) (int, error) {
 	v, err := EvaluateExpressionPreservingMissing(arg, doc)
 	if err != nil {
 		return 0, err
@@ -682,12 +682,12 @@ func indexOfArrayBound(arg any, doc *types.Document, name string) (int, error) {
 			alias = handlerparams.AliasFromType(v)
 		}
 		return 0, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrIndexOfArrayIntegralBound,
-			fmt.Sprintf("$indexOfArray requires an integral %s, found a value of type: %s, with value: %v", name, alias, v),
-			"$indexOfArray")
+			fmt.Sprintf("%s requires an integral %s, found a value of type: %s, with value: %v", operator, name, alias, v),
+			operator)
 	}
 	if n < 0 {
 		return 0, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrIndexOfArrayNegativeBound,
-			fmt.Sprintf("$indexOfArray requires a nonnegative %s, found: %d", name, n), "$indexOfArray")
+			fmt.Sprintf("%s requires a nonnegative %s, found: %d", operator, name, n), operator)
 	}
 	return int(n), nil
 }
