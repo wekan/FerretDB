@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Accept explicit binary collation on `update`, `delete`, and
+  `findAndModify`, including write explains. Report invalid collation
+  options per operation in update and delete batches.
+
 - Accept explicit binary collation on `find`, `count`, and `distinct`
   and validate it in their explain commands.
 

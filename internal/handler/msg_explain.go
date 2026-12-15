@@ -134,6 +134,9 @@ func (h *Handler) explainCommand(connCtx context.Context, command string, params
 	var deleteOp *common.Delete
 	if params.Delete != nil {
 		deleteOp = &params.Delete.Deletes[0]
+		if err := requireBinaryCollationValue("delete", deleteOp.Collation); err != nil {
+			return nil, err
+		}
 		vars, err := writeCommandBindings(cmd, params.Delete.Let)
 		if err != nil {
 			return nil, err
@@ -152,6 +155,9 @@ func (h *Handler) explainCommand(connCtx context.Context, command string, params
 
 	var updateOriginalFilter *types.Document
 	if params.Update != nil {
+		if err := requireBinaryCollationValue("update", params.Update.Updates[0].Collation); err != nil {
+			return nil, err
+		}
 		if err := h.validateMultiReplacement(connCtx, params.Update); err != nil {
 			return nil, err
 		}

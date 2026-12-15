@@ -34,8 +34,8 @@ type DeleteParams struct {
 
 	Let *types.Document `ferretdb:"let,opt"`
 
-	MaxTimeMS      int64           `ferretdb:"maxTimeMS,ignored"`
-	WriteConcern   *types.Document `ferretdb:"writeConcern,ignored"`
+	MaxTimeMS        int64           `ferretdb:"maxTimeMS,ignored"`
+	WriteConcern     *types.Document `ferretdb:"writeConcern,ignored"`
 	LSID             any             `ferretdb:"lsid,ignored"`
 	TxnNumber        int64           `ferretdb:"txnNumber,ignored"`
 	Autocommit       bool            `ferretdb:"autocommit,ignored"`
@@ -57,7 +57,7 @@ type Delete struct {
 	Filter  *types.Document `ferretdb:"q"`
 	Limited bool            `ferretdb:"limit,zeroOrOneAsBool"`
 
-	Collation *types.Document `ferretdb:"collation,unimplemented"`
+	Collation *types.Document `ferretdb:"collation,opt"`
 
 	Hint string `ferretdb:"hint,ignored"`
 }

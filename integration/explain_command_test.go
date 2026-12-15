@@ -1862,3 +1862,51 @@ func TestReadCommandsSimpleCollation(t *testing.T) {
 		})
 	}
 }
+
+func TestWriteCommandsSimpleCollation(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	simple := &options.Collation{Locale: "simple"}
+	invalid := &options.Collation{Locale: "simple", Strength: 7}
+	_, err := collection.InsertMany(ctx, []any{bson.D{{"value", "A"}}, bson.D{{"value", "a"}}})
+	require.NoError(t, err)
+	filter := bson.D{{"value", "a"}}
+	update := bson.D{{"$set", bson.D{{"changed", true}}}}
+
+	collation := bson.D{{"locale", "simple"}}
+	for _, command := range []bson.D{
+		{{"update", collection.Name()}, {"updates", bson.A{bson.D{{"q", filter}, {"u", update}, {"collation", collation}}}}},
+		{{"delete", collection.Name()}, {"deletes", bson.A{bson.D{{"q", filter}, {"limit", 1}, {"collation", collation}}}}},
+		{{"findAndModify", collection.Name()}, {"query", filter}, {"update", update}, {"collation", collation}},
+	} {
+		require.NoError(t, collection.Database().RunCommand(ctx, bson.D{{"explain", command}, {"verbosity", "queryPlanner"}}).Err())
+	}
+
+	result, err := collection.UpdateMany(ctx, filter, update, options.Update().SetCollation(simple))
+	require.NoError(t, err)
+	require.Equal(t, int64(1), result.ModifiedCount)
+	_, err = collection.UpdateMany(ctx, filter, update, options.Update().SetCollation(invalid))
+	var writeErr mongo.WriteException
+	require.ErrorAs(t, err, &writeErr)
+	require.Len(t, writeErr.WriteErrors, 1)
+	require.Equal(t, 2, writeErr.WriteErrors[0].Code)
+
+	bulk, err := collection.BulkWrite(ctx, []mongo.WriteModel{
+		mongo.NewUpdateOneModel().SetFilter(filter).SetUpdate(update).SetCollation(invalid),
+		mongo.NewUpdateOneModel().SetFilter(filter).SetUpdate(bson.D{{"$set", bson.D{{"bulk", true}}}}).SetCollation(simple),
+	}, options.BulkWrite().SetOrdered(false))
+	var bulkErr mongo.BulkWriteException
+	require.ErrorAs(t, err, &bulkErr)
+	require.Len(t, bulkErr.WriteErrors, 1)
+	require.Equal(t, 0, bulkErr.WriteErrors[0].Index)
+	require.Equal(t, int64(1), bulk.ModifiedCount)
+
+	var found bson.M
+	err = collection.FindOneAndUpdate(ctx, filter, update, options.FindOneAndUpdate().SetCollation(simple)).Decode(&found)
+	require.NoError(t, err)
+	require.Equal(t, "a", found["value"])
+	deleted, err := collection.DeleteMany(ctx, filter, options.Delete().SetCollation(simple))
+	require.NoError(t, err)
+	require.Equal(t, int64(1), deleted.DeletedCount)
+	require.NoError(t, collection.FindOne(ctx, bson.D{{"value", "A"}}).Err())
+}

@@ -16,6 +16,7 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/FerretDB/wire"
@@ -176,6 +177,19 @@ func (h *Handler) updateDocument(ctx context.Context, params *common.UpdateParam
 	}
 
 	for i, u := range params.Updates {
+		if err := requireBinaryCollationValue("update", u.Collation); err != nil {
+			var commandErr *handlererrors.CommandError
+			if !errors.As(err, &commandErr) {
+				return 0, 0, nil, err
+			}
+			writeErrors.Append(WriteErrorDocument(&mongo.WriteError{
+				Index: i, Code: int(commandErr.Code()), Message: commandErr.Err().Error(),
+			}))
+			if params.Ordered {
+				break
+			}
+			continue
+		}
 		var qp backends.QueryParams
 		if !h.DisablePushdown {
 			qp.Filter = u.Filter

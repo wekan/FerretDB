@@ -38,7 +38,7 @@ replacement, comparable to FerretDB v2 (PostgreSQL).
 |                 | `writeConcern`             | ⚠️     | Ignored                                                   |
 |                 | `q`                        | ✅     |                                                           |
 |                 | `limit`                    | ✅     |                                                           |
-|                 | `collation`                | ❌     | Unimplemented                                             |
+|                 | `collation`                | 🟡     | Supports binary collation with `locale: "simple"`.         |
 |                 | `hint`                     | ⚠️     | Ignored                                                   |
 | `find`          |                            | ✅     | Eligible literal `_id` lookups validate the sort specification and skip sort-key generation for a single match. |
 |                 | `filter`                   | ✅     |                                                           |
@@ -74,7 +74,7 @@ replacement, comparable to FerretDB v2 (PostgreSQL).
 |                 | `bypassDocumentValidation` | ⚠️     | Ignored                                                   |
 |                 | `writeConcern`             | ⚠️     | Ignored                                                   |
 |                 | `maxTimeMS`                | ✅     |                                                           |
-|                 | `collation`                | ❌     | Unimplemented                                             |
+|                 | `collation`                | 🟡     | Supports binary collation with `locale: "simple"`.         |
 |                 | `arrayFilters`             | ❌     | Unimplemented                                             |
 |                 | `hint`                     | ⚠️     | Ignored                                                   |
 |                 | `comment`                  | ⚠️     |                                                           |
@@ -100,7 +100,7 @@ replacement, comparable to FerretDB v2 (PostgreSQL).
 |                 | `c`                        | ⚠️     | Unimplemented                                             |
 |                 | `upsert`                   | ✅     |                                                           |
 |                 | `multi`                    | ✅     |                                                           |
-|                 | `collation`                | ❌     | Unimplemented                                             |
+|                 | `collation`                | 🟡     | Supports binary collation with `locale: "simple"`.         |
 |                 | `arrayFilters`             | ⚠️     | Unimplemented                                             |
 |                 | `hint`                     | ⚠️     | Ignored                                                   |
 

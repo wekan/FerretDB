@@ -44,7 +44,7 @@ type FindAndModifyParams struct {
 	HasUpdateOperators bool `ferretdb:"-"`
 
 	Let          *types.Document `ferretdb:"let,opt"`
-	Collation    *types.Document `ferretdb:"collation,unimplemented"`
+	Collation    *types.Document `ferretdb:"collation,opt"`
 	Fields       *types.Document `ferretdb:"fields,unimplemented"`
 	ArrayFilters *types.Array    `ferretdb:"arrayFilters,opt"`
 

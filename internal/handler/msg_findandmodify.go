@@ -92,6 +92,9 @@ func (h *Handler) MsgFindAndModify(connCtx context.Context, msg *wire.OpMsg) (*w
 
 // prepareFindAndModify validates and binds expressions for the command and its explain.
 func prepareFindAndModify(document *types.Document, params *common.FindAndModifyParams) ([]aggregations.Stage, error) {
+	if err := requireBinaryCollation(document); err != nil {
+		return nil, err
+	}
 	if err := common.ValidateSampleRate(params.Query); err != nil {
 		return nil, err
 	}

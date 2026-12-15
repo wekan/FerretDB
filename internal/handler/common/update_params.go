@@ -70,7 +70,7 @@ type Update struct {
 	HasUpdateOperators bool `ferretdb:"-"`
 
 	C            *types.Document `ferretdb:"c,opt"`
-	Collation    *types.Document `ferretdb:"collation,unimplemented"`
+	Collation    *types.Document `ferretdb:"collation,opt"`
 	ArrayFilters *types.Array    `ferretdb:"arrayFilters,opt"`
 
 	Hint string `ferretdb:"hint,ignored"`

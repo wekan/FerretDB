@@ -76,8 +76,8 @@ func (h *Handler) MsgDelete(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 
 	for i, p := range params.Deletes {
 		var d int32
-		var err error
-		if vars.Len() != 0 {
+		err := requireBinaryCollationValue("delete", p.Collation)
+		if err == nil && vars.Len() != 0 {
 			p.Filter, err = stages.BindQueryExpressions(p.Filter, vars)
 		}
 		if err == nil {

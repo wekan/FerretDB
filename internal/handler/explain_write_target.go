@@ -24,7 +24,6 @@ import (
 	"github.com/cockroachdb/apd/v3"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
-	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/stages"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
@@ -346,30 +345,40 @@ func mergeIndexSupportsKeys(index backends.IndexInfo, keys map[string]struct{}, 
 
 // requireBinaryCollation accepts the binary comparisons implemented by the executor.
 func requireBinaryCollation(command *types.Document) error {
-	collation, err := parseCommandCollation(command)
+	value, _ := command.Get("collation")
+	return requireBinaryCollationValue(command.Command(), value)
+}
+
+func requireBinaryCollationValue(command string, value any) error {
+	collation, err := parseCollationValue(command, value)
 	if err != nil {
 		return err
 	}
 	if collation != nil {
-		return common.Unimplemented(command, "collation")
+		return handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrNotImplemented,
+			"Only simple binary collation is supported", "collation")
 	}
 	return nil
 }
 
 // parseCommandCollation validates collation and returns nil for binary comparisons.
 func parseCommandCollation(command *types.Document) (*types.Document, error) {
-	value, err := command.Get("collation")
-	if err != nil || value == types.Null {
+	value, _ := command.Get("collation")
+	return parseCollationValue(command.Command(), value)
+}
+
+func parseCollationValue(command string, value any) (*types.Document, error) {
+	if value == nil || value == types.Null {
 		return nil, nil
 	}
 	spec, ok := value.(*types.Document)
 	if !ok {
-		return nil, explainWriteFieldType(command.Command()+".collation", value, "object")
+		return nil, explainWriteFieldType(command+".collation", value, "object")
 	}
-	if spec.Len() == 0 {
+	if spec == nil || spec.Len() == 0 {
 		return nil, nil
 	}
-	value, err = spec.Get("locale")
+	value, err := spec.Get("locale")
 	if err != nil || value == types.Null {
 		return nil, missingExplainWriteField("collation.locale")
 	}

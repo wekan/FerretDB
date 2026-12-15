@@ -40,7 +40,7 @@ type DistinctParams struct {
 
 	Query any `ferretdb:"query,opt"`
 
-	Collation any `ferretdb:"collation"`
+	Collation any `ferretdb:"collation,opt"`
 
 	ReadConcern    *types.Document `ferretdb:"readConcern,ignored"`
 	LSID           any             `ferretdb:"lsid,ignored"`
