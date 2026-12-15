@@ -68,7 +68,7 @@ func NewAccumulator(stage, key string, value any) (Accumulator, error) {
 
 	// These accumulators take one expression, which can itself be an array.
 	switch operator {
-	case "$addToSet", "$concatArrays", "$mergeObjects", "$setUnion":
+	case "$addToSet", "$concatArrays", "$mergeObjects", "$setUnion", "$firstN", "$lastN", "$minN", "$maxN":
 		return Accumulators[operator](expr)
 	}
 

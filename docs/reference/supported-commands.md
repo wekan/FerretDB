@@ -472,7 +472,7 @@ before any document matches.
 | `$filter`                 | ✅     | Supports zero-based `$$IDX` and named `arrayIndexAs` bindings. |
 | `$first` (accumulator)    | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1467) |
 | `$first` (array operator) | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1454) |
-| `$firstN`                 | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1467) |
+| `$firstN`                 | ✅     | Returns the first elements in input order, including nulls. Accepts positive integer counts, including Decimal128. |
 | `$floor`                  | ✅     | Rounds down. Integer inputs retain their original value and BSON type. Supports Decimal128 and rounds to an integral value toward negative infinity. |
 | `$function`               | ✅     | Supported |
 | `$getField`               | ✅     | Supports computed field names and preserves missing results in projections and `$type`. |
@@ -492,7 +492,7 @@ before any document matches.
 | `$isoWeekYear`            | ✅     | Supported |
 | `$last` (accumulator)     | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1467) |
 | `$last` (array operator)  | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1454) |
-| `$lastN`                  | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1467) |
+| `$lastN`                  | ✅     | Returns the last elements in input order, including nulls. Accepts positive integer counts, including Decimal128. |
 | `$let`                    | ✅     | Supported |
 | `$linearFill`             | ✅️     | In `$setWindowFields`. Accepts Decimal128 readings and sort keys. NaN and infinity follow BSON arithmetic during interpolation. |
 | `$literal`                | ✅     | Supported |
@@ -505,12 +505,12 @@ before any document matches.
 | `$ltrim`                  | ✅     | Trims the start using the same character and argument rules as `$trim`. |
 | `$map`                    | ✅     | Supports zero-based `$$IDX` and named `arrayIndexAs` bindings. |
 | `$max`                    | ✅     | Supported |
-| `$maxN`                   | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1467) |
+| `$maxN`                   | ✅     | Returns the largest values in reverse BSON order and skips nulls. Accepts positive integer counts, including Decimal128. |
 | `$mergeObjects`           | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1467) |
 | `$meta`                   | ❌     | Not implemented |
 | `$millisecond`            | ✅     | Supported |
 | `$min`                    | ✅     | Supported |
-| `$minN`                   | ❌     | Not implemented |
+| `$minN`                   | ✅     | Returns the smallest values in BSON order and skips nulls. Accepts positive integer counts, including Decimal128. |
 | `$minute`                 | ✅     | Supported |
 | `$mod`                    | ✅     | Returns the remainder using the widest input numeric type. A zero divisor or nonnumeric operand raises an error. Returns Decimal128 when either operand is Decimal128. |
 | `$month`                  | ✅     | Supported |

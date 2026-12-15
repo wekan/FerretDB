@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Accept Decimal128 counts and match MongoDB validation codes for
+  `$firstN`, `$lastN`, `$minN`, and `$maxN`. Require an object specification
+  and validate the count before evaluating the input array.
+
 - Match MongoDB Decimal128 fractional power rounding in tested extreme
   cases by rounding the leading exponential before applying its correction.
   Cover large results, subnormal results, overflow, and underflow. Verify

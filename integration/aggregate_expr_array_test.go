@@ -941,3 +941,51 @@ func TestAggregateArrayRankingExpressions(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateArraySelectionCompatibility(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	count, err := primitive.ParseDecimal128("2.00")
+	require.NoError(t, err)
+	nearInteger, err := primitive.ParseDecimal128("2.000000000000000000000000000000001")
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name, op   string
+		spec, want any
+		code       int32
+	}{
+		{"Min", "$minN", bson.D{{"input", bson.A{nil, "a", 3, 1}}, {"n", count}}, bson.A{int32(1), int32(3)}, 0},
+		{"Last", "$lastN", bson.D{{"input", bson.A{3, nil, 1}}, {"n", count}}, bson.A{nil, int32(1)}, 0},
+		{"NearInteger", "$firstN", bson.D{{"input", bson.A{1, 2, 3}}, {"n", nearInteger}}, bson.A{int32(1), int32(2)}, 0},
+		{"ArraySpec", "$minN", bson.A{bson.D{{"input", bson.A{}}, {"n", 1}}}, nil, 5787900},
+		{"InvalidMinSpec", "$minN", 1, nil, 5787900},
+		{"InvalidFirstSpec", "$firstN", 1, nil, 5787801},
+		{"Unknown", "$maxN", bson.D{{"extra", 1}}, nil, 5787901},
+		{"MissingCount", "$lastN", bson.D{{"input", bson.A{}}}, nil, 5787906},
+		{"MissingInput", "$minN", bson.D{{"n", 1}}, nil, 5787907},
+		{"Nonnumeric", "$maxN", bson.D{{"input", nil}, {"n", "2"}}, nil, 5787902},
+		{"Fractional", "$maxN", bson.D{{"input", bson.A{}}, {"n", 1.5}}, nil, 5787903},
+		{"Nonpositive", "$firstN", bson.D{{"input", bson.A{}}, {"n", 0}}, nil, 5787908},
+		{"OutOfRange", "$firstN", bson.D{{"input", bson.A{}}, {"n", 1e20}}, nil, 31109},
+		{"Nonarray", "$lastN", bson.D{{"input", nil}, {"n", 1}}, nil, 5788200},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cursor, err := collection.Database().Aggregate(ctx, bson.A{
+				bson.D{{"$documents", bson.A{bson.D{}}}},
+				bson.D{{"$project", bson.D{{"result", bson.D{{tc.op, tc.spec}}}}}},
+			})
+			var rows []bson.M
+			if err == nil {
+				err = cursor.All(ctx, &rows)
+			}
+			if tc.code != 0 {
+				var cmdErr mongo.CommandError
+				require.ErrorAs(t, err, &cmdErr)
+				require.Equal(t, tc.code, cmdErr.Code)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, []bson.M{{"result": tc.want}}, rows)
+		})
+	}
+}

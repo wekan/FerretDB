@@ -363,7 +363,9 @@ func TestAggregateSetWindowFields(t *testing.T) {
 func TestAggregateArraySelectionAccumulators(t *testing.T) {
 	t.Parallel()
 	ctx, collection := setup.Setup(t)
-	_, err := collection.InsertMany(ctx, []any{
+	decimalCount, err := primitive.ParseDecimal128("2.00")
+	require.NoError(t, err)
+	_, err = collection.InsertMany(ctx, []any{
 		bson.M{"_id": 0, "limit": 2, "value": int32(7)},
 		bson.M{"_id": 1, "limit": 2},
 		bson.M{"_id": 2, "limit": 2, "value": int32(3)},
@@ -402,7 +404,7 @@ func TestAggregateArraySelectionAccumulators(t *testing.T) {
 		{"_id": int32(2), "last": bson.A{int32(9)}},
 	}, buckets)
 	auto := run(bson.A{sort, bson.M{"$bucketAuto": bson.M{
-		"groupBy": "$_id", "buckets": 1, "output": bson.M{"max": selectN("$maxN", 2)},
+		"groupBy": "$_id", "buckets": 1, "output": bson.M{"max": selectN("$maxN", decimalCount)},
 	}}})
 	require.Len(t, auto, 1)
 	require.Equal(t, bson.A{int32(9), int32(7)}, auto[0]["max"])
@@ -417,7 +419,7 @@ func TestAggregateArraySelectionAccumulators(t *testing.T) {
 		"output": bson.D{
 			{"value", window("$firstN", 1, bson.A{"unbounded", "current"})},
 			{"last", window("$lastN", 2, bson.A{-2, "current"})},
-			{"min", window("$minN", 2, bson.A{-2, "current"})},
+			{"min", window("$minN", decimalCount, bson.A{-2, "current"})},
 			{"max", window("$maxN", 2, bson.A{1, 1})},
 			{"allMax", selectN("$maxN", 2)},
 		},

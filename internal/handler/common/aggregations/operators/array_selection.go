@@ -20,7 +20,6 @@ import (
 	"slices"
 
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
-	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/must"
 )
@@ -43,26 +42,76 @@ func newArraySelection(name string) newOperatorFunc {
 
 // ParseArraySelection parses the shared arguments of the N selection operators.
 func ParseArraySelection(name string, args ...any) (input, n any, err error) {
+	objectCode := handlererrors.ErrorCode(5787900)
+	if name == "$firstN" || name == "$lastN" {
+		objectCode = 5787801
+	}
 	if len(args) != 1 {
-		return nil, nil, newOperatorError(ErrArgsInvalidLen, name, name+" requires one object argument")
+		return nil, nil, handlererrors.NewCommandErrorMsgWithArgument(objectCode, "specification must be an object", name)
 	}
 	spec, ok := args[0].(*types.Document)
 	if !ok {
-		return nil, nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrFailedToParse, name+" requires an object argument", name)
+		return nil, nil, handlererrors.NewCommandErrorMsgWithArgument(objectCode, "specification must be an object", name)
 	}
-	input, inputErr := spec.Get("input")
-	n, nErr := spec.Get("n")
-	if inputErr != nil || nErr != nil || spec.Len() != 2 {
-		return nil, nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrFailedToParse, name+" requires exactly 'input' and 'n'", name)
+	for _, key := range spec.Keys() {
+		if key != "input" && key != "n" {
+			return nil, nil, handlererrors.NewCommandErrorMsgWithArgument(5787901, "Unknown argument for 'n' operator: "+key, name)
+		}
+	}
+	n, err = spec.Get("n")
+	if err != nil {
+		return nil, nil, handlererrors.NewCommandErrorMsgWithArgument(5787906, "Missing value for 'n'", name)
+	}
+	input, err = spec.Get("input")
+	if err != nil {
+		return nil, nil, handlererrors.NewCommandErrorMsgWithArgument(5787907, "Missing value for 'input'", name)
 	}
 	return input, n, nil
 }
 
 // ArraySelectionCount validates the evaluated size without narrowing int64 counts.
 func ArraySelectionCount(name string, rawN any) (int64, error) {
-	n, err := handlerparams.GetWholeNumberParam(rawN)
-	if err != nil || n <= 0 {
-		return 0, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue, name+" requires a positive integer 'n'", name)
+	var n int64
+	var err error
+	switch value := rawN.(type) {
+	case int32:
+		n = int64(value)
+	case int64:
+		n = value
+	case float64:
+		n, err = coerceNumericLong(value)
+		if err != nil {
+			return 0, err
+		}
+		if float64(n) != value {
+			return 0, handlererrors.NewCommandErrorMsgWithArgument(5787903, "Value for 'n' must be of integral type", name)
+		}
+	case types.Decimal128:
+		number, err := DecimalOperand(value)
+		if err != nil {
+			return 0, err
+		}
+		asDouble, err := number.Float64()
+		if err != nil {
+			return 0, handlererrors.NewCommandErrorMsgWithArgument(31109, "Can't coerce out of range value to long", name)
+		}
+		if _, err := coerceNumericLong(asDouble); err != nil {
+			return 0, err
+		}
+		// MongoDB rounds the decimal to a long, then validates it against
+		// the same count converted to double.
+		if _, err := decimalContext.RoundToIntegralValue(number, number); err != nil {
+			return 0, err
+		}
+		n, err = number.Int64()
+		if err != nil || float64(n) != asDouble {
+			return 0, handlererrors.NewCommandErrorMsgWithArgument(5787903, "Value for 'n' must be of integral type", name)
+		}
+	default:
+		return 0, handlererrors.NewCommandErrorMsgWithArgument(5787902, "Value for 'n' must be of integral type", name)
+	}
+	if n <= 0 {
+		return 0, handlererrors.NewCommandErrorMsgWithArgument(5787908, fmt.Sprintf("'n' must be greater than 0, found %d", n), name)
 	}
 	return n, nil
 }
@@ -99,8 +148,7 @@ func (o *arraySelection) Process(doc *types.Document) (any, error) {
 	}
 	input, ok := value.(*types.Array)
 	if !ok {
-		return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrTypeMismatch,
-			fmt.Sprintf("%s requires an array 'input', got %s", o.name, handlerparams.AliasFromType(value)), o.name)
+		return nil, handlererrors.NewCommandErrorMsgWithArgument(5788200, "Input must be an array", o.name)
 	}
 
 	count := BoundedArrayCount(n, input.Len())
