@@ -23,6 +23,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/go-regexp/pcre2"
+
 	"github.com/FerretDB/FerretDB/internal/util/lazyerrors"
 )
 
@@ -77,16 +79,25 @@ type regexModes struct {
 	noAutoCapture bool
 }
 
-// Compile returns Go Regexp object.
-func (r Regex) Compile() (*regexp.Regexp, error) {
+// Compile prepares the pattern for matching.
+func (r Regex) Compile() (*CompiledRegex, error) {
 	var opts string
+	pcreOptions := uint32(pcre2.PCRE2_UTF | pcre2.PCRE2_NEVER_BACKSLASH_C)
 	extended := regexLiteralWhitespace
 	for _, o := range r.Options {
 		switch o {
-		case 'i', 'm', 's':
-			opts += string(o)
+		case 'i':
+			opts += "i"
+			pcreOptions |= pcre2.PCRE2_CASELESS
+		case 'm':
+			opts += "m"
+			pcreOptions |= pcre2.PCRE2_MULTILINE
+		case 's':
+			opts += "s"
+			pcreOptions |= pcre2.PCRE2_DOTALL
 		case 'x':
 			extended = regexExtended
+			pcreOptions |= pcre2.PCRE2_EXTENDED
 		default:
 			continue
 		}
@@ -103,7 +114,15 @@ func (r Regex) Compile() (*regexp.Regexp, error) {
 
 	re, err := regexp.Compile(expr)
 	if err == nil {
-		return re, nil
+		return &CompiledRegex{linear: re}, nil
+	}
+
+	// Compile the original pattern so PCRE can interpret lookaround,
+	// backreferences, and other features that the Go engine cannot parse.
+	context := pcre2.NewCompileContext()
+	context.SetMaxVarlookbehind(0)
+	if code, _, _ := pcre2.Compile([]byte(r.Pattern), pcreOptions, context); code != nil {
+		return &CompiledRegex{pcre: code}, nil
 	}
 
 	if err, ok := err.(*syntax.Error); ok {

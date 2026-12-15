@@ -41,6 +41,11 @@
 
 ### Added
 
+- **Support regex lookaround and backreferences.** Query `$regex` and the
+  aggregation regex expressions support lookahead, fixed-length lookbehind,
+  and numbered and named backreferences through a PCRE2 fallback.
+  by @xet7. Thanks to xet7.
+
 - **Support more PCRE syntax in regex queries and aggregation.** Apply inline
   `(?n)` and `(?-n)` capture modes and recognize `\N`, `\N{U+...}`,
   `\o{...}`, and `\cX` character escapes.

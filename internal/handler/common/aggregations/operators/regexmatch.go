@@ -16,8 +16,6 @@ package operators
 
 import (
 	"fmt"
-	"regexp"
-	"regexp/syntax"
 	"unicode/utf8"
 
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
@@ -101,7 +99,7 @@ func (o *regexExpression) Process(doc *types.Document) (any, error) {
 
 	for _, opt := range options {
 		switch opt {
-		case 'i', 'm', 's', 'x':
+		case 'i', 'm', 's', 'u', 'x':
 			// Supported by types.Regex.Compile.
 		default:
 			return nil, handlererrors.NewCommandErrorMsgWithArgument(
@@ -123,78 +121,38 @@ func (o *regexExpression) Process(doc *types.Document) (any, error) {
 
 	switch o.name {
 	case "$regexMatch":
-		return compiled.MatchString(input), nil
+		matched, err := compiled.MatchString(input)
+		return matched, o.matchError(err)
 	case "$regexFind":
-		indexes := compiled.FindStringSubmatchIndex(input)
+		indexes, err := compiled.FindStringSubmatchIndex(input)
+		if err != nil {
+			return nil, o.matchError(err)
+		}
 		if indexes == nil {
 			return types.Null, nil
 		}
 		return regexMatchDocument(input, indexes, utf8.RuneCountInString(input[:indexes[0]])), nil
 	default:
-		return regexFindAll(input, compiled)
+		indexes, err := compiled.FindAllStringSubmatchIndex(input)
+		if err != nil {
+			return nil, o.matchError(err)
+		}
+		matches := types.MakeArray(len(indexes))
+		var offset, index int
+		for _, match := range indexes {
+			index += utf8.RuneCountInString(input[offset:match[0]])
+			offset = match[0]
+			matches.Append(regexMatchDocument(input, match, index))
+		}
+		return matches, nil
 	}
 }
 
-// regexFindAll restores empty matches that Go skips immediately after a
-// nonempty match. MongoDB resumes after one rune for each empty match and
-// stops when that next search would start at the end of nonempty input.
-func regexFindAll(input string, compiled *regexp.Regexp) (*types.Array, error) {
-	matches := types.MakeArray(0)
-	indexes := compiled.FindAllStringSubmatchIndex(input, -1)
-
-	var offset, index, nextSearch int
-	appendMatch := func(bounds []int) {
-		index += utf8.RuneCountInString(input[offset:bounds[0]])
-		offset = bounds[0]
-		matches.Append(regexMatchDocument(input, bounds, index))
-		nextSearch = bounds[1]
-		if bounds[0] == bounds[1] && nextSearch < len(input) {
-			_, size := utf8.DecodeRuneInString(input[nextSearch:])
-			nextSearch += size
-		}
+func (o *regexExpression) matchError(err error) error {
+	if err == nil {
+		return nil
 	}
-
-	var adjacent *regexp.Regexp
-	for i, bounds := range indexes {
-		if nextSearch == len(input) && matches.Len() != 0 {
-			break
-		}
-		appendMatch(bounds)
-
-		end := bounds[1]
-		if bounds[0] == end || end == len(input) || (i+1 < len(indexes) && indexes[i+1][0] == end) {
-			continue
-		}
-
-		if adjacent == nil {
-			// Supply the preceding rune so anchors and word boundaries retain their
-			// original context. The noncapturing prefix preserves capture numbering.
-			pattern, err := syntax.Parse(compiled.String(), syntax.Perl)
-			if err != nil {
-				return nil, err
-			}
-			adjacent, err = regexp.Compile(`\A(?s:.)(?:` + pattern.String() + ")")
-			if err != nil {
-				return nil, err
-			}
-		}
-		_, size := utf8.DecodeLastRuneInString(input[:end])
-		start := end - size
-		candidate := adjacent.FindStringSubmatchIndex(input[start:])
-		if candidate == nil || candidate[1] != size {
-			continue
-		}
-
-		candidate[0] = size
-		for j, v := range candidate {
-			if v >= 0 {
-				candidate[j] += start
-			}
-		}
-		appendMatch(candidate)
-	}
-
-	return matches, nil
+	return handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue, err.Error(), o.name)
 }
 
 func (o *regexExpression) noMatch() any {

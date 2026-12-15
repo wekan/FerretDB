@@ -163,12 +163,12 @@ func TestRegexExtendedOption(t *testing.T) {
 	}
 }
 
-func TestRegexMalformedCharacterEscapes(t *testing.T) {
+func TestRegexMalformedPatterns(t *testing.T) {
 	t.Parallel()
 	ctx, collection := setup.Setup(t)
 	_, err := collection.InsertOne(ctx, bson.D{{"input", "a"}})
 	require.NoError(t, err)
-	for _, pattern := range []string{`\o{8}`, `\N{LATIN SMALL LETTER A}`, `\N{U+D800}`, `[\N]`, `\c😀`} {
+	for _, pattern := range []string{`\o{8}`, `\N{LATIN SMALL LETTER A}`, `\N{U+D800}`, `[\N]`, `\c😀`, `(?<=a+)b`, `(?<=a{1,2})b`, `\9`} {
 		t.Run(pattern, func(t *testing.T) {
 			_, err := collection.Find(ctx, bson.D{{"input", primitive.Regex{Pattern: pattern}}})
 			var commandErr mongo.CommandError
@@ -182,6 +182,74 @@ func TestRegexMalformedCharacterEscapes(t *testing.T) {
 			require.ErrorAs(t, err, &commandErr)
 		})
 	}
+}
+
+func TestRegexLookaroundAndBackreferences(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	for _, tc := range []struct {
+		name, pattern, input, miss, options string
+		matches                             bson.A
+	}{
+		{"lookaround", `(?<=é)(a)(?=b)`, "éab ab", "éac ab", "u",
+			bson.A{bson.M{"match": "a", "idx": int32(1), "captures": bson.A{"a"}}}},
+		{"negativeLookaround", `(?<!x)ab(?!z)`, "xab ab abz", "xab abz", "",
+			bson.A{bson.M{"match": "ab", "idx": int32(4), "captures": bson.A{}}}},
+		{"numbered", `^([a-z]+)-\1\z`, "Ab-aB", "Ab-bA", "i",
+			bson.A{bson.M{"match": "Ab-aB", "idx": int32(0), "captures": bson.A{"Ab"}}}},
+		{"mixedCaptureOrder", `(?<head>é)(a)\1\2`, "🙂éaéa", "🙂éaaé", "",
+			bson.A{bson.M{"match": "éaéa", "idx": int32(1), "captures": bson.A{"é", "a"}}}},
+		{"namedAlternatives", `(?:(?<a>a)\k<a>|(?<b>b)\k<b>)`, "aa bb", "ab ba", "",
+			bson.A{
+				bson.M{"match": "aa", "idx": int32(0), "captures": bson.A{"a", nil}},
+				bson.M{"match": "bb", "idx": int32(3), "captures": bson.A{nil, "b"}},
+			}},
+		{"zeroWidth", `(?=a)`, "a😀a", "b😀b", "",
+			bson.A{
+				bson.M{"match": "", "idx": int32(0), "captures": bson.A{}},
+				bson.M{"match": "", "idx": int32(2), "captures": bson.A{}},
+			}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := collection.InsertMany(ctx, []any{
+				bson.D{{"case", tc.name}, {"input", tc.input}},
+				bson.D{{"case", tc.name}, {"input", tc.miss}},
+			})
+			require.NoError(t, err)
+			regex := primitive.Regex{Pattern: tc.pattern, Options: tc.options}
+			filter := bson.D{{"case", tc.name}, {"input", regex}}
+			count, err := collection.CountDocuments(ctx, filter)
+			require.NoError(t, err)
+			require.EqualValues(t, 1, count)
+			cursor, err := collection.Aggregate(ctx, bson.A{
+				bson.D{{"$match", bson.D{{"case", tc.name}}}},
+				bson.D{{"$project", bson.D{{"_id", false}, {"input", true},
+					{"matched", bson.M{"$regexMatch": bson.M{"input": "$input", "regex": regex}}},
+					{"first", bson.M{"$regexFind": bson.M{"input": "$input", "regex": regex}}},
+					{"all", bson.M{"$regexFindAll": bson.M{"input": "$input", "regex": regex}}},
+				}}},
+			})
+			require.NoError(t, err)
+			var rows []bson.M
+			require.NoError(t, cursor.All(ctx, &rows))
+			require.ElementsMatch(t, []bson.M{
+				{"input": tc.input, "matched": true, "first": tc.matches[0], "all": tc.matches},
+				{"input": tc.miss, "matched": false, "first": nil, "all": bson.A{}},
+			}, rows)
+		})
+	}
+	t.Run("BSONRegexEquality", func(t *testing.T) {
+		input := primitive.Regex{Pattern: `(?<=a)b`}
+		_, err := collection.InsertMany(ctx, []any{
+			bson.D{{"case", "literal"}, {"input", input}},
+			bson.D{{"case", "literal"}, {"input", primitive.Regex{Pattern: `(?<=A)b`, Options: "i"}}},
+		})
+		require.NoError(t, err)
+		count, err := collection.CountDocuments(ctx, bson.D{{"case", "literal"}, {"input", input}})
+		require.NoError(t, err)
+		require.EqualValues(t, 1, count)
+	})
+
 }
 
 func TestRegexNoAutoCapture(t *testing.T) {

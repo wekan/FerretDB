@@ -178,10 +178,10 @@ func compareScalars(v1, v2 any) CompareResult {
 	case Regex:
 		v, ok := v2.(Regex)
 		if ok {
-			v1 := must.NotFail(v1.Compile())
-			v := must.NotFail(v.Compile())
-
-			return compareOrdered(v1.String(), v.String())
+			if result := compareOrdered(v1.Pattern, v.Pattern); result != Equal {
+				return result
+			}
+			return compareOrdered(v1.Options, v.Options)
 		}
 
 		return compareTypeOrder(v1, v2)

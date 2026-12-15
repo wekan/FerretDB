@@ -1176,7 +1176,7 @@ func filterFieldExpr(doc *types.Document, filterKey, filterSuffix string, expr *
 // for pattern matching strings in queries, even if the strings are in an array.
 func filterFieldRegex(fieldValue any, regex types.Regex) (bool, error) {
 	for _, option := range regex.Options {
-		if !slices.Contains([]rune{'i', 'm', 's', 'x'}, option) {
+		if !slices.Contains([]rune{'i', 'm', 's', 'u', 'x'}, option) {
 			return false, handlererrors.NewCommandErrorMsgWithArgument(
 				handlererrors.ErrBadRegexOption,
 				fmt.Sprintf(" invalid flag in regex options: %c", option),
@@ -1194,6 +1194,14 @@ func filterFieldRegex(fieldValue any, regex types.Regex) (bool, error) {
 		)
 	}
 
+	match := func(input string) (bool, error) {
+		matched, err := re.MatchString(input)
+		if err != nil {
+			return false, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue, err.Error(), "$regex")
+		}
+		return matched, nil
+	}
+
 	switch fieldValue := fieldValue.(type) {
 	case *types.Array:
 		for i := 0; i < fieldValue.Len(); i++ {
@@ -1202,13 +1210,13 @@ func filterFieldRegex(fieldValue any, regex types.Regex) (bool, error) {
 			if !isString {
 				continue
 			}
-			if re.MatchString(s) {
-				return true, nil
+			if matched, err := match(s); matched || err != nil {
+				return matched, err
 			}
 		}
 
 	case string:
-		return re.MatchString(fieldValue), nil
+		return match(fieldValue)
 
 	case types.Regex:
 		result := types.Compare(fieldValue, regex)
