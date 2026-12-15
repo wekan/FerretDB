@@ -142,7 +142,7 @@ func (h *Handler) execDelete(ctx context.Context, c backends.Collection, p *comm
 		return 0, lazyerrors.Error(err)
 	}
 
-	var ids []any
+	var deletion backends.DeleteAllParams
 	for {
 		var doc *types.Document
 
@@ -166,7 +166,11 @@ func (h *Handler) execDelete(ctx context.Context, c backends.Collection, p *comm
 			continue
 		}
 
-		ids = append(ids, must.NotFail(doc.Get("_id")))
+		if q.DeleteByRecordID {
+			deletion.RecordIDs = append(deletion.RecordIDs, doc.RecordID())
+		} else {
+			deletion.IDs = append(deletion.IDs, must.NotFail(doc.Get("_id")))
+		}
 
 		if p.Limited {
 			break
@@ -176,11 +180,11 @@ func (h *Handler) execDelete(ctx context.Context, c backends.Collection, p *comm
 	// close read transaction before starting write transaction
 	q.Iter.Close()
 
-	if len(ids) == 0 {
+	if len(deletion.IDs) == 0 && len(deletion.RecordIDs) == 0 {
 		return 0, nil
 	}
 
-	d, err := c.DeleteAll(ctx, &backends.DeleteAllParams{IDs: ids})
+	d, err := c.DeleteAll(ctx, &deletion)
 	if err != nil {
 		return 0, lazyerrors.Error(err)
 	}

@@ -197,7 +197,16 @@ func (h *Handler) findAndModifyDocument(ctx context.Context, params *common.Find
 		}
 
 		if doc != nil {
-			if _, err = c.DeleteAll(ctx, &backends.DeleteAllParams{IDs: []any{must.NotFail(doc.Get("_id"))}}); err != nil {
+			queryRes.Iter.Close()
+
+			var deletion backends.DeleteAllParams
+			if queryRes.DeleteByRecordID {
+				deletion.RecordIDs = []int64{doc.RecordID()}
+			} else {
+				deletion.IDs = []any{must.NotFail(doc.Get("_id"))}
+			}
+
+			if _, err = c.DeleteAll(ctx, &deletion); err != nil {
 				return nil, lazyerrors.Error(err)
 			}
 			result.modified = 1

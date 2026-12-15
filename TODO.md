@@ -85,9 +85,10 @@ newest push, and the platforms each test image publishes from its registry.
 - **Time-series collections:** SQLite can persist time-series options in its
   collection catalog. The `create` handler validates the `timeseries`
   subdocument, and SQLite validates BSON date values on insert. Enable
-  time-series creation and metadata reporting, route deletes through SQLite's
-  independent measurement record IDs, enforce time-series write rules, and add
-  retention, time-aware storage and indexes. Verify collection metadata and query behavior against MongoDB.
+  time-series creation and metadata reporting, enforce time-series update rules,
+  and add retention, time-aware storage and indexes. SQLite routes `delete` and
+  `findAndModify` removal through matched measurement record IDs. Verify
+  collection metadata and query behavior against MongoDB.
 - **Multi-document transactions:** bind logical sessions to backend
   transactions. Cover commit, abort, isolation, retries and failure recovery
   on the storage backends.

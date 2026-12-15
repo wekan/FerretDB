@@ -106,6 +106,10 @@ type QueryParams struct {
 type QueryResult struct {
 	Iter types.DocumentsIterator
 
+	// DeleteByRecordID indicates that matched documents must be deleted by
+	// RecordID because their _id values need not be unique.
+	DeleteByRecordID bool
+
 	// Ordered is set when the backend applied QueryParams.OrderBy, in this
 	// sense: every document whose OrderBy fields are all simple values - missing,
 	// null, a number (not NaN or an infinity), a string, an ObjectID, a bool or a

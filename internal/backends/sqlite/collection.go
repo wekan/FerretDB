@@ -218,7 +218,8 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 	}
 
 	return &backends.QueryResult{
-		Iter: result,
+		Iter:             result,
+		DeleteByRecordID: meta.TimeSeries(),
 	}, nil
 }
 
