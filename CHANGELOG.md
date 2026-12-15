@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Allow aggregation `$sort` to order results by `score` or
+  `vectorSearchScore` metadata in descending order.
+
 - Add `$score` with optional sigmoid or min-max normalization, weighting,
   and score details metadata.
 

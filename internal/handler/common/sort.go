@@ -72,6 +72,16 @@ func NewDocumentSort(sortDoc *types.Document) (*DocumentSort, error) {
 
 	result := &DocumentSort{fields: make([]sortField, sortDoc.Len())}
 	for i, sortKey := range sortDoc.Keys() {
+		value := must.NotFail(sortDoc.Get(sortKey))
+		if metadata, ok := value.(*types.Document); ok {
+			keyword, err := parseSortMetadata(metadata)
+			if err != nil {
+				return nil, err
+			}
+			result.fields[i] = sortField{order: types.Descending, metadata: keyword}
+			continue
+		}
+
 		fields := strings.Split(sortKey, ".")
 		if sortKey != "$natural" {
 			for _, field := range fields {
@@ -85,7 +95,7 @@ func NewDocumentSort(sortDoc *types.Document) (*DocumentSort, error) {
 			}
 		}
 
-		sortType, err := GetSortType(sortKey, must.NotFail(sortDoc.Get(sortKey)))
+		sortType, err := GetSortType(sortKey, value)
 		if err != nil {
 			return nil, err
 		}
@@ -97,6 +107,43 @@ func NewDocumentSort(sortDoc *types.Document) (*DocumentSort, error) {
 	}
 
 	return result, nil
+}
+
+func parseSortMetadata(spec *types.Document) (string, error) {
+	if spec.Len() == 0 || spec.Command() != "$meta" {
+		return "", handlererrors.NewCommandErrorMsg(17312, "$meta is the only expression supported by $sort")
+	}
+	if spec.Len() != 1 {
+		return "", handlererrors.NewCommandErrorMsg(handlererrors.ErrFailedToParse, "Cannot have additional keys in a $meta sort specification")
+	}
+	keyword, _ := must.NotFail(spec.Get("$meta")).(string)
+	switch keyword {
+	case "score", "vectorSearchScore":
+		return keyword, nil
+	case "textScore", "randVal", "geoNearDistance", "searchScore":
+		return "", handlererrors.NewCommandErrorMsg(handlererrors.ErrNotImplemented, "Unsupported $meta sort: "+keyword)
+	default:
+		return "", handlererrors.NewCommandErrorMsg(31138, "Illegal $meta sort: "+types.FormatAnyValue(spec))
+	}
+}
+
+// ValidateAggregationSourceSort validates a sort considered for a collection
+// read. Such a sort has no upstream stage to provide transient metadata.
+func ValidateAggregationSourceSort(sortDoc *types.Document) (*types.Document, error) {
+	for _, key := range sortDoc.Keys() {
+		if _, ok := must.NotFail(sortDoc.Get(key)).(*types.Document); ok {
+			sort, err := NewDocumentSort(sortDoc)
+			if err != nil {
+				return nil, err
+			}
+			for _, field := range sort.fields {
+				if field.metadata != "" {
+					return nil, unavailableSortMetadata(field.metadata)
+				}
+			}
+		}
+	}
+	return ValidateSortDocument(sortDoc)
 }
 
 // ValidateSortDocument validates sort documents, and return

@@ -197,6 +197,11 @@ db.items.aggregate([
 ])
 ```
 
+Use `{ $sort: { relevance: { $meta: "score" }, _id: 1 } }` after `$score`
+to rank documents without adding a score field. The metadata key sorts
+in descending order. Here, `_id` breaks ties. Use `vectorSearchScore` in
+the same sort syntax to order by the original vector score.
+
 The optional details include the raw score and the final weighted score.
 The `minMaxScaler` mode reads the entire input before emitting results
 and returns zero when all input scores are equal.

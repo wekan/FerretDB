@@ -608,7 +608,7 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 			}
 		}
 
-		if sort, err = common.ValidateSortDocument(sort); err != nil {
+		if sort, err = common.ValidateAggregationSourceSort(sort); err != nil {
 			closer.Close()
 
 			var pathErr *types.PathError

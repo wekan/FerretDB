@@ -399,7 +399,7 @@ Related [issue](https://github.com/FerretDB/FerretDB/issues/1917).
 | `$set`               | ✅     | Alias of `$addFields` with the same output path validation. |
 | `$setWindowFields`   | ✅     | Supported |
 | `$skip`              | ✅    | Supported |
-| `$sort`              | ✅    | Dotted sort paths traverse arrays. Compound fields sharing an array use the same element. Parallel arrays and ambiguous numeric paths raise errors. |
+| `$sort`              | ✅    | Dotted sort paths traverse arrays. Compound fields sharing an array use the same element. Parallel arrays and ambiguous numeric paths raise errors. Supports descending `score` and `vectorSearchScore` metadata keys. |
 | `$sortByCount`       | ✅     | Supported |
 | `$unionWith`         | ✅     | Supported |
 | `$unset`             | ✅    | Uses exclusion projection rules for dotted paths, invalid names, and path collisions. |

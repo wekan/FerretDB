@@ -30,8 +30,9 @@ type DocumentSort struct {
 }
 
 type sortField struct {
-	path  []string
-	order types.SortType
+	path     []string
+	metadata string
+	order    types.SortType
 }
 
 type sortBranch struct {
@@ -45,11 +46,29 @@ type sortBranch struct {
 func (s *DocumentSort) Key(doc *types.Document) ([]any, error) {
 	branches := make([]sortBranch, len(s.fields))
 	for i, field := range s.fields {
+		if field.metadata != "" {
+			var value float64
+			var available bool
+			if field.metadata == "score" {
+				value, available = doc.Score()
+			} else {
+				value, available = doc.VectorSearchScore()
+			}
+			if !available {
+				return nil, unavailableSortMetadata(field.metadata)
+			}
+			branches[i] = sortBranch{value: value, done: true}
+			continue
+		}
 		branches[i] = sortBranch{value: doc, path: field.path}
 	}
 	key := make([]any, len(s.fields))
 	_, err := s.expand(branches, key, false)
 	return key, err
+}
+
+func unavailableSortMetadata(keyword string) error {
+	return handlererrors.NewCommandErrorMsg(40218, "query requires "+keyword+" metadata, but it is not available")
 }
 
 // Compare orders two keys produced by the same sort specification.

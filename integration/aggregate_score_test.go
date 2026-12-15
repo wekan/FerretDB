@@ -162,3 +162,83 @@ func TestAggregateScore(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateScoreMetadataSort(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	if setup.IsMongoDB(t) && !mongoVersionAtLeast(t, ctx, collection, 8, 3) {
+		t.Skip("requires a MongoDB release with score metadata sorting")
+	}
+	_, err := collection.InsertMany(ctx, []any{
+		bson.D{{"_id", int32(1)}, {"base", 10}, {"tie", bson.A{1, 5}}, {"embedding", bson.A{1, 0}}},
+		bson.D{{"_id", int32(2)}, {"base", 1}, {"tie", bson.A{0, 4}}, {"embedding", bson.A{-1, 0}}},
+		bson.D{{"_id", int32(3)}, {"base", 10}, {"tie", bson.A{0, 7}}, {"embedding", bson.A{0, 1}}},
+	})
+	require.NoError(t, err)
+
+	scoreSort := func(name string) bson.D { return bson.D{{"$meta", name}} }
+	sorted := func(t *testing.T, pipeline mongo.Pipeline) []int32 {
+		t.Helper()
+		cursor, err := collection.Aggregate(ctx, pipeline)
+		require.NoError(t, err)
+		var docs []bson.M
+		require.NoError(t, cursor.All(ctx, &docs))
+		ids := make([]int32, len(docs))
+		for i, doc := range docs {
+			require.NotContains(t, doc, "sortScore")
+			ids[i] = doc["_id"].(int32)
+		}
+		return ids
+	}
+
+	stage := bson.D{{"$score", bson.D{{"score", "$base"}}}}
+	// An ordinary array-valued tie breaker still uses BSON sort key selection.
+	mixed := bson.D{{"$sort", bson.D{{"sortScore", scoreSort("score")}, {"tie", 1}, {"_id", 1}}}}
+	require.Equal(t, []int32{3, 1}, sorted(t, mongo.Pipeline{
+		stage, mixed, bson.D{{"$limit", 2}},
+	}))
+	require.Equal(t, []int32{1, 3, 2}, sorted(t, mongo.Pipeline{
+		stage, bson.D{{"$sort", bson.D{{"$unusedAlias", scoreSort("score")}, {"_id", 1}}}},
+	}))
+
+	for _, tc := range []struct {
+		name     string
+		pipeline mongo.Pipeline
+		code     int32
+	}{
+		{"MissingMetadata", mongo.Pipeline{
+			bson.D{{"$match", bson.D{{"_id", -1}}}}, mixed,
+		}, 40218},
+		{"ExtraMetaFields", mongo.Pipeline{
+			stage, bson.D{{"$sort", bson.D{{"s", bson.D{{"$meta", "score"}, {"more", 1}}}}}},
+		}, 9},
+		{"NonSortMetadata", mongo.Pipeline{
+			stage, bson.D{{"$sort", bson.D{{"s", scoreSort("scoreDetails")}}}},
+		}, 31138},
+		{"NonMetaExpression", mongo.Pipeline{
+			stage, bson.D{{"$sort", bson.D{{"s", bson.D{{"$literal", 1}}}}}},
+		}, 17312},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := collection.Aggregate(ctx, tc.pipeline)
+			var commandError mongo.CommandError
+			require.ErrorAs(t, err, &commandError)
+			require.Equal(t, tc.code, commandError.Code)
+		})
+	}
+
+	t.Run("VectorScore", func(t *testing.T) {
+		if setup.IsMongoDB(t) {
+			t.Skip("requires a local vector search implementation")
+		}
+		vector := bson.D{{"$vectorSearch", bson.D{
+			{"path", "embedding"}, {"queryVector", bson.A{1, 0}}, {"exact", true}, {"limit", 3},
+		}}}
+		for _, name := range []string{"score", "vectorSearchScore"} {
+			require.Equal(t, []int32{1, 3, 2}, sorted(t, mongo.Pipeline{
+				vector, bson.D{{"$sort", bson.D{{"_id", -1}}}},
+				bson.D{{"$sort", bson.D{{"sortScore", scoreSort(name)}}}},
+			}))
+		}
+	})
+}
