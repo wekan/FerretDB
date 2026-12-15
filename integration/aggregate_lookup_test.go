@@ -548,3 +548,72 @@ func TestAggregateLookupPipelineByID(t *testing.T) {
 	require.Len(t, nested, 1)
 	require.EqualValues(t, 2, nested[0].(bson.M)["nReturned"])
 }
+
+// TestAggregateLookupLeadingIDMatch verifies correlated equality pushdown and
+// ensures matches that follow a document-changing stage are not pushed down.
+func TestAggregateLookupLeadingIDMatch(t *testing.T) {
+	t.Parallel()
+	ctx, local := setup.Setup(t)
+	foreign := local.Database().Collection(local.Name() + "_foreign")
+	t.Cleanup(func() { _ = foreign.Drop(ctx) })
+	_, err := foreign.InsertMany(ctx, []any{bson.D{{"_id", "a"}}, bson.D{{"_id", "b"}}, bson.D{{"_id", "unused"}}})
+	require.NoError(t, err)
+	_, err = local.InsertMany(ctx, []any{bson.D{{"key", "a"}}, bson.D{{"key", "a"}}, bson.D{{"key", "b"}}})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name       string
+		pipeline   bson.A
+		joined     []string
+		candidates int
+		optimized  bool
+	}{
+		{name: "Correlated", pipeline: bson.A{bson.D{{"$match", bson.D{{"$expr", bson.D{{"$eq", bson.A{"$$id", "$_id"}}}}}}}},
+			joined: []string{"a", "a", "b"}, candidates: 2, optimized: true},
+		{name: "Literal", pipeline: bson.A{bson.D{{"$match", bson.D{{"_id", bson.D{{"$eq", "b"}}}}}}},
+			joined: []string{"b", "b", "b"}, candidates: 1, optimized: true},
+		{name: "AfterSet", pipeline: bson.A{
+			bson.D{{"$set", bson.D{{"_id", "a"}}}},
+			bson.D{{"$match", bson.D{{"$expr", bson.D{{"$eq", bson.A{"$_id", "$$id"}}}}}}},
+		}, joined: []string{"a", "a", "a", "a", "a", "a"}, candidates: 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pipeline := bson.A{bson.D{{"$lookup", bson.D{
+				{"from", foreign.Name()}, {"as", "joined"}, {"let", bson.D{{"id", "$key"}}}, {"pipeline", tc.pipeline},
+			}}}}
+			cursor, err := local.Aggregate(ctx, pipeline)
+			require.NoError(t, err)
+			var rows []struct {
+				Joined []struct {
+					ID string `bson:"_id"`
+				}
+			}
+			require.NoError(t, cursor.All(ctx, &rows))
+			require.Len(t, rows, 3)
+			var joined []string
+			for _, row := range rows {
+				for _, match := range row.Joined {
+					joined = append(joined, match.ID)
+				}
+			}
+			require.ElementsMatch(t, tc.joined, joined)
+
+			if !setup.IsSQLite(t) {
+				return
+			}
+			cmd := bson.D{{"aggregate", local.Name()}, {"pipeline", pipeline}, {"cursor", bson.D{}}}
+			var plan struct{ Stages []bson.M }
+			err = local.Database().RunCommand(ctx, bson.D{{"explain", cmd}, {"verbosity", "executionStats"}}).Decode(&plan)
+			require.NoError(t, err)
+			require.Len(t, plan.Stages, 1)
+			lookup := plan.Stages[0]
+			if tc.optimized {
+				require.EqualValues(t, tc.candidates, lookup["nCandidatesRead"])
+				require.Equal(t, bson.A{"_id_"}, lookup["indexesUsed"])
+			} else {
+				require.EqualValues(t, tc.candidates, lookup["totalDocsExamined"])
+				require.EqualValues(t, 1, lookup["collectionScans"])
+			}
+		})
+	}
+}

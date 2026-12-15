@@ -527,7 +527,7 @@ func (l *Lookup) bindLookupDocuments(ctx context.Context, open foreignCollection
 	if stat != nil {
 		stat.LookupSource = new(aggregations.LookupSourceStats)
 	}
-	if l.documents == nil && l.foreignField == "_id" && (l.pipeline == nil || l.equality) {
+	if l.documents == nil && (l.foreignField == "_id" || l.matchID != nil) {
 		var all []*types.Document
 		loaded := false
 		cached := make(map[any][]*types.Document)

@@ -38,6 +38,7 @@ type Lookup struct {
 	inherited    *types.Document
 	outputPath   types.Path
 	readIDSource func(context.Context, *types.Document, *aggregations.LookupSourceStats) ([]*types.Document, error)
+	matchID      func(*types.Document) any
 }
 
 // newLookup creates a new $lookup stage for an equality join or a subpipeline.

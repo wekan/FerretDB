@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Push leading foreign `_id` matches into lookup storage reads.**
+  Literal equality and correlated `$expr` equality on string or ObjectID
+  values can use the foreign index. The subpipeline still runs its match.
+  by @xet7. Thanks to xet7.
+
 - **Use indexed foreign `_id` reads for equality lookups with subpipelines.**
   Cache candidates for up to 256 distinct string or ObjectID keys and
   evaluate the correlated pipeline separately for each outer document.

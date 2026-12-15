@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
@@ -110,7 +111,70 @@ func newPipelineLookup(spec *types.Document, from string) (*Lookup, error) {
 		}
 		lookup.equality = true
 	}
+	if from != "" {
+		lookup.matchID = lookupLeadingIDMatch(foreign.pipeline)
+	}
 	return lookup, nil
+}
+
+// lookupLeadingIDMatch recognizes a single leading equality predicate. The
+// original match still runs, including validation and expression comparisons.
+func lookupLeadingIDMatch(pipeline []any) func(*types.Document) any {
+	if len(pipeline) == 0 {
+		return nil
+	}
+	stage := pipeline[0].(*types.Document)
+	raw, _ := stage.Get("$match")
+	match, ok := raw.(*types.Document)
+	if !ok || match.Len() != 1 {
+		return nil
+	}
+	value, _ := match.Get("_id")
+	if op, ok := value.(*types.Document); ok && op.Len() == 1 {
+		value, _ = op.Get("$eq")
+	}
+	if isLookupID(value) {
+		return func(*types.Document) any { return value }
+	}
+
+	raw, _ = match.Get("$expr")
+	expr, ok := raw.(*types.Document)
+	if !ok || expr.Len() != 1 {
+		return nil
+	}
+	raw, _ = expr.Get("$eq")
+	args, ok := raw.(*types.Array)
+	if !ok || args.Len() != 2 {
+		return nil
+	}
+	left, right := must.NotFail(args.Get(0)), must.NotFail(args.Get(1))
+	if right == "$_id" {
+		left, right = right, left
+	}
+	if left != "$_id" {
+		return nil
+	}
+	if ref, ok := right.(string); ok && strings.HasPrefix(ref, "$$") {
+		return func(vars *types.Document) any {
+			value, _ := operators.EvaluateWithoutInput(ref, vars)
+			return value
+		}
+	}
+	if literal, ok := right.(*types.Document); ok && literal.Len() == 1 {
+		if literal.Has("$literal") || literal.Has("$const") {
+			value := must.NotFail(literal.Get(literal.Command()))
+			if isLookupID(value) {
+				return func(*types.Document) any { return value }
+			}
+		}
+	}
+	if text, ok := right.(string); ok && strings.HasPrefix(text, "$") {
+		return nil
+	}
+	if isLookupID(right) {
+		return func(*types.Document) any { return right }
+	}
+	return nil
 }
 
 func newForeignPipeline(from string, raw *types.Array) (foreignPipeline, error) {
@@ -264,8 +328,14 @@ func (l *Lookup) runLookupPipeline(ctx context.Context, doc *types.Document, sta
 		source, err = l.readSource(vars)
 	} else {
 		var filter *types.Document
-		if isLookupID(localValue) {
-			filter = must.NotFail(types.NewDocument("_id", localValue))
+		var id any
+		if l.equality && l.foreignField == "_id" && isLookupID(localValue) {
+			id = localValue
+		} else if l.matchID != nil {
+			id = l.matchID(vars)
+		}
+		if isLookupID(id) {
+			filter = must.NotFail(types.NewDocument("_id", id))
 		}
 		source, err = l.readIDSource(ctx, filter, lookupStats)
 	}
