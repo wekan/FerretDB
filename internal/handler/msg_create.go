@@ -61,13 +61,9 @@ func (h *Handler) MsgCreate(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 	}
 
 	images, _ := document.Get("changeStreamPreAndPostImages")
-	if _, isNull := images.(types.NullType); isNull {
-		images = nil
-	}
-	if images != nil {
-		if err := validateCreateChangeStreamImages(images); err != nil {
-			return nil, err
-		}
+	imageSetting, err := parseCreateChangeStreamImages(images)
+	if err != nil {
+		return nil, err
 	}
 
 	unimplementedFields := []string{
@@ -81,7 +77,7 @@ func (h *Handler) MsgCreate(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 		unimplementedFields = append(unimplementedFields, "expireAfterSeconds")
 	} else {
 		for _, option := range []string{"validator", "viewOn", "clusteredIndex", "changeStreamPreAndPostImages"} {
-			if document.Has(option) && (option != "changeStreamPreAndPostImages" || images != nil) {
+			if document.Has(option) && (option != "changeStreamPreAndPostImages" || imageSetting != nil) {
 				dbName, _ := document.Get("$db")
 				name, _ := document.Get("create")
 				msg := fmt.Sprintf("%s.%s: 'timeseries' is not allowed with '%s'", dbName, name, option)
@@ -115,7 +111,7 @@ func (h *Handler) MsgCreate(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 	}
 
 	params := backends.CreateCollectionParams{
-		Name: collectionName, TimeSeries: ts,
+		Name: collectionName, TimeSeries: ts, ChangeStreamImages: imageSetting,
 	}
 
 	var capped bool
@@ -222,24 +218,28 @@ func parseCappedSize(value any) (int64, error) {
 	}
 }
 
-// validateCreateChangeStreamImages checks the syntax of the collection image option.
-func validateCreateChangeStreamImages(value any) error {
+// parseCreateChangeStreamImages reads the optional collection image setting.
+func parseCreateChangeStreamImages(value any) (*bool, error) {
+	if _, isNull := value.(types.NullType); value == nil || isNull {
+		return nil, nil
+	}
 	const field = "create.changeStreamPreAndPostImages"
 	spec, ok := value.(*types.Document)
 	if !ok {
-		return handlererrors.NewCommandErrorMsg(handlererrors.ErrTypeMismatch, field+" must be an object")
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrTypeMismatch, field+" must be an object")
 	}
 	for _, key := range spec.Keys() {
 		if key != "enabled" {
-			return handlererrors.NewCommandErrorMsg(handlererrors.ErrFailedToParseInput, field+"."+key+" is an unknown field")
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrFailedToParseInput, field+"."+key+" is an unknown field")
 		}
 	}
 	enabled, _ := spec.Get("enabled")
 	if _, isNull := enabled.(types.NullType); enabled == nil || isNull {
-		return handlererrors.NewCommandErrorMsg(handlererrors.ErrMissingField, field+".enabled is required")
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrMissingField, field+".enabled is required")
 	}
-	if _, ok := enabled.(bool); !ok {
-		return handlererrors.NewCommandErrorMsg(handlererrors.ErrTypeMismatch, field+".enabled must be a boolean")
+	setting, ok := enabled.(bool)
+	if !ok {
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrTypeMismatch, field+".enabled must be a boolean")
 	}
-	return nil
+	return &setting, nil
 }

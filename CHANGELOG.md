@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Persist the collection image setting on SQLite and PostgreSQL and report
+  enabled settings in `listCollections`, including after a rename.
+
 - Validate `create.changeStreamPreAndPostImages` and its required boolean
   `enabled` field before creating a collection.
 

@@ -540,12 +540,13 @@ func (r *Registry) CollectionList(ctx context.Context, dbName string) ([]*Collec
 
 // CollectionCreateParams contains parameters for CollectionCreate.
 type CollectionCreateParams struct {
-	DBName          string
-	Name            string
-	CappedSize      int64
-	CappedDocuments int64
-	TimeSeries      backends.TimeSeriesOptions
-	_               struct{} // prevent unkeyed literals
+	ChangeStreamImages *bool
+	DBName             string
+	Name               string
+	CappedSize         int64
+	CappedDocuments    int64
+	TimeSeries         backends.TimeSeriesOptions
+	_                  struct{} // prevent unkeyed literals
 }
 
 // Capped returns true if capped collection creation is requested.
@@ -673,13 +674,14 @@ func (r *Registry) collectionCreate(ctx context.Context, params *CollectionCreat
 		}}
 	}
 	settings := Settings{
-		UUID:            uuid.NewString(),
-		CappedSize:      params.CappedSize,
-		CappedDocuments: params.CappedDocuments,
-		TimeSeries:      params.TimeSeries,
-		Indexes:         initialIndexes,
-		IndexFormat:     CurrentIndexFormat,
-		Storage:         storage,
+		UUID:               uuid.NewString(),
+		CappedSize:         params.CappedSize,
+		CappedDocuments:    params.CappedDocuments,
+		ChangeStreamImages: params.ChangeStreamImages,
+		TimeSeries:         params.TimeSeries,
+		Indexes:            initialIndexes,
+		IndexFormat:        CurrentIndexFormat,
+		Storage:            storage,
 	}
 	q := fmt.Sprintf("INSERT INTO %q (name, table_name, settings) VALUES (?, ?, ?)", metadataTableName)
 	if err = db.InTransaction(ctx, func(tx *fsql.Tx) error {

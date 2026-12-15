@@ -108,6 +108,7 @@ type CollectionInfo struct {
 	UUID                 string
 	CappedSize           int64
 	CappedDocuments      int64
+	ChangeStreamImages   *bool
 	TimeSeries           *TimeSeriesOptions
 	TimeSeriesTTLIndexes bool
 	TimeSeriesBucket     bool
@@ -157,11 +158,12 @@ func (dbc *databaseContract) ListCollections(ctx context.Context, params *ListCo
 
 // CreateCollectionParams represents the parameters of Database.CreateCollection method.
 type CreateCollectionParams struct {
-	Name            string
-	CappedSize      int64
-	CappedDocuments int64
-	TimeSeries      *TimeSeriesOptions
-	_               struct{} // prevent unkeyed literals
+	ChangeStreamImages *bool
+	Name               string
+	CappedSize         int64
+	CappedDocuments    int64
+	TimeSeries         *TimeSeriesOptions
+	_                  struct{} // prevent unkeyed literals
 }
 
 // Capped returns true if capped collection creation is requested.

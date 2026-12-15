@@ -85,10 +85,11 @@ func (db *database) ListCollections(ctx context.Context, params *backends.ListCo
 
 	for i, c := range list {
 		res[i] = backends.CollectionInfo{
-			Name:            c.Name,
-			UUID:            c.UUID,
-			CappedSize:      c.CappedSize,
-			CappedDocuments: c.CappedDocuments,
+			Name:               c.Name,
+			UUID:               c.UUID,
+			CappedSize:         c.CappedSize,
+			CappedDocuments:    c.CappedDocuments,
+			ChangeStreamImages: c.ChangeStreamImages,
 		}
 	}
 
@@ -100,10 +101,11 @@ func (db *database) ListCollections(ctx context.Context, params *backends.ListCo
 // CreateCollection implements backends.Database interface.
 func (db *database) CreateCollection(ctx context.Context, params *backends.CreateCollectionParams) error {
 	created, err := db.r.CollectionCreate(ctx, &metadata.CollectionCreateParams{
-		DBName:          db.name,
-		Name:            params.Name,
-		CappedSize:      params.CappedSize,
-		CappedDocuments: params.CappedDocuments,
+		DBName:             db.name,
+		Name:               params.Name,
+		CappedSize:         params.CappedSize,
+		CappedDocuments:    params.CappedDocuments,
+		ChangeStreamImages: params.ChangeStreamImages,
 	})
 	if err != nil {
 		return lazyerrors.Error(err)

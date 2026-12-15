@@ -75,10 +75,11 @@ func (db *database) ListCollections(ctx context.Context, params *backends.ListCo
 	res = make([]backends.CollectionInfo, len(list))
 	for i, c := range list {
 		res[i] = backends.CollectionInfo{
-			Name:            c.Name,
-			UUID:            c.Settings.UUID,
-			CappedSize:      c.Settings.CappedSize,
-			CappedDocuments: c.Settings.CappedDocuments,
+			Name:               c.Name,
+			UUID:               c.Settings.UUID,
+			CappedSize:         c.Settings.CappedSize,
+			CappedDocuments:    c.Settings.CappedDocuments,
+			ChangeStreamImages: c.Settings.ChangeStreamImages,
 		}
 		if c.TimeSeries() {
 			res[i].TimeSeries = &c.Settings.TimeSeries
@@ -119,10 +120,11 @@ func (db *database) SupportsTimeSeries() bool { return true }
 // CreateCollection implements backends.Database interface.
 func (db *database) CreateCollection(ctx context.Context, params *backends.CreateCollectionParams) error {
 	create := &metadata.CollectionCreateParams{
-		DBName:          db.name,
-		Name:            params.Name,
-		CappedSize:      params.CappedSize,
-		CappedDocuments: params.CappedDocuments,
+		DBName:             db.name,
+		Name:               params.Name,
+		CappedSize:         params.CappedSize,
+		CappedDocuments:    params.CappedDocuments,
+		ChangeStreamImages: params.ChangeStreamImages,
 	}
 	if params.TimeSeries != nil {
 		create.TimeSeries = *params.TimeSeries

@@ -102,6 +102,9 @@ func (h *Handler) MsgListCollections(connCtx context.Context, msg *wire.OpMsg) (
 					"name", "_id_",
 				)))
 
+				if collection.ChangeStreamImages != nil && *collection.ChangeStreamImages {
+					options.Set("changeStreamPreAndPostImages", must.NotFail(types.NewDocument("enabled", true)))
+				}
 				if collection.Capped() {
 					options.Set("capped", true)
 				}

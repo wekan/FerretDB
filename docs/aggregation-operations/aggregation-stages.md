@@ -451,9 +451,10 @@ old name, the lookup can return a matching document from that collection.
 Use `fullDocument: "whenAvailable"` for its recorded post-image or
 `fullDocumentBeforeChange: "whenAvailable"` for its recorded pre-image. On
 SQLite and PostgreSQL, images come from the watch journal. The `create`
-option `changeStreamPreAndPostImages` accepts `{ enabled: true }` or
-`{ enabled: false }`. Per-collection image settings and `collMod` toggling
-are pending.
+option `changeStreamPreAndPostImages` accepts and stores `{ enabled: true }`
+or `{ enabled: false }`. `listCollections` exposes the option when enabled.
+The stored setting does not yet change the images returned by a watch.
+Toggling the setting with `collMod` is also pending.
 `resumeAfter` and `startAfter` both resume after a token from the same
 collection incarnation. `startAtOperationTime` selects events at or after
 a timestamp, such as a prior event's `clusterTime`. Use one starting option

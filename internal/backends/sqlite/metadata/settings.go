@@ -26,13 +26,14 @@ import (
 
 // Settings represents collection settings.
 type Settings struct {
-	UUID            string                     `json:"uuid"`
-	JournalID       string                     `json:"journalID,omitempty"`
-	Indexes         []IndexInfo                `json:"indexes"`
-	CappedSize      int64                      `json:"cappedSize"`
-	CappedDocuments int64                      `json:"cappedDocuments"`
-	TimeSeries      backends.TimeSeriesOptions `json:"timeseries,omitzero"`
-	IndexFormat     int                        `json:"indexFormat,omitempty"`
+	ChangeStreamImages *bool                      `json:"changeStreamImages,omitempty"`
+	UUID               string                     `json:"uuid"`
+	JournalID          string                     `json:"journalID,omitempty"`
+	Indexes            []IndexInfo                `json:"indexes"`
+	CappedSize         int64                      `json:"cappedSize"`
+	CappedDocuments    int64                      `json:"cappedDocuments"`
+	TimeSeries         backends.TimeSeriesOptions `json:"timeseries,omitzero"`
+	IndexFormat        int                        `json:"indexFormat,omitempty"`
 	// Storage is StorageJSONB when the documents are stored as SQLite JSONB
 	// (storage.go), empty for the sjson text every older table holds.
 	Storage string `json:"storage,omitempty"`
@@ -132,14 +133,15 @@ func (s Settings) deepCopy() Settings {
 	}
 
 	return Settings{
-		UUID:            s.UUID,
-		JournalID:       s.JournalID,
-		Indexes:         indexes,
-		CappedSize:      s.CappedSize,
-		CappedDocuments: s.CappedDocuments,
-		TimeSeries:      s.TimeSeries,
-		IndexFormat:     s.IndexFormat,
-		Storage:         s.Storage,
+		UUID:               s.UUID,
+		JournalID:          s.JournalID,
+		Indexes:            indexes,
+		CappedSize:         s.CappedSize,
+		CappedDocuments:    s.CappedDocuments,
+		ChangeStreamImages: s.ChangeStreamImages,
+		TimeSeries:         s.TimeSeries,
+		IndexFormat:        s.IndexFormat,
+		Storage:            s.Storage,
 	}
 }
 

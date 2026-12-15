@@ -42,13 +42,14 @@ const (
 // Collection value should be immutable to avoid data races.
 // Use [deepCopy] to replace the whole value instead of modifying fields of existing value.
 type Collection struct {
-	Name            string
-	UUID            string
-	JournalID       string
-	TableName       string
-	Indexes         Indexes
-	CappedSize      int64
-	CappedDocuments int64
+	ChangeStreamImages *bool
+	Name               string
+	UUID               string
+	JournalID          string
+	TableName          string
+	Indexes            Indexes
+	CappedSize         int64
+	CappedDocuments    int64
 }
 
 func (c *Collection) changeJournalID() string {
@@ -65,13 +66,14 @@ func (c *Collection) deepCopy() *Collection {
 	}
 
 	return &Collection{
-		Name:            c.Name,
-		UUID:            c.UUID,
-		JournalID:       c.JournalID,
-		TableName:       c.TableName,
-		Indexes:         c.Indexes.deepCopy(),
-		CappedSize:      c.CappedSize,
-		CappedDocuments: c.CappedDocuments,
+		Name:               c.Name,
+		UUID:               c.UUID,
+		JournalID:          c.JournalID,
+		TableName:          c.TableName,
+		Indexes:            c.Indexes.deepCopy(),
+		CappedSize:         c.CappedSize,
+		CappedDocuments:    c.CappedDocuments,
+		ChangeStreamImages: c.ChangeStreamImages,
 	}
 }
 
@@ -131,6 +133,9 @@ func (c *Collection) marshal() *types.Document {
 	if c.JournalID != "" {
 		doc.Set("journalID", c.JournalID)
 	}
+	if c.ChangeStreamImages != nil {
+		doc.Set("changeStreamImages", *c.ChangeStreamImages)
+	}
 	return doc
 }
 
@@ -169,6 +174,11 @@ func (c *Collection) unmarshal(doc *types.Document) error {
 
 	journal, _ := doc.Get("journalID")
 	c.JournalID, _ = journal.(string)
+	c.ChangeStreamImages = nil
+	if v, _ := doc.Get("changeStreamImages"); v != nil {
+		enabled := v.(bool)
+		c.ChangeStreamImages = &enabled
+	}
 
 	if v, _ := doc.Get("cappedSize"); v != nil {
 		c.CappedSize = v.(int64)

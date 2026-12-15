@@ -2024,3 +2024,51 @@ func TestAggregateChangeStreamImageOptionValidation(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateChangeStreamImageCollectionOptions(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires native change streams")
+	}
+	ctx, items := setup.Setup(t)
+	db := items.Database()
+	for _, tc := range []struct {
+		name    string
+		enabled bool
+	}{
+		{"enabled", true},
+		{"disabled", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			settings := bson.M{"enabled": tc.enabled}
+			require.NoError(t, db.RunCommand(ctx, bson.D{
+				{"create", tc.name}, {"changeStreamPreAndPostImages", settings},
+			}).Err())
+			read := func(name string) bson.M {
+				t.Helper()
+				specs, err := db.ListCollectionSpecifications(ctx, bson.M{"name": name})
+				require.NoError(t, err)
+				require.Len(t, specs, 1)
+				var opts bson.M
+				require.NoError(t, bson.Unmarshal(specs[0].Options, &opts))
+				return opts
+			}
+			check := func(name string) {
+				t.Helper()
+				opts := read(name)
+				if tc.enabled {
+					require.Equal(t, settings, opts["changeStreamPreAndPostImages"])
+				} else {
+					require.NotContains(t, opts, "changeStreamPreAndPostImages")
+				}
+			}
+			check(tc.name)
+			target := tc.name + "_renamed"
+			require.NoError(t, db.Client().Database("admin").RunCommand(ctx, bson.D{
+				{"renameCollection", db.Name() + "." + tc.name},
+				{"to", db.Name() + "." + target},
+			}).Err())
+			check(target)
+		})
+	}
+}

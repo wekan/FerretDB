@@ -516,11 +516,12 @@ func (r *Registry) CollectionList(ctx context.Context, dbName string) ([]*Collec
 
 // CollectionCreateParams contains parameters for CollectionCreate.
 type CollectionCreateParams struct {
-	DBName          string
-	Name            string
-	CappedSize      int64
-	CappedDocuments int64
-	_               struct{} // prevent unkeyed literals
+	ChangeStreamImages *bool
+	DBName             string
+	Name               string
+	CappedSize         int64
+	CappedDocuments    int64
+	_                  struct{} // prevent unkeyed literals
 }
 
 // Capped returns true if capped collection creation is requested.
@@ -593,11 +594,12 @@ func (r *Registry) collectionCreate(ctx context.Context, p *pgxpool.Pool, params
 	}
 
 	c := &Collection{
-		Name:            collectionName,
-		UUID:            uuid.NewString(),
-		TableName:       tableName,
-		CappedSize:      params.CappedSize,
-		CappedDocuments: params.CappedDocuments,
+		Name:               collectionName,
+		UUID:               uuid.NewString(),
+		TableName:          tableName,
+		CappedSize:         params.CappedSize,
+		CappedDocuments:    params.CappedDocuments,
+		ChangeStreamImages: params.ChangeStreamImages,
 	}
 
 	q := fmt.Sprintf(`CREATE TABLE %s (`, pgx.Identifier{dbName, tableName}.Sanitize())
