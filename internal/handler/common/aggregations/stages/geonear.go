@@ -482,8 +482,7 @@ func sphereAngle(a, b geoPoint) float64 {
 
 var _ aggregations.Stage = (*geoNear)(nil)
 
-// BindForeignDocuments loads lookup and union sources. A union that starts
-// with vector search opens its ranked source on demand.
+// BindForeignDocuments prefetches lookup sources and binds readers for unions.
 func BindForeignDocuments(ctx context.Context, pipeline []aggregations.Stage, stats []aggregations.StageExecutionStats, open func(context.Context, string, *VectorSearch, bool) (*backends.QueryResult, error)) error {
 	fetch := func(ctx context.Context, name string, stats *aggregations.LookupSourceStats) ([]*types.Document, error) {
 		result, err := open(ctx, name, nil, stats != nil)
@@ -520,20 +519,13 @@ func BindForeignDocuments(ctx context.Context, pipeline []aggregations.Stage, st
 				}
 				continue
 			}
-			if search := FirstVectorSearch(s.pipeline); search != nil {
-				s.openVectorSource = func(ctx context.Context) (types.DocumentsIterator, error) {
-					result, err := open(ctx, s.Coll(), search, false)
-					if err != nil {
-						return nil, err
-					}
-					return result.Iter, nil
-				}
-			} else {
-				docs, err := fetch(ctx, s.Coll(), nil)
+			search := FirstVectorSearch(s.pipeline)
+			s.openSource = func(ctx context.Context) (types.DocumentsIterator, error) {
+				result, err := open(ctx, s.Coll(), search, false)
 				if err != nil {
-					return err
+					return nil, err
 				}
-				s.SetFromDocuments(docs)
+				return result.Iter, nil
 			}
 			var nested []aggregations.StageExecutionStats
 			if stat != nil && len(s.pipeline) != 0 {

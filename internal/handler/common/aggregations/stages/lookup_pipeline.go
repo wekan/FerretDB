@@ -276,21 +276,28 @@ func (p *foreignPipeline) readSource(vars *types.Document) ([]*types.Document, e
 	return p.fromDocs, nil
 }
 
-func (p *foreignPipeline) runUnion(ctx context.Context, vars *types.Document, stats *aggregations.StageExecutionStats) ([]*types.Document, error) {
+func (p *foreignPipeline) runUnion(ctx context.Context, closer *iterator.MultiCloser, vars *types.Document, stats *aggregations.StageExecutionStats) (types.DocumentsIterator, error) {
 	start := time.Now()
 	source, err := p.readSource(vars)
 	if err != nil {
 		return nil, err
 	}
-	docs := make([]*types.Document, len(source))
-	for i, doc := range source {
-		docs[i] = doc.DeepCopy()
-	}
+	i := 0
+	var iter types.DocumentsIterator = iterator.ForFunc(func() (struct{}, *types.Document, error) {
+		if i >= len(source) {
+			return struct{}{}, nil, iterator.ErrIteratorDone
+		}
+		doc := source[i].DeepCopy()
+		i++
+		return struct{}{}, doc, nil
+	})
+	closer.Add(iter)
 	pipelineStats, sourceStats := p.executionStats(stats)
 	if sourceStats != nil {
 		sourceStats.Elapsed += time.Since(start)
+		iter = sourceStats.MeasureOutput(iter)
 	}
-	return p.run(ctx, docs, vars, pipelineStats, sourceStats)
+	return p.process(ctx, iter, closer, vars, pipelineStats)
 }
 
 // executionStats keeps the same counters across repeated foreign pipeline invocations.
@@ -348,16 +355,12 @@ func (p *foreignPipeline) process(ctx context.Context, iter types.DocumentsItera
 			if stageStats != nil {
 				unionStats = &stageStats[0]
 			}
-			var err error
-			iter, err = unionDocuments(iter, closer, func() ([]*types.Document, error) {
+			iter = unionDocuments(ctx, iter, closer, unionStats, func(branch *iterator.MultiCloser) (types.DocumentsIterator, error) {
 				union := *child.union
 				union.graphSource = p.graphSource
 				union.allowDiskUse = p.allowDiskUse
-				return union.runUnion(ctx, vars, unionStats)
+				return union.runUnion(ctx, branch, vars, unionStats)
 			})
-			if err != nil {
-				return nil, err
-			}
 			if unionStats != nil {
 				unionStats.Elapsed += time.Since(start)
 				iter = unionStats.MeasureOutput(iter)

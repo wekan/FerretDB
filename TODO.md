@@ -30,8 +30,9 @@ newest push, and the platforms each test image publishes from its registry.
 - **Explain parity:** add backend scan counters and candidate-plan statistics
   for `find`, `count`, and `distinct`. Add indexed foreign reads for `$lookup` and report their index usage.
   Unfiltered prefetches report foreign document and collection scan counts
-  once per lookup. Assess lazy `$unionWith` execution and add
-  MongoDB-compatible expanded stage plans for collectionless aggregation.
+  once per lookup. Defer foreign prefetches inside skipped scoped
+  `$unionWith` branches. Add MongoDB-compatible expanded stage plans for
+  collectionless aggregation.
   Validate `$merge` collation locales in explain. Verify planner output and
   add storage-level scan counters for dry-run writes across backends.
 - **Regex parity:** verify remaining PCRE syntax, Unicode semantics, and

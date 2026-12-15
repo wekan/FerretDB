@@ -19,6 +19,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/mongo/options"
 
 	"github.com/FerretDB/FerretDB/integration/setup"
 )
@@ -185,4 +186,34 @@ func TestAggregateUnionWith(t *testing.T) {
 			})
 		}
 	})
+}
+
+// TestAggregateUnionWithLazyBranch makes a runtime error observable only when the branch is read.
+func TestAggregateUnionWithLazyBranch(t *testing.T) {
+	t.Parallel()
+	ctx, local := setup.Setup(t)
+	foreign := local.Database().Collection(local.Name() + "_foreign")
+	t.Cleanup(func() { _ = foreign.Drop(ctx) })
+	_, err := local.InsertOne(ctx, bson.D{{"n", 1}})
+	require.NoError(t, err)
+	_, err = foreign.InsertOne(ctx, bson.D{{"n", 0}})
+	require.NoError(t, err)
+
+	pipeline := bson.A{bson.D{{"$unionWith", bson.D{
+		{"coll", foreign.Name()},
+		{"pipeline", bson.A{bson.D{{"$project", bson.D{{"quotient", bson.D{{"$divide", bson.A{1, "$n"}}}}}}}}},
+	}}}}
+	limited, err := local.Aggregate(ctx, append(pipeline, bson.D{{"$limit", 1}}))
+	require.NoError(t, err)
+	var docs []bson.M
+	require.NoError(t, limited.All(ctx, &docs))
+	require.Len(t, docs, 1)
+	require.EqualValues(t, 1, docs[0]["n"])
+
+	cursor, err := local.Aggregate(ctx, pipeline, options.Aggregate().SetBatchSize(1))
+	require.NoError(t, err)
+	defer cursor.Close(ctx)
+	require.True(t, cursor.Next(ctx), cursor.Err())
+	require.False(t, cursor.Next(ctx))
+	require.ErrorContains(t, cursor.Err(), "divide by zero")
 }

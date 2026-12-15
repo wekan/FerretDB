@@ -717,7 +717,7 @@ func aggregateStageReport(pipeline *types.Array, stats []aggregations.StageExecu
 				branches.Set(name, aggregateStageReport(branch, stat.FacetBranches[name]))
 			}
 		}
-		if stat.Pipeline != nil {
+		if stat.Pipeline != nil && (!spec.Has("$unionWith") || stat.UnionStarted) {
 			nested := must.NotFail(spec.Get(spec.Keys()[0])).(*types.Document)
 			branch := must.NotFail(nested.Get("pipeline")).(*types.Array)
 			nested.Set("pipeline", aggregateStageReport(branch, stat.Pipeline))

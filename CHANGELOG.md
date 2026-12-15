@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Stream `$unionWith` and start subpipelines on demand.**
+  A downstream limit can skip or stop reading a union branch. Explain
+  reports subpipeline execution statistics only when the branch starts.
+  by @xet7. Thanks to xet7.
+
 - **Support `$facet` inside scoped `$lookup` pipelines.**
   Branches inherit lookup variables, bind their own foreign collections,
   and accumulate per-stage explain statistics across correlated invocations.

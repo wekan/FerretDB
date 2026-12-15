@@ -43,6 +43,7 @@ type LookupSourceStats struct {
 
 // StageExecutionStats measures consumed output and elapsed time for one stage.
 type StageExecutionStats struct {
+	UnionStarted  bool
 	LookupSource  *LookupSourceStats
 	Returned      int64
 	Elapsed       time.Duration

@@ -16,6 +16,7 @@ package stages
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
@@ -51,17 +52,15 @@ var unionWithDisallowedStages = map[string]struct{}{
 // the `coll` collection; if a `pipeline` is present, those documents are first run through the
 // sub-pipeline.
 //
-// The command binds the collection source before Process runs. Ordinary
-// union sources are pre-fetched. A vector-search source is opened on demand.
+// The command binds a collection reader before Process runs. The reader opens
+// after upstream input is exhausted and downstream requests more output.
 type UnionWith struct {
 	coll     string
 	pipeline []aggregations.Stage
 	inline   *foreignPipeline
 	vars     *types.Document
 
-	// fromDocs holds all documents of the `coll` collection, injected via SetFromDocuments.
-	fromDocs         []*types.Document
-	openVectorSource func(context.Context) (types.DocumentsIterator, error)
+	openSource func(context.Context) (types.DocumentsIterator, error)
 }
 
 // newUnionWith creates a new $unionWith stage.
@@ -186,11 +185,6 @@ func (u *UnionWith) Coll() string {
 	return u.coll
 }
 
-// SetFromDocuments injects the pre-fetched documents of the `coll` collection.
-func (u *UnionWith) SetFromDocuments(docs []*types.Document) {
-	u.fromDocs = docs
-}
-
 // Process implements Stage interface.
 func (u *UnionWith) Process(ctx context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser) (types.DocumentsIterator, error) { //nolint:lll // for readability
 	return u.ProcessWithStats(ctx, iter, closer, nil)
@@ -198,68 +192,66 @@ func (u *UnionWith) Process(ctx context.Context, iter types.DocumentsIterator, c
 
 // ProcessWithStats records execution measurements for the union subpipeline.
 func (u *UnionWith) ProcessWithStats(ctx context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser, stats *aggregations.StageExecutionStats) (types.DocumentsIterator, error) {
-	return unionDocuments(iter, closer, func() ([]*types.Document, error) {
+	out := unionDocuments(ctx, iter, closer, stats, func(branch *iterator.MultiCloser) (types.DocumentsIterator, error) {
 		if u.inline != nil {
-			return u.inline.runUnion(ctx, u.vars, stats)
+			return u.inline.runUnion(ctx, branch, u.vars, stats)
 		}
 
-		var subIter types.DocumentsIterator
-		if u.openVectorSource != nil {
-			source, err := u.openVectorSource(ctx)
+		var source types.DocumentsIterator
+		if u.openSource == nil {
+			source = iterator.Values(iterator.ForSlice([]*types.Document(nil)))
+		} else {
+			var err error
+			source, err = u.openSource(ctx)
 			if err != nil {
 				return nil, err
 			}
-			defer source.Close()
-			subIter = source
-		} else {
-			// A sub-pipeline can mutate documents, so copy the injected slice's values.
-			unionDocs := make([]*types.Document, len(u.fromDocs))
-			for i, doc := range u.fromDocs {
-				if err := ctx.Err(); err != nil {
-					return nil, err
-				}
-				unionDocs[i] = doc.DeepCopy()
-			}
-			if len(u.pipeline) == 0 {
-				return unionDocs, nil
-			}
-			subIter = iterator.Values(iterator.ForSlice(unionDocs))
-			closer.Add(subIter)
 		}
+		branch.Add(source)
 
 		var measured []aggregations.StageExecutionStats
-		if stats != nil {
+		if stats != nil && len(u.pipeline) != 0 {
 			if stats.Pipeline == nil {
 				stats.Pipeline = make([]aggregations.StageExecutionStats, len(u.pipeline))
 			}
 			measured = stats.Pipeline
 		}
-		subIter, err := aggregations.ProcessPipelineWithStats(ctx, subIter, closer, u.pipeline, measured)
-		if err != nil {
-			return nil, err
-		}
-		return iterator.ConsumeValues(subIter)
+		return aggregations.ProcessPipelineWithStats(ctx, source, branch, u.pipeline, measured)
 	})
+	return out, nil
 }
 
-func unionDocuments(iter types.DocumentsIterator, closer *iterator.MultiCloser, readUnion func() ([]*types.Document, error)) (types.DocumentsIterator, error) {
-	docs, err := iterator.ConsumeValues(iter)
-	if err != nil {
-		return nil, lazyerrors.Error(err)
-	}
-	unionDocs, err := readUnion()
-	if err != nil {
-		return nil, lazyerrors.Error(err)
-	}
-
-	out := make([]*types.Document, 0, len(docs)+len(unionDocs))
-	out = append(out, docs...)
-	out = append(out, unionDocs...)
-
-	resIter := iterator.Values(iterator.ForSlice(out))
-	closer.Add(resIter)
-
-	return resIter, nil
+// unionDocuments drains upstream first, then opens and streams the branch.
+func unionDocuments(ctx context.Context, upstream types.DocumentsIterator, closer *iterator.MultiCloser, stats *aggregations.StageExecutionStats, open func(*iterator.MultiCloser) (types.DocumentsIterator, error)) types.DocumentsIterator {
+	branch := iterator.NewMultiCloser()
+	var downstream types.DocumentsIterator
+	var openErr error
+	iter := iterator.ForFunc(func() (struct{}, *types.Document, error) {
+		if err := ctx.Err(); err != nil {
+			return struct{}{}, nil, err
+		}
+		if upstream != nil {
+			key, doc, err := upstream.Next()
+			if !errors.Is(err, iterator.ErrIteratorDone) {
+				return key, doc, err
+			}
+			upstream = nil
+			if stats != nil {
+				stats.UnionStarted = true
+			}
+			downstream, openErr = open(branch)
+		}
+		if openErr != nil {
+			return struct{}{}, nil, openErr
+		}
+		return downstream.Next()
+	})
+	out := iterator.WithClose(iter, func() {
+		iter.Close()
+		branch.Close()
+	})
+	closer.Add(out)
+	return out
 }
 
 // check interfaces

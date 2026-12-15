@@ -550,12 +550,12 @@ func TestExplainUnionExecutionStats(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			for _, limit := range []bool{false, true} {
+			for _, limit := range []int{0, 1, 2} {
 				pipeline := bson.A{bson.D{{"$unionWith", tc.spec}}}
 				want := int64(2)
-				if limit {
-					pipeline = append(pipeline, bson.D{{"$limit", 1}})
-					want = 1
+				if limit != 0 {
+					pipeline = append(pipeline, bson.D{{"$limit", limit}})
+					want = int64(limit)
 				}
 				command := bson.D{{"aggregate", collection.Name()}, {"pipeline", pipeline}, {"cursor", bson.D{}}}
 				var res struct {
@@ -578,7 +578,7 @@ func TestExplainUnionExecutionStats(t *testing.T) {
 					nested := stage.Union.Pipeline
 					require.NotEmpty(t, nested)
 					last := nested[len(nested)-1]
-					if setup.IsMongoDB(t) && limit {
+					if limit == 1 {
 						require.NotContains(t, last, "nReturned")
 					} else {
 						require.EqualValues(t, 1, last["nReturned"])
@@ -587,7 +587,14 @@ func TestExplainUnionExecutionStats(t *testing.T) {
 					if !setup.IsMongoDB(t) && tc.inline {
 						require.Len(t, nested, 2)
 						require.Contains(t, nested[0], "$documents")
-						require.EqualValues(t, 2, nested[0]["nReturned"])
+						switch limit {
+						case 0:
+							require.EqualValues(t, 2, nested[0]["nReturned"])
+						case 1:
+							require.NotContains(t, nested[0], "nReturned")
+						case 2:
+							require.EqualValues(t, 1, nested[0]["nReturned"])
+						}
 					}
 				}
 				require.True(t, found)
