@@ -395,3 +395,53 @@ func TestAggregateSetField(t *testing.T) {
 		})
 	}
 }
+
+// TestAggregateToUUID covers MongoDB 8.0 UUID conversions.
+func TestAggregateToUUID(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	const text = "0e3b9063-8ABD-4eb3-9f9f-f4c59fd30a60"
+	binary := primitive.Binary{Subtype: 4, Data: []byte{
+		0x0e, 0x3b, 0x90, 0x63, 0x8a, 0xbd, 0x4e, 0xb3,
+		0x9f, 0x9f, 0xf4, 0xc5, 0x9f, 0xd3, 0x0a, 0x60,
+	}}
+	_, err := collection.InsertOne(ctx, bson.D{{"_id", "doc"}, {"uuid", text}, {"binary", binary}})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name  string
+		input any
+		want  any
+		code  int32
+	}{
+		{name: "Constant", input: text, want: binary},
+		{name: "Field", input: "$uuid", want: binary},
+		{name: "Missing", input: "$missing"},
+		{name: "Null"},
+		{name: "Malformed", input: "invalid", code: 241},
+		{name: "Undashed", input: "0e3b90638abd4eb39f9ff4c59fd30a60", code: 241},
+		{name: "Number", input: int32(7), code: 241},
+		{name: "Binary", input: "$binary", want: binary},
+		{name: "GenericBinary", input: primitive.Binary{Subtype: 0, Data: binary.Data}, want: binary},
+		{name: "ShortBinary", input: primitive.Binary{Subtype: 0, Data: []byte{1}}, want: primitive.Binary{Subtype: 4, Data: []byte{1}}},
+		{name: "LegacyBinary", input: primitive.Binary{Subtype: 3, Data: binary.Data}, want: binary},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cursor, err := collection.Aggregate(ctx, bson.A{
+				bson.D{{"$project", bson.D{{"_id", 0}, {"r", bson.D{{"$toUUID", tc.input}}}}}},
+			})
+			var res []bson.D
+			if err == nil {
+				err = cursor.All(ctx, &res)
+			}
+			if tc.code != 0 {
+				var cmdErr mongo.CommandError
+				require.ErrorAs(t, err, &cmdErr)
+				require.Equal(t, tc.code, cmdErr.Code)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, []bson.D{{{"r", tc.want}}}, res)
+		})
+	}
+}

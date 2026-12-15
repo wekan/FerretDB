@@ -241,7 +241,7 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 		"$allElementsTrue", "$anyElementTrue", "$arrayElemAt", "$concatArrays", "$in", "$indexOfArray",
 		"$range", "$reverseArray", "$setDifference", "$setIntersection", "$setIsSubset", "$setUnion", "$slice",
 		"$arrayToObject", "$mergeObjects", "$objectToArray", "$min", "$max",
-		"$convert", "$toBool", "$toDate", "$toDouble", "$toInt", "$toLong", "$toObjectId", "$toString",
+		"$convert", "$toBool", "$toDate", "$toDouble", "$toInt", "$toLong", "$toObjectId", "$toString", "$toUUID",
 		"$concat", "$indexOfBytes", "$indexOfCP", "$ltrim", "$rtrim", "$split", "$strcasecmp",
 		"$strLenBytes", "$strLenCP", "$substr", "$substrBytes", "$substrCP", "$toLower", "$toUpper", "$trim",
 		"$dateAdd", "$dateDiff", "$dateSubtract", "$dateTrunc",

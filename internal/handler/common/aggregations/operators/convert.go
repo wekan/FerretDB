@@ -21,6 +21,8 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -251,10 +253,33 @@ func toDateValueConv(v any) (any, error) {
 	}
 }
 
+// toUUIDValueConv converts UUID text or changes the binary subtype to UUID,
+// using the BSON conversion behavior of MongoDB 8.0.
+func toUUIDValueConv(v any) (any, error) {
+	const conversionFailure = handlererrors.ErrorCode(241)
+	switch v := v.(type) {
+	case types.Binary:
+		return types.Binary{B: v.B, Subtype: types.BinaryUUID}, nil
+	case string:
+		if len(v) == 36 {
+			id, err := uuid.Parse(v)
+			if err == nil {
+				return types.Binary{B: id[:], Subtype: types.BinaryUUID}, nil
+			}
+		}
+		return nil, handlererrors.NewCommandErrorMsg(conversionFailure, "Invalid UUID string")
+	default:
+		return nil, handlererrors.NewCommandErrorMsg(conversionFailure,
+			fmt.Sprintf("Unsupported conversion from %s to binData", handlerparams.AliasFromType(v)))
+	}
+}
+
 // convertValue converts v to the type identified by code, returning a conversion
 // error on failure. Null and missing values are the caller's responsibility.
 func convertValue(v any, code handlerparams.TypeCode) (any, error) {
 	switch code {
+	case handlerparams.TypeCodeBinData:
+		return toUUIDValueConv(v)
 	case handlerparams.TypeCodeString:
 		return toStringValueConv(v)
 	case handlerparams.TypeCodeInt:
@@ -332,6 +357,11 @@ func newToObjectID(args ...any) (Operator, error) {
 // newToDate returns `$toDate` operator.
 func newToDate(args ...any) (Operator, error) {
 	return newToOp("$toDate", handlerparams.TypeCodeDate)(args...)
+}
+
+// newToUUID returns the `$toUUID` operator.
+func newToUUID(args ...any) (Operator, error) {
+	return newToOp("$toUUID", handlerparams.TypeCodeBinData)(args...)
 }
 
 // Process implements Operator interface.

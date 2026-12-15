@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Support the `$toUUID` aggregation expression.**
+  Converts canonical UUID strings to BSON binary subtype 4, folds
+  constant inputs, and follows MongoDB 8.0 binary conversion behavior.
+  by @xet7. Thanks to xet7.
+
 - **Compare arrays selected by a numeric foreign lookup path as whole values.**
   A scalar selected by an intermediate array index contributes no key.
   Missing document fields along the remaining path still contribute null.

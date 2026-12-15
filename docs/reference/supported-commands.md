@@ -577,6 +577,7 @@ before any document matches.
 | `$topN`                   | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1467) |
 | `$toString`               | ✅     | Supported |
 | `$toUpper`                | ✅     | Coerces supported operands to strings and converts ASCII letters to uppercase. Other bytes are preserved. |
+| `$toUUID`                 | ✅     | Converts a hyphenated UUID string to BSON binary subtype 4. Binary input keeps its bytes and uses subtype 4, following MongoDB 8.0. Null and missing return null. |
 | `$trim`                   | ✅     | Trims both ends. With no custom `chars`, removes NUL and the MongoDB whitespace set, including U+00A0, U+1680, and U+2000 through U+200A. Custom `chars` replaces that set. Null or missing input, or an explicitly null or missing `chars` value, returns null. |
 | `$trunc`                  | ✅     | Truncates integers and doubles toward zero at the requested decimal place. The optional place is an integer from -20 through 100. |
 | `$tsIncrement`            | ✅     | Returns the unsigned increment as a BSON long. Null and missing return null. |

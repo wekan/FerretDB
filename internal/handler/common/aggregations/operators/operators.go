@@ -313,6 +313,7 @@ var Operators = map[string]newOperatorFunc{
 	"$topN":             newArrayRank("$topN"),
 	"$toString":         newToString,
 	"$toUpper":          newToUpper,
+	"$toUUID":           newToUUID,
 	"$trim":             newTrim,
 	"$trunc":            newTrunc,
 	"$tsIncrement":      newTimestampPart("$tsIncrement"),
