@@ -6,6 +6,12 @@
 
 ### Fixed
 
+- **Rank window rows by their sort keys.** `$rank` and `$denseRank`
+  tie rows with the same selected array sort key, including scalar and
+  array values that sort together. The three rank functions require one
+  sort field and reject arguments and explicit window bounds.
+  by @xet7. Thanks to xet7.
+
 - **Preserve mixed numeric precision in `$sum` and `$avg`.** Expressions,
   groups, and windows use compensated floating-point totals to retain
   small contributions during cancellation. Integer sums preserve BSON

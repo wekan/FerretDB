@@ -51,6 +51,7 @@ type setWindowFields struct {
 	partitionBy any
 	sortBy      *types.Document
 	output      []windowOutput
+	rankCompare func(a, b *types.Document) int
 }
 
 // windowOutput represents a single field computed by a window operator.
@@ -169,6 +170,17 @@ func newSetWindowFields(stage *types.Document) (aggregations.Stage, error) {
 			return nil, err
 		}
 
+		if out.isRankKind && swf.sortBy.Len() != 1 {
+			return nil, handlererrors.NewCommandErrorMsg(5371602,
+				fmt.Sprintf("%s requires a top-level sortBy with exactly one field", out.op))
+		}
+		if out.isRankKind && out.op != "$documentNumber" && swf.rankCompare == nil {
+			swf.rankCompare, err = common.NewDocumentComparator(swf.sortBy)
+			if err != nil {
+				return nil, err
+			}
+		}
+
 		if out.needsSort && swf.sortBy == nil {
 			return nil, handlererrors.NewCommandErrorMsgWithArgument(
 				handlererrors.ErrFailedToParse,
@@ -217,7 +229,7 @@ func parseWindowOutput(field string, v any) (*windowOutput, error) {
 
 	var opValue any
 
-	var windowDoc *types.Document
+	var windowValue any
 
 	specIter := spec.Iterator()
 	defer specIter.Close()
@@ -235,17 +247,7 @@ func parseWindowOutput(field string, v any) (*windowOutput, error) {
 		}
 
 		if k == "window" {
-			wd, ok := val.(*types.Document)
-			if !ok {
-				return nil, handlererrors.NewCommandErrorMsgWithArgument(
-					handlererrors.ErrFailedToParse,
-					"'window' must be an object",
-					"$setWindowFields (stage)",
-				)
-			}
-
-			windowDoc = wd
-
+			windowValue = val
 			continue
 		}
 
@@ -260,6 +262,19 @@ func parseWindowOutput(field string, v any) (*windowOutput, error) {
 			fmt.Sprintf("The field '%s' must specify exactly one window operator", field),
 			"$setWindowFields (stage)",
 		)
+	}
+
+	var windowDoc *types.Document
+	if windowValue != nil {
+		if isRankOperator(opName) {
+			return nil, handlererrors.NewCommandErrorMsg(5371601, "Rank style window functions take no other arguments")
+		}
+		var ok bool
+		windowDoc, ok = windowValue.(*types.Document)
+		if !ok {
+			return nil, handlererrors.NewCommandErrorMsgWithArgument(
+				handlererrors.ErrFailedToParse, "'window' must be an object", "$setWindowFields (stage)")
+		}
 	}
 
 	out := &windowOutput{
@@ -279,7 +294,10 @@ func parseWindowOutput(field string, v any) (*windowOutput, error) {
 		out.shift = shift
 
 	case isRankOperator(opName):
-		out.needsSort = true
+		arg, ok := opValue.(*types.Document)
+		if !ok || arg.Len() != 0 {
+			return nil, handlererrors.NewCommandErrorMsg(5371603, fmt.Sprintf("%s must be specified with '{}' as the value", opName))
+		}
 		out.isRankKind = true
 
 	case opName == "$expMovingAvg" || opName == "$covariancePop" || opName == "$covarianceSamp":
@@ -740,21 +758,16 @@ func (s *setWindowFields) computeFill(ctx context.Context, part, outputs []*type
 
 // computeRank computes $rank, $denseRank and $documentNumber for a sorted partition.
 func (s *setWindowFields) computeRank(part, outputs []*types.Document, out windowOutput) {
-	sortKeys := s.sortBy.Keys()
-
 	var rank, dense int32
 
 	for i, doc := range part {
-		tie := false
-
-		if i > 0 {
-			tie = sameSortKey(part[i-1], doc, sortKeys)
+		if out.op == "$documentNumber" {
+			outputs[i].Set(out.field, int32(i+1))
+			continue
 		}
 
+		tie := i > 0 && s.rankCompare(part[i-1], doc) == 0
 		switch out.op {
-		case "$documentNumber":
-			outputs[i].Set(out.field, int32(i+1))
-
 		case "$rank":
 			if i == 0 || !tie {
 				rank = int32(i + 1)
@@ -1069,32 +1082,6 @@ func toFloat64(v any) (float64, bool) {
 	default:
 		return 0, false
 	}
-}
-
-// sameSortKey reports whether two documents have equal values for all sort keys.
-func sameSortKey(a, b *types.Document, sortKeys []string) bool {
-	for _, key := range sortKeys {
-		path, err := types.NewPathFromString(key)
-		if err != nil {
-			return false
-		}
-
-		var av, bv any = types.Null, types.Null
-
-		if v, err := a.GetByPath(path); err == nil {
-			av = v
-		}
-
-		if v, err := b.GetByPath(path); err == nil {
-			bv = v
-		}
-
-		if types.CompareForAggregation(av, bv) != types.Equal {
-			return false
-		}
-	}
-
-	return true
 }
 
 // evaluateOperand evaluates an operand expression against a document.

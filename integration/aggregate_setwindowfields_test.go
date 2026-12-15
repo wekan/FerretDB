@@ -22,6 +22,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/mongo"
 
 	"github.com/FerretDB/FerretDB/integration/setup"
 )
@@ -1355,6 +1356,88 @@ func TestAggregateNonFiniteCalculus(t *testing.T) {
 					}
 				}
 			}
+		})
+	}
+}
+
+func TestAggregateWindowRankSortKeys(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertMany(ctx, []any{
+		bson.D{{"_id", "empty"}, {"score", bson.A{}}},
+		bson.D{{"_id", "missing"}},
+		bson.D{{"_id", "null"}, {"score", nil}},
+		bson.D{{"_id", "a"}, {"score", bson.A{2, 9}}},
+		bson.D{{"_id", "b"}, {"score", bson.A{2, 5}}},
+		bson.D{{"_id", "two"}, {"score", 2}},
+		bson.D{{"_id", "five"}, {"score", 5}},
+		bson.D{{"_id", "nine"}, {"score", 9}},
+	})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name      string
+		direction int32
+		want      map[string][2]int32
+	}{
+		{"ascending", 1, map[string][2]int32{
+			"empty": {1, 1}, "missing": {2, 2}, "null": {2, 2},
+			"a": {4, 3}, "b": {4, 3}, "two": {4, 3}, "five": {7, 4}, "nine": {8, 5},
+		}},
+		{"descending", -1, map[string][2]int32{
+			"a": {1, 1}, "nine": {1, 1}, "b": {3, 2}, "five": {3, 2},
+			"two": {5, 3}, "missing": {6, 4}, "null": {6, 4}, "empty": {8, 5},
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cursor, err := collection.Aggregate(ctx, bson.A{
+				bson.D{{"$setWindowFields", bson.D{
+					{"sortBy", bson.D{{"score", tc.direction}}},
+					{"output", bson.D{
+						{"rank", bson.D{{"$rank", bson.D{}}}},
+						{"dense", bson.D{{"$denseRank", bson.D{}}}},
+						{"number", bson.D{{"$documentNumber", bson.D{}}}},
+					}},
+				}}},
+			})
+			require.NoError(t, err)
+			var rows []struct {
+				ID                  string `bson:"_id"`
+				Rank, Dense, Number int32
+			}
+			require.NoError(t, cursor.All(ctx, &rows))
+			actual := make(map[string][2]int32, len(rows))
+			numbers := make([]int32, 0, len(rows))
+			for _, row := range rows {
+				actual[row.ID] = [2]int32{row.Rank, row.Dense}
+				numbers = append(numbers, row.Number)
+			}
+			require.Equal(t, tc.want, actual)
+			require.ElementsMatch(t, []int32{1, 2, 3, 4, 5, 6, 7, 8}, numbers)
+		})
+	}
+
+	for _, tc := range []struct {
+		name     string
+		sortBy   bson.D
+		operator bson.D
+		code     int32
+	}{
+		{"missingSort", nil, bson.D{{"$rank", bson.D{}}}, 5371602},
+		{"compoundSort", bson.D{{"score", 1}, {"_id", 1}}, bson.D{{"$denseRank", bson.D{}}}, 5371602},
+		{"nonObjectArgument", bson.D{{"score", 1}}, bson.D{{"$rank", 1}}, 5371603},
+		{"unexpectedArgument", bson.D{{"score", 1}}, bson.D{{"$denseRank", bson.D{{"input", "$score"}}}}, 5371603},
+		{"explicitWindow", bson.D{{"score", 1}}, bson.D{{"$documentNumber", bson.D{}}, {"window", bson.D{{"documents", bson.A{"unbounded", "current"}}}}}, 5371601},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := bson.D{{"output", bson.D{{"value", tc.operator}}}}
+			if tc.sortBy != nil {
+				spec = append(spec, bson.E{Key: "sortBy", Value: tc.sortBy})
+			}
+			_, err := collection.Aggregate(ctx, bson.A{bson.D{{"$setWindowFields", spec}}})
+			var commandErr mongo.CommandError
+			require.ErrorAs(t, err, &commandErr)
+			require.Equal(t, tc.code, commandErr.Code)
 		})
 	}
 }
