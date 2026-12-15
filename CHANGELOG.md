@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Explain collectionless aggregation.** Nested `aggregate: 1` commands
+  show the submitted stages without consulting a collection planner.
+  Execution modes report the final output count and elapsed time.
+  by @xet7. Thanks to xet7.
+
 - **Report execution statistics for read-only collection aggregation.**
   Explain runs the pipeline to completion and reports final output count
   and elapsed time. Pipelines containing write stages or change streams

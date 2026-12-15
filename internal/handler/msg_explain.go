@@ -29,6 +29,7 @@ import (
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/stages"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
@@ -74,6 +75,10 @@ func (h *Handler) MsgExplain(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 		}
 
 		return nil, lazyerrors.Error(err)
+	}
+
+	if params.Collectionless {
+		return h.explainCollectionlessAggregate(connCtx, params, serverInfo)
 	}
 
 	coll, err := db.Collection(params.Collection)
@@ -251,18 +256,57 @@ func (h *Handler) MsgExplain(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 			"executionTimeMillis", time.Since(start).Milliseconds(),
 		)))
 	} else if params.Aggregate && params.Verbosity != "queryPlanner" && canExecuteAggregateExplain(params.StagesDocs) {
-		response, err := h.runAggregate(connCtx, cmd, true)
+		stats, err := h.aggregateExecutionStats(connCtx, cmd)
 		if err != nil {
 			return nil, err
-		}
-		stats, err := opMsgDocument(response)
-		if err != nil {
-			return nil, lazyerrors.Error(err)
 		}
 		reply.Set("executionStats", stats)
 	}
 
 	return documentOpMsg(reply)
+}
+
+// explainCollectionlessAggregate reports pipeline stages without consulting a collection planner.
+func (h *Handler) explainCollectionlessAggregate(ctx context.Context, params *common.ExplainParams, serverInfo *types.Document) (*wire.OpMsg, error) {
+	first := ""
+	if len(params.StagesDocs) != 0 {
+		first = params.StagesDocs[0].(*types.Document).Command()
+	}
+	switch first {
+	case "$currentOp", "$listLocalSessions", "$changeStream":
+		// These sources do not require a leading $documents stage.
+	default:
+		if _, err := stages.CollectionlessSource(params.StagesDocs, true); err != nil {
+			return nil, err
+		}
+	}
+	if _, err := aggregateBatchSize(params.Command); err != nil {
+		return nil, err
+	}
+	reply := must.NotFail(types.NewDocument(
+		"stages", must.NotFail(types.NewArray(params.StagesDocs...)),
+		"explainVersion", "1",
+		"command", params.Command,
+		"serverInfo", serverInfo,
+		"ok", float64(1),
+	))
+	if params.Verbosity != "queryPlanner" && canExecuteAggregateExplain(params.StagesDocs) {
+		stats, err := h.aggregateExecutionStats(ctx, params.Command)
+		if err != nil {
+			return nil, err
+		}
+		reply.Set("executionStats", stats)
+	}
+	return documentOpMsg(reply)
+}
+
+// aggregateExecutionStats runs an aggregation in explain mode and decodes its summary.
+func (h *Handler) aggregateExecutionStats(ctx context.Context, command *types.Document) (*types.Document, error) {
+	response, err := h.runAggregate(ctx, command, true)
+	if err != nil {
+		return nil, err
+	}
+	return opMsgDocument(response)
 }
 
 // canExecuteAggregateExplain excludes pipelines with a terminal write or a stream source.

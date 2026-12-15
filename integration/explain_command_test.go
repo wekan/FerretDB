@@ -486,3 +486,53 @@ func TestExplainAggregateWriteStages(t *testing.T) {
 		})
 	}
 }
+
+// TestExplainCollectionlessAggregate verifies that explain handles an explicit
+// documents source without opening a collection or returning a cursor.
+func TestExplainCollectionlessAggregate(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	db := collection.Database()
+
+	pipeline := bson.A{
+		bson.D{{"$documents", bson.A{bson.D{{"n", 1}}, bson.D{{"n", 2}}, bson.D{{"n", 3}}}}},
+		bson.D{{"$match", bson.D{{"n", bson.D{{"$gte", 2}}}}}},
+	}
+	for _, mode := range []string{"queryPlanner", "executionStats", "allPlansExecution"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			command := bson.D{{"aggregate", 1}, {"pipeline", pipeline}, {"cursor", bson.D{{"batchSize", 0}}}}
+			var result struct {
+				Stages []bson.M `bson:"stages"`
+				Stats  *struct {
+					Returned int64 `bson:"nReturned"`
+				} `bson:"executionStats"`
+				Cursor bson.Raw `bson:"cursor"`
+			}
+			err := db.RunCommand(ctx, bson.D{{"explain", command}, {"verbosity", mode}}).Decode(&result)
+			require.NoError(t, err)
+			require.NotEmpty(t, result.Stages)
+			require.Empty(t, result.Cursor)
+			lastStage := result.Stages[len(result.Stages)-1]
+			require.Contains(t, lastStage, "$match")
+			if mode == "queryPlanner" {
+				require.Nil(t, result.Stats)
+				require.NotContains(t, lastStage, "nReturned")
+			} else if setup.IsMongoDB(t) {
+				require.EqualValues(t, 2, lastStage["nReturned"])
+			} else {
+				require.NotNil(t, result.Stats)
+				require.EqualValues(t, 2, result.Stats.Returned)
+			}
+		})
+	}
+
+	t.Run("EmptyPipeline", func(t *testing.T) {
+		t.Parallel()
+		command := bson.D{{"aggregate", 1}, {"pipeline", bson.A{}}, {"cursor", bson.D{}}}
+		err := db.RunCommand(ctx, bson.D{{"explain", command}, {"verbosity", "queryPlanner"}}).Err()
+		var cmdErr mongo.CommandError
+		require.ErrorAs(t, err, &cmdErr)
+		require.EqualValues(t, 73, cmdErr.Code)
+	})
+}

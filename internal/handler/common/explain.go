@@ -38,10 +38,11 @@ type ExplainParams struct {
 	Skip   int64           `ferretdb:"skip,opt"`
 	Limit  int64           `ferretdb:"limit,opt"`
 
-	DistinctKey string          `ferretdb:"-"`
-	StagesDocs  []any           `ferretdb:"-"`
-	Aggregate   bool            `ferretdb:"-"`
-	Command     *types.Document `ferretdb:"-"`
+	DistinctKey    string          `ferretdb:"-"`
+	StagesDocs     []any           `ferretdb:"-"`
+	Collectionless bool            `ferretdb:"-"`
+	Aggregate      bool            `ferretdb:"-"`
+	Command        *types.Document `ferretdb:"-"`
 
 	Verbosity string `ferretdb:"verbosity,opt"`
 
@@ -85,14 +86,20 @@ func GetExplainParams(document *types.Document, l *slog.Logger) (*ExplainParams,
 		return nil, lazyerrors.Error(err)
 	}
 
-	if collection, err = GetRequiredParam[string](cmd, cmd.Command()); err != nil {
+	collectionless := false
+	if cmd.Command() == "aggregate" {
+		collection, collectionless, err = AggregateCollection(cmd)
+	} else {
+		collection, err = GetRequiredParam[string](cmd, cmd.Command())
+	}
+	if err != nil {
 		return nil, lazyerrors.Error(err)
 	}
 
 	// Use the original command's parser for commands with a query argument.
 	cmd = cmd.DeepCopy()
 	cmd.Set("$db", db)
-	params := &ExplainParams{DB: db, Collection: collection, Command: cmd, Verbosity: verbosity}
+	params := &ExplainParams{DB: db, Collection: collection, Command: cmd, Verbosity: verbosity, Collectionless: collectionless}
 	switch cmd.Command() {
 	case "count":
 		count, err := GetCountParams(cmd, l)
@@ -171,4 +178,24 @@ func GetExplainParams(document *types.Document, l *slog.Logger) (*ExplainParams,
 	params.Skip, params.Limit = skip, limit
 	params.StagesDocs, params.Aggregate = stagesDocs, cmd.Command() == "aggregate"
 	return params, nil
+}
+
+// AggregateCollection parses the collection name or the collectionless aggregate sentinel.
+func AggregateCollection(cmd *types.Document) (name string, collectionless bool, err error) {
+	value, err := cmd.Get("aggregate")
+	if err != nil {
+		return "", false, err
+	}
+	if name, ok := value.(string); ok {
+		return name, false, nil
+	}
+	number, err := handlerparams.GetWholeNumberParam(value)
+	if err != nil || number != 1 {
+		return "", false, handlererrors.NewCommandErrorMsgWithArgument(
+			handlererrors.ErrFailedToParse,
+			"Invalid command format: the 'aggregate' field must specify a collection name or 1",
+			"aggregate",
+		)
+	}
+	return "", true, nil
 }

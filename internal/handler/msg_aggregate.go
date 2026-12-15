@@ -79,21 +79,12 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 		return nil, err
 	}
 
-	collectionParam, err := document.Get(document.Command())
+	cName, collectionless, err := common.AggregateCollection(document)
 	if err != nil {
 		return nil, err
 	}
-
-	cName, collectionLevel := collectionParam.(string)
-	if !collectionLevel {
-		value, err := handlerparams.GetWholeNumberParam(collectionParam)
-		if err != nil || value != 1 {
-			return nil, handlererrors.NewCommandErrorMsgWithArgument(
-				handlererrors.ErrFailedToParse,
-				"Invalid command format: the 'aggregate' field must specify a collection name or 1",
-				document.Command(),
-			)
-		}
+	collectionLevel := !collectionless
+	if collectionless {
 		cName = backends.DatabaseChangeJournalNamespace
 	}
 	var ok bool
