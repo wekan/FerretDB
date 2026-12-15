@@ -502,7 +502,7 @@ func TestPrepareWhereClause(t *testing.T) {
 			filter: must.NotFail(types.NewDocument("boardId",
 				must.NotFail(types.NewDocument("$in", must.NotFail(types.NewArray("B", types.Null)))))),
 			expectWhere: ` WHERE ` + fmt.Sprintf(
-				`(%[1]s IN (?) OR %[1]s IS NULL OR (%[1]s >= '[' AND %[1]s < '\'))`, expr("boardId")),
+				`(%[1]s IN (?) OR %[1]s = 'null' OR %[1]s IS NULL OR (%[1]s >= '[' AND %[1]s < '\'))`, expr("boardId")),
 			expectArgs: []any{`"B"`},
 		},
 		"InOnlyNullPushed": {
@@ -510,13 +510,13 @@ func TestPrepareWhereClause(t *testing.T) {
 			filter: must.NotFail(types.NewDocument("boardId",
 				must.NotFail(types.NewDocument("$in", must.NotFail(types.NewArray(types.Null)))))),
 			expectWhere: ` WHERE ` + fmt.Sprintf(
-				`(%[1]s IS NULL OR (%[1]s >= '[' AND %[1]s < '\'))`, expr("boardId")),
+				`(%[1]s = 'null' OR %[1]s IS NULL OR (%[1]s >= '[' AND %[1]s < '\'))`, expr("boardId")),
 		},
 		"InIdWithNullPushed": {
 			// _id needs no array arm, but the null still gets an IS NULL arm.
 			filter: must.NotFail(types.NewDocument("_id",
 				must.NotFail(types.NewDocument("$in", must.NotFail(types.NewArray("a", types.Null)))))),
-			expectWhere: ` WHERE ` + fmt.Sprintf(`(%[1]s IN (?) OR %[1]s IS NULL)`, expr("_id")),
+			expectWhere: ` WHERE ` + fmt.Sprintf(`(%[1]s IN (?) OR %[1]s = 'null' OR %[1]s IS NULL)`, expr("_id")),
 			expectArgs:  []any{`"a"`},
 		},
 		"InNumberElementNotPushed": {

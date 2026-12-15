@@ -43,11 +43,11 @@ func hashedCandidates(meta *metadata.Collection, filter *types.Document) (string
 				field = key.Field
 				break
 			}
-			values := hashedPrefixValues(filter, key.Field)
-			if len(values) == 0 || len(args)+len(values) > 512 {
+			condition, values := hashedPrefixCondition(filter, key.Field)
+			if condition == "" || len(args)+len(values) > 512 {
 				break
 			}
-			clauses = append(clauses, hashedLookupCondition(jsonPathExpr(key.Field), len(values)))
+			clauses = append(clauses, condition)
 			args = append(args, values...)
 		}
 		if field == "" {
@@ -115,24 +115,38 @@ func hashedEqualityValues(filter *types.Document, field string) []any {
 	}
 }
 
-// Compound hashed indexes reject arrays along every indexed path, so eligible
-// prefix operands can use exact JSON equality. Numeric equivalence and
-// null/missing require other comparisons and stay in ordinary planning.
-func hashedPrefixValues(filter *types.Document, field string) []any {
+// Compound hashed indexes reject arrays along every indexed path. Null
+// equality keeps both absent fields and explicitly stored JSON null.
+func hashedPrefixCondition(filter *types.Document, field string) (string, []any) {
 	values := hashedEqualityValues(filter, field)
-	for i, value := range values {
+	var args []any
+	var hasNull bool
+	for _, value := range values {
 		switch v := value.(type) {
 		case string:
 			if !pushdownSafeString(v) {
-				return nil
+				return "", nil
 			}
 		case types.ObjectID, bool:
+		case types.NullType:
+			hasNull = true
+			continue
 		default:
-			return nil
+			return "", nil
 		}
-		values[i] = marshalPushdownValue(value)
+		args = append(args, marshalPushdownValue(value))
 	}
-	return values
+
+	expr := jsonPathExpr(field)
+	if !hasNull {
+		if len(args) == 0 {
+			return "", nil
+		}
+		return hashedLookupCondition(expr, len(args)), args
+	}
+
+	args = append(args, marshalPushdownValue(types.Null))
+	return "(" + hashedLookupCondition(expr, len(args)) + " OR " + expr + " IS NULL)", args
 }
 
 func scalarEqualityHash(value any) (int64, bool) {

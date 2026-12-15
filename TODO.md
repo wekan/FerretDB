@@ -60,8 +60,8 @@ newest push, and the platforms each test image publishes from its registry.
   verify Meteor reconnects on supported hosted backends.
 - **Hashed indexes:** SQLite maintains single-field and compound hashed
   indexes and uses them for eligible scalar equality and membership filters.
-  Expand prefix planning beyond string, ObjectID and boolean equality and
-  membership,
+  Expand prefix planning beyond string, ObjectID, boolean and null equality
+  and membership,
   and implement maintenance and lookups on
   other backends. Verify multikey
   restrictions and index behavior against MongoDB.

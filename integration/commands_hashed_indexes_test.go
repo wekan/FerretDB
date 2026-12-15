@@ -198,6 +198,31 @@ func TestCommandsCompoundHashedIndexes(t *testing.T) {
 		require.Greater(t, readStats(), before)
 	}
 
+	_, err = collection.InsertMany(ctx, []any{
+		bson.D{{"_id", int32(4)}, {"tenant", nil}, {"value", 7.9}},
+		bson.D{{"_id", int32(5)}, {"value", 7.9}},
+		bson.D{{"_id", int32(6)}, {"tenant", nil}, {"value", 7.1}},
+	})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		prefix any
+		ids    []int32
+	}{
+		{nil, []int32{4, 5}},
+		{bson.M{"$eq": nil}, []int32{4, 5}},
+		{bson.M{"$in": bson.A{"a", nil}}, []int32{2, 4, 5}},
+	} {
+		cursor, err = collection.Find(ctx, bson.M{"tenant": tc.prefix, "value": 7.9}, options.Find().SetSort(bson.D{{"_id", 1}}))
+		require.NoError(t, err)
+		matches = nil
+		require.NoError(t, cursor.All(ctx, &matches))
+		var ids []int32
+		for _, match := range matches {
+			ids = append(ids, match.ID)
+		}
+		require.Equal(t, tc.ids, ids)
+	}
+
 	for _, field := range []string{"tenant", "value", "rank"} {
 		_, err := collection.UpdateOne(ctx, bson.M{"_id": int32(2)}, bson.M{"$set": bson.M{field: bson.A{1}}})
 		var serverErr mongo.ServerError

@@ -382,7 +382,7 @@ func TestInWithNullUsesIndex(t *testing.T) {
 	// The exact WHERE inCondition emits for {boardId: {$in: [id, null]}} (see
 	// query_test.go InWithNullPushed): all three arms reference the indexed expression.
 	e := fmt.Sprintf(`%s->"boardId"`, DefaultColumn)
-	where := fmt.Sprintf(`(%[1]s IN (?) OR %[1]s IS NULL OR (%[1]s >= '[' AND %[1]s < '\'))`, e)
+	where := fmt.Sprintf(`(%[1]s IN (?) OR %[1]s = 'null' OR %[1]s IS NULL OR (%[1]s >= '[' AND %[1]s < '\'))`, e)
 	q := fmt.Sprintf(`EXPLAIN QUERY PLAN SELECT %s FROM %q WHERE %s`, DefaultColumn, tableName, where)
 
 	rows, err := db.QueryContext(ctx, q, `"B"`)

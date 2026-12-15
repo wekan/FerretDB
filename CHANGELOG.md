@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Match null prefixes in compound SQLite hashed indexes.** Use indexed
+  lookups for explicit null and missing fields. SQLite `$in` pushdown now
+  preserves documents containing explicit null.
+  by @xet7. Thanks to xet7.
+
 - **Support compound hashed indexes on SQLite.** Accept one hashed key
   alongside ascending or descending keys. Reject arrays on any indexed path
   and use both the compound prefix and the hash for eligible equality and

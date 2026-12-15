@@ -963,8 +963,8 @@ func numericBound(v any) (any, bool) {
 
 // inCondition pushes {field: {$in: [...]}} as a SUPERSET: it pushes the
 // pushdown-safe string / ObjectID elements as an index-usable IN, and — because a
-// `null` element of $in also matches a field that is null OR missing, both of which
-// render as SQL NULL under ->  — adds an `expr IS NULL` arm for a null element. Both
+// `null` element of $in matches both explicit JSON null and an absent field —
+// adds arms for the JSON literal and SQL NULL. Both
 // arms reference the exact indexed expression, so SQLite serves the whole thing as
 // an OR-union of index seeks. This is why {boardId: {$in: [id, null]}} — the shape a
 // board's card queries use when no subtasks-default board is set — still uses the
@@ -1012,7 +1012,7 @@ func inCondition(expr, key string, arr *types.Array) (string, []any, bool) {
 		arms = append(arms, fmt.Sprintf(`%s IN (%s)`, expr, strings.Join(placeholders, ", ")))
 	}
 	if hasNull {
-		arms = append(arms, fmt.Sprintf(`%s IS NULL`, expr))
+		arms = append(arms, fmt.Sprintf(`%[1]s = 'null' OR %[1]s IS NULL`, expr))
 	}
 	if len(arms) == 0 {
 		return "", nil, false
