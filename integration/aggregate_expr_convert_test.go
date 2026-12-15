@@ -1369,3 +1369,61 @@ func TestAggregateConvertJSONContainer(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateConvertVectorBinary(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	if setup.IsMongoDB(t) && !convertMongoVersionAtLeast(t, ctx, collection, 8, 3) {
+		t.Skip("Vector conversion requires MongoDB 8.3 or later")
+	}
+	_, err := collection.InsertOne(ctx, bson.M{"_id": 1, "values": bson.A{1.5, 1, -2}, "order": "big"})
+	require.NoError(t, err)
+	vector := func(data ...byte) primitive.Binary {
+		return primitive.Binary{Subtype: 9, Data: data}
+	}
+	for _, tc := range []struct {
+		name                       string
+		input, target, order, want any
+		code                       int32
+	}{
+		{name: "EncodePacked", input: bson.A{true, 0, 1, false}, target: "binData", want: vector(0x10, 4, 0xa0)},
+		{name: "EncodeInt8", input: bson.A{1, -2, 127}, target: "binData", want: vector(3, 0, 1, 0xfe, 127)},
+		{name: "IntegralDoubleUsesInt8", input: bson.A{1.0, 0.0}, target: "binData", want: vector(3, 0, 1, 0)},
+		{name: "EncodeFloatBig", input: "$values", target: "binData", order: "$order", want: vector(0x27, 0, 0x3f, 0xc0, 0, 0, 0x3f, 0x80, 0, 0, 0xc0, 0, 0, 0)},
+		{name: "EncodeFloatLittle", input: bson.A{1.5}, target: bson.M{"type": "binData", "subtype": 9}, want: vector(0x27, 0, 0, 0, 0xc0, 0x3f)},
+		{name: "EmptyArray", input: bson.A{}, target: "binData", want: vector(0x10, 0)},
+		{name: "DecodeEmptyBinary", input: vector(), target: "array", want: bson.A{}},
+		{name: "DecodePacked", input: vector(0x10, 4, 0xaf), target: "array", want: bson.A{true, false, true, false}},
+		{name: "DecodeInt8", input: vector(3, 0, 0x80, 0xfe, 0x7f), target: "array", want: bson.A{int32(-128), int32(-2), int32(127)}},
+		{name: "DecodeBigEndian", input: vector(0x27, 0, 0x3f, 0xc0, 0, 0), target: "array", order: "big", want: bson.A{1.5}},
+		{name: "DecodeInfinity", input: vector(0x27, 0, 0, 0, 0x80, 0x7f), target: "array", want: bson.A{math.Inf(1)}},
+		{name: "RejectBooleanInInt8Vector", input: bson.A{true, -2}, target: "binData", code: 16003},
+		{name: "RejectBooleanInFloatVector", input: bson.A{true, 1.5}, target: "binData", code: 16005},
+		{name: "RejectLargeInteger", input: bson.A{128}, target: "binData", want: "bad"},
+		{name: "RejectInt64", input: bson.A{int64(1)}, target: "binData", want: "bad"},
+		{name: "RejectWrongSubtype", input: primitive.Binary{Data: []byte{3, 0, 1}}, target: "array", want: "bad"},
+		{name: "InvalidHeader", input: vector(3), target: "array", code: 10506601},
+		{name: "InvalidElementType", input: vector(1, 0, 1), target: "array", code: 10506600},
+		{name: "InvalidPadding", input: vector(3, 1, 1), target: "array", code: 10506606},
+		{name: "IncompleteFloat", input: vector(0x27, 0, 1), target: "array", code: 10506602},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := bson.M{"input": tc.input, "to": tc.target, "byteOrder": tc.order, "onError": "bad"}
+			cursor, err := collection.Aggregate(ctx, bson.A{
+				bson.M{"$project": bson.M{"_id": 0, "result": bson.M{"$convert": spec}}},
+			})
+			var rows []bson.D
+			if err == nil {
+				err = cursor.All(ctx, &rows)
+			}
+			if tc.code != 0 {
+				var cmdErr mongo.CommandError
+				require.ErrorAs(t, err, &cmdErr)
+				require.Equal(t, tc.code, cmdErr.Code)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, []bson.D{{{"result", tc.want}}}, rows)
+		})
+	}
+}

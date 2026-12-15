@@ -611,7 +611,7 @@ func (o *convert) Process(doc *types.Document) (any, error) {
 
 	var res any
 	_, binaryInput := input.(types.Binary)
-	if code == handlerparams.TypeCodeBinData || binaryInput && (code == handlerparams.TypeCodeString || binaryNumericTarget(code)) {
+	if code == handlerparams.TypeCodeBinData || binaryInput && (code == handlerparams.TypeCodeString || code == handlerparams.TypeCodeArray || binaryNumericTarget(code)) {
 		res, err = convertBinary(input, code, rawSubtype, format, order)
 	} else {
 		res, err = convertWithBase(input, code, base)

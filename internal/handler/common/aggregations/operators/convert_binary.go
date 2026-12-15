@@ -85,7 +85,12 @@ func convertBinary(input any, code handlerparams.TypeCode, rawSubtype any, forma
 	switch code {
 	case handlerparams.TypeCodeString:
 		return decodeBinary(input.(types.Binary), format)
+	case handlerparams.TypeCodeArray:
+		return decodeConversionVector(input.(types.Binary), order)
 	case handlerparams.TypeCodeBinData:
+		if arr, ok := input.(*types.Array); ok {
+			return encodeConversionVector(arr, rawSubtype, order)
+		}
 		var subtype types.BinarySubtype
 		switch input.(type) {
 		case string, types.Binary, int32, int64, float64:

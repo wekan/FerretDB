@@ -55,39 +55,27 @@ func Decode(value any) []float64 {
 		if value.Subtype != types.BinaryVector || len(value.B) < 2 {
 			return nil
 		}
-		dtype, padding, payload := value.B[0], int(value.B[1]), value.B[2:]
-		switch dtype {
-		case 0x03: // int8
-			if padding != 0 || len(payload) > MaxDimensions {
-				return nil
-			}
-			vec := make([]float64, len(payload))
-			for i, n := range payload {
-				vec[i] = float64(int8(n))
-			}
-			return vec
-		case 0x27: // float32
-			if padding != 0 || len(payload)%4 != 0 || len(payload)/4 > MaxDimensions {
-				return nil
-			}
-			vec := make([]float64, len(payload)/4)
-			for i := range vec {
-				vec[i] = float64(math.Float32frombits(binary.LittleEndian.Uint32(payload[i*4:])))
-				if math.IsInf(vec[i], 0) || math.IsNaN(vec[i]) {
+		vec, err := ParseBinary(value.B)
+		if err != nil || vec.Len() > MaxDimensions || vec.Len() == 0 && value.B[1] != 0 {
+			return nil
+		}
+		result := make([]float64, vec.Len())
+		for i := range result {
+			switch n := vec.At(i, binary.LittleEndian).(type) {
+			case int32:
+				result[i] = float64(n)
+			case float64:
+				if math.IsInf(n, 0) || math.IsNaN(n) {
 					return nil
 				}
+				result[i] = n
+			case bool:
+				if n {
+					result[i] = 1
+				}
 			}
-			return vec
-		case 0x10: // packed bits, most significant bit first
-			if padding > 7 || (len(payload) == 0 && padding != 0) || len(payload) > MaxDimensions/8 {
-				return nil
-			}
-			vec := make([]float64, len(payload)*8-padding)
-			for i := range vec {
-				vec[i] = float64((payload[i/8] >> (7 - i%8)) & 1)
-			}
-			return vec
 		}
+		return result
 	}
 	return nil
 }

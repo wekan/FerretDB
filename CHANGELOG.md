@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Support MongoDB 8.3 conversion between BSON arrays and binary vector
+  subtype 9, including packed bits, INT8, and FLOAT32 with byte ordering.
+
 - Support MongoDB 8.3 conversion of JSON strings to BSON arrays and
   documents. Preserve field order, keep the last value for duplicate
   fields, and choose BSON numeric types from the JSON tokens.
