@@ -36,7 +36,9 @@ func runGroup(t *testing.T, stage *types.Document, docs ...*types.Document) []*t
 	closer := iterator.NewMultiCloser()
 	defer closer.Close()
 
-	out, err := s.Process(context.Background(), iterator.Values(iterator.ForSlice(docs)), closer)
+	input := iterator.Values(iterator.ForSlice(docs))
+	closer.Add(input)
+	out, err := s.Process(context.Background(), input, closer)
 	require.NoError(t, err)
 
 	res, err := iterator.ConsumeValues(iterator.Interface[struct{}, *types.Document](out))

@@ -126,10 +126,12 @@ or form cycles. The query filter applies before following links, so
 excluded documents cannot lead the search to other documents.
 Treat the result array as unordered.
 
-FerretDB scans the foreign collection and builds an in-memory lookup index.
-The per-stage limit is 100 MiB of encoded foreign documents and estimated
-index overhead. Large traversals that exceed this limit return an error.
-The output document is also subject to the BSON size limit.
+FerretDB scans the foreign collection and starts with an in-memory lookup
+index. When encoded documents and estimated index overhead exceed 100 MiB,
+the index moves to a temporary file. This works with any storage
+backend. Set `allowDiskUse: false` on the aggregate command to return an error
+at that threshold. The server removes the temporary file when it closes the
+cursor. The output document remains subject to the BSON size limit.
 
 [MongoDB `$graphLookup` reference](https://www.mongodb.com/docs/manual/reference/operator/aggregation/graphlookup/)
 

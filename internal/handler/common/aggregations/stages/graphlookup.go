@@ -41,6 +41,8 @@ type graphLookup struct {
 	connectFrom, connectTo, as, depthField types.Path
 	filter                                 *types.Document
 	maxDepth                               int64
+	allowDiskUse                           bool
+	memoryLimit                            int
 	open                                   func(context.Context, string) (types.DocumentsIterator, error)
 }
 
@@ -60,7 +62,7 @@ func newGraphLookup(stage *types.Document) (aggregations.Stage, error) {
 			return nil, graphLookupError(fmt.Sprintf("Unknown $graphLookup option %q", key))
 		}
 	}
-	g := &graphLookup{maxDepth: math.MaxInt64}
+	g := &graphLookup{maxDepth: math.MaxInt64, memoryLimit: graphLookupLimit, allowDiskUse: true}
 	g.from, err = common.GetRequiredParam[string](spec, "from")
 	if err != nil {
 		return nil, err
@@ -108,17 +110,18 @@ func newGraphLookup(stage *types.Document) (aggregations.Stage, error) {
 }
 
 // BindGraphLookupSource attaches a reader for the aggregation database to graph stages, including sub-pipelines.
-func BindGraphLookupSource(stages []aggregations.Stage, open func(context.Context, string) (types.DocumentsIterator, error)) {
+func BindGraphLookupSource(stages []aggregations.Stage, allowDiskUse bool, open func(context.Context, string) (types.DocumentsIterator, error)) {
 	for _, stage := range stages {
 		switch s := stage.(type) {
 		case *graphLookup:
 			s.open = open
+			s.allowDiskUse = allowDiskUse
 		case *facet:
 			for _, field := range s.fields {
-				BindGraphLookupSource(field.stages, open)
+				BindGraphLookupSource(field.stages, allowDiskUse, open)
 			}
 		case *UnionWith:
-			BindGraphLookupSource(s.pipeline, open)
+			BindGraphLookupSource(s.pipeline, allowDiskUse, open)
 		}
 	}
 }
@@ -136,6 +139,7 @@ type graphIndexEntry struct {
 type graphIndex struct {
 	vertices []graphVertex
 	entries  []graphIndexEntry
+	disk     *graphDiskIndex
 }
 
 func (g *graphLookup) Process(ctx context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser) (types.DocumentsIterator, error) {
@@ -157,11 +161,15 @@ func (g *graphLookup) Process(ctx context.Context, iter types.DocumentsIterator,
 		out, err := g.walk(ctx, index, doc)
 		return key, out, err
 	})
-	closer.Add(result)
+	closer.Add(result, iterator.CloserFunc(func() {
+		if index != nil && index.disk != nil {
+			index.disk.Close()
+		}
+	}))
 	return result, nil
 }
 
-func (g *graphLookup) readGraph(ctx context.Context) (*graphIndex, error) {
+func (g *graphLookup) readGraph(ctx context.Context) (_ *graphIndex, resultErr error) {
 	iter, err := g.open(ctx, g.from)
 	if err != nil {
 		return nil, err
@@ -169,7 +177,13 @@ func (g *graphLookup) readGraph(ctx context.Context) (*graphIndex, error) {
 	defer iter.Close()
 
 	index := new(graphIndex)
+	defer func() {
+		if resultErr != nil && index.disk != nil {
+			index.disk.Close()
+		}
+	}()
 	size := 0
+	position := 0
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -201,30 +215,63 @@ func (g *graphLookup) readGraph(ctx context.Context) (*graphIndex, error) {
 		if err != nil {
 			return nil, err
 		}
-		size += docSize + 64 + 32*len(keys)
-		if size > graphLookupLimit {
-			return nil, graphLookupError("$graphLookup foreign documents and keys exceed the 100 MiB limit")
+		if index.disk == nil {
+			size += docSize + 64 + 32*len(keys)
+			for _, key := range keys {
+				if array, ok := key.(*types.Array); ok {
+					size += 32 * array.Len()
+				}
+			}
+			if size > g.memoryLimit {
+				if !g.allowDiskUse {
+					return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrQueryExceededMemoryLimitNoDiskUseAllowed,
+						"$graphLookup exceeded the 100 MiB memory limit and disk use is disabled", "$graphLookup")
+				}
+				index.disk, err = spillGraph(ctx, index)
+				if err != nil {
+					return nil, err
+				}
+				index.vertices, index.entries = nil, nil
+			}
 		}
-		vertex := len(index.vertices)
-		index.vertices = append(index.vertices, graphVertex{doc, docSize})
+
+		if index.disk != nil {
+			if err := index.disk.addVertex(ctx, position, doc); err != nil {
+				return nil, err
+			}
+		} else {
+			index.vertices = append(index.vertices, graphVertex{doc, docSize})
+		}
 		for _, key := range keys {
-			index.entries = append(index.entries, graphIndexEntry{key, vertex})
+			if err := index.addEntry(ctx, position, key); err != nil {
+				return nil, err
+			}
 			if array, ok := key.(*types.Array); ok {
 				for i := 0; i < array.Len(); i++ {
-					size += 32
-					if size > graphLookupLimit {
-						return nil, graphLookupError("$graphLookup foreign documents and keys exceed the 100 MiB limit")
-					}
 					value, _ := array.Get(i)
-					index.entries = append(index.entries, graphIndexEntry{value, vertex})
+					if err := index.addEntry(ctx, position, value); err != nil {
+						return nil, err
+					}
 				}
 			}
 		}
+		position++
+	}
+	if index.disk != nil {
+		return index, nil
 	}
 	slices.SortFunc(index.entries, func(a, b graphIndexEntry) int {
 		return int(types.CompareForAggregation(a.key, b.key))
 	})
 	return index, nil
+}
+
+func (index *graphIndex) addEntry(ctx context.Context, position int, key any) error {
+	if index.disk != nil {
+		return index.disk.writeEntry(ctx, index.disk.vertex, key)
+	}
+	index.entries = append(index.entries, graphIndexEntry{key, position})
+	return nil
 }
 
 func (g *graphLookup) walk(ctx context.Context, index *graphIndex, input *types.Document) (*types.Document, error) {
@@ -244,12 +291,11 @@ func (g *graphLookup) walk(ctx context.Context, index *graphIndex, input *types.
 	size := 5
 	for depth := int64(0); len(frontier) != 0; depth++ {
 		var next []any
-		visit := func(position int) error {
+		visit := func(position int, vertex graphVertex) error {
 			if _, seen := visited[position]; seen {
 				return nil
 			}
 			visited[position] = struct{}{}
-			vertex := index.vertices[position]
 			doc, docSize := vertex.doc, vertex.size
 			if g.depthField.Len() != 0 {
 				doc = doc.DeepCopy()
@@ -292,6 +338,12 @@ func (g *graphLookup) walk(ctx context.Context, index *graphIndex, input *types.
 				}
 				continue
 			}
+			if index.disk != nil {
+				if err := index.disk.visitKey(ctx, key, visit); err != nil {
+					return nil, err
+				}
+				continue
+			}
 			first, found := slices.BinarySearchFunc(index.entries, key, func(entry graphIndexEntry, key any) int {
 				return int(types.CompareForAggregation(entry.key, key))
 			})
@@ -309,7 +361,7 @@ func (g *graphLookup) walk(ctx context.Context, index *graphIndex, input *types.
 				if err := ctx.Err(); err != nil {
 					return nil, err
 				}
-				if err := visit(entry.vertex); err != nil {
+				if err := visit(entry.vertex, index.vertices[entry.vertex]); err != nil {
 					return nil, err
 				}
 			}
@@ -331,25 +383,29 @@ func (g *graphLookup) walk(ctx context.Context, index *graphIndex, input *types.
 	return out, nil
 }
 
-func (g *graphLookup) visitRegex(ctx context.Context, index *graphIndex, regex types.Regex, visit func(int) error) error {
+func (g *graphLookup) visitRegex(ctx context.Context, index *graphIndex, regex types.Regex, visit func(int, graphVertex) error) error {
 	values := types.MakeArray(1)
 	values.Append(regex)
 	condition := types.MakeDocument(1)
 	condition.Set("$in", values)
 	query := types.MakeDocument(1)
 	query.Set(strings.Join(g.connectTo.Slice(), "."), condition)
+	match := func(position int, vertex graphVertex) error {
+		matches, err := common.FilterDocument(vertex.doc, query)
+		if err != nil || !matches {
+			return err
+		}
+		return visit(position, vertex)
+	}
+	if index.disk != nil {
+		return index.disk.visitAll(ctx, match)
+	}
 	for position, vertex := range index.vertices {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		matches, err := common.FilterDocument(vertex.doc, query)
-		if err != nil {
+		if err := match(position, vertex); err != nil {
 			return err
-		}
-		if matches {
-			if err = visit(position); err != nil {
-				return err
-			}
 		}
 	}
 	return nil

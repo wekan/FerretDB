@@ -6,6 +6,10 @@
 
 ### New Features 🎉
 
+- **Spill large `$graphLookup` indexes to disk.** Traverse foreign collections
+  that exceed the 100 MiB index budget on any storage backend, and honor
+  `allowDiskUse: false`. by @xet7. Thanks to xet7.
+
 - **Open collection change streams on PostgreSQL.** Record committed inserts,
   updates, replacements and deletes in the transaction that changes the
   document. Resume from retained history across connections.

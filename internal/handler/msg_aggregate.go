@@ -57,8 +57,13 @@ func (h *Handler) MsgAggregate(connCtx context.Context, msg *wire.OpMsg) (*wire.
 
 	common.Ignored(
 		document, h.L,
-		"allowDiskUse", "bypassDocumentValidation", "readConcern", "hint", "comment", "writeConcern",
+		"bypassDocumentValidation", "readConcern", "hint", "comment", "writeConcern",
 	)
+
+	allowDiskUse, err := common.GetOptionalParam(document, "allowDiskUse", true)
+	if err != nil {
+		return nil, err
+	}
 
 	var dbName string
 
@@ -302,7 +307,7 @@ func (h *Handler) MsgAggregate(connCtx context.Context, msg *wire.OpMsg) (*wire.
 		return nil, handleMaxTimeMSError(err, maxTimeMS, "aggregate")
 	}
 
-	stages.BindGraphLookupSource(collStatsDocuments, func(ctx context.Context, name string) (types.DocumentsIterator, error) {
+	stages.BindGraphLookupSource(collStatsDocuments, allowDiskUse, func(ctx context.Context, name string) (types.DocumentsIterator, error) {
 		foreign, err := db.Collection(name)
 		if err != nil {
 			return nil, err

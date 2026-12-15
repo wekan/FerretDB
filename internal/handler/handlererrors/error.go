@@ -35,6 +35,9 @@ const (
 	// ErrChangeStreamHistoryLost indicates that a resume position is no longer available.
 	ErrChangeStreamHistoryLost = ErrorCode(286) // ChangeStreamHistoryLost
 
+	// ErrQueryExceededMemoryLimitNoDiskUseAllowed indicates a command may not spill to disk.
+	ErrQueryExceededMemoryLimitNoDiskUseAllowed = ErrorCode(292) // QueryExceededMemoryLimitNoDiskUseAllowed
+
 	// ErrBadValue indicates wrong input.
 	ErrBadValue = ErrorCode(2) // BadValue
 

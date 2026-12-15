@@ -14,9 +14,6 @@ newest push, and the platforms each test image publishes from its registry.
   index execution and validation, partial index selection, configurable
   planar index options and command-level `let`. Verify on live backends
   and against MongoDB.
-- **Large graph traversals:** add spill-to-disk execution for `$graphLookup`
-  and verify it against MongoDB. The current implementation indexes the
-  foreign collection in memory.
 - **Native change stream parity:** SQLite and PostgreSQL support collection-level
   streams for existing collections with filtering and durable resumption.
   Add database and deployment streams, watches opened before collection
