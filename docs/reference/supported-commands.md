@@ -363,7 +363,7 @@ Related [issue](https://github.com/FerretDB/FerretDB/issues/1917).
 | `$bucketAuto`        | ✅     | Supported |
 | `$changeStream`      | ❌     | Not implemented |
 | `$changeStream`      | ❌     | Not implemented |
-| `$collStats`         | ✅     | Supported |
+| `$collStats`         | ✅     | `storageStats.scale` uses a positive 32-bit factor |
 | `$count`             | ✅    | Supported |
 | `$currentOp`         | ❌     | Not implemented |
 | `$densify`           | ❌     | Not implemented |
@@ -735,7 +735,7 @@ Related [issue](https://github.com/FerretDB/FerretDB/issues/1917).
 | `buildInfo`          |                        | ✅     | Basic command is fully supported |
 | `collStats`          |                        | ✅     | Basic command is fully supported |
 |                      | `collStats`            | ✅     |                                  |
-|                      | `scale`                | ✅     |                                  |
+|                      | `scale`                | ✅     | Fractions truncate toward zero; oversized positive scales saturate at the maximum 32-bit integer |
 | `connPoolStats`      |                        | ❌     | Unimplemented                    |
 | `connectionStatus`   |                        | ✅     | Basic command is fully supported |
 |                      | `showPrivileges`       | ✅     |                                  |

@@ -152,8 +152,8 @@ func TestAggregateCollStatsCommandErrors(t *testing.T) {
 				{"cursor", bson.D{}},
 			},
 			err: &mongo.CommandError{
-				Code:    51024,
-				Name:    "Location51024",
+				Code:    2,
+				Name:    "BadValue",
 				Message: `BSON field 'scale' value must be >= 1, actual value '-1000'`,
 			},
 		},
@@ -166,9 +166,8 @@ func TestAggregateCollStatsCommandErrors(t *testing.T) {
 			err: &mongo.CommandError{
 				Code:    14,
 				Name:    "TypeMismatch",
-				Message: `BSON field '$collStats.storageStats.scale' is the wrong type 'string', expected types '[long, int, decimal, double']`,
+				Message: `BSON field '$collStats.storageStats.scale' is the wrong type 'string', expected types '[decimal, double, int, long']`,
 			},
-			altMessage: `BSON field '$collStats.storageStats.scale' is the wrong type 'string', expected types '[long, int, decimal, double]'`,
 		},
 		"CountCollStatsCount": {
 			command: bson.D{

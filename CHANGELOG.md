@@ -48,6 +48,11 @@
 
 ### Fixed 🐛
 
+- **Match scale validation in `collStats` and `$collStats`.** Truncate
+  fractions toward zero and reject values whose integer part is below one.
+  Oversized positive scales saturate at the maximum 32-bit integer.
+  by @xet7. Thanks to xet7.
+
 - **Match MongoDB 8.0 scale validation in `dbStats`.** Reject scales whose
   integer part is below one and retain positive scales beyond 32 bits.
   Invalid numeric and nonnumeric values return the matching command error.

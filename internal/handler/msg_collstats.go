@@ -52,11 +52,12 @@ func (h *Handler) MsgCollStats(connCtx context.Context, msg *wire.OpMsg) (*wire.
 
 	scale := int64(1)
 
-	var s any
-	if s, err = document.Get("scale"); err == nil {
-		if scale, err = handlerparams.GetValidatedNumberParamWithMinValue(command, "scale", s, 1); err != nil {
+	if raw, err := document.Get("scale"); err == nil {
+		factor, err := handlerparams.GetCollectionStatsScale(command, raw)
+		if err != nil {
 			return nil, err
 		}
+		scale = int64(factor)
 	}
 
 	db, err := h.b.Database(dbName)

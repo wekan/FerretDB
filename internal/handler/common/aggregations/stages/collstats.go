@@ -74,14 +74,12 @@ func newCollStats(stage *types.Document) (aggregations.Stage, error) {
 
 		var s any
 		if s, err = storageStatsFields.Get("scale"); err == nil {
-			scale, err := handlerparams.GetValidatedNumberParamWithMinValue(
-				"$collStats.storageStats", "scale", s, 1,
-			)
+			scale, err := handlerparams.GetCollectionStatsScale("$collStats.storageStats", s)
 			if err != nil {
 				return nil, err
 			}
 
-			cs.storageStats.scale = int32(scale)
+			cs.storageStats.scale = scale
 		}
 	}
 
