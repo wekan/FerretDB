@@ -64,6 +64,11 @@
 
 ### Fixed
 
+- **Normalize locale defaults for `$merge` destination index checks.**
+  Explain accepts matching collations that express the same options through
+  omitted or explicit defaults, including locale-specific defaults.
+  by @xet7. Thanks to xet7.
+
 - **Validate `$out.timeseries` options during explain.** Explain checks
   required fields, BSON types, granularity, and bucket bounds. Cross-field
   checks that MongoDB applies when creating the destination remain deferred.

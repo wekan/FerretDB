@@ -763,6 +763,61 @@ func TestExplainMergeDestinationIndex(t *testing.T) {
 	}
 }
 
+// TestExplainMergeCollation compares explicit and implicit locale defaults.
+func TestExplainMergeCollation(t *testing.T) {
+	t.Parallel()
+	ctx, source := setup.Setup(t)
+	db := source.Database()
+	_, err := source.InsertOne(ctx, bson.D{{"_id", "sample"}, {"key", "text"}})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name    string
+		locale  string
+		request bson.D
+		match   bool
+	}{
+		{name: "EnglishDefaults", locale: "en", request: bson.D{
+			{"locale", "en"}, {"strength", int64(3)}, {"caseFirst", "off"}, {"caseLevel", false},
+			{"numericOrdering", false}, {"normalization", false}, {"alternate", "non-ignorable"},
+			{"backwards", false}, {"maxVariable", "punct"},
+		}, match: true},
+		{name: "EnglishDifferentStrength", locale: "en", request: bson.D{{"locale", "en"}, {"strength", 2}}},
+		{name: "DanishDefault", locale: "da", request: bson.D{{"locale", "da"}, {"caseFirst", "upper"}}, match: true},
+		{name: "DanishDifferentCaseFirst", locale: "da", request: bson.D{{"locale", "da"}, {"caseFirst", "off"}}},
+		{name: "CanadianFrenchDefault", locale: "fr_CA", request: bson.D{{"locale", "fr_CA"}, {"backwards", true}}, match: true},
+		{name: "CanadianFrenchDifferentBackwards", locale: "fr_CA", request: bson.D{{"locale", "fr_CA"}, {"backwards", false}}},
+		{name: "ThaiDefaults", locale: "th", request: bson.D{{"locale", "th"}, {"alternate", "shifted"}, {"normalization", true}}, match: true},
+		{name: "GreekDefault", locale: "el", request: bson.D{{"locale", "el"}, {"normalization", true}}, match: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			target := db.Collection(source.Name() + "_" + tc.name)
+			_, err := target.Indexes().CreateOne(ctx, mongo.IndexModel{
+				Keys:    bson.D{{"key", 1}},
+				Options: options.Index().SetUnique(true).SetCollation(&options.Collation{Locale: tc.locale}),
+			})
+			require.NoError(t, err)
+			defer target.Drop(ctx)
+
+			aggregate := bson.D{
+				{"aggregate", source.Name()},
+				{"pipeline", bson.A{bson.D{{"$merge", bson.D{{"into", target.Name()}, {"on", "key"}}}}}},
+				{"cursor", bson.D{}},
+				{"collation", tc.request},
+			}
+			err = db.RunCommand(ctx, bson.D{{"explain", aggregate}, {"verbosity", "queryPlanner"}}).Err()
+			if tc.match {
+				require.NoError(t, err)
+			} else {
+				var cmdErr mongo.CommandError
+				require.ErrorAs(t, err, &cmdErr)
+				require.EqualValues(t, 51183, cmdErr.Code)
+			}
+		})
+	}
+}
+
 // TestExplainCollectionlessAggregate verifies that explain handles an explicit
 // documents source without opening a collection or returning a cursor.
 func TestExplainCollectionlessAggregate(t *testing.T) {

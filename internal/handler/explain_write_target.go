@@ -355,13 +355,7 @@ func mergeIndexSupportsKeys(index backends.IndexInfo, keys map[string]struct{}, 
 
 // mergeIndexMatchesCollation compares stored collation options, ignoring option order.
 func mergeIndexMatchesCollation(index, requested *types.Document) bool {
-	normalize := func(spec *types.Document) *types.Document {
-		if locale, _ := spec.Get("locale"); locale == "simple" && spec.Len() == 1 {
-			return nil
-		}
-		return spec
-	}
-	index, requested = normalize(index), normalize(requested)
+	index, requested = normalizeMergeCollation(index), normalizeMergeCollation(requested)
 	if index.Len() != requested.Len() {
 		return false
 	}
@@ -372,6 +366,69 @@ func mergeIndexMatchesCollation(index, requested *types.Document) bool {
 		}
 	}
 	return true
+}
+
+// normalizeMergeCollation removes explicit defaults for metadata comparison.
+// Locale-dependent defaults follow the MongoDB 8.0 collation locale table:
+// https://www.mongodb.com/docs/v8.0/reference/collation-locales-defaults/
+func normalizeMergeCollation(spec *types.Document) *types.Document {
+	locale, _ := spec.Get("locale")
+	if locale == "simple" && spec.Len() == 1 {
+		return nil
+	}
+	name, ok := locale.(string)
+	if !ok || name == "" || name == "simple" {
+		return spec
+	}
+
+	normalized := spec.DeepCopy()
+	defaults := map[string]any{
+		"caseLevel":       false,
+		"caseFirst":       "off",
+		"strength":        int64(3),
+		"numericOrdering": false,
+		"alternate":       "non-ignorable",
+		"maxVariable":     "punct",
+		"normalization":   defaultCollationNormalization(name),
+		"backwards":       name == "fr_CA",
+	}
+	switch name {
+	case "da", "mt":
+		defaults["caseFirst"] = "upper"
+	case "th":
+		defaults["alternate"] = "shifted"
+	}
+
+	if strength, err := normalized.Get("strength"); err == nil {
+		if n, err := handlerparams.GetWholeNumberParam(strength); err == nil {
+			normalized.Set("strength", n)
+		}
+	}
+	for key, defaultValue := range defaults {
+		if value, err := normalized.Get(key); err == nil && types.Identical(value, defaultValue) {
+			normalized.Remove(key)
+		}
+	}
+	return normalized
+}
+
+func defaultCollationNormalization(locale string) bool {
+	switch locale {
+	case "as", "bn", "bn@collation=traditional", "my", "el", "gu", "he", "hi", "ig",
+		"kn", "kn@collation=traditional", "km", "kok", "mr", "or", "ps", "fa", "fa_AF",
+		"pa", "si", "si@collation=dictionary", "ta", "te", "th", "vi",
+		"vi@collation=traditional", "yi", "yo",
+		"az@collation=search", "bs@collation=search", "ca@collation=search", "hr@collation=search",
+		"cs@collation=search", "da@collation=search", "fo@collation=search", "fi@collation=search",
+		"gl@collation=search", "de@collation=search", "he@collation=search", "is@collation=search",
+		"smn@collation=search", "kl@collation=search", "ko@collation=search", "ko@collation=searchjl",
+		"se@collation=search", "nb@collation=search", "nn@collation=search", "sr_Latn@collation=search",
+		"sk@collation=search", "es@collation=search", "sv@collation=search", "tr@collation=search",
+		"yi@collation=search":
+		return true
+	default:
+		return false
+	}
 }
 
 func missingExplainWriteField(field string) error {
