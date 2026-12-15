@@ -23,12 +23,13 @@ import (
 
 // ResolveGeoNearConstants evaluates command variables in the supported
 // $geoNear options before the aggregation stages parse their arguments.
-func ResolveGeoNearConstants(pipeline []any, vars *types.Document) (bool, error) {
-	return resolveGeoNearPipeline(pipeline, vars)
+func ResolveGeoNearConstants(pipeline []any, vars *types.Document) error {
+	_, err := resolveGeoNearPipeline(pipeline, vars)
+	return err
 }
 
 func resolveGeoNearPipeline(pipeline []any, vars *types.Document) (bool, error) {
-	found := false
+	changed := false
 	for i, value := range pipeline {
 		stage, ok := value.(*types.Document)
 		if !ok || stage.Len() != 1 {
@@ -53,17 +54,7 @@ func resolveGeoNearPipeline(pipeline []any, vars *types.Document) (bool, error) 
 				spec.Set(key, resolved)
 			}
 			pipeline[i] = must.NotFail(types.NewDocument("$geoNear", spec))
-			found = true
-
-		case "$documents":
-			found = true
-
-		case "$lookup":
-			if spec, ok := must.NotFail(stage.Get("$lookup")).(*types.Document); ok && spec.Has("pipeline") {
-				// The subpipeline's expressions are resolved per outer document.
-				found = true
-			}
-
+			changed = true
 		case "$unionWith", "$facet":
 			name := stage.Command()
 			spec, ok := must.NotFail(stage.Get(name)).(*types.Document)
@@ -85,22 +76,23 @@ func resolveGeoNearPipeline(pipeline []any, vars *types.Document) (bool, error) 
 				for j := range nestedPipeline {
 					nestedPipeline[j] = must.NotFail(nested.Get(j))
 				}
-				nestedFound, err := resolveGeoNearPipeline(nestedPipeline, vars)
+				modified, err := resolveGeoNearPipeline(nestedPipeline, vars)
 				if err != nil {
 					return false, err
 				}
-				if nestedFound {
-					if bound == nil {
-						bound = spec.DeepCopy()
-					}
-					bound.Set(key, must.NotFail(types.NewArray(nestedPipeline...)))
+				if !modified {
+					continue
 				}
+				if bound == nil {
+					bound = spec.DeepCopy()
+				}
+				bound.Set(key, must.NotFail(types.NewArray(nestedPipeline...)))
 			}
 			if bound != nil {
 				pipeline[i] = must.NotFail(types.NewDocument(name, bound))
-				found = true
+				changed = true
 			}
 		}
 	}
-	return found, nil
+	return changed, nil
 }

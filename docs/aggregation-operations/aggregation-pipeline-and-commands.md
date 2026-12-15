@@ -282,6 +282,12 @@ The aggregation command `aggregate` is a top-level command used for aggregating 
 
 The command is used for performing aggregation operations on a collection and lets you specify aggregation operations in a pipeline consisting of one or more stages and operators for transforming and analyzing data, such as grouping, filtering, sorting, projecting, and calculating aggregates.
 
+Pass command-level constants through the aggregate `let` option and
+reference them as `$$name` in pipeline expressions. A `$match` uses
+`$expr` to access these variables. Bindings remain available across
+cursor batches, and a `$lookup.let` variable can shadow a command
+variable inside its foreign pipeline.
+
 ```js
 // Aggregation pipeline to perform aggregation operations on a collection
 db.collection.aggregate([

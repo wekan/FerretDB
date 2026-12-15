@@ -220,6 +220,9 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 			}
 		}
 	}
+	if err := stages.BindPipelineConstants(aggregationStages, vars); err != nil {
+		return nil, err
+	}
 	if err := stages.FoldPipelineConstants(aggregationStages); err != nil {
 		return nil, err
 	}
@@ -234,13 +237,8 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 	if err != nil {
 		return nil, err
 	}
-	hasBoundStage, err := stages.ResolveGeoNearConstants(aggregationStages, vars)
-	if err != nil {
+	if err := stages.ResolveGeoNearConstants(aggregationStages, vars); err != nil {
 		return nil, err
-	}
-	if bindings.Len() != 0 && !hasBoundStage {
-		return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrNotImplemented,
-			"Command-level let bindings are supported for $documents, $geoNear, and $lookup pipelines", "aggregate")
 	}
 
 	if len(aggregationStages) != 0 {

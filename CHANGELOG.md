@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Bind aggregate command `let` constants in pipeline expressions,
+  including filters, projections, groups, and nested branches. Preserve
+  local `$lookup.let` shadowing and the bindings used by cursor batches.
+
 - Validate aggregation variable scopes before constant folding. Undefined
   references are rejected in empty pipelines and nested lookup, facet,
   and union pipelines.

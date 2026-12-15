@@ -262,3 +262,63 @@ func TestAggregateConstantExpressions(t *testing.T) {
 		require.Equal(t, []bson.M{{"literal": "$$unused", "sum": int32(7)}}, got)
 	})
 }
+
+func TestAggregateCommandLet(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertMany(ctx, []any{
+		bson.M{"_id": 1, "n": 1, "tag": "$$label"},
+		bson.M{"_id": 2, "n": 2, "tag": "$$label"},
+		bson.M{"_id": 3, "n": 3, "tag": "$$label"},
+		bson.M{"_id": 4, "n": 4, "tag": "discard"},
+	})
+	require.NoError(t, err)
+
+	t.Run("MatchProjectAndGetMore", func(t *testing.T) {
+		cursor, err := collection.Aggregate(ctx, bson.A{
+			bson.M{"$match": bson.M{"tag": "$$label", "$expr": bson.M{"$gte": bson.A{"$n", "$$minimum"}}}},
+			bson.M{"$sort": bson.M{"_id": 1}},
+			bson.M{"$project": bson.M{
+				"_id": 0, "total": bson.M{"$add": bson.A{"$n", "$$minimum"}}, "label": "$$label",
+				"literal": bson.M{"$literal": "$$label"}, "amount": "$$nested.amount",
+			}},
+		}, options.Aggregate().SetBatchSize(1).SetLet(bson.M{
+			"minimum": bson.M{"$add": bson.A{1, 1}}, "label": bson.M{"$literal": "$tag"},
+			"nested": bson.M{"amount": 7},
+		}))
+		require.NoError(t, err)
+		require.NotZero(t, cursor.ID())
+		var rows []bson.M
+		require.NoError(t, cursor.All(ctx, &rows))
+		require.Equal(t, []bson.M{
+			{"total": int32(4), "label": "$tag", "literal": "$$label", "amount": int32(7)},
+			{"total": int32(5), "label": "$tag", "literal": "$$label", "amount": int32(7)},
+		}, rows)
+	})
+
+	t.Run("FacetAndLookupShadowing", func(t *testing.T) {
+		cursor, err := collection.Aggregate(ctx, bson.A{
+			bson.M{"$match": bson.M{"_id": 1}},
+			bson.M{"$facet": bson.M{
+				"grouped": bson.A{bson.M{"$group": bson.M{"_id": "$$offset", "total": bson.M{"$sum": bson.M{"$add": bson.A{"$n", "$$offset"}}}}}},
+				"joined": bson.A{bson.M{"$lookup": bson.M{
+					"from": collection.Name(), "as": "rows",
+					"let": bson.M{"offset": bson.M{"$add": bson.A{"$n", "$$offset"}}},
+					"pipeline": bson.A{
+						bson.M{"$match": bson.M{"$expr": bson.M{"$eq": bson.A{"$n", "$$offset"}}}},
+						bson.M{"$project": bson.M{"_id": 0, "local": "$$offset", "global": "$$other"}},
+					},
+				}}},
+			}},
+		}, options.Aggregate().SetLet(bson.M{"offset": 1, "other": 9}))
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cursor.All(ctx, &rows))
+		require.Equal(t, []bson.M{{
+			"grouped": bson.A{bson.M{"_id": int32(1), "total": int32(2)}},
+			"joined": bson.A{bson.M{"_id": int32(1), "n": int32(1), "tag": "$$label", "rows": bson.A{
+				bson.M{"local": int32(2), "global": int32(9)},
+			}}},
+		}}, rows)
+	})
+}

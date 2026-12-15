@@ -96,6 +96,17 @@ func BindPipelineNow(pipeline []any, now time.Time) error {
 	}, pipelineBindOptions{bindLookup: true})
 }
 
+// BindPipelineConstants applies command variables to expression slots.
+// Lookup pipelines bind their own variables when the foreign pipeline is prepared.
+func BindPipelineConstants(pipeline []any, vars *types.Document) error {
+	if vars.Len() == 0 {
+		return nil
+	}
+	return bindPipelineExpressions(pipeline, func(value any) (any, error) {
+		return operators.BindLookupExpression(value, vars)
+	}, pipelineBindOptions{})
+}
+
 // FoldPipelineConstants prepares deterministic expressions in aggregate
 // stages, including in collectionless and nested pipelines.
 func FoldPipelineConstants(pipeline []any) error {
