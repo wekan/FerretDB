@@ -358,16 +358,17 @@ func TestAggregateVectorSearchHNSW(t *testing.T) {
 	}
 	ctx, coll := setup.Setup(t)
 	_, err := coll.InsertMany(ctx, []any{
-		bson.M{"_id": "nearest", "embedding": bson.A{1, 0}, "tenant": "mine"},
+		bson.M{"_id": "nearest", "embedding": bson.A{1, 0}, "tenant": "mine", "active": true},
+		bson.M{"_id": "inactive", "embedding": bson.A{2, 0}, "tenant": "mine", "active": false},
 		bson.M{"_id": "larger", "embedding": primitive.Binary{Subtype: 9, Data: []byte{0x27, 0, 0, 0, 0x40, 0x40, 0, 0, 0, 0}}},
-		bson.M{"_id": "float64-only", "embedding": bson.A{1e100, 0}, "tenant": bson.A{"mine", "other"}},
+		bson.M{"_id": "float64-only", "embedding": bson.A{1e100, 0}, "tenant": bson.A{"mine", "other"}, "active": true},
 	})
 	require.NoError(t, err)
 	definition := func(metric string) bson.M {
 		return bson.M{"fields": bson.A{bson.M{
 			"type": "vector", "path": "embedding", "numDimensions": 2,
 			"similarity": metric, "indexingMethod": "hnsw",
-		}, bson.M{"type": "filter", "path": "tenant"}}}
+		}, bson.M{"type": "filter", "path": "tenant"}, bson.M{"type": "filter", "path": "active"}}}
 	}
 	create := coll.Database().RunCommand(ctx, bson.D{
 		{"createSearchIndexes", coll.Name()},
@@ -411,8 +412,13 @@ func TestAggregateVectorSearchHNSW(t *testing.T) {
 	tenant := bson.M{"tenant": "mine"}
 	got, err = find(false, tenant)
 	require.NoError(t, err)
+	require.Equal(t, "inactive", got)
+
+	activeTenant := bson.M{"$and": bson.A{tenant, bson.M{"active": true}}}
+	got, err = find(false, activeTenant)
+	require.NoError(t, err)
 	require.Equal(t, "nearest", got)
-	got, err = find(true, tenant)
+	got, err = find(true, activeTenant)
 	require.NoError(t, err)
 	require.Equal(t, "float64-only", got)
 
@@ -434,7 +440,8 @@ func TestAggregateVectorSearchHNSW(t *testing.T) {
 		want   string
 	}{
 		{nil, "larger"},
-		{tenant, "nearest"},
+		{tenant, "inactive"},
+		{activeTenant, "nearest"},
 	} {
 		spec := bson.M{"index": "ann", "path": "embedding", "queryVector": bson.A{1, 0}, "limit": 1, "numCandidates": 2}
 		if tc.filter != nil {
