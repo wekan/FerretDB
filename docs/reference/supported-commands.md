@@ -374,7 +374,7 @@ Related [issue](https://github.com/FerretDB/FerretDB/issues/1917).
 | `$densify`           | ✅     | Supports numeric and date ranges, including Decimal128 bounds and steps. Explicit unpartitioned ranges can generate values on empty input. |
 | `$documents`         | ✅     | First stage of a database-level aggregation or a collectionless `$lookup` or `$unionWith` pipeline. The expression must produce an array of documents. |
 | `$facet`             | ✅     | Named branches include collection-backed `$lookup` and `$unionWith` stages. Inside a `$lookup` pipeline, branches inherit the lookup variables and use the supported scoped pipeline stages. |
-| `$fill`              | ✅     | Supports last observation carried forward and linear interpolation, including Decimal128. Value expressions fill null or missing fields and can read method-filled fields. |
+| `$fill`              | ✅     | Supports last observation carried forward and linear interpolation, including Decimal128. Value expressions fill null or missing fields and can read method-filled fields. Value-only output preserves input order. |
 | `$geoNear`           | ❌     | Not implemented |
 | `$graphLookup`       | ✅     | Traverses a collection in the same database, with a disk-backed index when needed. Supports whole Decimal128 depth limits and mixed BSON numeric keys. |
 | `$group`             | ⚠️    | Supported; accumulators limited to `$sum` and `$count` |

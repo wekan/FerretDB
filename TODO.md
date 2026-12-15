@@ -45,8 +45,9 @@ newest push, and the platforms each test image publishes from its registry.
   `$$CLUSTER_TIME`, `$$SEARCH_META`, and `$$USER_ROLES`.
   Role expressions depend on a role catalog and authenticated role lookup.
 
-- **Fill parity:** verify partition keys for missing versus null components,
-  and the effect of sort and partition options on value-only output.
+- **Fill parity:** verify partition keys for missing versus null components
+  and align parse-time validation and constant folding of unused partition
+  expressions. Verify version-specific sort validation for value-only output.
 
 - **Explain parity:** add physical storage scan counters and candidate-plan
   statistics for `find`, `count`, and `distinct`. Execution modes report

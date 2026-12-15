@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Preserve input order for value-only `$fill` stages and skip per-document evaluation
+  of unused partition expressions.
+
 - Preserve existing non-null fields in `$fill` value expressions, make
   method-filled fields visible to those expressions, and reject empty output.
 

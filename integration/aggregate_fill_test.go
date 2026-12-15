@@ -86,6 +86,24 @@ func TestAggregateFill(t *testing.T) {
 		require.NotContains(t, rows[5], "copy")
 	})
 
+	t.Run("value-only output keeps input order", func(t *testing.T) {
+		cursor, err := collection.Aggregate(ctx, []bson.M{
+			{"$sort": bson.M{"_id": -1}},
+			{"$fill": bson.M{
+				"sortBy":      bson.M{"_id": 1},
+				"partitionBy": bson.M{"$divide": bson.A{"$seq", 0}},
+				"output":      bson.M{"note": bson.M{"value": "fallback"}},
+			}},
+		})
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cursor.All(ctx, &rows))
+		require.Len(t, rows, 6)
+		require.Equal(t, "b3", rows[0]["_id"])
+		require.Equal(t, "fallback", rows[0]["note"])
+		require.Equal(t, "a1", rows[5]["_id"])
+	})
+
 	t.Run("locf without an explicit sort", func(t *testing.T) {
 		cursor, err := collection.Aggregate(ctx, pipeline(bson.M{"output": bson.M{"note": bson.M{"method": "locf"}}}))
 		require.NoError(t, err)
@@ -97,6 +115,7 @@ func TestAggregateFill(t *testing.T) {
 	t.Run("invalid specification", func(t *testing.T) {
 		for _, spec := range []bson.M{
 			{"output": bson.M{}},
+			{"sortBy": bson.M{"seq": 0}, "output": bson.M{"note": bson.M{"method": "locf"}}},
 			{"output": bson.M{"note": bson.M{"value": "x", "method": "linear"}}},
 			{"partitionBy": "$tenant", "partitionByFields": bson.A{"tenant"}, "output": bson.M{}},
 			{"sortBy": bson.M{"seq": 1}, "output": bson.M{"reading": bson.M{"method": "linear"}}},

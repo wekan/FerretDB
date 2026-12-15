@@ -183,6 +183,33 @@ func (f *fill) Process(ctx context.Context, iter types.DocumentsIterator, closer
 	if err != nil {
 		return nil, err
 	}
+	results := docs
+	if len(f.methods) != 0 {
+		results, err = f.applyMethods(ctx, docs)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if len(f.values) != 0 {
+		for i, doc := range results {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			result := doc.DeepCopy()
+			for _, output := range f.values {
+				if err := output.applyValue(doc, result); err != nil {
+					return nil, err
+				}
+			}
+			results[i] = result
+		}
+	}
+	result := iterator.Values(iterator.ForSlice(results))
+	closer.Add(result)
+	return result, nil
+}
+
+func (f *fill) applyMethods(ctx context.Context, docs []*types.Document) ([]*types.Document, error) {
 	partitions, err := partitionDocuments(ctx, docs, f.partitionKey)
 	if err != nil {
 		return nil, err
@@ -215,23 +242,7 @@ func (f *fill) Process(ctx context.Context, iter types.DocumentsIterator, closer
 			}
 		}
 	}
-	if len(f.values) != 0 {
-		for i, doc := range results {
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
-			result := doc.DeepCopy()
-			for _, output := range f.values {
-				if err := output.applyValue(doc, result); err != nil {
-					return nil, err
-				}
-			}
-			results[i] = result
-		}
-	}
-	result := iterator.Values(iterator.ForSlice(results))
-	closer.Add(result)
-	return result, nil
+	return results, nil
 }
 
 func (o *fillOutput) applyValue(doc, result *types.Document) error {
