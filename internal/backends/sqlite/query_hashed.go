@@ -36,14 +36,19 @@ func hashedCandidates(meta *metadata.Collection, filter *types.Document) (string
 			continue
 		}
 		var field string
+		var clauses []string
+		var args []any
 		for _, key := range index.Key {
 			if key.Hashed {
 				field = key.Field
 				break
 			}
-			if !filter.Has(key.Field) {
+			value, ok := hashedPrefixEquality(filter, key.Field)
+			if !ok {
 				break
 			}
+			clauses = append(clauses, jsonPathExpr(key.Field)+" = ?")
+			args = append(args, value)
 		}
 		if field == "" {
 			continue
@@ -94,11 +99,42 @@ func hashedCandidates(meta *metadata.Collection, filter *types.Document) (string
 		expr := metadata.HashedKeyExpr(field, index.Key)
 		name := meta.TableName + "_" + index.Name
 		if len(hashes) == 1 {
-			return expr + " = ?", hashes, name
+			clauses = append(clauses, expr+" = ?")
+		} else {
+			clauses = append(clauses, expr+" IN ("+strings.Repeat("?, ", len(hashes)-1)+"?)")
 		}
-		return expr + " IN (" + strings.Repeat("?, ", len(hashes)-1) + "?)", hashes, name
+		return strings.Join(clauses, " AND "), append(args, hashes...), name
 	}
 	return "", nil, ""
+}
+
+// hashedPrefixEquality can use exact JSON equality because compound hashed
+// indexes reject arrays along all indexed paths. Numeric equivalence and
+// null/missing require other comparisons and are left to ordinary planning.
+func hashedPrefixEquality(filter *types.Document, field string) (any, bool) {
+	if strings.HasPrefix(field, "$") {
+		return nil, false
+	}
+	value, err := filter.Get(field)
+	if err != nil {
+		return nil, false
+	}
+	if spec, ok := value.(*types.Document); ok {
+		if spec.Len() != 1 || spec.Command() != "$eq" {
+			return nil, false
+		}
+		value = must.NotFail(spec.Get("$eq"))
+	}
+	switch v := value.(type) {
+	case string:
+		if !pushdownSafeString(v) {
+			return nil, false
+		}
+	case types.ObjectID, bool:
+	default:
+		return nil, false
+	}
+	return marshalPushdownValue(value), true
 }
 
 func scalarEqualityHash(value any) (int64, bool) {

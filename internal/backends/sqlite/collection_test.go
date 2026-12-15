@@ -15,6 +15,7 @@
 package sqlite
 
 import (
+	"fmt"
 	"math"
 	"testing"
 	"time"
@@ -654,4 +655,35 @@ func TestCountAll(t *testing.T) {
 	res, err = coll.CountAll(ctx, new(backends.CountAllParams))
 	require.NoError(t, err)
 	assert.Equal(t, int64(1232), res.Count, "and current after a delete")
+}
+
+func TestCompoundHashedIndexSearchPlan(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Ctx(t)
+	sp, err := state.NewProvider("")
+	require.NoError(t, err)
+	r, err := metadata.NewRegistry(testutil.TestSQLiteURI(t, ""), 100, testutil.Logger(t), sp)
+	require.NoError(t, err)
+	t.Cleanup(r.Close)
+	dbName, collectionName := testutil.DatabaseName(t), testutil.CollectionName(t)
+	db, err := r.DatabaseGetOrCreate(ctx, dbName)
+	require.NoError(t, err)
+	require.NoError(t, r.IndexesCreate(ctx, dbName, collectionName, []metadata.IndexInfo{{
+		Name: "tenant_hash", Key: []metadata.IndexKeyPair{{Field: "tenant"}, {Field: "value", Hashed: true}},
+	}}))
+	meta, err := r.CollectionGet(ctx, dbName, collectionName)
+	require.NoError(t, err)
+	filter := must.NotFail(types.NewDocument("tenant", must.NotFail(types.NewDocument("$eq", "acme")), "value", 7.9))
+	condition, args, index := hashedCandidates(meta, filter)
+	require.Equal(t, []any{`"acme"`, int64(9174449368162552349)}, args)
+	q := fmt.Sprintf("EXPLAIN QUERY PLAN SELECT %s FROM %q INDEXED BY %q WHERE %s",
+		metadata.DefaultColumn, meta.TableName, index, condition)
+	var id, parent, unused int
+	var detail string
+	require.NoError(t, db.QueryRowContext(ctx, q, args...).Scan(&id, &parent, &unused, &detail))
+	require.Contains(t, detail, "SEARCH")
+	require.Contains(t, detail, "(<expr>=? AND <expr>=?)")
+
+	_, _, index = hashedCandidates(meta, must.NotFail(types.NewDocument("tenant", int32(7), "value", 7.9)))
+	require.Empty(t, index)
 }

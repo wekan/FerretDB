@@ -8,7 +8,7 @@
 
 - **Support compound hashed indexes on SQLite.** Accept one hashed key
   alongside ascending or descending keys. Reject arrays on any indexed path
-  and use the index for eligible scalar hash lookups.
+  and use both the compound prefix and the hash for eligible equality lookups.
   by @xet7. Thanks to xet7.
 
 - **Use SQLite hashed indexes for scalar equality.** Accelerate direct
