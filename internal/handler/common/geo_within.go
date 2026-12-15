@@ -26,6 +26,7 @@ import (
 type geoWithinRegion struct {
 	test      func(x, y float64) bool
 	line      func(*types.Array) bool
+	area      func(*types.Array) bool
 	spherical bool
 }
 
@@ -199,6 +200,17 @@ func parseGeoWithinGeometry(value any) (geoWithinRegion, error) {
 		return false
 	}, line: func(coordinates *types.Array) bool {
 		return geoWithinLine(polygons, coordinates)
+	}, area: func(coordinates *types.Array) bool {
+		inner, err := geoWithinSphericalPolygon(coordinates)
+		if err != nil {
+			return false
+		}
+		for _, outer := range polygons {
+			if outer.Contains(inner) {
+				return true
+			}
+		}
+		return false
 	}}, nil
 }
 
@@ -332,22 +344,16 @@ func (region geoWithinRegion) containsGeometry(value any) bool {
 			switch kind {
 			case "Point":
 				value = coordinates
+			case "Polygon":
+				rings, ok := coordinates.(*types.Array)
+				return ok && region.area != nil && region.area(rings)
+			case "MultiPolygon":
+				return allGeoWithinComponents(coordinates, region.area)
 			case "LineString":
 				line, ok := coordinates.(*types.Array)
 				return ok && region.line != nil && region.line(line)
 			case "MultiLineString":
-				lines, ok := coordinates.(*types.Array)
-				if !ok || lines.Len() == 0 || region.line == nil {
-					return false
-				}
-				for i := 0; i < lines.Len(); i++ {
-					value, _ := lines.Get(i)
-					line, ok := value.(*types.Array)
-					if !ok || !region.line(line) {
-						return false
-					}
-				}
-				return true
+				return allGeoWithinComponents(coordinates, region.line)
 			case "MultiPoint":
 				points, ok := coordinates.(*types.Array)
 				if !ok || points.Len() == 0 {
@@ -366,6 +372,21 @@ func (region geoWithinRegion) containsGeometry(value any) bool {
 	}
 	x, y, ok := geoWithinPoint(value)
 	return ok && region.test(x, y)
+}
+
+func allGeoWithinComponents(coordinates any, match func(*types.Array) bool) bool {
+	components, ok := coordinates.(*types.Array)
+	if !ok || components.Len() == 0 || match == nil {
+		return false
+	}
+	for i := 0; i < components.Len(); i++ {
+		value, _ := components.Get(i)
+		component, ok := value.(*types.Array)
+		if !ok || !match(component) {
+			return false
+		}
+	}
+	return true
 }
 
 func (region geoWithinRegion) contains(value any) bool {

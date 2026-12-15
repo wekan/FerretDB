@@ -98,3 +98,5 @@ MultiPoint matches when every coordinate is inside the region. Polygon
 holes exclude points from the filter.
 Polygon and MultiPolygon regions also match GeoJSON LineString and
 MultiLineString values when their segments stay inside the region.
+Stored Polygon and MultiPolygon values also match when each area fits
+inside a queried polygon component and avoids its holes.

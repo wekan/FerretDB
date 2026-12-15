@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Match stored GeoJSON polygons within spherical polygon regions.** Test
+  full Polygon and MultiPolygon containment, including query holes, in
+  queries and SQLite time-series partial TTL filters.
+  by @xet7. Thanks to xet7.
+
 - **Match GeoJSON lines within polygon regions.** Support LineString and
   MultiLineString values in spherical `$geoWithin` queries and SQLite
   time-series partial TTL filters.
