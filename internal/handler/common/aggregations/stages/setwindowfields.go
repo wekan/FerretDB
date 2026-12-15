@@ -114,8 +114,6 @@ var accumulatorWindowOperators = map[string]struct{}{
 // deferredWindowOperators lists window operators that are recognized by MongoDB but
 // not yet implemented by this fork. They return a clear not-implemented error.
 var deferredWindowOperators = map[string]struct{}{
-	"$median":       {},
-	"$percentile":   {},
 	"$addToSet":     {},
 	"$mergeObjects": {},
 }
@@ -332,6 +330,17 @@ func parseWindowOutput(field string, v any) (*windowOutput, error) {
 			return nil, windowRangeError(opName + " uses an implicit window")
 		}
 		out.input = opValue
+
+	case opName == "$median" || opName == "$percentile":
+		selection, err := accumulators.NewWindowPercentile(opName, opValue)
+		if err != nil {
+			return nil, err
+		}
+		window, err := parseWindow(windowDoc)
+		if err != nil {
+			return nil, err
+		}
+		out.selection, out.window = selection, window
 
 	case opName == "$top" || opName == "$topN" || opName == "$bottom" || opName == "$bottomN":
 		selection, err := accumulators.NewWindowRankSelection(opName, opValue)

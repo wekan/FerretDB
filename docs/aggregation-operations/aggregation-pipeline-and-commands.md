@@ -238,3 +238,33 @@ db.stations.updateMany({}, [
 The `N` expressions accept a nonnegative integer count and return an array
 in the requested sort order. A count of zero yields an empty array for an
 array input. A missing or null input yields null.
+
+
+### Percentiles and medians
+
+Use `$percentile` to return values for a nonempty array of probabilities
+from 0 to 1. The results appear in the same order as `p`. Use `$median` to
+return just the value at probability 0.5. Both use `method: "approximate"`.
+
+In an expression, `input` can be an array or a single number. In `$group`,
+`$bucket`, `$bucketAuto`, and `$setWindowFields`, each document contributes
+one numeric observation. Nonnumeric values and NaN are ignored. If no
+observations qualify, the median is null and each requested percentile is
+null. Expressions and windows use exact nearest ranks. Grouped calculations
+use exact ranks for small samples and a bounded t-digest for large ones,
+so large-group estimates may differ slightly from MongoDB's.
+
+```javascript
+db.stations.aggregate([
+  { $group: {
+    _id: "$region",
+    latency: {
+      $percentile: {
+        input: "$latencyMs",
+        p: [0.5, 0.95, 0.99],
+        method: "approximate"
+      }
+    }
+  } }
+])
+```

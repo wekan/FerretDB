@@ -13,6 +13,12 @@
 
 ### New Features 🎉
 
+- **Calculate percentiles and medians in aggregation.** `$percentile` and
+  `$median` support array expressions, grouped accumulators, and document
+  and range windows. Grouped calculations use a bounded t-digest for large
+  samples. Expressions and windows select exact nearest ranks.
+  by @xet7. Thanks to xet7.
+
 - **Rank array values with `$top`, `$bottom`, `$topN` and `$bottomN`.**
   The MongoDB 8.3 expression forms work in aggregation and update
   pipelines, with whole-value or compound field ordering.

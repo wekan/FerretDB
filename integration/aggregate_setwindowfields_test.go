@@ -329,7 +329,7 @@ func TestAggregateSetWindowFields(t *testing.T) {
 			"DeferredWindowOperator": {
 				swf: bson.D{
 					{"sortBy", bson.D{{"qty", int32(1)}}},
-					{"output", bson.D{{"x", bson.D{{"$percentile", bson.D{{"input", "$qty"}, {"p", bson.A{0.5}}, {"method", "approximate"}}}}}}},
+					{"output", bson.D{{"x", bson.D{{"$mergeObjects", "$qty"}}}}},
 				},
 			},
 			"OutputNotDocument": {
@@ -347,6 +347,10 @@ func TestAggregateSetWindowFields(t *testing.T) {
 		} {
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()
+
+				if name == "DeferredWindowOperator" && setup.IsMongoDB(t) {
+					t.Skip("checks a FerretDB-only compatibility error")
+				}
 
 				pipeline := bson.A{bson.D{{"$setWindowFields", tc.swf}}}
 
@@ -921,4 +925,111 @@ func TestAggregateTopBottomAccumulators(t *testing.T) {
 		"sortBy": bson.M{"_id": 1}, "output": bson.M{"bad": op("$topN", "$name", "$limit")},
 	}}})
 	require.Error(t, err)
+}
+
+func TestAggregatePercentileMedian(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertMany(ctx, []any{
+		bson.M{"_id": 0, "x": 1, "values": bson.A{4, "skip", 8, nil, 1, 2}},
+		bson.M{"_id": 1, "x": 2, "values": bson.A{nil, "skip"}},
+		bson.M{"_id": 2, "x": 4, "values": 8},
+		bson.M{"_id": 3, "x": 8},
+		bson.M{"_id": 4, "x": "ignore"},
+		bson.M{"_id": 5},
+	})
+	require.NoError(t, err)
+	expr := func(name string, input, p any) bson.M {
+		spec := bson.M{"input": input, "method": "approximate"}
+		if p != nil {
+			spec["p"] = p
+		}
+		return bson.M{name: spec}
+	}
+	run := func(pipeline bson.A) ([]bson.M, error) {
+		t.Helper()
+		cursor, err := collection.Aggregate(ctx, pipeline)
+		if err != nil {
+			return nil, err
+		}
+		defer cursor.Close(ctx)
+		var rows []bson.M
+		err = cursor.All(ctx, &rows)
+		return rows, err
+	}
+	ps := bson.A{1, 0, 0.5, 0.75, 0.26, 0.25, 0.5}
+	sort := bson.M{"$sort": bson.M{"_id": 1}}
+	rows, err := run(bson.A{
+		bson.M{"$project": bson.M{"median": expr("$median", "$values", nil), "p": expr("$percentile", "$values", ps)}},
+		sort,
+	})
+	require.NoError(t, err)
+	require.Len(t, rows, 6)
+	require.EqualValues(t, 2, rows[0]["median"])
+	require.Equal(t, bson.A{float64(8), float64(1), float64(2), float64(4), float64(2), float64(1), float64(2)}, rows[0]["p"])
+	require.Nil(t, rows[1]["median"])
+	require.Equal(t, bson.A{nil, nil, nil, nil, nil, nil, nil}, rows[1]["p"])
+	require.EqualValues(t, 8, rows[2]["median"])
+	require.Equal(t, bson.A{float64(8), float64(8), float64(8), float64(8), float64(8), float64(8), float64(8)}, rows[2]["p"])
+	require.Nil(t, rows[3]["median"])
+
+	rows, err = run(bson.A{bson.M{"$group": bson.M{
+		"_id": nil, "median": expr("$median", "$x", nil), "p": expr("$percentile", "$x", ps),
+	}}})
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.EqualValues(t, 2, rows[0]["median"])
+	require.Equal(t, bson.A{float64(8), float64(1), float64(2), float64(4), float64(2), float64(1), float64(2)}, rows[0]["p"])
+
+	win := expr("$percentile", "$x", bson.A{0, 0.5, 1})
+	win["window"] = bson.M{"documents": bson.A{-1, "current"}}
+	med := expr("$median", "$x", nil)
+	med["window"] = bson.M{"range": bson.A{-1, 0}}
+	rows, err = run(bson.A{bson.M{"$setWindowFields": bson.M{
+		"sortBy": bson.M{"_id": 1}, "output": bson.M{"p": win, "median": med},
+	}}, sort})
+	require.NoError(t, err)
+	require.Equal(t, bson.A{float64(1), float64(1), float64(2)}, rows[1]["p"])
+	require.EqualValues(t, 1, rows[1]["median"])
+	require.EqualValues(t, 8, rows[4]["median"])
+	require.Nil(t, rows[5]["median"])
+	require.Equal(t, bson.A{nil, nil, nil}, rows[5]["p"])
+
+	rows, err = run(bson.A{bson.M{"$match": bson.M{"_id": 0}}, bson.M{"$project": bson.M{
+		"special": expr("$percentile", bson.A{math.Inf(-1), float64(3), math.NaN(), math.Inf(1)}, bson.A{0, 0.5, 1}),
+	}}})
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Equal(t, bson.A{math.Inf(-1), float64(3), math.Inf(1)}, rows[0]["special"])
+
+	rows, err = run(bson.A{
+		bson.M{"$match": bson.M{"_id": 0}},
+		bson.M{"$project": bson.M{"numbers": bson.M{"$range": bson.A{0, 10000}}}},
+		bson.M{"$unwind": "$numbers"},
+		bson.M{"$group": bson.M{"_id": nil,
+			"p": expr("$percentile", "$numbers", bson.A{0, 0.01, 0.5, 0.99, 1}),
+		}},
+	})
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	large := rows[0]["p"].(bson.A)
+	require.Len(t, large, 5)
+	require.EqualValues(t, 0, large[0])
+	require.InDelta(t, 99, large[1], 40)
+	require.InDelta(t, 4999, large[2], 100)
+	require.InDelta(t, 9899, large[3], 40)
+	require.EqualValues(t, 9999, large[4])
+
+	for _, invalid := range []bson.M{
+		expr("$percentile", "$values", bson.A{}),
+		expr("$percentile", "$values", bson.A{-0.1}),
+		expr("$percentile", "$values", bson.A{1.1}),
+		expr("$percentile", "$values", bson.A{"$x"}),
+		expr("$percentile", "$values", 0.5),
+		{"$median": bson.M{"input": "$values"}},
+		{"$median": bson.M{"input": "$values", "method": "continuous"}},
+	} {
+		_, err := run(bson.A{bson.M{"$project": bson.M{"bad": invalid}}})
+		require.Error(t, err, "%v", invalid)
+	}
 }
