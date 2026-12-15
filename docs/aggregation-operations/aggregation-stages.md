@@ -354,9 +354,9 @@ can use the lookup's `let` bindings. Optional `localField` and `foreignField`
 match against the generated rows before later stages run. In a
 `$unionWith` pipeline that starts with `$documents`, omit `coll`.
 
-The source supports FerretDB's constant expression operators and command or
-lookup bindings. Its expression has no current document. System variables
-such as `$$NOW` remain outside the supported source expressions.
+The source supports FerretDB's constant expression operators, command and
+lookup bindings, and the command timestamp `$$NOW`. Its expression has no
+current document.
 
 [MongoDB `$documents` reference](https://www.mongodb.com/docs/manual/reference/operator/aggregation/documents/)
 

@@ -118,7 +118,11 @@ func lookupOutputPath(spec *types.Document) (types.Path, error) {
 
 // setLookupOutput preserves sibling fields and replaces non-document parents.
 func (l *Lookup) setLookupOutput(doc *types.Document, matches *types.Array) {
-	for _, key := range l.outputPath.Slice()[:l.outputPath.Len()-1] {
+	setDocumentPathReplacingParents(doc, l.outputPath, matches)
+}
+
+func setDocumentPathReplacingParents(doc *types.Document, path types.Path, field any) {
+	for _, key := range path.Slice()[:path.Len()-1] {
 		value, _ := doc.Get(key)
 		child, ok := value.(*types.Document)
 		if !ok {
@@ -127,7 +131,7 @@ func (l *Lookup) setLookupOutput(doc *types.Document, matches *types.Array) {
 		}
 		doc = child
 	}
-	doc.Set(l.outputPath.Suffix(), matches)
+	doc.Set(path.Suffix(), field)
 }
 
 // getRequiredStringField returns the string value of the given field in the $lookup specification,

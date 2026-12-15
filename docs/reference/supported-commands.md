@@ -401,7 +401,7 @@ Related [issue](https://github.com/FerretDB/FerretDB/issues/1917).
 | `$sortByCount`       | ✅     | Supported |
 | `$unionWith`         | ✅     | Supported |
 | `$unset`             | ✅    | Supported |
-| `$unwind`            | ✅    | Supported |
+| `$unwind`            | ✅    | Preserves sibling fields and supports dotted paths, `includeArrayIndex`, and `preserveNullAndEmptyArrays`. |
 
 ### Aggregation pipeline operators
 

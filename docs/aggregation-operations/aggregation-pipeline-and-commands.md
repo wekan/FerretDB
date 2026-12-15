@@ -209,9 +209,10 @@ db.samples.aggregate([
 ```
 
 In an aggregation pipeline, `$$NOW` is set once for the command.
-Stages such as `$match`, `$project`, and `$addFields` see the same value,
-as do nested `$lookup`, `$unionWith`, and `$facet` pipelines. Later
-cursor batches keep the original timestamp.
+Stages such as `$documents`, `$match`, and `$project` share that value
+with nested pipelines and later cursor batches. Dotted paths such as
+`$$NOW.field` resolve to a missing value. Using `$$NOW` in a command
+`let` initializer returns error `51144`.
 
 ```js
 db.sales.aggregate([

@@ -20,6 +20,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
 
@@ -321,4 +322,114 @@ func TestAggregateCommandLet(t *testing.T) {
 			}}},
 		}}, rows)
 	})
+}
+
+func TestAggregateNowScope(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertMany(ctx, []any{bson.M{"_id": 1}, bson.M{"_id": 2}})
+	require.NoError(t, err)
+
+	t.Run("CommandInitializer", func(t *testing.T) {
+		_, err := collection.Aggregate(ctx, bson.A{
+			bson.M{"$project": bson.M{"started": "$$started"}},
+		}, options.Aggregate().SetLet(bson.M{"started": "$$NOW"}))
+		var cmdErr mongo.CommandError
+		require.ErrorAs(t, err, &cmdErr)
+		require.EqualValues(t, 51144, cmdErr.Code)
+	})
+
+	t.Run("NestedPipelineAndGetMore", func(t *testing.T) {
+		cursor, err := collection.Aggregate(ctx, bson.A{
+			bson.M{"$sort": bson.M{"_id": 1}},
+			bson.M{"$project": bson.M{"beforeFacet": "$$NOW"}},
+			bson.M{"$facet": bson.M{"samples": bson.A{
+				bson.M{"$project": bson.M{
+					"beforeFacet": 1, "now": "$$NOW", "missing": "$$NOW.field",
+					"type":    bson.M{"$type": "$$NOW.field"},
+					"nested":  bson.A{"$$NOW.field", "$$NOW"},
+					"literal": bson.M{"$literal": "$$NOW.field"},
+				}},
+			}}},
+			bson.M{"$unwind": "$samples"},
+			bson.M{"$replaceWith": "$samples"},
+		}, options.Aggregate().SetBatchSize(1))
+		require.NoError(t, err)
+		require.NotZero(t, cursor.ID())
+		var rows []bson.M
+		require.NoError(t, cursor.All(ctx, &rows))
+		require.Len(t, rows, 2)
+		now := rows[0]["now"]
+		require.IsType(t, primitive.DateTime(0), now)
+		for _, row := range rows {
+			require.Equal(t, now, row["beforeFacet"])
+			require.Equal(t, now, row["now"])
+			require.NotContains(t, row, "missing")
+			require.Equal(t, "missing", row["type"])
+			require.Equal(t, bson.A{nil, now}, row["nested"])
+			require.Equal(t, "$$NOW.field", row["literal"])
+		}
+	})
+
+	t.Run("DocumentsSource", func(t *testing.T) {
+		cursor, err := collection.Database().Aggregate(ctx, bson.A{
+			bson.M{"$documents": bson.A{bson.M{"started": "$$NOW"}}},
+			bson.M{"$project": bson.M{"started": 1, "now": "$$NOW"}},
+		})
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cursor.All(ctx, &rows))
+		require.Len(t, rows, 1)
+		require.IsType(t, primitive.DateTime(0), rows[0]["started"])
+		require.Equal(t, rows[0]["started"], rows[0]["now"])
+	})
+}
+
+func TestAggregateUnwindOptions(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertMany(ctx, []any{
+		bson.M{"_id": 1, "tag": "array", "nested": bson.M{"items": bson.A{"one", "two"}, "kept": true}, "meta": "old"},
+		bson.M{"_id": 2, "tag": "empty", "nested": bson.M{"items": bson.A{}, "kept": true}},
+		bson.M{"_id": 3, "tag": "null", "nested": bson.M{"items": nil}},
+		bson.M{"_id": 4, "tag": "missing"},
+		bson.M{"_id": 5, "tag": "scalar", "nested": bson.M{"items": 7}},
+	})
+	require.NoError(t, err)
+	cursor, err := collection.Aggregate(ctx, bson.A{
+		bson.M{"$sort": bson.M{"_id": 1}},
+		bson.M{"$project": bson.M{"_id": 0, "tag": 1, "nested": 1, "meta": 1}},
+		bson.M{"$unwind": bson.M{"path": "$nested.items", "includeArrayIndex": "meta.index", "preserveNullAndEmptyArrays": true}},
+	}, options.Aggregate().SetBatchSize(1))
+	require.NoError(t, err)
+	require.NotZero(t, cursor.ID())
+	var rows []bson.M
+	require.NoError(t, cursor.All(ctx, &rows))
+	require.Equal(t, []bson.M{
+		{"tag": "array", "nested": bson.M{"items": "one", "kept": true}, "meta": bson.M{"index": int64(0)}},
+		{"tag": "array", "nested": bson.M{"items": "two", "kept": true}, "meta": bson.M{"index": int64(1)}},
+		{"tag": "empty", "nested": bson.M{"kept": true}, "meta": bson.M{"index": nil}},
+		{"tag": "null", "nested": bson.M{"items": nil}, "meta": bson.M{"index": nil}},
+		{"tag": "missing", "meta": bson.M{"index": nil}},
+		{"tag": "scalar", "nested": bson.M{"items": int32(7)}, "meta": bson.M{"index": nil}},
+	}, rows)
+
+	for name, tc := range map[string]struct {
+		spec bson.M
+		code int32
+	}{
+		"MissingPath":        {bson.M{"includeArrayIndex": "i"}, 28812},
+		"NonStringPath":      {bson.M{"path": 3}, 28808},
+		"NonBooleanPreserve": {bson.M{"path": "$nested.items", "preserveNullAndEmptyArrays": 1}, 28809},
+		"EmptyIndex":         {bson.M{"path": "$nested.items", "includeArrayIndex": ""}, 28810},
+		"DollarIndex":        {bson.M{"path": "$nested.items", "includeArrayIndex": "$i"}, 28822},
+		"UnknownOption":      {bson.M{"path": "$nested.items", "index": "i"}, 28811},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := collection.Aggregate(ctx, bson.A{bson.M{"$unwind": tc.spec}})
+			var cmdErr mongo.CommandError
+			require.ErrorAs(t, err, &cmdErr)
+			require.Equal(t, tc.code, cmdErr.Code)
+		})
+	}
 }

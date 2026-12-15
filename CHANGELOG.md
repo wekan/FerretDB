@@ -4,6 +4,14 @@
 
 ## Upcoming FerretDB release
 
+- Support `$unwind` document options for array indexes and preservation of
+  null, missing, and empty values. Stream unwound results and preserve
+  sibling fields, including when the input has no `_id`.
+
+- Resolve dotted references such as `$$NOW.field` to missing values in
+  aggregation. Verify the command timestamp is shared by `$documents`,
+  nested pipelines, and subsequent cursor batches.
+
 - Bind aggregate command `let` constants in pipeline expressions,
   including filters, projections, groups, and nested branches. Preserve
   local `$lookup.let` shadowing and the bindings used by cursor batches.

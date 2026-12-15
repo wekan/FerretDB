@@ -241,7 +241,8 @@ func pipelineOptimizationError(err error) error {
 }
 
 func bindNowExpression(value any, literal *types.Document) (any, error) {
-	return replaceExpressionReferences(value, map[string]any{"$$NOW": literal}, false)
+	// A date is a scalar, so paths below it resolve to a missing value.
+	return replaceExpressionReferences(value, map[string]any{"$$NOW": literal}, true)
 }
 
 func replaceExpressionReferences(value any, replacements map[string]any, replaceDotted bool) (any, error) {
