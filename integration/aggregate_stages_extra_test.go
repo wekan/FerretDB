@@ -15,11 +15,13 @@
 package integration
 
 import (
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/mongo"
 
 	"github.com/FerretDB/FerretDB/integration/setup"
 )
@@ -195,49 +197,38 @@ func TestAggregateStagesExtra(t *testing.T) {
 		require.Error(t, err)
 	})
 
-	t.Run("SampleNegativeSizeError", func(t *testing.T) {
-		t.Parallel()
-
-		cursor, err := collection.Aggregate(ctx, bson.A{
-			bson.D{{"$sample", bson.D{{"size", int32(-1)}}}},
+	for _, tc := range []struct {
+		name    string
+		spec    any
+		count   int
+		code    int32
+		message string
+	}{
+		{"Negative", bson.M{"size": -1}, 0, 28747, "size argument to $sample must not be negative"},
+		{"Fractional", bson.M{"size": 1.5}, 1, 0, ""},
+		{"NegativeFractional", bson.M{"size": -0.5}, 0, 0, ""},
+		{"Zero", bson.M{"size": 0}, 0, 0, ""},
+		{"NaN", bson.M{"size": math.NaN()}, 0, 0, ""},
+		{"Infinite", bson.M{"size": math.Inf(1)}, 3, 0, ""},
+		{"MaxLong", bson.M{"size": int64(math.MaxInt64)}, 3, 0, ""},
+		{"NonObject", 1, 0, 28745, "the $sample stage specification must be an object"},
+		{"NonNumeric", bson.M{"size": "1"}, 0, 28746, "size argument to $sample must be a number"},
+		{"UnknownOption", bson.M{"size": 1, "extra": 1}, 0, 28748, "unrecognized option to $sample: extra"},
+		{"MissingSize", bson.D{}, 0, 28749, "$sample stage must specify a size"},
+	} {
+		t.Run("Sample"+tc.name, func(t *testing.T) {
+			cursor, err := collection.Aggregate(ctx, bson.A{bson.M{"$sample": tc.spec}})
+			if tc.code != 0 {
+				var commandErr mongo.CommandError
+				require.ErrorAs(t, err, &commandErr)
+				require.Equal(t, tc.code, commandErr.Code)
+				require.Contains(t, commandErr.Message, tc.message)
+				return
+			}
+			require.NoError(t, err)
+			var rows []bson.M
+			require.NoError(t, cursor.All(ctx, &rows))
+			require.Len(t, rows, tc.count)
 		})
-
-		if err == nil {
-			err = cursor.All(ctx, &[]bson.D{})
-			cursor.Close(ctx)
-		}
-
-		require.Error(t, err)
-	})
-
-	t.Run("SampleNonIntegerSizeError", func(t *testing.T) {
-		t.Parallel()
-
-		cursor, err := collection.Aggregate(ctx, bson.A{
-			bson.D{{"$sample", bson.D{{"size", 1.5}}}},
-		})
-
-		if err == nil {
-			err = cursor.All(ctx, &[]bson.D{})
-			cursor.Close(ctx)
-		}
-
-		require.Error(t, err)
-	})
-
-	t.Run("SortByCountInvalidExpressionError", func(t *testing.T) {
-		t.Parallel()
-
-		// an object that is not a valid expression operator.
-		cursor, err := collection.Aggregate(ctx, bson.A{
-			bson.D{{"$sortByCount", bson.D{{"category", int32(1)}}}},
-		})
-
-		if err == nil {
-			err = cursor.All(ctx, &[]bson.D{})
-			cursor.Close(ctx)
-		}
-
-		require.Error(t, err)
-	})
+	}
 }

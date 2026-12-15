@@ -391,7 +391,7 @@ Related [issue](https://github.com/FerretDB/FerretDB/issues/1917).
 | `$redact`            | ✅     | `$$KEEP`, `$$PRUNE`, and `$$DESCEND`; nested objects and arrays; `$$ROOT` refers to the original document |
 | `$replaceRoot`       | ✅     | Supported |
 | `$replaceWith`       | ✅     | Supported |
-| `$sample`            | ✅     | Supported |
+| `$sample`            | ✅     | Samples without replacement using a reservoir. Size follows MongoDB 8.0 numeric conversion rules. |
 | `$search`            | ❌     | Not implemented |
 | `$searchMeta`        | ❌     | Not implemented |
 | `$set`               | ✅     | Supported |

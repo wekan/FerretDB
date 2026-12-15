@@ -100,6 +100,12 @@
 
 ### Fixed 🐛
 
+- **Match MongoDB 8.0 `$sample` size handling.** Truncate fractional sizes,
+  retain large BSON longs, and reject invalid options with matching error
+  codes. Use reservoir sampling to retain at most the requested number of
+  documents in memory.
+  by @xet7. Thanks to xet7.
+
 - **Validate `$rand` operands.** Accept empty objects and arrays, reject
   other operands with MongoDB-compatible error codes even on an empty
   result, and preserve independent random draws across cursor batches.
