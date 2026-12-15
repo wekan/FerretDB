@@ -577,6 +577,7 @@ func TestAggregateConvertBinaryNumber(t *testing.T) {
 		order any
 		want  any
 		code  int32
+		alias string
 	}{
 		{name: "IntLittle", in: int32(-2), to: "binData", want: bin(254, 255, 255, 255)},
 		{name: "EncodeLongBig", in: "$number", to: "binData", order: "$order", want: bin(0, 0, 0, 0, 0, 0, 0, 42)},
@@ -592,14 +593,23 @@ func TestAggregateConvertBinaryNumber(t *testing.T) {
 		{name: "Subtype", in: int32(7), to: bson.D{{"type", "binData"}, {"subtype", 128}}, want: primitive.Binary{Subtype: 128, Data: []byte{7, 0, 0, 0}}},
 		{name: "BadOrder", in: int32(7), to: "binData", order: "middle", code: 9130002},
 		{name: "NumericOrder", in: int32(7), to: "binData", order: 2, code: 9130001},
+		{name: "ToInt", in: bin(254, 255), alias: "$toInt", want: int32(-2)},
+		{name: "ToLong", in: bin(0, 0, 0, 0, 1, 0, 0, 0), alias: "$toLong", want: int64(4294967296)},
+		{name: "ToDouble", in: bin(0, 0, 0xc0, 0x3f), alias: "$toDouble", want: 1.5},
+		{name: "ToIntBadLength", in: bin(1, 2, 3), alias: "$toInt", code: 241},
+		{name: "ToDoubleBadLength", in: bin(1, 2), alias: "$toDouble", code: 241},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			spec := bson.D{{"input", tc.in}, {"to", tc.to}, {"onError", "bad length"}}
 			if tc.order != nil {
 				spec = append(spec, bson.E{Key: "byteOrder", Value: tc.order})
 			}
+			expr := bson.D{{"$convert", spec}}
+			if tc.alias != "" {
+				expr = bson.D{{tc.alias, tc.in}}
+			}
 			cursor, err := collection.Aggregate(ctx, bson.A{
-				bson.D{{"$project", bson.D{{"_id", 0}, {"r", bson.D{{"$convert", spec}}}}}},
+				bson.D{{"$project", bson.D{{"_id", 0}, {"r", expr}}}},
 			})
 			var res []bson.D
 			if err == nil {

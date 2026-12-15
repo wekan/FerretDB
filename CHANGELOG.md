@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Decode BSON binary values with `$toInt`, `$toLong`, and `$toDouble`.**
+  The numeric shorthands use little-endian byte order and the same
+  length checks as `$convert`.
+  by @xet7. Thanks to xet7.
+
 - **Convert numbers and BSON binary values with `$convert`.**
   Supports int, long, and double in both directions. The `byteOrder`
   option defaults to little endian and also accepts big endian.

@@ -15,6 +15,7 @@
 package operators
 
 import (
+	"encoding/binary"
 	"encoding/hex"
 	"fmt"
 	"math"
@@ -355,6 +356,9 @@ func (o *toOp) Process(doc *types.Document) (any, error) {
 		return types.Null, nil
 	}
 
+	if b, ok := v.(types.Binary); ok && binaryNumericTarget(o.code) {
+		return decodeBinaryNumber(b.B, o.code, binary.LittleEndian)
+	}
 	return convertValue(v, o.code)
 }
 
@@ -525,7 +529,7 @@ func (o *convert) Process(doc *types.Document) (any, error) {
 	}
 
 	_, binaryInput := input.(types.Binary)
-	if code == handlerparams.TypeCodeBinData || binaryInput && binaryConversionTarget(code) {
+	if code == handlerparams.TypeCodeBinData || binaryInput && (code == handlerparams.TypeCodeString || binaryNumericTarget(code)) {
 		return o.convertBinary(doc, input, code, rawSubtype)
 	}
 

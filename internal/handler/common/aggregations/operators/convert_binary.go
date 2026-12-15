@@ -32,10 +32,10 @@ import (
 
 const conversionFailure = handlererrors.ErrorCode(241)
 
-// binaryConversionTarget reports which scalar types can be decoded from binary.
-func binaryConversionTarget(code handlerparams.TypeCode) bool {
+// binaryNumericTarget reports which numeric types can be decoded from binary.
+func binaryNumericTarget(code handlerparams.TypeCode) bool {
 	switch code {
-	case handlerparams.TypeCodeString, handlerparams.TypeCodeInt, handlerparams.TypeCodeLong, handlerparams.TypeCodeDouble:
+	case handlerparams.TypeCodeInt, handlerparams.TypeCodeLong, handlerparams.TypeCodeDouble:
 		return true
 	default:
 		return false

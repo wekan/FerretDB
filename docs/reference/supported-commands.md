@@ -567,10 +567,10 @@ before any document matches.
 | `$toBool`                 | ✅     | Supported |
 | `$toDate`                 | ✅     | Supported |
 | `$toDecimal`              | ❌     | Not implemented |
-| `$toDouble`               | ✅     | Supported |
+| `$toDouble`               | ✅     | Also decodes little-endian BSON binary values of 4 or 8 bytes. |
 | `$toHashedIndexKey`       | ✅     | Computes a BSON long during expression evaluation. Missing input hashes as null. |
-| `$toInt`                  | ✅     | Supported |
-| `$toLong`                 | ✅     | Supported |
+| `$toInt`                  | ✅     | Also decodes little-endian BSON binary values of 1, 2, or 4 bytes. |
+| `$toLong`                 | ✅     | Also decodes little-endian BSON binary values of 1, 2, 4, or 8 bytes. |
 | `$toLower`                | ✅     | Coerces supported operands to strings and converts ASCII letters to lowercase. Other bytes are preserved. |
 | `$toObjectId`             | ✅     | Supported |
 | `$top`                    | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1467) |
