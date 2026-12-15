@@ -202,17 +202,23 @@ func BindGeoNearIndexes(ctx context.Context, pipeline []aggregations.Stage, coll
 func (g *geoNear) selectIndex(indexes []backends.IndexInfo) error {
 	var planar, sphere []string
 	for _, index := range indexes {
-		if index.Hidden || index.PartialFilterExpression != nil {
+		if index.Hidden || !common.FilterImplies(g.filter, index.PartialFilterExpression) {
 			continue
+		}
+		if index.PartialFilterExpression != nil && index.Collation != nil {
+			locale, _ := index.Collation.Get("locale")
+			if locale != "simple" {
+				continue
+			}
 		}
 		for _, key := range index.Key {
 			if g.key != "" && key.Field != g.key {
 				continue
 			}
-			if key.Plane2D && !g.geoJSON {
+			if key.Plane2D && !g.geoJSON && (g.key == "" || len(planar) == 0) {
 				planar = append(planar, key.Field)
 			}
-			if key.Sphere2D {
+			if key.Sphere2D && (g.key == "" || len(sphere) == 0) {
 				sphere = append(sphere, key.Field)
 			}
 		}

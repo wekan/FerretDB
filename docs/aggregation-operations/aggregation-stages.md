@@ -169,8 +169,16 @@ forms, and geometry collections. It measures the shortest spherical distance
 to the geometry. A query point inside a polygon has distance zero. A query
 point inside a hole is measured to the closest ring. Legacy coordinate pairs
 and arrays of points also work. Missing, null, and empty indexed values are
-skipped. The stage requires a visible, non-partial geospatial index. Use
-`key` to select the field when multiple indexes would otherwise match.
+skipped. The stage requires a visible geospatial index. Use `key` to select
+the field when multiple indexes would otherwise match.
+
+A partial index is eligible when FerretDB can prove that the `query`
+satisfies its `partialFilterExpression`. For example, an index filtered on
+`{ active: true, rating: { $gte: 5 } }` can serve the query
+`{ active: true, rating: { $gt: 5 } }`. If the implication cannot be proven,
+FerretDB looks for another eligible index. With simple collation, the check
+handles common equality, range, membership, and existence predicates, including
+conjunctions and disjunctions.
 
 Use the aggregate command's `let` option to bind a query point or distance
 bound once per command. `near`, `minDistance`, and `maxDistance` accept
@@ -200,9 +208,9 @@ These command bindings apply to the three `$geoNear` options above.
 
 FerretDB uses index metadata to select the field, then scans and sorts
 matching documents in the aggregation engine. Native spatial index
-acceleration and partial index selection are pending. PostgreSQL and MySQL
-geospatial indexes created before their metadata stored the key type need to
-be recreated for `$geoNear` to recognize them.
+acceleration remains pending. PostgreSQL and MySQL geospatial indexes created
+before their metadata stored the key type need to be recreated for `$geoNear`
+to recognize them.
 
 [MongoDB `$geoNear` reference](https://www.mongodb.com/docs/manual/reference/operator/aggregation/geonear/)
 

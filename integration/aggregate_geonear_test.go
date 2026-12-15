@@ -249,3 +249,69 @@ func TestAggregateGeoNearLet(t *testing.T) {
 		require.Error(t, err)
 	}
 }
+
+func TestAggregateGeoNearPartialIndex(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	point := func(x int) bson.M {
+		return bson.M{"type": "Point", "coordinates": bson.A{x, 0}}
+	}
+	_, err := collection.InsertMany(ctx, []any{
+		bson.M{"_id": "excluded", "point": point(0), "active": true, "rating": 2},
+		bson.M{"_id": "first", "point": point(1), "active": true, "rating": 6},
+		bson.M{"_id": "second", "point": point(2), "active": true, "rating": 8},
+		bson.M{"_id": "inactive", "point": point(3), "active": false, "rating": 7},
+	})
+	require.NoError(t, err)
+	_, err = collection.Indexes().CreateOne(ctx, mongo.IndexModel{
+		Keys: bson.D{{"point", "2dsphere"}},
+		Options: options.Index().SetName("partial_point").SetPartialFilterExpression(
+			bson.M{"active": true, "rating": bson.M{"$gte": 5}},
+		),
+	})
+	require.NoError(t, err)
+	pipeline := func(query bson.M) []bson.M {
+		spec := bson.M{"near": point(0), "key": "point", "distanceField": "distance"}
+		if query != nil {
+			spec["query"] = query
+		}
+		return []bson.M{{"$geoNear": spec}}
+	}
+	read := func(query bson.M) []string {
+		t.Helper()
+		cursor, err := collection.Aggregate(ctx, pipeline(query))
+		require.NoError(t, err)
+		var rows []struct {
+			ID string `bson:"_id"`
+		}
+		require.NoError(t, cursor.All(ctx, &rows))
+		ids := make([]string, len(rows))
+		for i, row := range rows {
+			ids[i] = row.ID
+		}
+		return ids
+	}
+
+	require.Equal(t, []string{"first", "second"}, read(bson.M{"active": true, "rating": bson.M{"$gt": 5}}))
+	require.Equal(t, []string{"first"}, read(bson.M{"$and": bson.A{bson.M{"active": bson.M{"$eq": true}}, bson.M{"rating": 6}}}))
+	require.Equal(t, []string{"first", "second"}, read(bson.M{"$or": bson.A{
+		bson.M{"active": true, "rating": 6}, bson.M{"active": true, "rating": 8},
+	}}))
+	for _, query := range []bson.M{
+		nil,
+		{"active": true},
+		{"active": true, "rating": bson.M{"$gte": 2}},
+		{"$or": bson.A{bson.M{"active": true, "rating": 6}, bson.M{"active": false, "rating": 7}}},
+	} {
+		_, err := collection.Aggregate(ctx, pipeline(query))
+		require.Error(t, err)
+	}
+
+	_, err = collection.Indexes().CreateOne(ctx, mongo.IndexModel{
+		Keys:    bson.D{{"point", "2dsphere"}, {"rating", 1}},
+		Options: options.Index().SetName("full_point"),
+	})
+	require.NoError(t, err)
+	require.Equal(t, []string{"excluded", "first", "second", "inactive"}, read(nil))
+	require.Equal(t, []string{"first"}, read(bson.M{"active": true, "rating": 6}))
+}

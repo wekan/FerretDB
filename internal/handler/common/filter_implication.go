@@ -1,0 +1,247 @@
+// Copyright 2021 FerretDB Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package common
+
+import (
+	"math"
+	"reflect"
+	"strings"
+	"time"
+
+	"github.com/FerretDB/FerretDB/internal/types"
+	"github.com/FerretDB/FerretDB/internal/util/must"
+)
+
+// FilterImplies reports whether query is known to satisfy partial on every
+// matching document. Unsupported relationships are treated as unproven.
+func FilterImplies(query, partial *types.Document) bool {
+	if partial.Len() == 0 {
+		return true
+	}
+	if query.Len() == 0 {
+		return false
+	}
+	if sameFilterValue(query, partial) {
+		return true
+	}
+
+	// A disjunction can imply another disjunction even if different query
+	// branches imply different branches of the partial filter.
+	if raw, err := query.Get("$or"); err == nil {
+		if allFilterBranches(raw, func(branch *types.Document) bool { return FilterImplies(branch, partial) }) {
+			return true
+		}
+	}
+	for _, key := range partial.Keys() {
+		if !queryImpliesClause(query, key, must.NotFail(partial.Get(key))) {
+			return false
+		}
+	}
+	return true
+}
+
+func queryImpliesClause(query *types.Document, key string, constraint any) bool {
+	if predicate, err := query.Get(key); err == nil && sameFilterValue(predicate, constraint) {
+		return true
+	}
+	switch key {
+	case "$and":
+		return allFilterBranches(constraint, func(branch *types.Document) bool { return FilterImplies(query, branch) })
+	case "$or":
+		return anyFilterBranch(constraint, func(branch *types.Document) bool { return FilterImplies(query, branch) })
+	}
+	if strings.HasPrefix(key, "$") {
+		return false
+	}
+
+	if predicate, err := query.Get(key); err == nil && fieldFilterImplies(predicate, constraint) {
+		return true
+	}
+	if raw, err := query.Get("$and"); err == nil {
+		if anyFilterBranch(raw, func(branch *types.Document) bool { return queryImpliesClause(branch, key, constraint) }) {
+			return true
+		}
+	}
+	if raw, err := query.Get("$or"); err == nil {
+		return allFilterBranches(raw, func(branch *types.Document) bool { return queryImpliesClause(branch, key, constraint) })
+	}
+	return false
+}
+
+func allFilterBranches(value any, test func(*types.Document) bool) bool {
+	branches, ok := value.(*types.Array)
+	if !ok || branches.Len() == 0 {
+		return false
+	}
+	for i := 0; i < branches.Len(); i++ {
+		branch, ok := must.NotFail(branches.Get(i)).(*types.Document)
+		if !ok || !test(branch) {
+			return false
+		}
+	}
+	return true
+}
+
+func anyFilterBranch(value any, test func(*types.Document) bool) bool {
+	branches, ok := value.(*types.Array)
+	if !ok {
+		return false
+	}
+	for i := 0; i < branches.Len(); i++ {
+		if branch, ok := must.NotFail(branches.Get(i)).(*types.Document); ok && test(branch) {
+			return true
+		}
+	}
+	return false
+}
+
+// fieldFilterImplies requires one query term to prove each index term.
+// Independently satisfied array predicates cannot be combined into an interval.
+func fieldFilterImplies(query, partial any) bool {
+	return eachFieldTerm(partial, func(op string, value any) bool {
+		return !eachFieldTerm(query, func(queryOp string, queryValue any) bool {
+			return !fieldTermImplies(queryOp, queryValue, op, value)
+		})
+	})
+}
+
+func eachFieldTerm(value any, test func(string, any) bool) bool {
+	if doc, ok := value.(*types.Document); ok && doc.Len() > 0 && strings.HasPrefix(doc.Command(), "$") {
+		for _, key := range doc.Keys() {
+			if !test(key, must.NotFail(doc.Get(key))) {
+				return false
+			}
+		}
+		return true
+	}
+	if _, regex := value.(types.Regex); regex {
+		return test("$regex", value)
+	}
+	return test("$eq", value)
+}
+
+func fieldTermImplies(queryOp string, query any, op string, value any) bool {
+	if queryOp == op && op != "$regex" && sameFilterValue(query, value) {
+		return true
+	}
+	if queryOp == "$in" {
+		items, ok := query.(*types.Array)
+		if !ok || items.Len() == 0 {
+			return false
+		}
+		for i := 0; i < items.Len(); i++ {
+			item := must.NotFail(items.Get(i))
+			if _, regex := item.(types.Regex); regex || !fieldTermImplies("$eq", item, op, value) {
+				return false
+			}
+		}
+		return true
+	}
+	if op == "$in" && queryOp == "$eq" {
+		items, ok := value.(*types.Array)
+		if !ok {
+			return false
+		}
+		for i := 0; i < items.Len(); i++ {
+			item := must.NotFail(items.Get(i))
+			if _, regex := item.(types.Regex); !regex && fieldTermImplies("$eq", query, "$eq", item) {
+				return true
+			}
+		}
+		return false
+	}
+	if op == "$exists" && value == true {
+		if _, null := query.(types.NullType); null {
+			return false
+		}
+		switch queryOp {
+		case "$eq", "$gt", "$gte", "$lt", "$lte", "$type", "$regex":
+			return true
+		}
+	}
+
+	comparison, ok := compareFilterBounds(query, value)
+	if !ok {
+		return false
+	}
+	switch op {
+	case "$eq":
+		return queryOp == "$eq" && comparison == types.Equal
+	case "$gt", "$gte":
+		if queryOp != "$eq" && queryOp != "$gt" && queryOp != "$gte" {
+			return false
+		}
+		return comparison == types.Greater || comparison == types.Equal && (op == "$gte" || queryOp == "$gt")
+	case "$lt", "$lte":
+		if queryOp != "$eq" && queryOp != "$lt" && queryOp != "$lte" {
+			return false
+		}
+		return comparison == types.Less || comparison == types.Equal && (op == "$lte" || queryOp == "$lt")
+	}
+	return false
+}
+
+func compareFilterBounds(a, b any) (types.CompareResult, bool) {
+	finiteNumber := func(value any) bool {
+		switch number := value.(type) {
+		case int32, int64:
+			return true
+		case float64:
+			return !math.IsNaN(number) && !math.IsInf(number, 0)
+		}
+		return false
+	}
+	if finiteNumber(a) && finiteNumber(b) {
+		return types.CompareForAggregation(a, b), true
+	}
+	if reflect.TypeOf(a) == reflect.TypeOf(b) {
+		switch a.(type) {
+		case string, time.Time, types.Timestamp, types.ObjectID:
+			return types.CompareForAggregation(a, b), true
+		}
+	}
+	return 0, false
+}
+
+// sameFilterValue compares the operator and field names at every depth.
+func sameFilterValue(a, b any) bool {
+	switch a := a.(type) {
+	case *types.Document:
+		doc, ok := b.(*types.Document)
+		if !ok || a.Len() != doc.Len() {
+			return false
+		}
+		keys := doc.Keys()
+		for i, key := range a.Keys() {
+			if keys[i] != key || !sameFilterValue(must.NotFail(a.Get(key)), must.NotFail(doc.Get(key))) {
+				return false
+			}
+		}
+		return true
+	case *types.Array:
+		array, ok := b.(*types.Array)
+		if !ok || a.Len() != array.Len() {
+			return false
+		}
+		for i := 0; i < a.Len(); i++ {
+			if !sameFilterValue(must.NotFail(a.Get(i)), must.NotFail(array.Get(i))) {
+				return false
+			}
+		}
+		return true
+	default:
+		return types.Identical(a, b)
+	}
+}

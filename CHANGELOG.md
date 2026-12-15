@@ -6,6 +6,10 @@
 
 ### New Features 🎉
 
+- **Select partial geospatial indexes for `$geoNear`.** Accept an index when
+  the query implies its partial filter, and fall back to a complete index
+  when available. by @xet7. Thanks to xet7.
+
 - **Parameterize `$geoNear` with aggregate `let`.** Bind the query point and
   distance bounds to command constants, including in `$unionWith` pipelines.
   by @xet7. Thanks to xet7.
