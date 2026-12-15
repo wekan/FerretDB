@@ -27,6 +27,32 @@ import (
 	"github.com/FerretDB/FerretDB/internal/types"
 )
 
+// prepareTimeSeriesIndex checks key types before any index is persisted.
+func prepareTimeSeriesIndex(opts backends.TimeSeriesOptions, index *IndexInfo) error {
+	if index.Unique {
+		return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions,
+			"Unique indexes are not supported on time-series collections")
+	}
+
+	for _, key := range index.Key {
+		if key.Text {
+			return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions,
+				"Text indexes are not supported on time-series collections")
+		}
+
+		root, _, _ := strings.Cut(key.Field, ".")
+		if (key.Hashed || key.Plane2D) && (!opts.HasMetaField || root != opts.MetaField) {
+			return handlererrors.NewCommandErrorMsg(handlererrors.ErrCannotCreateIndex,
+				"Indexes on measurement fields must be ascending, descending or 2dsphere")
+		}
+	}
+
+	if index.ExpireAfterSeconds != nil {
+		return prepareTimeSeriesTTLIndex(opts, index)
+	}
+	return nil
+}
+
 func prepareTimeSeriesTTLIndex(opts backends.TimeSeriesOptions, index *IndexInfo) error {
 	if len(index.Key) != 1 || index.Key[0].Field != opts.TimeField {
 		return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions,

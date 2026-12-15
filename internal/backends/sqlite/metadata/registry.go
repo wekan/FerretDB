@@ -1014,8 +1014,8 @@ func (r *Registry) indexesCreate(ctx context.Context, dbName, collectionName str
 			if slices.ContainsFunc(c.Settings.Indexes, func(i IndexInfo) bool { return index.Name == i.Name }) {
 				continue
 			}
-			if c.TimeSeries() && index.ExpireAfterSeconds != nil {
-				if err := prepareTimeSeriesTTLIndex(c.Settings.TimeSeries, &index); err != nil {
+			if c.TimeSeries() {
+				if err := prepareTimeSeriesIndex(c.Settings.TimeSeries, &index); err != nil {
 					return err
 				}
 			}

@@ -6,6 +6,10 @@
 
 ### Added
 
+- **Validate SQLite time-series secondary index types.** Reject unique and
+  text indexes, and require metadata keys for hashed and 2d indexes.
+  by @xet7. Thanks to xet7.
+
 - **Use persisted SQLite bucket totals when assigning measurements.** Check
   count and size limits directly from the bucket catalog during insertion.
   by @xet7. Thanks to xet7.

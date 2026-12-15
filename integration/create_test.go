@@ -496,3 +496,35 @@ func TestReadTimeSeriesBucketNamespace(t *testing.T) {
 	require.Empty(t, names)
 
 }
+
+func TestTimeSeriesSecondaryIndexRestrictions(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+		t.Skip("time-series indexes require SQLite or MongoDB")
+	}
+	ctx, base := setup.Setup(t)
+	db := base.Database()
+	const name = "indexed_measurements"
+	require.NoError(t, db.RunCommand(ctx, bson.D{
+		{"create", name}, {"timeseries", bson.D{{"timeField", "t"}, {"metaField", "sensor"}}},
+	}).Err())
+
+	create := func(name string, key bson.D, more ...bson.E) error {
+		spec := append(bson.D{{"name", name}, {"key", key}}, more...)
+		return db.RunCommand(ctx, bson.D{{"createIndexes", "indexed_measurements"}, {"indexes", bson.A{spec}}}).Err()
+	}
+
+	var commandError mongo.CommandError
+	require.ErrorAs(t, create("unique_value", bson.D{{"value", 1}}, bson.E{Key: "unique", Value: true}), &commandError)
+	require.EqualValues(t, 72, commandError.Code)
+	require.ErrorAs(t, create("text_value", bson.D{{"value", "text"}}), &commandError)
+	require.EqualValues(t, 72, commandError.Code)
+	require.ErrorAs(t, create("hashed_value", bson.D{{"value", "hashed"}}), &commandError)
+	require.EqualValues(t, 67, commandError.Code)
+	require.ErrorAs(t, create("planar_value", bson.D{{"value", "2d"}}), &commandError)
+	require.EqualValues(t, 67, commandError.Code)
+
+	require.NoError(t, create("descending_value", bson.D{{"value", -1}}))
+	require.NoError(t, create("hashed_sensor", bson.D{{"sensor.label", "hashed"}}))
+	require.NoError(t, create("planar_sensor", bson.D{{"sensor.location", "2d"}}))
+}

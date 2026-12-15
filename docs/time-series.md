@@ -48,6 +48,12 @@ db.temperature.find({ sensor: "roof", measuredAt: { $gte: ISODate("2026-01-01T00
   namespace with its time-series options. Legacy measurements without a
   bucket ID are omitted from bucket reads. Physical bucket documents are pending.
 
+## Secondary indexes
+
+SQLite time-series collections support ascending, descending, and 2dsphere
+keys on measurement fields. Hashed and 2d keys require the metadata field
+or one of its subfields. Unique and text indexes are rejected.
+
 ## Change retention
 
 Run `collMod` to enable or change the interval on an existing time-series
