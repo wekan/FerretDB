@@ -339,7 +339,7 @@ func (f *fill) Process(ctx context.Context, iter types.DocumentsIterator, closer
 			}
 			result := doc.DeepCopy()
 			for _, output := range f.values {
-				if err := output.applyValue(doc, result); err != nil {
+				if err := output.applyValue(ctx, doc, result); err != nil {
 					return nil, err
 				}
 			}
@@ -390,11 +390,11 @@ func (f *fill) applyMethods(ctx context.Context, docs []*types.Document) ([]*typ
 	return results, nil
 }
 
-func (o *fillOutput) applyValue(doc, result *types.Document) error {
+func (o *fillOutput) applyValue(ctx context.Context, doc, result *types.Document) error {
 	if fillField(doc, o.path) != types.Null {
 		return nil
 	}
-	value, found, err := evaluateExpressionValue(o.value, doc)
+	value, found, err := evaluateExpressionValue(ctx, o.value, doc)
 	if err != nil || !found {
 		return err
 	}

@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Honor operation cancellation in JavaScript `$accumulator` callbacks and
+  in expressions that compute group and bucket keys.
+
 - Interrupt JavaScript running in local `$where` filters and supported
   `$function` expression paths when an operation is canceled or times out.
 

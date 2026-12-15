@@ -15,6 +15,7 @@
 package accumulators
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"time"
@@ -125,20 +126,20 @@ func (a *javaScriptAccumulator) validateConstantInitializer() error {
 }
 
 func (a *javaScriptAccumulator) Accumulate(iter types.DocumentsIterator) (any, error) {
-	return a.accumulate(iter, nil)
+	return a.accumulateContext(context.Background(), iter, nil)
 }
 
-func (a *javaScriptAccumulator) accumulate(iter types.DocumentsIterator, group *types.Document) (any, error) {
+func (a *javaScriptAccumulator) accumulateContext(ctx context.Context, iter types.DocumentsIterator, group *types.Document) (any, error) {
 	defer iter.Close()
 	if group == nil {
 		group = types.MakeDocument(0)
 	}
 	vm := goja.New()
-	initArgs, err := javaScriptArgs(vm, a.initArgs, group, 4544711, "initArgs")
+	initArgs, err := javaScriptArgs(ctx, vm, a.initArgs, group, 4544711, "initArgs")
 	if err != nil {
 		return nil, err
 	}
-	state, err := runAccumulatorJS(vm, a.init, nil, initArgs)
+	state, err := runAccumulatorJS(ctx, vm, a.init, nil, initArgs)
 	if err != nil {
 		return nil, err
 	}
@@ -151,24 +152,24 @@ func (a *javaScriptAccumulator) accumulate(iter types.DocumentsIterator, group *
 		if err != nil {
 			return nil, err
 		}
-		args, err := javaScriptArgs(vm, a.accumulateArgs, doc, 4544712, "accumulateArgs")
+		args, err := javaScriptArgs(ctx, vm, a.accumulateArgs, doc, 4544712, "accumulateArgs")
 		if err != nil {
 			return nil, err
 		}
 		args = append([]goja.Value{vm.ToValue(operators.TypesToJS(state))}, args...)
-		state, err = runAccumulatorJS(vm, a.accumulateProgram, &accumulate, args)
+		state, err = runAccumulatorJS(ctx, vm, a.accumulateProgram, &accumulate, args)
 		if err != nil {
 			return nil, err
 		}
 	}
 	if a.finalize != nil {
-		return runAccumulatorJS(vm, a.finalize, nil, []goja.Value{vm.ToValue(operators.TypesToJS(state))})
+		return runAccumulatorJS(ctx, vm, a.finalize, nil, []goja.Value{vm.ToValue(operators.TypesToJS(state))})
 	}
 	return state, nil
 }
 
-func javaScriptArgs(vm *goja.Runtime, expression any, doc *types.Document, code handlererrors.ErrorCode, name string) ([]goja.Value, error) {
-	value, err := operators.EvaluateExpression(expression, doc)
+func javaScriptArgs(ctx context.Context, vm *goja.Runtime, expression any, doc *types.Document, code handlererrors.ErrorCode, name string) ([]goja.Value, error) {
+	value, err := operators.EvaluateExpressionContext(ctx, expression, doc)
 	if err != nil {
 		return nil, err
 	}
@@ -178,31 +179,30 @@ func javaScriptArgs(vm *goja.Runtime, expression any, doc *types.Document, code 
 	}
 	args := make([]goja.Value, array.Len())
 	for i := range args {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		args[i] = vm.ToValue(operators.TypesToJS(must.NotFail(array.Get(i))))
 	}
 	return args, nil
 }
 
-func runAccumulatorJS(vm *goja.Runtime, program *goja.Program, cached *goja.Callable, args []goja.Value) (resultValue any, resultErr error) {
-	// Keep JavaScript execution bounded, including getters invoked by export.
-	done := make(chan struct{})
-	timer := time.AfterFunc(60*time.Second, func() {
-		vm.Interrupt("JavaScript execution timed out")
-		close(done)
-	})
-	defer func() {
-		if !timer.Stop() {
-			<-done
-			vm.ClearInterrupt()
-		}
-	}()
+func runAccumulatorJS(ctx context.Context, vm *goja.Runtime, program *goja.Program, cached *goja.Callable, args []goja.Value) (resultValue any, resultErr error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	// Keep the existing per-callback bound, including getters invoked by export.
+	callbackCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	defer operators.InterruptJavaScript(callbackCtx, vm)()
+
 	defer func() {
 		if failure := recover(); failure != nil {
 			switch failure := failure.(type) {
 			case *goja.InterruptedError:
-				resultErr = accumulatorJSError(failure)
+				resultErr = accumulatorJSError(ctx, failure)
 			case *goja.StackOverflowError:
-				resultErr = accumulatorJSError(failure)
+				resultErr = accumulatorJSError(ctx, failure)
 			default:
 				panic(failure)
 			}
@@ -215,12 +215,12 @@ func runAccumulatorJS(vm *goja.Runtime, program *goja.Program, cached *goja.Call
 	if callable == nil {
 		value, err := vm.RunProgram(program)
 		if err != nil {
-			return nil, accumulatorJSError(err)
+			return nil, accumulatorJSError(ctx, err)
 		}
 		var ok bool
 		callable, ok = goja.AssertFunction(value)
 		if !ok {
-			return nil, accumulatorJSError(fmt.Errorf("body must be a function"))
+			return nil, accumulatorJSError(ctx, fmt.Errorf("body must be a function"))
 		}
 		if cached != nil {
 			*cached = callable
@@ -228,18 +228,27 @@ func runAccumulatorJS(vm *goja.Runtime, program *goja.Program, cached *goja.Call
 	}
 	result, err := callable(goja.Undefined(), args...)
 	if err != nil {
-		return nil, accumulatorJSError(err)
+		return nil, accumulatorJSError(ctx, err)
 	}
 	var value any
 	if exception := vm.Try(func() { value, err = operators.JSToTypes(result) }); exception != nil {
-		return nil, accumulatorJSError(exception)
+		return nil, accumulatorJSError(ctx, exception)
 	}
 	if err != nil {
-		return nil, accumulatorJSError(err)
+		return nil, accumulatorJSError(ctx, err)
+	}
+	if err := callbackCtx.Err(); err != nil {
+		return nil, accumulatorJSError(ctx, err)
 	}
 	return value, nil
 }
 
-func accumulatorJSError(err error) error {
+func accumulatorJSError(ctx context.Context, err error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		err = errors.New("JavaScript execution timed out")
+	}
 	return handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "$accumulator JavaScript execution failed: "+err.Error())
 }

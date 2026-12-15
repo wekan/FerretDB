@@ -124,7 +124,7 @@ func (o *function) Process(doc *types.Document) (any, error) {
 
 func (o *function) processWithContext(ctx context.Context, doc *types.Document) (value any, resultErr error) {
 	vm := goja.New()
-	defer interruptJavaScript(ctx, vm)()
+	defer InterruptJavaScript(ctx, vm)()
 	defer func() {
 		if failure := recover(); failure != nil {
 			switch failure := failure.(type) {

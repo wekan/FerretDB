@@ -190,7 +190,7 @@ func (b *bucket) Process(ctx context.Context, iter types.DocumentsIterator, clos
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		v, err := evalGroupBy(b.groupBy, doc)
+		v, err := evalGroupBy(ctx, b.groupBy, doc)
 		if err != nil {
 			return nil, processGroupStageError(err)
 		}
@@ -216,7 +216,7 @@ func (b *bucket) Process(ctx context.Context, iter types.DocumentsIterator, clos
 			continue
 		}
 
-		doc, err := buildBucketOutput(b.boundaries[i], bucketDocs, b.output)
+		doc, err := buildBucketOutput(ctx, b.boundaries[i], bucketDocs, b.output)
 		if err != nil {
 			return nil, err
 		}
@@ -225,7 +225,7 @@ func (b *bucket) Process(ctx context.Context, iter types.DocumentsIterator, clos
 	}
 
 	if len(defaultDocs) > 0 {
-		doc, err := buildBucketOutput(b.defaultVal, defaultDocs, b.output)
+		doc, err := buildBucketOutput(ctx, b.defaultVal, defaultDocs, b.output)
 		if err != nil {
 			return nil, err
 		}
@@ -373,7 +373,7 @@ func (b *bucketAuto) Process(ctx context.Context, iter types.DocumentsIterator, 
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		v, err := evalGroupBy(b.groupBy, doc)
+		v, err := evalGroupBy(ctx, b.groupBy, doc)
 		if err != nil {
 			return nil, processGroupStageError(err)
 		}
@@ -452,7 +452,7 @@ func (b *bucketAuto) Process(ctx context.Context, iter types.DocumentsIterator, 
 
 		id := must.NotFail(types.NewDocument("min", min, "max", upper))
 
-		doc, err := buildBucketOutput(id, bucketDocs, b.output)
+		doc, err := buildBucketOutput(ctx, id, bucketDocs, b.output)
 		if err != nil {
 			return nil, err
 		}
@@ -502,14 +502,14 @@ func parseBucketOutput(stage string, output *types.Document) ([]groupBy, error) 
 
 // buildBucketOutput builds a single bucket output document with the given _id,
 // applying every accumulator over the bucket's documents.
-func buildBucketOutput(id any, docs []*types.Document, output []groupBy) (*types.Document, error) {
+func buildBucketOutput(ctx context.Context, id any, docs []*types.Document, output []groupBy) (*types.Document, error) {
 	doc := must.NotFail(types.NewDocument("_id", id))
 
 	for _, acc := range output {
 		// each accumulator consumes its own single-pass iterator.
 		groupIter := iterator.Values(iterator.ForSlice(docs))
 
-		out, err := accumulators.AccumulateGroup(acc.accumulator, groupIter, id)
+		out, err := accumulators.AccumulateGroup(ctx, acc.accumulator, groupIter, id)
 		groupIter.Close()
 
 		if err != nil {
@@ -524,10 +524,10 @@ func buildBucketOutput(id any, docs []*types.Document, output []groupBy) (*types
 
 // evalGroupBy evaluates a groupBy expression (as used by $bucket and $bucketAuto)
 // against a document, mirroring how $group evaluates its _id expression.
-func evalGroupBy(groupBy any, doc *types.Document) (any, error) {
+func evalGroupBy(ctx context.Context, groupBy any, doc *types.Document) (any, error) {
 	switch groupBy := groupBy.(type) {
 	case *types.Document:
-		return evaluateDocument(groupBy, doc, false)
+		return evaluateDocument(ctx, groupBy, doc, false)
 	case string:
 		expression, err := aggregations.NewExpression(groupBy, nil)
 		if err != nil {

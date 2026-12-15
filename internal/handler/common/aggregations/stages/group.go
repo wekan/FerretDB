@@ -118,7 +118,7 @@ func newGroup(stage *types.Document) (aggregations.Stage, error) {
 
 // Process implements Stage interface.
 func (g *group) Process(ctx context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser) (types.DocumentsIterator, error) { //nolint:lll // for readability
-	groupedDocuments, err := g.groupDocuments(iter)
+	groupedDocuments, err := g.groupDocuments(ctx, iterator.WithContext(ctx, iter))
 	if err != nil {
 		return nil, err
 	}
@@ -138,7 +138,7 @@ func (g *group) Process(ctx context.Context, iter types.DocumentsIterator, close
 			// stage saw an empty group: {$avg, $min, $max} answered $min and $max
 			// null, and {$first, $last, $push} answered $last null and $push [].
 			groupIter := iterator.Values(iterator.ForSlice(groupedDocument.documents))
-			out, err := accumulators.AccumulateGroup(accumulation.accumulator, iterator.WithContext(ctx, groupIter), groupedDocument.groupID)
+			out, err := accumulators.AccumulateGroup(ctx, accumulation.accumulator, groupIter, groupedDocument.groupID)
 			groupIter.Close()
 
 			if err != nil {
@@ -181,10 +181,11 @@ func validateGroupKey(groupKey any) error {
 			return processGroupStageError(err)
 		}
 
-		_, err = op.Process(nil)
-		if err != nil {
-			// TODO https://github.com/FerretDB/FerretDB/issues/3129
-			return processGroupStageError(err)
+		if !operators.ContainsJavaScriptFunction(doc) {
+			if _, err := op.Process(nil); err != nil {
+				// TODO https://github.com/FerretDB/FerretDB/issues/3129
+				return processGroupStageError(err)
+			}
 		}
 	}
 
@@ -234,7 +235,7 @@ func validateGroupKey(groupKey any) error {
 
 // groupDocuments groups documents into groups using group key. If group key contains expressions
 // or operators, they are evaluated before using it as the group key of documents.
-func (g *group) groupDocuments(iter types.DocumentsIterator) ([]groupedDocuments, error) {
+func (g *group) groupDocuments(ctx context.Context, iter types.DocumentsIterator) ([]groupedDocuments, error) {
 	var m groupMap
 
 	for {
@@ -249,7 +250,7 @@ func (g *group) groupDocuments(iter types.DocumentsIterator) ([]groupedDocuments
 
 		switch groupKey := g.groupExpression.(type) {
 		case *types.Document:
-			val, err := evaluateDocument(groupKey, doc, false)
+			val, err := evaluateDocument(ctx, groupKey, doc, false)
 			if err != nil {
 				// operator and expression errors are validated in newGroup
 				return nil, lazyerrors.Error(err)
@@ -291,7 +292,7 @@ func (g *group) groupDocuments(iter types.DocumentsIterator) ([]groupedDocuments
 }
 
 // evaluateDocument recursively evaluates document's field expressions and operators.
-func evaluateDocument(expr, doc *types.Document, nestedField bool) (any, error) {
+func evaluateDocument(ctx context.Context, expr, doc *types.Document, nestedField bool) (any, error) {
 	if operators.IsOperator(expr) {
 		op, err := operators.NewOperator(expr)
 		if err != nil {
@@ -299,7 +300,7 @@ func evaluateDocument(expr, doc *types.Document, nestedField bool) (any, error) 
 			return nil, processGroupStageError(err)
 		}
 
-		v, err := op.Process(doc)
+		v, err := operators.ProcessContext(ctx, op, doc)
 		if err != nil {
 			// operator and expression errors are validated in newGroup
 			return nil, processGroupStageError(err)
@@ -308,7 +309,7 @@ func evaluateDocument(expr, doc *types.Document, nestedField bool) (any, error) 
 		return v, nil
 	}
 
-	iter := expr.Iterator()
+	iter := iterator.WithContext(ctx, expr.Iterator())
 	defer iter.Close()
 
 	evaluatedDocument := new(types.Document)
@@ -325,7 +326,7 @@ func evaluateDocument(expr, doc *types.Document, nestedField bool) (any, error) 
 
 		switch exprVal := exprVal.(type) {
 		case *types.Document:
-			v, err := evaluateDocument(exprVal, doc, true)
+			v, err := evaluateDocument(ctx, exprVal, doc, true)
 			if err != nil {
 				return nil, lazyerrors.Error(err)
 			}

@@ -15,6 +15,7 @@
 package accumulators
 
 import (
+	"context"
 	"errors"
 
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
@@ -56,11 +57,15 @@ func NewWindowArraySelection(name string, spec any) (Accumulator, error) {
 
 // AccumulateGroup supplies the finalized group key for operators with a dynamic
 // bound. All other accumulators keep their existing execution path.
-func AccumulateGroup(acc Accumulator, iter types.DocumentsIterator, key any) (any, error) {
+func AccumulateGroup(ctx context.Context, acc Accumulator, iter types.DocumentsIterator, key any) (any, error) {
+	iter = iterator.WithContext(ctx, iter)
+	group, _ := key.(*types.Document)
+	if js, ok := acc.(*javaScriptAccumulator); ok {
+		return js.accumulateContext(ctx, iter, group)
+	}
 	if selection, ok := acc.(interface {
 		accumulate(types.DocumentsIterator, *types.Document) (any, error)
 	}); ok {
-		group, _ := key.(*types.Document)
 		return selection.accumulate(iter, group)
 	}
 	return acc.Accumulate(iter)

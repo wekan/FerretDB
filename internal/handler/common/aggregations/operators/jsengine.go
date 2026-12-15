@@ -173,9 +173,9 @@ func normalizeInt(v int64) any {
 	return v
 }
 
-// interruptJavaScript wakes the runtime on operation cancellation. The returned
+// InterruptJavaScript wakes the runtime on operation cancellation. The returned
 // cleanup waits for any running interrupt callback before clearing the flag.
-func interruptJavaScript(ctx context.Context, vm *goja.Runtime) func() {
+func InterruptJavaScript(ctx context.Context, vm *goja.Runtime) func() {
 	if ctx.Done() == nil {
 		return func() {}
 	}
@@ -203,7 +203,7 @@ func EvalWhere(ctx context.Context, code string, doc *types.Document) (bool, err
 		return false, err
 	}
 	vm := goja.New()
-	defer interruptJavaScript(ctx, vm)()
+	defer InterruptJavaScript(ctx, vm)()
 
 	this := vm.ToValue(TypesToJS(doc))
 

@@ -91,7 +91,7 @@ func (r *replaceRoot) Process(ctx context.Context, iter types.DocumentsIterator,
 	res := make([]*types.Document, 0, len(docs))
 
 	for _, doc := range docs {
-		v, found, err := evaluateExpressionValue(r.newRoot, doc)
+		v, found, err := evaluateExpressionValue(ctx, r.newRoot, doc)
 		if err != nil {
 			return nil, err
 		}
@@ -129,10 +129,10 @@ func (r *replaceRoot) Process(ctx context.Context, iter types.DocumentsIterator,
 // evaluateExpressionValue evaluates an aggregation expression value against the given
 // document. It returns the evaluated value and a boolean reporting whether the value
 // was found (a missing field path evaluates to not-found).
-func evaluateExpressionValue(expr any, doc *types.Document) (any, bool, error) {
+func evaluateExpressionValue(ctx context.Context, expr any, doc *types.Document) (any, bool, error) {
 	switch expr := expr.(type) {
 	case *types.Document:
-		v, err := evaluateDocument(expr, doc, false)
+		v, err := evaluateDocument(ctx, expr, doc, false)
 		if err != nil {
 			return nil, false, err
 		}

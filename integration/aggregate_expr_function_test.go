@@ -192,15 +192,40 @@ func TestJavaScriptOperationDeadline(t *testing.T) {
 			{Key: "maxTimeMS", Value: int32(30)},
 		}
 	}
+	accumulator := func(callback, body string) bson.M {
+		spec := bson.M{
+			"init":           "function() { return 0; }",
+			"accumulate":     "function(state) { return state + 1; }",
+			"accumulateArgs": bson.A{},
+			"merge":          "function(left, right) { return left + right; }",
+			"finalize":       "function(state) { return state; }",
+			"lang":           "js",
+		}
+		spec[callback] = body
+		return bson.M{"$accumulator": spec}
+	}
+	group := func(callback, body string) bson.D {
+		return aggregate(bson.D{{Key: "$group", Value: bson.M{
+			"_id": nil, "result": accumulator(callback, body),
+		}}})
+	}
 	for name, command := range map[string]bson.D{
 		"where": {
 			{Key: "find", Value: collection.Name()},
 			{Key: "filter", Value: bson.D{{Key: "$where", Value: predicate}}},
 			{Key: "maxTimeMS", Value: int32(30)},
 		},
-		"function": aggregate(bson.D{{Key: "$project", Value: bson.D{{Key: "result", Value: function(predicate)}}}}),
-		"getter":   aggregate(bson.D{{Key: "$project", Value: bson.D{{Key: "result", Value: function(getter)}}}}),
-		"match":    aggregate(bson.D{{Key: "$match", Value: bson.D{{Key: "$expr", Value: function(predicate)}}}}),
+		"function":                  aggregate(bson.D{{Key: "$project", Value: bson.D{{Key: "result", Value: function(predicate)}}}}),
+		"getter":                    aggregate(bson.D{{Key: "$project", Value: bson.D{{Key: "result", Value: function(getter)}}}}),
+		"match":                     aggregate(bson.D{{Key: "$match", Value: bson.D{{Key: "$expr", Value: function(predicate)}}}}),
+		"groupKey":                  aggregate(bson.D{{Key: "$group", Value: bson.M{"_id": function(predicate)}}}),
+		"accumulatorInit":           group("init", predicate),
+		"accumulatorUpdate":         group("accumulate", predicate),
+		"accumulatorFinalizeGetter": group("finalize", getter),
+		"bucketAutoAccumulator": aggregate(bson.D{{Key: "$bucketAuto", Value: bson.M{
+			"groupBy": "$value", "buckets": 1,
+			"output": bson.M{"result": accumulator("accumulate", predicate)},
+		}}}),
 	} {
 		t.Run(name, func(t *testing.T) {
 			commandCtx, cancel := context.WithTimeout(ctx, 10*time.Second)

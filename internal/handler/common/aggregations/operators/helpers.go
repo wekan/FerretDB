@@ -31,6 +31,16 @@ func EvaluateExpression(value any, doc *types.Document) (any, error) {
 	return evaluateExpression(value, doc)
 }
 
+// EvaluateExpressionContext resolves an aggregation value with cancellation.
+func EvaluateExpressionContext(ctx context.Context, value any, doc *types.Document) (any, error) {
+	return evaluateExpressionValue(ctx, value, doc, false)
+}
+
+// ProcessContext evaluates an operator with cancellation and normal BSON null semantics.
+func ProcessContext(ctx context.Context, op Operator, doc *types.Document) (any, error) {
+	return processOperatorContext(ctx, op, doc, false)
+}
+
 // EvaluateExpressionPreservingMissing returns nil for a missing result.
 // Use it where a missing result must be omitted or observed as a distinct type.
 func EvaluateExpressionPreservingMissing(value any, doc *types.Document) (any, error) {

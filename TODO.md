@@ -139,8 +139,8 @@ newest push, and the platforms each test image publishes from its registry.
   and conditional or variable bindings. Local command filter scans and
   `$match` pass cancellation through `$expr`, including query logical
   clauses and common expression comparisons. Extend context propagation
-  to remaining operators and expression entry points, including JavaScript
-  callbacks in `$accumulator` and group key evaluation.
+  to remaining operators and expression entry points. JavaScript
+  `$accumulator` callbacks and group-key evaluation honor operation cancellation.
 - **Session listing parity:** authorize cross-user `$listLocalSessions`
   through role-based privileges and implement persistent `$listSessions`.
 - **Time-series collections:** add physical bucket storage,

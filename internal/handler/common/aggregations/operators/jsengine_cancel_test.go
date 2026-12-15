@@ -29,7 +29,7 @@ func TestInterruptJavaScriptRuntime(t *testing.T) {
 	vm := goja.New()
 	require.NoError(t, vm.Set("cancelOperation", cancel))
 
-	stop := interruptJavaScript(ctx, vm)
+	stop := InterruptJavaScript(ctx, vm)
 	_, err := vm.RunString(`cancelOperation();
   const end = Date.now() + 1000;
   while (Date.now() < end) {}
