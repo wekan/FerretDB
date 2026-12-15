@@ -16,6 +16,7 @@ package integration
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -143,4 +144,93 @@ func TestAggregateChangeStream(t *testing.T) {
 	require.False(t, fromTime.Next(ctx))
 	require.ErrorContains(t, fromTime.Err(), "ChangeStreamHistoryLost")
 
+}
+
+func TestAggregateChangeStreamSplitLargeEvent(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) {
+		t.Skip("local change streams require SQLite or PostgreSQL")
+	}
+	env := setup.SetupWithOpts(t, nil)
+	ctx, cancel := context.WithTimeout(env.Ctx, 60*time.Second)
+	defer cancel()
+
+	const size = 9 * 1024 * 1024
+	before := strings.Repeat("a", size)
+	after := strings.Repeat("b", size)
+	items := env.Collection
+	_, err := items.InsertOne(ctx, bson.M{"_id": "large", "payload": before})
+	require.NoError(t, err)
+	opts := func() *options.ChangeStreamOptions {
+		return options.ChangeStream().SetBatchSize(1).
+			SetFullDocumentBeforeChange(options.WhenAvailable)
+	}
+	pipeline := mongo.Pipeline{bson.D{{"$changeStreamSplitLargeEvent", bson.D{}}}}
+	stream, err := items.Watch(ctx, pipeline, opts())
+	require.NoError(t, err)
+	defer stream.Close(ctx)
+	unsplit, err := items.Watch(ctx, mongo.Pipeline{}, opts())
+	require.NoError(t, err)
+	defer unsplit.Close(ctx)
+
+	_, err = items.ReplaceOne(ctx, bson.M{"_id": "large"}, bson.M{"payload": after})
+	require.NoError(t, err)
+	require.False(t, unsplit.Next(ctx))
+	require.ErrorContains(t, unsplit.Err(), "BSONObjectTooLarge")
+
+	require.True(t, stream.Next(ctx), "%v", stream.Err())
+	var first bson.M
+	require.NoError(t, stream.Decode(&first))
+	require.Equal(t, bson.M{"fragment": int32(1), "of": int32(2)}, first["splitEvent"])
+	require.Equal(t, "replace", first["operationType"])
+	token := append(bson.Raw(nil), stream.ResumeToken()...)
+	require.True(t, stream.Next(ctx), "%v", stream.Err())
+	var continued bson.M
+	require.NoError(t, stream.Decode(&continued))
+	require.Equal(t, bson.M{"fragment": int32(2), "of": int32(2)}, continued["splitEvent"])
+
+	require.NoError(t, stream.Close(ctx))
+
+	client, err := mongo.Connect(ctx, options.Client().ApplyURI(env.MongoDBURI))
+	require.NoError(t, err)
+	defer client.Disconnect(ctx)
+	onReconnect := client.Database(items.Database().Name()).Collection(items.Name())
+	differentLayout := mongo.Pipeline{bson.D{{"$project", bson.D{{"wallTime", 0}}}}, pipeline[0]}
+	_, err = onReconnect.Watch(ctx, differentLayout, opts().SetResumeAfter(token))
+	require.ErrorContains(t, err, "ChangeStreamHistoryLost")
+
+	resumed, err := onReconnect.Watch(ctx, pipeline, opts().SetResumeAfter(token))
+	require.NoError(t, err)
+	defer resumed.Close(ctx)
+	require.True(t, resumed.Next(ctx), "%v", resumed.Err())
+	var second bson.M
+	require.NoError(t, resumed.Decode(&second))
+	require.Equal(t, bson.M{"fragment": int32(2), "of": int32(2)}, second["splitEvent"])
+	require.NotEqual(t, token, resumed.ResumeToken())
+	for field, expected := range map[string]string{
+		"fullDocument": after, "fullDocumentBeforeChange": before,
+	} {
+		image, ok := first[field]
+		if ok {
+			require.NotContains(t, second, field)
+		} else {
+			image = second[field]
+		}
+		doc, ok := image.(bson.M)
+		require.True(t, ok, "missing %s", field)
+		payload, ok := doc["payload"].(string)
+		require.True(t, ok && payload == expected, "incorrect %s payload", field)
+	}
+	finalToken := append(bson.Raw(nil), resumed.ResumeToken()...)
+	require.NoError(t, resumed.Close(ctx))
+	_, err = items.InsertOne(ctx, bson.M{"_id": "next"})
+	require.NoError(t, err)
+	next, err := onReconnect.Watch(ctx, pipeline, opts().SetStartAfter(finalToken))
+	require.NoError(t, err)
+	defer next.Close(ctx)
+	require.True(t, next.Next(ctx), "%v", next.Err())
+	var ordinary bson.M
+	require.NoError(t, next.Decode(&ordinary))
+	require.NotContains(t, ordinary, "splitEvent")
+	require.Equal(t, "next", ordinary["documentKey"].(bson.M)["_id"])
 }

@@ -6,6 +6,10 @@
 
 ### New Features 🎉
 
+- **Split oversized change-stream events.** Use `$changeStreamSplitLargeEvent`
+  to deliver top-level fields in numbered fragments with resume tokens.
+  by @xet7. Thanks to xet7.
+
 - **Spill large `$graphLookup` indexes to disk.** Traverse foreign collections
   that exceed the 100 MiB index budget on any storage backend, and honor
   `allowDiskUse: false`. by @xet7. Thanks to xet7.

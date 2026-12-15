@@ -221,15 +221,24 @@ token replay. To run the PostgreSQL case against a dedicated test database:
 
 ```sh
 TEST_POSTGRESQL_URL='postgresql://user:password@localhost/ferretdb_test' \
-  ./build.sh test-one '^TestAggregateChangeStream$' seq
+  ./build.sh test-one '^TestAggregateChangeStream' seq
 ```
 
 The PostgreSQL role must own the collection tables so FerretDB can install the
 recording triggers. Writes to a watched PostgreSQL collection serialize on
 its journal to preserve event order. YugabyteDB change streams remain pending.
+
+Add `{ $changeStreamSplitLargeEvent: {} }` as the final pipeline stage to
+split events that exceed the BSON response budget. Each fragment has its own
+`_id` resume token and `splitEvent: { fragment, of }` metadata. Intermediate
+tokens resume within the retained event. The final token resumes after it.
+Use the same pipeline and image options when resuming. An `updateLookup`
+that changes the fragment layout during a reconnect returns
+`ChangeStreamHistoryLost`. Use `whenAvailable` to replay the recorded
+post-image. An individual top-level field that exceeds the fragment budget
+returns `BSONObjectTooLarge`. See the [MongoDB split event reference](https://www.mongodb.com/docs/manual/reference/operator/aggregation/changestreamsplitlargeevent/).
+
 Live Meteor reconnects, watches opened before collection creation, database
-and deployment watches, DDL events, and oversized event fragmentation remain
-pending. The split-large-event stage accepts ordinary events and reports an
-error for an oversized event. Update descriptions currently report changed
-arrays as whole values. See the [compatibility backlog](https://github.com/wekan/FerretDB/blob/main-v1/TODO.md#mongodb-compatibility)
+and deployment watches, and DDL events remain pending. Update descriptions
+currently report changed arrays as whole values. See the [compatibility backlog](https://github.com/wekan/FerretDB/blob/main-v1/TODO.md#mongodb-compatibility)
 and [MongoDB change stream documentation](https://www.mongodb.com/docs/manual/changestreams/).

@@ -26,7 +26,6 @@ import (
 	"github.com/FerretDB/wire"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
-	"github.com/FerretDB/FerretDB/internal/bson"
 	"github.com/FerretDB/FerretDB/internal/clientconn/cursor"
 	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
@@ -38,11 +37,12 @@ import (
 )
 
 type changeStreamOptions struct {
-	fullDocument string
-	beforeChange string
-	resumeToken  *types.Document
-	startAt      *types.Timestamp
-	pipeline     []aggregations.Stage
+	fullDocument     string
+	beforeChange     string
+	resumeToken      *types.Document
+	startAt          *types.Timestamp
+	pipeline         []aggregations.Stage
+	splitLargeEvents bool
 }
 
 type changeStreamCursor struct {
@@ -53,6 +53,8 @@ type changeStreamCursor struct {
 	namespace  *types.Document
 	options    changeStreamOptions
 	position   int64
+	fragment   int
+	pending    []sizedChangeEvent
 }
 
 func changeStreamError(code handlererrors.ErrorCode, message string) error {
@@ -115,9 +117,7 @@ func parseChangeStream(pipeline []any) (changeStreamOptions, error) {
 			if !ok || spec.Len() != 0 || i != len(pipeline)-2 {
 				return opts, changeStreamError(handlererrors.ErrBadValue, "$changeStreamSplitLargeEvent must be empty and last")
 			}
-			// Ordinary events pass through. Oversized events still return an
-			// explicit error until fragment tokens and replay are implemented.
-			continue
+			opts.splitLargeEvents = true
 		case "$match", "$project", "$addFields", "$set", "$unset", "$replaceRoot", "$replaceWith":
 			parsed, err := stages.NewStage(stage)
 			if err != nil {
@@ -152,13 +152,20 @@ func (h *Handler) openChangeStream(connCtx, readCtx context.Context, db, name, u
 		return nil, changeStreamError(handlererrors.ErrNamespaceNotFound, "Change streams require an existing collection")
 	}
 	position := journal.Position()
+	var fragment int
 	if opts.resumeToken != nil {
-		position, opts.startAt, err = parseChangeToken(opts.resumeToken, journal.CollectionID())
+		position, opts.startAt, fragment, err = parseChangeToken(opts.resumeToken, journal.CollectionID())
 		if err != nil {
 			return nil, err
 		}
 		if position > journal.Position() {
 			return nil, changeStreamError(handlererrors.ErrBadValue, "Resume token is ahead of the change journal")
+		}
+		if fragment != 0 {
+			if !opts.splitLargeEvents {
+				return nil, changeStreamError(handlererrors.ErrBadValue, "A fragment resume token requires $changeStreamSplitLargeEvent")
+			}
+			position--
 		}
 		page, err := journal.Read(readCtx, position, 1)
 		if err != nil {
@@ -166,6 +173,9 @@ func (h *Handler) openChangeStream(connCtx, readCtx context.Context, db, name, u
 		}
 		if err = checkChangePosition(page.Earliest, position); err != nil {
 			return nil, err
+		}
+		if fragment != 0 && (len(page.Records) == 0 || page.Records[0].Sequence != position+1) {
+			return nil, changeStreamError(handlererrors.ErrChangeStreamHistoryLost, "The fragmented event is no longer retained")
 		}
 	} else if opts.startAt != nil {
 		page, err := journal.Read(readCtx, 0, 1)
@@ -180,7 +190,7 @@ func (h *Handler) openChangeStream(connCtx, readCtx context.Context, db, name, u
 
 	ctx, cancel := context.WithCancel(connCtx)
 	stream := &changeStreamCursor{
-		ctx: ctx, journal: journal, collection: collection, options: opts, position: position,
+		ctx: ctx, journal: journal, collection: collection, options: opts, position: position, fragment: fragment,
 		namespace: must.NotFail(types.NewDocument("db", db, "coll", name)),
 	}
 	batch, token, err := stream.readBatch(readCtx, batchSize, 0)
@@ -199,35 +209,52 @@ func (h *Handler) openChangeStream(connCtx, readCtx context.Context, db, name, u
 	return response, err
 }
 
-func parseChangeToken(token *types.Document, collectionID string) (int64, *types.Timestamp, error) {
+func parseChangeToken(token *types.Document, collectionID string) (int64, *types.Timestamp, int, error) {
 	data, err := common.GetRequiredParam[string](token, "_data")
 	if err != nil || token.Len() != 1 {
-		return 0, nil, changeStreamError(handlererrors.ErrBadValue, "Malformed change stream resume token")
+		return 0, nil, 0, changeStreamError(handlererrors.ErrBadValue, "Malformed change stream resume token")
 	}
-	id, value, ok := strings.Cut(data, ":")
+	positionData, suffix, hasFragment := strings.Cut(data, "#")
+	id, value, ok := strings.Cut(positionData, ":")
 	seq, cutoff, hasCutoff := strings.Cut(value, ":")
 	position, err := strconv.ParseInt(seq, 10, 64)
 	if !ok || err != nil || id == "" || position < 0 {
-		return 0, nil, changeStreamError(handlererrors.ErrBadValue, "Malformed change stream resume token")
+		return 0, nil, 0, changeStreamError(handlererrors.ErrBadValue, "Malformed change stream resume token")
 	}
 	if id != collectionID {
-		return 0, nil, changeStreamError(handlererrors.ErrChangeStreamHistoryLost, "Resume token belongs to a different collection incarnation")
+		return 0, nil, 0, changeStreamError(handlererrors.ErrChangeStreamHistoryLost, "Resume token belongs to a different collection incarnation")
+	}
+	var fragment int
+	if hasFragment {
+		index, layout, ok := strings.Cut(suffix, ".")
+		fragment, err = strconv.Atoi(index)
+		_, layoutErr := strconv.ParseUint(layout, 16, 64)
+		if !ok || err != nil || fragment <= 0 || position == 0 || len(layout) != 16 || layoutErr != nil {
+			return 0, nil, 0, changeStreamError(handlererrors.ErrBadValue, "Malformed change stream fragment token")
+		}
 	}
 	if !hasCutoff {
-		return position, nil, nil
+		return position, nil, fragment, nil
 	}
 	raw, err := strconv.ParseUint(cutoff, 10, 64)
 	if err != nil {
-		return 0, nil, changeStreamError(handlererrors.ErrBadValue, "Malformed change stream resume token")
+		return 0, nil, 0, changeStreamError(handlererrors.ErrBadValue, "Malformed change stream resume token")
 	}
 	startAt := types.Timestamp(raw)
-	return position, &startAt, nil
+	return position, &startAt, fragment, nil
 }
 
 func (c *changeStreamCursor) token(position int64) *types.Document {
+	return c.fragmentToken(position, 0, "")
+}
+
+func (c *changeStreamCursor) fragmentToken(position int64, fragment int, layout string) *types.Document {
 	data := c.journal.CollectionID() + ":" + strconv.FormatInt(position, 10)
 	if c.options.startAt != nil {
 		data += ":" + strconv.FormatUint(uint64(*c.options.startAt), 10)
+	}
+	if fragment != 0 {
+		data += "#" + strconv.Itoa(fragment) + "." + layout
 	}
 	return must.NotFail(types.NewDocument("_data", data))
 }
@@ -260,11 +287,9 @@ func (c *changeStreamCursor) readBatch(requestCtx context.Context, batchSize int
 		return nil, nil, err
 	}
 
-	// Reserve space for the command envelope and BSON array field keys.
-	const maxBatchBytes = types.MaxDocumentLen - 4096
 	size := 0
 	batch := types.MakeArray(0)
-	position := c.position
+	position, fragment, pending := c.position, c.fragment, c.pending
 	deadline := time.Now().Add(await)
 	for int64(batch.Len()) < batchSize {
 		if err := ctx.Err(); err != nil {
@@ -283,33 +308,47 @@ func (c *changeStreamCursor) readBatch(requestCtx context.Context, batchSize int
 		full := false
 		for _, record := range page.Records {
 			if c.options.startAt != nil && changeClusterTime(record) < *c.options.startAt {
+				if fragment != 0 {
+					return nil, nil, changeStreamError(handlererrors.ErrBadValue, "Fragment token timestamp is after its change event")
+				}
 				position = record.Sequence
 				continue
 			}
-			doc, err := c.event(ctx, record)
-			if err != nil {
-				return nil, nil, err
+			events := pending
+			if events == nil {
+				events, err = c.sizedEvents(ctx, record)
+				if err != nil {
+					return nil, nil, err
+				}
+				if fragment != 0 {
+					if fragment >= len(events) {
+						return nil, nil, changeStreamError(handlererrors.ErrChangeStreamHistoryLost, "The change stream fragment can no longer be reconstructed")
+					}
+					token, _ := events[fragment-1].doc.Get("_id")
+					if !types.Identical(token, c.options.resumeToken) {
+						return nil, nil, changeStreamError(handlererrors.ErrChangeStreamHistoryLost, "The fragmented change event layout has changed")
+					}
+				}
 			}
-			if doc != nil {
-				data, err := bson.FromDocument(doc)
-				if err != nil {
-					return nil, nil, err
-				}
-				raw, err := data.Encode()
-				if err != nil {
-					return nil, nil, err
-				}
-				eventSize := len(raw) + len(strconv.Itoa(batch.Len())) + 2
-				if eventSize > maxBatchBytes {
-					return nil, nil, changeStreamError(handlererrors.ErrBadValue, "Change event exceeds the BSON response limit")
-				}
-				if size+eventSize > maxBatchBytes {
+			for fragment < len(events) {
+				event := events[fragment]
+				eventSize := event.size + len(strconv.Itoa(batch.Len())) + 2
+				if int64(batch.Len()) >= batchSize || size+eventSize > maxChangeBatchBytes {
 					full = true
 					break
 				}
 				size += eventSize
-				batch.Append(doc)
+				batch.Append(event.doc)
+				fragment++
 			}
+			if full {
+				if fragment != 0 {
+					position = record.Sequence - 1
+					pending = events
+				}
+				break
+			}
+			fragment, pending = 0, nil
 			position = record.Sequence
 			if int64(batch.Len()) >= batchSize {
 				full = true
@@ -337,7 +376,14 @@ func (c *changeStreamCursor) readBatch(requestCtx context.Context, batchSize int
 		case <-timer.C:
 		}
 	}
-	c.position = position
+	c.position, c.fragment, c.pending = position, fragment, pending
+	if fragment != 0 {
+		if pending == nil {
+			return batch, c.options.resumeToken, nil
+		}
+		token, _ := pending[fragment-1].doc.Get("_id")
+		return batch, token.(*types.Document), nil
+	}
 	return batch, c.token(position), nil
 }
 

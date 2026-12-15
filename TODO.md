@@ -17,8 +17,8 @@ newest push, and the platforms each test image publishes from its registry.
 - **Native change stream parity:** SQLite and PostgreSQL support collection-level
   streams for existing collections with filtering and durable resumption.
   Add database and deployment streams, watches opened before collection
-  creation, DDL and invalidate events, oversized event fragments, and
-  MongoDB-compatible timestamp and update-delta semantics. Extend atomic
+  creation, DDL and invalidate events, and MongoDB-compatible timestamp and
+  update-delta semantics. Extend atomic
   recording to the other backends. Verify that an existing Meteor
   subscription catches up after writes during a disconnect.
 - **Multi-document transactions:** bind logical sessions to backend

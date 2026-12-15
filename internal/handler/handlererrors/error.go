@@ -38,6 +38,9 @@ const (
 	// ErrQueryExceededMemoryLimitNoDiskUseAllowed indicates a command may not spill to disk.
 	ErrQueryExceededMemoryLimitNoDiskUseAllowed = ErrorCode(292) // QueryExceededMemoryLimitNoDiskUseAllowed
 
+	// ErrBSONObjectTooLarge indicates that a BSON result cannot fit in a response.
+	ErrBSONObjectTooLarge = ErrorCode(10334) // BSONObjectTooLarge
+
 	// ErrBadValue indicates wrong input.
 	ErrBadValue = ErrorCode(2) // BadValue
 
