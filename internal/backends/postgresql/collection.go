@@ -132,6 +132,15 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 		args = append(args, mkArgs...)
 	}
 
+	if params.MatchCollectionUUID != "" {
+		if where == "" {
+			where = " WHERE "
+		} else {
+			where += " AND "
+		}
+		where += metadata.MatchCollectionUUIDPredicate(c.dbName, &placeholder)
+		args = append(args, c.name, meta.TableName, params.MatchCollectionUUID)
+	}
 	q += where
 
 	sort, sortArgs := prepareOrderByClause(params.Sort)
@@ -173,13 +182,33 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 
 	rows, err := p.Query(ctx, q, args...)
 	if err != nil {
+		if params.MatchCollectionUUID != "" && changeLookupNamespaceGone(err) {
+			return &backends.QueryResult{Iter: newQueryIterator(ctx, nil, params.OnlyRecordIDs)}, nil
+		}
 		return nil, lazyerrors.Error(err)
 	}
 
+	iter := newQueryIterator(ctx, rows, params.OnlyRecordIDs)
+	if params.MatchCollectionUUID != "" {
+		source := iter
+		iter = iterator.WithClose(iterator.ForFunc(func() (struct{}, *types.Document, error) {
+			key, document, err := source.Next()
+			if changeLookupNamespaceGone(err) {
+				err = iterator.ErrIteratorDone
+			}
+			return key, document, err
+		}), source.Close)
+	}
+
 	return &backends.QueryResult{
-		Iter:              newQueryIterator(ctx, rows, params.OnlyRecordIDs),
+		Iter:              iter,
 		CollectionScanned: params.MeasureCollectionScan,
 	}, nil
+}
+
+func changeLookupNamespaceGone(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && (pgErr.Code == pgerrcode.UndefinedTable || pgErr.Code == pgerrcode.InvalidSchemaName)
 }
 
 // prepareReadWhere keeps the JSONB filter and adds the index predicate for

@@ -134,6 +134,15 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 		}
 		args = append(args, mkArgs...)
 	}
+	if params.MatchCollectionUUID != "" {
+		if whereClause == "" {
+			whereClause = " WHERE "
+		} else {
+			whereClause += " AND "
+		}
+		whereClause += metadata.MatchCollectionUUIDPredicate
+		args = append(args, c.name, meta.TableName, params.MatchCollectionUUID)
+	}
 	if meta.Capped() && params.StartRecordID != 0 {
 		if whereClause == "" {
 			whereClause = " WHERE "
@@ -200,6 +209,9 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 	rows, err := db.QueryContext(ctx, q, args...)
 	queryDuration := time.Since(queryStarted)
 	if err != nil {
+		if params.MatchCollectionUUID != "" && strings.Contains(err.Error(), "no such table:") {
+			return &backends.QueryResult{Iter: newQueryIterator(ctx, nil, params.OnlyRecordIDs)}, nil
+		}
 		return nil, lazyerrors.Error(err)
 	}
 

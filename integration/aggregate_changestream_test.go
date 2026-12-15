@@ -2372,3 +2372,58 @@ func TestAggregateChangeStreamRequiredImagesWithFilter(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateChangeStreamUUIDLookupOption(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires native change streams")
+	}
+	ctx, items := setup.Setup(t)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	db := items.Database()
+	requireChangeStreamTopology(t, ctx, db)
+	key := bson.M{"_id": "item"}
+	_, err := items.InsertOne(ctx, key)
+	require.NoError(t, err)
+	pipeline := mongo.Pipeline{
+		{{"$changeStream", bson.D{{"fullDocument", "updateLookup"}, {"matchCollectionUUIDForUpdateLookup", true}}}},
+	}
+	cursor, err := items.Aggregate(ctx, pipeline, options.Aggregate().SetBatchSize(1))
+	require.NoError(t, err)
+	defer cursor.Close(ctx)
+	database, err := db.RunCommandCursor(ctx, bson.D{
+		{"aggregate", int32(1)}, {"pipeline", pipeline}, {"cursor", bson.D{{"batchSize", 1}}},
+	})
+	require.NoError(t, err)
+	defer database.Close(ctx)
+
+	update := func(value string) {
+		t.Helper()
+		_, err := items.UpdateOne(ctx, key, bson.M{"$set": bson.M{"value": value}})
+		require.NoError(t, err)
+	}
+	next := func(cursor *mongo.Cursor) bson.M {
+		t.Helper()
+		require.True(t, cursor.Next(ctx), "%v", cursor.Err())
+		var event bson.M
+		require.NoError(t, cursor.Decode(&event))
+		require.Equal(t, "update", event["operationType"])
+		require.Contains(t, event, "fullDocument")
+		return event
+	}
+	update("current")
+	for _, stream := range []*mongo.Cursor{cursor, database} {
+		require.Equal(t, bson.M{"_id": "item", "value": "current"}, next(stream)["fullDocument"])
+	}
+	update("before rename")
+	require.NoError(t, db.Client().Database("admin").RunCommand(ctx, bson.D{
+		{"renameCollection", db.Name() + "." + items.Name()},
+		{"to", db.Name() + ".renamed"},
+	}).Err())
+	_, err = items.InsertOne(ctx, bson.M{"_id": "item", "value": "replacement collection"})
+	require.NoError(t, err)
+	for _, stream := range []*mongo.Cursor{cursor, database} {
+		require.Nil(t, next(stream)["fullDocument"])
+	}
+}

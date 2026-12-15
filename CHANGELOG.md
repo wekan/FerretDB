@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Support UUID-matched change-stream `updateLookup` on SQLite and PostgreSQL.
+  This prevents lookups from reading a replacement collection with the same name.
+
 - Include the recorded collection UUID in expanded insert, update, replace, and
   delete events on SQLite and PostgreSQL.
 

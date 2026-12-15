@@ -451,7 +451,11 @@ const resumed = db.items.watch([], { startAfter: token })
 `fullDocument: "updateLookup"` looks up the current document by key in the
 collection named in the update event. After a rename, it returns `null` if
 that name has no matching document. If a collection is recreated under the
-old name, the lookup can return a matching document from that collection.
+old name, the lookup can return a matching document from that collection. To
+require the original collection identity, set
+`matchCollectionUUIDForUpdateLookup: true` in the raw `$changeStream` stage.
+The lookup returns `null` if the collection UUID differs or the journal entry
+predates UUID recording.
 Use `fullDocument: "whenAvailable"` for its recorded post-image or
 `fullDocumentBeforeChange: "whenAvailable"` for its recorded pre-image. On
 SQLite and PostgreSQL, images come from the watch journal. The `create`

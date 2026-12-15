@@ -76,6 +76,10 @@ func CollectionContract(c Collection) Collection {
 
 // QueryParams represents the parameters of Collection.Query method.
 type QueryParams struct {
+	// MatchCollectionUUID restricts the read to the specified incarnation of
+	// the named collection. Native change stream backends enforce it in SQL.
+	MatchCollectionUUID string
+
 	// PlanStats optionally receives plan information for the read that executes.
 	PlanStats *QueryPlanStats
 

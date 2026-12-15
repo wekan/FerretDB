@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/FerretDB/wire"
+	"github.com/google/uuid"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/clientconn/cursor"
@@ -37,6 +38,7 @@ import (
 )
 
 type changeStreamOptions struct {
+	matchCollectionUUID  bool
 	fullDocument         string
 	beforeChange         string
 	resumeToken          *types.Document
@@ -98,6 +100,11 @@ func parseChangeStream(pipeline []any) (changeStreamOptions, error) {
 			if err == nil && opts.fullDocument != "default" && opts.fullDocument != "updateLookup" &&
 				opts.fullDocument != "whenAvailable" && opts.fullDocument != "required" {
 				return opts, changeStreamError(handlererrors.ErrBadValue, "Invalid fullDocument value")
+			}
+		case "matchCollectionUUIDForUpdateLookup":
+			opts.matchCollectionUUID, err = common.GetRequiredParam[bool](spec, key)
+			if err != nil {
+				return opts, changeStreamError(handlererrors.ErrTypeMismatch, "matchCollectionUUIDForUpdateLookup must be a boolean")
 			}
 		case "fullDocumentBeforeChange":
 			opts.beforeChange, err = common.GetRequiredParam[string](spec, key)
@@ -689,7 +696,7 @@ func (c *changeStreamCursor) addDocumentChangeFields(ctx context.Context, event 
 				return err
 			}
 		case "updateLookup":
-			current, err := c.lookupDocument(ctx, record.Collection, id)
+			current, err := c.lookupDocument(ctx, record, id)
 			if err != nil {
 				return err
 			}
@@ -719,17 +726,26 @@ func setChangeStreamImage(event *types.Document, field, mode string, image *type
 	return nil
 }
 
-func (c *changeStreamCursor) lookupDocument(ctx context.Context, name string, id any) (*types.Document, error) {
+func (c *changeStreamCursor) lookupDocument(ctx context.Context, record backends.ChangeRecord, id any) (*types.Document, error) {
+	var collectionUUID string
+	if c.options.matchCollectionUUID {
+		identity, err := uuid.FromBytes(record.CollectionUUID.B)
+		if err != nil {
+			// Old journal records predate collection UUID recording.
+			return nil, nil
+		}
+		collectionUUID = identity.String()
+	}
 	filter := must.NotFail(types.NewDocument("_id", must.NotFail(types.NewDocument("$eq", id))))
 	collection := c.collection
 	if collection == nil {
 		var err error
-		collection, err = c.database.Collection(name)
+		collection, err = c.database.Collection(record.Collection)
 		if err != nil {
 			return nil, err
 		}
 	}
-	result, err := collection.Query(ctx, &backends.QueryParams{Operation: "aggregate", Filter: filter})
+	result, err := collection.Query(ctx, &backends.QueryParams{Operation: "aggregate", Filter: filter, MatchCollectionUUID: collectionUUID})
 	if err != nil {
 		return nil, err
 	}

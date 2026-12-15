@@ -244,6 +244,12 @@ func (r *Registry) initDBs(ctx context.Context, p *pgxpool.Pool) ([]string, erro
 	return dbNames, nil
 }
 
+// MatchCollectionUUIDPredicate binds a physical read to the requested collection registration.
+func MatchCollectionUUIDPredicate(dbName string, placeholder *Placeholder) string {
+	return fmt.Sprintf("EXISTS (SELECT 1 FROM %[1]s WHERE %[2]s->>'_id' = %[3]s AND %[2]s->>'table' = %[4]s AND %[2]s->>'uuid' = %[5]s)",
+		pgx.Identifier{dbName, metadataTableName}.Sanitize(), DefaultColumn, placeholder.Next(), placeholder.Next(), placeholder.Next())
+}
+
 // initCollections loads collections metadata from the database during initialization.
 func (r *Registry) initCollections(ctx context.Context, dbName string, p *pgxpool.Pool) error {
 	q := fmt.Sprintf(
