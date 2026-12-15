@@ -445,9 +445,15 @@ func (o *mod) Process(doc *types.Document) (any, error) {
 		return types.Null, nil
 	}
 
-	if !numberValue(first) || !numberValue(second) {
+	_, leftDecimal := first.(types.Decimal128)
+	_, rightDecimal := second.(types.Decimal128)
+	if !leftDecimal && !numberValue(first) || !rightDecimal && !numberValue(second) {
 		return nil, handlererrors.NewCommandErrorMsg(16611,
 			fmt.Sprintf("$mod only supports numeric types, not %s and %s", handlerparams.AliasFromType(first), handlerparams.AliasFromType(second)))
+	}
+
+	if leftDecimal || rightDecimal {
+		return decimalRemainder(first, second)
 	}
 
 	divisor := toFloat64(second)

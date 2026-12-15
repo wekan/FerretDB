@@ -6,6 +6,12 @@
 
 ### Added
 
+- **Support Decimal128 rounding and remainder expressions.**
+  `$abs`, `$ceil`, `$floor`, `$round`, `$trunc`, and `$mod` keep
+  decimal results. Decimal remainder uses exact coefficient arithmetic
+  even when the intermediate quotient exceeds Decimal128 precision.
+  by @xet7. Thanks to xet7.
+
 - **Preserve Decimal128 results in `$sum` and `$avg`.**
   Grouped, windowed, and expression calculations combine decimal inputs
   with compensated integer and double totals at Decimal128 precision.

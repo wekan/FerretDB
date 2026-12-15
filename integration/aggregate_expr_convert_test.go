@@ -870,3 +870,57 @@ func TestAggregateDecimalSumAverage(t *testing.T) {
 		})
 	}
 }
+
+// TestAggregateDecimalRounding checks Decimal128 rounding and remainder.
+func TestAggregateDecimalRounding(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	decimal := func(s string) primitive.Decimal128 {
+		d, err := primitive.ParseDecimal128(s)
+		require.NoError(t, err)
+		return d
+	}
+	_, err := collection.InsertOne(ctx, bson.D{{"_id", "doc"}, {"negative", decimal("-0.12")}})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name, op string
+		args     bson.A
+		want     string
+		code     int32
+	}{
+		{name: "Abs", op: "$abs", args: bson.A{decimal("-0.000")}, want: "0.000"},
+		{name: "Ceil", op: "$ceil", args: bson.A{"$negative"}, want: "-0"},
+		{name: "Floor", op: "$floor", args: bson.A{"$negative"}, want: "-1"},
+		{name: "CeilWide", op: "$ceil", args: bson.A{decimal("1E+100")}, want: "NaN"},
+		{name: "FloorIntegral", op: "$floor", args: bson.A{decimal("1E+4")}, want: "10000"},
+		{name: "RoundTie", op: "$round", args: bson.A{decimal("2.345"), 2}, want: "2.34"},
+		{name: "RoundPad", op: "$round", args: bson.A{decimal("2.3"), 3}, want: "2.300"},
+		{name: "RoundNaN", op: "$round", args: bson.A{decimal("NaN"), 2}, want: "NaN"},
+		{name: "RoundWide", op: "$round", args: bson.A{decimal("1E+100"), 2}, want: "1.000000000000000000000000000000000E+100"},
+		{name: "RoundPlace", op: "$round", args: bson.A{decimal("2.345"), decimal("2.00")}, want: "2.34"},
+		{name: "TruncNegZero", op: "$trunc", args: bson.A{"$negative", 0}, want: "-0"},
+		{name: "TruncInteger", op: "$trunc", args: bson.A{decimal("-149"), -2}, want: "-1E+2"},
+		{name: "Mod", op: "$mod", args: bson.A{decimal("-3.45"), 2}, want: "-1.45"},
+		{name: "ModLarge", op: "$mod", args: bson.A{decimal("1E+100"), 3}, want: "1"},
+		{name: "ModZero", op: "$mod", args: bson.A{decimal("1"), decimal("-0")}, code: 5733415},
+		{name: "ModSignedZero", op: "$mod", args: bson.A{decimal("-4.00"), 2}, want: "-0.00"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cursor, err := collection.Aggregate(ctx, bson.A{
+				bson.D{{"$project", bson.D{{"_id", 0}, {"result", bson.D{{tc.op, tc.args}}}}}},
+			})
+			var res []bson.D
+			if err == nil {
+				err = cursor.All(ctx, &res)
+			}
+			if tc.code != 0 {
+				var cmdErr mongo.CommandError
+				require.ErrorAs(t, err, &cmdErr)
+				require.Equal(t, tc.code, cmdErr.Code)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, []bson.D{{{"result", decimal(tc.want)}}}, res)
+		})
+	}
+}

@@ -15,6 +15,8 @@
 package operators
 
 import (
+	"math/big"
+
 	"github.com/cockroachdb/apd/v3"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 
@@ -66,4 +68,77 @@ func roundedDecimalMilliseconds(value types.Decimal128) (int64, error) {
 		return 0, handlererrors.NewCommandErrorMsg(15, "date overflow")
 	}
 	return n, nil
+}
+
+// quantizeDecimal changes the decimal exponent while preserving the sign of
+// zero. Round and trunc use the full available precision when the requested
+// exponent is finer than Decimal128 can represent.
+func quantizeDecimal(value types.Decimal128, exponent int32, mode apd.Rounder, normalize bool) (types.Decimal128, error) {
+	if value.IsInf() != 0 || value.IsNaN() {
+		return value, nil
+	}
+	operand, err := decimalOperand(value)
+	if err != nil {
+		return types.Decimal128{}, err
+	}
+	if normalize && !operand.IsZero() {
+		exponent = max(exponent, operand.Exponent+int32(operand.NumDigits())-34)
+	}
+	ctx := decimalContext
+	ctx.Rounding = mode
+	var result apd.Decimal
+	if _, err = ctx.Quantize(&result, operand, exponent); err != nil {
+		return types.Decimal128{}, err
+	}
+	return primitive.ParseDecimal128(result.String())
+}
+
+func decimalRemainder(first, second any) (types.Decimal128, error) {
+	left, err := toDecimalValueConv(first)
+	if err != nil {
+		return types.Decimal128{}, err
+	}
+	right, err := toDecimalValueConv(second)
+	if err != nil {
+		return types.Decimal128{}, err
+	}
+	x, y := left.(types.Decimal128), right.(types.Decimal128)
+	if decimalZero(y) {
+		return types.Decimal128{}, handlererrors.NewCommandErrorMsg(5733415, "can't $mod by zero")
+	}
+	if x.IsNaN() || y.IsNaN() || x.IsInf() != 0 {
+		return primitive.ParseDecimal128("NaN")
+	}
+	if y.IsInf() != 0 {
+		return x, nil
+	}
+
+	// Align the coefficients exactly. The integer quotient can exceed 34
+	// digits even when the remainder is representable as Decimal128.
+	a, ae, err := x.BigInt()
+	if err != nil {
+		return types.Decimal128{}, err
+	}
+	b, be, err := y.BigInt()
+	if err != nil {
+		return types.Decimal128{}, err
+	}
+	exponent := min(ae, be)
+	if ae > exponent {
+		a.Mul(a, new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(ae-exponent)), nil))
+	}
+	if be > exponent {
+		b.Mul(b, new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(be-exponent)), nil))
+	}
+	a.Rem(a, b)
+	result, ok := primitive.ParseDecimal128FromBigInt(a, exponent)
+	if !ok {
+		return types.Decimal128{}, handlererrors.NewCommandErrorMsg(2, "Unrepresentable decimal remainder")
+	}
+	if a.Sign() == 0 {
+		sign, _ := x.GetBytes()
+		h, l := result.GetBytes()
+		result = primitive.NewDecimal128(h|sign&(1<<63), l)
+	}
+	return result, nil
 }

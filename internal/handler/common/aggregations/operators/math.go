@@ -21,6 +21,9 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/cockroachdb/apd/v3"
+	"go.mongodb.org/mongo-driver/bson/primitive"
+
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -94,6 +97,18 @@ func (o *mathOp) Process(doc *types.Document) (any, error) {
 
 	if isNullValue(v) {
 		return types.Null, nil
+	}
+
+	if decimal, ok := v.(types.Decimal128); ok {
+		switch o.name {
+		case "$abs":
+			h, l := decimal.GetBytes()
+			return primitive.NewDecimal128(h&^(1<<63), l), nil
+		case "$ceil":
+			return quantizeDecimal(decimal, 0, apd.RoundCeiling, false)
+		case "$floor":
+			return quantizeDecimal(decimal, 0, apd.RoundFloor, false)
+		}
 	}
 
 	if !numberValue(v) {
@@ -181,7 +196,8 @@ func (o *rounding) Process(doc *types.Document) (any, error) {
 	if isNullValue(v) {
 		return types.Null, nil
 	}
-	if !numberValue(v) {
+	decimal, isDecimal := v.(types.Decimal128)
+	if !isDecimal && !numberValue(v) {
 		return nil, handlererrors.NewCommandErrorMsg(51081,
 			fmt.Sprintf("%s only supports numeric types, not %s", o.name, handlerparams.AliasFromType(v)))
 	}
@@ -195,15 +211,23 @@ func (o *rounding) Process(doc *types.Document) (any, error) {
 		if isNullValue(p) {
 			return types.Null, nil
 		}
-		if !numberValue(p) {
-			return nil, handlererrors.NewCommandErrorMsg(16004,
-				fmt.Sprintf("can't convert from BSON type %s to long", handlerparams.AliasFromType(p)))
+		var integral bool
+		if d, ok := p.(types.Decimal128); ok {
+			place, err = decimalToInt64(d)
+			integral = err == nil && types.CompareForAggregation(d, place) == types.Equal
+		} else {
+			if !numberValue(p) {
+				return nil, handlererrors.NewCommandErrorMsg(16004,
+					fmt.Sprintf("can't convert from BSON type %s to long", handlerparams.AliasFromType(p)))
+			}
+			place, err = coerceNumericLong(p)
+			if err != nil {
+				return nil, err
+			}
+			_, err = handlerparams.GetWholeNumberParam(p)
+			integral = err == nil
 		}
-		place, err = coerceNumericLong(p)
-		if err != nil {
-			return nil, err
-		}
-		if _, err := handlerparams.GetWholeNumberParam(p); err != nil || place < math.MinInt32 || place > math.MaxInt32 {
+		if !integral || place < math.MinInt32 || place > math.MaxInt32 {
 			return nil, handlererrors.NewCommandErrorMsg(51082,
 				fmt.Sprintf("precision argument to %s must be an integral value", o.name))
 		}
@@ -213,6 +237,13 @@ func (o *rounding) Process(doc *types.Document) (any, error) {
 		}
 	}
 
+	if isDecimal {
+		mode := apd.RoundDown
+		if o.nearest {
+			mode = apd.RoundHalfEven
+		}
+		return quantizeDecimal(decimal, -int32(place), mode, true)
+	}
 	if f, ok := v.(float64); ok {
 		return o.roundDouble(f, place), nil
 	}

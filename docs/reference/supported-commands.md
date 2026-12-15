@@ -413,7 +413,7 @@ before any document matches.
 
 | Operator                  | Status | Comments                                                  |
 | ------------------------- | ------ | --------------------------------------------------------- |
-| `$abs`                    | ✅     | Returns the absolute value. The minimum int32 input widens to int64. The minimum int64 input raises an overflow error. |
+| `$abs`                    | ✅     | Returns the absolute value. The minimum int32 input widens to int64. The minimum int64 input raises an overflow error. Supports Decimal128 and preserves its scale. |
 | `$accumulator`            | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1467) |
 | `$acos`                   | ✅     | Computes arccosine for inputs from -1 through 1. |
 | `$acosh`                  | ✅     | Computes the inverse hyperbolic cosine for inputs of at least 1. |
@@ -439,7 +439,7 @@ before any document matches.
 | `$bitOr`                   | ✅     | BSON int and long operands |
 | `$bitXor`                  | ✅     | BSON int and long operands |
 | `$bsonSize`               | ✅     | Supported |
-| `$ceil`                   | ✅     | Rounds up. Integer inputs retain their original value and BSON type. |
+| `$ceil`                   | ✅     | Rounds up. Integer inputs retain their original value and BSON type. Supports Decimal128 and rounds to an integral value toward positive infinity. |
 | `$cmp`                    | ✅     | Compares whole BSON values in type order. Arrays compare element by element. |
 | `$concat`                 | ✅     | Supported |
 | `$concatArrays`           | ✅     | Supported |
@@ -473,7 +473,7 @@ before any document matches.
 | `$first` (accumulator)    | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1467) |
 | `$first` (array operator) | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1454) |
 | `$firstN`                 | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1467) |
-| `$floor`                  | ✅     | Rounds down. Integer inputs retain their original value and BSON type. |
+| `$floor`                  | ✅     | Rounds down. Integer inputs retain their original value and BSON type. Supports Decimal128 and rounds to an integral value toward negative infinity. |
 | `$function`               | ✅     | Supported |
 | `$getField`               | ✅     | Supports computed field names and preserves missing results in projections and `$type`. |
 | `$gt`                     | ✅     | Supported |
@@ -512,7 +512,7 @@ before any document matches.
 | `$min`                    | ✅     | Supported |
 | `$minN`                   | ❌     | Not implemented |
 | `$minute`                 | ✅     | Supported |
-| `$mod`                    | ✅     | Returns the remainder using the widest input numeric type. A zero divisor or nonnumeric operand raises an error. |
+| `$mod`                    | ✅     | Returns the remainder using the widest input numeric type. A zero divisor or nonnumeric operand raises an error. Returns Decimal128 when either operand is Decimal128. |
 | `$month`                  | ✅     | Supported |
 | `$multiply`               | ✅     | Multiplies numeric operands, promoting to Decimal128 when encountered. An empty operand list returns one. Integer overflow promotes the result to double. |
 | `$ne`                     | ✅     | Added in FerretDB v1 |
@@ -532,7 +532,7 @@ before any document matches.
 | `$replaceAll`             | ✅     | Replaces all literal occurrences. An empty search inserts at byte boundaries as in MongoDB 8.0. Returns null when any operand is null or missing. |
 | `$replaceOne`             | ✅     | Replaces the first literal occurrence. An empty search inserts at the beginning. Returns null when any operand is null or missing. |
 | `$reverseArray`           | ✅     | Supported |
-| `$round`                  | ✅     | Rounds integers and doubles to the requested decimal place, breaking ties toward the even result. The optional place is an integer from -20 through 100. |
+| `$round`                  | ✅     | Rounds integers and doubles to the requested decimal place, breaking ties toward the even result. The optional place is an integer from -20 through 100. Supports Decimal128 results and integral Decimal128 places. |
 | `$rtrim`                  | ✅     | Trims the end using the same character and argument rules as `$trim`. |
 | `$second`                 | ✅     | Supported |
 | `$setDifference`          | ✅     | Supported |
@@ -579,7 +579,7 @@ before any document matches.
 | `$toUpper`                | ✅     | Coerces supported operands to strings and converts ASCII letters to uppercase. Other bytes are preserved. |
 | `$toUUID`                 | ✅     | Converts a hyphenated UUID string to BSON binary subtype 4. Binary input keeps its bytes and uses subtype 4, following MongoDB 8.0. Null and missing return null. |
 | `$trim`                   | ✅     | Trims both ends. With no custom `chars`, removes NUL and the MongoDB whitespace set, including U+00A0, U+1680, and U+2000 through U+200A. Custom `chars` replaces that set. Null or missing input, or an explicitly null or missing `chars` value, returns null. |
-| `$trunc`                  | ✅     | Truncates integers and doubles toward zero at the requested decimal place. The optional place is an integer from -20 through 100. |
+| `$trunc`                  | ✅     | Truncates integers and doubles toward zero at the requested decimal place. The optional place is an integer from -20 through 100. Supports Decimal128 results and integral Decimal128 places. |
 | `$tsIncrement`            | ✅     | Returns the unsigned increment as a BSON long. Null and missing return null. |
 | `$tsSecond`               | ✅     | Returns epoch seconds as a BSON long. Null and missing return null. |
 | `$type`                   | ✅     | Reports BSON Decimal128 as `decimal`. |
