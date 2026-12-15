@@ -106,9 +106,9 @@ type QueryParams struct {
 type QueryResult struct {
 	Iter types.DocumentsIterator
 
-	// DeleteByRecordID indicates that matched documents must be deleted by
-	// RecordID because their _id values need not be unique.
-	DeleteByRecordID bool
+	// TimeSeries is set for a time-series collection. Its documents are
+	// addressed by RecordID because their _id values need not be unique.
+	TimeSeries *TimeSeriesOptions
 
 	// Ordered is set when the backend applied QueryParams.OrderBy, in this
 	// sense: every document whose OrderBy fields are all simple values - missing,

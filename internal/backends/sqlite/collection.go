@@ -217,10 +217,11 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 		result = &indexUsageIterator{DocumentsIterator: iter, record: func() { tracker(indexes) }}
 	}
 
-	return &backends.QueryResult{
-		Iter:             result,
-		DeleteByRecordID: meta.TimeSeries(),
-	}, nil
+	res := &backends.QueryResult{Iter: result}
+	if meta.TimeSeries() {
+		res.TimeSeries = &meta.Settings.TimeSeries
+	}
+	return res, nil
 }
 
 func queryFieldNames(doc *types.Document) string {

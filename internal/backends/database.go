@@ -106,6 +106,7 @@ type CollectionInfo struct {
 	UUID            string
 	CappedSize      int64
 	CappedDocuments int64
+	TimeSeries      *TimeSeriesOptions
 	_               struct{} // prevent unkeyed literals
 }
 

@@ -37,7 +37,7 @@ type UpdateParams struct {
 
 	Let *types.Document `ferretdb:"let,opt"`
 
-	Ordered                  bool            `ferretdb:"ordered,ignored"`
+	Ordered                  bool            `ferretdb:"ordered,opt"`
 	BypassDocumentValidation bool            `ferretdb:"bypassDocumentValidation,ignored"`
 	BypassEmptyTsReplacement bool            `ferretdb:"bypassEmptyTsReplacement,ignored"`
 	WriteConcern             *types.Document `ferretdb:"writeConcern,ignored"`
@@ -97,7 +97,7 @@ type UpdateResult struct {
 
 // GetUpdateParams returns parameters for update command.
 func GetUpdateParams(document *types.Document, l *slog.Logger) (*UpdateParams, error) {
-	var params UpdateParams
+	params := UpdateParams{Ordered: true}
 
 	err := handlerparams.ExtractParams(document, "update", &params, l)
 	if err != nil {
@@ -129,12 +129,6 @@ func GetUpdateParams(document *types.Document, l *slog.Logger) (*UpdateParams, e
 				if err := ValidateUpdateOperators(document.Command(), update.Update); err != nil {
 					return nil, err
 				}
-			} else if update.Multi {
-				return nil, NewUpdateError(
-					handlererrors.ErrFailedToParse,
-					"multi update is not supported for replacement-style update",
-					"update",
-				)
 			}
 		}
 	}

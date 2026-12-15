@@ -166,7 +166,7 @@ func (h *Handler) execDelete(ctx context.Context, c backends.Collection, p *comm
 			continue
 		}
 
-		if q.DeleteByRecordID {
+		if q.TimeSeries != nil {
 			deletion.RecordIDs = append(deletion.RecordIDs, doc.RecordID())
 		} else {
 			deletion.IDs = append(deletion.IDs, must.NotFail(doc.Get("_id")))

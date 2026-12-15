@@ -165,6 +165,11 @@ func (h *Handler) findAndModifyDocument(ctx context.Context, params *common.Find
 
 	closer.Add(queryRes.Iter)
 
+	if queryRes.TimeSeries != nil && !params.Remove {
+		message := timeSeriesUpdateRestriction(queryRes.TimeSeries, &common.Update{Upsert: params.Upsert}, params.Query)
+		return nil, common.NewUpdateError(handlererrors.ErrInvalidOptions, message, "findAndModify")
+	}
+
 	iter := common.FilterIterator(queryRes.Iter, closer, params.Query)
 
 	iter, err = common.SortIterator(ctx, iter, closer, params.Sort)
@@ -200,7 +205,7 @@ func (h *Handler) findAndModifyDocument(ctx context.Context, params *common.Find
 			queryRes.Iter.Close()
 
 			var deletion backends.DeleteAllParams
-			if queryRes.DeleteByRecordID {
+			if queryRes.TimeSeries != nil {
 				deletion.RecordIDs = []int64{doc.RecordID()}
 			} else {
 				deletion.IDs = []any{must.NotFail(doc.Get("_id"))}

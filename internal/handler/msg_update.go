@@ -19,6 +19,7 @@ import (
 	"fmt"
 
 	"github.com/FerretDB/wire"
+	"go.mongodb.org/mongo-driver/mongo"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/handler/common"
@@ -43,15 +44,18 @@ func (h *Handler) MsgUpdate(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 		return nil, lazyerrors.Error(err)
 	}
 
-	// TODO https://github.com/FerretDB/FerretDB/issues/2612
-	_ = params.Ordered
+	if err = h.validateMultiReplacement(connCtx, params); err != nil {
+		return nil, err
+	}
 
 	vars, err := writeCommandBindings(document, params.Let)
 	if err != nil {
 		return nil, err
 	}
+	originalFilters := make([]*types.Document, len(params.Updates))
 	for i := range params.Updates {
 		update := &params.Updates[i]
+		originalFilters[i] = update.Filter
 		if err := common.ValidateSampleRate(update.Filter); err != nil {
 			return nil, err
 		}
@@ -67,7 +71,8 @@ func (h *Handler) MsgUpdate(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 			return nil, err
 		}
 	}
-	matched, modified, upserted, err := h.updateDocument(connCtx, params)
+	writeErrors := types.MakeArray(0)
+	matched, modified, upserted, err := h.updateDocument(connCtx, params, originalFilters, writeErrors)
 	if err != nil {
 		return nil, handleUpdateError(params.DB, params.Collection, "update", err)
 	}
@@ -80,6 +85,10 @@ func (h *Handler) MsgUpdate(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 		res.Set("upserted", upserted)
 	}
 
+	if writeErrors.Len() != 0 {
+		res.Set("writeErrors", writeErrors)
+	}
+
 	res.Set("nModified", modified)
 	res.Set("ok", float64(1))
 
@@ -88,8 +97,34 @@ func (h *Handler) MsgUpdate(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 	)
 }
 
+// validateMultiReplacement preserves preflight validation for ordinary collections.
+// A time-series replacement produces a per-operation error in updateDocument.
+func (h *Handler) validateMultiReplacement(ctx context.Context, params *common.UpdateParams) error {
+	for _, u := range params.Updates {
+		if !u.Multi || u.Update == nil || u.HasUpdateOperators {
+			continue
+		}
+
+		db, err := h.b.Database(params.DB)
+		if err == nil {
+			list, err := db.ListCollections(ctx, &backends.ListCollectionsParams{Name: params.Collection})
+			if err != nil {
+				return err
+			}
+			if len(list.Collections) != 0 && list.Collections[0].TimeSeries != nil {
+				return nil
+			}
+		}
+
+		return common.NewUpdateError(handlererrors.ErrFailedToParse, "multi update is not supported for replacement-style update", "update")
+	}
+	return nil
+}
+
 // updateDocument iterate through all documents in collection and update them.
-func (h *Handler) updateDocument(ctx context.Context, params *common.UpdateParams) (int32, int32, *types.Array, error) {
+func (h *Handler) updateDocument(ctx context.Context, params *common.UpdateParams,
+	originalFilters []*types.Document, writeErrors *types.Array,
+) (int32, int32, *types.Array, error) {
 	var matched, modified int32
 	var upserted types.Array
 
@@ -132,7 +167,7 @@ func (h *Handler) updateDocument(ctx context.Context, params *common.UpdateParam
 		return 0, 0, nil, lazyerrors.Error(err)
 	}
 
-	for _, u := range params.Updates {
+	for i, u := range params.Updates {
 		var qp backends.QueryParams
 		if !h.DisablePushdown {
 			qp.Filter = u.Filter
@@ -141,6 +176,24 @@ func (h *Handler) updateDocument(ctx context.Context, params *common.UpdateParam
 		res, err := c.Query(ctx, &qp)
 		if err != nil {
 			return 0, 0, nil, lazyerrors.Error(err)
+		}
+
+		if res.TimeSeries != nil {
+			if message := timeSeriesUpdateRestriction(res.TimeSeries, &u, originalFilters[i]); message != "" {
+				res.Iter.Close()
+				writeErrors.Append(WriteErrorDocument(&mongo.WriteError{
+					Index: i, Code: int(handlererrors.ErrInvalidOptions), Message: message,
+				}))
+				if params.Ordered {
+					break
+				}
+				continue
+			}
+		} else if u.Multi && u.Update != nil && !u.HasUpdateOperators {
+			res.Iter.Close()
+			return 0, 0, nil, common.NewUpdateError(
+				handlererrors.ErrFailedToParse, "multi update is not supported for replacement-style update", "update",
+			)
 		}
 
 		closer := iterator.NewMultiCloser()

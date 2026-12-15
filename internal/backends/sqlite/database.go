@@ -79,6 +79,9 @@ func (db *database) ListCollections(ctx context.Context, params *backends.ListCo
 			CappedSize:      c.Settings.CappedSize,
 			CappedDocuments: c.Settings.CappedDocuments,
 		}
+		if c.TimeSeries() {
+			res[i].TimeSeries = &c.Settings.TimeSeries
+		}
 	}
 
 	return &backends.ListCollectionsResult{

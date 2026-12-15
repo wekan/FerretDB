@@ -15,6 +15,7 @@
 package handler
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -32,37 +33,13 @@ import (
 func TestDeleteTimeSeriesMeasurements(t *testing.T) {
 	t.Parallel()
 	ctx := testutil.Ctx(t)
-	uri := testutil.TestSQLiteURI(t, "")
-	logger := testutil.Logger(t)
-	provider, err := state.NewProvider("")
-	require.NoError(t, err)
 	dbName := testutil.DatabaseName(t)
 	const name = "measurements"
-
-	func() {
-		r, err := metadata.NewRegistry(uri, 10, logger, provider)
-		require.NoError(t, err)
-		defer r.Close()
-		created, err := r.CollectionCreate(ctx, &metadata.CollectionCreateParams{
-			DBName: dbName, Name: name,
-			TimeSeries: backends.TimeSeriesOptions{
-				TimeField: "t", Granularity: "seconds", BucketMaxSpanSeconds: 3600, ExpireAfterSeconds: -1,
-			},
-		})
-		require.NoError(t, err)
-		require.True(t, created)
-	}()
-
-	b, err := sqlite.NewBackend(&sqlite.NewBackendParams{URI: uri, L: logger, P: provider, BatchSize: 10})
-	require.NoError(t, err)
-	t.Cleanup(b.Close)
-	h := &Handler{NewOpts: &NewOpts{L: logger}, b: b}
-	db, err := b.Database(dbName)
-	require.NoError(t, err)
-	c, err := db.Collection(name)
-	require.NoError(t, err)
+	h, c := timeSeriesCommandTestCollection(t, ctx, dbName, name, backends.TimeSeriesOptions{
+		TimeField: "t", Granularity: "seconds", BucketMaxSpanSeconds: 3600, ExpireAfterSeconds: -1,
+	})
 	date := time.UnixMilli(0).UTC()
-	_, err = c.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{
+	_, err := c.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{
 		must.NotFail(types.NewDocument("_id", int32(7), "t", date, "value", "keep")),
 		must.NotFail(types.NewDocument("_id", int32(7), "t", date, "value", "findAndModify")),
 		must.NotFail(types.NewDocument("_id", int32(7), "t", date, "value", "remove")),
@@ -96,4 +73,37 @@ func TestDeleteTimeSeriesMeasurements(t *testing.T) {
 
 	remaining := must.NotFail(types.NewDocument("_id", int32(7), "value", "keep"))
 	require.EqualValues(t, 1, deleteMeasurements(1, remaining))
+}
+
+// timeSeriesCommandTestCollection seeds the SQLite catalog before client-facing creation is available.
+func timeSeriesCommandTestCollection(
+	t *testing.T, ctx context.Context, dbName, name string, opts backends.TimeSeriesOptions,
+) (*Handler, backends.Collection) {
+	t.Helper()
+	uri := testutil.TestSQLiteURI(t, "")
+	logger := testutil.Logger(t)
+	provider, err := state.NewProvider("")
+	require.NoError(t, err)
+
+	func() {
+		r, err := metadata.NewRegistry(uri, 10, logger, provider)
+		require.NoError(t, err)
+		defer r.Close()
+		created, err := r.CollectionCreate(ctx, &metadata.CollectionCreateParams{
+			DBName: dbName, Name: name,
+			TimeSeries: opts,
+		})
+		require.NoError(t, err)
+		require.True(t, created)
+	}()
+
+	b, err := sqlite.NewBackend(&sqlite.NewBackendParams{URI: uri, L: logger, P: provider, BatchSize: 10})
+	require.NoError(t, err)
+	t.Cleanup(b.Close)
+	h := &Handler{NewOpts: &NewOpts{L: logger}, b: b}
+	db, err := b.Database(dbName)
+	require.NoError(t, err)
+	c, err := db.Collection(name)
+	require.NoError(t, err)
+	return h, c
 }
