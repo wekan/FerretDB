@@ -101,4 +101,32 @@ order for positional results.
 
 In `$group`, `n` can reference fields of an object-valued group key, as in
 `_id: { size: "$previewSize" }` with `n: "$size"`. Windows take a constant
-count and support document bounds, including the default full partition.
+count and support document bounds, range bounds, and the default full
+partition.
+
+### Range windows
+
+Use `window: { range: [lower, upper] }` in `$setWindowFields` to select
+rows by their sort value. A range uses a single ascending sort field. Numeric
+edges are inclusive offsets from the current sort value, so `[0, 0]` includes
+all rows with that value. An edge of `"current"` uses the position of the
+current row. Use `"unbounded"` to extend to the edge of the partition.
+
+For date values, add a `unit` and use integral offsets. For example, the
+following returns up to three highest readings over the last seven days at
+each station.
+
+```javascript
+db.readings.aggregate([
+  { $setWindowFields: {
+    partitionBy: "$station",
+    sortBy: { recordedAt: 1 },
+    output: {
+      highest: {
+        $maxN: { input: "$value", n: 3 },
+        window: { range: [-7, 0], unit: "day" }
+      }
+    }
+  } }
+])
+```

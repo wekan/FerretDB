@@ -44,13 +44,6 @@ type densify struct {
 	lower, upper    any
 }
 
-var densifyUnitMillis = map[string]int64{
-	"millisecond": 1, "second": 1_000, "minute": 60_000, "hour": 3_600_000,
-	"day": 86_400_000, "week": 604_800_000,
-}
-
-var densifyUnitMonths = map[string]int64{"month": 1, "quarter": 3, "year": 12}
-
 func densifyError(message string) error {
 	return handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue, message, "$densify (stage)")
 }
@@ -135,7 +128,7 @@ func (d *densify) parseRange(spec *types.Document) error {
 		if err != nil {
 			return err
 		}
-		if densifyUnitMillis[d.unit] == 0 && densifyUnitMonths[d.unit] == 0 {
+		if utcDateUnitMillis[d.unit] == 0 && utcDateUnitMonths[d.unit] == 0 {
 			return densifyError("Unknown $densify range.unit")
 		}
 		d.dateStep, err = handlerparams.GetWholeNumberParam(d.step)
@@ -354,33 +347,7 @@ func incrementDensifyFloat(value any, step float64) any {
 }
 
 func (d *densify) incrementDate(date time.Time) any {
-	if unitMillis := densifyUnitMillis[d.unit]; unitMillis != 0 {
-		millis := date.UnixMilli()
-		if d.dateStep > math.MaxInt64/unitMillis {
-			return nil
-		}
-		step := d.dateStep * unitMillis
-		if millis > math.MaxInt64-step {
-			return nil
-		}
-		return time.UnixMilli(millis + step).UTC()
-	}
-
-	unitMonths := densifyUnitMonths[d.unit]
-	// BSON dates span fewer than 8 billion months in either direction.
-	if d.dateStep > 8_000_000_000/unitMonths {
-		return nil
-	}
-	date = date.UTC()
-	month := int64(date.Month()-1) + d.dateStep*unitMonths
-	target := time.Date(date.Year()+int(month/12), time.Month(month%12+1), 1,
-		date.Hour(), date.Minute(), date.Second(), date.Nanosecond(), time.UTC)
-	lastDay := target.AddDate(0, 1, -1).Day()
-	result := target.AddDate(0, 0, min(date.Day(), lastDay)-1)
-	if !time.UnixMilli(result.UnixMilli()).Equal(result) {
-		return nil
-	}
-	return result
+	return addUTCDateUnits(date, d.dateStep, d.unit)
 }
 
 var _ aggregations.Stage = (*densify)(nil)

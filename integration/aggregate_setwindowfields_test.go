@@ -16,6 +16,7 @@ package integration
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -445,4 +446,96 @@ func TestAggregateArraySelectionAccumulators(t *testing.T) {
 		}
 		require.Error(t, err, "%v", invalid)
 	}
+}
+
+func TestAggregateSetWindowFieldsRange(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	start := time.Date(2024, 1, 31, 0, 0, 0, 0, time.UTC)
+	const large = int64(9007199254740992)
+	_, err := collection.InsertMany(ctx, []any{
+		bson.M{"_id": 0, "x": 1.0, "large": large, "date": start, "payload": 2},
+		bson.M{"_id": 1, "x": 1.0, "large": large + 1, "date": start, "payload": 5},
+		bson.M{"_id": 2, "x": 1.5, "large": large + 2, "date": start.AddDate(0, 0, 29), "payload": 7},
+		bson.M{"_id": 3, "x": 3.0, "large": large + 3, "date": start.AddDate(0, 0, 30), "payload": 11},
+	})
+	require.NoError(t, err)
+	run := func(sort bson.D, output bson.M) ([]bson.M, error) {
+		t.Helper()
+		stage := bson.M{"output": output}
+		if sort != nil {
+			stage["sortBy"] = sort
+		}
+		cursor, err := collection.Aggregate(ctx, bson.A{
+			bson.M{"$setWindowFields": stage}, bson.M{"$sort": bson.M{"_id": 1}},
+		})
+		if err != nil {
+			return nil, err
+		}
+		defer cursor.Close(ctx)
+		var rows []bson.M
+		err = cursor.All(ctx, &rows)
+		return rows, err
+	}
+	frame := func(op string, input any, lower, upper any, unit string) bson.M {
+		spec := bson.M{"range": bson.A{lower, upper}}
+		if unit != "" {
+			spec["unit"] = unit
+		}
+		return bson.M{op: input, "window": spec}
+	}
+	rows, err := run(bson.D{{"x", 1}}, bson.M{
+		"peers":   frame("$sum", "$payload", 0, 0, ""),
+		"current": frame("$sum", "$payload", "current", "current", ""),
+		"near":    frame("$sum", "$payload", -0.5, 0.5, ""),
+		"prefix":  frame("$sum", "$payload", "unbounded", "current", ""),
+		"max":     frame("$maxN", bson.M{"input": "$payload", "n": 2}, 0, 0.5, ""),
+		"empty":   frame("$count", bson.M{}, 1, 1.25, ""),
+	})
+	require.NoError(t, err)
+	require.Len(t, rows, 4)
+	for i, row := range rows {
+		require.EqualValues(t, []int{7, 7, 7, 11}[i], row["peers"])
+		require.EqualValues(t, []int{2, 5, 7, 11}[i], row["current"])
+		require.EqualValues(t, []int{14, 14, 14, 11}[i], row["near"])
+		require.EqualValues(t, []int{2, 7, 14, 25}[i], row["prefix"])
+		require.Zero(t, row["empty"])
+	}
+	require.Equal(t, bson.A{int32(7), int32(5)}, rows[0]["max"])
+	require.Equal(t, bson.A{int32(7)}, rows[2]["max"])
+
+	rows, err = run(bson.D{{"large", 1}}, bson.M{"prev": frame("$sum", "$payload", -1, 0, "")})
+	require.NoError(t, err)
+	for i, row := range rows {
+		require.EqualValues(t, []int{2, 7, 12, 18}[i], row["prev"])
+	}
+
+	rows, err = run(bson.D{{"date", 1}}, bson.M{
+		"month": frame("$sum", "$payload", 0, 1, "month"),
+		"day":   frame("$sum", "$payload", -1, 0, "day"),
+	})
+	require.NoError(t, err)
+	for i, row := range rows {
+		require.EqualValues(t, []int{14, 14, 18, 11}[i], row["month"])
+		require.EqualValues(t, []int{7, 7, 7, 18}[i], row["day"])
+	}
+
+	for _, sort := range []bson.D{nil, {{"x", -1}}, {{"x", 1}, {"_id", 1}}, {{"date", 1}}} {
+		_, err = run(sort, bson.M{"value": frame("$sum", "$payload", 0, 1, "")})
+		require.Error(t, err, "%v", sort)
+	}
+	for _, spec := range []bson.M{
+		frame("$sum", "$payload", 1, 0, ""),
+		frame("$sum", "$payload", 0.5, 1, "day"),
+		frame("$sum", "$payload", 0, 1, "fortnight"),
+		{"$sum": "$payload", "window": bson.M{"range": bson.A{0, 1}, "documents": bson.A{0, 1}}},
+	} {
+		_, err = run(bson.D{{"date", 1}}, bson.M{"value": spec})
+		require.Error(t, err, "%v", spec)
+	}
+	_, err = collection.InsertOne(ctx, bson.M{"_id": 4, "x": nil, "payload": 13})
+	require.NoError(t, err)
+	_, err = run(bson.D{{"x", 1}}, bson.M{"value": frame("$sum", "$payload", -1, 1, "")})
+	require.Error(t, err)
+
 }

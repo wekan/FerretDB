@@ -13,6 +13,12 @@
 
 ### New Features 🎉
 
+- **Support numeric and date ranges in `$setWindowFields`.** Accumulators
+  can use inclusive value bounds with a single ascending sort field. Time
+  ranges accept calendar and fixed-duration units. A numeric zero includes
+  equal sort keys at the edge, while `"current"` uses the current position.
+  by @xet7. Thanks to xet7.
+
 - **Use `$firstN`, `$lastN`, `$minN` and `$maxN` as accumulators.**
   They work in `$group`, `$bucket`, `$bucketAuto` and in document-based
   `$setWindowFields` windows. A group can derive `n` from its document key.

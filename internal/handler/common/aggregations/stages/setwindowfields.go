@@ -80,10 +80,11 @@ type windowBound struct {
 	offset    int
 }
 
-// windowSpec represents a documents-based window { documents: [lower, upper] }.
+// windowSpec represents a document or value range window.
 type windowSpec struct {
-	lower windowBound
-	upper windowBound
+	lower      windowBound
+	upper      windowBound
+	rangeFrame *windowRangeSpec
 }
 
 // rankOperators are the window operators that assign a position within the sorted partition.
@@ -190,6 +191,12 @@ func newSetWindowFields(stage *types.Document) (aggregations.Stage, error) {
 				fmt.Sprintf("'%s' requires a sortBy", out.op),
 				"$setWindowFields (stage)",
 			)
+		}
+
+		if out.window != nil && out.window.rangeFrame != nil {
+			if err := out.window.rangeFrame.setSort(swf.sortBy); err != nil {
+				return nil, err
+			}
 		}
 
 		swf.output = append(swf.output, *out)
@@ -389,12 +396,15 @@ func parseWindow(windowDoc *types.Document) (*windowSpec, error) {
 		return nil, nil
 	}
 
-	if _, err := windowDoc.Get("range"); err == nil {
-		return nil, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrNotImplemented,
-			"range windows are not implemented yet",
-			"$setWindowFields (stage)",
-		)
+	if windowDoc.Has("range") {
+		frame, err := parseRangeWindow(windowDoc)
+		if err != nil {
+			return nil, err
+		}
+		return &windowSpec{rangeFrame: frame}, nil
+	}
+	if windowDoc.Len() != 1 {
+		return nil, windowRangeError("a documents window accepts only 'documents'")
 	}
 
 	documentsVal, err := windowDoc.Get("documents")
@@ -425,6 +435,9 @@ func parseWindow(windowDoc *types.Document) (*windowSpec, error) {
 		return nil, err
 	}
 
+	if !lower.unbounded && !upper.unbounded && lower.offset > upper.offset {
+		return nil, windowRangeError("window lower bound must not come after its upper bound")
+	}
 	return &windowSpec{lower: lower, upper: upper}, nil
 }
 
@@ -653,9 +666,24 @@ func (s *setWindowFields) computeShift(part, outputs []*types.Document, out wind
 // computeAccumulator computes a window accumulator (over the default or documents window)
 // for a sorted partition.
 func (s *setWindowFields) computeAccumulator(part, outputs []*types.Document, out windowOutput) error {
+	var sortValues []any
+	if out.window != nil && out.window.rangeFrame != nil {
+		var err error
+		sortValues, err = out.window.rangeFrame.sortValues(part)
+		if err != nil {
+			return err
+		}
+	}
 	var fullPartition any
 	for i := range part {
 		lo, hi := windowRange(i, len(part), out.window)
+		if sortValues != nil {
+			var err error
+			lo, hi, err = out.window.rangeFrame.bounds(sortValues, i)
+			if err != nil {
+				return err
+			}
+		}
 
 		var windowDocs []*types.Document
 		if lo <= hi {
