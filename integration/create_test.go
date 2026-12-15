@@ -440,8 +440,19 @@ func TestReadTimeSeriesBucketNamespace(t *testing.T) {
 	ts := bson.D{{"timeField", "t"}, {"metaField", "sensor"}, {"bucketMaxSpanSeconds", 60}, {"bucketRoundingSeconds", 60}}
 	require.NoError(t, db.RunCommand(ctx, bson.D{{"create", name}, {"timeseries", ts}}).Err())
 
+	specs, err := db.ListCollectionSpecifications(ctx, bson.D{{"name", buckets.Name()}})
+	require.NoError(t, err)
+	require.Len(t, specs, 1)
+	require.Equal(t, "collection", specs[0].Type)
+	require.NotNil(t, specs[0].UUID)
+	require.Nil(t, specs[0].IDIndex)
+	require.Equal(t, "t", specs[0].Options.Lookup("timeseries", "timeField").StringValue())
+	names, err := db.ListCollectionNames(ctx, bson.D{{"name", buckets.Name()}})
+	require.NoError(t, err)
+	require.Equal(t, []string{buckets.Name()}, names)
+
 	start := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
-	_, err := collection.InsertMany(ctx, []any{
+	_, err = collection.InsertMany(ctx, []any{
 		bson.D{{"_id", 1}, {"t", start.Add(time.Second)}, {"sensor", "A"}, {"value", 11}},
 		bson.D{{"_id", 1}, {"t", start.Add(2 * time.Second)}, {"sensor", "A"}, {"value", 12}},
 		bson.D{{"_id", 1}, {"t", start.Add(time.Second)}, {"sensor", "B"}, {"value", 13}},
@@ -479,4 +490,9 @@ func TestReadTimeSeriesBucketNamespace(t *testing.T) {
 	require.NoError(t, err)
 	require.ErrorIs(t, buckets.FindOne(ctx, filter).Err(), mongo.ErrNoDocuments)
 	require.NoError(t, buckets.FindOne(ctx, bson.D{{"meta", "B"}}).Err())
+	require.NoError(t, collection.Drop(ctx))
+	names, err = db.ListCollectionNames(ctx, bson.D{{"name", buckets.Name()}})
+	require.NoError(t, err)
+	require.Empty(t, names)
+
 }

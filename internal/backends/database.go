@@ -80,7 +80,8 @@ func (dbc *databaseContract) Collection(name string) (Collection, error) {
 
 // ListCollectionsParams represents the parameters of Database.ListCollections method.
 type ListCollectionsParams struct {
-	Name string
+	Name                     string
+	IncludeTimeSeriesBuckets bool
 }
 
 // ListCollectionsResult represents the results of Database.ListCollections method.
@@ -108,6 +109,7 @@ type CollectionInfo struct {
 	CappedDocuments      int64
 	TimeSeries           *TimeSeriesOptions
 	TimeSeriesTTLIndexes bool
+	TimeSeriesBucket     bool
 	_                    struct{} // prevent unkeyed literals
 }
 

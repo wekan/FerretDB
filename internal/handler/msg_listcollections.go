@@ -72,7 +72,7 @@ func (h *Handler) MsgListCollections(connCtx context.Context, msg *wire.OpMsg) (
 		return nil, lazyerrors.Error(err)
 	}
 
-	res, err := db.ListCollections(connCtx, nil)
+	res, err := db.ListCollections(connCtx, &backends.ListCollectionsParams{IncludeTimeSeriesBuckets: true})
 	if err != nil {
 		return nil, lazyerrors.Error(err)
 	}
@@ -81,7 +81,7 @@ func (h *Handler) MsgListCollections(connCtx context.Context, msg *wire.OpMsg) (
 
 	for _, collection := range res.Collections {
 		collectionType := "collection"
-		if collection.TimeSeries != nil {
+		if collection.TimeSeries != nil && !collection.TimeSeriesBucket {
 			collectionType = "timeseries"
 		}
 
@@ -112,13 +112,17 @@ func (h *Handler) MsgListCollections(connCtx context.Context, msg *wire.OpMsg) (
 					options.Set("max", collection.CappedDocuments)
 				}
 
-				if collection.UUID != "" {
-					uuid, err := uuid.Parse(collection.UUID)
-					if err != nil {
-						return nil, lazyerrors.Error(err)
-					}
-					info.Set("uuid", types.Binary{Subtype: types.BinaryUUID, B: must.NotFail(uuid.MarshalBinary())})
+			}
+
+			if collection.TimeSeriesBucket {
+				options.Set("clusteredIndex", true)
+			}
+			if collectionType == "collection" && collection.UUID != "" {
+				uuid, err := uuid.Parse(collection.UUID)
+				if err != nil {
+					return nil, lazyerrors.Error(err)
 				}
+				info.Set("uuid", types.Binary{Subtype: types.BinaryUUID, B: must.NotFail(uuid.MarshalBinary())})
 			}
 
 			d.Set("options", options)

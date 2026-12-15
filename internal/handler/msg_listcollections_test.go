@@ -81,7 +81,7 @@ func TestListTimeSeriesCollections(t *testing.T) {
 			require.Equal(t, 1, names.Len())
 			require.True(t, types.Identical(d("name", target, "type", "timeseries"), must.NotFail(names.Get(0))))
 			require.Zero(t, list(true, d("options.timeseries.timeField", "t")).Len())
-			require.Equal(t, 1, list(false, d("options.timeseries.timeField", "t")).Len())
+			require.Equal(t, 2, list(false, d("options.timeseries.timeField", "t")).Len())
 
 			ordinary := list(false, d("name", "ordinary"))
 			require.Equal(t, 1, ordinary.Len())

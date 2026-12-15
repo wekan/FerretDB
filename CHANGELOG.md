@@ -6,6 +6,10 @@
 
 ### Added
 
+- **List SQLite time-series bucket namespaces.** Include the internal
+  collection and its time-series options in `listCollections`.
+  by @xet7. Thanks to xet7.
+
 - **Read SQLite time-series buckets by namespace.** Query
   `system.buckets.<collection>` to inspect assigned buckets and their
   uncompressed measurement columns.

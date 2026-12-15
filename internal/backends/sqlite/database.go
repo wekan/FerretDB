@@ -55,7 +55,7 @@ func (db *database) ListCollections(ctx context.Context, params *backends.ListCo
 
 	var res []backends.CollectionInfo
 
-	if params != nil && len(params.Name) > 0 {
+	if params != nil && params.Name != "" && !params.IncludeTimeSeriesBuckets {
 		nameList := make([]string, len(list))
 		for i, c := range list {
 			nameList[i] = c.Name
@@ -85,6 +85,26 @@ func (db *database) ListCollections(ctx context.Context, params *backends.ListCo
 			res[i].TimeSeriesTTLIndexes = slices.ContainsFunc(c.Settings.Indexes, func(i metadata.IndexInfo) bool {
 				return i.TimeSeriesTTL
 			})
+		}
+	}
+
+	if params != nil && params.IncludeTimeSeriesBuckets {
+		for _, collection := range res {
+			name := "system.buckets." + collection.Name
+			_, exists := slices.BinarySearchFunc(list, name, func(c *metadata.Collection, name string) int {
+				return cmp.Compare(c.Name, name)
+			})
+			if collection.TimeSeries == nil || exists {
+				continue
+			}
+			res = append(res, backends.CollectionInfo{
+				Name: name, UUID: collection.UUID,
+				TimeSeries: collection.TimeSeries, TimeSeriesBucket: true,
+			})
+		}
+		slices.SortFunc(res, func(a, b backends.CollectionInfo) int { return cmp.Compare(a.Name, b.Name) })
+		if params.Name != "" {
+			res = slices.DeleteFunc(res, func(c backends.CollectionInfo) bool { return c.Name != params.Name })
 		}
 	}
 
