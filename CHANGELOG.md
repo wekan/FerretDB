@@ -6,6 +6,10 @@
 
 ### New Features 🎉
 
+- **Open collection change streams on SQLite.** Deliver insert, update,
+  replace and delete events with retained history, resume tokens and
+  `getMore`. by @xet7. Thanks to xet7.
+
 - **Add point proximity searches with `$geoNear`.** Accept planar and
   spherical indexes, rank by distance, and support query filters and distance
   bounds. by @xet7. Thanks to xet7.
@@ -20,12 +24,6 @@
 - **Add the `$fill` aggregation stage.** Fill missing or null values using
   expressions, the previous observation or linear interpolation within each
   partition. by @xet7. Thanks to xet7.
-
-### Other Changes 🤖
-
-- **Add a transactional SQLite journal for change streams.** Store
-  committed mutation images with bounded retention. The change stream
-  command and cursor are pending. by @xet7. Thanks to xet7.
 
 ## [v1.125.0](https://github.com/wekan/FerretDB/releases/tag/v1.125.0) (2026-12-15)
 

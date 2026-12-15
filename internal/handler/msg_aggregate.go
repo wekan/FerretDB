@@ -181,6 +181,30 @@ func (h *Handler) MsgAggregate(connCtx context.Context, msg *wire.OpMsg) (*wire.
 	}
 
 	aggregationStages := must.NotFail(iterator.ConsumeValues(pipeline.Iterator()))
+	if len(aggregationStages) != 0 {
+		if first, ok := aggregationStages[0].(*types.Document); ok && first.Has("$changeStream") {
+			opts, err := parseChangeStream(aggregationStages)
+			if err != nil {
+				return nil, err
+			}
+			batchSize, err := aggregateBatchSize(document)
+			if err != nil {
+				return nil, err
+			}
+			if strings.HasPrefix(cName, "system.") || dbName == "admin" || dbName == "local" || dbName == "config" {
+				return nil, changeStreamError(handlererrors.ErrIllegalOperation, "Change streams are unavailable on system namespaces")
+			}
+			readCtx := connCtx
+			if maxTimeMS > 0 {
+				var cancel context.CancelFunc
+				readCtx, cancel = context.WithTimeout(connCtx, time.Duration(maxTimeMS)*time.Millisecond)
+				defer cancel()
+			}
+			result, err := h.openChangeStream(connCtx, readCtx, dbName, cName, username, c, opts, batchSize)
+			return result, handleMaxTimeMSError(err, maxTimeMS, "aggregate")
+		}
+	}
+
 	stagesDocuments := make([]aggregations.Stage, 0, len(aggregationStages))
 	collStatsDocuments := make([]aggregations.Stage, 0, len(aggregationStages))
 
@@ -228,34 +252,8 @@ func (h *Handler) MsgAggregate(connCtx context.Context, msg *wire.OpMsg) (*wire.
 		}
 	}
 
-	// validate cursor after validating pipeline stages to keep compatibility
-	v, _ = document.Get("cursor")
-	if v == nil {
-		return nil, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrFailedToParse,
-			"The 'cursor' option is required, except for aggregate with the explain argument",
-			document.Command(),
-		)
-	}
-
-	cursorDoc, ok := v.(*types.Document)
-	if !ok {
-		return nil, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrTypeMismatch,
-			fmt.Sprintf(
-				`BSON field 'cursor' is the wrong type '%s', expected type 'object'`,
-				handlerparams.AliasFromType(v),
-			),
-			document.Command(),
-		)
-	}
-
-	v, _ = cursorDoc.Get("batchSize")
-	if v == nil {
-		v = int32(101)
-	}
-
-	batchSize, err := handlerparams.GetValidatedNumberParamWithMinValue(document.Command(), "batchSize", v, 0)
+	// Validate the cursor after the pipeline.
+	batchSize, err := aggregateBatchSize(document)
 	if err != nil {
 		return nil, err
 	}
@@ -496,6 +494,36 @@ func (h *Handler) MsgAggregate(connCtx context.Context, msg *wire.OpMsg) (*wire.
 			"ok", float64(1),
 		)),
 	)
+}
+
+func aggregateBatchSize(document *types.Document) (int64, error) {
+	v, _ := document.Get("cursor")
+	if v == nil {
+		return 0, handlererrors.NewCommandErrorMsgWithArgument(
+			handlererrors.ErrFailedToParse,
+			"The 'cursor' option is required, except for aggregate with the explain argument",
+			document.Command(),
+		)
+	}
+
+	cursorDoc, ok := v.(*types.Document)
+	if !ok {
+		return 0, handlererrors.NewCommandErrorMsgWithArgument(
+			handlererrors.ErrTypeMismatch,
+			fmt.Sprintf(
+				`BSON field 'cursor' is the wrong type '%s', expected type 'object'`,
+				handlerparams.AliasFromType(v),
+			),
+			document.Command(),
+		)
+	}
+
+	v, _ = cursorDoc.Get("batchSize")
+	if v == nil {
+		v = int32(101)
+	}
+
+	return handlerparams.GetValidatedNumberParamWithMinValue(document.Command(), "batchSize", v, 0)
 }
 
 // fetchAllDocuments reads and returns all documents of the named collection in the given database.

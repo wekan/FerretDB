@@ -25,6 +25,9 @@ import (
 // ErrChangeJournalUnsupported indicates that a storage backend cannot record changes.
 var ErrChangeJournalUnsupported = errors.New("storage backend does not support a change journal")
 
+// ErrChangeJournalInvalidated indicates the collection identity no longer matches the open journal.
+var ErrChangeJournalInvalidated = errors.New("change journal collection was dropped or renamed")
+
 // ChangeJournalCollection is implemented by collections with transactional change recording.
 type ChangeJournalCollection interface {
 	// OpenChangeJournal enables recording and obtains the current position in

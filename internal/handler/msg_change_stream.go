@@ -1,0 +1,460 @@
+// Copyright 2021 FerretDB Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package handler
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/FerretDB/wire"
+
+	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/bson"
+	"github.com/FerretDB/FerretDB/internal/clientconn/cursor"
+	"github.com/FerretDB/FerretDB/internal/handler/common"
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/stages"
+	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
+	"github.com/FerretDB/FerretDB/internal/types"
+	"github.com/FerretDB/FerretDB/internal/util/iterator"
+	"github.com/FerretDB/FerretDB/internal/util/must"
+)
+
+type changeStreamOptions struct {
+	fullDocument string
+	beforeChange string
+	resumeToken  *types.Document
+	startAt      *types.Timestamp
+	pipeline     []aggregations.Stage
+}
+
+type changeStreamCursor struct {
+	mu         sync.Mutex
+	ctx        context.Context
+	journal    backends.ChangeJournal
+	collection backends.Collection
+	namespace  *types.Document
+	options    changeStreamOptions
+	position   int64
+}
+
+func changeStreamError(code handlererrors.ErrorCode, message string) error {
+	return handlererrors.NewCommandErrorMsgWithArgument(code, message, "$changeStream")
+}
+
+func parseChangeStream(pipeline []any) (changeStreamOptions, error) {
+	var opts changeStreamOptions
+	first := pipeline[0].(*types.Document)
+	if first.Len() != 1 {
+		return opts, changeStreamError(handlererrors.ErrStageInvalid, "$changeStream requires a single stage field")
+	}
+	spec, err := common.GetRequiredParam[*types.Document](first, "$changeStream")
+	if err != nil {
+		return opts, err
+	}
+	for _, key := range spec.Keys() {
+		switch key {
+		case "resumeAfter", "startAfter":
+			if opts.resumeToken != nil || opts.startAt != nil {
+				return opts, changeStreamError(handlererrors.ErrBadValue, "resumeAfter, startAfter and startAtOperationTime are mutually exclusive")
+			}
+			opts.resumeToken, err = common.GetRequiredParam[*types.Document](spec, key)
+		case "fullDocument":
+			opts.fullDocument, err = common.GetRequiredParam[string](spec, key)
+			if err == nil && opts.fullDocument != "default" && opts.fullDocument != "updateLookup" &&
+				opts.fullDocument != "whenAvailable" && opts.fullDocument != "required" {
+				return opts, changeStreamError(handlererrors.ErrBadValue, "Invalid fullDocument value")
+			}
+		case "fullDocumentBeforeChange":
+			opts.beforeChange, err = common.GetRequiredParam[string](spec, key)
+			if err == nil && opts.beforeChange != "off" && opts.beforeChange != "whenAvailable" && opts.beforeChange != "required" {
+				return opts, changeStreamError(handlererrors.ErrBadValue, "Invalid fullDocumentBeforeChange value")
+			}
+		case "startAtOperationTime":
+			if opts.resumeToken != nil {
+				return opts, changeStreamError(handlererrors.ErrBadValue, "resumeAfter, startAfter and startAtOperationTime are mutually exclusive")
+			}
+			var ts types.Timestamp
+			ts, err = common.GetRequiredParam[types.Timestamp](spec, key)
+			opts.startAt = &ts
+		case "allChangesForCluster", "showExpandedEvents":
+			return opts, changeStreamError(handlererrors.ErrNotImplemented, fmt.Sprintf("Unsupported $changeStream option %q", key))
+		default:
+			return opts, changeStreamError(handlererrors.ErrBadValue, fmt.Sprintf("Unknown $changeStream option %q", key))
+		}
+		if err != nil {
+			return opts, err
+		}
+	}
+	for i, value := range pipeline[1:] {
+		stage, ok := value.(*types.Document)
+		if !ok || stage.Len() != 1 {
+			return opts, changeStreamError(handlererrors.ErrStageInvalid, "Expected a single-field change stream pipeline stage")
+		}
+		switch stage.Command() {
+		case "$changeStreamSplitLargeEvent":
+			value, _ := stage.Get("$changeStreamSplitLargeEvent")
+			spec, ok := value.(*types.Document)
+			if !ok || spec.Len() != 0 || i != len(pipeline)-2 {
+				return opts, changeStreamError(handlererrors.ErrBadValue, "$changeStreamSplitLargeEvent must be empty and last")
+			}
+			// Ordinary events pass through. Oversized events still return an
+			// explicit error until fragment tokens and replay are implemented.
+			continue
+		case "$match", "$project", "$addFields", "$set", "$unset", "$replaceRoot", "$replaceWith":
+			parsed, err := stages.NewStage(stage)
+			if err != nil {
+				return opts, err
+			}
+			opts.pipeline = append(opts.pipeline, parsed)
+		default:
+			return opts, changeStreamError(handlererrors.ErrStageInvalid, fmt.Sprintf("%s is not supported in a change stream pipeline", stage.Command()))
+		}
+	}
+	return opts, nil
+}
+
+func (h *Handler) openChangeStream(connCtx, readCtx context.Context, db, name, username string,
+	collection backends.Collection, opts changeStreamOptions, batchSize int64,
+) (*wire.OpMsg, error) {
+	source, ok := collection.(backends.ChangeJournalCollection)
+	if !ok {
+		return nil, changeStreamError(handlererrors.ErrNotImplemented, "The storage backend does not support native change streams")
+	}
+	journal, err := source.OpenChangeJournal(readCtx)
+	if errors.Is(err, backends.ErrChangeJournalUnsupported) {
+		return nil, changeStreamError(handlererrors.ErrNotImplemented, "The storage backend does not support native change streams")
+	}
+	if err != nil {
+		return nil, err
+	}
+	if journal == nil {
+		if opts.resumeToken != nil {
+			return nil, changeStreamError(handlererrors.ErrChangeStreamHistoryLost, "The watched collection no longer exists")
+		}
+		return nil, changeStreamError(handlererrors.ErrNamespaceNotFound, "Change streams require an existing collection")
+	}
+	position := journal.Position()
+	if opts.resumeToken != nil {
+		position, opts.startAt, err = parseChangeToken(opts.resumeToken, journal.CollectionID())
+		if err != nil {
+			return nil, err
+		}
+		if position > journal.Position() {
+			return nil, changeStreamError(handlererrors.ErrBadValue, "Resume token is ahead of the change journal")
+		}
+		page, err := journal.Read(readCtx, position, 1)
+		if err != nil {
+			return nil, err
+		}
+		if err = checkChangePosition(page.Earliest, position); err != nil {
+			return nil, err
+		}
+	} else if opts.startAt != nil {
+		page, err := journal.Read(readCtx, 0, 1)
+		if err != nil {
+			return nil, err
+		}
+		position = max(0, page.Earliest-1)
+		if page.Earliest > 1 && *opts.startAt < changeClusterTime(page.Records[0]) {
+			return nil, changeStreamError(handlererrors.ErrChangeStreamHistoryLost, "The start time precedes the retained change history")
+		}
+	}
+
+	ctx, cancel := context.WithCancel(connCtx)
+	stream := &changeStreamCursor{
+		ctx: ctx, journal: journal, collection: collection, options: opts, position: position,
+		namespace: must.NotFail(types.NewDocument("db", db, "coll", name)),
+	}
+	batch, token, err := stream.readBatch(readCtx, batchSize, 0)
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	empty := iterator.Values(iterator.ForSlice([]*types.Document(nil)))
+	c := h.cursors.NewCursor(ctx, iterator.WithClose(empty, func() { empty.Close(); cancel() }), &cursor.NewParams{
+		DB: db, Collection: name, Username: username, Type: cursor.Normal, Data: stream,
+	})
+	response, err := changeStreamReply(c.ID, db+"."+name, "firstBatch", batch, token)
+	if err != nil {
+		c.Close()
+	}
+	return response, err
+}
+
+func parseChangeToken(token *types.Document, collectionID string) (int64, *types.Timestamp, error) {
+	data, err := common.GetRequiredParam[string](token, "_data")
+	if err != nil || token.Len() != 1 {
+		return 0, nil, changeStreamError(handlererrors.ErrBadValue, "Malformed change stream resume token")
+	}
+	id, value, ok := strings.Cut(data, ":")
+	seq, cutoff, hasCutoff := strings.Cut(value, ":")
+	position, err := strconv.ParseInt(seq, 10, 64)
+	if !ok || err != nil || id == "" || position < 0 {
+		return 0, nil, changeStreamError(handlererrors.ErrBadValue, "Malformed change stream resume token")
+	}
+	if id != collectionID {
+		return 0, nil, changeStreamError(handlererrors.ErrChangeStreamHistoryLost, "Resume token belongs to a different collection incarnation")
+	}
+	if !hasCutoff {
+		return position, nil, nil
+	}
+	raw, err := strconv.ParseUint(cutoff, 10, 64)
+	if err != nil {
+		return 0, nil, changeStreamError(handlererrors.ErrBadValue, "Malformed change stream resume token")
+	}
+	startAt := types.Timestamp(raw)
+	return position, &startAt, nil
+}
+
+func (c *changeStreamCursor) token(position int64) *types.Document {
+	data := c.journal.CollectionID() + ":" + strconv.FormatInt(position, 10)
+	if c.options.startAt != nil {
+		data += ":" + strconv.FormatUint(uint64(*c.options.startAt), 10)
+	}
+	return must.NotFail(types.NewDocument("_data", data))
+}
+
+func changeClusterTime(record backends.ChangeRecord) types.Timestamp {
+	return types.NewTimestamp(record.WallTime, uint32(record.Sequence))
+}
+
+func checkChangePosition(earliest, position int64) error {
+	if earliest > 0 && position < earliest-1 {
+		return changeStreamError(handlererrors.ErrChangeStreamHistoryLost, "The resume position precedes the retained change history")
+	}
+	return nil
+}
+
+func changeStreamReply(id int64, ns, batchField string, batch *types.Array, token *types.Document) (*wire.OpMsg, error) {
+	cur := must.NotFail(types.NewDocument("id", id, "ns", ns, batchField, batch, "postBatchResumeToken", token))
+	return documentOpMsg(must.NotFail(types.NewDocument("cursor", cur, "ok", float64(1))))
+}
+
+func (c *changeStreamCursor) readBatch(requestCtx context.Context, batchSize int64, await time.Duration) (*types.Array, *types.Document, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	ctx, cancel := context.WithCancel(requestCtx)
+	defer cancel()
+	stop := context.AfterFunc(c.ctx, cancel)
+	defer stop()
+	if err := c.ctx.Err(); err != nil {
+		return nil, nil, err
+	}
+
+	// Reserve space for the command envelope and BSON array field keys.
+	const maxBatchBytes = types.MaxDocumentLen - 4096
+	size := 0
+	batch := types.MakeArray(0)
+	position := c.position
+	deadline := time.Now().Add(await)
+	for int64(batch.Len()) < batchSize {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
+		page, err := c.journal.Read(ctx, position, 64)
+		if errors.Is(err, backends.ErrChangeJournalInvalidated) {
+			return nil, nil, changeStreamError(handlererrors.ErrChangeStreamHistoryLost, "The watched collection was dropped or renamed")
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		if err = checkChangePosition(page.Earliest, position); err != nil {
+			return nil, nil, err
+		}
+		full := false
+		for _, record := range page.Records {
+			if c.options.startAt != nil && changeClusterTime(record) < *c.options.startAt {
+				position = record.Sequence
+				continue
+			}
+			doc, err := c.event(ctx, record)
+			if err != nil {
+				return nil, nil, err
+			}
+			if doc != nil {
+				data, err := bson.FromDocument(doc)
+				if err != nil {
+					return nil, nil, err
+				}
+				raw, err := data.Encode()
+				if err != nil {
+					return nil, nil, err
+				}
+				eventSize := len(raw) + len(strconv.Itoa(batch.Len())) + 2
+				if eventSize > maxBatchBytes {
+					return nil, nil, changeStreamError(handlererrors.ErrBadValue, "Change event exceeds the BSON response limit")
+				}
+				if size+eventSize > maxBatchBytes {
+					full = true
+					break
+				}
+				size += eventSize
+				batch.Append(doc)
+			}
+			position = record.Sequence
+			if int64(batch.Len()) >= batchSize {
+				full = true
+				break
+			}
+		}
+		if full || (position >= page.Latest && batch.Len() != 0) {
+			break
+		}
+		remaining := time.Until(deadline)
+		if await > 0 && remaining <= 0 {
+			break
+		}
+		if position < page.Latest {
+			continue
+		}
+		if remaining <= 0 {
+			break
+		}
+		timer := time.NewTimer(min(remaining, 25*time.Millisecond))
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, nil, ctx.Err()
+		case <-timer.C:
+		}
+	}
+	c.position = position
+	return batch, c.token(position), nil
+}
+
+func (c *changeStreamCursor) event(ctx context.Context, record backends.ChangeRecord) (*types.Document, error) {
+	token := c.token(record.Sequence)
+	image := record.After
+	if image == nil {
+		image = record.Before
+	}
+	id, err := image.Get("_id")
+	if err != nil {
+		return nil, err
+	}
+	key := must.NotFail(types.NewDocument("_id", id))
+	event := must.NotFail(types.NewDocument(
+		"_id", token, "operationType", record.Operation,
+		"clusterTime", changeClusterTime(record),
+		"wallTime", record.WallTime, "ns", c.namespace.DeepCopy(), "documentKey", key,
+	))
+	switch record.Operation {
+	case "insert", "replace":
+		event.Set("fullDocument", record.After)
+	case "update":
+		updated := types.MakeDocument(0)
+		removed := types.MakeArray(0)
+		changeDelta("", record.Before, record.After, updated, removed)
+		event.Set("updateDescription", must.NotFail(types.NewDocument(
+			"updatedFields", updated, "removedFields", removed, "truncatedArrays", types.MakeArray(0),
+		)))
+		switch c.options.fullDocument {
+		case "whenAvailable", "required":
+			event.Set("fullDocument", record.After)
+		case "updateLookup":
+			current, err := c.lookupDocument(ctx, id)
+			if err != nil {
+				return nil, err
+			}
+			if current == nil {
+				event.Set("fullDocument", types.Null)
+			} else {
+				event.Set("fullDocument", current)
+			}
+		}
+	}
+	if record.Before != nil && (c.options.beforeChange == "whenAvailable" || c.options.beforeChange == "required") {
+		event.Set("fullDocumentBeforeChange", record.Before)
+	}
+
+	closer := iterator.NewMultiCloser()
+	defer closer.Close()
+	iter := iterator.Values(iterator.ForSlice([]*types.Document{event}))
+	closer.Add(iter)
+	for _, s := range c.options.pipeline {
+		iter, err = s.Process(ctx, iter, closer)
+		if err != nil {
+			return nil, err
+		}
+	}
+	_, event, err = iter.Next()
+	if errors.Is(err, iterator.ErrIteratorDone) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	value, err := event.Get("_id")
+	if err != nil || !types.Identical(value, c.token(record.Sequence)) {
+		return nil, changeStreamError(handlererrors.ErrBadValue, "A change stream pipeline must preserve the resume token")
+	}
+	return event, nil
+}
+
+func (c *changeStreamCursor) lookupDocument(ctx context.Context, id any) (*types.Document, error) {
+	filter := must.NotFail(types.NewDocument("_id", must.NotFail(types.NewDocument("$eq", id))))
+	result, err := c.collection.Query(ctx, &backends.QueryParams{Operation: "aggregate", Filter: filter})
+	if err != nil {
+		return nil, err
+	}
+	defer result.Iter.Close()
+
+	for {
+		_, doc, err := result.Iter.Next()
+		if errors.Is(err, iterator.ErrIteratorDone) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		match, err := common.FilterDocument(doc, filter)
+		if err != nil {
+			return nil, err
+		}
+		if match {
+			return doc, nil
+		}
+	}
+}
+
+func changeDelta(prefix string, before, after, updated *types.Document, removed *types.Array) {
+	for _, key := range after.Keys() {
+		value, _ := after.Get(key)
+		previous, _ := before.Get(key)
+		if previous != nil && types.Identical(value, previous) {
+			continue
+		}
+		path := prefix + key
+		oldDoc, oldIsDoc := previous.(*types.Document)
+		newDoc, newIsDoc := value.(*types.Document)
+		if oldIsDoc && newIsDoc {
+			changeDelta(path+".", oldDoc, newDoc, updated, removed)
+		} else {
+			updated.Set(path, value)
+		}
+	}
+	for _, key := range before.Keys() {
+		if !after.Has(key) {
+			removed.Append(prefix + key)
+		}
+	}
+}

@@ -33,7 +33,8 @@ const (
 // ChangeJournal records mutations to one SQLite collection. Its triggers run
 // inside the same transaction as the corresponding data change.
 type ChangeJournal struct {
-	db *fsql.DB
+	db             *fsql.DB
+	collectionName string
 	// CollectionID identifies this incarnation, including across restarts.
 	CollectionID string
 	// Position is the last committed event at the time the journal was opened.
@@ -72,7 +73,7 @@ func (r *Registry) OpenChangeJournal(ctx context.Context, dbName, collectionName
 		return nil, err
 	}
 
-	journal := &ChangeJournal{db: db}
+	journal := &ChangeJournal{db: db, collectionName: collectionName}
 	err = db.InTransaction(ctx, func(tx *fsql.Tx) error {
 		// Read registration under the SQLite transaction as well as the
 		// registry lock. Another process can register a collection in this DB.
@@ -151,7 +152,9 @@ func installChangeJournal(ctx context.Context, tx *fsql.Tx, source, id string, m
 		q := fmt.Sprintf(`
 			CREATE TRIGGER IF NOT EXISTS %[1]s AFTER %[2]s ON %[3]s %[4]s BEGIN
 				INSERT INTO %[5]s (wall_time, operation, before_doc, after_doc, total_bytes)
-				VALUES (CAST(unixepoch('subsec') * 1000 AS INTEGER), '%[6]s', %[7]s, %[8]s,
+				VALUES (MAX(CAST(unixepoch('subsec') * 1000 AS INTEGER),
+				            COALESCE((SELECT wall_time FROM %[5]s ORDER BY seq DESC LIMIT 1), 0)),
+				        '%[6]s', %[7]s, %[8]s,
 				        COALESCE((SELECT total_bytes FROM %[5]s ORDER BY seq DESC LIMIT 1), 0)
 				        + COALESCE(length(CAST(%[7]s AS BLOB)), 0)
 				        + COALESCE(length(CAST(%[8]s AS BLOB)), 0) + 32);
@@ -165,6 +168,28 @@ func installChangeJournal(ctx context.Context, tx *fsql.Tx, source, id string, m
 		}
 	}
 	return nil
+}
+
+// JournalPosition returns the current position if recording is active for this
+// collection. Use it within the same transaction as the mutation.
+func (c *Collection) JournalPosition(ctx context.Context, tx *fsql.Tx) (int64, bool, error) {
+	if c.Settings.UUID == "" {
+		return 0, false, nil
+	}
+	var exists bool
+	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name = ? AND type = 'table')",
+		backends.ReservedPrefix+"changes_"+c.Settings.UUID).Scan(&exists); err != nil || !exists {
+		return 0, exists, err
+	}
+	var position int64
+	err := tx.QueryRowContext(ctx, "SELECT COALESCE(MAX(seq), 0) FROM "+journalTable(c.Settings.UUID)).Scan(&position)
+	return position, true, err
+}
+
+// MarkJournalReplacements classifies update events written by this transaction.
+func (c *Collection) MarkJournalReplacements(ctx context.Context, tx *fsql.Tx, after int64) error {
+	_, err := tx.ExecContext(ctx, "UPDATE "+journalTable(c.Settings.UUID)+" SET operation = 'replace' WHERE seq > ? AND operation = 'update'", after)
+	return err
 }
 
 // Read reads up to limit events strictly after sequence. It returns the
@@ -182,25 +207,43 @@ func (j *ChangeJournal) Read(ctx context.Context, sequence int64, limit int) (Ch
 		SELECT seq, wall_time, operation, before_doc, after_doc
 		FROM %[1]s WHERE seq > ? ORDER BY seq LIMIT ?
 	)
-	SELECT earliest, latest, COALESCE(seq, 0), COALESCE(wall_time, 0), COALESCE(operation, ''), before_doc, after_doc
-	FROM bounds LEFT JOIN page ON TRUE ORDER BY seq`, table)
-	rows, err := j.db.QueryContext(ctx, q, sequence, limit)
+	SELECT earliest, latest, COALESCE(seq, 0), COALESCE(wall_time, 0), COALESCE(operation, ''), before_doc, after_doc,
+	       (? = '' OR EXISTS(SELECT 1 FROM %[2]s WHERE name = ? AND settings->>'uuid' = ?))
+	FROM bounds LEFT JOIN page ON TRUE ORDER BY seq`, table, metadataTableName)
+	rows, err := j.db.QueryContext(ctx, q, sequence, limit, j.collectionName, j.collectionName, j.CollectionID)
 	if err != nil {
-		return batch, err
+		return batch, j.checkReadError(ctx, err)
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var record ChangeRecord
+		var sameCollection bool
 		if err = rows.Scan(&batch.Earliest, &batch.Latest, &record.Sequence, &record.WallTimeMillis, &record.Operation,
-			&record.Before, &record.After); err != nil {
+			&record.Before, &record.After, &sameCollection); err != nil {
 			return ChangeBatch{}, err
+		}
+		if !sameCollection {
+			return ChangeBatch{}, backends.ErrChangeJournalInvalidated
 		}
 		if record.Sequence != 0 {
 			batch.Records = append(batch.Records, record)
 		}
 	}
 	if err = rows.Err(); err != nil {
-		return ChangeBatch{}, err
+		return ChangeBatch{}, j.checkReadError(ctx, err)
 	}
 	return batch, nil
+}
+
+// checkReadError maps a removed journal table to namespace invalidation while
+// preserving unrelated SQLite errors.
+func (j *ChangeJournal) checkReadError(ctx context.Context, readErr error) error {
+	if j.collectionName != "" {
+		q := fmt.Sprintf("SELECT EXISTS(SELECT 1 FROM %s WHERE name = ? AND settings->>'uuid' = ?)", metadataTableName)
+		var present bool
+		if err := j.db.QueryRowContext(ctx, q, j.collectionName, j.CollectionID).Scan(&present); err == nil && !present {
+			return backends.ErrChangeJournalInvalidated
+		}
+	}
+	return readErr
 }

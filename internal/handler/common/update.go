@@ -119,7 +119,7 @@ func UpdateDocument(ctx context.Context, c backends.Collection, cmd string, iter
 			// upsert happens only once, no need to iterate further
 			return result, nil
 		} else if modified {
-			_, err := c.UpdateAll(ctx, &backends.UpdateAllParams{Docs: []*types.Document{doc}})
+			_, err := c.UpdateAll(ctx, &backends.UpdateAllParams{Docs: []*types.Document{doc}, Replacement: !param.HasUpdateOperators})
 			if err != nil {
 				return nil, lazyerrors.Error(err)
 			}

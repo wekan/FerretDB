@@ -32,6 +32,9 @@ const (
 	// For ProtocolError only.
 	errInternalError = ErrorCode(1) // InternalError
 
+	// ErrChangeStreamHistoryLost indicates that a resume position is no longer available.
+	ErrChangeStreamHistoryLost = ErrorCode(286) // ChangeStreamHistoryLost
+
 	// ErrBadValue indicates wrong input.
 	ErrBadValue = ErrorCode(2) // BadValue
 

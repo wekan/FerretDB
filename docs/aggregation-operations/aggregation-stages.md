@@ -8,6 +8,7 @@ Aggregation stages are a series of one or more processes in a pipeline that acts
 
 | Supported aggregation stages | Description                                                                                           |
 | ---------------------------- | ----------------------------------------------------------------------------------------------------- |
+| [`$changeStream`](#change-streams) | Observes committed changes on an existing SQLite collection                                         |
 | `$count`                     | Returns the count of all matched documents in a specified query                                       |
 | [`$densify`](#densify)       | Generates documents for missing values in a numeric or date sequence                                 |
 | [`$fill`](#fill)             | Populates null or missing values within each partition                                                 |
@@ -177,18 +178,46 @@ for `$geoNear` to recognize them.
 
 [MongoDB `$geoNear` reference](https://www.mongodb.com/docs/manual/reference/operator/aggregation/geonear/)
 
-## Change stream status
+## Change streams
 
-The SQLite backend has an internal, opt-in mutation journal for the planned
-`$changeStream` stage. Opening the journal for a collection installs SQLite
-triggers and captures the starting sequence in a single transaction. The
-triggers persist before and after images in the transaction that changes the
-document, so rolling a write back also rolls its event back.
+On SQLite, open a MongoDB-compatible change stream on an existing collection
+using `watch()` or a pipeline that starts with `$changeStream`. The stage
+delivers committed inserts, operator updates, replacements and deletes.
+Use post-batch or event resume tokens to resume on a new connection.
 
-The journal retains at most 10,000 events per collection and prunes old
-records at a 64 MiB recorded-data threshold. Readers get the oldest and newest
-retained positions alongside each page. The journal survives a server restart
-and follows the collection's identity. Dropping the collection removes its journal.
+```javascript
+const stream = db.items.watch(
+  [{ $match: { operationType: { $in: ["insert", "update", "replace"] } } }],
+  { fullDocument: "updateLookup" }
+)
+const event = stream.next()
+const token = event._id
+stream.close()
 
-The MongoDB wire command, resume tokens and live Meteor observer support
-remain pending. Track them in [FerretDB's compatibility backlog](https://github.com/wekan/FerretDB/blob/main-v1/TODO.md#mongodb-compatibility).
+const resumed = db.items.watch([], { startAfter: token })
+```
+
+`fullDocument: "updateLookup"` looks up the current document for an update.
+Use `fullDocument: "whenAvailable"` for its recorded post-image or
+`fullDocumentBeforeChange: "whenAvailable"` for its recorded pre-image.
+`resumeAfter` and `startAfter` both resume after a token from the same
+collection incarnation. `startAtOperationTime` selects events at or after
+a timestamp, such as a prior event's `clusterTime`. Use one starting option
+per stream.
+
+Opening the first watch enables SQLite recording for the collection.
+Triggers persist mutation images in the same transaction as the write, so
+a rollback leaves neither a document change nor an event. The journal
+retains at most 10,000 events per collection and prunes old records at a
+64 MiB recorded-data threshold. It survives a process restart. A token
+older than retained history returns `ChangeStreamHistoryLost`. Dropping
+or renaming a watched collection ends the old stream with that error.
+The stream polls the journal when waiting for a `getMore` batch.
+
+The SQLite integration suite verifies Go driver reconnect and token replay.
+Live Meteor reconnects, watches opened before collection creation, database
+and deployment watches, DDL events, and oversized event fragmentation remain
+pending. The split-large-event stage accepts ordinary events and reports an
+error for an oversized event. Update descriptions currently report changed
+arrays as whole values. See the [compatibility backlog](https://github.com/wekan/FerretDB/blob/main-v1/TODO.md#mongodb-compatibility)
+and [MongoDB change stream documentation](https://www.mongodb.com/docs/manual/changestreams/).

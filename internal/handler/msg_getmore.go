@@ -163,7 +163,8 @@ func (h *Handler) MsgGetMore(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 		)
 	}
 
-	if maxTimeMSPresent && c.Type != cursor.TailableAwait {
+	stream, isChangeStream := c.Data.(*changeStreamCursor)
+	if maxTimeMSPresent && c.Type != cursor.TailableAwait && !isChangeStream {
 		return nil, handlererrors.NewCommandErrorMsgWithArgument(
 			handlererrors.ErrBadValue,
 			"cannot set maxTimeMS on getMore command for a non-awaitData cursor",
@@ -197,6 +198,15 @@ func (h *Handler) MsgGetMore(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 			),
 			document.Command(),
 		)
+	}
+
+	if isChangeStream {
+		batch, token, err := stream.readBatch(connCtx, batchSize, time.Duration(maxTimeMS)*time.Millisecond)
+		if err != nil {
+			c.Close()
+			return nil, err
+		}
+		return changeStreamReply(c.ID, db+"."+collection, "nextBatch", batch, token)
 	}
 
 	nextBatch, err := h.makeNextBatch(c, batchSize)
