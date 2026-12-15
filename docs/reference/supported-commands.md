@@ -40,7 +40,7 @@ replacement, comparable to FerretDB v2 (PostgreSQL).
 |                 | `limit`                    | ✅     |                                                           |
 |                 | `collation`                | ❌     | Unimplemented                                             |
 |                 | `hint`                     | ⚠️     | Ignored                                                   |
-| `find`          |                            | ✅     | Basic command is fully supported                          |
+| `find`          |                            | ✅     | Eligible literal `_id` lookups validate the sort specification and skip sort-key generation for a single match. |
 |                 | `filter`                   | ✅     |                                                           |
 |                 | `sort`                     | ✅     |                                                           |
 |                 | `projection`               | ✅     | Fields, dot notation, and the `$`, `$slice`, `$elemMatch` and `$meta` operators |

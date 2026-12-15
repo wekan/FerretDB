@@ -115,6 +115,7 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 		}
 	}
 
+	params.PointLookupSort = cInfo.TimeSeries == nil && !cInfo.TimeSeriesBucket && permitsPointLookupSort(document, params)
 	qp, err := h.makeFindQueryParams(connCtx, params, &cInfo)
 	if err != nil {
 		return nil, err
@@ -290,6 +291,74 @@ func referencesNow(value any) bool {
 	return false
 }
 
+// permitsPointLookupSort recognizes the literal _id shape used by MongoDB's
+// point-query plans. Keep the sort specification for normal syntax validation.
+func permitsPointLookupSort(command *types.Document, params *common.FindParams) bool {
+	if params.Filter.Len() != 1 || params.Sort.Len() == 0 || params.Sort.Has("$natural") ||
+		params.Skip != 0 || params.ShowRecordId || params.Tailable {
+		return false
+	}
+	// The parser deliberately ignores these options. Read the original
+	// command here since even an ignored hint can rule out the shortcut.
+	for _, key := range []string{"hint", "min", "max"} {
+		value, err := command.Get(key)
+		if err != nil {
+			continue
+		}
+		if doc, ok := value.(*types.Document); !ok || doc.Len() != 0 {
+			return false
+		}
+	}
+
+	id, err := params.Filter.Get("_id")
+	if err != nil {
+		return false
+	}
+	switch id := id.(type) {
+	case *types.Document:
+		return !strings.HasPrefix(id.Command(), "$")
+	case int32, int64, float64, string, bool, time.Time, types.Timestamp, types.ObjectID, types.Binary:
+		return true
+	default:
+		return false
+	}
+}
+
+// peekPointLookup returns the filtered stream with its first two results
+// replayable. If a backend returns multiple matches (for example, equal
+// numeric IDs with different BSON encodings), normal sorting is still used.
+func peekPointLookup(iter types.DocumentsIterator, closer *iterator.MultiCloser) (types.DocumentsIterator, bool, error) {
+	var head []*types.Document
+	oneOrNone := false
+	for len(head) < 2 {
+		_, doc, err := iter.Next()
+		if errors.Is(err, iterator.ErrIteratorDone) {
+			oneOrNone = true
+			break
+		}
+		if err != nil {
+			return nil, false, err
+		}
+		head = append(head, doc)
+	}
+	if oneOrNone {
+		result := iterator.Values(iterator.ForSlice(head))
+		closer.Add(result)
+		return result, true, nil
+	}
+
+	result := iterator.ForFunc(func() (struct{}, *types.Document, error) {
+		if len(head) != 0 {
+			doc := head[0]
+			head = head[1:]
+			return struct{}{}, doc, nil
+		}
+		return iter.Next()
+	})
+	closer.Add(result)
+	return result, false, nil
+}
+
 // makeFindQueryParams creates the backend's query parameters for the find command.
 func (h *Handler) makeFindQueryParams(ctx context.Context, params *common.FindParams, cInfo *backends.CollectionInfo) (*backends.QueryParams, error) { //nolint:lll // for readability
 	qp := &backends.QueryParams{
@@ -373,7 +442,7 @@ func (h *Handler) makeFindQueryParams(ctx context.Context, params *common.FindPa
 	}
 
 	// The backend may apply the client's sort itself (backends.QueryResult.Ordered).
-	if !h.DisablePushdown && params.Sort.Len() > 0 && qp.Sort.Len() == 0 && params.Sort.Keys()[0] != "$natural" {
+	if !h.DisablePushdown && !params.PointLookupSort && params.Sort.Len() > 0 && qp.Sort.Len() == 0 && params.Sort.Keys()[0] != "$natural" {
 		qp.OrderBy = params.Sort
 	}
 
@@ -439,6 +508,17 @@ func (h *Handler) makeFindIter(ctx context.Context, iter types.DocumentsIterator
 	sortDoc := params.Sort
 	if !h.DisablePushdown && sortDoc.Len() == 1 && sortDoc.Keys()[0] == "$natural" {
 		sortDoc = nil
+	}
+	if params.PointLookupSort && sortDoc.Len() != 0 {
+		replayed, oneOrNone, err := peekPointLookup(iter, closer)
+		if err != nil {
+			closer.Close()
+			return nil, err
+		}
+		iter = replayed
+		if oneOrNone {
+			sortDoc = nil
+		}
 	}
 	var err error
 	switch {

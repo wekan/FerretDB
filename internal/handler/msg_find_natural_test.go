@@ -88,3 +88,28 @@ func TestNaturalFindLimitPushdown(t *testing.T) {
 		})
 	}
 }
+
+func TestPointLookupSortFallback(t *testing.T) {
+	h := &Handler{NewOpts: &NewOpts{}}
+	first := must.NotFail(types.NewDocument("_id", int32(7), "score", int32(2)))
+	second := must.NotFail(types.NewDocument("_id", float64(7), "score", int32(1)))
+	unrelated := must.NotFail(types.NewDocument("_id", int32(8), "score", int32(0)))
+	closer := iterator.NewMultiCloser()
+	defer closer.Close()
+
+	result, err := h.makeFindIter(testutil.Ctx(t),
+		iterator.Values(iterator.ForSlice([]*types.Document{first, unrelated, second})),
+		closer,
+		&common.FindParams{
+			Filter:          must.NotFail(types.NewDocument("_id", int32(7))),
+			Sort:            must.NotFail(types.NewDocument("score", int32(1))),
+			PointLookupSort: true,
+		}, false)
+	require.NoError(t, err)
+	rows, err := iterator.ConsumeValues(result)
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+	require.Equal(t, []any{int32(1), int32(2)}, []any{
+		must.NotFail(rows[0].Get("score")), must.NotFail(rows[1].Get("score")),
+	})
+}

@@ -6,6 +6,12 @@
 
 ### Fixed
 
+- **Skip sort-key generation for exact `_id` finds.** Eligible literal
+  identifier queries still validate the sort specification, then skip
+  key generation when the filter returns at most one row. Other query
+  shapes retain normal sorting.
+  by @xet7. Thanks to xet7.
+
 - **Keep compound sort fields correlated across arrays.** Find,
   aggregation sorting, and ranked selections choose compound keys from
   the same array element. Parallel arrays and ambiguous numeric paths

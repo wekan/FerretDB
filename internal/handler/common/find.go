@@ -63,6 +63,10 @@ type FindParams struct {
 	// TODO https://github.com/FerretDB/FerretDB/issues/4035
 	NoCursorTimeout bool `ferretdb:"noCursorTimeout,unimplemented-non-default"`
 
+	// PointLookupSort permits skipping sort-key evaluation after the filter
+	// confirms that the direct _id lookup produced at most one document.
+	PointLookupSort bool `ferretdb:"-"`
+
 	ApiVersion           string `ferretdb:"apiVersion,ignored"`
 	ApiStrict            bool   `ferretdb:"apiStrict,ignored"`
 	ApiDeprecationErrors bool   `ferretdb:"apiDeprecationErrors,ignored"`

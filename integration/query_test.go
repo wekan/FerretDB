@@ -985,3 +985,59 @@ func TestQueryShowRecordIDErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestFindExactIDSortShortcut(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertMany(ctx, []any{
+		bson.M{"_id": "target", "x": bson.A{1}, "y": bson.A{2}, "tag": "match"},
+		bson.M{"_id": "other", "x": bson.A{3}, "y": 2, "tag": "other"},
+		bson.M{"_id": bson.D{{"key", int32(1)}}, "x": bson.A{1}, "y": bson.A{2}},
+		bson.M{"_id": 8, "x": bson.A{1}, "y": bson.A{2}},
+	})
+	require.NoError(t, err)
+
+	sortBy := bson.D{{"x", 1}, {"y", 1}}
+	for _, tc := range []struct {
+		name      string
+		filter    bson.D
+		configure func(*options.FindOptions)
+		code      int32
+	}{
+		{"literal", bson.D{{"_id", "target"}}, nil, 0},
+		{"literalLimited", bson.D{{"_id", "target"}}, func(o *options.FindOptions) { o.SetLimit(1) }, 0},
+		{"literalObject", bson.D{{"_id", bson.D{{"key", int32(1)}}}}, nil, 0},
+		{"literalNumeric", bson.D{{"_id", 8}}, nil, 0},
+		{"explicitEquality", bson.D{{"_id", bson.D{{"$eq", "target"}}}}, nil, 2},
+		{"extraPredicate", bson.D{{"_id", "target"}, {"tag", "match"}}, nil, 2},
+		{"skip", bson.D{{"_id", "target"}}, func(o *options.FindOptions) { o.SetSkip(1) }, 2},
+		{"hint", bson.D{{"_id", "target"}}, func(o *options.FindOptions) { o.SetHint("_id_") }, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := options.Find().SetSort(sortBy).SetProjection(bson.D{{"_id", 1}})
+			if tc.configure != nil {
+				tc.configure(opts)
+			}
+			cursor, err := collection.Find(ctx, tc.filter, opts)
+			var rows []bson.D
+			if err == nil {
+				err = cursor.All(ctx, &rows)
+			}
+			if tc.code != 0 {
+				var commandErr mongo.CommandError
+				require.ErrorAs(t, err, &commandErr)
+				require.Equal(t, tc.code, commandErr.Code)
+				return
+			}
+			require.NoError(t, err)
+			require.Len(t, rows, 1)
+			require.Len(t, rows[0], 1)
+			require.EqualValues(t, tc.filter[0].Value, rows[0][0].Value)
+		})
+	}
+
+	t.Run("invalidSortSpecification", func(t *testing.T) {
+		_, err := collection.Find(ctx, bson.D{{"_id", "target"}}, options.Find().SetSort(bson.D{{"x", 0}}))
+		require.Error(t, err)
+	})
+}
