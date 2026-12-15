@@ -163,8 +163,19 @@ func bindPipelineStage(value any, bind expressionBinder, bindLookup bool) (any, 
 				}
 			}
 		case "$bucket", "$bucketAuto":
-			if err := bindExpressionFields(fields, bind, "groupBy", "output"); err != nil {
+			if err := bindExpressionFields(fields, bind, "groupBy"); err != nil {
 				return nil, err
+			}
+			if raw, _ := fields.Get("output"); raw != nil {
+				if output, ok := raw.(*types.Document); ok {
+					for _, key := range output.Keys() {
+						expression, err := bindAccumulatorOperand(must.NotFail(output.Get(key)), bind)
+						if err != nil {
+							return nil, err
+						}
+						output.Set(key, expression)
+					}
+				}
 			}
 		}
 		return types.NewDocument(name, fields)

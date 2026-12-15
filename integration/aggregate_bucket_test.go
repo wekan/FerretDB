@@ -15,11 +15,15 @@
 package integration
 
 import (
+	"math"
+	"math/big"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/bson/primitive"
+	"go.mongodb.org/mongo-driver/mongo"
 
 	"github.com/FerretDB/FerretDB/integration/setup"
 )
@@ -218,4 +222,96 @@ func TestAggregateBucket(t *testing.T) {
 
 		require.Error(t, err)
 	})
+}
+
+func TestAggregateBucketAutoGranularity(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	decimal := func(value string) primitive.Decimal128 {
+		d, err := primitive.ParseDecimal128(value)
+		require.NoError(t, err)
+		return d
+	}
+	_, err := collection.InsertOne(ctx, bson.M{
+		"preferred": bson.A{0, 0, 1.5, 1.6, 2.1, 3.8, 4, 9},
+		"powers":    bson.A{1, 2, 3, 4, 5, 8},
+		"decimal":   bson.A{decimal("0.8"), decimal("1.0"), decimal("1.55"), decimal("2.2")},
+		"zero":      bson.A{0, 0, 10, 11},
+		"negative":  bson.A{-1},
+		"nan":       bson.A{math.NaN()},
+		"string":    bson.A{"number"},
+	})
+	require.NoError(t, err)
+	run := func(field string, count int, granularity any) ([]bson.M, error) {
+		t.Helper()
+		cursor, err := collection.Aggregate(ctx, bson.A{
+			bson.M{"$unwind": "$" + field},
+			bson.M{"$bucketAuto": bson.M{
+				"groupBy": "$" + field, "buckets": count, "granularity": granularity,
+				"output": bson.M{"count": bson.M{"$sum": 1}},
+			}},
+		})
+		if err != nil {
+			return nil, err
+		}
+		defer cursor.Close(ctx)
+		var rows []bson.M
+		err = cursor.All(ctx, &rows)
+		return rows, err
+	}
+
+	for _, tc := range []struct {
+		field, series string
+		buckets       int
+		ranges        [][2]float64
+		counts        []int
+	}{
+		{"preferred", "R5", 3, [][2]float64{{0, 1.6}, {1.6, 4}, {4, 10}}, []int{3, 3, 2}},
+		{"powers", "POWERSOF2", 2, [][2]float64{{0.5, 4}, {4, 16}}, []int{3, 3}},
+		{"zero", "1-2-5", 2, [][2]float64{{0, 5}, {5, 20}}, []int{2, 2}},
+		{"powers", "E24", 1, [][2]float64{{0.91, 8.2}}, []int{6}},
+	} {
+		t.Run(tc.field+"/"+tc.series, func(t *testing.T) {
+			rows, err := run(tc.field, tc.buckets, tc.series)
+			require.NoError(t, err)
+			require.Len(t, rows, len(tc.ranges))
+			for i, row := range rows {
+				bounds := row["_id"].(bson.M)
+				require.InDelta(t, tc.ranges[i][0], bounds["min"], 1e-14)
+				require.InDelta(t, tc.ranges[i][1], bounds["max"], 1e-14)
+				require.EqualValues(t, tc.counts[i], row["count"])
+			}
+		})
+	}
+
+	rows, err := run("decimal", 2, "R5")
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+	want := [][2]string{{"0.63", "1.6"}, {"1.6", "2.5"}}
+	for i, row := range rows {
+		bounds := row["_id"].(bson.M)
+		for j, key := range []string{"min", "max"} {
+			d, ok := bounds[key].(primitive.Decimal128)
+			require.True(t, ok)
+			actual, ok := new(big.Rat).SetString(d.String())
+			require.True(t, ok)
+			expected, ok := new(big.Rat).SetString(want[i][j])
+			require.True(t, ok)
+			require.Equal(t, expected, actual)
+		}
+		require.EqualValues(t, 3-i*2, row["count"])
+	}
+	for _, tc := range []struct {
+		field       string
+		granularity any
+		code        int32
+	}{
+		{"powers", "missing", 40257}, {"powers", 1, 40261},
+		{"string", "R5", 40258}, {"nan", "E24", 40259}, {"negative", "R5", 40260},
+	} {
+		_, err := run(tc.field, 1, tc.granularity)
+		var commandErr mongo.CommandError
+		require.ErrorAs(t, err, &commandErr)
+		require.Equal(t, tc.code, commandErr.Code)
+	}
 }

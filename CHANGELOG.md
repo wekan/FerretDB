@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Support preferred-number and powers-of-two granularity in `$bucketAuto`.
+  Preserve accumulator names when folding constant `$bucket` and
+  `$bucketAuto` output operands.
+
 - Support Decimal128 numeric bounds, values, and steps in `$densify`,
   including whole Decimal128 steps for date ranges.
 - Accept NaN and infinite sort keys and readings in `$linearFill` and the

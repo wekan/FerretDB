@@ -17,6 +17,7 @@ package stages
 import (
 	"context"
 	"errors"
+	"math"
 	gosort "sort"
 
 	"github.com/FerretDB/FerretDB/internal/handler/common"
@@ -257,9 +258,10 @@ func (b *bucket) findBucket(v any) int {
 // It categorizes documents into a specified number of buckets, each with roughly
 // equal numbers of documents.
 type bucketAuto struct {
-	groupBy any
-	output  []groupBy
-	buckets int64
+	groupBy     any
+	output      []groupBy
+	buckets     int64
+	granularity string
 }
 
 // newBucketAuto creates a new $bucketAuto stage.
@@ -300,18 +302,16 @@ func newBucketAuto(stage *types.Document) (aggregations.Stage, error) {
 		)
 	}
 
-	if _, err := fields.Get("granularity"); err == nil {
-		// TODO granularity (e.g. "R5", "POWERSOF2") is not implemented yet.
-		return nil, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrNotImplemented,
-			"$bucketAuto 'granularity' option is not implemented yet",
-			"$bucketAuto (stage)",
-		)
-	}
-
-	ba := &bucketAuto{
-		groupBy: groupByVal,
-		buckets: buckets,
+	ba := &bucketAuto{groupBy: groupByVal, buckets: buckets}
+	if granularity, err := fields.Get("granularity"); err == nil {
+		name, ok := granularity.(string)
+		if !ok {
+			return nil, handlererrors.NewCommandErrorMsg(40261, "$bucketAuto granularity must be a string")
+		}
+		if _, ok := bucketGranularitySeries[name]; !ok && name != "POWERSOF2" {
+			return nil, handlererrors.NewCommandErrorMsg(40257, "Unknown rounding granularity '"+name+"'")
+		}
+		ba.granularity = name
 	}
 
 	outputVal, err := fields.Get("output")
@@ -366,6 +366,11 @@ func (b *bucketAuto) Process(ctx context.Context, iter types.DocumentsIterator, 
 			return nil, processGroupStageError(err)
 		}
 
+		if b.granularity != "" {
+			if err := validateBucketGranularityValue(v); err != nil {
+				return nil, err
+			}
+		}
 		pairs[i] = bucketValue{value: v, doc: doc}
 	}
 
@@ -378,12 +383,21 @@ func (b *bucketAuto) Process(ctx context.Context, iter types.DocumentsIterator, 
 	n := int(b.buckets)
 	remaining := len(pairs)
 	idx := 0
+	var previousMax any
+	approxSize := max(1, int(math.Round(float64(len(pairs))/float64(n))))
 
 	for bkt := 0; bkt < n && idx < len(pairs); bkt++ {
 		// approximate even split, giving any remainder to the earlier buckets.
 		size := remaining / (n - bkt)
 		if remaining%(n-bkt) != 0 {
 			size++
+		}
+
+		if b.granularity != "" {
+			size = approxSize
+			if bkt == n-1 {
+				size = remaining
+			}
 		}
 
 		end := idx + size
@@ -399,11 +413,35 @@ func (b *bucketAuto) Process(ctx context.Context, iter types.DocumentsIterator, 
 
 		min := pairs[idx].value
 
-		var max any
-		if end < len(pairs) {
-			max = pairs[end].value
-		} else {
-			max = pairs[len(pairs)-1].value
+		var upper any
+		switch {
+		case b.granularity != "":
+			if previousMax == nil {
+				min, err = roundBucketBoundary(b.granularity, min, false)
+				if err != nil {
+					return nil, err
+				}
+			} else {
+				min = previousMax
+			}
+			upper, err = roundBucketBoundary(b.granularity, pairs[end-1].value, true)
+			if err != nil {
+				return nil, err
+			}
+			for end < len(pairs) && types.CompareForAggregation(pairs[end].value, upper) == types.Less {
+				end++
+			}
+			if end < len(pairs) && types.CompareForAggregation(upper, int32(0)) == types.Equal {
+				upper, err = roundBucketBoundary(b.granularity, pairs[end].value, false)
+				if err != nil {
+					return nil, err
+				}
+			}
+			previousMax = upper
+		case end < len(pairs):
+			upper = pairs[end].value
+		default:
+			upper = pairs[len(pairs)-1].value
 		}
 
 		bucketDocs := make([]*types.Document, end-idx)
@@ -411,7 +449,7 @@ func (b *bucketAuto) Process(ctx context.Context, iter types.DocumentsIterator, 
 			bucketDocs[i-idx] = pairs[i].doc
 		}
 
-		id := must.NotFail(types.NewDocument("min", min, "max", max))
+		id := must.NotFail(types.NewDocument("min", min, "max", upper))
 
 		doc, err := buildBucketOutput(id, bucketDocs, b.output)
 		if err != nil {
