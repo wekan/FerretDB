@@ -2099,3 +2099,49 @@ func TestAggregatePercentileSlidingNaN(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateIntegralMixedNumericTotal(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	decimal := func(value string) primitive.Decimal128 {
+		d, err := primitive.ParseDecimal128(value)
+		require.NoError(t, err)
+		return d
+	}
+	_, err := collection.InsertMany(ctx, []any{
+		bson.M{"_id": 0, "x": 0, "v": 0.1},
+		bson.M{"_id": 1, "x": 1.1, "v": 0.2},
+		bson.M{"_id": 2, "x": 2.1, "v": decimal("0.30")},
+		bson.M{"_id": 3, "x": 3.1, "v": decimal("0.40")},
+		bson.M{"_id": 4, "x": 4.1, "v": 0.5},
+		bson.M{"_id": 5, "x": 5.1, "v": 0.6},
+		bson.M{"_id": 6, "x": 6.1, "v": 0.7},
+	})
+	require.NoError(t, err)
+	integral := func(lower any) bson.M {
+		return bson.M{"$integral": bson.M{"input": "$v"},
+			"window": bson.M{"documents": bson.A{lower, "current"}}}
+	}
+	cursor, err := collection.Aggregate(ctx, bson.A{
+		bson.M{"$setWindowFields": bson.M{"sortBy": bson.D{{"x", 1}}, "output": bson.M{
+			"cumulative": integral("unbounded"), "rolling": integral(-2),
+		}}},
+		bson.M{"$sort": bson.M{"_id": 1}},
+	})
+	require.NoError(t, err)
+	var rows []bson.M
+	require.NoError(t, cursor.All(ctx, &rows))
+	require.Len(t, rows, 7)
+	for i, want := range [][2]any{
+		{int32(0), int32(0)},
+		{0.16500000000000004, 0.16500000000000004},
+		{decimal("0.4150000000000000355271367880050093"), decimal("0.4150000000000000355271367880050093")},
+		{decimal("0.7650000000000000355271367880050093"), decimal("0.600000000000000")},
+		{decimal("1.215000000000000035527136788005009"), decimal("0.800000000000000")},
+		{decimal("1.765000000000000079936057773011271"), decimal("1.000000000000000044408920985006262")},
+		{decimal("2.414999999999999991118215802998748"), 1.2},
+	} {
+		require.Equal(t, want[0], rows[i]["cumulative"], "cumulative row %d", i)
+		require.Equal(t, want[1], rows[i]["rolling"], "rolling row %d", i)
+	}
+}

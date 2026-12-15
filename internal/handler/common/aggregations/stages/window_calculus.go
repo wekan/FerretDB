@@ -19,11 +19,11 @@ import (
 	"errors"
 	"math"
 	"math/big"
-	"strconv"
 	"time"
 
 	"go.mongodb.org/mongo-driver/bson/primitive"
 
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -69,15 +69,18 @@ func newCalculusValue(value any) (calculusValue, bool) {
 	return calculusValue{nonFinite: number, original: value}, ok
 }
 
-type trapezoidPrefix struct {
-	area             big.Rat
-	positiveInfinity int
-	negativeInfinity int
-	nan              int
-	decimalSegments  int
-	decimalNaNPoints int
-	invalidIndex     int
-	invalidInput     error
+type integralPoint struct {
+	segment      any
+	invalidIndex int
+	invalidInput error
+	nanCount     int
+}
+
+type integralTotal struct {
+	lo, hi                  int
+	values                  aggregations.NumericTotal
+	doubles, decimals       int
+	positive, negative, nan int
 }
 
 func parseWindowCalculus(name string, value any) (*windowCalculus, error) {
@@ -120,9 +123,10 @@ func (s *setWindowFields) computeCalculus(ctx context.Context, part, outputs []*
 		positions[i] = position
 	}
 
-	var integral []trapezoidPrefix
+	var integral []integralPoint
+	total := integralTotal{hi: -1}
 	if out.op == "$integral" {
-		integral, err = spec.integralPrefixes(ctx, part, positions)
+		integral, err = spec.integralPoints(ctx, part, positions)
 		if err != nil {
 			return err
 		}
@@ -145,13 +149,9 @@ func (s *setWindowFields) computeCalculus(ctx context.Context, part, outputs []*
 				if integral[hi].invalidIndex >= lo {
 					return integral[hi].invalidInput
 				}
-				if math.IsNaN(positions[lo].nonFinite) || integral[hi].hasDecimalNaN(integral, lo) {
-					value = math.NaN()
-				} else {
-					value, err = integral[hi].difference(&integral[lo], spec.unitMillis)
-					if err != nil {
-						return err
-					}
+				value, err = total.result(integral, lo, hi, spec.unitMillis)
+				if err != nil {
+					return err
 				}
 			} else {
 				value, err = spec.derivative(part, positions, lo, hi)
@@ -165,152 +165,156 @@ func (s *setWindowFields) computeCalculus(ctx context.Context, part, outputs []*
 	return nil
 }
 
-// integralPrefixes stores finite area and counts of non-finite segments
-// separately. An expired NaN or infinity cannot contaminate later frames.
-func (s *windowCalculus) integralPrefixes(ctx context.Context, part []*types.Document, positions []calculusValue) ([]trapezoidPrefix, error) {
-	prefix := make([]trapezoidPrefix, len(part))
-	var previous calculusValue
-	var previousValid bool
-	var width, area big.Rat
-	half := big.NewRat(1, 2)
+// integralPoints evaluates each input and computes each trapezoid once, using
+// BSON arithmetic at each step. An input error is reported if it enters a frame.
+func (s *windowCalculus) integralPoints(ctx context.Context, part []*types.Document, positions []calculusValue) ([]integralPoint, error) {
+	points := make([]integralPoint, len(part))
+	var previous any
 	invalidIndex := -1
 	var invalidInput error
+	nanCount := 0
+	previousNaN := false
 	for i, doc := range part {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		value, err := operators.EvaluateExpression(s.input, doc)
-		current, valid := newCalculusValue(value)
-		if !windowStatisticsNumeric(value) && err == nil {
+		if err == nil && !windowStatisticsNumeric(value) {
 			err = windowRangeError("$integral input must evaluate to a number")
 		}
-		valid = valid && err == nil
-		if !valid {
+		if err != nil {
 			invalidIndex, invalidInput = i, err
+			value = nil
 		}
-		entry := &prefix[i]
-		entry.invalidIndex, entry.invalidInput = invalidIndex, invalidInput
-		if i != 0 {
-			prior := &prefix[i-1]
-			entry.area.Set(&prior.area)
-			entry.positiveInfinity, entry.negativeInfinity, entry.nan = prior.positiveInfinity, prior.negativeInfinity, prior.nan
-			entry.decimalSegments, entry.decimalNaNPoints = prior.decimalSegments, prior.decimalNaNPoints
-			left, right := positions[i-1], positions[i]
-			if previousValid && valid {
-				if left.isDecimal() || right.isDecimal() || previous.isDecimal() || current.isDecimal() {
-					if err := entry.addDecimalSegment(left, right, previous, current); err != nil {
-						return nil, err
-					}
-				} else if left.exact != nil && right.exact != nil && previous.exact != nil && current.exact != nil {
-					width.Sub(right.exact, left.exact)
-					area.Add(previous.exact, current.exact)
-					area.Mul(&area, &width).Mul(&area, half)
-					entry.area.Add(&entry.area, &area)
-				} else {
-					delta := right.float64() - left.float64()
-					if left.exact != nil && right.exact != nil {
-						width.Sub(right.exact, left.exact)
-						delta, _ = width.Float64()
-					}
-					segment := (previous.float64() + current.float64()) * delta / 2
-					switch {
-					case math.IsNaN(segment):
-						entry.nan++
-					case math.IsInf(segment, 1):
-						entry.positiveInfinity++
-					case math.IsInf(segment, -1):
-						entry.negativeInfinity++
-					}
-				}
+		currentNaN := integralInputNaN(value) || math.IsNaN(positions[i].nonFinite)
+		if currentNaN {
+			nanCount++
+		}
+		point := &points[i]
+		point.invalidIndex, point.invalidInput, point.nanCount = invalidIndex, invalidInput, nanCount
+		if previous != nil && value != nil && !previousNaN && !currentNaN {
+			point.segment, err = integralSegment(positions[i-1].original, positions[i].original, previous, value)
+			if err != nil {
+				return nil, err
 			}
 		}
-		if positions[i].isDecimal() && math.IsNaN(positions[i].nonFinite) || current.isDecimal() && math.IsNaN(current.nonFinite) {
-			entry.decimalNaNPoints++
-		}
-		previous, previousValid = current, valid
+		previous, previousNaN = value, currentNaN
 	}
-	return prefix, nil
+	return points, nil
 }
 
-func (v calculusValue) isDecimal() bool {
-	_, ok := v.original.(types.Decimal128)
-	return ok
-}
-
-func (p *trapezoidPrefix) hasDecimalNaN(prefix []trapezoidPrefix, lo int) bool {
-	return p.decimalNaNPoints > 0 && (lo == 0 || p.decimalNaNPoints > prefix[lo-1].decimalNaNPoints)
-}
-
-func (p *trapezoidPrefix) addDecimalSegment(left, right, previous, current calculusValue) error {
-	if math.IsNaN(left.nonFinite) || math.IsNaN(right.nonFinite) || math.IsNaN(previous.nonFinite) || math.IsNaN(current.nonFinite) {
-		p.nan++
-		return nil
+func integralInputNaN(value any) bool {
+	switch value := value.(type) {
+	case types.Decimal128:
+		return value.IsNaN()
+	case float64:
+		return math.IsNaN(value)
+	default:
+		return false
 	}
-	width, err := windowArithmetic("$subtract", right.original, left.original)
+}
+
+func integralSegment(left, right, previous, current any) (any, error) {
+	width, err := windowArithmetic("$subtract", right, left)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	height, err := windowArithmetic("$add", previous.original, current.original)
+	height, err := windowArithmetic("$add", previous, current)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	area, err := windowArithmetic("$multiply", width, height)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	area, err = windowArithmetic("$divide", area, float64(2))
-	if err != nil {
-		return err
-	}
-	decimal := area.(types.Decimal128)
-	p.decimalSegments++
-	switch {
-	case decimal.IsNaN():
-		p.nan++
-	case decimal.IsInf() > 0:
-		p.positiveInfinity++
-	case decimal.IsInf() < 0:
-		p.negativeInfinity++
-	default:
-		value, _ := new(big.Rat).SetString(decimal.String())
-		p.area.Add(&p.area, value)
-	}
-	return nil
+	return windowArithmetic("$divide", area, float64(2))
 }
 
-func (p *trapezoidPrefix) difference(from *trapezoidPrefix, unit int64) (any, error) {
-	positive := p.positiveInfinity != from.positiveInfinity
-	negative := p.negativeInfinity != from.negativeInfinity
-	decimal := p.decimalSegments > from.decimalSegments
-	var special float64
+func (t *integralTotal) update(segment any, sign int) {
+	switch value := segment.(type) {
+	case float64:
+		t.doubles += sign
+		switch {
+		case math.IsNaN(value):
+			t.nan += sign
+		case math.IsInf(value, 1):
+			t.positive += sign
+		case math.IsInf(value, -1):
+			t.negative += sign
+		default:
+			t.values.Add(value * float64(sign))
+		}
+	case types.Decimal128:
+		t.decimals += sign
+		switch {
+		case value.IsNaN():
+			t.nan += sign
+		case value.IsInf() > 0:
+			t.positive += sign
+		case value.IsInf() < 0:
+			t.negative += sign
+		default:
+			if sign < 0 {
+				high, low := value.GetBytes()
+				value = primitive.NewDecimal128(high^(uint64(1)<<63), low)
+			}
+			t.values.Add(value)
+		}
+	}
+}
+
+func (t *integralTotal) result(points []integralPoint, lo, hi int, unit int64) (any, error) {
+	// Frames advance in sort order. Add new trapezoids before removing
+	// expired ones so the Decimal128 running total rounds in window order.
+	for i := max(t.hi+1, lo+1); i <= hi; i++ {
+		t.update(points[i].segment, 1)
+	}
+	for i := t.lo + 1; i <= min(lo, t.hi); i++ {
+		t.update(points[i].segment, -1)
+	}
+	t.lo, t.hi = lo, hi
+
+	before := 0
+	if lo > 0 {
+		before = points[lo-1].nanCount
+	}
+	if points[hi].nanCount > before {
+		return math.NaN(), nil
+	}
+
+	var value any
 	switch {
-	case p.nan != from.nan || positive && negative:
-		special = math.NaN()
-	case positive:
-		special = math.Inf(1)
-	case negative:
-		special = math.Inf(-1)
+	case t.nan > 0 || t.positive > 0 && t.negative > 0:
+		value = math.NaN()
+	case t.positive > 0:
+		value = math.Inf(1)
+	case t.negative > 0:
+		value = math.Inf(-1)
+	case t.doubles == 0 && t.decimals == 0:
+		value = int32(0)
+	default:
+		value = t.values.Sum()
 	}
-	if math.IsNaN(special) || math.IsInf(special, 0) {
-		if decimal {
-			return primitive.ParseDecimal128(strconv.FormatFloat(special, 'g', -1, 64))
+	if number, ok := value.(float64); ok && t.decimals > 0 {
+		decimal, err := operators.DecimalOperand(number)
+		if err != nil {
+			return nil, err
 		}
-		return special, nil
-	}
-	var area big.Rat
-	area.Sub(&p.area, &from.area)
-	if decimal {
-		value, err := windowDecimalRational(&area)
-		if err != nil || unit == 0 {
-			return value, err
+		value, err = primitive.ParseDecimal128(decimal.String())
+		if err != nil {
+			return nil, err
 		}
-		return windowArithmetic("$divide", value, unit)
+	} else if decimal, ok := value.(types.Decimal128); ok && t.decimals == 0 {
+		number, err := operators.DecimalOperand(decimal)
+		if err != nil {
+			return nil, err
+		}
+		value, _ = number.Float64()
 	}
-	if unit != 0 {
-		area.Quo(&area, new(big.Rat).SetInt64(unit))
+	if unit == 0 {
+		return value, nil
 	}
-	result, _ := area.Float64()
-	return result, nil
+	return windowArithmetic("$divide", value, unit)
 }
 
 func (s *windowCalculus) derivative(part []*types.Document, positions []calculusValue, lo, hi int) (any, error) {

@@ -484,7 +484,7 @@ before any document matches.
 | `$indexOfArray`           | ✅     | Returns the first matching position within the requested bounds, or -1. Constant arrays in find and aggregation projections are indexed once for document-dependent searches. |
 | `$indexOfBytes`           | ✅     | Returns the first byte offset. The full match must fit in the requested byte range. Bounds must be nonnegative integral 32-bit values. |
 | `$indexOfCP`              | ✅     | Returns the first code-point offset. The exclusive end bound limits where a match may start. Bounds must be nonnegative integral 32-bit values. Returns error 40095 for a continuation byte at an input code-point boundary. |
-| `$integral`               | ✅️     | In `$setWindowFields`. Accepts Decimal128 sort keys and input values, returning Decimal128 while the frame contains a decimal trapezoid. Mixed inputs can differ from MongoDB in total rounding and decimal exponent. |
+| `$integral`               | ✅️     | In `$setWindowFields`. Accepts Decimal128 sort keys and input values, returning Decimal128 while the frame contains a decimal trapezoid. With mixed inputs, each trapezoid uses BSON numeric promotion and the window total accumulates double and Decimal128 contributions separately. |
 | `$isArray`                | ✅     | Supported |
 | `$isNumber`               | ✅     | Recognizes BSON Decimal128 as numeric. |
 | `$isoDayOfWeek`           | ✅     | Supported |

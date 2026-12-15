@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Match MongoDB's `$integral` rounding and Decimal128 exponent in mixed
+  numeric windows. Compute trapezoids with BSON arithmetic and maintain a
+  running total as segments enter and leave the frame.
+
 - Reject an empty `sortBy` in `$top`, `$bottom`, `$topN`, and `$bottomN`
   accumulators with the MongoDB 8.3 error.
 
