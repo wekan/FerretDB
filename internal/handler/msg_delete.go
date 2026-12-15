@@ -24,6 +24,7 @@ import (
 
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/handler/common"
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/stages"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
@@ -43,6 +44,11 @@ func (h *Handler) MsgDelete(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 	params, err := common.GetDeleteParams(document, h.L)
 	if err != nil {
 		return nil, lazyerrors.Error(err)
+	}
+
+	vars, err := writeCommandBindings(document, params.Let)
+	if err != nil {
+		return nil, err
 	}
 
 	db, err := h.b.Database(params.DB)
@@ -70,7 +76,13 @@ func (h *Handler) MsgDelete(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 
 	for i, p := range params.Deletes {
 		var d int32
-		d, err = h.execDelete(connCtx, c, &p)
+		var err error
+		if vars.Len() != 0 {
+			p.Filter, err = stages.BindQueryExpressions(p.Filter, vars)
+		}
+		if err == nil {
+			d, err = h.execDelete(connCtx, c, &p)
+		}
 
 		deleted += d
 

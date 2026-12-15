@@ -16,6 +16,7 @@ package integration
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/bson"
@@ -305,4 +306,80 @@ func TestUpdatePipelineVariables(t *testing.T) {
 	)
 	require.Error(t, err)
 	require.Equal(t, int32(9), read("untouched")["score"])
+}
+
+func TestUpdateSystemNow(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	past := time.Date(2000, time.January, 1, 0, 0, 0, 0, time.UTC)
+	future := time.Date(2300, time.January, 1, 0, 0, 0, 0, time.UTC)
+	_, err := collection.InsertMany(ctx, []any{
+		bson.D{{"_id", 1}, {"date", past}, {"tag", "$$NOW"}},
+		bson.D{{"_id", 2}, {"date", past}, {"tag", "$$NOW"}},
+		bson.D{{"_id", 3}, {"date", past}, {"tag", "$$NOW"}},
+		bson.D{{"_id", 4}, {"date", future}, {"tag", "$$NOW"}},
+	})
+	require.NoError(t, err)
+
+	type row struct {
+		ID      int `bson:"_id"`
+		First   time.Time
+		Second  time.Time
+		Literal string
+	}
+	pipeline := mongo.Pipeline{
+		{{"$set", bson.M{"first": "$$NOW", "literal": bson.M{"$literal": "$$NOW"}}}},
+		{{"$addFields", bson.M{"second": "$$NOW"}}},
+	}
+	dateFilter := bson.M{"$lte": bson.A{"$date", "$$NOW"}}
+	command := bson.D{
+		{"update", collection.Name()}, {"let", bson.M{"split": 2}},
+		{"updates", bson.A{
+			bson.M{"q": bson.M{"tag": "$$NOW", "$expr": bson.M{"$and": bson.A{dateFilter, bson.M{"$lte": bson.A{"$_id", "$$split"}}}}}, "u": pipeline, "multi": true},
+			bson.M{"q": bson.M{"tag": "$$NOW", "$expr": bson.M{"$and": bson.A{dateFilter, bson.M{"$gt": bson.A{"$_id", "$$split"}}}}}, "u": pipeline, "multi": true},
+		}},
+	}
+	var result struct {
+		Modified int      `bson:"nModified"`
+		Errors   []bson.M `bson:"writeErrors"`
+	}
+	require.NoError(t, collection.Database().RunCommand(ctx, command).Decode(&result))
+	require.Empty(t, result.Errors)
+	require.Equal(t, 3, result.Modified)
+
+	cursor, err := collection.Find(ctx, bson.M{}, options.Find().SetSort(bson.D{{"_id", 1}}))
+	require.NoError(t, err)
+	var rows []row
+	require.NoError(t, cursor.All(ctx, &rows))
+	require.Len(t, rows, 4)
+	require.False(t, rows[0].First.IsZero())
+	for _, got := range rows[:3] {
+		require.Equal(t, rows[0].First, got.First)
+		require.Equal(t, got.First, got.Second)
+		require.Equal(t, "$$NOW", got.Literal)
+	}
+	require.True(t, rows[3].First.IsZero())
+
+	var modified row
+	require.NoError(t, collection.FindOneAndUpdate(ctx, bson.M{"_id": 2, "$expr": dateFilter}, pipeline,
+		options.FindOneAndUpdate().SetReturnDocument(options.After)).Decode(&modified))
+	require.Equal(t, 2, modified.ID)
+	require.False(t, modified.First.IsZero())
+	require.Equal(t, modified.First, modified.Second)
+	require.Equal(t, "$$NOW", modified.Literal)
+
+	command = bson.D{
+		{"delete", collection.Name()}, {"let", bson.M{"target": 3}},
+		{"deletes", bson.A{bson.M{
+			"q": bson.M{"tag": "$$NOW", "$expr": bson.M{"$and": bson.A{dateFilter, bson.M{"$eq": bson.A{"$_id", "$$target"}}}}}, "limit": 1,
+		}}},
+	}
+	var deleted struct {
+		Count  int      `bson:"n"`
+		Errors []bson.M `bson:"writeErrors"`
+	}
+	require.NoError(t, collection.Database().RunCommand(ctx, command).Decode(&deleted))
+	require.Empty(t, deleted.Errors)
+	require.Equal(t, 1, deleted.Count)
+	require.ErrorIs(t, collection.FindOne(ctx, bson.M{"_id": 3}).Err(), mongo.ErrNoDocuments)
 }

@@ -6,6 +6,12 @@
 
 ### Added
 
+- **Use `$$NOW` in write commands.** The `update`, `findAndModify`, and
+  `delete` commands share one timestamp across `$expr` filters and update
+  pipelines, including batched writes. The `delete` command also accepts
+  command-level `let` bindings in its expression filters.
+  by @xet7. Thanks to xet7.
+
 - **Use `$$NOW` in aggregation pipelines.** The top-level pipeline and
   nested stages such as `$lookup`, `$unionWith`, and `$facet` share one
   BSON datetime through all cursor batches.

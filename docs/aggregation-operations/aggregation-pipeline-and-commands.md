@@ -72,6 +72,22 @@ In a `find` command, `$$NOW` returns the same BSON datetime in the
 including across `getMore` calls. MongoDB 8.0.40 reports an error for
 `$$NOW` in a command `let` initializer, and FerretDB matches that behavior.
 
+## Timestamps in write commands
+
+Use `$$NOW` in `$expr` filters for `update`, `findAndModify`, and `delete`,
+and in update pipelines. All operations in a single write command share one
+BSON datetime.
+
+```js
+db.sales.updateMany(
+  { $expr: { $lte: ['$saleDate', '$$NOW'] } },
+  [{ $set: { reviewedAt: '$$NOW' } }]
+)
+```
+
+The `delete` command also accepts command-level `let` bindings for its
+`$expr` filters.
+
 ## Aggregation pipelines
 
 In an aggregation pipeline, `$$NOW` is set once for the command.
