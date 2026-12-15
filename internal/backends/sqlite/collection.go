@@ -255,6 +255,17 @@ func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllPa
 		return nil, backends.NewError(backends.ErrorCodeCollectionDoesNotExist, nil)
 	}
 
+	// Validate the full batch before writing any measurement. The insert handler
+	// can then retry individual documents to report their original write indexes.
+	if opts := meta.Settings.TimeSeries; opts != (backends.TimeSeriesOptions{}) {
+		for _, doc := range params.Docs {
+			value, _ := doc.Get(opts.TimeField)
+			if _, ok := value.(time.Time); !ok {
+				return nil, &backends.InvalidTimeSeriesMeasurementError{TimeField: opts.TimeField}
+			}
+		}
+	}
+
 	err = db.InTransaction(ctx, func(tx *fsql.Tx) error {
 		batchSize := c.r.BatchSize
 		if batchSize < 1 {

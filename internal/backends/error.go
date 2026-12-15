@@ -76,6 +76,15 @@ func (err *Error) Error() string {
 	return fmt.Sprintf("%s: %v", err.code, err.err)
 }
 
+// InvalidTimeSeriesMeasurementError denotes a missing or non-date measurement time.
+type InvalidTimeSeriesMeasurementError struct {
+	TimeField string
+}
+
+func (err *InvalidTimeSeriesMeasurementError) Error() string {
+	return fmt.Sprintf("'%s' must be present and contain a valid BSON UTC datetime value", err.TimeField)
+}
+
 // ErrorCodeIs returns true if err is *Error with one of the given error codes.
 //
 // At least one error code must be given.

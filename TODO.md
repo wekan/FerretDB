@@ -84,9 +84,10 @@ newest push, and the platforms each test image publishes from its registry.
   through role-based privileges and implement persistent `$listSessions`.
 - **Time-series collections:** SQLite can persist time-series options in its
   collection catalog. The `create` handler validates the `timeseries`
-  subdocument. Enable time-series creation and metadata reporting,
-  enforce measurement field and write rules, and add retention, time-aware storage
-  and indexes. Verify collection metadata and query behavior against MongoDB.
+  subdocument, and SQLite validates BSON date values on insert. Enable
+  time-series creation and metadata reporting, support duplicate measurement
+  IDs and time-series write rules, and add retention, time-aware storage and
+  indexes. Verify collection metadata and query behavior against MongoDB.
 - **Multi-document transactions:** bind logical sessions to backend
   transactions. Cover commit, abort, isolation, retries and failure recovery
   on the storage backends.

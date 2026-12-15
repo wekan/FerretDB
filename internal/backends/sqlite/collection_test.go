@@ -72,6 +72,54 @@ func TestCollectionDiscoveryErrors(t *testing.T) {
 	require.Zero(t, result.Count)
 }
 
+func TestTimeSeriesMeasurementValidation(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Ctx(t)
+	sp, err := state.NewProvider("")
+	require.NoError(t, err)
+	r, err := metadata.NewRegistry(testutil.TestSQLiteURI(t, ""), 1, testutil.Logger(t), sp)
+	require.NoError(t, err)
+	t.Cleanup(r.Close)
+
+	dbName := testutil.DatabaseName(t)
+	created, err := r.CollectionCreate(ctx, &metadata.CollectionCreateParams{
+		DBName: dbName, Name: "measurements",
+		TimeSeries: backends.TimeSeriesOptions{
+			TimeField: "t", Granularity: "seconds", BucketMaxSpanSeconds: 3600, ExpireAfterSeconds: -1,
+		},
+	})
+	require.NoError(t, err)
+	require.True(t, created)
+
+	c := newCollection(r, dbName, "measurements")
+	valid := must.NotFail(types.NewDocument("_id", int32(1), "t", time.UnixMilli(-1).UTC()))
+	for _, invalid := range []*types.Document{
+		must.NotFail(types.NewDocument("_id", int32(2))),
+		must.NotFail(types.NewDocument("_id", int32(2), "t", int64(1700000000000))),
+		must.NotFail(types.NewDocument("_id", int32(2), "t", types.Null)),
+		must.NotFail(types.NewDocument("_id", int32(2), "t", must.NotFail(types.NewArray(time.UnixMilli(0).UTC())))),
+	} {
+		_, err = c.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{valid, invalid}})
+		var measurementErr *backends.InvalidTimeSeriesMeasurementError
+		require.ErrorAs(t, err, &measurementErr)
+		require.Equal(t, "'t' must be present and contain a valid BSON UTC datetime value", measurementErr.Error())
+
+		count, err := c.CountAll(ctx, &backends.CountAllParams{})
+		require.NoError(t, err)
+		require.Zero(t, count.Count)
+	}
+
+	_, err = c.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{
+		valid,
+		must.NotFail(types.NewDocument("_id", int32(2), "t", time.UnixMilli(math.MinInt64).UTC())),
+		must.NotFail(types.NewDocument("_id", int32(3), "t", time.UnixMilli(math.MaxInt64).UTC())),
+	}})
+	require.NoError(t, err)
+	count, err := c.CountAll(ctx, &backends.CountAllParams{})
+	require.NoError(t, err)
+	require.EqualValues(t, 3, count.Count)
+}
+
 func TestCappedCollectionInsertAllQueryExplain(t *testing.T) {
 	// remove this test
 	// TODO https://github.com/FerretDB/FerretDB/issues/3181

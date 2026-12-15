@@ -180,10 +180,14 @@ func (h *Handler) MsgInsert(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 
 			var writeError mongo.WriteError
 			var commandErr *handlererrors.CommandError
+			var measurementErr *backends.InvalidTimeSeriesMeasurementError
 			switch {
 			case backends.ErrorCodeIs(err, backends.ErrorCodeInsertDuplicateID):
 				writeError.Code = int(handlererrors.ErrDuplicateKeyInsert)
 				writeError.Message = fmt.Sprintf(`E11000 duplicate key error collection: %s.%s`, params.DB, params.Collection)
+			case errors.As(err, &measurementErr):
+				writeError.Code = int(handlererrors.ErrBadValue)
+				writeError.Message = measurementErr.Error()
 			case errors.As(err, &commandErr) && commandErr.Code() == handlererrors.ErrHashedIndexArray:
 				writeError.Code = int(commandErr.Code())
 				writeError.Message = commandErr.Err().Error()
