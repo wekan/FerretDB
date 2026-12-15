@@ -6,6 +6,12 @@
 
 ### Fixed 🐛
 
+- **Reject invalid find projection combinations.** Multiple positional
+  paths, mixing positional projection with `$elemMatch`, and overlapping
+  projection paths now return MongoDB's error codes. A literal field name
+  ending in `$` can still be excluded.
+  by @xet7. Thanks to xet7.
+
 - **Use the query's array match index in positional updates.** The original
   positional `$` can use an index supplied by a different array, just
   like a positional find projection. Conflicts are detected after the

@@ -295,3 +295,39 @@ func TestQueryProjectionSuccess(t *testing.T) {
 		})
 	}
 }
+
+func TestQueryProjectionValidationCombinations(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	elemMatch := bson.M{"$elemMatch": bson.M{"$gt": 0}}
+	for _, tc := range []struct {
+		name       string
+		projection bson.D
+		code       int32
+		message    string
+	}{
+		{"MultiplePositional", bson.D{{"arr.$", 1}, {"other.$", 1}}, 31276, "Cannot specify more than one positional projection per query."},
+		{"ElemMatchAfterPositional", bson.D{{"arr.$", 1}, {"other", elemMatch}}, 31255, "Cannot specify positional operator and $elemMatch."},
+		{"PositionalAfterElemMatch", bson.D{{"other", elemMatch}, {"arr.$", 1}}, 31256, "Cannot specify positional operator and $elemMatch."},
+		{"ExpressionOnPositional", bson.D{{"arr.$", bson.M{"$slice": 1}}}, 31271, "positional projection cannot be used with an expression or sub object"},
+		{"SameTarget", bson.D{{"arr", 1}, {"arr.$", 1}}, 31250, "Path collision at arr"},
+		{"SameTargetReverse", bson.D{{"arr.$", 1}, {"arr", 1}}, 31250, "Path collision at arr"},
+		{"ParentFirst", bson.D{{"a.b", 1}, {"a.b.c", 1}}, 31249, "Path collision at a.b.c remaining portion b.c"},
+		{"ChildFirst", bson.D{{"a.b.c", 1}, {"a.b", 1}}, 31250, "Path collision at a.b"},
+		{"InvalidElemMatch", bson.D{{"other", bson.M{"$elemMatch": 1}}}, 31274, "elemMatch: Invalid argument, object required, but got int"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := collection.Find(ctx, bson.M{"arr": 1}, options.Find().SetProjection(tc.projection))
+			var commandErr mongo.CommandError
+			require.ErrorAs(t, err, &commandErr)
+			require.Equal(t, tc.code, commandErr.Code)
+			require.Equal(t, tc.message, commandErr.Message)
+		})
+	}
+
+	_, err := collection.InsertOne(ctx, bson.D{{"_id", 1}, {"keep", 1}, {"drop$part", 1}, {"literal$", 2}})
+	require.NoError(t, err)
+	var got bson.D
+	require.NoError(t, collection.FindOne(ctx, bson.M{"_id": 1}, options.FindOne().SetProjection(bson.D{{"drop$part", 0}, {"literal$", 0}})).Decode(&got))
+	require.Equal(t, bson.D{{"_id", int32(1)}, {"keep", int32(1)}}, got)
+}

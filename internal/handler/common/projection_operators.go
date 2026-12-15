@@ -91,7 +91,7 @@ func validateProjectionOperator(operator string, arg any) error {
 		condition, ok := arg.(*types.Document)
 		if !ok {
 			return handlererrors.NewCommandErrorMsgWithArgument(
-				handlererrors.ErrBadValue,
+				handlererrors.ErrElemMatchProjectionArgument,
 				fmt.Sprintf(
 					"elemMatch: Invalid argument, object required, but got %s",
 					handlerparams.AliasFromType(arg),

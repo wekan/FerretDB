@@ -442,4 +442,6 @@ from the query itself. For example, `db.items.find({ scores: { $gte: 3 } },
 { "scores.$": 1 })` returns the score at the matching index. If the query
 gets its index from a different array, the projection uses that same index
 in `scores`. A missing index or an index outside the projected array
-returns an error.
+returns an error. Specify at most one positional path in a projection,
+and use either positional projection or `$elemMatch` in the same query.
+Overlapping paths such as `{ scores: 1, "scores.$": 1 }` are rejected.

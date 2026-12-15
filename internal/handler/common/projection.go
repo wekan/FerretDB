@@ -56,6 +56,26 @@ func ValidateProjection(projection *types.Document) (*types.Document, bool, erro
 	}
 
 	var inclusion *bool
+	var hasPositional, hasElemMatch bool
+	var paths []types.Path
+	recordPath := func(path types.Path) error {
+		err := types.IsConflictPath(paths, path)
+		var pathErr *types.PathError
+		if errors.As(err, &pathErr) {
+			switch pathErr.Code() {
+			case types.ErrPathConflictOverwrite:
+				return handlererrors.NewCommandErrorMsg(handlererrors.ErrUnsetPathOverwrite, "Path collision at "+path.String())
+			case types.ErrPathConflictCollision:
+				return handlererrors.NewCommandErrorMsg(handlererrors.ErrUnsetPathCollision,
+					"Path collision at "+path.String()+" remaining portion "+path.TrimPrefix().String())
+			}
+		}
+		if err != nil {
+			return err
+		}
+		paths = append(paths, path)
+		return nil
+	}
 
 	iter := projection.Iterator()
 	defer iter.Close()
@@ -78,7 +98,7 @@ func ValidateProjection(projection *types.Document) (*types.Document, bool, erro
 			)
 		}
 
-		positionalProjection := strings.HasSuffix(key, "$")
+		positionalProjection := strings.HasSuffix(key, ".$")
 
 		// TODO https://github.com/FerretDB/FerretDB/issues/3127
 		path, err := types.NewPathFromString(key)
@@ -98,8 +118,8 @@ func ValidateProjection(projection *types.Document) (*types.Document, bool, erro
 			)
 		}
 
-		if path.Len() > 1 && strings.Count(path.TrimSuffix().String(), "$") > 1 {
-			// there cannot be more than one positional operator.
+		if parts := path.Slice(); len(parts) > 2 && slices.Contains(parts[1:len(parts)-1], "$") {
+			// there cannot be a positional operator along the path, can only be at the end.
 			return nil, false, handlererrors.NewCommandErrorMsgWithArgument(
 				handlererrors.ErrWrongPositionalOperatorLocation,
 				"Positional projection may only be used at the end, "+
@@ -119,18 +139,6 @@ func ValidateProjection(projection *types.Document) (*types.Document, bool, erro
 			)
 		}
 
-		if path.Len() > 1 && slices.Contains(path.TrimSuffix().Slice(), "$") {
-			// there cannot be a positional operator along the path, can only be at the end.
-			return nil, false, handlererrors.NewCommandErrorMsgWithArgument(
-				handlererrors.ErrWrongPositionalOperatorLocation,
-				"Positional projection may only be used at the end, "+
-					"for example: a.b.$. If the query previously used a form "+
-					"like a.b.$.d, remove the parts following the '$' and "+
-					"the results will be equivalent.",
-				"projection",
-			)
-		}
-
 		for _, k := range path.Slice() {
 			if strings.HasPrefix(k, "$") && k != "$" {
 				// arbitrary `$` cannot exist in the path,
@@ -143,10 +151,33 @@ func ValidateProjection(projection *types.Document) (*types.Document, bool, erro
 			}
 		}
 
+		normalized := path
+		if positionalProjection {
+			normalized = path.TrimSuffix()
+		}
+		if _, expression := value.(*types.Document); !expression {
+			// Positional inclusions and ordinary inclusions share the same target path.
+			if positionalProjection && hasPositional {
+				return nil, false, handlererrors.NewCommandErrorMsg(handlererrors.ErrMultiplePositionalProjections,
+					"Cannot specify more than one positional projection per query.")
+			}
+			if positionalProjection && hasElemMatch {
+				return nil, false, handlererrors.NewCommandErrorMsg(handlererrors.ErrPositionalAfterElemMatch,
+					"Cannot specify positional operator and $elemMatch.")
+			}
+			if err := recordPath(normalized); err != nil {
+				return nil, false, err
+			}
+		}
+
 		var inclusionField bool
 
 		switch value := value.(type) {
 		case *types.Document:
+			if positionalProjection {
+				return nil, false, handlererrors.NewCommandErrorMsg(handlererrors.ErrPositionalProjectionExpression,
+					"positional projection cannot be used with an expression or sub object")
+			}
 			operator, arg, err := projectionOperator(value)
 			if err != nil {
 				return nil, false, err
@@ -156,6 +187,21 @@ func ValidateProjection(projection *types.Document) (*types.Document, bool, erro
 				return nil, false, err
 			}
 
+			if operator == projectionElemMatch {
+				if hasPositional {
+					return nil, false, handlererrors.NewCommandErrorMsg(handlererrors.ErrElemMatchAfterPositional,
+						"Cannot specify positional operator and $elemMatch.")
+				}
+				if path.Len() != 1 {
+					return nil, false, handlererrors.NewCommandErrorMsg(handlererrors.ErrNestedElemMatchProjection,
+						"Cannot use $elemMatch projection on a nested field.")
+				}
+				hasElemMatch = true
+			}
+
+			if err := recordPath(path); err != nil {
+				return nil, false, err
+			}
 			validated.Set(key, value)
 
 			if operator == projectionSlice || operator == projectionMeta {
@@ -169,10 +215,6 @@ func ValidateProjection(projection *types.Document) (*types.Document, bool, erro
 				continue
 			}
 
-			if path.Len() != 1 {
-				return nil, false, handlererrors.NewCommandErrorMsg(
-					handlererrors.ErrNestedElemMatchProjection, "Cannot use $elemMatch projection on a nested field.")
-			}
 			// `$elemMatch` names a field to keep, which is an inclusion.
 			inclusionField = true
 
@@ -211,6 +253,8 @@ func ValidateProjection(projection *types.Document) (*types.Document, bool, erro
 				"projection",
 			)
 		}
+
+		hasPositional = hasPositional || positionalProjection
 
 		// if inclusion is nil we are processing the first field
 		if inclusion == nil {
