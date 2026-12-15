@@ -2283,3 +2283,34 @@ func TestAggregateMergeObjectsEvaluationOrder(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateMergeObjectsBucketInvalid(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.D{{"key", 1}, {"patch", 2}})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		stage  string
+		option bson.E
+		code   int32
+	}{
+		{"$bucket", bson.E{Key: "boundaries", Value: bson.A{0, 3}}, 5911200},
+		{"$bucketAuto", bson.E{Key: "buckets", Value: 1}, 8745900},
+	} {
+		t.Run(tc.stage, func(t *testing.T) {
+			pipeline := bson.A{bson.D{{tc.stage, bson.D{
+				{"groupBy", "$key"},
+				tc.option,
+				{"output", bson.D{{"result", bson.D{{"$mergeObjects", "$patch"}}}}},
+			}}}}
+			cursor, err := collection.Aggregate(ctx, pipeline)
+			if err == nil {
+				var rows []bson.D
+				err = cursor.All(ctx, &rows)
+			}
+			var cmdErr mongo.CommandError
+			require.ErrorAs(t, err, &cmdErr)
+			require.Equal(t, tc.code, cmdErr.Code)
+		})
+	}
+}

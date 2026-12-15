@@ -5,7 +5,8 @@
 ## Upcoming FerretDB release
 
 - Report MongoDB error 40400 for invalid `$mergeObjects` expressions
-  and error 5911200 for invalid inputs in grouped accumulations. Verify
+  and error 5911200 for invalid inputs in `$group` and `$bucket`.
+  Invalid inputs in `$bucketAuto` return error 8745900. Verify
   error 40400 for document and range windows against MongoDB 8.3.
   Verify that expression evaluation and validation proceed from left to right.
 

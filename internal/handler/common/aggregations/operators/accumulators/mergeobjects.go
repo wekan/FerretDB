@@ -18,16 +18,22 @@ import (
 	"errors"
 
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
+	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
 )
 
 type mergeObjects struct {
-	input any
+	input            any
+	invalidInputCode handlererrors.ErrorCode
 }
 
-func newMergeObjects(args ...any) (Accumulator, error) {
-	return &mergeObjects{input: args[0]}, nil
+func newMergeObjects(stage string, input any) *mergeObjects {
+	code := handlererrors.ErrorCode(5911200)
+	if stage == "$bucketAuto" {
+		code = 8745900
+	}
+	return &mergeObjects{input: input, invalidInputCode: code}
 }
 
 func (m *mergeObjects) Accumulate(iter types.DocumentsIterator) (any, error) {
@@ -45,7 +51,7 @@ func (m *mergeObjects) Accumulate(iter types.DocumentsIterator) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		if err := operators.MergeObjectInto(result, value, 5911200); err != nil {
+		if err := operators.MergeObjectInto(result, value, m.invalidInputCode); err != nil {
 			return nil, err
 		}
 	}
