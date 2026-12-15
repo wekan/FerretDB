@@ -54,8 +54,8 @@ newest push, and the platforms each test image publishes from its registry.
   Extend atomic recording to the other backends and
   verify Meteor reconnects on supported hosted backends.
 - **Operation listing parity:** support idle transaction sessions, cross-user access through
-  the `inprog` and `killop` privileges, and make CPU-bound stages respond
-  promptly to operation cancellation.
+  the `inprog` and `killop` privileges, and add cancellation checks to the remaining
+  long-running expression and window loops.
 - **Session listing parity:** authorize cross-user `$listLocalSessions`
   through role-based privileges and implement persistent `$listSessions`.
 - **Multi-document transactions:** bind logical sessions to backend

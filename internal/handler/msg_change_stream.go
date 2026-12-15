@@ -533,14 +533,11 @@ func (c *changeStreamCursor) event(ctx context.Context, record backends.ChangeRe
 	defer closer.Close()
 	iter := iterator.Values(iterator.ForSlice([]*types.Document{event}))
 	closer.Add(iter)
-	for _, s := range c.options.pipeline {
-		var err error
-		iter, err = s.Process(ctx, iter, closer)
-		if err != nil {
-			return nil, err
-		}
+	iter, err := aggregations.ProcessPipeline(ctx, iter, closer, c.options.pipeline)
+	if err != nil {
+		return nil, err
 	}
-	_, event, err := iter.Next()
+	_, event, err = iter.Next()
 	if errors.Is(err, iterator.ErrIteratorDone) {
 		return nil, nil
 	}

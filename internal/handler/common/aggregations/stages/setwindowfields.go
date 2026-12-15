@@ -571,7 +571,7 @@ func (s *setWindowFields) Process(ctx context.Context, iter types.DocumentsItera
 		docs = append(docs, doc.DeepCopy())
 	}
 
-	partitions, err := s.partition(docs)
+	partitions, err := s.partition(ctx, docs)
 	if err != nil {
 		return nil, err
 	}
@@ -580,7 +580,7 @@ func (s *setWindowFields) Process(ctx context.Context, iter types.DocumentsItera
 
 	for _, part := range partitions {
 		if s.sortBy != nil {
-			if err = common.SortDocuments(part, s.sortBy); err != nil {
+			if err = common.SortDocuments(ctx, part, s.sortBy); err != nil {
 				return nil, lazyerrors.Error(err)
 			}
 		}
@@ -600,22 +600,25 @@ func (s *setWindowFields) Process(ctx context.Context, iter types.DocumentsItera
 
 // partition splits documents into partitions keyed by the evaluated partitionBy value,
 // preserving the first-seen order of partitions.
-func (s *setWindowFields) partition(docs []*types.Document) ([][]*types.Document, error) {
+func (s *setWindowFields) partition(ctx context.Context, docs []*types.Document) ([][]*types.Document, error) {
 	if s.partitionBy == nil {
 		return [][]*types.Document{docs}, nil
 	}
 
-	return partitionDocuments(docs, func(doc *types.Document) (any, error) {
+	return partitionDocuments(ctx, docs, func(doc *types.Document) (any, error) {
 		key, _ := evaluateOperand(s.partitionBy, doc)
 		return key, nil
 	})
 }
 
-func partitionDocuments(docs []*types.Document, keyFor func(*types.Document) (any, error)) ([][]*types.Document, error) {
+func partitionDocuments(ctx context.Context, docs []*types.Document, keyFor func(*types.Document) (any, error)) ([][]*types.Document, error) {
 	var keys []any
 	var parts [][]*types.Document
 
 	for _, doc := range docs {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		key, err := keyFor(doc)
 		if err != nil {
 			return nil, err
@@ -688,7 +691,7 @@ func (s *setWindowFields) computePartition(ctx context.Context, part []*types.Do
 			}
 
 		default:
-			if err := s.computeAccumulator(part, outputs, out); err != nil {
+			if err := s.computeAccumulator(ctx, part, outputs, out); err != nil {
 				return err
 			}
 		}
@@ -838,13 +841,16 @@ func computeWindowMergeObjects(part, outputs []*types.Document, out windowOutput
 
 // computeAccumulator computes a window accumulator (over the default or documents window)
 // for a sorted partition.
-func (s *setWindowFields) computeAccumulator(part, outputs []*types.Document, out windowOutput) error {
+func (s *setWindowFields) computeAccumulator(ctx context.Context, part, outputs []*types.Document, out windowOutput) error {
 	sortValues, err := frameSortValues(part, out.window)
 	if err != nil {
 		return err
 	}
 	var fullPartition any
 	for i := range part {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		lo, hi, err := frameBounds(i, len(part), out.window, sortValues)
 		if err != nil {
 			return err

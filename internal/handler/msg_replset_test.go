@@ -23,6 +23,7 @@ import (
 
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/backends/sqlite"
+	"github.com/FerretDB/FerretDB/internal/clientconn/conninfo"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/must"
 	"github.com/FerretDB/FerretDB/internal/util/state"
@@ -44,7 +45,7 @@ func newReplSetTestHandler(replSet string) *Handler {
 // single-node-primary replica-set identity Meteor's driver needs to accept the
 // server as PRIMARY and start OpLog tailing (#6480/#6481).
 func TestHelloReplicaSetFields(t *testing.T) {
-	ctx := context.Background()
+	ctx := conninfo.Ctx(context.Background(), conninfo.New())
 
 	t.Run("PrimaryFieldsWhenReplSetConfigured", func(t *testing.T) {
 		h := newReplSetTestHandler("rs0")

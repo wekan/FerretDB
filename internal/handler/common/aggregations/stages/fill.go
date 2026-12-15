@@ -179,7 +179,7 @@ func (f *fill) Process(ctx context.Context, iter types.DocumentsIterator, closer
 	if err != nil {
 		return nil, err
 	}
-	partitions, err := partitionDocuments(docs, f.partitionKey)
+	partitions, err := partitionDocuments(ctx, docs, f.partitionKey)
 	if err != nil {
 		return nil, err
 	}
@@ -189,7 +189,7 @@ func (f *fill) Process(ctx context.Context, iter types.DocumentsIterator, closer
 			return nil, err
 		}
 		if f.sortBy.Len() != 0 {
-			if err = common.SortDocuments(partition, f.sortBy); err != nil {
+			if err = common.SortDocuments(ctx, partition, f.sortBy); err != nil {
 				return nil, err
 			}
 		}

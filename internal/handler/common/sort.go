@@ -15,6 +15,7 @@
 package common
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sort"
@@ -30,7 +31,10 @@ import (
 // SortDocuments sorts given documents in place according to the given sorting conditions.
 //
 // If sort path is invalid, it returns a possibly wrapped types.PathError.
-func SortDocuments(docs []*types.Document, sortDoc *types.Document) error {
+func SortDocuments(ctx context.Context, docs []*types.Document, sortDoc *types.Document) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	sortFuncs, err := makeSortFuncs(sortDoc)
 	if err != nil {
 		return err
@@ -39,10 +43,10 @@ func SortDocuments(docs []*types.Document, sortDoc *types.Document) error {
 		return nil
 	}
 
-	sorter := &docsSorter{docs: docs, sorts: sortFuncs}
+	sorter := &docsSorter{ctx: ctx, docs: docs, sorts: sortFuncs}
 	sort.Sort(sorter)
 
-	return nil
+	return ctx.Err()
 }
 
 // makeSortFuncs validates sortDoc and returns its document comparators without
@@ -191,6 +195,7 @@ func lessFunc(sortPath types.Path, sortType types.SortType) func(a, b *types.Doc
 type sortFunc func(a, b *types.Document) bool
 
 type docsSorter struct {
+	ctx   context.Context
 	docs  []*types.Document
 	sorts []sortFunc
 }
@@ -204,6 +209,9 @@ func (ds *docsSorter) Swap(i, j int) {
 }
 
 func (ds *docsSorter) Less(i, j int) bool {
+	if ds.ctx.Err() != nil {
+		return false
+	}
 	p, q := ds.docs[i], ds.docs[j]
 	// Try all but the last comparison.
 	var k int

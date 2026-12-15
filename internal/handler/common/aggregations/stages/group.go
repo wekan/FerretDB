@@ -126,6 +126,9 @@ func (g *group) Process(ctx context.Context, iter types.DocumentsIterator, close
 	var res []*types.Document
 
 	for _, groupedDocument := range groupedDocuments {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		doc := must.NotFail(types.NewDocument("_id", groupedDocument.groupID))
 
 		for _, accumulation := range g.groupBy {
@@ -135,7 +138,7 @@ func (g *group) Process(ctx context.Context, iter types.DocumentsIterator, close
 			// stage saw an empty group: {$avg, $min, $max} answered $min and $max
 			// null, and {$first, $last, $push} answered $last null and $push [].
 			groupIter := iterator.Values(iterator.ForSlice(groupedDocument.documents))
-			out, err := accumulators.AccumulateGroup(accumulation.accumulator, groupIter, groupedDocument.groupID)
+			out, err := accumulators.AccumulateGroup(accumulation.accumulator, iterator.WithContext(ctx, groupIter), groupedDocument.groupID)
 			groupIter.Close()
 
 			if err != nil {

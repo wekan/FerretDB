@@ -15,6 +15,7 @@
 package handler
 
 import (
+	"context"
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -41,7 +42,7 @@ func TestNaturalFindRemainsLazy(t *testing.T) {
 			closer := iterator.NewMultiCloser()
 			defer closer.Close()
 			h := &Handler{NewOpts: &NewOpts{DisablePushdown: disabled}}
-			result, err := h.makeFindIter(input, closer, &common.FindParams{
+			result, err := h.makeFindIter(context.Background(), input, closer, &common.FindParams{
 				Filter: must.NotFail(types.NewDocument("matches", true)),
 				Sort:   must.NotFail(types.NewDocument("$natural", int64(-1))), Limit: 1,
 			}, false)

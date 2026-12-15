@@ -129,6 +129,12 @@
 
 ### Fixed 🐛
 
+- **Honor cancellation during local query processing.** Stop reading pipeline
+  input and discard interrupted sorts when an operation is canceled. Check
+  cancellation during nested pipelines, group accumulation, lookup joins,
+  partitioning, and windowed accumulation.
+  by @xet7. Thanks to xet7.
+
 - **Match MongoDB 8.0 `$sample` size handling.** Truncate fractional sizes,
   retain large BSON longs, and reject invalid options with matching error
   codes. Use reservoir sampling to retain at most the requested number of

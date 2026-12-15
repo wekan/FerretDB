@@ -331,7 +331,7 @@ func (p *foreignPipeline) run(ctx context.Context, docs []*types.Document, vars 
 		}
 
 		var err error
-		iter, err = stage.Process(ctx, iter, closer)
+		iter, err = aggregations.ProcessPipeline(ctx, iter, closer, []aggregations.Stage{stage})
 		if err != nil {
 			return nil, err
 		}

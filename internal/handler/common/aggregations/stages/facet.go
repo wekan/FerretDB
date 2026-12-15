@@ -156,16 +156,18 @@ func (f *facet) Process(ctx context.Context, iter types.DocumentsIterator, close
 		// another sub-pipeline (or the shared buffer).
 		input := make([]*types.Document, len(docs))
 		for i, doc := range docs {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			input[i] = doc.DeepCopy()
 		}
 
 		subIter := iterator.Values(iterator.ForSlice(input))
 		closer.Add(subIter)
 
-		for _, s := range field.stages {
-			if subIter, err = s.Process(ctx, subIter, closer); err != nil {
-				return nil, err
-			}
+		subIter, err := aggregations.ProcessPipeline(ctx, subIter, closer, field.stages)
+		if err != nil {
+			return nil, err
 		}
 
 		out, err := iterator.ConsumeValues(subIter)

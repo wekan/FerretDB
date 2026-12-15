@@ -210,6 +210,9 @@ func (u *UnionWith) Process(ctx context.Context, iter types.DocumentsIterator, c
 			// A sub-pipeline can mutate documents, so copy the injected slice's values.
 			unionDocs := make([]*types.Document, len(u.fromDocs))
 			for i, doc := range u.fromDocs {
+				if err := ctx.Err(); err != nil {
+					return nil, err
+				}
 				unionDocs[i] = doc.DeepCopy()
 			}
 			if len(u.pipeline) == 0 {
@@ -219,11 +222,9 @@ func (u *UnionWith) Process(ctx context.Context, iter types.DocumentsIterator, c
 			closer.Add(subIter)
 		}
 
-		for _, stage := range u.pipeline {
-			var err error
-			if subIter, err = stage.Process(ctx, subIter, closer); err != nil {
-				return nil, err
-			}
+		subIter, err := aggregations.ProcessPipeline(ctx, subIter, closer, u.pipeline)
+		if err != nil {
+			return nil, err
 		}
 		return iterator.ConsumeValues(subIter)
 	})

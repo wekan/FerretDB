@@ -27,3 +27,19 @@ type Stage interface {
 	// Process applies an aggregate stage on documents from iterator.
 	Process(ctx context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser) (types.DocumentsIterator, error)
 }
+
+// ProcessPipeline runs the stages with cancellation checks at every iterator boundary.
+func ProcessPipeline(ctx context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser, stages []Stage) (types.DocumentsIterator, error) {
+	iter = iterator.WithContext(ctx, iter)
+	for _, stage := range stages {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		next, err := stage.Process(ctx, iter, closer)
+		if err != nil {
+			return nil, err
+		}
+		iter = iterator.WithContext(ctx, next)
+	}
+	return iter, nil
+}

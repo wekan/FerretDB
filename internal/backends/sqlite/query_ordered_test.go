@@ -93,7 +93,7 @@ func sortedBoth(t *testing.T, coll backends.Collection, sortDoc *types.Document,
 	closer := iterator.NewMultiCloser()
 	defer closer.Close()
 
-	iter, err := common.OrderedSortIterator(res.Iter, closer, sortDoc, keep)
+	iter, err := common.OrderedSortIterator(ctx, res.Iter, closer, sortDoc, keep)
 	require.NoError(t, err)
 	db, err = iterator.ConsumeValues(iter)
 	require.NoError(t, err)
@@ -102,7 +102,7 @@ func sortedBoth(t *testing.T, coll backends.Collection, sortDoc *types.Document,
 	require.NoError(t, err)
 	golang, err = iterator.ConsumeValues(res.Iter)
 	require.NoError(t, err)
-	require.NoError(t, common.SortDocuments(golang, sortDoc))
+	require.NoError(t, common.SortDocuments(ctx, golang, sortDoc))
 
 	if keep > 0 && int64(len(db)) > keep {
 		db = db[:keep]

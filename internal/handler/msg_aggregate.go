@@ -704,15 +704,7 @@ func processStagesDocuments(ctx context.Context, closer *iterator.MultiCloser, p
 
 	closer.Add(iter)
 
-	var err error
-
-	for _, s := range p.stages {
-		if iter, err = s.Process(ctx, iter, closer); err != nil {
-			return nil, err
-		}
-	}
-
-	return iter, nil
+	return aggregations.ProcessPipeline(ctx, iter, closer, p.stages)
 }
 
 // stagesStatsParams contains the parameters for processStagesStats.
@@ -835,11 +827,5 @@ func processStagesStats(ctx context.Context, closer *iterator.MultiCloser, p *st
 	iter := iterator.Values(iterator.ForSlice([]*types.Document{doc}))
 	closer.Add(iter)
 
-	for _, s := range p.stages {
-		if iter, err = s.Process(ctx, iter, closer); err != nil {
-			return nil, err
-		}
-	}
-
-	return iter, nil
+	return aggregations.ProcessPipeline(ctx, iter, closer, p.stages)
 }

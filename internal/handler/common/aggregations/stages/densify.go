@@ -224,7 +224,7 @@ func (d *densify) Process(ctx context.Context, iter types.DocumentsIterator, clo
 		docs = append(docs, doc)
 	}
 
-	partitions, err := partitionDocuments(docs, d.partitionKey)
+	partitions, err := partitionDocuments(ctx, docs, d.partitionKey)
 	if err != nil {
 		return nil, err
 	}

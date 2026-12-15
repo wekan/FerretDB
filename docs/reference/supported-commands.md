@@ -688,7 +688,7 @@ Related [issue](https://github.com/FerretDB/FerretDB/issues/1917).
 | `killCursors`                     |                                |                           | ✅     |                                                           |
 |                                   | `cursors`                      |                           | ✅     |                                                           |
 |                                   | `comment`                      |                           | ⚠️     |                                                           |
-| `killOp`                          |                                |                           | ⚠️     | Interrupts active operations owned by the caller. Run against `admin`; the operation ID is reported by `$currentOp`. |
+| `killOp`                          |                                |                           | ⚠️     | Interrupts active operations owned by the caller, including local pipeline scans and sorting. Run against `admin`; the operation ID is reported by `$currentOp`. |
 |                                   | `op`                           |                           | ⚠️     |                                                           |
 |                                   | `comment`                      |                           | ⚠️     |                                                           |
 | `listCollections`                 |                                |                           | ✅     |                                                           |

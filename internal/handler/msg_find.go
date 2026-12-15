@@ -159,7 +159,7 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 	// closer accumulates all things that should be closed / canceled.
 	closer := iterator.NewMultiCloser(iterator.CloserFunc(cancel))
 
-	iter, err := h.makeFindIter(queryRes.Iter, closer, params, queryRes.Ordered)
+	iter, err := h.makeFindIter(ctx, queryRes.Iter, closer, params, queryRes.Ordered)
 	if err != nil {
 		return nil, handleMaxTimeMSError(err, params.MaxTimeMS, "find")
 	}
@@ -428,10 +428,10 @@ func collectDecodeFields(doc *types.Document, fields map[string]struct{}) {
 // ordered says the backend applied the sort (backends.QueryResult.Ordered).
 //
 //nolint:lll // for readability
-func (h *Handler) makeFindIter(iter types.DocumentsIterator, closer *iterator.MultiCloser, params *common.FindParams, ordered bool) (types.DocumentsIterator, error) { //nolint:lll // for readability
+func (h *Handler) makeFindIter(ctx context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser, params *common.FindParams, ordered bool) (types.DocumentsIterator, error) { //nolint:lll // for readability
 	closer.Add(iter)
 
-	iter = common.FilterIterator(iter, closer, params.Filter)
+	iter = common.FilterIterator(iterator.WithContext(ctx, iter), closer, params.Filter)
 
 	// The backend already applies natural order on capped collections. Keep
 	// that stream lazy: reading the newest matching log entry must not decode
@@ -450,11 +450,11 @@ func (h *Handler) makeFindIter(iter types.DocumentsIterator, closer *iterator.Mu
 			keep = params.Skip + params.Limit
 		}
 
-		iter, err = common.OrderedSortIterator(iter, closer, sortDoc, keep)
+		iter, err = common.OrderedSortIterator(ctx, iter, closer, sortDoc, keep)
 	case sortDoc.Len() != 0 && params.Limit > 0 && params.Skip <= math.MaxInt64-params.Limit:
-		iter, err = common.SortLimitIterator(iter, closer, sortDoc, params.Skip+params.Limit)
+		iter, err = common.SortLimitIterator(ctx, iter, closer, sortDoc, params.Skip+params.Limit)
 	default:
-		iter, err = common.SortIterator(iter, closer, sortDoc)
+		iter, err = common.SortIterator(ctx, iter, closer, sortDoc)
 	}
 	if err != nil {
 		closer.Close()

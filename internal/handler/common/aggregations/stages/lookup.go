@@ -145,12 +145,18 @@ func (l *Lookup) Process(ctx context.Context, iter types.DocumentsIterator, clos
 	out := make([]*types.Document, 0, len(docs))
 
 	for _, doc := range docs {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		matched := types.MakeArray(0)
 
 		localValue, hasLocal := getFieldValue(doc, l.localField)
 
 		if hasLocal {
 			for _, fromDoc := range l.fromDocs {
+				if err := ctx.Err(); err != nil {
+					return nil, err
+				}
 				foreignValue, hasForeign := getFieldValue(fromDoc, l.foreignField)
 				if !hasForeign {
 					continue

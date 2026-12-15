@@ -16,6 +16,7 @@ package common
 
 import (
 	"container/heap"
+	"context"
 	"errors"
 	"math"
 	"sort"
@@ -36,18 +37,18 @@ const sortLimitInitialCapacity int64 = 1024
 //
 // Since sorting iterator is impossible, this function fully consumes and closes the underlying iterator,
 // sorts documents in memory and returns a new iterator over the sorted slice.
-func SortIterator(iter types.DocumentsIterator, closer *iterator.MultiCloser, sort *types.Document) (types.DocumentsIterator, error) { //nolint:lll // for readability
+func SortIterator(ctx context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser, sort *types.Document) (types.DocumentsIterator, error) { //nolint:lll // for readability
 	// don't consume all documents if there is no sort
 	if sort.Len() == 0 {
 		return iter, nil
 	}
 
-	docs, err := iterator.ConsumeValues(iter)
+	docs, err := iterator.ConsumeValues(iterator.WithContext(ctx, iter))
 	if err != nil {
 		return nil, lazyerrors.Error(err)
 	}
 
-	if err = SortDocuments(docs, sort); err != nil {
+	if err = SortDocuments(ctx, docs, sort); err != nil {
 		return nil, lazyerrors.Error(err)
 	}
 
@@ -59,9 +60,9 @@ func SortIterator(iter types.DocumentsIterator, closer *iterator.MultiCloser, so
 
 // SortLimitIterator returns the first keep documents in MongoDB sort order.
 // It retains at most keep documents while consuming the filtered stream.
-func SortLimitIterator(iter types.DocumentsIterator, closer *iterator.MultiCloser, sortDoc *types.Document, keep int64) (types.DocumentsIterator, error) { //nolint:lll // arguments document the iterator pipeline
+func SortLimitIterator(ctx context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser, sortDoc *types.Document, keep int64) (types.DocumentsIterator, error) { //nolint:lll // arguments document the iterator pipeline
 	if sortDoc.Len() == 0 || keep <= 0 {
-		return SortIterator(iter, closer, sortDoc)
+		return SortIterator(ctx, iter, closer, sortDoc)
 	}
 
 	sorts, err := makeSortFuncs(sortDoc)
@@ -73,6 +74,9 @@ func SortLimitIterator(iter types.DocumentsIterator, closer *iterator.MultiClose
 	h := &documentsMaxHeap{sorts: sorts, docs: make([]*types.Document, 0, capacity)}
 	heap.Init(h)
 	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		_, doc, nextErr := iter.Next()
 		if nextErr != nil {
 			if errors.Is(nextErr, iterator.ErrIteratorDone) {
@@ -88,7 +92,10 @@ func SortLimitIterator(iter types.DocumentsIterator, closer *iterator.MultiClose
 		}
 	}
 
-	sort.Sort(&docsSorter{docs: h.docs, sorts: sorts})
+	sort.Sort(&docsSorter{ctx: ctx, docs: h.docs, sorts: sorts})
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	res := iterator.Values(iterator.ForSlice(h.docs))
 	closer.Add(res)
 	return res, nil
@@ -119,8 +126,8 @@ func (h *documentsMaxHeap) Pop() any {
 // follows, and the documents stream as they are - a query that keeps ten reads
 // ten, instead of all of them. When it is not, everything is sorted as before.
 // keep is SortLimitIterator's, or 0 for no limit.
-func OrderedSortIterator(iter types.DocumentsIterator, closer *iterator.MultiCloser, sortDoc *types.Document, keep int64) (types.DocumentsIterator, error) { //nolint:lll // arguments document the iterator pipeline
-	_, first, err := iter.Next()
+func OrderedSortIterator(ctx context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser, sortDoc *types.Document, keep int64) (types.DocumentsIterator, error) { //nolint:lll // arguments document the iterator pipeline
+	_, first, err := iterator.WithContext(ctx, iter).Next()
 	if err != nil {
 		if errors.Is(err, iterator.ErrIteratorDone) {
 			res := iterator.Values(iterator.ForSlice([]*types.Document{}))
@@ -150,10 +157,10 @@ func OrderedSortIterator(iter types.DocumentsIterator, closer *iterator.MultiClo
 	}
 
 	if keep > 0 {
-		return SortLimitIterator(rest, closer, sortDoc, keep)
+		return SortLimitIterator(ctx, rest, closer, sortDoc, keep)
 	}
 
-	return SortIterator(rest, closer, sortDoc)
+	return SortIterator(ctx, rest, closer, sortDoc)
 }
 
 // simpleSortValues reports whether every sort field of doc is missing, null, a

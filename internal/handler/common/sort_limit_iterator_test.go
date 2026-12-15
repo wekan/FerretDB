@@ -6,6 +6,7 @@
 package common
 
 import (
+	"context"
 	"math"
 	"testing"
 
@@ -32,7 +33,7 @@ func TestSortLimitIterator(t *testing.T) {
 	source := iterator.Values(iterator.ForSlice(docs))
 	closer.Add(source)
 
-	limited, err := SortLimitIterator(source, closer, sortDoc, 3)
+	limited, err := SortLimitIterator(context.Background(), source, closer, sortDoc, 3)
 	require.NoError(t, err)
 	actual, err := iterator.ConsumeValues(limited)
 	require.NoError(t, err)
@@ -57,11 +58,30 @@ func TestSortLimitIteratorEffectivelyUnlimited(t *testing.T) {
 	source := iterator.Values(iterator.ForSlice(docs))
 	closer.Add(source)
 
-	limited, err := SortLimitIterator(source, closer, sortDoc, math.MaxInt32)
+	limited, err := SortLimitIterator(context.Background(), source, closer, sortDoc, math.MaxInt32)
 	require.NoError(t, err)
 	actual, err := iterator.ConsumeValues(limited)
 	require.NoError(t, err)
 	require.Len(t, actual, 2)
 	require.Equal(t, "one", must.NotFail(actual[0].Get("_id")))
 	require.Equal(t, "two", must.NotFail(actual[1].Get("_id")))
+}
+
+func TestSortIteratorStopsOnCanceledInput(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	pulls := 0
+	source := iterator.ForFunc(func() (struct{}, *types.Document, error) {
+		pulls++
+		cancel()
+		return struct{}{}, must.NotFail(types.NewDocument("value", int32(pulls))), nil
+	})
+	closer := iterator.NewMultiCloser(source)
+	defer closer.Close()
+
+	sortDoc := must.NotFail(types.NewDocument("value", int32(1)))
+	result, err := SortIterator(ctx, source, closer, sortDoc)
+	require.ErrorIs(t, err, context.Canceled)
+	require.Nil(t, result)
+	require.Equal(t, 1, pulls)
 }
