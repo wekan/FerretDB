@@ -15,6 +15,7 @@
 package postgresql
 
 import (
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -119,6 +120,46 @@ func TestNativeVectorIndex(t *testing.T) {
 		_, err = indexed.VectorCandidates(ctx, spec, []float64{1, 0}, 2)
 		require.ErrorContains(t, err, "native vector index does not exist")
 	}
+	binarySpec := backends.VectorIndexSpec{
+		ID: "binary", Owner: owner, Path: "model.embedding", Metric: "dotProduct", Dimensions: 2,
+	}
+	require.NoError(t, indexed.CreateVectorIndex(ctx, binarySpec))
+	_, err = source.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{
+		doc("int8", types.Binary{Subtype: types.BinaryVector, B: []byte{3, 0, 0xfe, 3}}),
+		doc("packed", types.Binary{Subtype: types.BinaryVector, B: []byte{16, 6, 0x40}}),
+		doc("bad-subtype", types.Binary{Subtype: types.BinaryGeneric, B: []byte{3, 0, 127, 127}}),
+		doc("bad-padding", types.Binary{Subtype: types.BinaryVector, B: []byte{3, 7, 127, 127}}),
+		doc("infinity", types.Binary{Subtype: types.BinaryVector, B: []byte{39, 0, 0, 0, 0x80, 0x7f, 0, 0, 0, 0}}),
+	}})
+	require.NoError(t, err)
+	hits, err := indexed.VectorCandidates(ctx, binarySpec, []float64{-1, 1}, 10)
+	require.NoError(t, err)
+	var ids []any
+	for _, hit := range hits {
+		ids = append(ids, must.NotFail(hit.Get("_id")))
+	}
+	require.Equal(t, []any{"int8", "packed", "first", "second"}, ids)
+	require.NoError(t, indexed.DropVectorIndex(ctx, binarySpec))
+
+	// An index created before binary support continues to use its original expression.
+	c := collection{r: r, dbName: "native_vectors", name: "items"}
+	_, physical, err := c.vectorIndex(ctx, binarySpec)
+	require.NoError(t, err)
+	legacyFunction := pgx.Identifier{"native_vectors", backends.ReservedPrefix + "vector_array"}.Sanitize()
+	_, err = sql.Exec(ctx, fmt.Sprintf(`CREATE FUNCTION %s(value jsonb, dimensions integer) RETURNS %s
+		LANGUAGE sql IMMUTABLE STRICT AS $$
+		SELECT CASE WHEN value IN ('[1.1, 0]'::jsonb, '[2, 0]'::jsonb) THEN value::text::%s END
+		$$`, legacyFunction, physical.dataType, physical.dataType))
+	require.NoError(t, err)
+	_, err = sql.Exec(ctx, fmt.Sprintf("CREATE INDEX %s ON %s USING hnsw (%s %s) WHERE %s IS NOT NULL",
+		pgx.Identifier{physical.name}.Sanitize(), physical.table, physical.legacyExpression, physical.opClass, physical.legacyExpression))
+	require.NoError(t, err)
+	hits, err = indexed.VectorCandidates(ctx, binarySpec, []float64{1, 0}, 10)
+	require.NoError(t, err)
+	require.Len(t, hits, 2)
+	require.Equal(t, "second", must.NotFail(hits[0].Get("_id")))
+	require.NoError(t, indexed.DropVectorIndex(ctx, binarySpec))
+
 	_, err = r.CollectionDrop(ctx, "native_vectors", "items")
 	require.NoError(t, err)
 	require.NotEqual(t, owner, create())

@@ -32,9 +32,9 @@ newest push, and the platforms each test image publishes from its registry.
   on the storage backends.
 - **Indexed vector search:** PostgreSQL supports unfiltered HNSW queries
   through pgvector and ordinary prefilter pushdown on supported fields.
-  Extend native ANN to filtered requests, BSON binary vectors, and other
-  backends. Extend filter acceleration beyond SQLite and PostgreSQL and
-  the persistent catalog to collections without a UUID. Verify lifecycle
+  Extend native ANN to filtered requests and other backends. Extend filter
+  acceleration beyond SQLite and PostgreSQL and the persistent catalog to
+  collections without a UUID. Verify lifecycle
   and ranking across backends.
 - **Replica sets and sharding:** implement actual multi-node topology,
   replication, elections and failover, then shard routing and distribution

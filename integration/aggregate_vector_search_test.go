@@ -337,7 +337,7 @@ func TestAggregateVectorSearchHNSW(t *testing.T) {
 	ctx, coll := setup.Setup(t)
 	_, err := coll.InsertMany(ctx, []any{
 		bson.M{"_id": "nearest", "embedding": bson.A{1, 0}},
-		bson.M{"_id": "larger", "embedding": bson.A{3, 0}},
+		bson.M{"_id": "larger", "embedding": primitive.Binary{Subtype: 9, Data: []byte{0x27, 0, 0, 0, 0x40, 0x40, 0, 0, 0, 0}}},
 		bson.M{"_id": "float64-only", "embedding": bson.A{1e100, 0}},
 	})
 	require.NoError(t, err)

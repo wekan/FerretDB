@@ -34,7 +34,7 @@ import (
 )
 
 type nativeVectorIndex struct {
-	name, table, function, expression, dataType, operator, opClass string
+	name, table, function, expression, legacyExpression, dataType, operator, opClass string
 }
 
 func (c *collection) vectorIndex(ctx context.Context, spec backends.VectorIndexSpec) (*pgxpool.Pool, nativeVectorIndex, error) {
@@ -82,7 +82,8 @@ func (c *collection) vectorIndex(ctx context.Context, spec backends.VectorIndexS
 	digest := sha256.Sum256([]byte(fmt.Sprintf("%q/%q/%q/%q/%d", spec.Owner, spec.ID, spec.Metric, spec.Path, spec.Dimensions)))
 	index.name = fmt.Sprintf("%sann_%x", backends.ReservedPrefix, digest[:16])
 	index.table = pgx.Identifier{c.dbName, collection.TableName}.Sanitize()
-	index.function = pgx.Identifier{c.dbName, backends.ReservedPrefix + "vector_array"}.Sanitize()
+	legacy := pgx.Identifier{c.dbName, backends.ReservedPrefix + "vector_array"}.Sanitize()
+	index.function = pgx.Identifier{c.dbName, backends.ReservedPrefix + "vector_value"}.Sanitize()
 	index.dataType = pgx.Identifier{extensionSchema, "vector"}.Sanitize()
 	index.opClass = pgx.Identifier{extensionSchema, index.opClass}.Sanitize()
 	index.operator = "OPERATOR(" + pgx.Identifier{extensionSchema}.Sanitize() + "." + index.operator + ")"
@@ -90,7 +91,9 @@ func (c *collection) vectorIndex(ctx context.Context, spec backends.VectorIndexS
 	for i := range parts {
 		parts[i] = "E" + quoteLiteral(strings.ReplaceAll(parts[i], "\\", "\\\\"))
 	}
-	index.expression = fmt.Sprintf("(%s(%s#>ARRAY[%s], %d)::%s(%d))", index.function,
+	index.legacyExpression = fmt.Sprintf("(%s(%s#>ARRAY[%s], %d)::%s(%d))", legacy,
+		metadata.DefaultColumn, strings.Join(parts, ","), spec.Dimensions, index.dataType, spec.Dimensions)
+	index.expression = fmt.Sprintf("(%s(%s, ARRAY[%s], %d)::%s(%d))", index.function,
 		metadata.DefaultColumn, strings.Join(parts, ","), spec.Dimensions, index.dataType, spec.Dimensions)
 	return p, index, nil
 }
@@ -106,15 +109,8 @@ func (c *collection) CreateVectorIndex(ctx context.Context, spec backends.Vector
 			return err
 		}
 		// Treat malformed or unrepresentable embeddings like missing values.
-		body := fmt.Sprintf(`BEGIN
-			IF jsonb_typeof(value) <> 'array' THEN RETURN NULL; END IF;
-			IF jsonb_array_length(value) <> dimensions OR EXISTS(
-				SELECT 1 FROM jsonb_array_elements(value) AS element WHERE jsonb_typeof(element) <> 'number'
-			) THEN RETURN NULL; END IF;
-			RETURN value::text::%s;
-		EXCEPTION WHEN data_exception THEN RETURN NULL;
-		END`, index.dataType)
-		ddl := fmt.Sprintf("CREATE OR REPLACE FUNCTION %s(value jsonb, dimensions integer) RETURNS %s "+
+		body := fmt.Sprintf(vectorValueBody, index.dataType, types.BinaryVector)
+		ddl := fmt.Sprintf("CREATE OR REPLACE FUNCTION %s(value jsonb, path text[], dimensions integer) RETURNS %s "+
 			"LANGUAGE plpgsql IMMUTABLE STRICT SET search_path = pg_catalog AS %s", index.function, index.dataType, "E"+quoteLiteral(strings.ReplaceAll(body, "\\", "\\\\")))
 		if _, err := tx.Exec(ctx, ddl); err != nil {
 			return err
@@ -165,13 +161,20 @@ func (c *collection) VectorCandidates(ctx context.Context, spec backends.VectorI
 	}
 	var docs []*types.Document
 	err = pool.InTransaction(ctx, p, func(tx pgx.Tx) error {
-		var exists bool
+		var native, legacy bool
 		name := pgx.Identifier{c.dbName, index.name}.Sanitize()
-		if err := tx.QueryRow(ctx, "SELECT to_regclass($1) IS NOT NULL", name).Scan(&exists); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT to_regclass($1) IS NOT NULL, EXISTS (
+			SELECT 1 FROM pg_depend d JOIN pg_proc p ON p.oid = d.refobjid
+			WHERE d.classid = 'pg_class'::regclass AND d.objid = to_regclass($1)
+			AND d.refclassid = 'pg_proc'::regclass AND p.proname = $2
+		)`, name, backends.ReservedPrefix+"vector_array").Scan(&native, &legacy); err != nil {
 			return err
 		}
-		if !exists {
+		if !native {
 			return fmt.Errorf("native vector index does not exist")
+		}
+		if legacy {
+			index.expression = index.legacyExpression
 		}
 		if _, err := tx.Exec(ctx, "SELECT set_config('hnsw.ef_search', $1, true), set_config('enable_seqscan', 'off', true)",
 			strconv.Itoa(count)); err != nil {
@@ -192,3 +195,79 @@ func (c *collection) VectorCandidates(ctx context.Context, spec backends.VectorI
 	})
 	return docs, err
 }
+
+// vectorValueBody walks the SJSON value and its matching schema together.
+// BSON binary float32 is little-endian IEEE 754. Build each value in double
+// precision so subnormal single-precision components survive conversion.
+const vectorValueBody = `DECLARE
+	field text;
+	array_index integer;
+	element jsonb := jsonb_build_object('$s', value->'$s');
+	payload bytea;
+	dtype integer;
+	padding integer;
+	byte_offset integer;
+	bits bigint;
+	exponent integer;
+	fraction bigint;
+	components double precision[] := '{}';
+	component double precision;
+BEGIN
+	FOREACH field IN ARRAY path LOOP
+		IF element->>'t' = 'array' THEN
+			IF field !~ '^[+-]?[0-9]+$' THEN RETURN NULL; END IF;
+			array_index := field::integer;
+			IF array_index < 0 THEN RETURN NULL; END IF;
+			element := element->'i'->array_index;
+			value := value->array_index;
+		ELSE
+			element := element->'$s'->'p'->field;
+			value := value->field;
+		END IF;
+	END LOOP;
+	IF jsonb_typeof(value) = 'array' THEN
+		IF jsonb_array_length(value) <> dimensions OR EXISTS(
+			SELECT 1 FROM jsonb_array_elements(value) AS item WHERE jsonb_typeof(item) <> 'number'
+		) THEN RETURN NULL; END IF;
+		RETURN value::text::%[1]s;
+	END IF;
+	IF element->>'t' IS DISTINCT FROM 'binData' OR element->>'s' IS DISTINCT FROM '%[2]d'
+		OR jsonb_typeof(value) IS DISTINCT FROM 'string' THEN RETURN NULL; END IF;
+	payload := decode(value #>> '{}', 'base64');
+	IF length(payload) < 2 THEN RETURN NULL; END IF;
+	dtype := get_byte(payload, 0);
+	padding := get_byte(payload, 1);
+	CASE dtype
+		WHEN 3 THEN
+			IF padding <> 0 OR length(payload) <> 2 + dimensions THEN RETURN NULL; END IF;
+			FOR i IN 2..length(payload)-1 LOOP
+				bits := get_byte(payload, i);
+				components := array_append(components, ((bits # 128) - 128)::double precision);
+			END LOOP;
+		WHEN 39 THEN
+			IF padding <> 0 OR length(payload) <> 2 + 4 * dimensions THEN RETURN NULL; END IF;
+			FOR i IN 0..dimensions-1 LOOP
+				byte_offset := 2 + 4 * i;
+				bits := get_byte(payload, byte_offset)::bigint
+					| (get_byte(payload, byte_offset + 1)::bigint << 8)
+					| (get_byte(payload, byte_offset + 2)::bigint << 16)
+					| (get_byte(payload, byte_offset + 3)::bigint << 24);
+				exponent := (bits >> 23) & 255;
+				IF exponent = 255 THEN RETURN NULL; END IF;
+				fraction := bits & 8388607;
+				IF exponent <> 0 THEN fraction := fraction | 8388608; END IF;
+				component := fraction * power(2::double precision, greatest(exponent, 1) - 150);
+				IF (bits >> 31) <> 0 THEN component := -component; END IF;
+				components := array_append(components, component);
+			END LOOP;
+		WHEN 16 THEN
+			IF padding > 7 OR 8 * (length(payload) - 2) - padding <> dimensions THEN RETURN NULL; END IF;
+			FOR i IN 0..dimensions-1 LOOP
+				components := array_append(components,
+					((get_byte(payload, 2 + i / 8) >> (7 - i %% 8)) & 1)::double precision);
+			END LOOP;
+		ELSE RETURN NULL;
+	END CASE;
+	RETURN components::%[1]s;
+EXCEPTION WHEN data_exception THEN RETURN NULL;
+END`

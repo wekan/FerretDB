@@ -13,6 +13,12 @@
 
 ### New Features 🎉
 
+- **Index BSON binary vectors with PostgreSQL HNSW.** Native approximate
+  searches include float32, int8 and packed-bit subtype 9 embeddings.
+  Rebuild existing array-only indexes with `updateSearchIndex` to include
+  binary embeddings.
+  by @xet7. Thanks to xet7.
+
 - **Use PostgreSQL HNSW indexes for approximate vector searches.** Named
   `hnsw` definitions use pgvector for eligible requests, then rerank the
   candidates with FerretDB's scoring. Exact and filtered requests retain

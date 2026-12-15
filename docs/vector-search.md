@@ -99,11 +99,12 @@ vector field in a named search index definition and use `numCandidates`
 in the query.
 
 HNSW supports up to 2,000 dimensions and indexes numeric arrays
-representable as float32 vectors. FerretDB gets up to 1,000 candidates
+representable as float32 and BSON binary subtype 9 embeddings in float32,
+int8, and packed-bit formats. FerretDB gets up to 1,000 candidates
 from PostgreSQL and reranks them using the original vectors. Exact
 requests, requests with a prefilter, and requests with more than 1,000
-candidates use the exact scan. BSON binary embeddings work with exact
-search.
+candidates use the exact scan. Use `updateSearchIndex` with the same
+definition to rebuild an older array-only HNSW index with binary support.
 
 To run the native index and query regression, use a disposable PostgreSQL
 server with pgvector available and enable `vector` in its test database
