@@ -71,6 +71,30 @@ func (c *collection) OpenArchivedChangeJournal(ctx context.Context, id string) (
 	return source.OpenArchivedChangeJournal(ctx, id)
 }
 
+func (c *collection) CreateVectorIndex(ctx context.Context, spec backends.VectorIndexSpec) error {
+	source, ok := c.origC.(backends.VectorIndexCollection)
+	if !ok {
+		return backends.ErrVectorIndexUnsupported
+	}
+	return source.CreateVectorIndex(ctx, spec)
+}
+
+func (c *collection) DropVectorIndex(ctx context.Context, spec backends.VectorIndexSpec) error {
+	source, ok := c.origC.(backends.VectorIndexCollection)
+	if !ok {
+		return backends.ErrVectorIndexUnsupported
+	}
+	return source.DropVectorIndex(ctx, spec)
+}
+
+func (c *collection) VectorCandidates(ctx context.Context, spec backends.VectorIndexSpec, query []float64, count int) ([]*types.Document, error) {
+	source, ok := c.origC.(backends.VectorIndexCollection)
+	if !ok {
+		return nil, backends.ErrVectorIndexUnsupported
+	}
+	return source.VectorCandidates(ctx, spec, query, count)
+}
+
 // Query implements backends.Collection interface.
 func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*backends.QueryResult, error) {
 	return c.origC.Query(ctx, params)

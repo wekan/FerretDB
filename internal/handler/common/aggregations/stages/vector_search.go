@@ -35,14 +35,16 @@ import (
 
 // VectorSearch ranks documents by vector similarity using an exact scan.
 type VectorSearch struct {
-	index       string
-	metric      string
-	pathName    string
-	path        types.Path
-	query       []float64
-	limit       int64
-	filter      *types.Document
-	filterPaths []string
+	index            string
+	metric           string
+	pathName         string
+	path             types.Path
+	query            []float64
+	limit            int64
+	filter           *types.Document
+	filterPaths      []string
+	candidates       int64
+	nativeCandidates func(context.Context, []float64, int) ([]*types.Document, error)
 }
 
 func vectorSearchError(message string) error {
@@ -93,9 +95,10 @@ func newVectorSearch(stage *types.Document) (aggregations.Stage, error) {
 	if err != nil {
 		return nil, err
 	}
+	var candidates int64
 	if spec.Has("numCandidates") {
 		value, _ := spec.Get("numCandidates")
-		candidates, err := handlerparams.GetWholeNumberParam(value)
+		candidates, err = handlerparams.GetWholeNumberParam(value)
 		if exact || err != nil || candidates < limit {
 			return nil, vectorSearchError("numCandidates requires an approximate query and must be at least limit")
 		}
@@ -111,7 +114,7 @@ func newVectorSearch(stage *types.Document) (aggregations.Stage, error) {
 		}
 	}
 
-	return &VectorSearch{index: index, pathName: pathName, path: path, query: query, limit: limit, filter: filter}, nil
+	return &VectorSearch{index: index, pathName: pathName, path: path, query: query, limit: limit, filter: filter, candidates: candidates}, nil
 }
 
 // BindVectorSearchIndexes resolves named indexes for a pipeline and its unions.
@@ -238,6 +241,19 @@ func vectorCandidateScalar(value any) bool {
 	}
 }
 
+// UseNativeCandidates enables bounded native search for eligible requests.
+// Filtered requests must keep their exact candidate prefilter semantics.
+func (s *VectorSearch) UseNativeCandidates(open func(context.Context, []float64, int) ([]*types.Document, error)) {
+	if s.candidates > 0 && s.candidates <= 1000 && s.filter.Len() == 0 {
+		s.nativeCandidates = open
+	}
+}
+
+// HasNativeCandidates reports whether the ranker opens its own candidate source.
+func (s *VectorSearch) HasNativeCandidates() bool {
+	return s != nil && s.nativeCandidates != nil
+}
+
 type vectorHit struct {
 	doc   *types.Document
 	score float64
@@ -275,6 +291,15 @@ func (s *VectorSearch) Process(ctx context.Context, iter types.DocumentsIterator
 		if !vector.Normalize(query) {
 			return nil, vectorSearchError("queryVector must be a non-zero array or BSON vector for cosine similarity")
 		}
+	}
+	if s.nativeCandidates != nil {
+		iter.Close()
+		docs, err := s.nativeCandidates(ctx, query, int(s.candidates))
+		if err != nil {
+			return nil, err
+		}
+		iter = iterator.Values(iterator.ForSlice(docs))
+		closer.Add(iter)
 	}
 	var best vectorHits
 	for order := uint64(0); ; order++ {

@@ -1,0 +1,129 @@
+// Copyright 2021 FerretDB Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package postgresql
+
+import (
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/stretchr/testify/require"
+
+	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/backends/postgresql/metadata"
+	"github.com/FerretDB/FerretDB/internal/clientconn/conninfo"
+	"github.com/FerretDB/FerretDB/internal/types"
+	"github.com/FerretDB/FerretDB/internal/util/must"
+	"github.com/FerretDB/FerretDB/internal/util/state"
+	"github.com/FerretDB/FerretDB/internal/util/testutil"
+)
+
+func TestNativeVectorIndex(t *testing.T) {
+	t.Parallel()
+	baseURI := os.Getenv("TEST_POSTGRESQL_URL")
+	if baseURI == "" {
+		t.Skip("requires a PostgreSQL test server")
+	}
+	ctx := conninfo.Ctx(testutil.Ctx(t), conninfo.New())
+	uri := testutil.TestPostgreSQLURI(t, ctx, baseURI)
+	sql, err := pgx.Connect(ctx, uri)
+	require.NoError(t, err)
+	defer sql.Close(ctx)
+	var enabled bool
+	require.NoError(t, sql.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM pg_extension WHERE extname = 'vector')").Scan(&enabled))
+	if !enabled {
+		t.Skip("requires pgvector enabled in the test database template")
+	}
+
+	r, err := metadata.NewRegistry(uri, 100, testutil.Logger(t), must.NotFail(state.NewProvider("")))
+	require.NoError(t, err)
+	t.Cleanup(r.Close)
+	_, err = r.DatabaseGetOrCreate(ctx, "native_vectors")
+	require.NoError(t, err)
+	create := func() string {
+		t.Helper()
+		_, err := r.CollectionCreate(ctx, &metadata.CollectionCreateParams{DBName: "native_vectors", Name: "items"})
+		require.NoError(t, err)
+		info, err := r.CollectionGet(ctx, "native_vectors", "items")
+		require.NoError(t, err)
+		return info.UUID
+	}
+	owner := create()
+	source := newCollection(r, "native_vectors", "items")
+	indexed := source.(backends.VectorIndexCollection)
+	doc := func(id string, value any) *types.Document {
+		return must.NotFail(types.NewDocument("_id", id, "model", must.NotFail(types.NewDocument("embedding", value))))
+	}
+	embedding := func(values ...any) *types.Array { return must.NotFail(types.NewArray(values...)) }
+	_, err = source.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{
+		doc("first", embedding(float64(1.1), int32(0))),
+		doc("second", embedding(int32(2), int32(0))),
+		doc("short", embedding(int32(1))),
+		doc("invalid", embedding(int32(1), "bad")),
+		doc("overflow", embedding(float64(1e100), int32(0))),
+	}})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		metric, closest string
+	}{
+		{"euclidean", "first"},
+		{"dotProduct", "second"},
+		{"cosine", "first"},
+	} {
+		spec := backends.VectorIndexSpec{
+			ID: "test", Owner: owner, Path: "model.embedding", Metric: tc.metric, Dimensions: 2,
+		}
+		require.NoError(t, indexed.CreateVectorIndex(ctx, spec))
+		hits, err := indexed.VectorCandidates(ctx, spec, []float64{1, 0}, 2)
+		require.NoError(t, err)
+		require.Len(t, hits, 2)
+		if tc.metric != "cosine" {
+			require.Equal(t, tc.closest, must.NotFail(hits[0].Get("_id")))
+		}
+		c := collection{r: r, dbName: "native_vectors", name: "items"}
+		_, physical, err := c.vectorIndex(ctx, spec)
+		require.NoError(t, err)
+		_, err = sql.Exec(ctx, "SET enable_seqscan = off")
+		require.NoError(t, err)
+		rows, err := sql.Query(ctx, "EXPLAIN "+physical.candidatesSQL(), "[1,0]", 2)
+		require.NoError(t, err)
+		plan, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		require.NoError(t, err)
+		require.Contains(t, strings.Join(plan, "\n"), "Index Scan using "+physical.name)
+
+		if tc.metric == "euclidean" {
+			_, err = source.UpdateAll(ctx, &backends.UpdateAllParams{Docs: []*types.Document{doc("second", embedding(int32(1), int32(0)))}})
+			require.NoError(t, err)
+			hits, err := indexed.VectorCandidates(ctx, spec, []float64{1, 0}, 1)
+			require.NoError(t, err)
+			require.Len(t, hits, 1)
+			require.Equal(t, "second", must.NotFail(hits[0].Get("_id")))
+			_, err = source.UpdateAll(ctx, &backends.UpdateAllParams{Docs: []*types.Document{doc("second", embedding(int32(2), int32(0)))}})
+			require.NoError(t, err)
+		}
+		require.NoError(t, indexed.DropVectorIndex(ctx, spec))
+		_, err = indexed.VectorCandidates(ctx, spec, []float64{1, 0}, 2)
+		require.ErrorContains(t, err, "native vector index does not exist")
+	}
+	_, err = r.CollectionDrop(ctx, "native_vectors", "items")
+	require.NoError(t, err)
+	require.NotEqual(t, owner, create())
+	err = indexed.CreateVectorIndex(ctx, backends.VectorIndexSpec{
+		ID: "test", Owner: owner, Path: "model.embedding", Metric: "cosine", Dimensions: 2,
+	})
+	require.ErrorContains(t, err, "incarnation changed")
+}

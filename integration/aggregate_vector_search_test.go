@@ -15,6 +15,7 @@
 package integration
 
 import (
+	"os"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -322,4 +323,91 @@ func TestAggregateVectorSearchIndexedPrefilter(t *testing.T) {
 			require.Equal(t, search(source, "", filter), union)
 		}
 	}
+}
+
+func TestAggregateVectorSearchHNSW(t *testing.T) {
+	t.Parallel()
+	native := setup.IsPostgreSQL(t)
+	if native && os.Getenv("TEST_POSTGRESQL_VECTOR") == "" {
+		t.Skip("set TEST_POSTGRESQL_VECTOR when pgvector is enabled in the test database template")
+	}
+	if !native && !setup.IsSQLite(t) {
+		t.Skip("requires PostgreSQL with pgvector or SQLite")
+	}
+	ctx, coll := setup.Setup(t)
+	_, err := coll.InsertMany(ctx, []any{
+		bson.M{"_id": "nearest", "embedding": bson.A{1, 0}},
+		bson.M{"_id": "larger", "embedding": bson.A{3, 0}},
+		bson.M{"_id": "float64-only", "embedding": bson.A{1e100, 0}},
+	})
+	require.NoError(t, err)
+	definition := func(metric string) bson.M {
+		return bson.M{"fields": bson.A{bson.M{
+			"type": "vector", "path": "embedding", "numDimensions": 2,
+			"similarity": metric, "indexingMethod": "hnsw",
+		}}}
+	}
+	create := coll.Database().RunCommand(ctx, bson.D{
+		{"createSearchIndexes", coll.Name()},
+		{"indexes", bson.A{bson.M{"name": "ann", "type": "vectorSearch", "definition": definition("dotProduct")}}},
+	})
+	if !native {
+		require.ErrorContains(t, create.Err(), "HNSW indexes require PostgreSQL with pgvector")
+		return
+	}
+	require.NoError(t, create.Err())
+	find := func(exact bool) (string, error) {
+		spec := bson.M{"index": "ann", "path": "embedding", "queryVector": bson.A{1, 0}, "limit": 1}
+		if exact {
+			spec["exact"] = true
+		} else {
+			spec["numCandidates"] = 2
+		}
+		cursor, err := coll.Aggregate(ctx, mongo.Pipeline{
+			{{"$vectorSearch", spec}},
+		})
+		if err != nil {
+			return "", err
+		}
+		var hits []bson.M
+		if err := cursor.All(ctx, &hits); err != nil {
+			return "", err
+		}
+		require.Len(t, hits, 1)
+		return hits[0]["_id"].(string), nil
+	}
+	got, err := find(false)
+	require.NoError(t, err)
+	require.Equal(t, "larger", got)
+
+	unionSource := coll.Database().Collection("ann_union_source")
+	_, err = unionSource.InsertOne(ctx, bson.M{"_id": "source"})
+	require.NoError(t, err)
+	cursor, err := unionSource.Aggregate(ctx, mongo.Pipeline{
+		{{"$unionWith", bson.M{"coll": coll.Name(), "pipeline": mongo.Pipeline{
+			{{"$vectorSearch", bson.M{"index": "ann", "path": "embedding", "queryVector": bson.A{1, 0}, "limit": 1, "numCandidates": 2}}},
+		}}}},
+	})
+	require.NoError(t, err)
+	var union []bson.M
+	require.NoError(t, cursor.All(ctx, &union))
+	require.Len(t, union, 2)
+	require.Equal(t, "source", union[0]["_id"])
+	require.Equal(t, "larger", union[1]["_id"])
+
+	got, err = find(true)
+	require.NoError(t, err)
+	require.Equal(t, "float64-only", got)
+
+	require.NoError(t, coll.Database().RunCommand(ctx, bson.D{
+		{"updateSearchIndex", coll.Name()}, {"name", "ann"}, {"definition", definition("euclidean")},
+	}).Err())
+	got, err = find(false)
+	require.NoError(t, err)
+	require.Equal(t, "nearest", got)
+	require.NoError(t, coll.Database().RunCommand(ctx, bson.D{
+		{"dropSearchIndex", coll.Name()}, {"name", "ann"},
+	}).Err())
+	_, err = find(false)
+	require.ErrorContains(t, err, "Search index does not exist")
 }

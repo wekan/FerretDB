@@ -40,7 +40,8 @@ and score.
 The score is `(1 + cosineSimilarity) / 2` and ranges from 0 to 1.
 It stays in aggregation metadata until the pipeline requests it.
 
-An approximate request with `numCandidates` uses exact ranking.
+Approximate requests using a PostgreSQL HNSW index can use native candidate
+selection. Other requests use exact ranking.
 
 ### Named vector search indexes
 
@@ -85,9 +86,35 @@ over strings, booleans, and ObjectIDs. PostgreSQL also accepts 32-bit
 integers for pushdown. This includes dotted paths such as `access.tenantId`
 whose components are ordinary object labels. The storage query retains array candidates and FerretDB rechecks
 the full prefilter before scoring. Positional paths and other filter shapes
-use the shared scan. Local definitions support
-`indexingMethod: "flat"` and `quantization: "none"`. Approximate vector
-indexing remains pending. See the [MongoDB search index command reference](https://www.mongodb.com/docs/manual/reference/command/createsearchindexes/).
+use the shared scan. Local definitions support `quantization: "none"` and
+default to `indexingMethod: "flat"`. See the [MongoDB search index command reference](https://www.mongodb.com/docs/manual/reference/command/createsearchindexes/).
+
+### Approximate search on PostgreSQL
+
+Run `CREATE EXTENSION vector` in the PostgreSQL database that stores FerretDB
+data.
+FerretDB's SQL role needs permission to create functions and indexes in
+the schema holding the collection. Set `indexingMethod: "hnsw"` on the
+vector field in a named search index definition and use `numCandidates`
+in the query.
+
+HNSW supports up to 2,000 dimensions and indexes numeric arrays
+representable as float32 vectors. FerretDB gets up to 1,000 candidates
+from PostgreSQL and reranks them using the original vectors. Exact
+requests, requests with a prefilter, and requests with more than 1,000
+candidates use the exact scan. BSON binary embeddings work with exact
+search.
+
+To run the native index and query regression, use a disposable PostgreSQL
+server with pgvector available and enable `vector` in its test database
+template. Then run:
+
+```sh
+TEST_POSTGRESQL_URL='postgresql://user:password@localhost/postgres' \
+  TEST_POSTGRESQL_VECTOR=1 bash build.sh test-one '^TestAggregateVectorSearchHNSW$' seq
+```
+
+See the [pgvector index documentation](https://github.com/pgvector/pgvector#hnsw).
 
 ### Comparing vector pairs in aggregation
 

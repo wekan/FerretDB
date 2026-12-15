@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/FerretDB/wire"
 	"github.com/google/uuid"
@@ -34,9 +35,9 @@ import (
 )
 
 type vectorIndexDefinition struct {
-	path, metric string
-	dimensions   int64
-	filterPaths  []string
+	path, metric, method string
+	dimensions           int64
+	filterPaths          []string
 }
 
 func parseVectorIndex(definition *types.Document) (vectorIndexDefinition, error) {
@@ -88,9 +89,10 @@ func parseVectorIndex(definition *types.Document) (vectorIndexDefinition, error)
 				}
 			}
 			method, err := common.GetOptionalParam(field, "indexingMethod", "flat")
-			if err != nil || method != "flat" {
-				return index, bad("Local vector search indexes support indexingMethod flat")
+			if err != nil || (method != "flat" && method != "hnsw") {
+				return index, bad("Local vector search indexes support indexingMethod flat or hnsw")
 			}
+			index.method = method
 			quantization, err := common.GetOptionalParam(field, "quantization", "none")
 			if err != nil || quantization != "none" {
 				return index, bad("Local vector search indexes support quantization none")
@@ -99,6 +101,9 @@ func parseVectorIndex(definition *types.Document) (vectorIndexDefinition, error)
 			index.dimensions, err = handlerparams.GetWholeNumberParam(dimensions)
 			if err != nil || index.dimensions < 1 || index.dimensions > vector.MaxDimensions {
 				return index, bad("numDimensions must be an integer from 1 to 4096")
+			}
+			if method == "hnsw" && index.dimensions > 2000 {
+				return index, bad("HNSW supports up to 2000 dimensions")
 			}
 			index.metric, err = common.GetRequiredParam[string](field, "similarity")
 			if err != nil {
@@ -122,6 +127,7 @@ func parseVectorIndex(definition *types.Document) (vectorIndexDefinition, error)
 
 type searchIndexCatalog struct {
 	collection backends.Collection
+	native     backends.VectorIndexCollection
 	owner      string
 }
 
@@ -137,7 +143,15 @@ func openSearchIndexCatalog(ctx context.Context, db backends.Database, name stri
 		return searchIndexCatalog{}, handlererrors.NewCommandErrorMsg(handlererrors.ErrNotImplemented, "Search indexes require a collection UUID")
 	}
 	collection, err := backends.SearchIndexCatalog(db)
-	return searchIndexCatalog{collection, result.Collections[0].UUID}, err
+	if err != nil {
+		return searchIndexCatalog{}, err
+	}
+	source, err := db.Collection(name)
+	if err != nil {
+		return searchIndexCatalog{}, err
+	}
+	native, _ := source.(backends.VectorIndexCollection)
+	return searchIndexCatalog{collection: collection, native: native, owner: result.Collections[0].UUID}, nil
 }
 
 type searchIndexSelector struct {
@@ -277,12 +291,34 @@ func (h *Handler) MsgCreateSearchIndexes(ctx context.Context, msg *wire.OpMsg) (
 		)))
 		created.Append(must.NotFail(types.NewDocument("id", id, "name", name)))
 	}
+	var built []backends.VectorIndexSpec
+	committed := false
+	defer func() {
+		if !committed {
+			for _, spec := range built {
+				h.cleanupVectorIndex(ctx, catalog, spec)
+			}
+		}
+	}()
+	for _, record := range records {
+		spec, native, err := catalog.nativeSpec(record)
+		if err != nil {
+			return nil, err
+		}
+		if native {
+			if err := catalog.createVectorIndex(ctx, spec); err != nil {
+				return nil, err
+			}
+			built = append(built, spec)
+		}
+	}
 	if _, err := catalog.collection.InsertAll(ctx, &backends.InsertAllParams{Docs: records}); err != nil {
 		if backends.ErrorCodeIs(err, backends.ErrorCodeInsertDuplicateID) {
 			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrIndexOptionsConflict, "A search index with this name already exists")
 		}
 		return nil, err
 	}
+	committed = true
 	return documentOpMsg(must.NotFail(types.NewDocument("indexesCreated", created, "ok", float64(1))))
 }
 
@@ -316,6 +352,10 @@ func (h *Handler) modifySearchIndex(ctx context.Context, msg *wire.OpMsg, drop b
 		return nil, missing
 	}
 	record := records[0]
+	oldSpec, oldNative, err := catalog.nativeSpec(record)
+	if err != nil {
+		return nil, err
+	}
 	if drop {
 		id := must.NotFail(record.Get("_id"))
 		result, err := catalog.collection.DeleteAll(ctx, &backends.DeleteAllParams{IDs: []any{id}})
@@ -324,6 +364,9 @@ func (h *Handler) modifySearchIndex(ctx context.Context, msg *wire.OpMsg, drop b
 		}
 		if result.Deleted == 0 {
 			return nil, missing
+		}
+		if oldNative {
+			h.cleanupVectorIndex(ctx, catalog, oldSpec)
 		}
 	} else {
 		kind, err := common.GetOptionalParam(doc, "type", "vectorSearch")
@@ -339,12 +382,35 @@ func (h *Handler) modifySearchIndex(ctx context.Context, msg *wire.OpMsg, drop b
 		}
 		record = record.DeepCopy()
 		record.Set("definition", definition)
+		newSpec, newNative, err := catalog.nativeSpec(record)
+		if err != nil {
+			return nil, err
+		}
+		rebuild := newNative && (!oldNative || newSpec != oldSpec)
+		if rebuild {
+			// A new physical identity keeps one concurrent cleanup from
+			// removing another update's rebuilt index.
+			newSpec.ID = uuid.NewString()
+			record.Set("nativeId", newSpec.ID)
+			if err := catalog.createVectorIndex(ctx, newSpec); err != nil {
+				return nil, err
+			}
+		}
+		if !newNative {
+			record.Remove("nativeId")
+		}
 		result, err := catalog.collection.UpdateAll(ctx, &backends.UpdateAllParams{Docs: []*types.Document{record}})
+		if rebuild && (err != nil || result.Updated == 0) {
+			h.cleanupVectorIndex(ctx, catalog, newSpec)
+		}
 		if err != nil {
 			return nil, err
 		}
 		if result.Updated == 0 {
 			return nil, missing
+		}
+		if oldNative && (!newNative || oldSpec != newSpec) {
+			h.cleanupVectorIndex(ctx, catalog, oldSpec)
 		}
 	}
 	return documentOpMsg(must.NotFail(types.NewDocument("ok", float64(1))))
@@ -402,5 +468,72 @@ func bindVectorSearch(ctx context.Context, db backends.Database, name string, se
 	if err != nil {
 		return err
 	}
-	return search.SetIndex(index.path, index.metric, index.dimensions, index.filterPaths)
+	if err := search.SetIndex(index.path, index.metric, index.dimensions, index.filterPaths); err != nil {
+		return err
+	}
+	if index.method == "hnsw" && catalog.native != nil {
+		spec, _, err := catalog.nativeSpec(records[0])
+		if err != nil {
+			return err
+		}
+		search.UseNativeCandidates(func(ctx context.Context, query []float64, count int) ([]*types.Document, error) {
+			return catalog.native.VectorCandidates(ctx, spec, query, count)
+		})
+	}
+	return nil
+}
+
+func (index vectorIndexDefinition) nativeSpec(owner, id string) backends.VectorIndexSpec {
+	return backends.VectorIndexSpec{ID: id, Owner: owner, Path: index.path, Metric: index.metric, Dimensions: int(index.dimensions)}
+}
+
+func (c searchIndexCatalog) nativeSpec(record *types.Document) (backends.VectorIndexSpec, bool, error) {
+	def, err := common.GetRequiredParam[*types.Document](record, "definition")
+	if err != nil {
+		return backends.VectorIndexSpec{}, false, err
+	}
+	index, err := parseVectorIndex(def)
+	if err != nil || index.method != "hnsw" {
+		return backends.VectorIndexSpec{}, false, err
+	}
+	id, err := common.GetRequiredParam[string](record, "id")
+	if err != nil {
+		return backends.VectorIndexSpec{}, false, err
+	}
+	id, err = common.GetOptionalParam(record, "nativeId", id)
+	return index.nativeSpec(c.owner, id), true, err
+}
+
+func (c searchIndexCatalog) createVectorIndex(ctx context.Context, spec backends.VectorIndexSpec) error {
+	if c.native != nil {
+		err := c.native.CreateVectorIndex(ctx, spec)
+		if !errors.Is(err, backends.ErrVectorIndexUnsupported) {
+			return err
+		}
+	}
+	return handlererrors.NewCommandErrorMsg(handlererrors.ErrNotImplemented, "HNSW indexes require PostgreSQL with pgvector")
+}
+
+func (h *Handler) cleanupVectorIndex(ctx context.Context, catalog searchIndexCatalog, spec backends.VectorIndexSpec) {
+	if catalog.native == nil {
+		return
+	}
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	// An interrupted catalog write may already have committed. Keep any
+	// physical index still referenced by a catalog record.
+	records, err := catalog.read(cleanup, searchIndexSelector{})
+	if err != nil {
+		h.L.WarnContext(cleanup, "Failed to verify native vector index references", "error", err)
+		return
+	}
+	for _, record := range records {
+		current, native, err := catalog.nativeSpec(record)
+		if err != nil || (native && current == spec) {
+			return
+		}
+	}
+	if err := catalog.native.DropVectorIndex(cleanup, spec); err != nil {
+		h.L.WarnContext(cleanup, "Failed to clean up the native vector index", "error", err)
+	}
 }

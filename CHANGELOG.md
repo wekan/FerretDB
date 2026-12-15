@@ -13,6 +13,12 @@
 
 ### New Features 🎉
 
+- **Use PostgreSQL HNSW indexes for approximate vector searches.** Named
+  `hnsw` definitions use pgvector for eligible requests, then rerank the
+  candidates with FerretDB's scoring. Exact and filtered requests retain
+  exact ranking.
+  by @xet7. Thanks to xet7.
+
 - **Push dotted vector search prefilters to storage.** SQLite and PostgreSQL
   can use eligible predicates on declared nested fields, including in
   `$unionWith` branches, while retaining candidates across arrays for exact

@@ -398,6 +398,9 @@ func (h *Handler) MsgAggregate(connCtx context.Context, msg *wire.OpMsg) (*wire.
 
 	bindForeign := func() error {
 		return stages.BindForeignDocuments(ctx, stagesDocuments, func(ctx context.Context, name string, search *stages.VectorSearch) (types.DocumentsIterator, error) {
+			if search.HasNativeCandidates() {
+				return iterator.Values(iterator.ForSlice([]*types.Document(nil))), nil
+			}
 			var filter *types.Document
 			if search != nil && !h.DisablePushdown && h.VectorPrefilterPushdown {
 				filter = search.CandidateFilter()
@@ -623,7 +626,9 @@ type stagesDocumentsParams struct {
 func processStagesDocuments(ctx context.Context, closer *iterator.MultiCloser, p *stagesDocumentsParams) (types.DocumentsIterator, error) { //nolint:lll // for readability
 	var iter types.DocumentsIterator
 
-	if p.initial != nil {
+	if stages.FirstVectorSearch(p.stages).HasNativeCandidates() {
+		iter = iterator.Values(iterator.ForSlice([]*types.Document(nil)))
+	} else if p.initial != nil {
 		iter = p.initial
 	} else if p.countAll {
 		// countDocuments({}): counted by the database (count_all.go).

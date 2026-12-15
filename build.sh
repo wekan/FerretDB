@@ -548,7 +548,8 @@ act_unit() {
   info "Running unit tests (./internal/... ./cmd/..., -tags ferretdb_debug) ..."
   go test -count=1 -short -tags=ferretdb_debug ./internal/... ./cmd/... || return
   if [ -n "${TEST_POSTGRESQL_URL:-}" ]; then
-    go test -count=1 -tags=ferretdb_debug -run '^TestChangeJournalTransactions$' ./internal/backends/postgresql/metadata
+    go test -count=1 -tags=ferretdb_debug -run '^TestChangeJournalTransactions$' ./internal/backends/postgresql/metadata || return
+    go test -count=1 -tags=ferretdb_debug -run '^TestNativeVectorIndex$' ./internal/backends/postgresql
   fi
 }
 

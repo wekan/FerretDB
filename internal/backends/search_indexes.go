@@ -14,7 +14,12 @@
 
 package backends
 
-import "errors"
+import (
+	"context"
+	"errors"
+
+	"github.com/FerretDB/FerretDB/internal/types"
+)
 
 const searchIndexCatalogName = ReservedPrefix + "search_indexes"
 
@@ -31,4 +36,44 @@ func SearchIndexCatalog(db Database) (Collection, error) {
 // SearchIndexCatalog opens the reserved collection through the underlying backend.
 func (dbc *databaseContract) SearchIndexCatalog() (Collection, error) {
 	return dbc.db.Collection(searchIndexCatalogName)
+}
+
+// VectorIndexSpec identifies one physical index on a collection incarnation.
+type VectorIndexSpec struct {
+	ID, Owner, Path, Metric string
+	Dimensions              int
+}
+
+// ErrVectorIndexUnsupported is returned when native vector indexing is unavailable.
+var ErrVectorIndexUnsupported = errors.New("native vector indexes are unavailable")
+
+// VectorIndexCollection is the optional native approximate vector index API.
+type VectorIndexCollection interface {
+	CreateVectorIndex(context.Context, VectorIndexSpec) error
+	DropVectorIndex(context.Context, VectorIndexSpec) error
+	VectorCandidates(context.Context, VectorIndexSpec, []float64, int) ([]*types.Document, error)
+}
+
+func (cc *collectionContract) CreateVectorIndex(ctx context.Context, spec VectorIndexSpec) error {
+	collection, ok := cc.c.(VectorIndexCollection)
+	if !ok {
+		return ErrVectorIndexUnsupported
+	}
+	return collection.CreateVectorIndex(ctx, spec)
+}
+
+func (cc *collectionContract) DropVectorIndex(ctx context.Context, spec VectorIndexSpec) error {
+	collection, ok := cc.c.(VectorIndexCollection)
+	if !ok {
+		return ErrVectorIndexUnsupported
+	}
+	return collection.DropVectorIndex(ctx, spec)
+}
+
+func (cc *collectionContract) VectorCandidates(ctx context.Context, spec VectorIndexSpec, query []float64, count int) ([]*types.Document, error) {
+	collection, ok := cc.c.(VectorIndexCollection)
+	if !ok {
+		return nil, ErrVectorIndexUnsupported
+	}
+	return collection.VectorCandidates(ctx, spec, query, count)
 }
