@@ -6,6 +6,11 @@
 
 ### New Features 🎉
 
+- **Open collection change streams before creation.** SQLite and PostgreSQL
+  reserve a durable journal for the first collection incarnation, so an active
+  or resumed watch can receive its first document mutation.
+  by @xet7. Thanks to xet7.
+
 - **Watch document changes across a PostgreSQL-backed database.** Resume from
   a shared commit-ordered journal that includes newly created collections.
   by @xet7. Thanks to xet7.

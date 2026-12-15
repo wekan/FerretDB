@@ -308,16 +308,7 @@ func TestAggregateDatabaseChangeStream(t *testing.T) {
 	defer cancel()
 
 	db := env.Collection.Database()
-	if setup.IsMongoDB(t) {
-		var topology struct {
-			SetName string `bson:"setName"`
-			Message string `bson:"msg"`
-		}
-		require.NoError(t, db.Client().Database("admin").RunCommand(ctx, bson.D{{"hello", 1}}).Decode(&topology))
-		if topology.SetName == "" && topology.Message != "isdbgrid" {
-			t.Skip("MongoDB change streams require a replica set or sharded cluster")
-		}
-	}
+	requireChangeStreamTopology(t, ctx, db)
 	existing := db.Collection("existing")
 	future := db.Collection("later's items")
 	_, err := existing.InsertOne(ctx, bson.M{"_id": "before", "value": 0})
@@ -374,4 +365,94 @@ func TestAggregateDatabaseChangeStream(t *testing.T) {
 	_, err = future.DeleteOne(ctx, bson.M{"_id": "second"})
 	require.NoError(t, err)
 	next(stream, future.Name(), "delete", "second")
+}
+
+func requireChangeStreamTopology(t *testing.T, ctx context.Context, db *mongo.Database) {
+	t.Helper()
+	if setup.IsMongoDB(t) {
+		var topology struct {
+			SetName string `bson:"setName"`
+			Message string `bson:"msg"`
+		}
+		require.NoError(t, db.Client().Database("admin").RunCommand(ctx, bson.D{{"hello", 1}}).Decode(&topology))
+		if topology.SetName == "" && topology.Message != "isdbgrid" {
+			t.Skip("MongoDB change streams require a replica set or sharded cluster")
+		}
+	}
+}
+
+func TestAggregateChangeStreamBeforeCollectionCreation(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("collection change streams require SQLite, PostgreSQL, or MongoDB")
+	}
+	env := setup.SetupWithOpts(t, nil)
+	ctx, cancel := context.WithTimeout(env.Ctx, 15*time.Second)
+	defer cancel()
+	db := env.Collection.Database()
+	requireChangeStreamTopology(t, ctx, db)
+	items := db.Collection("future_items")
+
+	connect := func() *mongo.Client {
+		t.Helper()
+		client, err := mongo.Connect(ctx, options.Client().ApplyURI(env.MongoDBURI))
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = client.Disconnect(context.Background()) })
+		return client
+	}
+	open := func(collection *mongo.Collection, resume bson.Raw) *mongo.ChangeStream {
+		t.Helper()
+		opts := options.ChangeStream().SetBatchSize(1).SetMaxAwaitTime(60 * time.Millisecond)
+		if resume != nil {
+			opts.SetResumeAfter(resume)
+		}
+		stream, err := collection.Watch(ctx, mongo.Pipeline{}, opts)
+		require.NoError(t, err)
+		return stream
+	}
+	next := func(stream *mongo.ChangeStream, id string) {
+		t.Helper()
+		require.True(t, stream.Next(ctx), "change stream error: %v", stream.Err())
+		var event bson.M
+		require.NoError(t, stream.Decode(&event))
+		require.Equal(t, "insert", event["operationType"])
+		require.Equal(t, bson.M{"db": db.Name(), "coll": items.Name()}, event["ns"])
+		require.Equal(t, bson.M{"_id": id}, event["documentKey"])
+	}
+
+	live := open(items, nil)
+	defer live.Close(ctx)
+	require.False(t, live.TryNext(ctx))
+	require.NoError(t, live.Err())
+	names, err := db.ListCollectionNames(ctx, bson.M{"name": items.Name()})
+	require.NoError(t, err)
+	require.Empty(t, names, "watching an absent collection must not register the collection")
+
+	client := connect()
+	offline := open(client.Database(db.Name()).Collection(items.Name()), nil)
+	token := append(bson.Raw(nil), offline.ResumeToken()...)
+	require.NotEmpty(t, token)
+	require.NoError(t, client.Disconnect(ctx))
+	_, err = items.InsertOne(ctx, bson.M{"_id": "first"})
+	require.NoError(t, err)
+	next(live, "first")
+
+	client = connect()
+	resumed := open(client.Database(db.Name()).Collection(items.Name()), token)
+	defer resumed.Close(ctx)
+	next(resumed, "first")
+	_, err = items.InsertOne(ctx, bson.M{"_id": "second"})
+	require.NoError(t, err)
+	next(live, "second")
+	next(resumed, "second")
+
+	if !setup.IsMongoDB(t) {
+		require.NoError(t, items.Drop(ctx))
+		require.False(t, live.Next(ctx))
+		require.ErrorContains(t, live.Err(), "ChangeStreamHistoryLost")
+		_, err = items.InsertOne(ctx, bson.M{"_id": "new incarnation"})
+		require.NoError(t, err)
+		_, err = items.Watch(ctx, mongo.Pipeline{}, options.ChangeStream().SetResumeAfter(token))
+		require.ErrorContains(t, err, "ChangeStreamHistoryLost")
+	}
 }

@@ -42,7 +42,7 @@ func (r *Registry) OpenDatabaseJournal(ctx context.Context, dbName string) (back
 	if _, err := r.databaseGetOrCreate(ctx, p, dbName); err != nil {
 		return nil, err
 	}
-	journal := &changeJournal{registry: r, pool: p, dbName: dbName, databaseWide: true}
+	journal := &changeJournal{pool: p, dbName: dbName, databaseWide: true}
 	err = pool.InTransaction(ctx, p, func(tx pgx.Tx) error {
 		if err := lockDatabaseJournalDDL(ctx, tx, dbName); err != nil {
 			return err

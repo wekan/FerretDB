@@ -219,6 +219,10 @@ func TestDatabaseChangeJournalCommitOrder(t *testing.T) {
 	require.Equal(t, "first", page.Records[0].Collection)
 	require.Equal(t, "second", page.Records[1].Collection)
 
+	pending, err := r.OpenChangeJournal(ctx, dbName, "after_restart")
+	require.NoError(t, err)
+	require.Zero(t, pending.Position())
+
 	r.Close()
 	r, err = NewRegistry(uri, 100, testutil.Logger(t), sp)
 	require.NoError(t, err)
@@ -229,4 +233,20 @@ func TestDatabaseChangeJournalCommitOrder(t *testing.T) {
 	resumed, err := journal.Read(ctx, 1, 10)
 	require.NoError(t, err)
 	require.Equal(t, page.Records[1:], resumed.Records)
+
+	p, err = r.DatabaseGetOrCreate(ctx, dbName)
+	require.NoError(t, err)
+	_, err = p.Exec(ctx, create("after_restart"), document("after restart"))
+	require.NoError(t, err)
+	active, err := r.OpenChangeJournal(ctx, dbName, "after_restart")
+	require.NoError(t, err)
+	require.Equal(t, pending.CollectionID(), active.CollectionID())
+	require.EqualValues(t, 1, active.Position())
+	firstEvent, err := active.Read(ctx, 0, 10)
+	require.NoError(t, err)
+	require.Len(t, firstEvent.Records, 1)
+	gotID, err := firstEvent.Records[0].After.Get("_id")
+	require.NoError(t, err)
+	require.Equal(t, "after restart", gotID)
+
 }

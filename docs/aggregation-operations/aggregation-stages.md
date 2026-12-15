@@ -326,7 +326,7 @@ such as `$$NOW` remain outside the supported source expressions.
 
 ## Change streams
 
-On SQLite and PostgreSQL, open a MongoDB-compatible change stream on an existing collection
+On SQLite and PostgreSQL, open a MongoDB-compatible change stream on a collection
 using `watch()` or a pipeline that starts with `$changeStream`. The stage
 delivers committed inserts, operator updates, replacements and deletes.
 Use post-batch or event resume tokens to resume on a new connection.
@@ -367,7 +367,12 @@ collection incarnation. `startAtOperationTime` selects events at or after
 a timestamp, such as a prior event's `clusterTime`. Use one starting option
 per stream.
 
-Opening the first watch enables recording for the collection.
+Opening the first watch enables recording for the collection. When the
+collection is absent, the watch reserves a persistent journal without
+registering a collection. The first collection created under that name
+activates the journal, so a resume token issued before creation can replay
+its first write. Dropping and recreating the collection creates a new
+identity.
 Triggers persist mutation images in the same transaction as the write, so
 a rollback leaves neither a document change nor an event. The journal
 retains at most 10,000 events per collection and prunes old records at a

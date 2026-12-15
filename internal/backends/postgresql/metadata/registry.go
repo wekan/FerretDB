@@ -576,6 +576,17 @@ func (r *Registry) collectionCreate(ctx context.Context, p *pgxpool.Pool, params
 			if _, err := tx.Exec(ctx, q); err != nil {
 				return err
 			}
+			id, err := takeCollectionJournal(ctx, tx, dbName, collectionName)
+			if err != nil {
+				return err
+			}
+			if id != "" {
+				c.UUID = id
+				journal := &changeJournal{table: changeJournalName(dbName, id)}
+				if err := journal.installTriggers(ctx, tx, pgx.Identifier{dbName, tableName}.Sanitize()); err != nil {
+					return err
+				}
+			}
 			if _, err := tx.Exec(ctx, register, c); err != nil {
 				return err
 			}
@@ -783,7 +794,31 @@ func (r *Registry) CollectionRename(ctx context.Context, dbName, oldCollectionNa
 		IDColumn,
 	)
 
-	if _, err := p.Exec(ctx, q, string(b), arg); err != nil {
+	if r.yugabyteDB {
+		_, err = p.Exec(ctx, q, string(b), arg)
+	} else {
+		err = pool.InTransaction(ctx, p, func(tx pgx.Tx) error {
+			if err := lockDatabaseJournalDDL(ctx, tx, dbName); err != nil {
+				return err
+			}
+			id, err := takeCollectionJournal(ctx, tx, dbName, newCollectionName)
+			if err != nil {
+				return err
+			}
+			if id != "" {
+				journal := changeJournalName(dbName, id)
+				if _, err := tx.Exec(ctx, "DROP FUNCTION "+journal+"()"); err != nil {
+					return err
+				}
+				if _, err := tx.Exec(ctx, "DROP TABLE "+journal); err != nil {
+					return err
+				}
+			}
+			_, err = tx.Exec(ctx, q, string(b), arg)
+			return err
+		})
+	}
+	if err != nil {
 		return false, lazyerrors.Error(err)
 	}
 

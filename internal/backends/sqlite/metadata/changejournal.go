@@ -16,6 +16,8 @@ package metadata
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -36,6 +38,7 @@ type ChangeJournal struct {
 	db             *fsql.DB
 	collectionName string
 	databaseWide   bool
+	pending        bool
 	// CollectionID identifies this incarnation, including across restarts.
 	CollectionID string
 	// Position is the last committed event at the time the journal was opened.
@@ -59,34 +62,29 @@ type ChangeBatch struct {
 	Records  []ChangeRecord
 }
 
-// OpenChangeJournal enables persistent recording on an existing collection and
-// atomically captures the head of the new or existing journal. A nil result
-// indicates a missing collection.
+// OpenChangeJournal enables recording and atomically reads the journal head.
+// For an absent collection it reserves the identity used on first creation.
 func (r *Registry) OpenChangeJournal(ctx context.Context, dbName, collectionName string) (*ChangeJournal, error) {
 	r.rw.Lock()
 	defer r.rw.Unlock()
 
-	db := r.DatabaseGetExisting(ctx, dbName)
-	if db == nil {
-		return nil, nil
-	}
-	c, err := r.lookupCollection(ctx, dbName, collectionName)
-	if err != nil || c == nil {
+	db, err := r.databaseGetOrCreate(ctx, dbName)
+	if err != nil {
 		return nil, err
 	}
-
 	journal := &ChangeJournal{db: db, collectionName: collectionName}
+	var table string
 	err = db.InTransaction(ctx, func(tx *fsql.Tx) error {
-		// Read registration under the SQLite transaction as well as the
-		// registry lock. Another process can register a collection in this DB.
-		var table string
 		var settings Settings
 		q := fmt.Sprintf("SELECT table_name, settings FROM %s WHERE name = ?", metadataTableName)
-		if err := tx.QueryRowContext(ctx, q, collectionName).Scan(&table, &settings); err != nil {
+		err := tx.QueryRowContext(ctx, q, collectionName).Scan(&table, &settings)
+		if errors.Is(err, sql.ErrNoRows) {
+			journal.pending = true
+			journal.CollectionID, err = reserveCollectionJournal(ctx, tx, collectionName)
 			return err
 		}
-		if table != c.TableName || (c.Settings.UUID != "" && settings.UUID != c.Settings.UUID) {
-			return fmt.Errorf("collection %q changed while opening its change journal", collectionName)
+		if err != nil {
+			return err
 		}
 		if settings.UUID == "" {
 			settings.UUID = uuid.NewString()
@@ -106,9 +104,8 @@ func (r *Registry) OpenChangeJournal(ctx context.Context, dbName, collectionName
 	if err != nil {
 		return nil, err
 	}
-	if c.Settings.UUID == "" {
+	if c := r.colls[dbName][collectionName]; c != nil && c.TableName == table {
 		c.Settings.UUID = journal.CollectionID
-		r.colls[dbName][collectionName] = c
 	}
 	return journal, nil
 }
@@ -235,6 +232,8 @@ func (j *ChangeJournal) Read(ctx context.Context, sequence int64, limit int) (Ch
 	if j.databaseWide {
 		namespace = "collection"
 	}
+	valid, scope := j.collectionJournalScope()
+	args := append([]any{sequence, limit}, scope...)
 	q := fmt.Sprintf(`WITH bounds AS (
 		SELECT COALESCE((SELECT MIN(seq) FROM %[1]s), 0) AS earliest,
 		       COALESCE((SELECT MAX(seq) FROM %[1]s), 0) AS latest
@@ -243,9 +242,9 @@ func (j *ChangeJournal) Read(ctx context.Context, sequence int64, limit int) (Ch
 		FROM %[1]s WHERE seq > ? ORDER BY seq LIMIT ?
 	)
 	SELECT earliest, latest, COALESCE(seq, 0), COALESCE(wall_time, 0), COALESCE(operation, ''), before_doc, after_doc, COALESCE(collection, ''),
-	       (? = '' OR EXISTS(SELECT 1 FROM %[2]s WHERE name = ? AND settings->>'uuid' = ?))
-	FROM bounds LEFT JOIN page ON TRUE ORDER BY seq`, table, metadataTableName, namespace)
-	rows, err := j.db.QueryContext(ctx, q, sequence, limit, j.collectionName, j.collectionName, j.CollectionID)
+	       (%[2]s)
+	FROM bounds LEFT JOIN page ON TRUE ORDER BY seq`, table, valid, namespace)
+	rows, err := j.db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return batch, j.checkReadError(ctx, err)
 	}
@@ -270,13 +269,28 @@ func (j *ChangeJournal) Read(ctx context.Context, sequence int64, limit int) (Ch
 	return batch, nil
 }
 
+// collectionJournalScope checks the reservation or current collection in the
+// same snapshot as the journal page. Activation moves the identity atomically.
+func (j *ChangeJournal) collectionJournalScope() (string, []any) {
+	if j.collectionName == "" {
+		return "TRUE", nil
+	}
+	valid := fmt.Sprintf("EXISTS(SELECT 1 FROM %s WHERE name = ? AND settings->>'uuid' = ?)", metadataTableName)
+	args := []any{j.collectionName, j.CollectionID}
+	if j.pending {
+		valid += fmt.Sprintf(" OR EXISTS(SELECT 1 FROM %s WHERE name = ? AND id = ?)", pendingCollectionJournals)
+		args = append(args, j.collectionName, j.CollectionID)
+	}
+	return valid, args
+}
+
 // checkReadError maps a removed journal table to namespace invalidation while
 // preserving unrelated SQLite errors.
 func (j *ChangeJournal) checkReadError(ctx context.Context, readErr error) error {
 	if j.collectionName != "" {
-		q := fmt.Sprintf("SELECT EXISTS(SELECT 1 FROM %s WHERE name = ? AND settings->>'uuid' = ?)", metadataTableName)
+		valid, args := j.collectionJournalScope()
 		var present bool
-		if err := j.db.QueryRowContext(ctx, q, j.collectionName, j.CollectionID).Scan(&present); err == nil && !present {
+		if err := j.db.QueryRowContext(ctx, "SELECT "+valid, args...).Scan(&present); err == nil && !present {
 			return backends.ErrChangeJournalInvalidated
 		}
 	}

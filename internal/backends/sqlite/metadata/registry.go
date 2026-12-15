@@ -584,10 +584,29 @@ func (r *Registry) collectionCreate(ctx context.Context, params *CollectionCreat
 		return false, lazyerrors.Error(err)
 	}
 
+	settings := Settings{
+		UUID:            uuid.NewString(),
+		CappedSize:      params.CappedSize,
+		CappedDocuments: params.CappedDocuments,
+		IndexFormat:     CurrentIndexFormat,
+		Storage:         storage,
+	}
 	q = fmt.Sprintf("INSERT INTO %q (name, table_name, settings) VALUES (?, ?, ?)", metadataTableName)
 	if err = db.InTransaction(ctx, func(tx *fsql.Tx) error {
-		if _, err := tx.ExecContext(ctx, q, collectionName, tableName, "{}"); err != nil {
+		id, err := takeCollectionJournal(ctx, tx, collectionName)
+		if err != nil {
 			return err
+		}
+		if id != "" {
+			settings.UUID = id
+		}
+		if _, err := tx.ExecContext(ctx, q, collectionName, tableName, &settings); err != nil {
+			return err
+		}
+		if id != "" {
+			if err := installChangeTriggers(ctx, tx, tableName, id, changeJournalMaxEvents, changeJournalMaxBytes, false); err != nil {
+				return err
+			}
 		}
 		return installDatabaseJournalTriggers(ctx, tx, tableName)
 	}); err != nil {
@@ -606,13 +625,7 @@ func (r *Registry) collectionCreate(ctx context.Context, params *CollectionCreat
 	r.colls[dbName][collectionName] = &Collection{
 		Name:      collectionName,
 		TableName: tableName,
-		Settings: Settings{
-			UUID:            uuid.NewString(),
-			CappedSize:      params.CappedSize,
-			CappedDocuments: params.CappedDocuments,
-			IndexFormat:     CurrentIndexFormat,
-			Storage:         storage,
-		},
+		Settings:  settings,
 	}
 
 	err = r.indexesCreate(ctx, dbName, collectionName, []IndexInfo{{
@@ -776,7 +789,19 @@ func (r *Registry) CollectionRename(ctx context.Context, dbName, oldCollectionNa
 	}
 
 	q := fmt.Sprintf(`UPDATE %q SET name = ? WHERE table_name = ?`, metadataTableName)
-	if _, err := db.ExecContext(ctx, q, newCollectionName, c.TableName); err != nil {
+	if err := db.InTransaction(ctx, func(tx *fsql.Tx) error {
+		id, err := takeCollectionJournal(ctx, tx, newCollectionName)
+		if err != nil {
+			return err
+		}
+		if id != "" {
+			if _, err := tx.ExecContext(ctx, "DROP TABLE "+journalTable(id)); err != nil {
+				return err
+			}
+		}
+		_, err = tx.ExecContext(ctx, q, newCollectionName, c.TableName)
+		return err
+	}); err != nil {
 		return false, lazyerrors.Error(err)
 	}
 

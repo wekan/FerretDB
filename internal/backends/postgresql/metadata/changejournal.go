@@ -35,7 +35,8 @@ func changeJournalName(dbName, id string) string {
 	return pgx.Identifier{dbName, "_ferretdb_changes_" + strings.ReplaceAll(id, "-", "")}.Sanitize()
 }
 
-// OpenChangeJournal enables collection change recording and reads its starting position.
+// OpenChangeJournal enables collection recording and reads its starting position.
+// An absent collection gets a reserved journal that activates on first creation.
 func (r *Registry) OpenChangeJournal(ctx context.Context, dbName, name string) (backends.ChangeJournal, error) {
 	p, err := r.getPool(ctx)
 	if err != nil {
@@ -47,25 +48,41 @@ func (r *Registry) OpenChangeJournal(ctx context.Context, dbName, name string) (
 
 	r.rw.Lock()
 	defer r.rw.Unlock()
-	c := r.collectionGet(dbName, name)
-	if c == nil {
-		return nil, nil
+	if _, err := r.databaseGetOrCreate(ctx, p, dbName); err != nil {
+		return nil, err
 	}
 
-	legacy := c.UUID == ""
-	if legacy {
-		c.UUID = uuid.NewString()
-	}
-
-	j := &changeJournal{registry: r, pool: p, dbName: dbName, name: name, id: c.UUID}
-	j.table = changeJournalName(dbName, j.id)
-	source := pgx.Identifier{dbName, c.TableName}.Sanitize()
-
+	j := &changeJournal{pool: p, dbName: dbName, name: name}
+	var c Collection
 	err = pool.InTransaction(ctx, p, func(tx pgx.Tx) error {
-		// Lock out writers while installing the trigger and obtaining the initial sequence.
+		if err := lockDatabaseJournalDDL(ctx, tx, dbName); err != nil {
+			return err
+		}
+		key, err := sjson.MarshalSingleValue(name)
+		if err != nil {
+			return err
+		}
+		metadata := pgx.Identifier{dbName, metadataTableName}.Sanitize()
+		q := fmt.Sprintf("SELECT %s FROM %s WHERE %s = $1", DefaultColumn, metadata, IDColumn)
+		err = tx.QueryRow(ctx, q, key).Scan(&c)
+		if errors.Is(err, pgx.ErrNoRows) {
+			j.pending = true
+			return j.reserve(ctx, tx)
+		}
+		if err != nil {
+			return err
+		}
+
+		source := pgx.Identifier{dbName, c.TableName}.Sanitize()
 		if _, err := tx.Exec(ctx, "LOCK TABLE "+source+" IN SHARE ROW EXCLUSIVE MODE"); err != nil {
 			return err
 		}
+		legacy := c.UUID == ""
+		if legacy {
+			c.UUID = uuid.NewString()
+		}
+		j.id = c.UUID
+		j.table = changeJournalName(dbName, j.id)
 		var installed bool
 		if err := tx.QueryRow(ctx, "SELECT to_regclass($1) IS NOT NULL", j.table).Scan(&installed); err != nil {
 			return err
@@ -80,13 +97,8 @@ func (r *Registry) OpenChangeJournal(ctx context.Context, dbName, name string) (
 			if err != nil {
 				return err
 			}
-			id, err := sjson.MarshalSingleValue(c.Name)
-			if err != nil {
-				return err
-			}
-			q := fmt.Sprintf("UPDATE %s SET %s = $1 WHERE %s = $2",
-				pgx.Identifier{dbName, metadataTableName}.Sanitize(), DefaultColumn, IDColumn)
-			if _, err := tx.Exec(ctx, q, doc, id); err != nil {
+			q := fmt.Sprintf("UPDATE %s SET %s = $1 WHERE %s = $2", metadata, DefaultColumn, IDColumn)
+			if _, err := tx.Exec(ctx, q, doc, key); err != nil {
 				return err
 			}
 		}
@@ -95,18 +107,17 @@ func (r *Registry) OpenChangeJournal(ctx context.Context, dbName, name string) (
 	if err != nil {
 		return nil, err
 	}
-	if legacy {
-		r.colls[dbName][name] = c
+	if !j.pending {
+		r.colls[dbName][name] = &c
 	}
 	return j, nil
 }
 
 type changeJournal struct {
-	registry                *Registry
 	pool                    *pgxpool.Pool
 	dbName, name, id, table string
 	position                int64
-	databaseWide            bool
+	databaseWide, pending   bool
 }
 
 func (j *changeJournal) CollectionID() string { return j.id }
@@ -204,13 +215,9 @@ func (j *changeJournal) installTriggers(ctx context.Context, tx pgx.Tx, source s
 }
 
 func (j *changeJournal) Read(ctx context.Context, sequence int64, limit int) (backends.ChangeBatch, error) {
-	if !j.databaseWide {
-		j.registry.rw.RLock()
-		defer j.registry.rw.RUnlock()
-		c := j.registry.collectionGet(j.dbName, j.name)
-		if c == nil || c.UUID != j.id {
-			return backends.ChangeBatch{}, backends.ErrChangeJournalInvalidated
-		}
+	valid, args, err := j.collectionJournalScope(sequence, limit)
+	if err != nil {
+		return backends.ChangeBatch{}, err
 	}
 
 	namespace := "''::text"
@@ -220,15 +227,15 @@ func (j *changeJournal) Read(ctx context.Context, sequence int64, limit int) (ba
 
 	// Read the bounds and the limited page in a single statement snapshot.
 	q := fmt.Sprintf(`SELECT bounds.earliest, head.total, events.seq, events.wall_time,
-  events.operation, events.before_image, events.after_image, coalesce(events.collection, '')
+  events.operation, events.before_image, events.after_image, coalesce(events.collection, ''), (%[3]s)
   FROM %[1]s AS head
   CROSS JOIN (SELECT coalesce(min(seq), 0) AS earliest FROM %[1]s WHERE seq > 0) AS bounds
   LEFT JOIN LATERAL (
    SELECT seq, wall_time, operation, before_image, after_image, %[2]s AS collection FROM %[1]s
    WHERE seq > $1 AND seq > 0 ORDER BY seq LIMIT $2
   ) AS events ON true
-  WHERE head.seq = 0 ORDER BY events.seq`, j.table, namespace)
-	rows, err := j.pool.Query(ctx, q, sequence, limit)
+  WHERE head.seq = 0 ORDER BY events.seq`, j.table, namespace, valid)
+	rows, err := j.pool.Query(ctx, q, args...)
 	if err != nil {
 		return backends.ChangeBatch{}, changeReadError(err)
 	}
@@ -240,8 +247,12 @@ func (j *changeJournal) Read(ctx context.Context, sequence int64, limit int) (ba
 		var before, after []byte
 		var record backends.ChangeRecord
 		wallTime := &record.WallTime
-		if err := rows.Scan(&batch.Earliest, &batch.Latest, &seq, &wallTime, &op, &before, &after, &record.Collection); err != nil {
+		var sameCollection bool
+		if err := rows.Scan(&batch.Earliest, &batch.Latest, &seq, &wallTime, &op, &before, &after, &record.Collection, &sameCollection); err != nil {
 			return backends.ChangeBatch{}, err
+		}
+		if !sameCollection {
+			return backends.ChangeBatch{}, backends.ErrChangeJournalInvalidated
 		}
 		if seq == nil {
 			continue
@@ -260,6 +271,26 @@ func (j *changeJournal) Read(ctx context.Context, sequence int64, limit int) (ba
 		batch.Records = append(batch.Records, record)
 	}
 	return batch, changeReadError(rows.Err())
+}
+
+func (j *changeJournal) collectionJournalScope(sequence int64, limit int) (string, []any, error) {
+	args := []any{sequence, limit}
+	if j.databaseWide {
+		return "TRUE", args, nil
+	}
+	key, err := sjson.MarshalSingleValue(j.name)
+	if err != nil {
+		return "", nil, err
+	}
+	metadata := pgx.Identifier{j.dbName, metadataTableName}.Sanitize()
+	valid := fmt.Sprintf("EXISTS(SELECT 1 FROM %s WHERE %s = $3 AND %s->>'uuid' = $4)", metadata, IDColumn, DefaultColumn)
+	args = append(args, key, j.id)
+	if j.pending {
+		pending := pgx.Identifier{j.dbName, pendingCollectionJournals}.Sanitize()
+		valid += fmt.Sprintf(" OR EXISTS(SELECT 1 FROM %s WHERE name = $5 AND id = $4)", pending)
+		args = append(args, j.name)
+	}
+	return valid, args, nil
 }
 
 func changeReadError(err error) error {
