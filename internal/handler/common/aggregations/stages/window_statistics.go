@@ -18,6 +18,7 @@ import (
 	"context"
 	"math"
 	"math/big"
+	"strconv"
 
 	"github.com/cockroachdb/apd/v3"
 	"go.mongodb.org/mongo-driver/bson/primitive"
@@ -70,7 +71,7 @@ func parseWindowStatistics(name string, value any) (*windowStatistics, error) {
 		}
 	} else {
 		raw := must.NotFail(spec.Get("alpha"))
-		if !movingAverageNumeric(raw) {
+		if !windowStatisticsNumeric(raw) {
 			return nil, windowRangeError("$expMovingAvg alpha must be between 0 and 1, exclusive")
 		}
 		alpha, err := operators.DecimalOperand(raw)
@@ -89,7 +90,7 @@ func computeWindowStatistics(ctx context.Context, part, outputs []*types.Documen
 	return computeCovariance(ctx, part, outputs, out)
 }
 
-func movingAverageNumeric(value any) bool {
+func windowStatisticsNumeric(value any) bool {
 	switch value.(type) {
 	case types.Decimal128, float64, int32, int64:
 		return true
@@ -116,7 +117,7 @@ func computeExpMovingAvg(ctx context.Context, part, outputs []*types.Document, o
 		if err != nil {
 			return err
 		}
-		if movingAverageNumeric(value) {
+		if windowStatisticsNumeric(value) {
 			number, err := operators.DecimalOperand(value)
 			if err != nil {
 				return err
@@ -157,6 +158,7 @@ type covariancePrefix struct {
 	x, y, xy        big.Rat
 	count, positive int64
 	negative, nan   int64
+	decimals        int64
 }
 
 func computeCovariance(ctx context.Context, part, outputs []*types.Document, out windowOutput) error {
@@ -188,7 +190,10 @@ func computeCovariance(ctx context.Context, part, outputs []*types.Document, out
 		}
 		var value any = types.Null
 		if lo <= hi {
-			value = prefix[hi+1].difference(&prefix[lo], sample)
+			value, err = prefix[hi+1].difference(&prefix[lo], sample)
+			if err != nil {
+				return err
+			}
 		}
 		outputs[i].Set(out.field, value)
 	}
@@ -200,51 +205,88 @@ func (p *covariancePrefix) appendPair(prior *covariancePrefix, pair *types.Array
 	p.y.Set(&prior.y)
 	p.xy.Set(&prior.xy)
 	p.count, p.positive, p.negative, p.nan = prior.count, prior.positive, prior.negative, prior.nan
+	p.decimals = prior.decimals
 	if pair == nil || pair.Len() != 2 {
 		return
 	}
 	x, y := must.NotFail(pair.Get(0)), must.NotFail(pair.Get(1))
-	a, xNumeric := toFloat64(x)
-	b, yNumeric := toFloat64(y)
-	if !xNumeric || !yNumeric {
+	if !windowStatisticsNumeric(x) || !windowStatisticsNumeric(y) {
 		return
 	}
+	_, xDecimal := x.(types.Decimal128)
+	_, yDecimal := y.(types.Decimal128)
+	if xDecimal || yDecimal {
+		p.decimals++
+	}
+	a, xSpecial := covarianceCoordinate(x)
+	b, ySpecial := covarianceCoordinate(y)
 	switch {
-	case math.IsNaN(a) || math.IsNaN(b):
+	case math.IsNaN(xSpecial) || math.IsNaN(ySpecial) || xSpecial*ySpecial == -1:
 		p.nan++
-	case math.IsInf(a, 1) && math.IsInf(b, -1) || math.IsInf(a, -1) && math.IsInf(b, 1):
-		p.nan++
-	case math.IsInf(a, 1) || math.IsInf(b, 1):
+	case xSpecial == 1 || ySpecial == 1:
 		p.positive++
-	case math.IsInf(a, -1) || math.IsInf(b, -1):
+	case xSpecial == -1 || ySpecial == -1:
 		p.negative++
 	default:
 		p.count++
-		x, y := seriesCoordinate(x), seriesCoordinate(y)
 		var product big.Rat
-		p.x.Add(&p.x, x)
-		p.y.Add(&p.y, y)
-		p.xy.Add(&p.xy, product.Mul(x, y))
+		p.x.Add(&p.x, a)
+		p.y.Add(&p.y, b)
+		p.xy.Add(&p.xy, product.Mul(a, b))
 	}
 }
 
-func (p *covariancePrefix) difference(prior *covariancePrefix, sample bool) any {
+// covarianceCoordinate returns an exact finite coordinate or a marker for
+// positive infinity (1), negative infinity (-1), or NaN.
+func covarianceCoordinate(value any) (*big.Rat, float64) {
+	switch value := value.(type) {
+	case types.Decimal128:
+		if value.IsNaN() {
+			return nil, math.NaN()
+		}
+		if sign := value.IsInf(); sign != 0 {
+			return nil, float64(sign)
+		}
+		rat, _ := new(big.Rat).SetString(value.String())
+		return rat, 0
+	case float64:
+		switch {
+		case math.IsNaN(value):
+			return nil, math.NaN()
+		case math.IsInf(value, 1):
+			return nil, 1
+		case math.IsInf(value, -1):
+			return nil, -1
+		}
+	}
+	return seriesCoordinate(value), 0
+}
+
+func (p *covariancePrefix) difference(prior *covariancePrefix, sample bool) (any, error) {
 	n := p.count - prior.count
 	if n == 0 || sample && n == 1 {
-		return types.Null
+		return types.Null, nil
 	}
 	if n == 1 {
-		return float64(0)
+		return float64(0), nil
 	}
+	decimal := p.decimals > prior.decimals
 	positive := p.positive > prior.positive
 	negative := p.negative > prior.negative
+	var special float64
 	switch {
 	case p.nan > prior.nan || positive && negative:
-		return math.NaN()
+		special = math.NaN()
 	case positive:
-		return math.Inf(1)
+		special = math.Inf(1)
 	case negative:
-		return math.Inf(-1)
+		special = math.Inf(-1)
+	}
+	if math.IsNaN(special) || math.IsInf(special, 0) {
+		if decimal {
+			return primitive.ParseDecimal128(strconv.FormatFloat(special, 'g', -1, 64))
+		}
+		return special, nil
 	}
 	var x, y, xy, divisor big.Rat
 	x.Sub(&p.x, &prior.x)
@@ -257,6 +299,16 @@ func (p *covariancePrefix) difference(prior *covariancePrefix, sample bool) any 
 		n--
 	}
 	xy.Quo(&xy, divisor.SetInt64(n))
+	if decimal {
+		decimalCtx := aggregations.DecimalContext()
+		numerator := apd.NewWithBigInt(new(apd.BigInt).SetMathBigInt(xy.Num()), 0)
+		denominator := apd.NewWithBigInt(new(apd.BigInt).SetMathBigInt(xy.Denom()), 0)
+		var result apd.Decimal
+		if _, err := aggregations.DecimalQuo(&decimalCtx, &result, numerator, denominator); err != nil {
+			return nil, err
+		}
+		return primitive.ParseDecimal128(result.String())
+	}
 	result, _ := xy.Float64()
-	return result
+	return result, nil
 }

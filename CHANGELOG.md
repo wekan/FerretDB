@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Include Decimal128 pairs in windowed population and sample covariance,
+  preserving decimal precision in finite inputs and results.
+
 ### Fixed
 
 - **Match standard deviation behavior across window frame types.**

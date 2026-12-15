@@ -22,7 +22,8 @@ newest push, and the platforms each test image publishes from its registry.
   magnitudes. Decimal128 still needs trigonometric math, other accumulators, and verification
   of indexed queries and mixed numeric comparisons across storage backends.
   Verify version-specific binary subtype conversion behavior.
-  Verify Decimal128 covariance promotion and precision in removable frames.
+  Align covariance intermediate rounding and result type with MongoDB when
+  Decimal128 pairs enter or leave removable frames.
   Array search, range, set operations, object/array conversions, and minimum and maximum
   folds follow the verified cases. Set expressions compare whole array elements.
   `$indexOfArray` also validates constant array operands with document-dependent

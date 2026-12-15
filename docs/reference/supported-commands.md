@@ -448,8 +448,8 @@ before any document matches.
 | `$cos`                    | ✅     | Computes cosine in radians. Infinite arguments raise a domain error. |
 | `$cosh`                   | ✅     | Supported |
 | `$count`                  | ✅    | Supported |
-| `$covariancePop`          | ❌     | Not implemented |
-| `$covarianceSamp`         | ❌     | Not implemented |
+| `$covariancePop` | ⚠️ | Computes population covariance in `$setWindowFields` document and range frames, including Decimal128 pairs. Mixed inputs can differ from MongoDB in intermediate rounding and result type. |
+| `$covarianceSamp` | ⚠️ | Computes sample covariance in `$setWindowFields` document and range frames, including Decimal128 pairs. Mixed inputs can differ from MongoDB in intermediate rounding and result type. |
 | `$dateAdd`                | ✅     | Supported |
 | `$dateDiff`               | ✅     | Supported |
 | `$dateFromParts`          | ✅     | Supported |
@@ -468,7 +468,7 @@ before any document matches.
 | `$documentNumber`         | ✅     | In `$setWindowFields`. Requires one sort field and an empty argument object. Counts rows from one, including tied rows. |
 | `$eq`                     | ✅     | Added in FerretDB v1 |
 | `$exp`                    | ✅     | Preserves Decimal128 results for decimal inputs. |
-| `$expMovingAvg`           | ✅️     | In `$setWindowFields` Uses decimal arithmetic, accepts Decimal128 weights, and returns Decimal128 from the first contributing decimal input in each partition. |
+| `$expMovingAvg`           | ✅️     | Uses decimal arithmetic in `$setWindowFields`, accepts Decimal128 weights, and returns Decimal128 from the first contributing decimal input in each partition. |
 | `$filter`                 | ✅     | Supported |
 | `$first` (accumulator)    | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1467) |
 | `$first` (array operator) | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1454) |
