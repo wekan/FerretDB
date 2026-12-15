@@ -365,3 +365,22 @@ window, the scaler uses the whole partition.
   }
 }
 ```
+
+### Assign nested fields in an update pipeline
+
+In a `$set` or `$addFields` stage, a nonempty object written directly in
+the stage specification sets its nested fields and preserves their siblings.
+In the following stage, `profile.previousCity` reads the value of
+`profile.city` when the stage starts:
+
+```javascript
+{
+  $set: {
+    profile: { city: "Helsinki", previousCity: "$profile.city" }
+  }
+}
+```
+
+Use `$literal` to replace the entire object. A literal empty object also
+clears the field. On SQLite and PostgreSQL, local change streams describe
+the nested changes from the resulting before and after images.

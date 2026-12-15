@@ -6,6 +6,13 @@
 
 ### Fixed 🐛
 
+- **Preserve sibling fields in nested pipeline assignments.** In `$set`
+  and `$addFields` stages, nested object specifications assign individual
+  fields and expressions read the stage input. Objects returned by
+  `$literal` still replace the field. Change streams describe the resulting
+  nested writes and removals.
+  by @xet7. Thanks to xet7.
+
 - **Preserve modifier values and array indexes in change streams.** On SQLite
   and PostgreSQL, `$min` and `$max` report complete replacement values and
   dotted writes that extend arrays report the explicitly written indexes,

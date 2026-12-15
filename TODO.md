@@ -29,10 +29,13 @@ newest push, and the platforms each test image publishes from its registry.
   and `$max` retain complete replacements. Dotted writes that extend
   existing arrays report their explicitly written indexes. Verify remaining
   positional modifier edge cases. Pipeline updates use the supported
-  aggregation expressions and image-derived deltas, including array selection
+  aggregation expressions and image-derived deltas. Nested object specifications
+  in `$set` and `$addFields` preserve sibling fields. Pipeline expressions
+  include array selection
   with `$firstN`, `$lastN`, `$minN` and `$maxN`. Command-level `let` and
   per-update `c` are supported. Complete expression and change event parity
-  for pipeline updates.
+  for pipeline updates, including MongoDB's size-based choice between nested
+  deltas and complete embedded values.
   Extend atomic recording to the other backends and
   verify Meteor reconnects on supported hosted backends.
 - **Multi-document transactions:** bind logical sessions to backend

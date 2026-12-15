@@ -1172,3 +1172,59 @@ func TestAggregateChangeStreamModifierExtremumDescription(t *testing.T) {
 	require.Equal(t, bson.A{int32(1), nil, nil, "x", nil, nil}, stored["slots"])
 	require.Equal(t, bson.A{nil, nil, bson.M{"y": "z"}, nil, int32(2)}, stored["empty"])
 }
+
+func TestAggregateChangeStreamPipelineDocumentDescription(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("change stream update descriptions require a supported change journal or MongoDB")
+	}
+	env := setup.SetupWithOpts(t, nil)
+	ctx, cancel := context.WithTimeout(env.Ctx, 15*time.Second)
+	defer cancel()
+	c := env.Collection
+	requireChangeStreamTopology(t, ctx, c.Database())
+	original := bson.D{{"a", int32(1)}, {"b", int32(2)}, {"c", int32(3)}, {"notes", strings.Repeat("x", 256)}}
+	initial := bson.D{
+		{"_id", 1}, {"data", original}, {"padding", strings.Repeat("x", 1024)},
+		{"rows", bson.A{bson.D{{"keep", true}}, "scalar"}},
+	}
+	_, err := c.InsertOne(ctx, initial)
+	require.NoError(t, err)
+	stream, err := c.Watch(ctx, mongo.Pipeline{}, options.ChangeStream().SetShowExpandedEvents(true))
+	require.NoError(t, err)
+	defer stream.Close(ctx)
+	filter := bson.M{"_id": 1}
+	update := func(fields bson.D) int64 {
+		t.Helper()
+		result, err := c.UpdateOne(ctx, filter, mongo.Pipeline{bson.D{{"$set", fields}}})
+		require.NoError(t, err)
+		return result.ModifiedCount
+	}
+	require.Zero(t, update(bson.D{{"data", bson.D{{"b", 2}, {"a", 1}}}}))
+	require.EqualValues(t, 1, update(bson.D{{"data", bson.D{
+		{"a", 9}, {"originalA", "$data.a"}, {"b", "$$REMOVE"},
+	}}}))
+	require.True(t, stream.Next(ctx), "%v", stream.Err())
+	var event bson.M
+	require.NoError(t, stream.Decode(&event))
+	require.Equal(t, "update", event["operationType"])
+	description := event["updateDescription"].(bson.M)
+	require.Equal(t, bson.M{"data.a": int32(9), "data.originalA": int32(1)}, description["updatedFields"])
+	require.Equal(t, bson.A{"data.b"}, description["removedFields"])
+	require.Empty(t, description["truncatedArrays"])
+
+	require.EqualValues(t, 1, update(bson.D{
+		{"data", bson.D{{"$literal", bson.D{{"replacement", 1}}}}},
+		{"rows", bson.D{{"added", "$data.a"}}},
+		{"new", bson.D{{"nested", bson.D{{"absent", "$missing"}}}}},
+	}))
+	var stored struct {
+		Data bson.D
+		Rows []bson.D
+		New  bson.D
+	}
+	require.NoError(t, c.FindOne(ctx, filter).Decode(&stored))
+	require.Equal(t, bson.D{{"replacement", int32(1)}}, stored.Data)
+	require.Equal(t, []bson.D{{{"keep", true}, {"added", int32(9)}}, {{"added", int32(9)}}}, stored.Rows)
+	require.Equal(t, bson.D{{"nested", bson.D{}}}, stored.New)
+}

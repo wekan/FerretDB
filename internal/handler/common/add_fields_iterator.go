@@ -73,8 +73,28 @@ func (iter *addFieldsIterator) Next() (struct{}, *types.Document, error) {
 	return unused, doc, nil
 }
 
+type addedField struct {
+	name  string
+	value any
+}
+
+// addedObject represents nested assignments in the stage specification.
+// Objects returned by expressions such as $literal remain ordinary values.
+type addedObject []addedField
+
 // evaluateAddedField preserves missing values for standalone field references.
 func evaluateAddedField(expr any, source *types.Document) (any, error) {
+	if doc, ok := expr.(*types.Document); ok && doc.Len() != 0 && !operators.IsOperator(doc) {
+		fields := make(addedObject, 0, doc.Len())
+		for _, name := range doc.Keys() {
+			value, err := evaluateAddedField(must.NotFail(doc.Get(name)), source)
+			if err != nil {
+				return nil, err
+			}
+			fields = append(fields, addedField{name: name, value: value})
+		}
+		return fields, nil
+	}
 	if name, ok := expr.(string); ok && strings.HasPrefix(name, "$") {
 		if name == "$$REMOVE" {
 			return nil, nil
@@ -91,7 +111,8 @@ func evaluateAddedField(expr any, source *types.Document) (any, error) {
 
 func setAddedField(doc *types.Document, path []string, value any) {
 	field := path[0]
-	if len(path) == 1 {
+	object, isObject := value.(addedObject)
+	if len(path) == 1 && !isObject {
 		switch v := value.(type) {
 		case nil:
 			doc.Remove(field)
@@ -104,10 +125,19 @@ func setAddedField(doc *types.Document, path []string, value any) {
 		}
 		return
 	}
+	apply := func(child *types.Document) {
+		if len(path) == 1 {
+			for _, member := range object {
+				setAddedField(child, []string{member.name}, member.value)
+			}
+		} else {
+			setAddedField(child, path[1:], value)
+		}
+	}
 	child, _ := doc.Get(field)
 	switch v := child.(type) {
 	case *types.Document:
-		setAddedField(v, path[1:], value)
+		apply(v)
 	case *types.Array:
 		for i := 0; i < v.Len(); i++ {
 			element := must.NotFail(v.Get(i))
@@ -119,12 +149,12 @@ func setAddedField(doc *types.Document, path []string, value any) {
 				nested = types.MakeDocument(1)
 				must.NoError(v.Set(i, nested))
 			}
-			setAddedField(nested, path[1:], value)
+			apply(nested)
 		}
 	default:
 		if value != nil {
 			nested := types.MakeDocument(1)
-			setAddedField(nested, path[1:], value)
+			apply(nested)
 			doc.Set(field, nested)
 		}
 	}
