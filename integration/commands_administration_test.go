@@ -1104,44 +1104,52 @@ func TestCommandsAdministrationCollStatsCount(t *testing.T) {
 	assert.EqualValues(t, n, must.NotFail(doc.Get("count")))
 }
 
-func TestCommandsAdministrationCollStatsSizes(tt *testing.T) {
-	tt.Parallel()
-
-	t := setup.FailsForFerretDB(tt, "https://github.com/FerretDB/FerretDB/issues/3582")
-
+func TestCommandsAdministrationCollStatsSizes(t *testing.T) {
+	t.Parallel()
 	ctx, collection := setup.Setup(t)
 
-	maxInt32PlusSize := math.MaxInt32 + 1
-	smallSize := 1 << 30
+	for _, tc := range []struct {
+		name             string
+		size             any
+		bytes            int64
+		unscaled, scaled any
+	}{
+		{"Small", int64(1 << 30), 1 << 30, int32(1 << 30), int32(1 << 29)},
+		{"Large", int64(math.MaxInt32) + 2, int64(math.MaxInt32) + 2, int64(math.MaxInt32) + 2, int32(1 << 30)},
+		{"Fractional", 4097.75, 4097, int32(4097), int32(2048)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			name := collection.Name() + "_" + tc.name
+			db := collection.Database()
+			command := bson.D{{"create", name}, {"capped", true}, {"size", tc.size}}
+			require.NoError(t, db.RunCommand(ctx, command).Err())
 
-	largeCollection := testutil.CollectionName(t) + "maxInt32Plus"
-	smallCollection := testutil.CollectionName(t) + "smallSize"
+			cursor, err := db.ListCollections(ctx, bson.D{{"name", name}})
+			require.NoError(t, err)
+			var metadata []struct {
+				Options struct {
+					Capped bool
+					Size   int64
+				}
+			}
+			require.NoError(t, cursor.All(ctx, &metadata))
+			require.Len(t, metadata, 1)
+			require.True(t, metadata[0].Options.Capped)
+			require.Equal(t, tc.bytes, metadata[0].Options.Size)
 
-	opts := options.CreateCollection().SetCapped(true)
-
-	err := collection.Database().CreateCollection(ctx, largeCollection, opts.SetSizeInBytes(int64(maxInt32PlusSize)))
-	require.NoError(t, err)
-
-	err = collection.Database().CreateCollection(ctx, smallCollection, opts.SetSizeInBytes(int64(smallSize)))
-	require.NoError(t, err)
-
-	var largeRes bson.D
-	err = collection.Database().RunCommand(ctx, bson.D{{"collStats", largeCollection}}).Decode(&largeRes)
-	require.NoError(t, err)
-
-	var smallRes bson.D
-	err = collection.Database().RunCommand(ctx, bson.D{{"collStats", smallCollection}}).Decode(&smallRes)
-	require.NoError(t, err)
-
-	largeDoc := ConvertDocument(t, largeRes)
-	largeMaxSize, ok := must.NotFail(largeDoc.Get("maxSize")).(int64)
-	assert.True(t, ok, "int64 is used for sizes greater than math.MaxInt32")
-	assert.Equal(t, int64(maxInt32PlusSize), largeMaxSize)
-
-	smallDoc := ConvertDocument(t, smallRes)
-	smallMaxSize, ok := must.NotFail(smallDoc.Get("maxSize")).(int32)
-	assert.True(t, ok, "int32 is used for sizes less than math.MaxInt32")
-	assert.Equal(t, int32(smallSize), smallMaxSize)
+			for _, stats := range []struct {
+				scale int32
+				want  any
+			}{{1, tc.unscaled}, {2, tc.scaled}} {
+				var result struct {
+					MaxSize any `bson:"maxSize"`
+				}
+				command := bson.D{{"collStats", name}, {"scale", stats.scale}}
+				require.NoError(t, db.RunCommand(ctx, command).Decode(&result))
+				require.Equal(t, stats.want, result.MaxSize, "scale %d", stats.scale)
+			}
+		})
+	}
 }
 
 func TestCommandsAdministrationCollStatsScaleIndexSizes(t *testing.T) {

@@ -736,6 +736,7 @@ Related [issue](https://github.com/FerretDB/FerretDB/issues/1917).
 | `collStats`          |                        | ✅     | Basic command is fully supported |
 |                      | `collStats`            | ✅     |                                  |
 |                      | `scale`                | ✅     | Fractions truncate toward zero; oversized positive scales saturate at the maximum 32-bit integer |
+|                      | `maxSize` (result)     | ✅     | Scaled capped collection limit, as BSON int32 or int64 |
 | `connPoolStats`      |                        | ❌     | Unimplemented                    |
 | `connectionStatus`   |                        | ✅     | Basic command is fully supported |
 |                      | `showPrivileges`       | ✅     |                                  |

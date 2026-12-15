@@ -48,6 +48,11 @@
 
 ### Fixed 🐛
 
+- **Preserve capped collection sizes above 2 GiB.** The `create` command
+  keeps the requested byte limit up to 1 PiB. `collStats.maxSize`
+  reports the scaled value as BSON int32 when it fits, or int64 otherwise.
+  by @xet7. Thanks to xet7.
+
 - **Match scale validation in `collStats` and `$collStats`.** Truncate
   fractions toward zero and reject values whose integer part is below one.
   Oversized positive scales saturate at the maximum 32-bit integer.

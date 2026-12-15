@@ -17,6 +17,7 @@ package handler
 import (
 	"context"
 	"fmt"
+	"math"
 
 	"github.com/FerretDB/wire"
 
@@ -92,7 +93,7 @@ func (h *Handler) MsgCreate(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 			return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrInvalidOptions, msg, "create")
 		}
 
-		params.CappedSize, err = handlerparams.GetValidatedNumberParamWithMinValue(document.Command(), "size", size, 1)
+		params.CappedSize, err = parseCappedSize(size)
 		if err != nil {
 			return nil, err
 		}
@@ -135,5 +136,40 @@ func (h *Handler) MsgCreate(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 
 	default:
 		return nil, lazyerrors.Error(err)
+	}
+}
+
+// parseCappedSize preserves the 64-bit byte limit of capped collections.
+func parseCappedSize(value any) (int64, error) {
+	const maxSize = 1 << 50
+	var size int64
+	switch value := value.(type) {
+	case int32:
+		size = int64(value)
+	case int64:
+		size = value
+	case float64:
+		switch {
+		case value >= float64(math.MaxInt64):
+			size = math.MaxInt64
+		case value <= float64(math.MinInt64):
+			size = math.MinInt64
+		case !math.IsNaN(value):
+			size = int64(value)
+		}
+	default:
+		return 0, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrTypeMismatch,
+			fmt.Sprintf("BSON field 'create.size' is the wrong type '%s', expected types '[double, int, long, decimal']",
+				handlerparams.AliasFromType(value)), "create")
+	}
+	switch {
+	case size < 1:
+		return 0, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue,
+			fmt.Sprintf("BSON field 'size' value must be >= 1, actual value '%d'", size), "create")
+	case size > maxSize:
+		return 0, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue,
+			fmt.Sprintf("BSON field 'size' value must be <= %d, actual value '%d'", maxSize, size), "create")
+	default:
+		return size, nil
 	}
 }

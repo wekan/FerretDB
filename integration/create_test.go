@@ -260,11 +260,28 @@ func TestCreateCappedCommandInvalidSpec(t *testing.T) {
 			capped: true,
 			size:   0,
 			err: &mongo.CommandError{
-				Code:    51024,
-				Name:    "Location51024",
+				Code:    2,
+				Name:    "BadValue",
 				Message: "BSON field 'size' value must be >= 1, actual value '0'",
 			},
 		},
+		"SubunitSize": {
+			capped: true,
+			size:   0.5,
+			err: &mongo.CommandError{
+				Code: 2, Name: "BadValue",
+				Message: "BSON field 'size' value must be >= 1, actual value '0'",
+			},
+		},
+		"SizeOverOnePebibyte": {
+			capped: true,
+			size:   int64(1<<50) + 1,
+			err: &mongo.CommandError{
+				Code: 2, Name: "BadValue",
+				Message: "BSON field 'size' value must be <= 1125899906842624, actual value '1125899906842625'",
+			},
+		},
+
 		"EmptySize": {
 			capped: true,
 			err: &mongo.CommandError{
@@ -297,9 +314,8 @@ func TestCreateCappedCommandInvalidSpec(t *testing.T) {
 			err: &mongo.CommandError{
 				Code:    14,
 				Name:    "TypeMismatch",
-				Message: "BSON field 'create.size' is the wrong type 'string', expected types '[long, int, decimal, double']",
+				Message: "BSON field 'create.size' is the wrong type 'string', expected types '[double, int, long, decimal']",
 			},
-			altMessage: "BSON field 'create.size' is the wrong type 'string', expected types '[long, int, decimal, double]'",
 		},
 		"WrongMaxType": {
 			capped: true,
@@ -325,8 +341,8 @@ func TestCreateCappedCommandInvalidSpec(t *testing.T) {
 			capped: true,
 			size:   -500,
 			err: &mongo.CommandError{
-				Code:    51024,
-				Name:    "Location51024",
+				Code:    2,
+				Name:    "BadValue",
 				Message: "BSON field 'size' value must be >= 1, actual value '-500'",
 			},
 		},

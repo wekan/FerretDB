@@ -17,6 +17,7 @@ package handler
 import (
 	"context"
 	"fmt"
+	"math"
 
 	"github.com/FerretDB/wire"
 
@@ -152,10 +153,12 @@ func (h *Handler) MsgCollStats(connCtx context.Context, msg *wire.OpMsg) (*wire.
 	)
 
 	if cInfo.Capped() {
-		pairs = append(pairs,
-			"max", cInfo.CappedDocuments,
-			"maxSize", cInfo.CappedSize/scale,
-		)
+		maxSize := cInfo.CappedSize / scale
+		var maxSizeBSON any = maxSize
+		if maxSize <= math.MaxInt32 {
+			maxSizeBSON = int32(maxSize)
+		}
+		pairs = append(pairs, "max", cInfo.CappedDocuments, "maxSize", maxSizeBSON)
 	}
 
 	pairs = append(pairs,
