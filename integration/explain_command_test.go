@@ -1976,3 +1976,38 @@ func TestCreateIndexCollationValidation(t *testing.T) {
 		})
 	}
 }
+
+func TestIndexCollationConflicts(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	spec := func(name, field string, collation bson.D) bson.D {
+		index := bson.D{{"name", name}, {"key", bson.D{{field, 1}}}}
+		if collation != nil {
+			index = append(index, bson.E{Key: "collation", Value: collation})
+		}
+		return index
+	}
+	create := func(indexes ...any) error {
+		return collection.Database().RunCommand(ctx, bson.D{
+			{"createIndexes", collection.Name()}, {"indexes", bson.A(indexes)},
+		}).Err()
+	}
+	english := bson.D{{"locale", "en"}}
+	englishDefault := bson.D{{"locale", "en"}, {"strength", 3}}
+	englishPrimary := bson.D{{"locale", "en"}, {"strength", 1}}
+	require.NoError(t, create(spec("binary", "value", nil), spec("english", "value", english)))
+	require.NoError(t, create(spec("english", "value", englishDefault)))
+	require.NoError(t, create(spec("englishPrimary", "value", englishPrimary)))
+	for _, tc := range []struct {
+		index bson.D
+		code  int32
+	}{
+		{spec("english", "value", englishPrimary), 86},
+		{spec("englishDuplicate", "value", englishDefault), 85},
+		{spec("binaryDuplicate", "value", bson.D{{"locale", "simple"}}), 85},
+	} {
+		var cmdErr mongo.CommandError
+		require.ErrorAs(t, create(tc.index), &cmdErr)
+		require.Equal(t, tc.code, cmdErr.Code)
+	}
+}

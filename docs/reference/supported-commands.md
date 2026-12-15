@@ -699,7 +699,7 @@ The catalog implementation is tested locally with DuckDB and Turso.
 |                                   |                                | `min`                     | ❌     | Unimplemented                                             |
 |                                   |                                | `max`                     | ❌     | Unimplemented                                             |
 |                                   |                                | `bucketSize`              | ❌     | Unimplemented                                             |
-|                                   |                                | `collation`               | 🟡     | Validates collation and applies binary comparison for the simple locale. Locale-specific options are stored as metadata.                                             |
+|                                   |                                | `collation`               | 🟡     | Validates collation and applies binary comparison for the simple locale. Locale-specific options are stored as metadata and participate in index conflict checks.                                             |
 |                                   |                                | `wildcardProjection`      | ❌     | Unimplemented                                             |
 |                                   | `writeConcern`                 |                           | ⚠️     |                                                           |
 |                                   | `commitQuorum`                 |                           | ⚠️     |                                                           |

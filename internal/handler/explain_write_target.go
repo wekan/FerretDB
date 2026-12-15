@@ -332,7 +332,7 @@ func (h *Handler) validateExplainMergeIndex(ctx context.Context, into any, comma
 func mergeIndexSupportsKeys(index backends.IndexInfo, keys map[string]struct{}, collation *types.Document) bool {
 	implicitID := index.Name == "_id_" && len(index.Key) == 1 && index.Key[0].Field == "_id"
 	if (!index.Unique && !implicitID) || len(index.Key) != len(keys) || index.PartialFilterExpression != nil ||
-		!mergeIndexMatchesCollation(index.Collation, collation) {
+		!indexCollationsEqual(index.Collation, collation) {
 		return false
 	}
 	for _, key := range index.Key {
@@ -536,8 +536,8 @@ func validExplainCollationLocale(locale string) bool {
 	return false
 }
 
-// mergeIndexMatchesCollation compares stored collation options, ignoring option order.
-func mergeIndexMatchesCollation(index, requested *types.Document) bool {
+// indexCollationsEqual compares effective collation options, ignoring option order.
+func indexCollationsEqual(index, requested *types.Document) bool {
 	index, requested = normalizeMergeCollation(index), normalizeMergeCollation(requested)
 	if index.Len() != requested.Len() {
 		return false

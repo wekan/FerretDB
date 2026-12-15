@@ -825,8 +825,9 @@ func validateIndexesForCreation(command string, existing, toCreate []backends.In
 		for j := i - 1; j >= 0; j-- {
 			otherKey := formatIndexKey(toCreate[j].Key)
 			otherName := toCreate[j].Name
+			sameCollation := indexCollationsEqual(newIdx.Collation, toCreate[j].Collation)
 
-			if otherName == newIdx.Name && otherKey == newKey {
+			if otherName == newIdx.Name && otherKey == newKey && sameCollation {
 				msg := fmt.Sprintf("Identical index already exists: %s", otherName)
 
 				return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrIndexAlreadyExists, msg, command)
@@ -844,7 +845,7 @@ func validateIndexesForCreation(command string, existing, toCreate []backends.In
 				return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrIndexKeySpecsConflict, msg, command)
 			}
 
-			if newKey == otherKey {
+			if newKey == otherKey && sameCollation {
 				msg := fmt.Sprintf(
 					"Index already exists with a different name: %s", otherName,
 				)
@@ -857,14 +858,15 @@ func validateIndexesForCreation(command string, existing, toCreate []backends.In
 		// Check for conflicts with existing indexes.
 		for _, existingIdx := range existing {
 			existingKey := formatIndexKey(existingIdx.Key)
+			sameCollation := indexCollationsEqual(newIdx.Collation, existingIdx.Collation)
 
-			if newIdx.Name == existingIdx.Name && newKey == existingKey &&
+			if newIdx.Name == existingIdx.Name && newKey == existingKey && sameCollation &&
 				newIdx.Plane2DOptions.WithDefaults() != existingIdx.Plane2DOptions.WithDefaults() {
 				return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrIndexOptionsConflict,
 					"An index with this name exists with different 2d options", command)
 			}
 
-			if (newIdx.Name == existingIdx.Name && newKey == existingKey) || newKey == "_id: 1" {
+			if (newIdx.Name == existingIdx.Name && newKey == existingKey && sameCollation) || newKey == "_id: 1" {
 				// Fully identical indexes are ignored, no need to attempt to create them.
 				alreadyExists = true
 				break
@@ -882,7 +884,7 @@ func validateIndexesForCreation(command string, existing, toCreate []backends.In
 				return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrIndexKeySpecsConflict, msg, command)
 			}
 
-			if newKey == existingKey {
+			if newKey == existingKey && sameCollation {
 				msg := fmt.Sprintf("Index already exists with a different name: %s", existingIdx.Name)
 				return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrIndexOptionsConflict, msg, command)
 			}

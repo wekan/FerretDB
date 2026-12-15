@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Include effective collation in index conflict checks. Allow differently
+  named indexes with the same keys and distinct collations.
+
 - Validate index collation documents before storing locale metadata.
   Verify that hashed index creation accepts explicit binary collation.
 
