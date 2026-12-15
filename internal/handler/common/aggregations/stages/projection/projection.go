@@ -653,7 +653,7 @@ func requiresProjectionInput(value any) bool {
 		case "$firstN", "$lastN", "$minN", "$maxN", "$top", "$topN", "$bottom", "$bottomN",
 			"$strLenBytes", "$strLenCP", "$replaceOne", "$replaceAll", "$indexOfBytes", "$indexOfCP", "$tsIncrement", "$tsSecond",
 			"$substr", "$substrBytes", "$substrCP", "$strcasecmp", "$toLower", "$toUpper",
-			"$setEquals", "$zip", "$sortArray", "$filter", "$map", "$reduce":
+			"$trim", "$ltrim", "$rtrim", "$setEquals", "$zip", "$sortArray", "$filter", "$map", "$reduce":
 			return true
 		}
 		for _, key := range value.Keys() {

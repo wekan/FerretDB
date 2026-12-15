@@ -502,7 +502,7 @@ before any document matches.
 | `$log10`                  | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1453) |
 | `$lt`                     | ✅     | Supported |
 | `$lte`                    | ✅     | Supported |
-| `$ltrim`                  | ✅     | Supported |
+| `$ltrim`                  | ✅     | Trims the start using the same character and argument rules as `$trim`. |
 | `$map`                    | ✅     | Added in FerretDB v1 |
 | `$max`                    | ✅     | Supported |
 | `$maxN`                   | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1467) |
@@ -533,7 +533,7 @@ before any document matches.
 | `$replaceOne`             | ✅     | Replaces the first literal occurrence. An empty search inserts at the beginning. Returns null when any operand is null or missing. |
 | `$reverseArray`           | ✅     | Supported |
 | `$round`                  | ✅     | Supported |
-| `$rtrim`                  | ✅     | Supported |
+| `$rtrim`                  | ✅     | Trims the end using the same character and argument rules as `$trim`. |
 | `$second`                 | ✅     | Supported |
 | `$setDifference`          | ✅     | Supported |
 | `$setEquals`              | ✅     | Supported |
@@ -577,7 +577,7 @@ before any document matches.
 | `$topN`                   | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1467) |
 | `$toString`               | ✅     | Supported |
 | `$toUpper`                | ✅     | Coerces supported operands to strings and converts ASCII letters to uppercase. Other bytes are preserved. |
-| `$trim`                   | ✅     | Supported |
+| `$trim`                   | ✅     | Trims both ends. With no custom `chars`, removes NUL and the MongoDB whitespace set, including U+00A0, U+1680, and U+2000 through U+200A. Custom `chars` replaces that set. Null or missing input, or an explicitly null or missing `chars` value, returns null. |
 | `$trunc`                  | ✅     | Supported |
 | `$tsIncrement`            | ✅     | Returns the unsigned increment as a BSON long. Null and missing return null. |
 | `$tsSecond`               | ✅     | Returns epoch seconds as a BSON long. Null and missing return null. |

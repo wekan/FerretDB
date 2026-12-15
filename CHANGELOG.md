@@ -6,6 +6,11 @@
 
 ### Fixed
 
+- **Match MongoDB 8.0 trim behavior.** `$trim`, `$ltrim`, and `$rtrim`
+  use MongoDB's default whitespace set, validate the argument object and
+  custom character set, and trim custom characters by their original bytes.
+  by @xet7. Thanks to xet7.
+
 - **Match MongoDB 8.0 string case comparison.** `$strcasecmp` coerces
   supported operands to strings and folds ASCII letters before comparing
   bytes. Document-dependent case expressions validate operands as documents

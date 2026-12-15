@@ -565,3 +565,79 @@ func TestAggregateStringCaseBytes(t *testing.T) {
 	})
 
 }
+
+func TestAggregateTrimArguments(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.D{{"_id", 1}, {"text", "éaé"}})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name, operator string
+		spec           any
+		want           any
+		code           int32
+	}{
+		{"defaultUnicode", "$trim", bson.D{{"input", "\x00\u00a0\u1680\u2003x\u200a\x00"}}, "x", 0},
+		{"nonDefaultWhitespace", "$trim", bson.D{{"input", " \u202fx\u3000 "}}, "\u202fx\u3000", 0},
+		{"left", "$ltrim", bson.D{{"input", "$text"}, {"chars", "é"}}, "aé", 0},
+		{"right", "$rtrim", bson.D{{"input", "$text"}, {"chars", "é"}}, "éa", 0},
+		{"emptyChars", "$trim", bson.D{{"input", " a "}, {"chars", ""}}, " a ", 0},
+		{"nullChars", "$trim", bson.D{{"input", "$text"}, {"chars", nil}}, nil, 0},
+		{"missingChars", "$trim", bson.D{{"input", "$text"}, {"chars", "$missing"}}, nil, 0},
+		{"missingInput", "$trim", bson.D{{"input", "$missing"}, {"chars", 1}}, nil, 0},
+		{"nonObject", "$trim", bson.A{bson.D{{"input", "$text"}}}, nil, 50696},
+		{"unknownArgument", "$rtrim", bson.D{{"input", "$text"}, {"extra", true}}, nil, 50694},
+		{"missingArgument", "$ltrim", bson.D{{"chars", "é"}}, nil, 50695},
+		{"invalidInput", "$trim", bson.D{{"input", 4}, {"chars", nil}}, nil, 50699},
+		{"invalidChars", "$trim", bson.D{{"input", "$text"}, {"chars", 4}}, nil, 50700},
+		{"unexpectedContinuation", "$trim", bson.D{{"input", "a"}, {"chars", "x\x80"}}, nil, 5156305},
+		{"truncatedChars", "$trim", bson.D{{"input", "a"}, {"chars", "\xc3"}}, nil, 5156304},
+		{"rawByteMatching", "$rtrim", bson.D{{"input", "a\xc3z"}, {"chars", "\xc3z"}}, "a", 0},
+		{"preserveMalformedInput", "$trim", bson.D{{"input", "\x80a\x81"}, {"chars", "�"}}, "\x80a\x81", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cursor, err := collection.Aggregate(ctx, bson.A{
+				bson.D{{"$project", bson.D{{"_id", false}, {"result", bson.D{{tc.operator, tc.spec}}}}}},
+			})
+			var rows []bson.D
+			if err == nil {
+				err = cursor.All(ctx, &rows)
+			}
+			if tc.code != 0 {
+				var commandErr mongo.CommandError
+				require.ErrorAs(t, err, &commandErr)
+				require.Equal(t, tc.code, commandErr.Code)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, []bson.D{{{"result", tc.want}}}, rows)
+		})
+	}
+
+	for _, tc := range []struct {
+		name, charsField string
+		deferred         bool
+	}{
+		{"documentDependentErrorDeferred", "$text", true},
+		{"constantErrorBeforeScan", "é", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := bson.D{{"input", 4}, {"chars", tc.charsField}}
+			cursor, err := collection.Aggregate(ctx, bson.A{
+				bson.D{{"$match", bson.D{{"_id", 2}}}},
+				bson.D{{"$project", bson.D{{"result", bson.D{{"$trim", spec}}}}}},
+			})
+			if !tc.deferred {
+				var commandErr mongo.CommandError
+				require.ErrorAs(t, err, &commandErr)
+				require.Equal(t, int32(50699), commandErr.Code)
+				return
+			}
+			require.NoError(t, err)
+			var rows []bson.D
+			require.NoError(t, cursor.All(ctx, &rows))
+			require.Empty(t, rows)
+		})
+	}
+}

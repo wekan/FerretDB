@@ -14,8 +14,7 @@ newest push, and the platforms each test image publishes from its registry.
   operators and the supported array, date extraction, arithmetic and conversion
   expressions.
   Constant string search and substring expressions fold before reading
-  documents. Verify folding and error timing for the remaining string operators,
-  including trim argument edge cases.
+  documents. Verify folding and error timing for other string expressions.
   Array search, range, set operations, object/array conversions, and minimum and maximum
   folds follow the verified cases. `$indexOfArray` also validates constant
   array operands with document-dependent searches and bounds. Verify remaining

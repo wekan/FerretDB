@@ -629,20 +629,19 @@ func newTrimOp(name string, left, right bool) newOperatorFunc {
 
 		spec, ok := args[0].(*types.Document)
 		if !ok {
-			return nil, handlererrors.NewCommandErrorMsgWithArgument(
-				handlererrors.ErrFailedToParse,
-				fmt.Sprintf("%s only supports an object as an argument, found %s", name, handlerparams.AliasFromType(args[0])),
-				name,
-			)
+			return nil, handlererrors.NewCommandErrorMsg(50696,
+				fmt.Sprintf("%s only supports an object as an argument, found %s", name, handlerparams.AliasFromType(args[0])))
+		}
+		for _, key := range spec.Keys() {
+			if key != "input" && key != "chars" {
+				return nil, handlererrors.NewCommandErrorMsg(50694,
+					fmt.Sprintf("%s found an unknown argument: %s", name, key))
+			}
 		}
 
 		input, err := spec.Get("input")
 		if err != nil {
-			return nil, handlererrors.NewCommandErrorMsgWithArgument(
-				handlererrors.ErrFailedToParse,
-				fmt.Sprintf("%s requires an 'input' field", name),
-				name,
-			)
+			return nil, handlererrors.NewCommandErrorMsg(50695, fmt.Sprintf("%s requires an 'input' field", name))
 		}
 
 		op := &trim{name: name, input: input, left: left, right: right}
@@ -670,53 +669,88 @@ func newRtrim(args ...any) (Operator, error) {
 	return newTrimOp("$rtrim", false, true)(args...)
 }
 
-// asciiWhitespace is the default set of characters trimmed by the trim operators.
-const asciiWhitespace = " \t\n\v\f\r"
+// defaultTrimChars is MongoDB's default set of characters to trim.
+const defaultTrimChars = "\x00 \t\n\v\f\r\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a"
 
 // Process implements Operator interface.
 func (o *trim) Process(doc *types.Document) (any, error) {
-	inputVal, err := evaluateExpression(o.input, doc)
+	input, err := evaluateExpression(o.input, doc)
 	if err != nil {
 		return nil, err
 	}
-
-	s, isNull, isString := stringValue(inputVal)
+	s, isNull, isString := stringValue(input)
 	if isNull {
 		return types.Null, nil
 	}
-
 	if !isString {
-		return nil, stringTypeError(o.name, inputVal)
+		return nil, handlererrors.NewCommandErrorMsg(50699,
+			fmt.Sprintf("%s requires its input to be a string, got %s (of type %s) instead.",
+				o.name, types.FormatAnyValue(input), handlerparams.AliasFromType(input)))
 	}
 
-	cutset := asciiWhitespace
-
-	if o.chars != nil {
-		charsVal, err := evaluateExpression(o.chars, doc)
-		if err != nil {
-			return nil, err
+	if o.chars == nil {
+		if o.left {
+			s = strings.TrimLeft(s, defaultTrimChars)
 		}
+		if o.right {
+			s = strings.TrimRight(s, defaultTrimChars)
+		}
+		return s, nil
+	}
 
-		c, charsNull, charsString := stringValue(charsVal)
+	chars, err := evaluateExpression(o.chars, doc)
+	if err != nil {
+		return nil, err
+	}
+	cutset, isNull, isString := stringValue(chars)
+	if isNull {
+		return types.Null, nil
+	}
+	if !isString {
+		return nil, handlererrors.NewCommandErrorMsg(50700,
+			fmt.Sprintf("%s requires 'chars' to be a string, got %s (of type %s) instead.",
+				o.name, types.FormatAnyValue(chars), handlerparams.AliasFromType(chars)))
+	}
 
-		switch {
-		case charsNull:
-			return types.Null, nil
-		case charsString:
-			cutset = c
-		default:
-			return nil, stringTypeError(o.name, charsVal)
+	var points []string
+	for cutset != "" {
+		if isUTF8Continuation(cutset[0]) {
+			return nil, handlererrors.NewCommandErrorMsg(5156305, "Invalid UTF-8 continuation byte in trim 'chars' argument")
+		}
+		width := utf8ByteWidth(cutset[0])
+		if width > 4 {
+			width = 1
+		}
+		if width > len(cutset) {
+			return nil, handlererrors.NewCommandErrorMsg(5156304, "Truncated UTF-8 code point in trim 'chars' argument")
+		}
+		points = append(points, cutset[:width])
+		cutset = cutset[width:]
+	}
+	if o.left {
+		s = trimCodePoints(s, points, strings.CutPrefix)
+	}
+	if o.right {
+		s = trimCodePoints(s, points, strings.CutSuffix)
+	}
+	return s, nil
+}
+
+// trimCodePoints removes matching byte sequences without decoding the input.
+func trimCodePoints(s string, points []string, cut func(string, string) (string, bool)) string {
+	for s != "" {
+		before := s
+		for _, point := range points {
+			if rest, ok := cut(s, point); ok {
+				s = rest
+				break
+			}
+		}
+		if len(s) == len(before) {
+			break
 		}
 	}
-
-	switch {
-	case o.left && o.right:
-		return strings.Trim(s, cutset), nil
-	case o.left:
-		return strings.TrimLeft(s, cutset), nil
-	default:
-		return strings.TrimRight(s, cutset), nil
-	}
+	return s
 }
 
 // indexOf represents the `$indexOfCP` and `$indexOfBytes` operators.
