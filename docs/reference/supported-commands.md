@@ -594,8 +594,8 @@ such as `{ "tenant": 1, "account.id": "hashed" }`. Hashed indexes must be
 non-unique, and no indexed path may traverse or end in an array. Sparse or
 partial definitions, custom collation, and automatic expiration remain
 unsupported. Eligible scalar equality and small scalar `$in` filters can use
-the index. Preceding compound keys require exact equality on safely serialized
-strings, ObjectIDs, or boolean values. The BSON filter checks candidates for
+the index. Preceding compound keys support direct equality, `$eq`, and small
+`$in` filters on safely serialized strings, ObjectIDs, or boolean values. The BSON filter checks candidates for
 collisions before returning results.
 
 | Command                           | Argument / Option              | Property                  | Status | Comments                                                  |

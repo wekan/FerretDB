@@ -184,6 +184,16 @@ func TestCommandsCompoundHashedIndexes(t *testing.T) {
 	}
 	require.NoError(t, collection.FindOne(ctx, bson.M{"tenant": "a", "value": 7.9}).Decode(&doc))
 	require.Equal(t, int32(2), doc.ID)
+	cursor, err = collection.Find(ctx, bson.M{
+		"tenant": bson.M{"$in": bson.A{"a", "missing"}}, "value": bson.M{"$in": bson.A{7.9, 8.9}},
+	})
+	require.NoError(t, err)
+	var matches []struct {
+		ID int32 `bson:"_id"`
+	}
+	require.NoError(t, cursor.All(ctx, &matches))
+	require.Len(t, matches, 1)
+	require.Equal(t, int32(2), matches[0].ID)
 	if setup.IsSQLite(t) {
 		require.Greater(t, readStats(), before)
 	}

@@ -43,46 +43,17 @@ func hashedCandidates(meta *metadata.Collection, filter *types.Document) (string
 				field = key.Field
 				break
 			}
-			value, ok := hashedPrefixEquality(filter, key.Field)
-			if !ok {
+			values := hashedPrefixValues(filter, key.Field)
+			if len(values) == 0 || len(args)+len(values) > 512 {
 				break
 			}
-			clauses = append(clauses, jsonPathExpr(key.Field)+" = ?")
-			args = append(args, value)
+			clauses = append(clauses, hashedLookupCondition(jsonPathExpr(key.Field), len(values)))
+			args = append(args, values...)
 		}
 		if field == "" {
 			continue
 		}
-		if strings.HasPrefix(field, "$") {
-			continue
-		}
-		value, err := filter.Get(field)
-		if err != nil {
-			continue
-		}
-		values := []any{value}
-		if spec, ok := value.(*types.Document); ok {
-			if spec.Len() != 1 {
-				continue
-			}
-			switch spec.Command() {
-			case "$eq":
-				v, _ := spec.Get("$eq")
-				values = []any{v}
-			case "$in":
-				v, _ := spec.Get("$in")
-				arr, ok := v.(*types.Array)
-				if !ok || arr.Len() > 128 {
-					continue
-				}
-				values = make([]any, arr.Len())
-				for i := range values {
-					values[i] = must.NotFail(arr.Get(i))
-				}
-			default:
-				continue
-			}
-		}
+		values := hashedEqualityValues(filter, field)
 
 		hashes := make([]any, 0, len(values))
 		for _, value := range values {
@@ -98,43 +69,70 @@ func hashedCandidates(meta *metadata.Collection, filter *types.Document) (string
 
 		expr := metadata.HashedKeyExpr(field, index.Key)
 		name := meta.TableName + "_" + index.Name
-		if len(hashes) == 1 {
-			clauses = append(clauses, expr+" = ?")
-		} else {
-			clauses = append(clauses, expr+" IN ("+strings.Repeat("?, ", len(hashes)-1)+"?)")
-		}
+		clauses = append(clauses, hashedLookupCondition(expr, len(hashes)))
 		return strings.Join(clauses, " AND "), append(args, hashes...), name
 	}
 	return "", nil, ""
 }
 
-// hashedPrefixEquality can use exact JSON equality because compound hashed
-// indexes reject arrays along all indexed paths. Numeric equivalence and
-// null/missing require other comparisons and are left to ordinary planning.
-func hashedPrefixEquality(filter *types.Document, field string) (any, bool) {
+func hashedLookupCondition(expr string, count int) string {
+	if count == 1 {
+		return expr + " = ?"
+	}
+	return expr + " IN (" + strings.Repeat("?, ", count-1) + "?)"
+}
+
+func hashedEqualityValues(filter *types.Document, field string) []any {
 	if strings.HasPrefix(field, "$") {
-		return nil, false
+		return nil
 	}
 	value, err := filter.Get(field)
 	if err != nil {
-		return nil, false
+		return nil
 	}
-	if spec, ok := value.(*types.Document); ok {
-		if spec.Len() != 1 || spec.Command() != "$eq" {
-			return nil, false
-		}
-		value = must.NotFail(spec.Get("$eq"))
+	spec, ok := value.(*types.Document)
+	if !ok {
+		return []any{value}
 	}
-	switch v := value.(type) {
-	case string:
-		if !pushdownSafeString(v) {
-			return nil, false
+	if spec.Len() != 1 {
+		return nil
+	}
+	switch spec.Command() {
+	case "$eq":
+		return []any{must.NotFail(spec.Get("$eq"))}
+	case "$in":
+		arr, ok := must.NotFail(spec.Get("$in")).(*types.Array)
+		if !ok || arr.Len() > 128 {
+			return nil
 		}
-	case types.ObjectID, bool:
+		values := make([]any, arr.Len())
+		for i := range values {
+			values[i] = must.NotFail(arr.Get(i))
+		}
+		return values
 	default:
-		return nil, false
+		return nil
 	}
-	return marshalPushdownValue(value), true
+}
+
+// Compound hashed indexes reject arrays along every indexed path, so eligible
+// prefix operands can use exact JSON equality. Numeric equivalence and
+// null/missing require other comparisons and stay in ordinary planning.
+func hashedPrefixValues(filter *types.Document, field string) []any {
+	values := hashedEqualityValues(filter, field)
+	for i, value := range values {
+		switch v := value.(type) {
+		case string:
+			if !pushdownSafeString(v) {
+				return nil
+			}
+		case types.ObjectID, bool:
+		default:
+			return nil
+		}
+		values[i] = marshalPushdownValue(value)
+	}
+	return values
 }
 
 func scalarEqualityHash(value any) (int64, bool) {

@@ -684,6 +684,15 @@ func TestCompoundHashedIndexSearchPlan(t *testing.T) {
 	require.Contains(t, detail, "SEARCH")
 	require.Contains(t, detail, "(<expr>=? AND <expr>=?)")
 
+	tenants := must.NotFail(types.NewDocument("$in", must.NotFail(types.NewArray("acme", "other"))))
+	condition, args, index = hashedCandidates(meta, must.NotFail(types.NewDocument("tenant", tenants, "value", 7.9)))
+	require.Equal(t, []any{`"acme"`, `"other"`, int64(9174449368162552349)}, args)
+	q = fmt.Sprintf("EXPLAIN QUERY PLAN SELECT %s FROM %q INDEXED BY %q WHERE %s",
+		metadata.DefaultColumn, meta.TableName, index, condition)
+	require.NoError(t, db.QueryRowContext(ctx, q, args...).Scan(&id, &parent, &unused, &detail))
+	require.Contains(t, detail, "SEARCH")
+	require.Contains(t, detail, "(<expr>=? AND <expr>=?)")
+
 	_, _, index = hashedCandidates(meta, must.NotFail(types.NewDocument("tenant", int32(7), "value", 7.9)))
 	require.Empty(t, index)
 }
