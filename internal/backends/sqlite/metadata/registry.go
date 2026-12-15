@@ -535,6 +535,7 @@ type CollectionCreateParams struct {
 	Name            string
 	CappedSize      int64
 	CappedDocuments int64
+	TimeSeries      TimeSeriesOptions
 	_               struct{} // prevent unkeyed literals
 }
 
@@ -640,6 +641,7 @@ func (r *Registry) collectionCreate(ctx context.Context, params *CollectionCreat
 		UUID:            uuid.NewString(),
 		CappedSize:      params.CappedSize,
 		CappedDocuments: params.CappedDocuments,
+		TimeSeries:      params.TimeSeries,
 		IndexFormat:     CurrentIndexFormat,
 		Storage:         storage,
 		Indexes:         []IndexInfo{primaryIndex},

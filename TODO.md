@@ -82,7 +82,8 @@ newest push, and the platforms each test image publishes from its registry.
   long-running expression and window loops.
 - **Session listing parity:** authorize cross-user `$listLocalSessions`
   through role-based privileges and implement persistent `$listSessions`.
-- **Time-series collections:** support `create` with `timeseries` options,
+- **Time-series collections:** SQLite can persist time-series options in its
+  collection catalog. Support `create` with `timeseries` options,
   enforce measurement field and write rules, and add retention, time-aware storage
   and indexes. Verify collection metadata and query behavior against MongoDB.
 - **Multi-document transactions:** bind logical sessions to backend

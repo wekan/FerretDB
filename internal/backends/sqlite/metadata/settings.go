@@ -24,14 +24,26 @@ import (
 	"github.com/FerretDB/FerretDB/internal/util/lazyerrors"
 )
 
+// TimeSeriesOptions contains the persisted options for a time-series collection.
+type TimeSeriesOptions struct {
+	TimeField             string `json:"timeField"`
+	MetaField             string `json:"metaField,omitempty"`
+	Granularity           string `json:"granularity,omitempty"`
+	BucketMaxSpanSeconds  int64  `json:"bucketMaxSpanSeconds"`
+	BucketRoundingSeconds int64  `json:"bucketRoundingSeconds,omitempty"`
+	// ExpireAfterSeconds is -1 when retention is disabled.
+	ExpireAfterSeconds int64 `json:"expireAfterSeconds"`
+}
+
 // Settings represents collection settings.
 type Settings struct {
-	UUID            string      `json:"uuid"`
-	JournalID       string      `json:"journalID,omitempty"`
-	Indexes         []IndexInfo `json:"indexes"`
-	CappedSize      int64       `json:"cappedSize"`
-	CappedDocuments int64       `json:"cappedDocuments"`
-	IndexFormat     int         `json:"indexFormat,omitempty"`
+	UUID            string            `json:"uuid"`
+	JournalID       string            `json:"journalID,omitempty"`
+	Indexes         []IndexInfo       `json:"indexes"`
+	CappedSize      int64             `json:"cappedSize"`
+	CappedDocuments int64             `json:"cappedDocuments"`
+	TimeSeries      TimeSeriesOptions `json:"timeseries,omitzero"`
+	IndexFormat     int               `json:"indexFormat,omitempty"`
 	// Storage is StorageJSONB when the documents are stored as SQLite JSONB
 	// (storage.go), empty for the sjson text every older table holds.
 	Storage string `json:"storage,omitempty"`
@@ -131,6 +143,7 @@ func (s Settings) deepCopy() Settings {
 		Indexes:         indexes,
 		CappedSize:      s.CappedSize,
 		CappedDocuments: s.CappedDocuments,
+		TimeSeries:      s.TimeSeries,
 		IndexFormat:     s.IndexFormat,
 		Storage:         s.Storage,
 	}
@@ -148,15 +161,16 @@ func (s Settings) Value() (driver.Value, error) {
 
 // Scan implements sql.Scanner interface.
 func (s *Settings) Scan(src any) error {
+	var decoded Settings
 	var err error
 
 	switch src := src.(type) {
 	case nil:
-		*s = Settings{}
+		// The zero value represents absent settings.
 	case []byte:
-		err = json.Unmarshal(src, s)
+		err = json.Unmarshal(src, &decoded)
 	case string:
-		err = json.Unmarshal([]byte(src), s)
+		err = json.Unmarshal([]byte(src), &decoded)
 	default:
 		panic("can't scan collection settings")
 	}
@@ -165,6 +179,7 @@ func (s *Settings) Scan(src any) error {
 		return lazyerrors.Error(err)
 	}
 
+	*s = decoded
 	return nil
 }
 

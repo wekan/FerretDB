@@ -40,6 +40,53 @@ func mustCollectionGet(t *testing.T, ctx context.Context, r *Registry, dbName, c
 	return c
 }
 
+func TestTimeSeriesCollectionSettings(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Ctx(t)
+	sp, err := state.NewProvider("")
+	require.NoError(t, err)
+	uri := testutil.TestSQLiteURI(t, "")
+	r, err := NewRegistry(uri, 100, testutil.Logger(t), sp)
+	require.NoError(t, err)
+
+	dbName := testutil.DatabaseName(t)
+	options := TimeSeriesOptions{
+		TimeField: "measuredAt", MetaField: "sensor",
+		BucketMaxSpanSeconds: 300, BucketRoundingSeconds: 300,
+		ExpireAfterSeconds: 0,
+	}
+	func() {
+		defer r.Close()
+		created, err := r.CollectionCreate(ctx, &CollectionCreateParams{
+			DBName: dbName, Name: "measurements", TimeSeries: options,
+		})
+		require.NoError(t, err)
+		require.True(t, created)
+
+		// Looking up a collection through implicit creation must preserve its options.
+		created, err = r.CollectionCreate(ctx, &CollectionCreateParams{DBName: dbName, Name: "measurements"})
+		require.NoError(t, err)
+		require.False(t, created)
+		collection := mustCollectionGet(t, ctx, r, dbName, "measurements")
+		require.Equal(t, options, collection.Settings.TimeSeries)
+		collection.Settings.TimeSeries.TimeField = "modified"
+		require.Equal(t, options, mustCollectionGet(t, ctx, r, dbName, "measurements").Settings.TimeSeries)
+	}()
+
+	reopened, err := NewRegistry(uri, 100, testutil.Logger(t), sp)
+	require.NoError(t, err)
+	t.Cleanup(reopened.Close)
+	require.Equal(t, options, mustCollectionGet(t, ctx, reopened, dbName, "measurements").Settings.TimeSeries)
+
+	settings := Settings{TimeSeries: options}
+	require.NoError(t, settings.Scan(`{"uuid":"legacy"}`))
+	require.Equal(t, "legacy", settings.UUID)
+	require.Zero(t, settings.TimeSeries)
+	value, err := settings.Value()
+	require.NoError(t, err)
+	require.NotContains(t, value, "timeseries")
+}
+
 func TestDiscoverCommittedDatabaseFiles(t *testing.T) {
 	t.Parallel()
 	ctx := testutil.Ctx(t)
