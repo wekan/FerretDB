@@ -796,3 +796,62 @@ func TestAggregateLookupDottedArrays(t *testing.T) {
 		require.Equal(t, "a", got[1].Matches[0].ID)
 	}
 }
+
+// TestAggregateLookupMissingKeys checks that missing join keys match BSON null.
+func TestAggregateLookupMissingKeys(t *testing.T) {
+	t.Parallel()
+
+	ctx, local := setup.Setup(t)
+	foreign := local.Database().Collection("foreign_" + local.Name())
+	rows := []any{
+		bson.D{{"_id", "missing"}},
+		bson.D{{"_id", "null"}, {"key", nil}},
+		bson.D{{"_id", "scalar"}, {"key", "value"}},
+	}
+	_, err := local.InsertMany(ctx, rows)
+	require.NoError(t, err)
+	_, err = foreign.InsertMany(ctx, rows)
+	require.NoError(t, err)
+
+	lookup := bson.D{{"$lookup", bson.D{
+		{"from", foreign.Name()}, {"localField", "key"}, {"foreignField", "key"}, {"as", "matches"},
+	}}}
+	project := bson.D{{"$project", bson.D{{"matches", "$matches._id"}}}}
+	for _, tc := range []struct {
+		name     string
+		pipeline bson.A
+		want     map[string][]string
+	}{
+		{
+			name:     "MixedKeys",
+			pipeline: bson.A{lookup, project},
+			want: map[string][]string{
+				"missing": {"missing", "null"},
+				"null":    {"missing", "null"},
+				"scalar":  {"scalar"},
+			},
+		},
+		{
+			name:     "OnlyMissingKey",
+			pipeline: bson.A{bson.D{{"$match", bson.D{{"_id", "missing"}}}}, lookup, project},
+			want:     map[string][]string{"missing": {"missing", "null"}},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cursor, err := local.Aggregate(ctx, tc.pipeline)
+			require.NoError(t, err)
+
+			var got []struct {
+				ID      string `bson:"_id"`
+				Matches []string
+			}
+			require.NoError(t, cursor.All(ctx, &got))
+			require.Len(t, got, len(tc.want))
+			for _, row := range got {
+				require.Contains(t, tc.want, row.ID)
+				require.ElementsMatch(t, tc.want[row.ID], row.Matches, "local row %s", row.ID)
+				delete(tc.want, row.ID)
+			}
+		})
+	}
+}

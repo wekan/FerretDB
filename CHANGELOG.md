@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Match missing keys as null in simple equality lookups.**
+  Both forms of equality lookup match missing fields with explicit null
+  and with other missing fields.
+  by @xet7. Thanks to xet7.
+
 - **Match dotted lookup keys through arrays of embedded documents.**
   Simple and pipeline-form equality joins traverse arrays on both sides
   and return each matching foreign document once.

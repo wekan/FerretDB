@@ -36,8 +36,6 @@ newest push, and the platforms each test image publishes from its registry.
   plan formats. Extend indexed foreign reads to other BSON key types and
   additional predicates inside `$lookup` pipelines. SQLite supports dotted
   candidate reads. Add safe dotted pushdown to the remaining backends.
-  Verify and implement MongoDB null matching for missing keys in simple
-  equality joins.
   Unfiltered prefetches report foreign document and collection scan counts
   once per lookup. Verify expanded inline source plans against later MongoDB
   versions and aggregation optimizations.

@@ -172,21 +172,13 @@ func (l *Lookup) ProcessWithStats(ctx context.Context, iter types.DocumentsItera
 		}
 		matched := types.MakeArray(0)
 
-		localValue, hasLocal := getFieldValue(doc, l.localField)
-
-		if hasLocal {
-			for _, fromDoc := range foreign {
-				if err := ctx.Err(); err != nil {
-					return nil, err
-				}
-				foreignValue, hasForeign := getFieldValue(fromDoc, l.foreignField)
-				if !hasForeign {
-					continue
-				}
-
-				if valuesMatch(localValue, foreignValue) {
-					matched.Append(fromDoc.DeepCopy())
-				}
+		localValue := lookupJoinValue(doc, l.localField)
+		for _, fromDoc := range foreign {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			if valuesMatch(localValue, lookupJoinValue(fromDoc, l.foreignField)) {
+				matched.Append(fromDoc.DeepCopy())
 			}
 		}
 
@@ -212,15 +204,12 @@ func isLookupScalarKey(value any) bool {
 }
 
 // lookupKeyFilter builds one bounded request for scalar join keys. Other inputs use
-// the full source so array, document, and cross-numeric equality are preserved.
+// the full source to preserve null, array, document, and cross-numeric equality.
 func (l *Lookup) lookupKeyFilter(input []*types.Document) *types.Document {
 	ids := types.MakeArray(min(len(input), maxLookupKeys))
 	seen := make(map[any]struct{})
 	for _, doc := range input {
-		value, ok := getFieldValue(doc, l.localField)
-		if !ok {
-			continue
-		}
+		value := lookupJoinValue(doc, l.localField)
 		if !isLookupScalarKey(value) {
 			return nil
 		}
@@ -236,17 +225,19 @@ func (l *Lookup) lookupKeyFilter(input []*types.Document) *types.Document {
 	return must.NotFail(types.NewDocument(l.foreignField, must.NotFail(types.NewDocument("$in", ids))))
 }
 
-// getFieldValue returns the value of the given field (supporting dot notation) in the document,
-// and whether the field exists.
-func getFieldValue(doc *types.Document, field string) (any, bool) {
+// lookupJoinValue resolves a dotted join key, treating a missing field as null.
+func lookupJoinValue(doc *types.Document, field string) any {
 	path, err := types.NewPathFromString(field)
 	if err != nil {
-		return nil, false
+		return types.Null
 	}
 
 	if !strings.Contains(field, ".") {
 		v, err := doc.GetByPath(path)
-		return v, err == nil
+		if err != nil {
+			return types.Null
+		}
+		return v
 	}
 
 	values, err := commonpath.FindValues(doc, path, &commonpath.FindValuesOpts{
@@ -254,10 +245,10 @@ func getFieldValue(doc *types.Document, field string) (any, bool) {
 		FindArrayIndex:     true,
 	})
 	if err != nil || len(values) == 0 {
-		return nil, false
+		return types.Null
 	}
 	if len(values) == 1 {
-		return values[0], true
+		return values[0]
 	}
 
 	// Collect the terminal values as join keys, expanding terminal arrays once.
@@ -271,7 +262,7 @@ func getFieldValue(doc *types.Document, field string) (any, bool) {
 			keys.Append(value)
 		}
 	}
-	return keys, true
+	return keys
 }
 
 // valuesMatch reports whether the local and foreign values should be joined, following the
