@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"reflect"
 	gosort "sort"
 	"strings"
 
@@ -64,101 +65,114 @@ type bucket struct {
 func newBucket(stage *types.Document) (aggregations.Stage, error) {
 	fields, err := common.GetRequiredParam[*types.Document](stage, "$bucket")
 	if err != nil {
-		return nil, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrStageInvalid,
-			"$bucket specification stage must be an object",
-			"$bucket (stage)",
-		)
+		return nil, handlererrors.NewCommandErrorMsg(40201, "Argument to $bucket stage must be an object")
 	}
-
-	groupByVal, err := fields.Get("groupBy")
-	if err != nil {
-		return nil, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrFailedToParse,
-			"$bucket requires 'groupBy' and 'boundaries' to be specified.",
-			"$bucket (stage)",
-		)
-	}
-
-	boundariesVal, err := fields.Get("boundaries")
-	if err != nil {
-		return nil, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrFailedToParse,
-			"$bucket requires 'groupBy' and 'boundaries' to be specified.",
-			"$bucket (stage)",
-		)
-	}
-
-	boundariesArr, ok := boundariesVal.(*types.Array)
-	if !ok {
-		return nil, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrFailedToParse,
-			"The $bucket 'boundaries' field must be an array, but found a non-array value.",
-			"$bucket (stage)",
-		)
-	}
-
-	if boundariesArr.Len() < 2 {
-		return nil, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrFailedToParse,
-			"The $bucket 'boundaries' field must have at least 2 values, but found fewer.",
-			"$bucket (stage)",
-		)
-	}
-
-	boundaries := make([]any, boundariesArr.Len())
-	for i := 0; i < boundariesArr.Len(); i++ {
-		boundaries[i] = must.NotFail(boundariesArr.Get(i))
-
-		if i > 0 && types.Compare(boundaries[i-1], boundaries[i]) != types.Less {
-			return nil, handlererrors.NewCommandErrorMsgWithArgument(
-				handlererrors.ErrFailedToParse,
-				"The 'boundaries' option to $bucket must be sorted in ascending order.",
-				"$bucket (stage)",
-			)
+	b := new(bucket)
+	var hasOutput bool
+	for _, key := range fields.Keys() {
+		value := must.NotFail(fields.Get(key))
+		switch key {
+		case "groupBy":
+			if !validBucketGroupBy(value) {
+				return nil, handlererrors.NewCommandErrorMsg(40202, "$bucket groupBy must be a field path or an expression object")
+			}
+			b.groupBy = value
+		case "boundaries":
+			array, ok := value.(*types.Array)
+			if !ok {
+				return nil, handlererrors.NewCommandErrorMsg(40200, "$bucket boundaries must be an array")
+			}
+			b.boundaries, err = parseBucketBoundaries(array)
+			if err != nil {
+				return nil, err
+			}
+		case "default":
+			b.defaultVal, err = bucketConstant(value, 40195, "$bucket default must be a constant expression")
+			if err != nil {
+				return nil, err
+			}
+			b.hasDefault = true
+		case "output":
+			output, ok := value.(*types.Document)
+			if !ok {
+				return nil, handlererrors.NewCommandErrorMsg(40196, "$bucket output must be an object")
+			}
+			b.output, err = parseBucketOutput("$bucket", output)
+			if err != nil {
+				return nil, err
+			}
+			hasOutput = true
+		default:
+			return nil, handlererrors.NewCommandErrorMsg(40197, "Unrecognized option to $bucket: "+key)
 		}
 	}
-
-	b := &bucket{
-		groupBy:    groupByVal,
-		boundaries: boundaries,
+	if b.groupBy == nil || len(b.boundaries) == 0 {
+		return nil, handlererrors.NewCommandErrorMsg(40198, "$bucket requires 'groupBy' and 'boundaries' to be specified")
 	}
-
-	if defaultVal, err := fields.Get("default"); err == nil {
-		b.hasDefault = true
-		b.defaultVal = defaultVal
+	lower, upper := b.boundaries[0], b.boundaries[len(b.boundaries)-1]
+	if b.hasDefault && sameBucketType(lower, b.defaultVal) &&
+		types.CompareForAggregation(b.defaultVal, lower) != types.Less &&
+		types.CompareForAggregation(b.defaultVal, upper) == types.Less {
+		return nil, handlererrors.NewCommandErrorMsg(40199, "$bucket default must be below the lowest boundary or at least the highest boundary")
 	}
-
-	outputVal, err := fields.Get("output")
-	if err != nil {
-		// default output counts documents in each bucket.
+	if !hasOutput {
 		acc, err := accumulators.NewAccumulator("$bucket", "count", must.NotFail(types.NewDocument("$sum", int32(1))))
 		if err != nil {
 			return nil, err
 		}
-
 		b.output = []groupBy{{outputField: "count", accumulator: acc}}
-
-		return b, nil
 	}
+	return b, nil
+}
 
-	outputDoc, ok := outputVal.(*types.Document)
-	if !ok {
-		return nil, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrFailedToParse,
-			"The $bucket 'output' field must be an object, but found a non-object value.",
-			"$bucket (stage)",
-		)
+func validBucketGroupBy(value any) bool {
+	switch value := value.(type) {
+	case string:
+		return len(value) > 1 && strings.HasPrefix(value, "$")
+	case *types.Document:
+		return strings.HasPrefix(value.Command(), "$")
+	default:
+		return false
 	}
+}
 
-	output, err := parseBucketOutput("$bucket", outputDoc)
+func parseBucketBoundaries(array *types.Array) ([]any, error) {
+	boundaries := make([]any, array.Len())
+	for i := range boundaries {
+		value, err := bucketConstant(must.NotFail(array.Get(i)), 40191, "$bucket boundaries must be constant expressions")
+		if err != nil {
+			return nil, err
+		}
+		boundaries[i] = value
+	}
+	if len(boundaries) < 2 {
+		return nil, handlererrors.NewCommandErrorMsg(40192, "$bucket boundaries must contain at least two values")
+	}
+	for i := 1; i < len(boundaries); i++ {
+		left, right := boundaries[i-1], boundaries[i]
+		if !sameBucketType(left, right) {
+			return nil, handlererrors.NewCommandErrorMsg(40193, "$bucket boundaries must have the same BSON type")
+		}
+		if types.CompareForAggregation(left, right) != types.Less {
+			return nil, handlererrors.NewCommandErrorMsg(40194, "$bucket boundaries must be in ascending order")
+		}
+	}
+	return boundaries, nil
+}
+
+func sameBucketType(a, b any) bool {
+	return reflect.TypeOf(a) == reflect.TypeOf(b) || windowStatisticsNumeric(a) && windowStatisticsNumeric(b)
+}
+
+func bucketConstant(value any, code handlererrors.ErrorCode, message string) (any, error) {
+	expr, constant, err := operators.FoldConstantExpression(value)
 	if err != nil {
 		return nil, err
 	}
-
-	b.output = output
-
-	return b, nil
+	if !constant {
+		return nil, handlererrors.NewCommandErrorMsg(code, message)
+	}
+	return operators.EvaluateConstant(expr, nil)
 }
 
 // Process implements Stage interface.
@@ -173,6 +187,9 @@ func (b *bucket) Process(ctx context.Context, iter types.DocumentsIterator, clos
 	var defaultDocs []*types.Document
 
 	for _, doc := range docs {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		v, err := evalGroupBy(b.groupBy, doc)
 		if err != nil {
 			return nil, processGroupStageError(err)
@@ -181,11 +198,7 @@ func (b *bucket) Process(ctx context.Context, iter types.DocumentsIterator, clos
 		idx := b.findBucket(v)
 		if idx < 0 {
 			if !b.hasDefault {
-				return nil, handlererrors.NewCommandErrorMsgWithArgument(
-					handlererrors.ErrFailedToParse,
-					"$bucket could not find a matching branch for an input, and no default was specified.",
-					"$bucket (stage)",
-				)
+				return nil, handlererrors.NewCommandErrorMsg(7158303, "$bucket could not find a matching branch for an input, and no default was specified")
 			}
 
 			defaultDocs = append(defaultDocs, doc)
@@ -211,7 +224,6 @@ func (b *bucket) Process(ctx context.Context, iter types.DocumentsIterator, clos
 		res = append(res, doc)
 	}
 
-	// the default bucket is always sorted last.
 	if len(defaultDocs) > 0 {
 		doc, err := buildBucketOutput(b.defaultVal, defaultDocs, b.output)
 		if err != nil {
@@ -221,6 +233,10 @@ func (b *bucket) Process(ctx context.Context, iter types.DocumentsIterator, clos
 		res = append(res, doc)
 	}
 
+	order := must.NotFail(types.NewDocument("_id", int32(1)))
+	if err := common.SortDocuments(ctx, res, order); err != nil {
+		return nil, err
+	}
 	resIter := iterator.Values(iterator.ForSlice(res))
 	closer.Add(resIter)
 
@@ -230,22 +246,13 @@ func (b *bucket) Process(ctx context.Context, iter types.DocumentsIterator, clos
 // findBucket returns the index of the bucket whose half-open range [lower, upper)
 // contains v, or -1 if v is outside all boundaries.
 func (b *bucket) findBucket(v any) int {
-	// v must be within [boundaries[0], boundaries[last]).
-	if types.Compare(v, b.boundaries[0]) == types.Less {
+	upper := gosort.Search(len(b.boundaries), func(i int) bool {
+		return types.CompareForAggregation(v, b.boundaries[i]) == types.Less
+	})
+	if upper == 0 || upper == len(b.boundaries) {
 		return -1
 	}
-
-	if types.Compare(v, b.boundaries[len(b.boundaries)-1]) != types.Less {
-		return -1
-	}
-
-	for i := 0; i < len(b.boundaries)-1; i++ {
-		if types.Compare(v, b.boundaries[i]) != types.Less && types.Compare(v, b.boundaries[i+1]) == types.Less {
-			return i
-		}
-	}
-
-	return -1
+	return upper - 1
 }
 
 // bucketAuto represents the $bucketAuto stage.
@@ -278,19 +285,10 @@ func newBucketAuto(stage *types.Document) (aggregations.Stage, error) {
 		value := must.NotFail(fields.Get(key))
 		switch key {
 		case "groupBy":
-			switch expr := value.(type) {
-			case string:
-				if len(expr) > 1 && strings.HasPrefix(expr, "$") {
-					ba.groupBy = expr
-				}
-			case *types.Document:
-				if strings.HasPrefix(expr.Command(), "$") {
-					ba.groupBy = expr
-				}
-			}
-			if ba.groupBy == nil {
+			if !validBucketGroupBy(value) {
 				return nil, handlererrors.NewCommandErrorMsg(40239, "$bucketAuto groupBy must be a field path or an expression object")
 			}
+			ba.groupBy = value
 		case "buckets":
 			ba.buckets, err = bucketAutoCount(value)
 			if err != nil {

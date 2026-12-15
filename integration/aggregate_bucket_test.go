@@ -407,3 +407,72 @@ func TestAggregateBucketAutoArguments(t *testing.T) {
 		require.Equal(t, tc.code, commandErr.Code, "%v", tc.spec)
 	}
 }
+
+func TestAggregateBucketArguments(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertMany(ctx, []any{bson.M{"v": -1}, bson.M{"v": 1}, bson.M{"v": 2}, bson.M{"v": 3}})
+	require.NoError(t, err)
+	run := func(spec any, empty bool) ([]bson.M, error) {
+		t.Helper()
+		pipeline := bson.A{}
+		if empty {
+			pipeline = append(pipeline, bson.M{"$match": bson.M{"v": 42}})
+		}
+		pipeline = append(pipeline, bson.M{"$bucket": spec})
+		cursor, err := collection.Aggregate(ctx, pipeline)
+		if err != nil {
+			return nil, err
+		}
+		defer cursor.Close(ctx)
+		var rows []bson.M
+		err = cursor.All(ctx, &rows)
+		return rows, err
+	}
+	rows, err := run(bson.D{
+		{"groupBy", "$v"},
+		{"boundaries", bson.A{0, bson.M{"$add": bson.A{1, 1}}, 4}},
+		{"default", bson.M{"$subtract": bson.A{0, 5}}},
+	}, false)
+	require.NoError(t, err)
+	require.Equal(t, []bson.M{
+		{"_id": int32(-5), "count": int32(1)},
+		{"_id": int32(0), "count": int32(1)},
+		{"_id": int32(2), "count": int32(2)},
+	}, rows)
+
+	rows, err = run(bson.D{
+		{"groupBy", bson.M{"$literal": bson.A{1}}},
+		{"boundaries", bson.A{bson.A{0}, bson.A{1}, bson.A{2}}},
+		{"output", bson.D{}},
+	}, false)
+	require.NoError(t, err)
+	require.Equal(t, []bson.M{{"_id": bson.A{int32(1)}}}, rows)
+
+	for _, tc := range []struct {
+		spec any
+		code int32
+	}{
+		{0, 40201},
+		{bson.D{{"groupBy", "v"}, {"boundaries", bson.A{0, 2}}}, 40202},
+		{bson.D{{"groupBy", "$v"}, {"boundaries", 1}}, 40200},
+		{bson.D{{"groupBy", "$v"}, {"boundaries", bson.A{0, "$v"}}}, 40191},
+		{bson.D{{"groupBy", "$v"}, {"boundaries", bson.A{0}}}, 40192},
+		{bson.D{{"groupBy", "$v"}, {"boundaries", bson.A{0, "two"}}}, 40193},
+		{bson.D{{"groupBy", "$v"}, {"boundaries", bson.A{0, 0}}}, 40194},
+		{bson.D{{"groupBy", "$v"}, {"boundaries", bson.A{0, 2}}, {"default", "$v"}}, 40195},
+		{bson.D{{"groupBy", "$v"}, {"boundaries", bson.A{0, 2}}, {"output", 1}}, 40196},
+		{bson.D{{"groupBy", "$v"}, {"boundaries", bson.A{0, 2}}, {"extra", true}}, 40197},
+		{bson.D{{"groupBy", "$v"}}, 40198},
+		{bson.D{{"groupBy", "$v"}, {"boundaries", bson.A{0, 2}}, {"default", 1}}, 40199},
+	} {
+		_, err := run(tc.spec, true)
+		var commandErr mongo.CommandError
+		require.ErrorAs(t, err, &commandErr)
+		require.Equal(t, tc.code, commandErr.Code, "%v", tc.spec)
+	}
+	_, err = run(bson.D{{"groupBy", "$v"}, {"boundaries", bson.A{0, 2}}}, false)
+	var commandErr mongo.CommandError
+	require.ErrorAs(t, err, &commandErr)
+	require.EqualValues(t, 7158303, commandErr.Code)
+}

@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Evaluate constant `$bucket` boundaries and defaults, validate BSON type
+  families, and sort the default bucket by its key.
+
 - Match MongoDB `$bucketAuto` argument validation, accept whole Decimal128
   bucket counts in range, and produce the default count for empty output.
 

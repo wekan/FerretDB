@@ -364,7 +364,7 @@ Related [issue](https://github.com/FerretDB/FerretDB/issues/1917).
 | Stage                | Status | Comments                                                  |
 | -------------------- | ------ | --------------------------------------------------------- |
 | `$addFields`         | ✅     | Supported |
-| `$bucket`            | ✅     | Supported |
+| `$bucket`            | ✅     | Supports ascending constant boundaries of one BSON type family, mixed BSON numeric types, and a constant default outside the boundary range when it has the same type family. |
 | `$bucketAuto`        | ✅     | Supports Renard and IEC preferred-number series, `1-2-5`, and `POWERSOF2` granularity for nonnegative numeric values, including Decimal128. The bucket count accepts positive, whole numeric values in the signed 32-bit range. Equal group keys stay together, so the stage may return fewer buckets than requested. |
 | `$changeStream`      | ❌     | Not implemented |
 | `$changeStream`      | ❌     | Not implemented |

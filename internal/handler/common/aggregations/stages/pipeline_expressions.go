@@ -166,6 +166,11 @@ func bindPipelineStage(value any, bind expressionBinder, bindLookup bool) (any, 
 			if err := bindExpressionFields(fields, bind, "groupBy"); err != nil {
 				return nil, err
 			}
+			if name == "$bucket" {
+				if err := bindExpressionFields(fields, bind, "boundaries", "default"); err != nil {
+					return nil, err
+				}
+			}
 			if raw, _ := fields.Get("output"); raw != nil {
 				if output, ok := raw.(*types.Document); ok {
 					for _, key := range output.Keys() {
