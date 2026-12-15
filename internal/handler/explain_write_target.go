@@ -21,6 +21,8 @@ import (
 	"math"
 	"strings"
 
+	"github.com/cockroachdb/apd/v3"
+
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/stages"
@@ -455,6 +457,21 @@ func explainCollationStrength(value any) (int64, error) {
 		n = float64(v)
 	case float64:
 		n = math.Trunc(v)
+	case types.Decimal128:
+		decimal, err := operators.DecimalOperand(v)
+		if err != nil {
+			return 0, err
+		}
+		// Truncate before converting to double so values just below an
+		// integer boundary do not round up.
+		if decimal.Form == apd.Finite {
+			var whole, fraction apd.Decimal
+			decimal.Modf(&whole, &fraction)
+			n, err = whole.Float64()
+			if err != nil {
+				n = 0
+			}
+		}
 	default:
 		return 0, explainWriteFieldType("collation.strength", value, "number")
 	}

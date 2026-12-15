@@ -1032,6 +1032,8 @@ func TestAggregateArraySelectionRankedAccumulatorTies(t *testing.T) {
 func TestAggregateSimpleCollation(t *testing.T) {
 	t.Parallel()
 	ctx, collection := setup.Setup(t)
+	strength, err := primitive.ParseDecimal128("3.9")
+	require.NoError(t, err)
 	for _, tc := range []struct {
 		name      string
 		collation any
@@ -1039,6 +1041,11 @@ func TestAggregateSimpleCollation(t *testing.T) {
 	}{
 		{"Simple", bson.D{{"locale", "simple"}}, 0},
 		{"SimpleOptions", bson.D{{"locale", "simple"}, {"strength", 1}}, 0},
+		{"SimpleOutOfRangeStrength", bson.D{{"locale", "simple"}, {"strength", 9}}, 2},
+		{"SimpleUnknownCaseFirst", bson.D{{"locale", "simple"}, {"caseFirst", "invalid"}}, 2},
+		{"SimpleUnknownAlternate", bson.D{{"locale", "simple"}, {"alternate", "invalid"}}, 2},
+		{"SimpleUnknownMaxVariable", bson.D{{"locale", "simple"}, {"maxVariable", "invalid"}}, 2},
+		{"DecimalStrength", bson.D{{"locale", "simple"}, {"strength", strength}}, 0},
 		{"Empty", bson.D{}, 0},
 		{"WrongType", "simple", 14},
 		{"MissingLocale", bson.D{{"strength", 1}}, 40414},
