@@ -24,6 +24,8 @@ newest push, and the platforms each test image publishes from its registry.
   Verify last-place rounding parity for Decimal128 `$tanh`, `$atanh`,
   `$sinh`, `$cosh`, `$asinh`, `$acosh`, `$atan`, `$atan2`, `$asin`, `$acos`, `$sin`, `$cos`, and `$tan`. Verify intermediate
   rounding for `$asinh` within the binary128 subnormal range.
+  Verify NaN ranking and removal in sliding `$percentile` and `$median`
+  windows against MongoDB.
   Verify version-specific binary subtype conversion behavior.
   Align covariance intermediate rounding and result type with MongoDB when
   Decimal128 pairs enter or leave removable frames.

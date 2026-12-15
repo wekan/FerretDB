@@ -1777,12 +1777,13 @@ func TestAggregateDecimalPercentileMedian(t *testing.T) {
 	percentileWindow["window"] = window
 	median["window"] = window
 	rows = run(bson.A{
+		bson.M{"$match": bson.M{"_id": bson.M{"$lt": 3}}},
 		bson.M{"$setWindowFields": bson.M{"sortBy": bson.D{{"_id", 1}}, "output": bson.M{"p": percentileWindow, "m": median}}},
 		bson.M{"$sort": bson.M{"_id": 1}},
 	})
-	require.Len(t, rows, 4)
+	require.Len(t, rows, 3)
 	require.Equal(t, bson.A{1.5, 1.5, float64(2)}, rows[1]["p"])
 	require.Equal(t, 1.5, rows[1]["m"])
-	require.Equal(t, bson.A{3.5, 3.5, 3.5}, rows[3]["p"])
-	require.Equal(t, 3.5, rows[3]["m"])
+	require.Equal(t, bson.A{float64(2), float64(2), 3.5}, rows[2]["p"])
+	require.Equal(t, float64(2), rows[2]["m"])
 }
