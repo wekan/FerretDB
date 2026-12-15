@@ -40,6 +40,10 @@ func (h *Handler) MsgDistinct(connCtx context.Context, msg *wire.OpMsg) (*wire.O
 		return nil, lazyerrors.Error(err)
 	}
 
+	if err := requireBinaryCollation(document); err != nil {
+		return nil, err
+	}
+
 	params, err := common.GetDistinctParams(document, h.L)
 	if err != nil {
 		return nil, err

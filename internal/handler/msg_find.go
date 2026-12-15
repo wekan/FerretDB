@@ -48,6 +48,10 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 		return nil, lazyerrors.Error(err)
 	}
 
+	if err := requireBinaryCollation(document); err != nil {
+		return nil, err
+	}
+
 	params, err := h.parseFindParams(document)
 	if err != nil {
 		return nil, err

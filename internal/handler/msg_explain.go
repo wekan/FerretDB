@@ -91,6 +91,12 @@ func (h *Handler) explainCommand(connCtx context.Context, command string, params
 	))
 
 	cmd := params.Command
+	switch cmd.Command() {
+	case "find", "count", "distinct":
+		if err := requireBinaryCollation(cmd); err != nil {
+			return nil, err
+		}
+	}
 
 	db, err := h.b.Database(params.DB)
 	if err != nil {
@@ -575,7 +581,7 @@ func setUnmeasuredUnionPlans(reply *types.Document, params *common.ExplainParams
 
 // explainAggregatePipeline executes only the finite, read-only part of a pipeline.
 func (h *Handler) explainAggregatePipeline(ctx context.Context, reply *types.Document, params *common.ExplainParams) error {
-	collation, err := parseAggregateCollation(params.Command)
+	collation, err := parseCommandCollation(params.Command)
 	if err != nil {
 		return err
 	}

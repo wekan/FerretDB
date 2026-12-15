@@ -37,6 +37,7 @@ newest push, and the platforms each test image publishes from its registry.
   reading documents and compares complete array values. Verify remaining
   array-expression optimizations. Add locale-specific aggregation collation
   and verify collation-aware ranking for array selection and accumulators.
+  Extend locale-specific comparisons to read commands and verify index eligibility.
   Support
   `$$CLUSTER_TIME`, `$$SEARCH_META`, and `$$USER_ROLES`.
   Role expressions depend on a role catalog and authenticated role lookup.

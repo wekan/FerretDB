@@ -64,14 +64,8 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 		return nil, err
 	}
 
-	// An explicit simple collation uses the binary comparisons already
-	// implemented by the aggregation pipeline.
-	collation, err := parseAggregateCollation(document)
-	if err != nil {
+	if err := requireBinaryCollation(document); err != nil {
 		return nil, err
-	}
-	if collation != nil {
-		return nil, common.Unimplemented(document, "collation")
 	}
 
 	common.Ignored(

@@ -1817,3 +1817,48 @@ func TestExplainAggregateCollationValidation(t *testing.T) {
 		})
 	}
 }
+
+func TestReadCommandsSimpleCollation(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertMany(ctx, []any{bson.D{{"value", "A"}}, bson.D{{"value", "a"}}})
+	require.NoError(t, err)
+	for _, command := range []bson.D{
+		{{"find", collection.Name()}, {"filter", bson.D{{"value", "a"}}}},
+		{{"count", collection.Name()}, {"query", bson.D{{"value", "a"}}}},
+		{{"distinct", collection.Name()}, {"key", "value"}},
+	} {
+		name := command[0].Key
+		t.Run(name, func(t *testing.T) {
+			run := func(collation any, explain bool) *mongo.SingleResult {
+				cmd := append(append(bson.D{}, command...), bson.E{Key: "collation", Value: collation})
+				if explain {
+					cmd = bson.D{{"explain", cmd}, {"verbosity", "queryPlanner"}}
+				}
+				return collection.Database().RunCommand(ctx, cmd)
+			}
+			simple := bson.D{{"locale", "simple"}}
+			var reply struct {
+				Cursor struct{ FirstBatch []bson.M }
+				N      float64
+				Values []string
+			}
+			require.NoError(t, run(simple, false).Decode(&reply))
+			switch name {
+			case "find":
+				require.Len(t, reply.Cursor.FirstBatch, 1)
+				require.Equal(t, "a", reply.Cursor.FirstBatch[0]["value"])
+			case "count":
+				require.Equal(t, float64(1), reply.N)
+			case "distinct":
+				require.ElementsMatch(t, []string{"A", "a"}, reply.Values)
+			}
+			require.NoError(t, run(simple, true).Err())
+			for _, explain := range []bool{false, true} {
+				var cmdErr mongo.CommandError
+				require.ErrorAs(t, run(bson.D{{"locale", "simple"}, {"strength", 7}}, explain).Err(), &cmdErr)
+				require.Equal(t, int32(2), cmdErr.Code)
+			}
+		})
+	}
+}

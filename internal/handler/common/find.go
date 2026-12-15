@@ -41,7 +41,7 @@ type FindParams struct {
 	Tailable     bool            `ferretdb:"tailable,opt"`
 	AwaitData    bool            `ferretdb:"awaitData,opt"`
 
-	Collation *types.Document `ferretdb:"collation,unimplemented"`
+	Collation any             `ferretdb:"collation"`
 	Let       *types.Document `ferretdb:"let,opt"`
 
 	AllowDiskUse     bool            `ferretdb:"allowDiskUse,ignored"`

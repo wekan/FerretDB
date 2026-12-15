@@ -24,6 +24,7 @@ import (
 	"github.com/cockroachdb/apd/v3"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/stages"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
@@ -343,15 +344,27 @@ func mergeIndexSupportsKeys(index backends.IndexInfo, keys map[string]struct{}, 
 	return true
 }
 
-// parseAggregateCollation validates collation and returns nil for binary comparisons.
-func parseAggregateCollation(command *types.Document) (*types.Document, error) {
+// requireBinaryCollation accepts the binary comparisons implemented by the executor.
+func requireBinaryCollation(command *types.Document) error {
+	collation, err := parseCommandCollation(command)
+	if err != nil {
+		return err
+	}
+	if collation != nil {
+		return common.Unimplemented(command, "collation")
+	}
+	return nil
+}
+
+// parseCommandCollation validates collation and returns nil for binary comparisons.
+func parseCommandCollation(command *types.Document) (*types.Document, error) {
 	value, err := command.Get("collation")
 	if err != nil || value == types.Null {
 		return nil, nil
 	}
 	spec, ok := value.(*types.Document)
 	if !ok {
-		return nil, explainWriteFieldType("aggregate.collation", value, "object")
+		return nil, explainWriteFieldType(command.Command()+".collation", value, "object")
 	}
 	if spec.Len() == 0 {
 		return nil, nil

@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Accept explicit binary collation on `find`, `count`, and `distinct`
+  and validate it in their explain commands.
+
 - Accept explicit binary collation (`locale: "simple"`) on aggregation
   commands and validate collation specifications before executing the pipeline.
   Accept Decimal128 values for collation strength with numeric truncation.

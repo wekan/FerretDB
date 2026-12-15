@@ -40,6 +40,10 @@ func (h *Handler) MsgCount(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMs
 		return nil, lazyerrors.Error(err)
 	}
 
+	if err := requireBinaryCollation(document); err != nil {
+		return nil, err
+	}
+
 	params, err := common.GetCountParams(document, h.L)
 	if err != nil {
 		return nil, err

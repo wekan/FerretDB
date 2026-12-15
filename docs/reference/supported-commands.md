@@ -61,7 +61,7 @@ replacement, comparable to FerretDB v2 (PostgreSQL).
 |                 | `noCursorTimeout`          | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/4035) |
 |                 | `awaitData`                | ✅     |                                                           |
 |                 | `allowPartialResults`      | ❌     | Unimplemented                                             |
-|                 | `collation`                | ❌     | Unimplemented                                             |
+|                 | `collation`                | 🟡     | Supports binary collation with `locale: "simple"`.         |
 |                 | `allowDiskUse`             | ⚠️     | Ignored                                                   |
 |                 | `let`                      | ❌     | Unimplemented                                             |
 | `findAndModify` |                            | ✅     | Basic command is fully supported                          |
@@ -356,8 +356,8 @@ Related [issue](https://github.com/FerretDB/FerretDB/issues/1917).
 | Command     | Argument | Status | Comments |
 | ----------- | -------- | ------ | -------- |
 | `aggregate` |          | ✅️    | Accepts explicit binary collation with `locale: "simple"`. Validates numeric strength, including Decimal128, before applying the binary locale. Explain validates collation for read pipelines and pipelines ending in a write stage. Locale-specific execution is pending. |
-| `count`     |          | ✅     |          |
-| `distinct`  |          | ✅     |          |
+| `count`     |          | ✅     | Supports binary collation with `locale: "simple"`. |
+| `distinct`  |          | ✅     | Supports binary collation with `locale: "simple"`. |
 
 ### Aggregation pipeline stages
 
