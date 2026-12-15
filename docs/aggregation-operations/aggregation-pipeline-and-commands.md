@@ -304,3 +304,34 @@ and apply settings patches in timestamp order within each account:
   }
 }
 ```
+
+### Concatenated arrays and set unions
+
+In `$group`, `$bucket`, `$bucketAuto`, and `$setWindowFields`, give
+`$concatArrays` or `$setUnion` one expression that returns an array
+per input document. A missing field contributes no elements. An explicit
+null or another non-array value fails the aggregation. Nulls inside an array
+are valid elements.
+
+`$concatArrays` keeps duplicates and preserves the order of the input
+arrays and their elements. Sort explicitly when that order matters.
+`$setUnion` keeps unique elements in an unspecified order. Both operators
+keep any nested array as one element.
+
+For example, collect the unique labels across the current event and
+the previous four events for each account:
+
+```javascript
+{
+  $setWindowFields: {
+    partitionBy: "$accountId",
+    sortBy: { timestamp: 1, _id: 1 },
+    output: {
+      recentLabels: {
+        $setUnion: "$labels",
+        window: { documents: [-4, "current"] }
+      }
+    }
+  }
+}
+```

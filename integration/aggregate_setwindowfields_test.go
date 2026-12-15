@@ -1159,3 +1159,80 @@ func TestAggregateMergeObjects(t *testing.T) {
 		}
 	})
 }
+
+func TestAggregateArrayAccumulators(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	if setup.IsMongoDB(t) {
+		var build struct {
+			VersionArray []int `bson:"versionArray"`
+		}
+		require.NoError(t, collection.Database().RunCommand(ctx, bson.D{{"buildInfo", 1}}).Decode(&build))
+		if len(build.VersionArray) < 2 || build.VersionArray[0] < 8 ||
+			build.VersionArray[0] == 8 && build.VersionArray[1] < 1 {
+			t.Skip("$setUnion accumulation requires MongoDB 8.1 or later")
+		}
+	}
+	_, err := collection.InsertMany(ctx, []any{
+		bson.D{{"_id", int32(1)}, {"items", bson.A{int32(1), nil}}},
+		bson.D{{"_id", int32(2)}, {"items", bson.A{int32(2), int32(1)}}},
+		bson.D{{"_id", int32(3)}},
+		bson.D{{"_id", int32(4)}, {"items", nil}},
+		bson.D{{"_id", int32(5)}, {"items", "invalid"}},
+	})
+	require.NoError(t, err)
+	for _, op := range []string{"$concatArrays", "$setUnion"} {
+		t.Run(op, func(t *testing.T) {
+			check := func(pipeline bson.A, want []bson.A) {
+				t.Helper()
+				cursor, err := collection.Aggregate(ctx, pipeline)
+				require.NoError(t, err)
+				var rows []struct{ Values bson.A }
+				require.NoError(t, cursor.All(ctx, &rows))
+				require.Len(t, rows, len(want))
+				for i, row := range rows {
+					if op == "$setUnion" {
+						require.ElementsMatch(t, want[i], row.Values)
+					} else {
+						require.Equal(t, want[i], row.Values)
+					}
+				}
+			}
+			match := bson.D{{"$match", bson.D{{"_id", bson.D{{"$lt", 4}}}}}}
+			sort := bson.D{{"$sort", bson.D{{"_id", 1}}}}
+			first := bson.A{int32(1), nil}
+			second := bson.A{int32(2), int32(1)}
+			combined := append(append(bson.A{}, first...), second...)
+			if op == "$setUnion" {
+				combined = bson.A{int32(1), nil, int32(2)}
+			}
+			group := bson.D{{"$group", bson.D{{"_id", nil}, {"values", bson.D{{op, "$items"}}}}}}
+			check(bson.A{match, sort, group}, []bson.A{combined})
+			nested := bson.A{int32(1), bson.A{int32(1)}}
+			nestedGroup := bson.D{{"$group", bson.D{{"_id", nil}, {"values", bson.D{
+				{op, bson.D{{"$literal", nested}}},
+			}}}}}
+			check(bson.A{bson.D{{"$match", bson.D{{"_id", 1}}}}, nestedGroup}, []bson.A{nested})
+
+			for _, frameType := range []string{"documents", "range"} {
+				window := bson.D{{"$setWindowFields", bson.D{
+					{"sortBy", bson.D{{"_id", 1}}},
+					{"output", bson.D{{"values", bson.D{{op, "$items"}, {"window", bson.D{{frameType, bson.A{-2, -1}}}}}}}},
+				}}}
+				check(bson.A{match, window, sort}, []bson.A{{}, first, combined})
+			}
+			bucket := bson.D{{"$bucket", bson.D{
+				{"groupBy", "$_id"}, {"boundaries", bson.A{1, 4}},
+				{"output", bson.D{{"values", bson.D{{op, "$items"}}}}},
+			}}}
+			check(bson.A{match, sort, bucket}, []bson.A{combined})
+			for _, id := range []int{4, 5} {
+				cursor, err := collection.Aggregate(ctx, bson.A{bson.D{{"$match", bson.D{{"_id", id}}}}, group})
+				if err == nil {
+					err = cursor.All(ctx, &[]bson.D{})
+				}
+				require.Error(t, err, "non-array input in document %d", id)
+			}
+		})
+	}
+}

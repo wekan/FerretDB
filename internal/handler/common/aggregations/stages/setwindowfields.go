@@ -316,14 +316,14 @@ func parseWindowOutput(field string, v any) (*windowOutput, error) {
 		}
 		out.input = opValue
 
-	case opName == "$addToSet" || opName == "$mergeObjects":
+	case opName == "$addToSet" || opName == "$concatArrays" || opName == "$mergeObjects" || opName == "$setUnion":
 		window, err := parseWindow(windowDoc)
 		if err != nil {
 			return nil, err
 		}
 		out.window = window
 		out.input = opValue
-		if opName == "$addToSet" {
+		if opName != "$mergeObjects" {
 			out.selection, err = accumulators.NewAccumulator("$setWindowFields", field, must.NotFail(types.NewDocument(opName, opValue)))
 			if err != nil {
 				return nil, err

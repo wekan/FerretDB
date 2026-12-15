@@ -13,6 +13,11 @@
 
 ### New Features 🎉
 
+- **Combine arrays across groups, buckets, and windows.** `$concatArrays`
+  preserves input order and duplicates. `$setUnion` returns the distinct
+  elements. Both support document and range windows.
+  by @xet7. Thanks to xet7.
+
 - **Collect distinct values and merge objects in windows.** `$addToSet`
   supports document and range windows. `$mergeObjects` supports expressions,
   grouped accumulation, and windows with an unbounded lower bound.

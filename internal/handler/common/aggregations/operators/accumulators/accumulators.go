@@ -67,7 +67,8 @@ func NewAccumulator(stage, key string, value any) (Accumulator, error) {
 	expr := must.NotFail(accumulation.Get(operator))
 
 	// These accumulators take one expression, which can itself be an array.
-	if operator == "$addToSet" || operator == "$mergeObjects" {
+	switch operator {
+	case "$addToSet", "$concatArrays", "$mergeObjects", "$setUnion":
 		return Accumulators[operator](expr)
 	}
 
@@ -112,6 +113,7 @@ var Accumulators = map[string]newAccumulatorFunc{
 	"$avg":          newAvg,
 	"$bottom":       newRankSelection("$bottom"),
 	"$bottomN":      newRankSelection("$bottomN"),
+	"$concatArrays": newCollectArrays("$concatArrays"),
 	"$count":        newCount,
 	"$first":        newFirst,
 	"$firstN":       newArraySelection("$firstN"),
@@ -125,6 +127,7 @@ var Accumulators = map[string]newAccumulatorFunc{
 	"$minN":         newArraySelection("$minN"),
 	"$percentile":   newPercentile("$percentile"),
 	"$push":         newPush,
+	"$setUnion":     newCollectArrays("$setUnion"),
 	"$stdDevPop":    newStdDevPop,
 	"$stdDevSamp":   newStdDevSamp,
 	"$sum":          newSum,
