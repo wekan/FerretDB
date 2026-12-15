@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Reject locale-specific collations on text, planar geospatial, and
+  default `_id` indexes. Preserve collation metadata on `2dsphere` indexes.
+
 - Report effective locale defaults in `listIndexes`, including numeric
   strength and collation version. Omit explicit binary metadata from older indexes.
 

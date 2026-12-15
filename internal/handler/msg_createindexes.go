@@ -124,6 +124,16 @@ func (h *Handler) MsgCreateIndexes(connCtx context.Context, msg *wire.OpMsg) (*w
 	}
 
 	for _, index := range toCreate {
+		if index.Collation != nil {
+			if formatIndexKey(index.Key) == "_id: 1" {
+				return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue,
+					"The _id index must use the collection's default collation", command)
+			}
+			if slices.ContainsFunc(index.Key, func(key backends.IndexKeyPair) bool { return key.Text || key.Plane2D }) {
+				return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrCannotCreateIndex,
+					"Text and 2d indexes only support simple binary collation", command)
+			}
+		}
 		if !slices.ContainsFunc(index.Key, func(key backends.IndexKeyPair) bool { return key.Hashed }) {
 			continue
 		}

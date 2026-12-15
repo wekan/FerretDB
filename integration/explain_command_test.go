@@ -2027,3 +2027,32 @@ func TestIndexCollationConflicts(t *testing.T) {
 		require.Equal(t, tc.code, cmdErr.Code)
 	}
 }
+
+func TestIndexCollationKeyRestrictions(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.D{{"value", "sample"}})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name string
+		key  bson.D
+		code int32
+	}{
+		{"ID", bson.D{{"_id", 1}}, 2},
+		{"Text", bson.D{{"value", "text"}}, 67},
+		{"Plane", bson.D{{"point", "2d"}}, 67},
+		{"Sphere", bson.D{{"point", "2dsphere"}}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := bson.D{{"key", tc.key}, {"name", tc.name}, {"collation", bson.D{{"locale", "en"}}}}
+			err := collection.Database().RunCommand(ctx, bson.D{{"createIndexes", collection.Name()}, {"indexes", bson.A{spec}}}).Err()
+			if tc.code == 0 {
+				require.NoError(t, err)
+				return
+			}
+			var cmdErr mongo.CommandError
+			require.ErrorAs(t, err, &cmdErr)
+			require.Equal(t, tc.code, cmdErr.Code)
+		})
+	}
+}
