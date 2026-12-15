@@ -8,7 +8,7 @@ Aggregation stages are a series of one or more processes in a pipeline that acts
 
 | Supported aggregation stages | Description                                                                                           |
 | ---------------------------- | ----------------------------------------------------------------------------------------------------- |
-| [`$changeStream`](#change-streams) | Observes committed changes on an existing SQLite collection                                         |
+| [`$changeStream`](#change-streams) | Observes committed document changes on supported collection and database scopes                                         |
 | `$count`                     | Returns the count of all matched documents in a specified query                                       |
 | [`$densify`](#densify)       | Generates documents for missing values in a numeric or date sequence                                 |
 | [`$documents`](#documents)   | Supplies source documents to a collectionless pipeline                                               |
@@ -330,6 +330,22 @@ On SQLite and PostgreSQL, open a MongoDB-compatible change stream on an existing
 using `watch()` or a pipeline that starts with `$changeStream`. The stage
 delivers committed inserts, operator updates, replacements and deletes.
 Use post-batch or event resume tokens to resume on a new connection.
+
+On SQLite, use `db.watch()` to observe committed document mutations across
+collections in one database. The stream can include collections created after
+the watch opens. Resume tokens use a shared database position, so changes
+across collections can be replayed in order after reconnecting.
+
+```javascript
+const stream = db.watch([
+  { $match: { "ns.coll": { $in: ["orders", "inventory"] } } }
+], { fullDocument: "updateLookup" })
+```
+
+The SQLite database watch initializes persistent journal storage when opened.
+Collection and database watches have separate resume tokens. Database-wide
+DDL events and deployment-wide watches remain pending.
+
 
 ```javascript
 const stream = db.items.watch(

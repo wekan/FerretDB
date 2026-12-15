@@ -1,0 +1,124 @@
+// Copyright 2021 FerretDB Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package metadata
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/google/uuid"
+
+	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/util/fsql"
+)
+
+const databaseJournalState = backends.ReservedPrefix + "database_journal"
+
+// OpenDatabaseJournal enables durable recording of mutations across the database,
+// including future collections. The head and the trigger installation are atomic.
+func (r *Registry) OpenDatabaseJournal(ctx context.Context, dbName string) (*ChangeJournal, error) {
+	r.rw.Lock()
+	defer r.rw.Unlock()
+
+	db, err := r.databaseGetOrCreate(ctx, dbName)
+	if err != nil {
+		return nil, err
+	}
+	journal := &ChangeJournal{db: db, databaseWide: true}
+	err = db.InTransaction(ctx, func(tx *fsql.Tx) error {
+		q := fmt.Sprintf("CREATE TABLE IF NOT EXISTS %q (slot INTEGER PRIMARY KEY CHECK (slot = 1), id TEXT NOT NULL) STRICT", databaseJournalState)
+		if _, err := tx.ExecContext(ctx, q); err != nil {
+			return err
+		}
+		q = fmt.Sprintf("INSERT OR IGNORE INTO %q (slot, id) VALUES (1, ?)", databaseJournalState)
+		if _, err := tx.ExecContext(ctx, q, uuid.NewString()); err != nil {
+			return err
+		}
+		var err error
+		journal.CollectionID, err = databaseJournalID(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if err := createChangeJournal(ctx, tx, journal.CollectionID, true); err != nil {
+			return err
+		}
+		q = fmt.Sprintf(`SELECT m.table_name FROM %q AS m
+			JOIN sqlite_schema AS s ON s.name = m.table_name AND s.type = 'table'`, metadataTableName)
+		rows, err := tx.QueryContext(ctx, q)
+		if err != nil {
+			return err
+		}
+		var sources []string
+		for rows.Next() {
+			var source string
+			if err := rows.Scan(&source); err != nil {
+				rows.Close()
+				return err
+			}
+			sources = append(sources, source)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		rows.Close()
+		for _, source := range sources {
+			if err := installChangeTriggers(ctx, tx, source, journal.CollectionID, changeJournalMaxEvents, changeJournalMaxBytes, true); err != nil {
+				return err
+			}
+		}
+		return tx.QueryRowContext(ctx, "SELECT COALESCE(MAX(seq), 0) FROM "+journalTable(journal.CollectionID)).Scan(&journal.Position)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return journal, nil
+}
+
+func databaseJournalID(ctx context.Context, tx *fsql.Tx) (string, error) {
+	var exists bool
+	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name = ? AND type = 'table')",
+		databaseJournalState).Scan(&exists); err != nil || !exists {
+		return "", err
+	}
+	var id string
+	err := tx.QueryRowContext(ctx, fmt.Sprintf("SELECT id FROM %q WHERE slot = 1", databaseJournalState)).Scan(&id)
+	return id, err
+}
+
+func installDatabaseJournalTriggers(ctx context.Context, tx *fsql.Tx, source string) error {
+	id, err := databaseJournalID(ctx, tx)
+	if err != nil || id == "" {
+		return err
+	}
+	return installChangeTriggers(ctx, tx, source, id, changeJournalMaxEvents, changeJournalMaxBytes, true)
+}
+
+// DatabaseJournalPosition reads the database journal head in the mutation transaction.
+func DatabaseJournalPosition(ctx context.Context, tx *fsql.Tx) (string, int64, error) {
+	id, err := databaseJournalID(ctx, tx)
+	if err != nil || id == "" {
+		return id, 0, err
+	}
+	var position int64
+	err = tx.QueryRowContext(ctx, "SELECT COALESCE(MAX(seq), 0) FROM "+journalTable(id)).Scan(&position)
+	return id, position, err
+}
+
+// MarkDatabaseJournalReplacements classifies only this mutation's update records.
+func MarkDatabaseJournalReplacements(ctx context.Context, tx *fsql.Tx, id, collection string, after int64) error {
+	_, err := tx.ExecContext(ctx, "UPDATE "+journalTable(id)+" SET operation = 'replace' WHERE seq > ? AND operation = 'update' AND collection = ?", after, collection)
+	return err
+}

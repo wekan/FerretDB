@@ -35,7 +35,21 @@ type ChangeJournalCollection interface {
 	OpenChangeJournal(context.Context) (ChangeJournal, error)
 }
 
-// ChangeJournal reads persisted changes for a single incarnation of a collection.
+// ChangeJournalDatabase is implemented by databases with a shared transaction journal.
+type ChangeJournalDatabase interface {
+	OpenDatabaseChangeJournal(context.Context) (ChangeJournal, error)
+}
+
+// OpenDatabaseChangeJournal delegates database-wide recording when supported.
+func (dc *databaseContract) OpenDatabaseChangeJournal(ctx context.Context) (ChangeJournal, error) {
+	db, ok := dc.db.(ChangeJournalDatabase)
+	if !ok {
+		return nil, ErrChangeJournalUnsupported
+	}
+	return db.OpenDatabaseChangeJournal(ctx)
+}
+
+// ChangeJournal reads persisted changes for a single namespace incarnation.
 type ChangeJournal interface {
 	CollectionID() string
 	Position() int64
@@ -54,6 +68,7 @@ type ChangeRecord struct {
 	Sequence      int64
 	WallTime      time.Time
 	Operation     string
+	Collection    string
 	Before, After *types.Document
 }
 

@@ -51,6 +51,7 @@ type changeStreamCursor struct {
 	ctx        context.Context
 	journal    backends.ChangeJournal
 	collection backends.Collection
+	database   backends.Database
 	namespace  *types.Document
 	options    changeStreamOptions
 	position   int64
@@ -135,13 +136,27 @@ func parseChangeStream(pipeline []any) (changeStreamOptions, error) {
 }
 
 func (h *Handler) openChangeStream(connCtx, readCtx context.Context, db, name, username string,
-	collection backends.Collection, opts changeStreamOptions, batchSize int64,
+	database backends.Database, collection backends.Collection, opts changeStreamOptions, batchSize int64,
 ) (*wire.OpMsg, error) {
-	source, ok := collection.(backends.ChangeJournalCollection)
-	if !ok {
-		return nil, changeStreamError(handlererrors.ErrNotImplemented, "The storage backend does not support native change streams")
+	var journal backends.ChangeJournal
+	var err error
+	switch {
+	case collection == nil:
+		source, ok := database.(backends.ChangeJournalDatabase)
+		if !ok {
+			return nil, changeStreamError(handlererrors.ErrNotImplemented, "The storage backend does not support database change streams")
+		}
+		journal, err = source.OpenDatabaseChangeJournal(readCtx)
+		if errors.Is(err, backends.ErrChangeJournalUnsupported) {
+			return nil, changeStreamError(handlererrors.ErrNotImplemented, "The storage backend does not support database change streams")
+		}
+	default:
+		source, ok := collection.(backends.ChangeJournalCollection)
+		if !ok {
+			return nil, changeStreamError(handlererrors.ErrNotImplemented, "The storage backend does not support native change streams")
+		}
+		journal, err = source.OpenChangeJournal(readCtx)
 	}
-	journal, err := source.OpenChangeJournal(readCtx)
 	if errors.Is(err, backends.ErrChangeJournalUnsupported) {
 		return nil, changeStreamError(handlererrors.ErrNotImplemented, "The storage backend does not support native change streams")
 	}
@@ -193,7 +208,7 @@ func (h *Handler) openChangeStream(connCtx, readCtx context.Context, db, name, u
 
 	ctx, cancel := context.WithCancel(connCtx)
 	stream := &changeStreamCursor{
-		ctx: ctx, journal: journal, collection: collection, options: opts, position: position, fragment: fragment,
+		ctx: ctx, journal: journal, collection: collection, database: database, options: opts, position: position, fragment: fragment,
 		namespace: must.NotFail(types.NewDocument("db", db, "coll", name)),
 	}
 	batch, token, err := stream.readBatch(readCtx, batchSize, 0)
@@ -401,10 +416,14 @@ func (c *changeStreamCursor) event(ctx context.Context, record backends.ChangeRe
 		return nil, err
 	}
 	key := must.NotFail(types.NewDocument("_id", id))
+	namespace := c.namespace.DeepCopy()
+	if record.Collection != "" {
+		namespace.Set("coll", record.Collection)
+	}
 	event := must.NotFail(types.NewDocument(
 		"_id", token, "operationType", record.Operation,
 		"clusterTime", changeClusterTime(record),
-		"wallTime", record.WallTime, "ns", c.namespace.DeepCopy(), "documentKey", key,
+		"wallTime", record.WallTime, "ns", namespace, "documentKey", key,
 	))
 	switch record.Operation {
 	case "insert", "replace":
@@ -415,7 +434,7 @@ func (c *changeStreamCursor) event(ctx context.Context, record backends.ChangeRe
 		case "whenAvailable", "required":
 			event.Set("fullDocument", record.After)
 		case "updateLookup":
-			current, err := c.lookupDocument(ctx, id)
+			current, err := c.lookupDocument(ctx, record.Collection, id)
 			if err != nil {
 				return nil, err
 			}
@@ -454,9 +473,17 @@ func (c *changeStreamCursor) event(ctx context.Context, record backends.ChangeRe
 	return event, nil
 }
 
-func (c *changeStreamCursor) lookupDocument(ctx context.Context, id any) (*types.Document, error) {
+func (c *changeStreamCursor) lookupDocument(ctx context.Context, name string, id any) (*types.Document, error) {
 	filter := must.NotFail(types.NewDocument("_id", must.NotFail(types.NewDocument("$eq", id))))
-	result, err := c.collection.Query(ctx, &backends.QueryParams{Operation: "aggregate", Filter: filter})
+	collection := c.collection
+	if collection == nil {
+		var err error
+		collection, err = c.database.Collection(name)
+		if err != nil {
+			return nil, err
+		}
+	}
+	result, err := collection.Query(ctx, &backends.QueryParams{Operation: "aggregate", Filter: filter})
 	if err != nil {
 		return nil, err
 	}

@@ -14,8 +14,10 @@ newest push, and the platforms each test image publishes from its registry.
   Verify on live backends and against MongoDB.
 - **Native change stream parity:** SQLite and PostgreSQL support collection-level
   streams for existing collections with filtering and durable resumption.
-  Add database and deployment streams, watches opened before collection
-  creation, DDL and invalidate events, and MongoDB-compatible timestamps.
+  SQLite also supports database-wide document mutation streams.
+  Add database streams for PostgreSQL, deployment streams, collection watches
+  opened before collection creation, DDL and invalidate events, and
+  MongoDB-compatible timestamps.
   Preserve update operation provenance for exact modifier and pipeline
   update descriptions. Extend atomic recording to the other backends. Verify
   that an existing Meteor subscription catches up after writes during a

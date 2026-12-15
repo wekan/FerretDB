@@ -278,11 +278,16 @@ func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllPa
 	q := fmt.Sprintf(`UPDATE %q SET %s = %s WHERE %s = ?`, meta.TableName, metadata.DefaultColumn, value, metadata.IDColumn)
 
 	err = db.InTransaction(ctx, func(tx *fsql.Tx) error {
-		var position int64
+		var position, databasePosition int64
+		var databaseJournal string
 		var recording bool
 		if params.Replacement {
 			var err error
 			position, recording, err = meta.JournalPosition(ctx, tx)
+			if err != nil {
+				return err
+			}
+			databaseJournal, databasePosition, err = metadata.DatabaseJournalPosition(ctx, tx)
 			if err != nil {
 				return err
 			}
@@ -313,7 +318,12 @@ func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllPa
 		}
 
 		if recording {
-			return meta.MarkJournalReplacements(ctx, tx, position)
+			if err := meta.MarkJournalReplacements(ctx, tx, position); err != nil {
+				return err
+			}
+		}
+		if databaseJournal != "" {
+			return metadata.MarkDatabaseJournalReplacements(ctx, tx, databaseJournal, c.name, databasePosition)
 		}
 
 		return nil

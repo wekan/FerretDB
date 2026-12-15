@@ -30,11 +30,12 @@ const (
 	changeJournalMaxBytes  = 64 * 1024 * 1024
 )
 
-// ChangeJournal records mutations to one SQLite collection. Its triggers run
+// ChangeJournal records mutations to a SQLite namespace. Its triggers run
 // inside the same transaction as the corresponding data change.
 type ChangeJournal struct {
 	db             *fsql.DB
 	collectionName string
+	databaseWide   bool
 	// CollectionID identifies this incarnation, including across restarts.
 	CollectionID string
 	// Position is the last committed event at the time the journal was opened.
@@ -46,6 +47,7 @@ type ChangeRecord struct {
 	Sequence       int64
 	WallTimeMillis int64
 	Operation      string
+	Collection     string
 	Before, After  []byte
 }
 
@@ -120,22 +122,44 @@ func journalTable(id string) string {
 }
 
 func installChangeJournal(ctx context.Context, tx *fsql.Tx, source, id string, maxEvents, maxBytes int) error {
+	if err := createChangeJournal(ctx, tx, id, false); err != nil {
+		return err
+	}
+	return installChangeTriggers(ctx, tx, source, id, maxEvents, maxBytes, false)
+}
+
+func createChangeJournal(ctx context.Context, tx *fsql.Tx, id string, databaseWide bool) error {
 	table := journalTable(id)
 	bytesIndex := journalIdentifier(backends.ReservedPrefix + "changes_bytes_" + id)
+	namespace := ""
+	if databaseWide {
+		namespace = "collection TEXT NOT NULL,"
+	}
 	if _, err := tx.ExecContext(ctx, fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
 		seq INTEGER PRIMARY KEY AUTOINCREMENT,
 		wall_time INTEGER NOT NULL,
 		operation TEXT NOT NULL,
+		%s
 		before_doc ANY,
 		after_doc ANY,
 		total_bytes INTEGER NOT NULL
-	) STRICT`, table)); err != nil {
+	) STRICT`, table, namespace)); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, fmt.Sprintf(
-		"CREATE INDEX IF NOT EXISTS %s ON %s (total_bytes)", bytesIndex, table,
-	)); err != nil {
-		return err
+	_, err := tx.ExecContext(ctx, fmt.Sprintf("CREATE INDEX IF NOT EXISTS %s ON %s (total_bytes)", bytesIndex, table))
+	return err
+}
+
+func installChangeTriggers(ctx context.Context, tx *fsql.Tx, source, id string, maxEvents, maxBytes int, databaseWide bool) error {
+	table := journalTable(id)
+	triggerID := id
+	var collectionColumn, collectionValue, namespaceCondition string
+	if databaseWide {
+		triggerID = "db_" + id + "_" + source
+		name := fmt.Sprintf("(SELECT name FROM %s WHERE table_name = '%s')", journalIdentifier(metadataTableName), strings.ReplaceAll(source, "'", "''"))
+		collectionColumn = ", collection"
+		collectionValue = ", " + name
+		namespaceCondition = name + " IS NOT NULL AND substr(" + name + ", 1, 7) <> 'system.'"
 	}
 
 	oldDoc, newDoc := "OLD."+DefaultColumn, "NEW."+DefaultColumn
@@ -148,21 +172,28 @@ func installChangeJournal(ctx context.Context, tx *fsql.Tx, source, id string, m
 		{"UPDATE", "update", oldDoc, newDoc, "WHEN " + oldDoc + " IS NOT " + newDoc},
 		{"DELETE", "delete", oldDoc, "NULL", ""},
 	} {
-		trigger := journalIdentifier(backends.ReservedPrefix + "change_" + mutation.operation + "_" + id)
+		trigger := journalIdentifier(backends.ReservedPrefix + "change_" + mutation.operation + "_" + triggerID)
+		condition := mutation.condition
+		if databaseWide {
+			condition = "WHEN " + namespaceCondition
+			if mutation.condition != "" {
+				condition += " AND " + strings.TrimPrefix(mutation.condition, "WHEN ")
+			}
+		}
 		q := fmt.Sprintf(`
 			CREATE TRIGGER IF NOT EXISTS %[1]s AFTER %[2]s ON %[3]s %[4]s BEGIN
-				INSERT INTO %[5]s (wall_time, operation, before_doc, after_doc, total_bytes)
+				INSERT INTO %[5]s (wall_time, operation, before_doc, after_doc, total_bytes%[11]s)
 				VALUES (MAX(CAST(unixepoch('subsec') * 1000 AS INTEGER),
 				            COALESCE((SELECT wall_time FROM %[5]s ORDER BY seq DESC LIMIT 1), 0)),
 				        '%[6]s', %[7]s, %[8]s,
 				        COALESCE((SELECT total_bytes FROM %[5]s ORDER BY seq DESC LIMIT 1), 0)
 				        + COALESCE(length(CAST(%[7]s AS BLOB)), 0)
-				        + COALESCE(length(CAST(%[8]s AS BLOB)), 0) + 32);
+				        + COALESCE(length(CAST(%[8]s AS BLOB)), 0) + 32%[12]s);
 				DELETE FROM %[5]s WHERE seq <= last_insert_rowid() - %[9]d;
 				DELETE FROM %[5]s WHERE total_bytes <=
 				    (SELECT total_bytes FROM %[5]s WHERE seq = last_insert_rowid()) - %[10]d;
-			END`, trigger, mutation.event, journalIdentifier(source), mutation.condition,
-			table, mutation.operation, mutation.before, mutation.after, maxEvents, maxBytes)
+			END`, trigger, mutation.event, journalIdentifier(source), condition,
+			table, mutation.operation, mutation.before, mutation.after, maxEvents, maxBytes, collectionColumn, collectionValue)
 		if _, err := tx.ExecContext(ctx, q); err != nil {
 			return err
 		}
@@ -200,16 +231,20 @@ func (j *ChangeJournal) Read(ctx context.Context, sequence int64, limit int) (Ch
 		return batch, fmt.Errorf("invalid change journal read position or limit")
 	}
 	table := journalTable(j.CollectionID)
+	namespace := "''"
+	if j.databaseWide {
+		namespace = "collection"
+	}
 	q := fmt.Sprintf(`WITH bounds AS (
 		SELECT COALESCE((SELECT MIN(seq) FROM %[1]s), 0) AS earliest,
 		       COALESCE((SELECT MAX(seq) FROM %[1]s), 0) AS latest
 	), page AS (
-		SELECT seq, wall_time, operation, before_doc, after_doc
+		SELECT seq, wall_time, operation, before_doc, after_doc, %[3]s AS collection
 		FROM %[1]s WHERE seq > ? ORDER BY seq LIMIT ?
 	)
-	SELECT earliest, latest, COALESCE(seq, 0), COALESCE(wall_time, 0), COALESCE(operation, ''), before_doc, after_doc,
+	SELECT earliest, latest, COALESCE(seq, 0), COALESCE(wall_time, 0), COALESCE(operation, ''), before_doc, after_doc, COALESCE(collection, ''),
 	       (? = '' OR EXISTS(SELECT 1 FROM %[2]s WHERE name = ? AND settings->>'uuid' = ?))
-	FROM bounds LEFT JOIN page ON TRUE ORDER BY seq`, table, metadataTableName)
+	FROM bounds LEFT JOIN page ON TRUE ORDER BY seq`, table, metadataTableName, namespace)
 	rows, err := j.db.QueryContext(ctx, q, sequence, limit, j.collectionName, j.collectionName, j.CollectionID)
 	if err != nil {
 		return batch, j.checkReadError(ctx, err)
@@ -219,7 +254,7 @@ func (j *ChangeJournal) Read(ctx context.Context, sequence int64, limit int) (Ch
 		var record ChangeRecord
 		var sameCollection bool
 		if err = rows.Scan(&batch.Earliest, &batch.Latest, &record.Sequence, &record.WallTimeMillis, &record.Operation,
-			&record.Before, &record.After, &sameCollection); err != nil {
+			&record.Before, &record.After, &record.Collection, &sameCollection); err != nil {
 			return ChangeBatch{}, err
 		}
 		if !sameCollection {

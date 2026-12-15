@@ -114,3 +114,55 @@ func TestChangeJournalCommittedMutations(t *testing.T) {
 	require.NotEqual(t, id, recreated.CollectionID())
 	require.Zero(t, recreated.Position())
 }
+
+func TestDatabaseChangeJournalPersistsAcrossRestart(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Ctx(t)
+	uri := "file:" + t.TempDir() + "/"
+	logger := testutil.Logger(t)
+	open := func() backends.Backend {
+		return must.NotFail(NewBackend(&NewBackendParams{
+			URI: uri, L: logger, P: must.NotFail(state.NewProvider("")), BatchSize: 1,
+		}))
+	}
+	doc := func(id string) *types.Document {
+		return must.NotFail(types.NewDocument("_id", id))
+	}
+
+	backend := open()
+	t.Cleanup(func() { backend.Close() })
+	db := must.NotFail(backend.Database("journal"))
+	journal, err := db.(backends.ChangeJournalDatabase).OpenDatabaseChangeJournal(ctx)
+	require.NoError(t, err)
+	require.Zero(t, journal.Position())
+	id := journal.CollectionID()
+
+	first := must.NotFail(db.Collection("first"))
+	_, err = first.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{doc("committed")}})
+	require.NoError(t, err)
+	_, err = first.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{doc("rolled-back"), doc("committed")}})
+	require.True(t, backends.ErrorCodeIs(err, backends.ErrorCodeInsertDuplicateID), "%v", err)
+
+	page, err := journal.Read(ctx, 0, 100)
+	require.NoError(t, err)
+	require.Len(t, page.Records, 1)
+	require.Equal(t, "first", page.Records[0].Collection)
+	token := page.Latest
+
+	backend.Close()
+	backend = open()
+	db = must.NotFail(backend.Database("journal"))
+	second := must.NotFail(db.Collection("second"))
+	_, err = second.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{doc("after-restart")}})
+	require.NoError(t, err)
+	journal, err = db.(backends.ChangeJournalDatabase).OpenDatabaseChangeJournal(ctx)
+	require.NoError(t, err)
+	require.Equal(t, id, journal.CollectionID())
+	require.Equal(t, token+1, journal.Position())
+
+	page, err = journal.Read(ctx, token, 100)
+	require.NoError(t, err)
+	require.Len(t, page.Records, 1)
+	require.Equal(t, "second", page.Records[0].Collection)
+	require.Equal(t, "after-restart", must.NotFail(page.Records[0].After.Get("_id")))
+}

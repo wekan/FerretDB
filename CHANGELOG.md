@@ -6,6 +6,11 @@
 
 ### New Features 🎉
 
+- **Watch document changes across a SQLite database.** Resume from one
+  durable position across collections, including collections created after
+  the watch opens.
+  by @xet7. Thanks to xet7.
+
 - **Supply aggregation input with `$documents`.** Use inline rows or an
   expression in database-level aggregation and collectionless lookup and
   union pipelines.

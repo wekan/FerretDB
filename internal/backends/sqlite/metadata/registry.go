@@ -585,7 +585,12 @@ func (r *Registry) collectionCreate(ctx context.Context, params *CollectionCreat
 	}
 
 	q = fmt.Sprintf("INSERT INTO %q (name, table_name, settings) VALUES (?, ?, ?)", metadataTableName)
-	if _, err = db.ExecContext(ctx, q, collectionName, tableName, "{}"); err != nil {
+	if err = db.InTransaction(ctx, func(tx *fsql.Tx) error {
+		if _, err := tx.ExecContext(ctx, q, collectionName, tableName, "{}"); err != nil {
+			return err
+		}
+		return installDatabaseJournalTriggers(ctx, tx, tableName)
+	}); err != nil {
 		// The conflicting registration may have committed after discovery.
 		// Never drop a physical table that another connection may now own.
 		if discoverErr := r.discoverCollections(ctx, dbName, db, collectionName); discoverErr == nil &&

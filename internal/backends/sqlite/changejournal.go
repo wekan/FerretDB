@@ -33,6 +33,15 @@ func (c *collection) OpenChangeJournal(ctx context.Context) (backends.ChangeJour
 	return &changeJournal{journal}, nil
 }
 
+// OpenDatabaseChangeJournal implements backends.ChangeJournalDatabase.
+func (db *database) OpenDatabaseChangeJournal(ctx context.Context) (backends.ChangeJournal, error) {
+	journal, err := db.r.OpenDatabaseJournal(ctx, db.name)
+	if err != nil {
+		return nil, err
+	}
+	return &changeJournal{journal}, nil
+}
+
 type changeJournal struct {
 	journal *metadata.ChangeJournal
 }
@@ -57,7 +66,7 @@ func (j *changeJournal) Read(ctx context.Context, sequence int64, limit int) (ba
 		}
 		result.Records = append(result.Records, backends.ChangeRecord{
 			Sequence: event.Sequence, WallTime: time.UnixMilli(event.WallTimeMillis).UTC(),
-			Operation: event.Operation, Before: before, After: after,
+			Operation: event.Operation, Collection: event.Collection, Before: before, After: after,
 		})
 	}
 	return result, nil
@@ -77,4 +86,5 @@ func decodeChangeDocument(raw []byte) (*types.Document, error) {
 var (
 	_ backends.ChangeJournal           = (*changeJournal)(nil)
 	_ backends.ChangeJournalCollection = (*collection)(nil)
+	_ backends.ChangeJournalDatabase   = (*database)(nil)
 )

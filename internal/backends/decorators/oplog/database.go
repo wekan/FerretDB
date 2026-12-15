@@ -44,6 +44,15 @@ func newDatabase(origDB backends.Database, name string, origB backends.Backend, 
 }
 
 // Collection implements backends.Database interface.
+// OpenDatabaseChangeJournal preserves the underlying backend's database-wide journal.
+func (db *database) OpenDatabaseChangeJournal(ctx context.Context) (backends.ChangeJournal, error) {
+	source, ok := db.origDB.(backends.ChangeJournalDatabase)
+	if !ok {
+		return nil, backends.ErrChangeJournalUnsupported
+	}
+	return source.OpenDatabaseChangeJournal(ctx)
+}
+
 func (db *database) Collection(name string) (backends.Collection, error) {
 	origC, err := db.origDB.Collection(name)
 	if err != nil {

@@ -297,3 +297,71 @@ func TestAggregateChangeStreamUpdateDescription(t *testing.T) {
 	require.Empty(t, shortened["updatedFields"])
 	require.Equal(t, bson.A{bson.M{"field": "scores", "newSize": int32(len(prefix))}}, shortened["truncatedArrays"])
 }
+
+func TestAggregateDatabaseChangeStream(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+		t.Skip("database change streams require SQLite or MongoDB")
+	}
+	env := setup.SetupWithOpts(t, nil)
+	ctx, cancel := context.WithTimeout(env.Ctx, 15*time.Second)
+	defer cancel()
+
+	db := env.Collection.Database()
+	existing := db.Collection("existing")
+	future := db.Collection("later's items")
+	_, err := existing.InsertOne(ctx, bson.M{"_id": "before", "value": 0})
+	require.NoError(t, err)
+
+	connect := func() *mongo.Client {
+		t.Helper()
+		client, err := mongo.Connect(ctx, options.Client().ApplyURI(env.MongoDBURI))
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = client.Disconnect(context.Background()) })
+		return client
+	}
+	open := func(client *mongo.Client, opts *options.ChangeStreamOptions) *mongo.ChangeStream {
+		t.Helper()
+		opts.SetBatchSize(1).SetMaxAwaitTime(60 * time.Millisecond).SetFullDocument(options.UpdateLookup)
+		stream, err := client.Database(db.Name()).Watch(ctx, mongo.Pipeline{}, opts)
+		require.NoError(t, err)
+		return stream
+	}
+	next := func(stream *mongo.ChangeStream, collection, operation, id string) bson.M {
+		t.Helper()
+		require.True(t, stream.Next(ctx), "change stream error: %v", stream.Err())
+		var event bson.M
+		require.NoError(t, stream.Decode(&event))
+		require.Equal(t, bson.M{"db": db.Name(), "coll": collection}, event["ns"])
+		require.Equal(t, operation, event["operationType"])
+		require.Equal(t, bson.M{"_id": id}, event["documentKey"])
+		return event
+	}
+
+	client := connect()
+	stream := open(client, options.ChangeStream())
+	require.NotEmpty(t, stream.ResumeToken())
+	_, err = existing.InsertOne(ctx, bson.M{"_id": "first"})
+	require.NoError(t, err)
+	next(stream, existing.Name(), "insert", "first")
+	token := append(bson.Raw(nil), stream.ResumeToken()...)
+	require.NoError(t, client.Disconnect(ctx))
+
+	_, err = future.InsertOne(ctx, bson.M{"_id": "second", "value": 1})
+	require.NoError(t, err)
+	_, err = existing.ReplaceOne(ctx, bson.M{"_id": "first"}, bson.M{"value": 3})
+	require.NoError(t, err)
+	_, err = future.UpdateOne(ctx, bson.M{"_id": "second"}, bson.M{"$set": bson.M{"value": 2}})
+	require.NoError(t, err)
+
+	stream = open(connect(), options.ChangeStream().SetResumeAfter(token))
+	defer stream.Close(ctx)
+	next(stream, future.Name(), "insert", "second")
+	next(stream, existing.Name(), "replace", "first")
+	event := next(stream, future.Name(), "update", "second")
+	require.Equal(t, bson.M{"_id": "second", "value": int32(2)}, event["fullDocument"])
+
+	_, err = future.DeleteOne(ctx, bson.M{"_id": "second"})
+	require.NoError(t, err)
+	next(stream, future.Name(), "delete", "second")
+}

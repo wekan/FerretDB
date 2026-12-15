@@ -192,7 +192,12 @@ func (h *Handler) MsgAggregate(connCtx context.Context, msg *wire.OpMsg) (*wire.
 	}
 
 	aggregationStages := must.NotFail(iterator.ConsumeValues(pipeline.Iterator()))
-	documentsExpr, err := stages.CollectionlessSource(aggregationStages, !collectionLevel)
+	var watching bool
+	if len(aggregationStages) != 0 {
+		first, _ := aggregationStages[0].(*types.Document)
+		watching = first != nil && first.Has("$changeStream")
+	}
+	documentsExpr, err := stages.CollectionlessSource(aggregationStages, !collectionLevel && !watching)
 	if err != nil {
 		return nil, err
 	}
@@ -235,7 +240,7 @@ func (h *Handler) MsgAggregate(connCtx context.Context, msg *wire.OpMsg) (*wire.
 				readCtx, cancel = context.WithTimeout(connCtx, time.Duration(maxTimeMS)*time.Millisecond)
 				defer cancel()
 			}
-			result, err := h.openChangeStream(connCtx, readCtx, dbName, cName, username, c, opts, batchSize)
+			result, err := h.openChangeStream(connCtx, readCtx, dbName, cName, username, db, c, opts, batchSize)
 			return result, handleMaxTimeMSError(err, maxTimeMS, "aggregate")
 		}
 	}
