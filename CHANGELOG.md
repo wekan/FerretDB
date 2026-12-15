@@ -6,6 +6,10 @@
 
 ### Added
 
+- **Support planar `$geoWithin` circles in filters.** Use `$center` in
+  queries and SQLite time-series partial TTL filters.
+  by @xet7. Thanks to xet7.
+
 - **Support planar `$geoWithin` boxes in filters.** SQLite time-series
   partial TTL indexes can use a bounding box on metadata coordinates.
   by @xet7. Thanks to xet7.

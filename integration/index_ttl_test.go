@@ -284,10 +284,12 @@ func TestTimeSeriesPartialTTL(t *testing.T) {
 	}
 
 	box := bson.D{{"$geoWithin", bson.D{{"$box", bson.A{bson.A{-10, -10}, bson.A{10, 10}}}}}}
+	circle := bson.D{{"$geoWithin", bson.D{{"$center", bson.A{bson.A{30, 0}, 5}}}}}
 	filter := bson.D{{"$or", bson.A{
 		bson.D{{"sensor.policy", "short"}},
 		bson.D{{"sensor.policy", bson.D{{"$in", bson.A{"temporary", "ephemeral"}}}}},
 		bson.D{{"sensor.location", box}},
+		bson.D{{"sensor.location", circle}},
 	}}}
 	var cmdErr mongo.CommandError
 	for _, test := range []struct {
@@ -332,6 +334,8 @@ func TestTimeSeriesPartialTTL(t *testing.T) {
 		bson.D{{"_id", 7}, {"t", old}, {"sensor", bson.D{{"policy", "long"}}}, {"label", "keep"}},
 		bson.D{{"_id", 7}, {"t", old}, {"sensor", bson.D{{"location", bson.A{10, 0}}}}, {"label", "expired"}},
 		bson.D{{"_id", 7}, {"t", old}, {"sensor", bson.D{{"location", bson.A{11, 0}}}}, {"label", "keep"}},
+		bson.D{{"_id", 7}, {"t", old}, {"sensor", bson.D{{"location", bson.A{33, 4}}}}, {"label", "expired"}},
+		bson.D{{"_id", 7}, {"t", old}, {"sensor", bson.D{{"location", bson.A{34, 4}}}}, {"label", "keep"}},
 		bson.D{{"_id", 7}, {"t", future}, {"sensor", bson.D{{"policy", "short"}}}, {"label", "keep"}},
 	})
 	require.NoError(t, err)
@@ -343,5 +347,35 @@ func TestTimeSeriesPartialTTL(t *testing.T) {
 	require.NoError(t, err)
 	var docs []bson.D
 	require.NoError(t, remaining.All(ctx, &docs))
-	require.Len(t, docs, 3)
+	require.Len(t, docs, 4)
+}
+
+func TestGeoWithinPlanarCenter(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertMany(ctx, []any{
+		bson.D{{"_id", "inside"}, {"location", bson.A{1, 1}}},
+		bson.D{{"_id", "edge"}, {"location", bson.A{3, 4}}},
+		bson.D{{"_id", "outside"}, {"location", bson.A{4, 4}}},
+		bson.D{{"_id", "several"}, {"location", bson.A{bson.A{30, 0}, bson.A{1, 2}}}},
+		bson.D{{"_id", "missing"}},
+	})
+	require.NoError(t, err)
+
+	filter := func(radius float64) bson.D {
+		return bson.D{{"location", bson.D{{"$geoWithin", bson.D{{"$center", bson.A{bson.A{0, 0}, radius}}}}}}}
+	}
+	cursor, err := collection.Find(ctx, filter(5))
+	require.NoError(t, err)
+	var results []struct {
+		ID string `bson:"_id"`
+	}
+	require.NoError(t, cursor.All(ctx, &results))
+	var ids []string
+	for _, result := range results {
+		ids = append(ids, result.ID)
+	}
+	require.ElementsMatch(t, []string{"inside", "edge", "several"}, ids)
+	_, err = collection.Find(ctx, filter(-1))
+	require.Error(t, err)
 }

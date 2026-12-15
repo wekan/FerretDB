@@ -21,30 +21,51 @@ import (
 	"github.com/FerretDB/FerretDB/internal/types"
 )
 
-type planarBox struct{ minX, minY, maxX, maxY float64 }
+type geoWithinRegion func(x, y float64) bool
 
-// ValidateGeoWithin validates the supported planar $box expression.
+// ValidateGeoWithin validates the supported planar $box and $center expressions.
 func ValidateGeoWithin(value any) error {
-	_, err := parseGeoWithinBox(value)
+	_, err := parseGeoWithin(value)
 	return err
 }
 
-func parseGeoWithinBox(value any) (planarBox, error) {
+func parseGeoWithin(value any) (geoWithinRegion, error) {
 	doc, ok := value.(*types.Document)
-	if ok && doc.Len() == 1 {
-		arg, _ := doc.Get("$box")
-		if corners, ok := arg.(*types.Array); ok && corners.Len() == 2 {
-			first, _ := corners.Get(0)
-			second, _ := corners.Get(1)
-			x1, y1, firstOK := geoWithinPoint(first)
-			x2, y2, secondOK := geoWithinPoint(second)
-			if firstOK && secondOK {
-				return planarBox{min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2)}, nil
+	if !ok || doc.Len() != 1 {
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue,
+			"$geoWithin requires a single supported geometry")
+	}
+
+	key := doc.Keys()[0]
+	arg, _ := doc.Get(key)
+	pair, ok := arg.(*types.Array)
+	if !ok || pair.Len() != 2 {
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue,
+			"$geoWithin requires two arguments for "+key)
+	}
+	first, _ := pair.Get(0)
+	second, _ := pair.Get(1)
+	x, y, valid := geoWithinPoint(first)
+	if valid {
+		switch key {
+		case "$box":
+			x2, y2, ok := geoWithinPoint(second)
+			if ok {
+				return func(px, py float64) bool {
+					return px >= min(x, x2) && px <= max(x, x2) && py >= min(y, y2) && py <= max(y, y2)
+				}, nil
+			}
+		case "$center":
+			radius := planarCoordinate(second)
+			if radius >= 0 && !math.IsInf(radius, 0) {
+				return func(px, py float64) bool {
+					return math.Hypot(px-x, py-y) <= radius
+				}, nil
 			}
 		}
 	}
-	return planarBox{}, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue,
-		"$geoWithin requires a $box containing two finite coordinate pairs")
+
+	return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "invalid $geoWithin geometry "+key)
 }
 
 func geoWithinPoint(value any) (float64, float64, bool) {
@@ -70,14 +91,14 @@ func geoWithinPoint(value any) (float64, float64, bool) {
 	return x, y, !math.IsNaN(x) && !math.IsNaN(y) && !math.IsInf(x, 0) && !math.IsInf(y, 0)
 }
 
-func (box planarBox) contains(value any) bool {
+func (region geoWithinRegion) contains(value any) bool {
 	if x, y, ok := geoWithinPoint(value); ok {
-		return x >= box.minX && x <= box.maxX && y >= box.minY && y <= box.maxY
+		return region(x, y)
 	}
 	if array, ok := value.(*types.Array); ok {
 		for i := 0; i < array.Len(); i++ {
 			point, _ := array.Get(i)
-			if x, y, ok := geoWithinPoint(point); ok && x >= box.minX && x <= box.maxX && y >= box.minY && y <= box.maxY {
+			if x, y, ok := geoWithinPoint(point); ok && region(x, y) {
 				return true
 			}
 		}

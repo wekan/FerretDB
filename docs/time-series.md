@@ -84,5 +84,5 @@ db.temperature.createIndex(
 );
 ```
 
-SQLite supports metadata equality, range, type, membership, existence, and planar `$geoWithin` with `$box`
+SQLite supports metadata equality, range, type, membership, existence, and planar `$geoWithin` with `$box` or `$center`
 predicates, including `$and` and `$or` combinations of those predicates.
