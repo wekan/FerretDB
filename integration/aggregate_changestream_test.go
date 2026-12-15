@@ -1895,3 +1895,35 @@ func TestAggregateChangeStreamModifiedResumeToken(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateChangeStreamMalformedResumeToken(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires native change streams")
+	}
+	ctx, items := setup.Setup(t)
+	requireChangeStreamTopology(t, ctx, items.Database())
+
+	for _, tc := range []struct {
+		name     string
+		token    bson.D
+		code     int32
+		codeName string
+	}{
+		{"missing data", bson.D{}, 40647, "Location40647"},
+		{"wrong type", bson.D{{"_data", 1}}, 40647, "Location40647"},
+		{"null", bson.D{{"_data", nil}}, 40647, "Location40647"},
+		{"empty string", bson.D{{"_data", ""}}, 40649, "Location40649"},
+		{"nonhex string", bson.D{{"_data", "invalid"}}, 9, "FailedToParse"},
+		{"empty binary", bson.D{{"_data", primitive.Binary{}}}, 40647, "Location40647"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := items.Watch(ctx, mongo.Pipeline{}, options.ChangeStream().SetResumeAfter(tc.token))
+			var commandErr mongo.CommandError
+			require.ErrorAs(t, err, &commandErr)
+			require.Equal(t, tc.code, commandErr.Code)
+			require.Equal(t, tc.codeName, commandErr.Name)
+			require.Empty(t, commandErr.Labels)
+		})
+	}
+}

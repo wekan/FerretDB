@@ -35,6 +35,12 @@ const (
 	// For ProtocolError only.
 	errInternalError = ErrorCode(1) // InternalError
 
+	// ErrResumeTokenDataType indicates that a resume token lacks string data.
+	ErrResumeTokenDataType = ErrorCode(40647) // Location40647
+
+	// ErrResumeTokenEmpty indicates that a resume token has empty data.
+	ErrResumeTokenEmpty = ErrorCode(40649) // Location40649
+
 	// ErrInvalidResumeToken indicates a token that cannot be used to resume a change stream.
 	ErrInvalidResumeToken = ErrorCode(260) // InvalidResumeToken
 

@@ -151,6 +151,15 @@ func (h *Handler) openChangeStream(connCtx, readCtx context.Context, db, name, u
 	var journal backends.ChangeJournal
 	var archive backends.ChangeJournalArchive
 	var err error
+	var id string
+	var position int64
+	var fragment int
+	if opts.resumeToken != nil {
+		id, position, opts.startAt, fragment, err = parseChangeToken(opts.resumeToken)
+		if err != nil {
+			return nil, err
+		}
+	}
 	switch {
 	case collection == nil:
 		archive, _ = database.(backends.ChangeJournalArchive)
@@ -182,15 +191,10 @@ func (h *Handler) openChangeStream(connCtx, readCtx context.Context, db, name, u
 		}
 		return nil, changeStreamError(handlererrors.ErrNamespaceNotFound, "Change streams require an existing collection")
 	}
-	position := journal.Position()
-	var fragment int
+	if opts.resumeToken == nil {
+		position = journal.Position()
+	}
 	if opts.resumeToken != nil {
-		data, _ := common.GetRequiredParam[string](opts.resumeToken, "_data")
-		id, _, _ := strings.Cut(data, ":")
-		position, opts.startAt, fragment, err = parseChangeToken(opts.resumeToken)
-		if err != nil {
-			return nil, err
-		}
 		active := journal
 		var successor string
 		if id != active.CollectionID() {
@@ -285,17 +289,20 @@ func (h *Handler) openChangeStream(connCtx, readCtx context.Context, db, name, u
 	return response, err
 }
 
-func parseChangeToken(token *types.Document) (int64, *types.Timestamp, int, error) {
+func parseChangeToken(token *types.Document) (string, int64, *types.Timestamp, int, error) {
 	data, err := common.GetRequiredParam[string](token, "_data")
-	if err != nil || token.Len() != 1 {
-		return 0, nil, 0, changeStreamError(handlererrors.ErrBadValue, "Malformed change stream resume token")
+	if err != nil {
+		return "", 0, nil, 0, changeStreamError(handlererrors.ErrResumeTokenDataType, "Resume token _data must be a string")
+	}
+	if data == "" {
+		return "", 0, nil, 0, changeStreamError(handlererrors.ErrResumeTokenEmpty, "Invalid empty resume token")
 	}
 	positionData, suffix, hasFragment := strings.Cut(data, "#")
 	id, value, ok := strings.Cut(positionData, ":")
 	seq, cutoff, hasCutoff := strings.Cut(value, ":")
 	position, err := strconv.ParseInt(seq, 10, 64)
-	if !ok || err != nil || id == "" || position < 0 {
-		return 0, nil, 0, changeStreamError(handlererrors.ErrBadValue, "Malformed change stream resume token")
+	if !ok || err != nil || id == "" || position < 0 || token.Len() != 1 {
+		return "", 0, nil, 0, changeStreamError(handlererrors.ErrFailedToParse, "Malformed change stream resume token")
 	}
 	var fragment int
 	if hasFragment {
@@ -303,18 +310,18 @@ func parseChangeToken(token *types.Document) (int64, *types.Timestamp, int, erro
 		fragment, err = strconv.Atoi(index)
 		_, layoutErr := strconv.ParseUint(layout, 16, 64)
 		if !ok || err != nil || fragment <= 0 || position == 0 || len(layout) != 16 || layoutErr != nil {
-			return 0, nil, 0, changeStreamError(handlererrors.ErrBadValue, "Malformed change stream fragment token")
+			return "", 0, nil, 0, changeStreamError(handlererrors.ErrFailedToParse, "Malformed change stream fragment token")
 		}
 	}
 	if !hasCutoff {
-		return position, nil, fragment, nil
+		return id, position, nil, fragment, nil
 	}
 	raw, err := strconv.ParseUint(cutoff, 10, 64)
 	if err != nil {
-		return 0, nil, 0, changeStreamError(handlererrors.ErrBadValue, "Malformed change stream resume token")
+		return "", 0, nil, 0, changeStreamError(handlererrors.ErrFailedToParse, "Malformed change stream resume token")
 	}
 	startAt := types.Timestamp(raw)
-	return position, &startAt, fragment, nil
+	return id, position, &startAt, fragment, nil
 }
 
 func (c *changeStreamCursor) token(position int64) *types.Document {

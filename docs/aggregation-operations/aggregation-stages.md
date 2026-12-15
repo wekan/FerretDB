@@ -453,7 +453,9 @@ Use `fullDocument: "whenAvailable"` for its recorded post-image or
 `resumeAfter` and `startAfter` both resume after a token from the same
 collection incarnation. `startAtOperationTime` selects events at or after
 a timestamp, such as a prior event's `clusterTime`. Use one starting option
-per stream.
+per stream. Pass resume tokens back unchanged as documents. Missing or
+non-string `_data`, empty data, and unparseable data are rejected before the
+watch opens its journal.
 
 Opening the first watch enables recording for the collection. When the
 collection is absent, the watch reserves a persistent journal without

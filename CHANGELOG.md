@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Validate malformed change-stream resume tokens before opening a journal and
+  distinguish missing, incorrectly typed, empty, and unparseable token data.
+
 - Return `InvalidResumeToken` when `resumeAfter` uses an invalidate event token.
 
 - Return `ChangeStreamFatalError` with the `NonResumableChangeStreamError` label
