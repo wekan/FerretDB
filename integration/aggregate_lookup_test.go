@@ -653,7 +653,6 @@ func TestAggregateLookupLeadingFieldEquality(t *testing.T) {
 		}, candidates: 2},
 		{name: "Expression", pipeline: bson.A{
 			bson.D{{"$match", bson.D{{"$expr", bson.D{{"$eq", bson.A{"$joinKey", "$$local"}}}}}}},
-			bson.D{{"$match", bson.D{{"_id", bson.D{{"$ne", "array-a"}}}}}},
 		},
 			ids: []string{"scalar-a", "scalar-a", "scalar-b"}, candidates: 4},
 	} {

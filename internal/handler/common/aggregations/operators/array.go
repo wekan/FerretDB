@@ -286,7 +286,7 @@ func (o *inArray) Process(doc *types.Document) (any, error) {
 			return nil, lazyerrors.Error(err)
 		}
 
-		if types.Compare(value, elem) == types.Equal {
+		if types.CompareForAggregation(value, elem) == types.Equal {
 			return true, nil
 		}
 	}

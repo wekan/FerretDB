@@ -181,3 +181,50 @@ func TestAggregateExprOperators(t *testing.T) {
 		}
 	})
 }
+
+// TestAggregateExprWholeArrayComparison checks aggregation ordering and equality
+// separately from query predicates, which can match elements in an array.
+func TestAggregateExprWholeArrayComparison(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	for _, tc := range []struct {
+		name        string
+		left, right any
+		order       int
+		contains    bool
+	}{
+		{name: "ArrayVersusScalar", left: bson.A{1}, right: 1, order: 1},
+		{name: "ScalarVersusArray", left: 1, right: bson.A{1}, order: -1},
+		{name: "ArrayLexicographic", left: bson.A{9, 0}, right: bson.A{8, 99}, order: 1, contains: true},
+		{name: "NestedArray", left: bson.A{bson.A{9, 0}}, right: bson.A{bson.A{8, 99}}, order: 1},
+		{name: "ArrayNumericEquality", left: bson.A{int32(1)}, right: bson.A{int64(1)}, contains: true},
+		{name: "ArrayPrefix", left: bson.A{1}, right: bson.A{1, 0}, order: -1},
+		{name: "EmptyArrayVersusNull", left: bson.A{}, right: nil, order: 1},
+		{name: "DocumentContainingArray", left: bson.D{{"key", bson.A{1}}}, right: bson.D{{"key", 1}}, order: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source := bson.D{{"left", tc.left}, {"right", tc.right}, {"haystack", bson.A{tc.right, bson.A{9, 0}}}}
+			var project bson.D
+			for _, name := range []string{"cmp", "eq", "ne", "gt", "gte", "lt", "lte"} {
+				project = append(project, bson.E{Key: name, Value: bson.D{{"$" + name, bson.A{"$left", "$right"}}}})
+			}
+			project = append(project, bson.E{Key: "in", Value: bson.D{{"$in", bson.A{"$left", "$haystack"}}}})
+			cursor, err := collection.Database().Aggregate(ctx, bson.A{
+				bson.D{{"$documents", bson.A{source}}}, bson.D{{"$project", project}},
+			})
+			require.NoError(t, err)
+			var rows []bson.M
+			require.NoError(t, cursor.All(ctx, &rows))
+			require.Len(t, rows, 1)
+			row := rows[0]
+			require.EqualValues(t, tc.order, row["cmp"])
+			require.Equal(t, tc.order == 0, row["eq"])
+			require.Equal(t, tc.order != 0, row["ne"])
+			require.Equal(t, tc.order > 0, row["gt"])
+			require.Equal(t, tc.order >= 0, row["gte"])
+			require.Equal(t, tc.order < 0, row["lt"])
+			require.Equal(t, tc.order <= 0, row["lte"])
+			require.Equal(t, tc.contains, row["in"])
+		})
+	}
+}

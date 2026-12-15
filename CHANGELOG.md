@@ -173,6 +173,11 @@
 
 ### Fixed
 
+- **Compare complete BSON arrays in aggregation expressions.**
+  Comparison operators use BSON type order and compare arrays
+  lexicographically. Expression `$in` checks whole values.
+  by @xet7. Thanks to xet7.
+
 - **Validate nested variable scopes in `$merge.whenMatched` explain.**
   Explain checks nested `$lookup`, `$facet`, and `$unionWith` pipelines, and
   limits `$lookup.let` declarations to the corresponding subpipeline.

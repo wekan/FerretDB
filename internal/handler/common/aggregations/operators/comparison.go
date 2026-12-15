@@ -79,7 +79,7 @@ func (o *comparison) Process(doc *types.Document) (any, error) {
 		return nil, err
 	}
 
-	_, ok := o.match[types.Compare(first, second)]
+	_, ok := o.match[types.CompareForAggregation(first, second)]
 
 	return ok, nil
 }

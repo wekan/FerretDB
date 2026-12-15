@@ -51,7 +51,7 @@ func Compare(docValue, filterValue any) CompareResult {
 	switch docValue := docValue.(type) {
 	case *Document:
 		if filterDoc, ok := filterValue.(*Document); ok {
-			return compareDocuments(docValue, filterDoc)
+			return compareDocuments(docValue, filterDoc, Compare)
 		}
 
 		return compareTypeOrder(docValue, filterValue)
@@ -62,28 +62,26 @@ func Compare(docValue, filterValue any) CompareResult {
 	}
 }
 
-// CompareForAggregation compares bson values. Unlike `Compare`,
-// an array and non array would not result in Equal.
-// This is specially used for aggregation grouping comparison.
-func CompareForAggregation(docValue, filterValue any) CompareResult {
-	assertType(docValue)
-	assertType(filterValue)
-
-	switch docValue := docValue.(type) {
+// CompareForAggregation compares BSON values as complete values in BSON type
+// order. Unlike query comparison, it never treats an array as its elements
+// when comparing it with a scalar.
+func CompareForAggregation(a, b any) CompareResult {
+	if result := compareTypeOrder(a, b); result != Equal {
+		return result
+	}
+	switch a := a.(type) {
 	case *Document:
-		if filterDoc, ok := filterValue.(*Document); ok {
-			return compareDocuments(docValue, filterDoc)
-		}
-
-		return compareTypeOrder(docValue, filterValue)
+		return compareDocuments(a, b.(*Document), CompareForAggregation)
 	case *Array:
-		if filterDoc, ok := filterValue.(*Array); ok {
-			return compareArrays(docValue, filterDoc)
+		other := b.(*Array)
+		for i := 0; i < min(a.Len(), other.Len()); i++ {
+			if result := CompareForAggregation(must.NotFail(a.Get(i)), must.NotFail(other.Get(i))); result != Equal {
+				return result
+			}
 		}
-
-		return compareTypeOrder(docValue, filterValue)
+		return compareOrdered(a.Len(), other.Len())
 	default:
-		return compareScalars(docValue, filterValue)
+		return compareScalars(a, b)
 	}
 }
 
@@ -316,7 +314,7 @@ func compareArrays(docArr, filterArr *Array) CompareResult {
 
 // compareDocuments compares documents recursively by
 // comparing them in the order of types, field names and field values.
-func compareDocuments(a, b *Document) CompareResult {
+func compareDocuments(a, b *Document, compare func(any, any) CompareResult) CompareResult {
 	if a.Len() == 0 && b.Len() == 0 {
 		return Equal
 	}
@@ -350,7 +348,7 @@ func compareDocuments(a, b *Document) CompareResult {
 		}
 
 		// compare values
-		if result := Compare(aValues[i], bValues[i]); result != Equal {
+		if result := compare(aValues[i], bValues[i]); result != Equal {
 			return result
 		}
 	}

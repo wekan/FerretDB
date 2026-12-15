@@ -50,7 +50,7 @@ func (o *ne) Process(doc *types.Document) (any, error) {
 		return nil, err
 	}
 
-	return types.Compare(first, second) != types.Equal, nil
+	return types.CompareForAggregation(first, second) != types.Equal, nil
 }
 
 // check interfaces

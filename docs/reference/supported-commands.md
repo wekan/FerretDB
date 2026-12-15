@@ -382,7 +382,7 @@ Related [issue](https://github.com/FerretDB/FerretDB/issues/1917).
 | `$limit`             | ✅    | Supported |
 | `$listLocalSessions` | ⚠️     | First stage of a database-level pipeline. Lists active in-memory sessions for the current identity. Cross-user listing requires role-based authorization, which is pending. |
 | `$listSessions`      | ❌     | Not implemented |
-| `$lookup`            | ✅     | Equality joins and correlated pipelines with `let`, including inline `$documents` sources and lookups inside `$facet` branches. |
+| `$lookup`            | ✅     | Equality joins and correlated pipelines with `let`, including inline `$documents` sources and lookups inside `$facet` branches. An expression equality match compares whole BSON values, while a field equality query can match an array element. |
 | `$match`             | ✅     | Supported |
 | `$merge`             | ❌     | Not implemented |
 | `$out`               | ❌     | Not implemented |
@@ -440,7 +440,7 @@ before any document matches.
 | `$bitXor`                  | ✅     | BSON int and long operands |
 | `$bsonSize`               | ✅     | Supported |
 | `$ceil`                   | ✅     | Rounds up. Integer inputs retain their original value and BSON type. |
-| `$cmp`                    | ✅     | Supported |
+| `$cmp`                    | ✅     | Compares whole BSON values in type order. Arrays compare element by element. |
 | `$concat`                 | ✅     | Supported |
 | `$concatArrays`           | ✅     | Supported |
 | `$cond`                   | ✅     | Supported |

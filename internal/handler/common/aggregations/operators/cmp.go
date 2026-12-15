@@ -53,7 +53,7 @@ func (o *cmp) Process(doc *types.Document) (any, error) {
 		return nil, err
 	}
 
-	switch types.Compare(first, second) {
+	switch types.CompareForAggregation(first, second) {
 	case types.Less:
 		return int32(-1), nil
 	case types.Greater:
