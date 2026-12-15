@@ -176,3 +176,19 @@ created before their metadata stored the key type need to be recreated
 for `$geoNear` to recognize them.
 
 [MongoDB `$geoNear` reference](https://www.mongodb.com/docs/manual/reference/operator/aggregation/geonear/)
+
+## Change stream status
+
+The SQLite backend has an internal, opt-in mutation journal for the planned
+`$changeStream` stage. Opening the journal for a collection installs SQLite
+triggers and captures the starting sequence in a single transaction. The
+triggers persist before and after images in the transaction that changes the
+document, so rolling a write back also rolls its event back.
+
+The journal retains at most 10,000 events per collection and prunes old
+records at a 64 MiB recorded-data threshold. Readers get the oldest and newest
+retained positions alongside each page. The journal survives a server restart
+and follows the collection's identity. Dropping the collection removes its journal.
+
+The MongoDB wire command, resume tokens and live Meteor observer support
+remain pending. Track them in [FerretDB's compatibility backlog](https://github.com/wekan/FerretDB/blob/main-v1/TODO.md#mongodb-compatibility).

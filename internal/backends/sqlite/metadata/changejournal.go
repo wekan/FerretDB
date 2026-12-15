@@ -1,0 +1,206 @@
+// Copyright 2021 FerretDB Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package metadata
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"github.com/google/uuid"
+
+	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/util/fsql"
+)
+
+const (
+	changeJournalMaxEvents = 10_000
+	changeJournalMaxBytes  = 64 * 1024 * 1024
+)
+
+// ChangeJournal records mutations to one SQLite collection. Its triggers run
+// inside the same transaction as the corresponding data change.
+type ChangeJournal struct {
+	db *fsql.DB
+	// CollectionID identifies this incarnation, including across restarts.
+	CollectionID string
+	// Position is the last committed event at the time the journal was opened.
+	Position int64
+}
+
+// ChangeRecord stores the persisted images, in the same format as the collection.
+type ChangeRecord struct {
+	Sequence       int64
+	WallTimeMillis int64
+	Operation      string
+	Before, After  []byte
+}
+
+// ChangeBatch describes a bounded page and the retained sequence range in the same snapshot.
+type ChangeBatch struct {
+	// Earliest is zero if no events have been recorded.
+	Earliest int64
+	Latest   int64
+	Records  []ChangeRecord
+}
+
+// OpenChangeJournal enables persistent recording on an existing collection and
+// atomically captures the head of the new or existing journal. A nil result
+// indicates a missing collection.
+func (r *Registry) OpenChangeJournal(ctx context.Context, dbName, collectionName string) (*ChangeJournal, error) {
+	r.rw.Lock()
+	defer r.rw.Unlock()
+
+	db := r.DatabaseGetExisting(ctx, dbName)
+	if db == nil {
+		return nil, nil
+	}
+	c, err := r.lookupCollection(ctx, dbName, collectionName)
+	if err != nil || c == nil {
+		return nil, err
+	}
+
+	journal := &ChangeJournal{db: db}
+	err = db.InTransaction(ctx, func(tx *fsql.Tx) error {
+		// Read registration under the SQLite transaction as well as the
+		// registry lock. Another process can register a collection in this DB.
+		var table string
+		var settings Settings
+		q := fmt.Sprintf("SELECT table_name, settings FROM %s WHERE name = ?", metadataTableName)
+		if err := tx.QueryRowContext(ctx, q, collectionName).Scan(&table, &settings); err != nil {
+			return err
+		}
+		if table != c.TableName || (c.Settings.UUID != "" && settings.UUID != c.Settings.UUID) {
+			return fmt.Errorf("collection %q changed while opening its change journal", collectionName)
+		}
+		if settings.UUID == "" {
+			settings.UUID = uuid.NewString()
+			q = fmt.Sprintf("UPDATE %s SET settings = ? WHERE name = ?", metadataTableName)
+			if _, err := tx.ExecContext(ctx, q, &settings, collectionName); err != nil {
+				return err
+			}
+		}
+
+		journal.CollectionID = settings.UUID
+		if err := installChangeJournal(ctx, tx, table, journal.CollectionID, changeJournalMaxEvents, changeJournalMaxBytes); err != nil {
+			return err
+		}
+		q = fmt.Sprintf("SELECT COALESCE(MAX(seq), 0) FROM %s", journalTable(journal.CollectionID))
+		return tx.QueryRowContext(ctx, q).Scan(&journal.Position)
+	})
+	if err != nil {
+		return nil, err
+	}
+	if c.Settings.UUID == "" {
+		c.Settings.UUID = journal.CollectionID
+		r.colls[dbName][collectionName] = c
+	}
+	return journal, nil
+}
+
+func journalIdentifier(name string) string {
+	return `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
+}
+
+func journalTable(id string) string {
+	return journalIdentifier(backends.ReservedPrefix + "changes_" + id)
+}
+
+func installChangeJournal(ctx context.Context, tx *fsql.Tx, source, id string, maxEvents, maxBytes int) error {
+	table := journalTable(id)
+	bytesIndex := journalIdentifier(backends.ReservedPrefix + "changes_bytes_" + id)
+	if _, err := tx.ExecContext(ctx, fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
+		seq INTEGER PRIMARY KEY AUTOINCREMENT,
+		wall_time INTEGER NOT NULL,
+		operation TEXT NOT NULL,
+		before_doc ANY,
+		after_doc ANY,
+		total_bytes INTEGER NOT NULL
+	) STRICT`, table)); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, fmt.Sprintf(
+		"CREATE INDEX IF NOT EXISTS %s ON %s (total_bytes)", bytesIndex, table,
+	)); err != nil {
+		return err
+	}
+
+	oldDoc, newDoc := "OLD."+DefaultColumn, "NEW."+DefaultColumn
+	for _, mutation := range []struct {
+		event, operation string
+		before, after    string
+		condition        string
+	}{
+		{"INSERT", "insert", "NULL", newDoc, ""},
+		{"UPDATE", "update", oldDoc, newDoc, "WHEN " + oldDoc + " IS NOT " + newDoc},
+		{"DELETE", "delete", oldDoc, "NULL", ""},
+	} {
+		trigger := journalIdentifier(backends.ReservedPrefix + "change_" + mutation.operation + "_" + id)
+		q := fmt.Sprintf(`
+			CREATE TRIGGER IF NOT EXISTS %[1]s AFTER %[2]s ON %[3]s %[4]s BEGIN
+				INSERT INTO %[5]s (wall_time, operation, before_doc, after_doc, total_bytes)
+				VALUES (CAST(unixepoch('subsec') * 1000 AS INTEGER), '%[6]s', %[7]s, %[8]s,
+				        COALESCE((SELECT total_bytes FROM %[5]s ORDER BY seq DESC LIMIT 1), 0)
+				        + COALESCE(length(CAST(%[7]s AS BLOB)), 0)
+				        + COALESCE(length(CAST(%[8]s AS BLOB)), 0) + 32);
+				DELETE FROM %[5]s WHERE seq <= last_insert_rowid() - %[9]d;
+				DELETE FROM %[5]s WHERE total_bytes <=
+				    (SELECT total_bytes FROM %[5]s WHERE seq = last_insert_rowid()) - %[10]d;
+			END`, trigger, mutation.event, journalIdentifier(source), mutation.condition,
+			table, mutation.operation, mutation.before, mutation.after, maxEvents, maxBytes)
+		if _, err := tx.ExecContext(ctx, q); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Read reads up to limit events strictly after sequence. It returns the
+// retained bounds even if the requested page is empty.
+func (j *ChangeJournal) Read(ctx context.Context, sequence int64, limit int) (ChangeBatch, error) {
+	var batch ChangeBatch
+	if sequence < 0 || limit < 1 || limit > 1000 {
+		return batch, fmt.Errorf("invalid change journal read position or limit")
+	}
+	table := journalTable(j.CollectionID)
+	q := fmt.Sprintf(`WITH bounds AS (
+		SELECT COALESCE((SELECT MIN(seq) FROM %[1]s), 0) AS earliest,
+		       COALESCE((SELECT MAX(seq) FROM %[1]s), 0) AS latest
+	), page AS (
+		SELECT seq, wall_time, operation, before_doc, after_doc
+		FROM %[1]s WHERE seq > ? ORDER BY seq LIMIT ?
+	)
+	SELECT earliest, latest, COALESCE(seq, 0), COALESCE(wall_time, 0), COALESCE(operation, ''), before_doc, after_doc
+	FROM bounds LEFT JOIN page ON TRUE ORDER BY seq`, table)
+	rows, err := j.db.QueryContext(ctx, q, sequence, limit)
+	if err != nil {
+		return batch, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var record ChangeRecord
+		if err = rows.Scan(&batch.Earliest, &batch.Latest, &record.Sequence, &record.WallTimeMillis, &record.Operation,
+			&record.Before, &record.After); err != nil {
+			return ChangeBatch{}, err
+		}
+		if record.Sequence != 0 {
+			batch.Records = append(batch.Records, record)
+		}
+	}
+	if err = rows.Err(); err != nil {
+		return ChangeBatch{}, err
+	}
+	return batch, nil
+}

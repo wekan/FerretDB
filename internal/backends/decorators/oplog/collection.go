@@ -53,6 +53,15 @@ func newCollection(origC backends.Collection, name, dbName string, origB backend
 	}
 }
 
+// OpenChangeJournal preserves the underlying backend's transactional journal capability.
+func (c *collection) OpenChangeJournal(ctx context.Context) (backends.ChangeJournal, error) {
+	collection, ok := c.origC.(backends.ChangeJournalCollection)
+	if !ok {
+		return nil, backends.ErrChangeJournalUnsupported
+	}
+	return collection.OpenChangeJournal(ctx)
+}
+
 // Query implements backends.Collection interface.
 func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*backends.QueryResult, error) {
 	return c.origC.Query(ctx, params)

@@ -1,0 +1,65 @@
+// Copyright 2021 FerretDB Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package backends
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/FerretDB/FerretDB/internal/types"
+)
+
+// ErrChangeJournalUnsupported indicates that a storage backend cannot record changes.
+var ErrChangeJournalUnsupported = errors.New("storage backend does not support a change journal")
+
+// ChangeJournalCollection is implemented by collections with transactional change recording.
+type ChangeJournalCollection interface {
+	// OpenChangeJournal enables recording and obtains the current position in
+	// the same transaction. A nil journal represents a missing collection.
+	OpenChangeJournal(context.Context) (ChangeJournal, error)
+}
+
+// ChangeJournal reads persisted changes for a single incarnation of a collection.
+type ChangeJournal interface {
+	CollectionID() string
+	Position() int64
+	Read(context.Context, int64, int) (ChangeBatch, error)
+}
+
+// ChangeBatch is a page of events and the retained sequence bounds from the same snapshot.
+type ChangeBatch struct {
+	Earliest int64
+	Latest   int64
+	Records  []ChangeRecord
+}
+
+// ChangeRecord holds the images committed by one mutation.
+type ChangeRecord struct {
+	Sequence      int64
+	WallTime      time.Time
+	Operation     string
+	Before, After *types.Document
+}
+
+// OpenChangeJournal delegates the optional capability without claiming support
+// for every implementation behind a collection contract.
+func (cc *collectionContract) OpenChangeJournal(ctx context.Context) (ChangeJournal, error) {
+	c, ok := cc.c.(ChangeJournalCollection)
+	if !ok {
+		return nil, ErrChangeJournalUnsupported
+	}
+	return c.OpenChangeJournal(ctx)
+}

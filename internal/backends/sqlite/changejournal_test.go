@@ -1,0 +1,116 @@
+// Copyright 2021 FerretDB Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package sqlite
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/backends/decorators/oplog"
+	"github.com/FerretDB/FerretDB/internal/types"
+	"github.com/FerretDB/FerretDB/internal/util/must"
+	"github.com/FerretDB/FerretDB/internal/util/state"
+	"github.com/FerretDB/FerretDB/internal/util/testutil"
+)
+
+func TestChangeJournalCommittedMutations(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Ctx(t)
+	uri := "file:" + t.TempDir() + "/"
+	logger := testutil.Logger(t)
+	open := func() backends.Backend {
+		return oplog.NewBackend(must.NotFail(NewBackend(&NewBackendParams{
+			URI: uri, L: logger, P: must.NotFail(state.NewProvider("")), BatchSize: 1,
+		})), logger)
+	}
+	backend := open()
+	t.Cleanup(func() { backend.Close() })
+	db := must.NotFail(backend.Database("journal"))
+	collection := must.NotFail(db.Collection("items"))
+	d := func(id string, value int32) *types.Document {
+		return must.NotFail(types.NewDocument("_id", id, "value", value))
+	}
+	_, err := collection.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{d("existing", 0)}})
+	require.NoError(t, err)
+	journal, err := collection.(backends.ChangeJournalCollection).OpenChangeJournal(ctx)
+	require.NoError(t, err)
+	require.NotEmpty(t, journal.CollectionID())
+	require.Zero(t, journal.Position())
+
+	_, err = collection.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{d("rolled-back", 1), d("existing", 2)}})
+	require.Error(t, err)
+	require.True(t, backends.ErrorCodeIs(err, backends.ErrorCodeInsertDuplicateID))
+	batch, err := journal.Read(ctx, 0, 100)
+	require.NoError(t, err)
+	require.Empty(t, batch.Records, "the first insert in the failed transaction must leave no event")
+	require.Zero(t, batch.Latest)
+
+	count, err := collection.CountAll(ctx, new(backends.CountAllParams))
+	require.NoError(t, err)
+	require.EqualValues(t, 1, count.Count, "the failed batch must roll back its document as well")
+
+	_, err = collection.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{d("live", 1)}})
+	require.NoError(t, err)
+	_, err = collection.UpdateAll(ctx, &backends.UpdateAllParams{Docs: []*types.Document{d("live", 2), d("absent", 1)}})
+	require.NoError(t, err)
+	_, err = collection.UpdateAll(ctx, &backends.UpdateAllParams{Docs: []*types.Document{d("live", 2)}})
+	require.NoError(t, err)
+	_, err = collection.DeleteAll(ctx, &backends.DeleteAllParams{IDs: []any{"live", "absent"}})
+	require.NoError(t, err)
+
+	page, err := journal.Read(ctx, 0, 1)
+	require.NoError(t, err)
+	require.Len(t, page.Records, 1)
+	insert := page.Records[0]
+	require.Equal(t, "insert", insert.Operation)
+	require.Nil(t, insert.Before)
+	require.Equal(t, int32(1), must.NotFail(insert.After.Get("value")))
+	require.NotZero(t, insert.WallTime)
+	require.Equal(t, insert.Sequence, page.Earliest)
+	require.Greater(t, page.Latest, page.Earliest)
+
+	id := journal.CollectionID()
+	backend.Close()
+	backend = open()
+	db = must.NotFail(backend.Database("journal"))
+	collection = must.NotFail(db.Collection("items"))
+	journal, err = collection.(backends.ChangeJournalCollection).OpenChangeJournal(ctx)
+	require.NoError(t, err)
+	require.Equal(t, id, journal.CollectionID())
+	require.Equal(t, page.Latest, journal.Position())
+	batch, err = journal.Read(ctx, insert.Sequence, 100)
+	require.NoError(t, err)
+	require.Len(t, batch.Records, 2, "missing documents and no-op updates must leave no events")
+	update, deleteEvent := batch.Records[0], batch.Records[1]
+	require.Equal(t, "update", update.Operation)
+	require.Equal(t, int32(1), must.NotFail(update.Before.Get("value")))
+	require.Equal(t, int32(2), must.NotFail(update.After.Get("value")))
+	require.Equal(t, "delete", deleteEvent.Operation)
+	require.Equal(t, "live", must.NotFail(deleteEvent.Before.Get("_id")))
+	require.Nil(t, deleteEvent.After)
+	require.Equal(t, page.Latest, deleteEvent.Sequence)
+
+	require.NoError(t, db.DropCollection(ctx, &backends.DropCollectionParams{Name: "items"}))
+	_, err = journal.Read(ctx, deleteEvent.Sequence, 100)
+	require.Error(t, err, "dropping the collection removes its journal")
+	_, err = collection.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{d("new-incarnation", 0)}})
+	require.NoError(t, err)
+	recreated, err := collection.(backends.ChangeJournalCollection).OpenChangeJournal(ctx)
+	require.NoError(t, err)
+	require.NotEqual(t, id, recreated.CollectionID())
+	require.Zero(t, recreated.Position())
+}

@@ -21,6 +21,12 @@
   expressions, the previous observation or linear interpolation within each
   partition. by @xet7. Thanks to xet7.
 
+### Other Changes 🤖
+
+- **Add a transactional SQLite journal for change streams.** Store
+  committed mutation images with bounded retention. The change stream
+  command and cursor are pending. by @xet7. Thanks to xet7.
+
 ## [v1.125.0](https://github.com/wekan/FerretDB/releases/tag/v1.125.0) (2026-12-15)
 
 ### Other Changes 🤖

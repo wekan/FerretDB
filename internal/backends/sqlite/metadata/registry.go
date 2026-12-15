@@ -717,13 +717,22 @@ func (r *Registry) collectionDrop(ctx context.Context, dbName, collectionName st
 		return false, nil
 	}
 
-	q := fmt.Sprintf("DELETE FROM %q WHERE name = ?", metadataTableName)
-	if _, err := db.ExecContext(ctx, q, collectionName); err != nil {
-		return false, lazyerrors.Error(err)
-	}
-
-	q = fmt.Sprintf("DROP TABLE %q", c.TableName)
-	if _, err := db.ExecContext(ctx, q); err != nil {
+	err = db.InTransaction(ctx, func(tx *fsql.Tx) error {
+		q := fmt.Sprintf("DELETE FROM %q WHERE name = ?", metadataTableName)
+		if _, err := tx.ExecContext(ctx, q, collectionName); err != nil {
+			return err
+		}
+		q = fmt.Sprintf("DROP TABLE %s", journalIdentifier(c.TableName))
+		if _, err := tx.ExecContext(ctx, q); err != nil {
+			return err
+		}
+		if c.Settings.UUID == "" {
+			return nil
+		}
+		_, err := tx.ExecContext(ctx, "DROP TABLE IF EXISTS "+journalTable(c.Settings.UUID))
+		return err
+	})
+	if err != nil {
 		return false, lazyerrors.Error(err)
 	}
 

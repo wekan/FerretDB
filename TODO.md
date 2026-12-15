@@ -17,10 +17,12 @@ newest push, and the platforms each test image publishes from its registry.
 - **Large graph traversals:** add spill-to-disk execution for `$graphLookup`
   and verify it against MongoDB. The current implementation indexes the
   foreign collection in memory.
-- **Native change streams:** record committed insert, update, replace and
-  delete events atomically with writes. Support stream cursors, filtering,
-  resume tokens and retained history. Verify an existing Meteor subscription
-  catches up after writes during a disconnect.
+- **Native change streams:** SQLite has a durable mutation journal with
+  transactional before/after images. Wire it to `$changeStream` and
+  `getMore`, distinguish replacement from operator updates, and implement
+  filtering, resume tokens, history loss and namespace invalidation. Extend
+  atomic recording to the other backends. Verify an existing Meteor
+  subscription catches up after writes during a disconnect.
 - **Multi-document transactions:** bind logical sessions to backend
   transactions. Cover commit, abort, isolation, retries and failure recovery
   on the storage backends.
