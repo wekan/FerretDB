@@ -282,6 +282,8 @@ var Operators = map[string]newOperatorFunc{
 	"$split":            newSplit,
 	"$sqrt":             newSqrt,
 	"$strcasecmp":       newStrcasecmp,
+	"$stdDevPop":        newNumericSummary("$stdDevPop"),
+	"$stdDevSamp":       newNumericSummary("$stdDevSamp"),
 	"$strLenBytes":      newStrLenBytes,
 	"$strLenCP":         newStrLenCP,
 	"$substr":           newSubstr,
@@ -332,8 +334,6 @@ var unsupportedOperators = map[string]struct{}{
 	"$regexFindAll":   {},
 	"$sampleRate":     {},
 	"$shift":          {},
-	"$stdDevPop":      {},
-	"$stdDevSamp":     {},
 	"$toDecimal":      {},
 	// please keep sorted alphabetically
 }

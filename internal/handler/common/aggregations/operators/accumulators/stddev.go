@@ -16,7 +16,6 @@ package accumulators
 
 import (
 	"errors"
-	"math"
 
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
@@ -94,9 +93,7 @@ func newStdDev(sample bool, name string, args ...any) (Accumulator, error) {
 
 // Accumulate implements Accumulator interface.
 func (s *stdDev) Accumulate(iter types.DocumentsIterator) (any, error) {
-	var n int64
-
-	var mean, m2 float64
+	var deviation aggregations.StandardDeviation
 
 	for {
 		_, doc, err := iter.Next()
@@ -126,43 +123,10 @@ func (s *stdDev) Accumulate(iter types.DocumentsIterator) (any, error) {
 			continue
 		}
 
-		var x float64
-
-		switch value := value.(type) {
-		case float64:
-			x = value
-		case int32:
-			x = float64(value)
-		case int64:
-			x = float64(value)
-		default:
-			// Not a number: takes no part.
-			continue
-		}
-
-		// Welford: mean and the sum of squared differences, one value at a time.
-		n++
-		delta := x - mean
-		mean += delta / float64(n)
-		m2 += delta * (x - mean)
+		deviation.Add(value)
 	}
 
-	switch {
-	case n == 0:
-		return types.Null, nil
-	case s.sample && n < 2:
-		// The sample deviation of a single sample is undefined, not zero.
-		return types.Null, nil
-	case !s.sample && n == 1:
-		return float64(0), nil
-	}
-
-	divisor := float64(n)
-	if s.sample {
-		divisor = float64(n - 1)
-	}
-
-	return math.Sqrt(m2 / divisor), nil
+	return deviation.Result(s.sample), nil
 }
 
 // check interfaces

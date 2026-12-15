@@ -535,8 +535,8 @@ Related [issue](https://github.com/FerretDB/FerretDB/issues/1917).
 | `$sortArray`              | ✅     | Supported |
 | `$split`                  | ✅     | Constant operands are evaluated before reading documents. |
 | `$sqrt`                   | ✅     | Supported |
-| `$stdDevPop`              | ❌     | Not implemented |
-| `$stdDevSamp`             | ❌     | Not implemented |
+| `$stdDevPop`              | ✅     | Supports a single array expression or a list of scalar expressions. Nonnumeric values are ignored. |
+| `$stdDevSamp`             | ✅     | Supports a single array expression or a list of scalar expressions. Nonnumeric values are ignored. |
 | `$strcasecmp`             | ✅     | Supported |
 | `$strLenBytes`            | ✅     | Constant operands are evaluated before reading documents. |
 | `$strLenCP`               | ✅     | Constant operands are evaluated before reading documents. |

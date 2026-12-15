@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Calculate standard deviation in expressions.** Use `$stdDevPop`
+  and `$stdDevSamp` with a single array expression or a list of scalar
+  expressions in computed projections and other expression contexts.
+  by @xet7. Thanks to xet7.
+
 - **Extract BSON timestamp components.** `$tsSecond` returns the epoch
   seconds and `$tsIncrement` returns the increment as BSON longs. Both
   expressions preserve the unsigned range of each component.

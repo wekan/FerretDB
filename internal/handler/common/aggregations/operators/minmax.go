@@ -17,44 +17,44 @@ package operators
 import (
 	"errors"
 
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
 	"github.com/FerretDB/FerretDB/internal/util/lazyerrors"
 )
 
-// minMaxAvg represents the `$min`, `$max` and `$avg` expression operators.
-type minMaxAvg struct {
+// numericSummary represents expressions that consume a list or a single array.
+type numericSummary struct {
 	name string
 	args []any
 }
 
-// newMinMaxAvg returns a constructor for the `$min`, `$max` or `$avg` expression
-// operator with the given name.
-func newMinMaxAvg(name string) newOperatorFunc {
+// newNumericSummary returns a constructor for the given summary expression.
+func newNumericSummary(name string) newOperatorFunc {
 	return func(args ...any) (Operator, error) {
-		return &minMaxAvg{name: name, args: args}, nil
+		return &numericSummary{name: name, args: args}, nil
 	}
 }
 
 // newMax returns `$max` expression operator.
 func newMax(args ...any) (Operator, error) {
-	return newMinMaxAvg("$max")(args...)
+	return newNumericSummary("$max")(args...)
 }
 
 // newMin returns `$min` expression operator.
 func newMin(args ...any) (Operator, error) {
-	return newMinMaxAvg("$min")(args...)
+	return newNumericSummary("$min")(args...)
 }
 
 // newAvg returns `$avg` expression operator.
 func newAvg(args ...any) (Operator, error) {
-	return newMinMaxAvg("$avg")(args...)
+	return newNumericSummary("$avg")(args...)
 }
 
 // values evaluates the operator arguments and flattens them into a list of
 // values. When called with a single argument that resolves to an array, the
 // array elements are used; otherwise the evaluated arguments are used directly.
-func (o *minMaxAvg) values(doc *types.Document) ([]any, error) {
+func (o *numericSummary) values(doc *types.Document) ([]any, error) {
 	evaluated := make([]any, 0, len(o.args))
 
 	for _, arg := range o.args {
@@ -97,17 +97,24 @@ func (o *minMaxAvg) values(doc *types.Document) ([]any, error) {
 }
 
 // Process implements Operator interface.
-func (o *minMaxAvg) Process(doc *types.Document) (any, error) {
+func (o *numericSummary) Process(doc *types.Document) (any, error) {
 	values, err := o.values(doc)
 	if err != nil {
 		return nil, err
 	}
 
-	if o.name == "$avg" {
+	switch o.name {
+	case "$avg":
 		return avg(values), nil
+	case "$stdDevPop", "$stdDevSamp":
+		var deviation aggregations.StandardDeviation
+		for _, value := range values {
+			deviation.Add(value)
+		}
+		return deviation.Result(o.name == "$stdDevSamp"), nil
+	default:
+		return minMax(o.name, values), nil
 	}
-
-	return minMax(o.name, values), nil
 }
 
 // minMax returns the minimum (for `$min`) or maximum (for `$max`) of values,
@@ -172,5 +179,5 @@ func avg(values []any) any {
 
 // check interfaces
 var (
-	_ Operator = (*minMaxAvg)(nil)
+	_ Operator = (*numericSummary)(nil)
 )
