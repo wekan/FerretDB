@@ -309,6 +309,11 @@ func (p *foreignPipeline) run(ctx context.Context, docs []*types.Document, vars 
 			if err != nil {
 				return nil, err
 			}
+			folded, err := bindPipelineStage(spec, operators.FoldPipelineExpression, false)
+			if err != nil {
+				return nil, pipelineOptimizationError(err)
+			}
+			spec = folded.(*types.Document)
 			stage, err = NewStage(spec)
 			if err != nil {
 				return nil, err
@@ -364,18 +369,29 @@ func bindStageExpressions(stage *types.Document, bind expressionBinder, validate
 		if !ok {
 			return stage, nil
 		}
-		replacement := types.MakeDocument(fields.Len())
-		for _, key := range fields.Keys() {
-			expr := must.NotFail(fields.Get(key))
-			if name != "$replaceRoot" || key == "newRoot" {
-				expr, err = bind(expr)
-				if err != nil {
-					return nil, err
-				}
+		pairs := make([]any, 0, 2*fields.Len())
+		iter := fields.Iterator()
+		defer iter.Close()
+		for {
+			key, expr, err := iter.Next()
+			if errors.Is(err, iterator.ErrIteratorDone) {
+				break
 			}
-			replacement.Set(key, expr)
+			if err != nil {
+				return nil, err
+			}
+			switch {
+			case name == "$group" && key != "_id":
+				expr, err = bindAccumulatorOperand(expr, bind)
+			case name != "$replaceRoot" || key == "newRoot":
+				expr, err = bind(expr)
+			}
+			if err != nil {
+				return nil, err
+			}
+			pairs = append(pairs, key, expr)
 		}
-		bound = replacement
+		bound, err = types.NewDocument(pairs...)
 
 	case "$graphLookup":
 		fields, ok := spec.(*types.Document)
@@ -400,6 +416,21 @@ func bindStageExpressions(stage *types.Document, bind expressionBinder, validate
 		return nil, err
 	}
 	return types.NewDocument(name, bound)
+}
+
+// bindAccumulatorOperand preserves the accumulator name and binds only the
+// expression it receives. Leave malformed accumulators to the stage parser.
+func bindAccumulatorOperand(value any, bind expressionBinder) (any, error) {
+	doc, ok := value.(*types.Document)
+	if !ok || doc.Len() != 1 {
+		return value, nil
+	}
+	name := doc.Command()
+	operand, err := bind(must.NotFail(doc.Get(name)))
+	if err != nil {
+		return nil, err
+	}
+	return types.NewDocument(name, operand)
 }
 
 // bindPartitionedStage binds partition keys and output expressions while

@@ -16,8 +16,11 @@ package stages
 
 import (
 	"errors"
+	"fmt"
 	"time"
 
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
+	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
 	"github.com/FerretDB/FerretDB/internal/util/must"
@@ -27,8 +30,20 @@ import (
 // constructing stages. The same value is used in each nested pipeline.
 func BindPipelineNow(pipeline []any, now time.Time) error {
 	literal := must.NotFail(types.NewDocument("$literal", now))
+	return bindPipelineExpressions(pipeline, func(value any) (any, error) {
+		return bindNowExpression(value, literal)
+	}, true)
+}
+
+// FoldPipelineConstants prepares deterministic expressions in aggregate
+// stages, including in collectionless and nested pipelines.
+func FoldPipelineConstants(pipeline []any) error {
+	return pipelineOptimizationError(bindPipelineExpressions(pipeline, operators.FoldPipelineExpression, false))
+}
+
+func bindPipelineExpressions(pipeline []any, bind expressionBinder, bindLookup bool) error {
 	for i, stage := range pipeline {
-		value, err := bindStageNow(stage, literal)
+		value, err := bindPipelineStage(stage, bind, bindLookup)
 		if err != nil {
 			return err
 		}
@@ -37,15 +52,12 @@ func BindPipelineNow(pipeline []any, now time.Time) error {
 	return nil
 }
 
-func bindStageNow(value any, literal *types.Document) (any, error) {
+func bindPipelineStage(value any, bind expressionBinder, bindLookup bool) (any, error) {
 	stage, ok := value.(*types.Document)
 	if !ok || stage.Len() != 1 {
 		return value, nil
 	}
 
-	bind := func(value any) (any, error) {
-		return bindNowExpression(value, literal)
-	}
 	name := stage.Command()
 	spec := must.NotFail(stage.Get(name))
 	switch name {
@@ -60,6 +72,10 @@ func bindStageNow(value any, literal *types.Document) (any, error) {
 		if !ok {
 			return stage, nil
 		}
+		if name == "$lookup" && !bindLookup {
+			// The foreign pipeline is prepared after local variables are bound.
+			return stage, nil
+		}
 		fields = fields.DeepCopy()
 		switch name {
 		case "$lookup", "$unionWith":
@@ -68,12 +84,12 @@ func bindStageNow(value any, literal *types.Document) (any, error) {
 					return nil, err
 				}
 			}
-			if err := bindNestedPipelineNow(fields, "pipeline", literal); err != nil {
+			if err := bindNestedPipeline(fields, "pipeline", bind, bindLookup); err != nil {
 				return nil, err
 			}
 		case "$facet":
 			for _, key := range fields.Keys() {
-				if err := bindNestedPipelineNow(fields, key, literal); err != nil {
+				if err := bindNestedPipeline(fields, key, bind, bindLookup); err != nil {
 					return nil, err
 				}
 			}
@@ -101,7 +117,7 @@ func bindStageNow(value any, literal *types.Document) (any, error) {
 	}
 }
 
-func bindNestedPipelineNow(spec *types.Document, key string, literal *types.Document) error {
+func bindNestedPipeline(spec *types.Document, key string, bind expressionBinder, bindLookup bool) error {
 	value, _ := spec.Get(key)
 	pipeline, ok := value.(*types.Array)
 	if !ok {
@@ -109,14 +125,26 @@ func bindNestedPipelineNow(spec *types.Document, key string, literal *types.Docu
 	}
 	bound := types.MakeArray(pipeline.Len())
 	for i := 0; i < pipeline.Len(); i++ {
-		stage, err := bindStageNow(must.NotFail(pipeline.Get(i)), literal)
+		stage, err := bindPipelineStage(must.NotFail(pipeline.Get(i)), bind, bindLookup)
 		if err != nil {
+			if !bindLookup {
+				return pipelineOptimizationError(err)
+			}
 			return err
 		}
 		bound.Append(stage)
 	}
 	spec.Set(key, bound)
 	return nil
+}
+
+func pipelineOptimizationError(err error) error {
+	var commandErr *handlererrors.CommandError
+	if errors.As(err, &commandErr) {
+		return handlererrors.NewCommandError(commandErr.Code(),
+			fmt.Errorf("Failed to optimize pipeline :: caused by :: %w", commandErr.Err()))
+	}
+	return err
 }
 
 func bindNowExpression(value any, literal *types.Document) (any, error) {

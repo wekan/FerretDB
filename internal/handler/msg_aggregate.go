@@ -198,6 +198,10 @@ func (h *Handler) MsgAggregate(connCtx context.Context, msg *wire.OpMsg) (*wire.
 			return nil, err
 		}
 	}
+	if err := stages.FoldPipelineConstants(aggregationStages); err != nil {
+		return nil, err
+	}
+
 	var watching bool
 	if len(aggregationStages) != 0 {
 		first, _ := aggregationStages[0].(*types.Document)

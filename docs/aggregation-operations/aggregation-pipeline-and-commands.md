@@ -120,6 +120,12 @@ The `delete` command also accepts command-level `let` bindings for its
 
 ## Aggregation pipelines
 
+Aggregation prepares supported constant expressions before processing
+documents. For example, a `$project` stage containing
+`{ value: { $divide: [1, 0] } }` reports an error even if an earlier
+`$match` returns no documents. A `$lookup` prepares its foreign pipeline
+when an outer document reaches the stage and its local variables are bound.
+
 In an aggregation pipeline, `$$NOW` is set once for the command.
 Stages such as `$match`, `$project`, and `$addFields` see the same value,
 as do nested `$lookup`, `$unionWith`, and `$facet` pipelines. Later

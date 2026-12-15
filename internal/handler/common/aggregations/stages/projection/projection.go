@@ -275,7 +275,7 @@ func ProjectDocument(doc, projection *types.Document, inclusion bool) (*types.Do
 				projected.Set("_id", value)
 			}
 
-		case string:
+		case *types.Array, string:
 			value, err := operators.EvaluateExpressionPreservingMissing(idValue, doc)
 			if err != nil {
 				return nil, processOperatorError(err)
@@ -284,7 +284,7 @@ func ProjectDocument(doc, projection *types.Document, inclusion bool) (*types.Do
 				projected.Set("_id", value)
 				set = true
 			}
-		case *types.Array, types.Binary, types.ObjectID,
+		case types.Binary, types.ObjectID,
 			time.Time, types.NullType, types.Regex, types.Timestamp: // all this types are treated as new fields value
 			projected.Set("_id", idValue)
 
@@ -372,7 +372,7 @@ func projectDocumentWithoutID(doc *types.Document, projection *types.Document, i
 				projected.Set(key, v)
 			}
 
-		case string:
+		case *types.Array, string:
 			computed, err := operators.EvaluateExpressionPreservingMissing(value, doc)
 			if err != nil {
 				return nil, processOperatorError(err)
@@ -381,7 +381,7 @@ func projectDocumentWithoutID(doc *types.Document, projection *types.Document, i
 				projected.Set(key, computed)
 			}
 
-		case *types.Array, types.Binary, types.ObjectID,
+		case types.Binary, types.ObjectID,
 			time.Time, types.NullType, types.Regex, types.Timestamp: // all these types are treated as new fields value
 			projected.Set(key, value)
 

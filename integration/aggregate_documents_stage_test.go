@@ -20,6 +20,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
 
 	"github.com/FerretDB/FerretDB/integration/setup"
@@ -167,5 +168,70 @@ func TestAggregateSystemNow(t *testing.T) {
 			require.Equal(t, timestamp, row.Now)
 			require.Equal(t, timestamp, row.Again)
 		}
+	})
+}
+
+func TestAggregateConstantExpressions(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.D{{"_id", 1}, {"literal", "$$unused"}})
+	require.NoError(t, err)
+
+	divide := bson.M{"$divide": bson.A{1, bson.M{"$subtract": bson.A{5, 5}}}}
+	projection := bson.M{"$project": bson.M{"value": divide}}
+	empty := bson.M{"$match": bson.M{"_id": -1}}
+	for _, tc := range []struct {
+		name    string
+		stage   bson.M
+		code    int32
+		message string
+	}{
+		{"Project", projection, 2, "can't $divide by zero"},
+		{"Set", bson.M{"$set": bson.M{"value": divide}}, 2, "can't $divide by zero"},
+		{"Group", bson.M{"$group": bson.M{"_id": nil, "value": bson.M{"$sum": divide}}}, 2, "can't $divide by zero"},
+		{"MatchExpression", bson.M{"$match": bson.M{"$expr": bson.M{"$eq": bson.A{"$_id", divide}}}}, 2, "can't $divide by zero"},
+		{"Facet", bson.M{"$facet": bson.M{"items": bson.A{projection}}}, 2, "can't $divide by zero"},
+		{"Union", bson.M{"$unionWith": bson.M{"coll": collection.Name(), "pipeline": bson.A{projection}}}, 2, "can't $divide by zero"},
+		{"ModuloByZero", bson.M{"$project": bson.M{"value": bson.M{"$mod": bson.A{1, 0}}}}, 16610, "can't $mod by zero"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := collection.Aggregate(ctx, bson.A{empty, tc.stage})
+			var cmd mongo.CommandError
+			require.ErrorAs(t, err, &cmd)
+			require.Equal(t, tc.code, cmd.Code)
+			require.Contains(t, cmd.Message, "Failed to optimize pipeline")
+			require.Contains(t, cmd.Message, tc.message)
+		})
+	}
+
+	t.Run("LookupStartsWithOuterDocument", func(t *testing.T) {
+		lookup := bson.M{"$lookup": bson.M{"from": collection.Name(), "as": "items", "pipeline": bson.A{projection}}}
+		cursor, err := collection.Aggregate(ctx, bson.A{empty, lookup})
+		require.NoError(t, err)
+		require.False(t, cursor.Next(ctx))
+		require.NoError(t, cursor.Err())
+
+		_, err = collection.Aggregate(ctx, bson.A{lookup})
+		var cmd mongo.CommandError
+		require.ErrorAs(t, err, &cmd)
+		require.Equal(t, int32(2), cmd.Code)
+		require.Contains(t, cmd.Message, "can't $divide by zero")
+	})
+
+	t.Run("DocumentDependentAndLiteralValues", func(t *testing.T) {
+		dynamic := bson.M{"$project": bson.M{"value": bson.M{"$divide": bson.A{"$_id", 0}}}}
+		cursor, err := collection.Aggregate(ctx, bson.A{empty, dynamic})
+		require.NoError(t, err)
+		require.False(t, cursor.Next(ctx))
+		require.NoError(t, cursor.Err())
+
+		cursor, err = collection.Aggregate(ctx, bson.A{
+			bson.M{"$match": bson.M{"literal": "$$unused"}},
+			bson.M{"$project": bson.D{{"_id", 0}, {"literal", 1}, {"sum", bson.M{"$add": bson.A{"$_id", bson.M{"$multiply": bson.A{2, 3}}}}}}},
+		})
+		require.NoError(t, err)
+		var got []bson.M
+		require.NoError(t, cursor.All(ctx, &got))
+		require.Equal(t, []bson.M{{"literal": "$$unused", "sum": int32(7)}}, got)
 	})
 }

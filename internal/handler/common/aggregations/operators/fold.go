@@ -47,6 +47,24 @@ func FoldProjectionConstants(value any) (any, error) {
 	return folded, nil
 }
 
+// FoldPipelineExpression folds constants in an aggregation expression slot.
+// Leave invalid operand syntax to the stage's own parser so it can report
+// the error with its usual command code and context.
+func FoldPipelineExpression(value any) (any, error) {
+	var folded any
+	var err error
+	if op, ok := value.(*types.Document); ok && IsOperator(op) {
+		folded, err = FoldProjectionConstants(value)
+	} else {
+		folded, _, err = foldConstantValue(value)
+	}
+	var syntaxErr OperatorError
+	if errors.As(err, &syntaxErr) {
+		return value, nil
+	}
+	return folded, err
+}
+
 func foldConstantValue(value any) (any, bool, error) {
 	switch value := value.(type) {
 	case string:

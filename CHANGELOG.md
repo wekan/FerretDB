@@ -43,6 +43,12 @@
 
 ### Fixed 🐛
 
+- **Report constant arithmetic errors in aggregation pipelines.** Prepare
+  supported constant expressions before processing input, including in
+  `$facet` and `$unionWith`. A `$lookup` pipeline is prepared after an
+  outer document reaches the stage and its variables are bound.
+  by @xet7. Thanks to xet7.
+
 - **Report constant arithmetic errors in find projections.** Evaluate supported
   constant arithmetic and comparisons when preparing the projection, so division
   or modulo by zero returns the MongoDB error even when no documents match.
