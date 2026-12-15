@@ -637,3 +637,54 @@ func TestAggregateVariableScope(t *testing.T) {
 		require.Empty(t, rows)
 	})
 }
+
+func TestAggregateSetEqualsEvaluation(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.M{
+		"_id": 1, "values": bson.A{1, bson.A{2}}, "different": bson.A{3}, "null": nil,
+	})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name  string
+		id    int
+		args  bson.A
+		code  int32
+		value bool
+	}{
+		{"InvalidConstantOnEmptyInput", 0, bson.A{"$values", nil}, 5887502, false},
+		{"LaterInvalidConstant", 0, bson.A{bson.A{}, "$values", 1}, 5887502, false},
+		{"MissingRuntimeOperand", 1, bson.A{"$missing", "$values"}, 17044, false},
+		{"NullRuntimeOperand", 1, bson.A{"$null", "$values"}, 17044, false},
+		{"StopsAfterUnequalOperand", 1, bson.A{"$values", "$different", "$missing"}, 0, false},
+		{"ConstantBaselineStopsAfterUnequalOperand", 1, bson.A{"$different", "$missing", bson.A{1}}, 0, false},
+		{"ConstantBaselineDeduplicates", 1, bson.A{"$values", bson.A{bson.A{int64(2)}, int64(1), 1}}, 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cursor, err := collection.Aggregate(ctx, bson.A{
+				bson.M{"$match": bson.M{"_id": tc.id}},
+				bson.M{"$project": bson.M{"equal": bson.M{"$setEquals": tc.args}}},
+			})
+			var rows []bson.M
+			if err == nil {
+				err = cursor.All(ctx, &rows)
+			}
+			if tc.code != 0 {
+				var cmdErr mongo.CommandError
+				require.ErrorAs(t, err, &cmdErr)
+				require.Equal(t, tc.code, cmdErr.Code)
+				switch tc.name {
+				case "MissingRuntimeOperand":
+					require.Contains(t, cmdErr.Message, "is of type: missing")
+				case "NullRuntimeOperand":
+					require.Contains(t, cmdErr.Message, "is of type: null")
+				}
+				return
+			}
+			require.NoError(t, err)
+			require.Len(t, rows, 1)
+			require.Equal(t, tc.value, rows[0]["equal"])
+		})
+	}
+}

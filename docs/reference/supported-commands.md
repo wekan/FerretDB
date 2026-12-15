@@ -536,7 +536,7 @@ before any document matches.
 | `$rtrim`                  | ✅     | Trims the end using the same character and argument rules as `$trim`. |
 | `$second`                 | ✅     | Supported |
 | `$setDifference`          | ✅     | Supported |
-| `$setEquals`              | ✅     | Supported |
+| `$setEquals`              | ✅     | Constant operands are validated before execution and the first constant set is reused. Missing and null operands raise errors when evaluated. |
 | `$setField`               | ✅     | Requires a constant field name. Missing values and `$$REMOVE` remove the key. |
 | `$setIntersection`        | ✅     | Supported |
 | `$setIsSubset`            | ✅     | Supported |

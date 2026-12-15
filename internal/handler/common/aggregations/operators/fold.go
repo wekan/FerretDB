@@ -135,6 +135,12 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 	case "$rand":
 		_, err := NewOperator(value)
 		return value, false, err
+	case "$setEquals":
+		op, err := NewOperator(value)
+		if err != nil {
+			return nil, false, err
+		}
+		return foldSetEquals(op.(*setEquals))
 	case "$switch":
 		op, err := NewOperator(value)
 		if err != nil {
@@ -268,6 +274,42 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 		}
 	}
 	return folded, false, nil
+}
+
+// foldSetEquals validates every constant operand and prepares the first
+// constant set as the comparison baseline.
+func foldSetEquals(op *setEquals) (any, bool, error) {
+	operands := types.MakeArray(len(op.args))
+	prepared := false
+	for i, operand := range op.args {
+		folded, constant, err := foldConstantValue(operand)
+		if err != nil {
+			return nil, false, err
+		}
+		if constant {
+			value, err := EvaluateExpressionPreservingMissing(folded, types.MakeDocument(0))
+			if err != nil {
+				return nil, false, err
+			}
+			array, ok := value.(*types.Array)
+			if !ok {
+				return nil, false, setEqualsOperandError(5887502, i, value)
+			}
+			if !prepared {
+				if op.cachedIndex != i || op.cached == nil {
+					set := sortedSet(array.DeepCopy())
+					set.Freeze()
+					literal := constantLiteral(array)
+					literal.SetAggregationSet(set)
+					literal.Freeze()
+					folded = literal
+				}
+				prepared = true
+			}
+		}
+		operands.Append(folded)
+	}
+	return must.NotFail(types.NewDocument("$setEquals", operands)), false, nil
 }
 
 func foldConstantSwitch(op *switchOp) (any, bool, error) {

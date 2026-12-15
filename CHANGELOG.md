@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Validate constant `$setEquals` operands before reading documents. Reuse
+  the first constant set, reject missing and null runtime operands, and stop
+  evaluation after the first unequal set.
+
 - Reuse compiled constant aggregation regular expressions across documents,
   including when evaluating the expression through lexical bindings.
 

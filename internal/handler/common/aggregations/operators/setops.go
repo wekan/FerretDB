@@ -17,12 +17,15 @@ package operators
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 
+	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
 	"github.com/FerretDB/FerretDB/internal/util/lazyerrors"
+	"github.com/FerretDB/FerretDB/internal/util/must"
 )
 
 // setUnion represents `$setUnion` operator.
@@ -141,7 +144,9 @@ func (o *setDifference) Process(doc *types.Document) (any, error) {
 
 // setEquals represents `$setEquals` operator.
 type setEquals struct {
-	args []any
+	args        []any
+	cached      *types.Array
+	cachedIndex int
 }
 
 // newSetEquals returns `$setEquals` operator.
@@ -154,32 +159,82 @@ func newSetEquals(args ...any) (Operator, error) {
 		)
 	}
 
-	return &setEquals{args: args}, nil
+	op := &setEquals{args: args}
+	for i, arg := range args {
+		if literal, ok := arg.(*types.Document); ok && literal.AggregationSet() != nil {
+			op.cached, op.cachedIndex = literal.AggregationSet(), i
+			break
+		}
+	}
+	return op, nil
 }
 
 // Process implements Operator interface.
 func (o *setEquals) Process(doc *types.Document) (any, error) {
-	sets, isNull, err := evalSets("$setEquals", o.args, doc)
-	if err != nil {
-		return nil, err
-	}
-
-	if isNull {
-		// null is tolerated during the $project dry-run validation.
-		return types.Null, nil
-	}
-
-	first := appendUnique(nil, sets[0]...)
-
-	for _, set := range sets[1:] {
-		other := appendUnique(nil, set...)
-
-		if !sameSet(first, other) {
-			return false, nil
+	first, firstIndex := o.cached, o.cachedIndex
+	if first == nil {
+		var err error
+		first, err = evaluateSetEqualsOperand(o.args[0], doc, 0)
+		if err != nil {
+			return nil, err
 		}
 	}
 
+	for i, arg := range o.args {
+		if i == firstIndex {
+			continue
+		}
+		other, err := evaluateSetEqualsOperand(arg, doc, i)
+		if err != nil {
+			return nil, err
+		}
+		if first.Len() != other.Len() {
+			return false, nil
+		}
+		for j := 0; j < first.Len(); j++ {
+			if types.CompareForAggregation(must.NotFail(first.Get(j)), must.NotFail(other.Get(j))) != types.Equal {
+				return false, nil
+			}
+		}
+	}
 	return true, nil
+}
+
+func evaluateSetEqualsOperand(arg any, doc *types.Document, index int) (*types.Array, error) {
+	value, err := EvaluateExpressionPreservingMissing(arg, doc)
+	if err != nil {
+		return nil, err
+	}
+	array, ok := value.(*types.Array)
+	if !ok {
+		return nil, setEqualsOperandError(17044, index, value)
+	}
+	return sortedSet(array), nil
+}
+
+func setEqualsOperandError(code handlererrors.ErrorCode, index int, value any) error {
+	alias := "missing"
+	if value != nil {
+		alias = handlerparams.AliasFromType(value)
+	}
+	return handlererrors.NewCommandErrorMsg(code, fmt.Sprintf("All operands of $setEquals must be arrays. %d-th argument is of type: %s",
+		index+1, alias))
+}
+
+func sortedSet(array *types.Array) *types.Array {
+	values := make([]any, array.Len())
+	for i := range values {
+		values[i] = must.NotFail(array.Get(i))
+	}
+	slices.SortFunc(values, func(a, b any) int {
+		return int(types.CompareForAggregation(a, b))
+	})
+	values = slices.CompactFunc(values, func(a, b any) bool {
+		return types.CompareForAggregation(a, b) == types.Equal
+	})
+	result := types.MakeArray(len(values))
+	result.Append(values...)
+	return result
 }
 
 // setIsSubset represents `$setIsSubset` operator.
@@ -294,21 +349,6 @@ func appendUnique(dst []any, values ...any) []any {
 	}
 
 	return dst
-}
-
-// sameSet reports whether two deduplicated sets contain the same values.
-func sameSet(a, b []any) bool {
-	if len(a) != len(b) {
-		return false
-	}
-
-	for _, v := range a {
-		if !containsValue(b, v) {
-			return false
-		}
-	}
-
-	return true
 }
 
 // sortedArray gives set results a deterministic BSON value order.

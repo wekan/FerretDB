@@ -42,6 +42,7 @@ type document interface {
 // It is used to locate the document in the backend.
 type Document struct {
 	compiledRegex        *CompiledRegex
+	aggregationSet       *Array
 	keys                 map[string]int
 	fields               []field
 	recordID             int64
@@ -59,6 +60,17 @@ func (d *Document) SetCompiledRegex(regex *CompiledRegex) {
 // CompiledRegex returns the compiled pattern associated with this literal.
 func (d *Document) CompiledRegex() *CompiledRegex {
 	return d.compiledRegex
+}
+
+// SetAggregationSet attaches the sorted, deduplicated values of a constant set operand.
+func (d *Document) SetAggregationSet(set *Array) {
+	d.checkFrozen()
+	d.aggregationSet = set
+}
+
+// AggregationSet returns the prepared set associated with this literal.
+func (d *Document) AggregationSet() *Array {
+	return d.aggregationSet
 }
 
 // VectorSearchScore returns metadata attached by a vector search stage.
@@ -349,6 +361,7 @@ func (d *Document) Set(key string, value any) {
 	assertType(value)
 	d.checkFrozen()
 	d.compiledRegex = nil
+	d.aggregationSet = nil
 
 	keyCount := d.keys[key]
 	if keyCount > 1 {
@@ -381,6 +394,7 @@ func (d *Document) Set(key string, value any) {
 func (d *Document) Remove(key string) any {
 	d.checkFrozen()
 	d.compiledRegex = nil
+	d.aggregationSet = nil
 
 	if d.isKeyDuplicate(key) {
 		panic(fmt.Sprintf("types.Document.Remove: key is duplicated: %s", key))
