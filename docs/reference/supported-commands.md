@@ -429,7 +429,7 @@ before any document matches.
 | `$asinh`                  | ✅     | Supported |
 | `$atan`                   | ✅     | Supported |
 | `$atan2`                  | ✅     | Computes the quadrant-aware arctangent of two numeric operands, supplied as y then x. |
-| `$atanh`                  | ✅     | Computes the inverse hyperbolic tangent for inputs from -1 through 1. The endpoints return signed infinities. |
+| `$atanh`                  | ✅     | Computes the inverse hyperbolic tangent for inputs from -1 through 1. The endpoints return signed infinities. Decimal128 inputs return Decimal128. The last digit can differ from MongoDB. |
 | `$avg`                    | ✅     | Averages numeric values with compensated summation and returns null when none are numeric. Returns Decimal128 when any numeric operand is Decimal128. |
 | `$binarySize`             | ✅     | Supported |
 | `$bottom`                 | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1467) |
@@ -563,7 +563,7 @@ before any document matches.
 | `$sum` (operator)         | ✅     | Sums numeric operands with compensation for double inputs. A single operand that evaluates to an array contributes its numeric elements. Returns Decimal128 when any numeric operand is Decimal128. |
 | `$switch`                 | ✅     | Supported |
 | `$tan`                    | ✅     | Computes tangent in radians. Infinite arguments raise a domain error. |
-| `$tanh`                   | ✅     | Supported |
+| `$tanh`                   | ✅     | Decimal128 inputs return Decimal128. The last digit can differ from MongoDB. |
 | `$toBool`                 | ✅     | Supported |
 | `$toDate`                 | ✅     | Supported |
 | `$toDecimal`              | ✅     | Converts decimal strings, numbers, booleans, and dates to BSON Decimal128. Decimal strings truncate to 34 significant digits, and double inputs round to 15. Null and missing return null. |

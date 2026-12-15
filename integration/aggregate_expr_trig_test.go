@@ -290,3 +290,56 @@ func TestAggregateDecimalAngleConversions(t *testing.T) {
 		"nan":     decimal("NaN"),
 	}}, rows)
 }
+
+func TestAggregateDecimalHyperbolicTangent(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.D{{"_id", 1}})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		operator, input, want string
+	}{
+		{"$tanh", "0.5", "0.4621171572600097585023184836436725"},
+		{"$atanh", "-0.5", "-0.5493061443340548456976226184612629"},
+		{"$atanh", "0.9999999999999999999999999999999999", "39.49052017117874928301447079036328"},
+		{"$atanh", "1.000000000000000000000000000000001", ""},
+		{"$atanh", "-1", "-Infinity"},
+		{"$atanh", "1", "Infinity"},
+		{"$tanh", "-Infinity", "-1"},
+		{"$tanh", "1E+400", "1"},
+		{"$tanh", "1E-6176", "1E-6176"},
+		{"$atanh", "-0", "-0E-6176"},
+		{"$tanh", "NaN", "NaN"},
+	} {
+		t.Run(tc.operator+"/"+tc.input, func(t *testing.T) {
+			input, err := primitive.ParseDecimal128(tc.input)
+			require.NoError(t, err)
+			cursor, err := collection.Aggregate(ctx, bson.A{
+				bson.D{{"$project", bson.D{{"result", bson.D{{tc.operator, input}}}}}},
+			})
+			if tc.want == "" {
+				var commandErr mongo.CommandError
+				require.ErrorAs(t, err, &commandErr)
+				require.EqualValues(t, 50989, commandErr.Code)
+				return
+			}
+			require.NoError(t, err)
+			defer cursor.Close(ctx)
+			var rows []bson.M
+			require.NoError(t, cursor.All(ctx, &rows))
+			require.Len(t, rows, 1)
+			got, ok := rows[0]["result"].(primitive.Decimal128)
+			require.True(t, ok)
+			// MongoDB's transcendental implementation differs by one
+			// last-place digit on these two inputs.
+			switch tc.input {
+			case "0.5":
+				require.Contains(t, []string{tc.want, "0.4621171572600097585023184836436726"}, got.String())
+			case "-0.5":
+				require.Contains(t, []string{tc.want, "-0.5493061443340548456976226184612628"}, got.String())
+			default:
+				require.Equal(t, tc.want, got.String())
+			}
+		})
+	}
+}

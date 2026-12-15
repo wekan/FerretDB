@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"math"
 
+	"github.com/cockroachdb/apd/v3"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
@@ -90,6 +91,71 @@ func newAcosh(args ...any) (Operator, error) {
 // newAtanh returns `$atanh` operator.
 func newAtanh(args ...any) (Operator, error) {
 	return newMathOp("$atanh", false, math.Atanh)(args...)
+}
+
+// decimalHyperbolicTangent evaluates the two odd functions at the absolute
+// input, retaining extra precision for the subtraction near zero.
+func decimalHyperbolicTangent(name string, value types.Decimal128) (types.Decimal128, error) {
+	if value.IsNaN() {
+		return value, nil
+	}
+	x, err := DecimalOperand(value)
+	if err != nil {
+		return types.Decimal128{}, err
+	}
+	negative := x.Negative
+	x.Negative = false
+	one, two := apd.New(1, 0), apd.New(2, 0)
+	inverse := name == "$atanh"
+	saturated := !inverse && x.Cmp(apd.New(50, 0)) >= 0
+	if inverse && x.IsZero() {
+		x.Exponent = primitive.MinDecimal128Exp
+		x.Negative = negative
+		return primitive.ParseDecimal128(x.String())
+	}
+	if inverse {
+		switch x.Cmp(one) {
+		case 1:
+			return types.Decimal128{}, handlererrors.NewCommandErrorMsg(50989,
+				fmt.Sprintf("cannot apply %s to %s, value must be in [-1, 1]", name, value))
+		case 0:
+			x.Form = apd.Infinite
+		}
+	} else if saturated {
+		// At this magnitude the distance from 1 rounds away in Decimal128.
+		x.Set(one)
+	}
+	if x.IsZero() || x.Cmp(apd.New(1, -18)) < 0 {
+		// The first correction is proportional to x³ and rounds away.
+		return value, nil
+	}
+
+	if x.Form == apd.Finite && !saturated {
+		ctx := decimalContext.WithPrecision(64)
+		ops := apd.MakeErrDecimal(ctx)
+		var numerator, denominator apd.Decimal
+		if inverse {
+			ops.Add(&numerator, one, x)
+			ops.Sub(&denominator, one, x)
+			ops.Quo(x, &numerator, &denominator)
+			ops.Ln(x, x)
+			ops.Quo(x, x, two)
+		} else {
+			ops.Mul(x, x, two)
+			ops.Exp(x, x)
+			ops.Sub(&numerator, x, one)
+			ops.Add(&denominator, x, one)
+			ops.Quo(x, &numerator, &denominator)
+		}
+		if err := ops.Err(); err != nil {
+			return types.Decimal128{}, handlererrors.NewCommandErrorMsg(2, err.Error())
+		}
+	}
+	x.Negative = negative
+	if _, err := decimalContext.Round(x, x); err != nil {
+		return types.Decimal128{}, err
+	}
+	return primitive.ParseDecimal128(x.String())
 }
 
 // newLog10 returns `$log10` operator.
