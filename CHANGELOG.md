@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Add `$score` with optional sigmoid or min-max normalization, weighting,
+  and score details metadata.
+
 - Add `$rankFusion` for weighted reciprocal-rank fusion of sorted, vector
   search, and geospatial selections, with optional per-pipeline score details.
 

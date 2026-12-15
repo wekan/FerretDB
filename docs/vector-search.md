@@ -178,6 +178,29 @@ To scale a raw score with a logistic curve, use `$sigmoid`. For example,
 `0.5` and approaches `0` and `1` for large negative and positive scores.
 It accepts one numeric expression. Null or missing input returns null.
 
+### Assign score metadata with `$score`
+
+Use `$score` to attach a numeric result to each document as score
+metadata. Use `$meta: "score"` to read it in a subsequent expression.
+The default normalization is `none`. Use `sigmoid` for logistic scaling
+or `minMaxScaler` to scale the scores across the stage's input.
+`weight` defaults to 1 and can range from 0 to 1. The stage applies
+the weight after normalization.
+
+```javascript
+db.items.aggregate([
+  { $score: {
+    score: "$rawScore", normalization: "sigmoid",
+    weight: 0.75, scoreDetails: true
+  } },
+  { $set: { scaledScore: { $meta: "score" }, details: { $meta: "scoreDetails" } } }
+])
+```
+
+The optional details include the raw score and the final weighted score.
+The `minMaxScaler` mode reads the entire input before emitting results
+and returns zero when all input scores are equal.
+
 ### Combine rankings with `$rankFusion`
 
 Put `$rankFusion` first in the collection pipeline. Each named input

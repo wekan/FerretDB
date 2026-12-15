@@ -45,6 +45,7 @@ var Stages = map[string]newStageFunc{
 	"$replaceRoot":     newReplaceRoot,
 	"$replaceWith":     newReplaceWith,
 	"$sample":          newSample,
+	"$score":           newScore,
 	"$set":             newSet,
 	"$setWindowFields": newSetWindowFields,
 	"$skip":            newSkip,

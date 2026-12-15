@@ -395,6 +395,7 @@ Related [issue](https://github.com/FerretDB/FerretDB/issues/1917).
 | `$sample`            | ✅     | Samples without replacement using a reservoir. Size follows MongoDB 8.0 numeric conversion rules. |
 | `$search`            | ❌     | Not implemented |
 | `$searchMeta`        | ❌     | Not implemented |
+| `$score`              | ✅     | Sets score metadata from a numeric expression, with optional sigmoid or min-max normalization, weighting, and score details. |
 | `$set`               | ✅     | Alias of `$addFields` with the same output path validation. |
 | `$setWindowFields`   | ✅     | Supported |
 | `$skip`              | ✅    | Supported |

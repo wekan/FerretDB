@@ -267,7 +267,7 @@ func compileForeignPipeline(from string, pipeline []any, source any) (foreignPip
 			if _, err := newGraphLookup(stage); err != nil {
 				return foreignPipeline{}, err
 			}
-		case "$match", "$limit", "$skip", "$sort", "$project", "$addFields", "$set", "$unset", "$group", "$count",
+		case "$match", "$limit", "$skip", "$sort", "$score", "$project", "$addFields", "$set", "$unset", "$group", "$count",
 			"$unwind", "$replaceRoot", "$replaceWith", "$sample", "$sortByCount", "$fill", "$densify", "$setWindowFields":
 		default:
 			return foreignPipeline{}, lookupPipelineError(fmt.Sprintf("Stage %s is unavailable in a $lookup pipeline", stage.Command()))
@@ -602,6 +602,15 @@ func bindStageExpressions(stage *types.Document, bind expressionBinder, validate
 			pairs = append(pairs, key, expr)
 		}
 		bound, err = types.NewDocument(pairs...)
+
+	case "$score":
+		fields, ok := spec.(*types.Document)
+		if !ok {
+			return stage, nil
+		}
+		replacement := fields.DeepCopy()
+		err = bindExpressionFields(replacement, bind, "score")
+		bound = replacement
 
 	case "$graphLookup":
 		fields, ok := spec.(*types.Document)
