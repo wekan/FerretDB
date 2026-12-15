@@ -93,6 +93,18 @@ func flattenProjection(fields []projectionField, prefix string, projection *type
 //   - `ErrElementMismatchPositionalProjection` when unexpected array was found on positional projection path;
 //   - `ErrNotImplemented` when there is unimplemented projection operators and expressions.
 func ValidateProjection(projection *types.Document) (*types.Document, bool, error) {
+	return validateProjection(projection, nil)
+}
+
+// BindFindProjection validates a projection with the find command's variables
+// in scope and binds them for use by the query and its cursor.
+func BindFindProjection(projection, variables *types.Document) (*types.Document, error) {
+	bound, _, err := validateProjection(projection, variables)
+	return bound, err
+}
+
+func validateProjection(projection, variables *types.Document) (*types.Document, bool, error) {
+	scope := variables.Keys()
 	validated := types.MakeDocument(0)
 
 	if projection.Len() == 0 {
@@ -216,7 +228,7 @@ func ValidateProjection(projection *types.Document) (*types.Document, bool, erro
 
 			computed = operator == projectionComputed
 
-			if err = validateProjectionOperator(operator, arg); err != nil {
+			if err = validateProjectionOperator(operator, arg, scope); err != nil {
 				return nil, false, err
 			}
 
@@ -253,7 +265,7 @@ func ValidateProjection(projection *types.Document) (*types.Document, bool, erro
 
 		case *types.Array, string, types.Binary, types.ObjectID,
 			time.Time, types.NullType, types.Regex, types.Timestamp: // all these types are treated as new fields value
-			if err := validateComputedProjection(value, false, nil); err != nil {
+			if err := validateComputedProjection(value, false, scope); err != nil {
 				return nil, false, err
 			}
 			inclusionField, computed = true, true
@@ -276,6 +288,14 @@ func ValidateProjection(projection *types.Document) (*types.Document, bool, erro
 			validated.Set(key, inclusionField)
 		default:
 			return nil, false, lazyerrors.Errorf("unsupported operation %s %value (%T)", key, value, value)
+		}
+
+		if computed && variables.Len() != 0 {
+			bound, err := operators.BindLookupExpression(value, variables)
+			if err != nil {
+				return nil, false, err
+			}
+			validated.Set(key, bound)
 		}
 
 		if len(fields) == 1 && key == "_id" {

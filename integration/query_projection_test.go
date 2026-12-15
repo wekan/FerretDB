@@ -592,3 +592,73 @@ func TestQueryComputedProjectionVariableScope(t *testing.T) {
 		}, got)
 	})
 }
+
+func TestQueryFindCommandLet(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertMany(ctx, []any{
+		bson.D{{"_id", 1}, {"value", 10}, {"label", "$$tag"}},
+		bson.D{{"_id", 2}, {"value", 13}, {"label", "$$tag"}},
+		bson.D{{"_id", 3}, {"value", 1}, {"label", "$$tag"}},
+		bson.D{{"_id", 4}, {"value", 20}, {"label", "elsewhere"}},
+	})
+	require.NoError(t, err)
+
+	t.Run("FilterProjectionAndGetMore", func(t *testing.T) {
+		vars := bson.D{
+			{"min", 5}, {"threshold", bson.M{"$add": bson.A{"$$min", 3}}},
+			{"tag", bson.M{"$literal": "$value"}},
+			{"settings", bson.D{{"active", true}}},
+			{"limit", bson.M{"$map": bson.M{"input": bson.A{1}, "in": bson.M{"$add": bson.A{"$$this", "$$min"}}}}},
+		}
+		filter := bson.M{"$and": bson.A{
+			bson.M{"label": "$$tag"},
+			bson.M{"$expr": bson.M{"$gte": bson.A{"$value", "$$threshold"}}},
+		}}
+		projection := bson.D{
+			{"label", 1},
+			{"report", bson.D{{"total", bson.M{"$add": bson.A{"$value", "$$threshold"}}}}},
+			{"tag", "$$tag"}, {"active", "$$settings.active"}, {"limit", "$$limit"},
+			{"local", bson.M{"$let": bson.M{"vars": bson.M{"min": 100}, "in": "$$min"}}},
+		}
+		command := bson.D{
+			{"find", collection.Name()}, {"filter", filter}, {"projection", projection},
+			{"let", vars}, {"sort", bson.D{{"_id", 1}}}, {"batchSize", 1},
+		}
+		cursor, err := collection.Database().RunCommandCursor(ctx, command)
+		require.NoError(t, err)
+		require.NotZero(t, cursor.ID())
+		var got []bson.D
+		require.NoError(t, cursor.All(ctx, &got))
+		require.Len(t, got, 2)
+		for i, total := range []int32{18, 21} {
+			require.Equal(t, bson.D{
+				{"_id", int32(i + 1)}, {"label", "$$tag"}, {"report", bson.D{{"total", total}}},
+				{"tag", "$value"}, {"active", true}, {"limit", bson.A{int32(6)}}, {"local", int32(100)},
+			}, got[i])
+		}
+	})
+
+	for _, tc := range []struct {
+		name                     string
+		vars, filter, projection bson.D
+		code                     int32
+		message                  string
+	}{
+		{"InputDocumentInBinding", bson.D{{"a", "$value"}}, bson.D{}, bson.D{}, 4890500, "Command let Expression tried to access a field"},
+		{"InputDocumentInsideArrayExpression", bson.D{{"a", bson.M{"$map": bson.M{"input": bson.A{1}, "in": "$value"}}}}, bson.D{}, bson.D{}, 4890500, "Command let Expression tried to access a field"},
+		{"InvalidBindingName", bson.D{{"Bad", 1}}, bson.D{}, bson.D{}, 9, "'Bad' starts with an invalid character"},
+		{"UndefinedInitializer", bson.D{{"a", "$$never"}}, bson.D{}, bson.D{}, 17276, "Use of undefined variable: never"},
+		{"UndefinedFilterVariable", bson.D{{"a", 1}}, bson.D{{"$expr", bson.M{"$eq": bson.A{"$_id", "$$never"}}}}, bson.D{}, 17276, "Use of undefined variable: never"},
+		{"UndefinedProjectionVariable", bson.D{{"a", 1}}, bson.D{}, bson.D{{"x", "$$never"}}, 17276, "Use of undefined variable: never"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			command := bson.D{{"find", collection.Name()}, {"filter", tc.filter}, {"projection", tc.projection}, {"let", tc.vars}}
+			err := collection.Database().RunCommand(ctx, command).Err()
+			var commandErr mongo.CommandError
+			require.ErrorAs(t, err, &commandErr)
+			require.Equal(t, tc.code, commandErr.Code)
+			require.Contains(t, commandErr.Message, tc.message)
+		})
+	}
+}

@@ -150,22 +150,8 @@ func validateComputedProjection(value any, fieldOperator bool, scope []string) e
 	return nil
 }
 
-// projectionVariableName checks the spelling rules for declarations and references.
 func projectionVariableName(name string, declaration bool) error {
-	if name == "" {
-		return handlererrors.NewCommandErrorMsg(handlererrors.ErrFailedToParse, "empty variable names are not allowed")
-	}
-	for i, r := range name {
-		if r >= 128 || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' && (!declaration || i != 0) {
-			continue
-		}
-		if i != 0 && (r >= '0' && r <= '9' || r == '_') {
-			continue
-		}
-		message := fmt.Sprintf("'%s' contains an invalid character for a variable name: '%c'", name, r)
-		if i == 0 {
-			message = fmt.Sprintf("'%s' starts with an invalid character for a user variable name", name)
-		}
+	if message := operators.VariableNameErrorMessage(name, declaration); message != "" {
 		return handlererrors.NewCommandErrorMsg(handlererrors.ErrFailedToParse, message)
 	}
 	return nil
@@ -274,10 +260,10 @@ func validateScopedProjection(operator string, spec *types.Document, scope []str
 
 // validateProjectionOperator checks the operator's argument, so a bad one is
 // refused when the projection is parsed rather than per document.
-func validateProjectionOperator(operator string, arg any) error {
+func validateProjectionOperator(operator string, arg any, scope []string) error {
 	switch operator {
 	case projectionComputed:
-		return validateComputedProjection(arg, true, nil)
+		return validateComputedProjection(arg, true, scope)
 	case projectionSlice:
 		_, _, err := sliceProjectionBounds(arg, 0)
 

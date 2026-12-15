@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Use command-level `let` in find.** Evaluate bindings once before
+  reading documents and use them in both `$expr` filters and computed
+  projections, including subsequent cursor batches.
+  by @xet7. Thanks to xet7.
+
 - **Write computed find projection fields at dotted paths.** Expressions can
   add fields to embedded documents and to each element of an array. A computed
   subfield can share a parent path with an ordinary included field.

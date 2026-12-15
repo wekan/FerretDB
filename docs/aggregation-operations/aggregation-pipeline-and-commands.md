@@ -54,6 +54,19 @@ are available in their expression bodies. Inputs and initializers can refer
 to variables from an enclosing expression. For example, a `$map` alias
 introduced by `as: 'item'` is available as `$$item` in `in`.
 
+The `find` command also accepts `let` bindings shared by its filter and
+projection. The bindings are evaluated once before any document is read
+and remain available in subsequent cursor batches.
+
+```js
+db.runCommand({
+  find: 'sales',
+  let: { minimum: 100, currency: 'EUR' },
+  filter: { $expr: { $gte: ['$price', '$$minimum'] } },
+  projection: { price: 1, currency: '$$currency' }
+})
+```
+
 ## Aggregation pipelines
 
 Aggregation operations involve performing various operations on a large number of data records, such as data grouping, sorting, restructuring, or modifying.

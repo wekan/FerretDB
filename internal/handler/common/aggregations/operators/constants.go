@@ -15,30 +15,39 @@
 package operators
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"strings"
 
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
+	"github.com/FerretDB/FerretDB/internal/util/iterator"
 	"github.com/FerretDB/FerretDB/internal/util/must"
 )
 
 // ConstantBindings evaluates command variables once, without an input document.
 func ConstantBindings(bindings *types.Document) (*types.Document, error) {
 	vars := types.MakeDocument(bindings.Len())
-	for _, name := range bindings.Keys() {
-		if !validConstantName(name) {
-			return nil, constantError(fmt.Sprintf("Invalid let variable name %q", name))
+	iter := bindings.Iterator()
+	defer iter.Close()
+	for {
+		name, expr, err := iter.Next()
+		if errors.Is(err, iterator.ErrIteratorDone) {
+			return vars, nil
 		}
-		expr := must.NotFail(bindings.Get(name))
+		if err != nil {
+			return nil, err
+		}
+		if message := VariableNameErrorMessage(name, true); message != "" {
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrFailedToParse, "Invalid 'let' parameter :: caused by :: "+message)
+		}
 		value, err := EvaluateConstant(expr, vars)
 		if err != nil {
 			return nil, err
 		}
 		vars.Set(name, value)
 	}
-	return vars, nil
 }
 
 // UpdateConstants extends the command variables with the BSON constants of an
@@ -55,18 +64,34 @@ func UpdateConstants(constants, inherited *types.Document) (*types.Document, err
 }
 
 func validConstantName(name string) bool {
+	return VariableNameErrorMessage(name, true) == ""
+}
+
+// VariableNameErrorMessage returns the syntax error for a variable name, if any.
+// References may start with an uppercase letter to support system variables.
+func VariableNameErrorMessage(name string, declaration bool) string {
 	if name == "" {
-		return false
+		return "empty variable names are not allowed"
 	}
 	for i, r := range name {
-		if r >= 'a' && r <= 'z' || r >= 128 {
+		if r >= 128 || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' && (!declaration || i != 0) {
 			continue
 		}
-		if i == 0 || !(r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_') {
-			return false
+		if i != 0 && (r >= '0' && r <= '9' || r == '_') {
+			continue
 		}
+		if i == 0 {
+			return fmt.Sprintf("'%s' starts with an invalid character for a user variable name", name)
+		}
+		return fmt.Sprintf("'%s' contains an invalid character for a variable name: '%c'", name, r)
 	}
-	return true
+	return ""
+}
+
+func constantFieldReferenceError() error {
+	return handlererrors.NewCommandErrorMsg(handlererrors.ErrorCode(4890500),
+		"Command let Expression tried to access a field, but this is not allowed because"+
+			"Command let Expressions run before the query examines any documents.")
 }
 
 func constantError(message string) error {
@@ -100,7 +125,7 @@ func LookupBindings(bindings, inherited, input *types.Document) (*types.Document
 }
 
 func evaluateBound(expr any, variables, input *types.Document) (any, error) {
-	bound, err := replaceConstantReferences(expr, variables, input, nil)
+	bound, err := replaceConstantReferences(expr, variables, input, nil, input == nil)
 	if err != nil {
 		return nil, err
 	}
@@ -112,27 +137,34 @@ func evaluateBound(expr any, variables, input *types.Document) (any, error) {
 
 // BindLookupExpression resolves outer variables while preserving foreign field references.
 func BindLookupExpression(expr any, variables *types.Document) (any, error) {
-	return replaceConstantReferences(expr, variables, nil, map[string]bool{"ROOT": true, "CURRENT": true, "REMOVE": true})
+	return replaceConstantReferences(expr, variables, nil, map[string]bool{"ROOT": true, "CURRENT": true, "REMOVE": true}, false)
 }
 
-func replaceConstantReferences(expr any, variables, input *types.Document, deferred map[string]bool) (any, error) {
+func replaceConstantReferences(expr any, variables, input *types.Document, deferred map[string]bool, constant bool) (any, error) {
 	switch value := expr.(type) {
 	case string:
 		reference, variable := strings.CutPrefix(value, "$$")
 		if !variable {
-			if input == nil && deferred == nil && strings.HasPrefix(value, "$") {
-				return nil, constantError("A constant expression cannot reference an input document field: " + value)
+			if constant && strings.HasPrefix(value, "$") {
+				return nil, constantFieldReferenceError()
 			}
 			return expr, nil
 		}
 
 		name, path, nested := strings.Cut(reference, ".")
+		if message := VariableNameErrorMessage(name, false); message != "" {
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrFailedToParse, message)
+		}
 		if deferred[name] {
 			if nested && (name == "ROOT" || name == "CURRENT") {
 				return "$" + path, nil
 			}
 			return expr, nil
 		}
+		if constant && (name == "ROOT" || name == "CURRENT") {
+			return nil, constantFieldReferenceError()
+		}
+
 		var resolved any
 		var err error
 		if input != nil && (name == "ROOT" || name == "CURRENT") {
@@ -140,7 +172,7 @@ func replaceConstantReferences(expr any, variables, input *types.Document, defer
 		} else {
 			resolved, err = variables.Get(name)
 			if err != nil {
-				return nil, constantError("Use of undefined variable: " + name)
+				return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrGroupUndefinedVariable, "Use of undefined variable: "+name)
 			}
 		}
 		if nested {
@@ -175,14 +207,14 @@ func replaceConstantReferences(expr any, variables, input *types.Document, defer
 				scoped := maps.Clone(deferred)
 				local := types.MakeDocument(declaration.vars.Len())
 				for _, name := range declaration.vars.Keys() {
-					bound, err := replaceConstantReferences(must.NotFail(declaration.vars.Get(name)), variables, input, deferred)
+					bound, err := replaceConstantReferences(must.NotFail(declaration.vars.Get(name)), variables, input, deferred, constant)
 					if err != nil {
 						return nil, err
 					}
 					local.Set(name, bound)
 					scoped[name] = true
 				}
-				body, err := replaceConstantReferences(declaration.in, variables, input, scoped)
+				body, err := replaceConstantReferences(declaration.in, variables, input, scoped, constant)
 				if err != nil {
 					return nil, err
 				}
@@ -207,11 +239,11 @@ func replaceConstantReferences(expr any, variables, input *types.Document, defer
 			return constantLiteral(result), nil
 		}
 
-		if deferred != nil && value.Len() == 1 {
+		if value.Len() == 1 {
 			switch name := value.Command(); name {
 			case "$map", "$filter", "$reduce":
 				if spec, ok := must.NotFail(value.Get(name)).(*types.Document); ok {
-					return bindLookupArrayOperator(name, spec, variables, deferred)
+					return bindScopedArrayOperator(name, spec, variables, input, deferred, constant)
 				}
 			}
 		}
@@ -219,7 +251,7 @@ func replaceConstantReferences(expr any, variables, input *types.Document, defer
 		replacement := types.MakeDocument(value.Len())
 		for _, key := range value.Keys() {
 			inner := must.NotFail(value.Get(key))
-			bound, err := replaceConstantReferences(inner, variables, input, deferred)
+			bound, err := replaceConstantReferences(inner, variables, input, deferred, constant)
 			if err != nil {
 				return nil, err
 			}
@@ -230,7 +262,7 @@ func replaceConstantReferences(expr any, variables, input *types.Document, defer
 	case *types.Array:
 		replacement := types.MakeArray(value.Len())
 		for i := 0; i < value.Len(); i++ {
-			bound, err := replaceConstantReferences(must.NotFail(value.Get(i)), variables, input, deferred)
+			bound, err := replaceConstantReferences(must.NotFail(value.Get(i)), variables, input, deferred, constant)
 			if err != nil {
 				return nil, err
 			}
@@ -245,10 +277,11 @@ func constantLiteral(value any) *types.Document {
 	return must.NotFail(types.NewDocument("$literal", value))
 }
 
-// bindLookupArrayOperator preserves variables introduced by the array operator
+// bindScopedArrayOperator preserves variables introduced by the array operator
 // while resolving inherited references in both the input and the body.
-func bindLookupArrayOperator(operator string, spec, vars *types.Document, deferred map[string]bool) (*types.Document, error) {
-	scoped := maps.Clone(deferred)
+func bindScopedArrayOperator(operator string, spec, vars, input *types.Document, deferred map[string]bool, constant bool) (*types.Document, error) {
+	scoped := make(map[string]bool, len(deferred)+2)
+	maps.Copy(scoped, deferred)
 	name := "this"
 	if alias, err := spec.Get("as"); err == nil {
 		if alias, ok := alias.(string); ok {
@@ -269,7 +302,7 @@ func bindLookupArrayOperator(operator string, spec, vars *types.Document, deferr
 				scope = scoped
 			}
 			var err error
-			value, err = replaceConstantReferences(value, vars, nil, scope)
+			value, err = replaceConstantReferences(value, vars, input, scope, constant)
 			if err != nil {
 				return nil, err
 			}

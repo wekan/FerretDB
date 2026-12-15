@@ -30,6 +30,8 @@ import (
 	"github.com/FerretDB/FerretDB/internal/clientconn/conninfo"
 	"github.com/FerretDB/FerretDB/internal/clientconn/cursor"
 	"github.com/FerretDB/FerretDB/internal/handler/common"
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/stages"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
@@ -49,6 +51,21 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 	params, err := common.GetFindParams(document, h.L)
 	if err != nil {
 		return nil, err
+	}
+
+	if params.Let != nil {
+		vars, err := operators.ConstantBindings(params.Let)
+		if err != nil {
+			return nil, err
+		}
+		params.Filter, err = stages.BindQueryExpressions(params.Filter, vars)
+		if err != nil {
+			return nil, err
+		}
+		params.Projection, err = common.BindFindProjection(params.Projection, vars)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	username := conninfo.Get(connCtx).Username()

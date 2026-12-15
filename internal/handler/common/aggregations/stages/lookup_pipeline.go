@@ -16,6 +16,7 @@ package stages
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
@@ -461,9 +462,17 @@ func bindLookupFields(doc, vars *types.Document, keys ...string) error {
 // BindQueryExpressions rewrites expressions in query predicates without touching
 // literal values in ordinary field comparisons.
 func BindQueryExpressions(filter, vars *types.Document) (*types.Document, error) {
-	result := types.MakeDocument(filter.Len())
-	for _, key := range filter.Keys() {
-		value := must.NotFail(filter.Get(key))
+	fields := make([]any, 0, filter.Len()*2)
+	iter := filter.Iterator()
+	defer iter.Close()
+	for {
+		key, value, err := iter.Next()
+		if errors.Is(err, iterator.ErrIteratorDone) {
+			return types.NewDocument(fields...)
+		}
+		if err != nil {
+			return nil, err
+		}
 		switch key {
 		case "$expr":
 			bound, err := operators.BindLookupExpression(value, vars)
@@ -488,7 +497,6 @@ func BindQueryExpressions(filter, vars *types.Document) (*types.Document, error)
 				value = bound
 			}
 		}
-		result.Set(key, value)
+		fields = append(fields, key, value)
 	}
-	return result, nil
 }
