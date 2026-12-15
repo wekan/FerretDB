@@ -126,7 +126,7 @@ func (s *setWindowFields) computeCalculus(ctx context.Context, part, outputs []*
 			return err
 		}
 	}
-	sortValues, err := frameSortValues(part, out.window)
+	sortValues, err := frameSortValues(ctx, part, out.window)
 	if err != nil {
 		return err
 	}

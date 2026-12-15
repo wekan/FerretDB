@@ -368,8 +368,11 @@ func (f *fill) applyMethods(ctx context.Context, docs []*types.Document) ([]*typ
 		}
 		var positions []linearFillPosition
 		if f.linear {
-			positions, err = linearFillPositions(partition, f.sortBy.Command())
+			positions, err = linearFillPositions(ctx, partition, f.sortBy.Command())
 			if err != nil {
+				if ctx.Err() != nil {
+					return nil, ctx.Err()
+				}
 				return nil, fillError(err.Error())
 			}
 		}

@@ -133,8 +133,8 @@ newest push, and the platforms each test image publishes from its registry.
 - **Index statistics parity:** track index use on remaining backends and
   align counter lifetimes and operation counts with MongoDB.
 - **Operation listing parity:** support idle transaction sessions, cross-user access through
-  the `inprog` and `killop` privileges, and add cancellation checks to the remaining
-  long-running expression and window loops.
+  the `inprog` and `killop` privileges. Extend cancellation to long-running
+  expressions and the remaining window statistics and numeric reduction loops.
 - **Session listing parity:** authorize cross-user `$listLocalSessions`
   through role-based privileges and implement persistent `$listSessions`.
 - **Time-series collections:** add physical bucket storage,

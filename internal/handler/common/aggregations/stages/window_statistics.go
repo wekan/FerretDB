@@ -161,7 +161,7 @@ type covariancePrefix struct {
 }
 
 func computeCovariance(ctx context.Context, part, outputs []*types.Document, out windowOutput) error {
-	sortValues, err := frameSortValues(part, out.window)
+	sortValues, err := frameSortValues(ctx, part, out.window)
 	if err != nil {
 		return err
 	}

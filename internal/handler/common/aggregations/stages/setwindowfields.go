@@ -586,6 +586,7 @@ func parseWindowBound(v any) (windowBound, error) {
 func (s *setWindowFields) Process(ctx context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser) (types.DocumentsIterator, error) { //nolint:lll // for readability
 	var docs []*types.Document
 
+	iter = iterator.WithContext(ctx, iter)
 	for {
 		_, doc, err := iter.Next()
 		if errors.Is(err, iterator.ErrIteratorDone) {
@@ -655,6 +656,9 @@ func partitionDocuments(ctx context.Context, docs []*types.Document, keyFor func
 		idx := -1
 
 		for i, k := range keys {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			if types.CompareForAggregation(key, k) == types.Equal {
 				idx = i
 				break
@@ -681,15 +685,20 @@ func (s *setWindowFields) computePartition(ctx context.Context, part []*types.Do
 	// overwrites a field referenced by the window.
 	outputs := make([]*types.Document, len(part))
 	for i := range outputs {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		outputs[i] = types.MakeDocument(len(s.output))
 	}
 	for _, out := range s.output {
 		switch {
 		case out.isRankKind:
-			s.computeRank(part, outputs, out)
+			if err := s.computeRank(ctx, part, outputs, out); err != nil {
+				return err
+			}
 
 		case out.op == "$shift":
-			if err := s.computeShift(part, outputs, out); err != nil {
+			if err := s.computeShift(ctx, part, outputs, out); err != nil {
 				return err
 			}
 
@@ -704,7 +713,7 @@ func (s *setWindowFields) computePartition(ctx context.Context, part []*types.Do
 			}
 
 		case out.op == "$mergeObjects":
-			if err := computeWindowMergeObjects(part, outputs, out); err != nil {
+			if err := computeWindowMergeObjects(ctx, part, outputs, out); err != nil {
 				return err
 			}
 
@@ -731,6 +740,9 @@ func (s *setWindowFields) computePartition(ctx context.Context, part []*types.Do
 	}
 
 	for i, doc := range part {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		for _, field := range outputs[i].Keys() {
 			value, _ := outputs[i].Get(field)
 			doc.Set(field, value)
@@ -743,8 +755,11 @@ func (s *setWindowFields) computeFill(ctx context.Context, part, outputs []*type
 	var positions []linearFillPosition
 	if out.op == "$linearFill" {
 		var err error
-		positions, err = linearFillPositions(part, s.sortBy.Command())
+		positions, err = linearFillPositions(ctx, part, s.sortBy.Command())
 		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
 			return windowRangeError(err.Error())
 		}
 	}
@@ -772,11 +787,14 @@ func (s *setWindowFields) computeFill(ctx context.Context, part, outputs []*type
 }
 
 // computeRank computes $rank, $denseRank and $documentNumber for a sorted partition.
-func (s *setWindowFields) computeRank(part, outputs []*types.Document, out windowOutput) {
+func (s *setWindowFields) computeRank(ctx context.Context, part, outputs []*types.Document, out windowOutput) error {
 	var rank, dense int32
 	var previous any
 
 	for i, doc := range part {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if out.op == "$documentNumber" {
 			outputs[i].Set(out.field, int32(i+1))
 			continue
@@ -807,6 +825,7 @@ func (s *setWindowFields) computeRank(part, outputs []*types.Document, out windo
 			outputs[i].Set(out.field, dense)
 		}
 	}
+	return nil
 }
 
 // rankFieldValue evaluates the aggregation field path used by rank. Array
@@ -837,10 +856,13 @@ func rankFieldValue(doc *types.Document, parts []string) any {
 }
 
 // computeShift computes the $shift window operator for a sorted partition.
-func (s *setWindowFields) computeShift(part, outputs []*types.Document, out windowOutput) error {
+func (s *setWindowFields) computeShift(ctx context.Context, part, outputs []*types.Document, out windowOutput) error {
 	spec := out.shift
 
 	for i, doc := range part {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		target := i + spec.by
 
 		var value any
@@ -871,8 +893,8 @@ func (s *setWindowFields) computeShift(part, outputs []*types.Document, out wind
 
 // computeWindowMergeObjects consumes each newly included row once. Its lower
 // bound is always unbounded, so merged fields never need to be removed.
-func computeWindowMergeObjects(part, outputs []*types.Document, out windowOutput) error {
-	sortValues, err := frameSortValues(part, out.window)
+func computeWindowMergeObjects(ctx context.Context, part, outputs []*types.Document, out windowOutput) error {
+	sortValues, err := frameSortValues(ctx, part, out.window)
 	if err != nil {
 		return err
 	}
@@ -880,12 +902,18 @@ func computeWindowMergeObjects(part, outputs []*types.Document, out windowOutput
 	snapshot := merged.DeepCopy()
 	next := 0
 	for i := range part {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		lo, hi, err := frameBounds(i, len(part), out.window, sortValues)
 		if err != nil {
 			return err
 		}
 		if lo <= hi && next <= hi {
 			for ; next <= hi; next++ {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
 				value, err := operators.EvaluateExpression(out.input, part[next])
 				if err != nil {
 					return err
@@ -904,7 +932,7 @@ func computeWindowMergeObjects(part, outputs []*types.Document, out windowOutput
 // computeAccumulator computes a window accumulator (over the default or documents window)
 // for a sorted partition.
 func (s *setWindowFields) computeAccumulator(ctx context.Context, part, outputs []*types.Document, out windowOutput) error {
-	sortValues, err := frameSortValues(part, out.window)
+	sortValues, err := frameSortValues(ctx, part, out.window)
 	if err != nil {
 		return err
 	}
@@ -930,7 +958,7 @@ func (s *setWindowFields) computeAccumulator(ctx context.Context, part, outputs 
 			} else {
 				it := iterator.Values(iterator.ForSlice(windowDocs))
 				var err error
-				value, err = out.selection.Accumulate(it)
+				value, err = out.selection.Accumulate(iterator.WithContext(ctx, it))
 				if err != nil {
 					return err
 				}
@@ -939,7 +967,10 @@ func (s *setWindowFields) computeAccumulator(ctx context.Context, part, outputs 
 				}
 			}
 		} else {
-			value = computeWindowValue(out.op, out.input, windowDocs, out.window)
+			value, err = computeWindowValue(ctx, out.op, out.input, windowDocs, out.window)
+			if err != nil {
+				return err
+			}
 		}
 		outputs[i].Set(out.field, value)
 	}
@@ -947,11 +978,11 @@ func (s *setWindowFields) computeAccumulator(ctx context.Context, part, outputs 
 	return nil
 }
 
-func frameSortValues(part []*types.Document, spec *windowSpec) ([]any, error) {
+func frameSortValues(ctx context.Context, part []*types.Document, spec *windowSpec) ([]any, error) {
 	if spec == nil || spec.rangeFrame == nil {
 		return nil, nil
 	}
-	return spec.rangeFrame.sortValues(part)
+	return spec.rangeFrame.sortValues(ctx, part)
 }
 
 func frameBounds(i, length int, spec *windowSpec, sortValues []any) (int, int, error) {
@@ -1002,86 +1033,95 @@ func (w *windowSpec) removesRows() bool {
 }
 
 // computeWindowValue applies a window accumulator over the documents in the window.
-func computeWindowValue(op string, input any, windowDocs []*types.Document, frame *windowSpec) any {
+func computeWindowValue(ctx context.Context, op string, input any, windowDocs []*types.Document, frame *windowSpec) (any, error) {
 	switch op {
 	case "$count":
-		return int32(len(windowDocs))
+		return int32(len(windowDocs)), nil
 
 	case "$first":
 		if len(windowDocs) == 0 {
-			return types.Null
+			return types.Null, nil
 		}
 
 		v, found := evaluateOperand(input, windowDocs[0])
 		if !found {
-			return types.Null
+			return types.Null, nil
 		}
 
-		return v
+		return v, nil
 
 	case "$last":
 		if len(windowDocs) == 0 {
-			return types.Null
+			return types.Null, nil
 		}
 
 		v, found := evaluateOperand(input, windowDocs[len(windowDocs)-1])
 		if !found {
-			return types.Null
+			return types.Null, nil
 		}
 
-		return v
+		return v, nil
 
 	case "$push":
 		arr := types.MakeArray(len(windowDocs))
 
 		for _, doc := range windowDocs {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			v, found := evaluateOperand(input, doc)
 			if found {
 				arr.Append(v)
 			}
 		}
 
-		return arr
+		return arr, nil
 	}
 
-	values := collectOperandValues(input, windowDocs)
+	values, err := collectOperandValues(ctx, input, windowDocs)
+	if err != nil {
+		return nil, err
+	}
 
 	switch op {
 	case "$sum":
-		return aggregations.SumNumbers(values...)
+		return aggregations.SumNumbers(values...), nil
 
 	case "$avg":
-		return aggregations.AverageNumbers(values)
+		return aggregations.AverageNumbers(values), nil
 
 	case "$min":
-		return minMaxValues(values, true)
+		return minMaxValues(values, true), nil
 
 	case "$max":
-		return minMaxValues(values, false)
+		return minMaxValues(values, false), nil
 
 	case "$stdDevPop":
-		return aggregations.WindowStandardDeviation(values, false, frame.removesRows())
+		return aggregations.WindowStandardDeviation(values, false, frame.removesRows()), nil
 
 	case "$stdDevSamp":
-		return aggregations.WindowStandardDeviation(values, true, frame.removesRows())
+		return aggregations.WindowStandardDeviation(values, true, frame.removesRows()), nil
 	}
 
-	return types.Null
+	return types.Null, nil
 }
 
 // collectOperandValues evaluates the input expression for each document in the window,
 // skipping documents where the value does not exist.
-func collectOperandValues(input any, windowDocs []*types.Document) []any {
+func collectOperandValues(ctx context.Context, input any, windowDocs []*types.Document) ([]any, error) {
 	values := make([]any, 0, len(windowDocs))
 
 	for _, doc := range windowDocs {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		v, found := evaluateOperand(input, doc)
 		if found {
 			values = append(values, v)
 		}
 	}
 
-	return values
+	return values, nil
 }
 
 // minMaxValues returns the minimum or maximum value, or null if there are none.

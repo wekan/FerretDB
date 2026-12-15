@@ -15,6 +15,7 @@
 package stages
 
 import (
+	"context"
 	"math"
 	stdsort "sort"
 	"time"
@@ -115,9 +116,12 @@ func (f *windowRangeSpec) setSort(sortBy *types.Document) error {
 	return err
 }
 
-func (f *windowRangeSpec) sortValues(part []*types.Document) ([]any, error) {
+func (f *windowRangeSpec) sortValues(ctx context.Context, part []*types.Document) ([]any, error) {
 	values := make([]any, len(part))
 	for i, doc := range part {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		value, _ := doc.GetByPath(f.path)
 		if f.unit != "" {
 			if _, ok := value.(time.Time); !ok {

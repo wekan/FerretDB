@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Check operation cancellation while building window partitions, walking range
+  and fill coordinates, computing ranks and shifts, and scanning window frames.
+
 - Preserve upstream BSON types in proxy requests in debug builds, including
   during DocumentDB vector rewrites. Return a command error for unsupported
   BSON in native requests.

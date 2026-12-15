@@ -31,7 +31,7 @@ type linearFillPosition struct {
 
 // linearFillPositions reads an ordered numeric or date axis without losing
 // precision in large BSON integers or Decimal128 sort keys.
-func linearFillPositions(partition []*types.Document, key string) ([]linearFillPosition, error) {
+func linearFillPositions(ctx context.Context, partition []*types.Document, key string) ([]linearFillPosition, error) {
 	path, err := types.NewPathFromString(key)
 	if err != nil {
 		return nil, err
@@ -39,6 +39,9 @@ func linearFillPositions(partition []*types.Document, key string) ([]linearFillP
 	positions := make([]linearFillPosition, len(partition))
 	var dates bool
 	for i, doc := range partition {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		value := fillField(doc, path)
 		_, date := value.(time.Time)
 		if i == 0 {

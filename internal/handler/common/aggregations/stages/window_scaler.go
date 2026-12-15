@@ -95,7 +95,7 @@ func windowScalerError(message string) error {
 }
 
 func computeWindowScaler(ctx context.Context, part, outputs []*types.Document, out windowOutput) error {
-	positions, err := frameSortValues(part, out.window)
+	positions, err := frameSortValues(ctx, part, out.window)
 	if err != nil {
 		return err
 	}
