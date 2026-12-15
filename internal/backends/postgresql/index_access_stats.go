@@ -67,7 +67,7 @@ func (c *collection) IndexAccessStats(ctx context.Context) ([]backends.IndexAcce
 	result := make([]backends.IndexAccessStats, 0, len(collection.Indexes))
 	for _, index := range collection.Indexes {
 		if scans, ok := scansByName[index.PgIndex]; ok {
-			result = append(result, backends.IndexAccessStats{Index: index.BackendInfo(), Scans: scans})
+			result = append(result, backends.IndexAccessStats{Index: index.BackendInfo(), Ops: scans})
 		}
 	}
 	return result, nil

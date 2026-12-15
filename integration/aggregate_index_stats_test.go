@@ -15,7 +15,9 @@
 package integration
 
 import (
+	"errors"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -58,7 +60,7 @@ func TestAggregateIndexStats(t *testing.T) {
 	}
 
 	source := bson.M{"$indexStats": bson.M{}}
-	if !setup.IsMongoDB(t) && !setup.IsPostgreSQL(t) && !setup.IsSQLite(t) {
+	if !setup.IsMongoDB(t) && !setup.IsPostgreSQL(t) && !setup.IsSQLite(t) && !setup.IsMySQL(t) {
 		_, err := collection.Aggregate(ctx, bson.A{source})
 		require.ErrorContains(t, err, "native index usage counters")
 		return
@@ -93,6 +95,12 @@ func TestAggregateIndexStats(t *testing.T) {
 	}
 
 	initial, err := list()
+	if setup.IsMySQL(t) && err != nil {
+		var commandErr mongo.CommandError
+		if errors.As(err, &commandErr) && strings.Contains(commandErr.Message, "native index usage counters") {
+			t.Skip("requires MySQL Performance Schema with table I/O instrumentation")
+		}
+	}
 	require.NoError(t, err)
 	require.Len(t, initial, 1)
 	require.Equal(t, "value_index", initial[0].Name)

@@ -63,7 +63,7 @@ func (r *Registry) IndexUsage(db, name, uuid string) ([]backends.IndexAccessStat
 			counter.since = usage.since
 			usage.indexes[index.Name] = counter
 		}
-		result = append(result, backends.IndexAccessStats{Index: spec, Scans: counter.count, Since: counter.since})
+		result = append(result, backends.IndexAccessStats{Index: spec, Ops: counter.count, Since: counter.since})
 	}
 	return result, nil
 }

@@ -6,6 +6,12 @@
 
 ### Added
 
+- **Report MySQL index fetch counts with `$indexStats`.** Map Performance
+  Schema table I/O counters to FerretDB index names and specifications.
+  The stage requires enabled instrumentation and read access to the relevant
+  Performance Schema tables.
+  by @xet7. Thanks to xet7.
+
 - **Report SQLite index usage with `$indexStats`.** The first call
   begins tracking planner-selected indexes for that collection's reads.
   Each executed read counts once per selected index. Dropped and recreated

@@ -41,7 +41,7 @@ func (h *Handler) indexStatsDocuments(ctx context.Context, collection backends.C
 	documents := make([]*types.Document, 0, len(stats))
 	for _, stat := range stats {
 		spec := stat.Index.Document()
-		accesses := must.NotFail(types.NewDocument("ops", stat.Scans))
+		accesses := must.NotFail(types.NewDocument("ops", stat.Ops))
 		if !stat.Since.IsZero() {
 			accesses.Set("since", stat.Since.UTC())
 		}

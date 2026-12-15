@@ -40,6 +40,29 @@ type IndexInfo struct {
 	Plane2DOptions          backends.Plane2DOptions
 }
 
+// BackendInfo returns the public index definition.
+func (index IndexInfo) BackendInfo() backends.IndexInfo {
+	info := backends.IndexInfo{
+		Name:                    index.Name,
+		Hidden:                  index.Hidden,
+		PartialFilterExpression: index.PartialFilterExpression,
+		Sphere2DIndexVersion:    index.Sphere2DIndexVersion,
+		Plane2DOptions:          index.Plane2DOptions,
+		Unique:                  index.Unique,
+		Key:                     make([]backends.IndexKeyPair, len(index.Key)),
+	}
+
+	for j, key := range index.Key {
+		info.Key[j] = backends.IndexKeyPair{
+			Field:      key.Field,
+			Descending: key.Descending,
+			Sphere2D:   key.Sphere2D,
+			Plane2D:    key.Plane2D,
+		}
+	}
+	return info
+}
+
 // IndexKeyPair consists of a field name and a sort order that are part of the index.
 type IndexKeyPair struct {
 	Field      string

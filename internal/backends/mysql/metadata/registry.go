@@ -127,7 +127,11 @@ func (r *Registry) getPool(ctx context.Context) (*fsql.DB, error) {
 
 	if connInfo.BypassBackendAuth() {
 		if p = r.p.GetAny(); p == nil {
-			return nil, lazyerrors.New("no connection pool")
+			var err error
+			// Use the configured backend credentials during startup.
+			if p, err = r.p.Get("", ""); err != nil {
+				return nil, lazyerrors.Error(err)
+			}
 		}
 	} else {
 		username, password, _, _ := connInfo.Auth()

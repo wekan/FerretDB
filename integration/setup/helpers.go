@@ -41,6 +41,11 @@ func IsSQLite(tb testtb.TB) bool {
 	return *targetBackendF == "ferretdb-sqlite"
 }
 
+// IsMySQL reports whether the target uses the MySQL backend.
+func IsMySQL(tb testtb.TB) bool {
+	return *targetBackendF == "ferretdb-mysql"
+}
+
 // IsSQLStore reports whether the target uses Oracle or SQL Server storage.
 func IsSQLStore(tb testtb.TB) bool {
 	return *targetBackendF == "ferretdb-oracle" || *targetBackendF == "ferretdb-sqlserver" || *targetBackendF == "ferretdb-firebird" || *targetBackendF == "ferretdb-hana-sql"

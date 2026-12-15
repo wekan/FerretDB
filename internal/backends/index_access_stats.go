@@ -26,7 +26,7 @@ var ErrIndexAccessStatsUnavailable = errors.New("index usage counters are unavai
 // IndexAccessStats associates an index specification with its native access count.
 type IndexAccessStats struct {
 	Index IndexInfo
-	Scans int64
+	Ops   int64
 	Since time.Time
 }
 

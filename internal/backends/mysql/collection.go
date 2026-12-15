@@ -671,24 +671,7 @@ func (c *collection) ListIndexes(ctx context.Context, params *backends.ListIndex
 	}
 
 	for i, index := range coll.Indexes {
-		res.Indexes[i] = backends.IndexInfo{
-			Name:                    index.Name,
-			Hidden:                  index.Hidden,
-			PartialFilterExpression: index.PartialFilterExpression,
-			Sphere2DIndexVersion:    index.Sphere2DIndexVersion,
-			Plane2DOptions:          index.Plane2DOptions,
-			Unique:                  index.Unique,
-			Key:                     make([]backends.IndexKeyPair, len(index.Key)),
-		}
-
-		for j, key := range index.Key {
-			res.Indexes[i].Key[j] = backends.IndexKeyPair{
-				Field:      key.Field,
-				Descending: key.Descending,
-				Sphere2D:   key.Sphere2D,
-				Plane2D:    key.Plane2D,
-			}
-		}
+		res.Indexes[i] = index.BackendInfo()
 	}
 
 	sort.Slice(res.Indexes, func(i, j int) bool { return res.Indexes[i].Name < res.Indexes[j].Name })
