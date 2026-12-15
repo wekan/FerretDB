@@ -79,11 +79,12 @@ when migrating an application from MongoDB.
 From the FerretDB repository, run the proxy tests with:
 
 ```sh
-go test ./internal/handler/proxy
+./build.sh test-proxy
 ```
 
 The mock TLS endpoint verifies upstream CA trust and a wire-protocol round trip.
-The suite also exercises DocumentDB 5.0 vector query translation. The 8.0
+The suite also exercises DocumentDB 5.0 vector query translation, including
+BSON values passed through unchanged outside the translated stage. The 8.0
 configuration uses native AWS syntax and leaves `--proxy-documentdb5` off.
 
 [LocalStack's DocumentDB emulation](https://docs.localstack.cloud/aws/services/docdb/)

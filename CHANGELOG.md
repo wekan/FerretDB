@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Preserve unrelated BSON fields and pipeline stages during Amazon DocumentDB
+  5.0 vector search translation, including BSON values unsupported by local storage.
+
 - Continue filling a change-stream batch from its visible backlog when the
   `getMore` await window expires after a result is available.
 

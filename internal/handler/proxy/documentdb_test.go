@@ -27,7 +27,9 @@ import (
 	"time"
 
 	"github.com/FerretDB/wire"
+	"github.com/FerretDB/wire/wirebson"
 	"github.com/stretchr/testify/require"
+	mongobson "go.mongodb.org/mongo-driver/v2/bson"
 
 	"github.com/FerretDB/FerretDB/internal/bson"
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -73,6 +75,43 @@ func TestDocumentDB5(t *testing.T) {
 	filtered.Set("filter", doc("visibility", "private"))
 	_, err = documentDB5(command(doc("$vectorSearch", filtered)))
 	require.ErrorContains(t, err, "cannot translate")
+}
+
+func TestDocumentDB5PreservesOtherBSON(t *testing.T) {
+	t.Parallel()
+	literal := mongobson.D{{Key: "$project", Value: mongobson.D{
+		{Key: "literal", Value: mongobson.D{{Key: "$literal", Value: mongobson.MinKey{}}}},
+	}}}
+	search := mongobson.D{{Key: "$vectorSearch", Value: mongobson.D{
+		{Key: "index", Value: "cosine_index"}, {Key: "path", Value: "embedding"},
+		{Key: "queryVector", Value: mongobson.A{1.0, 0.0}},
+		{Key: "limit", Value: int32(2)}, {Key: "numCandidates", Value: int32(40)},
+	}}}
+	for _, pipeline := range []mongobson.A{{literal}, {search, literal}} {
+		raw, err := mongobson.Marshal(mongobson.D{
+			{Key: "aggregate", Value: "items"},
+			{Key: "pipeline", Value: pipeline},
+			{Key: "cursor", Value: mongobson.D{}},
+			{Key: "comment", Value: mongobson.JavaScript("return 1")},
+			{Key: "$db", Value: "test"},
+		})
+		require.NoError(t, err)
+		msg, err := wire.NewOpMsg(wirebson.RawDocument(raw))
+		require.NoError(t, err)
+		msg.Flags = wire.OpMsgFlags(wire.OpMsgExhaustAllowed)
+		forwarded, err := documentDB5(msg)
+		require.NoError(t, err)
+		if len(pipeline) == 1 {
+			require.Same(t, msg, forwarded)
+			continue
+		}
+		out := mongobson.Raw(forwarded.Section0Raw())
+		in := mongobson.Raw(raw)
+		require.Equal(t, msg.Flags, forwarded.Flags)
+		require.Equal(t, in.Lookup("comment"), out.Lookup("comment"))
+		require.Equal(t, in.Lookup("pipeline", "1"), out.Lookup("pipeline", "1"))
+		require.Equal(t, "embedding", out.Lookup("pipeline", "0", "$search", "vectorSearch", "path").StringValue())
+	}
 }
 
 func TestDocumentDBProxyUsesCAWithoutClientCertificate(t *testing.T) {

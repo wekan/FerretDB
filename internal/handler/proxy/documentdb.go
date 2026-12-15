@@ -18,6 +18,8 @@ import (
 	"fmt"
 
 	"github.com/FerretDB/wire"
+	"github.com/FerretDB/wire/wirebson"
+	mongobson "go.mongodb.org/mongo-driver/v2/bson"
 
 	"github.com/FerretDB/FerretDB/internal/bson"
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
@@ -26,56 +28,103 @@ import (
 
 // documentDB5 rewrites a MongoDB vector query to the classic DocumentDB HNSW syntax.
 func documentDB5(msg *wire.OpMsg) (*wire.OpMsg, error) {
-	doc, err := msg.Section0()
+	request := mongobson.Raw(msg.Section0Raw())
+	command, err := request.IndexErr(0)
 	if err != nil {
 		return nil, err
 	}
-	if doc.Command() != "aggregate" {
+	if command.Key() != "aggregate" {
 		return msg, nil
 	}
 
-	request, err := bson.ToDocument(doc)
-	if err != nil {
-		return nil, err
-	}
-	value, _ := request.Get("pipeline")
-	pipeline, ok := value.(*types.Array)
+	pipeline, ok := request.Lookup("pipeline").ArrayOK()
 	if !ok {
 		return msg, nil
 	}
+	stages, err := pipeline.Values()
+	if err != nil {
+		return nil, err
+	}
 
-	changed := false
-	for i := 0; i < pipeline.Len(); i++ {
-		value, _ := pipeline.Get(i)
-		stage, ok := value.(*types.Document)
-		if !ok || !stage.Has("$vectorSearch") {
+	var replacement mongobson.Raw
+	for i, value := range stages {
+		stage, ok := value.DocumentOK()
+		if !ok {
 			continue
 		}
-		if i != 0 || stage.Len() != 1 {
+		rawSpec, err := stage.LookupErr("$vectorSearch")
+		if err != nil {
+			continue
+		}
+		fields, err := stage.Elements()
+		if err != nil {
+			return nil, err
+		}
+		if i != 0 || len(fields) != 1 {
 			return nil, fmt.Errorf("$vectorSearch must be a standalone first stage")
 		}
-		specValue, _ := stage.Get("$vectorSearch")
-		spec, ok := specValue.(*types.Document)
+		specDoc, ok := rawSpec.DocumentOK()
 		if !ok {
 			return nil, fmt.Errorf("$vectorSearch must be an object")
+		}
+		decoded, err := wirebson.RawDocument(specDoc).Decode()
+		if err != nil {
+			return nil, err
+		}
+		spec, err := bson.ToDocument(decoded)
+		if err != nil {
+			return nil, err
 		}
 		translated, err := documentDB5Stage(spec)
 		if err != nil {
 			return nil, err
 		}
-		if err = pipeline.Set(i, translated); err != nil {
+		encoded, err := bson.FromDocument(translated)
+		if err != nil {
 			return nil, err
 		}
-		changed = true
+		raw, err := encoded.Encode()
+		if err != nil {
+			return nil, err
+		}
+		replacement = mongobson.Raw(raw)
 	}
-	if !changed {
+	if replacement == nil {
 		return msg, nil
 	}
-	encoded, err := bson.FromDocument(request)
+
+	// Only the first stage changes. Keep other BSON values in their original
+	// wire representation, even when the local backend cannot decode them.
+	if _, err := msg.DocumentRaw(); err != nil {
+		return nil, err
+	}
+	fields, err := request.Elements()
 	if err != nil {
 		return nil, err
 	}
-	return wire.NewOpMsg(encoded)
+	translated := make(mongobson.A, 1, len(stages))
+	translated[0] = replacement
+	for _, stage := range stages[1:] {
+		translated = append(translated, stage)
+	}
+	result := make(mongobson.D, 0, len(fields))
+	for _, field := range fields {
+		var value any = field.Value()
+		if field.Key() == "pipeline" {
+			value = translated
+		}
+		result = append(result, mongobson.E{Key: field.Key(), Value: value})
+	}
+	raw, err := mongobson.Marshal(result)
+	if err != nil {
+		return nil, err
+	}
+	reply, err := wire.NewOpMsg(wirebson.RawDocument(raw))
+	if err != nil {
+		return nil, err
+	}
+	reply.Flags = msg.Flags &^ wire.OpMsgFlags(wire.OpMsgChecksumPresent)
+	return reply, nil
 }
 
 func documentDB5Stage(spec *types.Document) (*types.Document, error) {

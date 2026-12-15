@@ -29,6 +29,7 @@
 #   ./build.sh test-sqlstore-local     # embedded DuckDB and Turso SQL backend tests
 #   ./build.sh test-ibm-drivers        # opt-in Db2/Informix compatibility probes
 #   ./build.sh test-one <Test> [seq|par]   # one integration test (default parallel)
+#   ./build.sh test-proxy              # proxy TLS and wire translation tests
 #   ./build.sh test-meteor             # native Meteor change stream reconnect
 #
 #   ./build.sh test-db [backend [tag]]     # all databases, or one from test-db-list
@@ -523,7 +524,12 @@ run_integration() {
   ( cd integration && go "${args[@]}" . )
 }
 
-act_test()     { run_integration "" "${1:-par}"; }
+act_test_proxy() {
+  go_env || return 1
+  go test -count=1 ./internal/handler/proxy
+}
+
+act_test()     { act_test_proxy && run_integration "" "${1:-par}"; }
 act_test_one() {
   if [ -z "${1:-}" ]; then err "usage: $0 test-one <TestNameRegex> [seq|par]"; return 2; fi
   run_integration "$1" "${2:-par}"
@@ -1034,6 +1040,7 @@ case "${1:-}" in
   test-all)   act_test_all ;;
   test-par)   shift; [ -n "${1:-}" ] && export TEST_PARALLEL="$1"; act_test par ;;
   test-one)   shift; act_test_one "${1:-}" "${2:-par}" ;;
+  test-proxy) act_test_proxy ;;
   test-meteor) act_test_meteor ;;
   test-oracle) act_test_sqlstore FERRETDB_ORACLE_URL Oracle oracle "${2:-}" ;;
   test-sqlserver) act_test_sqlstore FERRETDB_SQLSERVER_URL SQLServer sqlserver "${2:-}" ;;
