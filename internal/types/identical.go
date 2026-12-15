@@ -92,6 +92,9 @@ func Identical(a, b any) bool {
 				return false
 			}
 		}
+	case Decimal128:
+		b, ok := b.(Decimal128)
+		return ok && a == b
 	case float64:
 		b, ok := b.(float64)
 		if !ok {

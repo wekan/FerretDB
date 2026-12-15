@@ -1860,14 +1860,17 @@ func filterFieldValueByTypeCode(fieldValue any, code handlerparams.TypeCode) (bo
 			return false, nil
 		}
 	case handlerparams.TypeCodeNumber:
-		// TypeCodeNumber should match int32, int64 and float64 types
+		// The number alias matches every BSON numeric type.
 		switch fieldValue.(type) {
-		case float64, int32, int64:
+		case float64, int32, int64, types.Decimal128:
 			return true, nil
 		default:
 			return false, nil
 		}
-	case handlerparams.TypeCodeDecimal, handlerparams.TypeCodeMinKey, handlerparams.TypeCodeMaxKey:
+	case handlerparams.TypeCodeDecimal:
+		_, ok := fieldValue.(types.Decimal128)
+		return ok, nil
+	case handlerparams.TypeCodeMinKey, handlerparams.TypeCodeMaxKey:
 		return false, handlererrors.NewCommandErrorMsgWithArgument(
 			handlererrors.ErrNotImplemented,
 			fmt.Sprintf(`Type code %v not implemented`, code),

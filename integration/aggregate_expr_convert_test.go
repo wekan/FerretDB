@@ -626,3 +626,43 @@ func TestAggregateConvertBinaryNumber(t *testing.T) {
 		})
 	}
 }
+
+// TestDecimal128RoundTrip verifies BSON storage and decimal type inspection.
+func TestDecimal128RoundTrip(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	amount, err := primitive.ParseDecimal128("123456789012345678901234.5678901234")
+	require.NoError(t, err)
+	zero, err := primitive.ParseDecimal128("-0.000")
+	require.NoError(t, err)
+	one, err := primitive.ParseDecimal128("1.00")
+	require.NoError(t, err)
+
+	doc := bson.D{{"_id", "decimal"}, {"amount", amount}, {"nested", bson.A{bson.D{{"d", zero}}}}, {"one", one}}
+	_, err = collection.InsertOne(ctx, doc)
+	require.NoError(t, err)
+
+	var read bson.D
+	require.NoError(t, collection.FindOne(ctx, bson.D{{"_id", "decimal"}}).Decode(&read))
+	require.Equal(t, doc, read)
+
+	for _, kind := range []any{"decimal", "number", int32(19)} {
+		count, err := collection.CountDocuments(ctx, bson.D{{"amount", bson.D{{"$type", kind}}}})
+		require.NoError(t, err)
+		require.EqualValues(t, 1, count)
+	}
+
+	cursor, err := collection.Aggregate(ctx, bson.A{
+		bson.D{{"$project", bson.D{
+			{"_id", 0},
+			{"kind", bson.D{{"$type", "$amount"}}},
+			{"number", bson.D{{"$isNumber", "$amount"}}},
+			{"text", bson.D{{"$toString", "$amount"}}},
+			{"equal", bson.D{{"$eq", bson.A{"$one", int32(1)}}}},
+		}}},
+	})
+	require.NoError(t, err)
+	var projected []bson.D
+	require.NoError(t, cursor.All(ctx, &projected))
+	require.Equal(t, []bson.D{{{"kind", "decimal"}, {"number", true}, {"text", amount.String()}, {"equal", true}}}, projected)
+}

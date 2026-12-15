@@ -22,6 +22,7 @@ import (
 
 	"github.com/FerretDB/wire"
 	"github.com/FerretDB/wire/wirebson"
+	"go.mongodb.org/mongo-driver/bson/primitive"
 
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/debugbuild"
@@ -58,6 +59,9 @@ func convertFromTypes(v any) (any, error) {
 		return v, nil
 	case string:
 		return v, nil
+	case types.Decimal128:
+		h, l := v.GetBytes()
+		return wirebson.Decimal128{H: h, L: l}, nil
 	case types.Binary:
 		return wirebson.Binary{
 			B:       v.B,
@@ -190,6 +194,8 @@ func convertToTypes(v any) (any, error) {
 		return v, nil
 	case string:
 		return v, nil
+	case wirebson.Decimal128:
+		return primitive.NewDecimal128(v.H, v.L), nil
 	case wirebson.Binary:
 		// Special case to prevent it from being stored as null in sjson.
 		// TODO https://github.com/FerretDB/FerretDB/issues/260

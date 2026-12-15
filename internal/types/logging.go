@@ -76,6 +76,8 @@ func slogValue(v any, depth int) slog.Value {
 
 		return slog.Float64Value(v)
 
+	case Decimal128:
+		return slog.StringValue(v.String())
 	case string:
 		return slog.StringValue(v)
 

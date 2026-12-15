@@ -58,6 +58,11 @@ func detectDataType(value any) compareTypeOrderResult {
 			return nanDataType
 		}
 		return numbersDataType
+	case Decimal128:
+		if value.IsNaN() {
+			return nanDataType
+		}
+		return numbersDataType
 	case string:
 		return stringDataType
 	case Binary:

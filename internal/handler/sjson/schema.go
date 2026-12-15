@@ -53,6 +53,7 @@ const (
 	elemTypeObject    elemType = "object"
 	elemTypeArray     elemType = "array"
 	elemTypeDouble    elemType = "double"
+	elemTypeDecimal   elemType = "decimal"
 	elemTypeString    elemType = "string"
 	elemTypeBinData   elemType = "binData"
 	elemTypeObjectID  elemType = "objectId"
@@ -76,6 +77,8 @@ func GetTypeOfValue(v any) string {
 		return string(elemTypeArray)
 	case float64:
 		return string(elemTypeDouble)
+	case types.Decimal128:
+		return string(elemTypeDecimal)
 	case string:
 		return string(elemTypeString)
 	case types.Binary:
@@ -234,6 +237,8 @@ func marshalElemForSingleValue(value any) ([]byte, error) {
 
 		buf.WriteByte('}')
 
+	case types.Decimal128:
+		buf.WriteString(`{"t":"decimal"}`)
 	case float64:
 		bits := math.Float64bits(val)
 		if bits == 1<<63 || math.IsNaN(val) && bits != math.Float64bits(math.NaN()) {

@@ -59,6 +59,7 @@
 //	int        int32            *sjson.int32Type      {"t":"int"}                            JSON number
 //	timestamp  types.Timestamp  *sjson.timestampType  {"t":"timestamp"}                      JSON number
 //	long       int64            *sjson.int64Type      {"t":"long"}                           JSON number
+//	decimal    types.Decimal128 direct scalar codec   {"t":"decimal"}                        32 hexadecimal characters containing the original bits
 //
 //nolint:lll // for readability
 package sjson
@@ -66,6 +67,8 @@ package sjson
 import (
 	"bytes"
 	"container/list"
+	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"hash/maphash"
@@ -78,6 +81,7 @@ import (
 	"time"
 
 	"github.com/AlekSi/pointer"
+	"go.mongodb.org/mongo-driver/bson/primitive"
 
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/lazyerrors"
@@ -503,6 +507,19 @@ func unmarshalSingleValue(data json.RawMessage, sch *elem) (any, error) {
 	// exactly one complete value and rejects trailing non-whitespace data, while
 	// avoiding a decoder, reader and buffered-state allocation for every field.
 	switch sch.Type {
+	case elemTypeDecimal:
+		var encoded string
+		if err := json.Unmarshal(data, &encoded); err != nil {
+			return nil, lazyerrors.Error(err)
+		}
+		var bits [16]byte
+		if len(encoded) != hex.EncodedLen(len(bits)) {
+			return nil, lazyerrors.New("invalid SJSON Decimal128 length")
+		}
+		if _, err := hex.Decode(bits[:], []byte(encoded)); err != nil {
+			return nil, lazyerrors.Error(err)
+		}
+		return primitive.NewDecimal128(binary.BigEndian.Uint64(bits[:8]), binary.BigEndian.Uint64(bits[8:])), nil
 	case elemTypeString:
 		if v, ok := fastString(data); ok {
 			return v, nil
@@ -705,6 +722,14 @@ func MarshalSingleValue(v any) ([]byte, error) {
 	// The enclosing document schema retains the negative sign when present.
 	if number, ok := v.(float64); ok && number == 0 {
 		return []byte("0"), nil
+	}
+
+	if decimal, ok := v.(types.Decimal128); ok {
+		var bits [16]byte
+		h, l := decimal.GetBytes()
+		binary.BigEndian.PutUint64(bits[:8], h)
+		binary.BigEndian.PutUint64(bits[8:], l)
+		return json.Marshal(hex.EncodeToString(bits[:]))
 	}
 
 	b, err := toSJSON(v).MarshalJSON()

@@ -16,6 +16,7 @@ package types
 
 import (
 	"bytes"
+	"fmt"
 	"math"
 	"math/big"
 	"time"
@@ -92,6 +93,13 @@ func compareScalars(v1, v2 any) CompareResult {
 
 	if !isScalar(v1) || !isScalar(v2) {
 		return compareTypeOrder(v1, v2)
+	}
+
+	if _, ok := v1.(Decimal128); ok {
+		return compareDecimalNumber(v1, v2)
+	}
+	if _, ok := v2.(Decimal128); ok {
+		return compareDecimalNumber(v1, v2)
 	}
 
 	switch v1 := v1.(type) {
@@ -263,6 +271,52 @@ func compareNumbers(a float64, b int64) CompareResult {
 	bigB := new(big.Float).SetInt64(b).SetPrec(100000)
 
 	return CompareResult(bigA.Cmp(bigB))
+}
+
+// compareDecimalNumber avoids rounding decimal values through binary floating point.
+func compareDecimalNumber(a, b any) CompareResult {
+	if result := compareTypeOrder(a, b); result != Equal || detectDataType(a) != numbersDataType {
+		return result
+	}
+	x, xInf := finiteNumber(a)
+	y, yInf := finiteNumber(b)
+	if xInf != 0 || yInf != 0 {
+		return compareOrdered(xInf, yInf)
+	}
+	return CompareResult(x.Cmp(y))
+}
+
+func finiteNumber(value any) (*big.Rat, int) {
+	switch value := value.(type) {
+	case Decimal128:
+		if inf := value.IsInf(); inf != 0 {
+			return nil, inf
+		}
+		coefficient, exponent, err := value.BigInt()
+		if err != nil {
+			panic(err) // NaN and infinity are handled before decoding finite values.
+		}
+		power := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(max(exponent, -exponent))), nil)
+		if exponent >= 0 {
+			return new(big.Rat).SetInt(coefficient.Mul(coefficient, power)), 0
+		}
+		return new(big.Rat).SetFrac(coefficient, power), 0
+	case float64:
+		switch {
+		case math.IsInf(value, -1):
+			return nil, -1
+		case math.IsInf(value, 1):
+			return nil, 1
+		default:
+			return new(big.Rat).SetFloat64(value), 0
+		}
+	case int32:
+		return new(big.Rat).SetInt64(int64(value)), 0
+	case int64:
+		return new(big.Rat).SetInt64(value), 0
+	default:
+		panic(fmt.Sprintf("not a number: %T", value))
+	}
 }
 
 // compareArrays compares indices of a filter array according to indices of a document array;

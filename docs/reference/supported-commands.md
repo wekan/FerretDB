@@ -486,7 +486,7 @@ before any document matches.
 | `$indexOfCP`              | ✅     | Returns the first code-point offset. The exclusive end bound limits where a match may start. Bounds must be nonnegative integral 32-bit values. Returns error 40095 for a continuation byte at an input code-point boundary. |
 | `$integral`               | ✅️     | In `$setWindowFields` |
 | `$isArray`                | ✅     | Supported |
-| `$isNumber`               | ✅     | Supported |
+| `$isNumber`               | ✅     | Recognizes BSON Decimal128 as numeric. |
 | `$isoDayOfWeek`           | ✅     | Supported |
 | `$isoWeek`                | ✅     | Supported |
 | `$isoWeekYear`            | ✅     | Supported |
@@ -575,14 +575,14 @@ before any document matches.
 | `$toObjectId`             | ✅     | Supported |
 | `$top`                    | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1467) |
 | `$topN`                   | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1467) |
-| `$toString`               | ✅     | Formats 16-byte subtype 4 UUIDs as UUID strings. Other binary values use Base64. |
+| `$toString`               | ✅     | Formats 16-byte subtype 4 UUIDs as UUID strings. Other binary values use Base64. Converts BSON Decimal128 to its decimal text representation. |
 | `$toUpper`                | ✅     | Coerces supported operands to strings and converts ASCII letters to uppercase. Other bytes are preserved. |
 | `$toUUID`                 | ✅     | Converts a hyphenated UUID string to BSON binary subtype 4. Binary input keeps its bytes and uses subtype 4, following MongoDB 8.0. Null and missing return null. |
 | `$trim`                   | ✅     | Trims both ends. With no custom `chars`, removes NUL and the MongoDB whitespace set, including U+00A0, U+1680, and U+2000 through U+200A. Custom `chars` replaces that set. Null or missing input, or an explicitly null or missing `chars` value, returns null. |
 | `$trunc`                  | ✅     | Truncates integers and doubles toward zero at the requested decimal place. The optional place is an integer from -20 through 100. |
 | `$tsIncrement`            | ✅     | Returns the unsigned increment as a BSON long. Null and missing return null. |
 | `$tsSecond`               | ✅     | Returns epoch seconds as a BSON long. Null and missing return null. |
-| `$type`                   | ✅     | Supported |
+| `$type`                   | ✅     | Reports BSON Decimal128 as `decimal`. |
 | `$unsetField`             | ✅     | Removes an exact key specified by a constant field name. |
 | `$week`                   | ✅     | Supported |
 | `$year`                   | ✅     | Supported |

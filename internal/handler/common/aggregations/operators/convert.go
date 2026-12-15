@@ -67,6 +67,8 @@ func toStringValueConv(v any) (any, error) {
 		return strconv.FormatBool(v), nil
 	case time.Time:
 		return v.UTC().Format(isoDateLayout), nil
+	case types.Decimal128:
+		return v.String(), nil
 	case types.Binary:
 		return decodeBinary(v, "auto")
 	case types.ObjectID:
@@ -571,7 +573,8 @@ func (o *isNumber) Process(doc *types.Document) (any, error) {
 		return nil, err
 	}
 
-	return numberValue(v), nil
+	_, decimal := v.(types.Decimal128)
+	return decimal || numberValue(v), nil
 }
 
 // check interfaces

@@ -6,6 +6,12 @@
 
 ### Added
 
+- **Store and return BSON Decimal128 values without losing precision.**
+  Preserves all 128 bits through the wire and the storage format,
+  including nested values. Supports decimal type inspection and
+  conversion to strings.
+  by @xet7. Thanks to xet7.
+
 - **Validate `$zip` options before optimizing their operands.**
   Malformed options report their own errors even when a nested constant
   expression would fail. Constant operands fold before reading documents,

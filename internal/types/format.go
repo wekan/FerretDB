@@ -54,6 +54,8 @@ func FormatAnyValue(value any) string {
 			return strings.TrimSuffix(res, "0")
 		}
 
+	case Decimal128:
+		return fmt.Sprintf("NumberDecimal(%q)", value.String())
 	case string:
 		return fmt.Sprintf(`"%v"`, value)
 	case Binary:
