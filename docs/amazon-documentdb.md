@@ -90,6 +90,25 @@ query vectors, add `--proxy-documentdb8` to the proxy command so FerretDB
 converts them to AWS numeric arrays. Use only one DocumentDB translation
 mode at a time.
 
+### Meteor reconnect probe
+
+Use an existing, disposable database and enable change streams for its
+`reconnect_items` collection. Export `TEST_DOCUMENTDB_MONGO_URL` with that
+database in the URI path, using the upstream hostname and authentication
+options such as `authSource=admin`. Include `retryWrites=false` for
+DocumentDB. Set `TEST_DOCUMENTDB_CA_FILE` to the AWS CA bundle.
+
+```sh
+TEST_DOCUMENTDB_CA_FILE=/path/to/global-bundle.pem ./build.sh test-meteor
+```
+
+The test starts a local FerretDB proxy with upstream TLS and a Meteor fixture
+with its native change-stream observer. It interrupts only the observer's
+MongoDB connection and checks that the existing DDP subscription catches up
+with an insert, update, and delete. The test removes its own documents from
+the target collection when it exits. Use the same command with the
+DocumentDB variables unset to test a disposable local FerretDB instance.
+
 [LocalStack's DocumentDB emulation](https://docs.localstack.cloud/aws/services/docdb/)
 uses MongoDB for storage. Use it for local connectivity and basic CRUD tests.
 For AWS-specific behavior, test against a live DocumentDB 8.0 cluster. Check

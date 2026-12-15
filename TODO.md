@@ -107,7 +107,8 @@ newest push, and the platforms each test image publishes from its registry.
   both retain the required-image error in the tested cases after root
   replacement and when a filter depends on a computed field.
   Extend atomic recording to the other backends and
-  verify Meteor reconnects on supported hosted backends.
+  verify Meteor reconnects on supported hosted backends. Run the documented
+  `./build.sh test-meteor` probe against a live Amazon DocumentDB 8.0 cluster.
 - **Hashed indexes:** SQLite maintains single-field and compound hashed
   indexes and uses them for eligible scalar equality and membership filters.
   Expand prefix planning beyond supported scalar equality and membership,

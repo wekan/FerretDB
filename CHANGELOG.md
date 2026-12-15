@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Allow the Meteor reconnect integration test to run against an Amazon
+  DocumentDB endpoint through a local FerretDB TLS proxy.
+
 - Add `--proxy-documentdb8` to convert BSON binary query vectors to numeric
   arrays while retaining the native Amazon DocumentDB 8.0 search stage.
 

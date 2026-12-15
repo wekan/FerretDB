@@ -8,6 +8,7 @@ import socket
 import sys
 import tempfile
 import uuid
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 
 class MongoProxy:
@@ -75,6 +76,38 @@ async def stop(process):
             await process.wait()
 
 
+def documentdb_target(uri, ca_file):
+    """Use the URI's database and authentication options on the local proxy."""
+    upstream = urlsplit(uri)
+    if (upstream.scheme != "mongodb" or not upstream.hostname or
+            "," in upstream.hostname or not upstream.path.startswith("/") or
+            len(upstream.path) < 2 or "/" in upstream.path[1:]):
+        raise ValueError("TEST_DOCUMENTDB_MONGO_URL must name one endpoint and a test database")
+    if not ca_file:
+        raise ValueError("TEST_DOCUMENTDB_CA_FILE is required with TEST_DOCUMENTDB_MONGO_URL")
+    host = upstream.hostname
+    if ":" in host:
+        host = f"[{host}]"
+    arguments = [
+        "--mode=proxy",
+        f"--proxy-addr={host}:{upstream.port or 27017}",
+        f"--proxy-tls-ca-file={ca_file}",
+    ]
+    userinfo, at, _ = upstream.netloc.rpartition("@")
+    settings = [
+        (key, value) for key, value in parse_qsl(upstream.query, keep_blank_values=True)
+        if not key.lower().startswith(("tls", "ssl"))
+        and key.lower() not in ("directconnection", "serverselectiontimeoutms")
+    ]
+    settings += [("directConnection", "true"), ("serverSelectionTimeoutMS", "5000")]
+
+    def connection_string(port):
+        return urlunsplit(("mongodb", f"{userinfo}{at}127.0.0.1:{port}",
+                           upstream.path, urlencode(settings), ""))
+
+    return arguments, connection_string
+
+
 async def run(binary, meteor, work):
     fixture = Path(__file__).resolve().parent
     app = work / "app"
@@ -83,25 +116,50 @@ async def run(binary, meteor, work):
     (config / "release").write_text("METEOR@3.6.3\n")
     (config / "packages").write_text("meteor-base\nmongo\necmascript\n")
     shutil.copyfile(fixture / "versions", config / "versions")
-    (app / "package.json").write_text('{"private":true}')
+    shutil.copyfile(fixture / "package.json", app / "package.json")
     server = app / "server"
     server.mkdir()
     shutil.copyfile(fixture / "observer.js", server / "observer.js")
 
     backend_port, app_port = free_port(), free_port()
-    postgres_url = os.environ.get("TEST_POSTGRESQL_URL")
-    if postgres_url:
+    run_id = uuid.uuid4().hex
+    backend_env = dict(os.environ)
+    documentdb_url = backend_env.pop("TEST_DOCUMENTDB_MONGO_URL", "")
+    ca_file = backend_env.pop("TEST_DOCUMENTDB_CA_FILE", "")
+    install = await asyncio.create_subprocess_exec(
+        meteor, "npm", "install", "--ignore-scripts", "--no-audit", "--no-fund",
+        cwd=app, env=backend_env,
+    )
+    try:
+        if await asyncio.wait_for(install.wait(), 180):
+            return 1
+    except asyncio.TimeoutError:
+        print("Meteor fixture dependency installation timed out", file=sys.stderr)
+        return 1
+    finally:
+        await stop(install)
+
+    postgres_url = backend_env.get("TEST_POSTGRESQL_URL")
+    if documentdb_url:
+        handler, connection_string = documentdb_target(documentdb_url, ca_file)
+    elif postgres_url:
         handler = ["--handler=postgresql"]
-        backend_env = {**os.environ, "FERRETDB_POSTGRESQL_URL": postgres_url}
+        backend_env["FERRETDB_POSTGRESQL_URL"] = postgres_url
     else:
         data = work / "database"
         data.mkdir()
         handler = ["--handler=sqlite", f"--sqlite-url=file:{data}/"]
-        backend_env = os.environ
+    if not documentdb_url:
+        handler.append("--repl-set-name=meteor-test")
+
+        def connection_string(port):
+            return (f"mongodb://127.0.0.1:{port}/meteor_test_{run_id}"
+                    "?directConnection=true&serverSelectionTimeoutMS=5000")
+
     database = await asyncio.create_subprocess_exec(
         binary, *handler,
         f"--state-dir={work}", f"--listen-addr=127.0.0.1:{backend_port}",
-        "--repl-set-name=meteor-test", "--debug-addr=-", "--log-level=error",
+        "--debug-addr=-", "--log-level=error",
         env=backend_env,
     )
     try:
@@ -124,14 +182,13 @@ async def run(binary, meteor, work):
         async with mongo_listener, control_listener:
             proxy_port = mongo_listener.sockets[0].getsockname()[1]
             control_port = control_listener.sockets[0].getsockname()[1]
-            name = "meteor_test_" + uuid.uuid4().hex
-            options = f"/{name}?directConnection=true&serverSelectionTimeoutMS=5000"
-            env = {**os.environ,
+            env = {**backend_env,
                    "ROOT_URL": f"http://127.0.0.1:{app_port}",
                    "PORT": str(app_port),
                    "BIND_IP": "127.0.0.1",
-                   "MONGO_URL": f"mongodb://127.0.0.1:{proxy_port}{options}",
-                   "DIRECT_MONGO_URL": f"mongodb://127.0.0.1:{backend_port}{options}",
+                   "MONGO_URL": connection_string(proxy_port),
+                   "DIRECT_MONGO_URL": connection_string(backend_port),
+                   "RECONNECT_RUN_ID": run_id,
                    "PROXY_CONTROL_URL": f"http://127.0.0.1:{control_port}",
                    "METEOR_REACTIVITY_ORDER": "changeStreams"}
             env.pop("MONGO_OPLOG_URL", None)
