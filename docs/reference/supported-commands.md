@@ -494,7 +494,7 @@ before any document matches.
 | `$last` (array operator)  | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1454) |
 | `$lastN`                  | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1467) |
 | `$let`                    | ✅     | Supported |
-| `$linearFill`             | ✅️     | In `$setWindowFields`. Accepts finite Decimal128 readings and sort keys, and preserves Decimal128 during interpolation. |
+| `$linearFill`             | ✅️     | In `$setWindowFields`. Accepts Decimal128 readings and sort keys. NaN and infinity follow BSON arithmetic during interpolation. |
 | `$literal`                | ✅     | Supported |
 | `$ln`                     | ✅     | Returns the natural logarithm. Zero and negative values raise an error. NaN propagates. Preserves Decimal128 results for decimal inputs. |
 | `$locf`                   | ✅️     | In `$setWindowFields` |

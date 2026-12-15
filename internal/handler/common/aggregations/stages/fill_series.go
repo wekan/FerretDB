@@ -47,11 +47,11 @@ func linearFillPositions(partition []*types.Document, key string) ([]linearFillP
 			return nil, fmt.Errorf("linear fill requires consistently numeric or date sort values")
 		}
 
-		position := seriesCoordinate(value)
-		if position == nil {
-			return nil, fmt.Errorf("linear fill requires finite numeric or date sort values")
+		if !date && !windowStatisticsNumeric(value) {
+			return nil, fmt.Errorf("linear fill requires numeric or date sort values")
 		}
-		if i != 0 && position.Cmp(positions[i-1].exact) == 0 {
+		position := seriesCoordinate(value)
+		if i != 0 && types.CompareForAggregation(value, positions[i-1].original) == types.Equal {
 			return nil, fmt.Errorf("linear fill requires unique sort values within each partition")
 		}
 		positions[i] = linearFillPosition{exact: position, original: value}
@@ -102,24 +102,24 @@ func fillSeries(ctx context.Context, values []any, positions []linearFillPositio
 			continue
 		}
 
-		rightValue, numeric := toFloat64(value)
-		rightDecimal, decimal := value.(types.Decimal128)
-		if !(numeric && !math.IsNaN(rightValue) && !math.IsInf(rightValue, 0) ||
-			decimal && !rightDecimal.IsNaN() && rightDecimal.IsInf() == 0) {
-			return fmt.Errorf("linear fill requires finite numeric values")
+		if !windowStatisticsNumeric(value) {
+			return fmt.Errorf("linear fill requires numeric values")
 		}
+		rightValue, _ := toFloat64(value)
 		if leftIndex != -1 && leftIndex+1 < i {
 			left, right := positions[leftIndex], positions[i]
-			decimalEndpoints := hasDecimalFillOperand(left.original) || hasDecimalFillOperand(right.original) ||
-				hasDecimalFillOperand(values[leftIndex]) || decimal
+			arithmeticEndpoints := left.needsArithmetic() || right.needsArithmetic() ||
+				needsFillArithmetic(values[leftIndex]) || needsFillArithmetic(value)
 			var span, fraction big.Rat
-			span.Sub(right.exact, left.exact)
+			if !arithmeticEndpoints {
+				span.Sub(right.exact, left.exact)
+			}
 			var slope any
 			for j := leftIndex + 1; j < i; j++ {
 				if err := ctx.Err(); err != nil {
 					return err
 				}
-				if decimalEndpoints || hasDecimalFillOperand(positions[j].original) {
+				if arithmeticEndpoints || positions[j].needsArithmetic() {
 					if slope == nil {
 						var err error
 						slope, err = fillSlope(left.original, right.original, values[leftIndex], value)
@@ -145,9 +145,19 @@ func fillSeries(ctx context.Context, values []any, positions []linearFillPositio
 	return nil
 }
 
-func hasDecimalFillOperand(value any) bool {
-	_, ok := value.(types.Decimal128)
-	return ok
+func (p linearFillPosition) needsArithmetic() bool {
+	return p.exact == nil || needsFillArithmetic(p.original)
+}
+
+func needsFillArithmetic(value any) bool {
+	switch value := value.(type) {
+	case types.Decimal128:
+		return true
+	case float64:
+		return math.IsNaN(value) || math.IsInf(value, 0)
+	default:
+		return false
+	}
 }
 
 func fillSlope(left, right, leftValue, rightValue any) (any, error) {

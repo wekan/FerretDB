@@ -1939,3 +1939,48 @@ func TestAggregateDecimalLinearFill(t *testing.T) {
 		require.Equal(t, want, rat)
 	}
 }
+
+func TestAggregateNonFiniteLinearFill(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	decimal := func(value string) primitive.Decimal128 {
+		d, err := primitive.ParseDecimal128(value)
+		require.NoError(t, err)
+		return d
+	}
+	_, err := collection.InsertMany(ctx, []any{
+		bson.M{"_id": 0, "part": 0, "x": 0, "v": math.Inf(1)},
+		bson.M{"_id": 1, "part": 0, "x": 1},
+		bson.M{"_id": 2, "part": 0, "x": 2, "v": 4},
+		bson.M{"_id": 3, "part": 1, "x": 0, "v": decimal("1")},
+		bson.M{"_id": 4, "part": 1, "x": 1, "v": nil},
+		bson.M{"_id": 5, "part": 1, "x": 2, "v": decimal("Infinity")},
+		bson.M{"_id": 6, "part": 2, "x": math.Inf(-1), "v": 2},
+		bson.M{"_id": 7, "part": 2, "x": 0},
+		bson.M{"_id": 8, "part": 2, "x": math.Inf(1), "v": 8},
+		bson.M{"_id": 9, "part": 3, "x": 0, "v": decimal("NaN")},
+		bson.M{"_id": 10, "part": 3, "x": 1},
+		bson.M{"_id": 11, "part": 3, "x": 2, "v": 3},
+	})
+	require.NoError(t, err)
+	cursor, err := collection.Aggregate(ctx, bson.A{
+		bson.M{"$setWindowFields": bson.M{"partitionBy": "$part", "sortBy": bson.D{{"x", 1}}, "output": bson.M{
+			"windowValue": bson.M{"$linearFill": "$v"},
+		}}},
+		bson.M{"$fill": bson.M{"partitionBy": "$part", "sortBy": bson.D{{"x", 1}}, "output": bson.M{"v": bson.M{"method": "linear"}}}},
+		bson.M{"$sort": bson.M{"_id": 1}},
+	})
+	require.NoError(t, err)
+	defer cursor.Close(ctx)
+	var rows []bson.M
+	require.NoError(t, cursor.All(ctx, &rows))
+	require.Len(t, rows, 12)
+	for _, key := range []string{"windowValue", "v"} {
+		require.Equal(t, math.Inf(1), rows[0][key])
+		require.True(t, math.IsNaN(rows[1][key].(float64)))
+		require.Equal(t, decimal("Infinity"), rows[4][key])
+		require.True(t, math.IsNaN(rows[7][key].(float64)))
+		require.True(t, rows[9][key].(primitive.Decimal128).IsNaN())
+		require.True(t, rows[10][key].(primitive.Decimal128).IsNaN())
+	}
+}
