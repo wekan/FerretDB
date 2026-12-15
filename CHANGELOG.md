@@ -6,6 +6,12 @@
 
 ### Added
 
+- **Support PCRE whitespace escapes in regex patterns.** Use `\h` and
+  `\v` for horizontal and vertical whitespace, or `\H` and `\V` for
+  their complements. They work in query filters and aggregation regex
+  expressions, including inside character classes.
+  by @xet7. Thanks to xet7.
+
 - **Support inline `xx` regex mode.** This mode also ignores unescaped
   spaces and tabs inside character classes. It can be scoped to a group
   and disabled with `(?-x)`.

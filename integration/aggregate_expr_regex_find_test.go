@@ -88,6 +88,15 @@ func TestRegexExtendedOption(t *testing.T) {
 		miss    string
 		options string
 	}{
+		{"HorizontalWhitespace", `^\h+\z`, " ᠎ 　", " \n", ""},
+		{"VerticalWhitespace", `^\v+\z`, "\r\n\u0085\u2028\u2029", " ", ""},
+		{"NonHorizontalWhitespace", `^\H+\z`, "a\n😀", "a\t😀", ""},
+		{"NonVerticalWhitespace", `^\V+\z`, "a\t😀", "a\r😀", ""},
+		{"WhitespaceInClass", `^[\h\v#]+\z`, " #\n", "a", ""},
+		{"ComplementInClass", `^[\H ]+\z`, "a 😀", "a ", ""},
+		{"NegatedClass", `(?xx)^[ ^ \V ]+\z`, "\f\u2028", "\t", ""},
+		{"QuotedWhitespaceEscape", `^\Q\h\E\z`, `\h`, " ", ""},
+		{"EscapedBackslash", `^\\v\z`, `\v`, "\v", ""},
 		{"Comments", "^ a # a comment with [\n b $", "ab", "a b", "x"},
 		{"EscapedCharacters", `^ a\ \# b $`, "a #b", "ab", "x"},
 		{"CharacterClass", `^ [ #] [[:digit:] #] $`, " #", " a", "x"},

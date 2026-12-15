@@ -86,8 +86,9 @@ func (r Regex) Compile() (*regexp.Regexp, error) {
 	}
 
 	expr := r.Pattern
-	if extended != regexLiteralWhitespace || (strings.Contains(expr, "(?") && strings.ContainsRune(expr, 'x')) {
-		expr = rewriteExtendedRegex(expr, extended)
+	if extended != regexLiteralWhitespace || strings.ContainsRune(expr, '\\') ||
+		(strings.Contains(expr, "(?") && strings.ContainsRune(expr, 'x')) {
+		expr = rewriteRegexPattern(expr, extended)
 	}
 	if opts != "" {
 		expr = "(?" + opts + ")" + expr
@@ -131,9 +132,9 @@ func (r Regex) Compile() (*regexp.Regexp, error) {
 	return nil, lazyerrors.Error(err)
 }
 
-// rewriteExtendedRegex applies the configured mode and tracks inline option
-// changes until the enclosing group ends.
-func rewriteExtendedRegex(pattern string, extended extendedRegexMode) string {
+// rewriteRegexPattern translates PCRE whitespace escapes and applies inline
+// extended modes until the enclosing group ends.
+func rewriteRegexPattern(pattern string, extended extendedRegexMode) string {
 	var result strings.Builder
 	var groupModes []extendedRegexMode
 	inClass, classStart, classNegated, quoted := false, false, false, false
@@ -149,7 +150,14 @@ func rewriteExtendedRegex(pattern string, extended extendedRegexMode) string {
 			}
 
 		case c == '\\' && i+1 < len(pattern):
-			result.WriteString(pattern[i : i+2])
+			class := pcreWhitespaceClass(pattern[i+1])
+			if class == "" {
+				result.WriteString(pattern[i : i+2])
+			} else if inClass {
+				result.WriteString(class)
+			} else {
+				result.WriteString("[" + class + "]")
+			}
 			i++
 			quoted = pattern[i] == 'Q'
 			classStart = false
@@ -213,6 +221,24 @@ func rewriteExtendedRegex(pattern string, extended extendedRegexMode) string {
 		}
 	}
 	return result.String()
+}
+
+// pcreWhitespaceClass returns the character ranges for a PCRE whitespace
+// escape. Uppercase escapes use the complementary ranges so they also work
+// when embedded inside another character class.
+func pcreWhitespaceClass(escape byte) string {
+	switch escape {
+	case 'h':
+		return `\x09\x20\x{00a0}\x{1680}\x{180e}\x{2000}-\x{200a}\x{202f}\x{205f}\x{3000}`
+	case 'H':
+		return `\x00-\x08\x0a-\x1f\x21-\x{009f}\x{00a1}-\x{167f}\x{1681}-\x{180d}\x{180f}-\x{1fff}\x{200b}-\x{202e}\x{2030}-\x{205e}\x{2060}-\x{2fff}\x{3001}-\x{10ffff}`
+	case 'v':
+		return `\x0a-\x0d\x{0085}\x{2028}-\x{2029}`
+	case 'V':
+		return `\x00-\x09\x0e-\x{0084}\x{0086}-\x{2027}\x{202a}-\x{10ffff}`
+	default:
+		return ""
+	}
 }
 
 // extendedRegexOptions consumes an inline option group containing x. It
