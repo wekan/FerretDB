@@ -17,7 +17,7 @@ newest push, and the platforms each test image publishes from its registry.
 - **Large graph traversals:** add spill-to-disk execution for `$graphLookup`
   and verify it against MongoDB. The current implementation indexes the
   foreign collection in memory.
-- **Native change stream parity:** SQLite supports collection-level
+- **Native change stream parity:** SQLite and PostgreSQL support collection-level
   streams for existing collections with filtering and durable resumption.
   Add database and deployment streams, watches opened before collection
   creation, DDL and invalidate events, oversized event fragments, and

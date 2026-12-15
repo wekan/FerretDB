@@ -180,7 +180,7 @@ for `$geoNear` to recognize them.
 
 ## Change streams
 
-On SQLite, open a MongoDB-compatible change stream on an existing collection
+On SQLite and PostgreSQL, open a MongoDB-compatible change stream on an existing collection
 using `watch()` or a pipeline that starts with `$changeStream`. The stage
 delivers committed inserts, operator updates, replacements and deletes.
 Use post-batch or event resume tokens to resume on a new connection.
@@ -205,7 +205,7 @@ collection incarnation. `startAtOperationTime` selects events at or after
 a timestamp, such as a prior event's `clusterTime`. Use one starting option
 per stream.
 
-Opening the first watch enables SQLite recording for the collection.
+Opening the first watch enables recording for the collection.
 Triggers persist mutation images in the same transaction as the write, so
 a rollback leaves neither a document change nor an event. The journal
 retains at most 10,000 events per collection and prunes old records at a
@@ -214,7 +214,17 @@ older than retained history returns `ChangeStreamHistoryLost`. Dropping
 or renaming a watched collection ends the old stream with that error.
 The stream polls the journal when waiting for a `getMore` batch.
 
-The SQLite integration suite verifies Go driver reconnect and token replay.
+The SQLite and PostgreSQL integration suites verify Go driver reconnect and
+token replay. To run the PostgreSQL case against a dedicated test database:
+
+```sh
+TEST_POSTGRESQL_URL='postgresql://user:password@localhost/ferretdb_test' \
+  ./build.sh test-one '^TestAggregateChangeStream$' seq
+```
+
+The PostgreSQL role must own the collection tables so FerretDB can install the
+recording triggers. Writes to a watched PostgreSQL collection serialize on
+its journal to preserve event order. YugabyteDB change streams remain pending.
 Live Meteor reconnects, watches opened before collection creation, database
 and deployment watches, DDL events, and oversized event fragmentation remain
 pending. The split-large-event stage accepts ordinary events and reports an

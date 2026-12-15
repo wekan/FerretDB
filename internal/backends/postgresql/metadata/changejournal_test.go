@@ -1,0 +1,134 @@
+// Copyright 2021 FerretDB Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package metadata
+
+import (
+	"fmt"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/stretchr/testify/require"
+
+	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/clientconn/conninfo"
+	"github.com/FerretDB/FerretDB/internal/handler/sjson"
+	"github.com/FerretDB/FerretDB/internal/types"
+	"github.com/FerretDB/FerretDB/internal/util/state"
+	"github.com/FerretDB/FerretDB/internal/util/testutil"
+)
+
+func TestChangeJournalTransactions(t *testing.T) {
+	t.Parallel()
+	ctx := conninfo.Ctx(testutil.Ctx(t), conninfo.New())
+	uri := testutil.TestPostgreSQLURI(t, ctx, os.Getenv("TEST_POSTGRESQL_URL"))
+	sp, err := state.NewProvider("")
+	require.NoError(t, err)
+	r, err := NewRegistry(uri, 100, testutil.Logger(t), sp)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		if r != nil {
+			r.Close()
+		}
+	})
+
+	dbName, name := "journal_test", "items"
+	p, err := r.DatabaseGetOrCreate(ctx, dbName)
+	require.NoError(t, err)
+	_, err = r.CollectionCreate(ctx, &CollectionCreateParams{DBName: dbName, Name: name})
+	require.NoError(t, err)
+	c, err := r.CollectionGet(ctx, dbName, name)
+	require.NoError(t, err)
+	j, err := r.OpenChangeJournal(ctx, dbName, name)
+	require.NoError(t, err)
+	require.Zero(t, j.Position())
+
+	q := fmt.Sprintf("INSERT INTO %s (%s) VALUES ($1)",
+		pgx.Identifier{dbName, c.TableName}.Sanitize(), DefaultColumn)
+	document := func(id int32) []byte {
+		t.Helper()
+		d, err := types.NewDocument("_id", id)
+		require.NoError(t, err)
+		data, err := sjson.Marshal(d)
+		require.NoError(t, err)
+		return data
+	}
+	tx, err := p.Begin(ctx)
+	require.NoError(t, err)
+	defer tx.Rollback(ctx)
+	_, err = tx.Exec(ctx, q, document(1))
+	require.NoError(t, err)
+	batch, err := j.Read(ctx, 0, 10)
+	require.NoError(t, err)
+	require.Empty(t, batch.Records, "uncommitted writes are invisible")
+	require.NoError(t, tx.Rollback(ctx))
+
+	first, err := p.Begin(ctx)
+	require.NoError(t, err)
+	defer first.Rollback(ctx)
+	_, err = first.Exec(ctx, q, document(2))
+	require.NoError(t, err)
+	secondDoc := document(3)
+	secondConn, err := p.Acquire(ctx)
+	require.NoError(t, err)
+	secondPID := secondConn.Conn().PgConn().PID()
+	second := make(chan error, 1)
+	go func() {
+		defer secondConn.Release()
+		_, err := secondConn.Exec(ctx, q, secondDoc)
+		second <- err
+	}()
+	require.Eventually(t, func() bool {
+		var blocked bool
+		err := p.QueryRow(ctx, "SELECT cardinality(pg_blocking_pids($1)) > 0", int32(secondPID)).Scan(&blocked)
+		return err == nil && blocked
+	}, 5*time.Second, 10*time.Millisecond, "second writer waits for the first transaction")
+
+	require.NoError(t, first.Commit(ctx))
+	require.NoError(t, <-second)
+
+	batch, err = j.Read(ctx, 0, 10)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, batch.Earliest)
+	require.EqualValues(t, 2, batch.Latest)
+	require.Len(t, batch.Records, 2)
+	for i, record := range batch.Records {
+		require.EqualValues(t, i+1, record.Sequence)
+		id, err := record.After.Get("_id")
+		require.NoError(t, err)
+		require.EqualValues(t, i+2, id)
+	}
+
+	// Reopening the registry loads collection metadata and reads persisted events.
+	r.Close()
+	r = nil
+	r2, err := NewRegistry(uri, 100, testutil.Logger(t), sp)
+	require.NoError(t, err)
+	defer r2.Close()
+	resumed, err := r2.OpenChangeJournal(ctx, dbName, name)
+	require.NoError(t, err)
+	require.Equal(t, j.CollectionID(), resumed.CollectionID())
+	require.EqualValues(t, 2, resumed.Position())
+	page, err := resumed.Read(ctx, 1, 1)
+	require.NoError(t, err)
+	require.Len(t, page.Records, 1)
+	require.Equal(t, batch.Records[1], page.Records[0])
+	dropped, err := r2.CollectionDrop(ctx, dbName, name)
+	require.NoError(t, err)
+	require.True(t, dropped)
+	_, err = resumed.Read(ctx, 2, 1)
+	require.ErrorIs(t, err, backends.ErrChangeJournalInvalidated)
+}

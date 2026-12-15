@@ -689,24 +689,26 @@ func (r *Registry) collectionDrop(ctx context.Context, p *pgxpool.Pool, dbName, 
 		return false, lazyerrors.Error(err)
 	}
 
-	// TODO https://github.com/FerretDB/FerretDB/issues/811
-	q := fmt.Sprintf(
-		`DROP TABLE %s CASCADE`,
-		pgx.Identifier{dbName, c.TableName}.Sanitize(),
-	)
-
-	if _, err = p.Exec(ctx, q); err != nil {
-		return false, lazyerrors.Error(err)
-	}
-
-	q = fmt.Sprintf(
-		`DELETE FROM %s WHERE %s IN ($1)`,
-		pgx.Identifier{dbName, metadataTableName}.Sanitize(),
-		IDColumn,
-	)
-
-	if _, err := p.Exec(ctx, q, arg); err != nil {
-		// the table has been dropped but metadata related to the table is out of sync
+	source := pgx.Identifier{dbName, c.TableName}.Sanitize()
+	err = pool.InTransaction(ctx, p, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "DROP TABLE "+source+" CASCADE"); err != nil {
+			return err
+		}
+		if c.UUID != "" && !r.yugabyteDB {
+			journal := changeJournalName(dbName, c.UUID)
+			if _, err := tx.Exec(ctx, "DROP FUNCTION IF EXISTS "+journal+"()"); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, "DROP TABLE IF EXISTS "+journal); err != nil {
+				return err
+			}
+		}
+		q := fmt.Sprintf("DELETE FROM %s WHERE %s IN ($1)",
+			pgx.Identifier{dbName, metadataTableName}.Sanitize(), IDColumn)
+		_, err := tx.Exec(ctx, q, arg)
+		return err
+	})
+	if err != nil {
 		return false, lazyerrors.Error(err)
 	}
 

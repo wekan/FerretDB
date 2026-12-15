@@ -1,0 +1,229 @@
+// Copyright 2021 FerretDB Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package metadata
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgerrcode"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/backends/postgresql/metadata/pool"
+	"github.com/FerretDB/FerretDB/internal/handler/sjson"
+)
+
+func changeJournalName(dbName, id string) string {
+	return pgx.Identifier{dbName, "_ferretdb_changes_" + strings.ReplaceAll(id, "-", "")}.Sanitize()
+}
+
+// OpenChangeJournal enables collection change recording and reads its starting position.
+func (r *Registry) OpenChangeJournal(ctx context.Context, dbName, name string) (backends.ChangeJournal, error) {
+	p, err := r.getPool(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if r.YugabyteDB() {
+		return nil, backends.ErrChangeJournalUnsupported
+	}
+
+	r.rw.Lock()
+	defer r.rw.Unlock()
+	c := r.collectionGet(dbName, name)
+	if c == nil {
+		return nil, nil
+	}
+
+	legacy := c.UUID == ""
+	if legacy {
+		c.UUID = uuid.NewString()
+	}
+
+	j := &changeJournal{registry: r, pool: p, dbName: dbName, name: name, id: c.UUID}
+	j.table = changeJournalName(dbName, j.id)
+	source := pgx.Identifier{dbName, c.TableName}.Sanitize()
+
+	err = pool.InTransaction(ctx, p, func(tx pgx.Tx) error {
+		// Lock out writers while installing the trigger and obtaining the initial sequence.
+		if _, err := tx.Exec(ctx, "LOCK TABLE "+source+" IN SHARE ROW EXCLUSIVE MODE"); err != nil {
+			return err
+		}
+		var installed bool
+		if err := tx.QueryRow(ctx, "SELECT to_regclass($1) IS NOT NULL", j.table).Scan(&installed); err != nil {
+			return err
+		}
+		if !installed {
+			if err := j.install(ctx, tx, source); err != nil {
+				return err
+			}
+		}
+		if legacy {
+			doc, err := sjson.Marshal(c.marshal())
+			if err != nil {
+				return err
+			}
+			id, err := sjson.MarshalSingleValue(c.Name)
+			if err != nil {
+				return err
+			}
+			q := fmt.Sprintf("UPDATE %s SET %s = $1 WHERE %s = $2",
+				pgx.Identifier{dbName, metadataTableName}.Sanitize(), DefaultColumn, IDColumn)
+			if _, err := tx.Exec(ctx, q, doc, id); err != nil {
+				return err
+			}
+		}
+		return tx.QueryRow(ctx, "SELECT total FROM "+j.table+" WHERE seq = 0").Scan(&j.position)
+	})
+	if err != nil {
+		return nil, err
+	}
+	if legacy {
+		r.colls[dbName][name] = c
+	}
+	return j, nil
+}
+
+type changeJournal struct {
+	registry                *Registry
+	pool                    *pgxpool.Pool
+	dbName, name, id, table string
+	position                int64
+}
+
+func (j *changeJournal) CollectionID() string { return j.id }
+func (j *changeJournal) Position() int64      { return j.position }
+
+func (j *changeJournal) install(ctx context.Context, tx pgx.Tx, source string) error {
+	body := fmt.Sprintf(`
+DECLARE
+    before_doc jsonb;
+    after_doc jsonb;
+    op text := lower(TG_OP);
+    event_seq bigint;
+    event_bytes bigint;
+    cumulative_bytes bigint;
+    event_time timestamptz;
+BEGIN
+    IF TG_LEVEL = 'STATEMENT' THEN
+     PERFORM seq FROM %[1]s WHERE seq = 0 FOR UPDATE;
+     RETURN NULL;
+    END IF;
+    IF TG_OP <> 'INSERT' THEN before_doc := OLD.%[2]s; END IF;
+    IF TG_OP <> 'DELETE' THEN after_doc := NEW.%[2]s; END IF;
+    IF TG_OP = 'UPDATE' THEN
+     IF before_doc IS NOT DISTINCT FROM after_doc THEN RETURN NULL; END IF;
+     IF current_setting('ferretdb.change_replacement', true) = 'on' THEN op := 'replace'; END IF;
+    END IF;
+    event_bytes := coalesce(octet_length(before_doc::text), 0) + coalesce(octet_length(after_doc::text), 0);
+
+    UPDATE %[1]s SET total = total + 1, bytes = bytes + event_bytes,
+     wall_time = greatest(wall_time, clock_timestamp()) WHERE seq = 0
+     RETURNING total, bytes, wall_time INTO event_seq, cumulative_bytes, event_time;
+
+    INSERT INTO %[1]s VALUES (event_seq, event_seq, cumulative_bytes, event_time, op, before_doc, after_doc);
+    DELETE FROM %[1]s WHERE seq > 0 AND seq < event_seq AND
+     (seq <= event_seq - 10000 OR bytes <= cumulative_bytes - 67108864);
+    RETURN NULL;
+END;
+`, j.table, DefaultColumn)
+	statements := []string{
+		"CREATE TABLE " + j.table + ` (
+   seq bigint PRIMARY KEY, total bigint NOT NULL, bytes bigint NOT NULL, wall_time timestamptz NOT NULL,
+   operation text, before_image jsonb, after_image jsonb
+  )`,
+		"INSERT INTO " + j.table + " (seq, total, bytes, wall_time) VALUES (0, 0, 0, '-infinity')",
+		"CREATE FUNCTION " + j.table + "() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog AS " + quoteString(body),
+		"CREATE INDEX ON " + j.table + " (bytes) WHERE seq > 0",
+		"CREATE TRIGGER _ferretdb_changes_lock BEFORE INSERT OR UPDATE OR DELETE ON " + source +
+			" FOR EACH STATEMENT EXECUTE FUNCTION " + j.table + "()",
+		"CREATE TRIGGER _ferretdb_changes AFTER INSERT OR UPDATE OR DELETE ON " + source +
+			" FOR EACH ROW EXECUTE FUNCTION " + j.table + "()",
+	}
+
+	// Lock the head before touching document rows to keep concurrent writers
+	// in commit order without introducing a lock inversion during multi-row writes.
+	for _, statement := range statements {
+		if _, err := tx.Exec(ctx, statement); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (j *changeJournal) Read(ctx context.Context, sequence int64, limit int) (backends.ChangeBatch, error) {
+	j.registry.rw.RLock()
+	defer j.registry.rw.RUnlock()
+	c := j.registry.collectionGet(j.dbName, j.name)
+	if c == nil || c.UUID != j.id {
+		return backends.ChangeBatch{}, backends.ErrChangeJournalInvalidated
+	}
+
+	// Read the bounds and the limited page in a single statement snapshot.
+	q := fmt.Sprintf(`SELECT bounds.earliest, head.total, events.seq, events.wall_time,
+  events.operation, events.before_image, events.after_image
+  FROM %[1]s AS head
+  CROSS JOIN (SELECT coalesce(min(seq), 0) AS earliest FROM %[1]s WHERE seq > 0) AS bounds
+  LEFT JOIN LATERAL (
+   SELECT seq, wall_time, operation, before_image, after_image FROM %[1]s
+   WHERE seq > $1 AND seq > 0 ORDER BY seq LIMIT $2
+  ) AS events ON true
+  WHERE head.seq = 0 ORDER BY events.seq`, j.table)
+	rows, err := j.pool.Query(ctx, q, sequence, limit)
+	if err != nil {
+		return backends.ChangeBatch{}, changeReadError(err)
+	}
+	defer rows.Close()
+	var batch backends.ChangeBatch
+	for rows.Next() {
+		var seq *int64
+		var op *string
+		var before, after []byte
+		var record backends.ChangeRecord
+		wallTime := &record.WallTime
+		if err := rows.Scan(&batch.Earliest, &batch.Latest, &seq, &wallTime, &op, &before, &after); err != nil {
+			return backends.ChangeBatch{}, err
+		}
+		if seq == nil {
+			continue
+		}
+		record.Sequence, record.Operation = *seq, *op
+		if before != nil {
+			if record.Before, err = sjson.Unmarshal(before); err != nil {
+				return backends.ChangeBatch{}, err
+			}
+		}
+		if after != nil {
+			if record.After, err = sjson.Unmarshal(after); err != nil {
+				return backends.ChangeBatch{}, err
+			}
+		}
+		batch.Records = append(batch.Records, record)
+	}
+	return batch, changeReadError(rows.Err())
+}
+
+func changeReadError(err error) error {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == pgerrcode.UndefinedTable {
+		return backends.ErrChangeJournalInvalidated
+	}
+	return err
+}

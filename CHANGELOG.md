@@ -6,6 +6,11 @@
 
 ### New Features 🎉
 
+- **Open collection change streams on PostgreSQL.** Record committed inserts,
+  updates, replacements and deletes in the transaction that changes the
+  document. Resume from retained history across connections.
+  by @xet7. Thanks to xet7.
+
 - **Open collection change streams on SQLite.** Deliver insert, update,
   replace and delete events with retained history, resume tokens and
   `getMore`. by @xet7. Thanks to xet7.

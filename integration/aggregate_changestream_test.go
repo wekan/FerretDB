@@ -30,8 +30,8 @@ import (
 
 func TestAggregateChangeStream(t *testing.T) {
 	t.Parallel()
-	if !setup.IsSQLite(t) {
-		t.Skip("local change streams currently require SQLite")
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) {
+		t.Skip("local change streams require SQLite or PostgreSQL")
 	}
 	env := setup.SetupWithOpts(t, nil)
 	ctx, cancel := context.WithTimeout(env.Ctx, 15*time.Second)

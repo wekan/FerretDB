@@ -50,6 +50,11 @@ func newCollection(r *metadata.Registry, dbName, name string) backends.Collectio
 	})
 }
 
+// OpenChangeJournal implements backends.ChangeJournalCollection.
+func (c *collection) OpenChangeJournal(ctx context.Context) (backends.ChangeJournal, error) {
+	return c.r.OpenChangeJournal(ctx, c.dbName, c.name)
+}
+
 // Query implements backends.Collection interface.
 func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*backends.QueryResult, error) {
 	p, err := c.r.DatabaseGetExisting(ctx, c.dbName)
@@ -245,6 +250,12 @@ func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllPa
 	)
 
 	err = pool.InTransaction(ctx, p, func(tx pgx.Tx) error {
+		if params.Replacement {
+			if _, err := tx.Exec(ctx, "SELECT set_config('ferretdb.change_replacement', 'on', true)"); err != nil {
+				return lazyerrors.Error(err)
+			}
+		}
+
 		for _, doc := range params.Docs {
 			var b []byte
 			if b, err = sjson.Marshal(doc); err != nil {

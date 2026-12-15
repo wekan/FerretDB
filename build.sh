@@ -479,7 +479,7 @@ act_dist() {
 # number of parallel test workers; override with TEST_PARALLEL.
 cpu_count() { nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4; }
 
-# Integration tests run in-process against the SQLite backend.
+# Integration tests use SQLite by default. Set TEST_POSTGRESQL_URL to use a dedicated PostgreSQL database.
 # -target-tls is REQUIRED (otherwise the client hits SCRAM auth with no
 # credentials and the run hangs). Certs live in build/certs/.
 #
@@ -490,11 +490,15 @@ run_integration() {
   go_env
   local runexpr="${1:-}"
   local mode="${2:-par}"
-  rm -rf "$SQLITE_TEST_DIR"; mkdir -p "$SQLITE_TEST_DIR"
-  local args=(test -count=1 -timeout=600s
-    -target-backend=ferretdb-sqlite
-    -sqlite-url="file:../tmp/sqlite-tests/"
-    -target-tls)
+  local backend=SQLite
+  local args=(test -count=1 -timeout=600s -target-tls)
+  if [ -n "${TEST_POSTGRESQL_URL:-}" ]; then
+    backend=PostgreSQL
+    args+=(-target-backend=ferretdb-postgresql -postgresql-url="$TEST_POSTGRESQL_URL")
+  else
+    rm -rf "$SQLITE_TEST_DIR"; mkdir -p "$SQLITE_TEST_DIR"
+    args+=(-target-backend=ferretdb-sqlite -sqlite-url="file:../tmp/sqlite-tests/")
+  fi
   local desc
   case "$mode" in
     seq)
@@ -510,7 +514,7 @@ run_integration() {
   if [ -n "$runexpr" ]; then
     args+=(-run "$runexpr" -v)
   fi
-  info "Running integration tests (SQLite, in-process, TLS, ${desc})${runexpr:+ matching '$runexpr'} ..."
+  info "Running integration tests ($backend, in-process, TLS, ${desc})${runexpr:+ matching '$runexpr'} ..."
   ( cd integration && go "${args[@]}" . )
 }
 
@@ -530,7 +534,10 @@ act_unit() {
   # tests require (e.g. TestCheckError asserts debugbuild.Enabled); it is the tag
   # FerretDB's own `task test-unit` builds with.
   info "Running unit tests (./internal/... ./cmd/..., -tags ferretdb_debug) ..."
-  go test -count=1 -short -tags=ferretdb_debug ./internal/... ./cmd/...
+  go test -count=1 -short -tags=ferretdb_debug ./internal/... ./cmd/... || return
+  if [ -n "${TEST_POSTGRESQL_URL:-}" ]; then
+    go test -count=1 -tags=ferretdb_debug -run '^TestChangeJournalTransactions$' ./internal/backends/postgresql/metadata
+  fi
 }
 
 # act_test_all — every FerretDB test there is, SEQUENTIALLY, in one go.
