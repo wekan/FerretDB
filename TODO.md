@@ -9,8 +9,8 @@ newest push, and the platforms each test image publishes from its registry.
 
 ## MongoDB compatibility
 
-- **Lookup equality parity:** verify empty local arrays and null matching when
-  only some elements in a foreign dotted path lack the join field.
+- **Lookup equality parity:** verify empty local arrays and numeric segments
+  in dotted join paths.
 
 - **Expression parity:** extend constant folding beyond the supported
   arithmetic, trigonometric, comparison, string, type, size and conversion

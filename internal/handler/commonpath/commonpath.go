@@ -40,6 +40,10 @@ type FindValuesOpts struct {
 	//  - with FindArrayIndex false, it returns empty array.
 	// If `v` is not an array, FindArrayIndex has no impact.
 	FindArrayIndex bool
+	// IncludeMissingAsNull retains missing fields in document branches and
+	// paths blocked by scalar fields. Arrays with no traversable branches
+	// contribute no values.
+	IncludeMissingAsNull bool
 }
 
 // FindValues returns values by path, looking up into arrays.
@@ -66,7 +70,10 @@ func FindValues(doc *types.Document, path types.Path, opts *FindValuesOpts) ([]a
 			case *types.Document:
 				v, _ := next.Get(e)
 				if v == nil {
-					continue
+					if !opts.IncludeMissingAsNull {
+						continue
+					}
+					v = types.Null
 				}
 
 				values = append(values, v)
@@ -81,7 +88,7 @@ func FindValues(doc *types.Document, path types.Path, opts *FindValuesOpts) ([]a
 				}
 
 				if opts.FindArrayDocuments {
-					res, err := lookupArrayDocuments(next, e)
+					res, err := lookupArrayDocuments(next, e, opts.IncludeMissingAsNull)
 					if err != nil {
 						return nil, lazyerrors.Error(err)
 					}
@@ -90,7 +97,9 @@ func FindValues(doc *types.Document, path types.Path, opts *FindValuesOpts) ([]a
 				}
 
 			default:
-				// path does not exist in scalar values, nothing to do
+				if opts.IncludeMissingAsNull {
+					values = append(values, types.Null)
+				}
 			}
 		}
 
@@ -119,8 +128,8 @@ func findArrayIndex(array *types.Array, index string) (any, error) {
 
 // lookupArrayDocuments returns values for the given key in array's document.
 //
-// Non-document array values, documents without that key, etc. are skipped.
-func lookupArrayDocuments(array *types.Array, documentKey string) ([]any, error) {
+// Non-document array elements are skipped. Missing document fields can contribute null.
+func lookupArrayDocuments(array *types.Array, documentKey string, includeMissingAsNull bool) ([]any, error) {
 	iter := array.Iterator()
 	defer iter.Close()
 
@@ -143,6 +152,8 @@ func lookupArrayDocuments(array *types.Array, documentKey string) ([]any, error)
 
 		if v, _ = doc.Get(documentKey); v != nil {
 			res = append(res, v)
+		} else if includeMissingAsNull {
+			res = append(res, types.Null)
 		}
 	}
 

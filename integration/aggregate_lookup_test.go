@@ -935,3 +935,43 @@ func TestAggregateLookupNestedArrayKeys(t *testing.T) {
 		require.ElementsMatch(t, []string{"whole", "element", "dotted"}, got[0].IDs, "with pipeline %t", withPipeline)
 	}
 }
+
+// TestAggregateLookupDottedNullKeys checks null equality through foreign arrays.
+func TestAggregateLookupDottedNullKeys(t *testing.T) {
+	t.Parallel()
+
+	ctx, local := setup.Setup(t)
+	foreign := local.Database().Collection("foreign_" + local.Name())
+	_, err := local.InsertOne(ctx, bson.D{{"_id", "local"}, {"key", nil}})
+	require.NoError(t, err)
+	_, err = foreign.InsertMany(ctx, []any{
+		bson.D{{"_id", "mixed"}, {"meta", bson.A{bson.D{{"key", "x"}}, bson.D{{"other", 1}}}}},
+		bson.D{{"_id", "explicit"}, {"meta", bson.A{bson.D{{"key", nil}}, bson.D{{"key", "x"}}}}},
+		bson.D{{"_id", "present"}, {"meta", bson.A{bson.D{{"key", "x"}}}}},
+		bson.D{{"_id", "missing"}},
+		bson.D{{"_id", "empty"}, {"meta", bson.A{}}},
+		bson.D{{"_id", "scalarArray"}, {"meta", bson.A{"x"}}},
+		bson.D{{"_id", "scalarParent"}, {"meta", "x"}},
+		bson.D{{"_id", "mixedScalar"}, {"meta", bson.A{"x", bson.D{{"key", "x"}}}}},
+	})
+	require.NoError(t, err)
+
+	for _, withPipeline := range []bool{false, true} {
+		lookup := bson.D{
+			{"from", foreign.Name()}, {"localField", "key"}, {"foreignField", "meta.key"}, {"as", "matches"},
+		}
+		if withPipeline {
+			lookup = append(lookup, bson.E{Key: "pipeline", Value: bson.A{}})
+		}
+		cursor, err := local.Aggregate(ctx, bson.A{
+			bson.D{{"$lookup", lookup}},
+			bson.D{{"$project", bson.D{{"ids", "$matches._id"}}}},
+		})
+		require.NoError(t, err)
+
+		var got []struct{ IDs []string }
+		require.NoError(t, cursor.All(ctx, &got))
+		require.Len(t, got, 1)
+		require.ElementsMatch(t, []string{"mixed", "explicit", "missing", "scalarParent"}, got[0].IDs, "with pipeline %t", withPipeline)
+	}
+}

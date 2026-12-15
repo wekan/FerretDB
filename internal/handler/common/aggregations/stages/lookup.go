@@ -253,7 +253,7 @@ func (l *Lookup) lookupKeyFilter(input []*types.Document) *types.Document {
 }
 
 // lookupPathValues resolves terminal values without unwinding terminal arrays.
-func lookupPathValues(doc *types.Document, field string) []any {
+func lookupPathValues(doc *types.Document, field string, includeMissingAsNull bool) []any {
 	path, err := types.NewPathFromString(field)
 	if err != nil {
 		return nil
@@ -261,14 +261,18 @@ func lookupPathValues(doc *types.Document, field string) []any {
 	if !strings.Contains(field, ".") {
 		v, err := doc.GetByPath(path)
 		if err != nil {
-			return nil
+			if !includeMissingAsNull {
+				return nil
+			}
+			v = types.Null
 		}
 		return []any{v}
 	}
 
 	values, err := commonpath.FindValues(doc, path, &commonpath.FindValuesOpts{
-		FindArrayDocuments: true,
-		FindArrayIndex:     true,
+		FindArrayDocuments:   true,
+		FindArrayIndex:       true,
+		IncludeMissingAsNull: includeMissingAsNull,
 	})
 	if err != nil {
 		return nil
@@ -278,7 +282,7 @@ func lookupPathValues(doc *types.Document, field string) []any {
 
 // lookupJoinValue resolves a local join key, treating a missing field as null.
 func lookupJoinValue(doc *types.Document, field string) any {
-	values := lookupPathValues(doc, field)
+	values := lookupPathValues(doc, field, false)
 	switch len(values) {
 	case 0:
 		return types.Null
@@ -302,11 +306,7 @@ func lookupJoinValue(doc *types.Document, field string) any {
 
 // lookupMatches compares local keys to each foreign terminal value.
 func lookupMatches(local any, foreign *types.Document, field string) bool {
-	values := lookupPathValues(foreign, field)
-	if len(values) == 0 {
-		return valuesMatch(local, types.Null)
-	}
-	for _, value := range values {
+	for _, value := range lookupPathValues(foreign, field, true) {
 		if valuesMatch(local, value) {
 			return true
 		}

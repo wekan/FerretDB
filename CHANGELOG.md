@@ -6,6 +6,12 @@
 
 ### Added
 
+- **Match null keys through missing document branches in dotted lookups.**
+  Dotted foreign paths preserve missing document fields as null even
+  when other branches contain values. An intermediate empty array
+  or scalar array element contributes no key.
+  by @xet7. Thanks to xet7.
+
 - **Match nested array keys in equality lookups.**
   A nested local array can match an entire foreign array or an array
   element, including through dotted foreign paths.
