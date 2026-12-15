@@ -249,7 +249,7 @@ func (dbc *databaseContract) RenameCollection(ctx context.Context, params *Renam
 	}
 
 	if err == nil && params.DropTarget {
-		if _, ok := dbc.db.(interface{ SupportsRenameDropTarget() }); !ok {
+		if backend, ok := dbc.db.(interface{ SupportsRenameDropTarget() bool }); !ok || !backend.SupportsRenameDropTarget() {
 			return ErrRenameDropTargetUnsupported
 		}
 	}

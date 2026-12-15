@@ -819,13 +819,7 @@ func (r *Registry) collectionDrop(ctx context.Context, p *pgxpool.Pool, dbName, 
 		return false, nil
 	}
 
-	arg, err := sjson.MarshalSingleValue(c.Name)
-	if err != nil {
-		return false, lazyerrors.Error(err)
-	}
-
-	source := pgx.Identifier{dbName, c.TableName}.Sanitize()
-	err = pool.InTransaction(ctx, p, func(tx pgx.Tx) error {
+	err := pool.InTransaction(ctx, p, func(tx pgx.Tx) error {
 		if !r.yugabyteDB {
 			if err := lockDatabaseJournalDDL(ctx, tx, dbName); err != nil {
 				return err
@@ -834,31 +828,7 @@ func (r *Registry) collectionDrop(ctx context.Context, p *pgxpool.Pool, dbName, 
 				return err
 			}
 		}
-		if _, err := tx.Exec(ctx, "DROP TABLE "+source+" CASCADE"); err != nil {
-			return err
-		}
-		q := fmt.Sprintf("DELETE FROM %s WHERE %s IN ($1)",
-			pgx.Identifier{dbName, metadataTableName}.Sanitize(), IDColumn)
-		if _, err := tx.Exec(ctx, q, arg); err != nil {
-			return err
-		}
-		if err := deleteSearchIndexRecords(ctx, tx, dbName, c.UUID); err != nil {
-			return err
-		}
-		if r.yugabyteDB {
-			return nil
-		}
-		change := backends.CollectionChange{Operation: "drop", Name: collectionName, UUID: c.UUID}
-		retired, err := retireCollectionJournal(ctx, tx, dbName, c, change)
-		if err != nil {
-			return err
-		}
-		if retired {
-			if _, err := tx.Exec(ctx, "DROP FUNCTION "+changeJournalName(dbName, c.changeJournalID())+"()"); err != nil {
-				return err
-			}
-		}
-		return recordCollectionChange(ctx, tx, dbName, change)
+		return r.dropCollectionInTransaction(ctx, tx, dbName, c)
 	})
 	if err != nil {
 		return false, lazyerrors.Error(err)
@@ -869,6 +839,39 @@ func (r *Registry) collectionDrop(ctx context.Context, p *pgxpool.Pool, dbName, 
 	return true, nil
 }
 
+func (r *Registry) dropCollectionInTransaction(ctx context.Context, tx pgx.Tx, dbName string, c *Collection) error {
+	arg, err := sjson.MarshalSingleValue(c.Name)
+	if err != nil {
+		return err
+	}
+	source := pgx.Identifier{dbName, c.TableName}.Sanitize()
+	if _, err := tx.Exec(ctx, "DROP TABLE "+source+" CASCADE"); err != nil {
+		return err
+	}
+	q := fmt.Sprintf("DELETE FROM %s WHERE %s IN ($1)",
+		pgx.Identifier{dbName, metadataTableName}.Sanitize(), IDColumn)
+	if _, err := tx.Exec(ctx, q, arg); err != nil {
+		return err
+	}
+	if err := deleteSearchIndexRecords(ctx, tx, dbName, c.UUID); err != nil {
+		return err
+	}
+	if r.yugabyteDB {
+		return nil
+	}
+	change := backends.CollectionChange{Operation: "drop", Name: c.Name, UUID: c.UUID}
+	retired, err := retireCollectionJournal(ctx, tx, dbName, c, change)
+	if err != nil {
+		return err
+	}
+	if retired {
+		if _, err := tx.Exec(ctx, "DROP FUNCTION "+changeJournalName(dbName, c.changeJournalID())+"()"); err != nil {
+			return err
+		}
+	}
+	return recordCollectionChange(ctx, tx, dbName, change)
+}
+
 // CollectionRename renames a collection in the database.
 //
 // The collection name is updated, but original table name is kept.
@@ -877,7 +880,7 @@ func (r *Registry) collectionDrop(ctx context.Context, p *pgxpool.Pool, dbName, 
 // If database or collection did not exist, (false, nil) is returned.
 //
 // If the user is not authenticated, it returns error.
-func (r *Registry) CollectionRename(ctx context.Context, dbName, oldCollectionName, newCollectionName string) (bool, error) {
+func (r *Registry) CollectionRename(ctx context.Context, dbName, oldCollectionName, newCollectionName string, dropTarget bool) (bool, error) {
 	p, err := r.getPool(ctx)
 	if err != nil {
 		return false, lazyerrors.Error(err)
@@ -894,6 +897,14 @@ func (r *Registry) CollectionRename(ctx context.Context, dbName, oldCollectionNa
 	c := r.collectionGet(dbName, oldCollectionName)
 	if c == nil {
 		return false, nil
+	}
+
+	if dropTarget && r.yugabyteDB {
+		return false, backends.ErrRenameDropTargetUnsupported
+	}
+	target := r.collectionGet(dbName, newCollectionName)
+	if target != nil && !dropTarget {
+		return false, backends.NewError(backends.ErrorCodeCollectionAlreadyExists, nil)
 	}
 
 	arg, err := sjson.MarshalSingleValue(oldCollectionName)
@@ -931,11 +942,19 @@ func (r *Registry) CollectionRename(ctx context.Context, dbName, oldCollectionNa
 			if _, err := tx.Exec(ctx, "LOCK TABLE "+source+" IN SHARE ROW EXCLUSIVE MODE"); err != nil {
 				return err
 			}
+			if target != nil {
+				if err := readCollectionInTransaction(ctx, tx, dbName, target); err != nil {
+					return err
+				}
+				if err := r.dropCollectionInTransaction(ctx, tx, dbName, target); err != nil {
+					return err
+				}
+			}
 			id, err := takeCollectionJournal(ctx, tx, dbName, newCollectionName)
 			if err != nil {
 				return err
 			}
-			if id != "" {
+			if id != "" && target == nil {
 				journal := changeJournalName(dbName, id)
 				if _, err := tx.Exec(ctx, "DROP FUNCTION "+journal+"()"); err != nil {
 					return err
@@ -960,6 +979,14 @@ func (r *Registry) CollectionRename(ctx context.Context, dbName, oldCollectionNa
 				}
 				c.JournalID = uuid.NewString()
 			}
+			if id != "" && target != nil {
+				c.JournalID = id
+				journal := &changeJournal{table: changeJournalName(dbName, id)}
+				if err := journal.installTriggers(ctx, tx, source); err != nil {
+					return err
+				}
+			}
+
 			if err := update(tx); err != nil {
 				return err
 			}

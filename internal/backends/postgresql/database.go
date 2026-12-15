@@ -130,35 +130,14 @@ func (db *database) DropCollection(ctx context.Context, params *backends.DropCol
 	return nil
 }
 
+// SupportsRenameDropTarget requires transactional DDL.
+func (db *database) SupportsRenameDropTarget() bool { return !db.r.YugabyteDB() }
+
 // RenameCollection implements backends.Database interface.
 func (db *database) RenameCollection(ctx context.Context, params *backends.RenameCollectionParams) error {
-	c, err := db.r.CollectionGet(ctx, db.name, params.OldName)
+	renamed, err := db.r.CollectionRename(ctx, db.name, params.OldName, params.NewName, params.DropTarget)
 	if err != nil {
-		return lazyerrors.Error(err)
-	}
-
-	if c == nil {
-		return backends.NewError(
-			backends.ErrorCodeCollectionDoesNotExist,
-			lazyerrors.Errorf("old database %q or collection %q does not exist", db.name, params.OldName),
-		)
-	}
-
-	c, err = db.r.CollectionGet(ctx, db.name, params.NewName)
-	if err != nil {
-		return lazyerrors.Error(err)
-	}
-
-	if c != nil {
-		return backends.NewError(
-			backends.ErrorCodeCollectionAlreadyExists,
-			lazyerrors.Errorf("new database %q and collection %q already exists", db.name, params.NewName),
-		)
-	}
-
-	renamed, err := db.r.CollectionRename(ctx, db.name, params.OldName, params.NewName)
-	if err != nil {
-		return lazyerrors.Error(err)
+		return err
 	}
 
 	if !renamed {

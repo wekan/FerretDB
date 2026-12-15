@@ -278,7 +278,7 @@ func TestAggregateVectorSearchIndexLifecycle(t *testing.T) {
 	require.ErrorContains(t, err, "NamespaceExists")
 	require.Equal(t, indexes, list(bson.M{"name": "cosine"}))
 
-	if setup.IsSQLite(t) {
+	if setup.IsSQLite(t) || setup.IsPostgreSQL(t) {
 		require.NoError(t, db.Client().Database("admin").RunCommand(ctx, bson.D{
 			{"renameCollection", db.Name() + "." + renamed.Name()},
 			{"to", db.Name() + "." + original.Name()},
@@ -531,9 +531,12 @@ func TestAggregateVectorSearchHNSW(t *testing.T) {
 	require.Equal(t, "nearest", got)
 	db := coll.Database()
 	renamed := db.Collection(coll.Name() + "_renamed")
+	_, err = renamed.InsertOne(ctx, bson.D{{"_id", "replaced"}, {"embedding", bson.A{1, 0}}})
+	require.NoError(t, err)
 	require.NoError(t, db.Client().Database("admin").RunCommand(ctx, bson.D{
 		{"renameCollection", db.Name() + "." + coll.Name()},
 		{"to", db.Name() + "." + renamed.Name()},
+		{"dropTarget", true},
 	}).Err())
 	coll = renamed
 	got, err = find(false, activeTenant)

@@ -151,7 +151,7 @@ newest push, and the platforms each test image publishes from its registry.
   and ranking across backends. Exact nested conjunction ranking is covered
   on SQLite and PostgreSQL. PostgreSQL HNSW coverage includes conjunctions
   with a bounded candidate count and collection-backed union branches.
-- **Collection rename:** extend atomic `dropTarget` replacement beyond SQLite
+- **Collection rename:** extend atomic `dropTarget` replacement beyond SQLite and PostgreSQL
   and verify expanded change-stream event parity during replacement.
 - **Replica sets and sharding:** implement actual multi-node topology,
   replication, elections and failover, then shard routing and distribution

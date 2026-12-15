@@ -1548,8 +1548,8 @@ func TestAggregateChangeStreamCrossArrayPositionalUpdate(t *testing.T) {
 
 func TestAggregateChangeStreamRenameDropTarget(t *testing.T) {
 	t.Parallel()
-	if !setup.IsSQLite(t) {
-		t.Skip("requires SQLite rename with dropTarget")
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) {
+		t.Skip("requires SQLite or PostgreSQL rename with dropTarget")
 	}
 	ctx, source := setup.Setup(t)
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
