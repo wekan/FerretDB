@@ -6,6 +6,11 @@
 
 ### Fixed 🐛
 
+- **Handle NaN and infinity in window calculus.** `$derivative` and
+  `$integral` accept non-finite BSON doubles in input and numeric sort values.
+  Sliding integrals recover once non-finite segments leave the frame.
+  by @xet7. Thanks to xet7.
+
 - **Keep matching array documents in PostgreSQL update queries.** Dotted
   selectors retain candidates that traverse an array of embedded documents,
   including selectors for positional `$` updates.

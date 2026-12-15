@@ -152,7 +152,7 @@ func (f *windowRangeSpec) bounds(values []any, i int) (lo, hi int, err error) {
 			return 0, 0, err
 		}
 		lo = stdsort.Search(len(values), func(j int) bool {
-			return types.CompareForAggregation(values[j], lower) != types.Less
+			return types.CompareOrder(values[j], lower, types.Ascending) != types.Less
 		})
 	}
 	if f.upper == "current" {
@@ -163,7 +163,7 @@ func (f *windowRangeSpec) bounds(values []any, i int) (lo, hi int, err error) {
 			return 0, 0, err
 		}
 		hi = stdsort.Search(len(values), func(j int) bool {
-			return types.CompareForAggregation(values[j], upper) == types.Greater
+			return types.CompareOrder(values[j], upper, types.Ascending) == types.Greater
 		}) - 1
 	}
 	return lo, hi, nil

@@ -16,6 +16,7 @@ package stages
 
 import (
 	"context"
+	"math"
 	"math/big"
 	"time"
 
@@ -28,10 +29,36 @@ type windowCalculus struct {
 	unitMillis int64
 }
 
+// calculusValue keeps finite coordinates and readings exact, and retains
+// IEEE 754 values that cannot be represented by a rational number.
+type calculusValue struct {
+	exact     *big.Rat
+	nonFinite float64
+}
+
+func (v calculusValue) float64() float64 {
+	if v.exact == nil {
+		return v.nonFinite
+	}
+	result, _ := v.exact.Float64()
+	return result
+}
+
+func newCalculusValue(value any) (calculusValue, bool) {
+	if exact := seriesCoordinate(value); exact != nil {
+		return calculusValue{exact: exact}, true
+	}
+	number, ok := value.(float64)
+	return calculusValue{nonFinite: number}, ok
+}
+
 type trapezoidPrefix struct {
-	area         big.Rat
-	invalidIndex int
-	invalidInput error
+	area             big.Rat
+	positiveInfinity int
+	negativeInfinity int
+	nan              int
+	invalidIndex     int
+	invalidInput     error
 }
 
 func parseWindowCalculus(name string, value any) (*windowCalculus, error) {
@@ -57,7 +84,7 @@ func (s *setWindowFields) computeCalculus(ctx context.Context, part, outputs []*
 		return err
 	}
 	spec := out.calculus
-	positions := make([]*big.Rat, len(part))
+	positions := make([]calculusValue, len(part))
 	for i, doc := range part {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -67,10 +94,11 @@ func (s *setWindowFields) computeCalculus(ctx context.Context, part, outputs []*
 		if date != (spec.unitMillis != 0) {
 			return windowRangeError(out.op + " requires a date sort value with a unit, or a numeric sort value without one")
 		}
-		positions[i] = seriesCoordinate(value)
-		if positions[i] == nil {
-			return windowRangeError(out.op + " requires finite numeric or date sort values")
+		position, ok := newCalculusValue(value)
+		if !ok {
+			return windowRangeError(out.op + " requires numeric or date sort values")
 		}
+		positions[i] = position
 	}
 
 	var integral []trapezoidPrefix
@@ -98,13 +126,12 @@ func (s *setWindowFields) computeCalculus(ctx context.Context, part, outputs []*
 				if integral[hi].invalidIndex >= lo {
 					return integral[hi].invalidInput
 				}
-				var area big.Rat
-				area.Sub(&integral[hi].area, &integral[lo].area)
-				if spec.unitMillis != 0 {
-					area.Quo(&area, new(big.Rat).SetInt64(spec.unitMillis))
+				if math.IsNaN(positions[lo].nonFinite) {
+					value = math.NaN()
+				} else {
+					value = integral[hi].difference(&integral[lo], spec.unitMillis)
 				}
-				value, _ = area.Float64()
-			} else if lo < hi {
+			} else {
 				value, err = spec.derivative(part, positions, lo, hi)
 				if err != nil {
 					return err
@@ -116,11 +143,12 @@ func (s *setWindowFields) computeCalculus(ctx context.Context, part, outputs []*
 	return nil
 }
 
-// integralPrefixes stores the sum of trapezoids up to each row. Subtracting
-// frame endpoints then takes constant time without floating-point cancellation.
-func (s *windowCalculus) integralPrefixes(ctx context.Context, part []*types.Document, positions []*big.Rat) ([]trapezoidPrefix, error) {
+// integralPrefixes stores finite area and counts of non-finite segments
+// separately. An expired NaN or infinity cannot contaminate later frames.
+func (s *windowCalculus) integralPrefixes(ctx context.Context, part []*types.Document, positions []calculusValue) ([]trapezoidPrefix, error) {
 	prefix := make([]trapezoidPrefix, len(part))
-	var previous *big.Rat
+	var previous calculusValue
+	var previousValid bool
 	var width, area big.Rat
 	half := big.NewRat(1, 2)
 	invalidIndex := -1
@@ -130,31 +158,79 @@ func (s *windowCalculus) integralPrefixes(ctx context.Context, part []*types.Doc
 			return nil, err
 		}
 		value, err := operators.EvaluateExpression(s.input, doc)
-		current := calculusNumber(value)
-		if current == nil && err == nil {
-			err = windowRangeError("$integral input must evaluate to a finite number")
+		current, valid := newCalculusValue(value)
+		if _, numeric := toFloat64(value); !numeric && err == nil {
+			err = windowRangeError("$integral input must evaluate to a number")
 		}
-		if err != nil {
-			// A row outside the requested frame does not invalidate its area.
+		valid = valid && err == nil
+		if !valid {
 			invalidIndex, invalidInput = i, err
 		}
-		prefix[i].invalidIndex, prefix[i].invalidInput = invalidIndex, invalidInput
+		entry := &prefix[i]
+		entry.invalidIndex, entry.invalidInput = invalidIndex, invalidInput
 		if i != 0 {
-			prefix[i].area.Set(&prefix[i-1].area)
-			if previous != nil && current != nil {
-				width.Sub(positions[i], positions[i-1])
-				area.Add(previous, current)
-				area.Mul(&area, &width)
-				area.Mul(&area, half)
-				prefix[i].area.Add(&prefix[i].area, &area)
+			prior := &prefix[i-1]
+			entry.area.Set(&prior.area)
+			entry.positiveInfinity, entry.negativeInfinity, entry.nan = prior.positiveInfinity, prior.negativeInfinity, prior.nan
+			left, right := positions[i-1], positions[i]
+			if previousValid && valid {
+				if left.exact != nil && right.exact != nil && previous.exact != nil && current.exact != nil {
+					width.Sub(right.exact, left.exact)
+					area.Add(previous.exact, current.exact)
+					area.Mul(&area, &width).Mul(&area, half)
+					entry.area.Add(&entry.area, &area)
+				} else {
+					delta := right.float64() - left.float64()
+					if left.exact != nil && right.exact != nil {
+						width.Sub(right.exact, left.exact)
+						delta, _ = width.Float64()
+					}
+					segment := (previous.float64() + current.float64()) * delta / 2
+					switch {
+					case math.IsNaN(segment):
+						entry.nan++
+					case math.IsInf(segment, 1):
+						entry.positiveInfinity++
+					case math.IsInf(segment, -1):
+						entry.negativeInfinity++
+					}
+				}
 			}
 		}
-		previous = current
+		previous, previousValid = current, valid
 	}
 	return prefix, nil
 }
 
-func (s *windowCalculus) derivative(part []*types.Document, positions []*big.Rat, lo, hi int) (any, error) {
+func (p *trapezoidPrefix) difference(from *trapezoidPrefix, unit int64) float64 {
+	positive := p.positiveInfinity != from.positiveInfinity
+	negative := p.negativeInfinity != from.negativeInfinity
+	switch {
+	case p.nan != from.nan || positive && negative:
+		return math.NaN()
+	case positive:
+		return math.Inf(1)
+	case negative:
+		return math.Inf(-1)
+	}
+	var area big.Rat
+	area.Sub(&p.area, &from.area)
+	if unit != 0 {
+		area.Quo(&area, new(big.Rat).SetInt64(unit))
+	}
+	result, _ := area.Float64()
+	return result
+}
+
+func (s *windowCalculus) derivative(part []*types.Document, positions []calculusValue, lo, hi int) (any, error) {
+	start, end := positions[lo], positions[hi]
+	var width big.Rat
+	if start.exact != nil && end.exact != nil {
+		width.Sub(end.exact, start.exact)
+		if width.Sign() == 0 && lo == hi {
+			return types.Null, nil
+		}
+	}
 	left, err := operators.EvaluateExpression(s.input, part[lo])
 	if err != nil {
 		return nil, err
@@ -163,21 +239,27 @@ func (s *windowCalculus) derivative(part []*types.Document, positions []*big.Rat
 	if err != nil {
 		return nil, err
 	}
-	start, end := calculusNumber(left), calculusNumber(right)
-	if start == nil || end == nil {
-		return nil, windowRangeError("$derivative input must evaluate to a finite number")
+	leftFloat, leftOK := toFloat64(left)
+	rightFloat, rightOK := toFloat64(right)
+	if !leftOK || !rightOK {
+		return nil, windowRangeError("$derivative input must evaluate to a number")
 	}
-	var width big.Rat
-	width.Sub(positions[hi], positions[lo])
+	if start.exact == nil || end.exact == nil {
+		return (rightFloat - leftFloat) / (end.float64() - start.float64()), nil
+	}
 	if width.Sign() == 0 {
 		return types.Null, nil
 	}
-	end.Sub(end, start)
-	end.Quo(end, &width)
-	if s.unitMillis != 0 {
-		end.Mul(end, new(big.Rat).SetInt64(s.unitMillis))
+	first, last := calculusNumber(left), calculusNumber(right)
+	if first == nil || last == nil {
+		dx, _ := width.Float64()
+		return (rightFloat - leftFloat) / dx, nil
 	}
-	result, _ := end.Float64()
+	last.Sub(last, first).Quo(last, &width)
+	if s.unitMillis != 0 {
+		last.Mul(last, new(big.Rat).SetInt64(s.unitMillis))
+	}
+	result, _ := last.Float64()
 	return result, nil
 }
 

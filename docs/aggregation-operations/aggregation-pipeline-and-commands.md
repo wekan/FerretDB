@@ -137,6 +137,9 @@ db.readings.aggregate([
 Use `$derivative` for the rate of change between the first and last samples
 of an explicit frame. Use `$integral` to sum trapezoids between adjacent
 samples. `$integral` uses the full partition when the frame is omitted.
+Both operators accept NaN and infinity as readings or numeric sort values.
+An integral can return a finite result again after the non-finite segments
+leave a sliding frame.
 
 Both take a finite numeric `input` expression and use one sort field. With
 a date sort field, specify a fixed-duration `unit` in the operator

@@ -1303,3 +1303,58 @@ func TestAggregateMinMaxScaler(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateNonFiniteCalculus(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	inf, nan := math.Inf(1), math.NaN()
+	readings := []float64{2, inf, -inf, 4, 6, nan, 8, 10}
+	positions := []float64{nan, -inf, 0, 1, 2, 3, inf, inf}
+	docs := make([]any, len(readings))
+	for i, reading := range readings {
+		docs[i] = bson.M{"_id": i, "v": reading, "x": positions[i], "same": 1}
+	}
+	_, err := collection.InsertMany(ctx, docs)
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name, sort, input, frame string
+		bounds                   bson.A
+		slope, area              []any
+	}{
+		{"Values", "_id", "$v", "documents", bson.A{-1, "current"},
+			[]any{nil, inf, -inf, inf, 2., nan, nan, 2.}, []any{0., inf, nan, -inf, 5., nan, nan, 9.}},
+		{"Coordinates", "x", "$_id", "documents", bson.A{-1, "current"},
+			[]any{nan, nan, 0., 1., 1., 1., 0., nan}, []any{nan, nan, inf, 2.5, 3.5, 4.5, inf, nan}},
+		{"NumericRange", "x", "$_id", "range", bson.A{-1, 0},
+			[]any{nan, nan, nil, 1., 1., 1., nan, nan}, []any{nan, 0., 0., 2.5, 3.5, 4.5, nan, nan}},
+		{"RangeCurrent", "x", "$_id", "range", bson.A{"current", "current"},
+			[]any{nan, nan, nil, nil, nil, nil, nan, nan}, []any{nan, 0., 0., 0., 0., 0., 0., 0.}},
+		{"SameCoordinate", "same", "$v", "documents", bson.A{"unbounded", "unbounded"},
+			[]any{nil, nil, nil, nil, nil, nil, nil, nil}, []any{nan, nan, nan, nan, nan, nan, nan, nan}},
+		{"Cumulative", "_id", "$v", "documents", bson.A{"unbounded", "current"},
+			[]any{nil, inf, -inf, 2. / 3, 1., nan, 1., 8. / 7}, []any{0., inf, nan, nan, nan, nan, nan, nan}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stage := bson.M{"sortBy": bson.M{tc.sort: 1}, "output": bson.M{
+				"slope": bson.M{"$derivative": bson.M{"input": tc.input}, "window": bson.M{tc.frame: tc.bounds}},
+				"area":  bson.M{"$integral": bson.M{"input": tc.input}, "window": bson.M{tc.frame: tc.bounds}},
+			}}
+			cursor, err := collection.Aggregate(ctx, bson.A{bson.M{"$setWindowFields": stage}, bson.M{"$sort": bson.M{"_id": 1}}})
+			require.NoError(t, err)
+			var rows []bson.M
+			require.NoError(t, cursor.All(ctx, &rows))
+			require.Len(t, rows, len(readings))
+			for i, row := range rows {
+				for name, want := range map[string]any{"slope": tc.slope[i], "area": tc.area[i]} {
+					got := row[name]
+					if expected, ok := want.(float64); ok && math.IsNaN(expected) {
+						number, ok := got.(float64)
+						require.True(t, ok && math.IsNaN(number), "row %d %s: got %v, want NaN", i, name, got)
+					} else {
+						require.EqualValues(t, want, got, "row %d %s", i, name)
+					}
+				}
+			}
+		})
+	}
+}
