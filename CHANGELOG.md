@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Fold constant type and size expressions.** Optimize `$type`, `$isArray`,
+  `$isNumber`, `$size`, `$binarySize` and `$bsonSize` when their operands
+  are document-independent.
+  by @xet7. Thanks to xet7.
+
 - **Fold constant mathematical expressions.** Rounding, powers, logarithms,
   and trigonometric operators with constant operands are evaluated during
   projection and pipeline optimization. Errors in constant find projections
