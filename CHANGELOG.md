@@ -53,6 +53,11 @@
 
 ### Fixed 🐛
 
+- **Match MongoDB string coercion in `$toUpper` and `$toLower`.** Accept
+  numeric, date, and timestamp operands, apply ASCII case conversion, and
+  report unsupported constant types before reading documents.
+  by @xet7. Thanks to xet7.
+
 - **Report constant string expression errors on empty results.** Fold
   `$split`, `$strLenBytes`, and `$strLenCP` in aggregation expressions and
   find projections. Use MongoDB's error codes for invalid string operands,

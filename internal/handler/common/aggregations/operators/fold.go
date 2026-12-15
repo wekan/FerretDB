@@ -177,7 +177,7 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 	switch name {
 	case "$abs", "$add", "$divide", "$mod", "$multiply", "$subtract",
 		"$eq", "$ne", "$gt", "$gte", "$lt", "$lte", "$cmp", "$cond", "$ifNull",
-		"$split", "$strLenBytes", "$strLenCP":
+		"$split", "$strLenBytes", "$strLenCP", "$toLower", "$toUpper":
 		if constant {
 			result, err := EvaluateExpressionPreservingMissing(folded, types.MakeDocument(0))
 			if err != nil {

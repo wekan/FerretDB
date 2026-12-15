@@ -557,12 +557,12 @@ Related [issue](https://github.com/FerretDB/FerretDB/issues/1917).
 | `$toDouble`               | ✅     | Supported |
 | `$toInt`                  | ✅     | Supported |
 | `$toLong`                 | ✅     | Supported |
-| `$toLower`                | ✅     | Supported |
+| `$toLower`                | ✅     | ASCII case conversion with string, numeric, date, timestamp, and null inputs. Constant operands are evaluated before reading documents. |
 | `$toObjectId`             | ✅     | Supported |
 | `$top`                    | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1467) |
 | `$topN`                   | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1467) |
 | `$toString`               | ✅     | Supported |
-| `$toUpper`                | ✅     | Supported |
+| `$toUpper`                | ✅     | ASCII case conversion with string, numeric, date, timestamp, and null inputs. Constant operands are evaluated before reading documents. |
 | `$trim`                   | ✅     | Supported |
 | `$trunc`                  | ✅     | Supported |
 | `$tsIncrement`            | ❌     | Not implemented |

@@ -936,6 +936,7 @@ func TestQueryConstantProjectionErrors(t *testing.T) {
 		{"NullStringByteLength", bson.M{"$strLenBytes": nil}, 34473, "$strLenBytes requires a string argument, found: null"},
 		{"InvalidSplitInput", bson.M{"$split": bson.A{1, ""}}, 40085, "$split requires an expression that evaluates to a string as a first argument, found: int"},
 		{"InvalidSplitSeparator", bson.M{"$split": bson.A{"input", 1}}, 40086, "$split requires an expression that evaluates to a string as a second argument, found: int"},
+		{"InvalidCaseCoercion", bson.M{"$toUpper": true}, 16007, "can't convert from BSON type bool to String"},
 		{"DivideByZero", divide, 2, "can't $divide by zero"},
 		{"ModByZero", bson.M{"$mod": bson.A{1, 0}}, 16610, "can't $mod by zero"},
 		{"ConstantCondOperand", bson.M{"$divide": bson.A{1, bson.M{"$cond": bson.A{true, 0, "$value"}}}}, 2, "can't $divide by zero"},

@@ -15,6 +15,7 @@
 package integration
 
 import (
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -70,6 +71,26 @@ func TestAggregateExprString(t *testing.T) {
 			"ToUpper": {
 				expr: bson.D{{"$toUpper", "$s"}},
 				res:  bson.D{{"r", "HELLO"}},
+			},
+			"ToUpperInt": {
+				expr: bson.D{{"$toUpper", "$num"}},
+				res:  bson.D{{"r", "42"}},
+			},
+			"ToUpperDouble": {
+				expr: bson.D{{"$toUpper", 1.23456789012345}},
+				res:  bson.D{{"r", "1.23457"}},
+			},
+			"ToLowerInfinity": {
+				expr: bson.D{{"$toLower", math.Inf(1)}},
+				res:  bson.D{{"r", "inf"}},
+			},
+			"ToLowerDate": {
+				expr: bson.D{{"$toLower", primitive.DateTime(123)}},
+				res:  bson.D{{"r", "1970-01-01t00:00:00.123z"}},
+			},
+			"ToUpperASCIIOnly": {
+				expr: bson.D{{"$toUpper", "aé"}},
+				res:  bson.D{{"r", "Aé"}},
 			},
 			"ToUpperNull": {
 				expr: bson.D{{"$toUpper", "$nullField"}},
@@ -224,8 +245,8 @@ func TestAggregateExprString(t *testing.T) {
 			"SplitEmptyDelimiter": {
 				expr: bson.D{{"$split", bson.A{"$csv", ""}}},
 			},
-			"ToUpperNonString": {
-				expr: bson.D{{"$toUpper", "$num"}},
+			"ToUpperBoolean": {
+				expr: bson.D{{"$toUpper", true}},
 			},
 			"SubstrWrongArgsLen": {
 				expr: bson.D{{"$substr", bson.A{"$s", int32(0)}}},

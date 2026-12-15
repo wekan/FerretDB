@@ -16,8 +16,10 @@ package operators
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
@@ -100,7 +102,6 @@ func (o *concat) Process(doc *types.Document) (any, error) {
 
 // caseConv represents the `$toUpper` and `$toLower` operators.
 type caseConv struct {
-	name  string
 	arg   any
 	upper bool
 }
@@ -115,7 +116,7 @@ func newToUpper(args ...any) (Operator, error) {
 		)
 	}
 
-	return &caseConv{name: "$toUpper", arg: args[0], upper: true}, nil
+	return &caseConv{arg: args[0], upper: true}, nil
 }
 
 // newToLower returns `$toLower` operator.
@@ -128,7 +129,7 @@ func newToLower(args ...any) (Operator, error) {
 		)
 	}
 
-	return &caseConv{name: "$toLower", arg: args[0], upper: false}, nil
+	return &caseConv{arg: args[0], upper: false}, nil
 }
 
 // Process implements Operator interface.
@@ -138,20 +139,46 @@ func (o *caseConv) Process(doc *types.Document) (any, error) {
 		return nil, err
 	}
 
-	s, isNull, isString := stringValue(v)
-	if isNull {
+	s, err := coerceCaseString(v)
+	if err != nil {
+		return nil, err
+	}
+
+	return strings.Map(func(r rune) rune {
+		if o.upper && r >= 'a' && r <= 'z' {
+			return r - ('a' - 'A')
+		}
+		if !o.upper && r >= 'A' && r <= 'Z' {
+			return r + ('a' - 'A')
+		}
+		return r
+	}, s), nil
+}
+
+// coerceCaseString applies the string coercion used by the case operators.
+func coerceCaseString(value any) (string, error) {
+	switch value := value.(type) {
+	case types.NullType:
 		return "", nil
+	case string:
+		return value, nil
+	case int32:
+		return strconv.FormatInt(int64(value), 10), nil
+	case int64:
+		return strconv.FormatInt(value, 10), nil
+	case float64:
+		if math.IsInf(value, 1) {
+			return "inf", nil
+		}
+		return strconv.FormatFloat(value, 'g', 6, 64), nil
+	case time.Time:
+		return value.UTC().Format(isoDateLayout), nil
+	case types.Timestamp:
+		return fmt.Sprintf("%s:%d", value.Time().Local().Format("Jan _2 15:04:05"), uint32(value)), nil
+	default:
+		return "", handlererrors.NewCommandErrorMsg(handlererrors.ErrorCode(16007),
+			fmt.Sprintf("can't convert from BSON type %s to String", handlerparams.AliasFromType(value)))
 	}
-
-	if !isString {
-		return nil, stringTypeError(o.name, v)
-	}
-
-	if o.upper {
-		return strings.ToUpper(s), nil
-	}
-
-	return strings.ToLower(s), nil
 }
 
 // strLen represents the `$strLenCP` and `$strLenBytes` operators.
