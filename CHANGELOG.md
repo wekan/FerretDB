@@ -6,6 +6,12 @@
 
 ### Added
 
+- **List active operations with `$currentOp`.** Use the stage on the
+  `admin` database to read active operations for the current identity.
+  The legacy `currentOp` command uses the same operation registry. Results
+  include command names and namespaces without exposing request bodies.
+  by @xet7. Thanks to xet7.
+
 - **List the current user's local logical sessions.** Use
   `$listLocalSessions` as the first stage of a database-level pipeline
   to read active session IDs and their last-use times.

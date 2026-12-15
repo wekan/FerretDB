@@ -74,6 +74,10 @@ type Handler struct {
 	commands map[string]*command
 	wg       sync.WaitGroup
 
+	operationsMu    sync.Mutex
+	nextOperationID int64
+	operations      map[int64]activeOperation
+
 	searchIndexesMu sync.Mutex
 	mutationOnce    sync.Once
 	mutationGate    chan struct{}

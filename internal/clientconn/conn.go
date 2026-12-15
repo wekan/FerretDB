@@ -458,6 +458,8 @@ func (c *conn) route(connCtx context.Context, reqHeader *wire.MsgHeader, reqBody
 			// do not store typed nil in interface, it makes it non-nil
 
 			var resMsg *wire.OpMsg
+			finish := c.h.BeginOperation(connCtx, document)
+			defer finish()
 			resMsg, err = c.handleOpMsg(connCtx, msg, command)
 
 			if resMsg != nil {

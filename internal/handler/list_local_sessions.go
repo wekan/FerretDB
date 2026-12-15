@@ -18,8 +18,6 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/FerretDB/FerretDB/internal/backends"
-	"github.com/FerretDB/FerretDB/internal/clientconn/conninfo"
 	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
@@ -53,17 +51,9 @@ func (h *Handler) listLocalSessionDocuments(ctx context.Context, value any) ([]*
 			"$listLocalSessions may not specify {allUsers:true} and {users:[...]} at the same time")
 	}
 
-	username, _, conversation, authDB := conninfo.Get(ctx).Auth()
-	if conversation != nil && !conversation.Valid() {
-		return nil, listLocalSessionsUnauthorized()
-	}
-	if username != "" && conversation == nil {
-		if _, err := h.b.Status(ctx, new(backends.StatusParams)); err != nil {
-			return nil, err
-		}
-	}
-	if username == "" {
-		authDB = ""
+	username, authDB, err := h.diagnosticIdentity(ctx)
+	if err != nil {
+		return nil, err
 	}
 	if allUsers && username != "" {
 		return nil, listLocalSessionsUnauthorized()

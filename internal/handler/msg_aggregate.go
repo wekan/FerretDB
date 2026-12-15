@@ -202,13 +202,13 @@ func (h *Handler) MsgAggregate(connCtx context.Context, msg *wire.OpMsg) (*wire.
 		return nil, err
 	}
 
-	var watching, listingLocalSessions bool
+	var watching, diagnosticSource bool
 	if len(aggregationStages) != 0 {
 		first, _ := aggregationStages[0].(*types.Document)
 		watching = first != nil && first.Has("$changeStream")
-		listingLocalSessions = first != nil && first.Has("$listLocalSessions")
+		diagnosticSource = first != nil && (first.Has("$listLocalSessions") || first.Has("$currentOp"))
 	}
-	documentsExpr, err := stages.CollectionlessSource(aggregationStages, !collectionLevel && !watching && !listingLocalSessions)
+	documentsExpr, err := stages.CollectionlessSource(aggregationStages, !collectionLevel && !watching && !diagnosticSource)
 	if err != nil {
 		return nil, err
 	}
@@ -282,6 +282,22 @@ func (h *Handler) MsgAggregate(connCtx context.Context, msg *wire.OpMsg) (*wire.
 				"Each element of the 'pipeline' array must be an object",
 				document.Command(),
 			)
+		}
+
+		if d.Len() == 1 && d.Has("$currentOp") {
+			if i != 0 {
+				return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrorCode(40602),
+					"$currentOp is only valid as the first stage in a pipeline")
+			}
+			if collectionLevel || dbName != "admin" {
+				return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidNamespace,
+					"$currentOp must be run against the 'admin' database with {aggregate: 1}")
+			}
+			supplied, err = h.currentOpDocuments(connCtx, must.NotFail(d.Get("$currentOp")))
+			if err != nil {
+				return nil, err
+			}
+			continue
 		}
 
 		if d.Len() == 1 && d.Has("$listLocalSessions") {
