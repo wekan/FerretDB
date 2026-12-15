@@ -1029,3 +1029,74 @@ func TestAggregateLookupEmptyLocalArray(t *testing.T) {
 		}
 	}
 }
+
+// TestAggregateLookupNumericPath checks numeric components on both sides of a join.
+func TestAggregateLookupNumericPath(t *testing.T) {
+	t.Parallel()
+
+	ctx, local := setup.Setup(t)
+	foreign := local.Database().Collection("foreign_" + local.Name())
+	numeric := bson.A{"indexed", bson.D{{"0", "named"}, {"01", "named"}, {"8", "named"}}, bson.D{{"other", 1}}}
+	_, err := local.InsertMany(ctx, []any{
+		bson.D{{"_id", "indexed"}, {"meta", numeric}, {"key", "indexed"}},
+		bson.D{{"_id", "named"}, {"meta", bson.D{{"0", "named"}}}, {"key", "named"}},
+		bson.D{{"_id", "null"}, {"key", nil}},
+	})
+	require.NoError(t, err)
+	_, err = foreign.InsertMany(ctx, []any{
+		bson.D{{"_id", "indexed"}, {"key", "indexed"}},
+		bson.D{{"_id", "named"}, {"key", "named"}},
+		bson.D{{"_id", "array"}, {"meta", numeric}},
+		bson.D{{"_id", "object"}, {"meta", bson.D{{"0", "named"}}}},
+		bson.D{{"_id", "scalarArray"}, {"meta", bson.A{"indexed"}}},
+	})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		localField, foreignField string
+		want                     map[string][]string
+	}{
+		{
+			"meta.0", "key",
+			map[string][]string{"indexed": {"indexed"}, "named": {"named"}, "null": {"array", "object", "scalarArray"}},
+		},
+		{
+			"meta.01", "key",
+			map[string][]string{"indexed": {"named"}, "named": {"array", "object", "scalarArray"}, "null": {"array", "object", "scalarArray"}},
+		},
+		{
+			"meta.8", "key",
+			map[string][]string{"indexed": {"array", "object", "scalarArray"}, "named": {"array", "object", "scalarArray"}, "null": {"array", "object", "scalarArray"}},
+		},
+		{
+			"key", "meta.0",
+			map[string][]string{"indexed": {"array", "scalarArray"}, "named": {"array", "object"}, "null": {"indexed", "named", "array"}},
+		},
+	} {
+		for _, withPipeline := range []bool{false, true} {
+			lookup := bson.D{
+				{"from", foreign.Name()}, {"localField", tc.localField}, {"foreignField", tc.foreignField}, {"as", "matches"},
+			}
+			if withPipeline {
+				lookup = append(lookup, bson.E{Key: "pipeline", Value: bson.A{}})
+			}
+			cursor, err := local.Aggregate(ctx, bson.A{
+				bson.D{{"$lookup", lookup}},
+				bson.D{{"$project", bson.D{{"ids", "$matches._id"}}}},
+			})
+			require.NoError(t, err)
+
+			var got []struct {
+				ID  string `bson:"_id"`
+				IDs []string
+			}
+			require.NoError(t, cursor.All(ctx, &got))
+			require.Len(t, got, 3)
+			for _, row := range got {
+				require.Contains(t, tc.want, row.ID)
+				require.ElementsMatch(t, tc.want[row.ID], row.IDs, "%s -> %s, local row %s, with pipeline %t",
+					tc.localField, tc.foreignField, row.ID, withPipeline)
+			}
+		}
+	}
+}

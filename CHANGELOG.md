@@ -6,6 +6,12 @@
 
 ### Added
 
+- **Resolve numeric components in dotted lookup keys.**
+  Local paths use canonical array positions. Foreign paths consider
+  both the position and numeric field names in embedded documents.
+  Numeric foreign paths use FerretDB matching over the full source.
+  by @xet7. Thanks to xet7.
+
 - **Match null when a local lookup path yields no keys.**
   Empty local arrays contribute no keys. If all branches yield no
   keys, the join uses null. A nested empty array remains an array key.

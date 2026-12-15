@@ -9,7 +9,8 @@ newest push, and the platforms each test image publishes from its registry.
 
 ## MongoDB compatibility
 
-- **Lookup equality parity:** verify numeric segments in dotted join paths.
+- **Lookup equality parity:** verify terminal arrays selected by a numeric
+  foreign path segment and scalar or missing values after positional traversal.
 
 - **Expression parity:** extend constant folding beyond the supported
   arithmetic, trigonometric, comparison, string, type, size and conversion

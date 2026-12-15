@@ -197,8 +197,18 @@ func lookupFieldCanPushDown(field string) bool {
 	if strings.ContainsAny(field, "\x00$") {
 		return false
 	}
-	_, err := types.NewPathFromString(field)
-	return err == nil
+	path, err := types.NewPathFromString(field)
+	if err != nil {
+		return false
+	}
+	// A numeric component can resolve as both an array index and an object
+	// field. A backend JSON path cannot be assumed to include both.
+	for _, segment := range path.Slice()[1:] {
+		if strings.Trim(segment, "0123456789") == "" {
+			return false
+		}
+	}
+	return true
 }
 
 func newForeignPipeline(from string, raw *types.Array) (foreignPipeline, error) {

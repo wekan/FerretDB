@@ -269,9 +269,14 @@ func lookupPathValues(doc *types.Document, field string, includeMissingAsNull bo
 		return []any{v}
 	}
 
+	mode := commonpath.ArrayIndexOnly
+	if includeMissingAsNull {
+		mode = commonpath.ArrayIndexAndDocuments
+	}
 	values, err := commonpath.FindValues(doc, path, &commonpath.FindValuesOpts{
 		FindArrayDocuments:   true,
 		FindArrayIndex:       true,
+		ArrayIndexMode:       mode,
 		IncludeMissingAsNull: includeMissingAsNull,
 	})
 	if err != nil {

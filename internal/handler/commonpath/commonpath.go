@@ -24,6 +24,18 @@ import (
 	"github.com/FerretDB/FerretDB/internal/util/lazyerrors"
 )
 
+// ArrayIndexMode controls how a numeric array path segment is resolved.
+type ArrayIndexMode uint8
+
+const (
+	// ArrayIndexDefault uses an existing index before considering document fields.
+	ArrayIndexDefault ArrayIndexMode = iota
+	// ArrayIndexOnly uses canonical indexes exclusively for numeric segments.
+	ArrayIndexOnly
+	// ArrayIndexAndDocuments considers a canonical index and document fields.
+	ArrayIndexAndDocuments
+)
+
 // FindValuesOpts sets options for FindValues.
 type FindValuesOpts struct {
 	// If FindArrayDocuments is true, it iterates the array to find documents that have path.
@@ -40,6 +52,7 @@ type FindValuesOpts struct {
 	//  - with FindArrayIndex false, it returns empty array.
 	// If `v` is not an array, FindArrayIndex has no impact.
 	FindArrayIndex bool
+	ArrayIndexMode ArrayIndexMode
 	// IncludeMissingAsNull retains missing fields in document branches and
 	// paths blocked by scalar fields. Arrays with no traversable branches
 	// contribute no values.
@@ -80,10 +93,22 @@ func FindValues(doc *types.Document, path types.Path, opts *FindValuesOpts) ([]a
 
 			case *types.Array:
 				if opts.FindArrayIndex {
-					res, err := findArrayIndex(next, e)
-					if err == nil {
-						values = append(values, res)
-						continue
+					if opts.ArrayIndexMode == ArrayIndexDefault {
+						if res, err := findArrayIndex(next, e); err == nil {
+							values = append(values, res)
+							continue
+						}
+					} else if index, err := strconv.ParseUint(e, 10, 64); err == nil && strconv.FormatUint(index, 10) == e {
+						if index < uint64(next.Len()) {
+							res, err := next.Get(int(index))
+							if err != nil {
+								return nil, lazyerrors.Error(err)
+							}
+							values = append(values, res)
+						}
+						if opts.ArrayIndexMode == ArrayIndexOnly {
+							continue
+						}
 					}
 				}
 
