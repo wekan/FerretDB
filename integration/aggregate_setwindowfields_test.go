@@ -816,3 +816,109 @@ func TestAggregateSetWindowFieldsMovingStatistics(t *testing.T) {
 	_, err = run(nil, bson.M{"avg": bson.M{"$expMovingAvg": bson.M{"input": "$reading", "N": 2}}})
 	require.Error(t, err)
 }
+
+func TestAggregateTopBottomAccumulators(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertMany(ctx, []any{
+		bson.M{"_id": 0, "limit": 2, "score": 10, "name": "z"},
+		bson.M{"_id": 1, "limit": 2, "score": 10, "name": "a"},
+		bson.M{"_id": 2, "limit": 2, "score": 1, "name": "b"},
+		bson.M{"_id": 3, "limit": 2, "name": "c"},
+		bson.M{"_id": 4, "limit": 1, "score": 20},
+		bson.M{"_id": 5, "limit": 1, "score": 8, "name": "other"},
+	})
+	require.NoError(t, err)
+	sort := bson.D{{"score", -1}, {"name", 1}}
+	op := func(name string, output any, n any) bson.M {
+		spec := bson.M{"sortBy": sort, "output": output}
+		if n != nil {
+			spec["n"] = n
+		}
+		return bson.M{name: spec}
+	}
+	run := func(pipeline bson.A) ([]bson.M, error) {
+		t.Helper()
+		cursor, err := collection.Aggregate(ctx, pipeline)
+		if err != nil {
+			return nil, err
+		}
+		defer cursor.Close(ctx)
+		var rows []bson.M
+		err = cursor.All(ctx, &rows)
+		return rows, err
+	}
+	rows, err := run(bson.A{bson.M{"$group": bson.M{
+		"_id": bson.M{"count": "$limit"}, "top": op("$top", "$name", nil), "bottom": op("$bottom", "$name", nil),
+		"topN": op("$topN", "$name", "$count"), "bottomN": op("$bottomN", bson.A{"$name", "$score"}, "$count"),
+	}}, bson.M{"$sort": bson.M{"_id.count": 1}}})
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+	require.Nil(t, rows[0]["top"])
+	require.Equal(t, "other", rows[0]["bottom"])
+	require.Equal(t, bson.A{nil}, rows[0]["topN"])
+	require.Equal(t, bson.A{bson.A{"other", int32(8)}}, rows[0]["bottomN"])
+	require.Equal(t, "a", rows[1]["top"])
+	require.Equal(t, "c", rows[1]["bottom"])
+	require.Equal(t, bson.A{"a", "z"}, rows[1]["topN"])
+	require.Equal(t, bson.A{bson.A{"b", int32(1)}, bson.A{"c", nil}}, rows[1]["bottomN"])
+
+	rows, err = run(bson.A{bson.M{"$bucket": bson.M{
+		"groupBy": "$limit", "boundaries": bson.A{1, 2, 3}, "output": bson.M{"top": op("$top", "$name", nil)},
+	}}, bson.M{"$sort": bson.M{"_id": 1}}})
+	require.NoError(t, err)
+	require.Equal(t, []bson.M{{"_id": int32(1), "top": nil}, {"_id": int32(2), "top": "a"}}, rows)
+	rows, err = run(bson.A{bson.M{"$bucketAuto": bson.M{
+		"groupBy": "$_id", "buckets": 1, "output": bson.M{"bottom": op("$bottom", "$name", nil)},
+	}}})
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Equal(t, "c", rows[0]["bottom"])
+
+	top := op("$top", "$name", nil)
+	top["window"] = bson.M{"documents": bson.A{-1, "current"}}
+	bottom := op("$bottomN", "$name", 2)
+	bottom["window"] = bson.M{"range": bson.A{-2, "current"}}
+	empty := op("$bottom", "$name", nil)
+	empty["window"] = bson.M{"documents": bson.A{1, 1}}
+	rows, err = run(bson.A{bson.M{"$setWindowFields": bson.M{
+		"partitionBy": "$limit", "sortBy": bson.M{"_id": 1}, "output": bson.M{"top": top, "bottom": bottom, "empty": empty},
+	}}, bson.M{"$sort": bson.M{"_id": 1}}})
+	require.NoError(t, err)
+	require.Len(t, rows, 6)
+	require.Equal(t, "z", rows[0]["top"])
+	require.Equal(t, "a", rows[1]["top"])
+	require.Equal(t, "b", rows[3]["top"])
+	require.Equal(t, bson.A{"b", "c"}, rows[3]["bottom"])
+	require.Nil(t, rows[3]["empty"])
+	require.Equal(t, bson.A{nil, "other"}, rows[5]["bottom"])
+
+	rows, err = run(bson.A{bson.M{"$sort": bson.M{"_id": 1}}, bson.M{"$group": bson.M{
+		"_id":     nil,
+		"top":     bson.M{"$top": bson.M{"output": "$_id", "sortBy": bson.M{}}},
+		"bottom":  bson.M{"$bottom": bson.M{"output": "$_id", "sortBy": bson.M{}}},
+		"topN":    bson.M{"$topN": bson.M{"output": "$_id", "sortBy": bson.M{}, "n": 2}},
+		"bottomN": bson.M{"$bottomN": bson.M{"output": "$_id", "sortBy": bson.M{}, "n": 2}},
+	}}})
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.EqualValues(t, 0, rows[0]["top"])
+	require.EqualValues(t, 0, rows[0]["bottom"])
+	require.Equal(t, bson.A{int32(0), int32(1)}, rows[0]["topN"])
+	require.Equal(t, bson.A{int32(0), int32(1)}, rows[0]["bottomN"])
+
+	for _, invalid := range []bson.M{
+		op("$topN", "$name", nil),
+		op("$topN", "$name", -1),
+		op("$bottom", "$name", 3),
+		{"$top": bson.M{"output": "$name", "sortBy": bson.M{"score": 0}}},
+		{"$bottom": bson.M{"sortBy": sort}},
+	} {
+		_, err := run(bson.A{bson.M{"$group": bson.M{"_id": nil, "bad": invalid}}})
+		require.Error(t, err, "%v", invalid)
+	}
+	_, err = run(bson.A{bson.M{"$setWindowFields": bson.M{
+		"sortBy": bson.M{"_id": 1}, "output": bson.M{"bad": op("$topN", "$name", "$limit")},
+	}}})
+	require.Error(t, err)
+}

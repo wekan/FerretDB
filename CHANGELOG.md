@@ -13,6 +13,12 @@
 
 ### New Features 🎉
 
+- **Select ranked results with `$top`, `$bottom`, `$topN` and `$bottomN`.**
+  The accumulators work in groups, buckets, and document or range windows.
+  They accept a compound ranking sort and retain only the requested number
+  of results per frame or group.
+  by @xet7. Thanks to xet7.
+
 - **Support moving averages and covariance in `$setWindowFields`.**
   `$expMovingAvg` accepts `N` or `alpha`. `$covariancePop` and
   `$covarianceSamp` work in document and range frames, ignore incomplete

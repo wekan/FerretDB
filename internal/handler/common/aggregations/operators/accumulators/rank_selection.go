@@ -1,0 +1,199 @@
+// Copyright 2021 FerretDB Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package accumulators
+
+import (
+	"cmp"
+	"container/heap"
+	"errors"
+	"slices"
+
+	"github.com/FerretDB/FerretDB/internal/handler/common"
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
+	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
+	"github.com/FerretDB/FerretDB/internal/types"
+	"github.com/FerretDB/FerretDB/internal/util/iterator"
+)
+
+type rankSelection struct {
+	name      string
+	output, n any
+	multiple  bool
+	bottom    bool
+	compare   func(a, b *types.Document) int
+}
+
+func newRankSelection(name string) newAccumulatorFunc {
+	return func(args ...any) (Accumulator, error) {
+		if len(args) != 1 {
+			return nil, rankSelectionError(name, "requires one object argument")
+		}
+		return parseRankSelection(name, args[0])
+	}
+}
+
+func parseRankSelection(name string, value any) (*rankSelection, error) {
+	multiple := name == "$topN" || name == "$bottomN"
+	spec, ok := value.(*types.Document)
+	if !ok || !spec.Has("sortBy") || !spec.Has("output") {
+		return nil, rankSelectionError(name, "requires 'sortBy' and 'output'")
+	}
+	n, _ := spec.Get("n")
+	if multiple {
+		if n == nil || spec.Len() != 3 {
+			return nil, rankSelectionError(name, "requires exactly 'sortBy', 'output', and 'n'")
+		}
+	} else if spec.Len() != 2 {
+		return nil, rankSelectionError(name, "requires exactly 'sortBy' and 'output'")
+	}
+
+	sortBy, err := common.GetRequiredParam[*types.Document](spec, "sortBy")
+	if err != nil || sortBy.Has("$natural") {
+		return nil, rankSelectionError(name, "'sortBy' must be a sort specification")
+	}
+	compare, err := common.NewDocumentComparator(sortBy)
+	if err != nil {
+		return nil, err
+	}
+	output, _ := spec.Get("output")
+	return &rankSelection{name: name, output: output, n: n, multiple: multiple,
+		bottom: name == "$bottom" || name == "$bottomN", compare: compare}, nil
+}
+
+func rankSelectionError(name, message string) error {
+	return handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue, name+" "+message, name)
+}
+
+// NewWindowRankSelection binds the constant window size once at parse time.
+func NewWindowRankSelection(name string, value any) (Accumulator, error) {
+	rank, err := parseRankSelection(name, value)
+	if err != nil {
+		return nil, err
+	}
+	if rank.multiple {
+		raw, err := operators.EvaluateConstant(rank.n, nil)
+		if err != nil {
+			return nil, err
+		}
+		rank.n, err = operators.ArraySelectionCount(name, raw)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return rank, nil
+}
+
+func (r *rankSelection) Accumulate(iter types.DocumentsIterator) (any, error) {
+	return r.accumulate(iter, nil)
+}
+
+func (r *rankSelection) accumulate(iter types.DocumentsIterator, group *types.Document) (any, error) {
+	defer iter.Close()
+	n := int64(1)
+	if r.multiple {
+		if group == nil {
+			group = types.MakeDocument(0)
+		}
+		raw, err := operators.EvaluateExpression(r.n, group)
+		if err != nil {
+			return nil, err
+		}
+		n, err = operators.ArraySelectionCount(r.name, raw)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	h := ranksHeap{compare: r.compare, bottom: r.bottom}
+	for order := int64(0); ; order++ {
+		_, doc, err := iter.Next()
+		if errors.Is(err, iterator.ErrIteratorDone) {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+
+		value, err := operators.EvaluateExpression(r.output, doc)
+		if err != nil {
+			return nil, err
+		}
+		if value == nil {
+			value = types.Null
+		}
+		entry := rankedValue{doc: doc, value: value, order: order}
+		if int64(h.Len()) < n {
+			heap.Push(&h, entry)
+		} else if h.preferred(entry, h.values[0]) {
+			h.values[0] = entry
+			heap.Fix(&h, 0)
+		}
+	}
+	slices.SortFunc(h.values, h.compareValues)
+	if !r.multiple {
+		if h.Len() == 0 {
+			return types.Null, nil
+		}
+		return h.values[0].value, nil
+	}
+	result := types.MakeArray(h.Len())
+	for _, entry := range h.values {
+		result.Append(entry.value)
+	}
+	return result, nil
+}
+
+type rankedValue struct {
+	doc   *types.Document
+	value any
+	order int64
+}
+
+// ranksHeap keeps the least useful retained result at its root.
+type ranksHeap struct {
+	values  []rankedValue
+	compare func(a, b *types.Document) int
+	bottom  bool
+}
+
+func (h *ranksHeap) compareValues(a, b rankedValue) int {
+	if order := h.compare(a.doc, b.doc); order != 0 {
+		return order
+	}
+	return cmp.Compare(a.order, b.order)
+}
+
+func (h *ranksHeap) preferred(a, b rankedValue) bool {
+	order := h.compare(a.doc, b.doc)
+	if order == 0 {
+		return a.order < b.order
+	}
+	if h.bottom {
+		return order > 0
+	}
+	return order < 0
+}
+
+func (h *ranksHeap) Len() int           { return len(h.values) }
+func (h *ranksHeap) Less(i, j int) bool { return h.preferred(h.values[j], h.values[i]) }
+func (h *ranksHeap) Swap(i, j int)      { h.values[i], h.values[j] = h.values[j], h.values[i] }
+func (h *ranksHeap) Push(x any)         { h.values = append(h.values, x.(rankedValue)) }
+func (h *ranksHeap) Pop() any {
+	index := len(h.values) - 1
+	result := h.values[index]
+	h.values[index] = rankedValue{}
+	h.values = h.values[:index]
+	return result
+}

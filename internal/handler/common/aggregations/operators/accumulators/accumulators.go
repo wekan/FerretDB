@@ -105,6 +105,8 @@ var Accumulators = map[string]newAccumulatorFunc{
 	// sorted alphabetically
 	"$addToSet":   newAddToSet,
 	"$avg":        newAvg,
+	"$bottom":     newRankSelection("$bottom"),
+	"$bottomN":    newRankSelection("$bottomN"),
 	"$count":      newCount,
 	"$first":      newFirst,
 	"$firstN":     newArraySelection("$firstN"),
@@ -118,5 +120,7 @@ var Accumulators = map[string]newAccumulatorFunc{
 	"$stdDevPop":  newStdDevPop,
 	"$stdDevSamp": newStdDevSamp,
 	"$sum":        newSum,
+	"$top":        newRankSelection("$top"),
+	"$topN":       newRankSelection("$topN"),
 	// please keep sorted alphabetically
 }

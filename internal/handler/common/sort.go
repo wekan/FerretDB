@@ -85,6 +85,18 @@ func makeSortFuncs(sortDoc *types.Document) ([]sortFunc, error) {
 	return sortFuncs, nil
 }
 
+// NewDocumentComparator compiles a sort specification for repeated comparisons.
+// The result is negative when the first document sorts before the second.
+func NewDocumentComparator(sortDoc *types.Document) (func(a, b *types.Document) int, error) {
+	sorts, err := makeSortFuncs(sortDoc)
+	if err != nil {
+		return nil, err
+	}
+	return func(a, b *types.Document) int {
+		return compareSortedDocuments(a, b, sorts)
+	}, nil
+}
+
 func compareSortedDocuments(p, q *types.Document, sorts []sortFunc) int {
 	for _, sortFunc := range sorts {
 		if sortFunc(p, q) {

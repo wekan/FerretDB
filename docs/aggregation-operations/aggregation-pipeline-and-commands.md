@@ -191,3 +191,31 @@ db.readings.aggregate([
   } }
 ])
 ```
+
+
+### Top and bottom accumulators
+
+`$top`, `$bottom`, `$topN`, and `$bottomN` rank documents in `$group`,
+`$bucket`, `$bucketAuto`, and `$setWindowFields`. Use the operator's own
+`sortBy` to rank candidates and an `output` expression to select what to
+return. Missing output values become null. The `N` forms take a positive
+`n` and return an array in ranking order. A group can derive `n` from its
+object-valued group key, while a window requires a constant count.
+
+```javascript
+db.readings.aggregate([
+  { $group: {
+    _id: "$station",
+    highest: {
+      $topN: {
+        sortBy: { value: -1, recordedAt: 1, _id: 1 },
+        output: { value: "$value", recordedAt: "$recordedAt" },
+        n: 3
+      }
+    }
+  } }
+])
+```
+
+Include a unique sort key when results must be deterministic across equal
+scores.

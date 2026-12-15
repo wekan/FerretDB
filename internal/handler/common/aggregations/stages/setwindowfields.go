@@ -116,10 +116,6 @@ var accumulatorWindowOperators = map[string]struct{}{
 var deferredWindowOperators = map[string]struct{}{
 	"$median":       {},
 	"$percentile":   {},
-	"$top":          {},
-	"$topN":         {},
-	"$bottom":       {},
-	"$bottomN":      {},
 	"$addToSet":     {},
 	"$mergeObjects": {},
 }
@@ -336,6 +332,17 @@ func parseWindowOutput(field string, v any) (*windowOutput, error) {
 			return nil, windowRangeError(opName + " uses an implicit window")
 		}
 		out.input = opValue
+
+	case opName == "$top" || opName == "$topN" || opName == "$bottom" || opName == "$bottomN":
+		selection, err := accumulators.NewWindowRankSelection(opName, opValue)
+		if err != nil {
+			return nil, err
+		}
+		window, err := parseWindow(windowDoc)
+		if err != nil {
+			return nil, err
+		}
+		out.selection, out.window = selection, window
 
 	case opName == "$firstN" || opName == "$lastN" || opName == "$minN" || opName == "$maxN":
 		selection, err := accumulators.NewWindowArraySelection(opName, opValue)

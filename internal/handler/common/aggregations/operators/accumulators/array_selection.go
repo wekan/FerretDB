@@ -57,7 +57,9 @@ func NewWindowArraySelection(name string, spec any) (Accumulator, error) {
 // AccumulateGroup supplies the finalized group key for operators with a dynamic
 // bound. All other accumulators keep their existing execution path.
 func AccumulateGroup(acc Accumulator, iter types.DocumentsIterator, key any) (any, error) {
-	if selection, ok := acc.(*arraySelection); ok {
+	if selection, ok := acc.(interface {
+		accumulate(types.DocumentsIterator, *types.Document) (any, error)
+	}); ok {
 		group, _ := key.(*types.Document)
 		return selection.accumulate(iter, group)
 	}
