@@ -512,7 +512,7 @@ func (p *foreignPipeline) process(ctx context.Context, iter types.DocumentsItera
 			if err != nil {
 				return nil, err
 			}
-			folded, err := bindPipelineStage(spec, operators.FoldPipelineExpression, false)
+			folded, err := bindPipelineStage(spec, operators.FoldPipelineExpression, pipelineBindOptions{foldConstants: true})
 			if err != nil {
 				return nil, pipelineOptimizationError(err)
 			}
@@ -546,12 +546,12 @@ func (p *foreignPipeline) process(ctx context.Context, iter types.DocumentsItera
 func BindStageExpressions(stage, vars *types.Document) (*types.Document, error) {
 	return bindStageExpressions(stage, func(value any) (any, error) {
 		return operators.BindLookupExpression(value, vars)
-	}, true)
+	}, true, false)
 }
 
 type expressionBinder func(any) (any, error)
 
-func bindStageExpressions(stage *types.Document, bind expressionBinder, validateShiftDefault bool) (*types.Document, error) {
+func bindStageExpressions(stage *types.Document, bind expressionBinder, validateShiftDefault, foldConstants bool) (*types.Document, error) {
 	name := stage.Command()
 	spec := must.NotFail(stage.Get(name))
 	var bound any
@@ -617,7 +617,7 @@ func bindStageExpressions(stage *types.Document, bind expressionBinder, validate
 		if !ok {
 			return stage, nil
 		}
-		bound, err = bindPartitionedStage(fields, bind, name == "$fill", validateShiftDefault)
+		bound, err = bindPartitionedStage(fields, bind, name == "$fill", validateShiftDefault, foldConstants)
 
 	default:
 		return stage, nil
@@ -645,15 +645,14 @@ func bindAccumulatorOperand(value any, bind expressionBinder) (any, error) {
 
 // bindPartitionedStage binds partition keys and output expressions while
 // preserving sort directions, fill methods, shift offsets, and window bounds.
-func bindPartitionedStage(fields *types.Document, bind expressionBinder, fill, validateShiftDefault bool) (*types.Document, error) {
+func bindPartitionedStage(fields *types.Document, bind expressionBinder, fill, validateShiftDefault, foldConstants bool) (*types.Document, error) {
 	result := fields.DeepCopy()
-	if err := bindExpressionFields(result, bind, "partitionBy"); err != nil {
-		return nil, err
-	}
 	output, _ := result.Get("output")
-	outputs, ok := output.(*types.Document)
-	if !ok {
-		return result, nil
+	outputs, _ := output.(*types.Document)
+	if !fill || !foldConstants || fillUsesMethods(outputs) {
+		if err := bindExpressionFields(result, bind, "partitionBy"); err != nil {
+			return nil, err
+		}
 	}
 
 	for _, key := range outputs.Keys() {

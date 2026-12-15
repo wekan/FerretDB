@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Validate unused partition expressions in value-only `$fill` without
+  evaluating their constant operands.
+
 - Distinguish missing fields from explicit nulls in object-valued `$fill`
   partition keys. Resolve dotted partition fields through arrays.
 

@@ -57,7 +57,7 @@ func ValidateStageVariables(stage *types.Document, scope map[string]bool) error 
 	default:
 		_, err := bindPipelineStage(stage, func(value any) (any, error) {
 			return value, operators.ValidateExpressionVariables(value, scope)
-		}, false)
+		}, pipelineBindOptions{})
 		return err
 	}
 }
@@ -88,18 +88,23 @@ func BindPipelineNow(pipeline []any, now time.Time) error {
 	literal := must.NotFail(types.NewDocument("$literal", now))
 	return bindPipelineExpressions(pipeline, func(value any) (any, error) {
 		return bindNowExpression(value, literal)
-	}, true)
+	}, pipelineBindOptions{bindLookup: true})
 }
 
 // FoldPipelineConstants prepares deterministic expressions in aggregate
 // stages, including in collectionless and nested pipelines.
 func FoldPipelineConstants(pipeline []any) error {
-	return pipelineOptimizationError(bindPipelineExpressions(pipeline, operators.FoldPipelineExpression, false))
+	return pipelineOptimizationError(bindPipelineExpressions(pipeline, operators.FoldPipelineExpression, pipelineBindOptions{foldConstants: true}))
 }
 
-func bindPipelineExpressions(pipeline []any, bind expressionBinder, bindLookup bool) error {
+type pipelineBindOptions struct {
+	bindLookup    bool
+	foldConstants bool
+}
+
+func bindPipelineExpressions(pipeline []any, bind expressionBinder, options pipelineBindOptions) error {
 	for i, stage := range pipeline {
-		value, err := bindPipelineStage(stage, bind, bindLookup)
+		value, err := bindPipelineStage(stage, bind, options)
 		if err != nil {
 			return err
 		}
@@ -108,7 +113,7 @@ func bindPipelineExpressions(pipeline []any, bind expressionBinder, bindLookup b
 	return nil
 }
 
-func bindPipelineStage(value any, bind expressionBinder, bindLookup bool) (any, error) {
+func bindPipelineStage(value any, bind expressionBinder, options pipelineBindOptions) (any, error) {
 	stage, ok := value.(*types.Document)
 	if !ok || stage.Len() != 1 {
 		return value, nil
@@ -128,7 +133,7 @@ func bindPipelineStage(value any, bind expressionBinder, bindLookup bool) (any, 
 		if !ok {
 			return stage, nil
 		}
-		if name == "$lookup" && !bindLookup {
+		if name == "$lookup" && !options.bindLookup {
 			// The foreign pipeline is prepared after local variables are bound.
 			return stage, nil
 		}
@@ -140,12 +145,12 @@ func bindPipelineStage(value any, bind expressionBinder, bindLookup bool) (any, 
 					return nil, err
 				}
 			}
-			if err := bindNestedPipeline(fields, "pipeline", bind, bindLookup); err != nil {
+			if err := bindNestedPipeline(fields, "pipeline", bind, options); err != nil {
 				return nil, err
 			}
 		case "$facet":
 			for _, key := range fields.Keys() {
-				if err := bindNestedPipeline(fields, key, bind, bindLookup); err != nil {
+				if err := bindNestedPipeline(fields, key, bind, options); err != nil {
 					return nil, err
 				}
 			}
@@ -185,11 +190,11 @@ func bindPipelineStage(value any, bind expressionBinder, bindLookup bool) (any, 
 		}
 		return types.NewDocument(name, fields)
 	default:
-		return bindStageExpressions(stage, bind, false)
+		return bindStageExpressions(stage, bind, false, options.foldConstants)
 	}
 }
 
-func bindNestedPipeline(spec *types.Document, key string, bind expressionBinder, bindLookup bool) error {
+func bindNestedPipeline(spec *types.Document, key string, bind expressionBinder, options pipelineBindOptions) error {
 	value, _ := spec.Get(key)
 	pipeline, ok := value.(*types.Array)
 	if !ok {
@@ -197,9 +202,9 @@ func bindNestedPipeline(spec *types.Document, key string, bind expressionBinder,
 	}
 	bound := types.MakeArray(pipeline.Len())
 	for i := 0; i < pipeline.Len(); i++ {
-		stage, err := bindPipelineStage(must.NotFail(pipeline.Get(i)), bind, bindLookup)
+		stage, err := bindPipelineStage(must.NotFail(pipeline.Get(i)), bind, options)
 		if err != nil {
-			if !bindLookup {
+			if !options.bindLookup {
 				return pipelineOptimizationError(err)
 			}
 			return err

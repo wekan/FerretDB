@@ -138,7 +138,67 @@ func newFill(stage *types.Document) (aggregations.Stage, error) {
 			return nil, fillError("Each output field requires a value or method")
 		}
 	}
+	if len(f.methods) == 0 && spec.Has("partitionBy") {
+		switch expr := f.partitionBy.(type) {
+		case string:
+			if !strings.HasPrefix(expr, "$") {
+				return nil, fillError("partitionBy must be a field path or expression object")
+			}
+		case *types.Document:
+		default:
+			return nil, fillError("partitionBy must be a field path or expression object")
+		}
+		if err := validateFillPartitionExpression(f.partitionBy); err != nil {
+			return nil, err
+		}
+	}
 	return f, nil
+}
+
+func fillUsesMethods(outputs *types.Document) bool {
+	for _, name := range outputs.Keys() {
+		value, _ := outputs.Get(name)
+		if output, ok := value.(*types.Document); ok && output.Has("method") {
+			return true
+		}
+	}
+	return false
+}
+
+// validateFillPartitionExpression parses an unused partition without executing it.
+func validateFillPartitionExpression(expr any) error {
+	switch expr := expr.(type) {
+	case *types.Document:
+		if operators.IsOperator(expr) {
+			if _, err := operators.NewOperator(expr); err != nil {
+				return processGroupStageError(err)
+			}
+			if expr.Command() == "$literal" || expr.Command() == "$const" {
+				return nil
+			}
+		}
+		for _, name := range expr.Keys() {
+			value, _ := expr.Get(name)
+			if err := validateFillPartitionExpression(value); err != nil {
+				return err
+			}
+		}
+	case *types.Array:
+		for i := 0; i < expr.Len(); i++ {
+			value, _ := expr.Get(i)
+			if err := validateFillPartitionExpression(value); err != nil {
+				return err
+			}
+		}
+	case string:
+		// The pipeline variable pass handles scoped references.
+		if strings.HasPrefix(expr, "$") && !strings.HasPrefix(expr, "$$") {
+			if _, err := aggregations.NewExpression(expr, nil); err != nil {
+				return processGroupStageError(err)
+			}
+		}
+	}
+	return nil
 }
 
 func fillPath(field string) (types.Path, error) {

@@ -91,7 +91,7 @@ func TestAggregateFill(t *testing.T) {
 			{"$sort": bson.M{"_id": -1}},
 			{"$fill": bson.M{
 				"sortBy":      bson.M{"_id": 1},
-				"partitionBy": bson.M{"$divide": bson.A{"$seq", 0}},
+				"partitionBy": bson.M{"$divide": bson.A{1, 0}},
 				"output":      bson.M{"note": bson.M{"value": "fallback"}},
 			}},
 		})
@@ -119,6 +119,19 @@ func TestAggregateFill(t *testing.T) {
 			{"output": bson.M{"note": bson.M{"value": "x", "method": "linear"}}},
 			{"partitionBy": "$tenant", "partitionByFields": bson.A{"tenant"}, "output": bson.M{}},
 			{"sortBy": bson.M{"seq": 1}, "output": bson.M{"reading": bson.M{"method": "linear"}}},
+		} {
+			_, err := collection.Aggregate(ctx, pipeline(spec))
+			require.Error(t, err, "%v", spec)
+		}
+	})
+	t.Run("unused partition syntax", func(t *testing.T) {
+		if setup.IsMongoDB(t) {
+			t.Skip("MongoDB 8.0.29 skips parsing unused partition expressions")
+		}
+		for _, spec := range []bson.M{
+			{"partitionBy": bson.M{"key": bson.M{"$unknown": 1}}, "output": bson.M{"note": bson.M{"value": "fallback"}}},
+			{"partitionBy": bson.M{"$divide": bson.A{1}}, "output": bson.M{"note": bson.M{"value": "fallback"}}},
+			{"partitionBy": "tenant", "output": bson.M{"note": bson.M{"value": "fallback"}}},
 		} {
 			_, err := collection.Aggregate(ctx, pipeline(spec))
 			require.Error(t, err, "%v", spec)
