@@ -101,11 +101,30 @@ func (h *Handler) MsgExplain(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 		params.Filter, params.Sort = aggregations.GetPushdownQuery(params.StagesDocs)
 	}
 
+	var deleteOp *common.Delete
+	if params.Delete != nil {
+		deleteOp = &params.Delete.Deletes[0]
+		vars, err := writeCommandBindings(cmd, params.Delete.Let)
+		if err != nil {
+			return nil, err
+		}
+		if vars.Len() != 0 {
+			deleteOp.Filter, err = stages.BindQueryExpressions(deleteOp.Filter, vars)
+			if err != nil {
+				return nil, err
+			}
+		}
+		if err := common.ValidateSampleRate(deleteOp.Filter); err != nil {
+			return nil, err
+		}
+		params.Filter = deleteOp.Filter
+	}
+
 	if !h.DisablePushdown {
 		qp.Filter = params.Filter
 	}
 
-	if !h.EnableNestedPushdown && !h.NestedPushdownSuperset && qp.Filter != nil {
+	if deleteOp == nil && !h.EnableNestedPushdown && !h.NestedPushdownSuperset && qp.Filter != nil {
 		qp.Filter = qp.Filter.DeepCopy()
 
 		for _, k := range qp.Filter.Keys() {
@@ -160,8 +179,8 @@ func (h *Handler) MsgExplain(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 		qp.Filter, qp.Sort, qp.Limit = findQuery.Filter, findQuery.Sort, findQuery.Limit
 	} else {
 		switch {
-		case h.DisablePushdown:
-			// Pushdown disabled
+		case h.DisablePushdown || deleteOp != nil:
+			// No natural sort pushdown.
 		case params.Sort.Len() == 0 && cInfo.Capped():
 			// Pushdown default recordID sorting for capped collections
 			qp.Sort = must.NotFail(types.NewDocument("$natural", int64(1)))
@@ -186,7 +205,7 @@ func (h *Handler) MsgExplain(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 		//  - `filter` is set, it must fetch all documents to filter them in memory;
 		//  - `sort` is set, it must fetch all documents and sort them in memory;
 		//  - `skip` is non-zero value, skip pushdown is not supported yet.
-		if cmd.Command() != "count" && !h.DisablePushdown && params.Filter.Len() == 0 && params.Sort.Len() == 0 && params.Skip == 0 {
+		if deleteOp == nil && cmd.Command() != "count" && !h.DisablePushdown && params.Filter.Len() == 0 && params.Sort.Len() == 0 && params.Skip == 0 {
 			qp.Limit = params.Limit
 		}
 	}
@@ -245,6 +264,24 @@ func (h *Handler) MsgExplain(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 				"nSkipped", count.skipped,
 			)),
 		)))
+	} else if deleteOp != nil && params.Verbosity != "queryPlanner" {
+		start := time.Now()
+		var matched int64
+		if err := h.visitDeleteMatches(connCtx, coll, deleteOp, func(*types.Document, bool) { matched++ }); err != nil {
+			return nil, err
+		}
+
+		stage := "BATCHED_DELETE"
+		if deleteOp.Limited {
+			stage = "DELETE"
+		}
+		stats := explainExecutionSummary(0, start)
+		stats.Set("executionStages", must.NotFail(types.NewDocument(
+			"stage", stage,
+			"nReturned", int64(0),
+			"nWouldDelete", matched,
+		)))
+		reply.Set("executionStats", stats)
 	} else if cmd.Command() == "distinct" && params.Verbosity != "queryPlanner" {
 		start := time.Now()
 		_, returned, err := h.executeDistinct(connCtx, coll, params.DistinctKey, params.Filter)

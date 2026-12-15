@@ -128,66 +128,63 @@ func (h *Handler) MsgDelete(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 // It returns a number of deleted documents or error.
 // The error is either a (wrapped) *handlererrors.CommandError or something fatal.
 func (h *Handler) execDelete(ctx context.Context, c backends.Collection, p *common.Delete) (int32, error) {
-	if err := common.ValidateSampleRate(p.Filter); err != nil {
+	var deletion backends.DeleteAllParams
+	err := h.visitDeleteMatches(ctx, c, p, func(doc *types.Document, timeSeries bool) {
+		if timeSeries {
+			deletion.RecordIDs = append(deletion.RecordIDs, doc.RecordID())
+		} else {
+			deletion.IDs = append(deletion.IDs, must.NotFail(doc.Get("_id")))
+		}
+	})
+	if err != nil {
 		return 0, err
+	}
+	if len(deletion.IDs) == 0 && len(deletion.RecordIDs) == 0 {
+		return 0, nil
+	}
+
+	// visitDeleteMatches closes the read transaction before starting this write.
+	d, err := c.DeleteAll(ctx, &deletion)
+	if err != nil {
+		return 0, lazyerrors.Error(err)
+	}
+	return d.Deleted, nil
+}
+
+// visitDeleteMatches selects the documents targeted by a single delete operation.
+func (h *Handler) visitDeleteMatches(ctx context.Context, c backends.Collection, p *common.Delete, visit func(*types.Document, bool)) error {
+	if err := common.ValidateSampleRate(p.Filter); err != nil {
+		return err
 	}
 
 	var qp backends.QueryParams
 	if !h.DisablePushdown {
 		qp.Filter = p.Filter
 	}
-
 	q, err := c.Query(ctx, &qp)
 	if err != nil {
-		return 0, lazyerrors.Error(err)
+		return lazyerrors.Error(err)
 	}
+	defer q.Iter.Close()
+	iter := iterator.WithContext(ctx, q.Iter)
 
-	var deletion backends.DeleteAllParams
 	for {
-		var doc *types.Document
-
-		if _, doc, err = q.Iter.Next(); err != nil {
-			if errors.Is(err, iterator.ErrIteratorDone) {
-				break
+		_, doc, err := iter.Next()
+		if errors.Is(err, iterator.ErrIteratorDone) {
+			return nil
+		}
+		if err != nil {
+			return lazyerrors.Error(err)
+		}
+		matches, err := common.FilterDocument(doc, p.Filter)
+		if err != nil {
+			return lazyerrors.Error(err)
+		}
+		if matches {
+			visit(doc, q.TimeSeries != nil)
+			if p.Limited {
+				return nil
 			}
-
-			q.Iter.Close()
-			return 0, lazyerrors.Error(err)
-		}
-
-		var matches bool
-
-		if matches, err = common.FilterDocument(doc, p.Filter); err != nil {
-			q.Iter.Close()
-			return 0, lazyerrors.Error(err)
-		}
-
-		if !matches {
-			continue
-		}
-
-		if q.TimeSeries != nil {
-			deletion.RecordIDs = append(deletion.RecordIDs, doc.RecordID())
-		} else {
-			deletion.IDs = append(deletion.IDs, must.NotFail(doc.Get("_id")))
-		}
-
-		if p.Limited {
-			break
 		}
 	}
-
-	// close read transaction before starting write transaction
-	q.Iter.Close()
-
-	if len(deletion.IDs) == 0 && len(deletion.RecordIDs) == 0 {
-		return 0, nil
-	}
-
-	d, err := c.DeleteAll(ctx, &deletion)
-	if err != nil {
-		return 0, lazyerrors.Error(err)
-	}
-
-	return d.Deleted, nil
 }

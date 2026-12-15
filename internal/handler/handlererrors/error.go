@@ -62,6 +62,9 @@ const (
 	// ErrTypeMismatch for $sort indicates that the expression in the $sort is not an object.
 	ErrTypeMismatch = ErrorCode(14) // TypeMismatch
 
+	// ErrInvalidLength indicates an invalid write batch length.
+	ErrInvalidLength = ErrorCode(16) // InvalidLength
+
 	// ErrProtocolError indicates SASL handshake failed.
 	ErrProtocolError = ErrorCode(17) // ProtocolError
 

@@ -31,7 +31,7 @@ newest push, and the platforms each test image publishes from its registry.
   for `find`, `count`, and `distinct`. Add statistics for nested aggregation pipelines and
   MongoDB-compatible expanded stage plans for collectionless aggregation.
   Extend `$out` and `$merge` explain validation and add dry-run statistics for
-  write commands. Verify planner output across backends.
+  `update` and `findAndModify`. Verify planner output across backends.
 - **Regex parity:** verify remaining PCRE syntax, Unicode semantics, and
   behavior across MongoDB versions. Query and aggregation regexes have PCRE2
   fallback for lookaround, backreferences, and anchors around final newlines.

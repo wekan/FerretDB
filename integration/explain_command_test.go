@@ -620,3 +620,75 @@ func TestExplainCollectionlessAggregate(t *testing.T) {
 		require.EqualValues(t, 73, cmdErr.Code)
 	})
 }
+
+// TestExplainDelete measures single-operation deletes without modifying data.
+func TestExplainDelete(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertMany(ctx, []any{
+		bson.D{{"_id", 1}, {"group", "a"}},
+		bson.D{{"_id", 2}, {"group", "a"}},
+		bson.D{{"_id", 3}, {"group", "b"}},
+	})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name   string
+		filter bson.D
+		limit  int32
+		want   int64
+	}{
+		{name: "Many", filter: bson.D{{"group", "a"}}, want: 2},
+		{name: "One", filter: bson.D{{"group", "a"}}, limit: 1, want: 1},
+		{name: "None", filter: bson.D{{"group", "absent"}}},
+		{name: "Variable", filter: bson.D{{"$expr", bson.D{{"$eq", bson.A{"$group", "$$chosen"}}}}}, want: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			deleteCmd := bson.D{
+				{"delete", collection.Name()},
+				{"deletes", bson.A{bson.D{{"q", tc.filter}, {"limit", tc.limit}}}},
+			}
+			if tc.name == "Variable" {
+				deleteCmd = append(deleteCmd, bson.E{Key: "let", Value: bson.D{{"chosen", "a"}}})
+			}
+			for _, mode := range []string{"queryPlanner", "executionStats", "allPlansExecution"} {
+				var res struct {
+					Stats *struct {
+						Success  bool  `bson:"executionSuccess"`
+						Returned int64 `bson:"nReturned"`
+						Stage    struct {
+							WouldDelete int64 `bson:"nWouldDelete"`
+						} `bson:"executionStages"`
+					} `bson:"executionStats"`
+				}
+				err := collection.Database().RunCommand(ctx, bson.D{{"explain", deleteCmd}, {"verbosity", mode}}).Decode(&res)
+				require.NoError(t, err)
+				if mode == "queryPlanner" {
+					require.Nil(t, res.Stats)
+					continue
+				}
+				require.NotNil(t, res.Stats)
+				require.True(t, res.Stats.Success)
+				require.Zero(t, res.Stats.Returned)
+				require.Equal(t, tc.want, res.Stats.Stage.WouldDelete)
+			}
+			count, err := collection.CountDocuments(ctx, bson.D{})
+			require.NoError(t, err)
+			require.EqualValues(t, 3, count)
+		})
+	}
+
+	t.Run("BatchLength", func(t *testing.T) {
+		t.Parallel()
+		op := bson.D{{"q", bson.D{}}, {"limit", 0}}
+		for _, batch := range []bson.A{{}, {op, op}} {
+			cmd := bson.D{{"delete", collection.Name()}, {"deletes", batch}}
+			err := collection.Database().RunCommand(ctx, bson.D{{"explain", cmd}}).Err()
+			var cmdErr mongo.CommandError
+			require.ErrorAs(t, err, &cmdErr)
+			require.EqualValues(t, 16, cmdErr.Code)
+			require.Equal(t, "InvalidLength", cmdErr.Name)
+		}
+	})
+}

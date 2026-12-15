@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Report dry-run execution statistics for single-operation `delete` explain.**
+  Explain uses the normal delete selection path, honors the operation's
+  filter and limit, and reports `nWouldDelete` without applying deletions.
+  by @xet7. Thanks to xet7.
+
 - **Report aggregation explain statistics for terminal `$out` and `$merge`.**
   Execution modes measure the stages before the write and leave the
   destination collection untouched.
