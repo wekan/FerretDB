@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Read SQLite time-series buckets by namespace.** Query
+  `system.buckets.<collection>` to inspect assigned buckets and their
+  uncompressed measurement columns.
+  by @xet7. Thanks to xet7.
+
 - **Persist SQLite time-series bucket summaries.** Keep time bounds,
   measurement counts, and stored bytes current through mutations. Use the
   persisted summaries for collection-wide expiration.

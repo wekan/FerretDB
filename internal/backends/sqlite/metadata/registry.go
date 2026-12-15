@@ -34,6 +34,7 @@ import (
 
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/backends/sqlite/metadata/pool"
+	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/util/fsql"
 	"github.com/FerretDB/FerretDB/internal/util/lazyerrors"
 	"github.com/FerretDB/FerretDB/internal/util/must"
@@ -590,6 +591,16 @@ func (r *Registry) collectionCreate(ctx context.Context, params *CollectionCreat
 		return false, nil
 	}
 
+	if params.TimeSeries != (backends.TimeSeriesOptions{}) && colls["system.buckets."+collectionName] != nil {
+		return false, handlererrors.NewCommandErrorMsg(handlererrors.ErrNamespaceExists, "time-series bucket namespace already exists")
+	}
+
+	if logical, ok := strings.CutPrefix(collectionName, "system.buckets."); ok {
+		if collection := colls[logical]; collection != nil && collection.TimeSeries() {
+			return false, handlererrors.NewCommandErrorMsg(handlererrors.ErrIllegalOperation, "time-series bucket namespaces are read-only")
+		}
+	}
+
 	h := fnv.New32a()
 	must.NotFail(h.Write([]byte(collectionName)))
 	s := h.Sum32()
@@ -897,6 +908,25 @@ func (r *Registry) CollectionRename(ctx context.Context, dbName, oldCollectionNa
 	}
 	if c == nil {
 		return false, nil
+	}
+
+	if logical, ok := strings.CutPrefix(newCollectionName, "system.buckets."); ok {
+		target, err := r.lookupCollection(ctx, dbName, logical)
+		if err != nil {
+			return false, err
+		}
+		if target != nil && target.TimeSeries() {
+			return false, handlererrors.NewCommandErrorMsg(handlererrors.ErrIllegalOperation, "time-series bucket namespaces are read-only")
+		}
+	}
+	if c.TimeSeries() {
+		target, err := r.lookupCollection(ctx, dbName, "system.buckets."+newCollectionName)
+		if err != nil {
+			return false, err
+		}
+		if target != nil {
+			return false, handlererrors.NewCommandErrorMsg(handlererrors.ErrNamespaceExists, "time-series bucket namespace already exists")
+		}
 	}
 
 	q := fmt.Sprintf(`UPDATE %q SET name = ?, settings = ? WHERE table_name = ?`, metadataTableName)

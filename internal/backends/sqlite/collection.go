@@ -62,6 +62,9 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 		return nil, lazyerrors.Error(err)
 	}
 	if meta == nil {
+		if source, ok := strings.CutPrefix(c.name, "system.buckets."); ok && source != "" {
+			return c.queryTimeSeriesBuckets(ctx, source)
+		}
 		return &backends.QueryResult{
 			Iter: newQueryIterator(ctx, nil, params.OnlyRecordIDs),
 		}, nil
@@ -425,6 +428,9 @@ func (c *collection) DeleteAll(ctx context.Context, params *backends.DeleteAllPa
 		return nil, lazyerrors.Error(err)
 	}
 	if meta == nil {
+		if err := c.rejectTimeSeriesBucketWrite(ctx); err != nil {
+			return nil, err
+		}
 		return &backends.DeleteAllResult{Deleted: 0}, nil
 	}
 

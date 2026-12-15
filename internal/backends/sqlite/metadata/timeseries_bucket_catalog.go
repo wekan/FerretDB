@@ -16,8 +16,10 @@ package metadata
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
+	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/util/fsql"
 )
 
@@ -83,4 +85,48 @@ func ensureTimeSeriesBucketCatalog(ctx context.Context, tx *fsql.Tx, table strin
 		}
 	}
 	return nil
+}
+
+// TimeSeriesBucketRows opens an ordered snapshot of the assigned measurements
+// in the logical collection's bucket namespace.
+func (r *Registry) TimeSeriesBucketRows(
+	ctx context.Context, dbName, name string,
+) (*fsql.Rows, *Collection, error) {
+	c, err := r.CollectionGet(ctx, dbName, name)
+	if err != nil || c == nil || !c.TimeSeries() {
+		return nil, nil, err
+	}
+
+	db := r.DatabaseGetExisting(ctx, dbName)
+	if db == nil {
+		return nil, nil, nil
+	}
+
+	// Upgrade older collections that have no catalog yet.
+	var installed bool
+	if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name = ? AND type = 'trigger')",
+		c.TableName+"__ferretdb_bucket_catalog_assign").Scan(&installed); err != nil {
+		return nil, nil, err
+	}
+	if !installed {
+		err := r.withTimeSeriesSettings(ctx, dbName, name, func(tx *fsql.Tx, current *Collection) error {
+			c = current
+			return EnsureTimeSeriesBucketAssignment(ctx, tx, c.TableName, c.Settings.TimeSeries)
+		})
+		if backends.ErrorCodeIs(err, backends.ErrorCodeCollectionDoesNotExist) || errors.Is(err, backends.ErrTimeSeriesRequired) {
+			return nil, nil, nil
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+
+	q := fmt.Sprintf(`SELECT c.id, c.start, m.%[1]s FROM %[2]s AS c
+		JOIN %[3]s AS m ON m.%[4]s = c.id ORDER BY c.id, m.%[5]s`,
+		DefaultColumn, timeSeriesBucketCatalog(c.TableName), journalIdentifier(c.TableName), timeSeriesBucketID, RecordIDColumn)
+	rows, err := db.QueryContext(ctx, q)
+	if err != nil {
+		return nil, nil, err
+	}
+	return rows, c, nil
 }

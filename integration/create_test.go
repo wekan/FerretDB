@@ -426,3 +426,57 @@ func TestCreateTimeSeriesCollection(t *testing.T) {
 	require.NoError(t, err)
 	require.EqualValues(t, 1, count)
 }
+
+func TestReadTimeSeriesBucketNamespace(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+		t.Skip("time-series bucket reads require SQLite or MongoDB")
+	}
+	ctx, base := setup.Setup(t)
+	db := base.Database()
+	const name = "bucket_readings"
+	collection := db.Collection(name)
+	buckets := db.Collection("system.buckets." + name)
+	ts := bson.D{{"timeField", "t"}, {"metaField", "sensor"}, {"bucketMaxSpanSeconds", 60}, {"bucketRoundingSeconds", 60}}
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"create", name}, {"timeseries", ts}}).Err())
+
+	start := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	_, err := collection.InsertMany(ctx, []any{
+		bson.D{{"_id", 1}, {"t", start.Add(time.Second)}, {"sensor", "A"}, {"value", 11}},
+		bson.D{{"_id", 1}, {"t", start.Add(2 * time.Second)}, {"sensor", "A"}, {"value", 12}},
+		bson.D{{"_id", 1}, {"t", start.Add(time.Second)}, {"sensor", "B"}, {"value", 13}},
+	})
+	require.NoError(t, err)
+
+	filter := bson.D{{"meta", "A"}}
+	var bucket bson.Raw
+	require.NoError(t, buckets.FindOne(ctx, filter).Decode(&bucket))
+	id := bucket.Lookup("_id").ObjectID()
+	require.NotZero(t, id)
+	require.Equal(t, "A", bucket.Lookup("meta").StringValue())
+	control := bucket.Lookup("control").Document()
+	require.Equal(t, start.UnixMilli(), control.Lookup("min", "t").DateTime())
+	require.Equal(t, start.Add(2*time.Second).UnixMilli(), control.Lookup("max", "t").DateTime())
+	require.EqualValues(t, 2, control.Lookup("count").AsInt64())
+	require.NoError(t, buckets.FindOne(ctx, bson.D{{"_id", id}}).Decode(&bucket))
+
+	cursor, err := buckets.Find(ctx, bson.D{}, options.Find().SetBatchSize(1))
+	require.NoError(t, err)
+	var snapshots []bson.Raw
+	require.NoError(t, cursor.All(ctx, &snapshots))
+	require.Len(t, snapshots, 2)
+
+	if setup.IsSQLite(t) {
+		data := bucket.Lookup("data").Document()
+		require.EqualValues(t, 11, data.Lookup("value", "0").AsInt64())
+		require.EqualValues(t, 12, data.Lookup("value", "1").AsInt64())
+		require.Zero(t, data.Lookup("sensor").Type)
+		_, err = buckets.InsertOne(ctx, bson.D{{"t", start}})
+		require.Error(t, err)
+	}
+
+	_, err = collection.DeleteMany(ctx, bson.D{{"sensor", "A"}})
+	require.NoError(t, err)
+	require.ErrorIs(t, buckets.FindOne(ctx, filter).Err(), mongo.ErrNoDocuments)
+	require.NoError(t, buckets.FindOne(ctx, bson.D{{"meta", "B"}}).Err())
+}
