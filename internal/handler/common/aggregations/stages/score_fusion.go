@@ -34,6 +34,7 @@ func init() {
 }
 
 type scoreFusion struct {
+	disk           fusionDiskPolicy
 	branches       []fusionBranch
 	normalization  string
 	expression     any
@@ -84,7 +85,7 @@ func newScoreFusion(stage *types.Document) (aggregations.Stage, error) {
 	if input.Len() != 2 {
 		return nil, scoreFusionError(40415, "Unknown $scoreFusion input option")
 	}
-	result := &scoreFusion{normalization: normalization}
+	result := &scoreFusion{disk: defaultFusionDiskPolicy(), normalization: normalization}
 	if value, _ := spec.Get("scoreDetails"); value != nil {
 		if _, null := value.(types.NullType); !null {
 			var ok bool
@@ -196,30 +197,29 @@ func (f *scoreFusion) Process(ctx context.Context, input types.DocumentsIterator
 func (f *scoreFusion) ProcessWithStats(
 	ctx context.Context, input types.DocumentsIterator, closer *iterator.MultiCloser, stats *aggregations.StageExecutionStats,
 ) (types.DocumentsIterator, error) {
-	source, err := iterator.ConsumeValues(iterator.WithContext(ctx, input))
+	w, err := prepareFusion(ctx, iterator.WithContext(ctx, input), f.disk, stats)
 	if err != nil {
 		return nil, err
 	}
-	var hits []fusionHit
+	defer w.close()
 	for i, branch := range f.branches {
-		hits, err = f.collect(ctx, source, hits, branch, i, stats.NamedBranch(branch.name, len(branch.pipeline)))
-		if err != nil {
+		if err := f.collect(ctx, w, branch, i, stats.NamedBranch(branch.name, len(branch.pipeline))); err != nil {
 			return nil, err
 		}
 	}
-	return mergeFusionHits(ctx, hits, closer, f.combine)
+	return w.merge(ctx, closer, f.combine)
 }
 
-func (f *scoreFusion) collect(ctx context.Context, source []*types.Document, hits []fusionHit, branch fusionBranch, index int, stats []aggregations.StageExecutionStats) ([]fusionHit, error) {
-	input := iterator.Values(iterator.ForSlice(source))
+func (f *scoreFusion) collect(ctx context.Context, w *fusionWorkspace, branch fusionBranch, index int, stats []aggregations.StageExecutionStats) error {
+	input := w.source.iterator(ctx)
 	closer := iterator.NewMultiCloser(input)
 	defer closer.Close()
 	output, err := aggregations.ProcessPipelineWithStats(ctx, input, closer, branch.pipeline, stats)
 	if err != nil {
-		return nil, err
+		return err
 	}
 
-	start := len(hits)
+	start := len(w.hits)
 	var low, high float64
 	output = iterator.WithContext(ctx, output)
 	for {
@@ -228,37 +228,39 @@ func (f *scoreFusion) collect(ctx context.Context, source []*types.Document, hit
 			break
 		}
 		if err != nil {
-			return nil, err
+			return err
 		}
 		raw, ok := doc.Score()
 		if !ok {
-			return nil, scoreFusionError(40218, "query requires score metadata, but it is not available")
+			return scoreFusionError(40218, "query requires score metadata, but it is not available")
 		}
 		id, err := doc.Get("_id")
 		if err != nil {
-			return nil, scoreFusionError(handlererrors.ErrBadValue, "$scoreFusion input document has no _id")
+			return scoreFusionError(handlererrors.ErrBadValue, "$scoreFusion input document has no _id")
 		}
 		value := weightScore(raw, branch.weight, f.normalization)
 		if f.normalization == "minMaxScaler" {
-			if len(hits) == start || compareScalerNumbers(value, low) == types.Less {
+			if len(w.hits) == start || compareScalerNumbers(value, low) == types.Less {
 				low = value
 			}
-			if len(hits) == start || compareScalerNumbers(value, high) == types.Greater {
+			if len(w.hits) == start || compareScalerNumbers(value, high) == types.Greater {
 				high = value
 			}
 		}
-		hits = append(hits, fusionHit{id: id, doc: doc, branch: index, score: value})
+		if err := w.addHit(ctx, fusionHit{id: id, branch: index, score: value}, doc); err != nil {
+			return err
+		}
 	}
 	if f.normalization == "minMaxScaler" {
 		scaler := windowScaler{min: 0.0, max: 1.0}
-		for i := start; i < len(hits); i++ {
+		for i := start; i < len(w.hits); i++ {
 			if err := ctx.Err(); err != nil {
-				return nil, err
+				return err
 			}
-			hits[i].score = scaler.scale(hits[i].score, low, high)
+			w.hits[i].score = scaler.scale(w.hits[i].score, low, high)
 		}
 	}
-	return hits, nil
+	return nil
 }
 
 func (f *scoreFusion) combine(hits []fusionHit) (*types.Document, error) {

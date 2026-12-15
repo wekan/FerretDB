@@ -251,8 +251,7 @@ db.items.aggregate([
 ])
 ```
 
-FerretDB currently buffers the source and rankings in memory. The
-supported branches use collection sorting, vector search, or geospatial
+Supported branches use collection sorting, vector search, or geospatial
 selection. Omit the `scoreDetails` projection when details are disabled.
 
 ### Combine scores with `$scoreFusion`
@@ -301,8 +300,16 @@ db.items.aggregate([
 For a custom combination, use `method: "expression"` and reference the
 normalized scores by branch name, such as
 `expression: { $add: ["$$relevance", "$$freshness"] }`. Put any custom
-weights inside that expression. FerretDB currently buffers the source
-and the branch results in memory.
+weights inside that expression.
+
+### Disk use in fusion pipelines
+
+Both fusion stages buffer source documents, branch results, and fused results.
+Each buffer moves its document payloads to a temporary file when its estimated
+size exceeds 100 MiB. FerretDB counts BSON document sizes, score details, and
+per-document overhead toward this limit. Pass `{ allowDiskUse: false }` to
+`aggregate()` to return a memory-limit error instead of spilling. Merge keys,
+file offsets, and working data for stages inside a branch can still use memory.
 
 ### Inspect fusion pipelines with explain
 
@@ -312,7 +319,8 @@ to see the work done by each input branch. FerretDB reports
 under the fusion stage's `input.pipelines` field. The fusion stage's own
 `nReturned` measures how many fused results the next stage consumed.
 Use the branch counters to see how much work ran before a downstream
-`$limit`.
+`$limit`. When a fusion stage spills, its execution report includes
+`usedDisk: true` and `spills`, the number of document buffers moved to disk.
 
 ## Tenant-scoped search in Meteor 3
 

@@ -15,7 +15,6 @@
 package stages
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"math"
@@ -37,6 +36,7 @@ func init() {
 
 // rankFusion combines independently ranked selections from its input collection.
 type rankFusion struct {
+	disk     fusionDiskPolicy
 	branches []fusionBranch
 	details  bool
 }
@@ -79,7 +79,7 @@ func newRankFusion(stage *types.Document) (aggregations.Stage, error) {
 	if input.Len() != 1 || branches.Len() == 0 {
 		return nil, rankFusionError(handlererrors.ErrFailedToParse, "$rankFusion requires a nonempty input.pipelines object")
 	}
-	result := &rankFusion{}
+	result := &rankFusion{disk: defaultFusionDiskPolicy()}
 	if spec.Has("scoreDetails") {
 		result.details, err = common.GetRequiredParam[bool](spec, "scoreDetails")
 		if err != nil {
@@ -225,11 +225,12 @@ func parseFusionBranch(fusion, name string, pipeline *types.Array) (fusionBranch
 }
 
 type fusionHit struct {
-	id     any
-	doc    *types.Document
-	branch int
-	rank   int64
-	score  float64
+	payload int
+	id      any
+	doc     *types.Document
+	branch  int
+	rank    int64
+	score   float64
 }
 
 func (f *rankFusion) Process(ctx context.Context, input types.DocumentsIterator, closer *iterator.MultiCloser) (types.DocumentsIterator, error) {
@@ -240,63 +241,26 @@ func (f *rankFusion) Process(ctx context.Context, input types.DocumentsIterator,
 func (f *rankFusion) ProcessWithStats(
 	ctx context.Context, input types.DocumentsIterator, closer *iterator.MultiCloser, stats *aggregations.StageExecutionStats,
 ) (types.DocumentsIterator, error) {
-	source, err := iterator.ConsumeValues(iterator.WithContext(ctx, input))
+	w, err := prepareFusion(ctx, iterator.WithContext(ctx, input), f.disk, stats)
 	if err != nil {
 		return nil, err
 	}
-	var hits []fusionHit
+	defer w.close()
 	for i, branch := range f.branches {
-		hits, err = branch.collect(ctx, source, hits, i, stats.NamedBranch(branch.name, len(branch.pipeline)))
-		if err != nil {
+		if err := branch.collect(ctx, w, i, stats.NamedBranch(branch.name, len(branch.pipeline))); err != nil {
 			return nil, err
 		}
 	}
-	return mergeFusionHits(ctx, hits, closer, f.combine)
+	return w.merge(ctx, closer, f.combine)
 }
 
-func mergeFusionHits(ctx context.Context, hits []fusionHit, closer *iterator.MultiCloser,
-	combine func([]fusionHit) (*types.Document, error),
-) (types.DocumentsIterator, error) {
-	slices.SortStableFunc(hits, func(a, b fusionHit) int {
-		return int(types.CompareForAggregation(a.id, b.id))
-	})
-	docs := make([]*types.Document, 0)
-	for len(hits) != 0 {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		end := 1
-		for end < len(hits) && types.CompareForAggregation(hits[0].id, hits[end].id) == types.Equal {
-			end++
-		}
-		doc, err := combine(hits[:end])
-		if err != nil {
-			return nil, err
-		}
-		docs = append(docs, doc)
-		hits = hits[end:]
-	}
-	// The stable sort preserves the _id ordering on equal fusion scores.
-	slices.SortStableFunc(docs, func(a, b *types.Document) int {
-		aScore, _ := a.Score()
-		bScore, _ := b.Score()
-		return cmp.Compare(bScore, aScore)
-	})
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	result := iterator.Values(iterator.ForSlice(docs))
-	closer.Add(result)
-	return result, nil
-}
-
-func (b fusionBranch) collect(ctx context.Context, source []*types.Document, hits []fusionHit, index int, stats []aggregations.StageExecutionStats) ([]fusionHit, error) {
-	input := iterator.Values(iterator.ForSlice(source))
+func (b fusionBranch) collect(ctx context.Context, w *fusionWorkspace, index int, stats []aggregations.StageExecutionStats) error {
+	input := w.source.iterator(ctx)
 	closer := iterator.NewMultiCloser(input)
 	defer closer.Close()
 	output, err := aggregations.ProcessPipelineWithStats(ctx, input, closer, b.pipeline, stats)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	var key []any
 	var prevScore float64
@@ -305,16 +269,16 @@ func (b fusionBranch) collect(ctx context.Context, source []*types.Document, hit
 	for position := int64(1); ; position++ {
 		_, doc, err := output.Next()
 		if errors.Is(err, iterator.ErrIteratorDone) {
-			return hits, nil
+			return nil
 		}
 		if err != nil {
-			return nil, err
+			return err
 		}
 		tie := false
 		if b.order != nil {
 			next, err := b.order.Key(doc)
 			if err != nil {
-				return nil, err
+				return err
 			}
 			tie = position > 1 && b.order.Compare(key, next) == 0
 			key = next
@@ -327,9 +291,11 @@ func (b fusionBranch) collect(ctx context.Context, source []*types.Document, hit
 		}
 		id, err := doc.Get("_id")
 		if err != nil {
-			return nil, rankFusionError(handlererrors.ErrBadValue, "$rankFusion input document has no _id")
+			return rankFusionError(handlererrors.ErrBadValue, "$rankFusion input document has no _id")
 		}
-		hits = append(hits, fusionHit{id: id, doc: doc, branch: index, rank: rank})
+		if err := w.addHit(ctx, fusionHit{id: id, branch: index, rank: rank}, doc); err != nil {
+			return err
+		}
 	}
 }
 

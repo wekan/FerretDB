@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Spill document buffers to disk for `$rankFusion` and `$scoreFusion`,
+  honoring `allowDiskUse` and reporting spills in execution statistics.
+
 - Report execution statistics for each named input pipeline in
   `$rankFusion` and `$scoreFusion` explain results.
 

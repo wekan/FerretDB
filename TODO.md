@@ -12,6 +12,9 @@ newest push, and the platforms each test image publishes from its registry.
 - **Extended JSON:** add wrappers for MinKey, MaxKey, Undefined, Code, Code
   with Scope, Symbol, and DBPointer when those BSON types can round-trip
   through the native wire codec and storage.
+  Cover opaque BSON in DocumentDB proxy requests with the debug wire codec.
+  The existing DocumentDB 5 preservation test reaches a MinKey decode error
+  before the proxy can rewrite the request in a debug build.
 
 - **Expression parity:** extend constant folding beyond the supported
   arithmetic, trigonometric, comparison, string, type, size and conversion
@@ -153,7 +156,9 @@ newest push, and the platforms each test image publishes from its registry.
   transactions. Cover commit, abort, isolation, retries and failure recovery
   on the storage backends.
 - **Search fusion stages:** extend `$rankFusion` and `$scoreFusion` for
-  full-text search branches and disk spilling.
+  full-text search branches. Source documents, branch results, and fused results
+  spill to disk. Add disk-backed sorting and merging for ranking keys and
+  offsets, and disk spilling for stages inside input branches.
 - **Indexed vector search:** PostgreSQL supports filtered and unfiltered HNSW queries
   through pgvector and ordinary prefilter pushdown on supported fields.
   Extend native ANN to other backends. Evaluate MariaDB Vector and

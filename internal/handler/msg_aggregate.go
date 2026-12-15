@@ -530,7 +530,7 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 		return nil, handleMaxTimeMSError(err, maxTimeMS, "aggregate")
 	}
 
-	stages.BindGraphLookupSource(collStatsDocuments, allowDiskUse, func(ctx context.Context, name string) (types.DocumentsIterator, error) {
+	stages.BindAggregationSources(collStatsDocuments, allowDiskUse, func(ctx context.Context, name string) (types.DocumentsIterator, error) {
 		foreign, err := db.Collection(name)
 		if err != nil {
 			return nil, err
@@ -827,6 +827,10 @@ func aggregateStageReport(pipeline *types.Array, stats []aggregations.StageExecu
 			}
 		}
 		spec.Set("nReturned", stat.Returned)
+		if stat.Spills > 0 {
+			spec.Set("usedDisk", true)
+			spec.Set("spills", stat.Spills)
+		}
 		spec.Set("executionTimeMillisEstimate", stat.Elapsed.Milliseconds())
 		report.Append(spec)
 	}

@@ -138,10 +138,14 @@ func graphLookupDepth(value any) (int64, error) {
 	return depth, nil
 }
 
-// BindGraphLookupSource attaches a reader for the aggregation database to graph stages, including sub-pipelines.
-func BindGraphLookupSource(stages []aggregations.Stage, allowDiskUse bool, open func(context.Context, string) (types.DocumentsIterator, error)) {
+// BindAggregationSources attaches database readers and disk-use policy to stages, including sub-pipelines.
+func BindAggregationSources(stages []aggregations.Stage, allowDiskUse bool, open func(context.Context, string) (types.DocumentsIterator, error)) {
 	for _, stage := range stages {
 		switch s := stage.(type) {
+		case *rankFusion:
+			s.disk.allowDiskUse = allowDiskUse
+		case *scoreFusion:
+			s.disk.allowDiskUse = allowDiskUse
 		case *graphLookup:
 			s.open = open
 			s.allowDiskUse = allowDiskUse
@@ -150,14 +154,14 @@ func BindGraphLookupSource(stages []aggregations.Stage, allowDiskUse bool, open 
 			s.allowDiskUse = allowDiskUse
 		case *facet:
 			for _, field := range s.fields {
-				BindGraphLookupSource(field.stages, allowDiskUse, open)
+				BindAggregationSources(field.stages, allowDiskUse, open)
 			}
 		case *UnionWith:
 			if s.inline != nil {
 				s.inline.graphSource = open
 				s.inline.allowDiskUse = allowDiskUse
 			}
-			BindGraphLookupSource(s.pipeline, allowDiskUse, open)
+			BindAggregationSources(s.pipeline, allowDiskUse, open)
 		}
 	}
 }

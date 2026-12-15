@@ -1,0 +1,108 @@
+// Copyright 2021 FerretDB Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package stages
+
+import (
+	"context"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
+	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
+	"github.com/FerretDB/FerretDB/internal/types"
+	"github.com/FerretDB/FerretDB/internal/util/iterator"
+	"github.com/FerretDB/FerretDB/internal/util/must"
+)
+
+func TestFusionSpill(t *testing.T) {
+	ctx := context.Background()
+	makeDoc := func(values ...any) *types.Document { return must.NotFail(types.NewDocument(values...)) }
+	for _, name := range []string{"$rankFusion", "$scoreFusion"} {
+		t.Run(name, func(t *testing.T) {
+			temp := t.TempDir()
+			t.Setenv("TMPDIR", temp)
+			t.Setenv("TMP", temp)
+			sortStage := makeDoc("$sort", makeDoc("value", int32(-1)))
+			branch := must.NotFail(types.NewArray(sortStage))
+			if name == "$scoreFusion" {
+				branch = must.NotFail(types.NewArray(makeDoc("$score", makeDoc("score", "$value")), sortStage))
+			}
+			inputSpec := makeDoc("pipelines", makeDoc("first", branch, "second", branch))
+			if name == "$scoreFusion" {
+				inputSpec.Set("normalization", "minMaxScaler")
+			}
+			spec := makeDoc(name, makeDoc("input", inputSpec, "scoreDetails", true))
+			inputDocs := []*types.Document{
+				makeDoc("_id", int32(2), "value", int32(4), "payload", strings.Repeat("x", 256)),
+				makeDoc("_id", int32(1), "value", int32(4), "payload", strings.Repeat("y", 256)),
+				makeDoc("_id", int32(3), "value", int32(1), "payload", strings.Repeat("z", 256)),
+			}
+			inputDocs[0].SetRecordID(42)
+			inputDocs[0].SetVectorSearchScore(0.75)
+			run := func(policy fusionDiskPolicy, stopEarly bool) ([]*types.Document, int64, error) {
+				stage, err := Stages[name](spec)
+				require.NoError(t, err)
+				switch stage := stage.(type) {
+				case *rankFusion:
+					stage.disk.memoryLimit = policy.memoryLimit
+				case *scoreFusion:
+					stage.disk.memoryLimit = policy.memoryLimit
+				}
+				BindAggregationSources([]aggregations.Stage{stage}, policy.allowDiskUse, nil)
+				input := iterator.Values(iterator.ForSlice(inputDocs))
+				closer := iterator.NewMultiCloser(input)
+				defer closer.Close()
+				stats := make([]aggregations.StageExecutionStats, 1)
+				output, err := aggregations.ProcessPipelineWithStats(ctx, input, closer, []aggregations.Stage{stage}, stats)
+				if err != nil {
+					return nil, stats[0].Spills, err
+				}
+				files, err := os.ReadDir(os.TempDir())
+				require.NoError(t, err)
+				if stats[0].Spills > 0 {
+					require.Len(t, files, 1, "only the cursor output spill should remain")
+				}
+				if stopEarly {
+					_, _, err := output.Next()
+					return nil, stats[0].Spills, err
+				}
+				docs, err := iterator.ConsumeValues(output)
+				return docs, stats[0].Spills, err
+			}
+			want, spills, err := run(defaultFusionDiskPolicy(), false)
+			require.NoError(t, err)
+			require.Zero(t, spills)
+			require.Len(t, want, 3)
+			got, spills, err := run(fusionDiskPolicy{memoryLimit: 700, allowDiskUse: true}, false)
+			require.NoError(t, err)
+			require.EqualValues(t, 3, spills)
+			require.Equal(t, want, got)
+			_, spills, err = run(fusionDiskPolicy{memoryLimit: 700, allowDiskUse: true}, true)
+			require.NoError(t, err)
+			require.EqualValues(t, 3, spills)
+			files, err := os.ReadDir(os.TempDir())
+			require.NoError(t, err)
+			require.Empty(t, files)
+			_, spills, err = run(fusionDiskPolicy{memoryLimit: 700}, false)
+			var commandError *handlererrors.CommandError
+			require.ErrorAs(t, err, &commandError)
+			require.Equal(t, handlererrors.ErrQueryExceededMemoryLimitNoDiskUseAllowed, commandError.Code())
+			require.Zero(t, spills)
+		})
+	}
+}
