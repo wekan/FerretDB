@@ -17,6 +17,7 @@ package operators
 import (
 	"math"
 	"slices"
+	"strconv"
 
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -84,11 +85,8 @@ func (s *PercentileSpec) bindProbabilities() error {
 	result := make([]float64, 0, probabilities.Len())
 	for i := range probabilities.Len() {
 		value := must.NotFail(probabilities.Get(i))
-		if !numberValue(value) {
-			return percentileError(name, "'p' must contain probabilities between 0 and 1")
-		}
-		q := toFloat64(value)
-		if !(q >= 0 && q <= 1) {
+		q, numeric := PercentileNumber(value)
+		if !numeric || q < 0 || q > 1 {
 			return percentileError(name, "'p' must contain probabilities between 0 and 1")
 		}
 		result = append(result, q)
@@ -134,6 +132,12 @@ func (s PercentileSpec) Process(doc *types.Document) (any, error) {
 
 // PercentileNumber accepts numeric observations except NaN.
 func PercentileNumber(value any) (float64, bool) {
+	if decimal, ok := value.(types.Decimal128); ok {
+		// The accumulator coerces Decimal128 to double. A range error
+		// still supplies the rounded result, including signed infinity.
+		n, _ := strconv.ParseFloat(decimal.String(), 64)
+		return n, !math.IsNaN(n)
+	}
 	if !numberValue(value) {
 		return 0, false
 	}

@@ -2,7 +2,10 @@
 
 <!-- markdownlint-disable MD024 MD034 -->
 
-## Upcoming FerretDB release
+## [v1.127.0](https://github.com/wekan/FerretDB/releases/tag/v1.127.0) (2026-12-15)
+
+- Accept Decimal128 observations and percentile probabilities in `$median`
+  and `$percentile`, with double results.
 
 - Support Decimal128 `$sin`, `$cos`, and `$tan`, including angle reduction
   across the full Decimal128 input range.

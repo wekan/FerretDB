@@ -1729,3 +1729,60 @@ func TestAggregateSetWindowFieldsDecimalCovariance(t *testing.T) {
 		}
 	}
 }
+
+// TestAggregateDecimalPercentileMedian checks numeric coercion in expressions,
+// grouped accumulators, and sliding windows.
+func TestAggregateDecimalPercentileMedian(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	decimal := func(value string) primitive.Decimal128 {
+		d, err := primitive.ParseDecimal128(value)
+		require.NoError(t, err)
+		return d
+	}
+	_, err := collection.InsertMany(ctx, []any{
+		bson.M{"_id": 0, "x": decimal("1.5")},
+		bson.M{"_id": 1, "x": 2},
+		bson.M{"_id": 2, "x": decimal("3.5")},
+		bson.M{"_id": 3, "x": decimal("NaN")},
+	})
+	require.NoError(t, err)
+	p := bson.A{decimal("0"), decimal("0.5"), decimal("1")}
+	percentile := func(input any) bson.M {
+		return bson.M{"$percentile": bson.M{"input": input, "p": p, "method": "approximate"}}
+	}
+	median := bson.M{"$median": bson.M{"input": "$x", "method": "approximate"}}
+	run := func(pipeline bson.A) []bson.M {
+		t.Helper()
+		cursor, err := collection.Aggregate(ctx, pipeline)
+		require.NoError(t, err)
+		defer cursor.Close(ctx)
+		var rows []bson.M
+		require.NoError(t, cursor.All(ctx, &rows))
+		return rows
+	}
+	rows := run(bson.A{bson.M{"$match": bson.M{"_id": 0}}, bson.M{"$project": bson.M{
+		"p": percentile(bson.A{decimal("-1E+400"), decimal("1E-6176"), decimal("NaN"), decimal("1E+400")}),
+	}}})
+	require.Len(t, rows, 1)
+	require.Equal(t, bson.A{math.Inf(-1), float64(0), math.Inf(1)}, rows[0]["p"])
+
+	rows = run(bson.A{bson.M{"$group": bson.M{"_id": nil, "p": percentile("$x"), "m": median}}})
+	require.Len(t, rows, 1)
+	require.Equal(t, bson.A{1.5, float64(2), 3.5}, rows[0]["p"])
+	require.Equal(t, float64(2), rows[0]["m"])
+
+	window := bson.M{"documents": bson.A{-1, "current"}}
+	percentileWindow := percentile("$x")
+	percentileWindow["window"] = window
+	median["window"] = window
+	rows = run(bson.A{
+		bson.M{"$setWindowFields": bson.M{"sortBy": bson.D{{"_id", 1}}, "output": bson.M{"p": percentileWindow, "m": median}}},
+		bson.M{"$sort": bson.M{"_id": 1}},
+	})
+	require.Len(t, rows, 4)
+	require.Equal(t, bson.A{1.5, 1.5, float64(2)}, rows[1]["p"])
+	require.Equal(t, 1.5, rows[1]["m"])
+	require.Equal(t, bson.A{3.5, 3.5, 3.5}, rows[3]["p"])
+	require.Equal(t, 3.5, rows[3]["m"])
+}

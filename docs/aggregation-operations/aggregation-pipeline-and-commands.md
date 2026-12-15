@@ -465,7 +465,9 @@ return just the value at probability 0.5. Both use `method: "approximate"`.
 
 In an expression, `input` can be an array or a single number. In `$group`,
 `$bucket`, `$bucketAuto`, and `$setWindowFields`, each document contributes
-one numeric observation. Nonnumeric values and NaN are ignored. If no
+one numeric observation. Decimal128 inputs and probabilities are converted
+to double for the calculation. Percentile and median results are doubles.
+Nonnumeric values and NaN are ignored. If no
 observations qualify, the median is null and each requested percentile is
 null. Expressions and windows use exact nearest ranks. Grouped calculations
 use exact ranks for small samples and a bounded t-digest for large ones,
