@@ -695,6 +695,13 @@ func (o *trim) Process(doc *types.Document) (any, error) {
 				o.name, types.FormatAnyValue(chars), handlerparams.AliasFromType(chars)))
 	}
 
+	const maxTrimCharsBytes = 4096
+	if len(cutset) > maxTrimCharsBytes {
+		return nil, handlererrors.NewCommandErrorMsg(12066800,
+			fmt.Sprintf("%s requires 'chars' to be not greater than %d bytes, got %d bytes instead.",
+				o.name, maxTrimCharsBytes, len(cutset)))
+	}
+
 	var points []string
 	for cutset != "" {
 		if isUTF8Continuation(cutset[0]) {

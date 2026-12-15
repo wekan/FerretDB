@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Enforce MongoDB 8.3's 4096-byte limit on custom `chars` in `$trim`,
+  `$ltrim`, and `$rtrim`.
+
 - Add `$serializeEJSON` and `$deserializeEJSON` for Extended JSON conversion
   of BSON types supported by the native handler.
 

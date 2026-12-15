@@ -16,6 +16,7 @@ package integration
 
 import (
 	"math"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -639,5 +640,56 @@ func TestAggregateTrimArguments(t *testing.T) {
 			require.NoError(t, cursor.All(ctx, &rows))
 			require.Empty(t, rows)
 		})
+	}
+}
+
+func TestAggregateTrimCharsByteLimit(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	if setup.IsMongoDB(t) && !mongoVersionAtLeast(t, ctx, collection, 8, 3) {
+		t.Skip("trim character-set limit requires MongoDB 8.3")
+	}
+
+	boundary := strings.Repeat("é", 2048)
+	_, err := collection.InsertOne(ctx, bson.D{{"_id", 1}, {"text", "éaé"}, {"oversized", boundary + "x"}})
+	require.NoError(t, err)
+
+	for _, op := range []struct {
+		name, want string
+	}{
+		{"$trim", "a"},
+		{"$ltrim", "aé"},
+		{"$rtrim", "éa"},
+	} {
+		for _, tc := range []struct {
+			name, input, chars string
+			want               any
+			oversized          bool
+		}{
+			{"boundary", "$text", boundary, op.want, false},
+			{"constantOversize", "éaé", boundary + "x", nil, true},
+			{"fieldOversize", "$text", "$oversized", nil, true},
+			{"missingInput", "$missing", "$oversized", nil, false},
+		} {
+			t.Run(op.name+"/"+tc.name, func(t *testing.T) {
+				expression := bson.D{{op.name, bson.D{{"input", tc.input}, {"chars", tc.chars}}}}
+				cursor, err := collection.Aggregate(ctx, mongo.Pipeline{
+					bson.D{{"$project", bson.D{{"_id", 0}, {"result", expression}}}},
+				})
+				var rows []bson.D
+				if err == nil {
+					err = cursor.All(ctx, &rows)
+				}
+				if tc.oversized {
+					var commandError mongo.CommandError
+					require.ErrorAs(t, err, &commandError)
+					require.Equal(t, int32(12066800), commandError.Code)
+					require.Contains(t, commandError.Message, "got 4097 bytes")
+					return
+				}
+				require.NoError(t, err)
+				require.Equal(t, []bson.D{{{"result", tc.want}}}, rows)
+			})
+		}
 	}
 }
