@@ -837,7 +837,11 @@ func TestAggregateDatabaseDropChangeStreams(t *testing.T) {
 	defer replay.Close(ctx)
 	require.Equal(t, terminal, checkDatabaseDrop(replay))
 	_, err = db.Watch(ctx, mongo.Pipeline{}, streamOptions().SetResumeAfter(terminal))
-	require.Error(t, err)
+	var invalidToken mongo.CommandError
+	require.ErrorAs(t, err, &invalidToken)
+	require.EqualValues(t, 260, invalidToken.Code)
+	require.Equal(t, "InvalidResumeToken", invalidToken.Name)
+	require.Empty(t, invalidToken.Labels)
 
 	names, err := db.Client().ListDatabaseNames(ctx, bson.M{"name": db.Name()})
 	require.NoError(t, err)
@@ -1042,7 +1046,11 @@ func TestAggregateCollectionStreamInvalidation(t *testing.T) {
 			require.NoError(t, replay.Err())
 			require.Zero(t, replay.ID())
 			_, err = items.Watch(ctx, mongo.Pipeline{}, options.ChangeStream().SetResumeAfter(terminal))
-			require.Error(t, err)
+			var invalidToken mongo.CommandError
+			require.ErrorAs(t, err, &invalidToken)
+			require.EqualValues(t, 260, invalidToken.Code)
+			require.Equal(t, "InvalidResumeToken", invalidToken.Name)
+			require.Empty(t, invalidToken.Labels)
 
 			_, err = items.InsertOne(ctx, bson.M{"_id": "next incarnation"})
 			require.NoError(t, err)

@@ -4,6 +4,8 @@
 
 ## Upcoming FerretDB release
 
+- Return `InvalidResumeToken` when `resumeAfter` uses an invalidate event token.
+
 - Return `ChangeStreamFatalError` with the `NonResumableChangeStreamError` label
   when a change-stream pipeline removes or changes the event resume token.
 

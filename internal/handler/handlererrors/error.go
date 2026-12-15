@@ -35,6 +35,9 @@ const (
 	// For ProtocolError only.
 	errInternalError = ErrorCode(1) // InternalError
 
+	// ErrInvalidResumeToken indicates a token that cannot be used to resume a change stream.
+	ErrInvalidResumeToken = ErrorCode(260) // InvalidResumeToken
+
 	// ErrChangeStreamFatal indicates a non-resumable change stream failure.
 	ErrChangeStreamFatal = ErrorCode(280) // ChangeStreamFatalError
 

@@ -468,8 +468,9 @@ retains at most 10,000 events per collection and prunes old records at a
 older than retained history returns `ChangeStreamHistoryLost`. Dropping a
 watched collection or renaming it within the database emits the corresponding
 event and then `invalidate`. The cursor closes even if the pipeline filters
-out those events. Use `startAfter` with the invalidate token to watch the
-next collection created under the original name. Earlier tokens can replay
+out those events. Using an invalidate token with `resumeAfter` returns
+`InvalidResumeToken`. Use `startAfter` with that token to watch the next
+collection created under the original name. Earlier tokens can replay
 the retired journal, including its terminal events. Each database retains
 the eight most recently retired journals across collections and database
 incarnations. The stream polls the

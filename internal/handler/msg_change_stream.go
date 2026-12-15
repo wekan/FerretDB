@@ -211,7 +211,8 @@ func (h *Handler) openChangeStream(connCtx, readCtx context.Context, db, name, u
 		}
 		if successor != "" && position == journal.Position() && fragment == 0 {
 			if !opts.startAfter {
-				return nil, changeStreamError(handlererrors.ErrBadValue, "Use startAfter to restart a stream after an invalidate event")
+				return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidResumeToken,
+					"Attempting to resume a change stream using 'resumeAfter' is not allowed from an invalidate notification")
 			}
 			journal = active
 			if active.CollectionID() != successor {
