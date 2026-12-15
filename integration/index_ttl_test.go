@@ -352,6 +352,12 @@ func TestTimeSeriesPartialTTL(t *testing.T) {
 		bson.D{{"_id", 7}, {"t", old}, {"sensor", bson.D{{"location", bson.A{-179, 0}}}}, {"label", "expired"}},
 		bson.D{{"_id", 7}, {"t", old}, {"sensor", bson.D{{"location", bson.A{-170, 0}}}}, {"label", "keep"}},
 		bson.D{{"_id", 7}, {"t", old}, {"sensor", bson.D{{"location", bson.D{{"type", "Point"}, {"coordinates", bson.A{75, 5}}}}}}, {"label", "expired"}},
+		bson.D{{"_id", 7}, {"t", old}, {"sensor", bson.D{{"location", bson.D{
+			{"type", "MultiPoint"}, {"coordinates", bson.A{bson.A{73, 4}, bson.A{76, 5}}},
+		}}}}, {"label", "expired"}},
+		bson.D{{"_id", 7}, {"t", old}, {"sensor", bson.D{{"location", bson.D{
+			{"type", "MultiPoint"}, {"coordinates", bson.A{bson.A{73, 4}, bson.A{81, 5}}},
+		}}}}, {"label", "keep"}},
 		bson.D{{"_id", 7}, {"t", future}, {"sensor", bson.D{{"policy", "short"}}}, {"label", "keep"}},
 	})
 	require.NoError(t, err)
@@ -363,7 +369,7 @@ func TestTimeSeriesPartialTTL(t *testing.T) {
 	require.NoError(t, err)
 	var docs []bson.D
 	require.NoError(t, remaining.All(ctx, &docs))
-	require.Len(t, docs, 6)
+	require.Len(t, docs, 7)
 }
 
 func TestGeoWithinPlanarCenter(t *testing.T) {
@@ -462,6 +468,9 @@ func TestGeoWithinGeoJSONPolygon(t *testing.T) {
 	point := func(x, y int) bson.D { return bson.D{{"type", "Point"}, {"coordinates", bson.A{x, y}}} }
 	_, err := collection.InsertMany(ctx, []any{
 		bson.D{{"_id", "inside"}, {"location", point(1, 1)}},
+		bson.D{{"_id", "multipoint"}, {"location", bson.D{{"type", "MultiPoint"}, {"coordinates", bson.A{bson.A{1, 1}, bson.A{2, 2}}}}}},
+		bson.D{{"_id", "mixed"}, {"location", bson.D{{"type", "MultiPoint"}, {"coordinates", bson.A{bson.A{1, 1}, bson.A{5, 5}}}}}},
+		bson.D{{"_id", "point-array"}, {"location", bson.A{point(1, 1), point(5, 5)}}},
 		bson.D{{"_id", "hole"}, {"location", point(5, 5)}},
 		bson.D{{"_id", "second"}, {"location", point(21, 21)}},
 		bson.D{{"_id", "outside"}, {"location", point(15, 15)}},
@@ -491,8 +500,8 @@ func TestGeoWithinGeoJSONPolygon(t *testing.T) {
 		return ids
 	}
 
-	require.ElementsMatch(t, []string{"inside"}, find(filter("Polygon", bson.A{outline, hole})))
-	require.ElementsMatch(t, []string{"inside", "second"}, find(filter("MultiPolygon", bson.A{bson.A{outline, hole}, bson.A{second}})))
+	require.ElementsMatch(t, []string{"inside", "multipoint", "point-array"}, find(filter("Polygon", bson.A{outline, hole})))
+	require.ElementsMatch(t, []string{"inside", "multipoint", "point-array", "second"}, find(filter("MultiPolygon", bson.A{bson.A{outline, hole}, bson.A{second}})))
 	_, err = collection.Find(ctx, filter("Polygon", bson.A{outline[:4]}))
 	require.Error(t, err)
 }

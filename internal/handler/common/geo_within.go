@@ -271,26 +271,45 @@ func geoWithinPoint(value any) (float64, float64, bool) {
 	return x, y, !math.IsNaN(x) && !math.IsNaN(y) && !math.IsInf(x, 0) && !math.IsInf(y, 0)
 }
 
-func (region geoWithinRegion) point(value any) (float64, float64, bool) {
+// containsGeometry treats a GeoJSON MultiPoint as one geometry. Every
+// constituent point must fit. An ordinary BSON array of geometries is a
+// multi-valued field and uses any-element matching in contains.
+func (region geoWithinRegion) containsGeometry(value any) bool {
 	if region.spherical {
 		if doc, ok := value.(*types.Document); ok {
 			kind, _ := doc.Get("type")
-			if kind == "Point" {
-				value, _ = doc.Get("coordinates")
+			coordinates, _ := doc.Get("coordinates")
+			switch kind {
+			case "Point":
+				value = coordinates
+			case "MultiPoint":
+				points, ok := coordinates.(*types.Array)
+				if !ok || points.Len() == 0 {
+					return false
+				}
+				for i := 0; i < points.Len(); i++ {
+					value, _ := points.Get(i)
+					x, y, ok := geoWithinPoint(value)
+					if !ok || !region.test(x, y) {
+						return false
+					}
+				}
+				return true
 			}
 		}
 	}
-	return geoWithinPoint(value)
+	x, y, ok := geoWithinPoint(value)
+	return ok && region.test(x, y)
 }
 
 func (region geoWithinRegion) contains(value any) bool {
-	if x, y, ok := region.point(value); ok {
-		return region.test(x, y)
+	if region.containsGeometry(value) {
+		return true
 	}
 	if array, ok := value.(*types.Array); ok {
 		for i := 0; i < array.Len(); i++ {
-			point, _ := array.Get(i)
-			if x, y, ok := region.point(point); ok && region.test(x, y) {
+			geometry, _ := array.Get(i)
+			if region.containsGeometry(geometry) {
 				return true
 			}
 		}

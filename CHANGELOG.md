@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Match GeoJSON MultiPoint values in spherical `$geoWithin`.** Require every
+  coordinate to be inside the region, including in SQLite time-series partial
+  TTL filters.
+  by @xet7. Thanks to xet7.
+
 - **Match points within GeoJSON polygons.** Support Polygon and MultiPolygon
   regions, including holes, in queries and SQLite time-series partial TTL
   filters.
