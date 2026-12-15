@@ -17,6 +17,7 @@ package common
 import (
 	"log/slog"
 
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -58,10 +59,13 @@ type UpdateParams struct {
 //
 //nolint:vet // for readability
 type Update struct {
-	Filter *types.Document `ferretdb:"q,opt"`
-	Update *types.Document `ferretdb:"u,opt"` // TODO https://github.com/FerretDB/FerretDB/issues/2742
-	Multi  bool            `ferretdb:"multi,opt"`
-	Upsert bool            `ferretdb:"upsert,opt,numericBool"`
+	Filter      *types.Document `ferretdb:"q,opt"`
+	UpdateValue any             `ferretdb:"u,opt"`
+
+	Update   *types.Document      `ferretdb:"-"`
+	Pipeline []aggregations.Stage `ferretdb:"-"`
+	Multi    bool                 `ferretdb:"multi,opt"`
+	Upsert   bool                 `ferretdb:"upsert,opt,numericBool"`
 
 	HasUpdateOperators bool `ferretdb:"-"`
 
@@ -104,8 +108,14 @@ func GetUpdateParams(document *types.Document, l *slog.Logger) (*UpdateParams, e
 		for i := range params.Updates {
 			update := &params.Updates[i]
 
-			if update.Update == nil {
+			switch value := update.UpdateValue.(type) {
+			case nil, *types.Array:
 				continue
+			case *types.Document:
+				update.Update = value
+			default:
+				return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrTypeMismatch,
+					"Update argument must be either an object or an array", "u")
 			}
 
 			hasUpdateOperators, err := HasSupportedUpdateModifiers("update", update.Update)

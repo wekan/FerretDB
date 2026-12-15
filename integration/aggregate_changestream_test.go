@@ -307,11 +307,9 @@ func TestAggregateChangeStreamUpdateDescription(t *testing.T) {
 		update(bson.M{"$push": bson.M{"scores": int32(28)}})
 	}
 
-	if setup.IsMongoDB(t) {
-		shortened := update(mongo.Pipeline{bson.D{{"$set", bson.M{"scores": prefix}}}})
-		require.Empty(t, shortened["updatedFields"])
-		require.Equal(t, bson.A{bson.M{"field": "scores", "newSize": int32(len(prefix))}}, shortened["truncatedArrays"])
-	}
+	shortened := update(mongo.Pipeline{bson.D{{"$set", bson.M{"scores": prefix}}}})
+	require.Empty(t, shortened["updatedFields"])
+	require.Equal(t, bson.A{bson.M{"field": "scores", "newSize": int32(len(prefix))}}, shortened["truncatedArrays"])
 }
 
 func TestAggregateChangeStreamModifierSetDescription(t *testing.T) {

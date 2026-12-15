@@ -21,7 +21,9 @@ newest push, and the platforms each test image publishes from its registry.
   MongoDB-compatible timestamps.
   Modifier `$set` retains whole-object and whole-array assignments. Array
   removal modifiers retain their whole-array changes. Extend update operation
-  provenance to the remaining modifiers and pipeline updates.
+  provenance to the remaining modifiers. Pipeline updates use the supported
+  aggregation expressions and image-derived deltas. Complete expression,
+  variable, and change event parity for pipeline updates.
   Extend atomic recording to the other backends and
   verify Meteor reconnects on supported hosted backends.
 - **Multi-document transactions:** bind logical sessions to backend

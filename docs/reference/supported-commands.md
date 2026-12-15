@@ -133,6 +133,12 @@ The following operators and modifiers are available in the `update` and `findAnd
 |                   | `$sort`     | ⚠️     | [Issue](https://github.com/FerretDB/FerretDB/issues/831) |
 |                   | `$bit`      | ✅️    |                                                          |
 
+Both `update` and `findAndModify` accept an aggregation pipeline as the
+update value. Allowed stages are `$set`, `$addFields`, `$project`, `$unset`,
+`$replaceRoot`, and `$replaceWith`. These stages use FerretDB's supported
+aggregation expressions. Command-level `let` and per-update variables are
+pending.
+
 ### Projection Operators
 
 The following operators are available in the `find` command `projection` argument.

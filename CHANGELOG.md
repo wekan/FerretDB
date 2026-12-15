@@ -13,6 +13,12 @@
 
 ### New Features 🎉
 
+- **Accept aggregation pipelines in update commands.** `update` and
+  `findAndModify` apply the six update pipeline stages to each selected
+  document using supported aggregation expressions. Pipeline updates retain
+  `_id` and produce change-stream deltas on SQLite and PostgreSQL.
+  by @xet7. Thanks to xet7.
+
 - **Report whole-array changes for array removal modifiers.** SQLite and
   PostgreSQL report the resulting array in `updatedFields` after `$pop`,
   `$pull`, or `$pullAll`, including when the removed elements form a suffix.

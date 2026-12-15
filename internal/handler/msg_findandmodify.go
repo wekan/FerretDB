@@ -24,6 +24,7 @@ import (
 
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/handler/common"
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
@@ -59,9 +60,14 @@ func (h *Handler) MsgFindAndModify(connCtx context.Context, msg *wire.OpMsg) (*w
 		}
 	}
 
+	pipeline, err := compileUpdatePipeline("findAndModify", params.Aggregation)
+	if err != nil {
+		return nil, err
+	}
+
 	var resDoc *types.Document
 
-	res, err := h.findAndModifyDocument(connCtx, params)
+	res, err := h.findAndModifyDocument(connCtx, params, pipeline)
 	if err != nil {
 		return nil, handleUpdateError(params.DB, params.Collection, "findAndModify", err)
 	}
@@ -94,7 +100,7 @@ func (h *Handler) MsgFindAndModify(connCtx context.Context, msg *wire.OpMsg) (*w
 // Upon finding a document, if `remove` flag is set that document is removed,
 // otherwise it updates the document applying operators if any.
 // When no document is found, a document is inserted if `upsert` flag is set.
-func (h *Handler) findAndModifyDocument(ctx context.Context, params *common.FindAndModifyParams) (*findAndModifyResult, error) {
+func (h *Handler) findAndModifyDocument(ctx context.Context, params *common.FindAndModifyParams, pipeline []aggregations.Stage) (*findAndModifyResult, error) {
 	db, err := h.b.Database(params.DB)
 	if err != nil {
 		// TODO https://github.com/FerretDB/FerretDB/issues/2168
@@ -194,6 +200,7 @@ func (h *Handler) findAndModifyDocument(ctx context.Context, params *common.Find
 	update := &common.Update{
 		Filter:             params.Query,
 		Update:             params.Update,
+		Pipeline:           pipeline,
 		Upsert:             params.Upsert,
 		HasUpdateOperators: params.HasUpdateOperators,
 	}

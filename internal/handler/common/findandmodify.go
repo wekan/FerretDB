@@ -101,11 +101,7 @@ func GetFindAndModifyParams(doc *types.Document, l *slog.Logger) (*FindAndModify
 		case *types.Document:
 			params.Update = updateParam
 		case *types.Array:
-			return nil, handlererrors.NewCommandErrorMsgWithArgument(
-				handlererrors.ErrNotImplemented,
-				"Aggregation pipelines are not supported yet",
-				"update",
-			)
+			params.Aggregation = updateParam
 		default:
 			return nil, handlererrors.NewCommandErrorMsgWithArgument(
 				handlererrors.ErrFailedToParse,
@@ -115,7 +111,7 @@ func GetFindAndModifyParams(doc *types.Document, l *slog.Logger) (*FindAndModify
 		}
 	}
 
-	if params.Update != nil && params.Remove {
+	if params.UpdateValue != nil && params.Remove {
 		return nil, handlererrors.NewCommandErrorMsg(
 			handlererrors.ErrFailedToParse,
 			"Cannot specify both an update and remove=true",

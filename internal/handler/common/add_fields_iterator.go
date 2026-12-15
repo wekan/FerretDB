@@ -16,6 +16,9 @@ package common
 
 import (
 	"errors"
+	"strings"
+
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
 
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
@@ -56,30 +59,75 @@ func (iter *addFieldsIterator) Next() (struct{}, *types.Document, error) {
 		return unused, nil, lazyerrors.Error(err)
 	}
 
+	source := doc
+	doc = source.DeepCopy()
 	for _, key := range iter.newField.Keys() {
-		val := must.NotFail(iter.newField.Get(key))
-
-		switch v := val.(type) {
-		case *types.Document:
-			if !operators.IsOperator(v) {
-				break
-			}
-
-			op, err := operators.NewOperator(v)
-			if err = processAddFieldsError(err); err != nil {
-				return unused, nil, err
-			}
-
-			val, err = op.Process(doc)
-			if err = processAddFieldsError(err); err != nil {
-				return unused, nil, err
-			}
+		expr := must.NotFail(iter.newField.Get(key))
+		value, err := evaluateAddedField(expr, source)
+		if err = processAddFieldsError(err); err != nil {
+			return unused, nil, err
 		}
-
-		doc.Set(key, val)
+		setAddedField(doc, strings.Split(key, "."), value)
 	}
 
 	return unused, doc, nil
+}
+
+// evaluateAddedField preserves missing values for standalone field references.
+func evaluateAddedField(expr any, source *types.Document) (any, error) {
+	if name, ok := expr.(string); ok && strings.HasPrefix(name, "$") {
+		if name == "$$REMOVE" {
+			return nil, nil
+		}
+		expression, err := aggregations.NewExpression(name, nil)
+		if err != nil {
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, err.Error())
+		}
+		value, _ := expression.Evaluate(source)
+		return value, nil
+	}
+	return operators.EvaluateExpression(expr, source)
+}
+
+func setAddedField(doc *types.Document, path []string, value any) {
+	field := path[0]
+	if len(path) == 1 {
+		switch v := value.(type) {
+		case nil:
+			doc.Remove(field)
+		case *types.Array:
+			doc.Set(field, v.DeepCopy())
+		case *types.Document:
+			doc.Set(field, v.DeepCopy())
+		default:
+			doc.Set(field, v)
+		}
+		return
+	}
+	child, _ := doc.Get(field)
+	switch v := child.(type) {
+	case *types.Document:
+		setAddedField(v, path[1:], value)
+	case *types.Array:
+		for i := 0; i < v.Len(); i++ {
+			element := must.NotFail(v.Get(i))
+			nested, ok := element.(*types.Document)
+			if !ok {
+				if value == nil {
+					continue
+				}
+				nested = types.MakeDocument(1)
+				must.NoError(v.Set(i, nested))
+			}
+			setAddedField(nested, path[1:], value)
+		}
+	default:
+		if value != nil {
+			nested := types.MakeDocument(1)
+			setAddedField(nested, path[1:], value)
+			doc.Set(field, nested)
+		}
+	}
 }
 
 // Close implements iterator.Interface. See AddFieldsIterator for details.

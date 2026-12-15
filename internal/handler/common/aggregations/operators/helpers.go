@@ -23,6 +23,11 @@ import (
 	"github.com/FerretDB/FerretDB/internal/util/lazyerrors"
 )
 
+// EvaluateExpression resolves an aggregation value against the input document.
+func EvaluateExpression(value any, doc *types.Document) (any, error) {
+	return evaluateExpression(value, doc)
+}
+
 // evaluateExpression evaluates a single operator operand against the document.
 //
 // It resolves nested operator documents (e.g. `{$sum: 1}`), field path and

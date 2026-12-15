@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -81,9 +82,18 @@ func UpdateDocument(ctx context.Context, c backends.Collection, cmd string, iter
 		}
 
 		var assignedFields []string
-		if !param.HasUpdateOperators {
+		replacement := param.Pipeline == nil && !param.HasUpdateOperators
+		switch {
+		case param.Pipeline != nil:
+			var updated *types.Document
+			updated, err = applyUpdatePipeline(ctx, cmd, doc, param.Pipeline)
+			if err == nil {
+				modified = !types.Identical(doc, updated)
+				doc = updated
+			}
+		case replacement:
 			modified, err = processReplacementDoc(cmd, doc, param.Update)
-		} else {
+		default:
 			// The positional $ operator: each document's own matched element.
 			update := param.Update
 			if upsert && hasPositional(update) {
@@ -129,7 +139,7 @@ func UpdateDocument(ctx context.Context, c backends.Collection, cmd string, iter
 			// upsert happens only once, no need to iterate further
 			return result, nil
 		} else if modified {
-			_, err := c.UpdateAll(ctx, &backends.UpdateAllParams{Docs: []*types.Document{doc}, Replacement: !param.HasUpdateOperators, AssignedFields: assignedFields})
+			_, err := c.UpdateAll(ctx, &backends.UpdateAllParams{Docs: []*types.Document{doc}, Replacement: replacement, AssignedFields: assignedFields})
 			if err != nil {
 				return nil, lazyerrors.Error(err)
 			}
@@ -140,6 +150,44 @@ func UpdateDocument(ctx context.Context, c backends.Collection, cmd string, iter
 			}
 		}
 	}
+}
+
+// applyUpdatePipeline transforms a copy so a failed stage leaves the input intact.
+func applyUpdatePipeline(ctx context.Context, command string, doc *types.Document, pipeline []aggregations.Stage) (*types.Document, error) {
+	if len(pipeline) == 0 {
+		return doc, nil
+	}
+	closer := iterator.NewMultiCloser()
+	defer closer.Close()
+	iter := iterator.Values(iterator.ForSlice([]*types.Document{doc.DeepCopy()}))
+	closer.Add(iter)
+	for _, stage := range pipeline {
+		var err error
+		iter, err = stage.Process(ctx, iter, closer)
+		if err != nil {
+			return nil, err
+		}
+	}
+	_, updated, err := iter.Next()
+	if err != nil {
+		return nil, err
+	}
+
+	id, _ := doc.Get("_id")
+	newID, _ := updated.Get("_id")
+	switch {
+	case id == nil:
+	case newID == nil:
+		withID := must.NotFail(types.NewDocument("_id", id))
+		for _, k := range updated.Keys() {
+			withID.Set(k, must.NotFail(updated.Get(k)))
+		}
+		updated = withID
+	case !types.Identical(id, newID):
+		return nil, NewUpdateError(handlererrors.ErrImmutableField,
+			"Performing an update on the path '_id' would modify the immutable field '_id'", command)
+	}
+	return updated, nil
 }
 
 // wholeValueUpdatePaths identifies modifier targets whose complete new value

@@ -46,6 +46,14 @@ func (h *Handler) MsgUpdate(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 	// TODO https://github.com/FerretDB/FerretDB/issues/2612
 	_ = params.Ordered
 
+	for i := range params.Updates {
+		update := &params.Updates[i]
+		spec, _ := update.UpdateValue.(*types.Array)
+		update.Pipeline, err = compileUpdatePipeline("update", spec)
+		if err != nil {
+			return nil, err
+		}
+	}
 	matched, modified, upserted, err := h.updateDocument(connCtx, params)
 	if err != nil {
 		return nil, handleUpdateError(params.DB, params.Collection, "update", err)
