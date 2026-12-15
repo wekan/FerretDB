@@ -137,54 +137,42 @@ func CompareOrderForSort(a, b any, order SortType) CompareResult {
 		panic(fmt.Sprintf("CompareOrder: order is %v", order))
 	}
 
-	arrA, isAArray := a.(*Array)
-	arrB, isBArray := b.(*Array)
+	return CompareSortKeys(SelectSortKey(a, order), SelectSortKey(b, order), order)
+}
 
-	// empty array is the lowest on the sort order.
+// SelectSortKey returns the value used to sort a field. Arrays contribute the
+// minimum or maximum element, and an empty array contributes a nil sort key.
+func SelectSortKey(value any, order SortType) any {
+	if array, ok := value.(*Array); ok {
+		if array.Len() == 0 {
+			return nil
+		}
+		return getComparisonElementFromArray(array, order)
+	}
+	return value
+}
+
+// CompareSortKeys compares extracted sort keys without expanding arrays again.
+// A nil key represents the ordering of an empty array; a missing field is BSON null.
+func CompareSortKeys(a, b any, order SortType) CompareResult {
+	var result CompareResult
 	switch {
-	case isAArray && arrA.Len() == 0 && isBArray && arrB.Len() == 0:
+	case a == nil && b == nil:
 		return Equal
-	case isAArray && arrA.Len() == 0:
-		if order == Ascending {
-			return Less
+	case a == nil:
+		result = Less
+	case b == nil:
+		result = Greater
+	default:
+		result = compareTypeOrder(a, b)
+		if result == Equal {
+			result = Compare(a, b)
 		}
-
-		return Greater
-	case isBArray && arrB.Len() == 0:
-		if order == Ascending {
-			return Greater
-		}
-
-		return Less
 	}
-
-	// sort does not compare array itself, it compares
-	// minimum element in array for ascending sort and
-	// maximum element in array for descending sort.
-	if isAArray {
-		a = getComparisonElementFromArray(arrA, order)
-	}
-
-	if isBArray {
-		b = getComparisonElementFromArray(arrB, order)
-	}
-
-	if result := compareTypeOrder(a, b); result != Equal {
-		if order == Ascending {
-			return result
-		}
-
-		// invert the result for descending sort.
+	if order == Descending {
 		return compareInvert(result)
 	}
-
-	result := Compare(a, b)
-	if order == Ascending {
-		return result
-	}
-
-	// invert the result for descending sort.
-	return compareInvert(result)
+	return result
 }
 
 // CompareOrderForOperator detects the data type for two values and compares them.

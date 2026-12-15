@@ -16,7 +16,7 @@ newest push, and the platforms each test image publishes from its registry.
   Constant string search and substring expressions fold before reading
   documents. Verify folding and error timing for other string and numeric
   expressions and additional accumulator merge and window edge cases,
-  including multikey sort paths through nested arrays.
+  including correlated compound sort keys and ambiguous numeric array paths.
   Decimal128 still needs a BSON representation and numeric expression support.
   Array search, range, set operations, object/array conversions, and minimum and maximum
   folds follow the verified cases. `$indexOfArray` also validates constant

@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
@@ -172,24 +173,54 @@ func ValidateSortDocument(sortDoc *types.Document) (*types.Document, error) {
 // lessFunc takes sort key and type and returns sort.Interface's Less function which
 // compares selected key of 2 documents.
 func lessFunc(sortPath types.Path, sortType types.SortType) func(a, b *types.Document) bool {
+	parts := sortPath.Slice()
 	return func(a, b *types.Document) bool {
-		aField, err := a.GetByPath(sortPath)
-		if err != nil {
-			// sort order treats null and non-existent field equivalent,
-			// hence use null for sorting.
-			aField = types.Null
-		}
-
-		bField, err := b.GetByPath(sortPath)
-		if err != nil {
-			// same logic as above
-			bField = types.Null
-		}
-
-		result := types.CompareOrderForSort(aField, bField, sortType)
-
-		return result == types.Less
+		aKey := documentSortKey(a, parts, sortType)
+		bKey := documentSortKey(b, parts, sortType)
+		return types.CompareSortKeys(aKey, bKey, sortType) == types.Less
 	}
+}
+
+// documentSortKey walks a dotted path and keeps the best candidate when it
+// encounters an intermediate array. Missing branches contribute BSON null.
+func documentSortKey(value any, parts []string, order types.SortType) any {
+	if len(parts) == 0 {
+		return types.SelectSortKey(value, order)
+	}
+
+	switch v := value.(type) {
+	case *types.Document:
+		element, err := v.Get(parts[0])
+		if err == nil {
+			return documentSortKey(element, parts[1:], order)
+		}
+	case *types.Array:
+		if index, err := strconv.Atoi(parts[0]); err == nil && strconv.Itoa(index) == parts[0] {
+			if item, err := v.Get(index); err == nil {
+				if len(parts) == 1 {
+					// A positional component selects the entire element.
+					return item
+				}
+				return documentSortKey(item, parts[1:], order)
+			}
+		}
+
+		var best any
+		for i := range v.Len() {
+			item := must.NotFail(v.Get(i))
+			key := any(types.Null)
+			if child, ok := item.(*types.Document); ok {
+				key = documentSortKey(child, parts, order)
+			}
+			if i == 0 || types.CompareSortKeys(key, best, order) == types.Less {
+				best = key
+			}
+		}
+		if v.Len() != 0 {
+			return best
+		}
+	}
+	return types.Null
 }
 
 type sortFunc func(a, b *types.Document) bool

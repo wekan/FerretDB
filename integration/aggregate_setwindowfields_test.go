@@ -23,6 +23,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/mongo"
+	"go.mongodb.org/mongo-driver/mongo/options"
 
 	"github.com/FerretDB/FerretDB/integration/setup"
 )
@@ -1440,4 +1441,106 @@ func TestAggregateWindowRankSortKeys(t *testing.T) {
 			require.Equal(t, tc.code, commandErr.Code)
 		})
 	}
+}
+
+func TestAggregateDottedMultikeySort(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertMany(ctx, []any{
+		bson.D{{"_id", "a-empty-mid"}, {"a", bson.A{}}},
+		bson.D{{"_id", "b-missing"}},
+		bson.D{{"_id", "c-mixed"}, {"a", bson.A{bson.D{{"x", 7}}, bson.D{}}}},
+		bson.D{{"_id", "d-empty-leaf"}, {"a", bson.A{bson.D{{"x", bson.A{}}}}}},
+		bson.D{{"_id", "e-leaf-arrays"}, {"a", bson.A{bson.D{{"x", bson.A{4, 8}}}, bson.D{{"x", bson.A{2, 6}}}}}},
+		bson.D{{"_id", "f-scalar"}, {"a", bson.D{{"x", 3}}}},
+		bson.D{{"_id", "g-nested-leaf"}, {"a", bson.A{bson.D{{"x", bson.A{bson.A{1}, 5}}}}}},
+		bson.D{{"_id", "h-values"}, {"a", bson.A{bson.D{{"x", 4}}, bson.D{{"x", 9}}}}},
+		bson.D{{"_id", "i-same-key"}, {"a", bson.A{bson.D{{"x", 3}}, bson.D{{"x", 8}}}}},
+	})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name      string
+		direction int32
+		order     []string
+		ties      []string
+	}{
+		{
+			"ascending", 1,
+			[]string{"d-empty-leaf", "a-empty-mid", "b-missing", "c-mixed", "e-leaf-arrays", "f-scalar", "i-same-key", "h-values", "g-nested-leaf"},
+			[]string{"f-scalar", "i-same-key"},
+		},
+		{
+			"descending", -1,
+			[]string{"g-nested-leaf", "h-values", "e-leaf-arrays", "i-same-key", "c-mixed", "f-scalar", "a-empty-mid", "b-missing", "d-empty-leaf"},
+			[]string{"e-leaf-arrays", "i-same-key"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sortBy := bson.D{{"a.x", tc.direction}, {"_id", 1}}
+			assertOrder := func(cursor *mongo.Cursor, err error) {
+				t.Helper()
+				require.NoError(t, err)
+				var rows []struct {
+					ID string `bson:"_id"`
+				}
+				require.NoError(t, cursor.All(ctx, &rows))
+				ids := make([]string, 0, len(rows))
+				for _, row := range rows {
+					ids = append(ids, row.ID)
+				}
+				require.Equal(t, tc.order, ids)
+			}
+			assertOrder(collection.Find(ctx, bson.D{}, options.Find().SetSort(sortBy)))
+			assertOrder(collection.Aggregate(ctx, bson.A{
+				bson.D{{"$sort", sortBy}},
+			}))
+			cursor, err := collection.Aggregate(ctx, bson.A{
+				bson.D{{"$setWindowFields", bson.D{
+					{"sortBy", bson.D{{"a.x", tc.direction}}},
+					{"output", bson.D{{"rank", bson.D{{"$rank", bson.D{}}}}}},
+				}}},
+			})
+			require.NoError(t, err)
+			var rows []struct {
+				ID   string `bson:"_id"`
+				Rank int32
+			}
+			require.NoError(t, cursor.All(ctx, &rows))
+			ranks := make(map[string]int32, len(rows))
+			for _, row := range rows {
+				ranks[row.ID] = row.Rank
+			}
+			require.Positive(t, ranks[tc.ties[0]])
+			if tc.direction == 1 {
+				require.Equal(t, ranks[tc.ties[0]], ranks[tc.ties[1]])
+			} else {
+				require.ElementsMatch(t, []int32{3, 4}, []int32{ranks[tc.ties[0]], ranks[tc.ties[1]]})
+			}
+		})
+	}
+	t.Run("nestedArrayLevels", func(t *testing.T) {
+		_, err := collection.InsertMany(ctx, []any{
+			bson.M{"_id": "nested-a", "a": bson.A{
+				bson.M{"b": bson.A{bson.M{"x": 4}, bson.M{"x": 2}}},
+				bson.M{"b": bson.A{bson.M{"x": 8}}},
+			}},
+			bson.M{"_id": "nested-b", "a": bson.A{bson.M{"b": bson.A{bson.M{"x": 3}}}}},
+			bson.M{"_id": "nested-c", "a": bson.A{bson.M{"b": bson.A{bson.M{}}}}},
+		})
+		require.NoError(t, err)
+		cursor, err := collection.Find(ctx, bson.D{{"_id", bson.D{{"$gte", "nested-a"}}}},
+			options.Find().SetSort(bson.D{{"a.b.x", 1}}))
+		require.NoError(t, err)
+		var rows []struct {
+			ID string `bson:"_id"`
+		}
+		require.NoError(t, cursor.All(ctx, &rows))
+		ids := make([]string, 0, len(rows))
+		for _, row := range rows {
+			ids = append(ids, row.ID)
+		}
+		require.Equal(t, []string{"nested-c", "nested-a", "nested-b"}, ids)
+	})
+
 }

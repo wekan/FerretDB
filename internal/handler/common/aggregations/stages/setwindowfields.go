@@ -51,7 +51,8 @@ type setWindowFields struct {
 	partitionBy any
 	sortBy      *types.Document
 	output      []windowOutput
-	rankCompare func(a, b *types.Document) int
+	rankPath    []string
+	rankOrder   types.SortType
 }
 
 // windowOutput represents a single field computed by a window operator.
@@ -174,8 +175,14 @@ func newSetWindowFields(stage *types.Document) (aggregations.Stage, error) {
 			return nil, handlererrors.NewCommandErrorMsg(5371602,
 				fmt.Sprintf("%s requires a top-level sortBy with exactly one field", out.op))
 		}
-		if out.isRankKind && out.op != "$documentNumber" && swf.rankCompare == nil {
-			swf.rankCompare, err = common.NewDocumentComparator(swf.sortBy)
+		if out.isRankKind && out.op != "$documentNumber" && swf.rankPath == nil {
+			key := swf.sortBy.Command()
+			path, err := types.NewPathFromString(key)
+			if err != nil {
+				return nil, err
+			}
+			swf.rankPath = path.Slice()
+			swf.rankOrder, err = common.GetSortType(key, must.NotFail(swf.sortBy.Get(key)))
 			if err != nil {
 				return nil, err
 			}
@@ -759,6 +766,7 @@ func (s *setWindowFields) computeFill(ctx context.Context, part, outputs []*type
 // computeRank computes $rank, $denseRank and $documentNumber for a sorted partition.
 func (s *setWindowFields) computeRank(part, outputs []*types.Document, out windowOutput) {
 	var rank, dense int32
+	var previous any
 
 	for i, doc := range part {
 		if out.op == "$documentNumber" {
@@ -766,7 +774,13 @@ func (s *setWindowFields) computeRank(part, outputs []*types.Document, out windo
 			continue
 		}
 
-		tie := i > 0 && s.rankCompare(part[i-1], doc) == 0
+		value := rankFieldValue(doc, s.rankPath)
+		if value == nil {
+			value = types.Null
+		}
+		key := types.SelectSortKey(value, s.rankOrder)
+		tie := i > 0 && types.CompareSortKeys(previous, key, s.rankOrder) == types.Equal
+		previous = key
 		switch out.op {
 		case "$rank":
 			if i == 0 || !tie {
@@ -784,6 +798,33 @@ func (s *setWindowFields) computeRank(part, outputs []*types.Document, out windo
 
 			outputs[i].Set(out.field, dense)
 		}
+	}
+}
+
+// rankFieldValue evaluates the aggregation field path used by rank. Array
+// traversal preserves nested results and skips missing fields, unlike sorting.
+func rankFieldValue(doc *types.Document, parts []string) any {
+	value, err := doc.Get(parts[0])
+	if err != nil || len(parts) == 1 {
+		return value
+	}
+
+	remaining := parts[1:]
+	switch v := value.(type) {
+	case *types.Document:
+		return rankFieldValue(v, remaining)
+	case *types.Array:
+		result := types.MakeArray(v.Len())
+		for i := range v.Len() {
+			if child, ok := must.NotFail(v.Get(i)).(*types.Document); ok {
+				if element := rankFieldValue(child, remaining); element != nil {
+					result.Append(element)
+				}
+			}
+		}
+		return result
+	default:
+		return nil
 	}
 }
 

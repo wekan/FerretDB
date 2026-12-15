@@ -506,9 +506,7 @@ func TestQueryCompatSort(t *testing.T) {
 func TestQueryCompatSortDotNotation(t *testing.T) {
 	t.Parallel()
 
-	providers := shareddata.AllProviders().
-		// TODO https://github.com/FerretDB/FerretDB/issues/2618
-		Remove(shareddata.ArrayDocuments)
+	providers := shareddata.AllProviders()
 
 	testCases := map[string]queryCompatTestCase{
 		"DotNotation": {

@@ -6,6 +6,12 @@
 
 ### Fixed
 
+- **Sort dotted paths through arrays.** Find and aggregation sorting
+  select the minimum or maximum key from the path's array branches.
+  Window ranking preserves the nested arrays produced by aggregation
+  field paths when comparing ties.
+  by @xet7. Thanks to xet7.
+
 - **Rank window rows by their sort keys.** `$rank` and `$denseRank`
   tie rows with the same selected array sort key, including scalar and
   array values that sort together. The three rank functions require one
