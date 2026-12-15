@@ -51,6 +51,30 @@ func (h *Handler) MsgExplain(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 		return nil, err
 	}
 
+	return runExplainWithTimeout(connCtx, params.MaxTimeMS, func(ctx context.Context) (*wire.OpMsg, error) {
+		return h.explainCommand(ctx, document.Command(), params)
+	})
+}
+
+// runExplainWithTimeout applies only the outer command's deadline.
+func runExplainWithTimeout(ctx context.Context, maxTimeMS int64, run func(context.Context) (*wire.OpMsg, error)) (*wire.OpMsg, error) {
+	if maxTimeMS == 0 {
+		return run(ctx)
+	}
+
+	expired := handlererrors.NewCommandErrorMsg(handlererrors.ErrMaxTimeMSExpired, "operation exceeded time limit")
+	ctx, cancel := context.WithTimeoutCause(ctx, time.Duration(maxTimeMS)*time.Millisecond, expired)
+	defer cancel()
+
+	reply, err := run(ctx)
+	if context.Cause(ctx) == expired {
+		return nil, expired
+	}
+	return reply, err
+}
+
+// explainCommand plans and optionally executes the nested command with the explain deadline.
+func (h *Handler) explainCommand(connCtx context.Context, command string, params *common.ExplainParams) (*wire.OpMsg, error) {
 	hostname, err := os.Hostname()
 	if err != nil {
 		return nil, lazyerrors.Error(err)
@@ -71,7 +95,7 @@ func (h *Handler) MsgExplain(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 	if err != nil {
 		if backends.ErrorCodeIs(err, backends.ErrorCodeDatabaseNameIsInvalid) {
 			msg := fmt.Sprintf("Invalid namespace specified '%s.%s'", params.DB, params.Collection)
-			return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrInvalidNamespace, msg, document.Command())
+			return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrInvalidNamespace, msg, command)
 		}
 
 		return nil, lazyerrors.Error(err)
@@ -85,7 +109,7 @@ func (h *Handler) MsgExplain(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 	if err != nil {
 		if backends.ErrorCodeIs(err, backends.ErrorCodeCollectionNameIsInvalid) {
 			msg := fmt.Sprintf("Invalid collection name: %s", params.Collection)
-			return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrInvalidNamespace, msg, document.Command())
+			return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrInvalidNamespace, msg, command)
 		}
 
 		return nil, lazyerrors.Error(err)
@@ -164,7 +188,7 @@ func (h *Handler) MsgExplain(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 			return nil, handlererrors.NewCommandErrorMsgWithArgument(
 				handlererrors.ErrPathContainsEmptyElement,
 				"Empty field names in path are not allowed",
-				document.Command(),
+				command,
 			)
 		}
 

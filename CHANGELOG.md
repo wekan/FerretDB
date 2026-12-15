@@ -64,6 +64,11 @@
 
 ### Fixed
 
+- **Honor the outer `explain.maxTimeMS` deadline.** The deadline covers
+  backend planning and execution and returns `MaxTimeMSExpired` when it
+  expires. Invalid values return MongoDB-compatible parse errors.
+  by @xet7. Thanks to xet7.
+
 - **Normalize locale defaults for `$merge` destination index checks.**
   Explain accepts matching collations that express the same options through
   omitted or explicit defaults, including locale-specific defaults.

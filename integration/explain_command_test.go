@@ -1100,3 +1100,41 @@ func TestExplainFindAndModify(t *testing.T) {
 		})
 	}
 }
+
+// TestExplainMaxTimeMS verifies MongoDB-compatible deadline parsing.
+func TestExplainMaxTimeMS(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	for _, tc := range []struct {
+		name    string
+		value   any
+		message string
+	}{
+		{name: "Zero", value: 0},
+		{name: "Int32Max", value: int64(2147483647)},
+		{name: "WholeDouble", value: float64(1000)},
+		{name: "Negative", value: -1, message: "is out of range"},
+		{name: "TooLarge", value: int64(2147483648), message: "is out of range"},
+		{name: "Fractional", value: 1.5, message: "has non-integral value"},
+		{name: "Null", message: "must be a number"},
+		{name: "String", value: "1", message: "must be a number"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			request := bson.D{
+				{"explain", bson.D{{"find", collection.Name()}}},
+				{"verbosity", "queryPlanner"}, {"maxTimeMS", tc.value},
+			}
+			err := collection.Database().RunCommand(ctx, request).Err()
+			if tc.message == "" {
+				require.NoError(t, err)
+				return
+			}
+			var cmdErr mongo.CommandError
+			require.ErrorAs(t, err, &cmdErr)
+			require.EqualValues(t, 2, cmdErr.Code)
+			require.Equal(t, "BadValue", cmdErr.Name)
+			require.Contains(t, cmdErr.Message, tc.message)
+		})
+	}
+}

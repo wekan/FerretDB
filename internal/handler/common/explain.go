@@ -15,8 +15,10 @@
 package common
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
@@ -48,6 +50,7 @@ type ExplainParams struct {
 	Command        *types.Document      `ferretdb:"-"`
 
 	Verbosity string `ferretdb:"verbosity,opt"`
+	MaxTimeMS int64  `ferretdb:"maxTimeMS,opt"`
 
 	ApiVersion           string `ferretdb:"apiVersion,ignored"`
 	ApiStrict            bool   `ferretdb:"apiStrict,ignored"`
@@ -82,6 +85,11 @@ func GetExplainParams(document *types.Document, l *slog.Logger) (*ExplainParams,
 		}
 	}
 
+	maxTimeMS, err := explainMaxTimeMS(document)
+	if err != nil {
+		return nil, err
+	}
+
 	var cmd *types.Document
 
 	cmd, err = GetRequiredParam[*types.Document](document, document.Command())
@@ -102,7 +110,7 @@ func GetExplainParams(document *types.Document, l *slog.Logger) (*ExplainParams,
 	// Use the original command's parser for commands with a query argument.
 	cmd = cmd.DeepCopy()
 	cmd.Set("$db", db)
-	params := &ExplainParams{DB: db, Collection: collection, Command: cmd, Verbosity: verbosity, Collectionless: collectionless}
+	params := &ExplainParams{DB: db, Collection: collection, Command: cmd, Verbosity: verbosity, MaxTimeMS: maxTimeMS, Collectionless: collectionless}
 	switch cmd.Command() {
 	case "count":
 		count, err := GetCountParams(cmd, l)
@@ -236,4 +244,32 @@ func AggregateCollection(cmd *types.Document) (name string, collectionless bool,
 		)
 	}
 	return "", true, nil
+}
+
+// explainMaxTimeMS validates the outer deadline independently of the nested command.
+func explainMaxTimeMS(document *types.Document) (int64, error) {
+	value, err := document.Get("maxTimeMS")
+	if err != nil {
+		return 0, nil
+	}
+
+	whole, err := handlerparams.GetWholeNumberParam(value)
+	switch {
+	case errors.Is(err, handlerparams.ErrUnexpectedType):
+		return 0, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "maxTimeMS must be a number")
+	case errors.Is(err, handlerparams.ErrNotWholeNumber):
+		return 0, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "maxTimeMS has non-integral value")
+	case errors.Is(err, handlerparams.ErrInfinity), errors.Is(err, handlerparams.ErrLongExceededPositive):
+		whole = math.MaxInt64
+	case errors.Is(err, handlerparams.ErrLongExceededNegative):
+		whole = math.MinInt64
+	case err != nil:
+		return 0, err
+	}
+
+	if whole < 0 || whole > math.MaxInt32 {
+		return 0, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue,
+			fmt.Sprintf("%d value for maxTimeMS is out of range [0, %d]", whole, math.MaxInt32))
+	}
+	return whole, nil
 }
