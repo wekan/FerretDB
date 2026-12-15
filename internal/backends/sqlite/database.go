@@ -82,6 +82,9 @@ func (db *database) ListCollections(ctx context.Context, params *backends.ListCo
 		}
 		if c.TimeSeries() {
 			res[i].TimeSeries = &c.Settings.TimeSeries
+			res[i].TimeSeriesTTLIndexes = slices.ContainsFunc(c.Settings.Indexes, func(i metadata.IndexInfo) bool {
+				return i.TimeSeriesTTL
+			})
 		}
 	}
 

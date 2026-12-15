@@ -102,12 +102,13 @@ type TimeSeriesOptions struct {
 
 // CollectionInfo represents information about a single collection.
 type CollectionInfo struct {
-	Name            string
-	UUID            string
-	CappedSize      int64
-	CappedDocuments int64
-	TimeSeries      *TimeSeriesOptions
-	_               struct{} // prevent unkeyed literals
+	Name                 string
+	UUID                 string
+	CappedSize           int64
+	CappedDocuments      int64
+	TimeSeries           *TimeSeriesOptions
+	TimeSeriesTTLIndexes bool
+	_                    struct{} // prevent unkeyed literals
 }
 
 // Capped returns true if collection is capped.

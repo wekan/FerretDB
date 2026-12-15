@@ -1,0 +1,160 @@
+// Copyright 2021 FerretDB Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package metadata
+
+import (
+	"fmt"
+	"math"
+	"strings"
+
+	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/backends/sqlite/metadata/pool"
+	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
+	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
+	"github.com/FerretDB/FerretDB/internal/handler/sjson"
+	"github.com/FerretDB/FerretDB/internal/types"
+)
+
+func prepareTimeSeriesTTLIndex(opts backends.TimeSeriesOptions, index *IndexInfo) error {
+	if len(index.Key) != 1 || index.Key[0].Field != opts.TimeField {
+		return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions,
+			"TTL indexes on non-time fields are not supported on time-series collections")
+	}
+
+	if index.PartialFilterExpression == nil {
+		return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions,
+			"TTL indexes on time-series collections require a partialFilterExpression on the metaField")
+	}
+	filter, err := sjson.Unmarshal(index.PartialFilterExpression)
+	if err != nil {
+		return err
+	}
+	if err := validateTimeSeriesTTLFilter(opts, filter); err != nil {
+		return err
+	}
+
+	key := &index.Key[0]
+	if index.Unique || index.Collation != nil || key.Hashed || key.Text || key.Sphere2D || key.Plane2D {
+		return handlererrors.NewCommandErrorMsg(handlererrors.ErrCannotCreateIndex,
+			"time-series TTL indexes require a non-unique ascending or descending time key and simple collation")
+	}
+
+	key.DateScalar = true
+	index.TimeSeriesTTL = true
+	return nil
+}
+
+// validateTimeSeriesTTLFilter limits the predicate to metadata and deterministic
+// query operators that are supported in partial indexes.
+func validateTimeSeriesTTLFilter(opts backends.TimeSeriesOptions, filter *types.Document) error {
+	for _, key := range filter.Keys() {
+		value, _ := filter.Get(key)
+		if key == "$and" || key == "$or" {
+			if clauses, ok := value.(*types.Array); ok && clauses.Len() > 0 {
+				for i := 0; i < clauses.Len(); i++ {
+					clause, _ := clauses.Get(i)
+					doc, ok := clause.(*types.Document)
+					if !ok {
+						return unsupportedTimeSeriesTTLOperator(key)
+					}
+					if err := validateTimeSeriesTTLFilter(opts, doc); err != nil {
+						return err
+					}
+				}
+				continue
+			}
+			return unsupportedTimeSeriesTTLOperator(key)
+		}
+		if strings.HasPrefix(key, "$") {
+			return unsupportedTimeSeriesTTLOperator(key)
+		}
+		path, _, _ := strings.Cut(key, ".")
+		if !opts.HasMetaField || path != opts.MetaField {
+			return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions,
+				"TTL indexes on time-series collections require a partialFilterExpression on the metaField")
+		}
+		if _, ok := value.(types.Regex); ok {
+			return unsupportedTimeSeriesTTLOperator("$regex")
+		}
+		if predicate, ok := value.(*types.Document); ok {
+			for _, op := range predicate.Keys() {
+				if !strings.HasPrefix(op, "$") {
+					continue
+				}
+				arg, _ := predicate.Get(op)
+				if !validTimeSeriesTTLOperator(op, arg) {
+					return unsupportedTimeSeriesTTLOperator(op)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func validTimeSeriesTTLOperator(op string, arg any) bool {
+	switch op {
+	case "$eq", "$gt", "$gte", "$lt", "$lte":
+		return true
+	case "$exists":
+		return arg == true
+	case "$in":
+		array, ok := arg.(*types.Array)
+		if !ok {
+			return false
+		}
+		for i := 0; i < array.Len(); i++ {
+			value, _ := array.Get(i)
+			if _, regex := value.(types.Regex); regex {
+				return false
+			}
+		}
+		return true
+	case "$type":
+		if array, ok := arg.(*types.Array); ok {
+			for i := 0; i < array.Len(); i++ {
+				value, _ := array.Get(i)
+				if !validTimeSeriesTTLType(value) {
+					return false
+				}
+			}
+			return array.Len() > 0
+		}
+		return validTimeSeriesTTLType(arg)
+	default:
+		return false
+	}
+}
+
+func validTimeSeriesTTLType(value any) bool {
+	if alias, ok := value.(string); ok {
+		_, err := handlerparams.ParseTypeCode(alias)
+		return err == nil
+	}
+	n, err := handlerparams.GetWholeNumberParam(value)
+	if err != nil || n < math.MinInt32 || n > math.MaxInt32 {
+		return false
+	}
+	_, err = handlerparams.NewTypeCode(int32(n))
+	return err == nil
+}
+
+func unsupportedTimeSeriesTTLOperator(op string) error {
+	return handlererrors.NewCommandErrorMsg(handlererrors.ErrCannotCreateIndex,
+		fmt.Sprintf("Expression not supported in partial index: %s", op))
+}
+
+func timeSeriesTTLPredicate(filter []byte) string {
+	return fmt.Sprintf("%s(json(%s), %s) = 1", pool.TimeSeriesTTLFilter, DefaultColumn, LabelLiteral(string(filter)))
+}

@@ -43,61 +43,83 @@ func (r *Registry) SetTimeSeriesRetention(ctx context.Context, dbName, name stri
 func (r *Registry) ExpireTimeSeries(ctx context.Context, dbName, name string, now time.Time) (int32, error) {
 	var deleted int32
 	err := r.withTimeSeriesSettings(ctx, dbName, name, func(tx *fsql.Tx, c *Collection) error {
-		opts := c.Settings.TimeSeries
-		if opts.ExpireAfterSeconds < 0 {
-			return nil
-		}
-
-		keys := newTimeSeriesBucketKeys(opts)
-		cutoff := time.Unix(now.Unix()-opts.ExpireAfterSeconds, int64(now.Nanosecond()))
-		table := journalIdentifier(c.TableName)
-		remove := func(q string, args ...any) error {
-			res, err := tx.ExecContext(ctx, q, args...)
-			if err != nil {
-				return err
-			}
-			n, err := res.RowsAffected()
-			deleted += int32(n)
-			return err
-		}
-		fixed := opts.BucketRoundingSeconds > 0 && opts.BucketRoundingSeconds == opts.BucketMaxSpanSeconds
-		assigned := fixed || opts.Granularity != ""
-		if assigned {
-			if err := EnsureTimeSeriesBucketAssignment(ctx, tx, c.TableName, opts); err != nil {
-				return err
-			}
-			current := keys
-			current.partition = timeSeriesBucketID + keys.metadata
-			if err := remove(expireBucketsSQL(table, current, " AND "+timeSeriesBucketID+" IS NOT NULL", ""), cutoff.UnixMilli()); err != nil {
+		if seconds := c.Settings.TimeSeries.ExpireAfterSeconds; seconds >= 0 {
+			if err := expireTimeSeriesPolicy(ctx, tx, c, now, seconds, "", &deleted); err != nil {
 				return err
 			}
 		}
 
-		// Rows without a bucket ID retain their pre-rollover expiration rules.
-		if fixed {
-			if err := createTimeSeriesBucketIndex(ctx, tx, c.TableName, keys); err != nil {
+		for _, index := range c.Settings.Indexes {
+			if !index.TimeSeriesTTL || index.ExpireAfterSeconds == nil {
+				continue
+			}
+			seconds := int64(*index.ExpireAfterSeconds)
+			if all := c.Settings.TimeSeries.ExpireAfterSeconds; all >= 0 && seconds >= all {
+				continue
+			}
+			filter := " AND " + timeSeriesTTLPredicate(index.PartialFilterExpression)
+			if err := expireTimeSeriesPolicy(ctx, tx, c, now, seconds, filter, &deleted); err != nil {
 				return err
 			}
-			q := expireBucketsSQL(table, keys, " AND "+timeSeriesBucketID+" IS NULL", "")
-			return remove(q, cutoff.UnixMilli())
 		}
-
-		legacyCutoff := time.Unix(cutoff.Unix()-opts.BucketMaxSpanSeconds, int64(cutoff.Nanosecond()))
-		if assigned {
-			keys.partition = timeSeriesBucketStart + keys.metadata
-			q := expireBucketsSQL(table, keys,
-				" AND "+timeSeriesBucketID+" IS NULL AND "+timeSeriesBucketStart+" IS NOT NULL",
-				" OR ("+timeSeriesBucketStart+" IS NULL AND typeof("+keys.timestamp+") = 'integer' AND "+keys.timestamp+" <= ?)")
-			return remove(q, cutoff.UnixMilli(), legacyCutoff.UnixMilli())
-		}
-
-		q := fmt.Sprintf("DELETE FROM %[1]s WHERE typeof(%[2]s) = 'integer' AND %[2]s <= ?", table, keys.timestamp)
-		return remove(q, legacyCutoff.UnixMilli())
+		return nil
 	})
 	if backends.ErrorCodeIs(err, backends.ErrorCodeCollectionDoesNotExist) || errors.Is(err, backends.ErrTimeSeriesRequired) {
 		return 0, nil
 	}
 	return deleted, err
+}
+
+// expireTimeSeriesPolicy applies one collection or metadata-specific interval.
+func expireTimeSeriesPolicy(
+	ctx context.Context, tx *fsql.Tx, c *Collection, now time.Time, seconds int64, filter string, deleted *int32,
+) error {
+	opts := c.Settings.TimeSeries
+	keys := newTimeSeriesBucketKeys(opts)
+	cutoff := time.Unix(now.Unix()-seconds, int64(now.Nanosecond()))
+	table := journalIdentifier(c.TableName)
+	remove := func(q string, args ...any) error {
+		res, err := tx.ExecContext(ctx, q, args...)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		*deleted += int32(n)
+		return err
+	}
+	fixed := opts.BucketRoundingSeconds > 0 && opts.BucketRoundingSeconds == opts.BucketMaxSpanSeconds
+	assigned := fixed || opts.Granularity != ""
+	if assigned {
+		if err := EnsureTimeSeriesBucketAssignment(ctx, tx, c.TableName, opts); err != nil {
+			return err
+		}
+		current := keys
+		current.partition = timeSeriesBucketID + keys.metadata
+		if err := remove(expireBucketsSQL(table, current, filter+" AND "+timeSeriesBucketID+" IS NOT NULL", ""), cutoff.UnixMilli()); err != nil {
+			return err
+		}
+	}
+
+	// Rows without a bucket ID retain their pre-rollover expiration rules.
+	if fixed {
+		if err := createTimeSeriesBucketIndex(ctx, tx, c.TableName, keys); err != nil {
+			return err
+		}
+		q := expireBucketsSQL(table, keys, filter+" AND "+timeSeriesBucketID+" IS NULL", "")
+		return remove(q, cutoff.UnixMilli())
+	}
+
+	legacyCutoff := time.Unix(cutoff.Unix()-opts.BucketMaxSpanSeconds, int64(cutoff.Nanosecond()))
+	if assigned {
+		keys.partition = timeSeriesBucketStart + keys.metadata
+		q := expireBucketsSQL(table, keys,
+			filter+" AND "+timeSeriesBucketID+" IS NULL AND "+timeSeriesBucketStart+" IS NOT NULL",
+			" OR ("+timeSeriesBucketStart+" IS NULL AND typeof("+keys.timestamp+") = 'integer' AND "+keys.timestamp+" <= ?"+filter+")")
+		return remove(q, cutoff.UnixMilli(), legacyCutoff.UnixMilli())
+	}
+
+	q := fmt.Sprintf("DELETE FROM %[1]s WHERE typeof(%[2]s) = 'integer' AND %[2]s <= ?", table, keys.timestamp)
+	return remove(q+filter, legacyCutoff.UnixMilli())
 }
 
 // timeSeriesBucketKeys defines the partition and clock used by the private

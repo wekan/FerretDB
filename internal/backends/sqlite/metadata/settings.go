@@ -49,6 +49,8 @@ func (s Settings) changeJournalID() string {
 type IndexInfo struct {
 	Name string         `json:"name"`
 	Key  []IndexKeyPair `json:"key"`
+	// TimeSeriesTTL marks a physical partial time-series index.
+	TimeSeriesTTL bool `json:"timeseriesTTL,omitempty"`
 	// ExpireAfterSeconds, when non-nil, marks this as a TTL index.
 	ExpireAfterSeconds *int32 `json:"expireAfterSeconds,omitempty"`
 	Unique             bool   `json:"unique"`
@@ -98,6 +100,7 @@ func (s Settings) deepCopy() Settings {
 	for i, index := range s.Indexes {
 		indexes[i] = IndexInfo{
 			Name:                 index.Name,
+			TimeSeriesTTL:        index.TimeSeriesTTL,
 			Key:                  slices.Clone(index.Key),
 			ExpireAfterSeconds:   index.ExpireAfterSeconds,
 			Unique:               index.Unique,

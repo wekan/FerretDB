@@ -258,3 +258,86 @@ func TestTimeSeriesModifyRetention(t *testing.T) {
 	require.ErrorAs(t, modify("ordinary", 30), &cmdErr)
 	require.EqualValues(t, 72, cmdErr.Code)
 }
+
+func TestTimeSeriesPartialTTL(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+		t.Skip("time-series partial TTL requires SQLite or MongoDB")
+	}
+	s := setup.SetupWithOpts(t, &setup.SetupOpts{
+		BackendOptions: &setup.BackendOpts{TTLCleanupInterval: 100 * time.Millisecond},
+	})
+	ctx := s.Ctx
+	db := s.Collection.Database()
+	const name = "partial_ttl_measurements"
+	coll := db.Collection(name)
+	ts := bson.D{{"timeField", "t"}, {"metaField", "sensor"}}
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"create", name}, {"timeseries", ts}}).Err())
+
+	createIndex := func(field string, filter any) error {
+		t.Helper()
+		spec := bson.D{{"key", bson.D{{field, 1}}}, {"name", "partial_ttl"}, {"expireAfterSeconds", 0}}
+		if filter != nil {
+			spec = append(spec, bson.E{Key: "partialFilterExpression", Value: filter})
+		}
+		return db.RunCommand(ctx, bson.D{{"createIndexes", name}, {"indexes", bson.A{spec}}}).Err()
+	}
+
+	filter := bson.D{{"$or", bson.A{
+		bson.D{{"sensor.policy", "short"}},
+		bson.D{{"sensor.policy", bson.D{{"$in", bson.A{"temporary", "ephemeral"}}}}},
+	}}}
+	var cmdErr mongo.CommandError
+	for _, test := range []struct {
+		field  string
+		filter any
+	}{
+		{field: "t"},
+		{field: "label", filter: filter},
+		{field: "t", filter: bson.D{{"label", "expired"}}},
+	} {
+		require.ErrorAs(t, createIndex(test.field, test.filter), &cmdErr)
+		require.EqualValues(t, 72, cmdErr.Code)
+	}
+	require.ErrorAs(t, createIndex("t", bson.D{{"sensor.policy", bson.D{{"$ne", "long"}}}}), &cmdErr)
+	require.EqualValues(t, 67, cmdErr.Code)
+	require.NoError(t, createIndex("t", filter))
+
+	cursor, err := coll.Indexes().List(ctx)
+	require.NoError(t, err)
+	var indexes []bson.Raw
+	require.NoError(t, cursor.All(ctx, &indexes))
+	var found bool
+	for _, index := range indexes {
+		if index.Lookup("name").StringValue() == "partial_ttl" {
+			found = true
+			require.EqualValues(t, 0, index.Lookup("expireAfterSeconds").AsInt64())
+			require.NotZero(t, index.Lookup("partialFilterExpression").Type)
+		}
+	}
+	require.True(t, found)
+
+	if setup.IsMongoDB(t) {
+		return // Only the in-process SQLite target uses the short monitor interval.
+	}
+
+	now := time.Now()
+	old := now.Add(-2 * time.Hour)
+	future := now.Add(time.Hour)
+	_, err = coll.InsertMany(ctx, []any{
+		bson.D{{"_id", 7}, {"t", old}, {"sensor", bson.D{{"policy", "short"}}}, {"label", "expired"}},
+		bson.D{{"_id", 7}, {"t", old}, {"sensor", bson.D{{"policy", "ephemeral"}}}, {"label", "expired"}},
+		bson.D{{"_id", 7}, {"t", old}, {"sensor", bson.D{{"policy", "long"}}}, {"label", "keep"}},
+		bson.D{{"_id", 7}, {"t", future}, {"sensor", bson.D{{"policy", "short"}}}, {"label", "keep"}},
+	})
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		n, err := coll.CountDocuments(ctx, bson.D{{"label", "expired"}})
+		return err == nil && n == 0
+	}, 10*time.Second, 100*time.Millisecond)
+	remaining, err := coll.Find(ctx, bson.D{{"t", bson.D{{"$gte", old.Add(-time.Second)}}}})
+	require.NoError(t, err)
+	var docs []bson.D
+	require.NoError(t, remaining.All(ctx, &docs))
+	require.Len(t, docs, 2)
+}

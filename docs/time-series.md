@@ -53,3 +53,20 @@ db.runCommand({ collMod: "temperature", expireAfterSeconds: "off" });
 ```
 
 Check the current interval in `options.expireAfterSeconds` from `listCollections`.
+
+
+## Set a shorter retention interval for selected series
+
+Create a partial TTL index with the time field as its only key and a filter on
+the metadata field. This works even when collection-wide expiration is off.
+If both apply, an earlier partial TTL deadline takes precedence.
+
+```javascript
+db.temperature.createIndex(
+  { measuredAt: 1 },
+  { expireAfterSeconds: 3600, partialFilterExpression: { sensor: "roof" } }
+);
+```
+
+SQLite supports metadata equality, range, type, membership, and existence
+predicates, including `$and` and `$or` combinations of those predicates.

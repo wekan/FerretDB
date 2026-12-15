@@ -307,7 +307,7 @@ func preferredNumericRangeIndex(
 		return "", ""
 	}
 	for _, index := range indexes {
-		if index.Hidden {
+		if index.Hidden || index.TimeSeriesTTL {
 			continue
 		}
 		for _, key := range index.Key {
@@ -385,7 +385,7 @@ func preferredCompoundIndex(
 	bestPrefix := 0
 	bestWidth := int(^uint(0) >> 1)
 	for _, index := range indexes {
-		if index.Hidden || len(index.Key) == 0 {
+		if index.Hidden || index.TimeSeriesTTL || len(index.Key) == 0 {
 			continue
 		}
 
@@ -417,7 +417,7 @@ func preferredDistinctIndex(table string, indexes []metadata.IndexInfo, field st
 	best := ""
 	bestWidth := int(^uint(0) >> 1)
 	for _, index := range indexes {
-		if index.Hidden || !coveringIndexFields(index.Key, needed) {
+		if index.Hidden || index.TimeSeriesTTL || !coveringIndexFields(index.Key, needed) {
 			continue
 		}
 		containsDistinct := false

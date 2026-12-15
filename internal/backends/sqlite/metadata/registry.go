@@ -380,7 +380,11 @@ func indexCreateSQL(table string, index IndexInfo) string {
 		}
 	}
 
-	return fmt.Sprintf(q, journalIdentifier(table+"_"+index.Name), journalIdentifier(table), strings.Join(columns, ", "))
+	statement := fmt.Sprintf(q, journalIdentifier(table+"_"+index.Name), journalIdentifier(table), strings.Join(columns, ", "))
+	if index.TimeSeriesTTL {
+		statement += " WHERE " + timeSeriesTTLPredicate(index.PartialFilterExpression)
+	}
+	return statement
 }
 
 // DatabaseList returns a sorted list of existing databases.
@@ -974,6 +978,11 @@ func (r *Registry) indexesCreate(ctx context.Context, dbName, collectionName str
 		for _, index := range indexes {
 			if slices.ContainsFunc(c.Settings.Indexes, func(i IndexInfo) bool { return index.Name == i.Name }) {
 				continue
+			}
+			if c.TimeSeries() && index.ExpireAfterSeconds != nil {
+				if err := prepareTimeSeriesTTLIndex(c.Settings.TimeSeries, &index); err != nil {
+					return err
+				}
 			}
 			if _, err := tx.ExecContext(ctx, indexCreateSQL(c.TableName, index)); err != nil {
 				return pool.MapHashedIndexError(err)

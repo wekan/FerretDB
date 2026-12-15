@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Support partial TTL indexes on SQLite time-series collections.** Use a
+  metadata filter and a time key to set shorter retention for selected
+  series, including collections without a general retention interval.
+  by @xet7. Thanks to xet7.
+
 - **Roll over SQLite time-series buckets by stored size.** Use a 125 KiB
   target after ten measurements and stop adding measurements to an existing
   bucket above 12 MiB.

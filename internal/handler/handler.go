@@ -512,7 +512,7 @@ func (h *Handler) cleanupAllTTLCollections(ctx context.Context) error {
 
 		for _, cInfo := range cList.Collections {
 			if ts := cInfo.TimeSeries; ts != nil {
-				if ts.ExpireAfterSeconds < 0 {
+				if ts.ExpireAfterSeconds < 0 && !cInfo.TimeSeriesTTLIndexes {
 					continue
 				}
 				retention, ok := db.(backends.TimeSeriesRetentionDatabase)
