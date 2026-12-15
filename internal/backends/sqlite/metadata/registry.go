@@ -154,14 +154,11 @@ func (r *Registry) initCollections(ctx context.Context, dbName string, db *fsql.
 			return err
 		}
 		for _, c := range colls {
-			if c.Settings.ChangeStreamImages != nil && *c.Settings.ChangeStreamImages {
-				continue
-			}
-			if err := refreshLegacyImageTriggers(ctx, tx, c.TableName, c.Settings.changeJournalID(), false); err != nil {
+			if err := refreshLegacyChangeTriggers(ctx, tx, c.TableName, c.Settings.changeJournalID(), false); err != nil {
 				return err
 			}
 			if id != "" {
-				if err := refreshLegacyImageTriggers(ctx, tx, c.TableName, id, true); err != nil {
+				if err := refreshLegacyChangeTriggers(ctx, tx, c.TableName, id, true); err != nil {
 					return err
 				}
 			}

@@ -150,14 +150,15 @@ DECLARE
     cumulative_bytes bigint;
     event_time timestamptz;
     collection_name text;
+    collection_uuid text;
     images_disabled boolean;
 BEGIN
     IF TG_LEVEL = 'STATEMENT' THEN
      PERFORM seq FROM %[1]s WHERE seq = 0 FOR UPDATE;
      RETURN NULL;
     END IF;
-    SELECT %[2]s->>'_id', %[2]s->>'changeStreamImages' IS DISTINCT FROM 'true'
-     INTO collection_name, images_disabled FROM %[3]s
+    SELECT %[2]s->>'_id', %[2]s->>'uuid', %[2]s->>'changeStreamImages' IS DISTINCT FROM 'true'
+     INTO collection_name, collection_uuid, images_disabled FROM %[3]s
      WHERE %[2]s->'table' = to_jsonb(TG_TABLE_NAME::text);
     %[4]s
     IF TG_OP <> 'INSERT' THEN before_doc := OLD.%[2]s; END IF;
@@ -167,6 +168,7 @@ BEGIN
      IF current_setting('ferretdb.change_replacement', true) = 'on' THEN op := 'replace'; END IF;
     END IF;
     IF images_disabled THEN op := '!' || op; END IF;
+    op := coalesce(nullif(collection_uuid, '') || '|', '') || op;
     event_bytes := coalesce(octet_length(before_doc::text), 0) + coalesce(octet_length(after_doc::text), 0);
 
     UPDATE %[1]s SET total = total + 1, bytes = bytes + event_bytes,
@@ -209,7 +211,7 @@ func (r *Registry) SetChangeStreamImages(ctx context.Context, dbName, name strin
 			return err
 		}
 		collectionJournal := &changeJournal{dbName: dbName, table: changeJournalName(dbName, c.changeJournalID())}
-		if err := collectionJournal.refreshImageTriggerFunction(ctx, tx); err != nil {
+		if err := collectionJournal.refreshJournalTriggerFunction(ctx, tx); err != nil {
 			return err
 		}
 		id, err := databaseJournalID(ctx, tx, dbName)
@@ -218,7 +220,7 @@ func (r *Registry) SetChangeStreamImages(ctx context.Context, dbName, name strin
 		}
 		if id != "" {
 			journal := &changeJournal{dbName: dbName, table: changeJournalName(dbName, id), databaseWide: true}
-			if err := journal.refreshImageTriggerFunction(ctx, tx); err != nil {
+			if err := journal.refreshJournalTriggerFunction(ctx, tx); err != nil {
 				return err
 			}
 		}
@@ -241,11 +243,11 @@ func (r *Registry) SetChangeStreamImages(ctx context.Context, dbName, name strin
 	return nil
 }
 
-// refreshImageTriggerFunction upgrades an existing journal without changing its history.
-func (j *changeJournal) refreshImageTriggerFunction(ctx context.Context, tx pgx.Tx) error {
+// refreshJournalTriggerFunction upgrades an existing journal without changing its history.
+func (j *changeJournal) refreshJournalTriggerFunction(ctx context.Context, tx pgx.Tx) error {
 	var legacy bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_proc
-		WHERE oid = pg_catalog.to_regprocedure($1) AND strpos(prosrc, 'IS DISTINCT FROM ''true''') = 0)`,
+		WHERE oid = pg_catalog.to_regprocedure($1) AND strpos(prosrc, 'collection_uuid') = 0)`,
 		j.table+"()").Scan(&legacy); err != nil || !legacy {
 		return err
 	}
@@ -276,7 +278,7 @@ func (j *changeJournal) create(ctx context.Context, tx pgx.Tx) error {
 }
 
 func (j *changeJournal) installTriggers(ctx context.Context, tx pgx.Tx, source string) error {
-	if err := j.refreshImageTriggerFunction(ctx, tx); err != nil {
+	if err := j.refreshJournalTriggerFunction(ctx, tx); err != nil {
 		return err
 	}
 	lock, event := "_ferretdb_changes_lock", "_ferretdb_changes"
@@ -419,9 +421,9 @@ func (c *Collection) MarkJournalUpdate(ctx context.Context, tx pgx.Tx, dbName st
 		if !exists {
 			continue
 		}
-		q := fmt.Sprintf(`UPDATE %[1]s SET operation = CASE WHEN operation = '!update' THEN '!' || $1 ELSE $1 END
+		q := fmt.Sprintf(`UPDATE %[1]s SET operation = left(operation, length(operation) - 6) || $1
 			WHERE seq > greatest(0, (SELECT total FROM %[1]s WHERE seq = 0) - $2::bigint)
-			AND operation IN ('update', '!update') AND xmin = pg_current_xact_id()::xid`, table)
+			AND right(operation, 6) = 'update' AND xmin = pg_current_xact_id()::xid`, table)
 		if _, err := tx.Exec(ctx, q, operation, int64(count)); err != nil {
 			return err
 		}

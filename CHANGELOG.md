@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Include the recorded collection UUID in expanded insert, update, replace, and
+  delete events on SQLite and PostgreSQL.
+
 - Include enabled pre- and post-image options in expanded collection
   `create` events.
 

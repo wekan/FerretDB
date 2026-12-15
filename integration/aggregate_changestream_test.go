@@ -723,7 +723,8 @@ func TestAggregateDatabaseCollectionLifecycle(t *testing.T) {
 		require.NoError(t, stream.Decode(&event))
 		require.Equal(t, operation, event["operationType"])
 		require.Equal(t, bson.M{"db": db.Name(), "coll": collection}, event["ns"])
-		if operation != "insert" {
+		switch operation {
+		case "create", "rename", "drop":
 			require.NotContains(t, event, "documentKey")
 			require.NotContains(t, event, "fullDocument")
 		}
@@ -745,8 +746,8 @@ func TestAggregateDatabaseCollectionLifecycle(t *testing.T) {
 	key := created["operationDescription"].(bson.M)["idIndex"].(bson.M)
 	require.Equal(t, "_id_", key["name"])
 	require.Equal(t, bson.M{"_id": int32(1)}, key["key"])
-	next(expanded, "insert", original)
-	next(plain, "insert", original)
+	require.Equal(t, uuid, next(expanded, "insert", original)["collectionUUID"])
+	require.NotContains(t, next(plain, "insert", original), "collectionUUID")
 	token := append(bson.Raw(nil), expanded.ResumeToken()...)
 	require.NoError(t, expanded.Close(ctx))
 
@@ -756,7 +757,17 @@ func TestAggregateDatabaseCollectionLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	_, err = db.Collection(renamed).InsertOne(ctx, bson.M{"_id": "after rename"})
 	require.NoError(t, err)
+	filter := bson.M{"_id": "after rename"}
+	_, err = db.Collection(renamed).UpdateOne(ctx, filter, bson.M{"$set": bson.M{"value": 1}})
+	require.NoError(t, err)
+	_, err = db.Collection(renamed).ReplaceOne(ctx, filter, bson.M{"value": 2})
+	require.NoError(t, err)
+	_, err = db.Collection(renamed).DeleteOne(ctx, filter)
+	require.NoError(t, err)
 	require.NoError(t, db.Collection(renamed).Drop(ctx))
+	require.NoError(t, db.CreateCollection(ctx, renamed))
+	_, err = db.Collection(renamed).InsertOne(ctx, bson.M{"_id": "recreated"})
+	require.NoError(t, err)
 
 	expanded = open(true, token)
 	defer expanded.Close(ctx)
@@ -765,12 +776,17 @@ func TestAggregateDatabaseCollectionLifecycle(t *testing.T) {
 	require.Equal(t, to, observedRename["to"])
 	require.Equal(t, to, observedRename["operationDescription"].(bson.M)["to"])
 	require.Equal(t, uuid, observedRename["collectionUUID"])
-	next(expanded, "insert", renamed)
-	require.Equal(t, uuid, next(expanded, "drop", renamed)["collectionUUID"])
+	for _, operation := range []string{"insert", "update", "replace", "delete", "drop"} {
+		require.Equal(t, uuid, next(expanded, operation, renamed)["collectionUUID"])
+	}
+	recreatedUUID := next(expanded, "create", renamed)["collectionUUID"]
+	require.NotEqual(t, uuid, recreatedUUID)
+	require.Equal(t, recreatedUUID, next(expanded, "insert", renamed)["collectionUUID"])
 
 	require.Equal(t, to, next(plain, "rename", original)["to"])
-	next(plain, "insert", renamed)
-	require.NotContains(t, next(plain, "drop", renamed), "collectionUUID")
+	for _, operation := range []string{"insert", "update", "replace", "delete", "drop", "insert"} {
+		require.NotContains(t, next(plain, operation, renamed), "collectionUUID")
+	}
 }
 
 func TestAggregateDatabaseDropChangeStreams(t *testing.T) {
@@ -1628,7 +1644,7 @@ func TestAggregateChangeStreamRenameIntoAbsentTarget(t *testing.T) {
 
 	open := func(coll *mongo.Collection, opts *options.ChangeStreamOptions) *mongo.ChangeStream {
 		t.Helper()
-		stream, err := coll.Watch(ctx, mongo.Pipeline{}, opts.SetBatchSize(1).SetMaxAwaitTime(60*time.Millisecond))
+		stream, err := coll.Watch(ctx, mongo.Pipeline{}, opts.SetShowExpandedEvents(true).SetBatchSize(1).SetMaxAwaitTime(60*time.Millisecond))
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = stream.Close(ctx) })
 		return stream
@@ -1658,7 +1674,10 @@ func TestAggregateChangeStreamRenameIntoAbsentTarget(t *testing.T) {
 	restarted := open(target, options.ChangeStream().SetStartAfter(token))
 	_, err = target.InsertOne(ctx, bson.D{{"_id", "after"}})
 	require.NoError(t, err)
-	require.Equal(t, bson.M{"_id": "after"}, next(restarted, "insert")["fullDocument"])
+	insert := next(restarted, "insert")
+	require.Equal(t, bson.M{"_id": "after"}, insert["fullDocument"])
+	require.NotNil(t, targetRename["collectionUUID"])
+	require.Equal(t, targetRename["collectionUUID"], insert["collectionUUID"])
 }
 
 func TestAggregateChangeStreamRenameDropTargetExpanded(t *testing.T) {

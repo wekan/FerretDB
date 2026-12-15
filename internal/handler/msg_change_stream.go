@@ -612,6 +612,9 @@ func (c *changeStreamCursor) event(ctx context.Context, record backends.ChangeRe
 			}
 		}
 	default:
+		if c.options.showExpandedEvents && len(record.CollectionUUID.B) != 0 {
+			event.Set("collectionUUID", record.CollectionUUID)
+		}
 		if err := c.addDocumentChangeFields(ctx, event, record); err != nil {
 			var commandErr *handlererrors.CommandError
 			if errors.As(err, &commandErr) && commandErr.Code() == handlererrors.ErrNoMatchingDocument {

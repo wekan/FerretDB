@@ -21,6 +21,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/FerretDB/FerretDB/internal/types"
 )
 
@@ -110,6 +112,7 @@ type ChangeRecord struct {
 	WallTime       time.Time
 	Operation      string
 	Collection     string
+	CollectionUUID types.Binary
 	Before, After  *types.Document
 	UpdatePaths    UpdateJournalPaths
 	ImagesDisabled bool
@@ -139,8 +142,14 @@ func (p UpdateJournalPaths) JournalOperation() (string, error) {
 	return "update:" + string(data), err
 }
 
-// DecodeJournalOperation reads update provenance from a journal operation.
+// DecodeJournalOperation reads the collection identity and update provenance from the journal operation.
 func (r *ChangeRecord) DecodeJournalOperation(operation string) error {
+	if id, rest, ok := strings.Cut(operation, "|"); ok && len(id) == 36 {
+		if parsed, err := uuid.Parse(id); err == nil {
+			r.CollectionUUID = types.Binary{B: parsed[:], Subtype: types.BinaryUUID}
+			operation = rest
+		}
+	}
 	// Keep the stored before and after documents for update deltas even when
 	// the collection setting makes them unavailable as change-stream images.
 	operation, r.ImagesDisabled = strings.CutPrefix(operation, "!")

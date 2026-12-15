@@ -311,6 +311,8 @@ func TestChangeJournalImageTriggerUpgrade(t *testing.T) {
 
 	for _, journal := range []*changeJournal{collection.(*changeJournal), database.(*changeJournal)} {
 		legacy := strings.ReplaceAll(journal.triggerFunctionSQL(), "IS DISTINCT FROM ''true''", "= ''false''")
+		legacy = strings.ReplaceAll(legacy, "collection_uuid", "unused_uuid")
+		legacy = strings.ReplaceAll(legacy, "->>''uuid''", "->>''unusedUUID''")
 		_, err = p.Exec(ctx, legacy)
 		require.NoError(t, err)
 	}
@@ -342,6 +344,8 @@ func TestChangeJournalImageTriggerUpgrade(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, page.Records, 2)
 		require.False(t, page.Records[0].ImagesDisabled)
+		require.Empty(t, page.Records[0].CollectionUUID.B)
 		require.True(t, page.Records[1].ImagesDisabled)
+		require.Len(t, page.Records[1].CollectionUUID.B, 16)
 	}
 }

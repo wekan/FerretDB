@@ -1466,7 +1466,8 @@ func TestChangeJournalImageDefaultUpgrade(t *testing.T) {
 		for rows.Next() {
 			var trigger, definition string
 			require.NoError(t, rows.Scan(&trigger, &definition))
-			triggers[trigger] = strings.ReplaceAll(definition, "IS NOT 1 THEN", "= 0 THEN")
+			legacy := strings.ReplaceAll(definition, "IS NOT 1 THEN", "= 0 THEN")
+			triggers[trigger] = strings.ReplaceAll(legacy, "settings->>'uuid'", "settings->>'unusedUUID'")
 		}
 		require.NoError(t, rows.Err())
 		require.NoError(t, rows.Close())
@@ -1497,6 +1498,10 @@ func TestChangeJournalImageDefaultUpgrade(t *testing.T) {
 		page, err := journal.Read(ctx, 0, 10)
 		require.NoError(t, err)
 		require.Len(t, page.Records, 1)
-		require.Equal(t, "!insert", page.Records[0].Operation)
+		var record backends.ChangeRecord
+		require.NoError(t, record.DecodeJournalOperation(page.Records[0].Operation))
+		require.Equal(t, "insert", record.Operation)
+		require.True(t, record.ImagesDisabled)
+		require.Len(t, record.CollectionUUID.B, 16)
 	}
 }

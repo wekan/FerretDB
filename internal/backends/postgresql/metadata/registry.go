@@ -283,21 +283,15 @@ func (r *Registry) initCollections(ctx context.Context, dbName string, p *pgxpoo
 		}
 	}
 
-	// Upgrade journals whose collections depend on the default image policy.
-	var disabled []*Collection
-	for _, c := range colls {
-		if c.ChangeStreamImages == nil || !*c.ChangeStreamImages {
-			disabled = append(disabled, c)
-		}
-	}
-	if len(disabled) != 0 {
+	// Refresh active journal functions before the first write after upgrade.
+	if len(colls) != 0 {
 		if err := pool.InTransaction(ctx, p, func(tx pgx.Tx) error {
 			if err := lockDatabaseJournalDDL(ctx, tx, dbName); err != nil {
 				return err
 			}
-			for _, c := range disabled {
+			for _, c := range colls {
 				journal := &changeJournal{dbName: dbName, table: changeJournalName(dbName, c.changeJournalID())}
-				if err := journal.refreshImageTriggerFunction(ctx, tx); err != nil {
+				if err := journal.refreshJournalTriggerFunction(ctx, tx); err != nil {
 					return err
 				}
 			}
@@ -306,7 +300,7 @@ func (r *Registry) initCollections(ctx context.Context, dbName string, p *pgxpoo
 				return err
 			}
 			journal := &changeJournal{dbName: dbName, table: changeJournalName(dbName, id), databaseWide: true}
-			return journal.refreshImageTriggerFunction(ctx, tx)
+			return journal.refreshJournalTriggerFunction(ctx, tx)
 		}); err != nil {
 			return lazyerrors.Error(err)
 		}

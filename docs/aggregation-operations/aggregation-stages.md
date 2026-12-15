@@ -408,7 +408,10 @@ mutation. If images are enabled at creation, the event includes
 `operationDescription.changeStreamPreAndPostImages`. A `createIndexes` event lists the indexes created by the batch in
 `operationDescription.indexes`. A `dropIndexes` event lists one dropped
 index. Failed index operations and requests that leave all indexes unchanged
-produce no index event.
+produce no index event. Expanded document mutation events include the collection
+UUID recorded with the write, so replay after a rename, drop, or recreation
+retains the original identity. Mutation records from before the UUID was
+recorded omit that field.
 
 A collection watch opened before its namespace exists receives `rename` and
 `invalidate` if a collection is renamed into that namespace. Use
