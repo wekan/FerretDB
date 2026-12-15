@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Record detached MySQL rename targets in the namespace transaction
+  and retry physical cleanup after restart. Reserve retired physical names
+  so delayed cleanup cannot remove a replacement table.
+
 - Support MySQL `renameCollection` with `dropTarget: true` by replacing
   the namespace and search index metadata in one transaction. Remove the
   detached physical table after commit.

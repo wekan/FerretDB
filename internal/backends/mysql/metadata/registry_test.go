@@ -17,6 +17,7 @@ package metadata
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -500,4 +501,68 @@ func TestServerExplainFormat(t *testing.T) {
 	assert.Equal(t, "TREE", serverExplainFormat("8.0.31", "Dolt"))
 	assert.Equal(t, "JSON", serverExplainFormat("8.4.0", "MySQL Community Server"))
 	assert.Equal(t, "JSON", serverExplainFormat("13.1.2-MariaDB", "MariaDB Server"))
+}
+
+func TestDetachedCollectionCleanupAfterRestart(t *testing.T) {
+	t.Parallel()
+	baseURI := os.Getenv("TEST_MYSQL_URL")
+	if baseURI == "" {
+		t.Skip("requires a MySQL test server")
+	}
+	ctx := conninfo.Ctx(testutil.Ctx(t), conninfo.New())
+	uri := testutil.TestMySQLURI(t, ctx, baseURI)
+	provider, err := state.NewProvider("")
+	require.NoError(t, err)
+	open := func() *Registry {
+		t.Helper()
+		r, err := NewRegistry(uri, testutil.Logger(t), provider)
+		require.NoError(t, err)
+		return r
+	}
+	dbName := testutil.DirectoryName(t)
+	const name = "replaced"
+	var detached string
+
+	func() {
+		r := open()
+		defer r.Close()
+		_, err := r.CollectionCreate(ctx, &CollectionCreateParams{DBName: dbName, Name: name})
+		require.NoError(t, err)
+		c, err := r.CollectionGet(ctx, dbName, name)
+		require.NoError(t, err)
+		detached = c.TableName
+		p, err := r.getPool(ctx)
+		require.NoError(t, err)
+		require.NoError(t, ensureDetachedCollections(ctx, p, dbName))
+
+		// Commit the logical removal and stop before the physical DDL.
+		require.NoError(t, p.InTransaction(ctx, func(tx *fsql.Tx) error {
+			if err := queueDetachedCollection(ctx, tx, dbName, c); err != nil {
+				return err
+			}
+			return deleteCollectionMetadata(ctx, tx, dbName, c)
+		}))
+		exists, err := physicalTableExists(ctx, p, dbName, detached)
+		require.NoError(t, err)
+		require.True(t, exists)
+	}()
+
+	r := open()
+	t.Cleanup(r.Close)
+	p, err := r.getPool(ctx)
+	require.NoError(t, err)
+	exists, err := physicalTableExists(ctx, p, dbName, detached)
+	require.NoError(t, err)
+	require.False(t, exists)
+
+	var completed bool
+	q := fmt.Sprintf("SELECT metadata IS NULL FROM %s.%s WHERE table_name = ?",
+		QuoteIdent(dbName), QuoteIdent(detachedCollectionsTable))
+	require.NoError(t, p.QueryRowContext(ctx, q, detached).Scan(&completed))
+	require.True(t, completed)
+	_, err = r.CollectionCreate(ctx, &CollectionCreateParams{DBName: dbName, Name: name})
+	require.NoError(t, err)
+	replacement, err := r.CollectionGet(ctx, dbName, name)
+	require.NoError(t, err)
+	require.NotEqual(t, detached, replacement.TableName)
 }

@@ -181,6 +181,10 @@ func (r *Registry) getPool(ctx context.Context) (*fsql.DB, error) {
 		}
 	}
 
+	for _, dbName := range dbNames {
+		r.retryDetachedCollections(ctx, p, dbName)
+	}
+
 	return p, nil
 }
 
@@ -581,12 +585,23 @@ func (r *Registry) collectionCreate(ctx context.Context, p *fsql.DB, params *Col
 
 		if !slices.ContainsFunc(list, func(c *Collection) bool { return c.TableName == tableName }) {
 			// A rename can commit before physical cleanup completes.
-			var occupied bool
-			if err := p.QueryRowContext(ctx,
-				"SELECT EXISTS(SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?)",
-				dbName, tableName,
-			).Scan(&occupied); err != nil {
+			occupied, err := physicalTableExists(ctx, p, dbName, tableName)
+			if err != nil {
 				return false, lazyerrors.Error(err)
+			}
+			if !occupied {
+				pending, err := physicalTableExists(ctx, p, dbName, detachedCollectionsTable)
+				if err != nil {
+					return false, lazyerrors.Error(err)
+				}
+				if !pending {
+					break
+				}
+				q := fmt.Sprintf("SELECT EXISTS(SELECT 1 FROM %s.%s WHERE table_name = ?)",
+					QuoteIdent(dbName), QuoteIdent(detachedCollectionsTable))
+				if err := p.QueryRowContext(ctx, q, tableName).Scan(&occupied); err != nil {
+					return false, lazyerrors.Error(err)
+				}
 			}
 			if !occupied {
 				break
@@ -872,6 +887,12 @@ func (r *Registry) CollectionRename(ctx context.Context, dbName, oldCollectionNa
 		return false, backends.NewError(backends.ErrorCodeCollectionAlreadyExists, nil)
 	}
 
+	if target != nil {
+		if err := ensureDetachedCollections(ctx, p, dbName); err != nil {
+			return false, err
+		}
+	}
+
 	q := fmt.Sprintf("UPDATE %s.%s SET %s = ? WHERE %s = ?",
 		QuoteIdent(dbName), QuoteIdent(metadataTableName), DefaultColumn, IDIndexColumn)
 	arg, err := sjson.MarshalSingleValue(oldCollectionName)
@@ -896,6 +917,9 @@ func (r *Registry) CollectionRename(ctx context.Context, dbName, oldCollectionNa
 				return backends.NewError(backends.ErrorCodeCollectionAlreadyExists, nil)
 			}
 			target = current
+			if err := queueDetachedCollection(ctx, tx, dbName, target); err != nil {
+				return err
+			}
 			if err := deleteCollectionMetadata(ctx, tx, dbName, target); err != nil {
 				return err
 			}
@@ -915,12 +939,8 @@ func (r *Registry) CollectionRename(ctx context.Context, dbName, oldCollectionNa
 	r.colls[dbName][newCollectionName] = c
 	delete(r.colls[dbName], oldCollectionName)
 
-	// MySQL DDL commits implicitly. Remove the detached table only after
-	// the logical namespace and vector catalog changes have committed.
 	if target != nil {
-		if err := r.dropCollectionTables(ctx, p, dbName, target); err != nil {
-			r.l.WarnContext(ctx, "Failed to clean up replaced collection table", slog.Any("error", err))
-		}
+		r.retryDetachedCollections(ctx, p, dbName)
 	}
 
 	return true, nil

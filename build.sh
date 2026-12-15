@@ -553,6 +553,7 @@ act_unit() {
   go test -count=1 -short -tags=ferretdb_debug ./internal/... ./cmd/... || return
   if [ -n "${TEST_MYSQL_URL:-}" ]; then
     go test -count=1 -tags=ferretdb_debug -run '^TestMySQL(HashedIndexKeys|SearchIndexCatalogDrop)$' ./internal/backends/mysql || return
+    go test -count=1 -tags=ferretdb_debug -run '^TestDetachedCollectionCleanupAfterRestart$' ./internal/backends/mysql/metadata || return
   fi
   if [ -n "${FERRETDB_HANA_URL:-}" ]; then
     go test -count=1 -tags ferretdb_debug,ferretdb_hana -run '^TestHANACollectionUUIDLifecycle$' ./internal/backends/hana || return

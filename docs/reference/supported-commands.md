@@ -757,7 +757,7 @@ The catalog implementation is tested locally with DuckDB and Turso.
 | `reIndex`                         |                                |                           | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1516) |
 | `renameCollection`                |                                |                           | ✅     |                                                           |
 |                                   | `to`                           |                           | ✅     | [Issue](https://github.com/FerretDB/FerretDB/issues/2563) |
-|                                   | `dropTarget`                   |                           | ⚠️     | SQLite, PostgreSQL, MySQL, and shared SQL backends support atomic namespace replacement within the same database. MySQL cleans up the detached table after commit. |
+|                                   | `dropTarget`                   |                           | ⚠️     | SQLite, PostgreSQL, MySQL, and shared SQL backends support atomic namespace replacement within the same database. MySQL cleans up detached tables after commit and retries pending cleanup on restart. |
 |                                   | `writeConcern`                 |                           | ⚠️     | Ignored                                                   |
 |                                   | `comment`                      |                           | ⚠️     | Ignored                                                   |
 | `rotateCertificates`              |                                |                           | ❌     |                                                           |
