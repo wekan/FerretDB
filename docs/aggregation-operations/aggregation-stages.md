@@ -263,9 +263,13 @@ apply an equality join before the subpipeline. An empty pipeline returns
 all foreign documents that pass the equality join, or the whole foreign
 collection when the join fields are omitted.
 
-Correlated bindings apply to `$match` expressions and the `near`,
-`minDistance`, and `maxDistance` options of `$geoNear`. Nested foreign
-collection stages and collectionless pipelines remain pending.
+Correlated bindings apply to expressions in `$match`, `$project`,
+`$addFields`, `$set`, `$group`, `$replaceRoot`, `$replaceWith`, and
+`$sortByCount`, as well as the `near`, `minDistance`, and `maxDistance`
+options of `$geoNear`. For example, use
+`$project: { available: 1, requested: "$$required" }` to return the foreign
+document's available quantity alongside the quantity from the outer document.
+Nested foreign collection stages and collectionless pipelines remain pending.
 FerretDB loads the foreign collection into memory and runs the pipeline
 for each outer document.
 

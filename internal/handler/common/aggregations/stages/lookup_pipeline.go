@@ -159,17 +159,9 @@ func (l *Lookup) runLookupPipeline(ctx context.Context, doc *types.Document) ([]
 	closer.Add(iter)
 
 	for _, value := range pipeline {
-		spec := value.(*types.Document)
-		if spec.Command() == "$match" {
-			filter, err := common.GetRequiredParam[*types.Document](spec, "$match")
-			if err != nil {
-				return nil, err
-			}
-			filter, err = bindLookupFilter(filter, vars)
-			if err != nil {
-				return nil, err
-			}
-			spec = must.NotFail(types.NewDocument("$match", filter))
+		spec, err := bindLookupStage(value.(*types.Document), vars)
+		if err != nil {
+			return nil, err
 		}
 		stage, err := NewStage(spec)
 		if err != nil {
@@ -186,6 +178,50 @@ func (l *Lookup) runLookupPipeline(ctx context.Context, doc *types.Document) ([]
 		}
 	}
 	return iterator.ConsumeValues(iter)
+}
+
+// bindLookupStage rewrites only slots that use aggregation expressions.
+func bindLookupStage(stage, vars *types.Document) (*types.Document, error) {
+	name := stage.Command()
+	spec := must.NotFail(stage.Get(name))
+	var bound any
+	var err error
+	switch name {
+	case "$match":
+		filter, ok := spec.(*types.Document)
+		if !ok {
+			return stage, nil
+		}
+		bound, err = bindLookupFilter(filter, vars)
+
+	case "$replaceWith", "$sortByCount":
+		bound, err = operators.BindLookupExpression(spec, vars)
+
+	case "$project", "$addFields", "$set", "$group", "$replaceRoot":
+		fields, ok := spec.(*types.Document)
+		if !ok {
+			return stage, nil
+		}
+		replacement := types.MakeDocument(fields.Len())
+		for _, key := range fields.Keys() {
+			expr := must.NotFail(fields.Get(key))
+			if name != "$replaceRoot" || key == "newRoot" {
+				expr, err = operators.BindLookupExpression(expr, vars)
+				if err != nil {
+					return nil, err
+				}
+			}
+			replacement.Set(key, expr)
+		}
+		bound = replacement
+
+	default:
+		return stage, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return types.NewDocument(name, bound)
 }
 
 // bindLookupFilter rewrites expressions in query predicates without touching

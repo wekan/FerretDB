@@ -198,3 +198,65 @@ func TestAggregateLookupPipeline(t *testing.T) {
 	require.Len(t, rows[0].Matches, 3)
 	require.Len(t, rows[1].Matches, 3)
 }
+
+func TestAggregateLookupPipelineExpressions(t *testing.T) {
+	t.Parallel()
+	ctx, orders := setup.Setup(t)
+	stock := orders.Database().Collection(orders.Name() + "_stock")
+	t.Cleanup(func() { _ = stock.Drop(ctx) })
+
+	_, err := orders.InsertOne(ctx, bson.M{"_id": "order", "needed": 4, "label": "$available"})
+	require.NoError(t, err)
+	_, err = stock.InsertMany(ctx, []any{
+		bson.M{"_id": "a", "available": 3},
+		bson.M{"_id": "b", "available": 8},
+	})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name     string
+		pipeline bson.A
+		want     []bson.M
+	}{
+		{
+			name: "FieldsAndProjection",
+			pipeline: bson.A{
+				bson.M{"$set": bson.M{"required": "$$required"}},
+				bson.M{"$addFields": bson.M{"extra": bson.M{"$add": bson.A{"$available", "$$required"}}}},
+				bson.M{"$sort": bson.M{"_id": 1}},
+				bson.M{"$project": bson.M{"_id": 0, "required": 1, "extra": 1, "label": "$$label",
+					"literal": bson.M{"$literal": "$$undefined"}}},
+			},
+			want: []bson.M{
+				{"required": int32(4), "extra": int32(7), "label": "$available", "literal": "$$undefined"},
+				{"required": int32(4), "extra": int32(12), "label": "$available", "literal": "$$undefined"},
+			},
+		},
+		{
+			name: "GroupAndReplaceRoot",
+			pipeline: bson.A{
+				bson.M{"$group": bson.M{"_id": "$$label", "total": bson.M{"$sum": "$$required"}}},
+				bson.M{"$replaceRoot": bson.M{"newRoot": bson.M{"label": "$_id", "total": "$total", "expected": "$$required"}}},
+				bson.M{"$replaceWith": bson.M{"label": "$label", "total": "$total", "matches": bson.M{"$eq": bson.A{"$label", "$$label"}}}},
+			},
+			want: []bson.M{{"label": "$available", "total": int32(8), "matches": true}},
+		},
+		{
+			name:     "SortByCount",
+			pipeline: bson.A{bson.M{"$sortByCount": "$$label"}},
+			want:     []bson.M{{"_id": "$available", "count": int32(2)}},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cursor, err := orders.Aggregate(ctx, bson.A{bson.M{"$lookup": bson.M{
+				"from": stock.Name(), "as": "matches", "pipeline": tc.pipeline,
+				"let": bson.M{"required": "$needed", "label": "$label"},
+			}}})
+			require.NoError(t, err)
+			var rows []struct{ Matches []bson.M }
+			require.NoError(t, cursor.All(ctx, &rows))
+			require.Len(t, rows, 1)
+			require.Equal(t, tc.want, rows[0].Matches)
+		})
+	}
+}

@@ -145,6 +145,9 @@ func replaceConstantReferences(expr any, variables, input *types.Document, defer
 
 	case *types.Document:
 		if value.Len() == 1 && (value.Has("$literal") || value.Has("$const")) {
+			if deferred != nil {
+				return value, nil
+			}
 			return constantLiteral(must.NotFail(value.Get(value.Command()))), nil
 		}
 		if value.Len() == 1 && value.Has("$let") {

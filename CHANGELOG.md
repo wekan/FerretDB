@@ -6,6 +6,10 @@
 
 ### New Features 🎉
 
+- **Use correlated variables when shaping `$lookup` results.** Bind outer
+  values in projection, field assignment, grouping, and root replacement.
+  by @xet7. Thanks to xet7.
+
 - **Run general `$lookup` pipelines.** Filter foreign documents with correlated
   `$match` expressions and combine a pipeline with an equality join.
   by @xet7. Thanks to xet7.
