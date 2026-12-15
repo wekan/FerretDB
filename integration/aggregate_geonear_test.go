@@ -440,3 +440,69 @@ func TestPlanarIndexWriteValidation(t *testing.T) {
 	_, err = collection.InsertOne(ctx, bson.M{"_id": "absent-point", "active": true})
 	require.NoError(t, err)
 }
+
+func TestAggregateGeoNearCorrelatedLookup(t *testing.T) {
+	t.Parallel()
+	ctx, origins := setup.Setup(t)
+	places := origins.Database().Collection(origins.Name() + "_places")
+	t.Cleanup(func() { _ = places.Drop(ctx) })
+	point := func(x float64) bson.M {
+		return bson.M{"type": "Point", "coordinates": bson.A{x, 0}}
+	}
+	_, err := origins.InsertMany(ctx, []any{
+		bson.M{"_id": "east", "origin": point(3), "radius": 10_000},
+		bson.M{"_id": "remote", "origin": point(0), "radius": 100},
+		bson.M{"_id": "west", "origin": point(0), "radius": 10_000},
+	})
+	require.NoError(t, err)
+	_, err = places.InsertMany(ctx, []any{
+		bson.M{"_id": "a", "location": point(0.1)},
+		bson.M{"_id": "b", "location": point(2.9)},
+		bson.M{"_id": "c", "location": point(0.15)},
+	})
+	require.NoError(t, err)
+	_, err = places.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"location", "2dsphere"}}})
+	require.NoError(t, err)
+
+	near := bson.M{"near": "$$pt", "maxDistance": "$$bound", "distanceField": "distance"}
+	lookup := bson.M{"$lookup": bson.M{
+		"from":     places.Name(),
+		"let":      bson.M{"pt": "$origin", "bound": bson.M{"$multiply": bson.A{"$radius", "$$factor"}}},
+		"pipeline": bson.A{bson.M{"$geoNear": near}, bson.M{"$limit": 1}},
+		"as":       "result.nearest",
+	}}
+	opts := options.Aggregate().SetLet(bson.M{"factor": 2})
+	for _, pipeline := range [][]bson.M{
+		{lookup, {"$sort": bson.M{"_id": 1}}},
+		{{"$match": bson.M{"_id": "missing"}}, {"$unionWith": bson.M{
+			"coll": origins.Name(), "pipeline": bson.A{lookup, bson.M{"$sort": bson.M{"_id": 1}}},
+		}}},
+	} {
+		cursor, err := origins.Aggregate(ctx, pipeline, opts)
+		require.NoError(t, err)
+		var rows []struct {
+			ID     string `bson:"_id"`
+			Result struct {
+				Nearest []struct {
+					ID       string `bson:"_id"`
+					Distance float64
+				}
+			}
+		}
+		require.NoError(t, cursor.All(ctx, &rows))
+		require.Len(t, rows, 3)
+		require.Equal(t, "east", rows[0].ID)
+		require.Len(t, rows[0].Result.Nearest, 1)
+		require.Equal(t, "b", rows[0].Result.Nearest[0].ID)
+		require.InDelta(t, 6_378_100*math.Pi/1800, rows[0].Result.Nearest[0].Distance, 0.001)
+		require.Equal(t, "remote", rows[1].ID)
+		require.Empty(t, rows[1].Result.Nearest)
+		require.Equal(t, "west", rows[2].ID)
+		require.Len(t, rows[2].Result.Nearest, 1)
+		require.Equal(t, "a", rows[2].Result.Nearest[0].ID)
+	}
+
+	near["near"] = "$$undefined"
+	_, err = origins.Aggregate(ctx, []bson.M{lookup}, opts)
+	require.Error(t, err)
+}

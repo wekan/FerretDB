@@ -6,6 +6,10 @@
 
 ### New Features 🎉
 
+- **Run correlated geospatial lookups.** Use fields from each outer document
+  to bind the search point and distance limits of a foreign `$geoNear` pipeline.
+  by @xet7. Thanks to xet7.
+
 - **Reject out-of-range writes to `2d` index fields.** Validate indexed
   points on insert, update, replace, and upsert, including writes through
   `findAndModify` and documents entering a partial index.

@@ -10,8 +10,10 @@ newest push, and the platforms each test image publishes from its registry.
 ## MongoDB compatibility
 
 - **Geospatial parity:** add native spatial index execution and validation,
-  broader partial-filter implication, backend-native coordinate enforcement,
-  and correlated `$lookup` bindings. Verify on live backends and against MongoDB.
+  broader partial-filter implication, and backend-native coordinate enforcement.
+  Verify on live backends and against MongoDB.
+- **General `$lookup` pipelines:** extend correlated bindings beyond the three
+  `$geoNear` options and support combining a pipeline with an equality join.
 - **Native change stream parity:** SQLite and PostgreSQL support collection-level
   streams for existing collections with filtering and durable resumption.
   Add database and deployment streams, watches opened before collection

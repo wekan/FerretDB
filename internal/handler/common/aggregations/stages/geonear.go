@@ -186,7 +186,7 @@ func (p geoPoint) isLongitudeLatitude() bool {
 }
 
 // BindGeoNearIndexes resolves the indexed field in the current collection, including union sub-pipelines.
-func BindGeoNearIndexes(ctx context.Context, pipeline []aggregations.Stage, collection string,
+func BindGeoNearIndexes(ctx context.Context, pipeline []aggregations.Stage, collection string, vars *types.Document,
 	list func(context.Context, string) ([]backends.IndexInfo, error),
 ) error {
 	for _, stage := range pipeline {
@@ -199,8 +199,16 @@ func BindGeoNearIndexes(ctx context.Context, pipeline []aggregations.Stage, coll
 			if err = s.selectIndex(indexes); err != nil {
 				return err
 			}
+		case *Lookup:
+			if s.pipeline != nil {
+				indexes, err := list(ctx, s.From())
+				if err != nil {
+					return err
+				}
+				s.geoIndexes, s.inherited = indexes, vars
+			}
 		case *UnionWith:
-			if err := BindGeoNearIndexes(ctx, s.pipeline, s.Coll(), list); err != nil {
+			if err := BindGeoNearIndexes(ctx, s.pipeline, s.Coll(), vars, list); err != nil {
 				return err
 			}
 		}
@@ -438,3 +446,27 @@ func sphereAngle(a, b geoPoint) float64 {
 }
 
 var _ aggregations.Stage = (*geoNear)(nil)
+
+// BindForeignDocuments loads the collections used by lookup and union stages.
+func BindForeignDocuments(ctx context.Context, pipeline []aggregations.Stage, fetch func(context.Context, string) ([]*types.Document, error)) error {
+	for _, stage := range pipeline {
+		switch s := stage.(type) {
+		case *Lookup:
+			docs, err := fetch(ctx, s.From())
+			if err != nil {
+				return err
+			}
+			s.SetFromDocuments(docs)
+		case *UnionWith:
+			docs, err := fetch(ctx, s.Coll())
+			if err != nil {
+				return err
+			}
+			s.SetFromDocuments(docs)
+			if err = BindForeignDocuments(ctx, s.pipeline, fetch); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}

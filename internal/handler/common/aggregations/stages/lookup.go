@@ -18,6 +18,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -26,21 +27,18 @@ import (
 	"github.com/FerretDB/FerretDB/internal/util/must"
 )
 
-// Lookup represents the basic equality-join form of the $lookup stage:
-//
-//	{ $lookup: { from: <string>, localField: <string>, foreignField: <string>, as: <string> } }
-//
-// The `pipeline`/`let` sub-form is not implemented.
-//
-// Because an aggregation stage only receives the incoming document iterator and has no access to
-// the database/backend handle, the documents of the `from` collection cannot be fetched by the
-// stage itself. They are pre-fetched in msg_aggregate.go (which does have the database handle)
-// and injected via SetFromDocuments before Process runs.
+// Lookup represents an equality join or a correlated $geoNear subpipeline.
+// The aggregate handler binds the foreign collection before processing.
 type Lookup struct {
 	from         string
 	localField   string
 	foreignField string
 	as           string
+	pipeline     []any
+	bindings     *types.Document
+	inherited    *types.Document
+	geoIndexes   []backends.IndexInfo
+	outputPath   types.Path
 
 	// fromDocs holds all documents of the `from` collection, injected via SetFromDocuments.
 	fromDocs []*types.Document
@@ -62,18 +60,13 @@ func newLookup(stage *types.Document) (aggregations.Stage, error) {
 		)
 	}
 
-	// The pipeline/let sub-form of $lookup is not implemented.
-	if specDoc.Has("pipeline") || specDoc.Has("let") {
-		return nil, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrNotImplemented,
-			"$lookup with 'pipeline' or 'let' is not implemented yet",
-			"$lookup (stage)",
-		)
-	}
-
 	from, err := getRequiredStringField(specDoc, "from")
 	if err != nil {
 		return nil, err
+	}
+
+	if specDoc.Has("pipeline") || specDoc.Has("let") {
+		return newGeoLookup(specDoc, from)
 	}
 
 	localField, err := getRequiredStringField(specDoc, "localField")
@@ -135,6 +128,10 @@ func (l *Lookup) SetFromDocuments(docs []*types.Document) {
 
 // Process implements Stage interface.
 func (l *Lookup) Process(ctx context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser) (types.DocumentsIterator, error) { //nolint:lll // for readability
+	if l.pipeline != nil {
+		return l.processGeoLookup(ctx, iter, closer), nil
+	}
+
 	docs, err := iterator.ConsumeValues(iter)
 	if err != nil {
 		return nil, lazyerrors.Error(err)

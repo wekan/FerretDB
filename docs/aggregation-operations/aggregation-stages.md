@@ -217,8 +217,38 @@ db.places.aggregate([
 })
 ```
 
-These command bindings apply to the three `$geoNear` options above.
-`$geoNear` inside a correlated `$lookup` pipeline remains pending.
+Use a correlated `$lookup` when each document supplies its own search point
+or distance bounds. Create a geospatial index on the foreign collection before
+running the pipeline.
+
+```javascript
+db.places.createIndex({ location: "2dsphere" })
+db.searches.aggregate([
+  {
+    $lookup: {
+      from: "places",
+      let: { origin: "$location", radius: "$radiusMeters" },
+      pipeline: [
+        {
+          $geoNear: {
+            near: "$$origin",
+            maxDistance: "$$radius",
+            distanceField: "distance"
+          }
+        },
+        { $limit: 5 }
+      ],
+      as: "nearby"
+    }
+  }
+])
+```
+
+Bindings apply to `near`, `minDistance`, and `maxDistance`. After `$geoNear`,
+the subpipeline accepts `$match`, `$limit`, `$skip`, `$sort`, `$project`,
+`$addFields`, `$set`, `$unset`, `$group`, and `$count` with their existing
+expression support. FerretDB loads the foreign collection into memory and
+evaluates distances for each outer document.
 
 FerretDB uses index metadata to select the field, then scans and sorts
 matching documents in the aggregation engine. Native spatial index

@@ -31,6 +31,7 @@ import (
 	"github.com/FerretDB/FerretDB/internal/clientconn/cursor"
 	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/stages"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
@@ -193,7 +194,11 @@ func (h *Handler) MsgAggregate(connCtx context.Context, msg *wire.OpMsg) (*wire.
 			return nil, err
 		}
 	}
-	hasGeoNear, err := stages.ResolveGeoNearConstants(aggregationStages, bindings)
+	vars, err := operators.ConstantBindings(bindings)
+	if err != nil {
+		return nil, err
+	}
+	hasGeoNear, err := stages.ResolveGeoNearConstants(aggregationStages, vars)
 	if err != nil {
 		return nil, err
 	}
@@ -318,7 +323,7 @@ func (h *Handler) MsgAggregate(connCtx context.Context, msg *wire.OpMsg) (*wire.
 
 	var iter iterator.Interface[struct{}, *types.Document]
 
-	if err = stages.BindGeoNearIndexes(ctx, collStatsDocuments, cName, func(ctx context.Context, name string) ([]backends.IndexInfo, error) {
+	if err = stages.BindGeoNearIndexes(ctx, collStatsDocuments, cName, vars, func(ctx context.Context, name string) ([]backends.IndexInfo, error) {
 		target, err := db.Collection(name)
 		if err != nil {
 			return nil, err
@@ -453,31 +458,11 @@ func (h *Handler) MsgAggregate(connCtx context.Context, msg *wire.OpMsg) (*wire.
 		//
 		// The same technique is applied to $unionWith, which likewise needs to read another
 		// ("coll") collection but has no database handle of its own.
-		for _, s := range stagesDocuments {
-			var name string
-
-			switch stage := s.(type) {
-			case *stages.Lookup:
-				name = stage.From()
-			case *stages.UnionWith:
-				name = stage.Coll()
-			default:
-				continue
-			}
-
-			var fromDocs []*types.Document
-
-			if fromDocs, err = fetchAllDocuments(ctx, db, name); err != nil {
-				closer.Close()
-				return nil, handleMaxTimeMSError(err, maxTimeMS, "aggregate")
-			}
-
-			switch stage := s.(type) {
-			case *stages.Lookup:
-				stage.SetFromDocuments(fromDocs)
-			case *stages.UnionWith:
-				stage.SetFromDocuments(fromDocs)
-			}
+		if err = stages.BindForeignDocuments(ctx, stagesDocuments, func(ctx context.Context, name string) ([]*types.Document, error) {
+			return fetchAllDocuments(ctx, db, name)
+		}); err != nil {
+			closer.Close()
+			return nil, handleMaxTimeMSError(err, maxTimeMS, "aggregate")
 		}
 
 		iter, err = processStagesDocuments(ctx, closer, &stagesDocumentsParams{

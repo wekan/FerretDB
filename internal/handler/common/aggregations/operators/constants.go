@@ -62,28 +62,61 @@ func constantError(message string) error {
 // EvaluateConstant evaluates an expression that may refer to already bound
 // variables. A document field reference is invalid in this context.
 func EvaluateConstant(expr any, variables *types.Document) (any, error) {
-	bound, err := replaceConstantReferences(expr, variables)
+	return evaluateBound(expr, variables, nil)
+}
+
+// LookupBindings evaluates every declaration against the outer document and
+// the enclosing variables. Sibling declarations do not see one another.
+func LookupBindings(bindings, inherited, input *types.Document) (*types.Document, error) {
+	if inherited == nil {
+		inherited = types.MakeDocument(0)
+	}
+	vars := inherited.DeepCopy()
+	for _, name := range bindings.Keys() {
+		if !validConstantName(name) {
+			return nil, constantError(fmt.Sprintf("Invalid let variable name %q", name))
+		}
+		value, err := evaluateBound(must.NotFail(bindings.Get(name)), inherited, input)
+		if err != nil {
+			return nil, err
+		}
+		vars.Set(name, value)
+	}
+	return vars, nil
+}
+
+func evaluateBound(expr any, variables, input *types.Document) (any, error) {
+	bound, err := replaceConstantReferences(expr, variables, input)
 	if err != nil {
 		return nil, err
 	}
-	return evaluateExpression(bound, types.MakeDocument(0))
+	if input == nil {
+		input = types.MakeDocument(0)
+	}
+	return evaluateExpression(bound, input)
 }
 
-func replaceConstantReferences(expr any, variables *types.Document) (any, error) {
+func replaceConstantReferences(expr any, variables, input *types.Document) (any, error) {
 	switch value := expr.(type) {
 	case string:
 		reference, variable := strings.CutPrefix(value, "$$")
 		if !variable {
-			if strings.HasPrefix(value, "$") {
+			if input == nil && strings.HasPrefix(value, "$") {
 				return nil, constantError("A constant expression cannot reference an input document field: " + value)
 			}
 			return expr, nil
 		}
 
 		name, path, nested := strings.Cut(reference, ".")
-		resolved, err := variables.Get(name)
-		if err != nil {
-			return nil, constantError("Use of undefined variable: " + name)
+		var resolved any
+		var err error
+		if input != nil && (name == "ROOT" || name == "CURRENT") {
+			resolved = input
+		} else {
+			resolved, err = variables.Get(name)
+			if err != nil {
+				return nil, constantError("Use of undefined variable: " + name)
+			}
 		}
 		if nested {
 			if doc, ok := resolved.(*types.Document); ok {
@@ -115,13 +148,13 @@ func replaceConstantReferences(expr any, variables *types.Document) (any, error)
 				if !validConstantName(name) {
 					return nil, constantError(fmt.Sprintf("Invalid let variable name %q", name))
 				}
-				bound, err := EvaluateConstant(must.NotFail(declaration.vars.Get(name)), variables)
+				bound, err := evaluateBound(must.NotFail(declaration.vars.Get(name)), variables, input)
 				if err != nil {
 					return nil, err
 				}
 				local.Set(name, bound)
 			}
-			result, err := EvaluateConstant(declaration.in, local)
+			result, err := evaluateBound(declaration.in, local, input)
 			if err != nil {
 				return nil, err
 			}
@@ -131,7 +164,7 @@ func replaceConstantReferences(expr any, variables *types.Document) (any, error)
 		replacement := types.MakeDocument(value.Len())
 		for _, key := range value.Keys() {
 			inner := must.NotFail(value.Get(key))
-			bound, err := replaceConstantReferences(inner, variables)
+			bound, err := replaceConstantReferences(inner, variables, input)
 			if err != nil {
 				return nil, err
 			}
@@ -142,7 +175,7 @@ func replaceConstantReferences(expr any, variables *types.Document) (any, error)
 	case *types.Array:
 		replacement := types.MakeArray(value.Len())
 		for i := 0; i < value.Len(); i++ {
-			bound, err := replaceConstantReferences(must.NotFail(value.Get(i)), variables)
+			bound, err := replaceConstantReferences(must.NotFail(value.Get(i)), variables, input)
 			if err != nil {
 				return nil, err
 			}

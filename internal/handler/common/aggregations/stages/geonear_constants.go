@@ -23,11 +23,7 @@ import (
 
 // ResolveGeoNearConstants evaluates command variables in the supported
 // $geoNear options before the aggregation stages parse their arguments.
-func ResolveGeoNearConstants(pipeline []any, bindings *types.Document) (bool, error) {
-	vars, err := operators.ConstantBindings(bindings)
-	if err != nil {
-		return false, err
-	}
+func ResolveGeoNearConstants(pipeline []any, vars *types.Document) (bool, error) {
 	return resolveGeoNearPipeline(pipeline, vars)
 }
 
@@ -58,6 +54,12 @@ func resolveGeoNearPipeline(pipeline []any, vars *types.Document) (bool, error) 
 			}
 			pipeline[i] = must.NotFail(types.NewDocument("$geoNear", spec))
 			found = true
+
+		case "$lookup":
+			if spec, ok := must.NotFail(stage.Get("$lookup")).(*types.Document); ok && spec.Has("pipeline") {
+				// The subpipeline's expressions are resolved per outer document.
+				found = true
+			}
 
 		case "$unionWith":
 			spec, ok := must.NotFail(stage.Get("$unionWith")).(*types.Document)
