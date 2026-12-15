@@ -309,16 +309,35 @@ func TestAggregateProjectErrors(t *testing.T) {
 				Message: "Invalid $project :: caused by :: projection specification must have at least one field",
 			},
 		},
-		"EmptyProjectionField": {
+		"EmptyNestedProjectionField": {
 			pipeline: bson.A{
-				bson.D{{"$project", bson.D{{"v", bson.D{}}}}},
+				bson.D{{"$project", bson.D{{"v", bson.D{{"nested", bson.D{}}}}}}},
 			},
 			err: &mongo.CommandError{
 				Code:    51270,
 				Name:    "Location51270",
-				Message: "Invalid $project :: caused by :: An empty sub-projection is not a valid value. Found empty object at path",
+				Message: "Invalid $project :: caused by :: Invalid empty sub-projection: nested",
 			},
-			skip: "https://github.com/FerretDB/FerretDB/issues/2633",
+		},
+		"TrailingDot": {
+			pipeline: bson.A{
+				bson.D{{"$project", bson.D{{"v.", true}}}},
+			},
+			err: &mongo.CommandError{
+				Code:    40353,
+				Name:    "Location40353",
+				Message: "Invalid $project :: caused by :: FieldPath must not end with a '.'.",
+			},
+		},
+		"InvalidPathBeforeFolding": {
+			pipeline: bson.A{
+				bson.D{{"$project", bson.D{{"v..d", bson.D{{"$divide", bson.A{1, 0}}}}}}},
+			},
+			err: &mongo.CommandError{
+				Code:    15998,
+				Name:    "Location15998",
+				Message: "Invalid $project :: caused by :: Consider using $getField or $setField for a field path with '.' or '$'. :: caused by :: FieldPath field names may not be empty strings.",
+			},
 		},
 		"EmptyKey": {
 			pipeline: bson.A{
@@ -338,7 +357,7 @@ func TestAggregateProjectErrors(t *testing.T) {
 			err: &mongo.CommandError{
 				Code:    15998,
 				Name:    "Location15998",
-				Message: "Invalid $project :: caused by :: FieldPath field names may not be empty strings.",
+				Message: "Invalid $project :: caused by :: Consider using $getField or $setField for a field path with '.' or '$'. :: caused by :: FieldPath field names may not be empty strings.",
 			},
 		},
 		"ExcludeInclude": {
@@ -433,7 +452,7 @@ func TestAggregateProjectErrors(t *testing.T) {
 				Code: 16410,
 				Name: "Location16410",
 				Message: "Invalid $project :: caused by :: " +
-					"FieldPath field names may not start with '$'. Consider using $getField or $setField.",
+					"Consider using $getField or $setField for a field path with '.' or '$'. :: caused by :: FieldPath field names may not start with '$', given '$'.",
 			},
 		},
 		"PositionalOperatorDollarInKey": {
@@ -444,7 +463,7 @@ func TestAggregateProjectErrors(t *testing.T) {
 				Code: 16410,
 				Name: "Location16410",
 				Message: "Invalid $project :: caused by :: " +
-					"FieldPath field names may not start with '$'. Consider using $getField or $setField.",
+					"Consider using $getField or $setField for a field path with '.' or '$'. :: caused by :: FieldPath field names may not start with '$', given '$v'.",
 			},
 		},
 		"PositionalOperatorDollarPrefix": {
@@ -455,7 +474,7 @@ func TestAggregateProjectErrors(t *testing.T) {
 				Code: 16410,
 				Name: "Location16410",
 				Message: "Invalid $project :: caused by :: " +
-					"FieldPath field names may not start with '$'. Consider using $getField or $setField.",
+					"Consider using $getField or $setField for a field path with '.' or '$'. :: caused by :: FieldPath field names may not start with '$', given '$'.",
 			},
 		},
 		"PositionalOperatorDotDollarInKey": {
@@ -466,7 +485,7 @@ func TestAggregateProjectErrors(t *testing.T) {
 				Code: 16410,
 				Name: "Location16410",
 				Message: "Invalid $project :: caused by :: " +
-					"FieldPath field names may not start with '$'. Consider using $getField or $setField.",
+					"Consider using $getField or $setField for a field path with '.' or '$'. :: caused by :: FieldPath field names may not start with '$', given '$foo'.",
 			},
 		},
 		"PositionalOperatorPrefixSuffix": {
@@ -508,7 +527,7 @@ func TestAggregateProjectErrors(t *testing.T) {
 			err: &mongo.CommandError{
 				Code:    51270,
 				Name:    "Location51270",
-				Message: "Invalid $project :: caused by :: An empty sub-projection is not a valid value." + " Found empty object at path",
+				Message: "Invalid $project :: caused by :: Invalid empty sub-projection: v",
 			},
 		},
 		"ProjectTwoOperators": {
@@ -518,7 +537,7 @@ func TestAggregateProjectErrors(t *testing.T) {
 			err: &mongo.CommandError{
 				Code:    16410,
 				Name:    "Location16410",
-				Message: "Invalid $project :: caused by :: FieldPath field names may not start with '$'. Consider using $getField or $setField.",
+				Message: "Invalid $project :: caused by :: Consider using $getField or $setField for a field path with '.' or '$'. :: caused by :: FieldPath field names may not start with '$', given '$type'.",
 			},
 		},
 		"ProjectTypeInvalidLen": {
@@ -601,6 +620,22 @@ func TestAggregateProjectErrors(t *testing.T) {
 			AssertEqualAltCommandError(t, *tc.err, tc.altMessage, err)
 		})
 	}
+}
+
+func TestAggregateProjectPermittedDollarPaths(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.M{"_id": 1, "price$": 2})
+	require.NoError(t, err)
+
+	cursor, err := collection.Aggregate(ctx, bson.A{
+		bson.M{"$set": bson.M{"metadata.$recordId": "value"}},
+		bson.M{"$project": bson.M{"_id": 0, "price$": 1, "metadata.$recordId": 1}},
+	})
+	require.NoError(t, err)
+	var rows []bson.M
+	require.NoError(t, cursor.All(ctx, &rows))
+	require.Equal(t, []bson.M{{"price$": int32(2), "metadata": bson.M{"$recordId": "value"}}}, rows)
 }
 
 func TestAggregateProject(t *testing.T) {

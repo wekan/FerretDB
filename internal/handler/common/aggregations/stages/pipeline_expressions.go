@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/stages/projection"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
@@ -56,10 +57,16 @@ func ValidateStageVariables(stage *types.Document, scope map[string]bool) error 
 		}
 		return validateNestedPipelineVariables(spec, "pipeline", scope)
 	default:
-		if name == "$set" || name == "$addFields" {
-			fields, _ := must.NotFail(stage.Get(name)).(*types.Document)
-			if fields != nil {
+		switch name {
+		case "$set", "$addFields":
+			if fields, ok := must.NotFail(stage.Get(name)).(*types.Document); ok {
 				if err := validateFieldPath(name, fields); err != nil {
+					return err
+				}
+			}
+		case "$project":
+			if fields, ok := must.NotFail(stage.Get(name)).(*types.Document); ok {
+				if err := projection.ValidatePaths(fields); err != nil {
 					return err
 				}
 			}

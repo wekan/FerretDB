@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Validate `$project` paths and nested projection objects before folding
+  expressions. Match MongoDB's errors for empty sub-projections and invalid
+  paths while accepting permitted dollar-prefixed names and names ending in a
+  literal dollar sign.
+
 - Reject conflicting assignment paths, dotted keys in nested assignments,
   and malformed expression objects in `$set` and `$addFields` during validation.
 

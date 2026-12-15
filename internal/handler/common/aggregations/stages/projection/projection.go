@@ -18,7 +18,6 @@ package projection
 import (
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -30,6 +29,49 @@ import (
 	"github.com/FerretDB/FerretDB/internal/util/lazyerrors"
 	"github.com/FerretDB/FerretDB/internal/util/must"
 )
+
+// ValidatePaths checks projection field names and sub-projection shapes without
+// evaluating expressions.
+func ValidatePaths(spec *types.Document) error {
+	iter := spec.Iterator()
+	defer iter.Close()
+
+	for range spec.Len() {
+		key, value, err := iter.Next()
+		if err != nil {
+			return err
+		}
+		switch {
+		case strings.HasSuffix(key, ".$"):
+			return projectPathError(handlererrors.ErrAggregatePositionalProject,
+				"Cannot use positional projection in aggregation projection")
+		case strings.Contains(key, ".$."):
+			return projectPathError(handlererrors.ErrWrongPositionalOperatorLocation,
+				"As of 4.4, it's illegal to specify positional operator in the middle of a path."+
+					"Positional projection may only be used at the end, for example: a.b.$. If the query "+
+					"previously used a form like a.b.$.d, remove the parts following the '$' and the "+
+					"results will be equivalent.")
+		}
+
+		nested, isObject := value.(*types.Document)
+		if isObject && nested.Len() == 0 {
+			return projectPathError(handlererrors.ErrEmptySubProject, "Invalid empty sub-projection: "+key)
+		}
+		if code, message := aggregations.FieldPathError(key); message != "" {
+			return projectPathError(code, message)
+		}
+		if isObject && (nested.Len() != 1 || !operators.IsOperator(nested)) {
+			if err := ValidatePaths(nested); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func projectPathError(code handlererrors.ErrorCode, message string) error {
+	return handlererrors.NewCommandErrorMsgWithArgument(code, "Invalid $project :: caused by :: "+message, "$project (stage)")
+}
 
 // ValidateProjection check projection document.
 // Document fields could be either included or excluded but not both.
@@ -57,6 +99,10 @@ func ValidateProjection(projection *types.Document) (*types.Document, bool, erro
 		)
 	}
 
+	if err := ValidatePaths(projection); err != nil {
+		return nil, false, err
+	}
+
 	var projectionVal *bool
 
 	iter := projection.Iterator()
@@ -68,90 +114,11 @@ func ValidateProjection(projection *types.Document) (*types.Document, bool, erro
 			break
 		}
 
-		if key == "" {
-			return nil, false, handlererrors.NewCommandErrorMsgWithArgument(
-				handlererrors.ErrEmptyFieldPath,
-				"Invalid $project :: caused by :: FieldPath cannot be constructed with empty string",
-				"$project (stage)",
-			)
-		}
-
-		// TODO https://github.com/FerretDB/FerretDB/issues/3127
-		path, err := types.NewPathFromString(key)
-		if err != nil {
-			if strings.HasSuffix(key, "$") {
-				return nil, false, handlererrors.NewCommandErrorMsgWithArgument(
-					handlererrors.ErrAggregatePositionalProject,
-					"Invalid $project :: caused by :: Cannot use positional projection in aggregation projection",
-					"$project (stage)",
-				)
-			}
-
-			return nil, false, handlererrors.NewCommandErrorMsgWithArgument(
-				handlererrors.ErrPathContainsEmptyElement,
-				"Invalid $project :: caused by :: FieldPath field names may not be empty strings.",
-				"projection",
-			)
-		}
-
-		if key == "$" {
-			return nil, false, handlererrors.NewCommandErrorMsgWithArgument(
-				handlererrors.ErrFieldPathInvalidName,
-				"Invalid $project :: caused by :: FieldPath field names may not start with '$'. "+
-					"Consider using $getField or $setField.",
-				"$project (stage)",
-			)
-		}
-
-		if strings.HasSuffix(key, "$") {
-			return nil, false, handlererrors.NewCommandErrorMsgWithArgument(
-				handlererrors.ErrAggregatePositionalProject,
-				"Invalid $project :: caused by :: Cannot use positional projection in aggregation projection",
-				"$project (stage)",
-			)
-		}
-
-		// if `$` is at prefix, it returns ErrFieldPathInvalidName error code instead.
-		prefixTrimmed := strings.TrimPrefix(key, "$")
-		if slices.Contains(strings.Split(prefixTrimmed, "."), "$") {
-			return nil, false, handlererrors.NewCommandErrorMsgWithArgument(
-				handlererrors.ErrWrongPositionalOperatorLocation,
-				"Invalid $project :: caused by :: "+
-					"Positional projection may only be used at the end, "+
-					"for example: a.b.$. If the query previously used a form "+
-					"like a.b.$.d, remove the parts following the '$' and "+
-					"the results will be equivalent.",
-				"$project (stage)",
-			)
-		}
-
-		for _, k := range path.Slice() {
-			if strings.HasPrefix(k, "$") {
-				// arbitrary `$` cannot exist in the path
-				// `v.$foo` is invalid, `v.$` and `v.foo$` are fine.
-				return nil, false, handlererrors.NewCommandErrorMsgWithArgument(
-					handlererrors.ErrFieldPathInvalidName,
-					"Invalid $project :: caused by :: FieldPath field names may not start with '$'. "+
-						"Consider using $getField or $setField.",
-					"$project (stage)",
-				)
-			}
-		}
-
 		var result bool
 
 		switch value := value.(type) {
 		case *types.Document:
 			if !operators.IsOperator(value) {
-				if value.Len() == 0 {
-					return nil, false, handlererrors.NewCommandErrorMsgWithArgument(
-						handlererrors.ErrEmptySubProject,
-						"Invalid $project :: caused by :: An empty sub-projection is not a valid value."+
-							" Found empty object at path",
-						"$project (stage)",
-					)
-				}
-
 				validated.Set(key, value)
 				result = true
 

@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
@@ -132,7 +133,7 @@ func (v *addedFieldValidator) validateObject(doc *types.Document, prefix string)
 			}
 			path = prefix + "." + key
 		}
-		if code, message := addedFieldPathError(path); message != "" {
+		if code, message := aggregations.FieldPathError(path); message != "" {
 			return code, message
 		}
 		if nested, ok := value.(*types.Document); ok {
@@ -177,34 +178,4 @@ func (v *addedFieldValidator) conflict(path, other string) (handlererrors.ErrorC
 	return handlererrors.ErrAddFieldsPathConflict, fmt.Sprintf(
 		"specification contains two conflicting paths. Cannot specify both '%s' and '%s': %s",
 		path, other, types.FormatAnyValue(v.spec))
-}
-
-func addedFieldPathError(path string) (handlererrors.ErrorCode, string) {
-	const hint = "Consider using $getField or $setField for a field path with '.' or '$'. :: caused by :: "
-	const maxPathDepth = 200
-	switch {
-	case path == "":
-		return handlererrors.ErrEmptyFieldPath, "FieldPath cannot be constructed with empty string"
-	case strings.HasSuffix(path, "."):
-		return handlererrors.ErrInvalidFieldPath, "FieldPath must not end with a '.'."
-	case strings.Count(path, ".") >= maxPathDepth:
-		return handlererrors.ErrOverflow, "FieldPath is too long"
-	}
-
-	for field := range strings.SplitSeq(path, ".") {
-		switch field {
-		case "":
-			return handlererrors.ErrPathContainsEmptyElement, hint + "FieldPath field names may not be empty strings."
-		case "$id", "$ref", "$db", "$sortKey", "$recordId", "$searchSortValues", "$searchScore":
-			continue
-		}
-		if strings.HasPrefix(field, "$") {
-			return handlererrors.ErrFieldPathInvalidName, hint +
-				fmt.Sprintf("FieldPath field names may not start with '$', given '%s'.", field)
-		}
-		if strings.ContainsRune(field, 0) {
-			return handlererrors.ErrFieldPathEmbeddedNull, hint + fmt.Sprintf("FieldPath field names may not contain '\\0', given '%s'.", field)
-		}
-	}
-	return 0, ""
 }
