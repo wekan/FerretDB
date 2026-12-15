@@ -4,6 +4,8 @@
 
 ## Upcoming FerretDB release
 
+- Support Decimal128 inputs and results in `$sinh` and `$cosh`.
+
 - Support Decimal128 inputs and results in `$tanh` and `$atanh`.
 
 - Support Decimal128 angle conversion in `$degreesToRadians` and

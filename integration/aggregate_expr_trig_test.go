@@ -343,3 +343,46 @@ func TestAggregateDecimalHyperbolicTangent(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateDecimalHyperbolicSineCosine(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.D{{"_id", 1}})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		operator, input, want string
+	}{
+		{"$sinh", "-1", "-1.175201193643801456882381850595601"},
+		{"$cosh", "1", "1.543080634815243778477905620757062"},
+		{"$sinh", "-1E-6176", "-1E-6176"},
+		{"$cosh", "1E-6176", "1.000000000000000000000000000000000"},
+		{"$sinh", "-0", "-0E-40"},
+		{"$sinh", "-Infinity", "-Infinity"},
+		{"$cosh", "-Infinity", "Infinity"},
+		{"$sinh", "NaN", "NaN"},
+		{"$cosh", "14150", "9.244617257381687763023063770892394E+6144"},
+		{"$sinh", "-14151", "-Infinity"},
+		{"$cosh", "1E+400", "Infinity"},
+	} {
+		t.Run(tc.operator+"/"+tc.input, func(t *testing.T) {
+			input, err := primitive.ParseDecimal128(tc.input)
+			require.NoError(t, err)
+			cursor, err := collection.Aggregate(ctx, bson.A{
+				bson.D{{"$project", bson.D{{"result", bson.D{{tc.operator, input}}}}}},
+			})
+			require.NoError(t, err)
+			defer cursor.Close(ctx)
+			var rows []bson.M
+			require.NoError(t, cursor.All(ctx, &rows))
+			require.Len(t, rows, 1)
+			got, ok := rows[0]["result"].(primitive.Decimal128)
+			require.True(t, ok)
+			if tc.input == "14150" {
+				// The MongoDB result differs by one last-place digit.
+				require.Contains(t, []string{tc.want, "9.244617257381687763023063770892395E+6144"}, got.String())
+				return
+			}
+			require.Equal(t, tc.want, got.String())
+		})
+	}
+}

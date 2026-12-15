@@ -93,6 +93,62 @@ func newAtanh(args ...any) (Operator, error) {
 	return newMathOp("$atanh", false, math.Atanh)(args...)
 }
 
+// decimalHyperbolicSineCosine keeps the exponential's intermediate range
+// wider than Decimal128 so that division by two can bring it back into range.
+func decimalHyperbolicSineCosine(name string, value types.Decimal128) (types.Decimal128, error) {
+	if value.IsNaN() {
+		return value, nil
+	}
+	x, err := DecimalOperand(value)
+	if err != nil {
+		return types.Decimal128{}, err
+	}
+	sine := name == "$sinh"
+	negative := sine && x.Negative
+	x.Negative = false
+	one := apd.New(1, 0)
+	switch {
+	case x.Cmp(apd.New(15000, 0)) > 0:
+		// Even half of exp(15000) exceeds the Decimal128 range.
+		x.Form = apd.Infinite
+	case x.Cmp(apd.New(1, -18)) <= 0:
+		// The first correction rounds away at Decimal128 precision.
+		if sine {
+			if !x.IsZero() {
+				return value, nil
+			}
+			x.Exponent = -40
+		} else {
+			// A rounded nonzero cosine uses all 34 significant digits.
+			if _, err := decimalContext.Quantize(x, one, -33); err != nil {
+				return types.Decimal128{}, err
+			}
+		}
+	default:
+		ctx := decimalContext.WithPrecision(64)
+		ctx.MaxExponent = 6600
+		ctx.MinExponent = -6600
+		ops := apd.MakeErrDecimal(ctx)
+		var reciprocal apd.Decimal
+		ops.Exp(x, x)
+		ops.Quo(&reciprocal, one, x)
+		if sine {
+			ops.Sub(x, x, &reciprocal)
+		} else {
+			ops.Add(x, x, &reciprocal)
+		}
+		ops.Quo(x, x, apd.New(2, 0))
+		if err := ops.Err(); err != nil {
+			return types.Decimal128{}, handlererrors.NewCommandErrorMsg(2, err.Error())
+		}
+	}
+	x.Negative = negative
+	if _, err := decimalContext.Round(x, x); err != nil {
+		return types.Decimal128{}, err
+	}
+	return primitive.ParseDecimal128(x.String())
+}
+
 // decimalHyperbolicTangent evaluates the two odd functions at the absolute
 // input, retaining extra precision for the subtraction near zero.
 func decimalHyperbolicTangent(name string, value types.Decimal128) (types.Decimal128, error) {

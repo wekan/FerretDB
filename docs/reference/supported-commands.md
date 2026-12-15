@@ -446,7 +446,7 @@ before any document matches.
 | `$cond`                   | ✅     | Supported |
 | `$convert`                | ✅     | Supports Decimal128 targets and conversions from Decimal128 to numeric types, boolean, string, and date. Supports binary subtype targets and the `uuid`, `hex`, `utf8`, `base64`, and `base64url` formats. Binary-to-string conversion also accepts `auto` and emits uppercase hexadecimal for `hex`. Numeric binary conversion supports int, long, and double, with `byteOrder: "little"` by default or `"big"`. Binary inputs accept 1, 2, or 4 bytes for int, 1, 2, 4, or 8 for long, and 4 or 8 for double. |
 | `$cos`                    | ✅     | Computes cosine in radians. Infinite arguments raise a domain error. |
-| `$cosh`                   | ✅     | Supported |
+| `$cosh`                   | ✅     | Supports Decimal128 inputs and returns Decimal128 for them. The last digit can differ from MongoDB. |
 | `$count`                  | ✅    | Supported |
 | `$covariancePop` | ⚠️ | Computes population covariance in `$setWindowFields` document and range frames, including Decimal128 pairs. Mixed inputs can differ from MongoDB in intermediate rounding and result type. |
 | `$covarianceSamp` | ⚠️ | Computes sample covariance in `$setWindowFields` document and range frames, including Decimal128 pairs. Mixed inputs can differ from MongoDB in intermediate rounding and result type. |
@@ -543,7 +543,7 @@ before any document matches.
 | `$setUnion`               | ✅     | Deduplicates whole BSON values. Nested arrays are individual elements, including in the other set expressions. |
 | `$shift`                  | ✅️     | In `$setWindowFields` |
 | `$sin`                    | ✅     | Computes sine in radians. Infinite arguments raise a domain error. |
-| `$sinh`                   | ✅     | Supported |
+| `$sinh`                   | ✅     | Supports Decimal128 inputs and returns Decimal128 for them. The last digit can differ from MongoDB. |
 | `$size`                   | ✅     | Supported |
 | `$slice`                  | ✅     | Supported |
 | `$sortArray`              | ✅     | Supported |
