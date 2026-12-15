@@ -48,18 +48,26 @@ type changeStreamOptions struct {
 }
 
 type changeStreamCursor struct {
-	mu          sync.Mutex
-	ctx         context.Context
-	journal     backends.ChangeJournal
-	collection  backends.Collection
-	database    backends.Database
-	namespace   *types.Document
-	options     changeStreamOptions
-	position    int64
-	fragment    int
-	pending     []sizedChangeEvent
-	exhausted   bool
-	retiredPage bool
+	mu            sync.Mutex
+	ctx           context.Context
+	journal       backends.ChangeJournal
+	collection    backends.Collection
+	database      backends.Database
+	namespace     *types.Document
+	options       changeStreamOptions
+	position      int64
+	operationTime types.Timestamp
+	fragment      int
+	pending       []sizedChangeEvent
+	exhausted     bool
+	retiredPage   bool
+}
+
+type changeBatch struct {
+	documents     *types.Array
+	token         *types.Document
+	operationTime types.Timestamp
+	exhausted     bool
 }
 
 func changeStreamError(code handlererrors.ErrorCode, message string) error {
@@ -251,20 +259,20 @@ func (h *Handler) openChangeStream(connCtx, readCtx context.Context, db, name, u
 		ctx: ctx, journal: journal, collection: collection, database: database, options: opts, position: position, fragment: fragment,
 		namespace: must.NotFail(types.NewDocument("db", db, "coll", name)),
 	}
-	batch, token, exhausted, err := stream.readBatch(readCtx, batchSize, 0)
+	batch, err := stream.readBatch(readCtx, batchSize, 0)
 	if err != nil {
 		cancel()
 		return nil, err
 	}
-	if exhausted {
+	if batch.exhausted {
 		cancel()
-		return changeStreamReply(0, db+"."+name, "firstBatch", batch, token)
+		return changeStreamReply(0, db+"."+name, "firstBatch", batch)
 	}
 	empty := iterator.Values(iterator.ForSlice([]*types.Document(nil)))
 	c := h.cursors.NewCursor(ctx, iterator.WithClose(empty, func() { empty.Close(); cancel() }), &cursor.NewParams{
 		DB: db, Collection: name, Username: username, Type: cursor.Normal, Data: stream,
 	})
-	response, err := changeStreamReply(c.ID, db+"."+name, "firstBatch", batch, token)
+	response, err := changeStreamReply(c.ID, db+"."+name, "firstBatch", batch)
 	if err != nil {
 		c.Close()
 	}
@@ -319,7 +327,10 @@ func (c *changeStreamCursor) fragmentToken(position int64, fragment int, layout 
 }
 
 func changeClusterTime(record backends.ChangeRecord) types.Timestamp {
-	return types.NewTimestamp(record.WallTime, uint32(record.Sequence))
+	// Carry the high sequence bits into the seconds component so the encoded
+	// timestamp continues to increase if the journal wraps the BSON increment.
+	carry := time.Duration(record.Sequence>>32) * time.Second
+	return types.NewTimestamp(record.WallTime.Add(carry), uint32(record.Sequence))
 }
 
 func checkChangePosition(earliest, position int64) error {
@@ -329,12 +340,16 @@ func checkChangePosition(earliest, position int64) error {
 	return nil
 }
 
-func changeStreamReply(id int64, ns, batchField string, batch *types.Array, token *types.Document) (*wire.OpMsg, error) {
-	cur := must.NotFail(types.NewDocument("id", id, "ns", ns, batchField, batch, "postBatchResumeToken", token))
-	return documentOpMsg(must.NotFail(types.NewDocument("cursor", cur, "ok", float64(1))))
+func changeStreamReply(id int64, ns, batchField string, batch changeBatch) (*wire.OpMsg, error) {
+	cur := must.NotFail(types.NewDocument("id", id, "ns", ns, batchField, batch.documents, "postBatchResumeToken", batch.token))
+	reply := must.NotFail(types.NewDocument("cursor", cur, "ok", float64(1)))
+	if batch.operationTime != 0 {
+		reply.Set("operationTime", batch.operationTime)
+	}
+	return documentOpMsg(reply)
 }
 
-func (c *changeStreamCursor) readBatch(requestCtx context.Context, batchSize int64, await time.Duration) (*types.Array, *types.Document, bool, error) {
+func (c *changeStreamCursor) readBatch(requestCtx context.Context, batchSize int64, await time.Duration) (changeBatch, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -343,39 +358,42 @@ func (c *changeStreamCursor) readBatch(requestCtx context.Context, batchSize int
 	stop := context.AfterFunc(c.ctx, cancel)
 	defer stop()
 	if err := c.ctx.Err(); err != nil {
-		return nil, nil, false, err
+		return changeBatch{}, err
 	}
 
 	if c.exhausted {
-		return types.MakeArray(0), c.token(c.position), true, nil
+		return changeBatch{documents: types.MakeArray(0), token: c.token(c.position), operationTime: c.operationTime, exhausted: true}, nil
 	}
 
 	size := 0
 	batch := types.MakeArray(0)
 	position, fragment, pending := c.position, c.fragment, c.pending
+	operationTime := c.operationTime
 	deadline := time.Now().Add(await)
 	for int64(batch.Len()) < batchSize {
 		if err := ctx.Err(); err != nil {
-			return nil, nil, false, err
+			return changeBatch{}, err
 		}
 		page, err := c.journal.Read(ctx, position, 64)
 		if errors.Is(err, backends.ErrChangeJournalInvalidated) {
-			return nil, nil, false, changeStreamError(handlererrors.ErrChangeStreamHistoryLost, "The watched collection was dropped or renamed")
+			return changeBatch{}, changeStreamError(handlererrors.ErrChangeStreamHistoryLost, "The watched collection was dropped or renamed")
 		}
 		if err != nil {
-			return nil, nil, false, err
+			return changeBatch{}, err
 		}
 		if err = checkChangePosition(page.Earliest, position); err != nil {
-			return nil, nil, false, err
+			return changeBatch{}, err
 		}
 		full := false
 		c.retiredPage = page.Retired
 		for _, record := range page.Records {
-			if c.options.startAt != nil && changeClusterTime(record) < *c.options.startAt {
+			timestamp := changeClusterTime(record)
+			if c.options.startAt != nil && timestamp < *c.options.startAt {
 				if fragment != 0 {
-					return nil, nil, false, changeStreamError(handlererrors.ErrBadValue, "Fragment token timestamp is after its change event")
+					return changeBatch{}, changeStreamError(handlererrors.ErrBadValue, "Fragment token timestamp is after its change event")
 				}
 				position = record.Sequence
+				operationTime = timestamp
 				if record.Operation == "invalidate" {
 					c.exhausted = true
 					break
@@ -386,15 +404,15 @@ func (c *changeStreamCursor) readBatch(requestCtx context.Context, batchSize int
 			if events == nil {
 				events, err = c.sizedEvents(ctx, record)
 				if err != nil {
-					return nil, nil, false, err
+					return changeBatch{}, err
 				}
 				if fragment != 0 {
 					if fragment >= len(events) {
-						return nil, nil, false, changeStreamError(handlererrors.ErrChangeStreamHistoryLost, "The change stream fragment can no longer be reconstructed")
+						return changeBatch{}, changeStreamError(handlererrors.ErrChangeStreamHistoryLost, "The change stream fragment can no longer be reconstructed")
 					}
 					token, _ := events[fragment-1].doc.Get("_id")
 					if !types.Identical(token, c.options.resumeToken) {
-						return nil, nil, false, changeStreamError(handlererrors.ErrChangeStreamHistoryLost, "The fragmented change event layout has changed")
+						return changeBatch{}, changeStreamError(handlererrors.ErrChangeStreamHistoryLost, "The fragmented change event layout has changed")
 					}
 				}
 			}
@@ -407,6 +425,7 @@ func (c *changeStreamCursor) readBatch(requestCtx context.Context, batchSize int
 				}
 				size += eventSize
 				batch.Append(event.doc)
+				operationTime = timestamp
 				fragment++
 			}
 			if full {
@@ -418,6 +437,7 @@ func (c *changeStreamCursor) readBatch(requestCtx context.Context, batchSize int
 			}
 			fragment, pending = 0, nil
 			position = record.Sequence
+			operationTime = timestamp
 			if record.Operation == "invalidate" {
 				c.exhausted = true
 				break
@@ -444,19 +464,23 @@ func (c *changeStreamCursor) readBatch(requestCtx context.Context, batchSize int
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return nil, nil, false, ctx.Err()
+			return changeBatch{}, ctx.Err()
 		case <-timer.C:
 		}
 	}
 	c.position, c.fragment, c.pending = position, fragment, pending
-	if fragment != 0 {
-		if pending == nil {
-			return batch, c.options.resumeToken, false, nil
-		}
+	c.operationTime = operationTime
+	result := changeBatch{documents: batch, operationTime: operationTime, exhausted: c.exhausted}
+	switch {
+	case fragment == 0:
+		result.token = c.token(position)
+	case pending == nil:
+		result.token = c.options.resumeToken
+	default:
 		token, _ := pending[fragment-1].doc.Get("_id")
-		return batch, token.(*types.Document), false, nil
+		result.token = token.(*types.Document)
 	}
-	return batch, c.token(position), c.exhausted, nil
+	return result, nil
 }
 
 func (c *changeStreamCursor) event(ctx context.Context, record backends.ChangeRecord) (*types.Document, error) {

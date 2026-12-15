@@ -201,16 +201,16 @@ func (h *Handler) MsgGetMore(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 	}
 
 	if isChangeStream {
-		batch, token, exhausted, err := stream.readBatch(connCtx, batchSize, time.Duration(maxTimeMS)*time.Millisecond)
+		batch, err := stream.readBatch(connCtx, batchSize, time.Duration(maxTimeMS)*time.Millisecond)
 		if err != nil {
 			c.Close()
 			return nil, err
 		}
-		if exhausted {
+		if batch.exhausted {
 			c.Close()
-			return changeStreamReply(0, db+"."+collection, "nextBatch", batch, token)
+			return changeStreamReply(0, db+"."+collection, "nextBatch", batch)
 		}
-		return changeStreamReply(c.ID, db+"."+collection, "nextBatch", batch, token)
+		return changeStreamReply(c.ID, db+"."+collection, "nextBatch", batch)
 	}
 
 	nextBatch, err := h.makeNextBatch(c, batchSize)

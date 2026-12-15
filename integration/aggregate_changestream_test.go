@@ -30,6 +30,99 @@ import (
 	"github.com/FerretDB/FerretDB/integration/setup"
 )
 
+func TestAggregateChangeStreamOperationTime(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) {
+		t.Skip("requires a local change journal")
+	}
+	t.Run("Collection", func(t *testing.T) { testChangeStreamOperationTime(t, false) })
+	t.Run("Database", func(t *testing.T) { testChangeStreamOperationTime(t, true) })
+}
+
+func testChangeStreamOperationTime(t *testing.T, databaseWide bool) {
+	t.Helper()
+	env := setup.SetupWithOpts(t, nil)
+	ctx, cancel := context.WithTimeout(env.Ctx, 15*time.Second)
+	defer cancel()
+	items := env.Collection
+	db := items.Database()
+	var aggregateTarget any = items.Name()
+	cursorCollection := items.Name()
+	if databaseWide {
+		aggregateTarget = int32(1)
+		cursorCollection = "$cmd.aggregate"
+	}
+
+	type reply struct {
+		OperationTime *primitive.Timestamp `bson:"operationTime"`
+		Cursor        struct {
+			ID         int64
+			FirstBatch []bson.M `bson:"firstBatch"`
+			NextBatch  []bson.M `bson:"nextBatch"`
+		}
+	}
+	open := func(start *primitive.Timestamp, filter bson.D) reply {
+		t.Helper()
+		stage := bson.M{}
+		if start != nil {
+			stage["startAtOperationTime"] = *start
+		}
+		pipeline := mongo.Pipeline{bson.D{{"$changeStream", stage}}}
+		if len(filter) != 0 {
+			pipeline = append(pipeline, bson.D{{"$match", filter}})
+		}
+		var response reply
+		require.NoError(t, db.RunCommand(ctx, bson.D{
+			{"aggregate", aggregateTarget}, {"pipeline", pipeline}, {"cursor", bson.M{"batchSize": 1}},
+		}).Decode(&response))
+		require.NotZero(t, response.Cursor.ID)
+		t.Cleanup(func() {
+			_ = db.RunCommand(env.Ctx, bson.D{{"killCursors", cursorCollection}, {"cursors", bson.A{response.Cursor.ID}}}).Err()
+		})
+		return response
+	}
+	getMore := func(cursorID int64) reply {
+		t.Helper()
+		var response reply
+		require.NoError(t, db.RunCommand(ctx, bson.D{
+			{"getMore", cursorID}, {"collection", cursorCollection}, {"batchSize", 1}, {"maxTimeMS", 20},
+		}).Decode(&response))
+		return response
+	}
+	checkpoint := func(response reply, batch []bson.M, id string) *primitive.Timestamp {
+		t.Helper()
+		require.NotNil(t, response.OperationTime)
+		require.Len(t, batch, 1)
+		require.Equal(t, *response.OperationTime, batch[0]["clusterTime"])
+		require.Equal(t, bson.M{"_id": id}, batch[0]["documentKey"])
+		return response.OperationTime
+	}
+
+	live := open(nil, nil)
+	require.Empty(t, live.Cursor.FirstBatch)
+	require.Nil(t, live.OperationTime)
+	_, err := items.InsertOne(ctx, bson.M{"_id": "first"})
+	require.NoError(t, err)
+	next := getMore(live.Cursor.ID)
+	first := checkpoint(next, next.Cursor.NextBatch, "first")
+	idle := getMore(live.Cursor.ID)
+	require.Empty(t, idle.Cursor.NextBatch)
+	require.Equal(t, first, idle.OperationTime)
+
+	filtered := open(nil, bson.D{{"documentKey._id", "other"}})
+	_, err = items.InsertOne(ctx, bson.M{"_id": "second"})
+	require.NoError(t, err)
+	next = getMore(live.Cursor.ID)
+	second := checkpoint(next, next.Cursor.NextBatch, "second")
+	require.True(t, second.T > first.T || (second.T == first.T && second.I > first.I))
+	filteredBatch := getMore(filtered.Cursor.ID)
+	require.Empty(t, filteredBatch.Cursor.NextBatch)
+	require.Equal(t, second, filteredBatch.OperationTime)
+
+	replay := open(filteredBatch.OperationTime, nil)
+	checkpoint(replay, replay.Cursor.FirstBatch, "second")
+}
+
 func TestAggregateChangeStream(t *testing.T) {
 	t.Parallel()
 	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) {

@@ -433,6 +433,15 @@ that changes the fragment layout during a reconnect returns
 post-image. An individual top-level field that exceeds the fragment budget
 returns `BSONObjectTooLarge`. See the [MongoDB split event reference](https://www.mongodb.com/docs/manual/reference/operator/aggregation/changestreamsplitlargeevent/).
 
+After a local change stream scans an event, its aggregate or `getMore` reply
+includes `operationTime` at the top level, even when the pipeline filters out
+that event. Use that timestamp as an inclusive `startAtOperationTime` on the
+same collection or database watch while its history is retained. Use
+`resumeAfter` with the resume token to continue after a particular event.
+The timestamp follows the cursor's journal and does not provide a
+deployment-wide causal clock. A cursor that has yet to scan an event omits
+`operationTime`.
+
 For SQLite and PostgreSQL update events, explicit `$set` assignments of
 whole documents or arrays appear as complete values in `updatedFields`,
 including after resumption. Array removals with `$pop`, `$pull`, and

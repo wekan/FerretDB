@@ -13,6 +13,14 @@
 
 ### New Features 🎉
 
+- **Return operation times from local change stream cursors.** SQLite and
+  PostgreSQL report the latest consumed journal timestamp in aggregate and
+  `getMore` replies, even when the pipeline filters out that event. A
+  timestamp can be reused with `startAtOperationTime` on the same watch
+  scope while its history is retained. Journal timestamps remain ordered
+  when the 32-bit increment wraps.
+  by @xet7. Thanks to xet7.
+
 - **Preserve renamed values in change stream update descriptions.**
   `$rename` reports the complete object or array written to an existing
   destination in `updatedFields` and the source path in `removedFields`.

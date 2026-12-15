@@ -17,8 +17,9 @@ newest push, and the platforms each test image publishes from its registry.
   resumption, including collection watches opened before creation.
   Database streams also record collection creation, same-database rename, and
   drop, along with index creation and removal. Both backends preserve terminal
-  events across database drops. Add deployment streams and
-  MongoDB-compatible timestamps.
+  events across database drops. Cursor replies report their latest scanned
+  operation time. Add a shared logical clock for collection, database and
+  deployment streams, and add deployment-wide watches.
   Modifier `$set` retains whole-object and whole-array assignments. Array
   removal modifiers retain their whole-array changes and `$rename` retains
   its complete destination value. Positional, sorted, and truncating
