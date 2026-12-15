@@ -748,7 +748,7 @@ Related [issue](https://github.com/FerretDB/FerretDB/issues/1917).
 | `dbHash`             |                        | ❌     | Unimplemented                    |
 |                      | `collection`           | ⚠️     |                                  |
 | `dbStats`            |                        | ✅     | Basic command is fully supported |
-|                      | `scale`                | ✅     | MongoDB 8.0 rules for the positive 64-bit scale factor |
+|                      | `scale`                | ✅     | MongoDB 8.3 rules: truncate fractions and require a factor between 1 and 2^50 |
 |                      | `freeStorage`          | ⚠️     | Unimplemented                    |
 | `driverOIDTest`      |                        | ⚠️     | Unimplemented                    |
 | `explain`            |                        | ✅     | Basic command is fully supported |

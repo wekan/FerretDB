@@ -35,7 +35,7 @@ func TestDBStatsScale(t *testing.T) {
 
 	const badScale = "Scale factor must be greater than zero"
 	const boundedScale = badScale + " and less than or equal to 2^50"
-	const typeError = "BSON field 'dbStats.scale' is the wrong type '%s', expected types '[long, int, double, decimal']"
+	const legacyTypeError = "BSON field 'dbStats.scale' is the wrong type '%s', expected types '[long, int, double, decimal']"
 
 	for _, tc := range []struct {
 		name    string
@@ -49,23 +49,23 @@ func TestDBStatsScale(t *testing.T) {
 		{"MinFloat", -math.MaxFloat64, 2, badScale},
 		{"NegativeInfinity", math.Inf(-1), 2, badScale},
 		{"NaN", math.NaN(), 2, badScale},
-		{"String", "1", 14, fmt.Sprintf(typeError, "string")},
-		{"Object", bson.D{{"a", 1}}, 14, fmt.Sprintf(typeError, "object")},
-		{"Boolean", true, 14, fmt.Sprintf(typeError, "bool")},
+		{"String", "1", 14, fmt.Sprintf(legacyTypeError, "string")},
+		{"Object", bson.D{{"a", 1}}, 14, fmt.Sprintf(legacyTypeError, "object")},
+		{"Boolean", true, 14, fmt.Sprintf(legacyTypeError, "bool")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := collection.Database().RunCommand(ctx, bson.D{{"dbStats", 1}, {"scale", tc.scale}}).Err()
 			var commandErr mongo.CommandError
 			require.ErrorAs(t, err, &commandErr)
 			require.Equal(t, tc.code, commandErr.Code)
-			messages := []string{tc.message}
+			message := boundedScale
+			if tc.code == 14 {
+				message = strings.ReplaceAll(tc.message, "decimal']", "decimal]'")
+			}
+			messages := []string{message}
 			if setup.IsMongoDB(t) {
 				// MongoDB 8.3 tightened the range and corrected the type-list punctuation.
-				if tc.code == 2 {
-					messages = append(messages, boundedScale)
-				} else {
-					messages = append(messages, strings.ReplaceAll(tc.message, "decimal']", "decimal]'"))
-				}
+				messages = append(messages, tc.message)
 			}
 			require.Contains(t, messages, commandErr.Message)
 		})
@@ -80,6 +80,9 @@ func TestDBStatsScale(t *testing.T) {
 		{"PositiveInteger", int32(4), 4},
 		{"PositiveFraction", 3.8, 3},
 		{"LongScale", int64(4294967297), 4294967297},
+		{"MaxScale", int64(1 << 50), 1 << 50},
+		{"FractionAtLimit", float64(1<<50) + 0.5, 1 << 50},
+		{"AboveLimit", int64(1<<50) + 1, (1 << 50) + 1},
 		{"MaxLong", int64(math.MaxInt64), math.MaxInt64},
 		{"MaxFloat", math.MaxFloat64, math.MaxInt64},
 		{"PositiveInfinity", math.Inf(1), math.MaxInt64},
@@ -89,7 +92,7 @@ func TestDBStatsScale(t *testing.T) {
 				ScaleFactor any `bson:"scaleFactor"`
 			}
 			err := collection.Database().RunCommand(ctx, bson.D{{"dbStats", 1}, {"scale", tc.scale}}).Decode(&result)
-			if setup.IsMongoDB(t) && tc.want > 1<<50 && err != nil {
+			if tc.want > 1<<50 && (!setup.IsMongoDB(t) || err != nil) {
 				var commandErr mongo.CommandError
 				require.ErrorAs(t, err, &commandErr)
 				require.Equal(t, int32(2), commandErr.Code)

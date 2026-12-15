@@ -58,8 +58,8 @@
   Oversized positive scales saturate at the maximum 32-bit integer.
   by @xet7. Thanks to xet7.
 
-- **Match MongoDB 8.0 scale validation in `dbStats`.** Reject scales whose
-  integer part is below one and retain positive scales beyond 32 bits.
+- **Match MongoDB 8.3 scale validation in `dbStats`.** Truncate fractions
+  and require a scale between 1 and 2^50. Valid scales can exceed 32 bits.
   Invalid numeric and nonnumeric values return the matching command error.
   by @xet7. Thanks to xet7.
 
