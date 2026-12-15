@@ -18,6 +18,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"math"
 	"strings"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
@@ -373,7 +374,95 @@ func parseExplainMergeCollation(command *types.Document) (*types.Document, error
 		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue,
 			fmt.Sprintf("Field 'locale' is invalid in collation: %q", locale))
 	}
+	opts := mergeCollationDefaults(locale)
+	for _, key := range spec.Keys() {
+		value := must.NotFail(spec.Get(key))
+		field := "collation." + key
+		switch key {
+		case "locale":
+			continue
+		case "caseLevel", "numericOrdering", "normalization", "backwards":
+			if value == types.Null && key != "backwards" {
+				continue
+			}
+			if _, ok := value.(bool); !ok {
+				return nil, explainWriteFieldType(field, value, "bool")
+			}
+			opts[key] = value
+		case "strength":
+			if value == types.Null {
+				continue
+			}
+			strength, err := explainCollationStrength(value)
+			if err != nil {
+				return nil, err
+			}
+			opts[key] = strength
+		case "caseFirst", "alternate", "maxVariable", "version":
+			if value == types.Null {
+				continue
+			}
+			text, ok := value.(string)
+			if !ok {
+				return nil, explainWriteFieldType(field, value, "string")
+			}
+			switch key {
+			case "caseFirst":
+				if text != "off" && text != "upper" && text != "lower" {
+					return nil, invalidExplainMergeMode(field, text)
+				}
+			case "alternate":
+				if text != "non-ignorable" && text != "shifted" {
+					return nil, invalidExplainMergeMode(field, text)
+				}
+			case "maxVariable":
+				if text != "punct" && text != "space" {
+					return nil, invalidExplainMergeMode(field, text)
+				}
+			}
+			opts[key] = text
+		default:
+			return nil, unknownExplainWriteField(field)
+		}
+	}
+	if locale == "simple" {
+		return nil, nil
+	}
+	if version := opts["version"].(string); version != explainCollationVersion {
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrIncompatibleCollationVersion,
+			fmt.Sprintf("Requested collation version %s but the only available collator version was %s", version, explainCollationVersion))
+	}
+	strength := opts["strength"].(int64)
+	if strength == 1 && opts["backwards"].(bool) {
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "'backwards' is invalid with 'strength' of 1")
+	}
+	if strength <= 2 && opts["caseFirst"] != "off" && !opts["caseLevel"].(bool) {
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue,
+			"'caseFirst' is invalid unless 'caseLevel' is on or 'strength' is greater than 2")
+	}
 	return spec, nil
+}
+
+// explainCollationVersion is the ICU version reported by MongoDB 8.0 collation metadata.
+const explainCollationVersion = "57.1"
+
+func explainCollationStrength(value any) (int64, error) {
+	var n float64
+	switch v := value.(type) {
+	case int32:
+		n = float64(v)
+	case int64:
+		n = float64(v)
+	case float64:
+		n = math.Trunc(v)
+	default:
+		return 0, explainWriteFieldType("collation.strength", value, "number")
+	}
+	if !(n >= 1 && n <= 5) {
+		return 0, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue,
+			fmt.Sprintf("Invalid value for collation.strength: %v", value))
+	}
+	return int64(n), nil
 }
 
 // validExplainCollationLocale accepts exact ICU locale identifiers. The base
@@ -436,23 +525,40 @@ func mergeIndexMatchesCollation(index, requested *types.Document) bool {
 // https://www.mongodb.com/docs/v8.0/reference/collation-locales-defaults/
 func normalizeMergeCollation(spec *types.Document) *types.Document {
 	locale, _ := spec.Get("locale")
-	if locale == "simple" && spec.Len() == 1 {
+	if locale == "simple" {
 		return nil
 	}
 	name, ok := locale.(string)
-	if !ok || name == "" || name == "simple" {
+	if !ok || name == "" {
 		return spec
 	}
 
 	normalized := spec.DeepCopy()
+	defaults := mergeCollationDefaults(name)
+
+	if strength, err := normalized.Get("strength"); err == nil {
+		if n, err := explainCollationStrength(strength); err == nil {
+			normalized.Set("strength", n)
+		}
+	}
+	for key, defaultValue := range defaults {
+		if value, err := normalized.Get(key); err == nil && (value == types.Null || types.Identical(value, defaultValue)) {
+			normalized.Remove(key)
+		}
+	}
+	return normalized
+}
+
+func mergeCollationDefaults(name string) map[string]any {
 	defaults := map[string]any{
 		"caseLevel":       false,
+		"version":         explainCollationVersion,
 		"caseFirst":       "off",
 		"strength":        int64(3),
 		"numericOrdering": false,
 		"alternate":       "non-ignorable",
 		"maxVariable":     "punct",
-		"normalization":   defaultCollationNormalization(name),
+		"normalization":   strings.HasSuffix(name, "@collation=search") || defaultCollationNormalization(name),
 		"backwards":       name == "fr_CA",
 	}
 	switch name {
@@ -462,17 +568,7 @@ func normalizeMergeCollation(spec *types.Document) *types.Document {
 		defaults["alternate"] = "shifted"
 	}
 
-	if strength, err := normalized.Get("strength"); err == nil {
-		if n, err := handlerparams.GetWholeNumberParam(strength); err == nil {
-			normalized.Set("strength", n)
-		}
-	}
-	for key, defaultValue := range defaults {
-		if value, err := normalized.Get(key); err == nil && types.Identical(value, defaultValue) {
-			normalized.Remove(key)
-		}
-	}
-	return normalized
+	return defaults
 }
 
 func defaultCollationNormalization(locale string) bool {
@@ -480,14 +576,7 @@ func defaultCollationNormalization(locale string) bool {
 	case "as", "bn", "bn@collation=traditional", "my", "el", "gu", "he", "hi", "ig",
 		"kn", "kn@collation=traditional", "km", "kok", "mr", "or", "ps", "fa", "fa_AF",
 		"pa", "si", "si@collation=dictionary", "ta", "te", "th", "vi",
-		"vi@collation=traditional", "yi", "yo",
-		"az@collation=search", "bs@collation=search", "ca@collation=search", "hr@collation=search",
-		"cs@collation=search", "da@collation=search", "fo@collation=search", "fi@collation=search",
-		"gl@collation=search", "de@collation=search", "he@collation=search", "is@collation=search",
-		"smn@collation=search", "kl@collation=search", "ko@collation=search", "ko@collation=searchjl",
-		"se@collation=search", "nb@collation=search", "nn@collation=search", "sr_Latn@collation=search",
-		"sk@collation=search", "es@collation=search", "sv@collation=search", "tr@collation=search",
-		"yi@collation=search":
+		"vi@collation=traditional", "yi", "yo":
 		return true
 	default:
 		return false

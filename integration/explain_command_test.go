@@ -1136,6 +1136,11 @@ func TestExplainMergeCollation(t *testing.T) {
 			{"numericOrdering", false}, {"normalization", false}, {"alternate", "non-ignorable"},
 			{"backwards", false}, {"maxVariable", "punct"},
 		}, match: true},
+		{name: "EnglishVersion", locale: "en", request: bson.D{{"locale", "en"}, {"version", "57.1"}}, match: true},
+		{name: "EnglishFractionalStrength", locale: "en", request: bson.D{{"locale", "en"}, {"strength", 3.9}}, match: true},
+		{name: "EnglishNullDefaults", locale: "en", request: bson.D{{"locale", "en"}, {"strength", nil}, {"caseLevel", nil}}, match: true},
+		{name: "SearchDefault", locale: "en@collation=search", request: bson.D{{"locale", "en@collation=search"}, {"normalization", true}}, match: true},
+		{name: "SimpleIgnoresOptions", locale: "simple", request: bson.D{{"locale", "simple"}, {"strength", 1}, {"backwards", true}}, match: true},
 		{name: "EnglishDifferentStrength", locale: "en", request: bson.D{{"locale", "en"}, {"strength", 2}}},
 		{name: "DanishDefault", locale: "da", request: bson.D{{"locale", "da"}, {"caseFirst", "upper"}}, match: true},
 		{name: "DanishDifferentCaseFirst", locale: "da", request: bson.D{{"locale", "da"}, {"caseFirst", "off"}}},
@@ -1223,6 +1228,64 @@ func TestExplainMergeCollationLocale(t *testing.T) {
 	names, err := db.ListCollectionNames(ctx, bson.D{{"name", target}})
 	require.NoError(t, err)
 	require.Empty(t, names)
+}
+
+// TestExplainMergeCollationOptions checks the dry-run parser against MongoDB.
+func TestExplainMergeCollationOptions(t *testing.T) {
+	t.Parallel()
+	ctx, source := setup.Setup(t)
+	_, err := source.InsertOne(ctx, bson.D{{"key", 1}})
+	require.NoError(t, err)
+	target := source.Name() + "_missing"
+
+	for _, tc := range []struct {
+		name string
+		spec bson.D
+		code int32
+	}{
+		{name: "UnknownOption", spec: bson.D{{"typo", nil}}, code: 40415},
+		{name: "CaseLevelType", spec: bson.D{{"caseLevel", 1}}, code: 14},
+		{name: "NumericOrderingType", spec: bson.D{{"numericOrdering", "true"}}, code: 14},
+		{name: "NormalizationType", spec: bson.D{{"normalization", bson.A{}}}, code: 14},
+		{name: "BackwardsType", spec: bson.D{{"backwards", 1}}, code: 14},
+		{name: "BackwardsNull", spec: bson.D{{"backwards", nil}}, code: 14},
+		{name: "CaseFirstType", spec: bson.D{{"caseFirst", true}}, code: 14},
+		{name: "CaseFirstValue", spec: bson.D{{"caseFirst", "LOWER"}}, code: 2},
+		{name: "AlternateValue", spec: bson.D{{"alternate", "none"}}, code: 2},
+		{name: "MaxVariableValue", spec: bson.D{{"maxVariable", "symbol"}}, code: 2},
+		{name: "StrengthType", spec: bson.D{{"strength", "3"}}, code: 14},
+		{name: "StrengthTooSmall", spec: bson.D{{"strength", 0.9}}, code: 2},
+		{name: "StrengthTooLarge", spec: bson.D{{"strength", int64(4294967299)}}, code: 2},
+		{name: "StrengthFraction", spec: bson.D{{"strength", 5.9}}},
+		{name: "BackwardsPrimary", spec: bson.D{{"strength", 1}, {"backwards", true}}, code: 2},
+		{name: "DefaultBackwardsPrimary", spec: bson.D{{"locale", "fr_CA"}, {"strength", 1}}, code: 2},
+		{name: "DefaultCaseFirstSecondary", spec: bson.D{{"locale", "da"}, {"strength", 2}}, code: 2},
+		{name: "ExplicitCaseFirstSecondary", spec: bson.D{{"strength", 2}, {"caseFirst", "lower"}}, code: 2},
+		{name: "CaseLevelAllowsCaseFirst", spec: bson.D{{"strength", 2}, {"caseFirst", "lower"}, {"caseLevel", true}}},
+		{name: "VersionType", spec: bson.D{{"version", 1}}, code: 14},
+		{name: "VersionMismatch", spec: bson.D{{"version", "wrong"}}, code: 161},
+		{name: "SimpleIgnoresVersion", spec: bson.D{{"locale", "simple"}, {"version", "wrong"}}},
+		{name: "SimpleStillChecksStrength", spec: bson.D{{"locale", "simple"}, {"strength", 7}}, code: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := tc.spec
+			if spec[0].Key != "locale" {
+				spec = append(bson.D{{"locale", "en"}}, spec...)
+			}
+			command := bson.D{
+				{"aggregate", source.Name()}, {"pipeline", bson.A{bson.D{{"$merge", target}}}},
+				{"cursor", bson.D{}}, {"collation", spec},
+			}
+			err := source.Database().RunCommand(ctx, bson.D{{"explain", command}, {"verbosity", "queryPlanner"}}).Err()
+			if tc.code == 0 {
+				require.NoError(t, err)
+				return
+			}
+			var cmdErr mongo.CommandError
+			require.ErrorAs(t, err, &cmdErr)
+			require.Equal(t, tc.code, cmdErr.Code)
+		})
+	}
 }
 
 // TestExplainCollectionlessAggregate verifies that explain handles an explicit

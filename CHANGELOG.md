@@ -6,6 +6,12 @@
 
 ### Added
 
+- **Validate collation options in `$merge` explain.**
+  Reject invalid option types, values, and combinations before checking
+  indexes. Compare explicit default options and ICU versions consistently
+  with implicit index collation defaults.
+  by @xet7. Thanks to xet7.
+
 - **Validate collation locale IDs in `$merge` explain.**
   Reject invalid locale names and types before choosing destination indexes,
   including when the destination does not exist.

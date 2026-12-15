@@ -33,8 +33,8 @@ newest push, and the platforms each test image publishes from its registry.
   once per lookup. Verify expanded inline source plans against later MongoDB
   versions and aggregation optimizations.
   Verify planner output and add storage-level scan counters for dry-run
-  writes across backends. Validate remaining `$merge` collation option
-  combinations in explain.
+  writes across backends. Verify collation defaults against later MongoDB
+  releases.
 - **Regex parity:** verify remaining PCRE syntax, Unicode semantics, and
   behavior across MongoDB versions. Query and aggregation regexes have PCRE2
   fallback for lookaround, backreferences, and anchors around final newlines.

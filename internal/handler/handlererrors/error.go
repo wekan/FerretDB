@@ -140,6 +140,9 @@ const (
 	// ErrDocumentValidationFailure indicates that document validation failed.
 	ErrDocumentValidationFailure = ErrorCode(121) // DocumentValidationFailure
 
+	// ErrIncompatibleCollationVersion indicates the requested collation version is unavailable.
+	ErrIncompatibleCollationVersion = ErrorCode(161) // IncompatibleCollationVersion
+
 	// ErrInvalidIndexSpecificationOption indicates that the index option is invalid.
 	ErrInvalidIndexSpecificationOption = ErrorCode(197) // InvalidIndexSpecificationOption
 
