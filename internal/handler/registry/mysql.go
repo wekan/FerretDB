@@ -51,6 +51,7 @@ func init() {
 
 			DisablePushdown:         opts.DisablePushdown,
 			EnableNestedPushdown:    opts.EnableNestedPushdown,
+			VectorPrefilterPushdown: true,
 			CappedCleanupPercentage: opts.CappedCleanupPercentage,
 			CappedCleanupInterval:   opts.CappedCleanupInterval,
 			TTLCleanupInterval:      opts.TTLCleanupInterval,

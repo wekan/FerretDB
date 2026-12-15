@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Accelerate eligible MySQL vector prefilters using ordinary storage
+  predicates. Preserve BSON numeric matching by evaluating numeric
+  prefilters in the shared scan.
+
 - Push eligible nested `$and` vector prefilters into ordinary SQLite
   and PostgreSQL queries, including vector searches inside `$unionWith`.
   Verify filtering before the vector limit against both live backends,

@@ -126,6 +126,10 @@ type NewOpts struct {
 
 	// VectorPrefilterPushdown enables ordinary indexed predicates for vector candidates.
 	VectorPrefilterPushdown bool
+
+	// VectorPrefilterNumeric permits numeric vector predicates when storage
+	// comparisons retain all matching BSON numeric types.
+	VectorPrefilterNumeric  bool
 	CappedCleanupInterval   time.Duration
 	CappedCleanupPercentage uint8
 	TTLCleanupInterval      time.Duration

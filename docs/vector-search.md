@@ -73,8 +73,8 @@ in the storage backend and binds them to the collection UUID. Dropping and
 recreating a collection starts with an empty set of definitions. A backend
 that supplies collection UUIDs is required for named indexes.
 
-Definitions support one vector field and optional filter fields. SQLite and
-PostgreSQL pass eligible prefilters for named searches to the storage query
+Definitions support one vector field and optional filter fields. SQLite,
+PostgreSQL, and MySQL pass eligible prefilters for named searches to the storage query
 before ranking, including when a collection-backed `$unionWith` branch
 starts with `$vectorSearch`. A vector-search branch streams its candidates
 into the ranker. The storage query can use
@@ -87,7 +87,9 @@ integers for pushdown. This includes dotted paths such as `access.tenantId`
 whose components are ordinary object labels. Nested `$and` clauses can
 also use pushdown when all predicates qualify and each path occurs once.
 The storage query retains array candidates and FerretDB rechecks
-the full prefilter before scoring. Positional paths and other filter shapes
+the full prefilter before scoring. MySQL accelerates top-level predicates
+on strings, booleans, and ObjectIDs. It retains numeric and dotted predicates
+for full BSON comparison. Positional paths and other filter shapes
 use the shared scan. Local definitions support `quantization: "none"` and
 default to `indexingMethod: "flat"`. See the [MongoDB search index command reference](https://www.mongodb.com/docs/manual/reference/command/createsearchindexes/).
 

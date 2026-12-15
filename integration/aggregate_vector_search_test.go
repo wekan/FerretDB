@@ -252,14 +252,16 @@ func TestAggregateVectorSearchIndexLifecycle(t *testing.T) {
 
 func TestAggregateVectorSearchIndexedPrefilter(t *testing.T) {
 	t.Parallel()
-	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) {
-		t.Skip("vector candidate pushdown requires SQLite or PostgreSQL")
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMySQL(t) {
+		t.Skip("vector candidate pushdown requires SQLite, PostgreSQL, or MySQL")
 	}
 	ctx, coll := setup.Setup(t)
-	_, err := coll.InsertMany(ctx, []any{
+	priority, err := primitive.ParseDecimal128("7.0")
+	require.NoError(t, err)
+	_, err = coll.InsertMany(ctx, []any{
 		bson.M{"_id": "blocked", "tenant": "private", "access": bson.M{"tenant": "private"}, "embedding": bson.A{1, 0}},
 		bson.M{"_id": "array-tenant", "active": false, "tenant": bson.A{"public", "shared"}, "access": bson.A{bson.M{"tenant": "public"}}, "embedding": bson.A{2, 1}},
-		bson.M{"_id": "scalar-tenant", "active": true, "tenant": "public", "access": bson.M{"tenant": "public"}, "embedding": bson.A{1, 1}},
+		bson.M{"_id": "scalar-tenant", "active": true, "priority": priority, "tenant": "public", "access": bson.M{"tenant": "public"}, "embedding": bson.A{1, 1}},
 		bson.M{"_id": "invalid-vector", "tenant": "public", "access": bson.M{"tenant": "public"}, "embedding": bson.A{1}},
 		bson.M{"_id": "missing-access", "embedding": bson.A{1, 0}},
 		bson.M{"_id": "denied-access", "access": bson.A{bson.M{"tenant": "private"}}, "embedding": bson.A{1, 0}},
@@ -279,6 +281,7 @@ func TestAggregateVectorSearchIndexedPrefilter(t *testing.T) {
 				bson.M{"type": "vector", "path": "embedding", "numDimensions": 2, "similarity": "cosine"},
 				bson.M{"type": "filter", "path": "tenant"},
 				bson.M{"type": "filter", "path": "active"},
+				bson.M{"type": "filter", "path": "priority"},
 				bson.M{"type": "filter", "path": "access.tenant"},
 			}},
 		}}},
@@ -344,6 +347,14 @@ func TestAggregateVectorSearchIndexedPrefilter(t *testing.T) {
 	require.Equal(t, hits, search(coll, "", active))
 	require.Equal(t, "scalar-tenant", hits[0]["_id"])
 	require.Equal(t, []bson.M{{"_id": "source"}, hits[0]}, search(source, "embedding_by_tenant", active))
+
+	if setup.IsMySQL(t) {
+		numeric := bson.M{"$and": bson.A{bson.M{"tenant": "public"}, bson.M{"priority": int32(7)}}}
+		hits := search(coll, "embedding_by_tenant", numeric)
+		require.Equal(t, search(coll, "", numeric), hits)
+		require.Len(t, hits, 1)
+		require.Equal(t, "scalar-tenant", hits[0]["_id"])
+	}
 
 }
 

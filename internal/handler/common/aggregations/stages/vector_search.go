@@ -167,12 +167,12 @@ func FirstVectorSearch(pipeline []aggregations.Stage) *VectorSearch {
 
 // CandidateFilter returns a prefilter that can use the backend's ordinary
 // indexes. The original filter still runs when the vectors are ranked.
-func (s *VectorSearch) CandidateFilter() *types.Document {
+func (s *VectorSearch) CandidateFilter(numeric bool) *types.Document {
 	if s.filter.Len() == 0 || len(s.filterPaths) == 0 {
 		return nil
 	}
 	filter := types.MakeDocument(s.filter.Len())
-	if !s.addCandidateConditions(filter, s.filter) {
+	if !s.addCandidateConditions(filter, s.filter, numeric) {
 		return nil
 	}
 	return filter
@@ -180,7 +180,7 @@ func (s *VectorSearch) CandidateFilter() *types.Document {
 
 // addCandidateConditions flattens conjunctions with distinct paths into
 // ordinary backend predicates. The full filter remains responsible for matching.
-func (s *VectorSearch) addCandidateConditions(filter, clause *types.Document) bool {
+func (s *VectorSearch) addCandidateConditions(filter, clause *types.Document, numeric bool) bool {
 	for _, field := range clause.Keys() {
 		value := must.NotFail(clause.Get(field))
 		if field == "$and" {
@@ -190,14 +190,14 @@ func (s *VectorSearch) addCandidateConditions(filter, clause *types.Document) bo
 			}
 			for i := range children.Len() {
 				child, ok := must.NotFail(children.Get(i)).(*types.Document)
-				if !ok || !s.addCandidateConditions(filter, child) {
+				if !ok || !s.addCandidateConditions(filter, child, numeric) {
 					return false
 				}
 			}
 			continue
 		}
 		if filter.Has(field) || !slices.Contains(s.filterPaths, field) ||
-			!vectorCandidatePath(field) || !vectorCandidateCondition(value) {
+			!vectorCandidatePath(field) || !vectorCandidateCondition(value, numeric) {
 			return false
 		}
 		if expression, ok := value.(*types.Document); ok && expression.Command() == "$eq" {
@@ -229,10 +229,10 @@ func vectorCandidatePath(field string) bool {
 	return true
 }
 
-func vectorCandidateCondition(value any) bool {
+func vectorCandidateCondition(value any, numeric bool) bool {
 	expression, ok := value.(*types.Document)
 	if !ok {
-		return vectorCandidateScalar(value)
+		return vectorCandidateScalar(value, numeric)
 	}
 	if expression.Len() != 1 {
 		return false
@@ -241,14 +241,14 @@ func vectorCandidateCondition(value any) bool {
 	value = must.NotFail(expression.Get(operator))
 	switch operator {
 	case "$eq":
-		return vectorCandidateScalar(value)
+		return vectorCandidateScalar(value, numeric)
 	case "$in":
 		values, ok := value.(*types.Array)
 		if !ok || values.Len() == 0 {
 			return false
 		}
 		for i := 0; i < values.Len(); i++ {
-			if !vectorCandidateScalar(must.NotFail(values.Get(i))) {
+			if !vectorCandidateScalar(must.NotFail(values.Get(i)), numeric) {
 				return false
 			}
 		}
@@ -258,10 +258,12 @@ func vectorCandidateCondition(value any) bool {
 	}
 }
 
-func vectorCandidateScalar(value any) bool {
+func vectorCandidateScalar(value any, numeric bool) bool {
 	switch value.(type) {
-	case string, bool, types.ObjectID, int32:
+	case string, bool, types.ObjectID:
 		return true
+	case int32:
+		return numeric
 	default:
 		return false
 	}

@@ -144,7 +144,7 @@ newest push, and the platforms each test image publishes from its registry.
 - **Indexed vector search:** PostgreSQL supports filtered and unfiltered HNSW queries
   through pgvector and ordinary prefilter pushdown on supported fields.
   Extend native ANN to other backends. Extend filter
-  acceleration beyond SQLite and PostgreSQL and the persistent catalog to
+  acceleration beyond SQLite, PostgreSQL, and MySQL and the persistent catalog to
   collections without a UUID. Verify lifecycle
   and ranking across backends. Exact nested conjunction ranking is covered
   on SQLite and PostgreSQL. PostgreSQL HNSW coverage includes conjunctions

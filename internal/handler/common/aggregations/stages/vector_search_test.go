@@ -33,7 +33,7 @@ func TestVectorSearchCandidateConjunction(t *testing.T) {
 		filter:      and(tenant, and(access)),
 		filterPaths: []string{"tenant", "access.tenant"},
 	}
-	require.Equal(t, d("tenant", "public", "access.tenant", "public"), search.CandidateFilter())
+	require.Equal(t, d("tenant", "public", "access.tenant", "public"), search.CandidateFilter(true))
 	for _, filter := range []*types.Document{
 		and(tenant, tenant),
 		and(tenant, d("unindexed", true)),
@@ -41,6 +41,10 @@ func TestVectorSearchCandidateConjunction(t *testing.T) {
 		and(tenant, d("$or", must.NotFail(types.NewArray(access)))),
 	} {
 		search.filter = filter
-		require.Nil(t, search.CandidateFilter())
+		require.Nil(t, search.CandidateFilter(true))
 	}
+	search.filter = and(tenant, d("access.tenant", d("$in", must.NotFail(types.NewArray(int32(1), "public")))))
+	require.Nil(t, search.CandidateFilter(false))
+	require.NotNil(t, search.CandidateFilter(true))
+
 }
