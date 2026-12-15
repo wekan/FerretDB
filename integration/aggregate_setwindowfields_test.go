@@ -1787,3 +1787,52 @@ func TestAggregateDecimalPercentileMedian(t *testing.T) {
 	require.Equal(t, bson.A{float64(2), float64(2), 3.5}, rows[2]["p"])
 	require.Equal(t, float64(2), rows[2]["m"])
 }
+
+func TestAggregateDecimalDerivative(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	decimal := func(value string) primitive.Decimal128 {
+		d, err := primitive.ParseDecimal128(value)
+		require.NoError(t, err)
+		return d
+	}
+	_, err := collection.InsertMany(ctx, []any{
+		bson.M{"_id": 0, "x": decimal("1E+400"), "v": decimal("1.5"), "plain": 1, "date": primitive.DateTime(0)},
+		bson.M{"_id": 1, "x": decimal("2E+400"), "v": decimal("4.5"), "plain": 3, "date": primitive.DateTime(1000)},
+		bson.M{"_id": 2, "x": decimal("3E+400"), "v": 8, "plain": 7, "date": primitive.DateTime(1500)},
+	})
+	require.NoError(t, err)
+
+	window := bson.M{"documents": bson.A{-1, "current"}}
+	slope := func(input string, unit string) bson.M {
+		spec := bson.M{"input": input}
+		if unit != "" {
+			spec["unit"] = unit
+		}
+		return bson.M{"$derivative": spec, "window": window}
+	}
+	cursor, err := collection.Aggregate(ctx, bson.A{
+		bson.M{"$setWindowFields": bson.M{"sortBy": bson.D{{"x", 1}}, "output": bson.M{
+			"slope": slope("$v", ""), "plainSlope": slope("$plain", ""),
+		}}},
+		bson.M{"$setWindowFields": bson.M{"sortBy": bson.D{{"date", 1}}, "output": bson.M{"perSecond": slope("$v", "second")}}},
+		bson.M{"$sort": bson.M{"_id": 1}},
+	})
+	require.NoError(t, err)
+	defer cursor.Close(ctx)
+	var rows []bson.M
+	require.NoError(t, cursor.All(ctx, &rows))
+	require.Len(t, rows, 3)
+	require.Nil(t, rows[0]["slope"])
+	require.Nil(t, rows[0]["perSecond"])
+	require.Equal(t, decimal("3.0E-400"), rows[1]["slope"])
+	require.Equal(t, decimal("2E-400"), rows[1]["plainSlope"])
+	require.Equal(t, decimal("3.5E-400"), rows[2]["slope"])
+	for i, want := range map[int]int64{1: 3, 2: 7} {
+		got, ok := rows[i]["perSecond"].(primitive.Decimal128)
+		require.True(t, ok)
+		rat, ok := new(big.Rat).SetString(got.String())
+		require.True(t, ok)
+		require.Equal(t, new(big.Rat).SetInt64(want), rat)
+	}
+}

@@ -463,7 +463,7 @@ before any document matches.
 | `$dayOfYear`              | ✅     | Supported |
 | `$degreesToRadians`       | ✅     | Supports Decimal128 inputs and returns Decimal128 for them. |
 | `$denseRank`              | ✅     | In `$setWindowFields`. Requires one sort field and an empty argument object. Equal rank keys tie without gaps. Dotted rank inputs use aggregation field path traversal. |
-| `$derivative`             | ✅️     | In `$setWindowFields` |
+| `$derivative`             | ✅️     | In `$setWindowFields`. Decimal128 sort keys and input values produce Decimal128 slopes. |
 | `$divide`                 | ✅     | Returns Decimal128 when either operand is Decimal128. A zero divisor raises an error. |
 | `$documentNumber`         | ✅     | In `$setWindowFields`. Requires one sort field and an empty argument object. Counts rows from one, including tied rows. |
 | `$eq`                     | ✅     | Added in FerretDB v1 |

@@ -16,12 +16,15 @@ package stages
 
 import (
 	"context"
+	"errors"
 	"math"
 	"math/big"
 	"time"
 
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
+	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
+	"github.com/FerretDB/FerretDB/internal/util/must"
 )
 
 type windowCalculus struct {
@@ -34,6 +37,7 @@ type windowCalculus struct {
 type calculusValue struct {
 	exact     *big.Rat
 	nonFinite float64
+	original  any
 }
 
 func (v calculusValue) float64() float64 {
@@ -95,9 +99,11 @@ func (s *setWindowFields) computeCalculus(ctx context.Context, part, outputs []*
 			return windowRangeError(out.op + " requires a date sort value with a unit, or a numeric sort value without one")
 		}
 		position, ok := newCalculusValue(value)
-		if !ok {
+		_, decimal := value.(types.Decimal128)
+		if !ok && !(decimal && out.op == "$derivative") {
 			return windowRangeError(out.op + " requires numeric or date sort values")
 		}
+		position.original = value
 		positions[i] = position
 	}
 
@@ -239,11 +245,18 @@ func (s *windowCalculus) derivative(part []*types.Document, positions []calculus
 	if err != nil {
 		return nil, err
 	}
-	leftFloat, leftOK := toFloat64(left)
-	rightFloat, rightOK := toFloat64(right)
-	if !leftOK || !rightOK {
+	if !windowStatisticsNumeric(left) || !windowStatisticsNumeric(right) {
 		return nil, windowRangeError("$derivative input must evaluate to a number")
 	}
+	_, leftDecimal := left.(types.Decimal128)
+	_, rightDecimal := right.(types.Decimal128)
+	_, startDecimal := start.original.(types.Decimal128)
+	_, endDecimal := end.original.(types.Decimal128)
+	if leftDecimal || rightDecimal || startDecimal || endDecimal {
+		return s.decimalDerivative(left, right, start.original, end.original)
+	}
+	leftFloat, _ := toFloat64(left)
+	rightFloat, _ := toFloat64(right)
 	if start.exact == nil || end.exact == nil {
 		return (rightFloat - leftFloat) / (end.float64() - start.float64()), nil
 	}
@@ -261,6 +274,37 @@ func (s *windowCalculus) derivative(part []*types.Document, positions []calculus
 	}
 	result, _ := last.Float64()
 	return result, nil
+}
+
+func (s *windowCalculus) decimalDerivative(left, right, start, end any) (any, error) {
+	// Use the arithmetic operators so each intermediate result follows the
+	// same BSON promotion and rounding as an equivalent aggregation expression.
+	run, err := calculusArithmetic("$subtract", end, start)
+	if err != nil {
+		return nil, err
+	}
+	rise, err := calculusArithmetic("$subtract", right, left)
+	if err != nil {
+		return nil, err
+	}
+	slope, err := calculusArithmetic("$divide", rise, run)
+	if err != nil {
+		var commandErr *handlererrors.CommandError
+		if errors.As(err, &commandErr) && commandErr.Code() == handlererrors.ErrBadValue {
+			return types.Null, nil
+		}
+		return nil, err
+	}
+	if s.unitMillis != 0 {
+		return calculusArithmetic("$multiply", slope, s.unitMillis)
+	}
+	return slope, nil
+}
+
+func calculusArithmetic(operator string, first, second any) (any, error) {
+	args := must.NotFail(types.NewArray(first, second))
+	expression := must.NotFail(types.NewDocument(operator, args))
+	return operators.EvaluateExpression(expression, nil)
 }
 
 func calculusNumber(value any) *big.Rat {
