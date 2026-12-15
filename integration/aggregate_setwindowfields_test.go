@@ -1836,3 +1836,60 @@ func TestAggregateDecimalDerivative(t *testing.T) {
 		require.Equal(t, new(big.Rat).SetInt64(want), rat)
 	}
 }
+
+func TestAggregateDecimalIntegral(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	decimal := func(value string) primitive.Decimal128 {
+		d, err := primitive.ParseDecimal128(value)
+		require.NoError(t, err)
+		return d
+	}
+	_, err := collection.InsertMany(ctx, []any{
+		bson.M{"_id": 0, "x": decimal("1E+400"), "v": decimal("1.5"), "date": primitive.DateTime(0)},
+		bson.M{"_id": 1, "x": decimal("2E+400"), "v": decimal("4.5"), "date": primitive.DateTime(1000)},
+		bson.M{"_id": 2, "x": decimal("3E+400"), "v": 8, "date": primitive.DateTime(1500)},
+		bson.M{"_id": 3, "x": decimal("4E+400"), "v": 12, "date": primitive.DateTime(2500)},
+		bson.M{"_id": 4, "x": decimal("5E+400"), "v": decimal("NaN"), "date": primitive.DateTime(3500)},
+		bson.M{"_id": 5, "x": decimal("6E+400"), "v": 14, "date": primitive.DateTime(4500)},
+		bson.M{"_id": 6, "x": decimal("7E+400"), "v": 16, "date": primitive.DateTime(5500)},
+	})
+	require.NoError(t, err)
+	window := bson.M{"documents": bson.A{-1, "current"}}
+	cursor, err := collection.Aggregate(ctx, bson.A{
+		bson.M{"$setWindowFields": bson.M{"sortBy": bson.D{{"x", 1}}, "output": bson.M{
+			"area": bson.M{"$integral": bson.M{"input": "$v"}, "window": window},
+		}}},
+		bson.M{"$setWindowFields": bson.M{"sortBy": bson.D{{"date", 1}}, "output": bson.M{
+			"areaSeconds": bson.M{"$integral": bson.M{"input": "$v", "unit": "second"}, "window": window},
+		}}},
+		bson.M{"$sort": bson.M{"_id": 1}},
+	})
+	require.NoError(t, err)
+	defer cursor.Close(ctx)
+	var rows []bson.M
+	require.NoError(t, cursor.All(ctx, &rows))
+	require.Len(t, rows, 7)
+	require.EqualValues(t, 0, rows[0]["area"])
+	for _, check := range []struct {
+		index      int
+		key, value string
+	}{
+		{1, "area", "3E+400"}, {2, "area", "6.25E+400"}, {3, "area", "1E+401"},
+		{1, "areaSeconds", "3"}, {2, "areaSeconds", "3.125"}, {6, "area", "1.5E+401"},
+	} {
+		got, ok := rows[check.index][check.key].(primitive.Decimal128)
+		require.True(t, ok, "%v was %T", check, rows[check.index][check.key])
+		actual, ok := new(big.Rat).SetString(got.String())
+		require.True(t, ok)
+		want, ok := new(big.Rat).SetString(check.value)
+		require.True(t, ok)
+		require.Equal(t, want, actual)
+	}
+	for i := 4; i <= 5; i++ {
+		got, ok := rows[i]["area"].(float64)
+		require.True(t, ok && math.IsNaN(got))
+	}
+	require.Equal(t, float64(10), rows[3]["areaSeconds"])
+	require.Equal(t, float64(15), rows[6]["areaSeconds"])
+}

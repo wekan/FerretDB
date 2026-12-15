@@ -300,15 +300,20 @@ func (p *covariancePrefix) difference(prior *covariancePrefix, sample bool) (any
 	}
 	xy.Quo(&xy, divisor.SetInt64(n))
 	if decimal {
-		decimalCtx := aggregations.DecimalContext()
-		numerator := apd.NewWithBigInt(new(apd.BigInt).SetMathBigInt(xy.Num()), 0)
-		denominator := apd.NewWithBigInt(new(apd.BigInt).SetMathBigInt(xy.Denom()), 0)
-		var result apd.Decimal
-		if _, err := aggregations.DecimalQuo(&decimalCtx, &result, numerator, denominator); err != nil {
-			return nil, err
-		}
-		return primitive.ParseDecimal128(result.String())
+		return windowDecimalRational(&xy)
 	}
 	result, _ := xy.Float64()
 	return result, nil
+}
+
+// windowDecimalRational rounds an exact window total to BSON Decimal128.
+func windowDecimalRational(value *big.Rat) (types.Decimal128, error) {
+	decimalCtx := aggregations.DecimalContext()
+	numerator := apd.NewWithBigInt(new(apd.BigInt).SetMathBigInt(value.Num()), 0)
+	denominator := apd.NewWithBigInt(new(apd.BigInt).SetMathBigInt(value.Denom()), 0)
+	var result apd.Decimal
+	if _, err := aggregations.DecimalQuo(&decimalCtx, &result, numerator, denominator); err != nil {
+		return types.Decimal128{}, err
+	}
+	return primitive.ParseDecimal128(result.String())
 }

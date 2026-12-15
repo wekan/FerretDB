@@ -19,7 +19,8 @@ newest push, and the platforms each test image publishes from its registry.
   compound multikey sort behavior with collations and backend ordering.
   Verify NaN payload translation between BSON double and Decimal128.
   Verify last-digit rounding of Decimal128 fractional powers at extreme
-  magnitudes. Add Decimal128 support to windowed `$integral`. Verify
+  magnitudes. Verify total rounding and decimal exponent in mixed-input
+  `$integral` windows. Verify
   Decimal128 behavior in remaining accumulators,
   indexed queries and mixed numeric comparisons across storage backends.
   Verify last-place rounding parity for Decimal128 `$tanh`, `$atanh`,
