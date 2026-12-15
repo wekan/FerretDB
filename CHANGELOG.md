@@ -5,7 +5,8 @@
 ## Upcoming FerretDB release
 
 - Report MongoDB error 40400 for invalid `$mergeObjects` expressions
-  and error 5911200 for invalid inputs in grouped accumulations.
+  and error 5911200 for invalid inputs in grouped accumulations. Verify
+  error 40400 for document and range windows against MongoDB 8.3.
 
 - Reject locale-specific collations on text, planar geospatial, and
   default `_id` indexes. Preserve collation metadata on `2dsphere` indexes.

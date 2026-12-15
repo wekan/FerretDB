@@ -2216,3 +2216,40 @@ func TestAggregateMergeObjectsInvalidInput(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateMergeObjectsInvalidWindow(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	if setup.IsMongoDB(t) {
+		var build struct {
+			VersionArray []int `bson:"versionArray"`
+		}
+		require.NoError(t, collection.Database().RunCommand(ctx, bson.D{{"buildInfo", 1}}).Decode(&build))
+		if len(build.VersionArray) < 2 || build.VersionArray[0] < 8 ||
+			build.VersionArray[0] == 8 && build.VersionArray[1] < 3 {
+			t.Skip("$mergeObjects windows require MongoDB 8.3 or later")
+		}
+	}
+
+	_, err := collection.InsertOne(ctx, bson.D{{"_id", 1}, {"patch", 1}})
+	require.NoError(t, err)
+	for _, frame := range []string{"documents", "range"} {
+		t.Run(frame, func(t *testing.T) {
+			pipeline := bson.A{bson.D{{"$setWindowFields", bson.D{
+				{"sortBy", bson.D{{"_id", 1}}},
+				{"output", bson.D{{"result", bson.D{
+					{"$mergeObjects", "$patch"},
+					{"window", bson.D{{frame, bson.A{"unbounded", "current"}}}},
+				}}}},
+			}}}}
+			cursor, err := collection.Aggregate(ctx, pipeline)
+			if err == nil {
+				var rows []bson.D
+				err = cursor.All(ctx, &rows)
+			}
+			var cmdErr mongo.CommandError
+			require.ErrorAs(t, err, &cmdErr)
+			require.Equal(t, int32(40400), cmdErr.Code)
+		})
+	}
+}
