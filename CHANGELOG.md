@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Match null when a local lookup path yields no keys.**
+  Empty local arrays contribute no keys. If all branches yield no
+  keys, the join uses null. A nested empty array remains an array key.
+  by @xet7. Thanks to xet7.
+
 - **Match null keys through missing document branches in dotted lookups.**
   Dotted foreign paths preserve missing document fields as null even
   when other branches contain values. An intermediate empty array

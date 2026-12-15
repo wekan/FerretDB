@@ -280,13 +280,16 @@ func lookupPathValues(doc *types.Document, field string, includeMissingAsNull bo
 	return values
 }
 
-// lookupJoinValue resolves a local join key, treating a missing field as null.
+// lookupJoinValue resolves local join keys and uses null when there are no keys.
 func lookupJoinValue(doc *types.Document, field string) any {
 	values := lookupPathValues(doc, field, false)
 	switch len(values) {
 	case 0:
 		return types.Null
 	case 1:
+		if array, ok := values[0].(*types.Array); ok && array.Len() == 0 {
+			return types.Null
+		}
 		return values[0]
 	}
 
@@ -300,6 +303,9 @@ func lookupJoinValue(doc *types.Document, field string) any {
 		} else {
 			keys.Append(value)
 		}
+	}
+	if keys.Len() == 0 {
+		return types.Null
 	}
 	return keys
 }

@@ -975,3 +975,57 @@ func TestAggregateLookupDottedNullKeys(t *testing.T) {
 		require.ElementsMatch(t, []string{"mixed", "explicit", "missing", "scalarParent"}, got[0].IDs, "with pipeline %t", withPipeline)
 	}
 }
+
+// TestAggregateLookupEmptyLocalArray covers paths that produce no local keys.
+func TestAggregateLookupEmptyLocalArray(t *testing.T) {
+	t.Parallel()
+
+	ctx, local := setup.Setup(t)
+	foreign := local.Database().Collection("foreign_" + local.Name())
+	_, err := local.InsertMany(ctx, []any{
+		bson.D{{"_id", "single"}, {"meta", bson.D{{"key", bson.A{}}}}},
+		bson.D{{"_id", "multiple"}, {"meta", bson.A{bson.D{{"key", bson.A{}}}, bson.D{{"key", bson.A{}}}}}},
+		bson.D{{"_id", "mixed"}, {"meta", bson.A{bson.D{{"key", bson.A{}}}, bson.D{{"key", "x"}}}}},
+		bson.D{{"_id", "nested"}, {"meta", bson.D{{"key", bson.A{bson.A{}}}}}},
+	})
+	require.NoError(t, err)
+	_, err = foreign.InsertMany(ctx, []any{
+		bson.D{{"_id", "null"}, {"key", nil}},
+		bson.D{{"_id", "missing"}},
+		bson.D{{"_id", "empty"}, {"key", bson.A{}}},
+		bson.D{{"_id", "scalar"}, {"key", "x"}},
+	})
+	require.NoError(t, err)
+
+	for _, withPipeline := range []bool{false, true} {
+		lookup := bson.D{
+			{"from", foreign.Name()}, {"localField", "meta.key"}, {"foreignField", "key"}, {"as", "matches"},
+		}
+		if withPipeline {
+			lookup = append(lookup, bson.E{Key: "pipeline", Value: bson.A{}})
+		}
+		cursor, err := local.Aggregate(ctx, bson.A{
+			bson.D{{"$lookup", lookup}},
+			bson.D{{"$project", bson.D{{"ids", "$matches._id"}}}},
+		})
+		require.NoError(t, err)
+
+		var got []struct {
+			ID  string `bson:"_id"`
+			IDs []string
+		}
+		require.NoError(t, cursor.All(ctx, &got))
+		want := map[string][]string{
+			"single":   {"null", "missing"},
+			"multiple": {"null", "missing"},
+			"mixed":    {"scalar"},
+			"nested":   {"empty"},
+		}
+		require.Len(t, got, len(want))
+		for _, row := range got {
+			require.Contains(t, want, row.ID)
+			require.ElementsMatch(t, want[row.ID], row.IDs, "local row %s, with pipeline %t", row.ID, withPipeline)
+			delete(want, row.ID)
+		}
+	}
+}
