@@ -361,6 +361,13 @@ func bindStageExpressions(stage *types.Document, bind expressionBinder, validate
 		}
 		bound, err = bindQueryExpressions(filter, bind)
 
+	case "$redact":
+		spec, err = bindRedactVariables(spec)
+		if err != nil {
+			return nil, err
+		}
+		bound, err = bind(spec)
+
 	case "$replaceWith", "$sortByCount":
 		bound, err = bind(spec)
 

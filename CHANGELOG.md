@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Redact aggregation results with `$redact`.** Evaluate `$$KEEP`,
+  `$$PRUNE`, and `$$DESCEND` against each visited object, including objects
+  inside nested arrays. `$$ROOT` stays bound to the original document.
+  by @xet7. Thanks to xet7.
+
 - **Store and update nested BSON arrays.** Insert and replace documents with
   arrays inside arrays, and update elements by numeric paths or all-positional
   operators. Equality, membership, and projections work with nested arrays.

@@ -124,6 +124,16 @@ func LookupBindings(bindings, inherited, input *types.Document) (*types.Document
 	return vars, nil
 }
 
+// EvaluateWithCurrent evaluates an expression with separate ROOT and CURRENT documents.
+func EvaluateWithCurrent(expr any, root, current *types.Document) (any, error) {
+	variables := must.NotFail(types.NewDocument("ROOT", root, "CURRENT", current))
+	bound, err := replaceConstantReferences(expr, variables, root, nil, false)
+	if err != nil {
+		return nil, err
+	}
+	return EvaluateExpressionPreservingMissing(bound, current)
+}
+
 func evaluateBound(expr any, variables, input *types.Document) (any, error) {
 	bound, err := replaceConstantReferences(expr, variables, input, nil, input == nil)
 	if err != nil {

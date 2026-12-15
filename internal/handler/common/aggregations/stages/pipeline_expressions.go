@@ -17,6 +17,7 @@ package stages
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
@@ -148,10 +149,20 @@ func pipelineOptimizationError(err error) error {
 }
 
 func bindNowExpression(value any, literal *types.Document) (any, error) {
+	return replaceExpressionReferences(value, map[string]any{"$$NOW": literal}, false)
+}
+
+func replaceExpressionReferences(value any, replacements map[string]any, replaceDotted bool) (any, error) {
 	switch value := value.(type) {
 	case string:
-		if value == "$$NOW" {
-			return literal, nil
+		if replacement, ok := replacements[value]; ok {
+			return replacement, nil
+		}
+		if replaceDotted {
+			name, _, dotted := strings.Cut(value, ".")
+			if _, ok := replacements[name]; dotted && ok {
+				return "$$REMOVE", nil
+			}
 		}
 	case *types.Document:
 		if value.Len() == 1 && (value.Has("$literal") || value.Has("$const")) {
@@ -168,7 +179,7 @@ func bindNowExpression(value any, literal *types.Document) (any, error) {
 			if err != nil {
 				return nil, err
 			}
-			bound, err := bindNowExpression(operand, literal)
+			bound, err := replaceExpressionReferences(operand, replacements, replaceDotted)
 			if err != nil {
 				return nil, err
 			}
@@ -177,7 +188,7 @@ func bindNowExpression(value any, literal *types.Document) (any, error) {
 	case *types.Array:
 		bound := types.MakeArray(value.Len())
 		for i := 0; i < value.Len(); i++ {
-			elem, err := bindNowExpression(must.NotFail(value.Get(i)), literal)
+			elem, err := replaceExpressionReferences(must.NotFail(value.Get(i)), replacements, replaceDotted)
 			if err != nil {
 				return nil, err
 			}

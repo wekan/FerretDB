@@ -10,7 +10,7 @@ newest push, and the platforms each test image publishes from its registry.
 ## MongoDB compatibility
 
 - **Expression parity:** extend constant folding to more expression
-  operators and support remaining system variables.
+  operators and support `$$CLUSTER_TIME`, `$$SEARCH_META`, and `$$USER_ROLES`.
 
 - **Geospatial parity:** add native spatial index execution and validation,
   broader partial-filter implication, and backend-native coordinate enforcement.

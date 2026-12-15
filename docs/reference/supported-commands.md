@@ -384,7 +384,7 @@ Related [issue](https://github.com/FerretDB/FerretDB/issues/1917).
 | `$out`               | ❌     | Not implemented |
 | `$planCacheStats`    | ❌     | Not implemented |
 | `$project`           | ✅     | Supported |
-| `$redact`            | ❌     | Not implemented |
+| `$redact`            | ✅     | `$$KEEP`, `$$PRUNE`, and `$$DESCEND`; nested objects and arrays; `$$ROOT` refers to the original document |
 | `$replaceRoot`       | ✅     | Supported |
 | `$replaceWith`       | ✅     | Supported |
 | `$sample`            | ✅     | Supported |
