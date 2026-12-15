@@ -11,6 +11,7 @@ Aggregation stages are a series of one or more processes in a pipeline that acts
 | `$count`                     | Returns the count of all matched documents in a specified query                                       |
 | [`$densify`](#densify)       | Generates documents for missing values in a numeric or date sequence                                 |
 | [`$fill`](#fill)             | Populates null or missing values within each partition                                                 |
+| [`$geoNear`](#geo-near)       | Orders points by distance from a specified location                                                  |
 | [`$graphLookup`](#graph-lookup) | Traverses links in a collection recursively                                                          |
 | `$group`                     | Groups documents based on specific value or expression and returns a single document for each group   |
 | `$limit`                     | Limits specific documents and passes the rest to the next stage                                       |
@@ -130,3 +131,48 @@ index overhead. Large traversals that exceed this limit return an error.
 The output document is also subject to the BSON size limit.
 
 [MongoDB `$graphLookup` reference](https://www.mongodb.com/docs/manual/reference/operator/aggregation/graphlookup/)
+
+
+## Geo near
+
+Use `$geoNear` as the first stage to find nearby points. Create a geospatial
+index on the location field:
+
+```javascript
+db.places.createIndex({ location: "2dsphere" })
+db.places.aggregate([
+  {
+    $geoNear: {
+      key: "location",
+      near: { type: "Point", coordinates: [24.9384, 60.1699] },
+      query: { open: true },
+      maxDistance: 5000,
+      distanceField: "proximity.meters",
+      includeLocs: "proximity.location"
+    }
+  },
+  { $limit: 10 }
+])
+```
+
+GeoJSON uses longitude followed by latitude. A GeoJSON query point returns
+meters. A legacy pair such as `[24.9384, 60.1699]` returns radians when
+using spherical distance. A `2d` index uses planar coordinate units by
+default. Set `spherical: true` to use radians with a `2d` index. Distance
+bounds apply before `distanceMultiplier` scales the reported value.
+
+Stored locations can contain a GeoJSON Point, a MultiPoint on a spherical
+index, a legacy coordinate pair, or an array of points. FerretDB uses the
+nearest eligible point and returns results nearest first. Missing, null
+and empty indexed values are skipped. The stage requires a visible,
+non-partial geospatial index. Use `key` to select the field when multiple
+indexes would otherwise match.
+
+FerretDB uses index metadata to select the field, then scans and sorts
+matching documents in the aggregation engine. Native spatial index
+acceleration, line and polygon geometries, partial index selection and
+command-level `let` are pending. PostgreSQL and MySQL geospatial indexes
+created before their metadata stored the key type need to be recreated
+for `$geoNear` to recognize them.
+
+[MongoDB `$geoNear` reference](https://www.mongodb.com/docs/manual/reference/operator/aggregation/geonear/)

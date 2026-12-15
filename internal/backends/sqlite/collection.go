@@ -674,6 +674,7 @@ func (c *collection) ListIndexes(ctx context.Context, params *backends.ListIndex
 				Descending: key.Descending,
 				Text:       key.Text,
 				Sphere2D:   key.Sphere2D,
+				Plane2D:    key.Plane2D,
 			}
 		}
 	}
@@ -731,6 +732,7 @@ func (c *collection) CreateIndexes(ctx context.Context, params *backends.CreateI
 				Descending: key.Descending,
 				Text:       key.Text,
 				Sphere2D:   key.Sphere2D,
+				Plane2D:    key.Plane2D,
 			}
 		}
 	}

@@ -98,6 +98,11 @@ func (h *Handler) MsgListIndexes(connCtx context.Context, msg *wire.OpMsg) (*wir
 				continue
 			}
 
+			if key.Plane2D {
+				indexKey.Set(key.Field, "2d")
+				continue
+			}
+
 			if key.Sphere2D {
 				isSphere2D = true
 

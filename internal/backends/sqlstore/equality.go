@@ -40,7 +40,7 @@ func equalityField(index backends.IndexInfo) string {
 		return ""
 	}
 	key := index.Key[0]
-	if key.Text || key.Sphere2D || !isEqualityField(key.Field) {
+	if key.Text || key.Sphere2D || key.Plane2D || !isEqualityField(key.Field) {
 		return ""
 	}
 	return key.Field

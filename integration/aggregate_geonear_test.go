@@ -1,0 +1,129 @@
+// Copyright 2021 FerretDB Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package integration
+
+import (
+	"math"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/mongo"
+	"go.mongodb.org/mongo-driver/mongo/options"
+
+	"github.com/FerretDB/FerretDB/integration/setup"
+)
+
+func TestAggregateGeoNear(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	point := func(x, y float64) bson.M {
+		return bson.M{"type": "Point", "coordinates": bson.A{x, y}}
+	}
+
+	_, err := collection.InsertMany(ctx, []any{
+		bson.M{"_id": "origin", "point": point(179, 0), "flat": bson.A{0, 0}, "allowed": false},
+		bson.M{"_id": "across", "point": point(-179, 0), "flat": bson.A{3, 4}, "allowed": true},
+		bson.M{"_id": "multiple", "point": bson.A{point(171, 0), point(176, 0)}, "flat": bson.A{6, 8}, "allowed": true},
+		bson.M{"_id": "multipoint", "point": bson.M{"type": "MultiPoint", "coordinates": bson.A{bson.A{175, 0}, bson.A{140, 0}}}},
+		bson.M{"_id": "missing", "point": nil},
+	})
+	require.NoError(t, err)
+
+	pipeline := func(spec bson.M) []bson.M {
+		return []bson.M{{"$geoNear": spec}}
+	}
+	spec := func() bson.M {
+		return bson.M{"near": point(179, 0), "distanceField": "distance.value", "includeLocs": "distance.point"}
+	}
+	_, err = collection.Aggregate(ctx, pipeline(spec()))
+	require.ErrorContains(t, err, "geospatial index")
+
+	_, err = collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"point", "2dsphere"}}})
+	require.NoError(t, err)
+	read := func(t *testing.T, stages []bson.M) []bson.M {
+		t.Helper()
+		cursor, err := collection.Aggregate(ctx, stages, options.Aggregate().SetBatchSize(1))
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cursor.All(ctx, &rows))
+		return rows
+	}
+	t.Run("distance order across the antimeridian and multiple points", func(t *testing.T) {
+		rows := read(t, pipeline(spec()))
+		require.Len(t, rows, 4)
+		require.Equal(t, "origin", rows[0]["_id"])
+		require.Equal(t, "across", rows[1]["_id"])
+		require.Equal(t, "multiple", rows[2]["_id"])
+		require.Equal(t, "multipoint", rows[3]["_id"])
+		dist := rows[1]["distance"].(bson.M)
+		require.InDelta(t, 6_378_100*2*math.Pi/180, dist["value"], 0.001)
+		require.Equal(t, point(176, 0), rows[2]["distance"].(bson.M)["point"])
+	})
+	t.Run("query and bounds precede scaling", func(t *testing.T) {
+		request := spec()
+		request["query"] = bson.M{"allowed": true}
+		request["minDistance"] = 300_000
+		request["maxDistance"] = 350_000
+		request["distanceMultiplier"] = 0.001
+		rows := read(t, pipeline(request))
+		require.Len(t, rows, 1)
+		require.Equal(t, "multiple", rows[0]["_id"])
+		require.InDelta(t, 6_378.1*3*math.Pi/180, rows[0]["distance"].(bson.M)["value"], 0.001)
+	})
+	t.Run("legacy spherical distances use radians", func(t *testing.T) {
+		request := spec()
+		request["near"] = bson.A{179, 0}
+		request["key"] = "point"
+		rows := read(t, pipeline(request))
+		require.InDelta(t, 2*math.Pi/180, rows[1]["distance"].(bson.M)["value"], 0.000001)
+	})
+	t.Run("planar index round trips and returns coordinate distances", func(t *testing.T) {
+		_, err := collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"flat", "2d"}}})
+		require.NoError(t, err)
+		indexes, err := collection.Indexes().ListSpecifications(ctx)
+		require.NoError(t, err)
+		var found bool
+		for _, index := range indexes {
+			if index.Name == "flat_2d" {
+				require.Equal(t, "2d", index.KeysDocument.Lookup("flat").StringValue())
+				found = true
+			}
+		}
+		require.True(t, found)
+		request := spec()
+		request["near"] = bson.A{0, 0}
+		request["key"] = "flat"
+		request["minDistance"] = 3
+		rows := read(t, append(pipeline(request), bson.M{"$limit": 1}))
+		require.Len(t, rows, 1)
+		require.Equal(t, "across", rows[0]["_id"])
+		require.Equal(t, float64(5), rows[0]["distance"].(bson.M)["value"])
+	})
+	t.Run("invalid specifications and index selection", func(t *testing.T) {
+		_, err := collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"otherPoint", "2dsphere"}}})
+		require.NoError(t, err)
+		_, err = collection.Aggregate(ctx, pipeline(spec()))
+		require.ErrorContains(t, err, "specify its field using key")
+
+		request := spec()
+		request["key"] = "point"
+		_, err = collection.Aggregate(ctx, append([]bson.M{{"$match": bson.M{}}}, pipeline(request)...))
+		require.ErrorContains(t, err, "first stage")
+		request["near"] = point(200, 0)
+		_, err = collection.Aggregate(ctx, pipeline(request))
+		require.ErrorContains(t, err, "Longitude and latitude")
+	})
+}

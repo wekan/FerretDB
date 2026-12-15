@@ -9,8 +9,11 @@ newest push, and the platforms each test image publishes from its registry.
 
 ## MongoDB compatibility
 
-- **Geospatial aggregation:** implement `$geoNear` with query and geospatial
-  index semantics.
+- **Geospatial parity:** extend `$geoNear` beyond point and multipoint
+  searches to line, polygon and collection geometries. Add native spatial
+  index execution and validation, partial index selection, configurable
+  planar index options and command-level `let`. Verify on live backends
+  and against MongoDB.
 - **Large graph traversals:** add spill-to-disk execution for `$graphLookup`
   and verify it against MongoDB. The current implementation indexes the
   foreign collection in memory.

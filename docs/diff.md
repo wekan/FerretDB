@@ -12,7 +12,7 @@ slug: /diff/ # referenced in README.md
 
 1. FerretDB uses the same protocol error names and codes, but the exact error messages may be different in some cases.
 2. FerretDB does not support NUL (`\0`) characters in strings.
-3. FerretDB does not support nested arrays.
+3. FerretDB accepts nested arrays in numeric GeoJSON MultiPoint coordinates. Other stored nested arrays remain unsupported.
 4. FerretDB converts `-0` (negative zero) to `0` (positive zero).
 5. Document restrictions:
    - document fields of double type must not contain `Infinity` or `-Infinity`

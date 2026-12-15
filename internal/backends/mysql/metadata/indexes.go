@@ -29,16 +29,21 @@ type Indexes []IndexInfo
 
 // IndexInfo represents information about a single index.
 type IndexInfo struct {
-	Name   string
-	Index  string
-	Key    []IndexKeyPair
-	Unique bool
+	Name                    string
+	Index                   string
+	Key                     []IndexKeyPair
+	Unique                  bool
+	Hidden                  bool
+	PartialFilterExpression *types.Document
+	Sphere2DIndexVersion    int32
 }
 
 // IndexKeyPair consists of a field name and a sort order that are part of the index.
 type IndexKeyPair struct {
 	Field      string
 	Descending bool
+	Sphere2D   bool
+	Plane2D    bool
 }
 
 // deepCopy returns a deep copy.
@@ -47,10 +52,15 @@ func (indexes Indexes) deepCopy() Indexes {
 
 	for i, index := range indexes {
 		res[i] = IndexInfo{
-			Name:   index.Name,
-			Index:  index.Index,
-			Key:    slices.Clone(index.Key),
-			Unique: index.Unique,
+			Name:                 index.Name,
+			Index:                index.Index,
+			Key:                  slices.Clone(index.Key),
+			Unique:               index.Unique,
+			Hidden:               index.Hidden,
+			Sphere2DIndexVersion: index.Sphere2DIndexVersion,
+		}
+		if index.PartialFilterExpression != nil {
+			res[i].PartialFilterExpression = index.PartialFilterExpression.DeepCopy()
 		}
 	}
 
@@ -63,6 +73,7 @@ func (indexes Indexes) marshal() *types.Array {
 
 	for _, index := range indexes {
 		key := types.MakeDocument(len(index.Key))
+		geo := types.MakeDocument(0)
 
 		for _, pair := range index.Key {
 			order := int32(1)
@@ -71,14 +82,33 @@ func (indexes Indexes) marshal() *types.Array {
 			}
 
 			key.Set(pair.Field, order)
+			switch {
+			case pair.Sphere2D:
+				geo.Set(pair.Field, "2dsphere")
+			case pair.Plane2D:
+				geo.Set(pair.Field, "2d")
+			}
 		}
 
-		res.Append(must.NotFail(types.NewDocument(
+		entry := must.NotFail(types.NewDocument(
 			"name", index.Name,
 			"index", index.Index,
 			"key", key,
 			"unique", index.Unique,
-		)))
+		))
+		if geo.Len() != 0 {
+			entry.Set("geo", geo)
+			if index.Hidden {
+				entry.Set("hidden", true)
+			}
+			if index.PartialFilterExpression != nil {
+				entry.Set("partialFilterExpression", index.PartialFilterExpression)
+			}
+			if index.Sphere2DIndexVersion != 0 {
+				entry.Set("2dsphereIndexVersion", index.Sphere2DIndexVersion)
+			}
+		}
+		res.Append(entry)
 	}
 
 	return res
@@ -103,6 +133,14 @@ func (s *Indexes) unmarshal(a *types.Array) error {
 		index := v.(*types.Document)
 
 		keyDoc := must.NotFail(index.Get("key")).(*types.Document)
+		geoValue, _ := index.Get("geo")
+		geo, _ := geoValue.(*types.Document)
+		hiddenValue, _ := index.Get("hidden")
+		hidden, _ := hiddenValue.(bool)
+		partialValue, _ := index.Get("partialFilterExpression")
+		partial, _ := partialValue.(*types.Document)
+		versionValue, _ := index.Get("2dsphereIndexVersion")
+		version, _ := versionValue.(int32)
 		fields := keyDoc.Keys()
 		orders := keyDoc.Values()
 
@@ -114,7 +152,10 @@ func (s *Indexes) unmarshal(a *types.Array) error {
 				descending = true
 			}
 
+			kind, _ := geo.Get(f)
 			key[j] = IndexKeyPair{
+				Sphere2D:   kind == "2dsphere",
+				Plane2D:    kind == "2d",
 				Field:      f,
 				Descending: descending,
 			}
@@ -124,10 +165,13 @@ func (s *Indexes) unmarshal(a *types.Array) error {
 		unique, _ := v.(bool)
 
 		res[i] = IndexInfo{
-			Name:   must.NotFail(index.Get("name")).(string),
-			Index:  must.NotFail(index.Get("index")).(string),
-			Key:    key,
-			Unique: unique,
+			Name:                    must.NotFail(index.Get("name")).(string),
+			Index:                   must.NotFail(index.Get("index")).(string),
+			Key:                     key,
+			Unique:                  unique,
+			Hidden:                  hidden,
+			PartialFilterExpression: partial,
+			Sphere2DIndexVersion:    version,
 		}
 	}
 

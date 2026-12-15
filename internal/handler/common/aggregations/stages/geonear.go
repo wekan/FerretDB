@@ -1,0 +1,398 @@
+// Copyright 2021 FerretDB Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package stages
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"slices"
+	"strings"
+
+	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/handler/common"
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
+	"github.com/FerretDB/FerretDB/internal/handler/commonpath"
+	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
+	"github.com/FerretDB/FerretDB/internal/types"
+	"github.com/FerretDB/FerretDB/internal/util/iterator"
+)
+
+// MongoDB uses the Earth's equatorial radius for geospatial query distances.
+const geoEarthRadiusMeters = 6_378_100
+
+type geoNear struct {
+	key                             string
+	location, distance, includeLocs types.Path
+	near                            geoPoint
+	geoJSON, spherical, planar      bool
+	minimum, maximum, multiplier    float64
+	filter                          *types.Document
+}
+
+type geoPoint struct {
+	x, y float64
+}
+
+func geoNearError(message string) error {
+	return handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue, message, "$geoNear (stage)")
+}
+
+func newGeoNear(stage *types.Document) (aggregations.Stage, error) {
+	spec, err := common.GetRequiredParam[*types.Document](stage, "$geoNear")
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range spec.Keys() {
+		switch name {
+		case "key", "near", "distanceField", "includeLocs", "spherical", "minDistance", "maxDistance", "distanceMultiplier", "query":
+		default:
+			return nil, geoNearError(fmt.Sprintf("Unknown $geoNear option %q", name))
+		}
+	}
+	g := &geoNear{maximum: math.Inf(1), multiplier: 1}
+	for _, field := range []struct {
+		name string
+		path *types.Path
+	}{
+		{"distanceField", &g.distance}, {"includeLocs", &g.includeLocs},
+	} {
+		if !spec.Has(field.name) {
+			continue
+		}
+		name, err := common.GetRequiredParam[string](spec, field.name)
+		if err != nil {
+			return nil, err
+		}
+		path, err := geoNearPath(name)
+		if err != nil {
+			return nil, err
+		}
+		*field.path = path
+	}
+	if spec.Has("key") {
+		g.key, err = common.GetRequiredParam[string](spec, "key")
+		if err != nil {
+			return nil, err
+		}
+		if _, err = geoNearPath(g.key); err != nil {
+			return nil, err
+		}
+	}
+	g.spherical, err = common.GetOptionalParam(spec, "spherical", false)
+	if err != nil {
+		return nil, err
+	}
+	if spec.Has("query") {
+		g.filter, err = common.GetRequiredParam[*types.Document](spec, "query")
+		if err != nil {
+			return nil, err
+		}
+	}
+	for _, option := range []struct {
+		name string
+		dest *float64
+	}{
+		{"minDistance", &g.minimum}, {"maxDistance", &g.maximum}, {"distanceMultiplier", &g.multiplier},
+	} {
+		if !spec.Has(option.name) {
+			continue
+		}
+		value, _ := spec.Get(option.name)
+		number, ok := toFloat64(value)
+		if !ok || math.IsNaN(number) || math.IsInf(number, 0) || number < 0 {
+			return nil, geoNearError(fmt.Sprintf("%s must be a non-negative finite number", option.name))
+		}
+		*option.dest = number
+	}
+	if g.minimum > g.maximum {
+		return nil, geoNearError("minDistance must not exceed maxDistance")
+	}
+	value, _ := spec.Get("near")
+	g.near, g.geoJSON, err = parseGeoPoint(value)
+	if err != nil {
+		return nil, err
+	}
+	return g, nil
+}
+
+func geoNearPath(name string) (types.Path, error) {
+	path, err := types.NewPathFromString(name)
+	if err != nil || name == "" || strings.HasPrefix(name, "$") {
+		return path, geoNearError("Invalid $geoNear field path")
+	}
+	return path, nil
+}
+
+func parseGeoPoint(value any) (point geoPoint, geoJSON bool, err error) {
+	var coordinates *types.Array
+	switch value := value.(type) {
+	case *types.Array:
+		coordinates = value
+	case *types.Document:
+		kind, _ := value.Get("type")
+		if kind != "Point" {
+			return point, false, geoNearError("GeoJSON location must be a Point")
+		}
+		raw, _ := value.Get("coordinates")
+		coordinates, _ = raw.(*types.Array)
+		geoJSON = true
+	}
+
+	if coordinates == nil || coordinates.Len() < 2 || (!geoJSON && coordinates.Len() != 2) {
+		return point, false, geoNearError("Location must contain a coordinate pair")
+	}
+	// GeoJSON permits altitude. A proximity query uses just longitude and latitude.
+	for i := 0; i < coordinates.Len(); i++ {
+		value, _ := coordinates.Get(i)
+		number, ok := toFloat64(value)
+		if !ok || math.IsNaN(number) || math.IsInf(number, 0) {
+			return point, false, geoNearError("Location coordinates must be finite numbers")
+		}
+		switch i {
+		case 0:
+			point.x = number
+		case 1:
+			point.y = number
+		}
+	}
+	return point, geoJSON, nil
+}
+
+func (p geoPoint) isLongitudeLatitude() bool {
+	return math.Abs(p.x) <= 180 && math.Abs(p.y) <= 90
+}
+
+// BindGeoNearIndexes resolves the indexed field in the current collection, including union sub-pipelines.
+func BindGeoNearIndexes(ctx context.Context, pipeline []aggregations.Stage, collection string,
+	list func(context.Context, string) ([]backends.IndexInfo, error),
+) error {
+	for _, stage := range pipeline {
+		switch s := stage.(type) {
+		case *geoNear:
+			indexes, err := list(ctx, collection)
+			if err != nil {
+				return err
+			}
+			if err = s.selectIndex(indexes); err != nil {
+				return err
+			}
+		case *UnionWith:
+			if err := BindGeoNearIndexes(ctx, s.pipeline, s.Coll(), list); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (g *geoNear) selectIndex(indexes []backends.IndexInfo) error {
+	var planar, sphere []string
+	for _, index := range indexes {
+		if index.Hidden || index.PartialFilterExpression != nil {
+			continue
+		}
+		for _, key := range index.Key {
+			if g.key != "" && key.Field != g.key {
+				continue
+			}
+			if key.Plane2D && !g.geoJSON {
+				planar = append(planar, key.Field)
+			}
+			if key.Sphere2D {
+				sphere = append(sphere, key.Field)
+			}
+		}
+	}
+	keys := sphere
+	if len(planar) != 0 {
+		keys = planar
+		g.planar = true
+	}
+	switch len(keys) {
+	case 0:
+		return handlererrors.NewCommandErrorMsgWithArgument(
+			handlererrors.ErrIndexNotFound, "$geoNear requires an eligible geospatial index", "$geoNear (stage)",
+		)
+	case 1:
+		path, err := geoNearPath(keys[0])
+		if err != nil {
+			return err
+		}
+		g.location = path
+	default:
+		return geoNearError("More than one geospatial index matches $geoNear; specify its field using key")
+	}
+	if (!g.planar || g.spherical) && !g.near.isLongitudeLatitude() {
+		return geoNearError("Longitude and latitude must be within [-180, 180] and [-90, 90]")
+	}
+	return nil
+}
+
+type geoNearResult struct {
+	doc      *types.Document
+	location any
+	distance float64
+}
+
+func (g *geoNear) Process(ctx context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser) (types.DocumentsIterator, error) {
+	if g.location.Len() == 0 {
+		return nil, geoNearError("$geoNear index metadata is unavailable")
+	}
+	var results []geoNearResult
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		_, doc, err := iter.Next()
+		if errors.Is(err, iterator.ErrIteratorDone) {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		if g.filter != nil {
+			matches, err := common.FilterDocument(doc, g.filter)
+			if err != nil {
+				return nil, err
+			}
+			if !matches {
+				continue
+			}
+		}
+		values, err := commonpath.FindValues(doc, g.location, &commonpath.FindValuesOpts{
+			FindArrayDocuments: true, FindArrayIndex: true,
+		})
+		if err != nil {
+			return nil, err
+		}
+		best := geoNearResult{doc: doc, distance: math.Inf(1)}
+		for _, value := range values {
+			if err := g.nearest(value, &best); err != nil {
+				return nil, err
+			}
+		}
+		if best.location != nil && best.distance >= g.minimum && best.distance <= g.maximum {
+			results = append(results, best)
+		}
+	}
+	slices.SortStableFunc(results, func(a, b geoNearResult) int {
+		if a.distance < b.distance {
+			return -1
+		}
+		if a.distance > b.distance {
+			return 1
+		}
+		return 0
+	})
+	out := make([]*types.Document, 0, len(results))
+	for _, result := range results {
+		doc := result.doc.DeepCopy()
+		if g.distance.Len() != 0 {
+			if err := doc.SetByPath(g.distance, result.distance*g.multiplier); err != nil {
+				return nil, geoNearError(err.Error())
+			}
+		}
+		if g.includeLocs.Len() != 0 {
+			if err := doc.SetByPath(g.includeLocs, result.location); err != nil {
+				return nil, geoNearError(err.Error())
+			}
+		}
+		out = append(out, doc)
+	}
+	res := iterator.Values(iterator.ForSlice(out))
+	closer.Add(res)
+	return res, nil
+}
+
+func (g *geoNear) nearest(value any, best *geoNearResult) error {
+	if _, null := value.(types.NullType); null {
+		return nil
+	}
+	if array, ok := value.(*types.Array); ok {
+		first, err := array.Get(0)
+		if err != nil {
+			return nil
+		}
+		switch first.(type) {
+		case *types.Document, *types.Array:
+			for i := 0; i < array.Len(); i++ {
+				item, _ := array.Get(i)
+				if err := g.nearest(item, best); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}
+
+	if doc, ok := value.(*types.Document); ok && !g.planar {
+		kind, _ := doc.Get("type")
+		if kind == "MultiPoint" {
+			coords, err := common.GetRequiredParam[*types.Array](doc, "coordinates")
+			if err != nil {
+				return err
+			}
+			for i := 0; i < coords.Len(); i++ {
+				pair, _ := coords.Get(i)
+				point := types.MakeDocument(2)
+				point.Set("type", "Point")
+				point.Set("coordinates", pair)
+				if err := g.nearest(point, best); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}
+
+	point, geoJSON, err := parseGeoPoint(value)
+	if err != nil {
+		return err
+	}
+	if g.planar && geoJSON {
+		return geoNearError("A 2d index requires legacy coordinate pairs")
+	}
+	var distance float64
+	if g.planar && !g.spherical {
+		distance = math.Hypot(point.x-g.near.x, point.y-g.near.y)
+	} else {
+		if !point.isLongitudeLatitude() {
+			return geoNearError("Longitude and latitude must be within [-180, 180] and [-90, 90]")
+		}
+		distance = sphereAngle(g.near, point)
+		if g.geoJSON {
+			distance *= geoEarthRadiusMeters
+		}
+	}
+	if distance < best.distance {
+		best.distance, best.location = distance, value
+	}
+	return nil
+}
+
+func sphereAngle(a, b geoPoint) float64 {
+	const radians = math.Pi / 180
+	latA, latB := a.y*radians, b.y*radians
+	dLat := (b.y - a.y) * radians / 2
+	dLon := math.Remainder(b.x-a.x, 360) * radians / 2
+	sinLat, sinLon := math.Sin(dLat), math.Sin(dLon)
+	h := sinLat*sinLat + math.Cos(latA)*math.Cos(latB)*sinLon*sinLon
+	h = max(0, min(1, h))
+	return 2 * math.Atan2(math.Sqrt(h), math.Sqrt(1-h))
+}
+
+var _ aggregations.Stage = (*geoNear)(nil)

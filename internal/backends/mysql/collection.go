@@ -669,15 +669,20 @@ func (c *collection) ListIndexes(ctx context.Context, params *backends.ListIndex
 
 	for i, index := range coll.Indexes {
 		res.Indexes[i] = backends.IndexInfo{
-			Name:   index.Name,
-			Unique: index.Unique,
-			Key:    make([]backends.IndexKeyPair, len(index.Key)),
+			Name:                    index.Name,
+			Hidden:                  index.Hidden,
+			PartialFilterExpression: index.PartialFilterExpression,
+			Sphere2DIndexVersion:    index.Sphere2DIndexVersion,
+			Unique:                  index.Unique,
+			Key:                     make([]backends.IndexKeyPair, len(index.Key)),
 		}
 
 		for j, key := range index.Key {
 			res.Indexes[i].Key[j] = backends.IndexKeyPair{
 				Field:      key.Field,
 				Descending: key.Descending,
+				Sphere2D:   key.Sphere2D,
+				Plane2D:    key.Plane2D,
 			}
 		}
 	}
@@ -692,15 +697,20 @@ func (c *collection) CreateIndexes(ctx context.Context, params *backends.CreateI
 	indexes := make([]metadata.IndexInfo, len(params.Indexes))
 	for i, index := range params.Indexes {
 		indexes[i] = metadata.IndexInfo{
-			Name:   index.Name,
-			Key:    make([]metadata.IndexKeyPair, len(index.Key)),
-			Unique: index.Unique,
+			Name:                    index.Name,
+			Hidden:                  index.Hidden,
+			PartialFilterExpression: index.PartialFilterExpression,
+			Sphere2DIndexVersion:    index.Sphere2DIndexVersion,
+			Key:                     make([]metadata.IndexKeyPair, len(index.Key)),
+			Unique:                  index.Unique,
 		}
 
 		for j, key := range index.Key {
 			indexes[i].Key[j] = metadata.IndexKeyPair{
 				Field:      key.Field,
 				Descending: key.Descending,
+				Sphere2D:   key.Sphere2D,
+				Plane2D:    key.Plane2D,
 			}
 		}
 	}

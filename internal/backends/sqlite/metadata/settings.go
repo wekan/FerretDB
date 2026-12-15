@@ -74,6 +74,7 @@ type IndexKeyPair struct {
 	Text bool `json:"text,omitempty"`
 	// Sphere2D marks this key as a 2dsphere index field (its requested value was "2dsphere").
 	Sphere2D bool `json:"sphere2d,omitempty"`
+	Plane2D  bool `json:"plane2d,omitempty"`
 }
 
 // deepCopy returns a deep copy.

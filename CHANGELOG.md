@@ -6,6 +6,10 @@
 
 ### New Features 🎉
 
+- **Add point proximity searches with `$geoNear`.** Accept planar and
+  spherical indexes, rank by distance, and support query filters and distance
+  bounds. by @xet7. Thanks to xet7.
+
 - **Add the `$graphLookup` aggregation stage.** Traverse a collection
   breadth first with array links, depth limits and query filters.
   by @xet7. Thanks to xet7.

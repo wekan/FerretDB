@@ -465,8 +465,9 @@ type IndexKeyPair struct {
 	// Text marks this key as a text index field (its requested value was "text").
 	Text bool
 	// Sphere2D marks this key as a 2dsphere index field (its requested value was "2dsphere").
-	// FerretDB stores and reports it but does not support geospatial queries.
 	Sphere2D bool
+	// Plane2D marks this key as a planar 2d index field.
+	Plane2D bool
 }
 
 // ListIndexes returns a list of collection indexes.

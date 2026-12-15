@@ -621,11 +621,12 @@ func processIndexKey(command string, keyDoc *types.Document) ([]backends.IndexKe
 		}
 
 		// 2dsphere indexes use the string value "2dsphere" instead of a numeric direction.
-		// FerretDB stores and reports the key but does not support geospatial queries.
-		if s, ok := order.(string); ok && s == "2dsphere" {
+		// Both geospatial key types are recorded for aggregation index selection.
+		if s, ok := order.(string); ok && (s == "2dsphere" || s == "2d") {
 			res = append(res, backends.IndexKeyPair{
 				Field:    field,
-				Sphere2D: true,
+				Sphere2D: s == "2dsphere",
+				Plane2D:  s == "2d",
 			})
 
 			continue
@@ -669,7 +670,12 @@ func formatIndexKey(key []backends.IndexKeyPair) string {
 
 	for i, pair := range key {
 		order := "1"
-		if pair.Descending {
+		switch {
+		case pair.Sphere2D:
+			order = "2dsphere"
+		case pair.Plane2D:
+			order = "2d"
+		case pair.Descending:
 			order = "-1"
 		}
 

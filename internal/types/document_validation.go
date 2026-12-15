@@ -129,6 +129,12 @@ func (d *Document) validateData(isTopLevel bool) error {
 				return newValidationError(ErrWrongIDType, fmt.Errorf("The '_id' value cannot be of type array"))
 			}
 
+			// GeoJSON MultiPoint coordinates are arrays of numeric positions.
+			// Keep the exception local to that data shape.
+			if key == "coordinates" && d.Map()["type"] == "MultiPoint" && validateMultiPointCoordinates(value) {
+				continue
+			}
+
 			for i := 0; i < value.Len(); i++ {
 				item := must.NotFail(value.Get(i))
 
@@ -174,4 +180,31 @@ func (d *Document) validateData(isTopLevel bool) error {
 	}
 
 	return nil
+}
+
+// validateMultiPointCoordinates recognizes GeoJSON positions and normalizes negative zero.
+func validateMultiPointCoordinates(coordinates *Array) bool {
+	for i := 0; i < coordinates.Len(); i++ {
+		value := must.NotFail(coordinates.Get(i))
+		position, ok := value.(*Array)
+		if !ok || position.Len() < 2 {
+			return false
+		}
+		for j := 0; j < position.Len(); j++ {
+			coordinate := must.NotFail(position.Get(j))
+			switch n := coordinate.(type) {
+			case int32, int64:
+			case float64:
+				if math.IsNaN(n) || math.IsInf(n, 0) {
+					return false
+				}
+				if n == 0 && math.Signbit(n) {
+					must.NoError(position.Set(j, float64(0)))
+				}
+			default:
+				return false
+			}
+		}
+	}
+	return true
 }

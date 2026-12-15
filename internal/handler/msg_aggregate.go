@@ -195,6 +195,10 @@ func (h *Handler) MsgAggregate(connCtx context.Context, msg *wire.OpMsg) (*wire.
 			)
 		}
 
+		if d.Has("$geoNear") && i != 0 {
+			return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue, "$geoNear must be the first stage", "aggregate")
+		}
+
 		if d.Has("$vectorSearch") && i != 0 {
 			return nil, handlererrors.NewCommandErrorMsgWithArgument(
 				handlererrors.ErrBadValue, "$vectorSearch must be the first stage", "aggregate",
@@ -281,6 +285,24 @@ func (h *Handler) MsgAggregate(connCtx context.Context, msg *wire.OpMsg) (*wire.
 	closer := iterator.NewMultiCloser(iterator.CloserFunc(cancel))
 
 	var iter iterator.Interface[struct{}, *types.Document]
+
+	if err = stages.BindGeoNearIndexes(ctx, collStatsDocuments, cName, func(ctx context.Context, name string) ([]backends.IndexInfo, error) {
+		target, err := db.Collection(name)
+		if err != nil {
+			return nil, err
+		}
+		indexes, err := target.ListIndexes(ctx, new(backends.ListIndexesParams))
+		if backends.ErrorCodeIs(err, backends.ErrorCodeCollectionDoesNotExist) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		return indexes.Indexes, nil
+	}); err != nil {
+		closer.Close()
+		return nil, handleMaxTimeMSError(err, maxTimeMS, "aggregate")
+	}
 
 	stages.BindGraphLookupSource(collStatsDocuments, func(ctx context.Context, name string) (types.DocumentsIterator, error) {
 		foreign, err := db.Collection(name)
