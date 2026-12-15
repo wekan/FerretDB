@@ -73,7 +73,7 @@ func (h *Handler) MsgDistinct(connCtx context.Context, msg *wire.OpMsg) (*wire.O
 }
 
 // executeDistinct consumes the same filtered values for distinct and explain.
-func (h *Handler) executeDistinct(ctx context.Context, c backends.Collection, key string, filter *types.Document, candidates *int64) (*types.Array, int64, error) {
+func (h *Handler) executeDistinct(ctx context.Context, c backends.Collection, key string, filter *types.Document, reads *explainReadStats) (*types.Array, int64, error) {
 	closer := iterator.NewMultiCloser()
 	defer closer.Close()
 
@@ -91,6 +91,12 @@ func (h *Handler) executeDistinct(ctx context.Context, c backends.Collection, ke
 	qp.DecodeFields = distinctDecodeFields(key, filter)
 	if !strings.ContainsRune(key, '.') {
 		qp.DistinctField = key
+	}
+
+	var candidates *int64
+	if reads != nil {
+		qp.PlanStats = &reads.plan
+		candidates = &reads.candidates
 	}
 
 	// TODO https://github.com/FerretDB/FerretDB/issues/3235

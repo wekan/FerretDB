@@ -284,12 +284,12 @@ func (h *Handler) explainCommand(connCtx context.Context, command string, params
 		reply.Set("executionStats", stats)
 	} else if cmd.Command() == "count" && params.Verbosity != "queryPlanner" {
 		start := time.Now()
-		var candidates int64
+		var reads explainReadStats
 		count, err := h.executeCount(connCtx, coll, &common.CountParams{
 			Filter: params.Filter,
 			Skip:   params.Skip,
 			Limit:  params.Limit,
-		}, &candidates)
+		}, &reads)
 		if err != nil {
 			return nil, err
 		}
@@ -301,18 +301,19 @@ func (h *Handler) explainCommand(connCtx context.Context, command string, params
 		case count.fast:
 			stage = "RECORD_STORE_FAST_COUNT"
 		}
-		reply.Set("executionStats", must.NotFail(types.NewDocument(
+		stats := must.NotFail(types.NewDocument(
 			"executionSuccess", true,
 			"nReturned", int64(0),
 			"executionTimeMillis", time.Since(start).Milliseconds(),
-			"nCandidatesRead", candidates,
 			"executionStages", must.NotFail(types.NewDocument(
 				"stage", stage,
 				"nReturned", int64(0),
 				"nCounted", count.counted,
 				"nSkipped", count.skipped,
 			)),
-		)))
+		))
+		reads.addTo(stats)
+		reply.Set("executionStats", stats)
 	} else if deleteOp != nil && params.Verbosity != "queryPlanner" {
 		start := time.Now()
 		var matched int64
@@ -345,17 +346,14 @@ func (h *Handler) explainCommand(connCtx context.Context, command string, params
 		reply.Set("executionStats", stats)
 	} else if cmd.Command() == "distinct" && params.Verbosity != "queryPlanner" {
 		start := time.Now()
-		var candidates int64
-		_, returned, err := h.executeDistinct(connCtx, coll, params.DistinctKey, params.Filter, &candidates)
+		var reads explainReadStats
+		_, returned, err := h.executeDistinct(connCtx, coll, params.DistinctKey, params.Filter, &reads)
 		if err != nil {
 			return nil, err
 		}
-		reply.Set("executionStats", must.NotFail(types.NewDocument(
-			"executionSuccess", true,
-			"nReturned", returned,
-			"nCandidatesRead", candidates,
-			"executionTimeMillis", time.Since(start).Milliseconds(),
-		)))
+		stats := explainExecutionSummary(returned, start)
+		reads.addTo(stats)
+		reply.Set("executionStats", stats)
 	} else if params.Aggregate {
 		if err := h.explainAggregatePipeline(connCtx, reply, params); err != nil {
 			return nil, err
@@ -726,6 +724,22 @@ func (h *Handler) explainUpdateExecution(ctx context.Context, coll backends.Coll
 	return stats, nil
 }
 
+type explainReadStats struct {
+	candidates int64
+	plan       backends.QueryPlanStats
+}
+
+func (s *explainReadStats) addTo(reply *types.Document) {
+	reply.Set("nCandidatesRead", s.candidates)
+	if s.plan.IndexesUsed != nil {
+		indexes := types.MakeArray(len(s.plan.IndexesUsed))
+		for _, name := range s.plan.IndexesUsed {
+			indexes.Append(name)
+		}
+		reply.Set("indexesUsed", indexes)
+	}
+}
+
 // explainFindExecution consumes a find without registering a client cursor.
 func (h *Handler) explainFindExecution(ctx context.Context, coll backends.Collection, find *common.FindParams, qp *backends.QueryParams) (*types.Document, error) {
 	if find.MaxTimeMS > 0 {
@@ -736,14 +750,15 @@ func (h *Handler) explainFindExecution(ctx context.Context, coll backends.Collec
 	}
 
 	start := time.Now()
+	var reads explainReadStats
+	qp.PlanStats = &reads.plan
 	res, err := coll.Query(ctx, qp)
 	if err != nil {
 		return nil, handleMaxTimeMSError(err, find.MaxTimeMS, "find")
 	}
 	closer := iterator.NewMultiCloser()
 	defer closer.Close()
-	var candidates int64
-	iter, err := h.makeFindIter(ctx, iterator.WithCount(res.Iter, &candidates), closer, find, res.Ordered)
+	iter, err := h.makeFindIter(ctx, iterator.WithCount(res.Iter, &reads.candidates), closer, find, res.Ordered)
 	if err != nil {
 		return nil, handleMaxTimeMSError(err, find.MaxTimeMS, "find")
 	}
@@ -753,7 +768,7 @@ func (h *Handler) explainFindExecution(ctx context.Context, coll backends.Collec
 		return nil, handleMaxTimeMSError(err, find.MaxTimeMS, "find")
 	}
 	stats := explainExecutionSummary(returned, start)
-	stats.Set("nCandidatesRead", candidates)
+	reads.addTo(stats)
 	return stats, nil
 }
 

@@ -444,6 +444,56 @@ func TestExplainCandidatesRead(t *testing.T) {
 	}
 }
 
+// TestExplainSQLiteIndexesUsed checks indexes selected by the SQL statement that runs.
+func TestExplainSQLiteIndexesUsed(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) {
+		t.Skip("SQLite execution plans")
+	}
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertMany(ctx, []any{
+		bson.D{{"_id", "first"}, {"group", "a"}, {"value", 1}},
+		bson.D{{"_id", "second"}, {"group", "b"}, {"value", 2}},
+	})
+	require.NoError(t, err)
+	const index = "group hashed"
+	_, err = collection.Indexes().CreateOne(ctx, mongo.IndexModel{
+		Keys: bson.D{{"group", "hashed"}}, Options: options.Index().SetName(index),
+	})
+	require.NoError(t, err)
+
+	filter := bson.D{{"group", "a"}}
+	missing := bson.D{{"group", "missing"}}
+	for _, tc := range []struct {
+		name    string
+		command bson.D
+		indexes bson.A
+	}{
+		{name: "FindHashed", command: bson.D{{"find", collection.Name()}, {"filter", filter}}, indexes: bson.A{index}},
+		{name: "FindNoMatch", command: bson.D{{"find", collection.Name()}, {"filter", missing}}, indexes: bson.A{index}},
+		{name: "FindOrderedHashed", command: bson.D{{"find", collection.Name()}, {"filter", filter}, {"sort", bson.D{{"value", -1}}}}, indexes: bson.A{index}},
+		{name: "FindByID", command: bson.D{{"find", collection.Name()}, {"filter", bson.D{{"_id", "first"}}}}, indexes: bson.A{"_id_"}},
+		{name: "CountHashed", command: bson.D{{"count", collection.Name()}, {"query", filter}}, indexes: bson.A{index}},
+		{name: "DistinctHashed", command: bson.D{{"distinct", collection.Name()}, {"query", filter}, {"key", "value"}}, indexes: bson.A{index}},
+		{name: "FindResidual", command: bson.D{{"find", collection.Name()}, {"filter", bson.D{{"$expr", bson.D{{"$eq", bson.A{"$value", 1}}}}}}}, indexes: bson.A{}},
+		{name: "CountScalar", command: bson.D{{"count", collection.Name()}}},
+		{name: "FindMissing", command: bson.D{{"find", collection.Name() + "_missing"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var res struct {
+				Stats bson.M `bson:"executionStats"`
+			}
+			err := collection.Database().RunCommand(ctx, bson.D{{"explain", tc.command}, {"verbosity", "executionStats"}}).Decode(&res)
+			require.NoError(t, err)
+			if tc.indexes == nil {
+				require.NotContains(t, res.Stats, "indexesUsed")
+			} else {
+				require.Equal(t, tc.indexes, res.Stats["indexesUsed"])
+			}
+		})
+	}
+}
+
 // TestExplainAggregateExecutionStats covers complete read-only pipeline execution.
 func TestExplainAggregateExecutionStats(t *testing.T) {
 	t.Parallel()

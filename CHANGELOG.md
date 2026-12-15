@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Report SQLite indexes used by `find`, `count`, and `distinct` explain.**
+  Execution explain reports registered index names from the SQL statement
+  plan, including hashed indexes and reads that return no documents.
+  by @xet7. Thanks to xet7.
+
 - **Report candidates read by `find`, `count`, and `distinct` explain.**
   `nCandidatesRead` measures documents delivered by storage before the
   remaining query processing. A fast count reads zero candidate documents.

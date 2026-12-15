@@ -50,6 +50,9 @@ func newCollection(r *metadata.Registry, dbName, name string) backends.Collectio
 
 // Query implements backends.Collection interface.
 func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*backends.QueryResult, error) {
+	if params.PlanStats != nil {
+		params.PlanStats.IndexesUsed = nil
+	}
 	db := c.r.DatabaseGetExisting(ctx, c.dbName)
 	if db == nil {
 		return &backends.QueryResult{
@@ -154,7 +157,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 		if orderBy := orderByClause(params.OrderBy); orderBy != "" {
 			suffix := indexClause + whereClause + orderBy
 			var indexes []string
-			if tracker != nil {
+			if tracker != nil || params.PlanStats != nil {
 				indexes = sqlitePlanIndexes(ctx, db, meta, orderedRowIDQuery(meta.TableName, suffix), args)
 			}
 			iter, err := queryOrdered(ctx, db, meta.TableName, suffix, args, params.DecodeFields)
@@ -162,8 +165,11 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 				return nil, lazyerrors.Error(err)
 			}
 
-			if len(indexes) != 0 {
+			if tracker != nil && len(indexes) != 0 {
 				tracker(indexes)
+			}
+			if params.PlanStats != nil {
+				params.PlanStats.IndexesUsed = indexes
 			}
 
 			return &backends.QueryResult{Iter: iter, Ordered: true}, nil
@@ -185,7 +191,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 	}
 
 	var indexes []string
-	if tracker != nil {
+	if tracker != nil || params.PlanStats != nil {
 		indexes = sqlitePlanIndexes(ctx, db, meta, q, args)
 	}
 
@@ -216,8 +222,15 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 	}
 
 	var result types.DocumentsIterator = iter
-	if len(indexes) != 0 {
-		result = &indexUsageIterator{DocumentsIterator: iter, record: func() { tracker(indexes) }}
+	if indexes != nil && (params.PlanStats != nil || len(indexes) != 0 && tracker != nil) {
+		result = &indexUsageIterator{DocumentsIterator: iter, record: func() {
+			if params.PlanStats != nil {
+				params.PlanStats.IndexesUsed = indexes
+			}
+			if tracker != nil && len(indexes) != 0 {
+				tracker(indexes)
+			}
+		}}
 	}
 
 	res := &backends.QueryResult{Iter: result, CollectionScanned: params.MeasureCollectionScan}

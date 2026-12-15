@@ -84,7 +84,7 @@ type countExecution struct {
 }
 
 // executeCount applies the same filter, skip, and limit for count and explain.
-func (h *Handler) executeCount(ctx context.Context, c backends.Collection, params *common.CountParams, candidates *int64) (countExecution, error) {
+func (h *Handler) executeCount(ctx context.Context, c backends.Collection, params *common.CountParams, reads *explainReadStats) (countExecution, error) {
 	var stats countExecution
 	if !h.DisablePushdown && matchesAll(params.Filter) {
 		res, err := c.CountAll(ctx, new(backends.CountAllParams))
@@ -106,6 +106,11 @@ func (h *Handler) executeCount(ctx context.Context, c backends.Collection, param
 	}
 	if !h.DisablePushdown {
 		qp.Filter = params.Filter
+	}
+	var candidates *int64
+	if reads != nil {
+		qp.PlanStats = &reads.plan
+		candidates = &reads.candidates
 	}
 	res, err := c.Query(ctx, qp)
 	if err != nil {

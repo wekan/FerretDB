@@ -76,6 +76,9 @@ func CollectionContract(c Collection) Collection {
 
 // QueryParams represents the parameters of Collection.Query method.
 type QueryParams struct {
+	// PlanStats optionally receives plan information for the read that executes.
+	PlanStats *QueryPlanStats
+
 	// MeasureCollectionScan reports whether an unfiltered foreign read opened a collection.
 	MeasureCollectionScan bool
 
@@ -103,6 +106,13 @@ type QueryParams struct {
 	// backend MAY apply; Sort above is the one it must. A backend that applies it
 	// says so in QueryResult.Ordered.
 	OrderBy *types.Document
+}
+
+// QueryPlanStats describes the storage plan used for a query.
+type QueryPlanStats struct {
+	// IndexesUsed contains registered index names. Nil means the backend
+	// did not report index information for an executed statement.
+	IndexesUsed []string
 }
 
 // QueryResult represents the results of Collection.Query method.

@@ -46,7 +46,7 @@ func sqlitePlanIndexes(ctx context.Context, db *fsql.DB, meta *metadata.Collecti
 	}
 	defer rows.Close()
 	seen := make(map[string]bool)
-	var indexes []string
+	indexes := make([]string, 0)
 	for rows.Next() {
 		var id, parent, unused int
 		var detail string
