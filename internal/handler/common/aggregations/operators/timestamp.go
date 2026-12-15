@@ -56,7 +56,7 @@ func (o *timestampPart) Process(doc *types.Document) (any, error) {
 		if o.name == "$tsSecond" {
 			return value.Time().Unix(), nil
 		}
-		return int64(uint32(value)), nil
+		return int64(value.Increment()), nil
 	default:
 		code := handlererrors.ErrorCode(5687301)
 		if o.name == "$tsIncrement" {

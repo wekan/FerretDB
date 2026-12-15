@@ -228,8 +228,8 @@ func TestPrepareWhereClause(t *testing.T) {
 	}
 	// The array is read from the column by path, not as the text of ->, which would
 	// render the whole array as JSON text for json_each to parse again.
-	elemMatch := func(field string, conditions ...string) string {
-		arrayArgs := fmt.Sprintf(`%s, '$."%s"'`, metadata.DefaultColumn, field)
+	elemMatch := func(conditions ...string) string {
+		arrayArgs := metadata.DefaultColumn + ", ?"
 		return fmt.Sprintf(
 			`(json_type(%[1]s) = 'array' AND EXISTS (`+
 				`SELECT 1 FROM json_each(%[1]s) AS element `+
@@ -450,11 +450,11 @@ func TestPrepareWhereClause(t *testing.T) {
 			filter: must.NotFail(types.NewDocument("members", must.NotFail(types.NewDocument(
 				"$elemMatch", must.NotFail(types.NewDocument("userId", "u1", "isActive", true)),
 			)))),
-			expectWhere: ` WHERE ` + elemMatch("members",
+			expectWhere: ` WHERE ` + elemMatch(
 				`((CASE WHEN element.type = 'object' THEN element.value->'userId' END) = ? OR ((CASE WHEN element.type = 'object' THEN element.value->'userId' END) >= '[' AND (CASE WHEN element.type = 'object' THEN element.value->'userId' END) < '\'))`,
 				`((CASE WHEN element.type = 'object' THEN element.value->'isActive' END) = ? OR ((CASE WHEN element.type = 'object' THEN element.value->'isActive' END) >= '[' AND (CASE WHEN element.type = 'object' THEN element.value->'isActive' END) < '\'))`,
 			),
-			expectArgs: []any{`"u1"`, `true`},
+			expectArgs: []any{`$."members"`, `$."members"`, `"u1"`, `true`},
 		},
 		"ElemMatchInPushed": {
 			filter: must.NotFail(types.NewDocument("teams", must.NotFail(types.NewDocument(
@@ -463,11 +463,11 @@ func TestPrepareWhereClause(t *testing.T) {
 					"isActive", true,
 				)),
 			)))),
-			expectWhere: ` WHERE ` + elemMatch("teams",
+			expectWhere: ` WHERE ` + elemMatch(
 				`((CASE WHEN element.type = 'object' THEN element.value->'teamId' END) IN (?, ?) OR ((CASE WHEN element.type = 'object' THEN element.value->'teamId' END) >= '[' AND (CASE WHEN element.type = 'object' THEN element.value->'teamId' END) < '\'))`,
 				`((CASE WHEN element.type = 'object' THEN element.value->'isActive' END) = ? OR ((CASE WHEN element.type = 'object' THEN element.value->'isActive' END) >= '[' AND (CASE WHEN element.type = 'object' THEN element.value->'isActive' END) < '\'))`,
 			),
-			expectArgs: []any{`"t1"`, `"t2"`, `true`},
+			expectArgs: []any{`$."teams"`, `$."teams"`, `"t1"`, `"t2"`, `true`},
 		},
 		"ElemMatchUnsupportedInnerConditionStaysInGo": {
 			filter: must.NotFail(types.NewDocument("members", must.NotFail(types.NewDocument(

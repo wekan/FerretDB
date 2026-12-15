@@ -107,7 +107,7 @@ func (a *arraySelection) accumulate(iter types.DocumentsIterator, group *types.D
 	if ranked {
 		return operators.RankArrayValues(values, n, a.name == "$maxN"), nil
 	}
-	count := int(min(n, int64(len(values))))
+	count := operators.BoundedArrayCount(n, len(values))
 	if a.name == "$lastN" {
 		values = values[len(values)-count:]
 	} else {

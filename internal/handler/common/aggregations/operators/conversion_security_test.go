@@ -31,6 +31,40 @@ func TestConversionBounds(t *testing.T) {
 
 	doc := types.MakeDocument(0)
 
+	t.Run("SelectionBounds", func(t *testing.T) {
+		assert.Equal(t, 0, BoundedArrayCount(math.MinInt64, 3))
+		assert.Equal(t, 2, BoundedArrayCount(2, 3))
+		assert.Equal(t, 3, BoundedArrayCount(math.MaxInt64, 3))
+		assert.Equal(t, 0, BoundedArrayCount(math.MaxInt64, 0))
+		values := []any{int32(2), int32(1)}
+		assert.Equal(t, 2, RankArrayValues(values, math.MaxInt64, true).Len())
+	})
+
+	t.Run("UnsignedTimestampIncrement", func(t *testing.T) {
+		for _, counter := range []uint32{0, 1, math.MaxUint32} {
+			value := types.Timestamp(0xffffffff00000000 | uint64(counter))
+			op := timestampPart{name: "$tsIncrement", arg: value}
+			got, err := op.Process(doc)
+			require.NoError(t, err)
+			assert.Equal(t, int64(counter), got)
+			text, err := coerceExpressionString(value)
+			require.NoError(t, err)
+			assert.Equal(t, value.Time().Local().Format("Jan _2 15:04:05")+":"+strconv.FormatUint(uint64(counter), 10), text)
+		}
+	})
+
+	t.Run("SubstringByteBoundaries", func(t *testing.T) {
+		for _, length := range []int64{-1, math.MaxInt64} {
+			got, err := substrBytes("aé", 1, length)
+			require.NoError(t, err)
+			assert.Equal(t, "é", got)
+		}
+		_, err := substrBytes("aé", 1, 1)
+		require.Error(t, err)
+		_, err = substrBytes("aé", 2, 1)
+		require.Error(t, err)
+	})
+
 	t.Run("SubstringLargeBounds", func(t *testing.T) {
 		op, err := newSubstrBytesOp("abc", int64(math.MaxInt64), int64(math.MaxInt64))
 		require.NoError(t, err)

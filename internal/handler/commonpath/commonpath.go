@@ -17,6 +17,7 @@ package commonpath
 
 import (
 	"errors"
+	"math"
 	"strconv"
 
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -105,7 +106,7 @@ func FindValues(doc *types.Document, path types.Path, opts *FindValuesOpts) ([]a
 							continue
 						}
 					} else if index, err := strconv.ParseUint(e, 10, 64); err == nil && strconv.FormatUint(index, 10) == e {
-						if index < uint64(next.Len()) {
+						if index <= math.MaxInt && index < uint64(next.Len()) {
 							res, err := next.Get(int(index))
 							if err != nil {
 								return nil, lazyerrors.Error(err)

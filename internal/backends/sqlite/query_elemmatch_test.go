@@ -84,12 +84,16 @@ func TestElemMatchReadsTheColumnAndFindsTheSameRows(t *testing.T) {
 
 		// The old form: the array as the text of ->.
 		oldWhere := strings.NewReplacer(
-			fmt.Sprintf(`json_type(%s, '$."%s"')`, metadata.DefaultColumn, field), fmt.Sprintf(`json_type(%s->%q)`, metadata.DefaultColumn, field),
-			fmt.Sprintf(`json_each(%s, '$."%s"')`, metadata.DefaultColumn, field), fmt.Sprintf(`json_each(%s->%q)`, metadata.DefaultColumn, field),
+			fmt.Sprintf(`json_type(%s, ?)`, metadata.DefaultColumn), fmt.Sprintf(`json_type(%s->%q)`, metadata.DefaultColumn, field),
+			fmt.Sprintf(`json_each(%s, ?)`, metadata.DefaultColumn), fmt.Sprintf(`json_each(%s->%q)`, metadata.DefaultColumn, field),
 		).Replace(where)
 		require.NotEqual(t, where, oldWhere, "the new form is in the clause")
 
-		assert.Equal(t, ids(oldWhere, args), ids(where, args), field)
+		require.Len(t, args, 4)
+		path := fmt.Sprintf(`$."%s"`, field)
+		assert.Equal(t, []any{path, path}, args[:2])
+		assert.NotContains(t, where, path)
+		assert.Equal(t, ids(oldWhere, args[2:]), ids(where, args), field)
 		assert.NotEmpty(t, ids(where, args), field)
 	}
 

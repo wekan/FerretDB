@@ -130,7 +130,7 @@ func (o *arrayRank) Process(doc *types.Document) (any, error) {
 		values[i] = must.NotFail(arr.Get(i))
 	}
 	slices.SortStableFunc(values, o.compare)
-	count := int(min(n, int64(len(values))))
+	count := BoundedArrayCount(n, len(values))
 	if o.bottom {
 		values = values[len(values)-count:]
 	} else {

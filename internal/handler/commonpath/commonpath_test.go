@@ -223,3 +223,21 @@ func TestFindValues(t *testing.T) {
 		}
 	})
 }
+
+func TestCanonicalArrayIndexBounds(t *testing.T) {
+	t.Parallel()
+	const huge = "18446744073709551615"
+	child := must.NotFail(types.NewDocument(huge, "field"))
+	doc := must.NotFail(types.NewDocument("a", must.NotFail(types.NewArray(child))))
+	opts := &FindValuesOpts{FindArrayIndex: true, FindArrayDocuments: true, ArrayIndexMode: ArrayIndexOnly}
+	got, err := FindValues(doc, types.NewStaticPath("a", huge), opts)
+	require.NoError(t, err)
+	require.Empty(t, got)
+	got, err = FindValues(doc, types.NewStaticPath("a", "0"), opts)
+	require.NoError(t, err)
+	require.Equal(t, []any{child}, got)
+	opts.ArrayIndexMode = ArrayIndexAndDocuments
+	got, err = FindValues(doc, types.NewStaticPath("a", huge), opts)
+	require.NoError(t, err)
+	require.Equal(t, []any{"field"}, got)
+}

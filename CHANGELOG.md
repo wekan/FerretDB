@@ -7,6 +7,11 @@
 - Support Decimal128 angle conversion in `$degreesToRadians` and
   `$radiansToDegrees`.
 
+- Bind SQLite JSON paths as query parameters for `$elemMatch`. Check
+  array counts and indexes before conversion, keep byte offsets in
+  64-bit arithmetic, and extract the BSON timestamp increment explicitly.
+  These changes address CodeQL reports 49 through 58.
+
 - Include Decimal128 pairs in windowed population and sample covariance,
   preserving decimal precision in finite inputs and results.
 

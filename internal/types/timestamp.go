@@ -16,6 +16,7 @@ package types
 
 import (
 	"log/slog"
+	"math"
 	"sync/atomic"
 	"time"
 )
@@ -44,6 +45,11 @@ func NextTimestamp(t time.Time) Timestamp {
 func (ts Timestamp) Time() time.Time {
 	sec := int64(ts >> 32)
 	return time.Unix(sec, 0).UTC()
+}
+
+// Increment returns the low 32 bits of the BSON timestamp.
+func (ts Timestamp) Increment() uint32 {
+	return uint32(ts & math.MaxUint32)
 }
 
 // Signed returns the timestamp as a signed value.

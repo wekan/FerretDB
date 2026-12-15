@@ -19,6 +19,7 @@ import (
 	"hash/fnv"
 	"math"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -863,7 +864,10 @@ func elemMatchCondition(expr string, doc *types.Document) (string, []any, bool) 
 	// visible-boards query from 26 to 16 ms, with the same rows.
 	arrayArgs := expr
 	if m := simpleFieldExpr.FindStringSubmatch(expr); m != nil {
-		arrayArgs = fmt.Sprintf(`%s, '$."%s"'`, metadata.DefaultColumn, m[1])
+		// json_type and json_each each consume a path before the predicates.
+		path := "$." + strconv.Quote(m[1])
+		arrayArgs = metadata.DefaultColumn + ", ?"
+		args = append([]any{path, path}, args...)
 	}
 
 	return fmt.Sprintf(

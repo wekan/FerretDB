@@ -190,7 +190,7 @@ func coerceExpressionString(value any) (string, error) {
 	case time.Time:
 		return value.UTC().Format(isoDateLayout), nil
 	case types.Timestamp:
-		return fmt.Sprintf("%s:%d", value.Time().Local().Format("Jan _2 15:04:05"), uint32(value)), nil
+		return fmt.Sprintf("%s:%d", value.Time().Local().Format("Jan _2 15:04:05"), value.Increment()), nil
 	default:
 		return "", handlererrors.NewCommandErrorMsg(handlererrors.ErrorCode(16007),
 			fmt.Sprintf("can't convert from BSON type %s to String", handlerparams.AliasFromType(value)))
@@ -452,21 +452,20 @@ func substrCodePointBound(value any, name string, typeCode, rangeCode handlererr
 }
 
 func substrBytes(s string, start, length int64) (string, error) {
-	if start >= int64(len(s)) {
+	end := int64(len(s))
+	if start < 0 || start >= end {
 		return "", nil
 	}
-	begin := int(start)
-	end := len(s)
-	if length >= 0 && length < int64(end-begin) {
-		end = begin + int(length)
+	if length >= 0 && length < end-start {
+		end = start + length
 	}
-	if isUTF8Continuation(s[begin]) {
+	if isUTF8Continuation(s[start]) {
 		return "", handlererrors.NewCommandErrorMsg(28656, "$substrBytes:  Invalid range, starting index is a UTF-8 continuation byte.")
 	}
-	if end < len(s) && isUTF8Continuation(s[end]) {
+	if end < int64(len(s)) && isUTF8Continuation(s[end]) {
 		return "", handlererrors.NewCommandErrorMsg(28657, "$substrBytes:  Invalid range, ending index is in the middle of a UTF-8 character.")
 	}
-	return s[begin:end], nil
+	return s[start:end], nil
 }
 
 // isUTF8Continuation reports whether b begins with the UTF-8 continuation prefix.

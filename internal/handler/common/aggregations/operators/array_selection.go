@@ -16,6 +16,7 @@ package operators
 
 import (
 	"fmt"
+	"math"
 	"slices"
 
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
@@ -66,6 +67,18 @@ func ArraySelectionCount(name string, rawN any) (int64, error) {
 	return n, nil
 }
 
+// BoundedArrayCount limits an evaluated count to the available elements
+// before converting to the platform's slice index type.
+func BoundedArrayCount(n int64, available int) int {
+	if n <= 0 {
+		return 0
+	}
+	if n > math.MaxInt {
+		return available
+	}
+	return min(int(n), available)
+}
+
 func (o *arraySelection) Process(doc *types.Document) (any, error) {
 	if doc == nil {
 		return types.Null, nil // The group and $expr validators pass no input document.
@@ -90,7 +103,7 @@ func (o *arraySelection) Process(doc *types.Document) (any, error) {
 			fmt.Sprintf("%s requires an array 'input', got %s", o.name, handlerparams.AliasFromType(value)), o.name)
 	}
 
-	count := int(min(n, int64(input.Len())))
+	count := BoundedArrayCount(n, input.Len())
 	switch o.name {
 	case "$firstN", "$lastN":
 		start := 0
@@ -124,7 +137,7 @@ func RankArrayValues(values []any, n int64, largest bool) *types.Array {
 		}
 		return order
 	})
-	count := int(min(n, int64(len(values))))
+	count := BoundedArrayCount(n, len(values))
 	res := types.MakeArray(count)
 	res.Append(values[:count]...)
 	return res
