@@ -125,3 +125,36 @@ func TestAggregateFill(t *testing.T) {
 		}
 	})
 }
+
+func TestAggregateFillPartitionKeys(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertMany(ctx, []any{
+		bson.M{"_id": 1, "note": "missing"},
+		bson.M{"_id": 2, "tenant": bson.M{"region": nil}, "note": "null"},
+		bson.M{"_id": 3},
+		bson.M{"_id": 4, "tenant": bson.M{"region": nil}},
+		bson.M{"_id": 5, "tenant": bson.A{bson.M{"region": "east"}}, "note": "east"},
+		bson.M{"_id": 6, "tenant": bson.A{bson.M{"region": "west"}}},
+	})
+	require.NoError(t, err)
+
+	for name, spec := range map[string]bson.M{
+		"fields":     {"partitionByFields": bson.A{"tenant.region"}},
+		"expression": {"partitionBy": bson.M{"region": "$tenant.region"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			spec["sortBy"] = bson.M{"_id": 1}
+			spec["output"] = bson.M{"note": bson.M{"method": "locf"}}
+			cursor, err := collection.Aggregate(ctx, []bson.M{{"$fill": spec}, {"$sort": bson.M{"_id": 1}}})
+			require.NoError(t, err)
+			var rows []bson.M
+			require.NoError(t, cursor.All(ctx, &rows))
+			require.Len(t, rows, 6)
+			require.Equal(t, "missing", rows[2]["note"])
+			require.Equal(t, "null", rows[3]["note"])
+			require.Contains(t, rows[5], "note")
+			require.Nil(t, rows[5]["note"])
+		})
+	}
+}

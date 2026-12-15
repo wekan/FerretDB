@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Distinguish missing fields from explicit nulls in object-valued `$fill`
+  partition keys. Resolve dotted partition fields through arrays.
+
 - Preserve input order for value-only `$fill` stages and skip per-document evaluation
   of unused partition expressions.
 

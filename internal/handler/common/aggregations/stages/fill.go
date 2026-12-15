@@ -21,18 +21,18 @@ import (
 
 	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
 )
 
 type fill struct {
-	partitionBy     any
-	partitionFields []types.Path
-	sortBy          *types.Document
-	methods         []fillOutput
-	values          []fillOutput
-	linear          bool
+	partitionBy any
+	sortBy      *types.Document
+	methods     []fillOutput
+	values      []fillOutput
+	linear      bool
 }
 
 type fillOutput struct {
@@ -67,6 +67,7 @@ func newFill(stage *types.Document) (aggregations.Stage, error) {
 		if err != nil {
 			return nil, err
 		}
+		key := types.MakeDocument(fields.Len())
 		for i := 0; i < fields.Len(); i++ {
 			value, _ := fields.Get(i)
 			field, ok := value.(string)
@@ -77,8 +78,9 @@ func newFill(stage *types.Document) (aggregations.Stage, error) {
 			if err != nil {
 				return nil, err
 			}
-			f.partitionFields = append(f.partitionFields, path)
+			setFillPartitionField(key, path.Slice(), "$"+field)
 		}
+		f.partitionBy = key
 	}
 
 	if spec.Has("sortBy") {
@@ -147,25 +149,29 @@ func fillPath(field string) (types.Path, error) {
 	return path, nil
 }
 
-func (f *fill) partitionKey(doc *types.Document) (any, error) {
-	if f.partitionBy != nil {
-		key, found, err := evaluateExpressionValue(f.partitionBy, doc)
-		if err != nil {
-			return nil, err
-		}
-		if found {
-			return key, nil
-		}
-		return types.Null, nil
+// setFillPartitionField builds the nested key expression for partitionByFields.
+func setFillPartitionField(key *types.Document, path []string, expression string) {
+	field := path[0]
+	if len(path) == 1 {
+		key.Set(field, expression)
+		return
 	}
-	if len(f.partitionFields) == 0 {
-		return types.Null, nil
+	value, _ := key.Get(field)
+	child, ok := value.(*types.Document)
+	if !ok {
+		child = types.MakeDocument(1)
+		key.Set(field, child)
 	}
+	setFillPartitionField(child, path[1:], expression)
+}
 
-	key := types.MakeArray(len(f.partitionFields))
-	for _, path := range f.partitionFields {
-		value := fillField(doc, path)
-		key.Append(value)
+func (f *fill) partitionKey(doc *types.Document) (any, error) {
+	key, err := operators.EvaluateExpressionPreservingMissing(f.partitionBy, doc)
+	if err != nil {
+		return nil, processGroupStageError(err)
+	}
+	if key == nil {
+		return types.Null, nil
 	}
 	return key, nil
 }
