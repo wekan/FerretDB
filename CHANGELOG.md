@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Persist SQLite time-series bucket summaries.** Keep time bounds,
+  measurement counts, and stored bytes current through mutations. Use the
+  persisted summaries for collection-wide expiration.
+  by @xet7. Thanks to xet7.
+
 - **Support partial TTL indexes on SQLite time-series collections.** Use a
   metadata filter and a time key to set shorter retention for selected
   series, including collections without a general retention interval.

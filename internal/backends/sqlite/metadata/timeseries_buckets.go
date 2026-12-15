@@ -52,8 +52,9 @@ func EnsureTimeSeriesBucketAssignment(ctx context.Context, tx *fsql.Tx, table st
 	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'trigger' AND name = ?)", trigger).Scan(&installed); err != nil {
 		return err
 	}
+	keys := newTimeSeriesBucketKeys(opts)
 	if installed {
-		return nil
+		return ensureTimeSeriesBucketCatalog(ctx, tx, table, keys)
 	}
 
 	tableID := journalIdentifier(table)
@@ -74,7 +75,6 @@ func EnsureTimeSeriesBucketAssignment(ctx context.Context, tx *fsql.Tx, table st
 		}
 	}
 
-	keys := newTimeSeriesBucketKeys(opts)
 	q := fmt.Sprintf("CREATE INDEX IF NOT EXISTS %s ON %s (%s%s, %s)",
 		journalIdentifier(table+"__ferretdb_bucket_members"), tableID, timeSeriesBucketStart, keys.metadata, timeSeriesBucketID)
 	if _, err := tx.ExecContext(ctx, q); err != nil {
@@ -115,6 +115,8 @@ func EnsureTimeSeriesBucketAssignment(ctx context.Context, tx *fsql.Tx, table st
 	END`, journalIdentifier(trigger), tableID, timeSeriesBucketStart, timeSeriesBucketID,
 		timestamp, opts.BucketMaxSpanSeconds*1000, conditions, timeSeriesBucketLimit, rounded, RecordIDColumn, sizeLimits)
 
-	_, err := tx.ExecContext(ctx, q)
-	return err
+	if _, err := tx.ExecContext(ctx, q); err != nil {
+		return err
+	}
+	return ensureTimeSeriesBucketCatalog(ctx, tx, table, keys)
 }

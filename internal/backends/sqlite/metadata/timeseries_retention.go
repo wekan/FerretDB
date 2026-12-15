@@ -93,9 +93,16 @@ func expireTimeSeriesPolicy(
 		if err := EnsureTimeSeriesBucketAssignment(ctx, tx, c.TableName, opts); err != nil {
 			return err
 		}
-		current := keys
-		current.partition = timeSeriesBucketID + keys.metadata
-		if err := remove(expireBucketsSQL(table, current, filter+" AND "+timeSeriesBucketID+" IS NOT NULL", ""), cutoff.UnixMilli()); err != nil {
+		var q string
+		if filter == "" {
+			q = fmt.Sprintf("DELETE FROM %s WHERE %s IN (SELECT id FROM %s WHERE latest <= ?)",
+				table, timeSeriesBucketID, timeSeriesBucketCatalog(c.TableName))
+		} else {
+			current := keys
+			current.partition = timeSeriesBucketID + keys.metadata
+			q = expireBucketsSQL(table, current, filter+" AND "+timeSeriesBucketID+" IS NOT NULL", "")
+		}
+		if err := remove(q, cutoff.UnixMilli()); err != nil {
 			return err
 		}
 	}

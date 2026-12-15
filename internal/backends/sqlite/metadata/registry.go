@@ -849,6 +849,11 @@ func (r *Registry) collectionDrop(ctx context.Context, dbName, collectionName st
 		if _, err := tx.ExecContext(ctx, q); err != nil {
 			return err
 		}
+		if c.TimeSeries() {
+			if _, err := tx.ExecContext(ctx, "DROP TABLE IF EXISTS "+timeSeriesBucketCatalog(c.TableName)); err != nil {
+				return err
+			}
+		}
 		change := backends.CollectionChange{Operation: "drop", Name: collectionName, UUID: c.Settings.UUID}
 		if _, err := retireCollectionJournal(ctx, tx, dbName, c, change); err != nil {
 			return err

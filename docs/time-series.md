@@ -39,6 +39,9 @@ db.temperature.find({ sensor: "roof", measuredAt: { $gte: ISODate("2026-01-01T00
   measurements. These sizes use SQLite storage bytes. Older measurements
   written before assignment was available keep the maximum-span grace period.
   Cleanup runs on the configured TTL interval.
+- SQLite persists each assigned bucket's start, time bounds, measurement
+  count, and stored byte count. These summaries are kept in step with
+  measurement writes and used for collection-wide expiration.
 - SQLite continues to store measurement documents individually. Physical
   bucket documents and MongoDB's `system.buckets` namespaces are pending.
 

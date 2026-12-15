@@ -84,8 +84,8 @@ newest push, and the platforms each test image publishes from its registry.
   through role-based privileges and implement persistent `$listSessions`.
 - **Time-series collections:** add time-aware bucket storage and physical
   bucket namespaces, MongoDB-compatible columnar size accounting, and
-  remaining partial TTL filter operators. SQLite uses its stored bytes for size-based rollover in fixed
-  windows and named granularities. Verify remaining index and query
+  remaining partial TTL filter operators. SQLite stores bucket summaries and uses stored bytes for size-based rollover
+  in fixed windows and named granularities. Verify remaining index and query
   behavior against MongoDB and extend support beyond SQLite.
 - **Multi-document transactions:** bind logical sessions to backend
   transactions. Cover commit, abort, isolation, retries and failure recovery

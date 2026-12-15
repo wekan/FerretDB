@@ -235,6 +235,11 @@ func TestTimeSeriesOverlappingBucketAssignment(t *testing.T) {
 
 	// A pre-upgrade collection has no bucket column, trigger, or index.
 	for _, sql := range []string{
+		"DROP TRIGGER " + journalIdentifier(collection.TableName+"__ferretdb_bucket_catalog_assign"),
+		"DROP TRIGGER " + journalIdentifier(collection.TableName+"__ferretdb_bucket_catalog_delete"),
+		"DROP TRIGGER " + journalIdentifier(collection.TableName+"__ferretdb_bucket_catalog_update"),
+		"DROP INDEX " + journalIdentifier(collection.TableName+"__ferretdb_bucket_catalog_members"),
+		"DROP TABLE " + timeSeriesBucketCatalog(collection.TableName),
 		"DROP TRIGGER " + journalIdentifier(collection.TableName+"__ferretdb_bucket_assign_bytes"),
 		"DROP INDEX " + journalIdentifier(collection.TableName+"__ferretdb_bucket_members"),
 		"ALTER TABLE " + table + " DROP COLUMN " + timeSeriesBucketID,
@@ -374,6 +379,75 @@ func TestTimeSeriesBucketByteRollover(t *testing.T) {
 			require.EqualValues(t, tc.firstSize, deleted)
 		})
 	}
+}
+
+func TestTimeSeriesBucketCatalogLifecycle(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Ctx(t)
+	uri := testutil.TestSQLiteURI(t, "")
+	sp, err := state.NewProvider("")
+	require.NoError(t, err)
+	dbName := testutil.DatabaseName(t)
+	const name = "measurements"
+
+	var table, catalog string
+	func() {
+		r, err := NewRegistry(uri, 10, testutil.Logger(t), sp)
+		require.NoError(t, err)
+		defer r.Close()
+		_, err = r.CollectionCreate(ctx, &CollectionCreateParams{
+			DBName: dbName, Name: name,
+			TimeSeries: backends.TimeSeriesOptions{TimeField: "t", BucketMaxSpanSeconds: 60, BucketRoundingSeconds: 60},
+		})
+		require.NoError(t, err)
+		collection := mustCollectionGet(t, ctx, r, dbName, name)
+		table = journalIdentifier(collection.TableName)
+		catalog = timeSeriesBucketCatalog(collection.TableName)
+		db := r.DatabaseGetExisting(ctx, dbName)
+		q := fmt.Sprintf("INSERT INTO %s (%s) VALUES (jsonb(?)), (jsonb(?)), (jsonb(?))", table, DefaultColumn)
+		_, err = db.ExecContext(ctx, q, `{"t":1000}`, `{"t":2000}`, `{"t":3000}`)
+		require.NoError(t, err)
+	}()
+
+	r, err := NewRegistry(uri, 10, testutil.Logger(t), sp)
+	require.NoError(t, err)
+	t.Cleanup(r.Close)
+	db := r.DatabaseGetExisting(ctx, dbName)
+	check := func(wantCount, wantEarliest, wantLatest int64) {
+		t.Helper()
+		var count, earliest, latest, bytes, actualBytes, start int64
+		q := "SELECT measurements, earliest, latest, bytes, start FROM " + catalog
+		require.NoError(t, db.QueryRowContext(ctx, q).Scan(&count, &earliest, &latest, &bytes, &start))
+		q = fmt.Sprintf("SELECT sum(length(CAST(%s AS BLOB))) FROM %s", DefaultColumn, table)
+		require.NoError(t, db.QueryRowContext(ctx, q).Scan(&actualBytes))
+		require.Equal(t, wantCount, count)
+		require.Equal(t, wantEarliest, earliest)
+		require.Equal(t, wantLatest, latest)
+		require.Equal(t, actualBytes, bytes)
+		require.Zero(t, start)
+	}
+	check(3, 1000, 3000)
+
+	_, err = db.ExecContext(ctx, fmt.Sprintf("DELETE FROM %s WHERE %s = 1", table, RecordIDColumn))
+	require.NoError(t, err)
+	check(2, 2000, 3000)
+
+	q := fmt.Sprintf("UPDATE %s SET %s = jsonb(?) WHERE %s = 3", table, DefaultColumn, RecordIDColumn)
+	_, err = db.ExecContext(ctx, q, `{"t":2500,"sensor":"expanded metadata"}`)
+	require.NoError(t, err)
+	check(2, 2000, 2500)
+
+	deleted, err := r.ExpireTimeSeries(ctx, dbName, name, time.UnixMilli(2500))
+	require.NoError(t, err)
+	require.EqualValues(t, 2, deleted)
+	var count int64
+	require.NoError(t, db.QueryRowContext(ctx, "SELECT count(*) FROM "+catalog).Scan(&count))
+	require.Zero(t, count)
+
+	dropped, err := r.CollectionDrop(ctx, dbName, name)
+	require.NoError(t, err)
+	require.True(t, dropped)
+	require.ErrorContains(t, db.QueryRowContext(ctx, "SELECT count(*) FROM "+catalog).Scan(&count), "no such table")
 }
 
 func TestDiscoverCommittedDatabaseFiles(t *testing.T) {
