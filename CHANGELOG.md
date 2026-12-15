@@ -13,6 +13,13 @@
 
 ### New Features 🎉
 
+- **Use `$firstN`, `$lastN`, `$minN` and `$maxN` as accumulators.**
+  They work in `$group`, `$bucket`, `$bucketAuto` and in document-based
+  `$setWindowFields` windows. A group can derive `n` from its document key.
+  Window outputs read the original input fields even when a sibling output
+  overwrites them.
+  by @xet7. Thanks to xet7.
+
 - **Select array elements with `$firstN`, `$lastN`, `$minN` and `$maxN`.**
   The expression forms work in aggregation and update pipelines and accept
   an expression for the element count.

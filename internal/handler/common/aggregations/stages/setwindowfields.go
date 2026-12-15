@@ -23,6 +23,7 @@ import (
 	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators/accumulators"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -53,11 +54,12 @@ type setWindowFields struct {
 
 // windowOutput represents a single field computed by a window operator.
 type windowOutput struct {
-	field  string
-	op     string
-	input  any         // operand expression for accumulators
-	shift  *shiftSpec  // set only when op is $shift
-	window *windowSpec // nil means the default (full partition) window
+	field     string
+	op        string
+	input     any // operand expression for accumulators
+	selection accumulators.Accumulator
+	shift     *shiftSpec  // set only when op is $shift
+	window    *windowSpec // nil means the default (full partition) window
 	// needsSort is true for operators that require a sortBy.
 	needsSort bool
 	// isRankKind is true for $rank/$denseRank/$documentNumber.
@@ -115,8 +117,6 @@ var deferredWindowOperators = map[string]struct{}{
 	"$covarianceSamp": {},
 	"$linearFill":     {},
 	"$locf":           {},
-	"$minN":           {},
-	"$maxN":           {},
 	"$median":         {},
 	"$percentile":     {},
 	"$top":            {},
@@ -285,6 +285,17 @@ func parseWindowOutput(field string, v any) (*windowOutput, error) {
 	case isRankOperator(opName):
 		out.needsSort = true
 		out.isRankKind = true
+
+	case opName == "$firstN" || opName == "$lastN" || opName == "$minN" || opName == "$maxN":
+		selection, err := accumulators.NewWindowArraySelection(opName, opValue)
+		if err != nil {
+			return nil, err
+		}
+		window, err := parseWindow(windowDoc)
+		if err != nil {
+			return nil, err
+		}
+		out.selection, out.window = selection, window
 
 	case isAccumulatorWindowOperator(opName):
 		out.input = opValue
@@ -538,28 +549,40 @@ func partitionDocuments(docs []*types.Document, keyFor func(*types.Document) (an
 // computePartition computes all output fields for a single sorted partition and sets
 // them on the documents.
 func (s *setWindowFields) computePartition(part []*types.Document) error {
+	// Every output reads the original partition, even if a sibling output
+	// overwrites a field referenced by the window.
+	outputs := make([]*types.Document, len(part))
+	for i := range outputs {
+		outputs[i] = types.MakeDocument(len(s.output))
+	}
 	for _, out := range s.output {
 		switch {
 		case out.isRankKind:
-			s.computeRank(part, out)
+			s.computeRank(part, outputs, out)
 
 		case out.op == "$shift":
-			if err := s.computeShift(part, out); err != nil {
+			if err := s.computeShift(part, outputs, out); err != nil {
 				return err
 			}
 
 		default:
-			if err := s.computeAccumulator(part, out); err != nil {
+			if err := s.computeAccumulator(part, outputs, out); err != nil {
 				return err
 			}
 		}
 	}
 
+	for i, doc := range part {
+		for _, field := range outputs[i].Keys() {
+			value, _ := outputs[i].Get(field)
+			doc.Set(field, value)
+		}
+	}
 	return nil
 }
 
 // computeRank computes $rank, $denseRank and $documentNumber for a sorted partition.
-func (s *setWindowFields) computeRank(part []*types.Document, out windowOutput) {
+func (s *setWindowFields) computeRank(part, outputs []*types.Document, out windowOutput) {
 	sortKeys := s.sortBy.Keys()
 
 	var rank, dense int32
@@ -573,14 +596,14 @@ func (s *setWindowFields) computeRank(part []*types.Document, out windowOutput) 
 
 		switch out.op {
 		case "$documentNumber":
-			doc.Set(out.field, int32(i+1))
+			outputs[i].Set(out.field, int32(i+1))
 
 		case "$rank":
 			if i == 0 || !tie {
 				rank = int32(i + 1)
 			}
 
-			doc.Set(out.field, rank)
+			outputs[i].Set(out.field, rank)
 
 		case "$denseRank":
 			if i == 0 {
@@ -589,13 +612,13 @@ func (s *setWindowFields) computeRank(part []*types.Document, out windowOutput) 
 				dense++
 			}
 
-			doc.Set(out.field, dense)
+			outputs[i].Set(out.field, dense)
 		}
 	}
 }
 
 // computeShift computes the $shift window operator for a sorted partition.
-func (s *setWindowFields) computeShift(part []*types.Document, out windowOutput) error {
+func (s *setWindowFields) computeShift(part, outputs []*types.Document, out windowOutput) error {
 	spec := out.shift
 
 	for i, doc := range part {
@@ -621,7 +644,7 @@ func (s *setWindowFields) computeShift(part []*types.Document, out windowOutput)
 			value = types.Null
 		}
 
-		doc.Set(out.field, value)
+		outputs[i].Set(out.field, value)
 	}
 
 	return nil
@@ -629,7 +652,8 @@ func (s *setWindowFields) computeShift(part []*types.Document, out windowOutput)
 
 // computeAccumulator computes a window accumulator (over the default or documents window)
 // for a sorted partition.
-func (s *setWindowFields) computeAccumulator(part []*types.Document, out windowOutput) error {
+func (s *setWindowFields) computeAccumulator(part, outputs []*types.Document, out windowOutput) error {
+	var fullPartition any
 	for i := range part {
 		lo, hi := windowRange(i, len(part), out.window)
 
@@ -638,9 +662,25 @@ func (s *setWindowFields) computeAccumulator(part []*types.Document, out windowO
 			windowDocs = part[lo : hi+1]
 		}
 
-		value := computeWindowValue(out.op, out.input, windowDocs)
-
-		part[i].Set(out.field, value)
+		var value any
+		if out.selection != nil {
+			if len(windowDocs) == len(part) && fullPartition != nil {
+				value = fullPartition
+			} else {
+				it := iterator.Values(iterator.ForSlice(windowDocs))
+				var err error
+				value, err = out.selection.Accumulate(it)
+				if err != nil {
+					return err
+				}
+				if len(windowDocs) == len(part) {
+					fullPartition = value
+				}
+			}
+		} else {
+			value = computeWindowValue(out.op, out.input, windowDocs)
+		}
+		outputs[i].Set(out.field, value)
 	}
 
 	return nil

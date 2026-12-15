@@ -32,20 +32,38 @@ type arraySelection struct {
 
 func newArraySelection(name string) newOperatorFunc {
 	return func(args ...any) (Operator, error) {
-		if len(args) != 1 {
-			return nil, newOperatorError(ErrArgsInvalidLen, name, name+" requires one object argument")
-		}
-		spec, ok := args[0].(*types.Document)
-		if !ok {
-			return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrFailedToParse, name+" requires an object argument", name)
-		}
-		input, inputErr := spec.Get("input")
-		n, nErr := spec.Get("n")
-		if inputErr != nil || nErr != nil || spec.Len() != 2 {
-			return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrFailedToParse, name+" requires exactly 'input' and 'n'", name)
+		input, n, err := ParseArraySelection(name, args...)
+		if err != nil {
+			return nil, err
 		}
 		return &arraySelection{name: name, input: input, n: n}, nil
 	}
+}
+
+// ParseArraySelection parses the shared arguments of the N selection operators.
+func ParseArraySelection(name string, args ...any) (input, n any, err error) {
+	if len(args) != 1 {
+		return nil, nil, newOperatorError(ErrArgsInvalidLen, name, name+" requires one object argument")
+	}
+	spec, ok := args[0].(*types.Document)
+	if !ok {
+		return nil, nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrFailedToParse, name+" requires an object argument", name)
+	}
+	input, inputErr := spec.Get("input")
+	n, nErr := spec.Get("n")
+	if inputErr != nil || nErr != nil || spec.Len() != 2 {
+		return nil, nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrFailedToParse, name+" requires exactly 'input' and 'n'", name)
+	}
+	return input, n, nil
+}
+
+// ArraySelectionCount validates the evaluated size without narrowing int64 counts.
+func ArraySelectionCount(name string, rawN any) (int64, error) {
+	n, err := handlerparams.GetWholeNumberParam(rawN)
+	if err != nil || n <= 0 {
+		return 0, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue, name+" requires a positive integer 'n'", name)
+	}
+	return n, nil
 }
 
 func (o *arraySelection) Process(doc *types.Document) (any, error) {
@@ -57,9 +75,9 @@ func (o *arraySelection) Process(doc *types.Document) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	n, err := handlerparams.GetWholeNumberParam(rawN)
-	if err != nil || n <= 0 {
-		return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue, o.name+" requires a positive integer 'n'", o.name)
+	n, err := ArraySelectionCount(o.name, rawN)
+	if err != nil {
+		return nil, err
 	}
 
 	value, err := evaluateExpression(o.input, doc)
@@ -92,16 +110,22 @@ func (o *arraySelection) Process(doc *types.Document) (any, error) {
 				values = append(values, value)
 			}
 		}
-		slices.SortStableFunc(values, func(a, b any) int {
-			order := int(types.CompareForAggregation(a, b))
-			if o.name == "$maxN" {
-				return -order
-			}
-			return order
-		})
-		count = min(count, len(values))
-		res := types.MakeArray(count)
-		res.Append(values[:count]...)
-		return res, nil
+		return RankArrayValues(values, n, o.name == "$maxN"), nil
 	}
+}
+
+// RankArrayValues sorts a caller-owned slice of non-null values in BSON order
+// and returns up to n values.
+func RankArrayValues(values []any, n int64, largest bool) *types.Array {
+	slices.SortStableFunc(values, func(a, b any) int {
+		order := int(types.CompareForAggregation(a, b))
+		if largest {
+			return -order
+		}
+		return order
+	})
+	count := int(min(n, int64(len(values))))
+	res := types.MakeArray(count)
+	res.Append(values[:count]...)
+	return res
 }

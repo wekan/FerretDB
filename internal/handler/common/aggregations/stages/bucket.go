@@ -471,7 +471,7 @@ func buildBucketOutput(id any, docs []*types.Document, output []groupBy) (*types
 		// each accumulator consumes its own single-pass iterator.
 		groupIter := iterator.Values(iterator.ForSlice(docs))
 
-		out, err := acc.accumulator.Accumulate(groupIter)
+		out, err := accumulators.AccumulateGroup(acc.accumulator, groupIter, id)
 		groupIter.Close()
 
 		if err != nil {

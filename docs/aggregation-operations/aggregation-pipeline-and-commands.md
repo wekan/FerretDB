@@ -92,5 +92,13 @@ db.items.updateMany({}, [
 ])
 ```
 
-These are the array expression forms. Group accumulators and window functions
-with the same names remain on the compatibility backlog.
+The same names also work as accumulators in `$group`, `$bucket`, and
+`$bucketAuto`, and as window functions in `$setWindowFields`. In these
+contexts, `input` is evaluated against each document to select values
+across a group, bucket, or window. `$firstN` and `$lastN` treat missing
+inputs as null, while `$minN` and `$maxN` skip them. Set an explicit sort
+order for positional results.
+
+In `$group`, `n` can reference fields of an object-valued group key, as in
+`_id: { size: "$previewSize" }` with `n: "$size"`. Windows take a constant
+count and support document bounds, including the default full partition.

@@ -359,3 +359,90 @@ func TestAggregateSetWindowFields(t *testing.T) {
 		}
 	})
 }
+
+func TestAggregateArraySelectionAccumulators(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertMany(ctx, []any{
+		bson.M{"_id": 0, "limit": 2, "value": int32(7)},
+		bson.M{"_id": 1, "limit": 2},
+		bson.M{"_id": 2, "limit": 2, "value": int32(3)},
+		bson.M{"_id": 3, "limit": 2, "value": int32(9)},
+		bson.M{"_id": 4, "limit": 1, "value": nil},
+		bson.M{"_id": 5, "limit": 1, "value": int32(5)},
+	})
+	require.NoError(t, err)
+
+	selectN := func(name string, n any) bson.M {
+		return bson.M{name: bson.M{"input": "$value", "n": n}}
+	}
+	sort := bson.D{{"$sort", bson.D{{"_id", 1}}}}
+	run := func(pipeline bson.A) []bson.M {
+		t.Helper()
+		cursor, err := collection.Aggregate(ctx, pipeline)
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cursor.All(ctx, &rows))
+		return rows
+	}
+	groups := run(bson.A{sort, bson.M{"$group": bson.M{
+		"_id": bson.M{"count": "$limit"}, "first": selectN("$firstN", "$count"),
+		"last": selectN("$lastN", "$count"), "min": selectN("$minN", "$count"), "max": selectN("$maxN", "$count"),
+	}}, bson.M{"$sort": bson.M{"_id.count": 1}}})
+	require.Equal(t, []bson.M{
+		{"_id": bson.M{"count": int32(1)}, "first": bson.A{nil}, "last": bson.A{int32(5)}, "min": bson.A{int32(5)}, "max": bson.A{int32(5)}},
+		{"_id": bson.M{"count": int32(2)}, "first": bson.A{int32(7), nil}, "last": bson.A{int32(3), int32(9)},
+			"min": bson.A{int32(3), int32(7)}, "max": bson.A{int32(9), int32(7)}},
+	}, groups)
+	buckets := run(bson.A{sort, bson.M{"$bucket": bson.M{
+		"groupBy": "$limit", "boundaries": bson.A{1, 2, 3}, "output": bson.M{"last": selectN("$lastN", 1)},
+	}}, sort})
+	require.Equal(t, []bson.M{
+		{"_id": int32(1), "last": bson.A{int32(5)}},
+		{"_id": int32(2), "last": bson.A{int32(9)}},
+	}, buckets)
+	auto := run(bson.A{sort, bson.M{"$bucketAuto": bson.M{
+		"groupBy": "$_id", "buckets": 1, "output": bson.M{"max": selectN("$maxN", 2)},
+	}}})
+	require.Len(t, auto, 1)
+	require.Equal(t, bson.A{int32(9), int32(7)}, auto[0]["max"])
+
+	window := func(name string, n any, bounds bson.A) bson.M {
+		spec := selectN(name, n)
+		spec["window"] = bson.M{"documents": bounds}
+		return spec
+	}
+	rows := run(bson.A{bson.M{"$setWindowFields": bson.M{
+		"partitionBy": "$limit", "sortBy": bson.M{"_id": 1},
+		"output": bson.D{
+			{"value", window("$firstN", 1, bson.A{"unbounded", "current"})},
+			{"last", window("$lastN", 2, bson.A{-2, "current"})},
+			{"min", window("$minN", 2, bson.A{-2, "current"})},
+			{"max", window("$maxN", 2, bson.A{1, 1})},
+			{"allMax", selectN("$maxN", 2)},
+		},
+	}}, sort})
+	require.Len(t, rows, 6)
+	require.Equal(t, bson.A{int32(7)}, rows[3]["value"])
+	require.Equal(t, bson.A{int32(3), int32(9)}, rows[3]["last"])
+	require.Equal(t, bson.A{int32(3), int32(9)}, rows[3]["min"])
+	require.Equal(t, bson.A{int32(3)}, rows[1]["max"])
+	require.Equal(t, bson.A{}, rows[3]["max"])
+	require.Equal(t, bson.A{}, rows[4]["min"])
+	for _, row := range rows[:4] {
+		require.Equal(t, bson.A{int32(9), int32(7)}, row["allMax"])
+	}
+
+	for _, invalid := range []bson.M{
+		{"$group": bson.M{"_id": "$limit", "result": selectN("$maxN", "$value")}},
+		{"$group": bson.M{"_id": nil, "result": selectN("$firstN", 0)}},
+		{"$setWindowFields": bson.M{"sortBy": bson.M{"_id": 1}, "output": bson.M{"result": selectN("$maxN", "$limit")}}},
+		{"$setWindowFields": bson.M{"sortBy": bson.M{"_id": 1}, "output": bson.M{"result": selectN("$lastN", 1.5)}}},
+	} {
+		cursor, err := collection.Aggregate(ctx, bson.A{invalid})
+		if err == nil {
+			err = cursor.All(ctx, &[]bson.M{})
+		}
+		require.Error(t, err, "%v", invalid)
+	}
+}

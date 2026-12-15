@@ -135,7 +135,7 @@ func (g *group) Process(ctx context.Context, iter types.DocumentsIterator, close
 			// stage saw an empty group: {$avg, $min, $max} answered $min and $max
 			// null, and {$first, $last, $push} answered $last null and $push [].
 			groupIter := iterator.Values(iterator.ForSlice(groupedDocument.documents))
-			out, err := accumulation.accumulator.Accumulate(groupIter)
+			out, err := accumulators.AccumulateGroup(accumulation.accumulator, groupIter, groupedDocument.groupID)
 			groupIter.Close()
 
 			if err != nil {
