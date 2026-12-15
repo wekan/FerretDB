@@ -184,6 +184,7 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 		"$cos", "$cosh", "$degreesToRadians", "$radiansToDegrees", "$sin", "$sinh", "$tan", "$tanh",
 		"$eq", "$ne", "$gt", "$gte", "$lt", "$lte", "$cmp", "$cond", "$ifNull",
 		"$binarySize", "$bsonSize", "$isArray", "$isNumber", "$size", "$type",
+		"$arrayElemAt", "$concatArrays", "$reverseArray", "$slice",
 		"$convert", "$toBool", "$toDate", "$toDouble", "$toInt", "$toLong", "$toObjectId", "$toString",
 		"$split", "$stdDevPop", "$stdDevSamp", "$strLenBytes", "$strLenCP", "$toLower", "$toUpper", "$tsIncrement", "$tsSecond":
 		if constant {

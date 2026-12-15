@@ -1000,6 +1000,11 @@ func TestQueryConstantProjectionErrors(t *testing.T) {
 			{"isArray", bson.M{"$isArray": bson.A{bson.A{1, 2}}}},
 			{"isNumber", bson.M{"$isNumber": "$_id"}},
 			{"missingType", bson.M{"$type": "$missing"}},
+			{"missingElement", bson.M{"$arrayElemAt": bson.A{bson.A{1}, -2}}},
+			{"dynamicMissingElement", bson.M{"$arrayElemAt": bson.A{bson.A{1}, "$_id"}}},
+			{"missingElementType", bson.M{"$type": bson.M{"$arrayElemAt": bson.A{bson.A{}, 0}}}},
+			{"lastElement", bson.M{"$arrayElemAt": bson.A{bson.A{1, 2}, -1}}},
+			{"array", bson.M{"$reverseArray": bson.A{bson.M{"$concatArrays": bson.A{bson.A{1}, bson.A{2}}}}}},
 			{"literalDollar", bson.M{"$toString": bson.M{"$literal": "$_id"}}},
 			{"dynamicFallback", bson.M{"$convert": bson.M{"input": "invalid", "to": "int", "onError": "$_id"}}},
 		}
@@ -1008,6 +1013,7 @@ func TestQueryConstantProjectionErrors(t *testing.T) {
 		require.Equal(t, bson.D{
 			{"literal", bson.D{{"$divide", bson.A{int32(1), int32(0)}}}}, {"null", nil}, {"value", int32(7)}, {"total", int32(7)},
 			{"documentSize", int32(16)}, {"isArray", true}, {"isNumber", true}, {"missingType", "missing"},
+			{"missingElementType", "missing"}, {"lastElement", int32(2)}, {"array", bson.A{int32(2), int32(1)}},
 			{"literalDollar", "$_id"}, {"dynamicFallback", int32(1)},
 		}, got)
 	})

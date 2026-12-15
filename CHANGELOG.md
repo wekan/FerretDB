@@ -6,6 +6,12 @@
 
 ### Added
 
+- **Fold constant array expressions.** Optimize `$arrayElemAt`, `$concatArrays`,
+  `$reverseArray` and `$slice` with document-independent operands. Out-of-range
+  `$arrayElemAt` results are missing in projections, including with field-dependent
+  operands.
+  by @xet7. Thanks to xet7.
+
 - **Fold constant conversion expressions.** Optimize `$convert` and the
   supported conversion shortcuts when their operands are document-independent.
   Document-dependent fallback expressions are evaluated per document.

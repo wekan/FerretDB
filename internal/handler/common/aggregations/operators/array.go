@@ -80,8 +80,7 @@ type arrayElemAt struct {
 // newArrayElemAt returns `$arrayElemAt` operator.
 //
 // It takes two arguments: an array and an index. A negative index counts from
-// the end of the array. An out-of-range index resolves to Null (MongoDB omits
-// the field; the projection layer here has no missing-field channel).
+// the end of the array. An out-of-range index resolves to a missing value.
 func newArrayElemAt(args ...any) (Operator, error) {
 	if len(args) != 2 {
 		return nil, newOperatorError(
@@ -96,6 +95,10 @@ func newArrayElemAt(args ...any) (Operator, error) {
 
 // Process implements Operator interface.
 func (o *arrayElemAt) Process(doc *types.Document) (any, error) {
+	return missingAsNull(o.processPreservingMissing(doc))
+}
+
+func (o *arrayElemAt) processPreservingMissing(doc *types.Document) (any, error) {
 	arrValue, err := evaluateExpression(o.args[0], doc)
 	if err != nil {
 		return nil, err
@@ -130,16 +133,11 @@ func (o *arrayElemAt) Process(doc *types.Document) (any, error) {
 
 	length := int64(arr.Len())
 	if idx < 0 {
-		if idx < -length {
-			return types.Null, nil
-		}
-
 		idx += length
 	}
 
 	if idx < 0 || idx >= length {
-		// out of range resolves to a missing value.
-		return types.Null, nil
+		return nil, nil
 	}
 
 	i, err := strconv.Atoi(strconv.FormatInt(idx, 10))
