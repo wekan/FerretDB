@@ -1,0 +1,151 @@
+// Copyright 2021 FerretDB Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package integration
+
+import (
+	"math"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/bson/primitive"
+	"go.mongodb.org/mongo-driver/mongo"
+
+	"github.com/FerretDB/FerretDB/integration/setup"
+)
+
+func TestAggregateExprEJSON(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	if setup.IsMongoDB(t) && !mongoVersionAtLeast(t, ctx, collection, 8, 3) {
+		t.Skip("Extended JSON expressions require MongoDB 8.3")
+	}
+	id := int32(7)
+	_, err := collection.InsertOne(ctx, bson.D{{"_id", id}, {"relaxed", false}, {"fallback", "invalid"}})
+	require.NoError(t, err)
+
+	evaluate := func(t *testing.T, expression bson.D) (bson.D, error) {
+		t.Helper()
+		cursor, err := collection.Aggregate(ctx, mongo.Pipeline{
+			bson.D{{"$project", bson.D{{"_id", 0}, {"result", expression}}}},
+		})
+		if err != nil {
+			return nil, err
+		}
+		var docs []bson.D
+		if err := cursor.All(ctx, &docs); err != nil {
+			return nil, err
+		}
+		require.Len(t, docs, 1)
+		return docs[0], nil
+	}
+	literal := func(value any) bson.D { return bson.D{{"$literal", value}} }
+
+	decimal, err := primitive.ParseDecimal128("1.2340")
+	require.NoError(t, err)
+	oid := primitive.ObjectID{1, 2, 3}
+	uuid := primitive.Binary{Subtype: 4, Data: []byte{1, 2, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}}
+	date := primitive.DateTime(1609459200120)
+	for _, tc := range []struct {
+		name                      string
+		value, canonical, relaxed any
+	}{
+		{"Int", int32(42), bson.D{{"$numberInt", "42"}}, int32(42)},
+		{"Long", int64(42), bson.D{{"$numberLong", "42"}}, int64(42)},
+		{"Double", 42.5, bson.D{{"$numberDouble", "42.5"}}, 42.5},
+		{"IntegralDouble", 1.0, bson.D{{"$numberDouble", "1"}}, 1.0},
+		{"MediumDouble", 1e12, bson.D{{"$numberDouble", "1000000000000"}}, 1e12},
+		{"FractionDouble", 1e-5, bson.D{{"$numberDouble", "1e-05"}}, 1e-5},
+		{"LargeDouble", 1e30, bson.D{{"$numberDouble", "1e+30"}}, 1e30},
+		{"Infinity", math.Inf(-1), bson.D{{"$numberDouble", "-Infinity"}}, bson.D{{"$numberDouble", "-Infinity"}}},
+		{"Decimal", decimal, bson.D{{"$numberDecimal", "1.2340"}}, bson.D{{"$numberDecimal", "1.2340"}}},
+		{"Date", date, bson.D{{"$date", bson.D{{"$numberLong", "1609459200120"}}}}, bson.D{{"$date", "2021-01-01T00:00:00.120Z"}}},
+		{"BeforeEpoch", primitive.DateTime(-1), bson.D{{"$date", bson.D{{"$numberLong", "-1"}}}}, bson.D{{"$date", bson.D{{"$numberLong", "-1"}}}}},
+		{"Epoch", primitive.DateTime(0), bson.D{{"$date", bson.D{{"$numberLong", "0"}}}}, bson.D{{"$date", "1970-01-01T00:00:00.000Z"}}},
+		{"ObjectID", oid, bson.D{{"$oid", oid.Hex()}}, bson.D{{"$oid", oid.Hex()}}},
+		{"UUID", uuid, bson.D{{"$uuid", "01020300-0000-0000-0000-000000000000"}}, bson.D{{"$uuid", "01020300-0000-0000-0000-000000000000"}}},
+		{"Binary", primitive.Binary{Subtype: 0, Data: []byte{1, 2}}, bson.D{{"$binary", bson.D{{"base64", "AQI="}, {"subType", "0"}}}}, bson.D{{"$binary", bson.D{{"base64", "AQI="}, {"subType", "0"}}}}},
+		{"Timestamp", primitive.Timestamp{T: 4000000000, I: 7}, bson.D{{"$timestamp", bson.D{{"t", int64(4000000000)}, {"i", int64(7)}}}}, bson.D{{"$timestamp", bson.D{{"t", int64(4000000000)}, {"i", int64(7)}}}}},
+		{"Regex", primitive.Regex{Pattern: "a+", Options: "im"}, bson.D{{"$regularExpression", bson.D{{"pattern", "a+"}, {"options", "im"}}}}, bson.D{{"$regularExpression", bson.D{{"pattern", "a+"}, {"options", "im"}}}}},
+		{"Nested", bson.D{{"a", bson.A{int32(1), true, nil}}}, bson.D{{"a", bson.A{bson.D{{"$numberInt", "1"}}, true, nil}}}, bson.D{{"a", bson.A{int32(1), true, nil}}}},
+		{"EmptyKey", bson.D{{"", "value"}}, bson.D{{"", "value"}}, bson.D{{"", "value"}}},
+		{"Null", nil, nil, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			canonical, err := evaluate(t, bson.D{{"$serializeEJSON", bson.D{{"input", literal(tc.value)}, {"relaxed", "$relaxed"}}}})
+			require.NoError(t, err)
+			require.Equal(t, bson.D{{"result", tc.canonical}}, canonical)
+			relaxed, err := evaluate(t, bson.D{{"$serializeEJSON", bson.D{{"input", literal(tc.value)}}}})
+			require.NoError(t, err)
+			require.Equal(t, bson.D{{"result", tc.relaxed}}, relaxed)
+			for _, encoded := range []any{tc.canonical, tc.relaxed} {
+				deserialized, err := evaluate(t, bson.D{{"$deserializeEJSON", bson.D{{"input", literal(encoded)}}}})
+				require.NoError(t, err)
+				require.Equal(t, bson.D{{"result", tc.value}}, deserialized)
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		name       string
+		expression bson.D
+		want       bson.D
+		code       int32
+	}{
+		{name: "Missing", expression: bson.D{{"$serializeEJSON", bson.D{{"input", "$absent"}}}}, want: bson.D{{"result", nil}}},
+		{name: "MalformedWrapper", expression: bson.D{{"$deserializeEJSON", bson.D{{"input", literal(bson.D{{"$oid", "bad"}})}}}}, code: 241},
+		{name: "MisplacedWrapper", expression: bson.D{{"$deserializeEJSON", bson.D{{"input", literal(bson.D{{"a", 1}, {"$numberInt", "1"}})}}}}, code: 241},
+		{name: "BareDateNumber", expression: bson.D{{"$deserializeEJSON", bson.D{{"input", literal(bson.D{{"$date", int64(1)}})}}}}, code: 241},
+		{name: "OctalNumber", expression: bson.D{{"$deserializeEJSON", bson.D{{"input", literal(bson.D{{"$numberInt", "010"}})}}}}, want: bson.D{{"result", int32(8)}}},
+		{name: "InvalidNumberSeparator", expression: bson.D{{"$deserializeEJSON", bson.D{{"input", literal(bson.D{{"$numberInt", "1_0"}})}}}}, code: 241},
+		{name: "HexDouble", expression: bson.D{{"$deserializeEJSON", bson.D{{"input", literal(bson.D{{"$numberDouble", "0x1p0"}})}}}}, want: bson.D{{"result", 1.0}}},
+		{name: "RawBSON", expression: bson.D{{"$deserializeEJSON", bson.D{{"input", oid}}}}, code: 241},
+		{name: "Fallback", expression: bson.D{{"$deserializeEJSON", bson.D{{"input", literal(bson.D{{"$numberInt", "bad"}})}, {"onError", "$fallback"}}}}, want: bson.D{{"result", "invalid"}}},
+		{name: "MissingFallback", expression: bson.D{{"$deserializeEJSON", bson.D{{"input", oid}, {"onError", "$absent"}}}}, want: bson.D{}},
+		{name: "RelaxedType", expression: bson.D{{"$serializeEJSON", bson.D{{"input", "$absent"}, {"relaxed", nil}, {"onError", "unused"}}}}, code: 2},
+		{name: "MissingInput", expression: bson.D{{"$serializeEJSON", bson.D{}}}, code: 9},
+		{name: "ExtraOption", expression: bson.D{{"$deserializeEJSON", bson.D{{"input", nil}, {"relaxed", false}}}}, code: 9},
+		{name: "RawArray", expression: bson.D{{"$serializeEJSON", bson.A{bson.D{{"input", true}}}}}, code: 9},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			actual, err := evaluate(t, tc.expression)
+			if tc.code != 0 {
+				var commandError mongo.CommandError
+				require.ErrorAs(t, err, &commandError)
+				require.Equal(t, tc.code, commandError.Code)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tc.want, actual)
+		})
+	}
+
+	oversized := bson.D{{"$map", bson.D{
+		{"input", bson.D{{"$range", bson.A{0, 100}}}},
+		{"in", literal(primitive.Binary{Data: make([]byte, 128*1024)})},
+	}}}
+	fallback, err := evaluate(t, bson.D{{"$serializeEJSON", bson.D{{"input", oversized}, {"onError", "$fallback"}}}})
+	require.NoError(t, err)
+	require.Equal(t, bson.D{{"result", "invalid"}}, fallback)
+
+	wrapper := bson.D{{"$numberLong", "7"}}
+	_, err = collection.UpdateOne(ctx, bson.D{{"_id", id}}, mongo.Pipeline{
+		bson.D{{"$set", bson.D{{"number", bson.D{{"$deserializeEJSON", bson.D{{"input", literal(wrapper)}}}}}}}},
+	})
+	require.NoError(t, err)
+	var stored bson.M
+	require.NoError(t, collection.FindOne(ctx, bson.D{{"_id", id}}).Decode(&stored))
+	require.Equal(t, int64(7), stored["number"])
+}

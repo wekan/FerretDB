@@ -708,3 +708,31 @@ db.items.aggregate([
   { $set: { generatedId: { $createObjectId: {} }, payloadSubtype: { $subtype: "$payload" } } }
 ])
 ```
+
+### Convert between BSON and Extended JSON
+
+`$serializeEJSON` converts BSON to values with Extended JSON type wrappers.
+It defaults to relaxed mode, matching MongoDB 8.3.0. Set `relaxed: false`
+to wrap finite numeric values with their BSON types. Use `$toString` on
+the resulting object or array when you need JSON text.
+
+`$deserializeEJSON` recursively restores BSON values from type wrappers
+in an input value. If your source is a JSON object or array string, parse
+it with `$convert` first. Use `$literal` when you supply a wrapper
+directly in a pipeline.
+
+```javascript
+db.items.aggregate([
+  { $project: {
+    canonical: { $serializeEJSON: { input: "$payload", relaxed: false } },
+    count: { $deserializeEJSON: { input: { $literal: { $numberLong: "42" } } } }
+  } }
+])
+```
+
+Both expressions return null for null or missing input and accept an
+`onError` expression for conversion failures. The native handler
+supports numeric, ObjectId, date, timestamp, binary, UUID, and regex
+wrappers along with nested documents and arrays. Wrappers for MinKey,
+MaxKey, Undefined, Code, Code with Scope, Symbol, and DBPointer return
+a conversion error.

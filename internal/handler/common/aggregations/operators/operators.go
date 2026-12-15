@@ -121,7 +121,7 @@ func NewOperator(doc *types.Document) (Operator, error) {
 
 	// These operators consume the raw operand, including arrays.
 	switch operator {
-	case "$literal", "$const", "$rand", "$createObjectId", "$hash", "$hexHash", "$replaceOne", "$replaceAll", "$trim", "$ltrim", "$rtrim", "$zip", "$getField", "$setField", "$unsetField", "$sortArray", "$top", "$bottom", "$topN", "$bottomN", "$firstN", "$lastN", "$minN", "$maxN":
+	case "$literal", "$const", "$rand", "$createObjectId", "$serializeEJSON", "$deserializeEJSON", "$hash", "$hexHash", "$replaceOne", "$replaceAll", "$trim", "$ltrim", "$rtrim", "$zip", "$getField", "$setField", "$unsetField", "$sortArray", "$top", "$bottom", "$topN", "$bottomN", "$firstN", "$lastN", "$minN", "$maxN":
 		return newOperator(expr)
 	}
 
@@ -214,6 +214,7 @@ var Operators = map[string]newOperatorFunc{
 	"$dayOfWeek":        newDayOfWeek,
 	"$dayOfYear":        newDayOfYear,
 	"$degreesToRadians": newDegreesToRadians,
+	"$deserializeEJSON": newEJSONExpression("$deserializeEJSON"),
 	"$divide":           newDivide,
 	"$eq":               newEq,
 	"$exp":              newExp,
@@ -278,6 +279,7 @@ var Operators = map[string]newOperatorFunc{
 	"$round":            newRound,
 	"$rtrim":            newRtrim,
 	"$second":           newSecond,
+	"$serializeEJSON":   newEJSONExpression("$serializeEJSON"),
 	"$setDifference":    newSetDifference,
 	"$setEquals":        newSetEquals,
 	"$setIntersection":  newSetIntersection,

@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Add `$serializeEJSON` and `$deserializeEJSON` for Extended JSON conversion
+  of BSON types supported by the native handler.
+
 - Add `$createObjectId` to generate a fresh BSON ObjectId per evaluation
   and `$subtype` to read the subtype of BSON binary values in expressions.
 

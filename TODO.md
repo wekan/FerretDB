@@ -9,7 +9,9 @@ newest push, and the platforms each test image publishes from its registry.
 
 ## MongoDB compatibility
 
-- **MongoDB 8.3 expressions:** add `$serializeEJSON` and `$deserializeEJSON`.
+- **Extended JSON:** add wrappers for MinKey, MaxKey, Undefined, Code, Code
+  with Scope, Symbol, and DBPointer when those BSON types can round-trip
+  through the native wire codec and storage.
 
 - **Expression parity:** extend constant folding beyond the supported
   arithmetic, trigonometric, comparison, string, type, size and conversion
