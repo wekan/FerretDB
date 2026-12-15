@@ -9,9 +9,11 @@ newest push, and the platforms each test image publishes from its registry.
 
 ## MongoDB compatibility
 
-- **Aggregation stages:** implement `$graphLookup` and `$geoNear`.
-  Cover argument validation, nested fields, cursor behavior and the search or
-  index semantics each stage needs.
+- **Geospatial aggregation:** implement `$geoNear` with query and geospatial
+  index semantics.
+- **Large graph traversals:** add spill-to-disk execution for `$graphLookup`
+  and verify it against MongoDB. The current implementation indexes the
+  foreign collection in memory.
 - **Native change streams:** record committed insert, update, replace and
   delete events atomically with writes. Support stream cursors, filtering,
   resume tokens and retained history. Verify an existing Meteor subscription

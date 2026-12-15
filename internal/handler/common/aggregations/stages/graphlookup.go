@@ -1,0 +1,407 @@
+// Copyright 2021 FerretDB Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package stages
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/FerretDB/FerretDB/internal/bson"
+	"github.com/FerretDB/FerretDB/internal/handler/common"
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
+	"github.com/FerretDB/FerretDB/internal/handler/commonpath"
+	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
+	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
+	"github.com/FerretDB/FerretDB/internal/types"
+	"github.com/FerretDB/FerretDB/internal/util/iterator"
+)
+
+const graphLookupLimit = 100 * 1024 * 1024
+
+type graphLookup struct {
+	from                                   string
+	start                                  any
+	connectFrom, connectTo, as, depthField types.Path
+	filter                                 *types.Document
+	maxDepth                               int64
+	open                                   func(context.Context, string) (types.DocumentsIterator, error)
+}
+
+func graphLookupError(message string) error {
+	return handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue, message, "$graphLookup (stage)")
+}
+
+func newGraphLookup(stage *types.Document) (aggregations.Stage, error) {
+	spec, err := common.GetRequiredParam[*types.Document](stage, "$graphLookup")
+	if err != nil {
+		return nil, err
+	}
+	for _, key := range spec.Keys() {
+		switch key {
+		case "from", "startWith", "connectFromField", "connectToField", "as", "maxDepth", "depthField", "restrictSearchWithMatch":
+		default:
+			return nil, graphLookupError(fmt.Sprintf("Unknown $graphLookup option %q", key))
+		}
+	}
+	g := &graphLookup{maxDepth: math.MaxInt64}
+	g.from, err = common.GetRequiredParam[string](spec, "from")
+	if err != nil {
+		return nil, err
+	}
+	if g.from == "" {
+		return nil, graphLookupError("from must name a collection")
+	}
+	g.start, err = spec.Get("startWith")
+	if err != nil {
+		return nil, graphLookupError("startWith is required")
+	}
+	for _, field := range []struct {
+		name string
+		path *types.Path
+	}{
+		{"connectFromField", &g.connectFrom}, {"connectToField", &g.connectTo}, {"as", &g.as}, {"depthField", &g.depthField},
+	} {
+		if field.name == "depthField" && !spec.Has(field.name) {
+			continue
+		}
+		name, err := common.GetRequiredParam[string](spec, field.name)
+		if err != nil {
+			return nil, err
+		}
+		path, err := types.NewPathFromString(name)
+		if err != nil || name == "" || strings.HasPrefix(name, "$") {
+			return nil, graphLookupError(fmt.Sprintf("%s must be a valid field path", field.name))
+		}
+		*field.path = path
+	}
+	if spec.Has("maxDepth") {
+		value, _ := spec.Get("maxDepth")
+		g.maxDepth, err = handlerparams.GetWholeNumberParam(value)
+		if err != nil || g.maxDepth < 0 {
+			return nil, graphLookupError("maxDepth must be a non-negative integer")
+		}
+	}
+	if spec.Has("restrictSearchWithMatch") {
+		g.filter, err = common.GetRequiredParam[*types.Document](spec, "restrictSearchWithMatch")
+		if err != nil {
+			return nil, err
+		}
+	}
+	return g, nil
+}
+
+// BindGraphLookupSource attaches a reader for the aggregation database to graph stages, including sub-pipelines.
+func BindGraphLookupSource(stages []aggregations.Stage, open func(context.Context, string) (types.DocumentsIterator, error)) {
+	for _, stage := range stages {
+		switch s := stage.(type) {
+		case *graphLookup:
+			s.open = open
+		case *facet:
+			for _, field := range s.fields {
+				BindGraphLookupSource(field.stages, open)
+			}
+		case *UnionWith:
+			BindGraphLookupSource(s.pipeline, open)
+		}
+	}
+}
+
+type graphVertex struct {
+	doc  *types.Document
+	size int
+}
+
+type graphIndexEntry struct {
+	key    any
+	vertex int
+}
+
+type graphIndex struct {
+	vertices []graphVertex
+	entries  []graphIndexEntry
+}
+
+func (g *graphLookup) Process(ctx context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser) (types.DocumentsIterator, error) {
+	if g.open == nil {
+		return nil, graphLookupError("No foreign collection source for $graphLookup")
+	}
+	var index *graphIndex
+	result := iterator.ForFunc(func() (struct{}, *types.Document, error) {
+		key, doc, err := iter.Next()
+		if err != nil {
+			return key, nil, err
+		}
+		if index == nil {
+			index, err = g.readGraph(ctx)
+			if err != nil {
+				return key, nil, err
+			}
+		}
+		out, err := g.walk(ctx, index, doc)
+		return key, out, err
+	})
+	closer.Add(result)
+	return result, nil
+}
+
+func (g *graphLookup) readGraph(ctx context.Context) (*graphIndex, error) {
+	iter, err := g.open(ctx, g.from)
+	if err != nil {
+		return nil, err
+	}
+	defer iter.Close()
+
+	index := new(graphIndex)
+	size := 0
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		_, doc, err := iter.Next()
+		if errors.Is(err, iterator.ErrIteratorDone) {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		if g.filter != nil {
+			matches, err := common.FilterDocument(doc, g.filter)
+			if err != nil {
+				return nil, err
+			}
+			if !matches {
+				continue
+			}
+		}
+		keys, err := graphPathValues(doc, g.connectTo)
+		if err != nil {
+			return nil, err
+		}
+		if len(keys) == 0 {
+			continue
+		}
+		docSize, err := graphDocumentSize(doc)
+		if err != nil {
+			return nil, err
+		}
+		size += docSize + 64 + 32*len(keys)
+		if size > graphLookupLimit {
+			return nil, graphLookupError("$graphLookup foreign documents and keys exceed the 100 MiB limit")
+		}
+		vertex := len(index.vertices)
+		index.vertices = append(index.vertices, graphVertex{doc, docSize})
+		for _, key := range keys {
+			index.entries = append(index.entries, graphIndexEntry{key, vertex})
+			if array, ok := key.(*types.Array); ok {
+				for i := 0; i < array.Len(); i++ {
+					size += 32
+					if size > graphLookupLimit {
+						return nil, graphLookupError("$graphLookup foreign documents and keys exceed the 100 MiB limit")
+					}
+					value, _ := array.Get(i)
+					index.entries = append(index.entries, graphIndexEntry{value, vertex})
+				}
+			}
+		}
+	}
+	slices.SortFunc(index.entries, func(a, b graphIndexEntry) int {
+		return int(types.CompareForAggregation(a.key, b.key))
+	})
+	return index, nil
+}
+
+func (g *graphLookup) walk(ctx context.Context, index *graphIndex, input *types.Document) (*types.Document, error) {
+	start, found, err := evaluateGraphStart(g.start, input)
+	if err != nil {
+		return nil, err
+	}
+	var frontier []any
+	if found {
+		frontier = appendGraphValues(frontier, start)
+	}
+
+	visited := make(map[int]struct{})
+	searched := make(map[int]struct{})
+	searchedRegex := make(map[types.Regex]struct{})
+	results := types.MakeArray(0)
+	size := 5
+	for depth := int64(0); len(frontier) != 0; depth++ {
+		var next []any
+		visit := func(position int) error {
+			if _, seen := visited[position]; seen {
+				return nil
+			}
+			visited[position] = struct{}{}
+			vertex := index.vertices[position]
+			doc, docSize := vertex.doc, vertex.size
+			if g.depthField.Len() != 0 {
+				doc = doc.DeepCopy()
+				if err := doc.SetByPath(g.depthField, depth); err != nil {
+					return graphLookupError(err.Error())
+				}
+				var err error
+				if docSize, err = graphDocumentSize(doc); err != nil {
+					return err
+				}
+			}
+			size += docSize + len(strconv.Itoa(results.Len())) + 2
+			if size > types.MaxDocumentLen {
+				return graphLookupError("$graphLookup results exceed the BSON document size limit")
+			}
+			results.Append(doc)
+
+			if depth < g.maxDepth {
+				values, err := graphPathValues(doc, g.connectFrom)
+				if err != nil {
+					return err
+				}
+				for _, value := range values {
+					next = appendGraphValues(next, value)
+				}
+			}
+			return nil
+		}
+		for _, key := range frontier {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			if re, ok := key.(types.Regex); ok {
+				if _, seen := searchedRegex[re]; seen {
+					continue
+				}
+				searchedRegex[re] = struct{}{}
+				if err := g.visitRegex(ctx, index, re, visit); err != nil {
+					return nil, err
+				}
+				continue
+			}
+			first, found := slices.BinarySearchFunc(index.entries, key, func(entry graphIndexEntry, key any) int {
+				return int(types.CompareForAggregation(entry.key, key))
+			})
+			if !found {
+				continue
+			}
+			if _, seen := searched[first]; seen {
+				continue
+			}
+			searched[first] = struct{}{}
+			for _, entry := range index.entries[first:] {
+				if types.CompareForAggregation(entry.key, key) != types.Equal {
+					break
+				}
+				if err := ctx.Err(); err != nil {
+					return nil, err
+				}
+				if err := visit(entry.vertex); err != nil {
+					return nil, err
+				}
+			}
+		}
+		frontier = next
+	}
+
+	out := input.DeepCopy()
+	if err := out.SetByPath(g.as, results); err != nil {
+		return nil, graphLookupError(err.Error())
+	}
+	outSize, err := graphDocumentSize(out)
+	if err != nil {
+		return nil, err
+	}
+	if outSize > types.MaxDocumentLen {
+		return nil, graphLookupError("$graphLookup output exceeds the BSON document size limit")
+	}
+	return out, nil
+}
+
+func (g *graphLookup) visitRegex(ctx context.Context, index *graphIndex, regex types.Regex, visit func(int) error) error {
+	values := types.MakeArray(1)
+	values.Append(regex)
+	condition := types.MakeDocument(1)
+	condition.Set("$in", values)
+	query := types.MakeDocument(1)
+	query.Set(strings.Join(g.connectTo.Slice(), "."), condition)
+	for position, vertex := range index.vertices {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		matches, err := common.FilterDocument(vertex.doc, query)
+		if err != nil {
+			return err
+		}
+		if matches {
+			if err = visit(position); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func graphDocumentSize(doc *types.Document) (int, error) {
+	encoded, err := bson.FromDocument(doc)
+	if err != nil {
+		return 0, err
+	}
+	raw, err := encoded.Encode()
+	return len(raw), err
+}
+
+func graphPathValues(doc *types.Document, path types.Path) ([]any, error) {
+	return commonpath.FindValues(doc, path, &commonpath.FindValuesOpts{
+		FindArrayDocuments: true,
+		FindArrayIndex:     true,
+	})
+}
+
+// evaluateGraphStart resolves each expression in a startWith array. A field
+// missing within an array expression contributes null, as in MongoDB arrays.
+func evaluateGraphStart(expr any, doc *types.Document) (any, bool, error) {
+	array, ok := expr.(*types.Array)
+	if !ok {
+		return evaluateExpressionValue(expr, doc)
+	}
+	result := types.MakeArray(array.Len())
+	for i := 0; i < array.Len(); i++ {
+		element, _ := array.Get(i)
+		value, found, err := evaluateGraphStart(element, doc)
+		if err != nil {
+			return nil, false, err
+		}
+		if !found {
+			value = types.Null
+		}
+		result.Append(value)
+	}
+	return result, true, nil
+}
+
+func appendGraphValues(values []any, value any) []any {
+	if array, ok := value.(*types.Array); ok {
+		for i := 0; i < array.Len(); i++ {
+			element, _ := array.Get(i)
+			values = append(values, element)
+		}
+		return values
+	}
+	return append(values, value)
+}
+
+var _ aggregations.Stage = (*graphLookup)(nil)

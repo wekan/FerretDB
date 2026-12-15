@@ -6,6 +6,10 @@
 
 ### New Features 🎉
 
+- **Add the `$graphLookup` aggregation stage.** Traverse a collection
+  breadth first with array links, depth limits and query filters.
+  by @xet7. Thanks to xet7.
+
 - **Add the `$densify` aggregation stage.** Generate missing numeric and date
   records with explicit, full or per-partition bounds. by @xet7. Thanks to xet7.
 

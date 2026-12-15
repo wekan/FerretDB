@@ -11,6 +11,7 @@ Aggregation stages are a series of one or more processes in a pipeline that acts
 | `$count`                     | Returns the count of all matched documents in a specified query                                       |
 | [`$densify`](#densify)       | Generates documents for missing values in a numeric or date sequence                                 |
 | [`$fill`](#fill)             | Populates null or missing values within each partition                                                 |
+| [`$graphLookup`](#graph-lookup) | Traverses links in a collection recursively                                                          |
 | `$group`                     | Groups documents based on specific value or expression and returns a single document for each group   |
 | `$limit`                     | Limits specific documents and passes the rest to the next stage                                       |
 | `$match`                     | Acts as a `find` operation by only returning documents that match a specified query to the next stage |
@@ -91,3 +92,41 @@ result needs a particular order. The shared aggregation engine buffers the
 input for partitioning and leaves stored documents as they were.
 
 [MongoDB `$fill` reference](https://www.mongodb.com/docs/manual/reference/operator/aggregation/fill/)
+
+
+## Graph lookup
+
+Use `$graphLookup` to follow links across documents in another collection
+in the same database. This example starts at each employee's manager and
+follows active managers up the reporting chain:
+
+```javascript
+db.employees.aggregate([
+  {
+    $graphLookup: {
+      from: "employees",
+      startWith: "$managerId",
+      connectFromField: "managerId",
+      connectToField: "_id",
+      as: "managementChain",
+      maxDepth: 4,
+      depthField: "hops",
+      restrictSearchWithMatch: { active: true }
+    }
+  }
+])
+```
+
+The first match has depth zero. Use `maxDepth: 0` for direct matches only.
+An array in `startWith` or `connectFromField` supplies multiple links.
+The traversal visits each matching document once, even when links converge
+or form cycles. The query filter applies before following links, so
+excluded documents cannot lead the search to other documents.
+Treat the result array as unordered.
+
+FerretDB scans the foreign collection and builds an in-memory lookup index.
+The per-stage limit is 100 MiB of encoded foreign documents and estimated
+index overhead. Large traversals that exceed this limit return an error.
+The output document is also subject to the BSON size limit.
+
+[MongoDB `$graphLookup` reference](https://www.mongodb.com/docs/manual/reference/operator/aggregation/graphlookup/)

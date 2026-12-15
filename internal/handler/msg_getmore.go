@@ -279,6 +279,9 @@ func (h *Handler) MsgGetMore(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 func (h *Handler) makeNextBatch(c *cursor.Cursor, batchSize int64) (*types.Array, error) {
 	docs, err := c.ReadBatch(int(batchSize))
 	if err != nil {
+		if c.Type == cursor.Normal {
+			c.Close()
+		}
 		return nil, lazyerrors.Error(err)
 	}
 

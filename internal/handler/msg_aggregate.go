@@ -282,6 +282,18 @@ func (h *Handler) MsgAggregate(connCtx context.Context, msg *wire.OpMsg) (*wire.
 
 	var iter iterator.Interface[struct{}, *types.Document]
 
+	stages.BindGraphLookupSource(collStatsDocuments, func(ctx context.Context, name string) (types.DocumentsIterator, error) {
+		foreign, err := db.Collection(name)
+		if err != nil {
+			return nil, err
+		}
+		res, err := foreign.Query(ctx, &backends.QueryParams{Operation: "aggregate"})
+		if err != nil {
+			return nil, err
+		}
+		return res.Iter, nil
+	})
+
 	if len(collStatsDocuments) == len(stagesDocuments) {
 		filter, sort := aggregations.GetPushdownQuery(aggregationStages)
 
@@ -427,6 +439,7 @@ func (h *Handler) MsgAggregate(connCtx context.Context, msg *wire.OpMsg) (*wire.
 
 	docs, err := iterator.ConsumeValuesN(cursor, int(batchSize))
 	if err != nil {
+		cursor.Close()
 		return nil, handleMaxTimeMSError(err, maxTimeMS, "aggregate")
 	}
 
