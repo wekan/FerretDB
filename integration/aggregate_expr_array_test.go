@@ -15,6 +15,7 @@
 package integration
 
 import (
+	"fmt"
 	"math"
 	"testing"
 
@@ -251,6 +252,26 @@ func TestAggregateExprArray(t *testing.T) {
 					bson.A{int32(3), "z"},
 				}}},
 			},
+			"ZipDefaultExpressions": {
+				expr: bson.D{{"$zip", bson.D{
+					{"inputs", bson.A{bson.A{"first", "second"}, bson.A{"$str"}}},
+					{"useLongestLength", true},
+					{"defaults", bson.A{nil, bson.D{{"$concat", bson.A{"$str", "!"}}}}},
+				}}},
+				res: bson.D{{"r", bson.A{bson.A{"first", "hello"}, bson.A{"second", "hello!"}}}},
+			},
+			"ZipUnusedDefaults": {
+				expr: bson.D{{"$zip", bson.D{
+					{"inputs", bson.A{bson.A{"first"}, bson.A{"second"}}},
+					{"useLongestLength", true},
+					{"defaults", bson.A{bson.D{{"$size", "$str"}}, nil}},
+				}}},
+				res: bson.D{{"r", bson.A{bson.A{"first", "second"}}}},
+			},
+			"ZipNullFirst": {
+				expr: bson.D{{"$zip", bson.D{{"inputs", bson.A{"$missing", bson.D{{"$size", "$str"}}}}}}},
+				res:  bson.D{{"r", nil}},
+			},
 		} {
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()
@@ -367,4 +388,47 @@ func TestAggregateIndexOfConstantArray(t *testing.T) {
 	}
 	assertResults(collection.Aggregate(ctx, bson.A{bson.D{{"$project", projection}}}))
 	assertResults(collection.Find(ctx, bson.D{}, options.Find().SetProjection(projection)))
+}
+
+// TestAggregateExprZipErrors checks option validation even when no documents reach the stage.
+func TestAggregateExprZipErrors(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.D{{"_id", "doc"}})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name string
+		spec any
+		code int32
+	}{
+		{"NonObject", bson.A{bson.D{{"inputs", bson.A{bson.A{}}}}}, 34460},
+		{"DynamicInputs", bson.D{{"inputs", "$arrays"}}, 34461},
+		{"NullDefaults", bson.D{{"inputs", bson.A{bson.A{}}}, {"defaults", nil}}, 34462},
+		{"NonBool", bson.D{{"inputs", bson.A{bson.A{}}}, {"useLongestLength", 1}}, 34463},
+		{"Unknown", bson.D{{"inputs", bson.A{bson.A{}}}, {"other", true}}, 34464},
+		{"NoInputs", bson.D{{"inputs", bson.A{}}}, 34465},
+		{"DefaultsWithoutPadding", bson.D{{"inputs", bson.A{bson.A{}}}, {"defaults", bson.A{nil}}}, 34466},
+		{"WrongDefaultCount", bson.D{{"inputs", bson.A{bson.A{}}}, {"useLongestLength", true}, {"defaults", bson.A{nil, nil}}}, 34467},
+		{"NonArrayInput", bson.D{{"inputs", bson.A{"$_id", "$missing"}}}, 34468},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var pipeline bson.A
+			if tc.code != 34468 {
+				pipeline = append(pipeline, bson.D{{"$match", bson.D{{"_id", "absent"}}}})
+			}
+			pipeline = append(pipeline, bson.D{{"$project", bson.D{{"result", bson.D{{"$zip", tc.spec}}}}}})
+			cursor, err := collection.Aggregate(ctx, pipeline)
+			if err == nil {
+				defer cursor.Close(ctx)
+				var result []bson.D
+				err = cursor.All(ctx, &result)
+			}
+			var cmdErr mongo.CommandError
+			require.ErrorAs(t, err, &cmdErr)
+			require.Equal(t, tc.code, cmdErr.Code)
+			require.Equal(t, fmt.Sprintf("Location%d", tc.code), cmdErr.Name)
+		})
+	}
 }

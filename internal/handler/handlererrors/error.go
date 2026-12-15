@@ -379,6 +379,33 @@ const (
 	// ErrElementMismatchPositionalProjection indicates that unexpected element was present at projection path.
 	ErrElementMismatchPositionalProjection = ErrorCode(51247) // Location51247
 
+	// ErrZipSpecType indicates the option specification is not a document.
+	ErrZipSpecType = ErrorCode(34460) // Location34460
+
+	// ErrZipInputsType indicates inputs is not an array.
+	ErrZipInputsType = ErrorCode(34461) // Location34461
+
+	// ErrZipDefaultsType indicates defaults is not an array.
+	ErrZipDefaultsType = ErrorCode(34462) // Location34462
+
+	// ErrZipLongestType indicates useLongestLength is not a boolean.
+	ErrZipLongestType = ErrorCode(34463) // Location34463
+
+	// ErrZipUnknownOption indicates an unknown option was supplied.
+	ErrZipUnknownOption = ErrorCode(34464) // Location34464
+
+	// ErrZipNoInputs indicates there are no input expressions.
+	ErrZipNoInputs = ErrorCode(34465) // Location34465
+
+	// ErrZipPaddingRequired indicates defaults were supplied without padding.
+	ErrZipPaddingRequired = ErrorCode(34466) // Location34466
+
+	// ErrZipDefaultCount indicates defaults and inputs have different lengths.
+	ErrZipDefaultCount = ErrorCode(34467) // Location34467
+
+	// ErrZipInputType indicates an input expression returned a non-array value.
+	ErrZipInputType = ErrorCode(34468) // Location34468
+
 	// ErrEmptySubProject indicates that subprojection mustn't be empty.
 	ErrEmptySubProject = ErrorCode(51270) // Location51270
 

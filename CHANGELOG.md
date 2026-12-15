@@ -6,6 +6,12 @@
 
 ### Fixed
 
+- **Match MongoDB's `$zip` option validation and default expressions.**
+  Invalid specifications produce errors before reading documents. Inputs
+  are evaluated in order, and padding defaults can refer to fields or
+  contain other expressions.
+  by @xet7. Thanks to xet7.
+
 - **Skip sort-key generation for exact `_id` finds.** Eligible literal
   identifier queries still validate the sort specification, then skip
   key generation when the filter returns at most one row. Other query

@@ -809,56 +809,53 @@ func (o *arrayToObject) keyValue(elem any) (string, any, error) {
 	}
 }
 
-// zip represents `$zip` operator.
+// zip combines arrays by index, optionally padding shorter inputs.
 type zip struct {
-	inputs        any
-	defaults      any
-	useLongest    any
-	hasUseLongest bool
-	hasDefaults   bool
+	inputs     *types.Array
+	defaults   *types.Array
+	useLongest bool
 }
 
-// newZip returns `$zip` operator.
-//
-// The specification document has the shape
-// `{inputs: [<arrayExpr>, ...], useLongestLength: <bool>, defaults: [<expr>, ...]}`.
+// newZip parses the option document and validates its shape before reading any rows.
 func newZip(args ...any) (Operator, error) {
-	if len(args) != 1 {
-		return nil, newOperatorError(
-			ErrArgsInvalidLen,
-			"$zip",
-			fmt.Sprintf("Expression $zip takes exactly 1 arguments. %d were passed in.", len(args)),
-		)
-	}
-
 	spec, ok := args[0].(*types.Document)
 	if !ok {
-		return nil, newOperatorError(
-			ErrArgsInvalidLen,
-			"$zip",
-			fmt.Sprintf("$zip only supports an object as its argument, but got %s", handlerparams.AliasFromType(args[0])),
-		)
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrZipSpecType, "$zip only supports an object as an argument")
 	}
 
-	inputs, err := spec.Get("inputs")
-	if err != nil {
-		return nil, newOperatorError(
-			ErrArgsInvalidLen,
-			"$zip",
-			"$zip requires at least one input array",
-		)
+	z := new(zip)
+	for _, key := range spec.Keys() {
+		value := must.NotFail(spec.Get(key))
+		switch key {
+		case "inputs":
+			z.inputs, ok = value.(*types.Array)
+			if !ok {
+				return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrZipInputsType, "inputs must be an array of expressions")
+			}
+		case "defaults":
+			z.defaults, ok = value.(*types.Array)
+			if !ok {
+				return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrZipDefaultsType, "defaults must be an array of expressions")
+			}
+		case "useLongestLength":
+			z.useLongest, ok = value.(bool)
+			if !ok {
+				return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrZipLongestType, "useLongestLength must be a bool")
+			}
+		default:
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrZipUnknownOption, fmt.Sprintf("$zip found an unknown argument: %s", key))
+		}
 	}
-
-	z := &zip{inputs: inputs}
-
-	if spec.Has("useLongestLength") {
-		z.useLongest = must.NotFail(spec.Get("useLongestLength"))
-		z.hasUseLongest = true
+	if z.inputs == nil || z.inputs.Len() == 0 {
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrZipNoInputs, "$zip requires at least one input array")
 	}
-
-	if spec.Has("defaults") {
-		z.defaults = must.NotFail(spec.Get("defaults"))
-		z.hasDefaults = true
+	if z.defaults != nil && z.defaults.Len() != 0 {
+		if !z.useLongest {
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrZipPaddingRequired, "cannot specify defaults unless useLongestLength is true")
+		}
+		if z.defaults.Len() != z.inputs.Len() {
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrZipDefaultCount, "defaults and inputs must have the same length")
+		}
 	}
 
 	return z, nil
@@ -866,140 +863,59 @@ func newZip(args ...any) (Operator, error) {
 
 // Process implements Operator interface.
 func (o *zip) Process(doc *types.Document) (any, error) {
-	inputsValue, err := evaluateExpression(o.inputs, doc)
-	if err != nil {
-		return nil, err
-	}
-
-	if isNullValue(inputsValue) {
-		return types.Null, nil
-	}
-
-	inputsArr, ok := inputsValue.(*types.Array)
-	if !ok {
-		return nil, newOperatorError(
-			ErrArgsInvalidLen,
-			"$zip",
-			fmt.Sprintf("$zip found a non-array expression in input: %s", handlerparams.AliasFromType(inputsValue)),
-		)
-	}
-
-	arrays := make([]*types.Array, 0, inputsArr.Len())
-
-	minLen, maxLen := -1, 0
-
-	inputsIter := inputsArr.Iterator()
-	defer inputsIter.Close()
-
-	for {
-		_, elem, err := inputsIter.Next()
-		if errors.Is(err, iterator.ErrIteratorDone) {
-			break
-		}
-
+	arrays := make([]*types.Array, o.inputs.Len())
+	minLen, maxLen := 0, 0
+	for i := range arrays {
+		elem, err := evaluateExpression(must.NotFail(o.inputs.Get(i)), doc)
 		if err != nil {
-			return nil, lazyerrors.Error(err)
+			return nil, err
 		}
-
 		if isNullValue(elem) {
 			return types.Null, nil
 		}
-
 		arr, ok := elem.(*types.Array)
 		if !ok {
-			return nil, newOperatorError(
-				ErrArgsInvalidLen,
-				"$zip",
-				fmt.Sprintf("$zip found a non-array expression in input: %s", handlerparams.AliasFromType(elem)),
-			)
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrZipInputType,
+				fmt.Sprintf("$zip found a non-array expression in input: %s", handlerparams.AliasFromType(elem)))
 		}
 
-		arrays = append(arrays, arr)
-
-		if minLen == -1 || arr.Len() < minLen {
+		arrays[i] = arr
+		if i == 0 || arr.Len() < minLen {
 			minLen = arr.Len()
 		}
-
-		if arr.Len() > maxLen {
-			maxLen = arr.Len()
-		}
-	}
-
-	if len(arrays) == 0 {
-		return nil, newOperatorError(
-			ErrArgsInvalidLen,
-			"$zip",
-			"$zip requires at least one input array",
-		)
-	}
-
-	useLongest := false
-
-	if o.hasUseLongest {
-		b, ok := o.useLongest.(bool)
-		if !ok {
-			return nil, newOperatorError(
-				ErrArgsInvalidLen,
-				"$zip",
-				fmt.Sprintf("useLongestLength must be a bool, but got %s", handlerparams.AliasFromType(o.useLongest)),
-			)
-		}
-
-		useLongest = b
-	}
-
-	var defaults *types.Array
-
-	if o.hasDefaults && !isNullValue(o.defaults) {
-		d, ok := o.defaults.(*types.Array)
-		if !ok {
-			return nil, newOperatorError(
-				ErrArgsInvalidLen,
-				"$zip",
-				fmt.Sprintf("defaults must be an array, but got %s", handlerparams.AliasFromType(o.defaults)),
-			)
-		}
-
-		defaults = d
-	}
-
-	if defaults != nil && defaults.Len() > 0 && !useLongest {
-		return nil, newOperatorError(
-			ErrArgsInvalidLen,
-			"$zip",
-			"cannot specify defaults unless useLongestLength is true",
-		)
-	}
-
-	if defaults != nil && defaults.Len() > 0 && defaults.Len() != len(arrays) {
-		return nil, newOperatorError(
-			ErrArgsInvalidLen,
-			"$zip",
-			"defaults and inputs must have the same length",
-		)
+		maxLen = max(maxLen, arr.Len())
 	}
 
 	outLen := minLen
-	if useLongest {
+	if o.useLongest {
 		outLen = maxLen
 	}
 
-	res := types.MakeArray(outLen)
+	var defaults []any
+	if outLen > minLen && o.defaults != nil && o.defaults.Len() != 0 {
+		defaults = make([]any, len(arrays))
+		for i := range defaults {
+			value, err := evaluateExpression(must.NotFail(o.defaults.Get(i)), doc)
+			if err != nil {
+				return nil, err
+			}
+			defaults[i] = value
+		}
+	}
 
+	res := types.MakeArray(outLen)
 	for i := 0; i < outLen; i++ {
 		row := types.MakeArray(len(arrays))
-
 		for j, arr := range arrays {
 			switch {
 			case i < arr.Len():
 				row.Append(must.NotFail(arr.Get(i)))
-			case defaults != nil && defaults.Len() > 0:
-				row.Append(must.NotFail(defaults.Get(j)))
+			case defaults != nil:
+				row.Append(defaults[j])
 			default:
 				row.Append(types.Null)
 			}
 		}
-
 		res.Append(row)
 	}
 

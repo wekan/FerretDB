@@ -585,7 +585,7 @@ before any document matches.
 | `$unsetField`             | ✅     | Supported |
 | `$week`                   | ✅     | Supported |
 | `$year`                   | ✅     | Supported |
-| `$zip`                    | ✅     | Supported |
+| `$zip`                    | ✅     | Validates options before reading documents. Supports expression defaults for padding shorter arrays. |
 
 ## Administration commands
 

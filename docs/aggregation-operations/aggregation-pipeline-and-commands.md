@@ -156,6 +156,26 @@ Bounds must be nonnegative integral 32-bit values. The search compares whole
 array elements, so a scalar matches a scalar element and a nested array
 matches an equal array.
 
+`$zip` validates its options before processing documents. Supply an array of
+expressions in `inputs`. Each expression should produce an array. A null or
+missing input returns null. By default the output stops at the shortest input.
+With `useLongestLength: true`, shorter inputs are padded with null or with the
+corresponding expression in `defaults`. A nonempty `defaults` array must have
+one expression per input. The defaults are evaluated only for rows that need
+padding.
+
+```js
+db.samples.aggregate([
+  { $project: {
+    pairs: { $zip: {
+      inputs: ['$labels', '$values'],
+      useLongestLength: true,
+      defaults: ['$fallbackLabel', 0]
+    } }
+  } }
+])
+```
+
 In an aggregation pipeline, `$$NOW` is set once for the command.
 Stages such as `$match`, `$project`, and `$addFields` see the same value,
 as do nested `$lookup`, `$unionWith`, and `$facet` pipelines. Later
