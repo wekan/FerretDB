@@ -38,7 +38,7 @@ func convertCompositeString(value any) (string, error) {
 func writeCompositeString(out *strings.Builder, value any, depth int) error {
 	switch value := value.(type) {
 	case *types.Document:
-		if depth >= 200 {
+		if depth >= 2*mongoDefaultBSONDepth {
 			return handlererrors.NewCommandErrorMsg(conversionFailure, "Result exceeds maximum BSON depth")
 		}
 		out.WriteByte('{')
@@ -60,7 +60,7 @@ func writeCompositeString(out *strings.Builder, value any, depth int) error {
 		}
 		out.WriteByte('}')
 	case *types.Array:
-		if depth >= 200 {
+		if depth >= 2*mongoDefaultBSONDepth {
 			return handlererrors.NewCommandErrorMsg(conversionFailure, "Result exceeds maximum BSON depth")
 		}
 		out.WriteByte('[')

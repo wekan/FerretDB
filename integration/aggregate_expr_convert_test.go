@@ -17,6 +17,7 @@ package integration
 import (
 	"context"
 	"math"
+	"strings"
 	"testing"
 	"time"
 
@@ -1311,6 +1312,60 @@ func TestAggregateConvertCompositeString(t *testing.T) {
 			require.Len(t, rows, 1)
 			require.Equal(t, tc.want, rows[0]["short"])
 			require.Equal(t, tc.want, rows[0]["explicit"])
+		})
+	}
+}
+
+func TestAggregateConvertJSONContainer(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	if setup.IsMongoDB(t) && !convertMongoVersionAtLeast(t, ctx, collection, 8, 3) {
+		t.Skip("JSON container conversions require MongoDB 8.3 or later")
+	}
+	_, err := collection.InsertOne(ctx, bson.M{"_id": 1, "json": `{"z":0,"a":2,"z":3,"$oid":"text"}`})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name, input string
+		target      any
+		want        any
+		code        int32
+	}{
+		{name: "PreserveOrderAndKeepLastDuplicate", input: "$json", target: "object", want: bson.D{{"z", int32(3)}, {"a", int32(2)}, {"$oid", "text"}}},
+		{name: "NumbersAndNestedContainers", input: `[1,2147483648,1.0,1e2,9223372036854775808,-9223372036854775808,null,true,{"x":["é"]}]`, target: 4, want: bson.A{int32(1), int64(2147483648), 1.0, 100.0, float64(9223372036854775808), int64(math.MinInt64), nil, true, bson.D{{"x", bson.A{"é"}}}}},
+		{name: "EmptyArray", input: " [] ", target: "array", want: bson.A{}},
+		{name: "EmptyObject", input: "\uFEFF{}", target: "object", want: bson.D{}},
+		{name: "WrongRoot", input: `{}`, target: "array", want: "bad"},
+		{name: "ScalarRoot", input: `1`, target: "array", want: "bad"},
+		{name: "EmbeddedNullKey", input: `{"a\u0000b":1}`, target: "object", want: "bad"},
+		{name: "DuplicateEscapedKey", input: `{"a":1,"\u0061":2}`, target: "object", want: bson.D{{"a", int32(2)}}},
+		{name: "InvalidSurrogate", input: `["\uD800"]`, target: "array", want: "bad"},
+		{name: "ValidSurrogate", input: `["\uD83D\uDE00"]`, target: "array", want: bson.A{"😀"}},
+		{name: "NumberOverflow", input: `[1e999]`, target: "array", want: "bad"},
+		{name: "DepthLimit", input: strings.Repeat("[", 201) + strings.Repeat("]", 201), target: "array", want: "bad"},
+		{name: "TrailingContent", input: `[] []`, target: "array", want: "bad"},
+		{name: "TrailingCommaWithoutFallback", input: `{"x":1,}`, target: "object", code: 241},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := bson.M{"input": tc.input, "to": tc.target}
+			if tc.code == 0 {
+				spec["onError"] = "bad"
+			}
+			cursor, err := collection.Aggregate(ctx, bson.A{
+				bson.M{"$project": bson.M{"_id": 0, "result": bson.M{"$convert": spec}}},
+			})
+			var rows []bson.D
+			if err == nil {
+				err = cursor.All(ctx, &rows)
+			}
+			if tc.code != 0 {
+				var cmdErr mongo.CommandError
+				require.ErrorAs(t, err, &cmdErr)
+				require.Equal(t, tc.code, cmdErr.Code)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, []bson.D{{{"result", tc.want}}}, rows)
 		})
 	}
 }

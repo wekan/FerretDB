@@ -288,6 +288,12 @@ func toDateValueConv(v any) (any, error) {
 // error on failure. Null and missing values are the caller's responsibility.
 func convertValue(v any, code handlerparams.TypeCode) (any, error) {
 	switch code {
+	case handlerparams.TypeCodeArray, handlerparams.TypeCodeObject:
+		if input, ok := v.(string); ok {
+			return convertJSONContainer(input, code)
+		}
+		return nil, handlererrors.NewCommandErrorMsg(conversionFailure,
+			fmt.Sprintf("Unsupported conversion from %s to %s", handlerparams.AliasFromType(v), code))
 	case handlerparams.TypeCodeDecimal:
 		return toDecimalValueConv(v)
 	case handlerparams.TypeCodeBinData:

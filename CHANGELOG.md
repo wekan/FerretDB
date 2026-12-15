@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Support MongoDB 8.3 conversion of JSON strings to BSON arrays and
+  documents. Preserve field order, keep the last value for duplicate
+  fields, and choose BSON numeric types from the JSON tokens.
+
 - Support MongoDB 8.3 string conversion of BSON arrays, documents, regular
   expressions, and timestamps. Arrays and documents use compact JSON-style
   output with BSON-specific leaf values rendered as strings.
