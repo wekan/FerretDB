@@ -1459,3 +1459,48 @@ func TestAggregateProjectPathCollisions(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateProjectPartialID(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertMany(ctx, []any{
+		bson.D{{"_id", bson.D{{"tenant", "one"}, {"local", 7}}}, {"value", 42}},
+		bson.D{{"_id", "scalar"}, {"value", 17}},
+	})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name  string
+		value int
+		spec  bson.D
+		want  bson.M
+	}{
+		{"DottedInclusion", 42, bson.D{{"_id.tenant", 1}}, bson.M{"_id": bson.M{"tenant": "one"}}},
+		{"NestedInclusion", 42, bson.D{{"_id", bson.M{"tenant": 1}}, {"value", 1}}, bson.M{
+			"_id": bson.M{"tenant": "one"}, "value": int32(42),
+		}},
+		{"DottedExclusion", 42, bson.D{{"_id.tenant", 0}}, bson.M{
+			"_id": bson.M{"local": int32(7)}, "value": int32(42),
+		}},
+		{"NestedExclusion", 42, bson.D{{"_id", bson.M{"local": 0}}}, bson.M{
+			"_id": bson.M{"tenant": "one"}, "value": int32(42),
+		}},
+		{"ComputedComponent", 42, bson.D{{"_id.new", "$value"}, {"_id.tenant", 1}}, bson.M{
+			"_id": bson.M{"new": int32(42), "tenant": "one"},
+		}},
+		{"MissingComponent", 42, bson.D{{"_id.missing", 1}}, bson.M{"_id": bson.M{}}},
+		{"ScalarIDInclusion", 17, bson.D{{"_id.part", 1}, {"value", 1}}, bson.M{"value": int32(17)}},
+		{"ScalarIDExclusion", 17, bson.D{{"_id.part", 0}}, bson.M{"_id": "scalar", "value": int32(17)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cursor, err := collection.Aggregate(ctx, bson.A{
+				bson.D{{"$match", bson.M{"value": tc.value}}},
+				bson.D{{"$project", tc.spec}},
+			})
+			require.NoError(t, err)
+			var rows []bson.M
+			require.NoError(t, cursor.All(ctx, &rows))
+			require.Equal(t, []bson.M{tc.want}, rows)
+		})
+	}
+}

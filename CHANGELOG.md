@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Support partial `_id` projections in `$project`, including nested
+  inclusion and exclusion syntax and computed `_id` subfields.
+
 - Reject conflicting and duplicate `$project` paths with MongoDB collision
   errors. Apply nested inclusions, exclusions, and computed document fields
   alongside dotted projection paths.

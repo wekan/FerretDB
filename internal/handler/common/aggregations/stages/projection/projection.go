@@ -252,94 +252,16 @@ func ValidateProjection(projection *types.Document) (*types.Document, bool, erro
 	return validated, *projectionVal, nil
 }
 
-// ProjectDocument applies projection to the copy of the document.
+// ProjectDocument applies the projection to a copy of the input document.
 func ProjectDocument(doc, projection *types.Document, inclusion bool) (*types.Document, error) {
+	source := doc.DeepCopy()
 	projected := types.MakeDocument(projection.Len() + 1)
-	if id, err := doc.Get("_id"); err == nil {
-		projected.Set("_id", id)
-	}
-
-	if projection.Has("_id") {
-		idValue := must.NotFail(projection.Get("_id"))
-
-		var set bool
-
-		switch idValue := idValue.(type) {
-		case *types.Document: // field: { $elemMatch: { field2: value }}
-			if !operators.IsOperator(idValue) {
-				projected.Set("_id", idValue)
-				set = true
-
-				break
-			}
-
-			op, err := operators.NewOperator(idValue)
-			if err != nil {
-				return nil, processOperatorError(err)
-			}
-			value, err := operators.ProcessPreservingMissing(op, doc)
-			if err != nil {
-				return nil, err
-			}
-			if value != nil {
-				set = true
-				projected.Set("_id", value)
-			}
-
-		case *types.Array, string:
-			value, err := operators.EvaluateExpressionPreservingMissing(idValue, doc)
-			if err != nil {
-				return nil, processOperatorError(err)
-			}
-			if value != nil {
-				projected.Set("_id", value)
-				set = true
-			}
-		case types.Binary, types.ObjectID,
-			time.Time, types.NullType, types.Regex, types.Timestamp: // all this types are treated as new fields value
-			projected.Set("_id", idValue)
-
-			set = true
-
-		case bool:
-			set = idValue
-
-		default:
-			return nil, lazyerrors.Errorf("unsupported operation %s %v (%T)", "_id", idValue, idValue)
-		}
-
-		if !set {
-			projected.Remove("_id")
-		}
-	}
-
-	projectedWithoutID, err := projectDocumentWithoutID(doc, projection, inclusion)
-	if err != nil {
-		// TODO https://github.com/FerretDB/FerretDB/issues/2633
-		return nil, err
-	}
-
-	for _, key := range projectedWithoutID.Keys() {
-		projected.Set(key, must.NotFail(projectedWithoutID.Get(key)))
-	}
-
-	if score, ok := doc.VectorSearchScore(); ok {
-		projected.SetVectorSearchScore(score)
-	}
-
-	return projected, nil
-}
-
-// projectDocumentWithoutID applies projection to the copy of the document and returns projected document.
-// It ignores _id field in the projection.
-func projectDocumentWithoutID(doc *types.Document, projection *types.Document, inclusion bool) (*types.Document, error) {
-	docWithoutID := doc.DeepCopy()
-	docWithoutID.Remove("_id")
-
-	projected := types.MakeDocument(0)
-
 	if !inclusion {
-		projected = docWithoutID.DeepCopy()
+		projected = source.DeepCopy()
+	} else if !projectsID(projection) {
+		if id, err := source.Get("_id"); err == nil {
+			projected.Set("_id", id)
+		}
 	}
 
 	// Reuse prepared expressions across rows. Copy values written to the result.
@@ -354,11 +276,6 @@ func projectDocumentWithoutID(doc *types.Document, projection *types.Document, i
 
 		if err != nil {
 			return nil, lazyerrors.Error(err)
-		}
-
-		// TODO https://github.com/FerretDB/FerretDB/issues/3127
-		if key == "_id" {
-			continue
 		}
 
 		path, err := types.NewPathFromString(key)
@@ -406,22 +323,40 @@ func projectDocumentWithoutID(doc *types.Document, projection *types.Document, i
 
 		case bool: // field: bool
 			if inclusion {
-				// inclusion projection copies the field on the path from docWithoutID to projected.
-				if _, err = includeProjection(path, docWithoutID, projected); err != nil {
+				// An explicit _id exclusion is valid in an inclusion projection.
+				if !value {
+					continue
+				}
+				if _, err = includeProjection(path, source, projected); err != nil {
 					return nil, err
 				}
 
 				continue
 			}
 
-			// exclusion projection removes the field on the path in projected.
-			excludeProjection(path, projected)
+			// An explicit _id inclusion is valid in an exclusion projection.
+			if !value {
+				excludeProjection(path, projected)
+			}
 		default:
 			return nil, lazyerrors.Errorf("unsupported operation %s %v (%T)", key, value, value)
 		}
 	}
 
+	if score, ok := doc.VectorSearchScore(); ok {
+		projected.SetVectorSearchScore(score)
+	}
 	return projected, nil
+}
+
+// projectsID reports whether the projection selects all or part of _id.
+func projectsID(projection *types.Document) bool {
+	for _, key := range projection.Keys() {
+		if key == "_id" || strings.HasPrefix(key, "_id.") {
+			return true
+		}
+	}
+	return false
 }
 
 // includeProjection copies the field on the path from source to projected.
