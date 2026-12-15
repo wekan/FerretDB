@@ -6,6 +6,12 @@
 
 ### Added
 
+- **Convert BSON Decimal128 values in aggregation expressions.**
+  `$toDecimal` and `$convert` accept strings, numbers, booleans, and dates.
+  Decimal inputs can also convert to integers, doubles, booleans, and
+  dates with MongoDB-compatible rounding and range errors.
+  by @xet7. Thanks to xet7.
+
 - **Store and return BSON Decimal128 values without losing precision.**
   Preserves all 128 bits through the wire and the storage format,
   including nested values. Supports decimal type inspection and

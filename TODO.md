@@ -17,9 +17,9 @@ newest push, and the platforms each test image publishes from its registry.
   documents. Verify folding and error timing for other string and numeric
   expressions and additional accumulator merge and window edge cases. Verify
   compound multikey sort behavior with collations and backend ordering.
-  Decimal128 still needs numeric conversions beyond strings, arithmetic,
-  accumulator support, and verification of indexed queries and mixed numeric
-  comparisons across storage backends.
+  Verify NaN payload translation between BSON double and Decimal128.
+  Decimal128 still needs arithmetic, accumulator support, and verification
+  of indexed queries and mixed numeric comparisons across storage backends.
   Verify version-specific binary subtype conversion behavior.
   Array search, range, set operations, object/array conversions, and minimum and maximum
   folds follow the verified cases. Set expressions compare whole array elements.

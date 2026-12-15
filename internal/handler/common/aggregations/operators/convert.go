@@ -81,6 +81,15 @@ func toStringValueConv(v any) (any, error) {
 // toIntValueConv converts a BSON value to a 32-bit integer.
 func toIntValueConv(v any) (any, error) {
 	switch v := v.(type) {
+	case types.Decimal128:
+		n, err := decimalToInt64(v)
+		if err != nil {
+			return nil, err
+		}
+		if n < math.MinInt32 || n > math.MaxInt32 {
+			return nil, handlererrors.NewCommandErrorMsg(conversionFailure, "Decimal conversion would overflow target type")
+		}
+		return int32(n), nil
 	case int32:
 		return v, nil
 	case int64:
@@ -121,6 +130,8 @@ func toIntValueConv(v any) (any, error) {
 // toLongValueConv converts a BSON value to a 64-bit integer.
 func toLongValueConv(v any) (any, error) {
 	switch v := v.(type) {
+	case types.Decimal128:
+		return decimalToInt64(v)
 	case int32:
 		return int64(v), nil
 	case int64:
@@ -159,6 +170,8 @@ func toLongValueConv(v any) (any, error) {
 // toDoubleValueConv converts a BSON value to a double.
 func toDoubleValueConv(v any) (any, error) {
 	switch v := v.(type) {
+	case types.Decimal128:
+		return decimalToDouble(v)
 	case int32:
 		return float64(v), nil
 	case int64:
@@ -189,6 +202,8 @@ func toDoubleValueConv(v any) (any, error) {
 // numbers are true when non-zero, every other non-null value is true.
 func toBoolValueConv(v any) (any, error) {
 	switch v := v.(type) {
+	case types.Decimal128:
+		return !decimalZero(v), nil
 	case bool:
 		return v, nil
 	case int32:
@@ -228,6 +243,12 @@ func toObjectIDValueConv(v any) (any, error) {
 // toDateValueConv converts a BSON value to a date.
 func toDateValueConv(v any) (any, error) {
 	switch v := v.(type) {
+	case types.Decimal128:
+		n, err := decimalToInt64(v)
+		if err != nil {
+			return nil, err
+		}
+		return time.UnixMilli(n).UTC(), nil
 	case time.Time:
 		return v, nil
 	case int32:
@@ -260,6 +281,8 @@ func toDateValueConv(v any) (any, error) {
 // error on failure. Null and missing values are the caller's responsibility.
 func convertValue(v any, code handlerparams.TypeCode) (any, error) {
 	switch code {
+	case handlerparams.TypeCodeDecimal:
+		return toDecimalValueConv(v)
 	case handlerparams.TypeCodeBinData:
 		return encodeBinary(v, types.BinaryUUID, "uuid")
 	case handlerparams.TypeCodeString:
@@ -319,6 +342,11 @@ func newToInt(args ...any) (Operator, error) {
 // newToLong returns `$toLong` operator.
 func newToLong(args ...any) (Operator, error) {
 	return newToOp("$toLong", handlerparams.TypeCodeLong)(args...)
+}
+
+// newToDecimal returns the `$toDecimal` operator.
+func newToDecimal(args ...any) (Operator, error) {
+	return newToOp("$toDecimal", handlerparams.TypeCodeDecimal)(args...)
 }
 
 // newToDouble returns `$toDouble` operator.
@@ -439,6 +467,8 @@ func parseConvertTo(v any) (handlerparams.TypeCode, error) {
 			return handlerparams.TypeCodeString, nil
 		case "binData":
 			return handlerparams.TypeCodeBinData, nil
+		case "decimal":
+			return handlerparams.TypeCodeDecimal, nil
 		case "int":
 			return handlerparams.TypeCodeInt, nil
 		case "long":
@@ -476,6 +506,8 @@ func convertToCodeFromNumber(code int64) (handlerparams.TypeCode, error) {
 	switch code {
 	case int64(handlerparams.TypeCodeBinData):
 		return handlerparams.TypeCodeBinData, nil
+	case int64(handlerparams.TypeCodeDecimal):
+		return handlerparams.TypeCodeDecimal, nil
 	case int64(handlerparams.TypeCodeString):
 		return handlerparams.TypeCodeString, nil
 	case int64(handlerparams.TypeCodeInt):

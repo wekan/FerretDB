@@ -15,6 +15,7 @@
 package integration
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -665,4 +666,84 @@ func TestDecimal128RoundTrip(t *testing.T) {
 	var projected []bson.D
 	require.NoError(t, cursor.All(ctx, &projected))
 	require.Equal(t, []bson.D{{{"kind", "decimal"}, {"number", true}, {"text", amount.String()}, {"equal", true}}}, projected)
+}
+
+// TestAggregateDecimalConversions checks Decimal128 numeric conversions.
+func TestAggregateDecimalConversions(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.D{{"_id", "doc"}, {"double", 2.5}})
+	require.NoError(t, err)
+	decimal := func(s string) primitive.Decimal128 {
+		d, err := primitive.ParseDecimal128(s)
+		require.NoError(t, err)
+		return d
+	}
+	for _, tc := range []struct {
+		name, op string
+		input    any
+		want     any
+		code     int32
+	}{
+		{name: "Double", op: "$toDecimal", input: "$double", want: decimal("2.50000000000000")},
+		{name: "Zero", op: "$toDecimal", input: float64(0), want: decimal("0")},
+		{name: "NegativeZero", op: "$toDecimal", input: math.Copysign(0, -1), want: decimal("-0")},
+		{name: "Infinity", op: "$toDecimal", input: math.Inf(1), want: decimal("Infinity")},
+		{name: "NaN", op: "$toDecimal", input: math.NaN(), want: decimal("NaN")},
+		{name: "Long", op: "$toDecimal", input: int64(math.MaxInt64), want: decimal("9223372036854775807")},
+		{name: "True", op: "$toDecimal", input: true, want: decimal("1")},
+		{name: "Date", op: "$toDecimal", input: primitive.DateTime(-1234), want: decimal("-1234")},
+		{name: "Text", op: "$toDecimal", input: "-42.0100", want: decimal("-42.0100")},
+		{name: "WideText", op: "$toDecimal", input: "12345678901234567890123456789012345", want: decimal("1.234567890123456789012345678901234E+34")},
+		{name: "WideTextTruncates", op: "$toDecimal", input: "12345678901234567890123456789012355", want: decimal("1.234567890123456789012345678901235E+34")},
+		{name: "Malformed", op: "$toDecimal", input: " 1", code: 241},
+		{name: "Missing", op: "$toDecimal", input: "$missing"},
+		{name: "IntTruncate", op: "$toInt", input: decimal("-2147483648.9"), want: int32(math.MinInt32)},
+		{name: "LongTruncate", op: "$toLong", input: decimal("9223372036854775807.9"), want: int64(math.MaxInt64)},
+		{name: "LongOverflow", op: "$toLong", input: decimal("9223372036854775808"), code: 241},
+		{name: "IntInfinity", op: "$toInt", input: decimal("Infinity"), code: 241},
+		{name: "DoubleOverflow", op: "$toDouble", input: decimal("1E+400"), code: 241},
+		{name: "DoubleUnderflow", op: "$toDouble", input: decimal("1E-400"), code: 241},
+		{name: "DoubleSubnormal", op: "$toDouble", input: decimal("1E-320"), code: 241},
+		{name: "DoubleNegativeZero", op: "$toDouble", input: decimal("-0.000"), want: math.Copysign(0, -1)},
+		{name: "BoolZero", op: "$toBool", input: decimal("-0.000"), want: false},
+		{name: "BoolNaN", op: "$toBool", input: decimal("NaN"), want: true},
+		{name: "DateTruncate", op: "$toDate", input: decimal("-1234.99"), want: primitive.DateTime(-1234)},
+		{
+			name: "NumericTarget", op: "$convert",
+			input: bson.D{{"input", int32(7)}, {"to", 19}}, want: decimal("7"),
+		},
+		{
+			name: "BadTextFallback", op: "$convert",
+			input: bson.D{{"input", "bad"}, {"to", "decimal"}, {"onError", "fallback"}}, want: "fallback",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cursor, err := collection.Aggregate(ctx, bson.A{
+				bson.D{{"$project", bson.D{{"_id", 0}, {"result", bson.D{{tc.op, tc.input}}}}}},
+			})
+			var res []bson.D
+			if err == nil {
+				err = cursor.All(ctx, &res)
+			}
+			if tc.code != 0 {
+				var cmdErr mongo.CommandError
+				require.ErrorAs(t, err, &cmdErr)
+				require.Equal(t, tc.code, cmdErr.Code)
+				return
+			}
+			require.NoError(t, err)
+			if want, ok := tc.want.(primitive.Decimal128); ok && want.IsNaN() {
+				require.Len(t, res, 1)
+				require.Len(t, res[0], 1)
+				require.IsType(t, want, res[0][0].Value)
+				require.True(t, res[0][0].Value.(primitive.Decimal128).IsNaN())
+				return
+			}
+			require.Equal(t, []bson.D{{{"result", tc.want}}}, res)
+			if want, ok := tc.want.(float64); ok {
+				require.Equal(t, math.Float64bits(want), math.Float64bits(res[0][0].Value.(float64)))
+			}
+		})
+	}
 }

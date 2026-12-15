@@ -444,7 +444,7 @@ before any document matches.
 | `$concat`                 | ✅     | Supported |
 | `$concatArrays`           | ✅     | Supported |
 | `$cond`                   | ✅     | Supported |
-| `$convert`                | ✅     | Supports binary subtype targets and the `uuid`, `hex`, `utf8`, `base64`, and `base64url` formats. Binary-to-string conversion also accepts `auto` and emits uppercase hexadecimal for `hex`. Numeric binary conversion supports int, long, and double, with `byteOrder: "little"` by default or `"big"`. Binary inputs accept 1, 2, or 4 bytes for int, 1, 2, 4, or 8 for long, and 4 or 8 for double. |
+| `$convert`                | ✅     | Supports Decimal128 targets and conversions from Decimal128 to numeric types, boolean, string, and date. Supports binary subtype targets and the `uuid`, `hex`, `utf8`, `base64`, and `base64url` formats. Binary-to-string conversion also accepts `auto` and emits uppercase hexadecimal for `hex`. Numeric binary conversion supports int, long, and double, with `byteOrder: "little"` by default or `"big"`. Binary inputs accept 1, 2, or 4 bytes for int, 1, 2, 4, or 8 for long, and 4 or 8 for double. |
 | `$cos`                    | ✅     | Computes cosine in radians. Infinite arguments raise a domain error. |
 | `$cosh`                   | ✅     | Supported |
 | `$count`                  | ✅    | Supported |
@@ -566,7 +566,7 @@ before any document matches.
 | `$tanh`                   | ✅     | Supported |
 | `$toBool`                 | ✅     | Supported |
 | `$toDate`                 | ✅     | Supported |
-| `$toDecimal`              | ❌     | Not implemented |
+| `$toDecimal`              | ✅     | Converts decimal strings, numbers, booleans, and dates to BSON Decimal128. Decimal strings truncate to 34 significant digits, and double inputs round to 15. Null and missing return null. |
 | `$toDouble`               | ✅     | Also decodes little-endian BSON binary values of 4 or 8 bytes. |
 | `$toHashedIndexKey`       | ✅     | Computes a BSON long during expression evaluation. Missing input hashes as null. |
 | `$toInt`                  | ✅     | Also decodes little-endian BSON binary values of 1, 2, or 4 bytes. |

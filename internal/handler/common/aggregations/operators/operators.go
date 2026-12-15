@@ -303,6 +303,7 @@ var Operators = map[string]newOperatorFunc{
 	"$tanh":             newTanh,
 	"$toBool":           newToBool,
 	"$toDate":           newToDate,
+	"$toDecimal":        newToDecimal,
 	"$toDouble":         newToDouble,
 	"$toHashedIndexKey": newToHashedIndexKey,
 	"$toInt":            newToInt,
@@ -340,6 +341,5 @@ var unsupportedOperators = map[string]struct{}{
 	"$locf":           {},
 	"$rank":           {},
 	"$shift":          {},
-	"$toDecimal":      {},
 	// please keep sorted alphabetically
 }
