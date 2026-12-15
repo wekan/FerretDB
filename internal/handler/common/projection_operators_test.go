@@ -667,3 +667,22 @@ func TestProjectionRejectsMultipleOperators(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "is not supported")
 }
+
+func TestComputedProjectionThroughNestedArrays(t *testing.T) {
+	t.Parallel()
+
+	member := must.NotFail(types.NewDocument("keep", int32(7), "drop", int32(8)))
+	source := must.NotFail(types.NewDocument("_id", int32(1), "value", int32(10),
+		"items", must.NotFail(types.NewArray(must.NotFail(types.NewArray(int32(0), member))))))
+	spec := must.NotFail(types.NewDocument("items.keep", true, "items.copy", "$value"))
+	projection, inclusion, err := ValidateProjection(spec)
+	require.NoError(t, err)
+	got, err := ProjectDocument(source, projection, types.MakeDocument(0), inclusion)
+	require.NoError(t, err)
+
+	first := must.NotFail(types.NewDocument("copy", int32(10)))
+	second := must.NotFail(types.NewDocument("keep", int32(7), "copy", int32(10)))
+	want := must.NotFail(types.NewDocument("_id", int32(1),
+		"items", must.NotFail(types.NewArray(must.NotFail(types.NewArray(first, second))))))
+	assert.Equal(t, types.FormatAnyValue(want), types.FormatAnyValue(got))
+}

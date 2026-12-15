@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Write computed find projection fields at dotted paths.** Expressions can
+  add fields to embedded documents and to each element of an array. A computed
+  subfield can share a parent path with an ordinary included field.
+  by @xet7. Thanks to xet7.
+
 - **Use nested syntax in find projections.** Include or exclude embedded
   fields with projections such as `{profile: {name: 1}}`. This also applies
   to arrays of embedded documents and document-valued `_id` fields.

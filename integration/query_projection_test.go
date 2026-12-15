@@ -438,3 +438,57 @@ func TestQueryNestedFindProjection(t *testing.T) {
 		})
 	}
 }
+
+func TestQueryDottedComputedProjection(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	n := int32(10)
+	obj := bson.D{{"a", int32(2)}}
+	rows := bson.A{
+		int32(9), bson.D{{"old", int32(1)}}, int32(8),
+		bson.D{{"old", int32(3)}, {"leaf", bson.A{int32(7), bson.D{{"keep", int32(2)}}}}},
+	}
+	_, err := collection.InsertOne(ctx, bson.D{
+		{"_id", 1}, {"hidden", n}, {"obj", obj}, {"rows", rows}, {"empty", bson.A{}},
+	})
+	require.NoError(t, err)
+
+	computed := bson.D{{"new", n}}
+	both := bson.D{{"new", n}, {"second", true}}
+	leaf := bson.D{{"leaf", computed}}
+	empty := bson.D{}
+	for _, tc := range []struct {
+		name       string
+		projection bson.D
+		want       bson.D
+	}{
+		{"ArrayShape", bson.D{{"rows.new", "$hidden"}},
+			bson.D{{"rows", bson.A{computed, computed, computed, computed}}}},
+		{"PlainNestedArray", bson.D{{"rows.old", 1}, {"rows.leaf", 1}},
+			bson.D{{"rows", bson.A{bson.D{{"old", int32(1)}}, rows[3]}}}},
+		{"MultipleSiblings", bson.D{{"rows", bson.D{{"old", 1}, {"new", "$hidden"}, {"second", bson.M{"$literal": true}}}}},
+			bson.D{{"rows", bson.A{both, bson.D{{"old", int32(1)}, {"new", n}, {"second", true}},
+				both,
+				bson.D{{"old", int32(3)}, {"new", n}, {"second", true}}}}}},
+		{"DeepArrays", bson.D{{"rows.leaf", bson.D{{"keep", 1}, {"new", "$hidden"}}}},
+			bson.D{{"rows", bson.A{leaf, leaf, leaf, bson.D{{"leaf", bson.A{computed, bson.D{{"keep", int32(2)}, {"new", n}}}}}}}}},
+		{"MissingExpression", bson.D{{"rows.new", "$missing"}, {"obj.new", "$missing"}, {"missing.new", "$missing"}, {"hidden.new", "$missing"}},
+			bson.D{{"hidden", empty}, {"obj", empty}, {"rows", bson.A{empty, empty, empty, empty}}, {"missing", empty}}},
+		{"EmptyScalarAndMissingParents", bson.D{{"empty.new", "$hidden"}, {"hidden.new", "$hidden"}, {"new.branch.leaf", "$hidden"}},
+			bson.D{{"hidden", computed}, {"empty", bson.A{}}, {"new", bson.D{{"branch", bson.D{{"leaf", n}}}}}}},
+		{"OriginalOperand", bson.D{{"obj.new", "$hidden"}, {"obj.a", 1}, {"copy", "$obj"}},
+			bson.D{{"obj", bson.D{{"a", int32(2)}, {"new", n}}}, {"copy", obj}}},
+		{"ComputedIDChild", bson.D{{"_id.part", "$hidden"}, {"copy", "$_id"}},
+			bson.D{{"_id", bson.D{{"part", n}}}, {"copy", int32(1)}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			want := tc.want
+			if tc.name != "ComputedIDChild" {
+				want = append(bson.D{{"_id", int32(1)}}, want...)
+			}
+			var got bson.D
+			require.NoError(t, collection.FindOne(ctx, bson.D{}, options.FindOne().SetProjection(tc.projection)).Decode(&got))
+			require.Equal(t, want, got)
+		})
+	}
+}

@@ -20,8 +20,7 @@ the inclusion or exclusion applies to each embedded document.
 
 ## Computed fields in find projections
 
-Use supported aggregation expressions as values for top-level output fields
-in `find()` projections:
+Use supported aggregation expressions as values for output fields in `find()` projections:
 
 ```js
 db.sales.find(
@@ -34,6 +33,16 @@ The expression reads `price` and `shipping` from the input document.
 A standalone field reference such as `label: '$category'` omits the output
 field if the referenced field is missing. Use `$literal` to return a constant
 number or boolean.
+
+Dotted output paths and nested projection syntax can both add computed
+fields inside an embedded document. If `items` is an array, the expression
+is evaluated against the whole input document and its result is assigned
+to each element.
+
+```js
+db.sales.find({}, { 'items.name': 1, 'items.currency': '$currency' })
+db.sales.find({}, { items: { name: 1, currency: '$currency' } })
+```
 
 ## Aggregation pipelines
 

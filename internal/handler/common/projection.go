@@ -215,10 +215,6 @@ func ValidateProjection(projection *types.Document) (*types.Document, bool, erro
 			}
 
 			computed = operator == projectionComputed
-			if computed && path.Len() != 1 {
-				return nil, false, handlererrors.NewCommandErrorMsg(handlererrors.ErrNotImplemented,
-					"computed projection with a dotted output path is not supported")
-			}
 
 			if err = validateProjectionOperator(operator, arg); err != nil {
 				return nil, false, err
@@ -356,13 +352,68 @@ func ProjectionNeedsWholeDocument(projection *types.Document) bool {
 	return false
 }
 
-func applyComputedProjection(key string, expression any, source, projected *types.Document) error {
+func applyComputedProjection(path []string, expression any, source, projected *types.Document) error {
 	value, err := evaluateAddedField(expression, source)
 	if err != nil {
 		return projectionExpressionError(err)
 	}
-	setAddedField(projected, []string{key}, value)
+	setComputedProjection(path, value, source, projected)
 	return nil
+}
+
+// setComputedProjection writes a value evaluated against the whole input.
+// Source arrays supply the shape, including scalar elements that a plain
+// inclusion projection skips.
+func setComputedProjection(path []string, value, source, projected any) any {
+	if source, ok := source.(*types.Array); ok {
+		existing, _ := projected.(*types.Array)
+		result := types.MakeArray(source.Len())
+		index := 0
+		for i := 0; i < source.Len(); i++ {
+			elem := must.NotFail(source.Get(i))
+			var prior any
+			if existing != nil {
+				// A previous computed path preserves all positions. Ordinary
+				// inclusion preserves only the document and array elements.
+				switch elem.(type) {
+				case *types.Document, *types.Array:
+					prior, _ = existing.Get(index)
+					index++
+				default:
+					if existing.Len() == source.Len() {
+						prior, _ = existing.Get(index)
+						index++
+					}
+				}
+			}
+			result.Append(setComputedProjection(path, value, elem, prior))
+		}
+		return result
+	}
+
+	result, ok := projected.(*types.Document)
+	if !ok {
+		result = types.MakeDocument(1)
+	}
+	if len(path) == 1 {
+		setAddedField(result, path, value)
+		return result
+	}
+
+	key := path[0]
+	var input any
+	inputDoc, _ := source.(*types.Document)
+	if inputDoc != nil {
+		input, _ = inputDoc.Get(key)
+	}
+	prior, _ := result.Get(key)
+	child := setComputedProjection(path[1:], value, input, prior)
+	if prior == nil && inputDoc != nil && inputDoc.Has(key) {
+		setBySourceOrder(key, child, inputDoc, result)
+	} else {
+		result.Set(key, child)
+	}
+	return result
 }
 
 // ProjectDocument applies projection to the copy of the document.
@@ -400,7 +451,7 @@ func ProjectDocument(doc, projection, filter *types.Document, inclusion bool) (*
 			}
 
 			if operator == projectionComputed {
-				err = applyComputedProjection("_id", arg, doc, projected)
+				err = applyComputedProjection([]string{"_id"}, arg, doc, projected)
 			} else {
 				err = applyProjectionOperator(operator, arg, idPath, doc, projected, filter, true)
 			}
@@ -412,7 +463,7 @@ func ProjectDocument(doc, projection, filter *types.Document, inclusion bool) (*
 
 		case *types.Array, string, types.Binary, types.ObjectID,
 			time.Time, types.NullType, types.Regex, types.Timestamp: // all this types are treated as new fields value
-			if err := applyComputedProjection("_id", idValue, doc, projected); err != nil {
+			if err := applyComputedProjection([]string{"_id"}, idValue, doc, projected); err != nil {
 				return nil, err
 			}
 			set = projected.Has("_id")
@@ -468,7 +519,7 @@ func projectDocumentFields(doc *types.Document, projection, filter *types.Docume
 	}
 	var elemMatches []elemMatchField
 	type computedField struct {
-		name       string
+		path       types.Path
 		expression any
 	}
 	var computed []computedField
@@ -498,7 +549,7 @@ func projectDocumentFields(doc *types.Document, projection, filter *types.Docume
 			}
 
 			if operator == projectionComputed {
-				computed = append(computed, computedField{key, arg})
+				computed = append(computed, computedField{path, arg})
 				continue
 			}
 			if operator == projectionElemMatch {
@@ -511,7 +562,7 @@ func projectDocumentFields(doc *types.Document, projection, filter *types.Docume
 
 		case *types.Array, string, types.Binary, types.ObjectID,
 			time.Time, types.NullType, types.Regex, types.Timestamp: // all these types are treated as new fields value
-			computed = append(computed, computedField{key, value})
+			computed = append(computed, computedField{path, value})
 
 		case bool: // field: bool
 			if inclusion {
@@ -538,7 +589,7 @@ func projectDocumentFields(doc *types.Document, projection, filter *types.Docume
 	}
 
 	for _, field := range computed {
-		if err := applyComputedProjection(field.name, field.expression, doc, projected); err != nil {
+		if err := applyComputedProjection(field.path.Slice(), field.expression, doc, projected); err != nil {
 			return nil, err
 		}
 	}
@@ -668,37 +719,36 @@ func includeProjection(path types.Path, curIndex int, source any, projected *typ
 				return nil, lazyerrors.Error(err)
 			}
 
-			if _, ok := arrElem.(*types.Document); !ok {
+			switch elem := arrElem.(type) {
+			case *types.Document:
+				child := types.MakeDocument(1)
+				if inclusionExists {
+					child = must.NotFail(arr.Get(i)).(*types.Document)
+				}
+				if _, err = includeProjection(path, curIndex, elem, child, position); err != nil {
+					return nil, err
+				}
+				if !inclusionExists {
+					arr.Append(child)
+				}
+			case *types.Array:
+				if path.Suffix() == "$" {
+					continue
+				}
+				child := types.MakeDocument(1)
+				if inclusionExists {
+					child.Set(key, must.NotFail(arr.Get(i)))
+				}
+				nested, err := includeProjection(path, curIndex, elem, child, position)
+				if err != nil {
+					return nil, err
+				}
+				if !inclusionExists {
+					arr.Append(nested)
+				}
+			default:
 				continue
 			}
-
-			doc := new(types.Document)
-
-			if inclusionExists {
-				// when there are multiple inclusion fields, first inclusion
-				// inserts all documents from source to arr, they could be empty
-				// if it did not match previous inclusion fields.
-				// But number of documents in arr must be the same as number of documents
-				// in source.
-				var v any
-
-				v, _ = arr.Get(i)
-				docVal, ok := v.(*types.Document)
-				if !ok {
-					panic("projected field must be a document")
-				}
-
-				doc = docVal
-			} else {
-				// first inclusion field, insert it to the doc.
-				arr.Append(doc)
-			}
-
-			if _, err = includeProjection(path, curIndex, arrElem, doc, position); err != nil {
-				return nil, err
-			}
-
-			arr.Set(i, doc)
 			i++
 		}
 

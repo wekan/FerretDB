@@ -627,7 +627,7 @@ the missing `$group` accumulators and both MySQL/MariaDB blockers.
 | geospatial (`$near` / `$geoWithin` / `2dsphere` query) | — | ❌ | ✅ᴰ (DocumentDB; not sourced in FerretDB/main) |
 | **— Projection operators (`find`) —** | | | |
 | Nested inclusion and exclusion syntax | — | ✅ | |
-| Computed top-level fields using supported aggregation expressions | — | ✅ | |
+| Computed fields at top-level and dotted paths using supported aggregation expressions | — | ✅ | |
 | fields, dot notation, `_id` inclusion/exclusion | ✅ | ✅ `common/projection.go` | ✅ᴰ |
 | `$` (positional) | — | ✅ `includeProjection` / `getPositionalProjection` | ✅ᴰ |
 | `$slice` (`n`, `-n`, `[skip, n]`) | — | ✅ `projection_operators.go` — neither an inclusion nor an exclusion, so on its own it returns the whole document with that array limited · `projection_operators_test.go` | ✅ᴰ |
