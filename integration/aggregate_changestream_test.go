@@ -2258,3 +2258,55 @@ func TestAggregateChangeStreamModifyImages(t *testing.T) {
 	require.NoError(t, plain.Decode(&event))
 	require.Equal(t, "insert", event["operationType"])
 }
+
+func TestAggregateChangeStreamRequiredImagesWithFilter(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires change stream image settings")
+	}
+	ctx, items := setup.Setup(t)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	requireChangeStreamTopology(t, ctx, items.Database())
+	_, err := items.InsertOne(ctx, bson.M{"_id": "ignored", "v": 0})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name   string
+		filter bson.D
+		skip   bool
+	}{
+		{"operation", bson.D{{"operationType", "insert"}}, true},
+		{"namespace", bson.D{{"ns.coll", "different"}}, true},
+		{"document key", bson.D{{"documentKey._id", "visible"}}, true},
+		{"independent conjunction", bson.D{{"documentKey._id", "visible"}, {"fullDocument.v", 1}}, true},
+		{"explicit conjunction", bson.D{{"$and", bson.A{bson.D{{"documentKey._id", "visible"}}, bson.D{{"fullDocument.v", 1}}}}}, true},
+		{"metadata disjunction", bson.D{{"$or", bson.A{bson.D{{"documentKey._id", "visible"}}, bson.D{{"operationType", "insert"}}}}}, true},
+		{"matching metadata", bson.D{{"documentKey._id", "ignored"}}, false},
+		{"image dependency", bson.D{{"fullDocument.v", 1}}, false},
+		{"mixed disjunction", bson.D{{"$or", bson.A{bson.D{{"documentKey._id", "visible"}}, bson.D{{"fullDocument.v", 1}}}}}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stream, err := items.Watch(ctx, mongo.Pipeline{{{"$match", tc.filter}}}, options.ChangeStream().
+				SetMaxAwaitTime(60*time.Millisecond).SetFullDocument(options.Required).SetFullDocumentBeforeChange(options.Required))
+			require.NoError(t, err)
+			defer stream.Close(ctx)
+			_, err = items.UpdateOne(ctx, bson.M{"_id": "ignored"}, bson.M{"$inc": bson.M{"v": 1}})
+			require.NoError(t, err)
+			for range 6 {
+				require.False(t, stream.TryNext(ctx))
+				if stream.Err() != nil {
+					break
+				}
+			}
+			if tc.skip {
+				require.NoError(t, stream.Err())
+				require.NotZero(t, stream.ID())
+				return
+			}
+			var commandErr mongo.CommandError
+			require.ErrorAs(t, stream.Err(), &commandErr)
+			require.EqualValues(t, 47, commandErr.Code)
+		})
+	}
+}

@@ -42,6 +42,7 @@ type changeStreamOptions struct {
 	resumeToken          *types.Document
 	startAfter           bool
 	startAt              *types.Timestamp
+	imagePreFilters      []*types.Document
 	pipeline             []aggregations.Stage
 	splitLargeEvents     bool
 	showExpandedEvents   bool
@@ -124,6 +125,7 @@ func parseChangeStream(pipeline []any) (changeStreamOptions, error) {
 			return opts, err
 		}
 	}
+	leadingMatch := true
 	for _, value := range pipeline[1:] {
 		stage, ok := value.(*types.Document)
 		if !ok || stage.Len() != 1 {
@@ -138,11 +140,64 @@ func parseChangeStream(pipeline []any) (changeStreamOptions, error) {
 				return opts, err
 			}
 			opts.pipeline = append(opts.pipeline, parsed)
+			leadingMatch = leadingMatch && stage.Command() == "$match"
+			if leadingMatch && (opts.fullDocument == "required" || opts.beforeChange == "required") {
+				filter := must.NotFail(common.GetRequiredParam[*types.Document](stage, "$match"))
+				if early := changeMetadataMatch(filter, true); early.Len() != 0 {
+					opts.imagePreFilters = append(opts.imagePreFilters, early)
+				}
+			}
 		default:
 			return opts, changeStreamError(handlererrors.ErrStageInvalid, fmt.Sprintf("%s is not supported in a change stream pipeline", stage.Command()))
 		}
 	}
 	return opts, nil
+}
+
+// changeMetadataMatch extracts predicates that can discard an event without
+// loading its required document images. Conjuncts can move independently,
+// but a disjunction can move only if all of its clauses can move.
+func changeMetadataMatch(filter *types.Document, partial bool) *types.Document {
+	result := types.MakeDocument(filter.Len())
+	for _, key := range filter.Keys() {
+		value := must.NotFail(filter.Get(key))
+		switch key {
+		case "operationType", "ns.db", "ns.coll", "documentKey._id":
+			result.Set(key, value)
+		case "$and", "$or", "$nor":
+			clauses, ok := value.(*types.Array)
+			if !ok || clauses.Len() == 0 {
+				return types.MakeDocument(0)
+			}
+			allowPartial := key == "$and" && partial
+			early := types.MakeArray(clauses.Len())
+			for i := 0; i < clauses.Len(); i++ {
+				clause, ok := must.NotFail(clauses.Get(i)).(*types.Document)
+				if !ok {
+					return types.MakeDocument(0)
+				}
+				part := changeMetadataMatch(clause, allowPartial)
+				if part.Len() == 0 && clause.Len() != 0 {
+					if !allowPartial {
+						early = nil
+						break
+					}
+					continue
+				}
+				early.Append(part)
+			}
+			if early != nil && early.Len() != 0 {
+				result.Set(key, early)
+			} else if !partial {
+				return types.MakeDocument(0)
+			}
+		default:
+			if !partial {
+				return types.MakeDocument(0)
+			}
+		}
+	}
+	return result
 }
 
 func (h *Handler) openChangeStream(connCtx, readCtx context.Context, db, name, username string,
@@ -535,6 +590,18 @@ func (c *changeStreamCursor) event(ctx context.Context, record backends.ChangeRe
 		}
 	default:
 		if err := c.addDocumentChangeFields(ctx, event, record); err != nil {
+			var commandErr *handlererrors.CommandError
+			if errors.As(err, &commandErr) && commandErr.Code() == handlererrors.ErrNoMatchingDocument {
+				for _, filter := range c.options.imagePreFilters {
+					matches, filterErr := common.FilterDocument(event, filter)
+					if filterErr != nil {
+						return nil, filterErr
+					}
+					if !matches {
+						return nil, nil
+					}
+				}
+			}
 			return nil, err
 		}
 	}

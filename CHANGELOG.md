@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Skip missing-required-image errors for events excluded by a leading
+  change-stream match on operation type, namespace, or document key.
+
 - Disable change-stream pre- and post-images by default on SQLite and PostgreSQL.
   Active journals adopt the new default for future writes when the server restarts.
 

@@ -455,7 +455,10 @@ option `changeStreamPreAndPostImages` accepts and stores `{ enabled: true }`
 or `{ enabled: false }`. `listCollections` exposes the option when enabled.
 On SQLite and PostgreSQL, pre- and post-images are disabled by default.
 Writes made without enabling the setting have no images for `whenAvailable` and `required`. Optional images return
-`null`, while required images close the stream with `NoMatchingDocument`.
+`null`, while required images close the stream with `NoMatchingDocument`. A
+leading `$match` can exclude an event before that check when its predicates
+on `operationType`, `ns.db`, `ns.coll`, or `documentKey._id` already reject
+the event. Predicates that need an image cannot avoid the required-image error.
 Use `collMod` to change the setting for future writes. Replayed events use
 the setting captured when the write committed. With `showExpandedEvents: true`,
 collection and database watches receive a `modify` event containing
