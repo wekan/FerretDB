@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Validate collation locale IDs in `$merge` explain.**
+  Reject invalid locale names and types before choosing destination indexes,
+  including when the destination does not exist.
+  by @xet7. Thanks to xet7.
+
 - **Expand inline `$unionWith` sources in explain.**
   Planner and skipped branches show the logical source stages. Executed
   branches measure source output, including repeated correlated invocations.

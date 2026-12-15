@@ -1172,6 +1172,59 @@ func TestExplainMergeCollation(t *testing.T) {
 	}
 }
 
+// TestExplainMergeCollationLocale validates locale IDs before checking destination indexes.
+func TestExplainMergeCollationLocale(t *testing.T) {
+	t.Parallel()
+	ctx, source := setup.Setup(t)
+	_, err := source.InsertOne(ctx, bson.D{{"key", 1}})
+	require.NoError(t, err)
+	db := source.Database()
+	target := source.Name() + "_missing"
+
+	for _, tc := range []struct {
+		name      string
+		collation any
+		code      int32
+	}{
+		{name: "Simple", collation: bson.D{{"locale", "simple"}}},
+		{name: "CanonicalRegion", collation: bson.D{{"locale", "en_US_POSIX"}}},
+		{name: "CanonicalVariant", collation: bson.D{{"locale", "de_AT@collation=phonebook"}}},
+		{name: "SearchVariant", collation: bson.D{{"locale", "en@collation=search"}}},
+		{name: "EmptyDocument", collation: bson.D{}},
+		{name: "NullDocument", collation: nil},
+		{name: "NonObject", collation: 1, code: 14},
+		{name: "MissingLocale", collation: bson.D{{"strength", 2}}, code: 40414},
+		{name: "NullLocale", collation: bson.D{{"locale", nil}}, code: 40414},
+		{name: "NonStringLocale", collation: bson.D{{"locale", 1}}, code: 14},
+		{name: "EmptyLocale", collation: bson.D{{"locale", ""}}, code: 2},
+		{name: "NullByte", collation: bson.D{{"locale", "en\x00"}}, code: 2},
+		{name: "UnknownLocale", collation: bson.D{{"locale", "zz"}}, code: 2},
+		{name: "FallbackRegion", collation: bson.D{{"locale", "fr_FR"}}, code: 2},
+		{name: "NoncanonicalLocale", collation: bson.D{{"locale", "de-AT"}}, code: 2},
+		{name: "UnknownVariant", collation: bson.D{{"locale", "de@collation=unknown"}}, code: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, destination := range []any{target, bson.D{{"into", target}, {"on", "_id"}}} {
+				command := bson.D{
+					{"aggregate", source.Name()}, {"pipeline", bson.A{bson.D{{"$merge", destination}}}},
+					{"cursor", bson.D{}}, {"collation", tc.collation},
+				}
+				err := db.RunCommand(ctx, bson.D{{"explain", command}, {"verbosity", "queryPlanner"}}).Err()
+				if tc.code == 0 {
+					require.NoError(t, err)
+					continue
+				}
+				var commandErr mongo.CommandError
+				require.ErrorAs(t, err, &commandErr)
+				require.Equal(t, tc.code, commandErr.Code)
+			}
+		})
+	}
+	names, err := db.ListCollectionNames(ctx, bson.D{{"name", target}})
+	require.NoError(t, err)
+	require.Empty(t, names)
+}
+
 // TestExplainCollectionlessAggregate verifies that explain handles an explicit
 // documents source without opening a collection or returning a cursor.
 func TestExplainCollectionlessAggregate(t *testing.T) {

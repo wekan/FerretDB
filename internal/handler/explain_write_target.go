@@ -31,6 +31,14 @@ import (
 
 // validateExplainWriteTarget checks options and reads index metadata when required.
 func (h *Handler) validateExplainWriteTarget(ctx context.Context, stage string, target any, command *types.Document) error {
+	var collation *types.Document
+	if stage == "$merge" {
+		var err error
+		collation, err = parseExplainMergeCollation(command)
+		if err != nil {
+			return err
+		}
+	}
 	switch value := target.(type) {
 	case string:
 		return validateExplainTargetCollection(stage, value)
@@ -38,7 +46,7 @@ func (h *Handler) validateExplainWriteTarget(ctx context.Context, stage string, 
 		if stage == "$out" {
 			return validateExplainTargetNamespace(stage, "$out", value)
 		}
-		return h.validateExplainMerge(ctx, value, command)
+		return h.validateExplainMerge(ctx, value, command, collation)
 	default:
 		if stage == "$out" {
 			return handlererrors.NewCommandErrorMsg(handlererrors.ErrOutTargetType,
@@ -114,7 +122,7 @@ func validateExplainTargetCollection(stage, collection string) error {
 }
 
 // validateExplainMerge validates the destination, merge keys, and mode combinations.
-func (h *Handler) validateExplainMerge(ctx context.Context, spec, command *types.Document) error {
+func (h *Handler) validateExplainMerge(ctx context.Context, spec, command, collation *types.Document) error {
 	matched, notMatched := "merge", "insert"
 	var let *types.Document
 	var matchedPipeline *types.Array
@@ -200,7 +208,7 @@ func (h *Handler) validateExplainMerge(ctx context.Context, spec, command *types
 		}
 	}
 	if len(keys) != 0 {
-		return h.validateExplainMergeIndex(ctx, must.NotFail(spec.Get("into")), command, keys)
+		return h.validateExplainMergeIndex(ctx, must.NotFail(spec.Get("into")), command, keys, collation)
 	}
 	return nil
 }
@@ -285,7 +293,7 @@ func parseExplainMergeKeys(value any) (map[string]struct{}, error) {
 
 // validateExplainMergeIndex checks an explicit merge key against ready index metadata.
 // No destination collection or index is created by the dry run.
-func (h *Handler) validateExplainMergeIndex(ctx context.Context, into any, command *types.Document, keys map[string]struct{}) error {
+func (h *Handler) validateExplainMergeIndex(ctx context.Context, into any, command *types.Document, keys map[string]struct{}, collation *types.Document) error {
 	database := must.NotFail(command.Get("$db")).(string)
 	var collection string
 	switch target := into.(type) {
@@ -316,14 +324,6 @@ func (h *Handler) validateExplainMergeIndex(ctx context.Context, into any, comma
 	case err != nil:
 		return err
 	default:
-		var collation *types.Document
-		if value, err := command.Get("collation"); err == nil {
-			var ok bool
-			if collation, ok = value.(*types.Document); !ok {
-				return explainWriteFieldType("aggregate.collation", value, "object")
-			}
-		}
-
 		for _, index := range indexes.Indexes {
 			if mergeIndexSupportsKeys(index, keys, collation) {
 				return nil
@@ -346,6 +346,74 @@ func mergeIndexSupportsKeys(index backends.IndexInfo, keys map[string]struct{}, 
 		}
 	}
 	return true
+}
+
+// parseExplainMergeCollation validates the requested locale before index selection.
+func parseExplainMergeCollation(command *types.Document) (*types.Document, error) {
+	value, err := command.Get("collation")
+	if err != nil || value == types.Null {
+		return nil, nil
+	}
+	spec, ok := value.(*types.Document)
+	if !ok {
+		return nil, explainWriteFieldType("aggregate.collation", value, "object")
+	}
+	if spec.Len() == 0 {
+		return nil, nil
+	}
+	value, err = spec.Get("locale")
+	if err != nil || value == types.Null {
+		return nil, missingExplainWriteField("collation.locale")
+	}
+	locale, ok := value.(string)
+	if !ok {
+		return nil, explainWriteFieldType("collation.locale", value, "string")
+	}
+	if !validExplainCollationLocale(locale) {
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue,
+			fmt.Sprintf("Field 'locale' is invalid in collation: %q", locale))
+	}
+	return spec, nil
+}
+
+// validExplainCollationLocale accepts exact ICU locale identifiers. The base
+// locales and special variants come from the MongoDB 8.0 collation table.
+// MongoDB 8.0 also accepts the ICU search and eor variants for those bases.
+func validExplainCollationLocale(locale string) bool {
+	if locale == "simple" {
+		return true
+	}
+	base, variant, hasVariant := strings.Cut(locale, "@collation=")
+	if hasVariant && variant != "search" && variant != "eor" {
+		switch locale {
+		case "ar@collation=compat", "bn@collation=traditional", "de@collation=phonebook",
+			"de_AT@collation=phonebook", "es@collation=traditional", "fi@collation=traditional",
+			"ja@collation=unihan", "kn@collation=traditional", "ko@collation=searchjl",
+			"ko@collation=unihan", "ln@collation=phonetic", "si@collation=dictionary",
+			"vi@collation=traditional", "zh@collation=big5han", "zh@collation=gb2312han",
+			"zh@collation=unihan", "zh@collation=zhuyin", "zh_Hant@collation=big5han",
+			"zh_Hant@collation=gb2312han", "zh_Hant@collation=unihan", "zh_Hant@collation=zhuyin":
+			return true
+		}
+		return false
+	}
+	switch base {
+	case "af", "am", "ar", "as", "az", "be", "bg", "bn", "bo",
+		"bs", "bs_Cyrl", "ca", "chr", "cs", "cy", "da", "de", "de_AT",
+		"dsb", "dz", "ee", "el", "en", "en_US", "en_US_POSIX", "eo", "es",
+		"et", "fa", "fa_AF", "fi", "fil", "fo", "fr", "fr_CA", "ga",
+		"gl", "gu", "ha", "haw", "he", "hi", "hr", "hsb", "hu",
+		"hy", "id", "ig", "is", "it", "ja", "ka", "kk", "kl",
+		"km", "kn", "ko", "kok", "ky", "lb", "lkt", "ln", "lo",
+		"lt", "lv", "mk", "ml", "mn", "mr", "ms", "mt", "my",
+		"nb", "ne", "nl", "nn", "om", "or", "pa", "pl", "ps",
+		"pt", "ro", "ru", "se", "si", "sk", "sl", "smn", "sq",
+		"sr", "sr_Latn", "sv", "sw", "ta", "te", "th", "to", "tr",
+		"ug", "uk", "ur", "vi", "wae", "yi", "yo", "zh", "zh_Hant",
+		"zu":
+		return true
+	}
+	return false
 }
 
 // mergeIndexMatchesCollation compares stored collation options, ignoring option order.
