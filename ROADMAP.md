@@ -640,7 +640,7 @@ the missing `$group` accumulators and both MySQL/MariaDB blockers.
 | `$replaceRoot` `$replaceWith` `$sortByCount` `$sample` `$facet` `$unionWith` | — | ✅ (`$facet`/`$bucket`/`$unionWith` `init()`-injected) · `aggregate_stages_extra_test.go`, `aggregate_facet_test.go`, `aggregate_unionwith_test.go` | ✅ᴰ |
 | `$bucket` `$bucketAuto` | — | ⚠️ (`$bucketAuto` `granularity` `ErrNotImplemented`) · `aggregate_bucket_test.go` | ✅ᴰ |
 | `$setWindowFields` | — | ⚠️ stage + window ops (see window rows) · `aggregate_setwindowfields_test.go` | ✅ᴰ |
-| `$group` **accumulators** `$sum` `$count` `$avg` `$min` `$max` `$first` `$last` `$push` `$addToSet` `$stdDevPop` `$stdDevSamp` | ⚙️ (board/card statistics) | ✅ — `$sum`/`$count` from upstream, the rest **added by this fork** (`operators/accumulators/`); `$mergeObjects`/`$accumulator`/`$top`/`$bottom`/`$*N` still `ErrNotImplemented` | ✅ᴰ |
+| `$group` **accumulators** `$sum` `$count` `$avg` `$min` `$max` `$first` `$last` `$push` `$addToSet` `$stdDevPop` `$stdDevSamp` | ⚙️ (board/card statistics) | ✅ — `$sum`/`$count` from upstream, the rest **added by this fork** (`operators/accumulators/`); `$mergeObjects`, `$top`, `$bottom`, and the corresponding `N` accumulators are also available. The custom `$accumulator` remains unimplemented | ✅ᴰ |
 | `$graphLookup` `$merge` `$out` `$geoNear` | — | ❌ `ErrNotImplemented` (in `unsupportedStages`) | ✅ᴰ |
 | `$changeStream` (stage) | — | ❌ `ErrNotImplemented` | ❌ only in `internal/mongoerrors`; no handler |
 | **— Aggregation expression operators —** | | | |

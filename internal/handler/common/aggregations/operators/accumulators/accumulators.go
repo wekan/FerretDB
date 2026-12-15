@@ -66,6 +66,11 @@ func NewAccumulator(stage, key string, value any) (Accumulator, error) {
 
 	expr := must.NotFail(accumulation.Get(operator))
 
+	// These accumulators take one expression, which can itself be an array.
+	if operator == "$addToSet" || operator == "$mergeObjects" {
+		return Accumulators[operator](expr)
+	}
+
 	var args []any
 
 	switch expr := expr.(type) {
@@ -103,26 +108,27 @@ func NewAccumulator(stage, key string, value any) (Accumulator, error) {
 // Accumulators maps all aggregation accumulators.
 var Accumulators = map[string]newAccumulatorFunc{
 	// sorted alphabetically
-	"$addToSet":   newAddToSet,
-	"$avg":        newAvg,
-	"$bottom":     newRankSelection("$bottom"),
-	"$bottomN":    newRankSelection("$bottomN"),
-	"$count":      newCount,
-	"$first":      newFirst,
-	"$firstN":     newArraySelection("$firstN"),
-	"$last":       newLast,
-	"$lastN":      newArraySelection("$lastN"),
-	"$max":        newMax,
-	"$maxN":       newArraySelection("$maxN"),
-	"$median":     newPercentile("$median"),
-	"$min":        newMin,
-	"$minN":       newArraySelection("$minN"),
-	"$percentile": newPercentile("$percentile"),
-	"$push":       newPush,
-	"$stdDevPop":  newStdDevPop,
-	"$stdDevSamp": newStdDevSamp,
-	"$sum":        newSum,
-	"$top":        newRankSelection("$top"),
-	"$topN":       newRankSelection("$topN"),
+	"$addToSet":     newAddToSet,
+	"$avg":          newAvg,
+	"$bottom":       newRankSelection("$bottom"),
+	"$bottomN":      newRankSelection("$bottomN"),
+	"$count":        newCount,
+	"$first":        newFirst,
+	"$firstN":       newArraySelection("$firstN"),
+	"$last":         newLast,
+	"$lastN":        newArraySelection("$lastN"),
+	"$max":          newMax,
+	"$maxN":         newArraySelection("$maxN"),
+	"$median":       newPercentile("$median"),
+	"$mergeObjects": newMergeObjects,
+	"$min":          newMin,
+	"$minN":         newArraySelection("$minN"),
+	"$percentile":   newPercentile("$percentile"),
+	"$push":         newPush,
+	"$stdDevPop":    newStdDevPop,
+	"$stdDevSamp":   newStdDevSamp,
+	"$sum":          newSum,
+	"$top":          newRankSelection("$top"),
+	"$topN":         newRankSelection("$topN"),
 	// please keep sorted alphabetically
 }

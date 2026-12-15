@@ -91,6 +91,7 @@ func newPushSet(set bool, name string, args ...any) (Accumulator, error) {
 
 // Accumulate implements Accumulator interface.
 func (p *push) Accumulate(iter types.DocumentsIterator) (any, error) {
+	defer iter.Close()
 	array := types.MakeArray(0)
 
 	for {
@@ -117,7 +118,14 @@ func (p *push) Accumulate(iter types.DocumentsIterator) (any, error) {
 				continue
 			}
 		default:
-			value = p.value
+			if p.set {
+				value, err = operators.EvaluateExpression(p.value, doc)
+				if err != nil {
+					return nil, err
+				}
+			} else {
+				value = p.value
+			}
 		}
 
 		if p.set && arrayContains(array, value) {
@@ -131,10 +139,10 @@ func (p *push) Accumulate(iter types.DocumentsIterator) (any, error) {
 }
 
 // arrayContains reports whether the array already holds an equal value, using the
-// same equality the query language uses, so that 1 and 1.0 are one value.
+// aggregation equality, so that 1 and 1.0 are one value.
 func arrayContains(array *types.Array, value any) bool {
 	for i := 0; i < array.Len(); i++ {
-		if types.Compare(must.NotFail(array.Get(i)), value) == types.Equal {
+		if types.CompareForAggregation(must.NotFail(array.Get(i)), value) == types.Equal {
 			return true
 		}
 	}

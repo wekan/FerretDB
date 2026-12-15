@@ -326,12 +326,6 @@ func TestAggregateSetWindowFields(t *testing.T) {
 					{"output", bson.D{{"x", bson.D{{"$notARealOp", "$qty"}}}}},
 				},
 			},
-			"DeferredWindowOperator": {
-				swf: bson.D{
-					{"sortBy", bson.D{{"qty", int32(1)}}},
-					{"output", bson.D{{"x", bson.D{{"$mergeObjects", "$qty"}}}}},
-				},
-			},
 			"OutputNotDocument": {
 				swf: bson.D{
 					{"sortBy", bson.D{{"qty", int32(1)}}},
@@ -347,10 +341,6 @@ func TestAggregateSetWindowFields(t *testing.T) {
 		} {
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()
-
-				if name == "DeferredWindowOperator" && setup.IsMongoDB(t) {
-					t.Skip("checks a FerretDB-only compatibility error")
-				}
 
 				pipeline := bson.A{bson.D{{"$setWindowFields", tc.swf}}}
 
@@ -1032,4 +1022,140 @@ func TestAggregatePercentileMedian(t *testing.T) {
 		_, err := run(bson.A{bson.M{"$project": bson.M{"bad": invalid}}})
 		require.Error(t, err, "%v", invalid)
 	}
+}
+
+func TestAggregateWindowAddToSet(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertMany(ctx, []any{
+		bson.D{{"_id", int32(1)}, {"value", int32(5)}},
+		bson.D{{"_id", int32(2)}, {"value", float64(5)}},
+		bson.D{{"_id", int32(3)}, {"value", bson.A{float64(5)}}},
+		bson.D{{"_id", int32(4)}},
+		bson.D{{"_id", int32(5)}, {"value", nil}},
+	})
+	require.NoError(t, err)
+	frame := bson.D{{"documents", bson.A{-1, "current"}}}
+	pipeline := bson.A{
+		bson.D{{"$setWindowFields", bson.D{
+			{"sortBy", bson.D{{"_id", 1}}},
+			{"output", bson.D{
+				{"values", bson.D{{"$addToSet", "$value"}, {"window", frame}}},
+				{"arrays", bson.D{{"$addToSet", bson.A{"$_id", "$value"}}, {"window", frame}}},
+			}},
+		}}},
+		bson.D{{"$sort", bson.D{{"_id", 1}}}},
+	}
+	cursor, err := collection.Aggregate(ctx, pipeline)
+	require.NoError(t, err)
+	var rows []struct {
+		Values bson.A
+		Arrays bson.A
+	}
+	require.NoError(t, cursor.All(ctx, &rows))
+	require.Len(t, rows, 5)
+	require.Equal(t, bson.A{int32(5)}, rows[0].Values)
+	require.Len(t, rows[1].Values, 1)
+	require.ElementsMatch(t, bson.A{float64(5), bson.A{float64(5)}}, rows[2].Values)
+	require.Equal(t, bson.A{bson.A{float64(5)}}, rows[3].Values)
+	require.Equal(t, bson.A{nil}, rows[4].Values)
+	require.ElementsMatch(t, bson.A{bson.A{int32(4), nil}, bson.A{int32(5), nil}}, rows[4].Arrays)
+}
+
+func TestAggregateMergeObjects(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	first := bson.D{{"nested", bson.D{{"a", int32(1)}}}, {"keep", int32(7)}}
+	last := bson.D{{"nested", bson.D{{"b", int32(2)}}}, {"value", nil}}
+	merged := bson.D{{"nested", bson.D{{"b", int32(2)}}}, {"keep", int32(7)}, {"value", nil}}
+	_, err := collection.InsertMany(ctx, []any{
+		bson.D{{"_id", int32(1)}, {"part", "a"}, {"patch", first}},
+		bson.D{{"_id", int32(2)}, {"part", "a"}, {"patch", nil}},
+		bson.D{{"_id", int32(3)}, {"part", "a"}, {"patch", last}},
+		bson.D{{"_id", int32(4)}, {"part", "b"}},
+	})
+	require.NoError(t, err)
+	run := func(t *testing.T, pipeline bson.A) []bson.D {
+		t.Helper()
+		cursor, err := collection.Aggregate(ctx, pipeline)
+		require.NoError(t, err)
+		var rows []bson.D
+		require.NoError(t, cursor.All(ctx, &rows))
+		return rows
+	}
+	t.Run("Expression", func(t *testing.T) {
+		rows := run(t, bson.A{
+			bson.D{{"$match", bson.D{{"_id", 1}}}},
+			bson.D{{"$project", bson.D{{"_id", 0},
+				{"result", bson.D{{"$mergeObjects", bson.A{"$patch", "$missing", nil, last}}}},
+				{"array", bson.D{{"$mergeObjects", bson.D{{"$literal", bson.A{first, last}}}}}},
+			}}},
+		})
+		require.Equal(t, []bson.D{{{"result", merged}, {"array", merged}}}, rows)
+	})
+	t.Run("Group", func(t *testing.T) {
+		rows := run(t, bson.A{
+			bson.D{{"$sort", bson.D{{"_id", 1}}}},
+			bson.D{{"$group", bson.D{{"_id", "$part"}, {"result", bson.D{{"$mergeObjects", "$patch"}}}}}},
+			bson.D{{"$sort", bson.D{{"_id", 1}}}},
+		})
+		require.Equal(t, []bson.D{{{"_id", "a"}, {"result", merged}}, {{"_id", "b"}, {"result", bson.D{}}}}, rows)
+	})
+	t.Run("Window", func(t *testing.T) {
+		if setup.IsMongoDB(t) {
+			var build struct {
+				VersionArray []int `bson:"versionArray"`
+			}
+			require.NoError(t, collection.Database().RunCommand(ctx, bson.D{{"buildInfo", 1}}).Decode(&build))
+			if len(build.VersionArray) < 2 || build.VersionArray[0] < 8 ||
+				build.VersionArray[0] == 8 && build.VersionArray[1] < 3 {
+				t.Skip("$mergeObjects windows require MongoDB 8.3 or later")
+			}
+		}
+		for _, frameType := range []string{"documents", "range"} {
+			t.Run(frameType, func(t *testing.T) {
+				rows := run(t, bson.A{
+					bson.D{{"$setWindowFields", bson.D{
+						{"partitionBy", "$part"}, {"sortBy", bson.D{{"_id", 1}}},
+						{"output", bson.D{
+							{"merged", bson.D{{"$mergeObjects", "$patch"}, {"window", bson.D{{frameType, bson.A{"unbounded", -1}}}}}},
+							{"all", bson.D{{"$mergeObjects", "$patch"}}},
+						}},
+					}}},
+					bson.D{{"$sort", bson.D{{"_id", 1}}}},
+					bson.D{{"$project", bson.D{{"_id", 0}, {"merged", 1}, {"all", 1}}}},
+				})
+				for i, partial := range []bson.D{{}, first, first, {}} {
+					full := merged
+					if i == 3 {
+						full = bson.D{}
+					}
+					require.ElementsMatch(t, bson.D{{"merged", partial}, {"all", full}}, rows[i])
+				}
+			})
+		}
+		t.Run("MovingLowerBound", func(t *testing.T) {
+			cursor, err := collection.Aggregate(ctx, bson.A{
+				bson.D{{"$setWindowFields", bson.D{
+					{"sortBy", bson.D{{"_id", 1}}},
+					{"output", bson.D{{"result", bson.D{{"$mergeObjects", "$patch"}, {"window", bson.D{{"documents", bson.A{-1, "current"}}}}}}}},
+				}}},
+			})
+			if err == nil {
+				err = cursor.All(ctx, &[]bson.D{})
+			}
+			require.Error(t, err)
+		})
+	})
+	t.Run("NonDocument", func(t *testing.T) {
+		for _, operand := range []any{"$_id", bson.D{{"$literal", bson.A{first, int32(7)}}}} {
+			cursor, err := collection.Aggregate(ctx, bson.A{
+				bson.D{{"$project", bson.D{{"result", bson.D{{"$mergeObjects", operand}}}}}},
+			})
+			if err == nil {
+				err = cursor.All(ctx, &[]bson.D{})
+			}
+			require.Error(t, err)
+		}
+	})
 }

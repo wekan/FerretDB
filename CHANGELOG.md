@@ -13,6 +13,11 @@
 
 ### New Features 🎉
 
+- **Collect distinct values and merge objects in windows.** `$addToSet`
+  supports document and range windows. `$mergeObjects` supports expressions,
+  grouped accumulation, and windows with an unbounded lower bound.
+  by @xet7. Thanks to xet7.
+
 - **Calculate percentiles and medians in aggregation.** `$percentile` and
   `$median` support array expressions, grouped accumulators, and document
   and range windows. Grouped calculations use a bounded t-digest for large

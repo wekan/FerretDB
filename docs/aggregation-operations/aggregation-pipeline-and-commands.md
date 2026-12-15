@@ -268,3 +268,39 @@ db.stations.aggregate([
   } }
 ])
 ```
+
+### Distinct values and merged objects
+
+Use `$addToSet` in `$group` or `$setWindowFields` to collect unique values.
+The output order is unspecified. A missing field contributes no value.
+Explicit null contributes a value, and an array contributes as a single value.
+
+Use `$mergeObjects` as an aggregation expression with one expression that returns an
+object or an array of objects, or with a list of object expressions. In `$group` and `$setWindowFields`, provide
+one input expression that returns an object for each contributing row.
+Null and missing inputs are ignored. Later fields replace earlier fields
+with the same name, including embedded documents. An empty frame produces
+an empty object.
+
+The window form follows MongoDB 8.3 and requires an unbounded lower bound.
+Supply `sortBy` for a bounded upper edge. For example, collect recent authors
+and apply settings patches in timestamp order within each account:
+
+```javascript
+{
+  $setWindowFields: {
+    partitionBy: "$accountId",
+    sortBy: { timestamp: 1, _id: 1 },
+    output: {
+      recentAuthors: {
+        $addToSet: "$author",
+        window: { documents: [-4, "current"] }
+      },
+      settings: {
+        $mergeObjects: "$settingsPatch",
+        window: { documents: ["unbounded", "current"] }
+      }
+    }
+  }
+}
+```

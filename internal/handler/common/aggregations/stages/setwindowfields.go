@@ -111,13 +111,6 @@ var accumulatorWindowOperators = map[string]struct{}{
 	"$stdDevSamp": {},
 }
 
-// deferredWindowOperators lists window operators that are recognized by MongoDB but
-// not yet implemented by this fork. They return a clear not-implemented error.
-var deferredWindowOperators = map[string]struct{}{
-	"$addToSet":     {},
-	"$mergeObjects": {},
-}
-
 // newSetWindowFields creates a new $setWindowFields stage.
 func newSetWindowFields(stage *types.Document) (aggregations.Stage, error) {
 	fields, err := common.GetRequiredParam[*types.Document](stage, "$setWindowFields")
@@ -268,14 +261,6 @@ func parseWindowOutput(field string, v any) (*windowOutput, error) {
 		)
 	}
 
-	if _, deferred := deferredWindowOperators[opName]; deferred {
-		return nil, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrNotImplemented,
-			fmt.Sprintf("window operator %s is not implemented yet", opName),
-			"$setWindowFields (stage)",
-		)
-	}
-
 	out := &windowOutput{
 		field: field,
 		op:    opName,
@@ -330,6 +315,31 @@ func parseWindowOutput(field string, v any) (*windowOutput, error) {
 			return nil, windowRangeError(opName + " uses an implicit window")
 		}
 		out.input = opValue
+
+	case opName == "$addToSet" || opName == "$mergeObjects":
+		window, err := parseWindow(windowDoc)
+		if err != nil {
+			return nil, err
+		}
+		out.window = window
+		out.input = opValue
+		if opName == "$addToSet" {
+			out.selection, err = accumulators.NewAccumulator("$setWindowFields", field, must.NotFail(types.NewDocument(opName, opValue)))
+			if err != nil {
+				return nil, err
+			}
+		} else if window != nil {
+			if window.rangeFrame != nil {
+				if window.rangeFrame.lower != nil {
+					return nil, windowRangeError("$mergeObjects requires an unbounded lower window bound")
+				}
+			} else {
+				if !window.lower.unbounded {
+					return nil, windowRangeError("$mergeObjects requires an unbounded lower window bound")
+				}
+				out.needsSort = !window.upper.unbounded
+			}
+		}
 
 	case opName == "$median" || opName == "$percentile":
 		selection, err := accumulators.NewWindowPercentile(opName, opValue)
@@ -648,6 +658,11 @@ func (s *setWindowFields) computePartition(ctx context.Context, part []*types.Do
 				return err
 			}
 
+		case out.op == "$mergeObjects":
+			if err := computeWindowMergeObjects(part, outputs, out); err != nil {
+				return err
+			}
+
 		case out.statistics != nil:
 			if err := computeWindowStatistics(ctx, part, outputs, out); err != nil {
 				return err
@@ -767,6 +782,38 @@ func (s *setWindowFields) computeShift(part, outputs []*types.Document, out wind
 		outputs[i].Set(out.field, value)
 	}
 
+	return nil
+}
+
+// computeWindowMergeObjects consumes each newly included row once. Its lower
+// bound is always unbounded, so merged fields never need to be removed.
+func computeWindowMergeObjects(part, outputs []*types.Document, out windowOutput) error {
+	sortValues, err := frameSortValues(part, out.window)
+	if err != nil {
+		return err
+	}
+	merged := types.MakeDocument(0)
+	snapshot := merged.DeepCopy()
+	next := 0
+	for i := range part {
+		lo, hi, err := frameBounds(i, len(part), out.window, sortValues)
+		if err != nil {
+			return err
+		}
+		if lo <= hi && next <= hi {
+			for ; next <= hi; next++ {
+				value, err := operators.EvaluateExpression(out.input, part[next])
+				if err != nil {
+					return err
+				}
+				if err := operators.MergeObjectInto(merged, value); err != nil {
+					return err
+				}
+			}
+			snapshot = merged.DeepCopy()
+		}
+		outputs[i].Set(out.field, snapshot)
+	}
 	return nil
 }
 

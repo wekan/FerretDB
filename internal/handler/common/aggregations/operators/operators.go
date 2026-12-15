@@ -236,6 +236,7 @@ var Operators = map[string]newOperatorFunc{
 	"$max":              newMax,
 	"$maxN":             newArraySelection("$maxN"),
 	"$median":           newPercentile("$median"),
+	"$mergeObjects":     newMergeObjects,
 	"$meta":             newMeta,
 	"$millisecond":      newMillisecond,
 	"$min":              newMin,
