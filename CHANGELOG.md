@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Match MongoDB Base64 decoding in `$convert`, including optional Base64URL
+  padding, ignored unused bits, and rejection of line breaks.
+
 - Match MongoDB's NaN insertion and removal when calculating sliding
   `$percentile` and `$median`. Use the grouped approximation for windows
   with an unbounded lower edge.

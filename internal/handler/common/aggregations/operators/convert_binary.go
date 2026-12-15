@@ -203,9 +203,9 @@ func encodeBinary(input any, subtype types.BinarySubtype, format string) (types.
 			}
 			return types.Binary{}, handlererrors.NewCommandErrorMsg(conversionFailure, "Invalid UUID string")
 		case "base64":
-			b, err = base64.StdEncoding.Strict().DecodeString(input)
+			b, err = decodeBase64(input, false)
 		case "base64url":
-			b, err = base64.RawURLEncoding.Strict().DecodeString(input)
+			b, err = decodeBase64(input, true)
 		case "hex":
 			b, err = hex.DecodeString(input)
 		case "utf8":
@@ -221,6 +221,26 @@ func encodeBinary(input any, subtype types.BinarySubtype, format string) (types.
 		return types.Binary{}, handlererrors.NewCommandErrorMsg(conversionFailure,
 			fmt.Sprintf("Unsupported conversion from %s to binData", handlerparams.AliasFromType(input)))
 	}
+}
+
+// decodeBase64 matches the BSON conversion formats: line breaks are invalid,
+// unused bits are ignored, and the URL alphabet accepts optional padding.
+func decodeBase64(input string, url bool) ([]byte, error) {
+	if i := strings.IndexAny(input, "\r\n"); i >= 0 {
+		return nil, base64.CorruptInputError(i)
+	}
+	if !url {
+		return base64.StdEncoding.DecodeString(input)
+	}
+
+	unpadded := strings.TrimRight(input, "=")
+	if padding := len(input) - len(unpadded); padding != 0 {
+		tail := len(unpadded) % 4
+		if tail < 2 || padding > 4-tail {
+			return nil, base64.CorruptInputError(len(unpadded))
+		}
+	}
+	return base64.RawURLEncoding.DecodeString(unpadded)
 }
 
 func decodeBinary(input types.Binary, format string) (string, error) {
