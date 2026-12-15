@@ -154,7 +154,15 @@ func (d *database) DropCollection(ctx context.Context, params *backends.DropColl
 	return d.b.updateCatalog(ctx, func(c catalog) error { return c.dropCollection(ctx, d.name, params.Name) })
 }
 
+// SupportsRenameDropTarget reports that logical collections can be replaced transactionally.
+func (d *database) SupportsRenameDropTarget() bool { return true }
+
 func (d *database) RenameCollection(ctx context.Context, params *backends.RenameCollectionParams) error {
+	if params.DropTarget {
+		return d.b.updateCatalog(ctx, func(c catalog) error {
+			return c.renameCollection(ctx, d.name, params)
+		})
+	}
 	c := catalog{db: d.b.db, dialect: d.b.dialect}
 	return c.renameCollection(ctx, d.name, params)
 }

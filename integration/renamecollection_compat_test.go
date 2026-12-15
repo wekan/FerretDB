@@ -242,7 +242,7 @@ func TestRenameCollectionCompatErrors(t *testing.T) {
 
 func TestRenameCollectionDropTarget(t *testing.T) {
 	t.Parallel()
-	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
 		t.Skip("requires atomic rename with dropTarget")
 	}
 	ctx, source := setup.Setup(t)

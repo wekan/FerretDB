@@ -511,10 +511,33 @@ func testSearchIndexCatalogDrop(t *testing.T, ctx context.Context, b *backend, d
 		return must.NotFail(types.NewDocument("_id", owner+"/index", "owner", owner))
 	}
 	first, retained := create("first_vector"), create("retained_vector")
-	_, err := catalog.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{record(first), record(retained)}})
+	unrelated := create("unrelated_vector")
+	_, err := catalog.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{record(first), record(retained), record(unrelated)}})
 	require.NoError(t, err)
-	require.NoError(t, db.DropCollection(ctx, &backends.DropCollectionParams{Name: "first_vector"}))
-	require.NotEqual(t, first, create("first_vector"))
+	replace := &backends.RenameCollectionParams{OldName: "absent_vector", NewName: "first_vector", DropTarget: true}
+	require.ErrorContains(t, db.RenameCollection(ctx, replace), backends.ErrorCodeCollectionDoesNotExist.String())
+	unchanged := must.NotFail(db.ListCollections(ctx, &backends.ListCollectionsParams{Name: "first_vector"}))
+	require.Len(t, unchanged.Collections, 1)
+	require.Equal(t, first, unchanged.Collections[0].UUID)
+
+	source := must.NotFail(db.Collection("retained_vector"))
+	_, err = source.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{
+		must.NotFail(types.NewDocument("_id", "from source")),
+	}})
+	require.NoError(t, err)
+	replace.OldName = "retained_vector"
+	require.NoError(t, db.RenameCollection(ctx, replace))
+	renamed := must.NotFail(db.ListCollections(ctx, &backends.ListCollectionsParams{Name: "first_vector"}))
+	require.Len(t, renamed.Collections, 1)
+	require.Equal(t, retained, renamed.Collections[0].UUID)
+	target := must.NotFail(db.Collection("first_vector"))
+	targetQuery := must.NotFail(target.Query(ctx, &backends.QueryParams{}))
+	documents, err := iterator.ConsumeValues(targetQuery.Iter)
+	require.NoError(t, err)
+	require.Len(t, documents, 1)
+	require.Equal(t, "from source", must.NotFail(documents[0].Get("_id")))
+
+	require.NotEqual(t, retained, create("retained_vector"))
 
 	_, err = catalog.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{record(first)}})
 	require.ErrorContains(t, err, "Search index collection no longer exists")
@@ -522,6 +545,16 @@ func testSearchIndexCatalogDrop(t *testing.T, ctx context.Context, b *backend, d
 	query := must.NotFail(catalog.Query(ctx, &backends.QueryParams{}))
 	rows, err := iterator.ConsumeValues(query.Iter)
 	require.NoError(t, err)
+	var owners []any
+	for _, row := range rows {
+		owners = append(owners, must.NotFail(row.Get("owner")))
+	}
+	require.ElementsMatch(t, []any{retained, unrelated}, owners)
+
+	require.NoError(t, db.DropCollection(ctx, &backends.DropCollectionParams{Name: "first_vector"}))
+	query = must.NotFail(catalog.Query(ctx, &backends.QueryParams{}))
+	rows, err = iterator.ConsumeValues(query.Iter)
+	require.NoError(t, err)
 	require.Len(t, rows, 1)
-	require.Equal(t, retained, must.NotFail(rows[0].Get("owner")))
+	require.Equal(t, unrelated, must.NotFail(rows[0].Get("owner")))
 }

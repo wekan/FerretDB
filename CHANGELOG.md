@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Support atomic `renameCollection` target replacement in the shared SQL
+  backend and preserve the source’s documents and named vector indexes.
+
 - Support atomic `renameCollection` with `dropTarget: true` on PostgreSQL,
   preserving the source’s native vector indexes and retiring the target’s
   change stream journal.

@@ -146,6 +146,21 @@ func (c catalog) createCollection(ctx context.Context, database string, params *
 }
 
 func (c catalog) renameCollection(ctx context.Context, database string, params *backends.RenameCollectionParams) error {
+	if params.DropTarget {
+		// Check and lock the source before removing anything at the target.
+		_, err := c.lockCollection(ctx, database, params.OldName)
+		if errors.Is(err, sql.ErrNoRows) {
+			return backends.NewError(backends.ErrorCodeCollectionDoesNotExist, nil)
+		}
+		if err != nil {
+			return err
+		}
+		if err := c.dropCollection(ctx, database, params.NewName); err != nil &&
+			!backends.ErrorCodeIs(err, backends.ErrorCodeCollectionDoesNotExist) {
+			return err
+		}
+	}
+
 	p := c.dialect.bind
 	result, err := c.db.ExecContext(ctx,
 		"UPDATE ferret_collections SET collection_name = "+p(1)+" WHERE database_name = "+p(2)+" AND collection_name = "+p(3),
