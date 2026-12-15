@@ -69,18 +69,6 @@ func (o *convert) binaryByteOrder(doc *types.Document) (binary.ByteOrder, error)
 
 // convertBinary handles binary targets and conversions from binary to strings or numbers.
 func (o *convert) convertBinary(doc *types.Document, input any, code handlerparams.TypeCode, rawSubtype any) (any, error) {
-	var subtype types.BinarySubtype
-	if code == handlerparams.TypeCodeBinData && rawSubtype != nil && !isNullValue(rawSubtype) {
-		n, err := handlerparams.GetWholeNumberParam(rawSubtype)
-		if err != nil {
-			return nil, handlererrors.NewCommandErrorMsg(4341108, "Binary subtype must be a whole number")
-		}
-		if n < 0 || (n > 9 && n < 128) || n > 255 {
-			return nil, handlererrors.NewCommandErrorMsg(4341107, "Invalid binary subtype")
-		}
-		subtype = types.BinarySubtype(n)
-	}
-
 	var format string
 	if o.format != nil {
 		v, err := evaluateExpression(o.format, doc)
@@ -113,6 +101,14 @@ func (o *convert) convertBinary(doc *types.Document, input any, code handlerpara
 	case handlerparams.TypeCodeString:
 		res, err = decodeBinary(input.(types.Binary), format)
 	case handlerparams.TypeCodeBinData:
+		var subtype types.BinarySubtype
+		switch input.(type) {
+		case string, types.Binary, int32, int64, float64:
+			subtype, err = parseBinarySubtype(rawSubtype)
+			if err != nil {
+				return nil, err
+			}
+		}
 		if b := encodeBinaryNumber(input, subtype, order); b.B != nil {
 			return b, nil
 		}
@@ -124,6 +120,45 @@ func (o *convert) convertBinary(doc *types.Document, input any, code handlerpara
 		return evaluateExpression(o.onError, doc)
 	}
 	return res, err
+}
+
+// parseBinarySubtype validates an output subtype before constructing binary data.
+func parseBinarySubtype(value any) (types.BinarySubtype, error) {
+	if value == nil {
+		return types.BinaryGeneric, nil
+	}
+
+	var n int64
+	var err error
+	switch value := value.(type) {
+	case types.Decimal128:
+		n, err = decimalToInt64(value)
+		if err == nil && types.CompareForAggregation(value, n) != types.Equal {
+			err = handlerparams.ErrNotWholeNumber
+		}
+	case int32, int64, float64:
+		n, err = handlerparams.GetWholeNumberParam(value)
+	default:
+		return 0, handlererrors.NewCommandErrorMsg(4341108, "Binary subtype must be a number")
+	}
+	if err != nil || n < math.MinInt32 || n > math.MaxInt32 {
+		return 0, handlererrors.NewCommandErrorMsg(4341106, "Binary subtype must be a 32-bit integer")
+	}
+	if n < 0 || (n > 9 && n < 128) || n > 255 {
+		return 0, handlererrors.NewCommandErrorMsg(4341107, "Invalid binary subtype")
+	}
+
+	subtype := types.BinarySubtype(n)
+	switch subtype {
+	case types.BinaryGenericOld:
+		return 0, handlererrors.NewCommandErrorMsg(13016800, "Conversion to deprecated binary subtype 2 is not allowed")
+	case types.BinaryEncrypted:
+		return 0, handlererrors.NewCommandErrorMsg(13016801, "Conversion to encrypted binary subtype 6 is not allowed")
+	case 7:
+		return 0, handlererrors.NewCommandErrorMsg(12910300, "Conversion to BSON column subtype 7 is not allowed")
+	default:
+		return subtype, nil
+	}
 }
 
 // encodeBinaryNumber preserves the width and representation of a BSON number.

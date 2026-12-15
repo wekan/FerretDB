@@ -456,8 +456,12 @@ func TestAggregateConvertUUID(t *testing.T) {
 		0x0e, 0x3b, 0x90, 0x63, 0x8a, 0xbd, 0x4e, 0xb3,
 		0x9f, 0x9f, 0xf4, 0xc5, 0x9f, 0xd3, 0x0a, 0x60,
 	}}
+	decimalSubtype, err := primitive.ParseDecimal128("4.000")
+	require.NoError(t, err)
+	fractionalSubtype, err := primitive.ParseDecimal128("4.000000000000000000000000000000001")
+	require.NoError(t, err)
 	target := bson.D{{"type", "binData"}, {"subtype", 4}}
-	_, err := collection.InsertOne(ctx, bson.D{{"_id", "doc"}, {"uuid", text}, {"binary", binary}, {"subtype", 4}, {"format", "uuid"}})
+	_, err = collection.InsertOne(ctx, bson.D{{"_id", "doc"}, {"uuid", text}, {"binary", binary}, {"subtype", 4}, {"format", "uuid"}})
 	require.NoError(t, err)
 
 	generic := primitive.Binary{Data: binary.Data}
@@ -483,6 +487,14 @@ func TestAggregateConvertUUID(t *testing.T) {
 		{name: "UnknownFormat", input: "$uuid", target: target, format: "invalid", code: 4341125},
 		{name: "BadSubtype", input: "$uuid", target: bson.D{{"type", "binData"}, {"subtype", 10}}, format: "uuid", code: 4341107},
 		{name: "StringSubtype", input: "$uuid", target: bson.D{{"type", "binData"}, {"subtype", "4"}}, format: "uuid", code: 4341108},
+		{name: "DecimalSubtype", input: "$uuid", target: bson.D{{"type", "binData"}, {"subtype", decimalSubtype}}, format: "uuid", want: binary},
+		{name: "FractionalDecimalSubtype", input: "$uuid", target: bson.D{{"type", "binData"}, {"subtype", fractionalSubtype}}, format: "uuid", code: 4341106},
+		{name: "FractionalDoubleSubtype", input: "$uuid", target: bson.D{{"type", "binData"}, {"subtype", 4.5}}, format: "uuid", code: 4341106},
+		{name: "OutOfRangeSubtype", input: "$uuid", target: bson.D{{"type", "binData"}, {"subtype", int64(1) << 32}}, format: "uuid", code: 4341106},
+		{name: "NullSubtype", input: "$uuid", target: bson.D{{"type", "binData"}, {"subtype", nil}}, format: "uuid", code: 4341108},
+		{name: "DeprecatedSubtype", input: "$binary", target: bson.D{{"type", "binData"}, {"subtype", 2}}, code: 13016800},
+		{name: "EncryptedSubtype", input: "00", target: bson.D{{"type", "binData"}, {"subtype", 6}}, format: "hex", code: 13016801},
+		{name: "ColumnSubtype", input: "$binary", target: bson.D{{"type", "binData"}, {"subtype", 7}}, code: 12910300},
 		{name: "HexInput", input: "FBFD", target: "binData", format: "hex", want: short},
 		{name: "HexOutput", input: short, target: "string", format: "hex", want: "FBFD"},
 		{name: "Base64Input", input: "+/0=", target: "binData", format: "base64", want: short},
