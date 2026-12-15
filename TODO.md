@@ -43,7 +43,8 @@ newest push, and the platforms each test image publishes from its registry.
   Role expressions depend on a role catalog and authenticated role lookup.
 
 - **Projection parity:** verify inclusion and exclusion error details across
-  nested sub-projections. Verify computed paths through arrays.
+  nested sub-projections. Align `$unset` field-path error messages with
+  the shared aggregation path validator.
 
 - **Fill parity:** verify version-specific sort and partition validation for value-only
   output. MongoDB 8.0.29 accepts malformed unused partition expressions that

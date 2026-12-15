@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Support computed `$project` paths through arrays and nested arrays.
+  Preserve sibling selections and evaluate expressions against the original
+  input document for each projected element.
+
 - Support partial `_id` projections in `$project`, including nested
   inclusion and exclusion syntax and computed `_id` subfields.
 

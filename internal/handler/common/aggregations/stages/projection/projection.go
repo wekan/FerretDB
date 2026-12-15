@@ -252,347 +252,174 @@ func ValidateProjection(projection *types.Document) (*types.Document, bool, erro
 	return validated, *projectionVal, nil
 }
 
-// ProjectDocument applies the projection to a copy of the input document.
-func ProjectDocument(doc, projection *types.Document, inclusion bool) (*types.Document, error) {
-	source := doc.DeepCopy()
-	projected := types.MakeDocument(projection.Len() + 1)
-	if !inclusion {
-		projected = source.DeepCopy()
-	} else if !projectsID(projection) {
-		if id, err := source.Get("_id"); err == nil {
-			projected.Set("_id", id)
-		}
-	}
+// projectionNode groups projection fields that share the same parent path.
+type projectionNode struct {
+	fields   map[string]projectionField
+	order    []string
+	computed bool
+}
 
-	// Reuse prepared expressions across rows. Copy values written to the result.
-	iter := projection.Iterator()
-	defer iter.Close()
+type projectionField struct {
+	child      *projectionNode
+	expression any
+	operator   operators.Operator
+	include    bool
+}
 
-	for {
-		key, value, err := iter.Next()
-		if errors.Is(err, iterator.ErrIteratorDone) {
-			break
-		}
+func newProjectionNode() *projectionNode {
+	return &projectionNode{fields: make(map[string]projectionField)}
+}
 
-		if err != nil {
-			return nil, lazyerrors.Error(err)
-		}
-
-		path, err := types.NewPathFromString(key)
-		if err != nil {
-			return nil, lazyerrors.Error(err)
-		}
-
-		switch value := value.(type) { // found in the projection
-		case *types.Document: // field: { $elemMatch: { field2: value }}
-			if !operators.IsOperator(value) {
-				if err := projected.SetByPath(path, types.CopyValue(value)); err != nil {
-					return nil, err
-				}
-				break
-			}
-
+func prepareProjection(spec *types.Document) (*projectionNode, error) {
+	root := newProjectionNode()
+	for _, path := range spec.Keys() {
+		value := must.NotFail(spec.Get(path))
+		var field projectionField
+		switch value := value.(type) {
+		case bool:
+			field.include = value
+		case *types.Document:
 			op, err := operators.NewOperator(value)
 			if err != nil {
 				return nil, processOperatorError(err)
 			}
-			v, err := operators.ProcessPreservingMissing(op, doc)
-			if err != nil {
-				return nil, err
-			}
-			if v != nil {
-				if err := projected.SetByPath(path, types.CopyValue(v)); err != nil {
-					return nil, err
-				}
-			}
-
-		case *types.Array, string:
-			computed, err := operators.EvaluateExpressionPreservingMissing(value, doc)
-			if err != nil {
-				return nil, processOperatorError(err)
-			}
-			if computed != nil {
-				if err := projected.SetByPath(path, types.CopyValue(computed)); err != nil {
-					return nil, err
-				}
-			}
-
-		case types.Binary, types.ObjectID,
-			time.Time, types.NullType, types.Regex, types.Timestamp: // all these types are treated as new fields value
-			projected.Set(key, types.CopyValue(value))
-
-		case bool: // field: bool
-			if inclusion {
-				// An explicit _id exclusion is valid in an inclusion projection.
-				if !value {
-					continue
-				}
-				if _, err = includeProjection(path, source, projected); err != nil {
-					return nil, err
-				}
-
-				continue
-			}
-
-			// An explicit _id inclusion is valid in an exclusion projection.
-			if !value {
-				excludeProjection(path, projected)
-			}
+			field.operator = op
 		default:
-			return nil, lazyerrors.Errorf("unsupported operation %s %v (%T)", key, value, value)
+			field.expression = value
 		}
+		root.add(path, field)
 	}
+	if _, ok := root.fields["_id"]; !ok {
+		root.fields["_id"] = projectionField{include: true}
+	}
+	return root, nil
+}
 
+func (n *projectionNode) add(path string, field projectionField) {
+	computed := field.operator != nil || field.expression != nil
+	for {
+		n.computed = n.computed || computed
+		key, rest, more := strings.Cut(path, ".")
+		if _, ok := n.fields[key]; !ok {
+			n.order = append(n.order, key)
+		}
+		if !more {
+			n.fields[key] = field
+			return
+		}
+		child := n.fields[key].child
+		if child == nil {
+			child = newProjectionNode()
+			n.fields[key] = projectionField{child: child}
+		}
+		n, path = child, rest
+	}
+}
+
+func (n *projectionNode) project(doc *types.Document, inclusion bool) (*types.Document, error) {
+	result := n.selectFields(doc, inclusion).(*types.Document)
+	if err := n.applyExpressions(doc, result); err != nil {
+		return nil, err
+	}
 	if score, ok := doc.VectorSearchScore(); ok {
-		projected.SetVectorSearchScore(score)
+		result.SetVectorSearchScore(score)
 	}
-	return projected, nil
+	return result, nil
 }
 
-// projectsID reports whether the projection selects all or part of _id.
-func projectsID(projection *types.Document) bool {
-	for _, key := range projection.Keys() {
-		if key == "_id" || strings.HasPrefix(key, "_id.") {
-			return true
-		}
-	}
-	return false
-}
-
-// includeProjection copies the field on the path from source to projected.
-// When an array is on the path, it returns the array containing any document
-// with the same key. Dot notation with array index path does not include
-// the field unlike document.SetByPath(path).
-// Inclusion projection with non-existent path creates an empty document
-// or an empty array based on what source has.
-// It returns iterator errors other than ErrIteratorDone.
-// If the projected contains field that is not expected in source, it panics.
-//
-//	Example: "v.foo" path inclusion projection:
-//	{v: {foo: 1, bar: 1}}               -> {v: {foo: 1}}
-//	{v: {bar: 1}}                       -> {v: {}}
-//	{v: [{bar: 1}]}                     -> {v: [{}]}
-//	{v: [{foo: 1}, {foo: 2}, {bar: 1}]} -> {v: [{foo: 1}, {foo: 2}, {}]}
-//
-//	Example: "v.0.foo" path inclusion projection:
-//	{v: [{foo: 1}, {foo: 2}, {bar: 1}]} -> {v: [{}, {}, {}]}
-func includeProjection(path types.Path, source any, projected *types.Document) (*types.Array, error) {
-	key := path.Prefix()
-
-	switch source := source.(type) {
+func (n *projectionNode) selectFields(input any, inclusion bool) any {
+	switch input := input.(type) {
 	case *types.Document:
-		embeddedSource, err := source.Get(key)
-		if err != nil {
-			// key does not exist, nothing to set.
-			return nil, nil
-		}
-
-		if path.Len() <= 1 {
-			// path reached suffix, set field in projected.
-			setBySourceOrder(key, embeddedSource, source, projected)
-			return nil, nil
-		}
-
-		doc := new(types.Document)
-
-		if projected.Has(key) {
-			// set doc if projected has field from other projection field.
-			v := must.NotFail(projected.Get(key))
-			if d, ok := v.(*types.Document); ok {
-				doc = d
-			}
-
-			if arr, ok := v.(*types.Array); ok {
-				// use next prefix key with arr value, allowing array to parse existing
-				// projection fields.
-				doc = must.NotFail(types.NewDocument(path.TrimPrefix().Prefix(), arr))
+		output := types.MakeDocument(0)
+		for _, key := range input.Keys() {
+			value := must.NotFail(input.Get(key))
+			field, specified := n.fields[key]
+			if field.child != nil {
+				if selected := field.child.selectFields(value, inclusion); selected != nil {
+					output.Set(key, selected)
+				}
+			} else if field.include || !specified && !inclusion {
+				output.Set(key, types.CopyValue(value))
 			}
 		}
-
-		// when next prefix has an array use returned value arr,
-		// if it has a document, field in the doc is set by includeProjection.
-		arr, err := includeProjection(path.TrimPrefix(), embeddedSource, doc)
-		if err != nil {
-			return nil, err
-		}
-
-		switch embeddedSource.(type) {
-		case *types.Document:
-			setBySourceOrder(key, doc, source, projected)
-		case *types.Array:
-			projected.Set(key, arr)
-		}
-
-		return nil, nil
+		return output
 	case *types.Array:
-		iter := source.Iterator()
-		defer iter.Close()
-
-		arr := new(types.Array)
-		var inclusionExists bool
-
-		if v, err := projected.Get(key); err == nil {
-			projectedArr, ok := v.(*types.Array)
-			if ok {
-				arr = projectedArr
-				inclusionExists = true
+		output := types.MakeArray(input.Len())
+		for i := 0; i < input.Len(); i++ {
+			value := n.selectFields(must.NotFail(input.Get(i)), inclusion)
+			if value != nil {
+				output.Append(value)
+			} else if n.computed {
+				// Keep the array position until expressions can fill it.
+				output.Append(types.Null)
 			}
 		}
+		return output
+	default:
+		if !inclusion {
+			return input
+		}
+		return nil
+	}
+}
 
-		i := 0
-
-		for {
-			_, arrElem, err := iter.Next()
-			if err != nil {
-				if errors.Is(err, iterator.ErrIteratorDone) {
-					break
-				}
-
-				return nil, lazyerrors.Error(err)
-			}
-
-			if _, ok := arrElem.(*types.Document); !ok {
-				continue
-			}
-
-			doc := new(types.Document)
-
-			if inclusionExists {
-				// when there are multiple inclusion fields, first inclusion
-				// inserts all documents from source to arr, they could be empty
-				// if it did not match previous inclusion fields.
-				// But number of documents in arr must be the same as number of documents
-				// in source.
-				var v any
-
-				v, err = arr.Get(i)
+func (n *projectionNode) applyExpressions(root, output *types.Document) error {
+	if !n.computed {
+		return nil
+	}
+	for _, key := range n.order {
+		field := n.fields[key]
+		if field.child != nil {
+			if field.child.computed {
+				existing, _ := output.Get(key)
+				value, err := field.child.applyToValue(root, existing)
 				if err != nil {
-					panic(err)
+					return err
 				}
-
-				docVal, ok := v.(*types.Document)
-				if !ok {
-					panic("projected field must be a document")
-				}
-
-				doc = docVal
-			} else {
-				// first inclusion field, insert it to the doc.
-				arr.Append(doc)
+				output.Set(key, value)
 			}
+			continue
+		}
 
-			if _, err = includeProjection(path, arrElem, doc); err != nil {
+		var value any
+		var err error
+		switch {
+		case field.operator != nil:
+			value, err = operators.ProcessPreservingMissing(field.operator, root)
+		case field.expression != nil:
+			value, err = operators.EvaluateExpressionPreservingMissing(field.expression, root)
+			err = processOperatorError(err)
+		default:
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if value == nil {
+			output.Remove(key)
+		} else {
+			output.Set(key, types.CopyValue(value))
+		}
+	}
+	return nil
+}
+
+func (n *projectionNode) applyToValue(root *types.Document, value any) (any, error) {
+	switch value := value.(type) {
+	case *types.Array:
+		for i := 0; i < value.Len(); i++ {
+			computed, err := n.applyToValue(root, must.NotFail(value.Get(i)))
+			if err != nil {
 				return nil, err
 			}
-
-			arr.Set(i, doc)
-			i++
+			must.NoError(value.Set(i, computed))
 		}
-
-		return arr, nil
-	default:
-		// field is not a document or an array, nothing to set.
-		return nil, nil
-	}
-}
-
-// excludeProjection removes the field on the path in projected.
-// When an array is on the path, it checks if the array contains any document
-// with the key to remove that document. This is not the case in document.Remove(key).
-// Dot notation with array index path do not exclude unlike document.RemoveByPath(key).
-//
-//	Examples: "v.foo" path exclusion projection:
-//	{v: {foo: 1}}                       -> {v: {}}
-//	{v: {foo: 1, bar: 1}}               -> {v: {bar: 1}}
-//	{v: [{foo: 1}, {foo: 2}]}           -> {v: [{}, {}]}
-//	{v: [{foo: 1}, {foo: 2}, {bar: 1}]} -> {v: [{}, {}, {bar: 1}]}
-//
-//	Example: "v.0.foo" path exclusion projection:
-//	{v: [{foo: 1}, {foo: 2}]}           -> {v: [{foo: 1}, {foo: 2}]}
-func excludeProjection(path types.Path, projected any) {
-	key := path.Prefix()
-
-	switch projected := projected.(type) {
+		return value, nil
 	case *types.Document:
-		embeddedSource, err := projected.Get(key)
-		if err != nil {
-			// key does not exist, nothing to exclude.
-			return
-		}
-
-		if path.Len() <= 1 {
-			// path reached suffix, remove the field from the document.
-			projected.Remove(key)
-			return
-		}
-
-		// recursively remove field from the embeddedSource.
-		excludeProjection(path.TrimPrefix(), embeddedSource)
-
-		return
-	case *types.Array:
-		// modifies the field of projected, hence not using iterator.
-		for i := 0; i < projected.Len(); i++ {
-			arrElem := must.NotFail(projected.Get(i))
-
-			if _, ok := arrElem.(*types.Document); !ok {
-				// not a document, cannot possibly be part of path, do nothing.
-				continue
-			}
-
-			excludeProjection(path, arrElem)
-		}
-
-		return
+		return value, n.applyExpressions(root, value)
 	default:
-		// not a path, nothing to exclude.
-		return
-	}
-}
-
-// setBySourceOrder sets the key value field to projected in same field order as the source.
-// Example:
-//
-//	key: foo
-//	val: 1
-//	source: {foo: 1, bar: 2}
-//	projected: {bar: 2}
-//
-// setBySourceOrder sets projected to {foo: 1, bar: 2} rather than adding it to the last field.
-func setBySourceOrder(key string, val any, source, projected *types.Document) {
-	projectedKeys := projected.Keys()
-
-	// newFieldIndex is where new field is to be inserted in projected document.
-	newFieldIndex := 0
-
-	for _, sourceKey := range source.Keys() {
-		if sourceKey == key {
-			break
-		}
-
-		if newFieldIndex >= len(projectedKeys) {
-			break
-		}
-
-		if sourceKey == projectedKeys[newFieldIndex] {
-			newFieldIndex++
-		}
-	}
-
-	tmp := projected.DeepCopy()
-
-	// remove fields of projected from newFieldIndex to the end
-	for i := newFieldIndex; i < len(projectedKeys); i++ {
-		projected.Remove(projectedKeys[i])
-	}
-
-	projected.Set(key, val)
-
-	// copy newFieldIndex-th to the end from tmp to projected
-	i := newFieldIndex
-	for _, key := range tmp.Keys()[newFieldIndex:] {
-		projected.Set(key, must.NotFail(tmp.Get(tmp.Keys()[i])))
-		i++
+		output := types.MakeDocument(0)
+		return output, n.applyExpressions(root, output)
 	}
 }
 

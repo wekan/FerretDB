@@ -387,7 +387,7 @@ Related [issue](https://github.com/FerretDB/FerretDB/issues/1917).
 | `$merge`             | ❌     | Not implemented |
 | `$out`               | ❌     | Not implemented |
 | `$planCacheStats`    | ❌     | Not implemented |
-| `$project`           | ✅     | Validates field paths and rejects collisions before evaluation. Combines nested and dotted projection syntax, including partial `_id` projections. |
+| `$project`           | ✅     | Validates field paths and rejects collisions before evaluation. Combines nested and dotted projection syntax, including partial `_id` projections and computed fields through arrays. |
 | `$redact`            | ✅     | `$$KEEP`, `$$PRUNE`, and `$$DESCEND`; nested objects and arrays; `$$ROOT` refers to the original document |
 | `$replaceRoot`       | ✅     | Supported |
 | `$replaceWith`       | ✅     | Supported |

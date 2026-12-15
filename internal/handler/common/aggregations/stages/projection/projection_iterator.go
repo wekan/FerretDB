@@ -32,9 +32,14 @@ func ProjectionIterator(iter types.DocumentsIterator, closer *iterator.MultiClos
 		return nil, err
 	}
 
+	prepared, err := prepareProjection(projectionValidated)
+	if err != nil {
+		return nil, err
+	}
+
 	res := &projectionIterator{
 		iter:       iter,
-		projection: projectionValidated,
+		projection: prepared,
 		inclusion:  inclusion,
 	}
 	closer.Add(res)
@@ -45,7 +50,7 @@ func ProjectionIterator(iter types.DocumentsIterator, closer *iterator.MultiClos
 // projectionIterator is returned by ProjectionIterator.
 type projectionIterator struct {
 	iter       types.DocumentsIterator
-	projection *types.Document
+	projection *projectionNode
 	inclusion  bool
 }
 
@@ -58,7 +63,7 @@ func (iter *projectionIterator) Next() (struct{}, *types.Document, error) {
 		return unused, nil, lazyerrors.Error(err)
 	}
 
-	projected, err := ProjectDocument(doc, iter.projection, iter.inclusion)
+	projected, err := iter.projection.project(doc, iter.inclusion)
 	if err != nil {
 		return unused, nil, err
 	}

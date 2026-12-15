@@ -1504,3 +1504,55 @@ func TestAggregateProjectPartialID(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateProjectComputedArrayPaths(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.M{
+		"_id": 1, "value": "root",
+		"items": bson.A{
+			bson.M{"keep": 1, "discard": 9}, 5, nil,
+			bson.A{bson.M{"keep": 2}, 6}, bson.A{},
+		},
+	})
+	require.NoError(t, err)
+
+	computed := bson.D{{"items.tag", "$value"}}
+	include := bson.D{{"items.keep", 1}}
+	for _, tc := range []struct {
+		name string
+		spec bson.D
+		want bson.A
+	}{
+		{"ComputedThenIncluded", append(append(bson.D{{"_id", 0}}, computed...), include...), bson.A{
+			bson.M{"keep": int32(1), "tag": "root"}, bson.M{"tag": "root"}, bson.M{"tag": "root"},
+			bson.A{bson.M{"keep": int32(2), "tag": "root"}, bson.M{"tag": "root"}}, bson.A{},
+		}},
+		{"IncludedThenComputed", append(append(bson.D{{"_id", 0}}, include...), computed...), bson.A{
+			bson.M{"keep": int32(1), "tag": "root"}, bson.M{"tag": "root"}, bson.M{"tag": "root"},
+			bson.A{bson.M{"keep": int32(2), "tag": "root"}, bson.M{"tag": "root"}}, bson.A{},
+		}},
+		{"NestedComputed", bson.D{{"_id", 0}, {"items.meta.tag", "$value"}}, bson.A{
+			bson.M{"meta": bson.M{"tag": "root"}}, bson.M{"meta": bson.M{"tag": "root"}}, bson.M{"meta": bson.M{"tag": "root"}},
+			bson.A{bson.M{"meta": bson.M{"tag": "root"}}, bson.M{"meta": bson.M{"tag": "root"}}}, bson.A{},
+		}},
+		{"MissingComputed", bson.D{{"_id", 0}, {"items.tag", "$missing"}}, bson.A{
+			bson.M{}, bson.M{}, bson.M{}, bson.A{bson.M{}, bson.M{}}, bson.A{},
+		}},
+		{"LiteralNull", bson.D{{"_id", 0}, {"items.tag", nil}}, bson.A{
+			bson.M{"tag": nil}, bson.M{"tag": nil}, bson.M{"tag": nil},
+			bson.A{bson.M{"tag": nil}, bson.M{"tag": nil}}, bson.A{},
+		}},
+		{"IncludeOnly", bson.D{{"_id", 0}, {"items.keep", 1}}, bson.A{
+			bson.M{"keep": int32(1)}, bson.A{bson.M{"keep": int32(2)}}, bson.A{},
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cursor, err := collection.Aggregate(ctx, bson.A{bson.D{{"$project", tc.spec}}})
+			require.NoError(t, err)
+			var rows []bson.M
+			require.NoError(t, cursor.All(ctx, &rows))
+			require.Equal(t, []bson.M{{"items": tc.want}}, rows)
+		})
+	}
+}
