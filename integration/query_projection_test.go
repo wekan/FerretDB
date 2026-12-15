@@ -1147,6 +1147,53 @@ func TestQueryConstantProjectionErrors(t *testing.T) {
 		}
 	})
 
+	t.Run("IndexOfArrayOperandValidation", func(t *testing.T) {
+		for _, tc := range []struct {
+			name   string
+			args   bson.A
+			filter bson.M
+			code   int32
+		}{
+			{"constantScalar", bson.A{42, "$_id"}, bson.M{"_id": -1}, 50809},
+			{"fullyConstantScalar", bson.A{42, 1}, bson.M{"_id": -1}, 40090},
+			{"dynamicScalar", bson.A{"$_id", 1}, bson.M{}, 40090},
+			{"negativeStart", bson.A{bson.A{1}, 1, -1}, bson.M{"_id": -1}, 40097},
+			{"negativeEnd", bson.A{bson.A{1}, 1, 0, -1}, bson.M{"_id": -1}, 40097},
+			{"nonintegralStart", bson.A{bson.A{1}, 1, 0.5}, bson.M{"_id": -1}, 40096},
+			{"outOfRangeStart", bson.A{bson.A{1}, 1, int64(9223372036854775807)}, bson.M{"_id": -1}, 40096},
+			{"outOfRangeEnd", bson.A{bson.A{1}, 1, 0, int64(2147483648)}, bson.M{"_id": -1}, 40096},
+			{"boundsBeforeSearch", bson.A{bson.A{1}, bson.M{"$divide": bson.A{"$_id", 0}}, -1}, bson.M{}, 40097},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				projection := bson.D{{"value", bson.M{"$indexOfArray": tc.args}}}
+				_, err := collection.Find(ctx, tc.filter, options.Find().SetProjection(projection))
+				var commandErr mongo.CommandError
+				require.ErrorAs(t, err, &commandErr)
+				require.Equal(t, tc.code, commandErr.Code)
+				_, err = collection.Aggregate(ctx, mongo.Pipeline{
+					bson.D{{"$match", tc.filter}}, bson.D{{"$project", projection}},
+				})
+				require.ErrorAs(t, err, &commandErr)
+				require.Equal(t, tc.code, commandErr.Code)
+			})
+		}
+	})
+
+	t.Run("IndexOfArrayValueComparison", func(t *testing.T) {
+		projection := bson.D{
+			{"_id", 0},
+			{"constantNull", bson.M{"$indexOfArray": bson.A{nil, bson.M{"$divide": bson.A{"$_id", 0}}}}},
+			{"arrayAndScalar", bson.M{"$indexOfArray": bson.A{bson.A{bson.A{1}, 1}, "$_id"}}},
+			{"duplicateInBounds", bson.M{"$indexOfArray": bson.A{bson.A{1, 2, int64(1)}, "$_id", 1, 3}}},
+			{"missingSearch", bson.M{"$indexOfArray": bson.A{bson.A{nil}, "$absent"}}},
+			{"nullSearch", bson.M{"$indexOfArray": bson.A{bson.A{nil}, nil}}},
+		}
+		var found bson.M
+		require.NoError(t, collection.FindOne(ctx, bson.M{"_id": 1}, options.FindOne().SetProjection(projection)).Decode(&found))
+		require.Equal(t, bson.M{"constantNull": nil, "arrayAndScalar": int32(1), "duplicateInBounds": int32(2),
+			"missingSearch": int32(-1), "nullSearch": int32(0)}, found)
+	})
+
 	t.Run("RangeMemoryLimit", func(t *testing.T) {
 		projection := bson.D{{"value", bson.M{"$range": bson.A{0, 1000000000}}}}
 		filter := bson.M{"_id": -1}

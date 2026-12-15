@@ -150,6 +150,12 @@ Constant array operands are folded for operators including `$indexOfArray`,
 evaluate when a document reaches the projection. FerretDB checks the estimated
 `$range` allocation against a 100 MiB limit before generating values.
 
+`$indexOfArray` validates a constant input before reading documents, even
+when the search value or bounds refer to fields. A null input returns null.
+Bounds must be nonnegative integral 32-bit values. The search compares whole
+array elements, so a scalar matches a scalar element and a nested array
+matches an equal array.
+
 In an aggregation pipeline, `$$NOW` is set once for the command.
 Stages such as `$match`, `$project`, and `$addFields` see the same value,
 as do nested `$lookup`, `$unionWith`, and `$facet` pipelines. Later

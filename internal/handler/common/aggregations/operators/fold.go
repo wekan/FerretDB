@@ -16,9 +16,11 @@ package operators
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
+	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
 	"github.com/FerretDB/FerretDB/internal/util/must"
@@ -130,6 +132,34 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 		return nil, false, err
 	}
 	folded := must.NotFail(types.NewDocument(name, operand))
+	if !constant && name == "$indexOfArray" {
+		op, err := NewOperator(folded)
+		if err != nil {
+			return nil, false, err
+		}
+		arg, static, err := foldConstantValue(op.(*indexOfArray).args[0])
+		if err != nil {
+			return nil, false, err
+		}
+		if static {
+			input, err := EvaluateExpressionPreservingMissing(arg, types.MakeDocument(0))
+			if err != nil {
+				return nil, false, err
+			}
+			if input == nil || isNullValue(input) {
+				return constantReference(types.Null), true, nil
+			}
+			if _, ok := input.(*types.Array); !ok {
+				return nil, false, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrIndexOfArrayConstantInput,
+					fmt.Sprintf("First operand of $indexOfArray must be an array. First argument is of type: %s",
+						handlerparams.AliasFromType(input)), "$indexOfArray")
+			}
+			// Cache the evaluated array in the expression while keeping the
+			// search value and bounds dependent on the input document.
+			must.NoError(operand.(*types.Array).Set(0, constantReference(input)))
+		}
+		return folded, false, nil
+	}
 	if !constant && name == "$cond" {
 		op, err := NewOperator(folded)
 		if err != nil {

@@ -290,6 +290,18 @@ const (
 	// ErrExclusionPositionalProjection indicates that exclusion cannot use positional projection.
 	ErrExclusionPositionalProjection = ErrorCode(31395) // Location31395
 
+	// ErrIndexOfArrayRequiresArray indicates an invalid input to $indexOfArray.
+	ErrIndexOfArrayRequiresArray = ErrorCode(40090) // Location40090
+
+	// ErrIndexOfArrayIntegralBound indicates a bound that is not an integral int32 value.
+	ErrIndexOfArrayIntegralBound = ErrorCode(40096) // Location40096
+
+	// ErrIndexOfArrayNegativeBound indicates an integral bound less than zero.
+	ErrIndexOfArrayNegativeBound = ErrorCode(40097) // Location40097
+
+	// ErrIndexOfArrayConstantInput indicates a known non-array input during optimization.
+	ErrIndexOfArrayConstantInput = ErrorCode(50809) // Location50809
+
 	// ErrStageCountNonString indicates that $count aggregation stage expected string.
 	ErrStageCountNonString = ErrorCode(40156) // Location40156
 

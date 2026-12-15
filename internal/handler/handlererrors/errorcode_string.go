@@ -95,6 +95,10 @@ func _() {
 	_ = x[ErrAggregateInvalidExpression-31325]
 	_ = x[ErrWrongPositionalOperatorLocation-31394]
 	_ = x[ErrExclusionPositionalProjection-31395]
+	_ = x[ErrIndexOfArrayRequiresArray-40090]
+	_ = x[ErrIndexOfArrayIntegralBound-40096]
+	_ = x[ErrIndexOfArrayNegativeBound-40097]
+	_ = x[ErrIndexOfArrayConstantInput-50809]
 	_ = x[ErrStageCountNonString-40156]
 	_ = x[ErrStageCountNonEmptyString-40157]
 	_ = x[ErrStageCountBadPrefix-40158]
@@ -130,7 +134,7 @@ func _() {
 	_ = x[ErrStageIndexedStringVectorDuplicate-7582300]
 }
 
-const _ErrorCode_name = "UnsetInternalErrorBadValueFailedToParseUserNotFoundUnauthorizedTypeMismatchProtocolErrorAuthenticationFailedIllegalOperationNamespaceNotFoundIndexNotFoundPathNotViableConflictingUpdateOperatorsCursorNotFoundNamespaceExistsMaxTimeMSExpiredDollarPrefixedFieldNameInvalidIdFieldNotSingleValueFieldEmptyFieldNameCommandNotFoundImmutableFieldCannotCreateIndexIndexAlreadyExistsInvalidOptionsInvalidNamespaceIndexOptionsConflictIndexKeySpecsConflictOperationFailedDocumentValidationFailureExceededMemoryLimitCommandNotSupportedOnViewInvalidPipelineOperatorClientMetadataCannotBeMutatedInvalidIndexSpecificationOptionNotImplementedChangeStreamHistoryLostQueryExceededMemoryLimitNoDiskUseAllowedErrMechanismUnavailableUnsupportedOpQueryCommandLocation10065BSONObjectTooLargeDuplicateKeyLocation15947Location15948Location15955Location15958Location15959Location15969Location15973Location15974Location15975Location15976Location15981Location15983Location15998Location16020Location16406Location16410Location16755ErrHashedIndexArrayLocation16872Location16979Location17276Location28667Location28724Location28812Location28818Location31002Location31119Location31120Location31249Location31250Location31253Location31254Location31255Location31256Location31271Location31274Location31275Location31276Location31324Location31325Location31394Location31395Location40156Location40157Location40158Location40160Location40181Location40234Location40237Location40238Location40272Location40323Location40352Location40353Location40414Location40415Location40602Location40621Location50687Location50692Location50840Location51003Location51024Location51075Location51091Location51108Location51246Location51247Location51270Location51272Location4822819Location5107200Location5107201Location5447000Location5739101Location7582300"
+const _ErrorCode_name = "UnsetInternalErrorBadValueFailedToParseUserNotFoundUnauthorizedTypeMismatchProtocolErrorAuthenticationFailedIllegalOperationNamespaceNotFoundIndexNotFoundPathNotViableConflictingUpdateOperatorsCursorNotFoundNamespaceExistsMaxTimeMSExpiredDollarPrefixedFieldNameInvalidIdFieldNotSingleValueFieldEmptyFieldNameCommandNotFoundImmutableFieldCannotCreateIndexIndexAlreadyExistsInvalidOptionsInvalidNamespaceIndexOptionsConflictIndexKeySpecsConflictOperationFailedDocumentValidationFailureExceededMemoryLimitCommandNotSupportedOnViewInvalidPipelineOperatorClientMetadataCannotBeMutatedInvalidIndexSpecificationOptionNotImplementedChangeStreamHistoryLostQueryExceededMemoryLimitNoDiskUseAllowedErrMechanismUnavailableUnsupportedOpQueryCommandLocation10065BSONObjectTooLargeDuplicateKeyLocation15947Location15948Location15955Location15958Location15959Location15969Location15973Location15974Location15975Location15976Location15981Location15983Location15998Location16020Location16406Location16410Location16755ErrHashedIndexArrayLocation16872Location16979Location17276Location28667Location28724Location28812Location28818Location31002Location31119Location31120Location31249Location31250Location31253Location31254Location31255Location31256Location31271Location31274Location31275Location31276Location31324Location31325Location31394Location31395Location40090Location40096Location40097Location40156Location40157Location40158Location40160Location40181Location40234Location40237Location40238Location40272Location40323Location40352Location40353Location40414Location40415Location40602Location40621Location50687Location50692Location50809Location50840Location51003Location51024Location51075Location51091Location51108Location51246Location51247Location51270Location51272Location4822819Location5107200Location5107201Location5447000Location5739101Location7582300"
 
 var _ErrorCode_map = map[ErrorCode]string{
 	0:       _ErrorCode_name[0:5],
@@ -219,40 +223,44 @@ var _ErrorCode_map = map[ErrorCode]string{
 	31325:   _ErrorCode_name[1291:1304],
 	31394:   _ErrorCode_name[1304:1317],
 	31395:   _ErrorCode_name[1317:1330],
-	40156:   _ErrorCode_name[1330:1343],
-	40157:   _ErrorCode_name[1343:1356],
-	40158:   _ErrorCode_name[1356:1369],
-	40160:   _ErrorCode_name[1369:1382],
-	40181:   _ErrorCode_name[1382:1395],
-	40234:   _ErrorCode_name[1395:1408],
-	40237:   _ErrorCode_name[1408:1421],
-	40238:   _ErrorCode_name[1421:1434],
-	40272:   _ErrorCode_name[1434:1447],
-	40323:   _ErrorCode_name[1447:1460],
-	40352:   _ErrorCode_name[1460:1473],
-	40353:   _ErrorCode_name[1473:1486],
-	40414:   _ErrorCode_name[1486:1499],
-	40415:   _ErrorCode_name[1499:1512],
-	40602:   _ErrorCode_name[1512:1525],
-	40621:   _ErrorCode_name[1525:1538],
-	50687:   _ErrorCode_name[1538:1551],
-	50692:   _ErrorCode_name[1551:1564],
-	50840:   _ErrorCode_name[1564:1577],
-	51003:   _ErrorCode_name[1577:1590],
-	51024:   _ErrorCode_name[1590:1603],
-	51075:   _ErrorCode_name[1603:1616],
-	51091:   _ErrorCode_name[1616:1629],
-	51108:   _ErrorCode_name[1629:1642],
-	51246:   _ErrorCode_name[1642:1655],
-	51247:   _ErrorCode_name[1655:1668],
-	51270:   _ErrorCode_name[1668:1681],
-	51272:   _ErrorCode_name[1681:1694],
-	4822819: _ErrorCode_name[1694:1709],
-	5107200: _ErrorCode_name[1709:1724],
-	5107201: _ErrorCode_name[1724:1739],
-	5447000: _ErrorCode_name[1739:1754],
-	5739101: _ErrorCode_name[1754:1769],
-	7582300: _ErrorCode_name[1769:1784],
+	40090:   _ErrorCode_name[1330:1343],
+	40096:   _ErrorCode_name[1343:1356],
+	40097:   _ErrorCode_name[1356:1369],
+	40156:   _ErrorCode_name[1369:1382],
+	40157:   _ErrorCode_name[1382:1395],
+	40158:   _ErrorCode_name[1395:1408],
+	40160:   _ErrorCode_name[1408:1421],
+	40181:   _ErrorCode_name[1421:1434],
+	40234:   _ErrorCode_name[1434:1447],
+	40237:   _ErrorCode_name[1447:1460],
+	40238:   _ErrorCode_name[1460:1473],
+	40272:   _ErrorCode_name[1473:1486],
+	40323:   _ErrorCode_name[1486:1499],
+	40352:   _ErrorCode_name[1499:1512],
+	40353:   _ErrorCode_name[1512:1525],
+	40414:   _ErrorCode_name[1525:1538],
+	40415:   _ErrorCode_name[1538:1551],
+	40602:   _ErrorCode_name[1551:1564],
+	40621:   _ErrorCode_name[1564:1577],
+	50687:   _ErrorCode_name[1577:1590],
+	50692:   _ErrorCode_name[1590:1603],
+	50809:   _ErrorCode_name[1603:1616],
+	50840:   _ErrorCode_name[1616:1629],
+	51003:   _ErrorCode_name[1629:1642],
+	51024:   _ErrorCode_name[1642:1655],
+	51075:   _ErrorCode_name[1655:1668],
+	51091:   _ErrorCode_name[1668:1681],
+	51108:   _ErrorCode_name[1681:1694],
+	51246:   _ErrorCode_name[1694:1707],
+	51247:   _ErrorCode_name[1707:1720],
+	51270:   _ErrorCode_name[1720:1733],
+	51272:   _ErrorCode_name[1733:1746],
+	4822819: _ErrorCode_name[1746:1761],
+	5107200: _ErrorCode_name[1761:1776],
+	5107201: _ErrorCode_name[1776:1791],
+	5447000: _ErrorCode_name[1791:1806],
+	5739101: _ErrorCode_name[1806:1821],
+	7582300: _ErrorCode_name[1821:1836],
 }
 
 func (i ErrorCode) String() string {

@@ -22,6 +22,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
 )
 
@@ -92,9 +93,10 @@ func TestConversionBounds(t *testing.T) {
 		op, err := newIndexOfArray(arr, int32(1), int64(math.MaxInt64), int64(math.MaxInt64))
 		require.NoError(t, err)
 
-		actual, err := op.Process(doc)
-		require.NoError(t, err)
-		assert.Equal(t, int32(-1), actual)
+		_, err = op.Process(doc)
+		var commandErr *handlererrors.CommandError
+		require.ErrorAs(t, err, &commandErr)
+		require.Equal(t, handlererrors.ErrIndexOfArrayIntegralBound, commandErr.Code())
 	})
 
 	t.Run("ConvertRejectsNonIntegralTypeCode", func(t *testing.T) {

@@ -6,6 +6,11 @@
 
 ### Fixed
 
+- **Match MongoDB's `$indexOfArray` operand validation and equality.** Validate
+  constant array inputs before scanning, reject invalid bounds, and compare
+  array elements without treating a nested array as a scalar match.
+  by @xet7. Thanks to xet7.
+
 - **Match MongoDB's projection timing for constant array expressions.** Fold
   supported array search, set, range, conversion, minimum and maximum
   expressions, and defer operators such as `$zip` until a document is read.

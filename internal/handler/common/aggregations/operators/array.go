@@ -633,88 +633,63 @@ func (o *indexOfArray) Process(doc *types.Document) (any, error) {
 
 	arr, ok := arrValue.(*types.Array)
 	if !ok {
-		return nil, newOperatorError(
-			ErrArgsInvalidLen,
-			"$indexOfArray",
-			fmt.Sprintf(
-				"$indexOfArray requires an array as a first argument, found: %s",
-				handlerparams.AliasFromType(arrValue),
-			),
-		)
+		return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrIndexOfArrayRequiresArray,
+			fmt.Sprintf("$indexOfArray requires an array as a first argument, found: %s", handlerparams.AliasFromType(arrValue)),
+			"$indexOfArray")
 	}
 
-	search, err := evaluateExpression(o.args[1], doc)
+	start, end := 0, arr.Len()
+	if len(o.args) >= 3 {
+		start, err = indexOfArrayBound(o.args[2], doc, "starting index")
+		if err != nil {
+			return nil, err
+		}
+	}
+	if len(o.args) == 4 {
+		end, err = indexOfArrayBound(o.args[3], doc, "ending index")
+		if err != nil {
+			return nil, err
+		}
+		end = min(end, arr.Len())
+	}
+
+	search, err := EvaluateExpressionPreservingMissing(o.args[1], doc)
 	if err != nil {
 		return nil, err
 	}
-
-	l := arr.Len()
-
-	start := int64(0)
-	if len(o.args) >= 3 {
-		start, err = o.intArg(o.args[2], doc)
-		if err != nil {
-			return nil, err
-		}
-
-		if start < 0 {
-			start = 0
-		}
-	}
-
-	end := int64(l)
-	if len(o.args) == 4 {
-		end, err = o.intArg(o.args[3], doc)
-		if err != nil {
-			return nil, err
-		}
-
-		if end > int64(l) {
-			end = int64(l)
-		}
-	}
-
-	if start > int64(l) || end <= start {
+	if search == nil {
 		return int32(-1), nil
 	}
 
-	startInt, err := strconv.Atoi(strconv.FormatInt(start, 10))
-	if err != nil {
-		return nil, lazyerrors.Error(err)
-	}
-
-	endInt, err := strconv.Atoi(strconv.FormatInt(end, 10))
-	if err != nil {
-		return nil, lazyerrors.Error(err)
-	}
-
-	for i := startInt; i < endInt; i++ {
-		if types.Compare(must.NotFail(arr.Get(i)), search) == types.Equal {
+	for i := start; i < end; i++ {
+		if types.CompareForAggregation(must.NotFail(arr.Get(i)), search) == types.Equal {
 			return aggregationIndex(i), nil
 		}
 	}
-
 	return int32(-1), nil
 }
 
-// intArg evaluates arg and converts it to an int64, erroring when it is not a
-// whole number.
-func (o *indexOfArray) intArg(arg any, doc *types.Document) (int64, error) {
-	v, err := evaluateExpression(arg, doc)
+func indexOfArrayBound(arg any, doc *types.Document, name string) (int, error) {
+	v, err := EvaluateExpressionPreservingMissing(arg, doc)
 	if err != nil {
 		return 0, err
 	}
 
 	n, err := handlerparams.GetWholeNumberParam(v)
-	if err != nil {
-		return 0, newOperatorError(
-			ErrArgsInvalidLen,
-			"$indexOfArray",
-			fmt.Sprintf("$indexOfArray requires numeric bounds, but got %s", handlerparams.AliasFromType(v)),
-		)
+	if err != nil || n < math.MinInt32 || n > math.MaxInt32 {
+		alias := "missing"
+		if v != nil {
+			alias = handlerparams.AliasFromType(v)
+		}
+		return 0, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrIndexOfArrayIntegralBound,
+			fmt.Sprintf("$indexOfArray requires an integral %s, found a value of type: %s, with value: %v", name, alias, v),
+			"$indexOfArray")
 	}
-
-	return n, nil
+	if n < 0 {
+		return 0, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrIndexOfArrayNegativeBound,
+			fmt.Sprintf("$indexOfArray requires a nonnegative %s, found: %d", name, n), "$indexOfArray")
+	}
+	return int(n), nil
 }
 
 // arrayToObject represents `$arrayToObject` operator.
