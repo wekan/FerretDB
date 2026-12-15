@@ -161,6 +161,12 @@ const (
 	// ErrDuplicateKeyInsert indicates duplicate key violation on inserting document.
 	ErrDuplicateKeyInsert = ErrorCode(11000) // DuplicateKey
 
+	// ErrOutTargetType indicates that an $out argument is neither a string nor a document.
+	ErrOutTargetType = ErrorCode(16990) // Location16990
+
+	// ErrStageMustBeLast indicates that a terminal aggregation stage is out of position.
+	ErrStageMustBeLast = ErrorCode(40601) // Location40601
+
 	// ErrSetBadExpression indicates set expression is not object.
 	ErrSetBadExpression = ErrorCode(40272) // Location40272
 

@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Report aggregation explain statistics for terminal `$out` and `$merge`.**
+  Execution modes measure the stages before the write and leave the
+  destination collection untouched.
+  by @xet7. Thanks to xet7.
+
 - **Report per-stage statistics for collection-backed aggregation explain.**
   Execution modes annotate the submitted stages with consumed output counts
   and elapsed-time estimates, including blocking stages and metadata sources.

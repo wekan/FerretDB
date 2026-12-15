@@ -524,13 +524,38 @@ func TestExplainAggregateWriteStages(t *testing.T) {
 	for _, stage := range []string{"$out", "$merge"} {
 		t.Run(stage, func(t *testing.T) {
 			t.Parallel()
-			aggregate := bson.D{
+			sink := bson.D{{stage, target.Name()}}
+			for _, prefix := range []bson.A{
+				{},
+				{bson.D{{"$match", bson.D{{"_id", "source"}}}}},
+			} {
+				aggregate := bson.D{
+					{"aggregate", source.Name()},
+					{"pipeline", append(append(bson.A{}, prefix...), sink)},
+					{"cursor", bson.D{}},
+				}
+				var res struct {
+					Stages []bson.M `bson:"stages"`
+				}
+				err := source.Database().RunCommand(ctx, bson.D{{"explain", aggregate}, {"verbosity", "executionStats"}}).Decode(&res)
+				require.NoError(t, err)
+				require.GreaterOrEqual(t, len(res.Stages), 2)
+				require.Contains(t, res.Stages[len(res.Stages)-1], stage)
+				require.EqualValues(t, 0, res.Stages[len(res.Stages)-1]["nReturned"])
+				require.EqualValues(t, 1, res.Stages[len(res.Stages)-2]["nReturned"])
+			}
+
+			invalid := bson.D{
 				{"aggregate", source.Name()},
-				{"pipeline", bson.A{bson.D{{stage, target.Name()}}}},
+				{"pipeline", bson.A{sink, bson.D{{"$limit", 1}}}},
 				{"cursor", bson.D{}},
 			}
-			err := source.Database().RunCommand(ctx, bson.D{{"explain", aggregate}, {"verbosity", "executionStats"}}).Err()
-			require.NoError(t, err)
+			err := source.Database().RunCommand(ctx, bson.D{{"explain", invalid}, {"verbosity", "executionStats"}}).Err()
+			var cmdErr mongo.CommandError
+			require.ErrorAs(t, err, &cmdErr)
+			require.EqualValues(t, 40601, cmdErr.Code)
+			require.Equal(t, "Location40601", cmdErr.Name)
+
 			count, err := target.CountDocuments(ctx, bson.D{})
 			require.NoError(t, err)
 			require.EqualValues(t, 1, count)

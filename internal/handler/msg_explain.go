@@ -31,6 +31,7 @@ import (
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/stages"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
+	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
 	"github.com/FerretDB/FerretDB/internal/util/lazyerrors"
@@ -255,12 +256,10 @@ func (h *Handler) MsgExplain(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 			"nReturned", returned,
 			"executionTimeMillis", time.Since(start).Milliseconds(),
 		)))
-	} else if params.Aggregate && params.Verbosity != "queryPlanner" && canExecuteAggregateExplain(params.StagesDocs) {
-		stats, err := h.aggregateExecutionStats(connCtx, cmd)
-		if err != nil {
+	} else if params.Aggregate {
+		if err := h.explainAggregatePipeline(connCtx, reply, params); err != nil {
 			return nil, err
 		}
-		setAggregateExecutionStats(reply, stats)
 	}
 
 	return documentOpMsg(reply)
@@ -290,12 +289,8 @@ func (h *Handler) explainCollectionlessAggregate(ctx context.Context, params *co
 		"serverInfo", serverInfo,
 		"ok", float64(1),
 	))
-	if params.Verbosity != "queryPlanner" && canExecuteAggregateExplain(params.StagesDocs) {
-		stats, err := h.aggregateExecutionStats(ctx, params.Command)
-		if err != nil {
-			return nil, err
-		}
-		setAggregateExecutionStats(reply, stats)
+	if err := h.explainAggregatePipeline(ctx, reply, params); err != nil {
+		return nil, err
 	}
 	return documentOpMsg(reply)
 }
@@ -317,15 +312,98 @@ func (h *Handler) aggregateExecutionStats(ctx context.Context, command *types.Do
 	return opMsgDocument(response)
 }
 
-// canExecuteAggregateExplain excludes pipelines with a terminal write or a stream source.
-func canExecuteAggregateExplain(pipeline []any) bool {
-	for _, raw := range pipeline {
+// explainAggregatePipeline executes only the finite, read-only part of a pipeline.
+func (h *Handler) explainAggregatePipeline(ctx context.Context, reply *types.Document, params *common.ExplainParams) error {
+	var terminal *types.Document
+	var stream bool
+	for i, raw := range params.StagesDocs {
 		stage := raw.(*types.Document) // GetExplainParams checks stage types.
-		if stage.Has("$out") || stage.Has("$merge") || stage.Has("$changeStream") {
-			return false
+		if stage.Has("$changeStream") {
+			stream = true
+		}
+		for _, name := range []string{"$out", "$merge"} {
+			if !stage.Has(name) {
+				continue
+			}
+			if stage.Len() != 1 {
+				return handlererrors.NewCommandErrorMsg(handlererrors.ErrStageInvalid,
+					"A pipeline stage specification object must contain exactly one field.")
+			}
+			if i != len(params.StagesDocs)-1 {
+				return handlererrors.NewCommandErrorMsg(handlererrors.ErrStageMustBeLast,
+					name+" can only be the final stage in the pipeline")
+			}
+			if err := validateExplainWriteTarget(name, must.NotFail(stage.Get(name))); err != nil {
+				return err
+			}
+			terminal = stage
 		}
 	}
-	return true
+
+	if terminal != nil {
+		reply.Set("stages", must.NotFail(types.NewArray(params.StagesDocs...)))
+	}
+	if stream || params.Verbosity == "queryPlanner" {
+		return nil
+	}
+
+	cmd := params.Command
+	if terminal != nil {
+		// Strip the write stage before handing the command to the normal executor.
+		cmd = cmd.DeepCopy()
+		cmd.Set("pipeline", must.NotFail(types.NewArray(params.StagesDocs[:len(params.StagesDocs)-1]...)))
+	}
+	stats, err := h.aggregateExecutionStats(ctx, cmd)
+	if err != nil {
+		return err
+	}
+	if terminal != nil {
+		report, _ := stats.Get("stages")
+		stageReport, ok := report.(*types.Array)
+		if !ok {
+			// With no read stages, the measured execution is the collection cursor.
+			stageReport = must.NotFail(types.NewArray(must.NotFail(types.NewDocument(
+				"$cursor", must.NotFail(types.NewDocument("executionStats", stats.DeepCopy())),
+				"nReturned", must.NotFail(stats.Get("nReturned")),
+				"executionTimeMillisEstimate", must.NotFail(stats.Get("executionTimeMillis")),
+			))))
+			stats.Set("stages", stageReport)
+		}
+		sink := terminal.DeepCopy()
+		sink.Set("nReturned", int64(0))
+		sink.Set("executionTimeMillisEstimate", int64(0))
+		stageReport.Append(sink)
+		stats.Set("nReturned", int64(0))
+	}
+	setAggregateExecutionStats(reply, stats)
+	return nil
+}
+
+// validateExplainWriteTarget checks the basic shape without accessing the destination.
+func validateExplainWriteTarget(stage string, target any) error {
+	switch value := target.(type) {
+	case string:
+		if value == "" {
+			return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidNamespace, "Empty "+stage+" target collection")
+		}
+	case *types.Document:
+		required := "into"
+		if stage == "$out" {
+			required = "coll"
+		}
+		if !value.Has(required) {
+			return handlererrors.NewCommandErrorMsg(handlererrors.ErrMissingField,
+				fmt.Sprintf("BSON field '%s.%s' is missing but a required field", stage, required))
+		}
+	default:
+		if stage == "$out" {
+			return handlererrors.NewCommandErrorMsg(handlererrors.ErrOutTargetType,
+				fmt.Sprintf("$out only supports a string or object argument, but found %s", handlerparams.AliasFromType(value)))
+		}
+		return handlererrors.NewCommandErrorMsg(handlererrors.ErrTypeMismatch,
+			fmt.Sprintf("$merge requires a string or object argument, but found %s", handlerparams.AliasFromType(value)))
+	}
+	return nil
 }
 
 // explainFindExecution consumes a find without registering a client cursor.
