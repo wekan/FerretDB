@@ -173,10 +173,11 @@ func (h *Handler) MsgGetMore(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 	}
 
 	v, _ = document.Get("batchSize")
-	if v == nil || types.Compare(v, int32(0)) == types.Equal {
-		// Use 16MB batchSize limit.
-		// Unlimited default batchSize is used for missing batchSize and zero values,
-		// set 250 assuming it is small enough not to crash FerretDB.
+	if v == nil {
+		v = int32(0)
+	}
+	if !isChangeStream && types.Compare(v, int32(0)) == types.Equal {
+		// Ordinary cursors still use a fixed cap until they can bound a batch by bytes.
 		// TODO https://github.com/FerretDB/FerretDB/issues/2824
 		v = int32(250)
 	}
@@ -214,6 +215,10 @@ func (h *Handler) MsgGetMore(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 	}
 
 	if isChangeStream {
+		if batchSize == 0 {
+			// Change-stream batches are already bounded by their BSON size.
+			batchSize = math.MaxInt64
+		}
 		batch, err := stream.readBatch(connCtx, batchSize, time.Duration(maxTimeMS)*time.Millisecond)
 		if err != nil {
 			c.Close()

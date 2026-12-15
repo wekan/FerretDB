@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Use the BSON response budget for change-stream `getMore` when `batchSize`
+  is zero or omitted.
+
 - Support UUID-matched change-stream `updateLookup` on SQLite and PostgreSQL.
   This prevents lookups from reading a replacement collection with the same name.
 

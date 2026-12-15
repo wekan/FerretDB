@@ -2427,3 +2427,65 @@ func TestAggregateChangeStreamUUIDLookupOption(t *testing.T) {
 		require.Nil(t, next(stream)["fullDocument"])
 	}
 }
+
+func TestAggregateChangeStreamZeroBatchSize(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires native change streams")
+	}
+	ctx, items := setup.Setup(t)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	db := items.Database()
+	requireChangeStreamTopology(t, ctx, db)
+	type response struct {
+		Cursor struct {
+			ID                   int64
+			FirstBatch           []bson.M `bson:"firstBatch"`
+			NextBatch            []bson.M `bson:"nextBatch"`
+			PostBatchResumeToken bson.Raw `bson:"postBatchResumeToken"`
+		}
+	}
+	open := func(spec bson.D) response {
+		t.Helper()
+		var result response
+		require.NoError(t, db.RunCommand(ctx, bson.D{
+			{"aggregate", items.Name()},
+			{"pipeline", mongo.Pipeline{{{"$changeStream", spec}}}},
+			{"cursor", bson.D{{"batchSize", 0}}},
+		}).Decode(&result))
+		require.NotZero(t, result.Cursor.ID)
+		require.Empty(t, result.Cursor.FirstBatch)
+		require.NotEmpty(t, result.Cursor.PostBatchResumeToken)
+		t.Cleanup(func() {
+			_ = db.RunCommand(context.Background(), bson.D{
+				{"killCursors", items.Name()}, {"cursors", bson.A{result.Cursor.ID}},
+			}).Err()
+		})
+		return result
+	}
+	initial := open(bson.D{})
+	const count = 300
+	writes := make([]any, count)
+	for i := range writes {
+		writes[i] = bson.M{"_id": i}
+	}
+	_, err := items.InsertMany(ctx, writes)
+	require.NoError(t, err)
+	replay := open(bson.D{{"resumeAfter", initial.Cursor.PostBatchResumeToken}})
+
+	for _, tc := range []struct {
+		id      int64
+		options bson.D
+	}{
+		{initial.Cursor.ID, bson.D{{"batchSize", 0}}},
+		{replay.Cursor.ID, nil},
+	} {
+		var result response
+		cmd := append(bson.D{{"getMore", tc.id}, {"collection", items.Name()}, {"maxTimeMS", 1000}}, tc.options...)
+		require.NoError(t, db.RunCommand(ctx, cmd).Decode(&result))
+		require.Len(t, result.Cursor.NextBatch, count)
+		require.Equal(t, bson.M{"_id": int32(0)}, result.Cursor.NextBatch[0]["documentKey"])
+		require.Equal(t, bson.M{"_id": int32(count - 1)}, result.Cursor.NextBatch[count-1]["documentKey"])
+	}
+}

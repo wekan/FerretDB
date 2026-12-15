@@ -373,7 +373,10 @@ the comparison. See the [MongoDB 8.0 collation locale defaults](https://www.mong
 On SQLite and PostgreSQL, open a MongoDB-compatible change stream on a collection
 using `watch()` or a pipeline that starts with `$changeStream`. The stage
 delivers committed inserts, operator updates, replacements and deletes.
-Use post-batch or event resume tokens to resume on a new connection.
+Use post-batch or event resume tokens to resume on a new connection. An
+aggregate `cursor.batchSize: 0` opens the stream with a token and an empty
+first batch. On subsequent `getMore` calls, a zero or omitted batch size
+lets the BSON response budget limit the number of events.
 Use `$match` to filter events and `$project` or `$redact` to remove fields
 from them. If a pipeline removes or modifies an event's `_id` resume token, the
 stream closes with `ChangeStreamFatalError` and the
