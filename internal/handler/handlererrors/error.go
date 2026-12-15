@@ -107,6 +107,9 @@ const (
 	// ErrImmutableField indicates that _id field is immutable.
 	ErrImmutableField = ErrorCode(66) // ImmutableField
 
+	// ErrCommandNotSupportedOnView indicates an operation requires a collection.
+	ErrCommandNotSupportedOnView = ErrorCode(166) // CommandNotSupportedOnView
+
 	// ErrCannotCreateIndex indicates that index creation process failed because some data are not valid.
 	ErrCannotCreateIndex = ErrorCode(67) // CannotCreateIndex
 

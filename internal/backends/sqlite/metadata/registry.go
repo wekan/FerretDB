@@ -906,27 +906,37 @@ func (r *Registry) CollectionRename(ctx context.Context, dbName, oldCollectionNa
 	if err != nil {
 		return false, err
 	}
+	if c != nil && c.TimeSeries() {
+		return false, handlererrors.NewCommandErrorMsg(handlererrors.ErrCommandNotSupportedOnView,
+			fmt.Sprintf("cannot rename view: %s.%s", dbName, oldCollectionName))
+	}
+
+	oldBucket := strings.HasPrefix(oldCollectionName, "system.buckets.")
+	newBucket := strings.HasPrefix(newCollectionName, "system.buckets.")
+	if oldBucket != newBucket {
+		return false, handlererrors.NewCommandErrorMsg(handlererrors.ErrIllegalOperation,
+			fmt.Sprintf("cannot rename between a time-series bucket namespace and an ordinary namespace: %s.%s to %s.%s",
+				dbName, oldCollectionName, dbName, newCollectionName))
+	}
+	if oldBucket {
+		if err := r.rejectBucketRename(ctx, dbName, oldCollectionName); err != nil {
+			return false, err
+		}
+	}
 	if c == nil {
 		return false, nil
 	}
-
-	if logical, ok := strings.CutPrefix(newCollectionName, "system.buckets."); ok {
-		target, err := r.lookupCollection(ctx, dbName, logical)
-		if err != nil {
+	if newBucket {
+		if err := r.rejectBucketRename(ctx, dbName, newCollectionName); err != nil {
 			return false, err
-		}
-		if target != nil && target.TimeSeries() {
-			return false, handlererrors.NewCommandErrorMsg(handlererrors.ErrIllegalOperation, "time-series bucket namespaces are read-only")
 		}
 	}
-	if c.TimeSeries() {
-		target, err := r.lookupCollection(ctx, dbName, "system.buckets."+newCollectionName)
-		if err != nil {
-			return false, err
-		}
-		if target != nil {
-			return false, handlererrors.NewCommandErrorMsg(handlererrors.ErrNamespaceExists, "time-series bucket namespace already exists")
-		}
+	target, err := r.lookupCollection(ctx, dbName, newCollectionName)
+	if err != nil {
+		return false, err
+	}
+	if target != nil {
+		return false, backends.NewError(backends.ErrorCodeCollectionAlreadyExists, nil)
 	}
 
 	q := fmt.Sprintf(`UPDATE %q SET name = ?, settings = ? WHERE table_name = ?`, metadataTableName)
@@ -970,6 +980,21 @@ func (r *Registry) CollectionRename(ctx context.Context, dbName, oldCollectionNa
 	delete(r.colls[dbName], oldCollectionName)
 
 	return true, nil
+}
+
+// rejectBucketRename checks whether a namespace is derived from a logical collection.
+// The caller holds the registry lock.
+func (r *Registry) rejectBucketRename(ctx context.Context, dbName, name string) error {
+	logical := strings.TrimPrefix(name, "system.buckets.")
+	collection, err := r.lookupCollection(ctx, dbName, logical)
+	if err != nil {
+		return err
+	}
+	if collection != nil && collection.TimeSeries() {
+		return handlererrors.NewCommandErrorMsg(handlererrors.ErrIllegalOperation,
+			"time-series bucket namespaces are read-only")
+	}
+	return nil
 }
 
 // IndexesCreate creates indexes in the collection.

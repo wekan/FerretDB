@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Enforce time-series namespace rules during SQLite renames.** Reject
+  renaming a logical time-series collection or moving a collection between
+  ordinary and bucket namespaces.
+  by @xet7. Thanks to xet7.
+
 - **Validate SQLite time-series secondary index types.** Reject unique and
   text indexes, and require metadata keys for hashed and 2d indexes.
   by @xet7. Thanks to xet7.

@@ -528,3 +528,40 @@ func TestTimeSeriesSecondaryIndexRestrictions(t *testing.T) {
 	require.NoError(t, create("hashed_sensor", bson.D{{"sensor.label", "hashed"}}))
 	require.NoError(t, create("planar_sensor", bson.D{{"sensor.location", "2d"}}))
 }
+
+func TestRenameTimeSeriesNamespace(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+		t.Skip("time-series namespace restrictions require SQLite or MongoDB")
+	}
+	ctx, base := setup.Setup(t)
+	db := base.Database()
+	require.NoError(t, db.RunCommand(ctx, bson.D{
+		{"create", "readings"}, {"timeseries", bson.D{{"timeField", "t"}}},
+	}).Err())
+	require.NoError(t, db.CreateCollection(ctx, "ordinary"))
+
+	for _, tc := range []struct {
+		from, to string
+		code     int32
+	}{
+		{from: "readings", to: "new", code: 166},
+		{from: "readings", to: "ordinary", code: 166},
+		{from: "system.buckets.readings", to: "new", code: 20},
+		{from: "ordinary", to: "readings", code: 48},
+		{from: "ordinary", to: "system.buckets.readings", code: 20},
+	} {
+		err := db.Client().Database("admin").RunCommand(ctx, bson.D{
+			{"renameCollection", db.Name() + "." + tc.from}, {"to", db.Name() + "." + tc.to},
+		}).Err()
+		var commandError mongo.CommandError
+		require.ErrorAs(t, err, &commandError, tc.from+" -> "+tc.to)
+		require.Equal(t, tc.code, commandError.Code, tc.from+" -> "+tc.to)
+	}
+
+	names, err := db.ListCollectionNames(ctx, bson.D{{"name", bson.D{{"$in", bson.A{
+		"readings", "system.buckets.readings", "ordinary", "new",
+	}}}}})
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{"readings", "system.buckets.readings", "ordinary"}, names)
+}

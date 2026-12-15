@@ -225,9 +225,8 @@ func GetBoolOptionalParam(key string, v any) (bool, error) {
 
 // SplitNamespace returns the database and collection name from a given namespace in format "database.collection".
 func SplitNamespace(ns, argument string) (string, string, error) {
-	parts := strings.Split(ns, ".")
-
-	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+	db, collection, found := strings.Cut(ns, ".")
+	if !found || db == "" || collection == "" {
 		return "", "", handlererrors.NewCommandErrorMsgWithArgument(
 			handlererrors.ErrInvalidNamespace,
 			fmt.Sprintf("Invalid namespace specified '%s'", ns),
@@ -235,5 +234,5 @@ func SplitNamespace(ns, argument string) (string, string, error) {
 		)
 	}
 
-	return parts[0], parts[1], nil
+	return db, collection, nil
 }
