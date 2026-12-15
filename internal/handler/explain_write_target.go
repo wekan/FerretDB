@@ -16,8 +16,11 @@ package handler
 
 import (
 	"fmt"
+	"maps"
 	"strings"
 
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/stages"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -25,7 +28,7 @@ import (
 )
 
 // validateExplainWriteTarget checks static options without opening the destination.
-func validateExplainWriteTarget(stage string, target any) error {
+func validateExplainWriteTarget(stage string, target any, command *types.Document) error {
 	switch value := target.(type) {
 	case string:
 		return validateExplainTargetCollection(stage, value)
@@ -33,7 +36,7 @@ func validateExplainWriteTarget(stage string, target any) error {
 		if stage == "$out" {
 			return validateExplainTargetNamespace(stage, "$out", value)
 		}
-		return validateExplainMerge(value)
+		return validateExplainMerge(value, command)
 	default:
 		if stage == "$out" {
 			return handlererrors.NewCommandErrorMsg(handlererrors.ErrOutTargetType,
@@ -100,9 +103,10 @@ func validateExplainTargetCollection(stage, collection string) error {
 }
 
 // validateExplainMerge validates the destination, merge keys, and mode combinations.
-func validateExplainMerge(spec *types.Document) error {
+func validateExplainMerge(spec, command *types.Document) error {
 	matched, notMatched := "merge", "insert"
 	var let *types.Document
+	var matchedPipeline *types.Array
 	for _, key := range spec.Keys() {
 		value := must.NotFail(spec.Get(key))
 		switch key {
@@ -134,7 +138,7 @@ func validateExplainMerge(spec *types.Document) error {
 					return invalidExplainMergeMode("whenMatched", mode)
 				}
 			case *types.Array:
-				matched = "pipeline"
+				matched, matchedPipeline = "pipeline", mode
 			default:
 				return handlererrors.NewCommandErrorMsg(handlererrors.ErrMergeWhenMatchedType,
 					fmt.Sprintf("$merge 'whenMatched' field must be either a string or an array, but found %s", handlerparams.AliasFromType(value)))
@@ -175,6 +179,55 @@ func validateExplainMerge(spec *types.Document) error {
 		if value, err := let.Get("new"); err == nil && value != "$$ROOT" {
 			return handlererrors.NewCommandErrorMsg(handlererrors.ErrMergeReservedNew,
 				"'let' may not define a value for the reserved 'new' variable other than '$$ROOT'")
+		}
+	}
+	if matchedPipeline != nil {
+		return validateExplainMergePipeline(matchedPipeline, let, command, notMatched == "insert")
+	}
+	return nil
+}
+
+// validateExplainMergePipeline parses the matched pipeline without executing
+// its stages or substituting values for variables supplied by source documents.
+func validateExplainMergePipeline(pipeline *types.Array, let, command *types.Document, insert bool) error {
+	outer := map[string]bool{
+		"ROOT": true, "CURRENT": true, "REMOVE": true, "NOW": true,
+		"CLUSTER_TIME": true, "SEARCH_META": true, "USER_ROLES": true,
+		"DESCEND": true, "PRUNE": true, "KEEP": true,
+	}
+	if raw, _ := command.Get("let"); raw != nil {
+		if vars, ok := raw.(*types.Document); ok {
+			for _, name := range vars.Keys() {
+				outer[name] = true
+			}
+		}
+	}
+
+	scope := maps.Clone(outer)
+	if let == nil || insert {
+		scope["new"] = true
+	}
+	for _, name := range let.Keys() {
+		if message := operators.VariableNameErrorMessage(name, true); message != "" {
+			return handlererrors.NewCommandErrorMsg(handlererrors.ErrFailedToParse, message)
+		}
+		if err := operators.ValidateExpressionVariables(must.NotFail(let.Get(name)), outer); err != nil {
+			return err
+		}
+		scope[name] = true
+	}
+
+	for i := 0; i < pipeline.Len(); i++ {
+		doc, ok := must.NotFail(pipeline.Get(i)).(*types.Document)
+		if !ok {
+			return handlererrors.NewCommandErrorMsg(handlererrors.ErrTypeMismatch,
+				"Each element of the 'pipeline' array must be an object")
+		}
+		if _, err := stages.NewStage(doc); err != nil {
+			return err
+		}
+		if err := stages.ValidateStageVariables(doc, scope); err != nil {
+			return err
 		}
 	}
 	return nil

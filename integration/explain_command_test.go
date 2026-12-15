@@ -596,6 +596,23 @@ func TestExplainAggregateWriteTargetValidation(t *testing.T) {
 		{"MergeReservedNew", bson.D{{"$merge", bson.D{
 			{"into", "target"}, {"whenMatched", bson.A{}}, {"let", bson.D{{"new", 1}}},
 		}}}, 51273},
+		{"MergePipelineNonDocument", bson.D{{"$merge", bson.D{
+			{"into", "target"}, {"whenMatched", bson.A{1}},
+		}}}, 14},
+		{"MergePipelineUnknownStage", bson.D{{"$merge", bson.D{
+			{"into", "target"}, {"whenMatched", bson.A{bson.D{{"$imaginary", bson.D{}}}}},
+		}}}, 40324},
+		{"MergePipelineUnknownVariable", bson.D{{"$merge", bson.D{
+			{"into", "target"}, {"whenMatched", bson.A{bson.D{{"$set", bson.D{{"n", "$$unknown"}}}}}},
+		}}}, 17276},
+		{"MergePipelineDefaultNew", bson.D{{"$merge", bson.D{
+			{"into", "target"}, {"whenMatched", bson.A{bson.D{{"$set", bson.D{{"n", "$$new.n"}}}}}},
+		}}}, 0},
+		{"MergePipelineScopedLet", bson.D{{"$merge", bson.D{
+			{"into", "target"}, {"let", bson.D{{"fromSource", "$n"}}},
+			{"whenMatched", bson.A{bson.D{{"$set", bson.D{{"n", "$$fromSource"}}}}}},
+		}}}, 0},
+
 		{"OutValidObject", bson.D{{"$out", bson.D{{"db", db.Name()}, {"coll", "target"}}}}, 0},
 		{"MergeValidObject", bson.D{{"$merge", bson.D{
 			{"into", bson.D{{"coll", "target"}}}, {"on", "_id"},

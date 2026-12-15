@@ -369,6 +369,9 @@ const (
 	// ErrStageGroupMultipleAccumulator indicates that group field must specify one accumulator.
 	ErrStageGroupMultipleAccumulator = ErrorCode(40238) // Location40238
 
+	// ErrUnrecognizedPipelineStage indicates an unknown aggregation stage name.
+	ErrUnrecognizedPipelineStage = ErrorCode(40324) // Location40324
+
 	// ErrStageGroupInvalidAccumulator indicates invalid accumulator field.
 	ErrStageGroupInvalidAccumulator = ErrorCode(40234) // Location40234
 

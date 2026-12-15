@@ -64,6 +64,11 @@
 
 ### Fixed
 
+- **Validate `$merge.whenMatched` pipelines in explain.** Check stage
+  syntax and variable declarations, including the default `$$new` and
+  explicit `let` bindings, without evaluating the matched pipeline.
+  by @xet7. Thanks to xet7.
+
 - **Validate `$out` and `$merge` explain options.** Explain checks
   destination fields, merge keys, mode combinations, and reserved variables
   before evaluating the read pipeline.

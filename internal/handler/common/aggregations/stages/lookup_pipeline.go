@@ -346,6 +346,14 @@ func BindStageExpressions(stage, vars *types.Document) (*types.Document, error) 
 	}, true)
 }
 
+// ValidateStageVariables checks expression slots using the declared variable scope.
+func ValidateStageVariables(stage *types.Document, scope map[string]bool) error {
+	_, err := bindStageExpressions(stage, func(value any) (any, error) {
+		return value, operators.ValidateExpressionVariables(value, scope)
+	}, false)
+	return err
+}
+
 type expressionBinder func(any) (any, error)
 
 func bindStageExpressions(stage *types.Document, bind expressionBinder, validateShiftDefault bool) (*types.Document, error) {

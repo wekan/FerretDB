@@ -156,6 +156,12 @@ func BindLookupExpression(expr any, variables *types.Document) (any, error) {
 	return replaceConstantReferences(expr, variables, nil, map[string]bool{"ROOT": true, "CURRENT": true, "REMOVE": true}, false)
 }
 
+// ValidateExpressionVariables checks variable references without substituting values.
+func ValidateExpressionVariables(expr any, scope map[string]bool) error {
+	_, err := replaceConstantReferences(expr, nil, nil, scope, false)
+	return err
+}
+
 func replaceConstantReferences(expr any, variables, input *types.Document, deferred map[string]bool, constant bool) (any, error) {
 	switch value := expr.(type) {
 	case string:

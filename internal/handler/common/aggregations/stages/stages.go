@@ -105,8 +105,8 @@ func NewStage(stage *types.Document) (aggregations.Stage, error) {
 
 	case !supported && !unsupported:
 		return nil, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrStageGroupInvalidAccumulator,
-			fmt.Sprintf("Unrecognized pipeline stage name: %q", name),
+			handlererrors.ErrUnrecognizedPipelineStage,
+			fmt.Sprintf("Unrecognized pipeline stage name: '%s'", name),
 			name+" (stage)", // to differentiate update operator $set from aggregation stage $set, etc
 		)
 	}
