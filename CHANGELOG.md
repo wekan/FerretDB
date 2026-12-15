@@ -63,6 +63,11 @@
 
 ### Fixed 🐛
 
+- **Handle non-finite values in standard deviation windows.** Windowed
+  `$stdDevPop` and `$stdDevSamp` return null while the frame contains NaN or
+  infinity, and resume calculating finite results once those inputs leave.
+  by @xet7. Thanks to xet7.
+
 - **Match MongoDB validation for `$documents`.** Evaluate the source against
   an empty input document and report compatible errors for invalid sources,
   misplaced stages, and incompatible aggregate namespaces.

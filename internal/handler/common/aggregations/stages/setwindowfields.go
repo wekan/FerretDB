@@ -1061,42 +1061,17 @@ func minMaxValues(values []any, min bool) any {
 	return result
 }
 
-// stdDev returns the population or sample standard deviation of the numeric values.
-// It returns null if there are not enough values.
+// stdDev computes the deviation of a window, whose result is null if
+// any numeric input is non-finite or there are too few numeric inputs.
 func stdDev(values []any, sample bool) any {
-	nums := make([]float64, 0, len(values))
-
+	var deviation aggregations.StandardDeviation
 	for _, v := range values {
-		if f, ok := toFloat64(v); ok {
-			nums = append(nums, f)
+		if f, ok := v.(float64); ok && (math.IsNaN(f) || math.IsInf(f, 0)) {
+			return types.Null
 		}
+		deviation.Add(v)
 	}
-
-	n := len(nums)
-
-	if n == 0 || (sample && n < 2) {
-		return types.Null
-	}
-
-	var mean float64
-	for _, f := range nums {
-		mean += f
-	}
-
-	mean /= float64(n)
-
-	var sumSq float64
-	for _, f := range nums {
-		d := f - mean
-		sumSq += d * d
-	}
-
-	denom := float64(n)
-	if sample {
-		denom = float64(n - 1)
-	}
-
-	return math.Sqrt(sumSq / denom)
+	return deviation.Result(sample)
 }
 
 // toFloat64 converts a numeric value to float64.
