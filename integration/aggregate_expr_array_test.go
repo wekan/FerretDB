@@ -1080,3 +1080,41 @@ func TestAggregateSimpleCollation(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateArraySelectionConstantTiming(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.D{{"values", bson.A{1}}})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name, op string
+		spec     bson.D
+		code     int32
+	}{
+		{"ConstantBadCount", "$firstN", bson.D{{"input", bson.A{1}}, {"n", 0}}, 0},
+		{"ConstantBadInput", "$minN", bson.D{{"input", 1}, {"n", 1}}, 0},
+		{"DynamicInput", "$maxN", bson.D{{"input", "$values"}, {"n", 0}}, 0},
+		{"InvalidChildExpression", "$firstN", bson.D{{"input", bson.A{1}}, {"n", bson.D{{"$divide", bson.A{1, 0}}}}}, 0},
+		{"DynamicCount", "$lastN", bson.D{{"input", 1}, {"n", "$count"}}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pipeline := bson.A{
+				bson.D{{"$match", bson.D{{"_id", "absent"}}}},
+				bson.D{{"$project", bson.D{{"result", bson.D{{tc.op, tc.spec}}}}}},
+			}
+			cursor, err := collection.Aggregate(ctx, pipeline)
+			var rows []bson.D
+			if err == nil {
+				err = cursor.All(ctx, &rows)
+			}
+			if tc.code == 0 {
+				require.NoError(t, err)
+				require.Empty(t, rows)
+				return
+			}
+			var cmdErr mongo.CommandError
+			require.ErrorAs(t, err, &cmdErr)
+			require.Equal(t, tc.code, cmdErr.Code)
+		})
+	}
+}

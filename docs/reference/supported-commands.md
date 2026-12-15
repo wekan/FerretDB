@@ -472,7 +472,7 @@ before any document matches.
 | `$filter`                 | ✅     | Supports zero-based `$$IDX` and named `arrayIndexAs` bindings. |
 | `$first` (accumulator)    | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1467) |
 | `$first` (array operator) | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1454) |
-| `$firstN`                 | ✅     | Returns the first elements in input order, including nulls. Accepts positive integer counts, including Decimal128. |
+| `$firstN`                 | ✅     | Returns the first elements in input order, including nulls. Accepts positive integer counts, including Decimal128. Evaluates operands when a document reaches the expression. |
 | `$floor`                  | ✅     | Rounds down. Integer inputs retain their original value and BSON type. Supports Decimal128 and rounds to an integral value toward negative infinity. |
 | `$function`               | ✅     | Supported |
 | `$getField`               | ✅     | Supports computed field names and preserves missing results in projections and `$type`. |
@@ -492,7 +492,7 @@ before any document matches.
 | `$isoWeekYear`            | ✅     | Supported |
 | `$last` (accumulator)     | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1467) |
 | `$last` (array operator)  | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1454) |
-| `$lastN`                  | ✅     | Returns the last elements in input order, including nulls. Accepts positive integer counts, including Decimal128. |
+| `$lastN`                  | ✅     | Returns the last elements in input order, including nulls. Accepts positive integer counts, including Decimal128. Evaluates operands when a document reaches the expression. |
 | `$let`                    | ✅     | Supported |
 | `$linearFill`             | ✅️     | In `$setWindowFields`. Accepts Decimal128 readings and sort keys. NaN and infinity follow BSON arithmetic during interpolation. |
 | `$literal`                | ✅     | Supported |
@@ -505,12 +505,12 @@ before any document matches.
 | `$ltrim`                  | ✅     | Trims the start using the same character and argument rules as `$trim`. |
 | `$map`                    | ✅     | Supports zero-based `$$IDX` and named `arrayIndexAs` bindings. |
 | `$max`                    | ✅     | Supported |
-| `$maxN`                   | ✅     | Returns the largest values in reverse BSON order and skips nulls. Emits retained ties in reverse input order. Accepts positive integer counts, including Decimal128. |
-| `$mergeObjects`           | ✅     | Evaluates and merges operands from left to right. Ignores null and missing operands and returns error 40400 for invalid inputs. The window form returns the same code in document and range frames, as in MongoDB 8.3. |
+| `$maxN`                   | ✅     | Returns the largest values in reverse BSON order and skips nulls. Emits retained ties in reverse input order. Accepts positive integer counts, including Decimal128. Evaluates operands when a document reaches the expression. |
+| `$mergeObjects`           | ✅     | Folds constant merges and evaluates document-dependent operands from left to right. Ignores null and missing operands and returns error 40400 for invalid inputs. The window form returns the same code in document and range frames, as in MongoDB 8.3. |
 | `$meta`                   | ❌     | Not implemented |
 | `$millisecond`            | ✅     | Supported |
 | `$min`                    | ✅     | Supported |
-| `$minN`                   | ✅     | Returns the smallest values in BSON order and skips nulls. Emits retained ties in input order. Accepts positive integer counts, including Decimal128. |
+| `$minN`                   | ✅     | Returns the smallest values in BSON order and skips nulls. Emits retained ties in input order. Accepts positive integer counts, including Decimal128. Evaluates operands when a document reaches the expression. |
 | `$minute`                 | ✅     | Supported |
 | `$mod`                    | ✅     | Returns the remainder using the widest input numeric type. A zero divisor or nonnumeric operand raises an error. Returns Decimal128 when either operand is Decimal128. |
 | `$month`                  | ✅     | Supported |

@@ -135,6 +135,11 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 	case "$rand":
 		_, err := NewOperator(value)
 		return value, false, err
+	case "$firstN", "$lastN", "$minN", "$maxN":
+		// MongoDB defers evaluation of these operands until a document
+		// reaches the expression, even when both operands are constant.
+		_, err := NewOperator(value)
+		return value, false, err
 	case "$sortArray":
 		op, err := NewOperator(value)
 		if err != nil {

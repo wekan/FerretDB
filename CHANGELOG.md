@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Defer array selection operands until a document reaches the expression.
+  Fold constant `$mergeObjects` expressions without evaluating
+  document-dependent merges against a sample document.
+
 - Report MongoDB error 40400 for invalid `$mergeObjects` expressions
   and error 5911200 for invalid inputs in `$group` and `$bucket`.
   Invalid inputs in `$bucketAuto` return error 8745900. Verify

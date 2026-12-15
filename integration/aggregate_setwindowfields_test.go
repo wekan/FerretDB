@@ -2314,3 +2314,39 @@ func TestAggregateMergeObjectsBucketInvalid(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateMergeObjectsConstantTiming(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.D{{"scalar", 1}})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name     string
+		operands any
+		code     int32
+	}{
+		{"EntirelyConstant", bson.A{1, bson.D{}}, 40400},
+		{"ConstantBeforeField", bson.A{1, "$scalar"}, 0},
+		{"ConstantAfterField", bson.A{"$scalar", 1}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pipeline := bson.A{
+				bson.D{{"$match", bson.D{{"_id", "absent"}}}},
+				bson.D{{"$project", bson.D{{"result", bson.D{{"$mergeObjects", tc.operands}}}}}},
+			}
+			cursor, err := collection.Aggregate(ctx, pipeline)
+			var rows []bson.D
+			if err == nil {
+				err = cursor.All(ctx, &rows)
+			}
+			if tc.code == 0 {
+				require.NoError(t, err)
+				require.Empty(t, rows)
+				return
+			}
+			var cmdErr mongo.CommandError
+			require.ErrorAs(t, err, &cmdErr)
+			require.Equal(t, tc.code, cmdErr.Code)
+		})
+	}
+}
