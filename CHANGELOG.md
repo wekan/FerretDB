@@ -13,6 +13,12 @@
 
 ### New Features 🎉
 
+- **Apply prefilters during PostgreSQL HNSW vector search.** The full MongoDB
+  predicate runs before candidates count toward `numCandidates`, including
+  in `$unionWith`. pgvector 0.8 and later can continue scanning the index
+  for selective filters.
+  by @xet7. Thanks to xet7.
+
 - **Index BSON binary vectors with PostgreSQL HNSW.** Native approximate
   searches include float32, int8 and packed-bit subtype 9 embeddings.
   Rebuild existing array-only indexes with `updateSearchIndex` to include
@@ -21,8 +27,7 @@
 
 - **Use PostgreSQL HNSW indexes for approximate vector searches.** Named
   `hnsw` definitions use pgvector for eligible requests, then rerank the
-  candidates with FerretDB's scoring. Exact and filtered requests retain
-  exact ranking.
+  candidates with FerretDB's scoring. Exact requests retain exact ranking.
   by @xet7. Thanks to xet7.
 
 - **Push dotted vector search prefilters to storage.** SQLite and PostgreSQL

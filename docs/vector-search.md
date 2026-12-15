@@ -102,8 +102,16 @@ HNSW supports up to 2,000 dimensions and indexes numeric arrays
 representable as float32 and BSON binary subtype 9 embeddings in float32,
 int8, and packed-bit formats. FerretDB gets up to 1,000 candidates
 from PostgreSQL and reranks them using the original vectors. Exact
-requests, requests with a prefilter, and requests with more than 1,000
-candidates use the exact scan. Use `updateSearchIndex` with the same
+requests, requests with more than 1,000 candidates, and non-cosine queries
+with components outside the float32 range use the exact scan.
+For a filtered approximate query, FerretDB checks the full MongoDB filter
+before counting a vector toward `numCandidates`. With pgvector 0.8 or
+later it uses an iterative HNSW scan. Earlier versions search an initial
+window of up to 1,000 candidates. Highly selective filters can return fewer
+matches when the scan budget is exhausted. Use `exact: true` to rank every
+matching vector.
+
+Use `updateSearchIndex` with the same
 definition to rebuild an older array-only HNSW index with binary support.
 
 To run the native index and query regression, use a disposable PostgreSQL

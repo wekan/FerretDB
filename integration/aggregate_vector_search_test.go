@@ -336,16 +336,16 @@ func TestAggregateVectorSearchHNSW(t *testing.T) {
 	}
 	ctx, coll := setup.Setup(t)
 	_, err := coll.InsertMany(ctx, []any{
-		bson.M{"_id": "nearest", "embedding": bson.A{1, 0}},
+		bson.M{"_id": "nearest", "embedding": bson.A{1, 0}, "tenant": "mine"},
 		bson.M{"_id": "larger", "embedding": primitive.Binary{Subtype: 9, Data: []byte{0x27, 0, 0, 0, 0x40, 0x40, 0, 0, 0, 0}}},
-		bson.M{"_id": "float64-only", "embedding": bson.A{1e100, 0}},
+		bson.M{"_id": "float64-only", "embedding": bson.A{1e100, 0}, "tenant": bson.A{"mine", "other"}},
 	})
 	require.NoError(t, err)
 	definition := func(metric string) bson.M {
 		return bson.M{"fields": bson.A{bson.M{
 			"type": "vector", "path": "embedding", "numDimensions": 2,
 			"similarity": metric, "indexingMethod": "hnsw",
-		}}}
+		}, bson.M{"type": "filter", "path": "tenant"}}}
 	}
 	create := coll.Database().RunCommand(ctx, bson.D{
 		{"createSearchIndexes", coll.Name()},
@@ -356,12 +356,15 @@ func TestAggregateVectorSearchHNSW(t *testing.T) {
 		return
 	}
 	require.NoError(t, create.Err())
-	find := func(exact bool) (string, error) {
+	find := func(exact bool, filter bson.M) (string, error) {
 		spec := bson.M{"index": "ann", "path": "embedding", "queryVector": bson.A{1, 0}, "limit": 1}
+		if filter != nil {
+			spec["filter"] = filter
+		}
 		if exact {
 			spec["exact"] = true
 		} else {
-			spec["numCandidates"] = 2
+			spec["numCandidates"] = 1
 		}
 		cursor, err := coll.Aggregate(ctx, mongo.Pipeline{
 			{{"$vectorSearch", spec}},
@@ -376,38 +379,69 @@ func TestAggregateVectorSearchHNSW(t *testing.T) {
 		require.Len(t, hits, 1)
 		return hits[0]["_id"].(string), nil
 	}
-	got, err := find(false)
+	got, err := find(false, nil)
 	require.NoError(t, err)
 	require.Equal(t, "larger", got)
+
+	// The larger indexed vector belongs to another tenant, and the float64-only
+	// vector wins an exact search. A one-candidate HNSW search must keep scanning
+	// after rejecting the first indexed vector.
+	tenant := bson.M{"tenant": "mine"}
+	got, err = find(false, tenant)
+	require.NoError(t, err)
+	require.Equal(t, "nearest", got)
+	got, err = find(true, tenant)
+	require.NoError(t, err)
+	require.Equal(t, "float64-only", got)
+
+	wide, err := coll.Aggregate(ctx, mongo.Pipeline{
+		{{"$vectorSearch", bson.M{"index": "ann", "path": "embedding", "queryVector": bson.A{1e100, 0},
+			"limit": 1, "numCandidates": 1, "filter": tenant}}},
+	})
+	require.NoError(t, err)
+	var wideHits []bson.M
+	require.NoError(t, wide.All(ctx, &wideHits))
+	require.Len(t, wideHits, 1)
+	require.Equal(t, "float64-only", wideHits[0]["_id"])
 
 	unionSource := coll.Database().Collection("ann_union_source")
 	_, err = unionSource.InsertOne(ctx, bson.M{"_id": "source"})
 	require.NoError(t, err)
-	cursor, err := unionSource.Aggregate(ctx, mongo.Pipeline{
-		{{"$unionWith", bson.M{"coll": coll.Name(), "pipeline": mongo.Pipeline{
-			{{"$vectorSearch", bson.M{"index": "ann", "path": "embedding", "queryVector": bson.A{1, 0}, "limit": 1, "numCandidates": 2}}},
-		}}}},
-	})
-	require.NoError(t, err)
-	var union []bson.M
-	require.NoError(t, cursor.All(ctx, &union))
-	require.Len(t, union, 2)
-	require.Equal(t, "source", union[0]["_id"])
-	require.Equal(t, "larger", union[1]["_id"])
+	for _, tc := range []struct {
+		filter bson.M
+		want   string
+	}{
+		{nil, "larger"},
+		{tenant, "nearest"},
+	} {
+		spec := bson.M{"index": "ann", "path": "embedding", "queryVector": bson.A{1, 0}, "limit": 1, "numCandidates": 2}
+		if tc.filter != nil {
+			spec["filter"] = tc.filter
+		}
+		cursor, err := unionSource.Aggregate(ctx, mongo.Pipeline{
+			{{"$unionWith", bson.M{"coll": coll.Name(), "pipeline": mongo.Pipeline{{{"$vectorSearch", spec}}}}}},
+		})
+		require.NoError(t, err)
+		var union []bson.M
+		require.NoError(t, cursor.All(ctx, &union))
+		require.Len(t, union, 2)
+		require.Equal(t, "source", union[0]["_id"])
+		require.Equal(t, tc.want, union[1]["_id"])
+	}
 
-	got, err = find(true)
+	got, err = find(true, nil)
 	require.NoError(t, err)
 	require.Equal(t, "float64-only", got)
 
 	require.NoError(t, coll.Database().RunCommand(ctx, bson.D{
 		{"updateSearchIndex", coll.Name()}, {"name", "ann"}, {"definition", definition("euclidean")},
 	}).Err())
-	got, err = find(false)
+	got, err = find(false, nil)
 	require.NoError(t, err)
 	require.Equal(t, "nearest", got)
 	require.NoError(t, coll.Database().RunCommand(ctx, bson.D{
 		{"dropSearchIndex", coll.Name()}, {"name", "ann"},
 	}).Err())
-	_, err = find(false)
+	_, err = find(false, nil)
 	require.ErrorContains(t, err, "Search index does not exist")
 }

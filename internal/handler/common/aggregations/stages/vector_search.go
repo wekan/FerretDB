@@ -33,7 +33,7 @@ import (
 	"github.com/FerretDB/FerretDB/internal/vector"
 )
 
-// VectorSearch ranks documents by vector similarity using an exact scan.
+// VectorSearch ranks documents by vector similarity.
 type VectorSearch struct {
 	index            string
 	metric           string
@@ -242,12 +242,24 @@ func vectorCandidateScalar(value any) bool {
 }
 
 // UseNativeCandidates enables bounded native search for eligible requests.
-// Filtered requests must keep their exact candidate prefilter semantics.
+// The opener applies the full prefilter before counting its candidates.
 func (s *VectorSearch) UseNativeCandidates(open func(context.Context, []float64, int) ([]*types.Document, error)) {
-	if s.candidates > 0 && s.candidates <= 1000 && s.filter.Len() == 0 {
-		s.nativeCandidates = open
+	if s.candidates <= 0 || s.candidates > 1000 {
+		return
 	}
+	// Cosine queries are normalized before the backend converts to float32.
+	if s.metric != "cosine" {
+		for _, component := range s.query {
+			if math.Abs(component) > math.MaxFloat32 {
+				return
+			}
+		}
+	}
+	s.nativeCandidates = open
 }
+
+// Filter returns the original MongoDB prefilter for native candidate selection.
+func (s *VectorSearch) Filter() *types.Document { return s.filter }
 
 // HasNativeCandidates reports whether the ranker opens its own candidate source.
 func (s *VectorSearch) HasNativeCandidates() bool {

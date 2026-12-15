@@ -87,12 +87,12 @@ func (c *collection) DropVectorIndex(ctx context.Context, spec backends.VectorIn
 	return source.DropVectorIndex(ctx, spec)
 }
 
-func (c *collection) VectorCandidates(ctx context.Context, spec backends.VectorIndexSpec, query []float64, count int) ([]*types.Document, error) {
+func (c *collection) VectorCandidates(ctx context.Context, spec backends.VectorIndexSpec, query []float64, count int, filter backends.VectorCandidateFilter) ([]*types.Document, error) {
 	source, ok := c.origC.(backends.VectorIndexCollection)
 	if !ok {
 		return nil, backends.ErrVectorIndexUnsupported
 	}
-	return source.VectorCandidates(ctx, spec, query, count)
+	return source.VectorCandidates(ctx, spec, query, count, filter)
 }
 
 // Query implements backends.Collection interface.

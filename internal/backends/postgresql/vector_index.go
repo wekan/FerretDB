@@ -35,6 +35,7 @@ import (
 
 type nativeVectorIndex struct {
 	name, table, function, expression, legacyExpression, dataType, operator, opClass string
+	iterativeScan                                                                    bool
 }
 
 func (c *collection) vectorIndex(ctx context.Context, spec backends.VectorIndexSpec) (*pgxpool.Pool, nativeVectorIndex, error) {
@@ -61,8 +62,10 @@ func (c *collection) vectorIndex(ctx context.Context, spec backends.VectorIndexS
 		return nil, index, fmt.Errorf("the vector index collection incarnation changed")
 	}
 	var extensionSchema string
-	err = p.QueryRow(ctx, `SELECT n.nspname FROM pg_catalog.pg_extension e
-		JOIN pg_catalog.pg_namespace n ON n.oid = e.extnamespace WHERE e.extname = 'vector'`).Scan(&extensionSchema)
+	err = p.QueryRow(ctx, `SELECT n.nspname,
+		COALESCE(string_to_array(substring(e.extversion from '^[0-9]+[.][0-9]+'), '.')::integer[] >= ARRAY[0,8], false)
+		FROM pg_catalog.pg_extension e JOIN pg_catalog.pg_namespace n ON n.oid = e.extnamespace
+		WHERE e.extname = 'vector'`).Scan(&extensionSchema, &index.iterativeScan)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, index, backends.ErrVectorIndexUnsupported
 	}
@@ -132,13 +135,13 @@ func (c *collection) DropVectorIndex(ctx context.Context, spec backends.VectorIn
 	return err
 }
 
-func (index nativeVectorIndex) candidatesSQL() string {
-	return fmt.Sprintf("SELECT %s FROM %s WHERE %s IS NOT NULL ORDER BY %s %s $1::text::%s LIMIT $2",
+func (index nativeVectorIndex) orderedCandidatesSQL() string {
+	return fmt.Sprintf("SELECT %s FROM %s WHERE %s IS NOT NULL ORDER BY %s %s $1::text::%s",
 		metadata.DefaultColumn, index.table, index.expression, index.expression, index.operator, index.dataType)
 }
 
 // VectorCandidates uses HNSW to retrieve a bounded set for full-precision reranking.
-func (c *collection) VectorCandidates(ctx context.Context, spec backends.VectorIndexSpec, query []float64, count int) ([]*types.Document, error) {
+func (c *collection) VectorCandidates(ctx context.Context, spec backends.VectorIndexSpec, query []float64, count int, filter backends.VectorCandidateFilter) ([]*types.Document, error) {
 	if count < 1 || count > 1000 || len(query) != spec.Dimensions {
 		return nil, fmt.Errorf("invalid HNSW candidate count or query dimensions")
 	}
@@ -176,24 +179,78 @@ func (c *collection) VectorCandidates(ctx context.Context, spec backends.VectorI
 		if legacy {
 			index.expression = index.legacyExpression
 		}
+		query := "[" + strings.Join(parts, ",") + "]"
+		budget := count
+		if filter != nil {
+			// Before pgvector 0.8 the initial window is the full scan budget.
+			budget = 1000
+			if index.iterativeScan {
+				budget = max(count, 40)
+				if _, err := tx.Exec(ctx, "SET LOCAL hnsw.iterative_scan = strict_order"); err != nil {
+					return err
+				}
+			}
+		}
 		if _, err := tx.Exec(ctx, "SELECT set_config('hnsw.ef_search', $1, true), set_config('enable_seqscan', 'off', true)",
-			strconv.Itoa(count)); err != nil {
+			strconv.Itoa(budget)); err != nil {
 			return err
 		}
-		rows, err := tx.Query(ctx, index.candidatesSQL(), "["+strings.Join(parts, ",")+"]", count)
+		if filter != nil {
+			docs, err = filteredVectorCandidates(ctx, tx, index.orderedCandidatesSQL(), query, count, filter)
+			return err
+		}
+		rows, err := tx.Query(ctx, index.orderedCandidatesSQL()+" LIMIT $2", query, count)
 		if err != nil {
 			return err
 		}
-		docs, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (*types.Document, error) {
-			var raw []byte
-			if err := row.Scan(&raw); err != nil {
-				return nil, err
-			}
-			return sjson.Unmarshal(raw)
-		})
+		docs, err = pgx.CollectRows(rows, scanVectorCandidate)
 		return err
 	})
 	return docs, err
+}
+
+// filteredVectorCandidates stops the server-side scan once enough matching
+// documents have been collected. Rejected documents never consume the limit.
+func filteredVectorCandidates(ctx context.Context, tx pgx.Tx, sql, query string, count int, filter backends.VectorCandidateFilter) ([]*types.Document, error) {
+	if _, err := tx.Exec(ctx, "DECLARE ferretdb_vector_candidates NO SCROLL CURSOR FOR "+sql, query); err != nil {
+		return nil, err
+	}
+	const batch = 64
+	docs := make([]*types.Document, 0, count)
+	for len(docs) < count {
+		rows, err := tx.Query(ctx, "FETCH FORWARD "+strconv.Itoa(batch)+" FROM ferretdb_vector_candidates")
+		if err != nil {
+			return nil, err
+		}
+		candidates, err := pgx.CollectRows(rows, scanVectorCandidate)
+		if err != nil {
+			return nil, err
+		}
+		for _, doc := range candidates {
+			match, err := filter(doc)
+			if err != nil {
+				return nil, err
+			}
+			if match {
+				docs = append(docs, doc)
+				if len(docs) == count {
+					return docs, nil
+				}
+			}
+		}
+		if len(candidates) < batch {
+			break
+		}
+	}
+	return docs, nil
+}
+
+func scanVectorCandidate(row pgx.CollectableRow) (*types.Document, error) {
+	var raw []byte
+	if err := row.Scan(&raw); err != nil {
+		return nil, err
+	}
+	return sjson.Unmarshal(raw)
 }
 
 // vectorValueBody walks the SJSON value and its matching schema together.

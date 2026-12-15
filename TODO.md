@@ -30,9 +30,9 @@ newest push, and the platforms each test image publishes from its registry.
 - **Multi-document transactions:** bind logical sessions to backend
   transactions. Cover commit, abort, isolation, retries and failure recovery
   on the storage backends.
-- **Indexed vector search:** PostgreSQL supports unfiltered HNSW queries
+- **Indexed vector search:** PostgreSQL supports filtered and unfiltered HNSW queries
   through pgvector and ordinary prefilter pushdown on supported fields.
-  Extend native ANN to filtered requests and other backends. Extend filter
+  Extend native ANN to other backends. Extend filter
   acceleration beyond SQLite and PostgreSQL and the persistent catalog to
   collections without a UUID. Verify lifecycle
   and ranking across backends.
