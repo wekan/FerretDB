@@ -413,7 +413,7 @@ before any document matches.
 
 | Operator                  | Status | Comments                                                  |
 | ------------------------- | ------ | --------------------------------------------------------- |
-| `$abs`                    | ✅     | Supported |
+| `$abs`                    | ✅     | Returns the absolute value. The minimum int32 input widens to int64. The minimum int64 input raises an overflow error. |
 | `$accumulator`            | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1467) |
 | `$acos`                   | ✅     | Supported |
 | `$acosh`                  | ✅     | Supported |
@@ -439,7 +439,7 @@ before any document matches.
 | `$bitOr`                   | ✅     | BSON int and long operands |
 | `$bitXor`                  | ✅     | BSON int and long operands |
 | `$bsonSize`               | ✅     | Supported |
-| `$ceil`                   | ✅     | Supported |
+| `$ceil`                   | ✅     | Rounds up. Integer inputs retain their original value and BSON type. |
 | `$cmp`                    | ✅     | Supported |
 | `$concat`                 | ✅     | Supported |
 | `$concatArrays`           | ✅     | Supported |
@@ -473,7 +473,7 @@ before any document matches.
 | `$first` (accumulator)    | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1467) |
 | `$first` (array operator) | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1454) |
 | `$firstN`                 | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1467) |
-| `$floor`                  | ✅     | Supported |
+| `$floor`                  | ✅     | Rounds down. Integer inputs retain their original value and BSON type. |
 | `$function`               | ✅     | Supported |
 | `$getField`               | ✅     | Supported |
 | `$gt`                     | ✅     | Supported |
@@ -496,10 +496,10 @@ before any document matches.
 | `$let`                    | ✅     | Supported |
 | `$linearFill`             | ✅️     | In `$setWindowFields` |
 | `$literal`                | ✅     | Supported |
-| `$ln`                     | ✅     | Supported |
+| `$ln`                     | ✅     | Returns the natural logarithm. Zero and negative values raise an error. NaN propagates. |
 | `$locf`                   | ✅️     | In `$setWindowFields` |
 | `$log`                    | ✅     | Computes a logarithm with a positive argument and a positive base other than one. Null or missing operands return null. NaN propagates when the other operand is valid. |
-| `$log10`                  | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1453) |
+| `$log10`                  | ✅     | Returns the base-10 logarithm. Zero and negative values raise an error. NaN propagates. |
 | `$lt`                     | ✅     | Supported |
 | `$lte`                    | ✅     | Supported |
 | `$ltrim`                  | ✅     | Trims the start using the same character and argument rules as `$trim`. |
@@ -548,7 +548,7 @@ before any document matches.
 | `$slice`                  | ✅     | Supported |
 | `$sortArray`              | ✅     | Supported |
 | `$split`                  | ✅     | Constant operands are evaluated before reading documents. |
-| `$sqrt`                   | ✅     | Supported |
+| `$sqrt`                   | ✅     | Returns the square root. Negative values raise an error. NaN propagates. |
 | `$stdDevPop`              | ✅     | Supports a single array expression or a list of scalar expressions. Nonnumeric values are ignored. Windows containing NaN or infinity return null. |
 | `$stdDevSamp`             | ✅     | Supports a single array expression or a list of scalar expressions. Nonnumeric values are ignored. Windows containing NaN or infinity return null. |
 | `$strcasecmp`             | ✅     | Coerces supported operands to strings and compares bytes after folding ASCII letters. Null and missing operands become empty strings. |

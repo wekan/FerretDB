@@ -6,6 +6,12 @@
 
 ### Fixed
 
+- **Match MongoDB 8.0 unary arithmetic validation.** `$sqrt`, `$ln`,
+  and `$log10` report domain errors while preserving NaN. `$abs`,
+  `$ceil`, and `$floor` preserve integer precision. `$abs` widens the
+  minimum int32 result and reports overflow for the minimum int64.
+  by @xet7. Thanks to xet7.
+
 - **Match MongoDB 8.0 logarithm and power behavior.** `$log` and
   `$pow` report operand-specific errors for invalid types and domains.
   `$pow` computes integer results exactly where representable and

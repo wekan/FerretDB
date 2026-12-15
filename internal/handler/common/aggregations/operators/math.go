@@ -26,13 +26,10 @@ import (
 	"github.com/FerretDB/FerretDB/internal/types"
 )
 
-// mathOp represents a single-argument math operator such as `$abs`, `$ceil`,
-// `$floor`, `$trunc`, `$sqrt`, `$exp`, `$ln` and `$log10`.
+// mathOp represents a single-argument math operator.
 type mathOp struct {
-	name string
-	arg  any
-	// preserveInt keeps the integer type of an integer input (used by `$abs`,
-	// `$ceil`, `$floor` and `$trunc`).
+	name        string
+	arg         any
 	preserveInt bool
 	compute     func(float64) float64
 }
@@ -100,23 +97,46 @@ func (o *mathOp) Process(doc *types.Document) (any, error) {
 	}
 
 	if !numberValue(v) {
-		return nil, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrTypeMismatch,
-			fmt.Sprintf("%s only supports numeric types, not %s", o.name, handlerparams.AliasFromType(v)),
-			o.name,
-		)
+		code := handlererrors.ErrTypeMismatch
+		switch o.name {
+		case "$abs", "$ceil", "$floor", "$sqrt", "$exp", "$ln", "$log10":
+			code = handlererrors.ErrorCode(28765)
+		}
+		return nil, handlererrors.NewCommandErrorMsgWithArgument(code,
+			fmt.Sprintf("%s only supports numeric types, not %s", o.name, handlerparams.AliasFromType(v)), o.name)
 	}
 
 	if o.preserveInt {
-		switch v := v.(type) {
-		case int32:
-			return int32(int64(o.compute(float64(v)))), nil
-		case int64:
-			return int64(o.compute(float64(v))), nil
+		if _, isDouble := v.(float64); !isDouble {
+			if o.name != "$abs" {
+				return v, nil
+			}
+			n, err := coerceNumericLong(v)
+			if err != nil {
+				return nil, err
+			}
+			if n == math.MinInt64 {
+				return nil, handlererrors.NewCommandErrorMsg(28680, "can't take $abs of long long min")
+			}
+			if n < 0 {
+				n = -n
+			}
+			return intResult(n, v), nil
 		}
 	}
 
-	return o.compute(toFloat64(v)), nil
+	value := toFloat64(v)
+	switch {
+	case o.name == "$sqrt" && value < 0:
+		return nil, handlererrors.NewCommandErrorMsg(28714, "$sqrt's argument must be greater than or equal to 0")
+	case o.name == "$ln" && value <= 0:
+		return nil, handlererrors.NewCommandErrorMsg(28766,
+			fmt.Sprintf("$ln's argument must be a positive number, but is %g", value))
+	case o.name == "$log10" && value <= 0:
+		return nil, handlererrors.NewCommandErrorMsg(28761,
+			fmt.Sprintf("$log10's argument must be a positive number, but is %g", value))
+	}
+	return o.compute(value), nil
 }
 
 // rounding represents the `$round` and `$trunc` operators which accept an

@@ -375,3 +375,70 @@ func TestAggregateLogAndPow(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateUnaryArithmeticDomains(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.D{{"_id", 1}, {"number", int64(-9007199254740993)}})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name, operator string
+		operand        any
+		want           any
+		code           int32
+	}{
+		{"absExactLong", "$abs", "$number", int64(9007199254740993), 0},
+		{"absInt32Promotion", "$abs", int32(math.MinInt32), int64(1 << 31), 0},
+		{"absLongOverflow", "$abs", int64(math.MinInt64), nil, 28680},
+		{"absWrongType", "$abs", true, nil, 28765},
+		{"ceilExactLong", "$ceil", int64(math.MaxInt64), int64(math.MaxInt64), 0},
+		{"ceilWrongType", "$ceil", true, nil, 28765},
+		{"floorExactLong", "$floor", "$number", int64(-9007199254740993), 0},
+		{"floorWrongType", "$floor", true, nil, 28765},
+		{"expWrongType", "$exp", true, nil, 28765},
+		{"sqrtWrongType", "$sqrt", true, nil, 28765},
+		{"sqrtNegative", "$sqrt", "$number", nil, 28714},
+		{"sqrtNegativeZero", "$sqrt", math.Copysign(0, -1), math.Copysign(0, -1), 0},
+		{"sqrtNaN", "$sqrt", math.NaN(), math.NaN(), 0},
+		{"lnZero", "$ln", 0, nil, 28766},
+		{"lnWrongType", "$ln", true, nil, 28765},
+		{"lnNaN", "$ln", math.NaN(), math.NaN(), 0},
+		{"lnMissing", "$ln", "$missing", nil, 0},
+		{"log10Negative", "$log10", -1, nil, 28761},
+		{"log10WrongType", "$log10", true, nil, 28765},
+		{"log10Positive", "$log10", 100, float64(2), 0},
+		{"log10Infinity", "$log10", math.Inf(1), math.Inf(1), 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cursor, err := collection.Aggregate(ctx, bson.A{
+				bson.D{{"$project", bson.D{{"_id", false}, {"result", bson.D{{tc.operator, tc.operand}}}}}},
+			})
+			var rows []bson.D
+			if err == nil {
+				err = cursor.All(ctx, &rows)
+			}
+			if tc.code != 0 {
+				var commandErr mongo.CommandError
+				require.ErrorAs(t, err, &commandErr)
+				require.Equal(t, tc.code, commandErr.Code)
+				return
+			}
+			require.NoError(t, err)
+			require.Len(t, rows, 1)
+			require.Len(t, rows[0], 1)
+			got := rows[0][0].Value
+			if want, ok := tc.want.(float64); ok {
+				actual, ok := got.(float64)
+				require.True(t, ok)
+				if math.IsNaN(want) {
+					require.True(t, math.IsNaN(actual))
+				} else {
+					require.Equal(t, math.Float64bits(want), math.Float64bits(actual))
+				}
+				return
+			}
+			require.Equal(t, tc.want, got)
+		})
+	}
+}
