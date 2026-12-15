@@ -520,6 +520,45 @@ func TestReadTimeSeriesBucketNamespace(t *testing.T) {
 
 }
 
+func TestTimeSeriesBucketSchemaRollover(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+		t.Skip("time-series bucket reads require SQLite or MongoDB")
+	}
+	ctx, base := setup.Setup(t)
+	db := base.Database()
+	name := base.Name() + "_schema"
+	collection := db.Collection(name)
+	t.Cleanup(func() { _ = collection.Drop(ctx) })
+	require.NoError(t, db.RunCommand(ctx, bson.D{
+		{"create", name}, {"timeseries", bson.D{{"timeField", "t"}, {"metaField", "sensor"}}},
+	}).Err())
+
+	start := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name   string
+		values []any
+		count  int
+	}{
+		{"scalar", []any{int32(1), "changed"}, 2},
+		{"numeric", []any{int32(1), int64(2), float64(3)}, 1},
+		{"sparse", []any{bson.D{{"x", 1}}, bson.D{{"y", 2}}, bson.D{{"x", "changed"}}}, 2},
+		{"array", []any{bson.A{1, 2}, bson.A{1, "changed"}}, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			docs := make([]any, len(tc.values))
+			for i, value := range tc.values {
+				docs[i] = bson.D{{"t", start.Add(time.Duration(i) * time.Second)}, {"sensor", tc.name}, {"reading", value}}
+			}
+			_, err := collection.InsertMany(ctx, docs)
+			require.NoError(t, err)
+			count, err := db.Collection("system.buckets."+name).CountDocuments(ctx, bson.D{{"meta", tc.name}})
+			require.NoError(t, err)
+			require.EqualValues(t, tc.count, count)
+		})
+	}
+}
+
 func TestTimeSeriesBucketNestedBounds(t *testing.T) {
 	t.Parallel()
 	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {

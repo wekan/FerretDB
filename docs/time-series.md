@@ -33,7 +33,10 @@ db.temperature.find({ sensor: "roof", measuredAt: { $gte: ISODate("2026-01-01T00
   Custom windows derive membership from metadata and time. Named granularities
   assign each new measurement to an eligible metadata bucket or open a bucket
   at the configured rounding boundary. Both modes open another bucket when
-  the current bucket reaches 1,000 measurements. SQLite also checks stored
+  the current bucket reaches 1,000 measurements. A BSON type conflict at an
+  existing field or array position excludes that bucket. Numeric BSON types
+  share one category, and optional fields can be added or omitted.
+  SQLite also checks stored
   bytes before adding a measurement to an existing bucket. It uses a 125 KiB
   target once the bucket has ten measurements, with a 12 MiB limit on adding
   measurements. These sizes use SQLite storage bytes and count the shared

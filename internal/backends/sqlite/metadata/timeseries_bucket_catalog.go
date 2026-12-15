@@ -37,6 +37,23 @@ func (keys timeSeriesBucketKeys) measurementBytes(column string) string {
 	return "length(CAST(" + column + " AS BLOB))"
 }
 
+// schemaTree traverses the SJSON schema with bucket metadata removed.
+func (keys timeSeriesBucketKeys) schemaTree(column string) string {
+	schema := `jsonb_extract(` + column + `, '$."$s"')`
+	if keys.metadataPath != "" {
+		schema = fmt.Sprintf("jsonb_remove(%s, %s)", schema, LabelLiteral("$.p."+keys.metadataPath))
+	}
+	return "json_tree(" + schema + ")"
+}
+
+const timeSeriesSchemaCategory = "CASE WHEN atom IN ('int', 'long', 'double') THEN 'number' ELSE atom END"
+
+// schemaFields returns BSON type categories keyed by structural path.
+func (keys timeSeriesBucketKeys) schemaFields(column string) string {
+	return "SELECT fullkey AS path, " + timeSeriesSchemaCategory + " AS kind FROM " + keys.schemaTree(column) +
+		" WHERE key = 't' AND type = 'text'"
+}
+
 // ensureTimeSeriesBucketCatalog records summaries for assigned bucket IDs.
 // Legacy rows without an ID retain their existing expiration behavior.
 func ensureTimeSeriesBucketCatalog(ctx context.Context, tx *fsql.Tx, table string, keys timeSeriesBucketKeys, rebuild bool) error {
@@ -64,7 +81,7 @@ func ensureTimeSeriesBucketCatalog(ctx context.Context, tx *fsql.Tx, table strin
 
 	// All definitions, initial summaries, and trigger installation commit together.
 	statements := []string{
-		"CREATE TABLE " + catalog + " (id INTEGER PRIMARY KEY, start INTEGER NOT NULL, earliest INTEGER, latest INTEGER, measurements INTEGER NOT NULL, bytes INTEGER NOT NULL) STRICT",
+		"CREATE TABLE " + catalog + " (id INTEGER PRIMARY KEY, start INTEGER NOT NULL, earliest INTEGER, latest INTEGER, measurements INTEGER NOT NULL, bytes INTEGER NOT NULL, schema TEXT NOT NULL DEFAULT '{}') STRICT",
 		fmt.Sprintf("CREATE INDEX IF NOT EXISTS %s ON %s (%s, %s)", journalIdentifier(table+"__ferretdb_bucket_catalog_members"),
 			tableID, timeSeriesBucketID, keys.timestamp),
 		fmt.Sprintf("CREATE INDEX %s ON %s (latest)", journalIdentifier(table+"__ferretdb_bucket_catalog_expiry"), catalog),
@@ -72,13 +89,25 @@ func ensureTimeSeriesBucketCatalog(ctx context.Context, tx *fsql.Tx, table strin
 			SELECT %[2]s, min(%[3]s), min(%[4]s), max(%[4]s), count(*), sum(%[5]s)
 			FROM %[6]s WHERE %[2]s IS NOT NULL GROUP BY %[2]s`,
 			catalog, timeSeriesBucketID, timeSeriesBucketStart, keys.timestamp, keys.measurementBytes(DefaultColumn), tableID),
+		fmt.Sprintf(`UPDATE %[1]s SET schema = COALESCE((
+			SELECT json_group_object(path, kind) FROM (
+				SELECT schema.fullkey AS path, CASE WHEN min(%[5]s) = max(%[5]s)
+					THEN min(%[5]s) ELSE 'conflict' END AS kind
+				FROM %[2]s AS member JOIN %[3]s AS schema
+				WHERE member.%[4]s = %[1]s.id AND schema.key = 't' AND schema.type = 'text'
+				GROUP BY schema.fullkey
+			)
+		), '{}')`, catalog, tableID, keys.schemaTree("member."+DefaultColumn), timeSeriesBucketID, timeSeriesSchemaCategory),
 		fmt.Sprintf(`CREATE TRIGGER %[1]s AFTER UPDATE OF %[2]s ON %[3]s
 			WHEN OLD.%[2]s IS NULL AND NEW.%[2]s IS NOT NULL BEGIN
-				INSERT INTO %[4]s (id, start, earliest, latest, measurements, bytes)
-				VALUES (NEW.%[2]s, NEW.%[5]s, NEW.%[6]s, NEW.%[6]s, 1, %[7]s)
+				INSERT INTO %[4]s (id, start, earliest, latest, measurements, bytes, schema)
+				VALUES (NEW.%[2]s, NEW.%[5]s, NEW.%[6]s, NEW.%[6]s, 1, %[7]s,
+					(SELECT json_group_object(path, kind) FROM (%[8]s)))
 				ON CONFLICT(id) DO UPDATE SET earliest = min(earliest, excluded.earliest),
-					latest = max(latest, excluded.latest), measurements = measurements + 1, bytes = bytes + excluded.bytes;
-			END`, assignmentTrigger, timeSeriesBucketID, tableID, catalog, timeSeriesBucketStart, keys.timestamp, keys.measurementBytes("NEW."+DefaultColumn)),
+					latest = max(latest, excluded.latest), measurements = measurements + 1, bytes = bytes + excluded.bytes,
+					schema = json_patch(schema, excluded.schema);
+			END`, assignmentTrigger, timeSeriesBucketID, tableID, catalog, timeSeriesBucketStart, keys.timestamp, keys.measurementBytes("NEW."+DefaultColumn),
+			keys.schemaFields("NEW."+DefaultColumn)),
 		fmt.Sprintf(`CREATE TRIGGER %[1]s AFTER DELETE ON %[2]s WHEN OLD.%[3]s IS NOT NULL BEGIN
 			UPDATE %[4]s SET measurements = measurements - 1, bytes = bytes - %[5]s,
 				earliest = CASE WHEN earliest = OLD.%[6]s THEN

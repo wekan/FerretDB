@@ -23,6 +23,7 @@ import (
 )
 
 const (
+	timeSeriesBucketAssign     = "__ferretdb_bucket_assign_schema"
 	timeSeriesBucketStart      = "_ferretdb_bucket_start"
 	timeSeriesBucketID         = "_ferretdb_bucket_id"
 	timeSeriesBucketLimit      = 1000
@@ -47,11 +48,7 @@ func EnsureTimeSeriesBucketAssignment(ctx context.Context, tx *fsql.Tx, table st
 		return nil
 	}
 
-	const assignSuffix = "__ferretdb_bucket_assign_catalog"
-	trigger := table + assignSuffix
-	if opts.HasMetaField {
-		trigger += "_meta_once"
-	}
+	trigger := table + timeSeriesBucketAssign
 	var installed bool
 	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'trigger' AND name = ?)", trigger).Scan(&installed); err != nil {
 		return err
@@ -62,7 +59,7 @@ func EnsureTimeSeriesBucketAssignment(ctx context.Context, tx *fsql.Tx, table st
 	}
 
 	tableID := journalIdentifier(table)
-	for _, suffix := range []string{"__ferretdb_bucket_assign", "__ferretdb_bucket_assign_count", "__ferretdb_bucket_assign_bytes", assignSuffix} {
+	for _, suffix := range []string{"__ferretdb_bucket_assign", "__ferretdb_bucket_assign_count", "__ferretdb_bucket_assign_bytes", "__ferretdb_bucket_assign_catalog", "__ferretdb_bucket_assign_catalog_meta_once"} {
 		if _, err := tx.ExecContext(ctx, "DROP TRIGGER IF EXISTS "+journalIdentifier(table+suffix)); err != nil {
 			return err
 		}
@@ -102,6 +99,11 @@ func EnsureTimeSeriesBucketAssignment(ctx context.Context, tx *fsql.Tx, table st
 		)`, tableID, timeSeriesBucketID, value, value, schema, schema)
 	}
 
+	conditions += fmt.Sprintf(` AND NOT EXISTS (
+		SELECT 1 FROM (%s) AS incoming JOIN json_each(candidate.schema) AS existing
+			ON existing.key = incoming.path AND existing.value <> incoming.kind
+	)`, keys.schemaFields("NEW."+DefaultColumn))
+
 	// The catalog counts each measurement without metadata. The incoming
 	// document contributes its full size so metadata is counted once.
 	// The target can be exceeded below ten measurements, up to the hard cap.
@@ -109,7 +111,7 @@ func EnsureTimeSeriesBucketAssignment(ctx context.Context, tx *fsql.Tx, table st
 	sizeLimits := fmt.Sprintf(" AND (%[1]s) <= %[2]d AND (candidate.measurements < %[3]d OR (%[1]s) <= %[4]d)",
 		totalBytes, timeSeriesBucketMaxSize, timeSeriesBucketMinCount, timeSeriesBucketTargetSize)
 
-	if err := ensureTimeSeriesBucketCatalog(ctx, tx, table, keys, opts.HasMetaField); err != nil {
+	if err := ensureTimeSeriesBucketCatalog(ctx, tx, table, keys, true); err != nil {
 		return err
 	}
 

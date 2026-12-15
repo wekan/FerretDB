@@ -25,6 +25,12 @@
 
 ### Added
 
+- **Use schema compatibility to assign SQLite time-series buckets.** Changing
+  an existing field or array position to an incompatible BSON type excludes
+  that bucket from assignment. The catalog upgrade preserves existing
+  bucket memberships.
+  by @xet7. Thanks to xet7.
+
 - **Validate locations for `2dsphere` indexes.** Check existing documents
   during index creation, and validate inserts, updates and upserts that
   match the index filter.
