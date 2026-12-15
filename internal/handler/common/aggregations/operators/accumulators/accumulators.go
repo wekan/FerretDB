@@ -103,7 +103,16 @@ func NewAccumulator(stage, key string, value any) (Accumulator, error) {
 		)
 	}
 
-	return newAccumulator(args...)
+	accumulator, err := newAccumulator(args...)
+	if err != nil {
+		return nil, err
+	}
+	if js, ok := accumulator.(*javaScriptAccumulator); ok && stage == "$bucketAuto" {
+		if err := js.validateConstantInitializer(); err != nil {
+			return nil, err
+		}
+	}
+	return accumulator, nil
 }
 
 // Accumulators maps all aggregation accumulators.

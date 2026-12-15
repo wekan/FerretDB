@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Require constant `initArgs` for JavaScript `$accumulator` in `$bucketAuto`,
+  including when the input is empty.
+
 - Support JavaScript `$accumulator` in `$group`, `$bucket`, and `$bucketAuto`
   with string function bodies, per-group state, and optional finalization.
 

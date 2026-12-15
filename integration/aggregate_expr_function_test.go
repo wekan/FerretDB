@@ -236,16 +236,35 @@ func TestAggregateJavaScriptAccumulator(t *testing.T) {
 		})
 	}
 
-	cursor, err := collection.Aggregate(ctx, bson.A{bson.M{"$bucketAuto": bson.M{
-		"groupBy": "$v", "buckets": 1, "output": bson.M{"sum": bson.M{"$accumulator": bson.M{
-			"init": "function() { return 0; }", "accumulate": "function(a,b) { return a+b; }",
-			"merge": "function(a,b) { return a+b; }", "accumulateArgs": bson.A{"$v"}, "lang": "js",
-		}}},
-	}}})
+	runBucketAuto := func(initArgs any, empty bool) ([]bson.M, error) {
+		t.Helper()
+		pipeline := bson.A{}
+		if empty {
+			pipeline = append(pipeline, bson.M{"$match": bson.M{"v": -1}})
+		}
+		pipeline = append(pipeline, bson.M{"$bucketAuto": bson.M{
+			"groupBy": "$v", "buckets": 1, "output": bson.M{"sum": bson.M{"$accumulator": bson.M{
+				"init": "function(seed) { return seed; }", "accumulate": "function(a,b) { return a+b; }",
+				"merge": "function(a,b) { return a+b; }", "accumulateArgs": bson.A{"$v"},
+				"initArgs": initArgs, "lang": "js",
+			}}},
+		}})
+		cursor, err := collection.Aggregate(ctx, pipeline)
+		if err != nil {
+			return nil, err
+		}
+		defer cursor.Close(ctx)
+		var rows []bson.M
+		err = cursor.All(ctx, &rows)
+		return rows, err
+	}
+	rows, err = runBucketAuto(bson.A{bson.M{"$add": bson.A{1, 2}}}, false)
 	require.NoError(t, err)
-	defer cursor.Close(ctx)
-	rows = nil
-	require.NoError(t, cursor.All(ctx, &rows))
 	require.Len(t, rows, 1)
-	require.EqualValues(t, 9, rows[0]["sum"])
+	require.EqualValues(t, 12, rows[0]["sum"])
+
+	_, err = runBucketAuto(bson.A{"$min"}, true)
+	var commandErr mongo.CommandError
+	require.ErrorAs(t, err, &commandErr)
+	require.EqualValues(t, 4544714, commandErr.Code)
 }

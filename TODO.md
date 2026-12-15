@@ -30,8 +30,10 @@ newest push, and the platforms each test image publishes from its registry.
   windows against MongoDB.
   Verify `$bucketAuto` granularity rounding at floating-point boundaries
   across the full range of BSON numeric types.
-  Extend `$accumulator` to BSON Code function bodies and verify JavaScript
-  BSON value conversion against MongoDB.
+  Add BSON Code support to the wire codec before accepting Code in
+  `$accumulator` function bodies. The current wire decoder rejects BSON
+  type 0x0d before command handling. Verify JavaScript BSON value
+  conversion against MongoDB.
   Verify version-specific binary subtype conversion behavior.
   Align covariance intermediate rounding and result type with MongoDB when
   Decimal128 pairs enter or leave removable frames.

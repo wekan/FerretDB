@@ -110,6 +110,20 @@ func newJavaScriptAccumulator(args ...any) (Accumulator, error) {
 	return acc, nil
 }
 
+// validateConstantInitializer applies the $bucketAuto restriction before any
+// input is read. Other grouping stages can initialize from the group key.
+func (a *javaScriptAccumulator) validateConstantInitializer() error {
+	expression, constant, err := operators.FoldConstantExpression(a.initArgs)
+	if err != nil {
+		return err
+	}
+	if !constant {
+		return handlererrors.NewCommandErrorMsg(4544714, "Can't refer to the group key in $bucketAuto")
+	}
+	a.initArgs = expression
+	return nil
+}
+
 func (a *javaScriptAccumulator) Accumulate(iter types.DocumentsIterator) (any, error) {
 	return a.accumulate(iter, nil)
 }
