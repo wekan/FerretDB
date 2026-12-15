@@ -38,9 +38,10 @@ type ExplainParams struct {
 	Skip   int64           `ferretdb:"skip,opt"`
 	Limit  int64           `ferretdb:"limit,opt"`
 
-	StagesDocs []any           `ferretdb:"-"`
-	Aggregate  bool            `ferretdb:"-"`
-	Command    *types.Document `ferretdb:"-"`
+	DistinctKey string          `ferretdb:"-"`
+	StagesDocs  []any           `ferretdb:"-"`
+	Aggregate   bool            `ferretdb:"-"`
+	Command     *types.Document `ferretdb:"-"`
 
 	Verbosity string `ferretdb:"verbosity,opt"`
 
@@ -105,7 +106,7 @@ func GetExplainParams(document *types.Document, l *slog.Logger) (*ExplainParams,
 		if err != nil {
 			return nil, err
 		}
-		params.Filter = distinct.Filter
+		params.Filter, params.DistinctKey = distinct.Filter, distinct.Key
 		return params, nil
 	}
 

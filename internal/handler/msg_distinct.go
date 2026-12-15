@@ -65,13 +65,22 @@ func (h *Handler) MsgDistinct(connCtx context.Context, msg *wire.OpMsg) (*wire.O
 		return nil, lazyerrors.Error(err)
 	}
 
+	distinct, _, err := h.executeDistinct(connCtx, c, params.Key, params.Filter)
+	if err != nil {
+		return nil, err
+	}
+	return documentOpMsg(must.NotFail(types.NewDocument("values", distinct, "ok", float64(1))))
+}
+
+// executeDistinct consumes the same filtered values for distinct and explain.
+func (h *Handler) executeDistinct(ctx context.Context, c backends.Collection, key string, filter *types.Document) (*types.Array, int64, error) {
 	closer := iterator.NewMultiCloser()
 	defer closer.Close()
 
 	var qp backends.QueryParams
 	qp.Operation = "distinct"
 	if !h.DisablePushdown {
-		qp.Filter = params.Filter
+		qp.Filter = filter
 	}
 
 	// Distinct consumes only its key and the fields observed by its filter. The
@@ -79,32 +88,22 @@ func (h *Handler) MsgDistinct(connCtx context.Context, msg *wire.OpMsg) (*wire.O
 	// field set avoids recursively decoding unrelated large arrays/objects from
 	// every candidate. Keep _id as the document invariant expected by handler
 	// iterators even though distinct does not return it.
-	qp.DecodeFields = distinctDecodeFields(params.Key, params.Filter)
-	if !strings.ContainsRune(params.Key, '.') {
-		qp.DistinctField = params.Key
+	qp.DecodeFields = distinctDecodeFields(key, filter)
+	if !strings.ContainsRune(key, '.') {
+		qp.DistinctField = key
 	}
 
 	// TODO https://github.com/FerretDB/FerretDB/issues/3235
-	queryRes, err := c.Query(connCtx, &qp)
+	queryRes, err := c.Query(ctx, &qp)
 	if err != nil {
-		return nil, lazyerrors.Error(err)
+		return nil, 0, lazyerrors.Error(err)
 	}
 
 	closer.Add(queryRes.Iter)
 
-	iter := common.FilterIterator(queryRes.Iter, closer, params.Filter)
+	iter := common.FilterIterator(iterator.WithContext(ctx, queryRes.Iter), closer, filter)
 
-	distinct, err := common.FilterDistinctValues(iter, params.Key)
-	if err != nil {
-		return nil, lazyerrors.Error(err)
-	}
-
-	return documentOpMsg(
-		must.NotFail(types.NewDocument(
-			"values", distinct,
-			"ok", float64(1),
-		)),
-	)
+	return common.FilterDistinctValues(iter, key)
 }
 
 func distinctDecodeFields(key string, filter *types.Document) []string {

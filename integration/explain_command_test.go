@@ -344,3 +344,59 @@ func TestExplainCountExecutionStats(t *testing.T) {
 		})
 	}
 }
+
+// TestExplainDistinctExecutionStats distinguishes plan output from unique values.
+func TestExplainDistinctExecutionStats(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertMany(ctx, []any{
+		bson.D{{"_id", 1}, {"group", "a"}, {"obj", bson.D{{"key", 1}}}},
+		bson.D{{"_id", 2}, {"group", "a"}, {"obj", bson.D{{"key", 1}}}},
+		bson.D{{"_id", 3}, {"group", "a"}, {"obj", bson.D{{"key", bson.A{1, 2, 3}}}}},
+		bson.D{{"_id", 4}, {"group", "b"}},
+	})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name     string
+		filter   bson.D
+		returned int64
+		values   int
+	}{
+		{name: "All", filter: bson.D{}, returned: 4, values: 3},
+		{name: "Filtered", filter: bson.D{{"group", "a"}}, returned: 3, values: 3},
+		{name: "DuplicateValues", filter: bson.D{{"_id", bson.D{{"$in", bson.A{1, 2}}}}}, returned: 2, values: 1},
+		{name: "Empty", filter: bson.D{{"group", "c"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			values, err := collection.Distinct(ctx, "obj.key", tc.filter)
+			require.NoError(t, err)
+			require.Len(t, values, tc.values)
+
+			command := bson.D{{"distinct", collection.Name()}, {"key", "obj.key"}}
+			if tc.filter != nil {
+				command = append(command, bson.E{Key: "query", Value: tc.filter})
+			}
+			for _, mode := range []string{"queryPlanner", "executionStats", "allPlansExecution"} {
+				var res struct {
+					Stats *struct {
+						Success  bool  `bson:"executionSuccess"`
+						Returned int64 `bson:"nReturned"`
+						Millis   int64 `bson:"executionTimeMillis"`
+					} `bson:"executionStats"`
+				}
+				err := collection.Database().RunCommand(ctx, bson.D{{"explain", command}, {"verbosity", mode}}).Decode(&res)
+				require.NoError(t, err, "mode %q", mode)
+				if mode == "queryPlanner" {
+					require.Nil(t, res.Stats)
+					continue
+				}
+				require.NotNil(t, res.Stats, "mode %q", mode)
+				require.True(t, res.Stats.Success)
+				require.Equal(t, tc.returned, res.Stats.Returned)
+				require.GreaterOrEqual(t, res.Stats.Millis, int64(0))
+			}
+		})
+	}
+}

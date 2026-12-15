@@ -91,21 +91,22 @@ func GetDistinctParams(document *types.Document, l *slog.Logger) (*DistinctParam
 	return &dp, nil
 }
 
-// FilterDistinctValues returns distinct values from the given slice of documents with the given key.
+// FilterDistinctValues returns distinct values and the number of input documents it consumed.
 //
 // If the key is not found in the document, the document is ignored.
 //
 // If the key is found in the document, and the value is an array, each element of the array is added to the result.
 // Otherwise, the value itself is added to the result.
-func FilterDistinctValues(iter types.DocumentsIterator, key string) (*types.Array, error) {
+func FilterDistinctValues(iter types.DocumentsIterator, key string) (*types.Array, int64, error) {
 	values := types.MakeArray(0)
 	path, err := types.NewPathFromString(key)
 	if err != nil {
-		return nil, lazyerrors.Error(err)
+		return nil, 0, lazyerrors.Error(err)
 	}
 
 	defer iter.Close()
 
+	var consumed int64
 	for {
 		_, doc, err := iter.Next()
 		if errors.Is(err, iterator.ErrIteratorDone) {
@@ -113,8 +114,10 @@ func FilterDistinctValues(iter types.DocumentsIterator, key string) (*types.Arra
 		}
 
 		if err != nil {
-			return nil, lazyerrors.Error(err)
+			return nil, 0, lazyerrors.Error(err)
 		}
+
+		consumed++
 
 		// distinct using dot notation returns the value by valid array index
 		// or values for the given key in array's document
@@ -123,7 +126,7 @@ func FilterDistinctValues(iter types.DocumentsIterator, key string) (*types.Arra
 			FindArrayDocuments: true,
 		})
 		if err != nil {
-			return nil, lazyerrors.Error(err)
+			return nil, 0, lazyerrors.Error(err)
 		}
 
 		for _, val := range vals {
@@ -132,7 +135,7 @@ func FilterDistinctValues(iter types.DocumentsIterator, key string) (*types.Arra
 				for i := 0; i < v.Len(); i++ {
 					el, err := v.Get(i)
 					if err != nil {
-						return nil, lazyerrors.Error(err)
+						return nil, 0, lazyerrors.Error(err)
 					}
 
 					values.Append(el)
@@ -144,8 +147,7 @@ func FilterDistinctValues(iter types.DocumentsIterator, key string) (*types.Arra
 		}
 	}
 
-	return sortAndDeduplicateDistinctValues(values), nil
-
+	return sortAndDeduplicateDistinctValues(values), consumed, nil
 }
 
 // sortAndDeduplicateDistinctValues replaces the former incremental

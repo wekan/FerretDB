@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Report execution statistics for `distinct` explain.** Execution modes
+  report elapsed time and the number of matching documents consumed by the
+  distinct stage. The command and explain share filtering and value extraction.
+  by @xet7. Thanks to xet7.
+
 - **Report execution statistics for `count` explain.** Execution modes
   report the count and skip totals in the count stage, along with elapsed
   time. Plain counts and explain share the count implementation.

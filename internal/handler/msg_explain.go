@@ -236,7 +236,19 @@ func (h *Handler) MsgExplain(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 				"nSkipped", count.skipped,
 			)),
 		)))
+	} else if cmd.Command() == "distinct" && params.Verbosity != "queryPlanner" {
+		start := time.Now()
+		_, returned, err := h.executeDistinct(connCtx, coll, params.DistinctKey, params.Filter)
+		if err != nil {
+			return nil, err
+		}
+		reply.Set("executionStats", must.NotFail(types.NewDocument(
+			"executionSuccess", true,
+			"nReturned", returned,
+			"executionTimeMillis", time.Since(start).Milliseconds(),
+		)))
 	}
+
 	return documentOpMsg(reply)
 }
 

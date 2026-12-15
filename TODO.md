@@ -28,8 +28,8 @@ newest push, and the platforms each test image publishes from its registry.
   Role expressions depend on a role catalog and authenticated role lookup.
 
 - **Explain parity:** add backend scan counters and candidate-plan statistics
-  for `find` and `count`, add execution statistics for other supported commands, and verify
-  planner output against the normal execution paths across backends.
+  for `find`, `count`, and `distinct`. Add execution statistics for other supported
+  commands and verify planner output against normal execution across backends.
 - **Regex parity:** verify remaining PCRE syntax, Unicode semantics, and
   behavior across MongoDB versions. Query and aggregation regexes have PCRE2
   fallback for lookaround, backreferences, and anchors around final newlines.
