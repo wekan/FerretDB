@@ -6,6 +6,11 @@
 
 ### New Features 🎉
 
+- **Preserve SQLite change stream history across database drops.** Emit
+  collection drops, the database drop, and invalidation. Retain the terminal
+  events for replay and accept `startAfter` on the next database incarnation.
+  by @xet7. Thanks to xet7.
+
 - **Report expanded lifecycle events on collection watches.** SQLite and
   PostgreSQL emit collection creation and index creation or removal events
   when `showExpandedEvents` is enabled.

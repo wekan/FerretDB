@@ -52,12 +52,16 @@ func retireCollectionJournal(ctx context.Context, tx *fsql.Tx, dbName string, c 
 	if err != nil {
 		return false, err
 	}
+	return true, archiveJournal(ctx, tx, change.Name, id, next)
+}
+
+func archiveJournal(ctx context.Context, tx *fsql.Tx, name, id, next string) error {
 	q := fmt.Sprintf("INSERT INTO %s (id, name, successor, final_seq) SELECT ?, ?, ?, MAX(seq) FROM %s",
 		retiredCollectionJournals, journalTable(id))
-	if _, err := tx.ExecContext(ctx, q, id, change.Name, next); err != nil {
-		return false, err
+	if _, err := tx.ExecContext(ctx, q, id, name, next); err != nil {
+		return err
 	}
-	return true, pruneRetiredJournals(ctx, tx)
+	return pruneRetiredJournals(ctx, tx)
 }
 
 func pruneRetiredJournals(ctx context.Context, tx *fsql.Tx) error {
@@ -99,7 +103,7 @@ func (r *Registry) OpenArchivedJournal(ctx context.Context, dbName, name, id str
 		retiredCollectionJournals).Scan(&exists); err != nil || !exists {
 		return nil, "", err
 	}
-	journal := &ChangeJournal{db: db, collectionName: name, CollectionID: id}
+	journal := &ChangeJournal{db: db, collectionName: name, CollectionID: id, databaseWide: name == backends.DatabaseChangeJournalNamespace}
 	var next string
 	q := fmt.Sprintf("SELECT final_seq, successor FROM %s WHERE name = ? AND id = ?", retiredCollectionJournals)
 	err := db.QueryRowContext(ctx, q, name, id).Scan(&journal.Position, &next)

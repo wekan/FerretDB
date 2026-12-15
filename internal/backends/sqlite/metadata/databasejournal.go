@@ -37,8 +37,11 @@ func (r *Registry) OpenDatabaseJournal(ctx context.Context, dbName string) (*Cha
 	if err != nil {
 		return nil, err
 	}
-	journal := &ChangeJournal{db: db, databaseWide: true}
+	journal := &ChangeJournal{db: db, databaseWide: true, collectionName: backends.DatabaseChangeJournalNamespace}
 	err = db.InTransaction(ctx, func(tx *fsql.Tx) error {
+		if err := ensureRetiredJournals(ctx, tx); err != nil {
+			return err
+		}
 		q := fmt.Sprintf("CREATE TABLE IF NOT EXISTS %q (slot INTEGER PRIMARY KEY CHECK (slot = 1), id TEXT NOT NULL) STRICT", databaseJournalState)
 		if _, err := tx.ExecContext(ctx, q); err != nil {
 			return err
@@ -163,4 +166,74 @@ func appendLifecycleEvent(ctx context.Context, tx *fsql.Tx, id, dbName string, c
 	_, err = tx.ExecContext(ctx, "DELETE FROM "+table+" WHERE seq < ? AND (seq <= ? OR total_bytes <= ?)",
 		sequence, sequence-changeJournalMaxEvents, cumulativeBytes-changeJournalMaxBytes)
 	return err
+}
+
+const droppedDatabase = backends.ReservedPrefix + "dropped_database"
+
+const sqliteTableExists = "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name = ? AND type = 'table')"
+
+// dropDatabaseWithHistory removes user tables and rotates active journals in one write transaction.
+func dropDatabaseWithHistory(ctx context.Context, tx *fsql.Tx, dbName string) error {
+	q := fmt.Sprintf("SELECT name, table_name, settings FROM %q ORDER BY name", metadataTableName)
+	rows, err := tx.QueryContext(ctx, q)
+	if err != nil {
+		return err
+	}
+	var collections []*Collection
+	for rows.Next() {
+		c := new(Collection)
+		if err := rows.Scan(&c.Name, &c.TableName, &c.Settings); err != nil {
+			rows.Close()
+			return err
+		}
+		collections = append(collections, c)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return err
+	}
+	for _, c := range collections {
+		if _, err := tx.ExecContext(ctx, "DROP TABLE IF EXISTS "+journalIdentifier(c.TableName)); err != nil {
+			return err
+		}
+		if err := dropUnusedMultikey(ctx, tx, c.TableName, c.Settings.Indexes, nil); err != nil {
+			return err
+		}
+		change := backends.CollectionChange{Operation: "drop", Name: c.Name, UUID: c.Settings.UUID}
+		if _, err := retireCollectionJournal(ctx, tx, dbName, c, change); err != nil {
+			return err
+		}
+		if err := recordCollectionChange(ctx, tx, dbName, change); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, fmt.Sprintf("DELETE FROM %q", metadataTableName)); err != nil {
+		return err
+	}
+	if err := retireDatabaseJournal(ctx, tx, dbName); err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, "CREATE TABLE "+droppedDatabase+" (marker INTEGER) STRICT")
+	return err
+}
+
+func retireDatabaseJournal(ctx context.Context, tx *fsql.Tx, dbName string) error {
+	id, err := databaseJournalID(ctx, tx)
+	if err != nil || id == "" {
+		return err
+	}
+	for _, operation := range []string{"dropDatabase", "invalidate"} {
+		if err := appendLifecycleEvent(ctx, tx, id, dbName, backends.CollectionChange{Operation: operation}, true); err != nil {
+			return err
+		}
+	}
+	next := uuid.NewString()
+	if err := createChangeJournal(ctx, tx, next, true); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, "UPDATE "+databaseJournalState+" SET id = ? WHERE slot = 1", next); err != nil {
+		return err
+	}
+	return archiveJournal(ctx, tx, backends.DatabaseChangeJournalNamespace, id, next)
 }

@@ -548,8 +548,8 @@ func TestAggregateDatabaseCollectionLifecycle(t *testing.T) {
 
 func TestAggregateDatabaseDropChangeStreams(t *testing.T) {
 	t.Parallel()
-	if !setup.IsMongoDB(t) {
-		t.Skip("MongoDB reference until FerretDB preserves change history across database drops")
+	if !setup.IsMongoDB(t) && !setup.IsSQLite(t) {
+		t.Skip("database-drop change streams require SQLite or MongoDB")
 	}
 
 	env := setup.SetupWithOpts(t, nil)
@@ -617,6 +617,7 @@ func TestAggregateDatabaseDropChangeStreams(t *testing.T) {
 	names, err := db.Client().ListDatabaseNames(ctx, bson.M{"name": db.Name()})
 	require.NoError(t, err)
 	require.Empty(t, names)
+	require.NoError(t, db.Drop(ctx))
 	_, err = items.InsertOne(ctx, bson.M{"_id": "after recreation"})
 	require.NoError(t, err)
 	restarted, err := db.Watch(ctx, mongo.Pipeline{}, streamOptions().SetStartAfter(terminal))

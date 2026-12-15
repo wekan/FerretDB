@@ -365,7 +365,16 @@ func (r *Registry) DatabaseList(ctx context.Context) []string {
 	for _, name := range r.p.FileNames() {
 		r.DatabaseGetExisting(ctx, name)
 	}
-	return r.p.List(ctx)
+	names := r.p.List(ctx)
+	return slices.DeleteFunc(names, func(name string) bool {
+		db := r.p.GetExisting(ctx, name)
+		if db == nil {
+			return false
+		}
+		var dropped bool
+		err := db.QueryRowContext(ctx, sqliteTableExists, droppedDatabase).Scan(&dropped)
+		return err == nil && dropped
+	})
 }
 
 // DatabaseGetExisting returns a connection to existing database or nil if it doesn't exist.
@@ -431,25 +440,34 @@ func (r *Registry) databaseGetOrCreate(ctx context.Context, dbName string) (*fsq
 // DatabaseDrop drops the database.
 //
 // Returned boolean value indicates whether the database was dropped.
-func (r *Registry) DatabaseDrop(ctx context.Context, dbName string) bool {
+func (r *Registry) DatabaseDrop(ctx context.Context, dbName string) (bool, error) {
 	r.rw.Lock()
 	defer r.rw.Unlock()
 
-	return r.databaseDrop(ctx, dbName)
-}
-
-// databaseDrop drops the database.
-//
-// Returned boolean value indicates whether the database was dropped.
-//
-// It does not hold the lock.
-func (r *Registry) databaseDrop(ctx context.Context, dbName string) bool {
-	if r.DatabaseGetExisting(ctx, dbName) == nil {
-		return false
+	db := r.DatabaseGetExisting(ctx, dbName)
+	if db == nil {
+		return false, nil
+	}
+	var retained, dropped bool
+	err := db.InTransaction(ctx, func(tx *fsql.Tx) error {
+		q := "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name IN (?, ?) AND type = 'table'), " +
+			"EXISTS(SELECT 1 FROM sqlite_schema WHERE name = ? AND type = 'table')"
+		if err := tx.QueryRowContext(ctx, q, databaseJournalState, retiredCollectionJournals, droppedDatabase).Scan(&retained, &dropped); err != nil {
+			return err
+		}
+		if !retained || dropped {
+			return nil
+		}
+		return dropDatabaseWithHistory(ctx, tx, dbName)
+	})
+	if err != nil || dropped {
+		return false, err
 	}
 	delete(r.colls, dbName)
-
-	return r.p.Drop(ctx, dbName)
+	if retained {
+		return true, nil
+	}
+	return r.p.Drop(ctx, dbName), nil
 }
 
 // CollectionList returns a sorted copy of collections in the database.
@@ -608,6 +626,9 @@ func (r *Registry) collectionCreate(ctx context.Context, params *CollectionCreat
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, q, collectionName, tableName, &settings); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "DROP TABLE IF EXISTS "+droppedDatabase); err != nil {
 			return err
 		}
 		if id != "" {

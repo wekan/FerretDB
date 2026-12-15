@@ -104,3 +104,12 @@ func (db *database) Stats(ctx context.Context, params *backends.DatabaseStatsPar
 var (
 	_ backends.Database = (*database)(nil)
 )
+
+// OpenArchivedChangeJournal delegates access to retained database journals.
+func (db *database) OpenArchivedChangeJournal(ctx context.Context, id string) (backends.ChangeJournal, string, error) {
+	source, ok := db.origDB.(backends.ChangeJournalArchive)
+	if !ok {
+		return nil, "", nil
+	}
+	return source.OpenArchivedChangeJournal(ctx, id)
+}

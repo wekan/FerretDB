@@ -48,7 +48,7 @@ func (h *Handler) MsgDropDatabase(connCtx context.Context, msg *wire.OpMsg) (*wi
 	// after we closed all of them, but before we drop the database itself.
 	// In that case, we expect the client to wait or to retry the operation.
 	for _, c := range h.cursors.All() {
-		if c.DB == dbName {
+		if _, watching := c.Data.(*changeStreamCursor); c.DB == dbName && !watching {
 			h.cursors.CloseAndRemove(c)
 		}
 	}

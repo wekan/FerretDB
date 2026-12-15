@@ -285,6 +285,9 @@ func (j *ChangeJournal) collectionJournalScope(firstParam int) (string, string, 
 	valid := fmt.Sprintf("EXISTS(SELECT 1 FROM %s WHERE name = ?%d AND COALESCE(settings->>'journalID', settings->>'uuid') = ?%d)",
 		metadataTableName, firstParam, firstParam+1)
 	retired := fmt.Sprintf("EXISTS(SELECT 1 FROM %s WHERE %s)", retiredCollectionJournals, params)
+	if j.databaseWide {
+		valid = fmt.Sprintf("EXISTS(SELECT 1 FROM %s WHERE slot = 1 AND id = ?%d)", databaseJournalState, firstParam+1)
+	}
 	valid += " OR " + retired
 	if j.pending {
 		valid += fmt.Sprintf(" OR EXISTS(SELECT 1 FROM %s WHERE %s)", pendingCollectionJournals, params)

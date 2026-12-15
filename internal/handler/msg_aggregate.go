@@ -87,7 +87,7 @@ func (h *Handler) MsgAggregate(connCtx context.Context, msg *wire.OpMsg) (*wire.
 				document.Command(),
 			)
 		}
-		cName = "$cmd.aggregate"
+		cName = backends.DatabaseChangeJournalNamespace
 	}
 	var ok bool
 

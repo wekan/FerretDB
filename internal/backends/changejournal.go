@@ -35,13 +35,16 @@ type ChangeJournalCollection interface {
 	OpenChangeJournal(context.Context) (ChangeJournal, error)
 }
 
-// ChangeJournalArchive opens a retained collection journal by its token identity.
+// DatabaseChangeJournalNamespace identifies the database-wide command cursor and archive.
+const DatabaseChangeJournalNamespace = "$cmd.aggregate"
+
+// ChangeJournalArchive opens a retained namespace journal by its token identity.
 // next is the reserved journal for the next incarnation of the same namespace.
 type ChangeJournalArchive interface {
 	OpenArchivedChangeJournal(ctx context.Context, id string) (journal ChangeJournal, next string, err error)
 }
 
-// RetiredChangeJournalLimit bounds archived collection histories per database.
+// RetiredChangeJournalLimit bounds archived histories per database.
 const RetiredChangeJournalLimit = 8
 
 // OpenArchivedChangeJournal delegates access to retained journals.
@@ -99,4 +102,13 @@ func (cc *collectionContract) OpenChangeJournal(ctx context.Context) (ChangeJour
 		return nil, ErrChangeJournalUnsupported
 	}
 	return c.OpenChangeJournal(ctx)
+}
+
+// OpenArchivedChangeJournal delegates access to retained database journals.
+func (dc *databaseContract) OpenArchivedChangeJournal(ctx context.Context, id string) (ChangeJournal, string, error) {
+	source, ok := dc.db.(ChangeJournalArchive)
+	if !ok {
+		return nil, "", nil
+	}
+	return source.OpenArchivedChangeJournal(ctx, id)
 }

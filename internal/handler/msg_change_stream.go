@@ -143,9 +143,11 @@ func (h *Handler) openChangeStream(connCtx, readCtx context.Context, db, name, u
 	database backends.Database, collection backends.Collection, opts changeStreamOptions, batchSize int64,
 ) (*wire.OpMsg, error) {
 	var journal backends.ChangeJournal
+	var archive backends.ChangeJournalArchive
 	var err error
 	switch {
 	case collection == nil:
+		archive, _ = database.(backends.ChangeJournalArchive)
 		source, ok := database.(backends.ChangeJournalDatabase)
 		if !ok {
 			return nil, changeStreamError(handlererrors.ErrNotImplemented, "The storage backend does not support database change streams")
@@ -155,6 +157,7 @@ func (h *Handler) openChangeStream(connCtx, readCtx context.Context, db, name, u
 			return nil, changeStreamError(handlererrors.ErrNotImplemented, "The storage backend does not support database change streams")
 		}
 	default:
+		archive, _ = collection.(backends.ChangeJournalArchive)
 		source, ok := collection.(backends.ChangeJournalCollection)
 		if !ok {
 			return nil, changeStreamError(handlererrors.ErrNotImplemented, "The storage backend does not support native change streams")
@@ -185,8 +188,8 @@ func (h *Handler) openChangeStream(connCtx, readCtx context.Context, db, name, u
 		active := journal
 		var successor string
 		if id != active.CollectionID() {
-			if source, ok := collection.(backends.ChangeJournalArchive); ok {
-				journal, successor, err = source.OpenArchivedChangeJournal(readCtx, id)
+			if archive != nil {
+				journal, successor, err = archive.OpenArchivedChangeJournal(readCtx, id)
 				if err != nil {
 					return nil, err
 				}
@@ -206,8 +209,7 @@ func (h *Handler) openChangeStream(connCtx, readCtx context.Context, db, name, u
 			}
 			journal = active
 			if active.CollectionID() != successor {
-				source := collection.(backends.ChangeJournalArchive)
-				journal, _, err = source.OpenArchivedChangeJournal(readCtx, successor)
+				journal, _, err = archive.OpenArchivedChangeJournal(readCtx, successor)
 				if err != nil {
 					return nil, err
 				}
@@ -476,6 +478,8 @@ func (c *changeStreamCursor) event(ctx context.Context, record backends.ChangeRe
 	switch record.Operation {
 	case "invalidate":
 		event.Remove("ns")
+	case "dropDatabase":
+		namespace.Remove("coll")
 	case "create", "drop", "rename", "createIndexes", "dropIndexes":
 		if record.Operation == "create" {
 			event.Set("nsType", "collection")

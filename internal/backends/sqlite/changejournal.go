@@ -51,6 +51,15 @@ func (db *database) OpenDatabaseChangeJournal(ctx context.Context) (backends.Cha
 	return &changeJournal{journal}, nil
 }
 
+// OpenArchivedChangeJournal implements backends.ChangeJournalArchive.
+func (db *database) OpenArchivedChangeJournal(ctx context.Context, id string) (backends.ChangeJournal, string, error) {
+	journal, next, err := db.r.OpenArchivedJournal(ctx, db.name, backends.DatabaseChangeJournalNamespace, id)
+	if err != nil || journal == nil {
+		return nil, "", err
+	}
+	return &changeJournal{journal}, next, nil
+}
+
 type changeJournal struct {
 	journal *metadata.ChangeJournal
 }
