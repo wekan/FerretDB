@@ -72,7 +72,7 @@ func newAvg(args ...any) (Accumulator, error) {
 			// A plain string is not numeric, so it contributes nothing.
 			accumulator.expression = nil
 		}
-	case float64, int32, int64:
+	case float64, int32, int64, types.Decimal128:
 		accumulator.number = arg
 	default:
 		// Non-numeric constant: contributes nothing, exactly like a non-numeric field.

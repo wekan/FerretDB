@@ -799,3 +799,74 @@ func TestAggregateDecimalArithmetic(t *testing.T) {
 		})
 	}
 }
+
+// TestAggregateDecimalSumAverage verifies decimal accumulation across stages.
+func TestAggregateDecimalSumAverage(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	decimal := func(s string) primitive.Decimal128 {
+		d, err := primitive.ParseDecimal128(s)
+		require.NoError(t, err)
+		return d
+	}
+	_, err := collection.InsertMany(ctx, []any{
+		bson.D{{"_id", 1}, {"value", decimal("1.20")}},
+		bson.D{{"_id", 2}, {"value", int64(9007199254740993)}},
+		bson.D{{"_id", 3}, {"value", int64(-9007199254740991)}},
+		bson.D{{"_id", 4}, {"value", "ignored"}},
+		bson.D{{"_id", 5}, {"value", 0.1}},
+		bson.D{{"_id", 6}},
+	})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name     string
+		pipeline bson.A
+		avg      primitive.Decimal128
+	}{
+		{
+			"Group",
+			bson.A{bson.D{{"$group", bson.D{
+				{"_id", nil}, {"sum", bson.D{{"$sum", "$value"}}}, {"avg", bson.D{{"$avg", "$value"}}},
+				{"constantSum", bson.D{{"$sum", decimal("0.10")}}}, {"constantAvg", bson.D{{"$avg", decimal("0.10")}}},
+			}}}},
+			decimal("0.8250000000000000013877787807814455"),
+		},
+		{
+			"Window",
+			bson.A{
+				bson.D{{"$setWindowFields", bson.D{
+					{"sortBy", bson.D{{"_id", 1}}},
+					{"output", bson.D{{"sum", bson.D{{"$sum", "$value"}}}, {"avg", bson.D{{"$avg", "$value"}}}}},
+				}}},
+				bson.D{{"$match", bson.D{{"_id", 1}}}},
+			},
+			decimal("0.8250000000000000013877787807814455"),
+		},
+		{
+			"Expression",
+			bson.A{
+				bson.D{{"$match", bson.D{{"_id", 1}}}},
+				bson.D{{"$project", bson.D{
+					{"sum", bson.D{{"$sum", bson.D{{"$literal", bson.A{decimal("1.20"), "ignored", int32(2), 0.1}}}}}},
+					{"avg", bson.D{{"$avg", bson.A{"$value", "$missing", int32(2), 0.1}}}},
+				}}},
+			},
+			decimal("1.100000000000000001850371707708594"),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cursor, err := collection.Aggregate(ctx, tc.pipeline)
+			require.NoError(t, err)
+			var res []bson.D
+			require.NoError(t, cursor.All(ctx, &res))
+			require.Len(t, res, 1)
+			fields := res[0].Map()
+			require.Equal(t, decimal("3.300000000000000005551115123125782"), fields["sum"])
+			require.Equal(t, tc.avg, fields["avg"])
+			if tc.name == "Group" {
+				require.Equal(t, decimal("0.60"), fields["constantSum"])
+				require.Equal(t, decimal("0.10"), fields["constantAvg"])
+			}
+		})
+	}
+}

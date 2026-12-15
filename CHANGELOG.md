@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Preserve Decimal128 results in `$sum` and `$avg`.**
+  Grouped, windowed, and expression calculations combine decimal inputs
+  with compensated integer and double totals at Decimal128 precision.
+  by @xet7. Thanks to xet7.
+
 - **Support Decimal128 in basic aggregation arithmetic.**
   `$add`, `$subtract`, `$multiply`, and `$divide` preserve Decimal128
   results. Decimal date offsets round to the nearest millisecond with

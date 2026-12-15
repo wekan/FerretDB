@@ -18,8 +18,25 @@ import (
 	"math"
 	"math/big"
 
+	"github.com/cockroachdb/apd/v3"
+	"go.mongodb.org/mongo-driver/bson/primitive"
+
 	"github.com/FerretDB/FerretDB/internal/types"
+	"github.com/FerretDB/FerretDB/internal/util/must"
 )
+
+// DecimalContext creates an IEEE 754 Decimal128 arithmetic context.
+func DecimalContext() apd.Context {
+	return apd.Context{
+		Precision:   34,
+		MinExponent: -6143,
+		MaxExponent: 6144,
+		Rounding:    apd.RoundHalfEven,
+		Traps:       apd.SystemOverflow | apd.SystemUnderflow,
+	}
+}
+
+var decimalTotalContext = DecimalContext()
 
 // NumericTotal accumulates BSON numbers for $sum and $avg.
 // Its zero value is an empty total.
@@ -30,6 +47,7 @@ type NumericTotal struct {
 	count     int
 	high, low float64
 	ordinary  float64
+	decimal   *apd.Decimal
 }
 
 // Add includes a numeric BSON operand. Other BSON values are ignored.
@@ -50,6 +68,13 @@ func (t *NumericTotal) Add(value any) {
 		high := n / part * part
 		t.addDouble(float64(n - high))
 		t.addDouble(float64(high))
+	case types.Decimal128:
+		// Decimal inputs are summed separately from integer and double inputs.
+		if t.decimal == nil {
+			t.decimal = apd.New(0, 0)
+		}
+		d := parseAccumulatorDecimal(n.String())
+		must.NotFail(decimalTotalContext.Add(t.decimal, t.decimal, d))
 	case float64:
 		t.hasDouble = true
 		t.addDouble(n)
@@ -79,8 +104,41 @@ func (t *NumericTotal) doubleSum() float64 {
 	return t.high
 }
 
+func parseAccumulatorDecimal(text string) *apd.Decimal {
+	d, _, err := apd.NewFromString(text)
+	must.NoError(err)
+	return d
+}
+
+func doubleAccumulatorDecimal(n float64) *apd.Decimal {
+	if math.IsNaN(n) {
+		return parseAccumulatorDecimal("NaN")
+	}
+	if math.IsInf(n, 1) {
+		return parseAccumulatorDecimal("Infinity")
+	}
+	if math.IsInf(n, -1) {
+		return parseAccumulatorDecimal("-Infinity")
+	}
+	// Convert the binary double to full Decimal128 precision. An ordinary
+	// shortest float string would lose the low component of the sum.
+	return parseAccumulatorDecimal(new(big.Float).SetFloat64(n).Text('g', 34))
+}
+
+func (t *NumericTotal) decimalSum() *apd.Decimal {
+	nonDecimal := doubleAccumulatorDecimal(t.doubleSum())
+	if !math.IsNaN(t.high) && !math.IsInf(t.high, 0) && t.low != 0 {
+		must.NotFail(decimalTotalContext.Add(nonDecimal, nonDecimal, doubleAccumulatorDecimal(t.low)))
+	}
+	must.NotFail(decimalTotalContext.Add(nonDecimal, t.decimal, nonDecimal))
+	return nonDecimal
+}
+
 // Sum returns the sum in the narrowest BSON type allowed by its numeric inputs.
 func (t *NumericTotal) Sum() any {
+	if t.decimal != nil {
+		return must.NotFail(primitive.ParseDecimal128(t.decimalSum().String()))
+	}
 	if t.hasDouble || !t.integers.IsInt64() {
 		return t.doubleSum()
 	}
@@ -91,10 +149,15 @@ func (t *NumericTotal) Sum() any {
 	return value
 }
 
-// Average returns a double, or BSON null when no numeric input was seen.
+// Average returns a decimal, a double, or null when no numeric input was seen.
 func (t *NumericTotal) Average() any {
 	if t.count == 0 {
 		return types.Null
+	}
+	if t.decimal != nil {
+		total := t.decimalSum()
+		must.NotFail(decimalTotalContext.Quo(total, total, apd.New(int64(t.count), 0)))
+		return must.NotFail(primitive.ParseDecimal128(total.String()))
 	}
 	return t.doubleSum() / float64(t.count)
 }

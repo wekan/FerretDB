@@ -18,21 +18,12 @@ import (
 	"github.com/cockroachdb/apd/v3"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
 )
 
-// decimalContext uses the Decimal128 IEEE 754 precision and adjusted exponent
-// range. Inexact, underflow, overflow, and invalid arithmetic retain their
-// rounded result, infinity, or NaN. Expression-specific errors are checked by
-// the caller.
-var decimalContext = apd.Context{
-	Precision:   34,
-	MinExponent: -6143,
-	MaxExponent: 6144,
-	Rounding:    apd.RoundHalfEven,
-	Traps:       apd.SystemOverflow | apd.SystemUnderflow,
-}
+var decimalContext = aggregations.DecimalContext()
 
 type decimalOperation func(*apd.Context, *apd.Decimal, *apd.Decimal, *apd.Decimal) (apd.Condition, error)
 
