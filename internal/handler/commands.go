@@ -223,6 +223,10 @@ func (h *Handler) initCommands() {
 			Handler: h.MsgKillCursors,
 			Help:    "Closes server cursors.",
 		},
+		"killOp": {
+			Handler: h.MsgKillOp,
+			Help:    "Interrupts an active operation owned by the caller.",
+		},
 		"killSessions": {
 			Handler: h.MsgKillSessions,
 			Help:    "Kills logical sessions (compatibility no-op; sessions carry no server-side state).",

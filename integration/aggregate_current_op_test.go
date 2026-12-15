@@ -15,7 +15,9 @@
 package integration
 
 import (
+	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/bson"
@@ -55,4 +57,65 @@ func TestAggregateCurrentOp(t *testing.T) {
 	_, err = admin.Aggregate(ctx, bson.A{bson.M{"$documents": bson.A{bson.M{}}}, source})
 	require.ErrorAs(t, err, &commandErr)
 	require.Equal(t, int32(40602), commandErr.Code)
+}
+
+func TestKillActiveGetMore(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.M{"_id": 1})
+	require.NoError(t, err)
+	client := collection.Database().Client()
+	admin := client.Database("admin")
+
+	session, err := client.StartSession()
+	require.NoError(t, err)
+	defer session.EndSession(ctx)
+	sessionCtx := mongo.NewSessionContext(ctx, session)
+	stream, err := collection.Watch(sessionCtx, mongo.Pipeline{})
+	require.NoError(t, err)
+	defer stream.Close(sessionCtx)
+	cursorID := stream.ID()
+	require.NotZero(t, cursorID)
+
+	waitCtx, cancel := context.WithTimeout(sessionCtx, 12*time.Second)
+	defer cancel()
+	result := make(chan error, 1)
+	go func() {
+		result <- collection.Database().RunCommand(waitCtx, bson.D{
+			{"getMore", cursorID}, {"collection", collection.Name()}, {"maxTimeMS", int64(8000)},
+		}).Err()
+	}()
+
+	var opID int64
+	require.Eventually(t, func() bool {
+		cursor, err := admin.Aggregate(ctx, bson.A{
+			bson.M{"$currentOp": bson.M{}},
+			bson.M{"$match": bson.M{
+				"active": true, "command.getMore": bson.M{"$exists": true},
+				"ns": collection.Database().Name() + "." + collection.Name(),
+			}},
+		})
+		if err != nil {
+			return false
+		}
+		var ops []struct {
+			ID int64 `bson:"opid"`
+		}
+		if err = cursor.All(ctx, &ops); err != nil || len(ops) == 0 {
+			return false
+		}
+		opID = ops[0].ID
+		return opID != 0
+	}, 5*time.Second, 25*time.Millisecond)
+
+	require.NoError(t, admin.RunCommand(ctx, bson.D{{"killOp", 1}, {"op", opID}}).Err())
+	select {
+	case err := <-result:
+		var commandErr mongo.CommandError
+		require.ErrorAs(t, err, &commandErr)
+		require.Equal(t, int32(11601), commandErr.Code)
+	case <-waitCtx.Done():
+		t.Fatal("getMore did not return after killOp")
+	}
+	require.NoError(t, client.Ping(ctx, nil))
 }

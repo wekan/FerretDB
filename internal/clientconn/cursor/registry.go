@@ -106,6 +106,9 @@ func (r *Registry) Close() {
 
 // NewParams represent parameters for NewCursor.
 type NewParams struct {
+	// Cancel releases the operation context retained by this cursor, if any.
+	Cancel context.CancelCauseFunc
+
 	// Data stored, but not used by this package.
 	// Used to pass *handler.findCursorData between `find` and `getMore` command implementations.
 	// Stored as any to avoid dependency cycle.
@@ -155,6 +158,9 @@ func (r *Registry) NewCursor(ctx context.Context, iter types.DocumentsIterator, 
 	r.wg.Add(1)
 	go func() {
 		defer r.wg.Done()
+		if params.Cancel != nil {
+			defer params.Cancel(nil)
+		}
 
 		select {
 		case <-ctx.Done():

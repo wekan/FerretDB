@@ -200,6 +200,19 @@ func (h *Handler) MsgGetMore(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 		)
 	}
 
+	if c.Cancel != nil {
+		interrupt := func() {
+			if errors.Is(context.Cause(connCtx), errOperationKilled) {
+				c.Cancel(errOperationKilled)
+			}
+		}
+		stop := context.AfterFunc(connCtx, interrupt)
+		defer func() {
+			stop()
+			interrupt()
+		}()
+	}
+
 	if isChangeStream {
 		batch, err := stream.readBatch(connCtx, batchSize, time.Duration(maxTimeMS)*time.Millisecond)
 		if err != nil {

@@ -270,7 +270,8 @@ func (h *Handler) openChangeStream(connCtx, readCtx context.Context, db, name, u
 	}
 	empty := iterator.Values(iterator.ForSlice([]*types.Document(nil)))
 	c := h.cursors.NewCursor(ctx, iterator.WithClose(empty, func() { empty.Close(); cancel() }), &cursor.NewParams{
-		DB: db, Collection: name, Username: username, Type: cursor.Normal, Data: stream,
+		Cancel: retainOperation(ctx),
+		DB:     db, Collection: name, Username: username, Type: cursor.Normal, Data: stream,
 	})
 	response, err := changeStreamReply(c.ID, db+"."+name, "firstBatch", batch)
 	if err != nil {

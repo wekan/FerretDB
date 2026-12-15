@@ -16,6 +16,7 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -30,7 +31,17 @@ import (
 	"github.com/FerretDB/FerretDB/internal/util/must"
 )
 
+var errOperationKilled = errors.New("operation was interrupted")
+
+type operationContextKey struct{}
+
+type operationLifetime struct {
+	cancel   context.CancelCauseFunc
+	retained bool
+}
+
 type activeOperation struct {
+	cancel    context.CancelCauseFunc
 	user      string
 	authDB    string
 	database  string
@@ -42,20 +53,20 @@ type activeOperation struct {
 
 // BeginOperation tracks the lifetime of a wire command for diagnostics.
 // The snapshot retains command names and namespaces, never request bodies.
-func (h *Handler) BeginOperation(ctx context.Context, request *types.Document) func() {
+func (h *Handler) BeginOperation(ctx context.Context, request *types.Document) (context.Context, func()) {
 	name := request.Command()
 	if h.commands[name] == nil {
-		return func() {}
+		return ctx, func() {}
 	}
 	switch name {
 	case "hello", "ismaster", "isMaster", "saslStart", "saslContinue":
-		return func() {}
+		return ctx, func() {}
 	}
 
 	info := conninfo.Get(ctx)
 	user, _, conversation, authDB := info.Auth()
 	if conversation != nil && !conversation.Valid() {
-		return func() {}
+		return ctx, func() {}
 	}
 	if user == "" {
 		authDB = ""
@@ -76,6 +87,11 @@ func (h *Handler) BeginOperation(ctx context.Context, request *types.Document) f
 		}
 	}
 
+	ctx, cancel := context.WithCancelCause(ctx)
+	lifetime := &operationLifetime{cancel: cancel}
+	ctx = context.WithValue(ctx, operationContextKey{}, lifetime)
+	op.cancel = cancel
+
 	h.operationsMu.Lock()
 	if h.operations == nil {
 		h.operations = make(map[int64]activeOperation)
@@ -84,11 +100,32 @@ func (h *Handler) BeginOperation(ctx context.Context, request *types.Document) f
 	id := h.nextOperationID
 	h.operations[id] = op
 	h.operationsMu.Unlock()
-	return func() {
+	return ctx, func() {
 		h.operationsMu.Lock()
 		delete(h.operations, id)
 		h.operationsMu.Unlock()
+		if !lifetime.retained {
+			cancel(nil)
+		}
 	}
+}
+
+// InterruptedOperation reports a killOp interruption after command execution.
+func InterruptedOperation(ctx context.Context) error {
+	if errors.Is(context.Cause(ctx), errOperationKilled) {
+		return handlererrors.NewCommandErrorMsg(handlererrors.ErrorCode(11601), "operation was interrupted")
+	}
+	return nil
+}
+
+// retainOperation transfers cleanup of a command context to a cursor that
+// may continue using its backend iterator after the first command returns.
+func retainOperation(ctx context.Context) context.CancelCauseFunc {
+	if lifetime, ok := ctx.Value(operationContextKey{}).(*operationLifetime); ok {
+		lifetime.retained = true
+		return lifetime.cancel
+	}
+	return nil
 }
 
 // diagnosticIdentity verifies the caller before exposing identity-scoped data.

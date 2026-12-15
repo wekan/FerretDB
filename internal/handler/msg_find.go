@@ -175,6 +175,7 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 	}
 
 	c := h.cursors.NewCursor(ctx, iter, &cursor.NewParams{
+		Cancel: retainOperation(ctx),
 		Data: &findCursorData{
 			coll:         coll,
 			qp:           qp,
@@ -420,9 +421,9 @@ func collectDecodeFields(doc *types.Document, fields map[string]struct{}) {
 // All iterators, including the initial one, are added to the passed closer,
 // and the returned iterator is wrapped with it.
 //
-//nolint:lll // for readability
-//
 // ordered says the backend applied the sort (backends.QueryResult.Ordered).
+//
+//nolint:lll // for readability
 func (h *Handler) makeFindIter(iter types.DocumentsIterator, closer *iterator.MultiCloser, params *common.FindParams, ordered bool) (types.DocumentsIterator, error) { //nolint:lll // for readability
 	closer.Add(iter)
 

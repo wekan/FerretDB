@@ -29,7 +29,7 @@ func TestCurrentOperationsIsolation(t *testing.T) {
 	ctx := conninfo.Ctx(context.Background(), conninfo.New())
 	conninfo.Get(ctx).SetAuth("reader", "password", nil, "one")
 	h := &Handler{commands: map[string]*command{"find": {}}}
-	finish := h.BeginOperation(ctx, must.NotFail(types.NewDocument(
+	operationCtx, finish := h.BeginOperation(ctx, must.NotFail(types.NewDocument(
 		"find", "items", "$db", "one", "filter", must.NotFail(types.NewDocument("secret", "value")),
 	)))
 
@@ -40,6 +40,13 @@ func TestCurrentOperationsIsolation(t *testing.T) {
 	require.Equal(t, "one.items", must.NotFail(own[0].Get("ns")))
 	command := must.NotFail(own[0].Get("command")).(*types.Document)
 	require.Equal(t, []string{"find", "$db"}, command.Keys())
+
+	id := must.NotFail(own[0].Get("opid")).(int64)
+	require.Error(t, h.interruptOperation("reader", "two", id))
+	require.NoError(t, operationCtx.Err())
+	require.NoError(t, h.interruptOperation("reader", "one", id))
+	require.ErrorIs(t, operationCtx.Err(), context.Canceled)
+	require.Error(t, InterruptedOperation(operationCtx))
 
 	finish()
 	require.Empty(t, h.currentOperations("reader", "one"))

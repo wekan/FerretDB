@@ -583,6 +583,7 @@ func (h *Handler) MsgAggregate(connCtx context.Context, msg *wire.OpMsg) (*wire.
 	closer.Add(iter)
 
 	cursor := h.cursors.NewCursor(ctx, iterator.WithClose(iter, closer.Close), &cursor.NewParams{
+		Cancel:     retainOperation(ctx),
 		DB:         dbName,
 		Collection: cName,
 		Username:   username,
