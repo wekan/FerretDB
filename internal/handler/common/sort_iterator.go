@@ -19,7 +19,6 @@ import (
 	"context"
 	"errors"
 	"math"
-	"sort"
 	"time"
 
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -65,13 +64,13 @@ func SortLimitIterator(ctx context.Context, iter types.DocumentsIterator, closer
 		return SortIterator(ctx, iter, closer, sortDoc)
 	}
 
-	sorts, err := makeSortFuncs(sortDoc)
+	spec, err := NewDocumentSort(sortDoc)
 	if err != nil {
 		return nil, lazyerrors.Error(err)
 	}
 
 	capacity := min(keep, sortLimitInitialCapacity)
-	h := &documentsMaxHeap{sorts: sorts, docs: make([]*types.Document, 0, capacity)}
+	h := &documentsMaxHeap{spec: spec, rows: make([]keyedDocument, 0, capacity)}
 	heap.Init(h)
 	for {
 		if err := ctx.Err(); err != nil {
@@ -84,39 +83,49 @@ func SortLimitIterator(ctx context.Context, iter types.DocumentsIterator, closer
 			}
 			return nil, lazyerrors.Error(nextErr)
 		}
+		key, err := spec.Key(doc)
+		if err != nil {
+			return nil, err
+		}
+		row := keyedDocument{doc: doc, key: key}
 		if int64(h.Len()) < keep {
-			heap.Push(h, doc)
-		} else if compareSortedDocuments(doc, h.docs[0], sorts) < 0 {
-			heap.Pop(h)
-			heap.Push(h, doc)
+			heap.Push(h, row)
+		} else if spec.Compare(key, h.rows[0].key) < 0 {
+			h.rows[0] = row
+			heap.Fix(h, 0)
 		}
 	}
 
-	sort.Sort(&docsSorter{ctx: ctx, docs: h.docs, sorts: sorts})
+	sortKeyedDocuments(ctx, h.rows, spec)
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	res := iterator.Values(iterator.ForSlice(h.docs))
+	docs := make([]*types.Document, len(h.rows))
+	for i, row := range h.rows {
+		docs[i] = row.doc
+	}
+	res := iterator.Values(iterator.ForSlice(docs))
 	closer.Add(res)
 	return res, nil
 }
 
 type documentsMaxHeap struct {
-	docs  []*types.Document
-	sorts []sortFunc
+	rows []keyedDocument
+	spec *DocumentSort
 }
 
-func (h documentsMaxHeap) Len() int      { return len(h.docs) }
-func (h documentsMaxHeap) Swap(i, j int) { h.docs[i], h.docs[j] = h.docs[j], h.docs[i] }
+func (h documentsMaxHeap) Len() int      { return len(h.rows) }
+func (h documentsMaxHeap) Swap(i, j int) { h.rows[i], h.rows[j] = h.rows[j], h.rows[i] }
 func (h documentsMaxHeap) Less(i, j int) bool {
-	return compareSortedDocuments(h.docs[i], h.docs[j], h.sorts) > 0
+	return h.spec.Compare(h.rows[i].key, h.rows[j].key) > 0
 }
-func (h *documentsMaxHeap) Push(value any) { h.docs = append(h.docs, value.(*types.Document)) }
+func (h *documentsMaxHeap) Push(value any) { h.rows = append(h.rows, value.(keyedDocument)) }
 func (h *documentsMaxHeap) Pop() any {
-	last := len(h.docs) - 1
-	value := h.docs[last]
-	h.docs = h.docs[:last]
-	return value
+	last := len(h.rows) - 1
+	result := h.rows[last]
+	h.rows[last] = keyedDocument{}
+	h.rows = h.rows[:last]
+	return result
 }
 
 // OrderedSortIterator sorts documents a backend has already sorted

@@ -32,7 +32,7 @@ type rankSelection struct {
 	output, n any
 	multiple  bool
 	bottom    bool
-	compare   func(a, b *types.Document) int
+	sort      *common.DocumentSort
 }
 
 func newRankSelection(name string) newAccumulatorFunc {
@@ -63,13 +63,13 @@ func parseRankSelection(name string, value any) (*rankSelection, error) {
 	if err != nil || sortBy.Has("$natural") {
 		return nil, rankSelectionError(name, "'sortBy' must be a sort specification")
 	}
-	compare, err := common.NewDocumentComparator(sortBy)
+	sort, err := common.NewDocumentSort(sortBy)
 	if err != nil {
 		return nil, err
 	}
 	output, _ := spec.Get("output")
 	return &rankSelection{name: name, output: output, n: n, multiple: multiple,
-		bottom: name == "$bottom" || name == "$bottomN", compare: compare}, nil
+		bottom: name == "$bottom" || name == "$bottomN", sort: sort}, nil
 }
 
 func rankSelectionError(name, message string) error {
@@ -116,7 +116,7 @@ func (r *rankSelection) accumulate(iter types.DocumentsIterator, group *types.Do
 		}
 	}
 
-	h := ranksHeap{compare: r.compare, bottom: r.bottom}
+	h := ranksHeap{sort: r.sort, bottom: r.bottom}
 	for order := int64(0); ; order++ {
 		_, doc, err := iter.Next()
 		if errors.Is(err, iterator.ErrIteratorDone) {
@@ -133,7 +133,11 @@ func (r *rankSelection) accumulate(iter types.DocumentsIterator, group *types.Do
 		if value == nil {
 			value = types.Null
 		}
-		entry := rankedValue{doc: doc, value: value, order: order}
+		key, err := r.sort.Key(doc)
+		if err != nil {
+			return nil, err
+		}
+		entry := rankedValue{key: key, value: value, order: order}
 		if int64(h.Len()) < n {
 			heap.Push(&h, entry)
 		} else if h.preferred(entry, h.values[0]) {
@@ -156,27 +160,27 @@ func (r *rankSelection) accumulate(iter types.DocumentsIterator, group *types.Do
 }
 
 type rankedValue struct {
-	doc   *types.Document
+	key   []any
 	value any
 	order int64
 }
 
 // ranksHeap keeps the least useful retained result at its root.
 type ranksHeap struct {
-	values  []rankedValue
-	compare func(a, b *types.Document) int
-	bottom  bool
+	values []rankedValue
+	sort   *common.DocumentSort
+	bottom bool
 }
 
 func (h *ranksHeap) compareValues(a, b rankedValue) int {
-	if order := h.compare(a.doc, b.doc); order != 0 {
+	if order := h.sort.Compare(a.key, b.key); order != 0 {
 		return order
 	}
 	return cmp.Compare(a.order, b.order)
 }
 
 func (h *ranksHeap) preferred(a, b rankedValue) bool {
-	order := h.compare(a.doc, b.doc)
+	order := h.sort.Compare(a.key, b.key)
 	if order == 0 {
 		return a.order < b.order
 	}

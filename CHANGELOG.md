@@ -6,6 +6,12 @@
 
 ### Fixed
 
+- **Keep compound sort fields correlated across arrays.** Find,
+  aggregation sorting, and ranked selections choose compound keys from
+  the same array element. Parallel arrays and ambiguous numeric paths
+  report MongoDB-compatible command errors.
+  by @xet7. Thanks to xet7.
+
 - **Sort dotted paths through arrays.** Find and aggregation sorting
   select the minimum or maximum key from the path's array branches.
   Window ranking preserves the nested arrays produced by aggregation

@@ -18,8 +18,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sort"
-	"strconv"
+	"slices"
 	"strings"
 
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
@@ -36,32 +35,42 @@ func SortDocuments(ctx context.Context, docs []*types.Document, sortDoc *types.D
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	sortFuncs, err := makeSortFuncs(sortDoc)
+	spec, err := NewDocumentSort(sortDoc)
 	if err != nil {
 		return err
 	}
-	if len(sortFuncs) == 0 {
+	if len(spec.fields) == 0 {
 		return nil
 	}
 
-	sorter := &docsSorter{ctx: ctx, docs: docs, sorts: sortFuncs}
-	sort.Sort(sorter)
-
+	rows := make([]keyedDocument, len(docs))
+	for i, doc := range docs {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		key, err := spec.Key(doc)
+		if err != nil {
+			return err
+		}
+		rows[i] = keyedDocument{doc: doc, key: key}
+	}
+	sortKeyedDocuments(ctx, rows, spec)
+	for i, row := range rows {
+		docs[i] = row.doc
+	}
 	return ctx.Err()
 }
 
-// makeSortFuncs validates sortDoc and returns its document comparators without
-// consuming an iterator. It is shared by the full sorter and the bounded top-N
-// sorter used by find with a limit.
-func makeSortFuncs(sortDoc *types.Document) ([]sortFunc, error) {
+// NewDocumentSort validates and compiles a sort specification for repeated key generation.
+func NewDocumentSort(sortDoc *types.Document) (*DocumentSort, error) {
 	if sortDoc.Len() == 0 {
-		return nil, nil
+		return &DocumentSort{}, nil
 	}
 	if sortDoc.Len() > 32 {
 		return nil, lazyerrors.Errorf("maximum sort keys exceeded: %v", sortDoc.Len())
 	}
 
-	sortFuncs := make([]sortFunc, sortDoc.Len())
+	result := &DocumentSort{fields: make([]sortField, sortDoc.Len())}
 	for i, sortKey := range sortDoc.Keys() {
 		fields := strings.Split(sortKey, ".")
 		if sortKey != "$natural" {
@@ -84,34 +93,10 @@ func makeSortFuncs(sortDoc *types.Document) ([]sortFunc, error) {
 		if err != nil {
 			return nil, err
 		}
-		sortFuncs[i] = lessFunc(sortPath, sortType)
+		result.fields[i] = sortField{path: sortPath.Slice(), order: sortType}
 	}
 
-	return sortFuncs, nil
-}
-
-// NewDocumentComparator compiles a sort specification for repeated comparisons.
-// The result is negative when the first document sorts before the second.
-func NewDocumentComparator(sortDoc *types.Document) (func(a, b *types.Document) int, error) {
-	sorts, err := makeSortFuncs(sortDoc)
-	if err != nil {
-		return nil, err
-	}
-	return func(a, b *types.Document) int {
-		return compareSortedDocuments(a, b, sorts)
-	}, nil
-}
-
-func compareSortedDocuments(p, q *types.Document, sorts []sortFunc) int {
-	for _, sortFunc := range sorts {
-		if sortFunc(p, q) {
-			return -1
-		}
-		if sortFunc(q, p) {
-			return 1
-		}
-	}
-	return 0
+	return result, nil
 }
 
 // ValidateSortDocument validates sort documents, and return
@@ -170,98 +155,18 @@ func ValidateSortDocument(sortDoc *types.Document) (*types.Document, error) {
 	return res, nil
 }
 
-// lessFunc takes sort key and type and returns sort.Interface's Less function which
-// compares selected key of 2 documents.
-func lessFunc(sortPath types.Path, sortType types.SortType) func(a, b *types.Document) bool {
-	parts := sortPath.Slice()
-	return func(a, b *types.Document) bool {
-		aKey := documentSortKey(a, parts, sortType)
-		bKey := documentSortKey(b, parts, sortType)
-		return types.CompareSortKeys(aKey, bKey, sortType) == types.Less
-	}
+type keyedDocument struct {
+	doc *types.Document
+	key []any
 }
 
-// documentSortKey walks a dotted path and keeps the best candidate when it
-// encounters an intermediate array. Missing branches contribute BSON null.
-func documentSortKey(value any, parts []string, order types.SortType) any {
-	if len(parts) == 0 {
-		return types.SelectSortKey(value, order)
-	}
-
-	switch v := value.(type) {
-	case *types.Document:
-		element, err := v.Get(parts[0])
-		if err == nil {
-			return documentSortKey(element, parts[1:], order)
+func sortKeyedDocuments(ctx context.Context, rows []keyedDocument, spec *DocumentSort) {
+	slices.SortFunc(rows, func(a, b keyedDocument) int {
+		if ctx.Err() != nil {
+			return 0
 		}
-	case *types.Array:
-		if index, err := strconv.Atoi(parts[0]); err == nil && strconv.Itoa(index) == parts[0] {
-			if item, err := v.Get(index); err == nil {
-				if len(parts) == 1 {
-					// A positional component selects the entire element.
-					return item
-				}
-				return documentSortKey(item, parts[1:], order)
-			}
-		}
-
-		var best any
-		for i := range v.Len() {
-			item := must.NotFail(v.Get(i))
-			key := any(types.Null)
-			if child, ok := item.(*types.Document); ok {
-				key = documentSortKey(child, parts, order)
-			}
-			if i == 0 || types.CompareSortKeys(key, best, order) == types.Less {
-				best = key
-			}
-		}
-		if v.Len() != 0 {
-			return best
-		}
-	}
-	return types.Null
-}
-
-type sortFunc func(a, b *types.Document) bool
-
-type docsSorter struct {
-	ctx   context.Context
-	docs  []*types.Document
-	sorts []sortFunc
-}
-
-func (ds *docsSorter) Len() int {
-	return len(ds.docs)
-}
-
-func (ds *docsSorter) Swap(i, j int) {
-	ds.docs[i], ds.docs[j] = ds.docs[j], ds.docs[i]
-}
-
-func (ds *docsSorter) Less(i, j int) bool {
-	if ds.ctx.Err() != nil {
-		return false
-	}
-	p, q := ds.docs[i], ds.docs[j]
-	// Try all but the last comparison.
-	var k int
-	for k = 0; k < len(ds.sorts)-1; k++ {
-		sortFunc := ds.sorts[k]
-
-		switch {
-		case sortFunc(p, q):
-			// p < q, so we have a decision.
-			return true
-		case sortFunc(q, p):
-			// p > q, so we have a decision.
-			return false
-		}
-		// p == q; try the next comparison.
-	}
-	// All comparisons to here said "equal", so just return whatever
-	// the final comparison reports.
-	return ds.sorts[k](p, q)
+		return spec.Compare(a.key, b.key)
+	})
 }
 
 // GetSortType determines SortType from input sort value.

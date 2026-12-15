@@ -1544,3 +1544,87 @@ func TestAggregateDottedMultikeySort(t *testing.T) {
 	})
 
 }
+
+func TestAggregateCorrelatedCompoundSort(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertMany(ctx, []any{
+		bson.M{"_id": "a", "rows": bson.A{bson.M{"x": 1, "y": 9}, bson.M{"x": 2, "y": 0}}},
+		bson.M{"_id": "b", "rows": bson.A{bson.M{"x": 1, "y": 5}}},
+		bson.M{"_id": "c", "rows": bson.A{bson.M{"x": 1, "y": 7}, bson.M{"x": 3, "y": 1}}},
+	})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name      string
+		direction int32
+		want      []string
+	}{
+		{"ascending", 1, []string{"b", "c", "a"}},
+		{"mixed", -1, []string{"a", "c", "b"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sortBy := bson.D{{"rows.x", 1}, {"rows.y", tc.direction}}
+			assertOrder := func(want []string, cursor *mongo.Cursor, err error) {
+				t.Helper()
+				require.NoError(t, err)
+				var rows []struct {
+					ID string `bson:"_id"`
+				}
+				require.NoError(t, cursor.All(ctx, &rows))
+				ids := make([]string, 0, len(rows))
+				for _, row := range rows {
+					ids = append(ids, row.ID)
+				}
+				require.Equal(t, want, ids)
+			}
+			cursor, err := collection.Find(ctx, bson.D{}, options.Find().SetSort(sortBy))
+			assertOrder(tc.want, cursor, err)
+			cursor, err = collection.Find(ctx, bson.D{}, options.Find().SetSort(sortBy).SetLimit(2))
+			assertOrder(tc.want[:2], cursor, err)
+			cursor, err = collection.Aggregate(ctx, bson.A{bson.D{{"$sort", sortBy}}})
+			assertOrder(tc.want, cursor, err)
+
+			cursor, err = collection.Aggregate(ctx, bson.A{
+				bson.D{{"$group", bson.D{{"_id", nil}, {"chosen", bson.D{{"$topN", bson.D{
+					{"n", 2}, {"sortBy", sortBy}, {"output", "$_id"},
+				}}}}}}},
+			})
+			require.NoError(t, err)
+			var rows []bson.M
+			require.NoError(t, cursor.All(ctx, &rows))
+			require.Len(t, rows, 1)
+			require.Equal(t, bson.A{tc.want[0], tc.want[1]}, rows[0]["chosen"])
+		})
+	}
+
+	t.Run("parallelAndAmbiguous", func(t *testing.T) {
+		_, err := collection.InsertMany(ctx, []any{
+			bson.M{"_id": "invalid", "check": true, "x": bson.A{1}, "y": bson.A{2},
+				"numeric": bson.A{bson.M{"0": 4}}},
+			bson.M{"_id": "valid", "check": true, "x": 1, "y": 2, "numeric": bson.A{3}},
+		})
+		require.NoError(t, err)
+		for _, tc := range []struct {
+			name string
+			sort bson.D
+			code int32
+		}{
+			{"parallel", bson.D{{"x", 1}, {"y", 1}}, 2},
+			{"ambiguous", bson.D{{"numeric.0", 1}}, 16746},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				filter := bson.D{{"check", true}}
+				_, err := collection.Find(ctx, filter, options.Find().SetSort(tc.sort).SetLimit(1))
+				var commandErr mongo.CommandError
+				require.ErrorAs(t, err, &commandErr)
+				require.Equal(t, tc.code, commandErr.Code)
+				_, err = collection.Aggregate(ctx, bson.A{
+					bson.D{{"$match", filter}},
+					bson.D{{"$sort", tc.sort}},
+				})
+				require.ErrorAs(t, err, &commandErr)
+				require.Equal(t, tc.code, commandErr.Code)
+			})
+		}
+	})
+}

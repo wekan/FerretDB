@@ -397,7 +397,7 @@ Related [issue](https://github.com/FerretDB/FerretDB/issues/1917).
 | `$set`               | ✅     | Supported |
 | `$setWindowFields`   | ✅     | Supported |
 | `$skip`              | ✅    | Supported |
-| `$sort`              | ✅    | Dotted sort paths traverse arrays. Ascending sort selects the lowest candidate and descending sort selects the highest. |
+| `$sort`              | ✅    | Dotted sort paths traverse arrays. Compound fields sharing an array use the same element. Parallel arrays and ambiguous numeric paths raise errors. |
 | `$sortByCount`       | ✅     | Supported |
 | `$unionWith`         | ✅     | Supported |
 | `$unset`             | ✅    | Supported |
