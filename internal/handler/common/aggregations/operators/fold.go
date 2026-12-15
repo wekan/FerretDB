@@ -186,7 +186,9 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 		"$binarySize", "$bsonSize", "$isArray", "$isNumber", "$size", "$type",
 		"$arrayElemAt", "$concatArrays", "$reverseArray", "$slice",
 		"$convert", "$toBool", "$toDate", "$toDouble", "$toInt", "$toLong", "$toObjectId", "$toString",
-		"$split", "$stdDevPop", "$stdDevSamp", "$strLenBytes", "$strLenCP", "$toLower", "$toUpper", "$tsIncrement", "$tsSecond":
+		"$concat", "$ltrim", "$rtrim", "$split", "$strcasecmp",
+		"$strLenBytes", "$strLenCP", "$toLower", "$toUpper", "$trim",
+		"$stdDevPop", "$stdDevSamp", "$tsIncrement", "$tsSecond":
 		if constant {
 			result, err := EvaluateExpressionPreservingMissing(folded, types.MakeDocument(0))
 			if err != nil {

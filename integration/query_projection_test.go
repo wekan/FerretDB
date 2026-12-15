@@ -938,6 +938,13 @@ func TestQueryConstantProjectionErrors(t *testing.T) {
 		{"InvalidSplitSeparator", bson.M{"$split": bson.A{"input", 1}}, 40086, "$split requires an expression that evaluates to a string as a second argument, found: int"},
 		{"InvalidCaseCoercion", bson.M{"$toUpper": true}, 16007, "can't convert from BSON type bool to String"},
 		{"DivideByZero", divide, 2, "can't $divide by zero"},
+		{"FoldedTrim", bson.M{"$divide": bson.A{1, bson.M{"$strLenCP": bson.M{
+			"$trim": bson.M{"input": "ää", "chars": "ä"},
+		}}}}, 2, "can't $divide by zero"},
+		{"FoldedConcat", bson.M{"$divide": bson.A{1, bson.M{"$strLenCP": bson.M{
+			"$concat": bson.A{"", ""},
+		}}}}, 2, "can't $divide by zero"},
+		{"FoldedCaseComparison", bson.M{"$divide": bson.A{1, bson.M{"$strcasecmp": bson.A{"a", "A"}}}}, 2, "can't $divide by zero"},
 		{"FoldedToInt", bson.M{"$divide": bson.A{1, bson.M{"$toInt": "0"}}}, 2, "can't $divide by zero"},
 		{"FoldedConvertOnError", bson.M{"$divide": bson.A{1, bson.M{"$convert": bson.M{
 			"input": "invalid", "to": "int", "onError": 0,
@@ -1007,6 +1014,10 @@ func TestQueryConstantProjectionErrors(t *testing.T) {
 			{"array", bson.M{"$reverseArray": bson.A{bson.M{"$concatArrays": bson.A{bson.A{1}, bson.A{2}}}}}},
 			{"literalDollar", bson.M{"$toString": bson.M{"$literal": "$_id"}}},
 			{"dynamicFallback", bson.M{"$convert": bson.M{"input": "invalid", "to": "int", "onError": "$_id"}}},
+			{"literalDollarConcat", bson.M{"$concat": bson.A{bson.M{"$literal": "$"}, "_id"}}},
+			{"trimUTF8", bson.M{"$ltrim": bson.M{"input": "ääxä", "chars": "ä"}}},
+			{"replaceUTF8", bson.M{"$replaceOne": bson.M{"input": "ää", "find": "ä", "replacement": "ö"}}},
+			{"dynamicConcat", bson.M{"$concat": bson.A{"id=", bson.M{"$toString": "$_id"}}}},
 		}
 		var got bson.D
 		require.NoError(t, collection.FindOne(ctx, bson.D{}, options.FindOne().SetProjection(projection)).Decode(&got))
@@ -1015,6 +1026,7 @@ func TestQueryConstantProjectionErrors(t *testing.T) {
 			{"documentSize", int32(16)}, {"isArray", true}, {"isNumber", true}, {"missingType", "missing"},
 			{"missingElementType", "missing"}, {"lastElement", int32(2)}, {"array", bson.A{int32(2), int32(1)}},
 			{"literalDollar", "$_id"}, {"dynamicFallback", int32(1)},
+			{"literalDollarConcat", "$_id"}, {"trimUTF8", "xä"}, {"replaceUTF8", "öä"}, {"dynamicConcat", "id=1"},
 		}, got)
 	})
 }

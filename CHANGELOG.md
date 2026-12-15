@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Fold more constant string expressions.** Optimize `$concat`,
+  `$strcasecmp`, `$trim`, `$ltrim` and `$rtrim` when their operands are
+  document-independent.
+  by @xet7. Thanks to xet7.
+
 - **Fold constant array expressions.** Optimize `$arrayElemAt`, `$concatArrays`,
   `$reverseArray` and `$slice` with document-independent operands. Out-of-range
   `$arrayElemAt` results are missing in projections, including with field-dependent
