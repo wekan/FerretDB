@@ -2,6 +2,18 @@
 
 <!-- markdownlint-disable MD024 MD034 -->
 
+## Upcoming FerretDB release
+
+- Support Decimal128 numeric bounds, values, and steps in `$densify`,
+  including whole Decimal128 steps for date ranges.
+- Accept NaN and infinite sort keys and readings in `$linearFill` and the
+  `$fill` linear method, using BSON arithmetic for interpolation.
+- Support Decimal128 sort keys and readings in `$linearFill` and the
+  `$fill` linear method.
+- Support Decimal128 sort keys and readings in windowed `$integral`,
+  including decimal trapezoids in sliding frames.
+- Support Decimal128 sort keys and input values in windowed `$derivative`.
+
 ## [v1.127.0](https://github.com/wekan/FerretDB/releases/tag/v1.127.0) (2026-12-15)
 
 - Accept Decimal128 observations and percentile probabilities in `$median`

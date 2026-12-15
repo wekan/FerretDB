@@ -26,6 +26,7 @@ import (
 
 	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -118,8 +119,7 @@ func (d *densify) parseRange(spec *types.Document) error {
 		}
 	}
 	d.step, _ = spec.Get("step")
-	step, ok := toFloat64(d.step)
-	if !ok || step <= 0 || !validDensifyNumber(d.step) {
+	if !validDensifyNumber(d.step) || types.CompareForAggregation(d.step, int32(0)) != types.Greater {
 		return densifyError("range.step must be a positive finite number")
 	}
 	if spec.Has("unit") {
@@ -131,7 +131,15 @@ func (d *densify) parseRange(spec *types.Document) error {
 		if utcDateUnitMillis[d.unit] == 0 && utcDateUnitMonths[d.unit] == 0 {
 			return densifyError("Unknown $densify range.unit")
 		}
-		d.dateStep, err = handlerparams.GetWholeNumberParam(d.step)
+		if decimal, ok := d.step.(types.Decimal128); ok {
+			step, parseErr := operators.DecimalOperand(decimal)
+			if parseErr != nil {
+				return parseErr
+			}
+			d.dateStep, err = step.Int64()
+		} else {
+			d.dateStep, err = handlerparams.GetWholeNumberParam(d.step)
+		}
 		if err != nil || d.dateStep <= 0 {
 			return densifyError("A date range requires a positive integer step")
 		}
@@ -168,6 +176,9 @@ func (d *densify) parseRange(spec *types.Document) error {
 }
 
 func validDensifyNumber(value any) bool {
+	if decimal, ok := value.(types.Decimal128); ok {
+		return !decimal.IsNaN() && decimal.IsInf() == 0
+	}
 	number, ok := toFloat64(value)
 	return ok && !math.IsNaN(number) && !math.IsInf(number, 0)
 }
@@ -295,7 +306,10 @@ func (d *densify) generate(ctx context.Context, part, results []*types.Document,
 		if cmp == types.Equal {
 			break
 		}
-		next := d.increment(current)
+		next, err := d.increment(current)
+		if err != nil {
+			return nil, err
+		}
 		if next != nil && types.CompareForAggregation(next, current) != types.Greater {
 			return nil, densifyError("range.step is too small to advance the current value")
 		}
@@ -304,24 +318,36 @@ func (d *densify) generate(ctx context.Context, part, results []*types.Document,
 	return append(results, part[index:]...), nil
 }
 
-func (d *densify) increment(value any) any {
+func (d *densify) increment(value any) (any, error) {
 	if date, ok := value.(time.Time); ok {
-		return d.incrementDate(date)
+		return d.incrementDate(date), nil
+	}
+	_, decimalValue := value.(types.Decimal128)
+	_, decimalStep := d.step.(types.Decimal128)
+	if decimalValue || decimalStep {
+		next, err := windowArithmetic("$add", value, d.step)
+		if err != nil {
+			return nil, err
+		}
+		if decimal := next.(types.Decimal128); decimal.IsInf() > 0 {
+			return nil, nil
+		}
+		return next, nil
 	}
 	switch step := d.step.(type) {
 	case int32:
 		if n, ok := value.(int32); ok {
 			sum := int64(n) + int64(step)
 			if sum <= math.MaxInt32 {
-				return int32(sum)
+				return int32(sum), nil
 			}
-			return sum
+			return sum, nil
 		}
-		return incrementDensifyInteger(value, int64(step))
+		return incrementDensifyInteger(value, int64(step)), nil
 	case int64:
-		return incrementDensifyInteger(value, step)
+		return incrementDensifyInteger(value, step), nil
 	default:
-		return incrementDensifyFloat(value, step.(float64))
+		return incrementDensifyFloat(value, step.(float64)), nil
 	}
 }
 

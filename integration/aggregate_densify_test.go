@@ -16,6 +16,7 @@ package integration
 
 import (
 	"math"
+	"math/big"
 	"testing"
 	"time"
 
@@ -129,4 +130,66 @@ func TestAggregateDensify(t *testing.T) {
 			require.ErrorContains(t, err, tc.want)
 		}
 	})
+}
+
+func TestAggregateDecimalDensify(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	decimal := func(value string) primitive.Decimal128 {
+		d, err := primitive.ParseDecimal128(value)
+		require.NoError(t, err)
+		return d
+	}
+	const day = 86_400_000
+	_, err := collection.InsertMany(ctx, []any{
+		bson.M{"_id": 0, "tiny": decimal("1E-6176"), "mixed": 1, "date": primitive.DateTime(0)},
+		bson.M{"_id": 1, "large": decimal("1E+400"), "mixed": decimal("2.5"), "date": primitive.DateTime(5 * day)},
+	})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		field string
+		spec  bson.M
+		want  []any
+	}{
+		{"tiny", bson.M{"step": decimal("1E-6176"), "bounds": bson.A{decimal("1E-6176"), decimal("4E-6176")}},
+			[]any{decimal("2E-6176"), decimal("3E-6176")}},
+		{"large", bson.M{"step": decimal("1E+400"), "bounds": bson.A{decimal("1E+400"), decimal("4E+400")}},
+			[]any{decimal("2E+400"), decimal("3E+400")}},
+		{"mixed", bson.M{"step": decimal("0.5"), "bounds": "full"},
+			[]any{decimal("1.5"), decimal("2.0")}},
+		{"date", bson.M{"step": decimal("2.00"), "bounds": "full", "unit": "day"},
+			[]any{primitive.DateTime(2 * day), primitive.DateTime(4 * day)}},
+	} {
+		t.Run(tc.field, func(t *testing.T) {
+			cursor, err := collection.Aggregate(ctx, bson.A{
+				bson.M{"$match": bson.M{tc.field: bson.M{"$exists": true}}},
+				bson.M{"$densify": bson.M{"field": tc.field, "range": tc.spec}},
+			})
+			require.NoError(t, err)
+			defer cursor.Close(ctx)
+			var rows []bson.M
+			require.NoError(t, cursor.All(ctx, &rows))
+			var generated []any
+			for _, row := range rows {
+				if _, existing := row["_id"]; !existing {
+					generated = append(generated, row[tc.field])
+				}
+			}
+			// Compare Decimal128 values exactly while allowing equivalent exponents.
+			normalize := func(values []any) []any {
+				result := make([]any, len(values))
+				for i, value := range values {
+					if d, ok := value.(primitive.Decimal128); ok {
+						rat, ok := new(big.Rat).SetString(d.String())
+						require.True(t, ok)
+						result[i] = rat.RatString()
+					} else {
+						result[i] = value
+					}
+				}
+				return result
+			}
+			require.ElementsMatch(t, normalize(tc.want), normalize(generated))
+		})
+	}
 }
