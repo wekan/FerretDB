@@ -367,3 +367,63 @@ func TestAggregateNestedLookup(t *testing.T) {
 	require.Len(t, rows[1].Stores[0].Stock[0].Details, 1)
 	require.Equal(t, "store", rows[1].Stores[0].Stock[0].Details[0].ID)
 }
+
+func TestAggregateUnionWithInLookup(t *testing.T) {
+	t.Parallel()
+	ctx, orders := setup.Setup(t)
+	current := orders.Database().Collection(orders.Name() + "_current")
+	archived := orders.Database().Collection(orders.Name() + "_archived")
+	t.Cleanup(func() {
+		_ = current.Drop(ctx)
+		_ = archived.Drop(ctx)
+	})
+	_, err := orders.InsertMany(ctx, []any{bson.M{"_id": "large", "minimum": 8}, bson.M{"_id": "small", "minimum": 4}})
+	require.NoError(t, err)
+	_, err = current.InsertOne(ctx, bson.M{"_id": "current", "available": 10})
+	require.NoError(t, err)
+	_, err = archived.InsertOne(ctx, bson.M{"_id": "archived", "available": 7})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name  string
+		union any
+		want  [][]string
+	}{
+		{name: "Short", union: archived.Name(), want: [][]string{{"archived", "current"}, {"archived", "current"}}},
+		{
+			name: "Correlated",
+			union: bson.M{"coll": archived.Name(), "pipeline": bson.A{
+				bson.M{"$match": bson.M{"$expr": bson.M{"$gte": bson.A{"$available", "$$minimum"}}}},
+				bson.M{"$unionWith": bson.M{"coll": current.Name(), "pipeline": bson.A{
+					bson.M{"$match": bson.M{"$expr": bson.M{"$lt": bson.A{"$available", bson.M{"$multiply": bson.A{"$$minimum", 2}}}}}},
+				}}},
+			}},
+			want: [][]string{{"current", "current"}, {"archived", "current"}},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cursor, err := orders.Aggregate(ctx, bson.A{
+				bson.M{"$sort": bson.M{"_id": 1}},
+				bson.M{"$lookup": bson.M{
+					"from": current.Name(), "as": "inventory", "let": bson.M{"minimum": "$minimum"},
+					"pipeline": bson.A{bson.M{"$unionWith": tc.union}, bson.M{"$sort": bson.M{"_id": 1}}},
+				}},
+			})
+			require.NoError(t, err)
+			var rows []struct {
+				Inventory []struct {
+					ID string `bson:"_id"`
+				}
+			}
+			require.NoError(t, cursor.All(ctx, &rows))
+			require.Len(t, rows, len(tc.want))
+			for i, row := range rows {
+				ids := make([]string, len(row.Inventory))
+				for j, entry := range row.Inventory {
+					ids[j] = entry.ID
+				}
+				require.Equal(t, tc.want[i], ids)
+			}
+		})
+	}
+}

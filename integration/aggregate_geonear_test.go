@@ -472,8 +472,17 @@ func TestAggregateGeoNearCorrelatedLookup(t *testing.T) {
 		"as":       "result.nearest",
 	}}
 	opts := options.Aggregate().SetLet(bson.M{"factor": 2})
+	lookupUnion := bson.M{"$lookup": bson.M{
+		"from": origins.Name(), "as": "result.nearest",
+		"let": lookup["$lookup"].(bson.M)["let"],
+		"pipeline": bson.A{
+			bson.M{"$match": bson.M{"_id": "missing"}},
+			bson.M{"$unionWith": bson.M{"coll": places.Name(), "pipeline": bson.A{bson.M{"$geoNear": near}, bson.M{"$limit": 1}}}},
+		},
+	}}
 	for _, pipeline := range [][]bson.M{
 		{lookup, {"$sort": bson.M{"_id": 1}}},
+		{lookupUnion, {"$sort": bson.M{"_id": 1}}},
 		{{"$match": bson.M{"_id": "missing"}}, {"$unionWith": bson.M{
 			"coll": origins.Name(), "pipeline": bson.A{lookup, bson.M{"$sort": bson.M{"_id": 1}}},
 		}}},

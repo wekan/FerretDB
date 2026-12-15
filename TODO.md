@@ -12,8 +12,7 @@ newest push, and the platforms each test image publishes from its registry.
 - **Geospatial parity:** add native spatial index execution and validation,
   broader partial-filter implication, and backend-native coordinate enforcement.
   Verify on live backends and against MongoDB.
-- **General `$lookup` pipelines:** support nested `$unionWith` and collectionless
-  pipelines.
+- **General `$lookup` pipelines:** support collectionless pipelines beginning with `$documents`.
 - **Native change stream parity:** SQLite and PostgreSQL support collection-level
   streams for existing collections with filtering and durable resumption.
   Add database and deployment streams, watches opened before collection

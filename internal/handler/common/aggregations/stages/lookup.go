@@ -18,7 +18,6 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -30,22 +29,14 @@ import (
 // Lookup represents an equality join or a foreign collection subpipeline.
 // The aggregate handler binds the foreign collection before processing.
 type Lookup struct {
-	from         string
+	foreignPipeline
 	localField   string
 	foreignField string
 	as           string
 	equality     bool
-	pipeline     []any
-	nested       []*Lookup
 	bindings     *types.Document
 	inherited    *types.Document
-	geoIndexes   []backends.IndexInfo
 	outputPath   types.Path
-	graphSource  func(context.Context, string) (types.DocumentsIterator, error)
-	allowDiskUse bool
-
-	// fromDocs holds all documents of the `from` collection, injected via SetFromDocuments.
-	fromDocs []*types.Document
 }
 
 // newLookup creates a new $lookup stage for an equality join or a subpipeline.
@@ -89,10 +80,10 @@ func newLookup(stage *types.Document) (aggregations.Stage, error) {
 	}
 
 	return &Lookup{
-		from:         from,
-		localField:   localField,
-		foreignField: foreignField,
-		as:           as,
+		foreignPipeline: foreignPipeline{from: from},
+		localField:      localField,
+		foreignField:    foreignField,
+		as:              as,
 	}, nil
 }
 

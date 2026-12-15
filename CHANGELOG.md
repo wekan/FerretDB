@@ -6,6 +6,10 @@
 
 ### New Features 🎉
 
+- **Run `$unionWith` inside `$lookup` pipelines.** Append documents from
+  another collection and use enclosing variables in its subpipeline.
+  by @xet7. Thanks to xet7.
+
 - **Run `$graphLookup` inside `$lookup` pipelines.** Traverse a separate foreign
   collection and use enclosing variables in the starting expression.
   by @xet7. Thanks to xet7.

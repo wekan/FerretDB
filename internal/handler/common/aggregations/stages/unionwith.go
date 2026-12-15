@@ -158,10 +158,6 @@ func newUnionWithObject(specDoc *types.Document) (aggregations.Stage, error) {
 			return nil, vectorSearchError("$vectorSearch must be the first stage in the $unionWith pipeline")
 		}
 
-		// Note: a nested stage that itself needs database-handle injection (such as a $lookup or a
-		// further $unionWith) does NOT receive that injection here, since msg_aggregate.go only
-		// injects into top-level pipeline stages. Such nested stages are effectively unsupported and
-		// contribute empty results, mirroring the same limitation in $facet.
 		subStage, err := NewStage(stageDoc)
 		if err != nil {
 			return nil, err
@@ -187,32 +183,40 @@ func (u *UnionWith) SetFromDocuments(docs []*types.Document) {
 
 // Process implements Stage interface.
 func (u *UnionWith) Process(ctx context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser) (types.DocumentsIterator, error) { //nolint:lll // for readability
-	// Yield every input document unchanged first (pass-through side of the union).
+	return unionDocuments(iter, closer, func() ([]*types.Document, error) {
+		// Build the unioned side from the injected `coll` documents. Copy them so the sub-pipeline
+		// cannot mutate the shared injected slice.
+		unionDocs := make([]*types.Document, len(u.fromDocs))
+		for i, doc := range u.fromDocs {
+			unionDocs[i] = doc.DeepCopy()
+		}
+
+		if len(u.pipeline) > 0 {
+			subIter := iterator.Values(iterator.ForSlice(unionDocs))
+			closer.Add(subIter)
+
+			for _, s := range u.pipeline {
+				var err error
+				if subIter, err = s.Process(ctx, subIter, closer); err != nil {
+					return nil, err
+				}
+			}
+
+			return iterator.ConsumeValues(subIter)
+		}
+
+		return unionDocs, nil
+	})
+}
+
+func unionDocuments(iter types.DocumentsIterator, closer *iterator.MultiCloser, readUnion func() ([]*types.Document, error)) (types.DocumentsIterator, error) {
 	docs, err := iterator.ConsumeValues(iter)
 	if err != nil {
 		return nil, lazyerrors.Error(err)
 	}
-
-	// Build the unioned side from the injected `coll` documents. Copy them so the sub-pipeline
-	// cannot mutate the shared injected slice.
-	unionDocs := make([]*types.Document, len(u.fromDocs))
-	for i, doc := range u.fromDocs {
-		unionDocs[i] = doc.DeepCopy()
-	}
-
-	if len(u.pipeline) > 0 {
-		subIter := iterator.Values(iterator.ForSlice(unionDocs))
-		closer.Add(subIter)
-
-		for _, s := range u.pipeline {
-			if subIter, err = s.Process(ctx, subIter, closer); err != nil {
-				return nil, err
-			}
-		}
-
-		if unionDocs, err = iterator.ConsumeValues(subIter); err != nil {
-			return nil, lazyerrors.Error(err)
-		}
+	unionDocs, err := readUnion()
+	if err != nil {
+		return nil, lazyerrors.Error(err)
 	}
 
 	out := make([]*types.Document, 0, len(docs)+len(unionDocs))

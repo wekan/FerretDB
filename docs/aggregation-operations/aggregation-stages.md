@@ -289,7 +289,11 @@ the search from every array element. The enclosing aggregation's
 `allowDiskUse` setting also applies to the traversal. Use ordinary query
 syntax in `restrictSearchWithMatch`.
 
-Nested `$unionWith` and collectionless pipelines remain pending.
+Use `$unionWith` inside a lookup to append results from an additional
+collection. The short form takes a collection name. In the object form,
+`{ $unionWith: { coll: "archived", pipeline: [...] } }`, the union pipeline
+can use variables from the enclosing lookup. Results retain duplicates.
+Collectionless pipelines remain pending.
 FerretDB loads the foreign collection into memory and runs the pipeline
 for each outer document.
 

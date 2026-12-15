@@ -213,17 +213,17 @@ func BindGeoNearIndexes(ctx context.Context, pipeline []aggregations.Stage, coll
 	return nil
 }
 
-func (l *Lookup) bindGeoNearIndexes(ctx context.Context, list func(context.Context, string) ([]backends.IndexInfo, error)) error {
-	if len(l.pipeline) > 0 && l.pipeline[0].(*types.Document).Has("$geoNear") {
-		indexes, err := list(ctx, l.From())
+func (p *foreignPipeline) bindGeoNearIndexes(ctx context.Context, list func(context.Context, string) ([]backends.IndexInfo, error)) error {
+	if len(p.pipeline) > 0 && p.pipeline[0].(*types.Document).Has("$geoNear") {
+		indexes, err := list(ctx, p.from)
 		if err != nil {
 			return err
 		}
-		l.geoIndexes = indexes
+		p.geoIndexes = indexes
 	}
-	for _, child := range l.nested {
-		if child != nil {
-			if err := child.bindGeoNearIndexes(ctx, list); err != nil {
+	for _, child := range p.nested {
+		if source := child.source(); source != nil {
+			if err := source.bindGeoNearIndexes(ctx, list); err != nil {
 				return err
 			}
 		}
@@ -484,15 +484,15 @@ func BindForeignDocuments(ctx context.Context, pipeline []aggregations.Stage, fe
 	return nil
 }
 
-func (l *Lookup) bindForeignDocuments(ctx context.Context, fetch func(context.Context, string) ([]*types.Document, error)) error {
-	docs, err := fetch(ctx, l.From())
+func (p *foreignPipeline) bindForeignDocuments(ctx context.Context, fetch func(context.Context, string) ([]*types.Document, error)) error {
+	docs, err := fetch(ctx, p.from)
 	if err != nil {
 		return err
 	}
-	l.SetFromDocuments(docs)
-	for _, child := range l.nested {
-		if child != nil {
-			if err := child.bindForeignDocuments(ctx, fetch); err != nil {
+	p.fromDocs = docs
+	for _, child := range p.nested {
+		if source := child.source(); source != nil {
+			if err := source.bindForeignDocuments(ctx, fetch); err != nil {
 				return err
 			}
 		}

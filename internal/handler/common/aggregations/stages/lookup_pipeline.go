@@ -18,6 +18,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
@@ -27,15 +28,39 @@ import (
 	"github.com/FerretDB/FerretDB/internal/util/must"
 )
 
-func newPipelineLookup(spec *types.Document, from string) (*Lookup, error) {
-	bad := func(message string) error {
-		return handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrNotImplemented, message, "$lookup (stage)")
+// foreignPipeline is a prepared collection source and scoped aggregation pipeline.
+type foreignPipeline struct {
+	from         string
+	pipeline     []any
+	nested       []foreignPipelineChild
+	fromDocs     []*types.Document
+	geoIndexes   []backends.IndexInfo
+	graphSource  func(context.Context, string) (types.DocumentsIterator, error)
+	allowDiskUse bool
+}
+
+type foreignPipelineChild struct {
+	lookup *Lookup
+	union  *foreignPipeline
+}
+
+func (c foreignPipelineChild) source() *foreignPipeline {
+	if c.lookup != nil {
+		return &c.lookup.foreignPipeline
 	}
+	return c.union
+}
+
+func lookupPipelineError(message string) error {
+	return handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrNotImplemented, message, "$lookup (stage)")
+}
+
+func newPipelineLookup(spec *types.Document, from string) (*Lookup, error) {
 	for _, key := range spec.Keys() {
 		switch key {
 		case "from", "as", "let", "pipeline", "localField", "foreignField":
 		default:
-			return nil, bad("Unsupported $lookup option for a pipeline: " + key)
+			return nil, lookupPipelineError("Unsupported $lookup option for a pipeline: " + key)
 		}
 	}
 
@@ -43,39 +68,9 @@ func newPipelineLookup(spec *types.Document, from string) (*Lookup, error) {
 	if err != nil {
 		return nil, err
 	}
-	pipeline := make([]any, raw.Len())
-	nested := make([]*Lookup, raw.Len())
-	for i := range pipeline {
-		value := must.NotFail(raw.Get(i))
-		stage, ok := value.(*types.Document)
-		if !ok || stage.Len() != 1 {
-			return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrStageInvalid,
-				"$lookup pipeline stages must contain exactly one field", "$lookup (stage)")
-		}
-		switch stage.Command() {
-		case "$geoNear":
-			if i != 0 {
-				return nil, bad("$geoNear must be first in a $lookup pipeline")
-			}
-			if _, err := common.GetRequiredParam[*types.Document](stage, "$geoNear"); err != nil {
-				return nil, err
-			}
-		case "$lookup":
-			child, err := newLookup(stage)
-			if err != nil {
-				return nil, err
-			}
-			nested[i] = child.(*Lookup)
-		case "$graphLookup":
-			if _, err := newGraphLookup(stage); err != nil {
-				return nil, err
-			}
-		case "$match", "$limit", "$skip", "$sort", "$project", "$addFields", "$set", "$unset", "$group", "$count",
-			"$unwind", "$replaceRoot", "$replaceWith", "$sample", "$sortByCount", "$fill", "$densify", "$setWindowFields":
-		default:
-			return nil, bad(fmt.Sprintf("Stage %s is unavailable in a $lookup pipeline", stage.Command()))
-		}
-		pipeline[i] = stage
+	foreign, err := newForeignPipeline(from, raw)
+	if err != nil {
+		return nil, err
 	}
 
 	var bindings *types.Document
@@ -94,7 +89,7 @@ func newPipelineLookup(spec *types.Document, from string) (*Lookup, error) {
 		return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue,
 			"$lookup requires a valid as field path", "$lookup (stage)")
 	}
-	lookup := &Lookup{from: from, outputPath: path, pipeline: pipeline, nested: nested, bindings: bindings}
+	lookup := &Lookup{foreignPipeline: foreign, outputPath: path, bindings: bindings}
 	if spec.Has("localField") || spec.Has("foreignField") {
 		lookup.localField, err = getRequiredStringField(spec, "localField")
 		if err != nil {
@@ -105,11 +100,78 @@ func newPipelineLookup(spec *types.Document, from string) (*Lookup, error) {
 			return nil, err
 		}
 		if lookup.localField == "" || lookup.foreignField == "" {
-			return nil, bad("$lookup equality fields must be nonempty")
+			return nil, lookupPipelineError("$lookup equality fields must be nonempty")
 		}
 		lookup.equality = true
 	}
 	return lookup, nil
+}
+
+func newForeignPipeline(from string, raw *types.Array) (foreignPipeline, error) {
+	pipeline := make([]any, raw.Len())
+	nested := make([]foreignPipelineChild, raw.Len())
+	for i := range pipeline {
+		value := must.NotFail(raw.Get(i))
+		stage, ok := value.(*types.Document)
+		if !ok || stage.Len() != 1 {
+			return foreignPipeline{}, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrStageInvalid,
+				"$lookup pipeline stages must contain exactly one field", "$lookup (stage)")
+		}
+		switch stage.Command() {
+		case "$geoNear":
+			if i != 0 {
+				return foreignPipeline{}, lookupPipelineError("$geoNear must be first in a $lookup pipeline")
+			}
+			if _, err := common.GetRequiredParam[*types.Document](stage, "$geoNear"); err != nil {
+				return foreignPipeline{}, err
+			}
+		case "$lookup":
+			child, err := newLookup(stage)
+			if err != nil {
+				return foreignPipeline{}, err
+			}
+			nested[i].lookup = child.(*Lookup)
+		case "$unionWith":
+			child, err := newForeignUnion(must.NotFail(stage.Get("$unionWith")))
+			if err != nil {
+				return foreignPipeline{}, err
+			}
+			nested[i].union = &child
+		case "$graphLookup":
+			if _, err := newGraphLookup(stage); err != nil {
+				return foreignPipeline{}, err
+			}
+		case "$match", "$limit", "$skip", "$sort", "$project", "$addFields", "$set", "$unset", "$group", "$count",
+			"$unwind", "$replaceRoot", "$replaceWith", "$sample", "$sortByCount", "$fill", "$densify", "$setWindowFields":
+		default:
+			return foreignPipeline{}, lookupPipelineError(fmt.Sprintf("Stage %s is unavailable in a $lookup pipeline", stage.Command()))
+		}
+		pipeline[i] = stage
+	}
+	return foreignPipeline{from: from, pipeline: pipeline, nested: nested}, nil
+}
+
+func newForeignUnion(value any) (foreignPipeline, error) {
+	switch spec := value.(type) {
+	case string:
+		return foreignPipeline{from: spec}, nil
+	case *types.Document:
+		from, err := common.GetRequiredParam[string](spec, "coll")
+		if err != nil {
+			return foreignPipeline{}, err
+		}
+		if !spec.Has("pipeline") {
+			return foreignPipeline{from: from}, nil
+		}
+		pipeline, err := common.GetRequiredParam[*types.Array](spec, "pipeline")
+		if err != nil {
+			return foreignPipeline{}, err
+		}
+		return newForeignPipeline(from, pipeline)
+	default:
+		return foreignPipeline{}, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrFailedToParse,
+			"$unionWith requires a collection name or an object", "$unionWith (stage)")
+	}
 }
 
 func (l *Lookup) processLookupPipeline(ctx context.Context, input types.DocumentsIterator, closer *iterator.MultiCloser) types.DocumentsIterator {
@@ -142,13 +204,6 @@ func (l *Lookup) runLookupPipeline(ctx context.Context, doc *types.Document) ([]
 	if err != nil {
 		return nil, err
 	}
-	pipeline := append([]any(nil), l.pipeline...)
-	if _, err = resolveGeoNearPipeline(pipeline, vars); err != nil {
-		return nil, err
-	}
-
-	closer := iterator.NewMultiCloser()
-	defer closer.Close()
 
 	matchesEquality := func(foreign *types.Document) bool {
 		localValue, hasLocal := getFieldValue(doc, l.localField)
@@ -167,18 +222,48 @@ func (l *Lookup) runLookupPipeline(ctx context.Context, doc *types.Document) ([]
 			docs = append(docs, foreign.DeepCopy())
 		}
 	}
+	return l.run(ctx, docs, vars)
+}
+
+func (p *foreignPipeline) run(ctx context.Context, docs []*types.Document, vars *types.Document) ([]*types.Document, error) {
+	pipeline := p.pipeline
+	if len(pipeline) > 0 && pipeline[0].(*types.Document).Has("$geoNear") {
+		pipeline = append([]any(nil), pipeline...)
+		if _, err := resolveGeoNearPipeline(pipeline[:1], vars); err != nil {
+			return nil, err
+		}
+	}
+	closer := iterator.NewMultiCloser()
+	defer closer.Close()
 	var iter types.DocumentsIterator = iterator.Values(iterator.ForSlice(docs))
 	closer.Add(iter)
 
 	for i, value := range pipeline {
+		child := p.nested[i]
+		if child.union != nil {
+			var err error
+			iter, err = unionDocuments(iter, closer, func() ([]*types.Document, error) {
+				union := *child.union
+				union.graphSource = p.graphSource
+				union.allowDiskUse = p.allowDiskUse
+				docs := make([]*types.Document, len(union.fromDocs))
+				for i, doc := range union.fromDocs {
+					docs[i] = doc.DeepCopy()
+				}
+				return union.run(ctx, docs, vars)
+			})
+			if err != nil {
+				return nil, err
+			}
+			continue
+		}
+
 		var stage aggregations.Stage
-		if child := l.nested[i]; child != nil {
-			// Each row gets its own variable scope and shares the prepared,
-			// read-only foreign collection snapshot and index metadata.
-			scoped := *child
+		if child.lookup != nil {
+			scoped := *child.lookup
 			scoped.inherited = vars
-			scoped.graphSource = l.graphSource
-			scoped.allowDiskUse = l.allowDiskUse
+			scoped.graphSource = p.graphSource
+			scoped.allowDiskUse = p.allowDiskUse
 			stage = &scoped
 		} else {
 			spec, err := bindLookupStage(value.(*types.Document), vars)
@@ -190,15 +275,18 @@ func (l *Lookup) runLookupPipeline(ctx context.Context, doc *types.Document) ([]
 				return nil, err
 			}
 		}
+
 		switch s := stage.(type) {
 		case *geoNear:
-			if err := s.selectIndex(l.geoIndexes); err != nil {
+			if err := s.selectIndex(p.geoIndexes); err != nil {
 				return nil, err
 			}
 		case *graphLookup:
-			s.open = l.graphSource
-			s.allowDiskUse = l.allowDiskUse
+			s.open = p.graphSource
+			s.allowDiskUse = p.allowDiskUse
 		}
+
+		var err error
 		iter, err = stage.Process(ctx, iter, closer)
 		if err != nil {
 			return nil, err
