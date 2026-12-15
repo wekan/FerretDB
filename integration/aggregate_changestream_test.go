@@ -546,6 +546,85 @@ func TestAggregateDatabaseCollectionLifecycle(t *testing.T) {
 	require.NotContains(t, next(plain, "drop", renamed), "collectionUUID")
 }
 
+func TestAggregateDatabaseDropChangeStreams(t *testing.T) {
+	t.Parallel()
+	if !setup.IsMongoDB(t) {
+		t.Skip("MongoDB reference until FerretDB preserves change history across database drops")
+	}
+
+	env := setup.SetupWithOpts(t, nil)
+	ctx, cancel := context.WithTimeout(env.Ctx, 20*time.Second)
+	defer cancel()
+	items := env.Collection
+	db := items.Database()
+	requireChangeStreamTopology(t, ctx, db)
+	_, err := items.InsertOne(ctx, bson.M{"_id": "existing"})
+	require.NoError(t, err)
+
+	streamOptions := func() *options.ChangeStreamOptions {
+		return options.ChangeStream().SetBatchSize(1).SetMaxAwaitTime(60 * time.Millisecond)
+	}
+	database, err := db.Watch(ctx, mongo.Pipeline{}, streamOptions())
+	require.NoError(t, err)
+	defer database.Close(ctx)
+	collection, err := items.Watch(ctx, mongo.Pipeline{}, streamOptions())
+	require.NoError(t, err)
+	defer collection.Close(ctx)
+
+	next := func(stream *mongo.ChangeStream, op string) bson.M {
+		t.Helper()
+		require.True(t, stream.Next(ctx), "change stream error: %v", stream.Err())
+		var event bson.M
+		require.NoError(t, stream.Decode(&event))
+		require.Equal(t, op, event["operationType"])
+		return event
+	}
+	exhausted := func(stream *mongo.ChangeStream) {
+		t.Helper()
+		require.False(t, stream.Next(ctx))
+		require.NoError(t, stream.Err())
+		require.Zero(t, stream.ID())
+	}
+
+	_, err = items.InsertOne(ctx, bson.M{"_id": "before drop"})
+	require.NoError(t, err)
+	next(database, "insert")
+	next(collection, "insert")
+	token := append(bson.Raw(nil), database.ResumeToken()...)
+	require.NoError(t, db.Drop(ctx))
+
+	collNS := bson.M{"db": db.Name(), "coll": items.Name()}
+	require.Equal(t, collNS, next(collection, "drop")["ns"])
+	require.NotContains(t, next(collection, "invalidate"), "ns")
+	exhausted(collection)
+	checkDatabaseDrop := func(stream *mongo.ChangeStream) bson.Raw {
+		t.Helper()
+		require.Equal(t, collNS, next(stream, "drop")["ns"])
+		require.Equal(t, bson.M{"db": db.Name()}, next(stream, "dropDatabase")["ns"])
+		require.NotContains(t, next(stream, "invalidate"), "ns")
+		terminal := append(bson.Raw(nil), stream.ResumeToken()...)
+		exhausted(stream)
+		return terminal
+	}
+	terminal := checkDatabaseDrop(database)
+	replay, err := db.Watch(ctx, mongo.Pipeline{}, streamOptions().SetResumeAfter(token))
+	require.NoError(t, err)
+	defer replay.Close(ctx)
+	require.Equal(t, terminal, checkDatabaseDrop(replay))
+	_, err = db.Watch(ctx, mongo.Pipeline{}, streamOptions().SetResumeAfter(terminal))
+	require.Error(t, err)
+
+	names, err := db.Client().ListDatabaseNames(ctx, bson.M{"name": db.Name()})
+	require.NoError(t, err)
+	require.Empty(t, names)
+	_, err = items.InsertOne(ctx, bson.M{"_id": "after recreation"})
+	require.NoError(t, err)
+	restarted, err := db.Watch(ctx, mongo.Pipeline{}, streamOptions().SetStartAfter(terminal))
+	require.NoError(t, err)
+	defer restarted.Close(ctx)
+	require.Equal(t, bson.M{"_id": "after recreation"}, next(restarted, "insert")["documentKey"])
+}
+
 func TestAggregateDatabaseIndexLifecycle(t *testing.T) {
 	t.Parallel()
 	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
