@@ -239,6 +239,7 @@ func TestAggregateBucketAutoGranularity(t *testing.T) {
 		"zero":      bson.A{0, 0, 10, 11},
 		"negative":  bson.A{-1},
 		"nan":       bson.A{math.NaN()},
+		"infinity":  bson.A{math.Inf(1)},
 		"string":    bson.A{"number"},
 	})
 	require.NoError(t, err)
@@ -322,10 +323,16 @@ func TestAggregateBucketAutoBoundaryParity(t *testing.T) {
 	_, err := collection.InsertOne(ctx, bson.M{"_id": 1})
 	require.NoError(t, err)
 
+	decimal := func(value string) primitive.Decimal128 {
+		d, err := primitive.ParseDecimal128(value)
+		require.NoError(t, err)
+		return d
+	}
+
 	for _, tc := range []struct {
 		name, series string
 		value        any
-		min, max     float64
+		min, max     any
 	}{
 		{"BelowE24Boundary", "E24", math.Nextafter(0.11, 0), 0.1, 0.11},
 		{"OnE24Boundary", "E24", 0.11, 0.1, 0.12},
@@ -333,6 +340,18 @@ func TestAggregateBucketAutoBoundaryParity(t *testing.T) {
 		{"Int32", "1-2-5", int32(2000000000), 1e9, 5e9},
 		{"Int64RoundsToBoundary", "R5", int64(1000000000000000001), 6.3e17, 1.6e18},
 		{"DoubleOverflow", "R5", math.MaxFloat64, 1.5999999999999998e308, math.Inf(1)},
+		{"PreferredSubnormal", "R5", math.SmallestNonzeroFloat64, float64(0), 20 * math.SmallestNonzeroFloat64},
+		{"PowerSubnormal", "POWERSOF2", math.SmallestNonzeroFloat64, float64(0), 2 * math.SmallestNonzeroFloat64},
+		{"DoubleBelowPower", "POWERSOF2", math.Nextafter(1<<30, 0), int32(1 << 29), int64(1 << 31)},
+		{"DoubleAbovePower", "POWERSOF2", math.Nextafter(1<<30, math.Inf(1)), int32(1 << 29), int64(1 << 31)},
+		{"Int32BelowPower", "POWERSOF2", int32(1<<30 - 1), int32(1 << 29), int32(1 << 30)},
+		{"Int64AbovePower", "POWERSOF2", int64(1<<60 + 1), int64(1 << 60), int64(1 << 61)},
+		{"DecimalAbovePower", "POWERSOF2", decimal("1073741824.000000000000000000000001"), "536870912", "2147483648"},
+		{"DecimalBelowPower", "POWERSOF2", decimal("1073741823.999999999999999999999999"), "536870912", "2147483648"},
+		{"PreferredDecimalUnderflow", "R5", decimal("1E-6176"), "1E-6176", "1E-6176"},
+		{"PreferredDecimalOverflow", "R5", decimal("9.999999999999999999999999999999999E+6144"),
+			"9.999999999999999999999999999999999E+6144", "9.999999999999999999999999999999999E+6144"},
+		{"PreferredDecimalFiniteLimit", "R5", decimal("1E+308"), "6.3E+307", "1.6E+308"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cursor, err := collection.Aggregate(ctx, bson.A{
@@ -345,7 +364,20 @@ func TestAggregateBucketAutoBoundaryParity(t *testing.T) {
 			var rows []bson.M
 			require.NoError(t, cursor.All(ctx, &rows))
 			require.Len(t, rows, 1)
-			require.Equal(t, bson.M{"min": tc.min, "max": tc.max}, rows[0]["_id"])
+			bounds := rows[0]["_id"].(bson.M)
+			for key, expected := range (bson.M{"min": tc.min, "max": tc.max}) {
+				if want, ok := expected.(string); ok {
+					value, ok := bounds[key].(primitive.Decimal128)
+					require.True(t, ok)
+					actual, ok := new(big.Rat).SetString(value.String())
+					require.True(t, ok)
+					expected, ok := new(big.Rat).SetString(want)
+					require.True(t, ok)
+					require.Equal(t, expected, actual)
+					continue
+				}
+				require.Equal(t, expected, bounds[key])
+			}
 		})
 	}
 }

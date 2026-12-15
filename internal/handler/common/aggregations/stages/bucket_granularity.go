@@ -16,7 +16,7 @@ package stages
 
 import (
 	"math"
-	"math/big"
+	"math/bits"
 	gosort "sort"
 	"strconv"
 
@@ -113,21 +113,22 @@ func validateBucketGranularityValue(value any) error {
 }
 
 func roundBucketBoundary(name string, value any, up bool) (any, error) {
-	if name != "POWERSOF2" {
-		switch n := value.(type) {
-		case float64:
-			return roundPreferredDouble(bucketGranularitySeries[name], n, up), nil
-		case int32:
-			if n == 0 {
-				return n, nil
-			}
-			return roundPreferredDouble(bucketGranularitySeries[name], float64(n), up), nil
-		case int64:
-			if n == 0 {
-				return n, nil
-			}
-			return roundPreferredDouble(bucketGranularitySeries[name], float64(n), up), nil
+	if name == "POWERSOF2" {
+		return bucketPowerOfTwo(value, up)
+	}
+	switch n := value.(type) {
+	case float64:
+		return roundPreferredDouble(bucketGranularitySeries[name], n, up), nil
+	case int32:
+		if n == 0 {
+			return n, nil
 		}
+		return roundPreferredDouble(bucketGranularitySeries[name], float64(n), up), nil
+	case int64:
+		if n == 0 {
+			return n, nil
+		}
+		return roundPreferredDouble(bucketGranularitySeries[name], float64(n), up), nil
 	}
 	number, err := operators.DecimalOperand(value)
 	if err != nil {
@@ -136,9 +137,6 @@ func roundBucketBoundary(name string, value any, up bool) (any, error) {
 	rounded, _ := number.Float64()
 	if rounded == 0 || math.IsInf(rounded, 1) {
 		return value, nil
-	}
-	if name == "POWERSOF2" {
-		return bucketPowerOfTwo(value, up)
 	}
 	series := bucketGranularitySeries[name]
 	power := number.Exponent + int32(number.NumDigits()-apd.New(series[0], 0).NumDigits())
@@ -206,25 +204,70 @@ func roundPreferredDouble(series []int64, number float64, up bool) float64 {
 }
 
 func bucketPowerOfTwo(value any, up bool) (any, error) {
-	number := seriesCoordinate(value)
-	numerator, denominator := number.Num(), number.Denom()
-	power := numerator.BitLen() - denominator.BitLen()
-	var scaled big.Int
-	var comparison int
-	if power >= 0 {
-		comparison = numerator.Cmp(scaled.Lsh(denominator, uint(power)))
-	} else {
-		comparison = scaled.Lsh(numerator, uint(-power)).Cmp(denominator)
+	switch n := value.(type) {
+	case int32:
+		return bucketIntegerPowerOfTwo(n, uint64(n), up)
+	case int64:
+		return bucketIntegerPowerOfTwo(n, uint64(n), up)
+	case float64:
+		if n == 0 {
+			return n, nil
+		}
+		if math.IsInf(n, 1) {
+			return nil, handlererrors.NewCommandErrorMsg(11785400, "A granularity rounder can only round finite numbers")
+		}
+		return windowArithmetic("$pow", int32(2), bucketLogPower(math.Log2(n), up))
+	default:
+		decimal, err := operators.DecimalOperand(value)
+		if err != nil {
+			return nil, err
+		}
+		double, _ := decimal.Float64()
+		if double == 0 {
+			return value, nil
+		}
+		if math.IsInf(double, 1) {
+			return nil, handlererrors.NewCommandErrorMsg(11785400, "A granularity rounder can only round finite numbers")
+		}
+
+		// Compute the logarithm in decimal before rounding it to binary64.
+		ctx := apd.BaseContext.WithPrecision(50)
+		var logarithm, logTwo apd.Decimal
+		ops := apd.MakeErrDecimal(ctx)
+		ops.Ln(&logarithm, decimal)
+		ops.Ln(&logTwo, apd.New(2, 0))
+		ops.Quo(&logarithm, &logarithm, &logTwo)
+		if err := ops.Err(); err != nil {
+			return nil, err
+		}
+		log, err := logarithm.Float64()
+		if err != nil {
+			return nil, err
+		}
+		exponent, err := primitive.ParseDecimal128(strconv.FormatInt(int64(bucketLogPower(log, up)), 10))
+		if err != nil {
+			return nil, err
+		}
+		return windowArithmetic("$pow", int32(2), exponent)
 	}
-	switch {
-	case up && comparison >= 0:
+}
+
+func bucketLogPower(log float64, up bool) int32 {
+	if up {
+		return int32(math.Floor(log)) + 1
+	}
+	return int32(math.Ceil(log)) - 1
+}
+
+func bucketIntegerPowerOfTwo(value any, n uint64, up bool) (any, error) {
+	if n == 0 {
+		return value, nil
+	}
+	power := bits.Len64(n) - 1
+	if up {
 		power++
-	case !up && comparison <= 0:
+	} else if n&(n-1) == 0 {
 		power--
 	}
-	var exponent any = int32(power)
-	if _, ok := value.(types.Decimal128); ok {
-		exponent, _ = primitive.ParseDecimal128(strconv.Itoa(power))
-	}
-	return windowArithmetic("$pow", int32(2), exponent)
+	return windowArithmetic("$pow", int32(2), int32(power))
 }

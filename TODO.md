@@ -26,9 +26,6 @@ newest push, and the platforms each test image publishes from its registry.
   Verify last-place rounding parity for Decimal128 `$tanh`, `$atanh`,
   `$sinh`, `$cosh`, `$asinh`, `$acosh`, `$atan`, `$atan2`, `$asin`, `$acos`, `$sin`, `$cos`, and `$tan`. Verify intermediate
   rounding for `$asinh` within the binary128 subnormal range.
-  Verify `$bucketAuto` preferred-number rounding at the smallest subnormal
-  and at Decimal128 limits. Verify `POWERSOF2` rounding adjacent to powers
-  of two across BSON numeric types.
   Add BSON Code support to the wire codec before accepting Code in
   `$accumulator` function bodies. The current wire decoder rejects BSON
   type 0x0d before command handling. Verify JavaScript BSON value

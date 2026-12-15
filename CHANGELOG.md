@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Match MongoDB's `$bucketAuto` `POWERSOF2` rounding near powers of two.
+  Use logarithmic rounding for doubles and Decimal128, exact bit arithmetic
+  for integers, and reject infinity. Verify preferred-number rounding at the
+  smallest subnormal double and at Decimal128 limits.
+
 - Match MongoDB binary64 boundary rounding in `$bucketAuto` preferred-number
   series for BSON doubles and integers, including integers beyond exact double
   precision and boundaries that overflow to infinity.
