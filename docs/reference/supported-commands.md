@@ -367,8 +367,7 @@ Related [issue](https://github.com/FerretDB/FerretDB/issues/1917).
 | `$count`             | ✅    | Supported |
 | `$currentOp`         | ❌     | Not implemented |
 | `$densify`           | ❌     | Not implemented |
-| `$documents`         | ❌     | Not implemented |
-| `$documents`         | ❌     | Not implemented |
+| `$documents`         | ✅     | First stage of a database-level aggregation or a collectionless `$lookup` or `$unionWith` pipeline. The expression must produce an array of documents. |
 | `$facet`             | ✅     | Supported |
 | `$fill`              | ❌     | Not implemented |
 | `$geoNear`           | ❌     | Not implemented |

@@ -41,17 +41,42 @@ func TestAggregateDocumentsStage(t *testing.T) {
 	require.NoError(t, cursor.All(ctx, &rows))
 	require.Equal(t, []bson.M{{"x": int32(1)}, {"x": int32(2)}, {"x": int32(3)}}, rows)
 
-	for _, pipeline := range []bson.A{
-		{bson.M{"$documents": bson.M{"x": 1}}},
-		{bson.M{"$documents": bson.A{1}}},
-		{bson.M{"$documents": "$x"}},
-		{bson.M{"$documents": bson.A{}}, bson.M{"$documents": bson.A{}}},
+	cursor, err = db.Aggregate(ctx, bson.A{
+		bson.M{"$documents": bson.M{"$ifNull": bson.A{"$missing", bson.A{bson.M{"x": 4}}}}},
+	})
+	require.NoError(t, err)
+	rows = nil
+	require.NoError(t, cursor.All(ctx, &rows))
+	require.Equal(t, []bson.M{{"x": int32(4)}}, rows)
+
+	for _, tc := range []struct {
+		name     string
+		pipeline bson.A
+		code     int32
+		message  string
+	}{
+		{"Object", bson.A{bson.M{"$documents": bson.M{"x": 1}}}, 5858203, "an array is expected"},
+		{"ScalarElement", bson.A{bson.M{"$documents": bson.A{1}}}, 40228, "elements within the array passed to $documents must evaluate to an object"},
+		{"MissingField", bson.A{bson.M{"$documents": "$x"}}, 5858203, "an array is expected"},
+		{"Root", bson.A{bson.M{"$documents": "$$ROOT"}}, 5858203, "an array is expected"},
+		{"Null", bson.A{bson.M{"$documents": nil}}, 5858203, "an array is expected"},
+		{"Remove", bson.A{bson.M{"$documents": "$$REMOVE"}}, 5858203, "an array is expected"},
+		{"RepeatedStage", bson.A{bson.M{"$documents": bson.A{}}, bson.M{"$documents": bson.A{}}}, 40602, "$documents is only valid as the first stage in a pipeline"},
+		{"EmptyPipeline", bson.A{}, 73, "{aggregate: 1} is not valid for an empty pipeline."},
 	} {
-		_, err := db.Aggregate(ctx, pipeline)
-		require.Error(t, err)
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := db.Aggregate(ctx, tc.pipeline)
+			var commandErr mongo.CommandError
+			require.ErrorAs(t, err, &commandErr)
+			require.Equal(t, tc.code, commandErr.Code)
+			require.Contains(t, commandErr.Message, tc.message)
+		})
 	}
 	_, err = collection.Aggregate(ctx, bson.A{bson.M{"$documents": bson.A{bson.M{"x": 1}}}})
-	require.Error(t, err)
+	var commandErr mongo.CommandError
+	require.ErrorAs(t, err, &commandErr)
+	require.Equal(t, int32(73), commandErr.Code)
+	require.Equal(t, "'$documents' can only be run with {aggregate: 1}", commandErr.Message)
 }
 
 func TestAggregateDocumentsInLookup(t *testing.T) {

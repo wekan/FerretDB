@@ -15,8 +15,11 @@
 package stages
 
 import (
+	"fmt"
+
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
+	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/must"
 )
@@ -29,36 +32,51 @@ func CollectionlessSource(pipeline []any, collectionless bool) (any, error) {
 		if !ok || !stage.Has("$documents") {
 			continue
 		}
-		if stage.Len() != 1 || i != 0 {
-			return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrStageInvalid,
-				"$documents must appear as the first stage in the pipeline", "$documents (stage)")
+		if stage.Len() != 1 {
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrStageInvalid,
+				"A pipeline stage specification object must contain exactly one field.")
+		}
+		if i != 0 {
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrorCode(40602),
+				"$documents is only valid as the first stage in a pipeline")
 		}
 		source = must.NotFail(stage.Get("$documents"))
 	}
-	if (source != nil) != collectionless {
-		return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrInvalidNamespace,
-			"A pipeline beginning with $documents requires a collectionless namespace", "$documents (stage)")
+	if source != nil && !collectionless {
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidNamespace,
+			"'$documents' can only be run with {aggregate: 1}")
+	}
+	if source == nil && collectionless {
+		message := "{aggregate: 1} is not valid for this pipeline."
+		if len(pipeline) == 0 {
+			message = "{aggregate: 1} is not valid for an empty pipeline."
+		}
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidNamespace, message)
 	}
 	return source, nil
 }
 
 // EvaluateDocuments evaluates a source expression without a current document.
 func EvaluateDocuments(expr any, vars *types.Document) ([]*types.Document, error) {
-	value, err := operators.EvaluateConstant(expr, vars)
+	value, err := operators.EvaluateWithoutInput(expr, vars)
 	if err != nil {
 		return nil, err
 	}
 	array, ok := value.(*types.Array)
 	if !ok {
-		return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrTypeMismatch,
-			"$documents requires an expression that evaluates to an array of objects", "$documents (stage)")
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrorCode(5858203),
+			"PlanExecutor error during aggregation :: caused by :: an array is expected")
 	}
 	docs := make([]*types.Document, array.Len())
 	for i := range docs {
-		doc, ok := must.NotFail(array.Get(i)).(*types.Document)
+		element := must.NotFail(array.Get(i))
+		doc, ok := element.(*types.Document)
 		if !ok {
-			return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrTypeMismatch,
-				"$documents array elements must be objects", "$documents (stage)")
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrorCode(40228), fmt.Sprintf(
+				"PlanExecutor error during aggregation :: caused by :: elements within the array passed to $documents must evaluate to an object, "+
+					"but resulting value was: %s. Type of resulting value: '%s'. Input document: {_tempDocumentsField: %s}",
+				types.FormatAnyValue(element), handlerparams.AliasFromType(element), types.FormatAnyValue(element)))
+
 		}
 		docs[i] = doc
 	}

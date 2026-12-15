@@ -104,6 +104,12 @@ func EvaluateConstant(expr any, variables *types.Document) (any, error) {
 	return evaluateBound(expr, variables, nil)
 }
 
+// EvaluateWithoutInput evaluates an expression against an empty document with
+// the supplied lexical bindings, as used by the $documents source.
+func EvaluateWithoutInput(expr any, variables *types.Document) (any, error) {
+	return evaluateBound(expr, variables, types.MakeDocument(0))
+}
+
 // LookupBindings evaluates every declaration against the outer document and
 // the enclosing variables. Sibling declarations do not see one another.
 func LookupBindings(bindings, inherited, input *types.Document) (*types.Document, error) {

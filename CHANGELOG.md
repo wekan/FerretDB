@@ -58,6 +58,11 @@
 
 ### Fixed 🐛
 
+- **Match MongoDB validation for `$documents`.** Evaluate the source against
+  an empty input document and report compatible errors for invalid sources,
+  misplaced stages, and incompatible aggregate namespaces.
+  by @xet7. Thanks to xet7.
+
 - **Match MongoDB string coercion in `$toUpper` and `$toLower`.** Accept
   numeric, date, and timestamp operands, apply ASCII case conversion, and
   report unsupported constant types before reading documents.
