@@ -338,11 +338,51 @@ func geoWithinSphericalPolygon(rings *types.Array, strictWinding bool) (*s2.Poly
 		loops = append(loops, loop)
 	}
 
+	if !geoWithinValidRingEdges(loops) {
+		return nil, geoWithinGeometryError("Polygon rings cannot cross, repeat vertices, or share edges")
+	}
 	polygon := s2.PolygonFromLoops(loops)
 	if err := polygon.Validate(); err != nil {
 		return nil, geoWithinGeometryError(err.Error())
 	}
+	for _, hole := range polygon.Loops()[1:] {
+		if !hole.IsHole() {
+			return nil, geoWithinGeometryError("Polygon interior rings cannot be nested")
+		}
+	}
 	return polygon, nil
+}
+
+// geoWithinValidRingEdges checks intersections that S2's Validate methods
+// leave unchecked. Rings may meet at vertices without sharing an edge.
+func geoWithinValidRingEdges(loops []*s2.Loop) bool {
+	index := s2.NewShapeIndex()
+	for _, loop := range loops {
+		index.Add(loop)
+	}
+	query := s2.NewCrossingEdgeQuery(index)
+	for _, loop := range loops {
+		n := loop.NumEdges()
+		for i := 0; i < n; i++ {
+			edge := loop.Edge(i)
+			for shape, crossings := range query.CrossingsEdgeMap(edge.V0, edge.V1, s2.CrossingTypeAll) {
+				for _, j := range crossings {
+					if shape == loop {
+						if j != i && j != (i+1)%n && j != (i+n-1)%n {
+							return false
+						}
+						continue
+					}
+					other := shape.Edge(j)
+					if edge == other || (edge.V0 == other.V1 && edge.V1 == other.V0) ||
+						s2.CrossingSign(edge.V0, edge.V1, other.V0, other.V1) == s2.Cross {
+						return false
+					}
+				}
+			}
+		}
+	}
+	return true
 }
 
 func geoWithinGeometryError(message string) error {

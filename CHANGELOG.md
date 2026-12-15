@@ -6,6 +6,10 @@
 
 ### Added
 
+- **Validate GeoJSON polygon ring topology in `$geoWithin`.** Reject crossing
+  rings, repeated nonconsecutive vertices, shared ring edges, and nested holes.
+  by @xet7. Thanks to xet7.
+
 - **Accept explicit default GeoJSON coordinate reference systems.** Support
   `EPSG:4326` and `urn:ogc:def:crs:OGC:1.3:CRS84` in spherical
   `$geoWithin` filters.

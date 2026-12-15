@@ -95,7 +95,9 @@ radius in radians. FerretDB matches legacy coordinate pairs and GeoJSON
 `$geometry` also accepts GeoJSON Polygon and MultiPolygon regions for
 Point and MultiPoint metadata with the default coordinate system. A
 MultiPoint matches when every coordinate is inside the region. Polygon
-holes exclude points from the filter.
+holes exclude points from the filter. Rings must close without crossing
+or repeating a nonconsecutive vertex. Holes must be inside the exterior
+ring and may neither overlap nor nest.
 Polygon and MultiPolygon regions also match GeoJSON LineString and
 MultiLineString values when their segments stay inside the region.
 Stored Polygon and MultiPolygon values also match when each area fits

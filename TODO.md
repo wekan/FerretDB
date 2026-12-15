@@ -19,7 +19,7 @@ newest push, and the platforms each test image publishes from its registry.
   Role expressions depend on a role catalog and authenticated role lookup.
 
 - **Regex parity:** support more of MongoDB's PCRE syntax.
-- **Geospatial parity:** add native spatial index execution and validation,
+- **Geospatial parity:** add native spatial index execution and index-key validation,
   broader partial-filter implication, and backend-native coordinate enforcement.
   Verify on live backends and against MongoDB.
 - **Native change stream parity:** SQLite and PostgreSQL support collection-level

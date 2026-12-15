@@ -537,8 +537,26 @@ func TestGeoWithinGeoJSONPolygon(t *testing.T) {
 
 	require.ElementsMatch(t, []string{"inside", "multipoint", "point-array", "geometry-collection", "line", "polygon"}, find(filter("Polygon", bson.A{outline, hole})))
 	require.ElementsMatch(t, []string{"inside", "multipoint", "point-array", "geometry-collection", "line", "multiline", "polygon", "multipolygon", "second"}, find(filter("MultiPolygon", bson.A{bson.A{outline, hole}, bson.A{second}})))
-	_, err = collection.Find(ctx, filter("Polygon", bson.A{outline[:4]}))
-	require.Error(t, err)
+	bowTie := bson.A{bson.A{0, 0}, bson.A{10, 10}, bson.A{0, 10}, bson.A{10, 0}, bson.A{0, 0}}
+	repeatedVertex := bson.A{bson.A{0, 0}, bson.A{4, 0}, bson.A{2, 2}, bson.A{4, 4}, bson.A{0, 4}, bson.A{2, 2}, bson.A{0, 0}}
+	nestedHole := bson.A{bson.A{4, 4}, bson.A{6, 4}, bson.A{6, 6}, bson.A{4, 6}, bson.A{4, 4}}
+	crossingHole := bson.A{bson.A{5, 5}, bson.A{8, 5}, bson.A{8, 8}, bson.A{5, 8}, bson.A{5, 5}}
+	for _, tc := range []struct {
+		name  string
+		rings bson.A
+	}{
+		{"unclosed", bson.A{outline[:4]}},
+		{"self-crossing", bson.A{bowTie}},
+		{"repeated vertex", bson.A{repeatedVertex}},
+		{"crossing holes", bson.A{outline, hole, crossingHole}},
+		{"nested holes", bson.A{outline, hole, nestedHole}},
+		{"duplicate hole", bson.A{outline, hole, hole}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := collection.Find(ctx, filter("Polygon", tc.rings))
+			require.Error(t, err)
+		})
+	}
 }
 
 func TestGeoWithinStrictWinding(t *testing.T) {
