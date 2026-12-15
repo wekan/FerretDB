@@ -62,6 +62,9 @@ const (
 	// ErrTypeMismatch for $sort indicates that the expression in the $sort is not an object.
 	ErrTypeMismatch = ErrorCode(14) // TypeMismatch
 
+	// ErrOverflow indicates that a value exceeds a supported limit.
+	ErrOverflow = ErrorCode(15) // Overflow
+
 	// ErrInvalidLength indicates an invalid write batch length.
 	ErrInvalidLength = ErrorCode(16) // InvalidLength
 
@@ -263,6 +266,9 @@ const (
 
 	// ErrFieldPathInvalidName indicates that FieldPath is invalid.
 	ErrFieldPathInvalidName = ErrorCode(16410) // Location16410
+
+	// ErrFieldPathEmbeddedNull indicates that a field path contains a null byte.
+	ErrFieldPathEmbeddedNull = ErrorCode(16411) // Location16411
 
 	// ErrGroupInvalidFieldPath indicates invalid path is given for group _id.
 	ErrGroupInvalidFieldPath = ErrorCode(16872) // Location16872

@@ -28,7 +28,8 @@ import (
 )
 
 // ValidateStageVariables checks expression slots and nested pipeline scopes
-// without executing or substituting values in any stage.
+// without executing or substituting values. Validate assignment paths before
+// visiting the expressions attached to them.
 func ValidateStageVariables(stage *types.Document, scope map[string]bool) error {
 	switch name := stage.Command(); name {
 	case "$lookup", "$unionWith", "$facet":
@@ -55,6 +56,14 @@ func ValidateStageVariables(stage *types.Document, scope map[string]bool) error 
 		}
 		return validateNestedPipelineVariables(spec, "pipeline", scope)
 	default:
+		if name == "$set" || name == "$addFields" {
+			fields, _ := must.NotFail(stage.Get(name)).(*types.Document)
+			if fields != nil {
+				if err := validateFieldPath(name, fields); err != nil {
+					return err
+				}
+			}
+		}
 		_, err := bindPipelineStage(stage, func(value any) (any, error) {
 			return value, operators.ValidateExpressionVariables(value, scope)
 		}, pipelineBindOptions{})

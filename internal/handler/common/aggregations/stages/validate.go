@@ -87,23 +87,44 @@ func validateArrayExpression(stage string, arr *types.Array) error {
 	}
 }
 
-// validateFieldPath validates each key of fields, it returns error if a field name starts with `$`.
-// Command Errors:
-//   - ErrFieldPathInvalidName
+// validateFieldPath checks each component of the output paths in $set and $addFields.
 func validateFieldPath(stage string, fieldsDoc *types.Document) error {
-	for _, key := range fieldsDoc.Keys() {
-		if strings.HasPrefix(key, "$") {
+	for _, path := range fieldsDoc.Keys() {
+		code, message := addedFieldPathError(path)
+		if message != "" {
 			return handlererrors.NewCommandErrorMsgWithArgument(
-				handlererrors.ErrFieldPathInvalidName,
-				fmt.Sprintf(
-					"Invalid %s :: caused by :: FieldPath field names may not start with '$'. "+
-						"Consider using $getField or $setField.",
-					stage,
-				),
-				fmt.Sprintf("%s (stage)", stage),
-			)
+				code, "Invalid "+stage+" :: caused by :: "+message, stage+" (stage)")
 		}
 	}
-
 	return nil
+}
+
+func addedFieldPathError(path string) (handlererrors.ErrorCode, string) {
+	const hint = "Consider using $getField or $setField for a field path with '.' or '$'. :: caused by :: "
+	const maxPathDepth = 200
+	switch {
+	case path == "":
+		return handlererrors.ErrEmptyFieldPath, "FieldPath cannot be constructed with empty string"
+	case strings.HasSuffix(path, "."):
+		return handlererrors.ErrInvalidFieldPath, "FieldPath must not end with a '.'."
+	case strings.Count(path, ".") >= maxPathDepth:
+		return handlererrors.ErrOverflow, "FieldPath is too long"
+	}
+
+	for field := range strings.SplitSeq(path, ".") {
+		switch field {
+		case "":
+			return handlererrors.ErrPathContainsEmptyElement, hint + "FieldPath field names may not be empty strings."
+		case "$id", "$ref", "$db", "$sortKey", "$recordId", "$searchSortValues", "$searchScore":
+			continue
+		}
+		if strings.HasPrefix(field, "$") {
+			return handlererrors.ErrFieldPathInvalidName, hint +
+				fmt.Sprintf("FieldPath field names may not start with '$', given '%s'.", field)
+		}
+		if strings.ContainsRune(field, 0) {
+			return handlererrors.ErrFieldPathEmbeddedNull, hint + fmt.Sprintf("FieldPath field names may not contain '\\0', given '%s'.", field)
+		}
+	}
+	return 0, ""
 }

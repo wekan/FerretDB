@@ -16,6 +16,7 @@ package integration
 
 import (
 	"math"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -58,7 +59,7 @@ func TestAggregateAddFieldsErrors(t *testing.T) {
 			err: &mongo.CommandError{
 				Code:    16410,
 				Name:    "Location16410",
-				Message: "Invalid $addFields :: caused by :: FieldPath field names may not start with '$'. Consider using $getField or $setField.",
+				Message: "Invalid $addFields :: caused by :: Consider using $getField or $setField for a field path with '.' or '$'. :: caused by :: FieldPath field names may not start with '$', given '$foo'.",
 			},
 		},
 	} {
@@ -648,6 +649,53 @@ func TestAggregateProject(t *testing.T) {
 	}
 }
 
+func TestAggregateAddedFieldPathValidation(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.M{"_id": 1})
+	require.NoError(t, err)
+
+	for _, stage := range []string{"$addFields", "$set"} {
+		t.Run(stage, func(t *testing.T) {
+			for _, tc := range []struct {
+				name, path, detail string
+				code               int32
+			}{
+				{"Empty", "", "FieldPath cannot be constructed with empty string", 40352},
+				{"TrailingDot", "a.", "FieldPath must not end with a '.'.", 40353},
+				{"LeadingDot", ".a", "FieldPath field names may not be empty strings.", 15998},
+				{"EmptyComponent", "a..b", "FieldPath field names may not be empty strings.", 15998},
+				{"DollarComponent", "a.$invalid.b", "FieldPath field names may not start with '$', given '$invalid'.", 16410},
+				{"DepthLimit", strings.Repeat("a.", 200) + "b", "FieldPath is too long", 15},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					_, err := collection.Aggregate(ctx, bson.A{
+						bson.M{"$match": bson.M{"_id": 0}},
+						bson.M{stage: bson.M{tc.path: bson.M{"$divide": bson.A{1, 0}}}},
+					})
+					var commandErr mongo.CommandError
+					require.ErrorAs(t, err, &commandErr)
+					require.Equal(t, tc.code, commandErr.Code)
+					if tc.name == "DepthLimit" {
+						require.Equal(t, "Overflow", commandErr.Name)
+					}
+					require.Contains(t, commandErr.Message, "Invalid "+stage+" :: caused by :: ")
+					require.Contains(t, commandErr.Message, tc.detail)
+				})
+			}
+
+			cursor, err := collection.Aggregate(ctx, bson.A{
+				bson.M{stage: bson.M{"metadata.$recordId": "value"}},
+			})
+			require.NoError(t, err)
+			var rows []bson.M
+			require.NoError(t, cursor.All(ctx, &rows))
+			require.Len(t, rows, 1)
+			require.Equal(t, bson.M{"$recordId": "value"}, rows[0]["metadata"])
+		})
+	}
+}
+
 func TestAggregateSetErrors(t *testing.T) {
 	t.Parallel()
 
@@ -678,7 +726,7 @@ func TestAggregateSetErrors(t *testing.T) {
 			err: &mongo.CommandError{
 				Code:    16410,
 				Name:    "Location16410",
-				Message: "Invalid $set :: caused by :: FieldPath field names may not start with '$'. Consider using $getField or $setField.",
+				Message: "Invalid $set :: caused by :: Consider using $getField or $setField for a field path with '.' or '$'. :: caused by :: FieldPath field names may not start with '$', given '$foo'.",
 			},
 		},
 	} {

@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Match MongoDB's output field-path validation in `$set` and `$addFields`.
+  Check dotted path components and report invalid paths before folding
+  assignment expressions.
+
 - Validate the constant right-hand operand of `$setIsSubset` before reading
   documents and reuse its prepared set during evaluation. Match MongoDB's
   operand evaluation order and error codes for invalid array operands.
