@@ -125,7 +125,6 @@ func parseChangeStream(pipeline []any) (changeStreamOptions, error) {
 			return opts, err
 		}
 	}
-	leadingMatch := true
 	for _, value := range pipeline[1:] {
 		stage, ok := value.(*types.Document)
 		if !ok || stage.Len() != 1 {
@@ -139,14 +138,13 @@ func parseChangeStream(pipeline []any) (changeStreamOptions, error) {
 			if err != nil {
 				return opts, err
 			}
-			opts.pipeline = append(opts.pipeline, parsed)
-			leadingMatch = leadingMatch && stage.Command() == "$match"
-			if leadingMatch && (opts.fullDocument == "required" || opts.beforeChange == "required") {
+			if stage.Command() == "$match" && (opts.fullDocument == "required" || opts.beforeChange == "required") {
 				filter := must.NotFail(common.GetRequiredParam[*types.Document](stage, "$match"))
-				if early := changeMetadataMatch(filter, true); early.Len() != 0 {
+				if early := changeMetadataMatch(filter, opts.pipeline, true); early.Len() != 0 {
 					opts.imagePreFilters = append(opts.imagePreFilters, early)
 				}
 			}
+			opts.pipeline = append(opts.pipeline, parsed)
 		default:
 			return opts, changeStreamError(handlererrors.ErrStageInvalid, fmt.Sprintf("%s is not supported in a change stream pipeline", stage.Command()))
 		}
@@ -157,13 +155,11 @@ func parseChangeStream(pipeline []any) (changeStreamOptions, error) {
 // changeMetadataMatch extracts predicates that can discard an event without
 // loading its required document images. Conjuncts can move independently,
 // but a disjunction can move only if all of its clauses can move.
-func changeMetadataMatch(filter *types.Document, partial bool) *types.Document {
-	result := types.MakeDocument(filter.Len())
+func changeMetadataMatch(filter *types.Document, prefix []aggregations.Stage, partial bool) *types.Document {
+	result := types.MakeArray(filter.Len())
 	for _, key := range filter.Keys() {
 		value := must.NotFail(filter.Get(key))
 		switch key {
-		case "operationType", "ns.db", "ns.coll", "documentKey._id":
-			result.Set(key, value)
 		case "$and", "$or", "$nor":
 			clauses, ok := value.(*types.Array)
 			if !ok || clauses.Len() == 0 {
@@ -176,7 +172,7 @@ func changeMetadataMatch(filter *types.Document, partial bool) *types.Document {
 				if !ok {
 					return types.MakeDocument(0)
 				}
-				part := changeMetadataMatch(clause, allowPartial)
+				part := changeMetadataMatch(clause, prefix, allowPartial)
 				if part.Len() == 0 && clause.Len() != 0 {
 					if !allowPartial {
 						early = nil
@@ -187,17 +183,44 @@ func changeMetadataMatch(filter *types.Document, partial bool) *types.Document {
 				early.Append(part)
 			}
 			if early != nil && early.Len() != 0 {
-				result.Set(key, early)
+				result.Append(must.NotFail(types.NewDocument(key, early)))
 			} else if !partial {
 				return types.MakeDocument(0)
 			}
 		default:
-			if !partial {
+			if source, ok := changeMetadataSource(key, prefix); ok {
+				result.Append(must.NotFail(types.NewDocument(source, value)))
+			} else if !partial {
 				return types.MakeDocument(0)
 			}
 		}
 	}
-	return result
+	switch result.Len() {
+	case 0:
+		return types.MakeDocument(0)
+	case 1:
+		return must.NotFail(result.Get(0)).(*types.Document)
+	default:
+		return must.NotFail(types.NewDocument("$and", result))
+	}
+}
+
+func changeMetadataSource(path string, prefix []aggregations.Stage) (string, bool) {
+	if strings.HasPrefix(path, "$") {
+		return "", false
+	}
+	for i := len(prefix) - 1; i >= 0; i-- {
+		var ok bool
+		if path, ok = stages.MatchSourcePath(prefix[i], path); !ok {
+			return "", false
+		}
+	}
+	switch path {
+	case "operationType", "ns.db", "ns.coll", "documentKey._id":
+		return path, true
+	default:
+		return "", false
+	}
 }
 
 func (h *Handler) openChangeStream(connCtx, readCtx context.Context, db, name, username string,

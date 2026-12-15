@@ -456,9 +456,11 @@ or `{ enabled: false }`. `listCollections` exposes the option when enabled.
 On SQLite and PostgreSQL, pre- and post-images are disabled by default.
 Writes made without enabling the setting have no images for `whenAvailable` and `required`. Optional images return
 `null`, while required images close the stream with `NoMatchingDocument`. A
-leading `$match` can exclude an event before that check when its predicates
-on `operationType`, `ns.db`, `ns.coll`, or `documentKey._id` already reject
-the event. Predicates that need an image cannot avoid the required-image error.
+`$match` can exclude an event before that check when predicates on
+`operationType`, `ns.db`, `ns.coll`, or `documentKey._id` already reject the
+event. This also applies through `$project`, `$set`, `$addFields`, and `$unset`
+when those stages preserve the matched field or copy it to a direct alias.
+Predicates that need an image still require it.
 Use `collMod` to change the setting for future writes. Replayed events use
 the setting captured when the write committed. With `showExpandedEvents: true`,
 collection and database watches receive a `modify` event containing

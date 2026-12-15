@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Apply change-stream metadata filters before required-image errors through
+  projections, direct field aliases, and unrelated field edits.
+
 - Skip missing-required-image errors for events excluded by a leading
   change-stream match on operation type, namespace, or document key.
 

@@ -2275,19 +2275,34 @@ func TestAggregateChangeStreamRequiredImagesWithFilter(t *testing.T) {
 		name   string
 		filter bson.D
 		skip   bool
+		prefix mongo.Pipeline
 	}{
-		{"operation", bson.D{{"operationType", "insert"}}, true},
-		{"namespace", bson.D{{"ns.coll", "different"}}, true},
-		{"document key", bson.D{{"documentKey._id", "visible"}}, true},
-		{"independent conjunction", bson.D{{"documentKey._id", "visible"}, {"fullDocument.v", 1}}, true},
-		{"explicit conjunction", bson.D{{"$and", bson.A{bson.D{{"documentKey._id", "visible"}}, bson.D{{"fullDocument.v", 1}}}}}, true},
-		{"metadata disjunction", bson.D{{"$or", bson.A{bson.D{{"documentKey._id", "visible"}}, bson.D{{"operationType", "insert"}}}}}, true},
-		{"matching metadata", bson.D{{"documentKey._id", "ignored"}}, false},
-		{"image dependency", bson.D{{"fullDocument.v", 1}}, false},
-		{"mixed disjunction", bson.D{{"$or", bson.A{bson.D{{"documentKey._id", "visible"}}, bson.D{{"fullDocument.v", 1}}}}}, false},
+		{"operation", bson.D{{"operationType", "insert"}}, true, nil},
+		{"namespace", bson.D{{"ns.coll", "different"}}, true, nil},
+		{"document key", bson.D{{"documentKey._id", "visible"}}, true, nil},
+		{"independent conjunction", bson.D{{"documentKey._id", "visible"}, {"fullDocument.v", 1}}, true, nil},
+		{"explicit conjunction", bson.D{{"$and", bson.A{bson.D{{"documentKey._id", "visible"}}, bson.D{{"fullDocument.v", 1}}}}}, true, nil},
+		{"metadata disjunction", bson.D{{"$or", bson.A{bson.D{{"documentKey._id", "visible"}}, bson.D{{"operationType", "insert"}}}}}, true, nil},
+		{"matching metadata", bson.D{{"documentKey._id", "ignored"}}, false, nil},
+		{"image dependency", bson.D{{"fullDocument.v", 1}}, false, nil},
+		{"inclusion projection", bson.D{{"operationType", "insert"}}, true, mongo.Pipeline{{{"$project", bson.D{{"operationType", 1}}}}}},
+		{"exclusion projection", bson.D{{"operationType", "insert"}}, true, mongo.Pipeline{{{"$project", bson.D{{"wallTime", 0}}}}}},
+		{"alias projection", bson.D{{"kind", "insert"}}, true, mongo.Pipeline{{{"$project", bson.D{{"kind", "$operationType"}}}}}},
+		{"alias assignment", bson.D{{"kind", "insert"}}, true, mongo.Pipeline{{{"$set", bson.D{{"kind", "$operationType"}}}}}},
+		{"ancestor alias", bson.D{{"namespace.coll", "different"}}, true, mongo.Pipeline{{{"$project", bson.D{{"namespace", "$ns"}}}}}},
+		{"untouched by unset", bson.D{{"operationType", "insert"}}, true, mongo.Pipeline{{{"$unset", "wallTime"}}}},
+		{"chained aliases", bson.D{{"kind", "insert"}}, true, mongo.Pipeline{
+			{{"$project", bson.D{{"type", "$operationType"}}}},
+			{{"$addFields", bson.D{{"kind", "$type"}}}},
+		}},
+		{"removed metadata", bson.D{{"operationType", "insert"}}, false, mongo.Pipeline{{{"$unset", "operationType"}}}},
+		{"overwritten metadata", bson.D{{"operationType", "delete"}}, false, mongo.Pipeline{{{"$set", bson.D{{"operationType", "insert"}}}}}},
+		{"image alias", bson.D{{"snapshot.v", 1}}, false, mongo.Pipeline{{{"$project", bson.D{{"snapshot", "$fullDocument"}}}}}},
+		{"mixed disjunction", bson.D{{"$or", bson.A{bson.D{{"documentKey._id", "visible"}}, bson.D{{"fullDocument.v", 1}}}}}, false, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			stream, err := items.Watch(ctx, mongo.Pipeline{{{"$match", tc.filter}}}, options.ChangeStream().
+			pipeline := append(tc.prefix, bson.D{{"$match", tc.filter}})
+			stream, err := items.Watch(ctx, pipeline, options.ChangeStream().
 				SetMaxAwaitTime(60*time.Millisecond).SetFullDocument(options.Required).SetFullDocumentBeforeChange(options.Required))
 			require.NoError(t, err)
 			defer stream.Close(ctx)
