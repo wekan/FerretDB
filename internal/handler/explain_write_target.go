@@ -521,8 +521,7 @@ func mergeIndexMatchesCollation(index, requested *types.Document) bool {
 }
 
 // normalizeMergeCollation removes explicit defaults for metadata comparison.
-// Locale-dependent defaults follow the MongoDB 8.0 collation locale table:
-// https://www.mongodb.com/docs/v8.0/reference/collation-locales-defaults/
+// See “Explain a $merge target” in docs/aggregation-operations/aggregation-stages.md.
 func normalizeMergeCollation(spec *types.Document) *types.Document {
 	locale, _ := spec.Get("locale")
 	if locale == "simple" {

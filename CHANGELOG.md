@@ -297,6 +297,11 @@
 
 ### Fixed
 
+- **Keep the collation reference in the aggregation documentation.**
+  The release audit no longer flags a documentation link in the
+  `$merge` planner. The source checks and collation rules are unchanged.
+  by @xet7. Thanks to xet7.
+
 - **Preserve nested array elements in aggregation set expressions.**
   Set operations distinguish arrays from their members while deduplicating
   equal whole arrays, including across BSON numeric types.

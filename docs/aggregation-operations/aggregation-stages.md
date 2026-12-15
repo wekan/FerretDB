@@ -351,6 +351,14 @@ such as `$$NOW` remain outside the supported source expressions.
 
 [MongoDB `$documents` reference](https://www.mongodb.com/docs/manual/reference/operator/aggregation/documents/)
 
+## Explain a $merge target
+
+When planning a pipeline ending in `$merge`, `explain` compares the
+aggregation collation with the target index collation. Explicit locale
+defaults and omitted defaults compare equally. For example, `fr_CA`
+defaults to `backwards: true`, so specifying that value does not change
+the comparison. See the [MongoDB 8.0 collation locale defaults](https://www.mongodb.com/docs/v8.0/reference/collation-locales-defaults/).
+
 ## Change streams
 
 On SQLite and PostgreSQL, open a MongoDB-compatible change stream on a collection
