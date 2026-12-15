@@ -215,6 +215,13 @@ func bindLookupStage(stage, vars *types.Document) (*types.Document, error) {
 		}
 		bound = replacement
 
+	case "$fill", "$setWindowFields":
+		fields, ok := spec.(*types.Document)
+		if !ok {
+			return stage, nil
+		}
+		bound, err = bindLookupPartitionedStage(fields, vars, name == "$fill")
+
 	default:
 		return stage, nil
 	}
@@ -222,6 +229,71 @@ func bindLookupStage(stage, vars *types.Document) (*types.Document, error) {
 		return nil, err
 	}
 	return types.NewDocument(name, bound)
+}
+
+// bindLookupPartitionedStage binds partition keys and output expressions while
+// preserving sort directions, fill methods, shift offsets, and window bounds.
+func bindLookupPartitionedStage(fields, vars *types.Document, fill bool) (*types.Document, error) {
+	result := fields.DeepCopy()
+	if err := bindLookupFields(result, vars, "partitionBy"); err != nil {
+		return nil, err
+	}
+	output, _ := result.Get("output")
+	outputs, ok := output.(*types.Document)
+	if !ok {
+		return result, nil
+	}
+
+	for _, key := range outputs.Keys() {
+		value := must.NotFail(outputs.Get(key))
+		spec, ok := value.(*types.Document)
+		if !ok {
+			continue
+		}
+		if fill {
+			if err := bindLookupFields(spec, vars, "value"); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		for _, operator := range spec.Keys() {
+			switch {
+			case operator == "$shift":
+				config := must.NotFail(spec.Get(operator))
+				if shift, ok := config.(*types.Document); ok {
+					if err := bindLookupFields(shift, vars, "output"); err != nil {
+						return nil, err
+					}
+					if fallback, err := shift.Get("default"); err == nil {
+						if _, err := operators.EvaluateConstant(fallback, types.MakeDocument(0)); err != nil {
+							return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrFailedToParse,
+								"$shift default expression must yield a constant value", "$setWindowFields (stage)")
+						}
+					}
+				}
+			case isAccumulatorWindowOperator(operator) && operator != "$count":
+				if err := bindLookupFields(spec, vars, operator); err != nil {
+					return nil, err
+				}
+			}
+		}
+	}
+	return result, nil
+}
+
+func bindLookupFields(doc, vars *types.Document, keys ...string) error {
+	for _, key := range keys {
+		value, err := doc.Get(key)
+		if err != nil {
+			continue
+		}
+		bound, err := operators.BindLookupExpression(value, vars)
+		if err != nil {
+			return err
+		}
+		doc.Set(key, bound)
+	}
+	return nil
 }
 
 // bindLookupFilter rewrites expressions in query predicates without touching

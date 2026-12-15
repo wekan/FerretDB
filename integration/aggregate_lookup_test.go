@@ -242,6 +242,32 @@ func TestAggregateLookupPipelineExpressions(t *testing.T) {
 			want: []bson.M{{"label": "$available", "total": int32(8), "matches": true}},
 		},
 		{
+			name: "FillAndWindow",
+			pipeline: bson.A{
+				bson.M{"$fill": bson.M{
+					"partitionBy": "$$label",
+					"output":      bson.M{"requested": bson.M{"value": "$$required"}},
+				}},
+				bson.M{"$setWindowFields": bson.M{
+					"partitionBy": "$$label",
+					"sortBy":      bson.M{"_id": 1},
+					"output": bson.M{
+						"running": bson.M{"$sum": "$$required", "window": bson.M{"documents": bson.A{"unbounded", "current"}}},
+						"next": bson.M{"$shift": bson.M{
+							"output": bson.M{"$add": bson.A{"$available", "$$required"}},
+							"by":     1, "default": "end",
+						}},
+					},
+				}},
+				bson.M{"$sort": bson.M{"_id": 1}},
+				bson.M{"$project": bson.M{"_id": 0, "requested": 1, "running": 1, "next": 1}},
+			},
+			want: []bson.M{
+				{"requested": int32(4), "running": int32(4), "next": int32(12)},
+				{"requested": int32(4), "running": int32(8), "next": "end"},
+			},
+		},
+		{
 			name:     "SortByCount",
 			pipeline: bson.A{bson.M{"$sortByCount": "$$label"}},
 			want:     []bson.M{{"_id": "$available", "count": int32(2)}},
@@ -259,4 +285,15 @@ func TestAggregateLookupPipelineExpressions(t *testing.T) {
 			require.Equal(t, tc.want, rows[0].Matches)
 		})
 	}
+	t.Run("ShiftDefaultMustBeConstant", func(t *testing.T) {
+		_, err := orders.Aggregate(ctx, bson.A{bson.M{"$lookup": bson.M{
+			"from": stock.Name(), "as": "matches", "let": bson.M{"fallback": "$needed"},
+			"pipeline": bson.A{bson.M{"$setWindowFields": bson.M{
+				"sortBy": bson.M{"_id": 1},
+				"output": bson.M{"next": bson.M{"$shift": bson.M{"output": "$available", "by": 1, "default": "$$fallback"}}},
+			}}},
+		}}})
+		require.ErrorContains(t, err, "must yield a constant value")
+	})
+
 }

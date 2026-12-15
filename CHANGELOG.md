@@ -6,6 +6,10 @@
 
 ### New Features 🎉
 
+- **Bind outer values in `$fill` and `$setWindowFields`.** Use correlated
+  `$lookup` variables in partition, fill value, and window output expressions.
+  by @xet7. Thanks to xet7.
+
 - **Use correlated variables when shaping `$lookup` results.** Bind outer
   values in projection, field assignment, grouping, and root replacement.
   by @xet7. Thanks to xet7.

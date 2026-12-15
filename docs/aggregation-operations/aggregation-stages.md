@@ -269,6 +269,12 @@ Correlated bindings apply to expressions in `$match`, `$project`,
 options of `$geoNear`. For example, use
 `$project: { available: 1, requested: "$$required" }` to return the foreign
 document's available quantity alongside the quantity from the outer document.
+`$fill` supports bindings in `partitionBy` and `output.<field>.value`.
+`$setWindowFields` supports bindings in `partitionBy`, accumulator inputs,
+and `$shift` output expressions. A `$shift` default must be constant. For example, an outer binding
+named `required` can supply a fill value in
+`{ $fill: { output: { requested: { value: "$$required" } } } }`.
+
 Nested foreign collection stages and collectionless pipelines remain pending.
 FerretDB loads the foreign collection into memory and runs the pipeline
 for each outer document.
