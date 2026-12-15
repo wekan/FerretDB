@@ -13,6 +13,7 @@ require (
 	github.com/SAP/go-hdb v1.23.2
 	github.com/alecthomas/kong v1.17.0
 	github.com/arl/statsviz v0.8.2
+	github.com/cockroachdb/apd/v3 v3.2.3
 	github.com/dop251/goja v0.0.0-20261021140635-64adc8bb4d51
 	github.com/duckdb/duckdb-go/v2 v2.20001.0
 	github.com/go-regexp/pcre2 v0.1.0

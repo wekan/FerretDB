@@ -747,3 +747,55 @@ func TestAggregateDecimalConversions(t *testing.T) {
 		})
 	}
 }
+
+// TestAggregateDecimalArithmetic checks decimal promotion and result precision.
+func TestAggregateDecimalArithmetic(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	decimal := func(s string) primitive.Decimal128 {
+		d, err := primitive.ParseDecimal128(s)
+		require.NoError(t, err)
+		return d
+	}
+	_, err := collection.InsertOne(ctx, bson.D{{"_id", "doc"}, {"price", decimal("1.20")}})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name, op string
+		args     bson.A
+		want     any
+		code     int32
+	}{
+		{name: "Add", op: "$add", args: bson.A{"$price", decimal("0.03"), int32(2)}, want: decimal("3.23")},
+		{name: "PromoteDouble", op: "$add", args: bson.A{0.1, 0.2, decimal("0.01")}, want: decimal("0.310000000000000")},
+		{name: "Subtract", op: "$subtract", args: bson.A{"$price", decimal("0.03")}, want: decimal("1.17")},
+		{name: "Multiply", op: "$multiply", args: bson.A{int32(2), "$price", decimal("0.30")}, want: decimal("0.7200")},
+		{name: "ExactDivide", op: "$divide", args: bson.A{decimal("1"), int32(2)}, want: decimal("0.5")},
+		{name: "InexactDivide", op: "$divide", args: bson.A{decimal("1"), int32(3)}, want: decimal("0.3333333333333333333333333333333333")},
+		{name: "DivideByZero", op: "$divide", args: bson.A{"$price", decimal("-0.00")}, code: 2},
+		{name: "Overflow", op: "$multiply", args: bson.A{decimal("9.99E+6144"), int32(10)}, want: decimal("Infinity")},
+		{name: "Underflow", op: "$divide", args: bson.A{decimal("1E-6176"), int32(10)}, want: decimal("0E-6176")},
+		{name: "InfinityCancellation", op: "$subtract", args: bson.A{decimal("Infinity"), decimal("Infinity")}, want: decimal("NaN")},
+		{name: "DateAdd", op: "$add", args: bson.A{primitive.DateTime(1000), decimal("2.5")}, want: primitive.DateTime(1002)},
+		{name: "DateLast", op: "$add", args: bson.A{decimal("2.5"), int32(1), primitive.DateTime(1000)}, want: primitive.DateTime(1004)},
+		{name: "DateSubtract", op: "$subtract", args: bson.A{primitive.DateTime(1000), decimal("2.5")}, want: primitive.DateTime(998)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cursor, err := collection.Aggregate(ctx, bson.A{
+				bson.D{{"$project", bson.D{{"_id", 0}, {"result", bson.D{{tc.op, tc.args}}}}}},
+			})
+			var res []bson.D
+			if err == nil {
+				err = cursor.All(ctx, &res)
+			}
+			if tc.code != 0 {
+				var cmdErr mongo.CommandError
+				require.ErrorAs(t, err, &cmdErr)
+				require.Equal(t, tc.code, cmdErr.Code)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, []bson.D{{{"result", tc.want}}}, res)
+		})
+	}
+}

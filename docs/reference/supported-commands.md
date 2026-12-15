@@ -417,8 +417,8 @@ before any document matches.
 | `$accumulator`            | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1467) |
 | `$acos`                   | ✅     | Computes arccosine for inputs from -1 through 1. |
 | `$acosh`                  | ✅     | Computes the inverse hyperbolic cosine for inputs of at least 1. |
-| `$add` (arithmetic)       | ✅     | Adds numeric operands in order, promoting the running total to double when it encounters a double or overflows int64. |
-| `$add` (date)             | ✅     | Adds numeric millisecond offsets to one date. Fractional offsets round in evaluation order. Duplicate dates or a date overflow raise an error. |
+| `$add` (arithmetic)       | ✅     | Adds numeric operands in order, promoting the running total to double when it encounters a double or overflows int64. A Decimal128 operand promotes the running total to Decimal128. |
+| `$add` (date)             | ✅     | Adds numeric millisecond offsets to one date. Fractional offsets round in evaluation order. Decimal128 offsets round ties to even. Duplicate dates or a date overflow raise an error. |
 | `$addToSet`               | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1468) |
 | `$allElementsTrue`        | ✅     | Supported |
 | `$and`                    | ✅     | Supported |
@@ -464,7 +464,7 @@ before any document matches.
 | `$degreesToRadians`       | ✅     | Supported |
 | `$denseRank`              | ✅     | In `$setWindowFields`. Requires one sort field and an empty argument object. Equal rank keys tie without gaps. Dotted rank inputs use aggregation field path traversal. |
 | `$derivative`             | ✅️     | In `$setWindowFields` |
-| `$divide`                 | ✅     | Supported |
+| `$divide`                 | ✅     | Returns Decimal128 when either operand is Decimal128. A zero divisor raises an error. |
 | `$documentNumber`         | ✅     | In `$setWindowFields`. Requires one sort field and an empty argument object. Counts rows from one, including tied rows. |
 | `$eq`                     | ✅     | Added in FerretDB v1 |
 | `$exp`                    | ✅     | Supported |
@@ -514,7 +514,7 @@ before any document matches.
 | `$minute`                 | ✅     | Supported |
 | `$mod`                    | ✅     | Returns the remainder using the widest input numeric type. A zero divisor or nonnumeric operand raises an error. |
 | `$month`                  | ✅     | Supported |
-| `$multiply`               | ✅     | Multiplies numeric operands. An empty operand list returns one. Integer overflow promotes the result to double. |
+| `$multiply`               | ✅     | Multiplies numeric operands, promoting to Decimal128 when encountered. An empty operand list returns one. Integer overflow promotes the result to double. |
 | `$ne`                     | ✅     | Added in FerretDB v1 |
 | `$not`                    | ✅     | Supported |
 | `$objectToArray`          | ✅     | Added in FerretDB v1 |
@@ -557,8 +557,8 @@ before any document matches.
 | `$substr`                 | ✅     | Alias for `$substrBytes`. |
 | `$substrBytes`            | ✅     | Coerces supported inputs to strings. Numeric bounds truncate toward zero. A negative length takes the rest of the string. The start and end offsets cannot point to UTF-8 continuation bytes. |
 | `$substrCP`               | ✅     | Coerces supported inputs to strings. Start and length must be nonnegative integral 32-bit values. Preserves input bytes and checks the code-point boundaries it traverses. |
-| `$subtract` (arithmetic)  | ✅     | Subtracts the second number from the first. Integer overflow promotes the result to double. |
-| `$subtract` (date)        | ✅     | Subtracts two dates to return an int64 millisecond difference, which wraps if out of range. Subtracting a rounded millisecond offset returns a date or raises an overflow error. |
+| `$subtract` (arithmetic)  | ✅     | Subtracts the second number from the first, returning Decimal128 if either operand is Decimal128. Integer overflow promotes the result to double. |
+| `$subtract` (date)        | ✅     | Subtracts two dates to return an int64 millisecond difference, which wraps if out of range. Subtracting a rounded millisecond offset returns a date or raises an overflow error. Decimal128 offsets round ties to even. |
 | `$sum` (accumulator)      | ✅     | Sums numeric operands with compensation for double inputs. Nonnumeric operands, including arrays, are ignored. |
 | `$sum` (operator)         | ✅     | Sums numeric operands with compensation for double inputs. A single operand that evaluates to an array contributes its numeric elements. |
 | `$switch`                 | ✅     | Supported |

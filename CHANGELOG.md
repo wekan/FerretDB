@@ -6,6 +6,12 @@
 
 ### Added
 
+- **Support Decimal128 in basic aggregation arithmetic.**
+  `$add`, `$subtract`, `$multiply`, and `$divide` preserve Decimal128
+  results. Decimal date offsets round to the nearest millisecond with
+  ties to even.
+  by @xet7. Thanks to xet7.
+
 - **Convert BSON Decimal128 values in aggregation expressions.**
   `$toDecimal` and `$convert` accept strings, numbers, booleans, and dates.
   Decimal inputs can also convert to integers, doubles, booleans, and

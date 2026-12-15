@@ -19,6 +19,8 @@ import (
 	"math"
 	"time"
 
+	"github.com/cockroachdb/apd/v3"
+
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -70,7 +72,8 @@ func newAdd(args ...any) (Operator, error) {
 func (o *add) Process(doc *types.Document) (any, error) {
 	var integerTotal int64
 	var doubleTotal float64
-	var hasDate, hasLong, useDouble bool
+	var decimalTotal types.Decimal128
+	var hasDate, hasLong, useDouble, useDecimal bool
 	for _, arg := range o.args {
 		v, err := evaluateExpression(arg, doc)
 		if err != nil {
@@ -84,7 +87,12 @@ func (o *add) Process(doc *types.Document) (any, error) {
 			if hasDate {
 				return nil, handlererrors.NewCommandErrorMsg(16612, "only one date allowed in an $add expression")
 			}
-			if useDouble {
+			if useDecimal {
+				integerTotal, err = roundedDateMilliseconds(decimalTotal)
+				if err != nil {
+					return nil, err
+				}
+			} else if useDouble {
 				integerTotal, err = roundedDateMilliseconds(doubleTotal)
 				if err != nil {
 					return nil, err
@@ -93,7 +101,8 @@ func (o *add) Process(doc *types.Document) (any, error) {
 			hasDate = true
 			v = date.UnixMilli()
 		}
-		if !numberValue(v) {
+		_, decimal := v.(types.Decimal128)
+		if !decimal && !numberValue(v) {
 			return nil, handlererrors.NewCommandErrorMsgWithArgument(
 				handlererrors.ErrTypeMismatch,
 				fmt.Sprintf("$add only supports numeric or date types, not %s", handlerparams.AliasFromType(v)),
@@ -110,6 +119,22 @@ func (o *add) Process(doc *types.Document) (any, error) {
 			if !ok {
 				return nil, handlererrors.NewCommandErrorMsg(15, "date overflow")
 			}
+			continue
+		}
+
+		if useDecimal || decimal {
+			var prior any = decimalTotal
+			if !useDecimal {
+				prior = integerTotal
+				if useDouble {
+					prior = doubleTotal
+				}
+			}
+			decimalTotal, err = decimalArithmetic((*apd.Context).Add, prior, v)
+			if err != nil {
+				return nil, err
+			}
+			useDecimal = true
 			continue
 		}
 
@@ -135,6 +160,8 @@ func (o *add) Process(doc *types.Document) (any, error) {
 	switch {
 	case hasDate:
 		return time.UnixMilli(integerTotal).UTC(), nil
+	case useDecimal:
+		return decimalTotal, nil
 	case useDouble:
 		return doubleTotal, nil
 	case hasLong:
@@ -188,16 +215,22 @@ func (o *subtract) Process(doc *types.Document) (any, error) {
 		case time.Time:
 			// Date-to-date differences use a signed 64-bit duration.
 			return date.UnixMilli() - rhs.UnixMilli(), nil
-		case int32, int64, float64:
+		case int32, int64, float64, types.Decimal128:
 			return subtractDateMilliseconds(date, rhs)
 		}
 	}
-	if !numberValue(first) || !numberValue(second) {
+	_, leftDecimal := first.(types.Decimal128)
+	_, rightDecimal := second.(types.Decimal128)
+	if !leftDecimal && !numberValue(first) || !rightDecimal && !numberValue(second) {
 		return nil, handlererrors.NewCommandErrorMsgWithArgument(
 			handlererrors.ErrTypeMismatch,
 			fmt.Sprintf("can't $subtract %s from %s", handlerparams.AliasFromType(second), handlerparams.AliasFromType(first)),
 			"$subtract",
 		)
+	}
+
+	if leftDecimal || rightDecimal {
+		return decimalArithmetic((*apd.Context).Sub, first, second)
 	}
 
 	_, leftFloat := first.(float64)
@@ -227,6 +260,9 @@ func subtractDateMilliseconds(date time.Time, value any) (time.Time, error) {
 }
 
 func roundedDateMilliseconds(value any) (int64, error) {
+	if d, ok := value.(types.Decimal128); ok {
+		return roundedDecimalMilliseconds(d)
+	}
 	if n, ok := value.(float64); ok {
 		value = math.Round(n)
 	}
@@ -251,7 +287,8 @@ func newMultiply(args ...any) (Operator, error) {
 func (o *multiply) Process(doc *types.Document) (any, error) {
 	integerProduct := int64(1)
 	doubleProduct := 1.0
-	var useDouble, hasLong bool
+	var decimalProduct types.Decimal128
+	var useDouble, hasLong, useDecimal bool
 	for _, arg := range o.args {
 		v, err := evaluateExpression(arg, doc)
 		if err != nil {
@@ -260,12 +297,29 @@ func (o *multiply) Process(doc *types.Document) (any, error) {
 		if isNullValue(v) {
 			return types.Null, nil
 		}
-		if !numberValue(v) {
+		_, decimal := v.(types.Decimal128)
+		if !decimal && !numberValue(v) {
 			return nil, handlererrors.NewCommandErrorMsgWithArgument(
 				handlererrors.ErrTypeMismatch,
 				fmt.Sprintf("$multiply only supports numeric types, not %s", handlerparams.AliasFromType(v)),
 				"$multiply",
 			)
+		}
+
+		if useDecimal || decimal {
+			var prior any = decimalProduct
+			if !useDecimal {
+				prior = integerProduct
+				if useDouble {
+					prior = doubleProduct
+				}
+			}
+			decimalProduct, err = decimalArithmetic((*apd.Context).Mul, prior, v)
+			if err != nil {
+				return nil, err
+			}
+			useDecimal = true
+			continue
 		}
 
 		// Track the double product from the start. Converting only when the
@@ -285,6 +339,9 @@ func (o *multiply) Process(doc *types.Document) (any, error) {
 			useDouble = true
 		}
 		integerProduct = product
+	}
+	if useDecimal {
+		return decimalProduct, nil
 	}
 	if useDouble {
 		return doubleProduct, nil
@@ -329,7 +386,9 @@ func (o *divide) Process(doc *types.Document) (any, error) {
 		return types.Null, nil
 	}
 
-	if !numberValue(first) || !numberValue(second) {
+	_, leftDecimal := first.(types.Decimal128)
+	right, rightDecimal := second.(types.Decimal128)
+	if !leftDecimal && !numberValue(first) || !rightDecimal && !numberValue(second) {
 		return nil, handlererrors.NewCommandErrorMsgWithArgument(
 			handlererrors.ErrTypeMismatch,
 			fmt.Sprintf("$divide only supports numeric types, not %s and %s", handlerparams.AliasFromType(first), handlerparams.AliasFromType(second)),
@@ -337,8 +396,7 @@ func (o *divide) Process(doc *types.Document) (any, error) {
 		)
 	}
 
-	divisor := toFloat64(second)
-	if divisor == 0 {
+	if rightDecimal && decimalZero(right) || !rightDecimal && toFloat64(second) == 0 {
 		return nil, handlererrors.NewCommandErrorMsgWithArgument(
 			handlererrors.ErrBadValue,
 			"can't $divide by zero",
@@ -346,7 +404,11 @@ func (o *divide) Process(doc *types.Document) (any, error) {
 		)
 	}
 
-	return toFloat64(first) / divisor, nil
+	if leftDecimal || rightDecimal {
+		return decimalArithmetic((*apd.Context).Quo, first, second)
+	}
+
+	return toFloat64(first) / toFloat64(second), nil
 }
 
 // mod represents `$mod` operator.
