@@ -6,6 +6,11 @@
 
 ### New Features 🎉
 
+- **Report implicit read and write concerns.** The `getDefaultRWConcern`
+  command reports local reads and single-backend write acknowledgement
+  to clients that inspect the default read concern.
+  by @xet7. Thanks to xet7.
+
 - **Preserve change stream history across database drops.** SQLite and
   PostgreSQL emit collection drops, the database drop, and invalidation.
   Retain the terminal events for replay and accept `startAfter` on the next

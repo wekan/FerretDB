@@ -435,6 +435,49 @@ func TestCommandsAdministrationCollectionUUID(t *testing.T) {
 	require.Equal(t, uuid, collUUID)
 }
 
+func TestCommandsAdministrationGetDefaultRWConcern(t *testing.T) {
+	t.Parallel()
+	env := setup.SetupWithOpts(t, nil)
+	db := env.Collection.Database()
+	admin := db.Client().Database("admin")
+	if setup.IsMongoDB(t) {
+		requireChangeStreamTopology(t, env.Ctx, db)
+	}
+
+	for _, inMemory := range []bool{false, true} {
+		cmd := bson.D{{"getDefaultRWConcern", 1}}
+		if inMemory {
+			cmd = append(cmd, bson.E{Key: "inMemory", Value: true})
+		}
+		var reply bson.M
+		require.NoError(t, admin.RunCommand(env.Ctx, cmd).Decode(&reply))
+		require.Equal(t, bson.M{"level": "local"}, reply["defaultReadConcern"])
+		w := any(int32(1))
+		if setup.IsMongoDB(t) {
+			w = "majority"
+		} else {
+			require.NotContains(t, reply, "operationTime")
+		}
+		require.Equal(t, bson.M{"w": w, "wtimeout": int32(0)}, reply["defaultWriteConcern"])
+		require.Equal(t, "implicit", reply["defaultReadConcernSource"])
+		require.Equal(t, "implicit", reply["defaultWriteConcernSource"])
+		if inMemory {
+			require.Equal(t, true, reply["inMemory"])
+		} else {
+			require.NotContains(t, reply, "inMemory")
+		}
+	}
+
+	var commandError mongo.CommandError
+	err := admin.RunCommand(env.Ctx, bson.D{{"getDefaultRWConcern", 1}, {"inMemory", "yes"}}).Err()
+	require.ErrorAs(t, err, &commandError)
+	require.EqualValues(t, 14, commandError.Code)
+
+	err = db.RunCommand(env.Ctx, bson.D{{"getDefaultRWConcern", 1}}).Err()
+	require.ErrorAs(t, err, &commandError)
+	require.EqualValues(t, 13, commandError.Code)
+}
+
 func TestCommandsAdministrationGetParameter(t *testing.T) {
 	t.Parallel()
 	s := setup.SetupWithOpts(t, &setup.SetupOpts{

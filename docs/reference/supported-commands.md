@@ -667,9 +667,9 @@ Related [issue](https://github.com/FerretDB/FerretDB/issues/1917).
 | `fsyncUnlock`                     |                                |                           | ❌     |                                                           |
 |                                   | `lock`                         |                           | ⚠️     |                                                           |
 |                                   | `comment`                      |                           | ⚠️     |                                                           |
-| `getDefaultRWConcern`             |                                |                           | ❌     |                                                           |
-|                                   | `inMemory`                     |                           | ⚠️     |                                                           |
-|                                   | `comment`                      |                           | ⚠️     |                                                           |
+| `getDefaultRWConcern`             |                                |                           | ✅     | Reports implicit local reads and single-backend write acknowledgement on `admin`. |
+|                                   | `inMemory`                     |                           | ✅     | The defaults are fixed. |
+|                                   | `comment`                      |                           | ⚠️     | Ignored                                                   |
 | `getClusterParameter`             |                                |                           | ❌     |                                                           |
 | `getParameter`                    |                                |                           | ❌     |                                                           |
 |                                   | `comment`                      |                           | ⚠️     |                                                           |

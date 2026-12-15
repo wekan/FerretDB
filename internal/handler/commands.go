@@ -168,6 +168,10 @@ func (h *Handler) initCommands() {
 			Handler: h.MsgGetCmdLineOpts,
 			Help:    "Returns a summary of all runtime and configuration options.",
 		},
+		"getDefaultRWConcern": {
+			Handler: h.MsgGetDefaultRWConcern,
+			Help:    "Returns the implicit default read and write concerns.",
+		},
 		"getFreeMonitoringStatus": {
 			Handler: h.MsgGetFreeMonitoringStatus,
 			Help:    "Returns a status of the free monitoring.",
