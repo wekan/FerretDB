@@ -6,6 +6,11 @@
 
 ### New Features 🎉
 
+- **Read BSON vectors and expose vector search scores.** Accept float32,
+  int8 and packed-bit BSON vectors in local searches and return normalized
+  cosine scores through `$meta: "vectorSearchScore"`.
+  by @xet7. Thanks to xet7.
+
 - **Describe array changes in collection change streams.** Report indexed
   edits, appends, prefix truncations and ambiguous paths in update events.
   by @xet7. Thanks to xet7.

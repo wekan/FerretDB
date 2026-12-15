@@ -22,15 +22,27 @@ db.items.aggregate([
 FerretDB scans the collection and ranks matching embeddings by cosine similarity
 in the shared aggregation engine. This works independently of the storage
 engine or installed extensions. Ranking retains up to `limit` documents in
-memory and scans every eligible document. Numeric arrays must have the same size
-as the query vector, with 1 to 4,096 dimensions. Missing, invalid and
-zero-length or zero-magnitude stored vectors are skipped. A filter applies
-before ranking. Later pipeline stages operate on the ranked results.
+memory and scans every eligible document. Query and stored embeddings can be
+numeric arrays or BSON binary subtype 9 with float32, int8, or packed-bit
+elements. Embeddings must have the same size as the query vector, with 1 to
+4,096 dimensions. Missing, invalid, empty, and zero-magnitude stored vectors
+are skipped. A filter applies before ranking. Later pipeline stages operate on
+the ranked results. See the [BSON vector specification](https://specifications.readthedocs.io/en/latest/bson-binary-vector/bson-binary-vector/).
+
+To return the score, use `$meta` in an aggregation expression after
+`$vectorSearch`. For example, append this stage to return only the document ID
+and score.
+
+```javascript
+{ $project: { _id: 1, score: { $meta: "vectorSearchScore" } } }
+```
+
+The score is `(1 + cosineSimilarity) / 2` and ranges from 0 to 1.
+It stays in aggregation metadata until the pipeline requests it.
 
 An approximate request with `numCandidates` also uses exact ranking. The optional
 `index` field is accepted for query compatibility and has no effect on ranking.
-Atlas Search index management, BSON binary vectors, other similarity metrics and
-`$meta: "vectorSearchScore"` are outside the local stage's supported features.
+Search index management and additional similarity metrics remain pending.
 
 ## Tenant-scoped search in Meteor 3
 

@@ -17,6 +17,7 @@ package stages
 import (
 	"container/heap"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"math"
@@ -66,7 +67,7 @@ func newVectorSearch(stage *types.Document) (aggregations.Stage, error) {
 	queryValue, _ := spec.Get("queryVector")
 	query := unitVector(queryValue, 0)
 	if query == nil {
-		return nil, vectorSearchError("queryVector must be a non-zero array of 1 to 4096 finite numbers")
+		return nil, vectorSearchError("queryVector must be a non-zero array or BSON vector of 1 to 4096 finite numbers")
 	}
 	limitValue, _ := spec.Get("limit")
 	limit, err := handlerparams.GetWholeNumberParam(limitValue)
@@ -107,29 +108,17 @@ func newVectorSearch(stage *types.Document) (aggregations.Stage, error) {
 
 // unitVector normalizes an embedding without overflowing on large coordinates.
 func unitVector(value any, dimensions int) []float64 {
-	a, ok := value.(*types.Array)
-	if !ok || a.Len() == 0 || a.Len() > 4096 || (dimensions != 0 && a.Len() != dimensions) {
+	vec := vectorComponents(value, dimensions)
+	if len(vec) == 0 {
 		return nil
 	}
 
-	vec := make([]float64, a.Len())
 	var scale float64
-	for i := range vec {
-		value, _ := a.Get(i)
-		switch n := value.(type) {
-		case float64:
-			vec[i] = n
-		case int32:
-			vec[i] = float64(n)
-		case int64:
-			vec[i] = float64(n)
-		default:
+	for _, component := range vec {
+		if math.IsInf(component, 0) || math.IsNaN(component) {
 			return nil
 		}
-		if math.IsInf(vec[i], 0) || math.IsNaN(vec[i]) {
-			return nil
-		}
-		scale = max(scale, math.Abs(vec[i]))
+		scale = max(scale, math.Abs(component))
 	}
 	if scale == 0 {
 		return nil
@@ -145,6 +134,71 @@ func unitVector(value any, dimensions int) []float64 {
 		vec[i] /= magnitude
 	}
 	return vec
+}
+
+const maxVectorDimensions = 4096
+
+// vectorComponents decodes numeric arrays and BSON binary subtype 9 vectors.
+func vectorComponents(value any, dimensions int) []float64 {
+	validLength := func(n int) bool {
+		return n > 0 && n <= maxVectorDimensions && (dimensions == 0 || n == dimensions)
+	}
+	switch value := value.(type) {
+	case *types.Array:
+		if !validLength(value.Len()) {
+			return nil
+		}
+		vec := make([]float64, value.Len())
+		for i := range vec {
+			component, _ := value.Get(i)
+			switch n := component.(type) {
+			case float64:
+				vec[i] = n
+			case int32:
+				vec[i] = float64(n)
+			case int64:
+				vec[i] = float64(n)
+			default:
+				return nil
+			}
+		}
+		return vec
+	case types.Binary:
+		if value.Subtype != types.BinaryVector || len(value.B) < 3 {
+			return nil
+		}
+		dtype, padding, payload := value.B[0], int(value.B[1]), value.B[2:]
+		switch dtype {
+		case 0x03: // int8
+			if padding != 0 || !validLength(len(payload)) {
+				return nil
+			}
+			vec := make([]float64, len(payload))
+			for i, n := range payload {
+				vec[i] = float64(int8(n))
+			}
+			return vec
+		case 0x27: // float32
+			if padding != 0 || len(payload)%4 != 0 || !validLength(len(payload)/4) {
+				return nil
+			}
+			vec := make([]float64, len(payload)/4)
+			for i := range vec {
+				vec[i] = float64(math.Float32frombits(binary.LittleEndian.Uint32(payload[i*4:])))
+			}
+			return vec
+		case 0x10: // packed bits, most significant bit first
+			if padding > 7 || len(payload) > maxVectorDimensions/8 || !validLength(len(payload)*8-padding) {
+				return nil
+			}
+			vec := make([]float64, len(payload)*8-padding)
+			for i := range vec {
+				vec[i] = float64((payload[i/8] >> (7 - i%8)) & 1)
+			}
+			return vec
+		}
+	}
+	return nil
 }
 
 type vectorHit struct {
@@ -219,7 +273,9 @@ func (s *vectorSearch) Process(ctx context.Context, iter types.DocumentsIterator
 
 	docs := make([]*types.Document, len(best))
 	for i := len(docs) - 1; i >= 0; i-- {
-		docs[i] = heap.Pop(&best).(vectorHit).doc
+		hit := heap.Pop(&best).(vectorHit)
+		docs[i] = hit.doc.DeepCopy()
+		docs[i].SetVectorSearchScore((1 + min(1, max(-1, hit.score))) / 2)
 	}
 	result := iterator.Values(iterator.ForSlice(docs))
 	closer.Add(result)

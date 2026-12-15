@@ -15,12 +15,14 @@ func _() {
 	_ = x[BinaryUUID-4]
 	_ = x[BinaryMD5-5]
 	_ = x[BinaryEncrypted-6]
+	_ = x[BinaryVector-9]
 	_ = x[BinaryUser-128]
 }
 
 const (
 	_BinarySubtype_name_0 = "genericfunctiongeneric-olduuid-olduuidmd5encrypted"
-	_BinarySubtype_name_1 = "user"
+	_BinarySubtype_name_1 = "vector"
+	_BinarySubtype_name_2 = "user"
 )
 
 var (
@@ -31,8 +33,10 @@ func (i BinarySubtype) String() string {
 	switch {
 	case i <= 6:
 		return _BinarySubtype_name_0[_BinarySubtype_index_0[i]:_BinarySubtype_index_0[i+1]]
-	case i == 128:
+	case i == 9:
 		return _BinarySubtype_name_1
+	case i == 128:
+		return _BinarySubtype_name_2
 	default:
 		return "BinarySubtype(" + strconv.FormatInt(int64(i), 10) + ")"
 	}

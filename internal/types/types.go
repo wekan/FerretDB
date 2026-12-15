@@ -135,9 +135,11 @@ func deepCopy(value any) any {
 		}
 
 		return &Document{
-			fields:   fields,
-			keys:     maps.Clone(value.keys),
-			recordID: value.recordID,
+			fields:               fields,
+			keys:                 maps.Clone(value.keys),
+			recordID:             value.recordID,
+			vectorSearchScore:    value.vectorSearchScore,
+			hasVectorSearchScore: value.hasVectorSearchScore,
 		}
 
 	case *Array:

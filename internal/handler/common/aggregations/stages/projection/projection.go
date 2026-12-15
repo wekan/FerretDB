@@ -163,7 +163,10 @@ func ValidateProjection(projection *types.Document) (*types.Document, bool, erro
 				return nil, false, err
 			}
 
-			_, err = op.Process(must.NotFail(types.NewDocument("key", "value")))
+			sample := must.NotFail(types.NewDocument("key", "value"))
+			// The validation sample must supply metadata for expressions that read it.
+			sample.SetVectorSearchScore(0.5)
+			_, err = op.Process(sample)
 			if err = processOperatorError(err); err != nil {
 				return nil, false, err
 			}
@@ -238,9 +241,9 @@ func ValidateProjection(projection *types.Document) (*types.Document, bool, erro
 
 // ProjectDocument applies projection to the copy of the document.
 func ProjectDocument(doc, projection *types.Document, inclusion bool) (*types.Document, error) {
-	projected, err := types.NewDocument("_id", must.NotFail(doc.Get("_id")))
-	if err != nil {
-		return nil, err
+	projected := types.MakeDocument(projection.Len() + 1)
+	if id, err := doc.Get("_id"); err == nil {
+		projected.Set("_id", id)
 	}
 
 	if projection.Has("_id") {
@@ -250,9 +253,6 @@ func ProjectDocument(doc, projection *types.Document, inclusion bool) (*types.Do
 
 		switch idValue := idValue.(type) {
 		case *types.Document: // field: { $elemMatch: { field2: value }}
-			var op operators.Operator
-			var value any
-
 			if !operators.IsOperator(idValue) {
 				projected.Set("_id", idValue)
 				set = true
@@ -260,12 +260,12 @@ func ProjectDocument(doc, projection *types.Document, inclusion bool) (*types.Do
 				break
 			}
 
-			op, err = operators.NewOperator(idValue)
+			op, err := operators.NewOperator(idValue)
 			if err != nil {
 				return nil, processOperatorError(err)
 			}
 
-			value, err = op.Process(doc)
+			value, err := op.Process(doc)
 			if err != nil {
 				return nil, err
 			}
@@ -299,6 +299,10 @@ func ProjectDocument(doc, projection *types.Document, inclusion bool) (*types.Do
 
 	for _, key := range projectedWithoutID.Keys() {
 		projected.Set(key, must.NotFail(projectedWithoutID.Get(key)))
+	}
+
+	if score, ok := doc.VectorSearchScore(); ok {
+		projected.SetVectorSearchScore(score)
 	}
 
 	return projected, nil

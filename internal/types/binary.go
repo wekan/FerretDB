@@ -43,6 +43,9 @@ const (
 	// BinaryEncrypted represents a Encrypted BSON value.
 	BinaryEncrypted = BinarySubtype(0x06) // encrypted
 
+	// BinaryVector represents a BSON vector.
+	BinaryVector = BinarySubtype(0x09) // vector
+
 	// BinaryUser represents a  User defined.
 	BinaryUser = BinarySubtype(0x80) // user
 )

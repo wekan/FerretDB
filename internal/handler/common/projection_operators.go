@@ -47,7 +47,7 @@ var metaNotImplemented = map[string]string{
 	"sortKey":           "sort keys are internal to the query plan",
 	"searchScore":       "it belongs to Atlas Search",
 	"searchHighlights":  "it belongs to Atlas Search",
-	"vectorSearchScore": "it belongs to Atlas Vector Search",
+	"vectorSearchScore": "it is available in aggregation after $vectorSearch",
 }
 
 // projectionOperator reports which of the supported operators the projection

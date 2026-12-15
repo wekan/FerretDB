@@ -41,10 +41,23 @@ type document interface {
 // that is not a field and can't be accessed by most methods.
 // It is used to locate the document in the backend.
 type Document struct {
-	keys     map[string]int
-	fields   []field
-	frozen   bool
-	recordID int64
+	keys                 map[string]int
+	fields               []field
+	recordID             int64
+	vectorSearchScore    float64
+	frozen               bool
+	hasVectorSearchScore bool
+}
+
+// VectorSearchScore returns metadata attached by a vector search stage.
+func (d *Document) VectorSearchScore() (float64, bool) {
+	return d.vectorSearchScore, d.hasVectorSearchScore
+}
+
+// SetVectorSearchScore attaches transient metadata without adding a BSON field.
+func (d *Document) SetVectorSearchScore(score float64) {
+	d.checkFrozen()
+	d.vectorSearchScore, d.hasVectorSearchScore = score, true
 }
 
 // field represents a field in the document.
@@ -175,7 +188,7 @@ func (d *Document) checkFrozen() {
 }
 
 // DeepCopy returns an unfrozen deep copy of this Document.
-// RecordID is copied too.
+// RecordID and vector search metadata are copied too.
 func (d *Document) DeepCopy() *Document {
 	if d == nil {
 		panic("types.Document.DeepCopy: nil document")
