@@ -1542,3 +1542,38 @@ func TestAggregateConvertNaNPayload(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateDecimalPowerExtremeRounding(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	decimal := func(value string) primitive.Decimal128 {
+		d, err := primitive.ParseDecimal128(value)
+		require.NoError(t, err)
+		return d
+	}
+	for _, tc := range []struct {
+		name, base, exponent, want string
+	}{
+		{"MaximumDecadeRoot", "1E+6144", "0.5", "1.000000000000000000000000000000000E+3072"},
+		{"HugeBaseCubeRoot", "9.999999999999999999999999999999999E+6144", "0.3333333333333333333333333333333333", "2.154434690031883721759293566518335E+2048"},
+		{"NearUpperLimit", "2", "20409.25", "6.258049659895684165843448134050175E+6143"},
+		{"NearLowerLimit", "2", "-20513.25", "8E-6176"},
+		{"SubnormalRoundedUp", "10", "-6176.25", "1E-6176"},
+		{"SubnormalRoundedDown", "10", "-6176.5", "0E-6176"},
+		{"HugeFractionalExponent", "2", "1000000000000000000000000000000.1", "Infinity"},
+		{"HugeNegativeFractionalExponent", "2", "-1000000000000000000000000000000.1", "0E-6176"},
+		{"TinyFractionalExponent", "2", "1E-6176", "1.000000000000000000000000000000000"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cursor, err := collection.Database().Aggregate(ctx, bson.A{
+				bson.M{"$documents": bson.A{bson.M{}}},
+				bson.M{"$project": bson.M{"result": bson.M{"$pow": bson.A{decimal(tc.base), decimal(tc.exponent)}}}},
+			})
+			require.NoError(t, err)
+			var rows []bson.M
+			require.NoError(t, cursor.All(ctx, &rows))
+			require.Len(t, rows, 1)
+			require.Equal(t, decimal(tc.want), rows[0]["result"])
+		})
+	}
+}

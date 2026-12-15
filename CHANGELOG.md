@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Match MongoDB Decimal128 fractional power rounding in tested extreme
+  cases by rounding the leading exponential before applying its correction.
+  Cover large results, subnormal results, overflow, and underflow.
+
 - Preserve NaN signs and canonical payload bits during BSON double and
   Decimal128 conversions. Match MongoDB's handling of noncanonical
   payloads and signaling Decimal128 NaNs.

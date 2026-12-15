@@ -334,10 +334,7 @@ func finiteDecimalPower(result, base, exponent *apd.Decimal, integral bool) erro
 	ctx.MinExponent, ctx.MaxExponent = -10000, 10000
 	d := apd.MakeErrDecimal(ctx)
 	if !integral {
-		d.Ln(result, base)
-		d.Mul(result, result, exponent)
-		d.Exp(result, result)
-		return d.Err()
+		return fractionalDecimalPower(ctx, result, base, exponent)
 	}
 	digits := exponent.Coeff.MathBigInt()
 	if exponent.Exponent > 0 {
@@ -358,4 +355,63 @@ func finiteDecimalPower(result, base, exponent *apd.Decimal, integral bool) erro
 		}
 	}
 	return d.Err()
+}
+
+// fractionalDecimalPower splits the logarithm into a leading term and a
+// correction. MongoDB rounds the leading product and exponential to
+// Decimal128 before applying the correction.
+func fractionalDecimalPower(ctx *apd.Context, result, base, exponent *apd.Decimal) error {
+	wide := apd.MakeErrDecimal(ctx)
+	var logarithm, product, bound apd.Decimal
+	wide.Ln(&logarithm, base)
+	wide.Mul(&product, &logarithm, exponent)
+	if err := wide.Err(); err != nil {
+		return err
+	}
+	// The Decimal128 finite and subnormal limits both lie within exp(±15000).
+	bound.Abs(&product)
+	if bound.Cmp(apd.New(15000, 0)) > 0 {
+		result.SetInt64(0)
+		if !product.Negative {
+			result.Form = apd.Infinite
+		}
+		return nil
+	}
+
+	// Powers of 2 and 10 use separate exponentiation functions in MongoDB.
+	// Retain guard digits for those bases and for logarithms near zero.
+	bound.Abs(&logarithm)
+	if base.Cmp(apd.New(2, 0)) == 0 || base.Cmp(apd.New(10, 0)) == 0 || bound.Cmp(apd.New(3689348814741910323, -27)) < 0 {
+		wide.Exp(result, &product)
+		return wide.Err()
+	}
+
+	truncate := *ctx
+	truncate.Rounding = apd.RoundDown
+	parts := apd.MakeErrDecimal(&truncate)
+	var leading, correction, rounded apd.Decimal
+	parts.Quantize(&leading, &logarithm, -28)
+	parts.Quantize(&correction, &logarithm, -47)
+	wide.Sub(&correction, &correction, &leading)
+	wide.Mul(&leading, &leading, exponent)
+	narrow := apd.MakeErrDecimal(&decimalContext)
+	narrow.Round(&rounded, &leading)
+	wide.Sub(&leading, &leading, &rounded)
+	wide.Mul(&correction, &correction, exponent)
+	wide.Add(&correction, &correction, &leading)
+	narrow.Round(&correction, &correction)
+
+	wide.Exp(result, &rounded)
+	narrow.Round(result, result)
+	if result.Form == apd.Finite && !result.IsZero() {
+		wide.Mul(&correction, result, &correction)
+		wide.Add(result, result, &correction)
+		narrow.Round(result, result)
+	}
+	for _, err := range []error{parts.Err(), wide.Err(), narrow.Err()} {
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
