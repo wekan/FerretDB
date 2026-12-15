@@ -314,15 +314,25 @@ func (o *logOp) Process(doc *types.Document) (any, error) {
 		return types.Null, nil
 	}
 
-	if !numberValue(number) || !numberValue(base) {
-		return nil, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrTypeMismatch,
-			"$log only supports numeric types",
-			"$log",
-		)
+	if !numberValue(number) {
+		return nil, handlererrors.NewCommandErrorMsg(28756,
+			fmt.Sprintf("$log's argument must be numeric, not %s", handlerparams.AliasFromType(number)))
+	}
+	if !numberValue(base) {
+		return nil, handlererrors.NewCommandErrorMsg(28757,
+			fmt.Sprintf("$log's base must be numeric, not %s", handlerparams.AliasFromType(base)))
 	}
 
-	return math.Log(toFloat64(number)) / math.Log(toFloat64(base)), nil
+	x, b := toFloat64(number), toFloat64(base)
+	if x <= 0 {
+		return nil, handlererrors.NewCommandErrorMsg(28758,
+			fmt.Sprintf("$log's argument must be a positive number, but is %g", x))
+	}
+	if b <= 0 || b == 1 {
+		return nil, handlererrors.NewCommandErrorMsg(28759,
+			fmt.Sprintf("$log's base must be a positive number not equal to 1, but is %g", b))
+	}
+	return math.Log(x) / math.Log(b), nil
 }
 
 // powOp represents the `$pow` operator: `{$pow: [<number>, <exponent>]}`.
@@ -360,26 +370,44 @@ func (o *powOp) Process(doc *types.Document) (any, error) {
 		return types.Null, nil
 	}
 
-	if !numberValue(number) || !numberValue(exponent) {
-		return nil, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrTypeMismatch,
-			"$pow only supports numeric types",
-			"$pow",
-		)
+	if !numberValue(number) {
+		return nil, handlererrors.NewCommandErrorMsg(28762,
+			fmt.Sprintf("$pow's base must be numeric, not %s", handlerparams.AliasFromType(number)))
+	}
+	if !numberValue(exponent) {
+		return nil, handlererrors.NewCommandErrorMsg(28763,
+			fmt.Sprintf("$pow's exponent must be numeric, not %s", handlerparams.AliasFromType(exponent)))
 	}
 
-	result := math.Pow(toFloat64(number), toFloat64(exponent))
-
-	// MongoDB returns an integer when both the base and exponent are integers
-	// and the exponent is non-negative.
-	_, numberFloat := number.(float64)
-	_, exponentFloat := exponent.(float64)
-
-	if !numberFloat && !exponentFloat && toFloat64(exponent) >= 0 {
-		return intResult(int64(result), number, exponent), nil
+	baseDouble, exponentDouble := toFloat64(number), toFloat64(exponent)
+	if baseDouble == 0 && exponentDouble < 0 {
+		return nil, handlererrors.NewCommandErrorMsg(28764, "$pow cannot take a base of 0 and a negative exponent")
+	}
+	_, baseIsDouble := number.(float64)
+	_, exponentIsDouble := exponent.(float64)
+	if baseIsDouble || exponentIsDouble {
+		return math.Pow(baseDouble, exponentDouble), nil
 	}
 
-	return result, nil
+	b, _ := coerceNumericLong(number)
+	e, _ := coerceNumericLong(exponent)
+	switch {
+	case e == 0 || b == 1:
+		return intResult(1, number, exponent), nil
+	case b == -1:
+		if e%2 == 0 {
+			return intResult(1, number, exponent), nil
+		}
+		return intResult(-1, number, exponent), nil
+	case b == 0:
+		return intResult(0, number, exponent), nil
+	case e > 0 && e <= 63:
+		result := new(big.Int).Exp(big.NewInt(b), big.NewInt(e), nil)
+		if result.IsInt64() {
+			return intResult(result.Int64(), number, exponent), nil
+		}
+	}
+	return math.Pow(baseDouble, exponentDouble), nil
 }
 
 // check interfaces

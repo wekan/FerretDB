@@ -498,7 +498,7 @@ before any document matches.
 | `$literal`                | ✅     | Supported |
 | `$ln`                     | ✅     | Supported |
 | `$locf`                   | ✅️     | In `$setWindowFields` |
-| `$log`                    | ✅     | Supported |
+| `$log`                    | ✅     | Computes a logarithm with a positive argument and a positive base other than one. Null or missing operands return null. NaN propagates when the other operand is valid. |
 | `$log10`                  | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1453) |
 | `$lt`                     | ✅     | Supported |
 | `$lte`                    | ✅     | Supported |
@@ -519,7 +519,7 @@ before any document matches.
 | `$not`                    | ✅     | Supported |
 | `$objectToArray`          | ✅     | Added in FerretDB v1 |
 | `$or`                     | ✅     | Added in FerretDB v1 |
-| `$pow`                    | ✅     | Supported |
+| `$pow`                    | ✅     | Raises a numeric base to a numeric exponent. Zero cannot have a negative exponent. Integer powers keep an exact integer result where representable, with double results for overflow. |
 | `$push`                   | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1467) |
 | `$radiansToDegrees`       | ✅     | Supported |
 | `$rand`                   | ✅     | Takes an empty object or array and returns a fresh double in [0, 1) per evaluation. |

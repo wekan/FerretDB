@@ -6,6 +6,12 @@
 
 ### Fixed
 
+- **Match MongoDB 8.0 logarithm and power behavior.** `$log` and
+  `$pow` report operand-specific errors for invalid types and domains.
+  `$pow` computes integer results exactly where representable and
+  promotes results outside int64 to doubles.
+  by @xet7. Thanks to xet7.
+
 - **Match MongoDB 8.0 rounding for integers and doubles.** `$round` uses
   ties-to-even and `$trunc` rounds toward zero. Preserve integer precision,
   validate the place argument, and match the tested double quantization,

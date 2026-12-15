@@ -310,3 +310,68 @@ func TestAggregateRoundAndTrunc(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateLogAndPow(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.D{{"_id", 1}, {"number", int64(9007199254740993)}})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name, operator string
+		args           bson.A
+		want           any
+		code           int32
+	}{
+		{"logFractionalBase", "$log", bson.A{0.25, 0.5}, float64(2), 0},
+		{"logNaN", "$log", bson.A{math.NaN(), 2}, math.NaN(), 0},
+		{"logNull", "$log", bson.A{"$missing", false}, nil, 0},
+		{"logArgumentType", "$log", bson.A{false, 2}, nil, 28756},
+		{"logBaseType", "$log", bson.A{2, false}, nil, 28757},
+		{"logZero", "$log", bson.A{0, 2}, nil, 28758},
+		{"logNegative", "$log", bson.A{-1, 2}, nil, 28758},
+		{"logBaseOne", "$log", bson.A{2, 1}, nil, 28759},
+		{"logBaseZero", "$log", bson.A{2, 0}, nil, 28759},
+		{"powExactLong", "$pow", bson.A{"$number", 1}, int64(9007199254740993), 0},
+		{"powExactProduct", "$pow", bson.A{int64(94906267), 2}, int64(9007199515875289), 0},
+		{"powMinLong", "$pow", bson.A{-2, 63}, int64(math.MinInt64), 0},
+		{"powOverflowsLong", "$pow", bson.A{2, 63}, float64(1 << 63), 0},
+		{"powOverflowsInt", "$pow", bson.A{2, 31}, int64(1 << 31), 0},
+		{"powLongExponent", "$pow", bson.A{2, int64(2)}, int64(4), 0},
+		{"powHugeOddExponent", "$pow", bson.A{-1, int64(math.MaxInt64)}, int64(-1), 0},
+		{"powNegativeOddExponent", "$pow", bson.A{-1, -3}, int32(-1), 0},
+		{"powNegativeExponent", "$pow", bson.A{2, -3}, 0.125, 0},
+		{"powZeroToZero", "$pow", bson.A{0, 0}, int32(1), 0},
+		{"powZeroToNegative", "$pow", bson.A{0, -1}, nil, 28764},
+		{"powNegativeFractional", "$pow", bson.A{-1, 0.5}, math.NaN(), 0},
+		{"powBaseType", "$pow", bson.A{false, 2}, nil, 28762},
+		{"powExponentType", "$pow", bson.A{2, false}, nil, 28763},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cursor, err := collection.Aggregate(ctx, bson.A{
+				bson.D{{"$project", bson.D{{"_id", false}, {"result", bson.D{{tc.operator, tc.args}}}}}},
+			})
+			var rows []bson.D
+			if err == nil {
+				err = cursor.All(ctx, &rows)
+			}
+			if tc.code != 0 {
+				var commandErr mongo.CommandError
+				require.ErrorAs(t, err, &commandErr)
+				require.Equal(t, tc.code, commandErr.Code)
+				return
+			}
+			require.NoError(t, err)
+			require.Len(t, rows, 1)
+			require.Len(t, rows[0], 1)
+			got := rows[0][0].Value
+			if want, ok := tc.want.(float64); ok && math.IsNaN(want) {
+				actual, ok := got.(float64)
+				require.True(t, ok)
+				require.True(t, math.IsNaN(actual))
+				return
+			}
+			require.Equal(t, tc.want, got)
+		})
+	}
+}
