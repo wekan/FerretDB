@@ -78,6 +78,53 @@ func TestAggregateRegexFind(t *testing.T) {
 	}
 }
 
+func TestAggregateRegexConstantValidation(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.M{"_id": 1, "input": "a", "options": "q"})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name, operator string
+		pattern        any
+		options        any
+		code           int32
+	}{
+		{"InvalidPattern", "$regexMatch", "[", nil, 51111},
+		{"FoldedPattern", "$regexFind", bson.M{"$concat": bson.A{"[", "a"}}, nil, 51111},
+		{"InvalidFlag", "$regexFindAll", ".", "q", 51108},
+		{"InvalidPatternType", "$regexMatch", 1, nil, 51105},
+		{"NullPatternInvalidOptionType", "$regexMatch", nil, 1, 51106},
+		{"DuplicateFlags", "$regexMatch", primitive.Regex{Pattern: ".", Options: "i"}, "m", 51107},
+		{"NulPattern", "$regexFind", "a\x00b", nil, 51109},
+		{"NulOptions", "$regexFindAll", ".", "i\x00", 51110},
+		{"DynamicPattern", "$regexMatch", "$pattern", "q", 0},
+		{"DynamicOptions", "$regexFind", "[", "$options", 0},
+		{"ValidPattern", "$regexFindAll", ".", "i", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := bson.M{"input": "$input", "regex": tc.pattern}
+			if tc.options != nil {
+				spec["options"] = tc.options
+			}
+			cursor, err := collection.Aggregate(ctx, bson.A{
+				bson.M{"$match": bson.M{"_id": 0}},
+				bson.M{"$project": bson.M{"result": bson.M{tc.operator: spec}}},
+			})
+			if tc.code == 0 {
+				require.NoError(t, err)
+				var rows []bson.M
+				require.NoError(t, cursor.All(ctx, &rows))
+				require.Empty(t, rows)
+				return
+			}
+			var commandErr mongo.CommandError
+			require.ErrorAs(t, err, &commandErr)
+			require.Equal(t, tc.code, commandErr.Code)
+		})
+	}
+}
+
 func TestRegexExtendedOption(t *testing.T) {
 	t.Parallel()
 	ctx, collection := setup.Setup(t)

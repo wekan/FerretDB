@@ -120,6 +120,10 @@ func foldConstantValue(value any) (any, bool, error) {
 func foldConstantOperator(value *types.Document) (any, bool, error) {
 	name := value.Command()
 	switch name {
+	case "$regexFind", "$regexFindAll", "$regexMatch":
+		if _, err := NewOperator(value); err != nil {
+			return nil, false, err
+		}
 	case "$setField", "$unsetField", "$zip", "$convert":
 		// Check option names and shapes before optimizing their expressions.
 		// A zip's operands are folded, but the zip itself runs per document.
@@ -144,6 +148,10 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 		return nil, false, err
 	}
 	folded := must.NotFail(types.NewDocument(name, operand))
+	switch name {
+	case "$regexFind", "$regexFindAll", "$regexMatch":
+		return folded, false, validateConstantRegex(folded)
+	}
 	if !constant && name == "$indexOfArray" {
 		op, err := NewOperator(folded)
 		if err != nil {

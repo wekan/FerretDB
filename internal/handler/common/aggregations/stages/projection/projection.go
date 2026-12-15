@@ -655,7 +655,7 @@ func requiresProjectionInput(value any) bool {
 		case "$convert", "$toBool", "$toDate", "$toDecimal", "$toDouble", "$toInt", "$toLong", "$toObjectId", "$toString", "$toUUID",
 			"$firstN", "$lastN", "$minN", "$maxN", "$top", "$topN", "$bottom", "$bottomN",
 			"$strLenBytes", "$strLenCP", "$replaceOne", "$replaceAll", "$indexOfArray", "$indexOfBytes", "$indexOfCP", "$tsIncrement", "$tsSecond",
-			"$substr", "$substrBytes", "$substrCP", "$strcasecmp", "$toLower", "$toUpper",
+			"$substr", "$substrBytes", "$substrCP", "$strcasecmp", "$toLower", "$toUpper", "$regexMatch", "$regexFind", "$regexFindAll",
 			"$trim", "$ltrim", "$rtrim", "$abs", "$ceil", "$floor", "$exp", "$sqrt", "$ln", "$log10",
 			"$round", "$trunc", "$log", "$pow", "$add", "$subtract", "$multiply", "$mod",
 			"$sin", "$cos", "$tan", "$asin", "$acos", "$atan", "$atan2",

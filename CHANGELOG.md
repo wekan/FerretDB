@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Validate constant patterns and options in `$regexMatch`, `$regexFind`, and
+  `$regexFindAll` before reading documents. Match MongoDB's error codes for
+  invalid flags, invalid patterns, and embedded null bytes. Evaluate
+  document-dependent patterns and options when processing each document.
+
 - Match MongoDB's `$bucketAuto` `POWERSOF2` rounding near powers of two.
   Use logarithmic rounding for doubles and Decimal128, exact bit arithmetic
   for integers, and reject infinity. Verify preferred-number rounding at the

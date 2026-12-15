@@ -16,6 +16,7 @@ package operators
 
 import (
 	"fmt"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
@@ -66,6 +67,25 @@ func newRegexExpression(name string) newOperatorFunc {
 	}
 }
 
+// validateConstantRegex checks the pattern even when the input depends on a
+// document. Leave expressions with dynamic pattern or options to execution.
+func validateConstantRegex(expr *types.Document) error {
+	op, err := NewOperator(expr)
+	if err != nil {
+		return err
+	}
+	re := op.(*regexExpression)
+
+	for _, argument := range []any{re.regex, re.options} {
+		_, constant, err := foldConstantValue(argument)
+		if err != nil || !constant {
+			return err
+		}
+	}
+	_, err = re.compileRegex(types.MakeDocument(0))
+	return err
+}
+
 // Process implements Operator interface.
 func (o *regexExpression) Process(doc *types.Document) (any, error) {
 	inputVal, err := evaluateExpression(o.input, doc)
@@ -74,11 +94,7 @@ func (o *regexExpression) Process(doc *types.Document) (any, error) {
 	}
 
 	input, inputNull, inputString := stringValue(inputVal)
-	if inputNull {
-		return o.noMatch(), nil
-	}
-
-	if !inputString {
+	if !inputNull && !inputString {
 		return nil, handlererrors.NewCommandErrorMsgWithArgument(
 			handlererrors.ErrorCode(51104),
 			o.name+" needs 'input' to be of type string",
@@ -86,37 +102,12 @@ func (o *regexExpression) Process(doc *types.Document) (any, error) {
 		)
 	}
 
-	pattern, options, isNull, err := o.resolveRegex(doc)
+	compiled, err := o.compileRegex(doc)
 	if err != nil {
 		return nil, err
 	}
-
-	if isNull {
+	if inputNull || compiled == nil {
 		return o.noMatch(), nil
-	}
-
-	re := types.Regex{Pattern: pattern, Options: options}
-
-	for _, opt := range options {
-		switch opt {
-		case 'i', 'm', 's', 'u', 'x':
-			// Supported by types.Regex.Compile.
-		default:
-			return nil, handlererrors.NewCommandErrorMsgWithArgument(
-				handlererrors.ErrBadValue,
-				fmt.Sprintf("%s invalid flag in regex options: %c", o.name, opt),
-				o.name,
-			)
-		}
-	}
-
-	compiled, err := re.Compile()
-	if err != nil {
-		return nil, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrBadValue,
-			fmt.Sprintf("%s failed to compile regex: %s", o.name, err.Error()),
-			o.name,
-		)
 	}
 
 	switch o.name {
@@ -146,6 +137,45 @@ func (o *regexExpression) Process(doc *types.Document) (any, error) {
 		}
 		return matches, nil
 	}
+}
+
+// compileRegex validates and compiles a pattern against the supplied operands.
+// The pipeline optimizer also calls it with an empty document for constant patterns.
+func (o *regexExpression) compileRegex(doc *types.Document) (*types.CompiledRegex, error) {
+	pattern, options, isNull, err := o.resolveRegex(doc)
+	if err != nil {
+		return nil, err
+	}
+
+	if isNull {
+		return nil, nil
+	}
+
+	re := types.Regex{Pattern: pattern, Options: options}
+
+	for _, opt := range options {
+		switch opt {
+		case 'i', 'm', 's', 'u', 'x':
+			// Supported by types.Regex.Compile.
+		default:
+			return nil, handlererrors.NewCommandErrorMsgWithArgument(
+				51108,
+				fmt.Sprintf("%s invalid flag in regex options: %c", o.name, opt),
+				o.name,
+			)
+		}
+	}
+
+	compiled, err := re.Compile()
+	if err != nil {
+		return nil, handlererrors.NewCommandErrorMsgWithArgument(
+			51111,
+			fmt.Sprintf("Invalid Regex in %s: %s", o.name, err),
+			o.name,
+		)
+	}
+
+	return compiled, nil
 }
 
 func (o *regexExpression) matchError(err error) error {
@@ -193,7 +223,7 @@ func (o *regexExpression) resolveRegex(doc *types.Document) (pattern, options st
 	case string:
 		pattern = r
 	case types.NullType:
-		return "", "", true, nil
+		isNull = true
 	default:
 		return "", "", false, handlererrors.NewCommandErrorMsgWithArgument(
 			handlererrors.ErrorCode(51105),
@@ -202,13 +232,12 @@ func (o *regexExpression) resolveRegex(doc *types.Document) (pattern, options st
 		)
 	}
 
-	if o.options == nil {
-		return pattern, options, false, nil
-	}
-
-	optionsVal, err := evaluateExpression(o.options, doc)
-	if err != nil {
-		return "", "", false, err
+	var optionsVal any = types.Null
+	if o.options != nil {
+		optionsVal, err = evaluateExpression(o.options, doc)
+		if err != nil {
+			return "", "", false, err
+		}
 	}
 
 	switch opt := optionsVal.(type) {
@@ -232,7 +261,13 @@ func (o *regexExpression) resolveRegex(doc *types.Document) (pattern, options st
 		)
 	}
 
-	return pattern, options, false, nil
+	if strings.ContainsRune(pattern, 0) {
+		return "", "", false, handlererrors.NewCommandErrorMsg(51109, o.name+": regular expression cannot contain an embedded null byte")
+	}
+	if strings.ContainsRune(options, 0) {
+		return "", "", false, handlererrors.NewCommandErrorMsg(51110, o.name+": regular expression options cannot contain an embedded null byte")
+	}
+	return pattern, options, isNull, nil
 }
 
 // check interfaces
