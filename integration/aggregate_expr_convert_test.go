@@ -1066,3 +1066,54 @@ func TestAggregateDecimalPower(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateConvertEvaluationOrder(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.M{"_id": 1, "zero": 0, "input": "42", "invalidTarget": false})
+	require.NoError(t, err)
+
+	divideByZero := bson.M{"$divide": bson.A{1, "$zero"}}
+	for _, tc := range []struct {
+		name                  string
+		input, target, format any
+		want                  any
+		code                  int32
+	}{
+		{name: "NullInputAndTarget", input: "$missing", want: "no input"},
+		{name: "NullTarget", input: "$input", format: false},
+		{name: "InvalidFormatWithNullInput", input: "$missing", target: "int", format: false, want: "no input"},
+		{name: "FormatExpressionErrorWithNullInput", input: "$missing", target: "int", format: divideByZero, code: 2},
+		{name: "InputExpressionErrorWithNullTarget", input: divideByZero, code: 2},
+		{name: "InputExpressionErrorBeforeTargetValidation", input: divideByZero, target: "$invalidTarget", code: 2},
+		{name: "TargetValidationBeforeFormatValidation", input: "$input", target: "$invalidTarget", format: "invalid", code: 9},
+		{name: "TargetObjectWithoutType", input: "$input", target: bson.M{"subtype": 4}, code: 9},
+		{name: "InvalidFormatWithoutBinaryConversion", input: "$input", target: "int", format: "invalid", code: 4341125},
+		{name: "InvalidFormatTypeWithoutBinaryConversion", input: "$input", target: "int", format: false, code: 4341114},
+		{name: "RecoverableConversionError", input: "invalid", target: "int", format: "$missing", want: "conversion failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := bson.M{
+				"input": tc.input, "to": tc.target, "format": tc.format,
+				"onNull": "no input", "onError": "conversion failed",
+			}
+			cursor, err := collection.Aggregate(ctx, bson.A{
+				bson.M{"$project": bson.M{"result": bson.M{"$convert": spec}}},
+			})
+			var rows []bson.M
+			if err == nil {
+				err = cursor.All(ctx, &rows)
+			}
+			if tc.code != 0 {
+				var cmdErr mongo.CommandError
+				require.ErrorAs(t, err, &cmdErr)
+				require.Equal(t, tc.code, cmdErr.Code)
+				return
+			}
+			require.NoError(t, err)
+			require.Len(t, rows, 1)
+			require.Contains(t, rows[0], "result")
+			require.Equal(t, tc.want, rows[0]["result"])
+		})
+	}
+}

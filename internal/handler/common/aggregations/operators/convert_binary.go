@@ -42,15 +42,8 @@ func binaryNumericTarget(code handlerparams.TypeCode) bool {
 	}
 }
 
-func (o *convert) binaryByteOrder(doc *types.Document) (binary.ByteOrder, error) {
-	if o.byteOrder == nil {
-		return binary.LittleEndian, nil
-	}
-	v, err := evaluateExpression(o.byteOrder, doc)
-	if err != nil {
-		return nil, err
-	}
-	if isNullValue(v) {
+func parseBinaryByteOrder(v any) (binary.ByteOrder, error) {
+	if v == nil || isNullValue(v) {
 		return binary.LittleEndian, nil
 	}
 	order, ok := v.(string)
@@ -67,43 +60,36 @@ func (o *convert) binaryByteOrder(doc *types.Document) (binary.ByteOrder, error)
 	}
 }
 
-// convertBinary handles binary targets and conversions from binary to strings or numbers.
-func (o *convert) convertBinary(doc *types.Document, input any, code handlerparams.TypeCode, rawSubtype any) (any, error) {
-	var format string
-	if o.format != nil {
-		v, err := evaluateExpression(o.format, doc)
-		if err != nil {
-			return nil, err
-		}
-		if !isNullValue(v) {
-			var ok bool
-			format, ok = v.(string)
-			if !ok {
-				return nil, handlererrors.NewCommandErrorMsg(4341114, "Binary conversion format must be a string")
-			}
-			switch format {
-			case "auto", "base64", "base64url", "hex", "utf8", "uuid":
-			default:
-				return nil, handlererrors.NewCommandErrorMsg(4341125, "Invalid binary conversion format")
-			}
-		}
+func parseBinaryFormat(value any) (string, error) {
+	if value == nil || isNullValue(value) {
+		return "", nil
 	}
+	format, ok := value.(string)
+	if !ok {
+		return "", handlererrors.NewCommandErrorMsg(4341114, "Binary conversion format must be a string")
+	}
+	switch format {
+	case "auto", "base64", "base64url", "hex", "utf8", "uuid":
+		return format, nil
+	default:
+		return "", handlererrors.NewCommandErrorMsg(4341125, "Invalid binary conversion format")
+	}
+}
+
+// convertBinary handles binary targets and conversions from binary to strings or numbers.
+func convertBinary(input any, code handlerparams.TypeCode, rawSubtype any, format string, order binary.ByteOrder) (any, error) {
 	_, stringInput := input.(string)
 	if format == "" && (code == handlerparams.TypeCodeString || stringInput) {
 		return nil, handlererrors.NewCommandErrorMsg(4341115, "Format must be specified for string and binary conversion")
 	}
-	order, err := o.binaryByteOrder(doc)
-	if err != nil {
-		return nil, err
-	}
-	var res any
 	switch code {
 	case handlerparams.TypeCodeString:
-		res, err = decodeBinary(input.(types.Binary), format)
+		return decodeBinary(input.(types.Binary), format)
 	case handlerparams.TypeCodeBinData:
 		var subtype types.BinarySubtype
 		switch input.(type) {
 		case string, types.Binary, int32, int64, float64:
+			var err error
 			subtype, err = parseBinarySubtype(rawSubtype)
 			if err != nil {
 				return nil, err
@@ -112,14 +98,10 @@ func (o *convert) convertBinary(doc *types.Document, input any, code handlerpara
 		if b := encodeBinaryNumber(input, subtype, order); b.B != nil {
 			return b, nil
 		}
-		res, err = encodeBinary(input, subtype, format)
+		return encodeBinary(input, subtype, format)
 	default:
-		res, err = decodeBinaryNumber(input.(types.Binary).B, code, order)
+		return decodeBinaryNumber(input.(types.Binary).B, code, order)
 	}
-	if err != nil && o.onError != nil {
-		return evaluateExpression(o.onError, doc)
-	}
-	return res, err
 }
 
 // parseBinarySubtype validates an output subtype before constructing binary data.

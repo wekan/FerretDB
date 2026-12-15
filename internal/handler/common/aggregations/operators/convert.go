@@ -17,6 +17,7 @@ package operators
 import (
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"math"
 	"strconv"
@@ -461,6 +462,8 @@ func newConvert(args ...any) (Operator, error) {
 // type code) into a supported TypeCode.
 func parseConvertTo(v any) (handlerparams.TypeCode, error) {
 	switch v := v.(type) {
+	case nil:
+		return 0, handlererrors.NewCommandErrorMsg(handlererrors.ErrFailedToParse, "$convert target object requires a type")
 	case string:
 		switch v {
 		case "string":
@@ -496,7 +499,8 @@ func parseConvertTo(v any) (handlerparams.TypeCode, error) {
 
 		return convertToCodeFromNumber(code)
 	default:
-		return 0, convertError(fmt.Sprintf("$convert's 'to' argument must be a string or number, but is %s", handlerparams.AliasFromType(v)))
+		return 0, handlererrors.NewCommandErrorMsg(handlererrors.ErrFailedToParse,
+			fmt.Sprintf("$convert's 'to' argument must be a string or number, but is %s", handlerparams.AliasFromType(v)))
 	}
 }
 
@@ -534,24 +538,31 @@ func (o *convert) Process(doc *types.Document) (any, error) {
 		return nil, err
 	}
 
-	// a null target type yields null.
-	if isNullValue(toVal) {
-		return types.Null, nil
-	}
-
-	var rawSubtype any
-	if target, ok := toVal.(*types.Document); ok {
-		toVal, _ = target.Get("type")
-		rawSubtype, _ = target.Get("subtype")
-	}
-	code, err := parseConvertTo(toVal)
-	if err != nil {
-		return nil, err
-	}
-
 	input, err := evaluateExpression(o.input, doc)
 	if err != nil {
 		return nil, err
+	}
+	formatValue, err := evaluateExpression(o.format, doc)
+	if err != nil {
+		return nil, err
+	}
+	byteOrderValue, err := evaluateExpression(o.byteOrder, doc)
+	if err != nil {
+		return nil, err
+	}
+
+	nullTarget := isNullValue(toVal)
+	var code handlerparams.TypeCode
+	var rawSubtype any
+	if !nullTarget {
+		if target, ok := toVal.(*types.Document); ok {
+			toVal, _ = target.Get("type")
+			rawSubtype, _ = target.Get("subtype")
+		}
+		code, err = parseConvertTo(toVal)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	if isNullValue(input) {
@@ -562,21 +573,30 @@ func (o *convert) Process(doc *types.Document) (any, error) {
 		return types.Null, nil
 	}
 
-	_, binaryInput := input.(types.Binary)
-	if code == handlerparams.TypeCodeBinData || binaryInput && (code == handlerparams.TypeCodeString || binaryNumericTarget(code)) {
-		return o.convertBinary(doc, input, code, rawSubtype)
+	if nullTarget {
+		return types.Null, nil
 	}
-
-	res, err := convertValue(input, code)
+	format, err := parseBinaryFormat(formatValue)
 	if err != nil {
-		if o.onError != nil {
-			return evaluateExpression(o.onError, doc)
-		}
-
+		return nil, err
+	}
+	order, err := parseBinaryByteOrder(byteOrderValue)
+	if err != nil {
 		return nil, err
 	}
 
-	return res, nil
+	var res any
+	_, binaryInput := input.(types.Binary)
+	if code == handlerparams.TypeCodeBinData || binaryInput && (code == handlerparams.TypeCodeString || binaryNumericTarget(code)) {
+		res, err = convertBinary(input, code, rawSubtype, format, order)
+	} else {
+		res, err = convertValue(input, code)
+	}
+	var commandErr *handlererrors.CommandError
+	if o.onError != nil && errors.As(err, &commandErr) && (commandErr.Code() == conversionFailure || commandErr.Code() == handlererrors.ErrTypeMismatch) {
+		return evaluateExpression(o.onError, doc)
+	}
+	return res, err
 }
 
 // isNumber represents `$isNumber` operator.

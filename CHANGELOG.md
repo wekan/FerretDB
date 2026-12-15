@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Align `$convert` operand evaluation and format validation order with
+  MongoDB, including `onNull` when the input and target are both null.
+
 - Match MongoDB 8.0.29 binary subtype validation in `$convert`, including
   exact Decimal128 integers and rejection of output subtypes 2, 6, and 7.
 
