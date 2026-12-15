@@ -34,8 +34,8 @@ newest push, and the platforms each test image publishes from its registry.
   include array selection
   with `$firstN`, `$lastN`, `$minN` and `$maxN`. Command-level `let` and
   per-update `c` are supported. Complete expression and change event parity
-  for pipeline updates, including MongoDB's size-based choice between nested
-  deltas and complete embedded values.
+  for pipeline updates. The local journals use BSON delta sizes to choose
+  between nested deltas, complete values, and replacement events.
   Extend atomic recording to the other backends and
   verify Meteor reconnects on supported hosted backends.
 - **Multi-document transactions:** bind logical sessions to backend

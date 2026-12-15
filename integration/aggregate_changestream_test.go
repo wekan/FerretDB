@@ -1228,3 +1228,64 @@ func TestAggregateChangeStreamPipelineDocumentDescription(t *testing.T) {
 	require.Equal(t, []bson.D{{{"keep", true}, {"added", int32(9)}}, {{"added", int32(9)}}}, stored.Rows)
 	require.Equal(t, bson.D{{"nested", bson.D{}}}, stored.New)
 }
+
+func TestAggregateChangeStreamPipelineCompactDelta(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("change stream update descriptions require a supported change journal or MongoDB")
+	}
+	env := setup.SetupWithOpts(t, nil)
+	ctx, cancel := context.WithTimeout(env.Ctx, 15*time.Second)
+	defer cancel()
+	c := env.Collection
+	requireChangeStreamTopology(t, ctx, c.Database())
+	readings := make(bson.A, 24)
+	for i := range readings {
+		readings[i] = int32(i)
+	}
+	_, err := c.InsertMany(ctx, []any{
+		bson.D{{"_id", "wide"}, {"profile", bson.D{{"a", 1}, {"b", 2}, {"c", 3}}}, {"readings", readings}, {"small", bson.A{1, 2}}, {"padding", strings.Repeat("x", 1024)}},
+		bson.D{{"_id", "small"}, {"v", 1}},
+	})
+	require.NoError(t, err)
+	initial, err := c.Watch(ctx, mongo.Pipeline{}, options.ChangeStream().SetShowExpandedEvents(true))
+	require.NoError(t, err)
+	token := append(bson.Raw(nil), initial.ResumeToken()...)
+	require.NoError(t, initial.Close(ctx))
+
+	shortened := append(bson.A(nil), readings[:23]...)
+	shortened[1] = int32(-2)
+	smallProfile := bson.D{{"c", 3}}
+	for _, update := range []struct {
+		id     string
+		fields bson.D
+	}{
+		{"wide", bson.D{{"profile", bson.D{{"$literal", smallProfile}}}, {"readings", shortened}, {"small", bson.A{3, 4}}}},
+		{"small", bson.D{{"v", 2}}},
+	} {
+		result, err := c.UpdateOne(ctx, bson.M{"_id": update.id}, mongo.Pipeline{bson.D{{"$set", update.fields}}})
+		require.NoError(t, err)
+		require.EqualValues(t, 1, result.ModifiedCount)
+	}
+	stream, err := c.Watch(ctx, mongo.Pipeline{}, options.ChangeStream().SetShowExpandedEvents(true).SetResumeAfter(token))
+	require.NoError(t, err)
+	defer stream.Close(ctx)
+	next := func() bson.M {
+		t.Helper()
+		require.True(t, stream.Next(ctx), "%v", stream.Err())
+		var event bson.M
+		require.NoError(t, stream.Decode(&event))
+		return event
+	}
+	wide := next()
+	require.Equal(t, "update", wide["operationType"])
+	require.Equal(t, bson.M{
+		"profile": bson.M{"c": int32(3)}, "readings.1": int32(-2), "small": bson.A{int32(3), int32(4)},
+	}, wide["updateDescription"].(bson.M)["updatedFields"])
+	require.Empty(t, wide["updateDescription"].(bson.M)["removedFields"])
+	require.Equal(t, bson.A{bson.M{"field": "readings", "newSize": int32(23)}}, wide["updateDescription"].(bson.M)["truncatedArrays"])
+	small := next()
+	require.Equal(t, "replace", small["operationType"])
+	require.Equal(t, bson.M{"_id": "small", "v": int32(2)}, small["fullDocument"])
+	require.NotContains(t, small, "updateDescription")
+}

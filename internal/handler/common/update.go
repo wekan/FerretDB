@@ -86,6 +86,7 @@ func UpdateDocument(ctx context.Context, c backends.Collection, cmd string, iter
 		replacement := param.Pipeline == nil && !param.HasUpdateOperators
 		switch {
 		case param.Pipeline != nil:
+			updatePaths.Pipeline = true
 			var updated *types.Document
 			updated, err = applyUpdatePipeline(ctx, cmd, doc, param.Pipeline)
 			if err == nil {

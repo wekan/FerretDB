@@ -33,8 +33,14 @@ type changeUpdateDelta struct {
 }
 
 func describeChangeUpdate(before, after *types.Document, expanded bool, paths backends.UpdateJournalPaths) *types.Document {
+	delta := newChangeUpdateDelta(expanded)
+	delta.paths = paths
+	delta.diffDocument(nil, before, after)
+	return delta.description()
+}
+
+func newChangeUpdateDelta(expanded bool) changeUpdateDelta {
 	delta := changeUpdateDelta{
-		paths:     paths,
 		updated:   types.MakeDocument(0),
 		removed:   types.MakeArray(0),
 		truncated: types.MakeArray(0),
@@ -42,12 +48,14 @@ func describeChangeUpdate(before, after *types.Document, expanded bool, paths ba
 	if expanded {
 		delta.disambiguated = types.MakeDocument(0)
 	}
-	delta.diffDocument(nil, before, after)
+	return delta
+}
 
+func (delta *changeUpdateDelta) description() *types.Document {
 	description := must.NotFail(types.NewDocument(
 		"updatedFields", delta.updated, "removedFields", delta.removed, "truncatedArrays", delta.truncated,
 	))
-	if expanded {
+	if delta.disambiguated != nil {
 		description.Set("disambiguatedPaths", delta.disambiguated)
 	}
 	return description

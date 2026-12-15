@@ -6,6 +6,12 @@
 
 ### Fixed 🐛
 
+- **Match MongoDB's compact change descriptions for update pipelines.**
+  SQLite and PostgreSQL use BSON delta sizes to choose between nested
+  changes, complete embedded values and `replace` events. Array deltas
+  can report indexed edits alongside truncation, including after resumption.
+  by @xet7. Thanks to xet7.
+
 - **Preserve sibling fields in nested pipeline assignments.** In `$set`
   and `$addFields` stages, nested object specifications assign individual
   fields and expressions read the stage input. Objects returned by

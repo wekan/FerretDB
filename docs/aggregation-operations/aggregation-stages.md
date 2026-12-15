@@ -483,6 +483,14 @@ Array element edits and appends to a populated array use indexed paths in
 `truncatedArrays` reports its new length. If removal shifts the remaining
 elements, `updatedFields` carries the resulting array.
 
+Update pipelines use the BSON sizes of the before-and-after delta and its
+replacement. An embedded object or array appears as a complete value if
+its nested delta is at least as large. An array delta can include both
+indexed edits and a new length. If the root delta including its metadata
+is at least as large as the new document, the stream emits a `replace`
+event with the new document in `fullDocument`. The journal retains the
+update kind for this decision when a client resumes its stream.
+
 Use `showExpandedEvents: true` to include `disambiguatedPaths` on update
 events. The document is empty when every reported path is unambiguous.
 For a field name containing a dot or a nested field name that looks like an

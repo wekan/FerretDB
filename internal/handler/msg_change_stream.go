@@ -557,11 +557,25 @@ func (c *changeStreamCursor) addDocumentChangeFields(ctx context.Context, event 
 		return err
 	}
 	event.Set("documentKey", must.NotFail(types.NewDocument("_id", id)))
+	var description *types.Document
+	if record.Operation == "update" && record.UpdatePaths.Pipeline {
+		description, err = describePipelineUpdate(record.Before, record.After, c.options.showExpandedEvents)
+		if err != nil {
+			return err
+		}
+		if description == nil {
+			record.Operation = "replace"
+			event.Set("operationType", record.Operation)
+		}
+	}
 	switch record.Operation {
 	case "insert", "replace":
 		event.Set("fullDocument", record.After)
 	case "update":
-		event.Set("updateDescription", describeChangeUpdate(record.Before, record.After, c.options.showExpandedEvents, record.UpdatePaths))
+		if description == nil {
+			description = describeChangeUpdate(record.Before, record.After, c.options.showExpandedEvents, record.UpdatePaths)
+		}
+		event.Set("updateDescription", description)
 		switch c.options.fullDocument {
 		case "whenAvailable", "required":
 			event.Set("fullDocument", record.After)

@@ -99,6 +99,7 @@ type ChangeRecord struct {
 
 // UpdateJournalPaths preserves modifier intent that cannot be inferred from images.
 type UpdateJournalPaths struct {
+	Pipeline    bool     `json:"pipeline,omitempty"`    // The update was computed by an aggregation pipeline.
 	Assigned    []string `json:"assigned,omitempty"`    // Complete values written by a modifier.
 	Indexed     []string `json:"indexed,omitempty"`     // Arrays whose added elements use indexed paths.
 	ArrayWrites []string `json:"arrayWrites,omitempty"` // Explicit indexes written beyond an existing array.
@@ -106,13 +107,13 @@ type UpdateJournalPaths struct {
 
 // Empty reports whether image comparison needs any modifier-specific overrides.
 func (p UpdateJournalPaths) Empty() bool {
-	return len(p.Assigned) == 0 && len(p.Indexed) == 0 && len(p.ArrayWrites) == 0
+	return !p.Pipeline && len(p.Assigned) == 0 && len(p.Indexed) == 0 && len(p.ArrayWrites) == 0
 }
 
 // JournalOperation encodes update paths without changing the journal schema.
 func (p UpdateJournalPaths) JournalOperation() (string, error) {
 	var payload any = p
-	if len(p.Indexed) == 0 && len(p.ArrayWrites) == 0 {
+	if !p.Pipeline && len(p.Indexed) == 0 && len(p.ArrayWrites) == 0 {
 		// Keep the original payload format for updates that only assign values.
 		payload = p.Assigned
 	}
