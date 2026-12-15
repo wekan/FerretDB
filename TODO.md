@@ -93,8 +93,8 @@ newest push, and the platforms each test image publishes from its registry.
   use the SQLite catalog, and the bucket control bounds include nested
   fields and array positions. SQLite also rolls over on incompatible BSON types
   and reports bucket storage, commits, count, size, schema, and forward-time
-  closures, and reopening of compatible late measurements. Add backward-time
-  archival and cache-related counters.
+  closures, backward-time archival, and reopening of compatible buckets.
+  Add cache-related execution counters.
   Verify remaining index and query behavior against MongoDB, and extend support
   beyond SQLite.
 - **Multi-document transactions:** bind logical sessions to backend

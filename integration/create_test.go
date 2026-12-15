@@ -614,16 +614,22 @@ func TestTimeSeriesBucketTimeRollover(t *testing.T) {
 
 	start := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
-		seconds                    int
-		sensor                     string
-		buckets, forward, reopened int64
+		seconds                                        int
+		sensor                                         string
+		buckets, forward, reopened, archived, replaced int64
 	}{
-		{0, "A", 1, 0, 0},
-		{60, "B", 2, 0, 0},
-		{60, "A", 3, 1, 0},
-		{1, "A", 3, 1, 1},
-		{120, "A", 4, 2, 1},
-		{61, "A", 4, 2, 2},
+		{0, "A", 1, 0, 0, 0, 0},
+		{60, "B", 2, 0, 0, 0, 0},
+		{60, "A", 3, 1, 0, 0, 0},
+		{1, "A", 3, 1, 1, 0, 1},
+		{120, "A", 4, 2, 1, 0, 1},
+		{61, "A", 4, 2, 2, 0, 2},
+		{120, "C", 5, 2, 2, 0, 2},
+		{0, "C", 6, 2, 2, 1, 2},
+		{121, "C", 6, 2, 3, 1, 3},
+		{1, "C", 6, 2, 4, 1, 4},
+		{-60, "C", 7, 2, 4, 2, 4},
+		{2, "C", 7, 2, 5, 2, 5},
 	} {
 		_, err := collection.InsertOne(ctx, bson.D{{"sensor", tc.sensor}, {"t", start.Add(time.Duration(tc.seconds) * time.Second)}})
 		require.NoError(t, err)
@@ -632,6 +638,8 @@ func TestTimeSeriesBucketTimeRollover(t *testing.T) {
 		stats := result.Lookup("timeseries").Document()
 		require.Equal(t, tc.forward, stats.Lookup("numBucketsClosedDueToTimeForward").AsInt64())
 		require.Equal(t, tc.reopened, stats.Lookup("numBucketsReopened").AsInt64())
+		require.Equal(t, tc.archived, stats.Lookup("numBucketsArchivedDueToTimeBackward").AsInt64())
+		require.Equal(t, tc.replaced, stats.Lookup("numBucketsClosedDueToReopening").AsInt64())
 		require.Equal(t, tc.buckets, stats.Lookup("bucketCount").AsInt64())
 	}
 }

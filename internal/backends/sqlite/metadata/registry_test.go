@@ -441,7 +441,7 @@ func TestTimeSeriesBucketCatalogLifecycle(t *testing.T) {
 		require.NoError(t, err)
 		_, err = db.ExecContext(ctx, "DROP TRIGGER "+journalIdentifier(tableName+"__ferretdb_bucket_closed"))
 		require.NoError(t, err)
-		for _, column := range []string{"closed_count", "closed_schema", "closed_size", "closed_time_forward", "reopened"} {
+		for _, column := range []string{"closed_count", "closed_schema", "closed_size", "closed_time_forward", "reopened", "archived_time_backward", "closed_reopening"} {
 			_, err = db.ExecContext(ctx, "ALTER TABLE "+timeSeriesBucketCounters(tableName)+" DROP COLUMN "+column)
 			require.NoError(t, err)
 		}
@@ -490,8 +490,8 @@ func TestTimeSeriesBucketCatalogLifecycle(t *testing.T) {
 		for _, sql := range []string{
 			"DROP TRIGGER " + journalIdentifier(tableName+timeSeriesBucketAssign),
 			fmt.Sprintf("CREATE TRIGGER %s AFTER INSERT ON %s BEGIN SELECT 1; END",
-				journalIdentifier(tableName+timeSeriesPreviousClosureAssign), table),
-			"UPDATE " + catalog + " SET closure_reason = 3",
+				journalIdentifier(tableName+timeSeriesPreviousTimeAssign), table),
+			"UPDATE " + catalog + " SET closure_reason = 4",
 		} {
 			if _, err := tx.ExecContext(ctx, sql); err != nil {
 				return err
@@ -501,7 +501,7 @@ func TestTimeSeriesBucketCatalogLifecycle(t *testing.T) {
 	}))
 	var reason int
 	require.NoError(t, db.QueryRowContext(ctx, "SELECT closure_reason FROM "+catalog).Scan(&reason))
-	require.Equal(t, timeSeriesClosedBySize, reason)
+	require.Equal(t, timeSeriesClosedByTimeForward, reason)
 
 	_, err = db.ExecContext(ctx, fmt.Sprintf("DELETE FROM %s WHERE %s = 1", table, RecordIDColumn))
 	require.NoError(t, err)

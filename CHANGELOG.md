@@ -25,6 +25,11 @@
 
 ### Added
 
+- **Archive SQLite time-series buckets on backward time rollover.** Compatible
+  writes can reopen archived buckets and replace the series' active bucket.
+  Collection statistics count both events.
+  by @xet7. Thanks to xet7.
+
 - **Track forward time-window rollover and reopening for SQLite time-series
   buckets.** Report `numBucketsClosedDueToTimeForward` and
   `numBucketsReopened` in collection statistics. Compatible late measurements

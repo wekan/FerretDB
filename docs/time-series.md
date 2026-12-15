@@ -36,7 +36,9 @@ db.temperature.find({ sensor: "roof", measuredAt: { $gte: ISODate("2026-01-01T00
   measurements closes the current bucket and opens a new one. The original
   bucket stays closed even if later deletes lower its count. Moving to a
   later time window closes the previous bucket when a new one is needed.
-  A compatible late measurement can reopen a bucket closed for that reason.
+  Moving backward to an earlier window archives the active bucket when a new
+  one is needed. A compatible measurement can reopen a bucket after either time
+  rollover. Reopening closes the series' previous active bucket.
   A BSON type
   conflict at an existing field or array position also closes the bucket.
   Numeric BSON types share one category, and optional fields can be added or
@@ -79,7 +81,9 @@ After the first successful write, both statistics forms also report
 `numMeasurementsCommitted`, `avgNumMeasurementsPerCommit`, and the closure
 counters `numBucketsClosedDueToCount`, `numBucketsClosedDueToSize`, and
 `numBucketsClosedDueToSchemaChange`, and `numBucketsClosedDueToTimeForward`.
-`numBucketsReopened` counts compatible late writes that reopen a bucket.
+`numBucketsArchivedDueToTimeBackward` counts archival when a write needs
+an earlier window. `numBucketsReopened` and `numBucketsClosedDueToReopening`
+record reopening a compatible bucket and closing the one it replaces.
 Each successful insert batch counts one commit per affected bucket. SQLite
 persists these counters across restarts. They track writes made after the
 feature is enabled, and deleting measurements preserves the totals.
