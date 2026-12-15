@@ -6,6 +6,12 @@
 
 ### Fixed
 
+- **Match MongoDB 8.0 rounding for integers and doubles.** `$round` uses
+  ties-to-even and `$trunc` rounds toward zero. Preserve integer precision,
+  validate the place argument, and match the tested double quantization,
+  signed zero, numeric promotion, and overflow behavior.
+  by @xet7. Thanks to xet7.
+
 - **Index constant arrays for `$indexOfArray`.** Prepare the array once
   for a find or aggregation projection and use binary search for each
   document-dependent lookup. Preserve original positions and choose the

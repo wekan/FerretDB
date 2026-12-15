@@ -532,7 +532,7 @@ before any document matches.
 | `$replaceAll`             | ✅     | Replaces all literal occurrences. An empty search inserts at byte boundaries as in MongoDB 8.0. Returns null when any operand is null or missing. |
 | `$replaceOne`             | ✅     | Replaces the first literal occurrence. An empty search inserts at the beginning. Returns null when any operand is null or missing. |
 | `$reverseArray`           | ✅     | Supported |
-| `$round`                  | ✅     | Supported |
+| `$round`                  | ✅     | Rounds integers and doubles to the requested decimal place, breaking ties toward the even result. The optional place is an integer from -20 through 100. |
 | `$rtrim`                  | ✅     | Trims the end using the same character and argument rules as `$trim`. |
 | `$second`                 | ✅     | Supported |
 | `$setDifference`          | ✅     | Supported |
@@ -578,7 +578,7 @@ before any document matches.
 | `$toString`               | ✅     | Supported |
 | `$toUpper`                | ✅     | Coerces supported operands to strings and converts ASCII letters to uppercase. Other bytes are preserved. |
 | `$trim`                   | ✅     | Trims both ends. With no custom `chars`, removes NUL and the MongoDB whitespace set, including U+00A0, U+1680, and U+2000 through U+200A. Custom `chars` replaces that set. Null or missing input, or an explicitly null or missing `chars` value, returns null. |
-| `$trunc`                  | ✅     | Supported |
+| `$trunc`                  | ✅     | Truncates integers and doubles toward zero at the requested decimal place. The optional place is an integer from -20 through 100. |
 | `$tsIncrement`            | ✅     | Returns the unsigned increment as a BSON long. Null and missing return null. |
 | `$tsSecond`               | ✅     | Returns epoch seconds as a BSON long. Null and missing return null. |
 | `$type`                   | ✅     | Supported |

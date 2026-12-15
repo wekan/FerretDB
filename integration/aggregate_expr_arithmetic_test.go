@@ -15,10 +15,12 @@
 package integration
 
 import (
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/mongo"
 
 	"github.com/FerretDB/FerretDB/integration/setup"
 )
@@ -240,4 +242,71 @@ func TestAggregateExprArithmetic(t *testing.T) {
 			})
 		}
 	})
+}
+
+func TestAggregateRoundAndTrunc(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.D{{"_id", 1}, {"number", 2.5}, {"place", 0}})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name, operator string
+		args           bson.A
+		want           any
+		code           int32
+	}{
+		{"halfEven", "$round", bson.A{"$number", "$place"}, float64(2), 0},
+		{"negativeHalfEven", "$round", bson.A{-3.5}, float64(-4), 0},
+		{"decimalBelowHalf", "$round", bson.A{1.005, 2}, float64(1), 0},
+		{"binaryBelowDecimalTie", "$round", bson.A{2.675, 2}, float64(2.67), 0},
+		{"truncatesBinaryValue", "$trunc", bson.A{1.15, 2}, float64(1.14), 0},
+		{"negativeZero", "$trunc", bson.A{-0.05, 0}, math.Copysign(0, -1), 0},
+		{"int64Exact", "$trunc", bson.A{int64(9007199254740999), -1}, int64(9007199254740990), 0},
+		{"int32Promotion", "$round", bson.A{int32(math.MaxInt32), -1}, int64(2147483650), 0},
+		{"negativeInt32Boundary", "$round", bson.A{int32(math.MinInt32), -1}, int32(2147483646), 0},
+		{"int64Overflow", "$round", bson.A{int64(math.MaxInt64), -1}, nil, 51080},
+		{"minimumPrecision", "$round", bson.A{int64(math.MaxInt64), -20}, int64(0), 0},
+		{"infinity", "$round", bson.A{math.Inf(1), 2}, math.Inf(1), 0},
+		{"nan", "$trunc", bson.A{math.NaN(), 2}, math.NaN(), 0},
+		{"precisionBeyondCoefficient", "$round", bson.A{1e34, 1}, float64(1e34), 0},
+		{"nullPrecision", "$round", bson.A{"$number", nil}, nil, 0},
+		{"invalidNumber", "$round", bson.A{true}, nil, 51081},
+		{"precisionType", "$trunc", bson.A{"$number", "a"}, nil, 16004},
+		{"fractionalPrecision", "$round", bson.A{1, 1.25}, nil, 51082},
+		{"widePrecision", "$trunc", bson.A{1, int64(1) << 31}, nil, 51082},
+		{"precisionTooLow", "$round", bson.A{1, -21}, nil, 51083},
+		{"precisionTooHigh", "$trunc", bson.A{1, 101}, nil, 51083},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cursor, err := collection.Aggregate(ctx, bson.A{
+				bson.D{{"$project", bson.D{{"_id", false}, {"result", bson.D{{tc.operator, tc.args}}}}}},
+			})
+			var rows []bson.D
+			if err == nil {
+				err = cursor.All(ctx, &rows)
+			}
+			if tc.code != 0 {
+				var commandErr mongo.CommandError
+				require.ErrorAs(t, err, &commandErr)
+				require.Equal(t, tc.code, commandErr.Code)
+				return
+			}
+			require.NoError(t, err)
+			require.Len(t, rows, 1)
+			require.Len(t, rows[0], 1)
+			got := rows[0][0].Value
+			if want, ok := tc.want.(float64); ok {
+				actual, ok := got.(float64)
+				require.True(t, ok)
+				if math.IsNaN(want) {
+					require.True(t, math.IsNaN(actual))
+				} else {
+					require.Equal(t, math.Float64bits(want), math.Float64bits(actual))
+				}
+				return
+			}
+			require.Equal(t, tc.want, got)
+		})
+	}
 }

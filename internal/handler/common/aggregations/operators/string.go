@@ -415,7 +415,7 @@ func (o *substr) Process(doc *types.Document) (any, error) {
 			return nil, substrBoundTypeError("$substrBytes", field.name, field.code, values[i+1])
 		}
 	}
-	start, err := substrByteBound(values[1])
+	start, err := coerceNumericLong(values[1])
 	if err != nil {
 		return nil, err
 	}
@@ -423,7 +423,7 @@ func (o *substr) Process(doc *types.Document) (any, error) {
 		return nil, handlererrors.NewCommandErrorMsg(50752,
 			fmt.Sprintf("$substrBytes:  starting index must be non-negative (got: %d)", start))
 	}
-	length, err := substrByteBound(values[2])
+	length, err := coerceNumericLong(values[2])
 	if err != nil {
 		return nil, err
 	}
@@ -449,22 +449,6 @@ func substrCodePointBound(value any, name string, typeCode, rangeCode handlererr
 			fmt.Sprintf("$substrCP: %s cannot be represented as a 32-bit integral value: %s", name, types.FormatAnyValue(value)))
 	}
 	return n, nil
-}
-
-// substrByteBound truncates doubles toward zero after checking their range.
-func substrByteBound(value any) (int64, error) {
-	switch n := value.(type) {
-	case int32:
-		return int64(n), nil
-	case int64:
-		return n, nil
-	case float64:
-		if n >= math.MinInt64 && n < -float64(math.MinInt64) {
-			return int64(n), nil
-		}
-	}
-	return 0, handlererrors.NewCommandErrorMsg(31109,
-		fmt.Sprintf("Can't coerce out of range value %s to long", types.FormatAnyValue(value)))
 }
 
 func substrBytes(s string, start, length int64) (string, error) {

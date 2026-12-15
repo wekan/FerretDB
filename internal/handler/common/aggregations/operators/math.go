@@ -17,6 +17,9 @@ package operators
 import (
 	"fmt"
 	"math"
+	"math/big"
+	"strconv"
+	"strings"
 
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
@@ -65,10 +68,9 @@ func newFloor(args ...any) (Operator, error) {
 	return newMathOp("$floor", true, math.Floor)(args...)
 }
 
-// newTrunc returns `$trunc` single-argument form; the two-argument form is
-// handled together with `$round` in newRound-like logic below.
+// newTrunc returns `$trunc`, which rounds toward zero.
 func newTrunc(args ...any) (Operator, error) {
-	return newRounding("$trunc", math.Trunc)(args...)
+	return newRounding("$trunc", false)(args...)
 }
 
 // newSqrt returns `$sqrt` operator.
@@ -123,12 +125,12 @@ type rounding struct {
 	name    string
 	number  any
 	place   any
-	compute func(float64) float64
+	nearest bool
 }
 
 // newRounding returns a constructor for a rounding operator (`$round` or
-// `$trunc`) with the given name using compute for the zero-place operation.
-func newRounding(name string, compute func(float64) float64) newOperatorFunc {
+// `$trunc`) with the given name and rounding mode.
+func newRounding(name string, nearest bool) newOperatorFunc {
 	return func(args ...any) (Operator, error) {
 		if len(args) < 1 || len(args) > 2 {
 			return nil, newOperatorError(
@@ -138,7 +140,7 @@ func newRounding(name string, compute func(float64) float64) newOperatorFunc {
 			)
 		}
 
-		op := &rounding{name: name, number: args[0], compute: compute}
+		op := &rounding{name: name, number: args[0], nearest: nearest}
 		if len(args) == 2 {
 			op.place = args[1]
 		}
@@ -149,7 +151,7 @@ func newRounding(name string, compute func(float64) float64) newOperatorFunc {
 
 // newRound returns `$round` operator.
 func newRound(args ...any) (Operator, error) {
-	return newRounding("$round", math.Round)(args...)
+	return newRounding("$round", true)(args...)
 }
 
 // Process implements Operator interface.
@@ -158,61 +160,123 @@ func (o *rounding) Process(doc *types.Document) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-
 	if isNullValue(v) {
 		return types.Null, nil
 	}
-
 	if !numberValue(v) {
-		return nil, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrTypeMismatch,
-			fmt.Sprintf("%s only supports numeric types, not %s", o.name, handlerparams.AliasFromType(v)),
-			o.name,
-		)
+		return nil, handlererrors.NewCommandErrorMsg(51081,
+			fmt.Sprintf("%s only supports numeric types, not %s", o.name, handlerparams.AliasFromType(v)))
 	}
 
 	place := int64(0)
-
 	if o.place != nil {
 		p, err := evaluateExpression(o.place, doc)
 		if err != nil {
 			return nil, err
 		}
-
 		if isNullValue(p) {
 			return types.Null, nil
 		}
-
 		if !numberValue(p) {
-			return nil, handlererrors.NewCommandErrorMsgWithArgument(
-				handlererrors.ErrTypeMismatch,
-				fmt.Sprintf("%s requires a numeric place, not %s", o.name, handlerparams.AliasFromType(p)),
-				o.name,
-			)
+			return nil, handlererrors.NewCommandErrorMsg(16004,
+				fmt.Sprintf("can't convert from BSON type %s to long", handlerparams.AliasFromType(p)))
 		}
-
-		place = int64(toFloat64(p))
+		place, err = coerceNumericLong(p)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := handlerparams.GetWholeNumberParam(p); err != nil || place < math.MinInt32 || place > math.MaxInt32 {
+			return nil, handlererrors.NewCommandErrorMsg(51082,
+				fmt.Sprintf("precision argument to %s must be an integral value", o.name))
+		}
+		if place < -20 || place > 100 {
+			return nil, handlererrors.NewCommandErrorMsg(51083,
+				fmt.Sprintf("cannot apply %s with precision value %d outside [-20, 100]", o.name, place))
+		}
 	}
 
-	factor := math.Pow(10, float64(place))
-	rounded := o.compute(toFloat64(v)*factor) / factor
+	if f, ok := v.(float64); ok {
+		return o.roundDouble(f, place), nil
+	}
+	if place >= 0 {
+		return v, nil
+	}
 
-	switch v := v.(type) {
+	n, _ := coerceNumericLong(v)
+	quantum := new(big.Int).Exp(big.NewInt(10), big.NewInt(-place), nil)
+	ticks := roundQuotient(big.NewInt(n), quantum, o.nearest)
+	result := ticks.Mul(ticks, quantum)
+	if !result.IsInt64() {
+		return nil, handlererrors.NewCommandErrorMsg(51080,
+			fmt.Sprintf("invalid conversion from rounded result in %s (number: %d, precision: %d)", o.name, n, place))
+	}
+	out := result.Int64()
+	// MongoDB 8.0 widens int32 results above MaxInt32. It narrows negative
+	// results to int32, including those below MinInt32.
+	if _, ok := v.(int32); ok && out <= math.MaxInt32 {
+		return int32(out), nil
+	}
+	return out, nil
+}
+
+func (o *rounding) roundDouble(value float64, place int64) float64 {
+	if math.IsNaN(value) || math.IsInf(value, 0) || value == 0 {
+		return value
+	}
+
+	// Convert the binary double to a 34-digit decimal before quantizing.
+	formatted := strconv.FormatFloat(value, 'e', 33, 64)
+	_, exponent, _ := strings.Cut(formatted, "e")
+	magnitude, _ := strconv.Atoi(exponent)
+	if int64(magnitude)+place >= 34 {
+		// The requested place adds more precision than Decimal128 can hold.
+		return value
+	}
+	decimal, _ := new(big.Rat).SetString(formatted)
+	quantum := new(big.Rat)
+	quantum.SetString("1e" + strconv.FormatInt(-place, 10))
+	decimal.Quo(decimal, quantum)
+	ticks := roundQuotient(decimal.Num(), decimal.Denom(), o.nearest)
+	if ticks.Sign() == 0 {
+		return math.Copysign(0, value)
+	}
+	digits := ticks.Text(10)
+	if len(strings.TrimPrefix(digits, "-")) > 34 {
+		return math.NaN()
+	}
+	result, _ := new(big.Rat).Mul(new(big.Rat).SetInt(ticks), quantum).Float64()
+	return result
+}
+
+// roundQuotient rounds numerator/denominator to an integer, with ties to even
+// in nearest mode and toward zero otherwise. The denominator is positive.
+func roundQuotient(numerator, denominator *big.Int, nearest bool) *big.Int {
+	whole, remainder := new(big.Int), new(big.Int)
+	whole.QuoRem(numerator, denominator, remainder)
+	if nearest {
+		remainder.Abs(remainder).Lsh(remainder, 1)
+		cmp := remainder.Cmp(denominator)
+		if cmp > 0 || cmp == 0 && whole.Bit(0) != 0 {
+			whole.Add(whole, big.NewInt(int64(numerator.Sign())))
+		}
+	}
+	return whole
+}
+
+// coerceNumericLong truncates doubles toward zero after checking their range.
+func coerceNumericLong(value any) (int64, error) {
+	switch n := value.(type) {
 	case int32:
-		if place >= 0 {
-			return v, nil
-		}
-
-		return int32(int64(rounded)), nil
+		return int64(n), nil
 	case int64:
-		if place >= 0 {
-			return v, nil
+		return n, nil
+	case float64:
+		if n >= math.MinInt64 && n < -float64(math.MinInt64) {
+			return int64(n), nil
 		}
-
-		return int64(rounded), nil
-	default:
-		return rounded, nil
 	}
+	return 0, handlererrors.NewCommandErrorMsg(31109,
+		fmt.Sprintf("Can't coerce out of range value %s to long", types.FormatAnyValue(value)))
 }
 
 // logOp represents the `$log` operator: `{$log: [<number>, <base>]}`.
