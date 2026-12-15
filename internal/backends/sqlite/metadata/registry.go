@@ -328,7 +328,7 @@ func coveringDistinctIndex(index IndexInfo) bool {
 		return false
 	}
 	for _, key := range index.Key {
-		if strings.Contains(key.Field, ".") {
+		if key.Hashed || strings.Contains(key.Field, ".") {
 			return false
 		}
 	}
@@ -344,6 +344,10 @@ func indexCreateSQL(table string, index IndexInfo) string {
 
 	columns := make([]string, len(index.Key))
 	for i, key := range index.Key {
+		if key.Hashed {
+			columns[i] = fmt.Sprintf("%s(json(%s), '%s')", pool.HashedKeyFunction, DefaultColumn, strings.ReplaceAll(key.Field, "'", "''"))
+			continue
+		}
 		fields := strings.Split(key.Field, ".")
 		for j, f := range fields {
 			fields[j] = JSONLabel(f)
@@ -923,7 +927,7 @@ func (r *Registry) indexesCreate(ctx context.Context, dbName, collectionName str
 				continue
 			}
 			if _, err := tx.ExecContext(ctx, indexCreateSQL(c.TableName, index)); err != nil {
-				return err
+				return pool.MapHashedIndexError(err)
 			}
 			if a, f, ok := MultikeyPath(index); ok && !slices.Contains(multikeyPaths(existing), [2]string{a, f}) {
 				multikey = append(multikey, index)

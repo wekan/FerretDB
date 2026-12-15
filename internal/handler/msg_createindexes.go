@@ -123,6 +123,21 @@ func (h *Handler) MsgCreateIndexes(connCtx context.Context, msg *wire.OpMsg) (*w
 		return nil, err
 	}
 
+	for _, index := range toCreate {
+		if !slices.ContainsFunc(index.Key, func(key backends.IndexKeyPair) bool { return key.Hashed }) {
+			continue
+		}
+		if index.Unique {
+			return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrCannotCreateIndex,
+				"Hashed indexes cannot be unique", command)
+		}
+		if !backends.SupportsHashedIndexes(c) || len(index.Key) != 1 || index.Collation != nil ||
+			index.PartialFilterExpression != nil || index.ExpireAfterSeconds != nil {
+			return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrNotImplemented,
+				"Only single-field hashed indexes without collation, partial filters or expiration are supported on SQLite", command)
+		}
+	}
+
 	var createCollection bool
 	beforeCreate, err := c.ListIndexes(connCtx, new(backends.ListIndexesParams))
 	if err != nil {
@@ -254,6 +269,11 @@ func processIndex(command string, indexDoc *types.Document) (*backends.IndexInfo
 				return nil, err
 			}
 			index.Plane2DOptions = planar
+			if sparse, _ := indexDoc.Get("sparse"); sparse == true &&
+				slices.ContainsFunc(index.Key, func(key backends.IndexKeyPair) bool { return key.Hashed }) {
+				return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrNotImplemented,
+					"Sparse hashed indexes are not supported", command)
+			}
 			return &index, nil
 		default:
 			return nil, lazyerrors.Error(err)
@@ -681,6 +701,11 @@ func processIndexKey(command string, keyDoc *types.Document) ([]backends.IndexKe
 			continue
 		}
 
+		if order == "hashed" {
+			res = append(res, backends.IndexKeyPair{Field: field, Hashed: true})
+			continue
+		}
+
 		// 2dsphere indexes use the string value "2dsphere" instead of a numeric direction.
 		// Both geospatial key types are recorded for aggregation index selection.
 		if s, ok := order.(string); ok && (s == "2dsphere" || s == "2d") {
@@ -732,6 +757,8 @@ func formatIndexKey(key []backends.IndexKeyPair) string {
 	for i, pair := range key {
 		order := "1"
 		switch {
+		case pair.Hashed:
+			order = "hashed"
 		case pair.Sphere2D:
 			order = "2dsphere"
 		case pair.Plane2D:

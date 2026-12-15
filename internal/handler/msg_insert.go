@@ -178,15 +178,20 @@ func (h *Handler) MsgInsert(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 				continue
 			}
 
-			if !backends.ErrorCodeIs(err, backends.ErrorCodeInsertDuplicateID) {
+			var writeError mongo.WriteError
+			var commandErr *handlererrors.CommandError
+			switch {
+			case backends.ErrorCodeIs(err, backends.ErrorCodeInsertDuplicateID):
+				writeError.Code = int(handlererrors.ErrDuplicateKeyInsert)
+				writeError.Message = fmt.Sprintf(`E11000 duplicate key error collection: %s.%s`, params.DB, params.Collection)
+			case errors.As(err, &commandErr) && commandErr.Code() == handlererrors.ErrHashedIndexArray:
+				writeError.Code = int(commandErr.Code())
+				writeError.Message = commandErr.Err().Error()
+			default:
 				return nil, lazyerrors.Error(err)
 			}
-
-			writeErrors = append(writeErrors, &mongo.WriteError{
-				Index:   docsIndexes[j],
-				Code:    int(handlererrors.ErrDuplicateKeyInsert),
-				Message: fmt.Sprintf(`E11000 duplicate key error collection: %s.%s`, params.DB, params.Collection),
-			})
+			writeError.Index = docsIndexes[j]
+			writeErrors = append(writeErrors, &writeError)
 
 			if params.Ordered {
 				break

@@ -65,7 +65,7 @@ func MultikeyPath(index IndexInfo) (string, string, bool) {
 	}
 
 	key := index.Key[0]
-	if key.Text || key.Sphere2D || key.Plane2D {
+	if key.Text || key.Sphere2D || key.Plane2D || key.Hashed {
 		return "", "", false
 	}
 

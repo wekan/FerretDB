@@ -17,17 +17,29 @@ package pool
 import (
 	"database/sql/driver"
 	"errors"
+	"fmt"
 	"strings"
 
 	"modernc.org/sqlite"
 
 	"github.com/FerretDB/FerretDB/internal/bson"
+	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/sjson"
 	"github.com/FerretDB/FerretDB/internal/types"
 )
 
 // HashedKeyFunction is the deterministic SQL function for BSON hashed keys.
 const HashedKeyFunction = "ferret_hashed_key"
+
+const hashedArrayError = "hashed indexes do not currently support array values"
+
+// MapHashedIndexError translates a SQLite expression-index error to its wire code.
+func MapHashedIndexError(err error) error {
+	if err != nil && strings.Contains(err.Error(), hashedArrayError) {
+		return handlererrors.NewCommandErrorMsg(handlererrors.ErrHashedIndexArray, err.Error())
+	}
+	return err
+}
 
 func init() {
 	sqlite.MustRegisterDeterministicScalarFunction(HashedKeyFunction, 2,
@@ -54,14 +66,14 @@ func hashedKey(document, path string) (int64, error) {
 	}
 
 	var value any = doc
-	for _, field := range fields {
+	for i, field := range fields {
 		current, ok := value.(*types.Document)
 		if !ok {
 			return bson.HashedIndexKey(nil)
 		}
 		value, _ = current.Get(field)
 		if _, array := value.(*types.Array); array {
-			return 0, errors.New("hashed indexes do not support array values")
+			return 0, fmt.Errorf("%s. Found array at path: %s", hashedArrayError, strings.Join(fields[:i+1], "."))
 		}
 	}
 	return bson.HashedIndexKey(value)

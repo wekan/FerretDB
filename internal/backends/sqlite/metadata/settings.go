@@ -78,6 +78,7 @@ type TextIndexOptions struct {
 
 // IndexKeyPair consists of a field name and a sort order that are part of the index.
 type IndexKeyPair struct {
+	Hashed     bool   `json:"hashed,omitempty"`
 	Field      string `json:"field"`
 	Descending bool   `json:"descending"`
 	// Text marks this key as a text index field (its requested value was "text").

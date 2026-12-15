@@ -262,7 +262,7 @@ func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllPa
 					return backends.NewError(backends.ErrorCodeInsertDuplicateID, err)
 				}
 
-				return lazyerrors.Error(err)
+				return lazyerrors.Error(pool.MapHashedIndexError(err))
 			}
 		}
 
@@ -338,7 +338,7 @@ func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllPa
 
 			r, err := tx.ExecContext(ctx, q, string(b), arg)
 			if err != nil {
-				return lazyerrors.Error(err)
+				return lazyerrors.Error(pool.MapHashedIndexError(err))
 			}
 
 			ra, err := r.RowsAffected()
@@ -662,6 +662,9 @@ func (c *collection) Compact(ctx context.Context, params *backends.CompactParams
 	return new(backends.CompactResult), nil
 }
 
+// SupportsHashedIndexes reports that hashed indexes are stored in SQLite.
+func (c *collection) SupportsHashedIndexes() bool { return true }
+
 // SupportsPlanarIndexes reports that 2d index metadata is persisted.
 func (c *collection) SupportsPlanarIndexes() bool { return true }
 
@@ -752,6 +755,7 @@ func (c *collection) CreateIndexes(ctx context.Context, params *backends.CreateI
 				Text:       key.Text,
 				Sphere2D:   key.Sphere2D,
 				Plane2D:    key.Plane2D,
+				Hashed:     key.Hashed,
 			}
 		}
 	}

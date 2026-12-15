@@ -254,7 +254,7 @@ func TestSQLiteHashedKeyExpressionIndex(t *testing.T) {
 			raw, err = sjson.Marshal(array)
 			require.NoError(t, err)
 			_, err = db.Exec("INSERT INTO documents VALUES (?)", string(raw))
-			require.ErrorContains(t, err, "hashed indexes do not support array values")
+			require.ErrorContains(t, err, "hashed indexes do not currently support array values")
 
 			raw, err = sjson.Marshal(types.MakeDocument(0))
 			require.NoError(t, err)

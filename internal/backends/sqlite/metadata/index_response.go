@@ -66,6 +66,7 @@ func (index IndexInfo) BackendInfo() (backends.IndexInfo, error) {
 			Text:       key.Text,
 			Sphere2D:   key.Sphere2D,
 			Plane2D:    key.Plane2D,
+			Hashed:     key.Hashed,
 		}
 	}
 

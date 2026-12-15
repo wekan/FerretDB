@@ -52,6 +52,11 @@ func (index IndexInfo) Document() *types.Document {
 			continue
 		}
 
+		if key.Hashed {
+			indexKey.Set(key.Field, "hashed")
+			continue
+		}
+
 		order := int32(1)
 		if key.Descending {
 			order = -1

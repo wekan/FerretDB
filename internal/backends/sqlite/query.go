@@ -314,7 +314,7 @@ func preferredNumericRangeIndex(
 			continue
 		}
 		for _, key := range index.Key {
-			if key.Field == field {
+			if !key.Hashed && key.Field == field {
 				h := fnv.New64a()
 				_, _ = h.Write([]byte(field))
 				return fmt.Sprintf(`%s__ferretdb_numeric_%x`, table, h.Sum64()), field
@@ -390,7 +390,7 @@ func preferredCompoundIndex(
 
 		prefix := 0
 		for _, key := range index.Key {
-			if _, ok := fields[key.Field]; !ok {
+			if _, ok := fields[key.Field]; !ok || key.Hashed {
 				break
 			}
 			prefix++
@@ -434,7 +434,7 @@ func preferredDistinctIndex(table string, indexes []metadata.IndexInfo, field st
 func coveringIndexFields(keys []metadata.IndexKeyPair, needed map[string]struct{}) bool {
 	covered := make(map[string]struct{}, len(keys))
 	for _, key := range keys {
-		if strings.Contains(key.Field, ".") {
+		if key.Hashed || strings.Contains(key.Field, ".") {
 			return false
 		}
 		covered[key.Field] = struct{}{}

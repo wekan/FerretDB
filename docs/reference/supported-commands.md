@@ -589,6 +589,13 @@ before any document matches.
 
 ## Administration commands
 
+SQLite supports creating, listing, maintaining, and dropping single-field
+hashed indexes with a key such as `{ "account.id": "hashed" }`. SQLite rejects
+array-valued indexed fields and arrays along the indexed path. Hashed indexes
+must be non-unique. Compound hashed indexes, sparse or partial definitions,
+custom collation, automatic expiration, and hashed equality query planning
+remain unsupported.
+
 | Command                           | Argument / Option              | Property                  | Status | Comments                                                  |
 | --------------------------------- | ------------------------------ | ------------------------- | ------ | --------------------------------------------------------- |
 | `cloneCollectionAsCapped`         |                                |                           | ❌     |                                                           |

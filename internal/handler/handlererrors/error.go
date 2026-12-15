@@ -26,6 +26,9 @@ import (
 // ErrorCode represents wire protocol error code.
 type ErrorCode int32
 
+// ErrHashedIndexArray indicates that an indexed path reaches an array.
+const ErrHashedIndexArray = ErrorCode(16766)
+
 const (
 	errUnset = ErrorCode(0) // Unset
 

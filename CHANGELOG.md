@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Create single-field hashed indexes on SQLite.** Persist hashed index
+  definitions and maintain BSON hash keys on inserts and updates. Reject
+  arrays along the indexed path during index builds and writes.
+  by @xet7. Thanks to xet7.
+
 - **Support `$toHashedIndexKey`.** Compute MongoDB-compatible BSON long hash
   keys for supported BSON values, including nested documents and arrays.
   Match MongoDB's numeric normalization and hash missing inputs as null.
