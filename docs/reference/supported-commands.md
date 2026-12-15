@@ -506,7 +506,7 @@ before any document matches.
 | `$map`                    | ✅     | Supports zero-based `$$IDX` and named `arrayIndexAs` bindings. |
 | `$max`                    | ✅     | Supported |
 | `$maxN`                   | ✅     | Returns the largest values in reverse BSON order and skips nulls. Emits retained ties in reverse input order. Accepts positive integer counts, including Decimal128. |
-| `$mergeObjects`           | ✅     | Merges documents in order, ignores null and missing operands, and returns error 40400 for non-document inputs. The window form returns the same code in document and range frames, as in MongoDB 8.3. |
+| `$mergeObjects`           | ✅     | Evaluates and merges operands from left to right. Ignores null and missing operands and returns error 40400 for invalid inputs. The window form returns the same code in document and range frames, as in MongoDB 8.3. |
 | `$meta`                   | ❌     | Not implemented |
 | `$millisecond`            | ✅     | Supported |
 | `$min`                    | ✅     | Supported |

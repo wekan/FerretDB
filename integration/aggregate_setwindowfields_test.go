@@ -2253,3 +2253,33 @@ func TestAggregateMergeObjectsInvalidWindow(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateMergeObjectsEvaluationOrder(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.D{{"scalar", 1}, {"zero", 0}, {"array", bson.A{bson.D{}}}})
+	require.NoError(t, err)
+	divide := bson.D{{"$divide", bson.A{1, "$zero"}}}
+	for _, tc := range []struct {
+		name     string
+		operands bson.A
+		code     int32
+	}{
+		{"InvalidBeforeDivide", bson.A{"$scalar", divide}, 40400},
+		{"DivideBeforeInvalid", bson.A{divide, "$scalar"}, 2},
+		{"ArrayBeforeDivide", bson.A{"$array", divide}, 40400},
+		{"ArrayWithSecondOperand", bson.A{"$array", bson.D{}}, 40400},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pipeline := bson.A{bson.D{{"$project", bson.D{{"result", bson.D{{"$mergeObjects", tc.operands}}}}}}}
+			cursor, err := collection.Aggregate(ctx, pipeline)
+			if err == nil {
+				var rows []bson.D
+				err = cursor.All(ctx, &rows)
+			}
+			var cmdErr mongo.CommandError
+			require.ErrorAs(t, err, &cmdErr)
+			require.Equal(t, tc.code, cmdErr.Code)
+		})
+	}
+}
