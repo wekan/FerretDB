@@ -27,6 +27,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	_ "modernc.org/sqlite" // register database/sql driver
+
+	"github.com/FerretDB/FerretDB/internal/handler/sjson"
+	"github.com/FerretDB/FerretDB/internal/types"
+	"github.com/FerretDB/FerretDB/internal/util/must"
 )
 
 // quietLogger discards output, for exercising the auto-repair path without noise.
@@ -215,4 +219,50 @@ func TestConfigurePoolMemoryIsSingleConn(t *testing.T) {
 
 	assert.Equal(t, 1, db.Stats().MaxOpenConnections,
 		"in-memory databases must be pinned to a single connection")
+}
+
+func TestSQLiteHashedKeyExpressionIndex(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		short bool
+	}{{"Modernc", false}, {"CGO", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.short && openShortSQLite == nil {
+				t.Skip("CGO SQLite driver is unavailable in this build")
+			}
+			db, err := openSQLite("file:"+filepath.Join(t.TempDir(), "hash.sqlite"), tc.short)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, db.Close()) })
+			_, err = db.Exec("CREATE TABLE documents (doc TEXT NOT NULL)")
+			require.NoError(t, err)
+
+			value := must.NotFail(types.NewDocument("nested", must.NotFail(types.NewDocument("value", int32(7)))))
+			raw, err := sjson.Marshal(value)
+			require.NoError(t, err)
+			_, err = db.Exec("INSERT INTO documents VALUES (?)", string(raw))
+			require.NoError(t, err)
+			_, err = db.Exec("CREATE INDEX hash_idx ON documents (ferret_hashed_key(doc, 'nested.value'))")
+			require.NoError(t, err)
+
+			var count int
+			err = db.QueryRow("SELECT count(*) FROM documents INDEXED BY hash_idx WHERE ferret_hashed_key(doc, 'nested.value') = ?", int64(9174449368162552349)).Scan(&count)
+			require.NoError(t, err)
+			require.Equal(t, 1, count)
+
+			array := must.NotFail(types.NewDocument("nested", must.NotFail(types.NewArray(value))))
+			raw, err = sjson.Marshal(array)
+			require.NoError(t, err)
+			_, err = db.Exec("INSERT INTO documents VALUES (?)", string(raw))
+			require.ErrorContains(t, err, "hashed indexes do not support array values")
+
+			raw, err = sjson.Marshal(types.MakeDocument(0))
+			require.NoError(t, err)
+			_, err = db.Exec("INSERT INTO documents VALUES (?)", string(raw))
+			require.NoError(t, err)
+			err = db.QueryRow("SELECT count(*) FROM documents INDEXED BY hash_idx WHERE ferret_hashed_key(doc, 'nested.value') = ?", int64(2338878944348059895)).Scan(&count)
+			require.NoError(t, err)
+			require.Equal(t, 1, count)
+		})
+	}
 }

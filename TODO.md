@@ -58,8 +58,9 @@ newest push, and the platforms each test image publishes from its registry.
   between nested deltas, complete values, and replacement events.
   Extend atomic recording to the other backends and
   verify Meteor reconnects on supported hosted backends.
-- **Hashed indexes:** the shared BSON hash is implemented. Use it for index
-  creation, key maintenance and equality lookups. Verify multikey
+- **Hashed indexes:** SQLite has an indexable SQL function backed by the
+  shared BSON hash. Connect it to index creation and equality planning,
+  and implement index key maintenance and lookups on other backends. Verify multikey
   restrictions and index behavior against MongoDB.
 - **Index statistics parity:** track index use on remaining backends and
   align counter lifetimes and operation counts with MongoDB.

@@ -55,7 +55,7 @@ func init() {
 					return err
 				}
 			}
-			return nil
+			return conn.RegisterFunc(HashedKeyFunction, hashedKey, true)
 		}}
 		return sql.OpenDB(shortSQLiteConnector{dsn: dsn, driver: d}), nil
 	}
