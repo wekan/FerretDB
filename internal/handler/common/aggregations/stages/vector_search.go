@@ -172,7 +172,7 @@ func (s *VectorSearch) CandidateFilter(numeric bool) *types.Document {
 		return nil
 	}
 	filter := types.MakeDocument(s.filter.Len())
-	if !s.addCandidateConditions(filter, s.filter, numeric) {
+	if !s.addCandidateConditions(filter, s.filter, numeric) || filter.Len() == 0 {
 		return nil
 	}
 	return filter
@@ -197,8 +197,14 @@ func (s *VectorSearch) addCandidateConditions(filter, clause *types.Document, nu
 			continue
 		}
 		if filter.Has(field) || !slices.Contains(s.filterPaths, field) ||
-			!vectorCandidatePath(field) || !vectorCandidateCondition(value, numeric) {
+			!vectorCandidatePath(field) || !vectorCandidateCondition(value, true) {
 			return false
+		}
+		if !numeric && !vectorCandidateCondition(value, false) {
+			// A numeric predicate on storage without cross-type numeric
+			// comparison stays in the BSON filter. Other conjuncts can
+			// still narrow the candidate set.
+			continue
 		}
 		if expression, ok := value.(*types.Document); ok && expression.Command() == "$eq" {
 			// SQLite's dotted accessor accepts scalar equality directly.

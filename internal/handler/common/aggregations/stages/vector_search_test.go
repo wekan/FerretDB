@@ -44,7 +44,8 @@ func TestVectorSearchCandidateConjunction(t *testing.T) {
 		require.Nil(t, search.CandidateFilter(true))
 	}
 	search.filter = and(tenant, d("access.tenant", d("$in", must.NotFail(types.NewArray(int32(1), "public")))))
-	require.Nil(t, search.CandidateFilter(false))
+	require.Equal(t, tenant, search.CandidateFilter(false))
 	require.NotNil(t, search.CandidateFilter(true))
-
+	search.filter = d("tenant", int32(7))
+	require.Nil(t, search.CandidateFilter(false))
 }

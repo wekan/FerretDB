@@ -143,7 +143,8 @@ newest push, and the platforms each test image publishes from its registry.
   on the storage backends.
 - **Indexed vector search:** PostgreSQL supports filtered and unfiltered HNSW queries
   through pgvector and ordinary prefilter pushdown on supported fields.
-  Extend native ANN to other backends. Extend filter
+  Extend native ANN to other backends. Evaluate MariaDB Vector and
+  MySQL HeatWave separately because their native index interfaces differ. Extend filter
   acceleration beyond SQLite, PostgreSQL, and MySQL and the persistent catalog to
   collections without a UUID. Verify lifecycle
   and ranking across backends. Exact nested conjunction ranking is covered

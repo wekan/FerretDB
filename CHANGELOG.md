@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Keep eligible MySQL vector prefilters in storage even when the same
+  conjunction contains a numeric condition that needs BSON comparison.
+
 - Accelerate eligible MySQL vector prefilters using ordinary storage
   predicates. Preserve BSON numeric matching by evaluating numeric
   prefilters in the shared scan.

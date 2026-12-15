@@ -84,8 +84,9 @@ index with `db.items.createIndex({ tenantId: 1 })` for the definition above.
 Pushdown applies to declared fields using equality or a non-empty `$in`
 over strings, booleans, and ObjectIDs. PostgreSQL also accepts 32-bit
 integers for pushdown. This includes dotted paths such as `access.tenantId`
-whose components are ordinary object labels. Nested `$and` clauses can
-also use pushdown when all predicates qualify and each path occurs once.
+whose components are ordinary object labels. Nested `$and` clauses can also use pushdown for supported predicates on
+distinct paths. MySQL can still push an eligible tenant predicate when a
+numeric predicate must be evaluated using BSON comparison.
 The storage query retains array candidates and FerretDB rechecks
 the full prefilter before scoring. MySQL accelerates top-level predicates
 on strings, booleans, and ObjectIDs. It retains numeric and dotted predicates
