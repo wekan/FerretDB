@@ -24,14 +24,19 @@ import (
 	"github.com/FerretDB/FerretDB/internal/types"
 )
 
+type linearFillPosition struct {
+	exact    *big.Rat
+	original any
+}
+
 // linearFillPositions reads an ordered numeric or date axis without losing
-// precision in large BSON int64 sort keys.
-func linearFillPositions(partition []*types.Document, key string) ([]*big.Rat, error) {
+// precision in large BSON integers or Decimal128 sort keys.
+func linearFillPositions(partition []*types.Document, key string) ([]linearFillPosition, error) {
 	path, err := types.NewPathFromString(key)
 	if err != nil {
 		return nil, err
 	}
-	positions := make([]*big.Rat, len(partition))
+	positions := make([]linearFillPosition, len(partition))
 	var dates bool
 	for i, doc := range partition {
 		value := fillField(doc, path)
@@ -46,10 +51,10 @@ func linearFillPositions(partition []*types.Document, key string) ([]*big.Rat, e
 		if position == nil {
 			return nil, fmt.Errorf("linear fill requires finite numeric or date sort values")
 		}
-		if i != 0 && position.Cmp(positions[i-1]) == 0 {
+		if i != 0 && position.Cmp(positions[i-1].exact) == 0 {
 			return nil, fmt.Errorf("linear fill requires unique sort values within each partition")
 		}
-		positions[i] = position
+		positions[i] = linearFillPosition{exact: position, original: value}
 	}
 	return positions, nil
 }
@@ -67,6 +72,9 @@ func seriesCoordinate(value any) *big.Rat {
 		return position.SetFloat64(value)
 	case time.Time:
 		return position.SetInt64(value.UnixMilli())
+	case types.Decimal128:
+		coordinate, _ := position.SetString(value.String())
+		return coordinate
 	default:
 		return nil
 	}
@@ -74,7 +82,7 @@ func seriesCoordinate(value any) *big.Rat {
 
 // fillSeries fills a caller-owned slice in sorted order. A nil positions slice
 // selects last-observation-carried-forward instead of linear interpolation.
-func fillSeries(ctx context.Context, values []any, positions []*big.Rat) error {
+func fillSeries(ctx context.Context, values []any, positions []linearFillPosition) error {
 	var previous any = types.Null
 	var leftValue float64
 	leftIndex := -1
@@ -94,18 +102,39 @@ func fillSeries(ctx context.Context, values []any, positions []*big.Rat) error {
 			continue
 		}
 
-		rightValue, ok := toFloat64(value)
-		if !ok || math.IsNaN(rightValue) || math.IsInf(rightValue, 0) {
+		rightValue, numeric := toFloat64(value)
+		rightDecimal, decimal := value.(types.Decimal128)
+		if !(numeric && !math.IsNaN(rightValue) && !math.IsInf(rightValue, 0) ||
+			decimal && !rightDecimal.IsNaN() && rightDecimal.IsInf() == 0) {
 			return fmt.Errorf("linear fill requires finite numeric values")
 		}
 		if leftIndex != -1 && leftIndex+1 < i {
+			left, right := positions[leftIndex], positions[i]
+			decimalEndpoints := hasDecimalFillOperand(left.original) || hasDecimalFillOperand(right.original) ||
+				hasDecimalFillOperand(values[leftIndex]) || decimal
 			var span, fraction big.Rat
-			span.Sub(positions[i], positions[leftIndex])
+			span.Sub(right.exact, left.exact)
+			var slope any
 			for j := leftIndex + 1; j < i; j++ {
 				if err := ctx.Err(); err != nil {
 					return err
 				}
-				fraction.Sub(positions[j], positions[leftIndex])
+				if decimalEndpoints || hasDecimalFillOperand(positions[j].original) {
+					if slope == nil {
+						var err error
+						slope, err = fillSlope(left.original, right.original, values[leftIndex], value)
+						if err != nil {
+							return err
+						}
+					}
+					var err error
+					values[j], err = fillAt(left.original, positions[j].original, values[leftIndex], slope)
+					if err != nil {
+						return err
+					}
+					continue
+				}
+				fraction.Sub(positions[j].exact, left.exact)
 				fraction.Quo(&fraction, &span)
 				ratio, _ := fraction.Float64()
 				values[j] = (1-ratio)*leftValue + ratio*rightValue
@@ -114,4 +143,33 @@ func fillSeries(ctx context.Context, values []any, positions []*big.Rat) error {
 		leftIndex, leftValue = i, rightValue
 	}
 	return nil
+}
+
+func hasDecimalFillOperand(value any) bool {
+	_, ok := value.(types.Decimal128)
+	return ok
+}
+
+func fillSlope(left, right, leftValue, rightValue any) (any, error) {
+	width, err := windowArithmetic("$subtract", right, left)
+	if err != nil {
+		return nil, err
+	}
+	delta, err := windowArithmetic("$subtract", rightValue, leftValue)
+	if err != nil {
+		return nil, err
+	}
+	return windowArithmetic("$divide", delta, width)
+}
+
+func fillAt(left, position, leftValue, slope any) (any, error) {
+	distance, err := windowArithmetic("$subtract", position, left)
+	if err != nil {
+		return nil, err
+	}
+	delta, err := windowArithmetic("$multiply", distance, slope)
+	if err != nil {
+		return nil, err
+	}
+	return windowArithmetic("$add", leftValue, delta)
 }

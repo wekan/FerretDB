@@ -18,7 +18,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math/big"
 
 	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
@@ -731,7 +730,7 @@ func (s *setWindowFields) computePartition(ctx context.Context, part []*types.Do
 }
 
 func (s *setWindowFields) computeFill(ctx context.Context, part, outputs []*types.Document, out windowOutput) error {
-	var positions []*big.Rat
+	var positions []linearFillPosition
 	if out.op == "$linearFill" {
 		var err error
 		positions, err = linearFillPositions(part, s.sortBy.Command())

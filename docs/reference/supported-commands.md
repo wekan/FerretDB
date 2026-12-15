@@ -374,7 +374,7 @@ Related [issue](https://github.com/FerretDB/FerretDB/issues/1917).
 | `$densify`           | ❌     | Not implemented |
 | `$documents`         | ✅     | First stage of a database-level aggregation or a collectionless `$lookup` or `$unionWith` pipeline. The expression must produce an array of documents. |
 | `$facet`             | ✅     | Named branches include collection-backed `$lookup` and `$unionWith` stages. Inside a `$lookup` pipeline, branches inherit the lookup variables and use the supported scoped pipeline stages. |
-| `$fill`              | ❌     | Not implemented |
+| `$fill`              | ✅     | Supports value expressions, last observation carried forward, and linear interpolation, including Decimal128. |
 | `$geoNear`           | ❌     | Not implemented |
 | `$graphLookup`       | ❌     | Not implemented |
 | `$group`             | ⚠️    | Supported; accumulators limited to `$sum` and `$count` |
@@ -494,7 +494,7 @@ before any document matches.
 | `$last` (array operator)  | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1454) |
 | `$lastN`                  | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1467) |
 | `$let`                    | ✅     | Supported |
-| `$linearFill`             | ✅️     | In `$setWindowFields` |
+| `$linearFill`             | ✅️     | In `$setWindowFields`. Accepts finite Decimal128 readings and sort keys, and preserves Decimal128 during interpolation. |
 | `$literal`                | ✅     | Supported |
 | `$ln`                     | ✅     | Returns the natural logarithm. Zero and negative values raise an error. NaN propagates. Preserves Decimal128 results for decimal inputs. |
 | `$locf`                   | ✅️     | In `$setWindowFields` |

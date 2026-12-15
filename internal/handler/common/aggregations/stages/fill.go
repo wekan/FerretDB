@@ -17,7 +17,6 @@ package stages
 import (
 	"context"
 	"fmt"
-	"math/big"
 	"strings"
 
 	"github.com/FerretDB/FerretDB/internal/handler/common"
@@ -193,7 +192,7 @@ func (f *fill) Process(ctx context.Context, iter types.DocumentsIterator, closer
 				return nil, err
 			}
 		}
-		var positions []*big.Rat
+		var positions []linearFillPosition
 		if f.linear {
 			positions, err = linearFillPositions(partition, f.sortBy.Command())
 			if err != nil {
@@ -216,7 +215,7 @@ func (f *fill) Process(ctx context.Context, iter types.DocumentsIterator, closer
 	return result, nil
 }
 
-func (o *fillOutput) apply(ctx context.Context, partition, results []*types.Document, positions []*big.Rat) error {
+func (o *fillOutput) apply(ctx context.Context, partition, results []*types.Document, positions []linearFillPosition) error {
 	if o.method == "" {
 		for i, doc := range partition {
 			if err := ctx.Err(); err != nil {

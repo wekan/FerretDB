@@ -1893,3 +1893,49 @@ func TestAggregateDecimalIntegral(t *testing.T) {
 	require.Equal(t, float64(10), rows[3]["areaSeconds"])
 	require.Equal(t, float64(15), rows[6]["areaSeconds"])
 }
+
+func TestAggregateDecimalLinearFill(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	decimal := func(value string) primitive.Decimal128 {
+		d, err := primitive.ParseDecimal128(value)
+		require.NoError(t, err)
+		return d
+	}
+	_, err := collection.InsertMany(ctx, []any{
+		bson.M{"_id": 0, "x": decimal("9E+399"), "date": primitive.DateTime(0)},
+		bson.M{"_id": 1, "x": decimal("1E+400"), "date": primitive.DateTime(1000), "v": decimal("1.5"), "plain": 2},
+		bson.M{"_id": 2, "x": decimal("2E+400"), "date": primitive.DateTime(2000), "v": nil},
+		bson.M{"_id": 3, "x": decimal("3E+400"), "date": primitive.DateTime(4000), "v": 6, "plain": 8},
+		bson.M{"_id": 4, "x": decimal("4E+400"), "date": primitive.DateTime(5000)},
+	})
+	require.NoError(t, err)
+	cursor, err := collection.Aggregate(ctx, bson.A{
+		bson.M{"$setWindowFields": bson.M{"sortBy": bson.D{{"x", 1}}, "output": bson.M{
+			"windowValue": bson.M{"$linearFill": "$v"},
+			"windowPlain": bson.M{"$linearFill": "$plain"},
+		}}},
+		bson.M{"$fill": bson.M{"sortBy": bson.D{{"date", 1}}, "output": bson.M{"v": bson.M{"method": "linear"}}}},
+		bson.M{"$sort": bson.M{"_id": 1}},
+	})
+	require.NoError(t, err)
+	defer cursor.Close(ctx)
+	var rows []bson.M
+	require.NoError(t, cursor.All(ctx, &rows))
+	require.Len(t, rows, 5)
+	for _, key := range []string{"windowValue", "windowPlain", "v"} {
+		require.Nil(t, rows[0][key])
+		require.Nil(t, rows[4][key])
+	}
+	require.Equal(t, decimal("1.5"), rows[1]["windowValue"])
+	require.Equal(t, int32(6), rows[3]["v"])
+	for key, expected := range map[string]string{"windowValue": "3.75", "windowPlain": "5", "v": "3"} {
+		got, ok := rows[2][key].(primitive.Decimal128)
+		require.True(t, ok, "%s was %T", key, rows[2][key])
+		rat, ok := new(big.Rat).SetString(got.String())
+		require.True(t, ok)
+		want, ok := new(big.Rat).SetString(expected)
+		require.True(t, ok)
+		require.Equal(t, want, rat)
+	}
+}

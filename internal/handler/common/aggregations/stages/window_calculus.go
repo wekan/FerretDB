@@ -246,19 +246,19 @@ func (p *trapezoidPrefix) addDecimalSegment(left, right, previous, current calcu
 		p.nan++
 		return nil
 	}
-	width, err := calculusArithmetic("$subtract", right.original, left.original)
+	width, err := windowArithmetic("$subtract", right.original, left.original)
 	if err != nil {
 		return err
 	}
-	height, err := calculusArithmetic("$add", previous.original, current.original)
+	height, err := windowArithmetic("$add", previous.original, current.original)
 	if err != nil {
 		return err
 	}
-	area, err := calculusArithmetic("$multiply", width, height)
+	area, err := windowArithmetic("$multiply", width, height)
 	if err != nil {
 		return err
 	}
-	area, err = calculusArithmetic("$divide", area, float64(2))
+	area, err = windowArithmetic("$divide", area, float64(2))
 	if err != nil {
 		return err
 	}
@@ -304,7 +304,7 @@ func (p *trapezoidPrefix) difference(from *trapezoidPrefix, unit int64) (any, er
 		if err != nil || unit == 0 {
 			return value, err
 		}
-		return calculusArithmetic("$divide", value, unit)
+		return windowArithmetic("$divide", value, unit)
 	}
 	if unit != 0 {
 		area.Quo(&area, new(big.Rat).SetInt64(unit))
@@ -364,15 +364,15 @@ func (s *windowCalculus) derivative(part []*types.Document, positions []calculus
 func (s *windowCalculus) decimalDerivative(left, right, start, end any) (any, error) {
 	// Use the arithmetic operators so each intermediate result follows the
 	// same BSON promotion and rounding as an equivalent aggregation expression.
-	run, err := calculusArithmetic("$subtract", end, start)
+	run, err := windowArithmetic("$subtract", end, start)
 	if err != nil {
 		return nil, err
 	}
-	rise, err := calculusArithmetic("$subtract", right, left)
+	rise, err := windowArithmetic("$subtract", right, left)
 	if err != nil {
 		return nil, err
 	}
-	slope, err := calculusArithmetic("$divide", rise, run)
+	slope, err := windowArithmetic("$divide", rise, run)
 	if err != nil {
 		var commandErr *handlererrors.CommandError
 		if errors.As(err, &commandErr) && commandErr.Code() == handlererrors.ErrBadValue {
@@ -381,12 +381,12 @@ func (s *windowCalculus) decimalDerivative(left, right, start, end any) (any, er
 		return nil, err
 	}
 	if s.unitMillis != 0 {
-		return calculusArithmetic("$multiply", slope, s.unitMillis)
+		return windowArithmetic("$multiply", slope, s.unitMillis)
 	}
 	return slope, nil
 }
 
-func calculusArithmetic(operator string, first, second any) (any, error) {
+func windowArithmetic(operator string, first, second any) (any, error) {
 	args := must.NotFail(types.NewArray(first, second))
 	expression := must.NotFail(types.NewDocument(operator, args))
 	return operators.EvaluateExpression(expression, nil)

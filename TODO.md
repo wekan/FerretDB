@@ -28,6 +28,8 @@ newest push, and the platforms each test image publishes from its registry.
   rounding for `$asinh` within the binary128 subnormal range.
   Verify NaN ranking and removal in sliding `$percentile` and `$median`
   windows against MongoDB.
+  Verify non-finite numeric inputs in `$linearFill` and the linear
+  `$fill` method against MongoDB.
   Verify version-specific binary subtype conversion behavior.
   Align covariance intermediate rounding and result type with MongoDB when
   Decimal128 pairs enter or leave removable frames.
