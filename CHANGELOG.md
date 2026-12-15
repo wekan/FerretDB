@@ -13,6 +13,12 @@
 
 ### New Features 🎉
 
+- **Push dotted vector search prefilters to storage.** SQLite and PostgreSQL
+  can use eligible predicates on declared nested fields, including in
+  `$unionWith` branches, while retaining candidates across arrays for exact
+  matching.
+  by @xet7. Thanks to xet7.
+
 - **Stream vector candidates in `$unionWith` branches.** A collection-backed
   branch starting with `$vectorSearch` reads candidates directly into the
   ranker and uses eligible storage prefilters on SQLite and PostgreSQL.

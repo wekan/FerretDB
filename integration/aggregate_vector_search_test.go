@@ -256,13 +256,18 @@ func TestAggregateVectorSearchIndexedPrefilter(t *testing.T) {
 	}
 	ctx, coll := setup.Setup(t)
 	_, err := coll.InsertMany(ctx, []any{
-		bson.M{"_id": "blocked", "tenant": "private", "embedding": bson.A{1, 0}},
-		bson.M{"_id": "array-tenant", "tenant": bson.A{"public", "shared"}, "embedding": bson.A{2, 1}},
-		bson.M{"_id": "scalar-tenant", "tenant": "public", "embedding": bson.A{1, 1}},
-		bson.M{"_id": "invalid-vector", "tenant": "public", "embedding": bson.A{1}},
+		bson.M{"_id": "blocked", "tenant": "private", "access": bson.M{"tenant": "private"}, "embedding": bson.A{1, 0}},
+		bson.M{"_id": "array-tenant", "tenant": bson.A{"public", "shared"}, "access": bson.A{bson.M{"tenant": "public"}}, "embedding": bson.A{2, 1}},
+		bson.M{"_id": "scalar-tenant", "tenant": "public", "access": bson.M{"tenant": "public"}, "embedding": bson.A{1, 1}},
+		bson.M{"_id": "invalid-vector", "tenant": "public", "access": bson.M{"tenant": "public"}, "embedding": bson.A{1}},
+		bson.M{"_id": "missing-access", "embedding": bson.A{1, 0}},
+		bson.M{"_id": "denied-access", "access": bson.A{bson.M{"tenant": "private"}}, "embedding": bson.A{1, 0}},
 	})
 	require.NoError(t, err)
-	_, err = coll.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"tenant", 1}}})
+	_, err = coll.Indexes().CreateMany(ctx, []mongo.IndexModel{
+		{Keys: bson.D{{"tenant", 1}}},
+		{Keys: bson.D{{"access.tenant", 1}}},
+	})
 	require.NoError(t, err)
 	require.NoError(t, coll.Database().RunCommand(ctx, bson.D{
 		{"createSearchIndexes", coll.Name()},
@@ -271,6 +276,7 @@ func TestAggregateVectorSearchIndexedPrefilter(t *testing.T) {
 			"definition": bson.M{"fields": bson.A{
 				bson.M{"type": "vector", "path": "embedding", "numDimensions": 2, "similarity": "cosine"},
 				bson.M{"type": "filter", "path": "tenant"},
+				bson.M{"type": "filter", "path": "access.tenant"},
 			}},
 		}}},
 	}).Err())
@@ -298,20 +304,22 @@ func TestAggregateVectorSearchIndexedPrefilter(t *testing.T) {
 		require.NoError(t, cursor.All(ctx, &hits))
 		return hits
 	}
-	for _, predicate := range []any{
-		"public",
-		bson.M{"$eq": "public"},
-		bson.M{"$in": bson.A{"public", "other"}},
-		bson.M{"$regex": "^pub"},
-	} {
-		filter := bson.M{"tenant": predicate}
-		hits := search(coll, "embedding_by_tenant", filter)
-		require.Equal(t, search(coll, "", filter), hits)
-		require.Len(t, hits, 1)
-		require.Equal(t, "array-tenant", hits[0]["_id"])
+	for _, field := range []string{"tenant", "access.tenant"} {
+		for _, predicate := range []any{
+			"public",
+			bson.M{"$eq": "public"},
+			bson.M{"$in": bson.A{"public", "other"}},
+			bson.M{"$regex": "^pub"},
+		} {
+			filter := bson.M{field: predicate}
+			hits := search(coll, "embedding_by_tenant", filter)
+			require.Equal(t, search(coll, "", filter), hits)
+			require.Len(t, hits, 1)
+			require.Equal(t, "array-tenant", hits[0]["_id"])
 
-		union := search(source, "embedding_by_tenant", filter)
-		require.Equal(t, []bson.M{{"_id": "source"}, hits[0]}, union)
-		require.Equal(t, search(source, "", filter), union)
+			union := search(source, "embedding_by_tenant", filter)
+			require.Equal(t, []bson.M{{"_id": "source"}, hits[0]}, union)
+			require.Equal(t, search(source, "", filter), union)
+		}
 	}
 }

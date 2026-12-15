@@ -422,12 +422,6 @@ func (h *Handler) MsgAggregate(connCtx context.Context, msg *wire.OpMsg) (*wire.
 	} else if len(collStatsDocuments) == len(stagesDocuments) {
 		filter, sort := aggregations.GetPushdownQuery(aggregationStages)
 
-		if !h.DisablePushdown && h.VectorPrefilterPushdown && len(stagesDocuments) > 0 {
-			if search, ok := stagesDocuments[0].(*stages.VectorSearch); ok {
-				filter = search.CandidateFilter()
-			}
-		}
-
 		// only documents stages or no stages - fetch documents from the DB and apply stages to them
 		qp := &backends.QueryParams{Operation: "aggregate"}
 
@@ -435,19 +429,19 @@ func (h *Handler) MsgAggregate(connCtx context.Context, msg *wire.OpMsg) (*wire.
 		// n: {$sum: 1}}) reads only its $match filters; decode just those.
 		qp.DecodeFields = countPipelineDecodeFields(aggregationStages)
 
-		if !h.DisablePushdown {
+		search := stages.FirstVectorSearch(stagesDocuments)
+		switch {
+		case h.DisablePushdown:
+		case search != nil && h.VectorPrefilterPushdown:
+			qp.Filter = search.CandidateFilter()
+		case h.EnableNestedPushdown || h.NestedPushdownSuperset || filter == nil:
 			qp.Filter = filter
-		}
-
-		if !h.EnableNestedPushdown && !h.NestedPushdownSuperset && filter != nil {
+		default:
 			qp.Filter = filter.DeepCopy()
-
 			for _, k := range qp.Filter.Keys() {
-				if !strings.ContainsRune(k, '.') {
-					continue
+				if strings.ContainsRune(k, '.') {
+					qp.Filter.Remove(k)
 				}
-
-				qp.Filter.Remove(k)
 			}
 		}
 

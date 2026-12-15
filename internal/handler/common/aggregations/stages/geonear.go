@@ -492,7 +492,7 @@ func BindForeignDocuments(ctx context.Context, pipeline []aggregations.Stage, op
 				}
 				continue
 			}
-			if search := firstVectorSearch(s.pipeline); search != nil {
+			if search := FirstVectorSearch(s.pipeline); search != nil {
 				s.openVectorSource = func(ctx context.Context) (types.DocumentsIterator, error) {
 					return open(ctx, s.Coll(), search)
 				}
@@ -509,14 +509,6 @@ func BindForeignDocuments(ctx context.Context, pipeline []aggregations.Stage, op
 		}
 	}
 	return nil
-}
-
-func firstVectorSearch(pipeline []aggregations.Stage) *VectorSearch {
-	if len(pipeline) == 0 {
-		return nil
-	}
-	search, _ := pipeline[0].(*VectorSearch)
-	return search
 }
 
 func (p *foreignPipeline) bindForeignDocuments(ctx context.Context, fetch func(context.Context, string) ([]*types.Document, error)) error {

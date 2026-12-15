@@ -19,10 +19,9 @@ db.items.aggregate([
 ])
 ```
 
-FerretDB scans the collection and ranks matching embeddings in the shared
-aggregation engine. This works independently of the storage
-engine or installed extensions. Ranking retains up to `limit` documents in
-memory and scans every eligible document. Query and stored embeddings can be
+FerretDB ranks matching embeddings in the shared aggregation engine,
+independently of the storage engine or installed extensions. Exact ranking
+retains up to `limit` documents in memory and scans every eligible document. Query and stored embeddings can be
 numeric arrays or BSON binary subtype 9 with float32, int8, or packed-bit
 elements. Embeddings must have the same size as the query vector, with 1 to
 4,096 dimensions. Missing, invalid, and empty stored vectors are skipped.
@@ -81,10 +80,12 @@ into the ranker. The storage query can use
 an existing ordinary index on the filter field. For example, add an ordinary
 index with `db.items.createIndex({ tenantId: 1 })` for the definition above.
 
-Pushdown applies to top-level fields declared in the named definition,
-using equality or a non-empty `$in` over strings, booleans, ObjectIDs, and
-32-bit integers. FerretDB rechecks the full prefilter before scoring.
-Other filter shapes use the shared scan. Local definitions support
+Pushdown applies to declared fields using equality or a non-empty `$in`
+over strings, booleans, and ObjectIDs. PostgreSQL also accepts 32-bit
+integers for pushdown. This includes dotted paths such as `access.tenantId`
+whose components are ordinary object labels. The storage query retains array candidates and FerretDB rechecks
+the full prefilter before scoring. Positional paths and other filter shapes
+use the shared scan. Local definitions support
 `indexingMethod: "flat"` and `quantization: "none"`. Approximate vector
 indexing remains pending. See the [MongoDB search index command reference](https://www.mongodb.com/docs/manual/reference/command/createsearchindexes/).
 

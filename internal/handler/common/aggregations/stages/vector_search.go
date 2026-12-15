@@ -147,22 +147,57 @@ func (s *VectorSearch) SetIndex(path, metric string, dimensions int64, filterPat
 	return nil
 }
 
+// FirstVectorSearch returns the vector stage when it starts the pipeline.
+func FirstVectorSearch(pipeline []aggregations.Stage) *VectorSearch {
+	if len(pipeline) == 0 {
+		return nil
+	}
+	search, _ := pipeline[0].(*VectorSearch)
+	return search
+}
+
 // CandidateFilter returns a prefilter that can use the backend's ordinary
 // indexes. The original filter still runs when the vectors are ranked.
 func (s *VectorSearch) CandidateFilter() *types.Document {
 	if s.filter.Len() == 0 || len(s.filterPaths) == 0 {
 		return nil
 	}
+	filter := types.MakeDocument(s.filter.Len())
 	for _, field := range s.filter.Keys() {
-		if strings.ContainsRune(field, '.') || !slices.Contains(s.filterPaths, field) {
+		if !slices.Contains(s.filterPaths, field) || !vectorCandidatePath(field) {
 			return nil
 		}
 		value := must.NotFail(s.filter.Get(field))
 		if !vectorCandidateCondition(value) {
 			return nil
 		}
+		if expression, ok := value.(*types.Document); ok && expression.Command() == "$eq" {
+			// SQLite's dotted accessor accepts scalar equality directly.
+			value = must.NotFail(expression.Get("$eq"))
+		}
+		filter.Set(field, value)
 	}
-	return s.filter
+	return filter
+}
+
+// Restrict dotted pushdown to ordinary object labels. In particular a numeric
+// component can select an array element in SQL while MongoDB can also match
+// an embedded document whose field name is the same number.
+func vectorCandidatePath(field string) bool {
+	if !strings.ContainsRune(field, '.') {
+		return true
+	}
+	for _, segment := range strings.Split(field, ".") {
+		if segment == "" {
+			return false
+		}
+		for i, r := range segment {
+			if !(r == '_' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || i > 0 && r >= '0' && r <= '9') {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func vectorCandidateCondition(value any) bool {
