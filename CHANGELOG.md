@@ -157,7 +157,7 @@
 
 ### Other Changes 🤖
 
-- **Test native Meteor reconnection against SQLite.** Keep a DDP subscription
+- **Test native Meteor reconnection against SQLite and PostgreSQL.** Keep a DDP subscription
   open while disconnecting its MongoDB connection, then verify that writes
   made during the outage reach the same subscription.
   by @xet7. Thanks to xet7.

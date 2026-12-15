@@ -1,4 +1,4 @@
-"""Run the Meteor native observer test against a disposable SQLite server."""
+"""Run the Meteor native observer test against a disposable FerretDB server."""
 
 import asyncio
 import os
@@ -7,6 +7,7 @@ import shutil
 import socket
 import sys
 import tempfile
+import uuid
 
 
 class MongoProxy:
@@ -87,13 +88,21 @@ async def run(binary, meteor, work):
     server.mkdir()
     shutil.copyfile(fixture / "observer.js", server / "observer.js")
 
-    data = work / "database"
-    data.mkdir()
     backend_port, app_port = free_port(), free_port()
+    postgres_url = os.environ.get("TEST_POSTGRESQL_URL")
+    if postgres_url:
+        handler = ["--handler=postgresql"]
+        backend_env = {**os.environ, "FERRETDB_POSTGRESQL_URL": postgres_url}
+    else:
+        data = work / "database"
+        data.mkdir()
+        handler = ["--handler=sqlite", f"--sqlite-url=file:{data}/"]
+        backend_env = os.environ
     database = await asyncio.create_subprocess_exec(
-        binary, "--handler=sqlite", f"--sqlite-url=file:{data}/",
+        binary, *handler,
         f"--state-dir={work}", f"--listen-addr=127.0.0.1:{backend_port}",
         "--repl-set-name=meteor-test", "--debug-addr=-", "--log-level=error",
+        env=backend_env,
     )
     try:
         for attempt in range(100):
@@ -115,7 +124,8 @@ async def run(binary, meteor, work):
         async with mongo_listener, control_listener:
             proxy_port = mongo_listener.sockets[0].getsockname()[1]
             control_port = control_listener.sockets[0].getsockname()[1]
-            options = "/meteor_test?directConnection=true&serverSelectionTimeoutMS=5000"
+            name = "meteor_test_" + uuid.uuid4().hex
+            options = f"/{name}?directConnection=true&serverSelectionTimeoutMS=5000"
             env = {**os.environ,
                    "ROOT_URL": f"http://127.0.0.1:{app_port}",
                    "PORT": str(app_port),

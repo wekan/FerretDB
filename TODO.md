@@ -20,9 +20,8 @@ newest push, and the platforms each test image publishes from its registry.
   events across database drops. Add deployment streams and
   MongoDB-compatible timestamps.
   Preserve update operation provenance for exact modifier and pipeline
-  update descriptions. Extend atomic recording to the other backends. Extend
-  the Meteor reconnect regression from SQLite to PostgreSQL and verify it on
-  supported hosted backends.
+  update descriptions. Extend atomic recording to the other backends and
+  verify Meteor reconnects on supported hosted backends.
 - **Multi-document transactions:** bind logical sessions to backend
   transactions. Cover commit, abort, isolation, retries and failure recovery
   on the storage backends.

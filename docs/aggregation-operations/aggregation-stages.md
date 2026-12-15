@@ -448,10 +448,11 @@ components distinguish numeric array indexes from string field names.
 See the [MongoDB update event reference](https://www.mongodb.com/docs/manual/reference/change-events/update/).
 
 The Meteor reconnect regression can be run with `bash build.sh test-meteor`
-using Python 3 and the Meteor CLI. The test starts a temporary SQLite-backed
-FerretDB instance, disconnects Meteor's MongoDB sockets, and checks delivery
-of writes made during the outage to an existing DDP subscription. Set
-`METEOR_BIN` if the CLI is outside `PATH`.
+using Python 3 and the Meteor CLI. The test defaults to SQLite. Set
+`TEST_POSTGRESQL_URL` to a disposable PostgreSQL database to use that backend.
+The test disconnects Meteor's MongoDB sockets and checks that writes made
+during the outage reach an existing DDP subscription. Set `METEOR_BIN` if
+the CLI is outside `PATH`.
 
 See the [compatibility backlog](https://github.com/wekan/FerretDB/blob/main-v1/TODO.md#mongodb-compatibility)
 and [MongoDB change stream documentation](https://www.mongodb.com/docs/manual/changestreams/).
