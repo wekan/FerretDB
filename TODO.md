@@ -102,9 +102,10 @@ newest push, and the platforms each test image publishes from its registry.
   for pipeline updates. Double identity preserves NaN payloads and signed
   zero for new writes. The local journals use BSON delta sizes to choose
   between nested deltas, complete values, and replacement events.
-  Verify remaining match optimization cases for computed expressions and
-  root replacement. Metadata filters already discard excluded events
-  before a required image error through projections and direct aliases.
+  Verify additional change-stream match optimization cases, including
+  filters using `$expr` and stages using `$redact`. MongoDB 8.0 and FerretDB
+  both retain the required-image error in the tested cases after root
+  replacement and when a filter depends on a computed field.
   Extend atomic recording to the other backends and
   verify Meteor reconnects on supported hosted backends.
 - **Hashed indexes:** SQLite maintains single-field and compound hashed

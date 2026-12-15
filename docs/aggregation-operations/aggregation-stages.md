@@ -404,7 +404,8 @@ so they can be replayed after reconnecting.
 Set `showExpandedEvents: true` on a collection or database watch to also
 receive collection creation and index lifecycle events. On a collection
 watch opened before creation, the `create` event precedes the first document
-mutation. A `createIndexes` event lists the indexes created by the batch in
+mutation. If images are enabled at creation, the event includes
+`operationDescription.changeStreamPreAndPostImages`. A `createIndexes` event lists the indexes created by the batch in
 `operationDescription.indexes`. A `dropIndexes` event lists one dropped
 index. Failed index operations and requests that leave all indexes unchanged
 produce no index event.

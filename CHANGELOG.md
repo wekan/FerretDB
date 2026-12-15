@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Include enabled pre- and post-image options in expanded collection
+  `create` events.
+
 - Apply change-stream metadata filters before required-image errors through
   projections, direct field aliases, and unrelated field edits.
 

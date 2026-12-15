@@ -697,6 +697,7 @@ func (r *Registry) collectionCreate(ctx context.Context, p *pgxpool.Pool, params
 			change := backends.CollectionChange{
 				Operation: "create", Name: collectionName, UUID: c.UUID,
 				CappedSize: params.CappedSize, CappedDocuments: params.CappedDocuments,
+				ImagesEnabled: params.ChangeStreamImages != nil && *params.ChangeStreamImages,
 			}
 			if id != "" {
 				if err := appendLifecycleEvent(ctx, tx, id, dbName, change, false); err != nil {

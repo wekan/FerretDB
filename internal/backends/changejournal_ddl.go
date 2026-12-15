@@ -60,6 +60,9 @@ func (c CollectionChange) EventFields(database string) *types.Document {
 				description.Set("max", c.CappedDocuments)
 			}
 		}
+		if c.ImagesEnabled {
+			description.Set("changeStreamPreAndPostImages", must.NotFail(types.NewDocument("enabled", true)))
+		}
 		event.Set("operationDescription", description)
 	case "modify":
 		options := must.NotFail(types.NewDocument("enabled", c.ImagesEnabled))

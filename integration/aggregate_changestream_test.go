@@ -2039,7 +2039,10 @@ func TestAggregateChangeStreamImageCollectionOptions(t *testing.T) {
 		t.Skip("requires native change streams")
 	}
 	ctx, items := setup.Setup(t)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
 	db := items.Database()
+	requireChangeStreamTopology(t, ctx, db)
 	for _, tc := range []struct {
 		name    string
 		enabled bool
@@ -2048,10 +2051,29 @@ func TestAggregateChangeStreamImageCollectionOptions(t *testing.T) {
 		{"disabled", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			pipeline := mongo.Pipeline{{{"$match", bson.M{"operationType": "create", "ns.coll": tc.name}}}}
+			opts := options.ChangeStream().SetShowExpandedEvents(true)
+			watch, err := db.Watch(ctx, pipeline, opts)
+			require.NoError(t, err)
+			defer watch.Close(ctx)
+			collection, err := db.Collection(tc.name).Watch(ctx, pipeline, opts)
+			require.NoError(t, err)
+			defer collection.Close(ctx)
 			settings := bson.M{"enabled": tc.enabled}
 			require.NoError(t, db.RunCommand(ctx, bson.D{
 				{"create", tc.name}, {"changeStreamPreAndPostImages", settings},
 			}).Err())
+			for _, stream := range []*mongo.ChangeStream{watch, collection} {
+				require.True(t, stream.Next(ctx), "%v", stream.Err())
+				var event bson.M
+				require.NoError(t, stream.Decode(&event))
+				description := event["operationDescription"].(bson.M)
+				if tc.enabled {
+					require.Equal(t, settings, description["changeStreamPreAndPostImages"], "%v", description)
+				} else {
+					require.NotContains(t, description, "changeStreamPreAndPostImages")
+				}
+			}
 			read := func(name string) bson.M {
 				t.Helper()
 				specs, err := db.ListCollectionSpecifications(ctx, bson.M{"name": name})
@@ -2295,6 +2317,12 @@ func TestAggregateChangeStreamRequiredImagesWithFilter(t *testing.T) {
 			{{"$project", bson.D{{"type", "$operationType"}}}},
 			{{"$addFields", bson.D{{"kind", "$type"}}}},
 		}},
+		{"replace namespace root", bson.D{{"coll", "different"}}, false, mongo.Pipeline{{{"$replaceWith", "$ns"}}}},
+		{"replace namespace root matching", bson.D{{"coll", items.Name()}}, false, mongo.Pipeline{{{"$replaceRoot", bson.D{{"newRoot", "$ns"}}}}}},
+		{"replace document key root", bson.D{{"_id", "visible"}}, false, mongo.Pipeline{{{"$replaceWith", "$documentKey"}}}},
+		{"replace image root", bson.D{{"v", 1}}, false, mongo.Pipeline{{{"$replaceWith", "$fullDocument"}}}},
+		{"computed root alias", bson.D{{"kind", "insert"}}, false, mongo.Pipeline{{{"$replaceWith", bson.D{{"kind", "$operationType"}}}}}},
+		{"computed field", bson.D{{"kind", "not-update"}}, false, mongo.Pipeline{{{"$set", bson.D{{"kind", bson.D{{"$toUpper", "$operationType"}}}}}}}},
 		{"removed metadata", bson.D{{"operationType", "insert"}}, false, mongo.Pipeline{{{"$unset", "operationType"}}}},
 		{"overwritten metadata", bson.D{{"operationType", "delete"}}, false, mongo.Pipeline{{{"$set", bson.D{{"operationType", "insert"}}}}}},
 		{"image alias", bson.D{{"snapshot.v", 1}}, false, mongo.Pipeline{{{"$project", bson.D{{"snapshot", "$fullDocument"}}}}}},
