@@ -6,6 +6,12 @@
 
 ### Added
 
+- **Validate `$zip` options before optimizing their operands.**
+  Malformed options report their own errors even when a nested constant
+  expression would fail. Constant operands fold before reading documents,
+  while input arrays are type-checked during execution.
+  by @xet7. Thanks to xet7.
+
 - **Decode BSON binary values with `$toInt`, `$toLong`, and `$toDouble`.**
   The numeric shorthands use little-endian byte order and the same
   length checks as `$convert`.

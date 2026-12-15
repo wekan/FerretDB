@@ -120,7 +120,9 @@ func foldConstantValue(value any) (any, bool, error) {
 func foldConstantOperator(value *types.Document) (any, bool, error) {
 	name := value.Command()
 	switch name {
-	case "$setField", "$unsetField":
+	case "$setField", "$unsetField", "$zip":
+		// Check option names and shapes before optimizing their expressions.
+		// A zip's operands are folded, but the zip itself runs per document.
 		if _, err := NewOperator(value); err != nil {
 			return nil, false, err
 		}

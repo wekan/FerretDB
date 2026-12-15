@@ -461,6 +461,9 @@ func TestAggregateExprZipErrors(t *testing.T) {
 		{"NullDefaults", bson.D{{"inputs", bson.A{bson.A{}}}, {"defaults", nil}}, 34462},
 		{"NonBool", bson.D{{"inputs", bson.A{bson.A{}}}, {"useLongestLength", 1}}, 34463},
 		{"Unknown", bson.D{{"inputs", bson.A{bson.A{}}}, {"other", true}}, 34464},
+		{"UnknownBeforeOperandError", bson.D{{"inputs", bson.A{bson.D{{"$divide", bson.A{1, 0}}}}}, {"other", true}}, 34464},
+		{"InvalidInputsBeforeOperandError", bson.D{{"inputs", bson.D{{"$divide", bson.A{1, 0}}}}}, 34461},
+		{"InvalidSpecBeforeOperandError", bson.D{{"$divide", bson.A{1, 0}}}, 34464},
 		{"NoInputs", bson.D{{"inputs", bson.A{}}}, 34465},
 		{"DefaultsWithoutPadding", bson.D{{"inputs", bson.A{bson.A{}}}, {"defaults", bson.A{nil}}}, 34466},
 		{"WrongDefaultCount", bson.D{{"inputs", bson.A{bson.A{}}}, {"useLongestLength", true}, {"defaults", bson.A{nil, nil}}}, 34467},
@@ -484,5 +487,50 @@ func TestAggregateExprZipErrors(t *testing.T) {
 			require.Equal(t, tc.code, cmdErr.Code)
 			require.Equal(t, fmt.Sprintf("Location%d", tc.code), cmdErr.Name)
 		})
+	}
+}
+
+// TestAggregateExprZipConstantTiming checks constant ZIP expressions with no rows.
+func TestAggregateExprZipConstantTiming(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.D{{"_id", "doc"}})
+	require.NoError(t, err)
+
+	for _, stage := range []string{"$project", "$set"} {
+		for _, tc := range []struct {
+			name string
+			spec bson.D
+			code int32
+		}{
+			{name: "InvalidInput", spec: bson.D{{"inputs", bson.A{bson.A{1}, 7}}}},
+			{name: "NullFirst", spec: bson.D{{"inputs", bson.A{nil, 7}}}},
+			{name: "Valid", spec: bson.D{{"inputs", bson.A{bson.A{1}, bson.A{2}}}}},
+			{
+				name: "OperandError",
+				spec: bson.D{{"inputs", bson.A{bson.D{{"$divide", bson.A{1, 0}}}}}},
+				code: 2,
+			},
+		} {
+			t.Run(stage+"/"+tc.name, func(t *testing.T) {
+				pipeline := bson.A{
+					bson.D{{"$match", bson.D{{"_id", "absent"}}}},
+					bson.D{{stage, bson.D{{"result", bson.D{{"$zip", tc.spec}}}}}},
+				}
+				cursor, err := collection.Aggregate(ctx, pipeline)
+				var rows []bson.D
+				if err == nil {
+					err = cursor.All(ctx, &rows)
+				}
+				if tc.code != 0 {
+					var commandErr mongo.CommandError
+					require.ErrorAs(t, err, &commandErr)
+					require.Equal(t, tc.code, commandErr.Code)
+					return
+				}
+				require.NoError(t, err)
+				require.Empty(t, rows)
+			})
+		}
 	}
 }
