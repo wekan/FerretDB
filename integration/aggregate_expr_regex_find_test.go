@@ -99,6 +99,14 @@ func TestRegexExtendedOption(t *testing.T) {
 		{"NestedScope", `^a(?x: b (?-x: # ) c ) d$`, "ab # c d", "ab # cd", ""},
 		{"CombinedFlags", `^(?ix:a b)(?-ix: # )c$`, "Ab # c", "Ab#c", ""},
 		{"BareToggleInsideGroup", "(?x)^ (?:a (?-x) # ) b $", "a # b", "a#b", ""},
+		{"InlineDoubleX", "(?xx)^[ \t# a ]+$", "#aa", "a a", ""},
+		{"DoubleXPreservesNewline", "(?xx)^[ a\n ]+$", "a\na", "a a", ""},
+		{"DoubleXEscapedWhitespace", `(?xx)^[ a\ ]+$`, "a a", "a\ta", ""},
+		{"DoubleXScoped", `^(?xx:[ a b ])(?x:[ # ])$`, "a ", " a", ""},
+		{"DoubleXDisabled", `(?xx)^[ a b ](?-x:[ a b ])[ a b ]$`, "a b", "a  ", ""},
+		{"DoubleXWithSingleX", `(?xx)(?x)^[ a ]$`, " ", "b", ""},
+		{"DoubleXNegatedClass", `(?xx)^[ ^ ] a ]$`, "b", "]", ""},
+		{"DoubleXPosixClass", `(?xx)^[ [:digit:] # ]+$`, "3#", "3 #", ""},
 		{"LiteralToggle", `^ (?x) \Q(?-x) #\E $`, " (?-x) #", "(?-x) #", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

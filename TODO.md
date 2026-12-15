@@ -13,8 +13,8 @@ newest push, and the platforms each test image publishes from its registry.
   operators and support `$$CLUSTER_TIME`, `$$SEARCH_META`, and `$$USER_ROLES`.
   Role expressions depend on a role catalog and authenticated role lookup.
 
-- **Regex parity:** support more of MongoDB's PCRE syntax, including
-  the `xx` extended mode, and match zero-width iteration rules in `$regexFindAll`.
+- **Regex parity:** support more of MongoDB's PCRE syntax and match
+  zero-width iteration rules in `$regexFindAll`.
 - **Geospatial parity:** add native spatial index execution and validation,
   broader partial-filter implication, and backend-native coordinate enforcement.
   Verify on live backends and against MongoDB.

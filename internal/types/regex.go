@@ -62,23 +62,31 @@ type Regex struct {
 	Options string
 }
 
+type extendedRegexMode uint8
+
+const (
+	regexLiteralWhitespace extendedRegexMode = iota
+	regexExtended
+	regexExtendedMore
+)
+
 // Compile returns Go Regexp object.
 func (r Regex) Compile() (*regexp.Regexp, error) {
 	var opts string
-	extended := false
+	extended := regexLiteralWhitespace
 	for _, o := range r.Options {
 		switch o {
 		case 'i', 'm', 's':
 			opts += string(o)
 		case 'x':
-			extended = true
+			extended = regexExtended
 		default:
 			continue
 		}
 	}
 
 	expr := r.Pattern
-	if extended || (strings.Contains(expr, "(?") && strings.ContainsRune(expr, 'x')) {
+	if extended != regexLiteralWhitespace || (strings.Contains(expr, "(?") && strings.ContainsRune(expr, 'x')) {
 		expr = rewriteExtendedRegex(expr, extended)
 	}
 	if opts != "" {
@@ -123,12 +131,12 @@ func (r Regex) Compile() (*regexp.Regexp, error) {
 	return nil, lazyerrors.Error(err)
 }
 
-// rewriteExtendedRegex applies extended mode outside classes and quoted literals,
-// tracking inline option changes until the enclosing group ends.
-func rewriteExtendedRegex(pattern string, extended bool) string {
+// rewriteExtendedRegex applies the configured mode and tracks inline option
+// changes until the enclosing group ends.
+func rewriteExtendedRegex(pattern string, extended extendedRegexMode) string {
 	var result strings.Builder
-	var groupModes []bool
-	inClass, classStart, quoted := false, false, false
+	var groupModes []extendedRegexMode
+	inClass, classStart, classNegated, quoted := false, false, false, false
 	for i := 0; i < len(pattern); i++ {
 		c := pattern[i]
 		switch {
@@ -147,6 +155,9 @@ func rewriteExtendedRegex(pattern string, extended bool) string {
 			classStart = false
 
 		case inClass:
+			if extended == regexExtendedMore && (c == ' ' || c == '\t') {
+				continue
+			}
 			if c == '[' && i+1 < len(pattern) && pattern[i+1] == ':' {
 				if end := strings.Index(pattern[i+2:], ":]"); end >= 0 {
 					end += i + 4
@@ -157,11 +168,12 @@ func rewriteExtendedRegex(pattern string, extended bool) string {
 				}
 			}
 			inClass = c != ']' || classStart
-			classStart = classStart && c == '^' && i > 0 && pattern[i-1] == '['
+			classStart = classStart && c == '^' && !classNegated
+			classNegated = classNegated || classStart
 			result.WriteByte(c)
 
 		case c == '[':
-			inClass, classStart = true, true
+			inClass, classStart, classNegated = true, true, false
 			result.WriteByte(c)
 
 		case c == '(':
@@ -186,14 +198,14 @@ func rewriteExtendedRegex(pattern string, extended bool) string {
 			}
 			result.WriteByte(c)
 
-		case extended && c == '#':
+		case extended != regexLiteralWhitespace && c == '#':
 			if end := strings.IndexByte(pattern[i:], '\n'); end >= 0 {
 				i += end
 			} else {
 				return result.String()
 			}
 
-		case extended && strings.ContainsRune(" \t\r\n\f", rune(c)):
+		case extended != regexLiteralWhitespace && strings.ContainsRune(" \t\r\n\f", rune(c)):
 			// Extended mode ignores these ASCII whitespace characters.
 
 		default:
@@ -205,7 +217,7 @@ func rewriteExtendedRegex(pattern string, extended bool) string {
 
 // extendedRegexOptions consumes an inline option group containing x. It
 // returns the other flags for Go and the new mode for the pattern scanner.
-func extendedRegexOptions(pattern string, extended bool) (flags string, mode, scoped bool, size int) {
+func extendedRegexOptions(pattern string, extended extendedRegexMode) (flags string, mode extendedRegexMode, scoped bool, size int) {
 	if !strings.HasPrefix(pattern, "(?") {
 		return "", extended, false, 0
 	}
@@ -217,12 +229,16 @@ func extendedRegexOptions(pattern string, extended bool) (flags string, mode, sc
 		c := pattern[i]
 		switch c {
 		case 'x':
-			if seenX {
-				// PCRE's xx mode also changes character classes.
-				return "", extended, false, 0
-			}
 			seenX = true
-			mode = !negated
+			if i+1 < len(pattern) && pattern[i+1] == 'x' {
+				i++
+				mode = regexExtendedMore
+			} else {
+				mode = regexExtended
+			}
+			if negated {
+				mode = regexLiteralWhitespace
+			}
 		case 'i', 'm', 's', 'U':
 			if negated {
 				disable.WriteByte(c)

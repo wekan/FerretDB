@@ -511,7 +511,7 @@ Related [issue](https://github.com/FerretDB/FerretDB/issues/1917).
 | `$range`                  | ✅     | Supported |
 | `$rank`                   | ❌     | Not implemented |
 | `$reduce`                 | ✅     | Supported |
-| `$regexFind`              | ⚠️     | Returns a match, code-point index, and captures. Uses Go regular expression syntax and the `i`, `m`, `s`, and `x` options, including scoped inline `x` switches. |
+| `$regexFind`              | ⚠️     | Returns a match, code-point index, and captures. Uses Go regular expression syntax and the `i`, `m`, `s`, and `x` options, including scoped inline `x` and `xx` switches. Inline `xx` also ignores unescaped spaces and tabs inside character classes. |
 | `$regexFindAll`           | ⚠️     | Returns nonoverlapping matches. Uses Go regular expressions, which omit empty matches directly after a nonempty match. |
 | `$regexMatch`             | ✅     | Uses the same regex syntax and options as `$regexFind`. |
 | `$replaceAll`             | ✅     | Supported |

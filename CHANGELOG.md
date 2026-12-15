@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Support inline `xx` regex mode.** This mode also ignores unescaped
+  spaces and tabs inside character classes. It can be scoped to a group
+  and disabled with `(?-x)`.
+  by @xet7. Thanks to xet7.
+
 - **Support inline regex extended-mode switches.** Use `(?x)`, `(?-x)`,
   and their scoped forms in query filters and aggregation regex expressions.
   The enclosing mode is restored when a group ends.
