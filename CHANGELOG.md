@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Report execution statistics for `count` explain.** Execution modes
+  report the count and skip totals in the count stage, along with elapsed
+  time. Plain counts and explain share the count implementation.
+  by @xet7. Thanks to xet7.
+
 - **Report execution statistics for `find` explain.** Execution modes run
   the normal find pipeline and report success, returned document count, and
   elapsed execution time without opening a client cursor.

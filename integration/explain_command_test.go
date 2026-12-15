@@ -274,3 +274,73 @@ func TestExplainFindExecutionStats(t *testing.T) {
 		})
 	}
 }
+
+// TestExplainCountExecutionStats compares count-stage statistics with count results.
+func TestExplainCountExecutionStats(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertMany(ctx, []any{
+		bson.D{{"_id", 1}, {"group", "a"}},
+		bson.D{{"_id", 2}, {"group", "a"}},
+		bson.D{{"_id", 3}, {"group", "a"}},
+		bson.D{{"_id", 4}, {"group", "b"}},
+	})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name    string
+		options bson.D
+		counted int64
+		skipped int64
+	}{
+		{name: "All", counted: 4},
+		{name: "FastSkipLimit", options: bson.D{{"skip", 1}, {"limit", 1}}, counted: 1, skipped: 1},
+		{name: "FilteredSkipLimit", options: bson.D{
+			{"query", bson.D{{"group", "a"}}}, {"skip", 1}, {"limit", 1},
+		}, counted: 1, skipped: 1},
+		{name: "FilteredSkipPastEnd", options: bson.D{
+			{"query", bson.D{{"group", "a"}}}, {"skip", 10},
+		}, skipped: 3},
+		{name: "NoMatch", options: bson.D{{"query", bson.D{{"_id", 5}}}}},
+		{name: "MissingCollection"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			name := collection.Name()
+			if tc.name == "MissingCollection" {
+				name += "_missing"
+			}
+			count := append(bson.D{{"count", name}}, tc.options...)
+			var result struct{ N int64 }
+			err := collection.Database().RunCommand(ctx, count).Decode(&result)
+			require.NoError(t, err)
+			require.Equal(t, tc.counted, result.N)
+
+			for _, mode := range []string{"queryPlanner", "executionStats", "allPlansExecution"} {
+				var res struct {
+					Stats *struct {
+						Success  bool  `bson:"executionSuccess"`
+						Returned int64 `bson:"nReturned"`
+						Millis   int64 `bson:"executionTimeMillis"`
+						Stage    struct {
+							Counted int64 `bson:"nCounted"`
+							Skipped int64 `bson:"nSkipped"`
+						} `bson:"executionStages"`
+					} `bson:"executionStats"`
+				}
+				err := collection.Database().RunCommand(ctx, bson.D{{"explain", count}, {"verbosity", mode}}).Decode(&res)
+				require.NoError(t, err, "mode %q", mode)
+				if mode == "queryPlanner" {
+					require.Nil(t, res.Stats)
+					continue
+				}
+				require.NotNil(t, res.Stats, "mode %q", mode)
+				require.True(t, res.Stats.Success)
+				require.Zero(t, res.Stats.Returned)
+				require.GreaterOrEqual(t, res.Stats.Millis, int64(0))
+				require.Equal(t, tc.counted, res.Stats.Stage.Counted)
+				require.Equal(t, tc.skipped, res.Stats.Stage.Skipped)
+			}
+		})
+	}
+}

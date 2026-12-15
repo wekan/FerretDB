@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 
 	"github.com/FerretDB/wire"
 
@@ -64,58 +65,67 @@ func (h *Handler) MsgCount(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMs
 		return nil, lazyerrors.Error(err)
 	}
 
-	var qp backends.QueryParams
-	qp.Operation = "count"
+	count, err := h.executeCount(connCtx, c, params)
+	if err != nil {
+		return nil, err
+	}
+	var n any = count.counted
+	if count.counted <= math.MaxInt32 {
+		n = int32(count.counted)
+	}
+	return documentOpMsg(must.NotFail(types.NewDocument("n", n, "ok", float64(1))))
+}
+
+// countExecution holds the work completed by the count stage.
+type countExecution struct {
+	counted int64
+	skipped int64
+	fast    bool
+}
+
+// executeCount applies the same filter, skip, and limit for count and explain.
+func (h *Handler) executeCount(ctx context.Context, c backends.Collection, params *common.CountParams) (countExecution, error) {
+	var stats countExecution
+	if !h.DisablePushdown && matchesAll(params.Filter) {
+		res, err := c.CountAll(ctx, new(backends.CountAllParams))
+		if err != nil {
+			return stats, lazyerrors.Error(err)
+		}
+		stats.fast = true
+		stats.skipped = params.Skip
+		stats.counted = max(res.Count-params.Skip, 0)
+		if params.Limit > 0 {
+			stats.counted = min(stats.counted, params.Limit)
+		}
+		return stats, nil
+	}
+
+	qp := &backends.QueryParams{
+		Operation:    "count",
+		DecodeFields: filterDecodeFields(params.Filter),
+	}
 	if !h.DisablePushdown {
 		qp.Filter = params.Filter
 	}
-
-	// Only the filter's fields are read below (filter, skip, limit, count).
-	qp.DecodeFields = filterDecodeFields(params.Filter)
-
-	var iter types.DocumentsIterator
-
-	if !h.DisablePushdown && matchesAll(params.Filter) {
-		// The whole collection: counted by the database (count_all.go).
-		if iter, err = countedDocuments(connCtx, c); err != nil {
-			return nil, err
-		}
-	} else {
-		queryRes, err := c.Query(connCtx, &qp)
-		if err != nil {
-			return nil, lazyerrors.Error(err)
-		}
-
-		iter = queryRes.Iter
-	}
-
-	closer := iterator.NewMultiCloser(iter)
-	defer closer.Close()
-
-	iter = common.FilterIterator(iter, closer, params.Filter)
-
-	iter = common.SkipIterator(iter, closer, params.Skip)
-
-	iter = common.LimitIterator(iter, closer, params.Limit)
-
-	iter = common.CountIterator(iter, closer, "count")
-
-	_, res, err := iter.Next()
-	if errors.Is(err, iterator.ErrIteratorDone) {
-		err = nil
-	}
-
+	res, err := c.Query(ctx, qp)
 	if err != nil {
-		return nil, lazyerrors.Error(err)
+		return stats, lazyerrors.Error(err)
 	}
-
-	count, _ := res.Get("count")
-	n, _ := count.(int32)
-
-	return documentOpMsg(
-		must.NotFail(types.NewDocument(
-			"n", n,
-			"ok", float64(1),
-		)),
-	)
+	closer := iterator.NewMultiCloser(res.Iter)
+	defer closer.Close()
+	iter := common.FilterIterator(iterator.WithContext(ctx, res.Iter), closer, params.Filter)
+	for params.Limit == 0 || stats.counted < params.Limit {
+		_, _, err := iter.Next()
+		switch {
+		case errors.Is(err, iterator.ErrIteratorDone):
+			return stats, nil
+		case err != nil:
+			return stats, lazyerrors.Error(err)
+		case stats.skipped < params.Skip:
+			stats.skipped++
+		default:
+			stats.counted++
+		}
+	}
+	return stats, nil
 }

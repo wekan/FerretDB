@@ -800,9 +800,8 @@ The catalog implementation is tested locally with DuckDB and Turso.
 |                      | `scale`                | ✅     | MongoDB 8.3 rules: truncate fractions and require a factor between 1 and 2^50 |
 |                      | `freeStorage`          | ⚠️     | Unimplemented                    |
 | `driverOIDTest`      |                        | ⚠️     | Unimplemented                    |
-| `explain`            |                        | 🟡     | Returns planner information. For `count` and `distinct`, the planner uses the nested command's `query` filter. For `find`, execution modes also report success, returned document count, and elapsed execution time. |
-|                      | `verbosity`            | 🟡     | Validates `queryPlanner`, `executionStats`, and `allPlansExecution`. `queryPlanner` returns the plan. For `find`, the other modes execute the query and report summary statistics. Backend scan counters and candidate-plan statistics are pending. |
-|                      | `verbosity`            | ⚠️     | Ignored                          |
+| `explain`            |                        | 🟡     | Returns planner information. For `count` and `distinct`, the planner uses the nested command's `query` filter. For `find` and `count`, execution modes also report summary statistics. |
+|                      | `verbosity`            | 🟡     | Validates `queryPlanner`, `executionStats`, and `allPlansExecution`. `queryPlanner` returns the plan. The other modes report returned documents and elapsed time for `find`. For `count` they report elapsed time, `nCounted`, and `nSkipped`. Backend scan counters and candidate-plan statistics are pending. |
 |                      | `comment`              | ⚠️     | Unimplemented                    |
 | `features`           |                        | ❌     | Unimplemented                    |
 | `getCmdLineOpts`     |                        | ✅     | Basic command is fully supported |

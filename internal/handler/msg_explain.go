@@ -207,6 +207,35 @@ func (h *Handler) MsgExplain(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 			return nil, err
 		}
 		reply.Set("executionStats", stats)
+	} else if cmd.Command() == "count" && params.Verbosity != "queryPlanner" {
+		start := time.Now()
+		count, err := h.executeCount(connCtx, coll, &common.CountParams{
+			Filter: params.Filter,
+			Skip:   params.Skip,
+			Limit:  params.Limit,
+		})
+		if err != nil {
+			return nil, err
+		}
+
+		stage := "COUNT"
+		switch {
+		case len(cList.Collections) == 0:
+			count.skipped = 0
+		case count.fast:
+			stage = "RECORD_STORE_FAST_COUNT"
+		}
+		reply.Set("executionStats", must.NotFail(types.NewDocument(
+			"executionSuccess", true,
+			"nReturned", int64(0),
+			"executionTimeMillis", time.Since(start).Milliseconds(),
+			"executionStages", must.NotFail(types.NewDocument(
+				"stage", stage,
+				"nReturned", int64(0),
+				"nCounted", count.counted,
+				"nSkipped", count.skipped,
+			)),
+		)))
 	}
 	return documentOpMsg(reply)
 }
