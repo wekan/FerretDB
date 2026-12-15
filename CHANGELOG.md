@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Preserve NaN signs and canonical payload bits during BSON double and
+  Decimal128 conversions. Match MongoDB's handling of noncanonical
+  payloads and signaling Decimal128 NaNs.
+
 - Match Decimal128 rounding and result types for mixed numeric covariance
   windows. Update the means and covariance term as pairs enter and leave
   the frame, including when a Decimal128 intermediate outlasts its input.

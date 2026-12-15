@@ -566,8 +566,8 @@ before any document matches.
 | `$tanh`                   | ✅     | Decimal128 inputs return Decimal128. The last digit can differ from MongoDB. |
 | `$toBool`                 | ✅     | Supported |
 | `$toDate`                 | ✅     | Supported |
-| `$toDecimal`              | ✅     | Converts decimal strings, numbers, booleans, and dates to BSON Decimal128. Decimal strings truncate to 34 significant digits, and double inputs round to 15. Null and missing return null. |
-| `$toDouble`               | ✅     | Also decodes little-endian BSON binary values of 4 or 8 bytes. |
+| `$toDecimal`              | ✅     | Converts decimal strings, numbers, booleans, and dates to BSON Decimal128. Decimal strings truncate to 34 significant digits, and finite double inputs round to 15. NaN conversions retain the sign and canonical payload bits. Null and missing return null. |
+| `$toDouble`               | ✅     | Also decodes little-endian BSON binary values of 4 or 8 bytes. Decimal128 NaNs retain the sign and representable canonical payload bits. A signaling Decimal128 NaN raises a conversion error. |
 | `$toHashedIndexKey`       | ✅     | Computes a BSON long during expression evaluation. Missing input hashes as null. |
 | `$toInt`                  | ✅     | Also decodes little-endian BSON binary values of 1, 2, or 4 bytes. |
 | `$toLong`                 | ✅     | Also decodes little-endian BSON binary values of 1, 2, 4, or 8 bytes. |

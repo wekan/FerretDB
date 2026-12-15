@@ -1491,3 +1491,54 @@ func TestAggregateConvertVectorLimits(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateConvertNaNPayload(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	for _, tc := range []struct {
+		name              string
+		double            uint64
+		high, low         uint64
+		wantHigh, wantLow uint64
+		wantDouble        uint64
+	}{
+		{"Quiet", 0x7ff8000000000042, 0x7c00000000840000, 0x4000000000000000,
+			0x7c00000000000002, 0x1000000000000000, 0x7ff8000010800008},
+		{"NegativeQuiet", 0xfff923456789abcd, 0xfc00123456789abc, 0xdeadbeef12345678,
+			0xfc00091a2b3c4d5e, 0x6800000000000000, 0xfffa468acf13579b},
+		{"Signaling", 0x7ff0000000000042, 0x7e00123456789abc, 0xdeadbeef12345678,
+			0x7c00000000000002, 0x1000000000000000, 0},
+		{"NoncanonicalDecimal", 0xfff8000000000000, 0xfc003fffffffffff, 0xffffffffffffffff,
+			0xfc00000000000000, 0, 0xfff8000000000000},
+		{"MaximumBinaryPayload", 0x7fffffffffffffff, 0x7c00314dc6448d93, 0x38c15b09ffffffff,
+			0x7c00000000000000, 0, 0x7ffe29b8c891b267},
+		{"MaximumConvertiblePayload", 0x7ffe29b8c891b267, 0x7c00314dc6448d93, 0x3800000000000000,
+			0x7c00314dc6448d93, 0x3800000000000000, 0x7ffe29b8c891b267},
+		{"FirstNoncanonicalPayload", 0x7ff8000000000000, 0x7c00314dc6448d93, 0x38c15b0a00000000,
+			0x7c00000000000000, 0, 0x7ff8000000000000},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cursor, err := collection.Database().Aggregate(ctx, bson.A{
+				bson.M{"$documents": bson.A{bson.M{
+					"double": math.Float64frombits(tc.double), "decimal": primitive.NewDecimal128(tc.high, tc.low),
+				}}},
+				bson.M{"$project": bson.M{
+					"asDecimal": bson.M{"$toDecimal": "$double"},
+					"asDouble":  bson.M{"$convert": bson.M{"input": "$decimal", "to": "double", "onError": "invalid"}},
+				}},
+			})
+			require.NoError(t, err)
+			var rows []bson.M
+			require.NoError(t, cursor.All(ctx, &rows))
+			require.Len(t, rows, 1)
+			high, low := rows[0]["asDecimal"].(primitive.Decimal128).GetBytes()
+			require.Equal(t, tc.wantHigh, high)
+			require.Equal(t, tc.wantLow, low)
+			if tc.wantDouble == 0 {
+				require.Equal(t, "invalid", rows[0]["asDouble"])
+			} else {
+				require.Equal(t, tc.wantDouble, math.Float64bits(rows[0]["asDouble"].(float64)))
+			}
+		})
+	}
+}

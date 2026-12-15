@@ -93,7 +93,10 @@ func toDecimalValueConv(value any) (any, error) {
 			text = "1"
 		}
 	case float64:
-		if value == 0 || math.IsInf(value, 0) || math.IsNaN(value) {
+		if math.IsNaN(value) {
+			return doubleNaNToDecimal(value), nil
+		}
+		if value == 0 || math.IsInf(value, 0) {
 			text = strconv.FormatFloat(value, 'g', -1, 64)
 		} else {
 			// MongoDB retains 15 significant decimal digits for a double.
@@ -127,12 +130,58 @@ func decimalToInt64(value types.Decimal128) (int64, error) {
 }
 
 func decimalToDouble(value types.Decimal128) (float64, error) {
+	if value.IsNaN() {
+		return decimalNaNToDouble(value)
+	}
 	result, err := strconv.ParseFloat(value.String(), 64)
 	const minNormal = 0x1p-1022
 	if err != nil || math.Abs(result) < minNormal && !decimalZero(value) {
 		return 0, handlererrors.NewCommandErrorMsg(conversionFailure, "Decimal conversion is out of double range")
 	}
 	return result, nil
+}
+
+const (
+	nanSign             = uint64(1) << 63
+	doubleQuietNaN      = 0x7ff8_0000_0000_0000
+	doubleNaNPayload    = 0x0007_ffff_ffff_ffff
+	decimalQuietNaN     = 0x7c00_0000_0000_0000
+	decimalSignalingBit = 0x0200_0000_0000_0000
+	decimalPayloadHigh  = 0x0000_3fff_ffff_ffff
+	nanPayloadShift     = 59
+)
+
+// Converting a binary64 NaN to BID Decimal128 retains the sign and
+// left-aligns the 51 payload bits in the decimal payload field.
+func doubleNaNToDecimal(value float64) types.Decimal128 {
+	bits := math.Float64bits(value)
+	payload := bits & doubleNaNPayload
+	high, low := payload>>(64-nanPayloadShift), payload<<nanPayloadShift
+	if !canonicalDecimalNaNPayload(high, low) {
+		high, low = 0, 0
+	}
+	return primitive.NewDecimal128(bits&nanSign|decimalQuietNaN|high, low)
+}
+
+func decimalNaNToDouble(value types.Decimal128) (float64, error) {
+	high, low := value.GetBytes()
+	if high&decimalSignalingBit != 0 {
+		return 0, handlererrors.NewCommandErrorMsg(conversionFailure, "Conversion would overflow target type in $convert with no onError value: NaN")
+	}
+	payloadHigh := high & decimalPayloadHigh
+
+	var payload uint64
+	if canonicalDecimalNaNPayload(payloadHigh, low) {
+		payload = payloadHigh<<(64-nanPayloadShift) | low>>nanPayloadShift
+	}
+	return math.Float64frombits(high&nanSign | doubleQuietNaN | payload), nil
+}
+
+// Decimal128 payloads must be below 10^33. A noncanonical payload
+// converts to zero while retaining the sign of the NaN.
+func canonicalDecimalNaNPayload(high, low uint64) bool {
+	const limitHigh, limitLow = 0x314d_c644_8d93, 0x38c1_5b0a_0000_0000
+	return high < limitHigh || high == limitHigh && low < limitLow
 }
 
 func decimalZero(value types.Decimal128) bool {
