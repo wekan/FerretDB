@@ -205,3 +205,79 @@ func TestAggregateDecimalStdDev(t *testing.T) {
 		require.Equal(t, bson.M{"population": math.Inf(1), "sample": math.Inf(1)}, docs[5])
 	})
 }
+
+// TestWindowStdDevSingletonType distinguishes removable and unbounded frames.
+func TestWindowStdDevSingletonType(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	decimal, err := primitive.ParseDecimal128("2.50")
+	require.NoError(t, err)
+	_, err = collection.InsertMany(ctx, []any{
+		bson.M{"_id": 1, "n": decimal},
+		bson.M{"_id": 2, "n": "ignored"},
+	})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name  string
+		frame bson.D
+		want  any
+	}{
+		{name: "Default", want: float64(0)},
+		{name: "LeftUnbounded", frame: bson.D{{"documents", bson.A{"unbounded", "current"}}}, want: float64(0)},
+		{name: "RightUnbounded", frame: bson.D{{"documents", bson.A{0, "unbounded"}}}, want: int32(0)},
+		{name: "Sliding", frame: bson.D{{"documents", bson.A{-1, "current"}}}, want: int32(0)},
+		{name: "DefaultRange", frame: bson.D{{"range", bson.A{"unbounded", "unbounded"}}}, want: float64(0)},
+		{name: "SlidingRange", frame: bson.D{{"range", bson.A{-1, "current"}}}, want: int32(0)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pop := bson.D{{"$stdDevPop", "$n"}}
+			samp := bson.D{{"$stdDevSamp", "$n"}}
+			if tc.frame != nil {
+				pop = append(pop, bson.E{Key: "window", Value: tc.frame})
+				samp = append(samp, bson.E{Key: "window", Value: tc.frame})
+			}
+			cursor, err := collection.Aggregate(ctx, bson.A{
+				bson.D{{"$setWindowFields", bson.D{
+					{"sortBy", bson.D{{"_id", 1}}},
+					{"output", bson.D{{"population", pop}, {"sample", samp}}},
+				}}},
+				bson.D{{"$match", bson.D{{"_id", 1}}}},
+				bson.D{{"$project", bson.D{{"_id", 0}, {"n", 0}}}},
+			})
+			require.NoError(t, err)
+			var docs []bson.M
+			require.NoError(t, cursor.All(ctx, &docs))
+			require.Equal(t, []bson.M{{"population": tc.want, "sample": nil}}, docs)
+		})
+	}
+}
+
+func TestWindowStdDevUnboundedNonFinite(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	infinite, err := primitive.ParseDecimal128("Infinity")
+	require.NoError(t, err)
+	_, err = collection.InsertOne(ctx, bson.D{{"_id", 1}, {"n", infinite}})
+	require.NoError(t, err)
+	cursor, err := collection.Aggregate(ctx, bson.A{
+		bson.D{{"$setWindowFields", bson.D{
+			{"sortBy", bson.D{{"_id", 1}}},
+			{"output", bson.D{
+				{"population", bson.D{{"$stdDevPop", "$n"}}},
+				{"sample", bson.D{{"$stdDevSamp", "$n"}}},
+				{"bounded", bson.D{{"$stdDevPop", "$n"}, {"window", bson.D{{"documents", bson.A{0, 0}}}}}},
+			}},
+		}}},
+	})
+	require.NoError(t, err)
+	var docs []bson.M
+	require.NoError(t, cursor.All(ctx, &docs))
+	require.Len(t, docs, 1)
+	require.IsType(t, float64(0), docs[0]["population"])
+	require.True(t, math.IsNaN(docs[0]["population"].(float64)))
+	require.Contains(t, docs[0], "sample")
+	require.Nil(t, docs[0]["sample"])
+	require.Contains(t, docs[0], "bounded")
+	require.Nil(t, docs[0]["bounded"])
+}

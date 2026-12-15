@@ -2,6 +2,16 @@
 
 <!-- markdownlint-disable MD024 MD034 -->
 
+## Upcoming FerretDB release
+
+### Fixed
+
+- **Match standard deviation behavior across window frame types.**
+  Left-unbounded windows use the group accumulator's double arithmetic.
+  Removable population windows return an integer zero for one finite
+  value and return null while any non-finite value is in the frame.
+  by @xet7. Thanks to xet7.
+
 ## [v1.126.0](https://github.com/wekan/FerretDB/releases/tag/v1.126.0) (2026-12-15)
 
 ### Fixed

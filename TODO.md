@@ -29,8 +29,6 @@ newest push, and the platforms each test image publishes from its registry.
   Support
   `$$CLUSTER_TIME`, `$$SEARCH_META`, and `$$USER_ROLES`.
   Role expressions depend on a role catalog and authenticated role lookup.
-  Verify the BSON type of singleton standard deviation results across window
-  frame types.
 
 - **Explain parity:** add physical storage scan counters and candidate-plan
   statistics for `find`, `count`, and `distinct`. Execution modes report

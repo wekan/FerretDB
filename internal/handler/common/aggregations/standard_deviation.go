@@ -71,10 +71,19 @@ func (s *StandardDeviation) Result(sample bool) any {
 	return math.Sqrt(s.squaredDeviation / float64(divisor))
 }
 
-// WindowStandardDeviation applies the window update formula while scanning
-// the current frame. The first value initializes the sum without affecting
+// WindowStandardDeviation scans the current frame. Left-unbounded frames use
+// the group accumulator's arithmetic. Other frames use the removable-window
+// update formula, whose first value initializes the sum without affecting
 // the squared deviations.
-func WindowStandardDeviation(values []any, sample bool) any {
+func WindowStandardDeviation(values []any, sample, removesRows bool) any {
+	if !removesRows {
+		var deviation StandardDeviation
+		for _, value := range values {
+			deviation.Add(value)
+		}
+		return deviation.Result(sample)
+	}
+
 	var total, squared NumericTotal
 	var count int64
 	for _, value := range values {
@@ -100,5 +109,9 @@ func WindowStandardDeviation(values []any, sample bool) any {
 	if divisor <= 0 {
 		return types.Null
 	}
-	return math.Sqrt(squared.doubleSum() / float64(divisor))
+	m2 := squared.doubleSum()
+	if m2 < 0 || !sample && count == 1 {
+		return int32(0)
+	}
+	return math.Sqrt(m2 / float64(divisor))
 }

@@ -549,8 +549,8 @@ before any document matches.
 | `$sortArray`              | ✅     | Supported |
 | `$split`                  | ✅     | Constant operands are evaluated before reading documents. |
 | `$sqrt`                   | ✅     | Returns the square root. Negative values raise an error. NaN propagates. Preserves Decimal128 results for decimal inputs. |
-| `$stdDevPop`              | ✅     | Supports a single array expression or a list of scalar expressions. Nonnumeric values are ignored. Windows containing NaN or infinity return null. Includes Decimal128 inputs using double arithmetic. |
-| `$stdDevSamp`             | ✅     | Supports a single array expression or a list of scalar expressions. Nonnumeric values are ignored. Windows containing NaN or infinity return null. Includes Decimal128 inputs using double arithmetic. |
+| `$stdDevPop`              | ✅     | Supports a single array expression or a list of scalar expressions. Nonnumeric values are ignored. Includes Decimal128 inputs using double arithmetic. Removable windows return null when a non-finite value is present. Left-unbounded windows use the group accumulator. A single finite number yields an int zero in removable windows and a double zero in left-unbounded windows. |
+| `$stdDevSamp`             | ✅     | Supports a single array expression or a list of scalar expressions. Nonnumeric values are ignored. Includes Decimal128 inputs using double arithmetic. Removable windows return null when a non-finite value is present. Left-unbounded windows use the group accumulator. |
 | `$strcasecmp`             | ✅     | Coerces supported operands to strings and compares bytes after folding ASCII letters. Null and missing operands become empty strings. |
 | `$strLenBytes`            | ✅     | Constant operands are evaluated before reading documents. |
 | `$strLenCP`               | ✅     | Constant operands are evaluated before reading documents. Counts non-continuation bytes, including when a string contains malformed UTF-8. |

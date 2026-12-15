@@ -930,7 +930,7 @@ func (s *setWindowFields) computeAccumulator(ctx context.Context, part, outputs 
 				}
 			}
 		} else {
-			value = computeWindowValue(out.op, out.input, windowDocs)
+			value = computeWindowValue(out.op, out.input, windowDocs, out.window)
 		}
 		outputs[i].Set(out.field, value)
 	}
@@ -981,8 +981,19 @@ func windowRange(i, length int, spec *windowSpec) (int, int) {
 	return lo, hi
 }
 
+// removesRows reports whether the lower bound of a window advances.
+func (w *windowSpec) removesRows() bool {
+	if w == nil {
+		return false
+	}
+	if w.rangeFrame != nil {
+		return w.rangeFrame.lower != nil
+	}
+	return !w.lower.unbounded
+}
+
 // computeWindowValue applies a window accumulator over the documents in the window.
-func computeWindowValue(op string, input any, windowDocs []*types.Document) any {
+func computeWindowValue(op string, input any, windowDocs []*types.Document, frame *windowSpec) any {
 	switch op {
 	case "$count":
 		return int32(len(windowDocs))
@@ -1040,10 +1051,10 @@ func computeWindowValue(op string, input any, windowDocs []*types.Document) any 
 		return minMaxValues(values, false)
 
 	case "$stdDevPop":
-		return aggregations.WindowStandardDeviation(values, false)
+		return aggregations.WindowStandardDeviation(values, false, frame.removesRows())
 
 	case "$stdDevSamp":
-		return aggregations.WindowStandardDeviation(values, true)
+		return aggregations.WindowStandardDeviation(values, true, frame.removesRows())
 	}
 
 	return types.Null
