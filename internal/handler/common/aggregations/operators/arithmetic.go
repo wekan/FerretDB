@@ -251,7 +251,7 @@ func (o *divide) Process(doc *types.Document) (any, error) {
 	if !numberValue(first) || !numberValue(second) {
 		return nil, handlererrors.NewCommandErrorMsgWithArgument(
 			handlererrors.ErrTypeMismatch,
-			"$divide only supports numeric types",
+			fmt.Sprintf("$divide only supports numeric types, not %s and %s", handlerparams.AliasFromType(first), handlerparams.AliasFromType(second)),
 			"$divide",
 		)
 	}
@@ -313,7 +313,7 @@ func (o *mod) Process(doc *types.Document) (any, error) {
 	divisor := toFloat64(second)
 	if divisor == 0 {
 		return nil, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrBadValue,
+			handlererrors.ErrorCode(16610),
 			"can't $mod by zero",
 			"$mod",
 		)

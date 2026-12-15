@@ -49,6 +49,11 @@ operator is an error even if the filter matches zero documents. Wrap a constant
 array or document in `$literal` to return it verbatim, including dollar-prefixed
 keys such as `{ $literal: [{ $example: 1 }] }`.
 
+A constant arithmetic expression such as `{ $divide: [1, 0] }` returns
+an error while preparing a `find` projection, even if the filter matches
+zero documents. An expression such as `{ $divide: ['$price', 0] }`
+depends on the input document and is evaluated only for matching documents.
+
 Local variables introduced by `$let`, `$map`, `$filter`, and `$reduce`
 are available in their expression bodies. Inputs and initializers can refer
 to variables from an enclosing expression. For example, a `$map` alias

@@ -1,0 +1,218 @@
+// Copyright 2021 FerretDB Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package operators
+
+import (
+	"errors"
+	"strings"
+
+	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
+	"github.com/FerretDB/FerretDB/internal/types"
+	"github.com/FerretDB/FerretDB/internal/util/iterator"
+	"github.com/FerretDB/FerretDB/internal/util/must"
+)
+
+// FoldProjectionConstants folds supported deterministic expressions once the
+// projection has passed syntax and scope validation.
+func FoldProjectionConstants(value any) (any, error) {
+	folded, constant, err := foldConstantValue(value)
+	if err != nil {
+		return nil, err
+	}
+	switch v := folded.(type) {
+	case bool, int32, int64, float64:
+		// Keep a computed value distinct from include/exclude flags.
+		return constantLiteral(v), nil
+	case *types.Document:
+		if !IsOperator(v) {
+			if constant {
+				return constantLiteral(v), nil
+			}
+			// A raw object at this level would be interpreted as a nested projection.
+			return value, nil
+		}
+	}
+	return folded, nil
+}
+
+func foldConstantValue(value any) (any, bool, error) {
+	switch value := value.(type) {
+	case string:
+		return value, !strings.HasPrefix(value, "$"), nil
+	case *types.Array:
+		folded := types.MakeArray(value.Len())
+		constant := true
+		for i := 0; i < value.Len(); i++ {
+			elem, static, err := foldConstantValue(must.NotFail(value.Get(i)))
+			if err != nil {
+				return nil, false, err
+			}
+			constant = constant && static
+			folded.Append(elem)
+		}
+		return folded, constant, nil
+	case *types.Document:
+		if value.Len() == 1 && IsOperator(value) {
+			return foldConstantOperator(value)
+		}
+		fields := make([]any, 0, 2*value.Len())
+		constant := true
+		iter := value.Iterator()
+		defer iter.Close()
+		for {
+			key, operand, err := iter.Next()
+			if errors.Is(err, iterator.ErrIteratorDone) {
+				return must.NotFail(types.NewDocument(fields...)), constant, nil
+			}
+			if err != nil {
+				return nil, false, err
+			}
+			elem, static, err := foldConstantValue(operand)
+			if err != nil {
+				return nil, false, err
+			}
+			constant = constant && static
+			fields = append(fields, key, elem)
+		}
+	default:
+		return value, true, nil
+	}
+}
+
+func foldConstantOperator(value *types.Document) (any, bool, error) {
+	name := value.Command()
+	switch name {
+	case "$literal", "$const":
+		return value, true, nil
+	case "$switch":
+		op, err := NewOperator(value)
+		if err != nil {
+			return nil, false, err
+		}
+		return foldConstantSwitch(op.(*switchOp))
+	}
+
+	operand, constant, err := foldConstantValue(must.NotFail(value.Get(name)))
+	if err != nil {
+		return nil, false, err
+	}
+	folded := must.NotFail(types.NewDocument(name, operand))
+	if !constant && name == "$cond" {
+		op, err := NewOperator(folded)
+		if err != nil {
+			return nil, false, err
+		}
+		cond := op.(*cond)
+		condition, static, err := foldConstantValue(cond.ifExpr)
+		if err != nil {
+			return nil, false, err
+		}
+		if static {
+			result, err := EvaluateExpression(condition, types.MakeDocument(0))
+			if err != nil {
+				return nil, false, err
+			}
+			if isTruthy(result) {
+				return foldConstantValue(cond.thenExpr)
+			}
+			return foldConstantValue(cond.elseExpr)
+		}
+	}
+	if !constant && name == "$ifNull" {
+		op, err := NewOperator(folded)
+		if err != nil {
+			return nil, false, err
+		}
+		args := op.(*ifNull).args
+		for _, arg := range args[:len(args)-1] {
+			arg, static, err := foldConstantValue(arg)
+			if err != nil {
+				return nil, false, err
+			}
+			if !static {
+				return folded, false, nil
+			}
+			result, err := EvaluateExpression(arg, types.MakeDocument(0))
+			if err != nil {
+				return nil, false, err
+			}
+			if !isNullValue(result) {
+				return constantReference(result), true, nil
+			}
+		}
+		return foldConstantValue(args[len(args)-1])
+	}
+	// Restrict evaluation to deterministic operators whose operands have no
+	// document dependencies. Other operators still have their operands visited.
+	switch name {
+	case "$abs", "$add", "$divide", "$mod", "$multiply", "$subtract",
+		"$eq", "$ne", "$gt", "$gte", "$lt", "$lte", "$cmp", "$cond", "$ifNull":
+		if constant {
+			result, err := EvaluateExpressionPreservingMissing(folded, types.MakeDocument(0))
+			if err != nil {
+				return nil, false, err
+			}
+			return constantReference(result), true, nil
+		}
+	}
+	return folded, false, nil
+}
+
+func foldConstantSwitch(op *switchOp) (any, bool, error) {
+	fallback, fallbackConstant, err := foldConstantValue(op.defaultExpr)
+	if err != nil {
+		return nil, false, err
+	}
+	hasFallback := op.hasDefault
+	branches := types.MakeArray(len(op.branches))
+	for _, branch := range op.branches {
+		condition, constant, err := foldConstantValue(branch.caseExpr)
+		if err != nil {
+			return nil, false, err
+		}
+		if constant {
+			result, err := EvaluateExpression(condition, types.MakeDocument(0))
+			if err != nil {
+				return nil, false, err
+			}
+			if !isTruthy(result) {
+				continue
+			}
+		}
+
+		then, static, err := foldConstantValue(branch.thenExpr)
+		if err != nil {
+			return nil, false, err
+		}
+		if constant {
+			fallback, fallbackConstant, hasFallback = then, static, true
+			break
+		}
+		branches.Append(must.NotFail(types.NewDocument("case", condition, "then", then)))
+	}
+
+	if branches.Len() == 0 {
+		if !hasFallback {
+			return nil, false, handlererrors.NewCommandErrorMsg(handlererrors.ErrorCode(40069),
+				"Cannot execute a switch statement where all the cases evaluate to false without a default")
+		}
+		return fallback, fallbackConstant, nil
+	}
+	spec := must.NotFail(types.NewDocument("branches", branches))
+	if hasFallback {
+		spec.Set("default", fallback)
+	}
+	return must.NotFail(types.NewDocument("$switch", spec)), false, nil
+}

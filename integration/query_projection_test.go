@@ -917,3 +917,69 @@ func TestQueryMissingConditionalResult(t *testing.T) {
 		require.Equal(t, []bson.D{{{"_id", int32(1)}}}, got)
 	})
 }
+
+func TestQueryConstantProjectionErrors(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.D{{"_id", 1}})
+	require.NoError(t, err)
+
+	divide := bson.M{"$divide": bson.A{1, 0}}
+	for _, tc := range []struct {
+		name       string
+		expression any
+		code       int32
+		message    string
+	}{
+		{"DivideByZero", divide, 2, "can't $divide by zero"},
+		{"ModByZero", bson.M{"$mod": bson.A{1, 0}}, 16610, "can't $mod by zero"},
+		{"ConstantCondOperand", bson.M{"$divide": bson.A{1, bson.M{"$cond": bson.A{true, 0, "$value"}}}}, 2, "can't $divide by zero"},
+		{"ConstantIfNullOperand", bson.M{"$divide": bson.A{1, bson.M{"$ifNull": bson.A{0, "$value"}}}}, 2, "can't $divide by zero"},
+		{"NestedArithmetic", bson.M{"$divide": bson.A{1, bson.M{"$subtract": bson.A{5, 5}}}}, 2, "can't $divide by zero"},
+		{"InvalidDivideType", bson.M{"$divide": bson.A{"string", 0}}, 14, "$divide only supports numeric types, not string and int"},
+		{"UnselectedCond", bson.M{"$cond": bson.A{true, 1, divide}}, 2, "can't $divide by zero"},
+		{"DynamicCond", bson.M{"$cond": bson.A{"$eligible", 1, divide}}, 2, "can't $divide by zero"},
+		{"UnselectedIfNull", bson.M{"$ifNull": bson.A{1, divide}}, 2, "can't $divide by zero"},
+		{"SwitchDefault", bson.M{"$switch": bson.M{"branches": bson.A{bson.M{"case": true, "then": 1}}, "default": divide}}, 2, "can't $divide by zero"},
+		{"UnusedBinding", bson.M{"$let": bson.M{"vars": bson.M{"unused": divide}, "in": 1}}, 2, "can't $divide by zero"},
+		{"EmptyMapInput", bson.M{"$map": bson.M{"input": bson.A{}, "in": divide}}, 2, "can't $divide by zero"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := collection.Find(ctx, bson.M{"_id": -1},
+				options.Find().SetProjection(bson.D{{"value", tc.expression}}))
+			var cmd mongo.CommandError
+			require.ErrorAs(t, err, &cmd)
+			require.Equal(t, tc.code, cmd.Code)
+			require.Equal(t, tc.message, cmd.Message)
+		})
+	}
+
+	t.Run("DocumentDependent", func(t *testing.T) {
+		cursor, err := collection.Find(ctx, bson.M{"_id": -1},
+			options.Find().SetProjection(bson.D{{"value", bson.M{"$divide": bson.A{"$_id", 0}}}}))
+		require.NoError(t, err)
+		require.False(t, cursor.Next(ctx))
+		require.NoError(t, cursor.Err())
+		var commandErr mongo.CommandError
+		require.ErrorAs(t, collection.FindOne(ctx, bson.D{},
+			options.FindOne().SetProjection(bson.D{{"value", bson.M{"$divide": bson.A{"$_id", 0}}}})).Err(), &commandErr)
+		require.Equal(t, int32(2), commandErr.Code)
+	})
+
+	t.Run("SuccessfulFolds", func(t *testing.T) {
+		projection := bson.D{
+			{"_id", 0}, {"literal", bson.M{"$literal": divide}},
+			{"null", bson.M{"$divide": bson.A{nil, 0}}},
+			{"value", bson.M{"$switch": bson.M{
+				"branches": bson.A{bson.M{"case": false, "then": divide}, bson.M{"case": true, "then": 7}, bson.M{"case": true, "then": divide}},
+				"default":  1,
+			}}},
+			{"total", bson.M{"$add": bson.A{"$_id", bson.M{"$multiply": bson.A{2, 3}}}}},
+		}
+		var got bson.D
+		require.NoError(t, collection.FindOne(ctx, bson.D{}, options.FindOne().SetProjection(projection)).Decode(&got))
+		require.Equal(t, bson.D{
+			{"literal", bson.D{{"$divide", bson.A{int32(1), int32(0)}}}}, {"null", nil}, {"value", int32(7)}, {"total", int32(7)},
+		}, got)
+	})
+}

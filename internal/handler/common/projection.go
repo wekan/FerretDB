@@ -93,14 +93,42 @@ func flattenProjection(fields []projectionField, prefix string, projection *type
 //   - `ErrElementMismatchPositionalProjection` when unexpected array was found on positional projection path;
 //   - `ErrNotImplemented` when there is unimplemented projection operators and expressions.
 func ValidateProjection(projection *types.Document) (*types.Document, bool, error) {
-	return validateProjection(projection, nil)
+	return prepareProjection(projection, nil)
 }
 
 // BindFindProjection validates a projection with the find command's variables
 // in scope and binds them for use by the query and its cursor.
 func BindFindProjection(projection, variables *types.Document) (*types.Document, error) {
-	bound, _, err := validateProjection(projection, variables)
+	bound, _, err := prepareProjection(projection, variables)
 	return bound, err
+}
+
+func prepareProjection(projection, variables *types.Document) (*types.Document, bool, error) {
+	validated, inclusion, err := validateProjection(projection, variables)
+	if err != nil {
+		return nil, false, err
+	}
+	for _, key := range validated.Keys() {
+		value := must.NotFail(validated.Get(key))
+		switch v := value.(type) {
+		case bool:
+			continue
+		case *types.Document:
+			operator, _, err := projectionOperator(v)
+			if err != nil {
+				return nil, false, err
+			}
+			if operator != projectionComputed {
+				continue
+			}
+		}
+		folded, err := operators.FoldProjectionConstants(value)
+		if err != nil {
+			return nil, false, projectionExpressionError(err)
+		}
+		validated.Set(key, folded)
+	}
+	return validated, inclusion, nil
 }
 
 func validateProjection(projection, variables *types.Document) (*types.Document, bool, error) {

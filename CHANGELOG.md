@@ -43,6 +43,12 @@
 
 ### Fixed 🐛
 
+- **Report constant arithmetic errors in find projections.** Evaluate supported
+  constant arithmetic and comparisons when preparing the projection, so division
+  or modulo by zero returns the MongoDB error even when no documents match.
+  Arithmetic that reads document fields still runs against each matching document.
+  by @xet7. Thanks to xet7.
+
 - **Preserve missing results from conditional expressions.** If the
   selected `$cond` or `$switch` branch, or the `$ifNull` replacement,
   is missing, computed fields can be omitted and `$type` reports
