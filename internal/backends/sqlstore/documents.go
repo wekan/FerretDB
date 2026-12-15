@@ -42,8 +42,22 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 	if !params.OnlyRecordIDs {
 		query += ", d.document"
 	}
-	query += documentsByDatabase + p(1) + " AND c.collection_name = " + p(2)
-	args := []any{[]byte(c.database), []byte(c.name)}
+	var args []any
+	if params.MeasureCollectionScan {
+		catalog := catalog{db: c.db, dialect: c.dialect}
+		id, err := catalog.collectionID(ctx, c.database, c.name)
+		if errors.Is(err, sql.ErrNoRows) {
+			return &backends.QueryResult{Iter: iterator.Values(iterator.ForSlice([]*types.Document(nil)))}, nil
+		}
+		if err != nil {
+			return nil, queryError(ctx, err)
+		}
+		query += " FROM ferret_documents d WHERE d.collection_id = " + p(1)
+		args = []any{id}
+	} else {
+		query += documentsByDatabase + p(1) + " AND c.collection_name = " + p(2)
+		args = []any{[]byte(c.database), []byte(c.name)}
+	}
 	if id, ok := exactDocumentID(params.Filter); ok {
 		key, err := documentKey(id)
 		if err != nil {
@@ -76,7 +90,10 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 	if err != nil {
 		return nil, queryError(ctx, err)
 	}
-	return &backends.QueryResult{Iter: &documentRows{ctx: ctx, rows: rows, onlyIDs: params.OnlyRecordIDs}}, nil
+	return &backends.QueryResult{
+		Iter:              &documentRows{ctx: ctx, rows: rows, onlyIDs: params.OnlyRecordIDs},
+		CollectionScanned: params.MeasureCollectionScan,
+	}, nil
 }
 
 // Drivers can return a server cancellation error instead of the context error.

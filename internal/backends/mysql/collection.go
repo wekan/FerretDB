@@ -113,7 +113,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 
 	iter := newQueryIterator(ctx, rows, params.OnlyRecordIDs)
 	iter.tx = tx
-	return &backends.QueryResult{Iter: iter}, nil
+	return &backends.QueryResult{Iter: iter, CollectionScanned: params.MeasureCollectionScan}, nil
 }
 
 type selectStatement struct {

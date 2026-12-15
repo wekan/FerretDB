@@ -471,13 +471,18 @@ var _ aggregations.Stage = (*geoNear)(nil)
 
 // BindForeignDocuments loads lookup and union sources. A union that starts
 // with vector search opens its ranked source on demand.
-func BindForeignDocuments(ctx context.Context, pipeline []aggregations.Stage, stats []aggregations.StageExecutionStats, open func(context.Context, string, *VectorSearch) (types.DocumentsIterator, error)) error {
-	fetch := func(ctx context.Context, name string) ([]*types.Document, error) {
-		iter, err := open(ctx, name, nil)
+func BindForeignDocuments(ctx context.Context, pipeline []aggregations.Stage, stats []aggregations.StageExecutionStats, open func(context.Context, string, *VectorSearch, bool) (*backends.QueryResult, error)) error {
+	fetch := func(ctx context.Context, name string, stats *aggregations.LookupSourceStats) ([]*types.Document, error) {
+		result, err := open(ctx, name, nil, stats != nil)
 		if err != nil {
 			return nil, err
 		}
-		return iterator.ConsumeValues(iter)
+		docs, err := iterator.ConsumeValues(result.Iter)
+		if stats != nil && err == nil {
+			stats.DocsExamined = int64(len(docs))
+			stats.CollectionScanned = result.CollectionScanned
+		}
+		return docs, err
 	}
 	for i, stage := range pipeline {
 		var stat *aggregations.StageExecutionStats
@@ -498,10 +503,14 @@ func BindForeignDocuments(ctx context.Context, pipeline []aggregations.Stage, st
 			}
 			if search := FirstVectorSearch(s.pipeline); search != nil {
 				s.openVectorSource = func(ctx context.Context) (types.DocumentsIterator, error) {
-					return open(ctx, s.Coll(), search)
+					result, err := open(ctx, s.Coll(), search, false)
+					if err != nil {
+						return nil, err
+					}
+					return result.Iter, nil
 				}
 			} else {
-				docs, err := fetch(ctx, s.Coll())
+				docs, err := fetch(ctx, s.Coll(), nil)
 				if err != nil {
 					return err
 				}
@@ -520,17 +529,18 @@ func BindForeignDocuments(ctx context.Context, pipeline []aggregations.Stage, st
 	return nil
 }
 
-func (p *foreignPipeline) bindForeignDocuments(ctx context.Context, fetch func(context.Context, string) ([]*types.Document, error), stat *aggregations.StageExecutionStats, lookup bool) error {
+func (p *foreignPipeline) bindForeignDocuments(ctx context.Context, fetch func(context.Context, string, *aggregations.LookupSourceStats) ([]*types.Document, error), stat *aggregations.StageExecutionStats, lookup bool) error {
+	var sourceStats *aggregations.LookupSourceStats
+	if lookup && stat != nil {
+		sourceStats = new(aggregations.LookupSourceStats)
+		stat.LookupSource = sourceStats
+	}
 	if p.documents == nil {
-		docs, err := fetch(ctx, p.from)
+		docs, err := fetch(ctx, p.from, sourceStats)
 		if err != nil {
 			return err
 		}
 		p.fromDocs = docs
-		if lookup && stat != nil {
-			examined := int64(len(docs))
-			stat.ForeignDocsExamined = &examined
-		}
 	}
 	nested, _ := p.executionStats(stat)
 	for i, child := range p.nested {

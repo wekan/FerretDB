@@ -63,7 +63,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 	}
 	if meta == nil {
 		if source, ok := strings.CutPrefix(c.name, "system.buckets."); ok && source != "" {
-			return c.queryTimeSeriesBuckets(ctx, source)
+			return c.queryTimeSeriesBuckets(ctx, source, params.MeasureCollectionScan)
 		}
 		return &backends.QueryResult{
 			Iter: newQueryIterator(ctx, nil, params.OnlyRecordIDs),
@@ -220,7 +220,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 		result = &indexUsageIterator{DocumentsIterator: iter, record: func() { tracker(indexes) }}
 	}
 
-	res := &backends.QueryResult{Iter: result}
+	res := &backends.QueryResult{Iter: result, CollectionScanned: params.MeasureCollectionScan}
 	if meta.TimeSeries() {
 		res.TimeSeries = &meta.Settings.TimeSeries
 	}

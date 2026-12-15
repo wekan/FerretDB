@@ -76,6 +76,9 @@ func CollectionContract(c Collection) Collection {
 
 // QueryParams represents the parameters of Collection.Query method.
 type QueryParams struct {
+	// MeasureCollectionScan reports whether an unfiltered foreign read opened a collection.
+	MeasureCollectionScan bool
+
 	// StartRecordID is an inclusive lower bound for a forward tailable cursor
 	// on a capped collection. Backends may ignore it; Cursor.Reset still seeks
 	// the checkpoint before returning new documents.
@@ -105,6 +108,9 @@ type QueryParams struct {
 // QueryResult represents the results of Collection.Query method.
 type QueryResult struct {
 	Iter types.DocumentsIterator
+
+	// CollectionScanned is set for a measured read of an existing collection.
+	CollectionScanned bool
 
 	// TimeSeries is set for a time-series collection. Its documents are
 	// addressed by RecordID because their _id values need not be unique.

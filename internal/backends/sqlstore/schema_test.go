@@ -130,6 +130,16 @@ func testSchema(t *testing.T, dialect Dialect, environment string) {
 	require.EqualValues(t, 4096, collections[0].CappedSize)
 	require.EqualValues(t, 10, collections[0].CappedDocuments)
 
+	for _, name := range []string{original, "missing"} {
+		source := collection{db: db, dialect: dialect, database: database, name: name}
+		result, err := source.Query(ctx, &backends.QueryParams{MeasureCollectionScan: true})
+		require.NoError(t, err)
+		documents, err := iterator.ConsumeValues(result.Iter)
+		require.NoError(t, err)
+		require.Empty(t, documents)
+		require.Equal(t, name == original, result.CollectionScanned)
+	}
+
 	p1, p2, p3 := dialect.bind(1), dialect.bind(2), dialect.bind(3)
 	var collectionID int64
 	err = db.QueryRowContext(ctx,
@@ -143,6 +153,14 @@ func testSchema(t *testing.T, dialect Dialect, environment string) {
 	_, err = db.ExecContext(ctx, fmt.Sprintf("INSERT INTO ferret_documents (collection_id, document_key, document) VALUES (%s, %s, %s)", p1, p2, p3),
 		collectionID, key[:], dialect.binaryValue(payload))
 	require.NoError(t, err)
+
+	source := collection{db: db, dialect: dialect, database: database, name: original}
+	measured, err := source.Query(ctx, &backends.QueryParams{MeasureCollectionScan: true, OnlyRecordIDs: true})
+	require.NoError(t, err)
+	require.True(t, measured.CollectionScanned)
+	records, err := iterator.ConsumeValues(measured.Iter)
+	require.NoError(t, err)
+	require.Len(t, records, 1)
 
 	rename := &backends.RenameCollectionParams{OldName: original, NewName: "renamed"}
 	require.NoError(t, c.renameCollection(ctx, database, rename))

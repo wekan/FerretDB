@@ -104,7 +104,8 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 	}
 
 	return &backends.QueryResult{
-		Iter: newQueryIterator(ctx, rows),
+		Iter:              newQueryIterator(ctx, rows),
+		CollectionScanned: params.MeasureCollectionScan,
 	}, nil
 }
 

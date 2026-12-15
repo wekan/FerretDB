@@ -145,7 +145,8 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 	}
 
 	return &backends.QueryResult{
-		Iter: newQueryIterator(ctx, rows, params.OnlyRecordIDs),
+		Iter:              newQueryIterator(ctx, rows, params.OnlyRecordIDs),
+		CollectionScanned: params.MeasureCollectionScan,
 	}, nil
 }
 

@@ -502,9 +502,9 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 		if stageStats != nil {
 			stats = stageStats[len(stageStats)-len(stagesDocuments):]
 		}
-		return stages.BindForeignDocuments(ctx, stagesDocuments, stats, func(ctx context.Context, name string, search *stages.VectorSearch) (types.DocumentsIterator, error) {
+		return stages.BindForeignDocuments(ctx, stagesDocuments, stats, func(ctx context.Context, name string, search *stages.VectorSearch, measureScan bool) (*backends.QueryResult, error) {
 			if search.HasNativeCandidates() {
-				return iterator.Values(iterator.ForSlice([]*types.Document(nil))), nil
+				return &backends.QueryResult{Iter: iterator.Values(iterator.ForSlice([]*types.Document(nil)))}, nil
 			}
 			var filter *types.Document
 			if search != nil && !h.DisablePushdown && h.VectorPrefilterPushdown {
@@ -514,11 +514,7 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 			if err != nil {
 				return nil, err
 			}
-			result, err := coll.Query(ctx, &backends.QueryParams{Operation: "aggregate", Filter: filter})
-			if err != nil {
-				return nil, err
-			}
-			return result.Iter, nil
+			return coll.Query(ctx, &backends.QueryParams{Operation: "aggregate", Filter: filter, MeasureCollectionScan: measureScan})
 		})
 	}
 
@@ -741,8 +737,15 @@ func aggregateStageReport(pipeline *types.Array, stats []aggregations.StageExecu
 			branch := must.NotFail(nested.Get("pipeline")).(*types.Array)
 			nested.Set("pipeline", aggregateStageReport(branch, stat.Pipeline))
 		}
-		if stat.ForeignDocsExamined != nil {
-			spec.Set("totalDocsExamined", *stat.ForeignDocsExamined)
+		if source := stat.LookupSource; source != nil {
+			var scans int64
+			if source.CollectionScanned {
+				scans = 1
+			}
+			spec.Set("totalDocsExamined", source.DocsExamined)
+			spec.Set("collectionScans", scans)
+			spec.Set("totalKeysExamined", int64(0))
+			spec.Set("indexesUsed", types.MakeArray(0))
 		}
 		spec.Set("nReturned", stat.Returned)
 		spec.Set("executionTimeMillisEstimate", stat.Elapsed.Milliseconds())

@@ -664,13 +664,27 @@ func TestExplainLookupForeignDocumentsExamined(t *testing.T) {
 	require.NoError(t, err)
 
 	match := bson.D{{"$match", bson.D{{"$expr", bson.D{{"$eq", bson.A{"$n", "$$local"}}}}}}}
-	for _, empty := range []bool{false, true} {
+	emptyForeign := collection.Name() + "_empty"
+	require.NoError(t, collection.Database().CreateCollection(ctx, emptyForeign))
+	t.Cleanup(func() { _ = collection.Database().Collection(emptyForeign).Drop(ctx) })
+
+	for _, tc := range []struct {
+		foreign               string
+		emptyInput            bool
+		docs, scans           int64
+		mongoDocs, mongoScans int64
+	}{
+		{foreign: foreign.Name(), docs: 2, scans: 1, mongoDocs: 4, mongoScans: 2},
+		{foreign: foreign.Name(), emptyInput: true, docs: 2, scans: 1},
+		{foreign: emptyForeign, scans: 1, mongoScans: 2},
+		{foreign: collection.Name() + "_missing"},
+	} {
 		stages := bson.A{}
-		if empty {
+		if tc.emptyInput {
 			stages = append(stages, bson.D{{"$match", bson.D{{"n", -1}}}})
 		}
 		stages = append(stages, bson.D{{"$lookup", bson.D{
-			{"from", foreign.Name()}, {"as", "joined"},
+			{"from", tc.foreign}, {"as", "joined"},
 			{"let", bson.D{{"local", "$n"}}}, {"pipeline", bson.A{match}},
 		}}})
 		command := bson.D{{"aggregate", collection.Name()}, {"pipeline", stages}, {"cursor", bson.D{}}}
@@ -687,14 +701,14 @@ func TestExplainLookupForeignDocumentsExamined(t *testing.T) {
 			}
 		}
 		require.NotNil(t, stage)
-		want := int64(2)
+		docsExamined, scans := tc.docs, tc.scans
 		if setup.IsMongoDB(t) {
-			want = 4 // MongoDB scans the unindexed foreign collection per correlated input.
-			if empty {
-				want = 0
-			}
+			docsExamined, scans = tc.mongoDocs, tc.mongoScans
 		}
-		require.EqualValues(t, want, stage["totalDocsExamined"])
+		require.EqualValues(t, docsExamined, stage["totalDocsExamined"], tc)
+		require.EqualValues(t, scans, stage["collectionScans"], tc)
+		require.EqualValues(t, 0, stage["totalKeysExamined"], tc)
+		require.Empty(t, stage["indexesUsed"], tc)
 	}
 }
 

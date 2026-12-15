@@ -32,7 +32,7 @@ import (
 	"github.com/FerretDB/FerretDB/internal/util/must"
 )
 
-func (c *collection) queryTimeSeriesBuckets(ctx context.Context, source string) (*backends.QueryResult, error) {
+func (c *collection) queryTimeSeriesBuckets(ctx context.Context, source string, measureScan bool) (*backends.QueryResult, error) {
 	rows, meta, err := c.r.TimeSeriesBucketRows(ctx, c.dbName, source)
 	if err != nil {
 		return nil, err
@@ -42,7 +42,7 @@ func (c *collection) queryTimeSeriesBuckets(ctx context.Context, source string) 
 	}
 
 	iter := &timeSeriesBucketIterator{rows: rows, opts: meta.Settings.TimeSeries, collectionID: meta.Settings.UUID}
-	return &backends.QueryResult{Iter: iterator.WithContext(ctx, iter)}, nil
+	return &backends.QueryResult{Iter: iterator.WithContext(ctx, iter), CollectionScanned: measureScan}, nil
 }
 
 func (c *collection) rejectTimeSeriesBucketWrite(ctx context.Context) error {

@@ -6,6 +6,12 @@
 
 ### Added
 
+- **Report foreign collection scans and index counters for `$lookup` explain.**
+  An existing foreign collection is scanned once by the unfiltered prefetch.
+  Empty collections count as scans and missing collections count as zero.
+  The prefetch examines no MongoDB index keys.
+  by @xet7. Thanks to xet7.
+
 - **Report foreign documents examined by `$lookup` in explain.**
   `totalDocsExamined` counts documents loaded from the foreign collection,
   once per lookup stage, even when no outer input reaches that stage.
