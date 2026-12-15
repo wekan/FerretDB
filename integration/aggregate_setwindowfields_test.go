@@ -2184,3 +2184,35 @@ func TestAggregateDecimalCovarianceRounding(t *testing.T) {
 		require.Equal(t, want[1], rows[i]["sample"], "cumulative row %d", i)
 	}
 }
+
+func TestAggregateMergeObjectsInvalidInput(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.D{{"scalar", 1}, {"array", bson.A{bson.D{}, 1}}})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name, stage string
+		operand     any
+		code        int32
+	}{
+		{"ScalarExpression", "$project", "$scalar", 40400},
+		{"ArrayElementExpression", "$project", "$array", 40400},
+		{"ScalarAccumulator", "$group", "$scalar", 5911200},
+		{"ArrayAccumulator", "$group", "$array", 5911200},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := bson.D{{"result", bson.D{{"$mergeObjects", tc.operand}}}}
+			if tc.stage == "$group" {
+				spec = append(bson.D{{"_id", nil}}, spec...)
+			}
+			cursor, err := collection.Aggregate(ctx, bson.A{bson.D{{tc.stage, spec}}})
+			if err == nil {
+				var rows []bson.D
+				err = cursor.All(ctx, &rows)
+			}
+			var cmdErr mongo.CommandError
+			require.ErrorAs(t, err, &cmdErr)
+			require.Equal(t, tc.code, cmdErr.Code)
+		})
+	}
+}

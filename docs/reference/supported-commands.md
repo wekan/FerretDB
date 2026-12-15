@@ -506,7 +506,7 @@ before any document matches.
 | `$map`                    | ✅     | Supports zero-based `$$IDX` and named `arrayIndexAs` bindings. |
 | `$max`                    | ✅     | Supported |
 | `$maxN`                   | ✅     | Returns the largest values in reverse BSON order and skips nulls. Emits retained ties in reverse input order. Accepts positive integer counts, including Decimal128. |
-| `$mergeObjects`           | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1467) |
+| `$mergeObjects`           | ✅     | Merges documents in order, ignores null and missing operands, and returns error 40400 for non-document inputs. |
 | `$meta`                   | ❌     | Not implemented |
 | `$millisecond`            | ✅     | Supported |
 | `$min`                    | ✅     | Supported |

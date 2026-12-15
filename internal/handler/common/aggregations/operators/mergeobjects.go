@@ -18,6 +18,7 @@ import (
 	"fmt"
 
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
+	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/must"
 )
@@ -40,13 +41,13 @@ func (m *mergeObjects) Process(doc *types.Document) (any, error) {
 		// With one expression operand, MongoDB also accepts an array of objects.
 		if array, ok := value.(*types.Array); ok && len(m.operands) == 1 {
 			for i := 0; i < array.Len(); i++ {
-				if err := MergeObjectInto(result, must.NotFail(array.Get(i))); err != nil {
+				if err := MergeObjectInto(result, must.NotFail(array.Get(i)), 40400); err != nil {
 					return nil, err
 				}
 			}
 			continue
 		}
-		if err := MergeObjectInto(result, value); err != nil {
+		if err := MergeObjectInto(result, value, 40400); err != nil {
 			return nil, err
 		}
 	}
@@ -54,7 +55,7 @@ func (m *mergeObjects) Process(doc *types.Document) (any, error) {
 }
 
 // MergeObjectInto merges the fields of an operand in order, ignoring null.
-func MergeObjectInto(result *types.Document, value any) error {
+func MergeObjectInto(result *types.Document, value any, invalidInputCode handlererrors.ErrorCode) error {
 	switch value := value.(type) {
 	case nil, types.NullType:
 		return nil
@@ -64,7 +65,8 @@ func MergeObjectInto(result *types.Document, value any) error {
 		}
 		return nil
 	default:
-		return handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrTypeMismatch,
-			fmt.Sprintf("$mergeObjects requires object inputs, found %T", value), "$mergeObjects")
+		return handlererrors.NewCommandErrorMsgWithArgument(invalidInputCode,
+			fmt.Sprintf("$mergeObjects requires object inputs, but input %s is of type %s",
+				types.FormatAnyValue(value), handlerparams.AliasFromType(value)), "$mergeObjects")
 	}
 }

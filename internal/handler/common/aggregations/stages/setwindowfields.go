@@ -890,7 +890,7 @@ func computeWindowMergeObjects(part, outputs []*types.Document, out windowOutput
 				if err != nil {
 					return err
 				}
-				if err := operators.MergeObjectInto(merged, value); err != nil {
+				if err := operators.MergeObjectInto(merged, value, 40400); err != nil {
 					return err
 				}
 			}

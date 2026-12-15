@@ -45,7 +45,7 @@ func (m *mergeObjects) Accumulate(iter types.DocumentsIterator) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		if err := operators.MergeObjectInto(result, value); err != nil {
+		if err := operators.MergeObjectInto(result, value, 5911200); err != nil {
 			return nil, err
 		}
 	}

@@ -28,8 +28,8 @@ newest push, and the platforms each test image publishes from its registry.
   `$accumulator` function bodies. The current wire decoder rejects BSON
   type 0x0d before command handling. Verify JavaScript BSON value
   conversion against MongoDB.
-  Verify string conversion for MinKey and MaxKey when those BSON types are
-  available.
+  Add MinKey and MaxKey support to the wire codec and storage before
+  verifying their aggregation string conversions.
   Array search, range, set operations, object/array conversions, and minimum and maximum
   folds follow the verified cases. Set expressions compare whole array elements.
   `$indexOfArray` also validates constant array operands with document-dependent
