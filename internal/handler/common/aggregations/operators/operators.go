@@ -119,6 +119,11 @@ func NewOperator(doc *types.Document) (Operator, error) {
 
 	expr := must.NotFail(doc.Get(operator))
 
+	// Literal operands are single BSON values even when they are arrays.
+	if operator == "$literal" || operator == "$const" {
+		return newOperator(expr)
+	}
+
 	var args []any
 
 	if arr, ok := expr.(*types.Array); ok {
@@ -187,6 +192,7 @@ var Operators = map[string]newOperatorFunc{
 	"$concat":           newConcat,
 	"$concatArrays":     newConcatArrays,
 	"$cond":             newCond,
+	"$const":            newLiteral,
 	"$convert":          newConvert,
 	"$cos":              newCos,
 	"$cosh":             newCosh,

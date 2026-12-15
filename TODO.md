@@ -9,8 +9,9 @@ newest push, and the platforms each test image publishes from its registry.
 
 ## MongoDB compatibility
 
-- **Computed projection validation:** match MongoDB's parsing errors for
-  invalid nested expression operands.
+- **Computed projection validation:** check lexical variable references
+  during parsing and match errors MongoDB reports when it folds constant
+  expressions, such as division by zero.
 - **Nested arrays:** support writing arrays that directly contain arrays,
   and verify query and update behavior against MongoDB.
 

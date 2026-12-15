@@ -242,9 +242,7 @@ func replaceConstantReferences(expr any, variables, input *types.Document, defer
 }
 
 func constantLiteral(value any) *types.Document {
-	// NewOperator unwraps a positional argument array. Wrap the literal in
-	// a singleton argument array to preserve an array value as one argument.
-	return must.NotFail(types.NewDocument("$literal", must.NotFail(types.NewArray(value))))
+	return must.NotFail(types.NewDocument("$literal", value))
 }
 
 // bindLookupArrayOperator preserves variables introduced by the array operator

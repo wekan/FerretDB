@@ -492,3 +492,46 @@ func TestQueryDottedComputedProjection(t *testing.T) {
 		})
 	}
 }
+
+func TestQueryValidateNestedComputedProjection(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.D{{"_id", 1}})
+	require.NoError(t, err)
+
+	unknown := bson.M{"$nope": 1}
+	for _, tc := range []struct {
+		name    string
+		value   any
+		code    int32
+		message string
+	}{
+		{"NestedOperator", bson.M{"$sum": unknown}, 168, "Unrecognized expression '$nope'"},
+		{"ArrayOperand", bson.A{unknown}, 168, "Unrecognized expression '$nope'"},
+		{"UnreachableBranch", bson.M{"$cond": bson.A{true, 1, unknown}}, 168, "Unrecognized expression '$nope'"},
+		{"NestedArity", bson.M{"$sum": bson.M{"$divide": bson.A{1}}}, 16020, "Expression $divide takes exactly 2 arguments. 1 were passed in."},
+		{"MultipleNestedOperators", bson.M{"$sum": bson.D{{"$sum", 1}, {"$abs", 2}}}, 15983, "An object representing an expression must have exactly one field:"},
+		{"NamedOperand", bson.M{"$map": bson.D{{"input", bson.A{1}}, {"as", "item"}, {"in", unknown}}}, 168, "Unrecognized expression '$nope'"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := collection.Find(ctx, bson.M{"_id": -1}, options.Find().SetProjection(bson.D{{"value", tc.value}}))
+			var commandErr mongo.CommandError
+			require.ErrorAs(t, err, &commandErr)
+			require.Equal(t, tc.code, commandErr.Code)
+			require.Contains(t, commandErr.Message, tc.message)
+		})
+	}
+
+	t.Run("LiteralPayload", func(t *testing.T) {
+		projection := bson.D{
+			{"_id", 0}, {"array", bson.M{"$literal": bson.A{unknown}}}, {"object", bson.M{"$const": unknown}},
+			{"mapped", bson.M{"$map": bson.D{{"input", bson.A{1}}, {"as", "item"}, {"in", "$$item"}}}},
+		}
+		var got bson.D
+		require.NoError(t, collection.FindOne(ctx, bson.M{"_id": 1}, options.FindOne().SetProjection(projection)).Decode(&got))
+		require.Equal(t, bson.D{
+			{"array", bson.A{bson.D{{"$nope", int32(1)}}}}, {"object", bson.D{{"$nope", int32(1)}}},
+			{"mapped", bson.A{int32(1)}},
+		}, got)
+	})
+}

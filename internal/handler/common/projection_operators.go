@@ -22,6 +22,7 @@ import (
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
 	"github.com/FerretDB/FerretDB/internal/types"
+	"github.com/FerretDB/FerretDB/internal/util/iterator"
 	"github.com/FerretDB/FerretDB/internal/util/must"
 )
 
@@ -93,18 +94,60 @@ func projectionExpressionError(err error) error {
 	return handlererrors.NewCommandErrorMsg(code, opErr.Error())
 }
 
+// validateComputedProjection parses expression operands without evaluating
+// them against a document. Every branch is parsed, including branches that
+// may never run and expressions in queries that match no documents.
+func validateComputedProjection(value any, fieldOperator bool) error {
+	switch value := value.(type) {
+	case *types.Document:
+		if operators.IsOperator(value) {
+			if value.Len() != 1 {
+				return handlererrors.NewCommandErrorMsg(handlererrors.ErrExpressionWrongLenOfFields,
+					"An object representing an expression must have exactly one field: "+types.FormatAnyValue(value))
+			}
+			_, err := operators.NewOperator(value)
+			if err != nil {
+				var opErr operators.OperatorError
+				if fieldOperator && errors.As(err, &opErr) && opErr.Code() == operators.ErrInvalidExpression {
+					return handlererrors.NewCommandErrorMsg(handlererrors.ErrAggregateInvalidExpression, "Unknown expression "+value.Command())
+				}
+				return projectionExpressionError(err)
+			}
+			switch value.Command() {
+			case "$literal", "$const":
+				return nil
+			}
+		}
+		iter := value.Iterator()
+		defer iter.Close()
+		for {
+			_, operand, err := iter.Next()
+			if errors.Is(err, iterator.ErrIteratorDone) {
+				break
+			}
+			if err != nil {
+				return err
+			}
+			if err = validateComputedProjection(operand, false); err != nil {
+				return err
+			}
+		}
+	case *types.Array:
+		for i := 0; i < value.Len(); i++ {
+			if err := validateComputedProjection(must.NotFail(value.Get(i)), false); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // validateProjectionOperator checks the operator's argument, so a bad one is
 // refused when the projection is parsed rather than per document.
 func validateProjectionOperator(operator string, arg any) error {
 	switch operator {
 	case projectionComputed:
-		expr := arg.(*types.Document)
-		_, err := operators.NewOperator(expr)
-		var opErr operators.OperatorError
-		if errors.As(err, &opErr) && opErr.Code() == operators.ErrInvalidExpression {
-			return handlererrors.NewCommandErrorMsg(handlererrors.ErrorCode(31325), "Unknown expression "+expr.Command())
-		}
-		return projectionExpressionError(err)
+		return validateComputedProjection(arg, true)
 	case projectionSlice:
 		_, _, err := sliceProjectionBounds(arg, 0)
 

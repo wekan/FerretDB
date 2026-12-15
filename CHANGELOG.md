@@ -23,6 +23,12 @@
 
 ### Fixed 🐛
 
+- **Reject invalid nested expressions in find projections.** Check nested
+  operators and their argument counts when parsing the query, even when it
+  matches no documents. Keep literal payloads intact, including singleton
+  arrays, and recognize `$const` as an alias for `$literal`.
+  by @xet7. Thanks to xet7.
+
 - **Reject invalid find projection combinations.** Multiple positional
   paths, mixing positional projection with `$elemMatch`, and overlapping
   projection paths now return MongoDB's error codes. A literal field name

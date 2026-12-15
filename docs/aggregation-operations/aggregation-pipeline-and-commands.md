@@ -44,6 +44,11 @@ db.sales.find({}, { 'items.name': 1, 'items.currency': '$currency' })
 db.sales.find({}, { items: { name: 1, currency: '$currency' } })
 ```
 
+FerretDB checks nested operators before reading query results. An unknown
+operator is an error even if the filter matches zero documents. Wrap a constant
+array or document in `$literal` to return it verbatim, including dollar-prefixed
+keys such as `{ $literal: [{ $example: 1 }] }`.
+
 ## Aggregation pipelines
 
 Aggregation operations involve performing various operations on a large number of data records, such as data grouping, sorting, restructuring, or modifying.
