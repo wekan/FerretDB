@@ -1,7 +1,7 @@
 # TODO
 
-Work on more databases for FerretDB v1, investigated but not done yet, each
-with what it needs and why it is not done. When an item is done, it moves to
+MongoDB compatibility and backend work planned for FerretDB v1. When an
+item is done, it moves to
 `## Upcoming FerretDB release` in [CHANGELOG.md](CHANGELOG.md).
 
 Checked on 2026-11-25: licenses from each driver's repository, upkeep from its
@@ -9,7 +9,7 @@ newest push, and the platforms each test image publishes from its registry.
 
 ## MongoDB compatibility
 
-- **Aggregation stages:** implement `$densify`, `$graphLookup` and `$geoNear`.
+- **Aggregation stages:** implement `$graphLookup` and `$geoNear`.
   Cover argument validation, nested fields, cursor behavior and the search or
   index semantics each stage needs.
 - **Native change streams:** record committed insert, update, replace and

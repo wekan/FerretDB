@@ -32,6 +32,7 @@ var Stages = map[string]newStageFunc{
 	"$addFields":       newAddFields,
 	"$collStats":       newCollStats,
 	"$count":           newCount,
+	"$densify":         newDensify,
 	"$fill":            newFill,
 	"$group":           newGroup,
 	"$limit":           newLimit,
@@ -57,7 +58,6 @@ var unsupportedStages = map[string]struct{}{
 	// sorted alphabetically
 	"$changeStream":           {},
 	"$currentOp":              {},
-	"$densify":                {},
 	"$documents":              {},
 	"$geoNear":                {},
 	"$graphLookup":            {},

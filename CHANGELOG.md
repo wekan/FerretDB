@@ -6,6 +6,9 @@
 
 ### New Features 🎉
 
+- **Add the `$densify` aggregation stage.** Generate missing numeric and date
+  records with explicit, full or per-partition bounds. by @xet7. Thanks to xet7.
+
 - **Add the `$fill` aggregation stage.** Fill missing or null values using
   expressions, the previous observation or linear interpolation within each
   partition. by @xet7. Thanks to xet7.

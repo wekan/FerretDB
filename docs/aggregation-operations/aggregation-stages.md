@@ -9,6 +9,7 @@ Aggregation stages are a series of one or more processes in a pipeline that acts
 | Supported aggregation stages | Description                                                                                           |
 | ---------------------------- | ----------------------------------------------------------------------------------------------------- |
 | `$count`                     | Returns the count of all matched documents in a specified query                                       |
+| [`$densify`](#densify)       | Generates documents for missing values in a numeric or date sequence                                 |
 | [`$fill`](#fill)             | Populates null or missing values within each partition                                                 |
 | `$group`                     | Groups documents based on specific value or expression and returns a single document for each group   |
 | `$limit`                     | Limits specific documents and passes the rest to the next stage                                       |
@@ -19,6 +20,40 @@ Aggregation stages are a series of one or more processes in a pipeline that acts
 | `$unset`                     | Specifies the fields to be removed/excluded from a document                                           |
 | `$unwind`                    | Deconstructs and returns a document for every element in an array field                               |
 
+
+## Densify
+
+Use `$densify` to generate records for missing positions in numeric or date
+sequences. The stage preserves the original documents and gives generated
+documents the densified field and their partition fields.
+
+```javascript
+db.readings.aggregate([
+  {
+    $densify: {
+      field: "recordedAt",
+      partitionByFields: ["deviceId"],
+      range: { step: 1, unit: "hour", bounds: "partition" }
+    }
+  },
+  { $sort: { deviceId: 1, recordedAt: 1 } }
+])
+```
+
+- `"partition"` uses each partition's own range and requires
+  `partitionByFields`. `"full"` uses the full input range.
+- Explicit `[lower, upper]` bounds include the lower bound and exclude the
+  upper bound. Equal bounds generate no records. Ordered numeric bounds
+  and their step must have the same BSON numeric type.
+- Use a positive numeric step. Date sequences require a whole step and
+  a time unit from `millisecond` through `year`. Calendar steps use UTC,
+  with month, quarter and year steps clamping the day to the destination month.
+
+Documents with missing or null sequence values pass through. The shared
+aggregation engine buffers the input and allows up to 500,000 generated
+documents per stage. Include a final `$sort` when result order matters.
+
+[MongoDB `$densify` reference](https://www.mongodb.com/docs/manual/reference/operator/aggregation/densify/)
 
 ## Fill
 
