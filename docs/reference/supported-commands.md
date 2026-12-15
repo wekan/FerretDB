@@ -593,8 +593,9 @@ SQLite supports creating, listing, maintaining, and dropping single-field
 hashed indexes with a key such as `{ "account.id": "hashed" }`. SQLite rejects
 array-valued indexed fields and arrays along the indexed path. Hashed indexes
 must be non-unique. Compound hashed indexes, sparse or partial definitions,
-custom collation, automatic expiration, and hashed equality query planning
-remain unsupported.
+custom collation, and automatic expiration remain unsupported. Eligible scalar
+equality and small scalar `$in` filters can use the index. The BSON filter
+checks candidates for collisions before returning results.
 
 | Command                           | Argument / Option              | Property                  | Status | Comments                                                  |
 | --------------------------------- | ------------------------------ | ------------------------- | ------ | --------------------------------------------------------- |

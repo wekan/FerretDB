@@ -55,6 +55,54 @@ func TestCommandsHashedIndexes(t *testing.T) {
 	require.Len(t, indexes, 2)
 	require.Equal(t, key, indexes[1].Key)
 
+	// Both fractions hash to the integer 7, but only the exact match survives.
+	_, err = collection.InsertMany(ctx, []any{
+		bson.D{{"_id", int32(20)}, {"nested", bson.D{{"value", 7.1}}}},
+		bson.D{{"_id", int32(21)}, {"nested", bson.D{{"value", 7.9}}}},
+	})
+	require.NoError(t, err)
+	readStats := func() int64 {
+		t.Helper()
+		cursor, err := collection.Aggregate(ctx, bson.A{
+			bson.M{"$indexStats": bson.M{}},
+			bson.M{"$match": bson.M{"name": name}},
+		})
+		require.NoError(t, err)
+		var stats []struct {
+			Accesses struct{ Ops int64 }
+		}
+		require.NoError(t, cursor.All(ctx, &stats))
+		require.Len(t, stats, 1)
+		return stats[0].Accesses.Ops
+	}
+	var before int64
+	if setup.IsSQLite(t) {
+		before = readStats()
+	}
+	for _, tc := range []struct {
+		filter any
+		ids    []int32
+	}{
+		{7.9, []int32{21}},
+		{bson.M{"$eq": int64(7)}, []int32{7}},
+		{bson.M{"$in": bson.A{7.1, 7.9}}, []int32{20, 21}},
+	} {
+		cursor, err := collection.Find(ctx, bson.M{"nested.value": tc.filter}, options.Find().SetSort(bson.D{{"_id", 1}}))
+		require.NoError(t, err)
+		var rows []struct {
+			ID int32 `bson:"_id"`
+		}
+		require.NoError(t, cursor.All(ctx, &rows))
+		var ids []int32
+		for _, row := range rows {
+			ids = append(ids, row.ID)
+		}
+		require.Equal(t, tc.ids, ids)
+	}
+	if setup.IsSQLite(t) {
+		require.Greater(t, readStats(), before)
+	}
+
 	_, err = collection.UpdateOne(ctx, id, bson.M{"$set": bson.M{"nested.value": int32(9)}})
 	require.NoError(t, err)
 	_, err = collection.InsertOne(ctx, bson.D{{"_id", int32(8)}})

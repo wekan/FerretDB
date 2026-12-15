@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Use SQLite hashed indexes for scalar equality.** Accelerate direct
+  equality, `$eq` and small scalar `$in` filters, then recheck BSON values
+  to discard hash collisions.
+  by @xet7. Thanks to xet7.
+
 - **Create single-field hashed indexes on SQLite.** Persist hashed index
   definitions and maintain BSON hash keys on inserts and updates. Reject
   arrays along the indexed path during index builds and writes.

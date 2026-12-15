@@ -87,6 +87,11 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 			index = mkIndex
 		}
 	}
+	var hashCond string
+	var hashArgs []any
+	if index == "" && params.Limit == 0 && !params.OnlyRecordIDs {
+		hashCond, hashArgs, index = hashedCandidates(meta, params.Filter)
+	}
 	if index == "" {
 		index = preferredCompoundIndex(meta.TableName, meta.Settings.Indexes, params.Filter)
 	}
@@ -103,6 +108,14 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 	// only a bare {_id: X} filter was pushed down, so every other query decoded
 	// the WHOLE collection in Go on every Meteor poll.
 	whereClause, args := prepareWhereClause(params.Filter)
+	if hashCond != "" {
+		if whereClause == "" {
+			whereClause = " WHERE " + hashCond
+		} else {
+			whereClause += " AND " + hashCond
+		}
+		args = append(args, hashArgs...)
+	}
 	if mkOK {
 		if whereClause == "" {
 			whereClause = ` WHERE ` + mkCond

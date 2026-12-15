@@ -58,9 +58,10 @@ newest push, and the platforms each test image publishes from its registry.
   between nested deltas, complete values, and replacement events.
   Extend atomic recording to the other backends and
   verify Meteor reconnects on supported hosted backends.
-- **Hashed indexes:** SQLite creates and maintains single-field hashed
-  indexes. Add collision-safe equality query planning, compound index support,
-  and index key maintenance and lookups on other backends. Verify multikey
+- **Hashed indexes:** SQLite maintains single-field hashed indexes and uses
+  them for supported scalar equality and membership filters. Expand query
+  planning, add compound indexes, and implement maintenance and lookups on
+  other backends. Verify multikey
   restrictions and index behavior against MongoDB.
 - **Index statistics parity:** track index use on remaining backends and
   align counter lifetimes and operation counts with MongoDB.
