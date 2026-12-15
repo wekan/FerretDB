@@ -65,7 +65,7 @@ func (h *Handler) MsgCount(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMs
 		return nil, lazyerrors.Error(err)
 	}
 
-	count, err := h.executeCount(connCtx, c, params)
+	count, err := h.executeCount(connCtx, c, params, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -84,7 +84,7 @@ type countExecution struct {
 }
 
 // executeCount applies the same filter, skip, and limit for count and explain.
-func (h *Handler) executeCount(ctx context.Context, c backends.Collection, params *common.CountParams) (countExecution, error) {
+func (h *Handler) executeCount(ctx context.Context, c backends.Collection, params *common.CountParams, candidates *int64) (countExecution, error) {
 	var stats countExecution
 	if !h.DisablePushdown && matchesAll(params.Filter) {
 		res, err := c.CountAll(ctx, new(backends.CountAllParams))
@@ -113,7 +113,7 @@ func (h *Handler) executeCount(ctx context.Context, c backends.Collection, param
 	}
 	closer := iterator.NewMultiCloser(res.Iter)
 	defer closer.Close()
-	iter := common.FilterIterator(iterator.WithContext(ctx, res.Iter), closer, params.Filter)
+	iter := common.FilterIterator(iterator.WithContext(ctx, iterator.WithCount(res.Iter, candidates)), closer, params.Filter)
 	for params.Limit == 0 || stats.counted < params.Limit {
 		_, _, err := iter.Next()
 		switch {

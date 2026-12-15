@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Report candidates read by `find`, `count`, and `distinct` explain.**
+  `nCandidatesRead` measures documents delivered by storage before the
+  remaining query processing. A fast count reads zero candidate documents.
+  by @xet7. Thanks to xet7.
+
 - **Validate collation options in `$merge` explain.**
   Reject invalid option types, values, and combinations before checking
   indexes. Compare explicit default options and ICU versions consistently

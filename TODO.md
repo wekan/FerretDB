@@ -27,8 +27,10 @@ newest push, and the platforms each test image publishes from its registry.
   `$$CLUSTER_TIME`, `$$SEARCH_META`, and `$$USER_ROLES`.
   Role expressions depend on a role catalog and authenticated role lookup.
 
-- **Explain parity:** add backend scan counters and candidate-plan statistics
-  for `find`, `count`, and `distinct`. Add indexed foreign reads for `$lookup` and report their index usage.
+- **Explain parity:** add physical storage scan counters and candidate-plan
+  statistics for `find`, `count`, and `distinct`. Execution modes report
+  candidates delivered by storage, after backend pushdown. Add indexed
+  foreign reads for `$lookup` and report their index usage.
   Unfiltered prefetches report foreign document and collection scan counts
   once per lookup. Verify expanded inline source plans against later MongoDB
   versions and aggregation optimizations.

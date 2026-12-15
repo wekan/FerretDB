@@ -16,6 +16,28 @@ package iterator
 
 import "errors"
 
+// WithCount adds one to count for every value returned by the iterator.
+// A nil counter leaves the iterator unchanged.
+func WithCount[K, V any](iter Interface[K, V], count *int64) Interface[K, V] {
+	if count == nil {
+		return iter
+	}
+	return &countingIterator[K, V]{Interface: iter, count: count}
+}
+
+type countingIterator[K, V any] struct {
+	Interface[K, V]
+	count *int64
+}
+
+func (iter *countingIterator[K, V]) Next() (K, V, error) {
+	key, value, err := iter.Interface.Next()
+	if err == nil {
+		(*iter.count)++
+	}
+	return key, value, err
+}
+
 // ConsumeCount returns the number of elements in the iterator.
 // ErrIteratorDone error is returned as nil; any other error is returned as-is.
 //

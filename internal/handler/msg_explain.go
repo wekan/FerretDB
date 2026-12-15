@@ -284,11 +284,12 @@ func (h *Handler) explainCommand(connCtx context.Context, command string, params
 		reply.Set("executionStats", stats)
 	} else if cmd.Command() == "count" && params.Verbosity != "queryPlanner" {
 		start := time.Now()
+		var candidates int64
 		count, err := h.executeCount(connCtx, coll, &common.CountParams{
 			Filter: params.Filter,
 			Skip:   params.Skip,
 			Limit:  params.Limit,
-		})
+		}, &candidates)
 		if err != nil {
 			return nil, err
 		}
@@ -304,6 +305,7 @@ func (h *Handler) explainCommand(connCtx context.Context, command string, params
 			"executionSuccess", true,
 			"nReturned", int64(0),
 			"executionTimeMillis", time.Since(start).Milliseconds(),
+			"nCandidatesRead", candidates,
 			"executionStages", must.NotFail(types.NewDocument(
 				"stage", stage,
 				"nReturned", int64(0),
@@ -343,13 +345,15 @@ func (h *Handler) explainCommand(connCtx context.Context, command string, params
 		reply.Set("executionStats", stats)
 	} else if cmd.Command() == "distinct" && params.Verbosity != "queryPlanner" {
 		start := time.Now()
-		_, returned, err := h.executeDistinct(connCtx, coll, params.DistinctKey, params.Filter)
+		var candidates int64
+		_, returned, err := h.executeDistinct(connCtx, coll, params.DistinctKey, params.Filter, &candidates)
 		if err != nil {
 			return nil, err
 		}
 		reply.Set("executionStats", must.NotFail(types.NewDocument(
 			"executionSuccess", true,
 			"nReturned", returned,
+			"nCandidatesRead", candidates,
 			"executionTimeMillis", time.Since(start).Milliseconds(),
 		)))
 	} else if params.Aggregate {
@@ -738,7 +742,8 @@ func (h *Handler) explainFindExecution(ctx context.Context, coll backends.Collec
 	}
 	closer := iterator.NewMultiCloser()
 	defer closer.Close()
-	iter, err := h.makeFindIter(ctx, res.Iter, closer, find, res.Ordered)
+	var candidates int64
+	iter, err := h.makeFindIter(ctx, iterator.WithCount(res.Iter, &candidates), closer, find, res.Ordered)
 	if err != nil {
 		return nil, handleMaxTimeMSError(err, find.MaxTimeMS, "find")
 	}
@@ -747,7 +752,9 @@ func (h *Handler) explainFindExecution(ctx context.Context, coll backends.Collec
 	if err != nil {
 		return nil, handleMaxTimeMSError(err, find.MaxTimeMS, "find")
 	}
-	return explainExecutionSummary(returned, start), nil
+	stats := explainExecutionSummary(returned, start)
+	stats.Set("nCandidatesRead", candidates)
+	return stats, nil
 }
 
 // countExplainResults drains the pipeline without materializing its output.

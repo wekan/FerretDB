@@ -65,7 +65,7 @@ func (h *Handler) MsgDistinct(connCtx context.Context, msg *wire.OpMsg) (*wire.O
 		return nil, lazyerrors.Error(err)
 	}
 
-	distinct, _, err := h.executeDistinct(connCtx, c, params.Key, params.Filter)
+	distinct, _, err := h.executeDistinct(connCtx, c, params.Key, params.Filter, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -73,7 +73,7 @@ func (h *Handler) MsgDistinct(connCtx context.Context, msg *wire.OpMsg) (*wire.O
 }
 
 // executeDistinct consumes the same filtered values for distinct and explain.
-func (h *Handler) executeDistinct(ctx context.Context, c backends.Collection, key string, filter *types.Document) (*types.Array, int64, error) {
+func (h *Handler) executeDistinct(ctx context.Context, c backends.Collection, key string, filter *types.Document, candidates *int64) (*types.Array, int64, error) {
 	closer := iterator.NewMultiCloser()
 	defer closer.Close()
 
@@ -101,7 +101,7 @@ func (h *Handler) executeDistinct(ctx context.Context, c backends.Collection, ke
 
 	closer.Add(queryRes.Iter)
 
-	iter := common.FilterIterator(iterator.WithContext(ctx, queryRes.Iter), closer, filter)
+	iter := common.FilterIterator(iterator.WithContext(ctx, iterator.WithCount(queryRes.Iter, candidates)), closer, filter)
 
 	return common.FilterDistinctValues(iter, key)
 }

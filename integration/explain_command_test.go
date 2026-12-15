@@ -402,6 +402,48 @@ func TestExplainDistinctExecutionStats(t *testing.T) {
 	}
 }
 
+// TestExplainCandidatesRead measures storage candidates before residual filters and limits.
+func TestExplainCandidatesRead(t *testing.T) {
+	t.Parallel()
+	if setup.IsMongoDB(t) {
+		t.Skip("FerretDB execution statistic")
+	}
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertMany(ctx, []any{
+		bson.D{{"_id", 1}, {"group", "a"}},
+		bson.D{{"_id", 2}, {"group", "a"}},
+		bson.D{{"_id", 3}, {"group", "a"}},
+		bson.D{{"_id", 4}, {"group", "b"}},
+	})
+	require.NoError(t, err)
+
+	residual := bson.D{{"$expr", bson.D{{"$eq", bson.A{"$group", "b"}}}}}
+	for _, tc := range []struct {
+		name       string
+		command    bson.D
+		candidates int64
+	}{
+		{name: "FindResidual", command: bson.D{{"find", collection.Name()}, {"filter", residual}}, candidates: 4},
+		{name: "FindLimited", command: bson.D{{"find", collection.Name()}, {"limit", 1}}, candidates: 1},
+		{name: "FindMissing", command: bson.D{{"find", collection.Name() + "_missing"}}},
+		{name: "CountResidual", command: bson.D{{"count", collection.Name()}, {"query", residual}}, candidates: 4},
+		{name: "CountFast", command: bson.D{{"count", collection.Name()}}},
+		{name: "DistinctResidual", command: bson.D{{"distinct", collection.Name()}, {"key", "group.value"}, {"query", residual}}, candidates: 4},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var res struct {
+				Stats struct {
+					Candidates *int64 `bson:"nCandidatesRead"`
+				} `bson:"executionStats"`
+			}
+			err := collection.Database().RunCommand(ctx, bson.D{{"explain", tc.command}, {"verbosity", "executionStats"}}).Decode(&res)
+			require.NoError(t, err)
+			require.NotNil(t, res.Stats.Candidates)
+			require.Equal(t, tc.candidates, *res.Stats.Candidates)
+		})
+	}
+}
+
 // TestExplainAggregateExecutionStats covers complete read-only pipeline execution.
 func TestExplainAggregateExecutionStats(t *testing.T) {
 	t.Parallel()
