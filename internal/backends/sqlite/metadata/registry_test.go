@@ -1405,7 +1405,7 @@ func TestCollectionListDropStress(t *testing.T) {
 				_, err = r.CollectionList(ctx, name)
 				require.NoError(t, err, "CollectionList(%s)", name)
 
-				_, err = r.CollectionRename(ctx, name, "absent", "renamed")
+				_, err = r.CollectionRename(ctx, name, "absent", "renamed", false)
 				require.NoError(t, err, "CollectionRename(%s)", name)
 			}
 

@@ -862,44 +862,9 @@ func (r *Registry) collectionDrop(ctx context.Context, dbName, collectionName st
 		return false, err
 	}
 
-	err = db.InTransaction(ctx, func(tx *fsql.Tx) error {
-		if err := readIndexSettings(ctx, tx, c); err != nil {
-			return err
-		}
-		q := fmt.Sprintf("DELETE FROM %q WHERE name = ?", metadataTableName)
-		if _, err := tx.ExecContext(ctx, q, collectionName); err != nil {
-			return err
-		}
-		q = fmt.Sprintf("DROP TABLE %s", journalIdentifier(c.TableName))
-		if _, err := tx.ExecContext(ctx, q); err != nil {
-			return err
-		}
-		if c.TimeSeries() {
-			if _, err := tx.ExecContext(ctx, "DROP TABLE IF EXISTS "+timeSeriesBucketCatalog(c.TableName)); err != nil {
-				return err
-			}
-			if _, err := tx.ExecContext(ctx, "DROP TABLE IF EXISTS "+timeSeriesBucketCounters(c.TableName)); err != nil {
-				return err
-			}
-		}
-		if catalog != nil && collectionName != backends.SearchIndexCatalogName {
-			q = fmt.Sprintf("DELETE FROM %s WHERE %s->>'owner' = ?", journalIdentifier(catalog.TableName), DefaultColumn)
-			if _, err := tx.ExecContext(ctx, q, c.Settings.UUID); err != nil {
-				return err
-			}
-		}
-		change := backends.CollectionChange{Operation: "drop", Name: collectionName, UUID: c.Settings.UUID}
-		if _, err := retireCollectionJournal(ctx, tx, dbName, c, change); err != nil {
-			return err
-		}
-		return recordCollectionChange(ctx, tx, dbName, change)
-	})
-	if err != nil {
-		return false, lazyerrors.Error(err)
-	}
-
-	// The triggers went with the table; the side tables are tables of their own.
-	if err := dropUnusedMultikey(ctx, db, c.TableName, c.Settings.Indexes, nil); err != nil {
+	if err := db.InTransaction(ctx, func(tx *fsql.Tx) error {
+		return dropCollectionInTransaction(ctx, tx, dbName, c, catalog)
+	}); err != nil {
 		return false, lazyerrors.Error(err)
 	}
 
@@ -909,13 +874,49 @@ func (r *Registry) collectionDrop(ctx context.Context, dbName, collectionName st
 	return true, nil
 }
 
+func dropCollectionInTransaction(ctx context.Context, tx *fsql.Tx, dbName string, c, catalog *Collection) error {
+	if err := readIndexSettings(ctx, tx, c); err != nil {
+		return err
+	}
+	q := fmt.Sprintf("DELETE FROM %q WHERE name = ?", metadataTableName)
+	if _, err := tx.ExecContext(ctx, q, c.Name); err != nil {
+		return err
+	}
+	q = fmt.Sprintf("DROP TABLE %s", journalIdentifier(c.TableName))
+	if _, err := tx.ExecContext(ctx, q); err != nil {
+		return err
+	}
+	if c.TimeSeries() {
+		if _, err := tx.ExecContext(ctx, "DROP TABLE IF EXISTS "+timeSeriesBucketCatalog(c.TableName)); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "DROP TABLE IF EXISTS "+timeSeriesBucketCounters(c.TableName)); err != nil {
+			return err
+		}
+	}
+	if catalog != nil && c.Name != backends.SearchIndexCatalogName {
+		q = fmt.Sprintf("DELETE FROM %s WHERE %s->>'owner' = ?", journalIdentifier(catalog.TableName), DefaultColumn)
+		if _, err := tx.ExecContext(ctx, q, c.Settings.UUID); err != nil {
+			return err
+		}
+	}
+	change := backends.CollectionChange{Operation: "drop", Name: c.Name, UUID: c.Settings.UUID}
+	if _, err := retireCollectionJournal(ctx, tx, dbName, c, change); err != nil {
+		return err
+	}
+	if err := recordCollectionChange(ctx, tx, dbName, change); err != nil {
+		return err
+	}
+	return dropUnusedMultikey(ctx, tx, c.TableName, c.Settings.Indexes, nil)
+}
+
 // CollectionRename renames a collection in the database.
 //
 // The collection name is updated, but original table name is kept.
 //
 // Returned boolean value indicates whether the collection was renamed.
 // If database or collection did not exist, (false, nil) is returned.
-func (r *Registry) CollectionRename(ctx context.Context, dbName, oldCollectionName, newCollectionName string) (bool, error) {
+func (r *Registry) CollectionRename(ctx context.Context, dbName, oldCollectionName, newCollectionName string, dropTarget bool) (bool, error) {
 	// As CollectionList: the connection is taken while holding the lock.
 	r.rw.Lock()
 	defer r.rw.Unlock()
@@ -958,8 +959,19 @@ func (r *Registry) CollectionRename(ctx context.Context, dbName, oldCollectionNa
 	if err != nil {
 		return false, err
 	}
+	var catalog *Collection
 	if target != nil {
-		return false, backends.NewError(backends.ErrorCodeCollectionAlreadyExists, nil)
+		if !dropTarget {
+			return false, backends.NewError(backends.ErrorCodeCollectionAlreadyExists, nil)
+		}
+		if target.TimeSeries() {
+			return false, handlererrors.NewCommandErrorMsg(handlererrors.ErrCommandNotSupportedOnView,
+				fmt.Sprintf("cannot replace view: %s.%s", dbName, newCollectionName))
+		}
+		catalog, err = r.lookupCollection(ctx, dbName, backends.SearchIndexCatalogName)
+		if err != nil {
+			return false, err
+		}
 	}
 
 	q := fmt.Sprintf(`UPDATE %q SET name = ?, settings = ? WHERE table_name = ?`, metadataTableName)
@@ -967,11 +979,16 @@ func (r *Registry) CollectionRename(ctx context.Context, dbName, oldCollectionNa
 		if err := readIndexSettings(ctx, tx, c); err != nil {
 			return err
 		}
+		if target != nil {
+			if err := dropCollectionInTransaction(ctx, tx, dbName, target, catalog); err != nil {
+				return err
+			}
+		}
 		id, err := takeCollectionJournal(ctx, tx, newCollectionName)
 		if err != nil {
 			return err
 		}
-		if id != "" {
+		if id != "" && target == nil {
 			if _, err := tx.ExecContext(ctx, "DROP TABLE "+journalTable(id)); err != nil {
 				return err
 			}
@@ -990,12 +1007,23 @@ func (r *Registry) CollectionRename(ctx context.Context, dbName, oldCollectionNa
 			}
 			c.Settings.JournalID = uuid.NewString()
 		}
+		if id != "" && target != nil {
+			c.Settings.JournalID = id
+			if err := installChangeTriggers(ctx, tx, c.TableName, id, changeJournalMaxEvents, changeJournalMaxBytes, false); err != nil {
+				return err
+			}
+		}
+
 		if _, err := tx.ExecContext(ctx, q, newCollectionName, &c.Settings, c.TableName); err != nil {
 			return err
 		}
 		return recordCollectionChange(ctx, tx, dbName, change)
 	}); err != nil {
 		return false, lazyerrors.Error(err)
+	}
+
+	if target != nil {
+		r.resetIndexUsage(target.Settings.UUID, nil)
 	}
 
 	c.Name = newCollectionName

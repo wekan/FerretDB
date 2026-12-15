@@ -16,6 +16,7 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/FerretDB/wire"
@@ -40,12 +41,8 @@ func (h *Handler) MsgRenameCollection(connCtx context.Context, msg *wire.OpMsg) 
 		return nil, lazyerrors.Error(err)
 	}
 
-	// implement dropTarget param
-	// TODO https://github.com/FerretDB/FerretDB/issues/2565
-	if err = common.UnimplementedNonDefault(document, "dropTarget", func(v any) bool {
-		b, ok := v.(bool)
-		return ok && !b
-	}); err != nil {
+	dropTarget, err := common.GetOptionalParam(document, "dropTarget", false)
+	if err != nil {
 		return nil, err
 	}
 
@@ -135,13 +132,16 @@ func (h *Handler) MsgRenameCollection(connCtx context.Context, msg *wire.OpMsg) 
 	}
 
 	err = db.RenameCollection(connCtx, &backends.RenameCollectionParams{
-		OldName: oldCName,
-		NewName: newCName,
+		OldName:    oldCName,
+		NewName:    newCName,
+		DropTarget: dropTarget,
 	})
 
 	switch {
 	case err == nil:
 	// do nothing
+	case errors.Is(err, backends.ErrRenameDropTargetUnsupported):
+		return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrNotImplemented, err.Error(), command)
 	case backends.ErrorCodeIs(err, backends.ErrorCodeCollectionAlreadyExists):
 		return nil, handlererrors.NewCommandErrorMsgWithArgument(
 			handlererrors.ErrNamespaceExists,

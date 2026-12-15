@@ -21,6 +21,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/mongo"
 
 	"github.com/FerretDB/FerretDB/integration/setup"
 	"github.com/FerretDB/FerretDB/integration/shareddata"
@@ -237,4 +238,35 @@ func TestRenameCollectionCompatErrors(t *testing.T) {
 			AssertMatchesCommandError(t, compatErr, targetErr)
 		})
 	}
+}
+
+func TestRenameCollectionDropTarget(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires atomic rename with dropTarget")
+	}
+	ctx, source := setup.Setup(t)
+	db := source.Database()
+	target := db.Collection("replacement")
+	_, err := source.InsertOne(ctx, bson.D{{"_id", "source"}})
+	require.NoError(t, err)
+	_, err = target.InsertOne(ctx, bson.D{{"_id", "target"}})
+	require.NoError(t, err)
+	rename := func(name string) error {
+		return db.Client().Database("admin").RunCommand(ctx, bson.D{
+			{"renameCollection", db.Name() + "." + name},
+			{"to", db.Name() + "." + target.Name()},
+			{"dropTarget", true},
+		}).Err()
+	}
+
+	err = rename("absent_source")
+	var cmdErr mongo.CommandError
+	require.ErrorAs(t, err, &cmdErr)
+	require.Equal(t, int32(26), cmdErr.Code)
+	require.NoError(t, target.FindOne(ctx, bson.D{{"_id", "target"}}).Err())
+	require.NoError(t, rename(source.Name()))
+	require.NoError(t, target.FindOne(ctx, bson.D{{"_id", "source"}}).Err())
+	require.ErrorIs(t, target.FindOne(ctx, bson.D{{"_id", "target"}}).Err(), mongo.ErrNoDocuments)
+	require.ErrorIs(t, source.FindOne(ctx, bson.D{}).Err(), mongo.ErrNoDocuments)
 }

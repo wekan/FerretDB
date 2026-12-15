@@ -17,6 +17,7 @@ package backends
 import (
 	"cmp"
 	"context"
+	"errors"
 	"slices"
 
 	"go.opentelemetry.io/otel"
@@ -223,10 +224,14 @@ func (dbc *databaseContract) DropCollection(ctx context.Context, params *DropCol
 	return err
 }
 
+// ErrRenameDropTargetUnsupported signals that the backend cannot atomically replace a rename target.
+var ErrRenameDropTargetUnsupported = errors.New("renameCollection with dropTarget is not supported by this backend")
+
 // RenameCollectionParams represents the parameters of Database.RenameCollection method.
 type RenameCollectionParams struct {
-	OldName string
-	NewName string
+	OldName    string
+	NewName    string
+	DropTarget bool
 }
 
 // RenameCollection renames existing collection in the database.
@@ -241,6 +246,12 @@ func (dbc *databaseContract) RenameCollection(ctx context.Context, params *Renam
 
 	if err == nil {
 		err = validateCollectionName(params.NewName)
+	}
+
+	if err == nil && params.DropTarget {
+		if _, ok := dbc.db.(interface{ SupportsRenameDropTarget() }); !ok {
+			return ErrRenameDropTargetUnsupported
+		}
 	}
 
 	if err == nil {

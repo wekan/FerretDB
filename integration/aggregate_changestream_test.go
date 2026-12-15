@@ -1545,3 +1545,52 @@ func TestAggregateChangeStreamCrossArrayPositionalUpdate(t *testing.T) {
 	require.NoError(t, c.FindOne(ctx, bson.M{"_id": 1}).Decode(&stored))
 	require.Equal(t, bson.A{bson.M{"score": int32(1)}, nil, bson.M{"score": int32(9)}}, stored["target"])
 }
+
+func TestAggregateChangeStreamRenameDropTarget(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) {
+		t.Skip("requires SQLite rename with dropTarget")
+	}
+	ctx, source := setup.Setup(t)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	db := source.Database()
+	target := db.Collection("replacement")
+	_, err := source.InsertOne(ctx, bson.D{{"_id", "source"}})
+	require.NoError(t, err)
+	_, err = target.InsertOne(ctx, bson.D{{"_id", "target"}})
+	require.NoError(t, err)
+
+	open := func(coll *mongo.Collection, opts *options.ChangeStreamOptions) *mongo.ChangeStream {
+		t.Helper()
+		stream, err := coll.Watch(ctx, mongo.Pipeline{}, opts.SetBatchSize(1).SetMaxAwaitTime(60*time.Millisecond))
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = stream.Close(ctx) })
+		return stream
+	}
+	next := func(stream *mongo.ChangeStream, op string) bson.M {
+		t.Helper()
+		require.True(t, stream.Next(ctx), "change stream error: %v", stream.Err())
+		var event bson.M
+		require.NoError(t, stream.Decode(&event))
+		require.Equal(t, op, event["operationType"])
+		return event
+	}
+	sourceWatch := open(source, options.ChangeStream())
+	targetWatch := open(target, options.ChangeStream())
+	require.NoError(t, db.Client().Database("admin").RunCommand(ctx, bson.D{
+		{"renameCollection", db.Name() + "." + source.Name()},
+		{"to", db.Name() + "." + target.Name()},
+		{"dropTarget", true},
+	}).Err())
+
+	next(sourceWatch, "rename")
+	next(sourceWatch, "invalidate")
+	next(targetWatch, "drop")
+	next(targetWatch, "invalidate")
+	token := append(bson.Raw(nil), targetWatch.ResumeToken()...)
+	restarted := open(target, options.ChangeStream().SetStartAfter(token))
+	_, err = target.InsertOne(ctx, bson.D{{"_id", "after"}})
+	require.NoError(t, err)
+	require.Equal(t, bson.M{"_id": "after"}, next(restarted, "insert")["fullDocument"])
+}

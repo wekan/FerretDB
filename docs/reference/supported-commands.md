@@ -757,7 +757,7 @@ The catalog implementation is tested locally with DuckDB and Turso.
 | `reIndex`                         |                                |                           | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1516) |
 | `renameCollection`                |                                |                           | ✅     |                                                           |
 |                                   | `to`                           |                           | ✅     | [Issue](https://github.com/FerretDB/FerretDB/issues/2563) |
-|                                   | `dropTarget`                   |                           | ⚠️     | [Issue](https://github.com/FerretDB/FerretDB/issues/2565) |
+|                                   | `dropTarget`                   |                           | ⚠️     | SQLite supports atomic target replacement within the same database. |
 |                                   | `writeConcern`                 |                           | ⚠️     | Ignored                                                   |
 |                                   | `comment`                      |                           | ⚠️     | Ignored                                                   |
 | `rotateCertificates`              |                                |                           | ❌     |                                                           |

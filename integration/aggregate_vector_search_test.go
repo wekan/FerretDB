@@ -278,6 +278,21 @@ func TestAggregateVectorSearchIndexLifecycle(t *testing.T) {
 	require.ErrorContains(t, err, "NamespaceExists")
 	require.Equal(t, indexes, list(bson.M{"name": "cosine"}))
 
+	if setup.IsSQLite(t) {
+		require.NoError(t, db.Client().Database("admin").RunCommand(ctx, bson.D{
+			{"renameCollection", db.Name() + "." + renamed.Name()},
+			{"to", db.Name() + "." + original.Name()},
+			{"dropTarget", true},
+		}).Err())
+		indexes = list(bson.M{"name": "cosine"})
+		require.Len(t, indexes, 1)
+		require.Equal(t, created.Indexes[1].ID, indexes[0]["id"])
+		rows, err = search()
+		require.NoError(t, err)
+		require.Len(t, rows, 2)
+		return
+	}
+
 	require.NoError(t, renamed.Drop(ctx))
 	rows, err = search()
 	require.NoError(t, err)

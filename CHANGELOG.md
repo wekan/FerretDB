@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Support atomic `renameCollection` with `dropTarget: true` on SQLite.
+  Remove the replaced collection’s vector indexes and preserve the source’s
+  identity and indexes.
+
 - Fix MySQL collection renames to allow a free target and reject an
   occupied target under the registry lock.
 
