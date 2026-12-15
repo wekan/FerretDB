@@ -25,16 +25,16 @@ import (
 
 // hashedCandidates selects a superset for scalar equality. MongoDB equality
 // is still applied by the handler because BSON hashes may collide.
-func hashedCandidates(meta *metadata.Collection, filter *types.Document) (string, []any, string) {
+func hashedCandidates(meta *metadata.Collection, filter *types.Document) (string, []any, string, []string) {
 	if filter.Len() == 0 {
-		return "", nil, ""
+		return "", nil, "", nil
 	}
 	for _, index := range meta.Settings.Indexes {
 		if index.Hidden {
 			continue
 		}
 		var field string
-		var clauses []string
+		var clauses, fields []string
 		var args []any
 		for _, key := range index.Key {
 			if key.Hashed {
@@ -47,6 +47,7 @@ func hashedCandidates(meta *metadata.Collection, filter *types.Document) (string
 			}
 			clauses = append(clauses, condition)
 			args = append(args, values...)
+			fields = append(fields, key.Field)
 		}
 		if field == "" {
 			continue
@@ -68,9 +69,9 @@ func hashedCandidates(meta *metadata.Collection, filter *types.Document) (string
 		expr := metadata.HashedKeyExpr(field, index.Key)
 		name := meta.TableName + "_" + index.Name
 		clauses = append(clauses, hashedLookupCondition(expr, len(hashes)))
-		return strings.Join(clauses, " AND "), append(args, hashes...), name
+		return strings.Join(clauses, " AND "), append(args, hashes...), name, append(fields, field)
 	}
-	return "", nil, ""
+	return "", nil, "", nil
 }
 
 func hashedLookupCondition(expr string, count int) string {

@@ -80,7 +80,9 @@ func TestPostgreSQLHashedSearchPlan(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var p metadata.Placeholder
-			filter := must.NotFail(types.NewDocument("tenant", tc.prefix, "value", 7.9))
+			filter := must.NotFail(types.NewDocument("$and", must.NotFail(types.NewArray(
+				must.NotFail(types.NewDocument("tenant", tc.prefix)), must.NotFail(types.NewDocument("value", 7.9)),
+			))))
 			condition, args, fields := hashedWhere(&p, schema, meta.Indexes, filter)
 			require.Equal(t, []string{"tenant", "value"}, fields)
 			require.Equal(t, tc.args, args)

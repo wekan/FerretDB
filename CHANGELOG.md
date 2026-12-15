@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Use hashed lookups for equality filters inside `$and`.** SQLite and
+  PostgreSQL can combine leading keys and the hashed key from separate
+  conjuncts. The BSON filter still checks all clauses.
+  by @xet7. Thanks to xet7.
+
 - **Use date, timestamp and binary compound hash prefixes.** SQLite and
   PostgreSQL use these BSON types for equality and small `$in` lookups
   while rechecking binary subtypes and other BSON types after the index read.

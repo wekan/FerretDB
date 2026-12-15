@@ -87,10 +87,13 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 			index = mkIndex
 		}
 	}
+	filter := params.Filter
 	var hashCond string
 	var hashArgs []any
 	if index == "" && params.Limit == 0 && !params.OnlyRecordIDs {
-		hashCond, hashArgs, index = hashedCandidates(meta, params.Filter)
+		var indexedFields []string
+		hashCond, hashArgs, index, indexedFields = hashedCandidates(meta, filter)
+		filter = backends.WithoutHashedIndexFields(filter, indexedFields)
 	}
 	if index == "" {
 		index = preferredCompoundIndex(meta.TableName, meta.Settings.Indexes, params.Filter)
@@ -107,7 +110,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 	// SQLite (superset semantics; the Go filter stays authoritative). Previously
 	// only a bare {_id: X} filter was pushed down, so every other query decoded
 	// the WHOLE collection in Go on every Meteor poll.
-	whereClause, args := prepareWhereClause(params.Filter)
+	whereClause, args := prepareWhereClause(filter)
 	if hashCond != "" {
 		if whereClause == "" {
 			whereClause = " WHERE " + hashCond

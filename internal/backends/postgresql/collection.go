@@ -100,12 +100,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 	if params.Limit == 0 && !params.OnlyRecordIDs {
 		var indexedFields []string
 		hashes, hashArgs, indexedFields = hashedWhere(&placeholder, c.dbName, meta.Indexes, filter)
-		if len(indexedFields) != 0 {
-			filter = filter.DeepCopy()
-			for _, field := range indexedFields {
-				filter.Remove(field)
-			}
-		}
+		filter = backends.WithoutHashedIndexFields(filter, indexedFields)
 	}
 
 	where, args, err := c.prepareReadWhere(&placeholder, filter)

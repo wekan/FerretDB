@@ -674,9 +674,13 @@ func TestCompoundHashedIndexSearchPlan(t *testing.T) {
 	}}))
 	meta, err := r.CollectionGet(ctx, dbName, collectionName)
 	require.NoError(t, err)
-	filter := must.NotFail(types.NewDocument("tenant", must.NotFail(types.NewDocument("$eq", "acme")), "value", 7.9))
-	condition, args, index := hashedCandidates(meta, filter)
+	tenant := must.NotFail(types.NewDocument("tenant", must.NotFail(types.NewDocument("$eq", "acme"))))
+	value := must.NotFail(types.NewDocument("value", 7.9))
+	filter := must.NotFail(types.NewDocument("$and", must.NotFail(types.NewArray(tenant,
+		must.NotFail(types.NewDocument("$and", must.NotFail(types.NewArray(value))))))))
+	condition, args, index, fields := hashedCandidates(meta, filter)
 	require.Equal(t, []any{`"acme"`, int64(9174449368162552349)}, args)
+	require.Equal(t, []string{"tenant", "value"}, fields)
 	q := fmt.Sprintf("EXPLAIN QUERY PLAN SELECT %s FROM %q INDEXED BY %q WHERE %s",
 		metadata.DefaultColumn, meta.TableName, index, condition)
 	var id, parent, unused int
@@ -686,7 +690,7 @@ func TestCompoundHashedIndexSearchPlan(t *testing.T) {
 	require.Contains(t, detail, "(<expr>=? AND <expr>=?)")
 
 	tenants := must.NotFail(types.NewDocument("$in", must.NotFail(types.NewArray("acme", "other"))))
-	condition, args, index = hashedCandidates(meta, must.NotFail(types.NewDocument("tenant", tenants, "value", 7.9)))
+	condition, args, index, _ = hashedCandidates(meta, must.NotFail(types.NewDocument("tenant", tenants, "value", 7.9)))
 	require.Equal(t, []any{`"acme"`, `"other"`, int64(9174449368162552349)}, args)
 	q = fmt.Sprintf("EXPLAIN QUERY PLAN SELECT %s FROM %q INDEXED BY %q WHERE %s",
 		metadata.DefaultColumn, meta.TableName, index, condition)
@@ -694,7 +698,7 @@ func TestCompoundHashedIndexSearchPlan(t *testing.T) {
 	require.Contains(t, detail, "SEARCH")
 	require.Contains(t, detail, "(<expr>=? AND <expr>=?)")
 
-	condition, args, index = hashedCandidates(meta, must.NotFail(types.NewDocument("tenant", types.Null, "value", 7.9)))
+	condition, args, index, _ = hashedCandidates(meta, must.NotFail(types.NewDocument("tenant", types.Null, "value", 7.9)))
 	require.Equal(t, []any{"null", int64(9174449368162552349)}, args)
 	q = fmt.Sprintf("EXPLAIN QUERY PLAN SELECT %s FROM %q INDEXED BY %q WHERE %s",
 		metadata.DefaultColumn, meta.TableName, index, condition)
@@ -712,7 +716,7 @@ func TestCompoundHashedIndexSearchPlan(t *testing.T) {
 	require.NoError(t, rows.Err())
 	require.Equal(t, 2, searches)
 
-	condition, args, index = hashedCandidates(meta, must.NotFail(types.NewDocument("tenant", int64(9223372036854774784), "value", 7.9)))
+	condition, args, index, _ = hashedCandidates(meta, must.NotFail(types.NewDocument("tenant", int64(9223372036854774784), "value", 7.9)))
 	require.Equal(t, []any{"9223372036854774784", "9223372036854775000", int64(9174449368162552349)}, args)
 	q = fmt.Sprintf("EXPLAIN QUERY PLAN SELECT %s FROM %q INDEXED BY %q WHERE %s",
 		metadata.DefaultColumn, meta.TableName, index, condition)

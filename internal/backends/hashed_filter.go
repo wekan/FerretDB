@@ -30,10 +30,27 @@ func HashedEqualityValues(filter *types.Document, field string) []any {
 	if strings.HasPrefix(field, "$") {
 		return nil
 	}
-	value, err := filter.Get(field)
-	if err != nil {
-		return nil
+	if value, err := filter.Get(field); err == nil {
+		if values := hashedEqualityOperands(value); len(values) != 0 {
+			return values
+		}
 	}
+	conjunction, _ := filter.Get("$and")
+	if branches, ok := conjunction.(*types.Array); ok {
+		for i := 0; i < branches.Len(); i++ {
+			branch, ok := must.NotFail(branches.Get(i)).(*types.Document)
+			if !ok {
+				continue
+			}
+			if values := HashedEqualityValues(branch, field); len(values) != 0 {
+				return values
+			}
+		}
+	}
+	return nil
+}
+
+func hashedEqualityOperands(value any) []any {
 	spec, ok := value.(*types.Document)
 	if !ok {
 		return []any{value}
@@ -56,6 +73,45 @@ func HashedEqualityValues(filter *types.Document, field string) []any {
 		return values
 	default:
 		return nil
+	}
+}
+
+// WithoutHashedIndexFields removes the indexed fields from separate SQL
+// pushdown. The complete filter remains authoritative in the command handler.
+func WithoutHashedIndexFields(filter *types.Document, fields []string) *types.Document {
+	if len(fields) == 0 {
+		return filter
+	}
+	residual := filter.DeepCopy()
+	removeHashedIndexFields(residual, fields)
+	return residual
+}
+
+func removeHashedIndexFields(filter *types.Document, fields []string) {
+	for _, field := range fields {
+		filter.Remove(field)
+	}
+
+	value, _ := filter.Get("$and")
+	branches, ok := value.(*types.Array)
+	if !ok {
+		return
+	}
+	residual := types.MakeArray(branches.Len())
+	for i := 0; i < branches.Len(); i++ {
+		value := must.NotFail(branches.Get(i))
+		if branch, ok := value.(*types.Document); ok {
+			removeHashedIndexFields(branch, fields)
+			if branch.Len() == 0 {
+				continue
+			}
+		}
+		residual.Append(value)
+	}
+	if residual.Len() == 0 {
+		filter.Remove("$and")
+	} else {
+		filter.Set("$and", residual)
 	}
 }
 

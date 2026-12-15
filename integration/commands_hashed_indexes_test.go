@@ -187,6 +187,21 @@ func TestCommandsCompoundHashedIndexes(t *testing.T) {
 	}
 	require.NoError(t, collection.FindOne(ctx, bson.M{"tenant": "a", "value": 7.9}).Decode(&doc))
 	require.Equal(t, int32(2), doc.ID)
+	require.NoError(t, collection.FindOne(ctx, bson.M{"$and": bson.A{
+		bson.M{"tenant": "a"},
+		bson.M{"$and": bson.A{bson.M{"value": bson.M{"$eq": 7.9}}, bson.M{"rank": 1}}},
+	}}).Decode(&doc))
+	require.Equal(t, int32(2), doc.ID)
+
+	// A conflicting condition on the same field must still be checked in Go.
+	err = collection.FindOne(ctx, bson.M{"$and": bson.A{
+		bson.M{"tenant": "a"}, bson.M{"value": 7.9}, bson.M{"value": 7.1},
+	}}).Err()
+	require.ErrorIs(t, err, mongo.ErrNoDocuments)
+	require.NoError(t, collection.FindOne(ctx, bson.M{"$or": bson.A{
+		bson.M{"tenant": "missing", "value": 7.1}, bson.M{"_id": int32(3)},
+	}}).Decode(&doc))
+	require.Equal(t, int32(3), doc.ID)
 	cursor, err = collection.Find(ctx, bson.M{
 		"tenant": bson.M{"$in": bson.A{"a", "missing"}}, "value": bson.M{"$in": bson.A{7.9, 8.9}},
 	})

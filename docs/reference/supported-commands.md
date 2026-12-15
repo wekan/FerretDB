@@ -600,7 +600,8 @@ small scalar `$in` filters. Preceding compound keys support direct equality,
 dates, timestamps, binary values, or null. SQLite restricts string prefixes to values with matching JSON
 serialization. A null
 prefix also matches a missing field. The BSON filter checks candidates for
-collisions before returning results.
+collisions before returning results. Indexed predicates can come from separate or nested
+`$and` clauses.
 
 | Command                           | Argument / Option              | Property                  | Status | Comments                                                  |
 | --------------------------------- | ------------------------------ | ------------------------- | ------ | --------------------------------------------------------- |
