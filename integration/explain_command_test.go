@@ -21,6 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/mongo"
+	"go.mongodb.org/mongo-driver/mongo/options"
 
 	"github.com/FerretDB/FerretDB/integration/setup"
 )
@@ -690,5 +691,82 @@ func TestExplainDelete(t *testing.T) {
 			require.EqualValues(t, 16, cmdErr.Code)
 			require.Equal(t, "InvalidLength", cmdErr.Name)
 		}
+	})
+}
+
+// TestExplainUpdate checks MongoDB's dry-run counters and verifies that the
+// existing documents and collection list survive all execution modes.
+func TestExplainUpdate(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	initial := []bson.D{{{"_id", int32(1)}, {"n", int32(1)}}, {{"_id", int32(2)}, {"n", int32(1)}}}
+	_, err := collection.InsertMany(ctx, []any{initial[0], initial[1]})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name        string
+		filter      bson.D
+		update      any
+		multi       bool
+		upsert      bool
+		matched     int64
+		wouldUpsert int64
+	}{
+		{name: "Multi", filter: bson.D{{"n", 1}}, update: bson.D{{"$set", bson.D{{"n", 2}}}}, multi: true, matched: 2},
+		{name: "NoOp", filter: bson.D{{"n", 1}}, update: bson.D{{"$set", bson.D{{"n", 1}}}}, matched: 1},
+		{name: "Pipeline", filter: bson.D{{"n", 1}}, update: bson.A{bson.D{{"$set", bson.D{{"n", 3}}}}}, matched: 1},
+		{name: "Upsert", filter: bson.D{{"n", 8}}, update: bson.D{{"$set", bson.D{{"n", 3}}}}, upsert: true, wouldUpsert: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			command := bson.D{
+				{"update", collection.Name()},
+				{"updates", bson.A{bson.D{{"q", tc.filter}, {"u", tc.update}, {"multi", tc.multi}, {"upsert", tc.upsert}}}},
+			}
+			for _, mode := range []string{"queryPlanner", "executionStats", "allPlansExecution"} {
+				var res struct {
+					Stats *struct {
+						Success  bool  `bson:"executionSuccess"`
+						Returned int64 `bson:"nReturned"`
+						Stage    struct {
+							Matched  int64 `bson:"nMatched"`
+							Modified int64 `bson:"nWouldModify"`
+							Upserted int64 `bson:"nWouldUpsert"`
+						} `bson:"executionStages"`
+					} `bson:"executionStats"`
+				}
+				err := collection.Database().RunCommand(ctx, bson.D{{"explain", command}, {"verbosity", mode}}).Decode(&res)
+				require.NoError(t, err)
+				if mode == "queryPlanner" {
+					require.Nil(t, res.Stats)
+					continue
+				}
+				require.NotNil(t, res.Stats)
+				require.True(t, res.Stats.Success)
+				require.Zero(t, res.Stats.Returned)
+				require.Equal(t, tc.matched, res.Stats.Stage.Matched)
+				require.Equal(t, tc.matched, res.Stats.Stage.Modified)
+				require.Equal(t, tc.wouldUpsert, res.Stats.Stage.Upserted)
+			}
+			cursor, err := collection.Find(ctx, bson.D{}, options.Find().SetSort(bson.D{{"_id", 1}}))
+			require.NoError(t, err)
+			defer cursor.Close(ctx)
+			var docs []bson.D
+			require.NoError(t, cursor.All(ctx, &docs))
+			require.Equal(t, initial, docs)
+		})
+	}
+
+	t.Run("MissingCollection", func(t *testing.T) {
+		t.Parallel()
+		missing := collection.Name() + "_missing"
+		cmd := bson.D{
+			{"update", missing},
+			{"updates", bson.A{bson.D{{"q", bson.D{{"_id", 1}}}, {"u", bson.D{{"$set", bson.D{{"n", 1}}}}}, {"upsert", true}}}},
+		}
+		require.NoError(t, collection.Database().RunCommand(ctx, bson.D{{"explain", cmd}, {"verbosity", "executionStats"}}).Err())
+		names, err := collection.Database().ListCollectionNames(ctx, bson.D{{"name", missing}})
+		require.NoError(t, err)
+		require.Empty(t, names)
 	})
 }

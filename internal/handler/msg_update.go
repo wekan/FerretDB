@@ -47,29 +47,9 @@ func (h *Handler) MsgUpdate(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 	if err = h.validateMultiReplacement(connCtx, params); err != nil {
 		return nil, err
 	}
-
-	vars, err := writeCommandBindings(document, params.Let)
+	originalFilters, err := prepareUpdates(document, params)
 	if err != nil {
 		return nil, err
-	}
-	originalFilters := make([]*types.Document, len(params.Updates))
-	for i := range params.Updates {
-		update := &params.Updates[i]
-		originalFilters[i] = update.Filter
-		if err := common.ValidateSampleRate(update.Filter); err != nil {
-			return nil, err
-		}
-
-		spec, _ := update.UpdateValue.(*types.Array)
-		bindings, query, err := bindUpdateVariables("update", spec, vars, update.C, update.Filter)
-		if err != nil {
-			return nil, err
-		}
-		update.Filter = query
-		update.Pipeline, err = compileUpdatePipeline("update", spec, bindings)
-		if err != nil {
-			return nil, err
-		}
 	}
 	writeErrors := types.MakeArray(0)
 	matched, modified, upserted, err := h.updateDocument(connCtx, params, originalFilters, writeErrors)
@@ -95,6 +75,34 @@ func (h *Handler) MsgUpdate(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 	return documentOpMsg(
 		res,
 	)
+}
+
+// prepareUpdates binds query variables and compiles update pipelines.
+func prepareUpdates(document *types.Document, params *common.UpdateParams) ([]*types.Document, error) {
+	vars, err := writeCommandBindings(document, params.Let)
+	if err != nil {
+		return nil, err
+	}
+	originalFilters := make([]*types.Document, len(params.Updates))
+	for i := range params.Updates {
+		update := &params.Updates[i]
+		originalFilters[i] = update.Filter
+		if err := common.ValidateSampleRate(update.Filter); err != nil {
+			return nil, err
+		}
+
+		spec, _ := update.UpdateValue.(*types.Array)
+		bindings, query, err := bindUpdateVariables("update", spec, vars, update.C, update.Filter)
+		if err != nil {
+			return nil, err
+		}
+		update.Filter = query
+		update.Pipeline, err = compileUpdatePipeline("update", spec, bindings)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return originalFilters, nil
 }
 
 // validateMultiReplacement preserves preflight validation for ordinary collections.

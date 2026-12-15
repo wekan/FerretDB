@@ -38,6 +38,7 @@ type ExplainParams struct {
 	Skip   int64           `ferretdb:"skip,opt"`
 	Limit  int64           `ferretdb:"limit,opt"`
 
+	Update         *UpdateParams   `ferretdb:"-"`
 	Delete         *DeleteParams   `ferretdb:"-"`
 	DistinctKey    string          `ferretdb:"-"`
 	StagesDocs     []any           `ferretdb:"-"`
@@ -122,6 +123,20 @@ func GetExplainParams(document *types.Document, l *slog.Logger) (*ExplainParams,
 			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidLength, message)
 		}
 		params.Delete = deletion
+		return params, nil
+	case "update":
+		update, err := GetUpdateParams(cmd, l)
+		if err != nil {
+			return nil, err
+		}
+		if len(update.Updates) != 1 {
+			message := "explained write batches must be of size 1"
+			if len(update.Updates) == 0 {
+				message = "Write batch sizes must be between 1 and 100000. Got 0 operations."
+			}
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidLength, message)
+		}
+		params.Update = update
 		return params, nil
 	case "distinct":
 		distinct, err := GetDistinctParams(cmd, l)

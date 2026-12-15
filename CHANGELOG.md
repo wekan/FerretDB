@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Report dry-run execution statistics for single-operation `update` explain.**
+  Explain evaluates updates safely and reports matched, would-modify, and
+  would-upsert counts. Like MongoDB, would-modify includes matched no-ops.
+  by @xet7. Thanks to xet7.
+
 - **Report dry-run execution statistics for single-operation `delete` explain.**
   Explain uses the normal delete selection path, honors the operation's
   filter and limit, and reports `nWouldDelete` without applying deletions.

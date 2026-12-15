@@ -120,11 +120,24 @@ func (h *Handler) MsgExplain(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 		params.Filter = deleteOp.Filter
 	}
 
+	var updateOriginalFilter *types.Document
+	if params.Update != nil {
+		if err := h.validateMultiReplacement(connCtx, params.Update); err != nil {
+			return nil, err
+		}
+		originalFilters, err := prepareUpdates(cmd, params.Update)
+		if err != nil {
+			return nil, err
+		}
+		updateOriginalFilter = originalFilters[0]
+		params.Filter = params.Update.Updates[0].Filter
+	}
+
 	if !h.DisablePushdown {
 		qp.Filter = params.Filter
 	}
 
-	if deleteOp == nil && !h.EnableNestedPushdown && !h.NestedPushdownSuperset && qp.Filter != nil {
+	if deleteOp == nil && params.Update == nil && !h.EnableNestedPushdown && !h.NestedPushdownSuperset && qp.Filter != nil {
 		qp.Filter = qp.Filter.DeepCopy()
 
 		for _, k := range qp.Filter.Keys() {
@@ -179,7 +192,7 @@ func (h *Handler) MsgExplain(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 		qp.Filter, qp.Sort, qp.Limit = findQuery.Filter, findQuery.Sort, findQuery.Limit
 	} else {
 		switch {
-		case h.DisablePushdown || deleteOp != nil:
+		case h.DisablePushdown || deleteOp != nil || params.Update != nil:
 			// No natural sort pushdown.
 		case params.Sort.Len() == 0 && cInfo.Capped():
 			// Pushdown default recordID sorting for capped collections
@@ -205,7 +218,7 @@ func (h *Handler) MsgExplain(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 		//  - `filter` is set, it must fetch all documents to filter them in memory;
 		//  - `sort` is set, it must fetch all documents and sort them in memory;
 		//  - `skip` is non-zero value, skip pushdown is not supported yet.
-		if deleteOp == nil && cmd.Command() != "count" && !h.DisablePushdown && params.Filter.Len() == 0 && params.Sort.Len() == 0 && params.Skip == 0 {
+		if deleteOp == nil && params.Update == nil && cmd.Command() != "count" && !h.DisablePushdown && params.Filter.Len() == 0 && params.Sort.Len() == 0 && params.Skip == 0 {
 			qp.Limit = params.Limit
 		}
 	}
@@ -281,6 +294,12 @@ func (h *Handler) MsgExplain(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 			"nReturned", int64(0),
 			"nWouldDelete", matched,
 		)))
+		reply.Set("executionStats", stats)
+	} else if params.Update != nil && params.Verbosity != "queryPlanner" {
+		stats, err := h.explainUpdateExecution(connCtx, coll, &params.Update.Updates[0], updateOriginalFilter)
+		if err != nil {
+			return nil, handleUpdateError(params.DB, params.Collection, "update", err)
+		}
 		reply.Set("executionStats", stats)
 	} else if cmd.Command() == "distinct" && params.Verbosity != "queryPlanner" {
 		start := time.Now()
@@ -441,6 +460,55 @@ func validateExplainWriteTarget(stage string, target any) error {
 			fmt.Sprintf("$merge requires a string or object argument, but found %s", handlerparams.AliasFromType(value)))
 	}
 	return nil
+}
+
+// explainUpdateExecution selects and evaluates updates without persisting them.
+func (h *Handler) explainUpdateExecution(ctx context.Context, coll backends.Collection, update *common.Update, originalFilter *types.Document) (*types.Document, error) {
+	start := time.Now()
+
+	geoChecks, err := common.LoadGeoIndexChecks(ctx, coll)
+	if err != nil {
+		return nil, err
+	}
+	var qp backends.QueryParams
+	if !h.DisablePushdown {
+		qp.Filter = update.Filter
+	}
+	res, err := coll.Query(ctx, &qp)
+	if err != nil {
+		return nil, err
+	}
+	closer := iterator.NewMultiCloser(res.Iter)
+	defer closer.Close()
+
+	if res.TimeSeries != nil {
+		if message := timeSeriesUpdateRestriction(res.TimeSeries, update, originalFilter); message != "" {
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, message)
+		}
+	}
+	iter := common.FilterIterator(iterator.WithContext(ctx, res.Iter), closer, update.Filter)
+	if !update.Multi {
+		iter = common.LimitIterator(iter, closer, 1)
+	}
+	result, err := common.ExplainUpdateDocument(ctx, "update", iter, update, geoChecks)
+	if err != nil {
+		return nil, err
+	}
+
+	var upserted int64
+	if result.Upserted.Doc != nil {
+		upserted = 1
+	}
+	stats := explainExecutionSummary(0, start)
+	stats.Set("executionStages", must.NotFail(types.NewDocument(
+		"stage", "UPDATE",
+		"nReturned", int64(0),
+		"nMatched", int64(result.Matched.Count),
+		// MongoDB counts a matched no-op as a would-modify during explain.
+		"nWouldModify", int64(result.Matched.Count),
+		"nWouldUpsert", upserted,
+	)))
+	return stats, nil
 }
 
 // explainFindExecution consumes a find without registering a client cursor.

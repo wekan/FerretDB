@@ -49,6 +49,16 @@ type kvOp struct {
 // operation fails. The rest of the documents are not processed.
 // TODO https://github.com/FerretDB/FerretDB/issues/2612
 func UpdateDocument(ctx context.Context, c backends.Collection, cmd string, iter types.DocumentsIterator, param *Update, geoChecks GeoIndexChecks) (*UpdateResult, error) { //nolint:lll // for readability
+	return updateDocument(ctx, c, cmd, iter, param, geoChecks)
+}
+
+// ExplainUpdateDocument evaluates a write on copies and returns its dry-run counters.
+func ExplainUpdateDocument(ctx context.Context, cmd string, iter types.DocumentsIterator, param *Update, geoChecks GeoIndexChecks) (*UpdateResult, error) {
+	return updateDocument(ctx, nil, cmd, iter, param, geoChecks)
+}
+
+// A nil collection selects dry-run execution and disables persistence.
+func updateDocument(ctx context.Context, c backends.Collection, cmd string, iter types.DocumentsIterator, param *Update, geoChecks GeoIndexChecks) (*UpdateResult, error) {
 	result := new(UpdateResult)
 	arrayFilters, err := parseArrayUpdateFilters(cmd, param)
 	if err != nil {
@@ -82,6 +92,9 @@ func UpdateDocument(ctx context.Context, c backends.Collection, cmd string, iter
 			}
 		} else {
 			result.Matched.Count++
+			if c == nil {
+				doc = doc.DeepCopy()
+			}
 			if isFindAndModify {
 				result.Matched.Doc = doc.DeepCopy()
 			}
@@ -142,18 +155,20 @@ func UpdateDocument(ctx context.Context, c backends.Collection, cmd string, iter
 		}
 
 		if upsert {
-			_, err = c.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{doc}})
-			if err != nil {
-				return nil, lazyerrors.Error(err)
+			if c != nil {
+				if _, err = c.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{doc}}); err != nil {
+					return nil, lazyerrors.Error(err)
+				}
 			}
 			result.Upserted.Doc = doc
 
 			// upsert happens only once, no need to iterate further
 			return result, nil
 		} else if modified {
-			_, err := c.UpdateAll(ctx, &backends.UpdateAllParams{Docs: []*types.Document{doc}, Replacement: replacement, UpdatePaths: updatePaths})
-			if err != nil {
-				return nil, lazyerrors.Error(err)
+			if c != nil {
+				if _, err := c.UpdateAll(ctx, &backends.UpdateAllParams{Docs: []*types.Document{doc}, Replacement: replacement, UpdatePaths: updatePaths}); err != nil {
+					return nil, lazyerrors.Error(err)
+				}
 			}
 
 			result.Modified.Count++
