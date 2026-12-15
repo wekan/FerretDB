@@ -152,8 +152,9 @@ newest push, and the platforms each test image publishes from its registry.
 - **Multi-document transactions:** bind logical sessions to backend
   transactions. Cover commit, abort, isolation, retries and failure recovery
   on the storage backends.
-- **Search fusion stages:** add `$rankFusion` and `$scoreFusion` for ranked
-  and scored pipelines, with score metadata and duplicate handling.
+- **Search fusion stages:** add `$scoreFusion`. Extend `$rankFusion` for
+  full-text search branches, disk spilling, and execution statistics for
+  individual input pipelines.
 - **Indexed vector search:** PostgreSQL supports filtered and unfiltered HNSW queries
   through pgvector and ordinary prefilter pushdown on supported fields.
   Extend native ANN to other backends. Evaluate MariaDB Vector and

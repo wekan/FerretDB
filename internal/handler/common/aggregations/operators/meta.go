@@ -26,24 +26,36 @@ import (
 	"github.com/FerretDB/FerretDB/internal/types"
 )
 
-type meta struct{}
+type meta struct{ keyword string }
 
 func newMeta(args ...any) (Operator, error) {
 	switch {
 	case len(args) != 1:
 		return nil, newOperatorError(ErrArgsInvalidLen, "$meta", "$meta expects one metadata keyword")
-	case args[0] == "vectorSearchScore":
-		return &meta{}, nil
+	case args[0] == "vectorSearchScore", args[0] == "score", args[0] == "scoreDetails":
+		return &meta{keyword: args[0].(string)}, nil
 	default:
-		return nil, newOperatorError(ErrNotImplemented, "$meta", "Only vectorSearchScore metadata is supported in aggregation")
+		return nil, newOperatorError(ErrNotImplemented, "$meta", "Supported aggregation metadata is vectorSearchScore, score, and scoreDetails")
 	}
 }
 
-func (*meta) Process(doc *types.Document) (any, error) {
-	score, ok := doc.VectorSearchScore()
-	if !ok {
+func (o *meta) Process(doc *types.Document) (any, error) {
+	switch o.keyword {
+	case "score":
+		if score, ok := doc.Score(); ok {
+			return score, nil
+		}
+	case "scoreDetails":
+		if details := doc.ScoreDetails(); details != nil {
+			return details.DeepCopy(), nil
+		}
+	default:
+		if score, ok := doc.VectorSearchScore(); ok {
+			return score, nil
+		}
 		return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue,
 			"vectorSearchScore metadata requires results from $vectorSearch", "$meta")
 	}
-	return score, nil
+
+	return nil, handlererrors.NewCommandErrorMsg(40218, "query requires "+o.keyword+" metadata, but it is not available")
 }

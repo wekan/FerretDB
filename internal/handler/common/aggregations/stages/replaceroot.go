@@ -113,9 +113,9 @@ func (r *replaceRoot) Process(ctx context.Context, iter types.DocumentsIterator,
 			)
 		}
 
-		if score, ok := doc.VectorSearchScore(); ok {
+		if _, ok := doc.Score(); ok {
 			newRootDoc = newRootDoc.DeepCopy()
-			newRootDoc.SetVectorSearchScore(score)
+			newRootDoc.CopyScoreMetadata(doc)
 		}
 		res = append(res, newRootDoc)
 	}

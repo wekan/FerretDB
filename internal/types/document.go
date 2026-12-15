@@ -41,14 +41,17 @@ type document interface {
 // that is not a field and can't be accessed by most methods.
 // It is used to locate the document in the backend.
 type Document struct {
+	scoreDetails         *Document
 	compiledRegex        *CompiledRegex
 	aggregationSet       *Array
 	keys                 map[string]int
 	fields               []field
 	recordID             int64
 	vectorSearchScore    float64
+	score                float64
 	frozen               bool
 	hasVectorSearchScore bool
+	hasScore             bool
 }
 
 // SetCompiledRegex attaches a compiled pattern to an internal regex literal.
@@ -82,6 +85,30 @@ func (d *Document) VectorSearchScore() (float64, bool) {
 func (d *Document) SetVectorSearchScore(score float64) {
 	d.checkFrozen()
 	d.vectorSearchScore, d.hasVectorSearchScore = score, true
+}
+
+// Score returns aggregation scoring metadata, or the vector score when available.
+func (d *Document) Score() (float64, bool) {
+	if d.hasScore {
+		return d.score, true
+	}
+	return d.VectorSearchScore()
+}
+
+// ScoreDetails returns the optional details associated with the score.
+func (d *Document) ScoreDetails() *Document { return d.scoreDetails }
+
+// SetScore attaches transient scoring metadata to a pipeline result.
+func (d *Document) SetScore(score float64, details *Document) {
+	d.checkFrozen()
+	d.score, d.hasScore, d.scoreDetails = score, true, details
+}
+
+// CopyScoreMetadata carries transient scores across a document transformation.
+func (d *Document) CopyScoreMetadata(source *Document) {
+	d.checkFrozen()
+	d.vectorSearchScore, d.hasVectorSearchScore = source.vectorSearchScore, source.hasVectorSearchScore
+	d.score, d.hasScore, d.scoreDetails = source.score, source.hasScore, source.scoreDetails
 }
 
 // field represents a field in the document.

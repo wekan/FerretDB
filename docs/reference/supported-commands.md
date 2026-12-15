@@ -388,6 +388,7 @@ Related [issue](https://github.com/FerretDB/FerretDB/issues/1917).
 | `$out`               | ❌     | Not implemented |
 | `$planCacheStats`    | ❌     | Not implemented |
 | `$project`           | ✅     | Validates field paths, collisions, and inclusion and exclusion rules before evaluation. Combines nested and dotted projection syntax, including partial `_id` projections and computed fields through arrays. |
+| `$rankFusion`         | ✅     | Combines named ranked pipelines on one collection, using sorted, vector search, or geospatial selections. Supports weights and score metadata. |
 | `$redact`            | ✅     | `$$KEEP`, `$$PRUNE`, and `$$DESCEND`; nested objects and arrays; `$$ROOT` refers to the original document |
 | `$replaceRoot`       | ✅     | Supported |
 | `$replaceWith`       | ✅     | Supported |
@@ -511,7 +512,7 @@ before any document matches.
 | `$max`                    | ✅     | Supported |
 | `$maxN`                   | ✅     | Returns the largest values in reverse BSON order and skips nulls. Emits retained ties in reverse input order. Accepts positive integer counts, including Decimal128. Evaluates operands when a document reaches the expression. |
 | `$mergeObjects`           | ✅     | Folds constant merges and evaluates document-dependent operands from left to right, including in `$expr` filters. Ignores null and missing operands and returns error 40400 for invalid inputs. The window form returns the same code in document and range frames, as in MongoDB 8.3. |
-| `$meta`                   | ❌     | Not implemented |
+| `$meta`                   | ⚠️     | Supports `vectorSearchScore`, `score`, and `scoreDetails` in aggregation. |
 | `$millisecond`            | ✅     | Supported |
 | `$min`                    | ✅     | Supported |
 | `$minN`                   | ✅     | Returns the smallest values in BSON order and skips nulls. Emits retained ties in input order. Accepts positive integer counts, including Decimal128. Evaluates operands when a document reaches the expression. |

@@ -178,6 +178,55 @@ To scale a raw score with a logistic curve, use `$sigmoid`. For example,
 `0.5` and approaches `0` and `1` for large negative and positive scores.
 It accepts one numeric expression. Null or missing input returns null.
 
+### Combine rankings with `$rankFusion`
+
+Put `$rankFusion` first in the collection pipeline. Each named input
+pipeline selects documents from that collection and either contains a
+`$sort` or starts with `$vectorSearch` or `$geoNear`. Each branch must
+preserve the document fields. The stage merges results by `_id` and adds
+`weight / (60 + rank)` for each branch that returned that document.
+The default weight is 1. Equal scores sort by `_id`.
+
+For tenant-scoped fusion, include the tenant predicate in each input
+pipeline. This example uses a cosine vector index called `embeddings`
+with `tenantId` configured as a filter field.
+
+```javascript
+db.items.aggregate([
+  {
+    $rankFusion: {
+      input: {
+        pipelines: {
+          similar: [
+            { $vectorSearch: {
+              index: "embeddings", path: "embedding", queryVector,
+              exact: true, limit: 20, filter: { tenantId }
+            } }
+          ],
+          recent: [
+            { $match: { tenantId } },
+            { $sort: { updatedAt: -1 } },
+            { $limit: 20 }
+          ]
+        }
+      },
+      combination: { weights: { similar: 2 } },
+      scoreDetails: true
+    }
+  },
+  { $project: {
+    title: 1,
+    score: { $meta: "score" },
+    details: { $meta: "scoreDetails" }
+  } },
+  { $limit: 10 }
+])
+```
+
+FerretDB currently buffers the source and rankings in memory. The
+supported branches use collection sorting, vector search, or geospatial
+selection. Omit the `scoreDetails` projection when details are disabled.
+
 ## Tenant-scoped search in Meteor 3
 
 For a shared collection on a FerretDB storage backend, store a `tenantId` on

@@ -95,9 +95,7 @@ func (r *redact) redactValue(value any, root *types.Document) (any, error) {
 					out.Set(key, field)
 				}
 			}
-			if score, ok := value.VectorSearchScore(); ok {
-				out.SetVectorSearchScore(score)
-			}
+			out.CopyScoreMetadata(value)
 			return out, nil
 		default:
 			formatted := "missing"

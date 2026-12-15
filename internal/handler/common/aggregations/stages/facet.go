@@ -43,6 +43,7 @@ var facetDisallowedStages = map[string]struct{}{
 	"$collStats":    {},
 	"$geoNear":      {},
 	"$changeStream": {},
+	"$rankFusion":   {},
 	"$vectorSearch": {},
 }
 

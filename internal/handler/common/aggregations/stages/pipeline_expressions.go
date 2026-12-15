@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/stages/projection"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
@@ -160,7 +161,7 @@ func bindPipelineStage(value any, bind expressionBinder, options pipelineBindOpt
 			return nil, err
 		}
 		return types.NewDocument(name, bound)
-	case "$lookup", "$unionWith", "$facet", "$geoNear", "$bucket", "$bucketAuto":
+	case "$lookup", "$unionWith", "$facet", "$geoNear", "$bucket", "$bucketAuto", "$rankFusion":
 		fields, ok := spec.(*types.Document)
 		if !ok {
 			return stage, nil
@@ -179,6 +180,14 @@ func bindPipelineStage(value any, bind expressionBinder, options pipelineBindOpt
 			}
 			if err := bindNestedPipeline(fields, "pipeline", bind, options); err != nil {
 				return nil, err
+			}
+		case "$rankFusion":
+			input, _ := common.GetRequiredParam[*types.Document](fields, "input")
+			pipelines, _ := common.GetRequiredParam[*types.Document](input, "pipelines")
+			for _, key := range pipelines.Keys() {
+				if err := bindNestedPipeline(pipelines, key, bind, options); err != nil {
+					return nil, err
+				}
 			}
 		case "$facet":
 			for _, key := range fields.Keys() {

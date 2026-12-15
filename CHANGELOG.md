@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Add `$rankFusion` for weighted reciprocal-rank fusion of sorted, vector
+  search, and geospatial selections, with optional per-pipeline score details.
+
 - Add `$sigmoid` for logistic scaling in aggregation and pipeline updates.
 
 - Enforce MongoDB 8.3's 4096-byte limit on custom `chars` in `$trim`,

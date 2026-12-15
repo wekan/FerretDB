@@ -147,15 +147,15 @@ func deepCopy(value any) any {
 			}
 		}
 
-		return &Document{
-			compiledRegex:        value.compiledRegex,
-			aggregationSet:       value.aggregationSet,
-			fields:               fields,
-			keys:                 maps.Clone(value.keys),
-			recordID:             value.recordID,
-			vectorSearchScore:    value.vectorSearchScore,
-			hasVectorSearchScore: value.hasVectorSearchScore,
+		result := &Document{
+			compiledRegex:  value.compiledRegex,
+			aggregationSet: value.aggregationSet,
+			fields:         fields,
+			keys:           maps.Clone(value.keys),
+			recordID:       value.recordID,
 		}
+		result.CopyScoreMetadata(value)
+		return result
 
 	case *Array:
 		s := make([]any, len(value.s))

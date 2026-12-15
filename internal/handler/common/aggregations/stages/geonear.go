@@ -35,6 +35,7 @@ import (
 const geoEarthRadiusMeters = 6_378_100
 
 type geoNear struct {
+	fusionDistance                  bool
 	key                             string
 	location, distance, includeLocs types.Path
 	near                            geoPoint
@@ -198,6 +199,12 @@ func BindGeoNearIndexes(ctx context.Context, pipeline []aggregations.Stage, coll
 			}
 			if err = s.selectIndex(indexes); err != nil {
 				return err
+			}
+		case *rankFusion:
+			for _, branch := range s.branches {
+				if err := BindGeoNearIndexes(ctx, branch.pipeline, collection, vars, list); err != nil {
+					return err
+				}
 			}
 		case *Lookup:
 			s.inherited = vars
@@ -363,6 +370,9 @@ func (g *geoNear) Process(ctx context.Context, iter types.DocumentsIterator, clo
 	out := make([]*types.Document, 0, len(results))
 	for _, result := range results {
 		doc := result.doc.DeepCopy()
+		if g.fusionDistance {
+			doc.SetScore(-result.distance, nil)
+		}
 		if g.distance.Len() != 0 {
 			if err := doc.SetByPath(g.distance, result.distance*g.multiplier); err != nil {
 				return nil, geoNearError(err.Error())

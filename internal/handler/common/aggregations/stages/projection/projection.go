@@ -221,6 +221,7 @@ func ValidateProjection(projection *types.Document) (*types.Document, bool, erro
 		if !requiresProjectionInput(expr) {
 			sample := must.NotFail(types.NewDocument("key", "value"))
 			sample.SetVectorSearchScore(0.5)
+			sample.SetScore(0.5, types.MakeDocument(0))
 			if _, err := op.Process(sample); err != nil {
 				return nil, false, processOperatorError(err)
 			}
@@ -299,9 +300,7 @@ func (n *projectionNode) project(doc *types.Document, inclusion bool) (*types.Do
 	if err := n.applyExpressions(doc, result); err != nil {
 		return nil, err
 	}
-	if score, ok := doc.VectorSearchScore(); ok {
-		result.SetVectorSearchScore(score)
-	}
+	result.CopyScoreMetadata(doc)
 	return result, nil
 }
 
