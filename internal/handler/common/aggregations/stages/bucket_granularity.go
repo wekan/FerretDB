@@ -28,10 +28,11 @@ import (
 	"github.com/FerretDB/FerretDB/internal/types"
 )
 
-// Each decade of a Renard, IEC, or 1-2-5 series is stored on the interval [100, 1000).
+// Use the same unscaled series as MongoDB because moving the decimal point
+// changes the rounding of scaled binary64 boundaries.
 var bucketGranularitySeries = map[string][]int64{
 	"R5": {
-		100, 160, 250, 400, 630,
+		10, 16, 25, 40, 63,
 	},
 	"R10": {
 		100, 125, 160, 200, 250, 315, 400, 500, 630, 800,
@@ -51,17 +52,17 @@ var bucketGranularitySeries = map[string][]int64{
 		825, 875, 925, 975,
 	},
 	"1-2-5": {
-		100, 200, 500,
+		10, 20, 50,
 	},
 	"E6": {
-		100, 150, 220, 330, 470, 680,
+		10, 15, 22, 33, 47, 68,
 	},
 	"E12": {
-		100, 120, 150, 180, 220, 270, 330, 390, 470, 560, 680, 820,
+		10, 12, 15, 18, 22, 27, 33, 39, 47, 56, 68, 82,
 	},
 	"E24": {
-		100, 110, 120, 130, 150, 160, 180, 200, 220, 240, 270, 300, 330, 360, 390, 430, 470, 510,
-		560, 620, 680, 750, 820, 910,
+		10, 11, 12, 13, 15, 16, 18, 20, 22, 24, 27, 30, 33, 36, 39, 43, 47, 51,
+		56, 62, 68, 75, 82, 91,
 	},
 	"E48": {
 		100, 105, 110, 115, 121, 127, 133, 140, 147, 154, 162, 169, 178, 187, 196, 205, 215, 226,
@@ -112,6 +113,22 @@ func validateBucketGranularityValue(value any) error {
 }
 
 func roundBucketBoundary(name string, value any, up bool) (any, error) {
+	if name != "POWERSOF2" {
+		switch n := value.(type) {
+		case float64:
+			return roundPreferredDouble(bucketGranularitySeries[name], n, up), nil
+		case int32:
+			if n == 0 {
+				return n, nil
+			}
+			return roundPreferredDouble(bucketGranularitySeries[name], float64(n), up), nil
+		case int64:
+			if n == 0 {
+				return n, nil
+			}
+			return roundPreferredDouble(bucketGranularitySeries[name], float64(n), up), nil
+		}
+	}
 	number, err := operators.DecimalOperand(value)
 	if err != nil {
 		return nil, err
@@ -123,16 +140,8 @@ func roundBucketBoundary(name string, value any, up bool) (any, error) {
 	if name == "POWERSOF2" {
 		return bucketPowerOfTwo(value, up)
 	}
-	if n, ok := value.(float64); ok {
-		// Keep decimal series boundaries that round to this same double
-		// on the boundary, even when the binary approximation straddles it.
-		number, _, err = apd.NewFromString(strconv.FormatFloat(n, 'g', -1, 64))
-		if err != nil {
-			return nil, err
-		}
-	}
-	power := number.Exponent + int32(number.NumDigits()) - 3
 	series := bucketGranularitySeries[name]
+	power := number.Exponent + int32(number.NumDigits()-apd.New(series[0], 0).NumDigits())
 	index := gosort.Search(len(series), func(i int) bool {
 		cmp := apd.New(series[i], power).Cmp(number)
 		if up {
@@ -150,12 +159,50 @@ func roundBucketBoundary(name string, value any, up bool) (any, error) {
 		index = 0
 		power++
 	}
-	boundary := apd.New(series[index], power)
-	if _, ok := value.(types.Decimal128); ok {
-		return primitive.ParseDecimal128(boundary.String())
+	return primitive.ParseDecimal128(apd.New(series[index], power).String())
+}
+
+// roundPreferredDouble uses binary64 arithmetic for both the decade multiplier
+// and the preferred values, as MongoDB does for doubles and integers.
+func roundPreferredDouble(series []int64, number float64, up bool) float64 {
+	if number == 0 || math.IsInf(number, 1) {
+		return number
 	}
-	result, _ := boundary.Float64()
-	return result, nil
+	first, last := float64(series[0]), float64(series[len(series)-1])
+	scale := 1.0
+	if up {
+		for number >= last*scale {
+			scale *= 10
+		}
+		for number < first*scale {
+			previous := first * scale
+			scale /= 10
+			if number >= last*scale {
+				return previous
+			}
+		}
+		index := gosort.Search(len(series), func(i int) bool {
+			return float64(series[i])*scale > number
+		})
+		return float64(series[index]) * scale
+	}
+	for number <= first*scale {
+		scale /= 10
+	}
+	if scale == 0 {
+		return 0
+	}
+	for number > last*scale {
+		previous := last * scale
+		scale *= 10
+		if number <= first*scale {
+			return previous
+		}
+	}
+	index := gosort.Search(len(series), func(i int) bool {
+		return float64(series[i])*scale >= number
+	})
+	return float64(series[index-1]) * scale
 }
 
 func bucketPowerOfTwo(value any, up bool) (any, error) {

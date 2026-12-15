@@ -316,6 +316,40 @@ func TestAggregateBucketAutoGranularity(t *testing.T) {
 	}
 }
 
+func TestAggregateBucketAutoBoundaryParity(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.M{"_id": 1})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name, series string
+		value        any
+		min, max     float64
+	}{
+		{"BelowE24Boundary", "E24", math.Nextafter(0.11, 0), 0.1, 0.11},
+		{"OnE24Boundary", "E24", 0.11, 0.1, 0.12},
+		{"AboveE24Boundary", "E24", math.Nextafter(0.11, math.Inf(1)), 0.11, 0.12},
+		{"Int32", "1-2-5", int32(2000000000), 1e9, 5e9},
+		{"Int64RoundsToBoundary", "R5", int64(1000000000000000001), 6.3e17, 1.6e18},
+		{"DoubleOverflow", "R5", math.MaxFloat64, 1.5999999999999998e308, math.Inf(1)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cursor, err := collection.Aggregate(ctx, bson.A{
+				bson.M{"$bucketAuto": bson.M{
+					"groupBy": bson.M{"$literal": tc.value}, "buckets": 1, "granularity": tc.series,
+				}},
+			})
+			require.NoError(t, err)
+			defer cursor.Close(ctx)
+			var rows []bson.M
+			require.NoError(t, cursor.All(ctx, &rows))
+			require.Len(t, rows, 1)
+			require.Equal(t, bson.M{"min": tc.min, "max": tc.max}, rows[0]["_id"])
+		})
+	}
+}
+
 func TestAggregateBucketAutoBucketSizes(t *testing.T) {
 	t.Parallel()
 	ctx, collection := setup.Setup(t)

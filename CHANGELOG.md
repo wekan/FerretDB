@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Match MongoDB binary64 boundary rounding in `$bucketAuto` preferred-number
+  series for BSON doubles and integers, including integers beyond exact double
+  precision and boundaries that overflow to infinity.
+
 - Support `$unwind` document options for array indexes and preservation of
   null, missing, and empty values. Stream unwound results and preserve
   sibling fields, including when the input has no `_id`.
