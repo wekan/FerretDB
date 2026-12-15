@@ -148,7 +148,7 @@ func (h *Handler) MsgCreateIndexes(connCtx context.Context, msg *wire.OpMsg) (*w
 		if !backends.SupportsHashedIndexes(c) || index.Collation != nil ||
 			index.PartialFilterExpression != nil || index.ExpireAfterSeconds != nil {
 			return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrNotImplemented,
-				"Hashed indexes without collation, partial filters or expiration are supported on SQLite", command)
+				"Hashed indexes without collation, partial filters or expiration require a supported backend", command)
 		}
 	}
 

@@ -43,6 +43,7 @@ type IndexInfo struct {
 
 // IndexKeyPair consists of a field name and a sort order that are part of the index.
 type IndexKeyPair struct {
+	Hashed     bool
 	Field      string
 	Descending bool
 	Sphere2D   bool
@@ -83,6 +84,10 @@ func (indexes Indexes) marshal() *types.Array {
 		geo := types.MakeDocument(0)
 
 		for _, pair := range index.Key {
+			if pair.Hashed {
+				key.Set(pair.Field, "hashed")
+				continue
+			}
 			order := int32(1)
 			if pair.Descending {
 				order = int32(-1)
@@ -169,6 +174,10 @@ func (s *Indexes) unmarshal(a *types.Array) error {
 		key := make([]IndexKeyPair, keyDoc.Len())
 
 		for j, f := range fields {
+			if orders[j] == "hashed" {
+				key[j] = IndexKeyPair{Field: f, Hashed: true}
+				continue
+			}
 			descending := false
 			if orders[j].(int32) == -1 {
 				descending = true

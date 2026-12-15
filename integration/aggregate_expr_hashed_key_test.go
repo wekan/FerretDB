@@ -56,6 +56,7 @@ func TestAggregateExprHashedIndexKey(t *testing.T) {
 		{"Timestamp", primitive.Timestamp{T: 100, I: 5}, 5032770770992738591},
 		{"ObjectID", primitive.ObjectID{1, 2}, 7858034819703692918},
 		{"Binary", primitive.Binary{Subtype: 0x80, Data: []byte{1, 2, 3}}, -7716112183140371219},
+		{"LegacyBinary", primitive.Binary{Subtype: 2, Data: []byte{1, 2, 3}}, 1654224754349179376},
 		{"Regex", primitive.Regex{Pattern: "a+", Options: "i"}, -7582428464912605656},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

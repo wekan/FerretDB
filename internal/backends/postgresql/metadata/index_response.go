@@ -37,6 +37,7 @@ func (index IndexInfo) BackendInfo() backends.IndexInfo {
 			Descending: key.Descending,
 			Sphere2D:   key.Sphere2D,
 			Plane2D:    key.Plane2D,
+			Hashed:     key.Hashed,
 		}
 	}
 

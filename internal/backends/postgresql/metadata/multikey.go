@@ -44,7 +44,8 @@ var plainName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]*$`)
 // MultikeyPath returns ARRAY and FIELD of an index whose leading key is the
 // two-segment dotted path ARRAY.FIELD.
 func MultikeyPath(index IndexInfo) (string, string, bool) {
-	if len(index.Key) == 0 || index.Key[0].Sphere2D || index.Key[0].Plane2D {
+	if len(index.Key) == 0 || index.Key[0].Sphere2D || index.Key[0].Plane2D ||
+		slices.ContainsFunc(index.Key, func(key IndexKeyPair) bool { return key.Hashed }) {
 		return "", "", false
 	}
 

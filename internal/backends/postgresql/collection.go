@@ -213,7 +213,7 @@ func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllPa
 					return backends.NewError(backends.ErrorCodeInsertDuplicateID, err)
 				}
 
-				return lazyerrors.Error(err)
+				return lazyerrors.Error(metadata.MapHashedIndexError(err))
 			}
 		}
 
@@ -274,7 +274,7 @@ func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllPa
 
 			var tag pgconn.CommandTag
 			if tag, err = tx.Exec(ctx, q, b, arg); err != nil {
-				return lazyerrors.Error(err)
+				return lazyerrors.Error(metadata.MapHashedIndexError(err))
 			}
 
 			res.Updated += int32(tag.RowsAffected())
@@ -600,6 +600,9 @@ func (c *collection) Compact(ctx context.Context, params *backends.CompactParams
 	return new(backends.CompactResult), nil
 }
 
+// SupportsHashedIndexes reports whether PostgreSQL can maintain an expression index.
+func (c *collection) SupportsHashedIndexes() bool { return !c.r.YugabyteDB() }
+
 // SupportsPlanarIndexes reports that 2d index metadata is persisted.
 func (c *collection) SupportsPlanarIndexes() bool { return true }
 
@@ -665,6 +668,7 @@ func (c *collection) CreateIndexes(ctx context.Context, params *backends.CreateI
 				Descending: key.Descending,
 				Sphere2D:   key.Sphere2D,
 				Plane2D:    key.Plane2D,
+				Hashed:     key.Hashed,
 			}
 		}
 	}

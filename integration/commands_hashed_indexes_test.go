@@ -28,8 +28,8 @@ import (
 
 func TestCommandsHashedIndexes(t *testing.T) {
 	t.Parallel()
-	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
-		t.Skip("requires SQLite or MongoDB")
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires SQLite, PostgreSQL, or MongoDB")
 	}
 	ctx, collection := setup.Setup(t)
 	key := bson.D{{"nested.value", "hashed"}}
@@ -139,8 +139,8 @@ func TestCommandsHashedIndexes(t *testing.T) {
 
 func TestCommandsCompoundHashedIndexes(t *testing.T) {
 	t.Parallel()
-	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
-		t.Skip("requires SQLite or MongoDB")
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires SQLite, PostgreSQL, or MongoDB")
 	}
 	ctx, collection := setup.Setup(t)
 	key := bson.D{{"tenant", int32(1)}, {"value", "hashed"}, {"rank", int32(-1)}}

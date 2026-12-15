@@ -61,8 +61,8 @@ newest push, and the platforms each test image publishes from its registry.
 - **Hashed indexes:** SQLite maintains single-field and compound hashed
   indexes and uses them for eligible scalar equality and membership filters.
   Expand prefix planning beyond supported scalar equality and membership,
-  and implement maintenance and lookups on
-  other backends. Verify multikey
+  and implement maintenance and lookups on other backends. PostgreSQL creates
+  and maintains hashed indexes; add collision-safe equality query planning. Verify multikey
   restrictions and index behavior against MongoDB.
 - **Index statistics parity:** track index use on remaining backends and
   align counter lifetimes and operation counts with MongoDB.

@@ -1006,6 +1006,10 @@ func (r *Registry) indexCreateSQL(dbName, tableName string, index IndexInfo) str
 	columns := make([]string, len(index.Key))
 
 	for i, key := range index.Key {
+		if key.Hashed {
+			columns[i] = hashedIndexExpr(dbName, key.Field, index.Key)
+			continue
+		}
 		// if the field is nested (e.g. foo.bar), it needs to be translated to the correct json path (foo -> bar)
 		fs := strings.Split(key.Field, ".")
 		transformedParts := make([]string, len(fs))
@@ -1060,13 +1064,22 @@ func (r *Registry) indexesCreate(ctx context.Context, p *pgxpool.Pool, dbName, c
 
 	var created []IndexInfo
 	err = r.runIndexDDL(ctx, p, dbName, c, func(exec indexExecutor) error {
+		var hashFunctionsReady bool
 		for _, index := range indexes {
 			if slices.ContainsFunc(c.Indexes, func(i IndexInfo) bool { return index.Name == i.Name }) {
 				continue
 			}
+			if !hashFunctionsReady && slices.ContainsFunc(index.Key, func(key IndexKeyPair) bool { return key.Hashed }) {
+				for _, statement := range hashedKeyFunctions(dbName) {
+					if _, err := exec.Exec(ctx, statement); err != nil {
+						return err
+					}
+				}
+				hashFunctionsReady = true
+			}
 			index.PgIndex = pgIndexName(c.TableName, index.Name, allPgIndexes)
 			if _, err := exec.Exec(ctx, r.indexCreateSQL(dbName, c.TableName, index)); err != nil {
-				return err
+				return MapHashedIndexError(err)
 			}
 			created = append(created, index)
 			if err := ensureMultikey(ctx, exec, dbName, c.TableName, []IndexInfo{index}); err != nil {

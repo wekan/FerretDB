@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Create and maintain hashed indexes on PostgreSQL.** Compute MongoDB BSON
+  keys in a PostgreSQL expression index for single-field and compound
+  definitions. Validate indexed paths during builds and writes.
+  by @xet7. Thanks to xet7.
+
 - **Use numeric prefixes in compound SQLite hashed lookups.** Preserve
   equality across finite BSON numeric types, including distinct stored
   spellings near the int64 boundary and signed zero.
