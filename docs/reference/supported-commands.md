@@ -547,6 +547,7 @@ before any document matches.
 | `$setIsSubset`            | ✅     | Validates and prepares a constant right-hand set before execution. Missing and null operands raise errors when evaluated. |
 | `$setUnion`               | ✅     | Deduplicates whole BSON values. Nested arrays are individual elements, including in the other set expressions. |
 | `$shift`                  | ✅️     | In `$setWindowFields` |
+| `$sigmoid`                | ✅     | Applies logistic scaling to one numeric expression. Returns Decimal128 for Decimal128 input and a double for other numbers. Null or missing input returns null. |
 | `$sin`                    | ✅     | Computes sine in radians. Infinite arguments raise a domain error. Decimal128 inputs return Decimal128 and can differ from MongoDB in last-place rounding. |
 | `$sinh`                   | ✅     | Supports Decimal128 inputs and returns Decimal128 for them. The last digit can differ from MongoDB. |
 | `$size`                   | ✅     | Supported |

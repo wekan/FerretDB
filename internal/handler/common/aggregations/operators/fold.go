@@ -124,7 +124,7 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 		if _, err := NewOperator(value); err != nil {
 			return nil, false, err
 		}
-	case "$setField", "$unsetField", "$zip", "$convert":
+	case "$setField", "$unsetField", "$zip", "$convert", "$sigmoid":
 		// Check option names and shapes before optimizing their expressions.
 		// A zip's operands are folded, but the zip itself runs per document.
 		if _, err := NewOperator(value); err != nil {
@@ -281,7 +281,7 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 			return constantReference(result), true, nil
 		}
 	case "$abs", "$add", "$divide", "$mod", "$multiply", "$subtract",
-		"$ceil", "$exp", "$floor", "$ln", "$log", "$log10", "$pow", "$round", "$sqrt", "$trunc",
+		"$ceil", "$exp", "$sigmoid", "$floor", "$ln", "$log", "$log10", "$pow", "$round", "$sqrt", "$trunc",
 		"$acos", "$acosh", "$asin", "$asinh", "$atan", "$atan2", "$atanh",
 		"$cos", "$cosh", "$degreesToRadians", "$radiansToDegrees", "$sin", "$sinh", "$tan", "$tanh",
 		"$eq", "$ne", "$gt", "$gte", "$lt", "$lte", "$cmp", "$cond", "$ifNull",

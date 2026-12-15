@@ -632,3 +632,85 @@ func TestAggregateCompensatedNumericTotals(t *testing.T) {
 	})
 
 }
+
+func TestAggregateExprSigmoid(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	if setup.IsMongoDB(t) && !mongoVersionAtLeast(t, ctx, collection, 8, 3) {
+		t.Skip("requires a MongoDB release with $sigmoid enabled")
+	}
+	id := int32(7)
+	decimal, err := primitive.ParseDecimal128("1")
+	require.NoError(t, err)
+	_, err = collection.InsertOne(ctx, bson.D{{"_id", id}, {"score", int32(1)}, {"decimal", decimal}, {"label", "text"}})
+	require.NoError(t, err)
+
+	expr := func(input any) bson.D { return bson.D{{"$sigmoid", input}} }
+	expandedDecimal := bson.D{{"$divide", bson.A{
+		int32(1),
+		bson.D{{"$add", bson.A{int32(1), bson.D{{"$exp", bson.D{{"$multiply", bson.A{int32(-1), "$decimal"}}}}}}}},
+	}}}
+	cursor, err := collection.Aggregate(ctx, mongo.Pipeline{
+		bson.D{{"$project", bson.D{
+			{"zero", expr(int32(0))}, {"field", expr("$score")}, {"negative", expr(int64(-1))},
+			{"decimal", expr("$decimal")}, {"expanded", expandedDecimal},
+			{"positiveInfinity", expr(math.Inf(1))}, {"negativeInfinity", expr(math.Inf(-1))},
+			{"nan", expr(math.NaN())}, {"null", expr(nil)}, {"missing", expr("$absent")},
+		}}},
+	})
+	require.NoError(t, err)
+	var rows []bson.M
+	require.NoError(t, cursor.All(ctx, &rows))
+	require.Len(t, rows, 1)
+	row := rows[0]
+	require.Equal(t, 0.5, row["zero"])
+	require.InDelta(t, 0.7310585786300049, row["field"], 1e-15)
+	require.InDelta(t, 0.2689414213699951, row["negative"], 1e-15)
+	require.IsType(t, primitive.Decimal128{}, row["decimal"])
+	require.Equal(t, row["expanded"], row["decimal"])
+	require.Equal(t, 1.0, row["positiveInfinity"])
+	require.Equal(t, 0.0, row["negativeInfinity"])
+	require.True(t, math.IsNaN(row["nan"].(float64)))
+	for _, key := range []string{"null", "missing"} {
+		require.Contains(t, row, key)
+		require.Nil(t, row[key])
+	}
+
+	for _, tc := range []struct {
+		name     string
+		input    any
+		operator string
+		empty    bool
+	}{
+		{"LiteralString", "text", "$sigmoid", true},
+		{"RawArray", bson.A{int32(1)}, "$sigmoid", true},
+		{"FieldString", "$label", "$multiply", false},
+		{"NamedObject", bson.D{{"input", int32(1)}}, "$multiply", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			filter := id
+			if tc.empty {
+				filter = -1
+			}
+			cursor, err := collection.Aggregate(ctx, mongo.Pipeline{
+				bson.D{{"$match", bson.D{{"_id", filter}}}},
+				bson.D{{"$project", bson.D{{"scaled", expr(tc.input)}}}},
+			})
+			if err == nil {
+				err = cursor.All(ctx, &rows)
+			}
+			var commandError mongo.CommandError
+			require.ErrorAs(t, err, &commandError)
+			require.Equal(t, int32(14), commandError.Code)
+			require.Contains(t, commandError.Message, tc.operator)
+		})
+	}
+
+	_, err = collection.UpdateOne(ctx, bson.D{{"_id", id}}, mongo.Pipeline{
+		bson.D{{"$set", bson.D{{"scaled", expr("$score")}}}},
+	})
+	require.NoError(t, err)
+	var stored bson.M
+	require.NoError(t, collection.FindOne(ctx, bson.D{{"_id", id}}).Decode(&stored))
+	require.Equal(t, row["field"], stored["scaled"])
+}

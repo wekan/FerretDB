@@ -173,6 +173,11 @@ can fall outside 0 to 1 if the vectors have magnitudes greater than one.
 These expressions work without a search index.
 [MongoDB similarity expression reference](https://www.mongodb.com/docs/manual/reference/operator/aggregation/similaritycosine/)
 
+To scale a raw score with a logistic curve, use `$sigmoid`. For example,
+`{ $set: { scaledScore: { $sigmoid: "$rawScore" } } }` maps a zero score to
+`0.5` and approaches `0` and `1` for large negative and positive scores.
+It accepts one numeric expression. Null or missing input returns null.
+
 ## Tenant-scoped search in Meteor 3
 
 For a shared collection on a FerretDB storage backend, store a `tenantId` on

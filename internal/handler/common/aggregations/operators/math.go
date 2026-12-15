@@ -27,6 +27,7 @@ import (
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
 	"github.com/FerretDB/FerretDB/internal/types"
+	"github.com/FerretDB/FerretDB/internal/util/must"
 )
 
 // mathOp represents a single-argument math operator.
@@ -81,6 +82,27 @@ func newSqrt(args ...any) (Operator, error) {
 // newExp returns `$exp` operator.
 func newExp(args ...any) (Operator, error) {
 	return newMathOp("$exp", false, math.Exp)(args...)
+}
+
+// newSigmoid uses the same arithmetic expression as MongoDB to preserve
+// numeric promotion and Decimal128 rounding at each step.
+func newSigmoid(args ...any) (Operator, error) {
+	input := args[0]
+	switch v := input.(type) {
+	case *types.Array:
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrTypeMismatch, "$sigmoid only supports numeric types, not array")
+	case string:
+		if !strings.HasPrefix(v, "$") {
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrTypeMismatch, "$sigmoid only supports numeric types, not string")
+		}
+	}
+
+	multiplyArgs := must.NotFail(types.NewArray(int32(-1), input))
+	negated := must.NotFail(types.NewDocument("$multiply", multiplyArgs))
+	exponent := must.NotFail(types.NewDocument("$exp", negated))
+	addArgs := must.NotFail(types.NewArray(int32(1), exponent))
+	denominator := must.NotFail(types.NewDocument("$add", addArgs))
+	return newDivide(int32(1), denominator)
 }
 
 // newLn returns `$ln` operator.
