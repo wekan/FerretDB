@@ -263,3 +263,98 @@ func decimalLog(number, base any) (types.Decimal128, error) {
 	}
 	return primitive.ParseDecimal128(logarithm.String())
 }
+
+func decimalPower(first, second any) (types.Decimal128, error) {
+	base, err := decimalOperand(first)
+	if err != nil {
+		return types.Decimal128{}, err
+	}
+	exponent, err := decimalOperand(second)
+	if err != nil {
+		return types.Decimal128{}, err
+	}
+	if base.IsZero() && exponent.Sign() < 0 {
+		return types.Decimal128{}, handlererrors.NewCommandErrorMsg(28764, "$pow cannot take a base of 0 and a negative exponent")
+	}
+
+	var reduced, magnitude apd.Decimal
+	reduced.Reduce(exponent)
+	magnitude.Abs(base)
+	integral := reduced.Form == apd.Finite && reduced.Exponent >= 0
+	odd := integral && reduced.Exponent == 0 && reduced.Coeff.Bit(0) == 1
+	negative := base.Negative && odd
+	one := apd.New(1, 0)
+	result := new(apd.Decimal)
+	switch {
+	case exponent.IsZero() || base.Cmp(one) == 0:
+		result.Set(one)
+	case base.Form == apd.NaN || exponent.Form == apd.NaN:
+		result.Form = apd.NaN
+	case exponent.Form == apd.Infinite:
+		if magnitude.Cmp(one) == 0 {
+			result.Set(one)
+		} else if (magnitude.Cmp(one) > 0) != exponent.Negative {
+			result.Form = apd.Infinite
+		}
+	case base.Form == apd.Infinite:
+		if !exponent.Negative {
+			result.Form = apd.Infinite
+		}
+	case base.IsZero():
+		// The zero result is normalized below.
+	case base.Negative && !integral:
+		result.Form = apd.NaN
+	case magnitude.Cmp(one) == 0:
+		result.Set(one)
+	case integral && int64(reduced.Exponent)+reduced.NumDigits() > 40:
+		// No Decimal128 value other than ±1 is close enough to ±1 for
+		// an integral exponent this large to produce a finite nonzero result.
+		if (magnitude.Cmp(one) > 0) != exponent.Negative {
+			result.Form = apd.Infinite
+		}
+	default:
+		if err := finiteDecimalPower(result, &magnitude, &reduced, integral); err != nil {
+			return types.Decimal128{}, handlererrors.NewCommandErrorMsg(2, err.Error())
+		}
+	}
+	result.Negative = negative && result.Form != apd.NaN
+	// MongoDB normalizes powers by adding the zero with the smallest
+	// Decimal128 exponent, filling available precision and clearing -0.
+	if _, err := decimalContext.Add(result, result, apd.New(0, primitive.MinDecimal128Exp)); err != nil {
+		return types.Decimal128{}, handlererrors.NewCommandErrorMsg(2, err.Error())
+	}
+	return primitive.ParseDecimal128(result.String())
+}
+
+func finiteDecimalPower(result, base, exponent *apd.Decimal, integral bool) error {
+	// Guard digits cover repeated multiplication and cancellation when the
+	// base is near one. Use wider exponent bounds for intermediate results.
+	ctx := decimalContext.WithPrecision(80)
+	ctx.MinExponent, ctx.MaxExponent = -10000, 10000
+	d := apd.MakeErrDecimal(ctx)
+	if !integral {
+		d.Ln(result, base)
+		d.Mul(result, result, exponent)
+		d.Exp(result, result)
+		return d.Err()
+	}
+	digits := exponent.Coeff.MathBigInt()
+	if exponent.Exponent > 0 {
+		digits.Mul(digits, new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(exponent.Exponent)), nil))
+	}
+	var factor apd.Decimal
+	factor.Set(base)
+	if exponent.Negative {
+		d.Quo(&factor, apd.New(1, 0), &factor)
+	}
+	result.SetInt64(1)
+	for i, bits := 0, digits.BitLen(); i < bits; i++ {
+		if digits.Bit(i) != 0 {
+			d.Mul(result, result, &factor)
+		}
+		if i+1 < bits {
+			d.Mul(&factor, &factor, &factor)
+		}
+	}
+	return d.Err()
+}

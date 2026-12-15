@@ -427,13 +427,19 @@ func (o *powOp) Process(doc *types.Document) (any, error) {
 		return types.Null, nil
 	}
 
-	if !numberValue(number) {
+	_, decimalBase := number.(types.Decimal128)
+	_, decimalExponent := exponent.(types.Decimal128)
+	if !decimalBase && !numberValue(number) {
 		return nil, handlererrors.NewCommandErrorMsg(28762,
 			fmt.Sprintf("$pow's base must be numeric, not %s", handlerparams.AliasFromType(number)))
 	}
-	if !numberValue(exponent) {
+	if !decimalExponent && !numberValue(exponent) {
 		return nil, handlererrors.NewCommandErrorMsg(28763,
 			fmt.Sprintf("$pow's exponent must be numeric, not %s", handlerparams.AliasFromType(exponent)))
+	}
+
+	if decimalBase || decimalExponent {
+		return decimalPower(number, exponent)
 	}
 
 	baseDouble, exponentDouble := toFloat64(number), toFloat64(exponent)

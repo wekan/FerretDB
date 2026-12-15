@@ -978,3 +978,69 @@ func TestAggregateDecimalTranscendentals(t *testing.T) {
 		})
 	}
 }
+
+// TestAggregateDecimalPower verifies Decimal128 power promotion and special values.
+func TestAggregateDecimalPower(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	decimal := func(s string) primitive.Decimal128 {
+		d, err := primitive.ParseDecimal128(s)
+		require.NoError(t, err)
+		return d
+	}
+	_, err := collection.InsertOne(ctx, bson.D{{"_id", "doc"}, {"two", decimal("2.00")}})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name           string
+		base, exponent any
+		want           string
+		alternate      string
+		code           int32
+	}{
+		{name: "Integer", base: "$two", exponent: int32(3), want: "8.000000000000000000000000000000000"},
+		{name: "NegativeInteger", base: decimal("-2"), exponent: decimal("-3"), want: "-0.1250000000000000000000000000000000"},
+		{name: "Fractional", base: int32(2), exponent: decimal("0.5"), want: "1.414213562373095048801688724209698"},
+		{name: "NegativeFractional", base: decimal("-2"), exponent: decimal("0.5"), want: "NaN"},
+		{name: "ZeroToNegative", base: decimal("-0"), exponent: int32(-1), code: 28764},
+		{name: "ZeroToZero", base: decimal("0"), exponent: decimal("0"), want: "1.000000000000000000000000000000000"},
+		{name: "NaNToZero", base: decimal("NaN"), exponent: decimal("0"), want: "1.000000000000000000000000000000000"},
+		{name: "OneToNaN", base: decimal("1"), exponent: decimal("NaN"), want: "1.000000000000000000000000000000000"},
+		{name: "NegativeZero", base: decimal("-0.00"), exponent: int32(3), want: "0E-6176"},
+		{name: "NegativeInfinityFractional", base: decimal("-Infinity"), exponent: decimal("0.5"), want: "Infinity"},
+		{name: "NegativeInfinityOdd", base: decimal("-Infinity"), exponent: int32(3), want: "-Infinity"},
+		{name: "NegativeOneInfinity", base: decimal("-1"), exponent: decimal("Infinity"), want: "1.000000000000000000000000000000000"},
+		{name: "Overflow", base: decimal("2"), exponent: decimal("1E+100"), want: "Infinity"},
+		{name: "Underflow", base: decimal("2"), exponent: decimal("-1E+100"), want: "0E-6176"},
+		{name: "CloseToOne", base: decimal("1.000000000000000000000000000000001"), exponent: decimal("1E+30"), want: "1.001000500166708341668055753993058"},
+		{
+			name: "TinyBase", base: decimal("1E-6176"), exponent: decimal("0.5"),
+			want: "1.000000000000000000000000000000000E-3088", alternate: "9.999999999999999999999999999999999E-3089",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cursor, err := collection.Aggregate(ctx, bson.A{
+				bson.D{{"$project", bson.D{{"_id", 0}, {"result", bson.D{{"$pow", bson.A{tc.base, tc.exponent}}}}}}},
+			})
+			var res []bson.D
+			if err == nil {
+				err = cursor.All(ctx, &res)
+			}
+			if tc.code != 0 {
+				var cmdErr mongo.CommandError
+				require.ErrorAs(t, err, &cmdErr)
+				require.Equal(t, tc.code, cmdErr.Code)
+				return
+			}
+			require.NoError(t, err)
+			if tc.alternate != "" {
+				// MongoDB 8.0 returns the adjacent representable value for this power.
+				require.Contains(t, [][]bson.D{
+					{{{"result", decimal(tc.want)}}},
+					{{{"result", decimal(tc.alternate)}}},
+				}, res)
+			} else {
+				require.Equal(t, []bson.D{{{"result", decimal(tc.want)}}}, res)
+			}
+		})
+	}
+}

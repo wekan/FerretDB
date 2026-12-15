@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Preserve Decimal128 results in `$pow`.**
+  Supports mixed decimal and non-decimal operands, integral and
+  fractional exponents, and special values.
+  by @xet7. Thanks to xet7.
+
 - **Preserve Decimal128 in square roots, exponentials, and logarithms.**
   `$sqrt`, `$exp`, `$ln`, `$log10`, and `$log` use decimal
   arithmetic for decimal inputs and validate their mathematical domains.
