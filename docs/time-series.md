@@ -70,6 +70,13 @@ the same fields under `storageStats.timeseries`. The average uses SQLite
 measurement bytes and counts shared metadata once per bucket. To count
 measurements, use `countDocuments({})` on the logical collection.
 
+After the first successful write, both statistics forms also report
+`numBucketInserts`, `numBucketUpdates`, `numCommits`,
+`numMeasurementsCommitted`, and `avgNumMeasurementsPerCommit`.
+Each successful insert batch counts one commit per affected bucket. SQLite
+persists these counters across restarts. They track writes made after the
+feature is enabled, and deleting measurements preserves the totals.
+
 ## Secondary indexes
 
 SQLite time-series collections support ascending, descending, and 2dsphere

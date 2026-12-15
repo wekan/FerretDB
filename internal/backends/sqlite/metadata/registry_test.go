@@ -408,6 +408,9 @@ func TestTimeSeriesBucketCatalogLifecycle(t *testing.T) {
 		q := fmt.Sprintf("INSERT INTO %s (%s) VALUES (jsonb(?)), (jsonb(?)), (jsonb(?))", table, DefaultColumn)
 		_, err = db.ExecContext(ctx, q, `{"$s":{"p":{"t":{"t":"date"},"sensor":{"t":"string"}}},"t":1000,"sensor":"legacy"}`, `{"$s":{"p":{"t":{"t":"date"},"sensor":{"t":"string"}}},"t":2000,"sensor":"legacy"}`, `{"$s":{"p":{"t":{"t":"date"},"sensor":{"t":"string"}}},"t":3000,"sensor":"legacy"}`)
 		require.NoError(t, err)
+		require.NoError(t, db.InTransaction(ctx, func(tx *fsql.Tx) error {
+			return RecordTimeSeriesInserts(ctx, tx, tableName, 0)
+		}))
 		// Simulate the old trigger and its catalog, which charged each row for metadata.
 		_, err = db.ExecContext(ctx, "DROP TRIGGER "+journalIdentifier(tableName+timeSeriesBucketAssign))
 		require.NoError(t, err)
@@ -444,6 +447,11 @@ func TestTimeSeriesBucketCatalogLifecycle(t *testing.T) {
 	var fieldType string
 	require.NoError(t, db.QueryRowContext(ctx, "SELECT value FROM "+catalog+", json_each(schema)").Scan(&fieldType))
 	require.Equal(t, "date", fieldType)
+	stats, err := r.TimeSeriesStats(ctx, dbName, name)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, stats.Inserts)
+	require.Zero(t, stats.Updates)
+	require.EqualValues(t, 3, stats.MeasurementsCommitted)
 
 	_, err = db.ExecContext(ctx, fmt.Sprintf("DELETE FROM %s WHERE %s = 1", table, RecordIDColumn))
 	require.NoError(t, err)
@@ -465,6 +473,7 @@ func TestTimeSeriesBucketCatalogLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, dropped)
 	require.ErrorContains(t, db.QueryRowContext(ctx, "SELECT count(*) FROM "+catalog).Scan(&count), "no such table")
+	require.ErrorContains(t, db.QueryRowContext(ctx, "SELECT count(*) FROM "+timeSeriesBucketCounters(tableName)).Scan(&count), "no such table")
 }
 
 func TestDiscoverCommittedDatabaseFiles(t *testing.T) {

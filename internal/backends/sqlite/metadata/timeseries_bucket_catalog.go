@@ -27,6 +27,43 @@ func timeSeriesBucketCatalog(table string) string {
 	return journalIdentifier(table + "__ferretdb_bucket_catalog")
 }
 
+const timeSeriesCounterSuffix = "__ferretdb_bucket_counters"
+
+func timeSeriesBucketCounters(table string) string {
+	return journalIdentifier(table + timeSeriesCounterSuffix)
+}
+
+func ensureTimeSeriesBucketCounters(ctx context.Context, tx *fsql.Tx, table string) error {
+	_, err := tx.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS "+timeSeriesBucketCounters(table)+` (
+		id INTEGER PRIMARY KEY CHECK (id = 1), inserts INTEGER NOT NULL,
+		updates INTEGER NOT NULL, measurements INTEGER NOT NULL
+	) STRICT`)
+	return err
+}
+
+// TimeSeriesInsertWatermark records the last live measurement before a batch.
+func TimeSeriesInsertWatermark(ctx context.Context, tx *fsql.Tx, table string) (int64, error) {
+	q := fmt.Sprintf("SELECT COALESCE(max(%s), 0) FROM %s", RecordIDColumn, journalIdentifier(table))
+	var watermark int64
+	err := tx.QueryRowContext(ctx, q).Scan(&watermark)
+	return watermark, err
+}
+
+// RecordTimeSeriesInserts counts one commit per touched bucket. It shares the
+// measurements' transaction, so retrying a rolled-back batch counts it once.
+func RecordTimeSeriesInserts(ctx context.Context, tx *fsql.Tx, table string, watermark int64) error {
+	q := fmt.Sprintf(`INSERT INTO %[1]s (id, inserts, updates, measurements)
+		SELECT 1, count(DISTINCT CASE WHEN %[2]s > ?1 THEN %[2]s END),
+			count(DISTINCT CASE WHEN %[2]s <= ?1 THEN %[2]s END), count(*)
+		FROM %[3]s WHERE %[4]s > ?1 AND %[2]s IS NOT NULL
+		HAVING count(*) > 0
+		ON CONFLICT(id) DO UPDATE SET inserts = inserts + excluded.inserts,
+			updates = updates + excluded.updates, measurements = measurements + excluded.measurements`,
+		timeSeriesBucketCounters(table), timeSeriesBucketID, journalIdentifier(table), RecordIDColumn)
+	_, err := tx.ExecContext(ctx, q, watermark)
+	return err
+}
+
 // measurementBytes excludes the metadata value and its SJSON schema entry
 // so repeated metadata is not charged to every measurement in the bucket.
 func (keys timeSeriesBucketKeys) measurementBytes(column string) string {
@@ -184,10 +221,15 @@ func (r *Registry) TimeSeriesStats(ctx context.Context, dbName, name string) (*b
 			WHERE m.%s = b.id LIMIT 1
 		), 0)`, value, keys.measurementBytes(value), journalIdentifier(c.TableName), timeSeriesBucketID)
 	}
-	q := fmt.Sprintf("SELECT count(*), COALESCE(CAST(avg(%s) AS INTEGER), 0) FROM %s AS b",
-		bucketBytes, timeSeriesBucketCatalog(c.TableName))
+	q := fmt.Sprintf(`SELECT count(*), COALESCE(CAST(avg(%[1]s) AS INTEGER), 0),
+		COALESCE((SELECT inserts FROM %[3]s WHERE id = 1), 0),
+		COALESCE((SELECT updates FROM %[3]s WHERE id = 1), 0),
+		COALESCE((SELECT measurements FROM %[3]s WHERE id = 1), 0)
+		FROM %[2]s AS b`, bucketBytes, timeSeriesBucketCatalog(c.TableName), timeSeriesBucketCounters(c.TableName))
 	var stats backends.TimeSeriesBucketStats
-	if err := db.QueryRowContext(ctx, q).Scan(&stats.Count, &stats.AverageSize); err != nil {
+	if err := db.QueryRowContext(ctx, q).Scan(
+		&stats.Count, &stats.AverageSize, &stats.Inserts, &stats.Updates, &stats.MeasurementsCommitted,
+	); err != nil {
 		return nil, err
 	}
 	return &stats, nil
@@ -207,8 +249,10 @@ func (r *Registry) timeSeriesBucketSource(ctx context.Context, dbName, name stri
 	}
 
 	var installed bool
-	if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name = ? AND type = 'trigger')",
-		c.TableName+timeSeriesBucketAssign).Scan(&installed); err != nil {
+	if err := db.QueryRowContext(ctx, `SELECT
+		EXISTS(SELECT 1 FROM sqlite_schema WHERE name = ? AND type = 'trigger') AND
+		EXISTS(SELECT 1 FROM sqlite_schema WHERE name = ? AND type = 'table')`,
+		c.TableName+timeSeriesBucketAssign, c.TableName+timeSeriesCounterSuffix).Scan(&installed); err != nil {
 		return nil, nil, err
 	}
 	if !installed {

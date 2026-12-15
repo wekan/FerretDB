@@ -534,7 +534,7 @@ func TestTimeSeriesBucketStorageStats(t *testing.T) {
 		{"create", name}, {"timeseries", bson.D{{"timeField", "t"}, {"metaField", "sensor"}}},
 	}).Err())
 
-	check := func(wantBuckets int64) {
+	check := func(wantBuckets, inserts, updates, measurements int64) {
 		t.Helper()
 		var commandStats bson.Raw
 		require.NoError(t, db.RunCommand(ctx, bson.D{{"collStats", name}}).Decode(&commandStats))
@@ -555,13 +555,24 @@ func TestTimeSeriesBucketStorageStats(t *testing.T) {
 			} else {
 				require.Zero(t, buckets.Lookup("avgBucketSize").Type)
 			}
+			if inserts+updates > 0 {
+				for name, want := range map[string]int64{
+					"numBucketInserts": inserts, "numBucketUpdates": updates,
+					"numMeasurementsCommitted": measurements, "numCommits": inserts + updates,
+					"avgNumMeasurementsPerCommit": measurements / (inserts + updates),
+				} {
+					value, err := buckets.LookupErr(name)
+					require.NoError(t, err, name)
+					require.Equal(t, want, value.AsInt64(), name)
+				}
+			}
 			require.Zero(t, stats.Lookup("count").Type)
 			require.Zero(t, stats.Lookup("avgObjSize").Type)
 		}
 		require.Equal(t, wantBuckets, stageStats[0].Lookup("count").AsInt64())
 	}
 
-	check(0)
+	check(0, 0, 0, 0)
 	start := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
 	_, err := collection.InsertMany(ctx, []any{
 		bson.D{{"t", start}, {"sensor", "A"}, {"reading", 1}},
@@ -569,10 +580,18 @@ func TestTimeSeriesBucketStorageStats(t *testing.T) {
 		bson.D{{"t", start}, {"sensor", "B"}, {"reading", 3}},
 	})
 	require.NoError(t, err)
-	check(2)
+	check(2, 2, 0, 3)
+	_, err = collection.InsertMany(ctx, []any{
+		bson.D{{"t", start.Add(2 * time.Second)}, {"sensor", "A"}, {"reading", 4}},
+		bson.D{{"t", start.Add(3 * time.Second)}, {"sensor", "A"}, {"reading", 5}},
+	})
+	require.NoError(t, err)
+	_, err = collection.InsertOne(ctx, bson.D{{"t", "invalid"}, {"sensor", "A"}})
+	require.Error(t, err)
+	check(2, 2, 1, 5)
 	_, err = collection.DeleteMany(ctx, bson.D{{"sensor", "A"}})
 	require.NoError(t, err)
-	check(1)
+	check(1, 2, 1, 5)
 }
 
 func TestTimeSeriesBucketSchemaRollover(t *testing.T) {

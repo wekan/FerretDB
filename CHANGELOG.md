@@ -25,6 +25,11 @@
 
 ### Added
 
+- **Report SQLite time-series bucket execution counters.** Count bucket inserts,
+  bucket updates, and committed measurements in `collStats` and `$collStats`.
+  Counter updates share the measurement transaction.
+  by @xet7. Thanks to xet7.
+
 - **Report SQLite time-series bucket statistics.** The `collStats` command
   and `$collStats` storage statistics report the bucket namespace, count,
   and average size.

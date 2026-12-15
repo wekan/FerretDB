@@ -92,7 +92,8 @@ newest push, and the platforms each test image publishes from its registry.
   fixed windows and named granularities. Bucket namespace reads and counts
   use the SQLite catalog, and the bucket control bounds include nested
   fields and array positions. SQLite also rolls over on incompatible BSON types
-  and reports basic bucket storage statistics. Add bucket execution counters.
+  and reports bucket storage and commit statistics. Add bucket closure,
+  reopening, and cache-related execution counters.
   Verify remaining index and query behavior against MongoDB, and extend support
   beyond SQLite.
 - **Multi-document transactions:** bind logical sessions to backend

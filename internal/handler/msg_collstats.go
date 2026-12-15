@@ -180,5 +180,13 @@ func timeSeriesStatsDocument(db, collection string, stats *backends.TimeSeriesBu
 	if stats.Count > 0 {
 		doc.Set("avgBucketSize", stats.AverageSize)
 	}
+	commits := stats.Inserts + stats.Updates
+	if commits > 0 {
+		doc.Set("numBucketInserts", stats.Inserts)
+		doc.Set("numBucketUpdates", stats.Updates)
+		doc.Set("numCommits", commits)
+		doc.Set("numMeasurementsCommitted", stats.MeasurementsCommitted)
+		doc.Set("avgNumMeasurementsPerCommit", stats.MeasurementsCommitted/commits)
+	}
 	return doc
 }

@@ -273,8 +273,14 @@ func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllPa
 	}
 
 	err = db.InTransaction(ctx, func(tx *fsql.Tx) error {
+		var watermark int64
 		if meta.TimeSeries() {
 			if err := metadata.EnsureTimeSeriesBucketAssignment(ctx, tx, meta.TableName, meta.Settings.TimeSeries); err != nil {
+				return err
+			}
+			var err error
+			watermark, err = metadata.TimeSeriesInsertWatermark(ctx, tx, meta.TableName)
+			if err != nil {
 				return err
 			}
 		}
@@ -304,6 +310,9 @@ func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllPa
 			}
 		}
 
+		if meta.TimeSeries() {
+			return metadata.RecordTimeSeriesInserts(ctx, tx, meta.TableName, watermark)
+		}
 		return nil
 	})
 	if err != nil {
