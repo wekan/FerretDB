@@ -58,6 +58,11 @@ func ValidateStageVariables(stage *types.Document, scope map[string]bool) error 
 		_, err := bindPipelineStage(stage, func(value any) (any, error) {
 			return value, operators.ValidateExpressionVariables(value, scope)
 		}, pipelineBindOptions{})
+		var cmdErr *handlererrors.CommandError
+		if name == "$project" && errors.As(err, &cmdErr) && cmdErr.Code() == handlererrors.ErrFailedToParse {
+			return handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrFailedToParse,
+				"Invalid $project :: caused by :: "+cmdErr.Err().Error(), "$project (stage)")
+		}
 		return err
 	}
 }

@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Validate aggregation variable scopes before constant folding. Undefined
+  references are rejected in empty pipelines and nested lookup, facet,
+  and union pipelines.
+
 - Support MongoDB 8.3's zero-based `$$IDX` and `arrayIndexAs` bindings
   in `$map`, `$filter`, and `$reduce`. Support `as` and `valueAs` in
   `$reduce` and preserve lexical scope in nested expressions.

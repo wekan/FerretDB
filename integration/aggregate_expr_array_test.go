@@ -591,3 +591,49 @@ func TestAggregateArrayIterationIndexes(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateVariableScope(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	project := func(expr any) bson.M {
+		return bson.M{"$project": bson.M{"result": expr}}
+	}
+	for name, stage := range map[string]bson.M{
+		"AfterEmptyMatch":    project("$$outside"),
+		"UnchosenBranch":     project(bson.M{"$cond": bson.A{true, 1, "$$outside"}}),
+		"EmptyMap":           project(bson.M{"$map": bson.M{"input": bson.A{}, "in": "$$outside"}}),
+		"MapIndexInOwnInput": project(bson.M{"$map": bson.M{"input": "$$IDX", "in": "$$this"}}),
+		"FacetBranch":        {"$facet": bson.M{"branch": bson.A{project("$$outside")}}},
+		"LookupBinding": {"$lookup": bson.M{
+			"from": collection.Name(), "let": bson.M{"local": "$$outside"}, "as": "joined", "pipeline": bson.A{},
+		}},
+		"LookupPipeline": {"$lookup": bson.M{
+			"from": collection.Name(), "let": bson.M{"local": "$_id"}, "as": "joined", "pipeline": bson.A{project("$$outside")},
+		}},
+		"UnionPipeline": {"$unionWith": bson.M{"coll": collection.Name(), "pipeline": bson.A{project("$$outside")}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := collection.Aggregate(ctx, bson.A{
+				bson.M{"$match": bson.M{"_id": "missing"}},
+				stage,
+			})
+			var cmdErr mongo.CommandError
+			require.ErrorAs(t, err, &cmdErr)
+			require.EqualValues(t, 17276, cmdErr.Code)
+		})
+	}
+
+	t.Run("LiteralAndOuterScope", func(t *testing.T) {
+		cursor, err := collection.Aggregate(ctx, bson.A{
+			bson.M{"$match": bson.M{"_id": "missing"}},
+			bson.M{"$lookup": bson.M{
+				"from": collection.Name(), "let": bson.M{"local": "$_id"}, "as": "joined",
+				"pipeline": bson.A{project(bson.A{"$$local", bson.M{"$literal": "$$outside"}})},
+			}},
+		})
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cursor.All(ctx, &rows))
+		require.Empty(t, rows)
+	})
+}

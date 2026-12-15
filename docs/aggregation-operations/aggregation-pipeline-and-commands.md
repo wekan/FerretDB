@@ -57,7 +57,9 @@ depends on the input document and is evaluated only for matching documents.
 Local variables introduced by `$let`, `$map`, `$filter`, and `$reduce`
 are available in their expression bodies. Inputs and initializers can refer
 to variables from an enclosing expression. For example, a `$map` alias
-introduced by `as: 'item'` is available as `$$item` in `in`.
+introduced by `as: 'item'` is available as `$$item` in `in`. Aggregation
+validates references before reading documents, including in unused
+expression branches and nested lookup, facet, and union pipelines.
 
 The `find` command also accepts `let` bindings shared by its filter and
 projection. The bindings are evaluated once before any document is read

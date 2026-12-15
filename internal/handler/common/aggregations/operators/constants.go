@@ -298,16 +298,21 @@ func replaceConstantReferences(expr any, variables, input *types.Document, defer
 			}
 		}
 
-		replacement := types.MakeDocument(value.Len())
-		for _, key := range value.Keys() {
-			inner := must.NotFail(value.Get(key))
+		pairs := make([]any, 0, 2*value.Len())
+		iter := value.Iterator()
+		defer iter.Close()
+		for range value.Len() {
+			key, inner, err := iter.Next()
+			if err != nil {
+				return nil, err
+			}
 			bound, err := replaceConstantReferences(inner, variables, input, deferred, constant)
 			if err != nil {
 				return nil, err
 			}
-			replacement.Set(key, bound)
+			pairs = append(pairs, key, bound)
 		}
-		return replacement, nil
+		return types.NewDocument(pairs...)
 
 	case *types.Array:
 		replacement := types.MakeArray(value.Len())

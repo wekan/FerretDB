@@ -197,6 +197,29 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 			return nil, err
 		}
 	}
+	var bindings *types.Document
+	if document.Has("let") {
+		bindings, err = common.GetRequiredParam[*types.Document](document, "let")
+		if err != nil {
+			return nil, err
+		}
+	}
+	vars, err := operators.ConstantBindings(bindings)
+	if err != nil {
+		return nil, err
+	}
+	// Validate lexical scopes before folding can remove an unreachable branch.
+	scope := map[string]bool{"NOW": true, "CLUSTER_TIME": true, "SEARCH_META": true, "USER_ROLES": true}
+	for _, name := range vars.Keys() {
+		scope[name] = true
+	}
+	for _, entry := range aggregationStages {
+		if stage, ok := entry.(*types.Document); ok {
+			if err := stages.ValidateStageVariables(stage, scope); err != nil {
+				return nil, err
+			}
+		}
+	}
 	if err := stages.FoldPipelineConstants(aggregationStages); err != nil {
 		return nil, err
 	}
@@ -208,17 +231,6 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 		diagnosticSource = first != nil && (first.Has("$listLocalSessions") || first.Has("$currentOp"))
 	}
 	documentsExpr, err := stages.CollectionlessSource(aggregationStages, !collectionLevel && !watching && !diagnosticSource)
-	if err != nil {
-		return nil, err
-	}
-	var bindings *types.Document
-	if document.Has("let") {
-		bindings, err = common.GetRequiredParam[*types.Document](document, "let")
-		if err != nil {
-			return nil, err
-		}
-	}
-	vars, err := operators.ConstantBindings(bindings)
 	if err != nil {
 		return nil, err
 	}
