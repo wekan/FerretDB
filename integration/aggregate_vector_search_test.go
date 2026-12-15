@@ -82,3 +82,60 @@ func TestAggregateVectorSearchMetadata(t *testing.T) {
 		require.ErrorContains(t, err, "queryVector must be a non-zero array or BSON vector")
 	}
 }
+
+func TestAggregateVectorSimilarityExpressions(t *testing.T) {
+	t.Parallel()
+	ctx, coll := setup.Setup(t)
+	_, err := coll.InsertOne(ctx, bson.M{
+		"_id": "vectors", "a": bson.A{int32(3), int32(4)}, "b": bson.A{int32(0), int32(4)},
+		"binary": primitive.Binary{Subtype: 9, Data: []byte{0x03, 0, 0, 4}},
+		"zero":   bson.A{int32(0), int32(0)}, "null": nil,
+	})
+	require.NoError(t, err)
+
+	expr := func(name string, a, b any, score bool) bson.M {
+		if score {
+			return bson.M{name: bson.M{"vectors": bson.A{a, b}, "score": true}}
+		}
+		return bson.M{name: bson.A{a, b}}
+	}
+	project := bson.M{
+		"_id":           0,
+		"cosine":        expr("$similarityCosine", "$a", "$b", false),
+		"cosineScore":   expr("$similarityCosine", "$a", "$b", true),
+		"dot":           expr("$similarityDotProduct", "$a", "$b", false),
+		"dotScore":      expr("$similarityDotProduct", "$a", "$b", true),
+		"distance":      expr("$similarityEuclidean", "$a", "$b", false),
+		"distanceScore": expr("$similarityEuclidean", "$a", "$b", true),
+		"binaryDot":     expr("$similarityDotProduct", "$binary", "$a", false),
+		"zeroCosine":    expr("$similarityCosine", "$a", "$zero", false),
+		"missing":       expr("$similarityCosine", "$missing", "$a", false),
+		"null":          expr("$similarityEuclidean", "$a", "$null", false),
+	}
+	cursor, err := coll.Aggregate(ctx, []bson.M{{"$project": project}})
+	require.NoError(t, err)
+	var docs []bson.M
+	require.NoError(t, cursor.All(ctx, &docs))
+	require.Len(t, docs, 1)
+	result := docs[0]
+	for key, expected := range map[string]float64{
+		"cosine": 0.8, "cosineScore": 0.9, "dot": 16, "dotScore": 8.5,
+		"distance": 3, "distanceScore": 0.25, "binaryDot": 16, "zeroCosine": 0,
+	} {
+		require.InDelta(t, expected, result[key], 1e-12, key)
+	}
+	for _, key := range []string{"missing", "null"} {
+		require.Contains(t, result, key)
+		require.Nil(t, result[key])
+	}
+
+	for _, invalid := range []bson.M{
+		expr("$similarityCosine", "$a", bson.A{int32(1)}, false),
+		expr("$similarityDotProduct", "$a", bson.A{int32(1), "x"}, false),
+		expr("$similarityEuclidean", "$a", primitive.Binary{Subtype: 9, Data: []byte{0x27, 0, 1}}, false),
+		{"$similarityCosine": bson.M{"vectors": bson.A{"$a", "$b"}, "score": "yes"}},
+	} {
+		_, err := coll.Aggregate(ctx, []bson.M{{"$project": bson.M{"bad": invalid}}})
+		require.Error(t, err)
+	}
+}

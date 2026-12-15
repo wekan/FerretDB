@@ -44,6 +44,33 @@ An approximate request with `numCandidates` also uses exact ranking. The optiona
 `index` field is accepted for query compatibility and has no effect on ranking.
 Search index management and additional similarity metrics remain pending.
 
+### Comparing vector pairs in aggregation
+
+Use `$similarityCosine`, `$similarityDotProduct`, or `$similarityEuclidean`
+to compare two expressions directly. They accept equal-length numeric arrays
+and BSON vectors up to 4,096 dimensions. A missing or null operand returns
+`null`.
+
+```javascript
+db.items.aggregate([
+  {
+    $project: {
+      similarity: { $similarityCosine: ["$embedding", "$reference"] },
+      distanceScore: {
+        $similarityEuclidean: { vectors: ["$embedding", "$reference"], score: true }
+      }
+    }
+  }
+])
+```
+
+By default, the expressions return raw cosine similarity, dot product, or
+Euclidean distance. Use `score: true` to return `(1 + value) / 2` for cosine and
+dot product or `1 / (1 + distance)` for Euclidean distance. A dot-product score
+can fall outside 0 to 1 if the vectors have magnitudes greater than one.
+These expressions work without a search index.
+[MongoDB similarity expression reference](https://www.mongodb.com/docs/manual/reference/operator/aggregation/similaritycosine/)
+
 ## Tenant-scoped search in Meteor 3
 
 For a shared collection on a FerretDB storage backend, store a `tenantId` on

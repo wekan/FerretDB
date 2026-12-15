@@ -25,9 +25,10 @@ newest push, and the platforms each test image publishes from its registry.
 - **Multi-document transactions:** bind logical sessions to backend
   transactions. Cover commit, abort, isolation, retries and failure recovery
   on the storage backends.
-- **Indexed vector search:** add search index management, additional
-  similarity metrics and approximate nearest-neighbor execution. Verify
-  index lifecycle and ranking across backends.
+- **Indexed vector search:** add search index management, use the shared
+  dot product and Euclidean metrics for index-backed ranking, and implement
+  approximate nearest-neighbor execution. Verify index lifecycle and
+  ranking across backends.
 - **Replica sets and sharding:** implement actual multi-node topology,
   replication, elections and failover, then shard routing and distribution
   with integration tests for node and network failures.

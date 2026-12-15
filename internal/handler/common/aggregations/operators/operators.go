@@ -31,6 +31,7 @@ import (
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
 	"github.com/FerretDB/FerretDB/internal/util/lazyerrors"
 	"github.com/FerretDB/FerretDB/internal/util/must"
+	"github.com/FerretDB/FerretDB/internal/vector"
 )
 
 // aggregationIndex returns the smallest BSON integer type that can represent a
@@ -157,6 +158,10 @@ func NewOperator(doc *types.Document) (Operator, error) {
 
 // Operators maps all standard aggregation operators.
 var Operators = map[string]newOperatorFunc{
+	"$similarityCosine":     newSimilarity("$similarityCosine", vector.Cosine, normalizedDotScore),
+	"$similarityDotProduct": newSimilarity("$similarityDotProduct", vector.DotProduct, normalizedDotScore),
+	"$similarityEuclidean":  newSimilarity("$similarityEuclidean", vector.Euclidean, normalizedEuclideanScore),
+
 	// sorted alphabetically
 	"$abs":              newAbs,
 	"$acos":             newAcos,
