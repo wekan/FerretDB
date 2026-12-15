@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Validate index collation documents before storing locale metadata.
+  Verify that hashed index creation accepts explicit binary collation.
+
 - Accept explicit binary collation on collection creation. Validate and
   normalize binary collation on new indexes to the implicit default.
 

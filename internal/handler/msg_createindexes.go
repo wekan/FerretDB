@@ -567,16 +567,16 @@ func processIndex(command string, indexDoc *types.Document) (*backends.IndexInfo
 					command,
 				)
 			}
-			locale, _ := collation.Get("locale")
-			if locale == "simple" {
-				// Explicit binary collation uses the existing index ordering
-				// and is omitted from listIndexes, as on MongoDB.
-				if _, err := parseCollationValue(command, collation); err != nil {
-					return nil, err
-				}
-			} else {
-				// Preserve locale metadata for listIndexes and merge explain.
-				index.Collation = collation
+			if collation.Len() == 0 {
+				return nil, handlererrors.NewCommandErrorMsgWithArgument(
+					handlererrors.ErrBadValue, "'collation' cannot be empty", command)
+			}
+			// Binary collation uses the existing index ordering and is omitted
+			// from listIndexes. Preserve locale metadata for merge explain.
+			var err error
+			index.Collation, err = parseCollationValue(command, collation)
+			if err != nil {
+				return nil, err
 			}
 
 		case "partialFilterExpression":

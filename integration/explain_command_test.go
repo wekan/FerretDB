@@ -1947,3 +1947,32 @@ func TestCreateSimpleCollation(t *testing.T) {
 		require.Equal(t, int32(2), cmdErr.Code)
 	}
 }
+
+func TestCreateIndexCollationValidation(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	for _, tc := range []struct {
+		name      string
+		direction any
+		collation bson.D
+		code      int32
+	}{
+		{"Empty", 1, bson.D{}, 2},
+		{"MissingLocale", 1, bson.D{{"strength", 1}}, 40414},
+		{"InvalidLocale", 1, bson.D{{"locale", "not_a_locale"}}, 2},
+		{"InvalidStrength", 1, bson.D{{"locale", "en"}, {"strength", 7}}, 2},
+		{"HashedSimple", "hashed", bson.D{{"locale", "simple"}}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := bson.D{{"name", tc.name}, {"key", bson.D{{tc.name, tc.direction}}}, {"collation", tc.collation}}
+			err := collection.Database().RunCommand(ctx, bson.D{{"createIndexes", collection.Name()}, {"indexes", bson.A{spec}}}).Err()
+			if tc.code == 0 {
+				require.NoError(t, err)
+				return
+			}
+			var cmdErr mongo.CommandError
+			require.ErrorAs(t, err, &cmdErr)
+			require.Equal(t, tc.code, cmdErr.Code)
+		})
+	}
+}
