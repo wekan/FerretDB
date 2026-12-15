@@ -26,8 +26,9 @@ import (
 //
 // Zero value is a valid empty array.
 type Array struct {
-	s      []any
-	frozen bool
+	s                []any
+	frozen           bool
+	aggregationOrder []int
 }
 
 // MakeArray creates an empty array with set capacity.

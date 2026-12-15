@@ -481,7 +481,7 @@ before any document matches.
 | `$hour`                   | ✅     | Supported |
 | `$ifNull`                 | ✅     | Added in FerretDB v1 |
 | `$in`                     | ✅     | Supported |
-| `$indexOfArray`           | ✅     | Supported |
+| `$indexOfArray`           | ✅     | Returns the first matching position within the requested bounds, or -1. Constant arrays in find and aggregation projections are indexed once for document-dependent searches. |
 | `$indexOfBytes`           | ✅     | Returns the first byte offset. The full match must fit in the requested byte range. Bounds must be nonnegative integral 32-bit values. |
 | `$indexOfCP`              | ✅     | Returns the first code-point offset. The exclusive end bound limits where a match may start. Bounds must be nonnegative integral 32-bit values. Returns error 40095 for a continuation byte at an input code-point boundary. |
 | `$integral`               | ✅️     | In `$setWindowFields` |

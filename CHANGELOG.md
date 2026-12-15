@@ -6,6 +6,13 @@
 
 ### Fixed
 
+- **Index constant arrays for `$indexOfArray`.** Prepare the array once
+  for a find or aggregation projection and use binary search for each
+  document-dependent lookup. Preserve original positions and choose the
+  first equal element inside the requested bounds, including duplicates.
+  Mixed numeric comparisons sort NaN before other numbers.
+  by @xet7. Thanks to xet7.
+
 - **Match MongoDB 8.0 trim behavior.** `$trim`, `$ltrim`, and `$rtrim`
   use MongoDB's default whitespace set, validate the argument object and
   custom character set, and trim custom characters by their original bytes.

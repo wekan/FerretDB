@@ -15,10 +15,13 @@
 package integration
 
 import (
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/mongo"
+	"go.mongodb.org/mongo-driver/mongo/options"
 
 	"github.com/FerretDB/FerretDB/integration/setup"
 )
@@ -311,4 +314,57 @@ func TestAggregateExprArray(t *testing.T) {
 			})
 		}
 	})
+}
+
+func TestAggregateIndexOfConstantArray(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	values := bson.A{
+		"first", int32(7), bson.A{1}, int64(7), math.NaN(),
+		bson.D{{"key", 8}}, int64(9007199254740993), float64(9007199254740992), nil,
+	}
+	for i, tc := range []struct {
+		needle           any
+		start, end, want int32
+	}{
+		{float64(7), 0, 9, 1},
+		{float64(7), 2, 9, 3},
+		{float64(7), 2, 3, -1},
+		{bson.A{float64(1)}, 0, 9, 2},
+		{math.NaN(), 0, 9, 4},
+		{bson.D{{"key", int64(8)}}, 0, 9, 5},
+		{int64(9007199254740993), 0, 9, 6},
+		{float64(9007199254740992), 0, 9, 7},
+		{nil, 0, 9, 8},
+		{"absent", 0, 9, -1},
+		{float64(7), 5, 2, -1},
+	} {
+		_, err := collection.InsertOne(ctx, bson.D{
+			{"_id", i}, {"values", values}, {"needle", tc.needle}, {"start", tc.start}, {"end", tc.end}, {"expected", tc.want},
+		})
+		require.NoError(t, err)
+	}
+
+	projection := bson.D{
+		{"_id", false}, {"expected", true},
+		{"indexed", bson.D{{"$indexOfArray", bson.A{values, "$needle", "$start", "$end"}}}},
+		{"dynamic", bson.D{{"$indexOfArray", bson.A{"$values", "$needle", "$start", "$end"}}}},
+	}
+	assertResults := func(cursor *mongo.Cursor, err error) {
+		t.Helper()
+		require.NoError(t, err)
+		var rows []struct {
+			Expected int32
+			Indexed  int32
+			Dynamic  int32
+		}
+		require.NoError(t, cursor.All(ctx, &rows))
+		require.Len(t, rows, 11)
+		for _, row := range rows {
+			require.Equal(t, row.Expected, row.Indexed)
+			require.Equal(t, row.Expected, row.Dynamic)
+		}
+	}
+	assertResults(collection.Aggregate(ctx, bson.A{bson.D{{"$project", projection}}}))
+	assertResults(collection.Find(ctx, bson.D{}, options.Find().SetProjection(projection)))
 }

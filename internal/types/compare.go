@@ -100,8 +100,14 @@ func compareScalars(v1, v2 any) CompareResult {
 	case float64:
 		switch v2 := v2.(type) {
 		case float64:
-			if math.IsNaN(v1) && math.IsNaN(v2) {
-				return Equal
+			if math.IsNaN(v1) {
+				if math.IsNaN(v2) {
+					return Equal
+				}
+				return Less
+			}
+			if math.IsNaN(v2) {
+				return Greater
 			}
 			return compareOrdered(v1, v2)
 		case int32:
@@ -252,6 +258,9 @@ func compareOrdered[T constraints.Ordered](a, b T) CompareResult {
 
 // compareNumbers compares BSON numbers.
 func compareNumbers(a float64, b int64) CompareResult {
+	if math.IsNaN(a) {
+		return Less
+	}
 	bigA := new(big.Float).SetFloat64(a).SetPrec(100000)
 	bigB := new(big.Float).SetInt64(b).SetPrec(100000)
 

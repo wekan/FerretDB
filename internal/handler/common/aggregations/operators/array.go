@@ -661,12 +661,7 @@ func (o *indexOfArray) Process(doc *types.Document) (any, error) {
 		return int32(-1), nil
 	}
 
-	for i := start; i < end; i++ {
-		if types.CompareForAggregation(must.NotFail(arr.Get(i)), search) == types.Equal {
-			return aggregationIndex(i), nil
-		}
-	}
-	return int32(-1), nil
+	return aggregationIndex(arr.FindEqualForAggregation(search, start, end)), nil
 }
 
 func indexOfBound(arg any, doc *types.Document, operator, name string) (int, error) {

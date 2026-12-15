@@ -408,7 +408,7 @@ func applyComputedProjection(path []string, expression any, source, projected *t
 	if err != nil {
 		return projectionExpressionError(err)
 	}
-	setComputedProjection(path, value, source, projected)
+	setComputedProjection(path, types.CopyValue(value), source, projected)
 	return nil
 }
 
@@ -550,9 +550,6 @@ func ProjectDocument(doc, projection, filter *types.Document, inclusion bool) (*
 
 // projectDocumentFields applies projection paths other than the exact _id field.
 func projectDocumentFields(doc *types.Document, projection, filter *types.Document, inclusion, nestedID bool) (*types.Document, error) {
-	projectionWithoutID := projection.DeepCopy()
-	projectionWithoutID.Remove("_id")
-
 	source := doc.DeepCopy()
 	if !nestedID {
 		source.Remove("_id")
@@ -574,7 +571,8 @@ func projectDocumentFields(doc *types.Document, projection, filter *types.Docume
 		expression any
 	}
 	var computed []computedField
-	iter := projectionWithoutID.Iterator()
+	// Reuse prepared expressions across rows. Copy values written to the result.
+	iter := projection.Iterator()
 	defer iter.Close()
 
 	for {
@@ -585,6 +583,10 @@ func projectDocumentFields(doc *types.Document, projection, filter *types.Docume
 
 		if err != nil {
 			return nil, lazyerrors.Error(err)
+		}
+
+		if key == "_id" {
+			continue
 		}
 
 		path, err := types.NewPathFromString(key)

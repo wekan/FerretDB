@@ -122,6 +122,14 @@ func isScalar(value any) bool {
 	return false
 }
 
+// CopyValue returns an independent copy of a BSON value, or nil for a missing value.
+func CopyValue(value any) any {
+	if value == nil {
+		return nil
+	}
+	return deepCopy(value)
+}
+
 // deepCopy returns a deep copy of the given value.
 func deepCopy(value any) any {
 	switch value := value.(type) {

@@ -322,9 +322,6 @@ func ProjectDocument(doc, projection *types.Document, inclusion bool) (*types.Do
 // projectDocumentWithoutID applies projection to the copy of the document and returns projected document.
 // It ignores _id field in the projection.
 func projectDocumentWithoutID(doc *types.Document, projection *types.Document, inclusion bool) (*types.Document, error) {
-	projectionWithoutID := projection.DeepCopy()
-	projectionWithoutID.Remove("_id")
-
 	docWithoutID := doc.DeepCopy()
 	docWithoutID.Remove("_id")
 
@@ -334,7 +331,8 @@ func projectDocumentWithoutID(doc *types.Document, projection *types.Document, i
 		projected = docWithoutID.DeepCopy()
 	}
 
-	iter := projectionWithoutID.Iterator()
+	// Reuse prepared expressions across rows. Copy values written to the result.
+	iter := projection.Iterator()
 	defer iter.Close()
 
 	for {
@@ -348,6 +346,10 @@ func projectDocumentWithoutID(doc *types.Document, projection *types.Document, i
 		}
 
 		// TODO https://github.com/FerretDB/FerretDB/issues/3127
+		if key == "_id" {
+			continue
+		}
+
 		path, err := types.NewPathFromString(key)
 		if err != nil {
 			return nil, lazyerrors.Error(err)
@@ -356,7 +358,7 @@ func projectDocumentWithoutID(doc *types.Document, projection *types.Document, i
 		switch value := value.(type) { // found in the projection
 		case *types.Document: // field: { $elemMatch: { field2: value }}
 			if !operators.IsOperator(value) {
-				projected.Set(key, value)
+				projected.Set(key, types.CopyValue(value))
 				break
 			}
 
@@ -369,7 +371,7 @@ func projectDocumentWithoutID(doc *types.Document, projection *types.Document, i
 				return nil, err
 			}
 			if v != nil {
-				projected.Set(key, v)
+				projected.Set(key, types.CopyValue(v))
 			}
 
 		case *types.Array, string:
@@ -378,12 +380,12 @@ func projectDocumentWithoutID(doc *types.Document, projection *types.Document, i
 				return nil, processOperatorError(err)
 			}
 			if computed != nil {
-				projected.Set(key, computed)
+				projected.Set(key, types.CopyValue(computed))
 			}
 
 		case types.Binary, types.ObjectID,
 			time.Time, types.NullType, types.Regex, types.Timestamp: // all these types are treated as new fields value
-			projected.Set(key, value)
+			projected.Set(key, types.CopyValue(value))
 
 		case bool: // field: bool
 			if inclusion {
@@ -651,7 +653,7 @@ func requiresProjectionInput(value any) bool {
 		case "$literal", "$const":
 			return false
 		case "$firstN", "$lastN", "$minN", "$maxN", "$top", "$topN", "$bottom", "$bottomN",
-			"$strLenBytes", "$strLenCP", "$replaceOne", "$replaceAll", "$indexOfBytes", "$indexOfCP", "$tsIncrement", "$tsSecond",
+			"$strLenBytes", "$strLenCP", "$replaceOne", "$replaceAll", "$indexOfArray", "$indexOfBytes", "$indexOfCP", "$tsIncrement", "$tsSecond",
 			"$substr", "$substrBytes", "$substrCP", "$strcasecmp", "$toLower", "$toUpper",
 			"$trim", "$ltrim", "$rtrim", "$setEquals", "$zip", "$sortArray", "$filter", "$map", "$reduce":
 			return true

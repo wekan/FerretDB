@@ -149,14 +149,15 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 			if input == nil || isNullValue(input) {
 				return constantReference(types.Null), true, nil
 			}
-			if _, ok := input.(*types.Array); !ok {
+			array, ok := input.(*types.Array)
+			if !ok {
 				return nil, false, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrIndexOfArrayConstantInput,
 					fmt.Sprintf("First operand of $indexOfArray must be an array. First argument is of type: %s",
 						handlerparams.AliasFromType(input)), "$indexOfArray")
 			}
 			// Cache the evaluated array in the expression while keeping the
 			// search value and bounds dependent on the input document.
-			must.NoError(operand.(*types.Array).Set(0, constantReference(input)))
+			must.NoError(operand.(*types.Array).Set(0, constantReference(array.PrepareAggregationLookup())))
 		}
 		return folded, false, nil
 	}
