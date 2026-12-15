@@ -52,6 +52,9 @@ func newCollection(r *metadata.Registry, dbName, name string) backends.Collectio
 
 // Query implements backends.Collection interface.
 func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*backends.QueryResult, error) {
+	if params.PlanStats != nil {
+		params.PlanStats.IndexesUsed = nil
+	}
 	p, err := c.r.DatabaseGetExisting(ctx, c.dbName)
 	if err != nil {
 		return nil, lazyerrors.Error(err)
@@ -80,13 +83,17 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 	}
 	read := p.QueryContext
 	var tx *fsql.Tx
-	if query.hashedIndex.Index != "" {
-		// Hold a shared catalog lock until the cursor closes. Dropping
-		// or replacing the index cannot publish a change during the read.
+	measurePlan := params.PlanStats != nil && c.r.ExplainFormat() == "JSON"
+	if query.hashedIndex.Index != "" || measurePlan {
+		// Keep planning and execution on one connection. Hashed reads also
+		// hold a shared catalog lock to guard their generated columns.
 		tx, err = p.BeginTransaction(ctx)
 		if err != nil {
 			return nil, err
 		}
+		read = tx.QueryContext
+	}
+	if query.hashedIndex.Index != "" {
 		current, err := metadata.LockCollectionIndexes(ctx, tx, c.dbName, meta.TableName, false)
 		if err != nil {
 			_ = tx.Rollback()
@@ -97,12 +104,17 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 		}) {
 			query, fallback = fallback, selectStatement{}
 		}
-		read = tx.QueryContext
 	}
 
-	rows, err := read(ctx, query.sql, query.args...)
+	execute := func(query selectStatement) (*fsql.Rows, error) {
+		if measurePlan {
+			params.PlanStats.IndexesUsed = readPlanIndexes(ctx, read, query, meta)
+		}
+		return read(ctx, query.sql, query.args...)
+	}
+	rows, err := execute(query)
 	if fallback.sql != "" && unknownColumn(err) {
-		rows, err = read(ctx, fallback.sql, fallback.args...)
+		rows, err = execute(fallback)
 	}
 	if err != nil {
 		if tx != nil {

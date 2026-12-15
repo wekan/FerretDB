@@ -24,6 +24,7 @@ import (
 
 	"golang.org/x/exp/maps"
 
+	"github.com/FerretDB/FerretDB/internal/backends/mysql/metadata"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/fsql"
 	"github.com/FerretDB/FerretDB/internal/util/lazyerrors"
@@ -34,9 +35,9 @@ import (
 func explainQuery(ctx context.Context, db *fsql.DB, query selectStatement, format string) (*types.Document, error) {
 	switch format {
 	case "row":
-		return explainRows(ctx, db, "EXPLAIN "+query.sql, query.args)
+		return explainRows(ctx, db.QueryContext, "EXPLAIN "+query.sql, query.args)
 	case "TREE":
-		return explainRows(ctx, db, "EXPLAIN FORMAT=TREE "+query.sql, query.args)
+		return explainRows(ctx, db.QueryContext, "EXPLAIN FORMAT=TREE "+query.sql, query.args)
 	}
 
 	var raw []byte
@@ -52,7 +53,7 @@ func explainQuery(ctx context.Context, db *fsql.DB, query selectStatement, forma
 	// MySQL's JSON v2 output can fold a unique lookup into a constant.
 	// The traditional output still exposes the key chosen by the optimizer.
 	if access, _ := plan.GetByPath(types.NewStaticPath("query_plan", "access_type")); access == "rows_fetched_before_execution" {
-		traditional, err := explainRows(ctx, db, "EXPLAIN FORMAT=TRADITIONAL "+query.sql, query.args)
+		traditional, err := explainRows(ctx, db.QueryContext, "EXPLAIN FORMAT=TRADITIONAL "+query.sql, query.args)
 		if err != nil {
 			return nil, err
 		}
@@ -61,8 +62,8 @@ func explainQuery(ctx context.Context, db *fsql.DB, query selectStatement, forma
 	return plan, nil
 }
 
-func explainRows(ctx context.Context, db *fsql.DB, query string, args []any) (*types.Document, error) {
-	rows, err := db.QueryContext(ctx, query, args...)
+func explainRows(ctx context.Context, read func(context.Context, string, ...any) (*fsql.Rows, error), query string, args []any) (*types.Document, error) {
+	rows, err := read(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -103,6 +104,48 @@ func explainRows(ctx context.Context, db *fsql.DB, query string, args []any) (*t
 		return nil, errors.New("no execution plan returned")
 	}
 	return types.NewDocument("rows", plan)
+}
+
+// readPlanIndexes reads selected keys from the statement's traditional EXPLAIN.
+func readPlanIndexes(ctx context.Context, read func(context.Context, string, ...any) (*fsql.Rows, error), query selectStatement, meta *metadata.Collection) []string {
+	plan, err := explainRows(ctx, read, "EXPLAIN FORMAT=TRADITIONAL "+query.sql, query.args)
+	if err != nil {
+		return nil
+	}
+	raw, _ := plan.Get("rows")
+	rows := raw.(*types.Array)
+	names := make(map[string]string, len(meta.Indexes))
+	for _, index := range meta.Indexes {
+		names[index.Index] = index.Name
+	}
+	var used []string
+	for i := 0; i < rows.Len(); i++ {
+		value, _ := rows.Get(i)
+		row := value.(*types.Document)
+		key, err := row.Get("key")
+		if err != nil {
+			continue
+		}
+		if used == nil {
+			used = make([]string, 0)
+		}
+		table, _ := row.Get("table")
+		physical, _ := key.(string)
+		if table != meta.TableName || physical == "" {
+			continue
+		}
+		keys := []string{physical}
+		if access, _ := row.Get("type"); access == "index_merge" {
+			keys = strings.Split(physical, ",")
+		}
+		for _, physical := range keys {
+			if name, ok := names[physical]; ok {
+				used = append(used, name)
+				delete(names, physical)
+			}
+		}
+	}
+	return used
 }
 
 func explainRowUsesIndex(columns []string, values []sql.NullString) bool {

@@ -495,11 +495,11 @@ func TestExplainSQLiteIndexesUsed(t *testing.T) {
 	}
 }
 
-// TestExplainPostgreSQLIndexesUsed checks registered names in PostgreSQL execution explains.
-func TestExplainPostgreSQLIndexesUsed(t *testing.T) {
+// TestExplainSQLIndexesUsed checks registered names in PostgreSQL and MySQL execution explains.
+func TestExplainSQLIndexesUsed(t *testing.T) {
 	t.Parallel()
-	if !setup.IsPostgreSQL(t) {
-		t.Skip("PostgreSQL execution plans")
+	if !setup.IsPostgreSQL(t) && !setup.IsMySQL(t) {
+		t.Skip("PostgreSQL and MySQL execution plans")
 	}
 	ctx, collection := setup.Setup(t)
 	docs := make([]any, 1024)

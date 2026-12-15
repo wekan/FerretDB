@@ -30,9 +30,9 @@ newest push, and the platforms each test image publishes from its registry.
 - **Explain parity:** add physical storage scan counters and candidate-plan
   statistics for `find`, `count`, and `distinct`. Execution modes report
   candidates delivered by storage, after backend pushdown, and registered
-  index names for executed SQLite and PostgreSQL document reads. Add index
-  usage reporting on the remaining backends. Add indexed
-  foreign reads for `$lookup` and report their index usage.
+  index names for executed SQLite, PostgreSQL, and MySQL document reads.
+  Extend index usage reporting to the remaining backends and MySQL-compatible
+  plan formats. Add indexed foreign reads for `$lookup` and report their index usage.
   Unfiltered prefetches report foreign document and collection scan counts
   once per lookup. Verify expanded inline source plans against later MongoDB
   versions and aggregation optimizations.

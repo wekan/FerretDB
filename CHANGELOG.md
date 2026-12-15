@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Report MySQL indexes used by `find`, `count`, and `distinct` explain.**
+  Execution explain reports registered index names from MySQL's selected
+  keys, including hashed indexes and constant primary lookups.
+  by @xet7. Thanks to xet7.
+
 - **Report PostgreSQL indexes used by `find`, `count`, and `distinct` explain.**
   Execution explain reports registered index names from PostgreSQL's plan
   for the executed read, including bitmap index scans.
