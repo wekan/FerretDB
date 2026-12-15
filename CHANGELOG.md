@@ -6,7 +6,9 @@
 
 - Match MongoDB Decimal128 fractional power rounding in tested extreme
   cases by rounding the leading exponential before applying its correction.
-  Cover large results, subnormal results, overflow, and underflow.
+  Cover large results, subnormal results, overflow, and underflow. Verify
+  exact rounding for the smallest positive Decimal128 input and for bases
+  immediately above and below one.
 
 - Preserve NaN signs and canonical payload bits during BSON double and
   Decimal128 conversions. Match MongoDB's handling of noncanonical

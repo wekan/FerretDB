@@ -17,8 +17,9 @@ newest push, and the platforms each test image publishes from its registry.
   documents. Verify folding and error timing for other string and numeric
   expressions and additional accumulator merge and window edge cases. Verify
   compound multikey sort behavior with collations and backend ordering.
-  Verify Decimal128 fractional power rounding for bases near one and
-  remaining subnormal cases. Verify Decimal128 behavior in remaining accumulators,
+  Extend Decimal128 fractional power rounding coverage around the near-one
+  algorithm boundary and across the subnormal range. Verify Decimal128 behavior
+  in remaining accumulators,
   indexed queries and mixed numeric comparisons across storage backends.
   Verify last-place rounding parity for Decimal128 `$tanh`, `$atanh`,
   `$sinh`, `$cosh`, `$asinh`, `$acosh`, `$atan`, `$atan2`, `$asin`, `$acos`, `$sin`, `$cos`, and `$tan`. Verify intermediate

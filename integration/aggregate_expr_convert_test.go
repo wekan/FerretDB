@@ -1015,7 +1015,6 @@ func TestAggregateDecimalPower(t *testing.T) {
 		name           string
 		base, exponent any
 		want           string
-		alternate      string
 		code           int32
 	}{
 		{name: "Integer", base: "$two", exponent: int32(3), want: "8.000000000000000000000000000000000"},
@@ -1035,7 +1034,7 @@ func TestAggregateDecimalPower(t *testing.T) {
 		{name: "CloseToOne", base: decimal("1.000000000000000000000000000000001"), exponent: decimal("1E+30"), want: "1.001000500166708341668055753993058"},
 		{
 			name: "TinyBase", base: decimal("1E-6176"), exponent: decimal("0.5"),
-			want: "1.000000000000000000000000000000000E-3088", alternate: "9.999999999999999999999999999999999E-3089",
+			want: "9.999999999999999999999999999999999E-3089",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1053,15 +1052,7 @@ func TestAggregateDecimalPower(t *testing.T) {
 				return
 			}
 			require.NoError(t, err)
-			if tc.alternate != "" {
-				// MongoDB 8.0 returns the adjacent representable value for this power.
-				require.Contains(t, [][]bson.D{
-					{{{"result", decimal(tc.want)}}},
-					{{{"result", decimal(tc.alternate)}}},
-				}, res)
-			} else {
-				require.Equal(t, []bson.D{{{"result", decimal(tc.want)}}}, res)
-			}
+			require.Equal(t, []bson.D{{{"result", decimal(tc.want)}}}, res)
 		})
 	}
 }
@@ -1554,6 +1545,8 @@ func TestAggregateDecimalPowerExtremeRounding(t *testing.T) {
 	for _, tc := range []struct {
 		name, base, exponent, want string
 	}{
+		{"NearOneAbove", "1.000000000000000000000000000000001", "1000000000000000000000000000000.1", "1.001000500166708341668055753993058"},
+		{"NearOneBelow", "0.9999999999999999999999999999999999", "-10000000000000000000000000000000.1", "1.001000500166708341668055753993058"},
 		{"MaximumDecadeRoot", "1E+6144", "0.5", "1.000000000000000000000000000000000E+3072"},
 		{"HugeBaseCubeRoot", "9.999999999999999999999999999999999E+6144", "0.3333333333333333333333333333333333", "2.154434690031883721759293566518335E+2048"},
 		{"NearUpperLimit", "2", "20409.25", "6.258049659895684165843448134050175E+6143"},
