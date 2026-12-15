@@ -77,18 +77,19 @@ func (h *Handler) MsgAggregate(connCtx context.Context, msg *wire.OpMsg) (*wire.
 		return nil, err
 	}
 
-	// handle collection-agnostic pipelines ({aggregate: 1})
-	// TODO https://github.com/FerretDB/FerretDB/issues/1890
-	var ok bool
-	var cName string
-
-	if cName, ok = collectionParam.(string); !ok {
-		return nil, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrFailedToParse,
-			"Invalid command format: the 'aggregate' field must specify a collection name or 1",
-			document.Command(),
-		)
+	cName, collectionLevel := collectionParam.(string)
+	if !collectionLevel {
+		value, err := handlerparams.GetWholeNumberParam(collectionParam)
+		if err != nil || value != 1 {
+			return nil, handlererrors.NewCommandErrorMsgWithArgument(
+				handlererrors.ErrFailedToParse,
+				"Invalid command format: the 'aggregate' field must specify a collection name or 1",
+				document.Command(),
+			)
+		}
+		cName = "$cmd.aggregate"
 	}
+	var ok bool
 
 	db, err := h.b.Database(dbName)
 	if err != nil {
@@ -100,14 +101,18 @@ func (h *Handler) MsgAggregate(connCtx context.Context, msg *wire.OpMsg) (*wire.
 		return nil, lazyerrors.Error(err)
 	}
 
-	c, err := db.Collection(cName)
-	if err != nil {
-		if backends.ErrorCodeIs(err, backends.ErrorCodeCollectionNameIsInvalid) {
-			msg := fmt.Sprintf("Invalid collection name: %s", cName)
-			return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrInvalidNamespace, msg, document.Command())
+	var c backends.Collection
+	if collectionLevel {
+		c, err = db.Collection(cName)
+		if err != nil {
+			if backends.ErrorCodeIs(err, backends.ErrorCodeCollectionNameIsInvalid) {
+				msg := fmt.Sprintf("Invalid collection name: %s", cName)
+				return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrInvalidNamespace, msg, document.Command())
+			}
+
+			return nil, lazyerrors.Error(err)
 		}
 
-		return nil, lazyerrors.Error(err)
 	}
 
 	username := conninfo.Get(connCtx).Username()
@@ -187,6 +192,10 @@ func (h *Handler) MsgAggregate(connCtx context.Context, msg *wire.OpMsg) (*wire.
 	}
 
 	aggregationStages := must.NotFail(iterator.ConsumeValues(pipeline.Iterator()))
+	documentsExpr, err := stages.CollectionlessSource(aggregationStages, !collectionLevel)
+	if err != nil {
+		return nil, err
+	}
 	var bindings *types.Document
 	if document.Has("let") {
 		bindings, err = common.GetRequiredParam[*types.Document](document, "let")
@@ -198,13 +207,13 @@ func (h *Handler) MsgAggregate(connCtx context.Context, msg *wire.OpMsg) (*wire.
 	if err != nil {
 		return nil, err
 	}
-	hasGeoNear, err := stages.ResolveGeoNearConstants(aggregationStages, vars)
+	hasBoundStage, err := stages.ResolveGeoNearConstants(aggregationStages, vars)
 	if err != nil {
 		return nil, err
 	}
-	if bindings.Len() != 0 && !hasGeoNear {
+	if bindings.Len() != 0 && !hasBoundStage {
 		return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrNotImplemented,
-			"Command-level let bindings are supported for $geoNear and $lookup pipelines", "aggregate")
+			"Command-level let bindings are supported for $documents, $geoNear, and $lookup pipelines", "aggregate")
 	}
 
 	if len(aggregationStages) != 0 {
@@ -231,12 +240,24 @@ func (h *Handler) MsgAggregate(connCtx context.Context, msg *wire.OpMsg) (*wire.
 		}
 	}
 
+	var supplied []*types.Document
+	if documentsExpr != nil {
+		supplied, err = stages.EvaluateDocuments(documentsExpr, vars)
+		if err != nil {
+			return nil, err
+		}
+		aggregationStages = aggregationStages[1:]
+	}
+
 	stagesDocuments := make([]aggregations.Stage, 0, len(aggregationStages))
 	collStatsDocuments := make([]aggregations.Stage, 0, len(aggregationStages))
 
 	var listSpec *types.Document
 
 	for i, v := range aggregationStages {
+		if !collectionLevel {
+			i++ // $documents was consumed as the initial source.
+		}
 		var d *types.Document
 
 		if d, ok = v.(*types.Document); !ok {
@@ -370,7 +391,18 @@ func (h *Handler) MsgAggregate(connCtx context.Context, msg *wire.OpMsg) (*wire.
 		return res.Iter, nil
 	})
 
-	if len(collStatsDocuments) == len(stagesDocuments) {
+	bindForeign := func() error {
+		return stages.BindForeignDocuments(ctx, stagesDocuments, func(ctx context.Context, name string) ([]*types.Document, error) {
+			return fetchAllDocuments(ctx, db, name)
+		})
+	}
+
+	if !collectionLevel {
+		if err = bindForeign(); err == nil {
+			initial = iterator.Values(iterator.ForSlice(supplied))
+			iter, err = processStagesDocuments(ctx, closer, &stagesDocumentsParams{stages: stagesDocuments, initial: initial})
+		}
+	} else if len(collStatsDocuments) == len(stagesDocuments) {
 		filter, sort := aggregations.GetPushdownQuery(aggregationStages)
 
 		// only documents stages or no stages - fetch documents from the DB and apply stages to them
@@ -458,9 +490,7 @@ func (h *Handler) MsgAggregate(connCtx context.Context, msg *wire.OpMsg) (*wire.
 		//
 		// The same technique is applied to $unionWith, which likewise needs to read another
 		// ("coll") collection but has no database handle of its own.
-		if err = stages.BindForeignDocuments(ctx, stagesDocuments, func(ctx context.Context, name string) ([]*types.Document, error) {
-			return fetchAllDocuments(ctx, db, name)
-		}); err != nil {
+		if err = bindForeign(); err != nil {
 			closer.Close()
 			return nil, handleMaxTimeMSError(err, maxTimeMS, "aggregate")
 		}

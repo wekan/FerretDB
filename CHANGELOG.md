@@ -6,6 +6,11 @@
 
 ### New Features 🎉
 
+- **Supply aggregation input with `$documents`.** Use inline rows or an
+  expression in database-level aggregation and collectionless lookup and
+  union pipelines.
+  by @xet7. Thanks to xet7.
+
 - **Run `$unionWith` inside `$lookup` pipelines.** Append documents from
   another collection and use enclosing variables in its subpipeline.
   by @xet7. Thanks to xet7.

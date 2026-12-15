@@ -55,6 +55,9 @@ func resolveGeoNearPipeline(pipeline []any, vars *types.Document) (bool, error) 
 			pipeline[i] = must.NotFail(types.NewDocument("$geoNear", spec))
 			found = true
 
+		case "$documents":
+			found = true
+
 		case "$lookup":
 			if spec, ok := must.NotFail(stage.Get("$lookup")).(*types.Document); ok && spec.Has("pipeline") {
 				// The subpipeline's expressions are resolved per outer document.

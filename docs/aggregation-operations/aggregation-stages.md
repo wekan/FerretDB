@@ -11,6 +11,7 @@ Aggregation stages are a series of one or more processes in a pipeline that acts
 | [`$changeStream`](#change-streams) | Observes committed changes on an existing SQLite collection                                         |
 | `$count`                     | Returns the count of all matched documents in a specified query                                       |
 | [`$densify`](#densify)       | Generates documents for missing values in a numeric or date sequence                                 |
+| [`$documents`](#documents)   | Supplies source documents to a collectionless pipeline                                               |
 | [`$fill`](#fill)             | Populates null or missing values within each partition                                                 |
 | [`$geoNear`](#geo-near)       | Orders points by distance from a specified location                                                  |
 | [`$graphLookup`](#graph-lookup) | Traverses links in a collection recursively                                                          |
@@ -293,11 +294,35 @@ Use `$unionWith` inside a lookup to append results from an additional
 collection. The short form takes a collection name. In the object form,
 `{ $unionWith: { coll: "archived", pipeline: [...] } }`, the union pipeline
 can use variables from the enclosing lookup. Results retain duplicates.
-Collectionless pipelines remain pending.
+Use [`$documents`](#documents) to supply lookup or union input from an
+expression without opening a foreign collection.
 FerretDB loads the foreign collection into memory and runs the pipeline
 for each outer document.
 
 [MongoDB `$lookup` reference](https://www.mongodb.com/docs/manual/reference/operator/aggregation/lookup/)
+
+## Documents
+
+Start a database-level aggregation with `$documents` to supply rows directly.
+The source expression must produce an array of documents.
+
+```javascript
+db.aggregate([
+  { $documents: [{ sku: "tea", quantity: 3 }, { sku: "coffee", quantity: 6 }] },
+  { $sort: { quantity: -1 } }
+])
+```
+
+In a `$lookup` pipeline, omit `from` and place `$documents` first. The source
+can use the lookup's `let` bindings. Optional `localField` and `foreignField`
+match against the generated rows before later stages run. In a
+`$unionWith` pipeline that starts with `$documents`, omit `coll`.
+
+The source supports FerretDB's constant expression operators and command or
+lookup bindings. Its expression has no current document. System variables
+such as `$$NOW` remain outside the supported source expressions.
+
+[MongoDB `$documents` reference](https://www.mongodb.com/docs/manual/reference/operator/aggregation/documents/)
 
 ## Change streams
 

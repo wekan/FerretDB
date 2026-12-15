@@ -34,6 +34,7 @@ type foreignPipeline struct {
 	pipeline     []any
 	nested       []foreignPipelineChild
 	fromDocs     []*types.Document
+	documents    any
 	geoIndexes   []backends.IndexInfo
 	graphSource  func(context.Context, string) (types.DocumentsIterator, error)
 	allowDiskUse bool
@@ -109,9 +110,18 @@ func newPipelineLookup(spec *types.Document, from string) (*Lookup, error) {
 
 func newForeignPipeline(from string, raw *types.Array) (foreignPipeline, error) {
 	pipeline := make([]any, raw.Len())
-	nested := make([]foreignPipelineChild, raw.Len())
 	for i := range pipeline {
-		value := must.NotFail(raw.Get(i))
+		pipeline[i] = must.NotFail(raw.Get(i))
+	}
+	source, err := CollectionlessSource(pipeline, from == "")
+	if err != nil {
+		return foreignPipeline{}, err
+	}
+	if source != nil {
+		pipeline = pipeline[1:]
+	}
+	nested := make([]foreignPipelineChild, len(pipeline))
+	for i, value := range pipeline {
 		stage, ok := value.(*types.Document)
 		if !ok || stage.Len() != 1 {
 			return foreignPipeline{}, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrStageInvalid,
@@ -119,7 +129,7 @@ func newForeignPipeline(from string, raw *types.Array) (foreignPipeline, error) 
 		}
 		switch stage.Command() {
 		case "$geoNear":
-			if i != 0 {
+			if i != 0 || source != nil {
 				return foreignPipeline{}, lookupPipelineError("$geoNear must be first in a $lookup pipeline")
 			}
 			if _, err := common.GetRequiredParam[*types.Document](stage, "$geoNear"); err != nil {
@@ -146,21 +156,30 @@ func newForeignPipeline(from string, raw *types.Array) (foreignPipeline, error) 
 		default:
 			return foreignPipeline{}, lookupPipelineError(fmt.Sprintf("Stage %s is unavailable in a $lookup pipeline", stage.Command()))
 		}
-		pipeline[i] = stage
 	}
-	return foreignPipeline{from: from, pipeline: pipeline, nested: nested}, nil
+	return foreignPipeline{from: from, documents: source, pipeline: pipeline, nested: nested}, nil
 }
 
 func newForeignUnion(value any) (foreignPipeline, error) {
 	switch spec := value.(type) {
 	case string:
-		return foreignPipeline{from: spec}, nil
-	case *types.Document:
-		from, err := common.GetRequiredParam[string](spec, "coll")
-		if err != nil {
-			return foreignPipeline{}, err
+		if spec != "" {
+			return foreignPipeline{from: spec}, nil
 		}
-		if !spec.Has("pipeline") {
+		return foreignPipeline{}, lookupPipelineError("$unionWith coll must name a collection")
+	case *types.Document:
+		var from string
+		if spec.Has("coll") {
+			var err error
+			from, err = common.GetRequiredParam[string](spec, "coll")
+			if err != nil {
+				return foreignPipeline{}, err
+			}
+			if from == "" {
+				return foreignPipeline{}, lookupPipelineError("$unionWith coll must name a collection")
+			}
+		}
+		if !spec.Has("pipeline") && from != "" {
 			return foreignPipeline{from: from}, nil
 		}
 		pipeline, err := common.GetRequiredParam[*types.Array](spec, "pipeline")
@@ -216,13 +235,36 @@ func (l *Lookup) runLookupPipeline(ctx context.Context, doc *types.Document) ([]
 		}
 		return valuesMatch(localValue, foreignValue)
 	}
-	docs := make([]*types.Document, 0, len(l.fromDocs))
-	for _, foreign := range l.fromDocs {
+	source, err := l.readSource(vars)
+	if err != nil {
+		return nil, err
+	}
+	docs := make([]*types.Document, 0, len(source))
+	for _, foreign := range source {
 		if !l.equality || matchesEquality(foreign) {
 			docs = append(docs, foreign.DeepCopy())
 		}
 	}
 	return l.run(ctx, docs, vars)
+}
+
+func (p *foreignPipeline) readSource(vars *types.Document) ([]*types.Document, error) {
+	if p.documents != nil {
+		return EvaluateDocuments(p.documents, vars)
+	}
+	return p.fromDocs, nil
+}
+
+func (p *foreignPipeline) runUnion(ctx context.Context, vars *types.Document) ([]*types.Document, error) {
+	source, err := p.readSource(vars)
+	if err != nil {
+		return nil, err
+	}
+	docs := make([]*types.Document, len(source))
+	for i, doc := range source {
+		docs[i] = doc.DeepCopy()
+	}
+	return p.run(ctx, docs, vars)
 }
 
 func (p *foreignPipeline) run(ctx context.Context, docs []*types.Document, vars *types.Document) ([]*types.Document, error) {
@@ -246,11 +288,7 @@ func (p *foreignPipeline) run(ctx context.Context, docs []*types.Document, vars 
 				union := *child.union
 				union.graphSource = p.graphSource
 				union.allowDiskUse = p.allowDiskUse
-				docs := make([]*types.Document, len(union.fromDocs))
-				for i, doc := range union.fromDocs {
-					docs[i] = doc.DeepCopy()
-				}
-				return union.run(ctx, docs, vars)
+				return union.runUnion(ctx, vars)
 			})
 			if err != nil {
 				return nil, err

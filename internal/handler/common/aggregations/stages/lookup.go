@@ -55,13 +55,23 @@ func newLookup(stage *types.Document) (aggregations.Stage, error) {
 		)
 	}
 
+	if specDoc.Has("pipeline") || specDoc.Has("let") {
+		var from string
+		if specDoc.Has("from") {
+			from, err = getRequiredStringField(specDoc, "from")
+			if err != nil {
+				return nil, err
+			}
+			if from == "" {
+				return nil, lookupPipelineError("$lookup from must name a collection")
+			}
+		}
+		return newPipelineLookup(specDoc, from)
+	}
+
 	from, err := getRequiredStringField(specDoc, "from")
 	if err != nil {
 		return nil, err
-	}
-
-	if specDoc.Has("pipeline") || specDoc.Has("let") {
-		return newPipelineLookup(specDoc, from)
 	}
 
 	localField, err := getRequiredStringField(specDoc, "localField")

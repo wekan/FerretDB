@@ -60,6 +60,8 @@ var unionWithDisallowedStages = map[string]struct{}{
 type UnionWith struct {
 	coll     string
 	pipeline []aggregations.Stage
+	inline   *foreignPipeline
+	vars     *types.Document
 
 	// fromDocs holds all documents of the `coll` collection, injected via SetFromDocuments.
 	fromDocs []*types.Document
@@ -95,6 +97,13 @@ func newUnionWith(stage *types.Document) (aggregations.Stage, error) {
 
 // newUnionWithObject creates a $unionWith stage from its object form.
 func newUnionWithObject(specDoc *types.Document) (aggregations.Stage, error) {
+	if !specDoc.Has("coll") {
+		pipeline, err := newForeignUnion(specDoc)
+		if err != nil {
+			return nil, err
+		}
+		return &UnionWith{inline: &pipeline}, nil
+	}
 	collV, err := specDoc.Get("coll")
 	if err != nil {
 		return nil, handlererrors.NewCommandErrorMsgWithArgument(
@@ -150,6 +159,10 @@ func newUnionWithObject(specDoc *types.Document) (aggregations.Stage, error) {
 			)
 		}
 
+		if stageDoc.Has("$documents") {
+			return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrInvalidNamespace,
+				"$unionWith with a $documents source requires omitting coll", "$documents (stage)")
+		}
 		if stageDoc.Has("$geoNear") && i != 0 {
 			return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue, "$geoNear must be the first stage", "aggregate")
 		}
@@ -184,6 +197,10 @@ func (u *UnionWith) SetFromDocuments(docs []*types.Document) {
 // Process implements Stage interface.
 func (u *UnionWith) Process(ctx context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser) (types.DocumentsIterator, error) { //nolint:lll // for readability
 	return unionDocuments(iter, closer, func() ([]*types.Document, error) {
+		if u.inline != nil {
+			return u.inline.runUnion(ctx, u.vars)
+		}
+
 		// Build the unioned side from the injected `coll` documents. Copy them so the sub-pipeline
 		// cannot mutate the shared injected slice.
 		unionDocs := make([]*types.Document, len(u.fromDocs))

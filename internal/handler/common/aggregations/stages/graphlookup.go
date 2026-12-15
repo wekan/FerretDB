@@ -124,6 +124,10 @@ func BindGraphLookupSource(stages []aggregations.Stage, allowDiskUse bool, open 
 				BindGraphLookupSource(field.stages, allowDiskUse, open)
 			}
 		case *UnionWith:
+			if s.inline != nil {
+				s.inline.graphSource = open
+				s.inline.allowDiskUse = allowDiskUse
+			}
 			BindGraphLookupSource(s.pipeline, allowDiskUse, open)
 		}
 	}

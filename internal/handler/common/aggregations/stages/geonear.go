@@ -205,6 +205,13 @@ func BindGeoNearIndexes(ctx context.Context, pipeline []aggregations.Stage, coll
 				return err
 			}
 		case *UnionWith:
+			if s.inline != nil {
+				s.vars = vars
+				if err := s.inline.bindGeoNearIndexes(ctx, list); err != nil {
+					return err
+				}
+				continue
+			}
 			if err := BindGeoNearIndexes(ctx, s.pipeline, s.Coll(), vars, list); err != nil {
 				return err
 			}
@@ -471,6 +478,12 @@ func BindForeignDocuments(ctx context.Context, pipeline []aggregations.Stage, fe
 				return err
 			}
 		case *UnionWith:
+			if s.inline != nil {
+				if err := s.inline.bindForeignDocuments(ctx, fetch); err != nil {
+					return err
+				}
+				continue
+			}
 			docs, err := fetch(ctx, s.Coll())
 			if err != nil {
 				return err
@@ -485,11 +498,13 @@ func BindForeignDocuments(ctx context.Context, pipeline []aggregations.Stage, fe
 }
 
 func (p *foreignPipeline) bindForeignDocuments(ctx context.Context, fetch func(context.Context, string) ([]*types.Document, error)) error {
-	docs, err := fetch(ctx, p.from)
-	if err != nil {
-		return err
+	if p.documents == nil {
+		docs, err := fetch(ctx, p.from)
+		if err != nil {
+			return err
+		}
+		p.fromDocs = docs
 	}
-	p.fromDocs = docs
 	for _, child := range p.nested {
 		if source := child.source(); source != nil {
 			if err := source.bindForeignDocuments(ctx, fetch); err != nil {
