@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Match dotted lookup keys through arrays of embedded documents.**
+  Simple and pipeline-form equality joins traverse arrays on both sides
+  and return each matching foreign document once.
+  by @xet7. Thanks to xet7.
+
 - **Use SQLite indexes for dotted foreign lookup fields.**
   Dotted equality joins and leading equality matches use the backend's
   candidate filter while retaining unresolved paths for residual matching.

@@ -17,8 +17,10 @@ package stages
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
+	"github.com/FerretDB/FerretDB/internal/handler/commonpath"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
@@ -242,12 +244,34 @@ func getFieldValue(doc *types.Document, field string) (any, bool) {
 		return nil, false
 	}
 
-	v, err := doc.GetByPath(path)
-	if err != nil {
-		return nil, false
+	if !strings.Contains(field, ".") {
+		v, err := doc.GetByPath(path)
+		return v, err == nil
 	}
 
-	return v, true
+	values, err := commonpath.FindValues(doc, path, &commonpath.FindValuesOpts{
+		FindArrayDocuments: true,
+		FindArrayIndex:     true,
+	})
+	if err != nil || len(values) == 0 {
+		return nil, false
+	}
+	if len(values) == 1 {
+		return values[0], true
+	}
+
+	// Collect the terminal values as join keys, expanding terminal arrays once.
+	keys := types.MakeArray(len(values))
+	for _, value := range values {
+		if array, ok := value.(*types.Array); ok {
+			for i := 0; i < array.Len(); i++ {
+				keys.Append(must.NotFail(array.Get(i)))
+			}
+		} else {
+			keys.Append(value)
+		}
+	}
+	return keys, true
 }
 
 // valuesMatch reports whether the local and foreign values should be joined, following the

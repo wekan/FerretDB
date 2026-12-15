@@ -739,3 +739,60 @@ func testAggregateLookupFieldEquality(t *testing.T, field string) {
 		})
 	}
 }
+
+// TestAggregateLookupDottedArrays checks paths through arrays on either side of the join.
+func TestAggregateLookupDottedArrays(t *testing.T) {
+	t.Parallel()
+
+	ctx, local := setup.Setup(t)
+	foreign := local.Database().Collection("foreign_" + local.Name())
+
+	_, err := local.InsertMany(ctx, []any{
+		bson.D{{"_id", "array"}, {"meta", bson.A{
+			bson.D{{"key", "a"}},
+			bson.D{{"key", bson.A{"a", "b"}}},
+		}}},
+		bson.D{{"_id", "scalar"}, {"meta", bson.D{{"key", "a"}}}},
+	})
+	require.NoError(t, err)
+	_, err = foreign.InsertMany(ctx, []any{
+		bson.D{{"_id", "a"}, {"meta", bson.A{bson.D{{"key", "a"}}, bson.D{{"key", "a"}}}}},
+		bson.D{{"_id", "b"}, {"meta", bson.D{{"key", "b"}}}},
+		bson.D{{"_id", "c"}, {"meta", bson.A{bson.D{{"key", "c"}}}}},
+	})
+	require.NoError(t, err)
+
+	for _, withPipeline := range []bool{false, true} {
+		lookup := bson.D{
+			{"from", foreign.Name()},
+			{"localField", "meta.key"},
+			{"foreignField", "meta.key"},
+			{"as", "matches"},
+		}
+		if withPipeline {
+			lookup = append(lookup, bson.E{Key: "pipeline", Value: bson.A{
+				bson.D{{"$project", bson.D{{"_id", 1}}}},
+			}})
+		}
+		cursor, err := local.Aggregate(ctx, bson.A{
+			bson.D{{"$sort", bson.D{{"_id", 1}}}},
+			bson.D{{"$lookup", lookup}},
+		})
+		require.NoError(t, err)
+
+		var got []struct {
+			ID      string `bson:"_id"`
+			Matches []struct {
+				ID string `bson:"_id"`
+			}
+		}
+		require.NoError(t, cursor.All(ctx, &got))
+		require.Len(t, got, 2)
+		require.Equal(t, "array", got[0].ID)
+		require.Len(t, got[0].Matches, 2)
+		require.ElementsMatch(t, []string{"a", "b"}, []string{got[0].Matches[0].ID, got[0].Matches[1].ID})
+		require.Equal(t, "scalar", got[1].ID)
+		require.Len(t, got[1].Matches, 1)
+		require.Equal(t, "a", got[1].Matches[0].ID)
+	}
+}
