@@ -16,6 +16,8 @@ package metadata
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"hash/fnv"
 	"log/slog"
@@ -723,6 +725,40 @@ func (r *Registry) collectionGet(dbName, collectionName string) *Collection {
 	return colls[collectionName].deepCopy()
 }
 
+// LockSearchIndexOwner keeps the collection metadata row alive for the
+// duration of a search index catalog write.
+func LockSearchIndexOwner(ctx context.Context, tx *fsql.Tx, dbName, owner string) (bool, error) {
+	q := fmt.Sprintf("SELECT 1 FROM %s.%s WHERE JSON_UNQUOTE(JSON_EXTRACT(%s, '$.uuid')) = ? LOCK IN SHARE MODE",
+		QuoteIdent(dbName), QuoteIdent(metadataTableName), DefaultColumn)
+	var found int
+	err := tx.QueryRowContext(ctx, q, owner).Scan(&found)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+func deleteSearchIndexRecords(ctx context.Context, tx *fsql.Tx, dbName, owner string) error {
+	q := fmt.Sprintf("SELECT JSON_UNQUOTE(JSON_EXTRACT(%s, '$.table')) FROM %s.%s WHERE %s IN (?)",
+		DefaultColumn, QuoteIdent(dbName), QuoteIdent(metadataTableName), IDIndexColumn)
+	var table string
+	arg, err := sjson.MarshalSingleValue(backends.SearchIndexCatalogName)
+	if err != nil {
+		return err
+	}
+	err = tx.QueryRowContext(ctx, q, string(arg)).Scan(&table)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	q = fmt.Sprintf("DELETE FROM %s.%s WHERE JSON_UNQUOTE(JSON_EXTRACT(%s, '$.owner')) = ?",
+		QuoteIdent(dbName), QuoteIdent(table), DefaultColumn)
+	_, err = tx.ExecContext(ctx, q, owner)
+	return err
+}
+
 // CollectionDrop drops a collection in the database.
 //
 // Returned boolean value indicates whether the collection was dropped.
@@ -764,8 +800,8 @@ func (r *Registry) collectionDrop(ctx context.Context, p *fsql.DB, dbName, colle
 	}
 
 	q := fmt.Sprintf(
-		`DROP TABLE %s.%s`,
-		dbName, c.TableName,
+		`DROP TABLE IF EXISTS %s.%s`,
+		QuoteIdent(dbName), QuoteIdent(c.TableName),
 	)
 
 	if _, err := p.ExecContext(ctx, q); err != nil {
@@ -783,7 +819,14 @@ func (r *Registry) collectionDrop(ctx context.Context, p *fsql.DB, dbName, colle
 		IDIndexColumn,
 	)
 
-	if _, err := p.ExecContext(ctx, q, string(arg)); err != nil {
+	// DDL commits implicitly. Keep both metadata deletions in the same
+	// transaction, and allow a retry if the table has already been dropped.
+	if err := p.InTransaction(ctx, func(tx *fsql.Tx) error {
+		if _, err := tx.ExecContext(ctx, q, string(arg)); err != nil {
+			return err
+		}
+		return deleteSearchIndexRecords(ctx, tx, dbName, c.UUID)
+	}); err != nil {
 		return false, lazyerrors.Error(err)
 	}
 

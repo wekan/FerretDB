@@ -147,7 +147,7 @@ newest push, and the platforms each test image publishes from its registry.
   MySQL HeatWave separately because their native index interfaces differ. Extend filter
   acceleration beyond SQLite, PostgreSQL, and MySQL. Verify the legacy
   HANA catalog identity and named index lifecycle on a live server. Extend
-  transactional search catalog cleanup beyond SQLite and PostgreSQL. Verify lifecycle
+  search catalog cleanup beyond SQLite, PostgreSQL, and MySQL. Verify lifecycle
   and ranking across backends. Exact nested conjunction ranking is covered
   on SQLite and PostgreSQL. PostgreSQL HNSW coverage includes conjunctions
   with a bounded candidate count and collection-backed union branches.

@@ -552,7 +552,7 @@ act_unit() {
   info "Running unit tests (./internal/... ./cmd/..., -tags ferretdb_debug) ..."
   go test -count=1 -short -tags=ferretdb_debug ./internal/... ./cmd/... || return
   if [ -n "${TEST_MYSQL_URL:-}" ]; then
-    go test -count=1 -tags=ferretdb_debug -run '^TestMySQLHashedIndexKeys$' ./internal/backends/mysql || return
+    go test -count=1 -tags=ferretdb_debug -run '^TestMySQL(HashedIndexKeys|SearchIndexCatalogDrop)$' ./internal/backends/mysql || return
   fi
   if [ -n "${FERRETDB_HANA_URL:-}" ]; then
     go test -count=1 -tags ferretdb_debug,ferretdb_hana -run '^TestHANACollectionUUIDLifecycle$' ./internal/backends/hana || return

@@ -71,7 +71,9 @@ and dimensions and use the definition's `cosine`, `dotProduct`, or `euclidean`
 metric. Omitting `index` uses cosine similarity. The server persists definitions
 in the storage backend and binds them to the collection UUID. SQLite and PostgreSQL
 remove those records in the same transaction that drops the collection
-and reject index writes for a dropped incarnation. Dropping and
+and reject index writes for a dropped incarnation. MySQL removes search
+index records in the collection metadata transaction after dropping the
+table, and rejects writes for a dropped UUID. Dropping and
 recreating a collection starts with an empty set of definitions. A backend
 that supplies collection UUIDs is required for named indexes. The legacy
 HANA JSON DocStore backend derives a UUID from the schema, object ID,
