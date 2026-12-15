@@ -55,6 +55,11 @@ func (c *collection) OpenChangeJournal(ctx context.Context) (backends.ChangeJour
 	return c.r.OpenChangeJournal(ctx, c.dbName, c.name)
 }
 
+// OpenArchivedChangeJournal implements backends.ChangeJournalArchive.
+func (c *collection) OpenArchivedChangeJournal(ctx context.Context, id string) (backends.ChangeJournal, string, error) {
+	return c.r.OpenArchivedJournal(ctx, c.dbName, c.name, id)
+}
+
 // Query implements backends.Collection interface.
 func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*backends.QueryResult, error) {
 	p, err := c.r.DatabaseGetExisting(ctx, c.dbName)

@@ -141,8 +141,15 @@ func TestAggregateChangeStream(t *testing.T) {
 	require.ErrorContains(t, err, "ChangeStreamHistoryLost")
 
 	require.NoError(t, items.Drop(ctx))
+	for _, operation := range []string{"drop", "invalidate"} {
+		require.True(t, fromTime.Next(ctx), "%v", fromTime.Err())
+		var event bson.M
+		require.NoError(t, fromTime.Decode(&event))
+		require.Equal(t, operation, event["operationType"])
+	}
 	require.False(t, fromTime.Next(ctx))
-	require.ErrorContains(t, fromTime.Err(), "ChangeStreamHistoryLost")
+	require.NoError(t, fromTime.Err())
+	require.Zero(t, fromTime.ID())
 
 }
 
@@ -448,12 +455,12 @@ func TestAggregateChangeStreamBeforeCollectionCreation(t *testing.T) {
 
 	if !setup.IsMongoDB(t) {
 		require.NoError(t, items.Drop(ctx))
-		require.False(t, live.Next(ctx))
-		require.ErrorContains(t, live.Err(), "ChangeStreamHistoryLost")
-		_, err = items.InsertOne(ctx, bson.M{"_id": "new incarnation"})
-		require.NoError(t, err)
-		_, err = items.Watch(ctx, mongo.Pipeline{}, options.ChangeStream().SetResumeAfter(token))
-		require.ErrorContains(t, err, "ChangeStreamHistoryLost")
+		require.True(t, live.Next(ctx), "%v", live.Err())
+		var dropped bson.M
+		require.NoError(t, live.Decode(&dropped))
+		require.Equal(t, "drop", dropped["operationType"])
+		require.True(t, live.Next(ctx), "%v", live.Err())
+		require.Zero(t, live.ID())
 	}
 }
 
@@ -645,4 +652,94 @@ func TestAggregateDatabaseIndexLifecycle(t *testing.T) {
 	var event bson.M
 	require.NoError(t, plain.Decode(&event))
 	require.Equal(t, "insert", event["operationType"])
+}
+
+func TestAggregateCollectionStreamInvalidation(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("collection change streams require SQLite, PostgreSQL, or MongoDB")
+	}
+	env := setup.SetupWithOpts(t, nil)
+	ctx, cancel := context.WithTimeout(env.Ctx, 20*time.Second)
+	defer cancel()
+	db := env.Collection.Database()
+	requireChangeStreamTopology(t, ctx, db)
+
+	for _, operation := range []string{"drop", "rename"} {
+		t.Run(operation, func(t *testing.T) {
+			items := db.Collection("invalidate_" + operation)
+			target := db.Collection(items.Name() + "_destination")
+			_, err := items.InsertOne(ctx, bson.M{"_id": "existing"})
+			require.NoError(t, err)
+
+			open := func(opts *options.ChangeStreamOptions, pipeline mongo.Pipeline) *mongo.ChangeStream {
+				t.Helper()
+				stream, err := items.Watch(ctx, pipeline, opts.SetBatchSize(1).SetMaxAwaitTime(60*time.Millisecond))
+				require.NoError(t, err)
+				t.Cleanup(func() { _ = stream.Close(ctx) })
+				return stream
+			}
+			next := func(stream *mongo.ChangeStream, op string) bson.M {
+				t.Helper()
+				require.True(t, stream.Next(ctx), "change stream error: %v", stream.Err())
+				var event bson.M
+				require.NoError(t, stream.Decode(&event))
+				require.Equal(t, op, event["operationType"])
+				return event
+			}
+			live := open(options.ChangeStream(), mongo.Pipeline{})
+			token := append(bson.Raw(nil), live.ResumeToken()...)
+			require.NotEmpty(t, token)
+			filtered := open(options.ChangeStream(), mongo.Pipeline{
+				bson.D{{"$match", bson.M{"operationType": "insert"}}},
+			})
+
+			_, err = items.InsertOne(ctx, bson.M{"_id": "queued"})
+			require.NoError(t, err)
+			switch operation {
+			case "drop":
+				require.NoError(t, items.Drop(ctx))
+			case "rename":
+				cmd := bson.D{{"renameCollection", db.Name() + "." + items.Name()}, {"to", db.Name() + "." + target.Name()}}
+				require.NoError(t, db.Client().Database("admin").RunCommand(ctx, cmd).Err())
+				_, err = target.InsertOne(ctx, bson.M{"_id": "renamed collection"})
+				require.NoError(t, err)
+			}
+
+			next(live, "insert")
+			last := next(live, operation)
+			require.Equal(t, bson.M{"db": db.Name(), "coll": items.Name()}, last["ns"])
+			if operation == "rename" {
+				require.Equal(t, bson.M{"db": db.Name(), "coll": target.Name()}, last["to"])
+			}
+			invalidate := next(live, "invalidate")
+			require.NotContains(t, invalidate, "ns")
+			terminal := append(bson.Raw(nil), live.ResumeToken()...)
+			require.NotEmpty(t, terminal)
+			require.False(t, live.Next(ctx))
+			require.NoError(t, live.Err())
+			require.Zero(t, live.ID())
+
+			next(filtered, "insert")
+			require.False(t, filtered.Next(ctx))
+			require.NoError(t, filtered.Err())
+			require.Zero(t, filtered.ID())
+
+			replay := open(options.ChangeStream().SetResumeAfter(token), mongo.Pipeline{})
+			next(replay, "insert")
+			next(replay, operation)
+			next(replay, "invalidate")
+			require.False(t, replay.Next(ctx))
+			require.NoError(t, replay.Err())
+			require.Zero(t, replay.ID())
+			_, err = items.Watch(ctx, mongo.Pipeline{}, options.ChangeStream().SetResumeAfter(terminal))
+			require.Error(t, err)
+
+			_, err = items.InsertOne(ctx, bson.M{"_id": "next incarnation"})
+			require.NoError(t, err)
+			restarted := open(options.ChangeStream().SetStartAfter(terminal), mongo.Pipeline{})
+			first := next(restarted, "insert")
+			require.Equal(t, bson.M{"_id": "next incarnation"}, first["documentKey"])
+		})
+	}
 }

@@ -33,6 +33,15 @@ func (c *collection) OpenChangeJournal(ctx context.Context) (backends.ChangeJour
 	return &changeJournal{journal}, nil
 }
 
+// OpenArchivedChangeJournal implements backends.ChangeJournalArchive.
+func (c *collection) OpenArchivedChangeJournal(ctx context.Context, id string) (backends.ChangeJournal, string, error) {
+	journal, next, err := c.r.OpenArchivedJournal(ctx, c.dbName, c.name, id)
+	if err != nil || journal == nil {
+		return nil, "", err
+	}
+	return &changeJournal{journal}, next, nil
+}
+
 // OpenDatabaseChangeJournal implements backends.ChangeJournalDatabase.
 func (db *database) OpenDatabaseChangeJournal(ctx context.Context) (backends.ChangeJournal, error) {
 	journal, err := db.r.OpenDatabaseJournal(ctx, db.name)
@@ -54,7 +63,7 @@ func (j *changeJournal) Read(ctx context.Context, sequence int64, limit int) (ba
 	if err != nil {
 		return backends.ChangeBatch{}, err
 	}
-	result := backends.ChangeBatch{Earliest: batch.Earliest, Latest: batch.Latest}
+	result := backends.ChangeBatch{Earliest: batch.Earliest, Latest: batch.Latest, Retired: batch.Retired}
 	for _, event := range batch.Records {
 		before, err := decodeChangeDocument(event.Before)
 		if err != nil {

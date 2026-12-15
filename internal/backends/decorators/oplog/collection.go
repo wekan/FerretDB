@@ -62,6 +62,15 @@ func (c *collection) OpenChangeJournal(ctx context.Context) (backends.ChangeJour
 	return collection.OpenChangeJournal(ctx)
 }
 
+// OpenArchivedChangeJournal preserves access to the underlying journal history.
+func (c *collection) OpenArchivedChangeJournal(ctx context.Context, id string) (backends.ChangeJournal, string, error) {
+	source, ok := c.origC.(backends.ChangeJournalArchive)
+	if !ok {
+		return nil, "", nil
+	}
+	return source.OpenArchivedChangeJournal(ctx, id)
+}
+
 // Query implements backends.Collection interface.
 func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*backends.QueryResult, error) {
 	return c.origC.Query(ctx, params)

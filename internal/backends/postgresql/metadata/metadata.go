@@ -44,10 +44,18 @@ const (
 type Collection struct {
 	Name            string
 	UUID            string
+	JournalID       string
 	TableName       string
 	Indexes         Indexes
 	CappedSize      int64
 	CappedDocuments int64
+}
+
+func (c *Collection) changeJournalID() string {
+	if c.JournalID != "" {
+		return c.JournalID
+	}
+	return c.UUID
 }
 
 // deepCopy returns a deep copy.
@@ -59,6 +67,7 @@ func (c *Collection) deepCopy() *Collection {
 	return &Collection{
 		Name:            c.Name,
 		UUID:            c.UUID,
+		JournalID:       c.JournalID,
 		TableName:       c.TableName,
 		Indexes:         c.Indexes.deepCopy(),
 		CappedSize:      c.CappedSize,
@@ -111,7 +120,7 @@ func (c *Collection) Scan(src any) error {
 
 // marshal returns [*types.Document] for that collection.
 func (c *Collection) marshal() *types.Document {
-	return must.NotFail(types.NewDocument(
+	doc := must.NotFail(types.NewDocument(
 		"_id", c.Name,
 		"uuid", c.UUID,
 		"table", c.TableName,
@@ -119,6 +128,10 @@ func (c *Collection) marshal() *types.Document {
 		"cappedSize", c.CappedSize,
 		"cappedDocs", c.CappedDocuments,
 	))
+	if c.JournalID != "" {
+		doc.Set("journalID", c.JournalID)
+	}
+	return doc
 }
 
 // unmarshal sets collection metadata from [*types.Document].
@@ -153,6 +166,9 @@ func (c *Collection) unmarshal(doc *types.Document) error {
 	if v, _ := doc.Get("uuid"); v != nil {
 		c.UUID = v.(string)
 	}
+
+	journal, _ := doc.Get("journalID")
+	c.JournalID, _ = journal.(string)
 
 	if v, _ := doc.Get("cappedSize"); v != nil {
 		c.CappedSize = v.(int64)

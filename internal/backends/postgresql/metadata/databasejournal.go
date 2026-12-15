@@ -139,21 +139,31 @@ func recordCollectionChange(ctx context.Context, tx pgx.Tx, dbName string, chang
 	if err != nil || id == "" {
 		return err
 	}
+	return appendLifecycleEvent(ctx, tx, id, dbName, change, true)
+}
+
+func appendLifecycleEvent(ctx context.Context, tx pgx.Tx, id, dbName string, change backends.CollectionChange, databaseWide bool) error {
+	fields, values := "", ""
 	payload, err := sjson.Marshal(change.EventFields(dbName))
 	if err != nil {
 		return err
 	}
 
+	args := []any{change.Operation, payload}
+	if databaseWide {
+		fields, values = ", collection", ", $3"
+		args = append(args, change.Name)
+	}
 	q := fmt.Sprintf(`WITH head AS (
-		UPDATE %[1]s SET total = total + 1, bytes = bytes + octet_length($3::jsonb::text),
+		UPDATE %[1]s SET total = total + 1, bytes = bytes + octet_length($2::jsonb::text),
 		 wall_time = greatest(wall_time, clock_timestamp()) WHERE seq = 0
 		RETURNING total, bytes, wall_time
 	), event AS (
-		INSERT INTO %[1]s (seq, total, bytes, wall_time, operation, after_image, collection)
-		SELECT total, total, bytes, wall_time, $1, $3::jsonb, $2 FROM head RETURNING seq, bytes
+		INSERT INTO %[1]s (seq, total, bytes, wall_time, operation, after_image%[2]s)
+		SELECT total, total, bytes, wall_time, $1, $2::jsonb%[3]s FROM head RETURNING seq, bytes
 	)
 	DELETE FROM %[1]s AS old USING event WHERE old.seq > 0 AND old.seq < event.seq AND
-	 (old.seq <= event.seq - 10000 OR old.bytes <= event.bytes - 67108864)`, changeJournalName(dbName, id))
-	_, err = tx.Exec(ctx, q, change.Operation, change.Name, payload)
+	 (old.seq <= event.seq - 10000 OR old.bytes <= event.bytes - 67108864)`, changeJournalName(dbName, id), fields, values)
+	_, err = tx.Exec(ctx, q, args...)
 	return err
 }

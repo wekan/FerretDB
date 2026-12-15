@@ -35,6 +35,24 @@ type ChangeJournalCollection interface {
 	OpenChangeJournal(context.Context) (ChangeJournal, error)
 }
 
+// ChangeJournalArchive opens a retained collection journal by its token identity.
+// next is the reserved journal for the next incarnation of the same namespace.
+type ChangeJournalArchive interface {
+	OpenArchivedChangeJournal(ctx context.Context, id string) (journal ChangeJournal, next string, err error)
+}
+
+// RetiredChangeJournalLimit bounds archived collection histories per database.
+const RetiredChangeJournalLimit = 8
+
+// OpenArchivedChangeJournal delegates access to retained journals.
+func (cc *collectionContract) OpenArchivedChangeJournal(ctx context.Context, id string) (ChangeJournal, string, error) {
+	c, ok := cc.c.(ChangeJournalArchive)
+	if !ok {
+		return nil, "", nil
+	}
+	return c.OpenArchivedChangeJournal(ctx, id)
+}
+
 // ChangeJournalDatabase is implemented by databases with a shared transaction journal.
 type ChangeJournalDatabase interface {
 	OpenDatabaseChangeJournal(context.Context) (ChangeJournal, error)
@@ -60,6 +78,7 @@ type ChangeJournal interface {
 type ChangeBatch struct {
 	Earliest int64
 	Latest   int64
+	Retired  bool
 	Records  []ChangeRecord
 }
 

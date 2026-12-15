@@ -27,6 +27,7 @@ import (
 // Settings represents collection settings.
 type Settings struct {
 	UUID            string      `json:"uuid"`
+	JournalID       string      `json:"journalID,omitempty"`
 	Indexes         []IndexInfo `json:"indexes"`
 	CappedSize      int64       `json:"cappedSize"`
 	CappedDocuments int64       `json:"cappedDocuments"`
@@ -34,6 +35,13 @@ type Settings struct {
 	// Storage is StorageJSONB when the documents are stored as SQLite JSONB
 	// (storage.go), empty for the sjson text every older table holds.
 	Storage string `json:"storage,omitempty"`
+}
+
+func (s Settings) changeJournalID() string {
+	if s.JournalID != "" {
+		return s.JournalID
+	}
+	return s.UUID
 }
 
 // IndexInfo represents information about a single index.
@@ -118,6 +126,7 @@ func (s Settings) deepCopy() Settings {
 
 	return Settings{
 		UUID:            s.UUID,
+		JournalID:       s.JournalID,
 		Indexes:         indexes,
 		CappedSize:      s.CappedSize,
 		CappedDocuments: s.CappedDocuments,

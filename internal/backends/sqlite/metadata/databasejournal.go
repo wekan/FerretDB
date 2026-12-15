@@ -133,18 +133,30 @@ func recordCollectionChange(ctx context.Context, tx *fsql.Tx, dbName string, cha
 	if err != nil || id == "" {
 		return err
 	}
+
+	return appendLifecycleEvent(ctx, tx, id, dbName, change, true)
+}
+
+func appendLifecycleEvent(ctx context.Context, tx *fsql.Tx, id, dbName string, change backends.CollectionChange, databaseWide bool) error {
+	table := journalTable(id)
+	fields, values := "", ""
+	args := []any{change.Operation}
+	if databaseWide {
+		fields, values = ", collection", ", ?"
+		args = append(args, change.Name)
+	}
 	payload, err := sjson.Marshal(change.EventFields(dbName))
 	if err != nil {
 		return err
 	}
-	table := journalTable(id)
-	q := fmt.Sprintf(`INSERT INTO %[1]s (wall_time, operation, collection, after_doc, total_bytes)
+	args = append(args, string(payload), len(payload)+32)
+	q := fmt.Sprintf(`INSERT INTO %[1]s (wall_time, operation%[2]s, after_doc, total_bytes)
 		VALUES (MAX(CAST(unixepoch('subsec') * 1000 AS INTEGER),
 		        COALESCE((SELECT wall_time FROM %[1]s ORDER BY seq DESC LIMIT 1), 0)),
-		        ?, ?, ?, COALESCE((SELECT total_bytes FROM %[1]s ORDER BY seq DESC LIMIT 1), 0) + ?)
-		RETURNING seq, total_bytes`, table)
+		        ?%[3]s, ?, COALESCE((SELECT total_bytes FROM %[1]s ORDER BY seq DESC LIMIT 1), 0) + ?)
+		RETURNING seq, total_bytes`, table, fields, values)
 	var sequence, cumulativeBytes int64
-	if err := tx.QueryRowContext(ctx, q, change.Operation, change.Name, string(payload), len(payload)+32).
+	if err := tx.QueryRowContext(ctx, q, args...).
 		Scan(&sequence, &cumulativeBytes); err != nil {
 		return err
 	}

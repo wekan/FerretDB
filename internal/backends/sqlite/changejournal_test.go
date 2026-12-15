@@ -105,14 +105,39 @@ func TestChangeJournalCommittedMutations(t *testing.T) {
 	require.Equal(t, page.Latest, deleteEvent.Sequence)
 
 	require.NoError(t, db.DropCollection(ctx, &backends.DropCollectionParams{Name: "items"}))
-	_, err = journal.Read(ctx, deleteEvent.Sequence, 100)
-	require.Error(t, err, "dropping the collection removes its journal")
+	terminal, err := journal.Read(ctx, deleteEvent.Sequence, 100)
+	require.NoError(t, err)
+	require.True(t, terminal.Retired)
+	require.Len(t, terminal.Records, 2)
+	require.Equal(t, "drop", terminal.Records[0].Operation)
+	require.Equal(t, "invalidate", terminal.Records[1].Operation)
+	backend.Close()
+	backend = open()
+	db = must.NotFail(backend.Database("journal"))
+	collection = must.NotFail(db.Collection("items"))
+	archive, successor, err := collection.(backends.ChangeJournalArchive).OpenArchivedChangeJournal(ctx, id)
+	require.NoError(t, err)
+	require.NotEmpty(t, successor)
+	replayed, err := archive.Read(ctx, deleteEvent.Sequence, 100)
+	require.NoError(t, err)
+	require.Equal(t, terminal, replayed)
 	_, err = collection.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{d("new-incarnation", 0)}})
 	require.NoError(t, err)
 	recreated, err := collection.(backends.ChangeJournalCollection).OpenChangeJournal(ctx)
 	require.NoError(t, err)
-	require.NotEqual(t, id, recreated.CollectionID())
-	require.Zero(t, recreated.Position())
+	require.Equal(t, successor, recreated.CollectionID())
+	require.EqualValues(t, 1, recreated.Position())
+
+	for i := 0; i < backends.RetiredChangeJournalLimit; i++ {
+		require.NoError(t, db.DropCollection(ctx, &backends.DropCollectionParams{Name: "items"}))
+		if i+1 < backends.RetiredChangeJournalLimit {
+			_, err = collection.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{d("recreated", 0)}})
+			require.NoError(t, err)
+		}
+	}
+	expired, _, err := collection.(backends.ChangeJournalArchive).OpenArchivedChangeJournal(ctx, id)
+	require.NoError(t, err)
+	require.Nil(t, expired)
 }
 
 func TestDatabaseChangeJournalPersistsAcrossRestart(t *testing.T) {

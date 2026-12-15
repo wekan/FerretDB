@@ -738,27 +738,29 @@ func (r *Registry) collectionDrop(ctx context.Context, p *pgxpool.Pool, dbName, 
 			if err := lockDatabaseJournalDDL(ctx, tx, dbName); err != nil {
 				return err
 			}
+			if err := readCollectionInTransaction(ctx, tx, dbName, c); err != nil {
+				return err
+			}
 		}
 		if _, err := tx.Exec(ctx, "DROP TABLE "+source+" CASCADE"); err != nil {
 			return err
-		}
-		if c.UUID != "" && !r.yugabyteDB {
-			journal := changeJournalName(dbName, c.UUID)
-			if _, err := tx.Exec(ctx, "DROP FUNCTION IF EXISTS "+journal+"()"); err != nil {
-				return err
-			}
-			if _, err := tx.Exec(ctx, "DROP TABLE IF EXISTS "+journal); err != nil {
-				return err
-			}
 		}
 		q := fmt.Sprintf("DELETE FROM %s WHERE %s IN ($1)",
 			pgx.Identifier{dbName, metadataTableName}.Sanitize(), IDColumn)
 		if _, err := tx.Exec(ctx, q, arg); err != nil || r.yugabyteDB {
 			return err
 		}
-		return recordCollectionChange(ctx, tx, dbName, backends.CollectionChange{
-			Operation: "drop", Name: collectionName, UUID: c.UUID,
-		})
+		change := backends.CollectionChange{Operation: "drop", Name: collectionName, UUID: c.UUID}
+		retired, err := retireCollectionJournal(ctx, tx, dbName, c, change)
+		if err != nil {
+			return err
+		}
+		if retired {
+			if _, err := tx.Exec(ctx, "DROP FUNCTION "+changeJournalName(dbName, c.changeJournalID())+"()"); err != nil {
+				return err
+			}
+		}
+		return recordCollectionChange(ctx, tx, dbName, change)
 	})
 	if err != nil {
 		return false, lazyerrors.Error(err)
@@ -796,13 +798,6 @@ func (r *Registry) CollectionRename(ctx context.Context, dbName, oldCollectionNa
 		return false, nil
 	}
 
-	c.Name = newCollectionName
-
-	b, err := sjson.Marshal(c.marshal())
-	if err != nil {
-		return false, lazyerrors.Error(err)
-	}
-
 	arg, err := sjson.MarshalSingleValue(oldCollectionName)
 	if err != nil {
 		return false, lazyerrors.Error(err)
@@ -815,11 +810,23 @@ func (r *Registry) CollectionRename(ctx context.Context, dbName, oldCollectionNa
 		IDColumn,
 	)
 
+	update := func(exec indexExecutor) error {
+		c.Name = newCollectionName
+		b, err := sjson.Marshal(c.marshal())
+		if err != nil {
+			return err
+		}
+		_, err = exec.Exec(ctx, q, string(b), arg)
+		return err
+	}
 	if r.yugabyteDB {
-		_, err = p.Exec(ctx, q, string(b), arg)
+		err = update(p)
 	} else {
 		err = pool.InTransaction(ctx, p, func(tx pgx.Tx) error {
 			if err := lockDatabaseJournalDDL(ctx, tx, dbName); err != nil {
+				return err
+			}
+			if err := readCollectionInTransaction(ctx, tx, dbName, c); err != nil {
 				return err
 			}
 			source := pgx.Identifier{dbName, c.TableName}.Sanitize()
@@ -839,12 +846,26 @@ func (r *Registry) CollectionRename(ctx context.Context, dbName, oldCollectionNa
 					return err
 				}
 			}
-			if _, err := tx.Exec(ctx, q, string(b), arg); err != nil {
+			change := backends.CollectionChange{Operation: "rename", Name: oldCollectionName, UUID: c.UUID, Target: newCollectionName}
+			retired, err := retireCollectionJournal(ctx, tx, dbName, c, change)
+			if err != nil {
 				return err
 			}
-			return recordCollectionChange(ctx, tx, dbName, backends.CollectionChange{
-				Operation: "rename", Name: oldCollectionName, UUID: c.UUID, Target: newCollectionName,
-			})
+			if retired {
+				for _, trigger := range []string{"_ferretdb_changes_lock", "_ferretdb_changes"} {
+					if _, err := tx.Exec(ctx, "DROP TRIGGER "+trigger+" ON "+source); err != nil {
+						return err
+					}
+				}
+				if _, err := tx.Exec(ctx, "DROP FUNCTION "+changeJournalName(dbName, c.changeJournalID())+"()"); err != nil {
+					return err
+				}
+				c.JournalID = uuid.NewString()
+			}
+			if err := update(tx); err != nil {
+				return err
+			}
+			return recordCollectionChange(ctx, tx, dbName, change)
 		})
 	}
 	if err != nil {
@@ -1101,17 +1122,21 @@ func (r *Registry) runIndexDDL(ctx context.Context, p *pgxpool.Pool, dbName stri
 		if err := lockDatabaseJournalDDL(ctx, tx, dbName); err != nil {
 			return err
 		}
-		arg, err := sjson.MarshalSingleValue(c.Name)
-		if err != nil {
-			return err
-		}
-		q := fmt.Sprintf("SELECT %s FROM %s WHERE %s = $1 AND %s->>'table' = $2",
-			DefaultColumn, pgx.Identifier{dbName, metadataTableName}.Sanitize(), IDColumn, DefaultColumn)
-		if err := tx.QueryRow(ctx, q, arg, c.TableName).Scan(c); err != nil {
+		if err := readCollectionInTransaction(ctx, tx, dbName, c); err != nil {
 			return err
 		}
 		return run(tx)
 	})
+}
+
+func readCollectionInTransaction(ctx context.Context, tx pgx.Tx, dbName string, c *Collection) error {
+	arg, err := sjson.MarshalSingleValue(c.Name)
+	if err != nil {
+		return err
+	}
+	q := fmt.Sprintf("SELECT %s FROM %s WHERE %s = $1 AND %s->>'table' = $2",
+		DefaultColumn, pgx.Identifier{dbName, metadataTableName}.Sanitize(), IDColumn, DefaultColumn)
+	return tx.QueryRow(ctx, q, arg, c.TableName).Scan(c)
 }
 
 func finishIndexChange(ctx context.Context, exec indexExecutor, dbName string, c *Collection, operation string, indexes []IndexInfo) error {

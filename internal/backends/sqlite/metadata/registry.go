@@ -739,6 +739,9 @@ func (r *Registry) collectionDrop(ctx context.Context, dbName, collectionName st
 	}
 
 	err = db.InTransaction(ctx, func(tx *fsql.Tx) error {
+		if err := readIndexSettings(ctx, tx, c); err != nil {
+			return err
+		}
 		q := fmt.Sprintf("DELETE FROM %q WHERE name = ?", metadataTableName)
 		if _, err := tx.ExecContext(ctx, q, collectionName); err != nil {
 			return err
@@ -747,14 +750,11 @@ func (r *Registry) collectionDrop(ctx context.Context, dbName, collectionName st
 		if _, err := tx.ExecContext(ctx, q); err != nil {
 			return err
 		}
-		if c.Settings.UUID != "" {
-			if _, err := tx.ExecContext(ctx, "DROP TABLE IF EXISTS "+journalTable(c.Settings.UUID)); err != nil {
-				return err
-			}
+		change := backends.CollectionChange{Operation: "drop", Name: collectionName, UUID: c.Settings.UUID}
+		if _, err := retireCollectionJournal(ctx, tx, dbName, c, change); err != nil {
+			return err
 		}
-		return recordCollectionChange(ctx, tx, dbName, backends.CollectionChange{
-			Operation: "drop", Name: collectionName, UUID: c.Settings.UUID,
-		})
+		return recordCollectionChange(ctx, tx, dbName, change)
 	})
 	if err != nil {
 		return false, lazyerrors.Error(err)
@@ -794,8 +794,11 @@ func (r *Registry) CollectionRename(ctx context.Context, dbName, oldCollectionNa
 		return false, nil
 	}
 
-	q := fmt.Sprintf(`UPDATE %q SET name = ? WHERE table_name = ?`, metadataTableName)
+	q := fmt.Sprintf(`UPDATE %q SET name = ?, settings = ? WHERE table_name = ?`, metadataTableName)
 	if err := db.InTransaction(ctx, func(tx *fsql.Tx) error {
+		if err := readIndexSettings(ctx, tx, c); err != nil {
+			return err
+		}
 		id, err := takeCollectionJournal(ctx, tx, newCollectionName)
 		if err != nil {
 			return err
@@ -805,12 +808,24 @@ func (r *Registry) CollectionRename(ctx context.Context, dbName, oldCollectionNa
 				return err
 			}
 		}
-		if _, err := tx.ExecContext(ctx, q, newCollectionName, c.TableName); err != nil {
+		change := backends.CollectionChange{Operation: "rename", Name: oldCollectionName, UUID: c.Settings.UUID, Target: newCollectionName}
+		retired, err := retireCollectionJournal(ctx, tx, dbName, c, change)
+		if err != nil {
 			return err
 		}
-		return recordCollectionChange(ctx, tx, dbName, backends.CollectionChange{
-			Operation: "rename", Name: oldCollectionName, UUID: c.Settings.UUID, Target: newCollectionName,
-		})
+		if retired {
+			for _, operation := range []string{"insert", "update", "delete"} {
+				trigger := journalIdentifier(backends.ReservedPrefix + "change_" + operation + "_" + c.Settings.changeJournalID())
+				if _, err := tx.ExecContext(ctx, "DROP TRIGGER "+trigger); err != nil {
+					return err
+				}
+			}
+			c.Settings.JournalID = uuid.NewString()
+		}
+		if _, err := tx.ExecContext(ctx, q, newCollectionName, &c.Settings, c.TableName); err != nil {
+			return err
+		}
+		return recordCollectionChange(ctx, tx, dbName, change)
 	}); err != nil {
 		return false, lazyerrors.Error(err)
 	}

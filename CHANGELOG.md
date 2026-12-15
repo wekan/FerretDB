@@ -6,6 +6,11 @@
 
 ### New Features 🎉
 
+- **Close collection watches with `invalidate`.** SQLite and PostgreSQL emit
+  the final drop or rename event and retain enough journal history to replay it
+  or use `startAfter` for the next collection under the original name.
+  by @xet7. Thanks to xet7.
+
 - **Report index lifecycle events in database watches.** SQLite and PostgreSQL
   record committed index creation and removal for `showExpandedEvents`.
   Retrying a completed index creation produces no duplicate event.

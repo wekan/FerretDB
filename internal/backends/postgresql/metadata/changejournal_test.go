@@ -129,8 +129,32 @@ func TestChangeJournalTransactions(t *testing.T) {
 	dropped, err := r2.CollectionDrop(ctx, dbName, name)
 	require.NoError(t, err)
 	require.True(t, dropped)
-	_, err = resumed.Read(ctx, 2, 1)
-	require.ErrorIs(t, err, backends.ErrChangeJournalInvalidated)
+	terminal, err := resumed.Read(ctx, 2, 2)
+	require.NoError(t, err)
+	require.True(t, terminal.Retired)
+	require.Len(t, terminal.Records, 2)
+	require.Equal(t, "drop", terminal.Records[0].Operation)
+	require.Equal(t, "invalidate", terminal.Records[1].Operation)
+
+	r3, err := NewRegistry(uri, 100, testutil.Logger(t), sp)
+	require.NoError(t, err)
+	defer r3.Close()
+	archive, successor, err := r3.OpenArchivedJournal(ctx, dbName, name, j.CollectionID())
+	require.NoError(t, err)
+	require.NotEmpty(t, successor)
+	replayed, err := archive.Read(ctx, 2, 2)
+	require.NoError(t, err)
+	require.Equal(t, terminal, replayed)
+
+	for i := 0; i < backends.RetiredChangeJournalLimit; i++ {
+		_, err := r3.CollectionCreate(ctx, &CollectionCreateParams{DBName: dbName, Name: name})
+		require.NoError(t, err)
+		_, err = r3.CollectionDrop(ctx, dbName, name)
+		require.NoError(t, err)
+	}
+	expired, _, err := r3.OpenArchivedJournal(ctx, dbName, name, j.CollectionID())
+	require.NoError(t, err)
+	require.Nil(t, expired)
 }
 
 func TestDatabaseChangeJournalCommitOrder(t *testing.T) {

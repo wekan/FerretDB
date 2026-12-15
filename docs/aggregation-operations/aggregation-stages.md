@@ -355,8 +355,7 @@ Set `showExpandedEvents: true` to receive index lifecycle events. A
 index. Failed index operations and requests that leave all indexes unchanged
 produce no index event.
 
-Database drops, deployment-wide watches, and collection-stream invalidate
-events remain pending.
+Database-drop events and deployment-wide watches remain pending.
 
 
 ```javascript
@@ -389,9 +388,14 @@ Triggers persist mutation images in the same transaction as the write, so
 a rollback leaves neither a document change nor an event. The journal
 retains at most 10,000 events per collection and prunes old records at a
 64 MiB recorded-data threshold. It survives a process restart. A token
-older than retained history returns `ChangeStreamHistoryLost`. Dropping
-or renaming a watched collection ends the old stream with that error.
-The stream polls the journal when waiting for a `getMore` batch.
+older than retained history returns `ChangeStreamHistoryLost`. Dropping a
+watched collection or renaming it within the database emits the corresponding
+event and then `invalidate`. The cursor closes even if the pipeline filters
+out those events. Use `startAfter` with the invalidate token to watch the
+next collection created under the original name. Earlier tokens can replay
+the retired journal, including its terminal events. Each database retains
+the eight most recently retired collection journals. The stream polls the
+journal when waiting for a `getMore` batch.
 
 The SQLite and PostgreSQL integration suites verify Go driver reconnect and
 token replay for both collection and database watches. To run the PostgreSQL case against a dedicated test database:

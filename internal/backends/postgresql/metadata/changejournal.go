@@ -58,6 +58,9 @@ func (r *Registry) OpenChangeJournal(ctx context.Context, dbName, name string) (
 		if err := lockDatabaseJournalDDL(ctx, tx, dbName); err != nil {
 			return err
 		}
+		if err := ensureRetiredJournals(ctx, tx, dbName); err != nil {
+			return err
+		}
 		key, err := sjson.MarshalSingleValue(name)
 		if err != nil {
 			return err
@@ -81,7 +84,7 @@ func (r *Registry) OpenChangeJournal(ctx context.Context, dbName, name string) (
 		if legacy {
 			c.UUID = uuid.NewString()
 		}
-		j.id = c.UUID
+		j.id = c.changeJournalID()
 		j.table = changeJournalName(dbName, j.id)
 		var installed bool
 		if err := tx.QueryRow(ctx, "SELECT to_regclass($1) IS NOT NULL", j.table).Scan(&installed); err != nil {
@@ -215,7 +218,7 @@ func (j *changeJournal) installTriggers(ctx context.Context, tx pgx.Tx, source s
 }
 
 func (j *changeJournal) Read(ctx context.Context, sequence int64, limit int) (backends.ChangeBatch, error) {
-	valid, args, err := j.collectionJournalScope(sequence, limit)
+	valid, retired, args, err := j.collectionJournalScope(sequence, limit)
 	if err != nil {
 		return backends.ChangeBatch{}, err
 	}
@@ -227,14 +230,14 @@ func (j *changeJournal) Read(ctx context.Context, sequence int64, limit int) (ba
 
 	// Read the bounds and the limited page in a single statement snapshot.
 	q := fmt.Sprintf(`SELECT bounds.earliest, head.total, events.seq, events.wall_time,
-  events.operation, events.before_image, events.after_image, coalesce(events.collection, ''), (%[3]s)
+  events.operation, events.before_image, events.after_image, coalesce(events.collection, ''), (%[3]s), %[4]s
   FROM %[1]s AS head
   CROSS JOIN (SELECT coalesce(min(seq), 0) AS earliest FROM %[1]s WHERE seq > 0) AS bounds
   LEFT JOIN LATERAL (
    SELECT seq, wall_time, operation, before_image, after_image, %[2]s AS collection FROM %[1]s
    WHERE seq > $1 AND seq > 0 ORDER BY seq LIMIT $2
   ) AS events ON true
-  WHERE head.seq = 0 ORDER BY events.seq`, j.table, namespace, valid)
+  WHERE head.seq = 0 ORDER BY events.seq`, j.table, namespace, valid, retired)
 	rows, err := j.pool.Query(ctx, q, args...)
 	if err != nil {
 		return backends.ChangeBatch{}, changeReadError(err)
@@ -248,7 +251,7 @@ func (j *changeJournal) Read(ctx context.Context, sequence int64, limit int) (ba
 		var record backends.ChangeRecord
 		wallTime := &record.WallTime
 		var sameCollection bool
-		if err := rows.Scan(&batch.Earliest, &batch.Latest, &seq, &wallTime, &op, &before, &after, &record.Collection, &sameCollection); err != nil {
+		if err := rows.Scan(&batch.Earliest, &batch.Latest, &seq, &wallTime, &op, &before, &after, &record.Collection, &sameCollection, &batch.Retired); err != nil {
 			return backends.ChangeBatch{}, err
 		}
 		if !sameCollection {
@@ -273,24 +276,27 @@ func (j *changeJournal) Read(ctx context.Context, sequence int64, limit int) (ba
 	return batch, changeReadError(rows.Err())
 }
 
-func (j *changeJournal) collectionJournalScope(sequence int64, limit int) (string, []any, error) {
+func (j *changeJournal) collectionJournalScope(sequence int64, limit int) (string, string, []any, error) {
 	args := []any{sequence, limit}
 	if j.databaseWide {
-		return "TRUE", args, nil
+		return "TRUE", "FALSE", args, nil
 	}
 	key, err := sjson.MarshalSingleValue(j.name)
 	if err != nil {
-		return "", nil, err
+		return "", "", nil, err
 	}
 	metadata := pgx.Identifier{j.dbName, metadataTableName}.Sanitize()
-	valid := fmt.Sprintf("EXISTS(SELECT 1 FROM %s WHERE %s = $3 AND %s->>'uuid' = $4)", metadata, IDColumn, DefaultColumn)
-	args = append(args, key, j.id)
+	valid := fmt.Sprintf("EXISTS(SELECT 1 FROM %s WHERE %s = $3 AND COALESCE(%s->>'journalID', %s->>'uuid') = $4)",
+		metadata, IDColumn, DefaultColumn, DefaultColumn)
+	retired := pgx.Identifier{j.dbName, retiredCollectionJournals}.Sanitize()
+	closed := fmt.Sprintf("EXISTS(SELECT 1 FROM %s WHERE name = $5 AND id = $4)", retired)
+	valid += " OR " + closed
+	args = append(args, key, j.id, j.name)
 	if j.pending {
 		pending := pgx.Identifier{j.dbName, pendingCollectionJournals}.Sanitize()
 		valid += fmt.Sprintf(" OR EXISTS(SELECT 1 FROM %s WHERE name = $5 AND id = $4)", pending)
-		args = append(args, j.name)
 	}
-	return valid, args, nil
+	return valid, closed, args, nil
 }
 
 func changeReadError(err error) error {
