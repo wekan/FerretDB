@@ -25,6 +25,7 @@ import (
 
 type geoWithinRegion struct {
 	test      func(x, y float64) bool
+	line      func(*types.Array) bool
 	spherical bool
 }
 
@@ -196,7 +197,56 @@ func parseGeoWithinGeometry(value any) (geoWithinRegion, error) {
 			}
 		}
 		return false
+	}, line: func(coordinates *types.Array) bool {
+		return geoWithinLine(polygons, coordinates)
 	}}, nil
+}
+
+func geoWithinLine(polygons []*s2.Polygon, coordinates *types.Array) bool {
+	if coordinates.Len() < 2 {
+		return false
+	}
+	points := make(s2.Polyline, coordinates.Len())
+	for i := range points {
+		value, _ := coordinates.Get(i)
+		x, y, ok := geoWithinPoint(value)
+		if !ok || !validSphericalCoordinates(x, y) {
+			return false
+		}
+		points[i] = s2.PointFromLatLng(s2.LatLngFromDegrees(y, x))
+	}
+	if err := points.Validate(); err != nil {
+		return false
+	}
+
+	for _, polygon := range polygons {
+		if geoWithinPolygonContainsLine(polygon, points) {
+			return true
+		}
+	}
+	return false
+}
+
+func geoWithinPolygonContainsLine(polygon *s2.Polygon, points s2.Polyline) bool {
+	for _, point := range points {
+		if !polygon.ContainsPoint(point) {
+			return false
+		}
+	}
+	for i := 1; i < len(points); i++ {
+		a, b := points[i-1], points[i]
+		for _, loop := range polygon.Loops() {
+			for j := 0; j < loop.NumVertices(); j++ {
+				if s2.CrossingSign(a, b, loop.Vertex(j), loop.Vertex(j+1)) == s2.Cross {
+					return false
+				}
+			}
+		}
+		if !polygon.ContainsPoint(s2.Interpolate(0.5, a, b)) {
+			return false
+		}
+	}
+	return true
 }
 
 func geoWithinSphericalPolygon(rings *types.Array) (*s2.Polygon, error) {
@@ -282,6 +332,22 @@ func (region geoWithinRegion) containsGeometry(value any) bool {
 			switch kind {
 			case "Point":
 				value = coordinates
+			case "LineString":
+				line, ok := coordinates.(*types.Array)
+				return ok && region.line != nil && region.line(line)
+			case "MultiLineString":
+				lines, ok := coordinates.(*types.Array)
+				if !ok || lines.Len() == 0 || region.line == nil {
+					return false
+				}
+				for i := 0; i < lines.Len(); i++ {
+					value, _ := lines.Get(i)
+					line, ok := value.(*types.Array)
+					if !ok || !region.line(line) {
+						return false
+					}
+				}
+				return true
 			case "MultiPoint":
 				points, ok := coordinates.(*types.Array)
 				if !ok || points.Len() == 0 {
