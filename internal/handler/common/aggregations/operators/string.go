@@ -144,15 +144,25 @@ func (o *caseConv) Process(doc *types.Document) (any, error) {
 		return nil, err
 	}
 
-	return strings.Map(func(r rune) rune {
-		if o.upper && r >= 'a' && r <= 'z' {
-			return r - ('a' - 'A')
+	var result strings.Builder
+	result.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		b := s[i]
+		if o.upper {
+			b = asciiUpperByte(b)
+		} else if b >= 'A' && b <= 'Z' {
+			b += 'a' - 'A'
 		}
-		if !o.upper && r >= 'A' && r <= 'Z' {
-			return r + ('a' - 'A')
-		}
-		return r
-	}, s), nil
+		result.WriteByte(b)
+	}
+	return result.String(), nil
+}
+
+func asciiUpperByte(b byte) byte {
+	if b >= 'a' && b <= 'z' {
+		return b - ('a' - 'A')
+	}
+	return b
 }
 
 // coerceExpressionString applies MongoDB string coercion for string expressions.
@@ -285,20 +295,27 @@ func (o *strcasecmp) Process(doc *types.Document) (any, error) {
 		return nil, err
 	}
 
-	a, aNull, aString := stringValue(first)
-	if !aNull && !aString {
-		return nil, stringTypeError("$strcasecmp", first)
+	a, err := coerceExpressionString(first)
+	if err != nil {
+		return nil, err
+	}
+	b, err := coerceExpressionString(second)
+	if err != nil {
+		return nil, err
 	}
 
-	b, bNull, bString := stringValue(second)
-	if !bNull && !bString {
-		return nil, stringTypeError("$strcasecmp", second)
+	for i := 0; i < min(len(a), len(b)); i++ {
+		switch left, right := asciiUpperByte(a[i]), asciiUpperByte(b[i]); {
+		case left < right:
+			return int32(-1), nil
+		case left > right:
+			return int32(1), nil
+		}
 	}
-
-	switch res := strings.Compare(strings.ToUpper(a), strings.ToUpper(b)); {
-	case res < 0:
+	switch {
+	case len(a) < len(b):
 		return int32(-1), nil
-	case res > 0:
+	case len(a) > len(b):
 		return int32(1), nil
 	default:
 		return int32(0), nil

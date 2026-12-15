@@ -6,6 +6,12 @@
 
 ### Fixed
 
+- **Match MongoDB 8.0 string case comparison.** `$strcasecmp` coerces
+  supported operands to strings and folds ASCII letters before comparing
+  bytes. Document-dependent case expressions validate operands as documents
+  are read. `$toUpper` and `$toLower` preserve non-ASCII bytes.
+  by @xet7. Thanks to xet7.
+
 - **Match MongoDB 8.0 substring arguments.** `$substr`, `$substrBytes`,
   and `$substrCP` coerce supported inputs to strings and report MongoDB
   errors for invalid numeric bounds. Byte substrings reject offsets inside

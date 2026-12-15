@@ -512,3 +512,56 @@ func TestAggregateSubstringArguments(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateStringCaseBytes(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.D{{"_id", 1}, {"number", 123}})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name, operator string
+		args           any
+		want           any
+		code           int32
+	}{
+		{"numericComparison", "$strcasecmp", bson.A{"$number", "123"}, int32(0), 0},
+		{"dateComparison", "$strcasecmp", bson.A{primitive.DateTime(0), "1970-01-01t00:00:00.000z"}, int32(0), 0},
+		{"missingComparison", "$strcasecmp", bson.A{"$missing", ""}, int32(0), 0},
+		{"unsupportedOperand", "$strcasecmp", bson.A{"abc", true}, nil, 16007},
+		{"asciiPrefixOrdering", "$strcasecmp", bson.A{"a", "AB"}, int32(-1), 0},
+		{"nonASCIIComparison", "$strcasecmp", bson.A{"é", "É"}, int32(1), 0},
+		{"malformedComparison", "$strcasecmp", bson.A{"a\x81", "A\x80"}, int32(1), 0},
+		{"upperPreservesBytes", "$toUpper", "a\x80é", "A\x80é", 0},
+		{"lowerPreservesBytes", "$toLower", "A\x80É", "a\x80É", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cursor, err := collection.Aggregate(ctx, bson.A{
+				bson.D{{"$project", bson.D{{"_id", false}, {"result", bson.D{{tc.operator, tc.args}}}}}},
+			})
+			var rows []bson.D
+			if err == nil {
+				err = cursor.All(ctx, &rows)
+			}
+			if tc.code != 0 {
+				var commandErr mongo.CommandError
+				require.ErrorAs(t, err, &commandErr)
+				require.Equal(t, tc.code, commandErr.Code)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, []bson.D{{{"result", tc.want}}}, rows)
+		})
+	}
+	t.Run("documentDependentErrorDeferred", func(t *testing.T) {
+		cursor, err := collection.Aggregate(ctx, bson.A{
+			bson.D{{"$match", bson.D{{"_id", 2}}}},
+			bson.D{{"$project", bson.D{{"result", bson.D{{"$strcasecmp", bson.A{"$number", true}}}}}}},
+		})
+		require.NoError(t, err)
+		var rows []bson.D
+		require.NoError(t, cursor.All(ctx, &rows))
+		require.Empty(t, rows)
+	})
+
+}

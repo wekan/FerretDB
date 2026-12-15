@@ -551,7 +551,7 @@ before any document matches.
 | `$sqrt`                   | ✅     | Supported |
 | `$stdDevPop`              | ✅     | Supports a single array expression or a list of scalar expressions. Nonnumeric values are ignored. Windows containing NaN or infinity return null. |
 | `$stdDevSamp`             | ✅     | Supports a single array expression or a list of scalar expressions. Nonnumeric values are ignored. Windows containing NaN or infinity return null. |
-| `$strcasecmp`             | ✅     | Supported |
+| `$strcasecmp`             | ✅     | Coerces supported operands to strings and compares bytes after folding ASCII letters. Null and missing operands become empty strings. |
 | `$strLenBytes`            | ✅     | Constant operands are evaluated before reading documents. |
 | `$strLenCP`               | ✅     | Constant operands are evaluated before reading documents. Counts non-continuation bytes, including when a string contains malformed UTF-8. |
 | `$substr`                 | ✅     | Alias for `$substrBytes`. |
@@ -571,12 +571,12 @@ before any document matches.
 | `$toHashedIndexKey`       | ✅     | Computes a BSON long during expression evaluation. Missing input hashes as null. |
 | `$toInt`                  | ✅     | Supported |
 | `$toLong`                 | ✅     | Supported |
-| `$toLower`                | ✅     | ASCII case conversion with string, numeric, date, timestamp, and null inputs. Constant operands are evaluated before reading documents. |
+| `$toLower`                | ✅     | Coerces supported operands to strings and converts ASCII letters to lowercase. Other bytes are preserved. |
 | `$toObjectId`             | ✅     | Supported |
 | `$top`                    | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1467) |
 | `$topN`                   | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1467) |
 | `$toString`               | ✅     | Supported |
-| `$toUpper`                | ✅     | ASCII case conversion with string, numeric, date, timestamp, and null inputs. Constant operands are evaluated before reading documents. |
+| `$toUpper`                | ✅     | Coerces supported operands to strings and converts ASCII letters to uppercase. Other bytes are preserved. |
 | `$trim`                   | ✅     | Supported |
 | `$trunc`                  | ✅     | Supported |
 | `$tsIncrement`            | ✅     | Returns the unsigned increment as a BSON long. Null and missing return null. |
