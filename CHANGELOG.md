@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Support MongoDB 8.3 string conversion of BSON arrays, documents, regular
+  expressions, and timestamps. Arrays and documents use compact JSON-style
+  output with BSON-specific leaf values rendered as strings.
+
 - Support MongoDB 8.3's `$convert.base` for bases 2, 8, 10, and 16 when
   converting between strings and numeric types. Verify numeric binary
   byte order against MongoDB 8.3.18 and document the version difference

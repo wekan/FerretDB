@@ -1259,3 +1259,58 @@ func TestAggregateConvertBase(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateConvertCompositeString(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	if setup.IsMongoDB(t) && !convertMongoVersionAtLeast(t, ctx, collection, 8, 3) {
+		t.Skip("Composite string conversions require MongoDB 8.3 or later")
+	}
+	decimal, err := primitive.ParseDecimal128("1.2300")
+	require.NoError(t, err)
+	id, err := primitive.ObjectIDFromHex("507f1f77bcf86cd799439011")
+	require.NoError(t, err)
+	date := time.Date(2024, 1, 2, 3, 4, 5, 6000000, time.UTC)
+	timestamp := primitive.Timestamp{T: 4294967295, I: 42}
+	pattern := primitive.Regex{Pattern: "a/b", Options: "im"}
+	_, err = collection.InsertOne(ctx, bson.D{
+		{"_id", 1},
+		{"object", bson.D{{"z", bson.A{1, "x", nil, bson.D{{"flag", true}}}}, {"a b", "a\"b"}}},
+		{"array", bson.A{id, date, decimal, primitive.Binary{Subtype: 128, Data: []byte{0xab, 0x0c}}, pattern, timestamp}},
+		{"floats", bson.A{1.234567890123, 1234567.0, math.Inf(1), math.Inf(-1), math.NaN(), math.Copysign(0, -1)}},
+		{"regex", pattern},
+		{"escaped", bson.A{"<a>\n\t\\\"é\x00\x7f\u0085"}},
+		{"timestamp", timestamp},
+	})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name  string
+		input any
+		want  string
+	}{
+		{name: "OrderedDocument", input: "$object", want: `{"z":[1,"x",null,{"flag":true}],"a b":"a\"b"}`},
+		{name: "NestedBSONTypes", input: "$array", want: `["507f1f77bcf86cd799439011","2024-01-02T03:04:05.006Z",1.2300,"qww=","/a/b/im","Timestamp(4294967295, 42)"]`},
+		{name: "NestedFloats", input: "$floats", want: `[1.234567890123,1234567,"Infinity","-Infinity","NaN",-0]`},
+		{name: "EscapedStrings", input: "$escaped", want: `["<a>\n\t\\\"é\u0000\u007f\u0085"]`},
+		{name: "RegularExpression", input: "$regex", want: "/a/b/im"},
+		{name: "Timestamp", input: "$timestamp", want: "Timestamp(4294967295, 42)"},
+		{name: "ConstantEmptyDocument", input: bson.D{}, want: "{}"},
+		{name: "ConstantEmptyArray", input: bson.M{"$literal": bson.A{}}, want: "[]"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cursor, err := collection.Aggregate(ctx, bson.A{
+				bson.M{"$project": bson.M{
+					"short":    bson.M{"$toString": tc.input},
+					"explicit": bson.M{"$convert": bson.M{"input": tc.input, "to": "string"}},
+				}},
+			})
+			require.NoError(t, err)
+			var rows []bson.M
+			require.NoError(t, cursor.All(ctx, &rows))
+			require.Len(t, rows, 1)
+			require.Equal(t, tc.want, rows[0]["short"])
+			require.Equal(t, tc.want, rows[0]["explicit"])
+		})
+	}
+}

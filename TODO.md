@@ -32,9 +32,9 @@ newest push, and the platforms each test image publishes from its registry.
   `$accumulator` function bodies. The current wire decoder rejects BSON
   type 0x0d before command handling. Verify JavaScript BSON value
   conversion against MongoDB.
-  Add MongoDB 8.3 string conversions for BSON arrays, documents, regular
-  expressions, and timestamps. Verify handling of MinKey and MaxKey when
-  those BSON types are available.
+  Add MongoDB 8.3 conversions from JSON strings to BSON arrays and documents.
+  Verify string conversion for MinKey and MaxKey when those BSON types are
+  available.
   Align covariance intermediate rounding and result type with MongoDB when
   Decimal128 pairs enter or leave removable frames.
   Array search, range, set operations, object/array conversions, and minimum and maximum
