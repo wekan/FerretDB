@@ -158,6 +158,13 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 	case "$regexFind", "$regexFindAll", "$regexMatch":
 		return folded, false, prepareConstantRegex(folded, operand.(*types.Document))
 	}
+	if !constant && name == "$setIsSubset" {
+		op, err := NewOperator(folded)
+		if err != nil {
+			return nil, false, err
+		}
+		return folded, false, prepareSetIsSubset(op.(*setIsSubset), operand.(*types.Array))
+	}
 	if !constant && name == "$indexOfArray" {
 		op, err := NewOperator(folded)
 		if err != nil {
@@ -297,12 +304,7 @@ func foldSetEquals(op *setEquals) (any, bool, error) {
 			}
 			if !prepared {
 				if op.cachedIndex != i || op.cached == nil {
-					set := sortedSet(array.DeepCopy())
-					set.Freeze()
-					literal := constantLiteral(array)
-					literal.SetAggregationSet(set)
-					literal.Freeze()
-					folded = literal
+					folded = preparedSetLiteral(array)
 				}
 				prepared = true
 			}
@@ -310,6 +312,34 @@ func foldSetEquals(op *setEquals) (any, bool, error) {
 		operands.Append(folded)
 	}
 	return must.NotFail(types.NewDocument("$setEquals", operands)), false, nil
+}
+
+func prepareSetIsSubset(op *setIsSubset, operands *types.Array) error {
+	if op.cachedRight != nil {
+		return nil
+	}
+	right, constant, err := foldConstantValue(op.right)
+	if err != nil || !constant {
+		return err
+	}
+	value, err := EvaluateExpressionPreservingMissing(right, types.MakeDocument(0))
+	if err != nil {
+		return err
+	}
+	array, ok := value.(*types.Array)
+	if !ok {
+		return setIsSubsetOperandError(17311, "Second", value)
+	}
+	return operands.Set(1, preparedSetLiteral(array))
+}
+
+func preparedSetLiteral(array *types.Array) *types.Document {
+	set := sortedSet(array.DeepCopy())
+	set.Freeze()
+	literal := constantLiteral(array)
+	literal.SetAggregationSet(set)
+	literal.Freeze()
+	return literal
 }
 
 func foldConstantSwitch(op *switchOp) (any, bool, error) {

@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Validate the constant right-hand operand of `$setIsSubset` before reading
+  documents and reuse its prepared set during evaluation. Match MongoDB's
+  operand evaluation order and error codes for invalid array operands.
+
 - Validate constant `$setEquals` operands before reading documents. Reuse
   the first constant set, reject missing and null runtime operands, and stop
   evaluation after the first unequal set.

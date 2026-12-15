@@ -539,7 +539,7 @@ before any document matches.
 | `$setEquals`              | ✅     | Constant operands are validated before execution and the first constant set is reused. Missing and null operands raise errors when evaluated. |
 | `$setField`               | ✅     | Requires a constant field name. Missing values and `$$REMOVE` remove the key. |
 | `$setIntersection`        | ✅     | Supported |
-| `$setIsSubset`            | ✅     | Supported |
+| `$setIsSubset`            | ✅     | Validates and prepares a constant right-hand set before execution. Missing and null operands raise errors when evaluated. |
 | `$setUnion`               | ✅     | Deduplicates whole BSON values. Nested arrays are individual elements, including in the other set expressions. |
 | `$shift`                  | ✅️     | In `$setWindowFields` |
 | `$sin`                    | ✅     | Computes sine in radians. Infinite arguments raise a domain error. Decimal128 inputs return Decimal128 and can differ from MongoDB in last-place rounding. |

@@ -213,12 +213,15 @@ func evaluateSetEqualsOperand(arg any, doc *types.Document, index int) (*types.A
 }
 
 func setEqualsOperandError(code handlererrors.ErrorCode, index int, value any) error {
-	alias := "missing"
-	if value != nil {
-		alias = handlerparams.AliasFromType(value)
-	}
 	return handlererrors.NewCommandErrorMsg(code, fmt.Sprintf("All operands of $setEquals must be arrays. %d-th argument is of type: %s",
-		index+1, alias))
+		index+1, setOperandType(value)))
+}
+
+func setOperandType(value any) string {
+	if value == nil {
+		return "missing"
+	}
+	return handlerparams.AliasFromType(value)
 }
 
 func sortedSet(array *types.Array) *types.Array {
@@ -239,7 +242,8 @@ func sortedSet(array *types.Array) *types.Array {
 
 // setIsSubset represents `$setIsSubset` operator.
 type setIsSubset struct {
-	args []any
+	left, right any
+	cachedRight *types.Array
 }
 
 // newSetIsSubset returns `$setIsSubset` operator.
@@ -252,28 +256,59 @@ func newSetIsSubset(args ...any) (Operator, error) {
 		)
 	}
 
-	return &setIsSubset{args: args}, nil
+	op := &setIsSubset{left: args[0], right: args[1]}
+	if literal, ok := op.right.(*types.Document); ok {
+		op.cachedRight = literal.AggregationSet()
+	}
+	return op, nil
 }
 
 // Process implements Operator interface.
 func (o *setIsSubset) Process(doc *types.Document) (any, error) {
-	sets, isNull, err := evalSets("$setIsSubset", o.args, doc)
+	left, err := EvaluateExpressionPreservingMissing(o.left, doc)
 	if err != nil {
 		return nil, err
 	}
 
-	if isNull {
-		// null is tolerated during the $project dry-run validation.
-		return types.Null, nil
+	rightSet := o.cachedRight
+	var right any
+	leftError := handlererrors.ErrorCode(17310)
+	if rightSet == nil {
+		// Both operands are evaluated before type validation.
+		right, err = EvaluateExpressionPreservingMissing(o.right, doc)
+		if err != nil {
+			return nil, err
+		}
+		leftError = 17046
 	}
 
-	for _, v := range sets[0] {
-		if !containsValue(sets[1], v) {
+	leftArray, ok := left.(*types.Array)
+	if !ok {
+		return nil, setIsSubsetOperandError(leftError, "First", left)
+	}
+	if rightSet == nil {
+		rightArray, ok := right.(*types.Array)
+		if !ok {
+			return nil, setIsSubsetOperandError(17042, "Second", right)
+		}
+		rightSet = sortedSet(rightArray)
+	}
+
+	for i := 0; i < leftArray.Len(); i++ {
+		value := must.NotFail(leftArray.Get(i))
+		pos := sort.Search(rightSet.Len(), func(j int) bool {
+			return types.CompareForAggregation(must.NotFail(rightSet.Get(j)), value) != types.Less
+		})
+		if pos == rightSet.Len() || types.CompareForAggregation(must.NotFail(rightSet.Get(pos)), value) != types.Equal {
 			return false, nil
 		}
 	}
-
 	return true, nil
+}
+
+func setIsSubsetOperandError(code handlererrors.ErrorCode, position string, value any) error {
+	return handlererrors.NewCommandErrorMsg(code, fmt.Sprintf("both operands of $setIsSubset must be arrays. %s argument is of type: %s",
+		position, setOperandType(value)))
 }
 
 // evalSets evaluates each argument to an array and returns their elements.

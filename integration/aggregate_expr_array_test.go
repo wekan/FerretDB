@@ -688,3 +688,50 @@ func TestAggregateSetEqualsEvaluation(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateSetIsSubsetEvaluation(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.M{
+		"_id": 1, "values": bson.A{1, bson.A{2}}, "null": nil, "zero": 0,
+	})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name  string
+		id    int
+		args  bson.A
+		code  int32
+		value bool
+	}{
+		{"InvalidConstantRightOnEmptyInput", 0, bson.A{"$values", nil}, 17311, false},
+		{"BothConstantsInvalidRight", 0, bson.A{bson.A{}, nil}, 17042, false},
+		{"BothConstantsInvalidLeft", 0, bson.A{nil, bson.A{}}, 17046, false},
+		{"MissingLeftWithConstantRight", 1, bson.A{"$missing", bson.A{}}, 17310, false},
+		{"MissingLeftWithDynamicRight", 1, bson.A{"$missing", "$values"}, 17046, false},
+		{"NullRight", 1, bson.A{"$values", "$null"}, 17042, false},
+		{"EvaluateRightBeforeCheckingLeft", 1, bson.A{"$missing", bson.M{"$divide": bson.A{1, "$zero"}}}, 2, false},
+		{"NestedAndMixedNumericMembership", 1, bson.A{"$values", bson.A{bson.A{int64(2)}, int64(1), 1}}, 0, true},
+		{"WholeArrayMembership", 1, bson.A{"$values", bson.A{1, 2}}, 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cursor, err := collection.Aggregate(ctx, bson.A{
+				bson.M{"$match": bson.M{"_id": tc.id}},
+				bson.M{"$project": bson.M{"subset": bson.M{"$setIsSubset": tc.args}}},
+			})
+			var rows []bson.M
+			if err == nil {
+				err = cursor.All(ctx, &rows)
+			}
+			if tc.code != 0 {
+				var cmdErr mongo.CommandError
+				require.ErrorAs(t, err, &cmdErr)
+				require.Equal(t, tc.code, cmdErr.Code)
+				return
+			}
+			require.NoError(t, err)
+			require.Len(t, rows, 1)
+			require.Equal(t, tc.value, rows[0]["subset"])
+		})
+	}
+}
