@@ -7,6 +7,25 @@ with what it needs and why it is not done. When an item is done, it moves to
 Checked on 2026-11-25: licenses from each driver's repository, upkeep from its
 newest push, and the platforms each test image publishes from its registry.
 
+## MongoDB compatibility
+
+- **Aggregation stages:** implement `$densify`, `$graphLookup` and `$geoNear`.
+  Cover argument validation, nested fields, cursor behavior and the search or
+  index semantics each stage needs.
+- **Native change streams:** record committed insert, update, replace and
+  delete events atomically with writes. Support stream cursors, filtering,
+  resume tokens and retained history. Verify an existing Meteor subscription
+  catches up after writes during a disconnect.
+- **Multi-document transactions:** bind logical sessions to backend
+  transactions. Cover commit, abort, isolation, retries and failure recovery
+  on the storage backends.
+- **Indexed vector search:** add search index management, score metadata,
+  similarity metrics, BSON vector input and approximate nearest-neighbor
+  execution. Verify index lifecycle and ranking across backends.
+- **Replica sets and sharding:** implement actual multi-node topology,
+  replication, elections and failover, then shard routing and distribution
+  with integration tests for node and network failures.
+
 ## Licenses: permissive, no GPL
 
 Permissive licenses - MIT, BSD, ISC, Apache-2.0 and the like - are used, and

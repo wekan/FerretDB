@@ -1,0 +1,97 @@
+// Copyright 2021 FerretDB Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package integration
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	"go.mongodb.org/mongo-driver/bson"
+
+	"github.com/FerretDB/FerretDB/integration/setup"
+)
+
+func TestAggregateFill(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertMany(ctx, []any{
+		bson.M{"_id": "a3", "tenant": "a", "seq": 40, "reading": 10, "note": "new"},
+		bson.M{"_id": "a1", "tenant": "a", "seq": 10, "reading": 4, "note": "old"},
+		bson.M{"_id": "a2", "tenant": "a", "seq": 20, "reading": nil, "note": nil},
+		bson.M{"_id": "b1", "tenant": "b", "seq": 10, "note": nil},
+		bson.M{"_id": "b2", "tenant": "b", "seq": 20, "reading": 90, "note": "other"},
+		bson.M{"_id": "b3", "tenant": "b", "seq": 40},
+	})
+	require.NoError(t, err)
+
+	pipeline := func(spec bson.M) []bson.M {
+		return []bson.M{{"$fill": spec}, {"$sort": bson.M{"_id": 1}}}
+	}
+	output := bson.M{
+		"reading":        bson.M{"method": "linear"},
+		"note":           bson.M{"method": "locf"},
+		"metadata.owner": bson.M{"value": "$tenant"},
+	}
+	for name, partition := range map[string]bson.M{
+		"expression": {"partitionBy": "$tenant"},
+		"fields":     {"partitionByFields": bson.A{"tenant"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			partition["sortBy"] = bson.M{"seq": 1}
+			partition["output"] = output
+			cursor, err := collection.Aggregate(ctx, pipeline(partition))
+			require.NoError(t, err)
+			var rows []bson.M
+			require.NoError(t, cursor.All(ctx, &rows))
+			require.Len(t, rows, 6)
+			require.Equal(t, float64(7), rows[1]["reading"], "interpolation uses sequence positions")
+			require.Equal(t, "old", rows[1]["note"])
+			require.Equal(t, bson.M{"owner": "a"}, rows[1]["metadata"])
+			require.Contains(t, rows[3], "note")
+			require.Nil(t, rows[3]["note"], "a new partition cannot carry the previous partition's value")
+			require.Nil(t, rows[3]["reading"])
+			require.Nil(t, rows[5]["reading"], "linear fill leaves gaps beyond the last observation null")
+			require.Equal(t, "other", rows[5]["note"])
+		})
+	}
+
+	t.Run("value uses the original document", func(t *testing.T) {
+		spec := bson.D{{"output", bson.D{
+			{"note", bson.M{"value": "fallback"}},
+			{"copy", bson.M{"value": "$note"}},
+		}}}
+		cursor, err := collection.Aggregate(ctx, []bson.M{{"$fill": spec}, {"$sort": bson.M{"_id": 1}}})
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cursor.All(ctx, &rows))
+		require.Len(t, rows, 6)
+		require.Equal(t, "fallback", rows[1]["note"])
+		require.Contains(t, rows[1], "copy")
+		require.Nil(t, rows[1]["copy"])
+		require.NotContains(t, rows[5], "copy")
+	})
+
+	t.Run("invalid specification", func(t *testing.T) {
+		for _, spec := range []bson.M{
+			{"output": bson.M{"note": bson.M{"method": "locf"}}},
+			{"output": bson.M{"note": bson.M{"value": "x", "method": "linear"}}},
+			{"partitionBy": "$tenant", "partitionByFields": bson.A{"tenant"}, "output": bson.M{}},
+			{"sortBy": bson.M{"seq": 1}, "output": bson.M{"reading": bson.M{"method": "linear"}}},
+		} {
+			_, err := collection.Aggregate(ctx, pipeline(spec))
+			require.Error(t, err)
+		}
+	})
+}

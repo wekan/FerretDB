@@ -497,12 +497,21 @@ func (s *setWindowFields) partition(docs []*types.Document) ([][]*types.Document
 		return [][]*types.Document{docs}, nil
 	}
 
-	var keys []any
+	return partitionDocuments(docs, func(doc *types.Document) (any, error) {
+		key, _ := evaluateOperand(s.partitionBy, doc)
+		return key, nil
+	})
+}
 
+func partitionDocuments(docs []*types.Document, keyFor func(*types.Document) (any, error)) ([][]*types.Document, error) {
+	var keys []any
 	var parts [][]*types.Document
 
 	for _, doc := range docs {
-		key, _ := evaluateOperand(s.partitionBy, doc)
+		key, err := keyFor(doc)
+		if err != nil {
+			return nil, err
+		}
 
 		idx := -1
 
