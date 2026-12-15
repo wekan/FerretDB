@@ -117,10 +117,6 @@ func newFacet(stage *types.Document) (aggregations.Stage, error) {
 				)
 			}
 
-			// Note: a nested $lookup does NOT receive the "from" collection injection
-			// that msg_aggregate.go performs at the top level of the pipeline, so a
-			// nested $lookup is effectively unsupported here and will produce empty
-			// results. We deliberately do not attempt to wire that injection into $facet.
 			subStage, err := NewStage(stageDoc)
 			if err != nil {
 				return nil, err
@@ -140,6 +136,22 @@ func newFacet(stage *types.Document) (aggregations.Stage, error) {
 	}, nil
 }
 
+// branchExecutionStats shares counters between source binding and branch execution.
+func (f *facet) branchExecutionStats(stats *aggregations.StageExecutionStats, field facetField) []aggregations.StageExecutionStats {
+	if stats == nil {
+		return nil
+	}
+	if stats.FacetBranches == nil {
+		stats.FacetBranches = make(map[string][]aggregations.StageExecutionStats, len(f.fields))
+	}
+	branch := stats.FacetBranches[field.name]
+	if branch == nil {
+		branch = make([]aggregations.StageExecutionStats, len(field.stages))
+		stats.FacetBranches[field.name] = branch
+	}
+	return branch
+}
+
 // Process implements Stage interface.
 func (f *facet) Process(ctx context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser) (types.DocumentsIterator, error) { //nolint:lll // for readability
 	return f.ProcessWithStats(ctx, iter, closer, nil)
@@ -147,9 +159,6 @@ func (f *facet) Process(ctx context.Context, iter types.DocumentsIterator, close
 
 // ProcessWithStats records the output of each submitted branch stage when explaining.
 func (f *facet) ProcessWithStats(ctx context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser, stats *aggregations.StageExecutionStats) (types.DocumentsIterator, error) {
-	if stats != nil && stats.FacetBranches == nil {
-		stats.FacetBranches = make(map[string][]aggregations.StageExecutionStats, len(f.fields))
-	}
 	// Buffer the full input once; each sub-pipeline runs over the same set.
 	docs, err := iterator.ConsumeValues(iter)
 	if err != nil {
@@ -173,15 +182,7 @@ func (f *facet) ProcessWithStats(ctx context.Context, iter types.DocumentsIterat
 		subIter := iterator.Values(iterator.ForSlice(input))
 		closer.Add(subIter)
 
-		var branchStats []aggregations.StageExecutionStats
-		if stats != nil {
-			branchStats = stats.FacetBranches[field.name]
-			if branchStats == nil {
-				branchStats = make([]aggregations.StageExecutionStats, len(field.stages))
-				stats.FacetBranches[field.name] = branchStats
-			}
-		}
-		subIter, err := aggregations.ProcessPipelineWithStats(ctx, subIter, closer, field.stages, branchStats)
+		subIter, err := aggregations.ProcessPipelineWithStats(ctx, subIter, closer, field.stages, f.branchExecutionStats(stats, field))
 		if err != nil {
 			return nil, err
 		}

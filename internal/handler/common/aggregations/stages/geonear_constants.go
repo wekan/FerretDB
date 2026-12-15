@@ -64,28 +64,40 @@ func resolveGeoNearPipeline(pipeline []any, vars *types.Document) (bool, error) 
 				found = true
 			}
 
-		case "$unionWith":
-			spec, ok := must.NotFail(stage.Get("$unionWith")).(*types.Document)
+		case "$unionWith", "$facet":
+			name := stage.Command()
+			spec, ok := must.NotFail(stage.Get(name)).(*types.Document)
 			if !ok {
 				continue
 			}
-			value, _ := spec.Get("pipeline")
-			nested, ok := value.(*types.Array)
-			if !ok {
-				continue
+			keys := []string{"pipeline"}
+			if name == "$facet" {
+				keys = spec.Keys()
 			}
-			nestedPipeline := make([]any, nested.Len())
-			for j := range nestedPipeline {
-				nestedPipeline[j] = must.NotFail(nested.Get(j))
+			var bound *types.Document
+			for _, key := range keys {
+				value, _ := spec.Get(key)
+				nested, ok := value.(*types.Array)
+				if !ok {
+					continue
+				}
+				nestedPipeline := make([]any, nested.Len())
+				for j := range nestedPipeline {
+					nestedPipeline[j] = must.NotFail(nested.Get(j))
+				}
+				nestedFound, err := resolveGeoNearPipeline(nestedPipeline, vars)
+				if err != nil {
+					return false, err
+				}
+				if nestedFound {
+					if bound == nil {
+						bound = spec.DeepCopy()
+					}
+					bound.Set(key, must.NotFail(types.NewArray(nestedPipeline...)))
+				}
 			}
-			nestedFound, err := resolveGeoNearPipeline(nestedPipeline, vars)
-			if err != nil {
-				return false, err
-			}
-			if nestedFound {
-				spec = spec.DeepCopy()
-				spec.Set("pipeline", must.NotFail(types.NewArray(nestedPipeline...)))
-				pipeline[i] = must.NotFail(types.NewDocument("$unionWith", spec))
+			if bound != nil {
+				pipeline[i] = must.NotFail(types.NewDocument(name, bound))
 				found = true
 			}
 		}

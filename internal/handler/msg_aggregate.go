@@ -497,38 +497,38 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 		return res.Iter, nil
 	})
 
-	bindForeign := func() error {
-		var stats []aggregations.StageExecutionStats
-		if stageStats != nil {
-			stats = stageStats[len(stageStats)-len(stagesDocuments):]
+	// Load the foreign input of lookup and union stages before execution.
+	var bindingStats []aggregations.StageExecutionStats
+	if stageStats != nil {
+		bindingStats = stageStats[len(stageStats)-len(collStatsDocuments):]
+	}
+	if err = stages.BindForeignDocuments(ctx, collStatsDocuments, bindingStats, func(ctx context.Context, name string, search *stages.VectorSearch, measureScan bool) (*backends.QueryResult, error) {
+		if search.HasNativeCandidates() {
+			return &backends.QueryResult{Iter: iterator.Values(iterator.ForSlice([]*types.Document(nil)))}, nil
 		}
-		return stages.BindForeignDocuments(ctx, stagesDocuments, stats, func(ctx context.Context, name string, search *stages.VectorSearch, measureScan bool) (*backends.QueryResult, error) {
-			if search.HasNativeCandidates() {
-				return &backends.QueryResult{Iter: iterator.Values(iterator.ForSlice([]*types.Document(nil)))}, nil
-			}
-			var filter *types.Document
-			if search != nil && !h.DisablePushdown && h.VectorPrefilterPushdown {
-				filter = search.CandidateFilter()
-			}
-			coll, err := db.Collection(name)
-			if err != nil {
-				return nil, err
-			}
-			return coll.Query(ctx, &backends.QueryParams{Operation: "aggregate", Filter: filter, MeasureCollectionScan: measureScan})
-		})
+		var filter *types.Document
+		if search != nil && !h.DisablePushdown && h.VectorPrefilterPushdown {
+			filter = search.CandidateFilter()
+		}
+		coll, err := db.Collection(name)
+		if err != nil {
+			return nil, err
+		}
+		return coll.Query(ctx, &backends.QueryParams{Operation: "aggregate", Filter: filter, MeasureCollectionScan: measureScan})
+	}); err != nil {
+		closer.Close()
+		return nil, handleMaxTimeMSError(err, maxTimeMS, "aggregate")
 	}
 
 	if !collectionLevel {
-		if err = bindForeign(); err == nil {
-			initial = iterator.Values(iterator.ForSlice(supplied))
-			iter, err = processStagesDocuments(ctx, closer, &stagesDocumentsParams{
-				stages: stagesDocuments, initial: initial, stats: stageStats,
-			})
-		}
+		initial = iterator.Values(iterator.ForSlice(supplied))
+		iter, err = processStagesDocuments(ctx, closer, &stagesDocumentsParams{
+			stages: stagesDocuments, initial: initial, stats: stageStats,
+		})
 	} else if indexStats {
-		if err = bindForeign(); err == nil {
-			iter, err = processStagesDocuments(ctx, closer, &stagesDocumentsParams{stages: stagesDocuments, initial: initial, stats: stageStats})
-		}
+		iter, err = processStagesDocuments(ctx, closer, &stagesDocumentsParams{
+			stages: stagesDocuments, initial: initial, stats: stageStats,
+		})
 	} else if len(collStatsDocuments) == len(stagesDocuments) {
 		filter, sort := aggregations.GetPushdownQuery(aggregationStages)
 
@@ -605,21 +605,6 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 			}
 
 			qp.Sort = sort
-		}
-
-		// $lookup needs to read another ("from") collection, but an aggregation stage only receives
-		// the incoming document iterator and has no access to the database handle. Here, where the
-		// database handle is available, we pre-fetch the whole `from` collection and inject it into
-		// each $lookup stage before Process runs.
-		//
-		// Limitation: the entire `from` collection is loaded into memory (full scan, no index use).
-		// This is acceptable for small joins.
-		//
-		// The same technique is applied to $unionWith, which likewise needs to read another
-		// ("coll") collection but has no database handle of its own.
-		if err = bindForeign(); err != nil {
-			closer.Close()
-			return nil, handleMaxTimeMSError(err, maxTimeMS, "aggregate")
 		}
 
 		iter, err = processStagesDocuments(ctx, closer, &stagesDocumentsParams{

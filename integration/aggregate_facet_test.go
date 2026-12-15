@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/mongo/options"
 
 	"github.com/FerretDB/FerretDB/integration/setup"
 )
@@ -181,4 +182,71 @@ func TestAggregateFacet(t *testing.T) {
 
 		require.Error(t, err)
 	})
+}
+
+// TestAggregateFacetForeignSources exercises foreign sources and command variables in facet branches.
+func TestAggregateFacetForeignSources(t *testing.T) {
+	t.Parallel()
+	ctx, local := setup.Setup(t)
+	foreign := local.Database().Collection(local.Name() + "_foreign")
+	t.Cleanup(func() { _ = foreign.Drop(ctx) })
+
+	_, err := local.InsertOne(ctx, bson.D{{"n", 1}})
+	require.NoError(t, err)
+	_, err = foreign.InsertMany(ctx, []any{bson.D{{"n", 1}}, bson.D{{"n", 2}}})
+	require.NoError(t, err)
+
+	pipeline := bson.A{bson.D{{"$facet", bson.D{
+		{"equality", bson.A{bson.D{{"$lookup", bson.D{
+			{"from", foreign.Name()}, {"localField", "n"}, {"foreignField", "n"}, {"as", "joined"},
+		}}}}},
+		{"correlated", bson.A{bson.D{{"$lookup", bson.D{
+			{"from", foreign.Name()}, {"as", "joined"}, {"let", bson.D{{"local", "$n"}}},
+			{"pipeline", bson.A{bson.D{{"$match", bson.D{{"$expr", bson.D{
+				{"$eq", bson.A{"$n", bson.D{{"$add", bson.A{"$$local", "$$offset"}}}}},
+			}}}}}}},
+		}}}}},
+		{"unioned", bson.A{bson.D{{"$unionWith", foreign.Name()}}}},
+	}}}}
+	vars := bson.D{{"offset", 1}}
+
+	cursor, err := local.Aggregate(ctx, pipeline, options.Aggregate().SetLet(vars))
+	require.NoError(t, err)
+	defer cursor.Close(ctx)
+	var results []struct {
+		Equality   []struct{ Joined []struct{ N int } }
+		Correlated []struct{ Joined []struct{ N int } }
+		Unioned    []struct{ N int }
+	}
+	require.NoError(t, cursor.All(ctx, &results))
+	require.Len(t, results, 1)
+	result := results[0]
+	require.Len(t, result.Equality, 1)
+	require.Len(t, result.Equality[0].Joined, 1)
+	require.Equal(t, 1, result.Equality[0].Joined[0].N)
+	require.Len(t, result.Correlated, 1)
+	require.Len(t, result.Correlated[0].Joined, 1)
+	require.Equal(t, 2, result.Correlated[0].Joined[0].N)
+	require.Len(t, result.Unioned, 3)
+	require.ElementsMatch(t, []int{1, 1, 2}, []int{result.Unioned[0].N, result.Unioned[1].N, result.Unioned[2].N})
+
+	if setup.IsMongoDB(t) {
+		return
+	}
+	command := bson.D{{"aggregate", local.Name()}, {"pipeline", pipeline}, {"cursor", bson.D{}}, {"let", vars}}
+	var explained struct {
+		Stages []struct {
+			Facet map[string][]bson.M `bson:"$facet"`
+		}
+	}
+	err = local.Database().RunCommand(ctx, bson.D{{"explain", command}, {"verbosity", "executionStats"}}).Decode(&explained)
+	require.NoError(t, err)
+	require.Len(t, explained.Stages, 1)
+	for _, name := range []string{"equality", "correlated"} {
+		branch := explained.Stages[0].Facet[name]
+		require.Len(t, branch, 1)
+		require.EqualValues(t, 1, branch[0]["nReturned"])
+		require.EqualValues(t, 2, branch[0]["totalDocsExamined"])
+		require.EqualValues(t, 1, branch[0]["collectionScans"])
+	}
 }

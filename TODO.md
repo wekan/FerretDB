@@ -27,6 +27,9 @@ newest push, and the platforms each test image publishes from its registry.
   `$$CLUSTER_TIME`, `$$SEARCH_META`, and `$$USER_ROLES`.
   Role expressions depend on a role catalog and authenticated role lookup.
 
+- **Nested aggregation parity:** extend the scoped foreign pipeline executor
+  to support `$facet` inside `$lookup` pipelines.
+
 - **Explain parity:** add backend scan counters and candidate-plan statistics
   for `find`, `count`, and `distinct`. Add indexed foreign reads for `$lookup` and report their index usage.
   Unfiltered prefetches report foreign document and collection scan counts

@@ -373,7 +373,7 @@ Related [issue](https://github.com/FerretDB/FerretDB/issues/1917).
 | `$currentOp`         | ⚠️     | First stage of a database-level pipeline on `admin`. Lists active operations for the current identity with command names, namespaces, and elapsed time. Set `idleConnections: true` to include idle connections and `idleCursors: true` to include open cursors between batches. `connectionId` matches the ID returned by `hello`. |
 | `$densify`           | ❌     | Not implemented |
 | `$documents`         | ✅     | First stage of a database-level aggregation or a collectionless `$lookup` or `$unionWith` pipeline. The expression must produce an array of documents. |
-| `$facet`             | ✅     | Supported |
+| `$facet`             | ✅     | Named branches include collection-backed `$lookup` and `$unionWith` stages. |
 | `$fill`              | ❌     | Not implemented |
 | `$geoNear`           | ❌     | Not implemented |
 | `$graphLookup`       | ❌     | Not implemented |
@@ -382,7 +382,7 @@ Related [issue](https://github.com/FerretDB/FerretDB/issues/1917).
 | `$limit`             | ✅    | Supported |
 | `$listLocalSessions` | ⚠️     | First stage of a database-level pipeline. Lists active in-memory sessions for the current identity. Cross-user listing requires role-based authorization, which is pending. |
 | `$listSessions`      | ❌     | Not implemented |
-| `$lookup`            | ✅     | Equality join (from/localField/foreignField/as); pipeline form unsupported |
+| `$lookup`            | ✅     | Equality joins and correlated pipelines with `let`, including inline `$documents` sources and lookups inside `$facet` branches. |
 | `$match`             | ✅     | Supported |
 | `$merge`             | ❌     | Not implemented |
 | `$out`               | ❌     | Not implemented |

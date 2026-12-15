@@ -185,7 +185,7 @@ func (p geoPoint) isLongitudeLatitude() bool {
 	return math.Abs(p.x) <= 180 && math.Abs(p.y) <= 90
 }
 
-// BindGeoNearIndexes resolves the indexed field in the current collection, including union sub-pipelines.
+// BindGeoNearIndexes resolves the indexed field in the current collection, including facet and union sub-pipelines.
 func BindGeoNearIndexes(ctx context.Context, pipeline []aggregations.Stage, collection string, vars *types.Document,
 	list func(context.Context, string) ([]backends.IndexInfo, error),
 ) error {
@@ -203,6 +203,12 @@ func BindGeoNearIndexes(ctx context.Context, pipeline []aggregations.Stage, coll
 			s.inherited = vars
 			if err := s.bindGeoNearIndexes(ctx, list); err != nil {
 				return err
+			}
+		case *facet:
+			for _, field := range s.fields {
+				if err := BindGeoNearIndexes(ctx, field.stages, collection, vars, list); err != nil {
+					return err
+				}
 			}
 		case *UnionWith:
 			if s.inline != nil {
@@ -493,6 +499,12 @@ func BindForeignDocuments(ctx context.Context, pipeline []aggregations.Stage, st
 		case *Lookup:
 			if err := s.foreignPipeline.bindForeignDocuments(ctx, fetch, stat, true); err != nil {
 				return err
+			}
+		case *facet:
+			for _, field := range s.fields {
+				if err := BindForeignDocuments(ctx, field.stages, s.branchExecutionStats(stat, field), open); err != nil {
+					return err
+				}
 			}
 		case *UnionWith:
 			if s.inline != nil {

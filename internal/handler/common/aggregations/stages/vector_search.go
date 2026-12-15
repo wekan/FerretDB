@@ -117,13 +117,19 @@ func newVectorSearch(stage *types.Document) (aggregations.Stage, error) {
 	return &VectorSearch{index: index, pathName: pathName, path: path, query: query, limit: limit, filter: filter, candidates: candidates}, nil
 }
 
-// BindVectorSearchIndexes resolves named indexes for a pipeline and its unions.
+// BindVectorSearchIndexes resolves named indexes for a pipeline, its facet branches, and its unions.
 func BindVectorSearchIndexes(list []aggregations.Stage, name string, bind func(string, *VectorSearch) error) error {
 	for _, stage := range list {
 		switch stage := stage.(type) {
 		case *VectorSearch:
 			if err := bind(name, stage); err != nil {
 				return err
+			}
+		case *facet:
+			for _, field := range stage.fields {
+				if err := BindVectorSearchIndexes(field.stages, name, bind); err != nil {
+					return err
+				}
 			}
 		case *UnionWith:
 			if err := BindVectorSearchIndexes(stage.pipeline, stage.Coll(), bind); err != nil {

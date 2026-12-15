@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Bind foreign collections inside `$facet` branches.**
+  `$lookup` and `$unionWith` read their foreign collections in facet
+  branches. Explain includes the foreign scan counts for branch lookups.
+  by @xet7. Thanks to xet7.
+
 - **Report foreign collection scans and index counters for `$lookup` explain.**
   An existing foreign collection is scanned once by the unfiltered prefetch.
   Empty collections count as scans and missing collections count as zero.
