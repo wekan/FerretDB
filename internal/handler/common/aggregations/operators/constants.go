@@ -201,6 +201,11 @@ func replaceConstantReferences(expr any, variables, input *types.Document, defer
 		return constantReference(resolved), nil
 
 	case *types.Document:
+		if value.Len() == 1 && value.Has("$rand") {
+			_, err := NewOperator(value)
+			return value, err
+		}
+
 		if value.Len() == 1 && (value.Has("$literal") || value.Has("$const")) {
 			if deferred != nil {
 				return value, nil

@@ -100,6 +100,11 @@
 
 ### Fixed 🐛
 
+- **Validate `$rand` operands.** Accept empty objects and arrays, reject
+  other operands with MongoDB-compatible error codes even on an empty
+  result, and preserve independent random draws across cursor batches.
+  by @xet7. Thanks to xet7.
+
 - **Match zero-width iteration in `$regexFindAll`.** Include empty matches
   immediately after nonempty matches, keep the original context for anchors
   and boundaries, and stop once the next search would start at the end of input.

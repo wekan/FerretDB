@@ -119,8 +119,8 @@ func NewOperator(doc *types.Document) (Operator, error) {
 
 	expr := must.NotFail(doc.Get(operator))
 
-	// Literal operands are single BSON values even when they are arrays.
-	if operator == "$literal" || operator == "$const" {
+	// These operators consume the raw operand, including arrays.
+	if operator == "$literal" || operator == "$const" || operator == "$rand" {
 		return newOperator(expr)
 	}
 

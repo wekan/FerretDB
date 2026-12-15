@@ -114,6 +114,9 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 	switch name {
 	case "$literal", "$const":
 		return value, true, nil
+	case "$rand":
+		_, err := NewOperator(value)
+		return value, false, err
 	case "$switch":
 		op, err := NewOperator(value)
 		if err != nil {

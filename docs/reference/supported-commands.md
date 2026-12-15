@@ -512,7 +512,7 @@ Related [issue](https://github.com/FerretDB/FerretDB/issues/1917).
 | `$pow`                    | ✅     | Supported |
 | `$push`                   | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1467) |
 | `$radiansToDegrees`       | ✅     | Supported |
-| `$rand`                   | ✅     | Supported |
+| `$rand`                   | ✅     | Takes an empty object or array and returns a fresh double in [0, 1) per evaluation. |
 | `$range`                  | ✅     | Supported |
 | `$rank`                   | ❌     | Not implemented |
 | `$reduce`                 | ✅     | Supported |

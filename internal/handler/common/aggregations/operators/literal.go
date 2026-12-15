@@ -17,6 +17,8 @@ package operators
 import (
 	"math/rand"
 
+	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
+
 	"github.com/FerretDB/FerretDB/internal/types"
 )
 
@@ -43,9 +45,21 @@ type randOp struct{}
 
 // newRand returns `$rand` operator that returns a random double in [0, 1).
 //
-// It takes an empty object as its argument (`{$rand: {}}`).
+// It accepts an empty object or BSON array as its argument.
 func newRand(args ...any) (Operator, error) {
-	return &randOp{}, nil
+	switch arg := args[0].(type) {
+	case *types.Document:
+		if arg.Len() == 0 {
+			return &randOp{}, nil
+		}
+	case *types.Array:
+		if arg.Len() == 0 {
+			return &randOp{}, nil
+		}
+	default:
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrorCode(10065), "invalid parameter: expected an object ($rand)")
+	}
+	return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrorCode(3040501), "$rand does not currently accept arguments")
 }
 
 // Process implements Operator interface.
