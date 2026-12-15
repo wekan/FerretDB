@@ -938,6 +938,13 @@ func TestQueryConstantProjectionErrors(t *testing.T) {
 		{"InvalidSplitSeparator", bson.M{"$split": bson.A{"input", 1}}, 40086, "$split requires an expression that evaluates to a string as a second argument, found: int"},
 		{"InvalidCaseCoercion", bson.M{"$toUpper": true}, 16007, "can't convert from BSON type bool to String"},
 		{"DivideByZero", divide, 2, "can't $divide by zero"},
+		{"FoldedToInt", bson.M{"$divide": bson.A{1, bson.M{"$toInt": "0"}}}, 2, "can't $divide by zero"},
+		{"FoldedConvertOnError", bson.M{"$divide": bson.A{1, bson.M{"$convert": bson.M{
+			"input": "invalid", "to": "int", "onError": 0,
+		}}}}, 2, "can't $divide by zero"},
+		{"FoldedConvertOnNull", bson.M{"$divide": bson.A{1, bson.M{"$convert": bson.M{
+			"input": nil, "to": "int", "onNull": 0,
+		}}}}, 2, "can't $divide by zero"},
 		{"FoldedArraySize", bson.M{"$divide": bson.A{1, bson.M{"$size": bson.A{bson.A{}}}}}, 2, "can't $divide by zero"},
 		{"FoldedBinarySize", bson.M{"$divide": bson.A{1, bson.M{"$binarySize": ""}}}, 2, "can't $divide by zero"},
 		{"FoldedType", bson.M{"$divide": bson.A{1, bson.M{"$cond": bson.A{
@@ -993,12 +1000,15 @@ func TestQueryConstantProjectionErrors(t *testing.T) {
 			{"isArray", bson.M{"$isArray": bson.A{bson.A{1, 2}}}},
 			{"isNumber", bson.M{"$isNumber": "$_id"}},
 			{"missingType", bson.M{"$type": "$missing"}},
+			{"literalDollar", bson.M{"$toString": bson.M{"$literal": "$_id"}}},
+			{"dynamicFallback", bson.M{"$convert": bson.M{"input": "invalid", "to": "int", "onError": "$_id"}}},
 		}
 		var got bson.D
 		require.NoError(t, collection.FindOne(ctx, bson.D{}, options.FindOne().SetProjection(projection)).Decode(&got))
 		require.Equal(t, bson.D{
 			{"literal", bson.D{{"$divide", bson.A{int32(1), int32(0)}}}}, {"null", nil}, {"value", int32(7)}, {"total", int32(7)},
 			{"documentSize", int32(16)}, {"isArray", true}, {"isNumber", true}, {"missingType", "missing"},
+			{"literalDollar", "$_id"}, {"dynamicFallback", int32(1)},
 		}, got)
 	})
 }

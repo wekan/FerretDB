@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Fold constant conversion expressions.** Optimize `$convert` and the
+  supported conversion shortcuts when their operands are document-independent.
+  Document-dependent fallback expressions are evaluated per document.
+  by @xet7. Thanks to xet7.
+
 - **Fold constant type and size expressions.** Optimize `$type`, `$isArray`,
   `$isNumber`, `$size`, `$binarySize` and `$bsonSize` when their operands
   are document-independent.
