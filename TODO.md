@@ -10,9 +10,8 @@ newest push, and the platforms each test image publishes from its registry.
 ## MongoDB compatibility
 
 - **Computed projection parity:** match errors MongoDB reports when it folds
-  constant expressions, such as division by zero. Support other system
-  variables and propagate missing results through conditional expression
-  branches where MongoDB preserves them.
+  constant expressions, such as division by zero. Support remaining system
+  variables.
 - **Nested arrays:** support writing arrays that directly contain arrays,
   and verify query and update behavior against MongoDB.
 

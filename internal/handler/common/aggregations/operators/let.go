@@ -86,14 +86,7 @@ func newLet(args ...any) (Operator, error) {
 
 // Process implements Operator interface.
 func (o *letOp) Process(doc *types.Document) (any, error) {
-	value, err := o.processPreservingMissing(doc)
-	if err != nil {
-		return nil, err
-	}
-	if value == nil {
-		return types.Null, nil
-	}
-	return value, nil
+	return missingAsNull(o.processPreservingMissing(doc))
 }
 
 func (o *letOp) processPreservingMissing(doc *types.Document) (any, error) {

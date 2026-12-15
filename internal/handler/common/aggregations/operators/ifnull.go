@@ -44,6 +44,10 @@ func newIfNull(args ...any) (Operator, error) {
 
 // Process implements Operator interface.
 func (o *ifNull) Process(doc *types.Document) (any, error) {
+	return missingAsNull(o.processPreservingMissing(doc))
+}
+
+func (o *ifNull) processPreservingMissing(doc *types.Document) (any, error) {
 	// the last operand is the replacement, all others are inputs
 	for i := 0; i < len(o.args)-1; i++ {
 		v, err := evaluateExpression(o.args[i], doc)
@@ -56,12 +60,7 @@ func (o *ifNull) Process(doc *types.Document) (any, error) {
 		}
 	}
 
-	replacement, err := evaluateExpression(o.args[len(o.args)-1], doc)
-	if err != nil {
-		return nil, err
-	}
-
-	return replacement, nil
+	return EvaluateExpressionPreservingMissing(o.args[len(o.args)-1], doc)
 }
 
 // check interfaces

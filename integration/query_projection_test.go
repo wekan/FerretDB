@@ -853,3 +853,67 @@ func TestQueryMissingReboundVariable(t *testing.T) {
 		require.Equal(t, []bson.D{{{"explicitNull", nil}}}, got)
 	})
 }
+
+func TestQueryMissingConditionalResult(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.D{
+		{"_id", 1}, {"take", true}, {"zero", 0}, {"drop", "old"}, {"nilField", nil},
+	})
+	require.NoError(t, err)
+
+	// A runtime error in an unselected branch must not affect the result.
+	unreachable := bson.M{"$divide": bson.A{1, "$zero"}}
+	condMissing := bson.M{"$cond": bson.A{"$take", "$absent", unreachable}}
+	switchMissing := bson.M{"$switch": bson.D{
+		{"branches", bson.A{
+			bson.D{{"case", "$absent"}, {"then", unreachable}},
+			bson.D{{"case", "$take"}, {"then", "$absent"}},
+			bson.D{{"case", true}, {"then", "wrong branch"}},
+		}},
+		{"default", "wrong default"},
+	}}
+	defaultMissing := bson.M{"$switch": bson.D{
+		{"branches", bson.A{bson.D{{"case", false}, {"then", "wrong branch"}}}}, {"default", "$absent"},
+	}}
+	fallbackMissing := bson.M{"$ifNull": bson.A{"$absent", "$nilField", "$stillAbsent"}}
+	projection := bson.D{
+		{"_id", 0}, {"condMissing", condMissing}, {"switchMissing", switchMissing},
+		{"defaultMissing", defaultMissing}, {"fallbackMissing", fallbackMissing},
+		{"condType", bson.M{"$type": condMissing}}, {"switchType", bson.M{"$type": switchMissing}},
+		{"fallbackType", bson.M{"$type": fallbackMissing}},
+		{"explicitNull", bson.M{"$cond": bson.A{false, unreachable, "$nilField"}}},
+		{"nullFallback", bson.M{"$ifNull": bson.A{"$absent", nil}}},
+		{"valueFallback", bson.M{"$ifNull": bson.A{switchMissing, "$nilField", "kept", unreachable}}},
+		{"array", bson.M{"$cond": bson.A{true, bson.A{condMissing, switchMissing, fallbackMissing}, unreachable}}},
+	}
+	want := bson.D{
+		{"condType", "missing"}, {"switchType", "missing"}, {"fallbackType", "missing"},
+		{"explicitNull", nil}, {"nullFallback", nil}, {"valueFallback", "kept"}, {"array", bson.A{nil, nil, nil}},
+	}
+
+	t.Run("Find", func(t *testing.T) {
+		var got bson.D
+		require.NoError(t, collection.FindOne(ctx, bson.D{}, options.FindOne().SetProjection(projection)).Decode(&got))
+		require.Equal(t, want, got)
+	})
+
+	t.Run("AggregateProject", func(t *testing.T) {
+		cursor, err := collection.Aggregate(ctx, bson.A{bson.M{"$project": projection}})
+		require.NoError(t, err)
+		var got []bson.D
+		require.NoError(t, cursor.All(ctx, &got))
+		require.Equal(t, []bson.D{want}, got)
+	})
+
+	t.Run("AggregateSet", func(t *testing.T) {
+		cursor, err := collection.Aggregate(ctx, bson.A{
+			bson.M{"$set": bson.M{"drop": switchMissing}},
+			bson.M{"$project": bson.D{{"_id", 1}, {"drop", 1}}},
+		})
+		require.NoError(t, err)
+		var got []bson.D
+		require.NoError(t, cursor.All(ctx, &got))
+		require.Equal(t, []bson.D{{{"_id", int32(1)}}}, got)
+	})
+}

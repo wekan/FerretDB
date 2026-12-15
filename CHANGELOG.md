@@ -43,6 +43,12 @@
 
 ### Fixed 🐛
 
+- **Preserve missing results from conditional expressions.** If the
+  selected `$cond` or `$switch` branch, or the `$ifNull` replacement,
+  is missing, computed fields can be omitted and `$type` reports
+  `missing`. Explicit nulls remain null.
+  by @xet7. Thanks to xet7.
+
 - **Preserve missing results from rebound variables.** Computed projections
   and field assignments can omit a missing result from `$let` while keeping
   explicit BSON nulls. `$type` reports `missing`, and expression arrays

@@ -34,13 +34,27 @@ func EvaluateExpressionPreservingMissing(value any, doc *types.Document) (any, e
 	return evaluateExpressionValue(value, doc, true)
 }
 
+// missingResultOperator preserves the absence of a value for consumers such
+// as projections and $type. Its normal Process method still returns BSON null.
+type missingResultOperator interface {
+	processPreservingMissing(*types.Document) (any, error)
+}
+
 // ProcessPreservingMissing evaluates an operator in a context that can omit
-// its result. Other operator consumers continue to receive BSON null.
+// its result.
 func ProcessPreservingMissing(op Operator, doc *types.Document) (any, error) {
-	if scoped, ok := op.(*letOp); ok {
-		return scoped.processPreservingMissing(doc)
+	if missing, ok := op.(missingResultOperator); ok {
+		return missing.processPreservingMissing(doc)
 	}
 	return op.Process(doc)
+}
+
+// missingAsNull keeps the Operator.Process contract for BSON-value consumers.
+func missingAsNull(value any, err error) (any, error) {
+	if err == nil && value == nil {
+		return types.Null, nil
+	}
+	return value, err
 }
 
 // evaluateExpression uses BSON null for missing operator operands.
@@ -49,7 +63,6 @@ func evaluateExpression(value any, doc *types.Document) (any, error) {
 }
 
 func evaluateExpressionValue(arg any, doc *types.Document, preserveMissing bool) (any, error) {
-
 	switch arg := arg.(type) {
 	case *types.Document:
 		if IsOperator(arg) {

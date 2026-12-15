@@ -92,6 +92,11 @@ For a missing field referenced through a rebound variable, `$type` returns
 while an explicit BSON null stays in the output. An expression array uses
 a null placeholder to keep the missing element's position.
 
+The selected branch of `$cond` or `$switch` can also return a missing
+value. A computed field assigned that result is omitted. `$ifNull` skips
+missing and null inputs, and its final replacement expression can return
+a missing value of its own.
+
 ## Timestamps in write commands
 
 Use `$$NOW` in `$expr` filters for `update`, `findAndModify`, and `delete`,

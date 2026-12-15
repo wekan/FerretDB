@@ -129,6 +129,10 @@ func newSwitch(args ...any) (Operator, error) {
 
 // Process implements Operator interface.
 func (o *switchOp) Process(doc *types.Document) (any, error) {
+	return missingAsNull(o.processPreservingMissing(doc))
+}
+
+func (o *switchOp) processPreservingMissing(doc *types.Document) (any, error) {
 	for _, branch := range o.branches {
 		v, err := evaluateExpression(branch.caseExpr, doc)
 		if err != nil {
@@ -136,12 +140,12 @@ func (o *switchOp) Process(doc *types.Document) (any, error) {
 		}
 
 		if isTruthy(v) {
-			return evaluateExpression(branch.thenExpr, doc)
+			return EvaluateExpressionPreservingMissing(branch.thenExpr, doc)
 		}
 	}
 
 	if o.hasDefault {
-		return evaluateExpression(o.defaultExpr, doc)
+		return EvaluateExpressionPreservingMissing(o.defaultExpr, doc)
 	}
 
 	if isValidationDoc(doc) {

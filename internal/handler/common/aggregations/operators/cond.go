@@ -73,16 +73,20 @@ func newCond(args ...any) (Operator, error) {
 
 // Process implements Operator interface.
 func (o *cond) Process(doc *types.Document) (any, error) {
+	return missingAsNull(o.processPreservingMissing(doc))
+}
+
+func (o *cond) processPreservingMissing(doc *types.Document) (any, error) {
 	condition, err := evaluateExpression(o.ifExpr, doc)
 	if err != nil {
 		return nil, err
 	}
 
 	if isTruthy(condition) {
-		return evaluateExpression(o.thenExpr, doc)
+		return EvaluateExpressionPreservingMissing(o.thenExpr, doc)
 	}
 
-	return evaluateExpression(o.elseExpr, doc)
+	return EvaluateExpressionPreservingMissing(o.elseExpr, doc)
 }
 
 // check interfaces
