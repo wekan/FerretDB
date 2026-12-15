@@ -103,12 +103,15 @@ func JSToTypes(v goja.Value) (any, error) {
 		return types.Null, nil
 	}
 
-	return exportedToTypes(v.Export())
+	return exportedToTypes(v.Export(), 0)
 }
 
 // exportedToTypes converts a value produced by goja.Value.Export into a FerretDB
 // internal/types value.
-func exportedToTypes(v any) (any, error) {
+func exportedToTypes(v any, depth int) (any, error) {
+	if depth > 100 {
+		return nil, lazyerrors.Errorf("JavaScript value exceeds BSON nesting depth")
+	}
 	switch v := v.(type) {
 	case nil:
 		return types.Null, nil
@@ -133,7 +136,7 @@ func exportedToTypes(v any) (any, error) {
 		doc := types.MakeDocument(len(v))
 
 		for k, val := range v {
-			converted, err := exportedToTypes(val)
+			converted, err := exportedToTypes(val, depth+1)
 			if err != nil {
 				return nil, err
 			}
@@ -146,7 +149,7 @@ func exportedToTypes(v any) (any, error) {
 		arr := types.MakeArray(len(v))
 
 		for _, val := range v {
-			converted, err := exportedToTypes(val)
+			converted, err := exportedToTypes(val, depth+1)
 			if err != nil {
 				return nil, err
 			}

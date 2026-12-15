@@ -19,6 +19,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/mongo"
 
 	"github.com/FerretDB/FerretDB/integration/setup"
 )
@@ -162,4 +163,89 @@ func TestAggregateExprFunction(t *testing.T) {
 			})
 		}
 	})
+}
+
+func TestAggregateJavaScriptAccumulator(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertMany(ctx, []any{
+		bson.M{"seed": 10, "v": 2},
+		bson.M{"seed": 100, "v": 4},
+		bson.M{"seed": 10, "v": 3},
+	})
+	require.NoError(t, err)
+	spec := bson.M{
+		"init":           "function(seed) { return {sum: seed, count: 0}; }",
+		"initArgs":       bson.A{"$seed"},
+		"accumulate":     "function(state, n) { state.sum += n; state.count++; return state; }",
+		"accumulateArgs": bson.M{"$concatArrays": bson.A{bson.A{"$v"}, bson.A{}}},
+		"merge":          "function(a, b) { return {sum: a.sum + b.sum, count: a.count + b.count}; }",
+		"finalize":       "function(state) { return [state.sum, state.count]; }",
+		"lang":           "js",
+	}
+	runGroup := func(spec bson.M) ([]bson.M, error) {
+		t.Helper()
+		cursor, err := collection.Aggregate(ctx, bson.A{
+			bson.M{"$group": bson.M{"_id": bson.M{"seed": "$seed"}, "result": bson.M{"$accumulator": spec}}},
+			bson.M{"$sort": bson.M{"_id.seed": 1}},
+		})
+		if err != nil {
+			return nil, err
+		}
+		defer cursor.Close(ctx)
+		var rows []bson.M
+		err = cursor.All(ctx, &rows)
+		return rows, err
+	}
+
+	rows, err := runGroup(spec)
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+	for i, want := range [][2]int{{15, 2}, {104, 1}} {
+		values := rows[i]["result"].(bson.A)
+		require.Len(t, values, len(want))
+		for j := range want {
+			require.EqualValues(t, want[j], values[j])
+		}
+	}
+
+	for _, tc := range []struct {
+		field string
+		value any
+		code  int32
+	}{
+		{"init", "", 4544707},
+		{"merge", "", 4544709},
+		{"finalize", "$v", 4544701},
+		{"accumulate", 1, 4544702},
+		{"lang", "python", 4544705},
+		{"initArgs", 1, 4544711},
+		{"accumulateArgs", "$v", 4544712},
+		{"unexpected", 1, 4544706},
+	} {
+		t.Run(tc.field, func(t *testing.T) {
+			rejected := make(bson.M, len(spec))
+			for key, val := range spec {
+				rejected[key] = val
+			}
+			rejected[tc.field] = tc.value
+			_, err := runGroup(rejected)
+			var commandErr mongo.CommandError
+			require.ErrorAs(t, err, &commandErr)
+			require.Equal(t, tc.code, commandErr.Code)
+		})
+	}
+
+	cursor, err := collection.Aggregate(ctx, bson.A{bson.M{"$bucketAuto": bson.M{
+		"groupBy": "$v", "buckets": 1, "output": bson.M{"sum": bson.M{"$accumulator": bson.M{
+			"init": "function() { return 0; }", "accumulate": "function(a,b) { return a+b; }",
+			"merge": "function(a,b) { return a+b; }", "accumulateArgs": bson.A{"$v"}, "lang": "js",
+		}}},
+	}}})
+	require.NoError(t, err)
+	defer cursor.Close(ctx)
+	rows = nil
+	require.NoError(t, cursor.All(ctx, &rows))
+	require.Len(t, rows, 1)
+	require.EqualValues(t, 9, rows[0]["sum"])
 }

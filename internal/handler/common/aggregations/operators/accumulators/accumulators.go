@@ -109,6 +109,7 @@ func NewAccumulator(stage, key string, value any) (Accumulator, error) {
 // Accumulators maps all aggregation accumulators.
 var Accumulators = map[string]newAccumulatorFunc{
 	// sorted alphabetically
+	"$accumulator":  newJavaScriptAccumulator,
 	"$addToSet":     newAddToSet,
 	"$avg":          newAvg,
 	"$bottom":       newRankSelection("$bottom"),

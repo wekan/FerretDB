@@ -1,0 +1,231 @@
+// Copyright 2021 FerretDB Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package accumulators
+
+import (
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/dop251/goja"
+
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
+	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
+	"github.com/FerretDB/FerretDB/internal/types"
+	"github.com/FerretDB/FerretDB/internal/util/iterator"
+	"github.com/FerretDB/FerretDB/internal/util/must"
+)
+
+type javaScriptAccumulator struct {
+	init, accumulateProgram, finalize *goja.Program
+	initArgs, accumulateArgs          any
+}
+
+func newJavaScriptAccumulator(args ...any) (Accumulator, error) {
+	if len(args) != 1 {
+		return nil, handlererrors.NewCommandErrorMsg(4544703, "$accumulator expects an object as an argument")
+	}
+	spec, ok := args[0].(*types.Document)
+	if !ok {
+		return nil, handlererrors.NewCommandErrorMsg(4544703, "$accumulator expects an object as an argument")
+	}
+	acc := &javaScriptAccumulator{initArgs: types.MakeArray(0)}
+	programs := map[string]string{}
+	for _, name := range spec.Keys() {
+		value := must.NotFail(spec.Get(name))
+		switch name {
+		case "init", "accumulate", "merge", "finalize":
+			expression, constant, err := operators.FoldConstantExpression(value)
+			if err != nil {
+				return nil, err
+			}
+			if !constant {
+				return nil, handlererrors.NewCommandErrorMsg(4544701, "$accumulator "+name+" must be a constant expression")
+			}
+			source, err := operators.EvaluateConstant(expression, nil)
+			if err != nil {
+				return nil, err
+			}
+			text, ok := source.(string)
+			if !ok {
+				return nil, handlererrors.NewCommandErrorMsg(4544702, "$accumulator "+name+" must be a String or Code")
+			}
+			programs[name] = text
+		case "initArgs":
+			acc.initArgs = value
+		case "accumulateArgs":
+			acc.accumulateArgs = value
+		case "lang":
+			language, ok := value.(string)
+			if !ok {
+				return nil, handlererrors.NewCommandErrorMsg(4544704, "$accumulator lang must be a string")
+			}
+			if language != "js" {
+				return nil, handlererrors.NewCommandErrorMsg(4544705, "$accumulator only supports lang: 'js'")
+			}
+		default:
+			return nil, handlererrors.NewCommandErrorMsg(4544706, "$accumulator got an unexpected field: "+name)
+		}
+	}
+	for i, name := range []string{"init", "accumulate", "merge"} {
+		if programs[name] == "" {
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrorCode(4544707+i), "$accumulator missing required argument '"+name+"'")
+		}
+	}
+	if acc.accumulateArgs == nil {
+		return nil, handlererrors.NewCommandErrorMsg(4544710, "$accumulator missing required argument 'accumulateArgs'")
+	}
+	for _, name := range []string{"init", "accumulate", "merge", "finalize"} {
+		source, ok := programs[name]
+		if !ok {
+			continue
+		}
+		program, err := goja.Compile("$accumulator "+name, "("+source+"\n)", false)
+		if err != nil {
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, err.Error())
+		}
+		switch name {
+		case "init":
+			acc.init = program
+		case "accumulate":
+			acc.accumulateProgram = program
+		case "finalize":
+			acc.finalize = program
+		}
+		// The merge program is required by the syntax. This executor
+		// accumulates a complete group without producing partial states.
+	}
+	return acc, nil
+}
+
+func (a *javaScriptAccumulator) Accumulate(iter types.DocumentsIterator) (any, error) {
+	return a.accumulate(iter, nil)
+}
+
+func (a *javaScriptAccumulator) accumulate(iter types.DocumentsIterator, group *types.Document) (any, error) {
+	defer iter.Close()
+	if group == nil {
+		group = types.MakeDocument(0)
+	}
+	vm := goja.New()
+	initArgs, err := javaScriptArgs(vm, a.initArgs, group, 4544711, "initArgs")
+	if err != nil {
+		return nil, err
+	}
+	state, err := runAccumulatorJS(vm, a.init, nil, initArgs)
+	if err != nil {
+		return nil, err
+	}
+	var accumulate goja.Callable
+	for {
+		_, doc, err := iter.Next()
+		if errors.Is(err, iterator.ErrIteratorDone) {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		args, err := javaScriptArgs(vm, a.accumulateArgs, doc, 4544712, "accumulateArgs")
+		if err != nil {
+			return nil, err
+		}
+		args = append([]goja.Value{vm.ToValue(operators.TypesToJS(state))}, args...)
+		state, err = runAccumulatorJS(vm, a.accumulateProgram, &accumulate, args)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if a.finalize != nil {
+		return runAccumulatorJS(vm, a.finalize, nil, []goja.Value{vm.ToValue(operators.TypesToJS(state))})
+	}
+	return state, nil
+}
+
+func javaScriptArgs(vm *goja.Runtime, expression any, doc *types.Document, code handlererrors.ErrorCode, name string) ([]goja.Value, error) {
+	value, err := operators.EvaluateExpression(expression, doc)
+	if err != nil {
+		return nil, err
+	}
+	array, ok := value.(*types.Array)
+	if !ok {
+		return nil, handlererrors.NewCommandErrorMsg(code, "$accumulator "+name+" must evaluate to an array")
+	}
+	args := make([]goja.Value, array.Len())
+	for i := range args {
+		args[i] = vm.ToValue(operators.TypesToJS(must.NotFail(array.Get(i))))
+	}
+	return args, nil
+}
+
+func runAccumulatorJS(vm *goja.Runtime, program *goja.Program, cached *goja.Callable, args []goja.Value) (resultValue any, resultErr error) {
+	// Keep JavaScript execution bounded, including getters invoked by export.
+	done := make(chan struct{})
+	timer := time.AfterFunc(60*time.Second, func() {
+		vm.Interrupt("JavaScript execution timed out")
+		close(done)
+	})
+	defer func() {
+		if !timer.Stop() {
+			<-done
+			vm.ClearInterrupt()
+		}
+	}()
+	defer func() {
+		if failure := recover(); failure != nil {
+			switch failure := failure.(type) {
+			case *goja.InterruptedError:
+				resultErr = accumulatorJSError(failure)
+			case *goja.StackOverflowError:
+				resultErr = accumulatorJSError(failure)
+			default:
+				panic(failure)
+			}
+		}
+	}()
+	var callable goja.Callable
+	if cached != nil {
+		callable = *cached
+	}
+	if callable == nil {
+		value, err := vm.RunProgram(program)
+		if err != nil {
+			return nil, accumulatorJSError(err)
+		}
+		var ok bool
+		callable, ok = goja.AssertFunction(value)
+		if !ok {
+			return nil, accumulatorJSError(fmt.Errorf("body must be a function"))
+		}
+		if cached != nil {
+			*cached = callable
+		}
+	}
+	result, err := callable(goja.Undefined(), args...)
+	if err != nil {
+		return nil, accumulatorJSError(err)
+	}
+	var value any
+	if exception := vm.Try(func() { value, err = operators.JSToTypes(result) }); exception != nil {
+		return nil, accumulatorJSError(exception)
+	}
+	if err != nil {
+		return nil, accumulatorJSError(err)
+	}
+	return value, nil
+}
+
+func accumulatorJSError(err error) error {
+	return handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "$accumulator JavaScript execution failed: "+err.Error())
+}

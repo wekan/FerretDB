@@ -30,6 +30,8 @@ newest push, and the platforms each test image publishes from its registry.
   windows against MongoDB.
   Verify `$bucketAuto` granularity rounding at floating-point boundaries
   across the full range of BSON numeric types.
+  Extend `$accumulator` to BSON Code function bodies and verify JavaScript
+  BSON value conversion against MongoDB.
   Verify version-specific binary subtype conversion behavior.
   Align covariance intermediate rounding and result type with MongoDB when
   Decimal128 pairs enter or leave removable frames.

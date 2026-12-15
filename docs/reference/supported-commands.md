@@ -414,7 +414,7 @@ before any document matches.
 | Operator                  | Status | Comments                                                  |
 | ------------------------- | ------ | --------------------------------------------------------- |
 | `$abs`                    | ✅     | Returns the absolute value. The minimum int32 input widens to int64. The minimum int64 input raises an overflow error. Supports Decimal128 and preserves its scale. |
-| `$accumulator`            | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1467) |
+| `$accumulator` | ⚠️ | Supports string JavaScript function bodies in `$group`, `$bucket`, and `$bucketAuto`. Each group runs locally in the embedded JavaScript engine. The required `merge` function is parsed, and execution uses one state per complete group. |
 | `$acos`                   | ✅     | Computes arccosine for inputs from -1 through 1. Decimal128 inputs return Decimal128. |
 | `$acosh`                  | ✅     | Computes the inverse hyperbolic cosine for inputs of at least 1. Decimal128 inputs return Decimal128. |
 | `$add` (arithmetic)       | ✅     | Adds numeric operands in order, promoting the running total to double when it encounters a double or overflows int64. A Decimal128 operand promotes the running total to Decimal128. |

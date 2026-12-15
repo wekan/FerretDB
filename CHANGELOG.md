@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Support JavaScript `$accumulator` in `$group`, `$bucket`, and `$bucketAuto`
+  with string function bodies, per-group state, and optional finalization.
+
 - Evaluate constant `$bucket` boundaries and defaults, validate BSON type
   families, and sort the default bucket by its key.
 
