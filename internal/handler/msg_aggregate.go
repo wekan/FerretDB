@@ -451,29 +451,10 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 		return nil, err
 	}
 
-	ctx := connCtx
-	cancel := func() {}
+	ctx, budget := cursor.NewTimeBudget(connCtx, time.Duration(maxTimeMS)*time.Millisecond)
+	defer budget.Start()()
 
-	// TODO https://github.com/FerretDB/FerretDB/issues/2983
-	if maxTimeMS != 0 {
-		findDone := make(chan struct{})
-		defer close(findDone)
-
-		ctx, cancel = context.WithCancel(ctx)
-
-		go func() {
-			t := time.NewTimer(time.Duration(maxTimeMS) * time.Millisecond)
-			defer t.Stop()
-
-			select {
-			case <-t.C:
-				cancel()
-			case <-findDone:
-			}
-		}()
-	}
-
-	closer := iterator.NewMultiCloser(iterator.CloserFunc(cancel))
+	closer := iterator.NewMultiCloser(budget)
 
 	var iter iterator.Interface[struct{}, *types.Document]
 
@@ -715,6 +696,7 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 	cursor := h.cursors.NewCursor(ctx, iterator.WithClose(results, closer.Close), &cursor.NewParams{
 		AuthDB:     cursorAuthDB(ctx),
 		Origin:     "aggregate",
+		Budget:     budget,
 		Cancel:     retainOperation(ctx),
 		DB:         dbName,
 		Collection: cName,
@@ -725,6 +707,9 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 	cursorID := cursor.ID
 
 	docs, err := iterator.ConsumeValuesN(cursor, int(batchSize))
+	if budget.Expired() {
+		err = context.DeadlineExceeded
+	}
 	if err != nil {
 		cursor.Close()
 		return nil, handleMaxTimeMSError(err, maxTimeMS, "aggregate")

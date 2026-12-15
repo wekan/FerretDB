@@ -118,35 +118,16 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 		}
 	}
 
-	ctx := connCtx
-	cancel := func() {}
+	ctx, budget := cursor.NewTimeBudget(connCtx, time.Duration(params.MaxTimeMS)*time.Millisecond)
+	defer budget.Start()()
 
-	// TODO https://github.com/FerretDB/FerretDB/issues/2983
-	if params.MaxTimeMS != 0 {
-		findDone := make(chan struct{})
-		defer close(findDone)
-
-		ctx, cancel = context.WithCancel(ctx)
-
-		go func() {
-			t := time.NewTimer(time.Duration(params.MaxTimeMS) * time.Millisecond)
-			defer t.Stop()
-
-			select {
-			case <-t.C:
-				cancel()
-			case <-findDone:
-			}
-		}()
-	}
-
+	// The cursor owns the execution context and query resources.
+	closer := iterator.NewMultiCloser(budget)
 	queryRes, err := coll.Query(ctx, qp)
 	if err != nil {
+		closer.Close()
 		return nil, handleMaxTimeMSError(err, params.MaxTimeMS, "find")
 	}
-
-	// closer accumulates all things that should be closed / canceled.
-	closer := iterator.NewMultiCloser(iterator.CloserFunc(cancel))
 
 	iter, err := h.makeFindIter(ctx, queryRes.Iter, closer, params, queryRes.Ordered)
 	if err != nil {
@@ -163,9 +144,14 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 		t = cursor.TailableAwait
 	}
 
+	var cursorBudget *cursor.TimeBudget
+	if t == cursor.Normal {
+		cursorBudget = budget
+	}
 	c := h.cursors.NewCursor(ctx, iter, &cursor.NewParams{
 		AuthDB: cursorAuthDB(ctx),
 		Origin: "find",
+		Budget: cursorBudget,
 		Cancel: retainOperation(ctx),
 		Data: &findCursorData{
 			coll:         coll,
@@ -184,7 +170,11 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 	cursorID := c.ID
 
 	docs, err := iterator.ConsumeValuesN(c, int(params.BatchSize))
+	if budget.Expired() {
+		err = context.DeadlineExceeded
+	}
 	if err != nil {
+		c.Close()
 		return nil, handleMaxTimeMSError(err, params.MaxTimeMS, "find")
 	}
 
@@ -584,12 +574,16 @@ func handleMaxTimeMSError(err error, maxTimeMS int64, cmd string) error {
 	case err == nil:
 		return nil
 	case maxTimeMS != 0 && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)):
-		return handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrMaxTimeMSExpired,
-			"Executor error during "+cmd+" command :: caused by :: operation exceeded time limit",
-			cmd,
-		)
+		return maxTimeMSExpiredError(cmd)
 	default:
 		return lazyerrors.Error(err)
 	}
+}
+
+func maxTimeMSExpiredError(cmd string) error {
+	return handlererrors.NewCommandErrorMsgWithArgument(
+		handlererrors.ErrMaxTimeMSExpired,
+		"Executor error during "+cmd+" command :: caused by :: operation exceeded time limit",
+		cmd,
+	)
 }

@@ -81,7 +81,7 @@ replacement, comparable to FerretDB v2 (PostgreSQL).
 |                 | `let`                      | ⚠️     | Unimplemented                                             |
 | `getMore`       |                            | ✅     | Basic command is fully supported                          |
 |                 | `batchSize`                | ✅     |                                                           |
-|                 | `maxTimeMS`                | ✅     |                                                           |
+|                 | `maxTimeMS`                | ✅     | Sets the wait time for awaitable cursors. Ordinary cursors use the originating `find` or `aggregate` time budget across active batches. |
 |                 | `comment`                  | ⚠️     | Unimplemented                                             |
 | `insert`        |                            | ✅     | Basic command is fully supported                          |
 |                 | `documents`                | ✅     |                                                           |

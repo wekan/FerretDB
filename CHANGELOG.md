@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Carry the `find` and `aggregate` execution-time budget across ordinary
+  cursor batches. Time spent idle between batches does not reduce the budget.
+
 - Honor operation cancellation in JavaScript `$accumulator` callbacks and
   in expressions that compute group and bucket keys.
 

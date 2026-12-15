@@ -238,6 +238,61 @@ func TestJavaScriptOperationDeadline(t *testing.T) {
 	}
 }
 
+func TestOrdinaryCursorCumulativeMaxTimeMS(t *testing.T) {
+	t.Parallel()
+	setup.SkipForMongoDB(t, "FerretDB ordinary cursor deadline and JavaScript")
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertMany(ctx, []any{bson.M{"v": 1}, bson.M{"v": 2}, bson.M{"v": 3}})
+	require.NoError(t, err)
+
+	// Two documents fit the budget, but a third document exceeds it.
+	const limitMS = 500
+	const callback = "function() { const end = Date.now() + 190; while (Date.now() < end) {} return true; }"
+	for name, command := range map[string]bson.D{
+		"find": {
+			{Key: "find", Value: collection.Name()},
+			{Key: "filter", Value: bson.M{"$where": callback}},
+			{Key: "batchSize", Value: 0}, {Key: "maxTimeMS", Value: limitMS},
+		},
+		"aggregate": {
+			{Key: "aggregate", Value: collection.Name()},
+			{Key: "pipeline", Value: bson.A{bson.M{"$project": bson.M{
+				"result": bson.M{"$function": bson.M{"body": callback, "args": bson.A{}, "lang": "js"}},
+			}}}},
+			{Key: "cursor", Value: bson.M{"batchSize": 0}}, {Key: "maxTimeMS", Value: limitMS},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var batch struct {
+				Cursor struct {
+					ID         int64
+					FirstBatch []bson.M
+					NextBatch  []bson.M
+				}
+			}
+			db := collection.Database()
+			require.NoError(t, db.RunCommand(ctx, command).Decode(&batch))
+			require.NotZero(t, batch.Cursor.ID)
+			require.Empty(t, batch.Cursor.FirstBatch)
+			cursorID := batch.Cursor.ID
+			getMore := bson.D{{Key: "getMore", Value: cursorID}, {Key: "collection", Value: collection.Name()}, {Key: "batchSize", Value: 1}}
+
+			// The cursor remains usable after more than the original budget has
+			// elapsed on the client between batches.
+			time.Sleep((limitMS + 50) * time.Millisecond)
+			for range 2 {
+				require.NoError(t, db.RunCommand(ctx, getMore).Decode(&batch))
+				require.Len(t, batch.Cursor.NextBatch, 1)
+			}
+			var commandError mongo.CommandError
+			require.ErrorAs(t, db.RunCommand(ctx, getMore).Err(), &commandError)
+			require.EqualValues(t, 50, commandError.Code)
+			require.ErrorAs(t, db.RunCommand(ctx, getMore).Err(), &commandError)
+			require.EqualValues(t, 43, commandError.Code)
+		})
+	}
+}
+
 func TestAggregateJavaScriptAccumulator(t *testing.T) {
 	t.Parallel()
 	ctx, collection := setup.Setup(t)

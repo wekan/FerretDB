@@ -232,7 +232,12 @@ func (h *Handler) MsgGetMore(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 		return changeStreamReply(c.ID, db+"."+collection, "nextBatch", batch)
 	}
 
+	defer c.Budget.Start()()
 	nextBatch, err := h.makeNextBatch(c, batchSize)
+	if c.Budget.Expired() {
+		c.Close()
+		return nil, maxTimeMSExpiredError("getMore")
+	}
 	if err != nil {
 		return nil, lazyerrors.Error(err)
 	}

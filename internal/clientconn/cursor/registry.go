@@ -109,6 +109,9 @@ type NewParams struct {
 	// Cancel releases the operation context retained by this cursor, if any.
 	Cancel context.CancelCauseFunc
 
+	// Budget carries the originating command time limit across ordinary cursor batches.
+	Budget *TimeBudget
+
 	// Data stored, but not used by this package.
 	// Used to pass *handler.findCursorData between `find` and `getMore` command implementations.
 	// Stored as any to avoid dependency cycle.
