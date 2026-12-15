@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Validate `create.changeStreamPreAndPostImages` and its required boolean
+  `enabled` field before creating a collection.
+
 - Label expired change-stream history as `NonResumableChangeStreamError`.
 
 - Validate malformed change-stream resume tokens before opening a journal and

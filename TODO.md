@@ -102,6 +102,9 @@ newest push, and the platforms each test image publishes from its registry.
   for pipeline updates. Double identity preserves NaN payloads and signed
   zero for new writes. The local journals use BSON delta sizes to choose
   between nested deltas, complete values, and replacement events.
+  Persist and enforce per-collection `changeStreamPreAndPostImages` settings
+  on `create` and `collMod`, including image eligibility at write time and
+  the error for unavailable required images.
   Extend atomic recording to the other backends and
   verify Meteor reconnects on supported hosted backends.
 - **Hashed indexes:** SQLite maintains single-field and compound hashed

@@ -449,7 +449,11 @@ collection named in the update event. After a rename, it returns `null` if
 that name has no matching document. If a collection is recreated under the
 old name, the lookup can return a matching document from that collection.
 Use `fullDocument: "whenAvailable"` for its recorded post-image or
-`fullDocumentBeforeChange: "whenAvailable"` for its recorded pre-image.
+`fullDocumentBeforeChange: "whenAvailable"` for its recorded pre-image. On
+SQLite and PostgreSQL, images come from the watch journal. The `create`
+option `changeStreamPreAndPostImages` accepts `{ enabled: true }` or
+`{ enabled: false }`. Per-collection image settings and `collMod` toggling
+are pending.
 `resumeAfter` and `startAfter` both resume after a token from the same
 collection incarnation. `startAtOperationTime` selects events at or after
 a timestamp, such as a prior event's `clusterTime`. Use one starting option

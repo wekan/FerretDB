@@ -1984,3 +1984,43 @@ func TestAggregateChangeStreamRetainedHistoryBoundary(t *testing.T) {
 	require.NoError(t, resumed.Decode(&event))
 	require.Equal(t, bson.M{"_id": int32(0)}, event.DocumentKey)
 }
+
+func TestAggregateChangeStreamImageOptionValidation(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires native change streams")
+	}
+	ctx, items := setup.Setup(t)
+	db := items.Database()
+	requireChangeStreamTopology(t, ctx, db)
+	for _, tc := range []struct {
+		name    string
+		command bson.D
+		code    int32
+	}{
+		{"create scalar", bson.D{{"create", "images"}, {"changeStreamPreAndPostImages", true}}, 14},
+		{"create missing enabled", bson.D{{"create", "images"}, {"changeStreamPreAndPostImages", bson.D{}}}, 40414},
+		{"create wrong enabled type", bson.D{{"create", "images"}, {"changeStreamPreAndPostImages", bson.D{{"enabled", "true"}}}}, 14},
+		{"create unknown field", bson.D{{"create", "images"}, {"changeStreamPreAndPostImages", bson.D{{"enabled", true}, {"unknown", true}}}}, 40415},
+		{"create null", bson.D{{"create", "images_null"}, {"changeStreamPreAndPostImages", nil}}, 0},
+		{"create enabled", bson.D{{"create", "images_enabled"}, {"changeStreamPreAndPostImages", bson.D{{"enabled", true}}}}, 0},
+		{"create disabled", bson.D{{"create", "images_disabled"}, {"changeStreamPreAndPostImages", bson.D{{"enabled", false}}}}, 0},
+		{"create null enabled", bson.D{{"create", "images"}, {"changeStreamPreAndPostImages", bson.D{{"enabled", nil}}}}, 40414},
+		{"time series null", bson.D{{"create", "images_ts_null"}, {"timeseries", bson.D{{"timeField", "when"}}}, {"changeStreamPreAndPostImages", nil}}, 0},
+		{"time series enabled", bson.D{{"create", "images_ts_enabled"}, {"timeseries", bson.D{{"timeField", "when"}}}, {"changeStreamPreAndPostImages", bson.D{{"enabled", true}}}}, 72},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.name == "time series null" && setup.IsPostgreSQL(t) {
+				t.Skip("time-series creation requires SQLite or MongoDB")
+			}
+			err := db.RunCommand(ctx, tc.command).Err()
+			if tc.code == 0 {
+				require.NoError(t, err)
+				return
+			}
+			var commandErr mongo.CommandError
+			require.ErrorAs(t, err, &commandErr)
+			require.Equal(t, tc.code, commandErr.Code, "%v", commandErr)
+		})
+	}
+}
