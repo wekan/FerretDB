@@ -304,12 +304,12 @@ func (index *graphIndex) addEntry(ctx context.Context, position int, key any) er
 }
 
 func (g *graphLookup) walk(ctx context.Context, index *graphIndex, input *types.Document) (*types.Document, error) {
-	start, found, err := evaluateGraphStart(g.start, input)
+	start, err := operators.EvaluateExpressionPreservingMissing(g.start, input)
 	if err != nil {
 		return nil, err
 	}
 	var frontier []any
-	if found {
+	if start != nil {
 		frontier = appendGraphValues(frontier, start)
 	}
 
@@ -469,28 +469,6 @@ func graphPathValues(doc *types.Document, path types.Path, foreign bool) ([]any,
 		ArrayIndexMode:           mode,
 		IncludeLeafArrayElements: foreign,
 	})
-}
-
-// evaluateGraphStart resolves each expression in a startWith array. A field
-// missing within an array expression contributes null, as in MongoDB arrays.
-func evaluateGraphStart(expr any, doc *types.Document) (any, bool, error) {
-	array, ok := expr.(*types.Array)
-	if !ok {
-		return evaluateExpressionValue(expr, doc)
-	}
-	result := types.MakeArray(array.Len())
-	for i := 0; i < array.Len(); i++ {
-		element, _ := array.Get(i)
-		value, found, err := evaluateGraphStart(element, doc)
-		if err != nil {
-			return nil, false, err
-		}
-		if !found {
-			value = types.Null
-		}
-		result.Append(value)
-	}
-	return result, true, nil
 }
 
 func appendGraphValues(values []any, value any) []any {

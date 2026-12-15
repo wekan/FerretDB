@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Preserve missing results from computed `$graphLookup.startWith`
+  expressions so they do not match null foreign keys.
+
 - Match MongoDB numeric array paths in `$graphLookup`, including nested
   arrays selected by index and regular-expression lookups.
 

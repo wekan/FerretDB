@@ -393,3 +393,56 @@ func TestAggregateGraphLookupArrayPaths(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateGraphLookupMissingStart(t *testing.T) {
+	t.Parallel()
+	ctx, roots := setup.Setup(t)
+	nodes := roots.Database().Collection("nodes_" + roots.Name())
+	_, err := roots.InsertOne(ctx, bson.M{"payload": bson.M{"explicitNull": nil}, "seeds": bson.A{"number"}})
+	require.NoError(t, err)
+	_, err = nodes.InsertMany(ctx, []any{
+		bson.M{"_id": "null", "key": nil},
+		bson.M{"_id": "missing"},
+		bson.M{"_id": "number", "key": "number"},
+	})
+	require.NoError(t, err)
+	field := func(name string) bson.M {
+		return bson.M{"$getField": bson.M{"field": name, "input": "$payload"}}
+	}
+	missingIndex := bson.M{"$arrayElemAt": bson.A{"$seeds", 2}}
+	for _, tc := range []struct {
+		name  string
+		start any
+		want  []string
+	}{
+		{"missingField", "$payload.absent", nil},
+		{"missingComputedField", field("absent"), nil},
+		{"missingIndex", missingIndex, nil},
+		{"computedNull", field("explicitNull"), []string{"null"}},
+		{"conditionalMissing", bson.M{"$cond": bson.A{true, missingIndex, nil}}, nil},
+		{"missingArrayElement", bson.A{field("absent"), "number"}, []string{"null", "number"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cursor, err := roots.Aggregate(ctx, bson.A{
+				bson.M{"$graphLookup": bson.M{
+					"from": nodes.Name(), "startWith": tc.start, "maxDepth": 0, "as": "matches",
+					"connectFromField": "next", "connectToField": "key",
+				}},
+			})
+			require.NoError(t, err)
+			defer cursor.Close(ctx)
+			var rows []struct {
+				Matches []struct {
+					ID string `bson:"_id"`
+				}
+			}
+			require.NoError(t, cursor.All(ctx, &rows))
+			require.Len(t, rows, 1)
+			var ids []string
+			for _, match := range rows[0].Matches {
+				ids = append(ids, match.ID)
+			}
+			require.ElementsMatch(t, tc.want, ids)
+		})
+	}
+}
