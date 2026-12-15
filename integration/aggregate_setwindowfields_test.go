@@ -1236,3 +1236,70 @@ func TestAggregateArrayAccumulators(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateMinMaxScaler(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	if setup.IsMongoDB(t) {
+		var build struct {
+			VersionArray []int `bson:"versionArray"`
+		}
+		require.NoError(t, collection.Database().RunCommand(ctx, bson.D{{"buildInfo", 1}}).Decode(&build))
+		if len(build.VersionArray) < 2 || build.VersionArray[0] < 8 ||
+			build.VersionArray[0] == 8 && build.VersionArray[1] < 2 {
+			t.Skip("$minMaxScaler requires MongoDB 8.2 or later")
+		}
+	}
+	_, err := collection.InsertMany(ctx, []any{
+		bson.M{"_id": 1, "x": 2}, bson.M{"_id": 2, "x": 6}, bson.M{"_id": 3, "x": 10}, bson.M{"_id": 4, "x": 4},
+	})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name   string
+		spec   any
+		window bson.M
+		want   []float64
+	}{
+		{name: "FullPartition", spec: bson.M{"input": "$x"}, want: []float64{0, 0.5, 1, 0.25}},
+		{name: "Documents", spec: bson.M{"input": "$x"}, window: bson.M{"documents": bson.A{-1, 0}}, want: []float64{0, 1, 1, 0}},
+		{name: "Range", spec: bson.M{"input": "$x"}, window: bson.M{"range": bson.A{0, 1}}, want: []float64{0, 0, 1, 0}},
+		{name: "ConstantBounds", spec: bson.M{"input": bson.M{"$multiply": bson.A{"$x", -2}}, "min": bson.M{"$add": bson.A{1, 2}}, "max": 7}, want: []float64{7, 5, 3, 6}},
+		{name: "EqualInputs", spec: bson.M{"input": 7, "min": 3, "max": 7}, want: []float64{3, 3, 3, 3}},
+		{name: "NaNInputs", spec: bson.M{"input": math.NaN()}, want: []float64{0, 0, 0, 0}},
+		{name: "MissingInput", spec: bson.M{"input": "$absent"}},
+		{name: "NonNumericInput", spec: bson.M{"input": bson.M{"$literal": bson.A{}}}},
+		{name: "ScalarSyntax", spec: "$x"},
+		{name: "OneBound", spec: bson.M{"input": "$x", "min": 1}},
+		{name: "ReversedBounds", spec: bson.M{"input": "$x", "min": 2, "max": 1}},
+		{name: "DynamicBounds", spec: bson.M{"input": "$x", "min": "$x", "max": 10}},
+		{name: "PastOnly", spec: bson.M{"input": "$x"}, window: bson.M{"documents": bson.A{-2, -1}}},
+		{name: "FutureOnly", spec: bson.M{"input": "$x"}, window: bson.M{"range": bson.A{1, 2}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			output := bson.M{"$minMaxScaler": tc.spec}
+			if tc.window != nil {
+				output["window"] = tc.window
+			}
+			stage := bson.M{"output": bson.M{"scaled": output}}
+			if tc.window != nil {
+				stage["sortBy"] = bson.M{"_id": 1}
+			}
+			cursor, err := collection.Aggregate(ctx, bson.A{
+				bson.M{"$setWindowFields": stage}, bson.M{"$sort": bson.M{"_id": 1}},
+			})
+			var rows []struct{ Scaled float64 }
+			if err == nil {
+				err = cursor.All(ctx, &rows)
+			}
+			if tc.want == nil {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			require.Len(t, rows, len(tc.want))
+			for i, row := range rows {
+				require.InDelta(t, tc.want[i], row.Scaled, 1e-12)
+			}
+		})
+	}
+}

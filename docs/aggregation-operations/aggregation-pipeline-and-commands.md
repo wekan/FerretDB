@@ -335,3 +335,30 @@ the previous four events for each account:
   }
 }
 ```
+
+### Normalize values with `$minMaxScaler`
+
+Use `$minMaxScaler` in `$setWindowFields` to map the smallest and largest
+input values in a window to 0 and 1. To choose another output range, supply
+both `min` and `max` as constant numeric expressions, with `max` greater
+than `min`. If all values in a window are equal, the result is the lower
+output bound. Missing and non-numeric inputs fail the aggregation.
+
+Use the object form with an `input` expression, as accepted by MongoDB 8.3.
+A document or range window must include the current row. Without an explicit
+window, the scaler uses the whole partition.
+
+```javascript
+{
+  $setWindowFields: {
+    partitionBy: "$accountId",
+    sortBy: { timestamp: 1, _id: 1 },
+    output: {
+      normalizedScore: {
+        $minMaxScaler: { input: "$score", min: 0, max: 100 },
+        window: { documents: [-19, "current"] }
+      }
+    }
+  }
+}
+```

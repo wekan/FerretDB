@@ -61,6 +61,7 @@ type windowOutput struct {
 	selection  accumulators.Accumulator
 	calculus   *windowCalculus
 	statistics *windowStatistics
+	scaler     *windowScaler
 	shift      *shiftSpec  // set only when op is $shift
 	window     *windowSpec // nil means the default (full partition) window
 	// needsSort is true for operators that require a sortBy.
@@ -295,6 +296,19 @@ func parseWindowOutput(field string, v any) (*windowOutput, error) {
 		}
 		out.statistics, out.window = statistics, window
 		out.needsSort = opName == "$expMovingAvg"
+
+	case opName == "$minMaxScaler":
+		window, err := parseWindow(windowDoc)
+		if err != nil {
+			return nil, err
+		}
+		out.window = window
+		out.scaler, err = parseWindowScaler(opValue, window)
+		if err != nil {
+			return nil, err
+		}
+		out.needsSort = window != nil && window.rangeFrame == nil &&
+			(!window.lower.unbounded || !window.upper.unbounded)
 
 	case opName == "$derivative" || opName == "$integral":
 		if opName == "$derivative" && windowDoc == nil {
@@ -660,6 +674,11 @@ func (s *setWindowFields) computePartition(ctx context.Context, part []*types.Do
 
 		case out.op == "$mergeObjects":
 			if err := computeWindowMergeObjects(part, outputs, out); err != nil {
+				return err
+			}
+
+		case out.scaler != nil:
+			if err := computeWindowScaler(ctx, part, outputs, out); err != nil {
 				return err
 			}
 

@@ -13,6 +13,11 @@
 
 ### New Features 🎉
 
+- **Normalize values with `$minMaxScaler`.** Scale a numeric expression over
+  a partition, document window, or range window with the default or custom
+  output bounds.
+  by @xet7. Thanks to xet7.
+
 - **Combine arrays across groups, buckets, and windows.** `$concatArrays`
   preserves input order and duplicates. `$setUnion` returns the distinct
   elements. Both support document and range windows.
