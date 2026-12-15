@@ -50,6 +50,7 @@ var facetDisallowedStages = map[string]struct{}{
 type facetField struct {
 	name   string
 	stages []aggregations.Stage
+	scoped *foreignPipeline
 }
 
 // facet represents the $facet stage.
@@ -61,10 +62,26 @@ type facetField struct {
 // documents produced by its sub-pipeline.
 type facet struct {
 	fields []facetField
+	scope  *foreignPipeline
+	vars   *types.Document
 }
 
 // newFacet creates a new $facet stage.
 func newFacet(stage *types.Document) (aggregations.Stage, error) {
+	return parseFacet(stage, func(name string, pipeline []any) (facetField, error) {
+		field := facetField{name: name, stages: make([]aggregations.Stage, 0, len(pipeline))}
+		for _, raw := range pipeline {
+			subStage, err := NewStage(raw.(*types.Document))
+			if err != nil {
+				return facetField{}, err
+			}
+			field.stages = append(field.stages, subStage)
+		}
+		return field, nil
+	})
+}
+
+func parseFacet(stage *types.Document, compile func(string, []any) (facetField, error)) (*facet, error) {
 	spec, err := common.GetRequiredParam[*types.Document](stage, "$facet")
 	if err != nil {
 		return nil, handlererrors.NewCommandErrorMsgWithArgument(
@@ -97,9 +114,9 @@ func newFacet(stage *types.Document) (aggregations.Stage, error) {
 			)
 		}
 
-		subStages := make([]aggregations.Stage, 0, pipeline.Len())
+		branch := make([]any, pipeline.Len())
 
-		for i := 0; i < pipeline.Len(); i++ {
+		for i := range branch {
 			stageDoc, ok := must.NotFail(pipeline.Get(i)).(*types.Document)
 			if !ok {
 				return nil, handlererrors.NewCommandErrorMsgWithArgument(
@@ -117,18 +134,13 @@ func newFacet(stage *types.Document) (aggregations.Stage, error) {
 				)
 			}
 
-			subStage, err := NewStage(stageDoc)
-			if err != nil {
-				return nil, err
-			}
-
-			subStages = append(subStages, subStage)
+			branch[i] = stageDoc
 		}
-
-		fields = append(fields, facetField{
-			name:   name,
-			stages: subStages,
-		})
+		field, err := compile(name, branch)
+		if err != nil {
+			return nil, err
+		}
+		fields = append(fields, field)
 	}
 
 	return &facet{
@@ -146,7 +158,11 @@ func (f *facet) branchExecutionStats(stats *aggregations.StageExecutionStats, fi
 	}
 	branch := stats.FacetBranches[field.name]
 	if branch == nil {
-		branch = make([]aggregations.StageExecutionStats, len(field.stages))
+		size := len(field.stages)
+		if field.scoped != nil {
+			size = len(field.scoped.pipeline)
+		}
+		branch = make([]aggregations.StageExecutionStats, size)
 		stats.FacetBranches[field.name] = branch
 	}
 	return branch
@@ -179,10 +195,18 @@ func (f *facet) ProcessWithStats(ctx context.Context, iter types.DocumentsIterat
 			input[i] = doc.DeepCopy()
 		}
 
-		subIter := iterator.Values(iterator.ForSlice(input))
+		var subIter types.DocumentsIterator = iterator.Values(iterator.ForSlice(input))
 		closer.Add(subIter)
 
-		subIter, err := aggregations.ProcessPipelineWithStats(ctx, subIter, closer, field.stages, f.branchExecutionStats(stats, field))
+		branchStats := f.branchExecutionStats(stats, field)
+		if field.scoped == nil {
+			subIter, err = aggregations.ProcessPipelineWithStats(ctx, subIter, closer, field.stages, branchStats)
+		} else {
+			scoped := *field.scoped
+			scoped.graphSource = f.scope.graphSource
+			scoped.allowDiskUse = f.scope.allowDiskUse
+			subIter, err = scoped.process(ctx, subIter, closer, f.vars, branchStats)
+		}
 		if err != nil {
 			return nil, err
 		}

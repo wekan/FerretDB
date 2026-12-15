@@ -45,6 +45,7 @@ type foreignPipeline struct {
 type foreignPipelineChild struct {
 	lookup *Lookup
 	union  *foreignPipeline
+	facet  *facet
 }
 
 func (c foreignPipelineChild) source() *foreignPipeline {
@@ -122,6 +123,10 @@ func newForeignPipeline(from string, raw *types.Array) (foreignPipeline, error) 
 	if source != nil {
 		pipeline = pipeline[1:]
 	}
+	return compileForeignPipeline(from, pipeline, source)
+}
+
+func compileForeignPipeline(from string, pipeline []any, source any) (foreignPipeline, error) {
 	nested := make([]foreignPipelineChild, len(pipeline))
 	for i, value := range pipeline {
 		stage, ok := value.(*types.Document)
@@ -149,6 +154,15 @@ func newForeignPipeline(from string, raw *types.Array) (foreignPipeline, error) 
 				return foreignPipeline{}, err
 			}
 			nested[i].union = &child
+		case "$facet":
+			child, err := parseFacet(stage, func(name string, branch []any) (facetField, error) {
+				compiled, err := compileForeignPipeline("", branch, nil)
+				return facetField{name: name, scoped: &compiled}, err
+			})
+			if err != nil {
+				return foreignPipeline{}, err
+			}
+			nested[i].facet = child
 		case "$graphLookup":
 			if _, err := newGraphLookup(stage); err != nil {
 				return foreignPipeline{}, err
@@ -298,19 +312,28 @@ func (p *foreignPipeline) executionStats(stats *aggregations.StageExecutionStats
 }
 
 func (p *foreignPipeline) run(ctx context.Context, docs []*types.Document, vars *types.Document, stats []aggregations.StageExecutionStats, sourceStats *aggregations.StageExecutionStats) ([]*types.Document, error) {
-	pipeline := p.pipeline
-	if len(pipeline) > 0 && pipeline[0].(*types.Document).Has("$geoNear") {
-		pipeline = append([]any(nil), pipeline...)
-		if _, err := resolveGeoNearPipeline(pipeline[:1], vars); err != nil {
-			return nil, err
-		}
-	}
 	closer := iterator.NewMultiCloser()
 	defer closer.Close()
 	var iter types.DocumentsIterator = iterator.Values(iterator.ForSlice(docs))
 	closer.Add(iter)
 	if sourceStats != nil {
 		iter = sourceStats.MeasureOutput(iter)
+	}
+	out, err := p.process(ctx, iter, closer, vars, stats)
+	if err != nil {
+		return nil, err
+	}
+	return iterator.ConsumeValues(out)
+}
+
+// process executes scoped stages over input supplied by the source or a facet.
+func (p *foreignPipeline) process(ctx context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser, vars *types.Document, stats []aggregations.StageExecutionStats) (types.DocumentsIterator, error) {
+	pipeline := p.pipeline
+	if len(pipeline) > 0 && pipeline[0].(*types.Document).Has("$geoNear") {
+		pipeline = append([]any(nil), pipeline...)
+		if _, err := resolveGeoNearPipeline(pipeline[:1], vars); err != nil {
+			return nil, err
+		}
 	}
 
 	for i, value := range pipeline {
@@ -343,13 +366,19 @@ func (p *foreignPipeline) run(ctx context.Context, docs []*types.Document, vars 
 		}
 
 		var stage aggregations.Stage
-		if child.lookup != nil {
+		switch {
+		case child.facet != nil:
+			scoped := *child.facet
+			scoped.scope = p
+			scoped.vars = vars
+			stage = &scoped
+		case child.lookup != nil:
 			scoped := *child.lookup
 			scoped.inherited = vars
 			scoped.graphSource = p.graphSource
 			scoped.allowDiskUse = p.allowDiskUse
 			stage = &scoped
-		} else {
+		default:
 			spec, err := BindStageExpressions(value.(*types.Document), vars)
 			if err != nil {
 				return nil, err
@@ -381,7 +410,7 @@ func (p *foreignPipeline) run(ctx context.Context, docs []*types.Document, vars 
 			return nil, err
 		}
 	}
-	return iterator.ConsumeValues(iter)
+	return iter, nil
 }
 
 // BindStageExpressions rewrites only slots that use aggregation expressions.

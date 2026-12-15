@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Support `$facet` inside scoped `$lookup` pipelines.**
+  Branches inherit lookup variables, bind their own foreign collections,
+  and accumulate per-stage explain statistics across correlated invocations.
+  by @xet7. Thanks to xet7.
+
 - **Bind foreign collections inside `$facet` branches.**
   `$lookup` and `$unionWith` read their foreign collections in facet
   branches. Explain includes the foreign scan counts for branch lookups.

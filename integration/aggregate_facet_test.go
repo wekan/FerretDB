@@ -250,3 +250,76 @@ func TestAggregateFacetForeignSources(t *testing.T) {
 		require.EqualValues(t, 1, branch[0]["collectionScans"])
 	}
 }
+
+// TestAggregateLookupFacet covers scoped facet branches and their nested foreign reads.
+func TestAggregateLookupFacet(t *testing.T) {
+	t.Parallel()
+	ctx, local := setup.Setup(t)
+	foreign := local.Database().Collection(local.Name() + "_foreign")
+	t.Cleanup(func() { _ = foreign.Drop(ctx) })
+	docs := []any{bson.D{{"n", 1}}, bson.D{{"n", 2}}}
+	_, err := local.InsertMany(ctx, docs)
+	require.NoError(t, err)
+	_, err = foreign.InsertMany(ctx, docs)
+	require.NoError(t, err)
+
+	match := bson.D{{"$match", bson.D{{"$expr", bson.D{{"$eq", bson.A{"$n", "$$local"}}}}}}}
+	pipeline := bson.A{bson.D{{"$lookup", bson.D{
+		{"from", foreign.Name()}, {"as", "joined"}, {"let", bson.D{{"local", "$n"}}},
+		{"pipeline", bson.A{bson.D{{"$facet", bson.D{
+			{"matching", bson.A{match, bson.D{{"$lookup", bson.D{
+				{"from", foreign.Name()}, {"as", "nested"}, {"pipeline", bson.A{match}},
+			}}}}},
+			{"all", bson.A{bson.D{{"$count", "count"}}}},
+		}}}}},
+	}}}}
+	cursor, err := local.Aggregate(ctx, pipeline)
+	require.NoError(t, err)
+	defer cursor.Close(ctx)
+	var results []struct {
+		N      int
+		Joined []struct {
+			Matching []struct {
+				N      int
+				Nested []struct{ N int }
+			}
+			All []struct{ Count int }
+		}
+	}
+	require.NoError(t, cursor.All(ctx, &results))
+	require.Len(t, results, 2)
+	for _, result := range results {
+		require.Len(t, result.Joined, 1)
+		joined := result.Joined[0]
+		require.Len(t, joined.Matching, 1)
+		require.Equal(t, result.N, joined.Matching[0].N)
+		require.Len(t, joined.Matching[0].Nested, 1)
+		require.Equal(t, result.N, joined.Matching[0].Nested[0].N)
+		require.Len(t, joined.All, 1)
+		require.Equal(t, 2, joined.All[0].Count)
+	}
+
+	if setup.IsMongoDB(t) {
+		return
+	}
+	cmd := bson.D{{"aggregate", local.Name()}, {"pipeline", pipeline}, {"cursor", bson.D{}}}
+	var explained struct {
+		Stages []struct {
+			Lookup struct {
+				Pipeline []struct {
+					Facet map[string][]bson.M `bson:"$facet"`
+				}
+			} `bson:"$lookup"`
+		}
+	}
+	err = local.Database().RunCommand(ctx, bson.D{{"explain", cmd}, {"verbosity", "executionStats"}}).Decode(&explained)
+	require.NoError(t, err)
+	require.Len(t, explained.Stages, 1)
+	require.Len(t, explained.Stages[0].Lookup.Pipeline, 1)
+	branch := explained.Stages[0].Lookup.Pipeline[0].Facet["matching"]
+	require.Len(t, branch, 2)
+	require.EqualValues(t, 2, branch[0]["nReturned"])
+	require.EqualValues(t, 2, branch[1]["nReturned"])
+	require.EqualValues(t, 2, branch[1]["totalDocsExamined"])
+	require.EqualValues(t, 1, branch[1]["collectionScans"])
+}

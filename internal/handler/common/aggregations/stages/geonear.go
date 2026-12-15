@@ -240,6 +240,13 @@ func (p *foreignPipeline) bindGeoNearIndexes(ctx context.Context, list func(cont
 				return err
 			}
 		}
+		if child.facet != nil {
+			for _, field := range child.facet.fields {
+				if err := field.scoped.bindGeoNearIndexes(ctx, list); err != nil {
+					return err
+				}
+			}
+		}
 	}
 	return nil
 }
@@ -555,14 +562,26 @@ func (p *foreignPipeline) bindForeignDocuments(ctx context.Context, fetch func(c
 		p.fromDocs = docs
 	}
 	nested, _ := p.executionStats(stat)
+	return p.bindForeignChildren(ctx, fetch, nested)
+}
+
+func (p *foreignPipeline) bindForeignChildren(ctx context.Context, fetch func(context.Context, string, *aggregations.LookupSourceStats) ([]*types.Document, error), stats []aggregations.StageExecutionStats) error {
 	for i, child := range p.nested {
+		var childStat *aggregations.StageExecutionStats
+		if stats != nil {
+			childStat = &stats[i]
+		}
 		if source := child.source(); source != nil {
-			var childStat *aggregations.StageExecutionStats
-			if nested != nil {
-				childStat = &nested[i]
-			}
 			if err := source.bindForeignDocuments(ctx, fetch, childStat, child.lookup != nil); err != nil {
 				return err
+			}
+		}
+		if child.facet != nil {
+			for _, field := range child.facet.fields {
+				branch := child.facet.branchExecutionStats(childStat, field)
+				if err := field.scoped.bindForeignChildren(ctx, fetch, branch); err != nil {
+					return err
+				}
 			}
 		}
 	}
