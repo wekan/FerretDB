@@ -2072,3 +2072,64 @@ func TestAggregateChangeStreamImageCollectionOptions(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateChangeStreamDisabledImages(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires write-time collection image settings")
+	}
+	ctx, items := setup.Setup(t)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	db := items.Database()
+	requireChangeStreamTopology(t, ctx, db)
+	items = db.Collection("disabled_images")
+	require.NoError(t, db.RunCommand(ctx, bson.D{
+		{"create", items.Name()},
+		{"changeStreamPreAndPostImages", bson.D{{"enabled", false}}},
+	}).Err())
+	_, err := items.InsertOne(ctx, bson.M{"_id": "item", "v": 0})
+	require.NoError(t, err)
+
+	pipeline := mongo.Pipeline{{{"$match", bson.M{"operationType": "update"}}}}
+	available, err := items.Watch(ctx, pipeline, options.ChangeStream().
+		SetFullDocument(options.WhenAvailable).SetFullDocumentBeforeChange(options.WhenAvailable))
+	require.NoError(t, err)
+	defer available.Close(ctx)
+	database, err := db.Watch(ctx, pipeline, options.ChangeStream().
+		SetFullDocument(options.WhenAvailable).SetFullDocumentBeforeChange(options.WhenAvailable))
+	require.NoError(t, err)
+	defer database.Close(ctx)
+
+	for _, tc := range []struct {
+		name string
+		opts *options.ChangeStreamOptions
+	}{
+		{"pre-image", options.ChangeStream().SetFullDocumentBeforeChange(options.Required)},
+		{"post-image", options.ChangeStream().SetFullDocument(options.Required)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stream, err := items.Watch(ctx, pipeline, tc.opts)
+			require.NoError(t, err)
+			defer stream.Close(ctx)
+			_, err = items.UpdateOne(ctx, bson.M{"_id": "item"}, bson.M{"$inc": bson.M{"v": 1}})
+			require.NoError(t, err)
+			require.False(t, stream.Next(ctx))
+			var commandErr mongo.CommandError
+			require.ErrorAs(t, stream.Err(), &commandErr)
+			require.EqualValues(t, 47, commandErr.Code, "%v", commandErr)
+			require.Equal(t, "NoMatchingDocument", commandErr.Name)
+		})
+	}
+
+	for _, stream := range []*mongo.ChangeStream{available, database} {
+		require.True(t, stream.Next(ctx), "%v", stream.Err())
+		var event bson.M
+		require.NoError(t, stream.Decode(&event))
+		require.Contains(t, event, "fullDocument")
+		require.Nil(t, event["fullDocument"])
+		require.Contains(t, event, "fullDocumentBeforeChange")
+		require.Nil(t, event["fullDocumentBeforeChange"])
+		require.Equal(t, bson.M{"v": int32(1)}, event["updateDescription"].(bson.M)["updatedFields"])
+	}
+}

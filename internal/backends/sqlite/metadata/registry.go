@@ -146,6 +146,24 @@ func (r *Registry) initCollections(ctx context.Context, dbName string, db *fsql.
 		return lazyerrors.Error(err)
 	}
 
+	for _, c := range colls {
+		if c.Settings.ChangeStreamImages == nil || *c.Settings.ChangeStreamImages {
+			continue
+		}
+		if err := db.InTransaction(ctx, func(tx *fsql.Tx) error {
+			if err := refreshLegacyImageTriggers(ctx, tx, c.TableName, c.Settings.changeJournalID(), false); err != nil {
+				return err
+			}
+			id, err := databaseJournalID(ctx, tx)
+			if err != nil || id == "" {
+				return err
+			}
+			return refreshLegacyImageTriggers(ctx, tx, c.TableName, id, true)
+		}); err != nil {
+			return lazyerrors.Error(err)
+		}
+	}
+
 	r.colls[dbName] = colls
 
 	return nil

@@ -123,7 +123,7 @@ func DatabaseJournalPosition(ctx context.Context, tx *fsql.Tx) (string, int64, e
 
 // MarkDatabaseJournalUpdates classifies only this mutation's update records.
 func MarkDatabaseJournalUpdates(ctx context.Context, tx *fsql.Tx, id, collection string, after int64, operation string) error {
-	_, err := tx.ExecContext(ctx, "UPDATE "+journalTable(id)+" SET operation = ? WHERE seq > ? AND operation = 'update' AND collection = ?", operation, after, collection)
+	_, err := tx.ExecContext(ctx, "UPDATE "+journalTable(id)+" SET operation = CASE WHEN operation = '!update' THEN '!' || ?1 ELSE ?1 END WHERE seq > ?2 AND operation IN ('update', '!update') AND collection = ?3", operation, after, collection)
 	return err
 }
 

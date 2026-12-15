@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Honor explicitly disabled change-stream images in SQLite collection and
+  database watches. Return null for optional images and `NoMatchingDocument`
+  for required images, while preserving update descriptions.
+
 - Persist the collection image setting on SQLite and PostgreSQL and report
   enabled settings in `listCollections`, including after a rename.
 

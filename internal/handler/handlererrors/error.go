@@ -41,6 +41,9 @@ const (
 	// ErrResumeTokenEmpty indicates that a resume token has empty data.
 	ErrResumeTokenEmpty = ErrorCode(40649) // Location40649
 
+	// ErrNoMatchingDocument indicates that a required change stream image is unavailable.
+	ErrNoMatchingDocument = ErrorCode(47) // NoMatchingDocument
+
 	// ErrInvalidResumeToken indicates a token that cannot be used to resume a change stream.
 	ErrInvalidResumeToken = ErrorCode(260) // InvalidResumeToken
 

@@ -592,7 +592,9 @@ func (c *changeStreamCursor) addDocumentChangeFields(ctx context.Context, event 
 		event.Set("updateDescription", description)
 		switch c.options.fullDocument {
 		case "whenAvailable", "required":
-			event.Set("fullDocument", record.After)
+			if err := setChangeStreamImage(event, "fullDocument", c.options.fullDocument, record.After, record.ImagesDisabled); err != nil {
+				return err
+			}
 		case "updateLookup":
 			current, err := c.lookupDocument(ctx, record.Collection, id)
 			if err != nil {
@@ -606,9 +608,21 @@ func (c *changeStreamCursor) addDocumentChangeFields(ctx context.Context, event 
 		}
 	}
 	if record.Before != nil && (c.options.beforeChange == "whenAvailable" || c.options.beforeChange == "required") {
-		event.Set("fullDocumentBeforeChange", record.Before)
+		return setChangeStreamImage(event, "fullDocumentBeforeChange", c.options.beforeChange, record.Before, record.ImagesDisabled)
 	}
 
+	return nil
+}
+
+func setChangeStreamImage(event *types.Document, field, mode string, image *types.Document, disabled bool) error {
+	if !disabled {
+		event.Set(field, image)
+		return nil
+	}
+	if mode == "required" {
+		return changeStreamError(handlererrors.ErrNoMatchingDocument, "Required change stream image is unavailable: "+field)
+	}
+	event.Set(field, types.Null)
 	return nil
 }
 

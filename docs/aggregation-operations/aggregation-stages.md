@@ -453,8 +453,10 @@ Use `fullDocument: "whenAvailable"` for its recorded post-image or
 SQLite and PostgreSQL, images come from the watch journal. The `create`
 option `changeStreamPreAndPostImages` accepts and stores `{ enabled: true }`
 or `{ enabled: false }`. `listCollections` exposes the option when enabled.
-The stored setting does not yet change the images returned by a watch.
-Toggling the setting with `collMod` is also pending.
+On SQLite, writes made with the setting explicitly disabled have no images
+for `whenAvailable` and `required`. Optional images return `null`, while
+required images close the stream with `NoMatchingDocument`. PostgreSQL
+enforcement, MongoDB-compatible defaults, and `collMod` support are pending.
 `resumeAfter` and `startAfter` both resume after a token from the same
 collection incarnation. `startAtOperationTime` selects events at or after
 a timestamp, such as a prior event's `clusterTime`. Use one starting option

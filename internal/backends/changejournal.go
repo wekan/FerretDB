@@ -89,12 +89,13 @@ type ChangeBatch struct {
 
 // ChangeRecord holds the images committed by one mutation.
 type ChangeRecord struct {
-	Sequence      int64
-	WallTime      time.Time
-	Operation     string
-	Collection    string
-	Before, After *types.Document
-	UpdatePaths   UpdateJournalPaths
+	Sequence       int64
+	WallTime       time.Time
+	Operation      string
+	Collection     string
+	Before, After  *types.Document
+	UpdatePaths    UpdateJournalPaths
+	ImagesDisabled bool
 }
 
 // UpdateJournalPaths preserves modifier intent that cannot be inferred from images.
@@ -123,6 +124,9 @@ func (p UpdateJournalPaths) JournalOperation() (string, error) {
 
 // DecodeJournalOperation reads update provenance from a journal operation.
 func (r *ChangeRecord) DecodeJournalOperation(operation string) error {
+	// Keep the stored before and after documents for update deltas even when
+	// the collection setting makes them unavailable as change-stream images.
+	operation, r.ImagesDisabled = strings.CutPrefix(operation, "!")
 	if paths, ok := strings.CutPrefix(operation, "update:"); ok {
 		r.Operation = "update"
 		if strings.HasPrefix(paths, "{") {

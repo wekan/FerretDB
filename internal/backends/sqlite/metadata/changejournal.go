@@ -156,9 +156,11 @@ func installChangeTriggers(ctx context.Context, tx *fsql.Tx, source, id string, 
 	table := journalTable(id)
 	triggerID := id
 	var collectionColumn, collectionValue, namespaceCondition string
+	metadata := fmt.Sprintf("FROM %s WHERE table_name = '%s'", journalIdentifier(metadataTableName), strings.ReplaceAll(source, "'", "''"))
+	imagePrefix := "(CASE WHEN (SELECT settings->>'changeStreamImages' " + metadata + ") = 0 THEN '!' ELSE '' END)"
 	if databaseWide {
 		triggerID = "db_" + id + "_" + source
-		name := fmt.Sprintf("(SELECT name FROM %s WHERE table_name = '%s')", journalIdentifier(metadataTableName), strings.ReplaceAll(source, "'", "''"))
+		name := "(SELECT name " + metadata + ")"
 		collectionColumn = ", collection"
 		collectionValue = ", " + name
 		namespaceCondition = name + " IS NOT NULL AND substr(" + name + ", 1, 7) <> 'system.'"
@@ -187,7 +189,7 @@ func installChangeTriggers(ctx context.Context, tx *fsql.Tx, source, id string, 
 				INSERT INTO %[5]s (wall_time, operation, before_doc, after_doc, total_bytes%[11]s)
 				VALUES (MAX(CAST(unixepoch('subsec') * 1000 AS INTEGER),
 				            COALESCE((SELECT wall_time FROM %[5]s ORDER BY seq DESC LIMIT 1), 0)),
-				        '%[6]s', %[7]s, %[8]s,
+				        %[13]s || '%[6]s', %[7]s, %[8]s,
 				        COALESCE((SELECT total_bytes FROM %[5]s ORDER BY seq DESC LIMIT 1), 0)
 				        + COALESCE(length(CAST(%[7]s AS BLOB)), 0)
 				        + COALESCE(length(CAST(%[8]s AS BLOB)), 0) + 32%[12]s);
@@ -195,12 +197,33 @@ func installChangeTriggers(ctx context.Context, tx *fsql.Tx, source, id string, 
 				DELETE FROM %[5]s WHERE total_bytes <=
 				    (SELECT total_bytes FROM %[5]s WHERE seq = last_insert_rowid()) - %[10]d;
 			END`, trigger, mutation.event, journalIdentifier(source), condition,
-			table, mutation.operation, mutation.before, mutation.after, maxEvents, maxBytes, collectionColumn, collectionValue)
+			table, mutation.operation, mutation.before, mutation.after, maxEvents, maxBytes, collectionColumn, collectionValue, imagePrefix)
 		if _, err := tx.ExecContext(ctx, q); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// refreshLegacyImageTriggers upgrades active triggers for collections with images disabled.
+func refreshLegacyImageTriggers(ctx context.Context, tx *fsql.Tx, source, id string, databaseWide bool) error {
+	triggerID := id
+	if databaseWide {
+		triggerID = "db_" + id + "_" + source
+	}
+	prefix := backends.ReservedPrefix + "change_"
+	var legacy bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_schema
+		WHERE type = 'trigger' AND name = ? AND instr(sql, 'changeStreamImages') = 0)`,
+		prefix+"insert_"+triggerID).Scan(&legacy); err != nil || !legacy {
+		return err
+	}
+	for _, operation := range []string{"insert", "update", "delete"} {
+		if _, err := tx.ExecContext(ctx, "DROP TRIGGER "+journalIdentifier(prefix+operation+"_"+triggerID)); err != nil {
+			return err
+		}
+	}
+	return installChangeTriggers(ctx, tx, source, id, changeJournalMaxEvents, changeJournalMaxBytes, databaseWide)
 }
 
 // JournalPosition returns the current position if recording is active for this
@@ -222,7 +245,7 @@ func (c *Collection) JournalPosition(ctx context.Context, tx *fsql.Tx) (int64, b
 
 // MarkJournalUpdates classifies update events written by this transaction.
 func (c *Collection) MarkJournalUpdates(ctx context.Context, tx *fsql.Tx, after int64, operation string) error {
-	_, err := tx.ExecContext(ctx, "UPDATE "+journalTable(c.Settings.changeJournalID())+" SET operation = ? WHERE seq > ? AND operation = 'update'", operation, after)
+	_, err := tx.ExecContext(ctx, "UPDATE "+journalTable(c.Settings.changeJournalID())+" SET operation = CASE WHEN operation = '!update' THEN '!' || ?1 ELSE ?1 END WHERE seq > ?2 AND operation IN ('update', '!update')", operation, after)
 	return err
 }
 
