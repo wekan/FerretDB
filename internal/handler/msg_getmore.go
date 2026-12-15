@@ -223,6 +223,7 @@ func (h *Handler) MsgGetMore(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 			c.Close()
 			return changeStreamReply(0, db+"."+collection, "nextBatch", batch)
 		}
+		c.RecordBatch(batch.documents.Len())
 		return changeStreamReply(c.ID, db+"."+collection, "nextBatch", batch)
 	}
 
@@ -290,6 +291,7 @@ func (h *Handler) MsgGetMore(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 		panic(fmt.Sprintf("unknown cursor type %s", c.Type))
 	}
 
+	c.RecordBatch(nextBatch.Len())
 	return documentOpMsg(
 		must.NotFail(types.NewDocument(
 			"cursor", must.NotFail(types.NewDocument(

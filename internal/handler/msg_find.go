@@ -175,6 +175,8 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 	}
 
 	c := h.cursors.NewCursor(ctx, iter, &cursor.NewParams{
+		AuthDB: cursorAuthDB(ctx),
+		Origin: "find",
 		Cancel: retainOperation(ctx),
 		Data: &findCursorData{
 			coll:         coll,
@@ -232,6 +234,8 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 			cursorID = 0
 		}
 	}
+
+	c.RecordBatch(len(docs))
 
 	firstBatch := types.MakeArray(len(docs))
 	for _, doc := range docs {

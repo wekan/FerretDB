@@ -583,6 +583,8 @@ func (h *Handler) MsgAggregate(connCtx context.Context, msg *wire.OpMsg) (*wire.
 	closer.Add(iter)
 
 	cursor := h.cursors.NewCursor(ctx, iterator.WithClose(iter, closer.Close), &cursor.NewParams{
+		AuthDB:     cursorAuthDB(ctx),
+		Origin:     "aggregate",
 		Cancel:     retainOperation(ctx),
 		DB:         dbName,
 		Collection: cName,
@@ -606,6 +608,8 @@ func (h *Handler) MsgAggregate(connCtx context.Context, msg *wire.OpMsg) (*wire.
 		slog.Int("count", len(docs)),
 		slog.Int64("batch_size", batchSize),
 	)
+
+	cursor.RecordBatch(len(docs))
 
 	firstBatch := types.MakeArray(len(docs))
 	for _, doc := range docs {

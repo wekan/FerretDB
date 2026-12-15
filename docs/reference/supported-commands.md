@@ -370,7 +370,7 @@ Related [issue](https://github.com/FerretDB/FerretDB/issues/1917).
 | `$changeStream`      | ❌     | Not implemented |
 | `$collStats`         | ✅     | `storageStats.scale` uses a positive 32-bit factor |
 | `$count`             | ✅    | Supported |
-| `$currentOp`         | ⚠️     | First stage of a database-level pipeline on `admin`. Lists active operations for the current identity with command names, namespaces, and elapsed time. Set `idleConnections: true` to include idle connections. `connectionId` matches the ID returned by `hello`. |
+| `$currentOp`         | ⚠️     | First stage of a database-level pipeline on `admin`. Lists active operations for the current identity with command names, namespaces, and elapsed time. Set `idleConnections: true` to include idle connections and `idleCursors: true` to include open cursors between batches. `connectionId` matches the ID returned by `hello`. |
 | `$densify`           | ❌     | Not implemented |
 | `$documents`         | ✅     | First stage of a database-level aggregation or a collectionless `$lookup` or `$unionWith` pipeline. The expression must produce an array of documents. |
 | `$facet`             | ✅     | Supported |

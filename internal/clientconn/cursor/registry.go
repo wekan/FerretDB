@@ -119,6 +119,8 @@ type NewParams struct {
 	DB         string
 	Collection string
 	Username   string
+	AuthDB     string
+	Origin     string
 
 	Type         Type
 	ShowRecordID bool

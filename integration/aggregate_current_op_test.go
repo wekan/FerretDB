@@ -109,6 +109,15 @@ func TestKillActiveGetMore(t *testing.T) {
 		return opID != 0
 	}, 5*time.Second, 25*time.Millisecond)
 
+	idle, err := admin.Aggregate(ctx, bson.A{
+		bson.M{"$currentOp": bson.M{"idleCursors": true}},
+		bson.M{"$match": bson.M{"type": "idleCursor", "cursor.cursorId": cursorID}},
+	})
+	require.NoError(t, err)
+	require.False(t, idle.Next(ctx))
+	require.NoError(t, idle.Err())
+	require.NoError(t, idle.Close(ctx))
+
 	require.NoError(t, admin.RunCommand(ctx, bson.D{{"killOp", 1}, {"op", opID}}).Err())
 	select {
 	case err := <-result:
@@ -153,4 +162,60 @@ func TestCurrentOpIdleConnections(t *testing.T) {
 	require.Eventually(t, func() bool {
 		return len(list(true)) == 0
 	}, 5*time.Second, 25*time.Millisecond)
+}
+
+func TestCurrentOpIdleCursors(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertMany(ctx, []any{bson.M{"_id": 1}, bson.M{"_id": 2}, bson.M{"_id": 3}})
+	require.NoError(t, err)
+	clientCursor, err := collection.Find(ctx, bson.M{}, options.Find().SetSort(bson.M{"_id": 1}).SetBatchSize(1))
+	require.NoError(t, err)
+	defer clientCursor.Close(ctx)
+	id := clientCursor.ID()
+	require.NotZero(t, id)
+	admin := collection.Database().Client().Database("admin")
+
+	type idleCursor struct {
+		Active    bool
+		Namespace string `bson:"ns"`
+		Cursor    struct {
+			ID         int64     `bson:"cursorId"`
+			Batches    int64     `bson:"nBatchesReturned"`
+			Docs       int64     `bson:"nDocsReturned"`
+			LastAccess time.Time `bson:"lastAccessDate"`
+		}
+	}
+	list := func(includeIdle bool) []idleCursor {
+		t.Helper()
+		cursor, err := admin.Aggregate(ctx, bson.A{
+			bson.M{"$currentOp": bson.M{"idleCursors": includeIdle}},
+			bson.M{"$match": bson.M{"type": "idleCursor", "cursor.cursorId": id}},
+		})
+		require.NoError(t, err)
+		var rows []idleCursor
+		require.NoError(t, cursor.All(ctx, &rows))
+		return rows
+	}
+
+	require.Empty(t, list(false))
+	first := list(true)
+	require.Len(t, first, 1)
+	require.False(t, first[0].Active)
+	require.Equal(t, collection.Database().Name()+"."+collection.Name(), first[0].Namespace)
+	require.Equal(t, id, first[0].Cursor.ID)
+	require.Equal(t, int64(1), first[0].Cursor.Batches)
+	require.Equal(t, int64(1), first[0].Cursor.Docs)
+	require.False(t, first[0].Cursor.LastAccess.IsZero())
+
+	require.True(t, clientCursor.Next(ctx))
+	require.True(t, clientCursor.Next(ctx))
+	second := list(true)
+	require.Len(t, second, 1)
+	require.Equal(t, int64(2), second[0].Cursor.Batches)
+	require.Equal(t, int64(2), second[0].Cursor.Docs)
+	require.False(t, second[0].Cursor.LastAccess.Before(first[0].Cursor.LastAccess))
+
+	require.NoError(t, clientCursor.Close(ctx))
+	require.Empty(t, list(true))
 }

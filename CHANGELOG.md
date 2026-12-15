@@ -6,6 +6,12 @@
 
 ### Added
 
+- **List idle cursors with `$currentOp`.** Set `idleCursors: true` to
+  include open cursors between batches. Results show the cursor ID,
+  last access time, and batch and document counts. Cursors being read by
+  `getMore` appear as active operations.
+  by @xet7. Thanks to xet7.
+
 - **List idle connections with `$currentOp`.** Set
   `idleConnections: true` to include open sockets waiting for commands.
   The connection ID stays stable across `hello`, active operations, and

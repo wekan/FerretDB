@@ -31,6 +31,7 @@ import (
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
 	"github.com/FerretDB/FerretDB/internal/util/lazyerrors"
+	"github.com/FerretDB/FerretDB/internal/util/must"
 	"github.com/FerretDB/FerretDB/internal/util/resource"
 )
 
@@ -62,6 +63,11 @@ const (
 // Tailable cursors are not removed in that case.
 type Cursor struct {
 	// the order of fields is weird to make the struct smaller due to alignment
+
+	statsMu           sync.Mutex
+	lastAccess        time.Time
+	batchesReturned   int64
+	documentsReturned int64
 
 	created time.Time
 	iter    types.DocumentsIterator // protected by m
@@ -95,6 +101,29 @@ func newCursor(id int64, iter types.DocumentsIterator, params *NewParams, r *Reg
 	resource.Track(c, c.token)
 
 	return c
+}
+
+// RecordBatch records a successfully prepared batch for currentOp.
+func (c *Cursor) RecordBatch(documents int) {
+	c.statsMu.Lock()
+	defer c.statsMu.Unlock()
+	c.lastAccess = time.Now()
+	c.batchesReturned++
+	c.documentsReturned += int64(documents)
+}
+
+// Diagnostics provides cursor statistics without locking the iterator.
+// It returns nil until the first batch is ready.
+func (c *Cursor) Diagnostics() *types.Document {
+	c.statsMu.Lock()
+	defer c.statsMu.Unlock()
+	if c.batchesReturned == 0 {
+		return nil
+	}
+	return must.NotFail(types.NewDocument(
+		"cursorId", c.ID, "createdDate", c.created.UTC(), "lastAccessDate", c.lastAccess.UTC(),
+		"nBatchesReturned", c.batchesReturned, "nDocsReturned", c.documentsReturned,
+	))
 }
 
 // Reset replaces the underlying iterator with a given one

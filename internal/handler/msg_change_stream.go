@@ -270,6 +270,8 @@ func (h *Handler) openChangeStream(connCtx, readCtx context.Context, db, name, u
 	}
 	empty := iterator.Values(iterator.ForSlice([]*types.Document(nil)))
 	c := h.cursors.NewCursor(ctx, iterator.WithClose(empty, func() { empty.Close(); cancel() }), &cursor.NewParams{
+		AuthDB: cursorAuthDB(ctx),
+		Origin: "aggregate",
 		Cancel: retainOperation(ctx),
 		DB:     db, Collection: name, Username: username, Type: cursor.Normal, Data: stream,
 	})
@@ -277,6 +279,10 @@ func (h *Handler) openChangeStream(connCtx, readCtx context.Context, db, name, u
 	if err != nil {
 		c.Close()
 	}
+	if err == nil {
+		c.RecordBatch(batch.documents.Len())
+	}
+
 	return response, err
 }
 

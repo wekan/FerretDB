@@ -24,6 +24,7 @@ import (
 
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/clientconn/conninfo"
+	"github.com/FerretDB/FerretDB/internal/clientconn/cursor"
 	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
@@ -138,6 +139,7 @@ func (h *Handler) BeginOperation(ctx context.Context, request *types.Document) (
 			op.namespace = db + "." + collection
 		}
 	case "getMore":
+		op.target, _ = common.GetOptionalParam(request, name, int64(0))
 		if collection, _ := common.GetOptionalParam(request, "collection", ""); collection != "" {
 			op.namespace = db + "." + collection
 		}
@@ -201,12 +203,42 @@ func (h *Handler) diagnosticIdentity(ctx context.Context) (string, string, error
 	return username, authDB, nil
 }
 
-func (h *Handler) currentOperations(user, authDB string, includeIdle bool) []*types.Document {
+// cursorAuthDB records the authenticated database alongside the cursor owner.
+func cursorAuthDB(ctx context.Context) string {
+	username, _, _, db := conninfo.Get(ctx).Auth()
+	if username != "" {
+		return db
+	}
+	return ""
+}
+
+type currentOpOptions struct {
+	idleConnections bool
+	idleCursors     bool
+}
+
+func currentOpCursor(c *cursor.Cursor) *types.Document {
+	details := c.Diagnostics()
+	if details == nil {
+		return nil
+	}
+	if c.Origin != "" {
+		var target any = c.Collection
+		if c.Origin == "aggregate" && c.Collection == backends.DatabaseChangeJournalNamespace {
+			target = int32(1)
+		}
+		details.Set("originatingCommand", must.NotFail(types.NewDocument(c.Origin, target, "$db", c.DB)))
+	}
+	return details
+}
+
+func (h *Handler) currentOperations(user, authDB string, options currentOpOptions) []*types.Document {
 	h.operationsMu.Lock()
 	defer h.operationsMu.Unlock()
 
 	now := time.Now()
 	docs := make([]*types.Document, 0)
+	busyCursors := make(map[int64]bool)
 	for id, op := range h.operations {
 		if op.user != user || op.authDB != authDB {
 			continue
@@ -220,9 +252,33 @@ func (h *Handler) currentOperations(user, authDB string, includeIdle bool) []*ty
 		if op.client != "" {
 			doc.Set("client", op.client)
 		}
+		if op.name == "getMore" {
+			doc.Set("op", "getmore")
+			cursorID := op.target.(int64)
+			busyCursors[cursorID] = true
+			if h.cursors != nil {
+				if c := h.cursors.Get(cursorID); c != nil && c.Username == user && c.AuthDB == authDB {
+					if detail := currentOpCursor(c); detail != nil {
+						doc.Set("cursor", detail)
+					}
+				}
+			}
+		}
 		docs = append(docs, doc)
 	}
-	if includeIdle {
+	if options.idleCursors && h.cursors != nil {
+		for _, c := range h.cursors.All() {
+			if c.Username != user || c.AuthDB != authDB || busyCursors[c.ID] {
+				continue
+			}
+			if detail := currentOpCursor(c); detail != nil {
+				docs = append(docs, must.NotFail(types.NewDocument(
+					"type", "idleCursor", "active", false, "ns", c.DB+"."+c.Collection, "cursor", detail,
+				)))
+			}
+		}
+	}
+	if options.idleConnections {
 		for id, connection := range h.connections {
 			if !connection.idle || connection.user != user || connection.authDB != authDB {
 				continue
@@ -246,7 +302,7 @@ func (h *Handler) currentOpDocuments(ctx context.Context, value any) ([]*types.D
 	if err != nil {
 		return nil, err
 	}
-	var idleConnections bool
+	var options currentOpOptions
 	for _, key := range spec.Keys() {
 		val := must.NotFail(spec.Get(key))
 		switch key {
@@ -260,9 +316,12 @@ func (h *Handler) currentOpDocuments(ctx context.Context, value any) ([]*types.D
 				return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrUnauthorized, "$currentOp can only list operations belonging to the current user")
 			}
 			if key == "idleConnections" {
-				idleConnections = enabled
+				options.idleConnections = enabled
 			}
-			if enabled && (key == "idleCursors" || key == "idleSessions") {
+			if key == "idleCursors" {
+				options.idleCursors = enabled
+			}
+			if enabled && key == "idleSessions" {
 				return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrNotImplemented, "$currentOp does not support "+key)
 			}
 		default:
@@ -270,7 +329,7 @@ func (h *Handler) currentOpDocuments(ctx context.Context, value any) ([]*types.D
 				fmt.Sprintf("BSON field '$currentOp.%s' is an unknown field.", key))
 		}
 	}
-	return h.currentOperations(user, authDB, idleConnections), nil
+	return h.currentOperations(user, authDB, options), nil
 }
 
 // MsgCurrentOp implements the legacy currentOp command.
@@ -279,7 +338,7 @@ func (h *Handler) MsgCurrentOp(connCtx context.Context, msg *wire.OpMsg) (*wire.
 	if err != nil {
 		return nil, err
 	}
-	docs := h.currentOperations(user, authDB, false)
+	docs := h.currentOperations(user, authDB, currentOpOptions{})
 	operations := types.MakeArray(len(docs))
 	for _, doc := range docs {
 		operations.Append(doc)
