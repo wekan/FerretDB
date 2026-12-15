@@ -6,6 +6,11 @@
 
 ### New Features 🎉
 
+- **Reject out-of-range writes to `2d` index fields.** Validate indexed
+  points on insert, update, replace, and upsert, including writes through
+  `findAndModify` and documents entering a partial index.
+  by @xet7. Thanks to xet7.
+
 - **Configure `2d` index bounds and precision.** Store and report `min`,
   `max`, and `bits`, validate existing coordinates when building the index,
   and apply the configured bounds in `$geoNear`.

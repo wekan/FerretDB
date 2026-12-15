@@ -26,7 +26,6 @@ import (
 
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/handler/common"
-	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/stages"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -153,7 +152,7 @@ func (h *Handler) MsgCreateIndexes(connCtx context.Context, msg *wire.OpMsg) (*w
 	}
 
 	if !createCollection {
-		if err := stages.ValidatePlanarIndexes(connCtx, c, toCreate); err != nil {
+		if err := common.ValidatePlanarIndexes(connCtx, c, toCreate); err != nil {
 			return nil, err
 		}
 	}

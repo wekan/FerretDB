@@ -1,0 +1,187 @@
+// Copyright 2021 FerretDB Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package common
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+
+	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/handler/commonpath"
+	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
+	"github.com/FerretDB/FerretDB/internal/types"
+	"github.com/FerretDB/FerretDB/internal/util/iterator"
+	"github.com/FerretDB/FerretDB/internal/util/must"
+)
+
+type planarIndexCheck struct {
+	path   types.Path
+	filter *types.Document
+	bounds backends.Plane2DOptions
+}
+
+// PlanarIndexChecks validates the indexed locations in a document.
+type PlanarIndexChecks []planarIndexCheck
+
+func newPlanarIndexChecks(indexes []backends.IndexInfo) (PlanarIndexChecks, error) {
+	var checks PlanarIndexChecks
+	for _, index := range indexes {
+		for _, key := range index.Key {
+			if !key.Plane2D {
+				continue
+			}
+			path, err := types.NewPathFromString(key.Field)
+			if err != nil {
+				return nil, err
+			}
+			checks = append(checks, planarIndexCheck{path, index.PartialFilterExpression, index.Plane2DOptions.WithDefaults()})
+		}
+	}
+	return checks, nil
+}
+
+// LoadPlanarIndexChecks loads the current 2d index metadata for a write command.
+func LoadPlanarIndexChecks(ctx context.Context, collection backends.Collection) (PlanarIndexChecks, error) {
+	if !backends.SupportsPlanarIndexes(collection) {
+		return nil, nil
+	}
+	result, err := collection.ListIndexes(ctx, nil)
+	if backends.ErrorCodeIs(err, backends.ErrorCodeCollectionDoesNotExist, backends.ErrorCodeDatabaseDoesNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return newPlanarIndexChecks(result.Indexes)
+}
+
+// ValidatePlanarIndexes validates existing documents before a 2d index is created.
+func ValidatePlanarIndexes(ctx context.Context, collection backends.Collection, indexes []backends.IndexInfo) error {
+	checks, err := newPlanarIndexChecks(indexes)
+	if err != nil || len(checks) == 0 {
+		return err
+	}
+
+	result, err := collection.Query(ctx, &backends.QueryParams{Operation: "find"})
+	if err != nil {
+		return err
+	}
+	defer result.Iter.Close()
+
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		_, doc, err := result.Iter.Next()
+		if errors.Is(err, iterator.ErrIteratorDone) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if err := checks.Validate(doc); err != nil {
+			return handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrCannotCreateIndex,
+				"Could not index a 2d location: "+err.Error(), "createIndexes")
+		}
+	}
+}
+
+// Validate examines every indexed point in doc, including points reached
+// through multikey paths. Partial indexes only check their matching documents.
+func (checks PlanarIndexChecks) Validate(doc *types.Document) error {
+	for _, check := range checks {
+		if check.filter != nil {
+			matches, err := FilterDocument(doc, check.filter)
+			if err != nil {
+				return err
+			}
+			if !matches {
+				continue
+			}
+		}
+		values, err := commonpath.FindValues(doc, check.path, &commonpath.FindValuesOpts{
+			FindArrayDocuments: true, FindArrayIndex: true,
+		})
+		if err != nil {
+			return err
+		}
+		for _, value := range values {
+			if err := VisitPlanarPoints(value, check.bounds, nil, false); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// VisitPlanarPoints validates a 2d point or a list of points, then optionally
+// passes each validated point and its original BSON value to visit.
+func VisitPlanarPoints(value any, bounds backends.Plane2DOptions, visit func(float64, float64, any), spherical bool) error {
+	var pair []any
+	switch value := value.(type) {
+	case types.NullType:
+		return nil
+	case *types.Array:
+		if value.Len() == 0 {
+			return nil
+		}
+		switch must.NotFail(value.Get(0)).(type) {
+		case *types.Array, *types.Document:
+			for i := 0; i < value.Len(); i++ {
+				if err := VisitPlanarPoints(must.NotFail(value.Get(i)), bounds, visit, spherical); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+		if value.Len() == 2 {
+			pair = []any{must.NotFail(value.Get(0)), must.NotFail(value.Get(1))}
+		}
+	case *types.Document:
+		kind, _ := value.Get("type")
+		if _, geoJSON := kind.(string); !geoJSON && value.Len() == 2 {
+			pair = value.Values()
+		}
+	}
+	if len(pair) != 2 {
+		return errors.New("a 2d index requires legacy coordinate pairs")
+	}
+	x, y := planarCoordinate(pair[0]), planarCoordinate(pair[1])
+	if !bounds.Contains(x, y) {
+		return fmt.Errorf("a point must contain finite coordinates within the 2d index bounds [%g, %g]", bounds.Min, bounds.Max)
+	}
+	if spherical && (math.Abs(x) > 180 || math.Abs(y) > 90) {
+		return errors.New("longitude and latitude must be within [-180, 180] and [-90, 90]")
+	}
+	if visit != nil {
+		visit(x, y, value)
+	}
+	return nil
+}
+
+func planarCoordinate(value any) float64 {
+	switch value := value.(type) {
+	case float64:
+		return value
+	case int32:
+		return float64(value)
+	case int64:
+		return float64(value)
+	default:
+		return math.NaN()
+	}
+}

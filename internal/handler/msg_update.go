@@ -96,17 +96,22 @@ func (h *Handler) updateDocument(ctx context.Context, params *common.UpdateParam
 		return 0, 0, nil, lazyerrors.Error(err)
 	}
 
-	for _, u := range params.Updates {
-		c, err := db.Collection(params.Collection)
-		if err != nil {
-			if backends.ErrorCodeIs(err, backends.ErrorCodeCollectionNameIsInvalid) {
-				msg := fmt.Sprintf("Invalid collection name: %s", params.Collection)
-				return 0, 0, nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrInvalidNamespace, msg, "insert")
-			}
-
-			return 0, 0, nil, lazyerrors.Error(err)
+	c, err := db.Collection(params.Collection)
+	if err != nil {
+		if backends.ErrorCodeIs(err, backends.ErrorCodeCollectionNameIsInvalid) {
+			msg := fmt.Sprintf("Invalid collection name: %s", params.Collection)
+			return 0, 0, nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrInvalidNamespace, msg, "insert")
 		}
 
+		return 0, 0, nil, lazyerrors.Error(err)
+	}
+
+	planarChecks, err := common.LoadPlanarIndexChecks(ctx, c)
+	if err != nil {
+		return 0, 0, nil, lazyerrors.Error(err)
+	}
+
+	for _, u := range params.Updates {
 		var qp backends.QueryParams
 		if !h.DisablePushdown {
 			qp.Filter = u.Filter
@@ -128,7 +133,7 @@ func (h *Handler) updateDocument(ctx context.Context, params *common.UpdateParam
 			iter = common.LimitIterator(iter, closer, 1)
 		}
 
-		result, err := common.UpdateDocument(ctx, c, "update", iter, &u)
+		result, err := common.UpdateDocument(ctx, c, "update", iter, &u, planarChecks)
 		if err != nil {
 			return 0, 0, nil, lazyerrors.Error(err)
 		}

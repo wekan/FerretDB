@@ -165,12 +165,16 @@ default. Set `spherical: true` to use radians with a `2d` index. Distance
 bounds apply before `distanceMultiplier` scales the reported value.
 
 Create a `2d` index with `min` and `max` to configure the coordinate range on
-both axes. Existing locations and the `$geoNear` query point must lie in that
-range. Legacy pairs can be arrays or embedded documents with the two
-coordinates in field order. FerretDB stores and reports `bits` from 1 to 32,
-with a default of 26. The scan computes distances from the original
-coordinates. Native geohash acceleration and write-time coordinate checks
-remain pending.
+both axes. FerretDB checks existing locations when building the index and
+checks the resulting document on inserts and updates, including upserts.
+Partial indexes check only documents that match their filter. The `$geoNear`
+query point must also lie in the index range. Legacy pairs can be arrays or
+embedded documents with the two coordinates in field order.
+
+FerretDB stores and reports `bits` from 1 to 32, with a default of 26. The scan
+computes distances from the original coordinates. Native geohash acceleration
+and enforcement for writes made directly to the storage backend remain
+pending.
 [MongoDB location range](https://www.mongodb.com/docs/manual/core/indexes/index-types/geospatial/2d/create/define-location-range/)
 [MongoDB location precision](https://www.mongodb.com/docs/manual/core/indexes/index-types/geospatial/2d/create/define-location-precision/)
 

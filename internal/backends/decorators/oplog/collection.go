@@ -218,6 +218,9 @@ func (c *collection) Compact(ctx context.Context, params *backends.CompactParams
 	return c.origC.Compact(ctx, params)
 }
 
+// SupportsPlanarIndexes delegates the underlying collection capability.
+func (c *collection) SupportsPlanarIndexes() bool { return backends.SupportsPlanarIndexes(c.origC) }
+
 // ListIndexes implements backends.Collection interface.
 func (c *collection) ListIndexes(ctx context.Context, params *backends.ListIndexesParams) (*backends.ListIndexesResult, error) {
 	return c.origC.ListIndexes(ctx, params)

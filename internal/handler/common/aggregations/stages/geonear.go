@@ -261,72 +261,6 @@ func (g *geoNear) selectIndex(indexes []backends.IndexInfo) error {
 	return nil
 }
 
-// ValidatePlanarIndexes checks the existing locations before creating a 2d index.
-func ValidatePlanarIndexes(ctx context.Context, collection backends.Collection, indexes []backends.IndexInfo) error {
-	var validators []*geoNear
-	for _, index := range indexes {
-		for _, key := range index.Key {
-			if !key.Plane2D {
-				continue
-			}
-			path, err := geoNearPath(key.Field)
-			if err != nil {
-				return err
-			}
-			validators = append(validators, &geoNear{
-				planar: true, location: path, filter: index.PartialFilterExpression,
-				planeOptions: index.Plane2DOptions.WithDefaults(),
-			})
-		}
-	}
-	if len(validators) == 0 {
-		return nil
-	}
-
-	result, err := collection.Query(ctx, &backends.QueryParams{Operation: "find"})
-	if err != nil {
-		return err
-	}
-	defer result.Iter.Close()
-
-	for {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		_, doc, err := result.Iter.Next()
-		if errors.Is(err, iterator.ErrIteratorDone) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		for _, validator := range validators {
-			if validator.filter != nil {
-				matches, err := common.FilterDocument(doc, validator.filter)
-				if err != nil {
-					return err
-				}
-				if !matches {
-					continue
-				}
-			}
-			values, err := commonpath.FindValues(doc, validator.location, &commonpath.FindValuesOpts{
-				FindArrayDocuments: true, FindArrayIndex: true,
-			})
-			if err != nil {
-				return err
-			}
-			best := geoNearResult{distance: math.Inf(1)}
-			for _, value := range values {
-				if err := validator.nearest(value, &best); err != nil {
-					return handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrCannotCreateIndex,
-						"Could not index a 2d location: "+err.Error(), "createIndexes")
-				}
-			}
-		}
-	}
-}
-
 type geoNearResult struct {
 	doc      *types.Document
 	location any
@@ -404,6 +338,24 @@ func (g *geoNear) Process(ctx context.Context, iter types.DocumentsIterator, clo
 }
 
 func (g *geoNear) nearest(value any, best *geoNearResult) error {
+	if g.planar {
+		err := common.VisitPlanarPoints(value, g.planeOptions, func(x, y float64, location any) {
+			var distance float64
+			if g.spherical {
+				distance = sphereAngle(g.near, geoPoint{x, y})
+			} else {
+				distance = math.Hypot(x-g.near.x, y-g.near.y)
+			}
+			if distance < best.distance {
+				best.distance, best.location = distance, location
+			}
+		}, g.spherical)
+		if err != nil {
+			return geoNearError(err.Error())
+		}
+		return nil
+	}
+
 	if _, null := value.(types.NullType); null {
 		return nil
 	}
@@ -424,7 +376,7 @@ func (g *geoNear) nearest(value any, best *geoNearResult) error {
 		}
 	}
 
-	if doc, ok := value.(*types.Document); ok && !g.planar {
+	if doc, ok := value.(*types.Document); ok {
 		kind, _ := doc.Get("type")
 		if kind == "MultiPoint" {
 			coords, err := common.GetRequiredParam[*types.Array](doc, "coordinates")
@@ -457,27 +409,16 @@ func (g *geoNear) nearest(value any, best *geoNearResult) error {
 		}
 	}
 
-	point, geoJSON, err := parseGeoPoint(value)
+	point, _, err := parseGeoPoint(value)
 	if err != nil {
 		return err
 	}
-	if g.planar && geoJSON {
-		return geoNearError("A 2d index requires legacy coordinate pairs")
+	if !point.isLongitudeLatitude() {
+		return geoNearError("Longitude and latitude must be within [-180, 180] and [-90, 90]")
 	}
-	if g.planar && !g.planeOptions.Contains(point.x, point.y) {
-		return geoNearError("An indexed point is outside the 2d index bounds")
-	}
-	var distance float64
-	if g.planar && !g.spherical {
-		distance = math.Hypot(point.x-g.near.x, point.y-g.near.y)
-	} else {
-		if !point.isLongitudeLatitude() {
-			return geoNearError("Longitude and latitude must be within [-180, 180] and [-90, 90]")
-		}
-		distance = sphereAngle(g.near, point)
-		if g.geoJSON {
-			distance *= geoEarthRadiusMeters
-		}
+	distance := sphereAngle(g.near, point)
+	if g.geoJSON {
+		distance *= geoEarthRadiusMeters
 	}
 	if distance < best.distance {
 		best.distance, best.location = distance, value

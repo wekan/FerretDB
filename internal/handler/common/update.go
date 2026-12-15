@@ -45,7 +45,7 @@ type kvOp struct {
 // In case of updating multiple documents, UpdateDocument returns an error immediately after one of the
 // operation fails. The rest of the documents are not processed.
 // TODO https://github.com/FerretDB/FerretDB/issues/2612
-func UpdateDocument(ctx context.Context, c backends.Collection, cmd string, iter types.DocumentsIterator, param *Update) (*UpdateResult, error) { //nolint:lll // for readability
+func UpdateDocument(ctx context.Context, c backends.Collection, cmd string, iter types.DocumentsIterator, param *Update, planarChecks PlanarIndexChecks) (*UpdateResult, error) { //nolint:lll // for readability
 	result := new(UpdateResult)
 
 	isFindAndModify := (strings.ToLower(cmd) == "findandmodify")
@@ -107,6 +107,12 @@ func UpdateDocument(ctx context.Context, c backends.Collection, cmd string, iter
 		// TODO https://github.com/FerretDB/FerretDB/issues/3454
 		if err = doc.ValidateData(); err != nil {
 			return nil, lazyerrors.Error(err)
+		}
+
+		if upsert || modified {
+			if err := planarChecks.Validate(doc); err != nil {
+				return nil, NewUpdateError(handlererrors.ErrBadValue, err.Error(), cmd)
+			}
 		}
 
 		if upsert {

@@ -74,6 +74,9 @@ func unmarshalIndex(raw []byte) (backends.IndexInfo, error) {
 	return def.IndexInfo, err
 }
 
+// SupportsPlanarIndexes reports that 2d index metadata is persisted.
+func (c *collection) SupportsPlanarIndexes() bool { return true }
+
 func (c *collection) ListIndexes(ctx context.Context, _ *backends.ListIndexesParams) (*backends.ListIndexesResult, error) {
 	catalog := catalog{db: c.db, dialect: c.dialect}
 	id, err := catalog.collectionID(ctx, c.database, c.name)

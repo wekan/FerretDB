@@ -592,6 +592,9 @@ func (c *collection) Compact(ctx context.Context, params *backends.CompactParams
 	return new(backends.CompactResult), nil
 }
 
+// SupportsPlanarIndexes reports that 2d index metadata is persisted.
+func (c *collection) SupportsPlanarIndexes() bool { return true }
+
 // ListIndexes implements backends.Collection interface.
 func (c *collection) ListIndexes(ctx context.Context, params *backends.ListIndexesParams) (*backends.ListIndexesResult, error) {
 	db, err := c.r.DatabaseGetExisting(ctx, c.dbName)

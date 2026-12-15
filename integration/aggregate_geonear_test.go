@@ -373,3 +373,70 @@ func TestAggregateGeoNearPlanarOptions(t *testing.T) {
 	_, err = search(601, 0)
 	require.Error(t, err, "reject a query origin outside the configured bounds")
 }
+
+func TestPlanarIndexWriteValidation(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.Indexes().CreateOne(ctx, mongo.IndexModel{
+		Keys: bson.D{{"point", "2d"}},
+		Options: options.Index().SetMin(-10).SetMax(10).
+			SetPartialFilterExpression(bson.M{"active": true}),
+	})
+	require.NoError(t, err)
+
+	indexed := func(id string, x int) bson.M {
+		return bson.M{"_id": id, "active": true, "point": bson.A{x, 0}}
+	}
+	for _, ordered := range []bool{true, false} {
+		suffix := "unordered"
+		if ordered {
+			suffix = "ordered"
+		}
+		_, err := collection.InsertMany(ctx, []any{
+			indexed("before-"+suffix, -10),
+			indexed("invalid-"+suffix, 11),
+			indexed("after-"+suffix, 10),
+		}, options.InsertMany().SetOrdered(ordered))
+		var bulkError mongo.BulkWriteException
+		require.ErrorAs(t, err, &bulkError)
+		require.Len(t, bulkError.WriteErrors, 1)
+		require.Equal(t, 1, bulkError.WriteErrors[0].Index)
+		found, err := collection.CountDocuments(ctx, bson.M{"_id": bson.M{"$in": bson.A{
+			"before-" + suffix, "invalid-" + suffix, "after-" + suffix,
+		}}})
+		require.NoError(t, err)
+		if ordered {
+			require.EqualValues(t, 1, found)
+		} else {
+			require.EqualValues(t, 2, found)
+		}
+	}
+
+	original := bson.M{"_id": "unchanged"}
+	_, err = collection.InsertOne(ctx, indexed("unchanged", 0))
+	require.NoError(t, err)
+	invalid := bson.M{"$set": bson.M{"point": bson.A{0, -11}}}
+	_, err = collection.UpdateOne(ctx, original, invalid)
+	require.Error(t, err)
+	_, err = collection.ReplaceOne(ctx, original, indexed("unchanged", 11))
+	require.Error(t, err)
+	require.Error(t, collection.FindOneAndUpdate(ctx, original, invalid).Err())
+	_, err = collection.UpdateOne(ctx, bson.M{"_id": "upserted", "active": true},
+		invalid, options.Update().SetUpsert(true))
+	require.Error(t, err)
+	require.ErrorIs(t, collection.FindOne(ctx, bson.M{"_id": "upserted"}).Err(), mongo.ErrNoDocuments)
+	var unchanged bson.M
+	require.NoError(t, collection.FindOne(ctx, original).Decode(&unchanged))
+	require.Equal(t, bson.A{int32(0), int32(0)}, unchanged["point"])
+
+	_, err = collection.InsertOne(ctx, bson.M{"_id": "excluded", "active": false, "point": bson.A{50, 0}})
+	require.NoError(t, err, "the partial index excludes this document")
+	_, err = collection.UpdateOne(ctx, bson.M{"_id": "excluded"}, bson.M{"$set": bson.M{"active": true}})
+	require.Error(t, err, "a document entering the partial index must satisfy its bounds")
+
+	_, err = collection.InsertOne(ctx, bson.M{"_id": "invalid-pair", "active": true,
+		"point": bson.A{bson.D{{"x", 1}, {"y", 1}}, bson.D{{"x", 2}, {"y", 11}}}})
+	require.Error(t, err, "check every coordinate pair")
+	_, err = collection.InsertOne(ctx, bson.M{"_id": "absent-point", "active": true})
+	require.NoError(t, err)
+}

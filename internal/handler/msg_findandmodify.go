@@ -127,6 +127,14 @@ func (h *Handler) findAndModifyDocument(ctx context.Context, params *common.Find
 	closer := iterator.NewMultiCloser(iterator.CloserFunc(cancel))
 	defer closer.Close()
 
+	var planarChecks common.PlanarIndexChecks
+	if !params.Remove {
+		planarChecks, err = common.LoadPlanarIndexChecks(ctx, c)
+		if err != nil {
+			return nil, lazyerrors.Error(err)
+		}
+	}
+
 	var qp backends.QueryParams
 	if !h.DisablePushdown {
 		qp.Filter = params.Query
@@ -191,7 +199,7 @@ func (h *Handler) findAndModifyDocument(ctx context.Context, params *common.Find
 	}
 
 	// TODO https://github.com/FerretDB/FerretDB/issues/2168
-	updateRes, err := common.UpdateDocument(ctx, c, "findAndModify", iter, update)
+	updateRes, err := common.UpdateDocument(ctx, c, "findAndModify", iter, update, planarChecks)
 	if err != nil {
 		return nil, lazyerrors.Error(err)
 	}
