@@ -43,6 +43,7 @@ func TestAggregateFill(t *testing.T) {
 		"reading":        bson.M{"method": "linear"},
 		"note":           bson.M{"method": "locf"},
 		"metadata.owner": bson.M{"value": "$tenant"},
+		"carriedNote":    bson.M{"value": "$note"},
 	}
 	for name, partition := range map[string]bson.M{
 		"expression": {"partitionBy": "$tenant"},
@@ -58,6 +59,7 @@ func TestAggregateFill(t *testing.T) {
 			require.Len(t, rows, 6)
 			require.Equal(t, float64(6), rows[1]["reading"], "interpolation uses distances between sort values")
 			require.Equal(t, "old", rows[1]["note"])
+			require.Equal(t, "old", rows[1]["carriedNote"])
 			require.Equal(t, bson.M{"owner": "a"}, rows[1]["metadata"])
 			require.Contains(t, rows[3], "note")
 			require.Nil(t, rows[3]["note"], "a new partition cannot carry the previous partition's value")
@@ -77,6 +79,7 @@ func TestAggregateFill(t *testing.T) {
 		var rows []bson.M
 		require.NoError(t, cursor.All(ctx, &rows))
 		require.Len(t, rows, 6)
+		require.Equal(t, "old", rows[0]["note"])
 		require.Equal(t, "fallback", rows[1]["note"])
 		require.Contains(t, rows[1], "copy")
 		require.Nil(t, rows[1]["copy"])
@@ -93,6 +96,7 @@ func TestAggregateFill(t *testing.T) {
 
 	t.Run("invalid specification", func(t *testing.T) {
 		for _, spec := range []bson.M{
+			{"output": bson.M{}},
 			{"output": bson.M{"note": bson.M{"value": "x", "method": "linear"}}},
 			{"partitionBy": "$tenant", "partitionByFields": bson.A{"tenant"}, "output": bson.M{}},
 			{"sortBy": bson.M{"seq": 1}, "output": bson.M{"reading": bson.M{"method": "linear"}}},

@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Preserve existing non-null fields in `$fill` value expressions, make
+  method-filled fields visible to those expressions, and reject empty output.
+
 - Generate explicit unpartitioned `$densify` ranges even when no input
   document has a numeric or date value.
 

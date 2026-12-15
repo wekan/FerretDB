@@ -30,7 +30,8 @@ type fill struct {
 	partitionBy     any
 	partitionFields []types.Path
 	sortBy          *types.Document
-	outputs         []fillOutput
+	methods         []fillOutput
+	values          []fillOutput
 	linear          bool
 }
 
@@ -95,6 +96,9 @@ func newFill(stage *types.Document) (aggregations.Stage, error) {
 	if err != nil {
 		return nil, err
 	}
+	if output.Len() == 0 {
+		return nil, fillError("output must contain at least one field")
+	}
 	for _, name := range output.Keys() {
 		path, err := fillPath(name)
 		if err != nil {
@@ -112,6 +116,7 @@ func newFill(stage *types.Document) (aggregations.Stage, error) {
 		switch options.Command() {
 		case "value":
 			out.value, _ = options.Get("value")
+			f.values = append(f.values, out)
 		case "method":
 			out.method, err = common.GetRequiredParam[string](options, "method")
 			if err != nil {
@@ -126,10 +131,10 @@ func newFill(stage *types.Document) (aggregations.Stage, error) {
 				}
 				f.linear = true
 			}
+			f.methods = append(f.methods, out)
 		default:
 			return nil, fillError("Each output field requires a value or method")
 		}
-		f.outputs = append(f.outputs, out)
 	}
 	return f, nil
 }
@@ -204,10 +209,24 @@ func (f *fill) Process(ctx context.Context, iter types.DocumentsIterator, closer
 		for _, doc := range partition {
 			results = append(results, doc.DeepCopy())
 		}
-		for _, output := range f.outputs {
+		for _, output := range f.methods {
 			if err = output.apply(ctx, partition, results[start:], positions); err != nil {
 				return nil, err
 			}
+		}
+	}
+	if len(f.values) != 0 {
+		for i, doc := range results {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			result := doc.DeepCopy()
+			for _, output := range f.values {
+				if err := output.applyValue(doc, result); err != nil {
+					return nil, err
+				}
+			}
+			results[i] = result
 		}
 	}
 	result := iterator.Values(iterator.ForSlice(results))
@@ -215,25 +234,18 @@ func (f *fill) Process(ctx context.Context, iter types.DocumentsIterator, closer
 	return result, nil
 }
 
-func (o *fillOutput) apply(ctx context.Context, partition, results []*types.Document, positions []linearFillPosition) error {
-	if o.method == "" {
-		for i, doc := range partition {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			value, found, err := evaluateExpressionValue(o.value, doc)
-			if err != nil {
-				return err
-			}
-			if found {
-				if err := setFillValue(results[i], o.path, value); err != nil {
-					return err
-				}
-			}
-		}
+func (o *fillOutput) applyValue(doc, result *types.Document) error {
+	if fillField(doc, o.path) != types.Null {
 		return nil
 	}
+	value, found, err := evaluateExpressionValue(o.value, doc)
+	if err != nil || !found {
+		return err
+	}
+	return setFillValue(result, o.path, value)
+}
 
+func (o *fillOutput) apply(ctx context.Context, partition, results []*types.Document, positions []linearFillPosition) error {
 	values := make([]any, len(partition))
 	for i, doc := range partition {
 		values[i] = fillField(doc, o.path)
