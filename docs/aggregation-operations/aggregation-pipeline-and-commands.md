@@ -72,6 +72,21 @@ In a `find` command, `$$NOW` returns the same BSON datetime in the
 including across `getMore` calls. MongoDB 8.0.40 reports an error for
 `$$NOW` in a command `let` initializer, and FerretDB matches that behavior.
 
+Rebind `$$CURRENT` in a `$let` body to read fields from another value.
+In this example, `$name` and `$$CURRENT.name` both read from `profile`,
+while `$$ROOT._id` still reads the original document.
+
+```js
+db.users.find({}, {
+  details: {
+    $let: {
+      vars: { CURRENT: '$profile' },
+      in: { name: '$name', id: '$$ROOT._id' }
+    }
+  }
+})
+```
+
 ## Timestamps in write commands
 
 Use `$$NOW` in `$expr` filters for `update`, `findAndModify`, and `delete`,

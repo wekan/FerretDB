@@ -733,3 +733,71 @@ func TestQueryFindSystemNow(t *testing.T) {
 	require.Equal(t, int32(51144), commandErr.Code)
 	require.Equal(t, "Builtin variable '$$NOW' is not available", commandErr.Message)
 }
+
+func TestQueryReboundCurrentVariable(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.D{
+		{"_id", 1}, {"number", 9},
+		{"nested", bson.D{{"number", 3}, {"deeper", bson.D{{"number", 2}}}}},
+		{"items", bson.A{bson.D{{"number", 4}}, bson.D{{"number", 5}}}},
+	})
+	require.NoError(t, err)
+
+	rebound := bson.M{"$let": bson.M{
+		"vars": bson.D{{"CURRENT", "$nested"}, {"before", "$number"}},
+		"in": bson.D{
+			{"implicit", "$number"}, {"explicit", "$$CURRENT.number"}, {"root", "$$ROOT.number"}, {"before", "$$before"},
+			{"child", bson.M{"$let": bson.M{"vars": bson.M{"CURRENT": "$deeper"}, "in": "$number"}}},
+			{"literal", bson.M{"$literal": "$number"}},
+		},
+	}}
+	mapped := bson.M{"$map": bson.M{
+		"input": "$items", "as": "CURRENT", "in": bson.M{"$add": bson.A{"$number", "$$ROOT.number"}},
+	}}
+	filtered := bson.M{"$filter": bson.M{
+		"input": "$items", "as": "CURRENT", "cond": bson.M{"$gt": bson.A{"$number", 4}},
+	}}
+	array := bson.M{"$let": bson.M{"vars": bson.M{"CURRENT": "$items"}, "in": "$number"}}
+	projection := bson.D{{"_id", 0}, {"rebound", rebound}, {"mapped", mapped}, {"filtered", filtered}, {"array", array}}
+	want := bson.D{
+		{"rebound", bson.D{
+			{"implicit", int32(3)}, {"explicit", int32(3)}, {"root", int32(9)}, {"before", int32(9)},
+			{"child", int32(2)}, {"literal", "$number"},
+		}},
+		{"mapped", bson.A{int32(13), int32(14)}},
+		{"filtered", bson.A{bson.D{{"number", int32(5)}}}},
+		{"array", bson.A{int32(4), int32(5)}},
+	}
+
+	t.Run("Find", func(t *testing.T) {
+		var got bson.D
+		require.NoError(t, collection.FindOne(ctx, bson.D{}, options.FindOne().SetProjection(projection)).Decode(&got))
+		require.Equal(t, want, got)
+	})
+
+	t.Run("CommandBindings", func(t *testing.T) {
+		projection := append(append(bson.D{}, projection...), bson.E{Key: "bound", Value: "$$binding"})
+		command := bson.D{
+			{"find", collection.Name()}, {"projection", projection},
+			{"let", bson.M{"binding": bson.M{"$let": bson.M{
+				"vars": bson.M{"CURRENT": bson.D{{"number", 18}}}, "in": "$number",
+			}}}},
+		}
+		var result struct {
+			Cursor struct {
+				FirstBatch []bson.D `bson:"firstBatch"`
+			}
+		}
+		require.NoError(t, collection.Database().RunCommand(ctx, command).Decode(&result))
+		require.Equal(t, []bson.D{append(append(bson.D{}, want...), bson.E{Key: "bound", Value: int32(18)})}, result.Cursor.FirstBatch)
+	})
+
+	t.Run("Pipeline", func(t *testing.T) {
+		cursor, err := collection.Aggregate(ctx, bson.A{bson.M{"$project": projection}})
+		require.NoError(t, err)
+		var got []bson.D
+		require.NoError(t, cursor.All(ctx, &got))
+		require.Equal(t, []bson.D{want}, got)
+	})
+}

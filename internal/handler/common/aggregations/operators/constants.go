@@ -145,8 +145,13 @@ func replaceConstantReferences(expr any, variables, input *types.Document, defer
 	case string:
 		reference, variable := strings.CutPrefix(value, "$$")
 		if !variable {
-			if constant && strings.HasPrefix(value, "$") {
-				return nil, constantFieldReferenceError()
+			if path, field := strings.CutPrefix(value, "$"); field && !deferred["CURRENT"] {
+				if current, err := variables.Get("CURRENT"); err == nil {
+					return constantLiteral(resolveBoundPath(current, path)), nil
+				}
+				if constant {
+					return nil, constantFieldReferenceError()
+				}
 			}
 			return expr, nil
 		}
@@ -155,38 +160,27 @@ func replaceConstantReferences(expr any, variables, input *types.Document, defer
 		if message := VariableNameErrorMessage(name, false); message != "" {
 			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrFailedToParse, message)
 		}
+		// Keep explicit ROOT and CURRENT references distinct: a local
+		// CURRENT binding must not redirect a ROOT path to another document.
 		if deferred[name] {
-			if nested && (name == "ROOT" || name == "CURRENT") {
-				return "$" + path, nil
-			}
 			return expr, nil
 		}
-		if constant && (name == "ROOT" || name == "CURRENT") {
-			return nil, constantFieldReferenceError()
-		}
-
-		var resolved any
-		var err error
-		if input != nil && (name == "ROOT" || name == "CURRENT") {
-			resolved = input
-		} else {
-			resolved, err = variables.Get(name)
-			if err != nil {
-				if constant && name == "NOW" {
-					return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrorCode(51144), "Builtin variable '$$NOW' is not available")
+		resolved, err := variables.Get(name)
+		if err != nil {
+			switch {
+			case name == "ROOT" || name == "CURRENT":
+				if constant {
+					return nil, constantFieldReferenceError()
 				}
+				resolved = input
+			case constant && name == "NOW":
+				return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrorCode(51144), "Builtin variable '$$NOW' is not available")
+			default:
 				return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrGroupUndefinedVariable, "Use of undefined variable: "+name)
 			}
 		}
 		if nested {
-			if doc, ok := resolved.(*types.Document); ok {
-				resolved, err = evaluateExpression("$"+path, doc)
-				if err != nil {
-					return nil, err
-				}
-			} else {
-				resolved = types.Null
-			}
+			resolved = resolveBoundPath(resolved, path)
 		}
 		// Wrap values in $literal so a bound string is never parsed as a field path.
 		return constantLiteral(resolved), nil
@@ -226,7 +220,7 @@ func replaceConstantReferences(expr any, variables, input *types.Document, defer
 			local := variables.DeepCopy()
 			declaration := op.(*letOp)
 			for _, name := range declaration.vars.Keys() {
-				if !validConstantName(name) {
+				if name != "CURRENT" && !validConstantName(name) {
 					return nil, constantError(fmt.Sprintf("Invalid let variable name %q", name))
 				}
 				bound, err := evaluateBound(must.NotFail(declaration.vars.Get(name)), variables, input)

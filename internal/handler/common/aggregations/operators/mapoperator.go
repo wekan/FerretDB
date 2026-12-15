@@ -228,31 +228,42 @@ func bindVars(v any, name string, elem any) (any, error) {
 			return boundVariableValue(elem), nil
 		}
 
-		if strings.HasPrefix(v, variable+".") {
-			suffix := strings.TrimPrefix(v, variable+".")
-
-			d, ok := elem.(*types.Document)
-			if !ok {
-				return types.Null, nil
-			}
-
-			expression, err := aggregations.NewExpression("$"+suffix, nil)
-			if err != nil {
-				return types.Null, nil
-			}
-
-			resolved, err := expression.Evaluate(d)
-			if err != nil {
-				return types.Null, nil
-			}
-
-			return boundVariableValue(resolved), nil
+		if path, ok := strings.CutPrefix(v, variable+"."); ok {
+			return boundVariableValue(resolveBoundPath(elem, path)), nil
+		}
+		if name == "CURRENT" && strings.HasPrefix(v, "$") && !strings.HasPrefix(v, "$$") {
+			return boundVariableValue(resolveBoundPath(elem, v[1:])), nil
 		}
 
 		return v, nil
 	default:
 		return v, nil
 	}
+}
+
+// resolveBoundPath traverses the bound value using aggregation field-path
+// rules. An array is given a synthetic parent field so array traversal uses
+// the same implementation as a path from the root document.
+func resolveBoundPath(value any, path string) any {
+	var doc *types.Document
+	switch value := value.(type) {
+	case *types.Document:
+		doc = value
+	case *types.Array:
+		doc = must.NotFail(types.NewDocument("value", value))
+		path = "value." + path
+	default:
+		return types.Null
+	}
+	expression, err := aggregations.NewExpression("$"+path, nil)
+	if err != nil {
+		return types.Null
+	}
+	result, err := expression.Evaluate(doc)
+	if err != nil {
+		return types.Null
+	}
+	return result
 }
 
 // bindScopedVariable substitutes an inherited binding without taking over

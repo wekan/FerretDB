@@ -43,6 +43,12 @@
 
 ### Fixed 🐛
 
+- **Resolve field paths against a rebound `$$CURRENT`.** Expressions such as
+  `$number` and `$$CURRENT.number` use the local binding in a `$let` body
+  or a `$map` or `$filter` body with `as: "CURRENT"`. Explicit
+  `$$ROOT` references still read the original document.
+  by @xet7. Thanks to xet7.
+
 - **Validate variable scope in computed find projections.** Reject undefined
   variables and invalid field paths before returning a cursor. Inner
   `$let`, `$map`, `$filter`, and `$reduce` bodies can shadow an outer
