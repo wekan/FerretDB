@@ -36,12 +36,14 @@ db.temperature.find({ sensor: "roof", measuredAt: { $gte: ISODate("2026-01-01T00
   the current bucket reaches 1,000 measurements. SQLite also checks stored
   bytes before adding a measurement to an existing bucket. It uses a 125 KiB
   target once the bucket has ten measurements, with a 12 MiB limit on adding
-  measurements. These sizes use SQLite storage bytes. Older measurements
-  written before assignment was available keep the maximum-span grace period.
+  measurements. These sizes use SQLite storage bytes and count the shared
+  metadata once per bucket. Older measurements written before assignment was
+  available keep the maximum-span grace period.
   Cleanup runs on the configured TTL interval.
 - SQLite persists each assigned bucket's start, time bounds, measurement
-  count, and stored byte count. These summaries are kept in step with
-  measurement writes and used for rollover and collection-wide expiration.
+  count, and measurement bytes excluding shared metadata. SQLite updates
+  these summaries with each write and uses them for rollover and
+  collection-wide expiration.
 - Inspect assigned buckets with `db.getCollection("system.buckets.temperature").find()`.
   SQLite renders the bucket's control fields and version 1 uncompressed BSON
   columns from individual measurements. `listCollections` exposes the internal

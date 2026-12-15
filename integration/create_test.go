@@ -17,6 +17,7 @@ package integration
 import (
 	"fmt"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -495,6 +496,39 @@ func TestReadTimeSeriesBucketNamespace(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, names)
 
+}
+
+func TestTimeSeriesBucketCountsMetadataOnce(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+		t.Skip("time-series bucket reads require SQLite or MongoDB")
+	}
+	ctx, base := setup.Setup(t)
+	db := base.Database()
+	name := base.Name() + "_size"
+	t.Cleanup(func() { _ = db.Collection(name).Drop(ctx) })
+	require.NoError(t, db.RunCommand(ctx, bson.D{
+		{"create", name}, {"timeseries", bson.D{{"timeField", "t"}, {"metaField", "sensor"}}},
+	}).Err())
+
+	metadata := strings.Repeat("x", 8192)
+	start := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	docs := make([]any, 24)
+	for i := range docs {
+		docs[i] = bson.D{{"_id", i}, {"t", start.Add(time.Duration(i) * time.Second)}, {"sensor", metadata}, {"reading", i}}
+	}
+	_, err := db.Collection(name).InsertMany(ctx, docs)
+	require.NoError(t, err)
+
+	buckets := db.Collection("system.buckets." + name)
+	cursor, err := buckets.Find(ctx, bson.D{})
+	require.NoError(t, err)
+	var snapshots []bson.Raw
+	require.NoError(t, cursor.All(ctx, &snapshots))
+	require.Len(t, snapshots, 1)
+	bucket := snapshots[0]
+	require.EqualValues(t, len(docs), bucket.Lookup("control", "count").AsInt64())
+	require.Equal(t, metadata, bucket.Lookup("meta").StringValue())
 }
 
 func TestTimeSeriesSecondaryIndexRestrictions(t *testing.T) {

@@ -27,9 +27,19 @@ func timeSeriesBucketCatalog(table string) string {
 	return journalIdentifier(table + "__ferretdb_bucket_catalog")
 }
 
+// measurementBytes excludes the metadata value and its SJSON schema entry
+// so repeated metadata is not charged to every measurement in the bucket.
+func (keys timeSeriesBucketKeys) measurementBytes(column string) string {
+	if keys.metadataPath != "" {
+		schemaPath := LabelLiteral(`$."$s".p.` + keys.metadataPath)
+		column = fmt.Sprintf("jsonb_remove(%s, %s, %s)", column, LabelLiteral("$."+keys.metadataPath), schemaPath)
+	}
+	return "length(CAST(" + column + " AS BLOB))"
+}
+
 // ensureTimeSeriesBucketCatalog records summaries for assigned bucket IDs.
 // Legacy rows without an ID retain their existing expiration behavior.
-func ensureTimeSeriesBucketCatalog(ctx context.Context, tx *fsql.Tx, table string, keys timeSeriesBucketKeys) error {
+func ensureTimeSeriesBucketCatalog(ctx context.Context, tx *fsql.Tx, table string, keys timeSeriesBucketKeys, rebuild bool) error {
 	catalog := timeSeriesBucketCatalog(table)
 	tableID := journalIdentifier(table)
 	assignmentTrigger := journalIdentifier(table + "__ferretdb_bucket_catalog_assign")
@@ -38,29 +48,39 @@ func ensureTimeSeriesBucketCatalog(ctx context.Context, tx *fsql.Tx, table strin
 		table+"__ferretdb_bucket_catalog_assign").Scan(&installed); err != nil {
 		return err
 	}
-	if installed {
+	if installed && !rebuild {
 		return nil
+	}
+	if rebuild {
+		for _, suffix := range []string{"assign", "delete", "update"} {
+			if _, err := tx.ExecContext(ctx, "DROP TRIGGER IF EXISTS "+journalIdentifier(table+"__ferretdb_bucket_catalog_"+suffix)); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.ExecContext(ctx, "DROP TABLE IF EXISTS "+catalog); err != nil {
+			return err
+		}
 	}
 
 	// All definitions, initial summaries, and trigger installation commit together.
 	statements := []string{
 		"CREATE TABLE " + catalog + " (id INTEGER PRIMARY KEY, start INTEGER NOT NULL, earliest INTEGER, latest INTEGER, measurements INTEGER NOT NULL, bytes INTEGER NOT NULL) STRICT",
-		fmt.Sprintf("CREATE INDEX %s ON %s (%s, %s)", journalIdentifier(table+"__ferretdb_bucket_catalog_members"),
+		fmt.Sprintf("CREATE INDEX IF NOT EXISTS %s ON %s (%s, %s)", journalIdentifier(table+"__ferretdb_bucket_catalog_members"),
 			tableID, timeSeriesBucketID, keys.timestamp),
 		fmt.Sprintf("CREATE INDEX %s ON %s (latest)", journalIdentifier(table+"__ferretdb_bucket_catalog_expiry"), catalog),
 		fmt.Sprintf(`INSERT INTO %[1]s (id, start, earliest, latest, measurements, bytes)
-			SELECT %[2]s, min(%[3]s), min(%[4]s), max(%[4]s), count(*), sum(length(CAST(%[5]s AS BLOB)))
+			SELECT %[2]s, min(%[3]s), min(%[4]s), max(%[4]s), count(*), sum(%[5]s)
 			FROM %[6]s WHERE %[2]s IS NOT NULL GROUP BY %[2]s`,
-			catalog, timeSeriesBucketID, timeSeriesBucketStart, keys.timestamp, DefaultColumn, tableID),
+			catalog, timeSeriesBucketID, timeSeriesBucketStart, keys.timestamp, keys.measurementBytes(DefaultColumn), tableID),
 		fmt.Sprintf(`CREATE TRIGGER %[1]s AFTER UPDATE OF %[2]s ON %[3]s
 			WHEN OLD.%[2]s IS NULL AND NEW.%[2]s IS NOT NULL BEGIN
 				INSERT INTO %[4]s (id, start, earliest, latest, measurements, bytes)
-				VALUES (NEW.%[2]s, NEW.%[5]s, NEW.%[6]s, NEW.%[6]s, 1, length(CAST(NEW.%[7]s AS BLOB)))
+				VALUES (NEW.%[2]s, NEW.%[5]s, NEW.%[6]s, NEW.%[6]s, 1, %[7]s)
 				ON CONFLICT(id) DO UPDATE SET earliest = min(earliest, excluded.earliest),
 					latest = max(latest, excluded.latest), measurements = measurements + 1, bytes = bytes + excluded.bytes;
-			END`, assignmentTrigger, timeSeriesBucketID, tableID, catalog, timeSeriesBucketStart, keys.timestamp, DefaultColumn),
+			END`, assignmentTrigger, timeSeriesBucketID, tableID, catalog, timeSeriesBucketStart, keys.timestamp, keys.measurementBytes("NEW."+DefaultColumn)),
 		fmt.Sprintf(`CREATE TRIGGER %[1]s AFTER DELETE ON %[2]s WHEN OLD.%[3]s IS NOT NULL BEGIN
-			UPDATE %[4]s SET measurements = measurements - 1, bytes = bytes - length(CAST(OLD.%[5]s AS BLOB)),
+			UPDATE %[4]s SET measurements = measurements - 1, bytes = bytes - %[5]s,
 				earliest = CASE WHEN earliest = OLD.%[6]s THEN
 					(SELECT min(%[6]s) FROM %[2]s WHERE %[3]s = OLD.%[3]s) ELSE earliest END,
 				latest = CASE WHEN latest = OLD.%[6]s THEN
@@ -68,16 +88,17 @@ func ensureTimeSeriesBucketCatalog(ctx context.Context, tx *fsql.Tx, table strin
 				WHERE id = OLD.%[3]s;
 			DELETE FROM %[4]s WHERE id = OLD.%[3]s AND measurements = 0;
 		END`, journalIdentifier(table+"__ferretdb_bucket_catalog_delete"),
-			tableID, timeSeriesBucketID, catalog, DefaultColumn, keys.timestamp),
+			tableID, timeSeriesBucketID, catalog, keys.measurementBytes("OLD."+DefaultColumn), keys.timestamp),
 		fmt.Sprintf(`CREATE TRIGGER %[1]s AFTER UPDATE OF %[2]s ON %[3]s WHEN NEW.%[4]s IS NOT NULL BEGIN
-			UPDATE %[5]s SET bytes = bytes - length(CAST(OLD.%[2]s AS BLOB)) + length(CAST(NEW.%[2]s AS BLOB)),
+			UPDATE %[5]s SET bytes = bytes - %[7]s + %[8]s,
 				earliest = CASE WHEN OLD.%[6]s IS NEW.%[6]s THEN earliest ELSE
 					(SELECT min(%[6]s) FROM %[3]s WHERE %[4]s = NEW.%[4]s) END,
 				latest = CASE WHEN OLD.%[6]s IS NEW.%[6]s THEN latest ELSE
 					(SELECT max(%[6]s) FROM %[3]s WHERE %[4]s = NEW.%[4]s) END
 				WHERE id = NEW.%[4]s;
 		END`, journalIdentifier(table+"__ferretdb_bucket_catalog_update"),
-			DefaultColumn, tableID, timeSeriesBucketID, catalog, keys.timestamp),
+			DefaultColumn, tableID, timeSeriesBucketID, catalog, keys.timestamp,
+			keys.measurementBytes("OLD."+DefaultColumn), keys.measurementBytes("NEW."+DefaultColumn)),
 	}
 	for _, q := range statements {
 		if _, err := tx.ExecContext(ctx, q); err != nil {

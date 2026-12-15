@@ -240,7 +240,7 @@ func TestTimeSeriesOverlappingBucketAssignment(t *testing.T) {
 		"DROP TRIGGER " + journalIdentifier(collection.TableName+"__ferretdb_bucket_catalog_update"),
 		"DROP INDEX " + journalIdentifier(collection.TableName+"__ferretdb_bucket_catalog_members"),
 		"DROP TABLE " + timeSeriesBucketCatalog(collection.TableName),
-		"DROP TRIGGER " + journalIdentifier(collection.TableName+"__ferretdb_bucket_assign_catalog"),
+		"DROP TRIGGER " + journalIdentifier(collection.TableName+"__ferretdb_bucket_assign_catalog_meta_once"),
 		"DROP INDEX " + journalIdentifier(collection.TableName+"__ferretdb_bucket_members"),
 		"ALTER TABLE " + table + " DROP COLUMN " + timeSeriesBucketID,
 		"ALTER TABLE " + table + " DROP COLUMN " + timeSeriesBucketStart,
@@ -390,22 +390,32 @@ func TestTimeSeriesBucketCatalogLifecycle(t *testing.T) {
 	dbName := testutil.DatabaseName(t)
 	const name = "measurements"
 
-	var table, catalog string
+	var table, catalog, tableName string
 	func() {
 		r, err := NewRegistry(uri, 10, testutil.Logger(t), sp)
 		require.NoError(t, err)
 		defer r.Close()
 		_, err = r.CollectionCreate(ctx, &CollectionCreateParams{
 			DBName: dbName, Name: name,
-			TimeSeries: backends.TimeSeriesOptions{TimeField: "t", BucketMaxSpanSeconds: 60, BucketRoundingSeconds: 60},
+			TimeSeries: backends.TimeSeriesOptions{TimeField: "t", MetaField: "sensor", HasMetaField: true, BucketMaxSpanSeconds: 60, BucketRoundingSeconds: 60},
 		})
 		require.NoError(t, err)
 		collection := mustCollectionGet(t, ctx, r, dbName, name)
-		table = journalIdentifier(collection.TableName)
+		tableName = collection.TableName
+		table = journalIdentifier(tableName)
 		catalog = timeSeriesBucketCatalog(collection.TableName)
 		db := r.DatabaseGetExisting(ctx, dbName)
 		q := fmt.Sprintf("INSERT INTO %s (%s) VALUES (jsonb(?)), (jsonb(?)), (jsonb(?))", table, DefaultColumn)
-		_, err = db.ExecContext(ctx, q, `{"t":1000}`, `{"t":2000}`, `{"t":3000}`)
+		_, err = db.ExecContext(ctx, q, `{"t":1000,"sensor":"legacy"}`, `{"t":2000,"sensor":"legacy"}`, `{"t":3000,"sensor":"legacy"}`)
+		require.NoError(t, err)
+		// Simulate the old trigger and its catalog, which charged each row for metadata.
+		_, err = db.ExecContext(ctx, "DROP TRIGGER "+journalIdentifier(tableName+"__ferretdb_bucket_assign_catalog_meta_once"))
+		require.NoError(t, err)
+		_, err = db.ExecContext(ctx, fmt.Sprintf("CREATE TRIGGER %s AFTER INSERT ON %s BEGIN SELECT 1; END",
+			journalIdentifier(tableName+"__ferretdb_bucket_assign_catalog"), table))
+		require.NoError(t, err)
+		_, err = db.ExecContext(ctx, fmt.Sprintf("UPDATE %s SET bytes = (SELECT sum(length(CAST(%s AS BLOB))) FROM %s)",
+			catalog, DefaultColumn, table))
 		require.NoError(t, err)
 	}()
 
@@ -413,12 +423,16 @@ func TestTimeSeriesBucketCatalogLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(r.Close)
 	db := r.DatabaseGetExisting(ctx, dbName)
+	collection := mustCollectionGet(t, ctx, r, dbName, name)
+	require.NoError(t, db.InTransaction(ctx, func(tx *fsql.Tx) error {
+		return EnsureTimeSeriesBucketAssignment(ctx, tx, tableName, collection.Settings.TimeSeries)
+	}))
 	check := func(wantCount, wantEarliest, wantLatest int64) {
 		t.Helper()
 		var count, earliest, latest, bytes, actualBytes, start int64
 		q := "SELECT measurements, earliest, latest, bytes, start FROM " + catalog
 		require.NoError(t, db.QueryRowContext(ctx, q).Scan(&count, &earliest, &latest, &bytes, &start))
-		q = fmt.Sprintf("SELECT sum(length(CAST(%s AS BLOB))) FROM %s", DefaultColumn, table)
+		q = fmt.Sprintf("SELECT sum(length(jsonb_remove(%s, '$.sensor'))) FROM %s", DefaultColumn, table)
 		require.NoError(t, db.QueryRowContext(ctx, q).Scan(&actualBytes))
 		require.Equal(t, wantCount, count)
 		require.Equal(t, wantEarliest, earliest)

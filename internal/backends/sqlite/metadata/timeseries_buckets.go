@@ -47,18 +47,22 @@ func EnsureTimeSeriesBucketAssignment(ctx context.Context, tx *fsql.Tx, table st
 		return nil
 	}
 
-	trigger := table + "__ferretdb_bucket_assign_catalog"
+	const assignSuffix = "__ferretdb_bucket_assign_catalog"
+	trigger := table + assignSuffix
+	if opts.HasMetaField {
+		trigger += "_meta_once"
+	}
 	var installed bool
 	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'trigger' AND name = ?)", trigger).Scan(&installed); err != nil {
 		return err
 	}
 	keys := newTimeSeriesBucketKeys(opts)
 	if installed {
-		return ensureTimeSeriesBucketCatalog(ctx, tx, table, keys)
+		return ensureTimeSeriesBucketCatalog(ctx, tx, table, keys, false)
 	}
 
 	tableID := journalIdentifier(table)
-	for _, suffix := range []string{"__ferretdb_bucket_assign", "__ferretdb_bucket_assign_count", "__ferretdb_bucket_assign_bytes"} {
+	for _, suffix := range []string{"__ferretdb_bucket_assign", "__ferretdb_bucket_assign_count", "__ferretdb_bucket_assign_bytes", assignSuffix} {
 		if _, err := tx.ExecContext(ctx, "DROP TRIGGER IF EXISTS "+journalIdentifier(table+suffix)); err != nil {
 			return err
 		}
@@ -98,13 +102,14 @@ func EnsureTimeSeriesBucketAssignment(ctx context.Context, tx *fsql.Tx, table st
 		)`, tableID, timeSeriesBucketID, value, value, schema, schema)
 	}
 
-	// Measure actual SQLite storage bytes. The target can be exceeded while
-	// a bucket has fewer than ten measurements, subject to the hard cap.
+	// The catalog counts each measurement without metadata. The incoming
+	// document contributes its full size so metadata is counted once.
+	// The target can be exceeded below ten measurements, up to the hard cap.
 	totalBytes := fmt.Sprintf("candidate.bytes + length(CAST(NEW.%s AS BLOB))", DefaultColumn)
 	sizeLimits := fmt.Sprintf(" AND (%[1]s) <= %[2]d AND (candidate.measurements < %[3]d OR (%[1]s) <= %[4]d)",
 		totalBytes, timeSeriesBucketMaxSize, timeSeriesBucketMinCount, timeSeriesBucketTargetSize)
 
-	if err := ensureTimeSeriesBucketCatalog(ctx, tx, table, keys); err != nil {
+	if err := ensureTimeSeriesBucketCatalog(ctx, tx, table, keys, opts.HasMetaField); err != nil {
 		return err
 	}
 

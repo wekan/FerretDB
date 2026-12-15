@@ -6,6 +6,11 @@
 
 ### Fixed
 
+- **Count time-series metadata once per SQLite bucket.** Repeated metadata no
+  longer causes early size rollover. Existing bucket summaries upgrade on
+  the next insert or retention pass without changing bucket membership.
+  by @xet7. Thanks to xet7.
+
 - **Return MongoDB's geospatial key extraction error for invalid `2dsphere` locations.**
   Index creation and writes report error code 16755.
   by @xet7. Thanks to xet7.

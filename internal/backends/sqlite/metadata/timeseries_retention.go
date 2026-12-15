@@ -132,9 +132,10 @@ func expireTimeSeriesPolicy(
 // timeSeriesBucketKeys defines the partition and clock used by the private
 // SQLite bucket index. An ordinal avoids overflowing at the BSON date limits.
 type timeSeriesBucketKeys struct {
-	partition string
-	timestamp string
-	metadata  string
+	partition    string
+	timestamp    string
+	metadata     string
+	metadataPath string
 }
 
 func newTimeSeriesBucketKeys(opts backends.TimeSeriesOptions) timeSeriesBucketKeys {
@@ -142,13 +143,14 @@ func newTimeSeriesBucketKeys(opts backends.TimeSeriesOptions) timeSeriesBucketKe
 	timestamp := DefaultColumn + "->>" + path
 	millis := opts.BucketMaxSpanSeconds * 1000
 	ordinal := fmt.Sprintf("((%[1]s) / %[2]d - ((%[1]s) %% %[2]d < 0))", timestamp, millis)
-	var metadata string
+	var metadata, metadataPath string
 	if opts.HasMetaField {
 		value, schema := timeSeriesMetadataExpressions(opts.MetaField)
 		metadata = ", " + value + ", " + schema
+		metadataPath = string(must.NotFail(json.Marshal(opts.MetaField)))
 	}
 
-	return timeSeriesBucketKeys{partition: ordinal + metadata, timestamp: timestamp, metadata: metadata}
+	return timeSeriesBucketKeys{partition: ordinal + metadata, timestamp: timestamp, metadata: metadata, metadataPath: metadataPath}
 }
 
 func timeSeriesMetadataExpressions(field string) (string, string) {
