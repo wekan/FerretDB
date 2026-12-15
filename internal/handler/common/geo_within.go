@@ -17,6 +17,8 @@ package common
 import (
 	"math"
 
+	"github.com/golang/geo/s2"
+
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
 )
@@ -41,8 +43,11 @@ func parseGeoWithin(value any) (geoWithinRegion, error) {
 
 	key := doc.Keys()[0]
 	arg, _ := doc.Get(key)
-	if key == "$polygon" {
+	switch key {
+	case "$polygon":
 		return parseGeoWithinPolygon(arg)
+	case "$geometry":
+		return parseGeoWithinGeometry(arg)
 	}
 	pair, ok := arg.(*types.Array)
 	if !ok || pair.Len() != 2 {
@@ -140,6 +145,107 @@ func parseGeoWithinPolygon(value any) (geoWithinRegion, error) {
 		}
 		return inside
 	}}, nil
+}
+
+func parseGeoWithinGeometry(value any) (geoWithinRegion, error) {
+	doc, ok := value.(*types.Document)
+	if !ok || doc.Len() != 2 {
+		return geoWithinRegion{}, geoWithinGeometryError("expected a GeoJSON Polygon or MultiPolygon")
+	}
+	kindValue, _ := doc.Get("type")
+	kind, _ := kindValue.(string)
+	value, _ = doc.Get("coordinates")
+	coordinates, ok := value.(*types.Array)
+	if !ok || coordinates.Len() == 0 {
+		return geoWithinRegion{}, geoWithinGeometryError("coordinates must be a nonempty array")
+	}
+
+	var polygons []*s2.Polygon
+	switch kind {
+	case "Polygon":
+		polygon, err := geoWithinSphericalPolygon(coordinates)
+		if err != nil {
+			return geoWithinRegion{}, err
+		}
+		polygons = append(polygons, polygon)
+	case "MultiPolygon":
+		for i := 0; i < coordinates.Len(); i++ {
+			value, _ := coordinates.Get(i)
+			rings, ok := value.(*types.Array)
+			if !ok {
+				return geoWithinRegion{}, geoWithinGeometryError("MultiPolygon members must be arrays of rings")
+			}
+			polygon, err := geoWithinSphericalPolygon(rings)
+			if err != nil {
+				return geoWithinRegion{}, err
+			}
+			polygons = append(polygons, polygon)
+		}
+	default:
+		return geoWithinRegion{}, geoWithinGeometryError("expected a GeoJSON Polygon or MultiPolygon")
+	}
+
+	return geoWithinRegion{spherical: true, test: func(x, y float64) bool {
+		if !validSphericalCoordinates(x, y) {
+			return false
+		}
+		point := s2.PointFromLatLng(s2.LatLngFromDegrees(y, x))
+		for _, polygon := range polygons {
+			if polygon.ContainsPoint(point) {
+				return true
+			}
+		}
+		return false
+	}}, nil
+}
+
+func geoWithinSphericalPolygon(rings *types.Array) (*s2.Polygon, error) {
+	if rings.Len() == 0 {
+		return nil, geoWithinGeometryError("Polygon needs an exterior ring")
+	}
+	loops := make([]*s2.Loop, 0, rings.Len())
+	for i := 0; i < rings.Len(); i++ {
+		value, _ := rings.Get(i)
+		ring, ok := value.(*types.Array)
+		if !ok || ring.Len() < 4 {
+			return nil, geoWithinGeometryError("each Polygon ring needs at least four positions")
+		}
+
+		points := make([]s2.Point, 0, ring.Len())
+		for j := 0; j < ring.Len(); j++ {
+			value, _ := ring.Get(j)
+			x, y, ok := geoWithinPoint(value)
+			if !ok || !validSphericalCoordinates(x, y) {
+				return nil, geoWithinGeometryError("Polygon positions require valid longitude and latitude")
+			}
+			point := s2.PointFromLatLng(s2.LatLngFromDegrees(y, x))
+			if len(points) == 0 || point != points[len(points)-1] {
+				points = append(points, point)
+			}
+		}
+		if len(points) < 4 || points[0] != points[len(points)-1] {
+			return nil, geoWithinGeometryError("each Polygon ring must close at its first position")
+		}
+		loop := s2.LoopFromPoints(points[:len(points)-1])
+		if err := loop.Validate(); err != nil {
+			return nil, geoWithinGeometryError(err.Error())
+		}
+		loop.Normalize()
+		if i != 0 && !loops[0].ContainsNested(loop) {
+			return nil, geoWithinGeometryError("a Polygon hole must be inside its exterior ring")
+		}
+		loops = append(loops, loop)
+	}
+
+	polygon := s2.PolygonFromLoops(loops)
+	if err := polygon.Validate(); err != nil {
+		return nil, geoWithinGeometryError(err.Error())
+	}
+	return polygon, nil
+}
+
+func geoWithinGeometryError(message string) error {
+	return handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "$geoWithin: "+message)
 }
 
 func geoWithinPoint(value any) (float64, float64, bool) {

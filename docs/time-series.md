@@ -91,3 +91,7 @@ SQLite supports metadata equality, range, type, membership, existence, and
 Use `$centerSphere` for circular filters on longitude and latitude. Supply the
 radius in radians. FerretDB matches legacy coordinate pairs and GeoJSON
 `Point` values.
+
+`$geometry` also accepts GeoJSON Polygon and MultiPolygon regions for
+point metadata with the default coordinate system. Polygon holes exclude
+points from the filter.
