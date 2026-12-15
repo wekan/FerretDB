@@ -15,6 +15,7 @@
 package sqlite
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"strings"
@@ -118,6 +119,79 @@ func TestTimeSeriesMeasurementValidation(t *testing.T) {
 	count, err := c.CountAll(ctx, &backends.CountAllParams{})
 	require.NoError(t, err)
 	require.EqualValues(t, 3, count.Count)
+}
+
+func TestTimeSeriesMeasurementRecordIDs(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Ctx(t)
+	sp, err := state.NewProvider("")
+	require.NoError(t, err)
+	r, err := metadata.NewRegistry(testutil.TestSQLiteURI(t, ""), 100, testutil.Logger(t), sp)
+	require.NoError(t, err)
+	t.Cleanup(r.Close)
+
+	dbName := testutil.DatabaseName(t)
+	created, err := r.CollectionCreate(ctx, &metadata.CollectionCreateParams{
+		DBName: dbName, Name: "measurements",
+		TimeSeries: backends.TimeSeriesOptions{
+			TimeField: "t", Granularity: "seconds", BucketMaxSpanSeconds: 3600, ExpireAfterSeconds: -1,
+		},
+	})
+	require.NoError(t, err)
+	require.True(t, created)
+
+	c := newCollection(r, dbName, "measurements")
+	date := time.UnixMilli(0).UTC()
+	_, err = c.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{
+		must.NotFail(types.NewDocument("_id", int32(7), "t", date, "value", "first")),
+		must.NotFail(types.NewDocument("_id", int32(7), "t", date, "value", "second")),
+	}})
+	require.NoError(t, err)
+
+	read := func() []*types.Document {
+		t.Helper()
+		q, err := c.Query(ctx, &backends.QueryParams{
+			Filter: must.NotFail(types.NewDocument("_id", int32(7))),
+		})
+		require.NoError(t, err)
+		defer q.Iter.Close()
+
+		var docs []*types.Document
+		for {
+			_, doc, err := q.Iter.Next()
+			if errors.Is(err, iterator.ErrIteratorDone) {
+				return docs
+			}
+			require.NoError(t, err)
+			docs = append(docs, doc)
+		}
+	}
+
+	docs := read()
+	require.Len(t, docs, 2)
+	require.NotZero(t, docs[0].RecordID())
+	require.NotZero(t, docs[1].RecordID())
+	require.NotEqual(t, docs[0].RecordID(), docs[1].RecordID())
+
+	changed := docs[0].DeepCopy()
+	changed.Set("value", "changed")
+	updated, err := c.UpdateAll(ctx, &backends.UpdateAllParams{Docs: []*types.Document{changed}})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, updated.Updated)
+	for _, doc := range read() {
+		if doc.RecordID() == changed.RecordID() {
+			require.Equal(t, "changed", must.NotFail(doc.Get("value")))
+		} else {
+			require.Equal(t, must.NotFail(docs[1].Get("value")), must.NotFail(doc.Get("value")))
+		}
+	}
+
+	deleted, err := c.DeleteAll(ctx, &backends.DeleteAllParams{RecordIDs: []int64{changed.RecordID()}})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, deleted.Deleted)
+	remaining := read()
+	require.Len(t, remaining, 1)
+	require.Equal(t, docs[1].RecordID(), remaining[0].RecordID())
 }
 
 func TestCappedCollectionInsertAllQueryExplain(t *testing.T) {

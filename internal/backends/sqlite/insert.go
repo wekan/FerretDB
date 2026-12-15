@@ -26,8 +26,8 @@ import (
 
 // prepareInsertStatement returns a statement and arguments for inserting the given documents.
 //
-// If capped is true, it returns a statement and arguments for inserting record IDs and documents.
-func prepareInsertStatement(tableName string, capped, jsonb bool, docs []*types.Document) (string, []any, error) {
+// It includes explicit record IDs when the table stores them.
+func prepareInsertStatement(tableName string, hasRecordIDs, jsonb bool, docs []*types.Document) (string, []any, error) {
 	var args []any
 	rows := make([]string, len(docs))
 
@@ -44,7 +44,7 @@ func prepareInsertStatement(tableName string, capped, jsonb bool, docs []*types.
 			return "", nil, lazyerrors.Error(err)
 		}
 
-		if capped {
+		if hasRecordIDs {
 			rows[i] = "(?, " + value + ")"
 			args = append(args, doc.RecordID(), string(b))
 
@@ -56,7 +56,7 @@ func prepareInsertStatement(tableName string, capped, jsonb bool, docs []*types.
 	}
 
 	columns := metadata.DefaultColumn
-	if capped {
+	if hasRecordIDs {
 		columns = strings.Join([]string{metadata.RecordIDColumn, metadata.DefaultColumn}, ", ")
 	}
 

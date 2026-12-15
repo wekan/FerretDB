@@ -81,6 +81,16 @@ func (c Collection) Capped() bool {
 	return c.Settings.CappedSize > 0
 }
 
+// TimeSeries reports whether the collection stores time-series measurements.
+func (c Collection) TimeSeries() bool {
+	return c.Settings.TimeSeries != (backends.TimeSeriesOptions{})
+}
+
+// HasRecordIDs reports whether rows carry an explicit record identifier.
+func (c Collection) HasRecordIDs() bool {
+	return c.Capped() || c.TimeSeries()
+}
+
 // deepCopy returns a deep copy.
 func (c *Collection) deepCopy() *Collection {
 	if c == nil {

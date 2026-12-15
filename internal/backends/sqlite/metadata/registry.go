@@ -616,7 +616,8 @@ func (r *Registry) collectionCreate(ctx context.Context, params *CollectionCreat
 	// re-registers it, so startup self-heals instead of crashing.
 	q := fmt.Sprintf("CREATE TABLE IF NOT EXISTS %q (", tableName)
 
-	if params.Capped() {
+	timeSeries := params.TimeSeries != (backends.TimeSeriesOptions{})
+	if params.Capped() || timeSeries {
 		q += fmt.Sprintf("%s INTEGER PRIMARY KEY, ", RecordIDColumn)
 	}
 
@@ -644,7 +645,6 @@ func (r *Registry) collectionCreate(ctx context.Context, params *CollectionCreat
 		TimeSeries:      params.TimeSeries,
 		IndexFormat:     CurrentIndexFormat,
 		Storage:         storage,
-		Indexes:         []IndexInfo{primaryIndex},
 	}
 	q = fmt.Sprintf("INSERT INTO %q (name, table_name, settings) VALUES (?, ?, ?)", metadataTableName)
 	if err = db.InTransaction(ctx, func(tx *fsql.Tx) error {
@@ -655,8 +655,11 @@ func (r *Registry) collectionCreate(ctx context.Context, params *CollectionCreat
 		if id != "" {
 			settings.UUID = id
 		}
-		if _, err := tx.ExecContext(ctx, indexCreateSQL(tableName, primaryIndex)); err != nil {
-			return err
+		if !timeSeries {
+			if _, err := tx.ExecContext(ctx, indexCreateSQL(tableName, primaryIndex)); err != nil {
+				return err
+			}
+			settings.Indexes = []IndexInfo{primaryIndex}
 		}
 		if _, err := tx.ExecContext(ctx, q, collectionName, tableName, &settings); err != nil {
 			return err

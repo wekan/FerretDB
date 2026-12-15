@@ -28,23 +28,20 @@ import (
 	"github.com/FerretDB/FerretDB/internal/util/must"
 )
 
-// prepareSelectClause returns SELECT clause for default column of provided table name.
-//
-// For capped collection with onlyRecordIDs, it returns select clause for recordID column.
-//
-// For capped collection, it returns select clause for recordID column and default column.
-func prepareSelectClause(table, comment string, capped, onlyRecordIDs bool) string {
+// prepareSelectClause selects documents and any explicit record IDs.
+// When onlyRecordIDs is set and the table has record IDs, it selects those alone.
+func prepareSelectClause(table, comment string, hasRecordIDs, onlyRecordIDs bool) string {
 	if comment != "" {
 		comment = strings.ReplaceAll(comment, "/*", "/ *")
 		comment = strings.ReplaceAll(comment, "*/", "* /")
 		comment = `/* ` + comment + ` */`
 	}
 
-	if capped && onlyRecordIDs {
+	if hasRecordIDs && onlyRecordIDs {
 		return fmt.Sprintf(`SELECT %s %s FROM %q`, comment, metadata.RecordIDColumn, table)
 	}
 
-	if capped {
+	if hasRecordIDs {
 		return fmt.Sprintf(`SELECT %s %s, %s FROM %q`, comment, metadata.RecordIDColumn, metadata.DefaultColumn, table)
 	}
 

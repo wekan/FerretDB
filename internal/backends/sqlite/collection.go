@@ -70,7 +70,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 	tracker := c.r.IndexUsageTracker(meta.Settings.UUID)
 
 	distinctPushdown := params.DistinctField != "" && len(params.DecodeFields) != 0 &&
-		!params.OnlyRecordIDs && !meta.Capped()
+		!params.OnlyRecordIDs && !meta.HasRecordIDs()
 	index := ""
 	if numericIndex, field := preferredNumericRangeIndex(meta.TableName, meta.Settings.Indexes, params.Filter); field != "" {
 		q := fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %q ON %q (%s)`, numericIndex, meta.TableName,
@@ -82,7 +82,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 	// An array membership filter: candidates by _id from the multikey side
 	// table (query_multikey.go), read through the unique _id index.
 	mkCond, mkArgs, mkIndex, mkOK := "", []any(nil), "", false
-	if index == "" {
+	if index == "" && !meta.TimeSeries() {
 		if mkCond, mkArgs, mkIndex, mkOK = multikeyCandidates(meta, params.Filter); mkOK {
 			index = mkIndex
 		}
@@ -147,7 +147,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 
 	// The client's sort, applied by SQLite when it can be (query_ordered.go).
 	if params.OrderBy.Len() > 0 && params.Sort.Len() == 0 && params.Limit == 0 &&
-		!meta.Capped() && !params.OnlyRecordIDs && !distinctPushdown {
+		!meta.HasRecordIDs() && !params.OnlyRecordIDs && !distinctPushdown {
 		if orderBy := orderByClause(params.OrderBy); orderBy != "" {
 			suffix := indexClause + whereClause + orderBy
 			var indexes []string
@@ -178,7 +178,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 	if distinctPushdown {
 		q = prepareDistinctSelectClause(meta.TableName, params.Comment, params.DecodeFields, suffix)
 	} else {
-		q = prepareSelectClause(meta.TableName, params.Comment, meta.Capped(), params.OnlyRecordIDs) + suffix
+		q = prepareSelectClause(meta.TableName, params.Comment, meta.HasRecordIDs(), params.OnlyRecordIDs) + suffix
 	}
 
 	var indexes []string
@@ -257,7 +257,8 @@ func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllPa
 
 	// Validate the full batch before writing any measurement. The insert handler
 	// can then retry individual documents to report their original write indexes.
-	if opts := meta.Settings.TimeSeries; opts != (backends.TimeSeriesOptions{}) {
+	if meta.TimeSeries() {
+		opts := meta.Settings.TimeSeries
 		for _, doc := range params.Docs {
 			value, _ := doc.Get(opts.TimeField)
 			if _, ok := value.(time.Time); !ok {
@@ -279,7 +280,7 @@ func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllPa
 			i := min(batchSize, len(docs))
 			batch, docs = docs[:i], docs[i:]
 
-			q, args, err := prepareInsertStatement(meta.TableName, meta.Capped(), meta.JSONB(), batch)
+			q, args, err := prepareInsertStatement(meta.TableName, meta.HasRecordIDs(), meta.JSONB(), batch)
 			if err != nil {
 				return lazyerrors.Error(err)
 			}
@@ -323,7 +324,11 @@ func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllPa
 		value = "jsonb(?)"
 	}
 
-	q := fmt.Sprintf(`UPDATE %q SET %s = %s WHERE %s = ?`, meta.TableName, metadata.DefaultColumn, value, metadata.IDColumn)
+	idColumn := metadata.IDColumn
+	if meta.TimeSeries() {
+		idColumn = metadata.RecordIDColumn
+	}
+	q := fmt.Sprintf(`UPDATE %q SET %s = %s WHERE %s = ?`, meta.TableName, metadata.DefaultColumn, value, idColumn)
 
 	err = db.InTransaction(ctx, func(tx *fsql.Tx) error {
 		var position, databasePosition int64
@@ -358,10 +363,17 @@ func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllPa
 				return lazyerrors.Error(err)
 			}
 
-			id, _ := doc.Get("_id")
-			must.NotBeZero(id)
-
-			arg := string(must.NotFail(sjson.MarshalSingleValue(id)))
+			var arg any
+			if meta.TimeSeries() {
+				if doc.RecordID() == 0 {
+					return fmt.Errorf("time-series update requires a record ID")
+				}
+				arg = doc.RecordID()
+			} else {
+				id, _ := doc.Get("_id")
+				must.NotBeZero(id)
+				arg = string(must.NotFail(sjson.MarshalSingleValue(id)))
+			}
 
 			r, err := tx.ExecContext(ctx, q, string(b), arg)
 			if err != nil {
@@ -416,6 +428,9 @@ func (c *collection) DeleteAll(ctx context.Context, params *backends.DeleteAllPa
 	var args []any
 
 	if params.RecordIDs == nil {
+		if meta.TimeSeries() {
+			return nil, fmt.Errorf("time-series delete requires record IDs")
+		}
 		placeholders = make([]string, len(params.IDs))
 		args = make([]any, len(params.IDs))
 
@@ -473,8 +488,13 @@ func (c *collection) Explain(ctx context.Context, params *backends.ExplainParams
 		}, nil
 	}
 
-	selectClause := prepareSelectClause(meta.TableName, "", meta.Capped(), false)
-	mkCond, mkArgs, mkIndex, mkOK := multikeyCandidates(meta, params.Filter)
+	selectClause := prepareSelectClause(meta.TableName, "", meta.HasRecordIDs(), false)
+	var mkCond, mkIndex string
+	var mkArgs []any
+	var mkOK bool
+	if !meta.TimeSeries() {
+		mkCond, mkArgs, mkIndex, mkOK = multikeyCandidates(meta, params.Filter)
+	}
 	if mkOK {
 		selectClause += fmt.Sprintf(` INDEXED BY %q`, mkIndex)
 	} else if index := preferredCompoundIndex(meta.TableName, meta.Settings.Indexes, params.Filter); index != "" {
