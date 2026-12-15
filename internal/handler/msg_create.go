@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"time"
 
 	"github.com/FerretDB/wire"
 
@@ -47,11 +48,15 @@ func (h *Handler) MsgCreate(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 		if err != nil {
 			return nil, err
 		}
+		expire, _ := document.Get("expireAfterSeconds")
+		opts.ExpireAfterSeconds, err = parseTimeSeriesExpiration(expire, time.Now())
+		if err != nil {
+			return nil, err
+		}
 		ts = &opts
 	}
 
 	unimplementedFields := []string{
-		"expireAfterSeconds",
 		"validator",
 		"validationLevel",
 		"validationAction",
@@ -59,7 +64,9 @@ func (h *Handler) MsgCreate(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 		"pipeline",
 		"collation",
 	}
-	if ts != nil {
+	if ts == nil {
+		unimplementedFields = append(unimplementedFields, "expireAfterSeconds")
+	} else {
 		for _, option := range []string{"validator", "viewOn", "clusteredIndex", "changeStreamPreAndPostImages"} {
 			if document.Has(option) {
 				dbName, _ := document.Get("$db")

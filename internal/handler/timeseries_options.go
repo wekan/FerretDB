@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"time"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
@@ -166,4 +167,38 @@ func timeSeriesTypeError(field string, value any, expected string) error {
 
 func timeSeriesError(code handlererrors.ErrorCode, message string) error {
 	return handlererrors.NewCommandErrorMsgWithArgument(code, message, "create")
+}
+
+// parseTimeSeriesExpiration decodes the optional create expiry in whole seconds.
+func parseTimeSeriesExpiration(value any, now time.Time) (int64, error) {
+	var seconds int64
+	limit := now.Unix()
+
+	switch v := value.(type) {
+	case nil, types.NullType:
+		return -1, nil
+	case int32:
+		seconds = int64(v)
+	case int64:
+		seconds = v
+	case float64:
+		if math.IsNaN(v) || math.IsInf(v, 0) || v < math.MinInt64 || v >= float64(math.MaxInt64) {
+			return 0, timeSeriesError(handlererrors.ErrInvalidOptions, "TTL index 'expireAfterSeconds' is out of range")
+		}
+		seconds = int64(v)
+	default:
+		msg := fmt.Sprintf("BSON field 'create.expireAfterSeconds' is the wrong type '%s', expected types '[double, int, long, decimal']",
+			handlerparams.AliasFromType(value))
+		return 0, timeSeriesError(handlererrors.ErrTypeMismatch, msg)
+	}
+
+	if seconds < 0 {
+		return 0, timeSeriesError(handlererrors.ErrInvalidOptions, "TTL index 'expireAfterSeconds' option cannot be less than 0")
+	}
+	if seconds > limit {
+		msg := fmt.Sprintf("TTL index 'expireAfterSeconds' option cannot exceed time since last epoch (%ds) for time-series collections, found %d",
+			limit, seconds)
+		return 0, timeSeriesError(handlererrors.ErrInvalidOptions, msg)
+	}
+	return seconds, nil
 }

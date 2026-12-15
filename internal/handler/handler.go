@@ -516,6 +516,21 @@ func (h *Handler) cleanupAllTTLCollections(ctx context.Context) error {
 				return lazyerrors.Error(err)
 			}
 
+			if ts := cInfo.TimeSeries; ts != nil {
+				if ts.ExpireAfterSeconds < 0 {
+					continue
+				}
+
+				deleted, err := cleanupTimeSeriesCollection(ctx, coll, ts, now)
+				if err != nil {
+					return lazyerrors.Error(err)
+				}
+				if deleted > 0 {
+					h.cleanupTTLCollectionsDocs.WithLabelValues(dbInfo.Name, cInfo.Name).Add(float64(deleted))
+				}
+				continue
+			}
+
 			indexes, err := coll.ListIndexes(ctx, nil)
 			if err != nil {
 				if backends.ErrorCodeIs(err, backends.ErrorCodeCollectionDoesNotExist) ||

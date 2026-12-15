@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Enable SQLite time-series retention on creation.** The TTL monitor
+  removes expired measurements by record ID and allows one maximum bucket
+  span before expiration while measurements are stored individually.
+  by @xet7. Thanks to xet7.
+
 - **Create and query time-series collections on SQLite.** Report normalized
   collection options, enforce BSON date and metadata-only update rules,
   support duplicate measurement IDs, and create the default compound index

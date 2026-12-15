@@ -16,6 +16,7 @@ package handler
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -93,6 +94,39 @@ func TestParseTimeSeriesOptions(t *testing.T) {
 				return
 			}
 
+			var commandErr *handlererrors.CommandError
+			require.ErrorAs(t, err, &commandErr)
+			require.Equal(t, tc.code, commandErr.Code())
+		})
+	}
+}
+
+func TestParseTimeSeriesExpiration(t *testing.T) {
+	t.Parallel()
+	now := time.Unix(1000, 0)
+	for _, tc := range []struct {
+		name  string
+		value any
+		want  int64
+		code  handlererrors.ErrorCode
+	}{
+		{name: "Omitted", want: -1},
+		{name: "Null", value: types.Null, want: -1},
+		{name: "Zero", value: int32(0)},
+		{name: "Fraction", value: 30.75, want: 30},
+		{name: "AtLimit", value: int64(1000), want: 1000},
+		{name: "Negative", value: int32(-1), code: handlererrors.ErrInvalidOptions},
+		{name: "BeyondLimit", value: int64(1001), code: handlererrors.ErrInvalidOptions},
+		{name: "Off", value: "off", code: handlererrors.ErrTypeMismatch},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := parseTimeSeriesExpiration(tc.value, now)
+			if tc.code == 0 {
+				require.NoError(t, err)
+				require.Equal(t, tc.want, got)
+				return
+			}
 			var commandErr *handlererrors.CommandError
 			require.ErrorAs(t, err, &commandErr)
 			require.Equal(t, tc.code, commandErr.Code())

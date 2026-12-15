@@ -662,7 +662,7 @@ The catalog implementation is tested locally with DuckDB and Turso.
 |                                   |                                | `granularity`             | ⚠️     | SQLite                                                   |
 |                                   |                                | `bucketMaxSpanSeconds`    | ⚠️     | SQLite option metadata                                   |
 |                                   |                                | `bucketRoundingSeconds`   | ⚠️     | SQLite option metadata                                   |
-|                                   | `expireAfterSeconds`           |                           | ⚠️     | [Issue](https://github.com/FerretDB/FerretDB/issues/2415) |
+|                                   | `expireAfterSeconds`           |                           | ⚠️     | [SQLite time-series retention](../time-series.md)        |
 |                                   | `clusteredIndex`               |                           | ⚠️     |                                                           |
 |                                   | `changeStreamPreAndPostImages` |                           | ⚠️     |                                                           |
 |                                   | `autoIndexId`                  |                           | ⚠️     | [Issue](https://github.com/FerretDB/FerretDB/issues/3922) |

@@ -166,3 +166,44 @@ func TestIndexTTL(t *testing.T) {
 		require.Error(t, res.Err(), "non-numeric expireAfterSeconds must be rejected")
 	})
 }
+
+func TestTimeSeriesRetention(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) {
+		t.Skip("requires the in-process SQLite retention monitor")
+	}
+
+	s := setup.SetupWithOpts(t, &setup.SetupOpts{
+		BackendOptions: &setup.BackendOpts{TTLCleanupInterval: 100 * time.Millisecond},
+	})
+	ctx := s.Ctx
+	db := s.Collection.Database()
+	const name = "retained_measurements"
+	coll := db.Collection(name)
+	ts := bson.D{{"timeField", "t"}, {"bucketMaxSpanSeconds", 60}, {"bucketRoundingSeconds", 60}}
+	create := bson.D{{"create", name}, {"timeseries", ts}, {"expireAfterSeconds", 30.75}}
+	require.NoError(t, db.RunCommand(ctx, create).Err())
+
+	specs, err := db.ListCollectionSpecifications(ctx, bson.D{{"name", name}})
+	require.NoError(t, err)
+	require.Len(t, specs, 1)
+	require.EqualValues(t, 30, specs[0].Options.Lookup("expireAfterSeconds").Int64())
+
+	now := time.Now()
+	_, err = coll.InsertMany(ctx, []any{
+		bson.D{{"_id", 1}, {"t", now.Add(-2 * time.Hour)}, {"label", "expired"}},
+		bson.D{{"_id", 1}, {"t", now.Add(-45 * time.Second)}, {"label", "grace"}},
+		bson.D{{"_id", 1}, {"t", now.Add(time.Hour)}, {"label", "future"}},
+	})
+	require.NoError(t, err)
+
+	require.Eventually(t, func() bool {
+		n, err := coll.CountDocuments(ctx, bson.D{{"label", "expired"}})
+		return err == nil && n == 0
+	}, 10*time.Second, 100*time.Millisecond)
+	for _, label := range []string{"grace", "future"} {
+		n, err := coll.CountDocuments(ctx, bson.D{{"label", label}})
+		require.NoError(t, err)
+		require.EqualValues(t, 1, n)
+	}
+}
