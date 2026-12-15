@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Match MongoDB numeric array paths in `$graphLookup`, including nested
+  arrays selected by index and regular-expression lookups.
+
 - Validate `$graphLookup` traversal predicates before reading documents.
   Reject malformed predicates and unsupported query extensions even when
   the foreign collection is empty.

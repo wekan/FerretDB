@@ -333,3 +333,63 @@ func TestAggregateGraphLookupFilterValidation(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateGraphLookupArrayPaths(t *testing.T) {
+	t.Parallel()
+	ctx, roots := setup.Setup(t)
+	nodes := roots.Database().Collection("nodes_" + roots.Name())
+	_, err := roots.InsertMany(ctx, []any{
+		bson.M{"_id": "scalar", "seed": "nested"},
+		bson.M{"_id": "array", "seed": bson.A{bson.A{"nested"}}},
+		bson.M{"_id": "regex", "seed": primitive.Regex{Pattern: "^nested$"}},
+		bson.M{"_id": "named", "seed": "named"},
+	})
+	require.NoError(t, err)
+	_, err = nodes.InsertMany(ctx, []any{
+		bson.M{"_id": "nested-array", "keys": bson.A{bson.A{"nested"}}},
+		bson.M{"_id": "numeric-field", "keys": bson.A{bson.M{"0": "nested"}}},
+		bson.M{"_id": "position", "keys": bson.A{"nested"}},
+		bson.M{"_id": "leading-zero", "keys": bson.A{bson.M{"01": "named"}, "other"}},
+		bson.M{"_id": "wrong-position", "keys": bson.A{"other", "named"}},
+		bson.M{"_id": "start-outgoing", "keys": bson.A{"named"}, "edges": bson.A{bson.M{"01": "through"}, "wrong"}},
+		bson.M{"_id": "right-outgoing", "keys": bson.A{"through"}},
+		bson.M{"_id": "wrong-outgoing", "keys": bson.A{"wrong"}},
+	})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		id, fromField, toField string
+		depth                  int
+		want                   []string
+	}{
+		{"scalar", "edges", "keys.0", 0, []string{"numeric-field", "position"}},
+		{"array", "edges", "keys.0", 0, []string{"nested-array"}},
+		{"regex", "edges", "keys.0", 0, []string{"numeric-field", "position"}},
+		{"named", "edges", "keys.01", 0, []string{"leading-zero"}},
+		{"named", "edges.01", "keys.0", 1, []string{"start-outgoing", "right-outgoing"}},
+	} {
+		t.Run(tc.id+"/"+tc.fromField+"/"+tc.toField, func(t *testing.T) {
+			cursor, err := roots.Aggregate(ctx, bson.A{
+				bson.M{"$match": bson.M{"_id": tc.id}},
+				bson.M{"$graphLookup": bson.M{
+					"from": nodes.Name(), "startWith": "$seed", "maxDepth": tc.depth, "as": "matches",
+					"connectFromField": tc.fromField, "connectToField": tc.toField,
+				}},
+			})
+			require.NoError(t, err)
+			defer cursor.Close(ctx)
+			var rows []struct {
+				Matches []struct {
+					ID string `bson:"_id"`
+				}
+			}
+			require.NoError(t, cursor.All(ctx, &rows))
+			require.Len(t, rows, 1)
+			var got []string
+			for _, match := range rows[0].Matches {
+				got = append(got, match.ID)
+			}
+			require.ElementsMatch(t, tc.want, got)
+		})
+	}
+}

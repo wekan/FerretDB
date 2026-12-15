@@ -32,6 +32,7 @@ import (
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
+	"github.com/FerretDB/FerretDB/internal/util/must"
 )
 
 const graphLookupLimit = 100 * 1024 * 1024
@@ -239,7 +240,7 @@ func (g *graphLookup) readGraph(ctx context.Context) (_ *graphIndex, resultErr e
 				continue
 			}
 		}
-		keys, err := graphPathValues(doc, g.connectTo)
+		keys, err := graphPathValues(doc, g.connectTo, true)
 		if err != nil {
 			return nil, err
 		}
@@ -281,14 +282,7 @@ func (g *graphLookup) readGraph(ctx context.Context) (_ *graphIndex, resultErr e
 			if err := index.addEntry(ctx, position, key); err != nil {
 				return nil, err
 			}
-			if array, ok := key.(*types.Array); ok {
-				for i := 0; i < array.Len(); i++ {
-					value, _ := array.Get(i)
-					if err := index.addEntry(ctx, position, value); err != nil {
-						return nil, err
-					}
-				}
-			}
+
 		}
 		position++
 	}
@@ -349,7 +343,7 @@ func (g *graphLookup) walk(ctx context.Context, index *graphIndex, input *types.
 			results.Append(doc)
 
 			if depth < g.maxDepth {
-				values, err := graphPathValues(doc, g.connectFrom)
+				values, err := graphPathValues(doc, g.connectFrom, false)
 				if err != nil {
 					return err
 				}
@@ -419,18 +413,25 @@ func (g *graphLookup) walk(ctx context.Context, index *graphIndex, input *types.
 }
 
 func (g *graphLookup) visitRegex(ctx context.Context, index *graphIndex, regex types.Regex, visit func(int, graphVertex) error) error {
-	values := types.MakeArray(1)
-	values.Append(regex)
-	condition := types.MakeDocument(1)
-	condition.Set("$in", values)
-	query := types.MakeDocument(1)
-	query.Set(strings.Join(g.connectTo.Slice(), "."), condition)
+	query := must.NotFail(types.NewDocument("key", regex))
 	match := func(position int, vertex graphVertex) error {
-		matches, err := common.FilterDocument(vertex.doc, query)
-		if err != nil || !matches {
+		keys, err := graphPathValues(vertex.doc, g.connectTo, true)
+		if err != nil {
 			return err
 		}
-		return visit(position, vertex)
+		for _, key := range keys {
+			switch key.(type) {
+			case string, types.Regex:
+				matches, err := common.FilterDocument(must.NotFail(types.NewDocument("key", key)), query)
+				if err != nil {
+					return err
+				}
+				if matches {
+					return visit(position, vertex)
+				}
+			}
+		}
+		return nil
 	}
 	if index.disk != nil {
 		return index.disk.visitAll(ctx, match)
@@ -455,10 +456,18 @@ func graphDocumentSize(doc *types.Document) (int, error) {
 	return len(raw), err
 }
 
-func graphPathValues(doc *types.Document, path types.Path) ([]any, error) {
+// The foreign path is a query predicate. The outgoing path is a traversal
+// expression and only follows a canonical numeric segment as an array index.
+func graphPathValues(doc *types.Document, path types.Path, foreign bool) ([]any, error) {
+	mode := commonpath.ArrayIndexOnly
+	if foreign {
+		mode = commonpath.ArrayIndexAndDocuments
+	}
 	return commonpath.FindValues(doc, path, &commonpath.FindValuesOpts{
-		FindArrayDocuments: true,
-		FindArrayIndex:     true,
+		FindArrayDocuments:       true,
+		FindArrayIndex:           true,
+		ArrayIndexMode:           mode,
+		IncludeLeafArrayElements: foreign,
 	})
 }
 

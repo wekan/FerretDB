@@ -146,6 +146,9 @@ The first match has depth zero. Use `maxDepth: 0` for direct matches only.
 Decimal128 depth limits must be non-negative whole numbers. Equivalent
 numeric link values match across BSON numeric types in memory and on disk.
 An array in `startWith` or `connectFromField` supplies multiple links.
+In dotted paths, `connectFromField` follows a canonical index such as `0`
+through an array. Matching `connectToField` also checks document fields
+named `0` within that array. A component such as `01` is a field name.
 The traversal visits each matching document once, even when links converge
 or form cycles. The query filter applies before following links, so
 excluded documents cannot lead the search to other documents. The stage
