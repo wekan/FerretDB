@@ -22,6 +22,7 @@ import (
 
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/handler/common"
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
@@ -46,10 +47,19 @@ func (h *Handler) MsgUpdate(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 	// TODO https://github.com/FerretDB/FerretDB/issues/2612
 	_ = params.Ordered
 
+	vars, err := operators.ConstantBindings(params.Let)
+	if err != nil {
+		return nil, err
+	}
 	for i := range params.Updates {
 		update := &params.Updates[i]
 		spec, _ := update.UpdateValue.(*types.Array)
-		update.Pipeline, err = compileUpdatePipeline("update", spec)
+		bindings, query, err := bindUpdateVariables("update", spec, vars, update.C, update.Filter)
+		if err != nil {
+			return nil, err
+		}
+		update.Filter = query
+		update.Pipeline, err = compileUpdatePipeline("update", spec, bindings)
 		if err != nil {
 			return nil, err
 		}

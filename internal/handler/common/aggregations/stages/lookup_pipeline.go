@@ -304,7 +304,7 @@ func (p *foreignPipeline) run(ctx context.Context, docs []*types.Document, vars 
 			scoped.allowDiskUse = p.allowDiskUse
 			stage = &scoped
 		} else {
-			spec, err := bindLookupStage(value.(*types.Document), vars)
+			spec, err := BindStageExpressions(value.(*types.Document), vars)
 			if err != nil {
 				return nil, err
 			}
@@ -333,8 +333,8 @@ func (p *foreignPipeline) run(ctx context.Context, docs []*types.Document, vars 
 	return iterator.ConsumeValues(iter)
 }
 
-// bindLookupStage rewrites only slots that use aggregation expressions.
-func bindLookupStage(stage, vars *types.Document) (*types.Document, error) {
+// BindStageExpressions rewrites only slots that use aggregation expressions.
+func BindStageExpressions(stage, vars *types.Document) (*types.Document, error) {
 	name := stage.Command()
 	spec := must.NotFail(stage.Get(name))
 	var bound any
@@ -345,7 +345,7 @@ func bindLookupStage(stage, vars *types.Document) (*types.Document, error) {
 		if !ok {
 			return stage, nil
 		}
-		bound, err = bindLookupFilter(filter, vars)
+		bound, err = BindQueryExpressions(filter, vars)
 
 	case "$replaceWith", "$sortByCount":
 		bound, err = operators.BindLookupExpression(spec, vars)
@@ -458,9 +458,9 @@ func bindLookupFields(doc, vars *types.Document, keys ...string) error {
 	return nil
 }
 
-// bindLookupFilter rewrites expressions in query predicates without touching
+// BindQueryExpressions rewrites expressions in query predicates without touching
 // literal values in ordinary field comparisons.
-func bindLookupFilter(filter, vars *types.Document) (*types.Document, error) {
+func BindQueryExpressions(filter, vars *types.Document) (*types.Document, error) {
 	result := types.MakeDocument(filter.Len())
 	for _, key := range filter.Keys() {
 		value := must.NotFail(filter.Get(key))
@@ -478,7 +478,7 @@ func bindLookupFilter(filter, vars *types.Document) (*types.Document, error) {
 					clause := must.NotFail(clauses.Get(i))
 					if predicate, ok := clause.(*types.Document); ok {
 						var err error
-						clause, err = bindLookupFilter(predicate, vars)
+						clause, err = BindQueryExpressions(predicate, vars)
 						if err != nil {
 							return nil, err
 						}

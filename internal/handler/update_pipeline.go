@@ -19,13 +19,36 @@ import (
 
 	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/stages"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/must"
 )
 
-func compileUpdatePipeline(command string, spec *types.Array) ([]aggregations.Stage, error) {
+// bindUpdateVariables resolves per-operation declarations and binds only the
+// expression slots in the query. Literal selector values remain unchanged.
+func bindUpdateVariables(command string, spec *types.Array, inherited, local, filter *types.Document) (*types.Document, *types.Document, error) {
+	vars := inherited
+	if local != nil {
+		if spec == nil {
+			return nil, nil, common.NewUpdateError(handlererrors.ErrInvalidOptions,
+				"Constant values may only be specified for pipeline updates", command)
+		}
+		var err error
+		vars, err = operators.UpdateConstants(local, inherited)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	if vars.Len() == 0 {
+		return vars, filter, nil
+	}
+	bound, err := stages.BindQueryExpressions(filter, vars)
+	return vars, bound, err
+}
+
+func compileUpdatePipeline(command string, spec *types.Array, vars *types.Document) ([]aggregations.Stage, error) {
 	if spec == nil {
 		return nil, nil
 	}
@@ -35,6 +58,13 @@ func compileUpdatePipeline(command string, spec *types.Array) ([]aggregations.St
 		if !ok {
 			return nil, common.NewUpdateError(handlererrors.ErrTypeMismatch,
 				"Each element of the pipeline array must be an object", command)
+		}
+		if vars.Len() != 0 && doc.Len() == 1 {
+			var err error
+			doc, err = stages.BindStageExpressions(doc, vars)
+			if err != nil {
+				return nil, err
+			}
 		}
 		stage, err := stages.NewStage(doc)
 		if err != nil {

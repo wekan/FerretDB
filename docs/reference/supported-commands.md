@@ -136,8 +136,11 @@ The following operators and modifiers are available in the `update` and `findAnd
 Both `update` and `findAndModify` accept an aggregation pipeline as the
 update value. Allowed stages are `$set`, `$addFields`, `$project`, `$unset`,
 `$replaceRoot`, and `$replaceWith`. These stages use FerretDB's supported
-aggregation expressions. Command-level `let` and per-update variables are
-pending.
+aggregation expressions, including document references through `$$ROOT`
+and `$$CURRENT`. Use command-level `let` for constant expressions and the
+`c` field of an individual pipeline update for literal BSON constants.
+Reference a variable as `$$name` in the pipeline or inside a selector's
+`$expr`.
 
 ### Projection Operators
 

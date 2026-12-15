@@ -13,6 +13,11 @@
 
 ### New Features 🎉
 
+- **Bind variables in update commands.** `update` and `findAndModify` accept
+  command-level `let` in pipeline expressions and `$expr` selectors. Individual
+  pipeline updates can supply literal constants through `c`.
+  by @xet7. Thanks to xet7.
+
 - **Accept aggregation pipelines in update commands.** `update` and
   `findAndModify` apply the six update pipeline stages to each selected
   document using supported aggregation expressions. Pipeline updates retain

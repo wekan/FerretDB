@@ -35,7 +35,7 @@ type UpdateParams struct {
 	Comment   string `ferretdb:"comment,opt"`
 	MaxTimeMS int64  `ferretdb:"maxTimeMS,ignored"`
 
-	Let *types.Document `ferretdb:"let,unimplemented"`
+	Let *types.Document `ferretdb:"let,opt"`
 
 	Ordered                  bool            `ferretdb:"ordered,ignored"`
 	BypassDocumentValidation bool            `ferretdb:"bypassDocumentValidation,ignored"`
@@ -69,7 +69,7 @@ type Update struct {
 
 	HasUpdateOperators bool `ferretdb:"-"`
 
-	C            *types.Document `ferretdb:"c,unimplemented"`
+	C            *types.Document `ferretdb:"c,opt"`
 	Collation    *types.Document `ferretdb:"collation,unimplemented"`
 	ArrayFilters *types.Array    `ferretdb:"arrayFilters,unimplemented"`
 

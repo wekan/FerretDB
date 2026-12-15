@@ -112,8 +112,14 @@ func NewExpression(expression string, opts *commonpath.FindValuesOpts) (*Express
 			return nil, newExpressionError(ErrInvalidExpression, v)
 		}
 
-		// TODO https://github.com/FerretDB/FerretDB/issues/2275
-		return nil, newExpressionError(ErrUndefinedVariable, v)
+		name, path, nested := strings.Cut(v, ".")
+		if name != "ROOT" && name != "CURRENT" {
+			return nil, newExpressionError(ErrUndefinedVariable, v)
+		}
+		if !nested {
+			return &Expression{opts: *opts}, nil
+		}
+		val = path
 	case strings.HasPrefix(expression, "$"):
 		// dollar sign $ prefixed string indicates Expression accesses field or embedded fields
 		val = strings.TrimPrefix(expression, "$")
@@ -146,6 +152,9 @@ func NewExpression(expression string, opts *commonpath.FindValuesOpts) (*Express
 // that case it returns empty array instead of error.
 func (e *Expression) Evaluate(doc *types.Document) (any, error) {
 	path := e.path
+	if path.Len() == 0 {
+		return doc, nil
+	}
 
 	if path.Len() == 1 {
 		val, err := doc.Get(path.String())

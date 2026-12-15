@@ -25,6 +25,7 @@ import (
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
@@ -60,7 +61,15 @@ func (h *Handler) MsgFindAndModify(connCtx context.Context, msg *wire.OpMsg) (*w
 		}
 	}
 
-	pipeline, err := compileUpdatePipeline("findAndModify", params.Aggregation)
+	vars, err := operators.ConstantBindings(params.Let)
+	if err != nil {
+		return nil, err
+	}
+	_, params.Query, err = bindUpdateVariables("findAndModify", params.Aggregation, vars, nil, params.Query)
+	if err != nil {
+		return nil, err
+	}
+	pipeline, err := compileUpdatePipeline("findAndModify", params.Aggregation, vars)
 	if err != nil {
 		return nil, err
 	}

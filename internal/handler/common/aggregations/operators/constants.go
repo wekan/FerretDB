@@ -41,6 +41,19 @@ func ConstantBindings(bindings *types.Document) (*types.Document, error) {
 	return vars, nil
 }
 
+// UpdateConstants extends the command variables with the BSON constants of an
+// individual update statement.
+func UpdateConstants(constants, inherited *types.Document) (*types.Document, error) {
+	vars := inherited.DeepCopy()
+	for _, name := range constants.Keys() {
+		if !validConstantName(name) {
+			return nil, constantError(fmt.Sprintf("Invalid constant name %q", name))
+		}
+		vars.Set(name, must.NotFail(constants.Get(name)))
+	}
+	return vars, nil
+}
+
 func validConstantName(name string) bool {
 	if name == "" {
 		return false
@@ -99,7 +112,7 @@ func evaluateBound(expr any, variables, input *types.Document) (any, error) {
 
 // BindLookupExpression resolves outer variables while preserving foreign field references.
 func BindLookupExpression(expr any, variables *types.Document) (any, error) {
-	return replaceConstantReferences(expr, variables, nil, map[string]bool{"ROOT": true, "CURRENT": true})
+	return replaceConstantReferences(expr, variables, nil, map[string]bool{"ROOT": true, "CURRENT": true, "REMOVE": true})
 }
 
 func replaceConstantReferences(expr any, variables, input *types.Document, deferred map[string]bool) (any, error) {
