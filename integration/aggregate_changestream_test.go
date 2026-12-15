@@ -2473,19 +2473,65 @@ func TestAggregateChangeStreamZeroBatchSize(t *testing.T) {
 	_, err := items.InsertMany(ctx, writes)
 	require.NoError(t, err)
 	replay := open(bson.D{{"resumeAfter", initial.Cursor.PostBatchResumeToken}})
+	shortAwait := open(bson.D{{"resumeAfter", initial.Cursor.PostBatchResumeToken}})
 
 	for _, tc := range []struct {
 		id      int64
+		awaitMS int
 		options bson.D
 	}{
-		{initial.Cursor.ID, bson.D{{"batchSize", 0}}},
-		{replay.Cursor.ID, nil},
+		{initial.Cursor.ID, 1000, bson.D{{"batchSize", 0}}},
+		{replay.Cursor.ID, 1000, nil},
+		{shortAwait.Cursor.ID, 1, nil},
 	} {
 		var result response
-		cmd := append(bson.D{{"getMore", tc.id}, {"collection", items.Name()}, {"maxTimeMS", 1000}}, tc.options...)
+		cmd := append(bson.D{{"getMore", tc.id}, {"collection", items.Name()}, {"maxTimeMS", tc.awaitMS}}, tc.options...)
 		require.NoError(t, db.RunCommand(ctx, cmd).Decode(&result))
-		require.Len(t, result.Cursor.NextBatch, count)
+		require.Equal(t, count, len(result.Cursor.NextBatch), "getMore with maxTimeMS=%d", tc.awaitMS)
 		require.Equal(t, bson.M{"_id": int32(0)}, result.Cursor.NextBatch[0]["documentKey"])
 		require.Equal(t, bson.M{"_id": int32(count - 1)}, result.Cursor.NextBatch[count-1]["documentKey"])
 	}
+}
+
+func TestAggregateChangeStreamZeroMaxTimeMS(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires native change streams")
+	}
+	ctx, items := setup.Setup(t)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	db := items.Database()
+	requireChangeStreamTopology(t, ctx, db)
+	var initial struct {
+		Cursor struct{ ID int64 }
+	}
+	require.NoError(t, db.RunCommand(ctx, bson.D{
+		{"aggregate", items.Name()},
+		{"pipeline", mongo.Pipeline{{{"$changeStream", bson.D{}}}}},
+		{"cursor", bson.D{{"batchSize", 0}}},
+	}).Decode(&initial))
+	require.NotZero(t, initial.Cursor.ID)
+	defer func() {
+		_ = db.RunCommand(ctx, bson.D{{"killCursors", items.Name()}, {"cursors", bson.A{initial.Cursor.ID}}}).Err()
+	}()
+
+	more := func() []bson.M {
+		t.Helper()
+		var response struct {
+			Cursor struct {
+				NextBatch []bson.M `bson:"nextBatch"`
+			}
+		}
+		require.NoError(t, db.RunCommand(ctx, bson.D{
+			{"getMore", initial.Cursor.ID}, {"collection", items.Name()}, {"maxTimeMS", 0},
+		}).Decode(&response))
+		return response.Cursor.NextBatch
+	}
+	require.Empty(t, more())
+	_, err := items.InsertOne(ctx, bson.M{"_id": "available"})
+	require.NoError(t, err)
+	batch := more()
+	require.Len(t, batch, 1)
+	require.Equal(t, bson.M{"_id": "available"}, batch[0]["documentKey"])
 }

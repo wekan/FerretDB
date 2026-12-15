@@ -376,7 +376,9 @@ delivers committed inserts, operator updates, replacements and deletes.
 Use post-batch or event resume tokens to resume on a new connection. An
 aggregate `cursor.batchSize: 0` opens the stream with a token and an empty
 first batch. On subsequent `getMore` calls, a zero or omitted batch size
-lets the BSON response budget limit the number of events.
+lets the BSON response budget limit the number of events. The `maxTimeMS`
+await window limits waiting for new events. Once the batch has a result,
+FerretDB can keep reading the backlog it already saw, up to the batch limits.
 Use `$match` to filter events and `$project` or `$redact` to remove fields
 from them. If a pipeline removes or modifies an event's `_id` resume token, the
 stream closes with `ChangeStreamFatalError` and the

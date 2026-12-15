@@ -468,6 +468,7 @@ func (c *changeStreamCursor) readBatch(requestCtx context.Context, batchSize int
 	position, fragment, pending := c.position, c.fragment, c.pending
 	operationTime := c.operationTime
 	deadline := time.Now().Add(await)
+	var readyThrough int64
 	for int64(batch.Len()) < batchSize {
 		if err := ctx.Err(); err != nil {
 			return changeBatch{}, err
@@ -521,6 +522,9 @@ func (c *changeStreamCursor) readBatch(requestCtx context.Context, batchSize int
 					break
 				}
 				size += eventSize
+				if batch.Len() == 0 {
+					readyThrough = page.Latest
+				}
 				batch.Append(event.doc)
 				operationTime = timestamp
 				fragment++
@@ -548,7 +552,10 @@ func (c *changeStreamCursor) readBatch(requestCtx context.Context, batchSize int
 			break
 		}
 		remaining := time.Until(deadline)
-		if await > 0 && remaining <= 0 {
+		// Once a result is available, drain the backlog that was visible
+		// with it. Bound this by that snapshot so continued writes cannot
+		// keep getMore busy forever after the await window expires.
+		if await > 0 && remaining <= 0 && (batch.Len() == 0 || position >= readyThrough) {
 			break
 		}
 		if position < page.Latest {

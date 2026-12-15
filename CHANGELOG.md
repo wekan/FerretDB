@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Continue filling a change-stream batch from its visible backlog when the
+  `getMore` await window expires after a result is available.
+
 - Use the BSON response budget for change-stream `getMore` when `batchSize`
   is zero or omitted.
 
