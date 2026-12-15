@@ -549,7 +549,7 @@ act_unit() {
   go test -count=1 -short -tags=ferretdb_debug ./internal/... ./cmd/... || return
   if [ -n "${TEST_POSTGRESQL_URL:-}" ]; then
     go test -count=1 -tags=ferretdb_debug -run '^Test(ChangeJournalTransactions|PostgreSQLHashedKey)$' ./internal/backends/postgresql/metadata || return
-    go test -count=1 -tags=ferretdb_debug -run '^TestNativeVectorIndex$' ./internal/backends/postgresql
+    go test -count=1 -tags=ferretdb_debug -run '^Test(NativeVectorIndex|PostgreSQLHashedSearchPlan)$' ./internal/backends/postgresql
   fi
 }
 

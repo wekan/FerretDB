@@ -94,16 +94,35 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 
 	var placeholder metadata.Placeholder
 
-	var where string
-	var args []any
+	filter := params.Filter
+	var hashes string
+	var hashArgs []any
+	if params.Limit == 0 && !params.OnlyRecordIDs {
+		var indexedFields []string
+		hashes, hashArgs, indexedFields = hashedWhere(&placeholder, c.dbName, meta.Indexes, filter)
+		if len(indexedFields) != 0 {
+			filter = filter.DeepCopy()
+			for _, field := range indexedFields {
+				filter.Remove(field)
+			}
+		}
+	}
 
-	where, args, err = c.prepareReadWhere(&placeholder, params.Filter)
+	where, args, err := c.prepareReadWhere(&placeholder, filter)
 	if err != nil {
 		return nil, lazyerrors.Error(err)
 	}
+	if hashes != "" {
+		if where == "" {
+			where = " WHERE " + hashes
+		} else {
+			where += " AND " + hashes
+		}
+		args = append(hashArgs, args...)
+	}
 
 	// Membership tests through the arrays' GIN indexes (query_multikey.go).
-	if mk, mkArgs := multikeyWhere(&placeholder, meta, params.Filter); mk != "" {
+	if mk, mkArgs := multikeyWhere(&placeholder, meta, filter); mk != "" {
 		if where == "" {
 			where = ` WHERE ` + mk
 		} else {

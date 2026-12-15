@@ -38,7 +38,8 @@ func MapHashedIndexError(err error) error {
 	return err
 }
 
-func hashedIndexExpr(schema, field string, keys []IndexKeyPair) string {
+// HashedIndexExpr builds the same PostgreSQL expression for indexes and lookups.
+func HashedIndexExpr(schema, field string, keys []IndexKeyPair) string {
 	name := pgx.Identifier{schema, backends.ReservedPrefix + "hashed_key"}.Sanitize()
 	paths := [][]string{strings.Split(field, ".")}
 	width := len(paths[0])

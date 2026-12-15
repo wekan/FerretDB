@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Use PostgreSQL hashed indexes for scalar equality.** Push eligible
+  equality and small `$in` filters to native single-field and compound
+  indexes, then recheck BSON values to discard hash collisions.
+  by @xet7. Thanks to xet7.
+
 - **Create and maintain hashed indexes on PostgreSQL.** Compute MongoDB BSON
   keys in a PostgreSQL expression index for single-field and compound
   definitions. Validate indexed paths during builds and writes.

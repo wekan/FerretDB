@@ -17,12 +17,10 @@ package sqlite
 import (
 	"math"
 	"strings"
-	"time"
 
+	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/backends/sqlite/metadata"
-	"github.com/FerretDB/FerretDB/internal/bson"
 	"github.com/FerretDB/FerretDB/internal/types"
-	"github.com/FerretDB/FerretDB/internal/util/must"
 )
 
 // hashedCandidates selects a superset for scalar equality. MongoDB equality
@@ -53,11 +51,11 @@ func hashedCandidates(meta *metadata.Collection, filter *types.Document) (string
 		if field == "" {
 			continue
 		}
-		values := hashedEqualityValues(filter, field)
+		values := backends.HashedEqualityValues(filter, field)
 
 		hashes := make([]any, 0, len(values))
 		for _, value := range values {
-			hash, ok := scalarEqualityHash(value)
+			hash, ok := backends.ScalarEqualityHash(value)
 			if !ok {
 				break
 			}
@@ -82,43 +80,10 @@ func hashedLookupCondition(expr string, count int) string {
 	return expr + " IN (" + strings.Repeat("?, ", count-1) + "?)"
 }
 
-func hashedEqualityValues(filter *types.Document, field string) []any {
-	if strings.HasPrefix(field, "$") {
-		return nil
-	}
-	value, err := filter.Get(field)
-	if err != nil {
-		return nil
-	}
-	spec, ok := value.(*types.Document)
-	if !ok {
-		return []any{value}
-	}
-	if spec.Len() != 1 {
-		return nil
-	}
-	switch spec.Command() {
-	case "$eq":
-		return []any{must.NotFail(spec.Get("$eq"))}
-	case "$in":
-		arr, ok := must.NotFail(spec.Get("$in")).(*types.Array)
-		if !ok || arr.Len() > 128 {
-			return nil
-		}
-		values := make([]any, arr.Len())
-		for i := range values {
-			values[i] = must.NotFail(arr.Get(i))
-		}
-		return values
-	default:
-		return nil
-	}
-}
-
 // Compound hashed indexes reject arrays along every indexed path. Null
 // equality keeps both absent fields and explicitly stored JSON null.
 func hashedPrefixCondition(filter *types.Document, field string) (string, []any) {
-	values := hashedEqualityValues(filter, field)
+	values := backends.HashedEqualityValues(filter, field)
 	var args []any
 	var hasNull bool
 	for _, value := range values {
@@ -178,20 +143,4 @@ func appendNumericPrefix(args []any, integer int64, floating float64) []any {
 		}
 	}
 	return args
-}
-
-func scalarEqualityHash(value any) (int64, bool) {
-	switch v := value.(type) {
-	case float64:
-		if math.IsNaN(v) {
-			return 0, false
-		}
-	case int32, int64, string, bool, time.Time, types.NullType, types.ObjectID, types.Binary, types.Timestamp:
-	default:
-		// In particular, regex operands and composite values can compare by
-		// rules other than byte equality, so their hash is unsafe for pruning.
-		return 0, false
-	}
-	hash, err := bson.HashedIndexKey(value)
-	return hash, err == nil
 }

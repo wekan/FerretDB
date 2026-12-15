@@ -994,6 +994,15 @@ func pgIndexName(tableName, indexName string, allPgIndexes map[string]string) st
 	return pgIndexName
 }
 
+// IndexFieldExpr constructs the JSONB expression used by ordinary index keys.
+func IndexFieldExpr(field string) string {
+	parts := strings.Split(field, ".")
+	for i, part := range parts {
+		parts[i] = quoteString(part)
+	}
+	return DefaultColumn + "->" + strings.Join(parts, " -> ")
+}
+
 func (r *Registry) indexCreateSQL(dbName, tableName string, index IndexInfo) string {
 	q := "CREATE "
 
@@ -1007,19 +1016,11 @@ func (r *Registry) indexCreateSQL(dbName, tableName string, index IndexInfo) str
 
 	for i, key := range index.Key {
 		if key.Hashed {
-			columns[i] = hashedIndexExpr(dbName, key.Field, index.Key)
+			columns[i] = HashedIndexExpr(dbName, key.Field, index.Key)
 			continue
 		}
 		// if the field is nested (e.g. foo.bar), it needs to be translated to the correct json path (foo -> bar)
-		fs := strings.Split(key.Field, ".")
-		transformedParts := make([]string, len(fs))
-
-		for j, f := range fs {
-			// It's important to sanitize field.Field data here, as it's a user-provided value.
-			transformedParts[j] = quoteString(f)
-		}
-
-		columns[i] = "(" + r.indexExpression(DefaultColumn+"->"+strings.Join(transformedParts, " -> ")) + ")"
+		columns[i] = "(" + r.indexExpression(IndexFieldExpr(key.Field)) + ")"
 		if key.Descending {
 			columns[i] += " DESC"
 		}

@@ -594,11 +594,11 @@ such as `{ "tenant": 1, "account.id": "hashed" }`. Hashed indexes must be
 non-unique, and no indexed path may traverse or end in an array. Sparse or
 partial definitions, custom collation, and automatic expiration remain
 unsupported. PostgreSQL requires permission to create functions in the collection's
-schema, and hashed equality query planning remains open there. On SQLite,
-eligible scalar equality and small scalar `$in` filters can use
-the index. Preceding compound keys support direct equality, `$eq`, and small
-`$in` filters on safely serialized strings, ObjectIDs, booleans, finite
-numbers, or null. A null
+schema. Both backends can use the indexes for eligible scalar equality and
+small scalar `$in` filters. Preceding compound keys support direct equality,
+`$eq`, and small `$in` filters on strings, ObjectIDs, booleans, or null.
+SQLite also supports finite numeric prefixes and restricts string prefixes
+to values with matching JSON serialization. A null
 prefix also matches a missing field. The BSON filter checks candidates for
 collisions before returning results.
 
