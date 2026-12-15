@@ -248,6 +248,30 @@ const (
 	// ErrSortDuplicatePath indicates a repeated sort path.
 	ErrSortDuplicatePath = ErrorCode(7472500) // Location7472500
 
+	// ErrSortArraySpecType indicates a non-object specification in $sortArray.
+	ErrSortArraySpecType = ErrorCode(2942500) // Location2942500
+
+	// ErrSortArrayUnknownOption indicates an unrecognized option in $sortArray.
+	ErrSortArrayUnknownOption = ErrorCode(2942501) // Location2942501
+
+	// ErrSortArrayMissingInput indicates a missing input operand in $sortArray.
+	ErrSortArrayMissingInput = ErrorCode(2942502) // Location2942502
+
+	// ErrSortArrayMissingSortBy indicates a missing sort pattern in $sortArray.
+	ErrSortArrayMissingSortBy = ErrorCode(2942503) // Location2942503
+
+	// ErrSortArrayInputType indicates a non-array input value in $sortArray.
+	ErrSortArrayInputType = ErrorCode(2942504) // Location2942504
+
+	// ErrSortArrayInvalidPattern indicates an invalid field sort pattern in $sortArray.
+	ErrSortArrayInvalidPattern = ErrorCode(2942505) // Location2942505
+
+	// ErrSortArrayDirection indicates an invalid whole-element direction in $sortArray.
+	ErrSortArrayDirection = ErrorCode(2942506) // Location2942506
+
+	// ErrSortArrayPatternType indicates an unsupported sort pattern type in $sortArray.
+	ErrSortArrayPatternType = ErrorCode(2942507) // Location2942507
+
 	// ErrSortBadValue indicates bad value in sort input.
 	ErrSortBadValue = ErrorCode(15974) // Location15974
 

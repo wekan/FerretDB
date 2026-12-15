@@ -21,6 +21,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
 
@@ -734,4 +735,62 @@ func TestAggregateSetIsSubsetEvaluation(t *testing.T) {
 			require.Equal(t, tc.value, rows[0]["subset"])
 		})
 	}
+}
+
+func TestAggregateSortArrayValidation(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.M{"_id": 1})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name string
+		spec any
+		id   int
+		code int32
+	}{
+		{"NonObject", bson.A{1}, 0, 2942500},
+		{"UnknownArgument", bson.M{"input": "$values", "sortBy": 1, "extra": 1}, 0, 2942501},
+		{"MissingInput", bson.M{"sortBy": 1}, 0, 2942502},
+		{"MissingSortBy", bson.M{"input": "$values"}, 0, 2942503},
+		{"RuntimeNonArrayInput", bson.M{"input": 1, "sortBy": 1}, 1, 2942504},
+		{"ConstantInputWithNoRows", bson.M{"input": 1, "sortBy": 1}, 0, 0},
+		{"EmptySortPattern", bson.M{"input": nil, "sortBy": bson.D{}}, 0, 2942505},
+		{"EmptySortField", bson.M{"input": "$values", "sortBy": bson.M{"": 1}}, 0, 2942505},
+		{"EmptyPathComponent", bson.M{"input": "$values", "sortBy": bson.M{"a..b": 1}}, 0, 2942505},
+		{"InvalidFieldDirection", bson.M{"input": "$values", "sortBy": bson.M{"a": 0}}, 0, 2942505},
+		{"InvalidWholeDirection", bson.M{"input": "$values", "sortBy": 0}, 0, 2942506},
+		{"InvalidSortType", bson.M{"input": "$values", "sortBy": "$$unknown"}, 0, 2942507},
+		{"FoldedInputError", bson.M{"input": bson.M{"$divide": bson.A{1, 0}}, "sortBy": 1}, 0, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cursor, err := collection.Aggregate(ctx, bson.A{
+				bson.M{"$match": bson.M{"_id": tc.id}},
+				bson.M{"$project": bson.M{"result": bson.M{"$sortArray": tc.spec}}},
+			})
+			if tc.code == 0 {
+				require.NoError(t, err)
+				var rows []bson.M
+				require.NoError(t, cursor.All(ctx, &rows))
+				require.Empty(t, rows)
+				return
+			}
+			var cmdErr mongo.CommandError
+			require.ErrorAs(t, err, &cmdErr)
+			require.Equal(t, tc.code, cmdErr.Code)
+		})
+	}
+
+	descending, err := primitive.ParseDecimal128("-1.0")
+	require.NoError(t, err)
+	cursor, err := collection.Aggregate(ctx, bson.A{
+		bson.M{"$project": bson.M{
+			"_id":    0,
+			"result": bson.M{"$sortArray": bson.M{"input": bson.A{1, 3, 2}, "sortBy": descending}},
+		}},
+	})
+	require.NoError(t, err)
+	var rows []bson.M
+	require.NoError(t, cursor.All(ctx, &rows))
+	require.Equal(t, []bson.M{{"result": bson.A{int32(3), int32(2), int32(1)}}}, rows)
 }

@@ -546,7 +546,7 @@ before any document matches.
 | `$sinh`                   | ✅     | Supports Decimal128 inputs and returns Decimal128 for them. The last digit can differ from MongoDB. |
 | `$size`                   | ✅     | Supported |
 | `$slice`                  | ✅     | Supported |
-| `$sortArray`              | ✅     | Supported |
+| `$sortArray`              | ✅     | Supported Literal sort patterns are validated before execution and accept numeric directions including Decimal128. |
 | `$split`                  | ✅     | Constant operands are evaluated before reading documents. |
 | `$sqrt`                   | ✅     | Returns the square root. Negative values raise an error. NaN propagates. Preserves Decimal128 results for decimal inputs. |
 | `$stdDevPop`              | ✅     | Supports a single array expression or a list of scalar expressions. Nonnumeric values are ignored. Includes Decimal128 inputs using double arithmetic. Removable windows return null when a non-finite value is present. Left-unbounded windows use the group accumulator. A single finite number yields an int zero in removable windows and a double zero in left-unbounded windows. |

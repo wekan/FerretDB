@@ -121,7 +121,7 @@ func NewOperator(doc *types.Document) (Operator, error) {
 
 	// These operators consume the raw operand, including arrays.
 	switch operator {
-	case "$literal", "$const", "$rand", "$replaceOne", "$replaceAll", "$trim", "$ltrim", "$rtrim", "$zip", "$getField", "$setField", "$unsetField":
+	case "$literal", "$const", "$rand", "$replaceOne", "$replaceAll", "$trim", "$ltrim", "$rtrim", "$zip", "$getField", "$setField", "$unsetField", "$sortArray":
 		return newOperator(expr)
 	}
 

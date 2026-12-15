@@ -135,6 +135,17 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 	case "$rand":
 		_, err := NewOperator(value)
 		return value, false, err
+	case "$sortArray":
+		op, err := NewOperator(value)
+		if err != nil {
+			return nil, false, err
+		}
+		spec := op.(*sortArray)
+		input, _, err := foldConstantValue(spec.input)
+		if err != nil {
+			return nil, false, err
+		}
+		return sortArrayExpression(input, spec.pattern), false, nil
 	case "$setEquals":
 		op, err := NewOperator(value)
 		if err != nil {

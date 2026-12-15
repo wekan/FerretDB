@@ -234,6 +234,18 @@ func replaceConstantReferences(expr any, variables, input *types.Document, defer
 				return nil, err
 			}
 		}
+		if value.Len() == 1 && value.Has("$sortArray") {
+			op, err := NewOperator(value)
+			if err != nil {
+				return nil, err
+			}
+			spec := op.(*sortArray)
+			bound, err := replaceConstantReferences(spec.input, variables, input, deferred, constant)
+			if err != nil {
+				return nil, err
+			}
+			return sortArrayExpression(bound, spec.pattern), nil
+		}
 		if value.Len() == 1 && value.Has("$rand") {
 			_, err := NewOperator(value)
 			return value, err

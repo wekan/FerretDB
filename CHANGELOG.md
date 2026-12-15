@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Validate literal `$sortArray` patterns before reading documents. Match
+  MongoDB's option and operand error codes, accept Decimal128 directions, and
+  preserve runtime input validation while folding expressions inside the input.
+
 - Validate unused sort patterns in value-only `$fill` without executing
   them. Match MongoDB 8.3 sort syntax, including metadata sorts, numeric
   directions, and duplicate path rejection. Verify the difference from
