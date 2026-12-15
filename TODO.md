@@ -68,7 +68,8 @@ newest push, and the platforms each test image publishes from its registry.
   Verify on live backends and against MongoDB.
 - **Native change stream parity:** SQLite and PostgreSQL support collection-level
   and database-wide document mutation streams with filtering and durable
-  resumption, including collection watches opened before creation.
+  resumption, including collection watches opened before creation or a rename
+  into the watched namespace.
   Database streams also record collection creation, same-database rename, and
   drop, along with index creation and removal. Both backends preserve terminal
   events across database drops. Cursor replies report their latest scanned

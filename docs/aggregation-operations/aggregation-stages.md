@@ -401,6 +401,10 @@ mutation. A `createIndexes` event lists the indexes created by the batch in
 index. Failed index operations and requests that leave all indexes unchanged
 produce no index event.
 
+A collection watch opened before its namespace exists receives `rename` and
+`invalidate` if a collection is renamed into that namespace. Use
+`startAfter` with the invalidate token to watch the renamed collection.
+
 A same-database rename with `dropTarget: true` emits one database-level
 `rename` event. An expanded watch reports the replaced collection UUID
 in `operationDescription.dropTarget`. The source and target collection

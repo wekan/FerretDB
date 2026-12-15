@@ -996,7 +996,12 @@ func (r *Registry) CollectionRename(ctx context.Context, dbName, oldCollectionNa
 			return err
 		}
 		if id != "" && target == nil {
-			if _, err := tx.ExecContext(ctx, "DROP TABLE "+journalTable(id)); err != nil {
+			pending := &Collection{Name: newCollectionName, Settings: Settings{JournalID: id}}
+			if _, err := retireCollectionJournal(ctx, tx, dbName, pending, change); err != nil {
+				return err
+			}
+			id, err = takeCollectionJournal(ctx, tx, newCollectionName)
+			if err != nil {
 				return err
 			}
 		}
@@ -1013,7 +1018,7 @@ func (r *Registry) CollectionRename(ctx context.Context, dbName, oldCollectionNa
 			}
 			c.Settings.JournalID = uuid.NewString()
 		}
-		if id != "" && target != nil {
+		if id != "" {
 			c.Settings.JournalID = id
 			if err := installChangeTriggers(ctx, tx, c.TableName, id, changeJournalMaxEvents, changeJournalMaxBytes, false); err != nil {
 				return err

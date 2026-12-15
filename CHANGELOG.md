@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Preserve change streams opened on absent rename destinations on SQLite and PostgreSQL.
+  They receive the rename and invalidate events and can restart with `startAfter`.
+
 - Match MongoDB rename replacement events on SQLite and PostgreSQL.
   Report the replaced collection UUID in expanded events and emit a
   single database-level rename. Both collection watches receive the

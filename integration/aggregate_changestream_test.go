@@ -1597,6 +1597,54 @@ func TestAggregateChangeStreamRenameDropTarget(t *testing.T) {
 	require.Equal(t, bson.M{"_id": "after"}, next(restarted, "insert")["fullDocument"])
 }
 
+func TestAggregateChangeStreamRenameIntoAbsentTarget(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires SQLite or PostgreSQL collection change streams")
+	}
+	ctx, source := setup.Setup(t)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	db := source.Database()
+	target := db.Collection("replacement")
+	_, err := source.InsertOne(ctx, bson.D{{"_id", "source"}})
+	require.NoError(t, err)
+
+	open := func(coll *mongo.Collection, opts *options.ChangeStreamOptions) *mongo.ChangeStream {
+		t.Helper()
+		stream, err := coll.Watch(ctx, mongo.Pipeline{}, opts.SetBatchSize(1).SetMaxAwaitTime(60*time.Millisecond))
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = stream.Close(ctx) })
+		return stream
+	}
+	next := func(stream *mongo.ChangeStream, op string) bson.M {
+		t.Helper()
+		require.True(t, stream.Next(ctx), "change stream error: %v", stream.Err())
+		var event bson.M
+		require.NoError(t, stream.Decode(&event))
+		require.Equal(t, op, event["operationType"])
+		return event
+	}
+	sourceWatch := open(source, options.ChangeStream())
+	targetWatch := open(target, options.ChangeStream())
+	require.NoError(t, db.Client().Database("admin").RunCommand(ctx, bson.D{
+		{"renameCollection", db.Name() + "." + source.Name()},
+		{"to", db.Name() + "." + target.Name()},
+	}).Err())
+
+	next(sourceWatch, "rename")
+	next(sourceWatch, "invalidate")
+	targetRename := next(targetWatch, "rename")
+	require.Equal(t, bson.M{"db": db.Name(), "coll": source.Name()}, targetRename["ns"])
+	require.Equal(t, bson.M{"db": db.Name(), "coll": target.Name()}, targetRename["to"])
+	next(targetWatch, "invalidate")
+	token := append(bson.Raw(nil), targetWatch.ResumeToken()...)
+	restarted := open(target, options.ChangeStream().SetStartAfter(token))
+	_, err = target.InsertOne(ctx, bson.D{{"_id", "after"}})
+	require.NoError(t, err)
+	require.Equal(t, bson.M{"_id": "after"}, next(restarted, "insert")["fullDocument"])
+}
+
 func TestAggregateChangeStreamRenameDropTargetExpanded(t *testing.T) {
 	t.Parallel()
 	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
