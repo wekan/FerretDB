@@ -514,7 +514,7 @@ func BindForeignDocuments(ctx context.Context, pipeline []aggregations.Stage, st
 			}
 		case *facet:
 			for _, field := range s.fields {
-				if err := BindForeignDocuments(ctx, field.stages, s.branchExecutionStats(stat, field), canPushdown, open); err != nil {
+				if err := BindForeignDocuments(ctx, field.stages, field.executionStats(stat), canPushdown, open); err != nil {
 					return err
 				}
 			}
@@ -666,7 +666,7 @@ func (p *foreignPipeline) bindForeignChildren(ctx context.Context, open foreignC
 			child.union.bindUnionReader(open, canPushdown)
 		case child.facet != nil:
 			for _, field := range child.facet.fields {
-				branch := child.facet.branchExecutionStats(childStat, field)
+				branch := field.executionStats(childStat)
 				if err := field.scoped.bindForeignChildren(ctx, open, canPushdown, branch); err != nil {
 					return err
 				}

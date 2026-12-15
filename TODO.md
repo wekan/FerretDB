@@ -153,8 +153,7 @@ newest push, and the platforms each test image publishes from its registry.
   transactions. Cover commit, abort, isolation, retries and failure recovery
   on the storage backends.
 - **Search fusion stages:** extend `$rankFusion` and `$scoreFusion` for
-  full-text search branches, disk spilling, and execution statistics for
-  individual input pipelines.
+  full-text search branches and disk spilling.
 - **Indexed vector search:** PostgreSQL supports filtered and unfiltered HNSW queries
   through pgvector and ordinary prefilter pushdown on supported fields.
   Extend native ANN to other backends. Evaluate MariaDB Vector and

@@ -2056,3 +2056,98 @@ func TestIndexCollationKeyRestrictions(t *testing.T) {
 		})
 	}
 }
+
+// TestExplainFusionExecutionStats covers the named branches in FerretDB's native fusion plan.
+func TestExplainFusionExecutionStats(t *testing.T) {
+	t.Parallel()
+	if setup.IsMongoDB(t) {
+		t.Skip("requires the local fusion and vector search implementations")
+	}
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertMany(ctx, []any{
+		bson.D{{"_id", 1}, {"n", 1}, {"embedding", bson.A{1, 0}}},
+		bson.D{{"_id", 2}, {"n", 2}, {"embedding", bson.A{0, 1}}},
+		bson.D{{"_id", 3}, {"n", 3}, {"embedding", bson.A{-1, 0}}},
+	})
+	require.NoError(t, err)
+
+	sort := bson.D{{"$sort", bson.D{{"n", -1}}}}
+	limit := bson.D{{"$limit", 2}}
+	score := bson.D{{"$score", bson.D{{"score", "$n"}}}}
+	noMatch := bson.D{{"$match", bson.D{{"_id", -1}}}}
+	vector := bson.D{{"$vectorSearch", bson.D{
+		{"path", "embedding"}, {"queryVector", bson.A{1, 0}}, {"exact", true}, {"limit", 2},
+	}}}
+
+	explain := func(t *testing.T, pipeline bson.A, verbosity string) bson.M {
+		t.Helper()
+		command := bson.D{{"aggregate", collection.Name()}, {"pipeline", pipeline}, {"cursor", bson.D{}}}
+		var response bson.M
+		err := collection.Database().RunCommand(ctx, bson.D{{"explain", command}, {"verbosity", verbosity}}).Decode(&response)
+		require.NoError(t, err)
+		return response
+	}
+	assertBranch := func(t *testing.T, branch bson.A, expected bson.D) {
+		t.Helper()
+		require.Len(t, branch, len(expected))
+		for i, stage := range branch {
+			stat := stage.(bson.M)
+			require.Contains(t, stat, expected[i].Key)
+			require.EqualValues(t, expected[i].Value, stat["nReturned"])
+			require.GreaterOrEqual(t, stat["executionTimeMillisEstimate"], int64(0))
+		}
+	}
+
+	for _, name := range []string{"$rankFusion", "$scoreFusion"} {
+		t.Run(name, func(t *testing.T) {
+			recent, empty := bson.A{sort, limit}, bson.A{noMatch, sort}
+			expectedRecent := bson.D{{"$sort", 2}, {"$limit", 2}}
+			expectedEmpty := bson.D{{"$match", 0}, {"$sort", 0}}
+			if name == "$scoreFusion" {
+				recent = append(bson.A{score}, recent...)
+				empty = bson.A{noMatch, score}
+				expectedRecent = append(bson.D{{"$score", 3}}, expectedRecent...)
+				expectedEmpty = bson.D{{"$match", 0}, {"$score", 0}}
+			}
+
+			input := bson.D{{"pipelines", bson.D{
+				{"near", bson.A{vector}}, {"recent", recent}, {"empty", empty},
+			}}}
+			if name == "$scoreFusion" {
+				input = append(input, bson.E{Key: "normalization", Value: "none"})
+			}
+			fusion := bson.D{{name, bson.D{{"input", input}}}}
+
+			assertFusion := func(t *testing.T, stage bson.M, returned int64) {
+				t.Helper()
+				require.EqualValues(t, returned, stage["nReturned"])
+				require.GreaterOrEqual(t, stage["executionTimeMillisEstimate"], int64(0))
+				spec := stage[name].(bson.M)
+				pipelines := spec["input"].(bson.M)["pipelines"].(bson.M)
+				require.Len(t, pipelines, 3)
+				assertBranch(t, pipelines["near"].(bson.A), bson.D{{"$vectorSearch", 2}})
+				assertBranch(t, pipelines["recent"].(bson.A), expectedRecent)
+				assertBranch(t, pipelines["empty"].(bson.A), expectedEmpty)
+			}
+
+			for _, verbosity := range []string{"executionStats", "allPlansExecution"} {
+				response := explain(t, bson.A{fusion}, verbosity)
+				stages := response["stages"].(bson.A)
+				require.Len(t, stages, 1)
+				assertFusion(t, stages[0].(bson.M), 3)
+			}
+
+			response := explain(t, bson.A{noMatch, bson.D{{"$unionWith", bson.D{
+				{"coll", collection.Name()}, {"pipeline", bson.A{fusion}},
+			}}}, bson.D{{"$limit", 1}}}, "executionStats")
+			stages := response["stages"].(bson.A)
+			require.Len(t, stages, 3)
+			union := stages[1].(bson.M)["$unionWith"].(bson.M)["pipeline"].(bson.A)
+			require.Len(t, union, 1)
+			assertFusion(t, union[0].(bson.M), 1)
+
+			planner := explain(t, bson.A{fusion}, "queryPlanner")
+			require.NotContains(t, planner, "executionStats")
+		})
+	}
+}

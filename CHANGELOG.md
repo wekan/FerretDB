@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Report execution statistics for each named input pipeline in
+  `$rankFusion` and `$scoreFusion` explain results.
+
 - Add `$scoreFusion` for combining scored selection pipelines using weighted
   averages or a custom expression, with normalization and score details.
 

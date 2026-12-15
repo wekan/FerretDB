@@ -782,11 +782,15 @@ func aggregateStageReport(pipeline *types.Array, stats []aggregations.StageExecu
 	report := types.MakeArray(len(stats))
 	for i, stat := range stats {
 		spec := must.NotFail(pipeline.Get(i)).(*types.Document).DeepCopy()
-		if stat.FacetBranches != nil {
-			branches := must.NotFail(spec.Get("$facet")).(*types.Document)
+		if stat.NamedBranches != nil {
+			branches := must.NotFail(spec.Get(spec.Command())).(*types.Document)
+			if spec.Has("$rankFusion") || spec.Has("$scoreFusion") {
+				input := must.NotFail(branches.Get("input")).(*types.Document)
+				branches = must.NotFail(input.Get("pipelines")).(*types.Document)
+			}
 			for _, name := range branches.Keys() {
 				branch := must.NotFail(branches.Get(name)).(*types.Array)
-				branches.Set(name, aggregateStageReport(branch, stat.FacetBranches[name], vars))
+				branches.Set(name, aggregateStageReport(branch, stat.NamedBranches[name], vars))
 			}
 		}
 		if stat.Pipeline != nil && (!spec.Has("$unionWith") || stat.UnionInvocations != 0) {

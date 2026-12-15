@@ -304,6 +304,16 @@ normalized scores by branch name, such as
 weights inside that expression. FerretDB currently buffers the source
 and the branch results in memory.
 
+### Inspect fusion pipelines with explain
+
+Run the aggregation with `db.items.explain("executionStats").aggregate(pipeline)`
+to see the work done by each input branch. FerretDB reports
+`nReturned` and `executionTimeMillisEstimate` beside each submitted stage
+under the fusion stage's `input.pipelines` field. The fusion stage's own
+`nReturned` measures how many fused results the next stage consumed.
+Use the branch counters to see how much work ran before a downstream
+`$limit`.
+
 ## Tenant-scoped search in Meteor 3
 
 For a shared collection on a FerretDB storage backend, store a `tenantId` on

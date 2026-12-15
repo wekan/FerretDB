@@ -50,7 +50,24 @@ type StageExecutionStats struct {
 	Returned         int64
 	Elapsed          time.Duration
 	Pipeline         []StageExecutionStats
-	FacetBranches    map[string][]StageExecutionStats
+	NamedBranches    map[string][]StageExecutionStats
+}
+
+// NamedBranch returns the counters for one submitted branch, shared between
+// source binding and all executions of that branch.
+func (s *StageExecutionStats) NamedBranch(name string, stageCount int) []StageExecutionStats {
+	if s == nil {
+		return nil
+	}
+	if s.NamedBranches == nil {
+		s.NamedBranches = make(map[string][]StageExecutionStats)
+	}
+	branch, ok := s.NamedBranches[name]
+	if !ok {
+		branch = make([]StageExecutionStats, stageCount)
+		s.NamedBranches[name] = branch
+	}
+	return branch
 }
 
 // ProcessPipelineWithStats executes the pipeline and optionally measures each stage.

@@ -150,24 +150,13 @@ func parseFacet(stage *types.Document, compile func(string, []any) (facetField, 
 	}, nil
 }
 
-// branchExecutionStats shares counters between source binding and branch execution.
-func (f *facet) branchExecutionStats(stats *aggregations.StageExecutionStats, field facetField) []aggregations.StageExecutionStats {
-	if stats == nil {
-		return nil
+// executionStats shares counters between source binding and branch execution.
+func (f facetField) executionStats(stats *aggregations.StageExecutionStats) []aggregations.StageExecutionStats {
+	size := len(f.stages)
+	if f.scoped != nil {
+		size = len(f.scoped.pipeline)
 	}
-	if stats.FacetBranches == nil {
-		stats.FacetBranches = make(map[string][]aggregations.StageExecutionStats, len(f.fields))
-	}
-	branch := stats.FacetBranches[field.name]
-	if branch == nil {
-		size := len(field.stages)
-		if field.scoped != nil {
-			size = len(field.scoped.pipeline)
-		}
-		branch = make([]aggregations.StageExecutionStats, size)
-		stats.FacetBranches[field.name] = branch
-	}
-	return branch
+	return stats.NamedBranch(f.name, size)
 }
 
 // Process implements Stage interface.
@@ -200,7 +189,7 @@ func (f *facet) ProcessWithStats(ctx context.Context, iter types.DocumentsIterat
 		var subIter types.DocumentsIterator = iterator.Values(iterator.ForSlice(input))
 		closer.Add(subIter)
 
-		branchStats := f.branchExecutionStats(stats, field)
+		branchStats := field.executionStats(stats)
 		if field.scoped == nil {
 			subIter, err = aggregations.ProcessPipelineWithStats(ctx, subIter, closer, field.stages, branchStats)
 		} else {

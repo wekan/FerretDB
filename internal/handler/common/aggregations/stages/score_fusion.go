@@ -189,13 +189,20 @@ func parseScoreCombination(spec *types.Document) (*types.Document, any, error) {
 }
 
 func (f *scoreFusion) Process(ctx context.Context, input types.DocumentsIterator, closer *iterator.MultiCloser) (types.DocumentsIterator, error) {
+	return f.ProcessWithStats(ctx, input, closer, nil)
+}
+
+// ProcessWithStats measures each submitted fusion branch when explaining.
+func (f *scoreFusion) ProcessWithStats(
+	ctx context.Context, input types.DocumentsIterator, closer *iterator.MultiCloser, stats *aggregations.StageExecutionStats,
+) (types.DocumentsIterator, error) {
 	source, err := iterator.ConsumeValues(iterator.WithContext(ctx, input))
 	if err != nil {
 		return nil, err
 	}
 	var hits []fusionHit
 	for i, branch := range f.branches {
-		hits, err = f.collect(ctx, source, hits, branch, i)
+		hits, err = f.collect(ctx, source, hits, branch, i, stats.NamedBranch(branch.name, len(branch.pipeline)))
 		if err != nil {
 			return nil, err
 		}
@@ -203,11 +210,11 @@ func (f *scoreFusion) Process(ctx context.Context, input types.DocumentsIterator
 	return mergeFusionHits(ctx, hits, closer, f.combine)
 }
 
-func (f *scoreFusion) collect(ctx context.Context, source []*types.Document, hits []fusionHit, branch fusionBranch, index int) ([]fusionHit, error) {
+func (f *scoreFusion) collect(ctx context.Context, source []*types.Document, hits []fusionHit, branch fusionBranch, index int, stats []aggregations.StageExecutionStats) ([]fusionHit, error) {
 	input := iterator.Values(iterator.ForSlice(source))
 	closer := iterator.NewMultiCloser(input)
 	defer closer.Close()
-	output, err := aggregations.ProcessPipeline(ctx, input, closer, branch.pipeline)
+	output, err := aggregations.ProcessPipelineWithStats(ctx, input, closer, branch.pipeline, stats)
 	if err != nil {
 		return nil, err
 	}

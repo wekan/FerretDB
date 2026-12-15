@@ -233,13 +233,20 @@ type fusionHit struct {
 }
 
 func (f *rankFusion) Process(ctx context.Context, input types.DocumentsIterator, closer *iterator.MultiCloser) (types.DocumentsIterator, error) {
+	return f.ProcessWithStats(ctx, input, closer, nil)
+}
+
+// ProcessWithStats measures each submitted fusion branch when explaining.
+func (f *rankFusion) ProcessWithStats(
+	ctx context.Context, input types.DocumentsIterator, closer *iterator.MultiCloser, stats *aggregations.StageExecutionStats,
+) (types.DocumentsIterator, error) {
 	source, err := iterator.ConsumeValues(iterator.WithContext(ctx, input))
 	if err != nil {
 		return nil, err
 	}
 	var hits []fusionHit
 	for i, branch := range f.branches {
-		hits, err = branch.collect(ctx, source, hits, i)
+		hits, err = branch.collect(ctx, source, hits, i, stats.NamedBranch(branch.name, len(branch.pipeline)))
 		if err != nil {
 			return nil, err
 		}
@@ -283,11 +290,11 @@ func mergeFusionHits(ctx context.Context, hits []fusionHit, closer *iterator.Mul
 	return result, nil
 }
 
-func (b fusionBranch) collect(ctx context.Context, source []*types.Document, hits []fusionHit, index int) ([]fusionHit, error) {
+func (b fusionBranch) collect(ctx context.Context, source []*types.Document, hits []fusionHit, index int, stats []aggregations.StageExecutionStats) ([]fusionHit, error) {
 	input := iterator.Values(iterator.ForSlice(source))
 	closer := iterator.NewMultiCloser(input)
 	defer closer.Close()
-	output, err := aggregations.ProcessPipeline(ctx, input, closer, b.pipeline)
+	output, err := aggregations.ProcessPipelineWithStats(ctx, input, closer, b.pipeline, stats)
 	if err != nil {
 		return nil, err
 	}
