@@ -21,6 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
+	"go.mongodb.org/mongo-driver/mongo"
 
 	"github.com/FerretDB/FerretDB/integration/setup"
 )
@@ -279,4 +280,58 @@ func TestAggregateExprConvert(t *testing.T) {
 			})
 		}
 	})
+}
+
+// TestAggregateGetField verifies literal keys, computed names, and missing values.
+func TestAggregateGetField(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.D{
+		{"_id", "doc"}, {"key", "a.b"}, {"nullValue", nil},
+		{"obj", bson.D{{"null", nil}}},
+	})
+	require.NoError(t, err)
+
+	get := func(field, input any) bson.D {
+		return bson.D{{"$getField", bson.D{{"field", field}, {"input", input}}}}
+	}
+	for _, tc := range []struct {
+		name string
+		expr bson.D
+		want bson.D
+		code int32
+	}{
+		{name: "Computed", expr: get("$key", bson.D{{"$literal", bson.D{{"a.b", "dotted"}}}}), want: bson.D{{"r", "dotted"}}},
+		{name: "Dollar", expr: get(bson.D{{"$literal", "$price"}}, bson.D{{"$literal", bson.D{{"$price", "dollar"}}}}), want: bson.D{{"r", "dollar"}}},
+		{name: "MissingKey", expr: get("absent", "$obj"), want: bson.D{}},
+		{name: "MissingInput", expr: get("absent", "$absent"), want: bson.D{}},
+		{name: "ScalarInput", expr: get("absent", "$key"), want: bson.D{}},
+		{name: "NullInput", expr: get("absent", "$nullValue"), want: bson.D{{"r", nil}}},
+		{name: "NullKey", expr: get("null", "$obj"), want: bson.D{{"r", nil}}},
+		{name: "MissingType", expr: bson.D{{"$type", get("absent", "$obj")}}, want: bson.D{{"r", "missing"}}},
+		{name: "MissingName", expr: get("$absent", "$obj"), code: 3041704},
+		{name: "NoInputOption", expr: bson.D{{"$getField", bson.D{{"field", "key"}}}}, code: 3041703},
+		{name: "NoFieldOption", expr: bson.D{{"$getField", bson.D{{"input", "$obj"}}}}, code: 3041702},
+		{name: "UnknownOption", expr: bson.D{{"$getField", bson.D{{"other", 1}}}}, code: 3041701},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			cursor, err := collection.Aggregate(ctx, bson.A{
+				bson.D{{"$project", bson.D{{"_id", false}, {"r", tc.expr}}}},
+			})
+			var res []bson.D
+			if err == nil {
+				defer cursor.Close(ctx)
+				err = cursor.All(ctx, &res)
+			}
+			if tc.code != 0 {
+				var cmdErr mongo.CommandError
+				require.ErrorAs(t, err, &cmdErr)
+				require.Equal(t, tc.code, cmdErr.Code)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, []bson.D{tc.want}, res)
+		})
+	}
 }

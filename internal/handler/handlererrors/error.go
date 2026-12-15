@@ -412,6 +412,18 @@ const (
 	// ErrEmptyProject indicates that projection specification must have at least one field.
 	ErrEmptyProject = ErrorCode(51272) // Location51272
 
+	// ErrGetFieldUnknownOption indicates an unknown option was specified.
+	ErrGetFieldUnknownOption = ErrorCode(3041701) // Location3041701
+
+	// ErrGetFieldMissingField indicates the field expression is required.
+	ErrGetFieldMissingField = ErrorCode(3041702) // Location3041702
+
+	// ErrGetFieldMissingInput indicates the input expression is required.
+	ErrGetFieldMissingInput = ErrorCode(3041703) // Location3041703
+
+	// ErrGetFieldNameType indicates the field expression did not produce a string.
+	ErrGetFieldNameType = ErrorCode(3041704) // Location3041704
+
 	// ErrDuplicateField indicates duplicate field is specified.
 	ErrDuplicateField = ErrorCode(4822819) // Location4822819
 

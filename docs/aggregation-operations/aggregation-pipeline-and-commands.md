@@ -176,6 +176,23 @@ db.samples.aggregate([
 ])
 ```
 
+`$getField` accepts a computed string as its field name. It looks up the
+resulting key directly, so a period in the name is part of the key. Use
+`$literal` for names beginning with a dollar sign. The shorthand uses the
+current document. The option document requires both `field` and `input`.
+
+```js
+db.samples.aggregate([
+  { $project: {
+    selected: { $getField: { field: '$selectedKey', input: '$measurements' } }
+  } }
+])
+```
+
+As in MongoDB 8.0.40, a missing key, missing input, or scalar input gives a
+missing result. An explicit null input gives BSON null. A projection omits a
+missing result, and `$type` reports it as `"missing"`.
+
 In an aggregation pipeline, `$$NOW` is set once for the command.
 Stages such as `$match`, `$project`, and `$addFields` see the same value,
 as do nested `$lookup`, `$unionWith`, and `$facet` pipelines. Later

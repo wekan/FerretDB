@@ -6,6 +6,11 @@
 
 ### Fixed
 
+- **Match MongoDB 8.0's `$getField` lookup behavior.** Evaluate computed
+  field names, validate the option document, and preserve the distinction
+  between missing results and null.
+  by @xet7. Thanks to xet7.
+
 - **Match MongoDB's `$zip` option validation and default expressions.**
   Invalid specifications produce errors before reading documents. Inputs
   are evaluated in order, and padding defaults can refer to fields or

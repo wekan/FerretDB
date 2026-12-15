@@ -475,7 +475,7 @@ before any document matches.
 | `$firstN`                 | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1467) |
 | `$floor`                  | ✅     | Rounds down. Integer inputs retain their original value and BSON type. |
 | `$function`               | ✅     | Supported |
-| `$getField`               | ✅     | Supported |
+| `$getField`               | ✅     | Supports computed field names and preserves missing results in projections and `$type`. |
 | `$gt`                     | ✅     | Supported |
 | `$gte`                    | ✅     | Supported |
 | `$hour`                   | ✅     | Supported |

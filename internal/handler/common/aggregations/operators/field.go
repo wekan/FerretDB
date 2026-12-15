@@ -16,10 +16,12 @@ package operators
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
 	"github.com/FerretDB/FerretDB/internal/types"
+	"github.com/FerretDB/FerretDB/internal/util/must"
 )
 
 // fieldName resolves the `field` argument of the field operators into a string.
@@ -48,56 +50,37 @@ func fieldName(name string, field any, doc *types.Document) (string, error) {
 	return s, nil
 }
 
-// getField represents `$getField` operator.
+// getField resolves a field name and reads the corresponding exact key.
 type getField struct {
 	field any
 	input any
-	// hasInput reports whether an explicit `input` was provided; otherwise the
-	// current (root) document is used.
-	hasInput bool
 }
 
-// newGetField returns `$getField` operator.
-//
-// It accepts either the shorthand `{$getField: <string>}` or the full
-// `{$getField: {field: <string>, input?: <expr>}}` form. It returns the value of
-// `field` from `input` (defaulting to the current document), or null when absent.
+// newGetField accepts a shorthand expression or a document with field and input options.
 func newGetField(args ...any) (Operator, error) {
-	if len(args) != 1 {
-		return nil, newOperatorError(
-			ErrArgsInvalidLen,
-			"$getField",
-			fmt.Sprintf("Expression $getField takes exactly 1 arguments. %d were passed in.", len(args)),
-		)
-	}
-
 	spec, ok := args[0].(*types.Document)
-	if !ok {
-		// shorthand form: the argument is the field name itself.
-		return &getField{field: args[0]}, nil
+	if !ok || (spec.Len() > 0 && strings.HasPrefix(spec.Command(), "$")) {
+		return &getField{field: args[0], input: "$$CURRENT"}, nil
 	}
 
-	if !spec.Has("field") {
-		// a plain document without a `field` key is treated as a field name only
-		// when it is an operator expression; otherwise it is invalid.
-		if IsOperator(spec) {
-			return &getField{field: spec}, nil
+	op := new(getField)
+	for _, key := range spec.Keys() {
+		value := must.NotFail(spec.Get(key))
+		switch key {
+		case "field":
+			op.field = value
+		case "input":
+			op.input = value
+		default:
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrGetFieldUnknownOption,
+				fmt.Sprintf("$getField found an unknown argument: %s", key))
 		}
-
-		return nil, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrFailedToParse,
-			"$getField requires 'field' to be specified",
-			"$getField",
-		)
 	}
-
-	field, _ := spec.Get("field")
-
-	op := &getField{field: field}
-
-	if spec.Has("input") {
-		op.input, _ = spec.Get("input")
-		op.hasInput = true
+	if op.field == nil {
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrGetFieldMissingField, "$getField requires 'field' to be specified")
+	}
+	if op.input == nil {
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrGetFieldMissingInput, "$getField requires 'input' to be specified")
 	}
 
 	return op, nil
@@ -105,41 +88,34 @@ func newGetField(args ...any) (Operator, error) {
 
 // Process implements Operator interface.
 func (o *getField) Process(doc *types.Document) (any, error) {
-	name, err := fieldName("$getField", o.field, doc)
+	return missingAsNull(o.processPreservingMissing(doc))
+}
+
+// processPreservingMissing implements missingResultOperator.
+func (o *getField) processPreservingMissing(doc *types.Document) (any, error) {
+	field, err := EvaluateExpressionPreservingMissing(o.field, doc)
 	if err != nil {
 		return nil, err
 	}
-
-	input := doc
-
-	if o.hasInput {
-		v, err := evaluateExpression(o.input, doc)
-		if err != nil {
-			return nil, err
-		}
-
-		if isNullValue(v) {
-			return types.Null, nil
-		}
-
-		d, ok := v.(*types.Document)
-		if !ok {
-			return nil, handlererrors.NewCommandErrorMsgWithArgument(
-				handlererrors.ErrTypeMismatch,
-				fmt.Sprintf("$getField requires 'input' to evaluate to an object, but got %s", handlerparams.AliasFromType(v)),
-				"$getField",
-			)
-		}
-
-		input = d
+	name, ok := field.(string)
+	if !ok {
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrGetFieldNameType,
+			"$getField requires 'field' to evaluate to type String")
 	}
 
-	res, err := input.Get(name)
-	if err != nil {
-		// a missing field resolves to null.
+	value, err := EvaluateExpressionPreservingMissing(o.input, doc)
+	if err != nil || value == nil {
+		return nil, err
+	}
+	if isNullValue(value) {
 		return types.Null, nil
 	}
+	input, ok := value.(*types.Document)
+	if !ok {
+		return nil, nil
+	}
 
+	res, _ := input.Get(name)
 	return res, nil
 }
 
