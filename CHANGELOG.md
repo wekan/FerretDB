@@ -6,6 +6,12 @@
 
 ### Fixed 🐛
 
+- **Preserve double identity in updates and change streams.** Unchanged NaN
+  values no longer cause false updates. Changing a NaN payload or the sign
+  of a zero is a BSON value change. SJSON stores those bits alongside its
+  existing JSON values so they survive storage and change journal replay.
+  by @xet7. Thanks to xet7.
+
 - **Match MongoDB's compact change descriptions for update pipelines.**
   SQLite and PostgreSQL use BSON delta sizes to choose between nested
   changes, complete embedded values and `replace` events. Array deltas

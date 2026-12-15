@@ -200,7 +200,7 @@ func TestDocumentValidateData(t *testing.T) {
 				actual, ok := v.(float64)
 				assert.True(t, ok, "should be float64")
 				assert.Equal(t, float64(0), actual)
-				assert.False(t, math.Signbit(actual), "should be positive zero 0 but it was -0")
+				assert.True(t, math.Signbit(actual), "validation must preserve negative zero")
 			})
 		}
 	})

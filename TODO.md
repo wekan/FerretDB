@@ -34,7 +34,8 @@ newest push, and the platforms each test image publishes from its registry.
   include array selection
   with `$firstN`, `$lastN`, `$minN` and `$maxN`. Command-level `let` and
   per-update `c` are supported. Complete expression and change event parity
-  for pipeline updates. The local journals use BSON delta sizes to choose
+  for pipeline updates. Double identity preserves NaN payloads and signed
+  zero for new writes. The local journals use BSON delta sizes to choose
   between nested deltas, complete values, and replacement events.
   Extend atomic recording to the other backends and
   verify Meteor reconnects on supported hosted backends.

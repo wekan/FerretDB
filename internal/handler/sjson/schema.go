@@ -18,6 +18,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"math"
+	"strconv"
 	"time"
 
 	"github.com/AlekSi/pointer"
@@ -35,11 +37,12 @@ type schema struct {
 
 // elem describes an element of schema.
 type elem struct {
-	Type    elemType             `json:"t"`            // for each field
-	Schema  *schema              `json:"$s,omitempty"` // only for objects
-	Options *string              `json:"o,omitempty"`  // only for regex
-	Items   []*elem              `json:"i,omitempty"`  // only for arrays
-	Subtype *types.BinarySubtype `json:"s,omitempty"`  // only for binData
+	DoubleBits string               `json:"bits,omitempty"` // only for doubles whose bits JSON cannot preserve
+	Type       elemType             `json:"t"`              // for each field
+	Schema     *schema              `json:"$s,omitempty"`   // only for objects
+	Options    *string              `json:"o,omitempty"`    // only for regex
+	Items      []*elem              `json:"i,omitempty"`    // only for arrays
+	Subtype    *types.BinarySubtype `json:"s,omitempty"`    // only for binData
 }
 
 // elemType represents possible types of schema elements.
@@ -232,7 +235,14 @@ func marshalElemForSingleValue(value any) ([]byte, error) {
 		buf.WriteByte('}')
 
 	case float64:
-		buf.WriteString(`{"t":"double"}`)
+		bits := math.Float64bits(val)
+		if bits == 1<<63 || math.IsNaN(val) && bits != math.Float64bits(math.NaN()) {
+			buf.WriteString(`{"t":"double","bits":"`)
+			buf.WriteString(strconv.FormatUint(bits, 16))
+			buf.WriteString(`"}`)
+		} else {
+			buf.WriteString(`{"t":"double"}`)
+		}
 
 	case string:
 		buf.WriteString(`{"t":"string"}`)

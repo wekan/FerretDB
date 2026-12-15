@@ -16,6 +16,7 @@ package integration
 
 import (
 	"context"
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -1288,4 +1289,76 @@ func TestAggregateChangeStreamPipelineCompactDelta(t *testing.T) {
 	require.Equal(t, "replace", small["operationType"])
 	require.Equal(t, bson.M{"_id": "small", "v": int32(2)}, small["fullDocument"])
 	require.NotContains(t, small, "updateDescription")
+}
+
+func TestAggregateChangeStreamPipelineNaN(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("change stream update descriptions require a supported change journal or MongoDB")
+	}
+	env := setup.SetupWithOpts(t, nil)
+	ctx, cancel := context.WithTimeout(env.Ctx, 15*time.Second)
+	defer cancel()
+	c := env.Collection
+	requireChangeStreamTopology(t, ctx, c.Database())
+	filter := bson.M{"_id": 1}
+	values := func(nan, zero float64) bson.A {
+		return bson.A{bson.D{{"nan", nan}, {"zero", zero}, {"note", strings.Repeat("x", 256)}}}
+	}
+	originalNaN, otherNaN := math.NaN(), math.Float64frombits(0x7ff8000000000034)
+	negativeZero := math.Copysign(0, -1)
+	_, err := c.InsertOne(ctx, bson.M{
+		"_id": 1, "values": values(originalNaN, 0), "marker": 0, "padding": strings.Repeat("x", 1024),
+	})
+	require.NoError(t, err)
+	stream, err := c.Watch(ctx, mongo.Pipeline{})
+	require.NoError(t, err)
+	defer stream.Close(ctx)
+	apply := func(fields bson.M, modified int64) {
+		t.Helper()
+		result, err := c.UpdateOne(ctx, filter, mongo.Pipeline{bson.D{{"$set", fields}}})
+		require.NoError(t, err)
+		require.Equal(t, modified, result.ModifiedCount)
+	}
+	next := func() bson.M {
+		t.Helper()
+		require.True(t, stream.Next(ctx), "%v", stream.Err())
+		var event bson.M
+		require.NoError(t, stream.Decode(&event))
+		require.Equal(t, "update", event["operationType"])
+		return event["updateDescription"].(bson.M)["updatedFields"].(bson.M)
+	}
+
+	apply(bson.M{"marker": 0}, 0)
+	apply(bson.M{"values": values(originalNaN, 0)}, 0)
+	apply(bson.M{"marker": 1}, 1)
+	require.Equal(t, bson.M{"marker": int32(1)}, next())
+
+	apply(bson.M{"values": values(otherNaN, 0)}, 1)
+	changed := next()
+	require.Len(t, changed, 1)
+	require.Equal(t, math.Float64bits(otherNaN), math.Float64bits(changed["values.0.nan"].(float64)))
+	apply(bson.M{"values": values(otherNaN, 0)}, 0)
+
+	apply(bson.M{"values": values(otherNaN, negativeZero)}, 1)
+	changed = next()
+	require.Len(t, changed, 1)
+	require.Equal(t, math.Float64bits(negativeZero), math.Float64bits(changed["values.0.zero"].(float64)))
+	apply(bson.M{"values": values(otherNaN, negativeZero)}, 0)
+
+	var stored struct {
+		Values []struct {
+			NaN  float64
+			Zero float64
+		}
+	}
+	require.NoError(t, c.FindOne(ctx, filter).Decode(&stored))
+	require.Len(t, stored.Values, 1)
+	require.Equal(t, math.Float64bits(otherNaN), math.Float64bits(stored.Values[0].NaN))
+	require.Equal(t, math.Float64bits(negativeZero), math.Float64bits(stored.Values[0].Zero))
+
+	result, err := c.UpdateOne(ctx, filter, bson.M{"$set": bson.M{"marker": 2}})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, result.ModifiedCount)
+	require.Equal(t, bson.M{"marker": int32(2)}, next())
 }

@@ -18,6 +18,7 @@ import (
 	"container/list"
 	"encoding/json"
 	"fmt"
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -265,4 +266,27 @@ func TestUnmarshalInvalid(t *testing.T) {
 			require.Nil(t, doc)
 		})
 	}
+}
+
+func TestMarshalUnmarshalDoubleBits(t *testing.T) {
+	t.Parallel()
+	want := must.NotFail(types.NewDocument(
+		"zero", math.Copysign(0, -1), "nan", math.Float64frombits(0x7ff8000000000034),
+	))
+	raw, err := Marshal(want)
+	require.NoError(t, err)
+	// The value remains a JSON number that compares equal to positive zero.
+	require.Contains(t, string(raw), `"zero":0`)
+	decoded, err := Unmarshal(raw)
+	require.NoError(t, err)
+	require.True(t, types.Identical(want, decoded))
+	projected, err := UnmarshalFields(raw, []string{"zero", "nan"})
+	require.NoError(t, err)
+	require.True(t, types.Identical(want, projected))
+
+	legacy := []byte(`{"$s":{"p":{"zero":{"t":"double"},"nan":{"t":"double"}},"$k":["zero","nan"]},"zero":0,"nan":"NaN"}`)
+	decoded, err = Unmarshal(legacy)
+	require.NoError(t, err)
+	require.Equal(t, uint64(0), math.Float64bits(must.NotFail(decoded.Get("zero")).(float64)))
+	require.Equal(t, math.Float64bits(math.NaN()), math.Float64bits(must.NotFail(decoded.Get("nan")).(float64)))
 }

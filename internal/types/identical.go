@@ -17,13 +17,14 @@ package types
 import (
 	"bytes"
 	"errors"
+	"math"
 	"time"
 
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
 )
 
 // Identical returns true if a and b are the same type
-// and has the same value.
+// and encode the same BSON value.
 func Identical(a, b any) bool {
 	assertType(a)
 	assertType(b)
@@ -97,7 +98,7 @@ func Identical(a, b any) bool {
 			return false
 		}
 
-		return a == b
+		return math.Float64bits(a) == math.Float64bits(b)
 	case string:
 		b, ok := b.(string)
 		if !ok {

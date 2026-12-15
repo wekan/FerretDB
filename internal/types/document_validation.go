@@ -65,7 +65,6 @@ func (e *ValidationError) Code() ValidationErrorCode {
 
 // ValidateData checks if the document represents a valid "data document".
 // It places `_id` field into the fields slice 0 index.
-// It replaces negative zero -0 with valid positive zero 0.
 // If the document is not valid it returns *ValidationError.
 func (d *Document) ValidateData() error {
 	return d.validateData(true)
@@ -165,19 +164,7 @@ func (d *Document) validateData(isTopLevel bool) error {
 					return newValidationError(ErrValidation, fmt.Errorf(
 						"invalid value: { %q: %v } (nested arrays are not supported)", key, FormatAnyValue(value),
 					))
-				case float64:
-					if item == 0 && math.Signbit(item) {
-						must.NoError(value.Set(i, math.Copysign(0, +1)))
-					}
 				}
-			}
-		case float64:
-			// MongoDB itself stores +Inf/-Inf doubles without complaint; sjson (the
-			// storage encoding, see internal/handler/sjson/double.go) round-trips
-			// them the same way it already did NaN, so there is no longer a
-			// storage-layer reason to reject them here.
-			if value == 0 && math.Signbit(value) {
-				d.Set(key, math.Copysign(0, +1))
 			}
 		case Regex:
 			if isTopLevel && key == "_id" {
@@ -193,7 +180,7 @@ func (d *Document) validateData(isTopLevel bool) error {
 	return nil
 }
 
-// validateGeoCoordinates recognizes nested numeric positions and normalizes negative zero.
+// validateGeoCoordinates recognizes nested finite numeric positions.
 func validateGeoCoordinates(coordinates *Array, depth int) bool {
 	if depth != 0 {
 		for i := 0; i < coordinates.Len(); i++ {
@@ -213,9 +200,6 @@ func validateGeoCoordinates(coordinates *Array, depth int) bool {
 		case float64:
 			if math.IsNaN(number) || math.IsInf(number, 0) {
 				return false
-			}
-			if number == 0 && math.Signbit(number) {
-				must.NoError(coordinates.Set(i, float64(0)))
 			}
 		default:
 			return false

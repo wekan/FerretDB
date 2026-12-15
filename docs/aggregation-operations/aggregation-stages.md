@@ -491,6 +491,11 @@ is at least as large as the new document, the stream emits a `replace`
 event with the new document in `fullDocument`. The journal retains the
 update kind for this decision when a client resumes its stream.
 
+For new writes, BSON double identity includes the NaN payload and the sign
+of zero. An unchanged NaN produces no delta. Changing its payload or
+changing the sign of a zero produces an update. Older stored values retain
+the representation available in their existing records.
+
 Use `showExpandedEvents: true` to include `disambiguatedPaths` on update
 events. The document is empty when every reported path is unambiguous.
 For a field name containing a dot or a nested field name that looks like an

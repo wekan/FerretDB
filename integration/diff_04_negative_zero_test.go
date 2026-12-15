@@ -71,12 +71,7 @@ func TestDiffNegativeZero(t *testing.T) {
 			require.True(t, ok)
 			require.Equal(t, 0.0, actual)
 
-			if setup.IsMongoDB(t) {
-				require.Equal(t, math.Signbit(math.Copysign(0.0, -1)), math.Signbit(actual))
-				return
-			}
-
-			require.Equal(t, math.Signbit(math.Copysign(0.0, +1)), math.Signbit(actual))
+			require.True(t, math.Signbit(actual))
 		})
 	}
 }

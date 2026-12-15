@@ -546,6 +546,22 @@ func unmarshalSingleValue(data json.RawMessage, sch *elem) (any, error) {
 		}
 		return time.UnixMilli(v), nil
 	case elemTypeDouble:
+		if sch.DoubleBits != "" {
+			bits, err := strconv.ParseUint(sch.DoubleBits, 16, 64)
+			if err != nil {
+				return nil, lazyerrors.Error(err)
+			}
+			value := math.Float64frombits(bits)
+			if math.IsNaN(value) && bytes.Equal(data, []byte(`"NaN"`)) {
+				return value, nil
+			}
+			if bits == 1<<63 {
+				if number, err := strconv.ParseFloat(string(data), 64); err == nil && number == 0 {
+					return value, nil
+				}
+			}
+			return nil, lazyerrors.Errorf("SJSON double bits do not match value %s", data)
+		}
 		switch {
 		case bytes.Equal(data, []byte(`"NaN"`)):
 			return math.NaN(), nil
@@ -660,7 +676,7 @@ func Marshal(d *types.Document) ([]byte, error) {
 		buf.WriteString(key)
 		buf.WriteString(`":`)
 
-		b, err := toSJSON(values[i]).MarshalJSON()
+		b, err := MarshalSingleValue(values[i])
 		if err != nil {
 			return nil, lazyerrors.Error(err)
 		}
@@ -678,6 +694,11 @@ func Marshal(d *types.Document) ([]byte, error) {
 func MarshalSingleValue(v any) ([]byte, error) {
 	if v == nil {
 		panic("v is nil")
+	}
+	// Store either sign of zero as the same SQL-comparable JSON value.
+	// The enclosing document schema retains the negative sign when present.
+	if number, ok := v.(float64); ok && number == 0 {
+		return []byte("0"), nil
 	}
 
 	b, err := toSJSON(v).MarshalJSON()
