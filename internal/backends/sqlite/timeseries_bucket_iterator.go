@@ -184,12 +184,10 @@ func renderTimeSeriesBucket(
 			}
 			col.(*types.Document).Set(position, value)
 
-			if current, _ := minimum.Get(field); current == nil || types.CompareOrder(value, current, types.Ascending) == types.Less {
-				minimum.Set(field, value)
-			}
-			if current, _ := maximum.Get(field); current == nil || types.CompareOrder(value, current, types.Ascending) == types.Greater {
-				maximum.Set(field, value)
-			}
+			minValue, _ := minimum.Get(field)
+			maxValue, _ := maximum.Get(field)
+			minimum.Set(field, mergeTimeSeriesBound(minValue, value, types.Less))
+			maximum.Set(field, mergeTimeSeriesBound(maxValue, value, types.Greater))
 		}
 	}
 	bucket.Set("control", must.NotFail(types.NewDocument(
@@ -197,4 +195,44 @@ func renderTimeSeriesBucket(
 	)))
 	bucket.Set("data", data)
 	return bucket
+}
+
+// mergeTimeSeriesBound merges document fields and array positions recursively.
+// Bounds own their composite values so updates cannot change the data columns.
+func mergeTimeSeriesBound(current, value any, direction types.CompareResult) any {
+	switch value := value.(type) {
+	case *types.Document:
+		if bound, ok := current.(*types.Document); ok {
+			values := value.Values()
+			for i, field := range value.Keys() {
+				child, _ := bound.Get(field)
+				bound.Set(field, mergeTimeSeriesBound(child, values[i], direction))
+			}
+			return bound
+		}
+	case *types.Array:
+		if bound, ok := current.(*types.Array); ok {
+			for i := 0; i < value.Len(); i++ {
+				item := must.NotFail(value.Get(i))
+				if i >= bound.Len() {
+					bound.Append(mergeTimeSeriesBound(nil, item, direction))
+				} else {
+					child := must.NotFail(bound.Get(i))
+					must.NoError(bound.Set(i, mergeTimeSeriesBound(child, item, direction)))
+				}
+			}
+			return bound
+		}
+	}
+	if current != nil && types.CompareOrder(value, current, types.Ascending) != direction {
+		return current
+	}
+	switch value := value.(type) {
+	case *types.Document:
+		return value.DeepCopy()
+	case *types.Array:
+		return value.DeepCopy()
+	default:
+		return value
+	}
 }

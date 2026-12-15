@@ -46,8 +46,10 @@ db.temperature.find({ sensor: "roof", measuredAt: { $gte: ISODate("2026-01-01T00
   collection-wide expiration.
 - Inspect assigned buckets with `db.getCollection("system.buckets.temperature").find()`.
   SQLite renders the bucket's control fields and version 1 uncompressed BSON
-  columns from individual measurements. `listCollections` exposes the internal
-  namespace with its time-series options. `countDocuments({})` on this
+  columns from individual measurements. The `control.min` and `control.max`
+  documents report bounds by nested field and array position.
+  `listCollections` exposes the internal namespace with its time-series
+  options. `countDocuments({})` on this
   namespace counts buckets. The same call on the logical collection counts
   measurements. Legacy measurements without a
   bucket ID are omitted from bucket reads. Physical bucket documents are pending.

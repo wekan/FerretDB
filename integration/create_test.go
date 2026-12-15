@@ -520,6 +520,47 @@ func TestReadTimeSeriesBucketNamespace(t *testing.T) {
 
 }
 
+func TestTimeSeriesBucketNestedBounds(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+		t.Skip("time-series bucket reads require SQLite or MongoDB")
+	}
+	ctx, base := setup.Setup(t)
+	db := base.Database()
+	name := base.Name() + "_nested"
+	collection := db.Collection(name)
+	t.Cleanup(func() { _ = collection.Drop(ctx) })
+	require.NoError(t, db.RunCommand(ctx, bson.D{
+		{"create", name}, {"timeseries", bson.D{{"timeField", "t"}}},
+	}).Err())
+
+	start := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	_, err := collection.InsertMany(ctx, []any{
+		bson.D{{"t", start}, {"reading", bson.D{{"x", 10}, {"y", 1}, {"z", 8}}}, {"samples", bson.A{10, 1, 8}}},
+		bson.D{{"t", start.Add(time.Second)}, {"reading", bson.D{{"x", 2}, {"y", 9}, {"z", 8}}}, {"samples", bson.A{2, 9, 8}}},
+	})
+	require.NoError(t, err)
+
+	var bucket struct {
+		Control struct {
+			Min bson.M `bson:"min"`
+			Max bson.M `bson:"max"`
+		} `bson:"control"`
+		Data bson.Raw `bson:"data"`
+	}
+	require.NoError(t, db.Collection("system.buckets."+name).FindOne(ctx, bson.D{}).Decode(&bucket))
+	require.Equal(t, bson.M{"x": int32(2), "y": int32(1), "z": int32(8)}, bucket.Control.Min["reading"])
+	require.Equal(t, bson.M{"x": int32(10), "y": int32(9), "z": int32(8)}, bucket.Control.Max["reading"])
+	require.Equal(t, bson.A{int32(2), int32(1), int32(8)}, bucket.Control.Min["samples"])
+	require.Equal(t, bson.A{int32(10), int32(9), int32(8)}, bucket.Control.Max["samples"])
+	if setup.IsSQLite(t) {
+		require.EqualValues(t, 10, bucket.Data.Lookup("reading", "0", "x").Int32())
+		require.EqualValues(t, 1, bucket.Data.Lookup("reading", "0", "y").Int32())
+		require.EqualValues(t, 2, bucket.Data.Lookup("reading", "1", "x").Int32())
+		require.EqualValues(t, 9, bucket.Data.Lookup("reading", "1", "y").Int32())
+	}
+}
+
 func TestTimeSeriesBucketCountsMetadataOnce(t *testing.T) {
 	t.Parallel()
 	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {

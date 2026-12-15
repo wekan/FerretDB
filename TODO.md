@@ -90,8 +90,9 @@ newest push, and the platforms each test image publishes from its registry.
   remaining partial TTL filter operators and geospatial shapes. SQLite stores
   bucket summaries and counts shared metadata once for size-based rollover in
   fixed windows and named granularities. Bucket namespace reads and counts
-  use the SQLite catalog. Verify remaining index and query behavior against
-  MongoDB and extend support beyond SQLite.
+  use the SQLite catalog, and the bucket control bounds include nested
+  fields and array positions. Add schema-based bucket rollover, verify remaining
+  index and query behavior against MongoDB, and extend support beyond SQLite.
 - **Multi-document transactions:** bind logical sessions to backend
   transactions. Cover commit, abort, isolation, retries and failure recovery
   on the storage backends.

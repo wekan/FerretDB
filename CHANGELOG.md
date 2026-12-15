@@ -6,6 +6,10 @@
 
 ### Fixed
 
+- **Report nested time-series bucket bounds.** SQLite merges minimum and
+  maximum values by document field and array position in bucket control data.
+  by @xet7. Thanks to xet7.
+
 - **Count documents in SQLite time-series bucket namespaces.** Whole-namespace
   counts now read the bucket catalog and agree with `find()`.
   by @xet7. Thanks to xet7.
