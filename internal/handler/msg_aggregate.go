@@ -819,9 +819,15 @@ func processStagesStats(ctx context.Context, closer *iterator.MultiCloser, p *st
 	}
 
 	if hasStorage {
-		var avgObjSize int64
-		if collStats.CountDocuments > 0 {
-			avgObjSize = collStats.SizeCollection / collStats.CountDocuments
+		pairs := []any{"size", collStats.SizeTotal}
+		if collStats.TimeSeries != nil {
+			pairs = append(pairs, "timeseries", timeSeriesStatsDocument(p.dbName, p.cName, collStats.TimeSeries))
+		} else {
+			var avgObjSize int64
+			if collStats.CountDocuments > 0 {
+				avgObjSize = collStats.SizeCollection / collStats.CountDocuments
+			}
+			pairs = append(pairs, "count", collStats.CountDocuments, "avgObjSize", avgObjSize)
 		}
 
 		indexSizes := types.MakeDocument(len(collStats.IndexSizes))
@@ -829,30 +835,28 @@ func processStagesStats(ctx context.Context, closer *iterator.MultiCloser, p *st
 			indexSizes.Set(indexSize.Name, indexSize.Size)
 		}
 
-		doc.Set(
-			"storageStats", must.NotFail(types.NewDocument(
-				"size", collStats.SizeTotal,
-				"count", collStats.CountDocuments,
-				"avgObjSize", avgObjSize,
-				"storageSize", collStats.SizeCollection,
-				"freeStorageSize", collStats.SizeFreeStorage,
-				"capped", cInfo.Capped(),
-				"nindexes", nIndexes,
-				// TODO https://github.com/FerretDB/FerretDB/issues/2447
-				"indexDetails", must.NotFail(types.NewDocument()),
-				// TODO https://github.com/FerretDB/FerretDB/issues/2447
-				"indexBuilds", must.NotFail(types.NewDocument()),
-				"totalIndexSize", collStats.SizeIndexes,
-				"totalSize", collStats.SizeTotal,
-				"indexSizes", indexSizes,
-			)),
+		pairs = append(pairs,
+			"storageSize", collStats.SizeCollection,
+			"freeStorageSize", collStats.SizeFreeStorage,
+			"capped", cInfo.Capped(),
+			"nindexes", nIndexes,
+			// TODO https://github.com/FerretDB/FerretDB/issues/2447
+			"indexDetails", must.NotFail(types.NewDocument()),
+			// TODO https://github.com/FerretDB/FerretDB/issues/2447
+			"indexBuilds", must.NotFail(types.NewDocument()),
+			"totalIndexSize", collStats.SizeIndexes,
+			"totalSize", collStats.SizeTotal,
+			"indexSizes", indexSizes,
 		)
+		doc.Set("storageStats", must.NotFail(types.NewDocument(pairs...)))
 	}
 
 	if hasCount {
-		doc.Set(
-			"count", collStats.CountDocuments,
-		)
+		count := collStats.CountDocuments
+		if collStats.TimeSeries != nil {
+			count = collStats.TimeSeries.Count
+		}
+		doc.Set("count", count)
 	}
 
 	// Process the retrieved statistics through the stages.

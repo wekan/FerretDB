@@ -61,6 +61,15 @@ A time-series collection keeps its original name for its lifetime.
 `renameCollection` rejects renaming the logical collection and moving
 collections into or out of a bucket namespace.
 
+## Bucket storage statistics
+
+On the logical time-series collection, the `collStats` command includes
+`timeseries.bucketsNs`, `timeseries.bucketCount`, and, for nonempty
+collections, `timeseries.avgBucketSize`. The `$collStats` stage returns
+the same fields under `storageStats.timeseries`. The average uses SQLite
+measurement bytes and counts shared metadata once per bucket. To count
+measurements, use `countDocuments({})` on the logical collection.
+
 ## Secondary indexes
 
 SQLite time-series collections support ascending, descending, and 2dsphere

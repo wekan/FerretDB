@@ -343,6 +343,13 @@ type CollectionStatsResult struct {
 	SizeCollection  int64
 	SizeFreeStorage int64
 	IndexSizes      []IndexSize
+	TimeSeries      *TimeSeriesBucketStats
+}
+
+// TimeSeriesBucketStats describes the bucket catalog for a time-series collection.
+type TimeSeriesBucketStats struct {
+	Count       int64
+	AverageSize int64
 }
 
 // CountAllParams represents the parameters of Collection.CountAll method.

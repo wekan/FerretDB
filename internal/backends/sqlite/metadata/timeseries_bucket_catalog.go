@@ -169,6 +169,30 @@ func (r *Registry) CountTimeSeriesBuckets(ctx context.Context, dbName, name stri
 	return count, err
 }
 
+// TimeSeriesStats reports bucket count and average SQLite bucket data bytes.
+func (r *Registry) TimeSeriesStats(ctx context.Context, dbName, name string) (*backends.TimeSeriesBucketStats, error) {
+	db, c, err := r.timeSeriesBucketSource(ctx, dbName, name)
+	if err != nil || c == nil {
+		return nil, err
+	}
+	keys := newTimeSeriesBucketKeys(c.Settings.TimeSeries)
+	bucketBytes := "b.bytes"
+	if c.Settings.TimeSeries.HasMetaField {
+		value := "m." + DefaultColumn
+		bucketBytes += fmt.Sprintf(` + COALESCE((
+			SELECT length(CAST(%s AS BLOB)) - %s FROM %s AS m
+			WHERE m.%s = b.id LIMIT 1
+		), 0)`, value, keys.measurementBytes(value), journalIdentifier(c.TableName), timeSeriesBucketID)
+	}
+	q := fmt.Sprintf("SELECT count(*), COALESCE(CAST(avg(%s) AS INTEGER), 0) FROM %s AS b",
+		bucketBytes, timeSeriesBucketCatalog(c.TableName))
+	var stats backends.TimeSeriesBucketStats
+	if err := db.QueryRowContext(ctx, q).Scan(&stats.Count, &stats.AverageSize); err != nil {
+		return nil, err
+	}
+	return &stats, nil
+}
+
 // timeSeriesBucketSource resolves the virtual bucket namespace and upgrades
 // older collections that have no catalog yet.
 func (r *Registry) timeSeriesBucketSource(ctx context.Context, dbName, name string) (*fsql.DB, *Collection, error) {
@@ -184,7 +208,7 @@ func (r *Registry) timeSeriesBucketSource(ctx context.Context, dbName, name stri
 
 	var installed bool
 	if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name = ? AND type = 'trigger')",
-		c.TableName+"__ferretdb_bucket_catalog_assign").Scan(&installed); err != nil {
+		c.TableName+timeSeriesBucketAssign).Scan(&installed); err != nil {
 		return nil, nil, err
 	}
 	if !installed {

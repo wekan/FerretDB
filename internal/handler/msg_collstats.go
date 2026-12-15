@@ -118,12 +118,15 @@ func (h *Handler) MsgCollStats(connCtx context.Context, msg *wire.OpMsg) (*wire.
 	pairs := []any{
 		"ns", dbName + "." + collection,
 		"size", stats.SizeCollection / scale,
-		"count", stats.CountDocuments,
 	}
 
-	// If there are objects in the collection, calculate the average object size.
-	if stats.CountDocuments > 0 {
-		pairs = append(pairs, "avgObjSize", stats.SizeCollection/stats.CountDocuments)
+	if stats.TimeSeries != nil {
+		pairs = append(pairs, "timeseries", timeSeriesStatsDocument(dbName, collection, stats.TimeSeries))
+	} else {
+		pairs = append(pairs, "count", stats.CountDocuments)
+		if stats.CountDocuments > 0 {
+			pairs = append(pairs, "avgObjSize", stats.SizeCollection/stats.CountDocuments)
+		}
 	}
 
 	indexSizes := types.MakeDocument(len(stats.IndexSizes))
@@ -168,4 +171,14 @@ func (h *Handler) MsgCollStats(connCtx context.Context, msg *wire.OpMsg) (*wire.
 	return documentOpMsg(
 		must.NotFail(types.NewDocument(pairs...)),
 	)
+}
+
+// timeSeriesStatsDocument builds the bucket statistics shared by the command
+// and the aggregation stage.
+func timeSeriesStatsDocument(db, collection string, stats *backends.TimeSeriesBucketStats) *types.Document {
+	doc := must.NotFail(types.NewDocument("bucketsNs", db+".system.buckets."+collection, "bucketCount", stats.Count))
+	if stats.Count > 0 {
+		doc.Set("avgBucketSize", stats.AverageSize)
+	}
+	return doc
 }

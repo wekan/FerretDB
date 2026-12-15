@@ -520,6 +520,61 @@ func TestReadTimeSeriesBucketNamespace(t *testing.T) {
 
 }
 
+func TestTimeSeriesBucketStorageStats(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+		t.Skip("time-series bucket statistics require SQLite or MongoDB")
+	}
+	ctx, base := setup.Setup(t)
+	db := base.Database()
+	name := base.Name() + "_stats"
+	collection := db.Collection(name)
+	t.Cleanup(func() { _ = collection.Drop(ctx) })
+	require.NoError(t, db.RunCommand(ctx, bson.D{
+		{"create", name}, {"timeseries", bson.D{{"timeField", "t"}, {"metaField", "sensor"}}},
+	}).Err())
+
+	check := func(wantBuckets int64) {
+		t.Helper()
+		var commandStats bson.Raw
+		require.NoError(t, db.RunCommand(ctx, bson.D{{"collStats", name}}).Decode(&commandStats))
+		cursor, err := collection.Aggregate(ctx, mongo.Pipeline{
+			bson.D{{"$collStats", bson.D{{"storageStats", bson.D{}}, {"count", bson.D{}}}}},
+		})
+		require.NoError(t, err)
+		var stageStats []bson.Raw
+		require.NoError(t, cursor.All(ctx, &stageStats))
+		require.Len(t, stageStats, 1)
+
+		for _, stats := range []bson.Raw{commandStats, stageStats[0].Lookup("storageStats").Document()} {
+			buckets := stats.Lookup("timeseries").Document()
+			require.Equal(t, db.Name()+".system.buckets."+name, buckets.Lookup("bucketsNs").StringValue())
+			require.Equal(t, wantBuckets, buckets.Lookup("bucketCount").AsInt64())
+			if wantBuckets > 0 {
+				require.Positive(t, buckets.Lookup("avgBucketSize").AsInt64())
+			} else {
+				require.Zero(t, buckets.Lookup("avgBucketSize").Type)
+			}
+			require.Zero(t, stats.Lookup("count").Type)
+			require.Zero(t, stats.Lookup("avgObjSize").Type)
+		}
+		require.Equal(t, wantBuckets, stageStats[0].Lookup("count").AsInt64())
+	}
+
+	check(0)
+	start := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	_, err := collection.InsertMany(ctx, []any{
+		bson.D{{"t", start}, {"sensor", "A"}, {"reading", 1}},
+		bson.D{{"t", start.Add(time.Second)}, {"sensor", "A"}, {"reading", 2}},
+		bson.D{{"t", start}, {"sensor", "B"}, {"reading", 3}},
+	})
+	require.NoError(t, err)
+	check(2)
+	_, err = collection.DeleteMany(ctx, bson.D{{"sensor", "A"}})
+	require.NoError(t, err)
+	check(1)
+}
+
 func TestTimeSeriesBucketSchemaRollover(t *testing.T) {
 	t.Parallel()
 	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {

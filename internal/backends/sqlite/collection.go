@@ -602,6 +602,14 @@ func (c *collection) Stats(ctx context.Context, params *backends.CollectionStats
 		return nil, lazyerrors.Error(err)
 	}
 
+	var bucketStats *backends.TimeSeriesBucketStats
+	if coll.TimeSeries() {
+		bucketStats, err = c.r.TimeSeriesStats(ctx, c.dbName, c.name)
+		if err != nil {
+			return nil, lazyerrors.Error(err)
+		}
+	}
+
 	placeholders := make([]string, 0, len(coll.Settings.Indexes))
 	args := make([]any, 0, len(coll.Settings.Indexes))
 	indexMap := map[string]string{}
@@ -663,6 +671,7 @@ func (c *collection) Stats(ctx context.Context, params *backends.CollectionStats
 		SizeCollection:  stats.sizeTables,
 		IndexSizes:      indexSizes,
 		SizeFreeStorage: stats.sizeFreeStorage,
+		TimeSeries:      bucketStats,
 	}, nil
 }
 

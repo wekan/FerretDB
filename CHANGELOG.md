@@ -25,6 +25,11 @@
 
 ### Added
 
+- **Report SQLite time-series bucket statistics.** The `collStats` command
+  and `$collStats` storage statistics report the bucket namespace, count,
+  and average size.
+  by @xet7. Thanks to xet7.
+
 - **Use schema compatibility to assign SQLite time-series buckets.** Changing
   an existing field or array position to an incompatible BSON type excludes
   that bucket from assignment. The catalog upgrade preserves existing

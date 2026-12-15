@@ -91,7 +91,8 @@ newest push, and the platforms each test image publishes from its registry.
   bucket summaries and counts shared metadata once for size-based rollover in
   fixed windows and named granularities. Bucket namespace reads and counts
   use the SQLite catalog, and the bucket control bounds include nested
-  fields and array positions. SQLite also rolls over on incompatible BSON types.
+  fields and array positions. SQLite also rolls over on incompatible BSON types
+  and reports basic bucket storage statistics. Add bucket execution counters.
   Verify remaining index and query behavior against MongoDB, and extend support
   beyond SQLite.
 - **Multi-document transactions:** bind logical sessions to backend
