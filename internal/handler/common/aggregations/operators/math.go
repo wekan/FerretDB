@@ -114,6 +114,8 @@ func (o *mathOp) Process(doc *types.Document) (any, error) {
 			return decimalArithmetic((*apd.Context).Mul, decimal, decimal180OverPi)
 		case "$sinh", "$cosh":
 			return decimalHyperbolicSineCosine(o.name, decimal)
+		case "$atan":
+			return decimalAtan2(decimal, int32(1), true)
 		case "$asinh", "$acosh":
 			return decimalInverseHyperbolic(o.name, decimal)
 		case "$tanh", "$atanh":

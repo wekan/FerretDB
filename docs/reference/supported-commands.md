@@ -427,8 +427,8 @@ before any document matches.
 | `$arrayToObject`          | ✅     | Supported |
 | `$asin`                   | ✅     | Computes arcsine for inputs from -1 through 1. |
 | `$asinh`                  | ✅     | Decimal128 inputs return Decimal128. Rounding near the binary128 underflow boundary can differ from MongoDB. |
-| `$atan`                   | ✅     | Supported |
-| `$atan2`                  | ✅     | Computes the quadrant-aware arctangent of two numeric operands, supplied as y then x. |
+| `$atan`                   | ✅     | Decimal128 inputs return Decimal128. |
+| `$atan2`                  | ✅     | Computes the quadrant-aware arctangent of two numeric operands, supplied as y then x. Returns Decimal128 when either operand is Decimal128. |
 | `$atanh`                  | ✅     | Computes the inverse hyperbolic tangent for inputs from -1 through 1. The endpoints return signed infinities. Decimal128 inputs return Decimal128. The last digit can differ from MongoDB. |
 | `$avg`                    | ✅     | Averages numeric values with compensated summation and returns null when none are numeric. Returns Decimal128 when any numeric operand is Decimal128. |
 | `$binarySize`             | ✅     | Supported |

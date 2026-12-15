@@ -21,6 +21,7 @@ import (
 	"github.com/cockroachdb/apd/v3"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -348,6 +349,122 @@ func trigDomainError(name string, x float64) error {
 		fmt.Sprintf("cannot apply %s to %s, value must be in %s", name, types.FormatAnyValue(x), bounds))
 }
 
+var (
+	decimalPi = must.NotFail(DecimalOperand(
+		must.NotFail(primitive.ParseDecimal128("3.141592653589793238462643383279503")),
+	))
+	decimalHalfPi = must.NotFail(DecimalOperand(
+		must.NotFail(primitive.ParseDecimal128("1.570796326794896619231321691639751")),
+	))
+)
+
+// decimalAtan2 handles the Decimal128 path for both arctangent expressions.
+func decimalAtan2(yValue, xValue any, unary bool) (types.Decimal128, error) {
+	y, err := DecimalOperand(yValue)
+	if err != nil {
+		return types.Decimal128{}, err
+	}
+	x, err := DecimalOperand(xValue)
+	if err != nil {
+		return types.Decimal128{}, err
+	}
+	if y.Form == apd.NaN || x.Form == apd.NaN {
+		return primitive.ParseDecimal128("NaN")
+	}
+	yNegative, xNegative := y.Negative, x.Negative
+	y.Negative, x.Negative = false, false
+	var result apd.Decimal
+	switch {
+	case y.Form == apd.Infinite && x.Form == apd.Infinite:
+		// MongoDB uses a 33-digit quarter-pi constant for this case.
+		angle := "0.785398163397448309615660845819876"
+		if xNegative {
+			angle = "2.356194490192344928846982537459627"
+		}
+		if yNegative {
+			angle = "-" + angle
+		}
+		return primitive.ParseDecimal128(angle)
+	case y.IsZero() || x.Form == apd.Infinite:
+		if unary {
+			return yValue.(types.Decimal128), nil
+		}
+		if xNegative {
+			result.Set(decimalPi)
+		} else {
+			result.SetFinite(0, primitive.MinDecimal128Exp)
+		}
+	case x.IsZero() || y.Form == apd.Infinite:
+		result.Set(decimalHalfPi)
+	default:
+		if _, err := aggregations.DecimalQuo(&decimalContext, &result, y, x); err != nil {
+			return types.Decimal128{}, err
+		}
+		if result.Cmp(apd.New(1, 36)) > 0 {
+			result.Set(decimalHalfPi)
+		} else {
+			if err := decimalAtanPositive(&result); err != nil {
+				return types.Decimal128{}, err
+			}
+			if xNegative {
+				if _, err := decimalContext.Sub(&result, decimalPi, &result); err != nil {
+					return types.Decimal128{}, err
+				}
+			}
+		}
+	}
+	result.Negative = yNegative
+	return primitive.ParseDecimal128(result.String())
+}
+
+// decimalAtanPositive reduces the Taylor series argument below 0.2 with
+// two half-angle transformations. Terms then shrink by more than 25-fold.
+func decimalAtanPositive(ratio *apd.Decimal) error {
+	if ratio.Cmp(apd.New(1, -18)) <= 0 {
+		return nil
+	}
+	ctx := decimalContext.WithPrecision(64)
+	ops := apd.MakeErrDecimal(ctx)
+	pi, _, err := apd.NewFromString("3.141592653589793238462643383279502884197169399375105820974944592307816406")
+	if err != nil {
+		return err
+	}
+	one := apd.New(1, 0)
+	inverted := ratio.Cmp(one) > 0
+	if inverted {
+		ops.Quo(ratio, one, ratio)
+	}
+	if ratio.Cmp(apd.New(1, -18)) > 0 {
+		var square, denominator, power, term apd.Decimal
+		for range 2 {
+			ops.Mul(&square, ratio, ratio)
+			ops.Add(&denominator, one, &square)
+			ops.Sqrt(&denominator, &denominator)
+			ops.Add(&denominator, &denominator, one)
+			ops.Quo(ratio, ratio, &denominator)
+		}
+		ops.Mul(&square, ratio, ratio)
+		square.Negative = true
+		power.Set(ratio)
+		for i := int64(3); i <= 97; i += 2 {
+			denominator.SetFinite(i, 0)
+			ops.Mul(&power, &power, &square)
+			ops.Quo(&term, &power, &denominator)
+			ops.Add(ratio, ratio, &term)
+		}
+		ops.Mul(ratio, ratio, apd.New(4, 0))
+	}
+	if inverted {
+		ops.Quo(pi, pi, apd.New(2, 0))
+		ops.Sub(ratio, pi, ratio)
+	}
+	if err := ops.Err(); err != nil {
+		return err
+	}
+	_, err = decimalContext.Round(ratio, ratio)
+	return err
+}
+
 // atan2Op represents the `$atan2` operator: `{$atan2: [<y>, <x>]}`.
 type atan2Op struct {
 	y any
@@ -378,7 +495,8 @@ func (o *atan2Op) Process(doc *types.Document) (any, error) {
 	if isNullValue(y) {
 		return types.Null, nil
 	}
-	if !numberValue(y) {
+	_, yDecimal := y.(types.Decimal128)
+	if !yDecimal && !numberValue(y) {
 		return nil, handlererrors.NewCommandErrorMsg(51044,
 			fmt.Sprintf("$atan2 only supports numeric types, not %s", handlerparams.AliasFromType(y)))
 	}
@@ -389,11 +507,15 @@ func (o *atan2Op) Process(doc *types.Document) (any, error) {
 	if isNullValue(x) {
 		return types.Null, nil
 	}
-	if !numberValue(x) {
+	_, xDecimal := x.(types.Decimal128)
+	if !xDecimal && !numberValue(x) {
 		return nil, handlererrors.NewCommandErrorMsg(51045,
 			fmt.Sprintf("$atan2 only supports numeric types, not %s", handlerparams.AliasFromType(x)))
 	}
 
+	if xDecimal || yDecimal {
+		return decimalAtan2(y, x, false)
+	}
 	return math.Atan2(toFloat64(y), toFloat64(x)), nil
 }
 

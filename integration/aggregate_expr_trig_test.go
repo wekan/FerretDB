@@ -433,3 +433,51 @@ func TestAggregateDecimalInverseHyperbolic(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateDecimalArctangent(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.D{{"_id", 1}})
+	require.NoError(t, err)
+	decimal := func(value string) primitive.Decimal128 {
+		d, err := primitive.ParseDecimal128(value)
+		require.NoError(t, err)
+		return d
+	}
+	for _, tc := range []struct {
+		name, operator string
+		input          any
+		want           string
+	}{
+		{"unary", "$atan", decimal("1"), "0.7853981633974483096156608458198757"},
+		{"small", "$atan", decimal("-1E-6176"), "-1E-6176"},
+		{"zero", "$atan", decimal("-0"), "-0"},
+		{"infinity", "$atan", decimal("-Infinity"), "-1.570796326794896619231321691639751"},
+		{"quadrant1", "$atan2", bson.A{1, decimal("1")}, "0.7853981633974483096156608458198757"},
+		{"quadrant2", "$atan2", bson.A{decimal("1"), -1}, "2.356194490192344928846982537459627"},
+		{"quadrant3", "$atan2", bson.A{decimal("-1"), -1}, "-2.356194490192344928846982537459627"},
+		{"quadrant4", "$atan2", bson.A{-1, decimal("1")}, "-0.7853981633974483096156608458198757"},
+		{"zeroNegativeX", "$atan2", bson.A{decimal("-0"), -1}, "-3.141592653589793238462643383279503"},
+		{"zeroPositiveX", "$atan2", bson.A{decimal("-0"), 1}, "-0E-6176"},
+		{"positiveYNegativeZero", "$atan2", bson.A{1, decimal("-0")}, "1.570796326794896619231321691639751"},
+		{"oppositeInfinities", "$atan2", bson.A{decimal("-Infinity"), math.Inf(1)}, "-0.785398163397448309615660845819876"},
+		{"mixedDouble", "$atan2", bson.A{float64(4), decimal("3")}, "0.9272952180016122324285124629224287"},
+		{"extremeRatio", "$atan2", bson.A{decimal("1E+6144"), decimal("-1E-6176")}, "1.570796326794896619231321691639751"},
+		{"smallRatio", "$atan2", bson.A{decimal("1E-6000"), int64(2)}, "5E-6001"},
+		{"nan", "$atan2", bson.A{decimal("NaN"), 1}, "NaN"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cursor, err := collection.Aggregate(ctx, bson.A{
+				bson.D{{"$project", bson.D{{"result", bson.D{{tc.operator, tc.input}}}}}},
+			})
+			require.NoError(t, err)
+			defer cursor.Close(ctx)
+			var rows []bson.M
+			require.NoError(t, cursor.All(ctx, &rows))
+			require.Len(t, rows, 1)
+			got, ok := rows[0]["result"].(primitive.Decimal128)
+			require.True(t, ok)
+			require.Equal(t, tc.want, got.String())
+		})
+	}
+}

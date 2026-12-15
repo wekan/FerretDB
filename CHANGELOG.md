@@ -4,6 +4,8 @@
 
 ## Upcoming FerretDB release
 
+- Support Decimal128 arctangent in `$atan` and mixed numeric `$atan2`.
+
 - Support Decimal128 inputs and results in `$asinh` and `$acosh`.
 
 - Support Decimal128 inputs and results in `$sinh` and `$cosh`.
