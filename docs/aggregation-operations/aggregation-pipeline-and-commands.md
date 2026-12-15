@@ -67,6 +67,11 @@ db.runCommand({
 })
 ```
 
+In a `find` command, `$$NOW` returns the same BSON datetime in the
+`$expr` filter and computed projection. The value stays fixed for the cursor,
+including across `getMore` calls. MongoDB 8.0.40 reports an error for
+`$$NOW` in a command `let` initializer, and FerretDB matches that behavior.
+
 ## Aggregation pipelines
 
 Aggregation operations involve performing various operations on a large number of data records, such as data grouping, sorting, restructuring, or modifying.

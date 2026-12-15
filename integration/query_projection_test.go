@@ -16,6 +16,7 @@ package integration
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -661,4 +662,74 @@ func TestQueryFindCommandLet(t *testing.T) {
 			require.Contains(t, commandErr.Message, tc.message)
 		})
 	}
+}
+
+func TestQueryFindSystemNow(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	past := time.Date(2000, time.January, 1, 0, 0, 0, 0, time.UTC)
+	future := time.Date(2300, time.January, 1, 0, 0, 0, 0, time.UTC)
+	_, err := collection.InsertMany(ctx, []any{
+		bson.D{{"_id", 1}, {"date", past}},
+		bson.D{{"_id", 2}, {"date", past}},
+		bson.D{{"_id", 3}, {"date", future}},
+	})
+	require.NoError(t, err)
+
+	type row struct {
+		ID      int32     `bson:"_id"`
+		Now     time.Time `bson:"now"`
+		Again   time.Time `bson:"again"`
+		Literal string    `bson:"literal"`
+	}
+	filter := bson.M{"$expr": bson.M{"$lte": bson.A{"$date", "$$NOW"}}}
+	cursor, err := collection.Find(ctx, filter, options.Find().
+		SetSort(bson.D{{"_id", 1}}).
+		SetProjection(bson.D{{"now", "$$NOW"}, {"again", "$$NOW"}, {"literal", bson.M{"$literal": "$$NOW"}}}).
+		SetBatchSize(1))
+	require.NoError(t, err)
+	defer cursor.Close(ctx)
+	require.NotZero(t, cursor.ID())
+	require.True(t, cursor.Next(ctx), "first batch: %v", cursor.Err())
+	var first row
+	require.NoError(t, cursor.Decode(&first))
+	require.Equal(t, int32(1), first.ID)
+	require.False(t, first.Now.IsZero())
+	require.Equal(t, first.Now, first.Again)
+	require.Equal(t, "$$NOW", first.Literal)
+
+	// Cross the BSON datetime clock resolution before issuing getMore.
+	time.Sleep(20 * time.Millisecond)
+	require.True(t, cursor.Next(ctx), "getMore: %v", cursor.Err())
+	var second row
+	require.NoError(t, cursor.Decode(&second))
+	require.Equal(t, int32(2), second.ID)
+	require.Equal(t, first.Now, second.Now)
+	require.Equal(t, first.Now, second.Again)
+	require.False(t, cursor.Next(ctx))
+	require.NoError(t, cursor.Err())
+
+	command := bson.D{
+		{"find", collection.Name()}, {"filter", bson.M{"_id": 1}},
+		{"let", bson.D{{"rowID", 1}}},
+		{"projection", bson.D{{"now", "$$NOW"}, {"again", "$$NOW"}, {"_id", "$$rowID"}}},
+	}
+	var reply struct {
+		Cursor struct {
+			FirstBatch []row `bson:"firstBatch"`
+		}
+	}
+	require.NoError(t, collection.Database().RunCommand(ctx, command).Decode(&reply))
+	require.Len(t, reply.Cursor.FirstBatch, 1)
+	latest := reply.Cursor.FirstBatch[0]
+	require.Equal(t, latest.Now, latest.Again)
+	require.True(t, latest.Now.After(first.Now))
+
+	command = bson.D{
+		{"find", collection.Name()}, {"let", bson.D{{"started", "$$NOW"}}},
+	}
+	var commandErr mongo.CommandError
+	require.ErrorAs(t, collection.Database().RunCommand(ctx, command).Err(), &commandErr)
+	require.Equal(t, int32(51144), commandErr.Code)
+	require.Equal(t, "Builtin variable '$$NOW' is not available", commandErr.Message)
 }

@@ -172,6 +172,9 @@ func replaceConstantReferences(expr any, variables, input *types.Document, defer
 		} else {
 			resolved, err = variables.Get(name)
 			if err != nil {
+				if constant && name == "NOW" {
+					return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrorCode(51144), "Builtin variable '$$NOW' is not available")
+				}
 				return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrGroupUndefinedVariable, "Use of undefined variable: "+name)
 			}
 		}

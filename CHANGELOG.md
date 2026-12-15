@@ -6,6 +6,10 @@
 
 ### Added
 
+- **Use `$$NOW` in find.** Filters and computed projections share one
+  BSON datetime for the query, including subsequent cursor batches.
+  by @xet7. Thanks to xet7.
+
 - **Use command-level `let` in find.** Evaluate bindings once before
   reading documents and use them in both `$expr` filters and computed
   projections, including subsequent cursor batches.

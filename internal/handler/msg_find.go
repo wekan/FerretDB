@@ -53,11 +53,12 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 		return nil, err
 	}
 
-	if params.Let != nil {
+	if params.Let != nil || referencesFindNow(params.Filter) || referencesFindNow(params.Projection) {
 		vars, err := operators.ConstantBindings(params.Let)
 		if err != nil {
 			return nil, err
 		}
+		vars.Set("NOW", time.Now().UTC().Truncate(time.Millisecond))
 		params.Filter, err = stages.BindQueryExpressions(params.Filter, vars)
 		if err != nil {
 			return nil, err
@@ -254,6 +255,34 @@ type findCursorData struct {
 	findParams   *common.FindParams
 	notifier     oplogNotifier
 	notification <-chan struct{}
+}
+
+// referencesFindNow detects potential $$NOW references so that queries
+// without variables can keep using the ordinary filter and projection paths.
+func referencesFindNow(value any) bool {
+	switch value := value.(type) {
+	case string:
+		return value == "$$NOW" || strings.HasPrefix(value, "$$NOW.")
+	case *types.Document:
+		iter := value.Iterator()
+		defer iter.Close()
+		for {
+			_, operand, err := iter.Next()
+			if err != nil {
+				return false
+			}
+			if referencesFindNow(operand) {
+				return true
+			}
+		}
+	case *types.Array:
+		for i := 0; i < value.Len(); i++ {
+			if referencesFindNow(must.NotFail(value.Get(i))) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // makeFindQueryParams creates the backend's query parameters for the find command.

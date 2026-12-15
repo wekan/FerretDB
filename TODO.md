@@ -10,8 +10,9 @@ newest push, and the platforms each test image publishes from its registry.
 ## MongoDB compatibility
 
 - **Computed projection parity:** match errors MongoDB reports when it folds
-  constant expressions, such as division by zero. Support remaining system
-  variables and field-path evaluation under a rebound `$$CURRENT`.
+  constant expressions, such as division by zero. Extend `$$NOW` beyond
+  `find`, support other system variables, and evaluate field paths under a
+  rebound `$$CURRENT`.
 - **Nested arrays:** support writing arrays that directly contain arrays,
   and verify query and update behavior against MongoDB.
 
