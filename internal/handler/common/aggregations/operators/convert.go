@@ -398,6 +398,7 @@ func (o *toOp) Process(doc *types.Document) (any, error) {
 type convert struct {
 	input     any
 	to        any
+	base      any
 	format    any
 	byteOrder any
 	onError   any
@@ -428,7 +429,7 @@ func newConvert(args ...any) (Operator, error) {
 
 	for _, key := range spec.Keys() {
 		switch key {
-		case "input", "to", "format", "byteOrder", "onError", "onNull":
+		case "input", "to", "base", "format", "byteOrder", "onError", "onNull":
 		default:
 			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrFailedToParse,
 				fmt.Sprintf("$convert found an unknown argument: %s", key))
@@ -453,9 +454,10 @@ func newConvert(args ...any) (Operator, error) {
 		)
 	}
 
+	base, _ := spec.Get("base")
 	format, _ := spec.Get("format")
 	byteOrder, _ := spec.Get("byteOrder")
-	op := &convert{input: input, to: to, format: format, byteOrder: byteOrder}
+	op := &convert{input: input, to: to, base: base, format: format, byteOrder: byteOrder}
 
 	if spec.Has("onError") {
 		op.onError, _ = spec.Get("onError")
@@ -544,6 +546,10 @@ func (o *convert) Process(doc *types.Document) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	baseValue, err := evaluateExpression(o.base, doc)
+	if err != nil {
+		return nil, err
+	}
 	formatValue, err := evaluateExpression(o.format, doc)
 	if err != nil {
 		return nil, err
@@ -578,6 +584,10 @@ func (o *convert) Process(doc *types.Document) (any, error) {
 	if nullTarget {
 		return types.Null, nil
 	}
+	base, err := parseConversionBase(baseValue)
+	if err != nil {
+		return nil, err
+	}
 	format, err := parseBinaryFormat(formatValue)
 	if err != nil {
 		return nil, err
@@ -592,7 +602,7 @@ func (o *convert) Process(doc *types.Document) (any, error) {
 	if code == handlerparams.TypeCodeBinData || binaryInput && (code == handlerparams.TypeCodeString || binaryNumericTarget(code)) {
 		res, err = convertBinary(input, code, rawSubtype, format, order)
 	} else {
-		res, err = convertValue(input, code)
+		res, err = convertWithBase(input, code, base)
 	}
 	var commandErr *handlererrors.CommandError
 	if o.onError != nil && errors.As(err, &commandErr) && (commandErr.Code() == conversionFailure || commandErr.Code() == handlererrors.ErrTypeMismatch) {

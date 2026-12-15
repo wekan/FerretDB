@@ -15,6 +15,7 @@
 package integration
 
 import (
+	"context"
 	"math"
 	"testing"
 	"time"
@@ -464,7 +465,10 @@ func TestAggregateConvertUUID(t *testing.T) {
 	_, err = collection.InsertOne(ctx, bson.D{{"_id", "doc"}, {"uuid", text}, {"binary", binary}, {"subtype", 4}, {"format", "uuid"}})
 	require.NoError(t, err)
 
-	generic := primitive.Binary{Data: binary.Data}
+	var retagged any = primitive.Binary{Data: binary.Data}
+	if setup.IsMongoDB(t) && convertMongoVersionAtLeast(t, ctx, collection, 8, 1) {
+		retagged = "bad"
+	}
 	short := primitive.Binary{Data: []byte{0xfb, 0xfd}}
 	for _, tc := range []struct {
 		name                  string
@@ -480,8 +484,8 @@ func TestAggregateConvertUUID(t *testing.T) {
 		{name: "Malformed", input: "invalid", target: target, format: "uuid", want: "bad"},
 		{name: "BinaryToString", input: "$binary", target: "string", format: "uuid", want: "0e3b9063-8abd-4eb3-9f9f-f4c59fd30a60"},
 		{name: "BinaryWithoutFormat", input: "$binary", target: "string", code: 4341115},
-		{name: "BinaryWithoutSubtype", input: "$binary", target: "binData", want: generic},
-		{name: "BinaryWithSubtype", input: "$binary", target: bson.D{{"type", "binData"}, {"subtype", 0}}, want: generic},
+		{name: "BinaryWithoutSubtype", input: "$binary", target: "binData", want: retagged},
+		{name: "BinaryWithSubtype", input: "$binary", target: bson.D{{"type", "binData"}, {"subtype", 0}}, want: retagged},
 		{name: "FormatWithNumber", input: int32(7), target: "string", format: "hex", want: "7"},
 		{name: "NumericFormat", input: "$uuid", target: target, format: 4, code: 4341114},
 		{name: "UnknownFormat", input: "$uuid", target: target, format: "invalid", code: 4341125},
@@ -579,15 +583,8 @@ func TestAggregateToStringBinary(t *testing.T) {
 func TestAggregateConvertBinaryNumber(t *testing.T) {
 	t.Parallel()
 	ctx, collection := setup.Setup(t)
-	if setup.IsMongoDB(t) {
-		var info struct {
-			VersionArray []int `bson:"versionArray"`
-		}
-		require.NoError(t, collection.Database().RunCommand(ctx, bson.D{{"buildInfo", 1}}).Decode(&info))
-		require.GreaterOrEqual(t, len(info.VersionArray), 2)
-		if info.VersionArray[0] < 8 || info.VersionArray[0] == 8 && info.VersionArray[1] < 1 {
-			t.Skip("Numeric binary conversions require MongoDB 8.1 or later")
-		}
+	if setup.IsMongoDB(t) && !convertMongoVersionAtLeast(t, ctx, collection, 8, 1) {
+		t.Skip("Numeric binary conversions require MongoDB 8.1 or later")
 	}
 
 	_, err := collection.InsertOne(ctx, bson.D{{"_id", "doc"}, {"number", int64(42)}, {"order", "big"}})
@@ -1179,6 +1176,84 @@ func TestAggregateConvertProjectionPreparation(t *testing.T) {
 				require.Empty(t, rows)
 				return
 			}
+			require.Len(t, rows, 1)
+			require.Equal(t, tc.want, rows[0]["result"])
+		})
+	}
+}
+
+func convertMongoVersionAtLeast(t *testing.T, ctx context.Context, collection *mongo.Collection, major, minor int) bool {
+	t.Helper()
+	var info struct {
+		VersionArray []int `bson:"versionArray"`
+	}
+	require.NoError(t, collection.Database().RunCommand(ctx, bson.D{{"buildInfo", 1}}).Decode(&info))
+	require.GreaterOrEqual(t, len(info.VersionArray), 2)
+	return info.VersionArray[0] > major || info.VersionArray[0] == major && info.VersionArray[1] >= minor
+}
+
+func TestAggregateConvertBase(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	if setup.IsMongoDB(t) && !convertMongoVersionAtLeast(t, ctx, collection, 8, 3) {
+		t.Skip("Explicit bases require MongoDB 8.3 or later")
+	}
+	decimalBase, err := primitive.ParseDecimal128("16.0")
+	require.NoError(t, err)
+	decimalResult, err := primitive.ParseDecimal128("255")
+	require.NoError(t, err)
+	_, err = collection.InsertOne(ctx, bson.M{"_id": 1, "digits": "ff", "base": decimalBase})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name        string
+		input, base any
+		target      string
+		want        any
+		code        int32
+	}{
+		{name: "DynamicHex", input: "$digits", target: "int", base: "$base", want: int32(255)},
+		{name: "SignedBinaryLong", input: "-101", target: "long", base: 2, want: int64(-5)},
+		{name: "OctalDouble", input: "17", target: "double", base: 8, want: 15.0},
+		{name: "HexDecimal", input: "FF", target: "decimal", base: 16, want: decimalResult},
+		{name: "FormatHex", input: int64(-4294967295), target: "string", base: 16, want: "-FFFFFFFF"},
+		{name: "FormatBinary", input: 5.0, target: "string", base: 2, want: "101"},
+		{name: "FormatDecimal128", input: decimalResult, target: "string", base: 8, want: "377"},
+		{name: "NullBase", input: "1.25", target: "double", want: 1.25},
+		{name: "ExplicitDecimalBaseRejectsFraction", input: "1.25", target: "double", base: 10, want: "bad"},
+		{name: "FractionalNumber", input: 1.25, target: "string", base: 16, want: "bad"},
+		{name: "DoubleOutsideInt32", input: float64(2147483648), target: "string", base: 16, want: "bad"},
+		{name: "UnsignedPrefix", input: "0xff", target: "int", base: 16, want: "bad"},
+		{name: "SignedPrefix", input: "-0xff", target: "int", base: 16, want: int32(-255)},
+		{name: "InvalidDigit", input: "19", target: "long", base: 8, want: "bad"},
+		{name: "LongOverflow", input: "8000000000000000", target: "decimal", base: 16, want: "bad"},
+		{name: "IntOverflow", input: "80000000", target: "int", base: 16, want: "bad"},
+		{name: "IntOverflowWithoutFallback", input: "80000000", target: "int", base: 16, code: 241},
+		{name: "UnsupportedBase", input: true, target: "string", base: 4, code: 3501301},
+		{name: "NonintegerBase", input: true, target: "string", base: 2.5, code: 3501300},
+		{name: "StringBase", input: "$digits", target: "string", base: "16", code: 3501300},
+		{name: "IgnoredBase", input: true, target: "string", base: 16, want: "true"},
+		{name: "NullInputSkipsValidation", input: "$missing", target: "int", base: "16", want: "missing"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := bson.M{"input": tc.input, "to": tc.target, "base": tc.base, "onError": "bad", "onNull": "missing"}
+			if tc.code == 241 {
+				delete(spec, "onError")
+			}
+			cursor, err := collection.Aggregate(ctx, bson.A{
+				bson.M{"$project": bson.M{"result": bson.M{"$convert": spec}}},
+			})
+			var rows []bson.M
+			if err == nil {
+				err = cursor.All(ctx, &rows)
+			}
+			if tc.code != 0 {
+				var cmdErr mongo.CommandError
+				require.ErrorAs(t, err, &cmdErr)
+				require.Equal(t, tc.code, cmdErr.Code)
+				return
+			}
+			require.NoError(t, err)
 			require.Len(t, rows, 1)
 			require.Equal(t, tc.want, rows[0]["result"])
 		})

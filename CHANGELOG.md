@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Support MongoDB 8.3's `$convert.base` for bases 2, 8, 10, and 16 when
+  converting between strings and numeric types. Verify numeric binary
+  byte order against MongoDB 8.3.18 and document the version difference
+  for binary subtype retagging.
+
 - Defer document-dependent conversions in `$project` until input is read.
   Continue to validate `$convert` options and fold constant conversions
   even for pipelines with empty input.
