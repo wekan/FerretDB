@@ -86,7 +86,7 @@ func (h *Handler) MsgListIndexes(connCtx context.Context, msg *wire.OpMsg) (*wir
 
 		var isText bool
 
-		var isSphere2D bool
+		var isSphere2D, isPlane2D bool
 
 		for _, key := range index.Key {
 			if key.Text {
@@ -99,6 +99,7 @@ func (h *Handler) MsgListIndexes(connCtx context.Context, msg *wire.OpMsg) (*wir
 			}
 
 			if key.Plane2D {
+				isPlane2D = true
 				indexKey.Set(key.Field, "2d")
 				continue
 			}
@@ -187,6 +188,13 @@ func (h *Handler) MsgListIndexes(connCtx context.Context, msg *wire.OpMsg) (*wir
 			}
 
 			indexDoc.Set("2dsphereIndexVersion", sphereVersion)
+		}
+
+		if isPlane2D {
+			options := index.Plane2DOptions.WithDefaults()
+			indexDoc.Set("bits", options.Bits)
+			indexDoc.Set("min", options.Min)
+			indexDoc.Set("max", options.Max)
 		}
 
 		// Hidden, collation and partialFilterExpression are stored and reported but

@@ -628,6 +628,7 @@ func (c *collection) ListIndexes(ctx context.Context, params *backends.ListIndex
 			Hidden:                  index.Hidden,
 			PartialFilterExpression: index.PartialFilterExpression,
 			Sphere2DIndexVersion:    index.Sphere2DIndexVersion,
+			Plane2DOptions:          index.Plane2DOptions,
 			Unique:                  index.Unique,
 			Key:                     make([]backends.IndexKeyPair, len(index.Key)),
 		}
@@ -658,6 +659,7 @@ func (c *collection) CreateIndexes(ctx context.Context, params *backends.CreateI
 			Hidden:                  index.Hidden,
 			PartialFilterExpression: index.PartialFilterExpression,
 			Sphere2DIndexVersion:    index.Sphere2DIndexVersion,
+			Plane2DOptions:          index.Plane2DOptions,
 			Key:                     make([]metadata.IndexKeyPair, len(index.Key)),
 			Unique:                  index.Unique,
 		}

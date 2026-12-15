@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"slices"
 
+	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/util/lazyerrors"
 )
 
@@ -53,7 +54,8 @@ type IndexInfo struct {
 	// Stored and reported but not enforced.
 	PartialFilterExpression json.RawMessage `json:"partialFilterExpression,omitempty"`
 	// Sphere2DIndexVersion, when non-zero, is the 2dsphereIndexVersion option of a 2dsphere index.
-	Sphere2DIndexVersion int32 `json:"sphere2dIndexVersion,omitempty"`
+	Sphere2DIndexVersion int32                   `json:"sphere2dIndexVersion,omitempty"`
+	Plane2DOptions       backends.Plane2DOptions `json:"plane2dOptions,omitzero"`
 }
 
 // TextIndexOptions holds the options of a MongoDB text index. Note that FerretDB
@@ -89,6 +91,7 @@ func (s Settings) deepCopy() Settings {
 			Unique:               index.Unique,
 			Hidden:               index.Hidden,
 			Sphere2DIndexVersion: index.Sphere2DIndexVersion,
+			Plane2DOptions:       index.Plane2DOptions,
 		}
 
 		if index.Collation != nil {

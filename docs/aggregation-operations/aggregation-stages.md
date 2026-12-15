@@ -164,6 +164,16 @@ using spherical distance. A `2d` index uses planar coordinate units by
 default. Set `spherical: true` to use radians with a `2d` index. Distance
 bounds apply before `distanceMultiplier` scales the reported value.
 
+Create a `2d` index with `min` and `max` to configure the coordinate range on
+both axes. Existing locations and the `$geoNear` query point must lie in that
+range. Legacy pairs can be arrays or embedded documents with the two
+coordinates in field order. FerretDB stores and reports `bits` from 1 to 32,
+with a default of 26. The scan computes distances from the original
+coordinates. Native geohash acceleration and write-time coordinate checks
+remain pending.
+[MongoDB location range](https://www.mongodb.com/docs/manual/core/indexes/index-types/geospatial/2d/create/define-location-range/)
+[MongoDB location precision](https://www.mongodb.com/docs/manual/core/indexes/index-types/geospatial/2d/create/define-location-precision/)
+
 A spherical index accepts GeoJSON points, lines, polygons, their multi-geometry
 forms, and geometry collections. It measures the shortest spherical distance
 to the geometry. A query point inside a polygon has distance zero. A query

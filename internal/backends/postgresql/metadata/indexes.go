@@ -18,6 +18,7 @@ import (
 	"errors"
 	"slices"
 
+	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
 	"github.com/FerretDB/FerretDB/internal/util/lazyerrors"
@@ -36,6 +37,7 @@ type IndexInfo struct {
 	Hidden                  bool
 	PartialFilterExpression *types.Document
 	Sphere2DIndexVersion    int32
+	Plane2DOptions          backends.Plane2DOptions
 }
 
 // IndexKeyPair consists of a field name and a sort order that are part of the index.
@@ -58,6 +60,7 @@ func (indexes Indexes) deepCopy() Indexes {
 			Unique:               index.Unique,
 			Hidden:               index.Hidden,
 			Sphere2DIndexVersion: index.Sphere2DIndexVersion,
+			Plane2DOptions:       index.Plane2DOptions,
 		}
 		if index.PartialFilterExpression != nil {
 			res[i].PartialFilterExpression = index.PartialFilterExpression.DeepCopy()
@@ -108,6 +111,9 @@ func (indexes Indexes) marshal() *types.Array {
 				entry.Set("2dsphereIndexVersion", index.Sphere2DIndexVersion)
 			}
 		}
+		if options := index.Plane2DOptions; options.Bits != 0 {
+			entry.Set("plane2DOptions", must.NotFail(types.NewDocument("min", options.Min, "max", options.Max, "bits", options.Bits)))
+		}
 		res.Append(entry)
 	}
 
@@ -142,6 +148,13 @@ func (s *Indexes) unmarshal(a *types.Array) error {
 		partial, _ := partialValue.(*types.Document)
 		versionValue, _ := index.Get("2dsphereIndexVersion")
 		version, _ := versionValue.(int32)
+		var planar backends.Plane2DOptions
+		if entry, err := index.Get("plane2DOptions"); err == nil {
+			options := entry.(*types.Document)
+			planar.Min = must.NotFail(options.Get("min")).(float64)
+			planar.Max = must.NotFail(options.Get("max")).(float64)
+			planar.Bits = must.NotFail(options.Get("bits")).(int32)
+		}
 		fields := keyDoc.Keys()
 		orders := keyDoc.Values()
 		key := make([]IndexKeyPair, keyDoc.Len())
@@ -173,6 +186,7 @@ func (s *Indexes) unmarshal(a *types.Array) error {
 			Hidden:                  hidden,
 			PartialFilterExpression: partial,
 			Sphere2DIndexVersion:    version,
+			Plane2DOptions:          planar,
 		}
 	}
 

@@ -315,3 +315,61 @@ func TestAggregateGeoNearPartialIndex(t *testing.T) {
 	require.Equal(t, []string{"excluded", "first", "second", "inactive"}, read(nil))
 	require.Equal(t, []string{"first"}, read(bson.M{"active": true, "rating": 6}))
 }
+
+func TestAggregateGeoNearPlanarOptions(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertMany(ctx, []any{
+		bson.M{"_id": "origin", "point": bson.A{0, 0}},
+		bson.M{"_id": "far", "point": bson.D{{"x", 300}, {"y", 400}}},
+		bson.M{"_id": "edge", "point": bson.A{-600, 600}},
+	})
+	require.NoError(t, err)
+	create := func(opts *options.IndexOptions) error {
+		t.Helper()
+		_, err := collection.Indexes().CreateOne(ctx, mongo.IndexModel{
+			Keys: bson.D{{"point", "2d"}}, Options: opts.SetName("planar"),
+		})
+		return err
+	}
+	require.Error(t, create(options.Index().SetMin(-10).SetMax(10)), "reject pre-existing coordinates outside the bounds")
+	opts := func(bits int32) *options.IndexOptions {
+		return options.Index().SetMin(-600).SetMax(600).SetBits(bits)
+	}
+	require.Error(t, create(opts(33)))
+	require.Error(t, create(opts(16).SetMin(600)))
+	require.NoError(t, create(opts(16)))
+	require.NoError(t, create(opts(16)))
+
+	cursor, err := collection.Indexes().List(ctx)
+	require.NoError(t, err)
+	var indexes []bson.M
+	require.NoError(t, cursor.All(ctx, &indexes))
+	require.Len(t, indexes, 2)
+	var planar bson.M
+	for _, index := range indexes {
+		if index["name"] == "planar" {
+			planar = index
+		}
+	}
+	require.NotNil(t, planar)
+	require.EqualValues(t, 16, planar["bits"])
+	require.EqualValues(t, -600, planar["min"])
+	require.EqualValues(t, 600, planar["max"])
+
+	search := func(x, y int) (*mongo.Cursor, error) {
+		t.Helper()
+		return collection.Aggregate(ctx, []bson.M{{"$geoNear": bson.M{
+			"key": "point", "near": bson.A{x, y}, "distanceField": "distance",
+		}}})
+	}
+	results, err := search(0, 0)
+	require.NoError(t, err)
+	var rows []bson.M
+	require.NoError(t, results.All(ctx, &rows))
+	require.Len(t, rows, 3)
+	require.Equal(t, "far", rows[1]["_id"])
+	require.Equal(t, float64(500), rows[1]["distance"])
+	_, err = search(601, 0)
+	require.Error(t, err, "reject a query origin outside the configured bounds")
+}

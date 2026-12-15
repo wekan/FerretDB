@@ -652,6 +652,7 @@ func (c *collection) ListIndexes(ctx context.Context, params *backends.ListIndex
 			ExpireAfterSeconds:   index.ExpireAfterSeconds,
 			Hidden:               index.Hidden,
 			Sphere2DIndexVersion: index.Sphere2DIndexVersion,
+			Plane2DOptions:       index.Plane2DOptions,
 			Key:                  make([]backends.IndexKeyPair, len(index.Key)),
 		}
 
@@ -711,6 +712,7 @@ func (c *collection) CreateIndexes(ctx context.Context, params *backends.CreateI
 			Unique:               index.Unique,
 			Hidden:               index.Hidden,
 			Sphere2DIndexVersion: index.Sphere2DIndexVersion,
+			Plane2DOptions:       index.Plane2DOptions,
 		}
 
 		if index.TextOptions != nil {

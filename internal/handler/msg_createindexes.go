@@ -26,6 +26,7 @@ import (
 
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/handler/common"
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/stages"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -151,6 +152,12 @@ func (h *Handler) MsgCreateIndexes(connCtx context.Context, msg *wire.OpMsg) (*w
 		return nil, err
 	}
 
+	if !createCollection {
+		if err := stages.ValidatePlanarIndexes(connCtx, c, toCreate); err != nil {
+			return nil, err
+		}
+	}
+
 	_, err = c.CreateIndexes(connCtx, &backends.CreateIndexesParams{Indexes: toCreate})
 	if err != nil {
 		return nil, lazyerrors.Error(err)
@@ -243,6 +250,11 @@ func processIndex(command string, indexDoc *types.Document) (*backends.IndexInfo
 				)
 			}
 
+			planar, err := processPlane2DOptions(command, indexDoc, index.Key)
+			if err != nil {
+				return nil, err
+			}
+			index.Plane2DOptions = planar
 			return &index, nil
 		default:
 			return nil, lazyerrors.Error(err)
@@ -558,8 +570,9 @@ func processIndex(command string, indexDoc *types.Document) (*backends.IndexInfo
 
 			index.Sphere2DIndexVersion = int32(version)
 
-		case "storageEngine",
-			"bits", "min", "max", "bucketSize", "wildcardProjection":
+		case "bits", "min", "max":
+			// Validated together after reading the index key.
+		case "storageEngine", "bucketSize", "wildcardProjection":
 			return nil, handlererrors.NewCommandErrorMsgWithArgument(
 				handlererrors.ErrNotImplemented,
 				fmt.Sprintf("Index option %q is not implemented yet", opt),
@@ -574,6 +587,55 @@ func processIndex(command string, indexDoc *types.Document) (*backends.IndexInfo
 			)
 		}
 	}
+}
+
+func processPlane2DOptions(command string, spec *types.Document, keys []backends.IndexKeyPair) (backends.Plane2DOptions, error) {
+	var options backends.Plane2DOptions
+	if !spec.Has("bits") && !spec.Has("min") && !spec.Has("max") {
+		return options, nil
+	}
+	if !slices.ContainsFunc(keys, func(key backends.IndexKeyPair) bool { return key.Plane2D }) {
+		return options, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrInvalidIndexSpecificationOption,
+			"bits, min and max require a 2d index", command)
+	}
+	options = options.WithDefaults()
+	if value, err := spec.Get("bits"); err == nil {
+		bits, err := handlerparams.GetWholeNumberParam(value)
+		if err != nil || bits < 1 || bits > 32 {
+			return options, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue,
+				"2d index bits must be an integer from 1 to 32", command)
+		}
+		options.Bits = int32(bits)
+	}
+	for _, bound := range []struct {
+		key    string
+		target *float64
+	}{{"min", &options.Min}, {"max", &options.Max}} {
+		value, err := spec.Get(bound.key)
+		if err != nil {
+			continue
+		}
+		switch value := value.(type) {
+		case float64:
+			*bound.target = value
+		case int32:
+			*bound.target = float64(value)
+		case int64:
+			*bound.target = float64(value)
+		default:
+			return options, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrTypeMismatch,
+				"2d index "+bound.key+" must be a number", command)
+		}
+		if math.IsInf(*bound.target, 0) || math.IsNaN(*bound.target) {
+			return options, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue,
+				"2d index "+bound.key+" must be finite", command)
+		}
+	}
+	if options.Min >= options.Max || math.IsInf(options.Max-options.Min, 0) {
+		return options, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue,
+			"2d index min must be less than max and define a finite range", command)
+	}
+	return options, nil
 }
 
 // processIndexKey processes the document containing the index key (set of "field-order" pairs).
@@ -749,6 +811,12 @@ func validateIndexesForCreation(command string, existing, toCreate []backends.In
 		// Check for conflicts with existing indexes.
 		for _, existingIdx := range existing {
 			existingKey := formatIndexKey(existingIdx.Key)
+
+			if newIdx.Name == existingIdx.Name && newKey == existingKey &&
+				newIdx.Plane2DOptions.WithDefaults() != existingIdx.Plane2DOptions.WithDefaults() {
+				return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrIndexOptionsConflict,
+					"An index with this name exists with different 2d options", command)
+			}
 
 			if (newIdx.Name == existingIdx.Name && newKey == existingKey) || newKey == "_id: 1" {
 				// Fully identical indexes are ignored, no need to attempt to create them.

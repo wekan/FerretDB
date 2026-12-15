@@ -39,6 +39,7 @@ type geoNear struct {
 	location, distance, includeLocs types.Path
 	near                            geoPoint
 	geoJSON, spherical, planar      bool
+	planeOptions                    backends.Plane2DOptions
 	minimum, maximum, multiplier    float64
 	filter                          *types.Document
 }
@@ -143,11 +144,19 @@ func parseGeoPoint(value any) (point geoPoint, geoJSON bool, err error) {
 	case *types.Array:
 		coordinates = value
 	case *types.Document:
-		kind, _ := value.Get("type")
+		raw, _ := value.Get("type")
+		kind, isGeoJSON := raw.(string)
+		if !isGeoJSON {
+			if value.Len() == 2 {
+				coordinates = types.MakeArray(2)
+				coordinates.Append(value.Values()...)
+			}
+			break
+		}
 		if kind != "Point" {
 			return point, false, geoNearError("GeoJSON location must be a Point")
 		}
-		raw, _ := value.Get("coordinates")
+		raw, _ = value.Get("coordinates")
 		coordinates, _ = raw.(*types.Array)
 		geoJSON = true
 	}
@@ -217,6 +226,7 @@ func (g *geoNear) selectIndex(indexes []backends.IndexInfo) error {
 			}
 			if key.Plane2D && !g.geoJSON && (g.key == "" || len(planar) == 0) {
 				planar = append(planar, key.Field)
+				g.planeOptions = index.Plane2DOptions.WithDefaults()
 			}
 			if key.Sphere2D && (g.key == "" || len(sphere) == 0) {
 				sphere = append(sphere, key.Field)
@@ -242,10 +252,79 @@ func (g *geoNear) selectIndex(indexes []backends.IndexInfo) error {
 	default:
 		return geoNearError("More than one geospatial index matches $geoNear; specify its field using key")
 	}
+	if g.planar && !g.planeOptions.Contains(g.near.x, g.near.y) {
+		return geoNearError("The query point is outside the 2d index bounds")
+	}
 	if (!g.planar || g.spherical) && !g.near.isLongitudeLatitude() {
 		return geoNearError("Longitude and latitude must be within [-180, 180] and [-90, 90]")
 	}
 	return nil
+}
+
+// ValidatePlanarIndexes checks the existing locations before creating a 2d index.
+func ValidatePlanarIndexes(ctx context.Context, collection backends.Collection, indexes []backends.IndexInfo) error {
+	var validators []*geoNear
+	for _, index := range indexes {
+		for _, key := range index.Key {
+			if !key.Plane2D {
+				continue
+			}
+			path, err := geoNearPath(key.Field)
+			if err != nil {
+				return err
+			}
+			validators = append(validators, &geoNear{
+				planar: true, location: path, filter: index.PartialFilterExpression,
+				planeOptions: index.Plane2DOptions.WithDefaults(),
+			})
+		}
+	}
+	if len(validators) == 0 {
+		return nil
+	}
+
+	result, err := collection.Query(ctx, &backends.QueryParams{Operation: "find"})
+	if err != nil {
+		return err
+	}
+	defer result.Iter.Close()
+
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		_, doc, err := result.Iter.Next()
+		if errors.Is(err, iterator.ErrIteratorDone) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		for _, validator := range validators {
+			if validator.filter != nil {
+				matches, err := common.FilterDocument(doc, validator.filter)
+				if err != nil {
+					return err
+				}
+				if !matches {
+					continue
+				}
+			}
+			values, err := commonpath.FindValues(doc, validator.location, &commonpath.FindValuesOpts{
+				FindArrayDocuments: true, FindArrayIndex: true,
+			})
+			if err != nil {
+				return err
+			}
+			best := geoNearResult{distance: math.Inf(1)}
+			for _, value := range values {
+				if err := validator.nearest(value, &best); err != nil {
+					return handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrCannotCreateIndex,
+						"Could not index a 2d location: "+err.Error(), "createIndexes")
+				}
+			}
+		}
+	}
 }
 
 type geoNearResult struct {
@@ -363,7 +442,7 @@ func (g *geoNear) nearest(value any, best *geoNearResult) error {
 			}
 			return nil
 		}
-		if kind != "Point" {
+		if _, isGeoJSON := kind.(string); isGeoJSON && kind != "Point" {
 			angle, err := geoGeometryDistance(g.near, doc)
 			if err != nil {
 				return err
@@ -384,6 +463,9 @@ func (g *geoNear) nearest(value any, best *geoNearResult) error {
 	}
 	if g.planar && geoJSON {
 		return geoNearError("A 2d index requires legacy coordinate pairs")
+	}
+	if g.planar && !g.planeOptions.Contains(point.x, point.y) {
+		return geoNearError("An indexed point is outside the 2d index bounds")
 	}
 	var distance float64
 	if g.planar && !g.spherical {

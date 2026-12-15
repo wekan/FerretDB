@@ -19,6 +19,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/must"
 )
@@ -27,7 +28,8 @@ func TestGeospatialIndexMetadata(t *testing.T) {
 	t.Parallel()
 	original := Indexes{
 		{Name: "ordinary", PgIndex: "ordinary", Key: []IndexKeyPair{{Field: "name", Descending: true}}},
-		{Name: "flat", PgIndex: "flat", Key: []IndexKeyPair{{Field: "flat", Plane2D: true}}},
+		{Name: "flat", PgIndex: "flat", Key: []IndexKeyPair{{Field: "flat", Plane2D: true}},
+			Plane2DOptions: backends.Plane2DOptions{Min: -600, Max: 600, Bits: 16}},
 		{Name: "sphere", PgIndex: "sphere", Key: []IndexKeyPair{{Field: "location", Sphere2D: true}},
 			Hidden: true, Sphere2DIndexVersion: 3, PartialFilterExpression: must.NotFail(types.NewDocument("active", true))},
 	}

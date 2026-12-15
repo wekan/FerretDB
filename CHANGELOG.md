@@ -6,6 +6,11 @@
 
 ### New Features 🎉
 
+- **Configure `2d` index bounds and precision.** Store and report `min`,
+  `max`, and `bits`, validate existing coordinates when building the index,
+  and apply the configured bounds in `$geoNear`.
+  by @xet7. Thanks to xet7.
+
 - **Select partial geospatial indexes for `$geoNear`.** Accept an index when
   the query implies its partial filter, and fall back to a complete index
   when available. by @xet7. Thanks to xet7.

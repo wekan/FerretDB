@@ -448,6 +448,29 @@ type IndexInfo struct {
 	PartialFilterExpression *types.Document
 	// Sphere2DIndexVersion, when non-zero, is the 2dsphereIndexVersion option of a 2dsphere index.
 	Sphere2DIndexVersion int32
+	// Plane2DOptions stores configurable bounds and geohash precision for a 2d index.
+	Plane2DOptions Plane2DOptions
+}
+
+// Plane2DOptions describes a planar index. A zero value represents an older
+// index whose metadata did not carry options.
+type Plane2DOptions struct {
+	Min  float64 `json:"min"`
+	Max  float64 `json:"max"`
+	Bits int32   `json:"bits"`
+}
+
+// WithDefaults returns the default options for older planar index metadata.
+func (o Plane2DOptions) WithDefaults() Plane2DOptions {
+	if o.Bits == 0 {
+		return Plane2DOptions{Min: -180, Max: 180, Bits: 26}
+	}
+	return o
+}
+
+// Contains reports whether both coordinates fall within the planar bounds.
+func (o Plane2DOptions) Contains(x, y float64) bool {
+	return x >= o.Min && x <= o.Max && y >= o.Min && y <= o.Max
 }
 
 // TextIndexOptions holds the options of a MongoDB text index. FerretDB stores these
