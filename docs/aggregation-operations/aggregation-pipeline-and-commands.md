@@ -138,6 +138,12 @@ documents. For example, a `$project` stage containing
 `$match` returns no documents. A `$lookup` prepares its foreign pipeline
 when an outer document reaches the stage and its local variables are bound.
 
+Constant arguments to `$indexOfBytes`, `$indexOfCP`, `$substr`,
+`$substrBytes`, and `$substrCP` are folded in find and aggregation
+projections. An error that depends on their result can surface even when
+the query matches no documents. `$replaceOne` and `$replaceAll` still
+evaluate per document when their arguments are constant.
+
 In an aggregation pipeline, `$$NOW` is set once for the command.
 Stages such as `$match`, `$project`, and `$addFields` see the same value,
 as do nested `$lookup`, `$unionWith`, and `$facet` pipelines. Later

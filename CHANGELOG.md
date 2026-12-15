@@ -6,6 +6,11 @@
 
 ### Fixed
 
+- **Fold constant string searches and substrings before reading documents.**
+  Match MongoDB's error timing for `$indexOfBytes`, `$indexOfCP`, `$substr`,
+  `$substrBytes`, and `$substrCP` in projections.
+  by @xet7. Thanks to xet7.
+
 - **Report nested time-series bucket bounds.** SQLite merges minimum and
   maximum values by document field and array position in bucket control data.
   by @xet7. Thanks to xet7.

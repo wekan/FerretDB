@@ -13,8 +13,9 @@ newest push, and the platforms each test image publishes from its registry.
   arithmetic, trigonometric, comparison, string, type, size and conversion
   operators and the supported array, date extraction, arithmetic and conversion
   expressions.
-  Match which string operators MongoDB folds, including when evaluation errors
-  surface. Support
+  Constant string search and substring expressions fold before reading
+  documents. String replacement expressions evaluate per document. Verify
+  folding and error timing for the remaining string operators. Support
   `$$CLUSTER_TIME`, `$$SEARCH_META`, and `$$USER_ROLES`.
   Role expressions depend on a role catalog and authenticated role lookup.
 

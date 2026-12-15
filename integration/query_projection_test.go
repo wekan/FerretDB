@@ -1039,6 +1039,61 @@ func TestQueryConstantProjectionErrors(t *testing.T) {
 		require.Equal(t, int32(2), cmd.Code)
 	})
 
+	t.Run("StringFoldTiming", func(t *testing.T) {
+		for _, tc := range []struct {
+			operator     string
+			args         any
+			stringResult bool
+			folds        bool
+		}{
+			{"$indexOfBytes", bson.A{"é", "é"}, false, true},
+			{"$indexOfCP", bson.A{"é", "é"}, false, true},
+			{"$substr", bson.A{"é", 2, 1}, true, true},
+			{"$substrBytes", bson.A{"é", 2, 1}, true, true},
+			{"$substrCP", bson.A{"é", 1, 1}, true, true},
+			{"$replaceOne", bson.M{"input": "é", "find": "é", "replacement": ""}, true, false},
+			{"$replaceAll", bson.M{"input": "é", "find": "é", "replacement": ""}, true, false},
+		} {
+			t.Run(tc.operator, func(t *testing.T) {
+				var zero any = bson.D{{tc.operator, tc.args}}
+				if tc.stringResult {
+					zero = bson.M{"$strLenCP": zero}
+				}
+				projection := bson.D{{"value", bson.M{"$divide": bson.A{1, zero}}}}
+				filter := bson.M{"_id": -1}
+				streams := []struct {
+					name string
+					open func() (*mongo.Cursor, error)
+				}{
+					{"find", func() (*mongo.Cursor, error) {
+						return collection.Find(ctx, filter, options.Find().SetProjection(projection))
+					}},
+					{"aggregate", func() (*mongo.Cursor, error) {
+						return collection.Aggregate(ctx, mongo.Pipeline{
+							bson.D{{"$match", filter}}, bson.D{{"$project", projection}},
+						})
+					}},
+				}
+				for _, stream := range streams {
+					t.Run(stream.name, func(t *testing.T) {
+						cursor, err := stream.open()
+						if tc.folds {
+							var commandErr mongo.CommandError
+							require.ErrorAs(t, err, &commandErr)
+							require.Equal(t, int32(2), commandErr.Code)
+							require.Contains(t, commandErr.Message, "can't $divide by zero")
+						} else {
+							require.NoError(t, err)
+							defer cursor.Close(ctx)
+							require.False(t, cursor.Next(ctx))
+							require.NoError(t, cursor.Err())
+						}
+					})
+				}
+			})
+		}
+	})
+
 	t.Run("SuccessfulFolds", func(t *testing.T) {
 		projection := bson.D{
 			{"_id", 0}, {"literal", bson.M{"$literal": divide}},
