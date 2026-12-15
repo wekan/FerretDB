@@ -27,13 +27,14 @@ import (
 	"github.com/FerretDB/FerretDB/internal/util/must"
 )
 
-// Lookup represents an equality join or a correlated $geoNear subpipeline.
+// Lookup represents an equality join or a foreign collection subpipeline.
 // The aggregate handler binds the foreign collection before processing.
 type Lookup struct {
 	from         string
 	localField   string
 	foreignField string
 	as           string
+	equality     bool
 	pipeline     []any
 	bindings     *types.Document
 	inherited    *types.Document
@@ -44,7 +45,7 @@ type Lookup struct {
 	fromDocs []*types.Document
 }
 
-// newLookup creates a new $lookup stage for the basic equality-join form.
+// newLookup creates a new $lookup stage for an equality join or a subpipeline.
 func newLookup(stage *types.Document) (aggregations.Stage, error) {
 	spec, err := stage.Get("$lookup")
 	if err != nil {
@@ -66,7 +67,7 @@ func newLookup(stage *types.Document) (aggregations.Stage, error) {
 	}
 
 	if specDoc.Has("pipeline") || specDoc.Has("let") {
-		return newGeoLookup(specDoc, from)
+		return newPipelineLookup(specDoc, from)
 	}
 
 	localField, err := getRequiredStringField(specDoc, "localField")
@@ -129,7 +130,7 @@ func (l *Lookup) SetFromDocuments(docs []*types.Document) {
 // Process implements Stage interface.
 func (l *Lookup) Process(ctx context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser) (types.DocumentsIterator, error) { //nolint:lll // for readability
 	if l.pipeline != nil {
-		return l.processGeoLookup(ctx, iter, closer), nil
+		return l.processLookupPipeline(ctx, iter, closer), nil
 	}
 
 	docs, err := iterator.ConsumeValues(iter)

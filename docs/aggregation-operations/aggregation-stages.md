@@ -16,6 +16,7 @@ Aggregation stages are a series of one or more processes in a pipeline that acts
 | [`$graphLookup`](#graph-lookup) | Traverses links in a collection recursively                                                          |
 | `$group`                     | Groups documents based on specific value or expression and returns a single document for each group   |
 | `$limit`                     | Limits specific documents and passes the rest to the next stage                                       |
+| [`$lookup`](#lookup)         | Joins documents from another collection using field equality or a pipeline                            |
 | `$match`                     | Acts as a `find` operation by only returning documents that match a specified query to the next stage |
 | `$project`                   | Specifies the fields in a document to pass to the next stage in the pipeline                          |
 | `$skip`                      | Skips a specified `n` number of documents and passes the rest to the next stage                       |
@@ -217,6 +218,16 @@ db.places.aggregate([
 })
 ```
 
+FerretDB uses index metadata to select the field, then scans and sorts
+matching documents in the aggregation engine. Native spatial index
+acceleration remains pending. PostgreSQL and MySQL geospatial indexes created
+before their metadata stored the key type need to be recreated for `$geoNear`
+to recognize them.
+
+[MongoDB `$geoNear` reference](https://www.mongodb.com/docs/manual/reference/operator/aggregation/geonear/)
+
+## Lookup
+
 Use a correlated `$lookup` when each document supplies its own search point
 or distance bounds. Create a geospatial index on the foreign collection before
 running the pipeline.
@@ -244,19 +255,21 @@ db.searches.aggregate([
 ])
 ```
 
-Bindings apply to `near`, `minDistance`, and `maxDistance`. After `$geoNear`,
-the subpipeline accepts `$match`, `$limit`, `$skip`, `$sort`, `$project`,
-`$addFields`, `$set`, `$unset`, `$group`, and `$count` with their existing
-expression support. FerretDB loads the foreign collection into memory and
-evaluates distances for each outer document.
+A foreign pipeline can also start with an ordinary aggregation stage.
+Use `$match: { $expr: { $gte: ["$available", "$$required"] } }`
+with `let: { required: "$quantity" }` to compare a foreign field with
+an outer document's quantity. Optional `localField` and `foreignField`
+apply an equality join before the subpipeline. An empty pipeline returns
+all foreign documents that pass the equality join, or the whole foreign
+collection when the join fields are omitted.
 
-FerretDB uses index metadata to select the field, then scans and sorts
-matching documents in the aggregation engine. Native spatial index
-acceleration remains pending. PostgreSQL and MySQL geospatial indexes created
-before their metadata stored the key type need to be recreated for `$geoNear`
-to recognize them.
+Correlated bindings apply to `$match` expressions and the `near`,
+`minDistance`, and `maxDistance` options of `$geoNear`. Nested foreign
+collection stages and collectionless pipelines remain pending.
+FerretDB loads the foreign collection into memory and runs the pipeline
+for each outer document.
 
-[MongoDB `$geoNear` reference](https://www.mongodb.com/docs/manual/reference/operator/aggregation/geonear/)
+[MongoDB `$lookup` reference](https://www.mongodb.com/docs/manual/reference/operator/aggregation/lookup/)
 
 ## Change streams
 

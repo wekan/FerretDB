@@ -200,12 +200,13 @@ func BindGeoNearIndexes(ctx context.Context, pipeline []aggregations.Stage, coll
 				return err
 			}
 		case *Lookup:
-			if s.pipeline != nil {
+			s.inherited = vars
+			if len(s.pipeline) > 0 && s.pipeline[0].(*types.Document).Has("$geoNear") {
 				indexes, err := list(ctx, s.From())
 				if err != nil {
 					return err
 				}
-				s.geoIndexes, s.inherited = indexes, vars
+				s.geoIndexes = indexes
 			}
 		case *UnionWith:
 			if err := BindGeoNearIndexes(ctx, s.pipeline, s.Coll(), vars, list); err != nil {

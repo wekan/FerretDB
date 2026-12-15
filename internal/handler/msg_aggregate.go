@@ -204,7 +204,7 @@ func (h *Handler) MsgAggregate(connCtx context.Context, msg *wire.OpMsg) (*wire.
 	}
 	if bindings.Len() != 0 && !hasGeoNear {
 		return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrNotImplemented,
-			"Command-level let bindings are supported for $geoNear", "aggregate")
+			"Command-level let bindings are supported for $geoNear and $lookup pipelines", "aggregate")
 	}
 
 	if len(aggregationStages) != 0 {

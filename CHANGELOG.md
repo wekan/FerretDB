@@ -6,6 +6,10 @@
 
 ### New Features 🎉
 
+- **Run general `$lookup` pipelines.** Filter foreign documents with correlated
+  `$match` expressions and combine a pipeline with an equality join.
+  by @xet7. Thanks to xet7.
+
 - **Run correlated geospatial lookups.** Use fields from each outer document
   to bind the search point and distance limits of a foreign `$geoNear` pipeline.
   by @xet7. Thanks to xet7.

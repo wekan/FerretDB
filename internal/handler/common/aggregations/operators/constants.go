@@ -16,6 +16,7 @@ package operators
 
 import (
 	"fmt"
+	"maps"
 	"strings"
 
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
@@ -86,7 +87,7 @@ func LookupBindings(bindings, inherited, input *types.Document) (*types.Document
 }
 
 func evaluateBound(expr any, variables, input *types.Document) (any, error) {
-	bound, err := replaceConstantReferences(expr, variables, input)
+	bound, err := replaceConstantReferences(expr, variables, input, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -96,18 +97,29 @@ func evaluateBound(expr any, variables, input *types.Document) (any, error) {
 	return evaluateExpression(bound, input)
 }
 
-func replaceConstantReferences(expr any, variables, input *types.Document) (any, error) {
+// BindLookupExpression resolves outer variables while preserving foreign field references.
+func BindLookupExpression(expr any, variables *types.Document) (any, error) {
+	return replaceConstantReferences(expr, variables, nil, map[string]bool{"ROOT": true, "CURRENT": true})
+}
+
+func replaceConstantReferences(expr any, variables, input *types.Document, deferred map[string]bool) (any, error) {
 	switch value := expr.(type) {
 	case string:
 		reference, variable := strings.CutPrefix(value, "$$")
 		if !variable {
-			if input == nil && strings.HasPrefix(value, "$") {
+			if input == nil && deferred == nil && strings.HasPrefix(value, "$") {
 				return nil, constantError("A constant expression cannot reference an input document field: " + value)
 			}
 			return expr, nil
 		}
 
 		name, path, nested := strings.Cut(reference, ".")
+		if deferred[name] {
+			if nested && (name == "ROOT" || name == "CURRENT") {
+				return "$" + path, nil
+			}
+			return expr, nil
+		}
 		var resolved any
 		var err error
 		if input != nil && (name == "ROOT" || name == "CURRENT") {
@@ -142,6 +154,24 @@ func replaceConstantReferences(expr any, variables, input *types.Document) (any,
 			if err != nil {
 				return nil, err
 			}
+			if deferred != nil {
+				declaration := op.(*letOp)
+				scoped := maps.Clone(deferred)
+				local := types.MakeDocument(declaration.vars.Len())
+				for _, name := range declaration.vars.Keys() {
+					bound, err := replaceConstantReferences(must.NotFail(declaration.vars.Get(name)), variables, input, deferred)
+					if err != nil {
+						return nil, err
+					}
+					local.Set(name, bound)
+					scoped[name] = true
+				}
+				body, err := replaceConstantReferences(declaration.in, variables, input, scoped)
+				if err != nil {
+					return nil, err
+				}
+				return types.NewDocument("$let", must.NotFail(types.NewDocument("vars", local, "in", body)))
+			}
 			local := variables.DeepCopy()
 			declaration := op.(*letOp)
 			for _, name := range declaration.vars.Keys() {
@@ -161,10 +191,19 @@ func replaceConstantReferences(expr any, variables, input *types.Document) (any,
 			return constantLiteral(result), nil
 		}
 
+		if deferred != nil && value.Len() == 1 {
+			switch name := value.Command(); name {
+			case "$map", "$filter", "$reduce":
+				if spec, ok := must.NotFail(value.Get(name)).(*types.Document); ok {
+					return bindLookupArrayOperator(name, spec, variables, deferred)
+				}
+			}
+		}
+
 		replacement := types.MakeDocument(value.Len())
 		for _, key := range value.Keys() {
 			inner := must.NotFail(value.Get(key))
-			bound, err := replaceConstantReferences(inner, variables, input)
+			bound, err := replaceConstantReferences(inner, variables, input, deferred)
 			if err != nil {
 				return nil, err
 			}
@@ -175,7 +214,7 @@ func replaceConstantReferences(expr any, variables, input *types.Document) (any,
 	case *types.Array:
 		replacement := types.MakeArray(value.Len())
 		for i := 0; i < value.Len(); i++ {
-			bound, err := replaceConstantReferences(must.NotFail(value.Get(i)), variables, input)
+			bound, err := replaceConstantReferences(must.NotFail(value.Get(i)), variables, input, deferred)
 			if err != nil {
 				return nil, err
 			}
@@ -190,4 +229,38 @@ func constantLiteral(value any) *types.Document {
 	// NewOperator unwraps a positional argument array. Wrap the literal in
 	// a singleton argument array to preserve an array value as one argument.
 	return must.NotFail(types.NewDocument("$literal", must.NotFail(types.NewArray(value))))
+}
+
+// bindLookupArrayOperator preserves variables introduced by the array operator
+// while resolving inherited references in both the input and the body.
+func bindLookupArrayOperator(operator string, spec, vars *types.Document, deferred map[string]bool) (*types.Document, error) {
+	scoped := maps.Clone(deferred)
+	name := "this"
+	if alias, err := spec.Get("as"); err == nil {
+		if alias, ok := alias.(string); ok {
+			name = alias
+		}
+	}
+	scoped[name] = true
+	if operator == "$reduce" {
+		scoped["value"] = true
+	}
+
+	result := types.MakeDocument(spec.Len())
+	for _, key := range spec.Keys() {
+		value := must.NotFail(spec.Get(key))
+		if key != "as" {
+			scope := deferred
+			if key == "in" || key == "cond" {
+				scope = scoped
+			}
+			var err error
+			value, err = replaceConstantReferences(value, vars, nil, scope)
+			if err != nil {
+				return nil, err
+			}
+		}
+		result.Set(key, value)
+	}
+	return types.NewDocument(operator, result)
 }
