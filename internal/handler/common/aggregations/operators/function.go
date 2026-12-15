@@ -15,6 +15,7 @@
 package operators
 
 import (
+	"context"
 	"errors"
 	"fmt"
 
@@ -118,12 +119,27 @@ func newFunction(args ...any) (Operator, error) {
 
 // Process implements Operator interface.
 func (o *function) Process(doc *types.Document) (any, error) {
+	return o.processWithContext(context.Background(), doc)
+}
+
+func (o *function) processWithContext(ctx context.Context, doc *types.Document) (value any, resultErr error) {
 	vm := goja.New()
+	defer interruptJavaScript(ctx, vm)()
+	defer func() {
+		if failure := recover(); failure != nil {
+			switch failure := failure.(type) {
+			case *goja.InterruptedError, *goja.StackOverflowError:
+				value, resultErr = nil, functionExecutionError(failure.(error))
+			default:
+				panic(failure)
+			}
+		}
+	}()
 
 	jsArgs := make([]goja.Value, 0, len(o.args))
 
 	for _, arg := range o.args {
-		v, err := evaluateExpression(arg, doc)
+		v, err := evaluateExpressionValue(ctx, arg, doc, false)
 		if err != nil {
 			return nil, err
 		}
@@ -133,6 +149,9 @@ func (o *function) Process(doc *types.Document) (any, error) {
 
 	val, err := vm.RunString("(" + o.body + ")")
 	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return nil, err
+		}
 		return nil, newOperatorError(
 			ErrArgsInvalidLen,
 			"$function",
@@ -151,23 +170,54 @@ func (o *function) Process(doc *types.Document) (any, error) {
 
 	res, err := callable(goja.Undefined(), jsArgs...)
 	if err != nil {
-		return nil, newOperatorError(
-			ErrArgsInvalidLen,
-			"$function",
-			fmt.Sprintf("$function body failed to execute: %s", err),
-		)
+		return nil, functionExecutionError(err)
 	}
 
-	result, err := JSToTypes(res)
+	var result any
+	if exception := vm.Try(func() { result, err = JSToTypes(res) }); exception != nil {
+		return nil, functionExecutionError(exception)
+	}
 	if err != nil {
-		return nil, newOperatorError(
-			ErrArgsInvalidLen,
-			"$function",
-			fmt.Sprintf("$function returned an unsupported value: %s", err),
-		)
+		return nil, newOperatorError(ErrArgsInvalidLen, "$function",
+			fmt.Sprintf("$function returned an unsupported value: %s", err))
 	}
 
-	return result, nil
+	return result, ctx.Err()
+}
+
+func functionExecutionError(err error) error {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	return newOperatorError(ErrArgsInvalidLen, "$function",
+		fmt.Sprintf("$function body failed to execute: %s", err))
+}
+
+// ContainsJavaScriptFunction reports whether evaluating an expression could
+// execute a user-supplied JavaScript function. Validation dry runs must skip it.
+func ContainsJavaScriptFunction(expression any) bool {
+	switch expression := expression.(type) {
+	case *types.Document:
+		switch expression.Command() {
+		case "$function":
+			return true
+		case "$literal", "$const":
+			return false
+		}
+		for _, value := range expression.Values() {
+			if ContainsJavaScriptFunction(value) {
+				return true
+			}
+		}
+	case *types.Array:
+		for i := range expression.Len() {
+			value, _ := expression.Get(i)
+			if ContainsJavaScriptFunction(value) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // check interfaces

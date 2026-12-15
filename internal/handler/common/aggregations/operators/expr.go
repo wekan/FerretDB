@@ -82,6 +82,9 @@ func (e *expr) validateExpr(ctx context.Context, exprValue any) error {
 				return processExprOperatorErrors(err, e.errArgument)
 			}
 
+			if ContainsJavaScriptFunction(exprValue) {
+				return nil
+			}
 			_, err = processOperatorContext(ctx, op, nil, false)
 			if err != nil {
 				// TODO https://github.com/FerretDB/FerretDB/issues/3129

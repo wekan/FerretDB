@@ -464,7 +464,7 @@ func filterOperator(ctx context.Context, doc *types.Document, operator string, f
 		return filterExprOperator(ctx, doc, must.NotFail(types.NewDocument(operator, filterValue)))
 
 	case "$where":
-		return filterWhereOperator(doc, filterValue)
+		return filterWhereOperator(ctx, doc, filterValue)
 
 	case "$text":
 		return filterTextOperator(doc, filterValue)
@@ -515,7 +515,7 @@ func filterExprOperator(ctx context.Context, doc, filter *types.Document) (bool,
 // JavaScript engine. The value is a JavaScript expression or function source
 // string that is evaluated with `this` bound to the document; the document
 // matches when the result is truthy.
-func filterWhereOperator(doc *types.Document, filterValue any) (bool, error) {
+func filterWhereOperator(ctx context.Context, doc *types.Document, filterValue any) (bool, error) {
 	code, ok := filterValue.(string)
 	if !ok {
 		return false, handlererrors.NewCommandErrorMsgWithArgument(
@@ -525,8 +525,11 @@ func filterWhereOperator(doc *types.Document, filterValue any) (bool, error) {
 		)
 	}
 
-	matches, err := operators.EvalWhere(code, doc)
+	matches, err := operators.EvalWhere(ctx, code, doc)
 	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return false, err
+		}
 		return false, handlererrors.NewCommandErrorMsgWithArgument(
 			handlererrors.ErrBadValue,
 			err.Error(),

@@ -219,7 +219,7 @@ func ValidateProjection(projection *types.Document) (*types.Document, bool, erro
 		if err != nil {
 			return nil, false, processOperatorError(err)
 		}
-		if !requiresProjectionInput(expr) {
+		if !requiresProjectionInput(expr) && !operators.ContainsJavaScriptFunction(expr) {
 			sample := must.NotFail(types.NewDocument("key", "value"))
 			sample.SetVectorSearchScore(0.5)
 			sample.SetScore(0.5, types.MakeDocument(0))

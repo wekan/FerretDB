@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Interrupt JavaScript running in local `$where` filters and supported
+  `$function` expression paths when an operation is canceled or times out.
+
 - Honor operation cancellation in local query and aggregation `$expr`
   filters, including nested array work inside comparisons and logical clauses.
 

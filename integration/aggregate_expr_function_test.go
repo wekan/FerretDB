@@ -15,7 +15,9 @@
 package integration
 
 import (
+	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/bson"
@@ -163,6 +165,52 @@ func TestAggregateExprFunction(t *testing.T) {
 			})
 		}
 	})
+}
+
+func TestJavaScriptOperationDeadline(t *testing.T) {
+	t.Parallel()
+	setup.SkipForMongoDB(t, "FerretDB JavaScript runtime cancellation")
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.D{{Key: "value", Value: 1}})
+	require.NoError(t, err)
+
+	// Bound the loop in the script as well, so a failed assertion cannot leave
+	// the embedded runtime stuck indefinitely.
+	const busy = "const deadline = Date.now() + 1500; while (Date.now() < deadline) {}"
+	const predicate = "function() { " + busy + " return true; }"
+	const getter = "function() { return { get value() { " + busy + " return 1; } }; }"
+	function := func(body string) bson.D {
+		return bson.D{{Key: "$function", Value: bson.D{
+			{Key: "body", Value: body}, {Key: "args", Value: bson.A{}}, {Key: "lang", Value: "js"},
+		}}}
+	}
+	aggregate := func(stage bson.D) bson.D {
+		return bson.D{
+			{Key: "aggregate", Value: collection.Name()},
+			{Key: "pipeline", Value: bson.A{stage}},
+			{Key: "cursor", Value: bson.D{}},
+			{Key: "maxTimeMS", Value: int32(30)},
+		}
+	}
+	for name, command := range map[string]bson.D{
+		"where": {
+			{Key: "find", Value: collection.Name()},
+			{Key: "filter", Value: bson.D{{Key: "$where", Value: predicate}}},
+			{Key: "maxTimeMS", Value: int32(30)},
+		},
+		"function": aggregate(bson.D{{Key: "$project", Value: bson.D{{Key: "result", Value: function(predicate)}}}}),
+		"getter":   aggregate(bson.D{{Key: "$project", Value: bson.D{{Key: "result", Value: function(getter)}}}}),
+		"match":    aggregate(bson.D{{Key: "$match", Value: bson.D{{Key: "$expr", Value: function(predicate)}}}}),
+	} {
+		t.Run(name, func(t *testing.T) {
+			commandCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			defer cancel()
+			err := collection.Database().RunCommand(commandCtx, command).Err()
+			var commandError mongo.CommandError
+			require.ErrorAs(t, err, &commandError)
+			require.EqualValues(t, 50, commandError.Code)
+		})
+	}
 }
 
 func TestAggregateJavaScriptAccumulator(t *testing.T) {

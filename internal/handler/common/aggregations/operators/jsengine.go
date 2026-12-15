@@ -15,6 +15,7 @@
 package operators
 
 import (
+	"context"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -172,14 +173,37 @@ func normalizeInt(v int64) any {
 	return v
 }
 
+// interruptJavaScript wakes the runtime on operation cancellation. The returned
+// cleanup waits for any running interrupt callback before clearing the flag.
+func interruptJavaScript(ctx context.Context, vm *goja.Runtime) func() {
+	if ctx.Done() == nil {
+		return func() {}
+	}
+	done := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		vm.Interrupt(ctx.Err())
+		close(done)
+	})
+	return func() {
+		if !stop() {
+			<-done
+			vm.ClearInterrupt()
+		}
+	}
+}
+
 // EvalWhere evaluates a `$where` JavaScript predicate against doc.
 //
 // code is either a JavaScript expression (evaluated with `this` bound to the
 // document, e.g. `this.a > 1`) or a JavaScript function source string that is
 // called with `this` bound to the document. The result is reported using
 // JavaScript truthiness.
-func EvalWhere(code string, doc *types.Document) (bool, error) {
+func EvalWhere(ctx context.Context, code string, doc *types.Document) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
 	vm := goja.New()
+	defer interruptJavaScript(ctx, vm)()
 
 	this := vm.ToValue(TypesToJS(doc))
 
@@ -194,6 +218,10 @@ func EvalWhere(code string, doc *types.Document) (bool, error) {
 
 			return res.ToBoolean(), nil
 		}
+	}
+
+	if err := ctx.Err(); err != nil {
+		return false, err
 	}
 
 	// Otherwise treat the code as an expression and evaluate it inside a
