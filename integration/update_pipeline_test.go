@@ -143,6 +143,93 @@ func TestUpdatePipelineArraySelection(t *testing.T) {
 	}
 }
 
+func TestUpdatePipelineTopBottomExpressions(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	if setup.IsMongoDB(t) {
+		var build struct {
+			VersionArray []int `bson:"versionArray"`
+		}
+		require.NoError(t, collection.Database().RunCommand(ctx, bson.D{{"buildInfo", 1}}).Decode(&build))
+		if len(build.VersionArray) < 2 || build.VersionArray[0] < 8 ||
+			build.VersionArray[0] == 8 && build.VersionArray[1] < 3 {
+			t.Skip("array ranking expressions require MongoDB 8.3 or later")
+		}
+	}
+	_, err := collection.InsertOne(ctx, bson.M{
+		"_id": "item", "direction": -1, "n": 2, "values": bson.A{4, nil, 2, 8, 2},
+		"items": bson.A{bson.M{"score": 6, "name": "b"}, bson.M{"score": 6, "name": "a"}, bson.M{"name": "c"}},
+	})
+	require.NoError(t, err)
+	expr := func(name string, input, sortBy, n any) bson.M {
+		spec := bson.M{"input": input, "sortBy": sortBy}
+		if n != nil {
+			spec["n"] = n
+		}
+		return bson.M{name: spec}
+	}
+	compound := bson.D{{"score", -1}, {"name", 1}}
+	result, err := collection.UpdateOne(ctx, bson.M{"_id": "item"}, mongo.Pipeline{
+		{{"$set", bson.M{
+			"top":          expr("$top", "$values", -1, nil),
+			"bottom":       expr("$bottom", "$values", -1, nil),
+			"topN":         expr("$topN", "$values", -1, "$n"),
+			"bottomN":      expr("$bottomN", "$values", -1, "$n"),
+			"arraysTop":    expr("$top", bson.M{"$literal": bson.A{bson.A{4, 0}, bson.A{2, 9}, bson.A{3, 5}}}, 1, nil),
+			"documents":    expr("$topN", "$items", compound, "$n"),
+			"empty":        expr("$bottomN", bson.A{}, 1, 2),
+			"zero":         expr("$topN", "$values", 1, 0),
+			"emptyTop":     expr("$top", bson.A{}, 1, nil),
+			"missingInput": expr("$top", "$unknown", 1, nil),
+			"nullInput":    expr("$bottomN", nil, 1, 2),
+			"all":          expr("$bottomN", "$values", 1, int64(9007199254740993)),
+		}}},
+	})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, result.ModifiedCount)
+	var updated bson.M
+	require.NoError(t, collection.FindOne(ctx, bson.M{"_id": "item"}).Decode(&updated))
+	require.Equal(t, int32(8), updated["top"])
+	require.Contains(t, updated, "bottom")
+	require.Nil(t, updated["bottom"])
+	require.Equal(t, bson.A{int32(8), int32(4)}, updated["topN"])
+	require.Equal(t, bson.A{int32(2), nil}, updated["bottomN"])
+	require.Equal(t, bson.A{int32(2), int32(9)}, updated["arraysTop"])
+	require.Equal(t, bson.A{bson.M{"score": int32(6), "name": "a"}, bson.M{"score": int32(6), "name": "b"}}, updated["documents"])
+	require.Equal(t, bson.A{}, updated["empty"])
+	require.Equal(t, bson.A{}, updated["zero"])
+	require.Contains(t, updated, "emptyTop")
+	require.Nil(t, updated["emptyTop"])
+	require.Contains(t, updated, "missingInput")
+	require.Nil(t, updated["missingInput"])
+	require.Contains(t, updated, "nullInput")
+	require.Nil(t, updated["nullInput"])
+	require.Equal(t, bson.A{nil, int32(2), int32(2), int32(4), int32(8)}, updated["all"])
+
+	projection := bson.M{"_id": false, "ranked": bson.M{"$size": expr("$topN", "$values", 1, "$n")}}
+	cursor, err := collection.Aggregate(ctx, mongo.Pipeline{{{"$project", projection}}})
+	require.NoError(t, err)
+	var projected []bson.M
+	require.NoError(t, cursor.All(ctx, &projected))
+	require.Equal(t, []bson.M{{"ranked": int32(2)}}, projected)
+
+	for _, invalid := range []bson.M{
+		expr("$topN", "$values", 1, -1),
+		expr("$bottomN", "$values", 1, 1.5),
+		expr("$top", "$values", 0, nil),
+		expr("$top", "$values", "$direction", nil),
+		expr("$bottom", "$values", bson.M{"score": 2}, nil),
+		expr("$top", int32(7), 1, nil),
+		expr("$bottomN", "$values", 1, nil),
+		expr("$bottom", "$values", 1, 2),
+	} {
+		_, err := collection.UpdateOne(ctx, bson.M{"_id": "item"}, mongo.Pipeline{
+			{{"$set", bson.M{"bad": invalid}}},
+		})
+		require.Error(t, err, "%v", invalid)
+	}
+}
+
 func TestUpdatePipelineVariables(t *testing.T) {
 	t.Parallel()
 	ctx, collection := setup.Setup(t)

@@ -10,9 +10,8 @@ newest push, and the platforms each test image publishes from its registry.
 ## MongoDB compatibility
 
 - **Window functions:** implement the remaining operators, including
-  percentiles. Add the array expression forms of top/bottom selection from
-  newer MongoDB releases. Extend
-  `$derivative` and `$integral` parity to non-finite BSON doubles.
+  percentiles. Extend `$derivative` and `$integral` parity to non-finite BSON
+  doubles.
 
 - **Geospatial parity:** add native spatial index execution and validation,
   broader partial-filter implication, and backend-native coordinate enforcement.

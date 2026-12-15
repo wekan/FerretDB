@@ -156,8 +156,8 @@ type fieldSort struct {
 	order types.SortType
 }
 
-// sortByFields sorts elems in place using the field/order pairs from sortBy.
-func sortByFields(elems []any, sortBy *types.Document) error {
+// parseArraySortFields resolves the field and direction pairs used for array sorting.
+func parseArraySortFields(name string, sortBy *types.Document) ([]fieldSort, error) {
 	fields := make([]fieldSort, 0, sortBy.Len())
 
 	iter := sortBy.Iterator()
@@ -170,24 +170,24 @@ func sortByFields(elems []any, sortBy *types.Document) error {
 		}
 
 		if err != nil {
-			return lazyerrors.Error(err)
+			return nil, lazyerrors.Error(err)
 		}
 
 		n, err := handlerparams.GetWholeNumberParam(value)
 		if err != nil || (n != 1 && n != -1) {
-			return newOperatorError(
+			return nil, newOperatorError(
 				ErrArgsInvalidLen,
-				"$sortArray",
+				name,
 				"The $sort element value must be either 1 or -1",
 			)
 		}
 
 		path, err := types.NewPathFromString(key)
 		if err != nil {
-			return newOperatorError(
+			return nil, newOperatorError(
 				ErrArgsInvalidLen,
-				"$sortArray",
-				fmt.Sprintf("$sortArray sort key is not valid: %s", key),
+				name,
+				fmt.Sprintf("%s sort key is not valid: %s", name, key),
 			)
 		}
 
@@ -197,6 +197,15 @@ func sortByFields(elems []any, sortBy *types.Document) error {
 		}
 
 		fields = append(fields, fieldSort{path: path, order: order})
+	}
+
+	return fields, nil
+}
+
+func sortByFields(elems []any, sortBy *types.Document) error {
+	fields, err := parseArraySortFields("$sortArray", sortBy)
+	if err != nil {
+		return err
 	}
 
 	sort.SliceStable(elems, func(i, j int) bool {

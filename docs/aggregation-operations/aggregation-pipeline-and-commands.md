@@ -219,3 +219,22 @@ db.readings.aggregate([
 
 Include a unique sort key when results must be deterministic across equal
 scores.
+
+
+### Top and bottom array expressions
+
+In aggregation and update pipelines, the MongoDB 8.3 expression forms of
+`$top`, `$bottom`, `$topN`, and `$bottomN` rank elements of an `input` array.
+Use `sortBy: 1` or `sortBy: -1` for whole values, or a compound field sort for
+array elements that are documents. For example, an update pipeline can keep
+the three highest readings from each document:
+
+```javascript
+db.stations.updateMany({}, [
+  { $set: { highest: { $topN: { input: "$readings", sortBy: -1, n: 3 } } } }
+])
+```
+
+The `N` expressions accept a nonnegative integer count and return an array
+in the requested sort order. A count of zero yields an empty array for an
+array input. A missing or null input yields null.

@@ -13,6 +13,11 @@
 
 ### New Features 🎉
 
+- **Rank array values with `$top`, `$bottom`, `$topN` and `$bottomN`.**
+  The MongoDB 8.3 expression forms work in aggregation and update
+  pipelines, with whole-value or compound field ordering.
+  by @xet7. Thanks to xet7.
+
 - **Select ranked results with `$top`, `$bottom`, `$topN` and `$bottomN`.**
   The accumulators work in groups, buckets, and document or range windows.
   They accept a compound ranking sort and retain only the requested number

@@ -635,7 +635,7 @@ func containsArraySelection(value any) bool {
 		switch value.Command() {
 		case "$literal", "$const":
 			return false
-		case "$firstN", "$lastN", "$minN", "$maxN":
+		case "$firstN", "$lastN", "$minN", "$maxN", "$top", "$topN", "$bottom", "$bottomN":
 			return true
 		}
 		for _, key := range value.Keys() {
