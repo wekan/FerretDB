@@ -367,6 +367,12 @@ func TestTimeSeriesPartialTTL(t *testing.T) {
 		bson.D{{"_id", 7}, {"t", old}, {"sensor", bson.D{{"location", bson.D{
 			{"type", "Polygon"}, {"coordinates", bson.A{bson.A{bson.A{73, 4}, bson.A{76, 4}, bson.A{76, 5}, bson.A{73, 5}, bson.A{73, 4}}}},
 		}}}}, {"label", "expired"}},
+		bson.D{{"_id", 7}, {"t", old}, {"sensor", bson.D{{"location", bson.D{
+			{"type", "GeometryCollection"}, {"geometries", bson.A{
+				bson.D{{"type", "Point"}, {"coordinates", bson.A{73, 4}}},
+				bson.D{{"type", "LineString"}, {"coordinates", bson.A{bson.A{73, 4}, bson.A{76, 5}}}},
+			}},
+		}}}}, {"label", "expired"}},
 		bson.D{{"_id", 7}, {"t", future}, {"sensor", bson.D{{"policy", "short"}}}, {"label", "keep"}},
 	})
 	require.NoError(t, err)
@@ -478,7 +484,16 @@ func TestGeoWithinGeoJSONPolygon(t *testing.T) {
 	small := bson.A{bson.A{1, 1}, bson.A{2, 1}, bson.A{2, 2}, bson.A{1, 2}, bson.A{1, 1}}
 	spansHole := bson.A{bson.A{2, 2}, bson.A{8, 2}, bson.A{8, 8}, bson.A{2, 8}, bson.A{2, 2}}
 	secondSmall := bson.A{bson.A{21, 21}, bson.A{22, 21}, bson.A{22, 22}, bson.A{21, 22}, bson.A{21, 21}}
+	geometryCollection := func(members ...any) bson.D {
+		return bson.D{{"type", "GeometryCollection"}, {"geometries", bson.A(members)}}
+	}
+	line := bson.D{{"type", "LineString"}, {"coordinates", bson.A{bson.A{1, 1}, bson.A{2, 8}}}}
 	_, err := collection.InsertMany(ctx, []any{
+		bson.D{{"_id", "geometry-collection"}, {"location", geometryCollection(point(1, 1), line)}},
+		bson.D{{"_id", "collection-over-hole"}, {"location", geometryCollection(point(1, 1), point(5, 5))}},
+		bson.D{{"_id", "empty-collection"}, {"location", geometryCollection()}},
+		bson.D{{"_id", "nested-collection"}, {"location", geometryCollection(geometryCollection(point(1, 1)))}},
+		bson.D{{"_id", "legacy-collection"}, {"location", geometryCollection(bson.A{1, 1})}},
 		bson.D{{"_id", "inside"}, {"location", point(1, 1)}},
 		bson.D{{"_id", "multipoint"}, {"location", bson.D{{"type", "MultiPoint"}, {"coordinates", bson.A{bson.A{1, 1}, bson.A{2, 2}}}}}},
 		bson.D{{"_id", "mixed"}, {"location", bson.D{{"type", "MultiPoint"}, {"coordinates", bson.A{bson.A{1, 1}, bson.A{5, 5}}}}}},
@@ -520,8 +535,8 @@ func TestGeoWithinGeoJSONPolygon(t *testing.T) {
 		return ids
 	}
 
-	require.ElementsMatch(t, []string{"inside", "multipoint", "point-array", "line", "polygon"}, find(filter("Polygon", bson.A{outline, hole})))
-	require.ElementsMatch(t, []string{"inside", "multipoint", "point-array", "line", "multiline", "polygon", "multipolygon", "second"}, find(filter("MultiPolygon", bson.A{bson.A{outline, hole}, bson.A{second}})))
+	require.ElementsMatch(t, []string{"inside", "multipoint", "point-array", "geometry-collection", "line", "polygon"}, find(filter("Polygon", bson.A{outline, hole})))
+	require.ElementsMatch(t, []string{"inside", "multipoint", "point-array", "geometry-collection", "line", "multiline", "polygon", "multipolygon", "second"}, find(filter("MultiPolygon", bson.A{bson.A{outline, hole}, bson.A{second}})))
 	_, err = collection.Find(ctx, filter("Polygon", bson.A{outline[:4]}))
 	require.Error(t, err)
 }

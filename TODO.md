@@ -21,7 +21,7 @@ newest push, and the platforms each test image publishes from its registry.
 - **Regex parity:** support more of MongoDB's PCRE syntax.
 - **Geospatial parity:** add native spatial index execution and validation,
   broader partial-filter implication, and backend-native coordinate enforcement.
-  Verify GeoJSON geometry collections and other coordinate reference systems.
+  Verify other coordinate reference systems.
   Verify on live backends and against MongoDB.
 - **Native change stream parity:** SQLite and PostgreSQL support collection-level
   and database-wide document mutation streams with filtering and durable

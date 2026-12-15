@@ -356,45 +356,75 @@ func geoWithinPoint(value any) (float64, float64, bool) {
 	return x, y, !math.IsNaN(x) && !math.IsNaN(y) && !math.IsInf(x, 0) && !math.IsInf(y, 0)
 }
 
-// containsGeometry treats a GeoJSON MultiPoint as one geometry. Every
-// constituent point must fit. An ordinary BSON array of geometries is a
-// multi-valued field and uses any-element matching in contains.
+// containsGeometry matches a single stored geometry. Ordinary BSON arrays
+// of geometries use any-element matching in contains.
 func (region geoWithinRegion) containsGeometry(value any) bool {
-	if region.spherical {
-		if doc, ok := value.(*types.Document); ok {
-			kind, _ := doc.Get("type")
-			coordinates, _ := doc.Get("coordinates")
-			switch kind {
-			case "Point":
-				value = coordinates
-			case "Polygon":
-				rings, ok := coordinates.(*types.Array)
-				return ok && region.area != nil && region.area(rings)
-			case "MultiPolygon":
-				return allGeoWithinComponents(coordinates, region.area)
-			case "LineString":
-				line, ok := coordinates.(*types.Array)
-				return ok && region.line != nil && region.line(line)
-			case "MultiLineString":
-				return allGeoWithinComponents(coordinates, region.line)
-			case "MultiPoint":
-				points, ok := coordinates.(*types.Array)
-				if !ok || points.Len() == 0 {
-					return false
-				}
-				for i := 0; i < points.Len(); i++ {
-					value, _ := points.Get(i)
-					x, y, ok := geoWithinPoint(value)
-					if !ok || !region.test(x, y) {
-						return false
-					}
-				}
-				return true
-			}
+	if doc, ok := value.(*types.Document); ok && region.spherical {
+		kindValue, _ := doc.Get("type")
+		kind, ok := kindValue.(string)
+		if kind == "GeometryCollection" {
+			geometries, _ := doc.Get("geometries")
+			return region.containsGeometryCollection(geometries)
+		}
+		if ok {
+			return region.containsGeoJSON(doc, kind)
 		}
 	}
 	x, y, ok := geoWithinPoint(value)
 	return ok && region.test(x, y)
+}
+
+func (region geoWithinRegion) containsGeoJSON(doc *types.Document, kind string) bool {
+	coordinates, _ := doc.Get("coordinates")
+	switch kind {
+	case "Point":
+		x, y, ok := geoWithinPoint(coordinates)
+		return ok && region.test(x, y)
+	case "Polygon":
+		rings, ok := coordinates.(*types.Array)
+		return ok && region.area != nil && region.area(rings)
+	case "MultiPolygon":
+		return allGeoWithinComponents(coordinates, region.area)
+	case "LineString":
+		line, ok := coordinates.(*types.Array)
+		return ok && region.line != nil && region.line(line)
+	case "MultiLineString":
+		return allGeoWithinComponents(coordinates, region.line)
+	case "MultiPoint":
+		points, ok := coordinates.(*types.Array)
+		if !ok || points.Len() == 0 {
+			return false
+		}
+		for i := 0; i < points.Len(); i++ {
+			value, _ := points.Get(i)
+			x, y, ok := geoWithinPoint(value)
+			if !ok || !region.test(x, y) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+func (region geoWithinRegion) containsGeometryCollection(value any) bool {
+	geometries, ok := value.(*types.Array)
+	if !ok || geometries.Len() == 0 {
+		return false
+	}
+	for i := 0; i < geometries.Len(); i++ {
+		value, _ := geometries.Get(i)
+		doc, ok := value.(*types.Document)
+		if !ok {
+			return false
+		}
+		kindValue, _ := doc.Get("type")
+		kind, _ := kindValue.(string)
+		if !region.containsGeoJSON(doc, kind) {
+			return false
+		}
+	}
+	return true
 }
 
 func allGeoWithinComponents(coordinates any, match func(*types.Array) bool) bool {

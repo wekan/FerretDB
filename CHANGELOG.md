@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Match stored GeoJSON GeometryCollections in `$geoWithin`.** Require every
+  member to fit in the query region, including in SQLite time-series partial
+  TTL filters.
+  by @xet7. Thanks to xet7.
+
 - **Support strict-winding GeoJSON polygons in `$geoWithin`.** Use MongoDB's
   strict-winding coordinate reference system for single-ring polygons to query
   regions larger than a hemisphere.

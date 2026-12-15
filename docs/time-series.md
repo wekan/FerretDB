@@ -100,6 +100,8 @@ Polygon and MultiPolygon regions also match GeoJSON LineString and
 MultiLineString values when their segments stay inside the region.
 Stored Polygon and MultiPolygon values also match when each area fits
 inside a queried polygon component and avoids its holes.
+A stored GeoJSON `GeometryCollection` matches when every member fits.
+Use a nonempty `geometries` array of GeoJSON objects without nested collections.
 
 To query a region larger than a hemisphere, supply one ring in a GeoJSON
 `Polygon` and set `crs` on the query geometry:
