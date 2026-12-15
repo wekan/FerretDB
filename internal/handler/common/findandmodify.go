@@ -46,7 +46,7 @@ type FindAndModifyParams struct {
 	Let          *types.Document `ferretdb:"let,opt"`
 	Collation    *types.Document `ferretdb:"collation,unimplemented"`
 	Fields       *types.Document `ferretdb:"fields,unimplemented"`
-	ArrayFilters *types.Array    `ferretdb:"arrayFilters,unimplemented"`
+	ArrayFilters *types.Array    `ferretdb:"arrayFilters,opt"`
 
 	Hint                     string          `ferretdb:"hint,ignored"`
 	WriteConcern             *types.Document `ferretdb:"writeConcern,ignored"`

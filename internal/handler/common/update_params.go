@@ -71,7 +71,7 @@ type Update struct {
 
 	C            *types.Document `ferretdb:"c,opt"`
 	Collation    *types.Document `ferretdb:"collation,unimplemented"`
-	ArrayFilters *types.Array    `ferretdb:"arrayFilters,unimplemented"`
+	ArrayFilters *types.Array    `ferretdb:"arrayFilters,opt"`
 
 	Hint string `ferretdb:"hint,ignored"`
 }

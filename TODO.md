@@ -27,8 +27,10 @@ newest push, and the platforms each test image publishes from its registry.
   appended element paths even when the existing array was empty. `$unset`
   keeps array positions and reports the null assignment. Modifier `$min`
   and `$max` retain complete replacements. Dotted writes that extend
-  existing arrays report their explicitly written indexes. Verify remaining
-  positional modifier edge cases. Pipeline updates use the supported
+  existing arrays report their explicitly written indexes. All-element and
+  filtered positional updates support `$[]` and `$[identifier]`, including
+  change descriptions for multiple matches. Verify remaining positional
+  modifier edge cases. Pipeline updates use the supported
   aggregation expressions and image-derived deltas. Nested object specifications
   in `$set` and `$addFields` preserve sibling fields. Pipeline expressions
   include array selection

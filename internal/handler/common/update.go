@@ -49,6 +49,10 @@ type kvOp struct {
 // TODO https://github.com/FerretDB/FerretDB/issues/2612
 func UpdateDocument(ctx context.Context, c backends.Collection, cmd string, iter types.DocumentsIterator, param *Update, planarChecks PlanarIndexChecks) (*UpdateResult, error) { //nolint:lll // for readability
 	result := new(UpdateResult)
+	arrayFilters, err := parseArrayUpdateFilters(cmd, param)
+	if err != nil {
+		return nil, err
+	}
 
 	isFindAndModify := (strings.ToLower(cmd) == "findandmodify")
 
@@ -104,10 +108,15 @@ func UpdateDocument(ctx context.Context, c backends.Collection, cmd string, iter
 				update, err = resolvePositional(doc, param.Filter, update)
 			}
 
+			var expanded map[string]*arrayUpdateTargets
+			if err == nil {
+				update, expanded, err = resolveArrayUpdates(cmd, doc, update, arrayFilters)
+			}
 			if err == nil {
 				modified, err = processUpdateOperator(cmd, doc, update, upsert, &updatePaths)
 				if err == nil && modified && !upsert {
 					updatePaths.Assigned = append(updatePaths.Assigned, wholeValueUpdatePaths(update)...)
+					updatePaths.Assigned = append(updatePaths.Assigned, describeExpandedArrayWrites(doc, expanded)...)
 				}
 			}
 		}
@@ -312,8 +321,12 @@ func processReplacementDoc(command string, doc, update *types.Document) (bool, e
 
 // expandedArrayIndex finds the first array slot a modifier would create.
 func expandedArrayIndex(doc *types.Document, key string) string {
+	keyPath, err := types.NewPathFromString(key)
+	if err != nil {
+		return ""
+	}
 	var prefix types.Path
-	for _, part := range strings.Split(key, ".") {
+	for _, part := range keyPath.Slice() {
 		parent := prefix
 		prefix = prefix.Append(part)
 		if parent.Len() == 0 {

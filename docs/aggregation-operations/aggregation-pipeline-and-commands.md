@@ -384,3 +384,26 @@ In the following stage, `profile.previousCity` reads the value of
 Use `$literal` to replace the entire object. A literal empty object also
 clears the field. On SQLite and PostgreSQL, local change streams describe
 the nested changes from the resulting before and after images.
+
+### Update array elements with positional paths
+
+In modifier updates and `findAndModify`, `$[]` targets every element of
+an array and `$[identifier]` targets the elements that match a corresponding
+`arrayFilters` document. For example:
+
+```javascript
+db.items.updateMany(
+  { active: true },
+  { $inc: { "scores.$[score]": 1 } },
+  { arrayFilters: [{ score: { $gte: 10 } }] }
+)
+```
+
+For an upsert that inserts a new document, give the array an exact equality
+value in the query so there are elements to update. These paths apply to
+modifier updates. Update pipelines use their own array expressions.
+
+Local SQLite and PostgreSQL change streams report the complete array when
+several matched elements change. If several elements match and only one
+changes, the event contains the complete changed element at its index.
+If only one element matches, nested changes retain their individual paths.

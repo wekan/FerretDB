@@ -1362,3 +1362,93 @@ func TestAggregateChangeStreamPipelineNaN(t *testing.T) {
 	require.EqualValues(t, 1, result.ModifiedCount)
 	require.Equal(t, bson.M{"marker": int32(2)}, next())
 }
+
+func TestAggregateChangeStreamFilteredPositionalUpdates(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("change stream update descriptions require a supported change journal or MongoDB")
+	}
+	env := setup.SetupWithOpts(t, nil)
+	ctx, cancel := context.WithTimeout(env.Ctx, 15*time.Second)
+	defer cancel()
+	c := env.Collection
+	requireChangeStreamTopology(t, ctx, c.Database())
+	filter := bson.M{"_id": 1}
+	rows := func(a, b int32) bson.A {
+		return bson.A{bson.M{"id": int32(1), "score": a}, bson.M{"id": int32(2), "score": b}}
+	}
+	_, err := c.InsertOne(ctx, bson.M{"_id": 1, "rows": rows(1, 2), "padding": strings.Repeat("x", 1024)})
+	require.NoError(t, err)
+	initial, err := c.Watch(ctx, mongo.Pipeline{})
+	require.NoError(t, err)
+	token := append(bson.Raw(nil), initial.ResumeToken()...)
+	require.NoError(t, initial.Close(ctx))
+
+	_, err = c.UpdateOne(ctx, filter, bson.M{"$inc": bson.M{"rows.$[].score": 1}})
+	require.NoError(t, err)
+	opts := func(condition bson.M) *options.UpdateOptions {
+		return options.Update().SetArrayFilters(options.ArrayFilters{Filters: []any{condition}})
+	}
+	_, err = c.UpdateOne(ctx, filter, bson.M{"$set": bson.M{"rows.$[r].score": 4}}, opts(bson.M{"r.id": 2}))
+	require.NoError(t, err)
+	_, err = c.UpdateOne(ctx, filter, bson.M{"$set": bson.M{"rows.$[r].score": 4}}, opts(bson.M{"r.id": bson.M{"$gte": 1}}))
+	require.NoError(t, err)
+	result, err := c.UpdateOne(ctx, filter, bson.M{"$set": bson.M{"rows.$[r].score": 5}}, opts(bson.M{"r.id": 9}))
+	require.NoError(t, err)
+	require.EqualValues(t, 1, result.MatchedCount)
+	require.Zero(t, result.ModifiedCount)
+	stream, err := c.Watch(ctx, mongo.Pipeline{}, options.ChangeStream().SetResumeAfter(token))
+	require.NoError(t, err)
+	defer stream.Close(ctx)
+	for _, want := range []bson.M{
+		{"rows": rows(2, 3)}, {"rows.1.score": int32(4)}, {"rows.0": bson.M{"id": int32(1), "score": int32(4)}},
+	} {
+		require.True(t, stream.Next(ctx), "%v", stream.Err())
+		var event bson.M
+		require.NoError(t, stream.Decode(&event))
+		require.Equal(t, "update", event["operationType"])
+		require.Equal(t, want, event["updateDescription"].(bson.M)["updatedFields"])
+	}
+
+	found := c.FindOneAndUpdate(ctx, filter, bson.M{"$inc": bson.M{"rows.$[r].score": 1}},
+		options.FindOneAndUpdate().SetArrayFilters(options.ArrayFilters{Filters: []any{bson.M{"$or": bson.A{bson.M{"r.id": 1}, bson.M{"r.id": 2}}}}}).SetReturnDocument(options.After))
+	var stored struct{ Rows []bson.M }
+	require.NoError(t, found.Decode(&stored))
+	require.Equal(t, []bson.M{rows(5, 5)[0].(bson.M), rows(5, 5)[1].(bson.M)}, stored.Rows)
+
+	operator := bson.M{"$inc": bson.M{"rows.$[r].score": 1}}
+	_, err = c.UpdateOne(ctx, filter, operator)
+	require.Error(t, err)
+	_, err = c.UpdateOne(ctx, filter, bson.M{"$inc": bson.M{"rows.$[].score": 1}}, opts(bson.M{"r.id": 2}))
+	require.Error(t, err)
+	_, err = c.UpdateOne(ctx, filter, bson.M{"$set": bson.M{"rows.$[].score": 8, "rows.$[r].score": 7}}, opts(bson.M{"r.id": 2}))
+	require.Error(t, err)
+	require.NoError(t, c.FindOne(ctx, filter).Decode(&stored))
+	require.Equal(t, []bson.M{rows(5, 5)[0].(bson.M), rows(5, 5)[1].(bson.M)}, stored.Rows)
+
+	inserted, err := c.UpdateOne(ctx, bson.M{"_id": 2, "numbers": bson.A{4, 5}}, bson.M{"$inc": bson.M{"numbers.$[r]": 1}},
+		opts(bson.M{"r": bson.M{"$gt": 4}}).SetUpsert(true))
+	require.NoError(t, err)
+	require.EqualValues(t, 1, inserted.UpsertedCount)
+	var upserted struct{ Numbers bson.A }
+	require.NoError(t, c.FindOne(ctx, bson.M{"_id": 2}).Decode(&upserted))
+	require.Equal(t, bson.A{int32(4), int32(6)}, upserted.Numbers)
+	_, err = c.UpdateOne(ctx, bson.M{"_id": 3}, bson.M{"$inc": bson.M{"numbers.$[]": 1}}, options.Update().SetUpsert(true))
+	require.Error(t, err)
+
+	_, err = c.InsertOne(ctx, bson.M{"_id": 4, "groups": bson.A{
+		bson.M{"scores": bson.A{1, 3}}, bson.M{"scores": bson.A{3, 5}},
+	}})
+	require.NoError(t, err)
+	_, err = c.UpdateOne(ctx, bson.M{"_id": 4}, bson.M{"$inc": bson.M{"groups.$[].scores.$[score]": 2}},
+		options.Update().SetArrayFilters(options.ArrayFilters{Filters: []any{bson.M{"score": bson.M{"$gte": 3}}}}))
+	require.NoError(t, err)
+	var nested struct{ Groups []struct{ Scores []int32 } }
+	require.NoError(t, c.FindOne(ctx, bson.M{"_id": 4}).Decode(&nested))
+	require.Len(t, nested.Groups, 2)
+	require.Equal(t, []int32{1, 5}, nested.Groups[0].Scores)
+	require.Equal(t, []int32{5, 7}, nested.Groups[1].Scores)
+
+	_, err = c.UpdateOne(ctx, filter, mongo.Pipeline{bson.D{{"$set", bson.M{"invalid": true}}}}, opts(bson.M{"r.id": 1}))
+	require.Error(t, err)
+}

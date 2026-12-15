@@ -44,6 +44,12 @@
 
 ### New Features 🎉
 
+- **Update all or selected array elements.** Use `$[]` or
+  `$[identifier]` with `arrayFilters` in modifier updates and
+  `findAndModify`. Local change streams distinguish a single matched
+  element, a single change among several matches, and a multi-element change.
+  by @xet7. Thanks to xet7.
+
 - **Normalize values with `$minMaxScaler`.** Scale a numeric expression over
   a partition, document window, or range window with the default or custom
   output bounds.

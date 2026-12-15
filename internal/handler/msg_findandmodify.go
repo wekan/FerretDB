@@ -212,6 +212,7 @@ func (h *Handler) findAndModifyDocument(ctx context.Context, params *common.Find
 		Pipeline:           pipeline,
 		Upsert:             params.Upsert,
 		HasUpdateOperators: params.HasUpdateOperators,
+		ArrayFilters:       params.ArrayFilters,
 	}
 
 	// TODO https://github.com/FerretDB/FerretDB/issues/2168
