@@ -67,6 +67,12 @@ func FoldPipelineExpression(value any) (any, error) {
 	return folded, err
 }
 
+// FoldConstantExpression reports whether the folded expression is deterministic
+// and independent of the current document.
+func FoldConstantExpression(expr any) (any, bool, error) {
+	return foldConstantValue(expr)
+}
+
 func foldConstantValue(value any) (any, bool, error) {
 	switch value := value.(type) {
 	case string:

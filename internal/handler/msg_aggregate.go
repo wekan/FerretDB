@@ -258,6 +258,7 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 	}
 
 	var supplied []*types.Document
+	var documentsPlan *types.Array
 	var stageStats []aggregations.StageExecutionStats
 	if explainExecution {
 		stageStats = make([]aggregations.StageExecutionStats, len(aggregationStages))
@@ -270,6 +271,9 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 		}
 		if err != nil {
 			return nil, err
+		}
+		if explainExecution {
+			documentsPlan = documentsExplainSource(documentsExplainExpression(documentsExpr, vars))
 		}
 		aggregationStages = aggregationStages[1:]
 	}
@@ -635,7 +639,11 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 		}
 		summary := explainExecutionSummary(returned, start)
 		if len(stageStats) != 0 {
-			summary.Set("stages", aggregateStageReport(pipeline, stageStats))
+			report := aggregateStageReport(pipeline, stageStats)
+			if documentsPlan != nil {
+				report = expandDocumentsExplain(report, documentsPlan, &stageStats[0])
+			}
+			summary.Set("stages", report)
 		}
 		return documentOpMsg(summary)
 	}

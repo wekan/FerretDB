@@ -1114,45 +1114,85 @@ func TestExplainCollectionlessAggregate(t *testing.T) {
 	ctx, collection := setup.Setup(t)
 	db := collection.Database()
 
-	pipeline := bson.A{
-		bson.D{{"$documents", bson.A{bson.D{{"n", 1}}, bson.D{{"n", 2}}, bson.D{{"n", 3}}}}},
-		bson.D{{"$match", bson.D{{"n", bson.D{{"$gte", 2}}}}}},
-	}
-	for _, mode := range []string{"queryPlanner", "executionStats", "allPlansExecution"} {
-		t.Run(mode, func(t *testing.T) {
+	seed := bson.A{bson.M{"n": int32(1)}, bson.M{"n": int32(2)}, bson.M{"n": int32(3)}}
+	match := bson.D{{"$match", bson.D{{"n", bson.D{{"$gte", 2}}}}}}
+	for _, tc := range []struct {
+		name               string
+		expr               any
+		projected          bson.A
+		bindings           bson.D
+		last               bson.D
+		consumed, returned int
+	}{
+		{name: "Literal", expr: seed, projected: seed, last: match, consumed: 3, returned: 2},
+		{name: "LetAndLimit", expr: "$$seed", projected: seed, bindings: bson.D{{"seed", seed}},
+			last: bson.D{{"$limit", 1}}, consumed: 1, returned: 1},
+		{name: "EmptySource", expr: bson.A{}, projected: bson.A{}, last: match},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
+			pipeline := bson.A{bson.D{{"$documents", tc.expr}}, tc.last}
 			command := bson.D{{"aggregate", 1}, {"pipeline", pipeline}, {"cursor", bson.D{{"batchSize", 0}}}}
-			var result struct {
-				Stages []bson.M `bson:"stages"`
-				Stats  *struct {
-					Returned int64 `bson:"nReturned"`
-				} `bson:"executionStats"`
-				Cursor bson.Raw `bson:"cursor"`
+			if tc.bindings != nil {
+				command = append(command, bson.E{Key: "let", Value: tc.bindings})
 			}
-			err := db.RunCommand(ctx, bson.D{{"explain", command}, {"verbosity", mode}}).Decode(&result)
-			require.NoError(t, err)
-			require.NotEmpty(t, result.Stages)
-			require.Empty(t, result.Cursor)
-			lastStage := result.Stages[len(result.Stages)-1]
-			require.Contains(t, lastStage, "$match")
-			if mode == "queryPlanner" {
-				require.Nil(t, result.Stats)
-				require.NotContains(t, lastStage, "nReturned")
-				return
-			}
+			for _, mode := range []string{"queryPlanner", "executionStats", "allPlansExecution"} {
+				t.Run(mode, func(t *testing.T) {
+					var result struct {
+						Stages []bson.M `bson:"stages"`
+						Stats  *struct {
+							Returned int64 `bson:"nReturned"`
+						} `bson:"executionStats"`
+						Cursor bson.Raw `bson:"cursor"`
+					}
+					err := db.RunCommand(ctx, bson.D{{"explain", command}, {"verbosity", mode}}).Decode(&result)
+					require.NoError(t, err)
+					require.Len(t, result.Stages, 5)
+					require.Empty(t, result.Cursor)
+					stages := result.Stages
+					require.Contains(t, stages[0], "$queue")
+					require.Equal(t, bson.M{
+						"_id": true, "_tempDocumentsField": bson.M{"$const": tc.projected},
+					}, stages[1]["$project"])
+					require.Equal(t, bson.M{"path": "$_tempDocumentsField"}, stages[2]["$unwind"])
+					require.Equal(t, bson.M{"newRoot": "$_tempDocumentsField"}, stages[3]["$replaceRoot"])
+					require.Contains(t, stages[4], tc.last[0].Key)
+					if mode == "queryPlanner" {
+						require.Nil(t, result.Stats)
+						require.Equal(t, bson.A{bson.M{}}, stages[0]["$queue"])
+						for _, stage := range stages {
+							require.NotContains(t, stage, "nReturned")
+						}
+						return
+					}
 
-			require.EqualValues(t, 2, lastStage["nReturned"])
-			require.Contains(t, lastStage, "executionTimeMillisEstimate")
-			if !setup.IsMongoDB(t) {
-				require.NotNil(t, result.Stats)
-				require.EqualValues(t, 2, result.Stats.Returned)
-				require.Len(t, result.Stages, 2)
-				require.Contains(t, result.Stages[0], "$documents")
-				require.EqualValues(t, 3, result.Stages[0]["nReturned"])
-				require.Contains(t, result.Stages[0], "executionTimeMillisEstimate")
+					require.Empty(t, stages[0]["$queue"])
+					for i, count := range []int{1, 1, tc.consumed, tc.consumed, tc.returned} {
+						require.EqualValues(t, count, stages[i]["nReturned"])
+						require.Contains(t, stages[i], "executionTimeMillisEstimate")
+					}
+					if !setup.IsMongoDB(t) {
+						require.NotNil(t, result.Stats)
+						require.EqualValues(t, tc.returned, result.Stats.Returned)
+					}
+				})
 			}
 		})
 	}
+
+	t.Run("RuntimeExpression", func(t *testing.T) {
+		t.Parallel()
+		expr := bson.A{bson.D{{"random", bson.D{{"$rand", bson.D{}}}}}}
+		cmd := bson.D{{"aggregate", 1}, {"pipeline", bson.A{bson.D{{"$documents", expr}}}}, {"cursor", bson.D{}}}
+		for _, mode := range []string{"queryPlanner", "executionStats"} {
+			var result struct{ Stages []bson.M }
+			err := db.RunCommand(ctx, bson.D{{"explain", cmd}, {"verbosity", mode}}).Decode(&result)
+			require.NoError(t, err)
+			require.Len(t, result.Stages, 4)
+			project := result.Stages[1]["$project"].(bson.M)
+			require.Equal(t, bson.A{bson.M{"random": bson.M{"$rand": bson.M{}}}}, project["_tempDocumentsField"])
+		}
+	})
 
 	t.Run("EmptyPipeline", func(t *testing.T) {
 		t.Parallel()

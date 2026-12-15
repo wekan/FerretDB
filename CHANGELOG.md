@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Expand the `$documents` source in collectionless aggregation explain.**
+  Planner and execution modes show the queue, projection, unwind, and root
+  replacement. Execution reports how many inline documents were consumed.
+  by @xet7. Thanks to xet7.
+
 - **Defer foreign reads in `$unionWith` branches.**
   Scoped union collections and nested lookup sources open only when the
   union branch is reached.

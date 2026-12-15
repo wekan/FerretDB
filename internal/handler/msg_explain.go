@@ -29,6 +29,7 @@ import (
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/stages"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -387,7 +388,82 @@ func (h *Handler) explainCollectionlessAggregate(ctx context.Context, params *co
 	if err := h.explainAggregatePipeline(ctx, reply, params); err != nil {
 		return nil, err
 	}
+	if first == "$documents" && params.Verbosity == "queryPlanner" {
+		source := params.StagesDocs[0].(*types.Document).DeepCopy()
+		value, _ := params.Command.Get("let")
+		bindings, _ := value.(*types.Document)
+		if referencesNow(source) {
+			pipeline := []any{source}
+			if err := stages.BindPipelineNow(pipeline, time.Now().UTC().Truncate(time.Millisecond)); err != nil {
+				return nil, err
+			}
+			source = pipeline[0].(*types.Document)
+		}
+		vars, err := operators.ConstantBindings(bindings)
+		if err != nil {
+			return nil, err
+		}
+		expr := documentsExplainExpression(must.NotFail(source.Get("$documents")), vars)
+		report := must.NotFail(reply.Get("stages")).(*types.Array)
+		reply.Set("stages", expandDocumentsExplain(report, documentsExplainSource(expr), nil))
+	}
 	return documentOpMsg(reply)
+}
+
+// documentsExplainExpression folds constants while preserving runtime expressions.
+func documentsExplainExpression(expr any, vars *types.Document) any {
+	bound, err := operators.BindLookupExpression(expr, vars)
+	if err != nil {
+		return expr
+	}
+	folded, constant, err := operators.FoldConstantExpression(bound)
+	if err != nil {
+		return bound
+	}
+	if constant {
+		if evaluated, err := operators.EvaluateWithoutInput(folded, vars); err == nil {
+			return must.NotFail(types.NewDocument("$const", evaluated))
+		}
+	}
+	return folded
+}
+
+// documentsExplainSource expands the logical inline source for display.
+func documentsExplainSource(expr any) *types.Array {
+	const field = "_tempDocumentsField"
+	const path = "$" + field
+	return must.NotFail(types.NewArray(
+		must.NotFail(types.NewDocument("$queue", must.NotFail(types.NewArray(types.MakeDocument(0))))),
+		must.NotFail(types.NewDocument("$project", must.NotFail(types.NewDocument("_id", true, field, expr)))),
+		must.NotFail(types.NewDocument("$unwind", must.NotFail(types.NewDocument("path", path)))),
+		must.NotFail(types.NewDocument("$replaceRoot", must.NotFail(types.NewDocument("newRoot", path)))),
+	))
+}
+
+// expandDocumentsExplain substitutes the source's logical stages and keeps
+// execution metrics for the rest of the submitted pipeline.
+func expandDocumentsExplain(report, source *types.Array, measured *aggregations.StageExecutionStats) *types.Array {
+	if measured != nil {
+		for i := 0; i < source.Len(); i++ {
+			stage := must.NotFail(source.Get(i)).(*types.Document)
+			returned := measured.Returned
+			elapsed := int64(0)
+			switch i {
+			case 0:
+				stage.Set("$queue", types.MakeArray(0))
+				returned = 1
+			case 1:
+				returned = 1
+				elapsed = measured.Elapsed.Milliseconds()
+			}
+			stage.Set("nReturned", returned)
+			stage.Set("executionTimeMillisEstimate", elapsed)
+		}
+	}
+	for i := 1; i < report.Len(); i++ {
+		source.Append(must.NotFail(report.Get(i)))
+	}
+	return source
 }
 
 // setAggregateExecutionStats attaches the measured stage plan and execution summary.
