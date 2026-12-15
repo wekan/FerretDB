@@ -30,7 +30,7 @@ type geoWithinRegion struct {
 	spherical bool
 }
 
-// ValidateGeoWithin validates the supported planar regions.
+// ValidateGeoWithin validates the supported planar and spherical regions.
 func ValidateGeoWithin(value any) error {
 	_, err := parseGeoWithin(value)
 	return err
@@ -151,7 +151,7 @@ func parseGeoWithinPolygon(value any) (geoWithinRegion, error) {
 
 func parseGeoWithinGeometry(value any) (geoWithinRegion, error) {
 	doc, ok := value.(*types.Document)
-	if !ok || doc.Len() != 2 {
+	if !ok {
 		return geoWithinRegion{}, geoWithinGeometryError("expected a GeoJSON Polygon or MultiPolygon")
 	}
 	kindValue, _ := doc.Get("type")
@@ -162,10 +162,16 @@ func parseGeoWithinGeometry(value any) (geoWithinRegion, error) {
 		return geoWithinRegion{}, geoWithinGeometryError("coordinates must be a nonempty array")
 	}
 
+	crs, crsErr := doc.Get("crs")
+	strictWinding := crsErr == nil
+	if strictWinding && (!geoWithinStrictWinding(crs) || kind != "Polygon" || coordinates.Len() != 1) {
+		return geoWithinRegion{}, geoWithinGeometryError("strict winding requires a Polygon with one ring")
+	}
+
 	var polygons []*s2.Polygon
 	switch kind {
 	case "Polygon":
-		polygon, err := geoWithinSphericalPolygon(coordinates)
+		polygon, err := geoWithinSphericalPolygon(coordinates, strictWinding)
 		if err != nil {
 			return geoWithinRegion{}, err
 		}
@@ -177,7 +183,7 @@ func parseGeoWithinGeometry(value any) (geoWithinRegion, error) {
 			if !ok {
 				return geoWithinRegion{}, geoWithinGeometryError("MultiPolygon members must be arrays of rings")
 			}
-			polygon, err := geoWithinSphericalPolygon(rings)
+			polygon, err := geoWithinSphericalPolygon(rings, false)
 			if err != nil {
 				return geoWithinRegion{}, err
 			}
@@ -201,7 +207,7 @@ func parseGeoWithinGeometry(value any) (geoWithinRegion, error) {
 	}, line: func(coordinates *types.Array) bool {
 		return geoWithinLine(polygons, coordinates)
 	}, area: func(coordinates *types.Array) bool {
-		inner, err := geoWithinSphericalPolygon(coordinates)
+		inner, err := geoWithinSphericalPolygon(coordinates, false)
 		if err != nil {
 			return false
 		}
@@ -261,7 +267,22 @@ func geoWithinPolygonContainsLine(polygon *s2.Polygon, points s2.Polyline) bool 
 	return true
 }
 
-func geoWithinSphericalPolygon(rings *types.Array) (*s2.Polygon, error) {
+func geoWithinStrictWinding(value any) bool {
+	crs, ok := value.(*types.Document)
+	if !ok {
+		return false
+	}
+	kind, _ := crs.Get("type")
+	propertiesValue, _ := crs.Get("properties")
+	properties, ok := propertiesValue.(*types.Document)
+	if kind != "name" || !ok {
+		return false
+	}
+	name, _ := properties.Get("name")
+	return name == "urn:x-mongodb:crs:strictwinding:EPSG:4326"
+}
+
+func geoWithinSphericalPolygon(rings *types.Array, strictWinding bool) (*s2.Polygon, error) {
 	if rings.Len() == 0 {
 		return nil, geoWithinGeometryError("Polygon needs an exterior ring")
 	}
@@ -292,7 +313,9 @@ func geoWithinSphericalPolygon(rings *types.Array) (*s2.Polygon, error) {
 		if err := loop.Validate(); err != nil {
 			return nil, geoWithinGeometryError(err.Error())
 		}
-		loop.Normalize()
+		if !strictWinding {
+			loop.Normalize()
+		}
 		if i != 0 && !loops[0].ContainsNested(loop) {
 			return nil, geoWithinGeometryError("a Polygon hole must be inside its exterior ring")
 		}

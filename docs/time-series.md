@@ -100,3 +100,17 @@ Polygon and MultiPolygon regions also match GeoJSON LineString and
 MultiLineString values when their segments stay inside the region.
 Stored Polygon and MultiPolygon values also match when each area fits
 inside a queried polygon component and avoids its holes.
+
+To query a region larger than a hemisphere, supply one ring in a GeoJSON
+`Polygon` and set `crs` on the query geometry:
+
+```javascript
+crs: {
+  type: "name",
+  properties: { name: "urn:x-mongodb:crs:strictwinding:EPSG:4326" }
+}
+```
+
+With this coordinate reference system, the interior lies to the left as you
+traverse the ring. The default coordinate reference system selects the
+smaller side of the ring.

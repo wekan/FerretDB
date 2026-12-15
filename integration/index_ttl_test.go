@@ -525,3 +525,44 @@ func TestGeoWithinGeoJSONPolygon(t *testing.T) {
 	_, err = collection.Find(ctx, filter("Polygon", bson.A{outline[:4]}))
 	require.Error(t, err)
 }
+
+func TestGeoWithinStrictWinding(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertMany(ctx, []any{
+		bson.D{{"_id", "small-side"}, {"location", bson.D{{"type", "Point"}, {"coordinates", bson.A{5, 5}}}}},
+		bson.D{{"_id", "large-side"}, {"location", bson.D{{"type", "Point"}, {"coordinates", bson.A{30, 30}}}}},
+	})
+	require.NoError(t, err)
+
+	// The clockwise ring bounds a small square on the right and its
+	// complement on the left.
+	ring := bson.A{bson.A{0, 0}, bson.A{0, 10}, bson.A{10, 10}, bson.A{10, 0}, bson.A{0, 0}}
+	query := func(geometry bson.D) bson.D {
+		return bson.D{{"location", bson.D{{"$geoWithin", bson.D{{"$geometry", geometry}}}}}}
+	}
+	defaultGeometry := bson.D{{"type", "Polygon"}, {"coordinates", bson.A{ring}}}
+	crs := bson.D{{"type", "name"}, {"properties", bson.D{{"name", "urn:x-mongodb:crs:strictwinding:EPSG:4326"}}}}
+	strictGeometry := append(append(bson.D{}, defaultGeometry...), bson.E{Key: "crs", Value: crs})
+	for _, tc := range []struct {
+		geometry bson.D
+		id       string
+	}{
+		{defaultGeometry, "small-side"},
+		{strictGeometry, "large-side"},
+	} {
+		cursor, err := collection.Find(ctx, query(tc.geometry))
+		require.NoError(t, err)
+		var matches []struct {
+			ID string `bson:"_id"`
+		}
+		require.NoError(t, cursor.All(ctx, &matches))
+		require.Len(t, matches, 1)
+		require.Equal(t, tc.id, matches[0].ID)
+	}
+
+	_, err = collection.Find(ctx, query(bson.D{
+		{"type", "MultiPolygon"}, {"coordinates", bson.A{bson.A{ring}}}, {"crs", crs},
+	}))
+	require.Error(t, err)
+}

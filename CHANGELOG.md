@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Support strict-winding GeoJSON polygons in `$geoWithin`.** Use MongoDB's
+  strict-winding coordinate reference system for single-ring polygons to query
+  regions larger than a hemisphere.
+  by @xet7. Thanks to xet7.
+
 - **Match stored GeoJSON polygons within spherical polygon regions.** Test
   full Polygon and MultiPolygon containment, including query holes, in
   queries and SQLite time-series partial TTL filters.
