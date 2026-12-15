@@ -19,6 +19,10 @@ import (
 	"math"
 	"math/big"
 
+	"github.com/cockroachdb/apd/v3"
+	"go.mongodb.org/mongo-driver/bson/primitive"
+
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -27,7 +31,7 @@ import (
 
 type windowStatistics struct {
 	input any
-	alpha float64
+	alpha *apd.Decimal
 }
 
 func parseWindowStatistics(name string, value any) (*windowStatistics, error) {
@@ -41,14 +45,36 @@ func parseWindowStatistics(name string, value any) (*windowStatistics, error) {
 	}
 	result := &windowStatistics{input: must.NotFail(spec.Get("input"))}
 	if raw, err := spec.Get("N"); err == nil {
-		n, err := handlerparams.GetWholeNumberParam(raw)
+		var n int64
+		if decimal, ok := raw.(types.Decimal128); ok {
+			value, parseErr := operators.DecimalOperand(decimal)
+			if parseErr != nil {
+				return nil, parseErr
+			}
+			n, err = value.Int64()
+		} else {
+			n, err = handlerparams.GetWholeNumberParam(raw)
+		}
 		if err != nil || n <= 0 {
 			return nil, windowRangeError("$expMovingAvg N must be a positive integer")
 		}
-		result.alpha = 2 / (float64(n) + 1)
+
+		ctx := aggregations.DecimalContext()
+		denominator := apd.New(n, 0)
+		if _, err := ctx.Add(denominator, denominator, apd.New(1, 0)); err != nil {
+			return nil, err
+		}
+		result.alpha = new(apd.Decimal)
+		if _, err := aggregations.DecimalQuo(&ctx, result.alpha, apd.New(2, 0), denominator); err != nil {
+			return nil, err
+		}
 	} else {
-		alpha, ok := toFloat64(must.NotFail(spec.Get("alpha")))
-		if !ok || !(alpha > 0 && alpha < 1) {
+		raw := must.NotFail(spec.Get("alpha"))
+		if !movingAverageNumeric(raw) {
+			return nil, windowRangeError("$expMovingAvg alpha must be between 0 and 1, exclusive")
+		}
+		alpha, err := operators.DecimalOperand(raw)
+		if err != nil || alpha.Form != apd.Finite || alpha.Sign() <= 0 || alpha.Cmp(apd.New(1, 0)) >= 0 {
 			return nil, windowRangeError("$expMovingAvg alpha must be between 0 and 1, exclusive")
 		}
 		result.alpha = alpha
@@ -63,11 +89,25 @@ func computeWindowStatistics(ctx context.Context, part, outputs []*types.Documen
 	return computeCovariance(ctx, part, outputs, out)
 }
 
+func movingAverageNumeric(value any) bool {
+	switch value.(type) {
+	case types.Decimal128, float64, int32, int64:
+		return true
+	default:
+		return false
+	}
+}
+
 func computeExpMovingAvg(ctx context.Context, part, outputs []*types.Document, out windowOutput) error {
 	spec := out.statistics
+	decimalCtx := aggregations.DecimalContext()
+	var complement apd.Decimal
+	if _, err := decimalCtx.Sub(&complement, apd.New(1, 0), spec.alpha); err != nil {
+		return err
+	}
 	var result any = types.Null
-	var average float64
-	var initialized bool
+	var average apd.Decimal
+	var initialized, decimalResult bool
 	for i, doc := range part {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -76,13 +116,35 @@ func computeExpMovingAvg(ctx context.Context, part, outputs []*types.Document, o
 		if err != nil {
 			return err
 		}
-		if number, ok := toFloat64(value); ok {
-			if initialized {
-				average = spec.alpha*number + (1-spec.alpha)*average
-			} else {
-				average, initialized = number, true
+		if movingAverageNumeric(value) {
+			number, err := operators.DecimalOperand(value)
+			if err != nil {
+				return err
 			}
-			result = average
+			if initialized {
+				ops := apd.MakeErrDecimal(&decimalCtx)
+				var weighted apd.Decimal
+				ops.Mul(&weighted, number, spec.alpha)
+				ops.Mul(&average, &average, &complement)
+				ops.Add(&average, &weighted, &average)
+				if err := ops.Err(); err != nil {
+					return err
+				}
+			} else {
+				average.Set(number)
+				initialized = true
+			}
+			_, decimal := value.(types.Decimal128)
+			decimalResult = decimalResult || decimal
+			if decimalResult {
+				result, err = primitive.ParseDecimal128(average.String())
+				if err != nil {
+					return err
+				}
+			} else {
+				// Float64 returns the rounded value even if conversion overflows.
+				result, _ = average.Float64()
+			}
 		}
 		outputs[i].Set(out.field, result)
 	}

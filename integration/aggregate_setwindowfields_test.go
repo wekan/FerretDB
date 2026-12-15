@@ -22,6 +22,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
 
@@ -1627,4 +1628,52 @@ func TestAggregateCorrelatedCompoundSort(t *testing.T) {
 			})
 		}
 	})
+}
+
+// TestAggregateSetWindowFieldsDecimalMovingAverage checks decimal promotion and weights.
+func TestAggregateSetWindowFieldsDecimalMovingAverage(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	decimal := func(s string) primitive.Decimal128 {
+		d, err := primitive.ParseDecimal128(s)
+		require.NoError(t, err)
+		return d
+	}
+	_, err := collection.InsertMany(ctx, []any{
+		bson.D{{"_id", 1}},
+		bson.D{{"_id", 2}, {"n", 0}},
+		bson.D{{"_id", 3}, {"n", decimal("1.00")}},
+		bson.D{{"_id", 4}, {"n", "ignored"}},
+		bson.D{{"_id", 5}, {"n", 2}},
+	})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name, weight string
+		value        any
+		first, last  string
+	}{
+		{"DecimalAlpha", "alpha", decimal("0.1"), "0.100", "0.2900"},
+		{"DoubleAlpha", "alpha", 0.1, "0.10000000000000000", "0.29000000000000000000000000000000"},
+		{"DecimalN", "N", decimal("2"), "0.6666666666666666666666666666666667", "1.555555555555555555555555555555555"},
+		{"TinyAlpha", "alpha", decimal("1E-400"), "1.00E-400", "3.000000000000000000000000000000000E-400"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cursor, err := collection.Aggregate(ctx, bson.A{
+				bson.D{{"$setWindowFields", bson.D{
+					{"sortBy", bson.D{{"_id", 1}}},
+					{"output", bson.D{{"avg", bson.D{{"$expMovingAvg", bson.D{{"input", "$n"}, {tc.weight, tc.value}}}}}}},
+				}}},
+				bson.D{{"$sort", bson.D{{"_id", 1}}}},
+				bson.D{{"$project", bson.D{{"_id", 0}, {"avg", 1}}}},
+			})
+			require.NoError(t, err)
+			var rows []bson.D
+			require.NoError(t, cursor.All(ctx, &rows))
+			require.Equal(t, []bson.D{
+				{{"avg", nil}}, {{"avg", float64(0)}},
+				{{"avg", decimal(tc.first)}}, {{"avg", decimal(tc.first)}},
+				{{"avg", decimal(tc.last)}},
+			}, rows)
+		})
+	}
 }

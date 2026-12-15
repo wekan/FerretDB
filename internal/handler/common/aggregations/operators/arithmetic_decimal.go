@@ -29,7 +29,8 @@ var decimalContext = aggregations.DecimalContext()
 
 type decimalOperation func(*apd.Context, *apd.Decimal, *apd.Decimal, *apd.Decimal) (apd.Condition, error)
 
-func decimalOperand(value any) (*apd.Decimal, error) {
+// DecimalOperand converts a numeric input for mixed Decimal128 calculations.
+func DecimalOperand(value any) (*apd.Decimal, error) {
 	converted, err := toDecimalValueConv(value)
 	if err != nil {
 		return nil, err
@@ -39,11 +40,11 @@ func decimalOperand(value any) (*apd.Decimal, error) {
 }
 
 func decimalArithmetic(op decimalOperation, first, second any) (types.Decimal128, error) {
-	x, err := decimalOperand(first)
+	x, err := DecimalOperand(first)
 	if err != nil {
 		return types.Decimal128{}, err
 	}
-	y, err := decimalOperand(second)
+	y, err := DecimalOperand(second)
 	if err != nil {
 		return types.Decimal128{}, err
 	}
@@ -55,7 +56,7 @@ func decimalArithmetic(op decimalOperation, first, second any) (types.Decimal128
 }
 
 func roundedDecimalMilliseconds(value types.Decimal128) (int64, error) {
-	operand, err := decimalOperand(value)
+	operand, err := DecimalOperand(value)
 	if err != nil || operand.Form != apd.Finite {
 		return 0, handlererrors.NewCommandErrorMsg(15, "date overflow")
 	}
@@ -77,7 +78,7 @@ func quantizeDecimal(value types.Decimal128, exponent int32, mode apd.Rounder, n
 	if value.IsInf() != 0 || value.IsNaN() {
 		return value, nil
 	}
-	operand, err := decimalOperand(value)
+	operand, err := DecimalOperand(value)
 	if err != nil {
 		return types.Decimal128{}, err
 	}
@@ -149,7 +150,7 @@ func decimalTranscendental(name string, value types.Decimal128) (types.Decimal12
 	if value.IsNaN() {
 		return value, nil
 	}
-	operand, err := decimalOperand(value)
+	operand, err := DecimalOperand(value)
 	if err != nil {
 		return types.Decimal128{}, err
 	}
@@ -215,11 +216,11 @@ func decimalLog10(result, operand *apd.Decimal) error {
 }
 
 func decimalLog(number, base any) (types.Decimal128, error) {
-	x, err := decimalOperand(number)
+	x, err := DecimalOperand(number)
 	if err != nil {
 		return types.Decimal128{}, err
 	}
-	b, err := decimalOperand(base)
+	b, err := DecimalOperand(base)
 	if err != nil {
 		return types.Decimal128{}, err
 	}
@@ -265,11 +266,11 @@ func decimalLog(number, base any) (types.Decimal128, error) {
 }
 
 func decimalPower(first, second any) (types.Decimal128, error) {
-	base, err := decimalOperand(first)
+	base, err := DecimalOperand(first)
 	if err != nil {
 		return types.Decimal128{}, err
 	}
-	exponent, err := decimalOperand(second)
+	exponent, err := DecimalOperand(second)
 	if err != nil {
 		return types.Decimal128{}, err
 	}
