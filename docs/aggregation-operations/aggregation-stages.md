@@ -86,14 +86,35 @@ db.readings.aggregate([
   input document.
 - `locf` carries the last non-null value forward. Missing values before the
   first observation become null.
-- `linear` interpolates finite numbers by their positions in the sorted
-  partition. It requires a single sort field with unique values within
+- `linear` interpolates finite numbers by the distance between their sort
+  values. It requires one numeric or date sort field with unique values within
   each partition. Gaps without observations on both sides become null.
 
 Use either `partitionByFields` or `partitionBy` (an expression). Omit both to
-use one partition. Both methods require `sortBy`. Use a final `$sort` when the
+use one partition. The `locf` method uses input order if `sortBy` is omitted.
+Use a final `$sort` when the
 result needs a particular order. The shared aggregation engine buffers the
 input for partitioning and leaves stored documents as they were.
+
+Use the `$linearFill` and `$locf` window operators to keep the source field
+and write the result to a separate field.
+
+```javascript
+db.readings.aggregate([
+  { $setWindowFields: {
+    partitionBy: "$station",
+    sortBy: { recordedAt: 1 },
+    output: {
+      interpolated: { $linearFill: "$value" },
+      lastObserved: { $locf: "$value" }
+    }
+  } }
+])
+```
+
+These operators supply their own window bounds. Leading missing values become
+null. Trailing missing values stay null with `$linearFill` and take the last
+observation with `$locf`.
 
 [MongoDB `$fill` reference](https://www.mongodb.com/docs/manual/reference/operator/aggregation/fill/)
 

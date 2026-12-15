@@ -56,7 +56,7 @@ func TestAggregateFill(t *testing.T) {
 			var rows []bson.M
 			require.NoError(t, cursor.All(ctx, &rows))
 			require.Len(t, rows, 6)
-			require.Equal(t, float64(7), rows[1]["reading"], "interpolation uses sequence positions")
+			require.Equal(t, float64(6), rows[1]["reading"], "interpolation uses distances between sort values")
 			require.Equal(t, "old", rows[1]["note"])
 			require.Equal(t, bson.M{"owner": "a"}, rows[1]["metadata"])
 			require.Contains(t, rows[3], "note")
@@ -83,15 +83,22 @@ func TestAggregateFill(t *testing.T) {
 		require.NotContains(t, rows[5], "copy")
 	})
 
+	t.Run("locf without an explicit sort", func(t *testing.T) {
+		cursor, err := collection.Aggregate(ctx, pipeline(bson.M{"output": bson.M{"note": bson.M{"method": "locf"}}}))
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cursor.All(ctx, &rows))
+		require.Len(t, rows, 6)
+	})
+
 	t.Run("invalid specification", func(t *testing.T) {
 		for _, spec := range []bson.M{
-			{"output": bson.M{"note": bson.M{"method": "locf"}}},
 			{"output": bson.M{"note": bson.M{"value": "x", "method": "linear"}}},
 			{"partitionBy": "$tenant", "partitionByFields": bson.A{"tenant"}, "output": bson.M{}},
 			{"sortBy": bson.M{"seq": 1}, "output": bson.M{"reading": bson.M{"method": "linear"}}},
 		} {
 			_, err := collection.Aggregate(ctx, pipeline(spec))
-			require.Error(t, err)
+			require.Error(t, err, "%v", spec)
 		}
 	})
 }

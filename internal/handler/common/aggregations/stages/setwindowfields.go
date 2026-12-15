@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/big"
 
 	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
@@ -116,8 +117,6 @@ var deferredWindowOperators = map[string]struct{}{
 	"$expMovingAvg":   {},
 	"$covariancePop":  {},
 	"$covarianceSamp": {},
-	"$linearFill":     {},
-	"$locf":           {},
 	"$median":         {},
 	"$percentile":     {},
 	"$top":            {},
@@ -191,6 +190,15 @@ func newSetWindowFields(stage *types.Document) (aggregations.Stage, error) {
 				fmt.Sprintf("'%s' requires a sortBy", out.op),
 				"$setWindowFields (stage)",
 			)
+		}
+
+		if out.op == "$linearFill" {
+			if swf.sortBy.Len() != 1 {
+				return nil, windowRangeError("$linearFill requires exactly one sort field")
+			}
+			if _, err := common.GetSortType(swf.sortBy.Command(), must.NotFail(swf.sortBy.Get(swf.sortBy.Command()))); err != nil {
+				return nil, err
+			}
 		}
 
 		if out.window != nil && out.window.rangeFrame != nil {
@@ -292,6 +300,12 @@ func parseWindowOutput(field string, v any) (*windowOutput, error) {
 	case isRankOperator(opName):
 		out.needsSort = true
 		out.isRankKind = true
+
+	case opName == "$linearFill" || opName == "$locf":
+		if windowDoc != nil {
+			return nil, windowRangeError(opName + " uses an implicit window")
+		}
+		out.input = opValue
 
 	case opName == "$firstN" || opName == "$lastN" || opName == "$minN" || opName == "$maxN":
 		selection, err := accumulators.NewWindowArraySelection(opName, opValue)
@@ -501,7 +515,7 @@ func (s *setWindowFields) Process(ctx context.Context, iter types.DocumentsItera
 			}
 		}
 
-		if err = s.computePartition(part); err != nil {
+		if err = s.computePartition(ctx, part); err != nil {
 			return nil, err
 		}
 
@@ -561,7 +575,7 @@ func partitionDocuments(docs []*types.Document, keyFor func(*types.Document) (an
 
 // computePartition computes all output fields for a single sorted partition and sets
 // them on the documents.
-func (s *setWindowFields) computePartition(part []*types.Document) error {
+func (s *setWindowFields) computePartition(ctx context.Context, part []*types.Document) error {
 	// Every output reads the original partition, even if a sibling output
 	// overwrites a field referenced by the window.
 	outputs := make([]*types.Document, len(part))
@@ -578,6 +592,11 @@ func (s *setWindowFields) computePartition(part []*types.Document) error {
 				return err
 			}
 
+		case out.op == "$linearFill" || out.op == "$locf":
+			if err := s.computeFill(ctx, part, outputs, out); err != nil {
+				return err
+			}
+
 		default:
 			if err := s.computeAccumulator(part, outputs, out); err != nil {
 				return err
@@ -590,6 +609,38 @@ func (s *setWindowFields) computePartition(part []*types.Document) error {
 			value, _ := outputs[i].Get(field)
 			doc.Set(field, value)
 		}
+	}
+	return nil
+}
+
+func (s *setWindowFields) computeFill(ctx context.Context, part, outputs []*types.Document, out windowOutput) error {
+	var positions []*big.Rat
+	if out.op == "$linearFill" {
+		var err error
+		positions, err = linearFillPositions(part, s.sortBy.Command())
+		if err != nil {
+			return windowRangeError(err.Error())
+		}
+	}
+	values := make([]any, len(part))
+	for i, doc := range part {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		value, err := operators.EvaluateExpression(out.input, doc)
+		if err != nil {
+			return err
+		}
+		values[i] = value
+	}
+	if err := fillSeries(ctx, values, positions); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return windowRangeError(err.Error())
+	}
+	for i, value := range values {
+		outputs[i].Set(out.field, value)
 	}
 	return nil
 }

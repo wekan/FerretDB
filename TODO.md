@@ -9,8 +9,9 @@ newest push, and the platforms each test image publishes from its registry.
 
 ## MongoDB compatibility
 
-- **Window functions:** extend document and range frames to the remaining
-  unimplemented window operators.
+- **Window functions:** implement the remaining operators, including
+  `$derivative`, `$integral`, `$expMovingAvg`, covariance, percentiles and
+  top/bottom selection.
 
 - **Geospatial parity:** add native spatial index execution and validation,
   broader partial-filter implication, and backend-native coordinate enforcement.

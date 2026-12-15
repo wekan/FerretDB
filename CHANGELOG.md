@@ -13,6 +13,13 @@
 
 ### New Features 🎉
 
+- **Fill gaps with `$linearFill` and `$locf` in `$setWindowFields`.**
+  The operators accept expressions and can write to a separate field.
+  Linear interpolation uses the actual numeric or date sort values.
+  `$fill` now uses the same calculation for unevenly spaced rows and can
+  carry observations forward in input order when `sortBy` is omitted.
+  by @xet7. Thanks to xet7.
+
 - **Support numeric and date ranges in `$setWindowFields`.** Accumulators
   can use inclusive value bounds with a single ascending sort field. Time
   ranges accept calendar and fixed-duration units. A numeric zero includes

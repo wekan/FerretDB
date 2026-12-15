@@ -17,7 +17,7 @@ package stages
 import (
 	"context"
 	"fmt"
-	"math"
+	"math/big"
 	"strings"
 
 	"github.com/FerretDB/FerretDB/internal/handler/common"
@@ -121,9 +121,6 @@ func newFill(stage *types.Document) (aggregations.Stage, error) {
 			if out.method != "linear" && out.method != "locf" {
 				return nil, fillError("method must be linear or locf")
 			}
-			if f.sortBy.Len() == 0 {
-				return nil, fillError("sortBy is required when using a fill method")
-			}
 			if out.method == "linear" {
 				if f.sortBy.Len() != 1 {
 					return nil, fillError("linear fill requires exactly one sort field")
@@ -196,12 +193,11 @@ func (f *fill) Process(ctx context.Context, iter types.DocumentsIterator, closer
 				return nil, err
 			}
 		}
+		var positions []*big.Rat
 		if f.linear {
-			keys := f.sortBy.Keys()
-			for i := 1; i < len(partition); i++ {
-				if sameSortKey(partition[i-1], partition[i], keys) {
-					return nil, fillError("linear fill requires unique sort values within each partition")
-				}
+			positions, err = linearFillPositions(partition, f.sortBy.Command())
+			if err != nil {
+				return nil, fillError(err.Error())
 			}
 		}
 
@@ -210,7 +206,7 @@ func (f *fill) Process(ctx context.Context, iter types.DocumentsIterator, closer
 			results = append(results, doc.DeepCopy())
 		}
 		for _, output := range f.outputs {
-			if err = output.apply(ctx, partition, results[start:]); err != nil {
+			if err = output.apply(ctx, partition, results[start:], positions); err != nil {
 				return nil, err
 			}
 		}
@@ -220,52 +216,40 @@ func (f *fill) Process(ctx context.Context, iter types.DocumentsIterator, closer
 	return result, nil
 }
 
-func (o *fillOutput) apply(ctx context.Context, partition, results []*types.Document) error {
-	var previous any = types.Null
-	var leftValue float64
-	leftIndex := -1
-
-	for i, doc := range partition {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		value := fillField(doc, o.path)
-		if _, null := value.(types.NullType); !null {
-			previous = value
-			if o.method == "linear" {
-				number, ok := toFloat64(value)
-				if !ok || math.IsNaN(number) || math.IsInf(number, 0) {
-					return fillError("linear fill requires finite numeric values")
-				}
-				if leftIndex != -1 {
-					for j := leftIndex + 1; j < i; j++ {
-						fraction := float64(j-leftIndex) / float64(i-leftIndex)
-						if err := setFillValue(results[j], o.path, (1-fraction)*leftValue+fraction*number); err != nil {
-							return err
-						}
-					}
-				}
-				leftIndex, leftValue = i, number
+func (o *fillOutput) apply(ctx context.Context, partition, results []*types.Document, positions []*big.Rat) error {
+	if o.method == "" {
+		for i, doc := range partition {
+			if err := ctx.Err(); err != nil {
+				return err
 			}
-			continue
-		}
-
-		switch o.method {
-		case "locf":
-			value = previous
-		case "linear":
-			value = types.Null
-		default:
-			computed, found, err := evaluateExpressionValue(o.value, doc)
+			value, found, err := evaluateExpressionValue(o.value, doc)
 			if err != nil {
 				return err
 			}
-			if !found {
-				continue
+			if found {
+				if err := setFillValue(results[i], o.path, value); err != nil {
+					return err
+				}
 			}
-			value = computed
 		}
-		if err := setFillValue(results[i], o.path, value); err != nil {
+		return nil
+	}
+
+	values := make([]any, len(partition))
+	for i, doc := range partition {
+		values[i] = fillField(doc, o.path)
+	}
+	if o.method == "locf" {
+		positions = nil
+	}
+	if err := fillSeries(ctx, values, positions); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return fillError(err.Error())
+	}
+	for i, doc := range results {
+		if err := setFillValue(doc, o.path, values[i]); err != nil {
 			return err
 		}
 	}

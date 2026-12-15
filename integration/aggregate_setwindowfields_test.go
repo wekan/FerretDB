@@ -539,3 +539,75 @@ func TestAggregateSetWindowFieldsRange(t *testing.T) {
 	require.Error(t, err)
 
 }
+
+func TestAggregateSetWindowFieldsFill(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	base := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
+	_, err := collection.InsertMany(ctx, []any{
+		bson.M{"_id": 0, "station": "A", "t": -1, "date": base.Add(-time.Hour)},
+		bson.M{"_id": 1, "station": "A", "t": 0, "date": base, "v": 20},
+		bson.M{"_id": 2, "station": "A", "t": 2, "date": base.Add(2 * time.Hour), "v": nil},
+		bson.M{"_id": 3, "station": "A", "t": 10, "date": base.Add(10 * time.Hour), "v": 30},
+		bson.M{"_id": 4, "station": "A", "t": 12, "date": base.Add(12 * time.Hour)},
+		bson.M{"_id": 5, "station": "B", "t": 2, "date": base.Add(2 * time.Hour)},
+		bson.M{"_id": 6, "station": "B", "t": 10, "date": base.Add(10 * time.Hour), "v": 100},
+	})
+	require.NoError(t, err)
+	run := func(spec bson.M) ([]bson.M, error) {
+		t.Helper()
+		cursor, err := collection.Aggregate(ctx, bson.A{
+			bson.M{"$setWindowFields": spec}, bson.M{"$sort": bson.M{"_id": 1}},
+		})
+		if err != nil {
+			return nil, err
+		}
+		defer cursor.Close(ctx)
+		var rows []bson.M
+		err = cursor.All(ctx, &rows)
+		return rows, err
+	}
+	for _, sort := range []bson.M{{"t": 1}, {"date": -1}} {
+		rows, err := run(bson.M{"partitionBy": "$station", "sortBy": sort, "output": bson.M{
+			"linear":   bson.M{"$linearFill": "$v"},
+			"carry":    bson.M{"$locf": "$v"},
+			"computed": bson.M{"$linearFill": bson.M{"$multiply": bson.A{"$v", 2}}},
+		}})
+		require.NoError(t, err)
+		require.Len(t, rows, 7)
+		require.Nil(t, rows[0]["linear"])
+		require.Nil(t, rows[4]["linear"])
+		require.Nil(t, rows[5]["linear"])
+		require.Equal(t, int32(20), rows[1]["linear"])
+		require.Equal(t, float64(22), rows[2]["linear"])
+		require.Equal(t, float64(44), rows[2]["computed"])
+		require.Nil(t, rows[2]["v"])
+		if sort["t"] != nil {
+			require.Nil(t, rows[0]["carry"])
+			require.Equal(t, int32(20), rows[2]["carry"])
+			require.Equal(t, int32(30), rows[4]["carry"])
+			require.Nil(t, rows[5]["carry"])
+		} else {
+			require.Equal(t, int32(20), rows[0]["carry"])
+			require.Equal(t, int32(30), rows[2]["carry"])
+			require.Nil(t, rows[4]["carry"])
+			require.Equal(t, int32(100), rows[5]["carry"])
+		}
+	}
+
+	rows, err := run(bson.M{"partitionBy": "$station", "output": bson.M{"carry": bson.M{"$locf": "$v"}}})
+	require.NoError(t, err)
+	require.Len(t, rows, 7)
+
+	for _, spec := range []bson.M{
+		{"output": bson.M{"x": bson.M{"$linearFill": "$v"}}},
+		{"sortBy": bson.D{{"t", 1}, {"_id", 1}}, "output": bson.M{"x": bson.M{"$linearFill": "$v"}}},
+		{"sortBy": bson.M{"t": 1}, "output": bson.M{"x": bson.M{"$linearFill": "$v"}}},
+		{"sortBy": bson.M{"_id": 1}, "output": bson.M{"x": bson.M{"$linearFill": "$station"}}},
+		{"sortBy": bson.M{"_id": 1}, "output": bson.M{"x": bson.M{"$linearFill": "$v", "window": bson.M{"documents": bson.A{0, 1}}}}},
+		{"sortBy": bson.M{"_id": 1}, "output": bson.M{"x": bson.M{"$locf": "$v", "window": bson.M{"documents": bson.A{0, 1}}}}},
+	} {
+		_, err := run(spec)
+		require.Error(t, err, "%v", spec)
+	}
+}
