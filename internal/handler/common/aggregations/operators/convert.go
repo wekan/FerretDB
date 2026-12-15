@@ -66,6 +66,8 @@ func toStringValueConv(v any) (any, error) {
 		return strconv.FormatBool(v), nil
 	case time.Time:
 		return v.UTC().Format(isoDateLayout), nil
+	case types.Binary:
+		return decodeBinary(v, "auto")
 	case types.ObjectID:
 		return hex.EncodeToString(v[:]), nil
 	default:

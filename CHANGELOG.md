@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Convert binary input with `$toString`.**
+  The shorthand and `$convert` with `format: "auto"` format 16-byte subtype 4
+  UUIDs as UUID strings and encode other binary values as Base64.
+  by @xet7. Thanks to xet7.
+
 - **Support binary formats and subtype targets in `$convert`.**
   Convert strings and BSON binary values using UUID, hex, UTF-8, Base64,
   and Base64URL. Binary-to-string conversion also supports automatic

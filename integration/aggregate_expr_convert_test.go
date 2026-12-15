@@ -516,3 +516,38 @@ func TestAggregateConvertUUID(t *testing.T) {
 		})
 	}
 }
+
+// TestAggregateToStringBinary covers the automatic binary conversion format.
+func TestAggregateToStringBinary(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	uuidBytes := []byte{0x0e, 0x3b, 0x90, 0x63, 0x8a, 0xbd, 0x4e, 0xb3, 0x9f, 0x9f, 0xf4, 0xc5, 0x9f, 0xd3, 0x0a, 0x60}
+	_, err := collection.InsertOne(ctx, bson.D{{"_id", "doc"}, {"uuid", primitive.Binary{Subtype: 4, Data: uuidBytes}}})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name  string
+		input any
+		want  string
+	}{
+		{"UUID", "$uuid", "0e3b9063-8abd-4eb3-9f9f-f4c59fd30a60"},
+		{"Binary", primitive.Binary{Data: []byte{0xfb, 0xfd}}, "+/0="},
+		{"LegacyUUID", primitive.Binary{Subtype: 3, Data: uuidBytes}, "DjuQY4q9TrOfn/TFn9MKYA=="},
+		{"Empty", primitive.Binary{Data: []byte{}}, ""},
+		{"ShortUUID", primitive.Binary{Subtype: 4, Data: []byte{1}}, "AQ=="},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cursor, err := collection.Aggregate(ctx, bson.A{
+				bson.D{{"$project", bson.D{
+					{"_id", 0},
+					{"short", bson.D{{"$toString", tc.input}}},
+					{"explicit", bson.D{{"$convert", bson.D{{"input", tc.input}, {"to", "string"}, {"format", "auto"}}}}},
+				}}},
+			})
+			require.NoError(t, err)
+			var res []bson.D
+			require.NoError(t, cursor.All(ctx, &res))
+			require.Equal(t, []bson.D{{{"short", tc.want}, {"explicit", tc.want}}}, res)
+		})
+	}
+}

@@ -124,7 +124,7 @@ func encodeBinary(input any, subtype types.BinarySubtype, format string) (types.
 func decodeBinary(input types.Binary, format string) (string, error) {
 	if format == "auto" {
 		format = "base64"
-		if input.Subtype == types.BinaryUUID {
+		if input.Subtype == types.BinaryUUID && len(input.B) == len(uuid.UUID{}) {
 			format = "uuid"
 		}
 	}
