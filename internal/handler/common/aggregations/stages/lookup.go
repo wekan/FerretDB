@@ -204,7 +204,7 @@ func (l *Lookup) ProcessWithStats(ctx context.Context, iter types.DocumentsItera
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
-			if valuesMatch(localValue, lookupJoinValue(fromDoc, l.foreignField)) {
+			if lookupMatches(localValue, fromDoc, l.foreignField) {
 				matched.Append(fromDoc.DeepCopy())
 			}
 		}
@@ -252,29 +252,37 @@ func (l *Lookup) lookupKeyFilter(input []*types.Document) *types.Document {
 	return must.NotFail(types.NewDocument(l.foreignField, must.NotFail(types.NewDocument("$in", ids))))
 }
 
-// lookupJoinValue resolves a dotted join key, treating a missing field as null.
-func lookupJoinValue(doc *types.Document, field string) any {
+// lookupPathValues resolves terminal values without unwinding terminal arrays.
+func lookupPathValues(doc *types.Document, field string) []any {
 	path, err := types.NewPathFromString(field)
 	if err != nil {
-		return types.Null
+		return nil
 	}
-
 	if !strings.Contains(field, ".") {
 		v, err := doc.GetByPath(path)
 		if err != nil {
-			return types.Null
+			return nil
 		}
-		return v
+		return []any{v}
 	}
 
 	values, err := commonpath.FindValues(doc, path, &commonpath.FindValuesOpts{
 		FindArrayDocuments: true,
 		FindArrayIndex:     true,
 	})
-	if err != nil || len(values) == 0 {
-		return types.Null
+	if err != nil {
+		return nil
 	}
-	if len(values) == 1 {
+	return values
+}
+
+// lookupJoinValue resolves a local join key, treating a missing field as null.
+func lookupJoinValue(doc *types.Document, field string) any {
+	values := lookupPathValues(doc, field)
+	switch len(values) {
+	case 0:
+		return types.Null
+	case 1:
 		return values[0]
 	}
 
@@ -292,45 +300,47 @@ func lookupJoinValue(doc *types.Document, field string) any {
 	return keys
 }
 
-// valuesMatch reports whether the local and foreign values should be joined, following the
-// MongoDB rules: if either value is an array, the join matches when any element of the local
-// value equals any element (or the scalar) of the foreign value. Scalar equality is the common
-// case (e.g. a join on a scalar id field).
-func valuesMatch(local, foreign any) bool {
-	localArr, localIsArr := local.(*types.Array)
-	foreignArr, foreignIsArr := foreign.(*types.Array)
-
-	switch {
-	case localIsArr && foreignIsArr:
-		for i := 0; i < localArr.Len(); i++ {
-			lv := must.NotFail(localArr.Get(i))
-			for j := 0; j < foreignArr.Len(); j++ {
-				if types.Compare(lv, must.NotFail(foreignArr.Get(j))) == types.Equal {
-					return true
-				}
-			}
-		}
-
-		return false
-	case localIsArr:
-		for i := 0; i < localArr.Len(); i++ {
-			if types.Compare(must.NotFail(localArr.Get(i)), foreign) == types.Equal {
-				return true
-			}
-		}
-
-		return false
-	case foreignIsArr:
-		for j := 0; j < foreignArr.Len(); j++ {
-			if types.Compare(local, must.NotFail(foreignArr.Get(j))) == types.Equal {
-				return true
-			}
-		}
-
-		return false
-	default:
-		return types.Compare(local, foreign) == types.Equal
+// lookupMatches compares local keys to each foreign terminal value.
+func lookupMatches(local any, foreign *types.Document, field string) bool {
+	values := lookupPathValues(foreign, field)
+	if len(values) == 0 {
+		return valuesMatch(local, types.Null)
 	}
+	for _, value := range values {
+		if valuesMatch(local, value) {
+			return true
+		}
+	}
+	return false
+}
+
+// valuesMatch expands a local array into keys for the foreign equality match.
+func valuesMatch(local, foreign any) bool {
+	if array, ok := local.(*types.Array); ok {
+		for i := 0; i < array.Len(); i++ {
+			if lookupKeyMatches(must.NotFail(array.Get(i)), foreign) {
+				return true
+			}
+		}
+		return false
+	}
+	return lookupKeyMatches(local, foreign)
+}
+
+// lookupKeyMatches compares the complete foreign value and its immediate
+// array elements. A nested array key is compared as one BSON value.
+func lookupKeyMatches(key, foreign any) bool {
+	if types.CompareForAggregation(key, foreign) == types.Equal {
+		return true
+	}
+	if array, ok := foreign.(*types.Array); ok {
+		for i := 0; i < array.Len(); i++ {
+			if types.CompareForAggregation(key, must.NotFail(array.Get(i))) == types.Equal {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // check interfaces

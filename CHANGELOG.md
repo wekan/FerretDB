@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Match nested array keys in equality lookups.**
+  A nested local array can match an entire foreign array or an array
+  element, including through dotted foreign paths.
+  by @xet7. Thanks to xet7.
+
 - **Write lookup results to dotted output paths.**
   Both forms of `$lookup` preserve sibling fields under existing
   documents and replace scalar or array parents with nested documents.

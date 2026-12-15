@@ -897,3 +897,41 @@ func TestAggregateLookupDottedOutput(t *testing.T) {
 		}, got, "with pipeline %t", withPipeline)
 	}
 }
+
+// TestAggregateLookupNestedArrayKeys verifies whole-array equality and leaf traversal.
+func TestAggregateLookupNestedArrayKeys(t *testing.T) {
+	t.Parallel()
+
+	ctx, local := setup.Setup(t)
+	foreign := local.Database().Collection("foreign_" + local.Name())
+	key := bson.A{"x", "y"}
+	_, err := local.InsertOne(ctx, bson.D{{"_id", "local"}, {"key", bson.A{key}}})
+	require.NoError(t, err)
+	_, err = foreign.InsertMany(ctx, []any{
+		bson.D{{"_id", "whole"}, {"meta", bson.D{{"key", key}}}},
+		bson.D{{"_id", "element"}, {"meta", bson.D{{"key", bson.A{"z", key}}}}},
+		bson.D{{"_id", "dotted"}, {"meta", bson.A{bson.D{{"key", key}}, bson.D{{"key", "x"}}}}},
+		bson.D{{"_id", "scalar"}, {"meta", bson.D{{"key", "x"}}}},
+		bson.D{{"_id", "different"}, {"meta", bson.D{{"key", bson.A{"y", "x"}}}}},
+	})
+	require.NoError(t, err)
+
+	for _, withPipeline := range []bool{false, true} {
+		lookup := bson.D{
+			{"from", foreign.Name()}, {"localField", "key"}, {"foreignField", "meta.key"}, {"as", "matches"},
+		}
+		if withPipeline {
+			lookup = append(lookup, bson.E{Key: "pipeline", Value: bson.A{}})
+		}
+		cursor, err := local.Aggregate(ctx, bson.A{
+			bson.D{{"$lookup", lookup}},
+			bson.D{{"$project", bson.D{{"ids", "$matches._id"}}}},
+		})
+		require.NoError(t, err)
+
+		var got []struct{ IDs []string }
+		require.NoError(t, cursor.All(ctx, &got))
+		require.Len(t, got, 1)
+		require.ElementsMatch(t, []string{"whole", "element", "dotted"}, got[0].IDs, "with pipeline %t", withPipeline)
+	}
+}

@@ -335,7 +335,7 @@ func (l *Lookup) runLookupPipeline(ctx context.Context, doc *types.Document, sta
 
 	localValue := lookupJoinValue(doc, l.localField)
 	matchesEquality := func(foreign *types.Document) bool {
-		return valuesMatch(localValue, lookupJoinValue(foreign, l.foreignField))
+		return lookupMatches(localValue, foreign, l.foreignField)
 	}
 	start := time.Now()
 	var source []*types.Document
