@@ -130,3 +130,34 @@ db.readings.aggregate([
   } }
 ])
 ```
+
+
+### Rates and areas in windows
+
+Use `$derivative` for the rate of change between the first and last samples
+of an explicit frame. Use `$integral` to sum trapezoids between adjacent
+samples. `$integral` uses the full partition when the frame is omitted.
+
+Both take a finite numeric `input` expression and use one sort field. With
+a date sort field, specify a fixed-duration `unit` in the operator
+(`millisecond`, `second`, `minute`, `hour`, `day`, or `week`).
+A date range frame has its own `unit` for the frame bounds.
+
+```javascript
+db.readings.aggregate([
+  { $setWindowFields: {
+    partitionBy: "$station",
+    sortBy: { recordedAt: 1 },
+    output: {
+      changePerHour: {
+        $derivative: { input: "$value", unit: "hour" },
+        window: { documents: [-1, 0] }
+      },
+      area: {
+        $integral: { input: "$value", unit: "hour" },
+        window: { range: [-3, 0], unit: "hour" }
+      }
+    }
+  } }
+])
+```

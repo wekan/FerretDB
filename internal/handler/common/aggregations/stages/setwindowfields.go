@@ -59,6 +59,7 @@ type windowOutput struct {
 	op        string
 	input     any // operand expression for accumulators
 	selection accumulators.Accumulator
+	calculus  *windowCalculus
 	shift     *shiftSpec  // set only when op is $shift
 	window    *windowSpec // nil means the default (full partition) window
 	// needsSort is true for operators that require a sortBy.
@@ -112,8 +113,6 @@ var accumulatorWindowOperators = map[string]struct{}{
 // deferredWindowOperators lists window operators that are recognized by MongoDB but
 // not yet implemented by this fork. They return a clear not-implemented error.
 var deferredWindowOperators = map[string]struct{}{
-	"$derivative":     {},
-	"$integral":       {},
 	"$expMovingAvg":   {},
 	"$covariancePop":  {},
 	"$covarianceSamp": {},
@@ -190,6 +189,10 @@ func newSetWindowFields(stage *types.Document) (aggregations.Stage, error) {
 				fmt.Sprintf("'%s' requires a sortBy", out.op),
 				"$setWindowFields (stage)",
 			)
+		}
+
+		if out.calculus != nil && swf.sortBy.Len() != 1 {
+			return nil, windowRangeError(out.op + " requires exactly one sort field")
 		}
 
 		if out.op == "$linearFill" {
@@ -300,6 +303,20 @@ func parseWindowOutput(field string, v any) (*windowOutput, error) {
 	case isRankOperator(opName):
 		out.needsSort = true
 		out.isRankKind = true
+
+	case opName == "$derivative" || opName == "$integral":
+		if opName == "$derivative" && windowDoc == nil {
+			return nil, windowRangeError("$derivative requires an explicit window")
+		}
+		calculus, err := parseWindowCalculus(opName, opValue)
+		if err != nil {
+			return nil, err
+		}
+		window, err := parseWindow(windowDoc)
+		if err != nil {
+			return nil, err
+		}
+		out.calculus, out.window = calculus, window
 
 	case opName == "$linearFill" || opName == "$locf":
 		if windowDoc != nil {
@@ -597,6 +614,11 @@ func (s *setWindowFields) computePartition(ctx context.Context, part []*types.Do
 				return err
 			}
 
+		case out.calculus != nil:
+			if err := s.computeCalculus(ctx, part, outputs, out); err != nil {
+				return err
+			}
+
 		default:
 			if err := s.computeAccumulator(part, outputs, out); err != nil {
 				return err
@@ -717,23 +739,15 @@ func (s *setWindowFields) computeShift(part, outputs []*types.Document, out wind
 // computeAccumulator computes a window accumulator (over the default or documents window)
 // for a sorted partition.
 func (s *setWindowFields) computeAccumulator(part, outputs []*types.Document, out windowOutput) error {
-	var sortValues []any
-	if out.window != nil && out.window.rangeFrame != nil {
-		var err error
-		sortValues, err = out.window.rangeFrame.sortValues(part)
-		if err != nil {
-			return err
-		}
+	sortValues, err := frameSortValues(part, out.window)
+	if err != nil {
+		return err
 	}
 	var fullPartition any
 	for i := range part {
-		lo, hi := windowRange(i, len(part), out.window)
-		if sortValues != nil {
-			var err error
-			lo, hi, err = out.window.rangeFrame.bounds(sortValues, i)
-			if err != nil {
-				return err
-			}
+		lo, hi, err := frameBounds(i, len(part), out.window, sortValues)
+		if err != nil {
+			return err
 		}
 
 		var windowDocs []*types.Document
@@ -763,6 +777,21 @@ func (s *setWindowFields) computeAccumulator(part, outputs []*types.Document, ou
 	}
 
 	return nil
+}
+
+func frameSortValues(part []*types.Document, spec *windowSpec) ([]any, error) {
+	if spec == nil || spec.rangeFrame == nil {
+		return nil, nil
+	}
+	return spec.rangeFrame.sortValues(part)
+}
+
+func frameBounds(i, length int, spec *windowSpec, sortValues []any) (int, int, error) {
+	if sortValues != nil {
+		return spec.rangeFrame.bounds(sortValues, i)
+	}
+	lo, hi := windowRange(i, length, spec)
+	return lo, hi, nil
 }
 
 // windowRange returns the inclusive [lo, hi] index range of the window for the document

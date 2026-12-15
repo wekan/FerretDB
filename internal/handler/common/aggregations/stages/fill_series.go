@@ -42,20 +42,9 @@ func linearFillPositions(partition []*types.Document, key string) ([]*big.Rat, e
 			return nil, fmt.Errorf("linear fill requires consistently numeric or date sort values")
 		}
 
-		position := new(big.Rat)
-		switch value := value.(type) {
-		case int32:
-			position.SetInt64(int64(value))
-		case int64:
-			position.SetInt64(value)
-		case float64:
-			if position.SetFloat64(value) == nil {
-				return nil, fmt.Errorf("linear fill requires finite sort values")
-			}
-		case time.Time:
-			position.SetInt64(value.UnixMilli())
-		default:
-			return nil, fmt.Errorf("linear fill requires numeric or date sort values")
+		position := seriesCoordinate(value)
+		if position == nil {
+			return nil, fmt.Errorf("linear fill requires finite numeric or date sort values")
 		}
 		if i != 0 && position.Cmp(positions[i-1]) == 0 {
 			return nil, fmt.Errorf("linear fill requires unique sort values within each partition")
@@ -63,6 +52,24 @@ func linearFillPositions(partition []*types.Document, key string) ([]*big.Rat, e
 		positions[i] = position
 	}
 	return positions, nil
+}
+
+// seriesCoordinate keeps integer and BSON date coordinates exact until the
+// caller has taken their difference.
+func seriesCoordinate(value any) *big.Rat {
+	position := new(big.Rat)
+	switch value := value.(type) {
+	case int32:
+		return position.SetInt64(int64(value))
+	case int64:
+		return position.SetInt64(value)
+	case float64:
+		return position.SetFloat64(value)
+	case time.Time:
+		return position.SetInt64(value.UnixMilli())
+	default:
+		return nil
+	}
 }
 
 // fillSeries fills a caller-owned slice in sorted order. A nil positions slice

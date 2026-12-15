@@ -611,3 +611,105 @@ func TestAggregateSetWindowFieldsFill(t *testing.T) {
 		require.Error(t, err, "%v", spec)
 	}
 }
+
+func TestAggregateSetWindowFieldsCalculus(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	start := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
+	const large = int64(9007199254740992)
+	_, err := collection.InsertMany(ctx, []any{
+		bson.M{"_id": 0, "x": large, "date": start, "v": 2, "same": 0},
+		bson.M{"_id": 1, "x": large + 2, "date": start.Add(2 * time.Hour), "v": 6, "same": 0},
+		bson.M{"_id": 2, "x": large + 5, "date": start.Add(5 * time.Hour), "v": 12, "same": 0},
+	})
+	require.NoError(t, err)
+	run := func(sort bson.D, output bson.M) ([]bson.M, error) {
+		t.Helper()
+		stage := bson.M{"output": output}
+		if sort != nil {
+			stage["sortBy"] = sort
+		}
+		cursor, err := collection.Aggregate(ctx, bson.A{
+			bson.M{"$setWindowFields": stage}, bson.M{"$sort": bson.M{"_id": 1}},
+		})
+		if err != nil {
+			return nil, err
+		}
+		defer cursor.Close(ctx)
+		var rows []bson.M
+		err = cursor.All(ctx, &rows)
+		return rows, err
+	}
+	operator := func(name string, input any, unit string, window bson.M) bson.M {
+		spec := bson.M{"input": input}
+		if unit != "" {
+			spec["unit"] = unit
+		}
+		result := bson.M{name: spec}
+		if window != nil {
+			result["window"] = window
+		}
+		return result
+	}
+	rolling := bson.M{"documents": bson.A{-1, "current"}}
+	future := bson.M{"documents": bson.A{1, 1}}
+	rows, err := run(bson.D{{"x", 1}}, bson.M{
+		"slope": operator("$derivative", "$v", "", rolling),
+		"area":  operator("$integral", "$v", "", rolling),
+		"total": operator("$integral", "$v", "", nil),
+		"empty": operator("$integral", "$v", "", future),
+	})
+	require.NoError(t, err)
+	require.Len(t, rows, 3)
+	require.Nil(t, rows[0]["slope"])
+	require.EqualValues(t, 2, rows[1]["slope"])
+	require.EqualValues(t, 2, rows[2]["slope"])
+	require.EqualValues(t, 0, rows[0]["area"])
+	require.EqualValues(t, 8, rows[1]["area"])
+	require.EqualValues(t, 27, rows[2]["area"])
+	require.Nil(t, rows[2]["empty"])
+	for _, row := range rows {
+		require.EqualValues(t, 35, row["total"])
+	}
+
+	rows, err = run(bson.D{{"date", 1}}, bson.M{
+		"slope": operator("$derivative", "$v", "minute", bson.M{"range": bson.A{"unbounded", "current"}, "unit": "hour"}),
+		"area":  operator("$integral", "$v", "hour", bson.M{"range": bson.A{-3, 0}, "unit": "hour"}),
+	})
+	require.NoError(t, err)
+	require.Nil(t, rows[0]["slope"])
+	require.InDelta(t, 1.0/30, rows[2]["slope"], 1e-14)
+	require.EqualValues(t, 27, rows[2]["area"])
+
+	rows, err = run(bson.D{{"x", -1}}, bson.M{"area": operator("$integral", "$v", "", nil)})
+	require.NoError(t, err)
+	require.EqualValues(t, -35, rows[0]["area"])
+	rows, err = run(bson.D{{"same", 1}}, bson.M{"slope": operator("$derivative", "$v", "", rolling)})
+	require.NoError(t, err)
+	require.Nil(t, rows[2]["slope"])
+
+	rows, err = run(bson.D{{"x", 1}}, bson.M{
+		"empty": operator("$integral", "$missing", "", bson.M{"documents": bson.A{-9, -8}}),
+	})
+	require.NoError(t, err)
+	for _, row := range rows {
+		require.Nil(t, row["empty"])
+	}
+
+	for _, tc := range []struct {
+		sort bson.D
+		out  bson.M
+	}{
+		{nil, operator("$integral", "$v", "", nil)},
+		{bson.D{{"x", 1}, {"_id", 1}}, operator("$integral", "$v", "", nil)},
+		{bson.D{{"x", 1}}, operator("$derivative", "$v", "", nil)},
+		{bson.D{{"x", 1}}, operator("$integral", "$v", "hour", nil)},
+		{bson.D{{"date", 1}}, operator("$integral", "$v", "", nil)},
+		{bson.D{{"date", 1}}, operator("$integral", "$v", "month", nil)},
+		{bson.D{{"x", 1}}, operator("$integral", "$missing", "", nil)},
+		{bson.D{{"x", 1}}, operator("$derivative", "$missing", "", rolling)},
+	} {
+		_, err := run(tc.sort, bson.M{"result": tc.out})
+		require.Error(t, err, "%v %v", tc.sort, tc.out)
+	}
+}

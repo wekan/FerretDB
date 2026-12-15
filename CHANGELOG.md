@@ -13,6 +13,12 @@
 
 ### New Features 🎉
 
+- **Calculate rates and areas with `$derivative` and `$integral`.**
+  Document and range windows can use a numeric sort axis or a date axis
+  with fixed-duration units. Both operators preserve differences between
+  large integer sort keys. `$integral` reuses partial sums across frames.
+  by @xet7. Thanks to xet7.
+
 - **Fill gaps with `$linearFill` and `$locf` in `$setWindowFields`.**
   The operators accept expressions and can write to a separate field.
   Linear interpolation uses the actual numeric or date sort values.
