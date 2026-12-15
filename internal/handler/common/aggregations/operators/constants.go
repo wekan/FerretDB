@@ -162,6 +162,27 @@ func ValidateExpressionVariables(expr any, scope map[string]bool) error {
 	return err
 }
 
+// ValidateVariableBindings checks declarations in the parent scope and returns
+// a child scope. Bindings declared together cannot see one another.
+func ValidateVariableBindings(bindings *types.Document, parent map[string]bool) (map[string]bool, error) {
+	if bindings.Len() == 0 {
+		return parent, nil
+	}
+
+	child := make(map[string]bool, len(parent)+bindings.Len())
+	maps.Copy(child, parent)
+	for _, name := range bindings.Keys() {
+		if message := VariableNameErrorMessage(name, true); message != "" {
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrFailedToParse, message)
+		}
+		if err := ValidateExpressionVariables(must.NotFail(bindings.Get(name)), parent); err != nil {
+			return nil, err
+		}
+		child[name] = true
+	}
+	return child, nil
+}
+
 func replaceConstantReferences(expr any, variables, input *types.Document, deferred map[string]bool, constant bool) (any, error) {
 	switch value := expr.(type) {
 	case string:

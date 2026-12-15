@@ -221,18 +221,13 @@ func validateExplainMergePipeline(pipeline *types.Array, let, command *types.Doc
 		}
 	}
 
-	scope := maps.Clone(outer)
-	if let == nil || insert {
-		scope["new"] = true
+	scope, err := operators.ValidateVariableBindings(let, outer)
+	if err != nil {
+		return err
 	}
-	for _, name := range let.Keys() {
-		if message := operators.VariableNameErrorMessage(name, true); message != "" {
-			return handlererrors.NewCommandErrorMsg(handlererrors.ErrFailedToParse, message)
-		}
-		if err := operators.ValidateExpressionVariables(must.NotFail(let.Get(name)), outer); err != nil {
-			return err
-		}
-		scope[name] = true
+	if let == nil || insert {
+		scope = maps.Clone(scope)
+		scope["new"] = true
 	}
 
 	for i := 0; i < pipeline.Len(); i++ {

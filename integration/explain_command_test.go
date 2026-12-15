@@ -636,6 +636,57 @@ func TestExplainAggregateWriteTargetValidation(t *testing.T) {
 	}
 }
 
+// TestExplainMergeNestedScopes verifies that validation follows subpipelines
+// without executing them or leaking declarations into sibling stages.
+func TestExplainMergeNestedScopes(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+
+	set := func(value string) bson.D { return bson.D{{"$set", bson.D{{"value", value}}}} }
+	lookup := func(bindings bson.D, pipeline bson.A) bson.D {
+		return bson.D{{"$lookup", bson.D{
+			{"from", "foreign"}, {"as", "found"}, {"let", bindings}, {"pipeline", pipeline},
+		}}}
+	}
+	parent := bson.D{{"local", "$$new.value"}}
+	for _, tc := range []struct {
+		name     string
+		pipeline bson.A
+		code     int32
+	}{
+		{name: "LookupLocal", pipeline: bson.A{lookup(parent, bson.A{set("$$local")})}},
+		{name: "LookupInherited", pipeline: bson.A{lookup(parent, bson.A{set("$$new.value")})}},
+		{name: "UnknownLookupVariable", pipeline: bson.A{lookup(parent, bson.A{set("$$missing")})}, code: 17276},
+		{name: "LookupScopeDoesNotLeak", pipeline: bson.A{lookup(parent, bson.A{set("$$local")}), set("$$local")}, code: 17276},
+		{name: "LookupSiblingBinding", pipeline: bson.A{
+			lookup(bson.D{{"first", 1}, {"second", "$$first"}}, bson.A{set("$$second")}),
+		}, code: 17276},
+		{name: "FacetBranch", pipeline: bson.A{
+			bson.D{{"$facet", bson.D{{"branch", bson.A{set("$$missing")}}}}},
+		}, code: 17276},
+		{name: "UnionPipeline", pipeline: bson.A{
+			bson.D{{"$unionWith", bson.D{{"coll", "foreign"}, {"pipeline", bson.A{set("$$missing")}}}}},
+		}, code: 17276},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			command := bson.D{
+				{"aggregate", collection.Name()},
+				{"pipeline", bson.A{bson.D{{"$merge", bson.D{{"into", "target"}, {"whenMatched", tc.pipeline}}}}}},
+				{"cursor", bson.D{}},
+			}
+			err := collection.Database().RunCommand(ctx, bson.D{{"explain", command}, {"verbosity", "queryPlanner"}}).Err()
+			if tc.code == 0 {
+				require.NoError(t, err)
+				return
+			}
+			var cmdErr mongo.CommandError
+			require.ErrorAs(t, err, &cmdErr)
+			require.Equal(t, tc.code, cmdErr.Code)
+		})
+	}
+}
+
 // TestExplainOutTimeSeries validates parse-time options without creating a destination.
 func TestExplainOutTimeSeries(t *testing.T) {
 	t.Parallel()

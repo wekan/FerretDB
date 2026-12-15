@@ -64,6 +64,11 @@
 
 ### Fixed
 
+- **Validate nested variable scopes in `$merge.whenMatched` explain.**
+  Explain checks nested `$lookup`, `$facet`, and `$unionWith` pipelines, and
+  limits `$lookup.let` declarations to the corresponding subpipeline.
+  by @xet7. Thanks to xet7.
+
 - **Honor the outer `explain.maxTimeMS` deadline.** The deadline covers
   backend planning and execution and returns `MaxTimeMSExpired` when it
   expires. Invalid values return MongoDB-compatible parse errors.

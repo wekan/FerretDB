@@ -27,6 +27,61 @@ import (
 	"github.com/FerretDB/FerretDB/internal/util/must"
 )
 
+// ValidateStageVariables checks expression slots and nested pipeline scopes
+// without executing or substituting values in any stage.
+func ValidateStageVariables(stage *types.Document, scope map[string]bool) error {
+	switch name := stage.Command(); name {
+	case "$lookup", "$unionWith", "$facet":
+		spec, _ := must.NotFail(stage.Get(name)).(*types.Document)
+		if spec == nil {
+			return nil // A string $unionWith has no nested pipeline.
+		}
+		if name == "$facet" {
+			for _, branch := range spec.Keys() {
+				if err := validateNestedPipelineVariables(spec, branch, scope); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+		if name == "$lookup" {
+			value, _ := spec.Get("let")
+			bindings, _ := value.(*types.Document)
+			var err error
+			scope, err = operators.ValidateVariableBindings(bindings, scope)
+			if err != nil {
+				return err
+			}
+		}
+		return validateNestedPipelineVariables(spec, "pipeline", scope)
+	default:
+		_, err := bindPipelineStage(stage, func(value any) (any, error) {
+			return value, operators.ValidateExpressionVariables(value, scope)
+		}, false)
+		return err
+	}
+}
+
+// validateNestedPipelineVariables checks stages from a parsed subpipeline.
+func validateNestedPipelineVariables(spec *types.Document, key string, scope map[string]bool) error {
+	raw, _ := spec.Get(key)
+	pipeline, ok := raw.(*types.Array)
+	if !ok {
+		return nil
+	}
+	for i := 0; i < pipeline.Len(); i++ {
+		doc, ok := must.NotFail(pipeline.Get(i)).(*types.Document)
+		if !ok {
+			return handlererrors.NewCommandErrorMsg(handlererrors.ErrTypeMismatch,
+				"Each element of the 'pipeline' array must be an object")
+		}
+		if err := ValidateStageVariables(doc, scope); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // BindPipelineNow fixes the timestamp of $$NOW in expression slots before
 // constructing stages. The same value is used in each nested pipeline.
 func BindPipelineNow(pipeline []any, now time.Time) error {
