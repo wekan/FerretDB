@@ -363,7 +363,7 @@ Related [issue](https://github.com/FerretDB/FerretDB/issues/1917).
 
 | Stage                | Status | Comments                                                  |
 | -------------------- | ------ | --------------------------------------------------------- |
-| `$addFields`         | ✅     | Validates dotted output paths before evaluating assignments. |
+| `$addFields`         | ✅     | Validates dotted output paths and nested assignments and rejects conflicting paths before evaluation. |
 | `$bucket`            | ✅     | Supports ascending constant boundaries of one BSON type family, mixed BSON numeric types, and a constant default outside the boundary range when it has the same type family. |
 | `$bucketAuto`        | ✅     | Supports Renard and IEC preferred-number series, `1-2-5`, and `POWERSOF2` granularity for nonnegative numeric values, including Decimal128. Preferred-number series use double-precision scaling for BSON doubles and integers. `POWERSOF2` rejects infinity and rounds the logarithm in double precision for BSON doubles and Decimal128, and uses exact bit arithmetic for integers. The bucket count accepts positive, whole numeric values in the signed 32-bit range. Equal group keys stay together, so the stage may return fewer buckets than requested. |
 | `$changeStream`      | ❌     | Not implemented |

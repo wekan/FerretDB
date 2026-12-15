@@ -87,16 +87,96 @@ func validateArrayExpression(stage string, arr *types.Array) error {
 	}
 }
 
-// validateFieldPath checks each component of the output paths in $set and $addFields.
+// validateFieldPath checks assignment paths and nested specifications in $set and $addFields.
 func validateFieldPath(stage string, fieldsDoc *types.Document) error {
-	for _, path := range fieldsDoc.Keys() {
-		code, message := addedFieldPathError(path)
-		if message != "" {
-			return handlererrors.NewCommandErrorMsgWithArgument(
-				code, "Invalid "+stage+" :: caused by :: "+message, stage+" (stage)")
-		}
+	validator := addedFieldValidator{
+		spec:        fieldsDoc,
+		leaves:      make(map[string]struct{}),
+		descendants: make(map[string]string),
+	}
+	if code, message := validator.validateObject(fieldsDoc, ""); message != "" {
+		return handlererrors.NewCommandErrorMsgWithArgument(
+			code, "Invalid "+stage+" :: caused by :: "+message, stage+" (stage)")
 	}
 	return nil
+}
+
+type addedFieldValidator struct {
+	spec        *types.Document
+	leaves      map[string]struct{}
+	descendants map[string]string
+}
+
+func (v *addedFieldValidator) validateObject(doc *types.Document, prefix string) (handlererrors.ErrorCode, string) {
+	iter := doc.Iterator()
+	defer iter.Close()
+
+	for range doc.Len() {
+		key, value, err := iter.Next()
+		if err != nil {
+			return handlererrors.ErrBadValue, err.Error()
+		}
+		path := key
+		if prefix != "" {
+			switch {
+			case strings.HasPrefix(key, "$"):
+				if doc.Len() != 1 {
+					return handlererrors.ErrAddFieldsExpressionWrongAmountOfArgs, fmt.Sprintf(
+						"an expression specification must contain exactly one field, the name of the expression. Found %d fields in %s, while parsing object %s",
+						doc.Len(), types.FormatAnyValue(doc), types.FormatAnyValue(v.spec))
+				}
+				return v.addLeaf(prefix)
+			case strings.ContainsRune(key, '.'):
+				return handlererrors.ErrAddFieldsDottedSubfield, fmt.Sprintf(
+					"cannot use dotted field name '%s' in a sub object: %s", key, types.FormatAnyValue(v.spec))
+			}
+			path = prefix + "." + key
+		}
+		if code, message := addedFieldPathError(path); message != "" {
+			return code, message
+		}
+		if nested, ok := value.(*types.Document); ok {
+			if code, message := v.validateObject(nested, path); message != "" {
+				return code, message
+			}
+		} else if code, message := v.addLeaf(path); message != "" {
+			return code, message
+		}
+	}
+	return 0, ""
+}
+
+func (v *addedFieldValidator) addLeaf(path string) (handlererrors.ErrorCode, string) {
+	if _, ok := v.leaves[path]; ok {
+		return v.conflict(path, path)
+	}
+	if descendant, ok := v.descendants[path]; ok {
+		return v.conflict(path, descendant)
+	}
+	for offset, rest := 0, path; ; {
+		dot := strings.IndexByte(rest, '.')
+		if dot < 0 {
+			break
+		}
+		offset += dot
+		prefix := path[:offset]
+		if _, ok := v.leaves[prefix]; ok {
+			return v.conflict(path, prefix)
+		}
+		if previous, ok := v.descendants[prefix]; !ok || path < previous {
+			v.descendants[prefix] = path
+		}
+		offset++
+		rest = path[offset:]
+	}
+	v.leaves[path] = struct{}{}
+	return 0, ""
+}
+
+func (v *addedFieldValidator) conflict(path, other string) (handlererrors.ErrorCode, string) {
+	return handlererrors.ErrAddFieldsPathConflict, fmt.Sprintf(
+		"specification contains two conflicting paths. Cannot specify both '%s' and '%s': %s",
+		path, other, types.FormatAnyValue(v.spec))
 }
 
 func addedFieldPathError(path string) (handlererrors.ErrorCode, string) {

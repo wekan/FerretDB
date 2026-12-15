@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Reject conflicting assignment paths, dotted keys in nested assignments,
+  and malformed expression objects in `$set` and `$addFields` during validation.
+
 - Match MongoDB's output field-path validation in `$set` and `$addFields`.
   Check dotted path components and report invalid paths before folding
   assignment expressions.

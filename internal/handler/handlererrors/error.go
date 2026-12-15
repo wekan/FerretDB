@@ -371,9 +371,15 @@ const (
 	// ErrStageCountBadValue indicates that $count stage contains invalid value.
 	ErrStageCountBadValue = ErrorCode(40160) // Location40160
 
+	// ErrAddFieldsPathConflict indicates overlapping output paths in an assignment stage.
+	ErrAddFieldsPathConflict = ErrorCode(40176) // Location40176
+
 	// ErrAddFieldsExpressionWrongAmountOfArgs indicates that $addFields stage expression contain invalid
 	// amount of arguments.
 	ErrAddFieldsExpressionWrongAmountOfArgs = ErrorCode(40181) // Location40181
+
+	// ErrAddFieldsDottedSubfield indicates a dotted name in a nested assignment specification.
+	ErrAddFieldsDottedSubfield = ErrorCode(40183) // Location40183
 
 	// ErrStageGroupUnaryOperator indicates that $sum is a unary operator.
 	ErrStageGroupUnaryOperator = ErrorCode(40237) // Location40237

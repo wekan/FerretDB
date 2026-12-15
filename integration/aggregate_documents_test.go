@@ -1323,3 +1323,55 @@ func TestAggregateCommandCursor(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateAssignmentPathConflicts(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.M{"_id": 1})
+	require.NoError(t, err)
+
+	for _, stage := range []string{"$addFields", "$set"} {
+		t.Run(stage, func(t *testing.T) {
+			for _, tc := range []struct {
+				name   string
+				spec   bson.D
+				code   int32
+				detail string
+			}{
+				{"ParentFirst", bson.D{{"a", 1}, {"a.b", 2}}, 40176, "Cannot specify both 'a.b' and 'a'"},
+				{"ChildFirst", bson.D{{"a.b", 1}, {"a", 2}}, 40176, "Cannot specify both 'a' and 'a.b'"},
+				{"Duplicate", bson.D{{"a", 1}, {"a", 2}}, 40176, "Cannot specify both 'a' and 'a'"},
+				{"NestedAndDotted", bson.D{{"a", bson.D{{"b", 1}}}, {"a.b", 2}}, 40176, "Cannot specify both 'a.b' and 'a.b'"},
+				{"ExpressionIsLeaf", bson.D{{"a.x", 1}, {"a", bson.D{{"$literal", bson.D{{"b", 2}}}}}}, 40176, "Cannot specify both 'a' and 'a.x'"},
+				{"NestedDottedKey", bson.D{{"a", bson.D{{"b.c", 1}}}}, 40183, "cannot use dotted field name 'b.c' in a sub object"},
+				{"MixedExpression", bson.D{{"a", bson.D{{"$literal", 1}, {"b", 2}}}}, 40181, "an expression specification must contain exactly one field"},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					_, err := collection.Aggregate(ctx, bson.A{
+						bson.D{{"$match", bson.D{{"_id", 0}}}},
+						bson.D{{stage, tc.spec}},
+					})
+					var commandErr mongo.CommandError
+					require.ErrorAs(t, err, &commandErr)
+					require.Equal(t, tc.code, commandErr.Code)
+					require.Contains(t, commandErr.Message, "Invalid "+stage+" :: caused by :: ")
+					require.Contains(t, commandErr.Message, tc.detail)
+				})
+			}
+
+			cursor, err := collection.Aggregate(ctx, bson.A{
+				bson.D{{stage, bson.D{
+					{"a", bson.D{{"b", 1}}},
+					{"a.c", 2},
+					{"literal", bson.D{{"$literal", bson.D{{"d.e", 3}}}}},
+				}}},
+			})
+			require.NoError(t, err)
+			var rows []bson.M
+			require.NoError(t, cursor.All(ctx, &rows))
+			require.Equal(t, []bson.M{{
+				"_id": int32(1), "a": bson.M{"b": int32(1), "c": int32(2)}, "literal": bson.M{"d.e": int32(3)},
+			}}, rows)
+		})
+	}
+}
