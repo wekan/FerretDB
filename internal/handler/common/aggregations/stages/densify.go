@@ -239,6 +239,11 @@ func (d *densify) Process(ctx context.Context, iter types.DocumentsIterator, clo
 	if err != nil {
 		return nil, err
 	}
+	if len(partitions) == 0 && d.lower != nil && len(d.partitionFields) == 0 {
+		// Explicit bounds provide both ends of the unpartitioned range,
+		// even when there are no numeric or date documents.
+		partitions = append(partitions, nil)
+	}
 	generated := 0
 	for _, part := range partitions {
 		if err = ctx.Err(); err != nil {
@@ -270,11 +275,14 @@ func (d *densify) value(doc *types.Document) any {
 }
 
 func (d *densify) generate(ctx context.Context, part, results []*types.Document, lower, upper any, generated *int) ([]*types.Document, error) {
-	key, err := d.partitionKey(part[0])
-	if err != nil {
-		return nil, err
+	template := types.MakeDocument(0)
+	if len(d.partitionFields) != 0 {
+		key, err := d.partitionKey(part[0])
+		if err != nil {
+			return nil, err
+		}
+		template = key.(*types.Document)
 	}
-	template := key.(*types.Document)
 	index := 0
 	for current := lower; current != nil; {
 		if err := ctx.Err(); err != nil {
@@ -297,7 +305,7 @@ func (d *densify) generate(ctx context.Context, part, results []*types.Document,
 				return nil, densifyError("$densify generated more than 500000 documents")
 			}
 			doc := template.DeepCopy()
-			if err = doc.SetByPath(d.field, current); err != nil {
+			if err := doc.SetByPath(d.field, current); err != nil {
 				return nil, densifyError(err.Error())
 			}
 			results = append(results, doc)

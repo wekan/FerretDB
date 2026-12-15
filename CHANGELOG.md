@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Generate explicit unpartitioned `$densify` ranges even when no input
+  document has a numeric or date value.
+
 - Preserve missing results from computed `$graphLookup.startWith`
   expressions so they do not match null foreign keys.
 

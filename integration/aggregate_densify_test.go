@@ -193,3 +193,59 @@ func TestAggregateDecimalDensify(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateDensifyExplicitRangeEdgeCases(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertMany(ctx, []any{
+		bson.M{"_id": "missing", "part": "metadata"},
+		bson.M{"_id": "null", "x": nil, "part": "metadata"},
+		bson.M{"_id": "first", "x": int32(1), "part": "observations"},
+		bson.M{"_id": "offGrid", "x": 2.5, "part": "observations"},
+		bson.M{"_id": "next", "x": int32(5), "part": "observations"},
+	})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name      string
+		filter    bson.M
+		partition bool
+		bounds    any
+		generated []int32
+		originals []string
+	}{
+		{"emptyExplicit", bson.M{"part": "absent"}, false, bson.A{1, 7}, []int32{1, 3, 5}, nil},
+		{"emptyEqualBounds", bson.M{"part": "absent"}, false, bson.A{1, 1}, nil, nil},
+		{"emptyFull", bson.M{"part": "absent"}, false, "full", nil, nil},
+		{"emptyPartitioned", bson.M{"part": "absent"}, true, bson.A{1, 7}, nil, nil},
+		{"nullOnly", bson.M{"part": "metadata"}, false, bson.A{1, 7}, []int32{1, 3, 5}, []string{"missing", "null"}},
+		{"nullOnlyPartitioned", bson.M{"part": "metadata"}, true, bson.A{1, 7}, nil, []string{"missing", "null"}},
+		{"offGrid", bson.M{"part": "observations"}, false, bson.A{1, 7}, []int32{3}, []string{"first", "offGrid", "next"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := bson.M{"field": "x", "range": bson.M{"step": 2, "bounds": tc.bounds}}
+			if tc.partition {
+				spec["partitionByFields"] = bson.A{"part"}
+			}
+			cursor, err := collection.Aggregate(ctx, bson.A{
+				bson.M{"$match": tc.filter}, bson.M{"$densify": spec},
+			})
+			require.NoError(t, err)
+			defer cursor.Close(ctx)
+			var rows []bson.M
+			require.NoError(t, cursor.All(ctx, &rows))
+			var generated []int32
+			var originals []string
+			for _, row := range rows {
+				if id, ok := row["_id"].(string); ok {
+					originals = append(originals, id)
+				} else {
+					x, ok := row["x"].(int32)
+					require.True(t, ok)
+					generated = append(generated, x)
+				}
+			}
+			require.Equal(t, tc.generated, generated)
+			require.ElementsMatch(t, tc.originals, originals)
+		})
+	}
+}

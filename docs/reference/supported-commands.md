@@ -371,7 +371,7 @@ Related [issue](https://github.com/FerretDB/FerretDB/issues/1917).
 | `$collStats`         | ✅     | `storageStats.scale` uses a positive 32-bit factor |
 | `$count`             | ✅    | Supported |
 | `$currentOp`         | ⚠️     | First stage of a database-level pipeline on `admin`. Lists active operations for the current identity with command names, namespaces, and elapsed time. Set `idleConnections: true` to include idle connections and `idleCursors: true` to include open cursors between batches. `connectionId` matches the ID returned by `hello`. |
-| `$densify`           | ✅     | Supports numeric and date ranges, including Decimal128 bounds and steps. |
+| `$densify`           | ✅     | Supports numeric and date ranges, including Decimal128 bounds and steps. Explicit unpartitioned ranges can generate values on empty input. |
 | `$documents`         | ✅     | First stage of a database-level aggregation or a collectionless `$lookup` or `$unionWith` pipeline. The expression must produce an array of documents. |
 | `$facet`             | ✅     | Named branches include collection-backed `$lookup` and `$unionWith` stages. Inside a `$lookup` pipeline, branches inherit the lookup variables and use the supported scoped pipeline stages. |
 | `$fill`              | ✅     | Supports value expressions, last observation carried forward, and linear interpolation, including Decimal128. |
