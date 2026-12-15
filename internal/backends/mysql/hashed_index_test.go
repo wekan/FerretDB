@@ -18,6 +18,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"regexp"
 	"testing"
 	"time"
 
@@ -92,6 +93,15 @@ func TestMySQLHashedIndexKeys(t *testing.T) {
 	const large = int64(9223372036854774784)
 	numericTenant.Set("tenant", float64(large))
 	docs = append(docs, numericTenant)
+	date := time.UnixMilli(-1234).UTC()
+	stamp := types.Timestamp(1<<63 + 7)
+	bin := types.Binary{Subtype: 0x80, B: []byte{1, 2, 3}}
+	typedTenants := []any{date, stamp, bin, types.Binary{Subtype: 0x80}}
+	for i, tenant := range typedTenants {
+		d := doc(fmt.Sprintf("typed-tenant-%d", i), int32(888+i))
+		d.Set("tenant", tenant)
+		docs = append(docs, d)
+	}
 	_, err = c.InsertAll(ctx, &backends.InsertAllParams{Docs: docs})
 	require.NoError(t, err)
 	explain := func(filter *types.Document, keys ...string) {
@@ -106,8 +116,11 @@ func TestMySQLHashedIndexKeys(t *testing.T) {
 		var plan string
 		require.NoError(t, db.QueryRowContext(ctx, "EXPLAIN FORMAT=JSON "+query.sql, query.args...).Scan(&plan))
 		require.Contains(t, plan, fmt.Sprintf(`"key": %q`, index.Index))
+		keyParts := regexp.MustCompile(`"used_key_parts"\s*:\s*\[([^]]*)\]`).FindStringSubmatch(plan)
+		require.Len(t, keyParts, 2, plan)
+		require.Contains(t, keyParts[1], index.HashedColumn(), plan)
 		for _, key := range keys {
-			require.Contains(t, plan, key)
+			require.Contains(t, keyParts[1], key, plan)
 		}
 	}
 	explain(must.NotFail(types.NewDocument("value", int64(200))), hashed[0].HashedColumn())
@@ -127,6 +140,17 @@ func TestMySQLHashedIndexKeys(t *testing.T) {
 	numeric.Iter.Close()
 	require.NoError(t, err)
 	require.Equal(t, "numeric-tenant", must.NotFail(numericDoc.Get("_id")))
+
+	for i, tenant := range typedTenants {
+		filter := must.NotFail(types.NewDocument("tenant", tenant, "value", int32(888+i)))
+		explain(filter, metadata.SafeColumnName("tenant"))
+		result, err := c.Query(ctx, &backends.QueryParams{Filter: filter})
+		require.NoError(t, err)
+		_, match, err := result.Iter.Next()
+		result.Iter.Close()
+		require.NoError(t, err)
+		require.Equal(t, fmt.Sprintf("typed-tenant-%d", i), must.NotFail(match.Get("_id")))
+	}
 
 	result, err := c.Query(ctx, &backends.QueryParams{Filter: must.NotFail(types.NewDocument("tenant", "tenant-100", "value", int64(200)))})
 	require.NoError(t, err)

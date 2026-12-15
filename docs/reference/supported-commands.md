@@ -608,7 +608,8 @@ MySQL supports creating, listing, maintaining, and dropping single-field
 and compound hashed indexes. Inserts and updates maintain hash keys in the
 document transaction. Eligible scalar equality and small `$in` filters use
 the hash column. Compound lookups can use preceding ObjectIDs, booleans, null,
-finite numbers, or strings with a stable generated-column representation. The BSON filter
+finite numbers, dates, timestamps, binary values, or strings with a stable
+generated-column representation. The BSON filter
 checks candidates for collisions. Verified on MySQL 8.4 and MariaDB 12.3.
 Set `TEST_MYSQL_URL` to a dedicated test server and run
 `./build.sh test-one '^TestCommands(Compound)?HashedIndexes$' seq` to exercise

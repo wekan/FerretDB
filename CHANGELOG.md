@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Use date, timestamp and binary compound hash prefixes on MySQL and
+  MariaDB.** Recheck BSON values after the index read to distinguish values
+  that share a generated-column representation.
+  by @xet7. Thanks to xet7.
+
 - **Verify hashed indexes on MariaDB 12.3.** Use the MySQL driver's default
   authentication settings in live test fixtures, including native password
   authentication used by MariaDB. MySQL and MariaDB also use finite numeric

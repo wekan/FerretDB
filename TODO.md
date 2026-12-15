@@ -64,9 +64,9 @@ newest push, and the platforms each test image publishes from its registry.
   and implement maintenance and lookups on the remaining backend paths.
   MySQL builds and backfills native hashed indexes and maintains keys in the
   document write transaction. MySQL uses native hashes for eligible scalar
-  equality and membership filters, including finite numeric compound prefixes.
-  The lifecycle is verified on MySQL 8.4 and MariaDB 12.3. Expand compound
-  prefix types and verify other MySQL-compatible engines.
+  equality and membership filters, including finite numeric, date, timestamp
+  and binary compound prefixes. The lifecycle is verified on MySQL 8.4 and
+  MariaDB 12.3. Verify other MySQL-compatible engines and extend query coverage.
   The shared SQL catalog supports hash-key maintenance and direct scalar
   lookups, including bounded logical filters; verify hosted dialects and
   extend compound planning. PostgreSQL uses

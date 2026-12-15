@@ -16,6 +16,7 @@ package mysql
 
 import (
 	"strings"
+	"time"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/backends/mysql/metadata"
@@ -76,7 +77,13 @@ func hashedPrefixCondition(field string, values []any) (string, []any) {
 		case types.NullType:
 			null = true
 			continue
-		case bool:
+		case bool, time.Time, types.Timestamp:
+		case types.Binary:
+			if len(value.B) == 0 {
+				// Empty SJSON binary payloads can use either JSON spelling.
+				args = append(args, "null", `""`)
+				continue
+			}
 		case int32, int64, float64:
 			var ok bool
 			args, ok = backends.AppendNumericEqualityJSON(args, value)
