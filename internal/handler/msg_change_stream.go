@@ -512,6 +512,11 @@ func (c *changeStreamCursor) event(ctx context.Context, record backends.ChangeRe
 	case "dropDatabase":
 		namespace.Remove("coll")
 	case "create", "drop", "rename", "createIndexes", "dropIndexes":
+		if record.Operation == "rename" {
+			if source, err := record.After.Get("ns"); err == nil {
+				event.Set("ns", source)
+			}
+		}
 		if record.Operation == "create" {
 			event.Set("nsType", "collection")
 		}

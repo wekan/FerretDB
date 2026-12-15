@@ -1548,7 +1548,7 @@ func TestAggregateChangeStreamCrossArrayPositionalUpdate(t *testing.T) {
 
 func TestAggregateChangeStreamRenameDropTarget(t *testing.T) {
 	t.Parallel()
-	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) {
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
 		t.Skip("requires SQLite or PostgreSQL rename with dropTarget")
 	}
 	ctx, source := setup.Setup(t)
@@ -1586,11 +1586,62 @@ func TestAggregateChangeStreamRenameDropTarget(t *testing.T) {
 
 	next(sourceWatch, "rename")
 	next(sourceWatch, "invalidate")
-	next(targetWatch, "drop")
+	targetRename := next(targetWatch, "rename")
+	require.Equal(t, bson.M{"db": db.Name(), "coll": source.Name()}, targetRename["ns"])
+	require.Equal(t, bson.M{"db": db.Name(), "coll": target.Name()}, targetRename["to"])
 	next(targetWatch, "invalidate")
 	token := append(bson.Raw(nil), targetWatch.ResumeToken()...)
 	restarted := open(target, options.ChangeStream().SetStartAfter(token))
 	_, err = target.InsertOne(ctx, bson.D{{"_id", "after"}})
 	require.NoError(t, err)
 	require.Equal(t, bson.M{"_id": "after"}, next(restarted, "insert")["fullDocument"])
+}
+
+func TestAggregateChangeStreamRenameDropTargetExpanded(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires change streams and rename with dropTarget")
+	}
+	ctx, source := setup.Setup(t)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	db := source.Database()
+	target := db.Collection("replacement")
+
+	stream, err := db.Watch(ctx, mongo.Pipeline{}, options.ChangeStream().SetShowExpandedEvents(true).SetBatchSize(1))
+	require.NoError(t, err)
+	defer stream.Close(ctx)
+	next := func(op string) bson.M {
+		t.Helper()
+		require.True(t, stream.Next(ctx), "change stream error: %v", stream.Err())
+		var event bson.M
+		require.NoError(t, stream.Decode(&event))
+		require.Equal(t, op, event["operationType"])
+		return event
+	}
+
+	require.NoError(t, db.CreateCollection(ctx, source.Name()))
+	sourceUUID := next("create")["collectionUUID"]
+	require.NotNil(t, sourceUUID)
+	require.NoError(t, db.CreateCollection(ctx, target.Name()))
+	targetUUID := next("create")["collectionUUID"]
+	require.NotNil(t, targetUUID)
+	require.NotEqual(t, sourceUUID, targetUUID)
+
+	require.NoError(t, db.Client().Database("admin").RunCommand(ctx, bson.D{
+		{"renameCollection", db.Name() + "." + source.Name()},
+		{"to", db.Name() + "." + target.Name()},
+		{"dropTarget", true},
+	}).Err())
+	_, err = target.InsertOne(ctx, bson.D{{"_id", "after"}})
+	require.NoError(t, err)
+
+	event := next("rename")
+	to := bson.M{"db": db.Name(), "coll": target.Name()}
+	require.Equal(t, sourceUUID, event["collectionUUID"])
+	require.Equal(t, to, event["to"])
+	description := event["operationDescription"].(bson.M)
+	require.Equal(t, to, description["to"])
+	require.Equal(t, targetUUID, description["dropTarget"])
+	require.Equal(t, to, next("insert")["ns"])
 }

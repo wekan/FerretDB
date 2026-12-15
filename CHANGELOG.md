@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Match MongoDB rename replacement events on SQLite and PostgreSQL.
+  Report the replaced collection UUID in expanded events and emit a
+  single database-level rename. Both collection watches receive the
+  rename before invalidation.
+
 - Record detached MySQL rename targets in the namespace transaction
   and retry physical cleanup after restart. Reserve retired physical names
   so delayed cleanup cannot remove a replacement table.

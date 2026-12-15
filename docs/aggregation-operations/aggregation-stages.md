@@ -401,6 +401,11 @@ mutation. A `createIndexes` event lists the indexes created by the batch in
 index. Failed index operations and requests that leave all indexes unchanged
 produce no index event.
 
+A same-database rename with `dropTarget: true` emits one database-level
+`rename` event. An expanded watch reports the replaced collection UUID
+in `operationDescription.dropTarget`. The source and target collection
+watches each receive the rename followed by `invalidate`.
+
 On SQLite and PostgreSQL, dropping a database emits a `drop` event for each collection,
 followed by `dropDatabase` and `invalidate` on a database watch. A watch on
 a dropped collection sees its own `drop` and `invalidate`. Earlier tokens

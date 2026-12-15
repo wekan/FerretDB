@@ -152,8 +152,7 @@ newest push, and the platforms each test image publishes from its registry.
   on SQLite and PostgreSQL. PostgreSQL HNSW coverage includes conjunctions
   with a bounded candidate count and collection-backed union branches.
 - **Collection rename:** extend atomic `dropTarget` replacement to the remaining backends.
-  Verify replacement on MariaDB and remote shared SQL engines, and check expanded
-  change-stream event parity.
+  Verify replacement on MariaDB and remote shared SQL engines.
 - **Replica sets and sharding:** implement actual multi-node topology,
   replication, elections and failover, then shard routing and distribution
   with integration tests for node and network failures.

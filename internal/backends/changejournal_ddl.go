@@ -29,6 +29,7 @@ type CollectionChange struct {
 	Name            string
 	UUID            string
 	Target          string
+	DropTargetUUID  string
 	CappedSize      int64
 	CappedDocuments int64
 	Indexes         *types.Array
@@ -65,7 +66,12 @@ func (c CollectionChange) EventFields(database string) *types.Document {
 	case "rename":
 		target := must.NotFail(types.NewDocument("db", database, "coll", c.Target))
 		event.Set("to", target)
-		event.Set("operationDescription", must.NotFail(types.NewDocument("to", target.DeepCopy())))
+		event.Set("ns", must.NotFail(types.NewDocument("db", database, "coll", c.Name)))
+		description := must.NotFail(types.NewDocument("to", target.DeepCopy()))
+		if id, err := uuid.Parse(c.DropTargetUUID); err == nil {
+			description.Set("dropTarget", types.Binary{B: id[:], Subtype: types.BinaryUUID})
+		}
+		event.Set("operationDescription", description)
 	}
 	return event
 }

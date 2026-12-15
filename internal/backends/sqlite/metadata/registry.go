@@ -863,7 +863,7 @@ func (r *Registry) collectionDrop(ctx context.Context, dbName, collectionName st
 	}
 
 	if err := db.InTransaction(ctx, func(tx *fsql.Tx) error {
-		return dropCollectionInTransaction(ctx, tx, dbName, c, catalog)
+		return dropCollectionInTransaction(ctx, tx, dbName, c, catalog, nil)
 	}); err != nil {
 		return false, lazyerrors.Error(err)
 	}
@@ -874,7 +874,7 @@ func (r *Registry) collectionDrop(ctx context.Context, dbName, collectionName st
 	return true, nil
 }
 
-func dropCollectionInTransaction(ctx context.Context, tx *fsql.Tx, dbName string, c, catalog *Collection) error {
+func dropCollectionInTransaction(ctx context.Context, tx *fsql.Tx, dbName string, c, catalog *Collection, replacement *backends.CollectionChange) error {
 	if err := readIndexSettings(ctx, tx, c); err != nil {
 		return err
 	}
@@ -901,11 +901,16 @@ func dropCollectionInTransaction(ctx context.Context, tx *fsql.Tx, dbName string
 		}
 	}
 	change := backends.CollectionChange{Operation: "drop", Name: c.Name, UUID: c.Settings.UUID}
+	if replacement != nil {
+		change = *replacement
+	}
 	if _, err := retireCollectionJournal(ctx, tx, dbName, c, change); err != nil {
 		return err
 	}
-	if err := recordCollectionChange(ctx, tx, dbName, change); err != nil {
-		return err
+	if replacement == nil {
+		if err := recordCollectionChange(ctx, tx, dbName, change); err != nil {
+			return err
+		}
 	}
 	return dropUnusedMultikey(ctx, tx, c.TableName, c.Settings.Indexes, nil)
 }
@@ -979,8 +984,10 @@ func (r *Registry) CollectionRename(ctx context.Context, dbName, oldCollectionNa
 		if err := readIndexSettings(ctx, tx, c); err != nil {
 			return err
 		}
+		change := backends.CollectionChange{Operation: "rename", Name: oldCollectionName, UUID: c.Settings.UUID, Target: newCollectionName}
 		if target != nil {
-			if err := dropCollectionInTransaction(ctx, tx, dbName, target, catalog); err != nil {
+			change.DropTargetUUID = target.Settings.UUID
+			if err := dropCollectionInTransaction(ctx, tx, dbName, target, catalog, &change); err != nil {
 				return err
 			}
 		}
@@ -993,7 +1000,6 @@ func (r *Registry) CollectionRename(ctx context.Context, dbName, oldCollectionNa
 				return err
 			}
 		}
-		change := backends.CollectionChange{Operation: "rename", Name: oldCollectionName, UUID: c.Settings.UUID, Target: newCollectionName}
 		retired, err := retireCollectionJournal(ctx, tx, dbName, c, change)
 		if err != nil {
 			return err

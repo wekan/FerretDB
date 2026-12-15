@@ -48,11 +48,11 @@ func retireCollectionJournal(ctx context.Context, tx *fsql.Tx, dbName string, c 
 	if err := appendLifecycleEvent(ctx, tx, id, dbName, backends.CollectionChange{Operation: "invalidate"}, false); err != nil {
 		return false, err
 	}
-	next, err := reserveCollectionJournal(ctx, tx, change.Name)
+	next, err := reserveCollectionJournal(ctx, tx, c.Name)
 	if err != nil {
 		return false, err
 	}
-	return true, archiveJournal(ctx, tx, change.Name, id, next)
+	return true, archiveJournal(ctx, tx, c.Name, id, next)
 }
 
 func archiveJournal(ctx context.Context, tx *fsql.Tx, name, id, next string) error {

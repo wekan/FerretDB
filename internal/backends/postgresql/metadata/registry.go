@@ -828,7 +828,7 @@ func (r *Registry) collectionDrop(ctx context.Context, p *pgxpool.Pool, dbName, 
 				return err
 			}
 		}
-		return r.dropCollectionInTransaction(ctx, tx, dbName, c)
+		return r.dropCollectionInTransaction(ctx, tx, dbName, c, nil)
 	})
 	if err != nil {
 		return false, lazyerrors.Error(err)
@@ -839,7 +839,7 @@ func (r *Registry) collectionDrop(ctx context.Context, p *pgxpool.Pool, dbName, 
 	return true, nil
 }
 
-func (r *Registry) dropCollectionInTransaction(ctx context.Context, tx pgx.Tx, dbName string, c *Collection) error {
+func (r *Registry) dropCollectionInTransaction(ctx context.Context, tx pgx.Tx, dbName string, c *Collection, replacement *backends.CollectionChange) error {
 	arg, err := sjson.MarshalSingleValue(c.Name)
 	if err != nil {
 		return err
@@ -860,6 +860,9 @@ func (r *Registry) dropCollectionInTransaction(ctx context.Context, tx pgx.Tx, d
 		return nil
 	}
 	change := backends.CollectionChange{Operation: "drop", Name: c.Name, UUID: c.UUID}
+	if replacement != nil {
+		change = *replacement
+	}
 	retired, err := retireCollectionJournal(ctx, tx, dbName, c, change)
 	if err != nil {
 		return err
@@ -868,6 +871,9 @@ func (r *Registry) dropCollectionInTransaction(ctx context.Context, tx pgx.Tx, d
 		if _, err := tx.Exec(ctx, "DROP FUNCTION "+changeJournalName(dbName, c.changeJournalID())+"()"); err != nil {
 			return err
 		}
+	}
+	if replacement != nil {
+		return nil
 	}
 	return recordCollectionChange(ctx, tx, dbName, change)
 }
@@ -942,11 +948,13 @@ func (r *Registry) CollectionRename(ctx context.Context, dbName, oldCollectionNa
 			if _, err := tx.Exec(ctx, "LOCK TABLE "+source+" IN SHARE ROW EXCLUSIVE MODE"); err != nil {
 				return err
 			}
+			change := backends.CollectionChange{Operation: "rename", Name: oldCollectionName, UUID: c.UUID, Target: newCollectionName}
 			if target != nil {
 				if err := readCollectionInTransaction(ctx, tx, dbName, target); err != nil {
 					return err
 				}
-				if err := r.dropCollectionInTransaction(ctx, tx, dbName, target); err != nil {
+				change.DropTargetUUID = target.UUID
+				if err := r.dropCollectionInTransaction(ctx, tx, dbName, target, &change); err != nil {
 					return err
 				}
 			}
@@ -963,7 +971,6 @@ func (r *Registry) CollectionRename(ctx context.Context, dbName, oldCollectionNa
 					return err
 				}
 			}
-			change := backends.CollectionChange{Operation: "rename", Name: oldCollectionName, UUID: c.UUID, Target: newCollectionName}
 			retired, err := retireCollectionJournal(ctx, tx, dbName, c, change)
 			if err != nil {
 				return err
