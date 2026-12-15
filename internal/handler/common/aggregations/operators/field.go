@@ -19,36 +19,9 @@ import (
 	"strings"
 
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
-	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/must"
 )
-
-// fieldName resolves the `field` argument of the field operators into a string.
-//
-// A plain string is used verbatim as a literal field name (field paths are not
-// resolved); any other expression is evaluated and must yield a string.
-func fieldName(name string, field any, doc *types.Document) (string, error) {
-	if s, ok := field.(string); ok {
-		return s, nil
-	}
-
-	v, err := evaluateExpression(field, doc)
-	if err != nil {
-		return "", err
-	}
-
-	s, ok := v.(string)
-	if !ok {
-		return "", handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrTypeMismatch,
-			fmt.Sprintf("%s requires 'field' to evaluate to a string, but got %s", name, handlerparams.AliasFromType(v)),
-			name,
-		)
-	}
-
-	return s, nil
-}
 
 // getField resolves a field name and reads the corresponding exact key.
 type getField struct {
@@ -119,125 +92,110 @@ func (o *getField) processPreservingMissing(doc *types.Document) (any, error) {
 	return res, nil
 }
 
-// setField represents the `$setField` and `$unsetField` operators.
+// setField implements both $setField and $unsetField.
 type setField struct {
-	name  string
-	field any
+	field string
 	input any
 	value any
-	// unset selects `$unsetField` behaviour (remove the field) over `$setField`
-	// (set the field to `value`).
-	unset bool
 }
 
-// newSetFieldOp returns a constructor for a set/unset field operator.
-func newSetFieldOp(name string, unset bool) newOperatorFunc {
-	return func(args ...any) (Operator, error) {
-		if len(args) != 1 {
-			return nil, newOperatorError(
-				ErrArgsInvalidLen,
-				name,
-				fmt.Sprintf("Expression %s takes exactly 1 arguments. %d were passed in.", name, len(args)),
-			)
-		}
-
-		spec, ok := args[0].(*types.Document)
-		if !ok {
-			return nil, handlererrors.NewCommandErrorMsgWithArgument(
-				handlererrors.ErrFailedToParse,
-				fmt.Sprintf("%s only supports an object as its argument, but got %s", name, handlerparams.AliasFromType(args[0])),
-				name,
-			)
-		}
-
-		field, err := spec.Get("field")
-		if err != nil {
-			return nil, handlererrors.NewCommandErrorMsgWithArgument(
-				handlererrors.ErrFailedToParse,
-				fmt.Sprintf("%s requires 'field' to be specified", name),
-				name,
-			)
-		}
-
-		input, err := spec.Get("input")
-		if err != nil {
-			return nil, handlererrors.NewCommandErrorMsgWithArgument(
-				handlererrors.ErrFailedToParse,
-				fmt.Sprintf("%s requires 'input' to be specified", name),
-				name,
-			)
-		}
-
-		op := &setField{name: name, field: field, input: input, unset: unset}
-
-		if !unset {
-			value, err := spec.Get("value")
-			if err != nil {
-				return nil, handlererrors.NewCommandErrorMsgWithArgument(
-					handlererrors.ErrFailedToParse,
-					"$setField requires 'value' to be specified",
-					name,
-				)
-			}
-
-			op.value = value
-		}
-
-		return op, nil
-	}
-}
-
-// newSetField returns `$setField` operator.
+// newSetField returns the $setField operator.
 func newSetField(args ...any) (Operator, error) {
-	return newSetFieldOp("$setField", false)(args...)
+	return parseSetField("$setField", args[0])
 }
 
-// newUnsetField returns `$unsetField` operator.
+// newUnsetField returns the $unsetField operator.
 func newUnsetField(args ...any) (Operator, error) {
-	return newSetFieldOp("$unsetField", true)(args...)
+	return parseSetField("$unsetField", args[0])
+}
+
+// parseSetField validates the options and extracts the constant key.
+func parseSetField(name string, arg any) (Operator, error) {
+	spec, ok := arg.(*types.Document)
+	if !ok {
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrSetFieldSpecType,
+			fmt.Sprintf("%s only supports an object as its argument", name))
+	}
+
+	var field, input, value any
+	unset := name == "$unsetField"
+	for _, key := range spec.Keys() {
+		operand := must.NotFail(spec.Get(key))
+		switch {
+		case key == "field":
+			field = operand
+		case key == "input":
+			input = operand
+		case key == "value" && !unset:
+			value = operand
+		default:
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrSetFieldUnknownOption,
+				fmt.Sprintf("%s found an unknown argument: %s", name, key))
+		}
+	}
+	if field == nil {
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrSetFieldMissingField,
+			fmt.Sprintf("%s requires 'field' to be specified", name))
+	}
+	if unset {
+		value = "$$REMOVE"
+	}
+	if value == nil {
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrSetFieldMissingValue, "$setField requires 'value' to be specified")
+	}
+	if input == nil {
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrSetFieldMissingInput,
+			fmt.Sprintf("%s requires 'input' to be specified", name))
+	}
+
+	if literal, ok := field.(*types.Document); ok && literal.Len() == 1 && (literal.Has("$literal") || literal.Has("$const")) {
+		field = must.NotFail(literal.Get(literal.Command()))
+	} else {
+		switch v := field.(type) {
+		case string:
+			if strings.HasPrefix(v, "$") {
+				return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrSetFieldFieldPath,
+					fmt.Sprintf("'%s' is a field path reference which is not allowed in this context. Did you mean {$literal: '%s'}?", v, v))
+			}
+		case *types.Document, *types.Array:
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrSetFieldNonConstant,
+				fmt.Sprintf("%s requires 'field' to evaluate to a constant, but got a non-constant argument", name))
+		}
+	}
+
+	key, ok := field.(string)
+	if !ok {
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrSetFieldNameType,
+			fmt.Sprintf("%s requires 'field' to evaluate to type String", name))
+	}
+	return &setField{field: key, input: input, value: value}, nil
 }
 
 // Process implements Operator interface.
 func (o *setField) Process(doc *types.Document) (any, error) {
-	name, err := fieldName(o.name, o.field, doc)
-	if err != nil {
-		return nil, err
-	}
-
 	inputVal, err := evaluateExpression(o.input, doc)
 	if err != nil {
 		return nil, err
 	}
-
-	// null and missing input yield null, which also tolerates the $project dry-run.
 	if isNullValue(inputVal) {
 		return types.Null, nil
 	}
-
 	input, ok := inputVal.(*types.Document)
 	if !ok {
-		return nil, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrTypeMismatch,
-			fmt.Sprintf("%s requires 'input' to evaluate to an object, but got %s", o.name, handlerparams.AliasFromType(inputVal)),
-			o.name,
-		)
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrSetFieldInputType,
+			"$setField requires 'input' to evaluate to type Object")
 	}
 
-	res := input.DeepCopy()
-
-	if o.unset {
-		res.Remove(name)
-
-		return res, nil
-	}
-
-	value, err := evaluateExpression(o.value, doc)
+	value, err := EvaluateExpressionPreservingMissing(o.value, doc)
 	if err != nil {
 		return nil, err
 	}
-
-	res.Set(name, value)
-
+	res := input.DeepCopy()
+	if value == nil {
+		res.Remove(o.field)
+	} else {
+		res.Set(o.field, value)
+	}
 	return res, nil
 }
 

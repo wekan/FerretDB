@@ -6,6 +6,12 @@
 
 ### Fixed
 
+- **Match MongoDB's `$setField` and `$unsetField` validation.**
+  Both require constant string keys and validate their options before reading
+  documents. A missing `$setField` value removes the key, while BSON null
+  remains an explicit value.
+  by @xet7. Thanks to xet7.
+
 - **Match MongoDB 8.0's `$getField` lookup behavior.** Evaluate computed
   field names, validate the option document, and preserve the distinction
   between missing results and null.

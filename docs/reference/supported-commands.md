@@ -537,7 +537,7 @@ before any document matches.
 | `$second`                 | ✅     | Supported |
 | `$setDifference`          | ✅     | Supported |
 | `$setEquals`              | ✅     | Supported |
-| `$setField`               | ✅     | Supported |
+| `$setField`               | ✅     | Requires a constant field name. Missing values and `$$REMOVE` remove the key. |
 | `$setIntersection`        | ✅     | Supported |
 | `$setIsSubset`            | ✅     | Supported |
 | `$setUnion`               | ✅     | Supported |
@@ -582,7 +582,7 @@ before any document matches.
 | `$tsIncrement`            | ✅     | Returns the unsigned increment as a BSON long. Null and missing return null. |
 | `$tsSecond`               | ✅     | Returns epoch seconds as a BSON long. Null and missing return null. |
 | `$type`                   | ✅     | Supported |
-| `$unsetField`             | ✅     | Supported |
+| `$unsetField`             | ✅     | Removes an exact key specified by a constant field name. |
 | `$week`                   | ✅     | Supported |
 | `$year`                   | ✅     | Supported |
 | `$zip`                    | ✅     | Validates options before reading documents. Supports expression defaults for padding shorter arrays. |

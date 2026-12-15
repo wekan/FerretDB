@@ -22,8 +22,7 @@ newest push, and the platforms each test image publishes from its registry.
   folds follow the verified cases. `$indexOfArray` also validates constant
   array operands with document-dependent searches and bounds. Verify remaining
   array-expression optimizations, including constant `$zip` operands across
-  execution engines. Verify `$setField` and `$unsetField` validation and
-  missing-value behavior.
+  execution engines.
   Support
   `$$CLUSTER_TIME`, `$$SEARCH_META`, and `$$USER_ROLES`.
   Role expressions depend on a role catalog and authenticated role lookup.

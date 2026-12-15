@@ -201,6 +201,12 @@ func replaceConstantReferences(expr any, variables, input *types.Document, defer
 		return constantReference(resolved), nil
 
 	case *types.Document:
+		if value.Len() == 1 && (value.Has("$setField") || value.Has("$unsetField")) {
+			// Check the original field expression before substituting variables.
+			if _, err := NewOperator(value); err != nil {
+				return nil, err
+			}
+		}
 		if value.Len() == 1 && value.Has("$rand") {
 			_, err := NewOperator(value)
 			return value, err

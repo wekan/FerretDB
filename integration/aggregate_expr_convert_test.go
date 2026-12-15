@@ -335,3 +335,63 @@ func TestAggregateGetField(t *testing.T) {
 		})
 	}
 }
+
+// TestAggregateSetField validates constant keys and distinguishes null from deletion.
+func TestAggregateSetField(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	obj := bson.D{{"a", int32(1)}, {"b", int32(2)}}
+	_, err := collection.InsertOne(ctx, bson.D{{"_id", "doc"}, {"obj", obj}, {"key", "a"}})
+	require.NoError(t, err)
+
+	set := func(field, input, value any) bson.D {
+		return bson.D{{"$setField", bson.D{{"field", field}, {"input", input}, {"value", value}}}}
+	}
+	for _, tc := range []struct {
+		name string
+		expr bson.D
+		want any
+		code int32
+	}{
+		{name: "Remove", expr: set("a", "$obj", "$$REMOVE"), want: bson.D{{"b", int32(2)}}},
+		{name: "MissingValue", expr: set("a", "$obj", "$absent"), want: bson.D{{"b", int32(2)}}},
+		{name: "ExplicitNull", expr: set("a", "$obj", nil), want: bson.D{{"a", nil}, {"b", int32(2)}}},
+		{name: "MissingInput", expr: set("a", "$absent", 1)},
+		{name: "NullInput", expr: set("a", nil, 1)},
+		{name: "DottedKey", expr: set("a.b", "$obj", 1), want: bson.D{{"a", int32(1)}, {"b", int32(2)}, {"a.b", int32(1)}}},
+		{name: "DollarKey", expr: set(bson.D{{"$literal", "$a"}}, "$obj", 1), want: bson.D{{"a", int32(1)}, {"b", int32(2)}, {"$a", int32(1)}}},
+		{name: "ScalarInput", expr: set("a", "$key", 1), code: 4161105},
+		{name: "NonString", expr: set(nil, "$obj", 1), code: 4161107},
+		{name: "FieldPath", expr: set("$key", "$obj", 1), code: 4161108},
+		{name: "Computed", expr: set(bson.D{{"$concat", bson.A{"a", "b"}}}, "$obj", 1), code: 4161106},
+		{name: "Variable", expr: bson.D{{"$let", bson.D{{"vars", bson.D{{"key", "a"}}}, {"in", set("$$key", "$obj", 1)}}}}, code: 4161108},
+		{name: "MissingFieldOption", expr: bson.D{{"$setField", bson.D{{"input", "$obj"}, {"value", 1}}}}, code: 4161102},
+		{name: "MissingValueOption", expr: bson.D{{"$setField", bson.D{{"input", "$obj"}, {"field", "a"}}}}, code: 4161103},
+		{name: "MissingInputOption", expr: bson.D{{"$setField", bson.D{{"field", "a"}, {"value", 1}}}}, code: 4161109},
+		{name: "UnsetValueOption", expr: bson.D{{"$unsetField", bson.D{{"field", "a"}, {"input", "$obj"}, {"value", 1}}}}, code: 4161101},
+		{name: "InvalidSpec", expr: bson.D{{"$unsetField", bson.A{bson.D{{"field", "a"}, {"input", "$obj"}}}}}, code: 4161100},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var pipeline bson.A
+			if tc.code != 0 && tc.code != 4161105 {
+				pipeline = append(pipeline, bson.D{{"$match", bson.D{{"_id", "unmatched"}}}})
+			}
+			pipeline = append(pipeline, bson.D{{"$project", bson.D{{"_id", false}, {"r", tc.expr}}}})
+			cursor, err := collection.Aggregate(ctx, pipeline)
+			var res []bson.D
+			if err == nil {
+				defer cursor.Close(ctx)
+				err = cursor.All(ctx, &res)
+			}
+			if tc.code != 0 {
+				var cmdErr mongo.CommandError
+				require.ErrorAs(t, err, &cmdErr)
+				require.Equal(t, tc.code, cmdErr.Code)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, []bson.D{{{"r", tc.want}}}, res)
+		})
+	}
+}

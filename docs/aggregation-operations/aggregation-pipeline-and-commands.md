@@ -193,6 +193,19 @@ As in MongoDB 8.0.40, a missing key, missing input, or scalar input gives a
 missing result. An explicit null input gives BSON null. A projection omits a
 missing result, and `$type` reports it as `"missing"`.
 
+`$setField` and `$unsetField` modify an exact key in an input object. Their
+`field` option requires a constant string. Use `$literal` for keys starting
+with a dollar sign. A null or missing input returns null. A missing value or
+`$$REMOVE` removes the key, while an explicit null value stores BSON null.
+
+```js
+db.samples.aggregate([
+  { $project: {
+    cleaned: { $unsetField: { field: 'legacy.label', input: '$measurements' } }
+  } }
+])
+```
+
 In an aggregation pipeline, `$$NOW` is set once for the command.
 Stages such as `$match`, `$project`, and `$addFields` see the same value,
 as do nested `$lookup`, `$unionWith`, and `$facet` pipelines. Later

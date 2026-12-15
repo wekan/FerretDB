@@ -424,6 +424,33 @@ const (
 	// ErrGetFieldNameType indicates the field expression did not produce a string.
 	ErrGetFieldNameType = ErrorCode(3041704) // Location3041704
 
+	// ErrSetFieldSpecType indicates the specification is not a document.
+	ErrSetFieldSpecType = ErrorCode(4161100) // Location4161100
+
+	// ErrSetFieldUnknownOption indicates an option is unknown.
+	ErrSetFieldUnknownOption = ErrorCode(4161101) // Location4161101
+
+	// ErrSetFieldMissingField indicates field is required.
+	ErrSetFieldMissingField = ErrorCode(4161102) // Location4161102
+
+	// ErrSetFieldMissingValue indicates value is required.
+	ErrSetFieldMissingValue = ErrorCode(4161103) // Location4161103
+
+	// ErrSetFieldInputType indicates input did not produce an object.
+	ErrSetFieldInputType = ErrorCode(4161105) // Location4161105
+
+	// ErrSetFieldNonConstant indicates the field expression is not constant.
+	ErrSetFieldNonConstant = ErrorCode(4161106) // Location4161106
+
+	// ErrSetFieldNameType indicates the field name is not a string.
+	ErrSetFieldNameType = ErrorCode(4161107) // Location4161107
+
+	// ErrSetFieldFieldPath indicates a field path was used as the name.
+	ErrSetFieldFieldPath = ErrorCode(4161108) // Location4161108
+
+	// ErrSetFieldMissingInput indicates input is required.
+	ErrSetFieldMissingInput = ErrorCode(4161109) // Location4161109
+
 	// ErrDuplicateField indicates duplicate field is specified.
 	ErrDuplicateField = ErrorCode(4822819) // Location4822819
 
