@@ -20,6 +20,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
 
 	"github.com/FerretDB/FerretDB/integration/setup"
@@ -439,6 +440,59 @@ func TestAggregateUnaryArithmeticDomains(t *testing.T) {
 				return
 			}
 			require.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func TestAggregateNumericOverflow(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.D{{"_id", 1}, {"number", int64(math.MaxInt64)}})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name, operator string
+		args           bson.A
+		want           any
+		code           int32
+	}{
+		{"subtractOverflow", "$subtract", bson.A{"$number", -1}, float64(1 << 63), 0},
+		{"subtractUnderflow", "$subtract", bson.A{int64(math.MinInt64), 1}, -float64(1 << 63), 0},
+		{"subtractIntPromotion", "$subtract", bson.A{int32(math.MinInt32), 1}, int64(math.MinInt32) - 1, 0},
+		{"subtractDateDate", "$subtract", bson.A{primitive.DateTime(1234), primitive.DateTime(35)}, int64(1199), 0},
+		{"subtractDateFraction", "$subtract", bson.A{primitive.DateTime(20), -2.5}, primitive.DateTime(23), 0},
+		{"subtractDateOverflow", "$subtract", bson.A{primitive.DateTime(math.MaxInt64), -1}, nil, 15},
+		{"subtractDateInfinity", "$subtract", bson.A{primitive.DateTime(0), math.Inf(1)}, nil, 15},
+		{"subtractDatesBeyondLong", "$subtract", bson.A{primitive.DateTime(math.MaxInt64), primitive.DateTime(-1)}, int64(math.MinInt64), 0},
+		{"multiplyIdentity", "$multiply", bson.A{}, int32(1), 0},
+		{"multiplyOverflow", "$multiply", bson.A{"$number", 2}, float64(1 << 64), 0},
+		{"multiplyMinByNegativeOne", "$multiply", bson.A{int64(math.MinInt64), -1}, float64(1 << 63), 0},
+		{"multiplyMinByOne", "$multiply", bson.A{int64(math.MinInt64), 1}, int64(math.MinInt64), 0},
+		{"multiplyRetainsDoubleAfterOverflow", "$multiply", bson.A{"$number", 2, 0}, float64(0), 0},
+		{"multiplyLongZero", "$multiply", bson.A{int64(0), 1}, int64(0), 0},
+		{"multiplyDouble", "$multiply", bson.A{int32(3), 0.5}, 1.5, 0},
+		{"modLongBoundary", "$mod", bson.A{int64(math.MinInt64), -1}, int64(0), 0},
+		{"modNegativeDividend", "$mod", bson.A{-13, 9}, int32(-4), 0},
+		{"modDoubleDivisor", "$mod", bson.A{13, float64(4)}, float64(1), 0},
+		{"modZero", "$mod", bson.A{4, 0}, nil, 16610},
+		{"modInvalidType", "$mod", bson.A{4, true}, nil, 16611},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cursor, err := collection.Aggregate(ctx, bson.A{
+				bson.D{{"$project", bson.D{{"_id", false}, {"result", bson.D{{tc.operator, tc.args}}}}}},
+			})
+			var rows []bson.D
+			if err == nil {
+				err = cursor.All(ctx, &rows)
+			}
+			if tc.code != 0 {
+				var commandErr mongo.CommandError
+				require.ErrorAs(t, err, &commandErr)
+				require.Equal(t, tc.code, commandErr.Code)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, []bson.D{{{"result", tc.want}}}, rows)
 		})
 	}
 }

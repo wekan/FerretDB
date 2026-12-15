@@ -15,8 +15,8 @@ newest push, and the platforms each test image publishes from its registry.
   expressions.
   Constant string search and substring expressions fold before reading
   documents. Verify folding and error timing for other string and numeric
-  expressions. Decimal128 still needs a BSON representation and numeric
-  expression support.
+  expressions, including date addition and mixed numeric accumulation.
+  Decimal128 still needs a BSON representation and numeric expression support.
   Array search, range, set operations, object/array conversions, and minimum and maximum
   folds follow the verified cases. `$indexOfArray` also validates constant
   array operands with document-dependent searches and bounds. Verify remaining

@@ -6,6 +6,12 @@
 
 ### Fixed
 
+- **Match MongoDB 8.0 subtraction, multiplication, and remainder.**
+  Promote overflowing integer arithmetic to double, return one for an
+  empty `$multiply`, and report MongoDB's `$mod` type error code.
+  `$subtract` also accepts two dates or a date and a millisecond offset.
+  by @xet7. Thanks to xet7.
+
 - **Match MongoDB 8.0 trigonometric validation.** Check circular and
   inverse function domains, preserve NaN, and report argument-specific
   errors for `$atan2`. Angle conversions avoid intermediate overflow

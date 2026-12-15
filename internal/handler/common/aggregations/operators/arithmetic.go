@@ -17,6 +17,7 @@ package operators
 import (
 	"fmt"
 	"math"
+	"time"
 
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
@@ -128,26 +129,49 @@ func (o *subtract) Process(doc *types.Document) (any, error) {
 		return types.Null, nil
 	}
 
+	if date, ok := first.(time.Time); ok {
+		switch rhs := second.(type) {
+		case time.Time:
+			// Date-to-date differences use a signed 64-bit duration.
+			return date.UnixMilli() - rhs.UnixMilli(), nil
+		case int32, int64, float64:
+			return subtractDateMilliseconds(date, rhs)
+		}
+	}
 	if !numberValue(first) || !numberValue(second) {
 		return nil, handlererrors.NewCommandErrorMsgWithArgument(
 			handlererrors.ErrTypeMismatch,
-			fmt.Sprintf(
-				"can't $subtract %s from %s",
-				handlerparams.AliasFromType(second), handlerparams.AliasFromType(first),
-			),
+			fmt.Sprintf("can't $subtract %s from %s", handlerparams.AliasFromType(second), handlerparams.AliasFromType(first)),
 			"$subtract",
 		)
 	}
 
-	if _, ok := first.(float64); ok {
-		return toFloat64(first) - toFloat64(second), nil
+	_, leftFloat := first.(float64)
+	_, rightFloat := second.(float64)
+	if !leftFloat && !rightFloat {
+		if result, ok := checkedSubtract(intValue(first), intValue(second)); ok {
+			return intResult(result, first, second), nil
+		}
 	}
+	return toFloat64(first) - toFloat64(second), nil
+}
 
-	if _, ok := second.(float64); ok {
-		return toFloat64(first) - toFloat64(second), nil
+func checkedSubtract(a, b int64) (int64, bool) {
+	result := a - b
+	return result, (a^b)&(a^result) >= 0
+}
+
+func subtractDateMilliseconds(date time.Time, value any) (time.Time, error) {
+	if n, ok := value.(float64); ok {
+		value = math.Round(n)
 	}
-
-	return intResult(intValue(first)-intValue(second), first, second), nil
+	delta, err := coerceNumericLong(value)
+	if err == nil {
+		if result, ok := checkedSubtract(date.UnixMilli(), delta); ok {
+			return time.UnixMilli(result).UTC(), nil
+		}
+	}
+	return time.Time{}, handlererrors.NewCommandErrorMsg(15, "date overflow")
 }
 
 // multiply represents `$multiply` operator.
@@ -162,18 +186,17 @@ func newMultiply(args ...any) (Operator, error) {
 
 // Process implements Operator interface.
 func (o *multiply) Process(doc *types.Document) (any, error) {
-	values := make([]any, 0, len(o.args))
-
+	integerProduct := int64(1)
+	doubleProduct := 1.0
+	var useDouble, hasLong bool
 	for _, arg := range o.args {
 		v, err := evaluateExpression(arg, doc)
 		if err != nil {
 			return nil, err
 		}
-
 		if isNullValue(v) {
 			return types.Null, nil
 		}
-
 		if !numberValue(v) {
 			return nil, handlererrors.NewCommandErrorMsgWithArgument(
 				handlererrors.ErrTypeMismatch,
@@ -182,36 +205,31 @@ func (o *multiply) Process(doc *types.Document) (any, error) {
 			)
 		}
 
-		values = append(values, v)
-	}
-
-	if len(values) == 0 {
-		return int32(0), nil
-	}
-
-	hasFloat := false
-
-	for _, v := range values {
-		if _, ok := v.(float64); ok {
-			hasFloat = true
-		}
-	}
-
-	if hasFloat {
-		product := 1.0
-		for _, v := range values {
-			product *= toFloat64(v)
+		// Track the double product from the start. Converting only when the
+		// integer product overflows can give a differently rounded result.
+		doubleProduct *= toFloat64(v)
+		_, isDouble := v.(float64)
+		if useDouble || isDouble {
+			useDouble = true
+			continue
 		}
 
-		return product, nil
+		_, isLong := v.(int64)
+		hasLong = hasLong || isLong
+		n := intValue(v)
+		product := integerProduct * n
+		if n != 0 && (product/n != integerProduct || n == -1 && integerProduct == math.MinInt64) {
+			useDouble = true
+		}
+		integerProduct = product
 	}
-
-	product := int64(1)
-	for _, v := range values {
-		product *= intValue(v)
+	if useDouble {
+		return doubleProduct, nil
 	}
-
-	return intResult(product, values...), nil
+	if hasLong {
+		return integerProduct, nil
+	}
+	return intResult(integerProduct), nil
 }
 
 // divide represents `$divide` operator.
@@ -303,11 +321,8 @@ func (o *mod) Process(doc *types.Document) (any, error) {
 	}
 
 	if !numberValue(first) || !numberValue(second) {
-		return nil, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrTypeMismatch,
-			"$mod only supports numeric types",
-			"$mod",
-		)
+		return nil, handlererrors.NewCommandErrorMsg(16611,
+			fmt.Sprintf("$mod only supports numeric types, not %s and %s", handlerparams.AliasFromType(first), handlerparams.AliasFromType(second)))
 	}
 
 	divisor := toFloat64(second)
