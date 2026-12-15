@@ -27,10 +27,11 @@ import (
 
 // regexExpression implements the aggregation regex expressions.
 type regexExpression struct {
-	name    string
-	input   any
-	regex   any
-	options any
+	name     string
+	input    any
+	regex    any
+	options  any
+	compiled *types.CompiledRegex
 }
 
 func newRegexExpression(name string) newOperatorFunc {
@@ -63,18 +64,25 @@ func newRegexExpression(name string) newOperatorFunc {
 			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrorCode(31023), name+" requires 'regex' parameter")
 		}
 		options, _ := spec.Get("options")
-		return &regexExpression{name: name, input: input, regex: regex, options: options}, nil
+		expression := &regexExpression{name: name, input: input, regex: regex, options: options}
+		if literal, ok := regex.(*types.Document); ok && options == nil {
+			expression.compiled = literal.CompiledRegex()
+		}
+		return expression, nil
 	}
 }
 
-// validateConstantRegex checks the pattern even when the input depends on a
-// document. Leave expressions with dynamic pattern or options to execution.
-func validateConstantRegex(expr *types.Document) error {
+// prepareConstantRegex validates a constant pattern and stores the compiled
+// program on a BSON literal so operators rebuilt during execution can reuse it.
+func prepareConstantRegex(expr, spec *types.Document) error {
 	op, err := NewOperator(expr)
 	if err != nil {
 		return err
 	}
 	re := op.(*regexExpression)
+	if re.compiled != nil {
+		return nil
+	}
 
 	for _, argument := range []any{re.regex, re.options} {
 		_, constant, err := foldConstantValue(argument)
@@ -82,8 +90,22 @@ func validateConstantRegex(expr *types.Document) error {
 			return err
 		}
 	}
-	_, err = re.compileRegex(types.MakeDocument(0))
-	return err
+	pattern, options, isNull, err := re.resolveRegex(types.MakeDocument(0))
+	if err != nil || isNull {
+		return err
+	}
+	regex := types.Regex{Pattern: pattern, Options: options}
+	compiled, err := re.compilePattern(regex)
+	if err != nil {
+		return err
+	}
+
+	literal := constantLiteral(regex)
+	literal.SetCompiledRegex(compiled)
+	literal.Freeze()
+	spec.Set("regex", literal)
+	spec.Remove("options")
+	return nil
 }
 
 // Process implements Operator interface.
@@ -102,9 +124,12 @@ func (o *regexExpression) Process(doc *types.Document) (any, error) {
 		)
 	}
 
-	compiled, err := o.compileRegex(doc)
-	if err != nil {
-		return nil, err
+	compiled := o.compiled
+	if compiled == nil {
+		compiled, err = o.compileRegex(doc)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if inputNull || compiled == nil {
 		return o.noMatch(), nil
@@ -139,8 +164,7 @@ func (o *regexExpression) Process(doc *types.Document) (any, error) {
 	}
 }
 
-// compileRegex validates and compiles a pattern against the supplied operands.
-// The pipeline optimizer also calls it with an empty document for constant patterns.
+// compileRegex resolves and compiles a pattern against the input document.
 func (o *regexExpression) compileRegex(doc *types.Document) (*types.CompiledRegex, error) {
 	pattern, options, isNull, err := o.resolveRegex(doc)
 	if err != nil {
@@ -151,9 +175,11 @@ func (o *regexExpression) compileRegex(doc *types.Document) (*types.CompiledRege
 		return nil, nil
 	}
 
-	re := types.Regex{Pattern: pattern, Options: options}
+	return o.compilePattern(types.Regex{Pattern: pattern, Options: options})
+}
 
-	for _, opt := range options {
+func (o *regexExpression) compilePattern(re types.Regex) (*types.CompiledRegex, error) {
+	for _, opt := range re.Options {
 		switch opt {
 		case 'i', 'm', 's', 'u', 'x':
 			// Supported by types.Regex.Compile.

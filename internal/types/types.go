@@ -148,6 +148,7 @@ func deepCopy(value any) any {
 		}
 
 		return &Document{
+			compiledRegex:        value.compiledRegex,
 			fields:               fields,
 			keys:                 maps.Clone(value.keys),
 			recordID:             value.recordID,

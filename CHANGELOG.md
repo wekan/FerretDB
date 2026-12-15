@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Reuse compiled constant aggregation regular expressions across documents,
+  including when evaluating the expression through lexical bindings.
+
 - Validate constant patterns and options in `$regexMatch`, `$regexFind`, and
   `$regexFindAll` before reading documents. Match MongoDB's error codes for
   invalid flags, invalid patterns, and embedded null bytes. Evaluate

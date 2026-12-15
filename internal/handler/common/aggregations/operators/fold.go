@@ -150,7 +150,7 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 	folded := must.NotFail(types.NewDocument(name, operand))
 	switch name {
 	case "$regexFind", "$regexFindAll", "$regexMatch":
-		return folded, false, validateConstantRegex(folded)
+		return folded, false, prepareConstantRegex(folded, operand.(*types.Document))
 	}
 	if !constant && name == "$indexOfArray" {
 		op, err := NewOperator(folded)

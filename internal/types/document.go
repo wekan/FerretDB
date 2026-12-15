@@ -41,12 +41,24 @@ type document interface {
 // that is not a field and can't be accessed by most methods.
 // It is used to locate the document in the backend.
 type Document struct {
+	compiledRegex        *CompiledRegex
 	keys                 map[string]int
 	fields               []field
 	recordID             int64
 	vectorSearchScore    float64
 	frozen               bool
 	hasVectorSearchScore bool
+}
+
+// SetCompiledRegex attaches a compiled pattern to an internal regex literal.
+func (d *Document) SetCompiledRegex(regex *CompiledRegex) {
+	d.checkFrozen()
+	d.compiledRegex = regex
+}
+
+// CompiledRegex returns the compiled pattern associated with this literal.
+func (d *Document) CompiledRegex() *CompiledRegex {
+	return d.compiledRegex
 }
 
 // VectorSearchScore returns metadata attached by a vector search stage.
@@ -336,6 +348,7 @@ func (d *Document) Get(key string) (any, error) {
 func (d *Document) Set(key string, value any) {
 	assertType(value)
 	d.checkFrozen()
+	d.compiledRegex = nil
 
 	keyCount := d.keys[key]
 	if keyCount > 1 {
@@ -367,6 +380,7 @@ func (d *Document) Set(key string, value any) {
 // If the key is duplicated, it panics.
 func (d *Document) Remove(key string) any {
 	d.checkFrozen()
+	d.compiledRegex = nil
 
 	if d.isKeyDuplicate(key) {
 		panic(fmt.Sprintf("types.Document.Remove: key is duplicated: %s", key))

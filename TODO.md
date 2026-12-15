@@ -14,8 +14,7 @@ newest push, and the platforms each test image publishes from its registry.
   operators and the supported array, date extraction, arithmetic and conversion
   expressions.
   Constant string search and substring expressions fold before reading
-  documents. Aggregation regexes validate constant patterns and options before
-  reading documents. Reuse compiled constant regexes during execution. Verify folding and error timing for other string and numeric
+  documents. Verify folding and error timing for other string and numeric
   expressions and additional accumulator merge and window edge cases. Verify
   compound multikey sort behavior with collations and backend ordering.
   Verify NaN payload translation between BSON double and Decimal128.
