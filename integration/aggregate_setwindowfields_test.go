@@ -1984,3 +1984,69 @@ func TestAggregateNonFiniteLinearFill(t *testing.T) {
 		require.True(t, rows[10][key].(primitive.Decimal128).IsNaN())
 	}
 }
+
+func TestAggregatePercentileSlidingNaN(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	decimalNaN, err := primitive.ParseDecimal128("NaN")
+	require.NoError(t, err)
+	values := []any{5, math.NaN(), decimalNaN, 9, 3, nil, nil, 1}
+	for i, value := range values {
+		_, err := collection.InsertOne(ctx, bson.M{"_id": i, "value": value})
+		require.NoError(t, err)
+	}
+
+	for kind, bounds := range map[string]bson.A{
+		"documents": {-1, "current"},
+		"range":     {-1, 0},
+	} {
+		t.Run(kind, func(t *testing.T) {
+			window := bson.M{kind: bounds}
+			cursor, err := collection.Aggregate(ctx, bson.A{
+				bson.M{"$setWindowFields": bson.M{
+					"sortBy": bson.M{"_id": 1},
+					"output": bson.M{
+						"p":          bson.M{"$percentile": bson.M{"input": "$value", "method": "approximate", "p": bson.A{0, 0.5, 1}}, "window": window},
+						"m":          bson.M{"$median": bson.M{"input": "$value", "method": "approximate"}, "window": window},
+						"fullMedian": bson.M{"$median": bson.M{"input": "$value", "method": "approximate"}},
+					},
+				}},
+				bson.M{"$sort": bson.M{"_id": 1}},
+			})
+			require.NoError(t, err)
+			var rows []bson.M
+			require.NoError(t, cursor.All(ctx, &rows))
+			nan := math.NaN()
+			want := []bson.A{
+				{5.0, 5.0, 5.0},
+				{5.0, 5.0, nan},
+				{nan, nan, nan},
+				{nan, nan, 9.0},
+				{3.0, 3.0, 9.0},
+				{3.0, 3.0, 3.0},
+				{nil, nil, nil},
+				{1.0, 1.0, 1.0},
+			}
+			require.Len(t, rows, len(want))
+			check := func(expected, actual any) {
+				t.Helper()
+				if n, ok := expected.(float64); ok && math.IsNaN(n) {
+					f, ok := actual.(float64)
+					require.True(t, ok && math.IsNaN(f), "expected NaN, got %v", actual)
+					return
+				}
+				require.Equal(t, expected, actual)
+			}
+			for i, row := range rows {
+				p, ok := row["p"].(bson.A)
+				require.True(t, ok)
+				require.Len(t, p, 3)
+				for j := range p {
+					check(want[i][j], p[j])
+				}
+				check(want[i][1], row["m"])
+				check(3.0, row["fullMedian"])
+			}
+		})
+	}
+}

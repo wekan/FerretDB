@@ -1,0 +1,85 @@
+// Copyright 2021 FerretDB Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package stages
+
+import (
+	"context"
+	"slices"
+	stdsort "sort"
+
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
+	"github.com/FerretDB/FerretDB/internal/types"
+)
+
+func computeWindowPercentile(ctx context.Context, part, outputs []*types.Document, out windowOutput) error {
+	sortValues, err := frameSortValues(part, out.window)
+	if err != nil {
+		return err
+	}
+	type observation struct {
+		value   float64
+		numeric bool
+	}
+	observations := make([]observation, len(part))
+	var sample []float64
+	previousLo, previousHi := 0, -1
+	for i := range part {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		lo, hi, err := frameBounds(i, len(part), out.window, sortValues)
+		if err != nil {
+			return err
+		}
+		// MongoDB inserts new observations before removing expired ones.
+		// The double comparisons intentionally leave NaN unordered.
+		for j := max(lo, previousHi+1); j <= hi; j++ {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			value, err := operators.EvaluateExpression(out.percentile.Input, part[j])
+			if err != nil {
+				return err
+			}
+			n, numeric := operators.PercentileNumericValue(value)
+			observations[j] = observation{n, numeric}
+			if numeric {
+				at := stdsort.Search(len(sample), func(k int) bool { return n < sample[k] })
+				sample = slices.Insert(sample, at, n)
+			}
+		}
+
+		expired := min(lo-1, previousHi)
+		if lo > hi {
+			expired = previousHi
+		}
+		for j := previousLo; j <= expired; j++ {
+			old := observations[j]
+			if old.numeric {
+				at := stdsort.Search(len(sample), func(k int) bool { return !(sample[k] < old.value) })
+				if at == len(sample) || old.value < sample[at] {
+					return windowRangeError("Cannot remove a value not tracked by the percentile window")
+				}
+				sample = slices.Delete(sample, at, at+1)
+			}
+		}
+		outputs[i].Set(out.field, out.percentile.RankedSample(sample))
+		previousLo, previousHi = lo, hi
+		if lo > hi {
+			previousLo, previousHi = 0, -1
+		}
+	}
+	return nil
+}

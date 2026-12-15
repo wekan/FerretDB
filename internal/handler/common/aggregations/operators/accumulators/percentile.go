@@ -23,8 +23,7 @@ import (
 )
 
 type percentile struct {
-	spec  *operators.PercentileSpec
-	exact bool
+	spec *operators.PercentileSpec
 }
 
 func newPercentile(name string) newAccumulatorFunc {
@@ -40,18 +39,8 @@ func newPercentile(name string) newAccumulatorFunc {
 	}
 }
 
-// NewWindowPercentile evaluates exact nearest ranks for bounded or full windows.
-func NewWindowPercentile(name string, value any) (Accumulator, error) {
-	spec, err := operators.ParsePercentileSpec(name, value)
-	if err != nil {
-		return nil, err
-	}
-	return &percentile{spec: spec, exact: true}, nil
-}
-
 func (p *percentile) Accumulate(iter types.DocumentsIterator) (any, error) {
 	defer iter.Close()
-	var sample []float64
 	var digest operators.PercentileDigest
 	for {
 		_, doc, err := iter.Next()
@@ -69,14 +58,7 @@ func (p *percentile) Accumulate(iter types.DocumentsIterator) (any, error) {
 		if !ok {
 			continue
 		}
-		if p.exact {
-			sample = append(sample, n)
-		} else {
-			digest.Add(n)
-		}
-	}
-	if p.exact {
-		return p.spec.Discrete(sample), nil
+		digest.Add(n)
 	}
 	return p.spec.Approximate(&digest), nil
 }

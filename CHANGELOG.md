@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Match MongoDB's NaN insertion and removal when calculating sliding
+  `$percentile` and `$median`. Use the grouped approximation for windows
+  with an unbounded lower edge.
+
 - Validate unused partition expressions in value-only `$fill` without
   evaluating their constant operands.
 

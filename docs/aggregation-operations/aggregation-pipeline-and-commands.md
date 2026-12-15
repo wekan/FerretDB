@@ -467,12 +467,14 @@ In an expression, `input` can be an array or a single number. In `$group`,
 `$bucket`, `$bucketAuto`, and `$setWindowFields`, each document contributes
 one numeric observation. Decimal128 inputs and probabilities are converted
 to double for the calculation. Percentile and median results are doubles.
-Nonnumeric values and NaN are ignored. MongoDB 8.0 can return NaN from a
-sliding percentile window that contains a NaN observation. If no
-observations qualify, the median is null and each requested percentile is
-null. Expressions and windows use exact nearest ranks. Grouped calculations
-use exact ranks for small samples and a bounded t-digest for large ones,
-so large-group estimates may differ slightly from MongoDB's.
+Nonnumeric values are ignored. Sliding windows with a bounded lower edge
+retain NaN observations during updates and can return NaN. Expressions
+and calculations with an unbounded lower edge ignore NaN. If no observations
+qualify, the median and each requested percentile are null. Expressions
+and sliding windows use nearest ranks. Grouped calculations and windows
+with an unbounded lower edge use nearest ranks for small samples and a
+bounded t-digest for large ones. Estimates on large samples may differ
+slightly from MongoDB's.
 
 ```javascript
 db.stations.aggregate([

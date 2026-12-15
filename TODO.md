@@ -26,8 +26,6 @@ newest push, and the platforms each test image publishes from its registry.
   Verify last-place rounding parity for Decimal128 `$tanh`, `$atanh`,
   `$sinh`, `$cosh`, `$asinh`, `$acosh`, `$atan`, `$atan2`, `$asin`, `$acos`, `$sin`, `$cos`, and `$tan`. Verify intermediate
   rounding for `$asinh` within the binary128 subnormal range.
-  Verify NaN ranking and removal in sliding `$percentile` and `$median`
-  windows against MongoDB.
   Verify `$bucketAuto` granularity rounding at floating-point boundaries
   across the full range of BSON numeric types.
   Add BSON Code support to the wire codec before accepting Code in

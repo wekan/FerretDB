@@ -59,6 +59,7 @@ type windowOutput struct {
 	op         string
 	input      any // operand expression for accumulators
 	selection  accumulators.Accumulator
+	percentile *operators.PercentileSpec
 	calculus   *windowCalculus
 	statistics *windowStatistics
 	scaler     *windowScaler
@@ -379,15 +380,19 @@ func parseWindowOutput(field string, v any) (*windowOutput, error) {
 		}
 
 	case opName == "$median" || opName == "$percentile":
-		selection, err := accumulators.NewWindowPercentile(opName, opValue)
-		if err != nil {
-			return nil, err
-		}
 		window, err := parseWindow(windowDoc)
 		if err != nil {
 			return nil, err
 		}
-		out.selection, out.window = selection, window
+		out.window = window
+		if window.removesRows() {
+			out.percentile, err = operators.ParsePercentileSpec(opName, opValue)
+		} else {
+			out.selection, err = accumulators.NewAccumulator("$setWindowFields", field, must.NotFail(types.NewDocument(opName, opValue)))
+		}
+		if err != nil {
+			return nil, err
+		}
 
 	case opName == "$top" || opName == "$topN" || opName == "$bottom" || opName == "$bottomN":
 		selection, err := accumulators.NewWindowRankSelection(opName, opValue)
@@ -705,6 +710,11 @@ func (s *setWindowFields) computePartition(ctx context.Context, part []*types.Do
 
 		case out.scaler != nil:
 			if err := computeWindowScaler(ctx, part, outputs, out); err != nil {
+				return err
+			}
+
+		case out.percentile != nil:
+			if err := computeWindowPercentile(ctx, part, outputs, out); err != nil {
 				return err
 			}
 

@@ -132,22 +132,31 @@ func (s PercentileSpec) Process(doc *types.Document) (any, error) {
 
 // PercentileNumber accepts numeric observations except NaN.
 func PercentileNumber(value any) (float64, bool) {
+	n, ok := PercentileNumericValue(value)
+	return n, ok && !math.IsNaN(n)
+}
+
+// PercentileNumericValue coerces numeric observations, including NaN, to doubles.
+func PercentileNumericValue(value any) (float64, bool) {
 	if decimal, ok := value.(types.Decimal128); ok {
-		// The accumulator coerces Decimal128 to double. A range error
-		// still supplies the rounded result, including signed infinity.
+		// A range error still supplies the rounded result, including signed infinity.
 		n, _ := strconv.ParseFloat(decimal.String(), 64)
-		return n, !math.IsNaN(n)
+		return n, true
 	}
 	if !numberValue(value) {
 		return 0, false
 	}
-	n := toFloat64(value)
-	return n, !math.IsNaN(n)
+	return toFloat64(value), true
 }
 
 // Discrete selects the nearest rank from a caller-owned sample.
 func (s *PercentileSpec) Discrete(sample []float64) any {
 	slices.Sort(sample)
+	return s.RankedSample(sample)
+}
+
+// RankedSample selects nearest ranks from an already ordered window sample.
+func (s *PercentileSpec) RankedSample(sample []float64) any {
 	return s.results(int64(len(sample)), func(rank int64) float64 { return sample[rank] })
 }
 
