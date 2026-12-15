@@ -925,6 +925,7 @@ func TestQueryConstantProjectionErrors(t *testing.T) {
 	require.NoError(t, err)
 
 	divide := bson.M{"$divide": bson.A{1, 0}}
+	date := time.Date(2024, time.January, 1, 0, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
 		name       string
 		expression any
@@ -938,6 +939,10 @@ func TestQueryConstantProjectionErrors(t *testing.T) {
 		{"InvalidSplitSeparator", bson.M{"$split": bson.A{"input", 1}}, 40086, "$split requires an expression that evaluates to a string as a second argument, found: int"},
 		{"InvalidCaseCoercion", bson.M{"$toUpper": true}, 16007, "can't convert from BSON type bool to String"},
 		{"DivideByZero", divide, 2, "can't $divide by zero"},
+		{"FoldedMillisecond", bson.M{"$divide": bson.A{1, bson.M{"$millisecond": date}}}, 2, "can't $divide by zero"},
+		{"FoldedDateHour", bson.M{"$divide": bson.A{1, bson.M{"$hour": bson.M{
+			"date": date, "timezone": "UTC",
+		}}}}, 2, "can't $divide by zero"},
 		{"FoldedTrim", bson.M{"$divide": bson.A{1, bson.M{"$strLenCP": bson.M{
 			"$trim": bson.M{"input": "ää", "chars": "ä"},
 		}}}}, 2, "can't $divide by zero"},
@@ -1018,6 +1023,11 @@ func TestQueryConstantProjectionErrors(t *testing.T) {
 			{"trimUTF8", bson.M{"$ltrim": bson.M{"input": "ääxä", "chars": "ä"}}},
 			{"replaceUTF8", bson.M{"$replaceOne": bson.M{"input": "ää", "find": "ä", "replacement": "ö"}}},
 			{"dynamicConcat", bson.M{"$concat": bson.A{"id=", bson.M{"$toString": "$_id"}}}},
+			{"localYear", bson.M{"$year": bson.M{"date": date, "timezone": "America/New_York"}}},
+			{"isoWeekYear", bson.M{"$isoWeekYear": bson.M{"date": date, "timezone": "America/New_York"}}},
+			{"dynamicHour", bson.M{"$hour": bson.M{"date": date, "timezone": bson.M{"$cond": bson.A{
+				"$_id", "Asia/Kolkata", "UTC",
+			}}}}},
 		}
 		var got bson.D
 		require.NoError(t, collection.FindOne(ctx, bson.D{}, options.FindOne().SetProjection(projection)).Decode(&got))
@@ -1027,6 +1037,7 @@ func TestQueryConstantProjectionErrors(t *testing.T) {
 			{"missingElementType", "missing"}, {"lastElement", int32(2)}, {"array", bson.A{int32(2), int32(1)}},
 			{"literalDollar", "$_id"}, {"dynamicFallback", int32(1)},
 			{"literalDollarConcat", "$_id"}, {"trimUTF8", "xä"}, {"replaceUTF8", "öä"}, {"dynamicConcat", "id=1"},
+			{"localYear", int32(2023)}, {"isoWeekYear", int64(2023)}, {"dynamicHour", int32(5)},
 		}, got)
 	})
 }

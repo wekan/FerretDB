@@ -188,6 +188,8 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 		"$convert", "$toBool", "$toDate", "$toDouble", "$toInt", "$toLong", "$toObjectId", "$toString",
 		"$concat", "$ltrim", "$rtrim", "$split", "$strcasecmp",
 		"$strLenBytes", "$strLenCP", "$toLower", "$toUpper", "$trim",
+		"$dayOfMonth", "$dayOfWeek", "$dayOfYear", "$hour", "$isoDayOfWeek", "$isoWeek", "$isoWeekYear",
+		"$millisecond", "$minute", "$month", "$second", "$week", "$year",
 		"$stdDevPop", "$stdDevSamp", "$tsIncrement", "$tsSecond":
 		if constant {
 			result, err := EvaluateExpressionPreservingMissing(folded, types.MakeDocument(0))

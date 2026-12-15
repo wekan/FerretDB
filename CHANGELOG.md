@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Fold constant date-part expressions.** Optimize date-part operators such
+  as `$year`, `$hour` and `$isoWeekYear` with document-independent dates and
+  timezones. Return `$isoWeekYear` as a BSON long to match MongoDB.
+  by @xet7. Thanks to xet7.
+
 - **Fold more constant string expressions.** Optimize `$concat`,
   `$strcasecmp`, `$trim`, `$ltrim` and `$rtrim` when their operands are
   document-independent.

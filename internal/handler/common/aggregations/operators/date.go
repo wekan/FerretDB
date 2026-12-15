@@ -240,6 +240,9 @@ func (o *dateExtract) Process(doc *types.Document) (any, error) {
 		return types.Null, nil
 	}
 
+	if o.name == "$isoWeekYear" {
+		return int64(o.extract(t)), nil
+	}
 	return int32(o.extract(t)), nil
 }
 

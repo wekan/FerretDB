@@ -406,7 +406,7 @@ Related [issue](https://github.com/FerretDB/FerretDB/issues/1917).
 ### Aggregation pipeline operators
 
 FerretDB folds document-independent expressions such as `$round`, `$sin`,
-`$type`, `$size`, `$convert`, `$arrayElemAt`, and `$trim` in supported projection
+`$type`, `$size`, `$convert`, `$arrayElemAt`, `$trim`, and `$year` in supported projection
 and pipeline expression slots. A constant evaluation error in a find projection can occur
 before any document matches.
 

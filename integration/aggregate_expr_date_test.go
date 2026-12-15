@@ -114,7 +114,7 @@ func TestAggregateExprDate(t *testing.T) {
 			},
 			"IsoWeekYear": {
 				expr: bson.D{{"$isoWeekYear", "$dateField"}},
-				res:  bson.D{{"r", int32(2024)}},
+				res:  bson.D{{"r", int64(2024)}},
 			},
 			"HourTimezoneNewYork": {
 				// 15:04 UTC is 10:04 (EST, UTC-5) on 2024-03-09.
