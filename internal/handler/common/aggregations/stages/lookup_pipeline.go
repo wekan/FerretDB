@@ -112,50 +112,59 @@ func newPipelineLookup(spec *types.Document, from string) (*Lookup, error) {
 		lookup.equality = true
 	}
 	if from != "" {
-		lookup.matchID = lookupLeadingIDMatch(foreign.pipeline)
+		lookup.matchField, lookup.matchValue = lookupLeadingEquality(foreign.pipeline)
 	}
 	return lookup, nil
 }
 
-// lookupLeadingIDMatch recognizes a single leading equality predicate. The
-// original match still runs, including validation and expression comparisons.
-func lookupLeadingIDMatch(pipeline []any) func(*types.Document) any {
+// lookupLeadingEquality recognizes a single leading equality predicate on a
+// top-level field. The original match still validates and compares documents.
+func lookupLeadingEquality(pipeline []any) (string, func(*types.Document) any) {
 	if len(pipeline) == 0 {
-		return nil
+		return "", nil
 	}
 	stage := pipeline[0].(*types.Document)
 	raw, _ := stage.Get("$match")
 	match, ok := raw.(*types.Document)
 	if !ok || match.Len() != 1 {
-		return nil
+		return "", nil
 	}
-	value, _ := match.Get("_id")
-	if op, ok := value.(*types.Document); ok && op.Len() == 1 {
-		value, _ = op.Get("$eq")
-	}
-	if isLookupID(value) {
-		return func(*types.Document) any { return value }
+	field := match.Command()
+	if field != "$expr" {
+		if !lookupFieldCanPushDown(field) {
+			return "", nil
+		}
+		value := must.NotFail(match.Get(field))
+		if op, ok := value.(*types.Document); ok && op.Len() == 1 {
+			value, _ = op.Get("$eq")
+		}
+		if isLookupID(value) {
+			return field, func(*types.Document) any { return value }
+		}
+		return "", nil
 	}
 
-	raw, _ = match.Get("$expr")
+	raw = must.NotFail(match.Get("$expr"))
 	expr, ok := raw.(*types.Document)
 	if !ok || expr.Len() != 1 {
-		return nil
+		return "", nil
 	}
 	raw, _ = expr.Get("$eq")
 	args, ok := raw.(*types.Array)
 	if !ok || args.Len() != 2 {
-		return nil
+		return "", nil
 	}
 	left, right := must.NotFail(args.Get(0)), must.NotFail(args.Get(1))
-	if right == "$_id" {
-		left, right = right, left
+	field = lookupFieldReference(left)
+	if field == "" {
+		field = lookupFieldReference(right)
+		right = left
 	}
-	if left != "$_id" {
-		return nil
+	if field == "" {
+		return "", nil
 	}
 	if ref, ok := right.(string); ok && strings.HasPrefix(ref, "$$") {
-		return func(vars *types.Document) any {
+		return field, func(vars *types.Document) any {
 			value, _ := operators.EvaluateWithoutInput(ref, vars)
 			return value
 		}
@@ -164,17 +173,33 @@ func lookupLeadingIDMatch(pipeline []any) func(*types.Document) any {
 		if literal.Has("$literal") || literal.Has("$const") {
 			value := must.NotFail(literal.Get(literal.Command()))
 			if isLookupID(value) {
-				return func(*types.Document) any { return value }
+				return field, func(*types.Document) any { return value }
 			}
 		}
 	}
 	if text, ok := right.(string); ok && strings.HasPrefix(text, "$") {
-		return nil
+		return "", nil
 	}
 	if isLookupID(right) {
-		return func(*types.Document) any { return right }
+		return field, func(*types.Document) any { return right }
 	}
-	return nil
+	return "", nil
+}
+
+func lookupFieldReference(operand any) string {
+	path, ok := operand.(string)
+	if !ok {
+		return ""
+	}
+	field, ok := strings.CutPrefix(path, "$")
+	if !ok || !lookupFieldCanPushDown(field) {
+		return ""
+	}
+	return field
+}
+
+func lookupFieldCanPushDown(field string) bool {
+	return field != "" && !strings.ContainsAny(field, ".\x00$")
 }
 
 func newForeignPipeline(from string, raw *types.Array) (foreignPipeline, error) {
@@ -324,20 +349,21 @@ func (l *Lookup) runLookupPipeline(ctx context.Context, doc *types.Document, sta
 	}
 	start := time.Now()
 	var source []*types.Document
-	if l.readIDSource == nil {
+	if l.readCandidates == nil {
 		source, err = l.readSource(vars)
 	} else {
 		var filter *types.Document
-		var id any
+		var field string
+		var value any
 		if l.equality && l.foreignField == "_id" && isLookupID(localValue) {
-			id = localValue
-		} else if l.matchID != nil {
-			id = l.matchID(vars)
+			field, value = "_id", localValue
+		} else if l.matchValue != nil {
+			field, value = l.matchField, l.matchValue(vars)
 		}
-		if isLookupID(id) {
-			filter = must.NotFail(types.NewDocument("_id", id))
+		if isLookupID(value) {
+			filter = must.NotFail(types.NewDocument(field, value))
 		}
-		source, err = l.readIDSource(ctx, filter, lookupStats)
+		source, err = l.readCandidates(ctx, filter, lookupStats)
 	}
 	if err != nil {
 		return nil, err

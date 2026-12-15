@@ -19,6 +19,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/mongo"
+	"go.mongodb.org/mongo-driver/mongo/options"
 
 	"github.com/FerretDB/FerretDB/integration/setup"
 )
@@ -614,6 +616,80 @@ func TestAggregateLookupLeadingIDMatch(t *testing.T) {
 				require.EqualValues(t, tc.candidates, lookup["totalDocsExamined"])
 				require.EqualValues(t, 1, lookup["collectionScans"])
 			}
+		})
+	}
+}
+
+// TestAggregateLookupLeadingFieldEquality checks that storage narrowing keeps
+// array candidates and the residual match applies the original semantics.
+func TestAggregateLookupLeadingFieldEquality(t *testing.T) {
+	t.Parallel()
+	ctx, local := setup.Setup(t)
+	foreign := local.Database().Collection(local.Name() + "_foreign")
+	t.Cleanup(func() { _ = foreign.Drop(ctx) })
+	_, err := foreign.InsertMany(ctx, []any{
+		bson.D{{"_id", "scalar-a"}, {"joinKey", "a"}},
+		bson.D{{"_id", "array-a"}, {"joinKey", bson.A{"a"}}},
+		bson.D{{"_id", "scalar-b"}, {"joinKey", "b"}},
+		bson.D{{"_id", "unused"}, {"joinKey", "unused"}},
+	})
+	require.NoError(t, err)
+	const index = "foreign_join"
+	_, err = foreign.Indexes().CreateOne(ctx, mongo.IndexModel{
+		Keys: bson.D{{"joinKey", 1}}, Options: options.Index().SetName(index),
+	})
+	require.NoError(t, err)
+	_, err = local.InsertMany(ctx, []any{bson.D{{"key", "a"}}, bson.D{{"key", "a"}}, bson.D{{"key", "b"}}})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name       string
+		pipeline   bson.A
+		ids        []string
+		candidates int
+	}{
+		{name: "Literal", pipeline: bson.A{bson.D{{"$match", bson.D{{"joinKey", "a"}}}}}, ids: []string{
+			"scalar-a", "array-a", "scalar-a", "array-a", "scalar-a", "array-a",
+		}, candidates: 2},
+		{name: "Expression", pipeline: bson.A{
+			bson.D{{"$match", bson.D{{"$expr", bson.D{{"$eq", bson.A{"$joinKey", "$$local"}}}}}}},
+			bson.D{{"$match", bson.D{{"_id", bson.D{{"$ne", "array-a"}}}}}},
+		},
+			ids: []string{"scalar-a", "scalar-a", "scalar-b"}, candidates: 4},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pipeline := bson.A{bson.D{{"$lookup", bson.D{
+				{"from", foreign.Name()}, {"as", "joined"}, {"let", bson.D{{"local", "$key"}}},
+				{"pipeline", tc.pipeline},
+			}}}}
+			cursor, err := local.Aggregate(ctx, pipeline)
+			require.NoError(t, err)
+			var rows []struct {
+				Joined []struct {
+					ID string `bson:"_id"`
+				}
+			}
+			require.NoError(t, cursor.All(ctx, &rows))
+			require.Len(t, rows, 3)
+			var joined []string
+			for _, row := range rows {
+				for _, match := range row.Joined {
+					joined = append(joined, match.ID)
+				}
+			}
+			require.ElementsMatch(t, tc.ids, joined)
+
+			if !setup.IsSQLite(t) {
+				return
+			}
+			cmd := bson.D{{"aggregate", local.Name()}, {"pipeline", pipeline}, {"cursor", bson.D{}}}
+			var plan struct{ Stages []bson.M }
+			err = local.Database().RunCommand(ctx, bson.D{{"explain", cmd}, {"verbosity", "executionStats"}}).Decode(&plan)
+			require.NoError(t, err)
+			require.Len(t, plan.Stages, 1)
+			lookup := plan.Stages[0]
+			require.EqualValues(t, tc.candidates, lookup["nCandidatesRead"])
+			require.Equal(t, bson.A{index}, lookup["indexesUsed"])
 		})
 	}
 }

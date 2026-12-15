@@ -527,18 +527,27 @@ func (l *Lookup) bindLookupDocuments(ctx context.Context, open foreignCollection
 	if stat != nil {
 		stat.LookupSource = new(aggregations.LookupSourceStats)
 	}
-	if l.documents == nil && (l.foreignField == "_id" || l.matchID != nil) {
+	if l.documents == nil && (l.foreignField == "_id" || l.matchValue != nil) {
 		var all []*types.Document
 		loaded := false
-		cached := make(map[any][]*types.Document)
-		l.readIDSource = func(ctx context.Context, filter *types.Document, stats *aggregations.LookupSourceStats) ([]*types.Document, error) {
+		type candidateKey struct {
+			field string
+			value any
+		}
+		cached := make(map[candidateKey][]*types.Document)
+		l.readCandidates = func(ctx context.Context, filter *types.Document, stats *aggregations.LookupSourceStats) ([]*types.Document, error) {
 			if loaded {
 				return all, nil
 			}
-			value, _ := filter.Get("_id")
-			cacheable := l.pipeline != nil && isLookupID(value)
+			var key candidateKey
+			cacheable := false
+			if l.pipeline != nil && filter.Len() == 1 {
+				key.field = filter.Command()
+				key.value, _ = filter.Get(key.field)
+				cacheable = isLookupID(key.value)
+			}
 			if cacheable {
-				if docs, found := cached[value]; found {
+				if docs, found := cached[key]; found {
 					return docs, nil
 				}
 			}
@@ -550,7 +559,7 @@ func (l *Lookup) bindLookupDocuments(ctx context.Context, open foreignCollection
 				all, loaded = docs, true
 				clear(cached)
 			} else if cacheable && len(cached) < maxLookupIDs {
-				cached[value] = docs
+				cached[key] = docs
 			}
 			return docs, nil
 		}

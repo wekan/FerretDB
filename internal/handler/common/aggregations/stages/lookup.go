@@ -30,15 +30,16 @@ import (
 // The aggregate handler binds the foreign collection before processing.
 type Lookup struct {
 	foreignPipeline
-	localField   string
-	foreignField string
-	as           string
-	equality     bool
-	bindings     *types.Document
-	inherited    *types.Document
-	outputPath   types.Path
-	readIDSource func(context.Context, *types.Document, *aggregations.LookupSourceStats) ([]*types.Document, error)
-	matchID      func(*types.Document) any
+	localField     string
+	foreignField   string
+	as             string
+	equality       bool
+	bindings       *types.Document
+	inherited      *types.Document
+	outputPath     types.Path
+	readCandidates func(context.Context, *types.Document, *aggregations.LookupSourceStats) ([]*types.Document, error)
+	matchField     string
+	matchValue     func(*types.Document) any
 }
 
 // newLookup creates a new $lookup stage for an equality join or a subpipeline.
@@ -150,12 +151,12 @@ func (l *Lookup) ProcessWithStats(ctx context.Context, iter types.DocumentsItera
 	}
 
 	foreign := l.fromDocs
-	if l.readIDSource != nil && len(docs) != 0 {
+	if l.readCandidates != nil && len(docs) != 0 {
 		var sourceStats *aggregations.LookupSourceStats
 		if stats != nil {
 			sourceStats = stats.LookupSource
 		}
-		foreign, err = l.readIDSource(ctx, l.idLookupFilter(docs), sourceStats)
+		foreign, err = l.readCandidates(ctx, l.idLookupFilter(docs), sourceStats)
 		if err != nil {
 			return nil, err
 		}

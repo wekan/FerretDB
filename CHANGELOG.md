@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Push leading lookup equality matches on top-level foreign fields into storage.**
+  Literal and correlated expression matches can use registered indexes.
+  Array candidates still pass through the original match semantics.
+  by @xet7. Thanks to xet7.
+
 - **Push leading foreign `_id` matches into lookup storage reads.**
   Literal equality and correlated `$expr` equality on string or ObjectID
   values can use the foreign index. The subpipeline still runs its match.

@@ -17,6 +17,7 @@ newest push, and the platforms each test image publishes from its registry.
   documents. Verify folding and error timing for other string and numeric
   expressions and additional accumulator merge and window edge cases. Verify
   compound multikey sort behavior with collations and backend ordering.
+  Verify whole-array versus scalar equality in aggregation expressions.
   Decimal128 still needs a BSON representation and numeric expression support.
   Array search, range, set operations, object/array conversions, and minimum and maximum
   folds follow the verified cases. `$indexOfArray` also validates constant
@@ -34,7 +35,7 @@ newest push, and the platforms each test image publishes from its registry.
   Extend index usage reporting to the remaining backends and MySQL-compatible
   plan formats. Extend indexed foreign reads to other join keys and
   additional predicates expressed inside `$lookup` pipelines. Leading literal
-  and correlated `_id` equality predicates can already use indexed reads.
+  and correlated top-level equality predicates can already use indexed reads.
   Unfiltered prefetches report foreign document and collection scan counts
   once per lookup. Verify expanded inline source plans against later MongoDB
   versions and aggregation optimizations.

@@ -882,7 +882,7 @@ func TestExplainLookupForeignDocumentsExamined(t *testing.T) {
 		mongoDocs, mongoScans int64
 	}{
 		{foreign: foreign.Name(), docs: 2, scans: 1, mongoDocs: 4, mongoScans: 2},
-		{foreign: foreign.Name(), emptyInput: true, docs: 2, scans: 1},
+		{foreign: foreign.Name(), emptyInput: true},
 		{foreign: emptyForeign, scans: 1, mongoScans: 2},
 		{foreign: collection.Name() + "_missing"},
 	} {
