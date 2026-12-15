@@ -19,9 +19,11 @@ import (
 	"errors"
 	"math"
 	gosort "sort"
+	"strings"
 
 	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators/accumulators"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
@@ -268,81 +270,90 @@ type bucketAuto struct {
 func newBucketAuto(stage *types.Document) (aggregations.Stage, error) {
 	fields, err := common.GetRequiredParam[*types.Document](stage, "$bucketAuto")
 	if err != nil {
-		return nil, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrStageInvalid,
-			"$bucketAuto specification stage must be an object",
-			"$bucketAuto (stage)",
-		)
+		return nil, handlererrors.NewCommandErrorMsg(40240, "The argument to $bucketAuto must be an object")
 	}
-
-	groupByVal, err := fields.Get("groupBy")
-	if err != nil {
-		return nil, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrFailedToParse,
-			"$bucketAuto requires 'groupBy' and 'buckets' to be specified.",
-			"$bucketAuto (stage)",
-		)
-	}
-
-	bucketsVal, err := fields.Get("buckets")
-	if err != nil {
-		return nil, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrFailedToParse,
-			"$bucketAuto requires 'groupBy' and 'buckets' to be specified.",
-			"$bucketAuto (stage)",
-		)
-	}
-
-	buckets, err := handlerparams.GetWholeNumberParam(bucketsVal)
-	if err != nil || buckets <= 0 {
-		return nil, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrFailedToParse,
-			"The $bucketAuto 'buckets' field must be a positive integer, but found a non-positive value.",
-			"$bucketAuto (stage)",
-		)
-	}
-
-	ba := &bucketAuto{groupBy: groupByVal, buckets: buckets}
-	if granularity, err := fields.Get("granularity"); err == nil {
-		name, ok := granularity.(string)
-		if !ok {
-			return nil, handlererrors.NewCommandErrorMsg(40261, "$bucketAuto granularity must be a string")
+	ba := new(bucketAuto)
+	var hasBuckets bool
+	for _, key := range fields.Keys() {
+		value := must.NotFail(fields.Get(key))
+		switch key {
+		case "groupBy":
+			switch expr := value.(type) {
+			case string:
+				if len(expr) > 1 && strings.HasPrefix(expr, "$") {
+					ba.groupBy = expr
+				}
+			case *types.Document:
+				if strings.HasPrefix(expr.Command(), "$") {
+					ba.groupBy = expr
+				}
+			}
+			if ba.groupBy == nil {
+				return nil, handlererrors.NewCommandErrorMsg(40239, "$bucketAuto groupBy must be a field path or an expression object")
+			}
+		case "buckets":
+			ba.buckets, err = bucketAutoCount(value)
+			if err != nil {
+				return nil, err
+			}
+			hasBuckets = true
+		case "output":
+			output, ok := value.(*types.Document)
+			if !ok {
+				return nil, handlererrors.NewCommandErrorMsg(40244, "$bucketAuto output must be an object")
+			}
+			ba.output, err = parseBucketOutput("$bucketAuto", output)
+			if err != nil {
+				return nil, err
+			}
+		case "granularity":
+			name, ok := value.(string)
+			if !ok {
+				return nil, handlererrors.NewCommandErrorMsg(40261, "$bucketAuto granularity must be a string")
+			}
+			if _, ok := bucketGranularitySeries[name]; !ok && name != "POWERSOF2" {
+				return nil, handlererrors.NewCommandErrorMsg(40257, "Unknown rounding granularity '"+name+"'")
+			}
+			ba.granularity = name
+		default:
+			return nil, handlererrors.NewCommandErrorMsg(40245, "Unrecognized option to $bucketAuto: "+key)
 		}
-		if _, ok := bucketGranularitySeries[name]; !ok && name != "POWERSOF2" {
-			return nil, handlererrors.NewCommandErrorMsg(40257, "Unknown rounding granularity '"+name+"'")
-		}
-		ba.granularity = name
 	}
-
-	outputVal, err := fields.Get("output")
-	if err != nil {
+	if ba.groupBy == nil || !hasBuckets {
+		return nil, handlererrors.NewCommandErrorMsg(40246, "$bucketAuto requires 'groupBy' and 'buckets' to be specified")
+	}
+	if ba.buckets <= 0 {
+		return nil, handlererrors.NewCommandErrorMsg(40243, "The $bucketAuto 'buckets' field must be greater than 0")
+	}
+	if len(ba.output) == 0 {
 		acc, err := accumulators.NewAccumulator("$bucketAuto", "count", must.NotFail(types.NewDocument("$sum", int32(1))))
 		if err != nil {
 			return nil, err
 		}
-
 		ba.output = []groupBy{{outputField: "count", accumulator: acc}}
-
-		return ba, nil
 	}
-
-	outputDoc, ok := outputVal.(*types.Document)
-	if !ok {
-		return nil, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrFailedToParse,
-			"The $bucketAuto 'output' field must be an object, but found a non-object value.",
-			"$bucketAuto (stage)",
-		)
-	}
-
-	output, err := parseBucketOutput("$bucketAuto", outputDoc)
-	if err != nil {
-		return nil, err
-	}
-
-	ba.output = output
-
 	return ba, nil
+}
+
+func bucketAutoCount(value any) (int64, error) {
+	if !windowStatisticsNumeric(value) {
+		return 0, handlererrors.NewCommandErrorMsg(40241, "The $bucketAuto 'buckets' field must be a numeric value")
+	}
+	var count int64
+	var err error
+	if decimal, ok := value.(types.Decimal128); ok {
+		number, parseErr := operators.DecimalOperand(decimal)
+		if parseErr != nil {
+			return 0, parseErr
+		}
+		count, err = number.Int64()
+	} else {
+		count, err = handlerparams.GetWholeNumberParam(value)
+	}
+	if err != nil || count < math.MinInt32 || count > math.MaxInt32 {
+		return 0, handlererrors.NewCommandErrorMsg(40242, "The $bucketAuto 'buckets' field must be representable as a 32-bit integer")
+	}
+	return count, nil
 }
 
 // bucketValue pairs the evaluated groupBy value with its document.

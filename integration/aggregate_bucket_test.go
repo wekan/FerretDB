@@ -353,3 +353,57 @@ func TestAggregateBucketAutoBucketSizes(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateBucketAutoArguments(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertMany(ctx, []any{bson.M{"v": 1}, bson.M{"v": 2}, bson.M{"v": 3}})
+	require.NoError(t, err)
+	decimal := func(value string) primitive.Decimal128 {
+		d, err := primitive.ParseDecimal128(value)
+		require.NoError(t, err)
+		return d
+	}
+	run := func(spec any) ([]bson.M, error) {
+		t.Helper()
+		cursor, err := collection.Aggregate(ctx, bson.A{bson.M{"$bucketAuto": spec}})
+		if err != nil {
+			return nil, err
+		}
+		defer cursor.Close(ctx)
+		var rows []bson.M
+		err = cursor.All(ctx, &rows)
+		return rows, err
+	}
+	for _, spec := range []any{
+		bson.D{{"groupBy", "$v"}, {"buckets", decimal("2.00")}},
+		bson.D{{"groupBy", bson.D{{"$add", bson.A{"$v", 0}}}}, {"buckets", float64(2)}, {"output", bson.D{}}},
+	} {
+		rows, err := run(spec)
+		require.NoError(t, err)
+		require.Len(t, rows, 2)
+		require.EqualValues(t, 2, rows[0]["count"])
+		require.EqualValues(t, 1, rows[1]["count"])
+	}
+	for _, tc := range []struct {
+		spec any
+		code int32
+	}{
+		{0, 40240},
+		{bson.D{{"groupBy", "v"}, {"buckets", 2}}, 40239},
+		{bson.D{{"groupBy", bson.D{{"v", "$v"}}}, {"buckets", 2}}, 40239},
+		{bson.D{{"groupBy", "$v"}, {"buckets", "two"}}, 40241},
+		{bson.D{{"groupBy", "$v"}, {"buckets", decimal("2.01")}}, 40242},
+		{bson.D{{"groupBy", "$v"}, {"buckets", int64(1) << 31}}, 40242},
+		{bson.D{{"groupBy", "$v"}, {"buckets", decimal("NaN")}}, 40242},
+		{bson.D{{"groupBy", "$v"}, {"buckets", decimal("-1")}}, 40243},
+		{bson.D{{"groupBy", "$v"}, {"buckets", 2}, {"output", false}}, 40244},
+		{bson.D{{"groupBy", "$v"}, {"buckets", 2}, {"extra", true}}, 40245},
+		{bson.D{{"groupBy", "$v"}}, 40246},
+	} {
+		_, err := run(tc.spec)
+		var commandErr mongo.CommandError
+		require.ErrorAs(t, err, &commandErr)
+		require.Equal(t, tc.code, commandErr.Code, "%v", tc.spec)
+	}
+}

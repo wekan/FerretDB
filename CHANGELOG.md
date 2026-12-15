@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Match MongoDB `$bucketAuto` argument validation, accept whole Decimal128
+  bucket counts in range, and produce the default count for empty output.
+
 - Match MongoDB bucket sizes in `$bucketAuto` without granularity and
   compare array-valued group keys as whole BSON values.
 
