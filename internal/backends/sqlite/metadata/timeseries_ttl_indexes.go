@@ -21,6 +21,7 @@ import (
 
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/backends/sqlite/metadata/pool"
+	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
 	"github.com/FerretDB/FerretDB/internal/handler/sjson"
@@ -133,6 +134,8 @@ func validTimeSeriesTTLOperator(op string, arg any) bool {
 	switch op {
 	case "$eq", "$gt", "$gte", "$lt", "$lte":
 		return true
+	case "$geoWithin":
+		return common.ValidateGeoWithin(arg) == nil
 	case "$exists":
 		return arg == true
 	case "$in":

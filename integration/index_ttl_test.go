@@ -283,9 +283,11 @@ func TestTimeSeriesPartialTTL(t *testing.T) {
 		return db.RunCommand(ctx, bson.D{{"createIndexes", name}, {"indexes", bson.A{spec}}}).Err()
 	}
 
+	box := bson.D{{"$geoWithin", bson.D{{"$box", bson.A{bson.A{-10, -10}, bson.A{10, 10}}}}}}
 	filter := bson.D{{"$or", bson.A{
 		bson.D{{"sensor.policy", "short"}},
 		bson.D{{"sensor.policy", bson.D{{"$in", bson.A{"temporary", "ephemeral"}}}}},
+		bson.D{{"sensor.location", box}},
 	}}}
 	var cmdErr mongo.CommandError
 	for _, test := range []struct {
@@ -328,6 +330,8 @@ func TestTimeSeriesPartialTTL(t *testing.T) {
 		bson.D{{"_id", 7}, {"t", old}, {"sensor", bson.D{{"policy", "short"}}}, {"label", "expired"}},
 		bson.D{{"_id", 7}, {"t", old}, {"sensor", bson.D{{"policy", "ephemeral"}}}, {"label", "expired"}},
 		bson.D{{"_id", 7}, {"t", old}, {"sensor", bson.D{{"policy", "long"}}}, {"label", "keep"}},
+		bson.D{{"_id", 7}, {"t", old}, {"sensor", bson.D{{"location", bson.A{10, 0}}}}, {"label", "expired"}},
+		bson.D{{"_id", 7}, {"t", old}, {"sensor", bson.D{{"location", bson.A{11, 0}}}}, {"label", "keep"}},
 		bson.D{{"_id", 7}, {"t", future}, {"sensor", bson.D{{"policy", "short"}}}, {"label", "keep"}},
 	})
 	require.NoError(t, err)
@@ -339,5 +343,5 @@ func TestTimeSeriesPartialTTL(t *testing.T) {
 	require.NoError(t, err)
 	var docs []bson.D
 	require.NoError(t, remaining.All(ctx, &docs))
-	require.Len(t, docs, 2)
+	require.Len(t, docs, 3)
 }

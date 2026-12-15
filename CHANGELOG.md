@@ -6,6 +6,10 @@
 
 ### Added
 
+- **Support planar `$geoWithin` boxes in filters.** SQLite time-series
+  partial TTL indexes can use a bounding box on metadata coordinates.
+  by @xet7. Thanks to xet7.
+
 - **Enforce time-series namespace rules during SQLite renames.** Reject
   renaming a logical time-series collection or moving a collection between
   ordinary and bucket namespaces.
