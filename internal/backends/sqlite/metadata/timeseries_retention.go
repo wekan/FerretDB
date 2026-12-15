@@ -16,7 +16,6 @@ package metadata
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -176,38 +175,14 @@ func createTimeSeriesBucketIndex(ctx context.Context, tx *fsql.Tx, table string,
 	return err
 }
 
-// withTimeSeriesSettings reloads the committed options and holds the SQLite
-// writer lock while a retention operation acts on that collection.
+// withTimeSeriesSettings restricts collection metadata transactions to time-series collections.
 func (r *Registry) withTimeSeriesSettings(
 	ctx context.Context, dbName, name string, apply func(*fsql.Tx, *Collection) error,
 ) error {
-	r.rw.Lock()
-	defer r.rw.Unlock()
-
-	db := r.DatabaseGetExisting(ctx, dbName)
-	if db == nil {
-		return backends.NewError(backends.ErrorCodeCollectionDoesNotExist, nil)
-	}
-	c := &Collection{Name: name}
-	err := db.InTransaction(ctx, func(tx *fsql.Tx) error {
-		q := fmt.Sprintf("SELECT table_name, settings FROM %q WHERE name = ?", metadataTableName)
-		if err := tx.QueryRowContext(ctx, q, name).Scan(&c.TableName, &c.Settings); err != nil {
-			return err
-		}
+	return r.withCollectionSettings(ctx, dbName, name, func(tx *fsql.Tx, c *Collection) error {
 		if !c.TimeSeries() {
 			return backends.ErrTimeSeriesRequired
 		}
 		return apply(tx, c)
 	})
-	if errors.Is(err, sql.ErrNoRows) {
-		return backends.NewError(backends.ErrorCodeCollectionDoesNotExist, nil)
-	}
-	if err != nil {
-		return err
-	}
-	if r.colls[dbName] == nil {
-		r.colls[dbName] = map[string]*Collection{}
-	}
-	r.colls[dbName][name] = c
-	return nil
 }

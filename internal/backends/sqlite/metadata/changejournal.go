@@ -205,6 +205,31 @@ func installChangeTriggers(ctx context.Context, tx *fsql.Tx, source, id string, 
 	return nil
 }
 
+// SetChangeStreamImages changes the image policy atomically with journal writes.
+func (r *Registry) SetChangeStreamImages(ctx context.Context, dbName, name string, enabled bool) error {
+	return r.withCollectionSettings(ctx, dbName, name, func(tx *fsql.Tx, c *Collection) error {
+		if c.TimeSeries() {
+			return backends.ErrTimeSeriesUnsupported
+		}
+		if err := refreshLegacyImageTriggers(ctx, tx, c.TableName, c.Settings.changeJournalID(), false); err != nil {
+			return err
+		}
+		id, err := databaseJournalID(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if id != "" {
+			if err := refreshLegacyImageTriggers(ctx, tx, c.TableName, id, true); err != nil {
+				return err
+			}
+		}
+		c.Settings.ChangeStreamImages = &enabled
+		q := fmt.Sprintf("UPDATE %q SET settings = ? WHERE name = ? AND table_name = ?", metadataTableName)
+		_, err = tx.ExecContext(ctx, q, &c.Settings, c.Name, c.TableName)
+		return err
+	})
+}
+
 // refreshLegacyImageTriggers upgrades active triggers for collections with images disabled.
 func refreshLegacyImageTriggers(ctx context.Context, tx *fsql.Tx, source, id string, databaseWide bool) error {
 	triggerID := id

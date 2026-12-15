@@ -37,8 +37,13 @@ func (h *Handler) MsgCollMod(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 		return nil, err
 	}
 
-	expire, err := doc.Get("expireAfterSeconds")
+	images, _ := doc.Get("changeStreamPreAndPostImages")
+	imageSetting, err := parseChangeStreamImages("collMod", images)
 	if err != nil {
+		return nil, err
+	}
+	expire, _ := doc.Get("expireAfterSeconds")
+	if expire == nil && imageSetting == nil {
 		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrNotImplemented, "this collMod operation is not implemented yet")
 	}
 
@@ -50,16 +55,26 @@ func (h *Handler) MsgCollMod(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 	if err != nil {
 		return nil, err
 	}
-	seconds, err := parseTimeSeriesExpiration("collMod", expire, time.Now())
-	if err != nil {
-		return nil, err
+	var seconds int64
+	if imageSetting == nil {
+		seconds, err = parseTimeSeriesExpiration("collMod", expire, time.Now())
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	for _, key := range doc.Keys() {
 		switch key {
 		case "collMod", "expireAfterSeconds", "$db", "$clusterTime", "lsid", "writeConcern", "comment",
 			"apiVersion", "apiStrict", "apiDeprecationErrors":
+			if key == "expireAfterSeconds" && imageSetting != nil {
+				return nil, common.Unimplemented(doc, key)
+			}
+		case "changeStreamPreAndPostImages":
 		case "validator", "validationLevel", "validationAction":
+			if imageSetting != nil {
+				return nil, common.Unimplemented(doc, key)
+			}
 			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions,
 				fmt.Sprintf("option not supported on a time-series collection: %s", key))
 		default:
@@ -69,7 +84,13 @@ func (h *Handler) MsgCollMod(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 
 	db, err := h.b.Database(dbName)
 	if err == nil {
-		if retention, ok := db.(backends.TimeSeriesRetentionDatabase); ok {
+		if imageSetting != nil {
+			if source, ok := db.(backends.ChangeStreamImageDatabase); ok {
+				err = source.SetChangeStreamImages(connCtx, name, *imageSetting)
+			} else {
+				err = backends.ErrChangeJournalUnsupported
+			}
+		} else if retention, ok := db.(backends.TimeSeriesRetentionDatabase); ok {
 			err = retention.SetTimeSeriesRetention(connCtx, name, seconds)
 		} else {
 			err = backends.ErrTimeSeriesUnsupported
@@ -84,7 +105,9 @@ func (h *Handler) MsgCollMod(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidNamespace, fmt.Sprintf("Invalid namespace specified '%s.%s'", dbName, name))
 	case errors.Is(err, backends.ErrTimeSeriesRequired):
 		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "'expireAfterSeconds' option is only supported on collections clustered by _id")
-	case errors.Is(err, backends.ErrTimeSeriesUnsupported):
+	case imageSetting != nil && errors.Is(err, backends.ErrTimeSeriesUnsupported):
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "changeStreamPreAndPostImages is unavailable for time-series collections")
+	case errors.Is(err, backends.ErrChangeJournalUnsupported), errors.Is(err, backends.ErrTimeSeriesUnsupported):
 		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrNotImplemented, err.Error())
 	default:
 		return nil, err

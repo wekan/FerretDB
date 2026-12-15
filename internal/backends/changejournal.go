@@ -63,6 +63,23 @@ type ChangeJournalDatabase interface {
 	OpenDatabaseChangeJournal(context.Context) (ChangeJournal, error)
 }
 
+// ChangeStreamImageDatabase updates the persisted collection image policy.
+type ChangeStreamImageDatabase interface {
+	SetChangeStreamImages(ctx context.Context, name string, enabled bool) error
+}
+
+// SetChangeStreamImages delegates image policy changes when supported.
+func (dc *databaseContract) SetChangeStreamImages(ctx context.Context, name string, enabled bool) error {
+	if err := validateCollectionName(name); err != nil {
+		return err
+	}
+	db, ok := dc.db.(ChangeStreamImageDatabase)
+	if !ok {
+		return ErrChangeJournalUnsupported
+	}
+	return db.SetChangeStreamImages(ctx, name, enabled)
+}
+
 // OpenDatabaseChangeJournal delegates database-wide recording when supported.
 func (dc *databaseContract) OpenDatabaseChangeJournal(ctx context.Context) (ChangeJournal, error) {
 	db, ok := dc.db.(ChangeJournalDatabase)

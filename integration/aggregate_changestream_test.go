@@ -2133,3 +2133,71 @@ func TestAggregateChangeStreamDisabledImages(t *testing.T) {
 		require.Equal(t, bson.M{"v": int32(1)}, event["updateDescription"].(bson.M)["updatedFields"])
 	}
 }
+
+func TestAggregateChangeStreamToggleImages(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires change stream image settings")
+	}
+	ctx, items := setup.Setup(t)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	db := items.Database()
+	requireChangeStreamTopology(t, ctx, db)
+	items = db.Collection("toggle_images")
+	require.NoError(t, db.RunCommand(ctx, bson.D{
+		{"create", items.Name()},
+		{"changeStreamPreAndPostImages", bson.D{{"enabled", false}}},
+	}).Err())
+	_, err := items.InsertOne(ctx, bson.M{"_id": "item", "v": 0})
+	require.NoError(t, err)
+	pipeline := mongo.Pipeline{{{"$match", bson.M{"operationType": "update"}}}}
+	opts := options.ChangeStream().SetFullDocument(options.WhenAvailable).SetFullDocumentBeforeChange(options.WhenAvailable)
+	collection, err := items.Watch(ctx, pipeline, opts)
+	require.NoError(t, err)
+	defer collection.Close(ctx)
+	database, err := db.Watch(ctx, pipeline, opts)
+	require.NoError(t, err)
+	defer database.Close(ctx)
+
+	toggle := func(name string, enabled bool) error {
+		return db.RunCommand(ctx, bson.D{
+			{"collMod", name},
+			{"changeStreamPreAndPostImages", bson.D{{"enabled", enabled}}},
+		}).Err()
+	}
+	var commandErr mongo.CommandError
+	require.ErrorAs(t, toggle("missing_images", true), &commandErr)
+	require.EqualValues(t, 26, commandErr.Code)
+	for _, enabled := range []bool{false, true, false} {
+		require.NoError(t, toggle(items.Name(), enabled))
+		specs, err := db.ListCollectionSpecifications(ctx, bson.M{"name": items.Name()})
+		require.NoError(t, err)
+		require.Len(t, specs, 1)
+		var options bson.M
+		require.NoError(t, bson.Unmarshal(specs[0].Options, &options))
+		if enabled {
+			require.Equal(t, bson.M{"enabled": true}, options["changeStreamPreAndPostImages"])
+		} else {
+			require.NotContains(t, options, "changeStreamPreAndPostImages")
+		}
+		_, err = items.UpdateOne(ctx, bson.M{"_id": "item"}, bson.M{"$inc": bson.M{"v": 1}})
+		require.NoError(t, err)
+	}
+	for _, stream := range []*mongo.ChangeStream{collection, database} {
+		for _, v := range []int32{1, 2, 3} {
+			require.True(t, stream.Next(ctx), "%v", stream.Err())
+			var event bson.M
+			require.NoError(t, stream.Decode(&event))
+			require.Contains(t, event, "fullDocument")
+			require.Contains(t, event, "fullDocumentBeforeChange")
+			if v == 2 {
+				require.Equal(t, bson.M{"_id": "item", "v": int32(1)}, event["fullDocumentBeforeChange"])
+				require.Equal(t, bson.M{"_id": "item", "v": int32(2)}, event["fullDocument"])
+			} else {
+				require.Nil(t, event["fullDocumentBeforeChange"])
+				require.Nil(t, event["fullDocument"])
+			}
+		}
+	}
+}

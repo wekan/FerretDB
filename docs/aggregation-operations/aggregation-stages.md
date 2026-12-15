@@ -456,7 +456,16 @@ or `{ enabled: false }`. `listCollections` exposes the option when enabled.
 On SQLite and PostgreSQL, writes made with the setting explicitly disabled
 have no images for `whenAvailable` and `required`. Optional images return
 `null`, while required images close the stream with `NoMatchingDocument`.
-MongoDB-compatible defaults and `collMod` support are pending.
+Use `collMod` to change the setting for future writes. Replayed events use
+the setting captured when the write committed. MongoDB-compatible defaults
+and expanded `modify` events for the option change are pending.
+
+```javascript
+db.runCommand({
+  collMod: "items",
+  changeStreamPreAndPostImages: { enabled: true }
+})
+```
 `resumeAfter` and `startAfter` both resume after a token from the same
 collection incarnation. `startAtOperationTime` selects events at or after
 a timestamp, such as a prior event's `clusterTime`. Use one starting option

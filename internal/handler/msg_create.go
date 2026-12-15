@@ -61,7 +61,7 @@ func (h *Handler) MsgCreate(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 	}
 
 	images, _ := document.Get("changeStreamPreAndPostImages")
-	imageSetting, err := parseCreateChangeStreamImages(images)
+	imageSetting, err := parseChangeStreamImages("create", images)
 	if err != nil {
 		return nil, err
 	}
@@ -218,12 +218,12 @@ func parseCappedSize(value any) (int64, error) {
 	}
 }
 
-// parseCreateChangeStreamImages reads the optional collection image setting.
-func parseCreateChangeStreamImages(value any) (*bool, error) {
+// parseChangeStreamImages reads the optional collection image setting.
+func parseChangeStreamImages(command string, value any) (*bool, error) {
 	if _, isNull := value.(types.NullType); value == nil || isNull {
 		return nil, nil
 	}
-	const field = "create.changeStreamPreAndPostImages"
+	field := command + ".changeStreamPreAndPostImages"
 	spec, ok := value.(*types.Document)
 	if !ok {
 		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrTypeMismatch, field+" must be an object")

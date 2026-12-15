@@ -117,6 +117,11 @@ func (db *database) ListCollections(ctx context.Context, params *backends.ListCo
 // SupportsTimeSeries reports whether the database can create time-series collections.
 func (db *database) SupportsTimeSeries() bool { return true }
 
+// SetChangeStreamImages persists the collection image policy.
+func (db *database) SetChangeStreamImages(ctx context.Context, name string, enabled bool) error {
+	return db.r.SetChangeStreamImages(ctx, db.name, name, enabled)
+}
+
 // CreateCollection implements backends.Database interface.
 func (db *database) CreateCollection(ctx context.Context, params *backends.CreateCollectionParams) error {
 	create := &metadata.CollectionCreateParams{

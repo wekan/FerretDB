@@ -182,6 +182,62 @@ END;
 	return "CREATE OR REPLACE FUNCTION " + j.table + "() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog AS " + quoteString(body)
 }
 
+// SetChangeStreamImages serializes changes to image policy with collection writes.
+func (r *Registry) SetChangeStreamImages(ctx context.Context, dbName, name string, enabled bool) error {
+	p, err := r.getPool(ctx)
+	if err != nil {
+		return err
+	}
+	if r.YugabyteDB() {
+		return backends.ErrChangeJournalUnsupported
+	}
+	r.rw.Lock()
+	defer r.rw.Unlock()
+	c := r.collectionGet(dbName, name)
+	if c == nil {
+		return backends.NewError(backends.ErrorCodeCollectionDoesNotExist, nil)
+	}
+	err = pool.InTransaction(ctx, p, func(tx pgx.Tx) error {
+		if err := lockDatabaseJournalDDL(ctx, tx, dbName); err != nil {
+			return err
+		}
+		if err := readCollectionInTransaction(ctx, tx, dbName, c); err != nil {
+			return err
+		}
+		table := pgx.Identifier{dbName, c.TableName}.Sanitize()
+		if _, err := tx.Exec(ctx, "LOCK TABLE "+table+" IN SHARE ROW EXCLUSIVE MODE"); err != nil {
+			return err
+		}
+		collectionJournal := &changeJournal{dbName: dbName, table: changeJournalName(dbName, c.changeJournalID())}
+		if err := collectionJournal.refreshImageTriggerFunction(ctx, tx); err != nil {
+			return err
+		}
+		id, err := databaseJournalID(ctx, tx, dbName)
+		if err != nil {
+			return err
+		}
+		if id != "" {
+			journal := &changeJournal{dbName: dbName, table: changeJournalName(dbName, id), databaseWide: true}
+			if err := journal.refreshImageTriggerFunction(ctx, tx); err != nil {
+				return err
+			}
+		}
+		c.ChangeStreamImages = &enabled
+		q := fmt.Sprintf("UPDATE %[1]s SET %[2]s = $1 WHERE %[2]s->>'table' = $2",
+			pgx.Identifier{dbName, metadataTableName}.Sanitize(), DefaultColumn)
+		_, err = tx.Exec(ctx, q, c, c.TableName)
+		return err
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return backends.NewError(backends.ErrorCodeCollectionDoesNotExist, nil)
+	}
+	if err != nil {
+		return err
+	}
+	r.colls[dbName][name] = c
+	return nil
+}
+
 // refreshImageTriggerFunction upgrades an existing journal without changing its history.
 func (j *changeJournal) refreshImageTriggerFunction(ctx context.Context, tx pgx.Tx) error {
 	var legacy bool

@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Support toggling `changeStreamPreAndPostImages` with `collMod` on SQLite
+  and PostgreSQL. Replayed events retain the image setting from their write.
+
 - Honor explicitly disabled change-stream images in PostgreSQL collection and
   database watches, including journals created before the setting was enforced.
 

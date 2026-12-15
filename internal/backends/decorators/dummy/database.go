@@ -78,6 +78,15 @@ var (
 	_ backends.Database = (*database)(nil)
 )
 
+// SetChangeStreamImages delegates the collection image policy change.
+func (db *database) SetChangeStreamImages(ctx context.Context, name string, enabled bool) error {
+	wrapped, ok := db.origDB.(backends.ChangeStreamImageDatabase)
+	if !ok {
+		return backends.ErrChangeJournalUnsupported
+	}
+	return wrapped.SetChangeStreamImages(ctx, name, enabled)
+}
+
 // SetTimeSeriesRetention delegates the time-series collection option change.
 func (db *database) SetTimeSeriesRetention(ctx context.Context, name string, seconds int64) error {
 	wrapped, ok := db.db.(backends.TimeSeriesRetentionDatabase)
