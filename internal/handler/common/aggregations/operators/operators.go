@@ -332,7 +332,6 @@ var unsupportedOperators = map[string]struct{}{
 	"$linearFill":     {},
 	"$locf":           {},
 	"$rank":           {},
-	"$sampleRate":     {},
 	"$shift":          {},
 	"$toDecimal":      {},
 	// please keep sorted alphabetically

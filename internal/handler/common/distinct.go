@@ -84,6 +84,10 @@ func GetDistinctParams(document *types.Document, l *slog.Logger) (*DistinctParam
 		)
 	}
 
+	if err := ValidateSampleRate(dp.Filter); err != nil {
+		return nil, err
+	}
+
 	return &dp, nil
 }
 

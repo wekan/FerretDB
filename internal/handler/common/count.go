@@ -56,5 +56,9 @@ func GetCountParams(document *types.Document, l *slog.Logger) (*CountParams, err
 		return nil, err
 	}
 
+	if err := ValidateSampleRate(count.Filter); err != nil {
+		return nil, err
+	}
+
 	return &count, nil
 }

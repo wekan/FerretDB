@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Sample documents with `$sampleRate`.** Use a probability between zero
+  and one in query filters and aggregation `$match` stages. A rate of zero
+  matches no documents, and one matches every eligible document.
+  by @xet7. Thanks to xet7.
+
 - **Support PCRE inline regex comments and option resets.** Query filters
   and aggregation regex expressions accept `(?# ... )` comments and
   `(?^)` resets, including scoped resets that re-enable selected options.

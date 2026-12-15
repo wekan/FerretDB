@@ -142,6 +142,11 @@ and `$$CURRENT`. Use command-level `let` for constant expressions and the
 Reference a variable as `$$name` in the pipeline or inside a selector's
 `$expr`.
 
+### Random sampling predicate
+
+Use `$sampleRate` in a query filter or aggregation `$match` stage to select
+each eligible document with a numeric probability between 0 and 1, inclusive.
+
 ### Projection Operators
 
 The following operators are available in the `find` command `projection` argument.
@@ -519,7 +524,6 @@ Related [issue](https://github.com/FerretDB/FerretDB/issues/1917).
 | `$reverseArray`           | ✅     | Supported |
 | `$round`                  | ✅     | Supported |
 | `$rtrim`                  | ✅     | Supported |
-| `$sampleRate`             | ❌     | Not implemented |
 | `$second`                 | ✅     | Supported |
 | `$setDifference`          | ✅     | Supported |
 | `$setEquals`              | ✅     | Supported |

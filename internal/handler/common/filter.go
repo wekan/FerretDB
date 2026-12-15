@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/rand"
 	"slices"
 	"strconv"
 	"strings"
@@ -308,6 +309,13 @@ func filterOperator(doc *types.Document, operator string, filterValue any) (bool
 
 	case "$comment":
 		return true, nil
+
+	case "$sampleRate":
+		rate, err := parseSampleRate(filterValue)
+		if err != nil {
+			return false, err
+		}
+		return rate == 1 || rate != 0 && rand.Float64() < rate, nil
 
 	case "$expr":
 		return filterExprOperator(doc, must.NotFail(types.NewDocument(operator, filterValue)))
@@ -1923,7 +1931,7 @@ func firstElemMatch(arr *types.Array, expr *types.Document, filterKey, filterSuf
 func checkElemMatchScope(expr *types.Document) error {
 	for _, key := range expr.Keys() {
 		switch key {
-		case "$text", "$where", "$expr":
+		case "$text", "$where", "$expr", "$sampleRate":
 			return handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue,
 				fmt.Sprintf("%s can only be applied to the top-level document", key), "$elemMatch")
 		case "$and", "$or", "$nor":

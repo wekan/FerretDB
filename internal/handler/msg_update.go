@@ -52,6 +52,10 @@ func (h *Handler) MsgUpdate(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 	}
 	for i := range params.Updates {
 		update := &params.Updates[i]
+		if err := common.ValidateSampleRate(update.Filter); err != nil {
+			return nil, err
+		}
+
 		spec, _ := update.UpdateValue.(*types.Array)
 		bindings, query, err := bindUpdateVariables("update", spec, vars, update.C, update.Filter)
 		if err != nil {
