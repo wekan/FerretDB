@@ -678,6 +678,13 @@ func (c *collection) CountAll(ctx context.Context, params *backends.CountAllPara
 		return nil, lazyerrors.Error(err)
 	}
 	if meta == nil {
+		if source, ok := strings.CutPrefix(c.name, "system.buckets."); ok && source != "" {
+			count, err := c.r.CountTimeSeriesBuckets(ctx, c.dbName, source)
+			if err != nil {
+				return nil, lazyerrors.Error(err)
+			}
+			return &backends.CountAllResult{Count: count}, nil
+		}
 		return new(backends.CountAllResult), nil
 	}
 

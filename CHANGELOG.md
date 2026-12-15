@@ -6,6 +6,10 @@
 
 ### Fixed
 
+- **Count documents in SQLite time-series bucket namespaces.** Whole-namespace
+  counts now read the bucket catalog and agree with `find()`.
+  by @xet7. Thanks to xet7.
+
 - **Count time-series metadata once per SQLite bucket.** Repeated metadata no
   longer causes early size rollover. Existing bucket summaries upgrade on
   the next insert or retention pass without changing bucket membership.

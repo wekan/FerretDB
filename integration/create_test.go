@@ -478,6 +478,22 @@ func TestReadTimeSeriesBucketNamespace(t *testing.T) {
 	require.NoError(t, cursor.All(ctx, &snapshots))
 	require.Len(t, snapshots, 2)
 
+	total, err := buckets.CountDocuments(ctx, bson.D{})
+	require.NoError(t, err)
+	require.EqualValues(t, 2, total)
+	filtered, err := buckets.CountDocuments(ctx, filter)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, filtered)
+	skipped, err := buckets.CountDocuments(ctx, bson.D{}, options.Count().SetSkip(2))
+	require.NoError(t, err)
+	require.Zero(t, skipped)
+	estimated, err := buckets.EstimatedDocumentCount(ctx)
+	require.NoError(t, err)
+	require.EqualValues(t, 2, estimated)
+	measurements, err := collection.CountDocuments(ctx, bson.D{})
+	require.NoError(t, err)
+	require.EqualValues(t, 3, measurements)
+
 	if setup.IsSQLite(t) {
 		data := bucket.Lookup("data").Document()
 		require.EqualValues(t, 11, data.Lookup("value", "0").AsInt64())
@@ -491,10 +507,16 @@ func TestReadTimeSeriesBucketNamespace(t *testing.T) {
 	require.NoError(t, err)
 	require.ErrorIs(t, buckets.FindOne(ctx, filter).Err(), mongo.ErrNoDocuments)
 	require.NoError(t, buckets.FindOne(ctx, bson.D{{"meta", "B"}}).Err())
+	total, err = buckets.CountDocuments(ctx, bson.D{})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, total)
 	require.NoError(t, collection.Drop(ctx))
 	names, err = db.ListCollectionNames(ctx, bson.D{{"name", buckets.Name()}})
 	require.NoError(t, err)
 	require.Empty(t, names)
+	total, err = buckets.CountDocuments(ctx, bson.D{})
+	require.NoError(t, err)
+	require.Zero(t, total)
 
 }
 

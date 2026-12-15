@@ -113,6 +113,36 @@ func ensureTimeSeriesBucketCatalog(ctx context.Context, tx *fsql.Tx, table strin
 func (r *Registry) TimeSeriesBucketRows(
 	ctx context.Context, dbName, name string,
 ) (*fsql.Rows, *Collection, error) {
+	db, c, err := r.timeSeriesBucketSource(ctx, dbName, name)
+	if err != nil || c == nil {
+		return nil, nil, err
+	}
+
+	q := fmt.Sprintf(`SELECT c.id, c.start, m.%[1]s FROM %[2]s AS c
+		JOIN %[3]s AS m ON m.%[4]s = c.id ORDER BY c.id, m.%[5]s`,
+		DefaultColumn, timeSeriesBucketCatalog(c.TableName), journalIdentifier(c.TableName), timeSeriesBucketID, RecordIDColumn)
+	rows, err := db.QueryContext(ctx, q)
+	if err != nil {
+		return nil, nil, err
+	}
+	return rows, c, nil
+}
+
+// CountTimeSeriesBuckets counts the assigned buckets in the logical
+// collection's bucket namespace without decoding measurements.
+func (r *Registry) CountTimeSeriesBuckets(ctx context.Context, dbName, name string) (int64, error) {
+	db, c, err := r.timeSeriesBucketSource(ctx, dbName, name)
+	if err != nil || c == nil {
+		return 0, err
+	}
+	var count int64
+	err = db.QueryRowContext(ctx, "SELECT count(*) FROM "+timeSeriesBucketCatalog(c.TableName)).Scan(&count)
+	return count, err
+}
+
+// timeSeriesBucketSource resolves the virtual bucket namespace and upgrades
+// older collections that have no catalog yet.
+func (r *Registry) timeSeriesBucketSource(ctx context.Context, dbName, name string) (*fsql.DB, *Collection, error) {
 	c, err := r.CollectionGet(ctx, dbName, name)
 	if err != nil || c == nil || !c.TimeSeries() {
 		return nil, nil, err
@@ -123,7 +153,6 @@ func (r *Registry) TimeSeriesBucketRows(
 		return nil, nil, nil
 	}
 
-	// Upgrade older collections that have no catalog yet.
 	var installed bool
 	if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name = ? AND type = 'trigger')",
 		c.TableName+"__ferretdb_bucket_catalog_assign").Scan(&installed); err != nil {
@@ -142,12 +171,5 @@ func (r *Registry) TimeSeriesBucketRows(
 		}
 	}
 
-	q := fmt.Sprintf(`SELECT c.id, c.start, m.%[1]s FROM %[2]s AS c
-		JOIN %[3]s AS m ON m.%[4]s = c.id ORDER BY c.id, m.%[5]s`,
-		DefaultColumn, timeSeriesBucketCatalog(c.TableName), journalIdentifier(c.TableName), timeSeriesBucketID, RecordIDColumn)
-	rows, err := db.QueryContext(ctx, q)
-	if err != nil {
-		return nil, nil, err
-	}
-	return rows, c, nil
+	return db, c, nil
 }
