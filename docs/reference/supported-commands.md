@@ -483,7 +483,7 @@ before any document matches.
 | `$in`                     | ✅     | Supported |
 | `$indexOfArray`           | ✅     | Supported |
 | `$indexOfBytes`           | ✅     | Returns the first byte offset. The full match must fit in the requested byte range. Bounds must be nonnegative integral 32-bit values. |
-| `$indexOfCP`              | ✅     | Returns the first code-point offset. The exclusive end bound limits where a match may start. Bounds must be nonnegative integral 32-bit values. |
+| `$indexOfCP`              | ✅     | Returns the first code-point offset. The exclusive end bound limits where a match may start. Bounds must be nonnegative integral 32-bit values. Returns error 40095 for a continuation byte at an input code-point boundary. |
 | `$integral`               | ✅️     | In `$setWindowFields` |
 | `$isArray`                | ✅     | Supported |
 | `$isNumber`               | ✅     | Supported |
@@ -553,10 +553,10 @@ before any document matches.
 | `$stdDevSamp`             | ✅     | Supports a single array expression or a list of scalar expressions. Nonnumeric values are ignored. Windows containing NaN or infinity return null. |
 | `$strcasecmp`             | ✅     | Supported |
 | `$strLenBytes`            | ✅     | Constant operands are evaluated before reading documents. |
-| `$strLenCP`               | ✅     | Constant operands are evaluated before reading documents. |
+| `$strLenCP`               | ✅     | Constant operands are evaluated before reading documents. Counts non-continuation bytes, including when a string contains malformed UTF-8. |
 | `$substr`                 | ✅     | Supported |
 | `$substrBytes`            | ✅     | Supported |
-| `$substrCP`               | ✅     | Supported |
+| `$substrCP`               | ✅     | Preserves the original bytes and checks each code-point boundary it traverses for unexpected continuation bytes and invalid lead-byte widths. |
 | `$subtract` (arithmetic)  | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1453) |
 | `$subtract` (date)        | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1460) |
 | `$sum` (accumulator)      | ✅️    |                                                           |

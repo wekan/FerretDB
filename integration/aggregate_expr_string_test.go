@@ -413,3 +413,46 @@ func TestAggregateStringSearchBounds(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateCodePointMalformedUTF8(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.D{{"_id", 1}})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name, operator string
+		args           any
+		want           any
+		code           int32
+	}{
+		{"lengthIgnoresContinuation", "$strLenCP", "a\x80b", int32(2), 0},
+		{"searchChecksTrailingContinuation", "$indexOfCP", bson.A{"a\x80", "a"}, nil, 40095},
+		{"searchSkipsByLeadByte", "$indexOfCP", bson.A{"\xc3ab", "b"}, int32(1), 0},
+		{"substringPreservesBytes", "$substrCP", bson.A{"\xc3ab", 0, 1}, "\xc3a", 0},
+		{"substringKeepsTruncatedPoint", "$substrCP", bson.A{"\xc3", 0, 1}, "\xc3", 0},
+		{"substringIgnoresUnscannedBytes", "$substrCP", bson.A{"a\x80", 0, 1}, "a", 0},
+		{"substringContinuationBeforeStart", "$substrCP", bson.A{"\x80a", 1, 0}, nil, 34456},
+		{"substringInvalidWidthBeforeStart", "$substrCP", bson.A{"\xf8a", 1, 0}, nil, 34457},
+		{"substringContinuationInRange", "$substrCP", bson.A{"a\x80", 0, 2}, nil, 34458},
+		{"substringInvalidWidthInRange", "$substrCP", bson.A{"\xf8a", 0, 1}, nil, 34459},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cursor, err := collection.Aggregate(ctx, bson.A{
+				bson.D{{"$project", bson.D{{"_id", false}, {"result", bson.D{{tc.operator, tc.args}}}}}},
+			})
+			var rows []bson.D
+			if err == nil {
+				err = cursor.All(ctx, &rows)
+			}
+			if tc.code != 0 {
+				var commandErr mongo.CommandError
+				require.ErrorAs(t, err, &commandErr)
+				require.Equal(t, tc.code, commandErr.Code)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, []bson.D{{{"result", tc.want}}}, rows)
+		})
+	}
+}

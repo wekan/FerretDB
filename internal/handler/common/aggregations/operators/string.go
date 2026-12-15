@@ -17,10 +17,10 @@ package operators
 import (
 	"fmt"
 	"math"
+	"math/bits"
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
@@ -239,7 +239,13 @@ func (o *strLen) Process(doc *types.Document) (any, error) {
 		return int32(len(s)), nil
 	}
 
-	return int32(utf8.RuneCountInString(s)), nil
+	count := 0
+	for i := 0; i < len(s); i++ {
+		if !isUTF8Continuation(s[i]) {
+			count++
+		}
+	}
+	return aggregationIndex(count), nil
 }
 
 // strcasecmp represents `$strcasecmp` operator.
@@ -375,7 +381,7 @@ func (o *substr) Process(doc *types.Document) (any, error) {
 	}
 
 	if o.codePoints {
-		return substrRunes(s, start, length), nil
+		return substrCodePoints(s, start, length)
 	}
 
 	return substrBytes(s, start, length), nil
@@ -428,30 +434,53 @@ func substrBytes(s string, start, length int64) string {
 	return s[startInt:end]
 }
 
-// substrRunes returns the code-point-offset substring of s starting at start
-// with the given length; a negative length means the rest of the string.
-func substrRunes(s string, start, length int64) string {
-	runes := []rune(s)
+// isUTF8Continuation reports whether b begins with the UTF-8 continuation prefix.
+func isUTF8Continuation(b byte) bool {
+	return b&0xc0 == 0x80
+}
 
-	if start >= int64(len(runes)) {
-		return ""
-	}
+// utf8ByteWidth uses the leading byte alone, as MongoDB's code-point
+// expressions do. Its callers check for unexpected continuation bytes.
+func utf8ByteWidth(b byte) int {
+	return max(1, bits.LeadingZeros8(^b))
+}
 
-	end := len(runes)
-	startInt, err := strconv.Atoi(strconv.FormatInt(start, 10))
-	if err != nil {
-		return ""
-	}
-	if length >= 0 && length < int64(end-startInt) {
-		lengthInt, convErr := strconv.Atoi(strconv.FormatInt(length, 10))
-		if convErr != nil {
-			return string(runes[startInt:])
+func substrCodePoints(s string, start, length int64) (string, error) {
+	offset := 0
+	for i := int64(0); i < start; i++ {
+		if offset >= len(s) {
+			return "", nil
 		}
-
-		end = startInt + lengthInt
+		width, err := substrCodePointWidth(s[offset], 34456, 34457)
+		if err != nil {
+			return "", err
+		}
+		offset += width
+	}
+	if offset > len(s) {
+		return "", handlererrors.NewCommandErrorMsg(34456, "$substrCP: invalid UTF-8 string")
 	}
 
-	return string(runes[startInt:end])
+	end := offset
+	for i := int64(0); (length < 0 || i < length) && end < len(s); i++ {
+		width, err := substrCodePointWidth(s[end], 34458, 34459)
+		if err != nil {
+			return "", err
+		}
+		end += width
+	}
+	return s[offset:min(end, len(s))], nil
+}
+
+func substrCodePointWidth(b byte, continuation, invalidWidth handlererrors.ErrorCode) (int, error) {
+	if isUTF8Continuation(b) {
+		return 0, handlererrors.NewCommandErrorMsg(continuation, "$substrCP: invalid UTF-8 string")
+	}
+	width := utf8ByteWidth(b)
+	if width > 4 {
+		return 0, handlererrors.NewCommandErrorMsg(invalidWidth, "$substrCP: invalid UTF-8 string")
+	}
+	return width, nil
 }
 
 // split represents `$split` operator.
@@ -704,38 +733,54 @@ func (o *indexOf) Process(doc *types.Document) (any, error) {
 			return nil, err
 		}
 	}
-	if len(o.args) > 3 {
-		end, err = indexOfBound(o.args[3], doc, o.name, "ending index")
-		if err != nil {
-			return nil, err
-		}
-		end = min(end, len(input))
+	if o.codePoints {
+		return o.indexCodePoints(doc, input, token, start)
 	}
-
-	if start > end {
-		return int32(-1), nil
+	end, err = o.searchEnd(doc, end)
+	if err != nil {
+		return nil, err
 	}
-	if !o.codePoints {
+	if start <= end {
 		if index := strings.Index(input[start:end], token); index >= 0 {
 			return aggregationIndex(start + index), nil
 		}
-		return int32(-1), nil
 	}
+	return int32(-1), nil
+}
 
-	if input == "" && token == "" {
+func (o *indexOf) searchEnd(doc *types.Document, limit int) (int, error) {
+	if len(o.args) == 4 {
+		end, err := indexOfBound(o.args[3], doc, o.name, "ending index")
+		return min(end, limit), err
+	}
+	return limit, nil
+}
+
+func (o *indexOf) indexCodePoints(doc *types.Document, input, token string, start int) (any, error) {
+	count, startByte := 0, 0
+	for offset := 0; offset < len(input); offset += utf8ByteWidth(input[offset]) {
+		if isUTF8Continuation(input[offset]) {
+			return nil, handlererrors.NewCommandErrorMsg(40095, "$indexOfCP found bad UTF-8 in the input")
+		}
+		if count == start {
+			startByte = offset
+		}
+		count++
+	}
+	end, err := o.searchEnd(doc, count)
+	if err != nil {
+		return nil, err
+	}
+	if input == "" && token == "" && start == 0 {
 		return int32(0), nil
 	}
-	// The code-point end bound restricts the start of a match. The
-	// search token itself may extend beyond that bound.
-	index := 0
-	for offset := range input {
-		if index >= end {
-			break
-		}
-		if index >= start && strings.HasPrefix(input[offset:], token) {
+	// The bound applies to where the match starts, even if the token extends past it.
+	offset := startByte
+	for index := start; index < end; index++ {
+		if strings.HasPrefix(input[offset:], token) {
 			return aggregationIndex(index), nil
 		}
-		index++
+		offset += utf8ByteWidth(input[offset])
 	}
 	return int32(-1), nil
 }

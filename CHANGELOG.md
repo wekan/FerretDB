@@ -6,6 +6,12 @@
 
 ### Fixed
 
+- **Match MongoDB 8.0 code-point operations on malformed UTF-8.**
+  `$strLenCP` counts non-continuation bytes, `$indexOfCP` checks the
+  full input for unexpected continuation bytes, and `$substrCP` preserves
+  the original bytes and validates the boundaries it traverses.
+  by @xet7. Thanks to xet7.
+
 - **Match MongoDB 8.0 string search bounds.** `$indexOfBytes` and
   `$indexOfCP` validate search operands and bounds with the MongoDB error
   codes. Preserve the different end-bound rules for bytes and code points.
