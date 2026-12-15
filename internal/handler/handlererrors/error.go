@@ -248,6 +248,30 @@ const (
 	// ErrSortDuplicatePath indicates a repeated sort path.
 	ErrSortDuplicatePath = ErrorCode(7472500) // Location7472500
 
+	// Array ranking expression parser and runtime errors.
+	ErrArrayTopSpecType          = ErrorCode(7212113) // Location7212113
+	ErrArrayTopUnknownOption     = ErrorCode(7212114) // Location7212114
+	ErrArrayTopMissingInput      = ErrorCode(7212115) // Location7212115
+	ErrArrayTopInputType         = ErrorCode(721213)  // Location721213
+	ErrArrayBottomSpecType       = ErrorCode(7212122) // Location7212122
+	ErrArrayBottomUnknownOption  = ErrorCode(7212123) // Location7212123
+	ErrArrayBottomMissingInput   = ErrorCode(7212124) // Location7212124
+	ErrArrayBottomInputType      = ErrorCode(721217)  // Location721217
+	ErrArrayTopNSpecType         = ErrorCode(721218)  // Location721218
+	ErrArrayTopNUnknownOption    = ErrorCode(721219)  // Location721219
+	ErrArrayTopNMissingInput     = ErrorCode(7212111) // Location7212111
+	ErrArrayTopNMissingCount     = ErrorCode(7212110) // Location7212110
+	ErrArrayTopNInputType        = ErrorCode(721211)  // Location721211
+	ErrArrayTopNCountType        = ErrorCode(721210)  // Location721210
+	ErrArrayTopNNegativeCount    = ErrorCode(721212)  // Location721212
+	ErrArrayBottomNSpecType      = ErrorCode(7212117) // Location7212117
+	ErrArrayBottomNUnknownOption = ErrorCode(7212118) // Location7212118
+	ErrArrayBottomNMissingInput  = ErrorCode(7212120) // Location7212120
+	ErrArrayBottomNMissingCount  = ErrorCode(7212119) // Location7212119
+	ErrArrayBottomNInputType     = ErrorCode(721215)  // Location721215
+	ErrArrayBottomNCountType     = ErrorCode(721214)  // Location721214
+	ErrArrayBottomNNegativeCount = ErrorCode(721216)  // Location721216
+
 	// ErrSortArraySpecType indicates a non-object specification in $sortArray.
 	ErrSortArraySpecType = ErrorCode(2942500) // Location2942500
 

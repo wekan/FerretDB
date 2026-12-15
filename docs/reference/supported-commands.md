@@ -432,8 +432,8 @@ before any document matches.
 | `$atanh`                  | ✅     | Computes the inverse hyperbolic tangent for inputs from -1 through 1. The endpoints return signed infinities. Decimal128 inputs return Decimal128. The last digit can differ from MongoDB. |
 | `$avg`                    | ✅     | Averages numeric values with compensated summation and returns null when none are numeric. Returns Decimal128 when any numeric operand is Decimal128. |
 | `$binarySize`             | ✅     | Supported |
-| `$bottom`                 | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1467) |
-| `$bottomN`                | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1467) |
+| `$bottom` | ✅ | Returns the last array element in sort order. Defaults to ascending whole-value comparison. |
+| `$bottomN` | ✅ | Returns the last N array elements in sort order. Supports integral Decimal128 counts. |
 | `$bitAnd`                  | ✅     | BSON int and long operands |
 | `$bitNot`                  | ✅     | BSON int and long operands |
 | `$bitOr`                   | ✅     | BSON int and long operands |
@@ -573,8 +573,8 @@ before any document matches.
 | `$toLong`                 | ✅     | Also decodes little-endian BSON binary values of 1, 2, 4, or 8 bytes. |
 | `$toLower`                | ✅     | Coerces supported operands to strings and converts ASCII letters to lowercase. Other bytes are preserved. |
 | `$toObjectId`             | ✅     | Supported |
-| `$top`                    | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1467) |
-| `$topN`                   | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1467) |
+| `$top` | ✅ | Returns the first array element in sort order. Defaults to ascending whole-value comparison. |
+| `$topN` | ✅ | Returns the first N array elements in sort order. Supports integral Decimal128 counts. |
 | `$toString`               | ✅     | Formats 16-byte subtype 4 UUIDs as UUID strings. Other binary values use Base64. Converts Decimal128 to decimal text, arrays and documents to compact JSON-style text, and regular expressions and timestamps to their display forms. Document field names are copied verbatim. |
 | `$toUpper`                | ✅     | Coerces supported operands to strings and converts ASCII letters to uppercase. Other bytes are preserved. |
 | `$toUUID`                 | ✅     | Converts a hyphenated UUID string to BSON binary subtype 4. Binary input keeps its bytes and uses subtype 4, following MongoDB 8.0. Null and missing return null. |

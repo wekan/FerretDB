@@ -16,7 +16,6 @@ package operators
 
 import (
 	"errors"
-	"fmt"
 	"sort"
 	"strconv"
 	"strings"
@@ -33,8 +32,34 @@ import (
 type sortArray struct {
 	input   any
 	pattern any
-	fields  []fieldSort
-	order   types.SortType
+	sort    arraySortPattern
+}
+
+type arraySortPattern struct {
+	fields            []fieldSort
+	order             types.SortType
+	literalDottedKeys bool
+}
+
+func parseArraySortPattern(value any) (arraySortPattern, error) {
+	if fields, ok := value.(*types.Document); ok {
+		parsed, err := parseArraySortFields(fields)
+		return arraySortPattern{fields: parsed, literalDottedKeys: true}, err
+	}
+	order, numeric := arraySortDirection(value)
+	if !numeric {
+		return arraySortPattern{}, handlererrors.NewCommandErrorMsg(handlererrors.ErrSortArrayPatternType,
+			"The $sort is invalid: use 1/-1 to sort the whole element, or {field:1/-1} to sort embedded fields")
+	}
+	switch order {
+	case 1:
+		return arraySortPattern{order: types.Ascending}, nil
+	case -1:
+		return arraySortPattern{order: types.Descending}, nil
+	default:
+		return arraySortPattern{}, handlererrors.NewCommandErrorMsg(handlererrors.ErrSortArrayDirection,
+			"The $sort element value must be either 1 or -1")
+	}
 }
 
 // newSortArray parses a literal sort pattern and the input expression.
@@ -58,24 +83,9 @@ func newSortArray(args ...any) (Operator, error) {
 			o.input = value
 		case "sortBy":
 			o.pattern = value
-			if fields, ok := value.(*types.Document); ok {
-				o.fields, err = parseArraySortFields("$sortArray", fields)
-				if err != nil {
-					return nil, err
-				}
-			} else {
-				order, numeric := arraySortDirection(value)
-				if !numeric {
-					return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrSortArrayPatternType,
-						"The $sort is invalid: use 1/-1 to sort the whole element, or {field:1/-1} to sort embedded fields")
-				}
-				if order != -1 && order != 1 {
-					return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrSortArrayDirection, "The $sort element value must be either 1 or -1")
-				}
-				o.order = types.Ascending
-				if order == -1 {
-					o.order = types.Descending
-				}
+			o.sort, err = parseArraySortPattern(value)
+			if err != nil {
+				return nil, err
 			}
 		default:
 			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrSortArrayUnknownOption, "$sortArray found an unknown argument: "+name)
@@ -153,13 +163,7 @@ func (o *sortArray) Process(doc *types.Document) (any, error) {
 		elems = append(elems, elem)
 	}
 
-	if o.fields != nil {
-		sortByFields(elems, o.fields)
-	} else {
-		sort.SliceStable(elems, func(i, j int) bool {
-			return compareArraySortValues(elems[i], elems[j], o.order) == types.Less
-		})
-	}
+	sort.SliceStable(elems, func(i, j int) bool { return o.sort.compare(elems[i], elems[j]) == types.Less })
 
 	res := types.MakeArray(len(elems))
 	res.Append(elems...)
@@ -170,14 +174,13 @@ func (o *sortArray) Process(doc *types.Document) (any, error) {
 // fieldSort holds a resolved field path and its sort order.
 type fieldSort struct {
 	key   string
-	path  types.Path
 	order types.SortType
 }
 
 // parseArraySortFields resolves the field and direction pairs used for array sorting.
-func parseArraySortFields(name string, sortBy *types.Document) ([]fieldSort, error) {
-	if name == "$sortArray" && sortBy.Len() == 0 {
-		return nil, arraySortPatternError(name, "The sort pattern is empty when it should be a set of fields.")
+func parseArraySortFields(sortBy *types.Document) ([]fieldSort, error) {
+	if sortBy.Len() == 0 {
+		return nil, arraySortPatternError("The sort pattern is empty when it should be a set of fields.")
 	}
 	fields := make([]fieldSort, 0, sortBy.Len())
 
@@ -195,28 +198,15 @@ func parseArraySortFields(name string, sortBy *types.Document) ([]fieldSort, err
 		}
 
 		n, numeric := arraySortDirection(value)
-		if name != "$sortArray" {
-			whole, err := handlerparams.GetWholeNumberParam(value)
-			n, numeric = float64(whole), err == nil
-		}
 		if !numeric || (n != 1 && n != -1) {
-			message := "The sort element value must be either 1 or -1"
-			if name != "$sortArray" {
-				message = "The $sort element value must be either 1 or -1"
-			}
-			return nil, arraySortPatternError(name, message)
+			return nil, arraySortPatternError("The sort element value must be either 1 or -1")
 		}
 
-		path, err := types.NewPathFromString(key)
-		if err != nil {
-			message := fmt.Sprintf("%s sort key is not valid: %s", name, key)
-			if name == "$sortArray" {
-				message = "The sort field cannot be empty"
-				if key != "" {
-					message = "The sort field is a dotted field but has an empty part: " + key
-				}
+		if _, err := types.NewPathFromString(key); err != nil {
+			if key == "" {
+				return nil, arraySortPatternError("The sort field cannot be empty")
 			}
-			return nil, arraySortPatternError(name, message)
+			return nil, arraySortPatternError("The sort field is a dotted field but has an empty part: " + key)
 		}
 
 		order := types.Ascending
@@ -224,38 +214,27 @@ func parseArraySortFields(name string, sortBy *types.Document) ([]fieldSort, err
 			order = types.Descending
 		}
 
-		fields = append(fields, fieldSort{key: key, path: path, order: order})
+		fields = append(fields, fieldSort{key: key, order: order})
 	}
 
 	return fields, nil
 }
 
-func arraySortPatternError(name, message string) error {
-	if name == "$sortArray" {
-		return handlererrors.NewCommandErrorMsg(handlererrors.ErrSortArrayInvalidPattern, "BadValue: "+message)
-	}
-	return newOperatorError(ErrArgsInvalidLen, name, message)
+func arraySortPatternError(message string) error {
+	return handlererrors.NewCommandErrorMsg(handlererrors.ErrSortArrayInvalidPattern, "BadValue: "+message)
 }
 
-func sortByFields(elems []any, fields []fieldSort) {
-	sort.SliceStable(elems, func(i, j int) bool {
-		for _, f := range fields {
-			a := arraySortFieldValue(elems[i], f.key)
-			b := arraySortFieldValue(elems[j], f.key)
-
-			switch compareArraySortValues(a, b, f.order) {
-			case types.Less:
-				return true
-			case types.Greater:
-				return false
-			case types.Equal:
-				continue
-			}
+func (p arraySortPattern) compare(a, b any) types.CompareResult {
+	if p.fields == nil {
+		return compareArraySortValues(a, b, p.order)
+	}
+	for _, field := range p.fields {
+		result := compareArraySortValues(arraySortFieldValue(a, field.key, p.literalDottedKeys), arraySortFieldValue(b, field.key, p.literalDottedKeys), field.order)
+		if result != types.Equal {
+			return result
 		}
-
-		return false
-	})
-
+	}
+	return types.Equal
 }
 
 func compareArraySortValues(first, second any, order types.SortType) types.CompareResult {
@@ -265,21 +244,22 @@ func compareArraySortValues(first, second any, order types.SortType) types.Compa
 	return types.CompareForAggregation(first, second)
 }
 
-func arraySortFieldValue(element any, path string) any {
+func arraySortFieldValue(element any, path string, literalDottedKeys bool) any {
 	if _, ok := element.(*types.Document); !ok {
 		return types.Null
 	}
-	if value := lookupArraySortPath(element, path); value != nil {
+	if value := lookupArraySortPath(element, path, literalDottedKeys); value != nil {
 		return value
 	}
 	return types.Null
 }
 
-func lookupArraySortPath(value any, path string) any {
+func lookupArraySortPath(value any, path string, literalDottedKeys bool) any {
 	part, tail, nested := strings.Cut(path, ".")
 	switch value := value.(type) {
 	case *types.Document:
-		// Prefer a literal dotted field before interpreting dots as a path.
+		// MongoDB 8.0 prefers literal dotted fields. The array ranking
+		// expressions use the MongoDB 8.3 path lookup instead.
 		// Iteration also keeps the first occurrence of a duplicate BSON key.
 		iter := value.Iterator()
 		defer iter.Close()
@@ -289,7 +269,7 @@ func lookupArraySortPath(value any, path string) any {
 			if err != nil {
 				return nil
 			}
-			if key == path {
+			if key == path && (!nested || literalDottedKeys) {
 				return field
 			}
 			if nested && key == part && child == nil {
@@ -297,7 +277,7 @@ func lookupArraySortPath(value any, path string) any {
 			}
 		}
 		if child != nil {
-			return lookupArraySortPath(child, tail)
+			return lookupArraySortPath(child, tail, literalDottedKeys)
 		}
 	case *types.Array:
 		// BSON array keys are canonical decimal indexes. A named field does
@@ -313,29 +293,9 @@ func lookupArraySortPath(value any, path string) any {
 		if !nested {
 			return child
 		}
-		return lookupArraySortPath(child, tail)
+		return lookupArraySortPath(child, tail, literalDottedKeys)
 	}
 	return nil
-}
-
-// fieldValue resolves the value at path within elem, returning Null when elem is
-// not a document or the path is missing.
-func fieldValue(elem any, path types.Path) any {
-	d, ok := elem.(*types.Document)
-	if !ok {
-		return types.Null
-	}
-
-	v, err := d.GetByPath(path)
-	if err != nil {
-		return types.Null
-	}
-
-	if v == nil {
-		return types.Null
-	}
-
-	return v
 }
 
 // check interfaces

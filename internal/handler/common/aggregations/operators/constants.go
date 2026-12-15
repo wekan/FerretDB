@@ -246,6 +246,18 @@ func replaceConstantReferences(expr any, variables, input *types.Document, defer
 			}
 			return sortArrayExpression(bound, spec.pattern), nil
 		}
+		if value.Len() == 1 {
+			switch value.Command() {
+			case "$top", "$bottom", "$topN", "$bottomN":
+				op, err := NewOperator(value)
+				if err != nil {
+					return nil, err
+				}
+				return op.(*arrayRank).bindExpressions(func(operand any) (any, error) {
+					return replaceConstantReferences(operand, variables, input, deferred, constant)
+				})
+			}
+		}
 		if value.Len() == 1 && value.Has("$rand") {
 			_, err := NewOperator(value)
 			return value, err

@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Match MongoDB 8.3 array ranking expressions `$top`, `$bottom`, `$topN`,
+  and `$bottomN`. Default to ascending sort on complete BSON values, validate
+  literal sort patterns before execution, and align null handling and count errors.
+
 - Compare whole BSON values in `$sortArray`, including arrays used as sort
   keys. Prefer literal dotted keys and resolve explicit array indexes without
   implicitly traversing array elements.

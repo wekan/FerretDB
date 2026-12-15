@@ -859,3 +859,73 @@ func TestAggregateSortArrayCompleteValues(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateArrayRankingExpressions(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	if setup.IsMongoDB(t) {
+		var build struct {
+			VersionArray []int `bson:"versionArray"`
+		}
+		require.NoError(t, collection.Database().RunCommand(ctx, bson.M{"buildInfo": 1}).Decode(&build))
+		if len(build.VersionArray) < 2 || build.VersionArray[0] < 8 ||
+			build.VersionArray[0] == 8 && build.VersionArray[1] < 3 {
+			t.Skip("Array ranking expressions require MongoDB 8.3 or later")
+		}
+	}
+	_, err := collection.InsertOne(ctx, bson.M{"_id": 1, "zero": 0})
+	require.NoError(t, err)
+	two, err := primitive.ParseDecimal128("2.0")
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name, op string
+		spec     any
+		code     int32
+		want     any
+	}{
+		{"DefaultTop", "$top", bson.M{"input": bson.A{3, 1, 2}}, 0, int32(1)},
+		{"DefaultBottom", "$bottom", bson.M{"input": bson.A{3, 1, 2}}, 0, int32(3)},
+		{"DefaultTopN", "$topN", bson.M{"input": bson.A{3, 1, 2}, "n": two}, 0, bson.A{int32(1), int32(2)}},
+		{"DefaultBottomN", "$bottomN", bson.M{"input": bson.A{3, 1, 2}, "n": 2}, 0, bson.A{int32(2), int32(3)}},
+		{"ZeroN", "$bottomN", bson.M{"input": bson.A{3, 1, 2}, "n": 0}, 0, bson.A{}},
+		{"NullN", "$topN", bson.M{"input": bson.A{1}, "n": nil}, 0, nil},
+		{"MissingNValue", "$bottomN", bson.M{"input": bson.A{1}, "n": "$missing"}, 0, nil},
+		{"NullInput", "$topN", bson.M{"input": nil, "n": "bad"}, 0, nil},
+		{"MissingInputOption", "$top", bson.M{"sortBy": 1}, 7212115, nil},
+		{"MissingNOption", "$bottomN", bson.M{"input": bson.A{1}}, 7212119, nil},
+		{"UnknownArgument", "$bottom", bson.M{"input": bson.A{1}, "n": 1}, 7212123, nil},
+		{"NonObjectArgument", "$topN", bson.A{1}, 721218, nil},
+		{"InputErrorBeforeNTypeCheck", "$topN", bson.M{"input": bson.M{"$divide": bson.A{1, "$zero"}}, "n": "bad"}, 2, nil},
+		{"NTypeBeforeInputTypeCheck", "$bottomN", bson.M{"input": 1, "n": "bad"}, 721214, nil},
+		{"InputTypeBeforeNSignCheck", "$topN", bson.M{"input": 1, "n": -1}, 721211, nil},
+		{"NegativeN", "$bottomN", bson.M{"input": bson.A{1}, "n": -1}, 721216, nil},
+		{"InvalidSortPattern", "$top", bson.M{"input": nil, "sortBy": bson.D{}}, 2942505, nil},
+		{"NestedPathOverLiteralDottedKey", "$top", bson.M{
+			"input": bson.M{"$literal": bson.A{
+				bson.D{{"a.b", 1}, {"a", bson.D{{"b", 9}}}},
+				bson.D{{"a", bson.D{{"b", 2}}}},
+			}},
+			"sortBy": bson.D{{"a.b", 1}},
+		}, 0, bson.M{"a": bson.M{"b": int32(2)}}},
+		{"WholeArraySort", "$bottom", bson.M{"input": bson.A{bson.A{1, 9}, bson.A{2, 0}}}, 0, bson.A{int32(2), int32(0)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cursor, err := collection.Aggregate(ctx, bson.A{
+				bson.M{"$project": bson.M{"_id": 0, "result": bson.M{tc.op: tc.spec}}},
+			})
+			var rows []bson.M
+			if err == nil {
+				err = cursor.All(ctx, &rows)
+			}
+			if tc.code != 0 {
+				var cmdErr mongo.CommandError
+				require.ErrorAs(t, err, &cmdErr)
+				require.Equal(t, tc.code, cmdErr.Code)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, []bson.M{{"result": tc.want}}, rows)
+		})
+	}
+}
