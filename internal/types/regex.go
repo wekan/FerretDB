@@ -113,16 +113,24 @@ func (r Regex) Compile() (*CompiledRegex, error) {
 	}
 
 	re, err := regexp.Compile(expr)
-	if err == nil {
+	// Go and PCRE disagree on anchors around a trailing newline. An
+	// inline mode switch can enable multiline even without an external flag.
+	pcreAnchors := strings.ContainsRune(expr, '$') ||
+		(strings.ContainsRune(expr, '^') && (strings.ContainsRune(opts, 'm') || strings.Contains(expr, "(?")))
+	if err == nil && !pcreAnchors {
 		return &CompiledRegex{linear: re}, nil
 	}
 
 	// Compile the original pattern so PCRE can interpret lookaround,
-	// backreferences, and other features that the Go engine cannot parse.
+	// backreferences, and PCRE newline semantics.
 	context := pcre2.NewCompileContext()
 	context.SetMaxVarlookbehind(0)
 	if code, _, _ := pcre2.Compile([]byte(r.Pattern), pcreOptions, context); code != nil {
 		return &CompiledRegex{pcre: code}, nil
+	}
+
+	if err == nil {
+		return &CompiledRegex{linear: re}, nil
 	}
 
 	if err, ok := err.(*syntax.Error); ok {

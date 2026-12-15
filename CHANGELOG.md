@@ -6,6 +6,11 @@
 
 ### Fixed
 
+- **Match MongoDB regex anchors around final newlines.** Query and
+  aggregation regexes use PCRE2 anchor semantics, including matching `$`
+  before a final newline and excluding a trailing empty line from multiline
+  `^` matches. by @xet7. Thanks to xet7.
+
 - **Match MongoDB's `$indexOfArray` operand validation and equality.** Validate
   constant array inputs before scanning, reject invalid bounds, and compare
   array elements without treating a nested array as a scalar match.

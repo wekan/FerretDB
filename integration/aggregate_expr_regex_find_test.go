@@ -184,7 +184,7 @@ func TestRegexMalformedPatterns(t *testing.T) {
 	}
 }
 
-func TestRegexLookaroundAndBackreferences(t *testing.T) {
+func TestRegexPCREMatching(t *testing.T) {
 	t.Parallel()
 	ctx, collection := setup.Setup(t)
 	for _, tc := range []struct {
@@ -204,6 +204,12 @@ func TestRegexLookaroundAndBackreferences(t *testing.T) {
 				bson.M{"match": "aa", "idx": int32(0), "captures": bson.A{"a", nil}},
 				bson.M{"match": "bb", "idx": int32(3), "captures": bson.A{nil, "b"}},
 			}},
+		{"dollarBeforeFinalNewline", `^a$`, "a\n", "a\nb", "",
+			bson.A{bson.M{"match": "a", "idx": int32(0), "captures": bson.A{}}}},
+		{"strictEnd", `^a\z`, "a", "a\n", "",
+			bson.A{bson.M{"match": "a", "idx": int32(0), "captures": bson.A{}}}},
+		{"multilineStart", `(?m:^)$`, "a\n\n", "a\n", "",
+			bson.A{bson.M{"match": "", "idx": int32(2), "captures": bson.A{}}}},
 		{"zeroWidth", `(?=a)`, "a😀a", "b😀b", "",
 			bson.A{
 				bson.M{"match": "", "idx": int32(0), "captures": bson.A{}},

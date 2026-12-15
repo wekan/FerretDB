@@ -26,7 +26,7 @@ newest push, and the platforms each test image publishes from its registry.
 
 - **Regex parity:** verify remaining PCRE syntax, Unicode semantics, and
   behavior across MongoDB versions. Query and aggregation regexes have PCRE2
-  fallback for lookaround and backreferences.
+  fallback for lookaround, backreferences, and anchors around final newlines.
 - **Geospatial parity:** add native spatial index execution and storage-layer
   enforcement of geospatial index keys. The command handler validates existing
   and written locations for `2d` and `2dsphere` indexes, including the
