@@ -18,9 +18,18 @@ import (
 	"fmt"
 	"math"
 
+	"go.mongodb.org/mongo-driver/bson/primitive"
+
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
 	"github.com/FerretDB/FerretDB/internal/types"
+	"github.com/FerretDB/FerretDB/internal/util/must"
+)
+
+// Round the conversion factors to Decimal128 before applying them.
+var (
+	decimalPiOver180 = must.NotFail(primitive.ParseDecimal128("0.01745329251994329576923690768488613"))
+	decimal180OverPi = must.NotFail(primitive.ParseDecimal128("57.29577951308232087679815481410517"))
 )
 
 // newSin returns `$sin` operator.

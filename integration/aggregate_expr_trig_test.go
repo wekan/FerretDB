@@ -21,6 +21,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
 
 	"github.com/FerretDB/FerretDB/integration/setup"
@@ -255,4 +256,37 @@ func TestAggregateTrigonometricDomains(t *testing.T) {
 			require.Equal(t, tc.want, got)
 		})
 	}
+}
+
+func TestAggregateDecimalAngleConversions(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	decimal := func(value string) primitive.Decimal128 {
+		d, err := primitive.ParseDecimal128(value)
+		require.NoError(t, err)
+		return d
+	}
+	_, err := collection.InsertOne(ctx, bson.D{{"degrees", decimal("180")}, {"radians", decimal("1E+400")}})
+	require.NoError(t, err)
+	cursor, err := collection.Aggregate(ctx, bson.A{
+		bson.D{{"$project", bson.D{
+			{"_id", 0},
+			{"radians", bson.D{{"$degreesToRadians", "$degrees"}}},
+			{"degrees", bson.D{{"$radiansToDegrees", "$radians"}}},
+			{"zero", bson.D{{"$degreesToRadians", decimal("-0")}}},
+			{"inf", bson.D{{"$radiansToDegrees", decimal("-Infinity")}}},
+			{"nan", bson.D{{"$degreesToRadians", decimal("NaN")}}},
+		}}},
+	})
+	require.NoError(t, err)
+	defer cursor.Close(ctx)
+	var rows []bson.M
+	require.NoError(t, cursor.All(ctx, &rows))
+	require.Equal(t, []bson.M{{
+		"radians": decimal("3.141592653589793238462643383279503"),
+		"degrees": decimal("5.729577951308232087679815481410517E+401"),
+		"zero":    decimal("-0E-35"),
+		"inf":     decimal("-Infinity"),
+		"nan":     decimal("NaN"),
+	}}, rows)
 }

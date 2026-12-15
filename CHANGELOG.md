@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Support Decimal128 angle conversion in `$degreesToRadians` and
+  `$radiansToDegrees`.
+
 - Include Decimal128 pairs in windowed population and sample covariance,
   preserving decimal precision in finite inputs and results.
 

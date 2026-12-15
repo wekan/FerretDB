@@ -108,6 +108,10 @@ func (o *mathOp) Process(doc *types.Document) (any, error) {
 			return quantizeDecimal(decimal, 0, apd.RoundCeiling, false)
 		case "$floor":
 			return quantizeDecimal(decimal, 0, apd.RoundFloor, false)
+		case "$degreesToRadians":
+			return decimalArithmetic((*apd.Context).Mul, decimal, decimalPiOver180)
+		case "$radiansToDegrees":
+			return decimalArithmetic((*apd.Context).Mul, decimal, decimal180OverPi)
 		case "$sqrt", "$exp", "$ln", "$log10":
 			return decimalTranscendental(o.name, decimal)
 		}

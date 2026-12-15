@@ -461,7 +461,7 @@ before any document matches.
 | `$dayOfMonth`             | ✅     | Supported |
 | `$dayOfWeek`              | ✅     | Supported |
 | `$dayOfYear`              | ✅     | Supported |
-| `$degreesToRadians`       | ✅     | Supported |
+| `$degreesToRadians`       | ✅     | Supports Decimal128 inputs and returns Decimal128 for them. |
 | `$denseRank`              | ✅     | In `$setWindowFields`. Requires one sort field and an empty argument object. Equal rank keys tie without gaps. Dotted rank inputs use aggregation field path traversal. |
 | `$derivative`             | ✅️     | In `$setWindowFields` |
 | `$divide`                 | ✅     | Returns Decimal128 when either operand is Decimal128. A zero divisor raises an error. |
@@ -521,7 +521,7 @@ before any document matches.
 | `$or`                     | ✅     | Added in FerretDB v1 |
 | `$pow`                    | ✅     | Raises a numeric base to a numeric exponent. Zero cannot have a negative exponent. Integer powers keep an exact integer result where representable, with double results for overflow. Preserves Decimal128 results when either operand is decimal. Extreme fractional powers can differ in the last digit from MongoDB. |
 | `$push`                   | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1467) |
-| `$radiansToDegrees`       | ✅     | Supported |
+| `$radiansToDegrees`       | ✅     | Supports Decimal128 inputs and returns Decimal128 for them. |
 | `$rand`                   | ✅     | Takes an empty object or array and returns a fresh double in [0, 1) per evaluation. |
 | `$range`                  | ✅     | Supported |
 | `$rank`                   | ✅     | In `$setWindowFields`. Requires one sort field and an empty argument object. Equal rank keys tie, with gaps after ties. Dotted rank inputs use aggregation field path traversal. |
