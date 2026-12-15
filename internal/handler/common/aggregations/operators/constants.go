@@ -337,23 +337,22 @@ func constantLiteral(value any) *types.Document {
 // bindScopedArrayOperator preserves variables introduced by the array operator
 // while resolving inherited references in both the input and the body.
 func bindScopedArrayOperator(operator string, spec, vars, input *types.Document, deferred map[string]bool, constant bool) (*types.Document, error) {
-	scoped := make(map[string]bool, len(deferred)+2)
-	maps.Copy(scoped, deferred)
-	name := "this"
-	if alias, err := spec.Get("as"); err == nil {
-		if alias, ok := alias.(string); ok {
-			name = alias
-		}
+	bindings, err := parseArrayBindings(operator, spec)
+	if err != nil {
+		return nil, err
 	}
-	scoped[name] = true
-	if operator == "$reduce" {
-		scoped["value"] = true
+	scoped := make(map[string]bool, len(deferred)+3)
+	maps.Copy(scoped, deferred)
+	scoped[bindings.element] = true
+	scoped[bindings.index] = true
+	if bindings.accumulator != "" {
+		scoped[bindings.accumulator] = true
 	}
 
 	result := types.MakeDocument(spec.Len())
 	for _, key := range spec.Keys() {
 		value := must.NotFail(spec.Get(key))
-		if key != "as" {
+		if !isArrayBindingOption(key) {
 			scope := deferred
 			if key == "in" || key == "cond" {
 				scope = scoped

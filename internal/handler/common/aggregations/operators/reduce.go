@@ -29,6 +29,7 @@ type reduce struct {
 	input        any
 	initialValue any
 	in           any
+	bindings     arrayBindings
 }
 
 // newReduce returns `$reduce` operator.
@@ -83,10 +84,16 @@ func newReduce(args ...any) (Operator, error) {
 		)
 	}
 
+	bindings, err := parseArrayBindings("$reduce", spec)
+	if err != nil {
+		return nil, err
+	}
+
 	return &reduce{
 		input:        input,
 		initialValue: initialValue,
 		in:           in,
+		bindings:     bindings,
 	}, nil
 }
 
@@ -119,7 +126,7 @@ func (r *reduce) Process(doc *types.Document) (any, error) {
 	defer iter.Close()
 
 	for {
-		_, elem, err := iter.Next()
+		index, elem, err := iter.Next()
 		if errors.Is(err, iterator.ErrIteratorDone) {
 			break
 		}
@@ -128,15 +135,7 @@ func (r *reduce) Process(doc *types.Document) (any, error) {
 			return nil, lazyerrors.Error(err)
 		}
 
-		// bind `$$value` to the current accumulator and `$$this` to the current
-		// element by substituting them into `in`, then evaluate the resulting
-		// variable-free expression against the document.
-		bound, err := bindVars(r.in, "value", accumulator)
-		if err != nil {
-			return nil, err
-		}
-
-		bound, err = bindVars(bound, "this", elem)
+		bound, err := r.bindings.bind(r.in, index, elem, accumulator)
 		if err != nil {
 			return nil, err
 		}

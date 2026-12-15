@@ -39,7 +39,8 @@ newest push, and the platforms each test image publishes from its registry.
   Array search, range, set operations, object/array conversions, and minimum and maximum
   folds follow the verified cases. Set expressions compare whole array elements.
   `$indexOfArray` also validates constant array operands with document-dependent
-  searches and bounds. Verify remaining array-expression optimizations.
+  searches and bounds. Verify remaining array-expression optimizations and
+  parse-time errors for out-of-scope variables in pipelines with no input.
   Support
   `$$CLUSTER_TIME`, `$$SEARCH_META`, and `$$USER_ROLES`.
   Role expressions depend on a role catalog and authenticated role lookup.

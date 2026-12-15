@@ -534,3 +534,60 @@ func TestAggregateExprZipConstantTiming(t *testing.T) {
 		}
 	}
 }
+
+func TestAggregateArrayIterationIndexes(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	if setup.IsMongoDB(t) && !mongoVersionAtLeast(t, ctx, collection, 8, 3) {
+		t.Skip("Array index variables require MongoDB 8.3 or later")
+	}
+	_, err := collection.InsertOne(ctx, bson.M{"_id": 1, "values": bson.A{10, 20, 30}})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name       string
+		expression bson.M
+		want       any
+		code       int32
+	}{
+		{name: "MapDefaultIndex", expression: bson.M{"$map": bson.M{"input": "$values", "in": "$$IDX"}}, want: bson.A{int32(0), int32(1), int32(2)}},
+		{name: "MapNamedIndex", expression: bson.M{"$map": bson.M{"input": "$values", "as": "n", "arrayIndexAs": "i", "in": bson.M{"$add": bson.A{"$$n", "$$i"}}}}, want: bson.A{int32(10), int32(21), int32(32)}},
+		{name: "FilterOriginalIndex", expression: bson.M{"$filter": bson.M{"input": "$values", "arrayIndexAs": "i", "cond": bson.M{"$gte": bson.A{"$$i", 1}}, "limit": 1}}, want: bson.A{int32(20)}},
+		{name: "FilterDefaultIndex", expression: bson.M{"$filter": bson.M{"input": "$values", "cond": bson.M{"$eq": bson.A{"$$IDX", 2}}}}, want: bson.A{int32(30)}},
+		{name: "ReduceAliases", expression: bson.M{"$reduce": bson.M{"input": "$values", "initialValue": 0, "as": "n", "valueAs": "sum", "arrayIndexAs": "i", "in": bson.M{"$add": bson.A{"$$sum", "$$n", "$$i"}}}}, want: int32(63)},
+		{name: "ReduceDefaultIndex", expression: bson.M{"$reduce": bson.M{"input": "$values", "initialValue": 0, "in": bson.M{"$add": bson.A{"$$value", "$$this", "$$IDX"}}}}, want: int32(63)},
+		{name: "InnerDefaultIndexShadowsOuterInBody", expression: bson.M{"$map": bson.M{"input": "$values", "in": bson.M{"$map": bson.M{"input": bson.A{"$$IDX", 9}, "in": bson.A{"$$this", "$$IDX"}}}}}, want: bson.A{
+			bson.A{bson.A{int32(0), int32(0)}, bson.A{int32(9), int32(1)}},
+			bson.A{bson.A{int32(1), int32(0)}, bson.A{int32(9), int32(1)}},
+			bson.A{bson.A{int32(2), int32(0)}, bson.A{int32(9), int32(1)}},
+		}},
+		{name: "InnerNamedIndexKeepsOuterDefault", expression: bson.M{"$map": bson.M{"input": "$values", "in": bson.M{"$map": bson.M{"input": bson.A{0, 0}, "arrayIndexAs": "j", "in": bson.A{"$$IDX", "$$j"}}}}}, want: bson.A{
+			bson.A{bson.A{int32(0), int32(0)}, bson.A{int32(0), int32(1)}},
+			bson.A{bson.A{int32(1), int32(0)}, bson.A{int32(1), int32(1)}},
+			bson.A{bson.A{int32(2), int32(0)}, bson.A{int32(2), int32(1)}},
+		}},
+		{name: "IndexUnavailableInOwnInput", expression: bson.M{"$map": bson.M{"input": "$$IDX", "in": "$$this"}}, code: 17276},
+		{name: "NamedIndexDoesNotDefineDefault", expression: bson.M{"$map": bson.M{"input": "$values", "arrayIndexAs": "i", "in": "$$IDX"}}, code: 17276},
+		{name: "MapRejectsDuplicateNames", expression: bson.M{"$map": bson.M{"input": "$values", "as": "i", "arrayIndexAs": "i", "in": "$$i"}}, code: 9375801},
+		{name: "FilterRejectsDuplicateNames", expression: bson.M{"$filter": bson.M{"input": "$values", "as": "i", "arrayIndexAs": "i", "cond": true}}, code: 9375802},
+		{name: "ReduceRejectsDuplicateAliases", expression: bson.M{"$reduce": bson.M{"input": "$values", "initialValue": 0, "valueAs": "i", "arrayIndexAs": "i", "in": "$$i"}}, code: 9298401},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cursor, err := collection.Aggregate(ctx, bson.A{
+				bson.M{"$project": bson.M{"_id": 0, "result": tc.expression}},
+			})
+			var rows []bson.M
+			if err == nil {
+				err = cursor.All(ctx, &rows)
+			}
+			if tc.code != 0 {
+				var cmdErr mongo.CommandError
+				require.ErrorAs(t, err, &cmdErr)
+				require.Equal(t, tc.code, cmdErr.Code)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, []bson.M{{"result": tc.want}}, rows)
+		})
+	}
+}

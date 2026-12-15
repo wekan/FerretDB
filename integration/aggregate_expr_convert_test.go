@@ -468,7 +468,7 @@ func TestAggregateConvertUUID(t *testing.T) {
 	require.NoError(t, err)
 
 	var retagged any = primitive.Binary{Data: binary.Data}
-	if setup.IsMongoDB(t) && convertMongoVersionAtLeast(t, ctx, collection, 8, 1) {
+	if setup.IsMongoDB(t) && mongoVersionAtLeast(t, ctx, collection, 8, 1) {
 		retagged = "bad"
 	}
 	short := primitive.Binary{Data: []byte{0xfb, 0xfd}}
@@ -585,7 +585,7 @@ func TestAggregateToStringBinary(t *testing.T) {
 func TestAggregateConvertBinaryNumber(t *testing.T) {
 	t.Parallel()
 	ctx, collection := setup.Setup(t)
-	if setup.IsMongoDB(t) && !convertMongoVersionAtLeast(t, ctx, collection, 8, 1) {
+	if setup.IsMongoDB(t) && !mongoVersionAtLeast(t, ctx, collection, 8, 1) {
 		t.Skip("Numeric binary conversions require MongoDB 8.1 or later")
 	}
 
@@ -1184,7 +1184,7 @@ func TestAggregateConvertProjectionPreparation(t *testing.T) {
 	}
 }
 
-func convertMongoVersionAtLeast(t *testing.T, ctx context.Context, collection *mongo.Collection, major, minor int) bool {
+func mongoVersionAtLeast(t *testing.T, ctx context.Context, collection *mongo.Collection, major, minor int) bool {
 	t.Helper()
 	var info struct {
 		VersionArray []int `bson:"versionArray"`
@@ -1197,7 +1197,7 @@ func convertMongoVersionAtLeast(t *testing.T, ctx context.Context, collection *m
 func TestAggregateConvertBase(t *testing.T) {
 	t.Parallel()
 	ctx, collection := setup.Setup(t)
-	if setup.IsMongoDB(t) && !convertMongoVersionAtLeast(t, ctx, collection, 8, 3) {
+	if setup.IsMongoDB(t) && !mongoVersionAtLeast(t, ctx, collection, 8, 3) {
 		t.Skip("Explicit bases require MongoDB 8.3 or later")
 	}
 	decimalBase, err := primitive.ParseDecimal128("16.0")
@@ -1265,7 +1265,7 @@ func TestAggregateConvertBase(t *testing.T) {
 func TestAggregateConvertCompositeString(t *testing.T) {
 	t.Parallel()
 	ctx, collection := setup.Setup(t)
-	if setup.IsMongoDB(t) && !convertMongoVersionAtLeast(t, ctx, collection, 8, 3) {
+	if setup.IsMongoDB(t) && !mongoVersionAtLeast(t, ctx, collection, 8, 3) {
 		t.Skip("Composite string conversions require MongoDB 8.3 or later")
 	}
 	decimal, err := primitive.ParseDecimal128("1.2300")
@@ -1320,7 +1320,7 @@ func TestAggregateConvertCompositeString(t *testing.T) {
 func TestAggregateConvertJSONContainer(t *testing.T) {
 	t.Parallel()
 	ctx, collection := setup.Setup(t)
-	if setup.IsMongoDB(t) && !convertMongoVersionAtLeast(t, ctx, collection, 8, 3) {
+	if setup.IsMongoDB(t) && !mongoVersionAtLeast(t, ctx, collection, 8, 3) {
 		t.Skip("JSON container conversions require MongoDB 8.3 or later")
 	}
 	_, err := collection.InsertOne(ctx, bson.M{"_id": 1, "json": `{"z":0,"a":2,"z":3,"$oid":"text"}`})
@@ -1374,7 +1374,7 @@ func TestAggregateConvertJSONContainer(t *testing.T) {
 func TestAggregateConvertVectorBinary(t *testing.T) {
 	t.Parallel()
 	ctx, collection := setup.Setup(t)
-	if setup.IsMongoDB(t) && !convertMongoVersionAtLeast(t, ctx, collection, 8, 3) {
+	if setup.IsMongoDB(t) && !mongoVersionAtLeast(t, ctx, collection, 8, 3) {
 		t.Skip("Vector conversion requires MongoDB 8.3 or later")
 	}
 	_, err := collection.InsertOne(ctx, bson.M{"_id": 1, "values": bson.A{1.5, 1, -2}, "order": "big"})
@@ -1432,7 +1432,7 @@ func TestAggregateConvertVectorBinary(t *testing.T) {
 func TestAggregateConvertVectorLimits(t *testing.T) {
 	t.Parallel()
 	ctx, collection := setup.Setup(t)
-	if setup.IsMongoDB(t) && !convertMongoVersionAtLeast(t, ctx, collection, 8, 3) {
+	if setup.IsMongoDB(t) && !mongoVersionAtLeast(t, ctx, collection, 8, 3) {
 		t.Skip("Vector conversion requires MongoDB 8.3 or later")
 	}
 	_, err := collection.InsertOne(ctx, bson.M{"_id": 1})

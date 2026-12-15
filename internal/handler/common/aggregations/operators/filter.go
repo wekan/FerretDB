@@ -26,10 +26,10 @@ import (
 
 // filter represents `$filter` operator.
 type filter struct {
-	input any
-	cond  any
-	limit any
-	as    string
+	input    any
+	cond     any
+	limit    any
+	bindings arrayBindings
 }
 
 // newFilter returns `$filter` operator.
@@ -76,28 +76,11 @@ func newFilter(args ...any) (Operator, error) {
 		)
 	}
 
-	f := &filter{
-		input: input,
-		cond:  cond,
-		as:    "this",
+	bindings, err := parseArrayBindings("$filter", spec)
+	if err != nil {
+		return nil, err
 	}
-
-	if spec.Has("as") {
-		asValue, _ := spec.Get("as")
-
-		s, ok := asValue.(string)
-		if !ok {
-			return nil, newOperatorError(
-				ErrArgsInvalidLen,
-				"$filter",
-				"the 'as' parameter to $filter must be a string",
-			)
-		}
-
-		if s != "" {
-			f.as = s
-		}
-	}
+	f := &filter{input: input, cond: cond, bindings: bindings}
 
 	if spec.Has("limit") {
 		limitValue, _ := spec.Get("limit")
@@ -163,7 +146,7 @@ func (f *filter) Process(doc *types.Document) (any, error) {
 	defer iter.Close()
 
 	for {
-		_, elem, err := iter.Next()
+		index, elem, err := iter.Next()
 		if errors.Is(err, iterator.ErrIteratorDone) {
 			break
 		}
@@ -178,7 +161,7 @@ func (f *filter) Process(doc *types.Document) (any, error) {
 
 		// bind the `$$<as>` variable to the element by substituting it into `cond`,
 		// then evaluate the resulting variable-free expression against the document.
-		bound, err := bindVars(f.cond, f.as, elem)
+		bound, err := f.bindings.bind(f.cond, index, elem, nil)
 		if err != nil {
 			return nil, err
 		}

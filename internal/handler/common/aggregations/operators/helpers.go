@@ -16,8 +16,10 @@ package operators
 
 import (
 	"errors"
+	"strings"
 
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
+	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
 	"github.com/FerretDB/FerretDB/internal/util/lazyerrors"
@@ -141,6 +143,10 @@ func evaluateExpressionValue(arg any, doc *types.Document, preserveMissing bool)
 		if errors.As(err, &exprErr) && exprErr.Code() == aggregations.ErrNotExpression {
 			// plain string, not a field path expression
 			return arg, nil
+		}
+		if exprErr != nil && exprErr.Code() == aggregations.ErrUndefinedVariable {
+			name, _, _ := strings.Cut(exprErr.Name(), ".")
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrGroupUndefinedVariable, "Use of undefined variable: "+name)
 		}
 
 		if err != nil {

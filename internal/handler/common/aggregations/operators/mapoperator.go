@@ -29,9 +29,9 @@ import (
 
 // mapOp represents `$map` operator.
 type mapOp struct {
-	input any
-	in    any
-	as    string
+	input    any
+	in       any
+	bindings arrayBindings
 }
 
 // newMap returns `$map` operator.
@@ -76,30 +76,11 @@ func newMap(args ...any) (Operator, error) {
 		)
 	}
 
-	as := "this"
-
-	if spec.Has("as") {
-		asValue, _ := spec.Get("as")
-
-		s, ok := asValue.(string)
-		if !ok {
-			return nil, newOperatorError(
-				ErrArgsInvalidLen,
-				"$map",
-				"the 'as' parameter to $map must be a string",
-			)
-		}
-
-		if s != "" {
-			as = s
-		}
+	bindings, err := parseArrayBindings("$map", spec)
+	if err != nil {
+		return nil, err
 	}
-
-	return &mapOp{
-		input: input,
-		as:    as,
-		in:    in,
-	}, nil
+	return &mapOp{input: input, in: in, bindings: bindings}, nil
 }
 
 // Process implements Operator interface.
@@ -128,7 +109,7 @@ func (m *mapOp) Process(doc *types.Document) (any, error) {
 	defer iter.Close()
 
 	for {
-		_, elem, err := iter.Next()
+		index, elem, err := iter.Next()
 		if errors.Is(err, iterator.ErrIteratorDone) {
 			break
 		}
@@ -139,7 +120,7 @@ func (m *mapOp) Process(doc *types.Document) (any, error) {
 
 		// bind the `$$<as>` variable to the element by substituting it into `in`,
 		// then evaluate the resulting variable-free expression against the document
-		bound, err := bindVars(m.in, m.as, elem)
+		bound, err := m.bindings.bind(m.in, index, elem, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -277,24 +258,22 @@ func bindScopedVariable(operator string, spec *types.Document, name string, elem
 		if bindings, ok := bindings.(*types.Document); ok {
 			shadows = bindings.Has(name)
 		}
-	case "$reduce":
-		shadows = name == "this" || name == "value"
-	case "$map", "$filter":
+	case "$map", "$filter", "$reduce":
 		if operator == "$filter" {
 			body = "cond"
 		}
-		alias, _ := spec.Get("as")
-		local, _ := alias.(string)
-		if local == "" {
-			local = "this"
+		bindings, err := parseArrayBindings(operator, spec)
+		if err != nil {
+			return nil, err
 		}
-		shadows = name == local
+		shadows = name == bindings.element || name == bindings.index || name == bindings.accumulator
+
 	}
 
 	result := types.MakeDocument(spec.Len())
 	for _, key := range spec.Keys() {
 		value := must.NotFail(spec.Get(key))
-		if !(key == body && shadows) && key != "as" {
+		if !(key == body && shadows) && !isArrayBindingOption(key) {
 			var err error
 			if bindings, ok := value.(*types.Document); operator == "$let" && key == "vars" && ok {
 				// Binding names are keys, even when they resemble operator names.

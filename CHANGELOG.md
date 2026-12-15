@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Support MongoDB 8.3's zero-based `$$IDX` and `arrayIndexAs` bindings
+  in `$map`, `$filter`, and `$reduce`. Support `as` and `valueAs` in
+  `$reduce` and preserve lexical scope in nested expressions.
+
 - Use MongoDB 8.3's default vector expansion memory budget. Check the
   serialized BSON size of aggregate results on the initial batch and
   subsequent cursor reads.
