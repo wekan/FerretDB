@@ -6,6 +6,12 @@
 
 ### Added
 
+- **Find regex matches and capture groups in expressions.** Use
+  `$regexFind` and `$regexFindAll` with the same Go regex engine as
+  `$regexMatch`. Match indexes count Unicode code points and unmatched
+  capture groups return null.
+  by @xet7. Thanks to xet7.
+
 - **Calculate standard deviation in expressions.** Use `$stdDevPop`
   and `$stdDevSamp` with a single array expression or a list of scalar
   expressions in computed projections and other expression contexts.

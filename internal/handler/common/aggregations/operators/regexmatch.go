@@ -16,78 +16,58 @@ package operators
 
 import (
 	"fmt"
+	"unicode/utf8"
 
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
 	"github.com/FerretDB/FerretDB/internal/types"
+	"github.com/FerretDB/FerretDB/internal/util/must"
 )
 
-// regexMatch represents `$regexMatch` operator.
-type regexMatch struct {
+// regexExpression implements the aggregation regex expressions.
+type regexExpression struct {
+	name    string
 	input   any
 	regex   any
 	options any
 }
 
-// newRegexMatch returns `$regexMatch` operator that reports whether the input
-// string matches a regular expression.
-//
-// It takes a single object argument `{input: <e>, regex: <e>, options?: <e>}`.
-// The regex may be a string pattern or a BSON regex value; options is a string
-// of the flag letters `i`, `m` and `s` (`x` is accepted by the syntax but not
-// implemented by the Go regexp engine, matching FerretDB's `$regex` query
-// operator behaviour).
-func newRegexMatch(args ...any) (Operator, error) {
-	if len(args) != 1 {
-		return nil, newOperatorError(
-			ErrArgsInvalidLen,
-			"$regexMatch",
-			fmt.Sprintf("Expression $regexMatch takes exactly 1 argument. %d were passed in.", len(args)),
-		)
+func newRegexExpression(name string) newOperatorFunc {
+	return func(args ...any) (Operator, error) {
+		if len(args) != 1 {
+			return nil, newOperatorError(ErrArgsInvalidLen, name,
+				fmt.Sprintf("Expression %s takes exactly 1 argument. %d were passed in.", name, len(args)))
+		}
+
+		spec, ok := args[0].(*types.Document)
+		if !ok {
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrorCode(51103),
+				fmt.Sprintf("%s expects an object of named arguments but found: %s", name, handlerparams.AliasFromType(args[0])))
+		}
+
+		for _, key := range spec.Keys() {
+			switch key {
+			case "input", "regex", "options":
+			default:
+				return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrorCode(31024), name+" found an unknown argument: "+key)
+			}
+		}
+
+		input, err := spec.Get("input")
+		if err != nil {
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrorCode(31022), name+" requires 'input' parameter")
+		}
+		regex, err := spec.Get("regex")
+		if err != nil {
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrorCode(31023), name+" requires 'regex' parameter")
+		}
+		options, _ := spec.Get("options")
+		return &regexExpression{name: name, input: input, regex: regex, options: options}, nil
 	}
-
-	spec, ok := args[0].(*types.Document)
-	if !ok {
-		return nil, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrTypeMismatch,
-			fmt.Sprintf("$regexMatch expects an object of named arguments but found: %s", handlerparams.AliasFromType(args[0])),
-			"$regexMatch",
-		)
-	}
-
-	op := &regexMatch{}
-
-	input, err := spec.Get("input")
-	if err != nil {
-		return nil, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrFailedToParse,
-			"$regexMatch requires 'input' parameter",
-			"$regexMatch",
-		)
-	}
-
-	op.input = input
-
-	regex, err := spec.Get("regex")
-	if err != nil {
-		return nil, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrFailedToParse,
-			"$regexMatch requires 'regex' parameter",
-			"$regexMatch",
-		)
-	}
-
-	op.regex = regex
-
-	if options, err := spec.Get("options"); err == nil {
-		op.options = options
-	}
-
-	return op, nil
 }
 
 // Process implements Operator interface.
-func (o *regexMatch) Process(doc *types.Document) (any, error) {
+func (o *regexExpression) Process(doc *types.Document) (any, error) {
 	inputVal, err := evaluateExpression(o.input, doc)
 	if err != nil {
 		return nil, err
@@ -95,14 +75,14 @@ func (o *regexMatch) Process(doc *types.Document) (any, error) {
 
 	input, inputNull, inputString := stringValue(inputVal)
 	if inputNull {
-		return false, nil
+		return o.noMatch(), nil
 	}
 
 	if !inputString {
 		return nil, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrTypeMismatch,
-			fmt.Sprintf("$regexMatch needs 'input' to be of type string, found: %s", handlerparams.AliasFromType(inputVal)),
-			"$regexMatch",
+			handlererrors.ErrorCode(51104),
+			o.name+" needs 'input' to be of type string",
+			o.name,
 		)
 	}
 
@@ -112,7 +92,7 @@ func (o *regexMatch) Process(doc *types.Document) (any, error) {
 	}
 
 	if isNull {
-		return false, nil
+		return o.noMatch(), nil
 	}
 
 	re := types.Regex{Pattern: pattern, Options: options}
@@ -124,14 +104,14 @@ func (o *regexMatch) Process(doc *types.Document) (any, error) {
 		case 'x':
 			return nil, handlererrors.NewCommandErrorMsgWithArgument(
 				handlererrors.ErrNotImplemented,
-				"$regexMatch does not support the 'x' regex option",
-				"$regexMatch",
+				o.name+" does not support the 'x' regex option",
+				o.name,
 			)
 		default:
 			return nil, handlererrors.NewCommandErrorMsgWithArgument(
 				handlererrors.ErrBadValue,
-				fmt.Sprintf("$regexMatch invalid flag in regex options: %c", opt),
-				"$regexMatch",
+				fmt.Sprintf("%s invalid flag in regex options: %c", o.name, opt),
+				o.name,
 			)
 		}
 	}
@@ -140,17 +120,58 @@ func (o *regexMatch) Process(doc *types.Document) (any, error) {
 	if err != nil {
 		return nil, handlererrors.NewCommandErrorMsgWithArgument(
 			handlererrors.ErrBadValue,
-			fmt.Sprintf("$regexMatch failed to compile regex: %s", err.Error()),
-			"$regexMatch",
+			fmt.Sprintf("%s failed to compile regex: %s", o.name, err.Error()),
+			o.name,
 		)
 	}
 
-	return compiled.MatchString(input), nil
+	switch o.name {
+	case "$regexMatch":
+		return compiled.MatchString(input), nil
+	case "$regexFind":
+		indexes := compiled.FindStringSubmatchIndex(input)
+		if indexes == nil {
+			return types.Null, nil
+		}
+		return regexMatchDocument(input, indexes, utf8.RuneCountInString(input[:indexes[0]])), nil
+	default:
+		matches := types.MakeArray(0)
+		var offset, index int
+		for _, indexes := range compiled.FindAllStringSubmatchIndex(input, -1) {
+			index += utf8.RuneCountInString(input[offset:indexes[0]])
+			offset = indexes[0]
+			matches.Append(regexMatchDocument(input, indexes, index))
+		}
+		return matches, nil
+	}
+}
+
+func (o *regexExpression) noMatch() any {
+	switch o.name {
+	case "$regexFind":
+		return types.Null
+	case "$regexFindAll":
+		return types.MakeArray(0)
+	default:
+		return false
+	}
+}
+
+func regexMatchDocument(input string, indexes []int, index int) *types.Document {
+	captures := types.MakeArray(len(indexes)/2 - 1)
+	for i := 2; i < len(indexes); i += 2 {
+		if indexes[i] < 0 {
+			captures.Append(types.Null)
+		} else {
+			captures.Append(input[indexes[i]:indexes[i+1]])
+		}
+	}
+	return must.NotFail(types.NewDocument("match", input[indexes[0]:indexes[1]], "idx", int32(index), "captures", captures))
 }
 
 // resolveRegex evaluates the regex and options operands and returns the pattern
 // and combined option letters. isNull is true when the regex resolves to null.
-func (o *regexMatch) resolveRegex(doc *types.Document) (pattern, options string, isNull bool, err error) {
+func (o *regexExpression) resolveRegex(doc *types.Document) (pattern, options string, isNull bool, err error) {
 	regexVal, err := evaluateExpression(o.regex, doc)
 	if err != nil {
 		return "", "", false, err
@@ -166,9 +187,9 @@ func (o *regexMatch) resolveRegex(doc *types.Document) (pattern, options string,
 		return "", "", true, nil
 	default:
 		return "", "", false, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrTypeMismatch,
-			fmt.Sprintf("$regexMatch needs 'regex' to be of type string or regex, found: %s", handlerparams.AliasFromType(regexVal)),
-			"$regexMatch",
+			handlererrors.ErrorCode(51105),
+			o.name+" needs 'regex' to be of type string or regex",
+			o.name,
 		)
 	}
 
@@ -185,20 +206,20 @@ func (o *regexMatch) resolveRegex(doc *types.Document) (pattern, options string,
 	case types.NullType:
 		// no additional options
 	case string:
-		if options != "" && opt != "" {
+		if options != "" {
 			return "", "", false, handlererrors.NewCommandErrorMsgWithArgument(
-				handlererrors.ErrBadValue,
-				"$regexMatch found regex option(s) specified in both 'regex' and 'options' fields",
-				"$regexMatch",
+				handlererrors.ErrorCode(51107),
+				o.name+" found regex option(s) specified in both 'regex' and 'options' fields",
+				o.name,
 			)
 		}
 
 		options += opt
 	default:
 		return "", "", false, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrTypeMismatch,
-			fmt.Sprintf("$regexMatch needs 'options' to be of type string, found: %s", handlerparams.AliasFromType(optionsVal)),
-			"$regexMatch",
+			handlererrors.ErrorCode(51106),
+			o.name+" needs 'options' to be of type string",
+			o.name,
 		)
 	}
 
@@ -207,5 +228,5 @@ func (o *regexMatch) resolveRegex(doc *types.Document) (pattern, options string,
 
 // check interfaces
 var (
-	_ Operator = (*regexMatch)(nil)
+	_ Operator = (*regexExpression)(nil)
 )
