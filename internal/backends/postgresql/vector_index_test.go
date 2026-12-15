@@ -27,6 +27,7 @@ import (
 	"github.com/FerretDB/FerretDB/internal/backends/postgresql/metadata"
 	"github.com/FerretDB/FerretDB/internal/clientconn/conninfo"
 	"github.com/FerretDB/FerretDB/internal/types"
+	"github.com/FerretDB/FerretDB/internal/util/iterator"
 	"github.com/FerretDB/FerretDB/internal/util/must"
 	"github.com/FerretDB/FerretDB/internal/util/state"
 	"github.com/FerretDB/FerretDB/internal/util/testutil"
@@ -203,4 +204,46 @@ func TestNativeVectorIndex(t *testing.T) {
 		ID: "test", Owner: owner, Path: "model.embedding", Metric: "cosine", Dimensions: 2,
 	})
 	require.ErrorContains(t, err, "incarnation changed")
+}
+
+func TestSearchIndexCatalogDrop(t *testing.T) {
+	t.Parallel()
+	baseURI := os.Getenv("TEST_POSTGRESQL_URL")
+	if baseURI == "" {
+		t.Skip("requires a PostgreSQL test server")
+	}
+	ctx := conninfo.Ctx(testutil.Ctx(t), conninfo.New())
+	uri := testutil.TestPostgreSQLURI(t, ctx, baseURI)
+	b := must.NotFail(NewBackend(&NewBackendParams{
+		URI: uri, L: testutil.Logger(t), P: must.NotFail(state.NewProvider("")), BatchSize: 10,
+	}))
+	t.Cleanup(b.Close)
+	db := must.NotFail(b.Database("vector_catalog"))
+	catalog := must.NotFail(backends.SearchIndexCatalog(db))
+	create := func(name string) string {
+		t.Helper()
+		require.NoError(t, db.CreateCollection(ctx, &backends.CreateCollectionParams{Name: name}))
+		result := must.NotFail(db.ListCollections(ctx, &backends.ListCollectionsParams{Name: name}))
+		require.Len(t, result.Collections, 1)
+		return result.Collections[0].UUID
+	}
+	record := func(owner string) *types.Document {
+		return must.NotFail(types.NewDocument("_id", owner+"/index", "owner", owner))
+	}
+	first, retained := create("first"), create("retained")
+	_, err := catalog.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{record(first), record(retained)}})
+	require.NoError(t, err)
+	require.NoError(t, db.DropCollection(ctx, &backends.DropCollectionParams{Name: "first"}))
+	require.NotEqual(t, first, create("first"))
+
+	_, err = catalog.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{record(first)}})
+	require.ErrorContains(t, err, "Search index collection no longer exists")
+
+	query := must.NotFail(catalog.Query(ctx, &backends.QueryParams{}))
+	defer query.Iter.Close()
+	_, remaining, err := query.Iter.Next()
+	require.NoError(t, err)
+	require.Equal(t, retained, must.NotFail(remaining.Get("owner")))
+	_, _, err = query.Iter.Next()
+	require.ErrorIs(t, err, iterator.ErrIteratorDone)
 }

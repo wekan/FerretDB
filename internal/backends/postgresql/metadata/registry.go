@@ -754,6 +754,36 @@ func (r *Registry) collectionGet(dbName, collectionName string) *Collection {
 	return colls[collectionName].deepCopy()
 }
 
+// LockSearchIndexOwner keeps the collection metadata row alive for the
+// duration of a search index catalog write.
+func LockSearchIndexOwner(ctx context.Context, tx pgx.Tx, dbName, owner string) (bool, error) {
+	q := fmt.Sprintf("SELECT 1 FROM %s WHERE %s->>'uuid' = $1 FOR KEY SHARE",
+		pgx.Identifier{dbName, metadataTableName}.Sanitize(), DefaultColumn)
+	var found int
+	err := tx.QueryRow(ctx, q, owner).Scan(&found)
+	if err == pgx.ErrNoRows {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+func deleteSearchIndexRecords(ctx context.Context, tx pgx.Tx, dbName, owner string) error {
+	q := fmt.Sprintf("SELECT %s->>'table' FROM %s WHERE %s->>'_id' = $1",
+		DefaultColumn, pgx.Identifier{dbName, metadataTableName}.Sanitize(), DefaultColumn)
+	var table string
+	err := tx.QueryRow(ctx, q, backends.SearchIndexCatalogName).Scan(&table)
+	if err == pgx.ErrNoRows {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	q = fmt.Sprintf("DELETE FROM %s WHERE %s->>'owner' = $1",
+		pgx.Identifier{dbName, table}.Sanitize(), DefaultColumn)
+	_, err = tx.Exec(ctx, q, owner)
+	return err
+}
+
 // CollectionDrop drops a collection in the database.
 //
 // Returned boolean value indicates whether the collection was dropped.
@@ -809,8 +839,14 @@ func (r *Registry) collectionDrop(ctx context.Context, p *pgxpool.Pool, dbName, 
 		}
 		q := fmt.Sprintf("DELETE FROM %s WHERE %s IN ($1)",
 			pgx.Identifier{dbName, metadataTableName}.Sanitize(), IDColumn)
-		if _, err := tx.Exec(ctx, q, arg); err != nil || r.yugabyteDB {
+		if _, err := tx.Exec(ctx, q, arg); err != nil {
 			return err
+		}
+		if err := deleteSearchIndexRecords(ctx, tx, dbName, c.UUID); err != nil {
+			return err
+		}
+		if r.yugabyteDB {
+			return nil
 		}
 		change := backends.CollectionChange{Operation: "drop", Name: collectionName, UUID: c.UUID}
 		retired, err := retireCollectionJournal(ctx, tx, dbName, c, change)

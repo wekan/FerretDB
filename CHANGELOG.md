@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Remove PostgreSQL search index metadata in the collection drop
+  transaction and reject late inserts for a dropped collection UUID.
+
 - Remove SQLite search index catalog records in the collection drop
   transaction and reject late inserts for a dropped collection UUID.
 
