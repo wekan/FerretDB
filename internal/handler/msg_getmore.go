@@ -176,11 +176,6 @@ func (h *Handler) MsgGetMore(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 	if v == nil {
 		v = int32(0)
 	}
-	if !isChangeStream && types.Compare(v, int32(0)) == types.Equal {
-		// Ordinary cursors still use a fixed cap until they can bound a batch by bytes.
-		// TODO https://github.com/FerretDB/FerretDB/issues/2824
-		v = int32(250)
-	}
 
 	batchSize, err := handlerparams.GetValidatedNumberParamWithMinValue(document.Command(), "batchSize", v, 0)
 	if err != nil {
@@ -232,8 +227,11 @@ func (h *Handler) MsgGetMore(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 		return changeStreamReply(c.ID, db+"."+collection, "nextBatch", batch)
 	}
 
+	if batchSize == 0 {
+		batchSize = math.MaxInt64
+	}
 	defer c.Budget.Start()()
-	nextBatch, err := h.makeNextBatch(c, batchSize)
+	nextBatch, exhausted, err := h.makeNextBatch(c, batchSize)
 	if c.Budget.Expired() {
 		c.Close()
 		return nil, maxTimeMSExpiredError("getMore")
@@ -244,7 +242,7 @@ func (h *Handler) MsgGetMore(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 
 	switch c.Type {
 	case cursor.Normal:
-		if nextBatch.Len() < int(batchSize) {
+		if exhausted {
 			// The cursor is already closed and removed;
 			// let the client know that there are no more results.
 			cursorID = 0
@@ -277,11 +275,12 @@ func (h *Handler) MsgGetMore(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 				return nil, lazyerrors.Error(err)
 			}
 
-			if nextBatch.Len() == 0 {
-				nextBatch, err = h.makeNextBatch(c, batchSize)
-				if err != nil {
-					return nil, lazyerrors.Error(err)
-				}
+			// This iterator uses the request context. Resume from the last
+			// delivered record when another getMore starts a fresh query.
+			defer c.Close()
+			nextBatch, _, err = h.makeNextBatch(c, batchSize)
+			if err != nil {
+				return nil, lazyerrors.Error(err)
 			}
 		}
 
@@ -315,13 +314,10 @@ func (h *Handler) MsgGetMore(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 }
 
 // makeNextBatch returns the next batch of documents from the cursor.
-func (h *Handler) makeNextBatch(c *cursor.Cursor, batchSize int64) (*types.Array, error) {
-	docs, err := c.ReadBatch(int(batchSize))
+func (h *Handler) makeNextBatch(c *cursor.Cursor, batchSize int64) (*types.Array, bool, error) {
+	docs, exhausted, err := c.ReadBatch(batchSize)
 	if err != nil {
-		if c.Type == cursor.Normal {
-			c.Close()
-		}
-		return nil, lazyerrors.Error(err)
+		return nil, false, err
 	}
 
 	h.L.Debug(
@@ -337,7 +333,7 @@ func (h *Handler) makeNextBatch(c *cursor.Cursor, batchSize int64) (*types.Array
 		nextBatch.Append(doc)
 	}
 
-	return nextBatch, nil
+	return nextBatch, exhausted, nil
 }
 
 // awaitDataParams contains parameters that can be passed to awaitData function.
@@ -410,7 +406,7 @@ func (h *Handler) awaitData(ctx context.Context, params *awaitDataParams) (resBa
 			return
 		}
 
-		resBatch, err = h.makeNextBatch(c, params.batchSize)
+		resBatch, _, err = h.makeNextBatch(c, params.batchSize)
 		if err != nil {
 			return
 		}
@@ -419,6 +415,9 @@ func (h *Handler) awaitData(ctx context.Context, params *awaitDataParams) (resBa
 			// the top of the next iteration first makes every tailable cursor one
 			// notification behind: a lone write remains invisible until a second
 			// write or the getMore timeout wakes the cursor.
+			// Release this request-scoped iterator. The next getMore resumes
+			// at the last delivered record, including any deferred document.
+			c.Close()
 			return
 		}
 

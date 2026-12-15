@@ -706,7 +706,7 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 
 	cursorID := cursor.ID
 
-	docs, err := iterator.ConsumeValuesN(cursor, int(batchSize))
+	docs, exhausted, err := cursor.ReadBatch(batchSize)
 	if budget.Expired() {
 		err = context.DeadlineExceeded
 	}
@@ -731,7 +731,7 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 		firstBatch.Append(doc)
 	}
 
-	if firstBatch.Len() < int(batchSize) {
+	if exhausted {
 		// let the client know that there are no more results
 		cursorID = 0
 

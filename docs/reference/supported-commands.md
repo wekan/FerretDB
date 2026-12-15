@@ -80,7 +80,7 @@ replacement, comparable to FerretDB v2 (PostgreSQL).
 |                 | `comment`                  | ⚠️     |                                                           |
 |                 | `let`                      | ⚠️     | Unimplemented                                             |
 | `getMore`       |                            | ✅     | Basic command is fully supported                          |
-|                 | `batchSize`                | ✅     |                                                           |
+|                 | `batchSize`                | ✅     | Caps the number of documents. Batches target 16 MiB of BSON, including when no count is supplied. |
 |                 | `maxTimeMS`                | ✅     | Sets the wait time for awaitable cursors. Ordinary cursors use the originating `find` or `aggregate` time budget across active batches. |
 |                 | `comment`                  | ⚠️     | Unimplemented                                             |
 | `insert`        |                            | ✅     | Basic command is fully supported                          |

@@ -169,7 +169,7 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 
 	cursorID := c.ID
 
-	docs, err := iterator.ConsumeValuesN(c, int(params.BatchSize))
+	docs, exhausted, err := c.ReadBatch(params.BatchSize)
 	if budget.Expired() {
 		err = context.DeadlineExceeded
 	}
@@ -188,7 +188,7 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 		slog.Bool("single_batch", params.SingleBatch),
 	)
 
-	if params.SingleBatch || len(docs) < int(params.BatchSize) {
+	if params.SingleBatch || exhausted {
 		// Close the consumed iterator either way (Close is idempotent and, for a tailable
 		// cursor, does NOT remove it from the registry — getMore installs a fresh iterator
 		// via Reset).

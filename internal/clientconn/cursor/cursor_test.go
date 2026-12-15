@@ -246,11 +246,37 @@ func TestFailedBatchPreservesCheckpoint(t *testing.T) {
 	doc := must.NotFail(types.NewDocument("v", int32(1)))
 	doc.SetRecordID(101)
 	c := r.NewCursor(testutil.Ctx(t), &interruptedScan{doc: doc, err: context.DeadlineExceeded}, &NewParams{Type: TailableAwait})
-	_, err := c.ReadBatch(2)
+	_, _, err := c.ReadBatch(2)
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	assert.Zero(t, c.LastRecordID(), "an unsent batch must be retried")
 	require.NoError(t, c.Reset(iterator.Values(iterator.ForSlice([]*types.Document{doc}))))
-	got, err := c.ReadBatch(2)
+	got, _, err := c.ReadBatch(2)
 	require.NoError(t, err)
 	assert.Equal(t, []*types.Document{doc}, got)
+}
+
+func TestByteLimitedBatchPreservesCheckpoint(t *testing.T) {
+	t.Parallel()
+	docs := []*types.Document{
+		must.NotFail(types.NewDocument("value", int32(1))),
+		must.NotFail(types.NewDocument("value", int32(2))),
+	}
+	docs[0].SetRecordID(101)
+	docs[1].SetRecordID(102)
+	r := NewRegistry(testutil.Logger(t))
+	t.Cleanup(r.Close)
+	c := r.NewCursor(testutil.Ctx(t), iterator.Values(iterator.ForSlice(docs)), &NewParams{Type: TailableAwait})
+	t.Cleanup(func() { r.CloseAndRemove(c) })
+
+	first, exhausted, err := c.readBatch(10, 30)
+	require.NoError(t, err)
+	require.False(t, exhausted)
+	require.Equal(t, docs[:1], first)
+	require.EqualValues(t, 101, c.LastRecordID())
+
+	second, exhausted, err := c.readBatch(10, 30)
+	require.NoError(t, err)
+	require.True(t, exhausted)
+	require.Equal(t, docs[1:], second)
+	require.EqualValues(t, 102, c.LastRecordID())
 }

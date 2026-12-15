@@ -24,10 +24,13 @@
 package cursor
 
 import (
+	"errors"
 	"log/slog"
+	"strconv"
 	"sync"
 	"time"
 
+	"github.com/FerretDB/FerretDB/internal/bson"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
 	"github.com/FerretDB/FerretDB/internal/util/lazyerrors"
@@ -71,6 +74,7 @@ type Cursor struct {
 
 	created time.Time
 	iter    types.DocumentsIterator // protected by m
+	pending *types.Document         // read ahead for the next byte-limited batch, protected by m
 	*NewParams
 	r            *Registry
 	l            *slog.Logger
@@ -139,6 +143,7 @@ func (c *Cursor) Reset(iter types.DocumentsIterator) error {
 	defer c.m.Unlock()
 
 	c.l.Debug("Resetting cursor")
+	c.pending = nil
 	if c.iter != nil {
 		c.iter.Close()
 		c.iter = nil
@@ -171,17 +176,64 @@ func (c *Cursor) LastRecordID() int64 {
 	return c.lastRecordID
 }
 
-// ReadBatch returns up to n documents, preserving the tailable checkpoint if
-// the batch fails before it can be sent to the client.
-func (c *Cursor) ReadBatch(n int) ([]*types.Document, error) {
-	checkpoint := c.LastRecordID()
-	docs, err := iterator.ConsumeValuesN(c, n)
-	if err != nil && c.Type != Normal {
-		c.m.Lock()
-		c.lastRecordID = checkpoint
-		c.m.Unlock()
+// ReadBatch returns up to n documents and reports whether the iterator was
+// exhausted. The BSON array is bounded by the batch size limit, with a single
+// document allowed to exceed the target for an internally generated result.
+func (c *Cursor) ReadBatch(n int64) (docs []*types.Document, exhausted bool, err error) {
+	return c.readBatch(n, types.MaxDocumentLen)
+}
+
+func (c *Cursor) readBatch(n, maxBytes int64) (docs []*types.Document, exhausted bool, err error) {
+	c.m.Lock()
+	checkpoint := c.lastRecordID
+	size := int64(5) // array length and trailing NUL
+	for int64(len(docs)) < n {
+		doc, nextErr := c.nextDocument()
+		if nextErr != nil {
+			exhausted = errors.Is(nextErr, iterator.ErrIteratorDone)
+			if !exhausted {
+				c.lastRecordID = checkpoint
+				docs, err = nil, lazyerrors.Error(nextErr)
+			}
+			closed := c.closeIterator()
+			c.m.Unlock()
+			if closed {
+				c.finishClose()
+			}
+			return docs, exhausted, err
+		}
+		elementSize := bson.DocumentSize(doc) + int64(len(strconv.Itoa(len(docs)))+2)
+		if len(docs) != 0 && size+elementSize > maxBytes {
+			c.pending = doc
+			break
+		}
+		docs = append(docs, doc)
+		c.lastRecordID = doc.RecordID()
+		size += elementSize
+		if size >= maxBytes {
+			break
+		}
 	}
-	return docs, err
+	c.m.Unlock()
+	return docs, false, nil
+}
+
+// nextDocument reads without advancing the delivered record checkpoint.
+// The caller holds c.m.
+func (c *Cursor) nextDocument() (*types.Document, error) {
+	if c.pending != nil {
+		doc := c.pending
+		c.pending = nil
+		return doc, nil
+	}
+	if c.iter == nil {
+		return nil, iterator.ErrIteratorDone
+	}
+	_, doc, err := c.iter.Next()
+	if doc != nil && c.ShowRecordID {
+		doc.Set("$recordId", doc.RecordID())
+	}
+	return doc, err
 }
 
 // Next implements types.DocumentsIterator interface.
@@ -189,46 +241,40 @@ func (c *Cursor) Next() (struct{}, *types.Document, error) {
 	c.m.Lock()
 	defer c.m.Unlock()
 
-	if c.iter == nil {
-		return struct{}{}, nil, iterator.ErrIteratorDone
-	}
-
-	zero, doc, err := c.iter.Next()
+	doc, err := c.nextDocument()
 	if doc != nil {
-		recordID := doc.RecordID()
-		c.lastRecordID = recordID
-
-		if c.ShowRecordID {
-			doc.Set("$recordId", recordID)
-		}
+		c.lastRecordID = doc.RecordID()
 	}
-
-	return zero, doc, err
+	return struct{}{}, doc, err
 }
 
 // Close implements types.DocumentsIterator interface.
-//
-// It closes the underlying iterator.
-// For normal cursors, it also removes it from the registry.
+// It closes the underlying iterator and removes normal cursors from the registry.
 func (c *Cursor) Close() {
 	c.m.Lock()
-
-	if c.iter == nil {
-		c.m.Unlock()
-		return
+	closed := c.closeIterator()
+	c.m.Unlock()
+	if closed {
+		c.finishClose()
 	}
+}
 
+// closeIterator releases the underlying iterator. The caller holds c.m.
+func (c *Cursor) closeIterator() bool {
+	if c.iter == nil {
+		return false
+	}
 	c.l.Debug("Closing cursor's iterator")
+	c.pending = nil
 	c.iter.Close()
 	c.iter = nil
+	return true
+}
 
-	c.m.Unlock()
-
-	// It is not entirely clear if we should do that; more tests are needed.
+func (c *Cursor) finishClose() {
 	if c.Type == Normal {
 		c.r.CloseAndRemove(c)
 	}
-
 	resource.Untrack(c, c.token)
 }
 

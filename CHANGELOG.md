@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Limit `find`, `aggregate`, and `getMore` cursor batches by BSON bytes.
+  A document deferred to the next batch keeps its place in cursor order.
+
 - Carry the `find` and `aggregate` execution-time budget across ordinary
   cursor batches. Time spent idle between batches does not reduce the budget.
 

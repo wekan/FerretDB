@@ -49,7 +49,7 @@ func TestAwaitDataReturnsFilledBatchBeforeWaitingAgain(t *testing.T) {
 	assert.Greater(t, end, -1)
 	awaitDataSource = awaitDataSource[start : start+end]
 
-	fill := strings.Index(awaitDataSource, "resBatch, err = h.makeNextBatch")
+	fill := strings.Index(awaitDataSource, "resBatch, _, err = h.makeNextBatch")
 	returnFilled := strings.Index(awaitDataSource, "if resBatch.Len() != 0")
 	assert.Greater(t, fill, -1, "awaitData must fill the response batch")
 	assert.Greater(t, returnFilled, fill,
@@ -110,7 +110,7 @@ func TestAwaitDataDrainsBacklogWithoutAnotherWrite(t *testing.T) {
 		Type: cursor.TailableAwait,
 		Data: &findCursorData{coll: &backlogCollection{docs: docs}, qp: &backends.QueryParams{}, findParams: &common.FindParams{}, notifier: idleNotifier{make(chan struct{})}},
 	})
-	first, err := c.ReadBatch(1)
+	first, _, err := c.ReadBatch(1)
 	require.NoError(t, err)
 	require.Len(t, first, 1)
 	c.Close() // the request's query iterator closes after sending its full batch
