@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Remove shared SQL search index metadata in the collection drop transaction
+  and reject index writes for dropped collection UUIDs.
+
 - Remove MySQL search index records with the collection metadata and
   reject late writes targeting a dropped collection UUID.
 

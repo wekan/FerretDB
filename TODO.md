@@ -146,8 +146,8 @@ newest push, and the platforms each test image publishes from its registry.
   Extend native ANN to other backends. Evaluate MariaDB Vector and
   MySQL HeatWave separately because their native index interfaces differ. Extend filter
   acceleration beyond SQLite, PostgreSQL, and MySQL. Verify the legacy
-  HANA catalog identity and named index lifecycle on a live server. Extend
-  search catalog cleanup beyond SQLite, PostgreSQL, and MySQL. Verify lifecycle
+  HANA catalog identity and named index lifecycle on a live server. Verify search catalog cleanup on remote shared SQL engines, and extend
+  cleanup to the legacy HANA DocStore backend. Verify lifecycle
   and ranking across backends. Exact nested conjunction ranking is covered
   on SQLite and PostgreSQL. PostgreSQL HNSW coverage includes conjunctions
   with a bounded candidate count and collection-backed union branches.

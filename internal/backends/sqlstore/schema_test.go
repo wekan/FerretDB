@@ -31,6 +31,7 @@ import (
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
+	"github.com/FerretDB/FerretDB/internal/util/must"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 )
@@ -198,6 +199,9 @@ func testSchema(t *testing.T, dialect Dialect, environment string) {
 	require.Empty(t, databases)
 
 	testDocuments(t, ctx, &collection{db: db, dialect: dialect, database: database, name: "documents"})
+	t.Run("SearchIndexCatalogDrop", func(t *testing.T) {
+		testSearchIndexCatalogDrop(t, ctx, &backend{db: db, dialect: dialect}, database)
+	})
 }
 
 // testHANAIndexPlan checks the HANA optimizer for the real lookup query.
@@ -490,4 +494,34 @@ func testHashedIndex(t *testing.T, ctx context.Context, c *collection) {
 	require.NoError(t, err)
 	require.Len(t, listed.Indexes, 1)
 	require.ElementsMatch(t, []any{"b", "different", "array"}, candidates(int64(12)))
+}
+
+func testSearchIndexCatalogDrop(t *testing.T, ctx context.Context, b *backend, dbName string) {
+	t.Helper()
+	db := must.NotFail(b.Database(dbName))
+	catalog := must.NotFail(backends.SearchIndexCatalog(db))
+	create := func(name string) string {
+		t.Helper()
+		require.NoError(t, db.CreateCollection(ctx, &backends.CreateCollectionParams{Name: name}))
+		result := must.NotFail(db.ListCollections(ctx, &backends.ListCollectionsParams{Name: name}))
+		require.Len(t, result.Collections, 1)
+		return result.Collections[0].UUID
+	}
+	record := func(owner string) *types.Document {
+		return must.NotFail(types.NewDocument("_id", owner+"/index", "owner", owner))
+	}
+	first, retained := create("first_vector"), create("retained_vector")
+	_, err := catalog.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{record(first), record(retained)}})
+	require.NoError(t, err)
+	require.NoError(t, db.DropCollection(ctx, &backends.DropCollectionParams{Name: "first_vector"}))
+	require.NotEqual(t, first, create("first_vector"))
+
+	_, err = catalog.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{record(first)}})
+	require.ErrorContains(t, err, "Search index collection no longer exists")
+
+	query := must.NotFail(catalog.Query(ctx, &backends.QueryParams{}))
+	rows, err := iterator.ConsumeValues(query.Iter)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Equal(t, retained, must.NotFail(rows[0].Get("owner")))
 }

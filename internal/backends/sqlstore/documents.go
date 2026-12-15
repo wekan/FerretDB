@@ -22,6 +22,7 @@ import (
 	"sync"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/sjson"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
@@ -237,6 +238,24 @@ func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllPa
 
 func (c *collection) insert(ctx context.Context, docs []*types.Document) error {
 	return c.writeDocuments(ctx, true, func(tx *sql.Tx, id int64) error {
+		if c.name == backends.SearchIndexCatalogName {
+			catalog := catalog{db: tx, dialect: c.dialect}
+			for _, doc := range docs {
+				value, _ := doc.Get("owner")
+				owner, ok := value.(string)
+				if !ok || owner == "" {
+					return handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "Search index record requires a collection owner")
+				}
+				exists, err := catalog.lockSearchIndexOwner(ctx, c.database, owner)
+				if err != nil {
+					return err
+				}
+				if !exists {
+					return handlererrors.NewCommandErrorMsg(handlererrors.ErrNamespaceNotFound, "Search index collection no longer exists")
+				}
+			}
+		}
+
 		indexes, err := c.loadDocumentIndexes(ctx, tx, id)
 		if err != nil {
 			return err

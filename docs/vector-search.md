@@ -69,7 +69,7 @@ db.items.aggregate([{ $listSearchIndexes: { name: "items_embedding" } }])
 Set `index: "items_embedding"` in `$vectorSearch` to validate the vector path
 and dimensions and use the definition's `cosine`, `dotProduct`, or `euclidean`
 metric. Omitting `index` uses cosine similarity. The server persists definitions
-in the storage backend and binds them to the collection UUID. SQLite and PostgreSQL
+in the storage backend and binds them to the collection UUID. SQLite, PostgreSQL, and the shared SQL backends
 remove those records in the same transaction that drops the collection
 and reject index writes for a dropped incarnation. MySQL removes search
 index records in the collection metadata transaction after dropping the

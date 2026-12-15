@@ -23,6 +23,7 @@ import (
 	"strings"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/handler/sjson"
 	"github.com/SAP/go-hdb/driver"
 	"github.com/google/uuid"
 	mssql "github.com/microsoft/go-mssqldb"
@@ -154,6 +155,24 @@ func (c catalog) renameCollection(ctx context.Context, database string, params *
 }
 
 func (c catalog) dropCollection(ctx context.Context, database, name string) error {
+	id, err := c.lockCollection(ctx, database, name)
+	if errors.Is(err, sql.ErrNoRows) {
+		return backends.NewError(backends.ErrorCodeCollectionDoesNotExist, nil)
+	}
+	if err != nil {
+		return err
+	}
+	if name != backends.SearchIndexCatalogName {
+		options, err := c.optionsByCollectionID(ctx, id)
+		if err != nil {
+			return err
+		}
+		if options.UUID != "" {
+			if err := c.deleteSearchIndexRecords(ctx, database, options.UUID); err != nil {
+				return err
+			}
+		}
+	}
 	p := c.dialect.bind
 	if c.dialect.explicitCascades() {
 		if err := c.deleteCollectionData(ctx, "database_name = "+p(1)+" AND collection_name = "+p(2), []byte(database), []byte(name)); err != nil {
@@ -165,6 +184,87 @@ func (c catalog) dropCollection(ctx context.Context, database, name string) erro
 		[]byte(database), []byte(name),
 	)
 	return requireAffected(result, err, backends.ErrorCodeCollectionDoesNotExist)
+}
+
+func (c catalog) optionsByCollectionID(ctx context.Context, id int64) (collectionOptions, error) {
+	var raw []byte
+	err := c.db.QueryRowContext(ctx,
+		"SELECT options FROM ferret_collections WHERE collection_id = "+c.dialect.bind(1), id,
+	).Scan(&raw)
+	var options collectionOptions
+	if err != nil {
+		return options, err
+	}
+	err = json.Unmarshal(raw, &options)
+	return options, err
+}
+
+func (c catalog) lockSearchIndexOwner(ctx context.Context, database, owner string) (bool, error) {
+	collections, err := c.collections(ctx, database, "")
+	if err != nil {
+		return false, err
+	}
+	for _, collection := range collections {
+		if collection.UUID != owner {
+			continue
+		}
+		id, err := c.lockCollection(ctx, database, collection.Name)
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		options, err := c.optionsByCollectionID(ctx, id)
+		return options.UUID == owner, err
+	}
+	return false, nil
+}
+
+func (c catalog) deleteSearchIndexRecords(ctx context.Context, database, owner string) error {
+	id, err := c.collectionID(ctx, database, backends.SearchIndexCatalogName)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+
+	p := c.dialect.bind
+	rows, err := c.db.QueryContext(ctx,
+		"SELECT record_id, document FROM ferret_documents WHERE collection_id = "+p(1), id,
+	)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+
+	var records []int64
+	for rows.Next() {
+		var recordID int64
+		var data []byte
+		if err := rows.Scan(&recordID, &data); err != nil {
+			return err
+		}
+		doc, err := sjson.Unmarshal(data)
+		if err != nil {
+			return err
+		}
+		if value, _ := doc.Get("owner"); value == owner {
+			records = append(records, recordID)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, record := range records {
+		if _, err := c.db.ExecContext(ctx,
+			"DELETE FROM ferret_documents WHERE collection_id = "+p(1)+" AND record_id = "+p(2), id, record,
+		); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (c catalog) dropDatabase(ctx context.Context, database string) error {

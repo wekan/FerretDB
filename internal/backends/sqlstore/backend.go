@@ -101,9 +101,6 @@ func (b *backend) DropDatabase(ctx context.Context, params *backends.DropDatabas
 }
 
 func (b *backend) updateCatalog(ctx context.Context, update func(catalog) error) error {
-	if !b.dialect.explicitCascades() {
-		return update(catalog{db: b.db, dialect: b.dialect})
-	}
 	tx, err := b.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
