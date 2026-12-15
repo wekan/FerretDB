@@ -323,6 +323,17 @@ func TestAggregateVectorSearchIndexedPrefilter(t *testing.T) {
 			require.Equal(t, search(source, "", filter), union)
 		}
 	}
+	for _, filter := range []bson.M{
+		{"$and": bson.A{bson.M{"tenant": "public"}, bson.M{"$and": bson.A{bson.M{"access.tenant": bson.M{"$eq": "public"}}}}}},
+		{"$and": bson.A{bson.M{"tenant": "public"}, bson.M{"tenant": bson.M{"$ne": "private"}}}},
+	} {
+		hits := search(coll, "embedding_by_tenant", filter)
+		require.Equal(t, search(coll, "", filter), hits)
+		require.Len(t, hits, 1)
+		require.Equal(t, "array-tenant", hits[0]["_id"])
+		require.Equal(t, search(source, "", filter), search(source, "embedding_by_tenant", filter))
+	}
+
 }
 
 func TestAggregateVectorSearchHNSW(t *testing.T) {

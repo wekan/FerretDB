@@ -84,7 +84,9 @@ index with `db.items.createIndex({ tenantId: 1 })` for the definition above.
 Pushdown applies to declared fields using equality or a non-empty `$in`
 over strings, booleans, and ObjectIDs. PostgreSQL also accepts 32-bit
 integers for pushdown. This includes dotted paths such as `access.tenantId`
-whose components are ordinary object labels. The storage query retains array candidates and FerretDB rechecks
+whose components are ordinary object labels. Nested `$and` clauses can
+also use pushdown when all predicates qualify and each path occurs once.
+The storage query retains array candidates and FerretDB rechecks
 the full prefilter before scoring. Positional paths and other filter shapes
 use the shared scan. Local definitions support `quantization: "none"` and
 default to `indexingMethod: "flat"`. See the [MongoDB search index command reference](https://www.mongodb.com/docs/manual/reference/command/createsearchindexes/).

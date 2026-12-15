@@ -172,13 +172,33 @@ func (s *VectorSearch) CandidateFilter() *types.Document {
 		return nil
 	}
 	filter := types.MakeDocument(s.filter.Len())
-	for _, field := range s.filter.Keys() {
-		if !slices.Contains(s.filterPaths, field) || !vectorCandidatePath(field) {
-			return nil
+	if !s.addCandidateConditions(filter, s.filter) {
+		return nil
+	}
+	return filter
+}
+
+// addCandidateConditions flattens conjunctions with distinct paths into
+// ordinary backend predicates. The full filter remains responsible for matching.
+func (s *VectorSearch) addCandidateConditions(filter, clause *types.Document) bool {
+	for _, field := range clause.Keys() {
+		value := must.NotFail(clause.Get(field))
+		if field == "$and" {
+			children, ok := value.(*types.Array)
+			if !ok || children.Len() == 0 {
+				return false
+			}
+			for i := range children.Len() {
+				child, ok := must.NotFail(children.Get(i)).(*types.Document)
+				if !ok || !s.addCandidateConditions(filter, child) {
+					return false
+				}
+			}
+			continue
 		}
-		value := must.NotFail(s.filter.Get(field))
-		if !vectorCandidateCondition(value) {
-			return nil
+		if filter.Has(field) || !slices.Contains(s.filterPaths, field) ||
+			!vectorCandidatePath(field) || !vectorCandidateCondition(value) {
+			return false
 		}
 		if expression, ok := value.(*types.Document); ok && expression.Command() == "$eq" {
 			// SQLite's dotted accessor accepts scalar equality directly.
@@ -186,7 +206,7 @@ func (s *VectorSearch) CandidateFilter() *types.Document {
 		}
 		filter.Set(field, value)
 	}
-	return filter
+	return true
 }
 
 // Restrict dotted pushdown to ordinary object labels. In particular a numeric

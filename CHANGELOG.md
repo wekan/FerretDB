@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Push eligible nested `$and` vector prefilters into ordinary SQLite
+  and PostgreSQL queries, including vector searches inside `$unionWith`.
+
 - Defer document-dependent `$mergeObjects` validation in aggregation
   `$expr` matches until a document reaches the filter.
 
