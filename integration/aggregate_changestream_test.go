@@ -1452,3 +1452,63 @@ func TestAggregateChangeStreamFilteredPositionalUpdates(t *testing.T) {
 	_, err = c.UpdateOne(ctx, filter, mongo.Pipeline{bson.D{{"$set", bson.M{"invalid": true}}}}, opts(bson.M{"r.id": 1}))
 	require.Error(t, err)
 }
+
+func TestAggregateChangeStreamPositionalUpsertEquality(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("change stream insert events require a supported change journal or MongoDB")
+	}
+	env := setup.SetupWithOpts(t, nil)
+	ctx, cancel := context.WithTimeout(env.Ctx, 15*time.Second)
+	defer cancel()
+	c := env.Collection
+	requireChangeStreamTopology(t, ctx, c.Database())
+	_, err := c.InsertOne(ctx, bson.M{"_id": 1})
+	require.NoError(t, err)
+	initial, err := c.Watch(ctx, mongo.Pipeline{})
+	require.NoError(t, err)
+	token := append(bson.Raw(nil), initial.ResumeToken()...)
+	require.NoError(t, initial.Close(ctx))
+
+	all := bson.M{"$inc": bson.M{"numbers.$[]": 1}}
+	for _, tc := range []struct {
+		filter bson.D
+		update bson.M
+		code   int
+	}{
+		{bson.D{{"_id", 1}}, bson.M{"$setOnInsert": bson.M{"numbers.$[]": 10}}, 2},
+		{bson.D{{"$and", bson.A{bson.M{"_id": 3}, bson.M{"numbers": bson.A{1, 2}}, bson.M{"numbers": bson.A{3, 4}}}}}, all, 54},
+		{bson.D{{"$and", bson.A{bson.M{"_id": 4}, bson.M{"numbers": bson.A{1, 2}}, bson.M{"numbers": bson.A{1, 2}}}}}, all, 54},
+		{bson.D{{"_id", 6}, {"numbers", bson.A{1, 2}}, {"numbers.0", 1}}, all, 54},
+		{bson.D{{"_id", 7}, {"$or", bson.A{bson.M{"numbers": bson.A{1, 2}}, bson.M{"numbers": bson.A{2, 3}}}}}, all, 2},
+	} {
+		_, err := c.UpdateOne(ctx, tc.filter, tc.update, options.Update().SetUpsert(true))
+		var writeErr mongo.WriteException
+		require.ErrorAs(t, err, &writeErr)
+		require.Len(t, writeErr.WriteErrors, 1)
+		require.Equal(t, tc.code, writeErr.WriteErrors[0].Code)
+	}
+
+	first := bson.M{"$and": bson.A{bson.M{"_id": 2}, bson.M{"$and": bson.A{
+		bson.M{"numbers": bson.M{"$eq": bson.A{1, 2}}}, bson.M{"state": "new"},
+	}}}}
+	second := bson.M{"_id": 5, "numbers": bson.M{"$eq": bson.A{1, 2}, "$exists": true}}
+	for _, filter := range []bson.M{first, second} {
+		result, err := c.UpdateOne(ctx, filter, all, options.Update().SetUpsert(true))
+		require.NoError(t, err)
+		require.EqualValues(t, 1, result.UpsertedCount)
+	}
+	stream, err := c.Watch(ctx, mongo.Pipeline{}, options.ChangeStream().SetResumeAfter(token))
+	require.NoError(t, err)
+	defer stream.Close(ctx)
+	for _, want := range []bson.M{
+		{"_id": int32(2), "numbers": bson.A{int32(2), int32(3)}, "state": "new"},
+		{"_id": int32(5), "numbers": bson.A{int32(2), int32(3)}},
+	} {
+		require.True(t, stream.Next(ctx), "%v", stream.Err())
+		var event bson.M
+		require.NoError(t, stream.Decode(&event))
+		require.Equal(t, "insert", event["operationType"])
+		require.Equal(t, want, event["fullDocument"])
+	}
+}

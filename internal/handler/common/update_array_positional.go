@@ -198,10 +198,13 @@ func expandArrayUpdatePath(doc *types.Document, parts []string, prefix []string,
 		}
 
 		path := types.NewStaticPath(prefix...)
-		value, _ := doc.GetByPath(path)
+		value, err := doc.GetByPath(path)
+		if err != nil {
+			return nil, fmt.Errorf("The path '%s' must exist in the document in order to apply array updates.", path)
+		}
 		array, ok := value.(*types.Array)
 		if !ok {
-			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "an array update requires an existing array at '"+path.String()+"'")
+			return nil, fmt.Errorf("Cannot apply array updates to non-array element %s", path)
 		}
 		var keys []string
 		for index := 0; index < array.Len(); index++ {

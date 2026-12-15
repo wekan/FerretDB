@@ -6,6 +6,12 @@
 
 ### Fixed 🐛
 
+- **Infer array values for positional upserts from conjunctions.** An exact
+  array equality inside `$and` or alongside other predicates can seed the
+  inserted document. Repeated and overlapping equality paths fail instead
+  of selecting one value.
+  by @xet7. Thanks to xet7.
+
 - **Preserve double identity in updates and change streams.** Unchanged NaN
   values no longer cause false updates. Changing a NaN payload or the sign
   of a zero is a BSON value change. SJSON stores those bits alongside its

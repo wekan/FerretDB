@@ -29,8 +29,8 @@ newest push, and the platforms each test image publishes from its registry.
   and `$max` retain complete replacements. Dotted writes that extend
   existing arrays report their explicitly written indexes. All-element and
   filtered positional updates support `$[]` and `$[identifier]`, including
-  change descriptions for multiple matches. Verify remaining positional
-  modifier edge cases. Pipeline updates use the supported
+  change descriptions for multiple matches and exact array equalities in
+  upsert conjunctions. Verify remaining positional modifier edge cases. Pipeline updates use the supported
   aggregation expressions and image-derived deltas. Nested object specifications
   in `$set` and `$addFields` preserve sibling fields. Pipeline expressions
   include array selection

@@ -400,7 +400,9 @@ db.items.updateMany(
 ```
 
 For an upsert that inserts a new document, give the array an exact equality
-value in the query so there are elements to update. These paths apply to
+value in the query so there are elements to update. An equality inside
+`$and` or an explicit `$eq` alongside other predicates can supply the array.
+Repeated and overlapping equality paths are rejected. These paths apply to
 modifier updates. Update pipelines use their own array expressions.
 
 Local SQLite and PostgreSQL change streams report the complete array when

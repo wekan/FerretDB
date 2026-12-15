@@ -26,6 +26,7 @@ import (
 
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -76,7 +77,7 @@ func UpdateDocument(ctx context.Context, c backends.Collection, cmd string, iter
 		}
 
 		if upsert {
-			if err = processFilterEqualityCondition(doc, param.Filter); err != nil {
+			if err = processFilterEqualityCondition(cmd, doc, param.Filter); err != nil {
 				return nil, lazyerrors.Error(err)
 			}
 		} else {
@@ -232,55 +233,68 @@ func wholeValueUpdatePaths(update *types.Document) []string {
 	return paths
 }
 
-// processFilterEqualityCondition copies the fields with equality condition from filter to doc.
-func processFilterEqualityCondition(doc, filter *types.Document) error {
-	iter := filter.Iterator()
-	defer iter.Close()
-
-	for {
-		key, val, err := iter.Next()
-		if err != nil {
-			if errors.Is(err, iterator.ErrIteratorDone) {
-				return nil
-			}
-
-			return lazyerrors.Error(err)
-		}
-
-		if key[0] == '$' { // logical operators like $and, $or, $not
-			continue
-		}
-
-		if valDoc, ok := val.(*types.Document); ok {
-			if valDoc.Len() == 1 {
-				innerKey := valDoc.Keys()[0]
-
-				if innerKey[0] != '$' {
-					// valDoc does not contain an operator
-					val = valDoc
-				} else if innerKey == "$eq" {
-					// valDoc has $eq operator, so extract the inner value
-					val, _ = valDoc.Get("$eq")
-				} else {
-					// valDoc has operators like $lt, $gt, $ne, $in, $exists, $regex
-					continue
+// processFilterEqualityCondition seeds an upsert with unconditional equality
+// predicates. Conjunctions preserve their children's equality requirements;
+// disjunctions and negations do not supply a definite value.
+func processFilterEqualityCondition(command string, doc, filter *types.Document) error {
+	var paths []types.Path
+	var copyEqualities func(*types.Document) error
+	copyEqualities = func(predicate *types.Document) error {
+		for _, key := range predicate.Keys() {
+			value := must.NotFail(predicate.Get(key))
+			if key == "$and" {
+				clauses, ok := value.(*types.Array)
+				if !ok {
+					return NewUpdateError(handlererrors.ErrBadValue, "$and must be an array of objects", command)
 				}
-			} else {
-				// valDoc is a sub-document with many key/val pairs, without any operators
-				val = valDoc
+				for i := 0; i < clauses.Len(); i++ {
+					clause, ok := must.NotFail(clauses.Get(i)).(*types.Document)
+					if !ok {
+						return NewUpdateError(handlererrors.ErrBadValue, "$and must be an array of objects", command)
+					}
+					if err := copyEqualities(clause); err != nil {
+						return err
+					}
+				}
+				continue
 			}
+			if strings.HasPrefix(key, "$") {
+				continue
+			}
+			switch expression := value.(type) {
+			case types.Regex:
+				continue
+			case *types.Document:
+				if operators.IsOperator(expression) {
+					var err error
+					value, err = expression.Get("$eq")
+					if err != nil {
+						continue
+					}
+				}
+			}
+			path, err := types.NewPathFromString(key)
+			if err != nil {
+				return err
+			}
+			for _, prior := range paths {
+				if key == prior.String() {
+					return NewUpdateError(handlererrors.ErrNotSingleValueField,
+						fmt.Sprintf("cannot infer query fields to set, path '%s' is matched twice", key), command)
+				}
+				if strings.HasPrefix(key, prior.String()+".") || strings.HasPrefix(prior.String(), key+".") {
+					return NewUpdateError(handlererrors.ErrNotSingleValueField,
+						fmt.Sprintf("cannot infer query fields to set, both paths '%s' and '%s' are matched", key, prior), command)
+				}
+			}
+			if err := doc.SetByPath(path, value); err != nil {
+				return err
+			}
+			paths = append(paths, path)
 		}
-
-		path, err := types.NewPathFromString(key)
-		if err != nil {
-			return lazyerrors.Error(err)
-		}
-
-		err = doc.SetByPath(path, val)
-		if err != nil {
-			return lazyerrors.Error(err)
-		}
+		return nil
 	}
+	return copyEqualities(filter)
 }
 
 // processReplacementDoc replaces the given document with a new document while retaining its

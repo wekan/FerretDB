@@ -92,6 +92,9 @@ const (
 	// ErrInvalidID indicates that _id field is invalid.
 	ErrInvalidID = ErrorCode(53) // InvalidIdField
 
+	// ErrNotSingleValueField indicates conflicting equalities in an upsert query.
+	ErrNotSingleValueField = ErrorCode(54) // NotSingleValueField
+
 	// ErrEmptyName indicates that the field name is empty.
 	ErrEmptyName = ErrorCode(56) // EmptyFieldName
 
