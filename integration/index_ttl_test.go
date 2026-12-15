@@ -544,9 +544,15 @@ func TestGeoWithinGeoJSONPolygon(t *testing.T) {
 func TestGeoWithinStrictWinding(t *testing.T) {
 	t.Parallel()
 	ctx, collection := setup.Setup(t)
+	namedCRS := func(name string) bson.D {
+		return bson.D{{"type", "name"}, {"properties", bson.D{{"name", name}}}}
+	}
 	_, err := collection.InsertMany(ctx, []any{
-		bson.D{{"_id", "small-side"}, {"location", bson.D{{"type", "Point"}, {"coordinates", bson.A{5, 5}}}}},
+		bson.D{{"_id", "small-side"}, {"location", bson.D{{"type", "Point"}, {"coordinates", bson.A{5, 5}}, {"crs", namedCRS("EPSG:4326")}}}},
 		bson.D{{"_id", "large-side"}, {"location", bson.D{{"type", "Point"}, {"coordinates", bson.A{30, 30}}}}},
+		bson.D{{"_id", "invalid-crs"}, {"location", bson.D{
+			{"type", "Point"}, {"coordinates", bson.A{5, 5}}, {"crs", namedCRS("unknown")},
+		}}},
 	})
 	require.NoError(t, err)
 
@@ -557,14 +563,18 @@ func TestGeoWithinStrictWinding(t *testing.T) {
 		return bson.D{{"location", bson.D{{"$geoWithin", bson.D{{"$geometry", geometry}}}}}}
 	}
 	defaultGeometry := bson.D{{"type", "Polygon"}, {"coordinates", bson.A{ring}}}
-	crs := bson.D{{"type", "name"}, {"properties", bson.D{{"name", "urn:x-mongodb:crs:strictwinding:EPSG:4326"}}}}
-	strictGeometry := append(append(bson.D{}, defaultGeometry...), bson.E{Key: "crs", Value: crs})
+	crs := namedCRS("urn:x-mongodb:crs:strictwinding:EPSG:4326")
+	withCRS := func(name bson.D) bson.D {
+		return append(append(bson.D{}, defaultGeometry...), bson.E{Key: "crs", Value: name})
+	}
 	for _, tc := range []struct {
 		geometry bson.D
 		id       string
 	}{
 		{defaultGeometry, "small-side"},
-		{strictGeometry, "large-side"},
+		{withCRS(namedCRS("EPSG:4326")), "small-side"},
+		{withCRS(namedCRS("urn:ogc:def:crs:OGC:1.3:CRS84")), "small-side"},
+		{withCRS(crs), "large-side"},
 	} {
 		cursor, err := collection.Find(ctx, query(tc.geometry))
 		require.NoError(t, err)
@@ -575,6 +585,9 @@ func TestGeoWithinStrictWinding(t *testing.T) {
 		require.Len(t, matches, 1)
 		require.Equal(t, tc.id, matches[0].ID)
 	}
+
+	_, err = collection.Find(ctx, query(withCRS(namedCRS("unknown"))))
+	require.Error(t, err)
 
 	_, err = collection.Find(ctx, query(bson.D{
 		{"type", "MultiPolygon"}, {"coordinates", bson.A{bson.A{ring}}}, {"crs", crs},

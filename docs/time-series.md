@@ -103,6 +103,11 @@ inside a queried polygon component and avoids its holes.
 A stored GeoJSON `GeometryCollection` matches when every member fits.
 Use a nonempty `geometries` array of GeoJSON objects without nested collections.
 
+You can also declare the default coordinate system explicitly. Set
+`crs.type` to `"name"` and `crs.properties.name` to either `EPSG:4326`
+or `urn:ogc:def:crs:OGC:1.3:CRS84`. Coordinates use longitude followed
+by latitude with either spelling.
+
 To query a region larger than a hemisphere, supply one ring in a GeoJSON
 `Polygon` and set `crs` on the query geometry:
 

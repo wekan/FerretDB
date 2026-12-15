@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Accept explicit default GeoJSON coordinate reference systems.** Support
+  `EPSG:4326` and `urn:ogc:def:crs:OGC:1.3:CRS84` in spherical
+  `$geoWithin` filters.
+  by @xet7. Thanks to xet7.
+
 - **Match stored GeoJSON GeometryCollections in `$geoWithin`.** Require every
   member to fit in the query region, including in SQLite time-series partial
   TTL filters.

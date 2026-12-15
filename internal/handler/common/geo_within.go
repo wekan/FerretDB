@@ -162,9 +162,11 @@ func parseGeoWithinGeometry(value any) (geoWithinRegion, error) {
 		return geoWithinRegion{}, geoWithinGeometryError("coordinates must be a nonempty array")
 	}
 
-	crs, crsErr := doc.Get("crs")
-	strictWinding := crsErr == nil
-	if strictWinding && (!geoWithinStrictWinding(crs) || kind != "Polygon" || coordinates.Len() != 1) {
+	strictWinding, validCRS := geoWithinCRS(doc)
+	if !validCRS {
+		return geoWithinRegion{}, geoWithinGeometryError("invalid or unsupported GeoJSON coordinate reference system")
+	}
+	if strictWinding && (kind != "Polygon" || coordinates.Len() != 1) {
 		return geoWithinRegion{}, geoWithinGeometryError("strict winding requires a Polygon with one ring")
 	}
 
@@ -267,19 +269,33 @@ func geoWithinPolygonContainsLine(polygon *s2.Polygon, points s2.Polyline) bool 
 	return true
 }
 
-func geoWithinStrictWinding(value any) bool {
+// geoWithinCRS reports whether winding determines the polygon interior and
+// whether the geometry declares a supported coordinate reference system.
+func geoWithinCRS(doc *types.Document) (strictWinding, valid bool) {
+	value, err := doc.Get("crs")
+	if err != nil {
+		return false, true
+	}
 	crs, ok := value.(*types.Document)
 	if !ok {
-		return false
+		return false, false
 	}
 	kind, _ := crs.Get("type")
 	propertiesValue, _ := crs.Get("properties")
 	properties, ok := propertiesValue.(*types.Document)
 	if kind != "name" || !ok {
-		return false
+		return false, false
 	}
-	name, _ := properties.Get("name")
-	return name == "urn:x-mongodb:crs:strictwinding:EPSG:4326"
+	nameValue, _ := properties.Get("name")
+	name, _ := nameValue.(string)
+	switch name {
+	case "EPSG:4326", "urn:ogc:def:crs:OGC:1.3:CRS84":
+		return false, true
+	case "urn:x-mongodb:crs:strictwinding:EPSG:4326":
+		return true, true
+	default:
+		return false, false
+	}
 }
 
 func geoWithinSphericalPolygon(rings *types.Array, strictWinding bool) (*s2.Polygon, error) {
@@ -375,6 +391,10 @@ func (region geoWithinRegion) containsGeometry(value any) bool {
 }
 
 func (region geoWithinRegion) containsGeoJSON(doc *types.Document, kind string) bool {
+	strictWinding, validCRS := geoWithinCRS(doc)
+	if !validCRS || strictWinding {
+		return false
+	}
 	coordinates, _ := doc.Get("coordinates")
 	switch kind {
 	case "Point":
