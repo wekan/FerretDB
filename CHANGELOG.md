@@ -43,6 +43,12 @@
 
 ### Fixed 🐛
 
+- **Preserve missing results from rebound variables.** Computed projections
+  and field assignments can omit a missing result from `$let` while keeping
+  explicit BSON nulls. `$type` reports `missing`, and expression arrays
+  retain a null placeholder for a missing element.
+  by @xet7. Thanks to xet7.
+
 - **Resolve field paths against a rebound `$$CURRENT`.** Expressions such as
   `$number` and `$$CURRENT.number` use the local binding in a `$let` body
   or a `$map` or `$filter` body with `as: "CURRENT"`. Explicit

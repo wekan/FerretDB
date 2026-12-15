@@ -106,7 +106,7 @@ func evaluateAddedField(expr any, source *types.Document) (any, error) {
 		value, _ := expression.Evaluate(source)
 		return value, nil
 	}
-	return operators.EvaluateExpression(expr, source)
+	return operators.EvaluateExpressionPreservingMissing(expr, source)
 }
 
 func setAddedField(doc *types.Document, path []string, value any) {

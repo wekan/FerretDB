@@ -266,16 +266,25 @@ func ProjectDocument(doc, projection *types.Document, inclusion bool) (*types.Do
 			if err != nil {
 				return nil, processOperatorError(err)
 			}
-
-			value, err := op.Process(doc)
+			value, err := operators.ProcessPreservingMissing(op, doc)
 			if err != nil {
 				return nil, err
 			}
+			if value != nil {
+				set = true
+				projected.Set("_id", value)
+			}
 
-			set = true
-			projected.Set("_id", value)
-
-		case *types.Array, string, types.Binary, types.ObjectID,
+		case string:
+			value, err := operators.EvaluateExpressionPreservingMissing(idValue, doc)
+			if err != nil {
+				return nil, processOperatorError(err)
+			}
+			if value != nil {
+				projected.Set("_id", value)
+				set = true
+			}
+		case *types.Array, types.Binary, types.ObjectID,
 			time.Time, types.NullType, types.Regex, types.Timestamp: // all this types are treated as new fields value
 			projected.Set("_id", idValue)
 
@@ -346,27 +355,33 @@ func projectDocumentWithoutID(doc *types.Document, projection *types.Document, i
 
 		switch value := value.(type) { // found in the projection
 		case *types.Document: // field: { $elemMatch: { field2: value }}
-			var op operators.Operator
-			var v any
-
 			if !operators.IsOperator(value) {
 				projected.Set(key, value)
 				break
 			}
 
-			op, err = operators.NewOperator(value)
+			op, err := operators.NewOperator(value)
 			if err != nil {
 				return nil, processOperatorError(err)
 			}
-
-			v, err = op.Process(doc)
+			v, err := operators.ProcessPreservingMissing(op, doc)
 			if err != nil {
 				return nil, err
 			}
+			if v != nil {
+				projected.Set(key, v)
+			}
 
-			projected.Set(key, v)
+		case string:
+			computed, err := operators.EvaluateExpressionPreservingMissing(value, doc)
+			if err != nil {
+				return nil, processOperatorError(err)
+			}
+			if computed != nil {
+				projected.Set(key, computed)
+			}
 
-		case *types.Array, string, types.Binary, types.ObjectID,
+		case *types.Array, types.Binary, types.ObjectID,
 			time.Time, types.NullType, types.Regex, types.Timestamp: // all these types are treated as new fields value
 			projected.Set(key, value)
 

@@ -801,3 +801,55 @@ func TestQueryReboundCurrentVariable(t *testing.T) {
 		require.Equal(t, []bson.D{want}, got)
 	})
 }
+
+func TestQueryMissingReboundVariable(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.D{
+		{"_id", 1}, {"absent", "root value"}, {"nested", bson.D{{"explicitNull", nil}}},
+	})
+	require.NoError(t, err)
+
+	bind := func(value any) bson.M {
+		return bson.M{"$let": bson.M{"vars": bson.M{"CURRENT": "$nested"}, "in": value}}
+	}
+	projection := bson.D{
+		{"_id", 0}, {"missing", bind("$absent")}, {"explicitRemove", "$$REMOVE"}, {"rootValue", "$absent"}, {"explicitNull", bind("$explicitNull")},
+		{"missingType", bind(bson.M{"$type": "$$CURRENT.absent"})},
+		{"nullType", bind(bson.M{"$type": "$explicitNull"})},
+		{"letType", bson.M{"$type": bind("$absent")}},
+		{"fallback", bind(bson.M{"$ifNull": bson.A{"$absent", "fallback"}})},
+		{"object", bind(bson.D{{"missing", "$absent"}, {"explicitNull", "$explicitNull"}})},
+		{"array", bind(bson.A{"$absent", "$explicitNull"})},
+		{"local", bson.M{"$let": bson.M{"vars": bson.M{"value": "$nested"}, "in": "$$value.absent"}}},
+	}
+	want := bson.D{
+		{"rootValue", "root value"}, {"explicitNull", nil}, {"missingType", "missing"}, {"nullType", "null"}, {"letType", "missing"},
+		{"fallback", "fallback"}, {"object", bson.D{{"explicitNull", nil}}}, {"array", bson.A{nil, nil}},
+	}
+
+	t.Run("Find", func(t *testing.T) {
+		var got bson.D
+		require.NoError(t, collection.FindOne(ctx, bson.D{}, options.FindOne().SetProjection(projection)).Decode(&got))
+		require.Equal(t, want, got)
+	})
+
+	t.Run("AggregateProject", func(t *testing.T) {
+		cursor, err := collection.Aggregate(ctx, bson.A{bson.M{"$project": projection}})
+		require.NoError(t, err)
+		var got []bson.D
+		require.NoError(t, cursor.All(ctx, &got))
+		require.Equal(t, []bson.D{want}, got)
+	})
+
+	t.Run("AggregateAddFields", func(t *testing.T) {
+		cursor, err := collection.Aggregate(ctx, bson.A{
+			bson.M{"$set": bson.D{{"absent", bind("$absent")}, {"explicitNull", bind("$explicitNull")}}},
+			bson.M{"$project": bson.D{{"_id", 0}, {"absent", 1}, {"explicitNull", 1}}},
+		})
+		require.NoError(t, err)
+		var got []bson.D
+		require.NoError(t, cursor.All(ctx, &got))
+		require.Equal(t, []bson.D{{{"explicitNull", nil}}}, got)
+	})
+}

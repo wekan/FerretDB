@@ -253,15 +253,15 @@ func resolveBoundPath(value any, path string) any {
 		doc = must.NotFail(types.NewDocument("value", value))
 		path = "value." + path
 	default:
-		return types.Null
+		return nil
 	}
 	expression, err := aggregations.NewExpression("$"+path, nil)
 	if err != nil {
-		return types.Null
+		return nil
 	}
 	result, err := expression.Evaluate(doc)
 	if err != nil {
-		return types.Null
+		return nil
 	}
 	return result
 }
@@ -330,6 +330,8 @@ func bindScopedVariable(operator string, spec *types.Document, name string, elem
 
 func boundVariableValue(value any) any {
 	switch value := value.(type) {
+	case nil:
+		return "$$REMOVE"
 	case *types.Document, *types.Array:
 		return constantLiteral(value)
 	case string:

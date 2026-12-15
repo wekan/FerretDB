@@ -28,15 +28,28 @@ func EvaluateExpression(value any, doc *types.Document) (any, error) {
 	return evaluateExpression(value, doc)
 }
 
-// evaluateExpression evaluates a single operator operand against the document.
-//
-// It resolves nested operator documents (e.g. `{$sum: 1}`), field path and
-// variable string expressions (e.g. `"$field"`), plain documents and arrays
-// (whose values are evaluated recursively) and plain literal values.
-//
-// A missing field path resolves to Null, matching how MongoDB treats a missing
-// value as null in expression operators.
-func evaluateExpression(arg any, doc *types.Document) (any, error) {
+// EvaluateExpressionPreservingMissing returns nil for a missing result.
+// Use it where a missing result must be omitted or observed as a distinct type.
+func EvaluateExpressionPreservingMissing(value any, doc *types.Document) (any, error) {
+	return evaluateExpressionValue(value, doc, true)
+}
+
+// ProcessPreservingMissing evaluates an operator in a context that can omit
+// its result. Other operator consumers continue to receive BSON null.
+func ProcessPreservingMissing(op Operator, doc *types.Document) (any, error) {
+	if scoped, ok := op.(*letOp); ok {
+		return scoped.processPreservingMissing(doc)
+	}
+	return op.Process(doc)
+}
+
+// evaluateExpression uses BSON null for missing operator operands.
+func evaluateExpression(value any, doc *types.Document) (any, error) {
+	return evaluateExpressionValue(value, doc, false)
+}
+
+func evaluateExpressionValue(arg any, doc *types.Document, preserveMissing bool) (any, error) {
+
 	switch arg := arg.(type) {
 	case *types.Document:
 		if IsOperator(arg) {
@@ -45,12 +58,10 @@ func evaluateExpression(arg any, doc *types.Document) (any, error) {
 				return nil, err
 			}
 
-			v, err := op.Process(doc)
-			if err != nil {
-				return nil, err
+			if preserveMissing {
+				return ProcessPreservingMissing(op, doc)
 			}
-
-			return v, nil
+			return op.Process(doc)
 		}
 
 		res := new(types.Document)
@@ -68,12 +79,14 @@ func evaluateExpression(arg any, doc *types.Document) (any, error) {
 				return nil, lazyerrors.Error(err)
 			}
 
-			processed, err := evaluateExpression(v, doc)
+			processed, err := EvaluateExpressionPreservingMissing(v, doc)
 			if err != nil {
 				return nil, err
 			}
 
-			res.Set(k, processed)
+			if processed != nil {
+				res.Set(k, processed)
+			}
 		}
 
 		return res, nil
@@ -103,6 +116,12 @@ func evaluateExpression(arg any, doc *types.Document) (any, error) {
 
 		return res, nil
 	case string:
+		if arg == "$$REMOVE" {
+			if preserveMissing {
+				return nil, nil
+			}
+			return types.Null, nil
+		}
 		expression, err := aggregations.NewExpression(arg, nil)
 
 		var exprErr *aggregations.ExpressionError
@@ -117,7 +136,9 @@ func evaluateExpression(arg any, doc *types.Document) (any, error) {
 
 		v, err := expression.Evaluate(doc)
 		if err != nil {
-			// a missing field evaluates to null
+			if preserveMissing {
+				return nil, nil
+			}
 			return types.Null, nil
 		}
 

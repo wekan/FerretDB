@@ -87,6 +87,11 @@ db.users.find({}, {
 })
 ```
 
+For a missing field referenced through a rebound variable, `$type` returns
+`"missing"`. A computed output field with that missing value is omitted,
+while an explicit BSON null stays in the output. An expression array uses
+a null placeholder to keep the missing element's position.
+
 ## Timestamps in write commands
 
 Use `$$NOW` in `$expr` filters for `update`, `findAndModify`, and `delete`,

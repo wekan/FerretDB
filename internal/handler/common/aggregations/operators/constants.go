@@ -147,7 +147,7 @@ func replaceConstantReferences(expr any, variables, input *types.Document, defer
 		if !variable {
 			if path, field := strings.CutPrefix(value, "$"); field && !deferred["CURRENT"] {
 				if current, err := variables.Get("CURRENT"); err == nil {
-					return constantLiteral(resolveBoundPath(current, path)), nil
+					return constantReference(resolveBoundPath(current, path)), nil
 				}
 				if constant {
 					return nil, constantFieldReferenceError()
@@ -162,7 +162,7 @@ func replaceConstantReferences(expr any, variables, input *types.Document, defer
 		}
 		// Keep explicit ROOT and CURRENT references distinct: a local
 		// CURRENT binding must not redirect a ROOT path to another document.
-		if deferred[name] {
+		if name == "REMOVE" || deferred[name] {
 			return expr, nil
 		}
 		resolved, err := variables.Get(name)
@@ -182,8 +182,7 @@ func replaceConstantReferences(expr any, variables, input *types.Document, defer
 		if nested {
 			resolved = resolveBoundPath(resolved, path)
 		}
-		// Wrap values in $literal so a bound string is never parsed as a field path.
-		return constantLiteral(resolved), nil
+		return constantReference(resolved), nil
 
 	case *types.Document:
 		if value.Len() == 1 && (value.Has("$literal") || value.Has("$const")) {
@@ -268,6 +267,13 @@ func replaceConstantReferences(expr any, variables, input *types.Document, defer
 		return replacement, nil
 	}
 	return expr, nil
+}
+
+func constantReference(value any) any {
+	if value == nil {
+		return "$$REMOVE"
+	}
+	return constantLiteral(value)
 }
 
 func constantLiteral(value any) *types.Document {

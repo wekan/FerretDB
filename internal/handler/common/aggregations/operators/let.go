@@ -86,6 +86,17 @@ func newLet(args ...any) (Operator, error) {
 
 // Process implements Operator interface.
 func (o *letOp) Process(doc *types.Document) (any, error) {
+	value, err := o.processPreservingMissing(doc)
+	if err != nil {
+		return nil, err
+	}
+	if value == nil {
+		return types.Null, nil
+	}
+	return value, nil
+}
+
+func (o *letOp) processPreservingMissing(doc *types.Document) (any, error) {
 	bound := o.in
 
 	iter := o.vars.Iterator()
@@ -101,7 +112,7 @@ func (o *letOp) Process(doc *types.Document) (any, error) {
 			return nil, lazyerrors.Error(err)
 		}
 
-		value, err := evaluateExpression(expr, doc)
+		value, err := EvaluateExpressionPreservingMissing(expr, doc)
 		if err != nil {
 			return nil, err
 		}
@@ -114,7 +125,7 @@ func (o *letOp) Process(doc *types.Document) (any, error) {
 		}
 	}
 
-	return evaluateExpression(bound, doc)
+	return EvaluateExpressionPreservingMissing(bound, doc)
 }
 
 // check interfaces
