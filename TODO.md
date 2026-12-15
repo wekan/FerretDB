@@ -32,7 +32,6 @@ newest push, and the platforms each test image publishes from its registry.
   `$accumulator` function bodies. The current wire decoder rejects BSON
   type 0x0d before command handling. Verify JavaScript BSON value
   conversion against MongoDB.
-  Verify vector conversion size limits against MongoDB on large inputs.
   Verify string conversion for MinKey and MaxKey when those BSON types are
   available.
   Align covariance intermediate rounding and result type with MongoDB when

@@ -25,6 +25,7 @@ import (
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
+	"go.mongodb.org/mongo-driver/mongo/options"
 
 	"github.com/FerretDB/FerretDB/integration/setup"
 )
@@ -1424,6 +1425,69 @@ func TestAggregateConvertVectorBinary(t *testing.T) {
 			}
 			require.NoError(t, err)
 			require.Equal(t, []bson.D{{{"result", tc.want}}}, rows)
+		})
+	}
+}
+
+func TestAggregateConvertVectorLimits(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	if setup.IsMongoDB(t) && !convertMongoVersionAtLeast(t, ctx, collection, 8, 3) {
+		t.Skip("Vector conversion requires MongoDB 8.3 or later")
+	}
+	_, err := collection.InsertOne(ctx, bson.M{"_id": 1})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name     string
+		count    int
+		onlySize bool
+		getMore  bool
+		code     int32
+	}{
+		{name: "AboveSearchDimensionLimit", count: 4104, onlySize: true},
+		{name: "OverBSONLimit", count: 2000000, code: 10334},
+		{name: "OverBSONLimitOnGetMore", count: 2000000, getMore: true, code: 10334},
+		{name: "LargeIntermediate", count: 2000000, onlySize: true},
+		{name: "AboveFormerMemoryLimit", count: 6553601, onlySize: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			session, err := collection.Database().Client().StartSession()
+			require.NoError(t, err)
+			defer session.EndSession(ctx)
+			ctx := mongo.NewSessionContext(ctx, session)
+			data := make([]byte, 2+(tc.count+7)/8)
+			data[0], data[1] = 0x10, byte((8-tc.count%8)%8)
+			var value any = bson.M{"$convert": bson.M{
+				"input": primitive.Binary{Subtype: 9, Data: data}, "to": "array", "onError": "fallback",
+			}}
+			if tc.onlySize {
+				value = bson.M{"$size": value}
+			}
+			opts := options.Aggregate()
+			if tc.getMore {
+				opts.SetBatchSize(0)
+			}
+			cursor, err := collection.Aggregate(ctx, bson.A{
+				bson.M{"$project": bson.M{"_id": 0, "result": value}},
+			}, opts)
+			var rows []bson.M
+			if tc.getMore {
+				require.NoError(t, err)
+				require.NotZero(t, cursor.ID())
+				defer cursor.Close(ctx)
+				command := bson.D{{"getMore", cursor.ID()}, {"collection", collection.Name()}, {"batchSize", 1}}
+				_, err = collection.Database().RunCommand(ctx, command).Raw()
+			} else if err == nil {
+				err = cursor.All(ctx, &rows)
+			}
+			if tc.code != 0 {
+				var cmdErr mongo.CommandError
+				require.ErrorAs(t, err, &cmdErr)
+				require.Equal(t, tc.code, cmdErr.Code)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, []bson.M{{"result": int32(tc.count)}}, rows)
 		})
 	}
 }

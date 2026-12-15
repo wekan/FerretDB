@@ -34,7 +34,8 @@ func decodeConversionVector(input types.Binary, order binary.ByteOrder) (*types.
 		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrorCode(err.Code), err.Error())
 	}
 
-	const memoryLimit = 100 * 1024 * 1024
+	// MongoDB 8.3 defaults internalQueryMaxExpressionOutputBytes to MaxInt32.
+	const memoryLimit = math.MaxInt32
 	if view.Len() > memoryLimit/16 {
 		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrExceededMemoryLimit, "BSON vector conversion exceeds the array memory limit")
 	}

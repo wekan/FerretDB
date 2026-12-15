@@ -27,6 +27,7 @@ import (
 	"github.com/FerretDB/wire"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/bson"
 	"github.com/FerretDB/FerretDB/internal/clientconn/conninfo"
 	"github.com/FerretDB/FerretDB/internal/clientconn/cursor"
 	"github.com/FerretDB/FerretDB/internal/handler/common"
@@ -656,7 +657,22 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 		return documentOpMsg(summary)
 	}
 
-	cursor := h.cursors.NewCursor(ctx, iterator.WithClose(iter, closer.Close), &cursor.NewParams{
+	// MongoDB allows an additional 16 KiB for internally generated BSON.
+	maxResultSize := int64(h.MaxBsonObjectSizeBytes) + 16*1024
+	results := iterator.ForFunc(func() (struct{}, *types.Document, error) {
+		key, doc, err := iter.Next()
+		if err != nil {
+			return key, nil, err
+		}
+		if size := bson.DocumentSize(doc); size > maxResultSize {
+			return key, nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBSONObjectTooLarge,
+				fmt.Sprintf("Aggregate result size %d exceeds maximum %d", size, maxResultSize))
+		}
+		return key, doc, nil
+	})
+	closer.Add(results)
+
+	cursor := h.cursors.NewCursor(ctx, iterator.WithClose(results, closer.Close), &cursor.NewParams{
 		AuthDB:     cursorAuthDB(ctx),
 		Origin:     "aggregate",
 		Cancel:     retainOperation(ctx),

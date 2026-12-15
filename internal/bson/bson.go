@@ -18,6 +18,7 @@ package bson
 import (
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/FerretDB/wire"
@@ -28,10 +29,41 @@ import (
 	"github.com/FerretDB/FerretDB/internal/util/debugbuild"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
 	"github.com/FerretDB/FerretDB/internal/util/lazyerrors"
+	"github.com/FerretDB/FerretDB/internal/util/must"
 )
 
 func init() {
 	wire.Debug = debugbuild.Enabled
+}
+
+// DocumentSize returns the BSON encoding size without materializing a wire document.
+func DocumentSize(doc *types.Document) int64 {
+	size := int64(5)
+	iter := doc.Iterator()
+	defer iter.Close()
+
+	for range doc.Len() {
+		name, value, err := iter.Next()
+		must.NoError(err)
+		size += int64(2+len(name)) + valueSize(value)
+	}
+	return size
+}
+
+func valueSize(value any) int64 {
+	switch value := value.(type) {
+	case *types.Document:
+		return DocumentSize(value)
+	case *types.Array:
+		size := int64(5)
+		var name [20]byte
+		for i := range value.Len() {
+			size += int64(2+len(strconv.AppendInt(name[:0], int64(i), 10))) + valueSize(must.NotFail(value.Get(i)))
+		}
+		return size
+	default:
+		return int64(wirebson.Size(must.NotFail(convertFromTypes(value))))
+	}
 }
 
 // convertFromTypes converts types package value to wirebson package value.

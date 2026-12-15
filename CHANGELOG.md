@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Use MongoDB 8.3's default vector expansion memory budget. Check the
+  serialized BSON size of aggregate results on the initial batch and
+  subsequent cursor reads.
+
 - Support MongoDB 8.3 conversion between BSON arrays and binary vector
   subtype 9, including packed bits, INT8, and FLOAT32 with byte ordering.
 
