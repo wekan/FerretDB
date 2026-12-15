@@ -285,11 +285,15 @@ func TestTimeSeriesPartialTTL(t *testing.T) {
 
 	box := bson.D{{"$geoWithin", bson.D{{"$box", bson.A{bson.A{-10, -10}, bson.A{10, 10}}}}}}
 	circle := bson.D{{"$geoWithin", bson.D{{"$center", bson.A{bson.A{30, 0}, 5}}}}}
+	polygon := bson.D{{"$geoWithin", bson.D{{"$polygon", bson.A{
+		bson.A{50, 0}, bson.A{60, 0}, bson.A{60, 5}, bson.A{55, 5}, bson.A{55, 10}, bson.A{50, 10},
+	}}}}}
 	filter := bson.D{{"$or", bson.A{
 		bson.D{{"sensor.policy", "short"}},
 		bson.D{{"sensor.policy", bson.D{{"$in", bson.A{"temporary", "ephemeral"}}}}},
 		bson.D{{"sensor.location", box}},
 		bson.D{{"sensor.location", circle}},
+		bson.D{{"sensor.location", polygon}},
 	}}}
 	var cmdErr mongo.CommandError
 	for _, test := range []struct {
@@ -336,6 +340,8 @@ func TestTimeSeriesPartialTTL(t *testing.T) {
 		bson.D{{"_id", 7}, {"t", old}, {"sensor", bson.D{{"location", bson.A{11, 0}}}}, {"label", "keep"}},
 		bson.D{{"_id", 7}, {"t", old}, {"sensor", bson.D{{"location", bson.A{33, 4}}}}, {"label", "expired"}},
 		bson.D{{"_id", 7}, {"t", old}, {"sensor", bson.D{{"location", bson.A{34, 4}}}}, {"label", "keep"}},
+		bson.D{{"_id", 7}, {"t", old}, {"sensor", bson.D{{"location", bson.A{52, 8}}}}, {"label", "expired"}},
+		bson.D{{"_id", 7}, {"t", old}, {"sensor", bson.D{{"location", bson.A{58, 8}}}}, {"label", "keep"}},
 		bson.D{{"_id", 7}, {"t", future}, {"sensor", bson.D{{"policy", "short"}}}, {"label", "keep"}},
 	})
 	require.NoError(t, err)
@@ -347,7 +353,7 @@ func TestTimeSeriesPartialTTL(t *testing.T) {
 	require.NoError(t, err)
 	var docs []bson.D
 	require.NoError(t, remaining.All(ctx, &docs))
-	require.Len(t, docs, 4)
+	require.Len(t, docs, 5)
 }
 
 func TestGeoWithinPlanarCenter(t *testing.T) {
@@ -377,5 +383,36 @@ func TestGeoWithinPlanarCenter(t *testing.T) {
 	}
 	require.ElementsMatch(t, []string{"inside", "edge", "several"}, ids)
 	_, err = collection.Find(ctx, filter(-1))
+	require.Error(t, err)
+}
+
+func TestGeoWithinPlanarPolygon(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertMany(ctx, []any{
+		bson.D{{"_id", "inside"}, {"location", bson.A{2, 8}}},
+		bson.D{{"_id", "cutout"}, {"location", bson.A{8, 8}}},
+		bson.D{{"_id", "outside"}, {"location", bson.A{12, 1}}},
+		bson.D{{"_id", "several"}, {"location", bson.A{bson.A{30, 0}, bson.A{8, 2}}}},
+		bson.D{{"_id", "missing"}},
+	})
+	require.NoError(t, err)
+
+	filter := func(vertices bson.A) bson.D {
+		return bson.D{{"location", bson.D{{"$geoWithin", bson.D{{"$polygon", vertices}}}}}}
+	}
+	polygon := bson.A{bson.A{0, 0}, bson.A{10, 0}, bson.A{10, 5}, bson.A{5, 5}, bson.A{5, 10}, bson.A{0, 10}}
+	cursor, err := collection.Find(ctx, filter(polygon))
+	require.NoError(t, err)
+	var results []struct {
+		ID string `bson:"_id"`
+	}
+	require.NoError(t, cursor.All(ctx, &results))
+	var ids []string
+	for _, result := range results {
+		ids = append(ids, result.ID)
+	}
+	require.ElementsMatch(t, []string{"inside", "several"}, ids)
+	_, err = collection.Find(ctx, filter(polygon[:2]))
 	require.Error(t, err)
 }

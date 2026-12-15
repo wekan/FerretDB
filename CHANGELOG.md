@@ -6,6 +6,10 @@
 
 ### Added
 
+- **Support planar `$geoWithin` polygons in filters.** Use `$polygon` in
+  queries and SQLite time-series partial TTL filters.
+  by @xet7. Thanks to xet7.
+
 - **Support planar `$geoWithin` circles in filters.** Use `$center` in
   queries and SQLite time-series partial TTL filters.
   by @xet7. Thanks to xet7.

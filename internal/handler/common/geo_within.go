@@ -23,7 +23,7 @@ import (
 
 type geoWithinRegion func(x, y float64) bool
 
-// ValidateGeoWithin validates the supported planar $box and $center expressions.
+// ValidateGeoWithin validates the supported planar regions.
 func ValidateGeoWithin(value any) error {
 	_, err := parseGeoWithin(value)
 	return err
@@ -38,6 +38,9 @@ func parseGeoWithin(value any) (geoWithinRegion, error) {
 
 	key := doc.Keys()[0]
 	arg, _ := doc.Get(key)
+	if key == "$polygon" {
+		return parseGeoWithinPolygon(arg)
+	}
 	pair, ok := arg.(*types.Array)
 	if !ok || pair.Len() != 2 {
 		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue,
@@ -66,6 +69,48 @@ func parseGeoWithin(value any) (geoWithinRegion, error) {
 	}
 
 	return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "invalid $geoWithin geometry "+key)
+}
+
+func parseGeoWithinPolygon(value any) (geoWithinRegion, error) {
+	array, ok := value.(*types.Array)
+	if !ok || array.Len() < 3 {
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue,
+			"$polygon requires at least three finite coordinate pairs")
+	}
+
+	type vertex struct{ x, y float64 }
+	vertices := make([]vertex, array.Len())
+	for i := range vertices {
+		point, _ := array.Get(i)
+		x, y, ok := geoWithinPoint(point)
+		if !ok {
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue,
+				"$polygon vertices must be finite coordinate pairs")
+		}
+		vertices[i] = vertex{x, y}
+	}
+
+	return func(x, y float64) bool {
+		inside := false
+		prior := vertices[len(vertices)-1]
+		for _, next := range vertices {
+			// Count intersections with a horizontal ray. A half-open
+			// y interval counts a shared vertex only once.
+			if x >= min(prior.x, next.x) && x <= max(prior.x, next.x) &&
+				y >= min(prior.y, next.y) && y <= max(prior.y, next.y) &&
+				(x-prior.x)*(next.y-prior.y) == (y-prior.y)*(next.x-prior.x) {
+				return true
+			}
+			if (prior.y > y) != (next.y > y) {
+				fraction := (y - prior.y) / (next.y - prior.y)
+				if x < prior.x+fraction*(next.x-prior.x) {
+					inside = !inside
+				}
+			}
+			prior = next
+		}
+		return inside
+	}, nil
 }
 
 func geoWithinPoint(value any) (float64, float64, bool) {
