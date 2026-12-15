@@ -71,7 +71,11 @@ and dimensions and use the definition's `cosine`, `dotProduct`, or `euclidean`
 metric. Omitting `index` uses cosine similarity. The server persists definitions
 in the storage backend and binds them to the collection UUID. Dropping and
 recreating a collection starts with an empty set of definitions. A backend
-that supplies collection UUIDs is required for named indexes.
+that supplies collection UUIDs is required for named indexes. The legacy
+HANA JSON DocStore backend derives a UUID from the schema, object ID,
+collection ID, and creation time reported by its system catalog. Its live
+rename and recreate test runs when `FERRETDB_HANA_URL` is set for
+`build.sh unit`.
 
 Definitions support one vector field and optional filter fields. SQLite,
 PostgreSQL, and MySQL pass eligible prefilters for named searches to the storage query

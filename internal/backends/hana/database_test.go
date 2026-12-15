@@ -16,6 +16,7 @@ package hana
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -92,4 +93,46 @@ func TestDatabaseStats(t *testing.T) {
 		// t.Logf("freeStorage size: %d", res.SizeFreeStorage)
 		// require.NotZero(t, res.SizeFreeStorage)
 	})
+}
+
+func TestCollectionUUID(t *testing.T) {
+	t.Parallel()
+	created := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	id := collectionUUID("db", 100, 200, created)
+	require.NotEmpty(t, id)
+	require.Equal(t, id, collectionUUID("db", 100, 200, created.In(time.FixedZone("east", 3600))))
+	require.NotEqual(t, id, collectionUUID("db", 101, 200, created))
+	require.NotEqual(t, id, collectionUUID("db", 100, 201, created))
+	require.NotEqual(t, id, collectionUUID("db", 100, 200, created.Add(time.Millisecond)))
+	require.NotEqual(t, id, collectionUUID("other", 100, 200, created))
+}
+
+func TestHANACollectionUUIDLifecycle(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Ctx(t)
+	b, err := NewBackend(&NewBackendParams{URI: testutil.TestHanaURI(t), L: testutil.Logger(t)})
+	require.NoError(t, err)
+	t.Cleanup(b.Close)
+	dbName := testutil.DatabaseName(t)
+	db, err := b.Database(dbName)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		require.NoError(t, b.DropDatabase(ctx, &backends.DropDatabaseParams{Name: dbName}))
+	})
+
+	id := func(name string) string {
+		t.Helper()
+		result, err := db.ListCollections(ctx, &backends.ListCollectionsParams{Name: name})
+		require.NoError(t, err)
+		require.Len(t, result.Collections, 1)
+		require.NotEmpty(t, result.Collections[0].UUID)
+		return result.Collections[0].UUID
+	}
+	require.NoError(t, db.CreateCollection(ctx, &backends.CreateCollectionParams{Name: "original"}))
+	first := id("original")
+	require.NoError(t, db.RenameCollection(ctx, &backends.RenameCollectionParams{OldName: "original", NewName: "renamed"}))
+	require.Equal(t, first, id("renamed"))
+	require.NoError(t, db.DropCollection(ctx, &backends.DropCollectionParams{Name: "renamed"}))
+	require.NoError(t, db.CreateCollection(ctx, &backends.CreateCollectionParams{Name: "renamed"}))
+	require.NotEqual(t, first, id("renamed"))
 }

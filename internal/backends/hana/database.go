@@ -20,6 +20,9 @@ import (
 	"log/slog"
 	"math"
 	"sort"
+	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/util/fsql"
@@ -64,15 +67,14 @@ func (db *database) ListCollections(
 		}, nil
 	}
 
-	sqlStmt := fmt.Sprintf("SELECT TABLE_NAME FROM M_TABLES"+
-		" WHERE SCHEMA_NAME = '%s' AND TABLE_TYPE = 'COLLECTION'", db.name,
-	)
-
-	if params != nil && len(params.Name) > 0 {
-		sqlStmt += fmt.Sprintf(" AND TABLE_NAME = '%s'", params.Name)
+	sqlStmt := "SELECT TABLE_NAME, TABLE_OID, COLLECTION_ID, CREATE_TIME FROM M_COLLECTION_TABLES WHERE SCHEMA_NAME = ?"
+	args := []any{db.name}
+	if params != nil && params.Name != "" {
+		sqlStmt += " AND TABLE_NAME = ?"
+		args = append(args, params.Name)
 	}
 
-	rows, err := db.hdb.QueryContext(ctx, sqlStmt)
+	rows, err := db.hdb.QueryContext(ctx, sqlStmt, args...)
 	if err != nil {
 		return nil, lazyerrors.Error(err)
 	}
@@ -83,11 +85,14 @@ func (db *database) ListCollections(
 
 	for rows.Next() {
 		var name string
-		if err = rows.Scan(&name); err != nil {
+		var tableID, collectionID int64
+		var created time.Time
+		if err = rows.Scan(&name, &tableID, &collectionID, &created); err != nil {
 			return nil, lazyerrors.Error(err)
 		}
 		ci := backends.CollectionInfo{
 			Name:            name,
+			UUID:            collectionUUID(db.name, tableID, collectionID, created),
 			CappedSize:      math.MaxInt64,
 			CappedDocuments: math.MaxInt64,
 		}
@@ -104,6 +109,12 @@ func (db *database) ListCollections(
 	return &backends.ListCollectionsResult{
 		Collections: res,
 	}, nil
+}
+
+// collectionUUID identifies a catalog incarnation without depending on its name.
+func collectionUUID(schema string, tableID, collectionID int64, created time.Time) string {
+	key := fmt.Sprintf("hana-collection/%q/%d/%d/%s", schema, tableID, collectionID, created.UTC().Format(time.RFC3339Nano))
+	return uuid.NewSHA1(uuid.NameSpaceOID, []byte(key)).String()
 }
 
 // CreateCollection implements backends.Database interface.

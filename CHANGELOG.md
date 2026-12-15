@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Derive stable collection UUIDs from the legacy HANA JSON DocStore
+  catalog so named vector indexes can use collection-scoped metadata.
+
 - Keep eligible MySQL vector prefilters in storage even when the same
   conjunction contains a numeric condition that needs BSON comparison.
 
