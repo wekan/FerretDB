@@ -106,12 +106,31 @@ type changeJournal struct {
 	pool                    *pgxpool.Pool
 	dbName, name, id, table string
 	position                int64
+	databaseWide            bool
 }
 
 func (j *changeJournal) CollectionID() string { return j.id }
 func (j *changeJournal) Position() int64      { return j.position }
 
 func (j *changeJournal) install(ctx context.Context, tx pgx.Tx, source string) error {
+	if err := j.create(ctx, tx); err != nil {
+		return err
+	}
+	return j.installTriggers(ctx, tx, source)
+}
+
+func (j *changeJournal) create(ctx context.Context, tx pgx.Tx) error {
+	var namespaceDecl, namespaceRead, namespaceColumn, namespaceValue string
+	if j.databaseWide {
+		namespaceDecl = "collection_name text;"
+		namespaceRead = fmt.Sprintf(`
+    SELECT %[1]s->>'_id' INTO collection_name FROM %[2]s
+     WHERE %[1]s->'table' = to_jsonb(TG_TABLE_NAME::text);
+    IF collection_name IS NULL OR left(collection_name, 7) = 'system.' THEN RETURN NULL; END IF;
+`, DefaultColumn, pgx.Identifier{j.dbName, metadataTableName}.Sanitize())
+		namespaceColumn = ", collection text"
+		namespaceValue = ", collection_name"
+	}
 	body := fmt.Sprintf(`
 DECLARE
     before_doc jsonb;
@@ -121,11 +140,13 @@ DECLARE
     event_bytes bigint;
     cumulative_bytes bigint;
     event_time timestamptz;
+    %[3]s
 BEGIN
     IF TG_LEVEL = 'STATEMENT' THEN
      PERFORM seq FROM %[1]s WHERE seq = 0 FOR UPDATE;
      RETURN NULL;
     END IF;
+    %[4]s
     IF TG_OP <> 'INSERT' THEN before_doc := OLD.%[2]s; END IF;
     IF TG_OP <> 'DELETE' THEN after_doc := NEW.%[2]s; END IF;
     IF TG_OP = 'UPDATE' THEN
@@ -138,28 +159,21 @@ BEGIN
      wall_time = greatest(wall_time, clock_timestamp()) WHERE seq = 0
      RETURNING total, bytes, wall_time INTO event_seq, cumulative_bytes, event_time;
 
-    INSERT INTO %[1]s VALUES (event_seq, event_seq, cumulative_bytes, event_time, op, before_doc, after_doc);
+    INSERT INTO %[1]s VALUES (event_seq, event_seq, cumulative_bytes, event_time, op, before_doc, after_doc%[5]s);
     DELETE FROM %[1]s WHERE seq > 0 AND seq < event_seq AND
      (seq <= event_seq - 10000 OR bytes <= cumulative_bytes - 67108864);
     RETURN NULL;
 END;
-`, j.table, DefaultColumn)
+`, j.table, DefaultColumn, namespaceDecl, namespaceRead, namespaceValue)
 	statements := []string{
 		"CREATE TABLE " + j.table + ` (
    seq bigint PRIMARY KEY, total bigint NOT NULL, bytes bigint NOT NULL, wall_time timestamptz NOT NULL,
-   operation text, before_image jsonb, after_image jsonb
-  )`,
+   operation text, before_image jsonb, after_image jsonb` + namespaceColumn + ")",
 		"INSERT INTO " + j.table + " (seq, total, bytes, wall_time) VALUES (0, 0, 0, '-infinity')",
 		"CREATE FUNCTION " + j.table + "() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog AS " + quoteString(body),
 		"CREATE INDEX ON " + j.table + " (bytes) WHERE seq > 0",
-		"CREATE TRIGGER _ferretdb_changes_lock BEFORE INSERT OR UPDATE OR DELETE ON " + source +
-			" FOR EACH STATEMENT EXECUTE FUNCTION " + j.table + "()",
-		"CREATE TRIGGER _ferretdb_changes AFTER INSERT OR UPDATE OR DELETE ON " + source +
-			" FOR EACH ROW EXECUTE FUNCTION " + j.table + "()",
 	}
 
-	// Lock the head before touching document rows to keep concurrent writers
-	// in commit order without introducing a lock inversion during multi-row writes.
 	for _, statement := range statements {
 		if _, err := tx.Exec(ctx, statement); err != nil {
 			return err
@@ -168,24 +182,52 @@ END;
 	return nil
 }
 
+func (j *changeJournal) installTriggers(ctx context.Context, tx pgx.Tx, source string) error {
+	lock, event := "_ferretdb_changes_lock", "_ferretdb_changes"
+	if j.databaseWide {
+		// PostgreSQL fires triggers of the same kind in name order. Acquire
+		// the shared database head before any collection journal head.
+		lock, event = "_ferretdb_change_db_lock", "_ferretdb_change_db"
+	}
+	// The statement trigger locks the head before touching document rows.
+	for _, statement := range []string{
+		"CREATE TRIGGER " + lock + " BEFORE INSERT OR UPDATE OR DELETE ON " + source +
+			" FOR EACH STATEMENT EXECUTE FUNCTION " + j.table + "()",
+		"CREATE TRIGGER " + event + " AFTER INSERT OR UPDATE OR DELETE ON " + source +
+			" FOR EACH ROW EXECUTE FUNCTION " + j.table + "()",
+	} {
+		if _, err := tx.Exec(ctx, statement); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (j *changeJournal) Read(ctx context.Context, sequence int64, limit int) (backends.ChangeBatch, error) {
-	j.registry.rw.RLock()
-	defer j.registry.rw.RUnlock()
-	c := j.registry.collectionGet(j.dbName, j.name)
-	if c == nil || c.UUID != j.id {
-		return backends.ChangeBatch{}, backends.ErrChangeJournalInvalidated
+	if !j.databaseWide {
+		j.registry.rw.RLock()
+		defer j.registry.rw.RUnlock()
+		c := j.registry.collectionGet(j.dbName, j.name)
+		if c == nil || c.UUID != j.id {
+			return backends.ChangeBatch{}, backends.ErrChangeJournalInvalidated
+		}
+	}
+
+	namespace := "''::text"
+	if j.databaseWide {
+		namespace = "collection"
 	}
 
 	// Read the bounds and the limited page in a single statement snapshot.
 	q := fmt.Sprintf(`SELECT bounds.earliest, head.total, events.seq, events.wall_time,
-  events.operation, events.before_image, events.after_image
+  events.operation, events.before_image, events.after_image, coalesce(events.collection, '')
   FROM %[1]s AS head
   CROSS JOIN (SELECT coalesce(min(seq), 0) AS earliest FROM %[1]s WHERE seq > 0) AS bounds
   LEFT JOIN LATERAL (
-   SELECT seq, wall_time, operation, before_image, after_image FROM %[1]s
+   SELECT seq, wall_time, operation, before_image, after_image, %[2]s AS collection FROM %[1]s
    WHERE seq > $1 AND seq > 0 ORDER BY seq LIMIT $2
   ) AS events ON true
-  WHERE head.seq = 0 ORDER BY events.seq`, j.table)
+  WHERE head.seq = 0 ORDER BY events.seq`, j.table, namespace)
 	rows, err := j.pool.Query(ctx, q, sequence, limit)
 	if err != nil {
 		return backends.ChangeBatch{}, changeReadError(err)
@@ -198,7 +240,7 @@ func (j *changeJournal) Read(ctx context.Context, sequence int64, limit int) (ba
 		var before, after []byte
 		var record backends.ChangeRecord
 		wallTime := &record.WallTime
-		if err := rows.Scan(&batch.Earliest, &batch.Latest, &seq, &wallTime, &op, &before, &after); err != nil {
+		if err := rows.Scan(&batch.Earliest, &batch.Latest, &seq, &wallTime, &op, &before, &after, &record.Collection); err != nil {
 			return backends.ChangeBatch{}, err
 		}
 		if seq == nil {

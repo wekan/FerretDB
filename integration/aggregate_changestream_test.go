@@ -300,14 +300,24 @@ func TestAggregateChangeStreamUpdateDescription(t *testing.T) {
 
 func TestAggregateDatabaseChangeStream(t *testing.T) {
 	t.Parallel()
-	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
-		t.Skip("database change streams require SQLite or MongoDB")
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("database change streams require SQLite, PostgreSQL, or MongoDB")
 	}
 	env := setup.SetupWithOpts(t, nil)
 	ctx, cancel := context.WithTimeout(env.Ctx, 15*time.Second)
 	defer cancel()
 
 	db := env.Collection.Database()
+	if setup.IsMongoDB(t) {
+		var topology struct {
+			SetName string `bson:"setName"`
+			Message string `bson:"msg"`
+		}
+		require.NoError(t, db.Client().Database("admin").RunCommand(ctx, bson.D{{"hello", 1}}).Decode(&topology))
+		if topology.SetName == "" && topology.Message != "isdbgrid" {
+			t.Skip("MongoDB change streams require a replica set or sharded cluster")
+		}
+	}
 	existing := db.Collection("existing")
 	future := db.Collection("later's items")
 	_, err := existing.InsertOne(ctx, bson.M{"_id": "before", "value": 0})

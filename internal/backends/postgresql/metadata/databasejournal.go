@@ -1,0 +1,130 @@
+// Copyright 2021 FerretDB Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package metadata
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/backends/postgresql/metadata/pool"
+)
+
+const databaseJournalState = backends.ReservedPrefix + "database_journal"
+
+// OpenDatabaseJournal enables recording and reads one durable head for the database.
+func (r *Registry) OpenDatabaseJournal(ctx context.Context, dbName string) (backends.ChangeJournal, error) {
+	p, err := r.getPool(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if r.YugabyteDB() {
+		return nil, backends.ErrChangeJournalUnsupported
+	}
+	r.rw.Lock()
+	defer r.rw.Unlock()
+
+	if _, err := r.databaseGetOrCreate(ctx, p, dbName); err != nil {
+		return nil, err
+	}
+	journal := &changeJournal{registry: r, pool: p, dbName: dbName, databaseWide: true}
+	err = pool.InTransaction(ctx, p, func(tx pgx.Tx) error {
+		if err := lockDatabaseJournalDDL(ctx, tx, dbName); err != nil {
+			return err
+		}
+		id, err := databaseJournalID(ctx, tx, dbName)
+		if err != nil {
+			return err
+		}
+		if id == "" {
+			id = uuid.NewString()
+			journal.id = id
+			journal.table = changeJournalName(dbName, id)
+			if err := journal.installDatabase(ctx, tx); err != nil {
+				return err
+			}
+		} else {
+			journal.id = id
+			journal.table = changeJournalName(dbName, id)
+		}
+		return tx.QueryRow(ctx, "SELECT total FROM "+journal.table+" WHERE seq = 0").Scan(&journal.position)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return journal, nil
+}
+
+// Lock database-journal bootstrap against collection creation and removal, even
+// when separate FerretDB processes share a PostgreSQL schema.
+func lockDatabaseJournalDDL(ctx context.Context, tx pgx.Tx, dbName string) error {
+	_, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtext('ferretdb database journal'), hashtext($1))", dbName)
+	return err
+}
+
+func databaseJournalID(ctx context.Context, tx pgx.Tx, dbName string) (string, error) {
+	name := pgx.Identifier{dbName, databaseJournalState}.Sanitize()
+	var exists bool
+	if err := tx.QueryRow(ctx, "SELECT to_regclass($1) IS NOT NULL", name).Scan(&exists); err != nil || !exists {
+		return "", err
+	}
+	var id string
+	err := tx.QueryRow(ctx, "SELECT id FROM "+name+" WHERE slot = 1").Scan(&id)
+	return id, err
+}
+
+func (j *changeJournal) installDatabase(ctx context.Context, tx pgx.Tx) error {
+	state := pgx.Identifier{j.dbName, databaseJournalState}.Sanitize()
+	if _, err := tx.Exec(ctx, "CREATE TABLE "+state+" (slot integer PRIMARY KEY CHECK (slot = 1), id text NOT NULL)"); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, "INSERT INTO "+state+" (slot, id) VALUES (1, $1)", j.id); err != nil {
+		return err
+	}
+	if err := j.create(ctx, tx); err != nil {
+		return err
+	}
+
+	// Read persisted registrations under the DDL lock to include collections
+	// added by another process, regardless of the local registry snapshot.
+	metadata := pgx.Identifier{j.dbName, metadataTableName}.Sanitize()
+	q := fmt.Sprintf("SELECT %[1]s->>'table' FROM %[2]s ORDER BY %[1]s->>'table'", DefaultColumn, metadata)
+	rows, err := tx.Query(ctx, q)
+	if err != nil {
+		return err
+	}
+	sources, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	for _, source := range sources {
+		if err := j.installTriggers(ctx, tx, pgx.Identifier{j.dbName, source}.Sanitize()); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func installDatabaseJournalTriggers(ctx context.Context, tx pgx.Tx, dbName, tableName string) error {
+	id, err := databaseJournalID(ctx, tx, dbName)
+	if err != nil || id == "" {
+		return err
+	}
+	journal := &changeJournal{table: changeJournalName(dbName, id), databaseWide: true}
+	return journal.installTriggers(ctx, tx, pgx.Identifier{dbName, tableName}.Sanitize())
+}

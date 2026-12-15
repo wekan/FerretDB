@@ -555,20 +555,35 @@ func (r *Registry) collectionCreate(ctx context.Context, p *pgxpool.Pool, params
 
 	q += fmt.Sprintf(`%s jsonb)`, DefaultColumn)
 
-	if _, err = p.Exec(ctx, q); err != nil {
-		return false, lazyerrors.Error(err)
-	}
-
-	q = fmt.Sprintf(
+	register := fmt.Sprintf(
 		`INSERT INTO %s (%s) VALUES ($1)`,
 		pgx.Identifier{dbName, metadataTableName}.Sanitize(),
 		DefaultColumn,
 	)
-	if _, err = p.Exec(ctx, q, c); err != nil {
-		q = fmt.Sprintf(`DROP TABLE %s`, pgx.Identifier{dbName, tableName}.Sanitize())
-		_, _ = p.Exec(ctx, q)
-
-		return false, lazyerrors.Error(err)
+	if r.yugabyteDB {
+		if _, err = p.Exec(ctx, q); err != nil {
+			return false, lazyerrors.Error(err)
+		}
+		if _, err = p.Exec(ctx, register, c); err != nil {
+			_, _ = p.Exec(ctx, "DROP TABLE "+pgx.Identifier{dbName, tableName}.Sanitize())
+			return false, lazyerrors.Error(err)
+		}
+	} else {
+		err = pool.InTransaction(ctx, p, func(tx pgx.Tx) error {
+			if err := lockDatabaseJournalDDL(ctx, tx, dbName); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, q); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, register, c); err != nil {
+				return err
+			}
+			return installDatabaseJournalTriggers(ctx, tx, dbName, tableName)
+		})
+		if err != nil {
+			return false, lazyerrors.Error(err)
+		}
 	}
 
 	if r.colls[dbName] == nil {
@@ -691,6 +706,11 @@ func (r *Registry) collectionDrop(ctx context.Context, p *pgxpool.Pool, dbName, 
 
 	source := pgx.Identifier{dbName, c.TableName}.Sanitize()
 	err = pool.InTransaction(ctx, p, func(tx pgx.Tx) error {
+		if !r.yugabyteDB {
+			if err := lockDatabaseJournalDDL(ctx, tx, dbName); err != nil {
+				return err
+			}
+		}
 		if _, err := tx.Exec(ctx, "DROP TABLE "+source+" CASCADE"); err != nil {
 			return err
 		}

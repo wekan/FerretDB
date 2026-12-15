@@ -132,3 +132,101 @@ func TestChangeJournalTransactions(t *testing.T) {
 	_, err = resumed.Read(ctx, 2, 1)
 	require.ErrorIs(t, err, backends.ErrChangeJournalInvalidated)
 }
+
+func TestDatabaseChangeJournalCommitOrder(t *testing.T) {
+	t.Parallel()
+	ctx := conninfo.Ctx(testutil.Ctx(t), conninfo.New())
+	uri := testutil.TestPostgreSQLURI(t, ctx, os.Getenv("TEST_POSTGRESQL_URL"))
+	sp, err := state.NewProvider("")
+	require.NoError(t, err)
+	r, err := NewRegistry(uri, 100, testutil.Logger(t), sp)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		if r != nil {
+			r.Close()
+		}
+	})
+
+	dbName := "database_journal_test"
+	journal, err := r.OpenDatabaseJournal(ctx, dbName)
+	require.NoError(t, err)
+	require.Zero(t, journal.Position())
+	id := journal.CollectionID()
+
+	create := func(name string) string {
+		t.Helper()
+		_, err := r.CollectionCreate(ctx, &CollectionCreateParams{DBName: dbName, Name: name})
+		require.NoError(t, err)
+		c, err := r.CollectionGet(ctx, dbName, name)
+		require.NoError(t, err)
+		return fmt.Sprintf("INSERT INTO %s (%s) VALUES ($1)", pgx.Identifier{dbName, c.TableName}.Sanitize(), DefaultColumn)
+	}
+	firstInsert, secondInsert := create("first"), create("second")
+	_, err = r.OpenChangeJournal(ctx, dbName, "first")
+	require.NoError(t, err)
+
+	document := func(id string) []byte {
+		t.Helper()
+		doc, err := types.NewDocument("_id", id)
+		require.NoError(t, err)
+		data, err := sjson.Marshal(doc)
+		require.NoError(t, err)
+		return data
+	}
+	secondDoc := document("second")
+
+	p, err := r.DatabaseGetOrCreate(ctx, dbName)
+	require.NoError(t, err)
+	first, err := p.Begin(ctx)
+	require.NoError(t, err)
+	defer first.Rollback(ctx)
+	_, err = first.Exec(ctx, firstInsert, document("rolled back"))
+	require.NoError(t, err)
+	require.NoError(t, first.Rollback(ctx))
+
+	first, err = p.Begin(ctx)
+	require.NoError(t, err)
+	defer first.Rollback(ctx)
+	_, err = first.Exec(ctx, firstInsert, document("first"))
+	require.NoError(t, err)
+
+	secondConn, err := p.Acquire(ctx)
+	require.NoError(t, err)
+	pid := int32(secondConn.Conn().PgConn().PID())
+	second := make(chan error, 1)
+	go func() {
+		defer secondConn.Release()
+		_, err := secondConn.Exec(ctx, secondInsert, secondDoc)
+		second <- err
+	}()
+	require.Eventually(t, func() bool {
+		var blocked bool
+		err := p.QueryRow(ctx, "SELECT cardinality(pg_blocking_pids($1)) > 0", pid).Scan(&blocked)
+		return err == nil && blocked
+	}, 5*time.Second, 10*time.Millisecond, "a writer in another collection must wait for the journal head")
+
+	page, err := journal.Read(ctx, 0, 10)
+	require.NoError(t, err)
+	require.Empty(t, page.Records)
+	require.NoError(t, first.Commit(ctx))
+	require.NoError(t, <-second)
+
+	page, err = journal.Read(ctx, 0, 10)
+	require.NoError(t, err)
+	require.Len(t, page.Records, 2)
+	require.EqualValues(t, 1, page.Records[0].Sequence)
+	require.EqualValues(t, 2, page.Records[1].Sequence)
+	require.Equal(t, "first", page.Records[0].Collection)
+	require.Equal(t, "second", page.Records[1].Collection)
+
+	r.Close()
+	r, err = NewRegistry(uri, 100, testutil.Logger(t), sp)
+	require.NoError(t, err)
+	journal, err = r.OpenDatabaseJournal(ctx, dbName)
+	require.NoError(t, err)
+	require.Equal(t, id, journal.CollectionID())
+	require.EqualValues(t, 2, journal.Position())
+	resumed, err := journal.Read(ctx, 1, 10)
+	require.NoError(t, err)
+	require.Equal(t, page.Records[1:], resumed.Records)
+}

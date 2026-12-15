@@ -331,7 +331,7 @@ using `watch()` or a pipeline that starts with `$changeStream`. The stage
 delivers committed inserts, operator updates, replacements and deletes.
 Use post-batch or event resume tokens to resume on a new connection.
 
-On SQLite, use `db.watch()` to observe committed document mutations across
+On SQLite and PostgreSQL, use `db.watch()` to observe committed document mutations across
 collections in one database. The stream can include collections created after
 the watch opens. Resume tokens use a shared database position, so changes
 across collections can be replayed in order after reconnecting.
@@ -342,7 +342,7 @@ const stream = db.watch([
 ], { fullDocument: "updateLookup" })
 ```
 
-The SQLite database watch initializes persistent journal storage when opened.
+The database watch initializes persistent journal storage when opened.
 Collection and database watches have separate resume tokens. Database-wide
 DDL events and deployment-wide watches remain pending.
 
@@ -377,7 +377,7 @@ or renaming a watched collection ends the old stream with that error.
 The stream polls the journal when waiting for a `getMore` batch.
 
 The SQLite and PostgreSQL integration suites verify Go driver reconnect and
-token replay. To run the PostgreSQL case against a dedicated test database:
+token replay for both collection and database watches. To run the PostgreSQL case against a dedicated test database:
 
 ```sh
 TEST_POSTGRESQL_URL='postgresql://user:password@localhost/ferretdb_test' \

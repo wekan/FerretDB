@@ -38,6 +38,11 @@ func newDatabase(r *metadata.Registry, name string) backends.Database {
 	})
 }
 
+// OpenDatabaseChangeJournal implements backends.ChangeJournalDatabase.
+func (db *database) OpenDatabaseChangeJournal(ctx context.Context) (backends.ChangeJournal, error) {
+	return db.r.OpenDatabaseJournal(ctx, db.name)
+}
+
 // Collection implements backends.Database interface.
 func (db *database) Collection(name string) (backends.Collection, error) {
 	return newCollection(db.r, db.name, name), nil

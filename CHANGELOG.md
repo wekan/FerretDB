@@ -6,6 +6,10 @@
 
 ### New Features 🎉
 
+- **Watch document changes across a PostgreSQL-backed database.** Resume from
+  a shared commit-ordered journal that includes newly created collections.
+  by @xet7. Thanks to xet7.
+
 - **Watch document changes across a SQLite database.** Resume from one
   durable position across collections, including collections created after
   the watch opens.
