@@ -440,7 +440,10 @@ stream.close()
 const resumed = db.items.watch([], { startAfter: token })
 ```
 
-`fullDocument: "updateLookup"` looks up the current document for an update.
+`fullDocument: "updateLookup"` looks up the current document by key in the
+collection named in the update event. After a rename, it returns `null` if
+that name has no matching document. If a collection is recreated under the
+old name, the lookup can return a matching document from that collection.
 Use `fullDocument: "whenAvailable"` for its recorded post-image or
 `fullDocumentBeforeChange: "whenAvailable"` for its recorded pre-image.
 `resumeAfter` and `startAfter` both resume after a token from the same

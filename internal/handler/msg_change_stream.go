@@ -61,7 +61,6 @@ type changeStreamCursor struct {
 	fragment      int
 	pending       []sizedChangeEvent
 	exhausted     bool
-	retiredPage   bool
 }
 
 type changeBatch struct {
@@ -396,7 +395,6 @@ func (c *changeStreamCursor) readBatch(requestCtx context.Context, batchSize int
 			return changeBatch{}, err
 		}
 		full := false
-		c.retiredPage = page.Retired
 		for _, record := range page.Records {
 			timestamp := changeClusterTime(record)
 			if c.options.startAt != nil && timestamp < *c.options.startAt {
@@ -593,12 +591,9 @@ func (c *changeStreamCursor) addDocumentChangeFields(ctx context.Context, event 
 		case "whenAvailable", "required":
 			event.Set("fullDocument", record.After)
 		case "updateLookup":
-			var current *types.Document
-			if !c.retiredPage {
-				current, err = c.lookupDocument(ctx, record.Collection, id)
-				if err != nil {
-					return err
-				}
+			current, err := c.lookupDocument(ctx, record.Collection, id)
+			if err != nil {
+				return err
 			}
 			if current == nil {
 				event.Set("fullDocument", types.Null)

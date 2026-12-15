@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Resolve change-stream `updateLookup` by collection name even after a rename.
+  A document with the same key in a recreated collection can satisfy the lookup.
+
 - Accept explicit `allChangesForCluster: false` on collection and database
   change streams and match MongoDB error codes for invalid watch scopes.
 

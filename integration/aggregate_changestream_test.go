@@ -1739,3 +1739,48 @@ func TestAggregateChangeStreamScopeOptions(t *testing.T) {
 		require.Equal(t, tc.code, commandErr.Code, "%v", err)
 	}
 }
+
+func TestAggregateChangeStreamUpdateLookupAfterRename(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires native change streams")
+	}
+	ctx, items := setup.Setup(t)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	db := items.Database()
+	requireChangeStreamTopology(t, ctx, db)
+	key := bson.M{"_id": "item"}
+	_, err := items.InsertOne(ctx, key)
+	require.NoError(t, err)
+	stream, err := items.Watch(ctx, mongo.Pipeline{}, options.ChangeStream().SetFullDocument(options.UpdateLookup).SetBatchSize(1))
+	require.NoError(t, err)
+	defer stream.Close(ctx)
+
+	for _, value := range []int{1, 2} {
+		_, err = items.UpdateOne(ctx, key, bson.M{"$set": bson.M{"value": value}})
+		require.NoError(t, err)
+	}
+	require.NoError(t, db.Client().Database("admin").RunCommand(ctx, bson.D{
+		{"renameCollection", db.Name() + "." + items.Name()},
+		{"to", db.Name() + ".renamed"},
+	}).Err())
+
+	next := func(operation string) bson.M {
+		t.Helper()
+		require.True(t, stream.Next(ctx), "change stream error: %v", stream.Err())
+		var event bson.M
+		require.NoError(t, stream.Decode(&event))
+		require.Equal(t, operation, event["operationType"])
+		return event
+	}
+	absent := next("update")
+	require.Contains(t, absent, "fullDocument")
+	require.Nil(t, absent["fullDocument"])
+
+	_, err = items.InsertOne(ctx, bson.M{"_id": "item", "value": "new collection"})
+	require.NoError(t, err)
+	require.Equal(t, bson.M{"_id": "item", "value": "new collection"}, next("update")["fullDocument"])
+	next("rename")
+	next("invalidate")
+}
