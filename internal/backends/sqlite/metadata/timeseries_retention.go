@@ -48,12 +48,28 @@ func (r *Registry) ExpireTimeSeries(ctx context.Context, dbName, name string, no
 			return nil
 		}
 
-		// In the absence of physical buckets, retain one full bucket span.
-		cutoff := time.Unix(now.Unix()-opts.ExpireAfterSeconds-opts.BucketMaxSpanSeconds, int64(now.Nanosecond()))
-		path := "$." + string(must.NotFail(json.Marshal(opts.TimeField)))
-		field := DefaultColumn + "->>" + LabelLiteral(path)
-		q := fmt.Sprintf("DELETE FROM %s WHERE typeof(%s) = 'integer' AND %s <= ?",
-			journalIdentifier(c.TableName), field, field)
+		keys := newTimeSeriesBucketKeys(opts)
+		cutoff := time.Unix(now.Unix()-opts.ExpireAfterSeconds, int64(now.Nanosecond()))
+		table := journalIdentifier(c.TableName)
+		var q string
+		if opts.BucketRoundingSeconds == opts.BucketMaxSpanSeconds {
+			// Older collections get the same persisted membership index in
+			// the transaction before their first bucket-based expiration.
+			if err := createTimeSeriesBucketIndex(ctx, tx, c.TableName, keys); err != nil {
+				return err
+			}
+			q = fmt.Sprintf(`DELETE FROM %[1]s WHERE %[2]s IN (
+				SELECT record_id FROM (
+					SELECT %[2]s AS record_id, max(%[3]s) OVER (PARTITION BY %[4]s) AS newest
+					FROM %[1]s WHERE typeof(%[3]s) = 'integer'
+				) WHERE newest <= ?
+			)`, table, RecordIDColumn, keys.timestamp, keys.partition)
+		} else {
+			// Named granularities allow overlapping bucket windows. Wait the
+			// full span until insertion-time bucket assignment is available.
+			cutoff = time.Unix(cutoff.Unix()-opts.BucketMaxSpanSeconds, int64(cutoff.Nanosecond()))
+			q = fmt.Sprintf("DELETE FROM %[1]s WHERE typeof(%[2]s) = 'integer' AND %[2]s <= ?", table, keys.timestamp)
+		}
 		res, err := tx.ExecContext(ctx, q, cutoff.UnixMilli())
 		if err != nil {
 			return err
@@ -66,6 +82,38 @@ func (r *Registry) ExpireTimeSeries(ctx context.Context, dbName, name string, no
 		return 0, nil
 	}
 	return deleted, err
+}
+
+// timeSeriesBucketKeys defines the partition and clock used by the private
+// SQLite bucket index. An ordinal avoids overflowing at the BSON date limits.
+type timeSeriesBucketKeys struct {
+	partition string
+	timestamp string
+}
+
+func newTimeSeriesBucketKeys(opts backends.TimeSeriesOptions) timeSeriesBucketKeys {
+	path := LabelLiteral("$." + string(must.NotFail(json.Marshal(opts.TimeField))))
+	timestamp := DefaultColumn + "->>" + path
+	millis := opts.BucketMaxSpanSeconds * 1000
+	ordinal := fmt.Sprintf("((%[1]s) / %[2]d - ((%[1]s) %% %[2]d < 0))", timestamp, millis)
+	partition := ordinal
+
+	if opts.HasMetaField {
+		path := LabelLiteral("$." + string(must.NotFail(json.Marshal(opts.MetaField))))
+		// The SJSON property schema distinguishes BSON values that share
+		// a JSON representation. Missing metadata stays separate from null.
+		partition += ", " + DefaultColumn + "->" + path +
+			", " + DefaultColumn + `->'$."$s"'->'p'->` + path
+	}
+
+	return timeSeriesBucketKeys{partition: partition, timestamp: timestamp}
+}
+
+func createTimeSeriesBucketIndex(ctx context.Context, tx *fsql.Tx, table string, keys timeSeriesBucketKeys) error {
+	q := fmt.Sprintf("CREATE INDEX IF NOT EXISTS %s ON %s (%s, %s)",
+		journalIdentifier(table+"__ferretdb_buckets"), journalIdentifier(table), keys.partition, keys.timestamp)
+	_, err := tx.ExecContext(ctx, q)
+	return err
 }
 
 // withTimeSeriesSettings reloads the committed options and holds the SQLite

@@ -136,6 +136,45 @@ func TestTimeSeriesRetentionSharedCatalog(t *testing.T) {
 
 }
 
+func TestTimeSeriesBucketExpirationBeforeEpoch(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Ctx(t)
+	uri := testutil.TestSQLiteURI(t, "")
+	sp, err := state.NewProvider("")
+	require.NoError(t, err)
+	r, err := NewRegistry(uri, 10, testutil.Logger(t), sp)
+	require.NoError(t, err)
+	t.Cleanup(r.Close)
+	dbName := testutil.DatabaseName(t)
+	const name = "measurements"
+	_, err = r.CollectionCreate(ctx, &CollectionCreateParams{
+		DBName: dbName, Name: name,
+		TimeSeries: backends.TimeSeriesOptions{TimeField: "t", BucketRoundingSeconds: 1, BucketMaxSpanSeconds: 1, ExpireAfterSeconds: 0},
+	})
+	require.NoError(t, err)
+	collection := mustCollectionGet(t, ctx, r, dbName, name)
+	db := r.DatabaseGetExisting(ctx, dbName)
+	q := fmt.Sprintf("INSERT INTO %q (%s) VALUES (jsonb(?)), (jsonb(?)), (jsonb(?))", collection.TableName, DefaultColumn)
+	_, err = db.ExecContext(ctx, q, `{"t":-1001}`, `{"t":-1000}`, `{"t":-1}`)
+	require.NoError(t, err)
+
+	// Simulate a collection created before the internal bucket index existed.
+	indexName := collection.TableName + "__ferretdb_buckets"
+	_, err = db.ExecContext(ctx, "DROP INDEX "+journalIdentifier(indexName))
+	require.NoError(t, err)
+
+	deleted, err := r.ExpireTimeSeries(ctx, dbName, name, time.UnixMilli(-1000))
+	require.NoError(t, err)
+	require.EqualValues(t, 1, deleted, "the newer row in the same negative window keeps that bucket")
+	var indexCount int
+	require.NoError(t, db.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema WHERE type = 'index' AND name = ?", indexName).Scan(&indexCount))
+	require.Equal(t, 1, indexCount)
+
+	deleted, err = r.ExpireTimeSeries(ctx, dbName, name, time.UnixMilli(-1))
+	require.NoError(t, err)
+	require.EqualValues(t, 2, deleted)
+}
+
 func TestDiscoverCommittedDatabaseFiles(t *testing.T) {
 	t.Parallel()
 	ctx := testutil.Ctx(t)

@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Expire SQLite time-series measurements by custom bucket.** Index
+  membership by metadata and time window. Delete the group when its newest
+  measurement expires, including buckets before the Unix epoch.
+  by @xet7. Thanks to xet7.
+
 - **Change SQLite time-series retention with `collMod`.** Enable, change, or
   disable expiration on an existing collection. SQLite checks the current
   retention setting and deletes expired measurements in one transaction.

@@ -28,11 +28,14 @@ db.temperature.find({ sensor: "roof", measuredAt: { $gte: ISODate("2026-01-01T00
 - Measurements can share an `_id`. Single-document deletes remove one matching
   measurement. Updates require `updateMany` and may match and modify only
   the configured metadata field.
-- Set `expireAfterSeconds` on creation to enable automatic retention. Cleanup
-  evaluates each measurement's date independently of its `_id`. SQLite currently
-  adds the configured maximum bucket span to the retention interval because it
-  stores individual measurements. Cleanup runs on the configured TTL interval.
-- Physical bucket storage and MongoDB's `system.buckets` namespaces are pending.
+- Set `expireAfterSeconds` on creation to enable automatic retention. When
+  `bucketMaxSpanSeconds` and `bucketRoundingSeconds` define a custom window,
+  SQLite indexes bucket membership by time window and metadata and deletes
+  the group after its newest measurement expires. The named granularities
+  still use a maximum-span grace period. Cleanup runs on the configured TTL
+  interval.
+- SQLite continues to store measurement documents individually. Physical
+  bucket documents and MongoDB's `system.buckets` namespaces are pending.
 
 ## Change retention
 

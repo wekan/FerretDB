@@ -181,20 +181,25 @@ func TestTimeSeriesRetention(t *testing.T) {
 	db := s.Collection.Database()
 	const name = "retained_measurements"
 	coll := db.Collection(name)
-	ts := bson.D{{"timeField", "t"}, {"bucketMaxSpanSeconds", 60}, {"bucketRoundingSeconds", 60}}
-	create := bson.D{{"create", name}, {"timeseries", ts}, {"expireAfterSeconds", 30.75}}
+	now := time.Now()
+	minute := now.Truncate(time.Minute)
+	// Put the cutoff halfway through the previous minute. Two measurements
+	// share that bucket, but a second sensor's bucket contains only an old row.
+	expiry := int64(now.Sub(minute.Add(-30*time.Second)) / time.Second)
+	ts := bson.D{{"timeField", "t"}, {"metaField", "sensor"}, {"bucketMaxSpanSeconds", 60}, {"bucketRoundingSeconds", 60}}
+	create := bson.D{{"create", name}, {"timeseries", ts}, {"expireAfterSeconds", float64(expiry) + 0.75}}
 	require.NoError(t, db.RunCommand(ctx, create).Err())
 
 	specs, err := db.ListCollectionSpecifications(ctx, bson.D{{"name", name}})
 	require.NoError(t, err)
 	require.Len(t, specs, 1)
-	require.EqualValues(t, 30, specs[0].Options.Lookup("expireAfterSeconds").Int64())
+	require.Equal(t, expiry, specs[0].Options.Lookup("expireAfterSeconds").Int64())
 
-	now := time.Now()
 	_, err = coll.InsertMany(ctx, []any{
-		bson.D{{"_id", 1}, {"t", now.Add(-2 * time.Hour)}, {"label", "expired"}},
-		bson.D{{"_id", 1}, {"t", now.Add(-45 * time.Second)}, {"label", "grace"}},
-		bson.D{{"_id", 1}, {"t", now.Add(time.Hour)}, {"label", "future"}},
+		bson.D{{"_id", 1}, {"t", minute.Add(-59 * time.Second)}, {"sensor", "B"}, {"label", "expired"}},
+		bson.D{{"_id", 1}, {"t", minute.Add(-59 * time.Second)}, {"sensor", "A"}, {"label", "grace"}},
+		bson.D{{"_id", 1}, {"t", minute.Add(-time.Second)}, {"sensor", "A"}, {"label", "newer"}},
+		bson.D{{"_id", 1}, {"t", now.Add(time.Hour)}, {"sensor", "B"}, {"label", "future"}},
 	})
 	require.NoError(t, err)
 
@@ -202,7 +207,7 @@ func TestTimeSeriesRetention(t *testing.T) {
 		n, err := coll.CountDocuments(ctx, bson.D{{"label", "expired"}})
 		return err == nil && n == 0
 	}, 10*time.Second, 100*time.Millisecond)
-	for _, label := range []string{"grace", "future"} {
+	for _, label := range []string{"grace", "newer", "future"} {
 		n, err := coll.CountDocuments(ctx, bson.D{{"label", label}})
 		require.NoError(t, err)
 		require.EqualValues(t, 1, n)

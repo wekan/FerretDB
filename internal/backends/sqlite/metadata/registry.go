@@ -672,6 +672,11 @@ func (r *Registry) collectionCreate(ctx context.Context, params *CollectionCreat
 			if _, err := tx.ExecContext(ctx, createTable); err != nil {
 				return err
 			}
+			if params.TimeSeries.BucketRoundingSeconds == params.TimeSeries.BucketMaxSpanSeconds {
+				if err := createTimeSeriesBucketIndex(ctx, tx, tableName, newTimeSeriesBucketKeys(params.TimeSeries)); err != nil {
+					return err
+				}
+			}
 		}
 		id, err := takeCollectionJournal(ctx, tx, collectionName)
 		if err != nil {
