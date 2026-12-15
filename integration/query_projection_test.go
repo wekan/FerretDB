@@ -1039,6 +1039,41 @@ func TestQueryConstantProjectionErrors(t *testing.T) {
 		require.Equal(t, int32(2), cmd.Code)
 	})
 
+	checkFoldTiming := func(t *testing.T, zero any, folds bool) {
+		t.Helper()
+		projection := bson.D{{"value", bson.M{"$divide": bson.A{1, zero}}}}
+		filter := bson.M{"_id": -1}
+		streams := []struct {
+			name string
+			open func() (*mongo.Cursor, error)
+		}{
+			{"find", func() (*mongo.Cursor, error) {
+				return collection.Find(ctx, filter, options.Find().SetProjection(projection))
+			}},
+			{"aggregate", func() (*mongo.Cursor, error) {
+				return collection.Aggregate(ctx, mongo.Pipeline{
+					bson.D{{"$match", filter}}, bson.D{{"$project", projection}},
+				})
+			}},
+		}
+		for _, stream := range streams {
+			t.Run(stream.name, func(t *testing.T) {
+				cursor, err := stream.open()
+				if folds {
+					var commandErr mongo.CommandError
+					require.ErrorAs(t, err, &commandErr)
+					require.Equal(t, int32(2), commandErr.Code)
+					require.Contains(t, commandErr.Message, "can't $divide by zero")
+				} else {
+					require.NoError(t, err)
+					defer cursor.Close(ctx)
+					require.False(t, cursor.Next(ctx))
+					require.NoError(t, cursor.Err())
+				}
+			})
+		}
+	}
+
 	t.Run("StringFoldTiming", func(t *testing.T) {
 		for _, tc := range []struct {
 			operator     string
@@ -1059,39 +1094,73 @@ func TestQueryConstantProjectionErrors(t *testing.T) {
 				if tc.stringResult {
 					zero = bson.M{"$strLenCP": zero}
 				}
-				projection := bson.D{{"value", bson.M{"$divide": bson.A{1, zero}}}}
-				filter := bson.M{"_id": -1}
-				streams := []struct {
-					name string
-					open func() (*mongo.Cursor, error)
-				}{
-					{"find", func() (*mongo.Cursor, error) {
-						return collection.Find(ctx, filter, options.Find().SetProjection(projection))
-					}},
-					{"aggregate", func() (*mongo.Cursor, error) {
-						return collection.Aggregate(ctx, mongo.Pipeline{
-							bson.D{{"$match", filter}}, bson.D{{"$project", projection}},
-						})
-					}},
-				}
-				for _, stream := range streams {
-					t.Run(stream.name, func(t *testing.T) {
-						cursor, err := stream.open()
-						if tc.folds {
-							var commandErr mongo.CommandError
-							require.ErrorAs(t, err, &commandErr)
-							require.Equal(t, int32(2), commandErr.Code)
-							require.Contains(t, commandErr.Message, "can't $divide by zero")
-						} else {
-							require.NoError(t, err)
-							defer cursor.Close(ctx)
-							require.False(t, cursor.Next(ctx))
-							require.NoError(t, cursor.Err())
-						}
-					})
-				}
+				checkFoldTiming(t, zero, tc.folds)
 			})
 		}
+	})
+
+	t.Run("ArrayFoldTiming", func(t *testing.T) {
+		empty := bson.A{}
+		for _, tc := range []struct {
+			operator string
+			args     any
+			output   string
+			folds    bool
+		}{
+			{"$indexOfArray", bson.A{bson.A{1}, 1}, "number", true},
+			{"$in", bson.A{1, bson.A{1}}, "boolean", true},
+			{"$allElementsTrue", bson.A{bson.A{true}}, "boolean", true},
+			{"$anyElementTrue", bson.A{bson.A{true}}, "boolean", true},
+			{"$setEquals", bson.A{empty, empty}, "boolean", false},
+			{"$setIsSubset", bson.A{empty, empty}, "boolean", true},
+			{"$setDifference", bson.A{empty, empty}, "array", true},
+			{"$setIntersection", bson.A{empty, empty}, "array", true},
+			{"$setUnion", bson.A{empty, empty}, "array", true},
+			{"$range", bson.A{0, 0}, "array", true},
+			{"$zip", bson.D{{"inputs", bson.A{empty, empty}}}, "array", false},
+			{"$sortArray", bson.D{{"input", empty}, {"sortBy", 1}}, "array", false},
+			{"$firstN", bson.D{{"input", empty}, {"n", 1}}, "array", false},
+			{"$lastN", bson.D{{"input", empty}, {"n", 1}}, "array", false},
+			{"$minN", bson.D{{"input", empty}, {"n", 1}}, "array", false},
+			{"$maxN", bson.D{{"input", empty}, {"n", 1}}, "array", false},
+			{"$min", bson.A{0, 1}, "number", true},
+			{"$max", bson.A{-1, 0}, "number", true},
+			{"$objectToArray", bson.D{}, "array", true},
+			{"$arrayToObject", bson.A{empty}, "object", true},
+			{"$mergeObjects", bson.A{bson.D{}, bson.D{}}, "object", true},
+			{"$filter", bson.D{{"input", empty}, {"cond", true}}, "array", false},
+			{"$map", bson.D{{"input", empty}, {"in", "$$this"}}, "array", false},
+			{"$reduce", bson.D{{"input", empty}, {"initialValue", 0}, {"in", "$$value"}}, "number", false},
+		} {
+			t.Run(tc.operator, func(t *testing.T) {
+				var zero any = bson.D{{tc.operator, tc.args}}
+				switch tc.output {
+				case "array":
+					zero = bson.M{"$size": zero}
+				case "object":
+					zero = bson.M{"$size": bson.M{"$objectToArray": zero}}
+				case "boolean":
+					zero = bson.M{"$cond": bson.A{zero, 0, 1}}
+				}
+				checkFoldTiming(t, zero, tc.folds)
+			})
+		}
+	})
+
+	t.Run("RangeMemoryLimit", func(t *testing.T) {
+		projection := bson.D{{"value", bson.M{"$range": bson.A{0, 1000000000}}}}
+		filter := bson.M{"_id": -1}
+		_, err := collection.Find(ctx, filter, options.Find().SetProjection(projection))
+		var commandErr mongo.CommandError
+		require.ErrorAs(t, err, &commandErr)
+		require.Equal(t, int32(146), commandErr.Code)
+		require.Contains(t, commandErr.Message, "$range would use too much memory")
+		_, err = collection.Aggregate(ctx, mongo.Pipeline{
+			bson.D{{"$match", filter}}, bson.D{{"$project", projection}},
+		})
+		require.ErrorAs(t, err, &commandErr)
+		require.Equal(t, int32(146), commandErr.Code)
+		require.Contains(t, commandErr.Message, "$range would use too much memory")
 	})
 
 	t.Run("SuccessfulFolds", func(t *testing.T) {

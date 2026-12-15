@@ -20,6 +20,7 @@ import (
 	"math"
 	"strconv"
 
+	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
@@ -538,24 +539,30 @@ func (o *rangeOp) Process(doc *types.Document) (any, error) {
 		}
 	}
 
-	res := types.MakeArray(0)
+	// MongoDB estimates the memory requirement before allocating the array.
+	// The estimate includes one value for an exact end boundary.
+	const memoryLimit = 100 * 1024 * 1024
+	estimatedCount := max(int64(0), (end-start)/step+1)
+	estimatedBytes := 24 + 16*estimatedCount
+	if estimatedBytes >= memoryLimit {
+		return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrExceededMemoryLimit,
+			fmt.Sprintf("$range would use too much memory (%d bytes) and cannot spill to disk. Memory limit: %d bytes",
+				estimatedBytes, memoryLimit), "$range")
+	}
 
-	if step > 0 {
-		for i := start; i < end; i += step {
-			v, err := checkedInt32(i)
-			if err != nil {
-				return nil, err
-			}
-			res.Append(v)
+	count := int64(0)
+	if step > 0 && start < end {
+		count = (end-start-1)/step + 1
+	} else if step < 0 && start > end {
+		count = (start-end-1)/(-step) + 1
+	}
+	res := types.MakeArray(int(count))
+	for i := int64(0); i < count; i++ {
+		v, err := checkedInt32(start + i*step)
+		if err != nil {
+			return nil, err
 		}
-	} else {
-		for i := start; i > end; i += step {
-			v, err := checkedInt32(i)
-			if err != nil {
-				return nil, err
-			}
-			res.Append(v)
-		}
+		res.Append(v)
 	}
 
 	return res, nil

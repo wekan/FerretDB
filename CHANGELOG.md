@@ -6,6 +6,12 @@
 
 ### Fixed
 
+- **Match MongoDB's projection timing for constant array expressions.** Fold
+  supported array search, set, range, conversion, minimum and maximum
+  expressions, and defer operators such as `$zip` until a document is read.
+  Check the 100 MiB `$range` memory limit before allocating.
+  by @xet7. Thanks to xet7.
+
 - **Fold constant string searches and substrings before reading documents.**
   Match MongoDB's error timing for `$indexOfBytes`, `$indexOfCP`, `$substr`,
   `$substrBytes`, and `$substrCP` in projections.
