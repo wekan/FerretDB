@@ -194,7 +194,8 @@ The same checks apply to `2dsphere` indexes. They validate legacy
 longitude and latitude pairs and GeoJSON geometry, including locations
 reached through a dotted path into an array of documents. Use GeoJSON
 `MultiPoint` for several points at the indexed field itself. Missing, null,
-and empty array locations are allowed.
+and empty array locations are allowed. Invalid `2dsphere` locations return
+error code `16755` when creating an index or writing a document.
 Partial indexes check only documents that match their filter. The `$geoNear`
 query point must also lie in the index range. Legacy pairs can be arrays or
 embedded documents with the two coordinates in field order.

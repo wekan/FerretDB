@@ -94,7 +94,10 @@ func ValidateGeoIndexes(ctx context.Context, collection backends.Collection, ind
 		if err != nil {
 			return err
 		}
-		if err := checks.Validate(doc); err != nil {
+		if code, err := checks.Validate(doc); err != nil {
+			if code == handlererrors.ErrCannotExtractGeoKeys {
+				return handlererrors.NewCommandErrorMsgWithArgument(code, err.Error(), "createIndexes")
+			}
 			return handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrCannotCreateIndex,
 				"Could not index a geospatial location: "+err.Error(), "createIndexes")
 		}
@@ -103,12 +106,12 @@ func ValidateGeoIndexes(ctx context.Context, collection backends.Collection, ind
 
 // Validate examines every indexed point in doc, including points reached
 // through multikey paths. Partial indexes only check their matching documents.
-func (checks GeoIndexChecks) Validate(doc *types.Document) error {
+func (checks GeoIndexChecks) Validate(doc *types.Document) (handlererrors.ErrorCode, error) {
 	for _, check := range checks {
 		if check.filter != nil {
 			matches, err := FilterDocument(doc, check.filter)
 			if err != nil {
-				return err
+				return handlererrors.ErrBadValue, err
 			}
 			if !matches {
 				continue
@@ -118,21 +121,21 @@ func (checks GeoIndexChecks) Validate(doc *types.Document) error {
 			FindArrayDocuments: true, FindArrayIndex: true,
 		})
 		if err != nil {
-			return err
+			return handlererrors.ErrBadValue, err
 		}
 		for _, value := range values {
 			if check.sphere {
 				if !validSphereIndexGeometry(value) {
-					return fmt.Errorf("invalid 2dsphere geometry at %s", check.path)
+					return handlererrors.ErrCannotExtractGeoKeys, fmt.Errorf("Can't extract geo keys: invalid 2dsphere geometry at %s", check.path)
 				}
 				continue
 			}
 			if err := VisitPlanarPoints(value, check.bounds, nil, false); err != nil {
-				return err
+				return handlererrors.ErrBadValue, err
 			}
 		}
 	}
-	return nil
+	return 0, nil
 }
 
 // A region with no geographic restriction reuses the geometry parsers and

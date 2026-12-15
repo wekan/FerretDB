@@ -444,6 +444,13 @@ func TestPlanarIndexWriteValidation(t *testing.T) {
 func TestSphereIndexWriteValidation(t *testing.T) {
 	t.Parallel()
 	ctx, collection := setup.Setup(t)
+	requireGeoKeyError := func(t *testing.T, err error) {
+		t.Helper()
+		var serverError mongo.ServerError
+		require.ErrorAs(t, err, &serverError)
+		require.True(t, serverError.HasErrorCode(16755), "%#v", err)
+		require.ErrorContains(t, err, "Can't extract geo keys")
+	}
 	makeIndex := func() error {
 		_, err := collection.Indexes().CreateOne(ctx, mongo.IndexModel{
 			Keys:    bson.D{{"loc.point", "2dsphere"}, {"active", 1}},
@@ -458,7 +465,7 @@ func TestSphereIndexWriteValidation(t *testing.T) {
 	}}}
 	_, err := collection.InsertOne(ctx, bson.M{"_id": "existing", "loc": bson.M{"point": bowTie}, "active": true})
 	require.NoError(t, err)
-	require.Error(t, makeIndex(), "an invalid stored polygon prevents index creation")
+	requireGeoKeyError(t, makeIndex())
 	_, err = collection.UpdateOne(ctx, bson.M{"_id": "existing"}, bson.M{"$set": bson.M{"active": false}})
 	require.NoError(t, err)
 	require.NoError(t, makeIndex())
@@ -484,20 +491,20 @@ func TestSphereIndexWriteValidation(t *testing.T) {
 			if tc.valid {
 				require.NoError(t, err)
 			} else {
-				require.Error(t, err)
+				requireGeoKeyError(t, err)
 			}
 		})
 	}
 
 	_, err = collection.UpdateOne(ctx, bson.M{"_id": "existing"}, bson.M{"$set": bson.M{"active": true}})
-	require.Error(t, err, "entering a partial index validates the stored geometry")
+	requireGeoKeyError(t, err)
 	match := bson.M{"_id": "geojson"}
 	update := bson.M{"$set": bson.M{"loc.point": badPoint}}
 	_, err = collection.UpdateOne(ctx, match, update)
-	require.Error(t, err)
-	require.Error(t, collection.FindOneAndUpdate(ctx, match, update).Err())
+	requireGeoKeyError(t, err)
+	requireGeoKeyError(t, collection.FindOneAndUpdate(ctx, match, update).Err())
 	_, err = collection.UpdateOne(ctx, bson.M{"_id": "upsert", "active": true}, update, options.Update().SetUpsert(true))
-	require.Error(t, err)
+	requireGeoKeyError(t, err)
 	count, err := collection.CountDocuments(ctx, bson.M{"_id": "geojson", "loc.point.coordinates": bson.A{20, 10}})
 	require.NoError(t, err)
 	require.EqualValues(t, 1, count)

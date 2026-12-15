@@ -4,6 +4,12 @@
 
 ## Upcoming FerretDB release
 
+### Fixed
+
+- **Return MongoDB's geospatial key extraction error for invalid `2dsphere` locations.**
+  Index creation and writes report error code 16755.
+  by @xet7. Thanks to xet7.
+
 ### Added
 
 - **Validate locations for `2dsphere` indexes.** Check existing documents

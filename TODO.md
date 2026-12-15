@@ -21,7 +21,8 @@ newest push, and the platforms each test image publishes from its registry.
 - **Regex parity:** support more of MongoDB's PCRE syntax.
 - **Geospatial parity:** add native spatial index execution and storage-layer
   enforcement of geospatial index keys. The command handler validates existing
-  and written locations for `2d` and `2dsphere` indexes.
+  and written locations for `2d` and `2dsphere` indexes, including the
+  `2dsphere` key extraction error code.
   Extend partial-filter implication and verify index-key edge cases.
   Verify on live backends and against MongoDB.
 - **Native change stream parity:** SQLite and PostgreSQL support collection-level

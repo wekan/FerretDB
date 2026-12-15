@@ -136,8 +136,8 @@ func UpdateDocument(ctx context.Context, c backends.Collection, cmd string, iter
 		}
 
 		if upsert || modified {
-			if err := geoChecks.Validate(doc); err != nil {
-				return nil, NewUpdateError(handlererrors.ErrBadValue, err.Error(), cmd)
+			if code, err := geoChecks.Validate(doc); err != nil {
+				return nil, NewUpdateError(code, err.Error(), cmd)
 			}
 		}
 

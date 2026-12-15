@@ -117,9 +117,9 @@ func (h *Handler) MsgInsert(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 
 			// TODO https://github.com/FerretDB/FerretDB/issues/3454
 			if err = doc.ValidateData(); err == nil {
-				if err := geoChecks.Validate(doc); err != nil {
+				if code, err := geoChecks.Validate(doc); err != nil {
 					writeErrors = append(writeErrors, &mongo.WriteError{
-						Index: i, Code: int(handlererrors.ErrBadValue), Message: err.Error(),
+						Index: i, Code: int(code), Message: err.Error(),
 					})
 					if params.Ordered {
 						break

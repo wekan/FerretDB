@@ -216,6 +216,9 @@ const (
 	// ErrBadNumberToReturn indicates that invalid number to return was given for op query.
 	ErrBadNumberToReturn = ErrorCode(16979) // Location16979
 
+	// ErrCannotExtractGeoKeys indicates an invalid geometry in a geospatial index.
+	ErrCannotExtractGeoKeys = ErrorCode(16755) // Location16755
+
 	// ErrGroupUndefinedVariable indicates the variable is not defined.
 	ErrGroupUndefinedVariable = ErrorCode(17276) // Location17276
 
