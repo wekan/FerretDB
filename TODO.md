@@ -12,6 +12,9 @@ newest push, and the platforms each test image publishes from its registry.
 - **Expression parity:** extend constant folding to more expression
   operators and support remaining system variables.
 
+- **Statistics parity:** verify fractional scale handling independently for
+  `collStats`. Account for the new `dbStats` scale limit when targeting
+  compatibility with MongoDB 8.3.
 - **Geospatial parity:** add native spatial index execution and validation,
   broader partial-filter implication, and backend-native coordinate enforcement.
   Verify on live backends and against MongoDB.

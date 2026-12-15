@@ -48,6 +48,11 @@
 
 ### Fixed 🐛
 
+- **Match MongoDB 8.0 scale validation in `dbStats`.** Reject scales whose
+  integer part is below one and retain positive scales beyond 32 bits.
+  Invalid numeric and nonnumeric values return the matching command error.
+  by @xet7. Thanks to xet7.
+
 - **Report constant arithmetic errors in aggregation pipelines.** Prepare
   supported constant expressions before processing input, including in
   `$facet` and `$unionWith`. A `$lookup` pipeline is prepared after an

@@ -17,6 +17,7 @@ package handler
 import (
 	"context"
 	"fmt"
+	"math"
 
 	"github.com/FerretDB/wire"
 
@@ -38,8 +39,6 @@ func (h *Handler) MsgDBStats(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 		return nil, lazyerrors.Error(err)
 	}
 
-	command := document.Command()
-
 	dbName, err := common.GetRequiredParam[string](document, "$db")
 	if err != nil {
 		return nil, err
@@ -49,7 +48,7 @@ func (h *Handler) MsgDBStats(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 
 	var s any
 	if s, err = document.Get("scale"); err == nil {
-		if scale, err = handlerparams.GetValidatedNumberParamWithMinValue(command, "scale", s, 1); err != nil {
+		if scale, err = dbStatsScale(s); err != nil {
 			return nil, err
 		}
 	}
@@ -163,4 +162,34 @@ func (h *Handler) MsgDBStats(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 	return documentOpMsg(
 		must.NotFail(types.NewDocument(pairs...)),
 	)
+}
+
+// dbStatsScale converts a BSON number to the positive int64 factor used
+// by dbStats. Collection statistics have their own scale validation rules.
+func dbStatsScale(value any) (int64, error) {
+	var scale int64
+	switch value := value.(type) {
+	case types.NullType:
+		return 1, nil
+	case int32:
+		scale = int64(value)
+	case int64:
+		scale = value
+	case float64:
+		switch {
+		case value >= float64(math.MaxInt64):
+			return math.MaxInt64, nil
+		case value >= 1:
+			scale = int64(value)
+		}
+	default:
+		return 0, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrTypeMismatch,
+			fmt.Sprintf("BSON field 'dbStats.scale' is the wrong type '%s', expected types '[long, int, double, decimal']",
+				handlerparams.AliasFromType(value)), "dbStats")
+	}
+	if scale <= 0 {
+		return 0, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue,
+			"Scale factor must be greater than zero", "dbStats")
+	}
+	return scale, nil
 }
