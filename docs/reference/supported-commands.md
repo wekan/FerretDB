@@ -405,6 +405,11 @@ Related [issue](https://github.com/FerretDB/FerretDB/issues/1917).
 
 ### Aggregation pipeline operators
 
+FerretDB folds document-independent arithmetic and trigonometric expressions
+such as `$round`, `$sqrt`, and `$sin` in supported projection and pipeline
+expression slots. A constant evaluation error in a find projection can occur
+before any document matches.
+
 | Operator                  | Status | Comments                                                  |
 | ------------------------- | ------ | --------------------------------------------------------- |
 | `$abs`                    | ✅     | Supported |

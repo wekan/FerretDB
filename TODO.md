@@ -9,8 +9,8 @@ newest push, and the platforms each test image publishes from its registry.
 
 ## MongoDB compatibility
 
-- **Expression parity:** extend constant folding to more expression
-  operators and support `$$CLUSTER_TIME`, `$$SEARCH_META`, and `$$USER_ROLES`.
+- **Expression parity:** extend constant folding beyond the supported
+  arithmetic, trigonometric, comparison, and string operators, and support `$$CLUSTER_TIME`, `$$SEARCH_META`, and `$$USER_ROLES`.
   Role expressions depend on a role catalog and authenticated role lookup.
 
 - **Regex parity:** support more of MongoDB's PCRE syntax.

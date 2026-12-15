@@ -179,6 +179,9 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 	// document dependencies. Other operators still have their operands visited.
 	switch name {
 	case "$abs", "$add", "$divide", "$mod", "$multiply", "$subtract",
+		"$ceil", "$exp", "$floor", "$ln", "$log", "$log10", "$pow", "$round", "$sqrt", "$trunc",
+		"$acos", "$acosh", "$asin", "$asinh", "$atan", "$atan2", "$atanh",
+		"$cos", "$cosh", "$degreesToRadians", "$radiansToDegrees", "$sin", "$sinh", "$tan", "$tanh",
 		"$eq", "$ne", "$gt", "$gte", "$lt", "$lte", "$cmp", "$cond", "$ifNull",
 		"$split", "$stdDevPop", "$stdDevSamp", "$strLenBytes", "$strLenCP", "$toLower", "$toUpper", "$tsIncrement", "$tsSecond":
 		if constant {

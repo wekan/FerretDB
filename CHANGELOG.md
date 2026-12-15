@@ -6,6 +6,12 @@
 
 ### Added
 
+- **Fold constant mathematical expressions.** Rounding, powers, logarithms,
+  and trigonometric operators with constant operands are evaluated during
+  projection and pipeline optimization. Errors in constant find projections
+  surface even when the query matches no documents.
+  by @xet7. Thanks to xet7.
+
 - **Report MySQL index fetch counts with `$indexStats`.** Map Performance
   Schema table I/O counters to FerretDB index names and specifications.
   The stage requires enabled instrumentation and read access to the relevant
