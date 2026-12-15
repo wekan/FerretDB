@@ -445,3 +445,74 @@ func TestAggregateToUUID(t *testing.T) {
 		})
 	}
 }
+
+// TestAggregateConvertUUID covers the UUID options of the $convert expression.
+func TestAggregateConvertUUID(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	const text = "0e3b9063-8ABD-4eb3-9f9f-f4c59fd30a60"
+	binary := primitive.Binary{Subtype: 4, Data: []byte{
+		0x0e, 0x3b, 0x90, 0x63, 0x8a, 0xbd, 0x4e, 0xb3,
+		0x9f, 0x9f, 0xf4, 0xc5, 0x9f, 0xd3, 0x0a, 0x60,
+	}}
+	target := bson.D{{"type", "binData"}, {"subtype", 4}}
+	_, err := collection.InsertOne(ctx, bson.D{{"_id", "doc"}, {"uuid", text}, {"binary", binary}, {"subtype", 4}, {"format", "uuid"}})
+	require.NoError(t, err)
+
+	generic := primitive.Binary{Data: binary.Data}
+	short := primitive.Binary{Data: []byte{0xfb, 0xfd}}
+	for _, tc := range []struct {
+		name                  string
+		input, target, format any
+		want                  any
+		code                  int32
+	}{
+		{name: "String", input: "$uuid", target: target, format: "$format", want: binary},
+		{name: "DefaultSubtype", input: "$uuid", target: "binData", format: "uuid", want: "bad"},
+		{name: "NumericType", input: "$uuid", target: bson.D{{"type", 5}, {"subtype", "$subtype"}}, format: "uuid", want: binary},
+		{name: "MissingFormat", input: "$uuid", target: target, code: 4341115},
+		{name: "Missing", input: "$missing", target: target, format: "uuid", want: "nil"},
+		{name: "Malformed", input: "invalid", target: target, format: "uuid", want: "bad"},
+		{name: "BinaryToString", input: "$binary", target: "string", format: "uuid", want: "0e3b9063-8abd-4eb3-9f9f-f4c59fd30a60"},
+		{name: "BinaryWithoutFormat", input: "$binary", target: "string", code: 4341115},
+		{name: "BinaryWithoutSubtype", input: "$binary", target: "binData", want: generic},
+		{name: "BinaryWithSubtype", input: "$binary", target: bson.D{{"type", "binData"}, {"subtype", 0}}, want: generic},
+		{name: "FormatWithNumber", input: int32(7), target: "string", format: "hex", want: "7"},
+		{name: "NumericFormat", input: "$uuid", target: target, format: 4, code: 4341114},
+		{name: "UnknownFormat", input: "$uuid", target: target, format: "invalid", code: 4341125},
+		{name: "BadSubtype", input: "$uuid", target: bson.D{{"type", "binData"}, {"subtype", 10}}, format: "uuid", code: 4341107},
+		{name: "StringSubtype", input: "$uuid", target: bson.D{{"type", "binData"}, {"subtype", "4"}}, format: "uuid", code: 4341108},
+		{name: "HexInput", input: "FBFD", target: "binData", format: "hex", want: short},
+		{name: "HexOutput", input: short, target: "string", format: "hex", want: "FBFD"},
+		{name: "Base64Input", input: "+/0=", target: "binData", format: "base64", want: short},
+		{name: "Base64Output", input: short, target: "string", format: "base64", want: "+/0="},
+		{name: "Base64URLInput", input: "-_0", target: "binData", format: "base64url", want: short},
+		{name: "Base64URLOutput", input: short, target: "string", format: "base64url", want: "-_0"},
+		{name: "UTF8Input", input: "é", target: "binData", format: "utf8", want: primitive.Binary{Data: []byte("é")}},
+		{name: "UTF8Output", input: primitive.Binary{Data: []byte("é")}, target: "string", format: "utf8", want: "é"},
+		{name: "InvalidUTF8", input: short, target: "string", format: "utf8", want: "bad"},
+		{name: "AutoOutput", input: short, target: "string", format: "auto", want: "+/0="},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := bson.D{{"input", tc.input}, {"to", tc.target}, {"onNull", "nil"}, {"onError", "bad"}}
+			if tc.format != nil {
+				spec = append(spec, bson.E{Key: "format", Value: tc.format})
+			}
+			cursor, err := collection.Aggregate(ctx, bson.A{
+				bson.D{{"$project", bson.D{{"_id", 0}, {"r", bson.D{{"$convert", spec}}}}}},
+			})
+			var res []bson.D
+			if err == nil {
+				err = cursor.All(ctx, &res)
+			}
+			if tc.code != 0 {
+				var cmdErr mongo.CommandError
+				require.ErrorAs(t, err, &cmdErr)
+				require.Equal(t, tc.code, cmdErr.Code)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, []bson.D{{{"r", tc.want}}}, res)
+		})
+	}
+}

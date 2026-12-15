@@ -21,8 +21,6 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/google/uuid"
-
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -253,33 +251,12 @@ func toDateValueConv(v any) (any, error) {
 	}
 }
 
-// toUUIDValueConv converts UUID text or changes the binary subtype to UUID,
-// using the BSON conversion behavior of MongoDB 8.0.
-func toUUIDValueConv(v any) (any, error) {
-	const conversionFailure = handlererrors.ErrorCode(241)
-	switch v := v.(type) {
-	case types.Binary:
-		return types.Binary{B: v.B, Subtype: types.BinaryUUID}, nil
-	case string:
-		if len(v) == 36 {
-			id, err := uuid.Parse(v)
-			if err == nil {
-				return types.Binary{B: id[:], Subtype: types.BinaryUUID}, nil
-			}
-		}
-		return nil, handlererrors.NewCommandErrorMsg(conversionFailure, "Invalid UUID string")
-	default:
-		return nil, handlererrors.NewCommandErrorMsg(conversionFailure,
-			fmt.Sprintf("Unsupported conversion from %s to binData", handlerparams.AliasFromType(v)))
-	}
-}
-
 // convertValue converts v to the type identified by code, returning a conversion
 // error on failure. Null and missing values are the caller's responsibility.
 func convertValue(v any, code handlerparams.TypeCode) (any, error) {
 	switch code {
 	case handlerparams.TypeCodeBinData:
-		return toUUIDValueConv(v)
+		return encodeBinary(v, types.BinaryUUID, "uuid")
 	case handlerparams.TypeCodeString:
 		return toStringValueConv(v)
 	case handlerparams.TypeCodeInt:
@@ -383,6 +360,7 @@ func (o *toOp) Process(doc *types.Document) (any, error) {
 type convert struct {
 	input   any
 	to      any
+	format  any
 	onError any
 	onNull  any
 }
@@ -427,7 +405,8 @@ func newConvert(args ...any) (Operator, error) {
 		)
 	}
 
-	op := &convert{input: input, to: to}
+	format, _ := spec.Get("format")
+	op := &convert{input: input, to: to, format: format}
 
 	if spec.Has("onError") {
 		op.onError, _ = spec.Get("onError")
@@ -448,6 +427,8 @@ func parseConvertTo(v any) (handlerparams.TypeCode, error) {
 		switch v {
 		case "string":
 			return handlerparams.TypeCodeString, nil
+		case "binData":
+			return handlerparams.TypeCodeBinData, nil
 		case "int":
 			return handlerparams.TypeCodeInt, nil
 		case "long":
@@ -483,6 +464,8 @@ func parseConvertTo(v any) (handlerparams.TypeCode, error) {
 // TypeCode for `$convert`.
 func convertToCodeFromNumber(code int64) (handlerparams.TypeCode, error) {
 	switch code {
+	case int64(handlerparams.TypeCodeBinData):
+		return handlerparams.TypeCodeBinData, nil
 	case int64(handlerparams.TypeCodeString):
 		return handlerparams.TypeCodeString, nil
 	case int64(handlerparams.TypeCodeInt):
@@ -514,6 +497,11 @@ func (o *convert) Process(doc *types.Document) (any, error) {
 		return types.Null, nil
 	}
 
+	var rawSubtype any
+	if target, ok := toVal.(*types.Document); ok {
+		toVal, _ = target.Get("type")
+		rawSubtype, _ = target.Get("subtype")
+	}
 	code, err := parseConvertTo(toVal)
 	if err != nil {
 		return nil, err
@@ -530,6 +518,11 @@ func (o *convert) Process(doc *types.Document) (any, error) {
 		}
 
 		return types.Null, nil
+	}
+
+	_, binaryInput := input.(types.Binary)
+	if code == handlerparams.TypeCodeBinData || binaryInput && code == handlerparams.TypeCodeString {
+		return o.convertBinary(doc, input, code, rawSubtype)
 	}
 
 	res, err := convertValue(input, code)

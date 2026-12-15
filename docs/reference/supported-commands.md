@@ -444,7 +444,7 @@ before any document matches.
 | `$concat`                 | ✅     | Supported |
 | `$concatArrays`           | ✅     | Supported |
 | `$cond`                   | ✅     | Supported |
-| `$convert`                | ✅     | Supported |
+| `$convert`                | ✅     | Supports binary subtype targets and the `uuid`, `hex`, `utf8`, `base64`, and `base64url` formats. Binary-to-string conversion also accepts `auto` and emits uppercase hexadecimal for `hex`. |
 | `$cos`                    | ✅     | Computes cosine in radians. Infinite arguments raise a domain error. |
 | `$cosh`                   | ✅     | Supported |
 | `$count`                  | ✅    | Supported |

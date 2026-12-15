@@ -6,6 +6,12 @@
 
 ### Added
 
+- **Support binary formats and subtype targets in `$convert`.**
+  Convert strings and BSON binary values using UUID, hex, UTF-8, Base64,
+  and Base64URL. Binary-to-string conversion also supports automatic
+  format selection. Binary-to-binary conversion follows MongoDB 8.0.
+  by @xet7. Thanks to xet7.
+
 - **Support the `$toUUID` aggregation expression.**
   Converts canonical UUID strings to BSON binary subtype 4, folds
   constant inputs, and follows MongoDB 8.0 binary conversion behavior.
