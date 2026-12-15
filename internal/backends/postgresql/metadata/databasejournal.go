@@ -23,6 +23,7 @@ import (
 
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/backends/postgresql/metadata/pool"
+	"github.com/FerretDB/FerretDB/internal/handler/sjson"
 )
 
 const databaseJournalState = backends.ReservedPrefix + "database_journal"
@@ -127,4 +128,32 @@ func installDatabaseJournalTriggers(ctx context.Context, tx pgx.Tx, dbName, tabl
 	}
 	journal := &changeJournal{table: changeJournalName(dbName, id), databaseWide: true}
 	return journal.installTriggers(ctx, tx, pgx.Identifier{dbName, tableName}.Sanitize())
+}
+
+// recordCollectionChange appends a namespace event to the shared transaction head.
+func recordCollectionChange(ctx context.Context, tx pgx.Tx, dbName string, change backends.CollectionChange) error {
+	if !change.Visible() {
+		return nil
+	}
+	id, err := databaseJournalID(ctx, tx, dbName)
+	if err != nil || id == "" {
+		return err
+	}
+	payload, err := sjson.Marshal(change.EventFields(dbName))
+	if err != nil {
+		return err
+	}
+
+	q := fmt.Sprintf(`WITH head AS (
+		UPDATE %[1]s SET total = total + 1, bytes = bytes + octet_length($3::jsonb::text),
+		 wall_time = greatest(wall_time, clock_timestamp()) WHERE seq = 0
+		RETURNING total, bytes, wall_time
+	), event AS (
+		INSERT INTO %[1]s (seq, total, bytes, wall_time, operation, after_image, collection)
+		SELECT total, total, bytes, wall_time, $1, $3::jsonb, $2 FROM head RETURNING seq, bytes
+	)
+	DELETE FROM %[1]s AS old USING event WHERE old.seq > 0 AND old.seq < event.seq AND
+	 (old.seq <= event.seq - 10000 OR old.bytes <= event.bytes - 67108864)`, changeJournalName(dbName, id))
+	_, err = tx.Exec(ctx, q, change.Operation, change.Name, payload)
+	return err
 }

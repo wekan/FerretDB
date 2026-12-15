@@ -21,6 +21,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/handler/sjson"
 	"github.com/FerretDB/FerretDB/internal/util/fsql"
 )
 
@@ -120,5 +121,34 @@ func DatabaseJournalPosition(ctx context.Context, tx *fsql.Tx) (string, int64, e
 // MarkDatabaseJournalReplacements classifies only this mutation's update records.
 func MarkDatabaseJournalReplacements(ctx context.Context, tx *fsql.Tx, id, collection string, after int64) error {
 	_, err := tx.ExecContext(ctx, "UPDATE "+journalTable(id)+" SET operation = 'replace' WHERE seq > ? AND operation = 'update' AND collection = ?", after, collection)
+	return err
+}
+
+// recordCollectionChange appends lifecycle metadata in the collection DDL transaction.
+func recordCollectionChange(ctx context.Context, tx *fsql.Tx, dbName string, change backends.CollectionChange) error {
+	if !change.Visible() {
+		return nil
+	}
+	id, err := databaseJournalID(ctx, tx)
+	if err != nil || id == "" {
+		return err
+	}
+	payload, err := sjson.Marshal(change.EventFields(dbName))
+	if err != nil {
+		return err
+	}
+	table := journalTable(id)
+	q := fmt.Sprintf(`INSERT INTO %[1]s (wall_time, operation, collection, after_doc, total_bytes)
+		VALUES (MAX(CAST(unixepoch('subsec') * 1000 AS INTEGER),
+		        COALESCE((SELECT wall_time FROM %[1]s ORDER BY seq DESC LIMIT 1), 0)),
+		        ?, ?, ?, COALESCE((SELECT total_bytes FROM %[1]s ORDER BY seq DESC LIMIT 1), 0) + ?)
+		RETURNING seq, total_bytes`, table)
+	var sequence, cumulativeBytes int64
+	if err := tx.QueryRowContext(ctx, q, change.Operation, change.Name, string(payload), len(payload)+32).
+		Scan(&sequence, &cumulativeBytes); err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, "DELETE FROM "+table+" WHERE seq < ? AND (seq <= ? OR total_bytes <= ?)",
+		sequence, sequence-changeJournalMaxEvents, cumulativeBytes-changeJournalMaxBytes)
 	return err
 }

@@ -145,8 +145,10 @@ func TestDatabaseChangeJournalPersistsAcrossRestart(t *testing.T) {
 
 	page, err := journal.Read(ctx, 0, 100)
 	require.NoError(t, err)
-	require.Len(t, page.Records, 1)
-	require.Equal(t, "first", page.Records[0].Collection)
+	require.Len(t, page.Records, 2)
+	require.Equal(t, "create", page.Records[0].Operation)
+	require.Equal(t, "insert", page.Records[1].Operation)
+	require.Equal(t, "first", page.Records[1].Collection)
 	token := page.Latest
 
 	second := must.NotFail(db.Collection("second"))
@@ -163,13 +165,15 @@ func TestDatabaseChangeJournalPersistsAcrossRestart(t *testing.T) {
 	journal, err = db.(backends.ChangeJournalDatabase).OpenDatabaseChangeJournal(ctx)
 	require.NoError(t, err)
 	require.Equal(t, id, journal.CollectionID())
-	require.Equal(t, token+1, journal.Position())
+	require.Equal(t, token+2, journal.Position())
 
 	page, err = journal.Read(ctx, token, 100)
 	require.NoError(t, err)
-	require.Len(t, page.Records, 1)
-	require.Equal(t, "second", page.Records[0].Collection)
-	require.Equal(t, "after-restart", must.NotFail(page.Records[0].After.Get("_id")))
+	require.Len(t, page.Records, 2)
+	require.Equal(t, "create", page.Records[0].Operation)
+	require.Equal(t, "insert", page.Records[1].Operation)
+	require.Equal(t, "second", page.Records[1].Collection)
+	require.Equal(t, "after-restart", must.NotFail(page.Records[1].After.Get("_id")))
 
 	active, err := second.(backends.ChangeJournalCollection).OpenChangeJournal(ctx)
 	require.NoError(t, err)

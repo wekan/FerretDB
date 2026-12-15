@@ -162,6 +162,12 @@ func TestDatabaseChangeJournalCommitOrder(t *testing.T) {
 		return fmt.Sprintf("INSERT INTO %s (%s) VALUES ($1)", pgx.Identifier{dbName, c.TableName}.Sanitize(), DefaultColumn)
 	}
 	firstInsert, secondInsert := create("first"), create("second")
+	created, err := journal.Read(ctx, 0, 10)
+	require.NoError(t, err)
+	require.Len(t, created.Records, 2)
+	require.Equal(t, "create", created.Records[0].Operation)
+	require.Equal(t, "create", created.Records[1].Operation)
+	head := created.Latest
 	_, err = r.OpenChangeJournal(ctx, dbName, "first")
 	require.NoError(t, err)
 
@@ -205,17 +211,17 @@ func TestDatabaseChangeJournalCommitOrder(t *testing.T) {
 		return err == nil && blocked
 	}, 5*time.Second, 10*time.Millisecond, "a writer in another collection must wait for the journal head")
 
-	page, err := journal.Read(ctx, 0, 10)
+	page, err := journal.Read(ctx, head, 10)
 	require.NoError(t, err)
 	require.Empty(t, page.Records)
 	require.NoError(t, first.Commit(ctx))
 	require.NoError(t, <-second)
 
-	page, err = journal.Read(ctx, 0, 10)
+	page, err = journal.Read(ctx, head, 10)
 	require.NoError(t, err)
 	require.Len(t, page.Records, 2)
-	require.EqualValues(t, 1, page.Records[0].Sequence)
-	require.EqualValues(t, 2, page.Records[1].Sequence)
+	require.Equal(t, head+1, page.Records[0].Sequence)
+	require.Equal(t, head+2, page.Records[1].Sequence)
 	require.Equal(t, "first", page.Records[0].Collection)
 	require.Equal(t, "second", page.Records[1].Collection)
 
@@ -229,8 +235,8 @@ func TestDatabaseChangeJournalCommitOrder(t *testing.T) {
 	journal, err = r.OpenDatabaseJournal(ctx, dbName)
 	require.NoError(t, err)
 	require.Equal(t, id, journal.CollectionID())
-	require.EqualValues(t, 2, journal.Position())
-	resumed, err := journal.Read(ctx, 1, 10)
+	require.Equal(t, head+2, journal.Position())
+	resumed, err := journal.Read(ctx, head+1, 10)
 	require.NoError(t, err)
 	require.Equal(t, page.Records[1:], resumed.Records)
 

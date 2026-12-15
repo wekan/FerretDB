@@ -343,8 +343,14 @@ const stream = db.watch([
 ```
 
 The database watch initializes persistent journal storage when opened.
-Collection and database watches have separate resume tokens. Database-wide
-DDL events and deployment-wide watches remain pending.
+Collection and database watches have separate resume tokens. Database watches
+report collection drops and renames within the database. Set
+`showExpandedEvents: true` to also receive collection creates and additional
+lifecycle metadata. The journal orders these events with document mutations,
+so they can be replayed after reconnecting.
+
+Database drops, index lifecycle events, deployment-wide watches, and
+collection-stream invalidate events remain pending.
 
 
 ```javascript

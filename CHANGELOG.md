@@ -6,6 +6,11 @@
 
 ### New Features 🎉
 
+- **Report collection lifecycle events in database watches.** SQLite and
+  PostgreSQL journal collection creates, same-database renames, and drops
+  alongside document mutations. Creation events require `showExpandedEvents`.
+  by @xet7. Thanks to xet7.
+
 - **Open collection change streams before creation.** SQLite and PostgreSQL
   reserve a durable journal for the first collection incarnation, so an active
   or resumed watch can receive its first document mutation.

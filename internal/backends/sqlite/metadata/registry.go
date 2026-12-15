@@ -584,12 +584,16 @@ func (r *Registry) collectionCreate(ctx context.Context, params *CollectionCreat
 		return false, lazyerrors.Error(err)
 	}
 
+	primaryIndex := IndexInfo{
+		Name: backends.DefaultIndexName, Key: []IndexKeyPair{{Field: "_id"}}, Unique: true,
+	}
 	settings := Settings{
 		UUID:            uuid.NewString(),
 		CappedSize:      params.CappedSize,
 		CappedDocuments: params.CappedDocuments,
 		IndexFormat:     CurrentIndexFormat,
 		Storage:         storage,
+		Indexes:         []IndexInfo{primaryIndex},
 	}
 	q = fmt.Sprintf("INSERT INTO %q (name, table_name, settings) VALUES (?, ?, ?)", metadataTableName)
 	if err = db.InTransaction(ctx, func(tx *fsql.Tx) error {
@@ -600,6 +604,9 @@ func (r *Registry) collectionCreate(ctx context.Context, params *CollectionCreat
 		if id != "" {
 			settings.UUID = id
 		}
+		if _, err := tx.ExecContext(ctx, indexCreateSQL(tableName, primaryIndex)); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, q, collectionName, tableName, &settings); err != nil {
 			return err
 		}
@@ -608,7 +615,13 @@ func (r *Registry) collectionCreate(ctx context.Context, params *CollectionCreat
 				return err
 			}
 		}
-		return installDatabaseJournalTriggers(ctx, tx, tableName)
+		if err := installDatabaseJournalTriggers(ctx, tx, tableName); err != nil {
+			return err
+		}
+		return recordCollectionChange(ctx, tx, dbName, backends.CollectionChange{
+			Operation: "create", Name: collectionName, UUID: settings.UUID,
+			CappedSize: params.CappedSize, CappedDocuments: params.CappedDocuments,
+		})
 	}); err != nil {
 		// The conflicting registration may have committed after discovery.
 		// Never drop a physical table that another connection may now own.
@@ -626,16 +639,6 @@ func (r *Registry) collectionCreate(ctx context.Context, params *CollectionCreat
 		Name:      collectionName,
 		TableName: tableName,
 		Settings:  settings,
-	}
-
-	err = r.indexesCreate(ctx, dbName, collectionName, []IndexInfo{{
-		Name:   backends.DefaultIndexName,
-		Key:    []IndexKeyPair{{Field: "_id"}},
-		Unique: true,
-	}})
-	if err != nil {
-		_, _ = r.collectionDrop(ctx, dbName, collectionName)
-		return false, lazyerrors.Error(err)
 	}
 
 	// The capped oplog (local.oplog.rs) is tailed with a {ts: {$gt: <last>}} cursor
@@ -744,11 +747,14 @@ func (r *Registry) collectionDrop(ctx context.Context, dbName, collectionName st
 		if _, err := tx.ExecContext(ctx, q); err != nil {
 			return err
 		}
-		if c.Settings.UUID == "" {
-			return nil
+		if c.Settings.UUID != "" {
+			if _, err := tx.ExecContext(ctx, "DROP TABLE IF EXISTS "+journalTable(c.Settings.UUID)); err != nil {
+				return err
+			}
 		}
-		_, err := tx.ExecContext(ctx, "DROP TABLE IF EXISTS "+journalTable(c.Settings.UUID))
-		return err
+		return recordCollectionChange(ctx, tx, dbName, backends.CollectionChange{
+			Operation: "drop", Name: collectionName, UUID: c.Settings.UUID,
+		})
 	})
 	if err != nil {
 		return false, lazyerrors.Error(err)
@@ -799,8 +805,12 @@ func (r *Registry) CollectionRename(ctx context.Context, dbName, oldCollectionNa
 				return err
 			}
 		}
-		_, err = tx.ExecContext(ctx, q, newCollectionName, c.TableName)
-		return err
+		if _, err := tx.ExecContext(ctx, q, newCollectionName, c.TableName); err != nil {
+			return err
+		}
+		return recordCollectionChange(ctx, tx, dbName, backends.CollectionChange{
+			Operation: "rename", Name: oldCollectionName, UUID: c.Settings.UUID, Target: newCollectionName,
+		})
 	}); err != nil {
 		return false, lazyerrors.Error(err)
 	}

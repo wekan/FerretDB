@@ -456,3 +456,85 @@ func TestAggregateChangeStreamBeforeCollectionCreation(t *testing.T) {
 		require.ErrorContains(t, err, "ChangeStreamHistoryLost")
 	}
 }
+
+func TestAggregateDatabaseCollectionLifecycle(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("database change streams require SQLite, PostgreSQL, or MongoDB")
+	}
+
+	env := setup.SetupWithOpts(t, nil)
+	ctx, cancel := context.WithTimeout(env.Ctx, 15*time.Second)
+	defer cancel()
+
+	db := env.Collection.Database()
+	requireChangeStreamTopology(t, ctx, db)
+	original, renamed := "lifecycle_original", "lifecycle_renamed"
+	open := func(expanded bool, resume bson.Raw) *mongo.ChangeStream {
+		t.Helper()
+		opts := options.ChangeStream().SetShowExpandedEvents(expanded).SetBatchSize(1).SetMaxAwaitTime(60 * time.Millisecond)
+		if resume != nil {
+			opts.SetResumeAfter(resume)
+		}
+		stream, err := db.Watch(ctx, mongo.Pipeline{
+			bson.D{{"$match", bson.M{"ns.coll": bson.M{"$in": bson.A{original, renamed}}}}},
+		}, opts)
+		require.NoError(t, err)
+		return stream
+	}
+	next := func(stream *mongo.ChangeStream, operation, collection string) bson.M {
+		t.Helper()
+		require.True(t, stream.Next(ctx), "change stream error: %v", stream.Err())
+		var event bson.M
+		require.NoError(t, stream.Decode(&event))
+		require.Equal(t, operation, event["operationType"])
+		require.Equal(t, bson.M{"db": db.Name(), "coll": collection}, event["ns"])
+		if operation != "insert" {
+			require.NotContains(t, event, "documentKey")
+			require.NotContains(t, event, "fullDocument")
+		}
+		return event
+	}
+
+	expanded, plain := open(true, nil), open(false, nil)
+	defer expanded.Close(ctx)
+	defer plain.Close(ctx)
+	require.NoError(t, db.CreateCollection(ctx, original))
+	_, err := db.Collection(original).InsertOne(ctx, bson.M{"_id": "before rename"})
+	require.NoError(t, err)
+	created := next(expanded, "create", original)
+	require.Equal(t, "collection", created["nsType"])
+	uuid, ok := created["collectionUUID"].(primitive.Binary)
+	require.True(t, ok)
+	require.EqualValues(t, 4, uuid.Subtype)
+	require.Len(t, uuid.Data, 16)
+	key := created["operationDescription"].(bson.M)["idIndex"].(bson.M)
+	require.Equal(t, "_id_", key["name"])
+	require.Equal(t, bson.M{"_id": int32(1)}, key["key"])
+	next(expanded, "insert", original)
+	next(plain, "insert", original)
+	token := append(bson.Raw(nil), expanded.ResumeToken()...)
+	require.NoError(t, expanded.Close(ctx))
+
+	admin := db.Client().Database("admin")
+	target := db.Name() + "." + renamed
+	err = admin.RunCommand(ctx, bson.D{{"renameCollection", db.Name() + "." + original}, {"to", target}}).Err()
+	require.NoError(t, err)
+	_, err = db.Collection(renamed).InsertOne(ctx, bson.M{"_id": "after rename"})
+	require.NoError(t, err)
+	require.NoError(t, db.Collection(renamed).Drop(ctx))
+
+	expanded = open(true, token)
+	defer expanded.Close(ctx)
+	observedRename := next(expanded, "rename", original)
+	to := bson.M{"db": db.Name(), "coll": renamed}
+	require.Equal(t, to, observedRename["to"])
+	require.Equal(t, to, observedRename["operationDescription"].(bson.M)["to"])
+	require.Equal(t, uuid, observedRename["collectionUUID"])
+	next(expanded, "insert", renamed)
+	require.Equal(t, uuid, next(expanded, "drop", renamed)["collectionUUID"])
+
+	require.Equal(t, to, next(plain, "rename", original)["to"])
+	next(plain, "insert", renamed)
+	require.NotContains(t, next(plain, "drop", renamed), "collectionUUID")
+}

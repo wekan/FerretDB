@@ -406,25 +406,72 @@ func (c *changeStreamCursor) readBatch(requestCtx context.Context, batchSize int
 }
 
 func (c *changeStreamCursor) event(ctx context.Context, record backends.ChangeRecord) (*types.Document, error) {
-	token := c.token(record.Sequence)
+	if record.Operation == "create" && !c.options.showExpandedEvents {
+		return nil, nil
+	}
+	namespace := c.namespace.DeepCopy()
+	if record.Collection != "" {
+		namespace.Set("coll", record.Collection)
+	}
+	event := must.NotFail(types.NewDocument(
+		"_id", c.token(record.Sequence), "operationType", record.Operation,
+		"clusterTime", changeClusterTime(record),
+		"wallTime", record.WallTime, "ns", namespace,
+	))
+	switch record.Operation {
+	case "create", "drop", "rename":
+		if record.Operation == "create" {
+			event.Set("nsType", "collection")
+		}
+		for _, field := range []string{"to", "operationDescription", "collectionUUID"} {
+			if field != "to" && !c.options.showExpandedEvents {
+				continue
+			}
+			if value, err := record.After.Get(field); err == nil {
+				event.Set(field, value)
+			}
+		}
+	default:
+		if err := c.addDocumentChangeFields(ctx, event, record); err != nil {
+			return nil, err
+		}
+	}
+
+	closer := iterator.NewMultiCloser()
+	defer closer.Close()
+	iter := iterator.Values(iterator.ForSlice([]*types.Document{event}))
+	closer.Add(iter)
+	for _, s := range c.options.pipeline {
+		var err error
+		iter, err = s.Process(ctx, iter, closer)
+		if err != nil {
+			return nil, err
+		}
+	}
+	_, event, err := iter.Next()
+	if errors.Is(err, iterator.ErrIteratorDone) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	value, err := event.Get("_id")
+	if err != nil || !types.Identical(value, c.token(record.Sequence)) {
+		return nil, changeStreamError(handlererrors.ErrBadValue, "A change stream pipeline must preserve the resume token")
+	}
+	return event, nil
+}
+
+func (c *changeStreamCursor) addDocumentChangeFields(ctx context.Context, event *types.Document, record backends.ChangeRecord) error {
 	image := record.After
 	if image == nil {
 		image = record.Before
 	}
 	id, err := image.Get("_id")
 	if err != nil {
-		return nil, err
+		return err
 	}
-	key := must.NotFail(types.NewDocument("_id", id))
-	namespace := c.namespace.DeepCopy()
-	if record.Collection != "" {
-		namespace.Set("coll", record.Collection)
-	}
-	event := must.NotFail(types.NewDocument(
-		"_id", token, "operationType", record.Operation,
-		"clusterTime", changeClusterTime(record),
-		"wallTime", record.WallTime, "ns", namespace, "documentKey", key,
-	))
+	event.Set("documentKey", must.NotFail(types.NewDocument("_id", id)))
 	switch record.Operation {
 	case "insert", "replace":
 		event.Set("fullDocument", record.After)
@@ -436,7 +483,7 @@ func (c *changeStreamCursor) event(ctx context.Context, record backends.ChangeRe
 		case "updateLookup":
 			current, err := c.lookupDocument(ctx, record.Collection, id)
 			if err != nil {
-				return nil, err
+				return err
 			}
 			if current == nil {
 				event.Set("fullDocument", types.Null)
@@ -449,28 +496,7 @@ func (c *changeStreamCursor) event(ctx context.Context, record backends.ChangeRe
 		event.Set("fullDocumentBeforeChange", record.Before)
 	}
 
-	closer := iterator.NewMultiCloser()
-	defer closer.Close()
-	iter := iterator.Values(iterator.ForSlice([]*types.Document{event}))
-	closer.Add(iter)
-	for _, s := range c.options.pipeline {
-		iter, err = s.Process(ctx, iter, closer)
-		if err != nil {
-			return nil, err
-		}
-	}
-	_, event, err = iter.Next()
-	if errors.Is(err, iterator.ErrIteratorDone) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	value, err := event.Get("_id")
-	if err != nil || !types.Identical(value, c.token(record.Sequence)) {
-		return nil, changeStreamError(handlererrors.ErrBadValue, "A change stream pipeline must preserve the resume token")
-	}
-	return event, nil
+	return nil
 }
 
 func (c *changeStreamCursor) lookupDocument(ctx context.Context, name string, id any) (*types.Document, error) {

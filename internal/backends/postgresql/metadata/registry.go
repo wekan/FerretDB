@@ -560,6 +560,9 @@ func (r *Registry) collectionCreate(ctx context.Context, p *pgxpool.Pool, params
 		pgx.Identifier{dbName, metadataTableName}.Sanitize(),
 		DefaultColumn,
 	)
+	primaryIndex := IndexInfo{
+		Name: backends.DefaultIndexName, Key: []IndexKeyPair{{Field: "_id"}}, Unique: true,
+	}
 	if r.yugabyteDB {
 		if _, err = p.Exec(ctx, q); err != nil {
 			return false, lazyerrors.Error(err)
@@ -587,10 +590,27 @@ func (r *Registry) collectionCreate(ctx context.Context, p *pgxpool.Pool, params
 					return err
 				}
 			}
+			allPgIndexes := make(map[string]string)
+			for _, collection := range colls {
+				for _, index := range collection.Indexes {
+					allPgIndexes[index.PgIndex] = collection.Name
+				}
+			}
+			primaryIndex.PgIndex = pgIndexName(tableName, primaryIndex.Name, allPgIndexes)
+			if _, err := tx.Exec(ctx, r.indexCreateSQL(dbName, tableName, primaryIndex)); err != nil {
+				return err
+			}
+			c.Indexes = Indexes{primaryIndex}
 			if _, err := tx.Exec(ctx, register, c); err != nil {
 				return err
 			}
-			return installDatabaseJournalTriggers(ctx, tx, dbName, tableName)
+			if err := installDatabaseJournalTriggers(ctx, tx, dbName, tableName); err != nil {
+				return err
+			}
+			return recordCollectionChange(ctx, tx, dbName, backends.CollectionChange{
+				Operation: "create", Name: collectionName, UUID: c.UUID,
+				CappedSize: params.CappedSize, CappedDocuments: params.CappedDocuments,
+			})
 		})
 		if err != nil {
 			return false, lazyerrors.Error(err)
@@ -602,14 +622,11 @@ func (r *Registry) collectionCreate(ctx context.Context, p *pgxpool.Pool, params
 	}
 	r.colls[dbName][collectionName] = c
 
-	err = r.indexesCreate(ctx, p, dbName, collectionName, []IndexInfo{{
-		Name:   "_id_",
-		Key:    []IndexKeyPair{{Field: "_id"}},
-		Unique: true,
-	}})
-	if err != nil {
-		_, _ = r.collectionDrop(ctx, p, dbName, collectionName)
-		return false, lazyerrors.Error(err)
+	if r.yugabyteDB {
+		if err := r.indexesCreate(ctx, p, dbName, collectionName, []IndexInfo{primaryIndex}); err != nil {
+			_, _ = r.collectionDrop(ctx, p, dbName, collectionName)
+			return false, lazyerrors.Error(err)
+		}
 	}
 
 	// The capped oplog (local.oplog.rs) is tailed with a {ts: {$gt: <last>}} cursor — a
@@ -736,8 +753,12 @@ func (r *Registry) collectionDrop(ctx context.Context, p *pgxpool.Pool, dbName, 
 		}
 		q := fmt.Sprintf("DELETE FROM %s WHERE %s IN ($1)",
 			pgx.Identifier{dbName, metadataTableName}.Sanitize(), IDColumn)
-		_, err := tx.Exec(ctx, q, arg)
-		return err
+		if _, err := tx.Exec(ctx, q, arg); err != nil || r.yugabyteDB {
+			return err
+		}
+		return recordCollectionChange(ctx, tx, dbName, backends.CollectionChange{
+			Operation: "drop", Name: collectionName, UUID: c.UUID,
+		})
 	})
 	if err != nil {
 		return false, lazyerrors.Error(err)
@@ -801,6 +822,10 @@ func (r *Registry) CollectionRename(ctx context.Context, dbName, oldCollectionNa
 			if err := lockDatabaseJournalDDL(ctx, tx, dbName); err != nil {
 				return err
 			}
+			source := pgx.Identifier{dbName, c.TableName}.Sanitize()
+			if _, err := tx.Exec(ctx, "LOCK TABLE "+source+" IN SHARE ROW EXCLUSIVE MODE"); err != nil {
+				return err
+			}
 			id, err := takeCollectionJournal(ctx, tx, dbName, newCollectionName)
 			if err != nil {
 				return err
@@ -814,8 +839,12 @@ func (r *Registry) CollectionRename(ctx context.Context, dbName, oldCollectionNa
 					return err
 				}
 			}
-			_, err = tx.Exec(ctx, q, string(b), arg)
-			return err
+			if _, err := tx.Exec(ctx, q, string(b), arg); err != nil {
+				return err
+			}
+			return recordCollectionChange(ctx, tx, dbName, backends.CollectionChange{
+				Operation: "rename", Name: oldCollectionName, UUID: c.UUID, Target: newCollectionName,
+			})
 		})
 	}
 	if err != nil {
@@ -843,6 +872,79 @@ func (r *Registry) IndexesCreate(ctx context.Context, dbName, collectionName str
 	defer r.rw.Unlock()
 
 	return r.indexesCreate(ctx, p, dbName, collectionName, indexes)
+}
+
+func pgIndexName(tableName, indexName string, allPgIndexes map[string]string) string {
+	tableNamePart := tableName
+	tableNamePartMax := maxIndexNameLength/2 - 1 // 1 for the separator between table name and index name
+
+	if len(tableNamePart) > tableNamePartMax {
+		tableNamePart = tableNamePart[:tableNamePartMax]
+	}
+
+	indexNamePart := specialCharacters.ReplaceAllString(strings.ToLower(indexName), "_")
+
+	h := fnv.New32a()
+	must.NotFail(h.Write([]byte(indexName)))
+	s := h.Sum32()
+
+	var pgIndexName string
+
+	for {
+		suffixHash := fmt.Sprintf("_%08x_idx", s)
+		if l := maxIndexNameLength/2 - len(suffixHash); len(indexNamePart) > l {
+			indexNamePart = indexNamePart[:l]
+		}
+
+		pgIndexName = fmt.Sprintf("%s_%s%s", tableNamePart, indexNamePart, suffixHash)
+
+		// indexes must be unique across the whole database, so we check for duplicates for all collections
+		_, duplicate := allPgIndexes[pgIndexName]
+
+		if !duplicate {
+			break
+		}
+
+		s++
+	}
+
+	return pgIndexName
+}
+
+func (r *Registry) indexCreateSQL(dbName, tableName string, index IndexInfo) string {
+	q := "CREATE "
+
+	if index.Unique {
+		q += "UNIQUE "
+	}
+
+	q += "INDEX %s ON %s (%s)"
+
+	columns := make([]string, len(index.Key))
+
+	for i, key := range index.Key {
+		// if the field is nested (e.g. foo.bar), it needs to be translated to the correct json path (foo -> bar)
+		fs := strings.Split(key.Field, ".")
+		transformedParts := make([]string, len(fs))
+
+		for j, f := range fs {
+			// It's important to sanitize field.Field data here, as it's a user-provided value.
+			transformedParts[j] = quoteString(f)
+		}
+
+		columns[i] = "(" + r.indexExpression(DefaultColumn+"->"+strings.Join(transformedParts, " -> ")) + ")"
+		if key.Descending {
+			columns[i] += " DESC"
+		}
+	}
+
+	return fmt.Sprintf(
+		q,
+		pgx.Identifier{index.PgIndex}.Sanitize(),
+		pgx.Identifier{dbName, tableName}.Sanitize(),
+		strings.Join(columns, ", "),
+	)
+
 }
 
 // indexesCreate creates indexes in the collection.
@@ -883,74 +985,9 @@ func (r *Registry) indexesCreate(ctx context.Context, p *pgxpool.Pool, dbName, c
 			continue
 		}
 
-		tableNamePart := c.TableName
-		tableNamePartMax := maxIndexNameLength/2 - 1 // 1 for the separator between table name and index name
+		index.PgIndex = pgIndexName(c.TableName, index.Name, allPgIndexes)
 
-		if len(tableNamePart) > tableNamePartMax {
-			tableNamePart = tableNamePart[:tableNamePartMax]
-		}
-
-		indexNamePart := specialCharacters.ReplaceAllString(strings.ToLower(index.Name), "_")
-
-		h := fnv.New32a()
-		must.NotFail(h.Write([]byte(index.Name)))
-		s := h.Sum32()
-
-		var pgIndexName string
-
-		for {
-			suffixHash := fmt.Sprintf("_%08x_idx", s)
-			if l := maxIndexNameLength/2 - len(suffixHash); len(indexNamePart) > l {
-				indexNamePart = indexNamePart[:l]
-			}
-
-			pgIndexName = fmt.Sprintf("%s_%s%s", tableNamePart, indexNamePart, suffixHash)
-
-			// indexes must be unique across the whole database, so we check for duplicates for all collections
-			_, duplicate := allPgIndexes[pgIndexName]
-
-			if !duplicate {
-				break
-			}
-
-			s++
-		}
-
-		index.PgIndex = pgIndexName
-
-		q := "CREATE "
-
-		if index.Unique {
-			q += "UNIQUE "
-		}
-
-		q += "INDEX %s ON %s (%s)"
-
-		columns := make([]string, len(index.Key))
-
-		for i, key := range index.Key {
-			// if the field is nested (e.g. foo.bar), it needs to be translated to the correct json path (foo -> bar)
-			fs := strings.Split(key.Field, ".")
-			transformedParts := make([]string, len(fs))
-
-			for j, f := range fs {
-				// It's important to sanitize field.Field data here, as it's a user-provided value.
-				transformedParts[j] = quoteString(f)
-			}
-
-			columns[i] = "(" + r.indexExpression(DefaultColumn+"->"+strings.Join(transformedParts, " -> ")) + ")"
-			if key.Descending {
-				columns[i] += " DESC"
-			}
-		}
-
-		q = fmt.Sprintf(
-			q,
-			pgx.Identifier{index.PgIndex}.Sanitize(),
-			pgx.Identifier{dbName, c.TableName}.Sanitize(),
-			strings.Join(columns, ", "),
-		)
-
+		q := r.indexCreateSQL(dbName, c.TableName, index)
 		if _, err = p.Exec(ctx, q); err != nil {
 			_ = r.indexesDrop(ctx, p, dbName, collectionName, created)
 			return lazyerrors.Error(err)
