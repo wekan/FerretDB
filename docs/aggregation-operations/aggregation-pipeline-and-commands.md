@@ -419,3 +419,16 @@ Local SQLite and PostgreSQL change streams report the complete array when
 several matched elements change. If several elements match and only one
 changes, the event contains the complete changed element at its index.
 If only one element matches, nested changes retain their individual paths.
+
+### Project the first matching array element
+
+In a find projection, `$elemMatch` keeps only the first matching element
+of a top-level array field. It takes its own condition independently of
+the find filter. For example, return the first score from 3 through 6:
+
+```javascript
+db.items.find({ active: true }, { scores: { $elemMatch: { $gte: 3, $lte: 6 } } })
+```
+
+If no element matches, the result omits the field. Matching array fields
+appear after ordinary included fields.

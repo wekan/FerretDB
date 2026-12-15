@@ -1871,16 +1871,18 @@ func filterFieldExprElemMatch(doc *types.Document, filterKey, filterSuffix strin
 		)
 	}
 
-	if err := checkElemMatchScope(expr); err != nil {
-		return false, err
-	}
-
 	value, _ := doc.Get(filterSuffix)
-	arr, ok := value.(*types.Array)
-	if !ok {
-		return false, nil
-	}
+	arr, _ := value.(*types.Array)
+	index, err := firstElemMatch(arr, expr, filterKey, filterSuffix)
+	return index >= 0, err
+}
 
+// firstElemMatch returns the index of the first matching array element, or -1.
+// Queries and projections use the same element matcher.
+func firstElemMatch(arr *types.Array, expr *types.Document, filterKey, filterSuffix string) (int, error) {
+	if err := checkElemMatchScope(expr); err != nil {
+		return -1, err
+	}
 	// A leading field or a pathless logical operator describes a document.
 	// Otherwise the predicates apply directly to one array element.
 	first := expr.Command()
@@ -1906,11 +1908,14 @@ func filterFieldExprElemMatch(doc *types.Document, filterKey, filterSuffix strin
 			probe.Set(filterSuffix, element)
 			matched, err = filterFieldExpr(probe, filterKey, filterSuffix, expr)
 		}
-		if matched || err != nil {
-			return matched, err
+		if err != nil {
+			return -1, err
+		}
+		if matched {
+			return i, nil
 		}
 	}
-	return false, nil
+	return -1, nil
 }
 
 // checkElemMatchScope rejects top-level-only operators even in logical branches

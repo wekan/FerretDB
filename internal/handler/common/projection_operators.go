@@ -88,7 +88,8 @@ func validateProjectionOperator(operator string, arg any) error {
 		return err
 
 	case projectionElemMatch:
-		if _, ok := arg.(*types.Document); !ok {
+		condition, ok := arg.(*types.Document)
+		if !ok {
 			return handlererrors.NewCommandErrorMsgWithArgument(
 				handlererrors.ErrBadValue,
 				fmt.Sprintf(
@@ -99,7 +100,7 @@ func validateProjectionOperator(operator string, arg any) error {
 			)
 		}
 
-		return nil
+		return checkElemMatchScope(condition)
 
 	case projectionMeta:
 		keyword, ok := arg.(string)
@@ -245,38 +246,6 @@ func sliceProjection(arr *types.Array, arg any) (*types.Array, error) {
 	return res, nil
 }
 
-// elemMatchProjection returns a one-element array holding the FIRST element of
-// arr that matches the condition, and false when nothing matches - in which
-// case MongoDB leaves the field out of the result entirely rather than
-// returning it empty.
-//
-// Only documents can match: `$elemMatch` in a projection takes a query on the
-// fields of an element, so a scalar element has no field to match against.
-func elemMatchProjection(arr *types.Array, cond *types.Document) (*types.Array, bool, error) {
-	for i := range arr.Len() {
-		elem, ok := must.NotFail(arr.Get(i)).(*types.Document)
-		if !ok {
-			continue
-		}
-
-		matches, err := FilterDocument(elem, cond)
-		if err != nil {
-			return nil, false, err
-		}
-
-		if !matches {
-			continue
-		}
-
-		res := types.MakeArray(1)
-		res.Append(elem)
-
-		return res, true, nil
-	}
-
-	return nil, false, nil
-}
-
 // applyProjectionOperator applies `$slice` or `$elemMatch` at path, reading the
 // field from source and writing what is left of it to projected.
 //
@@ -337,17 +306,15 @@ func applyProjectionOperator(operator string, arg any, path types.Path, source, 
 			return nil
 		}
 
-		matched, ok, err := elemMatchProjection(arr, arg.(*types.Document))
+		index, err := firstElemMatch(arr, arg.(*types.Document), path.String(), path.Suffix())
 		if err != nil {
 			return err
 		}
-
-		if !ok {
+		if index < 0 {
 			removeByPath(projected, path)
-
 			return nil
 		}
-
+		matched := must.NotFail(types.NewArray(must.NotFail(arr.Get(index))))
 		return projected.SetByPath(path, matched)
 
 	default:

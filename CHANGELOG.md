@@ -6,6 +6,12 @@
 
 ### Fixed 🐛
 
+- **Project the first scalar element that matches `$elemMatch`.** Find
+  projections use the same matcher as queries and append matching fields
+  after ordinary inclusions. Dotted `$elemMatch` projection paths return
+  MongoDB's nested-field error.
+  by @xet7. Thanks to xet7.
+
 - **Evaluate `$elemMatch` against one array element.** Scalar conditions
   must all match the same element. Scalar negation and logical predicates
   on embedded documents also work in queries and positional updates.

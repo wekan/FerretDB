@@ -22,6 +22,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
+	"go.mongodb.org/mongo-driver/mongo"
+	"go.mongodb.org/mongo-driver/mongo/options"
 )
 
 func TestQueryArrayCompatSize(t *testing.T) {
@@ -347,4 +349,44 @@ func TestQueryElemMatchElementBinding(t *testing.T) {
 			require.ElementsMatch(t, tc.ids, ids)
 		})
 	}
+}
+
+func TestQueryElemMatchProjectionBinding(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.D{
+		{"_id", 1}, {"values", bson.A{1, 5, 9}}, {"detail", bson.D{{"values", bson.A{1, 5, 9}}}},
+		{"rows", bson.A{bson.D{{"a", 1}}, bson.D{{"b", 2}}, bson.D{{"a", 3}}}}, {"label", "first"},
+	})
+	require.NoError(t, err)
+	project := func(field string, condition bson.M) bson.E {
+		return bson.E{Key: field, Value: bson.M{"$elemMatch": condition}}
+	}
+	values := bson.E{Key: "values", Value: bson.A{int32(5)}}
+	rows := bson.E{Key: "rows", Value: bson.A{bson.D{{"b", int32(2)}}}}
+	for _, tc := range []struct {
+		name               string
+		projection, fields bson.D
+	}{
+		{"Scalar", bson.D{project("values", bson.M{"$gt": 3})}, bson.D{values}},
+		{"Negation", bson.D{project("values", bson.M{"$ne": 1})}, bson.D{values}},
+		{"Bounded", bson.D{project("values", bson.M{"$gte": 4, "$lte": 6})}, bson.D{values}},
+		{"NoSingleMatch", bson.D{project("values", bson.M{"$gte": 8, "$lte": 2})}, nil},
+		{"DocumentOr", bson.D{project("rows", bson.M{"$or": bson.A{bson.M{"b": 2}, bson.M{"a": 3}}})}, bson.D{rows}},
+		{"FieldOrder", bson.D{project("values", bson.M{"$gt": 3}), {"label", 1}, project("rows", bson.M{"b": 2})},
+			bson.D{{"label", "first"}, values, rows}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got bson.D
+			require.NoError(t, collection.FindOne(ctx, bson.M{"_id": 1}, options.FindOne().SetProjection(tc.projection)).Decode(&got))
+			require.Equal(t, append(bson.D{{"_id", int32(1)}}, tc.fields...), got)
+		})
+	}
+	var got bson.D
+	err = collection.FindOne(ctx, bson.M{"_id": 1}, options.FindOne().SetProjection(bson.D{
+		project("detail.values", bson.M{"$gt": 3}),
+	})).Decode(&got)
+	var serverErr mongo.ServerError
+	require.ErrorAs(t, err, &serverErr)
+	require.True(t, serverErr.HasErrorCode(31275), "%v", err)
 }

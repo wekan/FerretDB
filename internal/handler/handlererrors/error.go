@@ -247,6 +247,8 @@ const (
 	// ErrProjectionExIn for $elemMatch indicates that exclusion statement found
 	// while projection document already marked as inclusion.
 	ErrProjectionExIn = ErrorCode(31254) // Location31254
+	// ErrNestedElemMatchProjection indicates a dotted $elemMatch projection path.
+	ErrNestedElemMatchProjection = ErrorCode(31275) // Location31275
 
 	// ErrAggregatePositionalProject indicates that positional projection cannot be used in aggregation.
 	ErrAggregatePositionalProject = ErrorCode(31324) // Location31324

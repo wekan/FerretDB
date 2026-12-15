@@ -169,6 +169,10 @@ func ValidateProjection(projection *types.Document) (*types.Document, bool, erro
 				continue
 			}
 
+			if path.Len() != 1 {
+				return nil, false, handlererrors.NewCommandErrorMsg(
+					handlererrors.ErrNestedElemMatchProjection, "Cannot use $elemMatch projection on a nested field.")
+			}
 			// `$elemMatch` names a field to keep, which is an inclusion.
 			inclusionField = true
 
@@ -338,6 +342,11 @@ func projectDocumentWithoutID(doc *types.Document, projection, filter *types.Doc
 		projected = docWithoutID.DeepCopy()
 	}
 
+	type elemMatchField struct {
+		path      types.Path
+		condition *types.Document
+	}
+	var elemMatches []elemMatchField
 	iter := projectionWithoutID.Iterator()
 	defer iter.Close()
 
@@ -363,6 +372,10 @@ func projectDocumentWithoutID(doc *types.Document, projection, filter *types.Doc
 				return nil, err
 			}
 
+			if operator == projectionElemMatch {
+				elemMatches = append(elemMatches, elemMatchField{path: path, condition: arg.(*types.Document)})
+				continue
+			}
 			if err = applyProjectionOperator(operator, arg, path, docWithoutID, projected, filter, inclusion); err != nil {
 				return nil, err
 			}
@@ -388,6 +401,12 @@ func projectDocumentWithoutID(doc *types.Document, projection, filter *types.Doc
 		}
 	}
 
+	// MongoDB appends fields projected with $elemMatch after the ordinary inclusions.
+	for _, match := range elemMatches {
+		if err := applyProjectionOperator(projectionElemMatch, match.condition, match.path, docWithoutID, projected, filter, inclusion); err != nil {
+			return nil, err
+		}
+	}
 	return projected, nil
 }
 
