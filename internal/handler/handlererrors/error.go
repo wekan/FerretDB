@@ -296,6 +296,9 @@ const (
 	// ErrSortArrayPatternType indicates an unsupported sort pattern type in $sortArray.
 	ErrSortArrayPatternType = ErrorCode(2942507) // Location2942507
 
+	// ErrRankSelectionEmptySort indicates an empty sortBy in a top or bottom accumulator.
+	ErrRankSelectionEmptySort = ErrorCode(9657900) // Location9657900
+
 	// ErrSortBadValue indicates bad value in sort input.
 	ErrSortBadValue = ErrorCode(15974) // Location15974
 

@@ -891,20 +891,6 @@ func TestAggregateTopBottomAccumulators(t *testing.T) {
 	require.Nil(t, rows[3]["empty"])
 	require.Equal(t, bson.A{nil, "other"}, rows[5]["bottom"])
 
-	rows, err = run(bson.A{bson.M{"$sort": bson.M{"_id": 1}}, bson.M{"$group": bson.M{
-		"_id":     nil,
-		"top":     bson.M{"$top": bson.M{"output": "$_id", "sortBy": bson.M{}}},
-		"bottom":  bson.M{"$bottom": bson.M{"output": "$_id", "sortBy": bson.M{}}},
-		"topN":    bson.M{"$topN": bson.M{"output": "$_id", "sortBy": bson.M{}, "n": 2}},
-		"bottomN": bson.M{"$bottomN": bson.M{"output": "$_id", "sortBy": bson.M{}, "n": 2}},
-	}}})
-	require.NoError(t, err)
-	require.Len(t, rows, 1)
-	require.EqualValues(t, 0, rows[0]["top"])
-	require.EqualValues(t, 0, rows[0]["bottom"])
-	require.Equal(t, bson.A{int32(0), int32(1)}, rows[0]["topN"])
-	require.Equal(t, bson.A{int32(0), int32(1)}, rows[0]["bottomN"])
-
 	for _, invalid := range []bson.M{
 		op("$topN", "$name", nil),
 		op("$topN", "$name", -1),
@@ -919,6 +905,69 @@ func TestAggregateTopBottomAccumulators(t *testing.T) {
 		"sortBy": bson.M{"_id": 1}, "output": bson.M{"bad": op("$topN", "$name", "$limit")},
 	}}})
 	require.Error(t, err)
+}
+
+func TestAggregateTopBottomAccumulatorEmptySort(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertMany(ctx, []any{bson.M{"_id": 0}, bson.M{"_id": 1}})
+	require.NoError(t, err)
+
+	strict := true
+	if setup.IsMongoDB(t) {
+		var build struct {
+			VersionArray []int `bson:"versionArray"`
+		}
+		require.NoError(t, collection.Database().RunCommand(ctx, bson.M{"buildInfo": 1}).Decode(&build))
+		require.GreaterOrEqual(t, len(build.VersionArray), 2)
+		strict = build.VersionArray[0] > 8 || build.VersionArray[0] == 8 && build.VersionArray[1] >= 3
+	}
+
+	for _, operator := range []string{"$top", "$bottom", "$topN", "$bottomN"} {
+		t.Run(operator, func(t *testing.T) {
+			spec := bson.M{"output": "$_id", "sortBy": bson.D{}}
+			var want any = int32(0)
+			if operator == "$topN" || operator == "$bottomN" {
+				spec["n"] = 2
+				want = bson.A{int32(0), int32(1)}
+			}
+			cursor, err := collection.Aggregate(ctx, bson.A{
+				bson.M{"$sort": bson.M{"_id": 1}},
+				bson.M{"$group": bson.M{"_id": nil, "chosen": bson.M{operator: spec}}},
+			})
+			if strict {
+				var cmdErr mongo.CommandError
+				require.ErrorAs(t, err, &cmdErr)
+				require.Equal(t, int32(9657900), cmdErr.Code)
+				require.Equal(t, "Location9657900", cmdErr.Name)
+				require.Equal(t, "Value for 'sortBy' must be a non-empty object", cmdErr.Message)
+				return
+			}
+			require.NoError(t, err)
+			var rows []bson.M
+			require.NoError(t, cursor.All(ctx, &rows))
+			require.Equal(t, []bson.M{{"_id": nil, "chosen": want}}, rows)
+		})
+	}
+
+	t.Run("Window", func(t *testing.T) {
+		cursor, err := collection.Aggregate(ctx, bson.A{
+			bson.M{"$setWindowFields": bson.M{
+				"sortBy": bson.M{"_id": 1},
+				"output": bson.M{"chosen": bson.M{"$top": bson.M{"output": "$_id", "sortBy": bson.D{}}}},
+			}},
+		})
+		if strict {
+			var cmdErr mongo.CommandError
+			require.ErrorAs(t, err, &cmdErr)
+			require.Equal(t, int32(9657900), cmdErr.Code)
+			return
+		}
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cursor.All(ctx, &rows))
+		require.Len(t, rows, 2)
+	})
 }
 
 func TestAggregatePercentileMedian(t *testing.T) {

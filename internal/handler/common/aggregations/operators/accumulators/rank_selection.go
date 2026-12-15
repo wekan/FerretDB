@@ -63,6 +63,10 @@ func parseRankSelection(name string, value any) (*rankSelection, error) {
 	if err != nil || sortBy.Has("$natural") {
 		return nil, rankSelectionError(name, "'sortBy' must be a sort specification")
 	}
+	if sortBy.Len() == 0 {
+		return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrRankSelectionEmptySort,
+			"Value for 'sortBy' must be a non-empty object", name)
+	}
 	sort, err := common.NewDocumentSort(sortBy)
 	if err != nil {
 		return nil, err

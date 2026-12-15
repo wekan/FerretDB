@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Reject an empty `sortBy` in `$top`, `$bottom`, `$topN`, and `$bottomN`
+  accumulators with the MongoDB 8.3 error.
+
 - Resolve dotted `$sortArray` keys by following each path component, as
   MongoDB 8.3 does. MongoDB 8.0 through 8.2 prefer a literal dotted field
   name when one exists.
