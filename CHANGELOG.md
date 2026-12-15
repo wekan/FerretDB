@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Compare whole BSON values in `$sortArray`, including arrays used as sort
+  keys. Prefer literal dotted keys and resolve explicit array indexes without
+  implicitly traversing array elements.
+
 - Validate literal `$sortArray` patterns before reading documents. Match
   MongoDB's option and operand error codes, accept Decimal128 directions, and
   preserve runtime input validation while folding expressions inside the input.

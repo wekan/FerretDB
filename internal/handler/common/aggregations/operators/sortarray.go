@@ -18,6 +18,8 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
+	"strings"
 
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
@@ -155,7 +157,7 @@ func (o *sortArray) Process(doc *types.Document) (any, error) {
 		sortByFields(elems, o.fields)
 	} else {
 		sort.SliceStable(elems, func(i, j int) bool {
-			return types.CompareOrderForSort(elems[i], elems[j], o.order) == types.Less
+			return compareArraySortValues(elems[i], elems[j], o.order) == types.Less
 		})
 	}
 
@@ -167,6 +169,7 @@ func (o *sortArray) Process(doc *types.Document) (any, error) {
 
 // fieldSort holds a resolved field path and its sort order.
 type fieldSort struct {
+	key   string
 	path  types.Path
 	order types.SortType
 }
@@ -221,7 +224,7 @@ func parseArraySortFields(name string, sortBy *types.Document) ([]fieldSort, err
 			order = types.Descending
 		}
 
-		fields = append(fields, fieldSort{path: path, order: order})
+		fields = append(fields, fieldSort{key: key, path: path, order: order})
 	}
 
 	return fields, nil
@@ -237,10 +240,10 @@ func arraySortPatternError(name, message string) error {
 func sortByFields(elems []any, fields []fieldSort) {
 	sort.SliceStable(elems, func(i, j int) bool {
 		for _, f := range fields {
-			a := fieldValue(elems[i], f.path)
-			b := fieldValue(elems[j], f.path)
+			a := arraySortFieldValue(elems[i], f.key)
+			b := arraySortFieldValue(elems[j], f.key)
 
-			switch types.CompareOrderForSort(a, b, f.order) {
+			switch compareArraySortValues(a, b, f.order) {
 			case types.Less:
 				return true
 			case types.Greater:
@@ -253,6 +256,66 @@ func sortByFields(elems []any, fields []fieldSort) {
 		return false
 	})
 
+}
+
+func compareArraySortValues(first, second any, order types.SortType) types.CompareResult {
+	if order == types.Descending {
+		first, second = second, first
+	}
+	return types.CompareForAggregation(first, second)
+}
+
+func arraySortFieldValue(element any, path string) any {
+	if _, ok := element.(*types.Document); !ok {
+		return types.Null
+	}
+	if value := lookupArraySortPath(element, path); value != nil {
+		return value
+	}
+	return types.Null
+}
+
+func lookupArraySortPath(value any, path string) any {
+	part, tail, nested := strings.Cut(path, ".")
+	switch value := value.(type) {
+	case *types.Document:
+		// Prefer a literal dotted field before interpreting dots as a path.
+		// Iteration also keeps the first occurrence of a duplicate BSON key.
+		iter := value.Iterator()
+		defer iter.Close()
+		var child any
+		for range value.Len() {
+			key, field, err := iter.Next()
+			if err != nil {
+				return nil
+			}
+			if key == path {
+				return field
+			}
+			if nested && key == part && child == nil {
+				child = field
+			}
+		}
+		if child != nil {
+			return lookupArraySortPath(child, tail)
+		}
+	case *types.Array:
+		// BSON array keys are canonical decimal indexes. A named field does
+		// not implicitly project values from array elements.
+		index, err := strconv.Atoi(part)
+		if err != nil || index < 0 || strconv.Itoa(index) != part {
+			return nil
+		}
+		child, err := value.Get(index)
+		if err != nil {
+			return nil
+		}
+		if !nested {
+			return child
+		}
+		return lookupArraySortPath(child, tail)
+	}
+	return nil
 }
 
 // fieldValue resolves the value at path within elem, returning Null when elem is

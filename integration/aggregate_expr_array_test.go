@@ -794,3 +794,68 @@ func TestAggregateSortArrayValidation(t *testing.T) {
 	require.NoError(t, cursor.All(ctx, &rows))
 	require.Equal(t, []bson.M{{"result": bson.A{int32(3), int32(2), int32(1)}}}, rows)
 }
+
+func TestAggregateSortArrayCompleteValues(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.M{"_id": 1})
+	require.NoError(t, err)
+
+	literal := func(value any) bson.M { return bson.M{"$literal": value} }
+	tagged := func(id string, fields bson.D) bson.D { return append(bson.D{{"id", id}}, fields...) }
+	whole := bson.A{bson.A{3, 0}, bson.A{1, 8}, 9, bson.A{}, bson.A{2, 0}, bson.A{1, 2}}
+	asc := bson.A{int32(9), bson.A{}, bson.A{int32(1), int32(2)}, bson.A{int32(1), int32(8)}, bson.A{int32(2), int32(0)}, bson.A{int32(3), int32(0)}}
+	nested := bson.A{
+		tagged("literal", bson.D{{"a.b", 1}, {"a", bson.D{{"b", 9}}}}),
+		tagged("object", bson.D{{"a", bson.D{{"b", 2}}}}),
+		tagged("array", bson.D{{"a", bson.A{bson.D{{"b", 3}}}}}),
+	}
+	indexes := bson.A{
+		tagged("array", bson.D{{"a", bson.A{2}}}),
+		tagged("object", bson.D{{"a", bson.D{{"0", 1}}}}),
+		tagged("literal", bson.D{{"a.0", 3}, {"a", bson.A{0}}}),
+	}
+	nonCanonicalIndexes := bson.A{
+		tagged("object", bson.D{{"a", bson.D{{"00", 1}}}}),
+		tagged("array", bson.D{{"a", bson.A{2}}}),
+	}
+	compound := bson.A{
+		tagged("scalar", bson.D{{"first", 1}, {"second", 9}}),
+		tagged("first", bson.D{{"first", 1}, {"second", bson.A{1, 9}}}),
+		tagged("second", bson.D{{"first", 1}, {"second", bson.A{1, 3}}}),
+		tagged("last", bson.D{{"first", 2}, {"second", bson.A{3}}}),
+	}
+	fieldArrays := bson.A{
+		tagged("two", bson.D{{"key", bson.A{2, 0}}}),
+		tagged("empty", bson.D{{"key", bson.A{}}}),
+		tagged("one", bson.D{{"key", bson.A{1, 8}}}),
+		tagged("scalar", bson.D{{"key", 9}}),
+	}
+
+	for _, tc := range []struct {
+		name      string
+		values    bson.A
+		direction any
+		want      bson.A
+	}{
+		{"WholeAscending", whole, 1, asc},
+		{"WholeDescending", whole, -1, bson.A{asc[5], asc[4], asc[3], asc[2], asc[1], asc[0]}},
+		{"FieldArrays", fieldArrays, bson.D{{"key", 1}}, bson.A{"scalar", "empty", "one", "two"}},
+		{"LiteralDottedKeyAndNoImplicitTraversal", nested, bson.D{{"a.b", 1}}, bson.A{"array", "literal", "object"}},
+		{"ExplicitArrayIndex", indexes, bson.D{{"a.0", 1}}, bson.A{"object", "array", "literal"}},
+		{"NonCanonicalIndex", nonCanonicalIndexes, bson.D{{"a.00", 1}}, bson.A{"array", "object"}},
+		{"CompoundDirection", compound, bson.D{{"first", 1}, {"second", -1}}, bson.A{"first", "second", "scalar", "last"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var sorted any = bson.M{"$sortArray": bson.M{"input": literal(tc.values), "sortBy": tc.direction}}
+			if _, byFields := tc.direction.(bson.D); byFields {
+				sorted = bson.M{"$map": bson.M{"input": sorted, "in": "$$this.id"}}
+			}
+			cursor, err := collection.Aggregate(ctx, bson.A{bson.M{"$project": bson.M{"_id": 0, "sorted": sorted}}})
+			require.NoError(t, err)
+			var rows []bson.M
+			require.NoError(t, cursor.All(ctx, &rows))
+			require.Equal(t, []bson.M{{"sorted": tc.want}}, rows)
+		})
+	}
+}
