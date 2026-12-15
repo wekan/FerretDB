@@ -651,6 +651,53 @@ func TestExplainLookupExecutionStats(t *testing.T) {
 	}
 }
 
+// TestExplainLookupForeignDocumentsExamined checks storage reads are counted once per lookup.
+func TestExplainLookupForeignDocumentsExamined(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	foreign := collection.Database().Collection(collection.Name() + "_foreign")
+	t.Cleanup(func() { _ = foreign.Drop(ctx) })
+	docs := []any{bson.D{{"n", 1}}, bson.D{{"n", 2}}}
+	_, err := collection.InsertMany(ctx, docs)
+	require.NoError(t, err)
+	_, err = foreign.InsertMany(ctx, docs)
+	require.NoError(t, err)
+
+	match := bson.D{{"$match", bson.D{{"$expr", bson.D{{"$eq", bson.A{"$n", "$$local"}}}}}}}
+	for _, empty := range []bool{false, true} {
+		stages := bson.A{}
+		if empty {
+			stages = append(stages, bson.D{{"$match", bson.D{{"n", -1}}}})
+		}
+		stages = append(stages, bson.D{{"$lookup", bson.D{
+			{"from", foreign.Name()}, {"as", "joined"},
+			{"let", bson.D{{"local", "$n"}}}, {"pipeline", bson.A{match}},
+		}}})
+		command := bson.D{{"aggregate", collection.Name()}, {"pipeline", stages}, {"cursor", bson.D{}}}
+		var res struct {
+			Stages []bson.M `bson:"stages"`
+		}
+		err := collection.Database().RunCommand(ctx, bson.D{{"explain", command}, {"verbosity", "executionStats"}}).Decode(&res)
+		require.NoError(t, err)
+		var stage bson.M
+		for _, candidate := range res.Stages {
+			if candidate["$lookup"] != nil {
+				stage = candidate
+				break
+			}
+		}
+		require.NotNil(t, stage)
+		want := int64(2)
+		if setup.IsMongoDB(t) {
+			want = 4 // MongoDB scans the unindexed foreign collection per correlated input.
+			if empty {
+				want = 0
+			}
+		}
+		require.EqualValues(t, want, stage["totalDocsExamined"])
+	}
+}
+
 // TestExplainAggregateMetadataStats covers both synthesized source paths.
 func TestExplainAggregateMetadataStats(t *testing.T) {
 	t.Parallel()

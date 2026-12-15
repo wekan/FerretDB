@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Report foreign documents examined by `$lookup` in explain.**
+  `totalDocsExamined` counts documents loaded from the foreign collection,
+  once per lookup stage, even when no outer input reaches that stage.
+  by @xet7. Thanks to xet7.
+
 - **Report execution statistics for `$lookup` subpipelines in explain.**
   Stage counters and elapsed-time estimates include repeated correlated
   invocations, including nested lookups and inline sources.

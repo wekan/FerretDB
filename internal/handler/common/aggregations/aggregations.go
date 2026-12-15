@@ -37,10 +37,11 @@ func ProcessPipeline(ctx context.Context, iter types.DocumentsIterator, closer *
 
 // StageExecutionStats measures consumed output and elapsed time for one stage.
 type StageExecutionStats struct {
-	Returned      int64
-	Elapsed       time.Duration
-	Pipeline      []StageExecutionStats
-	FacetBranches map[string][]StageExecutionStats
+	ForeignDocsExamined *int64
+	Returned            int64
+	Elapsed             time.Duration
+	Pipeline            []StageExecutionStats
+	FacetBranches       map[string][]StageExecutionStats
 }
 
 // ProcessPipelineWithStats executes the pipeline and optionally measures each stage.

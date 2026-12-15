@@ -498,7 +498,11 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 	})
 
 	bindForeign := func() error {
-		return stages.BindForeignDocuments(ctx, stagesDocuments, func(ctx context.Context, name string, search *stages.VectorSearch) (types.DocumentsIterator, error) {
+		var stats []aggregations.StageExecutionStats
+		if stageStats != nil {
+			stats = stageStats[len(stageStats)-len(stagesDocuments):]
+		}
+		return stages.BindForeignDocuments(ctx, stagesDocuments, stats, func(ctx context.Context, name string, search *stages.VectorSearch) (types.DocumentsIterator, error) {
 			if search.HasNativeCandidates() {
 				return iterator.Values(iterator.ForSlice([]*types.Document(nil))), nil
 			}
@@ -736,6 +740,9 @@ func aggregateStageReport(pipeline *types.Array, stats []aggregations.StageExecu
 			nested := must.NotFail(spec.Get(spec.Keys()[0])).(*types.Document)
 			branch := must.NotFail(nested.Get("pipeline")).(*types.Array)
 			nested.Set("pipeline", aggregateStageReport(branch, stat.Pipeline))
+		}
+		if stat.ForeignDocsExamined != nil {
+			spec.Set("totalDocsExamined", *stat.ForeignDocsExamined)
 		}
 		spec.Set("nReturned", stat.Returned)
 		spec.Set("executionTimeMillisEstimate", stat.Elapsed.Milliseconds())

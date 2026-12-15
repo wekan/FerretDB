@@ -229,8 +229,10 @@ func (u *UnionWith) ProcessWithStats(ctx context.Context, iter types.DocumentsIt
 
 		var measured []aggregations.StageExecutionStats
 		if stats != nil {
-			measured = make([]aggregations.StageExecutionStats, len(u.pipeline))
-			stats.Pipeline = measured
+			if stats.Pipeline == nil {
+				stats.Pipeline = make([]aggregations.StageExecutionStats, len(u.pipeline))
+			}
+			measured = stats.Pipeline
 		}
 		subIter, err := aggregations.ProcessPipelineWithStats(ctx, subIter, closer, u.pipeline, measured)
 		if err != nil {
