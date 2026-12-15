@@ -530,3 +530,55 @@ func TestAggregateDecimalInverseCircular(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateDecimalCircular(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.D{{"_id", 1}})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		operator, input, want, mongoWant string
+	}{
+		{"$sin", "1", "0.8414709848078965066525023216302990", "0.8414709848078965066525023216302991"},
+		{"$cos", "-2", "-0.4161468365471423869975682295007622", "-0.4161468365471423869975682295007621"},
+		{"$tan", "3", "-0.1425465430742778052956354105339135", ""},
+		{"$sin", "1E+400", "-0.9985382319830977229161592806918982", ""},
+		{"$cos", "1E+6144", "0.3993286706252226496850307517433643", "0.3993286706252226496850307517433642"},
+		{"$tan", "1.570796326794896619231321691639751", "2261938930836633226244288822199802", ""},
+		{"$sin", "-0", "-0", ""},
+		{"$cos", "0", "1.000000000000000000000000000000000", ""},
+		{"$tan", "-0", "-0E-40", ""},
+		{"$tan", "-1E-6176", "-1E-6176", ""},
+		{"$sin", "NaN", "NaN", ""},
+		{"$cos", "-Infinity", "", ""},
+		{"$sin", "Infinity", "", ""},
+		{"$tan", "-Infinity", "", ""},
+	} {
+		t.Run(tc.operator+"/"+tc.input, func(t *testing.T) {
+			input, err := primitive.ParseDecimal128(tc.input)
+			require.NoError(t, err)
+			cursor, err := collection.Aggregate(ctx, bson.A{
+				bson.D{{"$project", bson.D{{"result", bson.D{{tc.operator, input}}}}}},
+			})
+			if tc.want == "" {
+				var commandErr mongo.CommandError
+				require.ErrorAs(t, err, &commandErr)
+				require.EqualValues(t, 50989, commandErr.Code)
+				return
+			}
+			require.NoError(t, err)
+			defer cursor.Close(ctx)
+			var rows []bson.M
+			require.NoError(t, cursor.All(ctx, &rows))
+			require.Len(t, rows, 1)
+			got, ok := rows[0]["result"].(primitive.Decimal128)
+			require.True(t, ok)
+			if tc.mongoWant != "" {
+				// The two engines differ by a last-place digit on these inputs.
+				require.Contains(t, []string{tc.want, tc.mongoWant}, got.String())
+				return
+			}
+			require.Equal(t, tc.want, got.String())
+		})
+	}
+}

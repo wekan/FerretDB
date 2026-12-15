@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Support Decimal128 `$sin`, `$cos`, and `$tan`, including angle reduction
+  across the full Decimal128 input range.
+
 - Support Decimal128 arcsine and arccosine in `$asin` and `$acos`.
 
 - Support Decimal128 arctangent in `$atan` and mixed numeric `$atan2`.
