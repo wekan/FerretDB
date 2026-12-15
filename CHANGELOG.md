@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Add `$scoreFusion` for combining scored selection pipelines using weighted
+  averages or a custom expression, with normalization and score details.
+
 - Allow aggregation `$sort` to order results by `score` or
   `vectorSearchScore` metadata in descending order.
 

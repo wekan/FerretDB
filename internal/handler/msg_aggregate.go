@@ -400,9 +400,9 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 			return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue, "$geoNear must be the first stage", "aggregate")
 		}
 
-		if d.Has("$rankFusion") && (!collectionLevel || i != 0) {
-			return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue,
-				"$rankFusion must be the first stage of a collection pipeline", "aggregate")
+		if (d.Has("$rankFusion") || d.Has("$scoreFusion")) && (i != 0 || !collectionLevel) {
+			return nil, handlererrors.NewCommandErrorMsg(10170100,
+				"$rankFusion/$scoreFusion can only be the first stage of an aggregation pipeline.")
 		}
 
 		if d.Has("$vectorSearch") && i != 0 {

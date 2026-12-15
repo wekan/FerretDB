@@ -18,7 +18,6 @@ import (
 	"context"
 	"errors"
 	"math"
-	"strings"
 
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
@@ -86,7 +85,7 @@ func newScore(stage *types.Document) (aggregations.Stage, error) {
 		return nil, handlererrors.NewCommandErrorMsg(40414, "$score.score is required")
 	}
 	if result.details {
-		result.expressionText = "{ string: " + strings.ReplaceAll(types.FormatAnyValue(result.expression), "\"", "'") + " }"
+		result.expressionText = scoreExpressionText(result.expression)
 	}
 	return result, nil
 }
@@ -106,8 +105,7 @@ func (s *scoreStage) rawScore(doc *types.Document) (float64, error) {
 	return 0, handlererrors.NewCommandErrorMsg(handlererrors.ErrTypeMismatch, "Meta field 'score' requires numeric type, found "+actual)
 }
 
-func (s *scoreStage) scoredDocument(doc *types.Document, raw, normalized float64) *types.Document {
-	score := normalized * s.weight
+func (s *scoreStage) scoredDocument(doc *types.Document, raw, score float64) *types.Document {
 	details := doc.ScoreDetails()
 	if s.details {
 		details = must.NotFail(types.NewDocument("value", score,
@@ -135,11 +133,7 @@ func (s *scoreStage) Process(ctx context.Context, input types.DocumentsIterator,
 		if err != nil {
 			return key, nil, err
 		}
-		normalized := raw
-		if s.normalization == "sigmoid" {
-			normalized = 1 / (1 + math.Exp(-raw))
-		}
-		return key, s.scoredDocument(doc, raw, normalized), nil
+		return key, s.scoredDocument(doc, raw, weightScore(raw, s.weight, s.normalization)), nil
 	})
 	closer.Add(result)
 	return result, nil
@@ -182,9 +176,17 @@ func (s *scoreStage) scalePipeline(input types.DocumentsIterator, closer *iterat
 			return struct{}{}, nil, err
 		}
 		normalized := scaler.scale(row.raw, low, high)
-		return struct{}{}, s.scoredDocument(row.doc, row.raw, normalized), nil
+		return struct{}{}, s.scoredDocument(row.doc, row.raw, normalized*s.weight), nil
 	})
 	closer.Add(output)
 	closer.Add(result)
 	return result, nil
+}
+
+// weightScore applies pointwise normalization and weighting.
+func weightScore(value, weight float64, normalization string) float64 {
+	if normalization == "sigmoid" {
+		value = 1 / (1 + math.Exp(-value))
+	}
+	return value * weight
 }

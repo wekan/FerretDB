@@ -255,6 +255,55 @@ FerretDB currently buffers the source and rankings in memory. The
 supported branches use collection sorting, vector search, or geospatial
 selection. Omit the `scoreDetails` projection when details are disabled.
 
+### Combine scores with `$scoreFusion`
+
+Put `$scoreFusion` first in the collection pipeline. Each branch preserves
+document fields and provides score metadata through `$score` or
+`$vectorSearch`. The stage groups the results by `_id`, combines the
+scores, and returns higher final scores first. Equal scores sort by `_id`.
+
+Select an input normalization of `none`, `sigmoid`, or `minMaxScaler`.
+The default combination averages the weighted scores, counting an absent
+branch as zero. The merge also floors negative branch scores at zero.
+Sigmoid mode normalizes before applying weights. Min-max mode scales
+each branch's weighted values.
+
+```javascript
+db.items.aggregate([
+  {
+    $scoreFusion: {
+      input: {
+        normalization: "sigmoid",
+        pipelines: {
+          relevance: [
+            { $match: { tenantId } },
+            { $score: { score: "$rawRelevance" } }
+          ],
+          freshness: [
+            { $match: { tenantId } },
+            { $score: { score: "$freshness" } }
+          ]
+        }
+      },
+      combination: { method: "avg", weights: { relevance: 2 } },
+      scoreDetails: true
+    }
+  },
+  { $project: {
+    title: 1,
+    score: { $meta: "score" },
+    details: { $meta: "scoreDetails" }
+  } },
+  { $limit: 10 }
+])
+```
+
+For a custom combination, use `method: "expression"` and reference the
+normalized scores by branch name, such as
+`expression: { $add: ["$$relevance", "$$freshness"] }`. Put any custom
+weights inside that expression. FerretDB currently buffers the source
+and the branch results in memory.
+
 ## Tenant-scoped search in Meteor 3
 
 For a shared collection on a FerretDB storage backend, store a `tenantId` on

@@ -37,11 +37,11 @@ func init() {
 
 // rankFusion combines independently ranked selections from its input collection.
 type rankFusion struct {
-	branches []rankFusionBranch
+	branches []fusionBranch
 	details  bool
 }
 
-type rankFusionBranch struct {
+type fusionBranch struct {
 	name     string
 	weight   float64
 	pipeline []aggregations.Stage
@@ -49,7 +49,11 @@ type rankFusionBranch struct {
 }
 
 func rankFusionError(code handlererrors.ErrorCode, message string) error {
-	return handlererrors.NewCommandErrorMsgWithArgument(code, message, "$rankFusion (stage)")
+	return fusionError("$rankFusion", code, message)
+}
+
+func fusionError(stage string, code handlererrors.ErrorCode, message string) error {
+	return handlererrors.NewCommandErrorMsgWithArgument(code, message, stage+" (stage)")
 }
 
 func newRankFusion(stage *types.Document) (aggregations.Stage, error) {
@@ -99,13 +103,8 @@ func newRankFusion(stage *types.Document) (aggregations.Stage, error) {
 			return nil, rankFusionError(40415, "Unknown $rankFusion combination option")
 		}
 	}
-	if weights.Len() > branches.Len() {
-		return nil, rankFusionError(9460301, "$rankFusion has more weights than input pipelines")
-	}
-	for _, name := range weights.Keys() {
-		if !branches.Has(name) {
-			return nil, rankFusionError(9967500, "$rankFusion weight names an unknown pipeline: "+name)
-		}
+	if err := validateFusionWeights("$rankFusion", branches, weights); err != nil {
+		return nil, err
 	}
 	names := branches.Keys()
 	slices.Sort(names)
@@ -117,46 +116,83 @@ func newRankFusion(stage *types.Document) (aggregations.Stage, error) {
 		if err != nil {
 			return nil, err
 		}
-		branch, err := parseRankFusionBranch(name, pipeline)
+		branch, err := parseFusionBranch("$rankFusion", name, pipeline)
 		if err != nil {
 			return nil, err
 		}
-		if weights != nil && weights.Has(name) {
-			v := must.NotFail(weights.Get(name))
-			weight, ok := operators.PercentileNumericValue(v)
-			if !ok {
-				return nil, rankFusionError(handlererrors.ErrTypeMismatch, "$rankFusion weights must be numbers")
-			}
-			if math.IsNaN(weight) || weight < 0 {
-				return nil, rankFusionError(9460300, "$rankFusion weights must be nonnegative")
-			}
-			branch.weight = weight
+		branch.weight, err = fusionWeight("$rankFusion", weights, name)
+		if err != nil {
+			return nil, err
 		}
 		result.branches = append(result.branches, branch)
 	}
 	return result, nil
 }
 
-func parseRankFusionBranch(name string, pipeline *types.Array) (rankFusionBranch, error) {
-	branch := rankFusionBranch{name: name, weight: 1}
-	if pipeline.Len() == 0 {
-		return branch, rankFusionError(9834300, "$rankFusion input pipeline cannot be empty")
+func validateFusionWeights(stage string, branches, weights *types.Document) error {
+	if weights.Len() > branches.Len() {
+		return fusionError(stage, 9460301, stage+" has more weights than input pipelines")
 	}
-	ranked := false
+	for _, name := range weights.Keys() {
+		if !branches.Has(name) {
+			return fusionError(stage, 9967500, stage+" weight names an unknown pipeline: "+name)
+		}
+	}
+	return nil
+}
+
+func fusionWeight(stage string, weights *types.Document, name string) (float64, error) {
+	value, _ := weights.Get(name)
+	if value == nil {
+		return 1, nil
+	}
+	weight, ok := operators.PercentileNumericValue(value)
+	if !ok {
+		return 0, fusionError(stage, handlererrors.ErrTypeMismatch, stage+" weights must be numbers")
+	}
+	if math.IsNaN(weight) || weight < 0 {
+		return 0, fusionError(stage, 9460300, stage+" weights must be nonnegative")
+	}
+	return weight, nil
+}
+
+func parseFusionBranch(fusion, name string, pipeline *types.Array) (fusionBranch, error) {
+	branch := fusionBranch{name: name, weight: 1}
+	scoreMode := fusion == "$scoreFusion"
+	emptyCode, orderingCode, selectionCode := handlererrors.ErrorCode(9834300), handlererrors.ErrorCode(9191100), handlererrors.ErrorCode(9191103)
+	if scoreMode {
+		emptyCode, orderingCode, selectionCode = 9402503, 9402500, 9402502
+	}
+	if pipeline.Len() == 0 {
+		return branch, fusionError(fusion, emptyCode, fusion+" input pipeline cannot be empty")
+	}
+	ranked, scored := false, false
 	for i := range pipeline.Len() {
 		doc, ok := must.NotFail(pipeline.Get(i)).(*types.Document)
 		if !ok || doc.Len() != 1 {
-			return branch, rankFusionError(handlererrors.ErrStageInvalid, "$rankFusion pipeline elements must be single-field objects")
+			return branch, fusionError(fusion, handlererrors.ErrStageInvalid, fusion+" pipeline elements must be single-field objects")
 		}
 		switch stage := doc.Command(); stage {
 		case "$match", "$limit", "$skip", "$sample", "$sort":
+		case "$score":
+			if !scoreMode {
+				return branch, fusionError(fusion, 10614800, "$rankFusion input pipelines must not contain a $score stage")
+			}
+			scored = true
+		case "$rankFusion", "$scoreFusion":
+			code := handlererrors.ErrorCode(10473002)
+			if scoreMode {
+				code = 10473003
+			}
+			return branch, fusionError(fusion, code, fusion+" input pipelines cannot contain nested fusion stages")
 		case "$search", "$vectorSearch", "$geoNear":
 			if i != 0 {
-				return branch, rankFusionError(9191100, stage+" must be the first stage in a $rankFusion input pipeline")
+				return branch, fusionError(fusion, orderingCode, stage+" must lead a fusion input pipeline")
 			}
 			ranked = true
+			scored = stage != "$geoNear"
 		default:
-			return branch, rankFusionError(9191103, "$rankFusion requires selection pipelines, which cannot contain "+stage)
+			return branch, fusionError(fusion, selectionCode, fusion+" requires selection pipelines, which cannot contain "+stage)
 		}
 		stage, err := NewStage(doc)
 		if err != nil {
@@ -164,30 +200,36 @@ func parseRankFusionBranch(name string, pipeline *types.Array) (rankFusionBranch
 		}
 		switch stage := stage.(type) {
 		case *sort:
-			branch.order, err = common.NewDocumentSort(stage.fields)
-			if err != nil {
-				return branch, err
+			if !scoreMode {
+				branch.order, err = common.NewDocumentSort(stage.fields)
+				if err != nil {
+					return branch, err
+				}
 			}
 			ranked = true
 		case *geoNear:
 			if stage.distance.Len() != 0 || stage.includeLocs.Len() != 0 {
-				return branch, rankFusionError(9191103, "$geoNear cannot add fields in a $rankFusion input pipeline")
+				return branch, fusionError(fusion, selectionCode, "$geoNear cannot add fields in a fusion input pipeline")
 			}
-			stage.fusionDistance = true
+			stage.fusionDistance = !scoreMode
 		}
 		branch.pipeline = append(branch.pipeline, stage)
 	}
-	if !ranked {
-		return branch, rankFusionError(9191100, "$rankFusion inputs must start with an ordered search stage or include $sort")
+	if scoreMode && !scored {
+		return branch, fusionError(fusion, orderingCode, "$scoreFusion inputs must produce scores")
+	}
+	if !scoreMode && !ranked {
+		return branch, fusionError(fusion, orderingCode, "$rankFusion inputs must start with an ordered search stage or include $sort")
 	}
 	return branch, nil
 }
 
-type rankFusionHit struct {
+type fusionHit struct {
 	id     any
 	doc    *types.Document
 	branch int
 	rank   int64
+	score  float64
 }
 
 func (f *rankFusion) Process(ctx context.Context, input types.DocumentsIterator, closer *iterator.MultiCloser) (types.DocumentsIterator, error) {
@@ -195,14 +237,20 @@ func (f *rankFusion) Process(ctx context.Context, input types.DocumentsIterator,
 	if err != nil {
 		return nil, err
 	}
-	var hits []rankFusionHit
+	var hits []fusionHit
 	for i, branch := range f.branches {
 		hits, err = branch.collect(ctx, source, hits, i)
 		if err != nil {
 			return nil, err
 		}
 	}
-	slices.SortStableFunc(hits, func(a, b rankFusionHit) int {
+	return mergeFusionHits(ctx, hits, closer, f.combine)
+}
+
+func mergeFusionHits(ctx context.Context, hits []fusionHit, closer *iterator.MultiCloser,
+	combine func([]fusionHit) (*types.Document, error),
+) (types.DocumentsIterator, error) {
+	slices.SortStableFunc(hits, func(a, b fusionHit) int {
 		return int(types.CompareForAggregation(a.id, b.id))
 	})
 	docs := make([]*types.Document, 0)
@@ -214,7 +262,11 @@ func (f *rankFusion) Process(ctx context.Context, input types.DocumentsIterator,
 		for end < len(hits) && types.CompareForAggregation(hits[0].id, hits[end].id) == types.Equal {
 			end++
 		}
-		docs = append(docs, f.combine(hits[:end]))
+		doc, err := combine(hits[:end])
+		if err != nil {
+			return nil, err
+		}
+		docs = append(docs, doc)
 		hits = hits[end:]
 	}
 	// The stable sort preserves the _id ordering on equal fusion scores.
@@ -231,7 +283,7 @@ func (f *rankFusion) Process(ctx context.Context, input types.DocumentsIterator,
 	return result, nil
 }
 
-func (b rankFusionBranch) collect(ctx context.Context, source []*types.Document, hits []rankFusionHit, index int) ([]rankFusionHit, error) {
+func (b fusionBranch) collect(ctx context.Context, source []*types.Document, hits []fusionHit, index int) ([]fusionHit, error) {
 	input := iterator.Values(iterator.ForSlice(source))
 	closer := iterator.NewMultiCloser(input)
 	defer closer.Close()
@@ -270,11 +322,11 @@ func (b rankFusionBranch) collect(ctx context.Context, source []*types.Document,
 		if err != nil {
 			return nil, rankFusionError(handlererrors.ErrBadValue, "$rankFusion input document has no _id")
 		}
-		hits = append(hits, rankFusionHit{id: id, doc: doc, branch: index, rank: rank})
+		hits = append(hits, fusionHit{id: id, doc: doc, branch: index, rank: rank})
 	}
 }
 
-func (f *rankFusion) combine(hits []rankFusionHit) *types.Document {
+func (f *rankFusion) combine(hits []fusionHit) (*types.Document, error) {
 	var score float64
 	for _, hit := range hits {
 		score += (1 / (60 + float64(hit.rank))) * f.branches[hit.branch].weight
@@ -301,5 +353,5 @@ func (f *rankFusion) combine(hits []rankFusionHit) *types.Document {
 	}
 	doc := hits[0].doc.DeepCopy()
 	doc.SetScore(score, details)
-	return doc
+	return doc, nil
 }

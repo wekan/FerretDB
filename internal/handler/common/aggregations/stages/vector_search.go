@@ -131,6 +131,12 @@ func BindVectorSearchIndexes(list []aggregations.Stage, name string, bind func(s
 					return err
 				}
 			}
+		case *scoreFusion:
+			for _, branch := range stage.branches {
+				if err := BindVectorSearchIndexes(branch.pipeline, name, bind); err != nil {
+					return err
+				}
+			}
 		case *rankFusion:
 			for _, branch := range stage.branches {
 				if err := BindVectorSearchIndexes(branch.pipeline, name, bind); err != nil {

@@ -200,6 +200,12 @@ func BindGeoNearIndexes(ctx context.Context, pipeline []aggregations.Stage, coll
 			if err = s.selectIndex(indexes); err != nil {
 				return err
 			}
+		case *scoreFusion:
+			for _, branch := range s.branches {
+				if err := BindGeoNearIndexes(ctx, branch.pipeline, collection, vars, list); err != nil {
+					return err
+				}
+			}
 		case *rankFusion:
 			for _, branch := range s.branches {
 				if err := BindGeoNearIndexes(ctx, branch.pipeline, collection, vars, list); err != nil {

@@ -161,7 +161,7 @@ func bindPipelineStage(value any, bind expressionBinder, options pipelineBindOpt
 			return nil, err
 		}
 		return types.NewDocument(name, bound)
-	case "$lookup", "$unionWith", "$facet", "$geoNear", "$bucket", "$bucketAuto", "$rankFusion":
+	case "$lookup", "$unionWith", "$facet", "$geoNear", "$bucket", "$bucketAuto", "$rankFusion", "$scoreFusion":
 		fields, ok := spec.(*types.Document)
 		if !ok {
 			return stage, nil
@@ -181,12 +181,24 @@ func bindPipelineStage(value any, bind expressionBinder, options pipelineBindOpt
 			if err := bindNestedPipeline(fields, "pipeline", bind, options); err != nil {
 				return nil, err
 			}
-		case "$rankFusion":
+		case "$rankFusion", "$scoreFusion":
 			input, _ := common.GetRequiredParam[*types.Document](fields, "input")
 			pipelines, _ := common.GetRequiredParam[*types.Document](input, "pipelines")
 			for _, key := range pipelines.Keys() {
 				if err := bindNestedPipeline(pipelines, key, bind, options); err != nil {
 					return nil, err
+				}
+			}
+			if name == "$scoreFusion" {
+				combo, _ := common.GetRequiredParam[*types.Document](fields, "combination")
+				method, _ := combo.Get("method")
+				expression, _ := combo.Get("expression")
+				if method == "expression" && expression != nil {
+					bound, err := bindScoreFusionExpression(pipelines, expression, bind)
+					if err != nil {
+						return nil, err
+					}
+					combo.Set("expression", bound)
 				}
 			}
 		case "$facet":
@@ -233,6 +245,23 @@ func bindPipelineStage(value any, bind expressionBinder, options pipelineBindOpt
 	default:
 		return bindStageExpressions(stage, bind, false, options.foldConstants)
 	}
+}
+
+// bindScoreFusionExpression protects branch variables from outer variable
+// substitution while allowing the combination to refer to command variables.
+func bindScoreFusionExpression(pipelines *types.Document, expression any, bind expressionBinder) (any, error) {
+	vars := types.MakeDocument(pipelines.Len())
+	for _, name := range pipelines.Keys() {
+		vars.Set(name, int32(0))
+	}
+	spec := must.NotFail(types.NewDocument("vars", vars, "in", expression))
+	wrapped := must.NotFail(types.NewDocument("$let", spec))
+	bound, err := bind(wrapped)
+	if err != nil {
+		return nil, err
+	}
+	scoped := must.NotFail(bound.(*types.Document).Get("$let")).(*types.Document)
+	return scoped.Get("in")
 }
 
 func bindNestedPipeline(spec *types.Document, key string, bind expressionBinder, options pipelineBindOptions) error {

@@ -164,8 +164,8 @@ func newUnionWithObject(specDoc *types.Document) (aggregations.Stage, error) {
 			return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue, "$geoNear must be the first stage", "aggregate")
 		}
 
-		if stageDoc.Has("$rankFusion") && i != 0 {
-			return nil, rankFusionError(handlererrors.ErrBadValue, "$rankFusion must be the first stage in the $unionWith pipeline")
+		if (stageDoc.Has("$rankFusion") || stageDoc.Has("$scoreFusion")) && i != 0 {
+			return nil, fusionError(stageDoc.Command(), 10170100, "$rankFusion/$scoreFusion can only be the first stage of an aggregation pipeline.")
 		}
 
 		if stageDoc.Has("$vectorSearch") && i != 0 {
