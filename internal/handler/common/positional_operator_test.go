@@ -20,7 +20,7 @@ func TestGetPositionalProjectionNestedFilter(t *testing.T) {
 
 	doc := types.MakeDocument(1)
 	require.NoError(t, doc.SetByPath(types.NewStaticPath("services", "resume", "loginTokens"), arr))
-	index, err := matchingPositionalIndex(doc, filter, "")
+	index, err := matchingPositionalIndex(doc, filter)
 	require.NoError(t, err)
 	actual, err := getPositionalProjection(arr, index)
 	require.NoError(t, err)
@@ -36,7 +36,7 @@ func TestGetPositionalProjectionNestedFilterNoMatch(t *testing.T) {
 
 	doc := types.MakeDocument(1)
 	require.NoError(t, doc.SetByPath(types.NewStaticPath("services", "resume", "loginTokens"), arr))
-	index, err := matchingPositionalIndex(doc, filter, "")
+	index, err := matchingPositionalIndex(doc, filter)
 	require.NoError(t, err)
 	actual, err := getPositionalProjection(arr, index)
 	require.Error(t, err)

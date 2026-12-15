@@ -1512,3 +1512,36 @@ func TestAggregateChangeStreamPositionalUpsertEquality(t *testing.T) {
 		require.Equal(t, want, event["fullDocument"])
 	}
 }
+
+func TestAggregateChangeStreamCrossArrayPositionalUpdate(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("change stream update descriptions require a supported change journal or MongoDB")
+	}
+	env := setup.SetupWithOpts(t, nil)
+	ctx, cancel := context.WithTimeout(env.Ctx, 15*time.Second)
+	defer cancel()
+	c := env.Collection
+	requireChangeStreamTopology(t, ctx, c.Database())
+	filter := bson.M{"_id": 1, "selector": 30}
+	_, err := c.InsertOne(ctx, bson.M{"_id": 1, "selector": bson.A{10, 20, 30}, "target": bson.A{bson.M{"score": 1}}, "padding": strings.Repeat("x", 1024)})
+	require.NoError(t, err)
+	initial, err := c.Watch(ctx, mongo.Pipeline{})
+	require.NoError(t, err)
+	token := append(bson.Raw(nil), initial.ResumeToken()...)
+	require.NoError(t, initial.Close(ctx))
+
+	_, err = c.UpdateOne(ctx, filter, bson.M{"$set": bson.M{"target.$.score": 9}})
+	require.NoError(t, err)
+	stream, err := c.Watch(ctx, mongo.Pipeline{}, options.ChangeStream().SetResumeAfter(token))
+	require.NoError(t, err)
+	defer stream.Close(ctx)
+	require.True(t, stream.Next(ctx), "%v", stream.Err())
+	var event bson.M
+	require.NoError(t, stream.Decode(&event))
+	require.Equal(t, "update", event["operationType"])
+	require.Equal(t, bson.M{"target.2": bson.M{"score": int32(9)}}, event["updateDescription"].(bson.M)["updatedFields"])
+	var stored bson.M
+	require.NoError(t, c.FindOne(ctx, bson.M{"_id": 1}).Decode(&stored))
+	require.Equal(t, bson.A{bson.M{"score": int32(1)}, nil, bson.M{"score": int32(9)}}, stored["target"])
+}

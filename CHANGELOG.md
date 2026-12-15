@@ -6,6 +6,13 @@
 
 ### Fixed 🐛
 
+- **Use the query's array match index in positional updates.** The original
+  positional `$` can use an index supplied by a different array, just
+  like a positional find projection. Conflicts are detected after the
+  index is resolved. SQLite and PostgreSQL record the resolved array
+  paths in resumable change streams.
+  by @xet7. Thanks to xet7.
+
 - **Use query matches for positional find projections.** A `field.$`
   projection uses the index supplied by the query, including queries with
   conjunctions or `$elemMatch` and queries that match a different array.

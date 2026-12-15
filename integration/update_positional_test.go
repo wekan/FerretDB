@@ -193,3 +193,67 @@ func TestUpdatePositionalLogicalMatch(t *testing.T) {
 	require.True(t, conflict.HasErrorCode(40), "%v", err)
 
 }
+
+func TestUpdatePositionalCrossArray(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	score := func(value int32) bson.D { return bson.D{{"score", value}} }
+	for i, tc := range []struct {
+		name, path    string
+		before, after any
+		both, unset   bool
+		code          int
+	}{
+		{name: "SameLength", path: "rows.$.score", before: bson.A{score(1), score(2)}, after: bson.A{score(1), score(99)}},
+		{name: "ShortArray", path: "rows.$.score", before: bson.A{score(1)}, after: bson.A{score(1), score(99)}},
+		{name: "EmptyArray", path: "rows.$", before: bson.A{}, after: bson.A{nil, int32(99)}},
+		{name: "MissingField", path: "rows.$.score", after: bson.D{{"1", score(99)}}},
+		{name: "Object", path: "rows.$.score", before: bson.D{{"1", score(2)}}, after: bson.D{{"1", score(99)}}},
+		{name: "Scalar", path: "rows.$", before: int32(4), after: int32(4), code: 28},
+		{name: "BothArrays", path: "rows.$.score", before: bson.A{score(1), score(2)}, after: bson.A{score(99), score(2)}, both: true},
+		{name: "UnsetPastEnd", path: "rows.$", before: bson.A{int32(1)}, after: bson.A{int32(1)}, unset: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data := bson.D{{"_id", i}, {"other", bson.A{10, 20}}}
+			if tc.before != nil {
+				data = append(data, bson.E{Key: "rows", Value: tc.before})
+			}
+			_, err := collection.InsertOne(ctx, data)
+			require.NoError(t, err)
+			filter := bson.D{{"_id", i}, {"other", 20}}
+			if tc.both {
+				filter = append(filter, bson.E{Key: "rows.score", Value: 1})
+			}
+			op := "$set"
+			if tc.unset {
+				op = "$unset"
+			}
+			result, err := collection.UpdateOne(ctx, filter, bson.M{op: bson.M{tc.path: 99}})
+			if tc.code != 0 {
+				var serverErr mongo.ServerError
+				require.ErrorAs(t, err, &serverErr)
+				require.True(t, serverErr.HasErrorCode(tc.code), "%v", err)
+			} else {
+				require.NoError(t, err)
+				require.EqualValues(t, 1, result.MatchedCount)
+				if tc.unset {
+					require.Zero(t, result.ModifiedCount)
+				} else {
+					require.EqualValues(t, 1, result.ModifiedCount)
+				}
+			}
+			var got bson.D
+			require.NoError(t, collection.FindOne(ctx, bson.M{"_id": i}).Decode(&got))
+			require.Equal(t, tc.after, got.Map()["rows"])
+		})
+	}
+	// $ resolves to index 1 from the other array, which collides with the
+	// explicitly addressed index even if the two operators differ.
+	_, err := collection.UpdateOne(ctx, bson.M{"_id": 0, "other": 20}, bson.M{
+		"$inc": bson.M{"rows.$.score": 1}, "$set": bson.M{"rows.1.score": 7},
+	})
+	var conflict mongo.ServerError
+	require.ErrorAs(t, err, &conflict)
+	require.True(t, conflict.HasErrorCode(40), "%v", err)
+
+}

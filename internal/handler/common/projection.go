@@ -389,7 +389,7 @@ func projectDocumentWithoutID(doc *types.Document, projection, filter *types.Doc
 				// inclusion projection copies the field on the path from docWithoutID to projected.
 				position := -1
 				if path.Suffix() == "$" {
-					position, err = matchingPositionalIndex(doc, filter, "")
+					position, err = matchingPositionalIndex(doc, filter)
 					if err != nil {
 						return nil, err
 					}

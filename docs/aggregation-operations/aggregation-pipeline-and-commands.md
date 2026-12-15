@@ -395,7 +395,11 @@ or `$not`. For embedded documents, use `$and`, `$or`, or `$nor` to combine
 predicates on the element's fields. Separate conjunctive predicates outside
 `$elemMatch` can match different elements. A negation by itself
 or a predicate that already names an explicit array index supplies no
-position for `$`.
+position for `$`. If the query supplies an index from a different array,
+the update applies that index to its target path. A `$set` past the end of
+an existing array extends it and fills any intervening positions with null.
+Use `$[identifier]` when you need to select target elements independently of
+the query's match index.
 
 In modifier updates and `findAndModify`, `$[]` targets every element of
 an array and `$[identifier]` targets the elements that match a corresponding

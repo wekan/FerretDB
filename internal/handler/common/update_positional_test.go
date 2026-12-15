@@ -85,10 +85,10 @@ func TestResolvePositional(t *testing.T) {
 			update: must.NotFail(types.NewDocument("$set", must.NotFail(types.NewDocument("items.$.n", int32(9))))),
 			err:    true,
 		},
-		"negative: the filter is on another array": {
+		"the filter is on another array": {
 			filter: must.NotFail(types.NewDocument("nested.list", int32(5))),
 			update: must.NotFail(types.NewDocument("$set", must.NotFail(types.NewDocument("items.$.n", int32(9))))),
-			err:    true,
+			want:   "items.0.n",
 		},
 		"negative: two positional segments": {
 			filter: must.NotFail(types.NewDocument("items.k", "a")),

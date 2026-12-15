@@ -31,18 +31,32 @@ import (
 // element of the array that the positional operator names.
 const errPositionalNoMatch = "The positional operator did not find the match needed from the query."
 
-// resolvePositional returns update with every "<array>.$" path segment of its
-// operator documents replaced by the index of the first element of <array>
-// that matches the filter's conditions on that array, as MongoDB's positional
-// $ operator does: {"members.userId": x} with {$set: {"members.$.isAdmin": true}}
-// sets isAdmin on the member whose userId is x. An update without "$" segments
-// is returned as it is.
+// resolvePositional replaces each positional "$" path segment with the
+// index supplied by the query. A single query match index is shared by all
+// positional paths in the update, even when they name different arrays.
 func resolvePositional(doc, filter, update *types.Document) (*types.Document, error) {
 	if !hasPositional(update) {
 		return update, nil
 	}
 
-	out := must.NotFail(types.NewDocument())
+	index, err := matchingPositionalIndex(doc, filter)
+	if err != nil {
+		return nil, err
+	}
+	out := types.MakeDocument(update.Len())
+	var existing []types.Path
+	checkConflict := func(key string) error {
+		path, err := types.NewPathFromString(key)
+		if err != nil {
+			return nil // The modifier handler validates malformed paths.
+		}
+		if err := types.IsConflictPath(existing, path); err != nil {
+			return handlererrors.NewCommandErrorMsg(handlererrors.ErrConflictingUpdateOperators,
+				"conflicting positional updates at '"+key+"'")
+		}
+		existing = append(existing, path)
+		return nil
+	}
 
 	for _, op := range update.Keys() {
 		v := must.NotFail(update.Get(op))
@@ -65,14 +79,20 @@ func resolvePositional(doc, filter, update *types.Document) (*types.Document, er
 				}
 			}
 
-			k, err := resolvePositionalPath(doc, filter, key)
+			k, err := resolvePositionalPath(key, index)
 			if err != nil {
 				return nil, err
 			}
 
-			if resolved.Has(k) {
-				return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrConflictingUpdateOperators,
-					"conflicting positional updates at '"+k+"'")
+			if err := checkConflict(k); err != nil {
+				return nil, err
+			}
+			if op == "$rename" {
+				if destination, ok := value.(string); ok {
+					if err := checkConflict(destination); err != nil {
+						return nil, err
+					}
+				}
 			}
 			resolved.Set(k, value)
 		}
@@ -118,7 +138,7 @@ func hasPositionalSegment(path string) bool {
 
 // resolvePositionalPath replaces the first "$" segment of path; MongoDB
 // allows only one positional operator in a path.
-func resolvePositionalPath(doc, filter *types.Document, path string) (string, error) {
+func resolvePositionalPath(path string, index int) (string, error) {
 	segments := strings.Split(path, ".")
 
 	at := -1
@@ -140,19 +160,10 @@ func resolvePositionalPath(doc, filter *types.Document, path string) (string, er
 		return path, nil
 	}
 
-	if at == 0 {
+	if at == 0 || index < 0 {
 		return "", handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, errPositionalNoMatch)
 	}
-
-	prefix := strings.Join(segments[:at], ".")
-
-	i, err := positionalIndex(doc, filter, prefix)
-	if err != nil {
-		return "", err
-	}
-
-	segments[at] = strconv.Itoa(i)
-
+	segments[at] = strconv.Itoa(index)
 	return strings.Join(segments, "."), nil
 }
 
@@ -170,7 +181,7 @@ var positionalPredicateOrder = []string{
 	"$exists", "$in", "$bitsAllSet", "$bitsAllClear", "$bitsAnySet", "$bitsAnyClear", "$type",
 }
 
-func positionalPredicates(filter *types.Document, prefix string) []positionalPredicate {
+func positionalPredicates(filter *types.Document) []positionalPredicate {
 	var candidates []positionalPredicate
 	values := filter.Values()
 	for i, key := range filter.Keys() {
@@ -184,23 +195,16 @@ func positionalPredicates(filter *types.Document, prefix string) []positionalPre
 			if key == "$and" || clauses.Len() == 1 {
 				for i := 0; i < clauses.Len(); i++ {
 					if child, ok := must.NotFail(clauses.Get(i)).(*types.Document); ok {
-						candidates = append(candidates, positionalPredicates(child, prefix)...)
+						candidates = append(candidates, positionalPredicates(child)...)
 					}
 				}
 			} else if field, values, ok := positionalOrEqualities(clauses); ok {
 				synthetic := must.NotFail(types.NewDocument(field, must.NotFail(types.NewDocument("$in", values))))
-				candidates = append(candidates, positionalPredicates(synthetic, prefix)...)
+				candidates = append(candidates, positionalPredicates(synthetic)...)
 			}
 			continue
 		}
 
-		if prefix != "" && key != prefix {
-			suffix, ok := strings.CutPrefix(key, prefix+".")
-			index, _, _ := strings.Cut(suffix, ".")
-			if !ok || parsePositionalIndex(index) {
-				continue
-			}
-		}
 		switch expr := value.(type) {
 		case *types.Document:
 			if operators.IsOperator(expr) {
@@ -271,22 +275,11 @@ func positionalOrEqualities(clauses *types.Array) (string, *types.Array, bool) {
 	return field, values, values.Len() != 0
 }
 
-func positionalIndex(doc, filter *types.Document, prefix string) (int, error) {
-	index, err := matchingPositionalIndex(doc, filter, prefix)
-	if err != nil {
-		return 0, err
-	}
-	if index < 0 {
-		return 0, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, errPositionalNoMatch)
-	}
-	return index, nil
-}
-
-// matchingPositionalIndex locates the array index supplied by the query. A
-// prefix limits updates to their own array. Find projections can use an index
-// from a different array named by the query.
-func matchingPositionalIndex(doc, filter *types.Document, prefix string) (int, error) {
-	candidates := positionalPredicates(filter, prefix)
+// matchingPositionalIndex locates the array index supplied by the query.
+// The array that supplies the index can differ from the array being updated
+// or projected.
+func matchingPositionalIndex(doc, filter *types.Document) (int, error) {
+	candidates := positionalPredicates(filter)
 	slices.SortStableFunc(candidates, func(a, b positionalPredicate) int {
 		if n := cmp.Compare(a.rank, b.rank); n != 0 {
 			return n
@@ -295,12 +288,9 @@ func matchingPositionalIndex(doc, filter *types.Document, prefix string) (int, e
 	})
 	for j := len(candidates) - 1; j >= 0; j-- {
 		candidate := candidates[j]
-		arrayPath := prefix
+		arrayPath := positionalArrayPath(doc, candidate.key)
 		if arrayPath == "" {
-			arrayPath = positionalArrayPath(doc, candidate.key)
-			if arrayPath == "" {
-				continue
-			}
+			continue
 		}
 		path, err := types.NewPathFromString(arrayPath)
 		if err != nil {
