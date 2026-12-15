@@ -596,6 +596,61 @@ func TestExplainUnionExecutionStats(t *testing.T) {
 	}
 }
 
+// TestExplainLookupExecutionStats verifies counters accumulate across correlated invocations.
+func TestExplainLookupExecutionStats(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertMany(ctx, []any{bson.D{{"n", 1}}, bson.D{{"n", 2}}})
+	require.NoError(t, err)
+
+	pipeline := bson.A{
+		bson.D{{"$documents", bson.A{bson.D{{"n", 1}}, bson.D{{"n", 2}}}}},
+		bson.D{{"$match", bson.D{{"$expr", bson.D{{"$eq", bson.A{"$n", "$$local"}}}}}}},
+		bson.D{{"$lookup", bson.D{
+			{"as", "nested"},
+			{"pipeline", bson.A{bson.D{{"$documents", bson.A{bson.D{{"value", 1}}}}}}},
+		}}},
+	}
+	lookup := bson.D{{"$lookup", bson.D{{"as", "joined"}, {"let", bson.D{{"local", "$n"}}}, {"pipeline", pipeline}}}}
+
+	for _, limit := range []bool{false, true} {
+		stages := bson.A{lookup}
+		want := int64(2)
+		if limit {
+			stages = append(stages, bson.D{{"$limit", 1}})
+			want = 1
+		}
+		command := bson.D{{"aggregate", collection.Name()}, {"pipeline", stages}, {"cursor", bson.D{}}}
+		var res struct {
+			Stages []bson.M `bson:"stages"`
+		}
+		err := collection.Database().RunCommand(ctx, bson.D{{"explain", command}, {"verbosity", "executionStats"}}).Decode(&res)
+		require.NoError(t, err)
+		var stage bson.M
+		for _, candidate := range res.Stages {
+			if candidate["$lookup"] != nil {
+				stage = candidate
+				break
+			}
+		}
+		require.NotNil(t, stage)
+		require.EqualValues(t, want, stage["nReturned"])
+		if setup.IsMongoDB(t) {
+			continue
+		}
+
+		foreign := stage["$lookup"].(bson.M)["pipeline"].(bson.A)
+		require.Len(t, foreign, 3)
+		require.EqualValues(t, want*2, foreign[0].(bson.M)["nReturned"])
+		require.EqualValues(t, want, foreign[1].(bson.M)["nReturned"])
+		require.EqualValues(t, want, foreign[2].(bson.M)["nReturned"])
+		nested := foreign[2].(bson.M)["$lookup"].(bson.M)["pipeline"].(bson.A)
+		require.Len(t, nested, 1)
+		require.EqualValues(t, want, nested[0].(bson.M)["nReturned"])
+		require.Contains(t, nested[0].(bson.M), "executionTimeMillisEstimate")
+	}
+}
+
 // TestExplainAggregateMetadataStats covers both synthesized source paths.
 func TestExplainAggregateMetadataStats(t *testing.T) {
 	t.Parallel()

@@ -28,7 +28,8 @@ newest push, and the platforms each test image publishes from its registry.
   Role expressions depend on a role catalog and authenticated role lookup.
 
 - **Explain parity:** add backend scan counters and candidate-plan statistics
-  for `find`, `count`, and `distinct`. Add statistics for nested `$lookup` pipelines, assess lazy `$unionWith` execution, and
+  for `find`, `count`, and `distinct`. Add foreign storage scan and index
+  counters for `$lookup`. Assess lazy `$unionWith` execution and add
   MongoDB-compatible expanded stage plans for collectionless aggregation.
   Validate `$merge` collation locales in explain. Verify planner output and
   add storage-level scan counters for dry-run writes across backends.

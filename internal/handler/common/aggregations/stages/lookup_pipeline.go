@@ -195,14 +195,15 @@ func newForeignUnion(value any) (foreignPipeline, error) {
 	}
 }
 
-func (l *Lookup) processLookupPipeline(ctx context.Context, input types.DocumentsIterator, closer *iterator.MultiCloser) types.DocumentsIterator {
+func (l *Lookup) processLookupPipeline(ctx context.Context, input types.DocumentsIterator, closer *iterator.MultiCloser, stats *aggregations.StageExecutionStats) types.DocumentsIterator {
+	pipelineStats, sourceStats := l.executionStats(stats)
 	result := iterator.ForFunc(func() (struct{}, *types.Document, error) {
 		key, doc, err := input.Next()
 		if err != nil {
 			return key, nil, err
 		}
 
-		matches, err := l.runLookupPipeline(ctx, doc)
+		matches, err := l.runLookupPipeline(ctx, doc, pipelineStats, sourceStats)
 		if err != nil {
 			return key, nil, err
 		}
@@ -220,7 +221,7 @@ func (l *Lookup) processLookupPipeline(ctx context.Context, input types.Document
 	return result
 }
 
-func (l *Lookup) runLookupPipeline(ctx context.Context, doc *types.Document) ([]*types.Document, error) {
+func (l *Lookup) runLookupPipeline(ctx context.Context, doc *types.Document, stats []aggregations.StageExecutionStats, sourceStats *aggregations.StageExecutionStats) ([]*types.Document, error) {
 	vars, err := operators.LookupBindings(l.bindings, l.inherited, doc)
 	if err != nil {
 		return nil, err
@@ -237,6 +238,7 @@ func (l *Lookup) runLookupPipeline(ctx context.Context, doc *types.Document) ([]
 		}
 		return valuesMatch(localValue, foreignValue)
 	}
+	start := time.Now()
 	source, err := l.readSource(vars)
 	if err != nil {
 		return nil, err
@@ -247,7 +249,10 @@ func (l *Lookup) runLookupPipeline(ctx context.Context, doc *types.Document) ([]
 			docs = append(docs, foreign.DeepCopy())
 		}
 	}
-	return l.run(ctx, docs, vars, nil, nil)
+	if sourceStats != nil {
+		sourceStats.Elapsed += time.Since(start)
+	}
+	return l.run(ctx, docs, vars, stats, sourceStats)
 }
 
 func (p *foreignPipeline) readSource(vars *types.Document) ([]*types.Document, error) {
@@ -267,20 +272,29 @@ func (p *foreignPipeline) runUnion(ctx context.Context, vars *types.Document, st
 	for i, doc := range source {
 		docs[i] = doc.DeepCopy()
 	}
-	var pipelineStats []aggregations.StageExecutionStats
-	var sourceStats *aggregations.StageExecutionStats
-	if stats != nil && (p.documents != nil || len(p.pipeline) > 0) {
-		pipelineStats = make([]aggregations.StageExecutionStats, len(p.pipeline))
-		if p.documents != nil {
-			stats.Pipeline = make([]aggregations.StageExecutionStats, len(p.pipeline)+1)
-			sourceStats = &stats.Pipeline[0]
-			sourceStats.Elapsed = time.Since(start)
-			pipelineStats = stats.Pipeline[1:]
-		} else {
-			stats.Pipeline = pipelineStats
-		}
+	pipelineStats, sourceStats := p.executionStats(stats)
+	if sourceStats != nil {
+		sourceStats.Elapsed += time.Since(start)
 	}
 	return p.run(ctx, docs, vars, pipelineStats, sourceStats)
+}
+
+// executionStats keeps the same counters across repeated foreign pipeline invocations.
+func (p *foreignPipeline) executionStats(stats *aggregations.StageExecutionStats) ([]aggregations.StageExecutionStats, *aggregations.StageExecutionStats) {
+	if stats == nil || (p.documents == nil && len(p.pipeline) == 0) {
+		return nil, nil
+	}
+	if stats.Pipeline == nil {
+		size := len(p.pipeline)
+		if p.documents != nil {
+			size++
+		}
+		stats.Pipeline = make([]aggregations.StageExecutionStats, size)
+	}
+	if p.documents != nil {
+		return stats.Pipeline[1:], &stats.Pipeline[0]
+	}
+	return stats.Pipeline, nil
 }
 
 func (p *foreignPipeline) run(ctx context.Context, docs []*types.Document, vars *types.Document, stats []aggregations.StageExecutionStats, sourceStats *aggregations.StageExecutionStats) ([]*types.Document, error) {

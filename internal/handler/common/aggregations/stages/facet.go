@@ -147,7 +147,7 @@ func (f *facet) Process(ctx context.Context, iter types.DocumentsIterator, close
 
 // ProcessWithStats records the output of each submitted branch stage when explaining.
 func (f *facet) ProcessWithStats(ctx context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser, stats *aggregations.StageExecutionStats) (types.DocumentsIterator, error) {
-	if stats != nil {
+	if stats != nil && stats.FacetBranches == nil {
 		stats.FacetBranches = make(map[string][]aggregations.StageExecutionStats, len(f.fields))
 	}
 	// Buffer the full input once; each sub-pipeline runs over the same set.
@@ -175,8 +175,11 @@ func (f *facet) ProcessWithStats(ctx context.Context, iter types.DocumentsIterat
 
 		var branchStats []aggregations.StageExecutionStats
 		if stats != nil {
-			branchStats = make([]aggregations.StageExecutionStats, len(field.stages))
-			stats.FacetBranches[field.name] = branchStats
+			branchStats = stats.FacetBranches[field.name]
+			if branchStats == nil {
+				branchStats = make([]aggregations.StageExecutionStats, len(field.stages))
+				stats.FacetBranches[field.name] = branchStats
+			}
 		}
 		subIter, err := aggregations.ProcessPipelineWithStats(ctx, subIter, closer, field.stages, branchStats)
 		if err != nil {

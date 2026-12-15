@@ -133,8 +133,13 @@ func (l *Lookup) SetFromDocuments(docs []*types.Document) {
 
 // Process implements Stage interface.
 func (l *Lookup) Process(ctx context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser) (types.DocumentsIterator, error) { //nolint:lll // for readability
+	return l.ProcessWithStats(ctx, iter, closer, nil)
+}
+
+// ProcessWithStats records execution across all invocations of the foreign pipeline.
+func (l *Lookup) ProcessWithStats(ctx context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser, stats *aggregations.StageExecutionStats) (types.DocumentsIterator, error) {
 	if l.pipeline != nil {
-		return l.processLookupPipeline(ctx, iter, closer), nil
+		return l.processLookupPipeline(ctx, iter, closer, stats), nil
 	}
 
 	docs, err := iterator.ConsumeValues(iter)
