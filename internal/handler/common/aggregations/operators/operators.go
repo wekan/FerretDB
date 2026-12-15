@@ -305,6 +305,8 @@ var Operators = map[string]newOperatorFunc{
 	"$toUpper":          newToUpper,
 	"$trim":             newTrim,
 	"$trunc":            newTrunc,
+	"$tsIncrement":      newTimestampPart("$tsIncrement"),
+	"$tsSecond":         newTimestampPart("$tsSecond"),
 	"$type":             newType,
 	"$unsetField":       newUnsetField,
 	"$week":             newWeek,
@@ -333,7 +335,5 @@ var unsupportedOperators = map[string]struct{}{
 	"$stdDevPop":      {},
 	"$stdDevSamp":     {},
 	"$toDecimal":      {},
-	"$tsIncrement":    {},
-	"$tsSecond":       {},
 	// please keep sorted alphabetically
 }

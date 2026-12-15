@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Extract BSON timestamp components.** `$tsSecond` returns the epoch
+  seconds and `$tsIncrement` returns the increment as BSON longs. Both
+  expressions preserve the unsigned range of each component.
+  by @xet7. Thanks to xet7.
+
 - **Redact aggregation results with `$redact`.** Evaluate `$$KEEP`,
   `$$PRUNE`, and `$$DESCEND` against each visited object, including objects
   inside nested arrays. `$$ROOT` stays bound to the original document.

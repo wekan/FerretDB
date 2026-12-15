@@ -565,8 +565,8 @@ Related [issue](https://github.com/FerretDB/FerretDB/issues/1917).
 | `$toUpper`                | ✅     | ASCII case conversion with string, numeric, date, timestamp, and null inputs. Constant operands are evaluated before reading documents. |
 | `$trim`                   | ✅     | Supported |
 | `$trunc`                  | ✅     | Supported |
-| `$tsIncrement`            | ❌     | Not implemented |
-| `$tsSecond`               | ❌     | Not implemented |
+| `$tsIncrement`            | ✅     | Returns the unsigned increment as a BSON long. Null and missing return null. |
+| `$tsSecond`               | ✅     | Returns epoch seconds as a BSON long. Null and missing return null. |
 | `$type`                   | ✅     | Supported |
 | `$unsetField`             | ✅     | Supported |
 | `$week`                   | ✅     | Supported |
