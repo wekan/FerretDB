@@ -349,8 +349,14 @@ report collection drops and renames within the database. Set
 lifecycle metadata. The journal orders these events with document mutations,
 so they can be replayed after reconnecting.
 
-Database drops, index lifecycle events, deployment-wide watches, and
-collection-stream invalidate events remain pending.
+Set `showExpandedEvents: true` to receive index lifecycle events. A
+`createIndexes` event lists the indexes created by the batch in
+`operationDescription.indexes`. A `dropIndexes` event lists one dropped
+index. Failed index operations and requests that leave all indexes unchanged
+produce no index event.
+
+Database drops, deployment-wide watches, and collection-stream invalidate
+events remain pending.
 
 
 ```javascript

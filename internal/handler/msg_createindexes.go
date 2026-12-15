@@ -750,8 +750,7 @@ func formatIndexKey(key []backends.IndexKeyPair) string {
 // It filters out duplicate indexes and returns a slice of indexes to create.
 // It returns an error if at least one provided index has an invalid specification.
 func validateIndexesForCreation(command string, existing, toCreate []backends.IndexInfo) ([]backends.IndexInfo, error) {
-	filteredToCreate := make([]backends.IndexInfo, len(toCreate))
-	copy(filteredToCreate, toCreate)
+	filteredToCreate := make([]backends.IndexInfo, 0, len(toCreate))
 
 	for i, newIdx := range toCreate {
 		newKey := formatIndexKey(newIdx.Key)
@@ -807,6 +806,7 @@ func validateIndexesForCreation(command string, existing, toCreate []backends.In
 			}
 		}
 
+		alreadyExists := false
 		// Check for conflicts with existing indexes.
 		for _, existingIdx := range existing {
 			existingKey := formatIndexKey(existingIdx.Key)
@@ -819,7 +819,7 @@ func validateIndexesForCreation(command string, existing, toCreate []backends.In
 
 			if (newIdx.Name == existingIdx.Name && newKey == existingKey) || newKey == "_id: 1" {
 				// Fully identical indexes are ignored, no need to attempt to create them.
-				filteredToCreate = slices.Delete(filteredToCreate, i, i+1)
+				alreadyExists = true
 				break
 			}
 
@@ -839,6 +839,9 @@ func validateIndexesForCreation(command string, existing, toCreate []backends.In
 				msg := fmt.Sprintf("Index already exists with a different name: %s", existingIdx.Name)
 				return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrIndexOptionsConflict, msg, command)
 			}
+		}
+		if !alreadyExists {
+			filteredToCreate = append(filteredToCreate, newIdx)
 		}
 	}
 

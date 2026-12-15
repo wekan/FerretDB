@@ -853,47 +853,31 @@ func (r *Registry) indexesCreate(ctx context.Context, dbName, collectionName str
 		panic("collection does not exist")
 	}
 
-	created := make([]string, 0, len(indexes))
-	existing := slices.Clone(c.Settings.Indexes)
-
-	for _, index := range indexes {
-		if slices.ContainsFunc(c.Settings.Indexes, func(i IndexInfo) bool { return index.Name == i.Name }) {
-			continue
+	if err := db.InTransaction(ctx, func(tx *fsql.Tx) error {
+		if err := readIndexSettings(ctx, tx, c); err != nil {
+			return err
 		}
-
-		// IF NOT EXISTS so adopting an ORPHANED table (see
-		// collectionCreate) does not fail on an index that already exists on it —
-		// which otherwise rolled back and DROPPED the orphan (losing its data) and
-		// re-raised the error that crash-looped the client.
-		q := indexCreateSQL(c.TableName, index)
-
-		if _, err := db.ExecContext(ctx, q); err != nil {
-			_ = r.indexesDrop(ctx, dbName, collectionName, created)
-			return lazyerrors.Error(err)
-		}
-
-		created = append(created, index.Name)
-		c.Settings.Indexes = append(c.Settings.Indexes, index)
-	}
-
-	// The multikey side tables of paths no earlier index had, filled from the
-	// documents already in the collection. A path that already has one is not
-	// backfilled again.
-	var added []IndexInfo
-	for _, index := range c.Settings.Indexes[len(existing):] {
-		if a, f, ok := MultikeyPath(index); ok && !slices.Contains(multikeyPaths(existing), [2]string{a, f}) {
+		existing := c.Settings.Indexes
+		var added []IndexInfo
+		var multikey []IndexInfo
+		for _, index := range indexes {
+			if slices.ContainsFunc(c.Settings.Indexes, func(i IndexInfo) bool { return index.Name == i.Name }) {
+				continue
+			}
+			if _, err := tx.ExecContext(ctx, indexCreateSQL(c.TableName, index)); err != nil {
+				return err
+			}
+			if a, f, ok := MultikeyPath(index); ok && !slices.Contains(multikeyPaths(existing), [2]string{a, f}) {
+				multikey = append(multikey, index)
+			}
 			added = append(added, index)
+			c.Settings.Indexes = append(c.Settings.Indexes, index)
 		}
-	}
-
-	if err := ensureMultikey(ctx, db, c.TableName, added); err != nil {
-		_ = r.indexesDrop(ctx, dbName, collectionName, created)
-		return lazyerrors.Error(err)
-	}
-
-	q := fmt.Sprintf("UPDATE %q SET settings = ? WHERE table_name = ?", metadataTableName)
-	if _, err := db.ExecContext(ctx, q, c.Settings, c.TableName); err != nil {
-		_ = r.indexesDrop(ctx, dbName, collectionName, created)
+		if err := ensureMultikey(ctx, tx, c.TableName, multikey); err != nil {
+			return err
+		}
+		return finishIndexChange(ctx, tx, dbName, c, "createIndexes", added)
+	}); err != nil {
 		return lazyerrors.Error(err)
 	}
 
@@ -935,35 +919,64 @@ func (r *Registry) indexesDrop(ctx context.Context, dbName, collectionName strin
 		return nil
 	}
 
-	var dropped []IndexInfo
-
-	for _, name := range indexNames {
-		i := slices.IndexFunc(c.Settings.Indexes, func(i IndexInfo) bool { return name == i.Name })
-		if i < 0 {
-			continue
+	if err := db.InTransaction(ctx, func(tx *fsql.Tx) error {
+		if err := readIndexSettings(ctx, tx, c); err != nil {
+			return err
 		}
-
-		q := fmt.Sprintf("DROP INDEX %q", c.TableName+"_"+name)
-		if _, err := db.ExecContext(ctx, q); err != nil {
-			return lazyerrors.Error(err)
+		var dropped []IndexInfo
+		for _, name := range indexNames {
+			i := slices.IndexFunc(c.Settings.Indexes, func(i IndexInfo) bool { return name == i.Name })
+			if i < 0 {
+				continue
+			}
+			q := "DROP INDEX " + journalIdentifier(c.TableName+"_"+name)
+			if _, err := tx.ExecContext(ctx, q); err != nil {
+				return err
+			}
+			dropped = append(dropped, c.Settings.Indexes[i])
+			c.Settings.Indexes = slices.Delete(c.Settings.Indexes, i, i+1)
 		}
-
-		dropped = append(dropped, c.Settings.Indexes[i])
-		c.Settings.Indexes = slices.Delete(c.Settings.Indexes, i, i+1)
-	}
-
-	// A side table nothing indexes any more would only slow every write.
-	if err := dropUnusedMultikey(ctx, db, c.TableName, dropped, c.Settings.Indexes); err != nil {
-		return lazyerrors.Error(err)
-	}
-
-	q := fmt.Sprintf("UPDATE %q SET settings = ? WHERE table_name = ?", metadataTableName)
-	if _, err := db.ExecContext(ctx, q, c.Settings, c.TableName); err != nil {
+		if err := dropUnusedMultikey(ctx, tx, c.TableName, dropped, c.Settings.Indexes); err != nil {
+			return err
+		}
+		return finishIndexChange(ctx, tx, dbName, c, "dropIndexes", dropped)
+	}); err != nil {
 		return lazyerrors.Error(err)
 	}
 
 	r.colls[dbName][collectionName] = c
 
+	return nil
+}
+
+// readIndexSettings reloads the committed metadata while holding the SQLite
+// writer lock, so another process cannot leave index changes undiscovered.
+func readIndexSettings(ctx context.Context, tx *fsql.Tx, c *Collection) error {
+	q := fmt.Sprintf("SELECT settings FROM %q WHERE name = ? AND table_name = ?", metadataTableName)
+	return tx.QueryRowContext(ctx, q, c.Name, c.TableName).Scan(&c.Settings)
+}
+
+func finishIndexChange(ctx context.Context, tx *fsql.Tx, dbName string, c *Collection, operation string, indexes []IndexInfo) error {
+	if len(indexes) == 0 {
+		return nil
+	}
+	q := fmt.Sprintf("UPDATE %q SET settings = ? WHERE table_name = ?", metadataTableName)
+	if _, err := tx.ExecContext(ctx, q, &c.Settings, c.TableName); err != nil {
+		return err
+	}
+	public := make([]backends.IndexInfo, 0, len(indexes))
+	for _, index := range indexes {
+		info, err := index.BackendInfo()
+		if err != nil {
+			return err
+		}
+		public = append(public, info)
+	}
+	for _, change := range backends.CollectionIndexChanges(operation, c.Name, c.Settings.UUID, public) {
+		if err := recordCollectionChange(ctx, tx, dbName, change); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

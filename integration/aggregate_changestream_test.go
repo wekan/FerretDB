@@ -538,3 +538,111 @@ func TestAggregateDatabaseCollectionLifecycle(t *testing.T) {
 	next(plain, "insert", renamed)
 	require.NotContains(t, next(plain, "drop", renamed), "collectionUUID")
 }
+
+func TestAggregateDatabaseIndexLifecycle(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("database change streams require SQLite, PostgreSQL, or MongoDB")
+	}
+
+	env := setup.SetupWithOpts(t, nil)
+	ctx, cancel := context.WithTimeout(env.Ctx, 15*time.Second)
+	defer cancel()
+
+	collection := env.Collection
+	db := collection.Database()
+	requireChangeStreamTopology(t, ctx, db)
+	_, err := collection.InsertMany(ctx, []any{
+		bson.M{"_id": 1, "duplicate": 1},
+		bson.M{"_id": 2, "duplicate": 1},
+	})
+	require.NoError(t, err)
+
+	open := func(expanded bool, resume bson.Raw) *mongo.ChangeStream {
+		t.Helper()
+		opts := options.ChangeStream().SetShowExpandedEvents(expanded).SetBatchSize(1).SetMaxAwaitTime(60 * time.Millisecond)
+		if resume != nil {
+			opts.SetResumeAfter(resume)
+		}
+		stream, err := db.Watch(ctx, mongo.Pipeline{bson.D{{"$match", bson.M{"ns.coll": collection.Name()}}}}, opts)
+		require.NoError(t, err)
+		return stream
+	}
+	indexEvent := func(stream *mongo.ChangeStream, op string, want ...string) []bson.M {
+		t.Helper()
+		require.True(t, stream.Next(ctx), "change stream error: %v", stream.Err())
+		var event struct {
+			Operation   string                     `bson:"operationType"`
+			Namespace   bson.M                     `bson:"ns"`
+			UUID        primitive.Binary           `bson:"collectionUUID"`
+			Description struct{ Indexes []bson.M } `bson:"operationDescription"`
+		}
+		require.NoError(t, stream.Decode(&event))
+		require.Equal(t, op, event.Operation)
+		require.Equal(t, bson.M{"db": db.Name(), "coll": collection.Name()}, event.Namespace)
+		require.EqualValues(t, 4, event.UUID.Subtype)
+		require.Len(t, event.UUID.Data, 16)
+		var names []string
+		for _, index := range event.Description.Indexes {
+			names = append(names, index["name"].(string))
+		}
+		if len(want) > 0 {
+			require.ElementsMatch(t, want, names)
+		}
+		return event.Description.Indexes
+	}
+
+	expanded, plain := open(true, nil), open(false, nil)
+	defer expanded.Close(ctx)
+	defer plain.Close(ctx)
+
+	indexes := collection.Indexes()
+	_, err = indexes.CreateMany(ctx, []mongo.IndexModel{
+		{Keys: bson.D{{"temporary", 1}}, Options: options.Index().SetName("temporary")},
+		{Keys: bson.D{{"duplicate", 1}}, Options: options.Index().SetName("duplicate_unique").SetUnique(true)},
+	})
+	require.Error(t, err)
+
+	models := []mongo.IndexModel{
+		{Keys: bson.D{{"rank", -1}, {"name", 1}}, Options: options.Index().SetName("rank_name").SetHidden(true).SetCollation(&options.Collation{Locale: "en", Strength: 2})},
+		{Keys: bson.D{{"enabled", 1}}, Options: options.Index().SetName("enabled")},
+	}
+	_, err = indexes.CreateMany(ctx, models)
+	require.NoError(t, err)
+	created := indexEvent(expanded, "createIndexes", "rank_name", "enabled")
+	for _, index := range created {
+		if index["name"] == "rank_name" {
+			require.Equal(t, bson.M{"rank": int32(-1), "name": int32(1)}, index["key"])
+			require.Equal(t, true, index["hidden"])
+			require.Equal(t, "en", index["collation"].(bson.M)["locale"])
+		}
+	}
+	_, err = indexes.CreateMany(ctx, models)
+	require.NoError(t, err)
+
+	token := append(bson.Raw(nil), expanded.ResumeToken()...)
+	require.NoError(t, expanded.Close(ctx))
+	_, err = indexes.DropAll(ctx)
+	require.NoError(t, err)
+
+	expanded = open(true, token)
+	defer expanded.Close(ctx)
+	first, second := indexEvent(expanded, "dropIndexes"), indexEvent(expanded, "dropIndexes")
+	require.Len(t, first, 1)
+	require.Len(t, second, 1)
+	require.ElementsMatch(t, []any{"rank_name", "enabled"}, []any{first[0]["name"], second[0]["name"]})
+
+	for _, index := range []bson.M{first[0], second[0]} {
+		if index["name"] == "rank_name" {
+			require.Equal(t, true, index["hidden"])
+			require.Equal(t, "en", index["collation"].(bson.M)["locale"])
+		}
+	}
+
+	_, err = collection.InsertOne(ctx, bson.M{"_id": 3})
+	require.NoError(t, err)
+	require.True(t, plain.Next(ctx), "change stream error: %v", plain.Err())
+	var event bson.M
+	require.NoError(t, plain.Decode(&event))
+	require.Equal(t, "insert", event["operationType"])
+}

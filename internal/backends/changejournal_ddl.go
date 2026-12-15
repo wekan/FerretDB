@@ -31,6 +31,7 @@ type CollectionChange struct {
 	Target          string
 	CappedSize      int64
 	CappedDocuments int64
+	Indexes         *types.Array
 }
 
 // Visible reports whether the operation is in a database watch's collection scope.
@@ -58,10 +59,32 @@ func (c CollectionChange) EventFields(database string) *types.Document {
 			}
 		}
 		event.Set("operationDescription", description)
+	case "createIndexes", "dropIndexes":
+		event.Set("operationDescription", must.NotFail(types.NewDocument("indexes", c.Indexes)))
+
 	case "rename":
 		target := must.NotFail(types.NewDocument("db", database, "coll", c.Target))
 		event.Set("to", target)
 		event.Set("operationDescription", must.NotFail(types.NewDocument("to", target.DeepCopy())))
 	}
 	return event
+}
+
+// CollectionIndexChanges emits one creation event per batch and one removal
+// event per dropped index, preserving the index order within the operation.
+func CollectionIndexChanges(operation, collection, id string, indexes []IndexInfo) []CollectionChange {
+	change := CollectionChange{Operation: operation, Name: collection, UUID: id}
+	if operation == "dropIndexes" {
+		result := make([]CollectionChange, 0, len(indexes))
+		for _, index := range indexes {
+			change.Indexes = must.NotFail(types.NewArray(index.Document()))
+			result = append(result, change)
+		}
+		return result
+	}
+	change.Indexes = types.MakeArray(len(indexes))
+	for _, index := range indexes {
+		change.Indexes.Append(index.Document())
+	}
+	return []CollectionChange{change}
 }

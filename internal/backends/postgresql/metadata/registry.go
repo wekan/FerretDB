@@ -968,42 +968,41 @@ func (r *Registry) indexesCreate(ctx context.Context, p *pgxpool.Pool, dbName, c
 		panic("collection does not exist")
 	}
 
-	allIndexes := make(map[string]string, len(db))   // to check if the index already exists
-	allPgIndexes := make(map[string]string, len(db)) // to ensure there are no indexes with the same name in the pg schema
-
+	allPgIndexes := make(map[string]string, len(db))
 	for _, coll := range db {
 		for _, index := range coll.Indexes {
-			allIndexes[index.Name] = coll.Name
 			allPgIndexes[index.PgIndex] = coll.Name
 		}
 	}
 
-	created := make([]string, 0, len(indexes))
-
-	for _, index := range indexes {
-		if coll, ok := allIndexes[index.Name]; ok && coll == collectionName {
-			continue
+	var created []IndexInfo
+	err = r.runIndexDDL(ctx, p, dbName, c, func(exec indexExecutor) error {
+		for _, index := range indexes {
+			if slices.ContainsFunc(c.Indexes, func(i IndexInfo) bool { return index.Name == i.Name }) {
+				continue
+			}
+			index.PgIndex = pgIndexName(c.TableName, index.Name, allPgIndexes)
+			if _, err := exec.Exec(ctx, r.indexCreateSQL(dbName, c.TableName, index)); err != nil {
+				return err
+			}
+			created = append(created, index)
+			if err := ensureMultikey(ctx, exec, dbName, c.TableName, []IndexInfo{index}); err != nil {
+				return err
+			}
+			c.Indexes = append(c.Indexes, index)
+			allPgIndexes[index.PgIndex] = collectionName
 		}
-
-		index.PgIndex = pgIndexName(c.TableName, index.Name, allPgIndexes)
-
-		q := r.indexCreateSQL(dbName, c.TableName, index)
-		if _, err = p.Exec(ctx, q); err != nil {
-			_ = r.indexesDrop(ctx, p, dbName, collectionName, created)
-			return lazyerrors.Error(err)
+		return finishIndexChange(ctx, exec, dbName, c, "createIndexes", created)
+	})
+	if err != nil {
+		if r.yugabyteDB {
+			var names []string
+			for _, index := range created {
+				names = append(names, index.Name)
+			}
+			_ = r.indexesDrop(ctx, p, dbName, collectionName, names)
 		}
-
-		// ARRAY.FIELD: the GIN index on the array, for membership tests
-		// (multikey.go).
-		if err = ensureMultikey(ctx, p, dbName, c.TableName, []IndexInfo{index}); err != nil {
-			_ = r.indexesDrop(ctx, p, dbName, collectionName, append(created, index.Name))
-			return lazyerrors.Error(err)
-		}
-
-		created = append(created, index.Name)
-		c.Indexes = append(c.Indexes, index)
-		allIndexes[index.Name] = collectionName
-		allPgIndexes[index.PgIndex] = collectionName
+		return lazyerrors.Error(err)
 	}
 
 	// PostgreSQL gathers statistics for an expression index (`_jsonb->'field'`) only
@@ -1023,27 +1022,6 @@ func (r *Registry) indexesCreate(ctx context.Context, p *pgxpool.Pool, dbName, c
 				slog.Any("error", err),
 			)
 		}
-	}
-
-	b, err := sjson.Marshal(c.marshal())
-	if err != nil {
-		return lazyerrors.Error(err)
-	}
-
-	arg, err := sjson.MarshalSingleValue(collectionName)
-	if err != nil {
-		return lazyerrors.Error(err)
-	}
-
-	q := fmt.Sprintf(
-		`UPDATE %s SET %s = $1 WHERE %s = $2`,
-		pgx.Identifier{dbName, metadataTableName}.Sanitize(),
-		DefaultColumn,
-		IDColumn,
-	)
-
-	if _, err := p.Exec(ctx, q, string(b), arg); err != nil {
-		return lazyerrors.Error(err)
 	}
 
 	r.colls[dbName][collectionName] = c
@@ -1083,51 +1061,90 @@ func (r *Registry) indexesDrop(ctx context.Context, p *pgxpool.Pool, dbName, col
 		return nil
 	}
 
-	var dropped []IndexInfo
-
-	for _, name := range indexNames {
-		i := slices.IndexFunc(c.Indexes, func(i IndexInfo) bool { return name == i.Name })
-		if i < 0 {
-			continue
+	err := r.runIndexDDL(ctx, p, dbName, c, func(exec indexExecutor) error {
+		var dropped []IndexInfo
+		for _, name := range indexNames {
+			i := slices.IndexFunc(c.Indexes, func(i IndexInfo) bool { return i.Name == name })
+			if i < 0 {
+				continue
+			}
+			q := "DROP INDEX " + pgx.Identifier{dbName, c.Indexes[i].PgIndex}.Sanitize()
+			if _, err := exec.Exec(ctx, q); err != nil {
+				return err
+			}
+			dropped = append(dropped, c.Indexes[i])
+			c.Indexes = slices.Delete(c.Indexes, i, i+1)
 		}
 
-		q := fmt.Sprintf("DROP INDEX %s", pgx.Identifier{dbName, c.Indexes[i].PgIndex}.Sanitize())
-		if _, err := p.Exec(ctx, q); err != nil {
-			return lazyerrors.Error(err)
+		// An array no remaining index leads with keeps no GIN index.
+		if err := dropUnusedMultikey(ctx, exec, dbName, c.TableName, dropped, c.Indexes); err != nil {
+			return err
 		}
-
-		dropped = append(dropped, c.Indexes[i])
-		c.Indexes = slices.Delete(c.Indexes, i, i+1)
-	}
-
-	// An array no remaining index leads with keeps no GIN index (multikey.go).
-	if err := dropUnusedMultikey(ctx, p, dbName, c.TableName, dropped, c.Indexes); err != nil {
-		return lazyerrors.Error(err)
-	}
-
-	b, err := sjson.Marshal(c.marshal())
+		return finishIndexChange(ctx, exec, dbName, c, "dropIndexes", dropped)
+	})
 	if err != nil {
-		return lazyerrors.Error(err)
-	}
-
-	arg, err := sjson.MarshalSingleValue(collectionName)
-	if err != nil {
-		return lazyerrors.Error(err)
-	}
-
-	q := fmt.Sprintf(
-		`UPDATE %s SET %s = $1 WHERE %s = $2`,
-		pgx.Identifier{dbName, metadataTableName}.Sanitize(),
-		DefaultColumn,
-		IDColumn,
-	)
-
-	if _, err := p.Exec(ctx, q, string(b), arg); err != nil {
 		return lazyerrors.Error(err)
 	}
 
 	r.colls[dbName][collectionName] = c
 
+	return nil
+}
+
+// runIndexDDL uses a PostgreSQL transaction to commit physical indexes, their
+// metadata, and the change journal together. YugabyteDB keeps its DDL path.
+func (r *Registry) runIndexDDL(ctx context.Context, p *pgxpool.Pool, dbName string, c *Collection, run func(indexExecutor) error) error {
+	if r.yugabyteDB {
+		return run(p)
+	}
+	return pool.InTransaction(ctx, p, func(tx pgx.Tx) error {
+		if err := lockDatabaseJournalDDL(ctx, tx, dbName); err != nil {
+			return err
+		}
+		arg, err := sjson.MarshalSingleValue(c.Name)
+		if err != nil {
+			return err
+		}
+		q := fmt.Sprintf("SELECT %s FROM %s WHERE %s = $1 AND %s->>'table' = $2",
+			DefaultColumn, pgx.Identifier{dbName, metadataTableName}.Sanitize(), IDColumn, DefaultColumn)
+		if err := tx.QueryRow(ctx, q, arg, c.TableName).Scan(c); err != nil {
+			return err
+		}
+		return run(tx)
+	})
+}
+
+func finishIndexChange(ctx context.Context, exec indexExecutor, dbName string, c *Collection, operation string, indexes []IndexInfo) error {
+	if len(indexes) == 0 {
+		return nil
+	}
+	b, err := sjson.Marshal(c.marshal())
+	if err != nil {
+		return err
+	}
+	arg, err := sjson.MarshalSingleValue(c.Name)
+	if err != nil {
+		return err
+	}
+	q := fmt.Sprintf("UPDATE %s SET %s = $1 WHERE %s = $2",
+		pgx.Identifier{dbName, metadataTableName}.Sanitize(), DefaultColumn, IDColumn)
+	if _, err := exec.Exec(ctx, q, string(b), arg); err != nil {
+		return err
+	}
+
+	tx, ok := exec.(pgx.Tx)
+	if !ok {
+		return nil
+	}
+	public := make([]backends.IndexInfo, 0, len(indexes))
+	for _, index := range indexes {
+		public = append(public, index.BackendInfo())
+	}
+	for _, change := range backends.CollectionIndexChanges(operation, c.Name, c.UUID, public) {
+		if err := recordCollectionChange(ctx, tx, dbName, change); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

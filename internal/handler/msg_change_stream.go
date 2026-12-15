@@ -406,8 +406,11 @@ func (c *changeStreamCursor) readBatch(requestCtx context.Context, batchSize int
 }
 
 func (c *changeStreamCursor) event(ctx context.Context, record backends.ChangeRecord) (*types.Document, error) {
-	if record.Operation == "create" && !c.options.showExpandedEvents {
-		return nil, nil
+	if !c.options.showExpandedEvents {
+		switch record.Operation {
+		case "create", "createIndexes", "dropIndexes":
+			return nil, nil
+		}
 	}
 	namespace := c.namespace.DeepCopy()
 	if record.Collection != "" {
@@ -419,7 +422,7 @@ func (c *changeStreamCursor) event(ctx context.Context, record backends.ChangeRe
 		"wallTime", record.WallTime, "ns", namespace,
 	))
 	switch record.Operation {
-	case "create", "drop", "rename":
+	case "create", "drop", "rename", "createIndexes", "dropIndexes":
 		if record.Operation == "create" {
 			event.Set("nsType", "collection")
 		}

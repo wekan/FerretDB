@@ -35,6 +35,7 @@ type IndexInfo struct {
 	Key                     []IndexKeyPair
 	Unique                  bool
 	Hidden                  bool
+	Collation               *types.Document
 	PartialFilterExpression *types.Document
 	Sphere2DIndexVersion    int32
 	Plane2DOptions          backends.Plane2DOptions
@@ -61,6 +62,9 @@ func (indexes Indexes) deepCopy() Indexes {
 			Hidden:               index.Hidden,
 			Sphere2DIndexVersion: index.Sphere2DIndexVersion,
 			Plane2DOptions:       index.Plane2DOptions,
+		}
+		if index.Collation != nil {
+			res[i].Collation = index.Collation.DeepCopy()
 		}
 		if index.PartialFilterExpression != nil {
 			res[i].PartialFilterExpression = index.PartialFilterExpression.DeepCopy()
@@ -101,15 +105,18 @@ func (indexes Indexes) marshal() *types.Array {
 		))
 		if geo.Len() != 0 {
 			entry.Set("geo", geo)
-			if index.Hidden {
-				entry.Set("hidden", true)
-			}
-			if index.PartialFilterExpression != nil {
-				entry.Set("partialFilterExpression", index.PartialFilterExpression)
-			}
-			if index.Sphere2DIndexVersion != 0 {
-				entry.Set("2dsphereIndexVersion", index.Sphere2DIndexVersion)
-			}
+		}
+		if index.Hidden {
+			entry.Set("hidden", true)
+		}
+		if index.Collation != nil {
+			entry.Set("collation", index.Collation)
+		}
+		if index.PartialFilterExpression != nil {
+			entry.Set("partialFilterExpression", index.PartialFilterExpression)
+		}
+		if index.Sphere2DIndexVersion != 0 {
+			entry.Set("2dsphereIndexVersion", index.Sphere2DIndexVersion)
 		}
 		if options := index.Plane2DOptions; options.Bits != 0 {
 			entry.Set("plane2DOptions", must.NotFail(types.NewDocument("min", options.Min, "max", options.Max, "bits", options.Bits)))
@@ -144,6 +151,8 @@ func (s *Indexes) unmarshal(a *types.Array) error {
 		geo, _ := geoValue.(*types.Document)
 		hiddenValue, _ := index.Get("hidden")
 		hidden, _ := hiddenValue.(bool)
+		collationValue, _ := index.Get("collation")
+		collation, _ := collationValue.(*types.Document)
 		partialValue, _ := index.Get("partialFilterExpression")
 		partial, _ := partialValue.(*types.Document)
 		versionValue, _ := index.Get("2dsphereIndexVersion")
@@ -184,6 +193,7 @@ func (s *Indexes) unmarshal(a *types.Array) error {
 			Key:                     key,
 			Unique:                  unique,
 			Hidden:                  hidden,
+			Collation:               collation,
 			PartialFilterExpression: partial,
 			Sphere2DIndexVersion:    version,
 			Plane2DOptions:          planar,

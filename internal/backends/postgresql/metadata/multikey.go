@@ -23,7 +23,7 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/FerretDB/FerretDB/internal/util/lazyerrors"
 )
@@ -81,9 +81,12 @@ func MultikeyIndexName(table, array string) string {
 	return fmt.Sprintf("%s_mk_%08x", table, h.Sum32())
 }
 
-// ensureMultikey creates the GIN indexes the indexes need. It is a no-op for
-// those that exist.
-func ensureMultikey(ctx context.Context, p *pgxpool.Pool, dbName, table string, indexes []IndexInfo) error {
+type indexExecutor interface {
+	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
+}
+
+// ensureMultikey creates missing array GIN indexes.
+func ensureMultikey(ctx context.Context, p indexExecutor, dbName, table string, indexes []IndexInfo) error {
 	for array := range MultikeyArrays(indexes) {
 		q := fmt.Sprintf(
 			`CREATE INDEX IF NOT EXISTS %s ON %s USING gin ((%s->%s) jsonb_path_ops)`,
@@ -101,7 +104,7 @@ func ensureMultikey(ctx context.Context, p *pgxpool.Pool, dbName, table string, 
 }
 
 // dropUnusedMultikey drops the GIN indexes of arrays no remaining index leads with.
-func dropUnusedMultikey(ctx context.Context, p *pgxpool.Pool, dbName, table string, dropped, remaining []IndexInfo) error {
+func dropUnusedMultikey(ctx context.Context, p indexExecutor, dbName, table string, dropped, remaining []IndexInfo) error {
 	keep := MultikeyArrays(remaining)
 
 	for array := range MultikeyArrays(dropped) {

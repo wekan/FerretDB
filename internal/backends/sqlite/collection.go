@@ -659,51 +659,9 @@ func (c *collection) ListIndexes(ctx context.Context, params *backends.ListIndex
 	}
 
 	for i, index := range coll.Settings.Indexes {
-		res.Indexes[i] = backends.IndexInfo{
-			Name:                 index.Name,
-			Unique:               index.Unique,
-			ExpireAfterSeconds:   index.ExpireAfterSeconds,
-			Hidden:               index.Hidden,
-			Sphere2DIndexVersion: index.Sphere2DIndexVersion,
-			Plane2DOptions:       index.Plane2DOptions,
-			Key:                  make([]backends.IndexKeyPair, len(index.Key)),
-		}
-
-		if index.TextOptions != nil {
-			res.Indexes[i].TextOptions = &backends.TextIndexOptions{
-				Weights:          index.TextOptions.Weights,
-				DefaultLanguage:  index.TextOptions.DefaultLanguage,
-				LanguageOverride: index.TextOptions.LanguageOverride,
-				TextIndexVersion: index.TextOptions.TextIndexVersion,
-			}
-		}
-
-		if index.Collation != nil {
-			collation, err := sjson.Unmarshal(index.Collation)
-			if err != nil {
-				return nil, lazyerrors.Error(err)
-			}
-
-			res.Indexes[i].Collation = collation
-		}
-
-		if index.PartialFilterExpression != nil {
-			filter, err := sjson.Unmarshal(index.PartialFilterExpression)
-			if err != nil {
-				return nil, lazyerrors.Error(err)
-			}
-
-			res.Indexes[i].PartialFilterExpression = filter
-		}
-
-		for j, key := range index.Key {
-			res.Indexes[i].Key[j] = backends.IndexKeyPair{
-				Field:      key.Field,
-				Descending: key.Descending,
-				Text:       key.Text,
-				Sphere2D:   key.Sphere2D,
-				Plane2D:    key.Plane2D,
-			}
+		res.Indexes[i], err = index.BackendInfo()
+		if err != nil {
+			return nil, err
 		}
 	}
 

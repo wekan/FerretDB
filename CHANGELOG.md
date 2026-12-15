@@ -6,6 +6,11 @@
 
 ### New Features 🎉
 
+- **Report index lifecycle events in database watches.** SQLite and PostgreSQL
+  record committed index creation and removal for `showExpandedEvents`.
+  Retrying a completed index creation produces no duplicate event.
+  by @xet7. Thanks to xet7.
+
 - **Report collection lifecycle events in database watches.** SQLite and
   PostgreSQL journal collection creates, same-database renames, and drops
   alongside document mutations. Creation events require `showExpandedEvents`.
