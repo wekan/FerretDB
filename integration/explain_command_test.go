@@ -422,13 +422,19 @@ func TestExplainAggregateExecutionStats(t *testing.T) {
 	})
 
 	for _, tc := range []struct {
-		name     string
-		pipeline bson.A
-		count    int64
+		name        string
+		pipeline    bson.A
+		count       int64
+		stageCounts []int64
 	}{
 		{name: "All", pipeline: bson.A{}, count: 3},
-		{name: "Filter", pipeline: bson.A{bson.D{{"$match", bson.D{{"group", "a"}}}}}, count: 2},
-		{name: "Group", pipeline: bson.A{bson.D{{"$group", bson.D{{"_id", "$group"}}}}}, count: 2},
+		{name: "Filter", pipeline: bson.A{bson.D{{"$match", bson.D{{"group", "a"}}}}}, count: 2, stageCounts: []int64{2}},
+		{name: "Group", pipeline: bson.A{bson.D{{"$group", bson.D{{"_id", "$group"}}}}}, count: 2, stageCounts: []int64{2}},
+		{name: "GroupSortLimit", pipeline: bson.A{
+			bson.D{{"$group", bson.D{{"_id", "$group"}}}},
+			bson.D{{"$sort", bson.D{{"_id", 1}}}},
+			bson.D{{"$limit", 1}},
+		}, count: 1, stageCounts: []int64{2, 1, 1}},
 		{name: "NoMatch", pipeline: bson.A{bson.D{{"$match", bson.D{{"group", "absent"}}}}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -436,7 +442,8 @@ func TestExplainAggregateExecutionStats(t *testing.T) {
 			for _, mode := range []string{"queryPlanner", "executionStats", "allPlansExecution"} {
 				aggregate := bson.D{{"aggregate", collection.Name()}, {"pipeline", tc.pipeline}, {"cursor", bson.D{{"batchSize", 0}}}}
 				var res struct {
-					Stats *struct {
+					Stages []bson.M `bson:"stages"`
+					Stats  *struct {
 						Success  bool  `bson:"executionSuccess"`
 						Returned int64 `bson:"nReturned"`
 						Millis   int64 `bson:"executionTimeMillis"`
@@ -450,11 +457,56 @@ func TestExplainAggregateExecutionStats(t *testing.T) {
 					require.Nil(t, res.Stats)
 					continue
 				}
+				if setup.IsMongoDB(t) && res.Stats == nil {
+					require.NotEmpty(t, res.Stages)
+					require.EqualValues(t, tc.count, res.Stages[len(res.Stages)-1]["nReturned"])
+					continue
+				}
 				require.NotNil(t, res.Stats, "mode %q", mode)
 				require.True(t, res.Stats.Success)
 				require.Equal(t, tc.count, res.Stats.Returned)
 				require.GreaterOrEqual(t, res.Stats.Millis, int64(0))
+				if !setup.IsMongoDB(t) && tc.stageCounts != nil {
+					require.Len(t, res.Stages, len(tc.stageCounts))
+					for i, count := range tc.stageCounts {
+						stageSpec := tc.pipeline[i].(bson.D)
+						require.Contains(t, res.Stages[i], stageSpec[0].Key)
+						require.EqualValues(t, count, res.Stages[i]["nReturned"])
+						require.Contains(t, res.Stages[i], "executionTimeMillisEstimate")
+					}
+				}
 			}
+		})
+	}
+}
+
+// TestExplainAggregateMetadataStats covers both synthesized source paths.
+func TestExplainAggregateMetadataStats(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.D{{"_id", "sample"}})
+	require.NoError(t, err)
+
+	for _, source := range []bson.D{
+		{{"$indexStats", bson.D{}}},
+		{{"$collStats", bson.D{{"count", bson.D{}}}}},
+	} {
+		t.Run(source[0].Key, func(t *testing.T) {
+			t.Parallel()
+			command := bson.D{
+				{"aggregate", collection.Name()},
+				{"pipeline", bson.A{source, bson.D{{"$limit", 1}}}},
+				{"cursor", bson.D{}},
+			}
+			var res struct {
+				Stages []bson.M `bson:"stages"`
+			}
+			err := collection.Database().RunCommand(ctx, bson.D{{"explain", command}, {"verbosity", "executionStats"}}).Decode(&res)
+			require.NoError(t, err)
+			require.NotEmpty(t, res.Stages)
+			require.Contains(t, res.Stages[0], source[0].Key)
+			require.EqualValues(t, 1, res.Stages[0]["nReturned"])
+			require.Contains(t, res.Stages[0], "executionTimeMillisEstimate")
 		})
 	}
 }

@@ -28,8 +28,8 @@ newest push, and the platforms each test image publishes from its registry.
   Role expressions depend on a role catalog and authenticated role lookup.
 
 - **Explain parity:** add backend scan counters and candidate-plan statistics
-  for `find`, `count`, and `distinct`. Extend per-stage aggregation statistics beyond
-  collectionless `$documents` pipelines. Add MongoDB-compatible expanded stage plans for collectionless aggregation, and
+  for `find`, `count`, and `distinct`. Add statistics for nested aggregation pipelines and
+  MongoDB-compatible expanded stage plans for collectionless aggregation, and
   execution statistics for plans containing write stages without applying writes. Verify planner output across backends.
 - **Regex parity:** verify remaining PCRE syntax, Unicode semantics, and
   behavior across MongoDB versions. Query and aggregation regexes have PCRE2

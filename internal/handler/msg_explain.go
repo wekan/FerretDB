@@ -260,7 +260,7 @@ func (h *Handler) MsgExplain(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 		if err != nil {
 			return nil, err
 		}
-		reply.Set("executionStats", stats)
+		setAggregateExecutionStats(reply, stats)
 	}
 
 	return documentOpMsg(reply)
@@ -295,12 +295,17 @@ func (h *Handler) explainCollectionlessAggregate(ctx context.Context, params *co
 		if err != nil {
 			return nil, err
 		}
-		if measured := stats.Remove("stages"); measured != nil {
-			reply.Set("stages", measured)
-		}
-		reply.Set("executionStats", stats)
+		setAggregateExecutionStats(reply, stats)
 	}
 	return documentOpMsg(reply)
+}
+
+// setAggregateExecutionStats attaches the measured stage plan and execution summary.
+func setAggregateExecutionStats(reply, stats *types.Document) {
+	if measured := stats.Remove("stages"); measured != nil {
+		reply.Set("stages", measured)
+	}
+	reply.Set("executionStats", stats)
 }
 
 // aggregateExecutionStats runs an aggregation in explain mode and decodes its summary.

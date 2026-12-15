@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Report per-stage statistics for collection-backed aggregation explain.**
+  Execution modes annotate the submitted stages with consumed output counts
+  and elapsed-time estimates, including blocking stages and metadata sources.
+  by @xet7. Thanks to xet7.
+
 - **Report per-stage statistics for collectionless `$documents` explain.**
   Execution modes annotate the submitted stages with output counts and
   elapsed-time estimates from the actual pipeline.
