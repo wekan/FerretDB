@@ -24,6 +24,7 @@ import (
 	"github.com/FerretDB/FerretDB/internal/clientconn/conninfo"
 	"github.com/FerretDB/FerretDB/internal/clientconn/cursor"
 	"github.com/FerretDB/FerretDB/internal/types"
+	"github.com/FerretDB/FerretDB/internal/util/iterator"
 	"github.com/FerretDB/FerretDB/internal/util/must"
 	"github.com/FerretDB/FerretDB/internal/util/state"
 	"github.com/FerretDB/FerretDB/internal/util/testutil"
@@ -120,4 +121,34 @@ func TestSearchIndexCatalogPersists(t *testing.T) {
 	require.Len(t, indexes, 1)
 	require.Equal(t, "nearest", must.NotFail(indexes[0].Get("name")))
 	require.Equal(t, "READY", must.NotFail(indexes[0].Get("status")))
+
+	// Inspect the reserved catalog directly: filtering by the replacement
+	// collection's UUID alone would also hide an orphaned record.
+	catalog := must.NotFail(backends.SearchIndexCatalog(db))
+	require.NoError(t, db.CreateCollection(ctx, &backends.CreateCollectionParams{Name: "other"}))
+	otherCatalog, err := openSearchIndexCatalog(ctx, db, "other")
+	require.NoError(t, err)
+	oldCatalog, err := openSearchIndexCatalog(ctx, db, "embeddings")
+	require.NoError(t, err)
+	other := must.NotFail(types.NewDocument("_id", otherCatalog.owner+"/nearest", "owner", otherCatalog.owner))
+	_, err = catalog.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{other}})
+	require.NoError(t, err)
+	require.NoError(t, db.DropCollection(ctx, &backends.DropCollectionParams{Name: "embeddings"}))
+	require.NoError(t, db.CreateCollection(ctx, &backends.CreateCollectionParams{Name: "embeddings"}))
+	indexes, err = listSearchIndexes(ctx, db, "embeddings", types.MakeDocument(0))
+	require.NoError(t, err)
+	require.Empty(t, indexes)
+	stale := must.NotFail(types.NewDocument("_id", oldCatalog.owner+"/stale", "owner", oldCatalog.owner))
+	_, err = catalog.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{stale}})
+	require.ErrorContains(t, err, "Search index collection no longer exists")
+
+	query, err := catalog.Query(ctx, &backends.QueryParams{})
+	require.NoError(t, err)
+	defer query.Iter.Close()
+	_, record, err := query.Iter.Next()
+	require.NoError(t, err)
+	require.Equal(t, otherCatalog.owner+"/nearest", must.NotFail(record.Get("_id")))
+	_, _, err = query.Iter.Next()
+	require.ErrorIs(t, err, iterator.ErrIteratorDone)
+
 }

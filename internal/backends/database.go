@@ -134,7 +134,7 @@ func (dbc *databaseContract) ListCollections(ctx context.Context, params *ListCo
 
 	if res != nil {
 		res.Collections = slices.DeleteFunc(res.Collections, func(info CollectionInfo) bool {
-			return info.Name == searchIndexCatalogName
+			return info.Name == SearchIndexCatalogName
 		})
 	}
 

@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Remove SQLite search index catalog records in the collection drop
+  transaction and reject late inserts for a dropped collection UUID.
+
 - Derive stable collection UUIDs from the legacy HANA JSON DocStore
   catalog so named vector indexes can use collection-scoped metadata.
 

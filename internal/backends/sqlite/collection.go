@@ -25,6 +25,7 @@ import (
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/backends/sqlite/metadata"
 	"github.com/FerretDB/FerretDB/internal/backends/sqlite/metadata/pool"
+	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/sjson"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/fsql"
@@ -286,6 +287,23 @@ func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllPa
 	}
 
 	err = db.InTransaction(ctx, func(tx *fsql.Tx) error {
+		if c.name == backends.SearchIndexCatalogName {
+			for _, doc := range params.Docs {
+				value, _ := doc.Get("owner")
+				owner, ok := value.(string)
+				if !ok || owner == "" {
+					return handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "Search index record requires a collection owner")
+				}
+				exists, err := metadata.SearchIndexOwnerExists(ctx, tx, owner)
+				if err != nil {
+					return err
+				}
+				if !exists {
+					return handlererrors.NewCommandErrorMsg(handlererrors.ErrNamespaceNotFound, "Search index collection no longer exists")
+				}
+			}
+		}
+
 		var watermark int64
 		if meta.TimeSeries() {
 			if err := metadata.EnsureTimeSeriesBucketAssignment(ctx, tx, meta.TableName, meta.Settings.TimeSeries); err != nil {

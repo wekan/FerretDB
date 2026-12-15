@@ -817,6 +817,15 @@ func (r *Registry) collectionGet(dbName, collectionName string) *Collection {
 	return colls[collectionName].deepCopy()
 }
 
+// SearchIndexOwnerExists checks the collection incarnation in the catalog
+// write transaction, so dropping a collection cannot leave a late index record.
+func SearchIndexOwnerExists(ctx context.Context, tx *fsql.Tx, owner string) (bool, error) {
+	q := fmt.Sprintf("SELECT EXISTS(SELECT 1 FROM %q WHERE settings->>'uuid' = ?)", metadataTableName)
+	var exists bool
+	err := tx.QueryRowContext(ctx, q, owner).Scan(&exists)
+	return exists, err
+}
+
 // CollectionDrop drops a collection in the database.
 //
 // Returned boolean value indicates whether the collection was dropped.
@@ -848,6 +857,11 @@ func (r *Registry) collectionDrop(ctx context.Context, dbName, collectionName st
 		return false, nil
 	}
 
+	catalog, err := r.lookupCollection(ctx, dbName, backends.SearchIndexCatalogName)
+	if err != nil {
+		return false, err
+	}
+
 	err = db.InTransaction(ctx, func(tx *fsql.Tx) error {
 		if err := readIndexSettings(ctx, tx, c); err != nil {
 			return err
@@ -865,6 +879,12 @@ func (r *Registry) collectionDrop(ctx context.Context, dbName, collectionName st
 				return err
 			}
 			if _, err := tx.ExecContext(ctx, "DROP TABLE IF EXISTS "+timeSeriesBucketCounters(c.TableName)); err != nil {
+				return err
+			}
+		}
+		if catalog != nil && collectionName != backends.SearchIndexCatalogName {
+			q = fmt.Sprintf("DELETE FROM %s WHERE %s->>'owner' = ?", journalIdentifier(catalog.TableName), DefaultColumn)
+			if _, err := tx.ExecContext(ctx, q, c.Settings.UUID); err != nil {
 				return err
 			}
 		}

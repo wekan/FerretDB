@@ -21,7 +21,8 @@ import (
 	"github.com/FerretDB/FerretDB/internal/types"
 )
 
-const searchIndexCatalogName = ReservedPrefix + "search_indexes"
+// SearchIndexCatalogName is the reserved collection for search index metadata.
+const SearchIndexCatalogName = ReservedPrefix + "search_indexes"
 
 // SearchIndexCatalog returns the database's internal search index collection.
 // Clients cannot open it through Database.Collection.
@@ -35,7 +36,7 @@ func SearchIndexCatalog(db Database) (Collection, error) {
 
 // SearchIndexCatalog opens the reserved collection through the underlying backend.
 func (dbc *databaseContract) SearchIndexCatalog() (Collection, error) {
-	return dbc.db.Collection(searchIndexCatalogName)
+	return dbc.db.Collection(SearchIndexCatalogName)
 }
 
 // VectorIndexSpec identifies one physical index on a collection incarnation.
