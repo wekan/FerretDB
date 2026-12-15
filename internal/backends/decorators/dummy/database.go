@@ -80,7 +80,7 @@ var (
 
 // SetChangeStreamImages delegates the collection image policy change.
 func (db *database) SetChangeStreamImages(ctx context.Context, name string, enabled bool) error {
-	wrapped, ok := db.origDB.(backends.ChangeStreamImageDatabase)
+	wrapped, ok := db.db.(backends.ChangeStreamImageDatabase)
 	if !ok {
 		return backends.ErrChangeJournalUnsupported
 	}
