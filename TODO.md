@@ -11,8 +11,6 @@ newest push, and the platforms each test image publishes from its registry.
 
 - **Expression parity:** extend constant folding to more expression
   operators and support remaining system variables.
-- **Nested arrays:** support writing arrays that directly contain arrays,
-  and verify query and update behavior against MongoDB.
 
 - **Geospatial parity:** add native spatial index execution and validation,
   broader partial-filter implication, and backend-native coordinate enforcement.

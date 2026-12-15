@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Store and update nested BSON arrays.** Insert and replace documents with
+  arrays inside arrays, and update elements by numeric paths or all-positional
+  operators. Equality, membership, and projections work with nested arrays.
+  by @xet7. Thanks to xet7.
+
 - **Use `$$NOW` in write commands.** The `update`, `findAndModify`, and
   `delete` commands share one timestamp across `$expr` filters and update
   pipelines, including batched writes. The `delete` command also accepts

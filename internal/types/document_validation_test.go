@@ -121,7 +121,6 @@ func TestDocumentValidateData(t *testing.T) {
 					"_id", "1",
 					"foo", must.NotFail(NewArray("bar", must.NotFail(NewArray("baz")))),
 				)),
-				reason: errors.New(`invalid value: { "foo": [ "bar", [ "baz" ] ] } (nested arrays are not supported)`),
 			},
 			"NestedDocumentNestedArray": {
 				doc: must.NotFail(NewDocument(
@@ -130,7 +129,6 @@ func TestDocumentValidateData(t *testing.T) {
 						"bar", must.NotFail(NewArray("baz", must.NotFail(NewArray("qaz")))),
 					)),
 				)),
-				reason: errors.New(`invalid value: { "bar": [ "baz", [ "qaz" ] ] } (nested arrays are not supported)`),
 			},
 			"ArrayDocumentNestedArray": {
 				doc: must.NotFail(NewDocument(
@@ -141,7 +139,14 @@ func TestDocumentValidateData(t *testing.T) {
 						)),
 					)),
 				)),
-				reason: errors.New(`invalid value: { "bar": [ "baz", [ "qaz" ] ] } (nested arrays are not supported)`),
+			},
+			"InvalidDocumentInNestedArray": {
+				doc: must.NotFail(NewDocument("_id", "1",
+					"foo", must.NotFail(NewArray(must.NotFail(NewArray(
+						must.NotFail(NewDocument("$invalid", "value")),
+					)))),
+				)),
+				reason: errors.New(`invalid key: "$invalid" (key must not start with '$' sign)`),
 			},
 		}
 

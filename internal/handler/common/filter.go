@@ -150,7 +150,7 @@ func filterDocumentPair(doc *types.Document, filterKey string, filterValue any) 
 		}
 	default:
 		for _, val := range vals {
-			if result := types.Compare(val, filterValue); result == types.Equal {
+			if matchesEquality(val, filterValue) {
 				return true, nil
 			}
 		}
@@ -158,6 +158,17 @@ func filterDocumentPair(doc *types.Document, filterKey string, filterValue any) 
 
 	// If we got here, it means that none of the documents matched the filter.
 	return false, nil
+}
+
+// matchesEquality matches an array operand against either the whole field
+// array or an exact array element, without recursively flattening elements.
+func matchesEquality(fieldValue, operand any) bool {
+	if query, ok := operand.(*types.Array); ok {
+		if field, ok := fieldValue.(*types.Array); ok {
+			return field.Contains(query)
+		}
+	}
+	return types.Compare(fieldValue, operand) == types.Equal
 }
 
 // filterOperator handles a top-level operator filter {$operator: filterValue}.
@@ -800,8 +811,7 @@ func filterFieldExpr(doc *types.Document, filterKey, filterSuffix string, expr *
 				}
 				return false, nil
 			default:
-				result := types.Compare(fieldValue, exprValue)
-				if result != types.Equal {
+				if !matchesEquality(fieldValue, exprValue) {
 					return false, nil
 				}
 			}
@@ -823,8 +833,7 @@ func filterFieldExpr(doc *types.Document, filterKey, filterSuffix string, expr *
 					exprKey,
 				)
 			default:
-				result := types.Compare(fieldValue, exprValue)
-				if result == types.Equal {
+				if matchesEquality(fieldValue, exprValue) {
 					return false, nil
 				}
 			}
@@ -971,8 +980,7 @@ func filterFieldExpr(doc *types.Document, filterKey, filterSuffix string, expr *
 						found = true
 					}
 				default:
-					result := types.Compare(fieldValue, arrValue)
-					if result == types.Equal {
+					if matchesEquality(fieldValue, arrValue) {
 						found = true
 					}
 				}
@@ -1025,8 +1033,7 @@ func filterFieldExpr(doc *types.Document, filterKey, filterSuffix string, expr *
 						found = true
 					}
 				default:
-					result := types.Compare(fieldValue, arrValue)
-					if result == types.Equal {
+					if matchesEquality(fieldValue, arrValue) {
 						found = true
 					}
 				}

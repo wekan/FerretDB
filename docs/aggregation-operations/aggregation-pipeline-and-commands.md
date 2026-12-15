@@ -118,6 +118,18 @@ db.sales.updateMany(
 The `delete` command also accepts command-level `let` bindings for its
 `$expr` filters.
 
+## Nested arrays
+
+FerretDB stores arrays that contain other arrays. Numeric path components
+address individual elements, and array equality can match either the entire
+field or an array stored directly in it.
+
+```js
+db.samples.insertOne({ _id: 1, rows: [[1, 2], [3, 4]] })
+db.samples.find({ rows: [1, 2] })
+db.samples.updateOne({ _id: 1 }, { $inc: { 'rows.$[].$[]': 1 } })
+```
+
 ## Aggregation pipelines
 
 Aggregation prepares supported constant expressions before processing

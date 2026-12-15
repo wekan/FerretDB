@@ -15,9 +15,7 @@
 package types
 
 import (
-	"errors"
 	"fmt"
-	"math"
 	"strings"
 	"unicode/utf8"
 
@@ -111,99 +109,39 @@ func (d *Document) validateData(isTopLevel bool) error {
 
 		value := values[i]
 
-		switch value := value.(type) {
-		case *Document:
-			err := value.validateData(false)
-			if err != nil {
-				var vErr *ValidationError
-
-				if errors.As(err, &vErr) && vErr.code == ErrIDNotFound {
-					continue
-				}
-
-				return err
-			}
-		case *Array:
-			if isTopLevel && key == "_id" {
+		if isTopLevel && key == "_id" {
+			switch value.(type) {
+			case *Array:
 				return newValidationError(ErrWrongIDType, fmt.Errorf("The '_id' value cannot be of type array"))
-			}
-
-			// GeoJSON shapes use nested coordinate arrays with a fixed structure.
-			if key == "coordinates" {
-				kind, _ := d.Get("type")
-				depth := 0
-				switch kind {
-				case "MultiPoint", "LineString":
-					depth = 1
-				case "MultiLineString", "Polygon":
-					depth = 2
-				case "MultiPolygon":
-					depth = 3
-				}
-				if depth != 0 && validateGeoCoordinates(value, depth) {
-					continue
-				}
-			}
-
-			for i := 0; i < value.Len(); i++ {
-				item := must.NotFail(value.Get(i))
-
-				switch item := item.(type) {
-				case *Document:
-					err := item.validateData(false)
-					if err != nil {
-						var vErr *ValidationError
-
-						if errors.As(err, &vErr) && vErr.code == ErrIDNotFound {
-							continue
-						}
-
-						return err
-					}
-				case *Array:
-					return newValidationError(ErrValidation, fmt.Errorf(
-						"invalid value: { %q: %v } (nested arrays are not supported)", key, FormatAnyValue(value),
-					))
-				}
-			}
-		case Regex:
-			if isTopLevel && key == "_id" {
+			case Regex:
 				return newValidationError(ErrWrongIDType, fmt.Errorf("The '_id' value cannot be of type regex"))
 			}
 		}
+
+		if err := validateDataValue(value); err != nil {
+			return err
+		}
 	}
 
-	if !idPresent {
+	if isTopLevel && !idPresent {
 		return newValidationError(ErrIDNotFound, fmt.Errorf("invalid document: document must contain '_id' field"))
 	}
 
 	return nil
 }
 
-// validateGeoCoordinates recognizes nested finite numeric positions.
-func validateGeoCoordinates(coordinates *Array, depth int) bool {
-	if depth != 0 {
-		for i := 0; i < coordinates.Len(); i++ {
-			member, ok := must.NotFail(coordinates.Get(i)).(*Array)
-			if !ok || !validateGeoCoordinates(member, depth-1) {
-				return false
+// validateDataValue checks embedded documents even when several array levels
+// separate them from the document containing the array.
+func validateDataValue(value any) error {
+	switch value := value.(type) {
+	case *Document:
+		return value.validateData(false)
+	case *Array:
+		for i := 0; i < value.Len(); i++ {
+			if err := validateDataValue(must.NotFail(value.Get(i))); err != nil {
+				return err
 			}
 		}
-		return true
 	}
-	if coordinates.Len() < 2 {
-		return false
-	}
-	for i := 0; i < coordinates.Len(); i++ {
-		switch number := must.NotFail(coordinates.Get(i)).(type) {
-		case int32, int64:
-		case float64:
-			if math.IsNaN(number) || math.IsInf(number, 0) {
-				return false
-			}
-		default:
-			return false
-		}
-	}
-	return true
+	return nil
 }
