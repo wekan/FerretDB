@@ -6,6 +6,10 @@
 
 ### New Features 🎉
 
+- **Parameterize `$geoNear` with aggregate `let`.** Bind the query point and
+  distance bounds to command constants, including in `$unionWith` pipelines.
+  by @xet7. Thanks to xet7.
+
 - **Search GeoJSON lines, polygons, and geometry collections with
   `$geoNear`.** Measure spherical edge distances and handle polygon
   interiors and holes. by @xet7. Thanks to xet7.

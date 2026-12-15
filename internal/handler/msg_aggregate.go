@@ -51,7 +51,7 @@ func (h *Handler) MsgAggregate(connCtx context.Context, msg *wire.OpMsg) (*wire.
 
 	common.Ignored(document, h.L, "lsid")
 
-	if err = common.Unimplemented(document, "explain", "collation", "let"); err != nil {
+	if err = common.Unimplemented(document, "explain", "collation"); err != nil {
 		return nil, err
 	}
 
@@ -186,6 +186,22 @@ func (h *Handler) MsgAggregate(connCtx context.Context, msg *wire.OpMsg) (*wire.
 	}
 
 	aggregationStages := must.NotFail(iterator.ConsumeValues(pipeline.Iterator()))
+	var bindings *types.Document
+	if document.Has("let") {
+		bindings, err = common.GetRequiredParam[*types.Document](document, "let")
+		if err != nil {
+			return nil, err
+		}
+	}
+	hasGeoNear, err := stages.ResolveGeoNearConstants(aggregationStages, bindings)
+	if err != nil {
+		return nil, err
+	}
+	if bindings.Len() != 0 && !hasGeoNear {
+		return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrNotImplemented,
+			"Command-level let bindings are supported for $geoNear", "aggregate")
+	}
+
 	if len(aggregationStages) != 0 {
 		if first, ok := aggregationStages[0].(*types.Document); ok && first.Has("$changeStream") {
 			opts, err := parseChangeStream(aggregationStages)

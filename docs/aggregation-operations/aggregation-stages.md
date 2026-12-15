@@ -172,11 +172,37 @@ and arrays of points also work. Missing, null, and empty indexed values are
 skipped. The stage requires a visible, non-partial geospatial index. Use
 `key` to select the field when multiple indexes would otherwise match.
 
+Use the aggregate command's `let` option to bind a query point or distance
+bound once per command. `near`, `minDistance`, and `maxDistance` accept
+constant expressions and references such as `$$origin`. The bindings also
+apply to these options inside a `$unionWith` pipeline.
+
+```javascript
+db.places.aggregate([
+  {
+    $geoNear: {
+      key: "location",
+      near: "$$origin",
+      maxDistance: { $multiply: ["$$radiusKm", 1000] },
+      distanceField: "distanceMeters"
+    }
+  }
+], {
+  let: {
+    origin: { type: "Point", coordinates: [24.9384, 60.1699] },
+    radiusKm: 5
+  }
+})
+```
+
+These command bindings apply to the three `$geoNear` options above.
+`$geoNear` inside a correlated `$lookup` pipeline remains pending.
+
 FerretDB uses index metadata to select the field, then scans and sorts
 matching documents in the aggregation engine. Native spatial index
-acceleration, partial index selection and command-level `let` are pending.
-PostgreSQL and MySQL geospatial indexes created before their metadata stored
-the key type need to be recreated for `$geoNear` to recognize them.
+acceleration and partial index selection are pending. PostgreSQL and MySQL
+geospatial indexes created before their metadata stored the key type need to
+be recreated for `$geoNear` to recognize them.
 
 [MongoDB `$geoNear` reference](https://www.mongodb.com/docs/manual/reference/operator/aggregation/geonear/)
 

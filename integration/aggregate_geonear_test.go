@@ -187,3 +187,65 @@ func TestAggregateGeoNearGeometries(t *testing.T) {
 		require.Equal(t, fixtures[test.id], rows[0]["matched"], test.id)
 	}
 }
+
+func TestAggregateGeoNearLet(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	point := func(x float64) bson.M {
+		return bson.M{"type": "Point", "coordinates": bson.A{x, 0}}
+	}
+	_, err := collection.InsertMany(ctx, []any{
+		bson.M{"_id": "origin", "point": point(0)},
+		bson.M{"_id": "near", "point": point(1)},
+		bson.M{"_id": "far", "point": point(3)},
+	})
+	require.NoError(t, err)
+	_, err = collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"point", "2dsphere"}}})
+	require.NoError(t, err)
+
+	near := bson.M{"$geoNear": bson.M{
+		"near": "$$settings.origin", "distanceField": "distance", "key": "point",
+		"minDistance": "$$minimum", "maxDistance": bson.M{"$multiply": bson.A{"$$radius", 2}},
+	}}
+	bindings := bson.D{
+		{"settings", bson.M{"origin": point(0)}},
+		{"minimum", 100_000},
+		{"baseRadius", 50_000},
+		{"radius", bson.M{"$let": bson.M{
+			"vars": bson.M{"offset": 30_000},
+			"in":   bson.M{"$add": bson.A{"$$baseRadius", "$$offset"}},
+		}}},
+	}
+	check := func(pipeline []bson.M, vars any) {
+		t.Helper()
+		cursor, err := collection.Aggregate(ctx, pipeline, options.Aggregate().SetLet(vars))
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cursor.All(ctx, &rows))
+		require.Len(t, rows, 1)
+		require.Equal(t, "near", rows[0]["_id"])
+		require.InDelta(t, 6_378_100*math.Pi/180, rows[0]["distance"], 0.001)
+	}
+
+	check([]bson.M{near}, bindings)
+	check([]bson.M{
+		{"$match": bson.M{"_id": "absent"}},
+		{"$unionWith": bson.M{"coll": collection.Name(), "pipeline": bson.A{near}}},
+	}, bindings)
+
+	legacy := bson.M{"$geoNear": bson.M{
+		"near": "$$origin", "distanceField": "distance", "key": "point",
+		"minDistance": 0.01, "maxDistance": 0.03, "distanceMultiplier": 6_378_100, "spherical": true,
+	}}
+	check([]bson.M{legacy}, bson.M{"origin": bson.M{"$literal": bson.A{0, 0}}})
+
+	for _, variables := range []any{
+		bson.M{"settings": "$point", "radius": 120_000},
+		bson.M{"settings": bson.M{"origin": point(0)}, "radius": "$$undefined"},
+		bson.M{"settings": bson.M{"origin": point(0)}, "radius": "wrong", "minimum": 0},
+		bson.M{"InvalidName": 42},
+	} {
+		_, err := collection.Aggregate(ctx, []bson.M{near}, options.Aggregate().SetLet(variables))
+		require.Error(t, err)
+	}
+}

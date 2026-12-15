@@ -1,0 +1,160 @@
+// Copyright 2021 FerretDB Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package operators
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
+	"github.com/FerretDB/FerretDB/internal/types"
+	"github.com/FerretDB/FerretDB/internal/util/must"
+)
+
+// ConstantBindings evaluates command variables once, without an input document.
+func ConstantBindings(bindings *types.Document) (*types.Document, error) {
+	vars := types.MakeDocument(bindings.Len())
+	for _, name := range bindings.Keys() {
+		if !validConstantName(name) {
+			return nil, constantError(fmt.Sprintf("Invalid let variable name %q", name))
+		}
+		expr := must.NotFail(bindings.Get(name))
+		value, err := EvaluateConstant(expr, vars)
+		if err != nil {
+			return nil, err
+		}
+		vars.Set(name, value)
+	}
+	return vars, nil
+}
+
+func validConstantName(name string) bool {
+	if name == "" {
+		return false
+	}
+	for i, r := range name {
+		if r >= 'a' && r <= 'z' || r >= 128 {
+			continue
+		}
+		if i == 0 || !(r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_') {
+			return false
+		}
+	}
+	return true
+}
+
+func constantError(message string) error {
+	return handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue, message, "let")
+}
+
+// EvaluateConstant evaluates an expression that may refer to already bound
+// variables. A document field reference is invalid in this context.
+func EvaluateConstant(expr any, variables *types.Document) (any, error) {
+	bound, err := replaceConstantReferences(expr, variables)
+	if err != nil {
+		return nil, err
+	}
+	return evaluateExpression(bound, types.MakeDocument(0))
+}
+
+func replaceConstantReferences(expr any, variables *types.Document) (any, error) {
+	switch value := expr.(type) {
+	case string:
+		reference, variable := strings.CutPrefix(value, "$$")
+		if !variable {
+			if strings.HasPrefix(value, "$") {
+				return nil, constantError("A constant expression cannot reference an input document field: " + value)
+			}
+			return expr, nil
+		}
+
+		name, path, nested := strings.Cut(reference, ".")
+		resolved, err := variables.Get(name)
+		if err != nil {
+			return nil, constantError("Use of undefined variable: " + name)
+		}
+		if nested {
+			if doc, ok := resolved.(*types.Document); ok {
+				resolved, err = evaluateExpression("$"+path, doc)
+				if err != nil {
+					return nil, err
+				}
+			} else {
+				resolved = types.Null
+			}
+		}
+		// Wrap values in $literal so a bound string is never parsed as a field path.
+		return constantLiteral(resolved), nil
+
+	case *types.Document:
+		if value.Len() == 1 && (value.Has("$literal") || value.Has("$const")) {
+			return constantLiteral(must.NotFail(value.Get(value.Command()))), nil
+		}
+		if value.Len() == 1 && value.Has("$let") {
+			expr := must.NotFail(value.Get("$let"))
+			// $let evaluates all declarations in the outer scope before binding them.
+			op, err := newLet(expr)
+			if err != nil {
+				return nil, err
+			}
+			local := variables.DeepCopy()
+			declaration := op.(*letOp)
+			for _, name := range declaration.vars.Keys() {
+				if !validConstantName(name) {
+					return nil, constantError(fmt.Sprintf("Invalid let variable name %q", name))
+				}
+				bound, err := EvaluateConstant(must.NotFail(declaration.vars.Get(name)), variables)
+				if err != nil {
+					return nil, err
+				}
+				local.Set(name, bound)
+			}
+			result, err := EvaluateConstant(declaration.in, local)
+			if err != nil {
+				return nil, err
+			}
+			return constantLiteral(result), nil
+		}
+
+		replacement := types.MakeDocument(value.Len())
+		for _, key := range value.Keys() {
+			inner := must.NotFail(value.Get(key))
+			bound, err := replaceConstantReferences(inner, variables)
+			if err != nil {
+				return nil, err
+			}
+			replacement.Set(key, bound)
+		}
+		return replacement, nil
+
+	case *types.Array:
+		replacement := types.MakeArray(value.Len())
+		for i := 0; i < value.Len(); i++ {
+			bound, err := replaceConstantReferences(must.NotFail(value.Get(i)), variables)
+			if err != nil {
+				return nil, err
+			}
+			replacement.Append(bound)
+		}
+		return replacement, nil
+	}
+	return expr, nil
+}
+
+func constantLiteral(value any) *types.Document {
+	// NewOperator unwraps a positional argument array. Wrap the literal in
+	// a singleton argument array to preserve an array value as one argument.
+	return must.NotFail(types.NewDocument("$literal", must.NotFail(types.NewArray(value))))
+}
