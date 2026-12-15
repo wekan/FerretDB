@@ -676,7 +676,7 @@ The catalog implementation is tested locally with DuckDB and Turso.
 |                                   | `indexOptionDefaults`          |                           | ⚠️     | Ignored                                                   |
 |                                   | `viewOn`                       |                           | ⚠️     | Unimplemented                                             |
 |                                   | `pipeline`                     |                           | ⚠️     | Unimplemented                                             |
-|                                   | `collation`                    |                           | ❌     | Unimplemented                                             |
+|                                   | `collation`                    |                           | 🟡     | Supports binary collation with `locale: "simple"`.                                             |
 |                                   | `writeConcern`                 |                           | ⚠️     | Ignored                                                   |
 |                                   | `encryptedFields`              |                           | ⚠️     |                                                           |
 |                                   | `comment`                      |                           | ⚠️     | Ignored                                                   |
@@ -699,7 +699,7 @@ The catalog implementation is tested locally with DuckDB and Turso.
 |                                   |                                | `min`                     | ❌     | Unimplemented                                             |
 |                                   |                                | `max`                     | ❌     | Unimplemented                                             |
 |                                   |                                | `bucketSize`              | ❌     | Unimplemented                                             |
-|                                   |                                | `collation`               | ❌     | Unimplemented                                             |
+|                                   |                                | `collation`               | 🟡     | Applies binary collation. Locale-specific options are stored as metadata.                                             |
 |                                   |                                | `wildcardProjection`      | ❌     | Unimplemented                                             |
 |                                   | `writeConcern`                 |                           | ⚠️     |                                                           |
 |                                   | `commitQuorum`                 |                           | ⚠️     |                                                           |

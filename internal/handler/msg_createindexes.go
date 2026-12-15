@@ -558,10 +558,7 @@ func processIndex(command string, indexDoc *types.Document) (*backends.IndexInfo
 			index.Hidden = hidden
 
 		case "collation":
-			// The raw collation document is stored and reported through listIndexes,
-			// but FerretDB does not apply locale-aware collation.
 			v := must.NotFail(indexDoc.Get("collation"))
-
 			collation, ok := v.(*types.Document)
 			if !ok {
 				return nil, handlererrors.NewCommandErrorMsgWithArgument(
@@ -570,8 +567,17 @@ func processIndex(command string, indexDoc *types.Document) (*backends.IndexInfo
 					command,
 				)
 			}
-
-			index.Collation = collation
+			locale, _ := collation.Get("locale")
+			if locale == "simple" {
+				// Explicit binary collation uses the existing index ordering
+				// and is omitted from listIndexes, as on MongoDB.
+				if _, err := parseCollationValue(command, collation); err != nil {
+					return nil, err
+				}
+			} else {
+				// Preserve locale metadata for listIndexes and merge explain.
+				index.Collation = collation
+			}
 
 		case "partialFilterExpression":
 			// The raw partial filter document is stored and reported through listIndexes,

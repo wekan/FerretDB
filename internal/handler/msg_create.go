@@ -41,6 +41,10 @@ func (h *Handler) MsgCreate(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 		return nil, lazyerrors.Error(err)
 	}
 
+	if err := requireBinaryCollation(document); err != nil {
+		return nil, err
+	}
+
 	var ts *backends.TimeSeriesOptions
 	timeseries, _ := document.Get("timeseries")
 	if _, isNull := timeseries.(types.NullType); timeseries != nil && !isNull {
@@ -62,7 +66,6 @@ func (h *Handler) MsgCreate(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 		"validationAction",
 		"viewOn",
 		"pipeline",
-		"collation",
 	}
 	if ts == nil {
 		unimplementedFields = append(unimplementedFields, "expireAfterSeconds")

@@ -1910,3 +1910,40 @@ func TestWriteCommandsSimpleCollation(t *testing.T) {
 	require.Equal(t, int64(1), deleted.DeletedCount)
 	require.NoError(t, collection.FindOne(ctx, bson.D{{"value", "A"}}).Err())
 }
+
+func TestCreateSimpleCollation(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	db := collection.Database()
+	name := collection.Name() + "_simple"
+	simple := bson.D{{"locale", "simple"}}
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"create", name}, {"collation", simple}}).Err())
+	target := db.Collection(name)
+	index := bson.D{{"key", bson.D{{"value", 1}}}, {"name", "value_1"}, {"unique", true}}
+	createIndex := func(spec bson.D) error {
+		return db.RunCommand(ctx, bson.D{{"createIndexes", name}, {"indexes", bson.A{spec}}}).Err()
+	}
+	require.NoError(t, createIndex(append(append(bson.D{}, index...), bson.E{Key: "collation", Value: simple})))
+	require.NoError(t, createIndex(index))
+
+	cursor, err := target.Indexes().List(ctx)
+	require.NoError(t, err)
+	var indexes []bson.M
+	require.NoError(t, cursor.All(ctx, &indexes))
+	require.Len(t, indexes, 2)
+	for _, spec := range indexes {
+		require.NotContains(t, spec, "collation")
+	}
+	_, err = target.InsertMany(ctx, []any{bson.D{{"value", "A"}}, bson.D{{"value", "a"}}})
+	require.NoError(t, err)
+
+	invalid := bson.D{{"locale", "simple"}, {"strength", 7}}
+	for _, err := range []error{
+		db.RunCommand(ctx, bson.D{{"create", name + "_invalid"}, {"collation", invalid}}).Err(),
+		createIndex(append(append(bson.D{}, index...), bson.E{Key: "collation", Value: invalid})),
+	} {
+		var cmdErr mongo.CommandError
+		require.ErrorAs(t, err, &cmdErr)
+		require.Equal(t, int32(2), cmdErr.Code)
+	}
+}

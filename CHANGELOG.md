@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Accept explicit binary collation on collection creation. Validate and
+  normalize binary collation on new indexes to the implicit default.
+
 - Accept explicit binary collation on `update`, `delete`, and
   `findAndModify`, including write explains. Report invalid collation
   options per operation in update and delete batches.
