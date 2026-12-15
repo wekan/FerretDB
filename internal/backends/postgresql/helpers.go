@@ -21,6 +21,7 @@ import (
 
 	"golang.org/x/exp/maps"
 
+	"github.com/FerretDB/FerretDB/internal/backends/postgresql/metadata"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/lazyerrors"
 )
@@ -38,6 +39,40 @@ func unmarshalExplain(b []byte) (*types.Document, error) {
 	}
 
 	return convertJSON(plans[0]).(*types.Document), nil
+}
+
+type queryPlanNode struct {
+	Index string          `json:"Index Name"`
+	Plans []queryPlanNode `json:"Plans"`
+}
+
+// queryPlanIndexes collects registered index names in plan order, including
+// index scans below bitmap heap scans and other parent nodes.
+func queryPlanIndexes(data []byte, indexes []metadata.IndexInfo) []string {
+	var statements []struct{ Plan *queryPlanNode }
+	if err := json.Unmarshal(data, &statements); err != nil || len(statements) != 1 || statements[0].Plan == nil {
+		return nil
+	}
+
+	names := make(map[string]string, len(indexes))
+	for _, index := range indexes {
+		if index.PgIndex != "" {
+			names[index.PgIndex] = index.Name
+		}
+	}
+	used := make([]string, 0)
+	var visit func(queryPlanNode)
+	visit = func(node queryPlanNode) {
+		if name, ok := names[node.Index]; ok {
+			used = append(used, name)
+			delete(names, node.Index)
+		}
+		for _, child := range node.Plans {
+			visit(child)
+		}
+	}
+	visit(*statements[0].Plan)
+	return used
 }
 
 // convertJSON transforms decoded JSON map[string]any value into *types.Document.

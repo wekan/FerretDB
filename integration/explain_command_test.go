@@ -15,6 +15,7 @@
 package integration
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -490,6 +491,48 @@ func TestExplainSQLiteIndexesUsed(t *testing.T) {
 			} else {
 				require.Equal(t, tc.indexes, res.Stats["indexesUsed"])
 			}
+		})
+	}
+}
+
+// TestExplainPostgreSQLIndexesUsed checks registered names in PostgreSQL execution explains.
+func TestExplainPostgreSQLIndexesUsed(t *testing.T) {
+	t.Parallel()
+	if !setup.IsPostgreSQL(t) {
+		t.Skip("PostgreSQL execution plans")
+	}
+	ctx, collection := setup.Setup(t)
+	docs := make([]any, 1024)
+	for i := range docs {
+		docs[i] = bson.D{{"_id", fmt.Sprintf("key%04d", i)}, {"group", fmt.Sprintf("group%04d", i)}, {"value", i}}
+	}
+	_, err := collection.InsertMany(ctx, docs)
+	require.NoError(t, err)
+	const index = "group hashed"
+	_, err = collection.Indexes().CreateOne(ctx, mongo.IndexModel{
+		Keys: bson.D{{"group", "hashed"}}, Options: options.Index().SetName(index),
+	})
+	require.NoError(t, err)
+
+	filter := bson.D{{"group", "group0001"}}
+	for _, tc := range []struct {
+		name    string
+		command bson.D
+		indexes bson.A
+	}{
+		{name: "FindHashed", command: bson.D{{"find", collection.Name()}, {"filter", filter}}, indexes: bson.A{index}},
+		{name: "CountHashed", command: bson.D{{"count", collection.Name()}, {"query", filter}}, indexes: bson.A{index}},
+		{name: "DistinctHashed", command: bson.D{{"distinct", collection.Name()}, {"query", filter}, {"key", "value"}}, indexes: bson.A{index}},
+		{name: "FindByID", command: bson.D{{"find", collection.Name()}, {"filter", bson.D{{"_id", "key0001"}}}}, indexes: bson.A{"_id_"}},
+		{name: "FindScan", command: bson.D{{"find", collection.Name()}}, indexes: bson.A{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var res struct {
+				Stats bson.M `bson:"executionStats"`
+			}
+			err := collection.Database().RunCommand(ctx, bson.D{{"explain", tc.command}, {"verbosity", "executionStats"}}).Decode(&res)
+			require.NoError(t, err)
+			require.Equal(t, tc.indexes, res.Stats["indexesUsed"])
 		})
 	}
 }

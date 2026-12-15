@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Report PostgreSQL indexes used by `find`, `count`, and `distinct` explain.**
+  Execution explain reports registered index names from PostgreSQL's plan
+  for the executed read, including bitmap index scans.
+  by @xet7. Thanks to xet7.
+
 - **Report SQLite indexes used by `find`, `count`, and `distinct` explain.**
   Execution explain reports registered index names from the SQL statement
   plan, including hashed indexes and reads that return no documents.

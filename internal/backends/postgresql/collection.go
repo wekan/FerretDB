@@ -30,6 +30,7 @@ import (
 	"github.com/FerretDB/FerretDB/internal/backends/postgresql/metadata/pool"
 	"github.com/FerretDB/FerretDB/internal/handler/sjson"
 	"github.com/FerretDB/FerretDB/internal/types"
+	"github.com/FerretDB/FerretDB/internal/util/iterator"
 	"github.com/FerretDB/FerretDB/internal/util/lazyerrors"
 	"github.com/FerretDB/FerretDB/internal/util/must"
 )
@@ -62,6 +63,9 @@ func (c *collection) OpenArchivedChangeJournal(ctx context.Context, id string) (
 
 // Query implements backends.Collection interface.
 func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*backends.QueryResult, error) {
+	if params.PlanStats != nil {
+		params.PlanStats.IndexesUsed = nil
+	}
 	p, err := c.r.DatabaseGetExisting(ctx, c.dbName)
 	if err != nil {
 		return nil, lazyerrors.Error(err)
@@ -137,6 +141,33 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 	if params.Limit != 0 {
 		q += fmt.Sprintf(` LIMIT %s`, placeholder.Next())
 		args = append(args, params.Limit)
+	}
+
+	if params.PlanStats != nil {
+		conn, err := p.Acquire(ctx)
+		if err != nil {
+			return nil, lazyerrors.Error(err)
+		}
+		// Use a single session and unnamed statements for planning and execution.
+		// A cached generic plan could otherwise differ from EXPLAIN's custom plan.
+		args = append([]any{pgx.QueryExecModeDescribeExec}, args...)
+		var plan []byte
+		if err := conn.QueryRow(ctx, "EXPLAIN (FORMAT JSON) "+q, args...).Scan(&plan); err == nil {
+			params.PlanStats.IndexesUsed = queryPlanIndexes(plan, meta.Indexes)
+		}
+		rows, err := conn.Query(ctx, q, args...)
+		if err != nil {
+			conn.Release()
+			return nil, lazyerrors.Error(err)
+		}
+		iter := newQueryIterator(ctx, rows, params.OnlyRecordIDs)
+		return &backends.QueryResult{
+			Iter: iterator.WithClose(iter, func() {
+				iter.Close()
+				conn.Release()
+			}),
+			CollectionScanned: params.MeasureCollectionScan,
+		}, nil
 	}
 
 	rows, err := p.Query(ctx, q, args...)
