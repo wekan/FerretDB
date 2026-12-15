@@ -53,6 +53,8 @@ newest push, and the platforms each test image publishes from its registry.
   between nested deltas, complete values, and replacement events.
   Extend atomic recording to the other backends and
   verify Meteor reconnects on supported hosted backends.
+- **Index statistics parity:** track index use on backends without native
+  counters and expose MongoDB-style per-index lifetimes and operation counts.
 - **Operation listing parity:** support idle transaction sessions, cross-user access through
   the `inprog` and `killop` privileges, and add cancellation checks to the remaining
   long-running expression and window loops.

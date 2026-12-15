@@ -269,6 +269,7 @@ func (h *Handler) MsgAggregate(connCtx context.Context, msg *wire.OpMsg) (*wire.
 	collStatsDocuments := make([]aggregations.Stage, 0, len(aggregationStages))
 
 	var listSpec *types.Document
+	var indexStats bool
 
 	for i, v := range aggregationStages {
 		if documentsExpr != nil {
@@ -318,6 +319,23 @@ func (h *Handler) MsgAggregate(connCtx context.Context, msg *wire.OpMsg) (*wire.
 			if err != nil {
 				return nil, err
 			}
+			continue
+		}
+
+		if d.Len() == 1 && d.Has("$indexStats") {
+			if i != 0 {
+				return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrorCode(40602),
+					"$indexStats is only valid as the first stage in a pipeline")
+			}
+			if document.Has("autocommit") {
+				return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrorCode(263), "$indexStats cannot be used in a transaction")
+			}
+			spec, _ := d.Get("$indexStats")
+			if fields, ok := spec.(*types.Document); !ok || fields.Len() != 0 {
+				return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrorCode(28803),
+					"The $indexStats stage specification must be an empty object")
+			}
+			indexStats = true
 			continue
 		}
 
@@ -416,6 +434,16 @@ func (h *Handler) MsgAggregate(connCtx context.Context, msg *wire.OpMsg) (*wire.
 	}
 
 	var initial types.DocumentsIterator
+	if indexStats {
+		records, err := h.indexStatsDocuments(ctx, c)
+		if err != nil {
+			closer.Close()
+			return nil, handleMaxTimeMSError(err, maxTimeMS, "aggregate")
+		}
+		initial = iterator.Values(iterator.ForSlice(records))
+		closer.Add(initial)
+	}
+
 	if listSpec != nil {
 		records, err := listSearchIndexes(ctx, db, cName, listSpec)
 		if err != nil {
@@ -468,6 +496,10 @@ func (h *Handler) MsgAggregate(connCtx context.Context, msg *wire.OpMsg) (*wire.
 	if !collectionLevel {
 		if err = bindForeign(); err == nil {
 			initial = iterator.Values(iterator.ForSlice(supplied))
+			iter, err = processStagesDocuments(ctx, closer, &stagesDocumentsParams{stages: stagesDocuments, initial: initial})
+		}
+	} else if indexStats {
+		if err = bindForeign(); err == nil {
 			iter, err = processStagesDocuments(ctx, closer, &stagesDocumentsParams{stages: stagesDocuments, initial: initial})
 		}
 	} else if len(collStatsDocuments) == len(stagesDocuments) {

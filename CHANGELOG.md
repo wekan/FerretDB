@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Report PostgreSQL index usage with `$indexStats`.** Map PostgreSQL
+  index scan counters back to their FerretDB index names and specifications.
+  The stage requires PostgreSQL statistics collection to be enabled.
+  by @xet7. Thanks to xet7.
+
 - **List idle cursors with `$currentOp`.** Set `idleCursors: true` to
   include open cursors between batches. Results show the cursor ID,
   last access time, and batch and document counts. Cursors being read by

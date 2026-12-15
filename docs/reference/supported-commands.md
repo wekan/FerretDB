@@ -378,7 +378,7 @@ Related [issue](https://github.com/FerretDB/FerretDB/issues/1917).
 | `$geoNear`           | ❌     | Not implemented |
 | `$graphLookup`       | ❌     | Not implemented |
 | `$group`             | ⚠️    | Supported; accumulators limited to `$sum` and `$count` |
-| `$indexStats`        | ❌     | Not implemented |
+| `$indexStats`        | ⚠️     | PostgreSQL with `track_counts` enabled. Reports native index scans, which may include SQL activity. PostgreSQL does not expose a per-index reset time, so `accesses.since` is omitted. |
 | `$limit`             | ✅    | Supported |
 | `$listLocalSessions` | ⚠️     | First stage of a database-level pipeline. Lists active in-memory sessions for the current identity. Cross-user listing requires role-based authorization, which is pending. |
 | `$listSessions`      | ❌     | Not implemented |

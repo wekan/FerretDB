@@ -1,0 +1,110 @@
+// Copyright 2021 FerretDB Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package integration
+
+import (
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/mongo"
+	"go.mongodb.org/mongo-driver/mongo/options"
+
+	"github.com/FerretDB/FerretDB/integration/setup"
+)
+
+func TestAggregateIndexStats(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	docs := make([]any, 768)
+	for i := range docs {
+		docs[i] = bson.M{"_id": i, "value": i, "padding": "large enough to exercise indexed selection"}
+	}
+	_, err := collection.InsertMany(ctx, docs)
+	require.NoError(t, err)
+	_, err = collection.Indexes().CreateOne(ctx, mongo.IndexModel{
+		Keys: bson.D{{"value", 1}}, Options: options.Index().SetName("value_index"),
+	})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name     string
+		pipeline bson.A
+		code     int32
+	}{
+		{"WrongPosition", bson.A{bson.M{"$match": bson.M{}}, bson.M{"$indexStats": bson.M{}}}, 40602},
+		{"UnknownOption", bson.A{bson.M{"$indexStats": bson.M{"wrong": true}}}, 28803},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := collection.Aggregate(ctx, tc.pipeline)
+			var commandErr mongo.CommandError
+			require.ErrorAs(t, err, &commandErr)
+			require.Equal(t, tc.code, commandErr.Code)
+		})
+	}
+
+	source := bson.M{"$indexStats": bson.M{}}
+	if !setup.IsMongoDB(t) && !setup.IsPostgreSQL(t) {
+		_, err := collection.Aggregate(ctx, bson.A{source})
+		require.ErrorContains(t, err, "native index usage counters")
+		return
+	}
+
+	type stats struct {
+		Name     string
+		Key      bson.D
+		Spec     bson.M
+		Host     string
+		Accesses struct{ Ops int64 }
+	}
+
+	list := func() ([]stats, error) {
+		cursor, err := collection.Aggregate(ctx, bson.A{
+			source,
+			bson.M{"$match": bson.M{"name": "value_index"}},
+		}, options.Aggregate().SetBatchSize(1))
+		if err != nil {
+			return nil, err
+		}
+		var records []stats
+		err = cursor.All(ctx, &records)
+		return records, err
+	}
+
+	initial, err := list()
+	require.NoError(t, err)
+	require.Len(t, initial, 1)
+	require.Equal(t, "value_index", initial[0].Name)
+	require.Equal(t, bson.D{{"value", int32(1)}}, initial[0].Key)
+	require.Equal(t, "value_index", initial[0].Spec["name"])
+	require.NotEmpty(t, initial[0].Host)
+	require.GreaterOrEqual(t, initial[0].Accesses.Ops, int64(0))
+
+	// Filtering by value can only use the named secondary index.
+	require.Eventually(t, func() bool {
+		if err := collection.FindOne(ctx, bson.M{"value": 500}, options.FindOne().SetSort(bson.M{"value": 1})).Err(); err != nil {
+			return false
+		}
+		records, err := list()
+		return err == nil && len(records) == 1 && records[0].Accesses.Ops > initial[0].Accesses.Ops
+	}, 5*time.Second, 80*time.Millisecond)
+
+	_, err = collection.Indexes().DropOne(ctx, "value_index")
+	require.NoError(t, err)
+	result, err := list()
+	require.NoError(t, err)
+	require.Empty(t, result)
+}

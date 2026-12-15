@@ -70,6 +70,11 @@ func (c *collection) Compact(ctx context.Context, params *backends.CompactParams
 	return c.c.Compact(ctx, params)
 }
 
+// IndexAccessStats delegates index statistics to the underlying collection.
+func (c *collection) IndexAccessStats(ctx context.Context) ([]backends.IndexAccessStats, error) {
+	return backends.ReadIndexAccessStats(ctx, c.c)
+}
+
 // SupportsPlanarIndexes delegates the underlying collection capability.
 func (c *collection) SupportsPlanarIndexes() bool { return backends.SupportsPlanarIndexes(c.c) }
 
