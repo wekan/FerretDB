@@ -66,7 +66,7 @@ func ValidateStageVariables(stage *types.Document, scope map[string]bool) error 
 			}
 		case "$project":
 			if fields, ok := must.NotFail(stage.Get(name)).(*types.Document); ok {
-				if err := projection.ValidatePaths(fields); err != nil {
+				if err := projection.ValidatePaths(fields, name); err != nil {
 					return err
 				}
 			}

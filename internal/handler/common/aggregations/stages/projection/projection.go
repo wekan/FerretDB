@@ -32,14 +32,14 @@ import (
 
 // ValidatePaths checks projection field names, sub-projection shapes, and
 // overlapping paths without evaluating expressions.
-func ValidatePaths(spec *types.Document) error {
-	return make(projectionPaths).validate(spec, "", nil)
+func ValidatePaths(spec *types.Document, stage string) error {
+	return make(projectionPaths).validate(spec, "", nil, stage)
 }
 
 // A nil child is a leaf. A non-nil child can contain more projected fields.
 type projectionPaths map[string]projectionPaths
 
-func (paths projectionPaths) validate(spec *types.Document, prefix string, flattened *types.Document) error {
+func (paths projectionPaths) validate(spec *types.Document, prefix string, flattened *types.Document, stage string) error {
 	iter := spec.Iterator()
 	defer iter.Close()
 
@@ -50,10 +50,10 @@ func (paths projectionPaths) validate(spec *types.Document, prefix string, flatt
 		}
 		switch {
 		case strings.HasSuffix(key, ".$"):
-			return projectPathError(handlererrors.ErrAggregatePositionalProject,
+			return projectionPathError(stage, handlererrors.ErrAggregatePositionalProject,
 				"Cannot use positional projection in aggregation projection")
 		case strings.Contains(key, ".$."):
-			return projectPathError(handlererrors.ErrWrongPositionalOperatorLocation,
+			return projectionPathError(stage, handlererrors.ErrWrongPositionalOperatorLocation,
 				"As of 4.4, it's illegal to specify positional operator in the middle of a path."+
 					"Positional projection may only be used at the end, for example: a.b.$. If the query "+
 					"previously used a form like a.b.$.d, remove the parts following the '$' and the "+
@@ -62,18 +62,18 @@ func (paths projectionPaths) validate(spec *types.Document, prefix string, flatt
 
 		nested, isObject := value.(*types.Document)
 		if isObject && nested.Len() == 0 {
-			return projectPathError(handlererrors.ErrEmptySubProject, "Invalid empty sub-projection: "+key)
+			return projectionPathError(stage, handlererrors.ErrEmptySubProject, "Invalid empty sub-projection: "+key)
 		}
 		if code, message := aggregations.FieldPathError(key); message != "" {
-			return projectPathError(code, message)
+			return projectionPathError(stage, code, message)
 		}
 		subProjection := isObject && (nested.Len() != 1 || !operators.IsOperator(nested))
-		child, err := paths.add(key, subProjection)
+		child, err := paths.add(key, subProjection, stage)
 		if err != nil {
 			return err
 		}
 		if subProjection {
-			if err := child.validate(nested, prefix+key+".", flattened); err != nil {
+			if err := child.validate(nested, prefix+key+".", flattened, stage); err != nil {
 				return err
 			}
 		} else if flattened != nil {
@@ -83,14 +83,14 @@ func (paths projectionPaths) validate(spec *types.Document, prefix string, flatt
 	return nil
 }
 
-func (paths projectionPaths) add(path string, branch bool) (projectionPaths, error) {
+func (paths projectionPaths) add(path string, branch bool, stage string) (projectionPaths, error) {
 	_, tail, _ := strings.Cut(path, ".")
 	for rest := path; ; {
 		part, next, hasNext := strings.Cut(rest, ".")
 		child, exists := paths[part]
 		if !hasNext {
 			if exists && (child == nil || !branch) {
-				return nil, projectPathError(handlererrors.ErrUnsetPathOverwrite, "Path collision at "+path)
+				return nil, projectionPathError(stage, handlererrors.ErrUnsetPathOverwrite, "Path collision at "+path)
 			}
 			if !exists {
 				if branch {
@@ -101,7 +101,7 @@ func (paths projectionPaths) add(path string, branch bool) (projectionPaths, err
 			return child, nil
 		}
 		if exists && child == nil {
-			return nil, projectPathError(handlererrors.ErrUnsetPathCollision,
+			return nil, projectionPathError(stage, handlererrors.ErrUnsetPathCollision,
 				"Path collision at "+path+" remaining portion "+tail)
 		}
 		if !exists {
@@ -112,8 +112,8 @@ func (paths projectionPaths) add(path string, branch bool) (projectionPaths, err
 	}
 }
 
-func projectPathError(code handlererrors.ErrorCode, message string) error {
-	return handlererrors.NewCommandErrorMsgWithArgument(code, "Invalid $project :: caused by :: "+message, "$project (stage)")
+func projectionPathError(stage string, code handlererrors.ErrorCode, message string) error {
+	return handlererrors.NewCommandErrorMsgWithArgument(code, "Invalid "+stage+" :: caused by :: "+message, stage+" (stage)")
 }
 
 // ValidateProjection check projection document.
@@ -143,7 +143,7 @@ func ValidateProjection(projection *types.Document) (*types.Document, bool, erro
 	}
 
 	flattened := types.MakeDocument(projection.Len())
-	if err := make(projectionPaths).validate(projection, "", flattened); err != nil {
+	if err := make(projectionPaths).validate(projection, "", flattened, "$project"); err != nil {
 		return nil, false, err
 	}
 

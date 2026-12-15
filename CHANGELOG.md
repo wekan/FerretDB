@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Validate `$unset` paths as an exclusion projection, matching MongoDB's
+  error messages for invalid paths, positional syntax, and collisions.
+
 - Support computed `$project` paths through arrays and nested arrays.
   Preserve sibling selections and evaluate expressions against the original
   input document for each projected element.

@@ -400,7 +400,7 @@ Related [issue](https://github.com/FerretDB/FerretDB/issues/1917).
 | `$sort`              | ✅    | Dotted sort paths traverse arrays. Compound fields sharing an array use the same element. Parallel arrays and ambiguous numeric paths raise errors. |
 | `$sortByCount`       | ✅     | Supported |
 | `$unionWith`         | ✅     | Supported |
-| `$unset`             | ✅    | Supported |
+| `$unset`             | ✅    | Uses exclusion projection rules for dotted paths, invalid names, and path collisions. |
 | `$unwind`            | ✅    | Preserves sibling fields and supports dotted paths, `includeArrayIndex`, and `preserveNullAndEmptyArrays`. |
 
 ### Aggregation pipeline operators

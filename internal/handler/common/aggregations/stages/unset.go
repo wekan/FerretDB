@@ -16,16 +16,12 @@ package stages
 
 import (
 	"context"
-	"errors"
-	"fmt"
-	"strings"
 
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/stages/projection"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
-	"github.com/FerretDB/FerretDB/internal/util/lazyerrors"
 	"github.com/FerretDB/FerretDB/internal/util/must"
 )
 
@@ -42,8 +38,7 @@ type unset struct {
 func newUnset(stage *types.Document) (aggregations.Stage, error) {
 	fields := must.NotFail(stage.Get("$unset"))
 
-	// exclusion contains keys with `false` values to specify projection exclusion later.
-	exclusion := must.NotFail(types.NewDocument())
+	var pairs []any
 
 	switch fields := fields.(type) {
 	case *types.Array:
@@ -55,22 +50,9 @@ func newUnset(stage *types.Document) (aggregations.Stage, error) {
 			)
 		}
 
-		iter := fields.Iterator()
-		defer iter.Close()
-
-		var visitedPaths []types.Path
-
-		for {
-			_, v, err := iter.Next()
-			if err != nil {
-				if errors.Is(err, iterator.ErrIteratorDone) {
-					break
-				}
-
-				return nil, lazyerrors.Error(err)
-			}
-
-			field, ok := v.(string)
+		pairs = make([]any, 0, 2*fields.Len())
+		for i := 0; i < fields.Len(); i++ {
+			field, ok := must.NotFail(fields.Get(i)).(string)
 			if !ok {
 				return nil, handlererrors.NewCommandErrorMsgWithArgument(
 					handlererrors.ErrStageUnsetArrElementInvalidType,
@@ -78,59 +60,23 @@ func newUnset(stage *types.Document) (aggregations.Stage, error) {
 					"$unset (stage)",
 				)
 			}
-
-			path, err := validateUnsetField(field)
-			if err != nil {
-				return nil, err
-			}
-
-			err = types.IsConflictPath(visitedPaths, *path)
-			var pathErr *types.PathError
-
-			if errors.As(err, &pathErr) {
-				if pathErr.Code() == types.ErrPathConflictOverwrite {
-					// the path overwrites one of visitedPaths.
-					return nil, handlererrors.NewCommandErrorMsgWithArgument(
-						handlererrors.ErrUnsetPathOverwrite,
-						fmt.Sprintf("Invalid $unset :: caused by :: Path collision at %s", field),
-						"$unset (stage)",
-					)
-				}
-
-				if pathErr.Code() == types.ErrPathConflictCollision {
-					// the path creates collision at one of visitedPaths.
-					return nil, handlererrors.NewCommandErrorMsgWithArgument(
-						handlererrors.ErrUnsetPathCollision,
-						fmt.Sprintf(
-							"Invalid $unset :: caused by :: Path collision at %s remaining portion %s",
-							path.String(),
-							pathErr.Error(),
-						),
-						"$unset (stage)",
-					)
-				}
-			}
-
-			if err != nil {
-				return nil, lazyerrors.Error(err)
-			}
-
-			visitedPaths = append(visitedPaths, *path)
-
-			exclusion.Set(field, false)
+			pairs = append(pairs, field, false)
 		}
 	case string:
-		if _, err := validateUnsetField(fields); err != nil {
-			return nil, err
-		}
-
-		exclusion.Set(fields, false)
+		pairs = []any{fields, false}
 	default:
 		return nil, handlererrors.NewCommandErrorMsgWithArgument(
 			handlererrors.ErrStageUnsetInvalidType,
 			"$unset specification must be a string or an array",
 			"$unset (stage)",
 		)
+	}
+
+	// MongoDB treats $unset as an exclusion projection. Preserve duplicate
+	// paths until projection validation can report them.
+	exclusion := must.NotFail(types.NewDocument(pairs...))
+	if err := projection.ValidatePaths(exclusion, "$unset"); err != nil {
+		return nil, err
 	}
 
 	return &unset{
@@ -142,45 +88,6 @@ func newUnset(stage *types.Document) (aggregations.Stage, error) {
 func (u *unset) Process(_ context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser) (types.DocumentsIterator, error) { //nolint:lll // for readability
 	// Use $project to unset fields, $unset is alias for $project exclusion.
 	return projection.ProjectionIterator(iter, closer, u.exclusion)
-}
-
-// validateUnsetField returns error on invalid field value.
-func validateUnsetField(field string) (*types.Path, error) {
-	if field == "" {
-		return nil, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrEmptyFieldPath,
-			"Invalid $unset :: caused by :: FieldPath cannot be constructed with empty string",
-			"$unset (stage)",
-		)
-	}
-
-	if strings.HasPrefix(field, "$") {
-		return nil, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrFieldPathInvalidName,
-			"Invalid $unset :: caused by :: FieldPath field names may not start with '$'. "+
-				"Consider using $getField or $setField.",
-			"$unset (stage)",
-		)
-	}
-
-	if strings.HasSuffix(field, ".") {
-		return nil, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrInvalidFieldPath,
-			"Invalid $unset :: caused by :: FieldPath must not end with a '.'.",
-			"$unset (stage)",
-		)
-	}
-
-	path, err := types.NewPathFromString(field)
-	if err != nil {
-		return nil, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrPathContainsEmptyElement,
-			"Invalid $unset :: caused by :: FieldPath field names may not be empty strings.",
-			"$unset (stage)",
-		)
-	}
-
-	return &path, nil
 }
 
 // check interfaces

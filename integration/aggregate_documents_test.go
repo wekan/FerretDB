@@ -818,7 +818,7 @@ func TestAggregateUnsetErrors(t *testing.T) {
 			err: &mongo.CommandError{
 				Code:    15998,
 				Name:    "Location15998",
-				Message: "Invalid $unset :: caused by :: FieldPath field names may not be empty strings.",
+				Message: "Invalid $unset :: caused by :: Consider using $getField or $setField for a field path with '.' or '$'. :: caused by :: FieldPath field names may not be empty strings.",
 			},
 		},
 		"PathEmptySuffixKey": {
@@ -838,7 +838,7 @@ func TestAggregateUnsetErrors(t *testing.T) {
 			err: &mongo.CommandError{
 				Code:    15998,
 				Name:    "Location15998",
-				Message: "Invalid $unset :: caused by :: FieldPath field names may not be empty strings.",
+				Message: "Invalid $unset :: caused by :: Consider using $getField or $setField for a field path with '.' or '$'. :: caused by :: FieldPath field names may not be empty strings.",
 			},
 		},
 		"PathDollarPrefix": {
@@ -848,7 +848,31 @@ func TestAggregateUnsetErrors(t *testing.T) {
 			err: &mongo.CommandError{
 				Code:    16410,
 				Name:    "Location16410",
-				Message: "Invalid $unset :: caused by :: FieldPath field names may not start with '$'. Consider using $getField or $setField.",
+				Message: "Invalid $unset :: caused by :: Consider using $getField or $setField for a field path with '.' or '$'. :: caused by :: FieldPath field names may not start with '$', given '$v'.",
+			},
+		},
+		"PositionalPath": {
+			pipeline: bson.A{bson.D{{"$unset", "v.$"}}},
+			err: &mongo.CommandError{
+				Code:    31324,
+				Name:    "Location31324",
+				Message: "Invalid $unset :: caused by :: Cannot use positional projection in aggregation projection",
+			},
+		},
+		"ArrayTypeBeforePath": {
+			pipeline: bson.A{bson.D{{"$unset", bson.A{"$invalid", 1}}}},
+			err: &mongo.CommandError{
+				Code:    31120,
+				Name:    "Location31120",
+				Message: "$unset specification must be a string or an array containing only string values",
+			},
+		},
+		"ArrayDeepCollision": {
+			pipeline: bson.A{bson.D{{"$unset", bson.A{"v.a", "v.a.b"}}}},
+			err: &mongo.CommandError{
+				Code:    31249,
+				Name:    "Location31249",
+				Message: "Invalid $unset :: caused by :: Path collision at v.a.b remaining portion a.b",
 			},
 		},
 		"ArrayEmpty": {
@@ -929,7 +953,7 @@ func TestAggregateUnsetErrors(t *testing.T) {
 			err: &mongo.CommandError{
 				Code:    15998,
 				Name:    "Location15998",
-				Message: "Invalid $unset :: caused by :: FieldPath field names may not be empty strings.",
+				Message: "Invalid $unset :: caused by :: Consider using $getField or $setField for a field path with '.' or '$'. :: caused by :: FieldPath field names may not be empty strings.",
 			},
 		},
 		"ArrayPathEmptySuffixKey": {
@@ -949,7 +973,7 @@ func TestAggregateUnsetErrors(t *testing.T) {
 			err: &mongo.CommandError{
 				Code:    15998,
 				Name:    "Location15998",
-				Message: "Invalid $unset :: caused by :: FieldPath field names may not be empty strings.",
+				Message: "Invalid $unset :: caused by :: Consider using $getField or $setField for a field path with '.' or '$'. :: caused by :: FieldPath field names may not be empty strings.",
 			},
 		},
 		"ArrayPathDollarPrefix": {
@@ -959,7 +983,7 @@ func TestAggregateUnsetErrors(t *testing.T) {
 			err: &mongo.CommandError{
 				Code:    16410,
 				Name:    "Location16410",
-				Message: "Invalid $unset :: caused by :: FieldPath field names may not start with '$'. Consider using $getField or $setField.",
+				Message: "Invalid $unset :: caused by :: Consider using $getField or $setField for a field path with '.' or '$'. :: caused by :: FieldPath field names may not start with '$', given '$v'.",
 			},
 		},
 	} {
@@ -1555,4 +1579,20 @@ func TestAggregateProjectComputedArrayPaths(t *testing.T) {
 			require.Equal(t, []bson.M{{"items": tc.want}}, rows)
 		})
 	}
+}
+
+func TestAggregateUnsetPermittedDollarPaths(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.M{"_id": 1, "price$": 2})
+	require.NoError(t, err)
+
+	cursor, err := collection.Aggregate(ctx, bson.A{
+		bson.M{"$set": bson.M{"metadata.$recordId": "value", "metadata.keep": true}},
+		bson.M{"$unset": bson.A{"metadata.$recordId", "price$"}},
+	})
+	require.NoError(t, err)
+	var rows []bson.M
+	require.NoError(t, cursor.All(ctx, &rows))
+	require.Equal(t, []bson.M{{"_id": int32(1), "metadata": bson.M{"keep": true}}}, rows)
 }
