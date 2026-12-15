@@ -61,7 +61,9 @@ newest push, and the platforms each test image publishes from its registry.
 - **Hashed indexes:** SQLite maintains single-field and compound hashed
   indexes and uses them for eligible scalar equality and membership filters.
   Expand prefix planning beyond supported scalar equality and membership,
-  and implement maintenance and lookups on other backends. PostgreSQL uses
+  and implement maintenance and lookups on MySQL and the other backend paths.
+  The shared SQL catalog supports hash-key maintenance and direct scalar
+  lookups; verify hosted dialects and extend compound planning. PostgreSQL uses
   hashed indexes for eligible scalar equality and membership, including finite
   numeric, date, timestamp and binary compound prefixes. Nested `$and`
   clauses can supply index keys. Bounded `$or` filters work when every branch

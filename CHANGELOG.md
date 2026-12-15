@@ -6,6 +6,12 @@
 
 ### Added
 
+- **Maintain hashed indexes in the shared SQL catalog.** Store BSON hashed
+  keys transactionally for single-field and compound indexes and use them
+  for eligible scalar equality and small `$in` lookups. Reject arrays along
+  every indexed path. Verified with embedded DuckDB and Turso.
+  by @xet7. Thanks to xet7.
+
 - **Use hashed lookups for eligible `$or` filters.** SQLite and PostgreSQL
   combine bounded equality alternatives when every branch constrains the
   required index keys, then apply the original BSON filter.

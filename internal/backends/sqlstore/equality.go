@@ -29,8 +29,9 @@ import (
 const maxEqualityFieldBytes = 940
 
 type equalityIndex struct {
-	key   []byte
-	field string
+	key        []byte
+	field      string
+	hashedKeys []backends.IndexKeyPair
 }
 
 // equalityField returns the leading field for which the index can supply
@@ -99,6 +100,16 @@ func (c *collection) putEqualityKeys(ctx context.Context, tx *sql.Tx, id int64, 
 	query := "INSERT INTO ferret_equality_keys (collection_id, index_key, value_key, document_key) VALUES (" +
 		p(1) + ", " + p(2) + ", " + p(3) + ", " + p(4) + ")"
 	for _, index := range indexes {
+		if len(index.hashedKeys) != 0 {
+			hash, err := index.hashedValue(doc)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, query, id, index.key, sqlHashedValueKey(hash), document); err != nil {
+				return err
+			}
+			continue
+		}
 		values, err := equalityValues(doc, index.field)
 		if err != nil {
 			return err
@@ -153,12 +164,14 @@ func (c *collection) loadDocumentIndexes(ctx context.Context, tx *sql.Tx, id int
 		if err := rows.Scan(&key, &field, &raw); err != nil {
 			return result, err
 		}
-		if len(field) != 0 {
-			result.equality = append(result.equality, equalityIndex{key: key, field: string(field)})
-		}
 		index, err := unmarshalIndex(raw)
 		if err != nil {
 			return result, err
+		}
+		if hashed, ok := hashedEqualityIndex(key, index); ok {
+			result.equality = append(result.equality, hashed)
+		} else if len(field) != 0 {
+			result.equality = append(result.equality, equalityIndex{key: key, field: string(field)})
 		}
 		if index.Unique {
 			unique, err := makeUniqueIndex(index)
@@ -262,26 +275,36 @@ func positivePredicates(filter *types.Document) []equalityPredicate {
 // predicate. Looking up index metadata and entries in the same statement also
 // keeps the fallback valid if an index is concurrently dropped and recreated.
 func (c *collection) filterCandidates(query string, args []any, filter *types.Document) (string, []any, error) {
-	p := c.dialect.bind
 	for _, predicate := range positivePredicates(filter) {
-		fieldMarker := p(len(args) + 1)
-		args = append(args, []byte(predicate.field))
-		markers := make([]string, len(predicate.terms))
+		keys := make([][]byte, len(predicate.terms))
 		for i, term := range predicate.terms {
 			key, err := documentKey(term)
 			if err != nil {
 				return "", nil, err
 			}
-			markers[i] = p(len(args) + 1)
-			args = append(args, key)
+			keys[i] = key
 		}
-		query += " AND NOT EXISTS (SELECT 1 FROM ferret_indexes i WHERE i.collection_id = d.collection_id" +
-			" AND i.equality_field = " + fieldMarker + " AND NOT EXISTS (" +
-			"SELECT 1 FROM ferret_equality_keys k WHERE k.collection_id = i.collection_id AND k.index_key = i.index_key" +
-			" AND k.value_key IN (" + strings.Join(markers, ", ") + ") AND k.document_key = d.document_key))"
+		query, args = c.equalityCandidateSQL(query, args, predicate.field, keys)
 		if len(args) >= 32 {
 			break // Leave large conjunctions to the residual matcher.
 		}
 	}
+	query, args = c.hashedFilterCandidates(query, args, filter)
 	return query, args, nil
+}
+
+func (c *collection) equalityCandidateSQL(query string, args []any, field string, keys [][]byte) (string, []any) {
+	p := c.dialect.bind
+	fieldMarker := p(len(args) + 1)
+	args = append(args, []byte(field))
+	markers := make([]string, len(keys))
+	for i, key := range keys {
+		markers[i] = p(len(args) + 1)
+		args = append(args, key)
+	}
+	query += " AND NOT EXISTS (SELECT 1 FROM ferret_indexes i WHERE i.collection_id = d.collection_id" +
+		" AND i.equality_field = " + fieldMarker + " AND NOT EXISTS (" +
+		"SELECT 1 FROM ferret_equality_keys k WHERE k.collection_id = i.collection_id AND k.index_key = i.index_key" +
+		" AND k.value_key IN (" + strings.Join(markers, ", ") + ") AND k.document_key = d.document_key))"
+	return query, args
 }

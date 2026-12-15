@@ -141,7 +141,12 @@ func (c *collection) CreateIndexes(ctx context.Context, params *backends.CreateI
 			}
 			var field []byte
 			var indexes documentIndexes
-			if leading := equalityField(index); leading != "" {
+			if hashed, ok := hashedEqualityIndex(key[:], index); ok {
+				if !index.Hidden {
+					field = []byte(hashedFieldMarker(hashed.field))
+				}
+				indexes.equality = []equalityIndex{hashed}
+			} else if leading := equalityField(index); leading != "" {
 				field = []byte(leading)
 				indexes.equality = []equalityIndex{{key: key[:], field: leading}}
 			}

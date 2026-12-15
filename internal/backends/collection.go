@@ -486,7 +486,7 @@ type TextIndexOptions struct {
 // IndexKeyPair consists of a field name and a sort order that are part of the index.
 type IndexKeyPair struct {
 	// Hashed marks a key specified as "hashed".
-	Hashed     bool
+	Hashed     bool `json:",omitempty"`
 	Field      string
 	Descending bool
 	// Text marks this key as a text index field (its requested value was "text").

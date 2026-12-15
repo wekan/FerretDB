@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
 	"github.com/google/uuid"
@@ -322,6 +323,7 @@ func testDocuments(t *testing.T, ctx context.Context, c *collection) {
 	require.ErrorIs(t, err, iterator.ErrIteratorDone)
 
 	testEqualityIndex(t, ctx, c)
+	testHashedIndex(t, ctx, &collection{db: c.db, dialect: c.dialect, database: c.database, name: "hashed_documents"})
 }
 
 func testEqualityIndex(t *testing.T, ctx context.Context, c *collection) {
@@ -380,4 +382,76 @@ func testEqualityIndex(t *testing.T, ctx context.Context, c *collection) {
 	_, _, err = rows.Next()
 	require.NoError(t, err, "without the index the handler receives candidates for residual filtering")
 	rows.Close()
+}
+
+func testHashedIndex(t *testing.T, ctx context.Context, c *collection) {
+	t.Helper()
+	build := func(id string, tenant, value any) *types.Document {
+		t.Helper()
+		doc, err := types.NewDocument("_id", id, "tenant", tenant, "value", value)
+		require.NoError(t, err)
+		return doc
+	}
+	insert := func(docs ...*types.Document) error {
+		_, err := c.InsertAll(ctx, &backends.InsertAllParams{Docs: docs})
+		return err
+	}
+	require.NoError(t, insert(build("a", "org", 7.1), build("b", "org", 7.9), build("different", "org", int32(9))))
+	index := backends.IndexInfo{Name: "tenant_hash", Key: []backends.IndexKeyPair{
+		{Field: "tenant"}, {Field: "value", Hashed: true},
+	}}
+	create := func() error {
+		_, err := c.CreateIndexes(ctx, &backends.CreateIndexesParams{Indexes: []backends.IndexInfo{index}})
+		return err
+	}
+	require.NoError(t, create())
+	listed, err := c.ListIndexes(ctx, nil)
+	require.NoError(t, err)
+	require.Len(t, listed.Indexes, 2)
+	require.Equal(t, index, listed.Indexes[1])
+
+	candidates := func(value any) []any {
+		t.Helper()
+		filter, err := types.NewDocument("value", value)
+		require.NoError(t, err)
+		list, err := c.Query(ctx, &backends.QueryParams{Filter: filter})
+		require.NoError(t, err)
+		defer list.Iter.Close()
+		var result []any
+		for {
+			_, doc, err := list.Iter.Next()
+			if err == iterator.ErrIteratorDone {
+				return result
+			}
+			require.NoError(t, err)
+			id, err := doc.Get("_id")
+			require.NoError(t, err)
+			result = append(result, id)
+		}
+	}
+	// A hash collision supplies a candidate, while unrelated hash keys are pruned.
+	require.ElementsMatch(t, []any{"a", "b"}, candidates(7.9))
+	var commandErr *handlererrors.CommandError
+	err = insert(build("bad", types.MakeArray(0), int32(7)), build("rollback", "org", int32(7)))
+	require.ErrorAs(t, err, &commandErr)
+	require.Equal(t, handlererrors.ErrHashedIndexArray, commandErr.Code())
+	require.ElementsMatch(t, []any{"a", "b"}, candidates(7.9))
+
+	_, err = c.UpdateAll(ctx, &backends.UpdateAllParams{Docs: []*types.Document{build("b", "org", int32(12))}})
+	require.NoError(t, err)
+	require.Equal(t, []any{"a"}, candidates(7.9))
+	require.Equal(t, []any{"b"}, candidates(int64(12)))
+	_, err = c.DeleteAll(ctx, &backends.DeleteAllParams{IDs: []any{"a"}})
+	require.NoError(t, err)
+	require.Empty(t, candidates(7.9))
+
+	_, err = c.DropIndexes(ctx, &backends.DropIndexesParams{Indexes: []string{index.Name}})
+	require.NoError(t, err)
+	require.NoError(t, insert(build("array", types.MakeArray(0), int32(12))))
+	require.ErrorAs(t, create(), &commandErr)
+	require.Equal(t, handlererrors.ErrHashedIndexArray, commandErr.Code())
+	listed, err = c.ListIndexes(ctx, nil)
+	require.NoError(t, err)
+	require.Len(t, listed.Indexes, 1)
+	require.ElementsMatch(t, []any{"b", "different", "array"}, candidates(int64(12)))
 }

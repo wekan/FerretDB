@@ -604,6 +604,12 @@ collisions before returning results. Indexed predicates can come from separate o
 `$and` clauses, or from small `$or` filters where every branch constrains the
 required index keys.
 
+The shared SQL catalog used by DuckDB, Turso, libSQL, Oracle, SQL Server,
+Firebird, and SAP HANA SQL also stores single-field and compound hashed
+indexes. Its query planner uses direct scalar equality, `$eq`, and small
+`$in` filters on the hashed field and rechecks the full BSON filter.
+The catalog implementation is tested locally with DuckDB and Turso.
+
 | Command                           | Argument / Option              | Property                  | Status | Comments                                                  |
 | --------------------------------- | ------------------------------ | ------------------------- | ------ | --------------------------------------------------------- |
 | `cloneCollectionAsCapped`         |                                |                           | ❌     |                                                           |
