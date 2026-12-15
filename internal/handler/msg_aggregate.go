@@ -506,19 +506,24 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 	if stageStats != nil {
 		bindingStats = stageStats[len(stageStats)-len(collStatsDocuments):]
 	}
-	if err = stages.BindForeignDocuments(ctx, collStatsDocuments, bindingStats, func(ctx context.Context, name string, search *stages.VectorSearch, measureScan bool) (*backends.QueryResult, error) {
+	if err = stages.BindForeignDocuments(ctx, collStatsDocuments, bindingStats, func(ctx context.Context, name string, search *stages.VectorSearch, params *backends.QueryParams) (*backends.QueryResult, error) {
 		if search.HasNativeCandidates() {
 			return &backends.QueryResult{Iter: iterator.Values(iterator.ForSlice([]*types.Document(nil)))}, nil
 		}
-		var filter *types.Document
-		if search != nil && !h.DisablePushdown && h.VectorPrefilterPushdown {
-			filter = search.CandidateFilter()
+		if params == nil {
+			params = new(backends.QueryParams)
+		}
+		params.Operation = "aggregate"
+		if h.DisablePushdown {
+			params.Filter = nil
+		} else if search != nil && h.VectorPrefilterPushdown {
+			params.Filter = search.CandidateFilter()
 		}
 		coll, err := db.Collection(name)
 		if err != nil {
 			return nil, err
 		}
-		return coll.Query(ctx, &backends.QueryParams{Operation: "aggregate", Filter: filter, MeasureCollectionScan: measureScan})
+		return coll.Query(ctx, params)
 	}); err != nil {
 		closer.Close()
 		return nil, handleMaxTimeMSError(err, maxTimeMS, "aggregate")
@@ -742,14 +747,21 @@ func aggregateStageReport(pipeline *types.Array, stats []aggregations.StageExecu
 			nested.Set("pipeline", measured)
 		}
 		if source := stat.LookupSource; source != nil {
-			var scans int64
-			if source.CollectionScanned {
-				scans = 1
+			if source.Filtered {
+				spec.Set("nCandidatesRead", source.DocsExamined)
+				if source.IndexesUsed != nil {
+					indexes := types.MakeArray(len(source.IndexesUsed))
+					for _, name := range source.IndexesUsed {
+						indexes.Append(name)
+					}
+					spec.Set("indexesUsed", indexes)
+				}
+			} else {
+				spec.Set("totalDocsExamined", source.DocsExamined)
+				spec.Set("collectionScans", source.CollectionScans)
+				spec.Set("totalKeysExamined", int64(0))
+				spec.Set("indexesUsed", types.MakeArray(0))
 			}
-			spec.Set("totalDocsExamined", source.DocsExamined)
-			spec.Set("collectionScans", scans)
-			spec.Set("totalKeysExamined", int64(0))
-			spec.Set("indexesUsed", types.MakeArray(0))
 		}
 		spec.Set("nReturned", stat.Returned)
 		spec.Set("executionTimeMillisEstimate", stat.Elapsed.Milliseconds())

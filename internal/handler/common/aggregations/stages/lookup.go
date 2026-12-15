@@ -37,6 +37,7 @@ type Lookup struct {
 	bindings     *types.Document
 	inherited    *types.Document
 	outputPath   types.Path
+	readIDSource func(context.Context, *types.Document, *aggregations.LookupSourceStats) ([]*types.Document, error)
 }
 
 // newLookup creates a new $lookup stage for an equality join or a subpipeline.
@@ -147,6 +148,17 @@ func (l *Lookup) ProcessWithStats(ctx context.Context, iter types.DocumentsItera
 		return nil, lazyerrors.Error(err)
 	}
 
+	foreign := l.fromDocs
+	if l.readIDSource != nil && len(docs) != 0 {
+		var sourceStats *aggregations.LookupSourceStats
+		if stats != nil {
+			sourceStats = stats.LookupSource
+		}
+		foreign, err = l.readIDSource(ctx, l.idLookupFilter(docs), sourceStats)
+		if err != nil {
+			return nil, err
+		}
+	}
 	out := make([]*types.Document, 0, len(docs))
 
 	for _, doc := range docs {
@@ -158,7 +170,7 @@ func (l *Lookup) ProcessWithStats(ctx context.Context, iter types.DocumentsItera
 		localValue, hasLocal := getFieldValue(doc, l.localField)
 
 		if hasLocal {
-			for _, fromDoc := range l.fromDocs {
+			for _, fromDoc := range foreign {
 				if err := ctx.Err(); err != nil {
 					return nil, err
 				}
@@ -181,6 +193,34 @@ func (l *Lookup) ProcessWithStats(ctx context.Context, iter types.DocumentsItera
 	closer.Add(resIter)
 
 	return resIter, nil
+}
+
+// idLookupFilter builds one bounded request for scalar IDs. Other inputs use
+// the full source so array, document, and cross-numeric equality are preserved.
+func (l *Lookup) idLookupFilter(input []*types.Document) *types.Document {
+	const maxIDs = 256
+	ids := types.MakeArray(min(len(input), maxIDs))
+	seen := make(map[any]struct{})
+	for _, doc := range input {
+		value, ok := getFieldValue(doc, l.localField)
+		if !ok {
+			continue
+		}
+		switch value.(type) {
+		case string, types.ObjectID:
+		default:
+			return nil
+		}
+		if _, exists := seen[value]; exists {
+			continue
+		}
+		if len(seen) == maxIDs {
+			return nil
+		}
+		seen[value] = struct{}{}
+		ids.Append(value)
+	}
+	return must.NotFail(types.NewDocument("_id", must.NotFail(types.NewDocument("$in", ids))))
 }
 
 // getFieldValue returns the value of the given field (supporting dot notation) in the document,

@@ -6,6 +6,12 @@
 
 ### Added
 
+- **Push bounded scalar `_id` lookups into foreign storage.**
+  Simple equality joins batch up to 256 distinct string or ObjectID keys.
+  Explain reports delivered candidates and available index names. Other
+  lookup inputs retain the full-source path.
+  by @xet7. Thanks to xet7.
+
 - **Report MySQL indexes used by `find`, `count`, and `distinct` explain.**
   Execution explain reports registered index names from MySQL's selected
   keys, including hashed indexes and constant primary lookups.

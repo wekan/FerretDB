@@ -53,7 +53,7 @@ func TestUnionForeignReadsOnDemand(t *testing.T) {
 					compiled = append(compiled, stage)
 				}
 				var reads []string
-				open := func(_ context.Context, name string, _ *VectorSearch, _ bool) (*backends.QueryResult, error) {
+				open := func(_ context.Context, name string, _ *VectorSearch, _ *backends.QueryParams) (*backends.QueryResult, error) {
 					reads = append(reads, name)
 					return &backends.QueryResult{Iter: iterator.Values(iterator.ForSlice([]*types.Document{doc("n", int32(1))}))}, nil
 				}

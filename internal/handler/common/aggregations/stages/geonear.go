@@ -482,7 +482,7 @@ func sphereAngle(a, b geoPoint) float64 {
 
 var _ aggregations.Stage = (*geoNear)(nil)
 
-type foreignCollectionReader func(context.Context, string, *VectorSearch, bool) (*backends.QueryResult, error)
+type foreignCollectionReader func(context.Context, string, *VectorSearch, *backends.QueryParams) (*backends.QueryResult, error)
 
 // BindForeignDocuments prefetches lookup sources and binds readers for unions.
 func BindForeignDocuments(ctx context.Context, pipeline []aggregations.Stage, stats []aggregations.StageExecutionStats, open foreignCollectionReader) error {
@@ -509,7 +509,7 @@ func BindForeignDocuments(ctx context.Context, pipeline []aggregations.Stage, st
 			}
 			search := FirstVectorSearch(s.pipeline)
 			s.openSource = func(ctx context.Context) (types.DocumentsIterator, error) {
-				result, err := open(ctx, s.Coll(), search, false)
+				result, err := open(ctx, s.Coll(), search, nil)
 				if err != nil {
 					return nil, err
 				}
@@ -523,27 +523,74 @@ func BindForeignDocuments(ctx context.Context, pipeline []aggregations.Stage, st
 	return nil
 }
 
-func (p *foreignPipeline) bindLookupDocuments(ctx context.Context, open foreignCollectionReader, stat *aggregations.StageExecutionStats) error {
+func (l *Lookup) bindLookupDocuments(ctx context.Context, open foreignCollectionReader, stat *aggregations.StageExecutionStats) error {
 	if stat != nil {
 		stat.LookupSource = new(aggregations.LookupSourceStats)
 	}
-	if p.documents == nil {
-		result, err := open(ctx, p.from, nil, stat != nil)
-		if err != nil {
-			return err
+	if l.pipeline == nil && l.foreignField == "_id" {
+		var all []*types.Document
+		loaded := false
+		l.readIDSource = func(ctx context.Context, filter *types.Document, stats *aggregations.LookupSourceStats) ([]*types.Document, error) {
+			if loaded {
+				return all, nil
+			}
+			docs, err := readLookupDocuments(ctx, open, l.from, filter, stats)
+			if err == nil && filter == nil {
+				all, loaded = docs, true
+			}
+			return docs, err
 		}
-		docs, err := iterator.ConsumeValues(result.Iter)
-		if err != nil {
-			return err
-		}
-		p.fromDocs = docs
+		return nil
+	}
+	if l.documents == nil {
+		var sourceStats *aggregations.LookupSourceStats
 		if stat != nil {
-			stat.LookupSource.DocsExamined = int64(len(docs))
-			stat.LookupSource.CollectionScanned = result.CollectionScanned
+			sourceStats = stat.LookupSource
+		}
+		docs, err := readLookupDocuments(ctx, open, l.from, nil, sourceStats)
+		if err != nil {
+			return err
+		}
+		l.fromDocs = docs
+	}
+	nested, _ := l.executionStats(stat)
+	return l.bindForeignChildren(ctx, open, nested)
+}
+
+func readLookupDocuments(ctx context.Context, open foreignCollectionReader, name string, filter *types.Document, stats *aggregations.LookupSourceStats) ([]*types.Document, error) {
+	params := &backends.QueryParams{Filter: filter}
+	if stats != nil {
+		params.MeasureCollectionScan = filter == nil
+		if filter != nil {
+			params.PlanStats = new(backends.QueryPlanStats)
 		}
 	}
-	nested, _ := p.executionStats(stat)
-	return p.bindForeignChildren(ctx, open, nested)
+	result, err := open(ctx, name, nil, params)
+	if err != nil {
+		return nil, err
+	}
+	docs, err := iterator.ConsumeValues(result.Iter)
+	if err != nil {
+		return nil, err
+	}
+	if stats != nil {
+		stats.DocsExamined += int64(len(docs))
+		if result.CollectionScanned {
+			stats.CollectionScans++
+		}
+		if params.PlanStats != nil {
+			stats.Filtered = true
+			if params.PlanStats.IndexesUsed != nil && stats.IndexesUsed == nil {
+				stats.IndexesUsed = make([]string, 0)
+			}
+			for _, name := range params.PlanStats.IndexesUsed {
+				if !slices.Contains(stats.IndexesUsed, name) {
+					stats.IndexesUsed = append(stats.IndexesUsed, name)
+				}
+			}
+		}
+	}
+	return docs, nil
 }
 
 func (p *foreignPipeline) bindUnionReader(open foreignCollectionReader) {

@@ -288,7 +288,7 @@ func (p *foreignPipeline) runUnion(ctx context.Context, closer *iterator.MultiCl
 
 	var iter types.DocumentsIterator
 	if p.unionReader != nil {
-		result, err := p.unionReader(ctx, p.from, nil, false)
+		result, err := p.unionReader(ctx, p.from, nil, nil)
 		if err != nil {
 			return nil, err
 		}

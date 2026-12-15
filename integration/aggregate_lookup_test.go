@@ -427,3 +427,59 @@ func TestAggregateUnionWithInLookup(t *testing.T) {
 		})
 	}
 }
+
+// TestAggregateLookupIDCandidates verifies the bounded ID read and the array fallback.
+func TestAggregateLookupIDCandidates(t *testing.T) {
+	t.Parallel()
+	ctx, local := setup.Setup(t)
+	foreign := local.Database().Collection(local.Name() + "_foreign")
+	t.Cleanup(func() { _ = foreign.Drop(ctx) })
+	_, err := foreign.InsertMany(ctx, []any{bson.D{{"_id", "a"}}, bson.D{{"_id", "b"}}, bson.D{{"_id", "unused"}}})
+	require.NoError(t, err)
+	_, err = local.InsertMany(ctx, []any{
+		bson.D{{"key", "a"}}, bson.D{{"key", "a"}}, bson.D{{"key", "b"}}, bson.D{{"key", bson.A{"a", "b"}}, {"array", true}},
+	})
+	require.NoError(t, err)
+
+	for _, array := range []bool{false, true} {
+		filter := bson.D{{"array", bson.D{{"$exists", array}}}}
+		pipeline := bson.A{
+			bson.D{{"$match", filter}},
+			bson.D{{"$lookup", bson.D{{"from", foreign.Name()}, {"localField", "key"}, {"foreignField", "_id"}, {"as", "joined"}}}},
+		}
+		cursor, err := local.Aggregate(ctx, pipeline)
+		require.NoError(t, err)
+		var matches []struct {
+			Joined []struct {
+				ID string `bson:"_id"`
+			}
+		}
+		require.NoError(t, cursor.All(ctx, &matches))
+		var ids []string
+		for _, match := range matches {
+			for _, doc := range match.Joined {
+				ids = append(ids, doc.ID)
+			}
+		}
+		if array {
+			require.ElementsMatch(t, []string{"a", "b"}, ids)
+		} else {
+			require.ElementsMatch(t, []string{"a", "a", "b"}, ids)
+		}
+
+		if !setup.IsSQLite(t) {
+			continue
+		}
+		cmd := bson.D{{"aggregate", local.Name()}, {"pipeline", pipeline}, {"cursor", bson.D{}}}
+		var plan struct{ Stages []bson.M }
+		err = local.Database().RunCommand(ctx, bson.D{{"explain", cmd}, {"verbosity", "executionStats"}}).Decode(&plan)
+		require.NoError(t, err)
+		lookup := plan.Stages[len(plan.Stages)-1]
+		if array {
+			require.EqualValues(t, 3, lookup["totalDocsExamined"])
+		} else {
+			require.EqualValues(t, 2, lookup["nCandidatesRead"])
+			require.Equal(t, bson.A{"_id_"}, lookup["indexesUsed"])
+		}
+	}
+}

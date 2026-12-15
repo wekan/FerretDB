@@ -35,10 +35,12 @@ func ProcessPipeline(ctx context.Context, iter types.DocumentsIterator, closer *
 	return ProcessPipelineWithStats(ctx, iter, closer, stages, nil)
 }
 
-// LookupSourceStats describes the unfiltered read that loads a lookup source.
+// LookupSourceStats describes the reads that load foreign lookup candidates.
 type LookupSourceStats struct {
-	DocsExamined      int64
-	CollectionScanned bool
+	DocsExamined    int64
+	CollectionScans int64
+	Filtered        bool
+	IndexesUsed     []string
 }
 
 // StageExecutionStats measures consumed output and elapsed time for one stage.
