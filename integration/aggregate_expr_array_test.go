@@ -1028,3 +1028,48 @@ func TestAggregateArraySelectionRankedAccumulatorTies(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateSimpleCollation(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	for _, tc := range []struct {
+		name      string
+		collation any
+		code      int32
+	}{
+		{"Simple", bson.D{{"locale", "simple"}}, 0},
+		{"SimpleOptions", bson.D{{"locale", "simple"}, {"strength", 1}}, 0},
+		{"Empty", bson.D{}, 0},
+		{"WrongType", "simple", 14},
+		{"MissingLocale", bson.D{{"strength", 1}}, 40414},
+		{"UnknownOption", bson.D{{"locale", "simple"}, {"unexpected", true}}, 40415},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := bson.D{
+				{"aggregate", 1},
+				{"pipeline", bson.A{
+					bson.D{{"$documents", bson.A{bson.D{}}}},
+					bson.D{{"$project", bson.D{{"result", bson.D{{"$minN", bson.D{
+						{"input", bson.A{"a", "Z", "A"}}, {"n", 2},
+					}}}}}}},
+				}},
+				{"cursor", bson.D{}},
+				{"collation", tc.collation},
+			}
+			var reply struct {
+				Cursor struct {
+					FirstBatch []bson.M
+				}
+			}
+			err := collection.Database().RunCommand(ctx, cmd).Decode(&reply)
+			if tc.code != 0 {
+				var cmdErr mongo.CommandError
+				require.ErrorAs(t, err, &cmdErr)
+				require.Equal(t, tc.code, cmdErr.Code)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, []bson.M{{"result": bson.A{"A", "Z"}}}, reply.Cursor.FirstBatch)
+		})
+	}
+}

@@ -35,7 +35,7 @@ func (h *Handler) validateExplainWriteTarget(ctx context.Context, stage string, 
 	var collation *types.Document
 	if stage == "$merge" {
 		var err error
-		collation, err = parseExplainMergeCollation(command)
+		collation, err = parseAggregateCollation(command)
 		if err != nil {
 			return err
 		}
@@ -349,8 +349,8 @@ func mergeIndexSupportsKeys(index backends.IndexInfo, keys map[string]struct{}, 
 	return true
 }
 
-// parseExplainMergeCollation validates the requested locale before index selection.
-func parseExplainMergeCollation(command *types.Document) (*types.Document, error) {
+// parseAggregateCollation validates collation and returns nil for binary comparisons.
+func parseAggregateCollation(command *types.Document) (*types.Document, error) {
 	value, err := command.Get("collation")
 	if err != nil || value == types.Null {
 		return nil, nil

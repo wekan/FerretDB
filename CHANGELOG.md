@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Accept explicit binary collation (`locale: "simple"`) on aggregation
+  commands and validate collation specifications before executing the pipeline.
+
 - Preserve MongoDB tie ordering and eviction for equal values in
   `$minN` and `$maxN`. Keep only the selected candidates in the ranking heap.
 

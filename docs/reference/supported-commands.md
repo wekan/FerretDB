@@ -355,7 +355,7 @@ Related [issue](https://github.com/FerretDB/FerretDB/issues/1917).
 
 | Command     | Argument | Status | Comments |
 | ----------- | -------- | ------ | -------- |
-| `aggregate` |          | ✅️    |          |
+| `aggregate` |          | ✅️    | Accepts explicit binary collation with `locale: "simple"`. Locale-specific collation is pending. |
 | `count`     |          | ✅     |          |
 | `distinct`  |          | ✅     |          |
 

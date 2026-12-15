@@ -60,8 +60,18 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 
 	common.Ignored(document, h.L, "lsid")
 
-	if err := common.Unimplemented(document, "explain", "collation"); err != nil {
+	if err := common.Unimplemented(document, "explain"); err != nil {
 		return nil, err
+	}
+
+	// An explicit simple collation uses the binary comparisons already
+	// implemented by the aggregation pipeline.
+	collation, err := parseAggregateCollation(document)
+	if err != nil {
+		return nil, err
+	}
+	if collation != nil {
+		return nil, common.Unimplemented(document, "collation")
 	}
 
 	common.Ignored(
