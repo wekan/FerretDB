@@ -108,6 +108,8 @@ func (o *mathOp) Process(doc *types.Document) (any, error) {
 			return quantizeDecimal(decimal, 0, apd.RoundCeiling, false)
 		case "$floor":
 			return quantizeDecimal(decimal, 0, apd.RoundFloor, false)
+		case "$sqrt", "$exp", "$ln", "$log10":
+			return decimalTranscendental(o.name, decimal)
 		}
 	}
 
@@ -363,13 +365,19 @@ func (o *logOp) Process(doc *types.Document) (any, error) {
 		return types.Null, nil
 	}
 
-	if !numberValue(number) {
+	_, decimalNumber := number.(types.Decimal128)
+	_, decimalBase := base.(types.Decimal128)
+	if !decimalNumber && !numberValue(number) {
 		return nil, handlererrors.NewCommandErrorMsg(28756,
 			fmt.Sprintf("$log's argument must be numeric, not %s", handlerparams.AliasFromType(number)))
 	}
-	if !numberValue(base) {
+	if !decimalBase && !numberValue(base) {
 		return nil, handlererrors.NewCommandErrorMsg(28757,
 			fmt.Sprintf("$log's base must be numeric, not %s", handlerparams.AliasFromType(base)))
+	}
+
+	if decimalNumber || decimalBase {
+		return decimalLog(number, base)
 	}
 
 	x, b := toFloat64(number), toFloat64(base)

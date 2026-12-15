@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Preserve Decimal128 in square roots, exponentials, and logarithms.**
+  `$sqrt`, `$exp`, `$ln`, `$log10`, and `$log` use decimal
+  arithmetic for decimal inputs and validate their mathematical domains.
+  by @xet7. Thanks to xet7.
+
 - **Support Decimal128 rounding and remainder expressions.**
   `$abs`, `$ceil`, `$floor`, `$round`, `$trunc`, and `$mod` keep
   decimal results. Decimal remainder uses exact coefficient arithmetic

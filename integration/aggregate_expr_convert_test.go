@@ -924,3 +924,57 @@ func TestAggregateDecimalRounding(t *testing.T) {
 		})
 	}
 }
+
+// TestAggregateDecimalTranscendentals checks precision and domains for Decimal128.
+func TestAggregateDecimalTranscendentals(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	decimal := func(s string) primitive.Decimal128 {
+		d, err := primitive.ParseDecimal128(s)
+		require.NoError(t, err)
+		return d
+	}
+	_, err := collection.InsertOne(ctx, bson.D{{"_id", "doc"}, {"two", decimal("2")}})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name, op string
+		args     bson.A
+		want     string
+		code     int32
+	}{
+		{name: "Sqrt", op: "$sqrt", args: bson.A{"$two"}, want: "1.414213562373095048801688724209698"},
+		{name: "ExactSqrt", op: "$sqrt", args: bson.A{decimal("4.00")}, want: "2.0"},
+		{name: "SqrtNegative", op: "$sqrt", args: bson.A{decimal("-1")}, code: 28714},
+		{name: "SqrtNegativeZero", op: "$sqrt", args: bson.A{decimal("-0.000")}, want: "-0.00"},
+		{name: "Exp", op: "$exp", args: bson.A{decimal("1")}, want: "2.718281828459045235360287471352662"},
+		{name: "ExpOverflow", op: "$exp", args: bson.A{decimal("1E+100")}, want: "Infinity"},
+		{name: "ExpUnderflow", op: "$exp", args: bson.A{decimal("-1E+100")}, want: "0E-6176"},
+		{name: "Ln", op: "$ln", args: bson.A{"$two"}, want: "0.6931471805599453094172321214581766"},
+		{name: "LnOne", op: "$ln", args: bson.A{decimal("1.00")}, want: "0"},
+		{name: "LnZero", op: "$ln", args: bson.A{decimal("0")}, code: 28766},
+		{name: "Log10", op: "$log10", args: bson.A{"$two"}, want: "0.3010299956639811952137388947244930"},
+		{name: "Log10Tiny", op: "$log10", args: bson.A{decimal("1E-6176")}, want: "-6176"},
+		{name: "Log10Negative", op: "$log10", args: bson.A{decimal("-1")}, code: 28761},
+		{name: "MixedLog", op: "$log", args: bson.A{int32(8), "$two"}, want: "3"},
+		{name: "LogFraction", op: "$log", args: bson.A{decimal("2"), int32(3)}, want: "0.6309297535714574370995271143427607"},
+		{name: "LogBadBase", op: "$log", args: bson.A{"$two", decimal("1.00")}, code: 28759},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cursor, err := collection.Aggregate(ctx, bson.A{
+				bson.D{{"$project", bson.D{{"_id", 0}, {"result", bson.D{{tc.op, tc.args}}}}}},
+			})
+			var res []bson.D
+			if err == nil {
+				err = cursor.All(ctx, &res)
+			}
+			if tc.code != 0 {
+				var cmdErr mongo.CommandError
+				require.ErrorAs(t, err, &cmdErr)
+				require.Equal(t, tc.code, cmdErr.Code)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, []bson.D{{{"result", decimal(tc.want)}}}, res)
+		})
+	}
+}

@@ -142,3 +142,124 @@ func decimalRemainder(first, second any) (types.Decimal128, error) {
 	}
 	return result, nil
 }
+
+// decimalTranscendental evaluates unary math without converting a decimal
+// operand through binary floating point.
+func decimalTranscendental(name string, value types.Decimal128) (types.Decimal128, error) {
+	if value.IsNaN() {
+		return value, nil
+	}
+	operand, err := decimalOperand(value)
+	if err != nil {
+		return types.Decimal128{}, err
+	}
+	var result apd.Decimal
+	switch name {
+	case "$sqrt":
+		if operand.Sign() < 0 {
+			return types.Decimal128{}, handlererrors.NewCommandErrorMsg(28714, "$sqrt's argument must be greater than or equal to 0")
+		}
+		if operand.Form == apd.Finite {
+			coefficient, exponent, err := value.BigInt()
+			if err != nil {
+				return types.Decimal128{}, err
+			}
+			if exponent%2 != 0 {
+				coefficient.Mul(coefficient, big.NewInt(10))
+				exponent--
+			}
+			root := new(big.Int).Sqrt(coefficient)
+			if coefficient.Cmp(new(big.Int).Mul(root, root)) == 0 {
+				d, ok := primitive.ParseDecimal128FromBigInt(root, exponent/2)
+				if ok {
+					sign, _ := value.GetBytes()
+					h, l := d.GetBytes()
+					return primitive.NewDecimal128(h|sign&(1<<63), l), nil
+				}
+			}
+		}
+		_, err = decimalContext.Sqrt(&result, operand)
+	case "$exp":
+		_, err = decimalContext.Exp(&result, operand)
+	case "$ln":
+		if operand.Sign() <= 0 {
+			return types.Decimal128{}, handlererrors.NewCommandErrorMsg(28766, "$ln's argument must be a positive number")
+		}
+		_, err = decimalContext.Ln(&result, operand)
+	case "$log10":
+		if operand.Sign() <= 0 {
+			return types.Decimal128{}, handlererrors.NewCommandErrorMsg(28761, "$log10's argument must be a positive number")
+		}
+		err = decimalLog10(&result, operand)
+	default:
+		panic("unknown decimal math operator")
+	}
+	if err != nil {
+		return types.Decimal128{}, handlererrors.NewCommandErrorMsg(2, err.Error())
+	}
+	return primitive.ParseDecimal128(result.String())
+}
+
+func decimalLog10(result, operand *apd.Decimal) error {
+	if operand.Form == apd.Finite {
+		// Powers of ten have an exact integer logarithm.
+		var reduced apd.Decimal
+		reduced.Reduce(operand)
+		if reduced.Coeff.Cmp(apd.NewBigInt(1)) == 0 {
+			result.SetInt64(int64(reduced.Exponent))
+			return nil
+		}
+	}
+	_, err := decimalContext.Log10(result, operand)
+	return err
+}
+
+func decimalLog(number, base any) (types.Decimal128, error) {
+	x, err := decimalOperand(number)
+	if err != nil {
+		return types.Decimal128{}, err
+	}
+	b, err := decimalOperand(base)
+	if err != nil {
+		return types.Decimal128{}, err
+	}
+	if x.Form == apd.NaN || b.Form == apd.NaN {
+		return primitive.ParseDecimal128("NaN")
+	}
+	if x.Sign() <= 0 {
+		return types.Decimal128{}, handlererrors.NewCommandErrorMsg(28758, "$log's argument must be a positive number")
+	}
+	if b.Sign() <= 0 || b.Cmp(apd.New(1, 0)) == 0 {
+		return types.Decimal128{}, handlererrors.NewCommandErrorMsg(28759, "$log's base must be a positive number not equal to 1")
+	}
+	if b.Cmp(apd.New(10, 0)) == 0 {
+		var result apd.Decimal
+		if err := decimalLog10(&result, x); err != nil {
+			return types.Decimal128{}, handlererrors.NewCommandErrorMsg(2, err.Error())
+		}
+		return primitive.ParseDecimal128(result.String())
+	}
+
+	ctx := &decimalContext
+	baseTwo := b.Cmp(apd.New(2, 0)) == 0
+	if baseTwo {
+		// MongoDB uses a dedicated log2 operation. Carry extra digits to
+		// avoid double rounding when deriving it from natural logarithms.
+		ctx = ctx.WithPrecision(ctx.Precision + 10)
+	}
+	d := apd.MakeErrDecimal(ctx)
+	var logarithm, baseLog apd.Decimal
+	d.Ln(&logarithm, x)
+	d.Ln(&baseLog, b)
+	if err := d.Err(); err != nil {
+		return types.Decimal128{}, handlererrors.NewCommandErrorMsg(2, err.Error())
+	}
+	if _, err := decimalContext.Quo(&logarithm, &logarithm, &baseLog); err != nil {
+		return types.Decimal128{}, handlererrors.NewCommandErrorMsg(2, err.Error())
+	}
+	if baseTwo {
+		// The exact log2 of a power of two is returned without zero padding.
+		logarithm.Reduce(&logarithm)
+	}
+	return primitive.ParseDecimal128(logarithm.String())
+}

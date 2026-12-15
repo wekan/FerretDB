@@ -18,7 +18,7 @@ newest push, and the platforms each test image publishes from its registry.
   expressions and additional accumulator merge and window edge cases. Verify
   compound multikey sort behavior with collations and backend ordering.
   Verify NaN payload translation between BSON double and Decimal128.
-  Decimal128 still needs transcendental math, other accumulators, and verification
+  Decimal128 still needs powers, trigonometric math, other accumulators, and verification
   of indexed queries and mixed numeric comparisons across storage backends.
   Verify version-specific binary subtype conversion behavior.
   Array search, range, set operations, object/array conversions, and minimum and maximum

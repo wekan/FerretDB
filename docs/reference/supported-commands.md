@@ -467,7 +467,7 @@ before any document matches.
 | `$divide`                 | ✅     | Returns Decimal128 when either operand is Decimal128. A zero divisor raises an error. |
 | `$documentNumber`         | ✅     | In `$setWindowFields`. Requires one sort field and an empty argument object. Counts rows from one, including tied rows. |
 | `$eq`                     | ✅     | Added in FerretDB v1 |
-| `$exp`                    | ✅     | Supported |
+| `$exp`                    | ✅     | Preserves Decimal128 results for decimal inputs. |
 | `$expMovingAvg`           | ✅️     | In `$setWindowFields` |
 | `$filter`                 | ✅     | Supported |
 | `$first` (accumulator)    | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1467) |
@@ -496,10 +496,10 @@ before any document matches.
 | `$let`                    | ✅     | Supported |
 | `$linearFill`             | ✅️     | In `$setWindowFields` |
 | `$literal`                | ✅     | Supported |
-| `$ln`                     | ✅     | Returns the natural logarithm. Zero and negative values raise an error. NaN propagates. |
+| `$ln`                     | ✅     | Returns the natural logarithm. Zero and negative values raise an error. NaN propagates. Preserves Decimal128 results for decimal inputs. |
 | `$locf`                   | ✅️     | In `$setWindowFields` |
-| `$log`                    | ✅     | Computes a logarithm with a positive argument and a positive base other than one. Null or missing operands return null. NaN propagates when the other operand is valid. |
-| `$log10`                  | ✅     | Returns the base-10 logarithm. Zero and negative values raise an error. NaN propagates. |
+| `$log`                    | ✅     | Computes a logarithm with a positive argument and a positive base other than one. Null or missing operands return null. NaN propagates when the other operand is valid. Preserves Decimal128 results for decimal inputs. |
+| `$log10`                  | ✅     | Returns the base-10 logarithm. Zero and negative values raise an error. NaN propagates. Preserves Decimal128 results for decimal inputs. |
 | `$lt`                     | ✅     | Supported |
 | `$lte`                    | ✅     | Supported |
 | `$ltrim`                  | ✅     | Trims the start using the same character and argument rules as `$trim`. |
@@ -548,7 +548,7 @@ before any document matches.
 | `$slice`                  | ✅     | Supported |
 | `$sortArray`              | ✅     | Supported |
 | `$split`                  | ✅     | Constant operands are evaluated before reading documents. |
-| `$sqrt`                   | ✅     | Returns the square root. Negative values raise an error. NaN propagates. |
+| `$sqrt`                   | ✅     | Returns the square root. Negative values raise an error. NaN propagates. Preserves Decimal128 results for decimal inputs. |
 | `$stdDevPop`              | ✅     | Supports a single array expression or a list of scalar expressions. Nonnumeric values are ignored. Windows containing NaN or infinity return null. |
 | `$stdDevSamp`             | ✅     | Supports a single array expression or a list of scalar expressions. Nonnumeric values are ignored. Windows containing NaN or infinity return null. |
 | `$strcasecmp`             | ✅     | Coerces supported operands to strings and compares bytes after folding ASCII letters. Null and missing operands become empty strings. |
