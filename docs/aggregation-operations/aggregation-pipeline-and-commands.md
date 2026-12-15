@@ -692,3 +692,19 @@ db.items.aggregate([
 XXH64 uses seed zero and emits its eight bytes in big-endian order. MD5 is
 disabled when Go FIPS mode is enabled. Use SHA-256 when the hash needs
 cryptographic properties.
+
+### Generate ObjectIds and inspect binary subtypes
+
+In a pipeline or pipeline update, `{ $createObjectId: {} }` generates a
+new BSON ObjectId each time the expression runs. To convert an existing
+value, use `$toObjectId`.
+
+Use `$subtype` to inspect a BSON binary field such as a UUID or a vector.
+It returns a BSON int32 from 0 to 255. Null or missing input returns
+null. Other BSON types raise an error.
+
+```javascript
+db.items.aggregate([
+  { $set: { generatedId: { $createObjectId: {} }, payloadSubtype: { $subtype: "$payload" } } }
+])
+```

@@ -64,6 +64,35 @@ func (o *binarySize) Process(doc *types.Document) (any, error) {
 	}
 }
 
+// subtype returns the unsigned BSON binary subtype as a BSON int32.
+type subtype struct {
+	arg any
+}
+
+func newSubtype(args ...any) (Operator, error) {
+	if len(args) != 1 {
+		return nil, newOperatorError(ErrArgsInvalidLen, "$subtype",
+			fmt.Sprintf("Expression $subtype takes exactly 1 arguments. %d were passed in.", len(args)))
+	}
+	return &subtype{arg: args[0]}, nil
+}
+
+func (o *subtype) Process(doc *types.Document) (any, error) {
+	value, err := evaluateExpression(o.arg, doc)
+	if err != nil {
+		return nil, err
+	}
+	switch value := value.(type) {
+	case types.Binary:
+		return int32(value.Subtype), nil
+	case types.NullType:
+		return types.Null, nil
+	default:
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrorCode(10389300),
+			fmt.Sprintf("Provided value: %s, does not have a subtype, but $subtype was used.", types.FormatAnyValue(value)))
+	}
+}
+
 // check interfaces
 var (
 	_ Operator = (*binarySize)(nil)

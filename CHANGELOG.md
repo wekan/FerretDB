@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Add `$createObjectId` to generate a fresh BSON ObjectId per evaluation
+  and `$subtype` to read the subtype of BSON binary values in expressions.
+
 - Add MongoDB 8.3 `$hash` and `$hexHash` aggregation expressions for UTF-8
   strings and BSON binary data using MD5, SHA-256, or XXH64.
 

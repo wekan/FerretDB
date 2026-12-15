@@ -9,8 +9,7 @@ newest push, and the platforms each test image publishes from its registry.
 
 ## MongoDB compatibility
 
-- **MongoDB 8.3 expressions:** add `$createObjectId`, `$subtype`,
-  `$serializeEJSON`, and `$deserializeEJSON`.
+- **MongoDB 8.3 expressions:** add `$serializeEJSON` and `$deserializeEJSON`.
 
 - **Expression parity:** extend constant folding beyond the supported
   arithmetic, trigonometric, comparison, string, type, size and conversion

@@ -121,7 +121,7 @@ func NewOperator(doc *types.Document) (Operator, error) {
 
 	// These operators consume the raw operand, including arrays.
 	switch operator {
-	case "$literal", "$const", "$rand", "$hash", "$hexHash", "$replaceOne", "$replaceAll", "$trim", "$ltrim", "$rtrim", "$zip", "$getField", "$setField", "$unsetField", "$sortArray", "$top", "$bottom", "$topN", "$bottomN", "$firstN", "$lastN", "$minN", "$maxN":
+	case "$literal", "$const", "$rand", "$createObjectId", "$hash", "$hexHash", "$replaceOne", "$replaceAll", "$trim", "$ltrim", "$rtrim", "$zip", "$getField", "$setField", "$unsetField", "$sortArray", "$top", "$bottom", "$topN", "$bottomN", "$firstN", "$lastN", "$minN", "$maxN":
 		return newOperator(expr)
 	}
 
@@ -201,6 +201,7 @@ var Operators = map[string]newOperatorFunc{
 	"$convert":          newConvert,
 	"$cos":              newCos,
 	"$cosh":             newCosh,
+	"$createObjectId":   newCreateObjectID,
 	"$dateAdd":          newDateAdd,
 	"$dateDiff":         newDateDiff,
 	"$dateFromParts":    newDateFromParts,
@@ -299,6 +300,7 @@ var Operators = map[string]newOperatorFunc{
 	"$substrBytes":      newSubstrBytesOp,
 	"$substrCP":         newSubstrCP,
 	"$subtract":         newSubtract,
+	"$subtype":          newSubtype,
 	"$sum":              newSum,
 	"$switch":           newSwitch,
 	"$tan":              newTan,

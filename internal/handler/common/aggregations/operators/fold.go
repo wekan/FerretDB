@@ -132,7 +132,7 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 		}
 	case "$literal", "$const":
 		return value, true, nil
-	case "$rand":
+	case "$rand", "$createObjectId":
 		_, err := NewOperator(value)
 		return value, false, err
 	case "$firstN", "$lastN", "$minN", "$maxN":
@@ -285,7 +285,7 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 		"$acos", "$acosh", "$asin", "$asinh", "$atan", "$atan2", "$atanh",
 		"$cos", "$cosh", "$degreesToRadians", "$radiansToDegrees", "$sin", "$sinh", "$tan", "$tanh",
 		"$eq", "$ne", "$gt", "$gte", "$lt", "$lte", "$cmp", "$cond", "$ifNull",
-		"$binarySize", "$bsonSize", "$isArray", "$isNumber", "$size", "$type",
+		"$binarySize", "$bsonSize", "$subtype", "$isArray", "$isNumber", "$size", "$type",
 		"$bitNot",
 		"$allElementsTrue", "$anyElementTrue", "$arrayElemAt", "$concatArrays", "$in", "$indexOfArray",
 		"$range", "$reverseArray", "$setDifference", "$setIntersection", "$setIsSubset", "$setUnion", "$slice",

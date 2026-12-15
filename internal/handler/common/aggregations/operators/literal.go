@@ -67,6 +67,21 @@ func (o *randOp) Process(doc *types.Document) (any, error) {
 	return rand.Float64(), nil
 }
 
+// createObjectID generates a new identifier each time the expression runs.
+type createObjectID struct{}
+
+func newCreateObjectID(args ...any) (Operator, error) {
+	if spec, ok := args[0].(*types.Document); ok && spec.Len() == 0 {
+		return createObjectID{}, nil
+	}
+	return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrFailedToParse,
+		"$createObjectId only accepts the empty object as argument. To convert a value to an ObjectId, use $toObjectId.")
+}
+
+func (createObjectID) Process(*types.Document) (any, error) {
+	return types.NewObjectID(), nil
+}
+
 // check interfaces
 var (
 	_ Operator = (*literal)(nil)
