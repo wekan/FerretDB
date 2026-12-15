@@ -34,11 +34,11 @@ func TestAggregateGeoNear(t *testing.T) {
 	}
 
 	_, err := collection.InsertMany(ctx, []any{
-		bson.M{"_id": "origin", "point": point(179, 0), "flat": bson.A{0, 0}, "allowed": false},
-		bson.M{"_id": "across", "point": point(-179, 0), "flat": bson.A{3, 4}, "allowed": true},
-		bson.M{"_id": "multiple", "point": bson.A{point(171, 0), point(176, 0)}, "flat": bson.A{6, 8}, "allowed": true},
-		bson.M{"_id": "multipoint", "point": bson.M{"type": "MultiPoint", "coordinates": bson.A{bson.A{175, 0}, bson.A{140, 0}}}},
-		bson.M{"_id": "missing", "point": nil},
+		bson.M{"_id": "origin", "place": bson.M{"point": point(179, 0)}, "flat": bson.A{0, 0}, "allowed": false},
+		bson.M{"_id": "across", "place": bson.M{"point": point(-179, 0)}, "flat": bson.A{3, 4}, "allowed": true},
+		bson.M{"_id": "multiple", "place": bson.A{bson.M{"point": point(171, 0)}, bson.M{"point": point(176, 0)}}, "flat": bson.A{6, 8}, "allowed": true},
+		bson.M{"_id": "multipoint", "place": bson.M{"point": bson.M{"type": "MultiPoint", "coordinates": bson.A{bson.A{175, 0}, bson.A{140, 0}}}}},
+		bson.M{"_id": "missing", "place": bson.M{"point": nil}},
 	})
 	require.NoError(t, err)
 
@@ -51,7 +51,7 @@ func TestAggregateGeoNear(t *testing.T) {
 	_, err = collection.Aggregate(ctx, pipeline(spec()))
 	require.ErrorContains(t, err, "geospatial index")
 
-	_, err = collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"point", "2dsphere"}}})
+	_, err = collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"place.point", "2dsphere"}}})
 	require.NoError(t, err)
 	read := func(t *testing.T, stages []bson.M) []bson.M {
 		t.Helper()
@@ -86,7 +86,7 @@ func TestAggregateGeoNear(t *testing.T) {
 	t.Run("legacy spherical distances use radians", func(t *testing.T) {
 		request := spec()
 		request["near"] = bson.A{179, 0}
-		request["key"] = "point"
+		request["key"] = "place.point"
 		rows := read(t, pipeline(request))
 		require.InDelta(t, 2*math.Pi/180, rows[1]["distance"].(bson.M)["value"], 0.000001)
 	})
@@ -119,7 +119,7 @@ func TestAggregateGeoNear(t *testing.T) {
 		require.ErrorContains(t, err, "specify its field using key")
 
 		request := spec()
-		request["key"] = "point"
+		request["key"] = "place.point"
 		_, err = collection.Aggregate(ctx, append([]bson.M{{"$match": bson.M{}}}, pipeline(request)...))
 		require.ErrorContains(t, err, "first stage")
 		request["near"] = point(200, 0)
@@ -439,6 +439,68 @@ func TestPlanarIndexWriteValidation(t *testing.T) {
 	require.Error(t, err, "check every coordinate pair")
 	_, err = collection.InsertOne(ctx, bson.M{"_id": "absent-point", "active": true})
 	require.NoError(t, err)
+}
+
+func TestSphereIndexWriteValidation(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	makeIndex := func() error {
+		_, err := collection.Indexes().CreateOne(ctx, mongo.IndexModel{
+			Keys:    bson.D{{"loc.point", "2dsphere"}, {"active", 1}},
+			Options: options.Index().SetPartialFilterExpression(bson.M{"active": true}),
+		})
+		return err
+	}
+	badPoint := bson.D{{"type", "Point"}, {"coordinates", bson.A{0, 91}}}
+	validPoint := bson.D{{"type", "Point"}, {"coordinates", bson.A{20, 10}}}
+	bowTie := bson.D{{"type", "Polygon"}, {"coordinates", bson.A{
+		bson.A{bson.A{0, 0}, bson.A{10, 10}, bson.A{0, 10}, bson.A{10, 0}, bson.A{0, 0}},
+	}}}
+	_, err := collection.InsertOne(ctx, bson.M{"_id": "existing", "loc": bson.M{"point": bowTie}, "active": true})
+	require.NoError(t, err)
+	require.Error(t, makeIndex(), "an invalid stored polygon prevents index creation")
+	_, err = collection.UpdateOne(ctx, bson.M{"_id": "existing"}, bson.M{"$set": bson.M{"active": false}})
+	require.NoError(t, err)
+	require.NoError(t, makeIndex())
+
+	for _, tc := range []struct {
+		id        string
+		locations any
+		valid     bool
+	}{
+		{"legacy", bson.M{"point": bson.A{20, 10}}, true},
+		{"geojson", bson.M{"point": validPoint}, true},
+		{"missing", bson.M{}, true},
+		{"null", bson.M{"point": nil}, true},
+		{"array-at-indexed-field", bson.M{"point": bson.A{validPoint, validPoint}}, false},
+		{"multikey-valid", bson.A{bson.M{"point": validPoint}, bson.M{"point": validPoint}}, true},
+		{"empty", bson.M{"point": bson.A{}}, true},
+		{"outside", bson.M{"point": badPoint}, false},
+		{"multikey", bson.A{bson.M{"point": validPoint}, bson.M{"point": badPoint}}, false},
+		{"collection", bson.M{"point": bson.D{{"type", "GeometryCollection"}, {"geometries", bson.A{validPoint, badPoint}}}}, false},
+	} {
+		t.Run(tc.id, func(t *testing.T) {
+			_, err := collection.InsertOne(ctx, bson.M{"_id": tc.id, "active": true, "loc": tc.locations})
+			if tc.valid {
+				require.NoError(t, err)
+			} else {
+				require.Error(t, err)
+			}
+		})
+	}
+
+	_, err = collection.UpdateOne(ctx, bson.M{"_id": "existing"}, bson.M{"$set": bson.M{"active": true}})
+	require.Error(t, err, "entering a partial index validates the stored geometry")
+	match := bson.M{"_id": "geojson"}
+	update := bson.M{"$set": bson.M{"loc.point": badPoint}}
+	_, err = collection.UpdateOne(ctx, match, update)
+	require.Error(t, err)
+	require.Error(t, collection.FindOneAndUpdate(ctx, match, update).Err())
+	_, err = collection.UpdateOne(ctx, bson.M{"_id": "upsert", "active": true}, update, options.Update().SetUpsert(true))
+	require.Error(t, err)
+	count, err := collection.CountDocuments(ctx, bson.M{"_id": "geojson", "loc.point.coordinates": bson.A{20, 10}})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, count)
 }
 
 func TestAggregateGeoNearCorrelatedLookup(t *testing.T) {

@@ -28,34 +28,35 @@ import (
 	"github.com/FerretDB/FerretDB/internal/util/must"
 )
 
-type planarIndexCheck struct {
+type geoIndexCheck struct {
 	path   types.Path
 	filter *types.Document
 	bounds backends.Plane2DOptions
+	sphere bool
 }
 
-// PlanarIndexChecks validates the indexed locations in a document.
-type PlanarIndexChecks []planarIndexCheck
+// GeoIndexChecks validates the indexed locations in a document.
+type GeoIndexChecks []geoIndexCheck
 
-func newPlanarIndexChecks(indexes []backends.IndexInfo) (PlanarIndexChecks, error) {
-	var checks PlanarIndexChecks
+func newGeoIndexChecks(indexes []backends.IndexInfo) (GeoIndexChecks, error) {
+	var checks GeoIndexChecks
 	for _, index := range indexes {
 		for _, key := range index.Key {
-			if !key.Plane2D {
+			if !key.Plane2D && !key.Sphere2D {
 				continue
 			}
 			path, err := types.NewPathFromString(key.Field)
 			if err != nil {
 				return nil, err
 			}
-			checks = append(checks, planarIndexCheck{path, index.PartialFilterExpression, index.Plane2DOptions.WithDefaults()})
+			checks = append(checks, geoIndexCheck{path, index.PartialFilterExpression, index.Plane2DOptions.WithDefaults(), key.Sphere2D})
 		}
 	}
 	return checks, nil
 }
 
-// LoadPlanarIndexChecks loads the current 2d index metadata for a write command.
-func LoadPlanarIndexChecks(ctx context.Context, collection backends.Collection) (PlanarIndexChecks, error) {
+// LoadGeoIndexChecks loads the current geospatial index metadata for a write command.
+func LoadGeoIndexChecks(ctx context.Context, collection backends.Collection) (GeoIndexChecks, error) {
 	if !backends.SupportsPlanarIndexes(collection) {
 		return nil, nil
 	}
@@ -66,12 +67,12 @@ func LoadPlanarIndexChecks(ctx context.Context, collection backends.Collection) 
 	if err != nil {
 		return nil, err
 	}
-	return newPlanarIndexChecks(result.Indexes)
+	return newGeoIndexChecks(result.Indexes)
 }
 
-// ValidatePlanarIndexes validates existing documents before a 2d index is created.
-func ValidatePlanarIndexes(ctx context.Context, collection backends.Collection, indexes []backends.IndexInfo) error {
-	checks, err := newPlanarIndexChecks(indexes)
+// ValidateGeoIndexes validates existing documents before a geospatial index is created.
+func ValidateGeoIndexes(ctx context.Context, collection backends.Collection, indexes []backends.IndexInfo) error {
+	checks, err := newGeoIndexChecks(indexes)
 	if err != nil || len(checks) == 0 {
 		return err
 	}
@@ -95,14 +96,14 @@ func ValidatePlanarIndexes(ctx context.Context, collection backends.Collection, 
 		}
 		if err := checks.Validate(doc); err != nil {
 			return handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrCannotCreateIndex,
-				"Could not index a 2d location: "+err.Error(), "createIndexes")
+				"Could not index a geospatial location: "+err.Error(), "createIndexes")
 		}
 	}
 }
 
 // Validate examines every indexed point in doc, including points reached
 // through multikey paths. Partial indexes only check their matching documents.
-func (checks PlanarIndexChecks) Validate(doc *types.Document) error {
+func (checks GeoIndexChecks) Validate(doc *types.Document) error {
 	for _, check := range checks {
 		if check.filter != nil {
 			matches, err := FilterDocument(doc, check.filter)
@@ -120,12 +121,44 @@ func (checks PlanarIndexChecks) Validate(doc *types.Document) error {
 			return err
 		}
 		for _, value := range values {
+			if check.sphere {
+				if !validSphereIndexGeometry(value) {
+					return fmt.Errorf("invalid 2dsphere geometry at %s", check.path)
+				}
+				continue
+			}
 			if err := VisitPlanarPoints(value, check.bounds, nil, false); err != nil {
 				return err
 			}
 		}
 	}
 	return nil
+}
+
+// A region with no geographic restriction reuses the geometry parsers and
+// validates every component of a stored GeoJSON value.
+var sphereIndexRegion = geoWithinRegion{
+	spherical: true,
+	test:      validSphericalCoordinates,
+	line: func(coordinates *types.Array) bool {
+		return geoWithinPolyline(coordinates) != nil
+	},
+	area: func(coordinates *types.Array) bool {
+		_, err := geoWithinSphericalPolygon(coordinates, false)
+		return err == nil
+	},
+}
+
+func validSphereIndexGeometry(value any) bool {
+	switch value := value.(type) {
+	case types.NullType:
+		return true
+	case *types.Array:
+		if value.Len() == 0 {
+			return true
+		}
+	}
+	return sphereIndexRegion.containsGeometry(value)
 }
 
 // VisitPlanarPoints validates a 2d point or a list of points, then optionally

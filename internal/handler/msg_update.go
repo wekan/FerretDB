@@ -162,7 +162,7 @@ func (h *Handler) updateDocument(ctx context.Context, params *common.UpdateParam
 		return 0, 0, nil, lazyerrors.Error(err)
 	}
 
-	planarChecks, err := common.LoadPlanarIndexChecks(ctx, c)
+	geoChecks, err := common.LoadGeoIndexChecks(ctx, c)
 	if err != nil {
 		return 0, 0, nil, lazyerrors.Error(err)
 	}
@@ -207,7 +207,7 @@ func (h *Handler) updateDocument(ctx context.Context, params *common.UpdateParam
 			iter = common.LimitIterator(iter, closer, 1)
 		}
 
-		result, err := common.UpdateDocument(ctx, c, "update", iter, &u, planarChecks)
+		result, err := common.UpdateDocument(ctx, c, "update", iter, &u, geoChecks)
 		if err != nil {
 			return 0, 0, nil, lazyerrors.Error(err)
 		}

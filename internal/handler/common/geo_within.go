@@ -223,19 +223,8 @@ func parseGeoWithinGeometry(value any) (geoWithinRegion, error) {
 }
 
 func geoWithinLine(polygons []*s2.Polygon, coordinates *types.Array) bool {
-	if coordinates.Len() < 2 {
-		return false
-	}
-	points := make(s2.Polyline, coordinates.Len())
-	for i := range points {
-		value, _ := coordinates.Get(i)
-		x, y, ok := geoWithinPoint(value)
-		if !ok || !validSphericalCoordinates(x, y) {
-			return false
-		}
-		points[i] = s2.PointFromLatLng(s2.LatLngFromDegrees(y, x))
-	}
-	if err := points.Validate(); err != nil {
+	points := geoWithinPolyline(coordinates)
+	if points == nil {
 		return false
 	}
 
@@ -245,6 +234,26 @@ func geoWithinLine(polygons []*s2.Polygon, coordinates *types.Array) bool {
 		}
 	}
 	return false
+}
+
+func geoWithinPolyline(coordinates *types.Array) s2.Polyline {
+	if coordinates.Len() < 2 {
+		return nil
+	}
+	points := make(s2.Polyline, coordinates.Len())
+	for i := range points {
+		value, _ := coordinates.Get(i)
+		x, y, ok := geoWithinPoint(value)
+		if !ok || !validSphericalCoordinates(x, y) {
+			return nil
+		}
+		points[i] = s2.PointFromLatLng(s2.LatLngFromDegrees(y, x))
+	}
+	if err := points.Validate(); err != nil {
+		return nil
+	}
+
+	return points
 }
 
 func geoWithinPolygonContainsLine(polygon *s2.Polygon, points s2.Polyline) bool {

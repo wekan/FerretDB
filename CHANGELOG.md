@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Validate locations for `2dsphere` indexes.** Check existing documents
+  during index creation, and validate inserts, updates and upserts that
+  match the index filter.
+  by @xet7. Thanks to xet7.
+
 - **Validate GeoJSON polygon ring topology in `$geoWithin`.** Reject crossing
   rings, repeated nonconsecutive vertices, shared ring edges, and nested holes.
   by @xet7. Thanks to xet7.

@@ -190,6 +190,11 @@ bounds apply before `distanceMultiplier` scales the reported value.
 Create a `2d` index with `min` and `max` to configure the coordinate range on
 both axes. FerretDB checks existing locations when building the index and
 checks the resulting document on inserts and updates, including upserts.
+The same checks apply to `2dsphere` indexes. They validate legacy
+longitude and latitude pairs and GeoJSON geometry, including locations
+reached through a dotted path into an array of documents. Use GeoJSON
+`MultiPoint` for several points at the indexed field itself. Missing, null,
+and empty array locations are allowed.
 Partial indexes check only documents that match their filter. The `$geoNear`
 query point must also lie in the index range. Legacy pairs can be arrays or
 embedded documents with the two coordinates in field order.
