@@ -963,6 +963,11 @@ func TestQueryConstantProjectionErrors(t *testing.T) {
 		{"FoldedDateToParts", bson.M{"$divide": bson.A{1, bson.M{"$cond": bson.A{
 			bson.M{"$eq": bson.A{bson.M{"$type": bson.M{"$dateToParts": bson.M{"date": date}}}, "object"}}, 0, "$_id",
 		}}}}, 2, "can't $divide by zero"},
+		{"FoldedBitAnd", bson.M{"$divide": bson.A{1, bson.M{"$bitAnd": bson.A{int32(1), int32(2)}}}}, 2, "can't $divide by zero"},
+		{"FoldedBitOr", bson.M{"$divide": bson.A{1, bson.M{"$bitOr": bson.A{}}}}, 2, "can't $divide by zero"},
+		{"FoldedBitXor", bson.M{"$divide": bson.A{1, bson.M{"$bitXor": bson.A{int32(3), int64(3)}}}}, 2, "can't $divide by zero"},
+		{"FoldedBitNot", bson.M{"$divide": bson.A{1, bson.M{"$bitNot": int32(-1)}}}, 2, "can't $divide by zero"},
+		{"BitwiseInvalidConstant", bson.M{"$bitOr": bson.A{1.0, nil}}, 14, "$bitOr only supports int and long operands."},
 		{"FoldedTrim", bson.M{"$divide": bson.A{1, bson.M{"$strLenCP": bson.M{
 			"$trim": bson.M{"input": "ää", "chars": "ä"},
 		}}}}, 2, "can't $divide by zero"},
@@ -1056,6 +1061,9 @@ func TestQueryConstantProjectionErrors(t *testing.T) {
 				"format": "%Y-%m-%d", "timezone": "America/New_York",
 			}}},
 			{"dynamicDateFallback", bson.M{"$dateFromString": bson.M{"dateString": "invalid", "onError": "$_id"}}},
+			{"longMask", bson.M{"$bitOr": bson.A{int32(-2), int64(1)}}},
+			{"nullMask", bson.M{"$bitOr": bson.A{nil, 1.0}}},
+			{"dynamicMask", bson.M{"$bitXor": bson.A{"$_id", bson.M{"$bitNot": int32(-4)}}}},
 			{"localYear", bson.M{"$year": bson.M{"date": date, "timezone": "America/New_York"}}},
 			{"isoWeekYear", bson.M{"$isoWeekYear": bson.M{"date": date, "timezone": "America/New_York"}}},
 			{"dynamicHour", bson.M{"$hour": bson.M{"date": date, "timezone": bson.M{"$cond": bson.A{
@@ -1072,6 +1080,7 @@ func TestQueryConstantProjectionErrors(t *testing.T) {
 			{"literalDollarConcat", "$_id"}, {"trimUTF8", "xä"}, {"replaceUTF8", "öä"}, {"dynamicConcat", "id=1"},
 			{"dstDayHours", int64(23)}, {"dynamicDateSubtract", true},
 			{"formattedDate", "2023-12-31"}, {"dynamicDateFallback", int32(1)},
+			{"longMask", int64(-1)}, {"nullMask", nil}, {"dynamicMask", int32(2)},
 			{"localYear", int32(2023)}, {"isoWeekYear", int64(2023)}, {"dynamicHour", int32(5)},
 		}, got)
 	})

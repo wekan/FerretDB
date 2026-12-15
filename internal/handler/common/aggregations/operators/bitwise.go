@@ -43,6 +43,12 @@ func newBitwise(name string, initial int64, combine func(int64, int64) int64) ne
 }
 
 func (o *bitwise) Process(doc *types.Document) (any, error) {
+	return o.evaluate(doc, false)
+}
+
+// Constant evaluation stops at the first null operand. Runtime evaluation
+// still checks the remaining operand types, as MongoDB's slot-based path does.
+func (o *bitwise) evaluate(doc *types.Document, folding bool) (any, error) {
 	result := o.initial
 	var long, null bool
 	for _, operand := range o.args {
@@ -51,6 +57,9 @@ func (o *bitwise) Process(doc *types.Document) (any, error) {
 			return nil, err
 		}
 		if isNullValue(value) {
+			if folding {
+				return types.Null, nil
+			}
 			null = true
 			continue
 		}

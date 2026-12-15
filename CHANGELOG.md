@@ -8,7 +8,8 @@
 
 - **Evaluate bitwise aggregation expressions.** Support `$bitAnd`, `$bitOr`,
   `$bitXor` and `$bitNot` on BSON integers and longs, including mixed widths
-  and null operands.
+  and null operands. Fold constant operands during projection and pipeline
+  optimization while preserving evaluation order.
   by @xet7. Thanks to xet7.
 
 - **Fold constant date conversions.** Optimize `$dateFromParts`,

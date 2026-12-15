@@ -178,12 +178,25 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 	// Restrict evaluation to deterministic operators whose operands have no
 	// document dependencies. Other operators still have their operands visited.
 	switch name {
+	case "$bitAnd", "$bitOr", "$bitXor":
+		if constant {
+			op, err := NewOperator(folded)
+			if err != nil {
+				return nil, false, err
+			}
+			result, err := op.(*bitwise).evaluate(types.MakeDocument(0), true)
+			if err != nil {
+				return nil, false, err
+			}
+			return constantReference(result), true, nil
+		}
 	case "$abs", "$add", "$divide", "$mod", "$multiply", "$subtract",
 		"$ceil", "$exp", "$floor", "$ln", "$log", "$log10", "$pow", "$round", "$sqrt", "$trunc",
 		"$acos", "$acosh", "$asin", "$asinh", "$atan", "$atan2", "$atanh",
 		"$cos", "$cosh", "$degreesToRadians", "$radiansToDegrees", "$sin", "$sinh", "$tan", "$tanh",
 		"$eq", "$ne", "$gt", "$gte", "$lt", "$lte", "$cmp", "$cond", "$ifNull",
 		"$binarySize", "$bsonSize", "$isArray", "$isNumber", "$size", "$type",
+		"$bitNot",
 		"$arrayElemAt", "$concatArrays", "$reverseArray", "$slice",
 		"$convert", "$toBool", "$toDate", "$toDouble", "$toInt", "$toLong", "$toObjectId", "$toString",
 		"$concat", "$ltrim", "$rtrim", "$split", "$strcasecmp",
