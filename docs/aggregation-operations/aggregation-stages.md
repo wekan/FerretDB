@@ -386,6 +386,10 @@ const stream = db.watch([
 ], { fullDocument: "updateLookup" })
 ```
 
+Collection and database watches accept `allChangesForCluster: false` explicitly.
+The `true` value requires a collectionless aggregate on `admin`. FerretDB
+does not yet provide deployment-wide streams.
+
 The database watch initializes persistent journal storage when opened.
 Collection and database watches have separate resume tokens. Database watches
 report collection drops and renames within the database. Set

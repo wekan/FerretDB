@@ -258,8 +258,14 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 			if err != nil {
 				return nil, err
 			}
+			if opts.allChangesForCluster {
+				if dbName != "admin" || collectionLevel {
+					return nil, changeStreamError(handlererrors.ErrInvalidOptions, "allChangesForCluster requires a collectionless aggregate on admin")
+				}
+				return nil, changeStreamError(handlererrors.ErrNotImplemented, "Deployment-wide change streams are not supported")
+			}
 			if strings.HasPrefix(cName, "system.") || dbName == "admin" || dbName == "local" || dbName == "config" {
-				return nil, changeStreamError(handlererrors.ErrIllegalOperation, "Change streams are unavailable on system namespaces")
+				return nil, changeStreamError(handlererrors.ErrInvalidNamespace, "Change streams are unavailable on system namespaces")
 			}
 			readCtx := connCtx
 			if maxTimeMS > 0 {

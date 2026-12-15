@@ -37,14 +37,15 @@ import (
 )
 
 type changeStreamOptions struct {
-	fullDocument       string
-	beforeChange       string
-	resumeToken        *types.Document
-	startAfter         bool
-	startAt            *types.Timestamp
-	pipeline           []aggregations.Stage
-	splitLargeEvents   bool
-	showExpandedEvents bool
+	fullDocument         string
+	beforeChange         string
+	resumeToken          *types.Document
+	startAfter           bool
+	startAt              *types.Timestamp
+	pipeline             []aggregations.Stage
+	splitLargeEvents     bool
+	showExpandedEvents   bool
+	allChangesForCluster bool
 }
 
 type changeStreamCursor struct {
@@ -113,7 +114,10 @@ func parseChangeStream(pipeline []any) (changeStreamOptions, error) {
 		case "showExpandedEvents":
 			opts.showExpandedEvents, err = common.GetRequiredParam[bool](spec, key)
 		case "allChangesForCluster":
-			return opts, changeStreamError(handlererrors.ErrNotImplemented, fmt.Sprintf("Unsupported $changeStream option %q", key))
+			opts.allChangesForCluster, err = common.GetRequiredParam[bool](spec, key)
+			if err != nil {
+				return opts, changeStreamError(handlererrors.ErrTypeMismatch, "allChangesForCluster must be a boolean")
+			}
 		default:
 			return opts, changeStreamError(handlererrors.ErrBadValue, fmt.Sprintf("Unknown $changeStream option %q", key))
 		}

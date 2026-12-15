@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Accept explicit `allChangesForCluster: false` on collection and database
+  change streams and match MongoDB error codes for invalid watch scopes.
+
 - Preserve change streams opened on absent rename destinations on SQLite and PostgreSQL.
   They receive the rename and invalidate events and can restart with `startAfter`.
 

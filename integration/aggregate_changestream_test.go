@@ -1693,3 +1693,49 @@ func TestAggregateChangeStreamRenameDropTargetExpanded(t *testing.T) {
 	require.Equal(t, targetUUID, description["dropTarget"])
 	require.Equal(t, to, next("insert")["ns"])
 }
+
+func TestAggregateChangeStreamScopeOptions(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires native change streams")
+	}
+	ctx, items := setup.Setup(t)
+	db := items.Database()
+	requireChangeStreamTopology(t, ctx, db)
+	admin := db.Client().Database("admin")
+	open := func(db *mongo.Database, target, cluster any) (*mongo.Cursor, error) {
+		t.Helper()
+		return db.RunCommandCursor(ctx, bson.D{
+			{"aggregate", target},
+			{"pipeline", mongo.Pipeline{{{"$changeStream", bson.D{{"allChangesForCluster", cluster}}}}}},
+			{"cursor", bson.D{}},
+		})
+	}
+	for _, target := range []any{items.Name(), int32(1)} {
+		cursor, err := open(db, target, false)
+		require.NoError(t, err)
+		require.NotZero(t, cursor.ID())
+		require.NoError(t, cursor.Close(ctx))
+
+		_, err = open(db, target, true)
+		var commandErr mongo.CommandError
+		require.ErrorAs(t, err, &commandErr)
+		require.EqualValues(t, 72, commandErr.Code)
+	}
+	for _, tc := range []struct {
+		db      *mongo.Database
+		target  any
+		cluster any
+		code    int32
+	}{
+		{admin, items.Name(), true, 72},
+		{admin, int32(1), false, 73},
+		{db, "system.views", false, 73},
+		{db, items.Name(), "false", 14},
+	} {
+		_, err := open(tc.db, tc.target, tc.cluster)
+		var commandErr mongo.CommandError
+		require.ErrorAs(t, err, &commandErr)
+		require.Equal(t, tc.code, commandErr.Code, "%v", err)
+	}
+}
