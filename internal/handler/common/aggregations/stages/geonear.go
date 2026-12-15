@@ -201,15 +201,29 @@ func BindGeoNearIndexes(ctx context.Context, pipeline []aggregations.Stage, coll
 			}
 		case *Lookup:
 			s.inherited = vars
-			if len(s.pipeline) > 0 && s.pipeline[0].(*types.Document).Has("$geoNear") {
-				indexes, err := list(ctx, s.From())
-				if err != nil {
-					return err
-				}
-				s.geoIndexes = indexes
+			if err := s.bindGeoNearIndexes(ctx, list); err != nil {
+				return err
 			}
 		case *UnionWith:
 			if err := BindGeoNearIndexes(ctx, s.pipeline, s.Coll(), vars, list); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (l *Lookup) bindGeoNearIndexes(ctx context.Context, list func(context.Context, string) ([]backends.IndexInfo, error)) error {
+	if len(l.pipeline) > 0 && l.pipeline[0].(*types.Document).Has("$geoNear") {
+		indexes, err := list(ctx, l.From())
+		if err != nil {
+			return err
+		}
+		l.geoIndexes = indexes
+	}
+	for _, child := range l.nested {
+		if child != nil {
+			if err := child.bindGeoNearIndexes(ctx, list); err != nil {
 				return err
 			}
 		}
@@ -453,11 +467,9 @@ func BindForeignDocuments(ctx context.Context, pipeline []aggregations.Stage, fe
 	for _, stage := range pipeline {
 		switch s := stage.(type) {
 		case *Lookup:
-			docs, err := fetch(ctx, s.From())
-			if err != nil {
+			if err := s.bindForeignDocuments(ctx, fetch); err != nil {
 				return err
 			}
-			s.SetFromDocuments(docs)
 		case *UnionWith:
 			docs, err := fetch(ctx, s.Coll())
 			if err != nil {
@@ -465,6 +477,22 @@ func BindForeignDocuments(ctx context.Context, pipeline []aggregations.Stage, fe
 			}
 			s.SetFromDocuments(docs)
 			if err = BindForeignDocuments(ctx, s.pipeline, fetch); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (l *Lookup) bindForeignDocuments(ctx context.Context, fetch func(context.Context, string) ([]*types.Document, error)) error {
+	docs, err := fetch(ctx, l.From())
+	if err != nil {
+		return err
+	}
+	l.SetFromDocuments(docs)
+	for _, child := range l.nested {
+		if child != nil {
+			if err := child.bindForeignDocuments(ctx, fetch); err != nil {
 				return err
 			}
 		}

@@ -275,7 +275,15 @@ and `$shift` output expressions. A `$shift` default must be constant. For exampl
 named `required` can supply a fill value in
 `{ $fill: { output: { requested: { value: "$$required" } } } }`.
 
-Nested foreign collection stages and collectionless pipelines remain pending.
+A nested `$lookup` can read its own foreign collection and use variables
+from its enclosing lookup. Inner `let` declarations can add variables or
+shadow inherited names for the inner pipeline. For example, an outer lookup
+can bind `required: "$quantity"`, then a nested lookup on a stock collection
+can use `$match: { $expr: { $gte: ["$available", "$$required"] } }`.
+Nested lookups also support the same first-stage `$geoNear` syntax.
+
+Collectionless pipelines and other nested foreign collection stages
+remain pending.
 FerretDB loads the foreign collection into memory and runs the pipeline
 for each outer document.
 

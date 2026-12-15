@@ -6,6 +6,10 @@
 
 ### New Features 🎉
 
+- **Nest `$lookup` stages in foreign pipelines.** Inherit enclosing variables
+  and bind each nested stage to its own foreign documents and geospatial indexes.
+  by @xet7. Thanks to xet7.
+
 - **Bind outer values in `$fill` and `$setWindowFields`.** Use correlated
   `$lookup` variables in partition, fill value, and window output expressions.
   by @xet7. Thanks to xet7.

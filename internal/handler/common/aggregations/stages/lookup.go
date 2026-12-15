@@ -36,6 +36,7 @@ type Lookup struct {
 	as           string
 	equality     bool
 	pipeline     []any
+	nested       []*Lookup
 	bindings     *types.Document
 	inherited    *types.Document
 	geoIndexes   []backends.IndexInfo
@@ -153,7 +154,7 @@ func (l *Lookup) Process(ctx context.Context, iter types.DocumentsIterator, clos
 				}
 
 				if valuesMatch(localValue, foreignValue) {
-					matched.Append(fromDoc)
+					matched.Append(fromDoc.DeepCopy())
 				}
 			}
 		}

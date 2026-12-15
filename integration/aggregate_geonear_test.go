@@ -477,6 +477,15 @@ func TestAggregateGeoNearCorrelatedLookup(t *testing.T) {
 		{{"$match": bson.M{"_id": "missing"}}, {"$unionWith": bson.M{
 			"coll": origins.Name(), "pipeline": bson.A{lookup, bson.M{"$sort": bson.M{"_id": 1}}},
 		}}},
+		{
+			{"$lookup": bson.M{
+				"from": origins.Name(), "as": "wrapper", "let": bson.M{"outerID": "$_id"},
+				"pipeline": bson.A{bson.M{"$match": bson.M{"$expr": bson.M{"$eq": bson.A{"$_id", "$$outerID"}}}}, lookup},
+			}},
+			{"$unwind": "$wrapper"},
+			{"$replaceWith": "$wrapper"},
+			{"$sort": bson.M{"_id": 1}},
+		},
 	} {
 		cursor, err := origins.Aggregate(ctx, pipeline, opts)
 		require.NoError(t, err)

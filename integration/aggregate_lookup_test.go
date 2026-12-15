@@ -297,3 +297,73 @@ func TestAggregateLookupPipelineExpressions(t *testing.T) {
 	})
 
 }
+
+func TestAggregateNestedLookup(t *testing.T) {
+	t.Parallel()
+	ctx, orders := setup.Setup(t)
+	stores := orders.Database().Collection(orders.Name() + "_stores")
+	stock := orders.Database().Collection(orders.Name() + "_stock")
+	t.Cleanup(func() {
+		_ = stores.Drop(ctx)
+		_ = stock.Drop(ctx)
+	})
+
+	_, err := orders.InsertMany(ctx, []any{
+		bson.M{"_id": "large", "quantity": 8},
+		bson.M{"_id": "small", "quantity": 3},
+	})
+	require.NoError(t, err)
+	_, err = stores.InsertOne(ctx, bson.M{"_id": "store", "offset": 1})
+	require.NoError(t, err)
+	_, err = stock.InsertMany(ctx, []any{
+		bson.M{"_id": "a", "available": 5, "store": "store"},
+		bson.M{"_id": "b", "available": 20, "store": "elsewhere"},
+	})
+	require.NoError(t, err)
+
+	pipeline := bson.A{
+		bson.M{"$sort": bson.M{"_id": 1}},
+		bson.M{"$lookup": bson.M{
+			"from": stores.Name(), "as": "stores", "let": bson.M{"quantity": "$quantity"},
+			"pipeline": bson.A{
+				bson.M{"$lookup": bson.M{
+					"from": stock.Name(), "as": "stock", "localField": "_id", "foreignField": "store",
+					"let": bson.M{"needed": "$$quantity", "quantity": "$offset"},
+					"pipeline": bson.A{
+						bson.M{"$match": bson.M{"$expr": bson.M{"$gte": bson.A{"$available", bson.M{"$add": bson.A{"$$needed", "$$quantity"}}}}}},
+						bson.M{"$lookup": bson.M{"from": stores.Name(), "as": "details", "localField": "store", "foreignField": "_id"}},
+						bson.M{"$project": bson.M{"_id": 1, "available": 1, "details": 1}},
+					},
+				}},
+				bson.M{"$project": bson.M{"stock": 1, "offset": 1, "requested": "$$quantity"}},
+			},
+		}},
+	}
+	cursor, err := orders.Aggregate(ctx, pipeline)
+	require.NoError(t, err)
+	var rows []struct {
+		ID     string `bson:"_id"`
+		Stores []struct {
+			Requested int32
+			Stock     []struct {
+				ID      string `bson:"_id"`
+				Details []struct {
+					ID string `bson:"_id"`
+				}
+			}
+		}
+	}
+	require.NoError(t, cursor.All(ctx, &rows))
+	require.Len(t, rows, 2)
+	require.Equal(t, "large", rows[0].ID)
+	require.Len(t, rows[0].Stores, 1)
+	require.EqualValues(t, 8, rows[0].Stores[0].Requested)
+	require.Empty(t, rows[0].Stores[0].Stock)
+	require.Equal(t, "small", rows[1].ID)
+	require.Len(t, rows[1].Stores, 1)
+	require.EqualValues(t, 3, rows[1].Stores[0].Requested)
+	require.Len(t, rows[1].Stores[0].Stock, 1)
+	require.Equal(t, "a", rows[1].Stores[0].Stock[0].ID)
+	require.Len(t, rows[1].Stores[0].Stock[0].Details, 1)
+	require.Equal(t, "store", rows[1].Stores[0].Stock[0].Details[0].ID)
+}

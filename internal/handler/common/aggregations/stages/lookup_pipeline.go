@@ -19,6 +19,7 @@ import (
 	"fmt"
 
 	"github.com/FerretDB/FerretDB/internal/handler/common"
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -43,6 +44,7 @@ func newPipelineLookup(spec *types.Document, from string) (*Lookup, error) {
 		return nil, err
 	}
 	pipeline := make([]any, raw.Len())
+	nested := make([]*Lookup, raw.Len())
 	for i := range pipeline {
 		value := must.NotFail(raw.Get(i))
 		stage, ok := value.(*types.Document)
@@ -58,6 +60,12 @@ func newPipelineLookup(spec *types.Document, from string) (*Lookup, error) {
 			if _, err := common.GetRequiredParam[*types.Document](stage, "$geoNear"); err != nil {
 				return nil, err
 			}
+		case "$lookup":
+			child, err := newLookup(stage)
+			if err != nil {
+				return nil, err
+			}
+			nested[i] = child.(*Lookup)
 		case "$match", "$limit", "$skip", "$sort", "$project", "$addFields", "$set", "$unset", "$group", "$count",
 			"$unwind", "$replaceRoot", "$replaceWith", "$sample", "$sortByCount", "$fill", "$densify", "$setWindowFields":
 		default:
@@ -82,7 +90,7 @@ func newPipelineLookup(spec *types.Document, from string) (*Lookup, error) {
 		return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue,
 			"$lookup requires a valid as field path", "$lookup (stage)")
 	}
-	lookup := &Lookup{from: from, outputPath: path, pipeline: pipeline, bindings: bindings}
+	lookup := &Lookup{from: from, outputPath: path, pipeline: pipeline, nested: nested, bindings: bindings}
 	if spec.Has("localField") || spec.Has("foreignField") {
 		lookup.localField, err = getRequiredStringField(spec, "localField")
 		if err != nil {
@@ -158,14 +166,23 @@ func (l *Lookup) runLookupPipeline(ctx context.Context, doc *types.Document) ([]
 	var iter types.DocumentsIterator = iterator.Values(iterator.ForSlice(docs))
 	closer.Add(iter)
 
-	for _, value := range pipeline {
-		spec, err := bindLookupStage(value.(*types.Document), vars)
-		if err != nil {
-			return nil, err
-		}
-		stage, err := NewStage(spec)
-		if err != nil {
-			return nil, err
+	for i, value := range pipeline {
+		var stage aggregations.Stage
+		if child := l.nested[i]; child != nil {
+			// Each row gets its own variable scope and shares the prepared,
+			// read-only foreign collection snapshot and index metadata.
+			scoped := *child
+			scoped.inherited = vars
+			stage = &scoped
+		} else {
+			spec, err := bindLookupStage(value.(*types.Document), vars)
+			if err != nil {
+				return nil, err
+			}
+			stage, err = NewStage(spec)
+			if err != nil {
+				return nil, err
+			}
 		}
 		if geo, ok := stage.(*geoNear); ok {
 			if err := geo.selectIndex(l.geoIndexes); err != nil {
