@@ -82,6 +82,13 @@ func hashedPrefixWhere(p *metadata.Placeholder, field string, values []any) (str
 				return "", nil
 			}
 		case bool, types.ObjectID:
+		case int32, int64, float64:
+			var ok bool
+			args, ok = backends.AppendNumericEqualityJSON(args, value)
+			if !ok {
+				return "", nil
+			}
+			continue
 		case types.NullType:
 			null = true
 			continue

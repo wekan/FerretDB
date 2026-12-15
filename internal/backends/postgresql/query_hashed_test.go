@@ -64,31 +64,45 @@ func TestPostgreSQLHashedSearchPlan(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, meta.Indexes, 2)
 
-	var p metadata.Placeholder
-	filter := must.NotFail(types.NewDocument("tenant", "org", "value", 7.9))
-	condition, args, fields := hashedWhere(&p, schema, meta.Indexes, filter)
-	require.Equal(t, []string{"tenant", "value"}, fields)
-	require.Equal(t, []any{`"org"`, int64(9174449368162552349)}, args)
-	require.Equal(t, "$3", p.Next())
-
 	// The sample is deliberately small. Disable sequential scans so EXPLAIN
 	// proves the planner can match both parts of the stored expression index.
 	_, err = sql.Exec(ctx, "SET enable_seqscan = off")
 	require.NoError(t, err)
-	rows, err := sql.Query(ctx, fmt.Sprintf("EXPLAIN SELECT %s FROM %s WHERE %s",
-		metadata.DefaultColumn, pgx.Identifier{schema, meta.TableName}.Sanitize(), condition), args...)
-	require.NoError(t, err)
-	defer rows.Close()
-	var plan []string
-	for rows.Next() {
-		var line string
-		require.NoError(t, rows.Scan(&line))
-		plan = append(plan, line)
+
+	for _, tc := range []struct {
+		name   string
+		prefix any
+		args   []any
+	}{
+		{"String", "org", []any{`"org"`, int64(9174449368162552349)}},
+		{"Numeric", int64(9223372036854774784), []any{"9223372036854774784", "9223372036854775000", int64(9174449368162552349)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var p metadata.Placeholder
+			filter := must.NotFail(types.NewDocument("tenant", tc.prefix, "value", 7.9))
+			condition, args, fields := hashedWhere(&p, schema, meta.Indexes, filter)
+			require.Equal(t, []string{"tenant", "value"}, fields)
+			require.Equal(t, tc.args, args)
+			require.Equal(t, fmt.Sprintf("$%d", len(args)+1), p.Next())
+
+			rows, err := sql.Query(ctx, fmt.Sprintf("EXPLAIN SELECT %s FROM %s WHERE %s",
+				metadata.DefaultColumn, pgx.Identifier{schema, meta.TableName}.Sanitize(), condition), args...)
+			require.NoError(t, err)
+			defer rows.Close()
+			var plan []string
+			var indexCondition string
+			for rows.Next() {
+				var line string
+				require.NoError(t, rows.Scan(&line))
+				plan = append(plan, line)
+				if _, condition, ok := strings.Cut(line, "Index Cond:"); ok {
+					indexCondition = condition
+				}
+			}
+			require.NoError(t, rows.Err())
+			require.Contains(t, strings.Join(plan, "\n"), meta.Indexes[1].PgIndex)
+			require.Contains(t, indexCondition, "tenant")
+			require.Contains(t, indexCondition, "_ferretdb_hashed_key")
+		})
 	}
-	require.NoError(t, rows.Err())
-	planText := strings.Join(plan, "\n")
-	require.Contains(t, planText, meta.Indexes[1].PgIndex)
-	require.Contains(t, planText, "Index Cond:")
-	require.Contains(t, planText, "tenant")
-	require.Contains(t, planText, "_ferretdb_hashed_key")
 }

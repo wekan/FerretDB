@@ -15,7 +15,6 @@
 package sqlite
 
 import (
-	"math"
 	"strings"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
@@ -93,20 +92,13 @@ func hashedPrefixCondition(filter *types.Document, field string) (string, []any)
 				return "", nil
 			}
 		case types.ObjectID, bool:
-		case int32:
-			args = appendNumericPrefix(args, int64(v), float64(v))
-			continue
-		case int64:
-			args = appendNumericPrefix(args, v, float64(v))
-			continue
-		case float64:
-			if math.IsNaN(v) || math.IsInf(v, 0) {
+		case int32, int64, float64:
+			var ok bool
+			args, ok = backends.AppendNumericEqualityJSON(args, value)
+			if !ok {
 				return "", nil
 			}
-			if v >= -0x1p63 && v < 0x1p63 && math.Trunc(v) == v {
-				args = appendNumericPrefix(args, int64(v), v)
-				continue
-			}
+			continue
 		case types.NullType:
 			hasNull = true
 			continue
@@ -126,21 +118,4 @@ func hashedPrefixCondition(filter *types.Document, field string) (string, []any)
 
 	args = append(args, marshalPushdownValue(types.Null))
 	return "(" + hashedLookupCondition(expr, len(args)) + " OR " + expr + " IS NULL)", args
-}
-
-// A BSON integer and double can compare equal but serialize differently,
-// especially near the int64 limits. Preserve both spellings when conversion
-// is exact, and include negative zero for zero-valued filters.
-func appendNumericPrefix(args []any, integer int64, floating float64) []any {
-	encoded := marshalPushdownValue(integer)
-	args = append(args, encoded)
-	if integer == 0 {
-		return append(args, "-0")
-	}
-	if floating < 0x1p63 && int64(floating) == integer {
-		if alternate := marshalPushdownValue(floating); alternate != encoded {
-			args = append(args, alternate)
-		}
-	}
-	return args
 }

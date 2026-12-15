@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/FerretDB/FerretDB/internal/bson"
+	"github.com/FerretDB/FerretDB/internal/handler/sjson"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/must"
 )
@@ -73,4 +74,40 @@ func ScalarEqualityHash(value any) (int64, bool) {
 	}
 	hash, err := bson.HashedIndexKey(value)
 	return hash, err == nil
+}
+
+// AppendNumericEqualityJSON appends all SJSON spellings for a finite BSON
+// number. Equal integers and doubles can have different encodings, especially
+// near the int64 limits. Both signed zero spellings are included.
+func AppendNumericEqualityJSON(args []any, value any) ([]any, bool) {
+	var integer int64
+	var floating float64
+	switch v := value.(type) {
+	case int32:
+		integer, floating = int64(v), float64(v)
+	case int64:
+		integer, floating = v, float64(v)
+	case float64:
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return args, false
+		}
+		if v < -0x1p63 || v >= 0x1p63 || math.Trunc(v) != v {
+			return append(args, string(must.NotFail(sjson.MarshalSingleValue(v)))), true
+		}
+		integer, floating = int64(v), v
+	default:
+		return args, false
+	}
+
+	encoded := string(must.NotFail(sjson.MarshalSingleValue(integer)))
+	args = append(args, encoded)
+	if integer == 0 {
+		return append(args, "-0"), true
+	}
+	if floating < 0x1p63 && int64(floating) == integer {
+		if alternate := string(must.NotFail(sjson.MarshalSingleValue(floating))); alternate != encoded {
+			args = append(args, alternate)
+		}
+	}
+	return args, true
 }

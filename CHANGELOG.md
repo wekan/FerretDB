@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Use finite numeric prefixes in compound PostgreSQL hashed lookups.**
+  Preserve equality across BSON integers and doubles that have different
+  JSON encodings.
+  by @xet7. Thanks to xet7.
+
 - **Use PostgreSQL hashed indexes for scalar equality.** Push eligible
   equality and small `$in` filters to native single-field and compound
   indexes, then recheck BSON values to discard hash collisions.
