@@ -83,7 +83,7 @@ func newAvg(args ...any) (Accumulator, error) {
 
 // Accumulate implements Accumulator interface.
 func (a *avg) Accumulate(iter types.DocumentsIterator) (any, error) {
-	var numbers []any
+	var total aggregations.NumericTotal
 
 	for {
 		_, doc, err := iter.Next()
@@ -113,35 +113,9 @@ func (a *avg) Accumulate(iter types.DocumentsIterator) (any, error) {
 			continue
 		}
 
-		switch value.(type) {
-		case float64, int32, int64:
-			numbers = append(numbers, value)
-		default:
-			// Not a number: takes no part, as in MongoDB.
-		}
+		total.Add(value)
 	}
-
-	if len(numbers) == 0 {
-		return types.Null, nil
-	}
-
-	sum := aggregations.SumNumbers(numbers...)
-
-	var total float64
-
-	switch sum := sum.(type) {
-	case float64:
-		total = sum
-	case int32:
-		total = float64(sum)
-	case int64:
-		total = float64(sum)
-	default:
-		return types.Null, nil
-	}
-
-	// The average of integers is a double in MongoDB, always.
-	return total / float64(len(numbers)), nil
+	return total.Average(), nil
 }
 
 // check interfaces

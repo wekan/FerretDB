@@ -6,6 +6,13 @@
 
 ### Fixed
 
+- **Preserve mixed numeric precision in `$sum` and `$avg`.** Expressions,
+  groups, and windows use compensated floating-point totals to retain
+  small contributions during cancellation. Integer sums preserve BSON
+  result types and widen as needed. Group accumulators stream their
+  inputs, and `$sum` traverses an array returned by a single expression.
+  by @xet7. Thanks to xet7.
+
 - **Match MongoDB 8.0 subtraction, multiplication, and remainder.**
   Promote overflowing integer arithmetic to double, return one for an
   empty `$multiply`, and report MongoDB's `$mod` type error code.

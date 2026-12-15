@@ -547,3 +547,88 @@ func TestAggregateAddDateAndNumericPromotion(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateCompensatedNumericTotals(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	values := bson.A{1e16, 1, -1e16, int64(9007199254740993), -9007199254740992.0, "ignored", bson.A{100}}
+	for i, value := range values {
+		_, err := collection.InsertOne(ctx, bson.D{{"_id", i}, {"value", value}})
+		require.NoError(t, err)
+	}
+
+	for _, tc := range []struct {
+		name     string
+		pipeline bson.A
+	}{
+		{"group", bson.A{
+			bson.D{{"$sort", bson.D{{"_id", 1}}}},
+			bson.D{{"$group", bson.D{{"_id", nil}, {"sum", bson.D{{"$sum", "$value"}}}, {"avg", bson.D{{"$avg", "$value"}}}}}},
+			bson.D{{"$project", bson.D{{"_id", false}}}},
+		}},
+		{"project", bson.A{
+			bson.D{{"$match", bson.D{{"_id", 0}}}},
+			bson.D{{"$project", bson.D{
+				{"_id", false},
+				{"sum", bson.D{{"$sum", bson.D{{"$literal", values}}}}},
+				{"avg", bson.D{{"$avg", bson.D{{"$literal", values}}}}},
+			}}},
+		}},
+		{"window", bson.A{
+			bson.D{{"$setWindowFields", bson.D{
+				{"sortBy", bson.D{{"_id", 1}}},
+				{"output", bson.D{
+					{"sum", bson.D{{"$sum", "$value"}, {"window", bson.D{{"documents", bson.A{"unbounded", "current"}}}}}},
+					{"avg", bson.D{{"$avg", "$value"}, {"window", bson.D{{"documents", bson.A{"unbounded", "current"}}}}}},
+				}},
+			}}},
+			bson.D{{"$match", bson.D{{"_id", len(values) - 1}}}},
+			bson.D{{"$project", bson.D{{"_id", false}, {"sum", true}, {"avg", true}}}},
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cursor, err := collection.Aggregate(ctx, tc.pipeline)
+			require.NoError(t, err)
+			var rows []bson.M
+			require.NoError(t, cursor.All(ctx, &rows))
+			require.Equal(t, []bson.M{{"sum": float64(2), "avg": 0.4}}, rows)
+		})
+	}
+	t.Run("constantDouble", func(t *testing.T) {
+		cursor, err := collection.Aggregate(ctx, bson.A{
+			bson.D{{"$group", bson.D{{"_id", nil}, {"sum", bson.D{{"$sum", 0.1}}}}}},
+			bson.D{{"$project", bson.D{{"_id", false}}}},
+		})
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cursor.All(ctx, &rows))
+		require.Equal(t, []bson.M{{"sum": 0.7000000000000001}}, rows)
+	})
+
+	t.Run("nonfinite", func(t *testing.T) {
+		cursor, err := collection.Aggregate(ctx, bson.A{
+			bson.D{{"$match", bson.D{{"_id", 0}}}},
+			bson.D{{"$project", bson.D{
+				{"_id", false},
+				{"oneInfinity", bson.D{{"$sum", bson.A{1.0, math.Inf(1), 2}}}},
+				{"oppositeInfinities", bson.D{{"$avg", bson.A{math.Inf(1), math.Inf(-1)}}}},
+				{"withNaN", bson.D{{"$sum", bson.A{1, math.NaN()}}}},
+				{"integerExact", bson.D{{"$sum", bson.A{int64(math.MaxInt64), int64(-1)}}}},
+				{"integerOverflow", bson.D{{"$sum", bson.A{int64(math.MaxInt64), 1}}}},
+				{"emptyAverage", bson.D{{"$avg", bson.A{"ignored", nil}}}},
+			}}},
+		})
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cursor.All(ctx, &rows))
+		require.Len(t, rows, 1)
+		require.Equal(t, math.Inf(1), rows[0]["oneInfinity"])
+		require.True(t, math.IsNaN(rows[0]["oppositeInfinities"].(float64)))
+		require.True(t, math.IsNaN(rows[0]["withNaN"].(float64)))
+		require.Equal(t, int64(math.MaxInt64-1), rows[0]["integerExact"])
+		require.Equal(t, float64(1<<63), rows[0]["integerOverflow"])
+		require.Contains(t, rows[0], "emptyAverage")
+		require.Nil(t, rows[0]["emptyAverage"])
+	})
+
+}

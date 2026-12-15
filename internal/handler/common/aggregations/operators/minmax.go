@@ -46,6 +46,11 @@ func newMin(args ...any) (Operator, error) {
 	return newNumericSummary("$min")(args...)
 }
 
+// newSum returns `$sum` expression operator.
+func newSum(args ...any) (Operator, error) {
+	return newNumericSummary("$sum")(args...)
+}
+
 // newAvg returns `$avg` expression operator.
 func newAvg(args ...any) (Operator, error) {
 	return newNumericSummary("$avg")(args...)
@@ -105,7 +110,9 @@ func (o *numericSummary) Process(doc *types.Document) (any, error) {
 
 	switch o.name {
 	case "$avg":
-		return avg(values), nil
+		return aggregations.AverageNumbers(values), nil
+	case "$sum":
+		return aggregations.SumNumbers(values...), nil
 	case "$stdDevPop", "$stdDevSamp":
 		var deviation aggregations.StandardDeviation
 		for _, value := range values {
@@ -152,29 +159,6 @@ func minMax(name string, values []any) any {
 	}
 
 	return best
-}
-
-// avg returns the average of the numeric values, ignoring non-numeric, null and
-// missing values. It returns Null when there are no numeric values.
-func avg(values []any) any {
-	var sum float64
-
-	count := 0
-
-	for _, v := range values {
-		if !numberValue(v) {
-			continue
-		}
-
-		sum += toFloat64(v)
-		count++
-	}
-
-	if count == 0 {
-		return types.Null
-	}
-
-	return sum / float64(count)
 }
 
 // check interfaces

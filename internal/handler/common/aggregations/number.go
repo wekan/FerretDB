@@ -17,55 +17,102 @@ package aggregations
 import (
 	"math"
 	"math/big"
+
+	"github.com/FerretDB/FerretDB/internal/types"
 )
 
-// SumNumbers accumulate numbers and returns the result of summation.
-// The result has the same type as the input, except when the result
-// cannot be presented accurately. Then int32 is converted to int64,
-// and int64 is converted to float64. It ignores non-number values.
-// For empty `vs`, it returns int32(0).
-// This should only be used for aggregation, aggregation does not return
-// error on overflow.
-func SumNumbers(vs ...any) any {
-	// use big.Int to accumulate values larger than math.MaxInt64.
-	intSum := big.NewInt(0)
+// NumericTotal accumulates BSON numbers for $sum and $avg.
+// Its zero value is an empty total.
+type NumericTotal struct {
+	integers  big.Int
+	hasLong   bool
+	hasDouble bool
+	count     int
+	high, low float64
+	ordinary  float64
+}
 
-	// handle accumulation of doubles close to max precision.
-	// TODO https://github.com/FerretDB/FerretDB/issues/2300
-	var floatSum float64
-
-	var hasFloat64, hasInt64 bool
-
-	for _, v := range vs {
-		switch v := v.(type) {
-		case float64:
-			hasFloat64 = true
-
-			floatSum = floatSum + v
-		case int32:
-			intSum.Add(intSum, big.NewInt(int64(v)))
-		case int64:
-			hasInt64 = true
-
-			intSum.Add(intSum, big.NewInt(v))
-		default:
-			// ignore non-number
+// Add includes a numeric BSON operand. Other BSON values are ignored.
+func (t *NumericTotal) Add(value any) {
+	switch n := value.(type) {
+	case int32:
+		if !t.hasDouble {
+			t.integers.Add(&t.integers, big.NewInt(int64(n)))
 		}
+		t.addDouble(float64(n))
+	case int64:
+		t.hasLong = true
+		if !t.hasDouble {
+			t.integers.Add(&t.integers, big.NewInt(n))
+		}
+		// Split a long into two exactly representable doubles.
+		const part = int64(1) << 32
+		high := n / part * part
+		t.addDouble(float64(n - high))
+		t.addDouble(float64(high))
+	case float64:
+		t.hasDouble = true
+		t.addDouble(n)
+	default:
+		return
 	}
+	t.count++
+}
 
-	if hasFloat64 || !intSum.IsInt64() {
-		// ignore accuracy because there is no rounding from int64.
-		intAsFloat, _ := new(big.Float).SetInt(intSum).Float64()
+// addDouble maintains a rounded sum and its residual with Fast2Sum and 2Sum.
+func (t *NumericTotal) addDouble(x float64) {
+	t.ordinary += x
+	y := x + t.low
+	residual := t.low - (y - x)
+	sum := t.high + y
+	shift := sum - t.high
+	t.low = residual + ((t.high - (sum - shift)) + (y - shift))
+	t.high = sum
+}
 
-		return intAsFloat + floatSum
+func (t *NumericTotal) doubleSum() float64 {
+	// Compensation is undefined for nonfinite intermediates, including
+	// positive and negative infinity. Ordinary addition supplies their result.
+	if math.IsNaN(t.high) {
+		return t.ordinary
 	}
+	return t.high
+}
 
-	integer := intSum.Int64()
-
-	if !hasInt64 && integer <= math.MaxInt32 && integer >= math.MinInt32 {
-		// convert to int32 if input has no int64 and can be represented in int32.
-		return int32(integer)
+// Sum returns the sum in the narrowest BSON type allowed by its numeric inputs.
+func (t *NumericTotal) Sum() any {
+	if t.hasDouble || !t.integers.IsInt64() {
+		return t.doubleSum()
 	}
+	value := t.integers.Int64()
+	if !t.hasLong && value >= math.MinInt32 && value <= math.MaxInt32 {
+		return int32(value)
+	}
+	return value
+}
 
-	return integer
+// Average returns a double, or BSON null when no numeric input was seen.
+func (t *NumericTotal) Average() any {
+	if t.count == 0 {
+		return types.Null
+	}
+	return t.doubleSum() / float64(t.count)
+}
+
+// SumNumbers sums numeric values and ignores other BSON values.
+func SumNumbers(values ...any) any {
+	var total NumericTotal
+	for _, v := range values {
+		total.Add(v)
+	}
+	return total.Sum()
+}
+
+// AverageNumbers averages numeric values and ignores other BSON values.
+func AverageNumbers(values []any) any {
+	var total NumericTotal
+	for _, v := range values {
+		total.Add(v)
+	}
+	return total.Average()
 }

@@ -978,7 +978,7 @@ func computeWindowValue(op string, input any, windowDocs []*types.Document) any 
 		return aggregations.SumNumbers(values...)
 
 	case "$avg":
-		return avgValues(values)
+		return aggregations.AverageNumbers(values)
 
 	case "$min":
 		return minMaxValues(values, true)
@@ -1009,29 +1009,6 @@ func collectOperandValues(input any, windowDocs []*types.Document) []any {
 	}
 
 	return values
-}
-
-// avgValues returns the average of the numeric values, or null if there are none.
-func avgValues(values []any) any {
-	var sum float64
-
-	var count int
-
-	for _, v := range values {
-		f, ok := toFloat64(v)
-		if !ok {
-			continue
-		}
-
-		sum += f
-		count++
-	}
-
-	if count == 0 {
-		return types.Null
-	}
-
-	return sum / float64(count)
 }
 
 // minMaxValues returns the minimum or maximum value, or null if there are none.

@@ -84,7 +84,7 @@ func newSum(args ...any) (Accumulator, error) {
 
 // Accumulate implements Accumulator interface.
 func (s *sum) Accumulate(iter types.DocumentsIterator) (any, error) {
-	var numbers []any
+	var total aggregations.NumericTotal
 
 	for {
 		_, doc, err := iter.Next()
@@ -104,7 +104,7 @@ func (s *sum) Accumulate(iter types.DocumentsIterator) (any, error) {
 				return nil, err
 			}
 
-			numbers = append(numbers, v)
+			total.Add(v)
 
 			continue
 
@@ -113,7 +113,7 @@ func (s *sum) Accumulate(iter types.DocumentsIterator) (any, error) {
 
 			// sum fields that exist
 			if err == nil {
-				numbers = append(numbers, value)
+				total.Add(value)
 			}
 
 			continue
@@ -124,14 +124,14 @@ func (s *sum) Accumulate(iter types.DocumentsIterator) (any, error) {
 			// For number types, the result is equivalent of iterator len*number,
 			// with conversion handled upon overflow of int32 and int64.
 			// For example, { $sum: 1 } is equivalent of { $count: { } }.
-			numbers = append(numbers, number)
+			total.Add(number)
 		default:
 			// $sum returns 0 on non-existent and non-numeric field.
 			return int32(0), nil
 		}
 	}
 
-	return aggregations.SumNumbers(numbers...), nil
+	return total.Sum(), nil
 }
 
 // check interfaces

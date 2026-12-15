@@ -430,7 +430,7 @@ before any document matches.
 | `$atan`                   | ✅     | Supported |
 | `$atan2`                  | ✅     | Computes the quadrant-aware arctangent of two numeric operands, supplied as y then x. |
 | `$atanh`                  | ✅     | Computes the inverse hyperbolic tangent for inputs from -1 through 1. The endpoints return signed infinities. |
-| `$avg`                    | ✅     | Supported |
+| `$avg`                    | ✅     | Averages numeric values with compensated summation and returns null when none are numeric. |
 | `$binarySize`             | ✅     | Supported |
 | `$bottom`                 | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1467) |
 | `$bottomN`                | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1467) |
@@ -559,8 +559,8 @@ before any document matches.
 | `$substrCP`               | ✅     | Coerces supported inputs to strings. Start and length must be nonnegative integral 32-bit values. Preserves input bytes and checks the code-point boundaries it traverses. |
 | `$subtract` (arithmetic)  | ✅     | Subtracts the second number from the first. Integer overflow promotes the result to double. |
 | `$subtract` (date)        | ✅     | Subtracts two dates to return an int64 millisecond difference, which wraps if out of range. Subtracting a rounded millisecond offset returns a date or raises an overflow error. |
-| `$sum` (accumulator)      | ✅️    |                                                           |
-| `$sum` (operator)         | ✅️    |                                                           |
+| `$sum` (accumulator)      | ✅     | Sums numeric operands with compensation for double inputs. Nonnumeric operands, including arrays, are ignored. |
+| `$sum` (operator)         | ✅     | Sums numeric operands with compensation for double inputs. A single operand that evaluates to an array contributes its numeric elements. |
 | `$switch`                 | ✅     | Supported |
 | `$tan`                    | ✅     | Computes tangent in radians. Infinite arguments raise a domain error. |
 | `$tanh`                   | ✅     | Supported |
