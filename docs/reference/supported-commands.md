@@ -606,8 +606,10 @@ required index keys.
 
 MySQL supports creating, listing, maintaining, and dropping single-field
 and compound hashed indexes. Inserts and updates maintain hash keys in the
-document transaction. Equality queries still use ordinary planning.
-This lifecycle is verified on MySQL 8.4.
+document transaction. Eligible scalar equality and small `$in` filters use
+the hash column. Compound lookups can use preceding ObjectID, boolean, null,
+or strings with a stable generated-column representation. The BSON filter
+checks candidates for collisions. Verified on MySQL 8.4.
 
 The shared SQL catalog used by DuckDB, Turso, libSQL, Oracle, SQL Server,
 Firebird, and SAP HANA SQL also stores single-field and compound hashed

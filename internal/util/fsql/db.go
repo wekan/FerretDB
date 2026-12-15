@@ -154,18 +154,23 @@ func (db *DB) ExecContext(ctx context.Context, query string, args ...any) (sql.R
 	return res, err
 }
 
+// BeginTransaction starts a transaction the caller must commit or roll back.
+func (db *DB) BeginTransaction(ctx context.Context) (*Tx, error) {
+	sqlTx, err := db.sqlDB.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, lazyerrors.Error(err)
+	}
+	return wrapTx(sqlTx, db.l), nil
+}
+
 // InTransaction wraps the given function f in a transaction.
 //
 // If f returns an error or context is canceled, the transaction is rolled back.
 func (db *DB) InTransaction(ctx context.Context, f func(*Tx) error) (err error) {
-	var sqlTx *sql.Tx
-
-	if sqlTx, err = db.sqlDB.BeginTx(ctx, nil); err != nil {
-		err = lazyerrors.Error(err)
-		return
+	tx, err := db.BeginTransaction(ctx)
+	if err != nil {
+		return err
 	}
-
-	tx := wrapTx(sqlTx, db.l)
 
 	var done bool
 

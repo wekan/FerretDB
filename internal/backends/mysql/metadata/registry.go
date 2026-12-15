@@ -943,6 +943,13 @@ func (r *Registry) indexesCreate(ctx context.Context, p *fsql.DB, dbName, collec
 
 		h := fnv.New32a()
 		must.NotFail(h.Write([]byte(index.Name)))
+		if index.hashed() {
+			// A replacement index with a different key pattern must use a
+			// different hash column, even while a reader has the old catalog.
+			for _, key := range index.Key {
+				_, _ = fmt.Fprintf(h, "[%q,%t,%t]", key.Field, key.Hashed, key.Descending)
+			}
+		}
 		s := h.Sum32()
 
 		var mysqlIndexName string

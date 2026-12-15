@@ -15,9 +15,11 @@
 package mysql
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -80,4 +82,66 @@ func TestMySQLHashedIndexKeys(t *testing.T) {
 	require.ErrorAs(t, err, &commandErr)
 	require.Equal(t, handlererrors.ErrHashedIndexArray, commandErr.Code())
 	verify("rolled-back update", `"new"`, 3.5)
+
+	docs := make([]*types.Document, 256)
+	for i := range docs {
+		docs[i] = doc(fmt.Sprintf("candidate-%d", i), int32(100+i))
+		docs[i].Set("tenant", fmt.Sprintf("tenant-%d", i))
+	}
+	_, err = c.InsertAll(ctx, &backends.InsertAllParams{Docs: docs})
+	require.NoError(t, err)
+	explain := func(filter *types.Document, keys ...string) {
+		t.Helper()
+		meta, err := r.CollectionGet(ctx, dbName, name)
+		require.NoError(t, err)
+		index := meta.HashedIndexes()[0]
+		query, fallback, err := (&collection{r: r, dbName: dbName, name: name}).selectQuery(meta, &backends.QueryParams{Filter: filter})
+		require.NoError(t, err)
+		require.Contains(t, query.sql, metadata.QuoteIdent(index.HashedColumn()))
+		require.NotContains(t, fallback.sql, metadata.QuoteIdent(index.HashedColumn()))
+		var plan string
+		require.NoError(t, db.QueryRowContext(ctx, "EXPLAIN FORMAT=JSON "+query.sql, query.args...).Scan(&plan))
+		require.Contains(t, plan, fmt.Sprintf(`"key": %q`, index.Index))
+		for _, key := range keys {
+			require.Contains(t, plan, key)
+		}
+	}
+	explain(must.NotFail(types.NewDocument("value", int64(200))), hashed[0].HashedColumn())
+
+	_, err = c.DropIndexes(ctx, &backends.DropIndexesParams{Indexes: []string{"value_hash"}})
+	require.NoError(t, err)
+	_, err = c.CreateIndexes(ctx, &backends.CreateIndexesParams{Indexes: []backends.IndexInfo{{
+		Name: "tenant_hash", Key: []backends.IndexKeyPair{{Field: "tenant"}, {Field: "value", Hashed: true}},
+	}}})
+	require.NoError(t, err)
+	explain(must.NotFail(types.NewDocument("tenant", "tenant-100", "value", int64(200))), metadata.SafeColumnName("tenant"))
+
+	result, err := c.Query(ctx, &backends.QueryParams{Filter: must.NotFail(types.NewDocument("tenant", "tenant-100", "value", int64(200)))})
+	require.NoError(t, err)
+	defer result.Iter.Close()
+
+	// Another registry can retain an earlier view of the collection catalog.
+	stale, err := metadata.NewRegistry(uri, testutil.Logger(t), must.NotFail(state.NewProvider("")))
+	require.NoError(t, err)
+	t.Cleanup(stale.Close)
+	oldMeta, err := stale.CollectionGet(ctx, dbName, name)
+	require.NoError(t, err)
+	require.Len(t, oldMeta.HashedIndexes(), 1)
+
+	drop := &backends.DropIndexesParams{Indexes: []string{"tenant_hash"}}
+	wait, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+	defer cancel()
+	_, err = c.DropIndexes(wait, drop)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	result.Iter.Close()
+	_, err = c.DropIndexes(ctx, drop)
+	require.NoError(t, err)
+
+	staleCollection := newCollection(stale, dbName, name)
+	result, err = staleCollection.Query(ctx, &backends.QueryParams{Filter: must.NotFail(types.NewDocument("tenant", "tenant-100", "value", int64(200)))})
+	require.NoError(t, err)
+	defer result.Iter.Close()
+	_, candidate, err := result.Iter.Next()
+	require.NoError(t, err)
+	require.NotNil(t, candidate)
 }

@@ -6,6 +6,12 @@
 
 ### Added
 
+- **Use MySQL hashed indexes for scalar equality.** Accelerate eligible
+  equality and small `$in` filters, including compound prefixes with stable
+  generated-column representations. Recheck BSON values after the index read
+  and keep the catalog stable while the cursor is open.
+  by @xet7. Thanks to xet7.
+
 - **Build and maintain hashed indexes on MySQL.** Backfill BSON hash keys for
   single-field and compound indexes and maintain them atomically with document
   writes. Reject arrays along every indexed path during builds and writes.

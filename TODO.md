@@ -63,8 +63,9 @@ newest push, and the platforms each test image publishes from its registry.
   Expand prefix planning beyond supported scalar equality and membership,
   and implement maintenance and lookups on the remaining backend paths.
   MySQL builds and backfills native hashed indexes and maintains keys in the
-  document write transaction. Add collision-safe equality query planning,
-  and verify the lifecycle on MariaDB and other MySQL-compatible engines.
+  document write transaction. MySQL uses native hashes for eligible scalar
+  equality and membership filters. Expand compound prefix types and verify
+  the lifecycle on MariaDB and other MySQL-compatible engines.
   The shared SQL catalog supports hash-key maintenance and direct scalar
   lookups, including bounded logical filters; verify hosted dialects and
   extend compound planning. PostgreSQL uses

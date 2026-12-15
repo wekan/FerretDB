@@ -78,23 +78,49 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 	if err != nil {
 		return nil, err
 	}
-	rows, err := p.QueryContext(ctx, query.sql, query.args...)
+	read := p.QueryContext
+	var tx *fsql.Tx
+	if query.hashedIndex.Index != "" {
+		// Hold a shared catalog lock until the cursor closes. Dropping
+		// or replacing the index cannot publish a change during the read.
+		tx, err = p.BeginTransaction(ctx)
+		if err != nil {
+			return nil, err
+		}
+		current, err := metadata.LockCollectionIndexes(ctx, tx, c.dbName, meta.TableName, false)
+		if err != nil {
+			_ = tx.Rollback()
+			return nil, err
+		}
+		if !slices.ContainsFunc(current.HashedIndexes(), func(index metadata.IndexInfo) bool {
+			return index.Index == query.hashedIndex.Index && !index.Hidden && slices.Equal(index.Key, query.hashedIndex.Key)
+		}) {
+			query, fallback = fallback, selectStatement{}
+		}
+		read = tx.QueryContext
+	}
+
+	rows, err := read(ctx, query.sql, query.args...)
 	if fallback.sql != "" && unknownColumn(err) {
-		rows, err = p.QueryContext(ctx, fallback.sql, fallback.args...)
+		rows, err = read(ctx, fallback.sql, fallback.args...)
 	}
 	if err != nil {
+		if tx != nil {
+			_ = tx.Rollback()
+		}
 		return nil, lazyerrors.Error(err)
 	}
 
-	return &backends.QueryResult{
-		Iter: newQueryIterator(ctx, rows, params.OnlyRecordIDs),
-	}, nil
+	iter := newQueryIterator(ctx, rows, params.OnlyRecordIDs)
+	iter.tx = tx
+	return &backends.QueryResult{Iter: iter}, nil
 }
 
 type selectStatement struct {
 	sql            string
 	args           []any
 	filterPushdown bool
+	hashedIndex    metadata.IndexInfo
 }
 
 // selectQuery builds the SELECT and the retry for tables with older index columns.
@@ -110,7 +136,17 @@ func (c *collection) selectQuery(meta *metadata.Collection, params *backends.Que
 		OnlyRecordIDs: params.OnlyRecordIDs,
 	})
 
-	where, args, err := prepareWhereClauseWith(params.Filter, whereOptions{textJSON: c.r.TextJSON()})
+	filter := params.Filter
+	var hashes string
+	var hashArgs []any
+	var hashIndex metadata.IndexInfo
+	if params.Limit == 0 && !params.OnlyRecordIDs {
+		var fields []string
+		hashes, hashArgs, fields, hashIndex = hashedNarrowing(filter, meta.HashedIndexes())
+		filter = backends.WithoutHashedIndexFields(filter, fields)
+	}
+
+	where, args, err := prepareWhereClauseWith(filter, whereOptions{textJSON: c.r.TextJSON()})
 	if err != nil {
 		return query, fallback, lazyerrors.Error(err)
 	}
@@ -151,12 +187,12 @@ func (c *collection) selectQuery(meta *metadata.Collection, params *backends.Que
 	// the whole table through that index and All Boards took 1.3 s.
 	indexed := indexedFields(meta.Indexes)
 
-	mk, mkArgs := multikeyWhere(c.dbName, meta, c.r.MultikeyReady, params.Filter)
+	mk, mkArgs := multikeyWhere(c.dbName, meta, c.r.MultikeyReady, filter)
 	if mk != "" {
 		indexed = map[string]struct{}{"_id": {}}
 	}
 
-	narrow, narrowArgs := indexedNarrowing(params.Filter, indexed)
+	narrow, narrowArgs := indexedNarrowing(filter, indexed)
 	if mk != "" {
 		if narrow != "" {
 			narrow += " AND "
@@ -166,7 +202,16 @@ func (c *collection) selectQuery(meta *metadata.Collection, params *backends.Que
 		narrowArgs = append(narrowArgs, mkArgs...)
 	}
 
+	if hashes != "" {
+		if narrow != "" {
+			narrow += " AND "
+		}
+		narrow += hashes
+		narrowArgs = append(narrowArgs, hashArgs...)
+	}
+
 	query = build(narrow, narrowArgs)
+	query.hashedIndex = hashIndex
 	if narrow != "" {
 		fallback = build("", nil)
 	}

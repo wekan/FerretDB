@@ -36,6 +36,7 @@ type queryIterator struct {
 
 	ctx           context.Context
 	rows          *fsql.Rows // protected by m
+	tx            *fsql.Tx   // protected by m
 	token         *resource.Token
 	m             sync.Mutex
 	onlyRecordIDs bool
@@ -50,7 +51,7 @@ type queryIterator struct {
 //
 // Nil rows are possible and return already done iterator.
 // It should still be Closed.
-func newQueryIterator(ctx context.Context, rows *fsql.Rows, onlyRecordIDs bool) types.DocumentsIterator {
+func newQueryIterator(ctx context.Context, rows *fsql.Rows, onlyRecordIDs bool) *queryIterator {
 	iter := &queryIterator{
 		ctx:           ctx,
 		rows:          rows,
@@ -146,6 +147,11 @@ func (iter *queryIterator) close() {
 	if iter.rows != nil {
 		iter.rows.Close()
 		iter.rows = nil
+	}
+
+	if iter.tx != nil {
+		_ = iter.tx.Rollback()
+		iter.tx = nil
 	}
 
 	resource.Untrack(iter, iter.token)
