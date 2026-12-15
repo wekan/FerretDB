@@ -6,6 +6,10 @@
 
 ### New Features 🎉
 
+- **Run `$graphLookup` inside `$lookup` pipelines.** Traverse a separate foreign
+  collection and use enclosing variables in the starting expression.
+  by @xet7. Thanks to xet7.
+
 - **Nest `$lookup` stages in foreign pipelines.** Inherit enclosing variables
   and bind each nested stage to its own foreign documents and geospatial indexes.
   by @xet7. Thanks to xet7.

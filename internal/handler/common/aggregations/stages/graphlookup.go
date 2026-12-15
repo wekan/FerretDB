@@ -116,6 +116,9 @@ func BindGraphLookupSource(stages []aggregations.Stage, allowDiskUse bool, open 
 		case *graphLookup:
 			s.open = open
 			s.allowDiskUse = allowDiskUse
+		case *Lookup:
+			s.graphSource = open
+			s.allowDiskUse = allowDiskUse
 		case *facet:
 			for _, field := range s.fields {
 				BindGraphLookupSource(field.stages, allowDiskUse, open)

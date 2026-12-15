@@ -41,6 +41,8 @@ type Lookup struct {
 	inherited    *types.Document
 	geoIndexes   []backends.IndexInfo
 	outputPath   types.Path
+	graphSource  func(context.Context, string) (types.DocumentsIterator, error)
+	allowDiskUse bool
 
 	// fromDocs holds all documents of the `from` collection, injected via SetFromDocuments.
 	fromDocs []*types.Document

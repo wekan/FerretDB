@@ -282,8 +282,14 @@ can bind `required: "$quantity"`, then a nested lookup on a stock collection
 can use `$match: { $expr: { $gte: ["$available", "$$required"] } }`.
 Nested lookups also support the same first-stage `$geoNear` syntax.
 
-Collectionless pipelines and other nested foreign collection stages
-remain pending.
+A foreign pipeline can also run `$graphLookup` against another collection.
+For example, bind `seeds: "$rootIds"` in the enclosing lookup and pass
+`startWith: "$$seeds"` to the graph traversal. An array binding starts
+the search from every array element. The enclosing aggregation's
+`allowDiskUse` setting also applies to the traversal. Use ordinary query
+syntax in `restrictSearchWithMatch`.
+
+Nested `$unionWith` and collectionless pipelines remain pending.
 FerretDB loads the foreign collection into memory and runs the pipeline
 for each outer document.
 

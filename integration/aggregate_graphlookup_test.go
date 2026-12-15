@@ -157,3 +157,74 @@ func TestAggregateGraphLookup(t *testing.T) {
 		}
 	})
 }
+
+func TestAggregateGraphLookupInLookup(t *testing.T) {
+	t.Parallel()
+	ctx, roots := setup.Setup(t)
+	wrappers := roots.Database().Collection(roots.Name() + "_wrappers")
+	nodes := roots.Database().Collection(roots.Name() + "_nodes")
+	t.Cleanup(func() {
+		_ = wrappers.Drop(ctx)
+		_ = nodes.Drop(ctx)
+	})
+
+	_, err := roots.InsertMany(ctx, []any{
+		bson.M{"_id": "first", "starts": bson.A{"a"}},
+		bson.M{"_id": "second", "starts": bson.A{"b", "c"}},
+	})
+	require.NoError(t, err)
+	_, err = wrappers.InsertOne(ctx, bson.M{"_id": "wrapper"})
+	require.NoError(t, err)
+	_, err = nodes.InsertMany(ctx, []any{
+		bson.M{"_id": "a", "links": bson.A{"b", "blocked"}, "kind": "$$active"},
+		bson.M{"_id": "b", "links": bson.A{"a"}, "kind": "$$active"},
+		bson.M{"_id": "c", "kind": "$$active"},
+		bson.M{"_id": "blocked", "links": bson.A{"c"}, "kind": "disabled"},
+	})
+	require.NoError(t, err)
+
+	graph := bson.M{"$graphLookup": bson.M{
+		"from": nodes.Name(), "startWith": "$$seeds", "connectFromField": "links", "connectToField": "_id",
+		"as": "nodes", "depthField": "distance", "restrictSearchWithMatch": bson.M{"kind": "$$active"},
+	}}
+	for _, tc := range []struct {
+		name     string
+		pipeline bson.A
+	}{
+		{name: "Direct", pipeline: bson.A{graph}},
+		{name: "Nested", pipeline: bson.A{
+			bson.M{"$lookup": bson.M{"from": wrappers.Name(), "pipeline": bson.A{graph}, "as": "nested"}},
+			bson.M{"$unwind": "$nested"},
+			bson.M{"$replaceWith": "$nested"},
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cursor, err := roots.Aggregate(ctx, bson.A{
+				bson.M{"$sort": bson.M{"_id": 1}},
+				bson.M{"$lookup": bson.M{
+					"from": wrappers.Name(), "let": bson.M{"seeds": "$starts"}, "pipeline": tc.pipeline, "as": "result",
+				}},
+			}, options.Aggregate().SetAllowDiskUse(false))
+			require.NoError(t, err)
+			var rows []struct {
+				Result []struct {
+					Nodes []struct {
+						ID       string `bson:"_id"`
+						Distance int64
+					}
+				}
+			}
+			require.NoError(t, cursor.All(ctx, &rows))
+			require.Len(t, rows, 2)
+			for i, want := range []map[string]int64{{"a": 0, "b": 1}, {"a": 1, "b": 0, "c": 0}} {
+				require.Len(t, rows[i].Result, 1)
+				require.Len(t, rows[i].Result[0].Nodes, len(want))
+				got := make(map[string]int64)
+				for _, node := range rows[i].Result[0].Nodes {
+					got[node.ID] = node.Distance
+				}
+				require.Equal(t, want, got)
+			}
+		})
+	}
+}

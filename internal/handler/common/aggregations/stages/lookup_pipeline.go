@@ -66,6 +66,10 @@ func newPipelineLookup(spec *types.Document, from string) (*Lookup, error) {
 				return nil, err
 			}
 			nested[i] = child.(*Lookup)
+		case "$graphLookup":
+			if _, err := newGraphLookup(stage); err != nil {
+				return nil, err
+			}
 		case "$match", "$limit", "$skip", "$sort", "$project", "$addFields", "$set", "$unset", "$group", "$count",
 			"$unwind", "$replaceRoot", "$replaceWith", "$sample", "$sortByCount", "$fill", "$densify", "$setWindowFields":
 		default:
@@ -173,6 +177,8 @@ func (l *Lookup) runLookupPipeline(ctx context.Context, doc *types.Document) ([]
 			// read-only foreign collection snapshot and index metadata.
 			scoped := *child
 			scoped.inherited = vars
+			scoped.graphSource = l.graphSource
+			scoped.allowDiskUse = l.allowDiskUse
 			stage = &scoped
 		} else {
 			spec, err := bindLookupStage(value.(*types.Document), vars)
@@ -184,10 +190,14 @@ func (l *Lookup) runLookupPipeline(ctx context.Context, doc *types.Document) ([]
 				return nil, err
 			}
 		}
-		if geo, ok := stage.(*geoNear); ok {
-			if err := geo.selectIndex(l.geoIndexes); err != nil {
+		switch s := stage.(type) {
+		case *geoNear:
+			if err := s.selectIndex(l.geoIndexes); err != nil {
 				return nil, err
 			}
+		case *graphLookup:
+			s.open = l.graphSource
+			s.allowDiskUse = l.allowDiskUse
 		}
 		iter, err = stage.Process(ctx, iter, closer)
 		if err != nil {
@@ -230,6 +240,15 @@ func bindLookupStage(stage, vars *types.Document) (*types.Document, error) {
 			}
 			replacement.Set(key, expr)
 		}
+		bound = replacement
+
+	case "$graphLookup":
+		fields, ok := spec.(*types.Document)
+		if !ok {
+			return stage, nil
+		}
+		replacement := fields.DeepCopy()
+		err = bindLookupFields(replacement, vars, "startWith")
 		bound = replacement
 
 	case "$fill", "$setWindowFields":
