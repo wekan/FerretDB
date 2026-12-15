@@ -69,18 +69,23 @@ db.items.aggregate([{ $listSearchIndexes: { name: "items_embedding" } }])
 Set `index: "items_embedding"` in `$vectorSearch` to validate the vector path
 and dimensions and use the definition's `cosine`, `dotProduct`, or `euclidean`
 metric. Omitting `index` uses cosine similarity. The server persists definitions
-in the storage backend and binds them to the collection UUID. SQLite, PostgreSQL, and the shared SQL backends
-remove those records in the same transaction that drops the collection
-and reject index writes for a dropped incarnation. MySQL removes search
-index records in the collection metadata transaction after dropping the
-table, and rejects writes for a dropped UUID. Dropping and
-recreating a collection starts with an empty set of definitions. A backend
-that supplies collection UUIDs is required for named indexes. The legacy
+in the storage backend and binds them to the collection UUID. Renaming a
+collection within the same database preserves its search index definitions
+and IDs. A collection created under the old name receives its own UUID and
+starts with no search indexes.
+
+SQLite, PostgreSQL, and the shared SQL backends remove those records in
+the same transaction that drops the collection and reject index writes for
+a dropped incarnation. MySQL removes search index records in the collection
+metadata transaction after dropping the table and rejects writes for a
+dropped UUID.
+
+Named indexes require a backend that supplies collection UUIDs. The legacy
 HANA JSON DocStore backend derives a UUID from the schema, object ID,
-collection ID, and creation time reported by its system catalog. It
-checks index owners before and after recording them and attempts cleanup
-after a collection drop. Its live rename, recreate, and cleanup test runs when `FERRETDB_HANA_URL` is set for
-`build.sh unit`.
+collection ID, and creation time reported by its system catalog. It checks
+index owners before and after recording them and attempts cleanup after a
+collection drop. Its live rename, recreate, and cleanup test runs when
+`FERRETDB_HANA_URL` is set for `build.sh unit`.
 
 Definitions support one vector field and optional filter fields. SQLite,
 PostgreSQL, and MySQL pass eligible prefilters for named searches to the storage query

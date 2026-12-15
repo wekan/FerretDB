@@ -244,10 +244,45 @@ func TestAggregateVectorSearchIndexLifecycle(t *testing.T) {
 	require.ErrorContains(t, err, "IndexNotFound")
 	require.Empty(t, list(bson.M{"name": "nearest"}))
 
-	require.NoError(t, coll.Drop(ctx))
-	_, err = coll.InsertOne(ctx, bson.M{"_id": "recreated"})
+	original := coll
+	renamed := db.Collection(coll.Name() + "_renamed")
+	require.NoError(t, db.Client().Database("admin").RunCommand(ctx, bson.D{
+		{"renameCollection", db.Name() + "." + original.Name()},
+		{"to", db.Name() + "." + renamed.Name()},
+	}).Err())
+
+	coll = renamed
+	indexes = list(bson.M{"name": "cosine"})
+	require.Len(t, indexes, 1)
+	require.Equal(t, created.Indexes[1].ID, indexes[0]["id"])
+	query["index"] = "cosine"
+	rows, err = search()
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+
+	coll = original
+	_, err = coll.InsertOne(ctx, bson.M{"_id": "recreated", "embedding": bson.A{1, 0}})
 	require.NoError(t, err)
 	require.Empty(t, list(bson.M{}))
+	_, err = search()
+	require.ErrorContains(t, err, "IndexNotFound")
+	require.NoError(t, command("createSearchIndexes", bson.E{Key: "indexes", Value: bson.A{index("cosine", "cosine")}}).Err())
+	indexes = list(bson.M{"name": "cosine"})
+	require.Len(t, indexes, 1)
+	require.NotEqual(t, created.Indexes[1].ID, indexes[0]["id"])
+
+	err = db.Client().Database("admin").RunCommand(ctx, bson.D{
+		{"renameCollection", db.Name() + "." + renamed.Name()},
+		{"to", db.Name() + "." + original.Name()},
+	}).Err()
+	require.ErrorContains(t, err, "NamespaceExists")
+	require.Equal(t, indexes, list(bson.M{"name": "cosine"}))
+
+	require.NoError(t, renamed.Drop(ctx))
+	rows, err = search()
+	require.NoError(t, err)
+	require.Equal(t, []bson.M{{"_id": "recreated", "score": float64(1)}}, rows)
+
 }
 
 func TestAggregateVectorSearchIndexedPrefilter(t *testing.T) {
@@ -479,6 +514,17 @@ func TestAggregateVectorSearchHNSW(t *testing.T) {
 	got, err = find(false, nil)
 	require.NoError(t, err)
 	require.Equal(t, "nearest", got)
+	db := coll.Database()
+	renamed := db.Collection(coll.Name() + "_renamed")
+	require.NoError(t, db.Client().Database("admin").RunCommand(ctx, bson.D{
+		{"renameCollection", db.Name() + "." + coll.Name()},
+		{"to", db.Name() + "." + renamed.Name()},
+	}).Err())
+	coll = renamed
+	got, err = find(false, activeTenant)
+	require.NoError(t, err)
+	require.Equal(t, "nearest", got)
+
 	require.NoError(t, coll.Database().RunCommand(ctx, bson.D{
 		{"dropSearchIndex", coll.Name()}, {"name", "ann"},
 	}).Err())

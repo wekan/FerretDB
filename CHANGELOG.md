@@ -4,6 +4,12 @@
 
 ## Upcoming FerretDB release
 
+- Fix MySQL collection renames to allow a free target and reject an
+  occupied target under the registry lock.
+
+- Verify that a same-database rename preserves named vector indexes
+  and that a replacement at the old name has independent indexes.
+
 - Clean up legacy HANA DocStore search index records after a collection
   drop and check the owner before and after writing new records.
 

@@ -862,6 +862,10 @@ func (r *Registry) CollectionRename(ctx context.Context, dbName, oldCollectionNa
 		return false, nil
 	}
 
+	if db[newCollectionName] != nil {
+		return false, backends.NewError(backends.ErrorCodeCollectionAlreadyExists, nil)
+	}
+
 	c.Name = newCollectionName
 
 	b, err := sjson.Marshal(c.marshal())
