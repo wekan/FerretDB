@@ -56,8 +56,17 @@ func validateExplainTargetNamespace(stage, prefix string, doc *types.Document) e
 		value := must.NotFail(doc.Get(key))
 		if key != "db" && key != "coll" {
 			if stage == "$out" && key == "timeseries" {
-				if _, ok := value.(*types.Document); !ok {
-					return explainWriteFieldType("$out.timeseries", value, "object")
+				if value == types.Null {
+					continue
+				}
+				opts, presence, err := decodeTimeSeriesOptions(stage, value)
+				if err != nil {
+					return err
+				}
+				if presence.granularity {
+					if _, err := timeSeriesGranularitySpan(stage, opts.Granularity); err != nil {
+						return err
+					}
 				}
 				continue
 			}

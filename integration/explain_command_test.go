@@ -636,6 +636,61 @@ func TestExplainAggregateWriteTargetValidation(t *testing.T) {
 	}
 }
 
+// TestExplainOutTimeSeries validates parse-time options without creating a destination.
+func TestExplainOutTimeSeries(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	db := collection.Database()
+	_, err := collection.InsertOne(ctx, bson.D{{"_id", "sample"}})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name string
+		spec any
+		code int32
+	}{
+		{name: "Null"},
+		{name: "Valid", spec: bson.D{{"timeField", "t"}, {"metaField", "m"}, {"granularity", "minutes"}}},
+		{name: "CustomBuckets", spec: bson.D{{"timeField", "t"}, {"bucketMaxSpanSeconds", 60}, {"bucketRoundingSeconds", 60}}},
+		{name: "DeferredCrossFieldChecks", spec: bson.D{{"timeField", "t.path"}, {"bucketMaxSpanSeconds", 60}, {"bucketRoundingSeconds", 90}}},
+		{name: "MissingTimeField", spec: bson.D{}, code: 40414},
+		{name: "NullTimeField", spec: bson.D{{"timeField", nil}}, code: 40414},
+		{name: "WrongType", spec: bson.D{{"timeField", 1}}, code: 14},
+		{name: "BucketType", spec: bson.D{{"timeField", "t"}, {"bucketRoundingSeconds", "60"}}, code: 14},
+		{name: "BucketRange", spec: bson.D{{"timeField", "t"}, {"bucketMaxSpanSeconds", 0}}, code: 2},
+		{name: "Granularity", spec: bson.D{{"timeField", "t"}, {"granularity", "weeks"}}, code: 2},
+		{name: "UnknownField", spec: bson.D{{"timeField", "t"}, {"typo", true}}, code: 40415},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			name := collection.Name() + "_" + tc.name
+			aggregate := bson.D{
+				{"aggregate", collection.Name()},
+				{"pipeline", bson.A{bson.D{{"$out", bson.D{
+					{"db", db.Name()}, {"coll", name}, {"timeseries", tc.spec},
+				}}}}},
+				{"cursor", bson.D{}},
+			}
+			for _, mode := range []string{"queryPlanner", "executionStats"} {
+				err := db.RunCommand(ctx, bson.D{{"explain", aggregate}, {"verbosity", mode}}).Err()
+				if tc.code == 0 {
+					require.NoError(t, err)
+				} else {
+					var cmdErr mongo.CommandError
+					require.ErrorAs(t, err, &cmdErr)
+					require.Equal(t, tc.code, cmdErr.Code)
+					if tc.name != "BucketRange" {
+						require.Contains(t, cmdErr.Message, "timeseries")
+					}
+				}
+			}
+			names, err := db.ListCollectionNames(ctx, bson.D{{"name", name}})
+			require.NoError(t, err)
+			require.Empty(t, names)
+		})
+	}
+}
+
 // TestExplainMergeDestinationIndex checks exactly the destination metadata used
 // to justify explicit merge keys.
 func TestExplainMergeDestinationIndex(t *testing.T) {

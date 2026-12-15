@@ -64,6 +64,11 @@
 
 ### Fixed
 
+- **Validate `$out.timeseries` options during explain.** Explain checks
+  required fields, BSON types, granularity, and bucket bounds. Cross-field
+  checks that MongoDB applies when creating the destination remain deferred.
+  by @xet7. Thanks to xet7.
+
 - **Check the destination index for explicit `$merge.on` keys in explain.**
   Explain requires a matching unique index with the same keys, without a
   partial filter, and permits the default `_id` key on a new destination.

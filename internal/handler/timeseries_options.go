@@ -28,60 +28,11 @@ import (
 
 // parseTimeSeriesOptions validates and normalizes the create command's timeseries subdocument.
 func parseTimeSeriesOptions(value any) (backends.TimeSeriesOptions, error) {
-	var opts backends.TimeSeriesOptions
-	doc, ok := value.(*types.Document)
-	if !ok {
-		return opts, timeSeriesTypeError("timeseries", value, "object")
+	opts, presence, err := decodeTimeSeriesOptions("create", value)
+	if err != nil {
+		return opts, err
 	}
-
-	opts.ExpireAfterSeconds = -1
-	var hasTime, hasGranularity, hasSpan, hasRounding bool
-	for _, key := range doc.Keys() {
-		v, _ := doc.Get(key)
-		if _, isNull := v.(types.NullType); isNull {
-			switch key {
-			case "timeField", "metaField", "granularity", "bucketMaxSpanSeconds", "bucketRoundingSeconds":
-				continue
-			}
-		}
-
-		switch key {
-		case "timeField", "metaField", "granularity":
-			str, ok := v.(string)
-			if !ok {
-				return opts, timeSeriesTypeError("timeseries."+key, v, "string")
-			}
-
-			switch key {
-			case "timeField":
-				opts.TimeField, hasTime = str, true
-			case "metaField":
-				opts.MetaField, opts.HasMetaField = str, true
-			case "granularity":
-				opts.Granularity, hasGranularity = str, true
-			}
-
-		case "bucketMaxSpanSeconds", "bucketRoundingSeconds":
-			seconds, err := parseTimeSeriesBucketSeconds(key, v)
-			if err != nil {
-				return opts, err
-			}
-
-			if key == "bucketMaxSpanSeconds" {
-				opts.BucketMaxSpanSeconds, hasSpan = seconds, true
-			} else {
-				opts.BucketRoundingSeconds, hasRounding = seconds, true
-			}
-
-		default:
-			msg := fmt.Sprintf("BSON field 'create.timeseries.%s' is an unknown field.", key)
-			return opts, timeSeriesError(handlererrors.ErrFailedToParseInput, msg)
-		}
-	}
-
-	if !hasTime {
-		return opts, timeSeriesError(handlererrors.ErrMissingField, "BSON field 'create.timeseries.timeField' is missing but a required field")
-	}
+	hasGranularity, hasSpan, hasRounding := presence.granularity, presence.span, presence.rounding
 
 	switch {
 	case strings.Contains(opts.TimeField, "."):
@@ -105,17 +56,9 @@ func parseTimeSeriesOptions(value any) (backends.TimeSeriesOptions, error) {
 		opts.Granularity = "seconds"
 	}
 
-	var span int64
-	switch opts.Granularity {
-	case "seconds":
-		span = 3600
-	case "minutes":
-		span = 86400
-	case "hours":
-		span = 2592000
-	default:
-		msg := fmt.Sprintf("Enumeration value '%s' for field 'create.timeseries.granularity' is not a valid value.", opts.Granularity)
-		return opts, timeSeriesError(handlererrors.ErrBadValue, msg)
+	span, err := timeSeriesGranularitySpan("create", opts.Granularity)
+	if err != nil {
+		return opts, err
 	}
 
 	if hasSpan && opts.BucketMaxSpanSeconds != span {
@@ -130,8 +73,96 @@ func parseTimeSeriesOptions(value any) (backends.TimeSeriesOptions, error) {
 	return opts, nil
 }
 
-func parseTimeSeriesBucketSeconds(key string, value any) (int64, error) {
+type timeSeriesOptionPresence struct {
+	granularity bool
+	span        bool
+	rounding    bool
+}
+
+// decodeTimeSeriesOptions validates field types and required options without
+// applying the cross-field constraints used when creating a collection.
+func decodeTimeSeriesOptions(command string, value any) (backends.TimeSeriesOptions, timeSeriesOptionPresence, error) {
+	field := command + ".timeseries"
+	var presence timeSeriesOptionPresence
+	seriesOptionError := func(code handlererrors.ErrorCode, message string) error {
+		return handlererrors.NewCommandErrorMsgWithArgument(code, message, command)
+	}
+	var opts backends.TimeSeriesOptions
+	doc, ok := value.(*types.Document)
+	if !ok {
+		return opts, presence, seriesOptionError(handlererrors.ErrTypeMismatch, fmt.Sprintf("BSON field '%s' is the wrong type '%s', expected type 'object'", field, handlerparams.AliasFromType(value)))
+	}
+
+	opts.ExpireAfterSeconds = -1
+	var hasTime bool
+	for _, key := range doc.Keys() {
+		v, _ := doc.Get(key)
+		if _, isNull := v.(types.NullType); isNull {
+			switch key {
+			case "timeField", "metaField", "granularity", "bucketMaxSpanSeconds", "bucketRoundingSeconds":
+				continue
+			}
+		}
+
+		switch key {
+		case "timeField", "metaField", "granularity":
+			str, ok := v.(string)
+			if !ok {
+				return opts, presence, seriesOptionError(handlererrors.ErrTypeMismatch, fmt.Sprintf("BSON field '%s.%s' is the wrong type '%s', expected type 'string'", field, key, handlerparams.AliasFromType(v)))
+			}
+
+			switch key {
+			case "timeField":
+				opts.TimeField, hasTime = str, true
+			case "metaField":
+				opts.MetaField, opts.HasMetaField = str, true
+			case "granularity":
+				opts.Granularity, presence.granularity = str, true
+			}
+
+		case "bucketMaxSpanSeconds", "bucketRoundingSeconds":
+			seconds, err := parseTimeSeriesBucketSeconds(command, key, v)
+			if err != nil {
+				return opts, presence, err
+			}
+
+			if key == "bucketMaxSpanSeconds" {
+				opts.BucketMaxSpanSeconds, presence.span = seconds, true
+			} else {
+				opts.BucketRoundingSeconds, presence.rounding = seconds, true
+			}
+
+		default:
+			return opts, presence, seriesOptionError(handlererrors.ErrFailedToParseInput, fmt.Sprintf("BSON field '%s.%s' is an unknown field.", field, key))
+		}
+	}
+
+	if !hasTime {
+		return opts, presence, seriesOptionError(handlererrors.ErrMissingField, fmt.Sprintf("BSON field '%s.timeField' is missing but a required field", field))
+	}
+
+	return opts, presence, nil
+}
+
+func timeSeriesGranularitySpan(command, granularity string) (int64, error) {
+	switch granularity {
+	case "seconds":
+		return 3600, nil
+	case "minutes":
+		return 86400, nil
+	case "hours":
+		return 2592000, nil
+	default:
+		msg := fmt.Sprintf("Enumeration value '%s' for field '%s.timeseries.granularity' is not a valid value.", granularity, command)
+		return 0, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue, msg, command)
+	}
+}
+
+func parseTimeSeriesBucketSeconds(command, key string, value any) (int64, error) {
 	const maxSpan = 31536000
+	optionError := func(code handlererrors.ErrorCode, message string) error {
+		return handlererrors.NewCommandErrorMsgWithArgument(code, message, command)
+	}
 	var seconds int64
 	switch v := value.(type) {
 	case int32:
@@ -140,29 +171,24 @@ func parseTimeSeriesBucketSeconds(key string, value any) (int64, error) {
 		seconds = v
 	case float64:
 		if math.IsNaN(v) || v < math.MinInt64 || v >= float64(math.MaxInt64) {
-			return 0, timeSeriesError(handlererrors.ErrBadValue, fmt.Sprintf("BSON field '%s' is out of range", key))
+			return 0, optionError(handlererrors.ErrBadValue, fmt.Sprintf("BSON field '%s' is out of range", key))
 		}
 		seconds = int64(v)
 	default:
-		msg := fmt.Sprintf("BSON field 'create.timeseries.%s' is the wrong type '%s', expected types '[decimal, long, int, double]'",
-			key, handlerparams.AliasFromType(value))
-		return 0, timeSeriesError(handlererrors.ErrTypeMismatch, msg)
+		msg := fmt.Sprintf("BSON field '%s.timeseries.%s' is the wrong type '%s', expected types '[decimal, long, int, double]'",
+			command, key, handlerparams.AliasFromType(value))
+		return 0, optionError(handlererrors.ErrTypeMismatch, msg)
 	}
 
 	if seconds < 1 {
 		msg := fmt.Sprintf("BSON field '%s' value must be >= 1, actual value '%d'", key, seconds)
-		return 0, timeSeriesError(handlererrors.ErrBadValue, msg)
+		return 0, optionError(handlererrors.ErrBadValue, msg)
 	}
 	if seconds > maxSpan {
 		msg := fmt.Sprintf("BSON field '%s' value must be <= %d, actual value '%d'", key, maxSpan, seconds)
-		return 0, timeSeriesError(handlererrors.ErrBadValue, msg)
+		return 0, optionError(handlererrors.ErrBadValue, msg)
 	}
 	return seconds, nil
-}
-
-func timeSeriesTypeError(field string, value any, expected string) error {
-	msg := fmt.Sprintf("BSON field 'create.%s' is the wrong type '%s', expected type '%s'", field, handlerparams.AliasFromType(value), expected)
-	return timeSeriesError(handlererrors.ErrTypeMismatch, msg)
 }
 
 func timeSeriesError(code handlererrors.ErrorCode, message string) error {

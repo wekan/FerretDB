@@ -30,8 +30,8 @@ newest push, and the platforms each test image publishes from its registry.
 - **Explain parity:** add backend scan counters and candidate-plan statistics
   for `find`, `count`, and `distinct`. Add statistics for nested aggregation pipelines and
   MongoDB-compatible expanded stage plans for collectionless aggregation.
-  Extend `$out` and `$merge` explain validation for time-series options,
-  collation normalization and remaining nested matched-pipeline validation. Verify planner output and
+  Extend `$merge` explain validation for collation normalization and remaining
+  nested matched-pipeline validation. Verify planner output and
   add storage-level scan counters for dry-run writes across backends.
 - **Regex parity:** verify remaining PCRE syntax, Unicode semantics, and
   behavior across MongoDB versions. Query and aggregation regexes have PCRE2
