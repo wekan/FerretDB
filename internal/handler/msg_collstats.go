@@ -185,6 +185,8 @@ func timeSeriesStatsDocument(db, collection string, stats *backends.TimeSeriesBu
 		doc.Set("numBucketInserts", stats.Inserts)
 		doc.Set("numBucketUpdates", stats.Updates)
 		doc.Set("numBucketsClosedDueToCount", stats.ClosedDueToCount)
+		doc.Set("numBucketsClosedDueToSchemaChange", stats.ClosedDueToSchema)
+		doc.Set("numBucketsClosedDueToSize", stats.ClosedDueToSize)
 		doc.Set("numCommits", commits)
 		doc.Set("numMeasurementsCommitted", stats.MeasurementsCommitted)
 		doc.Set("avgNumMeasurementsPerCommit", stats.MeasurementsCommitted/commits)

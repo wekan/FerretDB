@@ -25,6 +25,11 @@
 
 ### Added
 
+- **Close SQLite time-series buckets on size and schema rollover.** Report
+  closures in `numBucketsClosedDueToSize` and
+  `numBucketsClosedDueToSchemaChange`. Existing count closures survive the upgrade.
+  by @xet7. Thanks to xet7.
+
 - **Close SQLite time-series buckets at their measurement limit.** A write
   that would exceed 1,000 measurements closes the bucket and increments
   `numBucketsClosedDueToCount`. Deleting measurements leaves the bucket closed.

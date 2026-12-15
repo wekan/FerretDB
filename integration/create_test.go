@@ -15,7 +15,9 @@
 package integration
 
 import (
+	"encoding/base64"
 	"fmt"
+	"math/rand"
 	"runtime"
 	"strings"
 	"sync"
@@ -632,6 +634,53 @@ func TestTimeSeriesBucketCountClosure(t *testing.T) {
 	_, err = collection.InsertOne(ctx, bson.D{{"_id", 1001}, {"t", start}})
 	require.NoError(t, err)
 	check(2, 1)
+}
+
+func TestTimeSeriesBucketSizeAndSchemaClosure(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+		t.Skip("time-series bucket statistics require SQLite or MongoDB")
+	}
+	ctx, base := setup.Setup(t)
+	db := base.Database()
+	start := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	rng := rand.New(rand.NewSource(42))
+	large := make([]any, 11)
+	for i := range large {
+		data := make([]byte, 12*1024)
+		_, err := rng.Read(data)
+		require.NoError(t, err)
+		large[i] = base64.StdEncoding.EncodeToString(data)
+	}
+	for _, tc := range []struct {
+		name         string
+		values       []any
+		size, schema int64
+	}{
+		{"schema", []any{1, "changed", 2}, 0, 2},
+		{"size", large, 1, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			name := base.Name() + "_" + tc.name
+			collection := db.Collection(name)
+			t.Cleanup(func() { _ = collection.Drop(ctx) })
+			require.NoError(t, db.RunCommand(ctx, bson.D{
+				{"create", name}, {"timeseries", bson.D{{"timeField", "t"}}},
+			}).Err())
+			docs := make([]any, len(tc.values))
+			for i, value := range tc.values {
+				docs[i] = bson.D{{"_id", i}, {"t", start}, {"reading", value}}
+			}
+			_, err := collection.InsertMany(ctx, docs)
+			require.NoError(t, err)
+			var result bson.Raw
+			require.NoError(t, db.RunCommand(ctx, bson.D{{"collStats", name}}).Decode(&result))
+			buckets := result.Lookup("timeseries").Document()
+			require.Equal(t, tc.size+tc.schema+1, buckets.Lookup("bucketCount").AsInt64())
+			require.Equal(t, tc.size, buckets.Lookup("numBucketsClosedDueToSize").AsInt64())
+			require.Equal(t, tc.schema, buckets.Lookup("numBucketsClosedDueToSchemaChange").AsInt64())
+		})
+	}
 }
 
 func TestTimeSeriesBucketSchemaRollover(t *testing.T) {

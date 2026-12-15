@@ -36,20 +36,41 @@ func timeSeriesBucketCounters(table string) string {
 func ensureTimeSeriesBucketCounters(ctx context.Context, tx *fsql.Tx, table string) error {
 	_, err := tx.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS "+timeSeriesBucketCounters(table)+` (
 		id INTEGER PRIMARY KEY CHECK (id = 1), inserts INTEGER NOT NULL,
-		updates INTEGER NOT NULL, measurements INTEGER NOT NULL, closed_count INTEGER NOT NULL DEFAULT 0
+		updates INTEGER NOT NULL, measurements INTEGER NOT NULL, closed_count INTEGER NOT NULL DEFAULT 0,
+		closed_schema INTEGER NOT NULL DEFAULT 0, closed_size INTEGER NOT NULL DEFAULT 0
 	) STRICT`)
 	return err
 }
 
-// ensureTimeSeriesCountClosureCounter upgrades execution counters from before
-// count closure was recorded without resetting the existing totals.
-func ensureTimeSeriesCountClosureCounter(ctx context.Context, tx *fsql.Tx, table string) error {
-	var exists bool
-	q := "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?) WHERE name = 'closed_count')"
-	if err := tx.QueryRowContext(ctx, q, table+timeSeriesCounterSuffix).Scan(&exists); err != nil || exists {
-		return err
+// ensureTimeSeriesClosureCounters adds counters introduced after the table
+// was created without resetting its existing totals.
+func ensureTimeSeriesClosureCounters(ctx context.Context, tx *fsql.Tx, table string) error {
+	for _, column := range []string{"closed_count", "closed_schema", "closed_size"} {
+		var exists bool
+		q := "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?) WHERE name = ?)"
+		if err := tx.QueryRowContext(ctx, q, table+timeSeriesCounterSuffix, column).Scan(&exists); err != nil {
+			return err
+		}
+		if !exists {
+			q = "ALTER TABLE " + timeSeriesBucketCounters(table) + " ADD COLUMN " + column + " INTEGER NOT NULL DEFAULT 0"
+			if _, err := tx.ExecContext(ctx, q); err != nil {
+				return err
+			}
+		}
 	}
-	_, err := tx.ExecContext(ctx, "ALTER TABLE "+timeSeriesBucketCounters(table)+" ADD COLUMN closed_count INTEGER NOT NULL DEFAULT 0")
+	return nil
+}
+
+func ensureTimeSeriesClosureTrigger(ctx context.Context, tx *fsql.Tx, table string) error {
+	q := fmt.Sprintf(`CREATE TRIGGER IF NOT EXISTS %[1]s AFTER UPDATE OF closure_reason ON %[2]s
+		WHEN OLD.closure_reason = 0 AND NEW.closure_reason <> 0 BEGIN
+			INSERT INTO %[3]s (id, inserts, updates, measurements, closed_count, closed_schema, closed_size)
+			VALUES (1, 0, 0, 0, NEW.closure_reason = %[4]d, NEW.closure_reason = %[5]d, NEW.closure_reason = %[6]d)
+			ON CONFLICT(id) DO UPDATE SET closed_count = closed_count + excluded.closed_count,
+				closed_schema = closed_schema + excluded.closed_schema, closed_size = closed_size + excluded.closed_size;
+		END`, journalIdentifier(table+"__ferretdb_bucket_closed"), timeSeriesBucketCatalog(table),
+		timeSeriesBucketCounters(table), timeSeriesClosedByCount, timeSeriesClosedBySchema, timeSeriesClosedBySize)
+	_, err := tx.ExecContext(ctx, q)
 	return err
 }
 
@@ -130,7 +151,7 @@ func ensureTimeSeriesBucketCatalog(ctx context.Context, tx *fsql.Tx, table strin
 
 	// All definitions, initial summaries, and trigger installation commit together.
 	statements := []string{
-		"CREATE TABLE " + catalog + " (id INTEGER PRIMARY KEY, start INTEGER NOT NULL, earliest INTEGER, latest INTEGER, measurements INTEGER NOT NULL, bytes INTEGER NOT NULL, schema TEXT NOT NULL DEFAULT '{}', closed_by_count INTEGER NOT NULL DEFAULT 0) STRICT",
+		"CREATE TABLE " + catalog + " (id INTEGER PRIMARY KEY, start INTEGER NOT NULL, earliest INTEGER, latest INTEGER, measurements INTEGER NOT NULL, bytes INTEGER NOT NULL, schema TEXT NOT NULL DEFAULT '{}', closure_reason INTEGER NOT NULL DEFAULT 0) STRICT",
 		fmt.Sprintf("CREATE INDEX IF NOT EXISTS %s ON %s (%s, %s)", journalIdentifier(table+"__ferretdb_bucket_catalog_members"),
 			tableID, timeSeriesBucketID, keys.timestamp),
 		fmt.Sprintf("CREATE INDEX %s ON %s (latest)", journalIdentifier(table+"__ferretdb_bucket_catalog_expiry"), catalog),
@@ -237,11 +258,14 @@ func (r *Registry) TimeSeriesStats(ctx context.Context, dbName, name string) (*b
 		COALESCE((SELECT inserts FROM %[3]s WHERE id = 1), 0),
 		COALESCE((SELECT updates FROM %[3]s WHERE id = 1), 0),
 		COALESCE((SELECT measurements FROM %[3]s WHERE id = 1), 0),
-		COALESCE((SELECT closed_count FROM %[3]s WHERE id = 1), 0)
+		COALESCE((SELECT closed_count FROM %[3]s WHERE id = 1), 0),
+		COALESCE((SELECT closed_schema FROM %[3]s WHERE id = 1), 0),
+		COALESCE((SELECT closed_size FROM %[3]s WHERE id = 1), 0)
 		FROM %[2]s AS b`, bucketBytes, timeSeriesBucketCatalog(c.TableName), timeSeriesBucketCounters(c.TableName))
 	var stats backends.TimeSeriesBucketStats
 	if err := db.QueryRowContext(ctx, q).Scan(
 		&stats.Count, &stats.AverageSize, &stats.Inserts, &stats.Updates, &stats.MeasurementsCommitted, &stats.ClosedDueToCount,
+		&stats.ClosedDueToSchema, &stats.ClosedDueToSize,
 	); err != nil {
 		return nil, err
 	}

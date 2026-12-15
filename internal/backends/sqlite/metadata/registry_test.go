@@ -300,6 +300,31 @@ func TestTimeSeriesBucketCountRollover(t *testing.T) {
 			require.Equal(t, 2, buckets)
 			require.Equal(t, 1, starts)
 
+			// Upgrade the old count-only catalog with a closed bucket already in it.
+			catalog := timeSeriesBucketCatalog(collection.TableName)
+			require.NoError(t, db.InTransaction(ctx, func(tx *fsql.Tx) error {
+				for _, sql := range []string{
+					"DROP TRIGGER " + journalIdentifier(collection.TableName+timeSeriesBucketAssign),
+					"DROP TRIGGER " + journalIdentifier(collection.TableName+"__ferretdb_bucket_closed"),
+					"ALTER TABLE " + timeSeriesBucketCounters(collection.TableName) + " DROP COLUMN closed_schema",
+					"ALTER TABLE " + timeSeriesBucketCounters(collection.TableName) + " DROP COLUMN closed_size",
+					"ALTER TABLE " + catalog + " RENAME COLUMN closure_reason TO closed_by_count",
+					fmt.Sprintf("CREATE TRIGGER %s AFTER INSERT ON %s BEGIN SELECT 1; END",
+						journalIdentifier(collection.TableName+timeSeriesPreviousCountAssign), table),
+				} {
+					if _, err := tx.ExecContext(ctx, sql); err != nil {
+						return err
+					}
+				}
+				return EnsureTimeSeriesBucketAssignment(ctx, tx, collection.TableName, collection.Settings.TimeSeries)
+			}))
+			var closed int
+			require.NoError(t, db.QueryRowContext(ctx, "SELECT count(*) FROM "+catalog+" WHERE closure_reason = 1").Scan(&closed))
+			require.Equal(t, 1, closed)
+			stats, err := r.TimeSeriesStats(ctx, dbName, name)
+			require.NoError(t, err)
+			require.EqualValues(t, 1, stats.ClosedDueToCount)
+
 			deleted, err := r.ExpireTimeSeries(ctx, dbName, name, time.UnixMilli(1000))
 			require.NoError(t, err)
 			require.EqualValues(t, timeSeriesBucketLimit, deleted)
@@ -414,8 +439,12 @@ func TestTimeSeriesBucketCatalogLifecycle(t *testing.T) {
 		// Simulate the earlier catalog and execution counter layouts.
 		_, err = db.ExecContext(ctx, "DROP TRIGGER "+journalIdentifier(tableName+timeSeriesBucketAssign))
 		require.NoError(t, err)
-		_, err = db.ExecContext(ctx, "ALTER TABLE "+timeSeriesBucketCounters(tableName)+" DROP COLUMN closed_count")
+		_, err = db.ExecContext(ctx, "DROP TRIGGER "+journalIdentifier(tableName+"__ferretdb_bucket_closed"))
 		require.NoError(t, err)
+		for _, column := range []string{"closed_count", "closed_schema", "closed_size"} {
+			_, err = db.ExecContext(ctx, "ALTER TABLE "+timeSeriesBucketCounters(tableName)+" DROP COLUMN "+column)
+			require.NoError(t, err)
+		}
 		_, err = db.ExecContext(ctx, fmt.Sprintf("CREATE TRIGGER %s AFTER INSERT ON %s BEGIN SELECT 1; END",
 			journalIdentifier(tableName+"__ferretdb_bucket_assign_catalog"), table))
 		require.NoError(t, err)

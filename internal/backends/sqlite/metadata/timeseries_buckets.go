@@ -23,7 +23,12 @@ import (
 )
 
 const (
-	timeSeriesBucketAssign     = "__ferretdb_bucket_assign_count_closure"
+	timeSeriesBucketAssign        = "__ferretdb_bucket_assign_closure"
+	timeSeriesPreviousCountAssign = "__ferretdb_bucket_assign_count_closure"
+
+	timeSeriesClosedByCount    = 1
+	timeSeriesClosedBySchema   = 2
+	timeSeriesClosedBySize     = 3
 	timeSeriesBucketStart      = "_ferretdb_bucket_start"
 	timeSeriesBucketID         = "_ferretdb_bucket_id"
 	timeSeriesBucketLimit      = 1000
@@ -62,12 +67,18 @@ func EnsureTimeSeriesBucketAssignment(ctx context.Context, tx *fsql.Tx, table st
 		return ensureTimeSeriesBucketCatalog(ctx, tx, table, keys, false)
 	}
 
-	if err := ensureTimeSeriesCountClosureCounter(ctx, tx, table); err != nil {
+	if err := ensureTimeSeriesClosureCounters(ctx, tx, table); err != nil {
+		return err
+	}
+
+	var previousCountClosure bool
+	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'trigger' AND name = ?)",
+		table+timeSeriesPreviousCountAssign).Scan(&previousCountClosure); err != nil {
 		return err
 	}
 
 	tableID := journalIdentifier(table)
-	for _, suffix := range []string{"__ferretdb_bucket_assign", "__ferretdb_bucket_assign_count", "__ferretdb_bucket_assign_bytes", "__ferretdb_bucket_assign_catalog", "__ferretdb_bucket_assign_catalog_meta_once", "__ferretdb_bucket_assign_schema"} {
+	for _, suffix := range []string{"__ferretdb_bucket_assign", "__ferretdb_bucket_assign_count", "__ferretdb_bucket_assign_bytes", "__ferretdb_bucket_assign_catalog", "__ferretdb_bucket_assign_catalog_meta_once", "__ferretdb_bucket_assign_schema", timeSeriesPreviousCountAssign} {
 		if _, err := tx.ExecContext(ctx, "DROP TRIGGER IF EXISTS "+journalIdentifier(table+suffix)); err != nil {
 			return err
 		}
@@ -98,7 +109,7 @@ func EnsureTimeSeriesBucketAssignment(ctx context.Context, tx *fsql.Tx, table st
 		WHEN %[2]s < -9223372036854775808 + (%[3]d + %[1]s) THEN -9223372036854775808
 		ELSE %[2]s - (%[3]d + %[1]s) END`, remainder, timestamp, rounding)
 
-	seriesConditions := fmt.Sprintf("candidate.closed_by_count = 0 AND candidate.start <= %[1]s AND %[1]s - candidate.start < %[2]d",
+	seriesConditions := fmt.Sprintf("candidate.closure_reason = 0 AND candidate.start <= %[1]s AND %[1]s - candidate.start < %[2]d",
 		timestamp, opts.BucketMaxSpanSeconds*1000)
 	if opts.HasMetaField {
 		value, schema := timeSeriesMetadataExpressions(opts.MetaField)
@@ -108,7 +119,7 @@ func EnsureTimeSeriesBucketAssignment(ctx context.Context, tx *fsql.Tx, table st
 		)`, tableID, timeSeriesBucketID, value, value, schema, schema)
 	}
 
-	schemaConditions := fmt.Sprintf(` AND NOT EXISTS (
+	schemaConflict := fmt.Sprintf(`EXISTS (
 		SELECT 1 FROM (%s) AS incoming JOIN json_each(candidate.schema) AS existing
 			ON existing.key = incoming.path AND existing.value <> incoming.kind
 	)`, keys.schemaFields("NEW."+DefaultColumn))
@@ -117,10 +128,20 @@ func EnsureTimeSeriesBucketAssignment(ctx context.Context, tx *fsql.Tx, table st
 	// document contributes its full size so metadata is counted once.
 	// The target can be exceeded below ten measurements, up to the hard cap.
 	totalBytes := fmt.Sprintf("candidate.bytes + length(CAST(NEW.%s AS BLOB))", DefaultColumn)
-	sizeLimits := fmt.Sprintf(" AND (%[1]s) <= %[2]d AND (candidate.measurements < %[3]d OR (%[1]s) <= %[4]d)",
+	sizeLimit := fmt.Sprintf("(%[1]s) > %[2]d OR (candidate.measurements >= %[3]d AND (%[1]s) > %[4]d)",
 		totalBytes, timeSeriesBucketMaxSize, timeSeriesBucketMinCount, timeSeriesBucketTargetSize)
 
-	if err := ensureTimeSeriesBucketCatalog(ctx, tx, table, keys, true); err != nil {
+	catalog := timeSeriesBucketCatalog(table)
+	if previousCountClosure {
+		// Old closed_by_count values are 0 or 1, which are also the new
+		// representation for open and count-closed buckets.
+		if _, err := tx.ExecContext(ctx, "ALTER TABLE "+catalog+" RENAME COLUMN closed_by_count TO closure_reason"); err != nil {
+			return err
+		}
+	} else if err := ensureTimeSeriesBucketCatalog(ctx, tx, table, keys, true); err != nil {
+		return err
+	}
+	if err := ensureTimeSeriesClosureTrigger(ctx, tx, table); err != nil {
 		return err
 	}
 
@@ -130,28 +151,32 @@ func EnsureTimeSeriesBucketAssignment(ctx context.Context, tx *fsql.Tx, table st
 		return err
 	}
 
-	// Close the newest matching bucket only when an incoming measurement
-	// would exceed its count limit. A later delete cannot reopen it.
+	// Only the newest matching open bucket may close on an incoming write.
+	// Older open buckets can still accept measurements if they fit.
 	q = fmt.Sprintf(`CREATE TRIGGER %[1]s AFTER INSERT ON %[2]s BEGIN
-		UPDATE %[11]s SET closed_by_count = 1
-		WHERE id = (SELECT candidate.id FROM %[11]s AS candidate WHERE %[5]s
-			ORDER BY candidate.start DESC, candidate.id DESC LIMIT 1)
-			AND measurements >= %[7]d;
-		INSERT INTO %[12]s (id, inserts, updates, measurements, closed_count)
-			SELECT 1, 0, 0, 0, changes() WHERE changes() > 0
-			ON CONFLICT(id) DO UPDATE SET closed_count = closed_count + excluded.closed_count;
+		UPDATE %[11]s SET closure_reason = incoming.reason
+		FROM (
+			SELECT candidate.id, CASE
+				WHEN candidate.measurements >= %[7]d THEN %[12]d
+				WHEN %[6]s THEN %[13]d
+				WHEN %[10]s THEN %[14]d
+				ELSE 0 END AS reason
+			FROM %[11]s AS candidate WHERE %[5]s
+			ORDER BY candidate.start DESC, candidate.id DESC LIMIT 1
+		) AS incoming
+		WHERE %[11]s.id = incoming.id AND incoming.reason <> 0;
 
 		UPDATE %[2]s SET (%[3]s, %[4]s) = (
 			SELECT start, id FROM (
 				SELECT candidate.start, candidate.id, 0 AS fallback
 				FROM %[11]s AS candidate
-				WHERE %[5]s%[6]s AND candidate.measurements < %[7]d%[10]s
+				WHERE %[5]s AND NOT (%[6]s) AND candidate.measurements < %[7]d AND NOT (%[10]s)
 				UNION ALL SELECT %[8]s, NEW.%[9]s, 1
 			) ORDER BY fallback, start DESC, id DESC LIMIT 1
 		) WHERE %[9]s = NEW.%[9]s;
 	END`, journalIdentifier(trigger), tableID, timeSeriesBucketStart, timeSeriesBucketID,
-		seriesConditions, schemaConditions, timeSeriesBucketLimit, rounded, RecordIDColumn, sizeLimits,
-		timeSeriesBucketCatalog(table), timeSeriesBucketCounters(table))
+		seriesConditions, schemaConflict, timeSeriesBucketLimit, rounded, RecordIDColumn, sizeLimit,
+		catalog, timeSeriesClosedByCount, timeSeriesClosedBySchema, timeSeriesClosedBySize)
 
 	_, err := tx.ExecContext(ctx, q)
 	return err
