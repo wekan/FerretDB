@@ -63,8 +63,8 @@ func newAddFields(stage *types.Document) (aggregations.Stage, error) {
 }
 
 // Process implements Stage interface.
-func (s *addFields) Process(_ context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser) (types.DocumentsIterator, error) { //nolint:lll // for readability
-	return common.AddFieldsIterator(iter, closer, s.newField), nil
+func (s *addFields) Process(ctx context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser) (types.DocumentsIterator, error) { //nolint:lll // for readability
+	return common.AddFieldsIterator(ctx, iter, closer, s.newField), nil
 }
 
 // check interfaces

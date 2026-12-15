@@ -16,6 +16,7 @@
 package projection
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -295,9 +296,9 @@ func (n *projectionNode) add(path string, field projectionField) {
 	}
 }
 
-func (n *projectionNode) project(doc *types.Document, inclusion bool) (*types.Document, error) {
+func (n *projectionNode) project(ctx context.Context, doc *types.Document, inclusion bool) (*types.Document, error) {
 	result := n.selectFields(doc, inclusion).(*types.Document)
-	if err := n.applyExpressions(doc, result); err != nil {
+	if err := n.applyExpressions(ctx, doc, result); err != nil {
 		return nil, err
 	}
 	result.CopyScoreMetadata(doc)
@@ -340,16 +341,19 @@ func (n *projectionNode) selectFields(input any, inclusion bool) any {
 	}
 }
 
-func (n *projectionNode) applyExpressions(root, output *types.Document) error {
+func (n *projectionNode) applyExpressions(ctx context.Context, root, output *types.Document) error {
 	if !n.computed {
 		return nil
 	}
 	for _, key := range n.order {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		field := n.fields[key]
 		if field.child != nil {
 			if field.child.computed {
 				existing, _ := output.Get(key)
-				value, err := field.child.applyToValue(root, existing)
+				value, err := field.child.applyToValue(ctx, root, existing)
 				if err != nil {
 					return err
 				}
@@ -362,9 +366,9 @@ func (n *projectionNode) applyExpressions(root, output *types.Document) error {
 		var err error
 		switch {
 		case field.operator != nil:
-			value, err = operators.ProcessPreservingMissing(field.operator, root)
+			value, err = operators.ProcessPreservingMissingContext(ctx, field.operator, root)
 		case field.expression != nil:
-			value, err = operators.EvaluateExpressionPreservingMissing(field.expression, root)
+			value, err = operators.EvaluateExpressionPreservingMissingContext(ctx, field.expression, root)
 			err = processOperatorError(err)
 		default:
 			continue
@@ -381,11 +385,11 @@ func (n *projectionNode) applyExpressions(root, output *types.Document) error {
 	return nil
 }
 
-func (n *projectionNode) applyToValue(root *types.Document, value any) (any, error) {
+func (n *projectionNode) applyToValue(ctx context.Context, root *types.Document, value any) (any, error) {
 	switch value := value.(type) {
 	case *types.Array:
 		for i := 0; i < value.Len(); i++ {
-			computed, err := n.applyToValue(root, must.NotFail(value.Get(i)))
+			computed, err := n.applyToValue(ctx, root, must.NotFail(value.Get(i)))
 			if err != nil {
 				return nil, err
 			}
@@ -393,10 +397,10 @@ func (n *projectionNode) applyToValue(root *types.Document, value any) (any, err
 		}
 		return value, nil
 	case *types.Document:
-		return value, n.applyExpressions(root, value)
+		return value, n.applyExpressions(ctx, root, value)
 	default:
 		output := types.MakeDocument(0)
-		return output, n.applyExpressions(root, output)
+		return output, n.applyExpressions(ctx, root, output)
 	}
 }
 

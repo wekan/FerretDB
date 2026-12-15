@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Honor operation cancellation within `$map`, `$filter`, and `$reduce`
+  expressions in aggregation `$project`, `$set`, and `$addFields`.
+
 - Check operation cancellation during window numeric reductions and moving
   covariance, integral, percentile, and min-max scaling calculations.
 

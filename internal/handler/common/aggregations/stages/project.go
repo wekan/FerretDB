@@ -63,8 +63,8 @@ func newProject(stage *types.Document) (aggregations.Stage, error) {
 // Process implements Stage interface.
 //
 //nolint:lll // for readability
-func (p *project) Process(_ context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser) (types.DocumentsIterator, error) {
-	return projection.ProjectionIterator(iter, closer, p.projection)
+func (p *project) Process(ctx context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser) (types.DocumentsIterator, error) {
+	return projection.ProjectionIterator(ctx, iter, closer, p.projection)
 }
 
 // check interfaces

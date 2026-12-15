@@ -15,6 +15,7 @@
 package operators
 
 import (
+	"context"
 	"errors"
 	"fmt"
 
@@ -99,7 +100,11 @@ func newReduce(args ...any) (Operator, error) {
 
 // Process implements Operator interface.
 func (r *reduce) Process(doc *types.Document) (any, error) {
-	input, err := evaluateExpression(r.input, doc)
+	return r.processWithContext(context.Background(), doc)
+}
+
+func (r *reduce) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
+	input, err := evaluateExpressionValue(ctx, r.input, doc, false)
 	if err != nil {
 		return nil, err
 	}
@@ -117,12 +122,12 @@ func (r *reduce) Process(doc *types.Document) (any, error) {
 		)
 	}
 
-	accumulator, err := evaluateExpression(r.initialValue, doc)
+	accumulator, err := evaluateExpressionValue(ctx, r.initialValue, doc, false)
 	if err != nil {
 		return nil, err
 	}
 
-	iter := arr.Iterator()
+	iter := iterator.WithContext(ctx, arr.Iterator())
 	defer iter.Close()
 
 	for {
@@ -140,7 +145,7 @@ func (r *reduce) Process(doc *types.Document) (any, error) {
 			return nil, err
 		}
 
-		accumulator, err = evaluateExpression(bound, doc)
+		accumulator, err = evaluateExpressionValue(ctx, bound, doc, false)
 		if err != nil {
 			return nil, err
 		}

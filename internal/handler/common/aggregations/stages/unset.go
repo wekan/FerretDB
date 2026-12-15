@@ -85,9 +85,9 @@ func newUnset(stage *types.Document) (aggregations.Stage, error) {
 }
 
 // Process implements Stage interface.
-func (u *unset) Process(_ context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser) (types.DocumentsIterator, error) { //nolint:lll // for readability
+func (u *unset) Process(ctx context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser) (types.DocumentsIterator, error) { //nolint:lll // for readability
 	// Use $project to unset fields, $unset is alias for $project exclusion.
-	return projection.ProjectionIterator(iter, closer, u.exclusion)
+	return projection.ProjectionIterator(ctx, iter, closer, u.exclusion)
 }
 
 // check interfaces

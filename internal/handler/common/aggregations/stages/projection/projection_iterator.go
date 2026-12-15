@@ -15,6 +15,7 @@
 package projection
 
 import (
+	"context"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
 	"github.com/FerretDB/FerretDB/internal/util/lazyerrors"
@@ -26,7 +27,7 @@ import (
 // Next method returns the next projected document.
 //
 // Close method closes the underlying iterator.
-func ProjectionIterator(iter types.DocumentsIterator, closer *iterator.MultiCloser, projection *types.Document) (types.DocumentsIterator, error) { //nolint:lll // for readability
+func ProjectionIterator(ctx context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser, projection *types.Document) (types.DocumentsIterator, error) { //nolint:lll // for readability
 	projectionValidated, inclusion, err := ValidateProjection(projection)
 	if err != nil {
 		return nil, err
@@ -38,6 +39,7 @@ func ProjectionIterator(iter types.DocumentsIterator, closer *iterator.MultiClos
 	}
 
 	res := &projectionIterator{
+		ctx:        ctx,
 		iter:       iter,
 		projection: prepared,
 		inclusion:  inclusion,
@@ -49,6 +51,7 @@ func ProjectionIterator(iter types.DocumentsIterator, closer *iterator.MultiClos
 
 // projectionIterator is returned by ProjectionIterator.
 type projectionIterator struct {
+	ctx        context.Context
 	iter       types.DocumentsIterator
 	projection *projectionNode
 	inclusion  bool
@@ -63,7 +66,7 @@ func (iter *projectionIterator) Next() (struct{}, *types.Document, error) {
 		return unused, nil, lazyerrors.Error(err)
 	}
 
-	projected, err := iter.projection.project(doc, iter.inclusion)
+	projected, err := iter.projection.project(iter.ctx, doc, iter.inclusion)
 	if err != nil {
 		return unused, nil, err
 	}

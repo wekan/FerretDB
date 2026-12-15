@@ -15,6 +15,7 @@
 package common
 
 import (
+	"context"
 	"errors"
 	"strings"
 
@@ -34,8 +35,9 @@ import (
 // Next method returns the next document after adding the new field to the document.
 //
 // Close method closes the underlying iterator.
-func AddFieldsIterator(iter types.DocumentsIterator, closer *iterator.MultiCloser, newField *types.Document) types.DocumentsIterator { //nolint:lll // for readability
+func AddFieldsIterator(ctx context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser, newField *types.Document) types.DocumentsIterator { //nolint:lll // for readability
 	res := &addFieldsIterator{
+		ctx:      ctx,
 		iter:     iter,
 		newField: newField,
 	}
@@ -46,6 +48,7 @@ func AddFieldsIterator(iter types.DocumentsIterator, closer *iterator.MultiClose
 
 // addFieldsIterator is returned by AddFieldsIterator.
 type addFieldsIterator struct {
+	ctx      context.Context
 	iter     types.DocumentsIterator
 	newField *types.Document
 }
@@ -63,7 +66,7 @@ func (iter *addFieldsIterator) Next() (struct{}, *types.Document, error) {
 	doc = source.DeepCopy()
 	for _, key := range iter.newField.Keys() {
 		expr := must.NotFail(iter.newField.Get(key))
-		value, err := evaluateAddedField(expr, source)
+		value, err := evaluateAddedFieldContext(iter.ctx, expr, source)
 		if err = processAddFieldsError(err); err != nil {
 			return unused, nil, err
 		}
@@ -84,10 +87,17 @@ type addedObject []addedField
 
 // evaluateAddedField preserves missing values for standalone field references.
 func evaluateAddedField(expr any, source *types.Document) (any, error) {
+	return evaluateAddedFieldContext(context.Background(), expr, source)
+}
+
+func evaluateAddedFieldContext(ctx context.Context, expr any, source *types.Document) (any, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if doc, ok := expr.(*types.Document); ok && doc.Len() != 0 && !operators.IsOperator(doc) {
 		fields := make(addedObject, 0, doc.Len())
 		for _, name := range doc.Keys() {
-			value, err := evaluateAddedField(must.NotFail(doc.Get(name)), source)
+			value, err := evaluateAddedFieldContext(ctx, must.NotFail(doc.Get(name)), source)
 			if err != nil {
 				return nil, err
 			}
@@ -106,7 +116,7 @@ func evaluateAddedField(expr any, source *types.Document) (any, error) {
 		value, _ := expression.Evaluate(source)
 		return value, nil
 	}
-	return operators.EvaluateExpressionPreservingMissing(expr, source)
+	return operators.EvaluateExpressionPreservingMissingContext(ctx, expr, source)
 }
 
 func setAddedField(doc *types.Document, path []string, value any) {

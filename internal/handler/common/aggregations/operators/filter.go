@@ -15,6 +15,7 @@
 package operators
 
 import (
+	"context"
 	"errors"
 	"fmt"
 
@@ -92,7 +93,11 @@ func newFilter(args ...any) (Operator, error) {
 
 // Process implements Operator interface.
 func (f *filter) Process(doc *types.Document) (any, error) {
-	input, err := evaluateExpression(f.input, doc)
+	return f.processWithContext(context.Background(), doc)
+}
+
+func (f *filter) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
+	input, err := evaluateExpressionValue(ctx, f.input, doc, false)
 	if err != nil {
 		return nil, err
 	}
@@ -113,7 +118,7 @@ func (f *filter) Process(doc *types.Document) (any, error) {
 	limit := int64(-1)
 
 	if f.limit != nil {
-		limitValue, err := evaluateExpression(f.limit, doc)
+		limitValue, err := evaluateExpressionValue(ctx, f.limit, doc, false)
 		if err != nil {
 			return nil, err
 		}
@@ -142,7 +147,7 @@ func (f *filter) Process(doc *types.Document) (any, error) {
 
 	res := types.MakeArray(0)
 
-	iter := arr.Iterator()
+	iter := iterator.WithContext(ctx, arr.Iterator())
 	defer iter.Close()
 
 	for {
@@ -166,7 +171,7 @@ func (f *filter) Process(doc *types.Document) (any, error) {
 			return nil, err
 		}
 
-		v, err := evaluateExpression(bound, doc)
+		v, err := evaluateExpressionValue(ctx, bound, doc, false)
 		if err != nil {
 			return nil, err
 		}

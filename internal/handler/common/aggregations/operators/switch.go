@@ -15,6 +15,7 @@
 package operators
 
 import (
+	"context"
 	"errors"
 	"fmt"
 
@@ -129,23 +130,23 @@ func newSwitch(args ...any) (Operator, error) {
 
 // Process implements Operator interface.
 func (o *switchOp) Process(doc *types.Document) (any, error) {
-	return missingAsNull(o.processPreservingMissing(doc))
+	return missingAsNull(o.processWithContext(context.Background(), doc))
 }
 
-func (o *switchOp) processPreservingMissing(doc *types.Document) (any, error) {
+func (o *switchOp) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
 	for _, branch := range o.branches {
-		v, err := evaluateExpression(branch.caseExpr, doc)
+		v, err := evaluateExpressionValue(ctx, branch.caseExpr, doc, false)
 		if err != nil {
 			return nil, err
 		}
 
 		if isTruthy(v) {
-			return EvaluateExpressionPreservingMissing(branch.thenExpr, doc)
+			return EvaluateExpressionPreservingMissingContext(ctx, branch.thenExpr, doc)
 		}
 	}
 
 	if o.hasDefault {
-		return EvaluateExpressionPreservingMissing(o.defaultExpr, doc)
+		return EvaluateExpressionPreservingMissingContext(ctx, o.defaultExpr, doc)
 	}
 
 	if isValidationDoc(doc) {

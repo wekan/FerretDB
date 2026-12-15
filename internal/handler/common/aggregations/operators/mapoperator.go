@@ -15,6 +15,7 @@
 package operators
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -85,7 +86,11 @@ func newMap(args ...any) (Operator, error) {
 
 // Process implements Operator interface.
 func (m *mapOp) Process(doc *types.Document) (any, error) {
-	input, err := evaluateExpression(m.input, doc)
+	return m.processWithContext(context.Background(), doc)
+}
+
+func (m *mapOp) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
+	input, err := evaluateExpressionValue(ctx, m.input, doc, false)
 	if err != nil {
 		return nil, err
 	}
@@ -105,7 +110,7 @@ func (m *mapOp) Process(doc *types.Document) (any, error) {
 
 	res := types.MakeArray(arr.Len())
 
-	iter := arr.Iterator()
+	iter := iterator.WithContext(ctx, arr.Iterator())
 	defer iter.Close()
 
 	for {
@@ -125,7 +130,7 @@ func (m *mapOp) Process(doc *types.Document) (any, error) {
 			return nil, err
 		}
 
-		v, err := evaluateExpression(bound, doc)
+		v, err := evaluateExpressionValue(ctx, bound, doc, false)
 		if err != nil {
 			return nil, err
 		}

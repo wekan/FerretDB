@@ -15,6 +15,7 @@
 package operators
 
 import (
+	"context"
 	"errors"
 	"fmt"
 
@@ -86,10 +87,10 @@ func newLet(args ...any) (Operator, error) {
 
 // Process implements Operator interface.
 func (o *letOp) Process(doc *types.Document) (any, error) {
-	return missingAsNull(o.processPreservingMissing(doc))
+	return missingAsNull(o.processWithContext(context.Background(), doc))
 }
 
-func (o *letOp) processPreservingMissing(doc *types.Document) (any, error) {
+func (o *letOp) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
 	bound := o.in
 
 	iter := o.vars.Iterator()
@@ -105,7 +106,7 @@ func (o *letOp) processPreservingMissing(doc *types.Document) (any, error) {
 			return nil, lazyerrors.Error(err)
 		}
 
-		value, err := EvaluateExpressionPreservingMissing(expr, doc)
+		value, err := EvaluateExpressionPreservingMissingContext(ctx, expr, doc)
 		if err != nil {
 			return nil, err
 		}
@@ -118,7 +119,7 @@ func (o *letOp) processPreservingMissing(doc *types.Document) (any, error) {
 		}
 	}
 
-	return EvaluateExpressionPreservingMissing(bound, doc)
+	return EvaluateExpressionPreservingMissingContext(ctx, bound, doc)
 }
 
 // check interfaces

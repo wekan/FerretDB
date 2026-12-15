@@ -15,6 +15,7 @@
 package operators
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -73,20 +74,20 @@ func newCond(args ...any) (Operator, error) {
 
 // Process implements Operator interface.
 func (o *cond) Process(doc *types.Document) (any, error) {
-	return missingAsNull(o.processPreservingMissing(doc))
+	return missingAsNull(o.processWithContext(context.Background(), doc))
 }
 
-func (o *cond) processPreservingMissing(doc *types.Document) (any, error) {
-	condition, err := evaluateExpression(o.ifExpr, doc)
+func (o *cond) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
+	condition, err := evaluateExpressionValue(ctx, o.ifExpr, doc, false)
 	if err != nil {
 		return nil, err
 	}
 
 	if isTruthy(condition) {
-		return EvaluateExpressionPreservingMissing(o.thenExpr, doc)
+		return EvaluateExpressionPreservingMissingContext(ctx, o.thenExpr, doc)
 	}
 
-	return EvaluateExpressionPreservingMissing(o.elseExpr, doc)
+	return EvaluateExpressionPreservingMissingContext(ctx, o.elseExpr, doc)
 }
 
 // check interfaces

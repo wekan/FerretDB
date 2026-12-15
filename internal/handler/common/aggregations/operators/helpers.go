@@ -15,6 +15,7 @@
 package operators
 
 import (
+	"context"
 	"errors"
 	"strings"
 
@@ -33,7 +34,18 @@ func EvaluateExpression(value any, doc *types.Document) (any, error) {
 // EvaluateExpressionPreservingMissing returns nil for a missing result.
 // Use it where a missing result must be omitted or observed as a distinct type.
 func EvaluateExpressionPreservingMissing(value any, doc *types.Document) (any, error) {
-	return evaluateExpressionValue(value, doc, true)
+	return EvaluateExpressionPreservingMissingContext(context.Background(), value, doc)
+}
+
+// EvaluateExpressionPreservingMissingContext evaluates a value with cancellation
+// and keeps a missing result distinct from BSON null.
+func EvaluateExpressionPreservingMissingContext(ctx context.Context, value any, doc *types.Document) (any, error) {
+	return evaluateExpressionValue(ctx, value, doc, true)
+}
+
+// contextualOperator evaluates with cancellation and preserves missing results.
+type contextualOperator interface {
+	processWithContext(context.Context, *types.Document) (any, error)
 }
 
 // missingResultOperator preserves the absence of a value for consumers such
@@ -45,7 +57,26 @@ type missingResultOperator interface {
 // ProcessPreservingMissing evaluates an operator in a context that can omit
 // its result.
 func ProcessPreservingMissing(op Operator, doc *types.Document) (any, error) {
-	if missing, ok := op.(missingResultOperator); ok {
+	return ProcessPreservingMissingContext(context.Background(), op, doc)
+}
+
+// ProcessPreservingMissingContext is ProcessPreservingMissing with cancellation.
+func ProcessPreservingMissingContext(ctx context.Context, op Operator, doc *types.Document) (any, error) {
+	return processOperatorContext(ctx, op, doc, true)
+}
+
+func processOperatorContext(ctx context.Context, op Operator, doc *types.Document, preserveMissing bool) (any, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if contextual, ok := op.(contextualOperator); ok {
+		value, err := contextual.processWithContext(ctx, doc)
+		if !preserveMissing {
+			return missingAsNull(value, err)
+		}
+		return value, err
+	}
+	if missing, ok := op.(missingResultOperator); preserveMissing && ok {
 		return missing.processPreservingMissing(doc)
 	}
 	return op.Process(doc)
@@ -61,10 +92,13 @@ func missingAsNull(value any, err error) (any, error) {
 
 // evaluateExpression uses BSON null for missing operator operands.
 func evaluateExpression(value any, doc *types.Document) (any, error) {
-	return evaluateExpressionValue(value, doc, false)
+	return evaluateExpressionValue(context.Background(), value, doc, false)
 }
 
-func evaluateExpressionValue(arg any, doc *types.Document, preserveMissing bool) (any, error) {
+func evaluateExpressionValue(ctx context.Context, arg any, doc *types.Document, preserveMissing bool) (any, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	switch arg := arg.(type) {
 	case *types.Document:
 		if IsOperator(arg) {
@@ -73,10 +107,7 @@ func evaluateExpressionValue(arg any, doc *types.Document, preserveMissing bool)
 				return nil, err
 			}
 
-			if preserveMissing {
-				return ProcessPreservingMissing(op, doc)
-			}
-			return op.Process(doc)
+			return processOperatorContext(ctx, op, doc, preserveMissing)
 		}
 
 		res := new(types.Document)
@@ -94,7 +125,7 @@ func evaluateExpressionValue(arg any, doc *types.Document, preserveMissing bool)
 				return nil, lazyerrors.Error(err)
 			}
 
-			processed, err := EvaluateExpressionPreservingMissing(v, doc)
+			processed, err := evaluateExpressionValue(ctx, v, doc, true)
 			if err != nil {
 				return nil, err
 			}
@@ -121,7 +152,7 @@ func evaluateExpressionValue(arg any, doc *types.Document, preserveMissing bool)
 				return nil, lazyerrors.Error(err)
 			}
 
-			processed, err := evaluateExpression(v, doc)
+			processed, err := evaluateExpressionValue(ctx, v, doc, false)
 			if err != nil {
 				return nil, err
 			}

@@ -134,7 +134,10 @@ newest push, and the platforms each test image publishes from its registry.
   align counter lifetimes and operation counts with MongoDB.
 - **Operation listing parity:** support idle transaction sessions, cross-user access through
   the `inprog` and `killop` privileges. Extend cancellation to long-running
-  expressions.
+  expressions. `$project`, `$set`, and `$addFields` can interrupt nested
+  `$map`, `$filter`, and `$reduce` work through array and object expressions
+  and conditional or variable bindings. Extend context propagation to
+  remaining operators and expression entry points.
 - **Session listing parity:** authorize cross-user `$listLocalSessions`
   through role-based privileges and implement persistent `$listSessions`.
 - **Time-series collections:** add physical bucket storage,
