@@ -19,7 +19,9 @@ import (
 	"log/slog"
 	"regexp"
 	"regexp/syntax"
+	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/FerretDB/FerretDB/internal/util/lazyerrors"
 )
@@ -70,6 +72,11 @@ const (
 	regexExtendedMore
 )
 
+type regexModes struct {
+	extended      extendedRegexMode
+	noAutoCapture bool
+}
+
 // Compile returns Go Regexp object.
 func (r Regex) Compile() (*regexp.Regexp, error) {
 	var opts string
@@ -88,7 +95,7 @@ func (r Regex) Compile() (*regexp.Regexp, error) {
 	expr := r.Pattern
 	if extended != regexLiteralWhitespace || strings.ContainsRune(expr, '\\') ||
 		strings.Contains(expr, "(?") {
-		expr = rewriteRegexPattern(expr, extended)
+		expr = rewriteRegexPattern(expr, regexModes{extended: extended})
 	}
 	if opts != "" {
 		expr = "(?" + opts + ")" + expr
@@ -132,11 +139,11 @@ func (r Regex) Compile() (*regexp.Regexp, error) {
 	return nil, lazyerrors.Error(err)
 }
 
-// rewriteRegexPattern translates PCRE whitespace escapes and applies inline
-// extended modes until the enclosing group ends.
-func rewriteRegexPattern(pattern string, extended extendedRegexMode) string {
+// rewriteRegexPattern translates PCRE escapes and applies inline modes until
+// the enclosing group ends.
+func rewriteRegexPattern(pattern string, modes regexModes) string {
 	var result strings.Builder
-	var groupModes []extendedRegexMode
+	var groupModes []regexModes
 	inClass, classStart, classNegated, quoted := false, false, false, false
 	for i := 0; i < len(pattern); i++ {
 		c := pattern[i]
@@ -150,20 +157,29 @@ func rewriteRegexPattern(pattern string, extended extendedRegexMode) string {
 			}
 
 		case c == '\\' && i+1 < len(pattern):
-			class := pcreWhitespaceClass(pattern[i+1])
-			if class == "" {
-				result.WriteString(pattern[i : i+2])
-			} else if inClass {
-				result.WriteString(class)
+			escape := pattern[i+1]
+			if char, size := pcreRuneEscape(pattern[i:]); size != 0 {
+				result.WriteString(`\x{` + strconv.FormatUint(uint64(char), 16) + "}")
+				i += size - 1
+			} else if escape == 'N' && !inClass && pcreNonNewline(pattern[i+2:]) {
+				result.WriteString(`[^\n]`)
+				i++
+			} else if class := pcreWhitespaceClass(escape); class != "" {
+				if inClass {
+					result.WriteString(class)
+				} else {
+					result.WriteString("[" + class + "]")
+				}
+				i++
 			} else {
-				result.WriteString("[" + class + "]")
+				result.WriteString(pattern[i : i+2])
+				i++
+				quoted = escape == 'Q'
 			}
-			i++
-			quoted = pattern[i] == 'Q'
 			classStart = false
 
 		case inClass:
-			if extended == regexExtendedMore && (c == ' ' || c == '\t') {
+			if modes.extended == regexExtendedMore && (c == ' ' || c == '\t') {
 				continue
 			}
 			if c == '[' && i+1 < len(pattern) && pattern[i+1] == ':' {
@@ -194,35 +210,39 @@ func rewriteRegexPattern(pattern string, extended extendedRegexMode) string {
 			i += 3 + end
 
 		case c == '(':
-			if remaining, mode, scoped, size := extendedRegexOptions(pattern[i:], extended); size != 0 {
+			if remaining, mode, scoped, size := inlineRegexOptions(pattern[i:], modes); size != 0 {
 				if scoped {
-					groupModes = append(groupModes, extended)
+					groupModes = append(groupModes, modes)
 					result.WriteString("(?" + remaining + ":")
 				} else if remaining != "" {
 					result.WriteString("(?" + remaining + ")")
 				}
-				extended = mode
+				modes = mode
 				i += size - 1
 			} else {
-				groupModes = append(groupModes, extended)
-				result.WriteByte(c)
+				groupModes = append(groupModes, modes)
+				if modes.noAutoCapture && (i+1 == len(pattern) || (pattern[i+1] != '?' && pattern[i+1] != '*')) {
+					result.WriteString("(?:")
+				} else {
+					result.WriteByte(c)
+				}
 			}
 
 		case c == ')':
 			if n := len(groupModes); n > 0 {
-				extended = groupModes[n-1]
+				modes = groupModes[n-1]
 				groupModes = groupModes[:n-1]
 			}
 			result.WriteByte(c)
 
-		case extended != regexLiteralWhitespace && c == '#':
+		case modes.extended != regexLiteralWhitespace && c == '#':
 			if end := strings.IndexByte(pattern[i:], '\n'); end >= 0 {
 				i += end
 			} else {
 				return result.String()
 			}
 
-		case extended != regexLiteralWhitespace && strings.ContainsRune(" \t\r\n\f", rune(c)):
+		case modes.extended != regexLiteralWhitespace && strings.ContainsRune(" \t\r\n\f", rune(c)):
 			// Extended mode ignores these ASCII whitespace characters.
 
 		default:
@@ -230,6 +250,61 @@ func rewriteRegexPattern(pattern string, extended extendedRegexMode) string {
 		}
 	}
 	return result.String()
+}
+
+// pcreRuneEscape reads a PCRE escape that specifies a single code point.
+// Unknown or invalid escapes are left for the regex compiler to reject.
+func pcreRuneEscape(pattern string) (rune, int) {
+	if strings.HasPrefix(pattern, `\c`) {
+		if len(pattern) < 3 || pattern[2] < ' ' || pattern[2] > '~' {
+			return 0, 0
+		}
+		c := pattern[2]
+		if c >= 'a' && c <= 'z' {
+			c -= 'a' - 'A'
+		}
+		return rune(c ^ 0x40), 3
+	}
+
+	prefix, base := `\o{`, 8
+	if strings.HasPrefix(pattern, `\N{U+`) {
+		prefix, base = `\N{U+`, 16
+	}
+	digits, ok := strings.CutPrefix(pattern, prefix)
+	if !ok {
+		return 0, 0
+	}
+	digits, _, ok = strings.Cut(digits, "}")
+	if !ok {
+		return 0, 0
+	}
+	value, err := strconv.ParseUint(digits, base, 32)
+	if err != nil || value > utf8.MaxRune || !utf8.ValidRune(rune(value)) {
+		return 0, 0
+	}
+	return rune(value), len(prefix) + len(digits) + 1
+}
+
+// A braced repetition is separate from the non-newline escape. Other braced
+// forms are code point escapes or compile errors.
+func pcreNonNewline(suffix string) bool {
+	body, braced := strings.CutPrefix(suffix, "{")
+	if !braced {
+		return true
+	}
+	body, _, closed := strings.Cut(body, "}")
+	if !closed || body == "" || body[0] < '0' || body[0] > '9' {
+		return false
+	}
+	comma := false
+	for _, c := range body {
+		if c == ',' && !comma {
+			comma = true
+		} else if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // pcreWhitespaceClass returns the character ranges for a PCRE whitespace
@@ -250,36 +325,39 @@ func pcreWhitespaceClass(escape byte) string {
 	}
 }
 
-// extendedRegexOptions consumes an inline option group containing x or a reset. It
+// inlineRegexOptions consumes inline options that need PCRE translation. It
 // returns the other flags for Go and the new mode for the pattern scanner.
-func extendedRegexOptions(pattern string, extended extendedRegexMode) (flags string, mode extendedRegexMode, scoped bool, size int) {
+func inlineRegexOptions(pattern string, current regexModes) (flags string, mode regexModes, scoped bool, size int) {
 	if !strings.HasPrefix(pattern, "(?") {
-		return "", extended, false, 0
+		return "", current, false, 0
 	}
 
 	var enable, disable strings.Builder
-	seenX, negated := false, false
-	mode = extended
+	translated, negated := false, false
+	mode = current
 	firstFlag := 2
 	reset := strings.HasPrefix(pattern, "(?^")
 	if reset {
-		mode = regexLiteralWhitespace
+		mode = regexModes{}
 		firstFlag++
 	}
 	for i := firstFlag; i < len(pattern); i++ {
 		c := pattern[i]
 		switch c {
 		case 'x':
-			seenX = true
+			translated = true
 			if i+1 < len(pattern) && pattern[i+1] == 'x' {
 				i++
-				mode = regexExtendedMore
+				mode.extended = regexExtendedMore
 			} else {
-				mode = regexExtended
+				mode.extended = regexExtended
 			}
 			if negated {
-				mode = regexLiteralWhitespace
+				mode.extended = regexLiteralWhitespace
 			}
+		case 'n':
+			translated = true
+			mode.noAutoCapture = !negated
 		case 'i', 'm', 's', 'U':
 			if negated {
 				disable.WriteByte(c)
@@ -287,13 +365,13 @@ func extendedRegexOptions(pattern string, extended extendedRegexMode) (flags str
 				enable.WriteByte(c)
 			}
 		case '-':
-			if reset || negated || i+1 == len(pattern) || !strings.ContainsRune("imsUx", rune(pattern[i+1])) {
-				return "", extended, false, 0
+			if reset || negated || i+1 == len(pattern) || !strings.ContainsRune("imnsUx", rune(pattern[i+1])) {
+				return "", current, false, 0
 			}
 			negated = true
 		case ':', ')':
-			if !seenX && !reset {
-				return "", extended, false, 0
+			if !translated && !reset {
+				return "", current, false, 0
 			}
 			if reset {
 				for _, flag := range "ims" {
@@ -308,10 +386,10 @@ func extendedRegexOptions(pattern string, extended extendedRegexMode) (flags str
 			}
 			return flags, mode, c == ':', i + 1
 		default:
-			return "", extended, false, 0
+			return "", current, false, 0
 		}
 	}
-	return "", extended, false, 0
+	return "", current, false, 0
 }
 
 // LogValue implements [slog.LogValuer].

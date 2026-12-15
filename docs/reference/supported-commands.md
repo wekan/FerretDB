@@ -526,7 +526,7 @@ before any document matches.
 | `$range`                  | ✅     | Supported |
 | `$rank`                   | ✅️     | In `$setWindowFields` |
 | `$reduce`                 | ✅     | Supported |
-| `$regexFind`              | ⚠️     | Returns a match, code-point index, and captures. Uses Go regular expression syntax and the `i`, `m`, `s`, and `x` options, including scoped inline `x` and `xx` switches. Inline `xx` also ignores unescaped spaces and tabs inside character classes. Supports inline comments, `(?^)` resets, and PCRE whitespace escapes `\h`, `\H`, `\v`, and `\V`. |
+| `$regexFind`              | ⚠️     | Returns a match, code-point index, and captures. Uses Go regular expression syntax and the `i`, `m`, `s`, and `x` options, including scoped inline `x` and `xx` switches. Inline `xx` also ignores unescaped spaces and tabs inside character classes. Supports inline comments, `(?^)` resets, inline no-auto-capture mode `(?n)`, and PCRE whitespace escapes `\h`, `\H`, `\v`, and `\V`. Also supports `\N` for non-newlines and code point escapes `\N{U+...}`, `\o{...}`, and `\cX`. |
 | `$regexFindAll`           | ⚠️     | Returns nonoverlapping matches, including zero-width matches. Uses the same regex syntax and options as `$regexFind`. |
 | `$regexMatch`             | ✅     | Uses the same regex syntax and options as `$regexFind`. |
 | `$replaceAll`             | ✅     | Supported |

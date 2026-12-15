@@ -24,7 +24,9 @@ newest push, and the platforms each test image publishes from its registry.
   `$$CLUSTER_TIME`, `$$SEARCH_META`, and `$$USER_ROLES`.
   Role expressions depend on a role catalog and authenticated role lookup.
 
-- **Regex parity:** support more of MongoDB's PCRE syntax.
+- **Regex parity:** support PCRE lookaround, backreferences, and other remaining
+  constructs. Inline no-auto-capture and non-newline, Unicode, octal, and control
+  escapes are supported.
 - **Geospatial parity:** add native spatial index execution and storage-layer
   enforcement of geospatial index keys. The command handler validates existing
   and written locations for `2d` and `2dsphere` indexes, including the

@@ -41,6 +41,11 @@
 
 ### Added
 
+- **Support more PCRE syntax in regex queries and aggregation.** Apply inline
+  `(?n)` and `(?-n)` capture modes and recognize `\N`, `\N{U+...}`,
+  `\o{...}`, and `\cX` character escapes.
+  by @xet7. Thanks to xet7.
+
 - **Archive SQLite time-series buckets on backward time rollover.** Compatible
   writes can reopen archived buckets and replace the series' active bucket.
   Collection statistics count both events.

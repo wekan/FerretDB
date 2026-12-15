@@ -88,6 +88,11 @@ func TestRegexExtendedOption(t *testing.T) {
 		miss    string
 		options string
 	}{
+		{"NonNewlineInDotAll", `(?s)^a\Nb$`, "a😀b", "a\nb", ""},
+		{"RepeatedNonNewline", `(?s)^\N{2}\z`, "é😀", "é\n", ""},
+		{"UnicodeCodePoint", `^\N{U+1F600}\z`, "😀", "🙂", ""},
+		{"OctalCodePoint", `^[\o{101}\o{373000}]\z`, "😀", "B", ""},
+		{"ControlCharacter", `^\cA[\cz]\z`, "\x01\x1a", "Az", ""},
 		{"HorizontalWhitespace", `^\h+\z`, " ᠎ 　", " \n", ""},
 		{"VerticalWhitespace", `^\v+\z`, "\r\n\u0085\u2028\u2029", " ", ""},
 		{"NonHorizontalWhitespace", `^\H+\z`, "a\n😀", "a\t😀", ""},
@@ -154,6 +159,61 @@ func TestRegexExtendedOption(t *testing.T) {
 			require.NoError(t, cursor.All(ctx, &docs))
 			match := bson.M{"match": tc.match, "idx": int32(0), "captures": bson.A{}}
 			require.Equal(t, []bson.M{{"result": true, "first": match, "all": bson.A{match}}}, docs)
+		})
+	}
+}
+
+func TestRegexMalformedCharacterEscapes(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.D{{"input", "a"}})
+	require.NoError(t, err)
+	for _, pattern := range []string{`\o{8}`, `\N{LATIN SMALL LETTER A}`, `\N{U+D800}`, `[\N]`, `\c😀`} {
+		t.Run(pattern, func(t *testing.T) {
+			_, err := collection.Find(ctx, bson.D{{"input", primitive.Regex{Pattern: pattern}}})
+			var commandErr mongo.CommandError
+			require.ErrorAs(t, err, &commandErr)
+			cursor, err := collection.Aggregate(ctx, bson.A{
+				bson.D{{"$project", bson.D{{"matches", bson.M{"$regexMatch": bson.M{"input": "$input", "regex": pattern}}}}}},
+			})
+			if err == nil {
+				err = cursor.All(ctx, &[]bson.D{})
+			}
+			require.ErrorAs(t, err, &commandErr)
+		})
+	}
+}
+
+func TestRegexNoAutoCapture(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.D{{"input", "abcd"}})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name, pattern string
+		captures      bson.A
+	}{
+		{"scoped", `(?n)^(a)(?<named>b)(?-n:(c))(d)$`, bson.A{"b", "c"}},
+		{"reset", `(?n)^(a)(?^:(b))(c)(d)$`, bson.A{"b"}},
+		{"restore", `^(?n:(a)(?P<named>b))(c)(d)$`, bson.A{"b", "c", "d"}},
+		{"extended", `(?nx)^ (a) (?-n:(b)) (c) (d) $`, bson.A{"b"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			regex := primitive.Regex{Pattern: tc.pattern}
+			count, err := collection.CountDocuments(ctx, bson.D{{"input", regex}})
+			require.NoError(t, err)
+			require.EqualValues(t, 1, count)
+			cursor, err := collection.Aggregate(ctx, bson.A{
+				bson.D{{"$project", bson.D{{"_id", false},
+					{"first", bson.M{"$regexFind": bson.M{"input": "$input", "regex": regex}}},
+					{"all", bson.M{"$regexFindAll": bson.M{"input": "$input", "regex": regex}}},
+				}}},
+			})
+			require.NoError(t, err)
+			var rows []bson.M
+			require.NoError(t, cursor.All(ctx, &rows))
+			match := bson.M{"match": "abcd", "idx": int32(0), "captures": tc.captures}
+			require.Equal(t, []bson.M{{"first": match, "all": bson.A{match}}}, rows)
 		})
 	}
 }
