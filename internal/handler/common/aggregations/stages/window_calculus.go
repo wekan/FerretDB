@@ -21,9 +21,6 @@ import (
 	"math/big"
 	"time"
 
-	"go.mongodb.org/mongo-driver/bson/primitive"
-
-	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -77,10 +74,8 @@ type integralPoint struct {
 }
 
 type integralTotal struct {
-	lo, hi                  int
-	values                  aggregations.NumericTotal
-	doubles, decimals       int
-	positive, negative, nan int
+	lo, hi int
+	sum    windowNumericTotal
 }
 
 func parseWindowCalculus(name string, value any) (*windowCalculus, error) {
@@ -230,47 +225,14 @@ func integralSegment(left, right, previous, current any) (any, error) {
 	return windowArithmetic("$divide", area, float64(2))
 }
 
-func (t *integralTotal) update(segment any, sign int) {
-	switch value := segment.(type) {
-	case float64:
-		t.doubles += sign
-		switch {
-		case math.IsNaN(value):
-			t.nan += sign
-		case math.IsInf(value, 1):
-			t.positive += sign
-		case math.IsInf(value, -1):
-			t.negative += sign
-		default:
-			t.values.Add(value * float64(sign))
-		}
-	case types.Decimal128:
-		t.decimals += sign
-		switch {
-		case value.IsNaN():
-			t.nan += sign
-		case value.IsInf() > 0:
-			t.positive += sign
-		case value.IsInf() < 0:
-			t.negative += sign
-		default:
-			if sign < 0 {
-				high, low := value.GetBytes()
-				value = primitive.NewDecimal128(high^(uint64(1)<<63), low)
-			}
-			t.values.Add(value)
-		}
-	}
-}
-
 func (t *integralTotal) result(points []integralPoint, lo, hi int, unit int64) (any, error) {
 	// Frames advance in sort order. Add new trapezoids before removing
 	// expired ones so the Decimal128 running total rounds in window order.
 	for i := max(t.hi+1, lo+1); i <= hi; i++ {
-		t.update(points[i].segment, 1)
+		t.sum.update(points[i].segment, 1)
 	}
 	for i := t.lo + 1; i <= min(lo, t.hi); i++ {
-		t.update(points[i].segment, -1)
+		t.sum.update(points[i].segment, -1)
 	}
 	t.lo, t.hi = lo, hi
 
@@ -282,34 +244,9 @@ func (t *integralTotal) result(points []integralPoint, lo, hi int, unit int64) (
 		return math.NaN(), nil
 	}
 
-	var value any
-	switch {
-	case t.nan > 0 || t.positive > 0 && t.negative > 0:
-		value = math.NaN()
-	case t.positive > 0:
-		value = math.Inf(1)
-	case t.negative > 0:
-		value = math.Inf(-1)
-	case t.doubles == 0 && t.decimals == 0:
-		value = int32(0)
-	default:
-		value = t.values.Sum()
-	}
-	if number, ok := value.(float64); ok && t.decimals > 0 {
-		decimal, err := operators.DecimalOperand(number)
-		if err != nil {
-			return nil, err
-		}
-		value, err = primitive.ParseDecimal128(decimal.String())
-		if err != nil {
-			return nil, err
-		}
-	} else if decimal, ok := value.(types.Decimal128); ok && t.decimals == 0 {
-		number, err := operators.DecimalOperand(decimal)
-		if err != nil {
-			return nil, err
-		}
-		value, _ = number.Float64()
+	value, err := t.sum.result()
+	if err != nil {
+		return nil, err
 	}
 	if unit == 0 {
 		return value, nil

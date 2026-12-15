@@ -30,8 +30,6 @@ newest push, and the platforms each test image publishes from its registry.
   conversion against MongoDB.
   Verify string conversion for MinKey and MaxKey when those BSON types are
   available.
-  Align covariance intermediate rounding and result type with MongoDB when
-  Decimal128 pairs enter or leave removable frames.
   Array search, range, set operations, object/array conversions, and minimum and maximum
   folds follow the verified cases. Set expressions compare whole array elements.
   `$indexOfArray` also validates constant array operands with document-dependent

@@ -1760,21 +1760,13 @@ func TestAggregateSetWindowFieldsDecimalCovariance(t *testing.T) {
 	require.Len(t, rows, 4)
 	require.Equal(t, float64(0), rows[0]["pop"])
 	require.Nil(t, rows[0]["samp"])
-	for i, row := range rows[1:] {
+	for _, row := range rows[1:] {
 		for key, want := range map[string]int64{"pop": 2, "samp": 4} {
-			switch got := row[key].(type) {
-			case primitive.Decimal128:
-				rat, ok := new(big.Rat).SetString(got.String())
-				require.True(t, ok)
-				require.Equal(t, new(big.Rat).SetInt64(want), rat)
-			case float64:
-				// MongoDB retains decimal intermediates after the decimal
-				// pair leaves the frame. FerretDB uses the current frame.
-				require.Equal(t, 2, i, "%s was %T in %v", key, got, row)
-				require.Equal(t, float64(want), got)
-			default:
-				t.Fatalf("%s was %T in %v", key, got, row)
-			}
+			got, ok := row[key].(primitive.Decimal128)
+			require.True(t, ok, "%s was %T in %v", key, row[key], row)
+			rat, ok := new(big.Rat).SetString(got.String())
+			require.True(t, ok)
+			require.Equal(t, new(big.Rat).SetInt64(want), rat)
 		}
 	}
 }
@@ -2143,5 +2135,50 @@ func TestAggregateIntegralMixedNumericTotal(t *testing.T) {
 	} {
 		require.Equal(t, want[0], rows[i]["cumulative"], "cumulative row %d", i)
 		require.Equal(t, want[1], rows[i]["rolling"], "rolling row %d", i)
+	}
+}
+
+func TestAggregateDecimalCovarianceRounding(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	decimal := func(value string) primitive.Decimal128 {
+		d, err := primitive.ParseDecimal128(value)
+		require.NoError(t, err)
+		return d
+	}
+	_, err := collection.InsertMany(ctx, []any{
+		bson.M{"_id": 0, "x": 0.1, "y": 2},
+		bson.M{"_id": 1, "x": decimal("0.3"), "y": decimal("0.30")},
+		bson.M{"_id": 2, "x": 0.5, "y": 0.7},
+		bson.M{"_id": 3, "x": 1.1, "y": decimal("-0.05")},
+		bson.M{"_id": 4, "x": 1.2, "y": 0.1},
+		bson.M{"_id": 5, "x": 1.23, "y": 0.7},
+		bson.M{"_id": 6, "x": 1.5, "y": -0.3},
+	})
+	require.NoError(t, err)
+	window := func(name string, lower any) bson.M {
+		return bson.M{name: bson.A{"$x", "$y"}, "window": bson.M{"documents": bson.A{lower, "current"}}}
+	}
+	cursor, err := collection.Aggregate(ctx, bson.A{
+		bson.M{"$setWindowFields": bson.M{"sortBy": bson.D{{"_id", 1}}, "output": bson.M{
+			"pop": window("$covariancePop", -2), "sample": window("$covarianceSamp", "unbounded"),
+		}}},
+		bson.M{"$sort": bson.M{"_id": 1}},
+	})
+	require.NoError(t, err)
+	var rows []bson.M
+	require.NoError(t, cursor.All(ctx, &rows))
+	require.Len(t, rows, 7)
+	for i, want := range [][2]any{
+		{float64(0), nil},
+		{decimal("-0.085"), decimal("-0.170")},
+		{decimal("-0.08666666666666666490881354434350213"), decimal("-0.1299999999999999973632203165152532")},
+		{decimal("-0.0722222222222222025851524741647657"), decimal("-0.2966666666666666614624962387362454")},
+		{decimal("-0.0949999999999999790401608524070484"), decimal("-0.311749999999999991728838466542584")},
+		{decimal("0.0145000000000001027136958807293252"), decimal("-0.2405499999999999918953719202363574")},
+		{decimal("-0.0413333333333331835527229807982794"), decimal("-0.3011071428571428483712141189337832")},
+	} {
+		require.Equal(t, want[0], rows[i]["pop"], "rolling row %d", i)
+		require.Equal(t, want[1], rows[i]["sample"], "cumulative row %d", i)
 	}
 }

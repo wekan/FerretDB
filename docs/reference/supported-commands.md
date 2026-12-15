@@ -448,8 +448,8 @@ before any document matches.
 | `$cos`                    | ✅     | Computes cosine in radians. Infinite arguments raise a domain error. Decimal128 inputs return Decimal128 and can differ from MongoDB in last-place rounding. |
 | `$cosh`                   | ✅     | Supports Decimal128 inputs and returns Decimal128 for them. The last digit can differ from MongoDB. |
 | `$count`                  | ✅    | Supported |
-| `$covariancePop` | ⚠️ | Computes population covariance in `$setWindowFields` document and range frames, including Decimal128 pairs. Mixed inputs can differ from MongoDB in intermediate rounding and result type. |
-| `$covarianceSamp` | ⚠️ | Computes sample covariance in `$setWindowFields` document and range frames, including Decimal128 pairs. Mixed inputs can differ from MongoDB in intermediate rounding and result type. |
+| `$covariancePop` | ⚠️ | Computes population covariance in `$setWindowFields` document and range frames, including Decimal128 pairs. Mixed numeric windows use removable means and a running covariance total with BSON arithmetic. |
+| `$covarianceSamp` | ⚠️ | Computes sample covariance in `$setWindowFields` document and range frames, including Decimal128 pairs. Mixed numeric windows use removable means and a running covariance total with BSON arithmetic. |
 | `$dateAdd`                | ✅     | Supported |
 | `$dateDiff`               | ✅     | Supported |
 | `$dateFromParts`          | ✅     | Supported |

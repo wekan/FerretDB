@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Match Decimal128 rounding and result types for mixed numeric covariance
+  windows. Update the means and covariance term as pairs enter and leave
+  the frame, including when a Decimal128 intermediate outlasts its input.
+
 - Match MongoDB's `$integral` rounding and Decimal128 exponent in mixed
   numeric windows. Compute trapezoids with BSON arithmetic and maintain a
   running total as segments enter and leave the frame.

@@ -158,7 +158,6 @@ type covariancePrefix struct {
 	x, y, xy        big.Rat
 	count, positive int64
 	negative, nan   int64
-	decimals        int64
 }
 
 func computeCovariance(ctx context.Context, part, outputs []*types.Document, out windowOutput) error {
@@ -166,7 +165,8 @@ func computeCovariance(ctx context.Context, part, outputs []*types.Document, out
 	if err != nil {
 		return err
 	}
-	prefix := make([]covariancePrefix, len(part)+1)
+	pairs := make([]*types.Array, len(part))
+	hasDecimal := false
 	for i, doc := range part {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -176,8 +176,27 @@ func computeCovariance(ctx context.Context, part, outputs []*types.Document, out
 			return err
 		}
 		pair, _ := value.(*types.Array)
-		prefix[i+1].appendPair(&prefix[i], pair)
+		if pair == nil || pair.Len() != 2 {
+			continue
+		}
+		x, y := must.NotFail(pair.Get(0)), must.NotFail(pair.Get(1))
+		if !windowStatisticsNumeric(x) || !windowStatisticsNumeric(y) {
+			continue
+		}
+		pairs[i] = pair
+		_, xDecimal := x.(types.Decimal128)
+		_, yDecimal := y.(types.Decimal128)
+		hasDecimal = hasDecimal || xDecimal || yDecimal
 	}
+
+	var prefix []covariancePrefix
+	if !hasDecimal {
+		prefix = make([]covariancePrefix, len(part)+1)
+		for i, pair := range pairs {
+			prefix[i+1].appendPair(&prefix[i], pair)
+		}
+	}
+	rolling := covarianceWindow{hi: -1}
 
 	sample := out.op == "$covarianceSamp"
 	for i := range part {
@@ -190,14 +209,162 @@ func computeCovariance(ctx context.Context, part, outputs []*types.Document, out
 		}
 		var value any = types.Null
 		if lo <= hi {
-			value, err = prefix[hi+1].difference(&prefix[lo], sample)
+			if hasDecimal {
+				value, err = rolling.result(pairs, lo, hi, sample)
+			} else {
+				value, err = prefix[hi+1].difference(&prefix[lo], sample)
+			}
 			if err != nil {
 				return err
 			}
+		} else if hasDecimal {
+			rolling = covarianceWindow{hi: -1}
 		}
 		outputs[i].Set(out.field, value)
 	}
 	return nil
+}
+
+// covarianceWindow maintains the removable means and co-moment for a
+// partition with Decimal128 input. Each update uses BSON arithmetic so that
+// the type and rounding of intermediate terms survive across frames.
+type covarianceWindow struct {
+	lo, hi      int
+	count       int64
+	x, y, cross windowNumericTotal
+}
+
+func (w *covarianceWindow) result(pairs []*types.Array, lo, hi int, sample bool) (any, error) {
+	for i := max(w.hi+1, lo); i <= hi; i++ {
+		if err := w.update(pairs[i], 1); err != nil {
+			return nil, err
+		}
+	}
+	for i := w.lo; i < min(lo, w.hi+1); i++ {
+		if err := w.update(pairs[i], -1); err != nil {
+			return nil, err
+		}
+	}
+	w.lo, w.hi = lo, hi
+	if w.count == 1 && !sample {
+		return float64(0), nil
+	}
+	count := w.count
+	if sample {
+		count--
+	}
+	if count <= 0 {
+		return types.Null, nil
+	}
+	sum, err := w.cross.result()
+	if err != nil {
+		return nil, err
+	}
+	return windowArithmetic("$divide", sum, float64(count))
+}
+
+func (w *covarianceWindow) update(pair *types.Array, sign int) error {
+	if pair == nil {
+		return nil
+	}
+	x, y := must.NotFail(pair.Get(0)), must.NotFail(pair.Get(1))
+	if special := nonFiniteCovariancePair(x, y); special != nil {
+		w.cross.update(special, sign)
+		return nil
+	}
+
+	xCount, yCount := w.count, w.count
+	w.count += int64(sign)
+	if w.count == 0 {
+		w.x, w.y, w.cross = windowNumericTotal{}, windowNumericTotal{}, windowNumericTotal{}
+		return nil
+	}
+	if sign > 0 {
+		w.y.update(y, sign)
+		yCount = w.count
+	} else {
+		w.x.update(x, sign)
+		xCount = w.count
+	}
+	meanX, err := covarianceMean(&w.x, xCount)
+	if err != nil {
+		return err
+	}
+	meanY, err := covarianceMean(&w.y, yCount)
+	if err != nil {
+		return err
+	}
+	deltaX, err := windowArithmetic("$subtract", x, meanX)
+	if err != nil {
+		return err
+	}
+	deltaY, err := windowArithmetic("$subtract", y, meanY)
+	if err != nil {
+		return err
+	}
+	product, err := windowArithmetic("$multiply", deltaX, deltaY)
+	if err != nil {
+		return err
+	}
+	w.cross.update(product, sign)
+	if sign > 0 {
+		w.x.update(x, sign)
+	} else {
+		w.y.update(y, sign)
+	}
+	return nil
+}
+
+func covarianceMean(sum *windowNumericTotal, count int64) (any, error) {
+	if count == 0 {
+		return types.Null, nil
+	}
+	result, err := sum.result()
+	if err != nil {
+		return nil, err
+	}
+	if _, ok := result.(types.Decimal128); ok {
+		return windowArithmetic("$divide", result, count)
+	}
+	return windowArithmetic("$divide", result, float64(count))
+}
+
+func nonFiniteCovariancePair(x, y any) any {
+	var positive, negative, nan, decimal bool
+	for _, value := range []any{x, y} {
+		var n float64
+		switch value := value.(type) {
+		case types.Decimal128:
+			if value.IsNaN() {
+				nan = true
+				continue
+			}
+			decimal = true
+			if sign := value.IsInf(); sign != 0 {
+				n = math.Inf(sign)
+			}
+		case float64:
+			n = value
+		}
+		positive = positive || math.IsInf(n, 1)
+		negative = negative || math.IsInf(n, -1)
+		nan = nan || math.IsNaN(n)
+	}
+	var result float64
+	switch {
+	case nan || positive && negative:
+		result = math.NaN()
+	case positive:
+		result = math.Inf(1)
+	case negative:
+		result = math.Inf(-1)
+	default:
+		return nil
+	}
+	if decimal {
+		return must.NotFail(primitive.ParseDecimal128(strconv.FormatFloat(result, 'g', -1, 64)))
+	}
+	return result
 }
 
 func (p *covariancePrefix) appendPair(prior *covariancePrefix, pair *types.Array) {
@@ -205,18 +372,12 @@ func (p *covariancePrefix) appendPair(prior *covariancePrefix, pair *types.Array
 	p.y.Set(&prior.y)
 	p.xy.Set(&prior.xy)
 	p.count, p.positive, p.negative, p.nan = prior.count, prior.positive, prior.negative, prior.nan
-	p.decimals = prior.decimals
 	if pair == nil || pair.Len() != 2 {
 		return
 	}
 	x, y := must.NotFail(pair.Get(0)), must.NotFail(pair.Get(1))
 	if !windowStatisticsNumeric(x) || !windowStatisticsNumeric(y) {
 		return
-	}
-	_, xDecimal := x.(types.Decimal128)
-	_, yDecimal := y.(types.Decimal128)
-	if xDecimal || yDecimal {
-		p.decimals++
 	}
 	a, xSpecial := covarianceCoordinate(x)
 	b, ySpecial := covarianceCoordinate(y)
@@ -240,15 +401,6 @@ func (p *covariancePrefix) appendPair(prior *covariancePrefix, pair *types.Array
 // positive infinity (1), negative infinity (-1), or NaN.
 func covarianceCoordinate(value any) (*big.Rat, float64) {
 	switch value := value.(type) {
-	case types.Decimal128:
-		if value.IsNaN() {
-			return nil, math.NaN()
-		}
-		if sign := value.IsInf(); sign != 0 {
-			return nil, float64(sign)
-		}
-		rat, _ := new(big.Rat).SetString(value.String())
-		return rat, 0
 	case float64:
 		switch {
 		case math.IsNaN(value):
@@ -270,7 +422,6 @@ func (p *covariancePrefix) difference(prior *covariancePrefix, sample bool) (any
 	if n == 1 {
 		return float64(0), nil
 	}
-	decimal := p.decimals > prior.decimals
 	positive := p.positive > prior.positive
 	negative := p.negative > prior.negative
 	var special float64
@@ -283,9 +434,6 @@ func (p *covariancePrefix) difference(prior *covariancePrefix, sample bool) (any
 		special = math.Inf(-1)
 	}
 	if math.IsNaN(special) || math.IsInf(special, 0) {
-		if decimal {
-			return primitive.ParseDecimal128(strconv.FormatFloat(special, 'g', -1, 64))
-		}
 		return special, nil
 	}
 	var x, y, xy, divisor big.Rat
@@ -299,21 +447,6 @@ func (p *covariancePrefix) difference(prior *covariancePrefix, sample bool) (any
 		n--
 	}
 	xy.Quo(&xy, divisor.SetInt64(n))
-	if decimal {
-		return windowDecimalRational(&xy)
-	}
 	result, _ := xy.Float64()
 	return result, nil
-}
-
-// windowDecimalRational rounds an exact window total to BSON Decimal128.
-func windowDecimalRational(value *big.Rat) (types.Decimal128, error) {
-	decimalCtx := aggregations.DecimalContext()
-	numerator := apd.NewWithBigInt(new(apd.BigInt).SetMathBigInt(value.Num()), 0)
-	denominator := apd.NewWithBigInt(new(apd.BigInt).SetMathBigInt(value.Denom()), 0)
-	var result apd.Decimal
-	if _, err := aggregations.DecimalQuo(&decimalCtx, &result, numerator, denominator); err != nil {
-		return types.Decimal128{}, err
-	}
-	return primitive.ParseDecimal128(result.String())
 }
