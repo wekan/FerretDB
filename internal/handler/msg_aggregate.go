@@ -258,8 +258,16 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 	}
 
 	var supplied []*types.Document
+	var stageStats []aggregateStageStats
 	if documentsExpr != nil {
+		if explainExecution {
+			stageStats = make([]aggregateStageStats, len(aggregationStages))
+		}
+		sourceStart := time.Now()
 		supplied, err = stages.EvaluateDocuments(documentsExpr, vars)
+		if len(stageStats) != 0 {
+			stageStats[0].elapsed = time.Since(sourceStart)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -497,6 +505,16 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 	if !collectionLevel {
 		if err = bindForeign(); err == nil {
 			initial = iterator.Values(iterator.ForSlice(supplied))
+			if len(stageStats) == len(stagesDocuments)+1 {
+				initial = &measuredAggregateIterator{DocumentsIterator: initial, stats: &stageStats[0]}
+				measured := make([]aggregations.Stage, len(stagesDocuments))
+				for i, stage := range stagesDocuments {
+					measured[i] = &measuredAggregateStage{Stage: stage, stats: &stageStats[i+1]}
+				}
+				stagesDocuments = measured
+			} else {
+				stageStats = nil
+			}
 			iter, err = processStagesDocuments(ctx, closer, &stagesDocumentsParams{stages: stagesDocuments, initial: initial})
 		}
 	} else if indexStats {
@@ -621,7 +639,18 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 		if err != nil {
 			return nil, handleMaxTimeMSError(err, maxTimeMS, "aggregate")
 		}
-		return documentOpMsg(explainExecutionSummary(returned, start))
+		summary := explainExecutionSummary(returned, start)
+		if len(stageStats) != 0 {
+			report := types.MakeArray(len(stageStats))
+			for i, stats := range stageStats {
+				spec := must.NotFail(pipeline.Get(i)).(*types.Document).DeepCopy()
+				spec.Set("nReturned", stats.returned)
+				spec.Set("executionTimeMillisEstimate", stats.elapsed.Milliseconds())
+				report.Append(spec)
+			}
+			summary.Set("stages", report)
+		}
+		return documentOpMsg(summary)
 	}
 
 	cursor := h.cursors.NewCursor(ctx, iterator.WithClose(iter, closer.Close), &cursor.NewParams{
@@ -675,6 +704,42 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 			"ok", float64(1),
 		)),
 	)
+}
+
+// aggregateStageStats measures output rows and time spent producing them.
+type aggregateStageStats struct {
+	returned int64
+	elapsed  time.Duration
+}
+
+type measuredAggregateStage struct {
+	aggregations.Stage
+	stats *aggregateStageStats
+}
+
+func (s *measuredAggregateStage) Process(ctx context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser) (types.DocumentsIterator, error) {
+	start := time.Now()
+	next, err := s.Stage.Process(ctx, iter, closer)
+	s.stats.elapsed += time.Since(start)
+	if err != nil {
+		return nil, err
+	}
+	return &measuredAggregateIterator{DocumentsIterator: next, stats: s.stats}, nil
+}
+
+type measuredAggregateIterator struct {
+	types.DocumentsIterator
+	stats *aggregateStageStats
+}
+
+func (i *measuredAggregateIterator) Next() (struct{}, *types.Document, error) {
+	start := time.Now()
+	key, doc, err := i.DocumentsIterator.Next()
+	i.stats.elapsed += time.Since(start)
+	if err == nil {
+		i.stats.returned++
+	}
+	return key, doc, err
 }
 
 func aggregateBatchSize(document *types.Document) (int64, error) {

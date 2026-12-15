@@ -518,11 +518,18 @@ func TestExplainCollectionlessAggregate(t *testing.T) {
 			if mode == "queryPlanner" {
 				require.Nil(t, result.Stats)
 				require.NotContains(t, lastStage, "nReturned")
-			} else if setup.IsMongoDB(t) {
-				require.EqualValues(t, 2, lastStage["nReturned"])
-			} else {
+				return
+			}
+
+			require.EqualValues(t, 2, lastStage["nReturned"])
+			require.Contains(t, lastStage, "executionTimeMillisEstimate")
+			if !setup.IsMongoDB(t) {
 				require.NotNil(t, result.Stats)
 				require.EqualValues(t, 2, result.Stats.Returned)
+				require.Len(t, result.Stages, 2)
+				require.Contains(t, result.Stages[0], "$documents")
+				require.EqualValues(t, 3, result.Stages[0]["nReturned"])
+				require.Contains(t, result.Stages[0], "executionTimeMillisEstimate")
 			}
 		})
 	}

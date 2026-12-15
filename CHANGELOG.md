@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Report per-stage statistics for collectionless `$documents` explain.**
+  Execution modes annotate the submitted stages with output counts and
+  elapsed-time estimates from the actual pipeline.
+  by @xet7. Thanks to xet7.
+
 - **Explain collectionless aggregation.** Nested `aggregate: 1` commands
   show the submitted stages without consulting a collection planner.
   Execution modes report the final output count and elapsed time.

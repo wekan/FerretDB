@@ -295,6 +295,9 @@ func (h *Handler) explainCollectionlessAggregate(ctx context.Context, params *co
 		if err != nil {
 			return nil, err
 		}
+		if measured := stats.Remove("stages"); measured != nil {
+			reply.Set("stages", measured)
+		}
 		reply.Set("executionStats", stats)
 	}
 	return documentOpMsg(reply)
