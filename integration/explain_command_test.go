@@ -525,6 +525,77 @@ func TestExplainFacetExecutionStats(t *testing.T) {
 	}
 }
 
+// TestExplainUnionExecutionStats checks both collection and inline union sources.
+func TestExplainUnionExecutionStats(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	foreign := collection.Database().Collection(collection.Name() + "_foreign")
+	_, err := collection.InsertOne(ctx, bson.D{{"n", 1}})
+	require.NoError(t, err)
+	_, err = foreign.InsertMany(ctx, []any{bson.D{{"n", 2}}, bson.D{{"n", 3}}})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = foreign.Drop(ctx) })
+
+	match := bson.D{{"$match", bson.D{{"n", 2}}}}
+	for _, tc := range []struct {
+		name   string
+		spec   bson.D
+		inline bool
+	}{
+		{name: "Collection", spec: bson.D{{"coll", foreign.Name()}, {"pipeline", bson.A{match}}}},
+		{name: "Inline", inline: true, spec: bson.D{{"pipeline", bson.A{
+			bson.D{{"$documents", bson.A{bson.D{{"n", 2}}, bson.D{{"n", 3}}}}},
+			match,
+		}}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			for _, limit := range []bool{false, true} {
+				pipeline := bson.A{bson.D{{"$unionWith", tc.spec}}}
+				want := int64(2)
+				if limit {
+					pipeline = append(pipeline, bson.D{{"$limit", 1}})
+					want = 1
+				}
+				command := bson.D{{"aggregate", collection.Name()}, {"pipeline", pipeline}, {"cursor", bson.D{}}}
+				var res struct {
+					Stages []struct {
+						Union *struct {
+							Pipeline []bson.M `bson:"pipeline"`
+						} `bson:"$unionWith"`
+						Returned int64 `bson:"nReturned"`
+					} `bson:"stages"`
+				}
+				err := collection.Database().RunCommand(ctx, bson.D{{"explain", command}, {"verbosity", "executionStats"}}).Decode(&res)
+				require.NoError(t, err)
+				var found bool
+				for _, stage := range res.Stages {
+					if stage.Union == nil {
+						continue
+					}
+					found = true
+					require.Equal(t, want, stage.Returned)
+					nested := stage.Union.Pipeline
+					require.NotEmpty(t, nested)
+					last := nested[len(nested)-1]
+					if setup.IsMongoDB(t) && limit {
+						require.NotContains(t, last, "nReturned")
+					} else {
+						require.EqualValues(t, 1, last["nReturned"])
+						require.Contains(t, last, "executionTimeMillisEstimate")
+					}
+					if !setup.IsMongoDB(t) && tc.inline {
+						require.Len(t, nested, 2)
+						require.Contains(t, nested[0], "$documents")
+						require.EqualValues(t, 2, nested[0]["nReturned"])
+					}
+				}
+				require.True(t, found)
+			}
+		})
+	}
+}
+
 // TestExplainAggregateMetadataStats covers both synthesized source paths.
 func TestExplainAggregateMetadataStats(t *testing.T) {
 	t.Parallel()

@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/handler/common"
@@ -246,7 +247,7 @@ func (l *Lookup) runLookupPipeline(ctx context.Context, doc *types.Document) ([]
 			docs = append(docs, foreign.DeepCopy())
 		}
 	}
-	return l.run(ctx, docs, vars)
+	return l.run(ctx, docs, vars, nil, nil)
 }
 
 func (p *foreignPipeline) readSource(vars *types.Document) ([]*types.Document, error) {
@@ -256,7 +257,8 @@ func (p *foreignPipeline) readSource(vars *types.Document) ([]*types.Document, e
 	return p.fromDocs, nil
 }
 
-func (p *foreignPipeline) runUnion(ctx context.Context, vars *types.Document) ([]*types.Document, error) {
+func (p *foreignPipeline) runUnion(ctx context.Context, vars *types.Document, stats *aggregations.StageExecutionStats) ([]*types.Document, error) {
+	start := time.Now()
 	source, err := p.readSource(vars)
 	if err != nil {
 		return nil, err
@@ -265,10 +267,23 @@ func (p *foreignPipeline) runUnion(ctx context.Context, vars *types.Document) ([
 	for i, doc := range source {
 		docs[i] = doc.DeepCopy()
 	}
-	return p.run(ctx, docs, vars)
+	var pipelineStats []aggregations.StageExecutionStats
+	var sourceStats *aggregations.StageExecutionStats
+	if stats != nil && (p.documents != nil || len(p.pipeline) > 0) {
+		pipelineStats = make([]aggregations.StageExecutionStats, len(p.pipeline))
+		if p.documents != nil {
+			stats.Pipeline = make([]aggregations.StageExecutionStats, len(p.pipeline)+1)
+			sourceStats = &stats.Pipeline[0]
+			sourceStats.Elapsed = time.Since(start)
+			pipelineStats = stats.Pipeline[1:]
+		} else {
+			stats.Pipeline = pipelineStats
+		}
+	}
+	return p.run(ctx, docs, vars, pipelineStats, sourceStats)
 }
 
-func (p *foreignPipeline) run(ctx context.Context, docs []*types.Document, vars *types.Document) ([]*types.Document, error) {
+func (p *foreignPipeline) run(ctx context.Context, docs []*types.Document, vars *types.Document, stats []aggregations.StageExecutionStats, sourceStats *aggregations.StageExecutionStats) ([]*types.Document, error) {
 	pipeline := p.pipeline
 	if len(pipeline) > 0 && pipeline[0].(*types.Document).Has("$geoNear") {
 		pipeline = append([]any(nil), pipeline...)
@@ -280,19 +295,35 @@ func (p *foreignPipeline) run(ctx context.Context, docs []*types.Document, vars 
 	defer closer.Close()
 	var iter types.DocumentsIterator = iterator.Values(iterator.ForSlice(docs))
 	closer.Add(iter)
+	if sourceStats != nil {
+		iter = sourceStats.MeasureOutput(iter)
+	}
 
 	for i, value := range pipeline {
+		var stageStats []aggregations.StageExecutionStats
+		if stats != nil {
+			stageStats = stats[i : i+1]
+		}
 		child := p.nested[i]
 		if child.union != nil {
+			start := time.Now()
+			var unionStats *aggregations.StageExecutionStats
+			if stageStats != nil {
+				unionStats = &stageStats[0]
+			}
 			var err error
 			iter, err = unionDocuments(iter, closer, func() ([]*types.Document, error) {
 				union := *child.union
 				union.graphSource = p.graphSource
 				union.allowDiskUse = p.allowDiskUse
-				return union.runUnion(ctx, vars)
+				return union.runUnion(ctx, vars, unionStats)
 			})
 			if err != nil {
 				return nil, err
+			}
+			if unionStats != nil {
+				unionStats.Elapsed += time.Since(start)
+				iter = unionStats.MeasureOutput(iter)
 			}
 			continue
 		}
@@ -331,7 +362,7 @@ func (p *foreignPipeline) run(ctx context.Context, docs []*types.Document, vars 
 		}
 
 		var err error
-		iter, err = aggregations.ProcessPipeline(ctx, iter, closer, []aggregations.Stage{stage})
+		iter, err = aggregations.ProcessPipelineWithStats(ctx, iter, closer, []aggregations.Stage{stage}, stageStats)
 		if err != nil {
 			return nil, err
 		}

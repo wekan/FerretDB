@@ -193,9 +193,14 @@ func (u *UnionWith) SetFromDocuments(docs []*types.Document) {
 
 // Process implements Stage interface.
 func (u *UnionWith) Process(ctx context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser) (types.DocumentsIterator, error) { //nolint:lll // for readability
+	return u.ProcessWithStats(ctx, iter, closer, nil)
+}
+
+// ProcessWithStats records execution measurements for the union subpipeline.
+func (u *UnionWith) ProcessWithStats(ctx context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser, stats *aggregations.StageExecutionStats) (types.DocumentsIterator, error) {
 	return unionDocuments(iter, closer, func() ([]*types.Document, error) {
 		if u.inline != nil {
-			return u.inline.runUnion(ctx, u.vars)
+			return u.inline.runUnion(ctx, u.vars, stats)
 		}
 
 		var subIter types.DocumentsIterator
@@ -222,7 +227,12 @@ func (u *UnionWith) Process(ctx context.Context, iter types.DocumentsIterator, c
 			closer.Add(subIter)
 		}
 
-		subIter, err := aggregations.ProcessPipeline(ctx, subIter, closer, u.pipeline)
+		var measured []aggregations.StageExecutionStats
+		if stats != nil {
+			measured = make([]aggregations.StageExecutionStats, len(u.pipeline))
+			stats.Pipeline = measured
+		}
+		subIter, err := aggregations.ProcessPipelineWithStats(ctx, subIter, closer, u.pipeline, measured)
 		if err != nil {
 			return nil, err
 		}

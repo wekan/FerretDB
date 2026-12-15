@@ -732,6 +732,11 @@ func aggregateStageReport(pipeline *types.Array, stats []aggregations.StageExecu
 				branches.Set(name, aggregateStageReport(branch, stat.FacetBranches[name]))
 			}
 		}
+		if stat.Pipeline != nil {
+			union := must.NotFail(spec.Get("$unionWith")).(*types.Document)
+			branch := must.NotFail(union.Get("pipeline")).(*types.Array)
+			union.Set("pipeline", aggregateStageReport(branch, stat.Pipeline))
+		}
 		spec.Set("nReturned", stat.Returned)
 		spec.Set("executionTimeMillisEstimate", stat.Elapsed.Milliseconds())
 		report.Append(spec)

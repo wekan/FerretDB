@@ -39,6 +39,7 @@ func ProcessPipeline(ctx context.Context, iter types.DocumentsIterator, closer *
 type StageExecutionStats struct {
 	Returned      int64
 	Elapsed       time.Duration
+	Pipeline      []StageExecutionStats
 	FacetBranches map[string][]StageExecutionStats
 }
 

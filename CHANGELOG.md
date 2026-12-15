@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Report execution statistics for `$unionWith` subpipelines in explain.**
+  Collection-backed and inline subpipelines report their stage counts and
+  elapsed-time estimates, including a leading `$documents` source.
+  by @xet7. Thanks to xet7.
+
 - **Report execution statistics for `$facet` branches in explain.**
   Each submitted branch stage reports its own output count and elapsed-time
   estimate. The outer `$facet` stage still reports its final output count.
