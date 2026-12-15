@@ -144,7 +144,7 @@ func (s *setWindowFields) computeCalculus(ctx context.Context, part, outputs []*
 				if integral[hi].invalidIndex >= lo {
 					return integral[hi].invalidInput
 				}
-				value, err = total.result(integral, lo, hi, spec.unitMillis)
+				value, err = total.result(ctx, integral, lo, hi, spec.unitMillis)
 				if err != nil {
 					return err
 				}
@@ -225,13 +225,19 @@ func integralSegment(left, right, previous, current any) (any, error) {
 	return windowArithmetic("$divide", area, float64(2))
 }
 
-func (t *integralTotal) result(points []integralPoint, lo, hi int, unit int64) (any, error) {
+func (t *integralTotal) result(ctx context.Context, points []integralPoint, lo, hi int, unit int64) (any, error) {
 	// Frames advance in sort order. Add new trapezoids before removing
 	// expired ones so the Decimal128 running total rounds in window order.
 	for i := max(t.hi+1, lo+1); i <= hi; i++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		t.sum.update(points[i].segment, 1)
 	}
 	for i := t.lo + 1; i <= min(lo, t.hi); i++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		t.sum.update(points[i].segment, -1)
 	}
 	t.lo, t.hi = lo, hi

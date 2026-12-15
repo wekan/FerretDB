@@ -66,6 +66,9 @@ func computeWindowPercentile(ctx context.Context, part, outputs []*types.Documen
 			expired = previousHi
 		}
 		for j := previousLo; j <= expired; j++ {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			old := observations[j]
 			if old.numeric {
 				at := stdsort.Search(len(sample), func(k int) bool { return !(sample[k] < old.value) })

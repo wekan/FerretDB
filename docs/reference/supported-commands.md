@@ -745,7 +745,7 @@ The catalog implementation is tested locally with DuckDB and Turso.
 | `killCursors`                     |                                |                           | ✅     |                                                           |
 |                                   | `cursors`                      |                           | ✅     |                                                           |
 |                                   | `comment`                      |                           | ⚠️     |                                                           |
-| `killOp`                          |                                |                           | ⚠️     | Interrupts active operations owned by the caller, including local pipeline scans, sorting, and window frame scans. Run against `admin`; the operation ID is reported by `$currentOp`. |
+| `killOp`                          |                                |                           | ⚠️     | Interrupts active operations owned by the caller, including local pipeline scans, sorting, window frame scans, and window numeric reductions. Run against `admin`; the operation ID is reported by `$currentOp`. |
 |                                   | `op`                           |                           | ⚠️     |                                                           |
 |                                   | `comment`                      |                           | ⚠️     |                                                           |
 | `listCollections`                 |                                |                           | ✅     |                                                           |

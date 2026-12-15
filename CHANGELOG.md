@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Check operation cancellation during window numeric reductions and moving
+  covariance, integral, percentile, and min-max scaling calculations.
+
 - Check operation cancellation while building window partitions, walking range
   and fill coordinates, computing ranks and shifts, and scanning window frames.
 

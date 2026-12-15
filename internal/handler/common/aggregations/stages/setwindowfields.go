@@ -1084,23 +1084,30 @@ func computeWindowValue(ctx context.Context, op string, input any, windowDocs []
 	}
 
 	switch op {
-	case "$sum":
-		return aggregations.SumNumbers(values...), nil
-
-	case "$avg":
-		return aggregations.AverageNumbers(values), nil
+	case "$sum", "$avg":
+		var total aggregations.NumericTotal
+		for _, value := range values {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			total.Add(value)
+		}
+		if op == "$avg" {
+			return total.Average(), nil
+		}
+		return total.Sum(), nil
 
 	case "$min":
-		return minMaxValues(values, true), nil
+		return minMaxValues(ctx, values, true)
 
 	case "$max":
-		return minMaxValues(values, false), nil
+		return minMaxValues(ctx, values, false)
 
 	case "$stdDevPop":
-		return aggregations.WindowStandardDeviation(values, false, frame.removesRows()), nil
+		return aggregations.WindowStandardDeviation(ctx, values, false, frame.removesRows())
 
 	case "$stdDevSamp":
-		return aggregations.WindowStandardDeviation(values, true, frame.removesRows()), nil
+		return aggregations.WindowStandardDeviation(ctx, values, true, frame.removesRows())
 	}
 
 	return types.Null, nil
@@ -1126,10 +1133,13 @@ func collectOperandValues(ctx context.Context, input any, windowDocs []*types.Do
 
 // minMaxValues returns the minimum or maximum value, or null if there are none.
 // Null and missing values are ignored, matching MongoDB $min/$max.
-func minMaxValues(values []any, min bool) any {
+func minMaxValues(ctx context.Context, values []any, min bool) (any, error) {
 	var result any
 
 	for _, v := range values {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if _, isNull := v.(types.NullType); isNull {
 			continue
 		}
@@ -1151,10 +1161,10 @@ func minMaxValues(values []any, min bool) any {
 	}
 
 	if result == nil {
-		return types.Null
+		return types.Null, nil
 	}
 
-	return result
+	return result, nil
 }
 
 // toFloat64 converts a numeric value to float64.

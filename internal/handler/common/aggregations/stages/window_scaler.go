@@ -131,13 +131,22 @@ func computeWindowScaler(ctx context.Context, part, outputs []*types.Document, o
 			return windowScalerError("$minMaxScaler window must include the current document")
 		}
 		for ; next <= hi; next++ {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			minimum = appendScalerExtremum(minimum, values, next, types.Less)
 			maximum = appendScalerExtremum(maximum, values, next, types.Greater)
 		}
 		for minimum[0] < lo {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			minimum = minimum[1:]
 		}
 		for maximum[0] < lo {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			maximum = maximum[1:]
 		}
 		outputs[i].Set(out.field, out.scaler.scale(values[i], values[minimum[0]], values[maximum[0]]))

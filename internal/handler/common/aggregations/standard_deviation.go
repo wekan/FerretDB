@@ -15,6 +15,7 @@
 package aggregations
 
 import (
+	"context"
 	"math"
 	"strconv"
 
@@ -75,24 +76,30 @@ func (s *StandardDeviation) Result(sample bool) any {
 // the group accumulator's arithmetic. Other frames use the removable-window
 // update formula, whose first value initializes the sum without affecting
 // the squared deviations.
-func WindowStandardDeviation(values []any, sample, removesRows bool) any {
+func WindowStandardDeviation(ctx context.Context, values []any, sample, removesRows bool) (any, error) {
 	if !removesRows {
 		var deviation StandardDeviation
 		for _, value := range values {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			deviation.Add(value)
 		}
-		return deviation.Result(sample)
+		return deviation.Result(sample), nil
 	}
 
 	var total, squared NumericTotal
 	var count int64
 	for _, value := range values {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		number, numeric, nonFinite := deviationNumber(value)
 		if !numeric {
 			continue
 		}
 		if nonFinite {
-			return types.Null
+			return types.Null, nil
 		}
 
 		if count != 0 {
@@ -107,11 +114,11 @@ func WindowStandardDeviation(values []any, sample, removesRows bool) any {
 		divisor--
 	}
 	if divisor <= 0 {
-		return types.Null
+		return types.Null, nil
 	}
 	m2 := squared.doubleSum()
 	if m2 < 0 || !sample && count == 1 {
-		return int32(0)
+		return int32(0), nil
 	}
-	return math.Sqrt(m2 / float64(divisor))
+	return math.Sqrt(m2 / float64(divisor)), nil
 }

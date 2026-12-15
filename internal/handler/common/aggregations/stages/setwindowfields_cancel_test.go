@@ -55,6 +55,38 @@ func TestWindowCancellationWithinFrame(t *testing.T) {
 		})
 	}
 
+	for _, op := range []string{"$sum", "$avg", "$min", "$max", "$stdDevPop", "$stdDevSamp"} {
+		t.Run(op+" reduction", func(t *testing.T) {
+			for _, frame := range []*windowSpec{nil, {}} {
+				ctx, cancel := context.WithCancel(context.Background())
+				// Let operand collection and the first reduction step complete.
+				checkCtx := &cancelAfterChecks{Context: ctx, cancel: cancel, checks: len(docs) + 2}
+				_, err := computeWindowValue(checkCtx, op, "$value", docs, frame)
+				cancel()
+				require.ErrorIs(t, err, context.Canceled)
+			}
+		})
+	}
+
+	t.Run("covariance", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		pair := must.NotFail(types.NewArray(int32(1), int32(2)))
+		rolling := covarianceWindow{hi: -1}
+		_, err := rolling.result(&cancelAfterChecks{Context: ctx, cancel: cancel, checks: 2},
+			[]*types.Array{pair, pair}, 0, 1, false)
+		require.ErrorIs(t, err, context.Canceled)
+	})
+
+	t.Run("integral", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		total := integralTotal{hi: -1}
+		_, err := total.result(&cancelAfterChecks{Context: ctx, cancel: cancel, checks: 2},
+			[]integralPoint{{}, {segment: float64(1)}, {segment: float64(2)}}, 0, 2, 0)
+		require.ErrorIs(t, err, context.Canceled)
+	})
+
 	t.Run("mergeObjects", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()

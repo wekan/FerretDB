@@ -193,6 +193,9 @@ func computeCovariance(ctx context.Context, part, outputs []*types.Document, out
 	if !hasDecimal {
 		prefix = make([]covariancePrefix, len(part)+1)
 		for i, pair := range pairs {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			prefix[i+1].appendPair(&prefix[i], pair)
 		}
 	}
@@ -210,7 +213,7 @@ func computeCovariance(ctx context.Context, part, outputs []*types.Document, out
 		var value any = types.Null
 		if lo <= hi {
 			if hasDecimal {
-				value, err = rolling.result(pairs, lo, hi, sample)
+				value, err = rolling.result(ctx, pairs, lo, hi, sample)
 			} else {
 				value, err = prefix[hi+1].difference(&prefix[lo], sample)
 			}
@@ -234,13 +237,19 @@ type covarianceWindow struct {
 	x, y, cross windowNumericTotal
 }
 
-func (w *covarianceWindow) result(pairs []*types.Array, lo, hi int, sample bool) (any, error) {
+func (w *covarianceWindow) result(ctx context.Context, pairs []*types.Array, lo, hi int, sample bool) (any, error) {
 	for i := max(w.hi+1, lo); i <= hi; i++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if err := w.update(pairs[i], 1); err != nil {
 			return nil, err
 		}
 	}
 	for i := w.lo; i < min(lo, w.hi+1); i++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if err := w.update(pairs[i], -1); err != nil {
 			return nil, err
 		}
