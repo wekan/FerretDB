@@ -202,6 +202,17 @@ func TestCommandsCompoundHashedIndexes(t *testing.T) {
 		bson.M{"tenant": "missing", "value": 7.1}, bson.M{"_id": int32(3)},
 	}}).Decode(&doc))
 	require.Equal(t, int32(3), doc.ID)
+	cursor, err = collection.Find(ctx, bson.M{"$or": bson.A{
+		bson.M{"tenant": "a", "value": 7.1}, bson.M{"tenant": "b", "value": 7.9},
+	}}, options.Find().SetSort(bson.D{{"_id", 1}}))
+	require.NoError(t, err)
+	var branchMatches []struct {
+		ID int32 `bson:"_id"`
+	}
+	require.NoError(t, cursor.All(ctx, &branchMatches))
+	require.Len(t, branchMatches, 2)
+	require.Equal(t, int32(1), branchMatches[0].ID)
+	require.Equal(t, int32(3), branchMatches[1].ID)
 	cursor, err = collection.Find(ctx, bson.M{
 		"tenant": bson.M{"$in": bson.A{"a", "missing"}}, "value": bson.M{"$in": bson.A{7.9, 8.9}},
 	})

@@ -678,13 +678,24 @@ func TestCompoundHashedIndexSearchPlan(t *testing.T) {
 	value := must.NotFail(types.NewDocument("value", 7.9))
 	filter := must.NotFail(types.NewDocument("$and", must.NotFail(types.NewArray(tenant,
 		must.NotFail(types.NewDocument("$and", must.NotFail(types.NewArray(value))))))))
+	orFilter := must.NotFail(types.NewDocument("$or", must.NotFail(types.NewArray(
+		must.NotFail(types.NewDocument("tenant", "org", "value", 7.1)),
+		must.NotFail(types.NewDocument("tenant", "other", "value", 8.9)),
+	))))
+	orCondition, orArgs, orIndex, orFields := hashedCandidates(meta, orFilter)
+	require.Equal(t, []string{"tenant", "value"}, orFields)
+	require.Len(t, orArgs, 4)
+	q := fmt.Sprintf("EXPLAIN QUERY PLAN SELECT %s FROM %q INDEXED BY %q WHERE %s",
+		metadata.DefaultColumn, meta.TableName, orIndex, orCondition)
+	var id, parent, unused int
+	var detail string
+	require.NoError(t, db.QueryRowContext(ctx, q, orArgs...).Scan(&id, &parent, &unused, &detail))
+	require.Contains(t, detail, "(<expr>=? AND <expr>=?)")
 	condition, args, index, fields := hashedCandidates(meta, filter)
 	require.Equal(t, []any{`"acme"`, int64(9174449368162552349)}, args)
 	require.Equal(t, []string{"tenant", "value"}, fields)
-	q := fmt.Sprintf("EXPLAIN QUERY PLAN SELECT %s FROM %q INDEXED BY %q WHERE %s",
+	q = fmt.Sprintf("EXPLAIN QUERY PLAN SELECT %s FROM %q INDEXED BY %q WHERE %s",
 		metadata.DefaultColumn, meta.TableName, index, condition)
-	var id, parent, unused int
-	var detail string
 	require.NoError(t, db.QueryRowContext(ctx, q, args...).Scan(&id, &parent, &unused, &detail))
 	require.Contains(t, detail, "SEARCH")
 	require.Contains(t, detail, "(<expr>=? AND <expr>=?)")

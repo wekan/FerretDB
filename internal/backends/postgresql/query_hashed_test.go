@@ -108,4 +108,26 @@ func TestPostgreSQLHashedSearchPlan(t *testing.T) {
 			require.Contains(t, indexCondition, "_ferretdb_hashed_key")
 		})
 	}
+	t.Run("Disjunction", func(t *testing.T) {
+		filter := must.NotFail(types.NewDocument("$or", must.NotFail(types.NewArray(
+			must.NotFail(types.NewDocument("tenant", "org", "value", 7.1)),
+			must.NotFail(types.NewDocument("tenant", "other", "value", 8.9)),
+		))))
+		var p metadata.Placeholder
+		where, args, fields := hashedWhere(&p, schema, meta.Indexes, filter)
+		require.Equal(t, []string{"tenant", "value"}, fields)
+		require.Len(t, args, 4)
+		require.Contains(t, where, "IN ($1, $2)")
+		require.Contains(t, where, "IN ($3, $4)")
+		require.Zero(t, backends.WithoutHashedIndexFields(filter, fields).Len())
+
+		// If a branch omits the hashed field, the hash is unsafe for pruning.
+		unsafe := must.NotFail(types.NewDocument("$or", must.NotFail(types.NewArray(
+			must.NotFail(types.NewDocument("tenant", "org", "value", 7.1)),
+			must.NotFail(types.NewDocument("tenant", "other")),
+		))))
+		where, _, _ = hashedWhere(&p, schema, meta.Indexes, unsafe)
+		require.Empty(t, where)
+	})
+
 }

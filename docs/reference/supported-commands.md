@@ -601,7 +601,8 @@ dates, timestamps, binary values, or null. SQLite restricts string prefixes to v
 serialization. A null
 prefix also matches a missing field. The BSON filter checks candidates for
 collisions before returning results. Indexed predicates can come from separate or nested
-`$and` clauses.
+`$and` clauses, or from small `$or` filters where every branch constrains the
+required index keys.
 
 | Command                           | Argument / Option              | Property                  | Status | Comments                                                  |
 | --------------------------------- | ------------------------------ | ------------------------- | ------ | --------------------------------------------------------- |

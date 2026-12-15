@@ -64,7 +64,8 @@ newest push, and the platforms each test image publishes from its registry.
   and implement maintenance and lookups on other backends. PostgreSQL uses
   hashed indexes for eligible scalar equality and membership, including finite
   numeric, date, timestamp and binary compound prefixes. Nested `$and`
-  clauses can supply index keys. Expand planning to additional query shapes. Verify multikey
+  clauses can supply index keys. Bounded `$or` filters work when every branch
+  supplies the required keys. Expand planning to other disjunction shapes. Verify multikey
   restrictions and index behavior against MongoDB.
 - **Index statistics parity:** track index use on remaining backends and
   align counter lifetimes and operation counts with MongoDB.

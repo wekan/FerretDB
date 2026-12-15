@@ -47,7 +47,27 @@ func HashedEqualityValues(filter *types.Document, field string) []any {
 			}
 		}
 	}
-	return nil
+	// Every disjunct must constrain the field. For a compound index, the
+	// per-field unions can admit extra key combinations, which BSON filtering
+	// removes together with ordinary hash collisions.
+	disjunction, _ := filter.Get("$or")
+	branches, ok := disjunction.(*types.Array)
+	if !ok {
+		return nil
+	}
+	var union []any
+	for i := 0; i < branches.Len(); i++ {
+		branch, ok := must.NotFail(branches.Get(i)).(*types.Document)
+		if !ok {
+			return nil
+		}
+		values := HashedEqualityValues(branch, field)
+		if len(values) == 0 || len(union)+len(values) > 128 {
+			return nil
+		}
+		union = append(union, values...)
+	}
+	return union
 }
 
 func hashedEqualityOperands(value any) []any {
@@ -92,26 +112,34 @@ func removeHashedIndexFields(filter *types.Document, fields []string) {
 		filter.Remove(field)
 	}
 
-	value, _ := filter.Get("$and")
-	branches, ok := value.(*types.Array)
-	if !ok {
-		return
-	}
-	residual := types.MakeArray(branches.Len())
-	for i := 0; i < branches.Len(); i++ {
-		value := must.NotFail(branches.Get(i))
-		if branch, ok := value.(*types.Document); ok {
-			removeHashedIndexFields(branch, fields)
-			if branch.Len() == 0 {
-				continue
-			}
+	for _, operator := range []string{"$and", "$or"} {
+		value, _ := filter.Get(operator)
+		branches, ok := value.(*types.Array)
+		if !ok || branches.Len() == 0 {
+			continue
 		}
-		residual.Append(value)
-	}
-	if residual.Len() == 0 {
-		filter.Remove("$and")
-	} else {
-		filter.Set("$and", residual)
+		residual := types.MakeArray(branches.Len())
+		for i := 0; i < branches.Len(); i++ {
+			value := must.NotFail(branches.Get(i))
+			if branch, ok := value.(*types.Document); ok {
+				removeHashedIndexFields(branch, fields)
+				if branch.Len() == 0 {
+					if operator == "$or" {
+						// An unconstrained branch makes the whole OR
+						// unconstrained at the SQL candidate stage.
+						residual = types.MakeArray(0)
+						break
+					}
+					continue
+				}
+			}
+			residual.Append(value)
+		}
+		if residual.Len() == 0 {
+			filter.Remove(operator)
+		} else {
+			filter.Set(operator, residual)
+		}
 	}
 }
 

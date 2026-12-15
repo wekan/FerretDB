@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Use hashed lookups for eligible `$or` filters.** SQLite and PostgreSQL
+  combine bounded equality alternatives when every branch constrains the
+  required index keys, then apply the original BSON filter.
+  by @xet7. Thanks to xet7.
+
 - **Use hashed lookups for equality filters inside `$and`.** SQLite and
   PostgreSQL can combine leading keys and the hashed key from separate
   conjuncts. The BSON filter still checks all clauses.
