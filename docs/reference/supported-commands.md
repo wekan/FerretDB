@@ -801,6 +801,7 @@ The catalog implementation is tested locally with DuckDB and Turso.
 |                      | `freeStorage`          | ⚠️     | Unimplemented                    |
 | `driverOIDTest`      |                        | ⚠️     | Unimplemented                    |
 | `explain`            |                        | 🟡     | Returns planner information. For `count` and `distinct`, the planner uses the nested command's `query` filter. Execution statistics are unavailable. |
+|                      | `verbosity`            | 🟡     | Validates `queryPlanner`, `executionStats`, and `allPlansExecution`. Each mode currently returns planner information. |
 |                      | `verbosity`            | ⚠️     | Ignored                          |
 |                      | `comment`              | ⚠️     | Unimplemented                    |
 | `features`           |                        | ❌     | Unimplemented                    |

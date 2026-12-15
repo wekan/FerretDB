@@ -6,6 +6,11 @@
 
 ### Fixed
 
+- **Validate `explain` verbosity.** Unknown mode names and invalid BSON
+  types now return MongoDB-compatible errors. An omitted or null mode
+  uses the default.
+  by @xet7. Thanks to xet7.
+
 - **Use `count.query` and `distinct.query` in explain plans.**
   Explain validates these requests with their command parsers and passes the
   query to the backend planner when pushdown is enabled.

@@ -15,6 +15,7 @@
 package common
 
 import (
+	"fmt"
 	"log/slog"
 
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
@@ -41,7 +42,7 @@ type ExplainParams struct {
 	Aggregate  bool            `ferretdb:"-"`
 	Command    *types.Document `ferretdb:"-"`
 
-	Verbosity string `ferretdb:"verbosity,ignored"`
+	Verbosity string `ferretdb:"verbosity,opt"`
 
 	ApiVersion           string `ferretdb:"apiVersion,ignored"`
 	ApiStrict            bool   `ferretdb:"apiStrict,ignored"`
@@ -58,7 +59,23 @@ func GetExplainParams(document *types.Document, l *slog.Logger) (*ExplainParams,
 		return nil, lazyerrors.Error(err)
 	}
 
-	Ignored(document, l, "verbosity")
+	verbosity := "allPlansExecution"
+	if value, _ := document.Get("verbosity"); value != nil && value != types.Null {
+		var ok bool
+		verbosity, ok = value.(string)
+		if !ok {
+			return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrTypeMismatch,
+				fmt.Sprintf("BSON field 'explain.verbosity' is the wrong type '%s', expected type 'string'", handlerparams.AliasFromType(value)),
+				"verbosity")
+		}
+
+		switch verbosity {
+		case "queryPlanner", "executionStats", "allPlansExecution":
+		default:
+			return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue,
+				fmt.Sprintf("Enumeration value '%s' for field 'explain.verbosity' is not a valid value.", verbosity), "verbosity")
+		}
+	}
 
 	var cmd *types.Document
 
@@ -74,7 +91,7 @@ func GetExplainParams(document *types.Document, l *slog.Logger) (*ExplainParams,
 	// Use the original command's parser for commands with a query argument.
 	cmd = cmd.DeepCopy()
 	cmd.Set("$db", db)
-	params := &ExplainParams{DB: db, Collection: collection, Command: cmd}
+	params := &ExplainParams{DB: db, Collection: collection, Command: cmd, Verbosity: verbosity}
 	switch cmd.Command() {
 	case "count":
 		count, err := GetCountParams(cmd, l)
@@ -149,15 +166,8 @@ func GetExplainParams(document *types.Document, l *slog.Logger) (*ExplainParams,
 		}
 	}
 
-	return &ExplainParams{
-		DB:         db,
-		Collection: collection,
-		Filter:     filter,
-		Sort:       sort,
-		Skip:       skip,
-		Limit:      limit,
-		StagesDocs: stagesDocs,
-		Aggregate:  cmd.Command() == "aggregate",
-		Command:    cmd,
-	}, nil
+	params.Filter, params.Sort = filter, sort
+	params.Skip, params.Limit = skip, limit
+	params.StagesDocs, params.Aggregate = stagesDocs, cmd.Command() == "aggregate"
+	return params, nil
 }

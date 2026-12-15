@@ -174,3 +174,44 @@ func TestExplainQueryOption(t *testing.T) {
 		})
 	}
 }
+
+// TestExplainVerbosity checks top-level mode validation independently of plan details.
+func TestExplainVerbosity(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	for _, tc := range []struct {
+		name     string
+		mode     bson.E
+		code     int32
+		codeName string
+	}{
+		{name: "Default"},
+		{name: "Null", mode: bson.E{Key: "verbosity", Value: nil}},
+		{name: "Planner", mode: bson.E{Key: "verbosity", Value: "queryPlanner"}},
+		{name: "Statistics", mode: bson.E{Key: "verbosity", Value: "executionStats"}},
+		{name: "AllPlans", mode: bson.E{Key: "verbosity", Value: "allPlansExecution"}},
+		{name: "Unknown", mode: bson.E{Key: "verbosity", Value: "invalid"}, code: 2, codeName: "BadValue"},
+		{name: "Empty", mode: bson.E{Key: "verbosity", Value: ""}, code: 2, codeName: "BadValue"},
+		{name: "NonString", mode: bson.E{Key: "verbosity", Value: int32(1)}, code: 14, codeName: "TypeMismatch"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			request := bson.D{{"explain", bson.D{{"find", collection.Name()}}}}
+			if tc.mode.Key != "" {
+				request = append(request, tc.mode)
+			}
+			var res bson.M
+			err := collection.Database().RunCommand(ctx, request).Decode(&res)
+			if tc.code == 0 {
+				require.NoError(t, err)
+				require.Contains(t, res, "queryPlanner")
+				return
+			}
+			var cmdErr mongo.CommandError
+			require.ErrorAs(t, err, &cmdErr)
+			require.Equal(t, tc.code, cmdErr.Code)
+			require.Equal(t, tc.codeName, cmdErr.Name)
+			require.Contains(t, cmdErr.Message, "explain.verbosity")
+		})
+	}
+}
