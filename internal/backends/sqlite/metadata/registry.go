@@ -677,6 +677,9 @@ func (r *Registry) collectionCreate(ctx context.Context, params *CollectionCreat
 					return err
 				}
 			}
+			if err := EnsureTimeSeriesBucketAssignment(ctx, tx, tableName, params.TimeSeries); err != nil {
+				return err
+			}
 		}
 		id, err := takeCollectionJournal(ctx, tx, collectionName)
 		if err != nil {

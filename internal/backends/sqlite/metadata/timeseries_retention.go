@@ -52,25 +52,33 @@ func (r *Registry) ExpireTimeSeries(ctx context.Context, dbName, name string, no
 		cutoff := time.Unix(now.Unix()-opts.ExpireAfterSeconds, int64(now.Nanosecond()))
 		table := journalIdentifier(c.TableName)
 		var q string
+		var args []any
 		if opts.BucketRoundingSeconds == opts.BucketMaxSpanSeconds {
 			// Older collections get the same persisted membership index in
 			// the transaction before their first bucket-based expiration.
 			if err := createTimeSeriesBucketIndex(ctx, tx, c.TableName, keys); err != nil {
 				return err
 			}
-			q = fmt.Sprintf(`DELETE FROM %[1]s WHERE %[2]s IN (
-				SELECT record_id FROM (
-					SELECT %[2]s AS record_id, max(%[3]s) OVER (PARTITION BY %[4]s) AS newest
-					FROM %[1]s WHERE typeof(%[3]s) = 'integer'
-				) WHERE newest <= ?
-			)`, table, RecordIDColumn, keys.timestamp, keys.partition)
+			q = expireBucketsSQL(table, keys, "", "")
+			args = []any{cutoff.UnixMilli()}
+		} else if opts.Granularity != "" {
+			if err := EnsureTimeSeriesBucketAssignment(ctx, tx, c.TableName, opts); err != nil {
+				return err
+			}
+			keys.partition = timeSeriesBucketStart + keys.metadata
+			// Measurements written before bucket tracking keep the original
+			// maximum-span grace period because their membership is unknown.
+			legacyCutoff := time.Unix(cutoff.Unix()-opts.BucketMaxSpanSeconds, int64(cutoff.Nanosecond()))
+			q = expireBucketsSQL(table, keys,
+				" AND "+timeSeriesBucketStart+" IS NOT NULL",
+				" OR ("+timeSeriesBucketStart+" IS NULL AND typeof("+keys.timestamp+") = 'integer' AND "+keys.timestamp+" <= ?)")
+			args = []any{cutoff.UnixMilli(), legacyCutoff.UnixMilli()}
 		} else {
-			// Named granularities allow overlapping bucket windows. Wait the
-			// full span until insertion-time bucket assignment is available.
-			cutoff = time.Unix(cutoff.Unix()-opts.BucketMaxSpanSeconds, int64(cutoff.Nanosecond()))
+			legacyCutoff := time.Unix(cutoff.Unix()-opts.BucketMaxSpanSeconds, int64(cutoff.Nanosecond()))
 			q = fmt.Sprintf("DELETE FROM %[1]s WHERE typeof(%[2]s) = 'integer' AND %[2]s <= ?", table, keys.timestamp)
+			args = []any{legacyCutoff.UnixMilli()}
 		}
-		res, err := tx.ExecContext(ctx, q, cutoff.UnixMilli())
+		res, err := tx.ExecContext(ctx, q, args...)
 		if err != nil {
 			return err
 		}
@@ -89,6 +97,7 @@ func (r *Registry) ExpireTimeSeries(ctx context.Context, dbName, name string, no
 type timeSeriesBucketKeys struct {
 	partition string
 	timestamp string
+	metadata  string
 }
 
 func newTimeSeriesBucketKeys(opts backends.TimeSeriesOptions) timeSeriesBucketKeys {
@@ -96,17 +105,29 @@ func newTimeSeriesBucketKeys(opts backends.TimeSeriesOptions) timeSeriesBucketKe
 	timestamp := DefaultColumn + "->>" + path
 	millis := opts.BucketMaxSpanSeconds * 1000
 	ordinal := fmt.Sprintf("((%[1]s) / %[2]d - ((%[1]s) %% %[2]d < 0))", timestamp, millis)
-	partition := ordinal
-
+	var metadata string
 	if opts.HasMetaField {
-		path := LabelLiteral("$." + string(must.NotFail(json.Marshal(opts.MetaField))))
-		// The SJSON property schema distinguishes BSON values that share
-		// a JSON representation. Missing metadata stays separate from null.
-		partition += ", " + DefaultColumn + "->" + path +
-			", " + DefaultColumn + `->'$."$s"'->'p'->` + path
+		value, schema := timeSeriesMetadataExpressions(opts.MetaField)
+		metadata = ", " + value + ", " + schema
 	}
 
-	return timeSeriesBucketKeys{partition: partition, timestamp: timestamp}
+	return timeSeriesBucketKeys{partition: ordinal + metadata, timestamp: timestamp, metadata: metadata}
+}
+
+func timeSeriesMetadataExpressions(field string) (string, string) {
+	path := LabelLiteral("$." + string(must.NotFail(json.Marshal(field))))
+	// The SJSON property schema distinguishes BSON values that share
+	// a JSON representation. Missing metadata stays separate from null.
+	return DefaultColumn + "->" + path, DefaultColumn + `->'$."$s"'->'p'->` + path
+}
+
+func expireBucketsSQL(table string, keys timeSeriesBucketKeys, filter, legacy string) string {
+	return fmt.Sprintf(`DELETE FROM %[1]s WHERE %[2]s IN (
+		SELECT record_id FROM (
+			SELECT %[2]s AS record_id, max(%[3]s) OVER (PARTITION BY %[4]s) AS newest
+			FROM %[1]s WHERE typeof(%[3]s) = 'integer'%[5]s
+		) WHERE newest <= ?
+	)%[6]s`, table, RecordIDColumn, keys.timestamp, keys.partition, filter, legacy)
 }
 
 func createTimeSeriesBucketIndex(ctx context.Context, tx *fsql.Tx, table string, keys timeSeriesBucketKeys) error {

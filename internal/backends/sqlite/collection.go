@@ -270,6 +270,11 @@ func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllPa
 	}
 
 	err = db.InTransaction(ctx, func(tx *fsql.Tx) error {
+		if meta.TimeSeries() {
+			if err := metadata.EnsureTimeSeriesBucketAssignment(ctx, tx, meta.TableName, meta.Settings.TimeSeries); err != nil {
+				return err
+			}
+		}
 		batchSize := c.r.BatchSize
 		if batchSize < 1 {
 			panic("batch-size should be greater or equal to 1")

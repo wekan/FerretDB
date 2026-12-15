@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Assign SQLite time-series buckets for named granularities.** Persist the
+  rounded bucket start at insertion and expire measurements together once
+  the newest measurement in the bucket expires.
+  by @xet7. Thanks to xet7.
+
 - **Expire SQLite time-series measurements by custom bucket.** Index
   membership by metadata and time window. Delete the group when its newest
   measurement expires, including buckets before the Unix epoch.

@@ -175,6 +175,84 @@ func TestTimeSeriesBucketExpirationBeforeEpoch(t *testing.T) {
 	require.EqualValues(t, 2, deleted)
 }
 
+func TestTimeSeriesOverlappingBucketAssignment(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Ctx(t)
+	uri := testutil.TestSQLiteURI(t, "")
+	sp, err := state.NewProvider("")
+	require.NoError(t, err)
+	r, err := NewRegistry(uri, 10, testutil.Logger(t), sp)
+	require.NoError(t, err)
+	t.Cleanup(r.Close)
+	dbName := testutil.DatabaseName(t)
+	const name = "measurements"
+	_, err = r.CollectionCreate(ctx, &CollectionCreateParams{
+		DBName: dbName, Name: name,
+		TimeSeries: backends.TimeSeriesOptions{TimeField: "t", MetaField: "sensor", HasMetaField: true,
+			Granularity: "seconds", BucketMaxSpanSeconds: 3600, ExpireAfterSeconds: 0},
+	})
+	require.NoError(t, err)
+	collection := mustCollectionGet(t, ctx, r, dbName, name)
+	db := r.DatabaseGetExisting(ctx, dbName)
+	table := journalIdentifier(collection.TableName)
+	insert := fmt.Sprintf("INSERT INTO %s (%s) VALUES (jsonb(?))", table, DefaultColumn)
+	for _, doc := range []string{
+		`{"t":70000,"sensor":"A"}`,
+		`{"t":130000,"sensor":"A"}`,
+		`{"t":3659000,"sensor":"A"}`,
+		`{"t":3660000,"sensor":"A"}`,
+		`{"t":30000,"sensor":"A"}`,
+		`{"t":120000,"sensor":"B"}`,
+		`{"t":-1,"sensor":"B"}`,
+	} {
+		_, err = db.ExecContext(ctx, insert, doc)
+		require.NoError(t, err)
+	}
+
+	q := fmt.Sprintf("SELECT %s FROM %s ORDER BY %s", timeSeriesBucketStart, table, RecordIDColumn)
+	rows, err := db.QueryContext(ctx, q)
+	require.NoError(t, err)
+	defer rows.Close()
+	var starts []int64
+	for rows.Next() {
+		var start int64
+		require.NoError(t, rows.Scan(&start))
+		starts = append(starts, start)
+	}
+	require.NoError(t, rows.Err())
+	require.Equal(t, []int64{60000, 60000, 60000, 3660000, 0, 120000, -60000}, starts)
+	require.NoError(t, rows.Close())
+
+	deleted, err := r.ExpireTimeSeries(ctx, dbName, name, time.UnixMilli(130000))
+	require.NoError(t, err)
+	require.EqualValues(t, 3, deleted)
+	deleted, err = r.ExpireTimeSeries(ctx, dbName, name, time.UnixMilli(3659000))
+	require.NoError(t, err)
+	require.EqualValues(t, 3, deleted)
+	deleted, err = r.ExpireTimeSeries(ctx, dbName, name, time.UnixMilli(3660000))
+	require.NoError(t, err)
+	require.EqualValues(t, 1, deleted)
+
+	// A pre-upgrade collection has no bucket column, trigger, or index.
+	for _, sql := range []string{
+		"DROP TRIGGER " + journalIdentifier(collection.TableName+"__ferretdb_bucket_assign"),
+		"DROP INDEX " + journalIdentifier(collection.TableName+"__ferretdb_buckets"),
+		"ALTER TABLE " + table + " DROP COLUMN " + timeSeriesBucketStart,
+	} {
+		_, err := db.ExecContext(ctx, sql)
+		require.NoError(t, err)
+	}
+	_, err = db.ExecContext(ctx, insert, `{"t":60000,"sensor":"legacy"}`)
+	require.NoError(t, err)
+	deleted, err = r.ExpireTimeSeries(ctx, dbName, name, time.UnixMilli(120000))
+	require.NoError(t, err)
+	require.Zero(t, deleted, "legacy measurements keep their conservative grace period")
+	deleted, err = r.ExpireTimeSeries(ctx, dbName, name, time.UnixMilli(3660000))
+	require.NoError(t, err)
+	require.EqualValues(t, 1, deleted)
+
+}
+
 func TestDiscoverCommittedDatabaseFiles(t *testing.T) {
 	t.Parallel()
 	ctx := testutil.Ctx(t)
