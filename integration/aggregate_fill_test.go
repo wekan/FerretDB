@@ -15,10 +15,13 @@
 package integration
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/bson/primitive"
+	"go.mongodb.org/mongo-driver/mongo"
 
 	"github.com/FerretDB/FerretDB/integration/setup"
 )
@@ -124,19 +127,81 @@ func TestAggregateFill(t *testing.T) {
 			require.Error(t, err, "%v", spec)
 		}
 	})
-	t.Run("unused partition syntax", func(t *testing.T) {
-		if setup.IsMongoDB(t) {
-			t.Skip("MongoDB 8.0.29 skips parsing unused partition expressions")
+
+}
+
+func TestAggregateFillValueOnlyValidation(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertMany(ctx, []any{bson.M{"_id": 1}, bson.M{"_id": 2}})
+	require.NoError(t, err)
+
+	strict := true
+	if setup.IsMongoDB(t) {
+		var build struct {
+			VersionArray []int `bson:"versionArray"`
 		}
-		for _, spec := range []bson.M{
-			{"partitionBy": bson.M{"key": bson.M{"$unknown": 1}}, "output": bson.M{"note": bson.M{"value": "fallback"}}},
-			{"partitionBy": bson.M{"$divide": bson.A{1}}, "output": bson.M{"note": bson.M{"value": "fallback"}}},
-			{"partitionBy": "tenant", "output": bson.M{"note": bson.M{"value": "fallback"}}},
-		} {
-			_, err := collection.Aggregate(ctx, pipeline(spec))
-			require.Error(t, err, "%v", spec)
-		}
-	})
+		require.NoError(t, collection.Database().RunCommand(ctx, bson.M{"buildInfo": 1}).Decode(&build))
+		require.GreaterOrEqual(t, len(build.VersionArray), 2)
+		strict = build.VersionArray[0] > 8 || build.VersionArray[0] == 8 && build.VersionArray[1] >= 1
+	}
+
+	decimal, err := primitive.ParseDecimal128("-1.4")
+	require.NoError(t, err)
+	tie, err := primitive.ParseDecimal128("-1.5")
+	require.NoError(t, err)
+	manyKeys := make(bson.D, 33)
+	for i := range manyKeys {
+		manyKeys[i] = bson.E{Key: fmt.Sprintf("key%d", i), Value: 1}
+	}
+
+	for _, tc := range []struct {
+		name     string
+		option   bson.E
+		rejected bool
+		code     int32
+	}{
+		{"UnknownNestedPartitionOperator", bson.E{Key: "partitionBy", Value: bson.M{"key": bson.M{"$unknown": 1}}}, true, 0},
+		{"MalformedPartitionOperator", bson.E{Key: "partitionBy", Value: bson.M{"$divide": bson.A{1}}}, true, 0},
+		{"NonPathPartitionString", bson.E{Key: "partitionBy", Value: "tenant"}, true, 0},
+		{"UndefinedPartitionVariable", bson.E{Key: "partitionBy", Value: "$$unknown"}, true, 0},
+		{"UnusedFailingPartition", bson.E{Key: "partitionBy", Value: bson.M{"$divide": bson.A{1, 0}}}, false, 0},
+		{"InvalidSortDirection", bson.E{Key: "sortBy", Value: bson.M{"_id": 0}}, true, 15975},
+		{"InvalidSortPath", bson.E{Key: "sortBy", Value: bson.M{"a..b": 1}}, true, 15998},
+		{"DuplicateSortPath", bson.E{Key: "sortBy", Value: bson.D{{"_id", 1}, {"_id", -1}}}, true, 7472500},
+		{"InvalidSortValue", bson.E{Key: "sortBy", Value: bson.M{"_id": "ascending"}}, true, 15974},
+		{"InvalidMetadataOperator", bson.E{Key: "sortBy", Value: bson.M{"score": bson.M{"$unknown": 1}}}, true, 17312},
+		{"InvalidMetadataName", bson.E{Key: "sortBy", Value: bson.M{"score": bson.M{"$meta": "unknown"}}}, true, 31138},
+		{"UnusedMetadata", bson.E{Key: "sortBy", Value: bson.M{"score": bson.M{"$meta": "textScore"}}}, false, 0},
+		{"FractionalDirection", bson.E{Key: "sortBy", Value: bson.M{"_id": 1.5}}, false, 0},
+		{"DecimalDirection", bson.E{Key: "sortBy", Value: bson.M{"_id": decimal}}, false, 0},
+		{"DecimalTie", bson.E{Key: "sortBy", Value: bson.M{"_id": tie}}, true, 15975},
+		{"MoreThan32UnusedSortKeys", bson.E{Key: "sortBy", Value: manyKeys}, false, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := bson.D{tc.option, {Key: "output", Value: bson.M{"note": bson.M{"value": "fallback"}}}}
+			cursor, err := collection.Aggregate(ctx, bson.A{
+				bson.M{"$sort": bson.M{"_id": -1}},
+				bson.M{"$fill": spec},
+			})
+			if strict && tc.rejected {
+				require.Error(t, err)
+				if tc.code != 0 {
+					var commandErr mongo.CommandError
+					require.ErrorAs(t, err, &commandErr)
+					require.Equal(t, tc.code, commandErr.Code)
+				}
+				return
+			}
+			require.NoError(t, err)
+			var rows []bson.M
+			require.NoError(t, cursor.All(ctx, &rows))
+			require.Equal(t, []bson.M{
+				{"_id": int32(2), "note": "fallback"},
+				{"_id": int32(1), "note": "fallback"},
+			}, rows)
+		})
+	}
 }
 
 func TestAggregateFillPartitionKeys(t *testing.T) {

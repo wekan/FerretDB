@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Validate unused sort patterns in value-only `$fill` without executing
+  them. Match MongoDB 8.3 sort syntax, including metadata sorts, numeric
+  directions, and duplicate path rejection. Verify the difference from
+  MongoDB 8.0, which accepts malformed unused sort and partition options.
+
 - Match MongoDB's inclusion and exclusion rules in nested `$project`
   specifications. Validate projection mode before folding expressions, support
   Decimal128 selection flags, and apply the whole-field `_id` exception only

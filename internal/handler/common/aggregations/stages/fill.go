@@ -83,21 +83,25 @@ func newFill(stage *types.Document) (aggregations.Stage, error) {
 		f.partitionBy = key
 	}
 
+	output, err := common.GetRequiredParam[*types.Document](spec, "output")
+	if err != nil {
+		return nil, err
+	}
 	if spec.Has("sortBy") {
 		sortBy, err := common.GetRequiredParam[*types.Document](spec, "sortBy")
 		if err != nil {
 			return nil, err
 		}
-		f.sortBy, err = common.ValidateSortDocument(sortBy)
+		if fillUsesMethods(output) {
+			f.sortBy, err = common.ValidateSortDocument(sortBy)
+		} else {
+			err = validateUnusedFillSort(sortBy)
+		}
 		if err != nil {
 			return nil, err
 		}
 	}
 
-	output, err := common.GetRequiredParam[*types.Document](spec, "output")
-	if err != nil {
-		return nil, err
-	}
 	if output.Len() == 0 {
 		return nil, fillError("output must contain at least one field")
 	}
@@ -153,6 +157,78 @@ func newFill(stage *types.Document) (aggregations.Stage, error) {
 		}
 	}
 	return f, nil
+}
+
+// validateUnusedFillSort parses the sort pattern without preparing a sort
+// executor. A value-only fill never reads sort keys or metadata.
+func validateUnusedFillSort(spec *types.Document) error {
+	paths := make(map[string]bool, spec.Len())
+	iter := spec.Iterator()
+	defer iter.Close()
+
+	for range spec.Len() {
+		path, value, err := iter.Next()
+		if err != nil {
+			return err
+		}
+		if metadata, ok := value.(*types.Document); ok {
+			if err := validateFillSortMetadata(metadata); err != nil {
+				return err
+			}
+			continue
+		}
+		if !windowStatisticsNumeric(value) {
+			return handlererrors.NewCommandErrorMsg(handlererrors.ErrSortBadValue,
+				fmt.Sprintf("Illegal key in $sort specification: %s: %s", path, types.FormatAnyValue(value)))
+		}
+		if !validFillSortDirection(value) {
+			return handlererrors.NewCommandErrorMsg(handlererrors.ErrSortBadOrder,
+				"$sort key ordering must be 1 (for ascending) or -1 (for descending)")
+		}
+		if code, message := aggregations.FieldPathError(path); message != "" {
+			return handlererrors.NewCommandErrorMsg(code, message)
+		}
+		if paths[path] {
+			return handlererrors.NewCommandErrorMsg(handlererrors.ErrSortDuplicatePath,
+				fmt.Sprintf("$sort key must not contain duplicate keys (duplicate: '%s')", path))
+		}
+		paths[path] = true
+	}
+
+	return nil
+}
+
+func validFillSortDirection(value any) bool {
+	if _, decimal := value.(types.Decimal128); decimal {
+		// Decimal128 rounds ties to even, so the half-integer endpoints
+		// round away from the only acceptable results, -1 and 1.
+		return types.CompareForAggregation(value, 0.5) == types.Greater &&
+			types.CompareForAggregation(value, 1.5) == types.Less ||
+			types.CompareForAggregation(value, -1.5) == types.Greater &&
+				types.CompareForAggregation(value, -0.5) == types.Less
+	}
+	// BSON doubles truncate toward zero during sort pattern parsing.
+	return types.CompareForAggregation(value, int32(1)) != types.Less &&
+		types.CompareForAggregation(value, int32(2)) == types.Less ||
+		types.CompareForAggregation(value, int32(-1)) != types.Greater &&
+			types.CompareForAggregation(value, int32(-2)) == types.Greater
+}
+
+func validateFillSortMetadata(spec *types.Document) error {
+	if spec.Command() != "$meta" {
+		return handlererrors.NewCommandErrorMsg(handlererrors.ErrSortUnsupportedExpression, "$meta is the only expression supported by $sort right now")
+	}
+	if spec.Len() != 1 {
+		return handlererrors.NewCommandErrorMsg(handlererrors.ErrFailedToParse, "Cannot have additional keys in a $meta sort specification")
+	}
+	raw, _ := spec.Get("$meta")
+	name, _ := raw.(string)
+	switch name {
+	case "textScore", "randVal", "geoNearDistance", "searchScore", "vectorSearchScore", "score":
+		return nil
+	default:
+		return handlererrors.NewCommandErrorMsg(handlererrors.ErrSortInvalidMetadata, "Illegal $meta sort: $meta: "+types.FormatAnyValue(raw))
+	}
 }
 
 func fillUsesMethods(outputs *types.Document) bool {

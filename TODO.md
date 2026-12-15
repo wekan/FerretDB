@@ -42,10 +42,6 @@ newest push, and the platforms each test image publishes from its registry.
   `$$CLUSTER_TIME`, `$$SEARCH_META`, and `$$USER_ROLES`.
   Role expressions depend on a role catalog and authenticated role lookup.
 
-- **Fill parity:** verify version-specific sort and partition validation for value-only
-  output. MongoDB 8.0.29 accepts malformed unused partition expressions that
-  current MongoDB source validates.
-
 - **Explain parity:** add physical storage scan counters and candidate-plan
   statistics for `find`, `count`, and `distinct`. Execution modes report
   candidates delivered by storage, after backend pushdown, and registered

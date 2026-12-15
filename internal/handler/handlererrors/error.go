@@ -239,6 +239,15 @@ const (
 	// ErrSortBadExpression indicates sort expression is not object.
 	ErrSortBadExpression = ErrorCode(15973) // Location15973
 
+	// ErrSortUnsupportedExpression indicates that a sort expression is not $meta.
+	ErrSortUnsupportedExpression = ErrorCode(17312) // Location17312
+
+	// ErrSortInvalidMetadata indicates that metadata is unavailable as a sort key.
+	ErrSortInvalidMetadata = ErrorCode(31138) // Location31138
+
+	// ErrSortDuplicatePath indicates a repeated sort path.
+	ErrSortDuplicatePath = ErrorCode(7472500) // Location7472500
+
 	// ErrSortBadValue indicates bad value in sort input.
 	ErrSortBadValue = ErrorCode(15974) // Location15974
 
