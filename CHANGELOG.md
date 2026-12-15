@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Accept exact Decimal128 BSON type codes in `$convert`. Report malformed
+  targets as argument errors and route unsupported conversions to valid
+  BSON targets through `onError`.
+
 - Align `$convert` operand evaluation and format validation order with
   MongoDB, including `onNull` when the input and target are both null.
 

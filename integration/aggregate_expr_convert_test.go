@@ -1073,6 +1073,11 @@ func TestAggregateConvertEvaluationOrder(t *testing.T) {
 	_, err := collection.InsertOne(ctx, bson.M{"_id": 1, "zero": 0, "input": "42", "invalidTarget": false})
 	require.NoError(t, err)
 
+	decimalTarget, err := primitive.ParseDecimal128("16.000")
+	require.NoError(t, err)
+	fractionalTarget, err := primitive.ParseDecimal128("16.00000000000000000000000000000001")
+	require.NoError(t, err)
+
 	divideByZero := bson.M{"$divide": bson.A{1, "$zero"}}
 	for _, tc := range []struct {
 		name                  string
@@ -1090,6 +1095,19 @@ func TestAggregateConvertEvaluationOrder(t *testing.T) {
 		{name: "TargetObjectWithoutType", input: "$input", target: bson.M{"subtype": 4}, code: 9},
 		{name: "InvalidFormatWithoutBinaryConversion", input: "$input", target: "int", format: "invalid", code: 4341125},
 		{name: "InvalidFormatTypeWithoutBinaryConversion", input: "$input", target: "int", format: false, code: 4341114},
+		{name: "DecimalTarget", input: "$input", target: decimalTarget, want: int32(42)},
+		{name: "DecimalObjectTarget", input: "$input", target: bson.M{"type": decimalTarget}, want: int32(42)},
+		{name: "FractionalDecimalTarget", input: "$input", target: fractionalTarget, code: 9},
+		{name: "OutOfRangeTarget", input: "$input", target: int64(1) << 32, code: 9},
+		{name: "UnknownNumericTarget", input: "$input", target: 20, code: 9},
+		{name: "UnknownNamedTarget", input: "$input", target: "doesNotExist", code: 2},
+		{name: "QueryOnlyTargetAlias", input: "$input", target: "number", code: 2},
+		{name: "ValidUnsupportedNamedTarget", input: "$input", target: "array", want: "conversion failed"},
+		{name: "ValidUnsupportedNumericTarget", input: "$input", target: 4, want: "conversion failed"},
+		{name: "ValidUnsupportedTargetWithoutInput", input: "$missing", target: "timestamp", want: "no input"},
+		{name: "JavascriptTarget", input: "$input", target: "javascript", want: "conversion failed"},
+		{name: "MissingNamedTarget", input: "$input", target: "missing", want: "conversion failed"},
+		{name: "MissingNumericTarget", input: "$input", target: 0, want: "conversion failed"},
 		{name: "RecoverableConversionError", input: "invalid", target: "int", format: "$missing", want: "conversion failed"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

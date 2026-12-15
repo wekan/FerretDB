@@ -301,7 +301,8 @@ func convertValue(v any, code handlerparams.TypeCode) (any, error) {
 	case handlerparams.TypeCodeDate:
 		return toDateValueConv(v)
 	default:
-		return nil, convertError(fmt.Sprintf("%s is not a supported target type for $convert", code.String()))
+		return nil, handlererrors.NewCommandErrorMsg(conversionFailure,
+			fmt.Sprintf("%s is not a supported target type for $convert", code.String()))
 	}
 }
 
@@ -458,77 +459,69 @@ func newConvert(args ...any) (Operator, error) {
 	return op, nil
 }
 
-// parseConvertTo resolves the `to` value (a type alias string or a numeric BSON
-// type code) into a supported TypeCode.
+// These BSON types are valid conversion targets but have no stored
+// representation or type-query alias in FerretDB.
+var convertSpecialTargets = map[string]handlerparams.TypeCode{
+	"missing":             0,
+	"undefined":           6,
+	"dbPointer":           12,
+	"javascript":          13,
+	"symbol":              14,
+	"javascriptWithScope": 15,
+	"minKey":              handlerparams.TypeCodeMinKey,
+	"maxKey":              handlerparams.TypeCodeMaxKey,
+}
+
+// parseConvertTo resolves a BSON type name or exact numeric type code.
 func parseConvertTo(v any) (handlerparams.TypeCode, error) {
 	switch v := v.(type) {
 	case nil:
 		return 0, handlererrors.NewCommandErrorMsg(handlererrors.ErrFailedToParse, "$convert target object requires a type")
 	case string:
-		switch v {
-		case "string":
-			return handlerparams.TypeCodeString, nil
-		case "binData":
-			return handlerparams.TypeCodeBinData, nil
-		case "decimal":
-			return handlerparams.TypeCodeDecimal, nil
-		case "int":
-			return handlerparams.TypeCodeInt, nil
-		case "long":
-			return handlerparams.TypeCodeLong, nil
-		case "double":
-			return handlerparams.TypeCodeDouble, nil
-		case "bool":
-			return handlerparams.TypeCodeBool, nil
-		case "objectId":
-			return handlerparams.TypeCodeObjectID, nil
-		case "date":
-			return handlerparams.TypeCodeDate, nil
-		default:
-			return 0, convertError(fmt.Sprintf("Unknown type name alias: %s", v))
+		if code, ok := convertSpecialTargets[v]; ok {
+			return code, nil
 		}
-	case int32:
-		return convertToCodeFromNumber(int64(v))
-	case int64:
-		return convertToCodeFromNumber(v)
-	case float64:
-		code, err := handlerparams.GetWholeNumberParam(v)
-		if err != nil {
-			return 0, convertError(fmt.Sprintf("In $convert, numeric 'to' argument is not a whole type code: %v", v))
+		if code, err := handlerparams.ParseTypeCode(v); err == nil && code != handlerparams.TypeCodeNumber {
+			return code, nil
 		}
-
-		return convertToCodeFromNumber(code)
+		return 0, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, fmt.Sprintf("Unknown type name: %s", v))
+	case types.Decimal128, int32, int64, float64:
+		code, ok := exactConvertInt32(v)
+		if !ok {
+			return 0, handlererrors.NewCommandErrorMsg(handlererrors.ErrFailedToParse, "In $convert, numeric 'to' argument is not an integer")
+		}
+		return convertToCodeFromNumber(int64(code))
 	default:
 		return 0, handlererrors.NewCommandErrorMsg(handlererrors.ErrFailedToParse,
 			fmt.Sprintf("$convert's 'to' argument must be a string or number, but is %s", handlerparams.AliasFromType(v)))
 	}
 }
 
-// convertToCodeFromNumber resolves a numeric BSON type code into a supported
-// TypeCode for `$convert`.
+// convertToCodeFromNumber accepts BSON type tags, including types without a conversion.
 func convertToCodeFromNumber(code int64) (handlerparams.TypeCode, error) {
-	switch code {
-	case int64(handlerparams.TypeCodeBinData):
-		return handlerparams.TypeCodeBinData, nil
-	case int64(handlerparams.TypeCodeDecimal):
-		return handlerparams.TypeCodeDecimal, nil
-	case int64(handlerparams.TypeCodeString):
-		return handlerparams.TypeCodeString, nil
-	case int64(handlerparams.TypeCodeInt):
-		return handlerparams.TypeCodeInt, nil
-	case int64(handlerparams.TypeCodeLong):
-		return handlerparams.TypeCodeLong, nil
-	case int64(handlerparams.TypeCodeDouble):
-		return handlerparams.TypeCodeDouble, nil
-	case int64(handlerparams.TypeCodeBool):
-		return handlerparams.TypeCodeBool, nil
-	case int64(handlerparams.TypeCodeObjectID):
-		return handlerparams.TypeCodeObjectID, nil
-	case int64(handlerparams.TypeCodeDate):
-		return handlerparams.TypeCodeDate, nil
-	default:
-		return 0, convertError(fmt.Sprintf("In $convert, numeric 'to' argument is not a supported type: %d", code))
+	if code >= 0 && code <= 19 || code == int64(handlerparams.TypeCodeMinKey) || code == int64(handlerparams.TypeCodeMaxKey) {
+		return handlerparams.TypeCode(code), nil
 	}
+	return 0, handlererrors.NewCommandErrorMsg(handlererrors.ErrFailedToParse,
+		fmt.Sprintf("In $convert, numeric value for 'to' does not correspond to a BSON type: %d", code))
+}
+
+func exactConvertInt32(value any) (int32, bool) {
+	var n int64
+	var err error
+	switch value := value.(type) {
+	case types.Decimal128:
+		n, err = decimalToInt64(value)
+		if err == nil && types.CompareForAggregation(value, n) != types.Equal {
+			return 0, false
+		}
+	default:
+		n, err = handlerparams.GetWholeNumberParam(value)
+	}
+	if err != nil || n < math.MinInt32 || n > math.MaxInt32 {
+		return 0, false
+	}
+	return int32(n), true
 }
 
 // Process implements Operator interface.

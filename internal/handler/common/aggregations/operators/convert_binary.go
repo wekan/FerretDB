@@ -110,22 +110,16 @@ func parseBinarySubtype(value any) (types.BinarySubtype, error) {
 		return types.BinaryGeneric, nil
 	}
 
-	var n int64
-	var err error
-	switch value := value.(type) {
-	case types.Decimal128:
-		n, err = decimalToInt64(value)
-		if err == nil && types.CompareForAggregation(value, n) != types.Equal {
-			err = handlerparams.ErrNotWholeNumber
-		}
-	case int32, int64, float64:
-		n, err = handlerparams.GetWholeNumberParam(value)
+	switch value.(type) {
+	case types.Decimal128, int32, int64, float64:
 	default:
 		return 0, handlererrors.NewCommandErrorMsg(4341108, "Binary subtype must be a number")
 	}
-	if err != nil || n < math.MinInt32 || n > math.MaxInt32 {
+	n, ok := exactConvertInt32(value)
+	if !ok {
 		return 0, handlererrors.NewCommandErrorMsg(4341106, "Binary subtype must be a 32-bit integer")
 	}
+
 	if n < 0 || (n > 9 && n < 128) || n > 255 {
 		return 0, handlererrors.NewCommandErrorMsg(4341107, "Invalid binary subtype")
 	}
