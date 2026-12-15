@@ -36,15 +36,14 @@ type sortArray struct {
 }
 
 type arraySortPattern struct {
-	fields            []fieldSort
-	order             types.SortType
-	literalDottedKeys bool
+	fields []fieldSort
+	order  types.SortType
 }
 
 func parseArraySortPattern(value any) (arraySortPattern, error) {
 	if fields, ok := value.(*types.Document); ok {
 		parsed, err := parseArraySortFields(fields)
-		return arraySortPattern{fields: parsed, literalDottedKeys: true}, err
+		return arraySortPattern{fields: parsed}, err
 	}
 	order, numeric := arraySortDirection(value)
 	if !numeric {
@@ -229,7 +228,7 @@ func (p arraySortPattern) compare(a, b any) types.CompareResult {
 		return compareArraySortValues(a, b, p.order)
 	}
 	for _, field := range p.fields {
-		result := compareArraySortValues(arraySortFieldValue(a, field.key, p.literalDottedKeys), arraySortFieldValue(b, field.key, p.literalDottedKeys), field.order)
+		result := compareArraySortValues(arraySortFieldValue(a, field.key), arraySortFieldValue(b, field.key), field.order)
 		if result != types.Equal {
 			return result
 		}
@@ -244,40 +243,35 @@ func compareArraySortValues(first, second any, order types.SortType) types.Compa
 	return types.CompareForAggregation(first, second)
 }
 
-func arraySortFieldValue(element any, path string, literalDottedKeys bool) any {
+func arraySortFieldValue(element any, path string) any {
 	if _, ok := element.(*types.Document); !ok {
 		return types.Null
 	}
-	if value := lookupArraySortPath(element, path, literalDottedKeys); value != nil {
+	if value := lookupArraySortPath(element, path); value != nil {
 		return value
 	}
 	return types.Null
 }
 
-func lookupArraySortPath(value any, path string, literalDottedKeys bool) any {
+func lookupArraySortPath(value any, path string) any {
 	part, tail, nested := strings.Cut(path, ".")
 	switch value := value.(type) {
 	case *types.Document:
-		// MongoDB 8.0 prefers literal dotted fields. The array ranking
-		// expressions use the MongoDB 8.3 path lookup instead.
-		// Iteration also keeps the first occurrence of a duplicate BSON key.
+		// Treat each dotted component as a separate field name, as MongoDB
+		// 8.3 does. Iterate to keep the first occurrence of a duplicate key.
 		iter := value.Iterator()
 		defer iter.Close()
-		var child any
 		for range value.Len() {
 			key, field, err := iter.Next()
 			if err != nil {
 				return nil
 			}
-			if key == path && (!nested || literalDottedKeys) {
-				return field
+			if key == part {
+				if !nested {
+					return field
+				}
+				return lookupArraySortPath(field, tail)
 			}
-			if nested && key == part && child == nil {
-				child = field
-			}
-		}
-		if child != nil {
-			return lookupArraySortPath(child, tail, literalDottedKeys)
 		}
 	case *types.Array:
 		// BSON array keys are canonical decimal indexes. A named field does
@@ -293,7 +287,7 @@ func lookupArraySortPath(value any, path string, literalDottedKeys bool) any {
 		if !nested {
 			return child
 		}
-		return lookupArraySortPath(child, tail, literalDottedKeys)
+		return lookupArraySortPath(child, tail)
 	}
 	return nil
 }

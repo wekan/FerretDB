@@ -801,6 +801,18 @@ func TestAggregateSortArrayCompleteValues(t *testing.T) {
 	_, err := collection.InsertOne(ctx, bson.M{"_id": 1})
 	require.NoError(t, err)
 
+	nestedPaths, explicitIndexes := bson.A{"array", "object", "literal"}, bson.A{"literal", "object", "array"}
+	if setup.IsMongoDB(t) {
+		var build struct {
+			VersionArray []int `bson:"versionArray"`
+		}
+		require.NoError(t, collection.Database().RunCommand(ctx, bson.M{"buildInfo": 1}).Decode(&build))
+		require.GreaterOrEqual(t, len(build.VersionArray), 2)
+		if build.VersionArray[0] < 8 || build.VersionArray[0] == 8 && build.VersionArray[1] < 3 {
+			nestedPaths, explicitIndexes = bson.A{"array", "literal", "object"}, bson.A{"object", "array", "literal"}
+		}
+	}
+
 	literal := func(value any) bson.M { return bson.M{"$literal": value} }
 	tagged := func(id string, fields bson.D) bson.D { return append(bson.D{{"id", id}}, fields...) }
 	whole := bson.A{bson.A{3, 0}, bson.A{1, 8}, 9, bson.A{}, bson.A{2, 0}, bson.A{1, 2}}
@@ -841,8 +853,8 @@ func TestAggregateSortArrayCompleteValues(t *testing.T) {
 		{"WholeAscending", whole, 1, asc},
 		{"WholeDescending", whole, -1, bson.A{asc[5], asc[4], asc[3], asc[2], asc[1], asc[0]}},
 		{"FieldArrays", fieldArrays, bson.D{{"key", 1}}, bson.A{"scalar", "empty", "one", "two"}},
-		{"LiteralDottedKeyAndNoImplicitTraversal", nested, bson.D{{"a.b", 1}}, bson.A{"array", "literal", "object"}},
-		{"ExplicitArrayIndex", indexes, bson.D{{"a.0", 1}}, bson.A{"object", "array", "literal"}},
+		{"DottedKeyAndNoImplicitTraversal", nested, bson.D{{"a.b", 1}}, nestedPaths},
+		{"ExplicitArrayIndex", indexes, bson.D{{"a.0", 1}}, explicitIndexes},
 		{"NonCanonicalIndex", nonCanonicalIndexes, bson.D{{"a.00", 1}}, bson.A{"array", "object"}},
 		{"CompoundDirection", compound, bson.D{{"first", 1}, {"second", -1}}, bson.A{"first", "second", "scalar", "last"}},
 	} {

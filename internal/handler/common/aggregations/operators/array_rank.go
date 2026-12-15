@@ -80,7 +80,6 @@ func newArrayRank(name string) newOperatorFunc {
 			case key == "sortBy":
 				o.pattern = value
 				o.sort, err = parseArraySortPattern(value)
-				o.sort.literalDottedKeys = false
 				if err != nil {
 					return nil, err
 				}

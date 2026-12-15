@@ -39,9 +39,8 @@ newest push, and the platforms each test image publishes from its registry.
   `$indexOfArray` also validates constant array operands with document-dependent
   searches and bounds. `$sortArray` parses its literal sort pattern before
   reading documents and compares complete array values. Verify remaining
-  array-expression optimizations. Verify version-specific dotted-key handling
-  in `$sortArray` and the MongoDB 8.3 rejection of empty `sortBy` in
-  top and bottom accumulators.
+  array-expression optimizations. Verify the MongoDB 8.3 rejection of empty
+  `sortBy` in top and bottom accumulators.
   Support
   `$$CLUSTER_TIME`, `$$SEARCH_META`, and `$$USER_ROLES`.
   Role expressions depend on a role catalog and authenticated role lookup.

@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Resolve dotted `$sortArray` keys by following each path component, as
+  MongoDB 8.3 does. MongoDB 8.0 through 8.2 prefer a literal dotted field
+  name when one exists.
+
 - Match MongoDB 8.3 array ranking expressions `$top`, `$bottom`, `$topN`,
   and `$bottomN`. Default to ascending sort on complete BSON values, validate
   literal sort patterns before execution, and align null handling and count errors.
