@@ -22,13 +22,16 @@ import (
 	"github.com/FerretDB/FerretDB/internal/util/fsql"
 )
 
-const timeSeriesBucketStart = "_ferretdb_bucket_start"
+const (
+	timeSeriesBucketStart = "_ferretdb_bucket_start"
+	timeSeriesBucketID    = "_ferretdb_bucket_id"
+	timeSeriesBucketLimit = 1000
+)
 
-// EnsureTimeSeriesBucketAssignment adds storage and an insert trigger for named
-// granularities. Older measurements have unknown bucket membership and keep a
-// null start. The trigger assigns new measurements inside their write transaction.
+// EnsureTimeSeriesBucketAssignment adds storage and an insert trigger for
+// bucket membership. Old rows keep their membership or grace-period behavior.
 func EnsureTimeSeriesBucketAssignment(ctx context.Context, tx *fsql.Tx, table string, opts backends.TimeSeriesOptions) error {
-	var rounding int64
+	rounding := opts.BucketRoundingSeconds * 1000
 	switch opts.Granularity {
 	case "seconds":
 		rounding = 60000
@@ -36,11 +39,12 @@ func EnsureTimeSeriesBucketAssignment(ctx context.Context, tx *fsql.Tx, table st
 		rounding = 3600000
 	case "hours":
 		rounding = 86400000
-	default:
+	}
+	if rounding <= 0 {
 		return nil
 	}
 
-	trigger := table + "__ferretdb_bucket_assign"
+	trigger := table + "__ferretdb_bucket_assign_count"
 	var installed bool
 	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'trigger' AND name = ?)", trigger).Scan(&installed); err != nil {
 		return err
@@ -50,14 +54,26 @@ func EnsureTimeSeriesBucketAssignment(ctx context.Context, tx *fsql.Tx, table st
 	}
 
 	tableID := journalIdentifier(table)
-	alter := fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s INTEGER", tableID, timeSeriesBucketStart)
-	if _, err := tx.ExecContext(ctx, alter); err != nil {
+	previous := "DROP TRIGGER IF EXISTS " + journalIdentifier(table+"__ferretdb_bucket_assign")
+	if _, err := tx.ExecContext(ctx, previous); err != nil {
 		return err
+	}
+	for _, col := range []string{timeSeriesBucketStart, timeSeriesBucketID} {
+		var exists bool
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?) WHERE name = ?)", table, col).Scan(&exists); err != nil {
+			return err
+		}
+		if !exists {
+			if _, err := tx.ExecContext(ctx, fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s INTEGER", tableID, col)); err != nil {
+				return err
+			}
+		}
 	}
 
 	keys := newTimeSeriesBucketKeys(opts)
-	assigned := timeSeriesBucketKeys{partition: timeSeriesBucketStart + keys.metadata, timestamp: keys.timestamp}
-	if err := createTimeSeriesBucketIndex(ctx, tx, table, assigned); err != nil {
+	q := fmt.Sprintf("CREATE INDEX IF NOT EXISTS %s ON %s (%s%s, %s)",
+		journalIdentifier(table+"__ferretdb_bucket_members"), tableID, timeSeriesBucketStart, keys.metadata, timeSeriesBucketID)
+	if _, err := tx.ExecContext(ctx, q); err != nil {
 		return err
 	}
 
@@ -75,16 +91,19 @@ func EnsureTimeSeriesBucketAssignment(ctx context.Context, tx *fsql.Tx, table st
 		conditions = fmt.Sprintf(" AND candidate.%s IS NEW.%s AND candidate.%s IS NEW.%s", value, value, schema, schema)
 	}
 
-	q := fmt.Sprintf(`CREATE TRIGGER %s AFTER INSERT ON %s BEGIN
-		UPDATE %s SET %s = coalesce((
-			SELECT candidate.%s FROM %s AS candidate
-			WHERE candidate.%s <= %s AND %s - candidate.%s < %d%s
-			ORDER BY candidate.%s DESC LIMIT 1
-		), %s) WHERE %s = NEW.%s;
-	END`, journalIdentifier(trigger), tableID,
-		tableID, timeSeriesBucketStart, timeSeriesBucketStart, tableID,
-		timeSeriesBucketStart, timestamp, timestamp, timeSeriesBucketStart, opts.BucketMaxSpanSeconds*1000, conditions,
-		timeSeriesBucketStart, rounded, RecordIDColumn, RecordIDColumn)
+	q = fmt.Sprintf(`CREATE TRIGGER %[1]s AFTER INSERT ON %[2]s BEGIN
+		UPDATE %[2]s SET (%[3]s, %[4]s) = (
+			SELECT start, id FROM (
+				SELECT candidate.%[3]s AS start, candidate.%[4]s AS id, 0 AS fallback
+				FROM %[2]s AS candidate
+				WHERE candidate.%[4]s IS NOT NULL AND candidate.%[3]s <= %[5]s
+					AND %[5]s - candidate.%[3]s < %[6]d%[7]s
+				GROUP BY candidate.%[3]s, candidate.%[4]s HAVING count(*) < %[8]d
+				UNION ALL SELECT %[9]s, NEW.%[10]s, 1
+			) ORDER BY fallback, start DESC, id DESC LIMIT 1
+		) WHERE %[10]s = NEW.%[10]s;
+	END`, journalIdentifier(trigger), tableID, timeSeriesBucketStart, timeSeriesBucketID,
+		timestamp, opts.BucketMaxSpanSeconds*1000, conditions, timeSeriesBucketLimit, rounded, RecordIDColumn)
 
 	_, err := tx.ExecContext(ctx, q)
 	return err

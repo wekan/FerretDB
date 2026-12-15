@@ -51,40 +51,48 @@ func (r *Registry) ExpireTimeSeries(ctx context.Context, dbName, name string, no
 		keys := newTimeSeriesBucketKeys(opts)
 		cutoff := time.Unix(now.Unix()-opts.ExpireAfterSeconds, int64(now.Nanosecond()))
 		table := journalIdentifier(c.TableName)
-		var q string
-		var args []any
-		if opts.BucketRoundingSeconds == opts.BucketMaxSpanSeconds {
-			// Older collections get the same persisted membership index in
-			// the transaction before their first bucket-based expiration.
-			if err := createTimeSeriesBucketIndex(ctx, tx, c.TableName, keys); err != nil {
+		remove := func(q string, args ...any) error {
+			res, err := tx.ExecContext(ctx, q, args...)
+			if err != nil {
 				return err
 			}
-			q = expireBucketsSQL(table, keys, "", "")
-			args = []any{cutoff.UnixMilli()}
-		} else if opts.Granularity != "" {
+			n, err := res.RowsAffected()
+			deleted += int32(n)
+			return err
+		}
+		fixed := opts.BucketRoundingSeconds > 0 && opts.BucketRoundingSeconds == opts.BucketMaxSpanSeconds
+		assigned := fixed || opts.Granularity != ""
+		if assigned {
 			if err := EnsureTimeSeriesBucketAssignment(ctx, tx, c.TableName, opts); err != nil {
 				return err
 			}
+			current := keys
+			current.partition = timeSeriesBucketID + keys.metadata
+			if err := remove(expireBucketsSQL(table, current, " AND "+timeSeriesBucketID+" IS NOT NULL", ""), cutoff.UnixMilli()); err != nil {
+				return err
+			}
+		}
+
+		// Rows without a bucket ID retain their pre-rollover expiration rules.
+		if fixed {
+			if err := createTimeSeriesBucketIndex(ctx, tx, c.TableName, keys); err != nil {
+				return err
+			}
+			q := expireBucketsSQL(table, keys, " AND "+timeSeriesBucketID+" IS NULL", "")
+			return remove(q, cutoff.UnixMilli())
+		}
+
+		legacyCutoff := time.Unix(cutoff.Unix()-opts.BucketMaxSpanSeconds, int64(cutoff.Nanosecond()))
+		if assigned {
 			keys.partition = timeSeriesBucketStart + keys.metadata
-			// Measurements written before bucket tracking keep the original
-			// maximum-span grace period because their membership is unknown.
-			legacyCutoff := time.Unix(cutoff.Unix()-opts.BucketMaxSpanSeconds, int64(cutoff.Nanosecond()))
-			q = expireBucketsSQL(table, keys,
-				" AND "+timeSeriesBucketStart+" IS NOT NULL",
+			q := expireBucketsSQL(table, keys,
+				" AND "+timeSeriesBucketID+" IS NULL AND "+timeSeriesBucketStart+" IS NOT NULL",
 				" OR ("+timeSeriesBucketStart+" IS NULL AND typeof("+keys.timestamp+") = 'integer' AND "+keys.timestamp+" <= ?)")
-			args = []any{cutoff.UnixMilli(), legacyCutoff.UnixMilli()}
-		} else {
-			legacyCutoff := time.Unix(cutoff.Unix()-opts.BucketMaxSpanSeconds, int64(cutoff.Nanosecond()))
-			q = fmt.Sprintf("DELETE FROM %[1]s WHERE typeof(%[2]s) = 'integer' AND %[2]s <= ?", table, keys.timestamp)
-			args = []any{legacyCutoff.UnixMilli()}
+			return remove(q, cutoff.UnixMilli(), legacyCutoff.UnixMilli())
 		}
-		res, err := tx.ExecContext(ctx, q, args...)
-		if err != nil {
-			return err
-		}
-		n, err := res.RowsAffected()
-		deleted = int32(n)
-		return err
+
+		q := fmt.Sprintf("DELETE FROM %[1]s WHERE typeof(%[2]s) = 'integer' AND %[2]s <= ?", table, keys.timestamp)
+		return remove(q, legacyCutoff.UnixMilli())
 	})
 	if backends.ErrorCodeIs(err, backends.ErrorCodeCollectionDoesNotExist) || errors.Is(err, backends.ErrTimeSeriesRequired) {
 		return 0, nil

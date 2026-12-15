@@ -32,7 +32,8 @@ db.temperature.find({ sensor: "roof", measuredAt: { $gte: ISODate("2026-01-01T00
   deletes a bucket's measurements after its newest measurement expires.
   Custom windows derive membership from metadata and time. Named granularities
   assign each new measurement to an eligible metadata bucket or open a bucket
-  at the configured rounding boundary. Older measurements written before
+  at the configured rounding boundary. Both modes open another bucket when
+  the current bucket reaches 1,000 measurements. Older measurements written before
   assignment was available keep the maximum-span grace period.
   Cleanup runs on the configured TTL interval.
 - SQLite continues to store measurement documents individually. Physical

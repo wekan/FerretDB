@@ -235,8 +235,9 @@ func TestTimeSeriesOverlappingBucketAssignment(t *testing.T) {
 
 	// A pre-upgrade collection has no bucket column, trigger, or index.
 	for _, sql := range []string{
-		"DROP TRIGGER " + journalIdentifier(collection.TableName+"__ferretdb_bucket_assign"),
-		"DROP INDEX " + journalIdentifier(collection.TableName+"__ferretdb_buckets"),
+		"DROP TRIGGER " + journalIdentifier(collection.TableName+"__ferretdb_bucket_assign_count"),
+		"DROP INDEX " + journalIdentifier(collection.TableName+"__ferretdb_bucket_members"),
+		"ALTER TABLE " + table + " DROP COLUMN " + timeSeriesBucketID,
 		"ALTER TABLE " + table + " DROP COLUMN " + timeSeriesBucketStart,
 	} {
 		_, err := db.ExecContext(ctx, sql)
@@ -251,6 +252,57 @@ func TestTimeSeriesOverlappingBucketAssignment(t *testing.T) {
 	require.NoError(t, err)
 	require.EqualValues(t, 1, deleted)
 
+}
+
+func TestTimeSeriesBucketCountRollover(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		opts backends.TimeSeriesOptions
+	}{
+		{name: "Named", opts: backends.TimeSeriesOptions{Granularity: "seconds", BucketMaxSpanSeconds: 3600}},
+		{name: "Fixed", opts: backends.TimeSeriesOptions{BucketMaxSpanSeconds: 60, BucketRoundingSeconds: 60}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := testutil.Ctx(t)
+			sp, err := state.NewProvider("")
+			require.NoError(t, err)
+			r, err := NewRegistry(testutil.TestSQLiteURI(t, ""), 10, testutil.Logger(t), sp)
+			require.NoError(t, err)
+			t.Cleanup(r.Close)
+			dbName := testutil.DatabaseName(t)
+			const name = "measurements"
+			opts := tc.opts
+			opts.TimeField = "t"
+			_, err = r.CollectionCreate(ctx, &CollectionCreateParams{DBName: dbName, Name: name, TimeSeries: opts})
+			require.NoError(t, err)
+			collection := mustCollectionGet(t, ctx, r, dbName, name)
+			db := r.DatabaseGetExisting(ctx, dbName)
+			table := journalIdentifier(collection.TableName)
+
+			insert := fmt.Sprintf(`WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n < %d)
+				INSERT INTO %s (%s) SELECT jsonb_object('t', CASE WHEN n = %d THEN 2000 ELSE 1000 END) FROM seq`,
+				timeSeriesBucketLimit+1, table, DefaultColumn, timeSeriesBucketLimit+1)
+			_, err = db.ExecContext(ctx, insert)
+			require.NoError(t, err)
+
+			q := fmt.Sprintf("SELECT count(*), count(DISTINCT %s), count(DISTINCT %s) FROM %s",
+				timeSeriesBucketID, timeSeriesBucketStart, table)
+			var rows, buckets, starts int
+			require.NoError(t, db.QueryRowContext(ctx, q).Scan(&rows, &buckets, &starts))
+			require.Equal(t, timeSeriesBucketLimit+1, rows)
+			require.Equal(t, 2, buckets)
+			require.Equal(t, 1, starts)
+
+			deleted, err := r.ExpireTimeSeries(ctx, dbName, name, time.UnixMilli(1000))
+			require.NoError(t, err)
+			require.EqualValues(t, timeSeriesBucketLimit, deleted)
+			deleted, err = r.ExpireTimeSeries(ctx, dbName, name, time.UnixMilli(2000))
+			require.NoError(t, err)
+			require.EqualValues(t, 1, deleted)
+		})
+	}
 }
 
 func TestDiscoverCommittedDatabaseFiles(t *testing.T) {

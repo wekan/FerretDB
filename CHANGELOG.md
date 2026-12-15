@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Roll over SQLite time-series buckets after 1,000 measurements.** Persist
+  separate bucket IDs even when successive buckets share a rounded start.
+  Apply retention to each bucket independently.
+  by @xet7. Thanks to xet7.
+
 - **Assign SQLite time-series buckets for named granularities.** Persist the
   rounded bucket start at insertion and expire measurements together once
   the newest measurement in the bucket expires.
