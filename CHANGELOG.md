@@ -173,6 +173,11 @@
 
 ### Fixed
 
+- **Preserve nested array elements in aggregation set expressions.**
+  Set operations distinguish arrays from their members while deduplicating
+  equal whole arrays, including across BSON numeric types.
+  by @xet7. Thanks to xet7.
+
 - **Compare complete BSON arrays in aggregation expressions.**
   Comparison operators use BSON type order and compare arrays
   lexicographically. Expression `$in` checks whole values.

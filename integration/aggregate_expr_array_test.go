@@ -337,6 +337,60 @@ func TestAggregateExprArray(t *testing.T) {
 	})
 }
 
+// TestAggregateSetWholeArrayEquality checks runtime and folded set expressions.
+func TestAggregateSetWholeArrayEquality(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	one, two := int32(1), int32(2)
+	nested := bson.A{bson.A{two}}
+	left := bson.A{bson.A{one}, one, bson.A{one}, nested}
+	right := bson.A{one, bson.A{two}}
+
+	for _, tc := range []struct {
+		name  string
+		left  any
+		right any
+	}{
+		{name: "Runtime", left: "$left", right: "$right"},
+		{name: "Constant", left: left, right: right},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var project bson.D
+			for _, name := range []string{"setUnion", "setIntersection", "setDifference", "setEquals", "setIsSubset"} {
+				project = append(project, bson.E{Key: name, Value: bson.D{{"$" + name, bson.A{tc.left, tc.right}}}})
+			}
+			project = append(project,
+				bson.E{Key: "numericEquality", Value: bson.D{{"$setEquals", bson.A{
+					bson.A{bson.A{int32(7)}}, bson.A{bson.A{int64(7)}},
+				}}}},
+				bson.E{Key: "arraySubset", Value: bson.D{{"$setIsSubset", bson.A{
+					bson.A{bson.A{one}}, bson.A{one},
+				}}}},
+				bson.E{Key: "arrayEquals", Value: bson.D{{"$setEquals", bson.A{
+					bson.A{bson.A{one}}, bson.A{one},
+				}}}},
+			)
+			cursor, err := collection.Database().Aggregate(ctx, bson.A{
+				bson.D{{"$documents", bson.A{bson.D{{"left", left}, {"right", right}}}}},
+				bson.D{{"$project", project}},
+			})
+			require.NoError(t, err)
+			var rows []bson.M
+			require.NoError(t, cursor.All(ctx, &rows))
+			require.Len(t, rows, 1)
+			row := rows[0]
+			require.ElementsMatch(t, bson.A{one, bson.A{one}, bson.A{two}, nested}, row["setUnion"])
+			require.ElementsMatch(t, bson.A{one}, row["setIntersection"])
+			require.ElementsMatch(t, bson.A{bson.A{one}, nested}, row["setDifference"])
+			require.Equal(t, false, row["setEquals"])
+			require.Equal(t, false, row["setIsSubset"])
+			require.Equal(t, true, row["numericEquality"])
+			require.Equal(t, false, row["arraySubset"])
+			require.Equal(t, false, row["arrayEquals"])
+		})
+	}
+}
+
 func TestAggregateIndexOfConstantArray(t *testing.T) {
 	t.Parallel()
 	ctx, collection := setup.Setup(t)

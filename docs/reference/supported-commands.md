@@ -540,7 +540,7 @@ before any document matches.
 | `$setField`               | ✅     | Requires a constant field name. Missing values and `$$REMOVE` remove the key. |
 | `$setIntersection`        | ✅     | Supported |
 | `$setIsSubset`            | ✅     | Supported |
-| `$setUnion`               | ✅     | Supported |
+| `$setUnion`               | ✅     | Deduplicates whole BSON values. Nested arrays are individual elements, including in the other set expressions. |
 | `$shift`                  | ✅️     | In `$setWindowFields` |
 | `$sin`                    | ✅     | Computes sine in radians. Infinite arguments raise a domain error. |
 | `$sinh`                   | ✅     | Supported |

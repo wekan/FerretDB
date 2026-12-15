@@ -19,8 +19,9 @@ newest push, and the platforms each test image publishes from its registry.
   compound multikey sort behavior with collations and backend ordering.
   Decimal128 still needs a BSON representation and numeric expression support.
   Array search, range, set operations, object/array conversions, and minimum and maximum
-  folds follow the verified cases. `$indexOfArray` also validates constant
-  array operands with document-dependent searches and bounds. Verify remaining
+  folds follow the verified cases. Set expressions compare whole array elements.
+  `$indexOfArray` also validates constant array operands with document-dependent
+  searches and bounds. Verify remaining
   array-expression optimizations, including constant `$zip` operands across
   execution engines.
   Support

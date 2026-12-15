@@ -276,7 +276,7 @@ func evalSets(op string, args []any, doc *types.Document) ([][]any, bool, error)
 // containsValue reports whether set contains a value equal to v (by value equality).
 func containsValue(set []any, v any) bool {
 	for _, e := range set {
-		if types.Compare(e, v) == types.Equal {
+		if types.CompareForAggregation(e, v) == types.Equal {
 			return true
 		}
 	}
@@ -311,11 +311,10 @@ func sameSet(a, b []any) bool {
 	return true
 }
 
-// sortedArray returns a types.Array with the given values sorted in ascending
-// order, matching how MongoDB returns set operator results.
+// sortedArray gives set results a deterministic BSON value order.
 func sortedArray(values []any) *types.Array {
 	sort.SliceStable(values, func(i, j int) bool {
-		return types.CompareOrderForSort(values[i], values[j], types.Ascending) == types.Less
+		return types.CompareForAggregation(values[i], values[j]) == types.Less
 	})
 
 	res := types.MakeArray(len(values))
