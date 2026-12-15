@@ -466,8 +466,10 @@ identity.
 Triggers persist mutation images in the same transaction as the write, so
 a rollback leaves neither a document change nor an event. The journal
 retains at most 10,000 events per collection and prunes old records at a
-64 MiB recorded-data threshold. It survives a process restart. A token
-older than retained history returns `ChangeStreamHistoryLost`. Dropping a
+64 MiB recorded-data threshold. It survives a process restart. A token immediately
+before the oldest retained event can still resume. If events after the token
+have been pruned, the server returns `ChangeStreamHistoryLost` with the
+`NonResumableChangeStreamError` label. Dropping a
 watched collection or renaming it within the database emits the corresponding
 event and then `invalidate`. The cursor closes even if the pipeline filters
 out those events. Using an invalidate token with `resumeAfter` returns

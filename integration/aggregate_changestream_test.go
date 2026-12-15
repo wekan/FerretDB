@@ -1927,3 +1927,60 @@ func TestAggregateChangeStreamMalformedResumeToken(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateChangeStreamRetainedHistoryBoundary(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) {
+		t.Skip("requires a local change journal with a bounded event count")
+	}
+	ctx, items := setup.Setup(t)
+	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	open := func(opts *options.ChangeStreamOptions) *mongo.ChangeStream {
+		t.Helper()
+		stream, err := items.Watch(ctx, mongo.Pipeline{}, opts.SetBatchSize(1))
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = stream.Close(context.Background()) })
+		return stream
+	}
+	live := open(options.ChangeStream())
+	boundary := open(options.ChangeStream())
+	_, err := items.InsertMany(ctx, []any{bson.M{"_id": -2}, bson.M{"_id": -1}})
+	require.NoError(t, err)
+	require.True(t, live.Next(ctx), "%v", live.Err())
+	staleToken := append(bson.Raw(nil), live.ResumeToken()...)
+	for range 2 {
+		require.True(t, boundary.Next(ctx), "%v", boundary.Err())
+	}
+	boundaryToken := append(bson.Raw(nil), boundary.ResumeToken()...)
+
+	batch := make([]any, 250)
+	for first := 0; first < 10000; first += len(batch) {
+		for i := range batch {
+			batch[i] = bson.M{"_id": first + i}
+		}
+		_, err = items.InsertMany(ctx, batch)
+		require.NoError(t, err)
+	}
+
+	checkHistoryLost := func(err error) {
+		t.Helper()
+		var commandErr mongo.CommandError
+		require.ErrorAs(t, err, &commandErr)
+		require.EqualValues(t, 286, commandErr.Code)
+		require.Equal(t, "ChangeStreamHistoryLost", commandErr.Name)
+		require.Equal(t, []string{"NonResumableChangeStreamError"}, commandErr.Labels)
+	}
+	_, err = items.Watch(ctx, mongo.Pipeline{}, options.ChangeStream().SetResumeAfter(staleToken))
+	checkHistoryLost(err)
+	require.False(t, live.Next(ctx))
+	checkHistoryLost(live.Err())
+
+	resumed := open(options.ChangeStream().SetResumeAfter(boundaryToken))
+	require.True(t, resumed.Next(ctx), "%v", resumed.Err())
+	var event struct {
+		DocumentKey bson.M `bson:"documentKey"`
+	}
+	require.NoError(t, resumed.Decode(&event))
+	require.Equal(t, bson.M{"_id": int32(0)}, event.DocumentKey)
+}

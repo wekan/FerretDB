@@ -4,6 +4,8 @@
 
 ## Upcoming FerretDB release
 
+- Label expired change-stream history as `NonResumableChangeStreamError`.
+
 - Validate malformed change-stream resume tokens before opening a journal and
   distinguish missing, incorrectly typed, empty, and unparseable token data.
 
