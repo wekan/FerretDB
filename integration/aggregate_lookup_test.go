@@ -483,3 +483,68 @@ func TestAggregateLookupIDCandidates(t *testing.T) {
 		}
 	}
 }
+
+// TestAggregateLookupPipelineByID checks that cached foreign candidates still
+// run through the correlated pipeline for each outer document.
+func TestAggregateLookupPipelineByID(t *testing.T) {
+	t.Parallel()
+	ctx, local := setup.Setup(t)
+	foreign := local.Database().Collection(local.Name() + "_foreign")
+	t.Cleanup(func() { _ = foreign.Drop(ctx) })
+	_, err := foreign.InsertMany(ctx, []any{
+		bson.D{{"_id", "a"}, {"value", 1}},
+		bson.D{{"_id", "b"}, {"value", 2}},
+		bson.D{{"_id", "unused"}, {"value", 1}},
+	})
+	require.NoError(t, err)
+	_, err = local.InsertMany(ctx, []any{
+		bson.D{{"key", "a"}, {"expected", 1}},
+		bson.D{{"key", "a"}, {"expected", 2}},
+		bson.D{{"key", "b"}, {"expected", 2}},
+	})
+	require.NoError(t, err)
+
+	pipeline := bson.A{bson.D{{"$lookup", bson.D{
+		{"from", foreign.Name()}, {"localField", "key"}, {"foreignField", "_id"},
+		{"as", "joined"}, {"let", bson.D{{"expected", "$expected"}}},
+		{"pipeline", bson.A{bson.D{{"$match", bson.D{{"$expr", bson.D{{"$eq", bson.A{"$value", "$$expected"}}}}}}}}},
+	}}}}
+	cursor, err := local.Aggregate(ctx, pipeline)
+	require.NoError(t, err)
+	var rows []struct {
+		Key      string
+		Expected int
+		Joined   []struct {
+			ID string `bson:"_id"`
+		}
+	}
+	require.NoError(t, cursor.All(ctx, &rows))
+	require.Len(t, rows, 3)
+	var hits []string
+	for _, row := range rows {
+		if row.Key == "a" && row.Expected == 2 {
+			require.Empty(t, row.Joined)
+			continue
+		}
+		require.Len(t, row.Joined, 1)
+		require.Equal(t, row.Key, row.Joined[0].ID)
+		hits = append(hits, row.Key)
+	}
+	require.ElementsMatch(t, []string{"a", "b"}, hits)
+
+	if !setup.IsSQLite(t) {
+		return
+	}
+	cmd := bson.D{{"aggregate", local.Name()}, {"pipeline", pipeline}, {"cursor", bson.D{}}}
+	var plan struct{ Stages []bson.M }
+	err = local.Database().RunCommand(ctx, bson.D{{"explain", cmd}, {"verbosity", "executionStats"}}).Decode(&plan)
+	require.NoError(t, err)
+	require.Len(t, plan.Stages, 1)
+	lookup := plan.Stages[0]
+	require.EqualValues(t, 3, lookup["nReturned"])
+	require.EqualValues(t, 2, lookup["nCandidatesRead"])
+	require.Equal(t, bson.A{"_id_"}, lookup["indexesUsed"])
+	nested := lookup["$lookup"].(bson.M)["pipeline"].(bson.A)
+	require.Len(t, nested, 1)
+	require.EqualValues(t, 2, nested[0].(bson.M)["nReturned"])
+}

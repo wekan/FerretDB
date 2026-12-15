@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Use indexed foreign `_id` reads for equality lookups with subpipelines.**
+  Cache candidates for up to 256 distinct string or ObjectID keys and
+  evaluate the correlated pipeline separately for each outer document.
+  by @xet7. Thanks to xet7.
+
 - **Push bounded scalar `_id` lookups into foreign storage.**
   Simple equality joins batch up to 256 distinct string or ObjectID keys.
   Explain reports delivered candidates and available index names. Other

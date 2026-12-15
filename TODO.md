@@ -32,7 +32,8 @@ newest push, and the platforms each test image publishes from its registry.
   candidates delivered by storage, after backend pushdown, and registered
   index names for executed SQLite, PostgreSQL, and MySQL document reads.
   Extend index usage reporting to the remaining backends and MySQL-compatible
-  plan formats. Extend indexed foreign reads to other join keys and pipeline-form `$lookup`.
+  plan formats. Extend indexed foreign reads to other join keys and
+  predicates expressed inside `$lookup` pipelines.
   Unfiltered prefetches report foreign document and collection scan counts
   once per lookup. Verify expanded inline source plans against later MongoDB
   versions and aggregation optimizations.

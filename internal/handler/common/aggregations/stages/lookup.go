@@ -195,26 +195,34 @@ func (l *Lookup) ProcessWithStats(ctx context.Context, iter types.DocumentsItera
 	return resIter, nil
 }
 
+const maxLookupIDs = 256
+
+func isLookupID(value any) bool {
+	switch value.(type) {
+	case string, types.ObjectID:
+		return true
+	default:
+		return false
+	}
+}
+
 // idLookupFilter builds one bounded request for scalar IDs. Other inputs use
 // the full source so array, document, and cross-numeric equality are preserved.
 func (l *Lookup) idLookupFilter(input []*types.Document) *types.Document {
-	const maxIDs = 256
-	ids := types.MakeArray(min(len(input), maxIDs))
+	ids := types.MakeArray(min(len(input), maxLookupIDs))
 	seen := make(map[any]struct{})
 	for _, doc := range input {
 		value, ok := getFieldValue(doc, l.localField)
 		if !ok {
 			continue
 		}
-		switch value.(type) {
-		case string, types.ObjectID:
-		default:
+		if !isLookupID(value) {
 			return nil
 		}
 		if _, exists := seen[value]; exists {
 			continue
 		}
-		if len(seen) == maxIDs {
+		if len(seen) == maxLookupIDs {
 			return nil
 		}
 		seen[value] = struct{}{}

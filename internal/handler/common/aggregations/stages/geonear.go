@@ -527,22 +527,34 @@ func (l *Lookup) bindLookupDocuments(ctx context.Context, open foreignCollection
 	if stat != nil {
 		stat.LookupSource = new(aggregations.LookupSourceStats)
 	}
-	if l.pipeline == nil && l.foreignField == "_id" {
+	if l.documents == nil && l.foreignField == "_id" && (l.pipeline == nil || l.equality) {
 		var all []*types.Document
 		loaded := false
+		cached := make(map[any][]*types.Document)
 		l.readIDSource = func(ctx context.Context, filter *types.Document, stats *aggregations.LookupSourceStats) ([]*types.Document, error) {
 			if loaded {
 				return all, nil
 			}
-			docs, err := readLookupDocuments(ctx, open, l.from, filter, stats)
-			if err == nil && filter == nil {
-				all, loaded = docs, true
+			value, _ := filter.Get("_id")
+			cacheable := l.pipeline != nil && isLookupID(value)
+			if cacheable {
+				if docs, found := cached[value]; found {
+					return docs, nil
+				}
 			}
-			return docs, err
+			docs, err := readLookupDocuments(ctx, open, l.from, filter, stats)
+			if err != nil {
+				return nil, err
+			}
+			if filter == nil {
+				all, loaded = docs, true
+				clear(cached)
+			} else if cacheable && len(cached) < maxLookupIDs {
+				cached[value] = docs
+			}
+			return docs, nil
 		}
-		return nil
-	}
-	if l.documents == nil {
+	} else if l.documents == nil {
 		var sourceStats *aggregations.LookupSourceStats
 		if stat != nil {
 			sourceStats = stat.LookupSource

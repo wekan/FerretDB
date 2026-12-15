@@ -219,7 +219,11 @@ func (l *Lookup) processLookupPipeline(ctx context.Context, input types.Document
 			return key, nil, err
 		}
 
-		matches, err := l.runLookupPipeline(ctx, doc, pipelineStats, sourceStats)
+		var lookupStats *aggregations.LookupSourceStats
+		if stats != nil {
+			lookupStats = stats.LookupSource
+		}
+		matches, err := l.runLookupPipeline(ctx, doc, pipelineStats, sourceStats, lookupStats)
 		if err != nil {
 			return key, nil, err
 		}
@@ -237,25 +241,34 @@ func (l *Lookup) processLookupPipeline(ctx context.Context, input types.Document
 	return result
 }
 
-func (l *Lookup) runLookupPipeline(ctx context.Context, doc *types.Document, stats []aggregations.StageExecutionStats, sourceStats *aggregations.StageExecutionStats) ([]*types.Document, error) {
+func (l *Lookup) runLookupPipeline(ctx context.Context, doc *types.Document, stats []aggregations.StageExecutionStats, sourceStats *aggregations.StageExecutionStats, lookupStats *aggregations.LookupSourceStats) ([]*types.Document, error) {
 	vars, err := operators.LookupBindings(l.bindings, l.inherited, doc)
 	if err != nil {
 		return nil, err
 	}
 
+	localValue, hasLocal := getFieldValue(doc, l.localField)
+	if !hasLocal {
+		localValue = types.Null
+	}
 	matchesEquality := func(foreign *types.Document) bool {
-		localValue, hasLocal := getFieldValue(doc, l.localField)
 		foreignValue, hasForeign := getFieldValue(foreign, l.foreignField)
-		if !hasLocal {
-			localValue = types.Null
-		}
 		if !hasForeign {
 			foreignValue = types.Null
 		}
 		return valuesMatch(localValue, foreignValue)
 	}
 	start := time.Now()
-	source, err := l.readSource(vars)
+	var source []*types.Document
+	if l.readIDSource == nil {
+		source, err = l.readSource(vars)
+	} else {
+		var filter *types.Document
+		if isLookupID(localValue) {
+			filter = must.NotFail(types.NewDocument("_id", localValue))
+		}
+		source, err = l.readIDSource(ctx, filter, lookupStats)
+	}
 	if err != nil {
 		return nil, err
 	}
