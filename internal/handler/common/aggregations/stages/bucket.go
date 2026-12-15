@@ -361,6 +361,9 @@ func (b *bucketAuto) Process(ctx context.Context, iter types.DocumentsIterator, 
 	pairs := make([]bucketValue, len(docs))
 
 	for i, doc := range docs {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		v, err := evalGroupBy(b.groupBy, doc)
 		if err != nil {
 			return nil, processGroupStageError(err)
@@ -375,39 +378,28 @@ func (b *bucketAuto) Process(ctx context.Context, iter types.DocumentsIterator, 
 	}
 
 	gosort.SliceStable(pairs, func(i, j int) bool {
-		return types.Compare(pairs[i].value, pairs[j].value) == types.Less
+		return types.CompareForAggregation(pairs[i].value, pairs[j].value) == types.Less
 	})
 
 	var res []*types.Document
 
 	n := int(b.buckets)
-	remaining := len(pairs)
 	idx := 0
 	var previousMax any
 	approxSize := max(1, int(math.Round(float64(len(pairs))/float64(n))))
 
 	for bkt := 0; bkt < n && idx < len(pairs); bkt++ {
-		// approximate even split, giving any remainder to the earlier buckets.
-		size := remaining / (n - bkt)
-		if remaining%(n-bkt) != 0 {
-			size++
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
-
-		if b.granularity != "" {
-			size = approxSize
-			if bkt == n-1 {
-				size = remaining
-			}
-		}
-
-		end := idx + size
-		if end > len(pairs) {
+		end := idx + min(approxSize, len(pairs)-idx)
+		if bkt == n-1 {
 			end = len(pairs)
 		}
 
 		// documents with the same groupBy value must stay in the same bucket, so
 		// extend the boundary while the next value equals the last included value.
-		for end < len(pairs) && types.Compare(pairs[end].value, pairs[end-1].value) == types.Equal {
+		for end < len(pairs) && types.CompareForAggregation(pairs[end].value, pairs[end-1].value) == types.Equal {
 			end++
 		}
 
@@ -458,7 +450,6 @@ func (b *bucketAuto) Process(ctx context.Context, iter types.DocumentsIterator, 
 
 		res = append(res, doc)
 
-		remaining -= end - idx
 		idx = end
 	}
 

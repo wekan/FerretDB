@@ -365,7 +365,7 @@ Related [issue](https://github.com/FerretDB/FerretDB/issues/1917).
 | -------------------- | ------ | --------------------------------------------------------- |
 | `$addFields`         | ✅     | Supported |
 | `$bucket`            | ✅     | Supported |
-| `$bucketAuto`        | ✅     | Supports Renard and IEC preferred-number series, `1-2-5`, and `POWERSOF2` granularity for nonnegative numeric values, including Decimal128. |
+| `$bucketAuto`        | ✅     | Supports Renard and IEC preferred-number series, `1-2-5`, and `POWERSOF2` granularity for nonnegative numeric values, including Decimal128. Equal group keys stay together, so the stage may return fewer buckets than requested. |
 | `$changeStream`      | ❌     | Not implemented |
 | `$changeStream`      | ❌     | Not implemented |
 | `$collStats`         | ✅     | `storageStats.scale` uses a positive 32-bit factor |

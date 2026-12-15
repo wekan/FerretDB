@@ -128,7 +128,7 @@ func TestAggregateBucket(t *testing.T) {
 	t.Run("BucketAuto", func(t *testing.T) {
 		t.Parallel()
 
-		// 10 distinct values split into 4 buckets: sizes 3,3,2,2.
+		// 10 distinct values split into 4 buckets: sizes 3,3,3,1.
 		cursor, err := collection.Aggregate(ctx, bson.A{
 			bson.D{{"$bucketAuto", bson.D{
 				{"groupBy", "$value"},
@@ -146,8 +146,8 @@ func TestAggregateBucket(t *testing.T) {
 
 		assert.Equal(t, bson.D{{"_id", bson.D{{"min", int32(0)}, {"max", int32(3)}}}, {"count", int32(3)}}, res[0])
 		assert.Equal(t, bson.D{{"_id", bson.D{{"min", int32(3)}, {"max", int32(6)}}}, {"count", int32(3)}}, res[1])
-		assert.Equal(t, bson.D{{"_id", bson.D{{"min", int32(6)}, {"max", int32(8)}}}, {"count", int32(2)}}, res[2])
-		assert.Equal(t, bson.D{{"_id", bson.D{{"min", int32(8)}, {"max", int32(9)}}}, {"count", int32(2)}}, res[3])
+		assert.Equal(t, bson.D{{"_id", bson.D{{"min", int32(6)}, {"max", int32(9)}}}, {"count", int32(3)}}, res[2])
+		assert.Equal(t, bson.D{{"_id", bson.D{{"min", int32(9)}, {"max", int32(9)}}}, {"count", int32(1)}}, res[3])
 	})
 
 	t.Run("BucketBoundariesTooFewError", func(t *testing.T) {
@@ -313,5 +313,43 @@ func TestAggregateBucketAutoGranularity(t *testing.T) {
 		var commandErr mongo.CommandError
 		require.ErrorAs(t, err, &commandErr)
 		require.Equal(t, tc.code, commandErr.Code)
+	}
+}
+
+func TestAggregateBucketAutoBucketSizes(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.M{
+		"uneven": bson.A{0, 1, 2, 3, 4, 5, 6},
+		"ties":   bson.A{0, 1, 1, 1, 2, 3, 4, 5, 6, 7},
+		"few":    bson.A{1, 1, 2},
+		"arrays": bson.A{bson.A{1}, 1, bson.A{1}, bson.A{2}},
+	})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		field   string
+		buckets int
+		want    []int32
+	}{
+		{"uneven", 3, []int32{2, 2, 3}},
+		{"ties", 4, []int32{4, 3, 3}},
+		{"few", 10, []int32{2, 1}},
+		{"arrays", 4, []int32{1, 2, 1}},
+	} {
+		t.Run(tc.field, func(t *testing.T) {
+			cursor, err := collection.Aggregate(ctx, bson.A{
+				bson.M{"$unwind": "$" + tc.field},
+				bson.M{"$bucketAuto": bson.M{"groupBy": "$" + tc.field, "buckets": tc.buckets}},
+			})
+			require.NoError(t, err)
+			defer cursor.Close(ctx)
+			var rows []struct{ Count int32 }
+			require.NoError(t, cursor.All(ctx, &rows))
+			var counts []int32
+			for _, row := range rows {
+				counts = append(counts, row.Count)
+			}
+			require.Equal(t, tc.want, counts)
+		})
 	}
 }

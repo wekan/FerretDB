@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Match MongoDB bucket sizes in `$bucketAuto` without granularity and
+  compare array-valued group keys as whole BSON values.
+
 - Support preferred-number and powers-of-two granularity in `$bucketAuto`.
   Preserve accumulator names when folding constant `$bucket` and
   `$bucketAuto` output operands.
