@@ -139,3 +139,59 @@ func TestRegexExtendedOption(t *testing.T) {
 		})
 	}
 }
+
+func TestRegexFindAllZeroWidth(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.M{"_id": 1})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name    string
+		input   string
+		pattern string
+		want    bson.A
+	}{
+		{"Adjacent", "a😀a", `(a*)`, bson.A{
+			bson.M{"match": "a", "idx": int32(0), "captures": bson.A{"a"}},
+			bson.M{"match": "", "idx": int32(1), "captures": bson.A{""}},
+			bson.M{"match": "a", "idx": int32(2), "captures": bson.A{"a"}},
+		}},
+		{"AdjacentWithBoundary", "ab😀cd", `[a-z]+|(\b)`, bson.A{
+			bson.M{"match": "ab", "idx": int32(0), "captures": bson.A{nil}},
+			bson.M{"match": "", "idx": int32(2), "captures": bson.A{""}},
+			bson.M{"match": "cd", "idx": int32(3), "captures": bson.A{nil}},
+		}},
+		{"MultilineAnchor", "a\n😀", "a\n|(?m:^)", bson.A{
+			bson.M{"match": "a\n", "idx": int32(0), "captures": bson.A{}},
+			bson.M{"match": "", "idx": int32(2), "captures": bson.A{}},
+		}},
+		{"OnlyAdjacent", "a😀", `a|\b`, bson.A{
+			bson.M{"match": "a", "idx": int32(0), "captures": bson.A{}},
+			bson.M{"match": "", "idx": int32(1), "captures": bson.A{}},
+		}},
+		{"TerminalAfterGap", "ab", `a|$`, bson.A{
+			bson.M{"match": "a", "idx": int32(0), "captures": bson.A{}},
+			bson.M{"match": "", "idx": int32(2), "captures": bson.A{}},
+		}},
+		{"EmptyLiteralPattern", "é😀", "", bson.A{
+			bson.M{"match": "", "idx": int32(0), "captures": bson.A{}},
+			bson.M{"match": "", "idx": int32(1), "captures": bson.A{}},
+		}},
+		{"EmptyInput", "", "^$", bson.A{
+			bson.M{"match": "", "idx": int32(0), "captures": bson.A{}},
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cursor, err := collection.Aggregate(ctx, bson.A{
+				bson.M{"$project": bson.M{"_id": 0, "matches": bson.M{
+					"$regexFindAll": bson.M{"input": tc.input, "regex": tc.pattern},
+				}}},
+			})
+			require.NoError(t, err)
+			var docs []bson.M
+			require.NoError(t, cursor.All(ctx, &docs))
+			require.Equal(t, []bson.M{{"matches": tc.want}}, docs)
+		})
+	}
+}

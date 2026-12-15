@@ -84,6 +84,11 @@
 
 ### Fixed 🐛
 
+- **Match zero-width iteration in `$regexFindAll`.** Include empty matches
+  immediately after nonempty matches, keep the original context for anchors
+  and boundaries, and stop once the next search would start at the end of input.
+  by @xet7. Thanks to xet7.
+
 - **Handle non-finite values in standard deviation windows.** Windowed
   `$stdDevPop` and `$stdDevSamp` return null while the frame contains NaN or
   infinity, and resume calculating finite results once those inputs leave.
