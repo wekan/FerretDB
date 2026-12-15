@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Convert BSON subtype 9 query vectors to numeric arrays for Amazon DocumentDB
+  5.0 and validate the HNSW dimension limit before forwarding.
+
 - Preserve unrelated BSON fields and pipeline stages during Amazon DocumentDB
   5.0 vector search translation, including BSON values unsupported by local storage.
 

@@ -19,6 +19,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/pem"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -34,6 +35,7 @@ import (
 	"github.com/FerretDB/FerretDB/internal/bson"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/must"
+	"github.com/FerretDB/FerretDB/internal/vector"
 )
 
 func TestDocumentDB5(t *testing.T) {
@@ -77,6 +79,49 @@ func TestDocumentDB5(t *testing.T) {
 	require.ErrorContains(t, err, "cannot translate")
 }
 
+func TestDocumentDB5VectorEncoding(t *testing.T) {
+	t.Parallel()
+	dimensions := func(n int) *types.Array {
+		a := types.MakeArray(n)
+		for range n {
+			a.Append(float64(1))
+		}
+		return a
+	}
+	for _, tc := range []struct {
+		name  string
+		input any
+		want  *types.Array
+	}{
+		{"float32 binary", types.Binary{Subtype: types.BinaryVector, B: []byte{vector.Float32, 0, 0, 0, 128, 63}}, dimensions(1)},
+		{"int8 binary", types.Binary{Subtype: types.BinaryVector, B: []byte{vector.Int8, 0, 255, 2}},
+			must.NotFail(types.NewArray(float64(-1), float64(2)))},
+		{"indexed dimension limit", dimensions(2000), dimensions(2000)},
+		{"too many dimensions", dimensions(2001), nil},
+		{"empty vector", types.MakeArray(0), nil},
+		{"invalid padding", types.Binary{Subtype: types.BinaryVector, B: []byte{vector.Int8, 1, 1}}, nil},
+		{"non-numeric", must.NotFail(types.NewArray("1")), nil},
+		{"not finite", must.NotFail(types.NewArray(math.Inf(1))), nil},
+		{"zero cosine vector", must.NotFail(types.NewArray(int32(0))), nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := must.NotFail(types.NewDocument(
+				"index", "cosine_index", "path", "embedding",
+				"queryVector", tc.input, "limit", int32(1), "numCandidates", int32(40),
+			))
+			translated, err := documentDB5Stage(spec)
+			if tc.want == nil {
+				require.ErrorContains(t, err, "queryVector")
+				return
+			}
+			require.NoError(t, err)
+			search := must.NotFail(translated.Get("$search")).(*types.Document)
+			opts := must.NotFail(search.Get("vectorSearch")).(*types.Document)
+			require.Equal(t, tc.want, must.NotFail(opts.Get("vector")))
+		})
+	}
+}
+
 func TestDocumentDB5PreservesOtherBSON(t *testing.T) {
 	t.Parallel()
 	literal := mongobson.D{{Key: "$project", Value: mongobson.D{
@@ -84,7 +129,7 @@ func TestDocumentDB5PreservesOtherBSON(t *testing.T) {
 	}}}
 	search := mongobson.D{{Key: "$vectorSearch", Value: mongobson.D{
 		{Key: "index", Value: "cosine_index"}, {Key: "path", Value: "embedding"},
-		{Key: "queryVector", Value: mongobson.A{1.0, 0.0}},
+		{Key: "queryVector", Value: mongobson.Binary{Subtype: byte(types.BinaryVector), Data: []byte{vector.Int8, 0, 1, 0}}},
 		{Key: "limit", Value: int32(2)}, {Key: "numCandidates", Value: int32(40)},
 	}}}
 	for _, pipeline := range []mongobson.A{{literal}, {search, literal}} {
@@ -111,6 +156,11 @@ func TestDocumentDB5PreservesOtherBSON(t *testing.T) {
 		require.Equal(t, in.Lookup("comment"), out.Lookup("comment"))
 		require.Equal(t, in.Lookup("pipeline", "1"), out.Lookup("pipeline", "1"))
 		require.Equal(t, "embedding", out.Lookup("pipeline", "0", "$search", "vectorSearch", "path").StringValue())
+		components, err := out.Lookup("pipeline", "0", "$search", "vectorSearch", "vector").Array().Values()
+		require.NoError(t, err)
+		require.Len(t, components, 2)
+		require.Equal(t, float64(1), components[0].Double())
+		require.Equal(t, float64(0), components[1].Double())
 	}
 }
 

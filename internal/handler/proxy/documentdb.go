@@ -16,6 +16,7 @@ package proxy
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/FerretDB/wire"
 	"github.com/FerretDB/wire/wirebson"
@@ -24,6 +25,7 @@ import (
 	"github.com/FerretDB/FerretDB/internal/bson"
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
 	"github.com/FerretDB/FerretDB/internal/types"
+	"github.com/FerretDB/FerretDB/internal/vector"
 )
 
 // documentDB5 rewrites a MongoDB vector query to the classic DocumentDB HNSW syntax.
@@ -152,9 +154,22 @@ func documentDB5Stage(spec *types.Document) (*types.Document, error) {
 	if !ok || field == "" {
 		return nil, fmt.Errorf("path must be a non-empty string")
 	}
-	vector, _ := spec.Get("queryVector")
-	if array, ok := vector.(*types.Array); !ok || array.Len() == 0 {
-		return nil, fmt.Errorf("queryVector must be a non-empty numeric array")
+	if _, err := types.NewPathFromString(field); err != nil {
+		return nil, fmt.Errorf("path must be a valid field path: %w", err)
+	}
+	query, _ := spec.Get("queryVector")
+	components := vector.Decode(query)
+	// The classic query is routed to a cosine HNSW index, whose dimension
+	// limit is lower than the maximum for unindexed DocumentDB vectors.
+	if len(components) > 2000 || !slices.ContainsFunc(components, func(n float64) bool { return n != 0 }) {
+		return nil, fmt.Errorf("queryVector must be a nonzero numeric array or BSON vector of 1 to 2000 finite numbers")
+	}
+	if _, binary := query.(types.Binary); binary {
+		array := types.MakeArray(len(components))
+		for _, component := range components {
+			array.Append(component)
+		}
+		query = array
 	}
 	limitValue, _ := spec.Get("limit")
 	limit, err := handlerparams.GetWholeNumberParam(limitValue)
@@ -168,7 +183,7 @@ func documentDB5Stage(spec *types.Document) (*types.Document, error) {
 	}
 
 	options, err := types.NewDocument(
-		"vector", vector, "path", field, "similarity", "cosine",
+		"vector", query, "path", field, "similarity", "cosine",
 		"k", int32(limit), "efSearch", int32(candidates),
 	)
 	if err != nil {

@@ -290,7 +290,9 @@ TLS and connection settings.
   stage selects by path and similarity, so it cannot use MongoDB's `index` name
   to disambiguate indexes. Use one matching index per path. The translator
   rejects prefilters and exact queries because the classic HNSW syntax cannot
-  preserve their semantics. It requires `limit <= numCandidates <= 1000`.
+  preserve their semantics. It requires `limit <= numCandidates <= 1000`
+  and a finite, nonzero query vector with at most 2,000 dimensions. FerretDB
+  converts BSON subtype 9 query vectors to numeric arrays for the classic stage.
 
 Search indexes on AWS are managed with the DocumentDB `createIndexes` command
 and its `vectorOptions` field. [AWS vector search documentation](https://docs.aws.amazon.com/documentdb/latest/devguide/vector-search.html)
