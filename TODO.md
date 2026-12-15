@@ -83,9 +83,9 @@ newest push, and the platforms each test image publishes from its registry.
 - **Session listing parity:** authorize cross-user `$listLocalSessions`
   through role-based privileges and implement persistent `$listSessions`.
 - **Time-series collections:** add time-aware bucket storage and physical
-  bucket namespaces, byte-based rollover limits, and partial TTL indexes.
-  SQLite tracks bucket membership and applies the 1,000-measurement limit for
-  fixed windows and named granularities. Verify remaining index and query
+  bucket namespaces, MongoDB-compatible columnar size accounting, and partial
+  TTL indexes. SQLite uses its stored bytes for size-based rollover in fixed
+  windows and named granularities. Verify remaining index and query
   behavior against MongoDB and extend support beyond SQLite.
 - **Multi-document transactions:** bind logical sessions to backend
   transactions. Cover commit, abort, isolation, retries and failure recovery

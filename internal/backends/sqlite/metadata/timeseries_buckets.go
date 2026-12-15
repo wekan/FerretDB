@@ -23,9 +23,12 @@ import (
 )
 
 const (
-	timeSeriesBucketStart = "_ferretdb_bucket_start"
-	timeSeriesBucketID    = "_ferretdb_bucket_id"
-	timeSeriesBucketLimit = 1000
+	timeSeriesBucketStart      = "_ferretdb_bucket_start"
+	timeSeriesBucketID         = "_ferretdb_bucket_id"
+	timeSeriesBucketLimit      = 1000
+	timeSeriesBucketMinCount   = 10
+	timeSeriesBucketTargetSize = 125 * 1024
+	timeSeriesBucketMaxSize    = 12 * 1024 * 1024
 )
 
 // EnsureTimeSeriesBucketAssignment adds storage and an insert trigger for
@@ -44,7 +47,7 @@ func EnsureTimeSeriesBucketAssignment(ctx context.Context, tx *fsql.Tx, table st
 		return nil
 	}
 
-	trigger := table + "__ferretdb_bucket_assign_count"
+	trigger := table + "__ferretdb_bucket_assign_bytes"
 	var installed bool
 	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'trigger' AND name = ?)", trigger).Scan(&installed); err != nil {
 		return err
@@ -54,9 +57,10 @@ func EnsureTimeSeriesBucketAssignment(ctx context.Context, tx *fsql.Tx, table st
 	}
 
 	tableID := journalIdentifier(table)
-	previous := "DROP TRIGGER IF EXISTS " + journalIdentifier(table+"__ferretdb_bucket_assign")
-	if _, err := tx.ExecContext(ctx, previous); err != nil {
-		return err
+	for _, suffix := range []string{"__ferretdb_bucket_assign", "__ferretdb_bucket_assign_count"} {
+		if _, err := tx.ExecContext(ctx, "DROP TRIGGER IF EXISTS "+journalIdentifier(table+suffix)); err != nil {
+			return err
+		}
 	}
 	for _, col := range []string{timeSeriesBucketStart, timeSeriesBucketID} {
 		var exists bool
@@ -91,6 +95,12 @@ func EnsureTimeSeriesBucketAssignment(ctx context.Context, tx *fsql.Tx, table st
 		conditions = fmt.Sprintf(" AND candidate.%s IS NEW.%s AND candidate.%s IS NEW.%s", value, value, schema, schema)
 	}
 
+	// Measure actual SQLite storage bytes. The target can be exceeded while
+	// a bucket has fewer than ten measurements, subject to the hard cap.
+	totalBytes := fmt.Sprintf("sum(length(CAST(candidate.%[1]s AS BLOB))) + length(CAST(NEW.%[1]s AS BLOB))", DefaultColumn)
+	sizeLimits := fmt.Sprintf(" AND (%[1]s) <= %[2]d AND (count(*) < %[3]d OR (%[1]s) <= %[4]d)",
+		totalBytes, timeSeriesBucketMaxSize, timeSeriesBucketMinCount, timeSeriesBucketTargetSize)
+
 	q = fmt.Sprintf(`CREATE TRIGGER %[1]s AFTER INSERT ON %[2]s BEGIN
 		UPDATE %[2]s SET (%[3]s, %[4]s) = (
 			SELECT start, id FROM (
@@ -98,12 +108,12 @@ func EnsureTimeSeriesBucketAssignment(ctx context.Context, tx *fsql.Tx, table st
 				FROM %[2]s AS candidate
 				WHERE candidate.%[4]s IS NOT NULL AND candidate.%[3]s <= %[5]s
 					AND %[5]s - candidate.%[3]s < %[6]d%[7]s
-				GROUP BY candidate.%[3]s, candidate.%[4]s HAVING count(*) < %[8]d
+				GROUP BY candidate.%[3]s, candidate.%[4]s HAVING count(*) < %[8]d%[11]s
 				UNION ALL SELECT %[9]s, NEW.%[10]s, 1
 			) ORDER BY fallback, start DESC, id DESC LIMIT 1
 		) WHERE %[10]s = NEW.%[10]s;
 	END`, journalIdentifier(trigger), tableID, timeSeriesBucketStart, timeSeriesBucketID,
-		timestamp, opts.BucketMaxSpanSeconds*1000, conditions, timeSeriesBucketLimit, rounded, RecordIDColumn)
+		timestamp, opts.BucketMaxSpanSeconds*1000, conditions, timeSeriesBucketLimit, rounded, RecordIDColumn, sizeLimits)
 
 	_, err := tx.ExecContext(ctx, q)
 	return err

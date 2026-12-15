@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Roll over SQLite time-series buckets by stored size.** Use a 125 KiB
+  target after ten measurements and stop adding measurements to an existing
+  bucket above 12 MiB.
+  by @xet7. Thanks to xet7.
+
 - **Roll over SQLite time-series buckets after 1,000 measurements.** Persist
   separate bucket IDs even when successive buckets share a rounded start.
   Apply retention to each bucket independently.

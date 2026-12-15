@@ -235,7 +235,7 @@ func TestTimeSeriesOverlappingBucketAssignment(t *testing.T) {
 
 	// A pre-upgrade collection has no bucket column, trigger, or index.
 	for _, sql := range []string{
-		"DROP TRIGGER " + journalIdentifier(collection.TableName+"__ferretdb_bucket_assign_count"),
+		"DROP TRIGGER " + journalIdentifier(collection.TableName+"__ferretdb_bucket_assign_bytes"),
 		"DROP INDEX " + journalIdentifier(collection.TableName+"__ferretdb_bucket_members"),
 		"ALTER TABLE " + table + " DROP COLUMN " + timeSeriesBucketID,
 		"ALTER TABLE " + table + " DROP COLUMN " + timeSeriesBucketStart,
@@ -301,6 +301,77 @@ func TestTimeSeriesBucketCountRollover(t *testing.T) {
 			deleted, err = r.ExpireTimeSeries(ctx, dbName, name, time.UnixMilli(2000))
 			require.NoError(t, err)
 			require.EqualValues(t, 1, deleted)
+		})
+	}
+}
+
+func TestTimeSeriesBucketByteRollover(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name      string
+		bytes     int
+		firstSize int
+	}{
+		{name: "TargetSize", bytes: 8000, firstSize: 15},
+		{name: "MinimumCount", bytes: 16000, firstSize: 10},
+		{name: "HardLimit", bytes: 3200000, firstSize: 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := testutil.Ctx(t)
+			sp, err := state.NewProvider("")
+			require.NoError(t, err)
+			r, err := NewRegistry(testutil.TestSQLiteURI(t, ""), 10, testutil.Logger(t), sp)
+			require.NoError(t, err)
+			t.Cleanup(r.Close)
+			dbName := testutil.DatabaseName(t)
+			const name = "measurements"
+			_, err = r.CollectionCreate(ctx, &CollectionCreateParams{
+				DBName: dbName, Name: name,
+				TimeSeries: backends.TimeSeriesOptions{TimeField: "t", BucketMaxSpanSeconds: 60, BucketRoundingSeconds: 60},
+			})
+			require.NoError(t, err)
+			collection := mustCollectionGet(t, ctx, r, dbName, name)
+			table := journalIdentifier(collection.TableName)
+			db := r.DatabaseGetExisting(ctx, dbName)
+			// A count-only installation already has bucket membership columns.
+			// Replacing its trigger must reuse those columns.
+			if tc.name == "TargetSize" {
+				_, err = db.ExecContext(ctx, "DROP TRIGGER "+journalIdentifier(collection.TableName+"__ferretdb_bucket_assign_bytes"))
+				require.NoError(t, err)
+				prior := fmt.Sprintf("CREATE TRIGGER %s AFTER INSERT ON %s BEGIN SELECT 1; END",
+					journalIdentifier(collection.TableName+"__ferretdb_bucket_assign_count"), table)
+				_, err = db.ExecContext(ctx, prior)
+				require.NoError(t, err)
+				require.NoError(t, db.InTransaction(ctx, func(tx *fsql.Tx) error {
+					return EnsureTimeSeriesBucketAssignment(ctx, tx, collection.TableName, collection.Settings.TimeSeries)
+				}))
+				var triggers int
+				err = db.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema WHERE name = ?",
+					collection.TableName+"__ferretdb_bucket_assign_count").Scan(&triggers)
+				require.NoError(t, err)
+				require.Zero(t, triggers)
+			}
+
+			q := fmt.Sprintf(`WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n < ?)
+				INSERT INTO %s (%s) SELECT jsonb_object('t', CASE WHEN n = ? THEN 2000 ELSE 1000 END, 'payload', ?) FROM seq`,
+				table, DefaultColumn)
+			_, err = db.ExecContext(ctx, q, tc.firstSize+1, tc.firstSize+1, strings.Repeat("x", tc.bytes))
+			require.NoError(t, err)
+
+			q = fmt.Sprintf("SELECT count(DISTINCT %s), max(%s) FROM %s", timeSeriesBucketID, timeSeriesBucketID, table)
+			var buckets int
+			var lastBucket int64
+			require.NoError(t, db.QueryRowContext(ctx, q).Scan(&buckets, &lastBucket))
+			require.Equal(t, 2, buckets)
+			var measurements int
+			q = fmt.Sprintf("SELECT count(*) FROM %s WHERE %s = ?", table, timeSeriesBucketID)
+			require.NoError(t, db.QueryRowContext(ctx, q, lastBucket).Scan(&measurements))
+			require.Equal(t, 1, measurements)
+
+			deleted, err := r.ExpireTimeSeries(ctx, dbName, name, time.UnixMilli(1000))
+			require.NoError(t, err)
+			require.EqualValues(t, tc.firstSize, deleted)
 		})
 	}
 }

@@ -33,8 +33,11 @@ db.temperature.find({ sensor: "roof", measuredAt: { $gte: ISODate("2026-01-01T00
   Custom windows derive membership from metadata and time. Named granularities
   assign each new measurement to an eligible metadata bucket or open a bucket
   at the configured rounding boundary. Both modes open another bucket when
-  the current bucket reaches 1,000 measurements. Older measurements written before
-  assignment was available keep the maximum-span grace period.
+  the current bucket reaches 1,000 measurements. SQLite also checks stored
+  bytes before adding a measurement to an existing bucket. It uses a 125 KiB
+  target once the bucket has ten measurements, with a 12 MiB limit on adding
+  measurements. These sizes use SQLite storage bytes. Older measurements
+  written before assignment was available keep the maximum-span grace period.
   Cleanup runs on the configured TTL interval.
 - SQLite continues to store measurement documents individually. Physical
   bucket documents and MongoDB's `system.buckets` namespaces are pending.
