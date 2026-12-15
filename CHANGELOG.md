@@ -4,6 +4,13 @@
 
 ## Upcoming FerretDB release
 
+### Added
+
+- **Report execution statistics for `find` explain.** Execution modes run
+  the normal find pipeline and report success, returned document count, and
+  elapsed execution time without opening a client cursor.
+  by @xet7. Thanks to xet7.
+
 ### Fixed
 
 - **Validate `explain` verbosity.** Unknown mode names and invalid BSON

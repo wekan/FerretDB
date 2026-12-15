@@ -48,25 +48,9 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 		return nil, lazyerrors.Error(err)
 	}
 
-	params, err := common.GetFindParams(document, h.L)
+	params, err := h.parseFindParams(document)
 	if err != nil {
 		return nil, err
-	}
-
-	if params.Let != nil || referencesNow(params.Filter) || referencesNow(params.Projection) {
-		vars, err := operators.ConstantBindings(params.Let)
-		if err != nil {
-			return nil, err
-		}
-		vars.Set("NOW", time.Now().UTC().Truncate(time.Millisecond))
-		params.Filter, err = stages.BindQueryExpressions(params.Filter, vars)
-		if err != nil {
-			return nil, err
-		}
-		params.Projection, err = common.BindFindProjection(params.Projection, vars)
-		if err != nil {
-			return nil, err
-		}
 	}
 
 	username := conninfo.Get(connCtx).Username()
@@ -291,6 +275,32 @@ func referencesNow(value any) bool {
 	return false
 }
 
+// parseFindParams parses and binds the expressions shared by find and explain.
+func (h *Handler) parseFindParams(document *types.Document) (*common.FindParams, error) {
+	params, err := common.GetFindParams(document, h.L)
+	if err != nil {
+		return nil, err
+	}
+
+	if params.Let != nil || referencesNow(params.Filter) || referencesNow(params.Projection) {
+		vars, err := operators.ConstantBindings(params.Let)
+		if err != nil {
+			return nil, err
+		}
+		vars.Set("NOW", time.Now().UTC().Truncate(time.Millisecond))
+		params.Filter, err = stages.BindQueryExpressions(params.Filter, vars)
+		if err != nil {
+			return nil, err
+		}
+		params.Projection, err = common.BindFindProjection(params.Projection, vars)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	return params, nil
+}
+
 // permitsPointLookupSort recognizes the literal _id shape used by MongoDB's
 // point-query plans. Keep the sort specification for normal syntax validation.
 func permitsPointLookupSort(command *types.Document, params *common.FindParams) bool {
@@ -394,8 +404,8 @@ func (h *Handler) makeFindQueryParams(ctx context.Context, params *common.FindPa
 		qp.Filter = params.Filter
 	}
 
-	if !h.EnableNestedPushdown && !h.NestedPushdownSuperset && params.Filter != nil {
-		qp.Filter = params.Filter.DeepCopy()
+	if !h.EnableNestedPushdown && !h.NestedPushdownSuperset && qp.Filter != nil {
+		qp.Filter = qp.Filter.DeepCopy()
 
 		for _, k := range qp.Filter.Keys() {
 			if !strings.ContainsRune(k, '.') {

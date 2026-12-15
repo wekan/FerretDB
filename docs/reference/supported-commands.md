@@ -800,8 +800,8 @@ The catalog implementation is tested locally with DuckDB and Turso.
 |                      | `scale`                | ✅     | MongoDB 8.3 rules: truncate fractions and require a factor between 1 and 2^50 |
 |                      | `freeStorage`          | ⚠️     | Unimplemented                    |
 | `driverOIDTest`      |                        | ⚠️     | Unimplemented                    |
-| `explain`            |                        | 🟡     | Returns planner information. For `count` and `distinct`, the planner uses the nested command's `query` filter. Execution statistics are unavailable. |
-|                      | `verbosity`            | 🟡     | Validates `queryPlanner`, `executionStats`, and `allPlansExecution`. Each mode currently returns planner information. |
+| `explain`            |                        | 🟡     | Returns planner information. For `count` and `distinct`, the planner uses the nested command's `query` filter. For `find`, execution modes also report success, returned document count, and elapsed execution time. |
+|                      | `verbosity`            | 🟡     | Validates `queryPlanner`, `executionStats`, and `allPlansExecution`. `queryPlanner` returns the plan. For `find`, the other modes execute the query and report summary statistics. Backend scan counters and candidate-plan statistics are pending. |
 |                      | `verbosity`            | ⚠️     | Ignored                          |
 |                      | `comment`              | ⚠️     | Unimplemented                    |
 | `features`           |                        | ❌     | Unimplemented                    |

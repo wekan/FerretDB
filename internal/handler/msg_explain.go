@@ -18,8 +18,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/FerretDB/wire"
 
@@ -29,6 +31,7 @@ import (
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
+	"github.com/FerretDB/FerretDB/internal/util/iterator"
 	"github.com/FerretDB/FerretDB/internal/util/lazyerrors"
 	"github.com/FerretDB/FerretDB/internal/util/must"
 )
@@ -131,35 +134,52 @@ func (h *Handler) MsgExplain(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 		cInfo = cList.Collections[0]
 	}
 
-	switch {
-	case h.DisablePushdown:
-		// Pushdown disabled
-	case params.Sort.Len() == 0 && cInfo.Capped():
-		// Pushdown default recordID sorting for capped collections
-		qp.Sort = must.NotFail(types.NewDocument("$natural", int64(1)))
-	case params.Sort.Len() == 1:
-		if params.Sort.Keys()[0] != "$natural" {
-			break
+	var find *common.FindParams
+	var findQuery *backends.QueryParams
+	if cmd.Command() == "find" && params.Verbosity != "queryPlanner" {
+		if find, err = h.parseFindParams(cmd); err != nil {
+			return nil, err
+		}
+		if find.Tailable && !cInfo.Capped() {
+			return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue,
+				"tailable cursor requested on non capped collection", "tailable")
+		}
+		find.PointLookupSort = cInfo.TimeSeries == nil && !cInfo.TimeSeriesBucket && permitsPointLookupSort(cmd, find)
+		if findQuery, err = h.makeFindQueryParams(connCtx, find, &cInfo); err != nil {
+			return nil, err
+		}
+		qp.Filter, qp.Sort, qp.Limit = findQuery.Filter, findQuery.Sort, findQuery.Limit
+	} else {
+		switch {
+		case h.DisablePushdown:
+			// Pushdown disabled
+		case params.Sort.Len() == 0 && cInfo.Capped():
+			// Pushdown default recordID sorting for capped collections
+			qp.Sort = must.NotFail(types.NewDocument("$natural", int64(1)))
+		case params.Sort.Len() == 1:
+			if params.Sort.Keys()[0] != "$natural" {
+				break
+			}
+
+			if !cInfo.Capped() {
+				return nil, handlererrors.NewCommandErrorMsgWithArgument(
+					handlererrors.ErrNotImplemented,
+					"$natural sort for non-capped collection is not supported.",
+					"explain",
+				)
+			}
+
+			qp.Sort = params.Sort
 		}
 
-		if !cInfo.Capped() {
-			return nil, handlererrors.NewCommandErrorMsgWithArgument(
-				handlererrors.ErrNotImplemented,
-				"$natural sort for non-capped collection is not supported.",
-				"explain",
-			)
+		// Limit pushdown is not applied if:
+		//  - pushdown is disabled;
+		//  - `filter` is set, it must fetch all documents to filter them in memory;
+		//  - `sort` is set, it must fetch all documents and sort them in memory;
+		//  - `skip` is non-zero value, skip pushdown is not supported yet.
+		if cmd.Command() != "count" && !h.DisablePushdown && params.Filter.Len() == 0 && params.Sort.Len() == 0 && params.Skip == 0 {
+			qp.Limit = params.Limit
 		}
-
-		qp.Sort = params.Sort
-	}
-
-	// Limit pushdown is not applied if:
-	//  - pushdown is disabled;
-	//  - `filter` is set, it must fetch all documents to filter them in memory;
-	//  - `sort` is set, it must fetch all documents and sort them in memory;
-	//  - `skip` is non-zero value, skip pushdown is not supported yet.
-	if cmd.Command() != "count" && !h.DisablePushdown && params.Filter.Len() == 0 && params.Sort.Len() == 0 && params.Skip == 0 {
-		qp.Limit = params.Limit
 	}
 
 	res, err := coll.Explain(connCtx, qp)
@@ -167,20 +187,66 @@ func (h *Handler) MsgExplain(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 		return nil, lazyerrors.Error(err)
 	}
 
-	return documentOpMsg(
-		must.NotFail(types.NewDocument(
-			"queryPlanner", res.QueryPlanner,
-			"explainVersion", "1",
-			"command", cmd,
-			"serverInfo", serverInfo,
+	reply := must.NotFail(types.NewDocument(
+		"queryPlanner", res.QueryPlanner,
+		"explainVersion", "1",
+		"command", cmd,
+		"serverInfo", serverInfo,
 
-			// our extensions
-			// TODO https://github.com/FerretDB/FerretDB/issues/3235
-			"filterPushdown", res.FilterPushdown,
-			"sortPushdown", res.SortPushdown,
-			"limitPushdown", res.LimitPushdown,
+		// our extensions
+		// TODO https://github.com/FerretDB/FerretDB/issues/3235
+		"filterPushdown", res.FilterPushdown,
+		"sortPushdown", res.SortPushdown,
+		"limitPushdown", res.LimitPushdown,
 
-			"ok", float64(1),
-		)),
+		"ok", float64(1),
+	))
+	if find != nil {
+		stats, err := h.explainFindExecution(connCtx, coll, find, findQuery)
+		if err != nil {
+			return nil, err
+		}
+		reply.Set("executionStats", stats)
+	}
+	return documentOpMsg(reply)
+}
+
+// explainFindExecution consumes a find without registering a client cursor.
+func (h *Handler) explainFindExecution(ctx context.Context, coll backends.Collection, find *common.FindParams, qp *backends.QueryParams) (*types.Document, error) {
+	if find.MaxTimeMS > 0 {
+		timeout := min(find.MaxTimeMS, math.MaxInt64/int64(time.Millisecond))
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, time.Duration(timeout)*time.Millisecond)
+		defer cancel()
+	}
+
+	start := time.Now()
+	res, err := coll.Query(ctx, qp)
+	if err != nil {
+		return nil, handleMaxTimeMSError(err, find.MaxTimeMS, "find")
+	}
+	closer := iterator.NewMultiCloser()
+	defer closer.Close()
+	iter, err := h.makeFindIter(ctx, res.Iter, closer, find, res.Ordered)
+	if err != nil {
+		return nil, handleMaxTimeMSError(err, find.MaxTimeMS, "find")
+	}
+
+	var returned int64
+	for {
+		_, _, err := iter.Next()
+		if errors.Is(err, iterator.ErrIteratorDone) {
+			break
+		}
+		if err != nil {
+			return nil, handleMaxTimeMSError(err, find.MaxTimeMS, "find")
+		}
+		returned++
+	}
+
+	return types.NewDocument(
+		"executionSuccess", true,
+		"nReturned", returned,
+		"executionTimeMillis", time.Since(start).Milliseconds(),
 	)
 }

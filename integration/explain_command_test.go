@@ -215,3 +215,62 @@ func TestExplainVerbosity(t *testing.T) {
 		})
 	}
 }
+
+// TestExplainFindExecutionStats verifies that explain consumes the complete result
+// without following the requested wire batch size or returning a cursor.
+func TestExplainFindExecutionStats(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertMany(ctx, []any{
+		bson.D{{"_id", 1}, {"group", "a"}},
+		bson.D{{"_id", 2}, {"group", "a"}},
+		bson.D{{"_id", 3}, {"group", "a"}},
+		bson.D{{"_id", 4}, {"group", "b"}},
+	})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name    string
+		options bson.D
+		count   int64
+	}{
+		{name: "All", count: 4},
+		{name: "Limit", options: bson.D{{"limit", 1}}, count: 1},
+		{name: "FilterSkipSortLimit", options: bson.D{
+			{"filter", bson.D{{"group", "a"}}},
+			{"skip", 1}, {"sort", bson.D{{"_id", -1}}}, {"limit", 5},
+			{"projection", bson.D{{"_id", 0}, {"group", 1}}},
+		}, count: 2},
+		{name: "Missing", options: bson.D{{"filter", bson.D{{"_id", 5}}}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			find := append(bson.D{{"find", collection.Name()}, {"batchSize", 0}}, tc.options...)
+			for _, mode := range []string{"queryPlanner", "executionStats", "allPlansExecution", ""} {
+				request := bson.D{{"explain", find}}
+				if mode != "" {
+					request = append(request, bson.E{Key: "verbosity", Value: mode})
+				}
+				var res struct {
+					Stats *struct {
+						Success  bool  `bson:"executionSuccess"`
+						Returned int64 `bson:"nReturned"`
+						Millis   int64 `bson:"executionTimeMillis"`
+					} `bson:"executionStats"`
+					Cursor bson.Raw `bson:"cursor"`
+				}
+				err := collection.Database().RunCommand(ctx, request).Decode(&res)
+				require.NoError(t, err, "mode %q", mode)
+				require.Empty(t, res.Cursor)
+				if mode == "queryPlanner" {
+					require.Nil(t, res.Stats)
+					continue
+				}
+				require.NotNil(t, res.Stats, "mode %q", mode)
+				require.True(t, res.Stats.Success)
+				require.Equal(t, tc.count, res.Stats.Returned)
+				require.GreaterOrEqual(t, res.Stats.Millis, int64(0))
+			}
+		})
+	}
+}

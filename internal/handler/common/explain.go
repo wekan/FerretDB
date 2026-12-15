@@ -132,7 +132,7 @@ func GetExplainParams(document *types.Document, l *slog.Logger) (*ExplainParams,
 		return nil, err
 	}
 
-	if skip, err = GetOptionalParam(explain, "skip", skip); err != nil {
+	if skip, err = getOptionalWholeNumberParam(explain, "skip"); err != nil {
 		return nil, err
 	}
 

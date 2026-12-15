@@ -102,7 +102,12 @@ func AssertType[T types.Type](value any) (T, error) {
 
 // GetLimitParam returns limit value from provided query document.
 func GetLimitParam(doc *types.Document) (int64, error) {
-	v, _ := doc.Get("limit")
+	return getOptionalWholeNumberParam(doc, "limit")
+}
+
+// getOptionalWholeNumberParam accepts the BSON numeric representations of a whole number.
+func getOptionalWholeNumberParam(doc *types.Document, key string) (int64, error) {
+	v, _ := doc.Get(key)
 	if v == nil {
 		return 0, nil
 	}
@@ -111,10 +116,10 @@ func GetLimitParam(doc *types.Document) (int64, error) {
 	if err != nil {
 		msg := fmt.Sprintf(
 			`BSON field '%s' is the wrong type '%s', expected type '%s'`,
-			"limit", handlerparams.AliasFromType(v), handlerparams.AliasFromType(res),
+			key, handlerparams.AliasFromType(v), handlerparams.AliasFromType(res),
 		)
 
-		return res, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrTypeMismatch, msg, "limit")
+		return res, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrTypeMismatch, msg, key)
 	}
 
 	return res, nil
