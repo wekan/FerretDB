@@ -181,7 +181,7 @@ func (r *Registry) discoverCollections(ctx context.Context, dbName string, db *f
 		r.colls[dbName] = map[string]*Collection{}
 	}
 	for name, c := range discovered {
-		if r.colls[dbName][name] == nil {
+		if r.colls[dbName][name] == nil || c.TimeSeries() || r.colls[dbName][name].TimeSeries() {
 			r.colls[dbName][name] = c
 		}
 	}

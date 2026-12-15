@@ -511,17 +511,15 @@ func (h *Handler) cleanupAllTTLCollections(ctx context.Context) error {
 		}
 
 		for _, cInfo := range cList.Collections {
-			coll, err := db.Collection(cInfo.Name)
-			if err != nil {
-				return lazyerrors.Error(err)
-			}
-
 			if ts := cInfo.TimeSeries; ts != nil {
 				if ts.ExpireAfterSeconds < 0 {
 					continue
 				}
-
-				deleted, err := cleanupTimeSeriesCollection(ctx, coll, ts, now)
+				retention, ok := db.(backends.TimeSeriesRetentionDatabase)
+				if !ok {
+					return backends.ErrTimeSeriesUnsupported
+				}
+				deleted, err := retention.ExpireTimeSeries(ctx, cInfo.Name, now)
 				if err != nil {
 					return lazyerrors.Error(err)
 				}
@@ -529,6 +527,11 @@ func (h *Handler) cleanupAllTTLCollections(ctx context.Context) error {
 					h.cleanupTTLCollectionsDocs.WithLabelValues(dbInfo.Name, cInfo.Name).Add(float64(deleted))
 				}
 				continue
+			}
+
+			coll, err := db.Collection(cInfo.Name)
+			if err != nil {
+				return lazyerrors.Error(err)
 			}
 
 			indexes, err := coll.ListIndexes(ctx, nil)

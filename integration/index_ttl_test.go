@@ -21,6 +21,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/mongo"
 
 	"github.com/FerretDB/FerretDB/integration/setup"
 )
@@ -206,4 +207,49 @@ func TestTimeSeriesRetention(t *testing.T) {
 		require.NoError(t, err)
 		require.EqualValues(t, 1, n)
 	}
+}
+
+func TestTimeSeriesModifyRetention(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+		t.Skip("time-series retention changes require SQLite or MongoDB")
+	}
+	ctx, base := setup.Setup(t)
+	db := base.Database()
+	const name = "measurements"
+	require.NoError(t, db.RunCommand(ctx, bson.D{
+		{"create", name}, {"timeseries", bson.D{{"timeField", "t"}}},
+	}).Err())
+
+	modify := func(name string, value any) error {
+		return db.RunCommand(ctx, bson.D{{"collMod", name}, {"expireAfterSeconds", value}}).Err()
+	}
+	read := func() bson.RawValue {
+		t.Helper()
+		specs, err := db.ListCollectionSpecifications(ctx, bson.D{{"name", name}})
+		require.NoError(t, err)
+		require.Len(t, specs, 1)
+		return specs[0].Options.Lookup("expireAfterSeconds")
+	}
+
+	require.Zero(t, read().Type)
+	require.NoError(t, modify(name, int32(30)))
+	require.EqualValues(t, 30, read().Int64())
+	require.NoError(t, modify(name, 19.75))
+	require.EqualValues(t, 19, read().Int64())
+
+	var cmdErr mongo.CommandError
+	require.ErrorAs(t, modify(name, "OFF"), &cmdErr)
+	require.EqualValues(t, 72, cmdErr.Code)
+	require.ErrorAs(t, modify(name, nil), &cmdErr)
+	require.EqualValues(t, 14, cmdErr.Code)
+	require.EqualValues(t, 19, read().Int64())
+
+	require.NoError(t, modify(name, "off"))
+	require.Zero(t, read().Type)
+	require.ErrorAs(t, modify("missing", 30), &cmdErr)
+	require.EqualValues(t, 26, cmdErr.Code)
+	require.NoError(t, db.CreateCollection(ctx, "ordinary"))
+	require.ErrorAs(t, modify("ordinary", 30), &cmdErr)
+	require.EqualValues(t, 72, cmdErr.Code)
 }

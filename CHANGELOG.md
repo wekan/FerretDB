@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Change SQLite time-series retention with `collMod`.** Enable, change, or
+  disable expiration on an existing collection. SQLite checks the current
+  retention setting and deletes expired measurements in one transaction.
+  by @xet7. Thanks to xet7.
+
 - **Enable SQLite time-series retention on creation.** The TTL monitor
   removes expired measurements by record ID and allows one maximum bucket
   span before expiration while measurements are stored individually.

@@ -18,6 +18,7 @@ import (
 	"cmp"
 	"context"
 	"slices"
+	"time"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/backends/sqlite/metadata"
@@ -220,3 +221,13 @@ func (db *database) Stats(ctx context.Context, params *backends.DatabaseStatsPar
 var (
 	_ backends.Database = (*database)(nil)
 )
+
+// SetTimeSeriesRetention persists a new retention interval for a time-series collection.
+func (db *database) SetTimeSeriesRetention(ctx context.Context, name string, seconds int64) error {
+	return db.r.SetTimeSeriesRetention(ctx, db.name, name, seconds)
+}
+
+// ExpireTimeSeries deletes measurements using the committed retention interval.
+func (db *database) ExpireTimeSeries(ctx context.Context, name string, now time.Time) (int32, error) {
+	return db.r.ExpireTimeSeries(ctx, db.name, name, now)
+}

@@ -49,7 +49,7 @@ func (h *Handler) MsgCreate(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 			return nil, err
 		}
 		expire, _ := document.Get("expireAfterSeconds")
-		opts.ExpireAfterSeconds, err = parseTimeSeriesExpiration(expire, time.Now())
+		opts.ExpireAfterSeconds, err = parseTimeSeriesExpiration("create", expire, time.Now())
 		if err != nil {
 			return nil, err
 		}

@@ -28,10 +28,20 @@ db.temperature.find({ sensor: "roof", measuredAt: { $gte: ISODate("2026-01-01T00
 - Measurements can share an `_id`. Single-document deletes remove one matching
   measurement. Updates require `updateMany` and may match and modify only
   the configured metadata field.
-- Set `expireAfterSeconds` on creation to enable automatic retention. The
-  TTL monitor removes measurements by their internal record IDs, so a newer
-  measurement with the same `_id` is preserved. SQLite currently adds the
-  configured maximum bucket span to the retention interval because it stores
-  individual measurements. Cleanup runs on the configured TTL interval.
-- Physical bucket storage, MongoDB's `system.buckets` namespaces, and changing
-  retention via `collMod` are pending.
+- Set `expireAfterSeconds` on creation to enable automatic retention. Cleanup
+  evaluates each measurement's date independently of its `_id`. SQLite currently
+  adds the configured maximum bucket span to the retention interval because it
+  stores individual measurements. Cleanup runs on the configured TTL interval.
+- Physical bucket storage and MongoDB's `system.buckets` namespaces are pending.
+
+## Change retention
+
+Run `collMod` to enable or change the interval on an existing time-series
+collection. Use `"off"` to disable expiration.
+
+```javascript
+db.runCommand({ collMod: "temperature", expireAfterSeconds: 86400 });
+db.runCommand({ collMod: "temperature", expireAfterSeconds: "off" });
+```
+
+Check the current interval in `options.expireAfterSeconds` from `listCollections`.

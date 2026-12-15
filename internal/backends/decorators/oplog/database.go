@@ -17,6 +17,7 @@ package oplog
 import (
 	"context"
 	"log/slog"
+	"time"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -112,4 +113,22 @@ func (db *database) OpenArchivedChangeJournal(ctx context.Context, id string) (b
 		return nil, "", nil
 	}
 	return source.OpenArchivedChangeJournal(ctx, id)
+}
+
+// SetTimeSeriesRetention delegates the time-series collection option change.
+func (db *database) SetTimeSeriesRetention(ctx context.Context, name string, seconds int64) error {
+	wrapped, ok := db.origDB.(backends.TimeSeriesRetentionDatabase)
+	if !ok {
+		return backends.ErrTimeSeriesUnsupported
+	}
+	return wrapped.SetTimeSeriesRetention(ctx, name, seconds)
+}
+
+// ExpireTimeSeries delegates the atomic expiration of measurements.
+func (db *database) ExpireTimeSeries(ctx context.Context, name string, now time.Time) (int32, error) {
+	wrapped, ok := db.origDB.(backends.TimeSeriesRetentionDatabase)
+	if !ok {
+		return 0, backends.ErrTimeSeriesUnsupported
+	}
+	return wrapped.ExpireTimeSeries(ctx, name, now)
 }

@@ -16,18 +16,77 @@ package handler
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"time"
 
 	"github.com/FerretDB/wire"
 
+	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
+	"github.com/FerretDB/FerretDB/internal/types"
+	"github.com/FerretDB/FerretDB/internal/util/must"
 )
 
 // MsgCollMod implements `collMod` command.
-//
 // The passed context is canceled when the client connection is closed.
 func (h *Handler) MsgCollMod(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg, error) {
-	return nil, handlererrors.NewCommandErrorMsg(
-		handlererrors.ErrNotImplemented,
-		"`collMod` command is not implemented yet",
-	)
+	doc, err := opMsgDocument(msg)
+	if err != nil {
+		return nil, err
+	}
+
+	expire, err := doc.Get("expireAfterSeconds")
+	if err != nil {
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrNotImplemented, "this collMod operation is not implemented yet")
+	}
+
+	dbName, err := common.GetRequiredParam[string](doc, "$db")
+	if err != nil {
+		return nil, err
+	}
+	name, err := common.GetRequiredParam[string](doc, "collMod")
+	if err != nil {
+		return nil, err
+	}
+	seconds, err := parseTimeSeriesExpiration("collMod", expire, time.Now())
+	if err != nil {
+		return nil, err
+	}
+
+	for _, key := range doc.Keys() {
+		switch key {
+		case "collMod", "expireAfterSeconds", "$db", "$clusterTime", "lsid", "writeConcern", "comment",
+			"apiVersion", "apiStrict", "apiDeprecationErrors":
+		case "validator", "validationLevel", "validationAction":
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions,
+				fmt.Sprintf("option not supported on a time-series collection: %s", key))
+		default:
+			return nil, common.Unimplemented(doc, key)
+		}
+	}
+
+	db, err := h.b.Database(dbName)
+	if err == nil {
+		if retention, ok := db.(backends.TimeSeriesRetentionDatabase); ok {
+			err = retention.SetTimeSeriesRetention(connCtx, name, seconds)
+		} else {
+			err = backends.ErrTimeSeriesUnsupported
+		}
+	}
+	switch {
+	case err == nil:
+		return documentOpMsg(must.NotFail(types.NewDocument("ok", float64(1))))
+	case backends.ErrorCodeIs(err, backends.ErrorCodeCollectionDoesNotExist):
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrNamespaceNotFound, "ns does not exist")
+	case backends.ErrorCodeIs(err, backends.ErrorCodeDatabaseNameIsInvalid, backends.ErrorCodeCollectionNameIsInvalid):
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidNamespace, fmt.Sprintf("Invalid namespace specified '%s.%s'", dbName, name))
+	case errors.Is(err, backends.ErrTimeSeriesRequired):
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "'expireAfterSeconds' option is only supported on collections clustered by _id")
+	case errors.Is(err, backends.ErrTimeSeriesUnsupported):
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrNotImplemented, err.Error())
+	default:
+		return nil, err
+	}
 }

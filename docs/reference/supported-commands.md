@@ -629,7 +629,7 @@ The catalog implementation is tested locally with DuckDB and Turso.
 |                                   | `size`                         |                           | ⚠️     |                                                           |
 |                                   | `writeConcern`                 |                           | ⚠️     |                                                           |
 |                                   | `comment`                      |                           | ⚠️     |                                                           |
-| `collMod`                         |                                |                           | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1510) |
+| `collMod`                         |                                |                           | ⚠️     | [SQLite time-series retention](../time-series.md#change-retention) |
 |                                   | `index`                        |                           | ⚠️     |                                                           |
 |                                   |                                | `keyPattern`              | ⚠️     |                                                           |
 |                                   |                                | `name`                    | ⚠️     |                                                           |

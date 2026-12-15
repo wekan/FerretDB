@@ -16,6 +16,7 @@ package dummy
 
 import (
 	"context"
+	"time"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
 )
@@ -76,3 +77,21 @@ func (db *database) Stats(ctx context.Context, params *backends.DatabaseStatsPar
 var (
 	_ backends.Database = (*database)(nil)
 )
+
+// SetTimeSeriesRetention delegates the time-series collection option change.
+func (db *database) SetTimeSeriesRetention(ctx context.Context, name string, seconds int64) error {
+	wrapped, ok := db.db.(backends.TimeSeriesRetentionDatabase)
+	if !ok {
+		return backends.ErrTimeSeriesUnsupported
+	}
+	return wrapped.SetTimeSeriesRetention(ctx, name, seconds)
+}
+
+// ExpireTimeSeries delegates the atomic expiration of measurements.
+func (db *database) ExpireTimeSeries(ctx context.Context, name string, now time.Time) (int32, error) {
+	wrapped, ok := db.db.(backends.TimeSeriesRetentionDatabase)
+	if !ok {
+		return 0, backends.ErrTimeSeriesUnsupported
+	}
+	return wrapped.ExpireTimeSeries(ctx, name, now)
+}

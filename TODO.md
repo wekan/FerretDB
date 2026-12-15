@@ -83,8 +83,7 @@ newest push, and the platforms each test image publishes from its registry.
 - **Session listing parity:** authorize cross-user `$listLocalSessions`
   through role-based privileges and implement persistent `$listSessions`.
 - **Time-series collections:** add time-aware bucket storage and physical
-  bucket namespaces, expire whole buckets, and support retention changes via
-  `collMod` and partial TTL indexes. Verify remaining index and query
+  bucket namespaces, expire whole buckets, and support partial TTL indexes. Verify remaining index and query
   behavior against MongoDB and extend support beyond SQLite.
 - **Multi-document transactions:** bind logical sessions to backend
   transactions. Cover commit, abort, isolation, retries and failure recovery

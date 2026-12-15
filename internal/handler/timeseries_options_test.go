@@ -121,7 +121,7 @@ func TestParseTimeSeriesExpiration(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			got, err := parseTimeSeriesExpiration(tc.value, now)
+			got, err := parseTimeSeriesExpiration("create", tc.value, now)
 			if tc.code == 0 {
 				require.NoError(t, err)
 				require.Equal(t, tc.want, got)

@@ -169,36 +169,57 @@ func timeSeriesError(code handlererrors.ErrorCode, message string) error {
 	return handlererrors.NewCommandErrorMsgWithArgument(code, message, "create")
 }
 
-// parseTimeSeriesExpiration decodes the optional create expiry in whole seconds.
-func parseTimeSeriesExpiration(value any, now time.Time) (int64, error) {
+// parseTimeSeriesExpiration decodes the expiry in whole seconds.
+func parseTimeSeriesExpiration(command string, value any, now time.Time) (int64, error) {
 	var seconds int64
 	limit := now.Unix()
+	expirationError := func(code handlererrors.ErrorCode, message string) error {
+		return handlererrors.NewCommandErrorMsgWithArgument(code, message, command)
+	}
 
 	switch v := value.(type) {
 	case nil, types.NullType:
-		return -1, nil
+		if command == "create" {
+			return -1, nil
+		}
+		return 0, expirationError(handlererrors.ErrTypeMismatch, "BSON field 'collMod.expireAfterSeconds' is the wrong type 'null', expected types '[']")
+	case string:
+		if command == "collMod" {
+			if v == "off" {
+				return -1, nil
+			}
+			msg := fmt.Sprintf("Invalid string value for the 'clusteredIndex::expireAfterSeconds' option. Got: '%s'. Accepted value is 'off'", v)
+			return 0, expirationError(handlererrors.ErrInvalidOptions, msg)
+		}
+		return 0, expirationError(handlererrors.ErrTypeMismatch,
+			"BSON field 'create.expireAfterSeconds' is the wrong type 'string', expected types '[double, int, long, decimal']")
 	case int32:
 		seconds = int64(v)
 	case int64:
 		seconds = v
 	case float64:
 		if math.IsNaN(v) || math.IsInf(v, 0) || v < math.MinInt64 || v >= float64(math.MaxInt64) {
-			return 0, timeSeriesError(handlererrors.ErrInvalidOptions, "TTL index 'expireAfterSeconds' is out of range")
+			return 0, expirationError(handlererrors.ErrInvalidOptions, "TTL index 'expireAfterSeconds' is out of range")
 		}
 		seconds = int64(v)
 	default:
+		if command == "collMod" {
+			msg := fmt.Sprintf("BSON field 'collMod.expireAfterSeconds' is the wrong type '%s', expected types '[']",
+				handlerparams.AliasFromType(value))
+			return 0, expirationError(handlererrors.ErrTypeMismatch, msg)
+		}
 		msg := fmt.Sprintf("BSON field 'create.expireAfterSeconds' is the wrong type '%s', expected types '[double, int, long, decimal']",
 			handlerparams.AliasFromType(value))
-		return 0, timeSeriesError(handlererrors.ErrTypeMismatch, msg)
+		return 0, expirationError(handlererrors.ErrTypeMismatch, msg)
 	}
 
 	if seconds < 0 {
-		return 0, timeSeriesError(handlererrors.ErrInvalidOptions, "TTL index 'expireAfterSeconds' option cannot be less than 0")
+		return 0, expirationError(handlererrors.ErrInvalidOptions, "TTL index 'expireAfterSeconds' option cannot be less than 0")
 	}
 	if seconds > limit {
 		msg := fmt.Sprintf("TTL index 'expireAfterSeconds' option cannot exceed time since last epoch (%ds) for time-series collections, found %d",
 			limit, seconds)
-		return 0, timeSeriesError(handlererrors.ErrInvalidOptions, msg)
+		return 0, expirationError(handlererrors.ErrInvalidOptions, msg)
 	}
 	return seconds, nil
 }

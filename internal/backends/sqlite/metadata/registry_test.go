@@ -24,6 +24,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -86,6 +87,53 @@ func TestTimeSeriesCollectionSettings(t *testing.T) {
 	value, err := settings.Value()
 	require.NoError(t, err)
 	require.NotContains(t, value, "timeseries")
+}
+
+func TestTimeSeriesRetentionSharedCatalog(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Ctx(t)
+	uri := testutil.TestSQLiteURI(t, "")
+	sp, err := state.NewProvider("")
+	require.NoError(t, err)
+
+	writer, err := NewRegistry(uri, 10, testutil.Logger(t), sp)
+	require.NoError(t, err)
+	t.Cleanup(writer.Close)
+	dbName := testutil.DatabaseName(t)
+	const name = "measurements"
+	_, err = writer.CollectionCreate(ctx, &CollectionCreateParams{
+		DBName: dbName, Name: name,
+		TimeSeries: backends.TimeSeriesOptions{TimeField: "t", BucketMaxSpanSeconds: 60, ExpireAfterSeconds: 0},
+	})
+	require.NoError(t, err)
+
+	collection := mustCollectionGet(t, ctx, writer, dbName, name)
+	q := fmt.Sprintf("INSERT INTO %q (%s) VALUES (jsonb(?))", collection.TableName, DefaultColumn)
+	_, err = writer.DatabaseGetExisting(ctx, dbName).ExecContext(ctx, q, `{"t":0}`)
+	require.NoError(t, err)
+
+	reader, err := NewRegistry(uri, 10, testutil.Logger(t), sp)
+	require.NoError(t, err)
+	t.Cleanup(reader.Close)
+	require.Zero(t, mustCollectionGet(t, ctx, reader, dbName, name).Settings.TimeSeries.ExpireAfterSeconds)
+
+	require.NoError(t, writer.SetTimeSeriesRetention(ctx, dbName, name, -1))
+	// The second registry still has a cached zero-second configuration.
+	require.Zero(t, mustCollectionGet(t, ctx, reader, dbName, name).Settings.TimeSeries.ExpireAfterSeconds)
+	deleted, err := reader.ExpireTimeSeries(ctx, dbName, name, time.Now())
+	require.NoError(t, err)
+	require.Zero(t, deleted)
+	require.EqualValues(t, -1, mustCollectionGet(t, ctx, reader, dbName, name).Settings.TimeSeries.ExpireAfterSeconds)
+
+	require.NoError(t, writer.SetTimeSeriesRetention(ctx, dbName, name, 30))
+	list, err := reader.CollectionList(ctx, dbName)
+	require.NoError(t, err)
+	require.Len(t, list, 1)
+	require.EqualValues(t, 30, list[0].Settings.TimeSeries.ExpireAfterSeconds)
+	deleted, err = reader.ExpireTimeSeries(ctx, dbName, name, time.Now())
+	require.NoError(t, err)
+	require.EqualValues(t, 1, deleted)
+
 }
 
 func TestDiscoverCommittedDatabaseFiles(t *testing.T) {
