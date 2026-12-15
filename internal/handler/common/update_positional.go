@@ -16,6 +16,7 @@ package common
 
 import (
 	"cmp"
+	"context"
 	"slices"
 	"strconv"
 	"strings"
@@ -306,7 +307,7 @@ func matchingPositionalIndex(doc, filter *types.Document) (int, error) {
 			if err := probe.SetByPath(path, must.NotFail(types.NewArray(must.NotFail(arr.Get(i))))); err != nil {
 				return -1, lazyerrors.Error(err)
 			}
-			matched, err := filterDocumentPair(probe, candidate.key, candidate.value)
+			matched, err := filterDocumentPair(context.Background(), probe, candidate.key, candidate.value)
 			if err != nil {
 				return -1, lazyerrors.Error(err)
 			}

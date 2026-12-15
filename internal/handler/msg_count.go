@@ -122,7 +122,7 @@ func (h *Handler) executeCount(ctx context.Context, c backends.Collection, param
 	}
 	closer := iterator.NewMultiCloser(res.Iter)
 	defer closer.Close()
-	iter := common.FilterIterator(iterator.WithContext(ctx, iterator.WithCount(res.Iter, candidates)), closer, params.Filter)
+	iter := common.FilterIterator(ctx, iterator.WithCount(res.Iter, candidates), closer, params.Filter)
 	for params.Limit == 0 || stats.counted < params.Limit {
 		_, _, err := iter.Next()
 		switch {

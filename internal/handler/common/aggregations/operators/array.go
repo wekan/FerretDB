@@ -15,6 +15,7 @@
 package operators
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -51,7 +52,11 @@ func newSize(args ...any) (Operator, error) {
 
 // Process implements Operator interface.
 func (o *size) Process(doc *types.Document) (any, error) {
-	v, err := evaluateExpression(o.arg, doc)
+	return o.processWithContext(context.Background(), doc)
+}
+
+func (o *size) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
+	v, err := evaluateExpressionValue(ctx, o.arg, doc, false)
 	if err != nil {
 		return nil, err
 	}

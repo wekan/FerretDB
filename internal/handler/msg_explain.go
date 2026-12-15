@@ -716,7 +716,7 @@ func (h *Handler) explainUpdateExecution(ctx context.Context, coll backends.Coll
 			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, message)
 		}
 	}
-	iter := common.FilterIterator(iterator.WithContext(ctx, res.Iter), closer, update.Filter)
+	iter := common.FilterIterator(ctx, res.Iter, closer, update.Filter)
 	if !update.Multi {
 		iter = common.LimitIterator(iter, closer, 1)
 	}

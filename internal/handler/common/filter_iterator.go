@@ -15,6 +15,7 @@
 package common
 
 import (
+	"context"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
 	"github.com/FerretDB/FerretDB/internal/util/lazyerrors"
@@ -26,9 +27,10 @@ import (
 // Next method returns the next document that matches the filter.
 //
 // Close method closes the underlying iterator.
-func FilterIterator(iter types.DocumentsIterator, closer *iterator.MultiCloser, filter *types.Document) types.DocumentsIterator {
+func FilterIterator(ctx context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser, filter *types.Document) types.DocumentsIterator {
 	res := &filterIterator{
-		iter:   iter,
+		ctx:    ctx,
+		iter:   iterator.WithContext(ctx, iter),
 		filter: filter,
 	}
 	closer.Add(res)
@@ -38,6 +40,7 @@ func FilterIterator(iter types.DocumentsIterator, closer *iterator.MultiCloser, 
 
 // filterIterator is returned by FilterIterator.
 type filterIterator struct {
+	ctx    context.Context
 	iter   types.DocumentsIterator
 	filter *types.Document
 }
@@ -52,7 +55,7 @@ func (iter *filterIterator) Next() (struct{}, *types.Document, error) {
 			return unused, nil, lazyerrors.Error(err)
 		}
 
-		matches, err := FilterDocument(doc, iter.filter)
+		matches, err := FilterDocumentContext(iter.ctx, doc, iter.filter)
 		if err != nil {
 			return unused, nil, lazyerrors.Error(err)
 		}

@@ -136,8 +136,10 @@ newest push, and the platforms each test image publishes from its registry.
   the `inprog` and `killop` privileges. Extend cancellation to long-running
   expressions. `$project`, `$set`, and `$addFields` can interrupt nested
   `$map`, `$filter`, and `$reduce` work through array and object expressions
-  and conditional or variable bindings. Extend context propagation to
-  remaining operators and expression entry points.
+  and conditional or variable bindings. Local command filter scans and
+  `$match` pass cancellation through `$expr`, including query logical
+  clauses and common expression comparisons. Extend context propagation
+  to remaining operators and expression entry points.
 - **Session listing parity:** authorize cross-user `$listLocalSessions`
   through role-based privileges and implement persistent `$listSessions`.
 - **Time-series collections:** add physical bucket storage,

@@ -15,6 +15,7 @@
 package operators
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -44,7 +45,11 @@ func newNot(args ...any) (Operator, error) {
 
 // Process implements Operator interface.
 func (o *not) Process(doc *types.Document) (any, error) {
-	v, err := evaluateExpression(o.arg, doc)
+	return o.processWithContext(context.Background(), doc)
+}
+
+func (o *not) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
+	v, err := evaluateExpressionValue(ctx, o.arg, doc, false)
 	if err != nil {
 		return nil, err
 	}

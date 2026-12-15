@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Honor operation cancellation in local query and aggregation `$expr`
+  filters, including nested array work inside comparisons and logical clauses.
+
 - Honor operation cancellation within `$map`, `$filter`, and `$reduce`
   expressions in aggregation `$project`, `$set`, and `$addFields`.
 

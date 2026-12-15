@@ -223,7 +223,7 @@ func (h *Handler) updateDocument(ctx context.Context, params *common.UpdateParam
 
 		closer.Add(res.Iter)
 
-		iter := common.FilterIterator(res.Iter, closer, u.Filter)
+		iter := common.FilterIterator(ctx, res.Iter, closer, u.Filter)
 
 		if !u.Multi {
 			iter = common.LimitIterator(iter, closer, 1)

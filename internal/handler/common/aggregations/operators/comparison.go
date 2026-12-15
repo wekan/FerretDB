@@ -15,6 +15,7 @@
 package operators
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -69,12 +70,16 @@ func newLte(args ...any) (Operator, error) {
 
 // Process implements Operator interface.
 func (o *comparison) Process(doc *types.Document) (any, error) {
-	first, err := evaluateExpression(o.args[0], doc)
+	return o.processWithContext(context.Background(), doc)
+}
+
+func (o *comparison) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
+	first, err := evaluateExpressionValue(ctx, o.args[0], doc, false)
 	if err != nil {
 		return nil, err
 	}
 
-	second, err := evaluateExpression(o.args[1], doc)
+	second, err := evaluateExpressionValue(ctx, o.args[1], doc, false)
 	if err != nil {
 		return nil, err
 	}

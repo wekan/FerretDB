@@ -61,3 +61,39 @@ func TestCancelArrayExpressionsInPipeline(t *testing.T) {
 		}
 	}
 }
+
+func TestCancelMatchExpression(t *testing.T) {
+	t.Parallel()
+	doc := func(pairs ...any) *types.Document { return must.NotFail(types.NewDocument(pairs...)) }
+	arr := func(values ...any) *types.Array { return must.NotFail(types.NewArray(values...)) }
+	values := types.MakeArray(64)
+	for i := range 64 {
+		values.Append(int32(i))
+	}
+	// $cond skips the array branch during the expression validation dry run.
+	mapped := doc("$map", doc("input", "$values", "in", "$$this"))
+	size := doc("$size", mapped)
+	condition := doc("$cond", arr(doc("$isArray", "$values"), doc("$eq", arr(size, int32(64))), false))
+	filter := doc("$and", arr(doc("$expr", condition)))
+	stage, err := Stages["$match"](doc("$match", filter))
+	require.NoError(t, err)
+	source := doc("values", values)
+	run := func(ctx context.Context) (*types.Document, error) {
+		input := iterator.Values(iterator.ForSlice([]*types.Document{source}))
+		closer := iterator.NewMultiCloser(input)
+		defer closer.Close()
+		output, err := stage.Process(ctx, input, closer)
+		require.NoError(t, err)
+		_, result, err := output.Next()
+		return result, err
+	}
+	result, err := run(context.Background())
+	require.NoError(t, err)
+	require.Same(t, source, result)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	result, err = run(&cancelAfterChecks{Context: ctx, cancel: cancel, checks: 30})
+	require.ErrorIs(t, err, context.Canceled)
+	require.Nil(t, result)
+}

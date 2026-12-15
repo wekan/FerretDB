@@ -176,7 +176,7 @@ func (h *Handler) visitDeleteMatches(ctx context.Context, c backends.Collection,
 		if err != nil {
 			return lazyerrors.Error(err)
 		}
-		matches, err := common.FilterDocument(doc, p.Filter)
+		matches, err := common.FilterDocumentContext(ctx, doc, p.Filter)
 		if err != nil {
 			return lazyerrors.Error(err)
 		}

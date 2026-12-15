@@ -184,7 +184,7 @@ func (h *Handler) findAndModifyDocument(ctx context.Context, params *common.Find
 		return nil, common.NewUpdateError(handlererrors.ErrInvalidOptions, message, "findAndModify")
 	}
 
-	iter := common.FilterIterator(iterator.WithContext(ctx, queryRes.Iter), closer, params.Query)
+	iter := common.FilterIterator(ctx, queryRes.Iter, closer, params.Query)
 
 	iter, err = common.SortIterator(ctx, iter, closer, params.Sort)
 	if err != nil {

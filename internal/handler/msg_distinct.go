@@ -111,7 +111,7 @@ func (h *Handler) executeDistinct(ctx context.Context, c backends.Collection, ke
 
 	closer.Add(queryRes.Iter)
 
-	iter := common.FilterIterator(iterator.WithContext(ctx, iterator.WithCount(queryRes.Iter, candidates)), closer, filter)
+	iter := common.FilterIterator(ctx, iterator.WithCount(queryRes.Iter, candidates), closer, filter)
 
 	return common.FilterDistinctValues(iter, key)
 }

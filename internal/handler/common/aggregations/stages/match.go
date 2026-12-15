@@ -55,7 +55,7 @@ func newMatch(stage *types.Document) (aggregations.Stage, error) {
 
 // Process implements Stage interface.
 func (m *match) Process(ctx context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser) (types.DocumentsIterator, error) { //nolint:lll // for readability
-	return common.FilterIterator(iter, closer, m.filter), nil
+	return common.FilterIterator(ctx, iter, closer, m.filter), nil
 }
 
 // validateMatch validates $expr field if any.

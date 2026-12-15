@@ -15,6 +15,7 @@
 package operators
 
 import (
+	"context"
 	"github.com/FerretDB/FerretDB/internal/types"
 )
 
@@ -30,8 +31,12 @@ func newOr(args ...any) (Operator, error) {
 
 // Process implements Operator interface.
 func (o *or) Process(doc *types.Document) (any, error) {
+	return o.processWithContext(context.Background(), doc)
+}
+
+func (o *or) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
 	for _, arg := range o.args {
-		v, err := evaluateExpression(arg, doc)
+		v, err := evaluateExpressionValue(ctx, arg, doc, false)
 		if err != nil {
 			return nil, err
 		}

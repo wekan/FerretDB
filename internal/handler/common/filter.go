@@ -15,6 +15,7 @@
 package common
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -68,7 +69,7 @@ func ValidateGraphLookupFilter(filter *types.Document) error {
 		default:
 			switch {
 			case strings.HasPrefix(key, "$"):
-				if _, err := filterOperator(types.MakeDocument(0), key, value); err != nil {
+				if _, err := filterOperator(context.Background(), types.MakeDocument(0), key, value); err != nil {
 					return err
 				}
 			default:
@@ -176,7 +177,12 @@ func validateGraphFilterExpression(value any) error {
 //
 // Passed arguments must not be modified.
 func FilterDocument(doc, filter *types.Document) (bool, error) {
-	iter := filter.Iterator()
+	return FilterDocumentContext(context.Background(), doc, filter)
+}
+
+// FilterDocumentContext tests a filter with operation cancellation.
+func FilterDocumentContext(ctx context.Context, doc, filter *types.Document) (bool, error) {
+	iter := iterator.WithContext(ctx, filter.Iterator())
 	defer iter.Close()
 
 	for {
@@ -190,7 +196,7 @@ func FilterDocument(doc, filter *types.Document) (bool, error) {
 		}
 
 		// top-level filters are ANDed together
-		matches, err := filterDocumentPair(doc, filterKey, filterValue)
+		matches, err := filterDocumentPair(ctx, doc, filterKey, filterValue)
 		if err != nil {
 			return false, lazyerrors.Error(err)
 		}
@@ -201,7 +207,7 @@ func FilterDocument(doc, filter *types.Document) (bool, error) {
 }
 
 // filterDocumentPair handles a single filter element key/value pair {filterKey: filterValue}.
-func filterDocumentPair(doc *types.Document, filterKey string, filterValue any) (bool, error) {
+func filterDocumentPair(ctx context.Context, doc *types.Document, filterKey string, filterValue any) (bool, error) {
 	var vals []any
 	filterSuffix := filterKey
 
@@ -229,7 +235,7 @@ func filterDocumentPair(doc *types.Document, filterKey string, filterValue any) 
 
 	if strings.HasPrefix(filterKey, "$") {
 		// {$operator: filterValue}
-		return filterOperator(doc, filterKey, filterValue)
+		return filterOperator(ctx, doc, filterKey, filterValue)
 	}
 
 	switch filterValue := filterValue.(type) {
@@ -310,7 +316,7 @@ func matchesEquality(fieldValue, operand any) bool {
 }
 
 // filterOperator handles a top-level operator filter {$operator: filterValue}.
-func filterOperator(doc *types.Document, operator string, filterValue any) (bool, error) {
+func filterOperator(ctx context.Context, doc *types.Document, operator string, filterValue any) (bool, error) {
 	switch operator {
 	case "$and":
 		// {$and: [{expr1}, {expr2}, ...]}
@@ -345,7 +351,7 @@ func filterOperator(doc *types.Document, operator string, filterValue any) (bool
 		for i := 0; i < exprs.Len(); i++ {
 			expr := must.NotFail(exprs.Get(i)).(*types.Document)
 
-			matches, err := FilterDocument(doc, expr)
+			matches, err := FilterDocumentContext(ctx, doc, expr)
 			if err != nil {
 				return false, err
 			}
@@ -389,7 +395,7 @@ func filterOperator(doc *types.Document, operator string, filterValue any) (bool
 		for i := 0; i < exprs.Len(); i++ {
 			expr := must.NotFail(exprs.Get(i)).(*types.Document)
 
-			matches, err := FilterDocument(doc, expr)
+			matches, err := FilterDocumentContext(ctx, doc, expr)
 			if err != nil {
 				return false, err
 			}
@@ -433,7 +439,7 @@ func filterOperator(doc *types.Document, operator string, filterValue any) (bool
 		for i := 0; i < exprs.Len(); i++ {
 			expr := must.NotFail(exprs.Get(i)).(*types.Document)
 
-			matches, err := FilterDocument(doc, expr)
+			matches, err := FilterDocumentContext(ctx, doc, expr)
 			if err != nil {
 				return false, err
 			}
@@ -455,7 +461,7 @@ func filterOperator(doc *types.Document, operator string, filterValue any) (bool
 		return rate == 1 || rate != 0 && rand.Float64() < rate, nil
 
 	case "$expr":
-		return filterExprOperator(doc, must.NotFail(types.NewDocument(operator, filterValue)))
+		return filterExprOperator(ctx, doc, must.NotFail(types.NewDocument(operator, filterValue)))
 
 	case "$where":
 		return filterWhereOperator(doc, filterValue)
@@ -479,14 +485,14 @@ func filterOperator(doc *types.Document, operator string, filterValue any) (bool
 // $expr is primary used by operators such as $gt and $cond which return boolean result.
 // However, if non-boolean result is returned from processing aggregation expression,
 // it returns false for null or zero value and true for all other values.
-func filterExprOperator(doc, filter *types.Document) (bool, error) {
+func filterExprOperator(ctx context.Context, doc, filter *types.Document) (bool, error) {
 	// TODO https://github.com/FerretDB/FerretDB/issues/3170
-	op, err := operators.NewExpr(filter, "$expr")
+	op, err := operators.NewExprContext(ctx, filter, "$expr")
 	if err != nil {
 		return false, err
 	}
 
-	v, err := op.Process(doc)
+	v, err := operators.ProcessPreservingMissingContext(ctx, op, doc)
 	if err != nil {
 		return false, lazyerrors.Error(err)
 	}

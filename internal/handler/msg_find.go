@@ -514,7 +514,7 @@ func collectDecodeFields(doc *types.Document, fields map[string]struct{}) {
 func (h *Handler) makeFindIter(ctx context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser, params *common.FindParams, ordered bool) (types.DocumentsIterator, error) { //nolint:lll // for readability
 	closer.Add(iter)
 
-	iter = common.FilterIterator(iterator.WithContext(ctx, iter), closer, params.Filter)
+	iter = common.FilterIterator(ctx, iter, closer, params.Filter)
 
 	// The backend already applies natural order on capped collections. Keep
 	// that stream lazy: reading the newest matching log entry must not decode

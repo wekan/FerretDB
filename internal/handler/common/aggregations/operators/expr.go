@@ -15,6 +15,7 @@
 package operators
 
 import (
+	"context"
 	"errors"
 	"fmt"
 
@@ -38,13 +39,18 @@ type expr struct {
 //
 // It returns CommandError for invalid value of $expr operator.
 func NewExpr(exprValue *types.Document, errArgument string) (Operator, error) {
+	return NewExprContext(context.Background(), exprValue, errArgument)
+}
+
+// NewExprContext validates an expression with operation cancellation.
+func NewExprContext(ctx context.Context, exprValue *types.Document, errArgument string) (Operator, error) {
 	v := must.NotFail(exprValue.Get("$expr"))
 	e := &expr{
 		exprValue:   v,
 		errArgument: errArgument,
 	}
 
-	if err := e.validateExpr(v); err != nil {
+	if err := e.validateExpr(ctx, v); err != nil {
 		return nil, err
 	}
 
@@ -53,14 +59,21 @@ func NewExpr(exprValue *types.Document, errArgument string) (Operator, error) {
 
 // Process implements Operator interface.
 func (e *expr) Process(doc *types.Document) (any, error) {
-	return e.processExpr(e.exprValue, doc)
+	return e.processWithContext(context.Background(), doc)
+}
+
+func (e *expr) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
+	return e.processExpr(ctx, e.exprValue, doc)
 }
 
 // processExpr recursively validates operators and expressions.
 // Each array values and document fields are validated recursively.
 //
 // It returns CommandError if any validation fails.
-func (e *expr) validateExpr(exprValue any) error {
+func (e *expr) validateExpr(ctx context.Context, exprValue any) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	switch exprValue := exprValue.(type) {
 	case *types.Document:
 		if IsOperator(exprValue) {
@@ -69,7 +82,7 @@ func (e *expr) validateExpr(exprValue any) error {
 				return processExprOperatorErrors(err, e.errArgument)
 			}
 
-			_, err = op.Process(nil)
+			_, err = processOperatorContext(ctx, op, nil, false)
 			if err != nil {
 				// TODO https://github.com/FerretDB/FerretDB/issues/3129
 				return processExprOperatorErrors(err, e.errArgument)
@@ -91,7 +104,7 @@ func (e *expr) validateExpr(exprValue any) error {
 				return lazyerrors.Error(err)
 			}
 
-			if err = e.validateExpr(v); err != nil {
+			if err = e.validateExpr(ctx, v); err != nil {
 				return err
 			}
 		}
@@ -109,7 +122,7 @@ func (e *expr) validateExpr(exprValue any) error {
 				return lazyerrors.Error(err)
 			}
 
-			if err = e.validateExpr(v); err != nil {
+			if err = e.validateExpr(ctx, v); err != nil {
 				return err
 			}
 		}
@@ -134,7 +147,10 @@ func (e *expr) validateExpr(exprValue any) error {
 // Each array values and document fields are processed recursively.
 // String expression is evaluated if any, and Null is returned if field is missing.
 // Any value that does not require processing, it returns the original value.
-func (e *expr) processExpr(exprValue any, doc *types.Document) (any, error) {
+func (e *expr) processExpr(ctx context.Context, exprValue any, doc *types.Document) (any, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	switch exprValue := exprValue.(type) {
 	case *types.Document:
 		if IsOperator(exprValue) {
@@ -144,7 +160,7 @@ func (e *expr) processExpr(exprValue any, doc *types.Document) (any, error) {
 				return nil, lazyerrors.Error(err)
 			}
 
-			v, err := op.Process(doc)
+			v, err := processOperatorContext(ctx, op, doc, false)
 			if err != nil {
 				// Process does not return error for existing operators
 				return nil, lazyerrors.Error(err)
@@ -168,7 +184,7 @@ func (e *expr) processExpr(exprValue any, doc *types.Document) (any, error) {
 				return nil, lazyerrors.Error(err)
 			}
 
-			processed, err := e.processExpr(v, doc)
+			processed, err := e.processExpr(ctx, v, doc)
 			if err != nil {
 				return nil, lazyerrors.Error(err)
 			}
@@ -193,7 +209,7 @@ func (e *expr) processExpr(exprValue any, doc *types.Document) (any, error) {
 				return nil, lazyerrors.Error(err)
 			}
 
-			processed, err := e.processExpr(v, doc)
+			processed, err := e.processExpr(ctx, v, doc)
 			if err != nil {
 				return nil, lazyerrors.Error(err)
 			}
