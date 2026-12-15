@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Support PCRE inline regex comments and option resets.** Query filters
+  and aggregation regex expressions accept `(?# ... )` comments and
+  `(?^)` resets, including scoped resets that re-enable selected options.
+  by @xet7. Thanks to xet7.
+
 - **Support PCRE whitespace escapes in regex patterns.** Use `\h` and
   `\v` for horizontal and vertical whitespace, or `\H` and `\V` for
   their complements. They work in query filters and aggregation regex

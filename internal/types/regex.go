@@ -87,7 +87,7 @@ func (r Regex) Compile() (*regexp.Regexp, error) {
 
 	expr := r.Pattern
 	if extended != regexLiteralWhitespace || strings.ContainsRune(expr, '\\') ||
-		(strings.Contains(expr, "(?") && strings.ContainsRune(expr, 'x')) {
+		strings.Contains(expr, "(?") {
 		expr = rewriteRegexPattern(expr, extended)
 	}
 	if opts != "" {
@@ -184,6 +184,15 @@ func rewriteRegexPattern(pattern string, extended extendedRegexMode) string {
 			inClass, classStart, classNegated = true, true, false
 			result.WriteByte(c)
 
+		case c == '(' && strings.HasPrefix(pattern[i:], "(?#"):
+			end := strings.IndexByte(pattern[i+3:], ')')
+			if end < 0 {
+				// Let the compiler reject an unterminated comment.
+				result.WriteString(pattern[i:])
+				return result.String()
+			}
+			i += 3 + end
+
 		case c == '(':
 			if remaining, mode, scoped, size := extendedRegexOptions(pattern[i:], extended); size != 0 {
 				if scoped {
@@ -241,7 +250,7 @@ func pcreWhitespaceClass(escape byte) string {
 	}
 }
 
-// extendedRegexOptions consumes an inline option group containing x. It
+// extendedRegexOptions consumes an inline option group containing x or a reset. It
 // returns the other flags for Go and the new mode for the pattern scanner.
 func extendedRegexOptions(pattern string, extended extendedRegexMode) (flags string, mode extendedRegexMode, scoped bool, size int) {
 	if !strings.HasPrefix(pattern, "(?") {
@@ -251,7 +260,13 @@ func extendedRegexOptions(pattern string, extended extendedRegexMode) (flags str
 	var enable, disable strings.Builder
 	seenX, negated := false, false
 	mode = extended
-	for i := 2; i < len(pattern); i++ {
+	firstFlag := 2
+	reset := strings.HasPrefix(pattern, "(?^")
+	if reset {
+		mode = regexLiteralWhitespace
+		firstFlag++
+	}
+	for i := firstFlag; i < len(pattern); i++ {
 		c := pattern[i]
 		switch c {
 		case 'x':
@@ -272,13 +287,20 @@ func extendedRegexOptions(pattern string, extended extendedRegexMode) (flags str
 				enable.WriteByte(c)
 			}
 		case '-':
-			if negated || i+1 == len(pattern) || !strings.ContainsRune("imsUx", rune(pattern[i+1])) {
+			if reset || negated || i+1 == len(pattern) || !strings.ContainsRune("imsUx", rune(pattern[i+1])) {
 				return "", extended, false, 0
 			}
 			negated = true
 		case ':', ')':
-			if !seenX {
+			if !seenX && !reset {
 				return "", extended, false, 0
+			}
+			if reset {
+				for _, flag := range "ims" {
+					if !strings.ContainsRune(enable.String(), flag) {
+						disable.WriteRune(flag)
+					}
+				}
 			}
 			flags = enable.String()
 			if disable.Len() != 0 {
