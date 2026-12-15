@@ -60,13 +60,13 @@ func TestMySQLURI(tb testtb.TB, ctx context.Context, baseURI string) string {
 
 	// mysql url requires a specified format to work
 	// For example: username:password@tcp(127.0.0.1:3306)/ferretdb
-	cfg := mysql.Config{
-		User:   u.User.Username(),
-		Passwd: password,
-		Addr:   u.Host,
-		DBName: strings.TrimPrefix(u.Path, "/"),
-		Params: params,
-	}
+	cfg := mysql.NewConfig()
+	cfg.User = u.User.Username()
+	cfg.Passwd = password
+	cfg.Net = "tcp"
+	cfg.Addr = u.Host
+	cfg.DBName = strings.TrimPrefix(u.Path, "/")
+	cfg.Params = params
 	mysqlURL := cfg.FormatDSN()
 
 	name := DirectoryName(tb)

@@ -6,6 +6,12 @@
 
 ### Added
 
+- **Verify hashed indexes on MariaDB 12.3.** Use the MySQL driver's default
+  authentication settings in live test fixtures, including native password
+  authentication used by MariaDB. MySQL and MariaDB also use finite numeric
+  compound prefixes while preserving BSON integer and double equality.
+  by @xet7. Thanks to xet7.
+
 - **Use MySQL hashed indexes for scalar equality.** Accelerate eligible
   equality and small `$in` filters, including compound prefixes with stable
   generated-column representations. Recheck BSON values after the index read

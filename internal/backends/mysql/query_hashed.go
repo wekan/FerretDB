@@ -42,7 +42,7 @@ func hashedNarrowing(filter *types.Document, indexes metadata.Indexes) (string, 
 			fields = append(fields, key.Field)
 			if !key.Hashed {
 				cond, prefixArgs := hashedPrefixCondition(key.Field, values)
-				if cond == "" {
+				if cond == "" || len(args)+len(prefixArgs) > 512 {
 					break
 				}
 				clauses = append(clauses, cond)
@@ -61,7 +61,7 @@ func hashedNarrowing(filter *types.Document, indexes metadata.Indexes) (string, 
 			if len(hashes) != len(values) {
 				break
 			}
-			clauses = append(clauses, hashedColumnCondition(metadata.QuoteIdent(index.HashedColumn()), len(hashes)))
+			clauses = append(clauses, hashedColumnCondition(metadata.QuoteIdent(index.HashedColumn()), len(hashes), "?"))
 			return strings.Join(clauses, " AND "), append(args, hashes...), fields, index
 		}
 	}
@@ -77,6 +77,13 @@ func hashedPrefixCondition(field string, values []any) (string, []any) {
 			null = true
 			continue
 		case bool:
+		case int32, int64, float64:
+			var ok bool
+			args, ok = backends.AppendNumericEqualityJSON(args, value)
+			if !ok {
+				return "", nil
+			}
+			continue
 		default:
 			if !certainText(value) {
 				return "", nil
@@ -92,16 +99,20 @@ func hashedPrefixCondition(field string, values []any) (string, []any) {
 	}
 
 	col := metadata.QuoteIdent(metadata.SafeColumnName(field))
+	// Use the server's JSON text for each constant, the same representation
+	// the generated VARCHAR column uses. Numeric SJSON variants are still
+	// necessary when equal BSON integers and doubles serialize differently.
+	const marker = "CAST(JSON_EXTRACT(?, '$') AS CHAR)"
 	if null {
 		args = append(args, "null")
-		return "(" + hashedColumnCondition(col, len(args)) + " OR " + col + " IS NULL)", args
+		return "(" + hashedColumnCondition(col, len(args), marker) + " OR " + col + " IS NULL)", args
 	}
-	return hashedColumnCondition(col, len(args)), args
+	return hashedColumnCondition(col, len(args), marker), args
 }
 
-func hashedColumnCondition(column string, count int) string {
+func hashedColumnCondition(column string, count int, marker string) string {
 	if count == 1 {
-		return column + " = ?"
+		return column + " = " + marker
 	}
-	return column + " IN (" + strings.Repeat("?, ", count-1) + "?)"
+	return column + " IN (" + strings.Repeat(marker+", ", count-1) + marker + ")"
 }

@@ -88,6 +88,10 @@ func TestMySQLHashedIndexKeys(t *testing.T) {
 		docs[i] = doc(fmt.Sprintf("candidate-%d", i), int32(100+i))
 		docs[i].Set("tenant", fmt.Sprintf("tenant-%d", i))
 	}
+	numericTenant := doc("numeric-tenant", int32(777))
+	const large = int64(9223372036854774784)
+	numericTenant.Set("tenant", float64(large))
+	docs = append(docs, numericTenant)
 	_, err = c.InsertAll(ctx, &backends.InsertAllParams{Docs: docs})
 	require.NoError(t, err)
 	explain := func(filter *types.Document, keys ...string) {
@@ -115,6 +119,14 @@ func TestMySQLHashedIndexKeys(t *testing.T) {
 	}}})
 	require.NoError(t, err)
 	explain(must.NotFail(types.NewDocument("tenant", "tenant-100", "value", int64(200))), metadata.SafeColumnName("tenant"))
+	numericFilter := must.NotFail(types.NewDocument("tenant", large, "value", int32(777)))
+	explain(numericFilter, metadata.SafeColumnName("tenant"))
+	numeric, err := c.Query(ctx, &backends.QueryParams{Filter: numericFilter})
+	require.NoError(t, err)
+	_, numericDoc, err := numeric.Iter.Next()
+	numeric.Iter.Close()
+	require.NoError(t, err)
+	require.Equal(t, "numeric-tenant", must.NotFail(numericDoc.Get("_id")))
 
 	result, err := c.Query(ctx, &backends.QueryParams{Filter: must.NotFail(types.NewDocument("tenant", "tenant-100", "value", int64(200)))})
 	require.NoError(t, err)
