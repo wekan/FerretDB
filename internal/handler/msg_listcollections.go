@@ -80,62 +80,57 @@ func (h *Handler) MsgListCollections(connCtx context.Context, msg *wire.OpMsg) (
 	collections := types.MakeArray(len(res.Collections))
 
 	for _, collection := range res.Collections {
-		d := must.NotFail(types.NewDocument(
-			"name", collection.Name,
-			"type", "collection",
-			"idIndex", must.NotFail(types.NewDocument(
-				"v", int32(2),
-				"key", must.NotFail(types.NewDocument("_id", int32(1))),
-				"name", "_id_",
-			)),
-		))
-
-		options := must.NotFail(types.NewDocument())
-		info := must.NotFail(types.NewDocument("readOnly", false))
-
-		if collection.Capped() {
-			options.Set("capped", true)
+		collectionType := "collection"
+		if collection.TimeSeries != nil {
+			collectionType = "timeseries"
 		}
 
-		if collection.CappedSize > 0 {
-			options.Set("size", collection.CappedSize)
-		}
+		d := must.NotFail(types.NewDocument("name", collection.Name, "type", collectionType))
+		if !nameOnly {
+			options := must.NotFail(types.NewDocument())
+			info := must.NotFail(types.NewDocument("readOnly", false))
 
-		if collection.CappedDocuments > 0 {
-			options.Set("max", collection.CappedDocuments)
-		}
+			if ts := collection.TimeSeries; ts != nil {
+				if ts.ExpireAfterSeconds >= 0 {
+					options.Set("expireAfterSeconds", ts.ExpireAfterSeconds)
+				}
+				options.Set("timeseries", timeSeriesCollectionOptions(ts))
+			} else {
+				d.Set("idIndex", must.NotFail(types.NewDocument(
+					"v", int32(2),
+					"key", must.NotFail(types.NewDocument("_id", int32(1))),
+					"name", "_id_",
+				)))
 
-		d.Set("options", options)
+				if collection.Capped() {
+					options.Set("capped", true)
+				}
+				if collection.CappedSize > 0 {
+					options.Set("size", collection.CappedSize)
+				}
+				if collection.CappedDocuments > 0 {
+					options.Set("max", collection.CappedDocuments)
+				}
 
-		if collection.UUID != "" {
-			uuid, err := uuid.Parse(collection.UUID)
-			if err != nil {
-				return nil, lazyerrors.Error(err)
+				if collection.UUID != "" {
+					uuid, err := uuid.Parse(collection.UUID)
+					if err != nil {
+						return nil, lazyerrors.Error(err)
+					}
+					info.Set("uuid", types.Binary{Subtype: types.BinaryUUID, B: must.NotFail(uuid.MarshalBinary())})
+				}
 			}
 
-			uuidBinary := types.Binary{
-				Subtype: types.BinaryUUID,
-				B:       must.NotFail(uuid.MarshalBinary()),
-			}
-
-			info.Set("uuid", uuidBinary)
+			d.Set("options", options)
+			d.Set("info", info)
 		}
-
-		d.Set("info", info)
 
 		matches, err := common.FilterDocument(d, filter)
 		if err != nil {
 			return nil, lazyerrors.Error(err)
 		}
-
 		if !matches {
 			continue
-		}
-
-		if nameOnly {
-			d = must.NotFail(types.NewDocument(
-				"name", collection.Name,
-			))
 		}
 
 		collections.Append(d)
@@ -151,4 +146,20 @@ func (h *Handler) MsgListCollections(connCtx context.Context, msg *wire.OpMsg) (
 			"ok", float64(1),
 		)),
 	)
+}
+
+// timeSeriesCollectionOptions renders the normalized options for listCollections.
+func timeSeriesCollectionOptions(opts *backends.TimeSeriesOptions) *types.Document {
+	d := must.NotFail(types.NewDocument("timeField", opts.TimeField))
+	if opts.HasMetaField {
+		d.Set("metaField", opts.MetaField)
+	}
+	if opts.Granularity != "" {
+		d.Set("granularity", opts.Granularity)
+	}
+	if opts.BucketRoundingSeconds != 0 {
+		d.Set("bucketRoundingSeconds", int32(opts.BucketRoundingSeconds))
+	}
+	d.Set("bucketMaxSpanSeconds", int32(opts.BucketMaxSpanSeconds))
+	return d
 }
