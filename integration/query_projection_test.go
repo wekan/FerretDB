@@ -951,6 +951,18 @@ func TestQueryConstantProjectionErrors(t *testing.T) {
 		{"FoldedDateTrunc", bson.M{"$divide": bson.A{1, bson.M{"$hour": bson.M{"$dateTrunc": bson.M{
 			"date": dstStart, "unit": "day",
 		}}}}}, 2, "can't $divide by zero"},
+		{"FoldedDateFromParts", bson.M{"$divide": bson.A{1, bson.M{"$hour": bson.M{
+			"$dateFromParts": bson.M{"year": 2024},
+		}}}}, 2, "can't $divide by zero"},
+		{"FoldedDateFromStringFallback", bson.M{"$divide": bson.A{1, bson.M{"$dateFromString": bson.M{
+			"dateString": "invalid", "onError": 0,
+		}}}}, 2, "can't $divide by zero"},
+		{"FoldedDateToStringFallback", bson.M{"$divide": bson.A{1, bson.M{"$dateToString": bson.M{
+			"date": nil, "onNull": 0,
+		}}}}, 2, "can't $divide by zero"},
+		{"FoldedDateToParts", bson.M{"$divide": bson.A{1, bson.M{"$cond": bson.A{
+			bson.M{"$eq": bson.A{bson.M{"$type": bson.M{"$dateToParts": bson.M{"date": date}}}, "object"}}, 0, "$_id",
+		}}}}, 2, "can't $divide by zero"},
 		{"FoldedTrim", bson.M{"$divide": bson.A{1, bson.M{"$strLenCP": bson.M{
 			"$trim": bson.M{"input": "ää", "chars": "ä"},
 		}}}}, 2, "can't $divide by zero"},
@@ -1039,6 +1051,11 @@ func TestQueryConstantProjectionErrors(t *testing.T) {
 			{"dynamicDateSubtract", bson.M{"$eq": bson.A{dstStart, bson.M{"$dateSubtract": bson.M{
 				"startDate": dstEnd, "amount": "$_id", "unit": "day", "timezone": "America/New_York",
 			}}}}},
+			{"formattedDate", bson.M{"$dateToString": bson.M{
+				"date": bson.M{"$dateFromString": bson.M{"dateString": "2024-01-01T00:00:00Z"}},
+				"format": "%Y-%m-%d", "timezone": "America/New_York",
+			}}},
+			{"dynamicDateFallback", bson.M{"$dateFromString": bson.M{"dateString": "invalid", "onError": "$_id"}}},
 			{"localYear", bson.M{"$year": bson.M{"date": date, "timezone": "America/New_York"}}},
 			{"isoWeekYear", bson.M{"$isoWeekYear": bson.M{"date": date, "timezone": "America/New_York"}}},
 			{"dynamicHour", bson.M{"$hour": bson.M{"date": date, "timezone": bson.M{"$cond": bson.A{
@@ -1054,6 +1071,7 @@ func TestQueryConstantProjectionErrors(t *testing.T) {
 			{"literalDollar", "$_id"}, {"dynamicFallback", int32(1)},
 			{"literalDollarConcat", "$_id"}, {"trimUTF8", "xä"}, {"replaceUTF8", "öä"}, {"dynamicConcat", "id=1"},
 			{"dstDayHours", int64(23)}, {"dynamicDateSubtract", true},
+			{"formattedDate", "2023-12-31"}, {"dynamicDateFallback", int32(1)},
 			{"localYear", int32(2023)}, {"isoWeekYear", int64(2023)}, {"dynamicHour", int32(5)},
 		}, got)
 	})

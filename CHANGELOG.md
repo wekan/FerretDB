@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Fold constant date conversions.** Optimize `$dateFromParts`,
+  `$dateFromString`, `$dateToParts` and `$dateToString` when their operands
+  are document-independent, including their optional fallback expressions.
+  by @xet7. Thanks to xet7.
+
 - **Fold constant date arithmetic.** Optimize `$dateAdd`, `$dateSubtract`,
   `$dateDiff` and `$dateTrunc` when their operands are document-independent.
   by @xet7. Thanks to xet7.
