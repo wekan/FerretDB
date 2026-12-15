@@ -38,13 +38,14 @@ type ExplainParams struct {
 	Skip   int64           `ferretdb:"skip,opt"`
 	Limit  int64           `ferretdb:"limit,opt"`
 
-	Update         *UpdateParams   `ferretdb:"-"`
-	Delete         *DeleteParams   `ferretdb:"-"`
-	DistinctKey    string          `ferretdb:"-"`
-	StagesDocs     []any           `ferretdb:"-"`
-	Collectionless bool            `ferretdb:"-"`
-	Aggregate      bool            `ferretdb:"-"`
-	Command        *types.Document `ferretdb:"-"`
+	FindAndModify  *FindAndModifyParams `ferretdb:"-"`
+	Update         *UpdateParams        `ferretdb:"-"`
+	Delete         *DeleteParams        `ferretdb:"-"`
+	DistinctKey    string               `ferretdb:"-"`
+	StagesDocs     []any                `ferretdb:"-"`
+	Collectionless bool                 `ferretdb:"-"`
+	Aggregate      bool                 `ferretdb:"-"`
+	Command        *types.Document      `ferretdb:"-"`
 
 	Verbosity string `ferretdb:"verbosity,opt"`
 
@@ -137,6 +138,13 @@ func GetExplainParams(document *types.Document, l *slog.Logger) (*ExplainParams,
 			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidLength, message)
 		}
 		params.Update = update
+		return params, nil
+	case "findAndModify", "findandmodify":
+		fam, err := GetFindAndModifyParams(cmd, l)
+		if err != nil {
+			return nil, err
+		}
+		params.FindAndModify = fam
 		return params, nil
 	case "distinct":
 		distinct, err := GetDistinctParams(cmd, l)

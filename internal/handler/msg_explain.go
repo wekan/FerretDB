@@ -133,11 +133,21 @@ func (h *Handler) MsgExplain(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 		params.Filter = params.Update.Updates[0].Filter
 	}
 
+	var famPipeline []aggregations.Stage
+	if params.FindAndModify != nil {
+		famPipeline, err = prepareFindAndModify(cmd, params.FindAndModify)
+		if err != nil {
+			return nil, err
+		}
+		params.Filter = params.FindAndModify.Query
+	}
+	writeCommand := deleteOp != nil || params.Update != nil || params.FindAndModify != nil
+
 	if !h.DisablePushdown {
 		qp.Filter = params.Filter
 	}
 
-	if deleteOp == nil && params.Update == nil && !h.EnableNestedPushdown && !h.NestedPushdownSuperset && qp.Filter != nil {
+	if !writeCommand && !h.EnableNestedPushdown && !h.NestedPushdownSuperset && qp.Filter != nil {
 		qp.Filter = qp.Filter.DeepCopy()
 
 		for _, k := range qp.Filter.Keys() {
@@ -192,7 +202,7 @@ func (h *Handler) MsgExplain(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 		qp.Filter, qp.Sort, qp.Limit = findQuery.Filter, findQuery.Sort, findQuery.Limit
 	} else {
 		switch {
-		case h.DisablePushdown || deleteOp != nil || params.Update != nil:
+		case h.DisablePushdown || writeCommand:
 			// No natural sort pushdown.
 		case params.Sort.Len() == 0 && cInfo.Capped():
 			// Pushdown default recordID sorting for capped collections
@@ -218,7 +228,7 @@ func (h *Handler) MsgExplain(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 		//  - `filter` is set, it must fetch all documents to filter them in memory;
 		//  - `sort` is set, it must fetch all documents and sort them in memory;
 		//  - `skip` is non-zero value, skip pushdown is not supported yet.
-		if deleteOp == nil && params.Update == nil && cmd.Command() != "count" && !h.DisablePushdown && params.Filter.Len() == 0 && params.Sort.Len() == 0 && params.Skip == 0 {
+		if !writeCommand && cmd.Command() != "count" && !h.DisablePushdown && params.Filter.Len() == 0 && params.Sort.Len() == 0 && params.Skip == 0 {
 			qp.Limit = params.Limit
 		}
 	}
@@ -299,6 +309,12 @@ func (h *Handler) MsgExplain(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 		stats, err := h.explainUpdateExecution(connCtx, coll, &params.Update.Updates[0], updateOriginalFilter)
 		if err != nil {
 			return nil, handleUpdateError(params.DB, params.Collection, "update", err)
+		}
+		reply.Set("executionStats", stats)
+	} else if params.FindAndModify != nil && params.Verbosity != "queryPlanner" {
+		stats, err := h.explainFindAndModify(connCtx, params.FindAndModify, famPipeline)
+		if err != nil {
+			return nil, handleUpdateError(params.DB, params.Collection, "findAndModify", err)
 		}
 		reply.Set("executionStats", stats)
 	} else if cmd.Command() == "distinct" && params.Verbosity != "queryPlanner" {
@@ -460,6 +476,39 @@ func validateExplainWriteTarget(stage string, target any) error {
 			fmt.Sprintf("$merge requires a string or object argument, but found %s", handlerparams.AliasFromType(value)))
 	}
 	return nil
+}
+
+// explainFindAndModify reports the chosen write and whether it would return a document.
+func (h *Handler) explainFindAndModify(ctx context.Context, params *common.FindAndModifyParams, pipeline []aggregations.Stage) (*types.Document, error) {
+	start := time.Now()
+	res, err := h.findAndModifyDocument(ctx, params, pipeline, true)
+	if err != nil {
+		return nil, err
+	}
+	var returned int64
+	if res.value != types.Null {
+		returned = 1
+	}
+	stage := must.NotFail(types.NewDocument("nReturned", returned))
+	if params.Remove {
+		stage.Set("stage", "DELETE")
+		stage.Set("nWouldDelete", int64(res.modified))
+	} else {
+		var matched, upserted int64
+		if res.updateExisting == true {
+			matched = 1
+		}
+		if res.upserted != nil {
+			upserted = 1
+		}
+		stage.Set("stage", "UPDATE")
+		stage.Set("nMatched", matched)
+		stage.Set("nWouldModify", matched)
+		stage.Set("nWouldUpsert", upserted)
+	}
+	stats := explainExecutionSummary(returned, start)
+	stats.Set("executionStages", stage)
+	return stats, nil
 }
 
 // explainUpdateExecution selects and evaluates updates without persisting them.

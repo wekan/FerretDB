@@ -54,32 +54,14 @@ func (h *Handler) MsgFindAndModify(connCtx context.Context, msg *wire.OpMsg) (*w
 		return nil, err
 	}
 
-	if err := common.ValidateSampleRate(params.Query); err != nil {
-		return nil, err
-	}
-
-	if params.Update != nil {
-		if err = common.ValidateUpdateOperators(document.Command(), params.Update); err != nil {
-			return nil, err
-		}
-	}
-
-	vars, err := writeCommandBindings(document, params.Let)
-	if err != nil {
-		return nil, err
-	}
-	_, params.Query, err = bindUpdateVariables("findAndModify", params.Aggregation, vars, nil, params.Query)
-	if err != nil {
-		return nil, err
-	}
-	pipeline, err := compileUpdatePipeline("findAndModify", params.Aggregation, vars)
+	pipeline, err := prepareFindAndModify(document, params)
 	if err != nil {
 		return nil, err
 	}
 
 	var resDoc *types.Document
 
-	res, err := h.findAndModifyDocument(connCtx, params, pipeline)
+	res, err := h.findAndModifyDocument(connCtx, params, pipeline, false)
 	if err != nil {
 		return nil, handleUpdateError(params.DB, params.Collection, "findAndModify", err)
 	}
@@ -108,11 +90,40 @@ func (h *Handler) MsgFindAndModify(connCtx context.Context, msg *wire.OpMsg) (*w
 	)
 }
 
+// prepareFindAndModify validates and binds expressions for the command and its explain.
+func prepareFindAndModify(document *types.Document, params *common.FindAndModifyParams) ([]aggregations.Stage, error) {
+	if err := common.ValidateSampleRate(params.Query); err != nil {
+		return nil, err
+	}
+
+	if params.Update != nil {
+		if err := common.ValidateUpdateOperators(document.Command(), params.Update); err != nil {
+			return nil, err
+		}
+	}
+
+	vars, err := writeCommandBindings(document, params.Let)
+	if err != nil {
+		return nil, err
+	}
+	_, params.Query, err = bindUpdateVariables("findAndModify", params.Aggregation, vars, nil, params.Query)
+	if err != nil {
+		return nil, err
+	}
+	pipeline, err := compileUpdatePipeline("findAndModify", params.Aggregation, vars)
+	if err != nil {
+		return nil, err
+	}
+
+	return pipeline, nil
+}
+
 // findAndModifyDocument finds and modifies a single document.
 // Upon finding a document, if `remove` flag is set that document is removed,
 // otherwise it updates the document applying operators if any.
-// When no document is found, a document is inserted if `upsert` flag is set.
-func (h *Handler) findAndModifyDocument(ctx context.Context, params *common.FindAndModifyParams, pipeline []aggregations.Stage) (*findAndModifyResult, error) {
+// When no document is found, an upsert can insert one. Explain evaluates the same
+// operation without calling the write methods.
+func (h *Handler) findAndModifyDocument(ctx context.Context, params *common.FindAndModifyParams, pipeline []aggregations.Stage, explain bool) (*findAndModifyResult, error) {
 	db, err := h.b.Database(params.DB)
 	if err != nil {
 		// TODO https://github.com/FerretDB/FerretDB/issues/2168
@@ -170,7 +181,7 @@ func (h *Handler) findAndModifyDocument(ctx context.Context, params *common.Find
 		return nil, common.NewUpdateError(handlererrors.ErrInvalidOptions, message, "findAndModify")
 	}
 
-	iter := common.FilterIterator(queryRes.Iter, closer, params.Query)
+	iter := common.FilterIterator(iterator.WithContext(ctx, queryRes.Iter), closer, params.Query)
 
 	iter, err = common.SortIterator(ctx, iter, closer, params.Sort)
 	if err != nil {
@@ -202,17 +213,19 @@ func (h *Handler) findAndModifyDocument(ctx context.Context, params *common.Find
 		}
 
 		if doc != nil {
-			queryRes.Iter.Close()
+			if !explain {
+				queryRes.Iter.Close()
 
-			var deletion backends.DeleteAllParams
-			if queryRes.TimeSeries != nil {
-				deletion.RecordIDs = []int64{doc.RecordID()}
-			} else {
-				deletion.IDs = []any{must.NotFail(doc.Get("_id"))}
-			}
+				var deletion backends.DeleteAllParams
+				if queryRes.TimeSeries != nil {
+					deletion.RecordIDs = []int64{doc.RecordID()}
+				} else {
+					deletion.IDs = []any{must.NotFail(doc.Get("_id"))}
+				}
 
-			if _, err = c.DeleteAll(ctx, &deletion); err != nil {
-				return nil, lazyerrors.Error(err)
+				if _, err = c.DeleteAll(ctx, &deletion); err != nil {
+					return nil, lazyerrors.Error(err)
+				}
 			}
 			result.modified = 1
 			result.value = doc
@@ -233,7 +246,12 @@ func (h *Handler) findAndModifyDocument(ctx context.Context, params *common.Find
 	}
 
 	// TODO https://github.com/FerretDB/FerretDB/issues/2168
-	updateRes, err := common.UpdateDocument(ctx, c, "findAndModify", iter, update, geoChecks)
+	var updateRes *common.UpdateResult
+	if explain {
+		updateRes, err = common.ExplainUpdateDocument(ctx, "findAndModify", iter, update, geoChecks)
+	} else {
+		updateRes, err = common.UpdateDocument(ctx, c, "findAndModify", iter, update, geoChecks)
+	}
 	if err != nil {
 		return nil, lazyerrors.Error(err)
 	}

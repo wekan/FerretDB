@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Report dry-run execution statistics for `findAndModify` explain.**
+  Explain uses the normal sorted selection and reports the delete, update,
+  or upsert counters and whether the operation would return a document.
+  by @xet7. Thanks to xet7.
+
 - **Report dry-run execution statistics for single-operation `update` explain.**
   Explain evaluates updates safely and reports matched, would-modify, and
   would-upsert counts. Like MongoDB, would-modify includes matched no-ops.

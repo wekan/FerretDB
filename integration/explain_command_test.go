@@ -770,3 +770,80 @@ func TestExplainUpdate(t *testing.T) {
 		require.Empty(t, names)
 	})
 }
+
+// TestExplainFindAndModify measures sorted selection, update, removal, and upsert
+// against the same documents without performing any of those writes.
+func TestExplainFindAndModify(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	initial := []bson.D{
+		{{"_id", int32(1)}, {"group", "a"}, {"value", "not a number"}},
+		{{"_id", int32(2)}, {"group", "a"}, {"value", int32(3)}},
+	}
+	_, err := collection.InsertMany(ctx, []any{initial[0], initial[1]})
+	require.NoError(t, err)
+
+	matching := bson.D{{"group", "a"}}
+	missing := bson.D{{"_id", 8}}
+	increment := bson.D{{"$inc", bson.D{{"value", 1}}}}
+	for _, tc := range []struct {
+		name     string
+		options  bson.D
+		returned int64
+		matched  int64
+		deleted  int64
+		upserted int64
+	}{
+		{name: "SortedUpdate", options: bson.D{
+			{"query", matching}, {"sort", bson.D{{"_id", -1}}}, {"update", increment},
+		}, returned: 1, matched: 1},
+		{name: "Remove", options: bson.D{{"query", matching}, {"remove", true}}, returned: 1, deleted: 1},
+		{name: "MissingRemove", options: bson.D{{"query", missing}, {"remove", true}}},
+		{name: "Upsert", options: bson.D{{"query", missing}, {"update", increment}, {"upsert", true}}, upserted: 1},
+		{name: "ReturnUpsert", options: bson.D{
+			{"query", missing}, {"update", increment}, {"upsert", true}, {"new", true},
+		}, returned: 1, upserted: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			name := "findAndModify"
+			if tc.name == "MissingRemove" {
+				name = "findandmodify"
+			}
+			command := append(bson.D{{name, collection.Name()}}, tc.options...)
+			for _, mode := range []string{"queryPlanner", "executionStats", "allPlansExecution"} {
+				var res struct {
+					Stats *struct {
+						Success  bool  `bson:"executionSuccess"`
+						Returned int64 `bson:"nReturned"`
+						Stage    struct {
+							Matched  int64 `bson:"nMatched"`
+							Modified int64 `bson:"nWouldModify"`
+							Deleted  int64 `bson:"nWouldDelete"`
+							Upserted int64 `bson:"nWouldUpsert"`
+						} `bson:"executionStages"`
+					} `bson:"executionStats"`
+				}
+				err := collection.Database().RunCommand(ctx, bson.D{{"explain", command}, {"verbosity", mode}}).Decode(&res)
+				require.NoError(t, err)
+				if mode == "queryPlanner" {
+					require.Nil(t, res.Stats)
+					continue
+				}
+				require.NotNil(t, res.Stats)
+				require.True(t, res.Stats.Success)
+				require.Equal(t, tc.returned, res.Stats.Returned)
+				require.Equal(t, tc.matched, res.Stats.Stage.Matched)
+				require.Equal(t, tc.matched, res.Stats.Stage.Modified)
+				require.Equal(t, tc.deleted, res.Stats.Stage.Deleted)
+				require.Equal(t, tc.upserted, res.Stats.Stage.Upserted)
+			}
+			cursor, err := collection.Find(ctx, bson.D{}, options.Find().SetSort(bson.D{{"_id", 1}}))
+			require.NoError(t, err)
+			defer cursor.Close(ctx)
+			var docs []bson.D
+			require.NoError(t, cursor.All(ctx, &docs))
+			require.Equal(t, initial, docs)
+		})
+	}
+}
