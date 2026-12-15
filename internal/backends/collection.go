@@ -353,6 +353,7 @@ type TimeSeriesBucketStats struct {
 	Inserts               int64
 	Updates               int64
 	MeasurementsCommitted int64
+	ClosedDueToCount      int64
 }
 
 // CountAllParams represents the parameters of Collection.CountAll method.

@@ -25,6 +25,12 @@
 
 ### Added
 
+- **Close SQLite time-series buckets at their measurement limit.** A write
+  that would exceed 1,000 measurements closes the bucket and increments
+  `numBucketsClosedDueToCount`. Deleting measurements leaves the bucket closed.
+  Storage statistics also work for collections without indexes.
+  by @xet7. Thanks to xet7.
+
 - **Report SQLite time-series bucket execution counters.** Count bucket inserts,
   bucket updates, and committed measurements in `collStats` and `$collStats`.
   Counter updates share the measurement transaction.

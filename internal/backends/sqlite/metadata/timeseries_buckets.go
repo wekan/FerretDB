@@ -23,7 +23,7 @@ import (
 )
 
 const (
-	timeSeriesBucketAssign     = "__ferretdb_bucket_assign_schema"
+	timeSeriesBucketAssign     = "__ferretdb_bucket_assign_count_closure"
 	timeSeriesBucketStart      = "_ferretdb_bucket_start"
 	timeSeriesBucketID         = "_ferretdb_bucket_id"
 	timeSeriesBucketLimit      = 1000
@@ -62,8 +62,12 @@ func EnsureTimeSeriesBucketAssignment(ctx context.Context, tx *fsql.Tx, table st
 		return ensureTimeSeriesBucketCatalog(ctx, tx, table, keys, false)
 	}
 
+	if err := ensureTimeSeriesCountClosureCounter(ctx, tx, table); err != nil {
+		return err
+	}
+
 	tableID := journalIdentifier(table)
-	for _, suffix := range []string{"__ferretdb_bucket_assign", "__ferretdb_bucket_assign_count", "__ferretdb_bucket_assign_bytes", "__ferretdb_bucket_assign_catalog", "__ferretdb_bucket_assign_catalog_meta_once"} {
+	for _, suffix := range []string{"__ferretdb_bucket_assign", "__ferretdb_bucket_assign_count", "__ferretdb_bucket_assign_bytes", "__ferretdb_bucket_assign_catalog", "__ferretdb_bucket_assign_catalog_meta_once", "__ferretdb_bucket_assign_schema"} {
 		if _, err := tx.ExecContext(ctx, "DROP TRIGGER IF EXISTS "+journalIdentifier(table+suffix)); err != nil {
 			return err
 		}
@@ -94,16 +98,17 @@ func EnsureTimeSeriesBucketAssignment(ctx context.Context, tx *fsql.Tx, table st
 		WHEN %[2]s < -9223372036854775808 + (%[3]d + %[1]s) THEN -9223372036854775808
 		ELSE %[2]s - (%[3]d + %[1]s) END`, remainder, timestamp, rounding)
 
-	conditions := ""
+	seriesConditions := fmt.Sprintf("candidate.closed_by_count = 0 AND candidate.start <= %[1]s AND %[1]s - candidate.start < %[2]d",
+		timestamp, opts.BucketMaxSpanSeconds*1000)
 	if opts.HasMetaField {
 		value, schema := timeSeriesMetadataExpressions(opts.MetaField)
-		conditions = fmt.Sprintf(` AND EXISTS (
+		seriesConditions += fmt.Sprintf(` AND EXISTS (
 			SELECT 1 FROM %s AS member WHERE member.%s = candidate.id
 				AND member.%s IS NEW.%s AND member.%s IS NEW.%s
 		)`, tableID, timeSeriesBucketID, value, value, schema, schema)
 	}
 
-	conditions += fmt.Sprintf(` AND NOT EXISTS (
+	schemaConditions := fmt.Sprintf(` AND NOT EXISTS (
 		SELECT 1 FROM (%s) AS incoming JOIN json_each(candidate.schema) AS existing
 			ON existing.key = incoming.path AND existing.value <> incoming.kind
 	)`, keys.schemaFields("NEW."+DefaultColumn))
@@ -125,19 +130,28 @@ func EnsureTimeSeriesBucketAssignment(ctx context.Context, tx *fsql.Tx, table st
 		return err
 	}
 
+	// Close the newest matching bucket only when an incoming measurement
+	// would exceed its count limit. A later delete cannot reopen it.
 	q = fmt.Sprintf(`CREATE TRIGGER %[1]s AFTER INSERT ON %[2]s BEGIN
+		UPDATE %[11]s SET closed_by_count = 1
+		WHERE id = (SELECT candidate.id FROM %[11]s AS candidate WHERE %[5]s
+			ORDER BY candidate.start DESC, candidate.id DESC LIMIT 1)
+			AND measurements >= %[7]d;
+		INSERT INTO %[12]s (id, inserts, updates, measurements, closed_count)
+			SELECT 1, 0, 0, 0, changes() WHERE changes() > 0
+			ON CONFLICT(id) DO UPDATE SET closed_count = closed_count + excluded.closed_count;
+
 		UPDATE %[2]s SET (%[3]s, %[4]s) = (
 			SELECT start, id FROM (
 				SELECT candidate.start, candidate.id, 0 AS fallback
-				FROM %[12]s AS candidate
-				WHERE candidate.start <= %[5]s
-					AND %[5]s - candidate.start < %[6]d%[7]s
-					AND candidate.measurements < %[8]d%[11]s
-				UNION ALL SELECT %[9]s, NEW.%[10]s, 1
+				FROM %[11]s AS candidate
+				WHERE %[5]s%[6]s AND candidate.measurements < %[7]d%[10]s
+				UNION ALL SELECT %[8]s, NEW.%[9]s, 1
 			) ORDER BY fallback, start DESC, id DESC LIMIT 1
-		) WHERE %[10]s = NEW.%[10]s;
+		) WHERE %[9]s = NEW.%[9]s;
 	END`, journalIdentifier(trigger), tableID, timeSeriesBucketStart, timeSeriesBucketID,
-		timestamp, opts.BucketMaxSpanSeconds*1000, conditions, timeSeriesBucketLimit, rounded, RecordIDColumn, sizeLimits, timeSeriesBucketCatalog(table))
+		seriesConditions, schemaConditions, timeSeriesBucketLimit, rounded, RecordIDColumn, sizeLimits,
+		timeSeriesBucketCatalog(table), timeSeriesBucketCounters(table))
 
 	_, err := tx.ExecContext(ctx, q)
 	return err

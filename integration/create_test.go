@@ -594,6 +594,46 @@ func TestTimeSeriesBucketStorageStats(t *testing.T) {
 	check(1, 2, 1, 5)
 }
 
+func TestTimeSeriesBucketCountClosure(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+		t.Skip("time-series bucket statistics require SQLite or MongoDB")
+	}
+	ctx, base := setup.Setup(t)
+	db := base.Database()
+	name := base.Name() + "_closure"
+	collection := db.Collection(name)
+	t.Cleanup(func() { _ = collection.Drop(ctx) })
+	require.NoError(t, db.RunCommand(ctx, bson.D{
+		{"create", name}, {"timeseries", bson.D{{"timeField", "t"}}},
+	}).Err())
+
+	check := func(buckets, closed int64) {
+		t.Helper()
+		var result bson.Raw
+		require.NoError(t, db.RunCommand(ctx, bson.D{{"collStats", name}}).Decode(&result))
+		require.Equal(t, buckets, result.Lookup("timeseries", "bucketCount").AsInt64())
+		require.Equal(t, closed, result.Lookup("timeseries", "numBucketsClosedDueToCount").AsInt64())
+	}
+	start := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	docs := make([]any, 1000)
+	for i := range docs {
+		docs[i] = bson.D{{"_id", i}, {"t", start}}
+	}
+	_, err := collection.InsertMany(ctx, docs)
+	require.NoError(t, err)
+	check(1, 0)
+	_, err = collection.InsertOne(ctx, bson.D{{"_id", 1000}, {"t", start}})
+	require.NoError(t, err)
+	check(2, 1)
+	_, err = collection.DeleteMany(ctx, bson.D{{"_id", bson.D{{"$in", bson.A{0, 1000}}}}})
+	require.NoError(t, err)
+	check(1, 1)
+	_, err = collection.InsertOne(ctx, bson.D{{"_id", 1001}, {"t", start}})
+	require.NoError(t, err)
+	check(2, 1)
+}
+
 func TestTimeSeriesBucketSchemaRollover(t *testing.T) {
 	t.Parallel()
 	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {

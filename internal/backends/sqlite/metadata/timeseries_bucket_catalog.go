@@ -36,8 +36,20 @@ func timeSeriesBucketCounters(table string) string {
 func ensureTimeSeriesBucketCounters(ctx context.Context, tx *fsql.Tx, table string) error {
 	_, err := tx.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS "+timeSeriesBucketCounters(table)+` (
 		id INTEGER PRIMARY KEY CHECK (id = 1), inserts INTEGER NOT NULL,
-		updates INTEGER NOT NULL, measurements INTEGER NOT NULL
+		updates INTEGER NOT NULL, measurements INTEGER NOT NULL, closed_count INTEGER NOT NULL DEFAULT 0
 	) STRICT`)
+	return err
+}
+
+// ensureTimeSeriesCountClosureCounter upgrades execution counters from before
+// count closure was recorded without resetting the existing totals.
+func ensureTimeSeriesCountClosureCounter(ctx context.Context, tx *fsql.Tx, table string) error {
+	var exists bool
+	q := "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?) WHERE name = 'closed_count')"
+	if err := tx.QueryRowContext(ctx, q, table+timeSeriesCounterSuffix).Scan(&exists); err != nil || exists {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, "ALTER TABLE "+timeSeriesBucketCounters(table)+" ADD COLUMN closed_count INTEGER NOT NULL DEFAULT 0")
 	return err
 }
 
@@ -118,7 +130,7 @@ func ensureTimeSeriesBucketCatalog(ctx context.Context, tx *fsql.Tx, table strin
 
 	// All definitions, initial summaries, and trigger installation commit together.
 	statements := []string{
-		"CREATE TABLE " + catalog + " (id INTEGER PRIMARY KEY, start INTEGER NOT NULL, earliest INTEGER, latest INTEGER, measurements INTEGER NOT NULL, bytes INTEGER NOT NULL, schema TEXT NOT NULL DEFAULT '{}') STRICT",
+		"CREATE TABLE " + catalog + " (id INTEGER PRIMARY KEY, start INTEGER NOT NULL, earliest INTEGER, latest INTEGER, measurements INTEGER NOT NULL, bytes INTEGER NOT NULL, schema TEXT NOT NULL DEFAULT '{}', closed_by_count INTEGER NOT NULL DEFAULT 0) STRICT",
 		fmt.Sprintf("CREATE INDEX IF NOT EXISTS %s ON %s (%s, %s)", journalIdentifier(table+"__ferretdb_bucket_catalog_members"),
 			tableID, timeSeriesBucketID, keys.timestamp),
 		fmt.Sprintf("CREATE INDEX %s ON %s (latest)", journalIdentifier(table+"__ferretdb_bucket_catalog_expiry"), catalog),
@@ -224,11 +236,12 @@ func (r *Registry) TimeSeriesStats(ctx context.Context, dbName, name string) (*b
 	q := fmt.Sprintf(`SELECT count(*), COALESCE(CAST(avg(%[1]s) AS INTEGER), 0),
 		COALESCE((SELECT inserts FROM %[3]s WHERE id = 1), 0),
 		COALESCE((SELECT updates FROM %[3]s WHERE id = 1), 0),
-		COALESCE((SELECT measurements FROM %[3]s WHERE id = 1), 0)
+		COALESCE((SELECT measurements FROM %[3]s WHERE id = 1), 0),
+		COALESCE((SELECT closed_count FROM %[3]s WHERE id = 1), 0)
 		FROM %[2]s AS b`, bucketBytes, timeSeriesBucketCatalog(c.TableName), timeSeriesBucketCounters(c.TableName))
 	var stats backends.TimeSeriesBucketStats
 	if err := db.QueryRowContext(ctx, q).Scan(
-		&stats.Count, &stats.AverageSize, &stats.Inserts, &stats.Updates, &stats.MeasurementsCommitted,
+		&stats.Count, &stats.AverageSize, &stats.Inserts, &stats.Updates, &stats.MeasurementsCommitted, &stats.ClosedDueToCount,
 	); err != nil {
 		return nil, err
 	}

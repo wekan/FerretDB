@@ -411,8 +411,10 @@ func TestTimeSeriesBucketCatalogLifecycle(t *testing.T) {
 		require.NoError(t, db.InTransaction(ctx, func(tx *fsql.Tx) error {
 			return RecordTimeSeriesInserts(ctx, tx, tableName, 0)
 		}))
-		// Simulate the old trigger and its catalog, which charged each row for metadata.
+		// Simulate the earlier catalog and execution counter layouts.
 		_, err = db.ExecContext(ctx, "DROP TRIGGER "+journalIdentifier(tableName+timeSeriesBucketAssign))
+		require.NoError(t, err)
+		_, err = db.ExecContext(ctx, "ALTER TABLE "+timeSeriesBucketCounters(tableName)+" DROP COLUMN closed_count")
 		require.NoError(t, err)
 		_, err = db.ExecContext(ctx, fmt.Sprintf("CREATE TRIGGER %s AFTER INSERT ON %s BEGIN SELECT 1; END",
 			journalIdentifier(tableName+"__ferretdb_bucket_assign_catalog"), table))
@@ -451,6 +453,7 @@ func TestTimeSeriesBucketCatalogLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	require.EqualValues(t, 1, stats.Inserts)
 	require.Zero(t, stats.Updates)
+	require.Zero(t, stats.ClosedDueToCount)
 	require.EqualValues(t, 3, stats.MeasurementsCommitted)
 
 	_, err = db.ExecContext(ctx, fmt.Sprintf("DELETE FROM %s WHERE %s = 1", table, RecordIDColumn))

@@ -139,7 +139,7 @@ func collectionsStats(ctx context.Context, db *fsql.DB, list []*metadata.Collect
 	}
 
 	q = fmt.Sprintf(`
-		SELECT SUM(pgsize)
+		SELECT COALESCE(SUM(pgsize), 0)
 		FROM dbstat
 		WHERE name IN (%s) AND aggregate = TRUE`,
 		strings.Join(placeholders, ", "),
