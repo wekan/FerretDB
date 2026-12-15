@@ -1106,3 +1106,69 @@ func TestAggregateCollectionStreamExpandedDDL(t *testing.T) {
 	require.False(t, plain.TryNext(ctx))
 	require.NoError(t, plain.Err())
 }
+
+func TestAggregateChangeStreamModifierExtremumDescription(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("change stream update descriptions require a supported change journal or MongoDB")
+	}
+	env := setup.SetupWithOpts(t, nil)
+	ctx, cancel := context.WithTimeout(env.Ctx, 15*time.Second)
+	defer cancel()
+	c := env.Collection
+	requireChangeStreamTopology(t, ctx, c.Database())
+	_, err := c.InsertOne(ctx, bson.M{"_id": 1,
+		"minObject": bson.D{{"a", 9}, {"old", 1}}, "maxObject": bson.D{{"a", 1}, {"old", 1}},
+		"minArray": bson.A{1, 2, 3}, "maxArray": bson.A{1}, "slots": bson.A{1}, "empty": bson.A{},
+		"padding": strings.Repeat("x", 1024),
+	})
+	require.NoError(t, err)
+	stream, err := c.Watch(ctx, mongo.Pipeline{}, options.ChangeStream().SetShowExpandedEvents(true))
+	require.NoError(t, err)
+	token := append(bson.Raw(nil), stream.ResumeToken()...)
+	require.NoError(t, stream.Close(ctx))
+	tests := []struct {
+		update        bson.M
+		updatedFields bson.M
+	}{
+		{
+			bson.M{"$min": bson.M{"minObject": bson.D{{"a", 1}}, "minArray": bson.A{1, 2}}},
+			bson.M{"minObject": bson.M{"a": int32(1)}, "minArray": bson.A{int32(1), int32(2)}},
+		},
+		{
+			bson.M{"$max": bson.M{"maxObject": bson.D{{"a", 9}}, "maxArray": bson.A{1, 2}}},
+			bson.M{"maxObject": bson.M{"a": int32(9)}, "maxArray": bson.A{int32(1), int32(2)}},
+		},
+		{
+			bson.M{"$set": bson.M{"slots.3": "x", "slots.5": nil, "empty.2.y": "z"}},
+			bson.M{"slots.3": "x", "slots.5": nil, "empty.2": bson.M{"y": "z"}},
+		},
+		{
+			bson.M{"$inc": bson.M{"empty.4": 2}},
+			bson.M{"empty.4": int32(2)},
+		},
+	}
+	for _, tc := range tests {
+		result, err := c.UpdateOne(ctx, bson.M{"_id": 1}, tc.update)
+		require.NoError(t, err)
+		require.EqualValues(t, 1, result.ModifiedCount)
+	}
+	stream, err = c.Watch(ctx, mongo.Pipeline{}, options.ChangeStream().SetShowExpandedEvents(true).SetResumeAfter(token))
+	require.NoError(t, err)
+	defer stream.Close(ctx)
+	for _, tc := range tests {
+		require.True(t, stream.Next(ctx), "%v", stream.Err())
+		var event bson.M
+		require.NoError(t, stream.Decode(&event))
+		require.Equal(t, "update", event["operationType"])
+		desc := event["updateDescription"].(bson.M)
+		require.Equal(t, tc.updatedFields, desc["updatedFields"])
+		require.Empty(t, desc["removedFields"])
+		require.Empty(t, desc["truncatedArrays"])
+		require.Equal(t, bson.M{}, desc["disambiguatedPaths"])
+	}
+	var stored bson.M
+	require.NoError(t, c.FindOne(ctx, bson.M{"_id": 1}).Decode(&stored))
+	require.Equal(t, bson.A{int32(1), nil, nil, "x", nil, nil}, stored["slots"])
+	require.Equal(t, bson.A{nil, nil, bson.M{"y": "z"}, nil, int32(2)}, stored["empty"])
+}

@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -206,7 +207,7 @@ func wholeValueUpdatePaths(update *types.Document) []string {
 				destination, _ := fields.Get(key)
 				paths = append(paths, destination.(string))
 			}
-		case "$set":
+		case "$set", "$min", "$max":
 			value, _ := update.Get(operator)
 			fields := value.(*types.Document)
 			for _, key := range fields.Keys() {
@@ -308,6 +309,28 @@ func processReplacementDoc(command string, doc, update *types.Document) (bool, e
 	return changed, nil
 }
 
+// expandedArrayIndex finds the first array slot a modifier would create.
+func expandedArrayIndex(doc *types.Document, key string) string {
+	var prefix types.Path
+	for _, part := range strings.Split(key, ".") {
+		parent := prefix
+		prefix = prefix.Append(part)
+		if parent.Len() == 0 {
+			continue
+		}
+		value, err := doc.GetByPath(parent)
+		if err != nil {
+			return ""
+		}
+		if array, ok := value.(*types.Array); ok {
+			if index, err := strconv.Atoi(part); err == nil && index >= array.Len() {
+				return parent.String() + "." + strconv.Itoa(index)
+			}
+		}
+	}
+	return ""
+}
+
 // processUpdateOperator updates the given document with a series of update operators.
 // Returns true if the document is changed.
 // Returns CommandError if the command is findAndModify, otherwise returns WriteError.
@@ -322,6 +345,10 @@ func processUpdateOperator(command string, doc, update *types.Document, upsert b
 		var updated bool
 
 		key, value := kvOp.Key, kvOp.Value
+		var arrayWrite string
+		if paths != nil && !upsert && strings.Contains(key, ".") {
+			arrayWrite = expandedArrayIndex(doc, key)
+		}
 
 		switch kvOp.Operator {
 		case "$currentDate":
@@ -446,6 +473,9 @@ func processUpdateOperator(command string, doc, update *types.Document, upsert b
 			}
 		}
 
+		if updated && arrayWrite != "" {
+			paths.ArrayWrites = append(paths.ArrayWrites, arrayWrite)
+		}
 		docUpdated = docUpdated || updated
 	}
 

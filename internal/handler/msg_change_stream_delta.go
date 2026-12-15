@@ -47,7 +47,7 @@ func describeChangeUpdate(before, after *types.Document, expanded bool, paths ba
 	description := must.NotFail(types.NewDocument(
 		"updatedFields", delta.updated, "removedFields", delta.removed, "truncatedArrays", delta.truncated,
 	))
-	if delta.disambiguated.Len() != 0 {
+	if expanded {
 		description.Set("disambiguatedPaths", delta.disambiguated)
 	}
 	return description
@@ -89,8 +89,21 @@ func (d *changeUpdateDelta) diffValue(path []any, before, after any) {
 }
 
 func (d *changeUpdateDelta) diffArray(path []any, before, after *types.Array) bool {
+	name := assignmentPath(path)
+	var explicitIndexes map[string]struct{}
+	if name != "" {
+		for _, write := range d.paths.ArrayWrites {
+			split := strings.LastIndexByte(write, '.')
+			if split >= 0 && write[:split] == name {
+				if explicitIndexes == nil {
+					explicitIndexes = make(map[string]struct{})
+				}
+				explicitIndexes[write[split+1:]] = struct{}{}
+			}
+		}
+	}
 	// Most updates publish a new array value when populating an empty array.
-	if before.Len() == 0 && !slices.Contains(d.paths.Indexed, assignmentPath(path)) {
+	if before.Len() == 0 && len(explicitIndexes) == 0 && !slices.Contains(d.paths.Indexed, name) {
 		return false
 	}
 	if after.Len() < before.Len() {
@@ -109,6 +122,12 @@ func (d *changeUpdateDelta) diffArray(path []any, before, after *types.Array) bo
 		var previous any
 		if i < before.Len() {
 			previous = must.NotFail(before.Get(i))
+		} else if len(explicitIndexes) != 0 {
+			if _, null := value.(types.NullType); null {
+				if _, explicit := explicitIndexes[strconv.Itoa(i)]; !explicit {
+					continue
+				}
+			}
 		}
 		d.diffValue(append(path, int32(i)), previous, value)
 	}

@@ -465,7 +465,10 @@ deployment-wide causal clock. A cursor that has yet to scan an event omits
 
 For SQLite and PostgreSQL update events, explicit `$set` assignments of
 whole documents or arrays appear as complete values in `updatedFields`,
-including after resumption. Array removals with `$pop`, `$pull`, and
+including after resumption. Successful `$min` and `$max` replacements
+of documents or arrays also report complete values. Dotted writes that
+extend an existing array report explicitly written indexes and omit the
+nulls automatically inserted to fill gaps. Array removals with `$pop`, `$pull`, and
 `$pullAll` report the complete resulting array, even when removing only
 a suffix. A `$rename` event reports the complete changed destination in
 `updatedFields` and the old path in `removedFields`. A `$push` that inserts
@@ -480,9 +483,10 @@ Array element edits and appends to a populated array use indexed paths in
 `truncatedArrays` reports its new length. If removal shifts the remaining
 elements, `updatedFields` carries the resulting array.
 
-Use `showExpandedEvents: true` to include `disambiguatedPaths` when a field name
-contains a dot or a nested field name looks like an array index. The path
-components distinguish numeric array indexes from string field names.
+Use `showExpandedEvents: true` to include `disambiguatedPaths` on update
+events. The document is empty when every reported path is unambiguous.
+For a field name containing a dot or a nested field name that looks like an
+array index, the path components distinguish numeric indexes from string keys.
 See the [MongoDB update event reference](https://www.mongodb.com/docs/manual/reference/change-events/update/).
 
 The Meteor reconnect regression can be run with `bash build.sh test-meteor`

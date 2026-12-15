@@ -6,6 +6,13 @@
 
 ### Fixed 🐛
 
+- **Preserve modifier values and array indexes in change streams.** On SQLite
+  and PostgreSQL, `$min` and `$max` report complete replacement values and
+  dotted writes that extend arrays report the explicitly written indexes,
+  including after resumption. Expanded events include `disambiguatedPaths`
+  even when empty.
+  by @xet7. Thanks to xet7.
+
 - **Handle NaN and infinity in window calculus.** `$derivative` and
   `$integral` accept non-finite BSON doubles in input and numeric sort values.
   Sliding integrals recover once non-finite segments leave the frame.

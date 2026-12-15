@@ -25,8 +25,10 @@ newest push, and the platforms each test image publishes from its registry.
   its complete destination value. Positional, sorted, and truncating
   `$push` operations retain their whole-array changes. `$addToSet` reports
   appended element paths even when the existing array was empty. `$unset`
-  keeps array positions and reports the null assignment. Extend update operation
-  provenance to the remaining modifiers. Pipeline updates use the supported
+  keeps array positions and reports the null assignment. Modifier `$min`
+  and `$max` retain complete replacements. Dotted writes that extend
+  existing arrays report their explicitly written indexes. Verify remaining
+  positional modifier edge cases. Pipeline updates use the supported
   aggregation expressions and image-derived deltas, including array selection
   with `$firstN`, `$lastN`, `$minN` and `$maxN`. Command-level `let` and
   per-update `c` are supported. Complete expression and change event parity
