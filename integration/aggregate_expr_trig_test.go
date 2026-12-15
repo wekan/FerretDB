@@ -21,6 +21,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/mongo"
 
 	"github.com/FerretDB/FerretDB/integration/setup"
 )
@@ -180,4 +181,78 @@ func TestAggregateExprTrig(t *testing.T) {
 			})
 		}
 	})
+}
+
+func TestAggregateTrigonometricDomains(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.D{{"_id", 1}, {"outside", 2}})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name, operator string
+		operand        any
+		want           any
+		code           int32
+	}{
+		{"sinInfinity", "$sin", math.Inf(1), nil, 50989},
+		{"cosInfinity", "$cos", math.Inf(-1), nil, 50989},
+		{"tanInfinity", "$tan", math.Inf(1), nil, 50989},
+		{"sinNaN", "$sin", math.NaN(), math.NaN(), 0},
+		{"asinOutside", "$asin", "$outside", nil, 50989},
+		{"acosOutside", "$acos", -2, nil, 50989},
+		{"atanhOutside", "$atanh", 2, nil, 50989},
+		{"acoshOutside", "$acosh", 0.5, nil, 50989},
+		{"asinEndpoint", "$asin", 1, math.Pi / 2, 0},
+		{"acosEndpoint", "$acos", -1, math.Pi, 0},
+		{"acoshEndpoint", "$acosh", 1, float64(0), 0},
+		{"acoshInfinity", "$acosh", math.Inf(1), math.Inf(1), 0},
+		{"atanhLowerEndpoint", "$atanh", -1, math.Inf(-1), 0},
+		{"atanhUpperEndpoint", "$atanh", 1, math.Inf(1), 0},
+		{"atanhNaN", "$atanh", math.NaN(), math.NaN(), 0},
+		{"atanInfinity", "$atan", math.Inf(1), math.Pi / 2, 0},
+		{"unaryType", "$sinh", false, nil, 28765},
+		{"degreesType", "$degreesToRadians", false, nil, 28765},
+		{"degreesLarge", "$degreesToRadians", float64(math.MaxFloat64), float64(math.MaxFloat64) * (math.Pi / 180), 0},
+		{"radiansLarge", "$radiansToDegrees", float64(1e306), float64(1e306) * (180 / math.Pi), 0},
+		{"atan2FirstType", "$atan2", bson.A{false, nil}, nil, 51044},
+		{"atan2SecondType", "$atan2", bson.A{1, false}, nil, 51045},
+		{"atan2NullFirst", "$atan2", bson.A{nil, false}, nil, 0},
+		{"atan2NullSecond", "$atan2", bson.A{1, nil}, nil, 0},
+		{"atan2SignedZero", "$atan2", bson.A{math.Copysign(0, -1), -1}, -math.Pi, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cursor, err := collection.Aggregate(ctx, bson.A{
+				bson.D{{"$project", bson.D{{"_id", false}, {"result", bson.D{{tc.operator, tc.operand}}}}}},
+			})
+			var rows []bson.D
+			if err == nil {
+				err = cursor.All(ctx, &rows)
+			}
+			if tc.code != 0 {
+				var commandErr mongo.CommandError
+				require.ErrorAs(t, err, &commandErr)
+				require.Equal(t, tc.code, commandErr.Code)
+				return
+			}
+			require.NoError(t, err)
+			require.Len(t, rows, 1)
+			require.Len(t, rows[0], 1)
+			got := rows[0][0].Value
+			if want, ok := tc.want.(float64); ok {
+				actual, ok := got.(float64)
+				require.True(t, ok)
+				switch {
+				case math.IsNaN(want):
+					require.True(t, math.IsNaN(actual))
+				case math.IsInf(want, 0) || want == 0:
+					require.Equal(t, math.Float64bits(want), math.Float64bits(actual))
+				default:
+					require.InEpsilon(t, want, actual, 1e-14)
+				}
+				return
+			}
+			require.Equal(t, tc.want, got)
+		})
+	}
 }

@@ -91,15 +91,39 @@ func newLog10(args ...any) (Operator, error) {
 // newDegreesToRadians returns `$degreesToRadians` operator.
 func newDegreesToRadians(args ...any) (Operator, error) {
 	return newMathOp("$degreesToRadians", false, func(x float64) float64 {
-		return x * math.Pi / 180
+		return x * (math.Pi / 180)
 	})(args...)
 }
 
 // newRadiansToDegrees returns `$radiansToDegrees` operator.
 func newRadiansToDegrees(args ...any) (Operator, error) {
 	return newMathOp("$radiansToDegrees", false, func(x float64) float64 {
-		return x * 180 / math.Pi
+		return x * (180 / math.Pi)
 	})(args...)
+}
+
+// trigDomainError checks the bounds of trigonometric expressions that have a restricted domain.
+func trigDomainError(name string, x float64) error {
+	var bounds string
+	switch name {
+	case "$sin", "$cos", "$tan":
+		if math.IsInf(x, 0) {
+			bounds = "(-inf, inf)"
+		}
+	case "$asin", "$acos", "$atanh":
+		if x < -1 || x > 1 {
+			bounds = "[-1, 1]"
+		}
+	case "$acosh":
+		if x < 1 {
+			bounds = "[1, inf]"
+		}
+	}
+	if bounds == "" {
+		return nil
+	}
+	return handlererrors.NewCommandErrorMsg(50989,
+		fmt.Sprintf("cannot apply %s to %s, value must be in %s", name, types.FormatAnyValue(x), bounds))
 }
 
 // atan2Op represents the `$atan2` operator: `{$atan2: [<y>, <x>]}`.
@@ -129,29 +153,23 @@ func (o *atan2Op) Process(doc *types.Document) (any, error) {
 		return nil, err
 	}
 
+	if isNullValue(y) {
+		return types.Null, nil
+	}
+	if !numberValue(y) {
+		return nil, handlererrors.NewCommandErrorMsg(51044,
+			fmt.Sprintf("$atan2 only supports numeric types, not %s", handlerparams.AliasFromType(y)))
+	}
 	x, err := evaluateExpression(o.x, doc)
 	if err != nil {
 		return nil, err
 	}
-
-	if isNullValue(y) || isNullValue(x) {
+	if isNullValue(x) {
 		return types.Null, nil
 	}
-
-	if !numberValue(y) {
-		return nil, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrTypeMismatch,
-			fmt.Sprintf("$atan2 only supports numeric types, not %s", handlerparams.AliasFromType(y)),
-			"$atan2",
-		)
-	}
-
 	if !numberValue(x) {
-		return nil, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrTypeMismatch,
-			fmt.Sprintf("$atan2 only supports numeric types, not %s", handlerparams.AliasFromType(x)),
-			"$atan2",
-		)
+		return nil, handlererrors.NewCommandErrorMsg(51045,
+			fmt.Sprintf("$atan2 only supports numeric types, not %s", handlerparams.AliasFromType(x)))
 	}
 
 	return math.Atan2(toFloat64(y), toFloat64(x)), nil

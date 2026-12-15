@@ -415,8 +415,8 @@ before any document matches.
 | ------------------------- | ------ | --------------------------------------------------------- |
 | `$abs`                    | ✅     | Returns the absolute value. The minimum int32 input widens to int64. The minimum int64 input raises an overflow error. |
 | `$accumulator`            | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1467) |
-| `$acos`                   | ✅     | Supported |
-| `$acosh`                  | ✅     | Supported |
+| `$acos`                   | ✅     | Computes arccosine for inputs from -1 through 1. |
+| `$acosh`                  | ✅     | Computes the inverse hyperbolic cosine for inputs of at least 1. |
 | `$add` (arithmetic)       | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1453) |
 | `$add` (date)             | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1460) |
 | `$addToSet`               | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1468) |
@@ -425,11 +425,11 @@ before any document matches.
 | `$anyElementTrue`         | ✅     | Added in FerretDB v1 |
 | `$arrayElemAt`            | ✅     | Supported |
 | `$arrayToObject`          | ✅     | Supported |
-| `$asin`                   | ✅     | Supported |
+| `$asin`                   | ✅     | Computes arcsine for inputs from -1 through 1. |
 | `$asinh`                  | ✅     | Supported |
 | `$atan`                   | ✅     | Supported |
-| `$atan2`                  | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1465) |
-| `$atanh`                  | ✅     | Supported |
+| `$atan2`                  | ✅     | Computes the quadrant-aware arctangent of two numeric operands, supplied as y then x. |
+| `$atanh`                  | ✅     | Computes the inverse hyperbolic tangent for inputs from -1 through 1. The endpoints return signed infinities. |
 | `$avg`                    | ✅     | Supported |
 | `$binarySize`             | ✅     | Supported |
 | `$bottom`                 | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1467) |
@@ -445,7 +445,7 @@ before any document matches.
 | `$concatArrays`           | ✅     | Supported |
 | `$cond`                   | ✅     | Supported |
 | `$convert`                | ✅     | Supported |
-| `$cos`                    | ✅     | Supported |
+| `$cos`                    | ✅     | Computes cosine in radians. Infinite arguments raise a domain error. |
 | `$cosh`                   | ✅     | Supported |
 | `$count`                  | ✅    | Supported |
 | `$covariancePop`          | ❌     | Not implemented |
@@ -542,7 +542,7 @@ before any document matches.
 | `$setIsSubset`            | ✅     | Supported |
 | `$setUnion`               | ✅     | Supported |
 | `$shift`                  | ✅️     | In `$setWindowFields` |
-| `$sin`                    | ✅     | Supported |
+| `$sin`                    | ✅     | Computes sine in radians. Infinite arguments raise a domain error. |
 | `$sinh`                   | ✅     | Supported |
 | `$size`                   | ✅     | Supported |
 | `$slice`                  | ✅     | Supported |
@@ -562,7 +562,7 @@ before any document matches.
 | `$sum` (accumulator)      | ✅️    |                                                           |
 | `$sum` (operator)         | ✅️    |                                                           |
 | `$switch`                 | ✅     | Supported |
-| `$tan`                    | ✅     | Supported |
+| `$tan`                    | ✅     | Computes tangent in radians. Infinite arguments raise a domain error. |
 | `$tanh`                   | ✅     | Supported |
 | `$toBool`                 | ✅     | Supported |
 | `$toDate`                 | ✅     | Supported |

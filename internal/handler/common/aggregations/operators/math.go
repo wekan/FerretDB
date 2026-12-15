@@ -97,13 +97,8 @@ func (o *mathOp) Process(doc *types.Document) (any, error) {
 	}
 
 	if !numberValue(v) {
-		code := handlererrors.ErrTypeMismatch
-		switch o.name {
-		case "$abs", "$ceil", "$floor", "$sqrt", "$exp", "$ln", "$log10":
-			code = handlererrors.ErrorCode(28765)
-		}
-		return nil, handlererrors.NewCommandErrorMsgWithArgument(code,
-			fmt.Sprintf("%s only supports numeric types, not %s", o.name, handlerparams.AliasFromType(v)), o.name)
+		return nil, handlererrors.NewCommandErrorMsg(28765,
+			fmt.Sprintf("%s only supports numeric types, not %s", o.name, handlerparams.AliasFromType(v)))
 	}
 
 	if o.preserveInt {
@@ -135,6 +130,9 @@ func (o *mathOp) Process(doc *types.Document) (any, error) {
 	case o.name == "$log10" && value <= 0:
 		return nil, handlererrors.NewCommandErrorMsg(28761,
 			fmt.Sprintf("$log10's argument must be a positive number, but is %g", value))
+	}
+	if err := trigDomainError(o.name, value); err != nil {
+		return nil, err
 	}
 	return o.compute(value), nil
 }

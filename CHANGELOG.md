@@ -6,6 +6,12 @@
 
 ### Fixed
 
+- **Match MongoDB 8.0 trigonometric validation.** Check circular and
+  inverse function domains, preserve NaN, and report argument-specific
+  errors for `$atan2`. Angle conversions avoid intermediate overflow
+  when their results fit in a double.
+  by @xet7. Thanks to xet7.
+
 - **Match MongoDB 8.0 unary arithmetic validation.** `$sqrt`, `$ln`,
   and `$log10` report domain errors while preserving NaN. `$abs`,
   `$ceil`, and `$floor` preserve integer precision. `$abs` widens the
