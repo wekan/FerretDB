@@ -154,6 +154,9 @@ func (c *conn) run(ctx context.Context) (err error) {
 	}
 
 	ctx = conninfo.Ctx(ctx, connInfo)
+	if c.mode != ProxyMode {
+		defer c.h.RegisterDiagnosticConnection(ctx)()
+	}
 
 	done := make(chan struct{})
 
@@ -298,7 +301,10 @@ func (c *conn) run(ctx context.Context) (err error) {
 		// handle request unless we are in proxy mode
 		var resCloseConn bool
 		if c.mode != ProxyMode {
-			resHeader, resBody, resCloseConn = c.route(ctx, reqHeader, reqBody)
+			func() {
+				defer c.h.BeginDiagnosticRequest(ctx)()
+				resHeader, resBody, resCloseConn = c.route(ctx, reqHeader, reqBody)
+			}()
 			if level := c.logResponse(ctx, "Response", resHeader, resBody, resCloseConn); level > diffLogLevel {
 				diffLogLevel = level
 			}

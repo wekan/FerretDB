@@ -23,6 +23,7 @@ import (
 
 	"github.com/FerretDB/wire"
 
+	"github.com/FerretDB/FerretDB/internal/clientconn/conninfo"
 	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -125,7 +126,7 @@ func (h *Handler) hello(ctx context.Context, doc *types.Document, tcpHost, name 
 	res.Set("maxWriteBatchSize", maxWriteBatchSize)
 	res.Set("localTime", time.Now())
 	res.Set("logicalSessionTimeoutMinutes", logicalSessionTimeoutMinutes)
-	res.Set("connectionId", connectionID)
+	res.Set("connectionId", conninfo.Get(ctx).ID)
 	res.Set("minWireVersion", common.MinWireVersion)
 	res.Set("maxWireVersion", common.MaxWireVersion)
 	res.Set("readOnly", false)

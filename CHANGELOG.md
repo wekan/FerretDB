@@ -6,6 +6,12 @@
 
 ### Added
 
+- **List idle connections with `$currentOp`.** Set
+  `idleConnections: true` to include open sockets waiting for commands.
+  The connection ID stays stable across `hello`, active operations, and
+  idle entries for that socket.
+  by @xet7. Thanks to xet7.
+
 - **Interrupt owned operations with `killOp`.** Use an operation ID from
   `$currentOp` to cancel an active command owned by the same identity.
   Interrupted requests return code 11601. Cursor contexts remain active

@@ -33,9 +33,9 @@ func TestCurrentOperationsIsolation(t *testing.T) {
 		"find", "items", "$db", "one", "filter", must.NotFail(types.NewDocument("secret", "value")),
 	)))
 
-	require.Empty(t, h.currentOperations("reader", "two"))
-	require.Empty(t, h.currentOperations("someoneElse", "one"))
-	own := h.currentOperations("reader", "one")
+	require.Empty(t, h.currentOperations("reader", "two", false))
+	require.Empty(t, h.currentOperations("someoneElse", "one", false))
+	own := h.currentOperations("reader", "one", false)
 	require.Len(t, own, 1)
 	require.Equal(t, "one.items", must.NotFail(own[0].Get("ns")))
 	command := must.NotFail(own[0].Get("command")).(*types.Document)
@@ -49,5 +49,34 @@ func TestCurrentOperationsIsolation(t *testing.T) {
 	require.Error(t, InterruptedOperation(operationCtx))
 
 	finish()
-	require.Empty(t, h.currentOperations("reader", "one"))
+	require.Empty(t, h.currentOperations("reader", "one", false))
+}
+
+func TestDiagnosticConnectionLifecycle(t *testing.T) {
+	info := conninfo.New()
+	ctx := conninfo.Ctx(context.Background(), info)
+	h := &Handler{commands: map[string]*command{"find": {}}}
+	closeConnection := h.RegisterDiagnosticConnection(ctx)
+	end := h.BeginDiagnosticRequest(ctx)
+	info.SetAuth("reader", "password", nil, "one")
+	end()
+
+	require.Empty(t, h.currentOperations("reader", "two", true))
+	require.Empty(t, h.currentOperations("reader", "one", false))
+	idle := h.currentOperations("reader", "one", true)
+	require.Len(t, idle, 1)
+	require.Equal(t, "idleConnection", must.NotFail(idle[0].Get("type")))
+	require.Equal(t, info.ID, must.NotFail(idle[0].Get("connectionId")))
+
+	end = h.BeginDiagnosticRequest(ctx)
+	_, finish := h.BeginOperation(ctx, must.NotFail(types.NewDocument("find", "items", "$db", "one")))
+	active := h.currentOperations("reader", "one", true)
+	require.Len(t, active, 1)
+	require.Equal(t, true, must.NotFail(active[0].Get("active")))
+	require.Equal(t, info.ID, must.NotFail(active[0].Get("connectionId")))
+	finish()
+	end()
+
+	closeConnection()
+	require.Empty(t, h.currentOperations("reader", "one", true))
 }

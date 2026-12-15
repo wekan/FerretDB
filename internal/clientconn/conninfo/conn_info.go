@@ -19,6 +19,7 @@ import (
 	"context"
 	"net/netip"
 	"sync"
+	"sync/atomic"
 
 	"github.com/xdg-go/scram"
 )
@@ -31,6 +32,8 @@ var connInfoKey = contextKey{}
 
 // ConnInfo represents client connection information.
 type ConnInfo struct {
+	// ID is stable for the lifetime of the connection.
+	ID int32
 	// the order of fields is weird to make the struct smaller due to alignment
 
 	sc *scram.ServerConversation // protected by rw
@@ -53,9 +56,11 @@ type ConnInfo struct {
 	bypassBackendAuth bool // protected by rw
 }
 
+var nextConnectionID atomic.Int32
+
 // New returns a new ConnInfo.
 func New() *ConnInfo {
-	return new(ConnInfo)
+	return &ConnInfo{ID: nextConnectionID.Add(1)}
 }
 
 // Username returns stored username.

@@ -53,7 +53,7 @@ newest push, and the platforms each test image publishes from its registry.
   between nested deltas, complete values, and replacement events.
   Extend atomic recording to the other backends and
   verify Meteor reconnects on supported hosted backends.
-- **Operation listing parity:** support idle entries, cross-user access through
+- **Operation listing parity:** support idle cursors and sessions, cross-user access through
   the `inprog` and `killop` privileges, and make CPU-bound stages respond
   promptly to operation cancellation.
 - **Session listing parity:** authorize cross-user `$listLocalSessions`

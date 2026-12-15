@@ -40,15 +40,68 @@ type operationLifetime struct {
 	retained bool
 }
 
+type diagnosticConnection struct {
+	user   string
+	authDB string
+	client string
+	idle   bool
+}
+
 type activeOperation struct {
-	cancel    context.CancelCauseFunc
-	user      string
-	authDB    string
-	database  string
-	name      string
-	namespace string
-	target    any
-	start     time.Time
+	connectionID int32
+	client       string
+	cancel       context.CancelCauseFunc
+	user         string
+	authDB       string
+	database     string
+	name         string
+	namespace    string
+	target       any
+	start        time.Time
+}
+
+// RegisterDiagnosticConnection tracks a client until its socket closes.
+func (h *Handler) RegisterDiagnosticConnection(ctx context.Context) func() {
+	info := conninfo.Get(ctx)
+	connection := diagnosticConnection{}
+	if info.Peer.IsValid() {
+		connection.client = info.Peer.String()
+	}
+	h.operationsMu.Lock()
+	if h.connections == nil {
+		h.connections = make(map[int32]diagnosticConnection)
+	}
+	h.connections[info.ID] = connection
+	h.operationsMu.Unlock()
+	return func() {
+		h.operationsMu.Lock()
+		delete(h.connections, info.ID)
+		h.operationsMu.Unlock()
+	}
+}
+
+// BeginDiagnosticRequest marks the socket busy, including during handshakes
+// and authentication messages that are omitted from active operation results.
+func (h *Handler) BeginDiagnosticRequest(ctx context.Context) func() {
+	info := conninfo.Get(ctx)
+	h.operationsMu.Lock()
+	connection := h.connections[info.ID]
+	connection.idle = false
+	h.connections[info.ID] = connection
+	h.operationsMu.Unlock()
+	return func() {
+		user, _, conversation, db := info.Auth()
+		if user == "" {
+			db = ""
+		}
+
+		h.operationsMu.Lock()
+		connection := h.connections[info.ID]
+		connection.user, connection.authDB = user, db
+		connection.idle = conversation == nil || conversation.Valid()
+		h.connections[info.ID] = connection
+		h.operationsMu.Unlock()
+	}
 }
 
 // BeginOperation tracks the lifetime of a wire command for diagnostics.
@@ -72,8 +125,11 @@ func (h *Handler) BeginOperation(ctx context.Context, request *types.Document) (
 		authDB = ""
 	}
 	db, _ := common.GetOptionalParam(request, "$db", "")
-	op := activeOperation{user: user, authDB: authDB, database: db, name: name,
+	op := activeOperation{connectionID: info.ID, user: user, authDB: authDB, database: db, name: name,
 		namespace: db + ".$cmd", target: int32(1), start: time.Now(),
+	}
+	if info.Peer.IsValid() {
+		op.client = info.Peer.String()
 	}
 	switch name {
 	case "aggregate", "count", "delete", "distinct", "find", "findAndModify", "insert", "update":
@@ -145,7 +201,7 @@ func (h *Handler) diagnosticIdentity(ctx context.Context) (string, string, error
 	return username, authDB, nil
 }
 
-func (h *Handler) currentOperations(user, authDB string) []*types.Document {
+func (h *Handler) currentOperations(user, authDB string, includeIdle bool) []*types.Document {
 	h.operationsMu.Lock()
 	defer h.operationsMu.Unlock()
 
@@ -157,10 +213,26 @@ func (h *Handler) currentOperations(user, authDB string) []*types.Document {
 		}
 		elapsed := now.Sub(op.start)
 		command := must.NotFail(types.NewDocument(op.name, op.target, "$db", op.database))
-		docs = append(docs, must.NotFail(types.NewDocument(
+		doc := must.NotFail(types.NewDocument(
 			"type", "op", "active", true, "opid", id, "op", "command", "ns", op.namespace, "command", command,
-			"secs_running", int64(elapsed/time.Second), "microsecs_running", elapsed.Microseconds(),
-		)))
+			"connectionId", op.connectionID, "secs_running", int64(elapsed/time.Second), "microsecs_running", elapsed.Microseconds(),
+		))
+		if op.client != "" {
+			doc.Set("client", op.client)
+		}
+		docs = append(docs, doc)
+	}
+	if includeIdle {
+		for id, connection := range h.connections {
+			if !connection.idle || connection.user != user || connection.authDB != authDB {
+				continue
+			}
+			doc := must.NotFail(types.NewDocument("type", "idleConnection", "active", false, "connectionId", id))
+			if connection.client != "" {
+				doc.Set("client", connection.client)
+			}
+			docs = append(docs, doc)
+		}
 	}
 	return docs
 }
@@ -174,6 +246,7 @@ func (h *Handler) currentOpDocuments(ctx context.Context, value any) ([]*types.D
 	if err != nil {
 		return nil, err
 	}
+	var idleConnections bool
 	for _, key := range spec.Keys() {
 		val := must.NotFail(spec.Get(key))
 		switch key {
@@ -186,7 +259,10 @@ func (h *Handler) currentOpDocuments(ctx context.Context, value any) ([]*types.D
 			if enabled && key == "allUsers" && user != "" {
 				return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrUnauthorized, "$currentOp can only list operations belonging to the current user")
 			}
-			if enabled && key != "allUsers" && key != "localOps" {
+			if key == "idleConnections" {
+				idleConnections = enabled
+			}
+			if enabled && (key == "idleCursors" || key == "idleSessions") {
 				return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrNotImplemented, "$currentOp does not support "+key)
 			}
 		default:
@@ -194,7 +270,7 @@ func (h *Handler) currentOpDocuments(ctx context.Context, value any) ([]*types.D
 				fmt.Sprintf("BSON field '$currentOp.%s' is an unknown field.", key))
 		}
 	}
-	return h.currentOperations(user, authDB), nil
+	return h.currentOperations(user, authDB, idleConnections), nil
 }
 
 // MsgCurrentOp implements the legacy currentOp command.
@@ -203,7 +279,7 @@ func (h *Handler) MsgCurrentOp(connCtx context.Context, msg *wire.OpMsg) (*wire.
 	if err != nil {
 		return nil, err
 	}
-	docs := h.currentOperations(user, authDB)
+	docs := h.currentOperations(user, authDB, false)
 	operations := types.MakeArray(len(docs))
 	for _, doc := range docs {
 		operations.Append(doc)

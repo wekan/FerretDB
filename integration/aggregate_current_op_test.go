@@ -22,6 +22,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/mongo"
+	"go.mongodb.org/mongo-driver/mongo/options"
 
 	"github.com/FerretDB/FerretDB/integration/setup"
 )
@@ -118,4 +119,38 @@ func TestKillActiveGetMore(t *testing.T) {
 		t.Fatal("getMore did not return after killOp")
 	}
 	require.NoError(t, client.Ping(ctx, nil))
+}
+
+func TestCurrentOpIdleConnections(t *testing.T) {
+	t.Parallel()
+	setupResult := setup.SetupWithOpts(t, &setup.SetupOpts{})
+	ctx := setupResult.Ctx
+	observer := setupResult.Collection.Database().Client().Database("admin")
+	client, err := mongo.Connect(ctx, options.Client().ApplyURI(setupResult.MongoDBURI).SetMaxPoolSize(1))
+	require.NoError(t, err)
+	defer client.Disconnect(ctx)
+	var hello struct {
+		ConnectionID int32 `bson:"connectionId"`
+	}
+	require.NoError(t, client.Database("admin").RunCommand(ctx, bson.D{{"hello", 1}}).Decode(&hello))
+	require.NotZero(t, hello.ConnectionID)
+
+	list := func(includeIdle bool) []bson.M {
+		t.Helper()
+		cursor, err := observer.Aggregate(ctx, bson.A{
+			bson.M{"$currentOp": bson.M{"idleConnections": includeIdle}},
+			bson.M{"$match": bson.M{"connectionId": hello.ConnectionID, "active": false}},
+		})
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cursor.All(ctx, &rows))
+		return rows
+	}
+
+	require.Empty(t, list(false))
+	require.Len(t, list(true), 1)
+	require.NoError(t, client.Disconnect(ctx))
+	require.Eventually(t, func() bool {
+		return len(list(true)) == 0
+	}, 5*time.Second, 25*time.Millisecond)
 }
