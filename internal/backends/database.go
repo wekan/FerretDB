@@ -156,6 +156,7 @@ type CreateCollectionParams struct {
 	Name            string
 	CappedSize      int64
 	CappedDocuments int64
+	TimeSeries      *TimeSeriesOptions
 	_               struct{} // prevent unkeyed literals
 }
 
@@ -175,6 +176,11 @@ func (dbc *databaseContract) CreateCollection(ctx context.Context, params *Creat
 	must.BeTrue(params.CappedDocuments >= 0)
 
 	err := validateCollectionName(params.Name)
+	if err == nil && params.TimeSeries != nil {
+		if capable, ok := dbc.db.(interface{ SupportsTimeSeries() bool }); !ok || !capable.SupportsTimeSeries() {
+			err = ErrTimeSeriesUnsupported
+		}
+	}
 	if err == nil {
 		err = dbc.db.CreateCollection(ctx, params)
 	}

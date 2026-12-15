@@ -89,23 +89,39 @@ func (db *database) ListCollections(ctx context.Context, params *backends.ListCo
 	}, nil
 }
 
+// SupportsTimeSeries reports whether the database can create time-series collections.
+func (db *database) SupportsTimeSeries() bool { return true }
+
 // CreateCollection implements backends.Database interface.
 func (db *database) CreateCollection(ctx context.Context, params *backends.CreateCollectionParams) error {
-	created, err := db.r.CollectionCreate(ctx, &metadata.CollectionCreateParams{
+	create := &metadata.CollectionCreateParams{
 		DBName:          db.name,
 		Name:            params.Name,
 		CappedSize:      params.CappedSize,
 		CappedDocuments: params.CappedDocuments,
-	})
+	}
+	if params.TimeSeries != nil {
+		create.TimeSeries = *params.TimeSeries
+	}
+	created, err := db.r.CollectionCreate(ctx, create)
 	if err != nil {
 		return lazyerrors.Error(err)
 	}
-
-	if !created {
-		return backends.NewError(backends.ErrorCodeCollectionAlreadyExists, err)
+	if created {
+		return nil
 	}
 
-	return nil
+	if params.TimeSeries != nil {
+		existing, err := db.r.CollectionGet(ctx, db.name, params.Name)
+		if err != nil {
+			return err
+		}
+		if existing != nil && existing.TimeSeries() && existing.Settings.TimeSeries == *params.TimeSeries {
+			return nil
+		}
+	}
+
+	return backends.NewError(backends.ErrorCodeCollectionAlreadyExists, nil)
 }
 
 // DropCollection implements backends.Database interface.

@@ -16,6 +16,7 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 
@@ -39,15 +40,17 @@ func (h *Handler) MsgCreate(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 		return nil, lazyerrors.Error(err)
 	}
 
+	var ts *backends.TimeSeriesOptions
 	timeseries, _ := document.Get("timeseries")
 	if _, isNull := timeseries.(types.NullType); timeseries != nil && !isNull {
-		if _, err = parseTimeSeriesOptions(timeseries); err != nil {
+		opts, err := parseTimeSeriesOptions(timeseries)
+		if err != nil {
 			return nil, err
 		}
+		ts = &opts
 	}
 
 	unimplementedFields := []string{
-		"timeseries",
 		"expireAfterSeconds",
 		"validator",
 		"validationLevel",
@@ -55,6 +58,16 @@ func (h *Handler) MsgCreate(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 		"viewOn",
 		"pipeline",
 		"collation",
+	}
+	if ts != nil {
+		for _, option := range []string{"validator", "viewOn", "clusteredIndex", "changeStreamPreAndPostImages"} {
+			if document.Has(option) {
+				dbName, _ := document.Get("$db")
+				name, _ := document.Get("create")
+				msg := fmt.Sprintf("%s.%s: 'timeseries' is not allowed with '%s'", dbName, name, option)
+				return nil, timeSeriesError(handlererrors.ErrInvalidOptions, msg)
+			}
+		}
 	}
 	if err = common.Unimplemented(document, unimplementedFields...); err != nil {
 		return nil, err
@@ -82,7 +95,7 @@ func (h *Handler) MsgCreate(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 	}
 
 	params := backends.CreateCollectionParams{
-		Name: collectionName,
+		Name: collectionName, TimeSeries: ts,
 	}
 
 	var capped bool
@@ -113,6 +126,11 @@ func (h *Handler) MsgCreate(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 		}
 	}
 
+	if ts != nil && capped {
+		msg := fmt.Sprintf("%s.%s: 'timeseries' is not allowed with 'capped'", dbName, collectionName)
+		return nil, timeSeriesError(handlererrors.ErrInvalidOptions, msg)
+	}
+
 	db, err := h.b.Database(dbName)
 	if err != nil {
 		if backends.ErrorCodeIs(err, backends.ErrorCodeDatabaseNameIsInvalid) {
@@ -132,6 +150,9 @@ func (h *Handler) MsgCreate(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 				"ok", float64(1),
 			)),
 		)
+
+	case errors.Is(err, backends.ErrTimeSeriesUnsupported):
+		return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrNotImplemented, err.Error(), "create")
 
 	case backends.ErrorCodeIs(err, backends.ErrorCodeCollectionNameIsInvalid):
 		msg := fmt.Sprintf("Invalid collection name: %s", collectionName)

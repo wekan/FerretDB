@@ -6,6 +6,12 @@
 
 ### Added
 
+- **Create and query time-series collections on SQLite.** Report normalized
+  collection options, enforce BSON date and metadata-only update rules,
+  support duplicate measurement IDs, and create the default compound index
+  when a metadata field is configured.
+  by @xet7. Thanks to xet7.
+
 - **Use date, timestamp and binary compound hash prefixes on MySQL and
   MariaDB.** Recheck BSON values after the index read to distinguish values
   that share a generated-column representation.

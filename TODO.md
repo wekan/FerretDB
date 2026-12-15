@@ -82,16 +82,9 @@ newest push, and the platforms each test image publishes from its registry.
   long-running expression and window loops.
 - **Session listing parity:** authorize cross-user `$listLocalSessions`
   through role-based privileges and implement persistent `$listSessions`.
-- **Time-series collections:** SQLite can persist time-series options in its
-  collection catalog. The `create` handler validates the `timeseries`
-  subdocument, and SQLite validates BSON date values on insert. Enable
-  time-series creation and add retention, time-aware
-  storage and indexes. SQLite routes `delete` and `findAndModify` removal
-  through matched measurement record IDs. The update handler enforces
-  metadata-only multi-updates. SQLite creates the default metadata and time
-  compound index when a metadata field is configured. The logical collection
-  reports normalized options through `listCollections`. Add physical bucket
-  namespaces and verify remaining index and query behavior against MongoDB.
+- **Time-series collections:** add automatic retention, time-aware bucket storage,
+  and physical bucket namespaces. Verify remaining index and query behavior
+  against MongoDB and extend support beyond SQLite.
 - **Multi-document transactions:** bind logical sessions to backend
   transactions. Cover commit, abort, isolation, retries and failure recovery
   on the storage backends.

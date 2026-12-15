@@ -656,10 +656,12 @@ The catalog implementation is tested locally with DuckDB and Turso.
 |                                   | `comment`                      |                           | ⚠️     |                                                           |
 | `create`                          |                                |                           | ✅     |                                                           |
 |                                   | `capped`                       |                           | ✅️    |                                                           |
-|                                   | `timeseries`                   |                           | ⚠️     | [Issue](https://github.com/FerretDB/FerretDB/issues/177)  |
-|                                   |                                | `timeField`               | ⚠️     |                                                           |
-|                                   |                                | `metaField`               | ⚠️     |                                                           |
-|                                   |                                | `granularity`             | ⚠️     |                                                           |
+|                                   | `timeseries`                   |                           | ⚠️     | [SQLite support](../time-series.md)                      |
+|                                   |                                | `timeField`               | ⚠️     | SQLite                                                   |
+|                                   |                                | `metaField`               | ⚠️     | SQLite                                                   |
+|                                   |                                | `granularity`             | ⚠️     | SQLite                                                   |
+|                                   |                                | `bucketMaxSpanSeconds`    | ⚠️     | SQLite option metadata                                   |
+|                                   |                                | `bucketRoundingSeconds`   | ⚠️     | SQLite option metadata                                   |
 |                                   | `expireAfterSeconds`           |                           | ⚠️     | [Issue](https://github.com/FerretDB/FerretDB/issues/2415) |
 |                                   | `clusteredIndex`               |                           | ⚠️     |                                                           |
 |                                   | `changeStreamPreAndPostImages` |                           | ⚠️     |                                                           |

@@ -20,6 +20,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/AlekSi/pointer"
 	"github.com/stretchr/testify/assert"
@@ -368,4 +369,60 @@ func TestCreateCappedCommandInvalidSpec(t *testing.T) {
 			require.Nil(t, res)
 		})
 	}
+}
+
+func TestCreateTimeSeriesCollection(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+		t.Skip("time-series creation requires SQLite or MongoDB")
+	}
+	ctx, base := setup.Setup(t)
+	db := base.Database()
+	name := base.Name() + "_measurements"
+	collection := db.Collection(name)
+	t.Cleanup(func() { require.NoError(t, collection.Drop(ctx)) })
+
+	create := func(field string, more ...bson.E) error {
+		opts := append(bson.D{{"timeField", field}, {"metaField", "sensor"}}, more...)
+		return db.RunCommand(ctx, bson.D{{"create", name}, {"timeseries", opts}}).Err()
+	}
+
+	require.NoError(t, create("t"))
+	require.NoError(t, create("t", bson.E{Key: "granularity", Value: "seconds"}))
+	var conflict mongo.CommandError
+	require.ErrorAs(t, create("different"), &conflict)
+	require.EqualValues(t, 48, conflict.Code)
+
+	specs, err := db.ListCollectionSpecifications(ctx, bson.D{{"name", name}})
+	require.NoError(t, err)
+	require.Len(t, specs, 1)
+	require.Equal(t, "timeseries", specs[0].Type)
+	metadata := specs[0].Options.Lookup("timeseries").Document()
+	require.Equal(t, "t", metadata.Lookup("timeField").StringValue())
+	require.Equal(t, "sensor", metadata.Lookup("metaField").StringValue())
+	require.Equal(t, "seconds", metadata.Lookup("granularity").StringValue())
+	require.EqualValues(t, 3600, metadata.Lookup("bucketMaxSpanSeconds").Int32())
+
+	date := time.UnixMilli(-1).UTC()
+	_, err = collection.InsertMany(ctx, []any{
+		bson.D{{"_id", 7}, {"sensor", "a"}, {"t", date}},
+		bson.D{{"_id", 7}, {"sensor", "a"}, {"t", date}},
+	})
+	require.NoError(t, err)
+	_, err = collection.InsertOne(ctx, bson.D{{"sensor", "a"}, {"t", int32(7)}})
+	var writeError mongo.WriteException
+	require.ErrorAs(t, err, &writeError)
+	require.Len(t, writeError.WriteErrors, 1)
+	require.Equal(t, 2, writeError.WriteErrors[0].Code)
+
+	updated, err := collection.UpdateMany(ctx, bson.D{{"sensor", "a"}}, bson.D{{"$set", bson.D{{"sensor", "b"}}}})
+	require.NoError(t, err)
+	require.EqualValues(t, 2, updated.ModifiedCount)
+
+	deleted, err := collection.DeleteOne(ctx, bson.D{{"_id", 7}})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, deleted.DeletedCount)
+	count, err := collection.CountDocuments(ctx, bson.D{{"sensor", "b"}})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, count)
 }

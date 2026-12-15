@@ -39,6 +39,8 @@ database in proxy mode. The guide covers setup and compatibility.
 The [Azure Cosmos DB for MongoDB guide](azure-cosmos-db.md) covers the direct
 connection and the FerretDB wire proxy configuration.
 
+See [time-series collections](time-series.md) for SQLite setup and supported writes.
+
 See [vector search](vector-search.md) for local aggregation and Amazon DocumentDB proxy setup.
 
 See our [public roadmap](https://github.com/orgs/FerretDB/projects/2/views/1),

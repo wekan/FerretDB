@@ -24,6 +24,9 @@ import (
 
 //go:generate ../../bin/stringer -linecomment -type ErrorCode
 
+// ErrTimeSeriesUnsupported indicates that a backend cannot create time-series collections.
+var ErrTimeSeriesUnsupported = errors.New("time-series collections are unsupported by this backend")
+
 // ErrorCode represent a backend error code.
 type ErrorCode int
 

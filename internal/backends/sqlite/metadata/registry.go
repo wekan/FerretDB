@@ -618,25 +618,30 @@ func (r *Registry) collectionCreate(ctx context.Context, params *CollectionCreat
 	// server so its web port never stayed open. IF NOT EXISTS re-adopts the orphan
 	// (same collection, same deterministic table) and the metadata INSERT below
 	// re-registers it, so startup self-heals instead of crashing.
-	q := fmt.Sprintf("CREATE TABLE IF NOT EXISTS %q (", tableName)
-
 	timeSeries := params.TimeSeries != (backends.TimeSeriesOptions{})
+	createTable := "CREATE TABLE "
+	if !timeSeries {
+		createTable += "IF NOT EXISTS "
+	}
+	createTable += journalIdentifier(tableName) + " ("
 	if params.Capped() || timeSeries {
-		q += fmt.Sprintf("%s INTEGER PRIMARY KEY, ", RecordIDColumn)
+		createTable += fmt.Sprintf("%s INTEGER PRIMARY KEY, ", RecordIDColumn)
 	}
 
 	// SQLite JSONB (storage.go). A STRICT BLOB column refuses text, so nothing
 	// can write the old form into it.
-	q += fmt.Sprintf("%s BLOB NOT NULL) STRICT", DefaultColumn)
+	createTable += fmt.Sprintf("%s BLOB NOT NULL) STRICT", DefaultColumn)
 
-	if _, err = db.ExecContext(ctx, q); err != nil {
-		return false, lazyerrors.Error(err)
-	}
+	storage := StorageJSONB
+	if !timeSeries {
+		if _, err = db.ExecContext(ctx, createTable); err != nil {
+			return false, lazyerrors.Error(err)
+		}
 
-	// An adopted orphan keeps the form its column has.
-	storage, err := tableStorage(ctx, db, tableName)
-	if err != nil {
-		return false, lazyerrors.Error(err)
+		// An adopted orphan keeps the form its column has.
+		if storage, err = tableStorage(ctx, db, tableName); err != nil {
+			return false, lazyerrors.Error(err)
+		}
 	}
 
 	var initialIndexes []IndexInfo
@@ -661,8 +666,13 @@ func (r *Registry) collectionCreate(ctx context.Context, params *CollectionCreat
 		IndexFormat:     CurrentIndexFormat,
 		Storage:         storage,
 	}
-	q = fmt.Sprintf("INSERT INTO %q (name, table_name, settings) VALUES (?, ?, ?)", metadataTableName)
+	q := fmt.Sprintf("INSERT INTO %q (name, table_name, settings) VALUES (?, ?, ?)", metadataTableName)
 	if err = db.InTransaction(ctx, func(tx *fsql.Tx) error {
+		if timeSeries {
+			if _, err := tx.ExecContext(ctx, createTable); err != nil {
+				return err
+			}
+		}
 		id, err := takeCollectionJournal(ctx, tx, collectionName)
 		if err != nil {
 			return err
