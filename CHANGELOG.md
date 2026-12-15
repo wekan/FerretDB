@@ -6,6 +6,10 @@
 
 ### New Features 🎉
 
+- **Describe array changes in collection change streams.** Report indexed
+  edits, appends, prefix truncations and ambiguous paths in update events.
+  by @xet7. Thanks to xet7.
+
 - **Split oversized change-stream events.** Use `$changeStreamSplitLargeEvent`
   to deliver top-level fields in numbered fragments with resume tokens.
   by @xet7. Thanks to xet7.

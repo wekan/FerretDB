@@ -238,7 +238,20 @@ that changes the fragment layout during a reconnect returns
 post-image. An individual top-level field that exceeds the fragment budget
 returns `BSONObjectTooLarge`. See the [MongoDB split event reference](https://www.mongodb.com/docs/manual/reference/operator/aggregation/changestreamsplitlargeevent/).
 
+For update events, FerretDB compares the recorded before and after documents.
+Array element edits and appends to a populated array use indexed paths in
+`updatedFields`. If a shorter array retains its original prefix,
+`truncatedArrays` reports its new length. If removal shifts the remaining
+elements, `updatedFields` carries the resulting array. A modifier and a
+pipeline update that produce the same images can have different update
+descriptions on MongoDB. FerretDB currently derives both descriptions from
+the images.
+
+Use `showExpandedEvents: true` to include `disambiguatedPaths` when a field name
+contains a dot or a nested field name looks like an array index. The path
+components distinguish numeric array indexes from string field names.
+See the [MongoDB update event reference](https://www.mongodb.com/docs/manual/reference/change-events/update/).
+
 Live Meteor reconnects, watches opened before collection creation, database
-and deployment watches, and DDL events remain pending. Update descriptions
-currently report changed arrays as whole values. See the [compatibility backlog](https://github.com/wekan/FerretDB/blob/main-v1/TODO.md#mongodb-compatibility)
+and deployment watches, and DDL events remain pending. See the [compatibility backlog](https://github.com/wekan/FerretDB/blob/main-v1/TODO.md#mongodb-compatibility)
 and [MongoDB change stream documentation](https://www.mongodb.com/docs/manual/changestreams/).

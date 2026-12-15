@@ -234,3 +234,66 @@ func TestAggregateChangeStreamSplitLargeEvent(t *testing.T) {
 	require.NotContains(t, ordinary, "splitEvent")
 	require.Equal(t, "next", ordinary["documentKey"].(bson.M)["_id"])
 }
+
+func TestAggregateChangeStreamUpdateDescription(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("change stream update descriptions require a supported change journal or MongoDB")
+	}
+
+	env := setup.SetupWithOpts(t, nil)
+	ctx, cancel := context.WithTimeout(env.Ctx, 20*time.Second)
+	defer cancel()
+
+	items := env.Collection
+	filter := bson.M{"_id": "item"}
+	_, err := items.InsertOne(ctx, bson.M{
+		"_id": "item", "scores": bson.A{},
+		"rows":    bson.A{bson.M{"0": "old"}},
+		"padding": strings.Repeat("x", 1024),
+	})
+	require.NoError(t, err)
+
+	stream, err := items.Watch(ctx, mongo.Pipeline{}, options.ChangeStream().SetShowExpandedEvents(true))
+	require.NoError(t, err)
+	defer stream.Close(ctx)
+	update := func(spec any) bson.M {
+		t.Helper()
+		_, err := items.UpdateOne(ctx, filter, spec)
+		require.NoError(t, err)
+		require.True(t, stream.Next(ctx), "%v", stream.Err())
+		var event bson.M
+		require.NoError(t, stream.Decode(&event))
+		require.Equal(t, "update", event["operationType"])
+		return event["updateDescription"].(bson.M)
+	}
+
+	initial := update(bson.M{"$push": bson.M{"scores": int32(7)}})
+	require.Equal(t, bson.M{"scores": bson.A{int32(7)}}, initial["updatedFields"])
+	appended := update(bson.M{"$push": bson.M{"scores": int32(8)}})
+	require.Equal(t, bson.M{"scores.1": int32(8)}, appended["updatedFields"])
+
+	indexed := update(bson.M{"$set": bson.M{"rows.0.0": "new"}})
+	require.Equal(t, bson.M{"rows.0.0": "new"}, indexed["updatedFields"])
+	require.Equal(t, bson.M{"rows.0.0": bson.A{"rows", int32(0), "0"}}, indexed["disambiguatedPaths"])
+
+	update(bson.M{"$push": bson.M{"scores": int32(9)}})
+	shifted := update(bson.M{"$pull": bson.M{"scores": int32(7)}})
+	require.Equal(t, bson.M{"scores": bson.A{int32(8), int32(9)}}, shifted["updatedFields"])
+	require.Empty(t, shifted["truncatedArrays"])
+
+	prefix := bson.A{int32(8), int32(9)}
+	for i := int32(10); i < 28; i++ {
+		prefix = append(prefix, i)
+	}
+	appendedValues := append(append(bson.A(nil), prefix[2:]...), int32(28))
+	update(bson.M{"$push": bson.M{"scores": bson.M{"$each": appendedValues}}})
+
+	var truncate any = bson.M{"$pop": bson.M{"scores": int32(1)}}
+	if setup.IsMongoDB(t) {
+		truncate = mongo.Pipeline{bson.D{{"$set", bson.M{"scores": prefix}}}}
+	}
+	shortened := update(truncate)
+	require.Empty(t, shortened["updatedFields"])
+	require.Equal(t, bson.A{bson.M{"field": "scores", "newSize": int32(len(prefix))}}, shortened["truncatedArrays"])
+}

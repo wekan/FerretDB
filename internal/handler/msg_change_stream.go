@@ -37,12 +37,13 @@ import (
 )
 
 type changeStreamOptions struct {
-	fullDocument     string
-	beforeChange     string
-	resumeToken      *types.Document
-	startAt          *types.Timestamp
-	pipeline         []aggregations.Stage
-	splitLargeEvents bool
+	fullDocument       string
+	beforeChange       string
+	resumeToken        *types.Document
+	startAt            *types.Timestamp
+	pipeline           []aggregations.Stage
+	splitLargeEvents   bool
+	showExpandedEvents bool
 }
 
 type changeStreamCursor struct {
@@ -96,7 +97,9 @@ func parseChangeStream(pipeline []any) (changeStreamOptions, error) {
 			var ts types.Timestamp
 			ts, err = common.GetRequiredParam[types.Timestamp](spec, key)
 			opts.startAt = &ts
-		case "allChangesForCluster", "showExpandedEvents":
+		case "showExpandedEvents":
+			opts.showExpandedEvents, err = common.GetRequiredParam[bool](spec, key)
+		case "allChangesForCluster":
 			return opts, changeStreamError(handlererrors.ErrNotImplemented, fmt.Sprintf("Unsupported $changeStream option %q", key))
 		default:
 			return opts, changeStreamError(handlererrors.ErrBadValue, fmt.Sprintf("Unknown $changeStream option %q", key))
@@ -407,12 +410,7 @@ func (c *changeStreamCursor) event(ctx context.Context, record backends.ChangeRe
 	case "insert", "replace":
 		event.Set("fullDocument", record.After)
 	case "update":
-		updated := types.MakeDocument(0)
-		removed := types.MakeArray(0)
-		changeDelta("", record.Before, record.After, updated, removed)
-		event.Set("updateDescription", must.NotFail(types.NewDocument(
-			"updatedFields", updated, "removedFields", removed, "truncatedArrays", types.MakeArray(0),
-		)))
+		event.Set("updateDescription", describeChangeUpdate(record.Before, record.After, c.options.showExpandedEvents))
 		switch c.options.fullDocument {
 		case "whenAvailable", "required":
 			event.Set("fullDocument", record.After)
@@ -478,29 +476,6 @@ func (c *changeStreamCursor) lookupDocument(ctx context.Context, id any) (*types
 		}
 		if match {
 			return doc, nil
-		}
-	}
-}
-
-func changeDelta(prefix string, before, after, updated *types.Document, removed *types.Array) {
-	for _, key := range after.Keys() {
-		value, _ := after.Get(key)
-		previous, _ := before.Get(key)
-		if previous != nil && types.Identical(value, previous) {
-			continue
-		}
-		path := prefix + key
-		oldDoc, oldIsDoc := previous.(*types.Document)
-		newDoc, newIsDoc := value.(*types.Document)
-		if oldIsDoc && newIsDoc {
-			changeDelta(path+".", oldDoc, newDoc, updated, removed)
-		} else {
-			updated.Set(path, value)
-		}
-	}
-	for _, key := range before.Keys() {
-		if !after.Has(key) {
-			removed.Append(prefix + key)
 		}
 	}
 }
