@@ -23,7 +23,9 @@ newest push, and the platforms each test image publishes from its registry.
   Modifier `$set` retains whole-object and whole-array assignments. Array
   removal modifiers retain their whole-array changes and `$rename` retains
   its complete destination value. Positional, sorted, and truncating
-  `$push` operations retain their whole-array changes. Extend update operation
+  `$push` operations retain their whole-array changes. `$addToSet` reports
+  appended element paths even when the existing array was empty. `$unset`
+  keeps array positions and reports the null assignment. Extend update operation
   provenance to the remaining modifiers. Pipeline updates use the supported
   aggregation expressions and image-derived deltas. Command-level `let` and
   per-update `c` are supported. Complete expression and change event parity

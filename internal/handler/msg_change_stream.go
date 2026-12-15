@@ -561,7 +561,7 @@ func (c *changeStreamCursor) addDocumentChangeFields(ctx context.Context, event 
 	case "insert", "replace":
 		event.Set("fullDocument", record.After)
 	case "update":
-		event.Set("updateDescription", describeChangeUpdate(record.Before, record.After, c.options.showExpandedEvents, record.AssignedFields))
+		event.Set("updateDescription", describeChangeUpdate(record.Before, record.After, c.options.showExpandedEvents, record.UpdatePaths))
 		switch c.options.fullDocument {
 		case "whenAvailable", "required":
 			event.Set("fullDocument", record.After)

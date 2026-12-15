@@ -20,6 +20,7 @@ import (
 	"sort"
 	"strconv"
 
+	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -190,7 +191,7 @@ func checkUnsuitableValueInArray(command string, array *types.Array, fullPath, p
 // If the document was changed it returns true.
 //
 // It supports the $each modifier together with the $position, $sort and $slice modifiers.
-func processPushArrayUpdateExpression(command string, doc *types.Document, key string, pushVal any, assignedFields *[]string) (bool, error) {
+func processPushArrayUpdateExpression(command string, doc *types.Document, key string, pushVal any, paths *backends.UpdateJournalPaths) (bool, error) {
 	var (
 		each *types.Array
 
@@ -346,8 +347,8 @@ func processPushArrayUpdateExpression(command string, doc *types.Document, key s
 		}
 	}
 
-	if changed && assignedFields != nil && (positioned || hasSort || result.Len() < len(combined)) {
-		*assignedFields = append(*assignedFields, key)
+	if changed && paths != nil && (positioned || hasSort || result.Len() < len(combined)) {
+		paths.Assigned = append(paths.Assigned, key)
 	}
 
 	return changed, nil
@@ -533,7 +534,7 @@ func slicePushArray(command string, arr *types.Array, sliceVal any) (*types.Arra
 
 // processAddToSetArrayUpdateExpression changes document according to $addToSet array update operator.
 // If the document was changed it returns true.
-func processAddToSetArrayUpdateExpression(command string, doc *types.Document, key string, setVal any) (bool, error) {
+func processAddToSetArrayUpdateExpression(command string, doc *types.Document, key string, setVal any, paths *backends.UpdateJournalPaths) (bool, error) {
 	var each *types.Array
 
 	if addToSetDoc, ok := setVal.(*types.Document); ok {
@@ -560,7 +561,8 @@ func processAddToSetArrayUpdateExpression(command string, doc *types.Document, k
 	}
 
 	// If the path does not exist, create a new array and set it.
-	if !doc.HasByPath(path) {
+	created := !doc.HasByPath(path)
+	if created {
 		if err = doc.SetByPath(path, types.MakeArray(1)); err != nil {
 			return false, NewUpdateError(
 				handlererrors.ErrUnsuitableValueType,
@@ -592,7 +594,8 @@ func processAddToSetArrayUpdateExpression(command string, doc *types.Document, k
 		each.Append(setVal)
 	}
 
-	var changed bool
+	empty := array.Len() == 0
+	changed := created
 
 	for i := range each.Len() {
 		elem := must.NotFail(each.Get(i))
@@ -610,6 +613,9 @@ func processAddToSetArrayUpdateExpression(command string, doc *types.Document, k
 		return false, lazyerrors.Error(err)
 	}
 
+	if changed && !created && empty && paths != nil {
+		paths.Indexed = append(paths.Indexed, key)
+	}
 	return changed, nil
 }
 

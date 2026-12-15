@@ -13,6 +13,12 @@
 
 ### New Features 🎉
 
+- **Preserve array positions in updates and change streams.** A positional
+  `$unset` writes null to the array slot. `$addToSet` reports newly added
+  elements by index when the target array already exists, including when it
+  was empty, and reports the whole array when it creates the field.
+  by @xet7. Thanks to xet7.
+
 - **Return operation times from local change stream cursors.** SQLite and
   PostgreSQL report the latest consumed journal timestamp in aggregate and
   `getMore` replies, even when the pipeline filters out that event. A

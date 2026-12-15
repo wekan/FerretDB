@@ -89,18 +89,33 @@ type ChangeBatch struct {
 
 // ChangeRecord holds the images committed by one mutation.
 type ChangeRecord struct {
-	Sequence       int64
-	WallTime       time.Time
-	Operation      string
-	Collection     string
-	Before, After  *types.Document
-	AssignedFields []string
+	Sequence      int64
+	WallTime      time.Time
+	Operation     string
+	Collection    string
+	Before, After *types.Document
+	UpdatePaths   UpdateJournalPaths
 }
 
-// AssignmentsJournalOperation encodes update paths in the operation field so
-// older journals can retain their existing table layout and event images.
-func AssignmentsJournalOperation(fields []string) (string, error) {
-	data, err := json.Marshal(fields)
+// UpdateJournalPaths preserves modifier intent that cannot be inferred from images.
+type UpdateJournalPaths struct {
+	Assigned []string `json:"assigned,omitempty"` // Complete values written by a modifier.
+	Indexed  []string `json:"indexed,omitempty"`  // Arrays whose added elements use indexed paths.
+}
+
+// Empty reports whether image comparison needs any modifier-specific overrides.
+func (p UpdateJournalPaths) Empty() bool {
+	return len(p.Assigned) == 0 && len(p.Indexed) == 0
+}
+
+// JournalOperation encodes update paths without changing the journal schema.
+func (p UpdateJournalPaths) JournalOperation() (string, error) {
+	var payload any = p
+	if len(p.Indexed) == 0 {
+		// Keep the original payload format for updates that only assign values.
+		payload = p.Assigned
+	}
+	data, err := json.Marshal(payload)
 	return "update:" + string(data), err
 }
 
@@ -108,7 +123,10 @@ func AssignmentsJournalOperation(fields []string) (string, error) {
 func (r *ChangeRecord) DecodeJournalOperation(operation string) error {
 	if paths, ok := strings.CutPrefix(operation, "update:"); ok {
 		r.Operation = "update"
-		return json.Unmarshal([]byte(paths), &r.AssignedFields)
+		if strings.HasPrefix(paths, "{") {
+			return json.Unmarshal([]byte(paths), &r.UpdatePaths)
+		}
+		return json.Unmarshal([]byte(paths), &r.UpdatePaths.Assigned)
 	}
 	r.Operation = operation
 	return nil

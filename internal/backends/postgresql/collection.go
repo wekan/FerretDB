@@ -280,8 +280,8 @@ func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllPa
 			res.Updated += int32(tag.RowsAffected())
 		}
 
-		if len(params.AssignedFields) != 0 && res.Updated != 0 && !params.Replacement && !c.r.YugabyteDB() {
-			return meta.MarkJournalAssignments(ctx, tx, c.dbName, params.AssignedFields, res.Updated)
+		if !params.UpdatePaths.Empty() && res.Updated != 0 && !params.Replacement && !c.r.YugabyteDB() {
+			return meta.MarkJournalUpdate(ctx, tx, c.dbName, params.UpdatePaths, res.Updated)
 		}
 		return nil
 	})

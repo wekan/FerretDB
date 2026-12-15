@@ -314,10 +314,10 @@ func changeReadError(err error) error {
 	return err
 }
 
-// MarkJournalAssignments records the modifier paths on events inserted by this
+// MarkJournalUpdate records the modifier paths on events inserted by this
 // transaction. Source-table locks keep the active journals stable during the update.
-func (c *Collection) MarkJournalAssignments(ctx context.Context, tx pgx.Tx, dbName string, fields []string, count int32) error {
-	operation, err := backends.AssignmentsJournalOperation(fields)
+func (c *Collection) MarkJournalUpdate(ctx context.Context, tx pgx.Tx, dbName string, paths backends.UpdateJournalPaths, count int32) error {
+	operation, err := paths.JournalOperation()
 	if err != nil {
 		return err
 	}

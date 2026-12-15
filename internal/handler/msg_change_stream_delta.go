@@ -19,24 +19,25 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/must"
 )
 
 type changeUpdateDelta struct {
-	updated        *types.Document
-	removed        *types.Array
-	truncated      *types.Array
-	disambiguated  *types.Document
-	assignedFields []string
+	updated       *types.Document
+	removed       *types.Array
+	truncated     *types.Array
+	disambiguated *types.Document
+	paths         backends.UpdateJournalPaths
 }
 
-func describeChangeUpdate(before, after *types.Document, expanded bool, assignedFields []string) *types.Document {
+func describeChangeUpdate(before, after *types.Document, expanded bool, paths backends.UpdateJournalPaths) *types.Document {
 	delta := changeUpdateDelta{
-		assignedFields: assignedFields,
-		updated:        types.MakeDocument(0),
-		removed:        types.MakeArray(0),
-		truncated:      types.MakeArray(0),
+		paths:     paths,
+		updated:   types.MakeDocument(0),
+		removed:   types.MakeArray(0),
+		truncated: types.MakeArray(0),
 	}
 	if expanded {
 		delta.disambiguated = types.MakeDocument(0)
@@ -69,7 +70,7 @@ func (d *changeUpdateDelta) diffValue(path []any, before, after any) {
 	if before != nil && types.Identical(before, after) {
 		return
 	}
-	if len(d.assignedFields) != 0 && slices.Contains(d.assignedFields, assignmentPath(path)) {
+	if len(d.paths.Assigned) != 0 && slices.Contains(d.paths.Assigned, assignmentPath(path)) {
 		d.updated.Set(d.renderPath(path), after)
 		return
 	}
@@ -88,8 +89,8 @@ func (d *changeUpdateDelta) diffValue(path []any, before, after any) {
 }
 
 func (d *changeUpdateDelta) diffArray(path []any, before, after *types.Array) bool {
-	// An empty array becoming populated is best represented as a new value.
-	if before.Len() == 0 {
+	// Most updates publish a new array value when populating an empty array.
+	if before.Len() == 0 && !slices.Contains(d.paths.Indexed, assignmentPath(path)) {
 		return false
 	}
 	if after.Len() < before.Len() {

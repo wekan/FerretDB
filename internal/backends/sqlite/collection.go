@@ -285,9 +285,9 @@ func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllPa
 		switch {
 		case params.Replacement:
 			operation = "replace"
-		case len(params.AssignedFields) != 0:
+		case !params.UpdatePaths.Empty():
 			var err error
-			operation, err = backends.AssignmentsJournalOperation(params.AssignedFields)
+			operation, err = params.UpdatePaths.JournalOperation()
 			if err != nil {
 				return err
 			}

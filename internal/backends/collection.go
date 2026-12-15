@@ -252,9 +252,9 @@ func (cc *collectionContract) InsertAll(ctx context.Context, params *InsertAllPa
 
 // UpdateAllParams represents the parameters of Collection.Update method.
 type UpdateAllParams struct {
-	Docs           []*types.Document
-	Replacement    bool
-	AssignedFields []string // Paths assigned as complete values by the update modifier.
+	Docs        []*types.Document
+	Replacement bool
+	UpdatePaths UpdateJournalPaths // Modifier intent for change stream deltas.
 }
 
 // UpdateAllResult represents the results of Collection.Update method.

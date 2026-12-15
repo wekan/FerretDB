@@ -620,7 +620,6 @@ func TestUpdateFieldCompatUnset(t *testing.T) {
 		},
 		"DotArrayField": {
 			update: bson.D{{"$unset", bson.D{{"v.array.0", ""}}}},
-			skip:   "https://github.com/FerretDB/FerretDB/issues/1242",
 		},
 		"DotNotationArrNonExistentPath": {
 			update:     bson.D{{"$unset", bson.D{{"non.0.existent", int32(1)}}}},

@@ -349,7 +349,7 @@ func TestAggregateChangeStreamUpdateDescription(t *testing.T) {
 	items := env.Collection
 	filter := bson.M{"_id": "item"}
 	_, err := items.InsertOne(ctx, bson.M{
-		"_id": "item", "scores": bson.A{},
+		"_id": "item", "scores": bson.A{}, "tags": bson.A{}, "slots": bson.A{"first", "second"},
 		"rows":    bson.A{bson.M{"0": "old"}},
 		"padding": strings.Repeat("x", 1024),
 	})
@@ -368,6 +368,23 @@ func TestAggregateChangeStreamUpdateDescription(t *testing.T) {
 		require.Equal(t, "update", event["operationType"])
 		return event["updateDescription"].(bson.M)
 	}
+
+	added := update(bson.M{"$addToSet": bson.M{"tags": bson.M{"$each": bson.A{"one", "one", "two"}}}})
+	require.Equal(t, bson.M{"tags.0": "one", "tags.1": "two"}, added["updatedFields"])
+	require.Empty(t, added["truncatedArrays"])
+
+	created := update(bson.M{"$addToSet": bson.M{"newTags": "one"}})
+	require.Equal(t, bson.M{"newTags": bson.A{"one"}}, created["updatedFields"])
+	empty := update(bson.M{"$addToSet": bson.M{"emptyTags": bson.M{"$each": bson.A{}}}})
+	require.Equal(t, bson.M{"emptyTags": bson.A{}}, empty["updatedFields"])
+
+	unset := update(bson.M{"$unset": bson.M{"slots.0": ""}})
+	require.Equal(t, bson.M{"slots.0": nil}, unset["updatedFields"])
+	require.Empty(t, unset["removedFields"])
+	require.Empty(t, unset["truncatedArrays"])
+	var stored struct{ Slots bson.A }
+	require.NoError(t, items.FindOne(ctx, filter).Decode(&stored))
+	require.Equal(t, bson.A{nil, "second"}, stored.Slots)
 
 	initial := update(bson.M{"$push": bson.M{"scores": int32(7)}})
 	require.Equal(t, bson.M{"scores": bson.A{int32(7)}}, initial["updatedFields"])

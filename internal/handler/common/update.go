@@ -81,7 +81,7 @@ func UpdateDocument(ctx context.Context, c backends.Collection, cmd string, iter
 			}
 		}
 
-		var assignedFields []string
+		var updatePaths backends.UpdateJournalPaths
 		replacement := param.Pipeline == nil && !param.HasUpdateOperators
 		switch {
 		case param.Pipeline != nil:
@@ -103,9 +103,9 @@ func UpdateDocument(ctx context.Context, c backends.Collection, cmd string, iter
 			}
 
 			if err == nil {
-				modified, err = processUpdateOperator(cmd, doc, update, upsert, &assignedFields)
+				modified, err = processUpdateOperator(cmd, doc, update, upsert, &updatePaths)
 				if err == nil && modified && !upsert {
-					assignedFields = append(assignedFields, wholeValueUpdatePaths(update)...)
+					updatePaths.Assigned = append(updatePaths.Assigned, wholeValueUpdatePaths(update)...)
 				}
 			}
 		}
@@ -139,7 +139,7 @@ func UpdateDocument(ctx context.Context, c backends.Collection, cmd string, iter
 			// upsert happens only once, no need to iterate further
 			return result, nil
 		} else if modified {
-			_, err := c.UpdateAll(ctx, &backends.UpdateAllParams{Docs: []*types.Document{doc}, Replacement: replacement, AssignedFields: assignedFields})
+			_, err := c.UpdateAll(ctx, &backends.UpdateAllParams{Docs: []*types.Document{doc}, Replacement: replacement, UpdatePaths: updatePaths})
 			if err != nil {
 				return nil, lazyerrors.Error(err)
 			}
@@ -312,7 +312,7 @@ func processReplacementDoc(command string, doc, update *types.Document) (bool, e
 // Returns true if the document is changed.
 // Returns CommandError if the command is findAndModify, otherwise returns WriteError.
 // TODO https://github.com/FerretDB/FerretDB/issues/3044
-func processUpdateOperator(command string, doc, update *types.Document, upsert bool, assignedFields *[]string) (bool, error) {
+func processUpdateOperator(command string, doc, update *types.Document, upsert bool, paths *backends.UpdateJournalPaths) (bool, error) {
 	var docUpdated bool
 	var err error
 
@@ -355,10 +355,21 @@ func processUpdateOperator(command string, doc, update *types.Document, upsert b
 				panic(err)
 			}
 
-			if doc.HasByPath(path) {
-				doc.RemoveByPath(path)
-				updated = true
+			if !doc.HasByPath(path) {
+				continue
 			}
+			if path.Len() > 1 {
+				parent, _ := doc.GetByPath(path.TrimSuffix())
+				if _, array := parent.(*types.Array); array {
+					if err := doc.SetByPath(path, types.Null); err != nil {
+						return false, err
+					}
+					docUpdated = true
+					continue
+				}
+			}
+			doc.RemoveByPath(path)
+			updated = true
 
 		case "$inc":
 			updated, err = processIncFieldExpression(command, doc, key, value)
@@ -396,13 +407,13 @@ func processUpdateOperator(command string, doc, update *types.Document, upsert b
 			}
 
 		case "$push":
-			updated, err = processPushArrayUpdateExpression(command, doc, key, value, assignedFields)
+			updated, err = processPushArrayUpdateExpression(command, doc, key, value, paths)
 			if err != nil {
 				return false, err
 			}
 
 		case "$addToSet":
-			updated, err = processAddToSetArrayUpdateExpression(command, doc, key, value)
+			updated, err = processAddToSetArrayUpdateExpression(command, doc, key, value, paths)
 			if err != nil {
 				return false, err
 			}
