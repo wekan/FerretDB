@@ -258,15 +258,15 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 	}
 
 	var supplied []*types.Document
-	var stageStats []aggregateStageStats
+	var stageStats []aggregations.StageExecutionStats
 	if explainExecution {
-		stageStats = make([]aggregateStageStats, len(aggregationStages))
+		stageStats = make([]aggregations.StageExecutionStats, len(aggregationStages))
 	}
 	if documentsExpr != nil {
 		sourceStart := time.Now()
 		supplied, err = stages.EvaluateDocuments(documentsExpr, vars)
 		if len(stageStats) != 0 {
-			stageStats[0].elapsed = time.Since(sourceStart)
+			stageStats[0].Elapsed = time.Since(sourceStart)
 		}
 		if err != nil {
 			return nil, err
@@ -306,7 +306,7 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 			sourceStart := time.Now()
 			supplied, err = h.currentOpDocuments(connCtx, must.NotFail(d.Get("$currentOp")))
 			if len(stageStats) > 0 {
-				stageStats[0].elapsed += time.Since(sourceStart)
+				stageStats[0].Elapsed += time.Since(sourceStart)
 			}
 			if err != nil {
 				return nil, err
@@ -331,7 +331,7 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 			sourceStart := time.Now()
 			supplied, err = h.listLocalSessionDocuments(connCtx, spec)
 			if len(stageStats) > 0 {
-				stageStats[0].elapsed += time.Since(sourceStart)
+				stageStats[0].Elapsed += time.Since(sourceStart)
 			}
 			if err != nil {
 				return nil, err
@@ -455,7 +455,7 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 		sourceStart := time.Now()
 		records, err := h.indexStatsDocuments(ctx, c)
 		if len(stageStats) > 0 {
-			stageStats[0].elapsed += time.Since(sourceStart)
+			stageStats[0].Elapsed += time.Since(sourceStart)
 		}
 		if err != nil {
 			closer.Close()
@@ -469,7 +469,7 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 		sourceStart := time.Now()
 		records, err := listSearchIndexes(ctx, db, cName, listSpec)
 		if len(stageStats) > 0 {
-			stageStats[0].elapsed += time.Since(sourceStart)
+			stageStats[0].Elapsed += time.Since(sourceStart)
 		}
 		if err != nil {
 			closer.Close()
@@ -650,14 +650,7 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 		}
 		summary := explainExecutionSummary(returned, start)
 		if len(stageStats) != 0 {
-			report := types.MakeArray(len(stageStats))
-			for i, stats := range stageStats {
-				spec := must.NotFail(pipeline.Get(i)).(*types.Document).DeepCopy()
-				spec.Set("nReturned", stats.returned)
-				spec.Set("executionTimeMillisEstimate", stats.elapsed.Milliseconds())
-				report.Append(spec)
-			}
-			summary.Set("stages", report)
+			summary.Set("stages", aggregateStageReport(pipeline, stageStats))
 		}
 		return documentOpMsg(summary)
 	}
@@ -718,57 +711,32 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 // processMeasuredAggregatePipeline measures compiled stages after source selection
 // and binding, so backend vector search and stage-specific binding still see
 // the original stage types.
-func processMeasuredAggregatePipeline(ctx context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser, pipeline []aggregations.Stage, stats []aggregateStageStats) (types.DocumentsIterator, error) {
-	if len(stats) != 0 {
-		if len(stats) == len(pipeline)+1 {
-			// A source stage such as $documents or $indexStats supplied the input.
-			iter = &measuredAggregateIterator{DocumentsIterator: iter, stats: &stats[0]}
-			stats = stats[1:]
+func processMeasuredAggregatePipeline(ctx context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser, pipeline []aggregations.Stage, stats []aggregations.StageExecutionStats) (types.DocumentsIterator, error) {
+	if len(stats) == len(pipeline)+1 {
+		// A source stage such as $documents or $indexStats supplied the input.
+		iter = stats[0].MeasureOutput(iter)
+		stats = stats[1:]
+	}
+	return aggregations.ProcessPipelineWithStats(ctx, iter, closer, pipeline, stats)
+}
+
+// aggregateStageReport combines submitted stage specifications with measurements.
+func aggregateStageReport(pipeline *types.Array, stats []aggregations.StageExecutionStats) *types.Array {
+	report := types.MakeArray(len(stats))
+	for i, stat := range stats {
+		spec := must.NotFail(pipeline.Get(i)).(*types.Document).DeepCopy()
+		if stat.FacetBranches != nil {
+			branches := must.NotFail(spec.Get("$facet")).(*types.Document)
+			for _, name := range branches.Keys() {
+				branch := must.NotFail(branches.Get(name)).(*types.Array)
+				branches.Set(name, aggregateStageReport(branch, stat.FacetBranches[name]))
+			}
 		}
-		must.BeTrue(len(stats) == len(pipeline))
-		measured := make([]aggregations.Stage, len(pipeline))
-		for i, stage := range pipeline {
-			measured[i] = &measuredAggregateStage{Stage: stage, stats: &stats[i]}
-		}
-		pipeline = measured
+		spec.Set("nReturned", stat.Returned)
+		spec.Set("executionTimeMillisEstimate", stat.Elapsed.Milliseconds())
+		report.Append(spec)
 	}
-	return aggregations.ProcessPipeline(ctx, iter, closer, pipeline)
-}
-
-// aggregateStageStats measures output rows and time spent producing them.
-type aggregateStageStats struct {
-	returned int64
-	elapsed  time.Duration
-}
-
-type measuredAggregateStage struct {
-	aggregations.Stage
-	stats *aggregateStageStats
-}
-
-func (s *measuredAggregateStage) Process(ctx context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser) (types.DocumentsIterator, error) {
-	start := time.Now()
-	next, err := s.Stage.Process(ctx, iter, closer)
-	s.stats.elapsed += time.Since(start)
-	if err != nil {
-		return nil, err
-	}
-	return &measuredAggregateIterator{DocumentsIterator: next, stats: s.stats}, nil
-}
-
-type measuredAggregateIterator struct {
-	types.DocumentsIterator
-	stats *aggregateStageStats
-}
-
-func (i *measuredAggregateIterator) Next() (struct{}, *types.Document, error) {
-	start := time.Now()
-	key, doc, err := i.DocumentsIterator.Next()
-	i.stats.elapsed += time.Since(start)
-	if err == nil {
-		i.stats.returned++
-	}
-	return key, doc, err
+	return report
 }
 
 func aggregateBatchSize(document *types.Document) (int64, error) {
@@ -809,7 +777,7 @@ type stagesDocumentsParams struct {
 	// countAll: the pipeline only counts the whole collection (count_all.go).
 	countAll bool
 	initial  types.DocumentsIterator
-	stats    []aggregateStageStats
+	stats    []aggregations.StageExecutionStats
 }
 
 // processStagesDocuments retrieves the documents from the database and then processes them through the stages.
@@ -852,7 +820,7 @@ type stagesStatsParams struct {
 	cName      string
 	statistics map[stages.Statistic]struct{}
 	stages     []aggregations.Stage
-	stats      []aggregateStageStats
+	stats      []aggregations.StageExecutionStats
 }
 
 // processStagesStats retrieves the statistics from the database and then processes them through the stages.
@@ -967,7 +935,7 @@ func processStagesStats(ctx context.Context, closer *iterator.MultiCloser, p *st
 	}
 
 	if len(p.stats) > 0 {
-		p.stats[0].elapsed += time.Since(sourceStart)
+		p.stats[0].Elapsed += time.Since(sourceStart)
 	}
 
 	// Process the retrieved statistics through the stages.

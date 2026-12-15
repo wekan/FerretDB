@@ -17,9 +17,11 @@ package aggregations
 
 import (
 	"context"
+	"time"
 
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
+	"github.com/FerretDB/FerretDB/internal/util/must"
 )
 
 // Stage is a common interface for all aggregation stages.
@@ -30,16 +32,66 @@ type Stage interface {
 
 // ProcessPipeline runs the stages with cancellation checks at every iterator boundary.
 func ProcessPipeline(ctx context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser, stages []Stage) (types.DocumentsIterator, error) {
+	return ProcessPipelineWithStats(ctx, iter, closer, stages, nil)
+}
+
+// StageExecutionStats measures consumed output and elapsed time for one stage.
+type StageExecutionStats struct {
+	Returned      int64
+	Elapsed       time.Duration
+	FacetBranches map[string][]StageExecutionStats
+}
+
+// ProcessPipelineWithStats executes the pipeline and optionally measures each stage.
+func ProcessPipelineWithStats(ctx context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser, stages []Stage, stats []StageExecutionStats) (types.DocumentsIterator, error) {
+	must.BeTrue(stats == nil || len(stats) == len(stages))
 	iter = iterator.WithContext(ctx, iter)
-	for _, stage := range stages {
+	for i, stage := range stages {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		next, err := stage.Process(ctx, iter, closer)
+		var next types.DocumentsIterator
+		var err error
+		if stats == nil {
+			next, err = stage.Process(ctx, iter, closer)
+		} else {
+			start := time.Now()
+			if nested, ok := stage.(interface {
+				ProcessWithStats(context.Context, types.DocumentsIterator, *iterator.MultiCloser, *StageExecutionStats) (types.DocumentsIterator, error)
+			}); ok {
+				next, err = nested.ProcessWithStats(ctx, iter, closer, &stats[i])
+			} else {
+				next, err = stage.Process(ctx, iter, closer)
+			}
+			stats[i].Elapsed += time.Since(start)
+			if err == nil {
+				next = stats[i].MeasureOutput(next)
+			}
+		}
 		if err != nil {
 			return nil, err
 		}
 		iter = iterator.WithContext(ctx, next)
 	}
 	return iter, nil
+}
+
+// MeasureOutput observes the documents consumed from a stage or source.
+func (s *StageExecutionStats) MeasureOutput(iter types.DocumentsIterator) types.DocumentsIterator {
+	return &measuredStageOutput{DocumentsIterator: iter, stats: s}
+}
+
+type measuredStageOutput struct {
+	types.DocumentsIterator
+	stats *StageExecutionStats
+}
+
+func (i *measuredStageOutput) Next() (struct{}, *types.Document, error) {
+	start := time.Now()
+	key, doc, err := i.DocumentsIterator.Next()
+	i.stats.Elapsed += time.Since(start)
+	if err == nil {
+		i.stats.Returned++
+	}
+	return key, doc, err
 }

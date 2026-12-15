@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Report execution statistics for `$facet` branches in explain.**
+  Each submitted branch stage reports its own output count and elapsed-time
+  estimate. The outer `$facet` stage still reports its final output count.
+  by @xet7. Thanks to xet7.
+
 - **Report dry-run execution statistics for `findAndModify` explain.**
   Explain uses the normal sorted selection and reports the delete, update,
   or upsert counters and whether the operation would return a document.

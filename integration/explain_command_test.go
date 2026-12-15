@@ -481,6 +481,50 @@ func TestExplainAggregateExecutionStats(t *testing.T) {
 	}
 }
 
+// TestExplainFacetExecutionStats checks independent counters for sibling branches.
+func TestExplainFacetExecutionStats(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertMany(ctx, []any{bson.D{{"n", 1}}, bson.D{{"n", 2}}, bson.D{{"n", 3}}})
+	require.NoError(t, err)
+
+	pipeline := bson.A{bson.D{{"$facet", bson.D{
+		{"selected", bson.A{
+			bson.D{{"$match", bson.D{{"n", bson.D{{"$gte", 2}}}}}},
+			bson.D{{"$limit", 1}},
+		}},
+		{"total", bson.A{bson.D{{"$count", "n"}}}},
+	}}}}
+	command := bson.D{{"aggregate", collection.Name()}, {"pipeline", pipeline}, {"cursor", bson.D{}}}
+	for _, mode := range []string{"executionStats", "allPlansExecution"} {
+		var res struct {
+			Stages []struct {
+				Facet    map[string][]bson.M `bson:"$facet"`
+				Returned int64               `bson:"nReturned"`
+			} `bson:"stages"`
+		}
+		err := collection.Database().RunCommand(ctx, bson.D{{"explain", command}, {"verbosity", mode}}).Decode(&res)
+		require.NoError(t, err)
+		require.NotEmpty(t, res.Stages)
+		stage := res.Stages[len(res.Stages)-1]
+		require.EqualValues(t, 1, stage.Returned)
+		require.Contains(t, stage.Facet, "selected")
+		require.Contains(t, stage.Facet, "total")
+		for _, branch := range stage.Facet {
+			require.NotEmpty(t, branch)
+			last := branch[len(branch)-1]
+			require.EqualValues(t, 1, last["nReturned"])
+			require.Contains(t, last, "executionTimeMillisEstimate")
+		}
+		if !setup.IsMongoDB(t) {
+			require.Len(t, stage.Facet["selected"], 2)
+			require.Contains(t, stage.Facet["selected"][0], "$match")
+			require.EqualValues(t, 1, stage.Facet["selected"][0]["nReturned"])
+			require.Contains(t, stage.Facet["total"][0], "$count")
+		}
+	}
+}
+
 // TestExplainAggregateMetadataStats covers both synthesized source paths.
 func TestExplainAggregateMetadataStats(t *testing.T) {
 	t.Parallel()

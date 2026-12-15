@@ -142,6 +142,14 @@ func newFacet(stage *types.Document) (aggregations.Stage, error) {
 
 // Process implements Stage interface.
 func (f *facet) Process(ctx context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser) (types.DocumentsIterator, error) { //nolint:lll // for readability
+	return f.ProcessWithStats(ctx, iter, closer, nil)
+}
+
+// ProcessWithStats records the output of each submitted branch stage when explaining.
+func (f *facet) ProcessWithStats(ctx context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser, stats *aggregations.StageExecutionStats) (types.DocumentsIterator, error) {
+	if stats != nil {
+		stats.FacetBranches = make(map[string][]aggregations.StageExecutionStats, len(f.fields))
+	}
 	// Buffer the full input once; each sub-pipeline runs over the same set.
 	docs, err := iterator.ConsumeValues(iter)
 	if err != nil {
@@ -165,7 +173,12 @@ func (f *facet) Process(ctx context.Context, iter types.DocumentsIterator, close
 		subIter := iterator.Values(iterator.ForSlice(input))
 		closer.Add(subIter)
 
-		subIter, err := aggregations.ProcessPipeline(ctx, subIter, closer, field.stages)
+		var branchStats []aggregations.StageExecutionStats
+		if stats != nil {
+			branchStats = make([]aggregations.StageExecutionStats, len(field.stages))
+			stats.FacetBranches[field.name] = branchStats
+		}
+		subIter, err := aggregations.ProcessPipelineWithStats(ctx, subIter, closer, field.stages, branchStats)
 		if err != nil {
 			return nil, err
 		}
