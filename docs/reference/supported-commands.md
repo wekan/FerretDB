@@ -748,7 +748,7 @@ The catalog implementation is tested locally with DuckDB and Turso.
 |                                   | `nameOnly`                     |                           | ✅     |                                                           |
 |                                   | `authorizedDatabases`          |                           | ⚠️     | [Issue](https://github.com/FerretDB/FerretDB/issues/3769) |
 |                                   | `comment`                      |                           | ⚠️     | Ignored                                                   |
-| `listIndexes`                     |                                |                           | ✅     |                                                           |
+| `listIndexes`                     |                                |                           | ✅     | Reports effective locale options and omits binary collation. |
 |                                   | `cursor.batchSize`             |                           | ⚠️     | Ignored                                                   |
 |                                   | `comment`                      |                           | ⚠️     | Ignored                                                   |
 | `logRotate`                       |                                |                           | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1959) |

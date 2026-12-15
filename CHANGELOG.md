@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Report effective locale defaults in `listIndexes`, including numeric
+  strength and collation version. Omit explicit binary metadata from older indexes.
+
 - Include effective collation in index conflict checks. Allow differently
   named indexes with the same keys and distinct collations.
 

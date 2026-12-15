@@ -82,6 +82,7 @@ func (h *Handler) MsgListIndexes(connCtx context.Context, msg *wire.OpMsg) (*wir
 	firstBatch := types.MakeArray(len(res.Indexes))
 
 	for _, index := range res.Indexes {
+		index.Collation = listIndexCollation(index.Collation)
 		firstBatch.Append(index.Document())
 	}
 
@@ -95,4 +96,36 @@ func (h *Handler) MsgListIndexes(connCtx context.Context, msg *wire.OpMsg) (*wir
 			"ok", float64(1),
 		)),
 	)
+}
+
+// listIndexCollation reports the effective options for a stored locale.
+// Binary collation is implicit, including indexes stored by older versions.
+func listIndexCollation(spec *types.Document) *types.Document {
+	locale, _ := spec.Get("locale")
+	name, ok := locale.(string)
+	if !ok {
+		return spec
+	}
+	if name == "simple" {
+		return nil
+	}
+
+	defaults := mergeCollationDefaults(name)
+	result := must.NotFail(types.NewDocument("locale", name))
+	for _, key := range []string{
+		"caseLevel", "caseFirst", "strength", "numericOrdering", "alternate",
+		"maxVariable", "normalization", "backwards", "version",
+	} {
+		value, err := spec.Get(key)
+		if err != nil || value == types.Null {
+			value = defaults[key]
+		}
+		if key == "strength" {
+			if strength, err := explainCollationStrength(value); err == nil {
+				value = int32(strength)
+			}
+		}
+		result.Set(key, value)
+	}
+	return result
 }

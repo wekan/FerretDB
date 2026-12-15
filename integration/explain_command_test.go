@@ -1998,6 +1998,22 @@ func TestIndexCollationConflicts(t *testing.T) {
 	require.NoError(t, create(spec("binary", "value", nil), spec("english", "value", english)))
 	require.NoError(t, create(spec("english", "value", englishDefault)))
 	require.NoError(t, create(spec("englishPrimary", "value", englishPrimary)))
+	cursor, err := collection.Indexes().List(ctx)
+	require.NoError(t, err)
+	var indexes []bson.D
+	require.NoError(t, cursor.All(ctx, &indexes))
+	listed := make(map[string]any, len(indexes))
+	for _, index := range indexes {
+		spec := index.Map()
+		listed[spec["name"].(string)] = spec["collation"]
+	}
+	require.Nil(t, listed["binary"])
+	require.Equal(t, bson.D{
+		{"locale", "en"}, {"caseLevel", false}, {"caseFirst", "off"}, {"strength", int32(3)},
+		{"numericOrdering", false}, {"alternate", "non-ignorable"}, {"maxVariable", "punct"},
+		{"normalization", false}, {"backwards", false}, {"version", "57.1"},
+	}, listed["english"])
+
 	for _, tc := range []struct {
 		index bson.D
 		code  int32
