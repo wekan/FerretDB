@@ -1,0 +1,169 @@
+// Copyright 2021 FerretDB Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package handler
+
+import (
+	"fmt"
+	"math"
+	"strings"
+
+	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
+	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
+	"github.com/FerretDB/FerretDB/internal/types"
+)
+
+// parseTimeSeriesOptions validates and normalizes the create command's timeseries subdocument.
+func parseTimeSeriesOptions(value any) (backends.TimeSeriesOptions, error) {
+	var opts backends.TimeSeriesOptions
+	doc, ok := value.(*types.Document)
+	if !ok {
+		return opts, timeSeriesTypeError("timeseries", value, "object")
+	}
+
+	opts.ExpireAfterSeconds = -1
+	var hasTime, hasGranularity, hasSpan, hasRounding bool
+	for _, key := range doc.Keys() {
+		v, _ := doc.Get(key)
+		if _, isNull := v.(types.NullType); isNull {
+			switch key {
+			case "timeField", "metaField", "granularity", "bucketMaxSpanSeconds", "bucketRoundingSeconds":
+				continue
+			}
+		}
+
+		switch key {
+		case "timeField", "metaField", "granularity":
+			str, ok := v.(string)
+			if !ok {
+				return opts, timeSeriesTypeError("timeseries."+key, v, "string")
+			}
+
+			switch key {
+			case "timeField":
+				opts.TimeField, hasTime = str, true
+			case "metaField":
+				opts.MetaField, opts.HasMetaField = str, true
+			case "granularity":
+				opts.Granularity, hasGranularity = str, true
+			}
+
+		case "bucketMaxSpanSeconds", "bucketRoundingSeconds":
+			seconds, err := parseTimeSeriesBucketSeconds(key, v)
+			if err != nil {
+				return opts, err
+			}
+
+			if key == "bucketMaxSpanSeconds" {
+				opts.BucketMaxSpanSeconds, hasSpan = seconds, true
+			} else {
+				opts.BucketRoundingSeconds, hasRounding = seconds, true
+			}
+
+		default:
+			msg := fmt.Sprintf("BSON field 'create.timeseries.%s' is an unknown field.", key)
+			return opts, timeSeriesError(handlererrors.ErrFailedToParseInput, msg)
+		}
+	}
+
+	if !hasTime {
+		return opts, timeSeriesError(handlererrors.ErrMissingField, "BSON field 'create.timeseries.timeField' is missing but a required field")
+	}
+
+	switch {
+	case strings.Contains(opts.TimeField, "."):
+		return opts, timeSeriesError(handlererrors.ErrInvalidOptions, "'timeField' must be a top-level field and not contain a '.'")
+	case strings.Contains(opts.MetaField, "."):
+		return opts, timeSeriesError(handlererrors.ErrInvalidOptions, "'metaField' must be a top-level field and not contain a '.'")
+	case opts.HasMetaField && opts.MetaField == opts.TimeField:
+		return opts, timeSeriesError(handlererrors.ErrInvalidOptions, "'metaField' cannot be the same as 'timeField'")
+	case opts.MetaField == "_id":
+		return opts, timeSeriesError(handlererrors.ErrInvalidOptions, "'metaField' cannot be \"_id\"")
+	}
+
+	if !hasGranularity && (hasSpan || hasRounding) {
+		if !hasSpan || !hasRounding || opts.BucketMaxSpanSeconds != opts.BucketRoundingSeconds {
+			return opts, timeSeriesError(handlererrors.ErrInvalidOptions, "Time-series 'bucketRoundingSeconds' must be equal to 'bucketMaxSpanSeconds'")
+		}
+		return opts, nil
+	}
+
+	if !hasGranularity {
+		opts.Granularity = "seconds"
+	}
+
+	var span int64
+	switch opts.Granularity {
+	case "seconds":
+		span = 3600
+	case "minutes":
+		span = 86400
+	case "hours":
+		span = 2592000
+	default:
+		msg := fmt.Sprintf("Enumeration value '%s' for field 'create.timeseries.granularity' is not a valid value.", opts.Granularity)
+		return opts, timeSeriesError(handlererrors.ErrBadValue, msg)
+	}
+
+	if hasSpan && opts.BucketMaxSpanSeconds != span {
+		msg := fmt.Sprintf("Time-series 'bucketMaxSpanSeconds' cannot be set to a value other than the default of %d for the provided granularity", span)
+		return opts, timeSeriesError(handlererrors.ErrInvalidOptions, msg)
+	}
+	if hasRounding {
+		return opts, timeSeriesError(handlererrors.ErrInvalidOptions, "Time-series 'bucketRoundingSeconds' cannot be set alongside the granularity parameter")
+	}
+
+	opts.BucketMaxSpanSeconds = span
+	return opts, nil
+}
+
+func parseTimeSeriesBucketSeconds(key string, value any) (int64, error) {
+	const maxSpan = 31536000
+	var seconds int64
+	switch v := value.(type) {
+	case int32:
+		seconds = int64(v)
+	case int64:
+		seconds = v
+	case float64:
+		if math.IsNaN(v) || v < math.MinInt64 || v >= float64(math.MaxInt64) {
+			return 0, timeSeriesError(handlererrors.ErrBadValue, fmt.Sprintf("BSON field '%s' is out of range", key))
+		}
+		seconds = int64(v)
+	default:
+		msg := fmt.Sprintf("BSON field 'create.timeseries.%s' is the wrong type '%s', expected types '[decimal, long, int, double]'",
+			key, handlerparams.AliasFromType(value))
+		return 0, timeSeriesError(handlererrors.ErrTypeMismatch, msg)
+	}
+
+	if seconds < 1 {
+		msg := fmt.Sprintf("BSON field '%s' value must be >= 1, actual value '%d'", key, seconds)
+		return 0, timeSeriesError(handlererrors.ErrBadValue, msg)
+	}
+	if seconds > maxSpan {
+		msg := fmt.Sprintf("BSON field '%s' value must be <= %d, actual value '%d'", key, maxSpan, seconds)
+		return 0, timeSeriesError(handlererrors.ErrBadValue, msg)
+	}
+	return seconds, nil
+}
+
+func timeSeriesTypeError(field string, value any, expected string) error {
+	msg := fmt.Sprintf("BSON field 'create.%s' is the wrong type '%s', expected type '%s'", field, handlerparams.AliasFromType(value), expected)
+	return timeSeriesError(handlererrors.ErrTypeMismatch, msg)
+}
+
+func timeSeriesError(code handlererrors.ErrorCode, message string) error {
+	return handlererrors.NewCommandErrorMsgWithArgument(code, message, "create")
+}

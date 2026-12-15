@@ -27,6 +27,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/util/fsql"
 	"github.com/FerretDB/FerretDB/internal/util/state"
 	"github.com/FerretDB/FerretDB/internal/util/testutil"
@@ -50,8 +51,8 @@ func TestTimeSeriesCollectionSettings(t *testing.T) {
 	require.NoError(t, err)
 
 	dbName := testutil.DatabaseName(t)
-	options := TimeSeriesOptions{
-		TimeField: "measuredAt", MetaField: "sensor",
+	options := backends.TimeSeriesOptions{
+		TimeField: "measuredAt", MetaField: "sensor", HasMetaField: true,
 		BucketMaxSpanSeconds: 300, BucketRoundingSeconds: 300,
 		ExpireAfterSeconds: 0,
 	}

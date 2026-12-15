@@ -535,7 +535,7 @@ type CollectionCreateParams struct {
 	Name            string
 	CappedSize      int64
 	CappedDocuments int64
-	TimeSeries      TimeSeriesOptions
+	TimeSeries      backends.TimeSeriesOptions
 	_               struct{} // prevent unkeyed literals
 }
 

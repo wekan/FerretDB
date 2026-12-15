@@ -88,6 +88,18 @@ type ListCollectionsResult struct {
 	Collections []CollectionInfo
 }
 
+// TimeSeriesOptions contains the persisted options for a time-series collection.
+type TimeSeriesOptions struct {
+	TimeField             string `json:"timeField"`
+	MetaField             string `json:"metaField,omitempty"`
+	HasMetaField          bool   `json:"hasMetaField,omitempty"`
+	Granularity           string `json:"granularity,omitempty"`
+	BucketMaxSpanSeconds  int64  `json:"bucketMaxSpanSeconds"`
+	BucketRoundingSeconds int64  `json:"bucketRoundingSeconds,omitempty"`
+	// ExpireAfterSeconds is -1 when retention is disabled.
+	ExpireAfterSeconds int64 `json:"expireAfterSeconds"`
+}
+
 // CollectionInfo represents information about a single collection.
 type CollectionInfo struct {
 	Name            string

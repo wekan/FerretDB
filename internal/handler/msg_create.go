@@ -39,6 +39,13 @@ func (h *Handler) MsgCreate(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 		return nil, lazyerrors.Error(err)
 	}
 
+	timeseries, _ := document.Get("timeseries")
+	if _, isNull := timeseries.(types.NullType); timeseries != nil && !isNull {
+		if _, err = parseTimeSeriesOptions(timeseries); err != nil {
+			return nil, err
+		}
+	}
+
 	unimplementedFields := []string{
 		"timeseries",
 		"expireAfterSeconds",
