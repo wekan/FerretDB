@@ -33,15 +33,7 @@ import (
 )
 
 // validateExplainWriteTarget checks options and reads index metadata when required.
-func (h *Handler) validateExplainWriteTarget(ctx context.Context, stage string, target any, command *types.Document) error {
-	var collation *types.Document
-	if stage == "$merge" {
-		var err error
-		collation, err = parseAggregateCollation(command)
-		if err != nil {
-			return err
-		}
-	}
+func (h *Handler) validateExplainWriteTarget(ctx context.Context, stage string, target any, command, collation *types.Document) error {
 	switch value := target.(type) {
 	case string:
 		return validateExplainTargetCollection(stage, value)

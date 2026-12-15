@@ -7,6 +7,8 @@
 - Accept explicit binary collation (`locale: "simple"`) on aggregation
   commands and validate collation specifications before executing the pipeline.
   Accept Decimal128 values for collation strength with numeric truncation.
+  Validate collation in aggregation explain for read pipelines and write
+  targets as well.
 
 - Preserve MongoDB tie ordering and eviction for equal values in
   `$minN` and `$maxN`. Keep only the selected candidates in the ranking heap.

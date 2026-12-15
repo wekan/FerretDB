@@ -1783,3 +1783,37 @@ func TestExplainMaxTimeMS(t *testing.T) {
 		})
 	}
 }
+
+func TestExplainAggregateCollationValidation(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	for _, tc := range []struct {
+		name      string
+		pipeline  bson.A
+		collation any
+		code      int32
+	}{
+		{"ReadSimple", bson.A{bson.D{{"$limit", 1}}}, bson.D{{"locale", "simple"}}, 0},
+		{"ReadInvalidOption", bson.A{bson.D{{"$limit", 1}}}, bson.D{{"locale", "simple"}, {"strength", 7}}, 2},
+		{"OutInvalidType", bson.A{bson.D{{"$out", collection.Name() + "_out"}}}, "simple", 14},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			command := bson.D{
+				{"aggregate", collection.Name()}, {"pipeline", tc.pipeline},
+				{"cursor", bson.D{}}, {"collation", tc.collation},
+			}
+			for _, verbosity := range []string{"queryPlanner", "executionStats"} {
+				t.Run(verbosity, func(t *testing.T) {
+					err := collection.Database().RunCommand(ctx, bson.D{{"explain", command}, {"verbosity", verbosity}}).Err()
+					if tc.code == 0 {
+						require.NoError(t, err)
+						return
+					}
+					var cmdErr mongo.CommandError
+					require.ErrorAs(t, err, &cmdErr)
+					require.Equal(t, tc.code, cmdErr.Code)
+				})
+			}
+		})
+	}
+}

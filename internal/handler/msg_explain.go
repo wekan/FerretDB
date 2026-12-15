@@ -575,6 +575,11 @@ func setUnmeasuredUnionPlans(reply *types.Document, params *common.ExplainParams
 
 // explainAggregatePipeline executes only the finite, read-only part of a pipeline.
 func (h *Handler) explainAggregatePipeline(ctx context.Context, reply *types.Document, params *common.ExplainParams) error {
+	collation, err := parseAggregateCollation(params.Command)
+	if err != nil {
+		return err
+	}
+
 	var terminal *types.Document
 	var stream bool
 	for i, raw := range params.StagesDocs {
@@ -594,7 +599,7 @@ func (h *Handler) explainAggregatePipeline(ctx context.Context, reply *types.Doc
 				return handlererrors.NewCommandErrorMsg(handlererrors.ErrStageMustBeLast,
 					name+" can only be the final stage in the pipeline")
 			}
-			if err := h.validateExplainWriteTarget(ctx, name, must.NotFail(stage.Get(name)), params.Command); err != nil {
+			if err := h.validateExplainWriteTarget(ctx, name, must.NotFail(stage.Get(name)), params.Command, collation); err != nil {
 				return err
 			}
 			terminal = stage
