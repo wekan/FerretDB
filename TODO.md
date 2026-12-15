@@ -102,10 +102,10 @@ newest push, and the platforms each test image publishes from its registry.
   for pipeline updates. Double identity preserves NaN payloads and signed
   zero for new writes. The local journals use BSON delta sizes to choose
   between nested deltas, complete values, and replacement events.
-  Enforce `changeStreamPreAndPostImages` at write time on PostgreSQL, add
-  MongoDB-compatible defaults and `collMod` toggling, and verify
-  image error timing with change-stream filters. SQLite already marks
-  writes with explicitly disabled images in the journal.
+  Add MongoDB-compatible defaults and `collMod` toggling for
+  `changeStreamPreAndPostImages` and verify image error timing with
+  change-stream filters. SQLite and PostgreSQL already mark writes with
+  explicitly disabled images in the journal.
   Extend atomic recording to the other backends and
   verify Meteor reconnects on supported hosted backends.
 - **Hashed indexes:** SQLite maintains single-field and compound hashed

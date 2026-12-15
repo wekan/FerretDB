@@ -17,6 +17,7 @@ package metadata
 import (
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -280,4 +281,68 @@ func TestDatabaseChangeJournalCommitOrder(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "after restart", gotID)
 
+}
+
+func TestChangeJournalImageTriggerUpgrade(t *testing.T) {
+	t.Parallel()
+	ctx := conninfo.Ctx(testutil.Ctx(t), conninfo.New())
+	uri := testutil.TestPostgreSQLURI(t, ctx, os.Getenv("TEST_POSTGRESQL_URL"))
+	sp, err := state.NewProvider("")
+	require.NoError(t, err)
+	r, err := NewRegistry(uri, 100, testutil.Logger(t), sp)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		if r != nil {
+			r.Close()
+		}
+	})
+
+	const dbName, name = "image_trigger_upgrade", "items"
+	p, err := r.DatabaseGetOrCreate(ctx, dbName)
+	require.NoError(t, err)
+	disabled := false
+	_, err = r.CollectionCreate(ctx, &CollectionCreateParams{DBName: dbName, Name: name, ChangeStreamImages: &disabled})
+	require.NoError(t, err)
+	c, err := r.CollectionGet(ctx, dbName, name)
+	require.NoError(t, err)
+	collection, err := r.OpenChangeJournal(ctx, dbName, name)
+	require.NoError(t, err)
+	database, err := r.OpenDatabaseJournal(ctx, dbName)
+	require.NoError(t, err)
+
+	for _, journal := range []*changeJournal{collection.(*changeJournal), database.(*changeJournal)} {
+		legacy := strings.ReplaceAll(journal.triggerFunctionSQL(), "changeStreamImages", "legacyImageSetting")
+		_, err = p.Exec(ctx, legacy)
+		require.NoError(t, err)
+	}
+
+	q := fmt.Sprintf("INSERT INTO %s (%s) VALUES ($1)", pgx.Identifier{dbName, c.TableName}.Sanitize(), DefaultColumn)
+	insert := func(id string) {
+		t.Helper()
+		doc, err := types.NewDocument("_id", id)
+		require.NoError(t, err)
+		data, err := sjson.Marshal(doc)
+		require.NoError(t, err)
+		_, err = p.Exec(ctx, q, data)
+		require.NoError(t, err)
+	}
+	insert("before upgrade")
+	r.Close()
+	r, err = NewRegistry(uri, 100, testutil.Logger(t), sp)
+	require.NoError(t, err)
+	p, err = r.DatabaseGetOrCreate(ctx, dbName)
+	require.NoError(t, err)
+	insert("after upgrade")
+
+	reopenedCollection, err := r.OpenChangeJournal(ctx, dbName, name)
+	require.NoError(t, err)
+	reopenedDatabase, err := r.OpenDatabaseJournal(ctx, dbName)
+	require.NoError(t, err)
+	for _, journal := range []backends.ChangeJournal{reopenedCollection, reopenedDatabase} {
+		page, err := journal.Read(ctx, 0, 10)
+		require.NoError(t, err)
+		require.Len(t, page.Records, 2)
+		require.False(t, page.Records[0].ImagesDisabled)
+		require.True(t, page.Records[1].ImagesDisabled)
+	}
 }

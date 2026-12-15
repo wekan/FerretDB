@@ -2075,7 +2075,7 @@ func TestAggregateChangeStreamImageCollectionOptions(t *testing.T) {
 
 func TestAggregateChangeStreamDisabledImages(t *testing.T) {
 	t.Parallel()
-	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
 		t.Skip("requires write-time collection image settings")
 	}
 	ctx, items := setup.Setup(t)

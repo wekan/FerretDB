@@ -133,18 +133,13 @@ func (j *changeJournal) install(ctx context.Context, tx pgx.Tx, source string) e
 	return j.installTriggers(ctx, tx, source)
 }
 
-func (j *changeJournal) create(ctx context.Context, tx pgx.Tx) error {
-	var namespaceDecl, namespaceRead, namespaceColumn, namespaceValue string
+func (j *changeJournal) triggerFunctionSQL() string {
+	var namespaceCondition, namespaceValue string
 	if j.databaseWide {
-		namespaceDecl = "collection_name text;"
-		namespaceRead = fmt.Sprintf(`
-    SELECT %[1]s->>'_id' INTO collection_name FROM %[2]s
-     WHERE %[1]s->'table' = to_jsonb(TG_TABLE_NAME::text);
-    IF collection_name IS NULL OR left(collection_name, 7) = 'system.' THEN RETURN NULL; END IF;
-`, DefaultColumn, pgx.Identifier{j.dbName, metadataTableName}.Sanitize())
-		namespaceColumn = ", collection text"
+		namespaceCondition = "IF collection_name IS NULL OR left(collection_name, 7) = 'system.' THEN RETURN NULL; END IF;"
 		namespaceValue = ", collection_name"
 	}
+	metadata := pgx.Identifier{j.dbName, metadataTableName}.Sanitize()
 	body := fmt.Sprintf(`
 DECLARE
     before_doc jsonb;
@@ -154,12 +149,16 @@ DECLARE
     event_bytes bigint;
     cumulative_bytes bigint;
     event_time timestamptz;
-    %[3]s
+    collection_name text;
+    images_disabled boolean;
 BEGIN
     IF TG_LEVEL = 'STATEMENT' THEN
      PERFORM seq FROM %[1]s WHERE seq = 0 FOR UPDATE;
      RETURN NULL;
     END IF;
+    SELECT %[2]s->>'_id', %[2]s->>'changeStreamImages' = 'false'
+     INTO collection_name, images_disabled FROM %[3]s
+     WHERE %[2]s->'table' = to_jsonb(TG_TABLE_NAME::text);
     %[4]s
     IF TG_OP <> 'INSERT' THEN before_doc := OLD.%[2]s; END IF;
     IF TG_OP <> 'DELETE' THEN after_doc := NEW.%[2]s; END IF;
@@ -167,6 +166,7 @@ BEGIN
      IF before_doc IS NOT DISTINCT FROM after_doc THEN RETURN NULL; END IF;
      IF current_setting('ferretdb.change_replacement', true) = 'on' THEN op := 'replace'; END IF;
     END IF;
+    IF images_disabled THEN op := '!' || op; END IF;
     event_bytes := coalesce(octet_length(before_doc::text), 0) + coalesce(octet_length(after_doc::text), 0);
 
     UPDATE %[1]s SET total = total + 1, bytes = bytes + event_bytes,
@@ -178,13 +178,33 @@ BEGIN
      (seq <= event_seq - 10000 OR bytes <= cumulative_bytes - 67108864);
     RETURN NULL;
 END;
-`, j.table, DefaultColumn, namespaceDecl, namespaceRead, namespaceValue)
+`, j.table, DefaultColumn, metadata, namespaceCondition, namespaceValue)
+	return "CREATE OR REPLACE FUNCTION " + j.table + "() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog AS " + quoteString(body)
+}
+
+// refreshImageTriggerFunction upgrades an existing journal without changing its history.
+func (j *changeJournal) refreshImageTriggerFunction(ctx context.Context, tx pgx.Tx) error {
+	var legacy bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_proc
+		WHERE oid = pg_catalog.to_regprocedure($1) AND strpos(prosrc, 'changeStreamImages') = 0)`,
+		j.table+"()").Scan(&legacy); err != nil || !legacy {
+		return err
+	}
+	_, err := tx.Exec(ctx, j.triggerFunctionSQL())
+	return err
+}
+
+func (j *changeJournal) create(ctx context.Context, tx pgx.Tx) error {
+	var namespaceColumn string
+	if j.databaseWide {
+		namespaceColumn = ", collection text"
+	}
 	statements := []string{
 		"CREATE TABLE " + j.table + ` (
    seq bigint PRIMARY KEY, total bigint NOT NULL, bytes bigint NOT NULL, wall_time timestamptz NOT NULL,
    operation text, before_image jsonb, after_image jsonb` + namespaceColumn + ")",
 		"INSERT INTO " + j.table + " (seq, total, bytes, wall_time) VALUES (0, 0, 0, '-infinity')",
-		"CREATE FUNCTION " + j.table + "() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog AS " + quoteString(body),
+		j.triggerFunctionSQL(),
 		"CREATE INDEX ON " + j.table + " (bytes) WHERE seq > 0",
 	}
 
@@ -197,6 +217,9 @@ END;
 }
 
 func (j *changeJournal) installTriggers(ctx context.Context, tx pgx.Tx, source string) error {
+	if err := j.refreshImageTriggerFunction(ctx, tx); err != nil {
+		return err
+	}
 	lock, event := "_ferretdb_changes_lock", "_ferretdb_changes"
 	if j.databaseWide {
 		// PostgreSQL fires triggers of the same kind in name order. Acquire
@@ -337,9 +360,9 @@ func (c *Collection) MarkJournalUpdate(ctx context.Context, tx pgx.Tx, dbName st
 		if !exists {
 			continue
 		}
-		q := fmt.Sprintf(`UPDATE %[1]s SET operation = $1
+		q := fmt.Sprintf(`UPDATE %[1]s SET operation = CASE WHEN operation = '!update' THEN '!' || $1 ELSE $1 END
 			WHERE seq > greatest(0, (SELECT total FROM %[1]s WHERE seq = 0) - $2::bigint)
-			AND operation = 'update' AND xmin = pg_current_xact_id()::xid`, table)
+			AND operation IN ('update', '!update') AND xmin = pg_current_xact_id()::xid`, table)
 		if _, err := tx.Exec(ctx, q, operation, int64(count)); err != nil {
 			return err
 		}

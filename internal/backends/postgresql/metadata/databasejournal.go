@@ -129,7 +129,7 @@ func installDatabaseJournalTriggers(ctx context.Context, tx pgx.Tx, dbName, tabl
 	if err != nil || id == "" {
 		return err
 	}
-	journal := &changeJournal{table: changeJournalName(dbName, id), databaseWide: true}
+	journal := &changeJournal{dbName: dbName, table: changeJournalName(dbName, id), databaseWide: true}
 	return journal.installTriggers(ctx, tx, pgx.Identifier{dbName, tableName}.Sanitize())
 }
 

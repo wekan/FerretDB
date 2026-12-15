@@ -283,6 +283,36 @@ func (r *Registry) initCollections(ctx context.Context, dbName string, p *pgxpoo
 		}
 	}
 
+	// Collections that already opted out can have trigger functions installed
+	// by a version that did not record image eligibility.
+	var disabled []*Collection
+	for _, c := range colls {
+		if c.ChangeStreamImages != nil && !*c.ChangeStreamImages {
+			disabled = append(disabled, c)
+		}
+	}
+	if len(disabled) != 0 {
+		if err := pool.InTransaction(ctx, p, func(tx pgx.Tx) error {
+			if err := lockDatabaseJournalDDL(ctx, tx, dbName); err != nil {
+				return err
+			}
+			for _, c := range disabled {
+				journal := &changeJournal{dbName: dbName, table: changeJournalName(dbName, c.changeJournalID())}
+				if err := journal.refreshImageTriggerFunction(ctx, tx); err != nil {
+					return err
+				}
+			}
+			id, err := databaseJournalID(ctx, tx, dbName)
+			if err != nil || id == "" {
+				return err
+			}
+			journal := &changeJournal{dbName: dbName, table: changeJournalName(dbName, id), databaseWide: true}
+			return journal.refreshImageTriggerFunction(ctx, tx)
+		}); err != nil {
+			return lazyerrors.Error(err)
+		}
+	}
+
 	r.colls[dbName] = colls
 
 	return nil
@@ -640,7 +670,7 @@ func (r *Registry) collectionCreate(ctx context.Context, p *pgxpool.Pool, params
 			}
 			if id != "" {
 				c.UUID = id
-				journal := &changeJournal{table: changeJournalName(dbName, id)}
+				journal := &changeJournal{dbName: dbName, table: changeJournalName(dbName, id)}
 				if err := journal.installTriggers(ctx, tx, pgx.Identifier{dbName, tableName}.Sanitize()); err != nil {
 					return err
 				}
@@ -994,7 +1024,7 @@ func (r *Registry) CollectionRename(ctx context.Context, dbName, oldCollectionNa
 			}
 			if id != "" {
 				c.JournalID = id
-				journal := &changeJournal{table: changeJournalName(dbName, id)}
+				journal := &changeJournal{dbName: dbName, table: changeJournalName(dbName, id)}
 				if err := journal.installTriggers(ctx, tx, source); err != nil {
 					return err
 				}
