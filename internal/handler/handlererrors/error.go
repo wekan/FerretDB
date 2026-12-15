@@ -164,6 +164,42 @@ const (
 	// ErrDuplicateKeyInsert indicates duplicate key violation on inserting document.
 	ErrDuplicateKeyInsert = ErrorCode(11000) // DuplicateKey
 
+	// ErrOutSystemCollection indicates a system collection was selected for $out.
+	ErrOutSystemCollection = ErrorCode(17385) // Location17385
+
+	// ErrMergeSystemCollection indicates a system collection was selected for $merge.
+	ErrMergeSystemCollection = ErrorCode(31319) // Location31319
+
+	// ErrMergeDuplicateKey indicates a merge key is repeated.
+	ErrMergeDuplicateKey = ErrorCode(31465) // Location31465
+
+	// ErrMergeKeyType indicates a merge key is not a string.
+	ErrMergeKeyType = ErrorCode(51134) // Location51134
+
+	// ErrMergeIntoType indicates the merge destination is neither string nor object.
+	ErrMergeIntoType = ErrorCode(51178) // Location51178
+
+	// ErrMergeModeCombination indicates the two merge modes are incompatible.
+	ErrMergeModeCombination = ErrorCode(51181) // Location51181
+
+	// ErrMergeKeysType indicates the merge keys are neither string nor array.
+	ErrMergeKeysType = ErrorCode(51186) // Location51186
+
+	// ErrMergeKeysEmpty indicates the merge key array is empty.
+	ErrMergeKeysEmpty = ErrorCode(51187) // Location51187
+
+	// ErrMergeWhenMatchedType indicates whenMatched is neither a string nor a pipeline.
+	ErrMergeWhenMatchedType = ErrorCode(51191) // Location51191
+
+	// ErrMergeLetMode indicates let is used outside a matched merge pipeline.
+	ErrMergeLetMode = ErrorCode(51199) // Location51199
+
+	// ErrMergeReservedNew indicates the reserved new variable was given an invalid value.
+	ErrMergeReservedNew = ErrorCode(51273) // Location51273
+
+	// ErrMergeMissingCollection indicates the merge destination has no collection.
+	ErrMergeMissingCollection = ErrorCode(5786801) // Location5786801
+
 	// ErrOutTargetType indicates that an $out argument is neither a string nor a document.
 	ErrOutTargetType = ErrorCode(16990) // Location16990
 

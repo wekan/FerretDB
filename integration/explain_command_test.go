@@ -565,6 +565,60 @@ func TestExplainAggregateWriteStages(t *testing.T) {
 	}
 }
 
+// TestExplainAggregateWriteTargetValidation verifies that explain validates
+// terminal stages even though execution stops before the write.
+func TestExplainAggregateWriteTargetValidation(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	db := collection.Database()
+
+	for _, tc := range []struct {
+		name  string
+		stage bson.D
+		code  int32
+	}{
+		{"OutMissingDB", bson.D{{"$out", bson.D{{"coll", "target"}}}}, 40414},
+		{"OutCollectionType", bson.D{{"$out", bson.D{{"db", db.Name()}, {"coll", 1}}}}, 14},
+		{"OutUnknownField", bson.D{{"$out", bson.D{{"db", db.Name()}, {"coll", "target"}, {"typo", true}}}}, 40415},
+		{"OutSystem", bson.D{{"$out", "system.target"}}, 17385},
+		{"MergeMissingInto", bson.D{{"$merge", bson.D{}}}, 40414},
+		{"MergeMissingCollection", bson.D{{"$merge", bson.D{{"into", bson.D{{"db", db.Name()}}}}}}, 5786801},
+		{"MergeIntoType", bson.D{{"$merge", bson.D{{"into", 1}}}}, 51178},
+		{"MergeUnknownField", bson.D{{"$merge", bson.D{{"into", "target"}, {"typo", true}}}}, 40415},
+		{"MergeEmptyKeys", bson.D{{"$merge", bson.D{{"into", "target"}, {"on", bson.A{}}}}}, 51187},
+		{"MergeKeyType", bson.D{{"$merge", bson.D{{"into", "target"}, {"on", bson.A{1}}}}}, 51134},
+		{"MergeDuplicateKeys", bson.D{{"$merge", bson.D{{"into", "target"}, {"on", bson.A{"x", "x"}}}}}, 31465},
+		{"MergeUnknownMode", bson.D{{"$merge", bson.D{{"into", "target"}, {"whenMatched", "typo"}}}}, 2},
+		{"MergeIncompatibleModes", bson.D{{"$merge", bson.D{
+			{"into", "target"}, {"whenMatched", "fail"}, {"whenNotMatched", "discard"},
+		}}}, 51181},
+		{"MergeLetWithoutPipeline", bson.D{{"$merge", bson.D{{"into", "target"}, {"let", bson.D{{"x", 1}}}}}}, 51199},
+		{"MergeReservedNew", bson.D{{"$merge", bson.D{
+			{"into", "target"}, {"whenMatched", bson.A{}}, {"let", bson.D{{"new", 1}}},
+		}}}, 51273},
+		{"OutValidObject", bson.D{{"$out", bson.D{{"db", db.Name()}, {"coll", "target"}}}}, 0},
+		{"MergeValidObject", bson.D{{"$merge", bson.D{
+			{"into", bson.D{{"coll", "target"}}}, {"on", "_id"},
+			{"whenMatched", "replace"}, {"whenNotMatched", "discard"},
+		}}}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			aggregate := bson.D{{"aggregate", collection.Name()}, {"pipeline", bson.A{tc.stage}}, {"cursor", bson.D{}}}
+			for _, mode := range []string{"queryPlanner", "executionStats"} {
+				err := db.RunCommand(ctx, bson.D{{"explain", aggregate}, {"verbosity", mode}}).Err()
+				if tc.code == 0 {
+					require.NoError(t, err)
+					continue
+				}
+				var cmdErr mongo.CommandError
+				require.ErrorAs(t, err, &cmdErr)
+				require.Equal(t, tc.code, cmdErr.Code)
+			}
+		})
+	}
+}
+
 // TestExplainCollectionlessAggregate verifies that explain handles an explicit
 // documents source without opening a collection or returning a cursor.
 func TestExplainCollectionlessAggregate(t *testing.T) {

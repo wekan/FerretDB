@@ -64,6 +64,11 @@
 
 ### Fixed
 
+- **Validate `$out` and `$merge` explain options.** Explain checks
+  destination fields, merge keys, mode combinations, and reserved variables
+  before evaluating the read pipeline.
+  by @xet7. Thanks to xet7.
+
 - **Validate `explain` verbosity.** Unknown mode names and invalid BSON
   types now return MongoDB-compatible errors. An omitted or null mode
   uses the default.

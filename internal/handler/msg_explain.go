@@ -31,7 +31,6 @@ import (
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/stages"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
-	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
 	"github.com/FerretDB/FerretDB/internal/util/lazyerrors"
@@ -448,33 +447,6 @@ func (h *Handler) explainAggregatePipeline(ctx context.Context, reply *types.Doc
 		stats.Set("nReturned", int64(0))
 	}
 	setAggregateExecutionStats(reply, stats)
-	return nil
-}
-
-// validateExplainWriteTarget checks the basic shape without accessing the destination.
-func validateExplainWriteTarget(stage string, target any) error {
-	switch value := target.(type) {
-	case string:
-		if value == "" {
-			return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidNamespace, "Empty "+stage+" target collection")
-		}
-	case *types.Document:
-		required := "into"
-		if stage == "$out" {
-			required = "coll"
-		}
-		if !value.Has(required) {
-			return handlererrors.NewCommandErrorMsg(handlererrors.ErrMissingField,
-				fmt.Sprintf("BSON field '%s.%s' is missing but a required field", stage, required))
-		}
-	default:
-		if stage == "$out" {
-			return handlererrors.NewCommandErrorMsg(handlererrors.ErrOutTargetType,
-				fmt.Sprintf("$out only supports a string or object argument, but found %s", handlerparams.AliasFromType(value)))
-		}
-		return handlererrors.NewCommandErrorMsg(handlererrors.ErrTypeMismatch,
-			fmt.Sprintf("$merge requires a string or object argument, but found %s", handlerparams.AliasFromType(value)))
-	}
 	return nil
 }
 
