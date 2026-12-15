@@ -87,14 +87,9 @@ func newPipelineLookup(spec *types.Document, from string) (*Lookup, error) {
 			return nil, err
 		}
 	}
-	as, err := getRequiredStringField(spec, "as")
+	path, err := lookupOutputPath(spec)
 	if err != nil {
 		return nil, err
-	}
-	path, err := types.NewPathFromString(as)
-	if err != nil || as == "" {
-		return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue,
-			"$lookup requires a valid as field path", "$lookup (stage)")
 	}
 	lookup := &Lookup{foreignPipeline: foreign, outputPath: path, bindings: bindings}
 	if spec.Has("localField") || spec.Has("foreignField") {
@@ -325,9 +320,7 @@ func (l *Lookup) processLookupPipeline(ctx context.Context, input types.Document
 			array.Append(match)
 		}
 		output := doc.DeepCopy()
-		if err := output.SetByPath(l.outputPath, array); err != nil {
-			return key, nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue, err.Error(), "$lookup (stage)")
-		}
+		l.setLookupOutput(output, array)
 		return key, output, nil
 	})
 	closer.Add(result)

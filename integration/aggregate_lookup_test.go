@@ -855,3 +855,45 @@ func TestAggregateLookupMissingKeys(t *testing.T) {
 		})
 	}
 }
+
+// TestAggregateLookupDottedOutput covers nested output for both forms of lookup.
+func TestAggregateLookupDottedOutput(t *testing.T) {
+	t.Parallel()
+
+	ctx, local := setup.Setup(t)
+	foreign := local.Database().Collection("foreign_" + local.Name())
+	match := bson.D{{"_id", "match"}}
+	_, err := foreign.InsertOne(ctx, match)
+	require.NoError(t, err)
+
+	_, err = local.InsertMany(ctx, []any{
+		bson.D{{"_id", "array"}, {"key", "match"}, {"meta", bson.A{bson.D{{"keep", true}}}}},
+		bson.D{{"_id", "missing"}, {"key", "absent"}},
+		bson.D{{"_id", "object"}, {"key", "match"}, {"meta", bson.D{{"keep", true}, {"matches", "old"}}}},
+		bson.D{{"_id", "scalar"}, {"key", "match"}, {"meta", "old"}},
+	})
+	require.NoError(t, err)
+
+	for _, withPipeline := range []bool{false, true} {
+		lookup := bson.D{
+			{"from", foreign.Name()}, {"localField", "key"}, {"foreignField", "_id"}, {"as", "meta.matches"},
+		}
+		if withPipeline {
+			lookup = append(lookup, bson.E{Key: "pipeline", Value: bson.A{}})
+		}
+		cursor, err := local.Aggregate(ctx, bson.A{
+			bson.D{{"$sort", bson.D{{"_id", 1}}}},
+			bson.D{{"$lookup", lookup}},
+		})
+		require.NoError(t, err)
+
+		var got []bson.D
+		require.NoError(t, cursor.All(ctx, &got))
+		require.Equal(t, []bson.D{
+			{{"_id", "array"}, {"key", "match"}, {"meta", bson.D{{"matches", bson.A{match}}}}},
+			{{"_id", "missing"}, {"key", "absent"}, {"meta", bson.D{{"matches", bson.A{}}}}},
+			{{"_id", "object"}, {"key", "match"}, {"meta", bson.D{{"keep", true}, {"matches", bson.A{match}}}}},
+			{{"_id", "scalar"}, {"key", "match"}, {"meta", bson.D{{"matches", bson.A{match}}}}},
+		}, got, "with pipeline %t", withPipeline)
+	}
+}

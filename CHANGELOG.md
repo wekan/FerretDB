@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Write lookup results to dotted output paths.**
+  Both forms of `$lookup` preserve sibling fields under existing
+  documents and replace scalar or array parents with nested documents.
+  by @xet7. Thanks to xet7.
+
 - **Match missing keys as null in simple equality lookups.**
   Both forms of equality lookup match missing fields with explicit null
   and with other missing fields.

@@ -34,7 +34,6 @@ type Lookup struct {
 	foreignPipeline
 	localField     string
 	foreignField   string
-	as             string
 	equality       bool
 	bindings       *types.Document
 	inherited      *types.Document
@@ -90,7 +89,7 @@ func newLookup(stage *types.Document) (aggregations.Stage, error) {
 		return nil, err
 	}
 
-	as, err := getRequiredStringField(specDoc, "as")
+	path, err := lookupOutputPath(specDoc)
 	if err != nil {
 		return nil, err
 	}
@@ -99,8 +98,36 @@ func newLookup(stage *types.Document) (aggregations.Stage, error) {
 		foreignPipeline: foreignPipeline{from: from},
 		localField:      localField,
 		foreignField:    foreignField,
-		as:              as,
+		outputPath:      path,
 	}, nil
+}
+
+// lookupOutputPath parses the destination shared by both forms of lookup.
+func lookupOutputPath(spec *types.Document) (types.Path, error) {
+	as, err := getRequiredStringField(spec, "as")
+	if err != nil {
+		return types.Path{}, err
+	}
+	path, err := types.NewPathFromString(as)
+	if err != nil || as == "" {
+		return types.Path{}, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue,
+			"$lookup requires a valid as field path", "$lookup (stage)")
+	}
+	return path, nil
+}
+
+// setLookupOutput preserves sibling fields and replaces non-document parents.
+func (l *Lookup) setLookupOutput(doc *types.Document, matches *types.Array) {
+	for _, key := range l.outputPath.Slice()[:l.outputPath.Len()-1] {
+		value, _ := doc.Get(key)
+		child, ok := value.(*types.Document)
+		if !ok {
+			child = must.NotFail(types.NewDocument())
+			doc.Set(key, child)
+		}
+		doc = child
+	}
+	doc.Set(l.outputPath.Suffix(), matches)
 }
 
 // getRequiredStringField returns the string value of the given field in the $lookup specification,
@@ -182,7 +209,7 @@ func (l *Lookup) ProcessWithStats(ctx context.Context, iter types.DocumentsItera
 			}
 		}
 
-		doc.Set(l.as, matched)
+		l.setLookupOutput(doc, matched)
 		out = append(out, doc)
 	}
 
