@@ -1279,7 +1279,11 @@ func finishIndexChange(ctx context.Context, tx *fsql.Tx, dbName string, c *Colle
 		}
 		public = append(public, info)
 	}
-	journalID := c.Settings.changeJournalID()
+	return recordWatchedCollectionChanges(ctx, tx, dbName, c.Settings.changeJournalID(), backends.CollectionIndexChanges(operation, c.Name, c.Settings.UUID, public)...)
+}
+
+// recordWatchedCollectionChanges saves events for both collection and database watches.
+func recordWatchedCollectionChanges(ctx context.Context, tx *fsql.Tx, dbName, journalID string, changes ...backends.CollectionChange) error {
 	var recording bool
 	if journalID != "" {
 		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name = ? AND type = 'table')",
@@ -1287,7 +1291,7 @@ func finishIndexChange(ctx context.Context, tx *fsql.Tx, dbName string, c *Colle
 			return err
 		}
 	}
-	for _, change := range backends.CollectionIndexChanges(operation, c.Name, c.Settings.UUID, public) {
+	for _, change := range changes {
 		if recording {
 			if err := appendLifecycleEvent(ctx, tx, journalID, dbName, change, false); err != nil {
 				return err

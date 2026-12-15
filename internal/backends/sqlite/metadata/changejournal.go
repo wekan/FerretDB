@@ -225,8 +225,11 @@ func (r *Registry) SetChangeStreamImages(ctx context.Context, dbName, name strin
 		}
 		c.Settings.ChangeStreamImages = &enabled
 		q := fmt.Sprintf("UPDATE %q SET settings = ? WHERE name = ? AND table_name = ?", metadataTableName)
-		_, err = tx.ExecContext(ctx, q, &c.Settings, c.Name, c.TableName)
-		return err
+		if _, err := tx.ExecContext(ctx, q, &c.Settings, c.Name, c.TableName); err != nil {
+			return err
+		}
+		change := backends.CollectionChange{Operation: "modify", Name: c.Name, UUID: c.Settings.UUID, ImagesEnabled: enabled}
+		return recordWatchedCollectionChanges(ctx, tx, dbName, c.Settings.changeJournalID(), change)
 	})
 }
 

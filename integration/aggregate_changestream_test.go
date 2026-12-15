@@ -2201,3 +2201,54 @@ func TestAggregateChangeStreamToggleImages(t *testing.T) {
 		}
 	}
 }
+
+func TestAggregateChangeStreamModifyImages(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires native change stream image settings")
+	}
+	ctx, items := setup.Setup(t)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	db := items.Database()
+	requireChangeStreamTopology(t, ctx, db)
+	items = db.Collection("modify_images")
+	require.NoError(t, db.CreateCollection(ctx, items.Name()))
+	opts := options.ChangeStream().SetShowExpandedEvents(true).SetBatchSize(1)
+	collection, err := items.Watch(ctx, mongo.Pipeline{}, opts)
+	require.NoError(t, err)
+	defer collection.Close(ctx)
+	database, err := db.Watch(ctx, mongo.Pipeline{}, opts)
+	require.NoError(t, err)
+	defer database.Close(ctx)
+	plain, err := items.Watch(ctx, mongo.Pipeline{}, options.ChangeStream().SetBatchSize(1))
+	require.NoError(t, err)
+	defer plain.Close(ctx)
+
+	for _, enabled := range []bool{true, true, false} {
+		require.NoError(t, db.RunCommand(ctx, bson.D{
+			{"collMod", items.Name()},
+			{"changeStreamPreAndPostImages", bson.D{{"enabled", enabled}}},
+		}).Err())
+	}
+	_, err = items.InsertOne(ctx, bson.M{"_id": "after"})
+	require.NoError(t, err)
+	for _, stream := range []*mongo.ChangeStream{collection, database} {
+		for _, enabled := range []bool{true, true, false} {
+			require.True(t, stream.Next(ctx), "%v", stream.Err())
+			var event bson.M
+			require.NoError(t, stream.Decode(&event))
+			require.Equal(t, "modify", event["operationType"], "%v", event)
+			require.Equal(t, bson.M{"db": db.Name(), "coll": items.Name()}, event["ns"])
+			require.Equal(t, bson.M{"changeStreamPreAndPostImages": bson.M{"enabled": enabled}}, event["operationDescription"], "%v", event)
+			uuid, ok := event["collectionUUID"].(primitive.Binary)
+			require.True(t, ok)
+			require.EqualValues(t, 4, uuid.Subtype)
+			require.Len(t, uuid.Data, 16)
+		}
+	}
+	require.True(t, plain.Next(ctx), "%v", plain.Err())
+	var event bson.M
+	require.NoError(t, plain.Decode(&event))
+	require.Equal(t, "insert", event["operationType"])
+}

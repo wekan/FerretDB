@@ -498,7 +498,7 @@ func (c *changeStreamCursor) readBatch(requestCtx context.Context, batchSize int
 func (c *changeStreamCursor) event(ctx context.Context, record backends.ChangeRecord) (*types.Document, error) {
 	if !c.options.showExpandedEvents {
 		switch record.Operation {
-		case "create", "createIndexes", "dropIndexes":
+		case "create", "createIndexes", "dropIndexes", "modify":
 			return nil, nil
 		}
 	}
@@ -516,7 +516,7 @@ func (c *changeStreamCursor) event(ctx context.Context, record backends.ChangeRe
 		event.Remove("ns")
 	case "dropDatabase":
 		namespace.Remove("coll")
-	case "create", "drop", "rename", "createIndexes", "dropIndexes":
+	case "create", "drop", "rename", "createIndexes", "dropIndexes", "modify":
 		if record.Operation == "rename" {
 			if source, err := record.After.Get("ns"); err == nil {
 				event.Set("ns", source)

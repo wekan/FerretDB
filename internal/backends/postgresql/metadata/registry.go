@@ -1347,14 +1347,18 @@ func finishIndexChange(ctx context.Context, exec indexExecutor, dbName string, c
 	for _, index := range indexes {
 		public = append(public, index.BackendInfo())
 	}
-	journalID := c.changeJournalID()
+	return recordWatchedCollectionChanges(ctx, tx, dbName, c.changeJournalID(), backends.CollectionIndexChanges(operation, c.Name, c.UUID, public)...)
+}
+
+// recordWatchedCollectionChanges saves events for both collection and database watches.
+func recordWatchedCollectionChanges(ctx context.Context, tx pgx.Tx, dbName, journalID string, changes ...backends.CollectionChange) error {
 	var recording bool
 	if journalID != "" {
 		if err := tx.QueryRow(ctx, "SELECT to_regclass($1) IS NOT NULL", changeJournalName(dbName, journalID)).Scan(&recording); err != nil {
 			return err
 		}
 	}
-	for _, change := range backends.CollectionIndexChanges(operation, c.Name, c.UUID, public) {
+	for _, change := range changes {
 		if recording {
 			if err := appendLifecycleEvent(ctx, tx, journalID, dbName, change, false); err != nil {
 				return err

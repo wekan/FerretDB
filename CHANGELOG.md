@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Emit expanded `modify` events when `collMod` sets change-stream image
+  options on SQLite and PostgreSQL.
+
 - Support toggling `changeStreamPreAndPostImages` with `collMod` on SQLite
   and PostgreSQL. Replayed events retain the image setting from their write.
 

@@ -457,8 +457,10 @@ On SQLite and PostgreSQL, writes made with the setting explicitly disabled
 have no images for `whenAvailable` and `required`. Optional images return
 `null`, while required images close the stream with `NoMatchingDocument`.
 Use `collMod` to change the setting for future writes. Replayed events use
-the setting captured when the write committed. MongoDB-compatible defaults
-and expanded `modify` events for the option change are pending.
+the setting captured when the write committed. With `showExpandedEvents: true`,
+collection and database watches receive a `modify` event containing
+`operationDescription.changeStreamPreAndPostImages`, including when the
+command repeats the current setting. MongoDB-compatible defaults are pending.
 
 ```javascript
 db.runCommand({

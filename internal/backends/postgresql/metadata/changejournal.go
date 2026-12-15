@@ -225,8 +225,11 @@ func (r *Registry) SetChangeStreamImages(ctx context.Context, dbName, name strin
 		c.ChangeStreamImages = &enabled
 		q := fmt.Sprintf("UPDATE %[1]s SET %[2]s = $1 WHERE %[2]s->>'table' = $2",
 			pgx.Identifier{dbName, metadataTableName}.Sanitize(), DefaultColumn)
-		_, err = tx.Exec(ctx, q, c, c.TableName)
-		return err
+		if _, err := tx.Exec(ctx, q, c, c.TableName); err != nil {
+			return err
+		}
+		change := backends.CollectionChange{Operation: "modify", Name: c.Name, UUID: c.UUID, ImagesEnabled: enabled}
+		return recordWatchedCollectionChanges(ctx, tx, dbName, c.changeJournalID(), change)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return backends.NewError(backends.ErrorCodeCollectionDoesNotExist, nil)
