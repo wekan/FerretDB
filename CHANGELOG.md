@@ -25,6 +25,12 @@
 
 ### Added
 
+- **Track forward time-window rollover and reopening for SQLite time-series
+  buckets.** Report `numBucketsClosedDueToTimeForward` and
+  `numBucketsReopened` in collection statistics. Compatible late measurements
+  can reuse a bucket closed by a forward rollover.
+  by @xet7. Thanks to xet7.
+
 - **Close SQLite time-series buckets on size and schema rollover.** Report
   closures in `numBucketsClosedDueToSize` and
   `numBucketsClosedDueToSchemaChange`. Existing count closures survive the upgrade.

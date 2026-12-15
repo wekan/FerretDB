@@ -34,7 +34,10 @@ db.temperature.find({ sensor: "roof", measuredAt: { $gte: ISODate("2026-01-01T00
   assign each new measurement to an eligible metadata bucket or open a bucket
   at the configured rounding boundary. A write that would exceed 1,000
   measurements closes the current bucket and opens a new one. The original
-  bucket stays closed even if later deletes lower its count. A BSON type
+  bucket stays closed even if later deletes lower its count. Moving to a
+  later time window closes the previous bucket when a new one is needed.
+  A compatible late measurement can reopen a bucket closed for that reason.
+  A BSON type
   conflict at an existing field or array position also closes the bucket.
   Numeric BSON types share one category, and optional fields can be added or
   omitted. SQLite also closes buckets when another measurement would exceed
@@ -75,7 +78,8 @@ After the first successful write, both statistics forms also report
 `numBucketInserts`, `numBucketUpdates`, `numCommits`,
 `numMeasurementsCommitted`, `avgNumMeasurementsPerCommit`, and the closure
 counters `numBucketsClosedDueToCount`, `numBucketsClosedDueToSize`, and
-`numBucketsClosedDueToSchemaChange`.
+`numBucketsClosedDueToSchemaChange`, and `numBucketsClosedDueToTimeForward`.
+`numBucketsReopened` counts compatible late writes that reopen a bucket.
 Each successful insert batch counts one commit per affected bucket. SQLite
 persists these counters across restarts. They track writes made after the
 feature is enabled, and deleting measurements preserves the totals.

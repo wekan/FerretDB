@@ -23,18 +23,20 @@ import (
 )
 
 const (
-	timeSeriesBucketAssign        = "__ferretdb_bucket_assign_closure"
-	timeSeriesPreviousCountAssign = "__ferretdb_bucket_assign_count_closure"
+	timeSeriesBucketAssign          = "__ferretdb_bucket_assign_time_rollover"
+	timeSeriesPreviousClosureAssign = "__ferretdb_bucket_assign_closure"
+	timeSeriesPreviousCountAssign   = "__ferretdb_bucket_assign_count_closure"
 
-	timeSeriesClosedByCount    = 1
-	timeSeriesClosedBySchema   = 2
-	timeSeriesClosedBySize     = 3
-	timeSeriesBucketStart      = "_ferretdb_bucket_start"
-	timeSeriesBucketID         = "_ferretdb_bucket_id"
-	timeSeriesBucketLimit      = 1000
-	timeSeriesBucketMinCount   = 10
-	timeSeriesBucketTargetSize = 125 * 1024
-	timeSeriesBucketMaxSize    = 12 * 1024 * 1024
+	timeSeriesClosedByCount       = 1
+	timeSeriesClosedBySchema      = 2
+	timeSeriesClosedBySize        = 3
+	timeSeriesClosedByTimeForward = 4
+	timeSeriesBucketStart         = "_ferretdb_bucket_start"
+	timeSeriesBucketID            = "_ferretdb_bucket_id"
+	timeSeriesBucketLimit         = 1000
+	timeSeriesBucketMinCount      = 10
+	timeSeriesBucketTargetSize    = 125 * 1024
+	timeSeriesBucketMaxSize       = 12 * 1024 * 1024
 )
 
 // EnsureTimeSeriesBucketAssignment adds storage and an insert trigger for
@@ -71,14 +73,16 @@ func EnsureTimeSeriesBucketAssignment(ctx context.Context, tx *fsql.Tx, table st
 		return err
 	}
 
-	var previousCountClosure bool
-	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'trigger' AND name = ?)",
-		table+timeSeriesPreviousCountAssign).Scan(&previousCountClosure); err != nil {
+	var previousCountClosure, previousClosure bool
+	if err := tx.QueryRowContext(ctx, `SELECT
+		EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'trigger' AND name = ?),
+		EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'trigger' AND name = ?)`,
+		table+timeSeriesPreviousCountAssign, table+timeSeriesPreviousClosureAssign).Scan(&previousCountClosure, &previousClosure); err != nil {
 		return err
 	}
 
 	tableID := journalIdentifier(table)
-	for _, suffix := range []string{"__ferretdb_bucket_assign", "__ferretdb_bucket_assign_count", "__ferretdb_bucket_assign_bytes", "__ferretdb_bucket_assign_catalog", "__ferretdb_bucket_assign_catalog_meta_once", "__ferretdb_bucket_assign_schema", timeSeriesPreviousCountAssign} {
+	for _, suffix := range []string{"__ferretdb_bucket_assign", "__ferretdb_bucket_assign_count", "__ferretdb_bucket_assign_bytes", "__ferretdb_bucket_assign_catalog", "__ferretdb_bucket_assign_catalog_meta_once", "__ferretdb_bucket_assign_schema", timeSeriesPreviousCountAssign, timeSeriesPreviousClosureAssign} {
 		if _, err := tx.ExecContext(ctx, "DROP TRIGGER IF EXISTS "+journalIdentifier(table+suffix)); err != nil {
 			return err
 		}
@@ -109,14 +113,20 @@ func EnsureTimeSeriesBucketAssignment(ctx context.Context, tx *fsql.Tx, table st
 		WHEN %[2]s < -9223372036854775808 + (%[3]d + %[1]s) THEN -9223372036854775808
 		ELSE %[2]s - (%[3]d + %[1]s) END`, remainder, timestamp, rounding)
 
-	seriesConditions := fmt.Sprintf("candidate.closure_reason = 0 AND candidate.start <= %[1]s AND %[1]s - candidate.start < %[2]d",
-		timestamp, opts.BucketMaxSpanSeconds*1000)
-	if opts.HasMetaField {
-		value, schema := timeSeriesMetadataExpressions(opts.MetaField)
-		seriesConditions += fmt.Sprintf(` AND EXISTS (
-			SELECT 1 FROM %s AS member WHERE member.%s = candidate.id
-				AND member.%s IS NEW.%s AND member.%s IS NEW.%s
-		)`, tableID, timeSeriesBucketID, value, value, schema, schema)
+	span := opts.BucketMaxSpanSeconds * 1000
+	seriesConditions := func(alias string) string {
+		condition := fmt.Sprintf("%s.start <= %s", alias, timestamp)
+		if opts.HasMetaField {
+			value, schema := timeSeriesMetadataExpressions(opts.MetaField)
+			condition += fmt.Sprintf(` AND EXISTS (
+				SELECT 1 FROM %s AS member WHERE member.%s = %s.id
+					AND member.%s IS NEW.%s AND member.%s IS NEW.%s
+			)`, tableID, timeSeriesBucketID, alias, value, value, schema, schema)
+		}
+		return condition
+	}
+	inWindow := func(alias string) string {
+		return fmt.Sprintf("%s - %s.start < %d", timestamp, alias, span)
 	}
 
 	schemaConflict := fmt.Sprintf(`EXISTS (
@@ -138,8 +148,10 @@ func EnsureTimeSeriesBucketAssignment(ctx context.Context, tx *fsql.Tx, table st
 		if _, err := tx.ExecContext(ctx, "ALTER TABLE "+catalog+" RENAME COLUMN closed_by_count TO closure_reason"); err != nil {
 			return err
 		}
-	} else if err := ensureTimeSeriesBucketCatalog(ctx, tx, table, keys, true); err != nil {
-		return err
+	} else if !previousClosure {
+		if err := ensureTimeSeriesBucketCatalog(ctx, tx, table, keys, true); err != nil {
+			return err
+		}
 	}
 	if err := ensureTimeSeriesClosureTrigger(ctx, tx, table); err != nil {
 		return err
@@ -151,32 +163,41 @@ func EnsureTimeSeriesBucketAssignment(ctx context.Context, tx *fsql.Tx, table st
 		return err
 	}
 
-	// Only the newest matching open bucket may close on an incoming write.
-	// Older open buckets can still accept measurements if they fit.
+	// Only the newest open bucket at or before the timestamp can close on
+	// this write. A compatible time-closed bucket can be reopened.
 	q = fmt.Sprintf(`CREATE TRIGGER %[1]s AFTER INSERT ON %[2]s BEGIN
 		UPDATE %[11]s SET closure_reason = incoming.reason
 		FROM (
 			SELECT candidate.id, CASE
+				WHEN NOT (%[16]s) THEN CASE WHEN NOT EXISTS (
+					SELECT 1 FROM %[11]s AS peer WHERE peer.closure_reason IN (0, %[15]d) AND %[17]s
+				) THEN %[15]d ELSE 0 END
 				WHEN candidate.measurements >= %[7]d THEN %[12]d
 				WHEN %[6]s THEN %[13]d
 				WHEN %[10]s THEN %[14]d
 				ELSE 0 END AS reason
-			FROM %[11]s AS candidate WHERE %[5]s
+			FROM %[11]s AS candidate WHERE candidate.closure_reason = 0 AND %[5]s
 			ORDER BY candidate.start DESC, candidate.id DESC LIMIT 1
 		) AS incoming
 		WHERE %[11]s.id = incoming.id AND incoming.reason <> 0;
 
 		UPDATE %[2]s SET (%[3]s, %[4]s) = (
 			SELECT start, id FROM (
-				SELECT candidate.start, candidate.id, 0 AS fallback
+				SELECT candidate.start, candidate.id, CASE WHEN candidate.closure_reason = 0 THEN 0 ELSE 1 END AS preference
 				FROM %[11]s AS candidate
-				WHERE %[5]s AND NOT (%[6]s) AND candidate.measurements < %[7]d AND NOT (%[10]s)
-				UNION ALL SELECT %[8]s, NEW.%[9]s, 1
-			) ORDER BY fallback, start DESC, id DESC LIMIT 1
+				WHERE candidate.closure_reason IN (0, %[15]d) AND %[5]s AND %[16]s
+					AND NOT (%[6]s) AND candidate.measurements < %[7]d AND NOT (%[10]s)
+				UNION ALL SELECT %[8]s, NEW.%[9]s, 2
+			) ORDER BY preference, start DESC, id DESC LIMIT 1
 		) WHERE %[9]s = NEW.%[9]s;
+
+		UPDATE %[11]s SET closure_reason = 0 WHERE closure_reason = %[15]d AND id = (
+			SELECT %[4]s FROM %[2]s WHERE %[9]s = NEW.%[9]s
+		);
 	END`, journalIdentifier(trigger), tableID, timeSeriesBucketStart, timeSeriesBucketID,
-		seriesConditions, schemaConflict, timeSeriesBucketLimit, rounded, RecordIDColumn, sizeLimit,
-		catalog, timeSeriesClosedByCount, timeSeriesClosedBySchema, timeSeriesClosedBySize)
+		seriesConditions("candidate"), schemaConflict, timeSeriesBucketLimit, rounded, RecordIDColumn, sizeLimit,
+		catalog, timeSeriesClosedByCount, timeSeriesClosedBySchema, timeSeriesClosedBySize,
+		timeSeriesClosedByTimeForward, inWindow("candidate"), seriesConditions("peer")+" AND "+inWindow("peer"))
 
 	_, err := tx.ExecContext(ctx, q)
 	return err

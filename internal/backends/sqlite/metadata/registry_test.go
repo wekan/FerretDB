@@ -441,7 +441,7 @@ func TestTimeSeriesBucketCatalogLifecycle(t *testing.T) {
 		require.NoError(t, err)
 		_, err = db.ExecContext(ctx, "DROP TRIGGER "+journalIdentifier(tableName+"__ferretdb_bucket_closed"))
 		require.NoError(t, err)
-		for _, column := range []string{"closed_count", "closed_schema", "closed_size"} {
+		for _, column := range []string{"closed_count", "closed_schema", "closed_size", "closed_time_forward", "reopened"} {
 			_, err = db.ExecContext(ctx, "ALTER TABLE "+timeSeriesBucketCounters(tableName)+" DROP COLUMN "+column)
 			require.NoError(t, err)
 		}
@@ -484,6 +484,24 @@ func TestTimeSeriesBucketCatalogLifecycle(t *testing.T) {
 	require.Zero(t, stats.Updates)
 	require.Zero(t, stats.ClosedDueToCount)
 	require.EqualValues(t, 3, stats.MeasurementsCommitted)
+
+	// A catalog that already tracks closure reasons must be reused, not rebuilt.
+	require.NoError(t, db.InTransaction(ctx, func(tx *fsql.Tx) error {
+		for _, sql := range []string{
+			"DROP TRIGGER " + journalIdentifier(tableName+timeSeriesBucketAssign),
+			fmt.Sprintf("CREATE TRIGGER %s AFTER INSERT ON %s BEGIN SELECT 1; END",
+				journalIdentifier(tableName+timeSeriesPreviousClosureAssign), table),
+			"UPDATE " + catalog + " SET closure_reason = 3",
+		} {
+			if _, err := tx.ExecContext(ctx, sql); err != nil {
+				return err
+			}
+		}
+		return EnsureTimeSeriesBucketAssignment(ctx, tx, tableName, collection.Settings.TimeSeries)
+	}))
+	var reason int
+	require.NoError(t, db.QueryRowContext(ctx, "SELECT closure_reason FROM "+catalog).Scan(&reason))
+	require.Equal(t, timeSeriesClosedBySize, reason)
 
 	_, err = db.ExecContext(ctx, fmt.Sprintf("DELETE FROM %s WHERE %s = 1", table, RecordIDColumn))
 	require.NoError(t, err)

@@ -37,7 +37,8 @@ func ensureTimeSeriesBucketCounters(ctx context.Context, tx *fsql.Tx, table stri
 	_, err := tx.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS "+timeSeriesBucketCounters(table)+` (
 		id INTEGER PRIMARY KEY CHECK (id = 1), inserts INTEGER NOT NULL,
 		updates INTEGER NOT NULL, measurements INTEGER NOT NULL, closed_count INTEGER NOT NULL DEFAULT 0,
-		closed_schema INTEGER NOT NULL DEFAULT 0, closed_size INTEGER NOT NULL DEFAULT 0
+		closed_schema INTEGER NOT NULL DEFAULT 0, closed_size INTEGER NOT NULL DEFAULT 0,
+		closed_time_forward INTEGER NOT NULL DEFAULT 0, reopened INTEGER NOT NULL DEFAULT 0
 	) STRICT`)
 	return err
 }
@@ -45,7 +46,7 @@ func ensureTimeSeriesBucketCounters(ctx context.Context, tx *fsql.Tx, table stri
 // ensureTimeSeriesClosureCounters adds counters introduced after the table
 // was created without resetting its existing totals.
 func ensureTimeSeriesClosureCounters(ctx context.Context, tx *fsql.Tx, table string) error {
-	for _, column := range []string{"closed_count", "closed_schema", "closed_size"} {
+	for _, column := range []string{"closed_count", "closed_schema", "closed_size", "closed_time_forward", "reopened"} {
 		var exists bool
 		q := "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?) WHERE name = ?)"
 		if err := tx.QueryRowContext(ctx, q, table+timeSeriesCounterSuffix, column).Scan(&exists); err != nil {
@@ -62,14 +63,20 @@ func ensureTimeSeriesClosureCounters(ctx context.Context, tx *fsql.Tx, table str
 }
 
 func ensureTimeSeriesClosureTrigger(ctx context.Context, tx *fsql.Tx, table string) error {
-	q := fmt.Sprintf(`CREATE TRIGGER IF NOT EXISTS %[1]s AFTER UPDATE OF closure_reason ON %[2]s
-		WHEN OLD.closure_reason = 0 AND NEW.closure_reason <> 0 BEGIN
-			INSERT INTO %[3]s (id, inserts, updates, measurements, closed_count, closed_schema, closed_size)
-			VALUES (1, 0, 0, 0, NEW.closure_reason = %[4]d, NEW.closure_reason = %[5]d, NEW.closure_reason = %[6]d)
+	trigger := journalIdentifier(table + "__ferretdb_bucket_closed")
+	if _, err := tx.ExecContext(ctx, "DROP TRIGGER IF EXISTS "+trigger); err != nil {
+		return err
+	}
+	q := fmt.Sprintf(`CREATE TRIGGER %[1]s AFTER UPDATE OF closure_reason ON %[2]s
+		WHEN OLD.closure_reason <> NEW.closure_reason BEGIN
+			INSERT INTO %[3]s (id, inserts, updates, measurements, closed_count, closed_schema, closed_size, closed_time_forward, reopened)
+			VALUES (1, 0, 0, 0, NEW.closure_reason = %[4]d, NEW.closure_reason = %[5]d, NEW.closure_reason = %[6]d,
+				NEW.closure_reason = %[7]d, OLD.closure_reason = %[7]d AND NEW.closure_reason = 0)
 			ON CONFLICT(id) DO UPDATE SET closed_count = closed_count + excluded.closed_count,
-				closed_schema = closed_schema + excluded.closed_schema, closed_size = closed_size + excluded.closed_size;
-		END`, journalIdentifier(table+"__ferretdb_bucket_closed"), timeSeriesBucketCatalog(table),
-		timeSeriesBucketCounters(table), timeSeriesClosedByCount, timeSeriesClosedBySchema, timeSeriesClosedBySize)
+				closed_schema = closed_schema + excluded.closed_schema, closed_size = closed_size + excluded.closed_size,
+				closed_time_forward = closed_time_forward + excluded.closed_time_forward, reopened = reopened + excluded.reopened;
+		END`, trigger, timeSeriesBucketCatalog(table), timeSeriesBucketCounters(table),
+		timeSeriesClosedByCount, timeSeriesClosedBySchema, timeSeriesClosedBySize, timeSeriesClosedByTimeForward)
 	_, err := tx.ExecContext(ctx, q)
 	return err
 }
@@ -260,12 +267,14 @@ func (r *Registry) TimeSeriesStats(ctx context.Context, dbName, name string) (*b
 		COALESCE((SELECT measurements FROM %[3]s WHERE id = 1), 0),
 		COALESCE((SELECT closed_count FROM %[3]s WHERE id = 1), 0),
 		COALESCE((SELECT closed_schema FROM %[3]s WHERE id = 1), 0),
-		COALESCE((SELECT closed_size FROM %[3]s WHERE id = 1), 0)
+		COALESCE((SELECT closed_size FROM %[3]s WHERE id = 1), 0),
+		COALESCE((SELECT closed_time_forward FROM %[3]s WHERE id = 1), 0),
+		COALESCE((SELECT reopened FROM %[3]s WHERE id = 1), 0)
 		FROM %[2]s AS b`, bucketBytes, timeSeriesBucketCatalog(c.TableName), timeSeriesBucketCounters(c.TableName))
 	var stats backends.TimeSeriesBucketStats
 	if err := db.QueryRowContext(ctx, q).Scan(
 		&stats.Count, &stats.AverageSize, &stats.Inserts, &stats.Updates, &stats.MeasurementsCommitted, &stats.ClosedDueToCount,
-		&stats.ClosedDueToSchema, &stats.ClosedDueToSize,
+		&stats.ClosedDueToSchema, &stats.ClosedDueToSize, &stats.ClosedDueToTimeForward, &stats.Reopened,
 	); err != nil {
 		return nil, err
 	}
