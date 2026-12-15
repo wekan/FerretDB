@@ -664,9 +664,6 @@ func TestProjectionOperatorStillUnsupported(t *testing.T) {
 	t.Parallel()
 
 	for name, projection := range map[string]*types.Document{
-		"an operator that does not exist": must.NotFail(types.NewDocument(
-			"v", must.NotFail(types.NewDocument("$nope", int32(1))),
-		)),
 		"a plain sub-document": must.NotFail(types.NewDocument(
 			"v", must.NotFail(types.NewDocument("foo", int32(1))),
 		)),

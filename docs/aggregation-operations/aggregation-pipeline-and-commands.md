@@ -4,6 +4,25 @@ sidebar_position: 1
 
 # Aggregation pipeline and commands
 
+## Computed fields in find projections
+
+Use supported aggregation expressions as values for top-level output fields
+in `find()` projections:
+
+```js
+db.sales.find(
+  {},
+  { _id: 0, category: 1, total: { $sum: ['$price', '$shipping'] }, report: { $literal: 1 } }
+)
+```
+
+The expression reads `price` and `shipping` from the input document.
+A standalone field reference such as `label: '$category'` omits the output
+field if the referenced field is missing. Use `$literal` to return a constant
+number or boolean.
+
+## Aggregation pipelines
+
 Aggregation operations involve performing various operations on a large number of data records, such as data grouping, sorting, restructuring, or modifying.
 These operations pass through one or more stages, which make up a pipeline.
 

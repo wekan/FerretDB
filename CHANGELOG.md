@@ -4,6 +4,13 @@
 
 ## Upcoming FerretDB release
 
+### Added
+
+- **Compute top-level fields in find projections.** Use supported aggregation
+  expressions, field references and arrays in a find projection. Expressions
+  can read input fields that the projection omits from the result.
+  by @xet7. Thanks to xet7.
+
 ### Fixed 🐛
 
 - **Reject invalid find projection combinations.** Multiple positional

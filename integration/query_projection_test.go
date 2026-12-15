@@ -331,3 +331,52 @@ func TestQueryProjectionValidationCombinations(t *testing.T) {
 	require.NoError(t, collection.FindOne(ctx, bson.M{"_id": 1}, options.FindOne().SetProjection(bson.D{{"drop$part", 0}, {"literal$", 0}})).Decode(&got))
 	require.Equal(t, bson.D{{"_id", int32(1)}, {"keep", int32(1)}}, got)
 }
+
+func TestQueryComputedFindProjection(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.D{
+		{"_id", 1}, {"hidden", 10}, {"label", "a"}, {"obj", bson.D{{"a", 2}, {"b", 3}}},
+	})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name       string
+		projection bson.D
+		want       bson.D
+	}{
+		{"Expressions", bson.D{
+			{"computed", bson.M{"$sum": bson.A{"$hidden", "$obj.a"}}},
+			{"kind", bson.M{"$type": "$hidden"}}, {"alias", "$label"}, {"absent", "$missing"},
+		}, bson.D{{"_id", int32(1)}, {"computed", int32(12)}, {"kind", "int"}, {"alias", "a"}}},
+		{"LiteralsAndArray", bson.D{
+			{"_id", 0}, {"literal", "hello"}, {"array", bson.A{"$hidden", "$missing"}},
+			{"object", bson.M{"$literal": bson.D{{"a", 1}}}},
+		}, bson.D{{"literal", "hello"}, {"array", bson.A{int32(10), nil}}, {"object", bson.D{{"a", int32(1)}}}}},
+		{"ReplaceID", bson.D{{"_id", bson.M{"$literal": "changed"}}}, bson.D{{"_id", "changed"}}},
+		{"KeepAndCompute", bson.D{{"alias", "$label"}, {"hidden", 1}}, bson.D{{"_id", int32(1)}, {"hidden", int32(10)}, {"alias", "a"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got bson.D
+			require.NoError(t, collection.FindOne(ctx, bson.D{}, options.FindOne().SetProjection(tc.projection)).Decode(&got))
+			require.Equal(t, tc.want, got)
+		})
+	}
+
+	for _, tc := range []struct {
+		name       string
+		projection bson.D
+		code       int32
+	}{
+		{"UnknownExpression", bson.D{{"x", bson.M{"$nope": 1}}}, 31325},
+		{"ExclusionAfterExpression", bson.D{{"computed", bson.M{"$sum": "$hidden"}}, {"label", 0}}, 31254},
+		{"ExclusionAfterComputedID", bson.D{{"_id", bson.M{"$literal": "changed"}}, {"label", 0}}, 31254},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := collection.Find(ctx, bson.M{"_id": -1}, options.Find().SetProjection(tc.projection))
+			var commandErr mongo.CommandError
+			require.ErrorAs(t, err, &commandErr)
+			require.Equal(t, tc.code, commandErr.Code)
+		})
+	}
+}

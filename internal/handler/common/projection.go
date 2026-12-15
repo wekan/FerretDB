@@ -170,7 +170,7 @@ func ValidateProjection(projection *types.Document) (*types.Document, bool, erro
 			}
 		}
 
-		var inclusionField bool
+		var inclusionField, computed bool
 
 		switch value := value.(type) {
 		case *types.Document:
@@ -181,6 +181,12 @@ func ValidateProjection(projection *types.Document) (*types.Document, bool, erro
 			operator, arg, err := projectionOperator(value)
 			if err != nil {
 				return nil, false, err
+			}
+
+			computed = operator == projectionComputed
+			if computed && path.Len() != 1 {
+				return nil, false, handlererrors.NewCommandErrorMsg(handlererrors.ErrNotImplemented,
+					"computed projection with a dotted output path is not supported")
 			}
 
 			if err = validateProjectionOperator(operator, arg); err != nil {
@@ -215,12 +221,12 @@ func ValidateProjection(projection *types.Document) (*types.Document, bool, erro
 				continue
 			}
 
-			// `$elemMatch` names a field to keep, which is an inclusion.
+			// Both an element match and a computed field add a value to the result.
 			inclusionField = true
 
 		case *types.Array, string, types.Binary, types.ObjectID,
 			time.Time, types.NullType, types.Regex, types.Timestamp: // all these types are treated as new fields value
-			inclusionField = true
+			inclusionField, computed = true, true
 
 			validated.Set(key, value)
 		case float64, int32, int64:
@@ -258,7 +264,7 @@ func ValidateProjection(projection *types.Document) (*types.Document, bool, erro
 
 		// if inclusion is nil we are processing the first field
 		if inclusion == nil {
-			if key == "_id" {
+			if key == "_id" && !computed {
 				continue
 			}
 
@@ -268,7 +274,7 @@ func ValidateProjection(projection *types.Document) (*types.Document, bool, erro
 		}
 
 		if *inclusion != inclusionField {
-			if key == "_id" {
+			if key == "_id" && !computed {
 				continue
 			}
 			if *inclusion {
@@ -277,6 +283,11 @@ func ValidateProjection(projection *types.Document) (*types.Document, bool, erro
 					fmt.Sprintf("Cannot do exclusion on field %s in inclusion projection", key),
 					"projection",
 				)
+			}
+
+			if computed {
+				return nil, false, handlererrors.NewCommandErrorMsg(handlererrors.ErrorCode(31252),
+					"Cannot use expression other than $meta in exclusion projection")
 			}
 
 			return nil, false, handlererrors.NewCommandErrorMsgWithArgument(
@@ -295,6 +306,32 @@ func ValidateProjection(projection *types.Document) (*types.Document, bool, erro
 	}
 
 	return validated, *inclusion, nil
+}
+
+// ProjectionNeedsWholeDocument reports whether a validated projection can read
+// fields outside the paths it returns.
+func ProjectionNeedsWholeDocument(projection *types.Document) bool {
+	for _, key := range projection.Keys() {
+		switch value := must.NotFail(projection.Get(key)).(type) {
+		case *types.Document:
+			operator, _, _ := projectionOperator(value)
+			if operator == projectionComputed {
+				return true
+			}
+		case string, *types.Array:
+			return true
+		}
+	}
+	return false
+}
+
+func applyComputedProjection(key string, expression any, source, projected *types.Document) error {
+	value, err := evaluateAddedField(expression, source)
+	if err != nil {
+		return projectionExpressionError(err)
+	}
+	setAddedField(projected, []string{key}, value)
+	return nil
 }
 
 // ProjectDocument applies projection to the copy of the document.
@@ -320,12 +357,7 @@ func ProjectDocument(doc, projection, filter *types.Document, inclusion bool) (*
 		var set bool
 
 		switch idValue := idValue.(type) {
-		case *types.Document: // field: { $slice: 2 } or { $elemMatch: { field2: value }}
-			// Validation has already accepted one of the two operators, so this
-			// must apply it rather than refuse it - otherwise a projection that
-			// parsed would fail on the first document it reached. `_id` cannot
-			// hold an array, so in practice `$slice` leaves it as it is and
-			// `$elemMatch` takes it away, which is what applying them says.
+		case *types.Document:
 			operator, arg, err := projectionOperator(idValue)
 			if err != nil {
 				return nil, err
@@ -336,7 +368,12 @@ func ProjectDocument(doc, projection, filter *types.Document, inclusion bool) (*
 				return nil, lazyerrors.Error(err)
 			}
 
-			if err = applyProjectionOperator(operator, arg, idPath, doc, projected, filter, true); err != nil {
+			if operator == projectionComputed {
+				err = applyComputedProjection("_id", arg, doc, projected)
+			} else {
+				err = applyProjectionOperator(operator, arg, idPath, doc, projected, filter, true)
+			}
+			if err != nil {
 				return nil, err
 			}
 
@@ -344,9 +381,10 @@ func ProjectDocument(doc, projection, filter *types.Document, inclusion bool) (*
 
 		case *types.Array, string, types.Binary, types.ObjectID,
 			time.Time, types.NullType, types.Regex, types.Timestamp: // all this types are treated as new fields value
-			projected.Set("_id", idValue)
-
-			set = true
+			if err := applyComputedProjection("_id", idValue, doc, projected); err != nil {
+				return nil, err
+			}
+			set = projected.Has("_id")
 		case bool:
 			set = idValue
 
@@ -391,6 +429,11 @@ func projectDocumentWithoutID(doc *types.Document, projection, filter *types.Doc
 		condition *types.Document
 	}
 	var elemMatches []elemMatchField
+	type computedField struct {
+		name       string
+		expression any
+	}
+	var computed []computedField
 	iter := projectionWithoutID.Iterator()
 	defer iter.Close()
 
@@ -416,6 +459,10 @@ func projectDocumentWithoutID(doc *types.Document, projection, filter *types.Doc
 				return nil, err
 			}
 
+			if operator == projectionComputed {
+				computed = append(computed, computedField{key, arg})
+				continue
+			}
 			if operator == projectionElemMatch {
 				elemMatches = append(elemMatches, elemMatchField{path: path, condition: arg.(*types.Document)})
 				continue
@@ -426,7 +473,7 @@ func projectDocumentWithoutID(doc *types.Document, projection, filter *types.Doc
 
 		case *types.Array, string, types.Binary, types.ObjectID,
 			time.Time, types.NullType, types.Regex, types.Timestamp: // all these types are treated as new fields value
-			projected.Set(key, value)
+			computed = append(computed, computedField{key, value})
 
 		case bool: // field: bool
 			if inclusion {
@@ -449,6 +496,12 @@ func projectDocumentWithoutID(doc *types.Document, projection, filter *types.Doc
 			excludeProjection(path, projected)
 		default:
 			return nil, lazyerrors.Errorf("unsupported operation %s %v (%T)", key, value, value)
+		}
+	}
+
+	for _, field := range computed {
+		if err := applyComputedProjection(field.name, field.expression, doc, projected); err != nil {
+			return nil, err
 		}
 	}
 

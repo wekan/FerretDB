@@ -9,6 +9,10 @@ newest push, and the platforms each test image publishes from its registry.
 
 ## MongoDB compatibility
 
+- **Computed projection parity:** support nested find projection specifications
+  and computed dotted output paths, including arrays. Match MongoDB's parsing
+  errors for invalid nested expression operands.
+
 - **Geospatial parity:** add native spatial index execution and validation,
   broader partial-filter implication, and backend-native coordinate enforcement.
   Verify on live backends and against MongoDB.

@@ -18,16 +18,16 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/must"
 )
 
-// The two operators a projection takes as the VALUE of a field, as opposed to
-// the operators that take a field's path. Every other document value in a
-// projection is still rejected by projectionOperator.
+// Find projection operators and the internal expression marker.
 const (
+	projectionComputed  = "computed"
 	projectionSlice     = "$slice"
 	projectionElemMatch = "$elemMatch"
 	projectionMeta      = "$meta"
@@ -52,12 +52,6 @@ var metaNotImplemented = map[string]string{
 
 // projectionOperator reports which of the supported operators the projection
 // value is, together with its argument.
-//
-// A projection value that is a document is one operator and nothing else:
-// `{$slice: 2}` and `{$elemMatch: {...}}` are the two this handler implements,
-// and anything else keeps the "is not supported" error it had before, so an
-// operator that is still missing fails the same way it always did rather than
-// being silently ignored.
 func projectionOperator(value *types.Document) (string, any, error) {
 	notSupported := handlererrors.NewCommandErrorMsg(
 		handlererrors.ErrNotImplemented,
@@ -74,14 +68,43 @@ func projectionOperator(value *types.Document) (string, any, error) {
 	case projectionSlice, projectionElemMatch, projectionMeta:
 		return key, must.NotFail(value.Get(key)), nil
 	default:
+		if operators.IsOperator(value) {
+			return projectionComputed, value, nil
+		}
 		return "", nil, notSupported
 	}
+}
+
+// projectionExpressionError converts expression errors to find command errors.
+func projectionExpressionError(err error) error {
+	var opErr operators.OperatorError
+	if !errors.As(err, &opErr) {
+		return err
+	}
+	code := handlererrors.ErrBadValue
+	switch opErr.Code() {
+	case operators.ErrNotImplemented:
+		code = handlererrors.ErrNotImplemented
+	case operators.ErrArgsInvalidLen:
+		code = handlererrors.ErrOperatorWrongLenOfArgs
+	case operators.ErrInvalidExpression, operators.ErrInvalidNestedExpression:
+		code = handlererrors.ErrInvalidPipelineOperator
+	}
+	return handlererrors.NewCommandErrorMsg(code, opErr.Error())
 }
 
 // validateProjectionOperator checks the operator's argument, so a bad one is
 // refused when the projection is parsed rather than per document.
 func validateProjectionOperator(operator string, arg any) error {
 	switch operator {
+	case projectionComputed:
+		expr := arg.(*types.Document)
+		_, err := operators.NewOperator(expr)
+		var opErr operators.OperatorError
+		if errors.As(err, &opErr) && opErr.Code() == operators.ErrInvalidExpression {
+			return handlererrors.NewCommandErrorMsg(handlererrors.ErrorCode(31325), "Unknown expression "+expr.Command())
+		}
+		return projectionExpressionError(err)
 	case projectionSlice:
 		_, _, err := sliceProjectionBounds(arg, 0)
 
