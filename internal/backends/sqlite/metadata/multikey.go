@@ -17,6 +17,7 @@ package metadata
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"hash/fnv"
 	"regexp"
@@ -25,6 +26,7 @@ import (
 
 	"github.com/FerretDB/FerretDB/internal/util/fsql"
 	"github.com/FerretDB/FerretDB/internal/util/lazyerrors"
+	"github.com/FerretDB/FerretDB/internal/util/must"
 )
 
 // Multikey side tables.
@@ -118,15 +120,20 @@ func multikeyPaths(indexes []IndexInfo) [][2]string {
 // that name as a COLUMN first. A double-quoted name is an identifier before it
 // is a string, so `col->"rowId"` read ROWID's integer instead of the field
 // "rowId" and no filter on it ever matched; ROWID's aliases and the table's
-// own columns are written as string literals instead. Every other name keeps
-// its old form, so the indexes already on disk still match their queries.
+// own columns are written as string literals instead. Names that need escaping
+// use a quoted JSON path. Plain names retain their existing index expressions.
 func JSONLabel(field string) string {
+	quoted := fmt.Sprintf("%q", field)
+	if strings.ContainsRune(quoted, '\\') {
+		return LabelLiteral("$." + string(must.NotFail(json.Marshal(field))))
+	}
+
 	switch strings.ToLower(field) {
 	case "rowid", "oid", "_rowid_", strings.ToLower(DefaultColumn), strings.ToLower(RecordIDColumn):
 		return LabelLiteral(field)
 	}
 
-	return fmt.Sprintf("%q", field)
+	return quoted
 }
 
 func LabelLiteral(label string) string {

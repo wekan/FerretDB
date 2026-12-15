@@ -73,6 +73,7 @@ import (
 	"math"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -672,9 +673,14 @@ func Marshal(d *types.Document) ([]byte, error) {
 
 	for i, key := range keys {
 		buf.WriteByte(',')
-		buf.WriteString(`"`)
-		buf.WriteString(key)
-		buf.WriteString(`":`)
+		if strings.IndexFunc(key, func(r rune) bool { return r < ' ' || r == '"' || r == '\\' }) >= 0 {
+			buf.Write(must.NotFail(json.Marshal(key)))
+		} else {
+			buf.WriteByte('"')
+			buf.WriteString(key)
+			buf.WriteByte('"')
+		}
+		buf.WriteByte(':')
 
 		b, err := MarshalSingleValue(values[i])
 		if err != nil {

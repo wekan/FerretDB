@@ -328,7 +328,7 @@ func coveringDistinctIndex(index IndexInfo) bool {
 		return false
 	}
 	for _, key := range index.Key {
-		if key.Hashed || strings.Contains(key.Field, ".") {
+		if key.Hashed || key.DateScalar || strings.Contains(key.Field, ".") {
 			return false
 		}
 	}
@@ -352,7 +352,7 @@ func indexCreateSQL(table string, index IndexInfo) string {
 	if index.Unique {
 		q += "UNIQUE "
 	}
-	q += "INDEX IF NOT EXISTS %q ON %q (%s)"
+	q += "INDEX IF NOT EXISTS %s ON %s (%s)"
 
 	columns := make([]string, len(index.Key))
 	for i, key := range index.Key {
@@ -365,7 +365,11 @@ func indexCreateSQL(table string, index IndexInfo) string {
 			fields[j] = JSONLabel(f)
 		}
 
-		columns[i] = fmt.Sprintf("%s->%s", DefaultColumn, strings.Join(fields, "->"))
+		accessor := "->"
+		if key.DateScalar {
+			accessor = "->>"
+		}
+		columns[i] = DefaultColumn + accessor + strings.Join(fields, "->")
 		if key.Descending {
 			columns[i] += " DESC"
 		}
@@ -376,7 +380,7 @@ func indexCreateSQL(table string, index IndexInfo) string {
 		}
 	}
 
-	return fmt.Sprintf(q, table+"_"+index.Name, table, strings.Join(columns, ", "))
+	return fmt.Sprintf(q, journalIdentifier(table+"_"+index.Name), journalIdentifier(table), strings.Join(columns, ", "))
 }
 
 // DatabaseList returns a sorted list of existing databases.
@@ -635,14 +639,25 @@ func (r *Registry) collectionCreate(ctx context.Context, params *CollectionCreat
 		return false, lazyerrors.Error(err)
 	}
 
-	primaryIndex := IndexInfo{
-		Name: backends.DefaultIndexName, Key: []IndexKeyPair{{Field: "_id"}}, Unique: true,
+	var initialIndexes []IndexInfo
+	switch {
+	case !timeSeries:
+		initialIndexes = []IndexInfo{{
+			Name: backends.DefaultIndexName, Key: []IndexKeyPair{{Field: "_id"}}, Unique: true,
+		}}
+	case params.TimeSeries.HasMetaField:
+		metaField, timeField := params.TimeSeries.MetaField, params.TimeSeries.TimeField
+		initialIndexes = []IndexInfo{{
+			Name: metaField + "_1_" + timeField + "_1",
+			Key:  []IndexKeyPair{{Field: metaField}, {Field: timeField, DateScalar: true}},
+		}}
 	}
 	settings := Settings{
 		UUID:            uuid.NewString(),
 		CappedSize:      params.CappedSize,
 		CappedDocuments: params.CappedDocuments,
 		TimeSeries:      params.TimeSeries,
+		Indexes:         initialIndexes,
 		IndexFormat:     CurrentIndexFormat,
 		Storage:         storage,
 	}
@@ -655,11 +670,10 @@ func (r *Registry) collectionCreate(ctx context.Context, params *CollectionCreat
 		if id != "" {
 			settings.UUID = id
 		}
-		if !timeSeries {
-			if _, err := tx.ExecContext(ctx, indexCreateSQL(tableName, primaryIndex)); err != nil {
+		for _, index := range initialIndexes {
+			if _, err := tx.ExecContext(ctx, indexCreateSQL(tableName, index)); err != nil {
 				return err
 			}
-			settings.Indexes = []IndexInfo{primaryIndex}
 		}
 		if _, err := tx.ExecContext(ctx, q, collectionName, tableName, &settings); err != nil {
 			return err

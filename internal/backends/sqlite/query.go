@@ -354,6 +354,10 @@ func pushdownAndCondition(v any) (string, []any, bool) {
 	return `(` + strings.Join(ands, ` AND `) + `)`, args, true
 }
 
+func indexHint(index string) string {
+	return ` INDEXED BY "` + strings.ReplaceAll(index, `"`, `""`) + `"`
+}
+
 // preferredCompoundIndex returns the physical SQLite index whose longest
 // leading run of keys is constrained by top-level fields in filter. SQLite's
 // JSON equality predicates include an array-containment fallback to preserve
@@ -431,7 +435,7 @@ func preferredDistinctIndex(table string, indexes []metadata.IndexInfo, field st
 func coveringIndexFields(keys []metadata.IndexKeyPair, needed map[string]struct{}) bool {
 	covered := make(map[string]struct{}, len(keys))
 	for _, key := range keys {
-		if key.Hashed || strings.Contains(key.Field, ".") {
+		if key.Hashed || key.DateScalar || strings.Contains(key.Field, ".") {
 			return false
 		}
 		covered[key.Field] = struct{}{}

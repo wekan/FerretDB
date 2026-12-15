@@ -82,6 +82,8 @@ type IndexKeyPair struct {
 	Hashed     bool   `json:"hashed,omitempty"`
 	Field      string `json:"field"`
 	Descending bool   `json:"descending"`
+	// DateScalar indexes a validated BSON date by its numeric milliseconds.
+	DateScalar bool `json:"dateScalar,omitempty"`
 	// Text marks this key as a text index field (its requested value was "text").
 	Text bool `json:"text,omitempty"`
 	// Sphere2D marks this key as a 2dsphere index field (its requested value was "2dsphere").

@@ -103,7 +103,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 	}
 	indexClause := ""
 	if index != "" {
-		indexClause = fmt.Sprintf(` INDEXED BY %q`, index)
+		indexClause = indexHint(index)
 	}
 
 	// Push the filter's top-level equality conditions down to
@@ -498,9 +498,9 @@ func (c *collection) Explain(ctx context.Context, params *backends.ExplainParams
 		mkCond, mkArgs, mkIndex, mkOK = multikeyCandidates(meta, params.Filter)
 	}
 	if mkOK {
-		selectClause += fmt.Sprintf(` INDEXED BY %q`, mkIndex)
+		selectClause += indexHint(mkIndex)
 	} else if index := preferredCompoundIndex(meta.TableName, meta.Settings.Indexes, params.Filter); index != "" {
-		selectClause += fmt.Sprintf(` INDEXED BY %q`, index)
+		selectClause += indexHint(index)
 	}
 
 	// Same pushdown as Query — top-level equality conditions

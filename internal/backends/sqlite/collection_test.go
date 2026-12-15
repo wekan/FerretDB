@@ -194,6 +194,85 @@ func TestTimeSeriesMeasurementRecordIDs(t *testing.T) {
 	require.Equal(t, docs[1].RecordID(), remaining[0].RecordID())
 }
 
+func TestTimeSeriesDefaultIndex(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Ctx(t)
+	sp, err := state.NewProvider("")
+	require.NoError(t, err)
+	r, err := metadata.NewRegistry(testutil.TestSQLiteURI(t, ""), 100, testutil.Logger(t), sp)
+	require.NoError(t, err)
+	t.Cleanup(r.Close)
+
+	dbName := testutil.DatabaseName(t)
+	const name = "measurements"
+	const metaField = `sensor"label`
+	opts := backends.TimeSeriesOptions{
+		TimeField: "measuredAt", MetaField: metaField, HasMetaField: true, Granularity: "seconds",
+		BucketMaxSpanSeconds: 3600, ExpireAfterSeconds: -1,
+	}
+	created, err := r.CollectionCreate(ctx, &metadata.CollectionCreateParams{
+		DBName: dbName, Name: name, TimeSeries: opts,
+	})
+	require.NoError(t, err)
+	require.True(t, created)
+
+	c := newCollection(r, dbName, name)
+	indexes, err := c.ListIndexes(ctx, &backends.ListIndexesParams{})
+	require.NoError(t, err)
+	require.Equal(t, []backends.IndexInfo{{
+		Name: metaField + "_1_measuredAt_1", Key: []backends.IndexKeyPair{{Field: metaField}, {Field: "measuredAt"}},
+	}}, indexes.Indexes)
+
+	_, err = c.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{
+		must.NotFail(types.NewDocument("_id", int32(7), metaField, "A", "measuredAt", time.UnixMilli(-1).UTC())),
+		must.NotFail(types.NewDocument("_id", int32(7), metaField, "A", "measuredAt", time.UnixMilli(10).UTC())),
+		must.NotFail(types.NewDocument("_id", int32(7), metaField, "B", "measuredAt", time.UnixMilli(11).UTC())),
+	}})
+	require.NoError(t, err)
+
+	filter := must.NotFail(types.NewDocument(metaField, "A", "measuredAt",
+		must.NotFail(types.NewDocument("$gte", time.UnixMilli(0).UTC()))))
+	query, err := c.Query(ctx, &backends.QueryParams{Filter: filter})
+	require.NoError(t, err)
+	docs, err := iterator.ConsumeValues[struct{}, *types.Document](query.Iter)
+	require.NoError(t, err)
+	require.Len(t, docs, 1)
+	require.EqualValues(t, 10, must.NotFail(docs[0].Get("measuredAt")).(time.Time).UnixMilli())
+
+	explain, err := c.Explain(ctx, &backends.ExplainParams{Filter: filter})
+	require.NoError(t, err)
+	plan := must.NotFail(explain.QueryPlanner.Get("Plan")).(*types.Array)
+	var details []string
+	for i := 0; i < plan.Len(); i++ {
+		details = append(details, must.NotFail(plan.Get(i)).(string))
+	}
+	require.Contains(t, strings.Join(details, "\n"), metaField+"_1_measuredAt_1")
+
+	// Check the physical compound index can seek a numeric date range within
+	// an exact metadata key. Command filters may also need to include arrays.
+	collection, err := r.CollectionGet(ctx, dbName, name)
+	require.NoError(t, err)
+	db := r.DatabaseGetExisting(ctx, dbName)
+	q := fmt.Sprintf("EXPLAIN QUERY PLAN SELECT %s FROM %q WHERE %s->%s = ? AND %s->>%s >= ?",
+		metadata.RecordIDColumn, collection.TableName,
+		metadata.DefaultColumn, metadata.JSONLabel(metaField),
+		metadata.DefaultColumn, metadata.JSONLabel("measuredAt"))
+	var id, parent, unused int
+	var detail string
+	require.NoError(t, db.QueryRowContext(ctx, q, `"A"`, int64(0)).Scan(&id, &parent, &unused, &detail))
+	require.Contains(t, detail, "(<expr>=? AND <expr>>?)")
+
+	opts.MetaField, opts.HasMetaField = "", false
+	created, err = r.CollectionCreate(ctx, &metadata.CollectionCreateParams{
+		DBName: dbName, Name: "plain", TimeSeries: opts,
+	})
+	require.NoError(t, err)
+	require.True(t, created)
+	indexes, err = newCollection(r, dbName, "plain").ListIndexes(ctx, &backends.ListIndexesParams{})
+	require.NoError(t, err)
+	require.Empty(t, indexes.Indexes)
+}
+
 func TestCappedCollectionInsertAllQueryExplain(t *testing.T) {
 	// remove this test
 	// TODO https://github.com/FerretDB/FerretDB/issues/3181

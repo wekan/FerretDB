@@ -93,8 +93,8 @@ func TestElemMatchReadsTheColumnAndFindsTheSameRows(t *testing.T) {
 		assert.NotEmpty(t, ids(where, args), field)
 	}
 
-	// negative: a name that does not go into a path unquoted keeps the text form.
+	// Quoted field names use an escaped JSON path to extract the array.
 	odd := must.NotFail(types.NewDocument(`we"ird`, must.NotFail(types.NewDocument("$elemMatch", must.NotFail(types.NewDocument("userId", "u1"))))))
 	where, _ := prepareWhereClause(odd)
-	assert.NotContains(t, where, `'$."`, "no path is built from a name with a quote in it")
+	assert.Contains(t, where, `json_each(_ferretdb_sjson->'$."we\"ird"')`)
 }
