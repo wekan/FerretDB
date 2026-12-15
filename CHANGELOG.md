@@ -157,6 +157,11 @@
 
 ### Other Changes 🤖
 
+- **Test native Meteor reconnection against SQLite.** Keep a DDP subscription
+  open while disconnecting its MongoDB connection, then verify that writes
+  made during the outage reach the same subscription.
+  by @xet7. Thanks to xet7.
+
 - **Document Azure Cosmos DB for MongoDB connection options.** Cover direct
   WeKan connections, TLS proxy configuration and polling. by @xet7. Thanks to xet7.
 

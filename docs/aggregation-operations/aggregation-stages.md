@@ -447,6 +447,11 @@ contains a dot or a nested field name looks like an array index. The path
 components distinguish numeric array indexes from string field names.
 See the [MongoDB update event reference](https://www.mongodb.com/docs/manual/reference/change-events/update/).
 
-Live Meteor reconnects, watches opened before collection creation, database
-and deployment watches, and DDL events remain pending. See the [compatibility backlog](https://github.com/wekan/FerretDB/blob/main-v1/TODO.md#mongodb-compatibility)
+The Meteor reconnect regression can be run with `bash build.sh test-meteor`
+using Python 3 and the Meteor CLI. The test starts a temporary SQLite-backed
+FerretDB instance, disconnects Meteor's MongoDB sockets, and checks delivery
+of writes made during the outage to an existing DDP subscription. Set
+`METEOR_BIN` if the CLI is outside `PATH`.
+
+See the [compatibility backlog](https://github.com/wekan/FerretDB/blob/main-v1/TODO.md#mongodb-compatibility)
 and [MongoDB change stream documentation](https://www.mongodb.com/docs/manual/changestreams/).

@@ -28,6 +28,7 @@
 #   ./build.sh test-hana-sql [regex]  # HANA SQL live tests (FERRETDB_HANA_SQL_URL)
 #   ./build.sh test-ibm-drivers        # opt-in Db2/Informix compatibility probes
 #   ./build.sh test-one <Test> [seq|par]   # one integration test (default parallel)
+#   ./build.sh test-meteor             # native Meteor change stream reconnect
 #
 #   ./build.sh test-db [backend [tag]]     # all databases, or one from test-db-list
 #   ./build.sh test-db-list         # database menu choices
@@ -524,6 +525,17 @@ act_test_one() {
   run_integration "$1" "${2:-par}"
 }
 
+act_test_meteor() (
+  local meteor="${METEOR_BIN:-meteor}" work
+  command -v "$meteor" >/dev/null || { err "Meteor CLI not found. Set METEOR_BIN or add meteor to PATH."; return 1; }
+  act_telemetry_check || return 1
+  work="$(mktemp -d "${TMPDIR:-$ROOT/tmp}/ferretdb-meteor-test.XXXXXX")" || return 1
+  trap 'rm -rf -- "$work"' EXIT
+  export TMPDIR="$(cd "$work" && pwd -P)"
+  go build -mod=readonly -o "$work/ferretdb" ./cmd/ferretdb || return 1
+  python3 "$ROOT/integration/meteor/reconnect.py" "$work/ferretdb" "$(command -v "$meteor")"
+)
+
 act_unit() {
   go_env
   # Unit packages import build/version during init, so version metadata must
@@ -880,6 +892,7 @@ tests_menu() {
   9) SQL Server live tests (FERRETDB_SQLSERVER_URL)
   f) Firebird live tests (FERRETDB_FIREBIRD_URL)
   i) IBM driver compatibility probes (external test URLs)
+  m) Meteor native change stream reconnect
   a) Check all databases (SAP HANA requires WEKAN_CONFORMANCE_HANA=1)
   s) Rank database speeds (four queries, three timed passes)
   v) Check a specific Docker image tag
@@ -906,6 +919,7 @@ EOF
       9) test_with_log sqlserver-live act_test_sqlstore FERRETDB_SQLSERVER_URL SQLServer sqlserver ;;
       f|F) test_with_log firebird-live act_test_sqlstore FERRETDB_FIREBIRD_URL Firebird firebird ;;
       i|I) test_with_log ibm-driver-probe act_test_ibm_drivers ;;
+      m|M) test_with_log meteor-reconnect act_test_meteor ;;
       a|A) act_test_db quick-check ;;
       s|S) act_test_db quick-speed ;;
       v|V) printf 'Database name: '; read -r name || return 0
@@ -1008,6 +1022,7 @@ case "${1:-}" in
   test-all)   act_test_all ;;
   test-par)   shift; [ -n "${1:-}" ] && export TEST_PARALLEL="$1"; act_test par ;;
   test-one)   shift; act_test_one "${1:-}" "${2:-par}" ;;
+  test-meteor) act_test_meteor ;;
   test-oracle) act_test_sqlstore FERRETDB_ORACLE_URL Oracle oracle "${2:-}" ;;
   test-sqlserver) act_test_sqlstore FERRETDB_SQLSERVER_URL SQLServer sqlserver "${2:-}" ;;
   test-firebird) act_test_sqlstore FERRETDB_FIREBIRD_URL Firebird firebird "${2:-}" ;;
