@@ -309,6 +309,12 @@ const (
 	// ErrUnsetPathOverwrite indicates that an $unset path have overwrites another path in arguments.
 	ErrUnsetPathOverwrite = ErrorCode(31250) // Location31250
 
+	// ErrProjectExpressionInExclusion indicates an expression other than $meta in an exclusion projection.
+	ErrProjectExpressionInExclusion = ErrorCode(31252) // Location31252
+
+	// ErrProjectLiteralInExclusion indicates a literal or field reference in an exclusion projection.
+	ErrProjectLiteralInExclusion = ErrorCode(31310) // Location31310
+
 	// ErrProjectionInEx for $elemMatch indicates that inclusion statement found
 	// while projection document already marked as exclusion.
 	ErrProjectionInEx = ErrorCode(31253) // Location31253

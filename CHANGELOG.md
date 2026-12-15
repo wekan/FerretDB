@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Match MongoDB's inclusion and exclusion rules in nested `$project`
+  specifications. Validate projection mode before folding expressions, support
+  Decimal128 selection flags, and apply the whole-field `_id` exception only
+  to inclusion and exclusion flags.
+
 - Validate `$unset` paths as an exclusion projection, matching MongoDB's
   error messages for invalid paths, positional syntax, and collisions.
 

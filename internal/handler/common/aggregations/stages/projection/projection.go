@@ -19,13 +19,11 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
-	"github.com/FerretDB/FerretDB/internal/util/iterator"
 	"github.com/FerretDB/FerretDB/internal/util/lazyerrors"
 	"github.com/FerretDB/FerretDB/internal/util/must"
 )
@@ -33,13 +31,17 @@ import (
 // ValidatePaths checks projection field names, sub-projection shapes, and
 // overlapping paths without evaluating expressions.
 func ValidatePaths(spec *types.Document, stage string) error {
-	return make(projectionPaths).validate(spec, "", nil, stage)
+	var mode *projectionMode
+	if stage == "$project" {
+		mode = new(projectionMode)
+	}
+	return make(projectionPaths).validate(spec, "", nil, stage, mode)
 }
 
 // A nil child is a leaf. A non-nil child can contain more projected fields.
 type projectionPaths map[string]projectionPaths
 
-func (paths projectionPaths) validate(spec *types.Document, prefix string, flattened *types.Document, stage string) error {
+func (paths projectionPaths) validate(spec *types.Document, prefix string, flattened *types.Document, stage string, mode *projectionMode) error {
 	iter := spec.Iterator()
 	defer iter.Close()
 
@@ -73,10 +75,19 @@ func (paths projectionPaths) validate(spec *types.Document, prefix string, flatt
 			return err
 		}
 		if subProjection {
-			if err := child.validate(nested, prefix+key+".", flattened, stage); err != nil {
+			if err := child.validate(nested, prefix+key+".", flattened, stage, mode); err != nil {
 				return err
 			}
-		} else if flattened != nil {
+			continue
+		}
+		if mode != nil {
+			normalized, err := mode.record(key, prefix == "", value)
+			if err != nil {
+				return err
+			}
+			value = normalized
+		}
+		if flattened != nil {
 			flattened.Set(prefix+key, value)
 		}
 	}
@@ -116,6 +127,61 @@ func projectionPathError(stage string, code handlererrors.ErrorCode, message str
 	return handlererrors.NewCommandErrorMsgWithArgument(code, "Invalid "+stage+" :: caused by :: "+message, stage+" (stage)")
 }
 
+type projectionMode struct {
+	explicit bool
+	include  bool
+	id       bool
+	meta     bool
+}
+
+func (m *projectionMode) isInclusion() bool {
+	if m.explicit {
+		return m.include
+	}
+	return m.meta || m.id
+}
+
+func (m *projectionMode) record(key string, root bool, value any) (any, error) {
+	var include, selection bool
+	switch value := value.(type) {
+	case bool:
+		include, selection = value, true
+	case float64, int32, int64, types.Decimal128:
+		include, selection = types.CompareForAggregation(value, int32(0)) != types.Equal, true
+	}
+	if selection {
+		if root && key == "_id" {
+			m.id = include
+		} else {
+			if m.explicit && m.include != include {
+				if include {
+					return nil, projectionPathError("$project", handlererrors.ErrProjectionInEx,
+						"Cannot do inclusion on field "+key+" in exclusion projection")
+				}
+				return nil, projectionPathError("$project", handlererrors.ErrProjectionExIn,
+					"Cannot do exclusion on field "+key+" in inclusion projection")
+			}
+			m.explicit, m.include = true, include
+		}
+		return include, nil
+	}
+
+	if expression, ok := value.(*types.Document); ok && expression.Has("$meta") {
+		m.meta = true
+		return value, nil
+	}
+	if m.explicit && !m.include {
+		if _, ok := value.(*types.Document); ok {
+			return nil, projectionPathError("$project", handlererrors.ErrProjectExpressionInExclusion,
+				"Cannot use expression other than $meta in exclusion projection")
+		}
+		return nil, projectionPathError("$project", handlererrors.ErrProjectLiteralInExclusion,
+			fmt.Sprintf("Cannot use an expression %s: %s in an exclusion projection", key, types.FormatAnyValue(value)))
+	}
+	m.explicit, m.include = true, true
+	return value, nil
+}
+
 // ValidateProjection check projection document.
 // Document fields could be either included or excluded but not both.
 // Exception is for the _id field that could be included or excluded.
@@ -132,124 +198,36 @@ func projectionPathError(stage string, code handlererrors.ErrorCode, message str
 //   - `ErrAggregatePositionalProject` when positional projection contains empty path;
 //   - `ErrNotImplemented` when there is unimplemented projection operators and expressions.
 func ValidateProjection(projection *types.Document) (*types.Document, bool, error) {
-	validated := types.MakeDocument(0)
-
 	if projection.Len() == 0 {
-		return nil, false, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrEmptyProject,
-			"Invalid $project :: caused by :: projection specification must have at least one field",
-			"$project (stage)",
-		)
+		return nil, false, projectionPathError("$project", handlererrors.ErrEmptyProject,
+			"projection specification must have at least one field")
 	}
 
 	flattened := types.MakeDocument(projection.Len())
-	if err := make(projectionPaths).validate(projection, "", flattened, "$project"); err != nil {
+	var mode projectionMode
+	if err := make(projectionPaths).validate(projection, "", flattened, "$project", &mode); err != nil {
 		return nil, false, err
 	}
 
-	var projectionVal *bool
-
-	iter := flattened.Iterator()
-	defer iter.Close()
-
-	for {
-		key, value, err := iter.Next()
-		if errors.Is(err, iterator.ErrIteratorDone) {
-			break
-		}
-
-		var result bool
-
-		switch value := value.(type) {
-		case *types.Document:
-			if !operators.IsOperator(value) {
-				validated.Set(key, value)
-				result = true
-
-				break
-			}
-
-			op, err := operators.NewOperator(value)
-			if err = processOperatorError(err); err != nil {
-				return nil, false, err
-			}
-
-			if !requiresProjectionInput(value) {
-				sample := must.NotFail(types.NewDocument("key", "value"))
-				// The validation sample must supply metadata for expressions that read it.
-				sample.SetVectorSearchScore(0.5)
-				_, err = op.Process(sample)
-				if err = processOperatorError(err); err != nil {
-					return nil, false, err
-				}
-
-			}
-			// validate operators later
-			validated.Set(key, value)
-
-			result = true
-
-		case *types.Array, string, types.Binary, types.ObjectID,
-			time.Time, types.NullType, types.Regex, types.Timestamp: // all this types are treated as new fields value
-			result = true
-
-			validated.Set(key, value)
-		case float64, int32, int64:
-			// projection treats 0 as false and any other value as true
-			comparison := types.Compare(value, int32(0))
-
-			if comparison != types.Equal {
-				result = true
-			}
-
-			// set the value with boolean result to omit type assertion when we will apply projection
-			validated.Set(key, result)
-		case bool:
-			result = value
-
-			// set the value with boolean result to omit type assertion when we will apply projection
-			validated.Set(key, result)
-		default:
-			return nil, false, lazyerrors.Errorf("unsupported operation %s %value (%T)", key, value, value)
-		}
-
-		if flattened.Len() == 1 && key == "_id" {
-			return validated, result, nil
-		}
-
-		// if projectionVal is nil we are processing the first field
-		if projectionVal == nil {
-			if key == "_id" {
-				continue
-			}
-
-			projectionVal = &result
-
+	for _, key := range flattened.Keys() {
+		expr, ok := must.NotFail(flattened.Get(key)).(*types.Document)
+		if !ok {
 			continue
 		}
-
-		if *projectionVal != result {
-			if key == "_id" {
-				continue
+		op, err := operators.NewOperator(expr)
+		if err != nil {
+			return nil, false, processOperatorError(err)
+		}
+		if !requiresProjectionInput(expr) {
+			sample := must.NotFail(types.NewDocument("key", "value"))
+			sample.SetVectorSearchScore(0.5)
+			if _, err := op.Process(sample); err != nil {
+				return nil, false, processOperatorError(err)
 			}
-
-			if *projectionVal {
-				return nil, false, handlererrors.NewCommandErrorMsgWithArgument(
-					handlererrors.ErrProjectionExIn,
-					fmt.Sprintf("Cannot do exclusion on field %s in inclusion projection", key),
-					"projection",
-				)
-			}
-
-			return nil, false, handlererrors.NewCommandErrorMsgWithArgument(
-				handlererrors.ErrProjectionInEx,
-				fmt.Sprintf("Cannot do inclusion on field %s in exclusion projection", key),
-				"projection",
-			)
 		}
 	}
 
-	return validated, *projectionVal, nil
+	return flattened, mode.isInclusion(), nil
 }
 
 // projectionNode groups projection fields that share the same parent path.

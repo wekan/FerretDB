@@ -1596,3 +1596,63 @@ func TestAggregateUnsetPermittedDollarPaths(t *testing.T) {
 	require.NoError(t, cursor.All(ctx, &rows))
 	require.Equal(t, []bson.M{{"_id": int32(1), "metadata": bson.M{"keep": true}}}, rows)
 }
+
+func TestAggregateProjectNestedMode(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	for _, tc := range []struct {
+		name, detail string
+		spec         bson.D
+		code         int32
+	}{
+		{"NestedExclusion", "Cannot do exclusion on field second in inclusion projection",
+			bson.D{{"a", bson.D{{"first", 1}, {"second", 0}}}}, 31254},
+		{"NestedInclusion", "Cannot do inclusion on field second in exclusion projection",
+			bson.D{{"a", bson.D{{"first", 0}, {"second", 1}}}}, 31253},
+		{"DottedExclusion", "Cannot do exclusion on field a.second in inclusion projection",
+			bson.D{{"a.first", 1}, {"a.second", 0}}, 31254},
+		{"ExpressionInExclusion", "Cannot use expression other than $meta in exclusion projection",
+			bson.D{{"a", bson.D{{"first", 0}, {"second", bson.D{{"$divide", bson.A{1, 0}}}}}}}, 31252},
+		{"LiteralInExclusion", "Cannot use an expression second: \"value\" in an exclusion projection",
+			bson.D{{"a", bson.D{{"first", 0}, {"second", "value"}}}}, 31310},
+		{"ComputedIdInExclusion", "Cannot use expression other than $meta in exclusion projection",
+			bson.D{{"a", 0}, {"_id", bson.D{{"$literal", 1}}}}, 31252},
+		{"NestedIdIsNotExempt", "Cannot do exclusion on field _id in inclusion projection",
+			bson.D{{"a", bson.D{{"name", 1}, {"_id", 0}}}}, 31254},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := collection.Aggregate(ctx, bson.A{bson.D{{"$project", tc.spec}}})
+			var cmdErr mongo.CommandError
+			require.ErrorAs(t, err, &cmdErr)
+			require.Equal(t, tc.code, cmdErr.Code)
+			require.Equal(t, "Invalid $project :: caused by :: "+tc.detail, cmdErr.Message)
+		})
+	}
+
+	zero, err := primitive.ParseDecimal128("-0.00")
+	require.NoError(t, err)
+	one, err := primitive.ParseDecimal128("1")
+	require.NoError(t, err)
+	_, err = collection.InsertOne(ctx, bson.M{"_id": 1, "a": bson.M{"left": 2, "right": 3}})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name string
+		spec bson.D
+		want bson.M
+	}{
+		{"DecimalInclusion", bson.D{{"_id", zero}, {"a", bson.D{{"left", one}}}}, bson.M{"a": bson.M{"left": int32(2)}}},
+		{"DecimalExclusion", bson.D{{"_id", one}, {"a", bson.D{{"left", zero}}}}, bson.M{
+			"_id": int32(1), "a": bson.M{"right": int32(3)},
+		}},
+		{"ComputedIdSelectsInclusion", bson.D{{"_id", bson.D{{"$literal", 9}}}}, bson.M{"_id": int32(9)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cursor, err := collection.Aggregate(ctx, bson.A{bson.D{{"$project", tc.spec}}})
+			require.NoError(t, err)
+			var rows []bson.M
+			require.NoError(t, cursor.All(ctx, &rows))
+			require.Equal(t, []bson.M{tc.want}, rows)
+		})
+	}
+}
