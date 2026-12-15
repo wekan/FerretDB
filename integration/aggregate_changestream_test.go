@@ -305,6 +305,50 @@ func TestAggregateChangeStreamUpdateDescription(t *testing.T) {
 	require.Equal(t, bson.A{bson.M{"field": "scores", "newSize": int32(len(prefix))}}, shortened["truncatedArrays"])
 }
 
+func TestAggregateChangeStreamModifierSetDescription(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("change stream update descriptions require a supported change journal or MongoDB")
+	}
+	env := setup.SetupWithOpts(t, nil)
+	ctx, cancel := context.WithTimeout(env.Ctx, 15*time.Second)
+	defer cancel()
+	items := env.Collection
+	db := items.Database()
+	requireChangeStreamTopology(t, ctx, db)
+
+	_, err := items.InsertOne(ctx, bson.M{
+		"_id": "item", "nested": bson.M{"old": true}, "scores": bson.A{int32(1), int32(2)},
+		"padding": strings.Repeat("x", 1024),
+	})
+	require.NoError(t, err)
+	database, err := db.Watch(ctx, mongo.Pipeline{})
+	require.NoError(t, err)
+	defer database.Close(ctx)
+	collection, err := items.Watch(ctx, mongo.Pipeline{})
+	require.NoError(t, err)
+	defer collection.Close(ctx)
+	token := append(bson.Raw(nil), collection.ResumeToken()...)
+	require.NoError(t, collection.Close(ctx))
+
+	set := bson.M{"nested": bson.M{"new": true}, "scores": bson.A{int32(1)}}
+	_, err = items.UpdateOne(ctx, bson.M{"_id": "item"}, bson.M{"$set": set})
+	require.NoError(t, err)
+	collection, err = items.Watch(ctx, mongo.Pipeline{}, options.ChangeStream().SetResumeAfter(token))
+	require.NoError(t, err)
+	defer collection.Close(ctx)
+	for _, stream := range []*mongo.ChangeStream{database, collection} {
+		require.True(t, stream.Next(ctx), "%v", stream.Err())
+		var event bson.M
+		require.NoError(t, stream.Decode(&event))
+		require.Equal(t, "update", event["operationType"])
+		description := event["updateDescription"].(bson.M)
+		require.Equal(t, set, description["updatedFields"])
+		require.Empty(t, description["removedFields"])
+		require.Empty(t, description["truncatedArrays"])
+	}
+}
+
 func TestAggregateDatabaseChangeStream(t *testing.T) {
 	t.Parallel()
 	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {

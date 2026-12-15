@@ -281,7 +281,18 @@ func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllPa
 		var position, databasePosition int64
 		var databaseJournal string
 		var recording bool
-		if params.Replacement {
+		var operation string
+		switch {
+		case params.Replacement:
+			operation = "replace"
+		case len(params.AssignedFields) != 0:
+			var err error
+			operation, err = backends.AssignmentsJournalOperation(params.AssignedFields)
+			if err != nil {
+				return err
+			}
+		}
+		if operation != "" {
 			var err error
 			position, recording, err = meta.JournalPosition(ctx, tx)
 			if err != nil {
@@ -318,12 +329,12 @@ func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllPa
 		}
 
 		if recording {
-			if err := meta.MarkJournalReplacements(ctx, tx, position); err != nil {
+			if err := meta.MarkJournalUpdates(ctx, tx, position, operation); err != nil {
 				return err
 			}
 		}
 		if databaseJournal != "" {
-			return metadata.MarkDatabaseJournalReplacements(ctx, tx, databaseJournal, c.name, databasePosition)
+			return metadata.MarkDatabaseJournalUpdates(ctx, tx, databaseJournal, c.name, databasePosition, operation)
 		}
 
 		return nil

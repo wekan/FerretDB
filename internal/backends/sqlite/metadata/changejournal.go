@@ -220,9 +220,9 @@ func (c *Collection) JournalPosition(ctx context.Context, tx *fsql.Tx) (int64, b
 	return position, true, err
 }
 
-// MarkJournalReplacements classifies update events written by this transaction.
-func (c *Collection) MarkJournalReplacements(ctx context.Context, tx *fsql.Tx, after int64) error {
-	_, err := tx.ExecContext(ctx, "UPDATE "+journalTable(c.Settings.changeJournalID())+" SET operation = 'replace' WHERE seq > ? AND operation = 'update'", after)
+// MarkJournalUpdates classifies update events written by this transaction.
+func (c *Collection) MarkJournalUpdates(ctx context.Context, tx *fsql.Tx, after int64, operation string) error {
+	_, err := tx.ExecContext(ctx, "UPDATE "+journalTable(c.Settings.changeJournalID())+" SET operation = ? WHERE seq > ? AND operation = 'update'", operation, after)
 	return err
 }
 

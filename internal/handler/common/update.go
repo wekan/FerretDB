@@ -80,6 +80,7 @@ func UpdateDocument(ctx context.Context, c backends.Collection, cmd string, iter
 			}
 		}
 
+		var assignedFields []string
 		if !param.HasUpdateOperators {
 			modified, err = processReplacementDoc(cmd, doc, param.Update)
 		} else {
@@ -93,6 +94,17 @@ func UpdateDocument(ctx context.Context, c backends.Collection, cmd string, iter
 
 			if err == nil {
 				modified, err = processUpdateOperator(cmd, doc, update, upsert)
+				if set, _ := update.Get("$set"); err == nil && modified {
+					if fields, ok := set.(*types.Document); ok {
+						for _, key := range fields.Keys() {
+							value, _ := fields.Get(key)
+							switch value.(type) {
+							case *types.Array, *types.Document:
+								assignedFields = append(assignedFields, key)
+							}
+						}
+					}
+				}
 			}
 		}
 
@@ -125,7 +137,7 @@ func UpdateDocument(ctx context.Context, c backends.Collection, cmd string, iter
 			// upsert happens only once, no need to iterate further
 			return result, nil
 		} else if modified {
-			_, err := c.UpdateAll(ctx, &backends.UpdateAllParams{Docs: []*types.Document{doc}, Replacement: !param.HasUpdateOperators})
+			_, err := c.UpdateAll(ctx, &backends.UpdateAllParams{Docs: []*types.Document{doc}, Replacement: !param.HasUpdateOperators, AssignedFields: assignedFields})
 			if err != nil {
 				return nil, lazyerrors.Error(err)
 			}

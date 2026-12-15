@@ -82,10 +82,14 @@ func (j *changeJournal) Read(ctx context.Context, sequence int64, limit int) (ba
 		if err != nil {
 			return backends.ChangeBatch{}, err
 		}
-		result.Records = append(result.Records, backends.ChangeRecord{
+		record := backends.ChangeRecord{
 			Sequence: event.Sequence, WallTime: time.UnixMilli(event.WallTimeMillis).UTC(),
-			Operation: event.Operation, Collection: event.Collection, Before: before, After: after,
-		})
+			Collection: event.Collection, Before: before, After: after,
+		}
+		if err := record.DecodeJournalOperation(event.Operation); err != nil {
+			return backends.ChangeBatch{}, err
+		}
+		result.Records = append(result.Records, record)
 	}
 	return result, nil
 }

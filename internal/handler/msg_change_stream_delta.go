@@ -15,6 +15,7 @@
 package handler
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 
@@ -23,17 +24,19 @@ import (
 )
 
 type changeUpdateDelta struct {
-	updated       *types.Document
-	removed       *types.Array
-	truncated     *types.Array
-	disambiguated *types.Document
+	updated        *types.Document
+	removed        *types.Array
+	truncated      *types.Array
+	disambiguated  *types.Document
+	assignedFields []string
 }
 
-func describeChangeUpdate(before, after *types.Document, expanded bool) *types.Document {
+func describeChangeUpdate(before, after *types.Document, expanded bool, assignedFields []string) *types.Document {
 	delta := changeUpdateDelta{
-		updated:   types.MakeDocument(0),
-		removed:   types.MakeArray(0),
-		truncated: types.MakeArray(0),
+		assignedFields: assignedFields,
+		updated:        types.MakeDocument(0),
+		removed:        types.MakeArray(0),
+		truncated:      types.MakeArray(0),
 	}
 	if expanded {
 		delta.disambiguated = types.MakeDocument(0)
@@ -64,6 +67,10 @@ func (d *changeUpdateDelta) diffDocument(path []any, before, after *types.Docume
 
 func (d *changeUpdateDelta) diffValue(path []any, before, after any) {
 	if before != nil && types.Identical(before, after) {
+		return
+	}
+	if len(d.assignedFields) != 0 && slices.Contains(d.assignedFields, assignmentPath(path)) {
+		d.updated.Set(d.renderPath(path), after)
 		return
 	}
 	switch previous := before.(type) {
@@ -141,4 +148,23 @@ func isChangePathIndex(value string) bool {
 		}
 	}
 	return true
+}
+
+func assignmentPath(path []any) string {
+	var result strings.Builder
+	for i, component := range path {
+		if i != 0 {
+			result.WriteByte('.')
+		}
+		switch value := component.(type) {
+		case int32:
+			result.WriteString(strconv.FormatInt(int64(value), 10))
+		case string:
+			if strings.Contains(value, ".") {
+				return ""
+			}
+			result.WriteString(value)
+		}
+	}
+	return result.String()
 }

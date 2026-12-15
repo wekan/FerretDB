@@ -44,19 +44,19 @@ func Identical(a, b any) bool {
 		defer bIter.Close()
 
 		for {
-			_, aField, err := aIter.Next()
+			aKey, aField, err := aIter.Next()
 			if errors.Is(err, iterator.ErrIteratorDone) {
 				return true
 			} else if err != nil {
 				panic("types.Identical: " + err.Error())
 			}
 
-			_, bField, err := bIter.Next()
+			bKey, bField, err := bIter.Next()
 			if err != nil {
 				panic("types.Identical: " + err.Error())
 			}
 
-			if !Identical(aField, bField) {
+			if aKey != bKey || !Identical(aField, bField) {
 				return false
 			}
 		}

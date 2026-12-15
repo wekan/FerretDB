@@ -16,7 +16,9 @@ package backends
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -87,11 +89,29 @@ type ChangeBatch struct {
 
 // ChangeRecord holds the images committed by one mutation.
 type ChangeRecord struct {
-	Sequence      int64
-	WallTime      time.Time
-	Operation     string
-	Collection    string
-	Before, After *types.Document
+	Sequence       int64
+	WallTime       time.Time
+	Operation      string
+	Collection     string
+	Before, After  *types.Document
+	AssignedFields []string
+}
+
+// AssignmentsJournalOperation encodes update paths in the operation field so
+// older journals can retain their existing table layout and event images.
+func AssignmentsJournalOperation(fields []string) (string, error) {
+	data, err := json.Marshal(fields)
+	return "update:" + string(data), err
+}
+
+// DecodeJournalOperation reads update provenance from a journal operation.
+func (r *ChangeRecord) DecodeJournalOperation(operation string) error {
+	if paths, ok := strings.CutPrefix(operation, "update:"); ok {
+		r.Operation = "update"
+		return json.Unmarshal([]byte(paths), &r.AssignedFields)
+	}
+	r.Operation = operation
+	return nil
 }
 
 // OpenChangeJournal delegates the optional capability without claiming support

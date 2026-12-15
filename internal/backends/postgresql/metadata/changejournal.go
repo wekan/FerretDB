@@ -260,7 +260,10 @@ func (j *changeJournal) Read(ctx context.Context, sequence int64, limit int) (ba
 		if seq == nil {
 			continue
 		}
-		record.Sequence, record.Operation = *seq, *op
+		record.Sequence = *seq
+		if err := record.DecodeJournalOperation(*op); err != nil {
+			return backends.ChangeBatch{}, err
+		}
 		if before != nil {
 			if record.Before, err = sjson.Unmarshal(before); err != nil {
 				return backends.ChangeBatch{}, err
@@ -309,4 +312,37 @@ func changeReadError(err error) error {
 		return backends.ErrChangeJournalInvalidated
 	}
 	return err
+}
+
+// MarkJournalAssignments records the modifier paths on events inserted by this
+// transaction. Source-table locks keep the active journals stable during the update.
+func (c *Collection) MarkJournalAssignments(ctx context.Context, tx pgx.Tx, dbName string, fields []string, count int32) error {
+	operation, err := backends.AssignmentsJournalOperation(fields)
+	if err != nil {
+		return err
+	}
+	databaseID, err := databaseJournalID(ctx, tx, dbName)
+	if err != nil {
+		return err
+	}
+	for _, id := range []string{c.changeJournalID(), databaseID} {
+		if id == "" {
+			continue
+		}
+		table := changeJournalName(dbName, id)
+		var exists bool
+		if err := tx.QueryRow(ctx, "SELECT to_regclass($1) IS NOT NULL", table).Scan(&exists); err != nil {
+			return err
+		}
+		if !exists {
+			continue
+		}
+		q := fmt.Sprintf(`UPDATE %[1]s SET operation = $1
+			WHERE seq > greatest(0, (SELECT total FROM %[1]s WHERE seq = 0) - $2::bigint)
+			AND operation = 'update' AND xmin = pg_current_xact_id()::xid`, table)
+		if _, err := tx.Exec(ctx, q, operation, int64(count)); err != nil {
+			return err
+		}
+	}
+	return nil
 }

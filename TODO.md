@@ -19,8 +19,9 @@ newest push, and the platforms each test image publishes from its registry.
   drop, along with index creation and removal. Both backends preserve terminal
   events across database drops. Add deployment streams and
   MongoDB-compatible timestamps.
-  Preserve update operation provenance for exact modifier and pipeline
-  update descriptions. Extend atomic recording to the other backends and
+  Modifier `$set` retains whole-object and whole-array assignments. Extend
+  update operation provenance to the remaining modifiers and pipeline updates.
+  Extend atomic recording to the other backends and
   verify Meteor reconnects on supported hosted backends.
 - **Multi-document transactions:** bind logical sessions to backend
   transactions. Cover commit, abort, isolation, retries and failure recovery

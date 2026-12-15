@@ -6,6 +6,12 @@
 
 ### New Features 🎉
 
+- **Preserve whole-value `$set` assignments in change streams.** SQLite and
+  PostgreSQL report assigned documents and arrays as complete values in
+  `updatedFields`, including on replay. Document comparison also detects
+  changes to field names even when the values are equal.
+  by @xet7. Thanks to xet7.
+
 - **Report implicit read and write concerns.** The `getDefaultRWConcern`
   command reports local reads and single-backend write acknowledgement
   to clients that inspect the default read concern.
