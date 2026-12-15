@@ -102,3 +102,30 @@ func TestUpdatePositional(t *testing.T) {
 	require.NoError(t, err)
 	require.Zero(t, n, "the refused upsert inserts nothing")
 }
+
+func TestUpdateDottedArraySelector(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertMany(ctx, []any{
+		bson.M{"_id": "array", "group": bson.A{bson.M{"members": bson.M{"score": 5}}}},
+		bson.M{"_id": "nested-array", "group": bson.M{"members": bson.A{bson.M{"score": 5}}}},
+		bson.M{"_id": "object", "group": bson.M{"members": bson.M{"score": 5}}},
+		bson.M{"_id": "nonmatch", "group": bson.A{bson.M{"members": bson.M{"score": 2}}}},
+	})
+	require.NoError(t, err)
+
+	for field, predicate := range map[string]any{
+		"equal": bson.M{"$eq": 5},
+		"in":    bson.M{"$in": bson.A{5, 6}},
+		"range": bson.M{"$gt": 4, "$lt": 6},
+	} {
+		result, err := collection.UpdateMany(ctx, bson.M{"group.members.score": predicate},
+			bson.M{"$set": bson.M{field: true}})
+		require.NoError(t, err)
+		require.EqualValues(t, 3, result.MatchedCount, field)
+		require.EqualValues(t, 3, result.ModifiedCount, field)
+		count, err := collection.CountDocuments(ctx, bson.M{"_id": "nonmatch", field: true})
+		require.NoError(t, err)
+		require.Zero(t, count, field)
+	}
+}

@@ -119,7 +119,7 @@ The following operators and modifiers are available in the `update` and `findAnd
 | `$set`            |             | ✅     |                                                          |
 | `$setOnInsert`    |             | ✅     |                                                          |
 | `$unset`          |             | ✅     |                                                          |
-| `$`               |             | ⚠️     | [Issue](https://github.com/FerretDB/FerretDB/issues/822) |
+| `$`               |             | ⚠️     | Updates the first matched element on SQLite and PostgreSQL, including selectors on fields of embedded array documents. |
 | `$[]`             |             | ⚠️     | [Issue](https://github.com/FerretDB/FerretDB/issues/823) |
 | `$[<identifier>]` |             | ⚠️     | [Issue](https://github.com/FerretDB/FerretDB/issues/824) |
 | `$addToSet`       |             | ✅️    |                                                          |

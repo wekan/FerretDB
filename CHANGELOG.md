@@ -4,6 +4,13 @@
 
 ## Upcoming FerretDB release
 
+### Fixed 🐛
+
+- **Keep matching array documents in PostgreSQL update queries.** Dotted
+  selectors retain candidates that traverse an array of embedded documents,
+  including selectors for positional `$` updates.
+  by @xet7. Thanks to xet7.
+
 ### New Features 🎉
 
 - **Report whole-array changes for array removal modifiers.** SQLite and

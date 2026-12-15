@@ -103,7 +103,7 @@ func TestPrepareWhereClause(t *testing.T) {
 	// (filterEqualIndexed), so PostgreSQL can answer it from that index.
 	whereEqID := " WHERE _jsonb->'_id' = $1"
 	whereEqV := ` WHERE (_jsonb->'v' = $1 OR (_jsonb->'v' >= '[null]'::jsonb AND _jsonb->'v' < '{}'::jsonb AND _jsonb->'v' @> $1))`
-	whereContainDotNotation := " WHERE _jsonb#>$1 @> $2"
+	whereContainDotNotation := " WHERE ((_jsonb#>$1 @> $2) OR jsonb_typeof(_jsonb#>$3) = 'array')"
 
 	whereGt := " WHERE _jsonb->$1 > $2"
 	whereNotEq := ` WHERE NOT ( _jsonb ? $1 AND _jsonb->$1 @> $2 AND _jsonb->'$s'->'p'->$1->'t' = `
@@ -137,7 +137,8 @@ func TestPrepareWhereClause(t *testing.T) {
 		},
 		"DotNotationArrayIndex": {
 			filter:   must.NotFail(types.NewDocument("v.arr.0", "foo")),
-			expected: whereContainDotNotation,
+			expected: ` WHERE ((_jsonb#>$1 @> $2) OR jsonb_typeof(_jsonb#>$3) = 'array' OR jsonb_typeof(_jsonb#>$4) = 'array')`,
+			args:     []any{[]string{"v", "arr", "0"}, `"foo"`, []string{"v"}, []string{"v", "arr"}},
 		},
 
 		// Numeric / date / Timestamp range pushdown, guarded by jsonb_typeof so a
@@ -156,8 +157,8 @@ func TestPrepareWhereClause(t *testing.T) {
 			// as a parameter.
 			filter: must.NotFail(types.NewDocument("a.ts",
 				must.NotFail(types.NewDocument("$gt", int64(5))))),
-			expected: ` WHERE jsonb_typeof(_jsonb#>$1) = 'number' AND (_jsonb#>>$2)::numeric > $3`,
-			args:     []any{[]string{"a", "ts"}, []string{"a", "ts"}, int64(5)},
+			expected: ` WHERE ((jsonb_typeof(_jsonb#>$1) = 'number' AND (_jsonb#>>$2)::numeric > $3) OR jsonb_typeof(_jsonb#>$4) = 'array')`,
+			args:     []any{[]string{"a", "ts"}, []string{"a", "ts"}, int64(5), []string{"a"}},
 		},
 		"RangeNumberLte": {
 			filter: must.NotFail(types.NewDocument("count",

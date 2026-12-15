@@ -28,8 +28,8 @@ import (
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
 	"github.com/FerretDB/FerretDB/internal/util/lazyerrors"
-	"github.com/FerretDB/FerretDB/internal/util/sqlguard"
 	"github.com/FerretDB/FerretDB/internal/util/must"
+	"github.com/FerretDB/FerretDB/internal/util/sqlguard"
 )
 
 // selectParams contains params that specify how prepareSelectClause function will
@@ -168,6 +168,7 @@ func prepareWhereClause(p *metadata.Placeholder, sqlFilters *types.Document) (st
 			panic("Invalid error type: PathError expected")
 		}
 
+		first := len(filters)
 		switch v := rootVal.(type) {
 		case *types.Document:
 			iter := v.Iterator()
@@ -225,6 +226,9 @@ func prepareWhereClause(p *metadata.Placeholder, sqlFilters *types.Document) (st
 					}
 
 				case "$ne":
+					if keyOperator != "->" {
+						continue
+					}
 					sql := `NOT ( ` +
 						// does document contain the key,
 						// it is necessary, as NOT won't work correctly if the key does not exist.
@@ -338,6 +342,19 @@ func prepareWhereClause(p *metadata.Placeholder, sqlFilters *types.Document) (st
 
 		default:
 			panic(fmt.Sprintf("Unexpected type of value: %v", v))
+		}
+
+		// JSONB paths can index arrays but cannot traverse all their elements as
+		// MongoDB dotted predicates do. Keep candidates with an array anywhere
+		// before the final component so the Go matcher can traverse it.
+		if len(filters) > first && path.Len() > 1 {
+			parts := path.Slice()
+			arms := []string{"(" + strings.Join(filters[first:], " AND ") + ")"}
+			for n := 1; n < len(parts); n++ {
+				arms = append(arms, fmt.Sprintf("jsonb_typeof(%s#>%s) = 'array'", metadata.DefaultColumn, p.Next()))
+				args = append(args, parts[:n])
+			}
+			filters = append(filters[:first], "("+strings.Join(arms, " OR ")+")")
 		}
 	}
 
