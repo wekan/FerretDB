@@ -163,7 +163,7 @@ func ValidateProjection(projection *types.Document) (*types.Document, bool, erro
 				return nil, false, err
 			}
 
-			if !containsArraySelection(value) {
+			if !requiresProjectionInput(value) {
 				sample := must.NotFail(types.NewDocument("key", "value"))
 				// The validation sample must supply metadata for expressions that read it.
 				sample.SetVectorSearchScore(0.5)
@@ -642,25 +642,26 @@ func setBySourceOrder(key string, val any, source, projected *types.Document) {
 	}
 }
 
-// containsArraySelection reports whether the expression has an array selection
-// whose operands must be evaluated against the actual input document.
-func containsArraySelection(value any) bool {
+// requiresProjectionInput reports whether sample evaluation could reject an
+// expression that is valid against the actual input document.
+func requiresProjectionInput(value any) bool {
 	switch value := value.(type) {
 	case *types.Document:
 		switch value.Command() {
 		case "$literal", "$const":
 			return false
-		case "$firstN", "$lastN", "$minN", "$maxN", "$top", "$topN", "$bottom", "$bottomN":
+		case "$firstN", "$lastN", "$minN", "$maxN", "$top", "$topN", "$bottom", "$bottomN",
+			"$strLenBytes", "$strLenCP":
 			return true
 		}
 		for _, key := range value.Keys() {
-			if containsArraySelection(must.NotFail(value.Get(key))) {
+			if requiresProjectionInput(must.NotFail(value.Get(key))) {
 				return true
 			}
 		}
 	case *types.Array:
 		for i := range value.Len() {
-			if containsArraySelection(must.NotFail(value.Get(i))) {
+			if requiresProjectionInput(must.NotFail(value.Get(i))) {
 				return true
 			}
 		}

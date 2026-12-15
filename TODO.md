@@ -11,6 +11,7 @@ newest push, and the platforms each test image publishes from its registry.
 
 - **Expression parity:** extend constant folding to more expression
   operators and support `$$CLUSTER_TIME`, `$$SEARCH_META`, and `$$USER_ROLES`.
+  Role expressions depend on a role catalog and authenticated role lookup.
 
 - **Geospatial parity:** add native spatial index execution and validation,
   broader partial-filter implication, and backend-native coordinate enforcement.

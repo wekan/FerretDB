@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
+	"go.mongodb.org/mongo-driver/mongo"
 
 	"github.com/FerretDB/FerretDB/integration/setup"
 )
@@ -196,6 +197,16 @@ func TestAggregateExprString(t *testing.T) {
 				require.Equal(t, []bson.D{tc.res}, res)
 			})
 		}
+	})
+
+	t.Run("MissingStringLengthInput", func(t *testing.T) {
+		_, err := collection.Aggregate(ctx, bson.A{
+			bson.D{{"$project", bson.D{{"r", bson.D{{"$strLenCP", "$missing"}}}}}},
+		})
+		var commandErr mongo.CommandError
+		require.ErrorAs(t, err, &commandErr)
+		require.Equal(t, int32(34471), commandErr.Code)
+		require.Contains(t, commandErr.Message, "found: missing")
 	})
 
 	t.Run("Negative", func(t *testing.T) {

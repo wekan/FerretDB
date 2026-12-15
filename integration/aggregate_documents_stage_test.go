@@ -186,6 +186,8 @@ func TestAggregateConstantExpressions(t *testing.T) {
 		code    int32
 		message string
 	}{
+		{"EmptySplitSeparator", bson.M{"$project": bson.M{"value": bson.M{"$split": bson.A{"input", ""}}}}, 40087, "$split requires a non-empty separator"},
+		{"InvalidStringLength", bson.M{"$project": bson.M{"value": bson.M{"$strLenCP": 1}}}, 34471, "$strLenCP requires a string argument, found: int"},
 		{"Project", projection, 2, "can't $divide by zero"},
 		{"Set", bson.M{"$set": bson.M{"value": divide}}, 2, "can't $divide by zero"},
 		{"Group", bson.M{"$group": bson.M{"_id": nil, "value": bson.M{"$sum": divide}}}, 2, "can't $divide by zero"},

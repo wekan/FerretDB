@@ -189,18 +189,23 @@ func newStrLenBytes(args ...any) (Operator, error) {
 
 // Process implements Operator interface.
 func (o *strLen) Process(doc *types.Document) (any, error) {
-	v, err := evaluateExpression(o.arg, doc)
+	v, err := EvaluateExpressionPreservingMissing(o.arg, doc)
 	if err != nil {
 		return nil, err
 	}
 
-	s, isNull, isString := stringValue(v)
-	if isNull {
-		return int32(0), nil
-	}
-
-	if !isString {
-		return nil, stringTypeError(o.name, v)
+	s, ok := v.(string)
+	if !ok {
+		code := handlererrors.ErrorCode(34471)
+		if o.bytes {
+			code = 34473
+		}
+		alias := "missing"
+		if v != nil {
+			alias = handlerparams.AliasFromType(v)
+		}
+		return nil, handlererrors.NewCommandErrorMsgWithArgument(code,
+			fmt.Sprintf("%s requires a string argument, found: %s", o.name, alias), o.name)
 	}
 
 	if o.bytes {
@@ -447,33 +452,29 @@ func (o *split) Process(doc *types.Document) (any, error) {
 		return nil, err
 	}
 
-	s, isNull, isString := stringValue(strVal)
-	if isNull {
+	delimVal, err := evaluateExpression(o.args[1], doc)
+	if err != nil {
+		return nil, err
+	}
+
+	if isNullValue(strVal) || isNullValue(delimVal) {
 		return types.Null, nil
 	}
 
+	s, isString := strVal.(string)
 	if !isString {
 		return nil, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrTypeMismatch,
+			handlererrors.ErrorCode(40085),
 			fmt.Sprintf("$split requires an expression that evaluates to a string as a first argument, found: %s",
 				handlerparams.AliasFromType(strVal)),
 			"$split",
 		)
 	}
 
-	delimVal, err := evaluateExpression(o.args[1], doc)
-	if err != nil {
-		return nil, err
-	}
-
-	if isNullValue(delimVal) {
-		return types.Null, nil
-	}
-
-	delim, _, isString := stringValue(delimVal)
+	delim, isString := delimVal.(string)
 	if !isString {
 		return nil, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrTypeMismatch,
+			handlererrors.ErrorCode(40086),
 			fmt.Sprintf("$split requires an expression that evaluates to a string as a second argument, found: %s",
 				handlerparams.AliasFromType(delimVal)),
 			"$split",
@@ -482,7 +483,7 @@ func (o *split) Process(doc *types.Document) (any, error) {
 
 	if delim == "" {
 		return nil, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrBadValue,
+			handlererrors.ErrorCode(40087),
 			"$split requires a non-empty separator",
 			"$split",
 		)

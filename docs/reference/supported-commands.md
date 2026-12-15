@@ -534,13 +534,13 @@ Related [issue](https://github.com/FerretDB/FerretDB/issues/1917).
 | `$size`                   | ✅     | Supported |
 | `$slice`                  | ✅     | Supported |
 | `$sortArray`              | ✅     | Supported |
-| `$split`                  | ✅     | Supported |
+| `$split`                  | ✅     | Constant operands are evaluated before reading documents. |
 | `$sqrt`                   | ✅     | Supported |
 | `$stdDevPop`              | ❌     | Not implemented |
 | `$stdDevSamp`             | ❌     | Not implemented |
 | `$strcasecmp`             | ✅     | Supported |
-| `$strLenBytes`            | ✅     | Supported |
-| `$strLenCP`               | ✅     | Supported |
+| `$strLenBytes`            | ✅     | Constant operands are evaluated before reading documents. |
+| `$strLenCP`               | ✅     | Constant operands are evaluated before reading documents. |
 | `$substr`                 | ✅     | Supported |
 | `$substrBytes`            | ✅     | Supported |
 | `$substrCP`               | ✅     | Supported |

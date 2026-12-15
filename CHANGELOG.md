@@ -53,6 +53,12 @@
 
 ### Fixed 🐛
 
+- **Report constant string expression errors on empty results.** Fold
+  `$split`, `$strLenBytes`, and `$strLenCP` in aggregation expressions and
+  find projections. Use MongoDB's error codes for invalid string operands,
+  including missing string-length inputs.
+  by @xet7. Thanks to xet7.
+
 - **Preserve capped collection sizes above 2 GiB.** The `create` command
   keeps the requested byte limit up to 1 PiB. `collStats.maxSize`
   reports the scaled value as BSON int32 when it fits, or int64 otherwise.
