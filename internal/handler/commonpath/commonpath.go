@@ -57,6 +57,10 @@ type FindValuesOpts struct {
 	// paths blocked by scalar fields. Arrays with no traversable branches
 	// contribute no values.
 	IncludeMissingAsNull bool
+	// IncludeLeafArrayElements adds the immediate elements of a terminal array
+	// alongside its whole value. ArrayIndexAndDocuments keeps arrays selected
+	// directly by index as whole values.
+	IncludeLeafArrayElements bool
 }
 
 // FindValues returns values by path, looking up into arrays.
@@ -74,8 +78,10 @@ func FindValues(doc *types.Document, path types.Path, opts *FindValuesOpts) ([]a
 	}
 
 	nextValues := []any{doc}
+	var positionalArrays []any
 
-	for _, e := range path.Slice() {
+	for i, e := range path.Slice() {
+		leaf := i == path.Len()-1
 		values := []any{}
 
 		for _, next := range nextValues {
@@ -104,7 +110,24 @@ func FindValues(doc *types.Document, path types.Path, opts *FindValuesOpts) ([]a
 							if err != nil {
 								return nil, lazyerrors.Error(err)
 							}
-							values = append(values, res)
+							if opts.ArrayIndexMode == ArrayIndexAndDocuments {
+								switch res.(type) {
+								case *types.Array:
+									if leaf && opts.IncludeLeafArrayElements {
+										positionalArrays = append(positionalArrays, res)
+										break
+									}
+									values = append(values, res)
+								case *types.Document:
+									values = append(values, res)
+								default:
+									if leaf {
+										values = append(values, res)
+									}
+								}
+							} else {
+								values = append(values, res)
+							}
 						}
 						if opts.ArrayIndexMode == ArrayIndexOnly {
 							continue
@@ -129,6 +152,21 @@ func FindValues(doc *types.Document, path types.Path, opts *FindValuesOpts) ([]a
 		}
 
 		nextValues = values
+	}
+
+	if opts.IncludeLeafArrayElements {
+		for _, value := range nextValues {
+			if array, ok := value.(*types.Array); ok {
+				for i := 0; i < array.Len(); i++ {
+					element, err := array.Get(i)
+					if err != nil {
+						return nil, lazyerrors.Error(err)
+					}
+					nextValues = append(nextValues, element)
+				}
+			}
+		}
+		nextValues = append(nextValues, positionalArrays...)
 	}
 
 	return nextValues, nil

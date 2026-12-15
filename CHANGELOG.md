@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Compare arrays selected by a numeric foreign lookup path as whole values.**
+  A scalar selected by an intermediate array index contributes no key.
+  Missing document fields along the remaining path still contribute null.
+  by @xet7. Thanks to xet7.
+
 - **Resolve numeric components in dotted lookup keys.**
   Local paths use canonical array positions. Foreign paths consider
   both the position and numeric field names in embedded documents.

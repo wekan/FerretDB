@@ -1100,3 +1100,59 @@ func TestAggregateLookupNumericPath(t *testing.T) {
 		}
 	}
 }
+
+// TestAggregateLookupForeignPosition covers directly selected foreign array elements.
+func TestAggregateLookupForeignPosition(t *testing.T) {
+	t.Parallel()
+
+	ctx, local := setup.Setup(t)
+	foreign := local.Database().Collection("foreign_" + local.Name())
+	_, err := local.InsertMany(ctx, []any{
+		bson.D{{"_id", "scalar"}, {"key", "x"}},
+		bson.D{{"_id", "nested"}, {"key", bson.A{bson.A{"x"}}}},
+		bson.D{{"_id", "null"}, {"key", nil}},
+	})
+	require.NoError(t, err)
+	_, err = foreign.InsertMany(ctx, []any{
+		bson.D{{"_id", "array"}, {"meta", bson.A{bson.A{"x"}}}},
+		bson.D{{"_id", "scalar"}, {"meta", bson.A{"x"}}},
+		bson.D{{"_id", "named"}, {"meta", bson.A{bson.D{{"0", bson.A{"x"}}}}}},
+		bson.D{{"_id", "missing"}, {"meta", bson.A{bson.D{{"other", 1}}}}},
+		bson.D{{"_id", "present"}, {"meta", bson.A{bson.D{{"key", "x"}, {"0", bson.D{{"key", "x"}}}}}}},
+	})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		path string
+		want map[string][]string
+	}{
+		{"meta.0", map[string][]string{"scalar": {"scalar", "named"}, "nested": {"array", "named"}, "null": {"missing"}}},
+		{"meta.0.key", map[string][]string{"scalar": {"present"}, "nested": nil, "null": {"named", "missing"}}},
+	} {
+		for _, withPipeline := range []bool{false, true} {
+			lookup := bson.D{
+				{"from", foreign.Name()}, {"localField", "key"}, {"foreignField", tc.path}, {"as", "matches"},
+			}
+			if withPipeline {
+				lookup = append(lookup, bson.E{Key: "pipeline", Value: bson.A{}})
+			}
+			cursor, err := local.Aggregate(ctx, bson.A{
+				bson.D{{"$lookup", lookup}},
+				bson.D{{"$project", bson.D{{"ids", "$matches._id"}}}},
+			})
+			require.NoError(t, err)
+
+			var got []struct {
+				ID  string `bson:"_id"`
+				IDs []string
+			}
+			require.NoError(t, cursor.All(ctx, &got))
+			require.Len(t, got, 3)
+			for _, row := range got {
+				require.Contains(t, tc.want, row.ID)
+				require.ElementsMatch(t, tc.want[row.ID], row.IDs, "%s, local row %s, with pipeline %t",
+					tc.path, row.ID, withPipeline)
+			}
+		}
+	}
+}

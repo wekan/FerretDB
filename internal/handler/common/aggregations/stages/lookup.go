@@ -252,32 +252,30 @@ func (l *Lookup) lookupKeyFilter(input []*types.Document) *types.Document {
 	return must.NotFail(types.NewDocument(l.foreignField, must.NotFail(types.NewDocument("$in", ids))))
 }
 
-// lookupPathValues resolves terminal values without unwinding terminal arrays.
-func lookupPathValues(doc *types.Document, field string, includeMissingAsNull bool) []any {
+// lookupPathValues resolves terminal values using local or foreign lookup semantics.
+func lookupPathValues(doc *types.Document, field string, foreign bool) []any {
 	path, err := types.NewPathFromString(field)
 	if err != nil {
 		return nil
 	}
-	if !strings.Contains(field, ".") {
+	if !foreign && !strings.Contains(field, ".") {
 		v, err := doc.GetByPath(path)
 		if err != nil {
-			if !includeMissingAsNull {
-				return nil
-			}
-			v = types.Null
+			return nil
 		}
 		return []any{v}
 	}
 
 	mode := commonpath.ArrayIndexOnly
-	if includeMissingAsNull {
+	if foreign {
 		mode = commonpath.ArrayIndexAndDocuments
 	}
 	values, err := commonpath.FindValues(doc, path, &commonpath.FindValuesOpts{
-		FindArrayDocuments:   true,
-		FindArrayIndex:       true,
-		ArrayIndexMode:       mode,
-		IncludeMissingAsNull: includeMissingAsNull,
+		FindArrayDocuments:       true,
+		FindArrayIndex:           true,
+		ArrayIndexMode:           mode,
+		IncludeMissingAsNull:     foreign,
+		IncludeLeafArrayElements: foreign,
 	})
 	if err != nil {
 		return nil
@@ -329,29 +327,13 @@ func lookupMatches(local any, foreign *types.Document, field string) bool {
 func valuesMatch(local, foreign any) bool {
 	if array, ok := local.(*types.Array); ok {
 		for i := 0; i < array.Len(); i++ {
-			if lookupKeyMatches(must.NotFail(array.Get(i)), foreign) {
+			if types.CompareForAggregation(must.NotFail(array.Get(i)), foreign) == types.Equal {
 				return true
 			}
 		}
 		return false
 	}
-	return lookupKeyMatches(local, foreign)
-}
-
-// lookupKeyMatches compares the complete foreign value and its immediate
-// array elements. A nested array key is compared as one BSON value.
-func lookupKeyMatches(key, foreign any) bool {
-	if types.CompareForAggregation(key, foreign) == types.Equal {
-		return true
-	}
-	if array, ok := foreign.(*types.Array); ok {
-		for i := 0; i < array.Len(); i++ {
-			if types.CompareForAggregation(key, must.NotFail(array.Get(i))) == types.Equal {
-				return true
-			}
-		}
-	}
-	return false
+	return types.CompareForAggregation(local, foreign) == types.Equal
 }
 
 // check interfaces
