@@ -595,7 +595,8 @@ non-unique, and no indexed path may traverse or end in an array. Sparse or
 partial definitions, custom collation, and automatic expiration remain
 unsupported. Eligible scalar equality and small scalar `$in` filters can use
 the index. Preceding compound keys support direct equality, `$eq`, and small
-`$in` filters on safely serialized strings, ObjectIDs, booleans, or null. A null
+`$in` filters on safely serialized strings, ObjectIDs, booleans, finite
+numbers, or null. A null
 prefix also matches a missing field. The BSON filter checks candidates for
 collisions before returning results.
 

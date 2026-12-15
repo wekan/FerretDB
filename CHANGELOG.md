@@ -6,6 +6,11 @@
 
 ### Added
 
+- **Use numeric prefixes in compound SQLite hashed lookups.** Preserve
+  equality across finite BSON numeric types, including distinct stored
+  spellings near the int64 boundary and signed zero.
+  by @xet7. Thanks to xet7.
+
 - **Match null prefixes in compound SQLite hashed indexes.** Use indexed
   lookups for explicit null and missing fields. SQLite `$in` pushdown now
   preserves documents containing explicit null.

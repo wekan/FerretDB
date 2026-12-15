@@ -15,6 +15,7 @@
 package integration
 
 import (
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -211,6 +212,35 @@ func TestCommandsCompoundHashedIndexes(t *testing.T) {
 		{nil, []int32{4, 5}},
 		{bson.M{"$eq": nil}, []int32{4, 5}},
 		{bson.M{"$in": bson.A{"a", nil}}, []int32{2, 4, 5}},
+	} {
+		cursor, err = collection.Find(ctx, bson.M{"tenant": tc.prefix, "value": 7.9}, options.Find().SetSort(bson.D{{"_id", 1}}))
+		require.NoError(t, err)
+		matches = nil
+		require.NoError(t, cursor.All(ctx, &matches))
+		var ids []int32
+		for _, match := range matches {
+			ids = append(ids, match.ID)
+		}
+		require.Equal(t, tc.ids, ids)
+	}
+
+	const large = int64(9223372036854774784)
+	_, err = collection.InsertMany(ctx, []any{
+		bson.D{{"_id", int32(30)}, {"tenant", large}, {"value", 7.9}},
+		bson.D{{"_id", int32(31)}, {"tenant", float64(large)}, {"value", 7.9}},
+		bson.D{{"_id", int32(32)}, {"tenant", large + 1}, {"value", 7.9}},
+		bson.D{{"_id", int32(33)}, {"tenant", int32(0)}, {"value", 7.9}},
+		bson.D{{"_id", int32(34)}, {"tenant", math.Copysign(0, -1)}, {"value", 7.9}},
+		bson.D{{"_id", int32(35)}, {"tenant", 0.125}, {"value", 7.9}},
+	})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		prefix any
+		ids    []int32
+	}{
+		{large, []int32{30, 31}},
+		{bson.M{"$eq": float64(large)}, []int32{30, 31}},
+		{bson.M{"$in": bson.A{int32(0), 0.125}}, []int32{33, 34, 35}},
 	} {
 		cursor, err = collection.Find(ctx, bson.M{"tenant": tc.prefix, "value": 7.9}, options.Find().SetSort(bson.D{{"_id", 1}}))
 		require.NoError(t, err)
