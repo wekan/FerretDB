@@ -133,6 +133,10 @@ func TestAggregateChangeStream(t *testing.T) {
 	ctx, cancel := context.WithTimeout(env.Ctx, 15*time.Second)
 	defer cancel()
 	items := env.Collection
+	require.NoError(t, items.Database().RunCommand(ctx, bson.D{
+		{"create", items.Name()},
+		{"changeStreamPreAndPostImages", bson.D{{"enabled", true}}},
+	}).Err())
 	_, err := items.InsertOne(ctx, bson.M{"_id": "existing"})
 	require.NoError(t, err)
 
@@ -261,6 +265,10 @@ func TestAggregateChangeStreamSplitLargeEvent(t *testing.T) {
 	before := strings.Repeat("a", size)
 	after := strings.Repeat("b", size)
 	items := env.Collection
+	require.NoError(t, items.Database().RunCommand(ctx, bson.D{
+		{"create", items.Name()},
+		{"changeStreamPreAndPostImages", bson.D{{"enabled", true}}},
+	}).Err())
 	_, err := items.InsertOne(ctx, bson.M{"_id": "large", "payload": before})
 	require.NoError(t, err)
 	opts := func() *options.ChangeStreamOptions {
@@ -2145,10 +2153,6 @@ func TestAggregateChangeStreamToggleImages(t *testing.T) {
 	db := items.Database()
 	requireChangeStreamTopology(t, ctx, db)
 	items = db.Collection("toggle_images")
-	require.NoError(t, db.RunCommand(ctx, bson.D{
-		{"create", items.Name()},
-		{"changeStreamPreAndPostImages", bson.D{{"enabled", false}}},
-	}).Err())
 	_, err := items.InsertOne(ctx, bson.M{"_id": "item", "v": 0})
 	require.NoError(t, err)
 	pipeline := mongo.Pipeline{{{"$match", bson.M{"operationType": "update"}}}}
@@ -2169,8 +2173,10 @@ func TestAggregateChangeStreamToggleImages(t *testing.T) {
 	var commandErr mongo.CommandError
 	require.ErrorAs(t, toggle("missing_images", true), &commandErr)
 	require.EqualValues(t, 26, commandErr.Code)
-	for _, enabled := range []bool{false, true, false} {
-		require.NoError(t, toggle(items.Name(), enabled))
+	for i, enabled := range []bool{false, true, false} {
+		if i != 0 {
+			require.NoError(t, toggle(items.Name(), enabled))
+		}
 		specs, err := db.ListCollectionSpecifications(ctx, bson.M{"name": items.Name()})
 		require.NoError(t, err)
 		require.Len(t, specs, 1)

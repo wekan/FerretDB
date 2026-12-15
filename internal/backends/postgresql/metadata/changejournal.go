@@ -156,7 +156,7 @@ BEGIN
      PERFORM seq FROM %[1]s WHERE seq = 0 FOR UPDATE;
      RETURN NULL;
     END IF;
-    SELECT %[2]s->>'_id', %[2]s->>'changeStreamImages' = 'false'
+    SELECT %[2]s->>'_id', %[2]s->>'changeStreamImages' IS DISTINCT FROM 'true'
      INTO collection_name, images_disabled FROM %[3]s
      WHERE %[2]s->'table' = to_jsonb(TG_TABLE_NAME::text);
     %[4]s
@@ -245,7 +245,7 @@ func (r *Registry) SetChangeStreamImages(ctx context.Context, dbName, name strin
 func (j *changeJournal) refreshImageTriggerFunction(ctx context.Context, tx pgx.Tx) error {
 	var legacy bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_proc
-		WHERE oid = pg_catalog.to_regprocedure($1) AND strpos(prosrc, 'changeStreamImages') = 0)`,
+		WHERE oid = pg_catalog.to_regprocedure($1) AND strpos(prosrc, 'IS DISTINCT FROM ''true''') = 0)`,
 		j.table+"()").Scan(&legacy); err != nil || !legacy {
 		return err
 	}

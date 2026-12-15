@@ -453,14 +453,15 @@ Use `fullDocument: "whenAvailable"` for its recorded post-image or
 SQLite and PostgreSQL, images come from the watch journal. The `create`
 option `changeStreamPreAndPostImages` accepts and stores `{ enabled: true }`
 or `{ enabled: false }`. `listCollections` exposes the option when enabled.
-On SQLite and PostgreSQL, writes made with the setting explicitly disabled
-have no images for `whenAvailable` and `required`. Optional images return
+On SQLite and PostgreSQL, pre- and post-images are disabled by default.
+Writes made without enabling the setting have no images for `whenAvailable` and `required`. Optional images return
 `null`, while required images close the stream with `NoMatchingDocument`.
 Use `collMod` to change the setting for future writes. Replayed events use
 the setting captured when the write committed. With `showExpandedEvents: true`,
 collection and database watches receive a `modify` event containing
 `operationDescription.changeStreamPreAndPostImages`, including when the
-command repeats the current setting. MongoDB-compatible defaults are pending.
+command repeats the current setting. Upgrading the server applies the default
+to future writes. Previously recorded events keep their image eligibility.
 
 ```javascript
 db.runCommand({

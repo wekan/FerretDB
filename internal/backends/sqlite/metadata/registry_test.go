@@ -1438,3 +1438,65 @@ func TestRegistryTakesConnectionUnderLock(t *testing.T) {
 		require.Less(t, lock, get, "%s fetches the connection before taking the lock", name)
 	}
 }
+
+func TestChangeJournalImageDefaultUpgrade(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Ctx(t)
+	uri := testutil.TestSQLiteURI(t, "")
+	sp, err := state.NewProvider("")
+	require.NoError(t, err)
+	const dbName, name = "image_default", "items"
+	var table string
+
+	func() {
+		r, err := NewRegistry(uri, 100, testutil.Logger(t), sp)
+		require.NoError(t, err)
+		defer r.Close()
+		_, err = r.CollectionCreate(ctx, &CollectionCreateParams{DBName: dbName, Name: name})
+		require.NoError(t, err)
+		table = mustCollectionGet(t, ctx, r, dbName, name).TableName
+		_, err = r.OpenChangeJournal(ctx, dbName, name)
+		require.NoError(t, err)
+		_, err = r.OpenDatabaseJournal(ctx, dbName)
+		require.NoError(t, err)
+		db := r.DatabaseGetExisting(ctx, dbName)
+		rows, err := db.QueryContext(ctx, "SELECT name, sql FROM sqlite_schema WHERE type = 'trigger' AND tbl_name = ? AND instr(sql, 'IS NOT 1 THEN') > 0", table)
+		require.NoError(t, err)
+		triggers := map[string]string{}
+		for rows.Next() {
+			var trigger, definition string
+			require.NoError(t, rows.Scan(&trigger, &definition))
+			triggers[trigger] = strings.ReplaceAll(definition, "IS NOT 1 THEN", "= 0 THEN")
+		}
+		require.NoError(t, rows.Err())
+		require.NoError(t, rows.Close())
+		require.Len(t, triggers, 6)
+		require.NoError(t, db.InTransaction(ctx, func(tx *fsql.Tx) error {
+			for trigger, definition := range triggers {
+				if _, err := tx.ExecContext(ctx, "DROP TRIGGER "+journalIdentifier(trigger)); err != nil {
+					return err
+				}
+				if _, err := tx.ExecContext(ctx, definition); err != nil {
+					return err
+				}
+			}
+			return nil
+		}))
+	}()
+	r, err := NewRegistry(uri, 100, testutil.Logger(t), sp)
+	require.NoError(t, err)
+	t.Cleanup(r.Close)
+	db := r.DatabaseGetExisting(ctx, dbName)
+	_, err = db.ExecContext(ctx, fmt.Sprintf("INSERT INTO %s (%s) VALUES (jsonb(?))", journalIdentifier(table), DefaultColumn), `{"_id":"after upgrade"}`)
+	require.NoError(t, err)
+	collection, err := r.OpenChangeJournal(ctx, dbName, name)
+	require.NoError(t, err)
+	database, err := r.OpenDatabaseJournal(ctx, dbName)
+	require.NoError(t, err)
+	for _, journal := range []*ChangeJournal{collection, database} {
+		page, err := journal.Read(ctx, 0, 10)
+		require.NoError(t, err)
+		require.Len(t, page.Records, 1)
+		require.Equal(t, "!insert", page.Records[0].Operation)
+	}
+}

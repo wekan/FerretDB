@@ -300,8 +300,7 @@ func TestChangeJournalImageTriggerUpgrade(t *testing.T) {
 	const dbName, name = "image_trigger_upgrade", "items"
 	p, err := r.DatabaseGetOrCreate(ctx, dbName)
 	require.NoError(t, err)
-	disabled := false
-	_, err = r.CollectionCreate(ctx, &CollectionCreateParams{DBName: dbName, Name: name, ChangeStreamImages: &disabled})
+	_, err = r.CollectionCreate(ctx, &CollectionCreateParams{DBName: dbName, Name: name})
 	require.NoError(t, err)
 	c, err := r.CollectionGet(ctx, dbName, name)
 	require.NoError(t, err)
@@ -311,7 +310,7 @@ func TestChangeJournalImageTriggerUpgrade(t *testing.T) {
 	require.NoError(t, err)
 
 	for _, journal := range []*changeJournal{collection.(*changeJournal), database.(*changeJournal)} {
-		legacy := strings.ReplaceAll(journal.triggerFunctionSQL(), "changeStreamImages", "legacyImageSetting")
+		legacy := strings.ReplaceAll(journal.triggerFunctionSQL(), "IS DISTINCT FROM ''true''", "= ''false''")
 		_, err = p.Exec(ctx, legacy)
 		require.NoError(t, err)
 	}

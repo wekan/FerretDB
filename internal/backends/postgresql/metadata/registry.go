@@ -283,11 +283,10 @@ func (r *Registry) initCollections(ctx context.Context, dbName string, p *pgxpoo
 		}
 	}
 
-	// Collections that already opted out can have trigger functions installed
-	// by a version that did not record image eligibility.
+	// Upgrade journals whose collections depend on the default image policy.
 	var disabled []*Collection
 	for _, c := range colls {
-		if c.ChangeStreamImages != nil && !*c.ChangeStreamImages {
+		if c.ChangeStreamImages == nil || !*c.ChangeStreamImages {
 			disabled = append(disabled, c)
 		}
 	}

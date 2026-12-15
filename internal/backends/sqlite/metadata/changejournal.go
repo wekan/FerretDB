@@ -157,7 +157,7 @@ func installChangeTriggers(ctx context.Context, tx *fsql.Tx, source, id string, 
 	triggerID := id
 	var collectionColumn, collectionValue, namespaceCondition string
 	metadata := fmt.Sprintf("FROM %s WHERE table_name = '%s'", journalIdentifier(metadataTableName), strings.ReplaceAll(source, "'", "''"))
-	imagePrefix := "(CASE WHEN (SELECT settings->>'changeStreamImages' " + metadata + ") = 0 THEN '!' ELSE '' END)"
+	imagePrefix := "(CASE WHEN (SELECT settings->>'changeStreamImages' " + metadata + ") IS NOT 1 THEN '!' ELSE '' END)"
 	if databaseWide {
 		triggerID = "db_" + id + "_" + source
 		name := "(SELECT name " + metadata + ")"
@@ -233,7 +233,7 @@ func (r *Registry) SetChangeStreamImages(ctx context.Context, dbName, name strin
 	})
 }
 
-// refreshLegacyImageTriggers upgrades active triggers for collections with images disabled.
+// refreshLegacyImageTriggers upgrades active triggers to apply the current image policy.
 func refreshLegacyImageTriggers(ctx context.Context, tx *fsql.Tx, source, id string, databaseWide bool) error {
 	triggerID := id
 	if databaseWide {
@@ -242,7 +242,7 @@ func refreshLegacyImageTriggers(ctx context.Context, tx *fsql.Tx, source, id str
 	prefix := backends.ReservedPrefix + "change_"
 	var legacy bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_schema
-		WHERE type = 'trigger' AND name = ? AND instr(sql, 'changeStreamImages') = 0)`,
+		WHERE type = 'trigger' AND name = ? AND instr(sql, 'IS NOT 1 THEN') = 0)`,
 		prefix+"insert_"+triggerID).Scan(&legacy); err != nil || !legacy {
 		return err
 	}

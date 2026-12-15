@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Disable change-stream pre- and post-images by default on SQLite and PostgreSQL.
+  Active journals adopt the new default for future writes when the server restarts.
+
 - Emit expanded `modify` events when `collMod` sets change-stream image
   options on SQLite and PostgreSQL.
 
