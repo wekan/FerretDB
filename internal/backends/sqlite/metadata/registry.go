@@ -458,6 +458,15 @@ func (r *Registry) DatabaseDrop(ctx context.Context, dbName string) (bool, error
 		if !retained || dropped {
 			return nil
 		}
+		var hasCollections bool
+		q = fmt.Sprintf("SELECT EXISTS(SELECT 1 FROM %q)", metadataTableName)
+		if err := tx.QueryRowContext(ctx, q).Scan(&hasCollections); err != nil {
+			return err
+		}
+		if !hasCollections {
+			dropped = true
+			return nil
+		}
 		return dropDatabaseWithHistory(ctx, tx, dbName)
 	})
 	if err != nil || dropped {

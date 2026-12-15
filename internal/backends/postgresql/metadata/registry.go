@@ -458,6 +458,15 @@ func (r *Registry) databaseDrop(ctx context.Context, p *pgxpool.Pool, dbName str
 				return nil
 			}
 			if retained {
+				var hasCollections bool
+				metadata := pgx.Identifier{dbName, metadataTableName}.Sanitize()
+				if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM "+metadata+")").Scan(&hasCollections); err != nil {
+					return err
+				}
+				if !hasCollections {
+					dropped = true
+					return nil
+				}
 				return dropDatabaseWithHistory(ctx, tx, dbName)
 			}
 			_, err := tx.Exec(ctx, drop)

@@ -363,7 +363,10 @@ a dropped collection sees its own `drop` and `invalidate`. Earlier tokens
 can replay the terminal events. Use `startAfter` with the database invalidate
 token to watch the next incarnation of the database. Both backends keep the
 bounded journal history internally and hide the dropped database from
-`listDatabases` until a collection is recreated.
+`listDatabases` until a collection is recreated. A drop against a database
+with only journal storage leaves its database watch open. A collection watch
+opened before its collection exists stays open across a database drop and
+can receive the first insert when that collection is eventually created.
 
 Deployment-wide watches remain pending.
 

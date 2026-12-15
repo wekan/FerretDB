@@ -558,8 +558,6 @@ func TestAggregateDatabaseDropChangeStreams(t *testing.T) {
 	items := env.Collection
 	db := items.Database()
 	requireChangeStreamTopology(t, ctx, db)
-	_, err := items.InsertOne(ctx, bson.M{"_id": "existing"})
-	require.NoError(t, err)
 
 	streamOptions := func() *options.ChangeStreamOptions {
 		return options.ChangeStream().SetBatchSize(1).SetMaxAwaitTime(60 * time.Millisecond)
@@ -567,9 +565,16 @@ func TestAggregateDatabaseDropChangeStreams(t *testing.T) {
 	database, err := db.Watch(ctx, mongo.Pipeline{}, streamOptions())
 	require.NoError(t, err)
 	defer database.Close(ctx)
+	require.NoError(t, db.Drop(ctx))
+	_, err = items.InsertOne(ctx, bson.M{"_id": "existing"})
+	require.NoError(t, err)
 	collection, err := items.Watch(ctx, mongo.Pipeline{}, streamOptions())
 	require.NoError(t, err)
 	defer collection.Close(ctx)
+	missing := db.Collection("created_after_database_drop")
+	pending, err := missing.Watch(ctx, mongo.Pipeline{}, streamOptions())
+	require.NoError(t, err)
+	defer pending.Close(ctx)
 
 	next := func(stream *mongo.ChangeStream, op string) bson.M {
 		t.Helper()
@@ -588,6 +593,7 @@ func TestAggregateDatabaseDropChangeStreams(t *testing.T) {
 
 	_, err = items.InsertOne(ctx, bson.M{"_id": "before drop"})
 	require.NoError(t, err)
+	require.Equal(t, bson.M{"_id": "existing"}, next(database, "insert")["documentKey"])
 	next(database, "insert")
 	next(collection, "insert")
 	token := append(bson.Raw(nil), database.ResumeToken()...)
@@ -624,6 +630,10 @@ func TestAggregateDatabaseDropChangeStreams(t *testing.T) {
 	require.NoError(t, err)
 	defer restarted.Close(ctx)
 	require.Equal(t, bson.M{"_id": "after recreation"}, next(restarted, "insert")["documentKey"])
+
+	_, err = missing.InsertOne(ctx, bson.M{"_id": "first document"})
+	require.NoError(t, err)
+	require.Equal(t, bson.M{"_id": "first document"}, next(pending, "insert")["documentKey"])
 }
 
 func TestAggregateDatabaseIndexLifecycle(t *testing.T) {

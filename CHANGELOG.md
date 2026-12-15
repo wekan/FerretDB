@@ -9,7 +9,8 @@
 - **Preserve change stream history across database drops.** SQLite and
   PostgreSQL emit collection drops, the database drop, and invalidation.
   Retain the terminal events for replay and accept `startAfter` on the next
-  database incarnation.
+  database incarnation. A drop against a namespace with only journal storage
+  keeps the pending watches open.
   by @xet7. Thanks to xet7.
 
 - **Report expanded lifecycle events on collection watches.** SQLite and
