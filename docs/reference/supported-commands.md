@@ -505,12 +505,12 @@ before any document matches.
 | `$ltrim`                  | ✅     | Trims the start using the same character and argument rules as `$trim`. |
 | `$map`                    | ✅     | Supports zero-based `$$IDX` and named `arrayIndexAs` bindings. |
 | `$max`                    | ✅     | Supported |
-| `$maxN`                   | ✅     | Returns the largest values in reverse BSON order and skips nulls. Accepts positive integer counts, including Decimal128. |
+| `$maxN`                   | ✅     | Returns the largest values in reverse BSON order and skips nulls. Emits retained ties in reverse input order. Accepts positive integer counts, including Decimal128. |
 | `$mergeObjects`           | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1467) |
 | `$meta`                   | ❌     | Not implemented |
 | `$millisecond`            | ✅     | Supported |
 | `$min`                    | ✅     | Supported |
-| `$minN`                   | ✅     | Returns the smallest values in BSON order and skips nulls. Accepts positive integer counts, including Decimal128. |
+| `$minN`                   | ✅     | Returns the smallest values in BSON order and skips nulls. Emits retained ties in input order. Accepts positive integer counts, including Decimal128. |
 | `$minute`                 | ✅     | Supported |
 | `$mod`                    | ✅     | Returns the remainder using the widest input numeric type. A zero divisor or nonnumeric operand raises an error. Returns Decimal128 when either operand is Decimal128. |
 | `$month`                  | ✅     | Supported |

@@ -15,6 +15,7 @@
 package operators
 
 import (
+	"container/heap"
 	"fmt"
 	"math"
 	"slices"
@@ -175,18 +176,59 @@ func (o *arraySelection) Process(doc *types.Document) (any, error) {
 	}
 }
 
-// RankArrayValues sorts a caller-owned slice of non-null values in BSON order
-// and returns up to n values.
+// RankArrayValues returns up to n non-null values in BSON order.
 func RankArrayValues(values []any, n int64, largest bool) *types.Array {
-	slices.SortStableFunc(values, func(a, b any) int {
-		order := int(types.CompareForAggregation(a, b))
-		if largest {
-			return -order
-		}
-		return order
-	})
 	count := BoundedArrayCount(n, len(values))
+	ranked := make(rankedArrayValues, 0, count)
+	for index, value := range values {
+		candidate := rankedArrayValue{value: value, index: index, largest: largest}
+		if len(ranked) < count {
+			heap.Push(&ranked, candidate)
+		} else if count > 0 {
+			order := types.CompareForAggregation(value, ranked[0].value)
+			if (!largest && order == types.Less) || (largest && order == types.Greater) {
+				ranked[0] = candidate
+				heap.Fix(&ranked, 0)
+			}
+		}
+	}
+	slices.SortFunc(ranked, func(a, b rankedArrayValue) int { return b.compare(a) })
 	res := types.MakeArray(count)
-	res.Append(values[:count]...)
+	for _, entry := range ranked {
+		res.Append(entry.value)
+	}
 	return res
+}
+
+type rankedArrayValue struct {
+	value   any
+	index   int
+	largest bool
+}
+
+// compare orders the least desirable retained values first. On equal values,
+// the ascending multiset removes its last entry for $minN and first for $maxN.
+func (a rankedArrayValue) compare(b rankedArrayValue) int {
+	order := int(types.CompareForAggregation(a.value, b.value))
+	if order == 0 {
+		order = a.index - b.index
+	}
+	if a.largest {
+		return order
+	}
+	return -order
+}
+
+type rankedArrayValues []rankedArrayValue
+
+func (v rankedArrayValues) Len() int           { return len(v) }
+func (v rankedArrayValues) Less(i, j int) bool { return v[i].compare(v[j]) < 0 }
+func (v rankedArrayValues) Swap(i, j int)      { v[i], v[j] = v[j], v[i] }
+func (v *rankedArrayValues) Push(value any)    { *v = append(*v, value.(rankedArrayValue)) }
+func (v *rankedArrayValues) Pop() any {
+	last := len(*v) - 1
+	value := (*v)[last]
+	(*v)[last] = rankedArrayValue{}
+	*v = (*v)[:last]
+	return value
 }

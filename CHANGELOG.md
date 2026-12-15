@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Preserve MongoDB tie ordering and eviction for equal values in
+  `$minN` and `$maxN`. Keep only the selected candidates in the ranking heap.
+
 - Accept Decimal128 counts and match MongoDB validation codes for
   `$firstN`, `$lastN`, `$minN`, and `$maxN`. Require an object specification
   and validate the count before evaluating the input array.

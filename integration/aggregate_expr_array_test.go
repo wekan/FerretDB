@@ -956,6 +956,9 @@ func TestAggregateArraySelectionCompatibility(t *testing.T) {
 	}{
 		{"Min", "$minN", bson.D{{"input", bson.A{nil, "a", 3, 1}}, {"n", count}}, bson.A{int32(1), int32(3)}, 0},
 		{"Last", "$lastN", bson.D{{"input", bson.A{3, nil, 1}}, {"n", count}}, bson.A{nil, int32(1)}, 0},
+		{"MaxReverseTies", "$maxN", bson.D{{"input", bson.A{int32(2), int64(2), 2.0}}, {"n", 2}}, bson.A{int64(2), int32(2)}, 0},
+		{"MaxEvictOldestTie", "$maxN", bson.D{{"input", bson.A{int32(2), int64(2), 3}}, {"n", 2}}, bson.A{int32(3), int64(2)}, 0},
+		{"MinEvictNewestTie", "$minN", bson.D{{"input", bson.A{int32(2), int64(2), 1}}, {"n", 2}}, bson.A{int32(1), int32(2)}, 0},
 		{"NearInteger", "$firstN", bson.D{{"input", bson.A{1, 2, 3}}, {"n", nearInteger}}, bson.A{int32(1), int32(2)}, 0},
 		{"ArraySpec", "$minN", bson.A{bson.D{{"input", bson.A{}}, {"n", 1}}}, nil, 5787900},
 		{"InvalidMinSpec", "$minN", 1, nil, 5787900},
@@ -986,6 +989,42 @@ func TestAggregateArraySelectionCompatibility(t *testing.T) {
 			}
 			require.NoError(t, err)
 			require.Equal(t, []bson.M{{"result": tc.want}}, rows)
+		})
+	}
+}
+
+func TestAggregateArraySelectionRankedAccumulatorTies(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertMany(ctx, []any{
+		bson.D{{"_id", 1}, {"value", int32(2)}},
+		bson.D{{"_id", 2}, {"value", int64(2)}},
+		bson.D{{"_id", 3}, {"value", int32(3)}},
+	})
+	require.NoError(t, err)
+	maxN := bson.D{{"$maxN", bson.D{{"input", "$value"}, {"n", 2}}}}
+	want := bson.A{int32(3), int64(2)}
+	for _, tc := range []struct {
+		name     string
+		pipeline bson.A
+	}{
+		{"Group", bson.A{
+			bson.D{{"$sort", bson.D{{"_id", 1}}}},
+			bson.D{{"$group", bson.D{{"_id", nil}, {"result", maxN}}}},
+		}},
+		{"Window", bson.A{
+			bson.D{{"$setWindowFields", bson.D{{"sortBy", bson.D{{"_id", 1}}}, {"output", bson.D{{"result", maxN}}}}}},
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cursor, err := collection.Aggregate(ctx, tc.pipeline)
+			require.NoError(t, err)
+			var rows []bson.M
+			require.NoError(t, cursor.All(ctx, &rows))
+			require.NotEmpty(t, rows)
+			for _, row := range rows {
+				require.Equal(t, want, row["result"])
+			}
 		})
 	}
 }
