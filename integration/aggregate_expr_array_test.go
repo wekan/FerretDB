@@ -769,6 +769,9 @@ func TestAggregateSortArrayValidation(t *testing.T) {
 		{"EmptyPathComponent", bson.M{"input": "$values", "sortBy": bson.M{"a..b": 1}}, 0, 2942505},
 		{"InvalidFieldDirection", bson.M{"input": "$values", "sortBy": bson.M{"a": 0}}, 0, 2942505},
 		{"InvalidWholeDirection", bson.M{"input": "$values", "sortBy": 0}, 0, 2942506},
+		{"InputSyntaxFirst", bson.D{{"input", bson.D{{"$size", bson.A{1, 2}}}}, {"sortBy", 0}}, 0, 16020},
+		{"SortPatternSyntaxFirst", bson.D{{"sortBy", 0}, {"input", bson.D{{"$size", bson.A{1, 2}}}}}, 0, 2942506},
+		{"SortPatternBeforeInputOptimization", bson.D{{"input", bson.D{{"$divide", bson.A{1, 0}}}}, {"sortBy", 0}}, 0, 2942506},
 		{"InvalidSortType", bson.M{"input": "$values", "sortBy": "$$unknown"}, 0, 2942507},
 		{"FoldedInputError", bson.M{"input": bson.M{"$divide": bson.A{1, 0}}, "sortBy": 1}, 0, 2},
 	} {

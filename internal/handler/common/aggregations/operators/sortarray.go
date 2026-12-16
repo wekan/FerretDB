@@ -63,10 +63,14 @@ func parseArraySortPattern(value any) (arraySortPattern, error) {
 
 // newSortArray parses a literal sort pattern and the input expression.
 func newSortArray(args ...any) (Operator, error) {
-	spec, ok := args[0].(*types.Document)
+	return parseSortArray(args[0], nil)
+}
+
+func parseSortArray(arg any, validateInput func(any) error) (Operator, error) {
+	spec, ok := arg.(*types.Document)
 	if !ok {
 		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrSortArraySpecType,
-			"$sortArray requires an object as an argument, found: "+handlerparams.AliasFromType(args[0]))
+			"$sortArray requires an object as an argument, found: "+handlerparams.AliasFromType(arg))
 	}
 
 	o := new(sortArray)
@@ -79,6 +83,11 @@ func newSortArray(args ...any) (Operator, error) {
 		}
 		switch name {
 		case "input":
+			if validateInput != nil {
+				if err := validateInput(value); err != nil {
+					return nil, err
+				}
+			}
 			o.input = value
 		case "sortBy":
 			o.pattern = value

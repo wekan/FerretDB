@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Validate aggregation `$sortArray` input syntax and sort patterns in query
+  order before optimizing the input expression.
+
 - Optimize aggregation `$zip` inputs before defaults, matching MongoDB
   error precedence regardless of the order of options in the query.
 

@@ -38,10 +38,10 @@ newest push, and the platforms each test image publishes from its registry.
   folds follow the verified cases. Set expressions compare whole array elements.
   `$indexOfArray` also validates constant array operands with document-dependent
   searches and bounds. `$sortArray` parses its literal sort pattern before
-  reading documents and compares complete array values. Verify remaining
-  array-expression optimizations beyond the covered `$map`, `$filter`,
-  `$reduce`, and `$zip` operand order, and extend cross-backend execution tests. Add locale-specific aggregation collation
-  and verify collation-aware ranking for array selection and accumulators.
+  reading documents, validates options in query order, and compares complete
+  array values. Verify remaining array-expression optimizations beyond the covered `$map`, `$filter`,
+  `$reduce`, and `$zip` operand order, and extend cross-backend execution tests.
+  Add locale-specific aggregation collation and verify collation-aware ranking for array selection and accumulators.
   Extend locale-specific comparisons to read and write commands and verify index eligibility.
   Implement locale-specific collection defaults and index comparison semantics.
   Support
