@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Extend required change-stream image filtering to metadata comparisons,
+  membership and negation in `$expr`, and positive comparisons, membership
+  and regex after `$redact`. Mixed NOR filters can discard events using exact
+  metadata branches.
+
 - Apply change-stream metadata equality in `$expr` and safe scalar
   equality after `$redact` before reporting a missing required image.
 

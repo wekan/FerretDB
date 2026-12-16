@@ -2306,7 +2306,7 @@ func TestAggregateChangeStreamRequiredImagesWithFilter(t *testing.T) {
 		t.Skip("requires change stream image settings")
 	}
 	ctx, items := setup.Setup(t)
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
 	requireChangeStreamTopology(t, ctx, items.Database())
 	_, err := items.InsertOne(ctx, bson.M{"_id": "ignored", "v": 0})
@@ -2326,7 +2326,25 @@ func TestAggregateChangeStreamRequiredImagesWithFilter(t *testing.T) {
 		{"metadata disjunction", bson.D{{"$or", bson.A{bson.D{{"documentKey._id", "visible"}}, bson.D{{"operationType", "insert"}}}}}, true, nil},
 		{"matching metadata", bson.D{{"documentKey._id", "ignored"}}, false, nil},
 		{"image dependency", bson.D{{"fullDocument.v", 1}}, false, nil},
+		{"mixed nor", bson.D{{"$nor", bson.A{
+			bson.D{{"operationType", "update"}}, bson.D{{"fullDocument.v", 1}},
+		}}}, true, nil},
+		{"expression mixed nor", bson.D{{"$expr", bson.D{{"$not", bson.A{bson.D{{"$or", bson.A{
+			bson.D{{"$eq", bson.A{"$operationType", "update"}}},
+			bson.D{{"$eq", bson.A{"$fullDocument.v", 1}}},
+		}}}}}}}}, true, nil},
 		{"expression operation", bson.D{{"$expr", bson.D{{"$eq", bson.A{"$operationType", "insert"}}}}}, true, nil},
+		{"expression ne", bson.D{{"$expr", bson.D{{"$ne", bson.A{"$operationType", "update"}}}}}, true, nil},
+		{"expression lt", bson.D{{"$expr", bson.D{{"$lt", bson.A{"$operationType", "insert"}}}}}, true, nil},
+		{"expression lte", bson.D{{"$expr", bson.D{{"$lte", bson.A{"$operationType", "insert"}}}}}, true, nil},
+		{"expression gt", bson.D{{"$expr", bson.D{{"$gt", bson.A{"$documentKey._id", "visible"}}}}}, true, nil},
+		{"expression gte", bson.D{{"$expr", bson.D{{"$gte", bson.A{"$ns.coll", "zzzz"}}}}}, true, nil},
+		{"expression not", bson.D{{"$expr", bson.D{{"$not", bson.A{bson.D{{"$eq", bson.A{"$operationType", "update"}}}}}}}}, true, nil},
+		{"expression membership", bson.D{{"$expr", bson.D{{"$in", bson.A{"$operationType", bson.A{"insert", "delete"}}}}}}, true, nil},
+		{"redaction then membership", bson.D{{"operationType", bson.D{{"$in", bson.A{"insert", "delete"}}}}}, true, mongo.Pipeline{{{"$redact", "$$KEEP"}}}},
+		{"redaction then regex", bson.D{{"operationType", primitive.Regex{Pattern: "^insert$"}}}, true, mongo.Pipeline{{{"$redact", "$$KEEP"}}}},
+		{"redaction then comparison", bson.D{{"operationType", bson.D{{"$lt", "insert"}}}}, true, mongo.Pipeline{{{"$redact", "$$KEEP"}}}},
+		{"redaction then ne", bson.D{{"operationType", bson.D{{"$ne", "update"}}}}, false, mongo.Pipeline{{{"$redact", "$$KEEP"}}}},
 		{"expression document key", bson.D{{"$expr", bson.D{{"$eq", bson.A{"$documentKey._id", "visible"}}}}}, true, nil},
 		{"expression namespace", bson.D{{"$expr", bson.D{{"$eq", bson.A{"$ns.coll", "different"}}}}}, true, nil},
 		{"expression mixed conjunction", bson.D{{"$expr", bson.D{{"$and", bson.A{

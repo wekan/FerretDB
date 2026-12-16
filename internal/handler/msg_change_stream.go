@@ -162,7 +162,8 @@ func parseChangeStream(pipeline []any) (changeStreamOptions, error) {
 
 // changeMetadataMatch extracts predicates that can discard an event without
 // loading its required document images. Conjuncts can move independently,
-// but a disjunction can move only if all of its clauses can move.
+// while a disjunction needs a rewrite for every branch. A NOR can discard
+// branches only when the retained rewrites are exact.
 func changeMetadataMatch(filter *types.Document, prefix []aggregations.Stage, partial bool) *types.Document {
 	result := types.MakeArray(filter.Len())
 	for _, key := range filter.Keys() {
@@ -173,16 +174,17 @@ func changeMetadataMatch(filter *types.Document, prefix []aggregations.Stage, pa
 			if !ok || clauses.Len() == 0 {
 				return types.MakeDocument(0)
 			}
-			allowPartial := key == "$and" && partial
+			allowDiscard := key != "$or" && partial
+			partialChild := key != "$nor" && partial
 			early := types.MakeArray(clauses.Len())
 			for i := 0; i < clauses.Len(); i++ {
 				clause, ok := must.NotFail(clauses.Get(i)).(*types.Document)
 				if !ok {
 					return types.MakeDocument(0)
 				}
-				part := changeMetadataMatch(clause, prefix, allowPartial)
+				part := changeMetadataMatch(clause, prefix, partialChild)
 				if part.Len() == 0 && clause.Len() != 0 {
-					if !allowPartial {
+					if !allowDiscard {
 						early = nil
 						break
 					}
@@ -237,8 +239,8 @@ func changeMetadataSource(path string, prefix []aggregations.Stage, redactSafe b
 	}
 }
 
-// changeMetadataExpr preserves expression equality rather than translating
-// it into a query predicate, which has different array and missing semantics.
+// changeMetadataExpr preserves aggregation comparison semantics across
+// BSON types, arrays and missing values.
 func changeMetadataExpr(value any, prefix []aggregations.Stage, partial bool) *types.Document {
 	expr, ok := value.(*types.Document)
 	if !ok || expr.Len() != 1 {
@@ -252,22 +254,42 @@ func changeMetadataExpr(value any, prefix []aggregations.Stage, partial bool) *t
 	out := types.MakeArray(operands.Len())
 	switch name {
 	case "$and", "$or":
-		allowPartial := name == "$and" && partial
-		for i := range operands.Len() {
-			child := changeMetadataExpr(must.NotFail(operands.Get(i)), prefix, allowPartial)
-			if child != nil {
-				out.Append(child)
-			} else if !allowPartial {
-				return nil
-			}
+		out = changeMetadataExprBranches(operands, prefix, name == "$and" && partial, partial)
+	case "$not":
+		if operands.Len() != 1 {
+			return nil
 		}
-	case "$eq":
+		child := must.NotFail(operands.Get(0))
+		if doc, ok := child.(*types.Document); ok && doc.Len() == 1 && doc.Command() == "$or" {
+			if branches, ok := must.NotFail(doc.Get("$or")).(*types.Array); ok {
+				if moved := changeMetadataExprBranches(branches, prefix, partial, false); moved != nil && moved.Len() != 0 {
+					out.Append(must.NotFail(types.NewDocument("$or", moved)))
+				}
+			}
+		} else if moved := changeMetadataExpr(child, prefix, false); moved != nil {
+			out.Append(moved)
+		}
+	case "$eq", "$ne", "$lt", "$lte", "$gt", "$gte", "$in":
 		if operands.Len() != 2 {
 			return nil
 		}
 		for i := range operands.Len() {
 			operand := must.NotFail(operands.Get(i))
-			if ref, ok := operand.(string); ok && strings.HasPrefix(ref, "$") {
+			if name == "$in" && i == 1 {
+				values, ok := operand.(*types.Array)
+				if !ok {
+					return nil
+				}
+				for j := range values.Len() {
+					value := must.NotFail(values.Get(j))
+					if !changeMetadataScalar(value) {
+						return nil
+					}
+					if ref, ok := value.(string); ok && strings.HasPrefix(ref, "$") {
+						return nil
+					}
+				}
+			} else if ref, ok := operand.(string); ok && strings.HasPrefix(ref, "$") {
 				path, ok := changeMetadataSource(ref[1:], prefix, false)
 				if !ok {
 					return nil
@@ -281,19 +303,55 @@ func changeMetadataExpr(value any, prefix []aggregations.Stage, partial bool) *t
 	default:
 		return nil
 	}
-	if out.Len() == 0 {
+	if out == nil || out.Len() == 0 {
 		return nil
 	}
 	return must.NotFail(types.NewDocument(name, out))
 }
 
-// Positive scalar equality can move before redaction because removing a path
-// cannot create a match. Null equality can also match a removed field.
-func changeMetadataRedactSafe(value any) bool {
-	if doc, ok := value.(*types.Document); ok && doc.Len() == 1 && doc.Command() == "$eq" {
-		value = must.NotFail(doc.Get("$eq"))
+func changeMetadataExprBranches(operands *types.Array, prefix []aggregations.Stage, allowDiscard, partialChild bool) *types.Array {
+	out := types.MakeArray(operands.Len())
+	for i := range operands.Len() {
+		child := changeMetadataExpr(must.NotFail(operands.Get(i)), prefix, partialChild)
+		if child != nil {
+			out.Append(child)
+		} else if !allowDiscard {
+			return nil
+		}
 	}
-	return changeMetadataScalar(value)
+	return out
+}
+
+// Removing a path during redaction cannot create a match for positive scalar
+// comparisons, membership in non-null values, or regular expressions.
+func changeMetadataRedactSafe(value any) bool {
+	switch value := value.(type) {
+	case types.Regex:
+		return true
+	case *types.Document:
+		if value.Len() != 1 {
+			return false
+		}
+		operand := must.NotFail(value.Get(value.Command()))
+		switch value.Command() {
+		case "$eq", "$lt", "$lte", "$gt", "$gte":
+			return changeMetadataScalar(operand)
+		case "$in":
+			values, ok := operand.(*types.Array)
+			if !ok {
+				return false
+			}
+			for i := range values.Len() {
+				if !changeMetadataScalar(must.NotFail(values.Get(i))) {
+					return false
+				}
+			}
+			return true
+		}
+		return false
+	default:
+		return changeMetadataScalar(value)
+	}
 }
 
 func changeMetadataScalar(value any) bool {

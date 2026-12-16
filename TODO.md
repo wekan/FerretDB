@@ -140,8 +140,9 @@ newest push, and the platforms each test image publishes from its registry.
   for pipeline updates. Double identity preserves NaN payloads and signed
   zero for new writes. The local journals use BSON delta sizes to choose
   between nested deltas, complete values, and replacement events.
-  Verify remaining change-stream match rewrites beyond metadata equality in
-  `$expr` and positive scalar equality after `$redact`. MongoDB 8.0 and FerretDB
+  Verify remaining change-stream match rewrites beyond metadata comparisons,
+  membership and negation in `$expr` and positive scalar predicates after
+  `$redact`. MongoDB 8.0 and FerretDB
   both retain the required-image error in the tested cases after root
   replacement and when a filter depends on a computed field.
   Extend atomic recording to the other backends and
