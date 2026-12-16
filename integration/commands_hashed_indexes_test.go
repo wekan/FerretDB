@@ -328,8 +328,8 @@ func TestCommandsCompoundHashedIndexes(t *testing.T) {
 
 func TestCommandsHashedIndexUndefined(t *testing.T) {
 	t.Parallel()
-	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMySQL(t) && !setup.IsMongoDB(t) {
-		t.Skip("requires SQLite, PostgreSQL, MySQL, or MongoDB")
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMySQL(t) && !setup.IsMongoDB(t) && !setup.IsSQLStore(t) {
+		t.Skip("requires a backend with hashed indexes")
 	}
 	ctx, collection := setup.Setup(t)
 	undefined := primitive.Undefined{}
@@ -368,8 +368,8 @@ func TestCommandsHashedIndexUndefined(t *testing.T) {
 
 func TestCommandsHashedIndexDecimal(t *testing.T) {
 	t.Parallel()
-	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMySQL(t) && !setup.IsMongoDB(t) {
-		t.Skip("requires SQLite, PostgreSQL, MySQL, or MongoDB")
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMySQL(t) && !setup.IsMongoDB(t) && !setup.IsSQLStore(t) {
+		t.Skip("requires a backend with hashed indexes")
 	}
 	ctx, collection := setup.Setup(t)
 	fraction, err := primitive.ParseDecimal128("7.5")
@@ -417,8 +417,8 @@ func TestCommandsHashedIndexDecimal(t *testing.T) {
 
 func TestCommandsCompoundHashedDecimalPrefix(t *testing.T) {
 	t.Parallel()
-	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMySQL(t) && !setup.IsMongoDB(t) {
-		t.Skip("requires SQLite, PostgreSQL, MySQL, or MongoDB")
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMySQL(t) && !setup.IsMongoDB(t) && !setup.IsSQLStore(t) {
+		t.Skip("requires a backend with hashed indexes")
 	}
 	ctx, collection := setup.Setup(t)
 	decimal, err := primitive.ParseDecimal128("7.50")

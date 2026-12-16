@@ -624,7 +624,8 @@ the hash column. Compound lookups can use preceding ObjectIDs, booleans, null,
 finite numbers, dates, timestamps, binary values, or strings with a stable
 generated-column representation. Numeric prefixes retain candidates across
 BSON numeric types, including Decimal128. The BSON filter checks candidates
-before returning results. Verified on MySQL 8.4 and MariaDB 12.3.
+before returning results. Decimal128 and BSON undefined regressions pass
+on MySQL 8.4.13 and MariaDB 12.3.4.
 Set `TEST_MYSQL_URL` to a dedicated test server and run
 `./build.sh test-one '^TestCommands(Compound)?HashedIndexes$' seq` to exercise
 this lifecycle on either server.
@@ -634,7 +635,9 @@ Firebird, and SAP HANA SQL also stores single-field and compound hashed
 indexes. Its query planner uses scalar equality, `$eq`, and small
 `$in` filters on the hashed field, including in nested `$and` and eligible
 `$or` filters. FerretDB rechecks the full BSON filter.
-The catalog implementation is tested locally with DuckDB and Turso.
+Run the local catalog and wire tests on DuckDB and Turso with
+`./build.sh test-sqlstore-local`. They cover Decimal128 and BSON undefined
+hashed keys and mixed numeric queries with dotted compound prefixes.
 
 | Command                           | Argument / Option              | Property                  | Status | Comments                                                  |
 | --------------------------------- | ------------------------------ | ------------------------- | ------ | --------------------------------------------------------- |

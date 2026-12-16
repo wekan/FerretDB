@@ -152,8 +152,9 @@ newest push, and the platforms each test image publishes from its registry.
   Decimal128 keys use MongoDB rounding. Numeric candidates cover differing
   Decimal128 and double hashes. Compound hashed prefixes retain mixed numeric
   candidates, including dotted fields. Existing native PostgreSQL schemas refresh
-  hash functions on first use after upgrading. Verify these paths beyond
-  SQLite and native PostgreSQL.
+  hash functions on first use after upgrading. The Decimal128 and undefined
+  cases are verified on SQLite, native PostgreSQL, MySQL 8.4.13, MariaDB 12.3.4,
+  DuckDB, and Turso. Verify the remaining hosted SQL dialects.
   Expand prefix planning beyond supported scalar equality and membership,
   and implement maintenance and lookups on the remaining backend paths.
   MySQL builds and backfills native hashed indexes and maintains keys in the

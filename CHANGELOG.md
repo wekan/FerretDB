@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Run Decimal128 and BSON undefined hashed-index regressions on DuckDB and
+  Turso through the local SQL test runner. Verify those cases on MySQL 8.4
+  and MariaDB 12.3, including mixed numeric compound prefixes.
+
 - Preserve matches across Decimal128, integer, and double values in ordinary
   prefixes of compound hashed indexes, including dotted prefixes.
 
