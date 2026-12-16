@@ -699,8 +699,11 @@ scalar comparisons, `$type`, `$regex` with options, or `$in` with scalar
 values and regular expressions. A membership list containing null stays
 after redaction because redaction can remove the field. Paths containing a
 component made entirely of digits also stay after redaction because array
-positions can change.
-A NOR can discard an event when an exact metadata branch matches.
+positions can change. When conditions on the same metadata field are joined,
+an eligible condition can reject the event early while the complete predicate
+still runs after redaction.
+A NOR can discard an event when an exact metadata branch matches and no intervening
+redaction can remove the matched path.
 Predicates that need an image still require it.
 Use `collMod` to change the setting for future writes. Replayed events use
 the setting captured when the write committed. With `showExpandedEvents: true`,

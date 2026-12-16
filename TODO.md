@@ -164,7 +164,8 @@ newest push, and the platforms each test image publishes from its registry.
   Verify remaining change-stream match rewrites beyond metadata comparisons,
   membership, negation, standalone metadata predicates, and nested `$cmp` in `$expr`
   (including binary literals and explicit constants) and positive scalar, type, and regex predicates after
-  `$redact`. Paths with all-digit components stay after redaction.
+  `$redact`, including eligible parts of same-field conjunctions. Paths
+  with all-digit components stay after redaction.
   Time and update-description predicates use the metadata already
   present before image lookup, as do whole namespace, document keys and direct embedded key paths,
   resume token metadata, and collection UUID predicates. MongoDB 8.0 and FerretDB

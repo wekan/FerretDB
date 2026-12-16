@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Use eligible parts of a mixed change stream metadata predicate after
+  `$redact` to reject events before required-image checks. Keep the complete
+  predicate and negated filters for evaluation after redaction.
+
 - Preserve required change stream image checks for predicates with numeric
   path components after `$redact`, matching MongoDB 8.0.
 

@@ -264,7 +264,15 @@ func changeMetadataMatch(filter *types.Document, prefix []aggregations.Stage, pa
 				return types.MakeDocument(0)
 			}
 		default:
-			if source, ok := changeMetadataSource(key, prefix, changeMetadataRedactSafe(value)); ok {
+			source, ok := changeMetadataSource(key, prefix, false)
+			// A negated predicate can become true when redaction removes a field.
+			if !ok && partial {
+				if portion := changeMetadataRedactPortion(value); portion != nil {
+					source, ok = changeMetadataSource(key, prefix, true)
+					value = portion
+				}
+			}
+			if ok {
 				result.Append(must.NotFail(types.NewDocument(source, value)))
 			} else if !partial {
 				return types.MakeDocument(0)
@@ -425,40 +433,50 @@ func changeMetadataExprBranches(operands *types.Array, prefix []aggregations.Sta
 	return out
 }
 
-// Removing a path during redaction cannot create a match for positive scalar
-// comparisons, membership in non-null values, or regular expressions.
-func changeMetadataRedactSafe(value any) bool {
+// changeMetadataRedactPortion returns conditions that must already match
+// before redaction.
+func changeMetadataRedactPortion(value any) any {
 	condition, ok := value.(*types.Document)
 	if !ok {
-		return changeMetadataRedactScalar(value)
+		if changeMetadataRedactScalar(value) {
+			return value
+		}
+		return nil
 	}
-	if condition.Len() == 0 {
-		return false
-	}
+	safe := types.MakeDocument(condition.Len())
 	for _, op := range condition.Keys() {
 		operand := must.NotFail(condition.Get(op))
-		switch op {
-		case "$type", "$regex", "$options":
-			// The match parser has already validated these operators.
-		case "$eq", "$lt", "$lte", "$gt", "$gte":
-			if !changeMetadataRedactScalar(operand) {
-				return false
-			}
-		case "$in":
-			values, ok := operand.(*types.Array)
-			if !ok {
-				return false
-			}
-			for i := range values.Len() {
-				if !changeMetadataRedactScalar(must.NotFail(values.Get(i))) {
-					return false
-				}
-			}
-		default:
-			return false
+		if changeMetadataRedactOperator(op, operand) {
+			safe.Set(op, operand)
 		}
 	}
-	return true
+	if safe.Len() == 0 {
+		return nil
+	}
+	return safe
+}
+
+func changeMetadataRedactOperator(op string, operand any) bool {
+	switch op {
+	case "$type", "$regex", "$options":
+		// The match parser has already validated these operators.
+		return true
+	case "$eq", "$lt", "$lte", "$gt", "$gte":
+		return changeMetadataRedactScalar(operand)
+	case "$in":
+		values, ok := operand.(*types.Array)
+		if !ok {
+			return false
+		}
+		for i := range values.Len() {
+			if !changeMetadataRedactScalar(must.NotFail(values.Get(i))) {
+				return false
+			}
+		}
+		return true
+	default:
+		return false
+	}
 }
 
 func changeMetadataRedactScalar(value any) bool {
