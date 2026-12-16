@@ -154,6 +154,50 @@ func (o *arrayElemAt) processPreservingMissing(doc *types.Document) (any, error)
 	return must.NotFail(arr.Get(i)), nil
 }
 
+// arrayEndpoint returns the first or last element of an array.
+type arrayEndpoint struct {
+	name string
+	arg  any
+}
+
+func newArrayEndpoint(name string) func(...any) (Operator, error) {
+	return func(args ...any) (Operator, error) {
+		if len(args) != 1 {
+			return nil, newOperatorError(ErrArgsInvalidLen, name,
+				fmt.Sprintf("Expression %s takes exactly 1 arguments. %d were passed in.", name, len(args)))
+		}
+		return &arrayEndpoint{name: name, arg: args[0]}, nil
+	}
+}
+
+// Process implements Operator.
+func (o *arrayEndpoint) Process(doc *types.Document) (any, error) {
+	return missingAsNull(o.processPreservingMissing(doc))
+}
+
+func (o *arrayEndpoint) processPreservingMissing(doc *types.Document) (any, error) {
+	value, err := evaluateExpression(o.arg, doc)
+	if err != nil {
+		return nil, err
+	}
+	if isNullValue(value) {
+		return types.Null, nil
+	}
+	array, ok := value.(*types.Array)
+	if !ok {
+		return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrorCode(28689),
+			fmt.Sprintf("%s's argument must be an array, but is %s", o.name, handlerparams.AliasFromType(value)), o.name)
+	}
+	if array.Len() == 0 {
+		return nil, nil
+	}
+	index := 0
+	if o.name == "$last" {
+		index = array.Len() - 1
+	}
+	return must.NotFail(array.Get(index)), nil
+}
+
 // concatArrays represents `$concatArrays` operator.
 type concatArrays struct {
 	args []any

@@ -316,7 +316,7 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 		"$eq", "$ne", "$gt", "$gte", "$lt", "$lte", "$cmp", "$cond", "$ifNull", "$not",
 		"$binarySize", "$bsonSize", "$subtype", "$isArray", "$isNumber", "$size", "$type",
 		"$bitNot",
-		"$allElementsTrue", "$anyElementTrue", "$arrayElemAt", "$concatArrays", "$in", "$indexOfArray",
+		"$allElementsTrue", "$anyElementTrue", "$arrayElemAt", "$concatArrays", "$first", "$last", "$in", "$indexOfArray",
 		"$range", "$reverseArray", "$setDifference", "$setIntersection", "$setIsSubset", "$setUnion", "$slice",
 		"$arrayToObject", "$mergeObjects", "$objectToArray", "$min", "$max",
 		"$convert", "$toBool", "$toDate", "$toDecimal", "$toDouble", "$toInt", "$toLong", "$toObjectId", "$toString", "$toUUID",

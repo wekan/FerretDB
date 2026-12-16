@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Support `$first` and `$last` as array expressions. Match MongoDB 8.0
+  projection behavior for empty, null, and missing arrays, and fold constant
+  operands before reading documents.
+
 - Extend shared SQL indexed equality and vector membership filters to int64,
   double, and Decimal128 query values. Keep older index entries eligible
   for BSON filtering when they lack coverage for the requested numeric type.

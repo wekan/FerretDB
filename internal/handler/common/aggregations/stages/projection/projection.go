@@ -432,7 +432,7 @@ func requiresProjectionInput(value any) bool {
 			// These operators defer operand evaluation until they receive input.
 			return true
 		case "$convert", "$toBool", "$toDate", "$toDecimal", "$toDouble", "$toInt", "$toLong", "$toObjectId", "$toString", "$toUUID",
-			"$hash", "$hexHash", "$serializeEJSON", "$deserializeEJSON", "$createObjectId", "$subtype", "$mergeObjects", "$firstN", "$lastN", "$minN", "$maxN", "$top", "$topN", "$bottom", "$bottomN",
+			"$hash", "$hexHash", "$serializeEJSON", "$deserializeEJSON", "$createObjectId", "$subtype", "$mergeObjects", "$first", "$last", "$firstN", "$lastN", "$minN", "$maxN", "$top", "$topN", "$bottom", "$bottomN",
 			"$strLenBytes", "$strLenCP", "$replaceOne", "$replaceAll", "$indexOfArray", "$indexOfBytes", "$indexOfCP", "$tsIncrement", "$tsSecond",
 			"$substr", "$substrBytes", "$substrCP", "$strcasecmp", "$toLower", "$toUpper", "$regexMatch", "$regexFind", "$regexFindAll",
 			"$trim", "$ltrim", "$rtrim", "$abs", "$ceil", "$floor", "$exp", "$sqrt", "$ln", "$log10",

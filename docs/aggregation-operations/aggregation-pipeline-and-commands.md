@@ -18,6 +18,21 @@ A projection of `{profile: {phone: 0}}` omits `phone` and keeps the
 remaining fields. If `profile` contains an array of embedded documents,
 the inclusion or exclusion applies to each embedded document.
 
+## First and last array elements
+
+In a projection, `$first` and `$last` select an element from the array
+in each input document.
+
+```js
+db.playlists.aggregate([
+  { $project: { firstTrack: { $first: "$tracks" }, lastTrack: { $last: "$tracks" } } }
+])
+```
+
+A missing or null array produces null. An empty array omits the output
+field. In a `$group` accumulator, these operators select the expression value
+from the first or last document in the group.
+
 ## Computed fields in find projections
 
 Use supported aggregation expressions as values for output fields in `find()` projections:

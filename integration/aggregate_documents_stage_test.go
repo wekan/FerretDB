@@ -433,3 +433,44 @@ func TestAggregateUnwindOptions(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateFirstLastArrayExpressions(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.M{"_id": 1, "values": bson.A{"start", "end"}, "empty": bson.A{}, "null": nil})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		operator string
+		want     string
+	}{
+		{"$first", "start"},
+		{"$last", "end"},
+	} {
+		t.Run(tc.operator, func(t *testing.T) {
+			expr := func(operand any) bson.M { return bson.M{tc.operator: operand} }
+			cursor, err := collection.Aggregate(ctx, bson.A{
+				bson.M{"$project": bson.M{
+					"_id": 0, "value": expr("$values"), "empty": expr("$empty"),
+					"constantEmpty": expr(bson.A{bson.A{}}),
+					"missing":       expr("$absent"), "null": expr("$null"),
+					"constant": expr(bson.A{bson.A{"start", "end"}}),
+				}},
+			})
+			require.NoError(t, err)
+			var results []bson.M
+			require.NoError(t, cursor.All(ctx, &results))
+			require.Equal(t, []bson.M{{"value": tc.want, "constant": tc.want, "missing": nil, "null": nil}}, results)
+
+			_, err = collection.Aggregate(ctx, bson.A{
+				bson.M{"$match": bson.M{"_id": -1}},
+				bson.M{"$project": bson.M{"value": expr(42)}},
+			})
+			var commandErr mongo.CommandError
+			require.ErrorAs(t, err, &commandErr)
+			require.Equal(t, int32(28689), commandErr.Code)
+			require.Contains(t, commandErr.Message, "Failed to optimize pipeline")
+			require.Contains(t, commandErr.Message, tc.operator+"'s argument must be an array, but is int")
+		})
+	}
+}

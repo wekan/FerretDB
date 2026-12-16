@@ -37,7 +37,7 @@ newest push, and the platforms each test image publishes from its registry.
   Verify JavaScript BSON value conversion and error timing against MongoDB.
   Verify MinKey and MaxKey storage and explicit index bounds on PostgreSQL
   and MySQL, and storage on remote SQL backends.
-  Array search, range, set operations, object/array conversions, and minimum and maximum
+  Array search, range, endpoint selection, set operations, object/array conversions, and minimum and maximum
   folds follow the verified cases. Set expressions compare whole array elements.
   `$indexOfArray` also validates constant array operands with document-dependent
   searches and bounds. `$sortArray` parses its literal sort pattern before
