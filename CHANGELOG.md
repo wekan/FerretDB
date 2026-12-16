@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Extend atomic `$out` replacement to the shared SQL catalog. Check the
+  locked destination and its indexes before replacing it. Verified on
+  DuckDB and Turso.
+
 - Extend atomic `$out` replacement to the MySQL backend. Preserve secondary
   indexes, reject destination catalog changes, and report unique-index
   violations before replacing the original collection.

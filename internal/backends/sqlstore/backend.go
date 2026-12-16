@@ -161,6 +161,9 @@ func (d *database) DropCollection(ctx context.Context, params *backends.DropColl
 // SupportsRenameDropTarget reports that logical collections can be replaced transactionally.
 func (d *database) SupportsRenameDropTarget() bool { return true }
 
+// SupportsCheckedRename reports that the target snapshot is checked in the rename transaction.
+func (d *database) SupportsCheckedRename() bool { return true }
+
 func (d *database) RenameCollection(ctx context.Context, params *backends.RenameCollectionParams) error {
 	if params.DropTarget {
 		return d.b.updateCatalog(ctx, func(c catalog) error {

@@ -87,7 +87,15 @@ func (c *collection) ListIndexes(ctx context.Context, _ *backends.ListIndexesPar
 	if err != nil {
 		return nil, err
 	}
-	indexes, err := c.indexDefinitions(ctx, c.db, id)
+	indexes, err := catalog.listIndexes(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return &backends.ListIndexesResult{Indexes: indexes, TextIndexMetadata: true}, nil
+}
+
+func (c catalog) listIndexes(ctx context.Context, id int64) ([]backends.IndexInfo, error) {
+	indexes, err := c.indexDefinitions(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -95,13 +103,11 @@ func (c *collection) ListIndexes(ctx context.Context, _ *backends.ListIndexesPar
 		Name: backends.DefaultIndexName, Key: []backends.IndexKeyPair{{Field: "_id"}}, Unique: true,
 	})
 	slices.SortFunc(indexes, func(a, b backends.IndexInfo) int { return strings.Compare(a.Name, b.Name) })
-	return &backends.ListIndexesResult{Indexes: indexes, TextIndexMetadata: true}, nil
+	return indexes, nil
 }
 
-func (c *collection) indexDefinitions(ctx context.Context, source interface {
-	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
-}, id int64) ([]backends.IndexInfo, error) {
-	rows, err := source.QueryContext(ctx,
+func (c catalog) indexDefinitions(ctx context.Context, id int64) ([]backends.IndexInfo, error) {
+	rows, err := c.db.QueryContext(ctx,
 		"SELECT definition FROM ferret_indexes WHERE collection_id = "+c.dialect.bind(1), id)
 	if err != nil {
 		return nil, err

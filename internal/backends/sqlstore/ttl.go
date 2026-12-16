@@ -53,7 +53,7 @@ func (c *collection) SetIndexExpiration(ctx context.Context, expiration backends
 			return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "TTL requires a single-field non-_id B-tree index")
 		}
 
-		indexes, err := c.indexDefinitions(ctx, tx, id)
+		indexes, err := (catalog{db: tx, dialect: c.dialect}).indexDefinitions(ctx, id)
 		if err != nil {
 			return err
 		}

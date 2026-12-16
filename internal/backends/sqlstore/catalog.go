@@ -157,7 +157,7 @@ func (c catalog) renameCollection(ctx context.Context, database string, params *
 		if err != nil {
 			return err
 		}
-		if err := c.dropCollection(ctx, database, params.NewName); err != nil &&
+		if err := c.dropCollectionWithSnapshot(ctx, database, params.NewName, params.ExpectedTarget); err != nil &&
 			!backends.ErrorCodeIs(err, backends.ErrorCodeCollectionDoesNotExist) {
 			return err
 		}
@@ -172,8 +172,15 @@ func (c catalog) renameCollection(ctx context.Context, database string, params *
 }
 
 func (c catalog) dropCollection(ctx context.Context, database, name string) error {
+	return c.dropCollectionWithSnapshot(ctx, database, name, nil)
+}
+
+func (c catalog) dropCollectionWithSnapshot(ctx context.Context, database, name string, expected *backends.RenameTargetSnapshot) error {
 	id, err := c.lockCollection(ctx, database, name)
 	if errors.Is(err, sql.ErrNoRows) {
+		if expected != nil {
+			return backends.ErrRenameTargetChanged
+		}
 		return backends.NewError(backends.ErrorCodeCollectionDoesNotExist, nil)
 	}
 	if err != nil {
@@ -183,6 +190,16 @@ func (c catalog) dropCollection(ctx context.Context, database, name string) erro
 		options, err := c.optionsByCollectionID(ctx, id)
 		if err != nil {
 			return err
+		}
+		if expected != nil {
+			indexes, err := c.listIndexes(ctx, id)
+			if err != nil {
+				return err
+			}
+			info := backends.CollectionInfo{UUID: options.UUID, CappedSize: options.CappedSize, CappedDocuments: options.CappedDocuments}
+			if !expected.Matches(info, indexes) {
+				return backends.ErrRenameTargetChanged
+			}
 		}
 		if options.UUID != "" {
 			if err := c.deleteSearchIndexRecords(ctx, database, options.UUID); err != nil {

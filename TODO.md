@@ -277,7 +277,8 @@ newest push, and the platforms each test image publishes from its registry.
   additional aggregation stages and subpipelines, and result ordering.
 - **Aggregation writes:** extend atomic `$out` replacement with
   destination options and indexes to additional backends, verify the
-  MySQL path on MariaDB, and support time-series destinations. Execute `$merge` pipelines. Implement
+  shared SQL path on remote engines and the MySQL path on MariaDB, and
+  support time-series destinations. Execute `$merge` pipelines. Implement
   destination authorization, write-time collection and index validation,
   and text-index language overrides. Verify replacement, concurrent catalog
   changes, and failure behavior across backends.

@@ -115,6 +115,42 @@ func testSchema(t *testing.T, dialect Dialect, environment string) {
 		_ = c.dropDatabase(cleanup, database)
 	}()
 
+	t.Run("CheckedRename", func(t *testing.T) {
+		const source, target = "staged_rename", "rename_target"
+		for _, name := range []string{source, target} {
+			require.NoError(t, c.createCollection(ctx, database, &backends.CreateCollectionParams{Name: name}))
+		}
+		before, err := c.collections(ctx, database, target)
+		require.NoError(t, err)
+		require.Len(t, before, 1)
+		targetCollection := collection{db: db, dialect: dialect, database: database, name: target}
+		indexes, err := targetCollection.ListIndexes(ctx, nil)
+		require.NoError(t, err)
+		params := &backends.RenameCollectionParams{
+			OldName: source, NewName: target, DropTarget: true,
+			ExpectedTarget: &backends.RenameTargetSnapshot{Collection: before[0], Indexes: indexes.Indexes},
+		}
+
+		_, err = targetCollection.CreateIndexes(ctx, &backends.CreateIndexesParams{Indexes: []backends.IndexInfo{{
+			Name: "value_1", Key: []backends.IndexKeyPair{{Field: "value"}},
+		}}})
+		require.NoError(t, err)
+		require.ErrorIs(t, updateCatalog(ctx, db, dialect, func(tx catalog) error {
+			return tx.renameCollection(ctx, database, params)
+		}), backends.ErrRenameTargetChanged)
+		after, err := c.collections(ctx, database, target)
+		require.NoError(t, err)
+		require.Equal(t, before, after)
+		indexes, err = targetCollection.ListIndexes(ctx, nil)
+		require.NoError(t, err)
+		require.Len(t, indexes.Indexes, len(params.ExpectedTarget.Indexes)+1)
+		for _, name := range []string{source, target} {
+			require.NoError(t, updateCatalog(ctx, db, dialect, func(tx catalog) error {
+				return tx.dropCollection(ctx, database, name)
+			}))
+		}
+	})
+
 	// A maximal character-count collection name can exceed 900 UTF-8 bytes.
 	original := strings.Repeat("😀", 234) + " "
 	params := &backends.CreateCollectionParams{Name: original, CappedSize: 4096, CappedDocuments: 10}

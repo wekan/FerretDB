@@ -494,13 +494,14 @@ to specify a destination database. FerretDB creates the destination even
 when no documents match. It publishes the collection after all writes
 succeed and returns an empty cursor.
 
-On SQLite, PostgreSQL, and MySQL, `$out` can also atomically replace an
-existing regular collection and preserve secondary indexes. SQLite and
-PostgreSQL also preserve change-stream image settings. Index
-validation failures leave the original collection in place. Replacement also
-fails if the destination's identity, options, or indexes changed during the
-operation. Existing destinations on other backends and time-series destinations
-are pending.
+On SQLite, PostgreSQL, MySQL, and shared SQL backends, `$out` can also
+atomically replace an existing regular collection and preserve secondary
+indexes. Shared SQL replacement was verified on DuckDB and Turso. SQLite
+and PostgreSQL also preserve change-stream image settings. Replacement
+leaves the original collection in place if index validation fails or if the
+destination's identity, options, or indexes change during the operation.
+Existing destinations on other backends and time-series destinations are
+pending.
 
 ## Explain a $merge target
 
