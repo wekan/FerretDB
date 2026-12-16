@@ -155,6 +155,11 @@ func (h *Handler) explainCommand(connCtx context.Context, command string, params
 		return nil, lazyerrors.Error(err)
 	}
 
+	if params.Count != nil || cmd.Command() == "distinct" {
+		if err := validateLegacyQueryTime(params.Filter); err != nil {
+			return nil, err
+		}
+	}
 	qp := new(backends.ExplainParams)
 
 	if params.Aggregate {
@@ -180,7 +185,7 @@ func (h *Handler) explainCommand(connCtx context.Context, command string, params
 		if err := requireBinaryCollationValue("delete", deleteOp.Collation); err != nil {
 			return nil, err
 		}
-		vars, err := writeCommandBindings(cmd, params.Delete.Let)
+		vars, err := h.writeCommandBindings(cmd, params.Delete.Let)
 		if err != nil {
 			return nil, err
 		}
@@ -204,7 +209,7 @@ func (h *Handler) explainCommand(connCtx context.Context, command string, params
 		if err := h.validateMultiReplacement(connCtx, params.Update); err != nil {
 			return nil, err
 		}
-		originalFilters, err := prepareUpdates(cmd, params.Update)
+		originalFilters, err := h.prepareUpdates(cmd, params.Update)
 		if err != nil {
 			return nil, err
 		}
@@ -214,7 +219,7 @@ func (h *Handler) explainCommand(connCtx context.Context, command string, params
 
 	var famPipeline []aggregations.Stage
 	if params.FindAndModify != nil {
-		famPipeline, err = prepareFindAndModify(cmd, params.FindAndModify)
+		famPipeline, err = h.prepareFindAndModify(cmd, params.FindAndModify)
 		if err != nil {
 			return nil, err
 		}
@@ -478,9 +483,9 @@ func (h *Handler) explainCollectionlessAggregate(ctx context.Context, db backend
 	}
 	if first == "$documents" && params.Verbosity == "queryPlanner" {
 		source := params.StagesDocs[0].(*types.Document).DeepCopy()
-		if referencesNow(source) {
+		if referencesCommandTime(source) {
 			pipeline := []any{source}
-			if err := stages.BindPipelineNow(pipeline, time.Now().UTC().Truncate(time.Millisecond)); err != nil {
+			if err := h.bindPipelineTime(pipeline); err != nil {
 				return nil, err
 			}
 			source = pipeline[0].(*types.Document)
@@ -694,8 +699,8 @@ func (h *Handler) explainAggregatePipeline(ctx context.Context, db backends.Data
 	if stream || params.Verbosity == "queryPlanner" {
 		// Folding replaces stages. Keep the submitted pipeline for plan rendering.
 		pipeline := slices.Clone(params.StagesDocs)
-		if referencesNow(params.Command) {
-			if err := stages.BindPipelineNow(pipeline, time.Now().UTC().Truncate(time.Millisecond)); err != nil {
+		if referencesCommandTime(params.Command) {
+			if err := h.bindPipelineTime(pipeline); err != nil {
 				return err
 			}
 		}

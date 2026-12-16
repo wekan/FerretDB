@@ -52,7 +52,7 @@ func (h *Handler) MsgReplSetGetStatus(connCtx context.Context, msg *wire.OpMsg) 
 	now := time.Now()
 
 	optime := must.NotFail(types.NewDocument(
-		"ts", types.NextTimestamp(now),
+		"ts", h.clusterTimestamp(now),
 		"t", int64(1),
 	))
 

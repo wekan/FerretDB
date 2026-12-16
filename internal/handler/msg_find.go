@@ -282,34 +282,6 @@ type findCursorData struct {
 	notification <-chan struct{}
 }
 
-// referencesNow detects potential $$NOW references so that queries
-// without variables can keep using the ordinary filter and projection paths.
-func referencesNow(value any) bool {
-	switch value := value.(type) {
-	case string:
-		return value == "$$NOW" || strings.HasPrefix(value, "$$NOW.")
-	case *types.Document:
-		iter := value.Iterator()
-		defer iter.Close()
-		for {
-			_, operand, err := iter.Next()
-			if err != nil {
-				return false
-			}
-			if referencesNow(operand) {
-				return true
-			}
-		}
-	case *types.Array:
-		for i := 0; i < value.Len(); i++ {
-			if referencesNow(must.NotFail(value.Get(i))) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 // parseFindParams parses and binds the expressions shared by find and explain.
 func (h *Handler) parseFindParams(document *types.Document) (*common.FindParams, error) {
 	params, err := common.GetFindParams(document, h.L)
@@ -326,12 +298,12 @@ func (h *Handler) parseFindParams(document *types.Document) (*common.FindParams,
 		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "$natural sort is not allowed with a $text query")
 	}
 
-	if params.Let != nil || referencesNow(params.Filter) || referencesNow(params.Projection) {
+	if params.Let != nil || referencesCommandTime(params.Filter) || referencesCommandTime(params.Projection) {
 		vars, err := operators.ConstantBindings(params.Let)
 		if err != nil {
 			return nil, err
 		}
-		vars.Set("NOW", time.Now().UTC().Truncate(time.Millisecond))
+		h.bindCommandTime(vars)
 		params.Filter, err = stages.BindQueryExpressions(params.Filter, vars)
 		if err != nil {
 			return nil, err

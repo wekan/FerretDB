@@ -46,7 +46,7 @@ func (h *Handler) MsgDelete(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 		return nil, lazyerrors.Error(err)
 	}
 
-	vars, err := writeCommandBindings(document, params.Let)
+	vars, err := h.writeCommandBindings(document, params.Let)
 	if err != nil {
 		return nil, err
 	}

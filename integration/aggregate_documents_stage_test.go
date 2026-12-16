@@ -474,3 +474,117 @@ func TestAggregateFirstLastArrayExpressions(t *testing.T) {
 		})
 	}
 }
+
+func TestSystemClusterTimeStandalone(t *testing.T) {
+	t.Parallel()
+	ctx, coll := setup.Setup(t)
+	var hello bson.M
+	require.NoError(t, coll.Database().RunCommand(ctx, bson.D{{"hello", 1}}).Decode(&hello))
+	if hello["setName"] != nil {
+		t.Skip("Requires standalone server")
+	}
+	_, err := coll.InsertOne(ctx, bson.M{"_id": 1})
+	require.NoError(t, err)
+	projection := bson.M{"stamp": "$$CLUSTER_TIME"}
+	_, err = coll.Aggregate(ctx, bson.A{bson.M{"$project": projection}})
+	var cmdErr mongo.CommandError
+	require.ErrorAs(t, err, &cmdErr)
+	require.EqualValues(t, 51144, cmdErr.Code)
+	err = coll.FindOne(ctx, bson.M{}, options.FindOne().SetProjection(projection)).Err()
+	require.ErrorAs(t, err, &cmdErr)
+	require.EqualValues(t, 51144, cmdErr.Code)
+	var row bson.M
+	require.NoError(t, coll.FindOne(ctx, bson.M{}, options.FindOne().SetProjection(bson.M{"stamp": bson.M{"$literal": "$$CLUSTER_TIME"}})).Decode(&row))
+	require.Equal(t, "$$CLUSTER_TIME", row["stamp"])
+}
+
+func TestSystemClusterTime(t *testing.T) {
+	t.Parallel()
+	s := setup.SetupWithOpts(t, &setup.SetupOpts{BackendOptions: &setup.BackendOpts{ReplSetName: "integration"}})
+	ctx, coll := s.Ctx, s.Collection
+	if setup.IsMongoDB(t) {
+		var hello bson.M
+		require.NoError(t, coll.Database().RunCommand(ctx, bson.D{{"hello", 1}}).Decode(&hello))
+		if hello["setName"] == nil {
+			t.Skip("Requires replica set")
+		}
+	}
+	const stamp = "$$CLUSTER_TIME"
+	_, err := coll.InsertMany(ctx, []any{bson.M{"_id": 1, "text": stamp}, bson.M{"_id": 2, "text": stamp}})
+	require.NoError(t, err)
+	filter := bson.M{"text": stamp, "$expr": bson.M{"$eq": bson.A{bson.M{"$type": stamp}, "timestamp"}}}
+	projection := bson.M{"a": stamp, "b": stamp, "literal": bson.M{"$literal": stamp}, "path": stamp + ".x"}
+	check := func(cursor *mongo.Cursor) primitive.Timestamp {
+		t.Helper()
+		var rows []bson.M
+		require.NoError(t, cursor.All(ctx, &rows))
+		require.Len(t, rows, 2)
+		require.IsType(t, primitive.Timestamp{}, rows[0]["a"])
+		ts := rows[0]["a"].(primitive.Timestamp)
+		require.NotZero(t, ts.T)
+		for _, row := range rows {
+			require.Equal(t, ts, row["a"])
+			require.Equal(t, ts, row["b"])
+			require.Equal(t, stamp, row["literal"])
+			require.NotContains(t, row, "path")
+		}
+		return ts
+	}
+	cursor, err := coll.Find(ctx, filter, options.Find().SetProjection(projection).SetBatchSize(1))
+	require.NoError(t, err)
+	first := check(cursor)
+	pipeline := bson.A{
+		bson.M{"$match": filter},
+		bson.M{"$set": bson.M{"before": stamp}},
+		bson.M{"$facet": bson.M{"rows": bson.A{bson.M{"$project": bson.M{"a": "$before", "b": stamp, "literal": bson.M{"$literal": stamp}, "path": stamp + ".x"}}}}},
+		bson.M{"$unwind": "$rows"}, bson.M{"$replaceWith": "$rows"},
+	}
+	cursor, err = coll.Aggregate(ctx, pipeline, options.Aggregate().SetBatchSize(1))
+	require.NoError(t, err)
+	next := check(cursor)
+	require.True(t, next.T > first.T || next.T == first.T && next.I >= first.I)
+	_, err = coll.UpdateMany(ctx, filter, bson.A{bson.M{"$set": bson.M{"a": stamp, "literal": bson.M{"$literal": stamp}}}, bson.M{"$set": bson.M{"b": stamp}}})
+	require.NoError(t, err)
+	cursor, err = coll.Find(ctx, bson.M{})
+	require.NoError(t, err)
+	check(cursor)
+	for _, variable := range []string{stamp, "$$NOW"} {
+		query := bson.M{"$expr": bson.M{"$eq": bson.A{variable, variable}}}
+		for _, command := range []bson.D{
+			{{"count", coll.Name()}, {"query", query}},
+			{{"distinct", coll.Name()}, {"key", "_id"}, {"query", query}},
+		} {
+			t.Run(command[0].Key+"/"+variable, func(t *testing.T) {
+				err := coll.Database().RunCommand(ctx, command).Err()
+				var cmdErr mongo.CommandError
+				require.ErrorAs(t, err, &cmdErr)
+				require.EqualValues(t, 51144, cmdErr.Code)
+			})
+		}
+	}
+	cursor, err = coll.Aggregate(ctx, bson.A{
+		bson.M{"$lookup": bson.M{"from": coll.Name(), "as": "joined", "pipeline": bson.A{
+			bson.M{"$limit": 1}, bson.M{"$project": bson.M{"stamp": stamp}},
+		}}},
+		bson.M{"$project": bson.M{"a": stamp, "b": bson.M{"$first": "$joined.stamp"}, "literal": bson.M{"$literal": stamp}}},
+	})
+	require.NoError(t, err)
+	check(cursor)
+	for _, command := range []bson.D{
+		{{"find", coll.Name()}, {"filter", filter}, {"projection", projection}},
+		{{"aggregate", coll.Name()}, {"pipeline", bson.A{bson.M{"$project": projection}}}, {"cursor", bson.M{}}},
+	} {
+		require.NoError(t, coll.Database().RunCommand(ctx, bson.D{{"explain", command}, {"verbosity", "executionStats"}}).Err())
+	}
+	var modified bson.M
+	err = coll.FindOneAndUpdate(ctx, filter, bson.A{bson.M{"$set": bson.M{"modified": stamp}}}, options.FindOneAndUpdate().SetReturnDocument(options.After)).Decode(&modified)
+	require.NoError(t, err)
+	require.IsType(t, primitive.Timestamp{}, modified["modified"])
+	deleted, err := coll.DeleteOne(ctx, filter)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, deleted.DeletedCount)
+	_, err = coll.Aggregate(ctx, bson.A{bson.M{"$project": bson.M{"x": "$$v"}}}, options.Aggregate().SetLet(bson.M{"v": stamp}))
+	var cmdErr mongo.CommandError
+	require.ErrorAs(t, err, &cmdErr)
+	require.EqualValues(t, 51144, cmdErr.Code)
+}

@@ -541,6 +541,7 @@ act_test_proxy() {
 act_test() {
   act_test_proxy || return 1
   go test -count=1 ./internal/handler/common/aggregations/operators || return 1
+  go test -count=1 -run '^TestCommandClusterTime$' ./internal/handler || return 1
   run_integration "" "${1:-par}"
 }
 act_test_one() {
@@ -840,7 +841,7 @@ act_test_sqlstore_local() (
   cd integration || return
   go test -c -tags "$tags" -o "$work/integration.test" . || return
   for backend in ferretdb-turso ferretdb-duckdb; do
-    "$work/integration.test" -test.run '^Test(AggregateList(Local)?Sessions|AggregateGeoNearMultikeyHistory|BSONUndefinedAggregation|QueryMissingConditionalResult|AggregateArrayIterationIndexes|FindSparseIndex(Unique|Order|DottedPositions|DottedNull)?|SparseUniqueIndexUndefined|IndexTTLMultikey|CommandsHashedIndex(Decimal|Undefined|Bounds|Hint)|CommandsCompoundHashedDecimalPrefix|AggregateVectorSearchIndexedPrefilter)$' -test.timeout=10m \
+    "$work/integration.test" -test.run '^Test(AggregateList(Local)?Sessions|AggregateGeoNearMultikeyHistory|BSONUndefinedAggregation|QueryMissingConditionalResult|SystemClusterTime(Standalone)?|AggregateArrayIterationIndexes|FindSparseIndex(Unique|Order|DottedPositions|DottedNull)?|SparseUniqueIndexUndefined|IndexTTLMultikey|CommandsHashedIndex(Decimal|Undefined|Bounds|Hint)|CommandsCompoundHashedDecimalPrefix|AggregateVectorSearchIndexedPrefilter)$' -test.timeout=10m \
       -target-backend="$backend" -target-tls || return
   done
 )

@@ -16,7 +16,6 @@ package handler
 
 import (
 	"fmt"
-	"time"
 
 	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
@@ -29,13 +28,13 @@ import (
 
 // writeCommandBindings evaluates let before installing system variables.
 // Each operation in a batched write shares the resulting timestamp.
-func writeCommandBindings(command, bindings *types.Document) (*types.Document, error) {
+func (h *Handler) writeCommandBindings(command, bindings *types.Document) (*types.Document, error) {
 	vars, err := operators.ConstantBindings(bindings)
 	if err != nil {
 		return nil, err
 	}
-	if referencesNow(command) {
-		vars.Set("NOW", time.Now().UTC().Truncate(time.Millisecond))
+	if referencesCommandTime(command) {
+		h.bindCommandTime(vars)
 	}
 	return vars, nil
 }

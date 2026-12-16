@@ -48,7 +48,7 @@ func (h *Handler) MsgUpdate(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 	if err = h.validateMultiReplacement(connCtx, params); err != nil {
 		return nil, err
 	}
-	originalFilters, err := prepareUpdates(document, params)
+	originalFilters, err := h.prepareUpdates(document, params)
 	if err != nil {
 		return nil, err
 	}
@@ -79,8 +79,8 @@ func (h *Handler) MsgUpdate(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 }
 
 // prepareUpdates binds query variables and compiles update pipelines.
-func prepareUpdates(document *types.Document, params *common.UpdateParams) ([]*types.Document, error) {
-	vars, err := writeCommandBindings(document, params.Let)
+func (h *Handler) prepareUpdates(document *types.Document, params *common.UpdateParams) ([]*types.Document, error) {
+	vars, err := h.writeCommandBindings(document, params.Let)
 	if err != nil {
 		return nil, err
 	}

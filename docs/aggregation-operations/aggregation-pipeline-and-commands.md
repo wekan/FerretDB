@@ -94,6 +94,30 @@ In a `find` command, `$$NOW` returns the same BSON datetime in the
 including across `getMore` calls. MongoDB 8.0.40 reports an error for
 `$$NOW` in a command `let` initializer, and FerretDB matches that behavior.
 
+With single-member replica-set mode enabled (`FERRETDB_REPL_SET_NAME`),
+`$$CLUSTER_TIME` returns a BSON timestamp. For example, this projection
+returns both the logical timestamp and the command's wall-clock date.
+
+```js
+db.sales.aggregate([
+  { $project: { logicalTime: '$$CLUSTER_TIME', wallTime: '$$NOW' } }
+])
+```
+
+The timestamp stays fixed across documents, nested pipelines, and cursor
+batches. It is also available in `find` filters using `$expr`, computed
+projections, update pipelines, and `$expr` filters on `update`,
+`findAndModify`, and `delete`. A dotted path below the timestamp resolves
+to a missing value. Use `$literal` to return the variable name as text.
+
+The clock is local to the running FerretDB handler and shared with
+`replSetGetStatus`. It can reset on restart. It provides no causal snapshot
+guarantee across servers. Use change stream resume tokens for reconnects.
+
+Standalone servers reject `$$CLUSTER_TIME` with error 51144. Command
+`let` initializers and legacy `count` and `distinct` expressions reject
+both command time variables with that error, even in replica-set mode.
+
 Rebind `$$CURRENT` in a `$let` body to read fields from another value.
 In this example, `$name` and `$$CURRENT.name` both read from `profile`,
 while `$$ROOT._id` still reads the original document.

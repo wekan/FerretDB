@@ -54,7 +54,7 @@ func (h *Handler) MsgFindAndModify(connCtx context.Context, msg *wire.OpMsg) (*w
 		return nil, err
 	}
 
-	pipeline, err := prepareFindAndModify(document, params)
+	pipeline, err := h.prepareFindAndModify(document, params)
 	if err != nil {
 		return nil, err
 	}
@@ -91,7 +91,7 @@ func (h *Handler) MsgFindAndModify(connCtx context.Context, msg *wire.OpMsg) (*w
 }
 
 // prepareFindAndModify validates and binds expressions for the command and its explain.
-func prepareFindAndModify(document *types.Document, params *common.FindAndModifyParams) ([]aggregations.Stage, error) {
+func (h *Handler) prepareFindAndModify(document *types.Document, params *common.FindAndModifyParams) ([]aggregations.Stage, error) {
 	if err := requireBinaryCollation(document); err != nil {
 		return nil, err
 	}
@@ -105,7 +105,7 @@ func prepareFindAndModify(document *types.Document, params *common.FindAndModify
 		}
 	}
 
-	vars, err := writeCommandBindings(document, params.Let)
+	vars, err := h.writeCommandBindings(document, params.Let)
 	if err != nil {
 		return nil, err
 	}

@@ -53,8 +53,9 @@ newest push, and the platforms each test image publishes from its registry.
   Add locale-specific aggregation collation and verify collation-aware ranking for array selection and accumulators.
   Extend locale-specific comparisons to read and write commands and verify index eligibility.
   Implement locale-specific collection defaults and index comparison semantics.
-  Support
-  `$$CLUSTER_TIME`, `$$SEARCH_META`, and `$$USER_ROLES`.
+  Support `$$SEARCH_META` and `$$USER_ROLES`.
+  Extend the single-member `$$CLUSTER_TIME` clock to durable replication
+  positions when the backend exposes a shared deployment clock.
   Role expressions depend on a role catalog and authenticated role lookup.
 
 - **Find planning:** SQLite, native PostgreSQL, MySQL, and MariaDB honor names and ordered key

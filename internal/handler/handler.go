@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -74,6 +75,8 @@ type Handler struct {
 	sessions *session.Registry
 	commands map[string]*command
 	wg       sync.WaitGroup
+
+	clusterClock atomic.Uint64
 
 	operationsMu    sync.Mutex
 	nextOperationID int64

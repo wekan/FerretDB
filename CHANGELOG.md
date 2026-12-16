@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Support `$$CLUSTER_TIME` in single-member replica-set mode. Share one BSON
+  timestamp across a command's expression slots, nested pipelines, cursor
+  batches, and multi-document writes. Use the same process-local clock for
+  replica-set status. Report error 51144 when the variable is unavailable.
+
 - Match MongoDB 8.3 validation order for `$map`, `$filter`, and `$reduce`.
   Check unknown options before missing operands and validate aliases
   afterward. Report parse error 9 for non-string variable names.

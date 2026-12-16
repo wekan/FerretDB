@@ -192,9 +192,18 @@ func validateNestedPipelineVariables(spec *types.Document, key string, scope map
 // BindPipelineNow fixes the timestamp of $$NOW in expression slots before
 // constructing stages. The same value is used in each nested pipeline.
 func BindPipelineNow(pipeline []any, now time.Time) error {
-	literal := must.NotFail(types.NewDocument("$literal", now))
+	return BindPipelineTimes(pipeline, now, 0)
+}
+
+// BindPipelineTimes freezes command time variables in expression slots.
+// A zero timestamp denotes a standalone server.
+func BindPipelineTimes(pipeline []any, now time.Time, stamp types.Timestamp) error {
+	replacements := map[string]any{"$$NOW": must.NotFail(types.NewDocument("$literal", now))}
+	if stamp != 0 {
+		replacements["$$CLUSTER_TIME"] = must.NotFail(types.NewDocument("$literal", stamp))
+	}
 	return bindPipelineExpressions(pipeline, func(value any) (any, error) {
-		return bindNowExpression(value, literal)
+		return replaceExpressionReferences(value, replacements, true)
 	}, pipelineBindOptions{bindLookup: true, bindGeoNearQuery: true, bindMerge: true})
 }
 
@@ -395,22 +404,30 @@ func pipelineOptimizationError(err error) error {
 	return err
 }
 
-func bindNowExpression(value any, literal *types.Document) (any, error) {
-	// A date is a scalar, so paths below it resolve to a missing value.
-	return replaceExpressionReferences(value, map[string]any{"$$NOW": literal}, true)
+// ValidateLegacyQueryTime rejects command time references in count and
+// distinct expressions without treating ordinary selector values as variables.
+func ValidateLegacyQueryTime(filter *types.Document) error {
+	_, err := bindQueryExpressions(filter, func(value any) (any, error) {
+		return replaceExpressionReferences(value, nil, true)
+	})
+	return err
 }
 
 func replaceExpressionReferences(value any, replacements map[string]any, replaceDotted bool) (any, error) {
 	switch value := value.(type) {
 	case string:
-		if replacement, ok := replacements[value]; ok {
-			return replacement, nil
-		}
 		if replaceDotted {
 			name, _, dotted := strings.Cut(value, ".")
-			if _, ok := replacements[name]; dotted && ok {
+			_, ok := replacements[name]
+			if !ok && (name == "$$CLUSTER_TIME" || name == "$$NOW") {
+				return nil, handlererrors.NewCommandErrorMsg(51144, "Builtin variable '"+name+"' is not available")
+			}
+			if dotted && ok {
 				return "$$REMOVE", nil
 			}
+		}
+		if replacement, ok := replacements[value]; ok {
+			return replacement, nil
 		}
 	case *types.Document:
 		if value.Len() == 1 && (value.Has("$literal") || value.Has("$const")) {
