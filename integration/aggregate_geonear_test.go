@@ -49,7 +49,9 @@ func TestAggregateGeoNear(t *testing.T) {
 		return bson.M{"near": point(179, 0), "distanceField": "distance.value", "includeLocs": "distance.point"}
 	}
 	_, err = collection.Aggregate(ctx, pipeline(spec()))
-	require.ErrorContains(t, err, "geospatial index")
+	var cmdErr mongo.CommandError
+	require.ErrorAs(t, err, &cmdErr)
+	require.EqualValues(t, 27, cmdErr.Code)
 
 	_, err = collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"place.point", "2dsphere"}}})
 	require.NoError(t, err)
@@ -87,6 +89,7 @@ func TestAggregateGeoNear(t *testing.T) {
 		request := spec()
 		request["near"] = bson.A{179, 0}
 		request["key"] = "place.point"
+		request["spherical"] = true
 		rows := read(t, pipeline(request))
 		require.InDelta(t, 2*math.Pi/180, rows[1]["distance"].(bson.M)["value"], 0.000001)
 	})

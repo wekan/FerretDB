@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Validate `$geoNear` coordinates against the index selected after hinting,
+  and require spherical mode for legacy coordinates on a `2dsphere` index.
+
 - Reject `$natural` hints for top-level `$geoNear` in aggregation and explain.
 
 - Honor index-name and key-pattern hints for top-level `$geoNear` in aggregation

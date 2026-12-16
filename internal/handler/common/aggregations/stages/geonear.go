@@ -351,7 +351,10 @@ func (p *foreignPipeline) bindGeoNearIndexes(ctx context.Context, list func(cont
 
 func (g *geoNear) selectIndex(indexes []backends.IndexInfo) error {
 	if g.hint == nil {
-		return g.selectGeoIndex(indexes)
+		if err := g.selectGeoIndex(indexes); err != nil {
+			return err
+		}
+		return g.validateGeoIndex()
 	}
 	if g.key == "" {
 		// MongoDB resolves the geospatial field before applying the hint.
@@ -380,7 +383,10 @@ func (g *geoNear) selectIndex(indexes []backends.IndexInfo) error {
 	if len(hinted) == 0 {
 		return geoNearError("hint provided does not correspond to an existing index")
 	}
-	return g.selectGeoIndex(hinted)
+	if err := g.selectGeoIndex(hinted); err != nil {
+		return err
+	}
+	return g.validateGeoIndex()
 }
 
 func (g *geoNear) selectGeoIndex(indexes []backends.IndexInfo) error {
@@ -432,6 +438,15 @@ func (g *geoNear) selectGeoIndex(indexes []backends.IndexInfo) error {
 	default:
 		return handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrIndexNotFound,
 			"More than one geospatial index matches $geoNear; specify its field using key", "$geoNear (stage)")
+	}
+	return nil
+}
+
+// validateGeoIndex checks the origin against the index chosen after hinting.
+func (g *geoNear) validateGeoIndex() error {
+	if !g.planar && !g.geoJSON && !g.spherical {
+		return handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrNoQueryExecutionPlans,
+			"$geoNear requires spherical: true to use a 2dsphere index with legacy coordinates", "$geoNear (stage)")
 	}
 	if g.planar && !g.planeOptions.Contains(g.near.x, g.near.y) {
 		return geoNearError("The query point is outside the 2d index bounds")

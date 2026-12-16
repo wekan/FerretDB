@@ -2693,3 +2693,54 @@ func TestExplainGeoNearHint(t *testing.T) {
 		})
 	}
 }
+
+func TestExplainGeoNearMixedIndexBounds(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.D{{"location", bson.A{0, 0}}, {"sphereOnly", bson.A{0, 0}}})
+	require.NoError(t, err)
+	_, err = collection.Indexes().CreateMany(ctx, []mongo.IndexModel{
+		{Keys: bson.D{{"location", "2d"}}, Options: options.Index().SetMin(-10).SetMax(10)},
+		{Keys: bson.D{{"location", "2dsphere"}}},
+		{Keys: bson.D{{"sphereOnly", "2dsphere"}}},
+	})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name, hint, key string
+		x               int
+		spherical       bool
+		code            int32
+	}{
+		{"PlanarWithinBounds", "location_2d", "", 0, false, 0},
+		{"LegacyPointWithOnlySphericalIndex", "", "sphereOnly", 0, false, 291},
+		{"LegacyPointWithSphericalHint", "location_2dsphere", "", 0, false, 291},
+		{"ExplicitKeyLegacyPointWithSphericalHint", "location_2dsphere", "location", 0, false, 291},
+		{"SphericalHintOutsidePlanarBounds", "location_2dsphere", "", 20, true, 0},
+		{"ExplicitKeySphericalHintOutsidePlanarBounds", "location_2dsphere", "location", 20, true, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := bson.D{{"near", bson.A{tc.x, 0}}, {"distanceField", "distance"}, {"spherical", tc.spherical}}
+			if tc.key != "" {
+				spec = append(spec, bson.E{Key: "key", Value: tc.key})
+			}
+			command := bson.D{{"aggregate", collection.Name()}, {"pipeline", bson.A{bson.D{{"$geoNear", spec}}}}, {"cursor", bson.D{}}}
+			if tc.hint != "" {
+				command = append(command, bson.E{Key: "hint", Value: tc.hint})
+			}
+			for _, mode := range []string{"aggregate", "queryPlanner", "executionStats", "allPlansExecution"} {
+				request := command
+				if mode != "aggregate" {
+					request = bson.D{{"explain", command}, {"verbosity", mode}}
+				}
+				err := collection.Database().RunCommand(ctx, request).Err()
+				if tc.code != 0 {
+					var cmdErr mongo.CommandError
+					require.ErrorAs(t, err, &cmdErr, "%s", mode)
+					require.Equal(t, tc.code, cmdErr.Code, "%s", mode)
+				} else {
+					require.NoError(t, err, "%s", mode)
+				}
+			}
+		})
+	}
+}
