@@ -2,7 +2,7 @@
 
 <!-- markdownlint-disable MD024 MD034 -->
 
-## Upcoming FerretDB release
+## [v1.128.0](https://github.com/wekan/FerretDB/releases/tag/v1.128.0) (2026-12-16)
 
 - Allow ordinary SQLite find cursors to span multiple batches within a
   session transaction. Continuations require the originating transaction,
