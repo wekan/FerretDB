@@ -101,6 +101,15 @@ func (b *Bounds) LeadingRange() (field string, lower, upper any, ok bool) {
 	if b.keys[0].Descending {
 		lower, upper = upper, lower
 	}
+	// Symbols and strings share both BSON comparison order and the
+	// serialized string representation. Normalize only the seek endpoints
+	// so the residual comparison still sees the original BSON types.
+	if symbol, ok := lower.(types.Symbol); ok {
+		lower = string(symbol)
+	}
+	if symbol, ok := upper.(types.Symbol); ok {
+		upper = string(symbol)
+	}
 	return b.keys[0].Field, lower, upper, true
 }
 

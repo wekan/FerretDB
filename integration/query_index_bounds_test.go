@@ -281,19 +281,19 @@ func TestNumericIndexRejectsAmbiguousArrayField(t *testing.T) {
 func TestFindIndexBoundsPhysicalRange(t *testing.T) {
 	t.Parallel()
 	if !setup.IsSQLite(t) && !setup.IsMySQL(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
-		t.Skip("physical range seeks require SQLite, MySQL, MariaDB, or MongoDB")
+		t.Skip("physical range seeks require SQLite, MySQL, MariaDB, PostgreSQL, or MongoDB")
 	}
 	ctx, coll := setup.Setup(t)
 	objectID := func(n byte) primitive.ObjectID { return primitive.ObjectID{11: n} }
 	negativeTime := func(milliseconds int64) time.Time { return time.UnixMilli(-milliseconds) }
 	ts := func(n uint32) primitive.Timestamp { return primitive.Timestamp{T: 10, I: n} }
 	_, err := coll.InsertMany(ctx, []any{
-		bson.M{"_id": 1, "a": objectID(2), "o": bson.M{"x": objectID(2)}, "b": false, "d": negativeTime(110), "e": negativeTime(110), "t": ts(1), "s": "tenant-", "q": "key\"a", "text": "alpha"},
-		bson.M{"_id": 2, "a": objectID(3), "o": bson.A{bson.M{"x": objectID(3)}}, "b": true, "d": negativeTime(120), "e": time.UnixMilli(1), "t": ts(2), "s": "tenant-\nvalue", "q": "key\"b", "text": "beta"},
-		bson.M{"_id": 3, "a": objectID(4), "o": bson.A{bson.M{"x": objectID(4)}}, "d": negativeTime(130), "e": time.UnixMilli(23), "t": ts(3), "s": "tenant-<tag>", "q": "key\"z", "text": "zulu"},
-		bson.M{"_id": 4, "a": objectID(2).Hex(), "b": bson.A{true, false}, "s": "tenant-z", "q": "key\\b", "text": false},
-		bson.M{"_id": 5, "a": bson.A{objectID(1), objectID(3)}, "o": bson.M{"x": bson.A{objectID(1), objectID(3)}}, "s": bson.A{"other", "tenant-\\key"}, "q": bson.A{"key\"z", "key\"b"}, "text": bson.A{"omega", "beta"}},
-		bson.M{"_id": 6, "s": "tenant-ä", "q": "key", "text": "\nnot"},
+		bson.M{"_id": 1, "sym": primitive.Symbol("key-a"), "a": objectID(2), "o": bson.M{"x": objectID(2)}, "b": false, "d": negativeTime(110), "e": negativeTime(110), "t": ts(1), "s": "tenant-", "q": "key\"a", "text": "alpha"},
+		bson.M{"_id": 2, "sym": "key-b", "a": objectID(3), "o": bson.A{bson.M{"x": objectID(3)}}, "b": true, "d": negativeTime(120), "e": time.UnixMilli(1), "t": ts(2), "s": "tenant-\nvalue", "q": "key\"b", "text": "beta"},
+		bson.M{"_id": 3, "sym": primitive.Symbol("key-c"), "a": objectID(4), "o": bson.A{bson.M{"x": objectID(4)}}, "d": negativeTime(130), "e": time.UnixMilli(23), "t": ts(3), "s": "tenant-<tag>", "q": "key\"z", "text": "zulu"},
+		bson.M{"_id": 4, "sym": false, "a": objectID(2).Hex(), "b": bson.A{true, false}, "s": "tenant-z", "q": "key\\b", "text": false},
+		bson.M{"_id": 5, "sym": bson.A{primitive.Symbol("key-bb"), "outside"}, "a": bson.A{objectID(1), objectID(3)}, "o": bson.M{"x": bson.A{objectID(1), objectID(3)}}, "s": bson.A{"other", "tenant-\\key"}, "q": bson.A{"key\"z", "key\"b"}, "text": bson.A{"omega", "beta"}},
+		bson.M{"_id": 6, "sym": "key-z", "s": "tenant-ä", "q": "key", "text": "\nnot"},
 	})
 	require.NoError(t, err)
 	for _, tc := range []struct {
@@ -311,6 +311,9 @@ func TestFindIndexBoundsPhysicalRange(t *testing.T) {
 		{"s", 1, "tenant-", "tenant-z", []int{1, 2, 3, 5}},
 		{"s", 1, "tenant-\x00", "tenant-z", []int{2, 3, 5}},
 		{"q", 1, "key\"a", "key\"z", []int{1, 2, 5}},
+		{"sym", 1, primitive.Symbol("key-a"), "key-c", []int{1, 2, 5}},
+		{"sym", -1, primitive.Symbol("key-c"), "key-a", []int{2, 3, 5}},
+		{"sym", 1, primitive.Symbol("key-b"), primitive.Symbol("key-z"), []int{2, 3, 5}},
 		{"text", 1, "alpha", "omega", []int{1, 2, 5}},
 	} {
 		t.Run(tc.field, func(t *testing.T) {
@@ -360,7 +363,7 @@ func TestFindIndexBoundsPhysicalRange(t *testing.T) {
 					{Key: "verbosity", Value: "executionStats"}}).Decode(&explain)
 				require.NoError(t, err)
 				switch tc.field {
-				case "b", "d", "e", "t":
+				case "b", "d", "e", "t", "sym":
 					require.Less(t, explain.Stats.Candidates, int64(6))
 				}
 

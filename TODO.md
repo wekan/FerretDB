@@ -11,8 +11,9 @@ newest push, and the platforms each test image publishes from its registry.
 
 - **BSON compatibility:** verify legacy BSON storage on remote shared SQL engines.
   SQLite, PostgreSQL, MySQL, MariaDB, Turso, and DuckDB are covered.
-  Verify Symbol indexing and conversions beyond the covered Boolean,
-  string, case, substring, comparison, length and concatenation cases. Preserve embedded NUL characters in PostgreSQL BSON strings and
+  Verify Symbol indexing on shared SQL engines and conversions beyond
+  the covered Boolean, string, case, substring, comparison, length and
+  concatenation cases. Preserve embedded NUL characters in PostgreSQL BSON strings and
   composite values stored in JSONB. Verify legacy BSON undefined
   behavior beyond the covered string, regex, timestamp, BSON size, object merge,
   `$binarySize`, `$objectToArray`, `$allElementsTrue`, `$anyElementTrue`,
@@ -67,7 +68,7 @@ newest push, and the platforms each test image publishes from its registry.
   matching key when no sort is supplied. Large sorts spill to disk. SQLite,
   MySQL, and MariaDB can seek when both leading endpoints are strings,
   ObjectIDs, Booleans, dates, or timestamps of the same type. Shared plain
-  string prefixes narrow the candidate range. Extend range seeks to
+  string prefixes narrow the candidate range. Symbols share string bounds. Extend range seeks to
   other key types and backends. Extend numeric path validation, bounds, and
   hints to other backends and index types. SQLite supports ordinary sparse B-trees,
   including unique keys, explicit hints, and automatic selection for supported

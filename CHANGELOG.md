@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Use string range predicates for BSON Symbol bounds on hinted B-tree
+  indexes in SQLite, native PostgreSQL, MySQL and MariaDB. Either endpoint
+  can be a Symbol, including in descending scans and multikey queries.
+
 - Support BSON Symbols and Decimal128 values in case conversion,
   case-insensitive comparison and substring expressions. Stop `$concat`
   at the first null, missing or undefined operand. Match MongoDB type
