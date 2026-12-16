@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Treat empty arrays and BSON undefined as equal compound-sort keys so
+  later sort fields break ties as in MongoDB.
+
 - Use the same B-tree index key for BSON undefined and empty arrays in
   explicit bounds and sparse unique constraints.
 

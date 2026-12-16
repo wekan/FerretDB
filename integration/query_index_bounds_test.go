@@ -458,3 +458,44 @@ func TestSparseUniqueIndexUndefined(t *testing.T) {
 	_, err = coll.InsertOne(ctx, bson.D{{"_id", 3}, {"a", nil}})
 	require.NoError(t, err)
 }
+
+func TestSortUndefinedAndEmptyArray(t *testing.T) {
+	t.Parallel()
+	ctx, coll := setup.Setup(t)
+	_, err := coll.InsertMany(ctx, []any{
+		bson.D{{"_id", 1}, {"a", bson.A{}}},
+		bson.D{{"_id", 2}, {"a", primitive.Undefined{}}},
+		bson.D{{"_id", 3}, {"a", nil}},
+	})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name      string
+		direction int
+		ids       []int32
+	}{
+		{"Ascending", 1, []int32{2, 1, 3}},
+		{"Descending", -1, []int32{3, 2, 1}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pattern := bson.D{{"a", tc.direction}, {"_id", -1}}
+			check := func(cursor *mongo.Cursor, err error) {
+				t.Helper()
+				require.NoError(t, err)
+				var rows []bson.D
+				require.NoError(t, cursor.All(ctx, &rows))
+				var ids []int32
+				for _, row := range rows {
+					require.Len(t, row, 1)
+					ids = append(ids, row[0].Value.(int32))
+				}
+				require.Equal(t, tc.ids, ids)
+			}
+			check(coll.Find(ctx, bson.D{}, options.Find().SetSort(pattern).SetProjection(bson.D{{"_id", 1}})))
+			check(coll.Aggregate(ctx, bson.A{
+				bson.D{{"$sort", pattern}},
+				bson.D{{"$project", bson.D{{"_id", 1}}}},
+			}))
+		})
+	}
+}

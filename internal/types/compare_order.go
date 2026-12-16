@@ -161,21 +161,18 @@ func SelectSortKey(value any, order SortType) any {
 }
 
 // CompareSortKeys compares extracted sort keys without expanding arrays again.
-// A nil key represents the ordering of an empty array; a missing field is BSON null.
+// A nil key denotes an empty array, which sorts like BSON undefined.
+// Missing fields are represented by BSON null.
 func CompareSortKeys(a, b any, order SortType) CompareResult {
-	var result CompareResult
-	switch {
-	case a == nil && b == nil:
-		return Equal
-	case a == nil:
-		result = Less
-	case b == nil:
-		result = Greater
-	default:
-		result = compareTypeOrder(a, b)
-		if result == Equal {
-			result = Compare(a, b)
-		}
+	if a == nil {
+		a = UndefinedType{}
+	}
+	if b == nil {
+		b = UndefinedType{}
+	}
+	result := compareTypeOrder(a, b)
+	if result == Equal {
+		result = Compare(a, b)
 	}
 	if order == Descending {
 		return compareInvert(result)
