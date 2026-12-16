@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Reject parallel arrays and ambiguous numeric array fields on ordinary
+  indexes in the shared SQL backends. Validate existing documents during
+  backfill and validate new keys during inserts and updates.
+
 - Reject parallel arrays and ambiguous numeric array fields when creating or
   writing ordinary MySQL and MariaDB B-tree indexes. Serialize index publication
   with document writes so new definitions are validated before they take effect.

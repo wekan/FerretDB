@@ -21,6 +21,7 @@ import (
 	"strings"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/backends/indexbounds"
 	"github.com/FerretDB/FerretDB/internal/handler/commonpath"
 	"github.com/FerretDB/FerretDB/internal/types"
 )
@@ -142,12 +143,17 @@ func (c *collection) removeEqualityKeys(ctx context.Context, tx *sql.Tx, id int6
 }
 
 type documentIndexes struct {
-	unique   []uniqueIndex
-	equality []equalityIndex
+	unique     []uniqueIndex
+	equality   []equalityIndex
+	validation [][][]string
+}
+
+func (i documentIndexes) hasKeys() bool {
+	return len(i.unique) != 0 || len(i.equality) != 0
 }
 
 func (i documentIndexes) empty() bool {
-	return len(i.unique) == 0 && len(i.equality) == 0
+	return !i.hasKeys() && len(i.validation) == 0
 }
 
 func (c *collection) loadDocumentIndexes(ctx context.Context, tx *sql.Tx, id int64) (documentIndexes, error) {
@@ -168,6 +174,10 @@ func (c *collection) loadDocumentIndexes(ctx context.Context, tx *sql.Tx, id int
 		if err != nil {
 			return result, err
 		}
+		if paths := indexbounds.ValidationPaths(index); len(paths) != 0 {
+			result.validation = append(result.validation, paths)
+		}
+
 		if hashed, ok := hashedEqualityIndex(key, index); ok {
 			result.equality = append(result.equality, hashed)
 		} else if len(field) != 0 {
@@ -185,6 +195,11 @@ func (c *collection) loadDocumentIndexes(ctx context.Context, tx *sql.Tx, id int
 }
 
 func (c *collection) putDocumentIndexKeys(ctx context.Context, tx *sql.Tx, id int64, document []byte, doc *types.Document, indexes documentIndexes) error {
+	for _, paths := range indexes.validation {
+		if err := indexbounds.ValidateDocument(doc, paths); err != nil {
+			return err
+		}
+	}
 	if err := c.putUniqueKeys(ctx, tx, id, document, doc, indexes.unique); err != nil {
 		return err
 	}

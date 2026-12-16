@@ -308,13 +308,13 @@ func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllPa
 			if n == 0 {
 				continue
 			}
-			if !indexes.empty() {
+			if indexes.hasKeys() {
 				if err := c.removeDocumentIndexKeys(ctx, tx, id, key); err != nil {
 					return err
 				}
-				if err := c.putDocumentIndexKeys(ctx, tx, id, key, doc, indexes); err != nil {
-					return duplicateDocumentError(err)
-				}
+			}
+			if err := c.putDocumentIndexKeys(ctx, tx, id, key, doc, indexes); err != nil {
+				return duplicateDocumentError(err)
 			}
 			result.Updated += n
 		}

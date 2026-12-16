@@ -57,7 +57,7 @@ newest push, and the platforms each test image publishes from its registry.
   other key types and backends. Extend numeric path validation, bounds, and
   hints to other backends and index types, including sparse B-trees once the sparse
   option is stored. Extend compound parallel-array validation beyond ordinary
-  SQLite, PostgreSQL, MySQL, and MariaDB indexes. Natural record order is verified on MySQL 8.4 and MariaDB
+  SQLite, PostgreSQL, MySQL, MariaDB, and shared SQL indexes. Natural record order is verified on MySQL 8.4 and MariaDB
   12.3. Verify other MySQL-compatible engines and extend natural order to
   backends without record-order support.
 

@@ -199,6 +199,9 @@ func testSchema(t *testing.T, dialect Dialect, environment string) {
 	require.Empty(t, databases)
 
 	testDocuments(t, ctx, &collection{db: db, dialect: dialect, database: database, name: "documents"})
+	t.Run("CompoundIndexValidation", func(t *testing.T) {
+		testCompoundIndexValidation(t, ctx, &collection{db: db, dialect: dialect, database: database, name: "compound_arrays"})
+	})
 	t.Run("SearchIndexCatalogDrop", func(t *testing.T) {
 		testSearchIndexCatalogDrop(t, ctx, &backend{db: db, dialect: dialect}, database)
 	})
@@ -569,4 +572,49 @@ func testSearchIndexCatalogDrop(t *testing.T, ctx context.Context, b *backend, d
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	require.Equal(t, unrelated, must.NotFail(rows[0].Get("owner")))
+}
+
+func testCompoundIndexValidation(t *testing.T, ctx context.Context, c *collection) {
+	t.Helper()
+	array := func(v ...any) *types.Array { return must.NotFail(types.NewArray(v...)) }
+	object := func(v ...any) *types.Document { return must.NotFail(types.NewDocument(v...)) }
+	valid := object("_id", int32(1), "items", array(object("a", array(int32(1)), "b", int32(2))))
+	invalid := object("_id", int32(2), "items", array(object("a", array(int32(1)), "b", array(int32(2)))))
+	index := backends.IndexInfo{Name: "compound", Key: []backends.IndexKeyPair{{Field: "items.a"}, {Field: "items.b"}}}
+
+	_, err := c.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{invalid}})
+	require.NoError(t, err)
+	_, err = c.CreateIndexes(ctx, &backends.CreateIndexesParams{Indexes: []backends.IndexInfo{index}})
+	var commandErr *handlererrors.CommandError
+	require.ErrorAs(t, err, &commandErr)
+	require.Equal(t, handlererrors.ErrCannotIndexParallelArrays, commandErr.Code())
+	definitions, err := c.ListIndexes(ctx, nil)
+	require.NoError(t, err)
+	require.Len(t, definitions.Indexes, 1, "failed backfill must roll back the index definition")
+
+	_, err = c.DeleteAll(ctx, &backends.DeleteAllParams{IDs: []any{int32(2)}})
+	require.NoError(t, err)
+	_, err = c.CreateIndexes(ctx, &backends.CreateIndexesParams{Indexes: []backends.IndexInfo{index}})
+	require.NoError(t, err)
+
+	_, err = c.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{valid, invalid}})
+	require.ErrorAs(t, err, &commandErr)
+	require.Equal(t, handlererrors.ErrCannotIndexParallelArrays, commandErr.Code())
+	count, err := c.CountAll(ctx, nil)
+	require.NoError(t, err)
+	require.Zero(t, count.Count, "invalid batch must roll back the valid document")
+
+	_, err = c.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{valid}})
+	require.NoError(t, err)
+	replacement := object("_id", int32(1), "items", must.NotFail(invalid.Get("items")))
+	_, err = c.UpdateAll(ctx, &backends.UpdateAllParams{Docs: []*types.Document{replacement}})
+	require.ErrorAs(t, err, &commandErr)
+	require.Equal(t, handlererrors.ErrCannotIndexParallelArrays, commandErr.Code())
+
+	res, err := c.Query(ctx, &backends.QueryParams{})
+	require.NoError(t, err)
+	docs, err := iterator.ConsumeValues(res.Iter)
+	require.NoError(t, err)
+	require.Len(t, docs, 1)
+	require.Equal(t, types.Equal, types.CompareForAggregation(valid, docs[0]))
 }

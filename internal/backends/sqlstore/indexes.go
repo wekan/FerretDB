@@ -26,6 +26,7 @@ import (
 	"strings"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/backends/indexbounds"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/sjson"
 )
@@ -159,6 +160,9 @@ func (c *collection) CreateIndexes(ctx context.Context, params *backends.CreateI
 					return err
 				}
 				indexes.unique = []uniqueIndex{unique}
+			}
+			if paths := indexbounds.ValidationPaths(index); len(paths) != 0 {
+				indexes.validation = [][][]string{paths}
 			}
 			if indexes.empty() {
 				continue
