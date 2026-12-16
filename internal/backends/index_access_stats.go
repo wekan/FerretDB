@@ -23,6 +23,19 @@ import (
 // ErrIndexAccessStatsUnavailable indicates that a backend cannot measure index usage.
 var ErrIndexAccessStatsUnavailable = errors.New("index usage counters are unavailable")
 
+type untrackedIndexAccessKey struct{}
+
+// WithoutIndexAccessTracking marks internal reads that should preserve query plans
+// without incrementing index access counters.
+func WithoutIndexAccessTracking(ctx context.Context) context.Context {
+	return context.WithValue(ctx, untrackedIndexAccessKey{}, true)
+}
+
+// IndexAccessTracking reports whether reads should increment index access counters.
+func IndexAccessTracking(ctx context.Context) bool {
+	return ctx.Value(untrackedIndexAccessKey{}) == nil
+}
+
 // IndexAccessStats associates an index specification with its native access count.
 type IndexAccessStats struct {
 	Index IndexInfo

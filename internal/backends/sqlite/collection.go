@@ -74,7 +74,10 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 		}, nil
 	}
 
-	tracker := c.r.IndexUsageTracker(meta.Settings.UUID)
+	var tracker func([]string)
+	if backends.IndexAccessTracking(ctx) {
+		tracker = c.r.IndexUsageTracker(meta.Settings.UUID)
+	}
 
 	distinctPushdown := params.DistinctField != "" && len(params.DecodeFields) != 0 &&
 		!params.OnlyRecordIDs && !meta.HasRecordIDs()

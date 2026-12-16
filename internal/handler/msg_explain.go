@@ -53,7 +53,7 @@ func (h *Handler) MsgExplain(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 	}
 
 	return runExplainWithTimeout(connCtx, params.MaxTimeMS, func(ctx context.Context) (*wire.OpMsg, error) {
-		return h.explainCommand(ctx, document.Command(), params)
+		return h.explainCommand(backends.WithoutIndexAccessTracking(ctx), document.Command(), params)
 	})
 }
 

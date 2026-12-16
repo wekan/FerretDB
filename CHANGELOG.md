@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Exclude SQLite explain and TTL cleanup reads from `$indexStats` counters.
+  Explain still reports the indexes used by its plan.
+
 - Collect SQLite index usage from collection registration, so the first
   `$indexStats` request includes earlier indexed document queries. Newly created
   indexes start with their own counters.

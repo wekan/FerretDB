@@ -594,7 +594,7 @@ func (h *Handler) cleanupTTLCollection(ctx context.Context, coll backends.Collec
 		return 0, lazyerrors.Error(err)
 	}
 
-	res, err := coll.Query(ctx, &backends.QueryParams{})
+	res, err := coll.Query(backends.WithoutIndexAccessTracking(ctx), &backends.QueryParams{})
 	if err != nil {
 		return 0, lazyerrors.Error(err)
 	}

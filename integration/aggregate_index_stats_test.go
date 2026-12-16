@@ -141,6 +141,40 @@ func TestAggregateIndexStats(t *testing.T) {
 		require.Equal(t, after[0].Accesses.Ops, scan[0].Accesses.Ops)
 	}
 
+	if setup.IsSQLite(t) || setup.IsMongoDB(t) {
+		before, err := list()
+		require.NoError(t, err)
+		filter := bson.M{"value": "v500"}
+		for _, verbosity := range []string{"queryPlanner", "executionStats", "allPlansExecution"} {
+			command := bson.D{
+				{Key: "explain", Value: bson.D{
+					{Key: "find", Value: collection.Name()},
+					{Key: "filter", Value: filter},
+					{Key: "hint", Value: "value_index"},
+				}},
+				{Key: "verbosity", Value: verbosity},
+			}
+			require.NoError(t, collection.Database().RunCommand(ctx, command).Err())
+		}
+		counted, err := collection.CountDocuments(ctx, bson.M{})
+		require.NoError(t, err)
+		require.EqualValues(t, len(docs), counted)
+		counted, err = collection.EstimatedDocumentCount(ctx)
+		require.NoError(t, err)
+		require.EqualValues(t, len(docs), counted)
+
+		after, err := list()
+		require.NoError(t, err)
+		require.Equal(t, before[0].Accesses.Ops, after[0].Accesses.Ops)
+
+		counted, err = collection.CountDocuments(ctx, filter, options.Count().SetHint("value_index"))
+		require.NoError(t, err)
+		require.EqualValues(t, 1, counted)
+		after, err = list()
+		require.NoError(t, err)
+		require.Equal(t, before[0].Accesses.Ops+1, after[0].Accesses.Ops)
+	}
+
 	_, err = collection.Indexes().DropOne(ctx, "value_index")
 	require.NoError(t, err)
 	result, err := list()
