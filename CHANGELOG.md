@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Evaluate field-level `$not` around non-positional dotted null comparisons
+  across the whole path, including conjunctions spanning multiple array branches.
+
 - Match missing document branches in non-positional dotted null comparisons.
   Empty intermediate arrays contribute no match, and dotted `$ne: null`
   queries can still find documents with those arrays.

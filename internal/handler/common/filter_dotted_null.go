@@ -66,27 +66,56 @@ func filterDottedNullComparison(ctx context.Context, doc *types.Document, path t
 		}
 	}
 
+	// A negated expression applies to the whole path. For example, two
+	// operators in $not can be satisfied by two different array branches.
+	if negated, err := nulls.Get("$not"); err == nil {
+		matched, err := filterDocumentPair(ctx, doc, path.String(), negated)
+		if matched || err != nil {
+			return false, true, err
+		}
+		nulls.Remove("$not")
+	}
+
+	if nulls.Len() != 0 {
+		matched, err := filterDottedNullBranches(doc, path, nulls)
+		if err != nil || !matched {
+			return matched, true, err
+		}
+	}
+	if residual == nil {
+		return true, true, nil
+	}
+	matched, err := filterDocumentPair(ctx, doc, path.String(), residual)
+	return matched, true, err
+}
+
+func filterDottedNullBranches(doc *types.Document, path types.Path, nulls *types.Document) (bool, error) {
 	values, err := commonpath.FindValues(doc, path, &commonpath.FindValuesOpts{
 		FindArrayDocuments:   true,
 		IncludeMissingAsNull: true,
 	})
 	if err != nil {
-		return false, true, err
+		return false, err
 	}
 	docs := make([]*types.Document, len(values))
 	for i, value := range values {
 		docs[i] = must.NotFail(types.NewDocument(path.Suffix(), value))
 	}
-	matched, err := filterQuantified(docs, path.String(), path.Suffix(), nulls)
-	if err != nil || !matched || residual == nil {
-		return matched, true, err
-	}
-	matched, err = filterDocumentPair(ctx, doc, path.String(), residual)
-	return matched, true, err
+	return filterQuantified(docs, path.String(), path.Suffix(), nulls)
 }
 
 func comparesDottedNull(operator string, operand any) bool {
 	switch operator {
+	case "$not":
+		expr, ok := operand.(*types.Document)
+		if !ok || !operators.IsOperator(expr) {
+			return false
+		}
+		for _, nested := range expr.Keys() {
+			if comparesDottedNull(nested, must.NotFail(expr.Get(nested))) {
+				return true
+			}
+		}
 	case "$eq", "$ne", "$gte", "$lte":
 		_, null := operand.(types.NullType)
 		return null

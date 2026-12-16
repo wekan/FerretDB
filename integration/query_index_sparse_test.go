@@ -383,6 +383,10 @@ func TestFindSparseIndexDottedNull(t *testing.T) {
 		{"in", bson.M{"$in": bson.A{nil, "match"}}, []int32{1, 2, 3, 4, 8}},
 		{"ne", bson.M{"$ne": nil}, []int32{5, 6, 7}},
 		{"nin", bson.M{"$nin": bson.A{nil, "match"}}, []int32{5, 6, 7}},
+		{"not equal", bson.M{"$not": bson.M{"$eq": nil}}, []int32{5, 6, 7}},
+		{"not in", bson.M{"$not": bson.M{"$in": bson.A{nil, "match"}}}, []int32{5, 6, 7}},
+		{"double negation", bson.M{"$not": bson.M{"$not": bson.M{"$eq": nil}}}, []int32{1, 2, 3, 4, 8}},
+		{"not a conjunction across branches", bson.M{"$not": bson.M{"$eq": nil, "$gte": "match"}}, []int32{1, 3, 4, 5, 6, 7, 8}},
 		{"exists and equality", bson.M{"$exists": true, "$eq": nil}, []int32{2, 4}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
