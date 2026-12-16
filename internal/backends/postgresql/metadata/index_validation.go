@@ -16,57 +16,15 @@ package metadata
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
-	"strings"
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/backends/indexbounds"
-	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/sjson"
 	"github.com/FerretDB/FerretDB/internal/types"
 )
-
-func indexValidationPaths(index IndexInfo) [][]string {
-	if index.PartialFilterExpression != nil || len(index.Key) == 0 {
-		return nil
-	}
-	paths := make([][]string, len(index.Key))
-	check := len(paths) > 1
-	for i, key := range index.Key {
-		if key.Hashed || key.Plane2D || key.Sphere2D {
-			return nil
-		}
-		paths[i] = strings.Split(key.Field, ".")
-		if !check {
-			for _, part := range paths[i][1:] {
-				if _, ok := backends.NumericIndexPosition(part); ok {
-					check = true
-					break
-				}
-			}
-		}
-	}
-	if !check {
-		return nil
-	}
-	return paths
-}
-
-func validateIndexDocument(doc *types.Document, paths [][]string) error {
-	err := indexbounds.ValidateCompoundPaths(doc, paths)
-	switch {
-	case errors.Is(err, backends.ErrParallelIndexArrays):
-		return handlererrors.NewCommandErrorMsg(handlererrors.ErrCannotIndexParallelArrays, err.Error())
-	case errors.Is(err, backends.ErrIndexBoundsAmbiguousPath):
-		return handlererrors.NewCommandErrorMsg(16746, err.Error())
-	default:
-		return err
-	}
-}
 
 // ValidateWriteIndexKeys pins the table before reading the current indexes.
 // CREATE INDEX validates with a conflicting table lock, so the two checks
@@ -81,12 +39,12 @@ func ValidateWriteIndexKeys(ctx context.Context, tx pgx.Tx, dbName string, colle
 		return err
 	}
 	for _, index := range current.Indexes {
-		paths := indexValidationPaths(index)
+		paths := indexbounds.ValidationPaths(index.BackendInfo())
 		if len(paths) == 0 {
 			continue
 		}
 		for _, doc := range docs {
-			if err := validateIndexDocument(doc, paths); err != nil {
+			if err := indexbounds.ValidateDocument(doc, paths); err != nil {
 				return err
 			}
 		}
@@ -101,7 +59,7 @@ func validateExistingIndexKeys(ctx context.Context, tx pgx.Tx, dbName string, c 
 		if slices.ContainsFunc(c.Indexes, func(existing IndexInfo) bool { return index.Name == existing.Name }) {
 			continue
 		}
-		paths := indexValidationPaths(index)
+		paths := indexbounds.ValidationPaths(index.BackendInfo())
 		if len(paths) == 0 {
 			continue
 		}
@@ -132,7 +90,7 @@ func validateExistingIndexKeys(ctx context.Context, tx pgx.Tx, dbName string, c 
 			return err
 		}
 		for _, paths := range checks {
-			if err := validateIndexDocument(doc, paths); err != nil {
+			if err := indexbounds.ValidateDocument(doc, paths); err != nil {
 				return err
 			}
 		}

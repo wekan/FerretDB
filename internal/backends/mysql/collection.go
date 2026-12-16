@@ -316,6 +316,9 @@ func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllPa
 		if err != nil {
 			return err
 		}
+		if err := metadata.ValidateWriteIndexKeys(current.Indexes, params.Docs); err != nil {
+			return err
+		}
 		hashed := current.HashedIndexes()
 
 		const batchSize = 100
@@ -378,6 +381,9 @@ func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllPa
 	err = p.InTransaction(ctx, func(tx *fsql.Tx) error {
 		current, err := metadata.LockCollectionIndexes(ctx, tx, c.dbName, meta.TableName, false)
 		if err != nil {
+			return err
+		}
+		if err := metadata.ValidateWriteIndexKeys(current.Indexes, params.Docs); err != nil {
 			return err
 		}
 		hashed := current.HashedIndexes()

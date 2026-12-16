@@ -82,7 +82,7 @@ func HashIndexKeys(doc *types.Document, indexes []IndexInfo) ([]any, error) {
 }
 
 // LockCollectionIndexes synchronizes writes with publishing or removing
-// hashed index definitions. Shared locks allow concurrent document writes.
+// index definitions. Shared locks allow concurrent document writes.
 func LockCollectionIndexes(ctx context.Context, tx *fsql.Tx, db, table string, exclusive bool) (*Collection, error) {
 	arg, err := sjson.MarshalSingleValue(table)
 	if err != nil {

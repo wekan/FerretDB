@@ -941,6 +941,7 @@ func (r *Registry) CollectionRename(ctx context.Context, dbName, oldCollectionNa
 		if err != nil {
 			return err
 		}
+		current.RecordOrderColumn = c.RecordOrderColumn
 		c = current
 		if target != nil {
 			current, err = LockCollectionIndexes(ctx, tx, dbName, target.TableName, true)
@@ -1027,11 +1028,10 @@ func (r *Registry) indexesCreate(ctx context.Context, p *fsql.DB, dbName, collec
 		}
 	}
 
-	created := make([]string, 0, len(indexes))
 	var createdIndexes, hashedIndexes []IndexInfo
 	var published bool
 	defer func() {
-		if published || len(hashedIndexes) == 0 {
+		if published || len(createdIndexes) == 0 {
 			return
 		}
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
@@ -1252,11 +1252,9 @@ func (r *Registry) indexesCreate(ctx context.Context, p *fsql.DB, dbName, collec
 		}
 
 		if _, err = p.ExecContext(ctx, q); err != nil {
-			_ = r.indexesDrop(ctx, p, dbName, collectionName, created)
 			return lazyerrors.Error(err)
 		}
 
-		created = append(created, index.Name)
 		createdIndexes = append(createdIndexes, index)
 		if index.hashed() {
 			hashedIndexes = append(hashedIndexes, index)
@@ -1266,55 +1264,38 @@ func (r *Registry) indexesCreate(ctx context.Context, p *fsql.DB, dbName, collec
 		allMySQLIndexes[index.Index] = collectionName
 	}
 
-	if len(hashedIndexes) != 0 {
-		var updated *Collection
-		err := p.InTransaction(ctx, func(tx *fsql.Tx) error {
-			var err error
-			updated, err = LockCollectionIndexes(ctx, tx, dbName, c.TableName, true)
-			if err != nil {
-				return err
-			}
-			if err := backfillHashedIndexes(ctx, tx, dbName, c.TableName, hashedIndexes); err != nil {
-				return err
-			}
-			updated.Indexes = append(updated.Indexes, createdIndexes...)
-			return storeCollectionIndexes(ctx, tx, dbName, updated)
-		})
-		if err != nil {
-			return err
-		}
-		published = true
-
-		r.colls[dbName][collectionName] = updated
-		r.ensureMultikey(ctx, p, dbName, c.TableName, updated.Indexes)
+	if len(createdIndexes) == 0 {
 		return nil
 	}
 
-	b, err := sjson.Marshal(c.marshal())
+	var updated *Collection
+	err = p.InTransaction(ctx, func(tx *fsql.Tx) error {
+		var err error
+		updated, err = LockCollectionIndexes(ctx, tx, dbName, c.TableName, true)
+		if err != nil {
+			return err
+		}
+		if updated.Name != collectionName {
+			return backends.NewError(backends.ErrorCodeCollectionDoesNotExist, nil)
+		}
+		if err := validateExistingIndexKeys(ctx, tx, dbName, c.TableName, createdIndexes); err != nil {
+			return err
+		}
+		if len(hashedIndexes) != 0 {
+			if err := backfillHashedIndexes(ctx, tx, dbName, c.TableName, hashedIndexes); err != nil {
+				return err
+			}
+		}
+		updated.Indexes = append(updated.Indexes, createdIndexes...)
+		return storeCollectionIndexes(ctx, tx, dbName, updated)
+	})
 	if err != nil {
-		return lazyerrors.Error(err)
+		return err
 	}
-
-	arg, err := sjson.MarshalSingleValue(collectionName)
-	if err != nil {
-		return lazyerrors.Error(err)
-	}
-
-	q := fmt.Sprintf(
-		`UPDATE %s.%s SET %s = ? WHERE %s = ?`,
-		dbName, metadataTableName,
-		DefaultColumn,
-		IDIndexColumn,
-	)
-
-	if _, err := p.ExecContext(ctx, q, string(b), string(arg)); err != nil {
-		return lazyerrors.Error(err)
-	}
-
-	r.colls[dbName][collectionName] = c
-
-	r.ensureMultikey(ctx, p, dbName, c.TableName, c.Indexes)
-
+	published = true
+	updated.RecordOrderColumn = c.RecordOrderColumn
+	r.colls[dbName][collectionName] = updated
+	r.ensureMultikey(ctx, p, dbName, c.TableName, updated.Indexes)
 	return nil
 }
 
@@ -1382,63 +1363,37 @@ func (r *Registry) indexesDrop(ctx context.Context, p *fsql.DB, dbName, collecti
 		c.Indexes = slices.Delete(c.Indexes, i, i+1)
 	}
 
-	if len(droppedHashed) != 0 {
-		var updated *Collection
-		err := p.InTransaction(ctx, func(tx *fsql.Tx) error {
-			var err error
-			updated, err = LockCollectionIndexes(ctx, tx, dbName, c.TableName, true)
-			if err != nil {
-				return err
-			}
-			updated.Indexes = slices.DeleteFunc(updated.Indexes, func(index IndexInfo) bool {
-				return slices.Contains(indexNames, index.Name)
-			})
-			return storeCollectionIndexes(ctx, tx, dbName, updated)
-		})
+	if len(dropped) == 0 && len(droppedHashed) == 0 {
+		return nil
+	}
+
+	removed := append(slices.Clone(dropped), droppedHashed...)
+	var updated *Collection
+	err := p.InTransaction(ctx, func(tx *fsql.Tx) error {
+		var err error
+		updated, err = LockCollectionIndexes(ctx, tx, dbName, c.TableName, true)
 		if err != nil {
 			return err
 		}
-		r.colls[dbName][collectionName] = updated
-		for _, index := range droppedHashed {
-			if err := dropHashedIndex(ctx, p, dbName, c.TableName, index); err != nil {
-				return err
-			}
+		if updated.Name != collectionName {
+			return backends.NewError(backends.ErrorCodeCollectionDoesNotExist, nil)
 		}
-		return r.dropMultikey(ctx, p, dbName, c.TableName, dropped, updated.Indexes)
-	}
-
-	if err := r.dropMultikey(ctx, p, dbName, c.TableName, dropped, c.Indexes); err != nil {
-		return lazyerrors.Error(err)
-	}
-
-	b, err := sjson.Marshal(c.marshal())
+		updated.Indexes = slices.DeleteFunc(updated.Indexes, func(index IndexInfo) bool {
+			return slices.ContainsFunc(removed, func(old IndexInfo) bool { return index.Index == old.Index })
+		})
+		return storeCollectionIndexes(ctx, tx, dbName, updated)
+	})
 	if err != nil {
-		return lazyerrors.Error(err)
+		return err
 	}
-
-	arg, err := sjson.MarshalSingleValue(collectionName)
-	if err != nil {
-		// `lazyerrors.Error(nil)` reported success as a failure and lost the reason.
-		return lazyerrors.Error(err)
+	updated.RecordOrderColumn = c.RecordOrderColumn
+	r.colls[dbName][collectionName] = updated
+	for _, index := range droppedHashed {
+		if err := dropHashedIndex(ctx, p, dbName, c.TableName, index); err != nil {
+			return err
+		}
 	}
-
-	// The generated VARCHAR column, like the other two metadata updates: it holds
-	// the same sjson text that is bound here, and comparing it needs no JSON cast.
-	// Identifiers are quoted, because a database name reaches here from the client.
-	q := fmt.Sprintf(
-		`UPDATE %s.%s SET %s = ? WHERE %s = ?`,
-		QuoteIdent(dbName), QuoteIdent(metadataTableName),
-		DefaultColumn,
-		IDIndexColumn,
-	)
-
-	if _, err := p.ExecContext(ctx, q, string(b), arg); err != nil {
-		return lazyerrors.Error(err)
-	}
-
-	r.colls[dbName][collectionName] = c
-
-	return nil
+	return r.dropMultikey(ctx, p, dbName, c.TableName, dropped, updated.Indexes)
 }
 
 // Describe implements prometheus.Collector.

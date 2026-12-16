@@ -5,6 +5,10 @@
 ## Upcoming FerretDB release
 
 - Reject parallel arrays and ambiguous numeric array fields when creating or
+  writing ordinary MySQL and MariaDB B-tree indexes. Serialize index publication
+  with document writes so new definitions are validated before they take effect.
+
+- Reject parallel arrays and ambiguous numeric array fields when creating or
   writing ordinary PostgreSQL B-tree indexes. Serialize index creation with
   concurrent document writes.
 

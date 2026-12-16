@@ -226,7 +226,7 @@ func TestFindIndexBoundsNumericPaths(t *testing.T) {
 func TestNumericIndexRejectsAmbiguousArrayField(t *testing.T) {
 	t.Parallel()
 	if !setup.IsSQLite(t) && !setup.IsMySQL(t) && !setup.IsMongoDB(t) {
-		t.Skip("numeric B-tree index key validation requires SQLite, PostgreSQL, or MongoDB")
+		t.Skip("numeric B-tree index key validation requires SQLite, PostgreSQL, MySQL, MariaDB, or MongoDB")
 	}
 	ctx, coll := setup.Setup(t)
 	ambiguous := bson.A{bson.M{"score": 4}, bson.M{"0": bson.M{"score": 6}}}
@@ -356,8 +356,8 @@ func TestFindIndexBoundsPhysicalRange(t *testing.T) {
 
 func TestCompoundIndexRejectsParallelArrays(t *testing.T) {
 	t.Parallel()
-	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
-		t.Skip("compound key validation requires SQLite, PostgreSQL, or MongoDB")
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMySQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("compound key validation requires SQLite, PostgreSQL, MySQL, MariaDB, or MongoDB")
 	}
 	ctx, coll := setup.Setup(t)
 	keys := bson.D{{Key: "items.a", Value: 1}, {Key: "items.b", Value: 1}}

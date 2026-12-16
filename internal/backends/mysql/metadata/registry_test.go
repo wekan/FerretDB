@@ -21,12 +21,17 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/FerretDB/FerretDB/internal/clientconn/conninfo"
+	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
+	"github.com/FerretDB/FerretDB/internal/handler/sjson"
+	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/fsql"
+	"github.com/FerretDB/FerretDB/internal/util/must"
 	"github.com/FerretDB/FerretDB/internal/util/state"
 	"github.com/FerretDB/FerretDB/internal/util/testutil"
 	"github.com/FerretDB/FerretDB/internal/util/testutil/teststress"
@@ -639,4 +644,65 @@ func TestUpgradeNaturalRecordOrder(t *testing.T) {
 			}
 		}()
 	}
+}
+
+func TestCompoundIndexPublicationWaitsForWrite(t *testing.T) {
+	// Registry startup enumerates all databases on the test server.
+	baseURI := os.Getenv("TEST_MYSQL_URL")
+	if baseURI == "" {
+		t.Skip("requires a MySQL test server")
+	}
+	ctx := conninfo.Ctx(testutil.Ctx(t), conninfo.New())
+	uri := testutil.TestMySQLURI(t, ctx, baseURI)
+	provider, err := state.NewProvider("")
+	require.NoError(t, err)
+	r, err := NewRegistry(uri, testutil.Logger(t), provider)
+	require.NoError(t, err)
+	t.Cleanup(r.Close)
+	dbName := testutil.DirectoryName(t)
+	const name = "compound"
+	_, err = r.CollectionCreate(ctx, &CollectionCreateParams{DBName: dbName, Name: name})
+	require.NoError(t, err)
+	c, err := r.CollectionGet(ctx, dbName, name)
+	require.NoError(t, err)
+	p, err := r.getPool(ctx)
+	require.NoError(t, err)
+	tx, err := p.BeginTransaction(ctx)
+	require.NoError(t, err)
+	defer tx.Rollback()
+	locked, err := LockCollectionIndexes(ctx, tx, dbName, c.TableName, false)
+	require.NoError(t, err)
+	require.Len(t, locked.Indexes, 1)
+
+	result := make(chan error, 1)
+	go func() {
+		result <- r.IndexesCreate(ctx, dbName, name, []IndexInfo{{Name: "parallel", Key: []IndexKeyPair{{Field: "a"}, {Field: "b"}}}})
+	}()
+	physicalIndexExists := func() bool {
+		const q = "SELECT EXISTS(SELECT 1 FROM information_schema.statistics WHERE table_schema = ? AND table_name = ? AND column_name = ?)"
+		var exists bool
+		err := p.QueryRowContext(ctx, q, dbName, c.TableName, SafeColumnName("a")).Scan(&exists)
+		return err == nil && exists
+	}
+	require.Eventually(t, physicalIndexExists, 5*time.Second, 10*time.Millisecond, "physical DDL should finish while publication waits")
+	doc := must.NotFail(types.NewDocument("_id", int32(1), "a", must.NotFail(types.NewArray(int32(1))), "b", must.NotFail(types.NewArray(int32(2)))))
+	raw, err := sjson.Marshal(doc)
+	require.NoError(t, err)
+	q := fmt.Sprintf("INSERT INTO %s.%s (%s) VALUES (?)", QuoteIdent(dbName), QuoteIdent(c.TableName), DefaultColumn)
+	_, err = tx.ExecContext(ctx, q, string(raw))
+	require.NoError(t, err)
+	require.NoError(t, tx.Commit())
+	select {
+	case err = <-result:
+		var commandErr *handlererrors.CommandError
+		require.ErrorAs(t, err, &commandErr)
+		require.Equal(t, handlererrors.ErrCannotIndexParallelArrays, commandErr.Code())
+	case <-ctx.Done():
+		t.Fatal(context.Cause(ctx))
+	}
+	require.False(t, physicalIndexExists(), "failed publication must drop the physical index")
+	c, err = r.CollectionGet(ctx, dbName, name)
+	require.NoError(t, err)
+	require.Len(t, c.Indexes, 1)
+	require.Equal(t, RecordIDColumn, c.RecordOrderColumn)
 }
