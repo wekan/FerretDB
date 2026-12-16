@@ -1369,3 +1369,39 @@ func TestQueryTextIndexHints(t *testing.T) {
 		})
 	}
 }
+
+func TestQueryTextIndexConflicts(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMySQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires text index metadata")
+	}
+	ctx, collection := setup.Setup(t)
+	body := mongo.IndexModel{Keys: bson.D{{"body", "text"}}, Options: options.Index().SetName("body_text")}
+	title := mongo.IndexModel{Keys: bson.D{{"title", "text"}}, Options: options.Index().SetName("title_text")}
+	var commandErr mongo.CommandError
+	_, err := collection.Indexes().CreateMany(ctx, []mongo.IndexModel{body, title})
+	require.ErrorAs(t, err, &commandErr)
+	require.EqualValues(t, 85, commandErr.Code, "%v", err)
+
+	_, err = collection.Indexes().CreateOne(ctx, body)
+	require.NoError(t, err)
+	equivalent := body
+	equivalent.Options = options.Index().SetName("body_text").SetDefaultLanguage("english").
+		SetLanguageOverride("language").SetTextVersion(3).SetWeights(bson.D{{"body", 1}})
+	_, err = collection.Indexes().CreateOne(ctx, equivalent)
+	require.NoError(t, err)
+	_, err = collection.Indexes().CreateOne(ctx, title)
+	require.ErrorAs(t, err, &commandErr)
+	require.EqualValues(t, 85, commandErr.Code, "%v", err)
+
+	compound := mongo.IndexModel{Keys: bson.D{{"tenant", 1}, {"body", "text"}}}
+	_, err = collection.Indexes().CreateOne(ctx, compound)
+	require.ErrorAs(t, err, &commandErr)
+	require.EqualValues(t, 67, commandErr.Code, "%v", err)
+
+	weighted := body
+	weighted.Options = options.Index().SetName("body_text").SetWeights(bson.D{{"body", 5}})
+	_, err = collection.Indexes().CreateOne(ctx, weighted)
+	require.ErrorAs(t, err, &commandErr)
+	require.EqualValues(t, 85, commandErr.Code, "%v", err)
+}

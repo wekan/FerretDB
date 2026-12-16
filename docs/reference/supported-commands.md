@@ -201,6 +201,11 @@ has no text index.
 A hidden text index cannot serve a text query. If the only text index is
 hidden, the query returns `NoQueryExecutionPlans` (291).
 
+A collection can have one text index, including a hidden one. Repeating the
+same definition with explicit default weights and language settings is
+idempotent. Changing the indexed fields or weights requires dropping the
+index first.
+
 A compound text index requires an equality predicate on every key that
 precedes the text key. Literal equality, `$eq`, and a single non-regex
 value in `$in` qualify, including predicates inside `$and`. Missing or

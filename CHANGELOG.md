@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Enforce one text index per collection. Accept retries with equivalent
+  default options, and report conflicts when a request changes the indexed
+  fields or text options.
+
 - Reject explicit index hints for `$text` queries in `find`, `count`,
   aggregation, and explain. Reject `$natural` sorts on text finds.
 

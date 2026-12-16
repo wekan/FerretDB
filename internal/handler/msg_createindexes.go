@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -864,14 +865,63 @@ func formatIndexKey(key []backends.IndexKeyPair) string {
 	return strings.Join(res, ", ")
 }
 
+func hasTextIndexKey(index backends.IndexInfo) bool {
+	return slices.ContainsFunc(index.Key, func(key backends.IndexKeyPair) bool { return key.Text })
+}
+
+// indexConflictKey represents the text keys as one position in a compound index.
+func indexConflictKey(index backends.IndexInfo) string {
+	keys := make([]backends.IndexKeyPair, 0, len(index.Key))
+	text := false
+	for _, key := range index.Key {
+		if !key.Text {
+			keys = append(keys, key)
+		} else if !text {
+			keys = append(keys, backends.IndexKeyPair{Field: "$text", Text: true})
+			text = true
+		}
+	}
+	return formatIndexKey(keys)
+}
+
+func textIndexOptionsEqual(a, b backends.IndexInfo) bool {
+	normalize := func(index backends.IndexInfo) (string, string, int32, map[string]int32) {
+		language, override, version := "english", "language", int32(3)
+		weights := make(map[string]int32)
+		for _, key := range index.Key {
+			if key.Text {
+				weights[key.Field] = 1
+			}
+		}
+		if opts := index.TextOptions; opts != nil {
+			if opts.DefaultLanguage != "" {
+				language = opts.DefaultLanguage
+			}
+			if opts.LanguageOverride != "" {
+				override = opts.LanguageOverride
+			}
+			if opts.TextIndexVersion != 0 {
+				version = opts.TextIndexVersion
+			}
+			maps.Copy(weights, opts.Weights)
+		}
+		return language, override, version, weights
+	}
+	al, ao, av, aw := normalize(a)
+	bl, bo, bv, bw := normalize(b)
+	return al == bl && ao == bo && av == bv && maps.Equal(aw, bw)
+}
+
 // validateIndexesForCreation validates the given list of indexes to create against the existing ones.
 // It filters out duplicate indexes and returns a slice of indexes to create.
 // It returns an error if at least one provided index has an invalid specification.
 func validateIndexesForCreation(command string, existing, toCreate []backends.IndexInfo) ([]backends.IndexInfo, error) {
 	filteredToCreate := make([]backends.IndexInfo, 0, len(toCreate))
+	hasText := slices.ContainsFunc(existing, hasTextIndexKey)
 
 	for i, newIdx := range toCreate {
-		newKey := formatIndexKey(newIdx.Key)
+		newKey := indexConflictKey(newIdx)
+		newText := hasTextIndexKey(newIdx)
 
 		if newIdx.Name == "" {
 			msg := fmt.Sprintf(
@@ -894,9 +944,15 @@ func validateIndexesForCreation(command string, existing, toCreate []backends.In
 
 		// Iterate backwards to check if the current index is a duplicate of any other index provided in the list earlier.
 		for j := i - 1; j >= 0; j-- {
-			otherKey := formatIndexKey(toCreate[j].Key)
+			otherKey := indexConflictKey(toCreate[j])
 			otherName := toCreate[j].Name
 			sameCollation := indexCollationsEqual(newIdx.Collation, toCreate[j].Collation)
+
+			if newText && newIdx.Name == toCreate[j].Name && newKey == otherKey && sameCollation &&
+				!textIndexOptionsEqual(newIdx, toCreate[j]) {
+				return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrIndexOptionsConflict,
+					"An index with this name exists with different text options", command)
+			}
 
 			if otherName == newIdx.Name && otherKey == newKey && sameCollation {
 				msg := fmt.Sprintf("Identical index already exists: %s", otherName)
@@ -929,8 +985,14 @@ func validateIndexesForCreation(command string, existing, toCreate []backends.In
 		alreadyExists := false
 		// Check for conflicts with existing indexes.
 		for _, existingIdx := range existing {
-			existingKey := formatIndexKey(existingIdx.Key)
+			existingKey := indexConflictKey(existingIdx)
 			sameCollation := indexCollationsEqual(newIdx.Collation, existingIdx.Collation)
+
+			if newText && newIdx.Name == existingIdx.Name && newKey == existingKey && sameCollation &&
+				!textIndexOptionsEqual(newIdx, existingIdx) {
+				return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrIndexOptionsConflict,
+					"An index with this name exists with different text options", command)
+			}
 
 			if newIdx.Name == existingIdx.Name && newKey == existingKey && sameCollation &&
 				newIdx.Plane2DOptions.WithDefaults() != existingIdx.Plane2DOptions.WithDefaults() {
@@ -968,6 +1030,11 @@ func validateIndexesForCreation(command string, existing, toCreate []backends.In
 			}
 		}
 		if !alreadyExists {
+			if newText && hasText {
+				return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrCannotCreateIndex,
+					"Only one text index per collection is allowed", command)
+			}
+			hasText = hasText || newText
 			filteredToCreate = append(filteredToCreate, newIdx)
 		}
 	}
