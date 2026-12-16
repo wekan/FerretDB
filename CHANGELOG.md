@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Match literal and regex `$all` members independently on dotted paths.
+  Preserve missing branches for null comparisons and compare terminal array
+  positions as whole values.
+
 - Check BSON integers and doubles in their original numeric types before
   converting them to signed 8-bit vector elements.
 

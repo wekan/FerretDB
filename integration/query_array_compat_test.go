@@ -529,3 +529,44 @@ func TestQueryAllElemMatch(t *testing.T) {
 		})
 	}
 }
+
+func TestQueryAllDottedBranches(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertMany(ctx, []any{
+		bson.M{"_id": "split", "a": bson.A{bson.M{"v": "alpha"}, bson.M{"v": "beta"}}},
+		bson.M{"_id": "missing", "a": bson.A{bson.M{"v": "alpha"}, bson.M{}}},
+		bson.M{"_id": "nested", "a": bson.A{bson.A{"alpha", "beta"}}},
+		bson.M{"_id": "scalar", "a": bson.A{"alpha"}},
+	})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name, path string
+		predicates bson.D
+		ids        []string
+	}{
+		{"SeparateBranches", "a.v", bson.D{{"$all", bson.A{"alpha", primitive.Regex{Pattern: "^beta$"}}}}, []string{"split"}},
+		{"MissingBranch", "a.v", bson.D{{"$all", bson.A{"alpha", nil}}}, []string{"missing"}},
+		{"PositionalScalar", "a.0", bson.D{{"$all", bson.A{"alpha"}}}, []string{"scalar"}},
+		{"PositionalRegex", "a.0", bson.D{{"$all", bson.A{primitive.Regex{Pattern: "^alpha$"}}}}, []string{"scalar"}},
+		{"PositionalWholeArray", "a.0", bson.D{{"$all", bson.A{bson.A{"alpha", "beta"}}}}, []string{"nested"}},
+		{"NegatedPositionalScalar", "a.0", bson.D{{"$not", bson.D{{"$all", bson.A{"alpha"}}}}}, []string{"split", "missing", "nested"}},
+		{"SiblingNegation", "a.v", bson.D{{"$all", bson.A{"alpha"}}, {"$ne", "beta"}}, []string{"missing"}},
+		{"Empty", "a.v", bson.D{{"$all", bson.A{}}}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			filter := bson.D{{tc.path, tc.predicates}}
+			cursor, err := collection.Find(ctx, filter)
+			require.NoError(t, err)
+			var rows []struct {
+				ID string `bson:"_id"`
+			}
+			require.NoError(t, cursor.All(ctx, &rows))
+			var ids []string
+			for _, row := range rows {
+				ids = append(ids, row.ID)
+			}
+			require.ElementsMatch(t, tc.ids, ids)
+		})
+	}
+}

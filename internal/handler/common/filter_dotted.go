@@ -36,6 +36,18 @@ func filterDottedPredicates(ctx context.Context, doc *types.Document, path types
 			branches = must.NotFail(types.NewDocument("$eq", value))
 			break
 		}
+		if operand, _ := value.Get("$all"); operand != nil {
+			if query, ok := operand.(*types.Array); ok {
+				elementMode, err := parseAllMode(query)
+				if err != nil {
+					return false, true, err
+				}
+				if !elementMode {
+					matched, err := filterDottedAll(ctx, doc, path.String(), value, query)
+					return matched, true, err
+				}
+			}
+		}
 		for _, operator := range value.Keys() {
 			operand := must.NotFail(value.Get(operator))
 			if usesDottedTraversal(operator, operand) {
@@ -82,6 +94,32 @@ func filterDottedPredicates(ctx context.Context, doc *types.Document, path types
 	}
 	matched, err := filterDocumentPair(ctx, doc, path.String(), residual)
 	return matched, true, err
+}
+
+// filterDottedAll evaluates each literal or regex on the original path so it
+// sees missing branches and treats terminal array positions as whole values.
+func filterDottedAll(ctx context.Context, doc *types.Document, path string, predicates *types.Document, query *types.Array) (bool, error) {
+	if query.Len() == 0 {
+		return false, nil
+	}
+	for i := range query.Len() {
+		operand := must.NotFail(query.Get(i))
+		operator := "$eq"
+		if _, ok := operand.(types.Regex); ok {
+			operator = "$regex"
+		}
+		predicate := must.NotFail(types.NewDocument(operator, operand))
+		matched, err := filterDocumentPair(ctx, doc, path, predicate)
+		if !matched || err != nil {
+			return false, err
+		}
+	}
+	if predicates.Len() == 1 {
+		return true, nil
+	}
+	rest := predicates.DeepCopy()
+	rest.Remove("$all")
+	return filterDocumentPair(ctx, doc, path, rest)
 }
 
 func filterDottedBranches(doc *types.Document, path types.Path, branches *types.Document) (bool, error) {
@@ -197,7 +235,7 @@ func usesDottedTraversal(operator string, operand any) bool {
 			return false
 		}
 		for _, nested := range expr.Keys() {
-			if usesDottedTraversal(nested, must.NotFail(expr.Get(nested))) {
+			if nested == "$all" || usesDottedTraversal(nested, must.NotFail(expr.Get(nested))) {
 				return true
 			}
 		}
