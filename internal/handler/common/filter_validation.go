@@ -150,9 +150,12 @@ func validateMatchPredicate(name string, operand any) error {
 			return validateMatchPredicates(doc)
 		}
 	case "$elemMatch":
-		if doc, ok := operand.(*types.Document); ok {
-			return new(matchValidation).validate(doc, true, false)
+		doc, ok := operand.(*types.Document)
+		if !ok {
+			return handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue,
+				"$elemMatch needs an Object", "$elemMatch")
 		}
+		return new(matchValidation).validate(doc, true, false)
 	}
 	return nil
 }

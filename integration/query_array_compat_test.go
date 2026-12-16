@@ -570,3 +570,51 @@ func TestQueryAllDottedBranches(t *testing.T) {
 		})
 	}
 }
+
+func TestQueryElemMatchDottedPositions(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertMany(ctx, []any{
+		bson.M{"_id": "slot", "a": bson.A{bson.A{1, 9}}},
+		bson.M{"_id": "document", "a": bson.A{"scalar", bson.M{"0": bson.A{1, 9}}}},
+		bson.M{"_id": "split", "a": bson.A{bson.A{1}, bson.M{"0": bson.A{9}}}},
+		bson.M{"_id": "scalar", "a": bson.A{1, 9}},
+	})
+	require.NoError(t, err)
+
+	empty := collection.Database().Collection(collection.Name() + "_empty")
+	err = empty.FindOne(ctx, bson.D{{"a.0", bson.D{{"$elemMatch", 1}}}}).Err()
+	var commandErr mongo.CommandError
+	require.ErrorAs(t, err, &commandErr)
+	require.EqualValues(t, 2, commandErr.Code)
+	require.Contains(t, commandErr.Message, "$elemMatch needs an Object")
+
+	low := bson.D{{"$lt", 3}}
+	high := bson.D{{"$gt", 7}}
+	elem := func(operand bson.D) bson.D { return bson.D{{"$elemMatch", operand}} }
+	for _, tc := range []struct {
+		name      string
+		predicate bson.D
+		ids       []string
+	}{
+		{"Low", elem(low), []string{"slot", "document", "split"}},
+		{"High", elem(high), []string{"slot", "document", "split"}},
+		{"All", bson.D{{"$all", bson.A{elem(low), elem(high)}}}, []string{"slot", "document", "split"}},
+		{"Negation", bson.D{{"$not", elem(high)}}, []string{"scalar"}},
+		{"WithEquality", bson.D{{"$elemMatch", low}, {"$eq", bson.A{1, 9}}}, []string{"slot", "document"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cursor, err := collection.Find(ctx, bson.D{{"a.0", tc.predicate}})
+			require.NoError(t, err)
+			var rows []struct {
+				ID string `bson:"_id"`
+			}
+			require.NoError(t, cursor.All(ctx, &rows))
+			var ids []string
+			for _, row := range rows {
+				ids = append(ids, row.ID)
+			}
+			require.ElementsMatch(t, tc.ids, ids)
+		})
+	}
+}

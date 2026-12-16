@@ -2,6 +2,12 @@
 
 <!-- markdownlint-disable MD024 MD034 -->
 
+## Upcoming FerretDB release
+
+- Match dotted `$elemMatch` predicates against both explicit array positions
+  and document fields with the same numeric name. This also applies to
+  `$all` lists of element predicates and negated element matches.
+
 ## [v1.131.0](https://github.com/wekan/FerretDB/releases/tag/v1.131.0) (2026-12-16)
 
 - Match literal and regex `$all` members independently on dotted paths.

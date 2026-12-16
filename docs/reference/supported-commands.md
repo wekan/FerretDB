@@ -147,6 +147,13 @@ Reference a variable as `$$name` in the pipeline or inside a selector's
 Use `$sampleRate` in a query filter or aggregation `$match` stage to select
 each eligible document with a numeric probability between 0 and 1, inclusive.
 
+### Element matching on dotted paths
+
+In query filters, `$elemMatch` on a path such as `items.0` can match
+the array at index zero or an array under a document field named `0`.
+A list of `$elemMatch` conditions inside `$all` evaluates each condition
+independently.
+
 ### Projection Operators
 
 The following operators are available in the `find` command `projection` argument.

@@ -170,7 +170,8 @@ newest push, and the platforms each test image publishes from its registry.
   Binary bit tests can also participate. Verify remaining redaction-safe
   predicates. Query `$all` supports independent `$elemMatch` members and
   handles missing branches and terminal array positions for literal and
-  regex members on dotted paths.
+  regex members on dotted paths. Dotted `$elemMatch` also considers both
+  explicit array positions and document fields with numeric names.
   Time and update-description predicates use the metadata already
   present before image lookup, as do whole namespace, document keys and direct embedded key paths,
   resume token metadata, and collection UUID predicates. MongoDB 8.0 and FerretDB
