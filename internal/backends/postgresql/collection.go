@@ -277,10 +277,10 @@ func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllPa
 		txOptions.IsoLevel = pgx.ReadCommitted
 	}
 	err = c.withTransaction(ctx, p, txOptions, func(tx pgx.Tx) error {
-		var sparse metadata.Indexes
+		var work *metadata.WriteIndexes
 		if validateIndexes {
 			var err error
-			sparse, err = metadata.PrepareWriteIndexKeys(ctx, tx, c.dbName, meta, params.Docs)
+			work, err = metadata.PrepareWriteIndexKeys(ctx, tx, c.dbName, meta, params.Docs)
 			if err != nil {
 				return err
 			}
@@ -333,7 +333,7 @@ func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllPa
 		}
 
 		for _, doc := range params.Docs {
-			if err := metadata.WriteUniqueSparseKeys(ctx, tx, c.dbName, sparse, doc); err != nil {
+			if err := work.Record(ctx, tx, c.dbName, doc); err != nil {
 				return err
 			}
 		}
@@ -381,10 +381,10 @@ func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllPa
 		txOptions.IsoLevel = pgx.ReadCommitted
 	}
 	err = c.withTransaction(ctx, p, txOptions, func(tx pgx.Tx) error {
-		var sparse metadata.Indexes
+		var work *metadata.WriteIndexes
 		if validateIndexes {
 			var err error
-			sparse, err = metadata.PrepareWriteIndexKeys(ctx, tx, c.dbName, meta, params.Docs)
+			work, err = metadata.PrepareWriteIndexKeys(ctx, tx, c.dbName, meta, params.Docs)
 			if err != nil {
 				return err
 			}
@@ -412,7 +412,7 @@ func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllPa
 			}
 
 			if tag.RowsAffected() != 0 {
-				if err := metadata.WriteUniqueSparseKeys(ctx, tx, c.dbName, sparse, doc); err != nil {
+				if err := work.Record(ctx, tx, c.dbName, doc); err != nil {
 					return err
 				}
 			}
@@ -815,7 +815,18 @@ func (c *collection) ListIndexes(ctx context.Context, params *backends.ListIndex
 		)
 	}
 
-	return &backends.ListIndexesResult{TextIndexMetadata: true, Indexes: coll.Indexes.BackendIndexes()}, nil
+	indexes := coll.Indexes.BackendIndexes()
+	if params != nil && params.GeoHistory && c.r.NativePostgreSQL() {
+		if reader != nil {
+			err = coll.LoadGeoHistory(ctx, reader, c.dbName, indexes)
+		} else {
+			err = coll.LoadGeoHistory(ctx, db, c.dbName, indexes)
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	return &backends.ListIndexesResult{TextIndexMetadata: true, Indexes: indexes}, nil
 }
 
 // CreateIndexes implements backends.Collection interface.

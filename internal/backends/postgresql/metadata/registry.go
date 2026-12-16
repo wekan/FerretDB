@@ -343,6 +343,11 @@ func (r *Registry) initCollections(ctx context.Context, dbName string, p *pgxpoo
 				}
 			}
 			for _, c := range colls {
+				if r.nativePostgreSQL {
+					if err := ensureGeoHistory(ctx, tx, dbName, c.TableName, c.Indexes); err != nil {
+						return err
+					}
+				}
 				journal := &changeJournal{dbName: dbName, table: changeJournalName(dbName, c.changeJournalID())}
 				if err := journal.refreshJournalTriggerFunction(ctx, tx); err != nil {
 					return err
@@ -938,6 +943,11 @@ func (r *Registry) dropCollectionInTransaction(ctx context.Context, tx pgx.Tx, d
 	if r.yugabyteDB {
 		return nil
 	}
+	if r.nativePostgreSQL {
+		if err := dropGeoHistory(ctx, tx, dbName, c.Indexes); err != nil {
+			return err
+		}
+	}
 	if err := dropUniqueSparseKeys(ctx, tx, dbName, c.Indexes); err != nil {
 		return err
 	}
@@ -1290,6 +1300,11 @@ func (r *Registry) indexesCreate(ctx context.Context, p *pgxpool.Pool, dbName, c
 			c.Indexes = append(c.Indexes, index)
 			allPgIndexes[index.PgIndex] = collectionName
 		}
+		if r.nativePostgreSQL {
+			if err := ensureGeoHistory(ctx, exec.(pgx.Tx), dbName, c.TableName, created); err != nil {
+				return err
+			}
+		}
 		return finishIndexChange(ctx, exec, dbName, c, "createIndexes", created)
 	})
 	if err != nil {
@@ -1377,6 +1392,11 @@ func (r *Registry) indexesDrop(ctx context.Context, p *pgxpool.Pool, dbName, col
 			c.Indexes = slices.Delete(c.Indexes, i, i+1)
 		}
 
+		if r.nativePostgreSQL {
+			if err := dropGeoHistory(ctx, exec, dbName, dropped); err != nil {
+				return err
+			}
+		}
 		// An array no remaining index leads with keeps no GIN index.
 		if err := dropUnusedMultikey(ctx, exec, dbName, c.TableName, dropped, c.Indexes); err != nil {
 			return err

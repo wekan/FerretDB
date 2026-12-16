@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Persist multikey history for leading ordinary fields of compound
+  `2dsphere` indexes on native PostgreSQL, including partial indexes.
+  Index builds and upgrades check existing data. Inserts and updates record
+  array membership in the same transaction as the document.
+
 - Persist leading multikey history for partial compound `2dsphere` indexes
   on SQLite. Only indexed documents matching the partial filter set the flag.
   Index format 8 initializes partial index history without resetting the

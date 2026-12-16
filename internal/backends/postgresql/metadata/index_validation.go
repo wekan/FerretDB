@@ -22,6 +22,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/FerretDB/FerretDB/internal/backends/indexbounds"
+	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/sjson"
 	"github.com/FerretDB/FerretDB/internal/types"
 )
@@ -29,7 +30,7 @@ import (
 // PrepareWriteIndexKeys pins the table before reading the current indexes.
 // CREATE INDEX validates with a conflicting table lock, so the two checks
 // remain consistent across processes sharing the same PostgreSQL database.
-func PrepareWriteIndexKeys(ctx context.Context, tx pgx.Tx, dbName string, collection *Collection, docs []*types.Document) (Indexes, error) {
+func PrepareWriteIndexKeys(ctx context.Context, tx pgx.Tx, dbName string, collection *Collection, docs []*types.Document) (*WriteIndexes, error) {
 	table := pgx.Identifier{dbName, collection.TableName}.Sanitize()
 	if _, err := tx.Exec(ctx, "LOCK TABLE "+table+" IN ROW EXCLUSIVE MODE"); err != nil {
 		return nil, err
@@ -38,10 +39,17 @@ func PrepareWriteIndexKeys(ctx context.Context, tx pgx.Tx, dbName string, collec
 	if err := readCollectionMetadata(ctx, tx, dbName, &current); err != nil {
 		return nil, err
 	}
-	var uniqueSparse Indexes
+	work := new(WriteIndexes)
 	for _, index := range current.Indexes {
 		if index.Unique && index.Sparse {
-			uniqueSparse = append(uniqueSparse, index)
+			work.sparse = append(work.sparse, index)
+		}
+		if side := geoHistoryTable(dbName, index); side != "" {
+			check, err := common.NewGeoExpressionIndex(index.BackendInfo())
+			if err != nil {
+				return nil, err
+			}
+			work.geo = append(work.geo, geoWrite{side, check})
 		}
 		paths := indexbounds.ValidationPaths(index.BackendInfo())
 		if len(paths) == 0 {
@@ -53,14 +61,14 @@ func PrepareWriteIndexKeys(ctx context.Context, tx pgx.Tx, dbName string, collec
 			}
 		}
 	}
-	if len(uniqueSparse) != 0 {
+	if len(work.sparse) != 0 {
 		// Serialize key checks across all writers for this collection. The
 		// write transaction uses READ COMMITTED so checks see earlier commits.
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", table); err != nil {
 			return nil, err
 		}
 	}
-	return uniqueSparse, nil
+	return work, nil
 }
 
 func validateExistingIndexKeys(ctx context.Context, tx pgx.Tx, dbName string, c *Collection, indexes []IndexInfo) error {

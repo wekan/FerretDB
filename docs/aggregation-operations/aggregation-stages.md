@@ -212,8 +212,8 @@ If no other predicate or index supplies a plan, both execution and
 `queryPlanner` explain return error 291. When every unhinted plan depends
 on `$expr` bounds, planning can scan the collection to check for arrays.
 It does not evaluate the query or calculate distances during this check.
-On SQLite, a compound `2dsphere` index remembers when an indexed document
-contains an array along the leading ordinary path. For a partial index,
+On SQLite and native PostgreSQL, a compound `2dsphere` index remembers
+when an indexed document contains an array along the leading ordinary path. For a partial index,
 only documents matching the partial filter contribute. For example, with
 `partialFilterExpression: { active: true }`, an inactive document with an
 array prefix and a location sets the flag when it becomes active. Making
@@ -222,7 +222,12 @@ it inactive again leaves the flag set.
 The restriction survives updates, deletes, and restarts. Drop and recreate
 the index to recalculate it. SQLite index formats 7 and 8 initialize history
 from existing documents for ordinary and partial indexes respectively.
-Upgrading from format 7 preserves ordinary index history. Arrays removed
+Upgrading from format 7 preserves ordinary index history.
+
+Native PostgreSQL creates a small history table per affected index. When
+opening an older database, FerretDB scans each affected collection under a
+shared table lock to initialize missing history. Writes can wait for this
+scan. Rolling back a write also rolls back its history change. Arrays removed
 before tracking began cannot be recovered. Other backends use current
 documents only.
 

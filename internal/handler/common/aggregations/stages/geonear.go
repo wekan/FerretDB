@@ -36,14 +36,8 @@ import (
 // MongoDB uses the Earth's equatorial radius for geospatial query distances.
 const geoEarthRadiusMeters = 6_378_100
 
-type geoExpressionIndex struct {
-	prefix    types.Path
-	partial   *types.Document
-	locations []types.Path
-}
-
 type geoNear struct {
-	expressionIndexes               []geoExpressionIndex
+	expressionIndexes               []common.GeoExpressionIndex
 	hint                            any
 	hintedScanKeys                  []types.Path
 	hintedScanVersion1              bool
@@ -480,26 +474,18 @@ func (g *geoNear) selectGeoIndex(indexes []backends.IndexInfo) error {
 						continue
 					}
 					g.hintedScanVersion1 = index.Sphere2DIndexVersion == 1
-					locations, err := geoIndexLocations(index)
+					locations, err := common.GeoIndexLocations(index)
 					if err != nil {
 						return err
 					}
 					g.hintedScanKeys = locations
 				}
 				// Keep every alternative until at least one plan works without
-				// expression bounds. The catalog lacks per-path multikey flags.
+				// expression bounds. Some backends infer multikey paths from current documents.
 				if g.key != "" && len(g.hintedScanKeys) == 0 && position > 0 && !common.FilterSupportsGeoIndexPrefix(g.filter, index.Key[0].Field, collated, index.Key[0].Sphere2D, true) {
-					prefix, err := types.NewPathFromString(index.Key[0].Field)
+					candidate, err := common.NewGeoExpressionIndex(index)
 					if err != nil {
 						return err
-					}
-					candidate := geoExpressionIndex{prefix: prefix, partial: index.PartialFilterExpression}
-					if index.Sphere2DIndexVersion != 1 {
-						locations, err := geoIndexLocations(index)
-						if err != nil {
-							return err
-						}
-						candidate.locations = locations
 					}
 					g.expressionIndexes = append(g.expressionIndexes, candidate)
 				} else {
@@ -590,9 +576,9 @@ func (g *geoNear) validateExpressionPlan(ctx context.Context, collection string,
 	}
 }
 
-func checkGeoExpressionIndexes(candidates []geoExpressionIndex, doc *types.Document, hinted bool) ([]geoExpressionIndex, error) {
+func checkGeoExpressionIndexes(candidates []common.GeoExpressionIndex, doc *types.Document, hinted bool) ([]common.GeoExpressionIndex, error) {
 	for i := len(candidates) - 1; i >= 0; i-- {
-		multikey, err := candidates[i].multikey(doc)
+		multikey, err := candidates[i].Multikey(doc)
 		if err != nil {
 			return nil, err
 		}
@@ -650,7 +636,7 @@ func (g *geoNear) Process(ctx context.Context, iter types.DocumentsIterator, clo
 			}
 		}
 		if hintedExpression && !matchedMember {
-			matchedMember, err = g.expressionIndexes[0].contains(doc)
+			matchedMember, err = g.expressionIndexes[0].Contains(doc)
 			if err != nil {
 				return nil, err
 			}
@@ -716,40 +702,6 @@ func (g *geoNear) Process(ctx context.Context, iter types.DocumentsIterator, clo
 	res := iterator.Values(iterator.ForSlice(out))
 	closer.Add(res)
 	return res, nil
-}
-
-func geoIndexLocations(index backends.IndexInfo) ([]types.Path, error) {
-	var locations []types.Path
-	for _, component := range index.Key {
-		if !component.Sphere2D {
-			continue
-		}
-		path, err := types.NewPathFromString(component.Field)
-		if err != nil {
-			return nil, err
-		}
-		locations = append(locations, path)
-	}
-	return locations, nil
-}
-
-func (index geoExpressionIndex) multikey(doc *types.Document) (bool, error) {
-	if !commonpath.TraversesArray(doc, index.prefix.Slice()) {
-		return false, nil
-	}
-	return index.contains(doc)
-}
-
-func (index geoExpressionIndex) contains(doc *types.Document) (bool, error) {
-	if index.partial != nil {
-		if matches, err := common.FilterDocument(doc, index.partial); err != nil || !matches {
-			return false, err
-		}
-	}
-	if len(index.locations) == 0 {
-		return true, nil
-	}
-	return commonpath.GeoIndexContainsDocument(doc, index.locations)
 }
 
 // checkHintedScanDocument checks whether a sparse compound 2dsphere index

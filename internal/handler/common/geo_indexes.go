@@ -219,3 +219,60 @@ func GeoNumber(value any) (float64, bool) {
 		return 0, false
 	}
 }
+
+// GeoExpressionIndex checks whether an indexed array prevents expression bounds.
+type GeoExpressionIndex struct {
+	prefix    types.Path
+	partial   *types.Document
+	locations []types.Path
+}
+
+// NewGeoExpressionIndex prepares checks for a compound 2dsphere index with a leading ordinary key.
+func NewGeoExpressionIndex(index backends.IndexInfo) (GeoExpressionIndex, error) {
+	prefix, err := types.NewPathFromString(index.Key[0].Field)
+	if err != nil {
+		return GeoExpressionIndex{}, err
+	}
+	res := GeoExpressionIndex{prefix: prefix, partial: index.PartialFilterExpression}
+	if index.Sphere2DIndexVersion != 1 {
+		res.locations, err = GeoIndexLocations(index)
+	}
+	return res, err
+}
+
+// GeoIndexLocations returns the spherical fields that determine sparse membership.
+func GeoIndexLocations(index backends.IndexInfo) ([]types.Path, error) {
+	var locations []types.Path
+	for _, component := range index.Key {
+		if !component.Sphere2D {
+			continue
+		}
+		path, err := types.NewPathFromString(component.Field)
+		if err != nil {
+			return nil, err
+		}
+		locations = append(locations, path)
+	}
+	return locations, nil
+}
+
+// Multikey checks for an indexed array on the leading path.
+func (index GeoExpressionIndex) Multikey(doc *types.Document) (bool, error) {
+	if !commonpath.TraversesArray(doc, index.prefix.Slice()) {
+		return false, nil
+	}
+	return index.Contains(doc)
+}
+
+// Contains checks partial and sparse index membership.
+func (index GeoExpressionIndex) Contains(doc *types.Document) (bool, error) {
+	if index.partial != nil {
+		if matches, err := FilterDocument(doc, index.partial); err != nil || !matches {
+			return false, err
+		}
+	}
+	if len(index.locations) == 0 {
+		return true, nil
+	}
+	return commonpath.GeoIndexContainsDocument(doc, index.locations)
+}

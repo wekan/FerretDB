@@ -876,3 +876,59 @@ func TestCollectionRenameRejectsChangedTargetIndexes(t *testing.T) {
 	require.Equal(t, expected.Collection.UUID, current.UUID)
 	require.Len(t, current.Indexes, len(expected.Indexes)+1)
 }
+
+func TestGeoHistoryUpgrade(t *testing.T) {
+	ctx := conninfo.Ctx(testutil.Ctx(t), conninfo.New())
+	r, p, schema := createDatabase(t, ctx)
+	if !r.NativePostgreSQL() {
+		t.Skip("requires native PostgreSQL")
+	}
+	const name = "places"
+	index := IndexInfo{Name: "geo_tag", Key: []IndexKeyPair{{Field: "tag.child"}, {Field: "point", Sphere2D: true}}, PartialFilterExpression: must.NotFail(types.NewDocument("active", true))}
+	require.NoError(t, r.IndexesCreate(ctx, schema, name, []IndexInfo{index}))
+	c, err := r.CollectionGet(ctx, schema, name)
+	require.NoError(t, err)
+	source := pgx.Identifier{schema, c.TableName}.Sanitize()
+	var side string
+	for _, idx := range c.Indexes {
+		if idx.Name == index.Name {
+			side = geoHistoryTable(schema, idx)
+		}
+	}
+	require.NotEmpty(t, side)
+	doc := must.NotFail(types.NewDocument("_id", "a", "active", true, "tag", must.NotFail(types.NewArray("x")), "point", must.NotFail(types.NewArray(int32(1), int32(2)))))
+	raw := must.NotFail(sjson.Marshal(doc))
+	insert := fmt.Sprintf("INSERT INTO %s (%s) VALUES ($1)", source, DefaultColumn)
+	tx, err := p.Begin(ctx)
+	require.NoError(t, err)
+	defer tx.Rollback(ctx)
+	work, err := PrepareWriteIndexKeys(ctx, tx, schema, c, []*types.Document{doc})
+	require.NoError(t, err)
+	_, err = tx.Exec(ctx, insert, raw)
+	require.NoError(t, err)
+	require.NoError(t, work.Record(ctx, tx, schema, doc))
+	require.NoError(t, tx.Rollback(ctx))
+	check := func(want bool) {
+		t.Helper()
+		indexes := []backends.IndexInfo{{Name: index.Name}}
+		require.NoError(t, c.LoadGeoHistory(ctx, p, schema, indexes))
+		require.Equal(t, want, indexes[0].GeoPrefixMultikey)
+	}
+	check(false)
+	// Emulate a collection created before history was tracked.
+	_, err = p.Exec(ctx, "DROP TABLE "+side)
+	require.NoError(t, err)
+	_, err = p.Exec(ctx, insert, raw)
+	require.NoError(t, err)
+	require.NoError(t, r.initCollections(ctx, schema, p))
+	check(true)
+	_, err = p.Exec(ctx, "DELETE FROM "+source)
+	require.NoError(t, err)
+	require.NoError(t, r.initCollections(ctx, schema, p))
+	check(true)
+	_, err = r.CollectionDrop(ctx, schema, name)
+	require.NoError(t, err)
+	var dropped bool
+	require.NoError(t, p.QueryRow(ctx, "SELECT to_regclass($1) IS NULL", side).Scan(&dropped))
+	require.True(t, dropped)
+}
