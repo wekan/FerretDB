@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Store ordered hash keys in the shared SQL catalog and use them for signed
+  integer bounds on leading hashed fields. Older digest-only rows still
+  participate in reads and acquire ordered keys when rewritten.
+
 - Honor shared SQL hashed-index find hints and raw hash bounds. Test the
   catalog lookup and bounded reads on DuckDB and Turso.
 

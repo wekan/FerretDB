@@ -78,6 +78,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 			return nil, err
 		}
 	}
+	query, args = c.hintedHashRange(query, args, index, bounds)
 	if params.StartRecordID != 0 {
 		query += " AND d.record_id >= " + p(len(args)+1)
 		args = append(args, params.StartRecordID)

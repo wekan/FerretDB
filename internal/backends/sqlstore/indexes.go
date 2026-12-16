@@ -205,7 +205,7 @@ func (c *collection) DropIndexes(ctx context.Context, params *backends.DropIndex
 		for _, name := range params.Indexes {
 			key := sha256.Sum256([]byte(name))
 			if c.dialect.explicitCascades() {
-				for _, table := range []string{"ferret_unique_keys", "ferret_equality_keys"} {
+				for _, table := range []string{"ferret_hash_ranges", "ferret_unique_keys", "ferret_equality_keys"} {
 					if _, err := tx.ExecContext(ctx, "DELETE FROM "+table+" WHERE collection_id = "+p(1)+" AND index_key = "+p(2), id, key[:]); err != nil {
 						return err
 					}

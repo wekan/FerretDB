@@ -301,7 +301,7 @@ func (c catalog) dropDatabase(ctx context.Context, database string) error {
 }
 
 func (c catalog) deleteCollectionData(ctx context.Context, predicate string, args ...any) error {
-	for _, table := range []string{"ferret_unique_keys", "ferret_equality_keys", "ferret_indexes", "ferret_documents"} {
+	for _, table := range []string{"ferret_hash_ranges", "ferret_unique_keys", "ferret_equality_keys", "ferret_indexes", "ferret_documents"} {
 		if _, err := c.db.ExecContext(ctx, "DELETE FROM "+table+" WHERE collection_id IN (SELECT collection_id FROM ferret_collections WHERE "+predicate+")", args...); err != nil {
 			return err
 		}

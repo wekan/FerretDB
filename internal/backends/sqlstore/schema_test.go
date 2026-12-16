@@ -450,6 +450,59 @@ func testHashedIndex(t *testing.T, ctx context.Context, c *collection) {
 	require.Len(t, listed.Indexes, 2)
 	require.Equal(t, index, listed.Indexes[1])
 
+	const rangeIndex = "value_hash"
+	_, err = c.CreateIndexes(ctx, &backends.CreateIndexesParams{Indexes: []backends.IndexInfo{{
+		Name: rangeIndex, Key: []backends.IndexKeyPair{{Field: "value", Hashed: true}},
+	}}})
+	require.NoError(t, err)
+	id := must.NotFail((catalog{db: c.db, dialect: c.dialect}).collectionID(ctx, c.database, c.name))
+	key := sha256.Sum256([]byte(rangeIndex))
+	docKey := must.NotFail(documentKey("b"))
+	bind := c.dialect.bind
+	var stored int64
+	err = c.db.QueryRowContext(ctx, "SELECT hash_value FROM ferret_hash_ranges WHERE collection_id = "+bind(1)+
+		" AND index_key = "+bind(2)+" AND document_key = "+bind(3), id, key[:], docKey).Scan(&stored)
+	require.NoError(t, err)
+	require.Equal(t, int64(9174449368162552349), stored)
+
+	// A pre-upgrade row has a digest but no ordered key.
+	_, err = c.db.ExecContext(ctx, "DELETE FROM ferret_hash_ranges WHERE collection_id = "+bind(1)+
+		" AND index_key = "+bind(2)+" AND document_key = "+bind(3), id, key[:], docKey)
+	require.NoError(t, err)
+	checkRange := func(want ...string) {
+		t.Helper()
+		result, err := c.Query(ctx, &backends.QueryParams{
+			IndexHint: rangeIndex,
+			Min:       must.NotFail(types.NewDocument("value", stored)),
+			Max:       must.NotFail(types.NewDocument("value", stored+1)),
+		})
+		require.NoError(t, err)
+		defer result.Iter.Close()
+		var ids []string
+		for {
+			_, doc, err := result.Iter.Next()
+			if err == iterator.ErrIteratorDone {
+				break
+			}
+			require.NoError(t, err)
+			ids = append(ids, must.NotFail(doc.Get("_id")).(string))
+		}
+		require.ElementsMatch(t, want, ids)
+	}
+	checkRange("a", "b")
+	_, err = c.UpdateAll(ctx, &backends.UpdateAllParams{Docs: []*types.Document{build("b", "org", int32(12))}})
+	require.NoError(t, err)
+	checkRange("a")
+	_, err = c.DropIndexes(ctx, &backends.DropIndexesParams{Indexes: []string{rangeIndex}})
+	require.NoError(t, err)
+	var keys int
+	err = c.db.QueryRowContext(ctx, "SELECT count(*) FROM ferret_hash_ranges WHERE collection_id = "+bind(1)+
+		" AND index_key = "+bind(2), id, key[:]).Scan(&keys)
+	require.NoError(t, err)
+	require.Zero(t, keys)
+	_, err = c.UpdateAll(ctx, &backends.UpdateAllParams{Docs: []*types.Document{build("b", "org", 7.9)}})
+	require.NoError(t, err)
+
 	fetch := func(filter *types.Document) []any {
 		t.Helper()
 		list, err := c.Query(ctx, &backends.QueryParams{Filter: filter})

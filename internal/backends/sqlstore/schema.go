@@ -413,6 +413,7 @@ func (d Dialect) Initialize(ctx context.Context, db *sql.DB) error {
 			return fmt.Errorf("Firebird 3.0 or later is required, server reported %q", version)
 		}
 	}
+	statements = append(statements, d.hashRangeSchema()...)
 	for i, stmt := range statements {
 		if d == Oracle {
 			// Even CREATE IF NOT EXISTS can acquire a DDL lock. Skip it
@@ -514,4 +515,35 @@ func (d Dialect) portableSchema() []schemaStatement {
 		schemaStatement{sql: "CREATE INDEX IF NOT EXISTS ferret_documents_natural ON ferret_documents (collection_id, record_id)"},
 		schemaStatement{sql: "CREATE INDEX IF NOT EXISTS ferret_unique_by_document ON ferret_unique_keys (collection_id, document_key)"},
 		schemaStatement{sql: "CREATE INDEX IF NOT EXISTS ferret_eq_by_document ON ferret_equality_keys (collection_id, document_key)"})
+}
+
+// hashRangeSchema is separate from the equality catalog so an upgrade leaves
+// existing digest keys readable and can populate ordered keys on later writes.
+func (d Dialect) hashRangeSchema() []schemaStatement {
+	table := schemaStatement{name: "ferret_hash_ranges", kind: "TABLE"}
+	index := schemaStatement{name: "ferret_hash_by_value", kind: "INDEX"}
+	create, createIndex := "CREATE TABLE IF NOT EXISTS ", "CREATE INDEX IF NOT EXISTS "
+	id, key := "BIGINT", "BLOB"
+	switch d {
+	case Oracle:
+		id, key = "NUMBER(19)", "RAW(32)"
+	case Firebird:
+		create, createIndex = "CREATE TABLE ", "CREATE INDEX "
+		key = "VARCHAR(32) CHARACTER SET OCTETS"
+	case HANA:
+		create, createIndex = "CREATE ROW TABLE ", "CREATE INDEX "
+		key = "VARBINARY(32)"
+	case SQLServer:
+		create = "IF OBJECT_ID(N'ferret_hash_ranges', N'U') IS NULL CREATE TABLE "
+		createIndex = "IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'ferret_hash_ranges') AND name = N'ferret_hash_by_value') CREATE INDEX "
+		key = "BINARY(32)"
+	}
+	table.sql = create + table.name + " (collection_id " + id + " NOT NULL, index_key " + key +
+		" NOT NULL, document_key " + key + " NOT NULL, hash_value " + id + " NOT NULL, PRIMARY KEY (collection_id, document_key, index_key)"
+	if !d.explicitCascades() {
+		table.sql += ", FOREIGN KEY (collection_id, index_key) REFERENCES ferret_indexes(collection_id, index_key) ON DELETE CASCADE"
+	}
+	table.sql += ")"
+	index.sql = createIndex + index.name + " ON " + table.name + " (collection_id, index_key, hash_value, document_key)"
+	return []schemaStatement{table, index}
 }

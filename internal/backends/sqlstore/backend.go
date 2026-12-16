@@ -207,6 +207,10 @@ func (c *collection) Explain(ctx context.Context, params *backends.ExplainParams
 			fields = []any{"stage", "IXSCAN", "indexName", index.Name}
 		}
 	}
+	if _, args := c.hintedHashRange("", nil, index, bounds); len(args) != 0 && !indexed {
+		indexed = true
+		fields = []any{"stage", "IXSCAN", "indexName", index.Name}
+	}
 	direction := naturalDirection(params.Sort)
 	switch direction {
 	case 1:

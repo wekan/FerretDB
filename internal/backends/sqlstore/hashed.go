@@ -197,3 +197,29 @@ func (c *collection) hintedHashCandidates(query string, args []any, index backen
 	}
 	return c.equalityCandidateSQLForIndex(query, args, hashedFieldMarker(hashIndex.field), keys, hashIndex.key)
 }
+
+// hintedHashRange includes rows with no ordered key yet. Pre-upgrade rows
+// remain eligible until rewritten, and the BSON iterator checks the full tuple.
+func (c *collection) hintedHashRange(query string, args []any, index backends.IndexInfo, bounds *indexbounds.Bounds) (string, []any) {
+	if len(index.Key) == 0 || !index.Key[0].Hashed {
+		return query, args
+	}
+	p := c.dialect.bind
+	var placeholders int
+	condition, values := bounds.HashedSeek("h.hash_value", func() string {
+		placeholders++
+		return p(len(args) + 1 + placeholders)
+	})
+	if condition == "" {
+		return query, args
+	}
+	key := sha256.Sum256([]byte(index.Name))
+	prefix := " h.collection_id = d.collection_id AND h.index_key = "
+	query += " AND (d.document_key IN (SELECT h.document_key FROM ferret_hash_ranges h WHERE" +
+		prefix + p(len(args)+1) + " AND " + condition + ")" +
+		" OR NOT EXISTS (SELECT 1 FROM ferret_hash_ranges h WHERE" +
+		prefix + p(len(args)+len(values)+2) + " AND h.document_key = d.document_key))"
+	args = append(args, key[:])
+	args = append(args, values...)
+	return query, append(args, key[:])
+}

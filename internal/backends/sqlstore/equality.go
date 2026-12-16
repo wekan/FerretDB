@@ -109,6 +109,11 @@ func (c *collection) putEqualityKeys(ctx context.Context, tx *sql.Tx, id int64, 
 			if _, err := tx.ExecContext(ctx, query, id, index.key, sqlHashedValueKey(hash), document); err != nil {
 				return err
 			}
+			rangeInsert := "INSERT INTO ferret_hash_ranges (collection_id, index_key, document_key, hash_value) VALUES (" +
+				p(1) + ", " + p(2) + ", " + p(3) + ", " + p(4) + ")"
+			if _, err := tx.ExecContext(ctx, rangeInsert, id, index.key, document, hash); err != nil {
+				return err
+			}
 			continue
 		}
 		values, err := equalityValues(doc, index.field)
@@ -138,6 +143,9 @@ func (c *collection) putEqualityKeys(ctx context.Context, tx *sql.Tx, id int64, 
 
 func (c *collection) removeEqualityKeys(ctx context.Context, tx *sql.Tx, id int64, document []byte) error {
 	p := c.dialect.bind
+	if _, err := tx.ExecContext(ctx, "DELETE FROM ferret_hash_ranges WHERE collection_id = "+p(1)+" AND document_key = "+p(2), id, document); err != nil {
+		return err
+	}
 	_, err := tx.ExecContext(ctx, "DELETE FROM ferret_equality_keys WHERE collection_id = "+p(1)+" AND document_key = "+p(2), id, document)
 	return err
 }

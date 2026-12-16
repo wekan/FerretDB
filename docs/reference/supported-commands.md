@@ -639,7 +639,10 @@ Run the local catalog and wire tests on DuckDB and Turso with
 `./build.sh test-sqlstore-local`. They cover Decimal128 and BSON undefined
 hashed keys, mixed numeric queries with dotted compound prefixes, and
 hashed-index find hints by name and key pattern. The shared SQL catalog
-uses digest keys for equality and checks explicit raw hash bounds in BSON.
+uses digest keys for equality and ordered hash keys for eligible signed
+integer ranges on the leading hash field. Rows written before the upgrade
+remain readable and acquire ordered keys when rewritten. FerretDB checks
+the full BSON interval before returning matches.
 
 | Command                           | Argument / Option              | Property                  | Status | Comments                                                  |
 | --------------------------------- | ------------------------------ | ------------------------- | ------ | --------------------------------------------------------- |
