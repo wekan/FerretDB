@@ -178,6 +178,9 @@ with an exclusion.
 | `searchHighlights`  | ❌     | Atlas Search                                                     |
 | `vectorSearchScore` | ❌     | Atlas Vector Search                                              |
 
+Version 1 text indexes apply the document language override only at the root.
+An unrecognized root override selects language `none`.
+
 ## Query Plan Cache Commands
 
 | Command                 | Argument     | Status | Comments                                                  |

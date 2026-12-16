@@ -147,10 +147,14 @@ func (index *TextIndex) collect(value any, path string, fromArray bool, language
 		if path != "" && !index.wildcard && !index.prefixes[path] {
 			return
 		}
-		override, _ := v.Get(index.languageOverride)
-		if name, ok := override.(string); ok {
-			if selected := lookupTextLanguage(name); selected != nil {
-				language = selected
+		if index.version != 1 || path == "" {
+			override, _ := v.Get(index.languageOverride)
+			if name, ok := override.(string); ok && name != "" {
+				if selected := lookupTextLanguage(name); selected != nil {
+					language = selected
+				} else if index.version == 1 {
+					language = lookupTextLanguage("none")
+				}
 			}
 		}
 		for _, field := range v.Keys() {

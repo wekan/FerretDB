@@ -505,3 +505,54 @@ func TestQueryTextScoreNormalization(t *testing.T) {
 		})
 	}
 }
+
+func TestQueryTextNestedLanguageOverride(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires text index metadata")
+	}
+
+	for _, version := range []int32{1, 3} {
+		t.Run(map[int32]string{1: "v1", 3: "v3"}[version], func(t *testing.T) {
+			ctx, collection := setup.Setup(t)
+			_, err := collection.Indexes().CreateOne(ctx, mongo.IndexModel{
+				Keys:    bson.D{{"content.body", "text"}},
+				Options: options.Index().SetTextVersion(version).SetLanguageOverride("locale"),
+			})
+			require.NoError(t, err)
+			_, err = collection.InsertMany(ctx, []any{
+				bson.D{{"_id", "nested"}, {"content", bson.D{{"locale", "none"}, {"body", "running"}}}},
+				bson.D{{"_id", "root"}, {"locale", "none"}, {"content", bson.D{{"locale", "english"}, {"body", "running"}}}},
+			})
+			require.NoError(t, err)
+
+			wantUnrecognized := []string(nil)
+			if version == 1 {
+				_, err = collection.InsertOne(ctx, bson.D{{"_id", "unrecognized"}, {"locale", "unrecognized"},
+					{"content", bson.D{{"body", "walking"}}}})
+				require.NoError(t, err)
+				wantUnrecognized = []string{"unrecognized"}
+			}
+			require.ElementsMatch(t, wantUnrecognized, findTextIDs(t, ctx, collection, bson.D{
+				{"$text", bson.D{{"$search", "walking"}, {"$language", "none"}}},
+			}))
+
+			wantStemmed, wantLiteral := "nested", "root"
+			if version == 3 {
+				wantStemmed, wantLiteral = wantLiteral, wantStemmed
+			}
+			for _, test := range []struct{ search, language, id string }{
+				{"run", "english", wantStemmed},
+				{"running", "none", wantLiteral},
+			} {
+				filter := bson.D{{"$text", bson.D{{"$search", test.search}, {"$language", test.language}}}}
+				require.Equal(t, []string{test.id}, findTextIDs(t, ctx, collection, filter))
+				var score struct{ Score float64 }
+				err := collection.FindOne(ctx, filter,
+					options.FindOne().SetProjection(bson.D{{"score", bson.D{{"$meta", "textScore"}}}})).Decode(&score)
+				require.NoError(t, err)
+				require.Positive(t, score.Score)
+			}
+		})
+	}
+}

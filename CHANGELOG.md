@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Resolve version 1 text-index language overrides at the document root.
+  Treat unrecognized root overrides as language `none`.
+
 - Apply normalized find `textScore` scoring to version 1 text indexes,
   preserving their accent-sensitive indexed terms.
 
