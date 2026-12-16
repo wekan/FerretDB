@@ -132,7 +132,7 @@ func (checks GeoIndexChecks) Validate(doc *types.Document) (handlererrors.ErrorC
 				}
 				continue
 			}
-			if code, err := VisitPlanarPoints(value, check.bounds, nil, false); err != nil {
+			if code, err := visitPlanarPoints(value, check.bounds, nil, false, true); err != nil {
 				return code, err
 			}
 		}
@@ -177,15 +177,22 @@ func validSphereIndexGeometry(value any, version1 bool) bool {
 	return sphereIndexRegion.containsGeometry(value)
 }
 
-// VisitPlanarPoints validates a 2d point or a list of points, then optionally
-// passes each validated point and its original BSON value to visit.
+// VisitPlanarPoints visits the legacy points that can supply a distance.
 func VisitPlanarPoints(value any, bounds backends.Plane2DOptions, visit func(float64, float64, any), spherical bool) (handlererrors.ErrorCode, error) {
+	return visitPlanarPoints(value, bounds, visit, spherical, false)
+}
+
+// Index extraction also accepts objects whose named values are points.
+func visitPlanarPoints(value any, bounds backends.Plane2DOptions, visit func(float64, float64, any), spherical, allowNamed bool) (handlererrors.ErrorCode, error) {
 	length, field := planarFields(value)
 	if length == 0 {
 		return 0, nil
 	}
 	if _, numeric := GeoNumber(field(0)); numeric {
 		return visitPlanarPair(value, bounds, visit, spherical)
+	}
+	if _, named := value.(*types.Document); named && !allowNamed {
+		return 0, nil
 	}
 	for i := 0; i < length; i++ {
 		point := field(i)

@@ -186,9 +186,10 @@ The `min` and `max` bounds accept Decimal128. The numeric `bits` option
 truncates toward zero and must then be between 1 and 32.
 It accepts `sparse: true`. Missing, null, and empty-array locations
 are excluded from a `$geoNear` scan, even if other indexed fields exist.
-Scalar locations and empty objects are also skipped. A document whose
-values are coordinate pairs can supply multiple locations, just like
-an array of pairs.
+Scalar locations and empty objects are also skipped. A `2d` index can
+accept objects containing named coordinate pairs, but `$geoNear` skips
+those objects. Store multiple locations in an array of coordinate pairs
+to rank them and return the nearest original pair in `includeLocs`.
 Geospatial index types cannot be mixed with one another or with text or
 hashed keys in the same index.
 Without a hint, a non-leading geospatial field requires an indexable

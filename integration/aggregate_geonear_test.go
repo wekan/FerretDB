@@ -1938,3 +1938,40 @@ func TestPlanarIndexInvalidLocationCodes(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateGeoNearNamedPlanarLocations(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	nearest := bson.D{{"x", 1}, {"y", 0}}
+	locations := bson.D{{"far", bson.A{4, 0}}, {"near", nearest}}
+	_, err := collection.InsertMany(ctx, []any{
+		bson.D{{"_id", "named"}, {"point", locations}},
+		bson.D{{"_id", "arrays"}, {"point", bson.D{{"first", bson.A{1, 0}}, {"second", bson.A{3, 0}}}}},
+		bson.D{{"_id", "list"}, {"point", bson.A{bson.A{4, 0}, nearest}}},
+		bson.D{{"_id", "pair"}, {"point", bson.D{{"x", 2}, {"y", 0}}}},
+	})
+	require.NoError(t, err)
+	_, err = collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"point", "2d"}}})
+	require.NoError(t, err)
+	for _, spherical := range []bool{false, true} {
+		spec := bson.D{{"near", bson.A{0, 0}}, {"distanceField", "distance"}, {"includeLocs", "location"}, {"spherical", spherical}}
+		cursor, err := collection.Aggregate(ctx, bson.A{bson.D{{"$geoNear", spec}}})
+		require.NoError(t, err)
+		var rows []struct {
+			ID       string `bson:"_id"`
+			Distance float64
+			Location bson.D
+		}
+		require.NoError(t, cursor.All(ctx, &rows))
+		require.Len(t, rows, 2, "spherical=%v", spherical)
+		require.Equal(t, "list", rows[0].ID)
+		require.Equal(t, "pair", rows[1].ID)
+		require.Equal(t, bson.D{{"x", int32(1)}, {"y", int32(0)}}, rows[0].Location)
+		unit := 1.0
+		if spherical {
+			unit = math.Pi / 180
+		}
+		require.InDelta(t, unit, rows[0].Distance, 1e-8)
+		require.InDelta(t, 2*unit, rows[1].Distance, 1e-8)
+	}
+}

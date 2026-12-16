@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Skip named objects of coordinate pairs in `$geoNear` on a `2d` index.
+  Return the nearest original pair from an array of coordinate pairs.
+
 - Match MongoDB `2d` key extraction during index creation and writes.
   Accept named coordinate pairs, skip scalar locations and empty objects,
   and preserve distinct errors for malformed and out-of-bounds coordinates.
