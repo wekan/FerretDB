@@ -62,8 +62,21 @@ func ValidateGeoNearPosition(stage *types.Document, first bool) error {
 	return nil
 }
 
-func newGeoNear(stage *types.Document) (aggregations.Stage, error) {
+func geoNearSpec(stage *types.Document) (*types.Document, error) {
 	spec, err := common.GetRequiredParam[*types.Document](stage, "$geoNear")
+	if err != nil {
+		return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrorCode(10065),
+			"$geoNear specification must be an object", "$geoNear (stage)")
+	}
+	return spec, nil
+}
+
+func geoNearOptionError(message string) error {
+	return handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrorCode(25278), message, "$geoNear (stage)")
+}
+
+func newGeoNear(stage *types.Document) (aggregations.Stage, error) {
+	spec, err := geoNearSpec(stage)
 	if err != nil {
 		return nil, err
 	}
@@ -71,7 +84,7 @@ func newGeoNear(stage *types.Document) (aggregations.Stage, error) {
 		switch name {
 		case "key", "near", "distanceField", "includeLocs", "spherical", "minDistance", "maxDistance", "distanceMultiplier", "query":
 		default:
-			return nil, geoNearError(fmt.Sprintf("Unknown $geoNear option %q", name))
+			return nil, geoNearOptionError(fmt.Sprintf("Unknown $geoNear option %q", name))
 		}
 	}
 	g := &geoNear{maximum: math.Inf(1), multiplier: 1}
@@ -86,6 +99,10 @@ func newGeoNear(stage *types.Document) (aggregations.Stage, error) {
 		}
 		name, err := common.GetRequiredParam[string](spec, field.name)
 		if err != nil {
+			if field.name == "distanceField" {
+				return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrorCode(16606),
+					"$geoNear distanceField must be a string", "$geoNear (stage)")
+			}
 			return nil, err
 		}
 		path, err := geoNearPath(name)
@@ -97,7 +114,7 @@ func newGeoNear(stage *types.Document) (aggregations.Stage, error) {
 	if spec.Has("key") {
 		g.key, err = common.GetRequiredParam[string](spec, "key")
 		if err != nil {
-			return nil, err
+			return nil, geoNearOptionError("$geoNear key must be a string")
 		}
 		if _, err = geoNearPath(g.key); err != nil {
 			return nil, err
@@ -110,7 +127,7 @@ func newGeoNear(stage *types.Document) (aggregations.Stage, error) {
 	if spec.Has("query") {
 		g.filter, err = common.GetRequiredParam[*types.Document](spec, "query")
 		if err != nil {
-			return nil, err
+			return nil, geoNearOptionError("$geoNear query must be an object")
 		}
 	}
 	for _, option := range []struct {
@@ -125,14 +142,23 @@ func newGeoNear(stage *types.Document) (aggregations.Stage, error) {
 		value, _ := spec.Get(option.name)
 		number, ok := toFloat64(value)
 		if !ok || math.IsNaN(number) || math.IsInf(number, 0) || number < 0 {
-			return nil, geoNearError(fmt.Sprintf("%s must be a non-negative finite number", option.name))
+			return nil, geoNearOptionError(fmt.Sprintf("%s must be a non-negative finite number", option.name))
 		}
 		*option.dest = number
 	}
 	if g.minimum > g.maximum {
 		return nil, geoNearError("minDistance must not exceed maxDistance")
 	}
-	value, _ := spec.Get("near")
+	value, err := spec.Get("near")
+	if err != nil {
+		return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrorCode(5860400),
+			"$geoNear requires a near option", "$geoNear (stage)")
+	}
+	switch value.(type) {
+	case *types.Array, *types.Document:
+	default:
+		return nil, geoNearOptionError("$geoNear near must be an array or an object")
+	}
 	g.near, g.geoJSON, err = parseGeoPoint(value)
 	if err != nil {
 		return nil, err

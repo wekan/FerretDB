@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Validate top-level `$geoNear` options in planner-only explain and align
+  error codes for malformed stage specifications with MongoDB.
+
 - Match MongoDB error 40603 for misplaced top-level `$geoNear` stages in
   collection and collectionless aggregation and explain.
 

@@ -649,6 +649,15 @@ func (h *Handler) explainAggregatePipeline(ctx context.Context, reply *types.Doc
 		if err := optimizeAggregateConstants(pipeline, vars); err != nil {
 			return err
 		}
+		if len(pipeline) != 0 && pipeline[0].(*types.Document).Has("$geoNear") {
+			first := pipeline[:1]
+			if err := stages.ResolveGeoNearConstants(first, vars); err != nil {
+				return err
+			}
+			if _, err := stages.NewStage(first[0].(*types.Document)); err != nil {
+				return err
+			}
+		}
 		setUnmeasuredUnionPlans(reply, params, vars)
 		return nil
 	}

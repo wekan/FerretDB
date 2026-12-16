@@ -2531,3 +2531,38 @@ func TestExplainGeoNearPlacement(t *testing.T) {
 		}
 	}
 }
+
+func TestExplainGeoNearOptions(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	near := bson.A{0, 0}
+	for _, tc := range []struct {
+		name string
+		spec any
+		code int32
+	}{
+		{"NonObject", 1, 10065},
+		{"MissingNear", bson.D{{"distanceField", "distance"}}, 5860400},
+		{"UnknownOption", bson.D{{"near", near}, {"extra", true}}, 25278},
+		{"WrongKeyType", bson.D{{"near", near}, {"key", 1}}, 25278},
+		{"WrongDistanceFieldType", bson.D{{"near", near}, {"distanceField", 1}}, 16606},
+		{"WrongQueryType", bson.D{{"near", near}, {"query", 1}}, 25278},
+		{"NegativeDistance", bson.D{{"near", near}, {"minDistance", -1}}, 25278},
+		{"WrongNearType", bson.D{{"near", 1}}, 25278},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pipeline := bson.A{bson.D{{"$geoNear", tc.spec}}}
+			cmd := bson.D{{"aggregate", collection.Name()}, {"pipeline", pipeline}, {"cursor", bson.D{}}}
+			for _, mode := range []string{"aggregate", "queryPlanner", "executionStats", "allPlansExecution"} {
+				request := cmd
+				if mode != "aggregate" {
+					request = bson.D{{"explain", cmd}, {"verbosity", mode}}
+				}
+				var cmdErr mongo.CommandError
+				err := collection.Database().RunCommand(ctx, request).Err()
+				require.ErrorAs(t, err, &cmdErr, "%s", mode)
+				require.Equal(t, tc.code, cmdErr.Code, "%s", mode)
+			}
+		})
+	}
+}

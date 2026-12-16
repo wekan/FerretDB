@@ -15,7 +15,6 @@
 package stages
 
 import (
-	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/must"
@@ -37,7 +36,7 @@ func resolveGeoNearPipeline(pipeline []any, vars *types.Document) (bool, error) 
 		}
 		switch stage.Command() {
 		case "$geoNear":
-			spec, err := common.GetRequiredParam[*types.Document](stage, "$geoNear")
+			spec, err := geoNearSpec(stage)
 			if err != nil {
 				return false, err
 			}
