@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Support fuzzy text queries in local `$search` and `$searchMeta`. Match
+  Unicode spelling variants with one or two edits, exact prefixes and
+  per-term expansion limits. Reuse spill storage for the second pass.
+
 - Support `score.function` in local searches. Combine relevance and numeric
   fields with arithmetic, base-10 logarithms and Gaussian decay. Keep matches
   with negative or undefined final function results at score zero.

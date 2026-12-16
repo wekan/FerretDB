@@ -127,14 +127,45 @@ nonfinite final function score becomes zero and the document still matches.
 
 Both `path` and `query` accept a string or an array of strings. Dotted paths
 traverse arrays. The analyzer lowercases runs of Unicode letters, numbers
-and marks. The default `matchCriteria` is `"any"`. Stemming, synonyms, fuzzy
-queries and custom analyzers are unavailable.
+and marks. The default `matchCriteria` is `"any"`. Stemming, synonyms and
+custom analyzers are unavailable.
 
 Each distinct matching term contributes the square root of its frequency.
 FerretDB divides the sum by the square root of the total token count across
 the selected fields. Higher scores come first and ties retain input order.
 Scores can differ from Atlas Search. Matching documents can spill to disk
 with `allowDiskUse: true`. Scores and offsets remain in memory.
+
+### Match spelling variants
+
+Pass `fuzzy: {}` inside `text` for the [MongoDB Search defaults](https://www.mongodb.com/docs/search/query/operators-collectors/text/).
+This example allows one edit after the first two characters, so `aplpe`
+can match `apple` by swapping adjacent letters.
+
+```javascript
+db.articles.aggregate([
+  { $search: { text: {
+    path: "title", query: "aplpe",
+    fuzzy: { maxEdits: 1, prefixLength: 2, maxExpansions: 10 }
+  } } }
+]);
+```
+
+The local matcher counts insertions, deletions, substitutions and adjacent
+transpositions in Unicode code points. `maxEdits` accepts 1 or 2 and defaults
+to 2. `prefixLength` defaults to 0. Edits must be fewer than the shorter
+term's length. Each query term keeps up to `maxExpansions` distinct variants
+(default 50), including exact matches. FerretDB favors smaller edit distances
+relative to the shorter length, breaking ties lexically. This similarity
+also weights term frequencies.
+
+Fuzzy queries buffer the input, including for counts, then replay it to
+apply the selected variants. Input documents can spill with `allowDiskUse`.
+The expansion dictionary stays in memory. Expansion selection spans the
+collection before compound filters, so terms outside a tenant can affect
+which variants qualify.
+
+### Metadata in later stages
 
 Project metadata from hits before replacing or grouping documents.
 A [fusion pipeline](vector-search.md) can use a text branch alongside a

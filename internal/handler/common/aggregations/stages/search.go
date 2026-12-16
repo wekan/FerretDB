@@ -35,6 +35,7 @@ import (
 // belongs to each execution, including repeated invocations in a lookup.
 type textSearch struct {
 	match    searchPredicate
+	fuzzy    []*textClause
 	metaOnly bool
 	count    string
 	disk     fusionDiskPolicy
@@ -117,7 +118,7 @@ func newSearch(stage *types.Document) (aggregations.Stage, error) {
 			return nil, searchError("Expected one search operator")
 		}
 		v, _ := spec.Get(key)
-		s.match, err = parseSearchPredicate(key, v)
+		s.match, err = s.parseSearchPredicate(key, v)
 		if err != nil {
 			return nil, err
 		}
@@ -131,16 +132,17 @@ func newSearch(stage *types.Document) (aggregations.Stage, error) {
 type textClause struct {
 	paths [][]string
 	terms map[string]bool
+	fuzzy *fuzzyOptions
 	all   bool
 }
 
 // Predicates share a per-execution scratch map. Each text clause clears it before use.
-type searchPredicate func(*types.Document, map[string]int) (float64, bool)
+type searchPredicate func(*types.Document, *searchState) (float64, bool)
 
-func parseSearchPredicate(name string, raw any) (searchPredicate, error) {
+func (stage *textSearch) parseSearchPredicate(name string, raw any) (searchPredicate, error) {
 	spec, ok := raw.(*types.Document)
 	if !ok || !spec.Has("score") {
-		return parseSearchOperator(name, raw)
+		return stage.parseSearchOperator(name, raw)
 	}
 	// Leave the original command intact for explain and repeated execution.
 	args := must.NotFail(types.NewDocument())
@@ -155,11 +157,11 @@ func parseSearchPredicate(name string, raw any) (searchPredicate, error) {
 	if err != nil {
 		return nil, err
 	}
-	predicate, err := parseSearchOperator(name, args)
+	predicate, err := stage.parseSearchOperator(name, args)
 	if err != nil {
 		return nil, err
 	}
-	return func(doc *types.Document, freq map[string]int) (float64, bool) {
+	return func(doc *types.Document, freq *searchState) (float64, bool) {
 		base, matched := predicate(doc, freq)
 		if !matched {
 			return 0, false
@@ -168,10 +170,10 @@ func parseSearchPredicate(name string, raw any) (searchPredicate, error) {
 	}, nil
 }
 
-func parseSearchOperator(name string, raw any) (searchPredicate, error) {
+func (stage *textSearch) parseSearchOperator(name string, raw any) (searchPredicate, error) {
 	switch name {
 	case "compound":
-		return parseCompound(raw)
+		return stage.parseCompound(raw)
 	case "equals":
 		return parseSearchEquals(raw)
 	case "text":
@@ -186,6 +188,14 @@ func parseSearchOperator(name string, raw any) (searchPredicate, error) {
 	for _, key := range text.Keys() {
 		switch key {
 		case "query", "path":
+		case "fuzzy":
+			v, _ := text.Get(key)
+			opts, err := parseFuzzy(v)
+			if err != nil {
+				return nil, err
+			}
+			s.fuzzy = opts
+			stage.fuzzy = append(stage.fuzzy, s)
 		case "matchCriteria":
 			v, _ := text.Get(key)
 			if v != "any" && v != "all" {
@@ -229,18 +239,18 @@ func searchSeparator(r rune) bool {
 	return !unicode.IsLetter(r) && !unicode.IsNumber(r) && !unicode.IsMark(r)
 }
 
-func (s *textClause) scan(v any, path []string, freq map[string]int) int {
+func (s *textClause) scan(v any, path []string, visit func(string)) int {
 	switch v := v.(type) {
 	case *types.Array:
 		n := 0
 		for i := range v.Len() {
-			n += s.scan(must.NotFail(v.Get(i)), path, freq)
+			n += s.scan(must.NotFail(v.Get(i)), path, visit)
 		}
 		return n
 	case *types.Document:
 		if len(path) > 0 {
 			child, _ := v.Get(path[0])
-			return s.scan(child, path[1:], freq)
+			return s.scan(child, path[1:], visit)
 		}
 	case string:
 		if len(path) != 0 {
@@ -249,21 +259,32 @@ func (s *textClause) scan(v any, path []string, freq map[string]int) int {
 		n := 0
 		for token := range strings.FieldsFuncSeq(v, searchSeparator) {
 			n++
-			term := strings.ToLower(token)
-			if s.terms[term] {
-				freq[term]++
-			}
+			visit(strings.ToLower(token))
 		}
 		return n
 	}
 	return 0
 }
 
-func (s *textClause) matchText(doc *types.Document, freq map[string]int) (float64, bool) {
+func (s *textClause) matchText(doc *types.Document, state *searchState) (float64, bool) {
+	freq := state.counts
+	visit := func(term string) {
+		if s.terms[term] {
+			freq[term]++
+		}
+	}
+	if s.fuzzy != nil {
+		expanded := state.expanded[s]
+		visit = func(term string) {
+			for query, weight := range expanded[term] {
+				freq[query] += weight
+			}
+		}
+	}
 	clear(freq)
 	length := 0
 	for _, path := range s.paths {
-		length += s.scan(doc, path, freq)
+		length += s.scan(doc, path, visit)
 	}
 	if len(freq) == 0 || s.all && len(freq) != len(s.terms) {
 		return 0, false
@@ -277,7 +298,7 @@ func (s *textClause) matchText(doc *types.Document, freq map[string]int) (float6
 	slices.Sort(keys)
 	var score float64
 	for _, k := range keys {
-		score += math.Sqrt(float64(freq[k]))
+		score += math.Sqrt(freq[k])
 	}
 	return score / math.Sqrt(float64(length)), true
 }
@@ -295,7 +316,15 @@ func (s *textSearch) ProcessWithStats(ctx context.Context, input types.Documents
 	}
 	var hits []hit
 	var matches int64
-	freq := map[string]int{}
+	sourceIndex := -1
+	freq := &searchState{counts: map[string]float64{}}
+	if len(s.fuzzy) > 0 {
+		var err error
+		input, err = s.expandFuzzy(ctx, input, closer, payloads, freq)
+		if err != nil {
+			return nil, err
+		}
+	}
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -307,6 +336,7 @@ func (s *textSearch) ProcessWithStats(ctx context.Context, input types.Documents
 		if err != nil {
 			return nil, err
 		}
+		sourceIndex++
 		score, ok := s.match(doc, freq)
 		if !ok {
 			continue
@@ -315,9 +345,13 @@ func (s *textSearch) ProcessWithStats(ctx context.Context, input types.Documents
 		if s.metaOnly {
 			continue
 		}
-		index, err := payloads.add(ctx, doc)
-		if err != nil {
-			return nil, err
+		// Fuzzy expansion already retained every input in this spool.
+		index := sourceIndex
+		if len(s.fuzzy) == 0 {
+			index, err = payloads.add(ctx, doc)
+			if err != nil {
+				return nil, err
+			}
 		}
 		hits = append(hits, hit{index, score})
 	}
@@ -372,7 +406,7 @@ func parseSearchEquals(raw any) (searchPredicate, error) {
 	default:
 		return nil, searchError("Unsupported equals value")
 	}
-	return func(doc *types.Document, _ map[string]int) (float64, bool) {
+	return func(doc *types.Document, _ *searchState) (float64, bool) {
 		if searchEquals(doc, path.Slice(), value) {
 			return 1, true
 		}
@@ -400,7 +434,7 @@ func searchEquals(v any, path []string, value any) bool {
 	return searchEquals(child, path[1:], value)
 }
 
-func parseCompound(raw any) (searchPredicate, error) {
+func (stage *textSearch) parseCompound(raw any) (searchPredicate, error) {
 	spec, ok := raw.(*types.Document)
 	if !ok {
 		return nil, searchError("compound requires an object")
@@ -432,7 +466,7 @@ func parseCompound(raw any) (searchPredicate, error) {
 			}
 			name := sub.Keys()[0]
 			arg, _ := sub.Get(name)
-			pred, err := parseSearchPredicate(name, arg)
+			pred, err := stage.parseSearchPredicate(name, arg)
 			if err != nil {
 				return nil, err
 			}
@@ -445,7 +479,7 @@ func parseCompound(raw any) (searchPredicate, error) {
 	if minimum == 0 && len(groups["should"]) > 0 && len(groups["must"])+len(groups["filter"]) == 0 {
 		minimum = 1
 	}
-	return func(doc *types.Document, freq map[string]int) (float64, bool) {
+	return func(doc *types.Document, freq *searchState) (float64, bool) {
 		for _, test := range groups["filter"] {
 			if _, ok := test(doc, freq); !ok {
 				return 0, false
