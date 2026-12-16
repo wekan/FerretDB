@@ -124,7 +124,7 @@ func validateTimeSeriesTTLFilter(opts backends.TimeSeriesOptions, filter *types.
 				arg, _ := predicate.Get(op)
 				switch op {
 				case "$geoWithin", "$within":
-					if err := common.ValidateGeoWithin(arg); err != nil {
+					if err := common.ValidateGeoWithin(op, arg); err != nil {
 						return err
 					}
 					continue

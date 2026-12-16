@@ -1247,7 +1247,7 @@ func filterFieldExpr(doc *types.Document, filterKey, filterSuffix string, expr *
 			}
 
 		case "$geoWithin", "$within":
-			region, err := parseGeoWithin(exprValue)
+			region, err := parseGeoWithin(exprKey, exprValue)
 			if err != nil {
 				return false, err
 			}

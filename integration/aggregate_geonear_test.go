@@ -2166,3 +2166,52 @@ func TestGeoWithinCircleRadius(t *testing.T) {
 		})
 	}
 }
+
+func TestGeoWithinLegacyOptions(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertMany(ctx, []any{
+		bson.D{{"_id", "inside"}, {"point", bson.A{1, 0}}},
+		bson.D{{"_id", "outside"}, {"point", bson.A{4, 0}}},
+	})
+	require.NoError(t, err)
+	center := bson.E{Key: "$center", Value: bson.A{bson.A{0, 0}, 2}}
+	for _, test := range []struct {
+		name   string
+		shape  bson.D
+		modern string
+		legacy string
+	}{
+		{"first", bson.D{{"$uniqueDocs", true}, center}, "inside", "inside"},
+		{"last", bson.D{center, {"$uniqueDocs", false}}, "", "inside"},
+		{"arbitraryValue", bson.D{center, {"$uniqueDocs", bson.D{{"unused", true}}}}, "", "inside"},
+		{"alone", bson.D{{"$uniqueDocs", true}}, "", ""},
+		{"unknown", bson.D{center, {"$unused", false}}, "", ""},
+		{"multiple", bson.D{center, {"$box", bson.A{bson.A{3, -1}, bson.A{5, 1}}}}, "", "outside"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			for _, syntax := range []struct{ operator, id string }{
+				{"$geoWithin", test.modern},
+				{"$within", test.legacy},
+			} {
+				filter := bson.D{{"point", bson.D{{syntax.operator, test.shape}}}}
+				check := func(cursor *mongo.Cursor, err error) {
+					t.Helper()
+					if syntax.id == "" {
+						var commandErr mongo.CommandError
+						require.ErrorAs(t, err, &commandErr, syntax.operator)
+						require.EqualValues(t, 2, commandErr.Code, syntax.operator)
+						return
+					}
+					require.NoError(t, err, syntax.operator)
+					var rows []bson.M
+					require.NoError(t, cursor.All(ctx, &rows))
+					require.Len(t, rows, 1)
+					require.Equal(t, syntax.id, rows[0]["_id"])
+				}
+				check(collection.Find(ctx, filter))
+				check(collection.Aggregate(ctx, bson.A{bson.D{{"$match", filter}}}))
+			}
+		})
+	}
+}

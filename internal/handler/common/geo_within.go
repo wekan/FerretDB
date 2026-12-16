@@ -32,20 +32,41 @@ type geoWithinRegion struct {
 }
 
 // ValidateGeoWithin validates the supported planar and spherical regions.
-func ValidateGeoWithin(value any) error {
-	_, err := parseGeoWithin(value)
+func ValidateGeoWithin(operator string, value any) error {
+	_, err := parseGeoWithin(operator, value)
 	return err
 }
 
-func parseGeoWithin(value any) (geoWithinRegion, error) {
+func parseGeoWithin(operator string, value any) (geoWithinRegion, error) {
 	doc, ok := value.(*types.Document)
-	if !ok || doc.Len() != 1 {
+	if !ok {
 		return geoWithinRegion{}, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue,
-			"$geoWithin requires a single supported geometry")
+			operator+" requires a geometry object")
 	}
+	var region geoWithinRegion
+	for _, key := range doc.Keys() {
+		if operator == "$geoWithin" && region.test != nil {
+			return geoWithinRegion{}, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue,
+				"$geoWithin does not accept multiple shapes")
+		}
+		if key == "$uniqueDocs" {
+			continue
+		}
+		arg, _ := doc.Get(key)
+		var err error
+		region, err = parseGeoWithinShape(key, arg)
+		if err != nil {
+			return geoWithinRegion{}, err
+		}
+	}
+	if region.test == nil {
+		return geoWithinRegion{}, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue,
+			operator+" requires a geometry")
+	}
+	return region, nil
+}
 
-	key := doc.Keys()[0]
-	arg, _ := doc.Get(key)
+func parseGeoWithinShape(key string, arg any) (geoWithinRegion, error) {
 	switch key {
 	case "$polygon":
 		return parseGeoWithinPolygon(arg)

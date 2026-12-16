@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Support the legacy `$uniqueDocs` option in geospatial containment filters.
+  Match MongoDB's option ordering for `$geoWithin` and last-shape behavior
+  for `$within`.
+
 - Accept positive infinity as an unbounded radius for `$geoWithin`
   with `$center` or `$centerSphere`.
 
