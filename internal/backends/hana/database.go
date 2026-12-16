@@ -185,6 +185,9 @@ func (db *database) DropCollection(ctx context.Context, params *backends.DropCol
 	}
 
 	if owner != "" {
+		if err := removeTextIndex(ctx, db.hdb, db.name, owner); err != nil {
+			db.l.WarnContext(ctx, "Failed to clean up dropped collection text index", slog.Any("error", err))
+		}
 		// Collection DDL and catalog cleanup are separate operations.
 		if err := db.removeSearchIndexOwner(ctx, owner); err != nil {
 			db.l.WarnContext(ctx, "Failed to clean up dropped collection search indexes", slog.Any("error", err))

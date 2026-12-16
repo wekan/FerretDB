@@ -19,6 +19,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -330,7 +331,24 @@ func listExistingIndexes(
 		})
 	}
 
-	res := backends.ListIndexesResult{Indexes: indexes}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	owner, err := textIndexOwner(ctx, hdb, database, collection)
+	if err != nil {
+		return nil, err
+	}
+	if owner != "" {
+		index, err := readTextIndex(ctx, hdb, database, owner)
+		if err != nil {
+			return nil, err
+		}
+		if index != nil {
+			indexes = append(indexes, *index)
+		}
+	}
+
+	res := backends.ListIndexesResult{Indexes: indexes, TextIndexMetadata: true}
 
 	sort.Slice(res.Indexes, func(i, j int) bool {
 		return res.Indexes[i].Name < res.Indexes[j].Name
@@ -366,6 +384,22 @@ func createIndexes(
 
 	// HANATODO Can we support more than one field for indexes in HANA DocStore?
 	for _, index := range params.Indexes {
+		if slices.ContainsFunc(index.Key, func(key backends.IndexKeyPair) bool { return key.Text }) {
+			if indexExists(existingIndexes.Indexes, index.Name) {
+				continue
+			}
+			owner, err := textIndexOwner(ctx, hdb, database, collection)
+			if err != nil {
+				return nil, err
+			}
+			if owner == "" {
+				return nil, backends.NewError(backends.ErrorCodeCollectionDoesNotExist, nil)
+			}
+			if err := storeTextIndex(ctx, hdb, database, owner, index); err != nil {
+				return nil, err
+			}
+			continue
+		}
 		if !indexExists(existingIndexes.Indexes, index.Name) {
 			createStmt = fmt.Sprintf(
 				sql,

@@ -273,7 +273,8 @@ newest push, and the platforms each test image publishes from its registry.
   keys. Extend text-index metadata to remaining backends and verify
   indexed-field traversal beyond the verified wildcard weight rules, remaining
   query restrictions, including missing text indexes on backends that still
-  lack text-index metadata, and text-score propagation across additional aggregation
+  lack text-index metadata. Verify legacy SAP HANA DocStore text-index DDL
+  and catalog lifecycle against a live server. Verify text-score propagation across additional aggregation
   stages and subpipelines beyond collection-backed union and lookup branches,
   and result ordering.
 - **Search fusion stages:** extend `$rankFusion` and `$scoreFusion` for

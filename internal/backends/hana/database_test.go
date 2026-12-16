@@ -154,3 +154,57 @@ func TestHANACollectionUUIDLifecycle(t *testing.T) {
 	require.Equal(t, retained, must.NotFail(rows[0].Get("owner")))
 
 }
+
+func TestHANATextIndexLifecycle(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Ctx(t)
+	params := NewBackendParams{URI: testutil.TestHanaURI(t), L: testutil.Logger(t)}
+	b, err := NewBackend(&params)
+	require.NoError(t, err)
+	t.Cleanup(b.Close)
+
+	dbName := testutil.DatabaseName(t)
+	db, err := b.Database(dbName)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		require.NoError(t, b.DropDatabase(ctx, &backends.DropDatabaseParams{Name: dbName}))
+	})
+
+	index := backends.IndexInfo{
+		Name: "text_search", Key: []backends.IndexKeyPair{{Field: "tenant"}, {Field: "body", Text: true}},
+		Hidden: true, TextOptions: &backends.TextIndexOptions{
+			DefaultLanguage: "none", LanguageOverride: "locale", TextIndexVersion: 2,
+			Weights: map[string]int32{"body": 4},
+		},
+	}
+	c, err := db.Collection("original")
+	require.NoError(t, err)
+	_, err = c.CreateIndexes(ctx, &backends.CreateIndexesParams{Indexes: []backends.IndexInfo{index}})
+	require.NoError(t, err)
+	check := func(name string, present bool) backends.Collection {
+		t.Helper()
+		target, err := db.Collection(name)
+		require.NoError(t, err)
+		result, err := target.ListIndexes(ctx, new(backends.ListIndexesParams))
+		require.NoError(t, err)
+		require.True(t, result.TextIndexMetadata)
+		if present {
+			require.Contains(t, result.Indexes, index)
+		} else {
+			require.NotContains(t, result.Indexes, index)
+		}
+		return target
+	}
+	check("original", true)
+	require.NoError(t, db.RenameCollection(ctx, &backends.RenameCollectionParams{OldName: "original", NewName: "renamed"}))
+	c = check("renamed", true)
+	_, err = c.DropIndexes(ctx, &backends.DropIndexesParams{Indexes: []string{index.Name}})
+	require.NoError(t, err)
+	check("renamed", false)
+
+	_, err = c.CreateIndexes(ctx, &backends.CreateIndexesParams{Indexes: []backends.IndexInfo{index}})
+	require.NoError(t, err)
+	require.NoError(t, db.DropCollection(ctx, &backends.DropCollectionParams{Name: "renamed"}))
+	require.NoError(t, db.CreateCollection(ctx, &backends.CreateCollectionParams{Name: "renamed"}))
+	check("renamed", false)
+}

@@ -191,10 +191,13 @@ aggregate explain.
 
 MySQL stores text-index keys, field weights, language settings, index version,
 and visibility. Recreate an older MySQL index if `listIndexes` reports its
-text fields as ordinary ascending keys.
+text fields as ordinary ascending keys. Legacy SAP HANA DocStore stores text
+definitions separately from native hash indexes. Recreating an older index
+whose text definition was discarded applies there as well.
 
 A `$text` query returns `IndexNotFound` (27) if the collection does not exist
-or if its SQLite, PostgreSQL, MySQL, or shared SQL catalog has no text index.
+or if its SQLite, PostgreSQL, MySQL, shared SQL, or SAP HANA DocStore catalog
+has no text index.
 A hidden text index cannot serve a text query. If the only text index is
 hidden, the query returns `NoQueryExecutionPlans` (291).
 

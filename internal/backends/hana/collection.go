@@ -464,11 +464,29 @@ func (c *collection) DropIndexes(ctx context.Context, params *backends.DropIndex
 
 	// HANATODO Check if index is on this collection.
 
+	owner, err := textIndexOwner(ctx, c.hdb, c.database, c.name)
+	if err != nil {
+		return nil, err
+	}
+	var textIndex *backends.IndexInfo
+	if owner != "" {
+		textIndex, err = readTextIndex(ctx, c.hdb, c.database, owner)
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	sql := "DROP INDEX %q.%q"
 
 	var droptStmt string
 
 	for _, index := range params.Indexes {
+		if textIndex != nil && textIndex.Name == index {
+			if err := removeTextIndex(ctx, c.hdb, c.database, owner); err != nil {
+				return nil, err
+			}
+			continue
+		}
 		droptStmt = fmt.Sprintf(sql, c.database, prefixIndexName(c.name, index))
 
 		_, err := c.hdb.ExecContext(ctx, droptStmt)

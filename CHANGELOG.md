@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Persist legacy SAP HANA DocStore text-index definitions in a catalog
+  keyed by collection identity. Text queries can use the stored keys,
+  weights, language settings, version, and visibility.
+
 - Return `IndexNotFound` for `$text` queries on missing collections or
   when a catalog that preserves text indexes reports none. Apply the same
   checks during planner-only explain.
