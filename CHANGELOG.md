@@ -5,7 +5,8 @@
 ## Upcoming FerretDB release
 
 - Validate change stream options and watch namespaces in `explain`,
-  including invalid deployment-wide watch targets.
+  including invalid deployment-wide watch targets. Include submitted stream
+  stages in explain output for every verbosity.
 
 - Return MongoDB conversion error 241 for direct string conversion of
   Symbol, Code, Code with Scope, and DBPointer. `$convert` supports an

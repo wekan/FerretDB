@@ -131,7 +131,8 @@ newest push, and the platforms each test image publishes from its registry.
   drop, along with index creation and removal. Both backends preserve terminal
   events across database drops. Cursor replies report their latest scanned
   operation time. Add a shared logical clock for collection, database and
-  deployment streams, and implement deployment-wide watches for
+  deployment streams. Report measured change journal scan and stage counts
+  for execution-statistics explain. Implement deployment-wide watches for
   `allChangesForCluster: true` on `admin`.
   Modifier `$set` retains whole-object and whole-array assignments. Array
   removal modifiers retain their whole-array changes and `$rename` retains

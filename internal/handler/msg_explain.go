@@ -651,7 +651,7 @@ func (h *Handler) explainAggregatePipeline(ctx context.Context, db backends.Data
 		}
 	}
 
-	if terminal != nil {
+	if stream || terminal != nil {
 		reply.Set("stages", must.NotFail(types.NewArray(params.StagesDocs...)))
 	}
 	scope := aggregateVariableScope(vars)

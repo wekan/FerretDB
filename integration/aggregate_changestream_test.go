@@ -2663,20 +2663,25 @@ func TestExplainChangeStreamOptions(t *testing.T) {
 	db := collection.Database()
 	requireChangeStreamTopology(t, ctx, db)
 	for _, tc := range []struct {
-		name string
-		spec bson.D
-		code int32
+		name      string
+		spec      bson.D
+		code      int32
+		verbosity string
 	}{
-		{"valid", bson.D{}, 0},
-		{"invalidBoolean", bson.D{{"allChangesForCluster", "true"}}, 14},
-		{"invalidScope", bson.D{{"allChangesForCluster", true}}, 72},
+		{"valid", bson.D{}, 0, "queryPlanner"},
+		{"executionStats", bson.D{}, 0, "executionStats"},
+		{"allPlansExecution", bson.D{}, 0, "allPlansExecution"},
+		{"invalidBoolean", bson.D{{"allChangesForCluster", "true"}}, 14, "queryPlanner"},
+		{"invalidScope", bson.D{{"allChangesForCluster", true}}, 72, "queryPlanner"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cmd := bson.D{{"aggregate", collection.Name()}, {"cursor", bson.D{}},
 				{"pipeline", mongo.Pipeline{{{"$changeStream", tc.spec}}}}}
-			err := db.RunCommand(ctx, bson.D{{"explain", cmd}, {"verbosity", "queryPlanner"}}).Err()
+			var result bson.M
+			err := db.RunCommand(ctx, bson.D{{"explain", cmd}, {"verbosity", tc.verbosity}}).Decode(&result)
 			if tc.code == 0 {
 				require.NoError(t, err)
+				require.NotEmpty(t, result["stages"])
 				return
 			}
 			var commandErr mongo.CommandError
