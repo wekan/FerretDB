@@ -171,7 +171,7 @@ with an exclusion.
 | Keyword             | Status | Comments                                                        |
 | ------------------- | ------ | --------------------------------------------------------------- |
 | `recordId`          | ✅️    | The storage-level identity of the document                       |
-| `textScore`         | ⚠️     | Counts matching terms and phrases with the configured field weights. MongoDB applies additional scoring rules. A `$text` filter is required. |
+| `textScore`         | ⚠️     | Version 2 and 3 text indexes weight distinct positive terms by their frequency within each indexed string and apply a bonus for whole-string matches. Version 1 uses weighted occurrence counts. A `$text` filter is required. |
 | `indexKey`          | ❌     | The index a query used is not available to the projection        |
 | `sortKey`           | ❌     | Internal to the query plan                                       |
 | `searchScore`       | ❌     | Atlas Search                                                     |

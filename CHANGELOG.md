@@ -4,8 +4,13 @@
 
 ## Upcoming FerretDB release
 
+- Normalize find `textScore` projections for version 2 and 3 text indexes
+  using per-string term frequency, index field weights, and the whole-string
+  match bonus. Score each distinct positive query term, including terms in
+  quoted phrases.
+
 - Match accent variants by default in version 3 text indexes and honor
-  `$diacriticSensitive` in term, phrase, negation, and score calculations.
+  `$diacriticSensitive` when matching terms, phrases, and negations.
   Earlier index versions preserve accents. Require each positive quoted
   phrase in indexed text queries.
 

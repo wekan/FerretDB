@@ -110,9 +110,10 @@ func BindTextIndex(ctx context.Context, coll backends.Collection, filter *types.
 }
 
 type weightedText struct {
-	value  string
-	weight int32
-	terms  map[string]int64
+	original string
+	value    string
+	weight   int32
+	terms    map[string]int64
 }
 
 func textIndex(ctx context.Context) *TextIndex {
@@ -140,7 +141,7 @@ func (index *TextIndex) collect(value any, path string, fromArray bool, language
 			for _, term := range language.terms(v, options) {
 				terms[term]++
 			}
-			*texts = append(*texts, weightedText{value: options.normalizeDiacritics(v), weight: max(weight, 1), terms: terms})
+			*texts = append(*texts, weightedText{original: v, value: options.normalizeDiacritics(v), weight: max(weight, 1), terms: terms})
 		}
 	case *types.Document:
 		if path != "" && !index.wildcard && !index.prefixes[path] {

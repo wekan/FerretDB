@@ -738,8 +738,7 @@ func filterTextOperator(ctx context.Context, doc *types.Document, filterValue an
 	return false, nil
 }
 
-// textSearchScore weights positive term and phrase occurrences by their text
-// index field. The score uses the same searchable text as the matcher.
+// textSearchScore computes the score for the positive terms of a text filter.
 func textSearchScore(ctx context.Context, doc *types.Document, textDoc *types.Document) (float64, error) {
 	search, options, err := parseTextFilter(textDoc, handlererrors.ErrBadValue)
 	if err != nil {
@@ -752,6 +751,10 @@ func textSearchScore(ctx context.Context, doc *types.Document, textDoc *types.Do
 		return 0, err
 	}
 	posWords, posPhrases, _, _ := parseTextSearch(search)
+	if index := textIndex(ctx); index != nil && index.version >= 2 {
+		return indexedTextScore(searchableText(ctx, doc, textMatchOptions{}.forIndex(index)), language, index, posWords, posPhrases), nil
+	}
+
 	posWords, posPhrases = indexedSearchTerms(language, posWords, posPhrases, options)
 
 	if len(posWords) == 0 && len(posPhrases) == 0 {
@@ -771,6 +774,59 @@ func textSearchScore(ctx context.Context, doc *types.Document, textDoc *types.Do
 	}
 
 	return score, nil
+}
+
+// indexedTextScore adds each distinct positive term's contribution from each
+// indexed string. Case and accent sensitivity determine matches separately.
+func indexedTextScore(texts []weightedText, language *textLanguage, index *TextIndex, words, phrases []string) float64 {
+	var terms []string
+	seen := make(map[string]bool)
+	for _, input := range slices.Concat(words, phrases) {
+		for _, term := range language.terms(input, textMatchOptions{}.forIndex(index)) {
+			if !seen[term] {
+				terms = append(terms, term)
+				seen[term] = true
+			}
+		}
+	}
+
+	var score float64
+	for _, entry := range texts {
+		var total int64
+		for _, count := range entry.terms {
+			total += count
+		}
+		for _, term := range terms {
+			count := entry.terms[term]
+			if count == 0 {
+				continue
+			}
+			frequency := 2 - math.Ldexp(1, 1-int(count))
+			contribution := frequency * (0.5 + 0.5*float64(count)/float64(total))
+			if equalTextIgnoringASCIICase(entry.original, term) {
+				contribution *= 1.1
+			}
+			score += float64(entry.weight) * contribution
+		}
+	}
+	return score
+}
+
+// equalTextIgnoringASCIICase compares the original field with a scored term.
+func equalTextIgnoringASCIICase(original, term string) bool {
+	if len(original) != len(term) {
+		return false
+	}
+	for i := 0; i < len(original); i++ {
+		b := original[i]
+		if b >= 'A' && b <= 'Z' {
+			b += 'a' - 'A'
+		}
+		if b != term[i] {
+			return false
+		}
+	}
+	return true
 }
 
 // countWord counts how many times term appears as a whole word across texts.

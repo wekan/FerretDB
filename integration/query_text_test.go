@@ -462,3 +462,46 @@ func TestQueryTextLegacyIndexDiacritics(t *testing.T) {
 		require.Equal(t, []string{"plain"}, findTextIDs(t, ctx, collection, filter))
 	}
 }
+
+func TestQueryTextScoreNormalization(t *testing.T) {
+	t.Parallel()
+
+	for _, version := range []int32{2, 3} {
+		t.Run(map[int32]string{2: "v2", 3: "v3"}[version], func(t *testing.T) {
+			ctx, collection := setup.Setup(t)
+			_, err := collection.Indexes().CreateOne(ctx, mongo.IndexModel{
+				Keys: bson.D{{"title", "text"}, {"body", "text"}},
+				Options: options.Index().SetTextVersion(version).SetDefaultLanguage("none").
+					SetWeights(bson.D{{"title", 5}}),
+			})
+			require.NoError(t, err)
+			_, err = collection.InsertMany(ctx, []any{
+				bson.D{{"_id", "single"}, {"body", "COFFEE"}},
+				bson.D{{"_id", "repeat"}, {"body", "Coffee coffee tea"}},
+				bson.D{{"_id", "weighted"}, {"title", "coffee"}, {"body", bson.A{"coffee tea", "coffee"}}},
+				bson.D{{"_id", "accent"}, {"body", "café"}},
+			})
+			require.NoError(t, err)
+
+			for _, test := range []struct {
+				id, search string
+				sensitive  bool
+				want       float64
+			}{
+				{"single", "coffee", false, 1.1},
+				{"repeat", "coffee coffee -milk", false, 1.25},
+				{"repeat", "Coffee", true, 1.25},
+				{"repeat", `"coffee tea"`, false, 1.25 + 2.0/3},
+				{"weighted", "coffee", false, 5.5 + 0.75 + 1.1},
+				{"accent", "café", false, map[int32]float64{2: 1.1, 3: 1}[version]},
+			} {
+				var result struct{ Score float64 }
+				err := collection.FindOne(ctx, bson.D{{"_id", test.id}, {"$text", bson.D{
+					{"$search", test.search}, {"$caseSensitive", test.sensitive},
+				}}}, options.FindOne().SetProjection(bson.D{{"score", bson.D{{"$meta", "textScore"}}}})).Decode(&result)
+				require.NoError(t, err, "%s %s", test.id, test.search)
+				require.InDelta(t, test.want, result.Score, 1e-12, "%s %s", test.id, test.search)
+			}
+		})
+	}
+}
