@@ -130,14 +130,13 @@ func parseChangeStream(pipeline []any) (changeStreamOptions, error) {
 	if err != nil {
 		return opts, err
 	}
+	var resumeAfter, startAfter *types.Document
 	for _, key := range spec.Keys() {
 		switch key {
-		case "resumeAfter", "startAfter":
-			if opts.resumeToken != nil || opts.startAt != nil {
-				return opts, changeStreamError(handlererrors.ErrBadValue, "resumeAfter, startAfter and startAtOperationTime are mutually exclusive")
-			}
-			opts.resumeToken, err = common.GetRequiredParam[*types.Document](spec, key)
-			opts.startAfter = key == "startAfter"
+		case "resumeAfter":
+			resumeAfter, err = common.GetRequiredParam[*types.Document](spec, key)
+		case "startAfter":
+			startAfter, err = common.GetRequiredParam[*types.Document](spec, key)
 		case "fullDocument":
 			opts.fullDocument, err = common.GetRequiredParam[string](spec, key)
 			if err == nil && opts.fullDocument != "default" && opts.fullDocument != "updateLookup" &&
@@ -155,9 +154,6 @@ func parseChangeStream(pipeline []any) (changeStreamOptions, error) {
 				return opts, changeStreamError(handlererrors.ErrBadValue, "Invalid fullDocumentBeforeChange value")
 			}
 		case "startAtOperationTime":
-			if opts.resumeToken != nil {
-				return opts, changeStreamError(handlererrors.ErrBadValue, "resumeAfter, startAfter and startAtOperationTime are mutually exclusive")
-			}
 			var ts types.Timestamp
 			ts, err = common.GetRequiredParam[types.Timestamp](spec, key)
 			opts.startAt = &ts
@@ -174,6 +170,23 @@ func parseChangeStream(pipeline []any) (changeStreamOptions, error) {
 		if err != nil {
 			return opts, err
 		}
+	}
+	if resumeAfter != nil && startAfter != nil || opts.startAt != nil && (resumeAfter != nil || startAfter != nil) {
+		for _, token := range []*types.Document{resumeAfter, startAfter} {
+			if token != nil {
+				if _, _, _, _, err := parseChangeToken(token); err != nil {
+					return opts, err
+				}
+			}
+		}
+		if resumeAfter != nil && startAfter != nil {
+			return opts, changeStreamError(handlererrors.ErrorCode(50865), "Do not specify both 'resumeAfter' and 'startAfter' in a $changeStream stage")
+		}
+		return opts, changeStreamError(handlererrors.ErrorCode(40674), "Only one type of resume option is allowed, but multiple were found")
+	}
+	opts.resumeToken, opts.startAfter = resumeAfter, startAfter != nil
+	if opts.startAfter {
+		opts.resumeToken = startAfter
 	}
 	for _, value := range pipeline[1:] {
 		stage, ok := value.(*types.Document)

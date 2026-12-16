@@ -233,7 +233,7 @@ func TestAggregateChangeStream(t *testing.T) {
 
 	_, err = items.Watch(ctx, mongo.Pipeline{}, options.ChangeStream().SetResumeAfter(lastToken).
 		SetStartAtOperationTime(&timestamp))
-	require.ErrorContains(t, err, "mutually exclusive")
+	require.ErrorContains(t, err, "Only one type of resume option is allowed")
 
 	_, err = items.Watch(ctx, mongo.Pipeline{}, options.ChangeStream().
 		SetResumeAfter(bson.M{"_data": "different-incarnation:1"}))
@@ -2676,6 +2676,13 @@ func TestExplainChangeStreamOptions(t *testing.T) {
 	ctx, collection := setup.Setup(t)
 	db := collection.Database()
 	requireChangeStreamTopology(t, ctx, db)
+	watch, err := collection.Watch(ctx, mongo.Pipeline{})
+	require.NoError(t, err)
+	defer watch.Close(ctx)
+	_, err = collection.InsertOne(ctx, bson.D{{"_id", "resume"}})
+	require.NoError(t, err)
+	require.True(t, watch.Next(ctx), "%v", watch.Err())
+	token := watch.ResumeToken()
 	for _, tc := range []struct {
 		name      string
 		spec      bson.D
@@ -2687,7 +2694,11 @@ func TestExplainChangeStreamOptions(t *testing.T) {
 		{"allPlansExecution", bson.D{}, 0, "allPlansExecution"},
 		{"invalidBoolean", bson.D{{"allChangesForCluster", "true"}}, 14, "queryPlanner"},
 		{"invalidScope", bson.D{{"allChangesForCluster", true}}, 72, "queryPlanner"},
+		{"twoTokens", bson.D{{"resumeAfter", token}, {"startAfter", token}}, 50865, "queryPlanner"},
+		{"tokenAndTime", bson.D{{"resumeAfter", token}, {"startAtOperationTime", primitive.Timestamp{T: 1}}}, 40674, "queryPlanner"},
+		{"timeAndToken", bson.D{{"startAtOperationTime", primitive.Timestamp{T: 1}}, {"startAfter", token}}, 40674, "queryPlanner"},
 		{"emptyResumeToken", bson.D{{"resumeAfter", bson.D{{"_data", ""}}}}, 40649, "queryPlanner"},
+		{"malformedTokenAndTime", bson.D{{"resumeAfter", bson.D{}}, {"startAtOperationTime", primitive.Timestamp{T: 1}}}, 40647, "queryPlanner"},
 		{"invalidResumeTokenType", bson.D{{"startAfter", bson.D{{"_data", 9}}}}, 40647, "queryPlanner"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

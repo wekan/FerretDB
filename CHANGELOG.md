@@ -11,7 +11,8 @@
   plus per-stage output counts and elapsed-time estimates including the
   change stream source and large-event splitting. Explain enforces placement
   and option rules for both change stream stages. Planner-only explain
-  validates the native resume token format.
+  validates the native resume token format. Conflicting resume options
+  return the same error codes and validation order as MongoDB 8.0.
 
 - Return MongoDB conversion error 241 for direct string conversion of
   Symbol, Code, Code with Scope, and DBPointer. `$convert` supports an
