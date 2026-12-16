@@ -25,6 +25,7 @@ import (
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
+	"go.mongodb.org/mongo-driver/mongo/options"
 
 	"github.com/FerretDB/FerretDB/integration/setup"
 )
@@ -307,6 +308,61 @@ func TestCreateIndexesSphereVersionValidation(t *testing.T) {
 			if test.code == 0 {
 				require.NoError(t, err)
 				require.EqualValues(t, 2, listIndexByName(t, ctx, collection, test.name)["2dsphereIndexVersion"])
+				return
+			}
+			var commandErr mongo.CommandError
+			require.ErrorAs(t, err, &commandErr)
+			require.Equal(t, test.code, commandErr.Code)
+		})
+	}
+}
+
+func TestCreateIndexesSphereVersionConflict(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	spec := func(name string, version int32) bson.D {
+		index := bson.D{{"name", name}, {"key", bson.D{{"location", "2dsphere"}}}}
+		if version != 0 {
+			index = append(index, bson.E{Key: "2dsphereIndexVersion", Value: version})
+		}
+		return index
+	}
+	create := func(indexes ...bson.D) error {
+		return collection.Database().RunCommand(ctx, bson.D{{"createIndexes", collection.Name()}, {"indexes", indexes}}).Err()
+	}
+
+	var commandErr mongo.CommandError
+	require.ErrorAs(t, create(spec("geo", 1), spec("geo", 2)), &commandErr)
+	require.EqualValues(t, 68, commandErr.Code)
+	require.NoError(t, create(spec("geo", 1)))
+	require.NoError(t, create(spec("geo", 2)))
+	require.NoError(t, create(spec("geo", 0)))
+	require.EqualValues(t, 1, listIndexByName(t, ctx, collection, "geo")["2dsphereIndexVersion"])
+	require.ErrorAs(t, create(spec("alias", 2)), &commandErr)
+	require.EqualValues(t, 85, commandErr.Code)
+}
+
+func TestCreateIndexesCompoundSpatialKeyTypes(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	for _, test := range []struct {
+		name string
+		keys bson.D
+		code int32
+	}{
+		{"planarThenScalar", bson.D{{"a", "2d"}, {"b", 1}}, 0},
+		{"scalarThenPlanar", bson.D{{"b", 1}, {"a", "2d"}}, 16801},
+		{"twoPlanar", bson.D{{"a", "2d"}, {"b", "2d"}}, 16800},
+		{"threeComponents", bson.D{{"a", "2d"}, {"b", 1}, {"c", -1}}, 0},
+		{"planarThenSphere", bson.D{{"a", "2d"}, {"b", "2dsphere"}}, 67},
+		{"sphereThenPlanar", bson.D{{"b", "2dsphere"}, {"a", "2d"}}, 67},
+		{"sphereThenText", bson.D{{"a", "2dsphere"}, {"b", "text"}}, 67},
+		{"textThenSphere", bson.D{{"b", "text"}, {"a", "2dsphere"}}, 67},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			_, err := collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: test.keys, Options: options.Index().SetName(test.name)})
+			if test.code == 0 {
+				require.NoError(t, err)
 				return
 			}
 			var commandErr mongo.CommandError

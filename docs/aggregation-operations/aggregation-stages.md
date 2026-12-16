@@ -181,6 +181,9 @@ When a `2d` index is present on a different field, set `key` to the
 Hidden geospatial indexes also participate in implicit field selection. Set
 `key` explicitly when a hidden index would select a different field.
 A compound index contributes its first geospatial field to implicit selection.
+A compound `2d` index has exactly one `2d` field, which must come first.
+Geospatial index types cannot be mixed with one another or with text or
+hashed keys in the same index.
 Without a hint, a non-leading geospatial field requires an indexable
 predicate on the leading field, such as an equality or range comparison,
 `$type`, `$mod`, `$all`, or a value comparison inside `$elemMatch`.

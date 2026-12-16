@@ -125,6 +125,9 @@ func (h *Handler) MsgCreateIndexes(connCtx context.Context, msg *wire.OpMsg) (*w
 
 	for i := range toCreate {
 		index := &toCreate[i]
+		if err := validateSpatialIndexKey(index.Key, command); err != nil {
+			return nil, err
+		}
 		if index.Sparse {
 			switch {
 			case formatIndexKey(index.Key) == "_id: 1":
@@ -810,6 +813,31 @@ func processIndexKey(command string, keyDoc *types.Document) ([]backends.IndexKe
 			Field:      field,
 			Descending: descending,
 		})
+	}
+}
+
+func validateSpatialIndexKey(keys []backends.IndexKeyPair, command string) error {
+	var planar int
+	var sphere, otherSpecial bool
+	for _, key := range keys {
+		if key.Plane2D {
+			planar++
+		}
+		sphere = sphere || key.Sphere2D
+		otherSpecial = otherSpecial || key.Text || key.Hashed
+	}
+	switch {
+	case planar > 0 && sphere || (planar > 0 || sphere) && otherSpecial:
+		return handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrCannotCreateIndex,
+			"Cannot use more than one index plugin for a single index", command)
+	case planar > 1:
+		return handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrorCode(16800),
+			"Cannot have two geo fields in a 2d index", command)
+	case planar == 1 && !keys[0].Plane2D:
+		return handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrorCode(16801),
+			"2d has to be first in index", command)
+	default:
+		return nil
 	}
 }
 

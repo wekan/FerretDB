@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Validate compound geospatial keys in `createIndexes`. Require a single
+  leading `2d` field and reject mixed special index types.
+
 - Validate `2dsphereIndexVersion` before storing it. Match MongoDB 8.0
   error codes for invalid type, fractional double, and unsupported version,
   and normalize accepted Decimal128 versions.
