@@ -215,12 +215,19 @@ func (c *collection) selectQuery(meta *metadata.Collection, params *backends.Que
 	}
 
 	if hint != nil {
-		// In the absence of a usable predicate, FORCE INDEX can still choose
-		// a table scan. Cover both missing keys and every generated VARCHAR
-		// value with ranges on the index's leading column.
-		leading := metadata.QuoteIdent(metadata.SafeColumnName(hint.Key[0].Field))
-		query = build("("+leading+" IS NULL OR "+leading+" >= '')", nil)
-		query.filterPushdown = where != ""
+		column := func(field string) string {
+			return metadata.QuoteIdent(metadata.SafeColumnName(field))
+		}
+		seek, seekArgs := bounds.SerializedSeek(column)
+		if seek != "" {
+			query = build(seek, seekArgs)
+		} else {
+			// Without a usable predicate, FORCE INDEX can still scan the
+			// table. Cover missing keys and every generated VARCHAR value.
+			leading := column(hint.Key[0].Field)
+			query = build("("+leading+" IS NULL OR "+leading+" >= '')", nil)
+			query.filterPushdown = where != ""
+		}
 		query.bounds = bounds
 		return query, fallback, nil
 	}

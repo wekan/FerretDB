@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Use MySQL and MariaDB B-tree range seeks for bounded finds when both leading
+  endpoints are ObjectIDs, Booleans, dates, or timestamps of the same type.
+  Preserve exact BSON bounds and matches through arrays.
+
 - Use SQLite B-tree range seeks for bounded finds when both leading
   endpoints are ObjectIDs, Booleans, dates, or timestamps of the same type.
   Preserve exact BSON bounds and matches through arrays.

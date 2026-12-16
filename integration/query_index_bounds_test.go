@@ -280,8 +280,8 @@ func TestNumericIndexRejectsAmbiguousArrayField(t *testing.T) {
 
 func TestFindIndexBoundsPhysicalRange(t *testing.T) {
 	t.Parallel()
-	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
-		t.Skip("physical range seeks require SQLite or MongoDB")
+	if !setup.IsSQLite(t) && !setup.IsMySQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("physical range seeks require SQLite, MySQL, MariaDB, or MongoDB")
 	}
 	ctx, coll := setup.Setup(t)
 	objectID := func(n byte) primitive.ObjectID { return primitive.ObjectID{11: n} }
@@ -330,13 +330,21 @@ func TestFindIndexBoundsPhysicalRange(t *testing.T) {
 				ids = append(ids, row.ID)
 			}
 			require.Equal(t, tc.ids, ids)
-			if setup.IsSQLite(t) {
+			if !setup.IsMongoDB(t) {
 				var explain struct {
 					Planner bson.Raw `bson:"queryPlanner"`
+					Stats   struct {
+						Indexes []string `bson:"indexesUsed"`
+					} `bson:"executionStats"`
 				}
-				require.NoError(t, coll.Database().RunCommand(ctx, bson.D{{Key: "explain", Value: command}}).Decode(&explain))
-				require.Contains(t, explain.Planner.String(), "SEARCH")
-				require.Contains(t, explain.Planner.String(), name)
+				require.NoError(t, coll.Database().RunCommand(ctx, bson.D{{Key: "explain", Value: command},
+					{Key: "verbosity", Value: "executionStats"}}).Decode(&explain))
+				if setup.IsSQLite(t) {
+					require.Contains(t, explain.Planner.String(), "SEARCH")
+				} else {
+					require.Regexp(t, `"access_type"\s*:\s*"range"`, explain.Planner.String())
+				}
+				require.Equal(t, []string{name}, explain.Stats.Indexes)
 			}
 		})
 	}
