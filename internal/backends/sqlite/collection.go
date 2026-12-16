@@ -106,10 +106,14 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 	filter := params.Filter
 	var hashCond string
 	var hashArgs []any
-	if index == "" && params.Limit == 0 && !params.OnlyRecordIDs {
+	if (index == "" || params.IndexHint != nil) && params.Limit == 0 && !params.OnlyRecordIDs {
 		var indexedFields []string
-		hashCond, hashArgs, index, indexedFields = hashedCandidates(meta, filter)
-		filter = backends.WithoutHashedIndexFields(filter, indexedFields)
+		var candidateIndex string
+		hashCond, hashArgs, candidateIndex, indexedFields = hashedCandidates(meta, filter, index)
+		if candidateIndex != "" {
+			index = candidateIndex
+			filter = backends.WithoutHashedIndexFields(filter, indexedFields)
+		}
 	}
 	if index == "" {
 		index = preferredCompoundIndex(meta.TableName, meta.Settings.Indexes, params.Filter)
@@ -622,11 +626,24 @@ func (c *collection) Explain(ctx context.Context, params *backends.ExplainParams
 		selectClause += indexHint(index)
 	}
 
+	filter := params.Filter
+	var hashCond string
+	var hashArgs []any
+	if params.IndexHint != nil && index != "" {
+		var indexedFields []string
+		hashCond, hashArgs, _, indexedFields = hashedCandidates(meta, filter, index)
+		filter = backends.WithoutHashedIndexFields(filter, indexedFields)
+	}
+
 	// Same pushdown as Query — top-level equality conditions
 	// (superset semantics; the Go filter stays authoritative).
-	whereClause, args := prepareWhereClause(params.Filter)
+	whereClause, args := prepareWhereClause(filter)
 	whereClause, args = narrowByIndexBounds(whereClause, args, bounds)
 	whereClause = addIndexPredicate(whereClause, sparse)
+	if hashCond != "" {
+		whereClause = addIndexPredicate(whereClause, hashCond)
+		args = append(args, hashArgs...)
+	}
 	if multikey.where != "" {
 		if whereClause == "" {
 			whereClause = ` WHERE ` + multikey.where

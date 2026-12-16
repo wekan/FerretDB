@@ -883,7 +883,7 @@ func TestCompoundHashedIndexSearchPlan(t *testing.T) {
 		must.NotFail(types.NewDocument("tenant", "org", "value", 7.1)),
 		must.NotFail(types.NewDocument("tenant", "other", "value", 8.9)),
 	))))
-	orCondition, orArgs, orIndex, orFields := hashedCandidates(meta, orFilter)
+	orCondition, orArgs, orIndex, orFields := hashedCandidates(meta, orFilter, "")
 	require.Equal(t, []string{"tenant", "value"}, orFields)
 	require.Len(t, orArgs, 4)
 	q := fmt.Sprintf("EXPLAIN QUERY PLAN SELECT %s FROM %q INDEXED BY %q WHERE %s",
@@ -892,7 +892,7 @@ func TestCompoundHashedIndexSearchPlan(t *testing.T) {
 	var detail string
 	require.NoError(t, db.QueryRowContext(ctx, q, orArgs...).Scan(&id, &parent, &unused, &detail))
 	require.Contains(t, detail, "(<expr>=? AND <expr>=?)")
-	condition, args, index, fields := hashedCandidates(meta, filter)
+	condition, args, index, fields := hashedCandidates(meta, filter, "")
 	require.Equal(t, []any{`"acme"`, int64(9174449368162552349)}, args)
 	require.Equal(t, []string{"tenant", "value"}, fields)
 	q = fmt.Sprintf("EXPLAIN QUERY PLAN SELECT %s FROM %q INDEXED BY %q WHERE %s",
@@ -902,7 +902,7 @@ func TestCompoundHashedIndexSearchPlan(t *testing.T) {
 	require.Contains(t, detail, "(<expr>=? AND <expr>=?)")
 
 	tenants := must.NotFail(types.NewDocument("$in", must.NotFail(types.NewArray("acme", "other"))))
-	condition, args, index, _ = hashedCandidates(meta, must.NotFail(types.NewDocument("tenant", tenants, "value", 7.9)))
+	condition, args, index, _ = hashedCandidates(meta, must.NotFail(types.NewDocument("tenant", tenants, "value", 7.9)), "")
 	require.Equal(t, []any{`"acme"`, `"other"`, int64(9174449368162552349)}, args)
 	q = fmt.Sprintf("EXPLAIN QUERY PLAN SELECT %s FROM %q INDEXED BY %q WHERE %s",
 		metadata.DefaultColumn, meta.TableName, index, condition)
@@ -910,7 +910,7 @@ func TestCompoundHashedIndexSearchPlan(t *testing.T) {
 	require.Contains(t, detail, "SEARCH")
 	require.Contains(t, detail, "(<expr>=? AND <expr>=?)")
 
-	condition, args, index, _ = hashedCandidates(meta, must.NotFail(types.NewDocument("tenant", types.Null, "value", 7.9)))
+	condition, args, index, _ = hashedCandidates(meta, must.NotFail(types.NewDocument("tenant", types.Null, "value", 7.9)), "")
 	require.Equal(t, []any{"null", int64(9174449368162552349)}, args)
 	q = fmt.Sprintf("EXPLAIN QUERY PLAN SELECT %s FROM %q INDEXED BY %q WHERE %s",
 		metadata.DefaultColumn, meta.TableName, index, condition)
@@ -928,12 +928,15 @@ func TestCompoundHashedIndexSearchPlan(t *testing.T) {
 	require.NoError(t, rows.Err())
 	require.Equal(t, 2, searches)
 
-	condition, args, index, _ = hashedCandidates(meta, must.NotFail(types.NewDocument("tenant", int64(9223372036854774784), "value", 7.9)))
+	condition, args, index, _ = hashedCandidates(meta, must.NotFail(types.NewDocument("tenant", int64(9223372036854774784), "value", 7.9)), "")
 	require.Equal(t, []any{"9223372036854774784", "9223372036854775000", int64(9174449368162552349)}, args)
 	q = fmt.Sprintf("EXPLAIN QUERY PLAN SELECT %s FROM %q INDEXED BY %q WHERE %s",
 		metadata.DefaultColumn, meta.TableName, index, condition)
 	require.NoError(t, db.QueryRowContext(ctx, q, args...).Scan(&id, &parent, &unused, &detail))
-	require.Contains(t, detail, "(<expr>=? AND <expr>=?)")
+	// The schema branch keeps equal Decimal128 prefixes in the candidate
+	// set even though the ordinary prefix payload is a JSON string.
+	require.Contains(t, condition, "->>'t' = 'decimal'")
+	require.Contains(t, detail, "USING INDEX "+index)
 }
 
 func TestDeleteWithStaleTTLIndex(t *testing.T) {

@@ -41,8 +41,13 @@ func TestResolveIndexHintConflictingAndUnsupportedIndexes(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "rows_unique_a", name)
 
-	for _, hint := range []any{"partial_b", must.NotFail(types.NewDocument("c", "hashed"))} {
-		_, _, _, err := resolveIndexHint(collection, hint, nil, nil, false)
-		require.ErrorIs(t, err, backends.ErrIndexHintUnsupported)
-	}
+	_, _, _, err = resolveIndexHint(collection, "partial_b", nil, nil, false)
+	require.ErrorIs(t, err, backends.ErrIndexHintUnsupported)
+	hint := must.NotFail(types.NewDocument("c", "hashed"))
+	name, _, bounds, err := resolveIndexHint(collection, hint, nil, nil, true)
+	require.NoError(t, err)
+	require.Equal(t, "rows_hashed_c", name)
+	require.Nil(t, bounds)
+	_, _, _, err = resolveIndexHint(collection, hint, must.NotFail(types.NewDocument("c", int32(7))), nil, false)
+	require.ErrorIs(t, err, backends.ErrIndexHintUnsupported)
 }

@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Honor visible hashed-index names and key patterns in SQLite find hints.
+  Seek eligible equality filters and scan the hinted index for other filters.
+
 - Run Decimal128 and BSON undefined hashed-index regressions on DuckDB and
   Turso through the local SQL test runner. Verify those cases on MySQL 8.4
   and MariaDB 12.3, including mixed numeric compound prefixes.

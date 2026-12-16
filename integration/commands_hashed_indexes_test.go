@@ -455,3 +455,45 @@ func TestCommandsCompoundHashedDecimalPrefix(t *testing.T) {
 		require.Equal(t, []int32{1, 2}, ids, "prefix %v", prefix)
 	}
 }
+
+func TestCommandsHashedIndexHint(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires SQLite or MongoDB hashed index hints")
+	}
+	ctx, collection := setup.Setup(t)
+	key := bson.D{{"value", "hashed"}}
+	_, err := collection.InsertMany(ctx, []any{
+		bson.D{{"_id", 1}, {"value", 7.1}},
+		bson.D{{"_id", 2}, {"value", 7.9}},
+		bson.D{{"_id", 3}, {"value", primitive.Undefined{}}},
+	})
+	require.NoError(t, err)
+	name, err := collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: key})
+	require.NoError(t, err)
+	for _, hint := range []any{name, key} {
+		for _, tc := range []struct {
+			filter bson.D
+			want   int32
+		}{
+			{bson.D{{"value", 7.9}}, 2},
+			{bson.D{{"value", bson.D{{"$type", "undefined"}}}}, 3},
+		} {
+			cur, err := collection.Find(ctx, tc.filter, options.Find().SetHint(hint).SetSort(bson.D{{"_id", 1}}))
+			require.NoError(t, err)
+			var rows []bson.M
+			require.NoError(t, cur.All(ctx, &rows))
+			require.Len(t, rows, 1)
+			require.Equal(t, tc.want, rows[0]["_id"])
+		}
+	}
+	if setup.IsSQLite(t) {
+		var explain bson.Raw
+		err := collection.Database().RunCommand(ctx, bson.D{
+			{"explain", bson.D{{"find", collection.Name()}, {"filter", bson.D{{"value", 7.9}}}, {"hint", name}}},
+		}).Decode(&explain)
+		require.NoError(t, err)
+		require.Contains(t, explain.String(), name)
+		require.Contains(t, explain.String(), "SEARCH")
+	}
+}

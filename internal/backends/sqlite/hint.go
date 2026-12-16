@@ -52,9 +52,15 @@ func resolveIndexHint(collection *metadata.Collection, hint any, min, max *types
 	// can require different candidate sets or key semantics.
 	if match.TimeSeriesTTL || match.TextOptions != nil || len(match.Collation) != 0 ||
 		len(match.PartialFilterExpression) != 0 || slices.ContainsFunc(match.Key, func(key metadata.IndexKeyPair) bool {
-		return key.Hashed || key.Text || key.Sphere2D || key.Plane2D
+		return key.Text || key.Sphere2D || key.Plane2D
 	}) {
 		return "", "", nil, fmt.Errorf("%w: %q", backends.ErrIndexHintUnsupported, match.Name)
+	}
+	if slices.ContainsFunc(match.Key, func(key metadata.IndexKeyPair) bool { return key.Hashed }) {
+		if min.Len() != 0 || max.Len() != 0 {
+			return "", "", nil, fmt.Errorf("%w: %q", backends.ErrIndexHintUnsupported, match.Name)
+		}
+		return collection.TableName + "_" + match.Name, "", nil, nil
 	}
 	var keys []backends.IndexKeyPair
 	for _, key := range match.Key {
