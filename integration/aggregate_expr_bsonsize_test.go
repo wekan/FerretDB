@@ -19,6 +19,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/bson/primitive"
 
 	"github.com/FerretDB/FerretDB/integration/setup"
 )
@@ -38,6 +39,13 @@ func TestAggregateExprBsonSize(t *testing.T) {
 		{"z", true},
 		{"w", 2.5},
 		{"nested", bson.D{{"a", int64(7)}, {"b", "world"}}},
+		{"legacy", bson.A{
+			primitive.Symbol("text"),
+			primitive.JavaScript("return 1"),
+			primitive.CodeWithScope{Code: "return n", Scope: bson.D{{"n", primitive.MinKey{}}}},
+			primitive.DBPointer{DB: "db.items", Pointer: primitive.ObjectID{1, 2, 3}},
+			primitive.MaxKey{},
+		}},
 	}
 
 	doc := bson.D{

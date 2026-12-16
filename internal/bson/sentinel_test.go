@@ -85,6 +85,10 @@ func TestCodeWithScopeWireRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, raw, encoded)
 
+	native, err := ToDocument(raw)
+	require.NoError(t, err)
+	require.EqualValues(t, len(raw), DocumentSize(native))
+
 	for _, size := range []byte{13, 14, 16, 255} {
 		malformed := append(wirebson.RawDocument(nil), raw...)
 		malformed[7] = size

@@ -48,6 +48,8 @@ func valueSize(value any) int64 {
 	switch value := value.(type) {
 	case *types.Document:
 		return DocumentSize(value)
+	case types.CodeWithScope:
+		return 9 + int64(len(value.Code)) + DocumentSize(value.Scope)
 	case *types.Array:
 		size := int64(5)
 		var name [20]byte
