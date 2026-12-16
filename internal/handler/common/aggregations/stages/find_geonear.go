@@ -24,6 +24,7 @@ import (
 	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
+	"github.com/FerretDB/FerretDB/internal/util/iterator"
 )
 
 // PlanFindGeoNear resolves a find proximity predicate using collection indexes.
@@ -41,7 +42,10 @@ func PlanFindGeoNear(ctx context.Context, coll backends.Collection, params *comm
 	}
 	indexes, err := coll.ListIndexes(ctx, new(backends.ListIndexesParams))
 	if backends.ErrorCodeIs(err, backends.ErrorCodeCollectionDoesNotExist) {
-		indexes, err = new(backends.ListIndexesResult), nil
+		if err := near.parseOrigin(); err != nil {
+			return nil, nil, err
+		}
+		return emptyFindGeoNear{}, near.filter, nil
 	}
 	if err != nil {
 		return nil, nil, err
@@ -51,6 +55,16 @@ func PlanFindGeoNear(ctx context.Context, coll backends.Collection, params *comm
 		return nil, nil, err
 	}
 	return near, near.filter, nil
+}
+
+// emptyFindGeoNear keeps the empty plan even if the collection is created
+// between planning and opening the backend cursor.
+type emptyFindGeoNear struct{}
+
+func (emptyFindGeoNear) Process(_ context.Context, _ types.DocumentsIterator, closer *iterator.MultiCloser) (types.DocumentsIterator, error) {
+	result := iterator.Values(iterator.ForSlice([]*types.Document(nil)))
+	closer.Add(result)
+	return result, nil
 }
 
 // extractFindGeoNear locates a proximity predicate and removes it from a copy

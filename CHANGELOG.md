@@ -8,7 +8,8 @@
   index eligibility checks, and execution-statistics explain. A single-clause
   `$or` can contain the proximity predicate. Legacy coordinate arrays
   accept an inline maximum distance as their third value. The legacy
-  `$geoNear` query alias also works in `find`.
+  `$geoNear` query alias also works in `find`. A proximity query on a
+  missing collection returns an empty cursor.
 
 - Validate the shape and spherical coordinate range of a `$geoNear`
   origin after implicit field selection and before checking index

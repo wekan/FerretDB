@@ -339,6 +339,18 @@ func (p *foreignPipeline) setGeoNearIndexReader(list func(context.Context, strin
 	}
 }
 
+func (g *geoNear) parseOrigin() error {
+	var err error
+	g.near, g.geoJSON, err = parseGeoPoint(g.nearValue, false)
+	if err != nil {
+		return err
+	}
+	if (g.geoJSON || g.spherical) && !g.near.isLongitudeLatitude() {
+		return geoNearError("Longitude and latitude must be within [-180, 180] and [-90, 90]")
+	}
+	return nil
+}
+
 func (g *geoNear) selectIndex(indexes []backends.IndexInfo, vars *types.Document) error {
 	if g.key == "" {
 		// MongoDB resolves the geospatial field before considering the query
@@ -348,13 +360,8 @@ func (g *geoNear) selectIndex(indexes []backends.IndexInfo, vars *types.Document
 		}
 		g.key = g.location.String()
 	}
-	var err error
-	g.near, g.geoJSON, err = parseGeoPoint(g.nearValue, false)
-	if err != nil {
+	if err := g.parseOrigin(); err != nil {
 		return err
-	}
-	if (g.geoJSON || g.spherical) && !g.near.isLongitudeLatitude() {
-		return geoNearError("Longitude and latitude must be within [-180, 180] and [-90, 90]")
 	}
 	if g.filter.Len() != 0 {
 		filter, err := BindQueryExpressions(g.filter, vars)

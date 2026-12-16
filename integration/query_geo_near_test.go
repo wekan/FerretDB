@@ -82,6 +82,14 @@ func TestFindGeoNear(t *testing.T) {
 			require.Equal(t, test.ids, ids)
 		})
 	}
+	t.Run("missingCollection", func(t *testing.T) {
+		missing := collection.Database().Collection(collection.Name() + "_missing")
+		cursor, err := missing.Find(ctx, query)
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cursor.All(ctx, &rows))
+		require.Empty(t, rows)
+	})
 	t.Run("explain", func(t *testing.T) {
 		find := bson.D{{"find", collection.Name()}, {"filter", query}, {"skip", 1}, {"limit", 1}}
 		command := bson.D{{"explain", find}, {"verbosity", "executionStats"}}
