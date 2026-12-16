@@ -80,23 +80,7 @@ func LoadTextIndexWithLister(ctx context.Context, filter *types.Document, list f
 			}
 			continue
 		}
-		index := &TextIndex{
-			weights: make(map[string]int32), prefixes: make(map[string]bool), languageOverride: "language",
-			defaultLanguage: textLanguages["english"], version: 3,
-		}
-		if spec.TextOptions != nil && spec.TextOptions.LanguageOverride != "" {
-			index.languageOverride = spec.TextOptions.LanguageOverride
-		}
-		if spec.TextOptions != nil && spec.TextOptions.TextIndexVersion != 0 {
-			index.version = spec.TextOptions.TextIndexVersion
-		}
-		if spec.TextOptions != nil && spec.TextOptions.DefaultLanguage != "" {
-			index.defaultLanguage = index.lookupLanguage(spec.TextOptions.DefaultLanguage)
-			if index.defaultLanguage == nil {
-				// Old catalogs could store an unrecognized language name.
-				index.defaultLanguage = textLanguages["none"]
-			}
-		}
+
 		var leadingFields []string
 		seenText := false
 		for _, key := range spec.Key {
@@ -115,19 +99,8 @@ func LoadTextIndexWithLister(ctx context.Context, filter *types.Document, list f
 						"text search requires an equality predicate on the index prefix field "+field)
 				}
 			}
-			for field, weight := range spec.TextIndexWeights() {
-				if field == "$**" {
-					index.wildcard = true
-					continue
-				}
-				index.weights[field] = max(weight, 1)
-				for i, r := range field {
-					if r == '.' {
-						index.prefixes[field[:i]] = true
-					}
-				}
-			}
-			return index, nil
+
+			return newTextIndex(spec), nil
 		}
 	}
 	if hiddenTextIndex {
@@ -138,6 +111,39 @@ func LoadTextIndexWithLister(ctx context.Context, filter *types.Document, list f
 		return nil, missingTextIndex()
 	}
 	return nil, nil
+}
+
+func newTextIndex(spec backends.IndexInfo) *TextIndex {
+	index := &TextIndex{
+		weights: make(map[string]int32), prefixes: make(map[string]bool), languageOverride: "language",
+		defaultLanguage: textLanguages["english"], version: 3,
+	}
+	if spec.TextOptions != nil && spec.TextOptions.LanguageOverride != "" {
+		index.languageOverride = spec.TextOptions.LanguageOverride
+	}
+	if spec.TextOptions != nil && spec.TextOptions.TextIndexVersion != 0 {
+		index.version = spec.TextOptions.TextIndexVersion
+	}
+	if spec.TextOptions != nil && spec.TextOptions.DefaultLanguage != "" {
+		index.defaultLanguage = index.lookupLanguage(spec.TextOptions.DefaultLanguage)
+		if index.defaultLanguage == nil {
+			// Old catalogs could store an unrecognized language name.
+			index.defaultLanguage = textLanguages["none"]
+		}
+	}
+	for field, weight := range spec.TextIndexWeights() {
+		if field == "$**" {
+			index.wildcard = true
+			continue
+		}
+		index.weights[field] = max(weight, 1)
+		for i, r := range field {
+			if r == '.' {
+				index.prefixes[field[:i]] = true
+			}
+		}
+	}
+	return index
 }
 
 // hasTextPrefixEquality finds a point predicate guaranteed by the filter.
@@ -261,10 +267,15 @@ func (index *TextIndex) documentLanguage(doc *types.Document, fallback *textLang
 	return fallback
 }
 
-func (index *TextIndex) collect(value any, path string, fromArray bool, language *textLanguage, options textMatchOptions, texts *[]weightedText) {
+// collect visits the indexed paths. A nil output validates language overrides
+// without tokenizing or storing text.
+func (index *TextIndex) collect(value any, path string, fromArray bool, language *textLanguage, options textMatchOptions, texts *[]weightedText) handlererrors.ErrorCode {
 	weight := index.weights[path]
 	switch v := value.(type) {
 	case string:
+		if texts == nil {
+			return 0
+		}
 		if index.wildcard && index.version == 1 {
 			field := path[strings.LastIndexByte(path, '.')+1:]
 			weight = index.weights[field]
@@ -293,12 +304,22 @@ func (index *TextIndex) collect(value any, path string, fromArray bool, language
 		}
 	case *types.Document:
 		if index.version == 1 && !index.wildcard && fromArray {
-			return
+			return 0
 		}
 		if path != "" && !index.wildcard && !index.prefixes[path] {
-			return
+			return 0
 		}
-		if index.version != 1 || path == "" {
+		if texts == nil {
+			if override, err := v.Get(index.languageOverride); err == nil {
+				name, ok := override.(string)
+				if !ok {
+					return 17261
+				}
+				if index.lookupLanguage(name) == nil {
+					return 17262
+				}
+			}
+		} else if index.version != 1 || path == "" {
 			language = index.documentLanguage(v, language)
 		}
 		for _, field := range v.Keys() {
@@ -309,14 +330,19 @@ func (index *TextIndex) collect(value any, path string, fromArray bool, language
 			if path != "" {
 				child = path + "." + field
 			}
-			index.collect(must.NotFail(v.Get(field)), child, false, language, options, texts)
+			if code := index.collect(must.NotFail(v.Get(field)), child, false, language, options, texts); code != 0 {
+				return code
+			}
 		}
 	case *types.Array:
 		if !index.wildcard && (fromArray || (weight == 0 && !index.prefixes[path])) {
-			return
+			return 0
 		}
 		for i := range v.Len() {
-			index.collect(must.NotFail(v.Get(i)), path, true, language, options, texts)
+			if code := index.collect(must.NotFail(v.Get(i)), path, true, language, options, texts); code != 0 {
+				return code
+			}
 		}
 	}
+	return 0
 }

@@ -1503,3 +1503,75 @@ func TestQueryTextWildcardFromWeights(t *testing.T) {
 	filter := bson.D{{"$text", bson.D{{"$search", "coffee"}}}}
 	require.Equal(t, []string{"sample"}, findTextIDs(t, ctx, collection, filter))
 }
+
+func TestQueryTextDocumentLanguageValidation(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMySQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires text index metadata")
+	}
+	ctx, main := setup.Setup(t)
+	for _, test := range []struct {
+		name  string
+		value any
+		code  int32
+	}{
+		{"type", 123, 17261},
+		{"unknown", "unrecognized", 17262},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			collection := main.Database().Collection(main.Name() + "_" + test.name)
+			model := mongo.IndexModel{
+				Keys: bson.D{{"body", "text"}}, Options: options.Index().SetLanguageOverride("locale"),
+			}
+			bad := bson.D{{"_id", "sample"}, {"locale", test.value}}
+			_, err := collection.InsertOne(ctx, bad)
+			require.NoError(t, err)
+			_, err = collection.Indexes().CreateOne(ctx, model)
+			var commandErr mongo.CommandError
+			require.ErrorAs(t, err, &commandErr)
+			require.Equal(t, test.code, commandErr.Code, "%v", err)
+
+			_, err = collection.UpdateOne(ctx, bson.D{{"_id", "sample"}}, bson.D{{"$set", bson.D{{"locale", "none"}}}})
+			require.NoError(t, err)
+			_, err = collection.Indexes().CreateOne(ctx, model)
+			require.NoError(t, err)
+			_, err = collection.InsertOne(ctx, bson.D{{"_id", "bad"}, {"locale", test.value}})
+			var writeErr mongo.WriteException
+			require.ErrorAs(t, err, &writeErr)
+			require.Len(t, writeErr.WriteErrors, 1)
+			require.EqualValues(t, test.code, writeErr.WriteErrors[0].Code)
+
+			_, err = collection.UpdateOne(ctx, bson.D{{"_id", "sample"}}, bson.D{{"$set", bson.D{{"locale", test.value}}}})
+			require.ErrorAs(t, err, &writeErr)
+			require.Len(t, writeErr.WriteErrors, 1)
+			require.EqualValues(t, test.code, writeErr.WriteErrors[0].Code)
+			var saved struct{ Locale string }
+			require.NoError(t, collection.FindOne(ctx, bson.D{{"_id", "sample"}}).Decode(&saved))
+			require.Equal(t, "none", saved.Locale)
+		})
+	}
+}
+
+func TestQueryTextNestedDocumentLanguageValidation(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires text and partial index metadata")
+	}
+	ctx, collection := setup.Setup(t)
+	_, err := collection.Indexes().CreateOne(ctx, mongo.IndexModel{
+		Keys: bson.D{{"article.body", "text"}},
+		Options: options.Index().SetLanguageOverride("locale").
+			SetPartialFilterExpression(bson.D{{"active", true}}),
+	})
+	require.NoError(t, err)
+	bad := bson.D{{"body", "coffee"}, {"locale", "unsupported"}}
+	_, err = collection.InsertOne(ctx, bson.D{{"active", false}, {"article", bad}})
+	require.NoError(t, err)
+	_, err = collection.InsertOne(ctx, bson.D{{"active", true}, {"other", bad}})
+	require.NoError(t, err)
+	_, err = collection.InsertOne(ctx, bson.D{{"active", true}, {"article", bson.A{bad}}})
+	var writeErr mongo.WriteException
+	require.ErrorAs(t, err, &writeErr)
+	require.Len(t, writeErr.WriteErrors, 1)
+	require.EqualValues(t, 17262, writeErr.WriteErrors[0].Code)
+}

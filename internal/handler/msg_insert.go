@@ -79,7 +79,7 @@ func (h *Handler) MsgInsert(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 		return nil, lazyerrors.Error(err)
 	}
 
-	geoChecks, err := common.LoadGeoIndexChecks(connCtx, c)
+	indexChecks, err := common.LoadIndexChecks(connCtx, c)
 	if err != nil {
 		return nil, lazyerrors.Error(err)
 	}
@@ -117,7 +117,7 @@ func (h *Handler) MsgInsert(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 
 			// TODO https://github.com/FerretDB/FerretDB/issues/3454
 			if err = doc.ValidateData(); err == nil {
-				if code, err := geoChecks.Validate(doc); err != nil {
+				if code, err := indexChecks.Validate(doc); err != nil {
 					writeErrors = append(writeErrors, &mongo.WriteError{
 						Index: i, Code: int(code), Message: err.Error(),
 					})

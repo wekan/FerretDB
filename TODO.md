@@ -273,8 +273,7 @@ newest push, and the platforms each test image publishes from its registry.
   SAP HANA DocStore text-index DDL and catalog lifecycle on a live server.
   Extend text-index metadata and missing-index errors to remaining backends.
   Verify remaining index creation and query restrictions, including language
-  override values in existing and newly written documents, indexed-field
-  traversal beyond wildcard and dotted weight-only paths, and text-score propagation through
+  overrides on aggregation writes, indexed-field traversal beyond wildcard and dotted weight-only paths, and text-score propagation through
   additional aggregation stages and subpipelines, and result ordering.
 - **Search fusion stages:** extend `$rankFusion` and `$scoreFusion` for
   full-text search branches. Source documents, branch results, and fused results

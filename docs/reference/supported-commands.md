@@ -208,7 +208,11 @@ in `listIndexes`. Adding `$**` to `weights` enables wildcard matching.
 In versions 2 and 3, `language_override` must be a nonempty field name
 without dots or a leading dollar sign. Weighted paths in these versions
 cannot include empty components or components beginning with a dollar sign,
-except for the wildcard `$**`.
+except for the wildcard `$**`. When creating an index or inserting or
+updating documents, a present override in an indexed document scope must
+be a supported language string. A non-string returns error 17261 and an
+unrecognized language returns error 17262. Partial indexes validate only
+matching documents.
 
 A collection can have one text index, including a hidden one. Repeating the
 same definition with explicit default weights and language settings is

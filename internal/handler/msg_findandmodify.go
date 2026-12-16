@@ -159,9 +159,9 @@ func (h *Handler) findAndModifyDocument(ctx context.Context, params *common.Find
 	closer := iterator.NewMultiCloser(iterator.CloserFunc(cancel))
 	defer closer.Close()
 
-	var geoChecks common.GeoIndexChecks
+	var indexChecks common.IndexChecks
 	if !params.Remove {
-		geoChecks, err = common.LoadGeoIndexChecks(ctx, c)
+		indexChecks, err = common.LoadIndexChecks(ctx, c)
 		if err != nil {
 			return nil, lazyerrors.Error(err)
 		}
@@ -256,9 +256,9 @@ func (h *Handler) findAndModifyDocument(ctx context.Context, params *common.Find
 	// TODO https://github.com/FerretDB/FerretDB/issues/2168
 	var updateRes *common.UpdateResult
 	if explain {
-		updateRes, err = common.ExplainUpdateDocument(ctx, "findAndModify", iter, update, geoChecks)
+		updateRes, err = common.ExplainUpdateDocument(ctx, "findAndModify", iter, update, indexChecks)
 	} else {
-		updateRes, err = common.UpdateDocument(ctx, c, "findAndModify", iter, update, geoChecks)
+		updateRes, err = common.UpdateDocument(ctx, c, "findAndModify", iter, update, indexChecks)
 	}
 	if err != nil {
 		return nil, lazyerrors.Error(err)

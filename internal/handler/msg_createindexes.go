@@ -217,7 +217,7 @@ func (h *Handler) MsgCreateIndexes(connCtx context.Context, msg *wire.OpMsg) (*w
 	}
 
 	if !createCollection {
-		if err := common.ValidateGeoIndexes(connCtx, c, toCreate); err != nil {
+		if err := common.ValidateIndexDocuments(connCtx, c, toCreate); err != nil {
 			return nil, err
 		}
 	}

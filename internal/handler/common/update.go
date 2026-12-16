@@ -48,17 +48,17 @@ type kvOp struct {
 // In case of updating multiple documents, UpdateDocument returns an error immediately after one of the
 // operation fails. The rest of the documents are not processed.
 // TODO https://github.com/FerretDB/FerretDB/issues/2612
-func UpdateDocument(ctx context.Context, c backends.Collection, cmd string, iter types.DocumentsIterator, param *Update, geoChecks GeoIndexChecks) (*UpdateResult, error) { //nolint:lll // for readability
-	return updateDocument(ctx, c, cmd, iter, param, geoChecks)
+func UpdateDocument(ctx context.Context, c backends.Collection, cmd string, iter types.DocumentsIterator, param *Update, indexChecks IndexChecks) (*UpdateResult, error) { //nolint:lll // for readability
+	return updateDocument(ctx, c, cmd, iter, param, indexChecks)
 }
 
 // ExplainUpdateDocument evaluates a write on copies and returns its dry-run counters.
-func ExplainUpdateDocument(ctx context.Context, cmd string, iter types.DocumentsIterator, param *Update, geoChecks GeoIndexChecks) (*UpdateResult, error) {
-	return updateDocument(ctx, nil, cmd, iter, param, geoChecks)
+func ExplainUpdateDocument(ctx context.Context, cmd string, iter types.DocumentsIterator, param *Update, indexChecks IndexChecks) (*UpdateResult, error) {
+	return updateDocument(ctx, nil, cmd, iter, param, indexChecks)
 }
 
 // A nil collection selects dry-run execution and disables persistence.
-func updateDocument(ctx context.Context, c backends.Collection, cmd string, iter types.DocumentsIterator, param *Update, geoChecks GeoIndexChecks) (*UpdateResult, error) {
+func updateDocument(ctx context.Context, c backends.Collection, cmd string, iter types.DocumentsIterator, param *Update, indexChecks IndexChecks) (*UpdateResult, error) {
 	result := new(UpdateResult)
 	arrayFilters, err := parseArrayUpdateFilters(cmd, param)
 	if err != nil {
@@ -149,7 +149,7 @@ func updateDocument(ctx context.Context, c backends.Collection, cmd string, iter
 		}
 
 		if upsert || modified {
-			if code, err := geoChecks.Validate(doc); err != nil {
+			if code, err := indexChecks.Validate(doc); err != nil {
 				return nil, NewUpdateError(code, err.Error(), cmd)
 			}
 		}

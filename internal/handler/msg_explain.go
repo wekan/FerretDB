@@ -795,7 +795,7 @@ func (h *Handler) explainFindAndModify(ctx context.Context, params *common.FindA
 func (h *Handler) explainUpdateExecution(ctx context.Context, coll backends.Collection, update *common.Update, originalFilter *types.Document) (*types.Document, error) {
 	start := time.Now()
 
-	geoChecks, err := common.LoadGeoIndexChecks(ctx, coll)
+	indexChecks, err := common.LoadIndexChecks(ctx, coll)
 	if err != nil {
 		return nil, err
 	}
@@ -823,7 +823,7 @@ func (h *Handler) explainUpdateExecution(ctx context.Context, coll backends.Coll
 	if !update.Multi {
 		iter = common.LimitIterator(iter, closer, 1)
 	}
-	result, err := common.ExplainUpdateDocument(ctx, "update", iter, update, geoChecks)
+	result, err := common.ExplainUpdateDocument(ctx, "update", iter, update, indexChecks)
 	if err != nil {
 		return nil, err
 	}

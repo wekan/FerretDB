@@ -15,7 +15,6 @@
 package common
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -25,7 +24,6 @@ import (
 	"github.com/FerretDB/FerretDB/internal/handler/commonpath"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
-	"github.com/FerretDB/FerretDB/internal/util/iterator"
 	"github.com/FerretDB/FerretDB/internal/util/must"
 )
 
@@ -55,55 +53,6 @@ func newGeoIndexChecks(indexes []backends.IndexInfo) (GeoIndexChecks, error) {
 		}
 	}
 	return checks, nil
-}
-
-// LoadGeoIndexChecks loads the current geospatial index metadata for a write command.
-func LoadGeoIndexChecks(ctx context.Context, collection backends.Collection) (GeoIndexChecks, error) {
-	if !backends.SupportsPlanarIndexes(collection) {
-		return nil, nil
-	}
-	result, err := collection.ListIndexes(ctx, nil)
-	if backends.ErrorCodeIs(err, backends.ErrorCodeCollectionDoesNotExist, backends.ErrorCodeDatabaseDoesNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return newGeoIndexChecks(result.Indexes)
-}
-
-// ValidateGeoIndexes validates existing documents before a geospatial index is created.
-func ValidateGeoIndexes(ctx context.Context, collection backends.Collection, indexes []backends.IndexInfo) error {
-	checks, err := newGeoIndexChecks(indexes)
-	if err != nil || len(checks) == 0 {
-		return err
-	}
-
-	result, err := collection.Query(ctx, &backends.QueryParams{Operation: "find"})
-	if err != nil {
-		return err
-	}
-	defer result.Iter.Close()
-
-	for {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		_, doc, err := result.Iter.Next()
-		if errors.Is(err, iterator.ErrIteratorDone) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if code, err := checks.Validate(doc); err != nil {
-			if code != handlererrors.ErrBadValue {
-				return handlererrors.NewCommandErrorMsgWithArgument(code, err.Error(), "createIndexes")
-			}
-			return handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrCannotCreateIndex,
-				"Could not index a geospatial location: "+err.Error(), "createIndexes")
-		}
-	}
 }
 
 // Validate examines every indexed point in doc, including points reached

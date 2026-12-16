@@ -171,7 +171,7 @@ func (h *Handler) updateDocument(ctx context.Context, params *common.UpdateParam
 		return 0, 0, nil, lazyerrors.Error(err)
 	}
 
-	geoChecks, err := common.LoadGeoIndexChecks(ctx, c)
+	indexChecks, err := common.LoadIndexChecks(ctx, c)
 	if err != nil {
 		return 0, 0, nil, lazyerrors.Error(err)
 	}
@@ -234,7 +234,7 @@ func (h *Handler) updateDocument(ctx context.Context, params *common.UpdateParam
 			iter = common.LimitIterator(iter, closer, 1)
 		}
 
-		result, err := common.UpdateDocument(ctx, c, "update", iter, &u, geoChecks)
+		result, err := common.UpdateDocument(ctx, c, "update", iter, &u, indexChecks)
 		if err != nil {
 			var commandErr *handlererrors.CommandError
 			if !errors.As(err, &commandErr) || (commandErr.Code() != 16746 && commandErr.Code() != handlererrors.ErrCannotIndexParallelArrays) {

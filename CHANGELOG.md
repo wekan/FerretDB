@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Validate version 2 and 3 text-index language override values when creating
+  an index and when inserting or updating documents. Check nested objects
+  reached by indexed paths and honor partial-index filters.
+
 - Validate the language override field name and weighted paths when
   creating version 2 and 3 text indexes. Keep legacy version 1 rules.
 
