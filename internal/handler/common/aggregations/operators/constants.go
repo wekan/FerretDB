@@ -70,6 +70,10 @@ func validConstantName(name string) bool {
 // VariableNameErrorMessage returns the syntax error for a variable name, if any.
 // References may start with an uppercase letter to support system variables.
 func VariableNameErrorMessage(name string, declaration bool) string {
+	// CURRENT is a system variable that can be rebound in a local scope.
+	if name == "CURRENT" {
+		return ""
+	}
 	if name == "" {
 		return "empty variable names are not allowed"
 	}
@@ -297,7 +301,7 @@ func replaceConstantReferences(expr any, variables, input *types.Document, defer
 			local := variables.DeepCopy()
 			declaration := op.(*letOp)
 			for _, name := range declaration.vars.Keys() {
-				if name != "CURRENT" && !validConstantName(name) {
+				if !validConstantName(name) {
 					return nil, constantError(fmt.Sprintf("Invalid let variable name %q", name))
 				}
 				bound, err := evaluateBound(must.NotFail(declaration.vars.Get(name)), variables, input)

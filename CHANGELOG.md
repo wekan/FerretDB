@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Allow rebinding `$$CURRENT` in aggregation expressions and command
+  bindings while preserving variable name validation for other declarations.
+
 - Validate change stream options and watch namespaces in `explain`,
   including invalid deployment-wide watch targets. Include submitted stream
   stages in explain output for every verbosity. Execution explain reports
