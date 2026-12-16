@@ -42,6 +42,7 @@ const (
 	dateDataType
 	timestampDataType
 	regexDataType
+	dbPointerDataType
 	javaScriptDataType
 	codeWithScopeDataType
 	maxKeyDataType
@@ -86,6 +87,8 @@ func detectDataType(value any) compareTypeOrderResult {
 		return undefinedDataType
 	case NullType:
 		return nullDataType
+	case DBPointer:
+		return dbPointerDataType
 	case CodeWithScope:
 		return codeWithScopeDataType
 	case JavaScript:

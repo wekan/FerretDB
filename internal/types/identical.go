@@ -105,6 +105,9 @@ func Identical(a, b any) bool {
 	case CodeWithScope:
 		value, ok := b.(CodeWithScope)
 		return ok && a.Code == value.Code && Identical(a.Scope, value.Scope)
+	case DBPointer:
+		value, ok := b.(DBPointer)
+		return ok && a == value
 	case JavaScript:
 		value, ok := b.(JavaScript)
 		return ok && a == value

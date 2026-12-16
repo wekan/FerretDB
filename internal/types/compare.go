@@ -142,6 +142,18 @@ func compareScalars(v1, v2 any) CompareResult {
 			return order
 		}
 		return CompareForAggregation(v1.Scope, v.Scope)
+	case DBPointer:
+		v, ok := v2.(DBPointer)
+		if !ok {
+			return compareTypeOrder(v1, v2)
+		}
+		if order := compareOrdered(len(v1.Namespace), len(v.Namespace)); order != Equal {
+			return order
+		}
+		if order := compareOrdered(v1.Namespace, v.Namespace); order != Equal {
+			return order
+		}
+		return compareScalars(v1.ID, v.ID)
 	case JavaScript:
 		if v, ok := v2.(JavaScript); ok {
 			return compareOrdered(v1, v)

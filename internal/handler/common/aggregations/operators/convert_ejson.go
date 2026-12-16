@@ -182,6 +182,9 @@ func transformEJSON(input any, serialize, relaxed bool, depth int) (any, error) 
 				return nil, fmt.Errorf("Extended JSON cannot contain BSON-only type %s", handlerparams.AliasFromType(input))
 			}
 		}
+		if _, ok := input.(types.DBPointer); ok && depth >= mongoDefaultBSONDepth-2 {
+			return nil, fmt.Errorf("result exceeds maximum BSON nesting depth")
+		}
 		result := serializeEJSONScalar(input, relaxed)
 		if doc, ok := result.(*types.Document); ok {
 			// Scalar wrappers have at most two levels, for example $binary.
@@ -224,6 +227,9 @@ func serializeEJSONScalar(input any, relaxed bool) any {
 			return ejsonDocument("$numberDecimal", "NaN")
 		}
 		return ejsonDocument("$numberDecimal", value.String())
+	case types.DBPointer:
+		return ejsonDocument("$dbPointer", ejsonDocument("$ref", value.Namespace, "$id",
+			ejsonDocument("$oid", hex.EncodeToString(value.ID[:]))))
 	case types.ObjectID:
 		return ejsonDocument("$oid", hex.EncodeToString(value[:]))
 	case time.Time:
@@ -319,6 +325,17 @@ func parseEJSONWrapper(key string, value any) (any, error) {
 	case "$oid":
 		if stringValue {
 			return toObjectIDValueConv(text)
+		}
+	case "$dbPointer":
+		ref, id, pair := ejsonPair(value, "$ref", "$id")
+		namespace, isString := ref.(string)
+		oid, isDocument := id.(*types.Document)
+		if pair && isString && isDocument && oid.Len() == 1 && oid.Has("$oid") {
+			encoded, _ := oid.Get("$oid")
+			objectID, err := parseEJSONWrapper("$oid", encoded)
+			if err == nil {
+				return types.DBPointer{Namespace: namespace, ID: objectID.(types.ObjectID)}, nil
+			}
 		}
 	case "$uuid":
 		if len(text) == 36 {

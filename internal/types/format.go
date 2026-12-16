@@ -58,6 +58,8 @@ func FormatAnyValue(value any) string {
 		return fmt.Sprintf("NumberDecimal(%q)", value.String())
 	case CodeWithScope:
 		return fmt.Sprintf("Code(%q, %v)", value.Code, value.Scope)
+	case DBPointer:
+		return fmt.Sprintf("DBPointer(%q, %v)", value.Namespace, value.ID)
 	case JavaScript:
 		return fmt.Sprintf("Code(%q)", value)
 	case Symbol:

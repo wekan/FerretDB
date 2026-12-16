@@ -67,6 +67,8 @@ const (
 
 	// Not implemented.
 
+	// TypeCodeDBPointer is the deprecated BSON DBPointer type code.
+	TypeCodeDBPointer = TypeCode(12) // dbPointer
 	// TypeCodeJavaScript is the BSON Code type code.
 	TypeCodeJavaScript = TypeCode(13) // javascript
 	// TypeCodeJavaScriptWithScope is the BSON scoped Code type code.
@@ -91,7 +93,7 @@ func NewTypeCode(code int32) (TypeCode, error) {
 	case TypeCodeDouble, TypeCodeString, TypeCodeObject, TypeCodeArray,
 		TypeCodeBinData, TypeCodeUndefined, TypeCodeObjectID, TypeCodeBool, TypeCodeDate,
 		TypeCodeNull, TypeCodeRegex, TypeCodeInt, TypeCodeTimestamp, TypeCodeLong, TypeCodeDecimal, TypeCodeNumber,
-		TypeCodeMinKey, TypeCodeMaxKey, TypeCodeSymbol, TypeCodeJavaScript, TypeCodeJavaScriptWithScope:
+		TypeCodeMinKey, TypeCodeMaxKey, TypeCodeSymbol, TypeCodeDBPointer, TypeCodeJavaScript, TypeCodeJavaScriptWithScope:
 		return c, nil
 	default:
 		return 0, handlererrors.NewCommandErrorMsgWithArgument(
@@ -138,7 +140,7 @@ func init() {
 	for _, i := range []TypeCode{
 		TypeCodeDouble, TypeCodeString, TypeCodeObject, TypeCodeArray,
 		TypeCodeBinData, TypeCodeUndefined, TypeCodeObjectID, TypeCodeBool, TypeCodeDate, TypeCodeNull,
-		TypeCodeRegex, TypeCodeInt, TypeCodeTimestamp, TypeCodeLong, TypeCodeDecimal, TypeCodeNumber, TypeCodeMinKey, TypeCodeMaxKey, TypeCodeSymbol, TypeCodeJavaScript, TypeCodeJavaScriptWithScope,
+		TypeCodeRegex, TypeCodeInt, TypeCodeTimestamp, TypeCodeLong, TypeCodeDecimal, TypeCodeNumber, TypeCodeMinKey, TypeCodeMaxKey, TypeCodeSymbol, TypeCodeDBPointer, TypeCodeJavaScript, TypeCodeJavaScriptWithScope,
 	} {
 		aliasToTypeCode[i.String()] = i
 	}
@@ -155,6 +157,8 @@ func AliasFromType(v any) string {
 		return TypeCodeDouble.String()
 	case types.CodeWithScope:
 		return TypeCodeJavaScriptWithScope.String()
+	case types.DBPointer:
+		return TypeCodeDBPointer.String()
 	case types.JavaScript:
 		return TypeCodeJavaScript.String()
 	case types.Symbol:

@@ -92,3 +92,20 @@ func TestCodeWithScopeWireRoundTrip(t *testing.T) {
 		require.Error(t, err, "scope field length %d", size)
 	}
 }
+
+func TestDBPointerWireRoundTrip(t *testing.T) {
+	t.Parallel()
+	raw := wirebson.RawDocument{26, 0, 0, 0, 0x0c, 'v', 0,
+		2, 0, 0, 0, 'x', 0, 1, 2, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}
+	doc, err := raw.Decode()
+	require.NoError(t, err)
+	require.Equal(t, wirebson.DBPointer{Namespace: "x", ID: wirebson.ObjectID{1, 2, 3}}, doc.Get("v"))
+	encoded, err := doc.Encode()
+	require.NoError(t, err)
+	require.Equal(t, raw, encoded)
+
+	truncated := append(wirebson.RawDocument(nil), raw[:20]...)
+	truncated[0], truncated[len(truncated)-1] = byte(len(truncated)), 0
+	_, err = truncated.Decode()
+	require.Error(t, err)
+}

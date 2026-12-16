@@ -9,8 +9,8 @@ newest push, and the platforms each test image publishes from its registry.
 
 ## MongoDB compatibility
 
-- **Extended JSON:** add the DBPointer wrapper after native wire codec and
-  storage support. Verify Code with Scope on remote storage backends.
+- **BSON compatibility:** verify DBPointer and Code with Scope on remote
+  storage backends.
   Verify Symbol indexing and conversion edge cases across
   backends. Verify legacy BSON undefined
   behavior beyond the covered string, regex, timestamp, BSON size, object merge,

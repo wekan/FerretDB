@@ -68,7 +68,7 @@ type CompositeType interface {
 //
 // CString is not included as it is not a real BSON type.
 type ScalarType interface {
-	float64 | string | Symbol | JavaScript | CodeWithScope | Binary | UndefinedType | MinKeyType | MaxKeyType | ObjectID | bool | time.Time | NullType | Regex | int32 | Timestamp | int64 | Decimal128
+	float64 | string | Symbol | JavaScript | CodeWithScope | DBPointer | Binary | UndefinedType | MinKeyType | MaxKeyType | ObjectID | bool | time.Time | NullType | Regex | int32 | Timestamp | int64 | Decimal128
 }
 
 // AnyDocument represents a BSON document type (both [*Document] and [RawDocument]).
@@ -115,7 +115,7 @@ func validBSONType(v any) error {
 		}
 	case Binary:
 	case UndefinedType, MinKeyType, MaxKeyType:
-	case ObjectID:
+	case ObjectID, DBPointer:
 	case bool:
 	case time.Time:
 	case NullType:
@@ -182,6 +182,8 @@ func FromDriver(v any) (any, error) {
 		return v, nil
 	case bson.CodeWithScope:
 		return codeWithScopeFromDriver(JavaScript(v.Code), v.Scope)
+	case bson.DBPointer:
+		return DBPointer{Namespace: v.DB, ID: ObjectID(v.Pointer)}, nil
 	case bson.JavaScript:
 		return JavaScript(v), nil
 	case bson.Symbol:
@@ -216,6 +218,8 @@ func FromDriver(v any) (any, error) {
 
 	case oldbson.CodeWithScope:
 		return codeWithScopeFromDriver(JavaScript(v.Code), v.Scope)
+	case oldbson.DBPointer:
+		return DBPointer{Namespace: v.DB, ID: ObjectID(v.Pointer)}, nil
 	case oldbson.JavaScript:
 		return JavaScript(v), nil
 	case oldbson.Symbol:
@@ -299,6 +303,8 @@ func ToDriver(v any) (any, error) {
 			return nil, err
 		}
 		return bson.CodeWithScope{Code: bson.JavaScript(v.Code), Scope: scope}, nil
+	case DBPointer:
+		return bson.DBPointer{DB: v.Namespace, Pointer: bson.ObjectID(v.ID)}, nil
 	case JavaScript:
 		return bson.JavaScript(v), nil
 	case Symbol:

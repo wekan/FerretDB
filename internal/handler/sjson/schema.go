@@ -57,6 +57,7 @@ const (
 	elemTypeString        elemType = "string"
 	elemTypeSymbol        elemType = "symbol"
 	elemTypeJavaScript    elemType = "javascript"
+	elemTypeDBPointer     elemType = "dbPointer"
 	elemTypeCodeWithScope elemType = "javascriptWithScope"
 	elemTypeBinData       elemType = "binData"
 	elemTypeObjectID      elemType = "objectId"
@@ -87,6 +88,8 @@ func GetTypeOfValue(v any) string {
 		return string(elemTypeDecimal)
 	case types.CodeWithScope:
 		return string(elemTypeCodeWithScope)
+	case types.DBPointer:
+		return string(elemTypeDBPointer)
 	case types.JavaScript:
 		return string(elemTypeJavaScript)
 	case types.Symbol:
@@ -269,6 +272,8 @@ func marshalElemForSingleValue(value any) ([]byte, error) {
 
 	case types.CodeWithScope:
 		buf.WriteString(`{"t":"javascriptWithScope"}`)
+	case types.DBPointer:
+		buf.WriteString(`{"t":"dbPointer"}`)
 	case types.JavaScript:
 		buf.WriteString(`{"t":"javascript"}`)
 	case types.Symbol:

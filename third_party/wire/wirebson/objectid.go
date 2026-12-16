@@ -21,6 +21,12 @@ import (
 // ObjectID represents BSON scalar type ObjectID.
 type ObjectID [12]byte
 
+// DBPointer is the deprecated BSON database pointer type.
+type DBPointer struct {
+	Namespace string
+	ID        ObjectID
+}
+
 // sizeObjectID is a size of the encoding of [ObjectID] in bytes.
 const sizeObjectID = 12
 

@@ -22,14 +22,15 @@ func _() {
 	_ = x[dateDataType-12]
 	_ = x[timestampDataType-13]
 	_ = x[regexDataType-14]
-	_ = x[javaScriptDataType-15]
-	_ = x[codeWithScopeDataType-16]
-	_ = x[maxKeyDataType-17]
+	_ = x[dbPointerDataType-15]
+	_ = x[javaScriptDataType-16]
+	_ = x[codeWithScopeDataType-17]
+	_ = x[maxKeyDataType-18]
 }
 
-const _compareTypeOrderResult_name = "minKeyDataTypeundefinedDataTypenullDataTypenanDataTypenumbersDataTypestringDataTypedocumentDataTypearrayDataTypebinDataTypeobjectIDDataTypebooleanDataTypedateDataTypetimestampDataTyperegexDataTypejavaScriptDataTypecodeWithScopeDataTypemaxKeyDataType"
+const _compareTypeOrderResult_name = "minKeyDataTypeundefinedDataTypenullDataTypenanDataTypenumbersDataTypestringDataTypedocumentDataTypearrayDataTypebinDataTypeobjectIDDataTypebooleanDataTypedateDataTypetimestampDataTyperegexDataTypedbPointerDataTypejavaScriptDataTypecodeWithScopeDataTypemaxKeyDataType"
 
-var _compareTypeOrderResult_index = [...]uint8{0, 14, 31, 43, 54, 69, 83, 99, 112, 123, 139, 154, 166, 183, 196, 214, 235, 249}
+var _compareTypeOrderResult_index = [...]uint16{0, 14, 31, 43, 54, 69, 83, 99, 112, 123, 139, 154, 166, 183, 196, 213, 231, 252, 266}
 
 func (i compareTypeOrderResult) String() string {
 	idx := int(i) - 1

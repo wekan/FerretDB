@@ -727,7 +727,9 @@ also preserves deprecated BSON Symbol values. Use `{"$code": "return 1"}`
 for BSON Code without a scope document. Add `$scope` with an object value
 to represent Code with Scope. Numeric and other typed values inside the
 scope follow the selected Extended JSON mode. The `$function` body and the
-`$accumulator` function options accept BSON Code or a string.
+`$accumulator` function options accept BSON Code or a string. A legacy
+DBPointer uses `{"$dbPointer": {"$ref": "db.items", "$id": {"$oid": "010203000000000000000000"}}}`
+in both Extended JSON modes.
 
 ```javascript
 db.items.aggregate([

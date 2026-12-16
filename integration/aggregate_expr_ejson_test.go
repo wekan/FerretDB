@@ -58,6 +58,7 @@ func TestAggregateExprEJSON(t *testing.T) {
 	oid := primitive.ObjectID{1, 2, 3}
 	uuid := primitive.Binary{Subtype: 4, Data: []byte{1, 2, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}}
 	date := primitive.DateTime(1609459200120)
+	pointer := bson.D{{"$dbPointer", bson.D{{"$ref", "db.items"}, {"$id", bson.D{{"$oid", oid.Hex()}}}}}}
 	for _, tc := range []struct {
 		name                      string
 		value, canonical, relaxed any
@@ -81,6 +82,7 @@ func TestAggregateExprEJSON(t *testing.T) {
 		{"Regex", primitive.Regex{Pattern: "a+", Options: "im"}, bson.D{{"$regularExpression", bson.D{{"pattern", "a+"}, {"options", "im"}}}}, bson.D{{"$regularExpression", bson.D{{"pattern", "a+"}, {"options", "im"}}}}},
 		{"Nested", bson.D{{"a", bson.A{int32(1), true, nil}}}, bson.D{{"a", bson.A{bson.D{{"$numberInt", "1"}}, true, nil}}}, bson.D{{"a", bson.A{int32(1), true, nil}}}},
 		{"EmptyKey", bson.D{{"", "value"}}, bson.D{{"", "value"}}, bson.D{{"", "value"}}},
+		{"DBPointer", primitive.DBPointer{DB: "db.items", Pointer: oid}, pointer, pointer},
 		{"CodeWithScope", primitive.CodeWithScope{Code: "return amount", Scope: bson.D{{"amount", int32(7)}}},
 			bson.D{{"$code", "return amount"}, {"$scope", bson.D{{"amount", bson.D{{"$numberInt", "7"}}}}}},
 			bson.D{{"$code", "return amount"}, {"$scope", bson.D{{"amount", int32(7)}}}}},
@@ -112,6 +114,7 @@ func TestAggregateExprEJSON(t *testing.T) {
 		want       bson.D
 		code       int32
 	}{
+		{name: "MalformedDBPointer", expression: bson.D{{"$deserializeEJSON", bson.D{{"input", literal(bson.D{{"$dbPointer", bson.D{{"$ref", "db.items"}, {"$id", bson.D{{"$oid", "bad"}}}}}})}}}}, code: 241},
 		{name: "MalformedScope", expression: bson.D{{"$deserializeEJSON", bson.D{{"input", literal(bson.D{{"$code", "return 1"}, {"$scope", 7}})}}}}, code: 241},
 		{name: "MalformedSymbol", expression: bson.D{{"$deserializeEJSON", bson.D{{"input", literal(bson.D{{"$symbol", 7}})}}}}, code: 241},
 		{name: "MalformedUndefined", expression: bson.D{{"$deserializeEJSON", bson.D{{"input", literal(bson.D{{"$undefined", false}})}}}}, code: 241},
@@ -389,4 +392,25 @@ func TestBSONCodeWithScope(t *testing.T) {
 	require.Equal(t, bson.D{{"_id", int32(1)}, {"value", scoped}, {"nested", bson.A{scoped}}}, result)
 	require.NoError(t, collection.FindOne(ctx, bson.D{{"value", bson.D{{"$type", "javascriptWithScope"}}}}).Decode(&result))
 	require.Equal(t, scoped, result[1].Value)
+}
+
+func TestBSONDBPointer(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	short := primitive.DBPointer{DB: "z", Pointer: primitive.ObjectID{1, 2, 3}}
+	long := primitive.DBPointer{DB: "aa", Pointer: primitive.ObjectID{1, 2, 3}}
+	_, err := collection.InsertMany(ctx, []any{
+		bson.D{{"_id", "long"}, {"value", long}},
+		bson.D{{"_id", "short"}, {"value", short}},
+		bson.D{{"_id", "id"}, {"value", short.Pointer}},
+	})
+	require.NoError(t, err)
+	cursor, err := collection.Aggregate(ctx, mongo.Pipeline{
+		bson.D{{"$match", bson.D{{"value", bson.D{{"$type", "dbPointer"}}}}}},
+		bson.D{{"$sort", bson.D{{"value", 1}}}},
+	})
+	require.NoError(t, err)
+	var rows []bson.M
+	require.NoError(t, cursor.All(ctx, &rows))
+	require.Equal(t, []bson.M{{"_id": "short", "value": short}, {"_id": "long", "value": long}}, rows)
 }

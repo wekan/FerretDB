@@ -209,6 +209,9 @@ func equalScalars(v1, v2 any) bool {
 		_, ok := v2.(UndefinedType)
 		return ok
 
+	case DBPointer:
+		s2, ok := v2.(DBPointer)
+		return ok && s1 == s2
 	case ObjectID:
 		s2, ok := v2.(ObjectID)
 		if !ok {

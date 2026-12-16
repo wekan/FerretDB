@@ -144,7 +144,16 @@ func decodeScalarField(b []byte, t tag) (v any, size int, err error) {
 		v, size, err = decodeCodeWithScope(b)
 
 	case tagDBPointer:
-		err = lazyerrors.Errorf("unsupported tag %s: %w", t, ErrDecodeInvalidInput)
+		var namespace string
+		namespace, err = decodeString(b)
+		if err != nil {
+			break
+		}
+		offset := sizeString(namespace)
+		var id ObjectID
+		id, err = decodeObjectID(b[offset:])
+		v = DBPointer{Namespace: namespace, ID: id}
+		size = offset + sizeObjectID
 
 	case tagInt32:
 		v, err = decodeInt32(b)

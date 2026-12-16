@@ -80,6 +80,8 @@ func slogValue(v any, depth int) slog.Value {
 		return slog.StringValue(v.String())
 	case CodeWithScope:
 		return slog.GroupValue(slog.String("code", string(v.Code)), slog.Any("scope", v.Scope))
+	case DBPointer:
+		return slog.GroupValue(slog.String("namespace", v.Namespace), slog.Any("id", v.ID))
 	case JavaScript:
 		return slog.StringValue(string(v))
 	case Symbol:

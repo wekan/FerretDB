@@ -122,6 +122,8 @@ func slogValue(v any, depth int) slog.Value {
 	case UndefinedType:
 		return slog.Value{}
 
+	case DBPointer:
+		return slog.GroupValue(slog.String("namespace", v.Namespace), slog.String("id", hex.EncodeToString(v.ID[:])))
 	case ObjectID:
 		return slog.StringValue("ObjectID(" + hex.EncodeToString(v[:]) + ")")
 
@@ -335,6 +337,8 @@ func logMessage(v any, indent, depth int, b *strings.Builder) {
 	case UndefinedType:
 		b.WriteString("undefined")
 
+	case DBPointer:
+		b.WriteString(fmt.Sprintf("DBPointer(%q, %x)", v.Namespace, v.ID))
 	case ObjectID:
 		b.WriteString("ObjectID(")
 		b.WriteString(hex.EncodeToString(v[:]))

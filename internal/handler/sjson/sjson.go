@@ -548,6 +548,12 @@ func unmarshalSingleValue(data json.RawMessage, sch *elem) (any, error) {
 			return nil, err
 		}
 		return types.CodeWithScope{Code: encoded.Code, Scope: scope}, nil
+	case elemTypeDBPointer:
+		var encoded dbPointerValue
+		if err := json.Unmarshal(data, &encoded); err != nil {
+			return nil, err
+		}
+		return types.DBPointer{Namespace: encoded.Namespace, ID: types.ObjectID(encoded.ID)}, nil
 	case elemTypeJavaScript:
 		var code string
 		if err := json.Unmarshal(data, &code); err != nil {
@@ -752,6 +758,11 @@ func Marshal(d *types.Document) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
+type dbPointerValue struct {
+	Namespace string             `json:"namespace"`
+	ID        primitive.ObjectID `json:"id"`
+}
+
 type codeWithScopeValue struct {
 	Code  types.JavaScript `json:"code"`
 	Scope json.RawMessage  `json:"scope"`
@@ -780,6 +791,10 @@ func MarshalSingleValue(v any) ([]byte, error) {
 		binary.BigEndian.PutUint64(bits[:8], h)
 		binary.BigEndian.PutUint64(bits[8:], l)
 		return json.Marshal(hex.EncodeToString(bits[:]))
+	}
+
+	if dbPointer, ok := v.(types.DBPointer); ok {
+		return json.Marshal(dbPointerValue{Namespace: dbPointer.Namespace, ID: primitive.ObjectID(dbPointer.ID)})
 	}
 
 	if scoped, ok := v.(types.CodeWithScope); ok {

@@ -95,6 +95,8 @@ func convertFromTypes(v any) (any, error) {
 			return nil, err
 		}
 		return wirebson.CodeWithScope{Code: wirebson.JavaScript(v.Code), Scope: raw}, nil
+	case types.DBPointer:
+		return wirebson.DBPointer{Namespace: v.Namespace, ID: wirebson.ObjectID(v.ID)}, nil
 	case types.JavaScript:
 		return wirebson.JavaScript(v), nil
 	case types.Symbol:
@@ -269,6 +271,8 @@ func convertToTypes(v any) (any, error) {
 			return nil, err
 		}
 		return types.CodeWithScope{Code: types.JavaScript(v.Code), Scope: scope}, nil
+	case wirebson.DBPointer:
+		return types.DBPointer{Namespace: v.Namespace, ID: types.ObjectID(v.ID)}, nil
 	case wirebson.JavaScript:
 		return types.JavaScript(v), nil
 	case wirebson.Symbol:

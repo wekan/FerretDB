@@ -23,6 +23,7 @@ func _() {
 	_ = x[TypeCodeTimestamp-17]
 	_ = x[TypeCodeLong-18]
 	_ = x[TypeCodeDecimal-19]
+	_ = x[TypeCodeDBPointer-12]
 	_ = x[TypeCodeJavaScript-13]
 	_ = x[TypeCodeJavaScriptWithScope-15]
 	_ = x[TypeCodeSymbol-14]
@@ -34,14 +35,12 @@ func _() {
 const (
 	_TypeCode_name_0 = "number"
 	_TypeCode_name_1 = "minKey"
-	_TypeCode_name_2 = "doublestringobjectarraybinDataundefinedobjectIdbooldatenullregex"
-	_TypeCode_name_3 = "javascriptsymboljavascriptWithScopeinttimestamplongdecimal"
-	_TypeCode_name_4 = "maxKey"
+	_TypeCode_name_2 = "doublestringobjectarraybinDataundefinedobjectIdbooldatenullregexdbPointerjavascriptsymboljavascriptWithScopeinttimestamplongdecimal"
+	_TypeCode_name_3 = "maxKey"
 )
 
 var (
-	_TypeCode_index_2 = [...]uint8{0, 6, 12, 18, 23, 30, 39, 47, 51, 55, 59, 64}
-	_TypeCode_index_3 = [...]uint8{0, 10, 16, 35, 38, 47, 51, 58}
+	_TypeCode_index_2 = [...]uint8{0, 6, 12, 18, 23, 30, 39, 47, 51, 55, 59, 64, 73, 83, 89, 108, 111, 120, 124, 131}
 )
 
 func (i TypeCode) String() string {
@@ -50,14 +49,11 @@ func (i TypeCode) String() string {
 		return _TypeCode_name_0
 	case i == -1:
 		return _TypeCode_name_1
-	case 1 <= i && i <= 11:
+	case 1 <= i && i <= 19:
 		i -= 1
 		return _TypeCode_name_2[_TypeCode_index_2[i]:_TypeCode_index_2[i+1]]
-	case 13 <= i && i <= 19:
-		i -= 13
-		return _TypeCode_name_3[_TypeCode_index_3[i]:_TypeCode_index_3[i+1]]
 	case i == 127:
-		return _TypeCode_name_4
+		return _TypeCode_name_3
 	default:
 		return "TypeCode(" + strconv.FormatInt(int64(i), 10) + ")"
 	}

@@ -1979,6 +1979,9 @@ func filterFieldValueByTypeCode(fieldValue any, code handlerparams.TypeCode) (bo
 	case handlerparams.TypeCodeJavaScriptWithScope:
 		_, ok := fieldValue.(types.CodeWithScope)
 		return ok, nil
+	case handlerparams.TypeCodeDBPointer:
+		_, ok := fieldValue.(types.DBPointer)
+		return ok, nil
 	case handlerparams.TypeCodeJavaScript:
 		_, ok := fieldValue.(types.JavaScript)
 		return ok, nil

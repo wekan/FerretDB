@@ -131,6 +131,8 @@ func encodeScalarField(buf *bytes.Buffer, name string, v any) error {
 		buf.WriteByte(byte(tagMinKey))
 	case MaxKeyType:
 		buf.WriteByte(byte(tagMaxKey))
+	case DBPointer:
+		buf.WriteByte(byte(tagDBPointer))
 	case ObjectID:
 		buf.WriteByte(byte(tagObjectID))
 	case bool:
@@ -194,6 +196,9 @@ func encodeScalarValue(b []byte, v any) {
 		encodeBinary(b, v)
 	case UndefinedType, MinKeyType, MaxKeyType:
 		// nothing
+	case DBPointer:
+		encodeString(b, v.Namespace)
+		encodeObjectID(b[sizeString(v.Namespace):], v.ID)
 	case ObjectID:
 		encodeObjectID(b, v)
 	case bool:

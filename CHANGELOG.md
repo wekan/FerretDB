@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Preserve legacy BSON DBPointer namespace and ObjectID values through
+  the wire codec and native storage. Support `$type: "dbPointer"`, BSON
+  ordering, and the Extended JSON `$dbPointer` wrapper.
+
 - Preserve BSON Code with Scope through the wire codec and storage. Support
   `$type: "javascriptWithScope"` and the Extended JSON `$code` and
   `$scope` wrapper with recursively converted scope fields. Index hashing

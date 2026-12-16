@@ -79,6 +79,8 @@ func sizeScalar(v any) int {
 		return sizeBinary(v)
 	case UndefinedType, MinKeyType, MaxKeyType:
 		return 0
+	case DBPointer:
+		return sizeString(v.Namespace) + sizeObjectID
 	case ObjectID:
 		return sizeObjectID
 	case bool:
