@@ -161,10 +161,14 @@ newest push, and the platforms each test image publishes from its registry.
 - **Index statistics parity:** track index use on remaining backends and
   align native SQL counter lifetimes and operation counts with MongoDB.
   Verify SQLite visibility and uniqueness modification accounting and additional
-  write shapes. Extend `collMod` index TTL edits to additional backends and
-  time-series indexes. SQLite
-  excludes explain and TTL cleanup reads from its counters. Unhinted whole-collection fast counts
-  leave index access counters unchanged, and hinted document counts increment them.
+  write shapes. SQLite excludes explain and TTL cleanup reads from its counters.
+  Unhinted whole-collection fast counts leave counters unchanged, and hinted
+  document counts increment them.
+- **TTL indexes:** extend `collMod` index TTL edits to additional backends.
+  SQLite matches MongoDB's rejection of index-level TTL changes on time-series
+  collections, which use collection-level retention for `collMod`. Verify
+  ordinary multikey and partial TTL cleanup on the remaining backends and
+  recheck document values at deletion when writes race with expiration.
 - **Operation listing parity:** support idle transaction sessions, cross-user access through
   the `inprog` and `killop` privileges. Extend cancellation to long-running
   expressions. `$project`, `$set`, and `$addFields` can interrupt nested

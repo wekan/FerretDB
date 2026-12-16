@@ -21,6 +21,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
 
@@ -146,6 +147,25 @@ func ValidateCompoundPaths(doc *types.Document, paths [][]string) error {
 	b := new(Bounds)
 	_, err := b.matchingKey(indexPaths(doc, paths), true, true)
 	return err
+}
+
+var errExpiredDateKey = errors.New("found expired date index key")
+
+// HasExpiredDateKey reports whether a single-field index receives a BSON date
+// at or before cutoff, including dates contributed by multikey indexing.
+func HasExpiredDateKey(doc *types.Document, path types.Path, cutoff time.Time) (bool, error) {
+	b := new(Bounds)
+	paths := []indexPathValue{{value: doc, remaining: path.Slice()}}
+	_, err := b.walkKeys(paths, false, false, func(values []any) error {
+		if date, ok := values[0].(time.Time); ok && !date.After(cutoff) {
+			return errExpiredDateKey
+		}
+		return nil
+	})
+	if errors.Is(err, errExpiredDateKey) {
+		return true, nil
+	}
+	return false, err
 }
 
 func indexPaths(doc *types.Document, paths [][]string) []indexPathValue {

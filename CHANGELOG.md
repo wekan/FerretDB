@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Expire ordinary TTL documents based on indexed BSON date keys, including
+  multikey, dotted, and positional paths. Apply partial filters before expiration.
+- Match MongoDB's error for index-level TTL changes on time-series collections.
+
 - Add SQLite `collMod.index.expireAfterSeconds` for eligible single-field
   indexes, selected by name or key pattern. Persist the new TTL and reset
   the index's usage counters. TTL cleanup checks the committed index metadata

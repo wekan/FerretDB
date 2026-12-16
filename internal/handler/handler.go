@@ -28,9 +28,11 @@ import (
 
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/backends/decorators/oplog"
+	"github.com/FerretDB/FerretDB/internal/backends/indexbounds"
 	"github.com/FerretDB/FerretDB/internal/clientconn/conninfo"
 	"github.com/FerretDB/FerretDB/internal/clientconn/connmetrics"
 	"github.com/FerretDB/FerretDB/internal/clientconn/cursor"
+	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/session"
 	"github.com/FerretDB/FerretDB/internal/handler/users"
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -587,7 +589,7 @@ func (h *Handler) cleanupAllTTLCollections(ctx context.Context) error {
 
 // cleanupTTLCollection deletes documents whose date field is older than or equal to the cutoff.
 //
-// Documents where the field is missing or is not a date are skipped, matching MongoDB behavior.
+// Only BSON dates contributed to the index by documents matching its partial filter can expire.
 func (h *Handler) cleanupTTLCollection(ctx context.Context, coll backends.Collection, index *backends.IndexInfo, cutoff time.Time) (int32, error) { //nolint:lll // for readability
 	path, err := types.NewPathFromString(index.Key[0].Field)
 	if err != nil {
@@ -613,20 +615,21 @@ func (h *Handler) cleanupTTLCollection(ctx context.Context, coll backends.Collec
 			return 0, lazyerrors.Error(err)
 		}
 
-		v, err := doc.GetByPath(path)
+		if index.PartialFilterExpression != nil {
+			matched, err := common.FilterDocumentContext(ctx, doc, index.PartialFilterExpression)
+			if err != nil {
+				return 0, lazyerrors.Error(err)
+			}
+			if !matched {
+				continue
+			}
+		}
+
+		expired, err := indexbounds.HasExpiredDateKey(doc, path, cutoff)
 		if err != nil {
-			// field is missing
-			continue
+			return 0, lazyerrors.Error(err)
 		}
-
-		t, ok := v.(time.Time)
-		if !ok {
-			// non-date values are ignored by the reaper, per MongoDB
-			continue
-		}
-
-		// delete where field <= cutoff
-		if !t.After(cutoff) {
+		if expired {
 			ids = append(ids, must.NotFail(doc.Get("_id")))
 		}
 	}

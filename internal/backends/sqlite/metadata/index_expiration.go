@@ -45,7 +45,11 @@ func (r *Registry) SetIndexExpiration(ctx context.Context, dbName, name string, 
 		if err := tx.QueryRowContext(ctx, q, name).Scan(&c.TableName, &c.Settings); err != nil {
 			return err
 		}
-		if c.TimeSeries() || c.Capped() {
+		if c.TimeSeries() {
+			return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions,
+				"TTL indexes are not supported for time-series collections. Please refer to the documentation and use the top-level 'expireAfterSeconds' option instead")
+		}
+		if c.Capped() {
 			return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "index expiration modification requires an ordinary collection")
 		}
 

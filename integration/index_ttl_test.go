@@ -725,3 +725,82 @@ func TestCollModIndexExpiration(t *testing.T) {
 		require.Zero(t, ops())
 	}
 }
+
+func TestTimeSeriesRejectsIndexExpirationChange(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+		t.Skip("time-series partial TTL requires SQLite or MongoDB")
+	}
+	ctx, coll := setup.Setup(t)
+	db := coll.Database()
+	opts := bson.D{{"timeField", "t"}, {"metaField", "sensor"}}
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"create", coll.Name()}, {"timeseries", opts}}).Err())
+	const name = "short_policy"
+	_, err := coll.Indexes().CreateOne(ctx, mongo.IndexModel{
+		Keys: bson.D{{"t", 1}},
+		Options: options.Index().SetName(name).
+			SetPartialFilterExpression(bson.D{{"sensor.policy", "short"}}).SetExpireAfterSeconds(86400),
+	})
+	require.NoError(t, err)
+
+	err = db.RunCommand(ctx, bson.D{
+		{"collMod", coll.Name()},
+		{"index", bson.D{{"name", name}, {"expireAfterSeconds", 60}}},
+	}).Err()
+	var commandError mongo.CommandError
+	require.ErrorAs(t, err, &commandError)
+	require.EqualValues(t, 72, commandError.Code)
+	require.Contains(t, commandError.Message, "top-level 'expireAfterSeconds'")
+}
+
+func TestIndexTTLMultikey(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+		t.Skip("TTL parity verified on SQLite and MongoDB")
+	}
+	s := setup.SetupWithOpts(t, &setup.SetupOpts{
+		BackendOptions: &setup.BackendOpts{TTLCleanupInterval: 100 * time.Millisecond},
+	})
+	ctx, coll := s.Ctx, s.Collection
+	old, future := time.Now().Add(-time.Hour), time.Now().Add(time.Hour)
+	_, err := coll.InsertMany(ctx, []any{
+		bson.M{"_id": "array", "ttl": bson.A{future, "ignored", old}, "expire": true},
+		bson.M{"_id": "dotted", "items": bson.A{bson.M{}, bson.M{"when": old}}, "expire": true},
+		bson.M{"_id": "dottedArray", "items": bson.A{bson.M{"when": bson.A{future, old}}}, "expire": true},
+		bson.M{"_id": "position", "slots": bson.A{old, future}, "expire": true},
+		bson.M{"_id": "outsideFilter", "ttl": bson.A{old}, "expire": false},
+		bson.M{"_id": "future", "ttl": bson.A{future, 0, nil}, "expire": true},
+		bson.M{"_id": "nestedArray", "ttl": bson.A{bson.A{old}}, "expire": true},
+		bson.M{"_id": "empty", "ttl": bson.A{}, "expire": true},
+		bson.M{"_id": "wrongPosition", "slots": bson.A{future, old}, "expire": true},
+	})
+	require.NoError(t, err)
+	for _, field := range []string{"ttl", "items.when", "slots.0"} {
+		_, err := coll.Indexes().CreateOne(ctx, mongo.IndexModel{
+			Keys:    bson.D{{field, 1}},
+			Options: options.Index().SetExpireAfterSeconds(0).SetPartialFilterExpression(bson.M{"expire": true}),
+		})
+		require.NoError(t, err)
+	}
+
+	want := []string{"outsideFilter", "future", "nestedArray", "empty", "wrongPosition"}
+	timeout := 5 * time.Second
+	if setup.IsMongoDB(t) {
+		timeout = 75 * time.Second
+	}
+	require.Eventually(t, func() bool {
+		n, err := coll.CountDocuments(ctx, bson.M{})
+		return err == nil && n <= int64(len(want))
+	}, timeout, 100*time.Millisecond)
+	cur, err := coll.Find(ctx, bson.M{})
+	require.NoError(t, err)
+	var records []struct {
+		ID string `bson:"_id"`
+	}
+	require.NoError(t, cur.All(ctx, &records))
+	ids := make([]string, 0, len(records))
+	for _, record := range records {
+		ids = append(ids, record.ID)
+	}
+	require.ElementsMatch(t, want, ids)
+}
