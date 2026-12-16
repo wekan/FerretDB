@@ -304,6 +304,7 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 	collStatsDocuments := make([]aggregations.Stage, 0, len(aggregationStages))
 
 	var output *aggregateOutput
+	var merge *aggregateMerge
 	var listSpec *types.Document
 	var indexStats bool
 
@@ -444,6 +445,13 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 			}
 			if writeStage == "$out" && !explainExecution {
 				output, err = h.prepareAggregateOutput(connCtx, dbName, must.NotFail(d.Get(writeStage)))
+				if err != nil {
+					return nil, err
+				}
+				continue
+			}
+			if writeStage == "$merge" && !explainExecution {
+				merge, err = h.prepareAggregateMerge(connCtx, dbName, must.NotFail(d.Get(writeStage)), vars)
 				if err != nil {
 					return nil, err
 				}
@@ -721,9 +729,15 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 		return documentOpMsg(summary)
 	}
 
-	if output != nil {
+	if output != nil || merge != nil {
 		defer closer.Close()
-		if err := h.writeAggregateOutput(ctx, output, iter); err != nil {
+		var err error
+		if output != nil {
+			err = h.writeAggregateOutput(ctx, output, iter)
+		} else {
+			err = h.writeAggregateMerge(ctx, merge, iter, allowDiskUse)
+		}
+		if err != nil {
 			return nil, handleMaxTimeMSError(err, maxTimeMS, "aggregate")
 		}
 		return documentOpMsg(must.NotFail(types.NewDocument(

@@ -113,3 +113,131 @@ func TestAggregateOutReplace(t *testing.T) {
 	_, err = target.InsertOne(ctx, bson.D{{"_id", 3}, {"value", 2}})
 	require.True(t, mongo.IsDuplicateKeyError(err), "%v", err)
 }
+
+func TestAggregateMerge(t *testing.T) {
+	t.Parallel()
+	ctx, source := setup.Setup(t)
+	db := source.Database()
+	_, err := source.InsertMany(ctx, []any{bson.D{{"_id", 1}, {"value", 3}}, bson.D{{"_id", 2}, {"value", 4}}})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name       string
+		matched    any
+		notMatched string
+		value      int32
+		count      int64
+		kept       bool
+		code       int32
+	}{
+		{"default", "merge", "insert", 3, 2, true, 0},
+		{"replace", "replace", "discard", 3, 1, false, 0},
+		{"keep", "keepExisting", "insert", 10, 2, true, 0},
+		{"pipeline", bson.A{bson.D{{"$set", bson.D{{"value", bson.D{{"$add", bson.A{"$value", "$$new.value"}}}}}}}},
+			"insert", 13, 2, true, 0},
+		{"failMatch", "fail", "insert", 10, 0, true, 11000},
+		{"failMissing", "merge", "fail", 3, 1, true, 13113},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			target := db.Collection(tc.name)
+			_, err := target.InsertOne(ctx, bson.D{{"_id", 1}, {"value", 10}, {"kept", true}})
+			require.NoError(t, err)
+			spec := bson.D{{"into", bson.D{{"coll", target.Name()}}}, {"whenMatched", tc.matched}, {"whenNotMatched", tc.notMatched}}
+			var argument any = spec
+			if tc.name == "default" {
+				argument = target.Name()
+			}
+			cursor, err := source.Aggregate(ctx, mongo.Pipeline{
+				{{"$sort", bson.D{{"_id", 1}}}}, {{"$merge", argument}},
+			}, options.Aggregate().SetBatchSize(0))
+			if tc.code == 0 {
+				require.NoError(t, err)
+				require.Zero(t, cursor.ID())
+				require.NoError(t, cursor.Close(ctx))
+			} else {
+				var cmdErr mongo.CommandError
+				require.ErrorAs(t, err, &cmdErr)
+				require.Equal(t, tc.code, cmdErr.Code)
+			}
+
+			var record bson.M
+			require.NoError(t, target.FindOne(ctx, bson.D{{"_id", 1}}).Decode(&record))
+			require.EqualValues(t, tc.value, record["value"])
+			require.Equal(t, tc.kept, record["kept"] == true)
+			if tc.count != 0 {
+				count, err := target.CountDocuments(ctx, bson.D{})
+				require.NoError(t, err)
+				require.Equal(t, tc.count, count)
+			}
+		})
+	}
+}
+
+func TestAggregateMergeUniqueKey(t *testing.T) {
+	t.Parallel()
+	ctx, source := setup.Setup(t)
+	target := source.Database().Collection("keyed")
+	_, err := source.InsertOne(ctx, bson.D{{"_id", 1}, {"key", "x"}, {"value", 5}})
+	require.NoError(t, err)
+	_, err = target.InsertOne(ctx, bson.D{{"_id", 9}, {"key", "x"}, {"value", 1}})
+	require.NoError(t, err)
+	_, err = target.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"key", 1}}, Options: options.Index().SetUnique(true)})
+	require.NoError(t, err)
+
+	cursor, err := source.Aggregate(ctx, mongo.Pipeline{
+		{{"$unset", "_id"}},
+		{{"$merge", bson.D{{"into", target.Name()}, {"on", "key"}, {"let", bson.D{{"incoming", "$value"}}},
+			{"whenMatched", bson.A{bson.D{{"$set", bson.D{{"value", "$$incoming"}}}}}}}}},
+	}, options.Aggregate().SetAllowDiskUse(false))
+	require.NoError(t, err)
+	require.NoError(t, cursor.Close(ctx))
+	var record bson.M
+	require.NoError(t, target.FindOne(ctx, bson.D{{"_id", 9}}).Decode(&record))
+	require.EqualValues(t, 5, record["value"])
+}
+
+func TestAggregateMergeRejectsInvalidKeys(t *testing.T) {
+	t.Parallel()
+	ctx, source := setup.Setup(t)
+	target := source.Database().Collection("invalid_keys")
+	_, err := source.InsertOne(ctx, bson.D{{"_id", 1}})
+	require.NoError(t, err)
+	_, err = target.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"key", 1}}, Options: options.Index().SetUnique(true)})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		value any
+		code  int32
+	}{
+		{nil, 51132},
+		{bson.A{1}, 51185},
+	} {
+		_, err := source.Aggregate(ctx, mongo.Pipeline{
+			{{"$set", bson.D{{"key", bson.D{{"$literal", tc.value}}}}}},
+			{{"$merge", bson.D{{"into", target.Name()}, {"on", "key"}}}},
+		})
+		var cmdErr mongo.CommandError
+		require.ErrorAs(t, err, &cmdErr)
+		require.Equal(t, tc.code, cmdErr.Code)
+	}
+}
+
+func TestAggregateMergeSameCollection(t *testing.T) {
+	t.Parallel()
+	if setup.IsMongoDB(t) {
+		t.Skip("FerretDB snapshots inputs when the destination also appears in the source")
+	}
+	ctx, source := setup.Setup(t)
+	_, err := source.InsertOne(ctx, bson.D{{"_id", 1}, {"value", 1}})
+	require.NoError(t, err)
+	cursor, err := source.Aggregate(ctx, mongo.Pipeline{
+		{{"$set", bson.D{{"value", bson.D{{"$add", bson.A{"$value", 1}}}}}}},
+		{{"$merge", source.Name()}},
+	})
+	require.NoError(t, err)
+	require.NoError(t, cursor.Close(ctx))
+
+	var record bson.M
+	require.NoError(t, source.FindOne(ctx, bson.D{{"_id", 1}}).Decode(&record))
+	require.EqualValues(t, 2, record["value"])
+}

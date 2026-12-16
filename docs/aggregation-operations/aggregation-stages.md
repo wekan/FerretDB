@@ -503,6 +503,34 @@ destination's identity, options, or indexes change during the operation.
 Existing destinations on other backends and time-series destinations are
 pending.
 
+## Merge results into a collection with $merge
+
+Use `$merge` as the final stage to apply pipeline results to a regular
+collection. The default matches by `_id`, merges fields into matched
+documents, and inserts unmatched documents. For a different match key,
+create a unique index containing exactly the fields named in `on`.
+
+```javascript
+db.summary.createIndex({ accountId: 1 }, { unique: true })
+db.orders.aggregate([
+  { $group: { _id: "$accountId", total: { $sum: "$amount" } } },
+  { $project: { _id: 0, accountId: "$_id", total: 1 } },
+  { $merge: { into: "summary", on: "accountId", whenMatched: "merge", whenNotMatched: "insert" } }
+])
+```
+
+The `into` option also accepts a document containing `coll` and an
+optional `db`. Supported matched modes include `merge`, `replace`,
+`keepExisting`, `fail`, and an update pipeline. The pipeline can use
+the incoming document as `$$new` or use explicit source variables from
+`let`. Unmatched modes include `insert`, `discard`, and `fail`.
+Use valid combinations of these modes.
+
+FerretDB reads the input before writing. It buffers inputs on disk by
+default and uses up to 100 MiB of BSON input when disk use is disabled.
+Writes stop at the first error. Earlier successful writes remain in
+the destination. Binary collation is supported for execution.
+
 ## Explain a $merge target
 
 When planning a pipeline ending in `$merge`, `explain` compares the

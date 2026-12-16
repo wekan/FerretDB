@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Execute terminal `$merge` pipelines into regular collections. Match by
+  `_id` or eligible unique index fields, run matched update pipelines with
+  source variables, and support the documented matched and unmatched modes.
+
 - Extend atomic `$out` replacement to the shared SQL catalog. Check the
   locked destination and its indexes before replacing it. Verified on
   DuckDB and Turso.

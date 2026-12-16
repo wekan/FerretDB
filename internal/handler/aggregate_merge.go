@@ -1,0 +1,375 @@
+// Copyright 2021 FerretDB Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package handler
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"slices"
+
+	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/bson"
+	"github.com/FerretDB/FerretDB/internal/handler/common"
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
+	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
+	"github.com/FerretDB/FerretDB/internal/handler/sjson"
+	"github.com/FerretDB/FerretDB/internal/types"
+	"github.com/FerretDB/FerretDB/internal/util/iterator"
+	"github.com/FerretDB/FerretDB/internal/util/must"
+)
+
+type aggregateMerge struct {
+	db, collection      string
+	keys                []types.Path
+	matched, notMatched string
+	pipeline            *types.Array
+	let, vars           *types.Document
+}
+
+func (h *Handler) prepareAggregateMerge(ctx context.Context, dbName string, target any, vars *types.Document) (*aggregateMerge, error) {
+	m := &aggregateMerge{db: dbName, matched: "merge", notMatched: "insert", vars: vars}
+	keyNames := []string{"_id"}
+	if spec, ok := target.(*types.Document); ok {
+		target = must.NotFail(spec.Get("into"))
+		if on, err := spec.Get("on"); err == nil {
+			keys, err := parseExplainMergeKeys(on)
+			if err != nil {
+				return nil, err
+			}
+			keyNames = keyNames[:0]
+			for key := range keys {
+				keyNames = append(keyNames, key)
+			}
+			slices.Sort(keyNames)
+		}
+		if mode, err := spec.Get("whenMatched"); err == nil {
+			switch mode := mode.(type) {
+			case string:
+				m.matched = mode
+			case *types.Array:
+				m.matched, m.pipeline = "pipeline", mode
+				for _, raw := range must.NotFail(iterator.ConsumeValues(mode.Iterator())) {
+					switch name := raw.(*types.Document).Command(); name {
+					case "$addFields", "$set", "$project", "$unset", "$replaceRoot", "$replaceWith":
+					default:
+						return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, name+" is not allowed in a $merge update pipeline")
+					}
+				}
+			}
+		}
+		if mode, err := spec.Get("whenNotMatched"); err == nil {
+			m.notMatched = mode.(string)
+		}
+		if local, err := spec.Get("let"); err == nil {
+			m.let = local.(*types.Document)
+		}
+	}
+	switch into := target.(type) {
+	case string:
+		m.collection = into
+	case *types.Document:
+		m.collection = must.NotFail(into.Get("coll")).(string)
+		if name, err := into.Get("db"); err == nil {
+			m.db = name.(string)
+		}
+	}
+	for _, name := range keyNames {
+		key, err := types.NewPathFromString(name)
+		if err != nil {
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, err.Error())
+		}
+		m.keys = append(m.keys, key)
+	}
+	if _, err := h.mergeDestination(ctx, m); err != nil {
+		return nil, err
+	}
+	return m, nil
+}
+
+func (h *Handler) mergeDestination(ctx context.Context, m *aggregateMerge) (backends.Collection, error) {
+	db, err := h.b.Database(m.db)
+	if err != nil {
+		if backends.ErrorCodeIs(err, backends.ErrorCodeDatabaseNameIsInvalid) {
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidNamespace, "Invalid $merge target database")
+		}
+		return nil, err
+	}
+	coll, err := db.Collection(m.collection)
+	if err != nil {
+		if backends.ErrorCodeIs(err, backends.ErrorCodeCollectionNameIsInvalid) {
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidNamespace, "Invalid $merge target collection")
+		}
+		return nil, err
+	}
+	list, err := db.ListCollections(ctx, &backends.ListCollectionsParams{Name: m.collection})
+	if err != nil {
+		return nil, err
+	}
+	if len(list.Collections) != 0 && list.Collections[0].TimeSeries != nil {
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "$merge cannot write to a time-series collection")
+	}
+	if len(m.keys) == 1 && m.keys[0].String() == "_id" {
+		return coll, nil
+	}
+	keys := make(map[string]struct{}, len(m.keys))
+	for _, key := range m.keys {
+		keys[key.String()] = struct{}{}
+	}
+	indexes, err := coll.ListIndexes(ctx, nil)
+	switch {
+	case backends.ErrorCodeIs(err, backends.ErrorCodeCollectionDoesNotExist, backends.ErrorCodeDatabaseDoesNotExist):
+	case err != nil:
+		return nil, err
+	default:
+		for _, index := range indexes.Indexes {
+			if mergeIndexSupportsKeys(index, keys, nil) {
+				return coll, nil
+			}
+		}
+	}
+	return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrMergeUniqueIndexRequired,
+		"Cannot find index to verify that join fields will be unique")
+}
+
+// writeAggregateMerge finishes reading before starting writes. The destination
+// can also occur in the input, including in a foreign subpipeline.
+func (h *Handler) writeAggregateMerge(ctx context.Context, m *aggregateMerge, iter types.DocumentsIterator, allowDisk bool) error {
+	var next func() (*types.Document, error)
+	if allowDisk {
+		file, err := os.CreateTemp("", "ferretdb-merge-*.spill")
+		if err != nil {
+			return err
+		}
+		defer os.Remove(file.Name())
+		defer file.Close()
+		writer := bufio.NewWriter(file)
+		encoder := json.NewEncoder(writer)
+		for {
+			_, doc, err := iter.Next()
+			if errors.Is(err, iterator.ErrIteratorDone) {
+				break
+			}
+			if err != nil {
+				return err
+			}
+			data, err := sjson.Marshal(doc)
+			if err != nil {
+				return err
+			}
+			if err := encoder.Encode(json.RawMessage(data)); err != nil {
+				return err
+			}
+		}
+		if err := writer.Flush(); err != nil {
+			return err
+		}
+		if _, err := file.Seek(0, io.SeekStart); err != nil {
+			return err
+		}
+		decoder := json.NewDecoder(file)
+		next = func() (*types.Document, error) {
+			var raw json.RawMessage
+			if err := decoder.Decode(&raw); err != nil {
+				return nil, err
+			}
+			return sjson.Unmarshal(raw)
+		}
+	} else {
+		var docs []*types.Document
+		var size int64
+		for {
+			_, doc, err := iter.Next()
+			if errors.Is(err, iterator.ErrIteratorDone) {
+				break
+			}
+			if err != nil {
+				return err
+			}
+			size += bson.DocumentSize(doc)
+			if size > 100*1024*1024 {
+				return handlererrors.NewCommandErrorMsg(handlererrors.ErrQueryExceededMemoryLimitNoDiskUseAllowed,
+					"$merge exceeded its document memory limit and disk use is disabled")
+			}
+			docs = append(docs, doc.DeepCopy())
+		}
+		records := iterator.ForSlice(docs)
+		defer records.Close()
+		next = func() (*types.Document, error) {
+			_, doc, err := records.Next()
+			if errors.Is(err, iterator.ErrIteratorDone) {
+				err = io.EOF
+			}
+			return doc, err
+		}
+	}
+	iter.Close()
+
+	release, err := h.lockMutation(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	coll, err := h.mergeDestination(ctx, m)
+	if err != nil {
+		return err
+	}
+	indexChecks, err := common.LoadIndexChecks(ctx, coll)
+	if err != nil {
+		return err
+	}
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		doc, err := next()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if err := h.mergeDocument(ctx, m, coll, indexChecks, doc); err != nil {
+			return err
+		}
+	}
+}
+
+func (h *Handler) mergeDocument(ctx context.Context, m *aggregateMerge, coll backends.Collection, checks common.IndexChecks, doc *types.Document) error {
+	filter := types.MakeDocument(len(m.keys))
+	for _, key := range m.keys {
+		value, err := doc.GetByPath(key)
+		if err != nil && key.String() == "_id" {
+			value, err = types.NewObjectID(), nil
+			doc.Set("_id", value)
+		}
+		switch value.(type) {
+		case *types.Array:
+			return handlererrors.NewCommandErrorMsg(51185, "$merge 'on' field is an array: "+key.String())
+		case nil, types.NullType, types.UndefinedType:
+			return handlererrors.NewCommandErrorMsg(51132, "$merge 'on' field is missing or null: "+key.String())
+		}
+		if err != nil {
+			return handlererrors.NewCommandErrorMsg(51132, "$merge 'on' field is missing: "+key.String())
+		}
+		filter.Set(key.String(), must.NotFail(types.NewDocument("$eq", value)))
+	}
+
+	if m.matched != "fail" {
+		params := &common.FindAndModifyParams{DB: m.db, Collection: m.collection, Query: filter}
+		var pipeline []aggregations.Stage
+		switch m.matched {
+		case "replace":
+			params.Update = doc
+		case "merge":
+			params.Update = must.NotFail(types.NewDocument("$set", doc))
+			params.HasUpdateOperators = true
+			if err := common.ValidateUpdateOperators("findAndModify", params.Update); err != nil {
+				return err
+			}
+		case "keepExisting":
+			params.Update = must.NotFail(types.NewDocument("$set", types.MakeDocument(0)))
+			params.HasUpdateOperators = true
+		case "pipeline":
+			vars := m.vars.DeepCopy()
+			if m.let == nil {
+				vars.Set("new", doc)
+			}
+			for _, name := range m.let.Keys() {
+				expr := must.NotFail(m.let.Get(name))
+				bound, err := operators.BindLookupExpression(expr, m.vars)
+				if err != nil {
+					return err
+				}
+				value, err := operators.EvaluateExpressionContext(ctx, bound, doc)
+				if err != nil {
+					return err
+				}
+				vars.Set(name, value)
+			}
+			var err error
+			pipeline, err = compileUpdatePipeline("findAndModify", m.pipeline, vars)
+			if err != nil {
+				return err
+			}
+			pipeline = append(pipeline, mergeCheckKeys{keys: m.keys, source: doc, maxSize: int64(h.MaxBsonObjectSizeBytes)})
+		}
+		result, err := h.findAndModifyDocument(ctx, params, pipeline, false)
+		if err != nil {
+			return handleUpdateError(m.db, m.collection, "findAndModify", err)
+		}
+		if result.modified != 0 || m.notMatched == "discard" {
+			return nil
+		}
+		if m.notMatched == "fail" {
+			return handlererrors.NewCommandErrorMsg(13113, "$merge could not find a matching document in the target collection")
+		}
+	}
+
+	if !doc.Has("_id") {
+		doc.Set("_id", types.NewObjectID())
+	}
+	if err := doc.ValidateData(); err != nil {
+		var validation *types.ValidationError
+		if errors.As(err, &validation) {
+			return validationErrToUpdateErr("findAndModify", validation)
+		}
+		return err
+	}
+	if bson.DocumentSize(doc) > int64(h.MaxBsonObjectSizeBytes) {
+		return handlererrors.NewCommandErrorMsg(handlererrors.ErrBSONObjectTooLarge, "$merge document exceeds maximum BSON size")
+	}
+	if code, err := checks.Validate(doc); err != nil {
+		return handlererrors.NewCommandErrorMsg(code, err.Error())
+	}
+	_, err := coll.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{doc}})
+	return handleUpdateError(m.db, m.collection, "findAndModify", err)
+}
+
+// mergeCheckKeys validates the result of a whenMatched pipeline before it is written.
+type mergeCheckKeys struct {
+	keys    []types.Path
+	source  *types.Document
+	maxSize int64
+}
+
+func (check mergeCheckKeys) Process(_ context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser) (types.DocumentsIterator, error) {
+	out := iterator.ForFunc(func() (struct{}, *types.Document, error) {
+		key, doc, err := iter.Next()
+		if err != nil {
+			return key, nil, err
+		}
+		for _, path := range check.keys {
+			if path.String() == "_id" {
+				continue // The update pipeline preserves and validates _id.
+			}
+			value, err := doc.GetByPath(path)
+			if err != nil || types.Compare(value, must.NotFail(check.source.GetByPath(path))) != types.Equal {
+				return key, nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrImmutableField,
+					"$merge update pipeline would modify an 'on' field: "+path.String())
+			}
+		}
+		if bson.DocumentSize(doc) > check.maxSize {
+			return key, nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBSONObjectTooLarge, "$merge document exceeds maximum BSON size")
+		}
+		return key, doc, nil
+	})
+	closer.Add(out)
+	return out, nil
+}
