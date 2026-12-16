@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Narrow PostgreSQL B-tree scans for string and ObjectID bounds. Bytewise
+  database collations use the encoded endpoints. Other collations preserve
+  the JSONB string band for exact BSON filtering.
+
 - Use PostgreSQL JSONB B-tree ranges for numeric, Boolean, date, and timestamp
   bounds. Retain possible multikey and alternate numeric encodings for exact
   BSON comparison.

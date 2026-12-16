@@ -117,7 +117,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 		return nil, err
 	}
 	where = appendIndexPredicate(where, predicate)
-	seek, seekArgs := indexRangePredicate(&placeholder, bounds)
+	seek, seekArgs := indexRangePredicate(&placeholder, bounds, c.r.BytewiseJSONB())
 	where = appendIndexPredicate(where, seek)
 	args = append(args, seekArgs...)
 	if hashes != "" {
@@ -527,7 +527,7 @@ func (c *collection) Explain(ctx context.Context, params *backends.ExplainParams
 		return nil, err
 	}
 	where = appendIndexPredicate(where, predicate)
-	seek, seekArgs := indexRangePredicate(&placeholder, bounds)
+	seek, seekArgs := indexRangePredicate(&placeholder, bounds, c.r.BytewiseJSONB())
 	where = appendIndexPredicate(where, seek)
 	args = append(args, seekArgs...)
 

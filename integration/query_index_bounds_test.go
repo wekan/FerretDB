@@ -309,6 +309,7 @@ func TestFindIndexBoundsPhysicalRange(t *testing.T) {
 		{"e", 1, negativeTime(110), time.UnixMilli(10), []int{1, 2}},
 		{"t", 1, ts(1), ts(3), []int{1, 2}},
 		{"s", 1, "tenant-", "tenant-z", []int{1, 2, 3, 5}},
+		{"s", 1, "tenant-\x00", "tenant-z", []int{2, 3, 5}},
 		{"q", 1, "key\"a", "key\"z", []int{1, 2, 5}},
 		{"text", 1, "alpha", "omega", []int{1, 2, 5}},
 	} {

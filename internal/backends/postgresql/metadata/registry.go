@@ -86,6 +86,7 @@ type Registry struct {
 	colls            map[string]map[string]*Collection // database name -> collection name -> collection
 	yugabyteDB       bool
 	nativePostgreSQL bool
+	bytewiseJSONB    bool
 }
 
 // NewRegistry creates a registry for PostgreSQL databases with a given base URI.
@@ -162,6 +163,14 @@ func (r *Registry) getPool(ctx context.Context) (*pgxpool.Pool, error) {
 	}
 	r.yugabyteDB = strings.Contains(version, "-YB-")
 	r.nativePostgreSQL = strings.HasPrefix(version, "PostgreSQL ") && !r.yugabyteDB
+	if r.nativePostgreSQL {
+		// PostgreSQL versions before 15 only have the libc provider.
+		const q = `SELECT datcollate IN ('C', 'POSIX') AND coalesce(to_jsonb(d)->>'datlocprovider', 'c') = 'c'
+			FROM pg_catalog.pg_database AS d WHERE datname = current_database()`
+		if err = p.QueryRow(ctx, q).Scan(&r.bytewiseJSONB); err != nil {
+			return nil, lazyerrors.Error(err)
+		}
+	}
 
 	r.colls = make(map[string]map[string]*Collection, len(dbNames))
 	for _, dbName := range dbNames {
@@ -185,6 +194,13 @@ func (r *Registry) NativePostgreSQL() bool {
 	r.rw.RLock()
 	defer r.rw.RUnlock()
 	return r.nativePostgreSQL
+}
+
+// BytewiseJSONB reports whether JSONB string comparisons use byte ordering.
+func (r *Registry) BytewiseJSONB() bool {
+	r.rw.RLock()
+	defer r.rw.RUnlock()
+	return r.bytewiseJSONB
 }
 
 // YugabyteIndexExpression retains the JSON representation, including string

@@ -58,7 +58,7 @@ func TestPostgreSQLIndexRangeSeek(t *testing.T) {
 	bounds := must.NotFail(indexbounds.New([]backends.IndexKeyPair{{Field: "value"}},
 		must.NotFail(types.NewDocument("value", int64(500))), must.NotFail(types.NewDocument("value", int64(501))), false))
 	var p metadata.Placeholder
-	condition, args := indexRangePredicate(&p, bounds)
+	condition, args := indexRangePredicate(&p, bounds, false)
 	query := fmt.Sprintf("SELECT count(*) FROM documents WHERE %s", condition)
 	rows, err := conn.Query(ctx, "EXPLAIN (COSTS OFF) "+query, args...)
 	require.NoError(t, err)
@@ -71,4 +71,39 @@ func TestPostgreSQLIndexRangeSeek(t *testing.T) {
 	var count int64
 	require.NoError(t, conn.QueryRow(ctx, query, args...).Scan(&count))
 	require.EqualValues(t, 4, count) // two numeric endpoints, one array, one text encoding
+
+	_, err = conn.Exec(ctx, "INSERT INTO documents SELECT jsonb_build_object('value', n) FROM unnest($1::text[]) n",
+		[]string{"banana", "pear", "zebra", "000000000000000000000002", "000000000000000000000003", "000000000000000000000004"})
+	require.NoError(t, err)
+	var bytewise bool
+	require.NoError(t, conn.QueryRow(ctx, "SELECT datcollate IN ('C', 'POSIX') AND coalesce(to_jsonb(d)->>'datlocprovider', 'c') = 'c' FROM pg_catalog.pg_database d WHERE datname = current_database()").Scan(&bytewise))
+	for _, tc := range []struct {
+		name         string
+		lower, upper any
+		exact        int64
+	}{
+		{"string", "banana", "pear", 4},
+		{"object ID", types.ObjectID{11: 2}, types.ObjectID{11: 3}, 3},
+		{"NUL endpoint", "banana\x00", "pear", 8},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bounds := must.NotFail(indexbounds.New([]backends.IndexKeyPair{{Field: "value"}},
+				must.NotFail(types.NewDocument("value", tc.lower)), must.NotFail(types.NewDocument("value", tc.upper)), false))
+			for _, exact := range []bool{false, true} {
+				if exact && !bytewise {
+					continue
+				}
+				var p metadata.Placeholder
+				condition, args := indexRangePredicate(&p, bounds, exact)
+				want := int64(8) // seven serialized strings and one nonempty array
+				if exact {
+					want = tc.exact
+				}
+				var count int64
+				require.NoError(t, conn.QueryRow(ctx, "SELECT count(*) FROM documents WHERE "+condition, args...).Scan(&count))
+				require.Equal(t, want, count)
+			}
+		})
+	}
+
 }

@@ -29,25 +29,32 @@ import (
 
 // indexRangePredicate adds a superset of the leading BSON interval using
 // PostgreSQL's indexed JSONB ordering. The bounds iterator checks BSON keys.
-func indexRangePredicate(p *metadata.Placeholder, bounds *indexbounds.Bounds) (string, []any) {
+func indexRangePredicate(p *metadata.Placeholder, bounds *indexbounds.Bounds, bytewise bool) (string, []any) {
 	field, lower, upper, ok := bounds.LeadingRange()
 	if !ok {
 		return "", nil
 	}
-	start, end, keepStrings, ok := jsonbRangeEndpoints(lower, upper)
+	start, end, keepStrings, ok := jsonbRangeEndpoints(lower, upper, bytewise)
 	if !ok {
 		return "", nil
 	}
 
 	expr := "(" + metadata.IndexFieldExpr(field) + ")"
+	var conditions []string
+	var args []any
+	if start != nil {
+		conditions = append(conditions, fmt.Sprintf("%s BETWEEN %s::jsonb AND %s::jsonb", expr, p.Next(), p.Next()))
+		args = append(args,
+			string(must.NotFail(sjson.MarshalSingleValue(start))),
+			string(must.NotFail(sjson.MarshalSingleValue(end))),
+		)
+	}
 	// JSONB orders nonempty arrays between true and the empty object.
 	// Keep them because a multikey document can contain an in-range value.
-	conditions := []string{
-		fmt.Sprintf("%s BETWEEN %s::jsonb AND %s::jsonb", expr, p.Next(), p.Next()),
-		fmt.Sprintf("(%[1]s > 'true'::jsonb AND %[1]s < '{}'::jsonb)", expr),
-	}
+	conditions = append(conditions, fmt.Sprintf("(%[1]s > 'true'::jsonb AND %[1]s < '{}'::jsonb)", expr))
 	if keepStrings {
-		// Decimal128 and non-finite doubles are serialized as strings.
+		// Preserve the full string band for locale-sensitive collations,
+		// non-finite doubles and Decimal128.
 		conditions = append(conditions, fmt.Sprintf("(%[1]s > 'null'::jsonb AND %[1]s < '0'::jsonb)", expr))
 	}
 	if strings.ContainsRune(field, '.') {
@@ -55,14 +62,30 @@ func indexRangePredicate(p *metadata.Placeholder, bounds *indexbounds.Bounds) (s
 		// BSON traversal can still extract index keys from it.
 		conditions = append(conditions, expr+" IS NULL")
 	}
-	return "(" + strings.Join(conditions, " OR ") + ")", []any{
-		string(must.NotFail(sjson.MarshalSingleValue(start))),
-		string(must.NotFail(sjson.MarshalSingleValue(end))),
-	}
+	return "(" + strings.Join(conditions, " OR ") + ")", args
 }
 
-func jsonbRangeEndpoints(lower, upper any) (start, end any, keepStrings, ok bool) {
-	switch lower.(type) {
+// Nil endpoints select only the storage bands required for a safe scan.
+func jsonbRangeEndpoints(lower, upper any, bytewise bool) (start, end any, keepStrings, ok bool) {
+	switch low := lower.(type) {
+	case string:
+		high, same := upper.(string)
+		if !same {
+			return nil, nil, false, false
+		}
+		// PostgreSQL JSONB rejects NUL even in an escaped bound.
+		if !bytewise || strings.ContainsRune(low, 0) || strings.ContainsRune(high, 0) {
+			return nil, nil, true, true
+		}
+		ok = true
+	case types.ObjectID:
+		if _, same := upper.(types.ObjectID); !same {
+			return nil, nil, false, false
+		}
+		if !bytewise {
+			return nil, nil, true, true
+		}
+		ok = true
 	case time.Time:
 		_, ok = upper.(time.Time)
 	case types.Timestamp:

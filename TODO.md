@@ -62,7 +62,9 @@ newest push, and the platforms each test image publishes from its registry.
   predicates for hinted reads and eligible filters. Add PostgreSQL sparse uniqueness,
   PostgreSQL range seeks for remaining endpoint types, and sparse B-trees on
   the remaining backends. PostgreSQL narrows bounded scans for numeric, Boolean,
-  date, and timestamp endpoints before checking exact BSON keys. Dotted null comparisons, including explicit array positions
+  date, timestamp, string, and ObjectID endpoints before checking exact BSON keys.
+  String and ObjectID intervals use exact storage endpoints under bytewise
+  collations and the JSONB string band under other collations. Dotted null comparisons, including explicit array positions
   and nested negation, distinguish missing document branches from empty intermediate
   arrays. Dotted existence checks use canonical array positions and literal field
   names, including under negation. Dotted ranges, equality, and membership use
