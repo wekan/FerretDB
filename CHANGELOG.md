@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Support ordinary find hints by name and key pattern on shared SQL storage.
+  Apply inclusive `min` and exclusive `max` bounds in BSON key order.
+  Without an explicit sort, order multikey documents by the first matching
+  key before skip and limit. Verified on Turso and DuckDB.
+
 - Use string range predicates for BSON Symbol bounds on hinted B-tree
   indexes in SQLite, native PostgreSQL, MySQL and MariaDB. Either endpoint
   can be a Symbol, including in descending scans and multikey queries.

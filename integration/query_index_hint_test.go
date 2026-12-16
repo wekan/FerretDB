@@ -158,9 +158,7 @@ func TestFindIndexHint(t *testing.T) {
 
 func TestFindIndexHintOrder(t *testing.T) {
 	t.Parallel()
-	if !setup.IsSQLite(t) && !setup.IsMySQL(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
-		t.Skip("BSON index scan ordering requires SQLite, MySQL, PostgreSQL, or MongoDB")
-	}
+	requireIndexBoundsBackend(t)
 	ctx, coll := setup.Setup(t)
 	_, err := coll.InsertMany(ctx, []any{
 		bson.M{"_id": 40, "a": 10},

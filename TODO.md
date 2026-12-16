@@ -11,7 +11,7 @@ newest push, and the platforms each test image publishes from its registry.
 
 - **BSON compatibility:** verify legacy BSON storage on remote shared SQL engines.
   SQLite, PostgreSQL, MySQL, MariaDB, Turso, and DuckDB are covered.
-  Verify Symbol indexing on shared SQL engines and conversions beyond
+  Verify Symbol indexing on remote shared SQL engines and conversions beyond
   the covered Boolean, string, case, substring, comparison, length and
   concatenation cases. Preserve embedded NUL characters in PostgreSQL BSON strings and
   composite values stored in JSONB. Verify legacy BSON undefined
@@ -62,14 +62,17 @@ newest push, and the platforms each test image publishes from its registry.
   Implement the role catalog, authenticated role lookup and enforcement.
   Populate `$$USER_ROLES` and connection status for nonempty role assignments.
 
-- **Find planning:** SQLite, native PostgreSQL, MySQL, and MariaDB honor names and ordered key
+- **Find planning:** SQLite, native PostgreSQL, MySQL, MariaDB and shared SQL storage
+  honor names and ordered key
   patterns for ordinary visible B-tree indexes. They evaluate explicit bounds
   using BSON key comparisons and order ordinary hinted cursors by their first
   matching key when no sort is supplied. Large sorts spill to disk. SQLite,
   MySQL, and MariaDB can seek when both leading endpoints are strings,
   ObjectIDs, Booleans, dates, or timestamps of the same type. Shared plain
-  string prefixes narrow the candidate range. Symbols share string bounds. Extend range seeks to
-  other key types and backends. Extend numeric path validation, bounds, and
+  string prefixes narrow the candidate range. Symbols share string bounds.
+  Add physical range seeks for ordinary shared SQL indexes and verify
+  bounds and ordering on remote engines beyond Turso and DuckDB.
+  Extend range seeks to other key types and backends. Extend numeric path validation, bounds, and
   hints to other backends and index types. SQLite supports ordinary sparse B-trees,
   including unique keys, explicit hints, and automatic selection for supported
   predicates that guarantee index membership, including eligible dotted paths.

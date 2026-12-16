@@ -27,11 +27,16 @@ import (
 	"github.com/FerretDB/FerretDB/integration/setup"
 )
 
+func requireIndexBoundsBackend(t *testing.T) {
+	t.Helper()
+	if !setup.IsSQLite(t) && !setup.IsMySQL(t) && !setup.IsPostgreSQL(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
+		t.Skip("explicit B-tree bounds require SQLite, MySQL, PostgreSQL, shared SQL, or MongoDB")
+	}
+}
+
 func TestFindIndexBounds(t *testing.T) {
 	t.Parallel()
-	if !setup.IsSQLite(t) && !setup.IsMySQL(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
-		t.Skip("explicit B-tree bounds require SQLite, MySQL, PostgreSQL, or MongoDB")
-	}
+	requireIndexBoundsBackend(t)
 	ctx, coll := setup.Setup(t)
 	_, err := coll.InsertMany(ctx, []any{
 		bson.M{"_id": 0, "a": -9, "b": "z"},
@@ -95,11 +100,51 @@ func TestFindIndexBounds(t *testing.T) {
 	}
 }
 
+func TestFindIndexBoundsSymbolOrder(t *testing.T) {
+	t.Parallel()
+	requireIndexBoundsBackend(t)
+	ctx, coll := setup.Setup(t)
+	_, err := coll.InsertMany(ctx, []any{
+		bson.M{"_id": 1, "k": "z"},
+		bson.M{"_id": 2, "k": primitive.Symbol("d")},
+		bson.M{"_id": 3, "k": bson.A{"a", primitive.Symbol("c")}},
+		bson.M{"_id": 4, "k": "b"},
+	})
+	require.NoError(t, err)
+	name, err := coll.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"k", 1}}, Options: options.Index().SetName("by_key")})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name     string
+		min, max any
+		ids      []int
+	}{
+		{"unbounded", nil, nil, []int{3, 4}},
+		{"bounded", primitive.Symbol("b"), "z", []int{4, 3}},
+		{"exclusive", "c", primitive.Symbol("d"), []int{3}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := options.Find().SetHint(name).SetLimit(2).SetBatchSize(1)
+			if tc.min != nil {
+				opts.SetMin(bson.M{"k": tc.min}).SetMax(bson.M{"k": tc.max})
+			}
+			cursor, err := coll.Find(ctx, bson.D{}, opts)
+			require.NoError(t, err)
+			var rows []struct {
+				ID int `bson:"_id"`
+			}
+			require.NoError(t, cursor.All(ctx, &rows))
+			var ids []int
+			for _, row := range rows {
+				ids = append(ids, row.ID)
+			}
+			require.Equal(t, tc.ids, ids)
+		})
+	}
+}
+
 func TestFindIndexBoundsCorrelatedArray(t *testing.T) {
 	t.Parallel()
-	if !setup.IsSQLite(t) && !setup.IsMySQL(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
-		t.Skip("explicit B-tree bounds require SQLite, MySQL, PostgreSQL, or MongoDB")
-	}
+	requireIndexBoundsBackend(t)
 	ctx, coll := setup.Setup(t)
 	_, err := coll.InsertMany(ctx, []any{
 		bson.M{"_id": 1, "pairs": bson.A{bson.M{"x": 1, "y": 2}, bson.M{"x": 2, "y": 1}}},
@@ -130,9 +175,7 @@ func TestFindIndexBoundsCorrelatedArray(t *testing.T) {
 
 func TestFindIndexBoundsOrder(t *testing.T) {
 	t.Parallel()
-	if !setup.IsSQLite(t) && !setup.IsMySQL(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
-		t.Skip("explicit B-tree bounds require SQLite, MySQL, PostgreSQL, or MongoDB")
-	}
+	requireIndexBoundsBackend(t)
 	ctx, coll := setup.Setup(t)
 	_, err := coll.InsertMany(ctx, []any{
 		bson.M{"_id": 40, "a": bson.A{1, 21, 12}},
@@ -176,9 +219,7 @@ func TestFindIndexBoundsOrder(t *testing.T) {
 
 func TestFindIndexBoundsNumericPaths(t *testing.T) {
 	t.Parallel()
-	if !setup.IsSQLite(t) && !setup.IsMySQL(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
-		t.Skip("explicit B-tree bounds require SQLite, MySQL, PostgreSQL, or MongoDB")
-	}
+	requireIndexBoundsBackend(t)
 	ctx, coll := setup.Setup(t)
 	_, err := coll.InsertMany(ctx, []any{
 		bson.M{"_id": 1, "items": bson.A{bson.M{"score": 4, "9": 6}, bson.M{"score": 9}}},
@@ -280,9 +321,7 @@ func TestNumericIndexRejectsAmbiguousArrayField(t *testing.T) {
 
 func TestFindIndexBoundsPhysicalRange(t *testing.T) {
 	t.Parallel()
-	if !setup.IsSQLite(t) && !setup.IsMySQL(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
-		t.Skip("physical range seeks require SQLite, MySQL, MariaDB, PostgreSQL, or MongoDB")
-	}
+	requireIndexBoundsBackend(t)
 	ctx, coll := setup.Setup(t)
 	objectID := func(n byte) primitive.ObjectID { return primitive.ObjectID{11: n} }
 	negativeTime := func(milliseconds int64) time.Time { return time.UnixMilli(-milliseconds) }
@@ -338,7 +377,7 @@ func TestFindIndexBoundsPhysicalRange(t *testing.T) {
 				ids = append(ids, row.ID)
 			}
 			require.Equal(t, tc.ids, ids)
-			if !setup.IsMongoDB(t) && !setup.IsPostgreSQL(t) {
+			if setup.IsSQLite(t) || setup.IsMySQL(t) {
 				var explain struct {
 					Planner bson.Raw `bson:"queryPlanner"`
 					Stats   struct {
@@ -421,9 +460,7 @@ func TestCompoundIndexRejectsParallelArrays(t *testing.T) {
 
 func TestFindIndexBoundsUndefined(t *testing.T) {
 	t.Parallel()
-	if !setup.IsSQLite(t) && !setup.IsMySQL(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
-		t.Skip("explicit B-tree bounds require SQLite, MySQL, PostgreSQL, or MongoDB")
-	}
+	requireIndexBoundsBackend(t)
 	ctx, coll := setup.Setup(t)
 	_, err := coll.InsertMany(ctx, []any{
 		bson.D{{"_id", 1}, {"a", bson.A{}}},
@@ -446,9 +483,7 @@ func TestFindIndexBoundsUndefined(t *testing.T) {
 
 func TestFindIndexBoundsMinMaxKey(t *testing.T) {
 	t.Parallel()
-	if !setup.IsSQLite(t) && !setup.IsMySQL(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
-		t.Skip("explicit B-tree bounds require SQLite, MySQL, PostgreSQL, or MongoDB")
-	}
+	requireIndexBoundsBackend(t)
 	ctx, coll := setup.Setup(t)
 	low, high := primitive.MinKey{}, primitive.MaxKey{}
 	_, err := coll.InsertMany(ctx, []any{
@@ -469,9 +504,7 @@ func TestFindIndexBoundsMinMaxKey(t *testing.T) {
 
 func TestFindCompoundIndexBoundsMinMaxKey(t *testing.T) {
 	t.Parallel()
-	if !setup.IsSQLite(t) && !setup.IsMySQL(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
-		t.Skip("explicit B-tree bounds require SQLite, MySQL, PostgreSQL, or MongoDB")
-	}
+	requireIndexBoundsBackend(t)
 	ctx, coll := setup.Setup(t)
 	low, high := primitive.MinKey{}, primitive.MaxKey{}
 	_, err := coll.InsertMany(ctx, []any{

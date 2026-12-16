@@ -158,10 +158,14 @@ func (c *collection) readIndex(ctx context.Context, hint any, filter, min, max *
 		return match, bounds, nil
 	}
 	if !slices.ContainsFunc(match.Key, func(key backends.IndexKeyPair) bool { return key.Hashed }) {
-		if bounded {
+		if match.TextOptions != nil || match.Collation.Len() != 0 || match.PartialFilterExpression.Len() != 0 ||
+			slices.ContainsFunc(match.Key, func(key backends.IndexKeyPair) bool { return key.Text || key.Plane2D || key.Sphere2D }) {
 			return backends.IndexInfo{}, nil, backends.ErrIndexHintUnsupported
 		}
-		return backends.IndexInfo{}, nil, nil
+		// Ordinary indexes have no ordered SQL key table. Use normal candidate
+		// selection and enforce BSON bounds and index order before skip and limit.
+		bounds, err := indexbounds.New(match.Key, min, max, ordered)
+		return backends.IndexInfo{}, bounds, err
 	}
 	bounds, err := indexbounds.New(match.Key, min, max, ordered)
 	return match, bounds, err
