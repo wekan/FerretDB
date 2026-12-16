@@ -16,6 +16,7 @@ package metadata
 
 import (
 	"errors"
+	"maps"
 	"slices"
 	"time"
 
@@ -42,6 +43,7 @@ type IndexInfo struct {
 	PartialFilterExpression *types.Document
 	Sphere2DIndexVersion    int32
 	Plane2DOptions          backends.Plane2DOptions
+	TextOptions             *backends.TextIndexOptions
 }
 
 // BackendInfo returns the public index definition.
@@ -53,6 +55,7 @@ func (index IndexInfo) BackendInfo() backends.IndexInfo {
 		PartialFilterExpression: index.PartialFilterExpression,
 		Sphere2DIndexVersion:    index.Sphere2DIndexVersion,
 		Plane2DOptions:          index.Plane2DOptions,
+		TextOptions:             cloneTextOptions(index.TextOptions),
 		Unique:                  index.Unique,
 		Key:                     make([]backends.IndexKeyPair, len(index.Key)),
 	}
@@ -64,6 +67,7 @@ func (index IndexInfo) BackendInfo() backends.IndexInfo {
 			Sphere2D:   key.Sphere2D,
 			Plane2D:    key.Plane2D,
 			Hashed:     key.Hashed,
+			Text:       key.Text,
 		}
 	}
 	return info
@@ -71,6 +75,7 @@ func (index IndexInfo) BackendInfo() backends.IndexInfo {
 
 // IndexKeyPair consists of a field name and a sort order that are part of the index.
 type IndexKeyPair struct {
+	Text       bool
 	Hashed     bool
 	Field      string
 	Descending bool
@@ -93,6 +98,7 @@ func (indexes Indexes) deepCopy() Indexes {
 			Hidden:               index.Hidden,
 			Sphere2DIndexVersion: index.Sphere2DIndexVersion,
 			Plane2DOptions:       index.Plane2DOptions,
+			TextOptions:          cloneTextOptions(index.TextOptions),
 		}
 		if index.ExpireAfterSeconds != nil {
 			seconds := *index.ExpireAfterSeconds
@@ -106,6 +112,15 @@ func (indexes Indexes) deepCopy() Indexes {
 	return res
 }
 
+func cloneTextOptions(options *backends.TextIndexOptions) *backends.TextIndexOptions {
+	if options == nil {
+		return nil
+	}
+	copied := *options
+	copied.Weights = maps.Clone(options.Weights)
+	return &copied
+}
+
 // marshal returns [*types.Array] for indexes.
 func (indexes Indexes) marshal() *types.Array {
 	res := types.MakeArray(len(indexes))
@@ -115,6 +130,10 @@ func (indexes Indexes) marshal() *types.Array {
 		geo := types.MakeDocument(0)
 
 		for _, pair := range index.Key {
+			if pair.Text {
+				key.Set(pair.Field, "text")
+				continue
+			}
 			if pair.Hashed {
 				key.Set(pair.Field, "hashed")
 				continue
@@ -152,7 +171,17 @@ func (indexes Indexes) marshal() *types.Array {
 				entry.Set("partialFilterExpression", index.PartialFilterExpression)
 			}
 		}
-		if geo.Len() != 0 || slices.ContainsFunc(index.Key, func(key IndexKeyPair) bool { return key.Hashed }) {
+		if options := index.TextOptions; options != nil {
+			weights := types.MakeDocument(len(options.Weights))
+			for _, field := range slices.Sorted(maps.Keys(options.Weights)) {
+				weights.Set(field, options.Weights[field])
+			}
+			entry.Set("textOptions", must.NotFail(types.NewDocument(
+				"defaultLanguage", options.DefaultLanguage, "languageOverride", options.LanguageOverride,
+				"textIndexVersion", options.TextIndexVersion, "weights", weights,
+			)))
+		}
+		if geo.Len() != 0 || slices.ContainsFunc(index.Key, func(key IndexKeyPair) bool { return key.Hashed || key.Text }) {
 			if index.Hidden {
 				entry.Set("hidden", true)
 			}
@@ -212,6 +241,10 @@ func (s *Indexes) unmarshal(a *types.Array) error {
 		key := make([]IndexKeyPair, keyDoc.Len())
 
 		for j, f := range fields {
+			if orders[j] == "text" {
+				key[j] = IndexKeyPair{Field: f, Text: true}
+				continue
+			}
 			if orders[j] == "hashed" {
 				key[j] = IndexKeyPair{Field: f, Hashed: true}
 				continue
@@ -242,6 +275,20 @@ func (s *Indexes) unmarshal(a *types.Array) error {
 			PartialFilterExpression: partial,
 			Sphere2DIndexVersion:    version,
 			Plane2DOptions:          planar,
+		}
+		if value, _ := index.Get("textOptions"); value != nil {
+			entry := value.(*types.Document)
+			weightsDoc := must.NotFail(entry.Get("weights")).(*types.Document)
+			weights := make(map[string]int32, weightsDoc.Len())
+			for _, field := range weightsDoc.Keys() {
+				weights[field] = must.NotFail(weightsDoc.Get(field)).(int32)
+			}
+			res[i].TextOptions = &backends.TextIndexOptions{
+				DefaultLanguage:  must.NotFail(entry.Get("defaultLanguage")).(string),
+				LanguageOverride: must.NotFail(entry.Get("languageOverride")).(string),
+				TextIndexVersion: must.NotFail(entry.Get("textIndexVersion")).(int32),
+				Weights:          weights,
+			}
 		}
 		if value, _ := index.Get("statsSince"); value != nil {
 			res[i].StatsSince, _ = value.(time.Time)

@@ -901,6 +901,7 @@ func (c *collection) CreateIndexes(ctx context.Context, params *backends.CreateI
 			PartialFilterExpression: index.PartialFilterExpression,
 			Sphere2DIndexVersion:    index.Sphere2DIndexVersion,
 			Plane2DOptions:          index.Plane2DOptions,
+			TextOptions:             index.TextOptions,
 			Key:                     make([]metadata.IndexKeyPair, len(index.Key)),
 			Unique:                  index.Unique,
 		}
@@ -912,6 +913,7 @@ func (c *collection) CreateIndexes(ctx context.Context, params *backends.CreateI
 				Sphere2D:   key.Sphere2D,
 				Plane2D:    key.Plane2D,
 				Hashed:     key.Hashed,
+				Text:       key.Text,
 			}
 		}
 	}

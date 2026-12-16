@@ -1199,7 +1199,7 @@ func TestQueryTextAggregationPosition(t *testing.T) {
 
 func TestQueryTextHiddenIndex(t *testing.T) {
 	t.Parallel()
-	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMySQL(t) && !setup.IsMongoDB(t) {
 		t.Skip("requires text index metadata")
 	}
 	ctx, collection := setup.Setup(t)
@@ -1226,4 +1226,42 @@ func TestQueryTextHiddenIndex(t *testing.T) {
 	_, err = collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"body", "text"}}})
 	require.NoError(t, err)
 	require.Equal(t, []string{"sample"}, findTextIDs(t, ctx, collection, filter))
+}
+
+func TestQueryTextMySQLMetadata(t *testing.T) {
+	t.Parallel()
+	if !setup.IsMySQL(t) {
+		t.Skip("requires MySQL index metadata")
+	}
+	ctx, collection := setup.Setup(t)
+	_, err := collection.Indexes().CreateOne(ctx, mongo.IndexModel{
+		Keys: bson.D{{"tenant", 1}, {"body", "text"}},
+		Options: options.Index().SetDefaultLanguage("none").SetTextVersion(2).
+			SetLanguageOverride("locale").SetWeights(bson.D{{"body", 4}}),
+	})
+	require.NoError(t, err)
+	cursor, err := collection.Indexes().List(ctx)
+	require.NoError(t, err)
+	type indexMetadata struct {
+		Weights  map[string]int32
+		Language string `bson:"default_language"`
+		Override string `bson:"language_override"`
+		Version  int32  `bson:"textIndexVersion"`
+	}
+	var indexes []indexMetadata
+	require.NoError(t, cursor.All(ctx, &indexes))
+	require.Contains(t, indexes, indexMetadata{map[string]int32{"body": 4}, "none", "locale", 2})
+
+	_, err = collection.InsertMany(ctx, []any{
+		bson.D{{"_id", "match"}, {"tenant", "one"}, {"body", "coffee"}},
+		bson.D{{"_id", "unindexed"}, {"tenant", "one"}, {"other", "coffee"}},
+	})
+	require.NoError(t, err)
+	filter := bson.D{{"tenant", "one"}, {"$text", bson.D{{"$search", "coffee"}}}}
+	require.Equal(t, []string{"match"}, findTextIDs(t, ctx, collection, filter))
+	var result struct{ Score float64 }
+	err = collection.FindOne(ctx, filter, options.FindOne().
+		SetProjection(bson.D{{"score", bson.D{{"$meta", "textScore"}}}})).Decode(&result)
+	require.NoError(t, err)
+	require.InDelta(t, 4.4, result.Score, 1e-12)
 }

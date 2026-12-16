@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Persist MySQL text-index keys, field weights, default language, language
+  override, index version, and visibility. Text queries can use the stored
+  definition for indexed-field matching and scoring.
+
 - Return `NoQueryExecutionPlans` when a collection's only text index is
   hidden.
 

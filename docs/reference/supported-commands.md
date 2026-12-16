@@ -189,6 +189,10 @@ A later `$text` match returns error 17313. Starting a text search inside a
 `$facet` branch returns error 40218. These rules also apply to planner-only
 aggregate explain.
 
+MySQL stores text-index keys, field weights, language settings, index version,
+and visibility. Recreate an older MySQL index if `listIndexes` reports its
+text fields as ordinary ascending keys.
+
 A hidden text index cannot serve a text query. If the only text index is
 hidden, the query returns `NoQueryExecutionPlans` (291).
 

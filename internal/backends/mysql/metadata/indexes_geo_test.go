@@ -66,3 +66,28 @@ func TestHashedIndexMetadata(t *testing.T) {
 	_, _, multikey := MultikeyPath(decoded[1])
 	require.False(t, multikey)
 }
+
+func TestTextIndexMetadata(t *testing.T) {
+	t.Parallel()
+	original := Indexes{{
+		Name: "search", Index: "search", Hidden: true,
+		Key: []IndexKeyPair{{Field: "tenant"}, {Field: "article.body", Text: true}},
+		TextOptions: &backends.TextIndexOptions{
+			DefaultLanguage: "none", LanguageOverride: "locale", TextIndexVersion: 2,
+			Weights: map[string]int32{"article.body": 4},
+		},
+	}}
+	var decoded Indexes
+	require.NoError(t, decoded.unmarshal(original.marshal()))
+	require.Equal(t, original, decoded)
+	info := decoded[0].BackendInfo()
+	require.True(t, info.Key[1].Text)
+	require.Equal(t, decoded[0].TextOptions, info.TextOptions)
+	info.TextOptions.Weights["article.body"] = 9
+	cloned := decoded.deepCopy()
+	cloned[0].TextOptions.Weights["article.body"] = 10
+	require.EqualValues(t, 4, decoded[0].TextOptions.Weights["article.body"])
+
+	_, _, ok := MultikeyPath(IndexInfo{Key: []IndexKeyPair{{Field: "article.body", Text: true}}})
+	require.False(t, ok)
+}

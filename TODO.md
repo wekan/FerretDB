@@ -269,7 +269,8 @@ newest push, and the platforms each test image publishes from its registry.
 - **Text index parity:** add native inverted-index execution. Verify remaining
   phrase matching edge cases and legacy version 1 field traversal and scoring. Compare accent folding across
   scripts, stop-word lists, tokenizer behavior, and index-version rules
-  against MongoDB. Extend text-index metadata to remaining backends and verify
+  against MongoDB. Verify recovery for older MySQL text indexes whose catalogs kept only generic
+  keys. Extend text-index metadata to remaining backends and verify
   indexed-field traversal beyond the verified wildcard weight rules, remaining
   query restrictions, including missing text indexes on backends with and without
   text index metadata,
