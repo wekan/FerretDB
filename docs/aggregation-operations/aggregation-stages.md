@@ -173,6 +173,9 @@ cursor. The output document remains subject to the BSON size limit.
 A GeoJSON `near` point may omit `crs` or name `EPSG:4326` or
 `urn:ogc:def:crs:OGC:1.3:CRS84`. Malformed declarations, unknown systems,
 and MongoDB's strict-winding polygon CRS return error code 2.
+A standalone GeoJSON Point may supply coordinates as an array or an ordered
+document. Positions inside lines, polygon rings, and MultiPoints must be
+arrays.
 Legacy coordinate arrays and documents supplied as `near` require exactly
 two numeric values. Stored legacy points may contain trailing values.
 A GeoJSON origin requires a `2dsphere` index on the selected field.

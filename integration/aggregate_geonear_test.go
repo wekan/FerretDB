@@ -2319,3 +2319,23 @@ func TestGeoIntersectsLegacySphericalCircle(t *testing.T) {
 	require.NoError(t, err)
 	require.Zero(t, count)
 }
+
+func TestAggregateGeoNearGeoJSONPointCoordinateObject(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	stored := bson.D{{"type", "Point"}, {"coordinates", bson.D{{"x", 1}, {"y", 0}, {"extra", "legacy"}}}}
+	_, err := collection.InsertOne(ctx, bson.D{{"location", stored}})
+	require.NoError(t, err)
+	_, err = collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"location", "2dsphere"}}})
+	require.NoError(t, err)
+	for _, coords := range []any{bson.A{0, 0}, bson.D{{"x", 0}, {"y", 0}}} {
+		spec := bson.D{{"near", bson.D{{"type", "Point"}, {"coordinates", coords}}}, {"distanceField", "distance"}, {"includeLocs", "point"}}
+		cursor, err := collection.Aggregate(ctx, bson.A{bson.D{{"$geoNear", spec}}})
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cursor.All(ctx, &rows))
+		require.Len(t, rows, 1)
+		require.InDelta(t, 6_378_100*math.Pi/180, rows[0]["distance"], 1e-6)
+		require.Equal(t, rows[0]["location"], rows[0]["point"])
+	}
+}

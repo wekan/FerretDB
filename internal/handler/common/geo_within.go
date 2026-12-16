@@ -311,7 +311,7 @@ func geoWithinPolyline(coordinates *types.Array) s2.Polyline {
 	points := make(s2.Polyline, 0, coordinates.Len())
 	for i := range coordinates.Len() {
 		value, _ := coordinates.Get(i)
-		x, y, ok := geoPosition(value, true)
+		x, y, ok := geoArrayPosition(value)
 		if !ok || !validSphericalCoordinates(x, y) {
 			return nil
 		}
@@ -396,7 +396,7 @@ func geoWithinSphericalPolygon(rings *types.Array, strictWinding bool) (*s2.Poly
 		points := make([]s2.Point, 0, ring.Len())
 		for j := 0; j < ring.Len(); j++ {
 			value, _ := ring.Get(j)
-			x, y, ok := geoPosition(value, true)
+			x, y, ok := geoArrayPosition(value)
 			if !ok || !validSphericalCoordinates(x, y) {
 				return nil, geoWithinGeometryError("Polygon positions require valid longitude and latitude")
 			}
@@ -476,6 +476,14 @@ func geoWithinPoint(value any) (float64, float64, bool) {
 	return geoPosition(value, false)
 }
 
+func geoArrayPosition(value any) (float64, float64, bool) {
+	array, ok := value.(*types.Array)
+	if !ok {
+		return 0, 0, false
+	}
+	return geoPosition(array, true)
+}
+
 // GeoJSON positions and stored legacy points can include extra ordinates,
 // which do not affect longitude-latitude matching. Legacy query origins
 // must have two values.
@@ -548,7 +556,7 @@ func (region geoWithinRegion) containsGeoJSON(doc *types.Document, kind string) 
 		}
 		for i := 0; i < points.Len(); i++ {
 			value, _ := points.Get(i)
-			x, y, ok := geoPosition(value, true)
+			x, y, ok := geoArrayPosition(value)
 			if !ok || !region.test(x, y) {
 				return false
 			}

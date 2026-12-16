@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Accept document coordinates on standalone GeoJSON Points in `$geoNear`.
+  Require array positions inside GeoJSON lines, polygon rings, and
+  MultiPoints in geospatial queries and `2dsphere` index keys.
+
 - Support GeoJSON line and polygon containment in spherical
   `$geoWithin.$centerSphere` queries, including multipart geometries
   and geometry collections. Check complete arcs and polygon interiors.

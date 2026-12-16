@@ -179,32 +179,30 @@ func geoNearPath(name string) (types.Path, error) {
 }
 
 func parseGeoPoint(value any, stored bool) (point geoPoint, geoJSON bool, err error) {
+	coordinateValue := value
+	if doc, ok := value.(*types.Document); ok {
+		raw, _ := doc.Get("type")
+		if kind, ok := raw.(string); ok {
+			if kind != "Point" {
+				return point, false, geoNearError("GeoJSON location must be a Point")
+			}
+			if !stored {
+				strictWinding, valid := common.GeoJSONCRS(doc)
+				if !valid || strictWinding {
+					return point, false, geoNearError("Unsupported coordinate reference system for GeoJSON Point")
+				}
+			}
+			coordinateValue, _ = doc.Get("coordinates")
+			geoJSON = true
+		}
+	}
 	var coordinates *types.Array
-	switch value := value.(type) {
+	switch value := coordinateValue.(type) {
 	case *types.Array:
 		coordinates = value
 	case *types.Document:
-		raw, _ := value.Get("type")
-		kind, isGeoJSON := raw.(string)
-		if !isGeoJSON {
-			if value.Len() >= 2 {
-				coordinates = types.MakeArray(value.Len())
-				coordinates.Append(value.Values()...)
-			}
-			break
-		}
-		if kind != "Point" {
-			return point, false, geoNearError("GeoJSON location must be a Point")
-		}
-		if !stored {
-			strictWinding, valid := common.GeoJSONCRS(value)
-			if !valid || strictWinding {
-				return point, false, geoNearError("Unsupported coordinate reference system for GeoJSON Point")
-			}
-		}
-		raw, _ = value.Get("coordinates")
-		coordinates, _ = raw.(*types.Array)
-		geoJSON = true
+		coordinates = types.MakeArray(value.Len())
+		coordinates.Append(value.Values()...)
 	}
 
 	if coordinates == nil || coordinates.Len() < 2 || (!geoJSON && !stored && coordinates.Len() != 2) {

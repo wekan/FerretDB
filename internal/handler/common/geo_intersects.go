@@ -96,7 +96,10 @@ func (shape *geoIntersectionShape) addGeoJSON(doc *types.Document, query bool) b
 	case "Point":
 		return shape.addPoint(coords, true)
 	case "MultiPoint":
-		return allGeoIntersectionMembers(coords, func(value any) bool { return shape.addPoint(value, true) })
+		return allGeoIntersectionMembers(coords, func(value any) bool {
+			array, ok := value.(*types.Array)
+			return ok && shape.addPoint(array, true)
+		})
 	case "LineString":
 		return shape.addLine(coords)
 	case "MultiLineString":

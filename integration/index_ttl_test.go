@@ -1165,3 +1165,54 @@ func TestGeoWithinSphericalCircleGeometryTypes(t *testing.T) {
 		require.ElementsMatch(t, test.ids, ids, "radius %v", test.radius)
 	}
 }
+
+func TestGeoJSONCoordinateContainers(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.D{{"location", bson.A{0, 0}}})
+	require.NoError(t, err)
+	_, err = collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"location", "2dsphere"}}})
+	require.NoError(t, err)
+	object := bson.D{{"x", 0}, {"y", 0}}
+	ring := bson.A{object, bson.A{2, 0}, bson.A{0, 2}, object}
+	for _, test := range []struct {
+		kind   string
+		coords any
+	}{
+		{"Point", object},
+		{"LineString", bson.A{object, bson.A{2, 0}}},
+		{"Polygon", bson.A{ring}},
+		{"MultiPoint", bson.A{object, bson.A{2, 0}}},
+		{"MultiLineString", bson.A{bson.A{object, bson.A{2, 0}}}},
+		{"MultiPolygon", bson.A{bson.A{ring}}},
+	} {
+		t.Run(test.kind, func(t *testing.T) {
+			geometry := bson.D{{"type", test.kind}, {"coordinates", test.coords}}
+			_, err := collection.InsertOne(ctx, bson.D{{"location", geometry}})
+			if test.kind == "Point" {
+				require.NoError(t, err)
+			} else {
+				var serverErr mongo.ServerError
+				require.ErrorAs(t, err, &serverErr)
+				require.True(t, serverErr.HasErrorCode(16755), "%v", err)
+			}
+			filter := bson.D{{"location", bson.D{{"$geoIntersects", bson.D{{"$geometry", geometry}}}}}}
+			count, err := collection.CountDocuments(ctx, filter)
+			if test.kind == "Point" {
+				require.NoError(t, err)
+				require.EqualValues(t, 2, count)
+			} else {
+				var commandErr mongo.CommandError
+				require.ErrorAs(t, err, &commandErr)
+				require.EqualValues(t, 2, commandErr.Code)
+			}
+			if test.kind == "Polygon" || test.kind == "MultiPolygon" {
+				filter[0].Value = bson.D{{"$geoWithin", bson.D{{"$geometry", geometry}}}}
+				_, err = collection.CountDocuments(ctx, filter)
+				var commandErr mongo.CommandError
+				require.ErrorAs(t, err, &commandErr)
+				require.EqualValues(t, 2, commandErr.Code)
+			}
+		})
+	}
+}
