@@ -482,8 +482,8 @@ Related [issue](https://github.com/FerretDB/FerretDB/issues/1917).
 | `$listSessions`      | ⚠️     | SQLite, native PostgreSQL, MySQL, HANA DocStore, and the shared SQL backend (verified on DuckDB and Turso). HANA DocStore uses a private row table in the connection's current schema and requires permission to create and maintain it. Run as the first stage on `config.system.sessions`. Sessions become visible after the periodic catalog refresh, survive restart, and expire after the logical session timeout. Authenticated users can list their own sessions. PostgreSQL and MySQL use the configured backend credentials to maintain the private catalog. MySQL stores it in the connection's default SQL database, with a private schema as the fallback. |
 | `$lookup`            | ✅     | Equality joins and correlated pipelines with `let`, including inline `$documents` sources and lookups inside `$facet` branches. An expression equality match compares whole BSON values, while a field equality query can match an array element. |
 | `$match`             | ✅     | Direct BSON undefined operands in comparisons and membership lists return BadValue. Use the `undefined` type alias to locate stored values. |
-| `$merge`             | ❌     | Not implemented |
-| `$out`               | ❌     | Not implemented |
+| `$merge`             | ❌     | Validates terminal placement and destination options. Execution is pending. |
+| `$out`               | ❌     | Validates terminal placement and destination options. Execution is pending. |
 | `$planCacheStats`    | ❌     | Not implemented |
 | `$project`           | ✅     | Validates field paths, collisions, and inclusion and exclusion rules before evaluation. Combines nested and dotted projection syntax, including partial `_id` projections and computed fields through arrays. |
 | `$rankFusion`         | ✅     | Combines named ranked pipelines on one collection, using sorted, vector search, or geospatial selections. Supports weights and score metadata. |

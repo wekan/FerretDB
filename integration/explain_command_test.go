@@ -1060,6 +1060,12 @@ func TestExplainAggregateWriteTargetValidation(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			aggregate := bson.D{{"aggregate", collection.Name()}, {"pipeline", bson.A{tc.stage}}, {"cursor", bson.D{}}}
+			if tc.code != 0 {
+				var cmdErr mongo.CommandError
+				require.ErrorAs(t, db.RunCommand(ctx, aggregate).Err(), &cmdErr)
+				require.Equal(t, tc.code, cmdErr.Code)
+			}
+
 			for _, mode := range []string{"queryPlanner", "executionStats"} {
 				err := db.RunCommand(ctx, bson.D{{"explain", aggregate}, {"verbosity", mode}}).Err()
 				if tc.code == 0 {
@@ -1071,6 +1077,22 @@ func TestExplainAggregateWriteTargetValidation(t *testing.T) {
 				require.Equal(t, tc.code, cmdErr.Code)
 			}
 		})
+	}
+}
+
+// TestAggregateWriteStagePosition verifies that write stages must be terminal.
+func TestAggregateWriteStagePosition(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	for _, name := range []string{"$out", "$merge"} {
+		pipeline := bson.A{
+			bson.D{{name, "target"}},
+			bson.D{{"$match", bson.D{}}},
+		}
+		command := bson.D{{"aggregate", collection.Name()}, {"pipeline", pipeline}, {"cursor", bson.D{}}}
+		var cmdErr mongo.CommandError
+		require.ErrorAs(t, collection.Database().RunCommand(ctx, command).Err(), &cmdErr)
+		require.EqualValues(t, 40601, cmdErr.Code, name)
 	}
 }
 

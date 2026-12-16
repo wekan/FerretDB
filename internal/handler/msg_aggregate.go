@@ -429,6 +429,20 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 			continue
 		}
 
+		writeStage, err := aggregationWriteStage(d, i == pipeline.Len()-1)
+		if err != nil {
+			return nil, err
+		}
+		if writeStage != "" {
+			collation, err := parseCommandCollation(document)
+			if err != nil {
+				return nil, err
+			}
+			if err := h.validateAggregationWriteTarget(connCtx, writeStage, must.NotFail(d.Get(writeStage)), document, collation); err != nil {
+				return nil, err
+			}
+		}
+
 		var s aggregations.Stage
 
 		if s, err = stages.NewStage(d); err != nil {

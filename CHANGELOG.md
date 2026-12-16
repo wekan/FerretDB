@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Validate terminal placement and destination options for `$out` and
+  `$merge` in regular aggregation commands as well as explain.
+
 - Keep eligible named vector-search prefilters in storage when other
   conjuncts require BSON evaluation, including nested conjunctions.
 

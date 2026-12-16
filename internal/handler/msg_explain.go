@@ -670,19 +670,12 @@ func (h *Handler) explainAggregatePipeline(ctx context.Context, db backends.Data
 		if stage.Has("$changeStream") {
 			stream = true
 		}
-		for _, name := range []string{"$out", "$merge"} {
-			if !stage.Has(name) {
-				continue
-			}
-			if stage.Len() != 1 {
-				return handlererrors.NewCommandErrorMsg(handlererrors.ErrStageInvalid,
-					"A pipeline stage specification object must contain exactly one field.")
-			}
-			if i != len(params.StagesDocs)-1 {
-				return handlererrors.NewCommandErrorMsg(handlererrors.ErrStageMustBeLast,
-					name+" can only be the final stage in the pipeline")
-			}
-			if err := h.validateExplainWriteTarget(ctx, name, must.NotFail(stage.Get(name)), params.Command, collation); err != nil {
+		name, err := aggregationWriteStage(stage, i == len(params.StagesDocs)-1)
+		if err != nil {
+			return err
+		}
+		if name != "" {
+			if err := h.validateAggregationWriteTarget(ctx, name, must.NotFail(stage.Get(name)), params.Command, collation); err != nil {
 				return err
 			}
 			terminal = stage

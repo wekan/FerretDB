@@ -32,8 +32,25 @@ import (
 	"github.com/FerretDB/FerretDB/internal/util/must"
 )
 
-// validateExplainWriteTarget checks options and reads index metadata when required.
-func (h *Handler) validateExplainWriteTarget(ctx context.Context, stage string, target any, command, collation *types.Document) error {
+// aggregationWriteStage identifies a top-level write stage and checks its position.
+func aggregationWriteStage(stage *types.Document, last bool) (string, error) {
+	if !stage.Has("$out") && !stage.Has("$merge") {
+		return "", nil
+	}
+	if stage.Len() != 1 {
+		return "", handlererrors.NewCommandErrorMsg(handlererrors.ErrStageInvalid,
+			"A pipeline stage specification object must contain exactly one field.")
+	}
+	name := stage.Command()
+	if !last {
+		return "", handlererrors.NewCommandErrorMsg(handlererrors.ErrStageMustBeLast,
+			name+" can only be the final stage in the pipeline")
+	}
+	return name, nil
+}
+
+// validateAggregationWriteTarget checks options and reads index metadata when required.
+func (h *Handler) validateAggregationWriteTarget(ctx context.Context, stage string, target any, command, collation *types.Document) error {
 	switch value := target.(type) {
 	case string:
 		return validateExplainTargetCollection(stage, value)
