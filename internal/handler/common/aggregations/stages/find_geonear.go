@@ -70,21 +70,37 @@ func (emptyFindGeoNear) Process(_ context.Context, _ types.DocumentsIterator, cl
 // extractFindGeoNear locates a proximity predicate and removes it from a copy
 // of the filter. The remaining predicates can be used during distance execution.
 func extractFindGeoNear(filter *types.Document) (*geoNear, error) {
-	if filter.Len() == 0 {
-		return nil, nil
-	}
 	var near *geoNear
-	residual := filter.DeepCopy()
-	if err := extractGeoNearPredicate(residual, true, &near); err != nil {
+	locate := func(_ *types.Document, field, op string, spec *types.Document) error {
+		if near != nil {
+			return geoNearError("Too many geoNear expressions")
+		}
+		var err error
+		near, err = parseFindGeoNear(field, op, spec)
+		return err
+	}
+	if err := visitGeoNearPredicates(filter, true, locate); err != nil || near == nil {
 		return nil, err
 	}
-	if near != nil {
-		near.filter = residual
+
+	residual := filter.DeepCopy()
+	err := visitGeoNearPredicates(residual, true, func(parent *types.Document, field, op string, spec *types.Document) error {
+		spec.Remove(op)
+		spec.Remove("$minDistance")
+		spec.Remove("$maxDistance")
+		if spec.Len() == 0 {
+			parent.Remove(field)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
+	near.filter = residual
 	return near, nil
 }
 
-func extractGeoNearPredicate(filter *types.Document, topLevel bool, near **geoNear) error {
+func visitGeoNearPredicates(filter *types.Document, topLevel bool, visit func(*types.Document, string, string, *types.Document) error) error {
 	for _, field := range filter.Keys() {
 		value, _ := filter.Get(field)
 		switch field {
@@ -95,7 +111,7 @@ func extractGeoNearPredicate(filter *types.Document, topLevel bool, near **geoNe
 				for i := 0; i < clauses.Len(); i++ {
 					clause, _ := clauses.Get(i)
 					if doc, ok := clause.(*types.Document); ok {
-						if err := extractGeoNearPredicate(doc, allowNear, near); err != nil {
+						if err := visitGeoNearPredicates(doc, allowNear, visit); err != nil {
 							return err
 						}
 					}
@@ -113,19 +129,8 @@ func extractGeoNearPredicate(filter *types.Document, topLevel bool, near **geoNe
 				if !topLevel {
 					return geoNearError("geo $near must be top-level expr")
 				}
-				if *near != nil {
-					return geoNearError("Too many geoNear expressions")
-				}
-				parsed, err := parseFindGeoNear(field, op, spec)
-				if err != nil {
+				if err := visit(filter, field, op, spec); err != nil {
 					return err
-				}
-				*near = parsed
-				spec.Remove(op)
-				spec.Remove("$minDistance")
-				spec.Remove("$maxDistance")
-				if spec.Len() == 0 {
-					filter.Remove(field)
 				}
 			case "$not", "$elemMatch":
 				if nested, _ := spec.Get(op); nested != nil {
@@ -133,7 +138,7 @@ func extractGeoNearPredicate(filter *types.Document, topLevel bool, near **geoNe
 						if doc.Has("$near") || doc.Has("$nearSphere") || doc.Has("$geoNear") {
 							return geoNearError("geo $near must be top-level expr")
 						}
-						if err := extractGeoNearPredicate(doc, false, near); err != nil {
+						if err := visitGeoNearPredicates(doc, false, visit); err != nil {
 							return err
 						}
 					}
