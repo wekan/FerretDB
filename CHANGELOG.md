@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Bind a leading `$text` match in a collection-backed `$lookup` pipeline
+  to the foreign collection's text index. Later stages in the pipeline can
+  project its score into the joined results.
+
 - Bind a collection-backed `$unionWith` branch to its collection's text
   index when the branch begins. A leading `$text` match uses that index's
   fields and weights and supplies `textScore` metadata within the branch.

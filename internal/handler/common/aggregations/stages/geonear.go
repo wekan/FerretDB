@@ -303,7 +303,7 @@ func BindGeoNearIndexes(ctx context.Context, pipeline []aggregations.Stage, coll
 			}
 		case *Lookup:
 			s.inherited = vars
-			s.setGeoNearIndexReader(list)
+			s.setIndexReader(list)
 		case *facet:
 			for _, field := range s.fields {
 				if err := BindGeoNearIndexes(ctx, field.stages, collection, vars, list); err != nil {
@@ -313,19 +313,15 @@ func BindGeoNearIndexes(ctx context.Context, pipeline []aggregations.Stage, coll
 		case *UnionWith:
 			s.vars = vars
 			if s.inline != nil {
-				s.inline.setGeoNearIndexReader(list)
+				s.inline.setIndexReader(list)
 				continue
 			}
 			s.bindIndexes = func(ctx context.Context) error {
 				if len(s.pipeline) != 0 {
 					if first, ok := s.pipeline[0].(*match); ok {
-						index, err := common.LoadTextIndexWithLister(ctx, first.filter, func(ctx context.Context) ([]backends.IndexInfo, error) {
-							return list(ctx, s.Coll())
-						})
-						if err != nil {
+						if err := first.bindIndex(ctx, s.Coll(), list); err != nil {
 							return err
 						}
-						first.textIndex = index
 					}
 				}
 				return BindGeoNearIndexes(ctx, s.pipeline, s.Coll(), vars, list)
@@ -335,16 +331,16 @@ func BindGeoNearIndexes(ctx context.Context, pipeline []aggregations.Stage, coll
 	return nil
 }
 
-// setGeoNearIndexReader leaves metadata reads to the executing foreign branch.
-func (p *foreignPipeline) setGeoNearIndexReader(list func(context.Context, string) ([]backends.IndexInfo, error)) {
-	p.listGeoNearIndexes = list
+// setIndexReader leaves metadata reads to the executing foreign branch.
+func (p *foreignPipeline) setIndexReader(list func(context.Context, string) ([]backends.IndexInfo, error)) {
+	p.listIndexes = list
 	for _, child := range p.nested {
 		if source := child.source(); source != nil {
-			source.setGeoNearIndexReader(list)
+			source.setIndexReader(list)
 		}
 		if child.facet != nil {
 			for _, field := range child.facet.fields {
-				field.scoped.setGeoNearIndexReader(list)
+				field.scoped.setIndexReader(list)
 			}
 		}
 	}

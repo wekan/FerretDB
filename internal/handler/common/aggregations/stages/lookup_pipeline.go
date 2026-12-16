@@ -33,16 +33,16 @@ import (
 
 // foreignPipeline is a prepared collection source and scoped aggregation pipeline.
 type foreignPipeline struct {
-	from               string
-	pipeline           []any
-	nested             []foreignPipelineChild
-	fromDocs           []*types.Document
-	documents          any
-	listGeoNearIndexes func(context.Context, string) ([]backends.IndexInfo, error)
-	graphSource        func(context.Context, string) (types.DocumentsIterator, error)
-	allowDiskUse       bool
-	unionReader        foreignCollectionReader
-	bindUnionChildren  func(context.Context, []aggregations.StageExecutionStats) error
+	from              string
+	pipeline          []any
+	nested            []foreignPipelineChild
+	fromDocs          []*types.Document
+	documents         any
+	listIndexes       func(context.Context, string) ([]backends.IndexInfo, error)
+	graphSource       func(context.Context, string) (types.DocumentsIterator, error)
+	allowDiskUse      bool
+	unionReader       foreignCollectionReader
+	bindUnionChildren func(context.Context, []aggregations.StageExecutionStats) error
 }
 
 type foreignPipelineChild struct {
@@ -527,11 +527,17 @@ func (p *foreignPipeline) process(ctx context.Context, iter types.DocumentsItera
 		}
 
 		switch s := stage.(type) {
+		case *match:
+			if i == 0 && p.from != "" && p.documents == nil && p.listIndexes != nil {
+				if err := s.bindIndex(ctx, p.from, p.listIndexes); err != nil {
+					return nil, err
+				}
+			}
 		case *geoNear:
 			var indexes []backends.IndexInfo
-			if p.listGeoNearIndexes != nil {
+			if p.listIndexes != nil {
 				var err error
-				indexes, err = p.listGeoNearIndexes(ctx, p.from)
+				indexes, err = p.listIndexes(ctx, p.from)
 				if err != nil {
 					return nil, err
 				}

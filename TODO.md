@@ -272,8 +272,8 @@ newest push, and the platforms each test image publishes from its registry.
   against MongoDB. Extend text-index metadata to remaining backends and verify
   indexed-field traversal beyond the verified wildcard weight rules, remaining
   query restrictions, text-score propagation across additional aggregation
-  stages and subpipelines beyond collection-backed union branches, and result
-  ordering.
+  stages and subpipelines beyond collection-backed union and lookup branches,
+  and result ordering.
 - **Search fusion stages:** extend `$rankFusion` and `$scoreFusion` for
   full-text search branches. Source documents, branch results, and fused results
   spill to disk. Add disk-backed sorting and merging for ranking keys and

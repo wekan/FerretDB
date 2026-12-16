@@ -79,6 +79,14 @@ func BindTextMatch(ctx context.Context, collection backends.Collection, pipeline
 	return err
 }
 
+func (m *match) bindIndex(ctx context.Context, collection string, list func(context.Context, string) ([]backends.IndexInfo, error)) error {
+	var err error
+	m.textIndex, err = common.LoadTextIndexWithLister(ctx, m.filter, func(ctx context.Context) ([]backends.IndexInfo, error) {
+		return list(ctx, collection)
+	})
+	return err
+}
+
 // Process implements Stage interface.
 func (m *match) Process(ctx context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser) (types.DocumentsIterator, error) { //nolint:lll // for readability
 	ctx = common.WithTextIndex(ctx, m.textIndex)

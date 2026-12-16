@@ -183,8 +183,8 @@ In a `find` with a `$text` filter, a sort field with
 ordinary sort fields to break ties. The metadata sort field can be omitted
 from the projection. In aggregation, a leading `$match` with `$text`
 supplies `textScore` metadata to later `$sort`, `$project`, and `$set`
-stages. A collection-backed `$unionWith` branch can start with a `$text`
-match and use its own collection's index and weights.
+stages. A collection-backed `$unionWith` or `$lookup` pipeline can start
+with a `$text` match and use the foreign collection's index and weights.
 
 A compound text index requires an equality predicate on every key that
 precedes the text key. Literal equality, `$eq`, and a single non-regex
