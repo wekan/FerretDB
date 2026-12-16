@@ -95,6 +95,21 @@ func TestFindIndexHint(t *testing.T) {
 		})
 	}
 
+	t.Run("count and aggregation hints", func(t *testing.T) {
+		command := bson.D{
+			{Key: "count", Value: collection.Name()},
+			{Key: "query", Value: bson.M{"group": "keep"}},
+			{Key: "hint", Value: "by_ordinal"},
+		}
+		var response struct{ N int64 }
+		require.NoError(t, db.RunCommand(ctx, command).Decode(&response))
+		require.EqualValues(t, 2, response.N)
+
+		n, err := collection.CountDocuments(ctx, bson.M{}, options.Count().SetHint(compound))
+		require.NoError(t, err)
+		require.EqualValues(t, 4, n)
+	})
+
 	t.Run("scan includes missing index keys", func(t *testing.T) {
 		command := bson.D{{Key: "find", Value: collection.Name()}, {Key: "hint", Value: compound}}
 		cursor, err := db.RunCommandCursor(ctx, command)

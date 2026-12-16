@@ -76,6 +76,49 @@ func TestFindSparseIndex(t *testing.T) {
 	require.Equal(t, []int32{2, 4, 5}, find(key, bson.M{}))
 	require.Equal(t, []int32{1, 2, 3, 4, 5, 6}, find(nil, bson.M{"b": nil}))
 
+	count := func(query bson.M, hint any, skip, limit int64, want int64) {
+		t.Helper()
+		command := bson.D{{Key: "count", Value: coll.Name()}, {Key: "query", Value: query}}
+		if hint != nil {
+			command = append(command, bson.E{Key: "hint", Value: hint})
+		}
+		command = append(command, bson.E{Key: "skip", Value: skip}, bson.E{Key: "limit", Value: limit})
+		var counted struct{ N int64 }
+		require.NoError(t, coll.Database().RunCommand(ctx, command).Decode(&counted))
+		require.Equal(t, want, counted.N)
+
+		opts := options.Count().SetSkip(skip)
+		if limit != 0 {
+			opts.SetLimit(limit)
+		}
+		if hint != nil {
+			opts.SetHint(hint)
+		}
+		n, err := coll.CountDocuments(ctx, query, opts)
+		require.NoError(t, err)
+		require.Equal(t, want, n)
+	}
+	count(bson.M{}, nil, 0, 0, 6)
+	count(bson.M{}, key, 0, 0, 3)
+	count(bson.M{"b": nil}, "sparse_ax_b", 1, 1, 1)
+	count(bson.M{"b": 99}, "sparse_ax_b", 0, 0, 0)
+
+	countCommand := bson.D{{Key: "count", Value: coll.Name()}, {Key: "hint", Value: "sparse_ax_b"}}
+	var countExplain struct {
+		Planner bson.Raw `bson:"queryPlanner"`
+		Stats   struct {
+			Stages struct {
+				Counted int64 `bson:"nCounted"`
+			} `bson:"executionStages"`
+		} `bson:"executionStats"`
+	}
+	err = coll.Database().RunCommand(ctx, bson.D{
+		{Key: "explain", Value: countCommand}, {Key: "verbosity", Value: "executionStats"},
+	}).Decode(&countExplain)
+	require.NoError(t, err)
+	require.Contains(t, countExplain.Planner.String(), "sparse_ax_b")
+	require.EqualValues(t, 3, countExplain.Stats.Stages.Counted)
+
 	// The missing array branch in document 2 must not generate a null key.
 	single := bson.D{{Key: "a.x", Value: 1}}
 	_, err = coll.Indexes().CreateOne(ctx, mongo.IndexModel{
@@ -114,5 +157,8 @@ func TestFindSparseIndex(t *testing.T) {
 	require.NoError(t, err)
 	_, err = coll.Find(ctx, bson.M{}, options.Find().SetHint("sparse_ax_b"))
 	require.Error(t, err)
+	require.ErrorContains(t, coll.Database().RunCommand(ctx, countCommand).Err(), "hint")
+	_, err = coll.CountDocuments(ctx, bson.M{}, options.Count().SetHint("sparse_ax_b"))
+	require.ErrorContains(t, err, "hint")
 	require.Equal(t, []int32{1, 2, 3, 4, 5, 6}, find("dense_ax_b", bson.M{}))
 }

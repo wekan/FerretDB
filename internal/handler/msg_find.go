@@ -132,12 +132,12 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 	queryRes, err := coll.Query(ctx, qp)
 	if err != nil {
 		closer.Close()
-		return nil, handleMaxTimeMSError(findIndexHintError(err), params.MaxTimeMS, "find")
+		return nil, handleMaxTimeMSError(indexHintError(err), params.MaxTimeMS, "find")
 	}
 
 	iter, err := h.makeFindIter(ctx, queryRes.Iter, closer, params, queryRes.Ordered)
 	if err != nil {
-		return nil, handleMaxTimeMSError(findIndexHintError(err), params.MaxTimeMS, "find")
+		return nil, handleMaxTimeMSError(indexHintError(err), params.MaxTimeMS, "find")
 	}
 
 	t := cursor.Normal
@@ -183,7 +183,7 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 	}
 	if err != nil {
 		c.Close()
-		return nil, handleMaxTimeMSError(findIndexHintError(err), params.MaxTimeMS, "find")
+		return nil, handleMaxTimeMSError(indexHintError(err), params.MaxTimeMS, "find")
 	}
 
 	h.L.DebugContext(
@@ -429,16 +429,9 @@ func (h *Handler) makeFindQueryParams(ctx context.Context, params *common.FindPa
 	}
 
 	if params.NaturalDirection == 0 {
-		switch hint := params.Hint.(type) {
-		case nil:
-		case string:
-			qp.IndexHint = hint
-		case *types.Document:
-			if hint.Len() != 0 {
-				qp.IndexHint = hint
-			}
-		default:
-			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "hint must be an index name or a key pattern")
+		var err error
+		if qp.IndexHint, err = readIndexHint(params.Hint); err != nil {
+			return nil, err
 		}
 	}
 
@@ -452,7 +445,7 @@ func (h *Handler) makeFindQueryParams(ctx context.Context, params *common.FindPa
 				return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrNotImplemented, "index bounds are unavailable for this collection")
 			}
 			if qp.IndexHint == nil {
-				return nil, findIndexHintError(backends.ErrIndexBoundsHintRequired)
+				return nil, indexHintError(backends.ErrIndexBoundsHintRequired)
 			}
 		}
 		qp.Min, qp.Max = params.Min, params.Max
@@ -642,8 +635,28 @@ func (h *Handler) makeFindIter(ctx context.Context, iter types.DocumentsIterator
 	return iterator.WithClose(iter, closer.Close), nil
 }
 
-// findIndexHintError maps storage index selection failures to command errors.
-func findIndexHintError(err error) error {
+// readIndexHint accepts the wire forms shared by read commands.
+func readIndexHint(value any) (any, error) {
+	switch hint := value.(type) {
+	case nil:
+	case string:
+		return hint, nil
+	case *types.Document:
+		// Natural scan direction is handled separately by find.
+		if direction, err := findNaturalDirection(hint, "hint"); err != nil || direction != 0 {
+			return nil, err
+		}
+		if hint.Len() != 0 {
+			return hint, nil
+		}
+	default:
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "hint must be an index name or a key pattern")
+	}
+	return nil, nil
+}
+
+// indexHintError maps storage index selection failures to command errors.
+func indexHintError(err error) error {
 	switch {
 	case errors.Is(err, backends.ErrIndexBoundsHintRequired):
 		return handlererrors.NewCommandErrorMsg(291, err.Error())

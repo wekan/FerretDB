@@ -341,7 +341,7 @@ func (h *Handler) MsgGetMore(connCtx context.Context, msg *wire.OpMsg) (response
 func (h *Handler) makeNextBatch(c *cursor.Cursor, batchSize int64) (*types.Array, bool, error) {
 	docs, exhausted, err := c.ReadBatch(batchSize)
 	if err != nil {
-		return nil, false, findIndexHintError(err)
+		return nil, false, indexHintError(err)
 	}
 
 	h.L.Debug(

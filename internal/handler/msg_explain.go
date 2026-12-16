@@ -128,6 +128,10 @@ func (h *Handler) explainCommand(connCtx context.Context, command string, params
 		if _, err := aggregateBatchSize(cmd); err != nil {
 			return nil, err
 		}
+		hint, _ := cmd.Get("hint")
+		if qp.IndexHint, err = readIndexHint(hint); err != nil {
+			return nil, err
+		}
 		params.Filter, params.Sort = aggregations.GetPushdownQuery(params.StagesDocs)
 	}
 
@@ -270,9 +274,15 @@ func (h *Handler) explainCommand(connCtx context.Context, command string, params
 		}
 	}
 
+	if params.Count != nil {
+		if qp.IndexHint, err = readIndexHint(params.Count.Hint); err != nil {
+			return nil, err
+		}
+	}
+
 	res, err := coll.Explain(connCtx, qp)
 	if err != nil {
-		return nil, lazyerrors.Error(findIndexHintError(err))
+		return nil, lazyerrors.Error(indexHintError(err))
 	}
 
 	reply := must.NotFail(types.NewDocument(
@@ -298,11 +308,7 @@ func (h *Handler) explainCommand(connCtx context.Context, command string, params
 	} else if cmd.Command() == "count" && params.Verbosity != "queryPlanner" {
 		start := time.Now()
 		var reads explainReadStats
-		count, err := h.executeCount(connCtx, coll, &common.CountParams{
-			Filter: params.Filter,
-			Skip:   params.Skip,
-			Limit:  params.Limit,
-		}, &reads)
+		count, err := h.executeCount(connCtx, coll, params.Count, &reads)
 		if err != nil {
 			return nil, err
 		}
@@ -772,18 +778,18 @@ func (h *Handler) explainFindExecution(ctx context.Context, coll backends.Collec
 	qp.PlanStats = &reads.plan
 	res, err := coll.Query(ctx, qp)
 	if err != nil {
-		return nil, handleMaxTimeMSError(findIndexHintError(err), find.MaxTimeMS, "find")
+		return nil, handleMaxTimeMSError(indexHintError(err), find.MaxTimeMS, "find")
 	}
 	closer := iterator.NewMultiCloser()
 	defer closer.Close()
 	iter, err := h.makeFindIter(ctx, iterator.WithCount(res.Iter, &reads.candidates), closer, find, res.Ordered)
 	if err != nil {
-		return nil, handleMaxTimeMSError(findIndexHintError(err), find.MaxTimeMS, "find")
+		return nil, handleMaxTimeMSError(indexHintError(err), find.MaxTimeMS, "find")
 	}
 
 	returned, err := countExplainResults(iter)
 	if err != nil {
-		return nil, handleMaxTimeMSError(findIndexHintError(err), find.MaxTimeMS, "find")
+		return nil, handleMaxTimeMSError(indexHintError(err), find.MaxTimeMS, "find")
 	}
 	stats := explainExecutionSummary(returned, start)
 	reads.addTo(stats)

@@ -90,7 +90,11 @@ type countExecution struct {
 // executeCount applies the same filter, skip, and limit for count and explain.
 func (h *Handler) executeCount(ctx context.Context, c backends.Collection, params *common.CountParams, reads *explainReadStats) (countExecution, error) {
 	var stats countExecution
-	if !h.DisablePushdown && matchesAll(params.Filter) {
+	hint, err := readIndexHint(params.Hint)
+	if err != nil {
+		return stats, err
+	}
+	if hint == nil && !h.DisablePushdown && matchesAll(params.Filter) {
 		res, err := c.CountAll(ctx, new(backends.CountAllParams))
 		if err != nil {
 			return stats, lazyerrors.Error(err)
@@ -106,6 +110,7 @@ func (h *Handler) executeCount(ctx context.Context, c backends.Collection, param
 
 	qp := &backends.QueryParams{
 		Operation:    "count",
+		IndexHint:    hint,
 		DecodeFields: filterDecodeFields(params.Filter),
 	}
 	if !h.DisablePushdown {
@@ -118,7 +123,7 @@ func (h *Handler) executeCount(ctx context.Context, c backends.Collection, param
 	}
 	res, err := c.Query(ctx, qp)
 	if err != nil {
-		return stats, lazyerrors.Error(err)
+		return stats, lazyerrors.Error(indexHintError(err))
 	}
 	closer := iterator.NewMultiCloser(res.Iter)
 	defer closer.Close()

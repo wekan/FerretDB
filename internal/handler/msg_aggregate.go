@@ -73,7 +73,7 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 
 	common.Ignored(
 		document, h.L,
-		"bypassDocumentValidation", "readConcern", "hint", "comment", "writeConcern",
+		"bypassDocumentValidation", "readConcern", "comment", "writeConcern",
 	)
 
 	allowDiskUse, err := common.GetOptionalParam(document, "allowDiskUse", true)
@@ -570,7 +570,13 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 		filter, sort := aggregations.GetPushdownQuery(aggregationStages)
 
 		// only documents stages or no stages - fetch documents from the DB and apply stages to them
-		qp := &backends.QueryParams{Operation: "aggregate"}
+		value, _ := document.Get("hint")
+		var hint any
+		if hint, err = readIndexHint(value); err != nil {
+			closer.Close()
+			return nil, err
+		}
+		qp := &backends.QueryParams{Operation: "aggregate", IndexHint: hint}
 
 		// A counting pipeline ($match ... then $count, or $group {_id: const,
 		// n: {$sum: 1}}) reads only its $match filters; decode just those.
@@ -646,7 +652,7 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 
 		iter, err = processStagesDocuments(ctx, closer, &stagesDocumentsParams{
 			c: c, qp: qp, stages: stagesDocuments, initial: initial, stats: stageStats,
-			countAll: !h.DisablePushdown && countPipelineMatchesAll(aggregationStages),
+			countAll: hint == nil && !h.DisablePushdown && countPipelineMatchesAll(aggregationStages),
 		})
 	} else {
 		// TODO https://github.com/FerretDB/FerretDB/issues/2423
@@ -888,7 +894,7 @@ func processStagesDocuments(ctx context.Context, closer *iterator.MultiCloser, p
 		queryRes, err := p.c.Query(ctx, p.qp)
 		if err != nil {
 			closer.Close()
-			return nil, lazyerrors.Error(err)
+			return nil, lazyerrors.Error(indexHintError(err))
 		}
 
 		iter = queryRes.Iter

@@ -355,8 +355,8 @@ Related [issue](https://github.com/FerretDB/FerretDB/issues/1917).
 
 | Command     | Argument | Status | Comments |
 | ----------- | -------- | ------ | -------- |
-| `aggregate` |          | ✅️    | Accepts explicit binary collation with `locale: "simple"`. Validates numeric strength, including Decimal128, before applying the binary locale. Explain validates collation for read pipelines and pipelines ending in a write stage. Locale-specific execution is pending. |
-| `count`     |          | ✅     | Supports binary collation with `locale: "simple"`. |
+| `aggregate` |          | ✅️    | Accepts explicit binary collation with `locale: "simple"`. Validates numeric strength, including Decimal128, before applying the binary locale. Explain validates collation for read pipelines and pipelines ending in a write stage. Ordinary collection source reads support named and key-pattern hints on SQLite and MySQL/MariaDB. Locale-specific execution is pending. |
+| `count`     |          | ✅     | Supports binary collation with `locale: "simple"` and named or key-pattern index hints on SQLite and MySQL/MariaDB. On SQLite, explicitly hinting a sparse index counts only indexed documents. The same rule applies to the aggregation used by driver `countDocuments` calls. |
 | `distinct`  |          | ✅     | Supports binary collation with `locale: "simple"`. |
 
 ### Aggregation pipeline stages

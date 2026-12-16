@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Honor named and key-pattern index hints on SQLite and MySQL/MariaDB for
+  count and aggregation source reads. On SQLite, a sparse hint counts only
+  indexed documents, including in driver countDocuments calls.
+
 - Support ordinary non-unique sparse B-tree indexes on SQLite, including
   compound and dotted keys, index metadata, and explicit find hints.
   Unhinted queries still consider documents that have no sparse index key.

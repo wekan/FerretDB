@@ -43,6 +43,7 @@ type ExplainParams struct {
 	FindAndModify  *FindAndModifyParams `ferretdb:"-"`
 	Update         *UpdateParams        `ferretdb:"-"`
 	Delete         *DeleteParams        `ferretdb:"-"`
+	Count          *CountParams         `ferretdb:"-"`
 	DistinctKey    string               `ferretdb:"-"`
 	StagesDocs     []any                `ferretdb:"-"`
 	Collectionless bool                 `ferretdb:"-"`
@@ -117,6 +118,7 @@ func GetExplainParams(document *types.Document, l *slog.Logger) (*ExplainParams,
 		if err != nil {
 			return nil, err
 		}
+		params.Count = count
 		params.Filter, params.Skip, params.Limit = count.Filter, count.Skip, count.Limit
 		return params, nil
 	case "delete":
