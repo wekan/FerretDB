@@ -616,8 +616,8 @@ func TestGeoWithinStrictWinding(t *testing.T) {
 
 func TestCollModIndexExpiration(t *testing.T) {
 	t.Parallel()
-	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
-		t.Skip("requires SQLite, native PostgreSQL, or MongoDB")
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMySQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires SQLite, native PostgreSQL, MySQL, or MongoDB")
 	}
 	s := setup.SetupWithOpts(t, &setup.SetupOpts{
 		BackendOptions: &setup.BackendOpts{TTLCleanupInterval: 100 * time.Millisecond},
@@ -631,7 +631,7 @@ func TestCollModIndexExpiration(t *testing.T) {
 	_, err = coll.InsertOne(ctx, bson.M{"expires": expired})
 	require.NoError(t, err)
 	var live int64
-	if setup.IsPostgreSQL(t) {
+	if setup.IsPostgreSQL(t) || setup.IsMySQL(t) {
 		// Make the date interval selective enough for PostgreSQL to use the B-tree.
 		docs := make([]any, 768)
 		for i := range docs {
@@ -667,6 +667,9 @@ func TestCollModIndexExpiration(t *testing.T) {
 			require.NoError(t, cur.All(ctx, &docs))
 			require.Len(t, docs, 1)
 			require.Eventually(t, func() bool { return ops() > 0 }, 5*time.Second, 100*time.Millisecond)
+		} else if setup.IsMySQL(t) {
+			require.NoError(t, coll.FindOne(ctx, bson.M{"expires": expired}, options.FindOne().SetHint(index)).Err())
+			require.Positive(t, ops())
 		} else {
 			require.NoError(t, coll.FindOne(ctx, bson.M{}, options.FindOne().SetHint(index)).Err())
 			require.EqualValues(t, 1, ops())
@@ -740,12 +743,14 @@ func TestCollModIndexExpiration(t *testing.T) {
 			require.EqualValues(t, 0, spec["expireAfterSeconds"])
 		}
 	}
-	if setup.IsSQLite(t) || setup.IsPostgreSQL(t) {
+	if setup.IsSQLite(t) || setup.IsPostgreSQL(t) || setup.IsMySQL(t) {
 		require.Eventually(t, func() bool {
 			n, err := coll.EstimatedDocumentCount(ctx)
 			return err == nil && n == live
 		}, 5*time.Second, 100*time.Millisecond)
-		require.Zero(t, ops())
+		if !setup.IsMySQL(t) {
+			require.Zero(t, ops())
+		}
 	}
 }
 
@@ -798,22 +803,16 @@ func TestIndexTTLMultikey(t *testing.T) {
 		bson.M{"_id": "wrongPosition", "slots": bson.A{future, old}, "policy": "<short>"},
 	})
 	require.NoError(t, err)
-	seconds := int32(7200)
-	if setup.IsMySQL(t) {
-		seconds = 0 // This backend creates TTL indexes directly.
-	}
 	for _, field := range []string{"ttl", "items.when", "slots.0"} {
 		_, err := coll.Indexes().CreateOne(ctx, mongo.IndexModel{
 			Keys:    bson.D{{field, 1}},
-			Options: options.Index().SetExpireAfterSeconds(seconds).SetPartialFilterExpression(bson.M{"policy": "<short>"}),
+			Options: options.Index().SetExpireAfterSeconds(7200).SetPartialFilterExpression(bson.M{"policy": "<short>"}),
 		})
 		require.NoError(t, err)
-		if seconds != 0 {
-			require.NoError(t, coll.Database().RunCommand(ctx, bson.D{
-				{"collMod", coll.Name()},
-				{"index", bson.D{{"keyPattern", bson.D{{field, 1}}}, {"expireAfterSeconds", 0}}},
-			}).Err())
-		}
+		require.NoError(t, coll.Database().RunCommand(ctx, bson.D{
+			{"collMod", coll.Name()},
+			{"index", bson.D{{"keyPattern", bson.D{{field, 1}}}, {"expireAfterSeconds", 0}}},
+		}).Err())
 	}
 
 	want := []string{"outsideFilter", "future", "nestedArray", "empty", "wrongPosition"}

@@ -165,7 +165,8 @@ newest push, and the platforms each test image publishes from its registry.
   write shapes. SQLite excludes explain and TTL cleanup reads from its counters.
   Unhinted whole-collection fast counts leave counters unchanged, and hinted
   document counts increment them.
-- **TTL indexes:** extend ordinary `collMod` index TTL edits beyond SQLite and native PostgreSQL.
+- **TTL indexes:** extend ordinary `collMod` index TTL edits beyond SQLite, native PostgreSQL,
+  and the MySQL backend.
   SQLite matches MongoDB's rejection of index-level TTL changes on time-series
   collections, which use collection-level retention for `collMod`. Verify
   ordinary multikey and partial TTL cleanup on the remaining backends, including

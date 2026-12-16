@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Add MySQL `collMod` TTL edits by index name or key pattern, including partial
+  indexes. Reset the reported fetch count when Performance Schema statistics
+  are available. The edit also works with instrumentation disabled.
+
 - Persist ordinary TTL index options on the MySQL backend, including partial
   filters. Recheck the index policy and BSON documents under locks before
   deleting expired records.

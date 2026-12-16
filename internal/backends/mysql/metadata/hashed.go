@@ -18,6 +18,7 @@ package metadata
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
@@ -84,18 +85,24 @@ func HashIndexKeys(doc *types.Document, indexes []IndexInfo) ([]any, error) {
 // LockCollectionIndexes synchronizes writes with publishing or removing
 // index definitions. Shared locks allow concurrent document writes.
 func LockCollectionIndexes(ctx context.Context, tx *fsql.Tx, db, table string, exclusive bool) (*Collection, error) {
-	arg, err := sjson.MarshalSingleValue(table)
-	if err != nil {
-		return nil, err
-	}
 	lock := " LOCK IN SHARE MODE"
 	if exclusive {
 		lock = " FOR UPDATE"
 	}
+	return readCollectionIndexes(ctx, tx, db, table, lock)
+}
+
+func readCollectionIndexes(ctx context.Context, dbSource interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, db, table, lock string) (*Collection, error) {
+	arg, err := sjson.MarshalSingleValue(table)
+	if err != nil {
+		return nil, err
+	}
 	q := fmt.Sprintf("SELECT %s FROM %s.%s WHERE %s = ?%s",
 		DefaultColumn, QuoteIdent(db), QuoteIdent(metadataTableName), TableIndexColumn, lock)
 	var c Collection
-	if err := tx.QueryRowContext(ctx, q, string(arg)).Scan(&c); err != nil {
+	if err := dbSource.QueryRowContext(ctx, q, string(arg)).Scan(&c); err != nil {
 		return nil, err
 	}
 	return &c, nil

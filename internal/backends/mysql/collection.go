@@ -787,6 +787,11 @@ func (c *collection) SupportsHashedIndexes() bool { return true }
 // SupportsPlanarIndexes reports that 2d index metadata is persisted.
 func (c *collection) SupportsPlanarIndexes() bool { return true }
 
+// SetIndexExpiration persists a change to an ordinary index's TTL.
+func (c *collection) SetIndexExpiration(ctx context.Context, expiration backends.IndexExpiration) (*int32, error) {
+	return c.r.SetIndexExpiration(ctx, c.dbName, c.name, expiration)
+}
+
 // ListIndexes implements backends.Collection interface.
 func (c *collection) ListIndexes(ctx context.Context, params *backends.ListIndexesParams) (*backends.ListIndexesResult, error) {
 	db, err := c.r.DatabaseGetExisting(ctx, c.dbName)
@@ -801,7 +806,7 @@ func (c *collection) ListIndexes(ctx context.Context, params *backends.ListIndex
 		)
 	}
 
-	coll, err := c.r.CollectionGet(ctx, c.dbName, c.name)
+	coll, err := c.r.ReadIndexCatalog(ctx, c.dbName, c.name)
 	if err != nil {
 		return nil, lazyerrors.Error(err)
 	}

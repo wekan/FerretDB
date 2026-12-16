@@ -88,6 +88,29 @@ func TestMySQLRechecksTTLDocuments(t *testing.T) {
 	require.EqualValues(t, 1, res.Deleted)
 	require.Equal(t, []any{"expired"}, res.DeletedIDs)
 
+	reader, err := metadata.NewRegistry(uri, testutil.Logger(t), sp)
+	require.NoError(t, err)
+	t.Cleanup(reader.Close)
+	remote := newCollection(reader, dbName, "events")
+	readExpiration := func() int32 {
+		t.Helper()
+		indexes, err := remote.ListIndexes(ctx, &backends.ListIndexesParams{})
+		require.NoError(t, err)
+		require.Len(t, indexes.Indexes, 2)
+		require.NotNil(t, indexes.Indexes[1].ExpireAfterSeconds)
+		return *indexes.Indexes[1].ExpireAfterSeconds
+	}
+	require.EqualValues(t, 0, readExpiration())
+	old, err := backends.SetIndexExpiration(ctx, c, backends.IndexExpiration{Name: index.Name, Seconds: 3600})
+	require.NoError(t, err)
+	require.NotNil(t, old)
+	require.EqualValues(t, 0, *old)
+	require.EqualValues(t, 3600, readExpiration())
+	old, err = backends.SetIndexExpiration(ctx, c, backends.IndexExpiration{Key: index.Key, Seconds: 0})
+	require.NoError(t, err)
+	require.NotNil(t, old)
+	require.EqualValues(t, 3600, *old)
+
 	// Older tables use the JSON expression instead of the current generated column name.
 	catalog, err := r.CollectionGet(ctx, dbName, "events")
 	require.NoError(t, err)
