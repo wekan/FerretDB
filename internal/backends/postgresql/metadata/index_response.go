@@ -28,6 +28,7 @@ func (index IndexInfo) BackendInfo() backends.IndexInfo {
 		Sphere2DIndexVersion:    index.Sphere2DIndexVersion,
 		Plane2DOptions:          index.Plane2DOptions,
 		Unique:                  index.Unique,
+		Sparse:                  index.Sparse,
 		Key:                     make([]backends.IndexKeyPair, len(index.Key)),
 	}
 

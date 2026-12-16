@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Build non-unique sparse B-tree indexes on native PostgreSQL, including compound
+  and dotted keys. Apply sparse membership to explicit hints and eligible filters.
+
 - Match dotted regex predicates, options, and negation through canonical array
   positions and literal numeric fields. A terminal array position does not
   match a regex against its individual elements.

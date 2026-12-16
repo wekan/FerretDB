@@ -112,6 +112,11 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 	if err != nil {
 		return nil, lazyerrors.Error(err)
 	}
+	predicate, err := sparseReadPredicate(c.dbName, meta.Indexes, params.IndexHint, params.Filter)
+	if err != nil {
+		return nil, err
+	}
+	where = appendSparsePredicate(where, predicate)
 	if hashes != "" {
 		if where == "" {
 			where = " WHERE " + hashes
@@ -511,6 +516,12 @@ func (c *collection) Explain(ctx context.Context, params *backends.ExplainParams
 		return nil, lazyerrors.Error(err)
 	}
 
+	predicate, err := sparseReadPredicate(c.dbName, meta.Indexes, params.IndexHint, params.Filter)
+	if err != nil {
+		return nil, err
+	}
+	where = appendSparsePredicate(where, predicate)
+
 	// The same membership narrowing as Query.
 	if mk, mkArgs := multikeyWhere(&placeholder, meta, params.Filter); mk != "" {
 		if where == "" {
@@ -710,6 +721,9 @@ func (c *collection) Compact(ctx context.Context, params *backends.CompactParams
 	return new(backends.CompactResult), nil
 }
 
+// SupportsSparseIndexes reports support for sparse indexes on native PostgreSQL.
+func (c *collection) SupportsSparseIndexes() bool { return c.r.NativePostgreSQL() }
+
 // SupportsHashedIndexes reports whether PostgreSQL can maintain an expression index.
 func (c *collection) SupportsHashedIndexes() bool { return !c.r.YugabyteDB() }
 
@@ -770,6 +784,7 @@ func (c *collection) CreateIndexes(ctx context.Context, params *backends.CreateI
 			Plane2DOptions:          index.Plane2DOptions,
 			Key:                     make([]metadata.IndexKeyPair, len(index.Key)),
 			Unique:                  index.Unique,
+			Sparse:                  index.Sparse,
 		}
 
 		for j, key := range index.Key {

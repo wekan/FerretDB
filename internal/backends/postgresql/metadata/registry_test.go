@@ -17,6 +17,7 @@ package metadata
 import (
 	"context"
 	"fmt"
+	"os"
 	"os/user"
 	"slices"
 	"strings"
@@ -29,6 +30,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/clientconn/conninfo"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/sjson"
@@ -91,7 +93,7 @@ func testCollection(t *testing.T, ctx context.Context, r *Registry, p *pgxpool.P
 func createDatabase(t *testing.T, ctx context.Context) (*Registry, *pgxpool.Pool, string) {
 	t.Helper()
 
-	u := testutil.TestPostgreSQLURI(t, ctx, "")
+	u := testutil.TestPostgreSQLURI(t, ctx, os.Getenv("TEST_POSTGRESQL_URL"))
 
 	sp, err := state.NewProvider("")
 	require.NoError(t, err)
@@ -808,4 +810,31 @@ func TestCompoundIndexValidationSerializesWithWrite(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal(context.Cause(ctx))
 	}
+}
+
+func TestSparseIndexPredicate(t *testing.T) {
+	t.Parallel()
+	ctx := conninfo.Ctx(testutil.Ctx(t), conninfo.New())
+	r, db, dbName := createDatabase(t, ctx)
+	if !r.NativePostgreSQL() {
+		t.Skip("requires native PostgreSQL")
+	}
+	collectionName := testutil.CollectionName(t)
+	require.NoError(t, r.IndexesCreate(ctx, dbName, collectionName, []IndexInfo{{
+		Name: "sparse", Sparse: true, Key: []IndexKeyPair{{Field: "a.x"}, {Field: "b"}},
+	}}))
+	coll, err := r.CollectionGet(ctx, dbName, collectionName)
+	require.NoError(t, err)
+	i := slices.IndexFunc(coll.Indexes, func(i IndexInfo) bool { return i.Name == "sparse" })
+	require.NotEqual(t, -1, i)
+	selected := coll.Indexes[i]
+	var decoded Indexes
+	require.NoError(t, decoded.unmarshal(coll.Indexes.marshal()))
+	require.Contains(t, decoded, selected)
+
+	var definition string
+	err = db.QueryRow(ctx, "SELECT indexdef FROM pg_indexes WHERE schemaname = $1 AND indexname = $2", dbName, selected.PgIndex).Scan(&definition)
+	require.NoError(t, err)
+	require.Contains(t, definition, "WHERE")
+	require.Contains(t, definition, backends.ReservedPrefix+"sparse_path")
 }

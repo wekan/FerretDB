@@ -625,3 +625,69 @@ func TestFindDottedRegexPositions(t *testing.T) {
 		})
 	}
 }
+
+func TestFindPostgreSQLSparseIndex(t *testing.T) {
+	t.Parallel()
+	if !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires native PostgreSQL or MongoDB")
+	}
+	ctx, coll := setup.Setup(t)
+	_, err := coll.InsertMany(ctx, []any{
+		bson.M{"_id": 1},
+		bson.M{"_id": 2, "a": bson.A{bson.M{}, bson.M{"x": "value"}}},
+		bson.M{"_id": 3, "a": bson.A{bson.M{"y": 2}}},
+		bson.M{"_id": 4, "b": nil},
+		bson.M{"_id": 5, "a": bson.M{"x": bson.A{}}},
+		bson.M{"_id": 6, "a": bson.A{}},
+		bson.M{"_id": 7, "a": bson.A{bson.M{"x": 7}}},
+	})
+	require.NoError(t, err)
+	key := bson.D{{Key: "a.x", Value: 1}, {Key: "b", Value: -1}}
+	_, err = coll.Indexes().CreateOne(ctx, mongo.IndexModel{
+		Keys: key, Options: options.Index().SetName("sparse_ax_b").SetSparse(true),
+	})
+	require.NoError(t, err)
+	cursor, err := coll.Indexes().List(ctx)
+	require.NoError(t, err)
+	var indexes []bson.M
+	require.NoError(t, cursor.All(ctx, &indexes))
+	require.Len(t, indexes, 2)
+	require.Equal(t, "sparse_ax_b", indexes[1]["name"])
+	require.Equal(t, true, indexes[1]["sparse"])
+
+	find := func(hint any, filter bson.M, want []int32) {
+		t.Helper()
+		opts := options.Find().SetSort(bson.M{"_id": 1})
+		if hint != nil {
+			opts.SetHint(hint)
+		}
+		cursor, err := coll.Find(ctx, filter, opts)
+		require.NoError(t, err)
+		var rows []struct {
+			ID int32 `bson:"_id"`
+		}
+		require.NoError(t, cursor.All(ctx, &rows))
+		var ids []int32
+		for _, row := range rows {
+			ids = append(ids, row.ID)
+		}
+		require.Equal(t, want, ids)
+	}
+	find(key, bson.M{}, []int32{2, 4, 5, 7})
+	find(nil, bson.M{"b": nil}, []int32{1, 2, 3, 4, 5, 6, 7})
+	find(nil, bson.M{"a.x": bson.M{"$exists": true}}, []int32{2, 5, 7})
+	_, err = coll.UpdateOne(ctx, bson.M{"_id": 2}, bson.M{"$unset": bson.M{"a": 1}})
+	require.NoError(t, err)
+	_, err = coll.UpdateOne(ctx, bson.M{"_id": 3}, bson.M{"$set": bson.M{"b": 3}})
+	require.NoError(t, err)
+	find("sparse_ax_b", bson.M{}, []int32{3, 4, 5, 7})
+
+	n, err := coll.CountDocuments(ctx, bson.M{}, options.Count().SetHint("sparse_ax_b"))
+	require.NoError(t, err)
+	require.EqualValues(t, 4, n)
+	_, err = coll.Indexes().CreateOne(ctx, mongo.IndexModel{
+		Keys: bson.D{{Key: "a.0.x", Value: 1}}, Options: options.Index().SetName("positional_sparse").SetSparse(true),
+	})
+	require.NoError(t, err)
+	find("positional_sparse", bson.M{}, []int32{7})
+}

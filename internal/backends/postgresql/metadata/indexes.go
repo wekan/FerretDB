@@ -34,6 +34,7 @@ type IndexInfo struct {
 	PgIndex                 string
 	Key                     []IndexKeyPair
 	Unique                  bool
+	Sparse                  bool
 	Hidden                  bool
 	Collation               *types.Document
 	PartialFilterExpression *types.Document
@@ -60,6 +61,7 @@ func (indexes Indexes) deepCopy() Indexes {
 			PgIndex:              index.PgIndex,
 			Key:                  slices.Clone(index.Key),
 			Unique:               index.Unique,
+			Sparse:               index.Sparse,
 			Hidden:               index.Hidden,
 			Sphere2DIndexVersion: index.Sphere2DIndexVersion,
 			Plane2DOptions:       index.Plane2DOptions,
@@ -111,6 +113,9 @@ func (indexes Indexes) marshal() *types.Array {
 		if geo.Len() != 0 {
 			entry.Set("geo", geo)
 		}
+		if index.Sparse {
+			entry.Set("sparse", true)
+		}
 		if index.Hidden {
 			entry.Set("hidden", true)
 		}
@@ -156,6 +161,8 @@ func (s *Indexes) unmarshal(a *types.Array) error {
 		geo, _ := geoValue.(*types.Document)
 		hiddenValue, _ := index.Get("hidden")
 		hidden, _ := hiddenValue.(bool)
+		sparseValue, _ := index.Get("sparse")
+		sparse, _ := sparseValue.(bool)
 		collationValue, _ := index.Get("collation")
 		collation, _ := collationValue.(*types.Document)
 		partialValue, _ := index.Get("partialFilterExpression")
@@ -201,6 +208,7 @@ func (s *Indexes) unmarshal(a *types.Array) error {
 			PgIndex:                 must.NotFail(index.Get("pgindex")).(string),
 			Key:                     key,
 			Unique:                  unique,
+			Sparse:                  sparse,
 			Hidden:                  hidden,
 			Collation:               collation,
 			PartialFilterExpression: partial,

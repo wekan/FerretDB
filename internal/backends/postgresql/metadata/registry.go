@@ -34,6 +34,7 @@ import (
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/backends/postgresql/metadata/pool"
 	"github.com/FerretDB/FerretDB/internal/clientconn/conninfo"
+	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/sjson"
 	"github.com/FerretDB/FerretDB/internal/util/lazyerrors"
 	"github.com/FerretDB/FerretDB/internal/util/must"
@@ -1141,13 +1142,16 @@ func (r *Registry) indexCreateSQL(dbName, tableName string, index IndexInfo) str
 		}
 	}
 
-	return fmt.Sprintf(
+	statement := fmt.Sprintf(
 		q,
 		pgx.Identifier{index.PgIndex}.Sanitize(),
 		pgx.Identifier{dbName, tableName}.Sanitize(),
 		strings.Join(columns, ", "),
 	)
-
+	if index.Sparse {
+		statement += " WHERE " + SparsePredicate(dbName, index)
+	}
+	return statement
 }
 
 // indexesCreate creates indexes in the collection.
@@ -1156,6 +1160,12 @@ func (r *Registry) indexCreateSQL(dbName, tableName string, index IndexInfo) str
 //
 // It does not hold the lock.
 func (r *Registry) indexesCreate(ctx context.Context, p *pgxpool.Pool, dbName, collectionName string, indexes []IndexInfo) error {
+	for _, index := range indexes {
+		if index.Sparse && index.Unique {
+			return handlererrors.NewCommandErrorMsg(handlererrors.ErrNotImplemented,
+				"Unique sparse indexes require BSON key enforcement, which is unavailable on PostgreSQL")
+		}
+	}
 	_, err := r.collectionCreate(ctx, p, &CollectionCreateParams{DBName: dbName, Name: collectionName})
 	if err != nil {
 		return lazyerrors.Error(err)
@@ -1185,7 +1195,7 @@ func (r *Registry) indexesCreate(ctx context.Context, p *pgxpool.Pool, dbName, c
 				return err
 			}
 		}
-		var hashFunctionsReady bool
+		var hashFunctionsReady, sparseFunctionReady bool
 		for _, index := range indexes {
 			if slices.ContainsFunc(c.Indexes, func(i IndexInfo) bool { return index.Name == i.Name }) {
 				continue
@@ -1197,6 +1207,12 @@ func (r *Registry) indexesCreate(ctx context.Context, p *pgxpool.Pool, dbName, c
 					}
 				}
 				hashFunctionsReady = true
+			}
+			if index.Sparse && !sparseFunctionReady {
+				if _, err := exec.Exec(ctx, sparseKeyFunctionSQL(dbName)); err != nil {
+					return err
+				}
+				sparseFunctionReady = true
 			}
 			index.PgIndex = pgIndexName(c.TableName, index.Name, allPgIndexes)
 			if _, err := exec.Exec(ctx, r.indexCreateSQL(dbName, c.TableName, index)); err != nil {

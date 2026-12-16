@@ -58,8 +58,9 @@ newest push, and the platforms each test image publishes from its registry.
   hints to other backends and index types. SQLite supports ordinary sparse B-trees,
   including unique keys, explicit hints, and automatic selection for supported
   predicates that guarantee index membership, including eligible dotted paths.
-  Extend automatic sparse selection to more predicates and support sparse B-trees
-  on other backends. Dotted null comparisons, including explicit array positions
+  Native PostgreSQL supports non-unique sparse B-trees and uses their membership
+  predicates for hinted reads and eligible filters. Add PostgreSQL sparse uniqueness,
+  hinted key order and bounds, and sparse B-trees on the remaining backends. Dotted null comparisons, including explicit array positions
   and nested negation, distinguish missing document branches from empty intermediate
   arrays. Dotted existence checks use canonical array positions and literal field
   names, including under negation. Dotted ranges, equality, and membership use
