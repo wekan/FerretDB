@@ -29,7 +29,8 @@ type searchMapping struct {
 	kind      string
 	dynamic   bool
 	analyzers analyzerPair
-	fields    map[string]*searchMapping
+	fields    map[string]map[string]*searchMapping
+	multi     map[string]analyzerPair
 }
 
 func readAnalyzers(def *types.Document, defaults analyzerPair) (analyzerPair, error) {
@@ -70,6 +71,27 @@ func parseMapping(spec *types.Document, defaults analyzerPair, root bool) (*sear
 		switch {
 		case !root && key == "type":
 		case m.kind == "string" && (key == "analyzer" || key == "searchAnalyzer"):
+		case m.kind == "string" && key == "multi":
+			variants, ok := raw.(*types.Document)
+			if !ok || variants.Len() == 0 {
+				return nil, searchError("multi requires named string mappings")
+			}
+			m.multi = make(map[string]analyzerPair, variants.Len())
+			for _, name := range variants.Keys() {
+				value, _ := variants.Get(name)
+				alternative, ok := value.(*types.Document)
+				if !ok || name == "" || alternative.Has("multi") {
+					return nil, searchError("Invalid multi analyzer: " + name)
+				}
+				variant, err := parseMapping(alternative, defaults, false)
+				if err != nil {
+					return nil, err
+				}
+				if variant.kind != "string" {
+					return nil, searchError("multi requires string mappings")
+				}
+				m.multi[name] = variant.analyzers
+			}
 		case m.kind == "document" && key == "dynamic":
 			dynamic, ok := raw.(bool)
 			if !ok {
@@ -81,14 +103,13 @@ func parseMapping(spec *types.Document, defaults analyzerPair, root bool) (*sear
 			if !ok {
 				return nil, searchError("fields must be an object")
 			}
-			m.fields = make(map[string]*searchMapping, fields.Len())
+			m.fields = make(map[string]map[string]*searchMapping, fields.Len())
 			for _, name := range fields.Keys() {
 				value, _ := fields.Get(name)
-				child, ok := value.(*types.Document)
-				if !ok || name == "" || strings.Contains(name, ".") || strings.HasPrefix(name, "$") {
+				if name == "" || strings.Contains(name, ".") || strings.HasPrefix(name, "$") {
 					return nil, searchError("Invalid search field: " + name)
 				}
-				nested, err := parseMapping(child, defaults, false)
+				nested, err := parseFieldMappings(value, defaults)
 				if err != nil {
 					return nil, err
 				}
@@ -111,20 +132,59 @@ func parseMapping(spec *types.Document, defaults analyzerPair, root bool) (*sear
 	return m, nil
 }
 
-// A dynamic parent covers unspecified paths. An explicit child replaces
-// that policy for its entire subtree.
-func (m *searchMapping) resolve(path []string, kind string) (analyzerPair, bool) {
-	if m == nil {
-		return analyzerPair{}, true
-	}
-	for _, part := range path {
-		child := m.fields[part]
-		if child == nil {
-			return m.analyzers, m.dynamic
+func parseFieldMappings(raw any, defaults analyzerPair) (map[string]*searchMapping, error) {
+	byType := map[string]*searchMapping{}
+	err := searchValues(raw, func(value any) error {
+		spec, ok := value.(*types.Document)
+		if !ok {
+			return searchError("Expected a field mapping object")
 		}
-		m = child
+		child, err := parseMapping(spec, defaults, false)
+		if err != nil {
+			return err
+		}
+		if byType[child.kind] != nil {
+			return searchError("Duplicate field mapping type: " + child.kind)
+		}
+		byType[child.kind] = child
+		return nil
+	})
+	return byType, err
+}
+
+// Resolve intermediate components as documents even when the same field
+// also has scalar mappings. Explicit fields override dynamic defaults.
+func (m *searchMapping) resolve(path []string, kind, multi string) (analyzerPair, bool) {
+	if m == nil {
+		return analyzerPair{}, multi == ""
 	}
-	return m.analyzers, m.kind != "document" && (kind == "" || m.kind == kind)
+	for i, part := range path {
+		variants := m.fields[part]
+		if variants == nil {
+			return m.analyzers, m.dynamic && multi == ""
+		}
+		if i < len(path)-1 {
+			m = variants["document"]
+			if m == nil {
+				return analyzerPair{}, false
+			}
+			continue
+		}
+		if kind == "" {
+			// Explicit null can match any scalar mapping.
+			return analyzerPair{}, len(variants) > 1 || variants["document"] == nil
+		}
+		child := variants[kind]
+		if child == nil {
+			return analyzerPair{}, false
+		}
+		if multi != "" {
+			pair, ok := child.multi[multi]
+			return pair, ok
+		}
+		return child.analyzers, true
+	}
+	return analyzerPair{}, false
 }
 
 func (s *textSearch) bindTextIndex(def *types.Document) error {
@@ -158,11 +218,12 @@ func (s *textSearch) bindTextIndex(def *types.Document) error {
 
 // Combine paths with the same analyzer pair so all-term queries can
 // satisfy different terms in different fields of the same group.
-func (stage *textSearch) compileText(spec *textClause) searchPredicate {
+func (stage *textSearch) compileText(spec *textClause, paths []searchPath) searchPredicate {
 	groups := map[analyzerPair]*textClause{}
 	var clauses []*textClause
-	for _, path := range spec.paths {
-		pair, ok := stage.mapping.resolve(path, "string")
+	for _, selected := range paths {
+		path := selected.parts
+		pair, ok := stage.mapping.resolve(path, "string", selected.multi)
 		if !ok {
 			continue
 		}

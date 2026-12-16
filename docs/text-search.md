@@ -112,7 +112,7 @@ db.articles.aggregate([{ $search: {
 
 Use `string` for text and `token` for exact string equality. Other equality
 types are `number`, `boolean`, `date` and `objectId`. Numeric score expressions
-use their fallback for unmapped paths. Each field accepts one mapping.
+use their fallback for unmapped paths. A field accepts one mapping per supported type.
 A string field can override `analyzer` and `searchAnalyzer`. An explicit
 field analyzer also sets the query analyzer unless the field specifies both.
 For multi-path queries, FerretDB groups fields by analyzer pair and applies
@@ -120,6 +120,49 @@ For multi-path queries, FerretDB groups fields by analyzer pair and applies
 
 Mappings control search matching. Returned documents still contain unmapped
 fields unless you project them out.
+
+### Search one field in several ways
+
+Use an array of [field types](https://www.mongodb.com/docs/search/indexes/field-types/token-type/)
+when both text and equality queries target the same field. Use `multi` on
+the string mapping to select an alternate analyzer by name.
+
+```javascript
+db.runCommand({
+  createSearchIndexes: "articles",
+  indexes: [{
+    name: "titles",
+    definition: {
+      mappings: {
+        dynamic: false,
+        fields: {
+          title: [
+            { type: "token" },
+            { type: "string", multi: {
+              whole: { type: "string", analyzer: "lucene.keyword" }
+            } }
+          ]
+        }
+      }
+    }
+  }]
+});
+
+const whole = { value: "title", multi: "whole" };
+db.articles.aggregate([{ $search: {
+  index: "titles", text: { path: ["title", whole], query: "Release Notes" }
+} }]);
+db.articles.aggregate([{ $searchMeta: {
+  index: "titles", equals: { path: "title", value: "Release Notes" }
+} }]);
+```
+
+The first query combines ordinary word matches with a case-sensitive
+whole-title match. Use `path: whole` alone to require the whole title.
+The second query counts exact matches through the token mapping.
+An unknown [alternate path](https://www.mongodb.com/docs/search/query/path-construction/)
+contributes no matches. Duplicate field types and nested `multi` definitions
+are rejected when the index is created or updated.
 
 ## Tenant-scoped queries
 

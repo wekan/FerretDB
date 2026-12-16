@@ -49,24 +49,55 @@ func searchError(message string) error {
 	return handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, message)
 }
 
-func searchStrings(v any, visit func(string) error) error {
-	if s, ok := v.(string); ok && s != "" {
-		return visit(s)
+// Search options accept either a single value or a nonempty array.
+func searchValues(raw any, visit func(any) error) error {
+	a, ok := raw.(*types.Array)
+	if !ok {
+		return visit(raw)
 	}
-	a, ok := v.(*types.Array)
-	if !ok || a.Len() == 0 {
-		return searchError("text query and path require a string or nonempty array of strings")
+	if a.Len() == 0 {
+		return searchError("Expected a nonempty search option array")
 	}
 	for i := range a.Len() {
-		s, ok := must.NotFail(a.Get(i)).(string)
-		if !ok || s == "" {
-			return searchError("text query and path require nonempty strings")
-		}
-		if err := visit(s); err != nil {
+		if err := visit(must.NotFail(a.Get(i))); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+type searchPath struct {
+	parts []string
+	multi string
+}
+
+func parseTextPaths(raw any) ([]searchPath, error) {
+	var paths []searchPath
+	seen := map[[2]string]bool{}
+	err := searchValues(raw, func(value any) error {
+		field, _ := value.(string)
+		multi := ""
+		if spec, ok := value.(*types.Document); ok {
+			name, _ := spec.Get("value")
+			variant, _ := spec.Get("multi")
+			field, _ = name.(string)
+			multi, _ = variant.(string)
+			if spec.Len() != 2 || multi == "" {
+				return searchError("Expected a value and a named multi analyzer")
+			}
+		}
+		path, err := types.NewPathFromString(field)
+		if err != nil || field == "" || strings.HasPrefix(field, "$") {
+			return searchError("Invalid text search path")
+		}
+		key := [2]string{field, multi}
+		if !seen[key] {
+			paths = append(paths, searchPath{parts: path.Slice(), multi: multi})
+			seen[key] = true
+		}
+		return nil
+	})
+	return paths, err
 }
 
 func newSearch(stage *types.Document) (aggregations.Stage, error) {
@@ -223,31 +254,24 @@ func (stage *textSearch) parseSearchOperator(name string, raw any) (searchPredic
 			return nil, searchError("Unsupported text option: " + key)
 		}
 	}
-	paths, _ := text.Get("path")
-	seen := map[string]bool{}
-	err := searchStrings(paths, func(field string) error {
-		path, err := types.NewPathFromString(field)
-		if err != nil || strings.HasPrefix(field, "$") {
-			return searchError("Invalid text search path")
-		}
-		if !seen[field] {
-			s.paths = append(s.paths, path.Slice())
-			seen[field] = true
-		}
-		return nil
-	})
+	rawPaths, _ := text.Get("path")
+	paths, err := parseTextPaths(rawPaths)
 	if err != nil {
 		return nil, err
 	}
 	query, _ := text.Get("query")
-	err = searchStrings(query, func(q string) error {
+	err = searchValues(query, func(raw any) error {
+		q, ok := raw.(string)
+		if !ok || q == "" {
+			return searchError("Expected nonempty text query strings")
+		}
 		s.queries = append(s.queries, q)
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	return stage.compileText(s), nil
+	return stage.compileText(s, paths), nil
 }
 
 func (s *textClause) scan(v any, path []string, visit func(string)) int {
@@ -495,7 +519,7 @@ func (stage *textSearch) parseSearchEquals(raw any) (searchPredicate, error) {
 	default:
 		return nil, searchError("Unsupported equals value")
 	}
-	_, mapped := stage.mapping.resolve(path.Slice(), kind)
+	_, mapped := stage.mapping.resolve(path.Slice(), kind, "")
 	return func(doc *types.Document, _ *searchState) (float64, bool) {
 		if mapped && searchEquals(doc, path.Slice(), value) {
 			return 1, true

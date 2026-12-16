@@ -100,7 +100,7 @@ func (stage *textSearch) scorePath(opts *types.Document, key string) (searchScor
 	if opts.Len() > 2 || opts.Len() == 2 && !opts.Has("undefined") {
 		return nil, searchError("Unknown score path option")
 	}
-	_, mapped := stage.mapping.resolve(path.Slice(), "number")
+	_, mapped := stage.mapping.resolve(path.Slice(), "number", "")
 	return func(doc *types.Document, base float64) float64 {
 		if !mapped {
 			return fallback

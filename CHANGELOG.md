@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Support multiple search field types on one path and named `multi`
+  analyzers on string fields. Mix ordinary and alternate paths in text
+  searches, including fuzzy queries and metadata counts.
+
 - Support static and mixed dynamic text search mappings. Resolve nested
   fields and per-field analyzers for text and fuzzy queries. Respect
   mapped types for equality filters and numeric scoring paths.

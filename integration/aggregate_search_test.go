@@ -353,6 +353,35 @@ func TestAggregateLocalTextSearchIndexes(t *testing.T) {
 		require.Error(t, update(static))
 	}
 	require.Len(t, find("comments.secret", "private"), 1)
+	// A single path serves both text queries and exact filters. The
+	// alternate analyzer is selected independently from the ordinary path.
+	keyword := bson.M{"type": "string", "analyzer": "lucene.keyword"}
+	fields["title"] = bson.A{bson.M{"type": "token"}, bson.M{"type": "string", "multi": bson.M{"whole": keyword}}}
+	fields["comments"] = bson.A{bson.M{"type": "string"}, bson.M{"type": "document", "fields": bson.M{"body": bson.A{bson.M{"type": "string"}, bson.M{"type": "token"}}}}}
+	fields["weight"] = bson.A{bson.M{"type": "token"}, bson.M{"type": "number"}}
+	require.NoError(t, update(static))
+	require.Len(t, find("title", "apple"), 3)
+	whole := bson.M{"value": "title", "multi": "whole"}
+	require.Empty(t, find(whole, "apple"))
+	require.Len(t, find(whole, "Red apple"), 1)
+	require.Empty(t, find(bson.M{"value": "title", "multi": "unknown"}, "apple"))
+	require.Len(t, find(bson.A{"comments.body", whole}, "APPLE"), 2)
+	require.Len(t, find(bson.A{"title", whole}, "APPLE"), 3)
+	require.Equal(t, []bson.M{{"_id": int32(1), "s": 7.0}}, run(weighted, project))
+	filtered["filter"] = bson.A{eq("title", "Red apple"), eq("comments.body", "Fresh Apple")}
+	require.Len(t, run(bson.M{"$search": bson.M{"index": "codes", "compound": filtered}}), 1)
+	filtered["filter"] = bson.A{eq("title", "red apple")}
+	require.Empty(t, run(bson.M{"$search": bson.M{"index": "codes", "compound": filtered}}))
+	require.Equal(t, []bson.M{{"count": bson.M{"lowerBound": int64(1)}}}, run(bson.M{"$searchMeta": bson.M{"index": "codes", "text": bson.M{"path": whole, "query": "APPEL", "fuzzy": bson.M{"maxEdits": 1}}}}))
+	for _, bad := range []any{bson.A{}, bson.A{keyword, keyword}, bson.A{keyword, 42}, bson.M{"type": "string", "multi": bson.M{"alt": bson.M{"type": "token"}}}, bson.M{"type": "string", "multi": bson.M{}}} {
+		fields["title"] = bad
+		require.Error(t, update(static))
+	}
+	require.Len(t, find(whole, "Red apple"), 1)
+	for _, bad := range []any{bson.M{"multi": "whole"}, bson.M{"value": "title", "multi": ""}, bson.A{"title", bson.M{"value": "title", "multi": 42}}} {
+		_, err := coll.Aggregate(ctx, bson.A{bson.M{"$search": bson.M{"index": "codes", "text": bson.M{"path": bad, "query": "apple"}}}})
+		require.Error(t, err)
+	}
 	require.NoError(t, command("dropSearchIndex", bson.E{Key: "name", Value: "codes"}))
 	_, err = coll.Aggregate(ctx, bson.A{search})
 	require.Error(t, err)
