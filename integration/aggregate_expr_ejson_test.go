@@ -269,6 +269,14 @@ func TestBSONUndefinedAggregation(t *testing.T) {
 		expr bson.D
 		want any
 	}{
+		{"BinarySize", bson.D{{"$binarySize", "$value"}}, nil},
+		{"BinarySizeConstant", bson.D{{"$binarySize", primitive.Undefined{}}}, nil},
+		{"ObjectToArray", bson.D{{"$objectToArray", "$value"}}, nil},
+		{"ObjectToArrayConstant", bson.D{{"$objectToArray", primitive.Undefined{}}}, nil},
+		{"ObjectValue", bson.D{{"$objectToArray", bson.D{{"key", "$value"}}}}, bson.A{bson.D{{"k", "key"}, {"v", primitive.Undefined{}}}}},
+		{"AllUndefined", bson.D{{"$allElementsTrue", bson.A{bson.A{true, "$value"}}}}, false},
+		{"AnyUndefined", bson.D{{"$anyElementTrue", bson.A{bson.A{false, "$value"}}}}, false},
+		{"NestedUndefined", bson.D{{"$allElementsTrue", bson.A{bson.A{bson.A{"$value"}}}}}, true},
 		{"Map", bson.D{{"$map", bson.M{"input": "$value", "in": "$$this"}}}, nil},
 		{"MapLiteral", bson.D{{"$map", bson.M{"input": primitive.Undefined{}, "in": "$$this"}}}, nil},
 		{"MapElement", bson.D{{"$map", bson.M{"input": bson.A{"$value"}, "in": "$$this"}}}, bson.A{primitive.Undefined{}}},
@@ -300,6 +308,40 @@ func TestBSONUndefinedAggregation(t *testing.T) {
 			require.Equal(t, []bson.D{{{"result", tc.want}}}, rows)
 		})
 	}
+	for _, tc := range []struct {
+		name string
+		code int32
+	}{
+		{"$allElementsTrue", 17040}, {"$anyElementTrue", 17041}, {"$objectToArray", 40390},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, arg := range []any{1, "$value", "$missing", nil, primitive.Undefined{}} {
+				if tc.name == "$objectToArray" && arg != 1 {
+					continue
+				}
+				for _, empty := range []bool{false, true} {
+					pipeline := bson.A{}
+					if empty {
+						pipeline = append(pipeline, bson.D{{"$match", bson.D{{"value", 1}}}})
+					}
+					pipeline = append(pipeline, bson.D{{"$project", bson.D{{"result", bson.D{{tc.name, bson.A{arg}}}}}}})
+					cursor, err := collection.Aggregate(ctx, pipeline)
+					if err == nil {
+						var rows []bson.D
+						err = cursor.All(ctx, &rows)
+					}
+					if _, dynamic := arg.(string); empty && dynamic {
+						require.NoError(t, err)
+						continue
+					}
+					var ce mongo.CommandError
+					require.ErrorAs(t, err, &ce, "%v empty=%v", arg, empty)
+					require.Equal(t, tc.code, ce.Code, ce.Message)
+				}
+			}
+		})
+	}
+
 }
 
 func TestMatchUndefinedOperands(t *testing.T) {

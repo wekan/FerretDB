@@ -570,9 +570,9 @@ The `input` for `$median` and `$percentile` is evaluated per document.
 | `$add` (arithmetic)       | ✅     | Adds numeric operands in order, promoting the running total to double when it encounters a double or overflows int64. A Decimal128 operand promotes the running total to Decimal128. |
 | `$add` (date)             | ✅     | Adds numeric millisecond offsets to one date. Fractional offsets round in evaluation order. Decimal128 offsets round ties to even. Duplicate dates or a date overflow raise an error. |
 | `$addToSet`               | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1468) |
-| `$allElementsTrue`        | ✅     | Supported |
+| `$allElementsTrue`        | ✅     | Requires an array (error 17040). An undefined element counts as false. Nested arrays count as true. |
 | `$and`                    | ✅     | Constant false operands can determine the result after child expressions are optimized. Decimal128 zero is falsy. |
-| `$anyElementTrue`         | ✅     | Added in FerretDB v1 |
+| `$anyElementTrue`         | ✅     | Requires an array (error 17041). An undefined element counts as false. Nested arrays count as true. |
 | `$arrayElemAt`            | ✅     | Supported |
 | `$arrayToObject`          | ✅     | Supported |
 | `$asin`                   | ✅     | Computes arcsine for inputs from -1 through 1. Decimal128 inputs return Decimal128. |
@@ -581,7 +581,7 @@ The `input` for `$median` and `$percentile` is evaluated per document.
 | `$atan2`                  | ✅     | Computes the quadrant-aware arctangent of two numeric operands, supplied as y then x. Returns Decimal128 when either operand is Decimal128. |
 | `$atanh`                  | ✅     | Computes the inverse hyperbolic tangent for inputs from -1 through 1. The endpoints return signed infinities. Decimal128 inputs return Decimal128. The last digit can differ from MongoDB. |
 | `$avg`                    | ✅     | Averages numeric values with compensated summation and returns null when none are numeric. Returns Decimal128 when any numeric operand is Decimal128. |
-| `$binarySize`             | ✅     | Supported |
+| `$binarySize`             | ✅     | Returns null for null, missing, or BSON undefined inputs. |
 | `$bottom` | ✅ | Returns the last array element in sort order. Defaults to ascending whole-value comparison. |
 | `$bottomN` | ✅ | Returns the last N array elements in sort order. Supports integral Decimal128 counts. |
 | `$bitAnd`                  | ✅     | BSON int and long operands |
@@ -671,7 +671,7 @@ The `input` for `$median` and `$percentile` is evaluated per document.
 | `$multiply`               | ✅     | Multiplies numeric operands, promoting to Decimal128 when encountered. An empty operand list returns one. Integer overflow promotes the result to double. |
 | `$ne`                     | ✅     | Added in FerretDB v1 |
 | `$not`                    | ✅     | Constant operands fold before reading documents. |
-| `$objectToArray`          | ✅     | Added in FerretDB v1 |
+| `$objectToArray`          | ✅     | Returns null for null, missing, or BSON undefined inputs. Preserves undefined values inside objects. Other non-object inputs raise error 40390. |
 | `$or`                     | ✅     | Constant true operands can determine the result after child expressions are optimized. |
 | `$pow`                    | ✅     | Raises a numeric base to a numeric exponent. Zero cannot have a negative exponent. Integer powers keep an exact integer result where representable, with double results for overflow. Preserves Decimal128 results when either operand is decimal. Rounds intermediate Decimal128 results for general fractional powers. Last-digit parity for bases near one and some subnormal results remains open. |
 | `$push`                   | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1467) |

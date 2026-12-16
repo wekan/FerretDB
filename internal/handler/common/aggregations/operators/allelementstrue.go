@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
@@ -47,23 +48,18 @@ func newAllElementsTrue(args ...any) (Operator, error) {
 
 // Process implements Operator interface.
 func (o *allElementsTrue) Process(doc *types.Document) (any, error) {
-	v, err := evaluateExpression(o.arg, doc)
+	v, err := EvaluateExpressionPreservingMissing(o.arg, doc)
 	if err != nil {
 		return nil, err
 	}
 
-	if _, isNull := v.(types.NullType); isNull {
-		// tolerate the validation dry-run, where the argument resolves to null
-		return true, nil
-	}
-
 	arr, ok := v.(*types.Array)
 	if !ok {
-		return nil, newOperatorError(
-			ErrArgsInvalidLen,
-			"$allElementsTrue",
-			fmt.Sprintf("$allElementsTrue's argument must be an array, but is %s", handlerparams.AliasFromType(v)),
-		)
+		kind := "missing"
+		if v != nil {
+			kind = handlerparams.AliasFromType(v)
+		}
+		return nil, handlererrors.NewCommandErrorMsg(17040, fmt.Sprintf("$allElementsTrue's argument must be an array, but is %s", kind))
 	}
 
 	iter := arr.Iterator()

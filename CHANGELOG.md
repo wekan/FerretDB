@@ -4,6 +4,12 @@
 
 ## Upcoming FerretDB release
 
+- Return null for BSON undefined inputs to `$binarySize` and `$objectToArray`.
+  Preserve undefined values inside objects. Match MongoDB errors for
+  non-object inputs to `$objectToArray` and non-array inputs to
+  `$allElementsTrue` and `$anyElementTrue`. Check document-dependent array
+  arguments only when a document reaches the projection.
+
 - Reject embedded NUL bytes in `$setField` and `$unsetField` names with
   error 9534700. Validate nested expressions in option order for both
   operators and `$getField`, even when no documents match.

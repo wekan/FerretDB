@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
@@ -53,17 +54,13 @@ func (o *objectToArray) Process(doc *types.Document) (any, error) {
 		return nil, err
 	}
 
-	if _, isNull := v.(types.NullType); isNull {
+	if isNullValue(v) {
 		return types.Null, nil
 	}
 
 	d, ok := v.(*types.Document)
 	if !ok {
-		return nil, newOperatorError(
-			ErrArgsInvalidLen,
-			"$objectToArray",
-			fmt.Sprintf("$objectToArray requires a document input, but got %s", handlerparams.AliasFromType(v)),
-		)
+		return nil, handlererrors.NewCommandErrorMsg(40390, fmt.Sprintf("$objectToArray requires a document input, but got %s", handlerparams.AliasFromType(v)))
 	}
 
 	res := types.MakeArray(d.Len())

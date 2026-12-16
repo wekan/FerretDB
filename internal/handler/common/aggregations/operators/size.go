@@ -49,7 +49,7 @@ func (o *binarySize) Process(doc *types.Document) (any, error) {
 	}
 
 	switch v := v.(type) {
-	case types.NullType:
+	case types.NullType, types.UndefinedType:
 		return types.Null, nil
 	case string:
 		return int32(len(v)), nil

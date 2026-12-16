@@ -15,6 +15,7 @@ newest push, and the platforms each test image publishes from its registry.
   backends. Preserve embedded NUL characters in PostgreSQL BSON strings and
   composite values stored in JSONB. Verify legacy BSON undefined
   behavior beyond the covered string, regex, timestamp, BSON size, object merge,
+  `$binarySize`, `$objectToArray`, `$allElementsTrue`, `$anyElementTrue`,
   `$ifNull`, `$map`, `$filter`, `$reduce`, `$zip`, and `$sortArray` cases. Verify undefined in backend index paths beyond the
   covered SQLite B-tree bounds, sparse unique constraints, compound sorts,
   and hashed index maintenance.
