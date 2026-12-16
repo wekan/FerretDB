@@ -85,9 +85,9 @@ func VariableNameErrorMessage(name string, declaration bool) string {
 			continue
 		}
 		if i == 0 {
-			return fmt.Sprintf("'%s' starts with an invalid character for a user variable name", name)
+			return fmt.Sprintf("%s starts with an invalid character for a user variable name", quoteDiagnostic(name))
 		}
-		return fmt.Sprintf("'%s' contains an invalid character for a variable name: '%c'", name, r)
+		return fmt.Sprintf("%s contains an invalid character for a variable name: %q", quoteDiagnostic(name), r)
 	}
 	return ""
 }

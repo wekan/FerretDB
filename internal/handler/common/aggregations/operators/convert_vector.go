@@ -54,11 +54,41 @@ func vectorInt8(value any) (int8, bool) {
 			return int8(n), true
 		}
 	case float64:
-		if n >= math.MinInt8 && n <= math.MaxInt8 && n == math.Trunc(n) {
-			return int8(n), true
+		if n != math.Trunc(n) {
+			return 0, false
 		}
+		if n < math.MinInt8 || n > math.MaxInt8 {
+			return 0, false
+		}
+		return int8(n), true
 	}
 	return 0, false
+}
+
+// vectorLayout checks element counts before computing the byte length including the header.
+func vectorLayout(kind byte, count int) (size int, padding byte, ok bool) {
+	const limit = types.MaxDocumentLen - 2
+	if count < 0 {
+		return 0, 0, false
+	}
+	switch kind {
+	case vector.PackedBits:
+		if count > limit*8 {
+			return 0, 0, false
+		}
+		return 2 + (count+7)/8, byte((8 - count%8) % 8), true
+	case vector.Float32:
+		if count > limit/4 {
+			return 0, 0, false
+		}
+		return 2 + count*4, 0, true
+	case vector.Int8:
+		if count > limit {
+			return 0, 0, false
+		}
+		return 2 + count, 0, true
+	}
+	return 0, 0, false
 }
 
 func encodeConversionVector(input *types.Array, rawSubtype any, order binary.ByteOrder) (types.Binary, error) {
@@ -84,12 +114,7 @@ func encodeConversionVector(input *types.Array, rawSubtype any, order binary.Byt
 		}
 	}
 
-	size, padding := input.Len(), 0
-	switch kind {
-	case vector.PackedBits:
-		size = (input.Len() + 7) / 8
-		padding = size*8 - input.Len()
-	case vector.Float32:
+	if kind == vector.Float32 {
 		// MongoDB validates the target subtype while encoding float components.
 		subtype, err := parseBinarySubtype(rawSubtype)
 		if err != nil {
@@ -99,14 +124,14 @@ func encodeConversionVector(input *types.Array, rawSubtype any, order binary.Byt
 			return types.Binary{}, handlererrors.NewCommandErrorMsg(13016802,
 				fmt.Sprintf("$convert to BinData subtype %d requires exactly 16 bytes", subtype))
 		}
-		size *= 4
 	}
-	if size > types.MaxDocumentLen-2 {
+	size, padding, ok := vectorLayout(kind, input.Len())
+	if !ok {
 		return types.Binary{}, handlererrors.NewCommandErrorMsg(handlererrors.ErrExceededMemoryLimit, "BSON vector conversion exceeds the binary size limit")
 	}
 
-	data := make([]byte, size+2)
-	data[0], data[1] = kind, byte(padding)
+	data := make([]byte, size)
+	data[0], data[1] = kind, padding
 	payload := data[2:]
 	for i := range input.Len() {
 		element := must.NotFail(input.Get(i))

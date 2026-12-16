@@ -272,3 +272,46 @@ func TestVectorConversionLimits(t *testing.T) {
 	_, err = encode(true, int32(-1))
 	require.Error(t, err)
 }
+
+func TestVectorLayoutBounds(t *testing.T) {
+	t.Parallel()
+	const limit = types.MaxDocumentLen - 2
+	for _, tc := range []struct {
+		kind        byte
+		count, size int
+	}{
+		{vector.PackedBits, limit * 8, limit + 2},
+		{vector.Int8, limit, limit + 2},
+		{vector.Float32, limit / 4, 2 + limit/4*4},
+	} {
+		size, padding, ok := vectorLayout(tc.kind, tc.count)
+		require.True(t, ok)
+		assert.Equal(t, tc.size, size)
+		assert.Zero(t, padding)
+		for _, n := range []int{-1, tc.count + 1, math.MaxInt} {
+			_, _, ok := vectorLayout(tc.kind, n)
+			assert.False(t, ok)
+		}
+	}
+}
+
+func TestQuotedDiagnostics(t *testing.T) {
+	t.Parallel()
+	const value = "a'\\\n\""
+	const quoted = "'a\\'\\\\\\n\\\"'"
+	assert.Equal(t, "'plain'", quoteDiagnostic("plain"))
+	assert.Equal(t, "\"a'\\\\\\n\\\"\"", types.FormatAnyValue(value))
+	assert.Equal(t, quoted+" contains an invalid character for a variable name: '\\''", VariableNameErrorMessage(value, true))
+	assert.Contains(t, VariableNameErrorMessage("$"+value, true), "'$"+quoted[1:])
+	doc, err := types.NewDocument("$"+value, int32(1))
+	require.NoError(t, err)
+	_, err = NewOperator(doc)
+	require.ErrorContains(t, err, "Unrecognized expression '$"+quoted[1:])
+	for _, convert := range []func(any) (any, error){
+		toIntValueConv, toLongValueConv, toDoubleValueConv, toObjectIDValueConv, toDateValueConv,
+	} {
+		_, err := convert(value)
+		require.ErrorContains(t, err, quoted)
+		assert.NotContains(t, err.Error(), "\n")
+	}
+}

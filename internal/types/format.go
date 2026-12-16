@@ -65,7 +65,7 @@ func FormatAnyValue(value any) string {
 	case Symbol:
 		return fmt.Sprintf("Symbol(%q)", value)
 	case string:
-		return fmt.Sprintf(`"%v"`, value)
+		return fmt.Sprintf("%q", value)
 	case Binary:
 		return fmt.Sprintf("BinData(%d, %X)", value.Subtype, value.B)
 	case ObjectID:

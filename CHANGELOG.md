@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Escape quoted values in BSON and aggregation error messages. Check vector
+  lengths before calculating allocation sizes and reject out-of-range doubles
+  before converting to INT8. By @xet7. Thanks to xet7.
+
 - Match dotted `$type` predicates across explicit array indexes and
   numeric document fields. Test terminal positional arrays as whole values
   and keep missing paths distinct from BSON null in type queries.

@@ -161,9 +161,15 @@ func NewOperator(doc *types.Document) (Operator, error) {
 		return nil, newOperatorError(
 			ErrInvalidExpression,
 			operator,
-			fmt.Sprintf("Unrecognized expression '%s'", operator),
+			fmt.Sprintf("Unrecognized expression %s", quoteDiagnostic(operator)),
 		)
 	}
+}
+
+// quoteDiagnostic keeps MongoDB's single quotes around values in error messages.
+func quoteDiagnostic(value string) string {
+	quoted := strconv.Quote(value)
+	return "'" + strings.ReplaceAll(quoted[1:len(quoted)-1], "'", "\\'") + "'"
 }
 
 // Operators maps all standard aggregation operators.

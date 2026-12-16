@@ -128,7 +128,7 @@ func toIntValueConv(v any) (any, error) {
 	case string:
 		n, err := strconv.ParseInt(v, 10, 32)
 		if err != nil {
-			return nil, convertError(fmt.Sprintf("Failed to parse number '%s' in $convert with no onError value: %v", v, err))
+			return nil, convertError(fmt.Sprintf("Failed to parse number %s in $convert with no onError value: %v", quoteDiagnostic(v), err))
 		}
 
 		return int32(n), nil
@@ -168,7 +168,7 @@ func toLongValueConv(v any) (any, error) {
 	case string:
 		n, err := strconv.ParseInt(v, 10, 64)
 		if err != nil {
-			return nil, convertError(fmt.Sprintf("Failed to parse number '%s' in $convert with no onError value: %v", v, err))
+			return nil, convertError(fmt.Sprintf("Failed to parse number %s in $convert with no onError value: %v", quoteDiagnostic(v), err))
 		}
 
 		return n, nil
@@ -199,7 +199,7 @@ func toDoubleValueConv(v any) (any, error) {
 	case string:
 		f, err := strconv.ParseFloat(v, 64)
 		if err != nil {
-			return nil, convertError(fmt.Sprintf("Failed to parse number '%s' in $convert with no onError value: %v", v, err))
+			return nil, convertError(fmt.Sprintf("Failed to parse number %s in $convert with no onError value: %v", quoteDiagnostic(v), err))
 		}
 
 		return f, nil
@@ -236,8 +236,8 @@ func toObjectIDValueConv(v any) (any, error) {
 		b, err := hex.DecodeString(v)
 		if err != nil || len(b) != types.ObjectIDLen {
 			return nil, convertError(fmt.Sprintf(
-				"Failed to parse objectId '%s' in $convert with no onError value: "+
-					"Invalid string length for parsing to ObjectId, expected 24 but found %d", v, len(v),
+				"Failed to parse objectId %s in $convert with no onError value: "+
+					"Invalid string length for parsing to ObjectId, expected 24 but found %d", quoteDiagnostic(v), len(v),
 			))
 		}
 
@@ -281,7 +281,7 @@ func toDateValueConv(v any) (any, error) {
 			}
 		}
 
-		return nil, convertError(fmt.Sprintf("Error parsing date string '%s'; unsupported format", v))
+		return nil, convertError(fmt.Sprintf("Error parsing date string %s; unsupported format", quoteDiagnostic(v)))
 	default:
 		return nil, convertError(fmt.Sprintf("Unsupported conversion from %s to date", handlerparams.AliasFromType(v)))
 	}
