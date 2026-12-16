@@ -32,6 +32,7 @@ import (
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/stages"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
+	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
 	"github.com/FerretDB/FerretDB/internal/handler/session"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
@@ -141,7 +142,7 @@ func parseChangeStream(pipeline []any) (changeStreamOptions, error) {
 			opts.fullDocument, err = common.GetRequiredParam[string](spec, key)
 			if err == nil && opts.fullDocument != "default" && opts.fullDocument != "updateLookup" &&
 				opts.fullDocument != "whenAvailable" && opts.fullDocument != "required" {
-				return opts, changeStreamError(handlererrors.ErrBadValue, "Invalid fullDocument value")
+				return opts, changeStreamError(handlererrors.ErrBadValue, fmt.Sprintf("Enumeration value '%s' for field '$changeStream.fullDocument' is not a valid value.", opts.fullDocument))
 			}
 		case "matchCollectionUUIDForUpdateLookup":
 			opts.matchCollectionUUID, err = common.GetRequiredParam[bool](spec, key)
@@ -151,7 +152,7 @@ func parseChangeStream(pipeline []any) (changeStreamOptions, error) {
 		case "fullDocumentBeforeChange":
 			opts.beforeChange, err = common.GetRequiredParam[string](spec, key)
 			if err == nil && opts.beforeChange != "off" && opts.beforeChange != "whenAvailable" && opts.beforeChange != "required" {
-				return opts, changeStreamError(handlererrors.ErrBadValue, "Invalid fullDocumentBeforeChange value")
+				return opts, changeStreamError(handlererrors.ErrBadValue, fmt.Sprintf("Enumeration value '%s' for field '$changeStream.fullDocumentBeforeChange' is not a valid value.", opts.beforeChange))
 			}
 		case "startAtOperationTime":
 			var ts types.Timestamp
@@ -159,13 +160,17 @@ func parseChangeStream(pipeline []any) (changeStreamOptions, error) {
 			opts.startAt = &ts
 		case "showExpandedEvents":
 			opts.showExpandedEvents, err = common.GetRequiredParam[bool](spec, key)
+			if err != nil {
+				value, _ := spec.Get(key)
+				return opts, changeStreamError(handlererrors.ErrTypeMismatch, fmt.Sprintf("Field '%s' should be a boolean value, but found: %s", key, handlerparams.AliasFromType(value)))
+			}
 		case "allChangesForCluster":
 			opts.allChangesForCluster, err = common.GetRequiredParam[bool](spec, key)
 			if err != nil {
 				return opts, changeStreamError(handlererrors.ErrTypeMismatch, "allChangesForCluster must be a boolean")
 			}
 		default:
-			return opts, changeStreamError(handlererrors.ErrBadValue, fmt.Sprintf("Unknown $changeStream option %q", key))
+			return opts, changeStreamError(handlererrors.ErrorCode(40415), fmt.Sprintf("BSON field '$changeStream.%s' is an unknown field.", key))
 		}
 		if err != nil {
 			return opts, err

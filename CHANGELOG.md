@@ -12,7 +12,9 @@
   change stream source and large-event splitting. Explain enforces placement
   and option rules for both change stream stages. Planner-only explain
   validates the native resume token format. Conflicting resume options
-  return the same error codes and validation order as MongoDB 8.0.
+  return MongoDB 8.0 error codes in the verified cases. Unknown change
+  stream options return error 40415, and invalid image modes identify the
+  field and supplied value.
 
 - Return MongoDB conversion error 241 for direct string conversion of
   Symbol, Code, Code with Scope, and DBPointer. `$convert` supports an
