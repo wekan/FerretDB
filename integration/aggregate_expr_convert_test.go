@@ -1570,3 +1570,61 @@ func TestAggregateDecimalPowerExtremeRounding(t *testing.T) {
 		})
 	}
 }
+
+func TestFieldExpressionsDeferEvaluation(t *testing.T) {
+	t.Parallel()
+	ctx, coll := setup.Setup(t)
+	_, err := coll.InsertOne(ctx, bson.M{"_id": 1})
+	require.NoError(t, err)
+
+	divide := bson.M{"$divide": bson.A{1, 0}}
+	for _, tc := range []struct {
+		name       string
+		expression bson.M
+		id         int
+		want       []bson.M
+		code       int32
+	}{
+		{"GetFieldNameOnEmptyInput", bson.M{"$getField": bson.M{"field": divide, "input": bson.M{"key": 1}}}, 2, nil, 0},
+		{"GetFieldShorthandOnEmptyInput", bson.M{"$getField": divide}, 2, nil, 0},
+		{"GetFieldNameOnDocument", bson.M{"$getField": bson.M{"field": divide, "input": bson.M{"key": 1}}}, 1, nil, 2},
+		{"GetFieldChecksNameBeforeInput", bson.M{"$getField": bson.M{"field": 1, "input": divide}}, 1, nil, 3041704},
+		{"GetFieldNestedSyntaxOnEmptyInput", bson.M{"$getField": bson.M{"field": "key", "input": bson.M{"$nope": 1}}}, 2, nil, 168},
+		{"SetFieldValueOnEmptyInput", bson.M{"$setField": bson.M{"field": "key", "input": bson.M{}, "value": divide}}, 2, nil, 0},
+		{"SetFieldValueOnDocument", bson.M{"$setField": bson.M{"field": "key", "input": bson.M{}, "value": divide}}, 1, nil, 2},
+		{"SetFieldNullSkipsValue", bson.M{"$setField": bson.M{"field": "key", "input": nil, "value": divide}}, 1, []bson.M{{"value": nil}}, 0},
+		{"SetFieldMissingSkipsValue", bson.M{"$setField": bson.M{"field": "key", "input": "$missing", "value": divide}}, 1, []bson.M{{"value": nil}}, 0},
+		{"SetFieldChecksInputBeforeValue", bson.M{"$setField": bson.M{"field": "key", "input": 1, "value": divide}}, 1, nil, 4161105},
+		{"SetFieldNestedSyntaxOnEmptyInput", bson.M{"$setField": bson.M{"field": "key", "input": nil, "value": bson.M{"$nope": 1}}}, 2, nil, 168},
+		{"UnsetFieldInputOnEmptyInput", bson.M{"$unsetField": bson.M{"field": "key", "input": divide}}, 2, nil, 0},
+		{"UnsetFieldInputOnDocument", bson.M{"$unsetField": bson.M{"field": "key", "input": divide}}, 1, nil, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			filter := bson.M{"_id": tc.id}
+			projection := bson.M{"_id": false, "value": tc.expression}
+			for _, aggregate := range []bool{false, true} {
+				var cursor *mongo.Cursor
+				var err error
+				if aggregate {
+					cursor, err = coll.Aggregate(ctx, bson.A{
+						bson.M{"$match": filter}, bson.M{"$project": projection},
+					})
+				} else {
+					cursor, err = coll.Find(ctx, filter, options.Find().SetProjection(projection))
+				}
+				var docs []bson.M
+				if err == nil {
+					err = cursor.All(ctx, &docs)
+				}
+				if tc.code != 0 {
+					var commandError mongo.CommandError
+					require.ErrorAs(t, err, &commandError, "aggregate=%t", aggregate)
+					require.Equal(t, tc.code, commandError.Code, "aggregate=%t", aggregate)
+					continue
+				}
+				require.NoError(t, err, "aggregate=%t", aggregate)
+				require.ElementsMatch(t, tc.want, docs)
+			}
+		})
+	}
+}

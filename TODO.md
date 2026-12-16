@@ -18,8 +18,8 @@ newest push, and the platforms each test image publishes from its registry.
   operators and the supported array, date extraction, arithmetic and conversion
   expressions.
   Constant string search and substring expressions fold before reading
-  documents. Verify folding and error timing for other string and numeric
-  expressions and additional accumulator merge and window edge cases. Verify
+  documents. Verify folding and error timing for remaining operators and
+  additional accumulator merge and window edge cases. Verify
   compound multikey sort behavior with collations and backend ordering.
   Extend Decimal128 fractional power rounding coverage around the near-one
   algorithm boundary and across the subnormal range. Verify Decimal128 behavior

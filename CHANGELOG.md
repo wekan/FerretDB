@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Defer operand evaluation in `$getField`, `$setField`, and `$unsetField`
+  until a document reaches the expression. Validate syntax on empty input
+  and skip `$setField` value evaluation when the input is null or missing.
+
 - Fold constant `$and`, `$or`, and `$not` expressions in projections and
   aggregation pipelines. Preserve syntax and constant child errors when a
   decisive operand removes document-dependent work. Treat Decimal128 zero as

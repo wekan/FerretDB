@@ -480,7 +480,7 @@ before any document matches.
 | `$firstN`                 | ✅     | Returns the first elements in input order, including nulls. Accepts positive integer counts, including Decimal128. Evaluates operands when a document reaches the expression. |
 | `$floor`                  | ✅     | Rounds down. Integer inputs retain their original value and BSON type. Supports Decimal128 and rounds to an integral value toward negative infinity. |
 | `$function`               | ✅     | Supported |
-| `$getField`               | ✅     | Supports computed field names and preserves missing results in projections and `$type`. |
+| `$getField`               | ✅     | Supports computed field names and preserves missing results in projections and `$type`. Validates syntax before reading documents and evaluates operands for each input document. |
 | `$gt`                     | ✅     | Supported |
 | `$gte`                    | ✅     | Supported |
 | `$hash`                   | ✅     | Hashes a UTF-8 string or BSON binary payload with `md5`, `sha256`, or `xxh64`. Returns binary subtype 0. Null or missing input returns null. |
@@ -545,7 +545,7 @@ before any document matches.
 | `$serializeEJSON`        | ✅     | Converts BSON values to Extended JSON wrappers. Defaults to relaxed mode, matching MongoDB 8.3.0. Set `relaxed: false` for canonical output. |
 | `$setDifference`          | ✅     | Supported |
 | `$setEquals`              | ✅     | Constant operands are validated before execution and the first constant set is reused. Missing and null operands raise errors when evaluated. |
-| `$setField`               | ✅     | Requires a constant field name. Missing values and `$$REMOVE` remove the key. |
+| `$setField`               | ✅     | Requires a constant field name. Missing values and `$$REMOVE` remove the key. A null or missing input returns null before evaluating the value expression. |
 | `$setIntersection`        | ✅     | Supported |
 | `$setIsSubset`            | ✅     | Validates and prepares a constant right-hand set before execution. Missing and null operands raise errors when evaluated. |
 | `$setUnion`               | ✅     | Deduplicates whole BSON values. Nested arrays are individual elements, including in the other set expressions. |
@@ -593,7 +593,7 @@ before any document matches.
 | `$tsIncrement`            | ✅     | Returns the unsigned increment as a BSON long. Null and missing return null. |
 | `$tsSecond`               | ✅     | Returns epoch seconds as a BSON long. Null and missing return null. |
 | `$type`                   | ✅     | Reports BSON Decimal128 as `decimal`. |
-| `$unsetField`             | ✅     | Removes an exact key specified by a constant field name. |
+| `$unsetField`             | ✅     | Removes an exact key specified by a constant field name. Input expressions are evaluated only for documents that reach the operator. |
 | `$week`                   | ✅     | Supported |
 | `$year`                   | ✅     | Supported |
 | `$zip`                    | ✅     | Validates options before reading documents. Supports expression defaults for padding shorter arrays. Option validation precedes operand optimization, and array input types are checked per document. |

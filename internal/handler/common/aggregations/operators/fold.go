@@ -124,7 +124,11 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 		if _, err := NewOperator(value); err != nil {
 			return nil, false, err
 		}
-	case "$setField", "$unsetField", "$zip", "$convert", "$sigmoid":
+	case "$getField", "$setField", "$unsetField":
+		// MongoDB parses these operands without optimizing them, so an
+		// unused value or an expression on an empty input cannot fail at runtime.
+		return value, false, validateUnfoldedExpression(value)
+	case "$zip", "$convert", "$sigmoid":
 		// Check option names and shapes before optimizing their expressions.
 		// A zip's operands are folded, but the zip itself runs per document.
 		if _, err := NewOperator(value); err != nil {
@@ -344,7 +348,7 @@ func foldLogicalOperands(name string, args []any) (any, bool, error) {
 	}
 	if pending.Len() == 0 || resolved == decisive {
 		for _, arg := range args {
-			if err := validateDiscardedExpression(arg); err != nil {
+			if err := validateUnfoldedExpression(arg); err != nil {
 				return nil, false, err
 			}
 		}
@@ -355,9 +359,9 @@ func foldLogicalOperands(name string, args []any) (any, bool, error) {
 	return must.NotFail(types.NewDocument(name, pending)), false, nil
 }
 
-// validateDiscardedExpression prevents folding from hiding syntax errors
-// before the stage that owns the expression parses it.
-func validateDiscardedExpression(expr any) error {
+// validateUnfoldedExpression checks syntax without evaluating operands.
+// It also preserves syntax errors in branches the optimizer removes.
+func validateUnfoldedExpression(expr any) error {
 	switch value := expr.(type) {
 	case *types.Document:
 		if IsOperator(value) {
@@ -373,13 +377,13 @@ func validateDiscardedExpression(expr any) error {
 			}
 		}
 		for _, key := range value.Keys() {
-			if err := validateDiscardedExpression(must.NotFail(value.Get(key))); err != nil {
+			if err := validateUnfoldedExpression(must.NotFail(value.Get(key))); err != nil {
 				return err
 			}
 		}
 	case *types.Array:
 		for i := 0; i < value.Len(); i++ {
-			if err := validateDiscardedExpression(must.NotFail(value.Get(i))); err != nil {
+			if err := validateUnfoldedExpression(must.NotFail(value.Get(i))); err != nil {
 				return err
 			}
 		}
