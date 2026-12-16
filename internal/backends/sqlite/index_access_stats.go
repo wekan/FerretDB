@@ -53,24 +53,31 @@ func sqlitePlanIndexes(ctx context.Context, db *fsql.DB, meta *metadata.Collecti
 		if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
 			return nil
 		}
-		_, usage, found := strings.Cut(detail, " USING ")
+		target, usage, found := strings.Cut(detail, " USING ")
 		if !found {
 			continue
 		}
 		usage, _ = strings.CutPrefix(usage, "COVERING ")
 		name, indexed := strings.CutPrefix(usage, "INDEX ")
-		if !indexed {
-			continue
-		}
 		for _, index := range meta.Settings.Indexes {
 			physical := meta.TableName + "_" + index.Name
-			if name == physical || strings.HasPrefix(name, physical+" (") {
-				if !seen[index.Name] {
-					seen[index.Name] = true
-					indexes = append(indexes, index.Name)
+			matched := indexed && (name == physical || strings.HasPrefix(name, physical+" ("))
+			if !matched && !index.Hidden && strings.HasPrefix(usage, "PRIMARY KEY (") {
+				if array, field, ok := metadata.MultikeyPath(index); ok {
+					table := metadata.MultikeyTableName(meta.TableName, array, field)
+					matched = target == "SEARCH "+table
 				}
-				break
 			}
+			if !matched {
+				continue
+			}
+			if !seen[index.Name] {
+				seen[index.Name] = true
+				indexes = append(indexes, index.Name)
+			}
+			// A side table may serve multiple indexes with the same leading
+			// key. Attribute each lookup to the first eligible catalog entry.
+			break
 		}
 	}
 	if rows.Err() != nil {

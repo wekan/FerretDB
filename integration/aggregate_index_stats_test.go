@@ -175,6 +175,58 @@ func TestAggregateIndexStats(t *testing.T) {
 		require.Equal(t, before[0].Accesses.Ops+1, after[0].Accesses.Ops)
 	}
 
+	if setup.IsSQLite(t) || setup.IsMongoDB(t) {
+		before, err := list()
+		require.NoError(t, err)
+		require.Len(t, before, 1)
+		want := before[0].Accesses.Ops
+		check := func(increment int64) {
+			t.Helper()
+			want += increment
+			after, err := list()
+			require.NoError(t, err)
+			require.Len(t, after, 1)
+			require.Equal(t, want, after[0].Accesses.Ops)
+		}
+
+		update := bson.M{"$set": bson.M{"padding": "updated"}}
+		result, err := collection.UpdateOne(ctx, bson.M{"value": "v500"}, update)
+		require.NoError(t, err)
+		require.EqualValues(t, 1, result.ModifiedCount)
+		check(1)
+		result, err = collection.UpdateOne(ctx, bson.M{"value": "missing"}, update)
+		require.NoError(t, err)
+		require.Zero(t, result.MatchedCount)
+		check(1)
+		require.NoError(t, collection.FindOneAndUpdate(ctx, bson.M{"value": "v501"}, update).Err())
+		check(1)
+		deleted, err := collection.DeleteOne(ctx, bson.M{"value": "v502"})
+		require.NoError(t, err)
+		require.EqualValues(t, 1, deleted.DeletedCount)
+		check(1)
+
+		_, err = collection.InsertOne(ctx, bson.M{"_id": 1000, "value": "inserted"})
+		require.NoError(t, err)
+		check(0)
+	}
+
+	if setup.IsSQLite(t) || setup.IsMongoDB(t) {
+		_, err := collection.Indexes().CreateOne(ctx, mongo.IndexModel{
+			Keys: bson.D{{Key: "items.value", Value: 1}}, Options: options.Index().SetName("items_index"),
+		})
+		require.NoError(t, err)
+		_, err = collection.InsertOne(ctx, bson.M{"items": bson.A{bson.M{"value": "match"}}})
+		require.NoError(t, err)
+		filter := bson.M{"items": bson.M{"$elemMatch": bson.M{"value": "match"}}}
+		require.NoError(t, collection.FindOne(ctx, filter).Err())
+		cur, err := collection.Aggregate(ctx, bson.A{source, bson.M{"$match": bson.M{"name": "items_index"}}})
+		require.NoError(t, err)
+		var records []stats
+		require.NoError(t, cur.All(ctx, &records))
+		require.Len(t, records, 1)
+		require.EqualValues(t, 1, records[0].Accesses.Ops)
+	}
+
 	_, err = collection.Indexes().DropOne(ctx, "value_index")
 	require.NoError(t, err)
 	result, err := list()

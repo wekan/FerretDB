@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Attribute SQLite multikey side-table lookups to the matching registered
+  index in `$indexStats` and execution statistics.
+
 - Exclude SQLite explain and TTL cleanup reads from `$indexStats` counters.
   Explain still reports the indexes used by its plan.
 

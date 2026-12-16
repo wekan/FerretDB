@@ -160,8 +160,9 @@ newest push, and the platforms each test image publishes from its registry.
   restrictions and index behavior against MongoDB.
 - **Index statistics parity:** track index use on remaining backends and
   align native SQL counter lifetimes and operation counts with MongoDB.
-  Verify SQLite write and index-modification accounting. SQLite excludes explain
-  and TTL cleanup reads from its counters. Unhinted whole-collection fast counts
+  Verify SQLite index-modification accounting and additional write shapes. Separate
+  internal multikey document fetches from logical `_id_` access counts. SQLite
+  excludes explain and TTL cleanup reads from its counters. Unhinted whole-collection fast counts
   leave index access counters unchanged, and hinted document counts increment them.
 - **Operation listing parity:** support idle transaction sessions, cross-user access through
   the `inprog` and `killop` privileges. Extend cancellation to long-running
