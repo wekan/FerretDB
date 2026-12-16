@@ -24,6 +24,7 @@ import (
 	"github.com/cockroachdb/apd/v3"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/stages"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
@@ -292,8 +293,8 @@ func parseExplainMergeKeys(value any) (map[string]struct{}, error) {
 	}
 	seen := make(map[string]struct{}, len(keys))
 	for _, key := range keys {
-		if key == "" {
-			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrEmptyFieldPath, "FieldPath cannot be constructed with empty string")
+		if code, message := aggregations.FieldPathError(key); code != 0 {
+			return nil, handlererrors.NewCommandErrorMsg(code, message)
 		}
 		if _, ok := seen[key]; ok {
 			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrMergeDuplicateKey, fmt.Sprintf("Found a duplicate field '%s'", key))

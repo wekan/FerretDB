@@ -511,7 +511,8 @@ documents, and inserts unmatched documents. For a different match key,
 create a unique index containing exactly the fields named in `on`. The
 order of fields in `on` can differ from the index key order. Dotted
 keys traverse embedded documents, including numeric field names.
-A path through an array fails as a missing join key.
+A path through an array fails as a missing join key. Aggregation and
+explain reject malformed paths before looking for a destination index.
 
 ```javascript
 db.summary.createIndex({ accountId: 1 }, { unique: true })

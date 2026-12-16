@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Validate malformed `$merge.on` field paths before checking destination
+  indexes in both aggregation and explain.
+
 - Resolve dotted `$merge` join keys through embedded documents. Reject
   paths that cross an array, even when a component looks like a position.
   Verify matching and insertion using a compound unique index with a

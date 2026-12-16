@@ -410,3 +410,32 @@ func TestAggregateMergeDottedKeyThroughArray(t *testing.T) {
 	require.NoError(t, cursor.Close(ctx))
 	require.NoError(t, target.FindOne(ctx, bson.D{{"_id", 1}}).Err())
 }
+
+func TestAggregateMergeMalformedPaths(t *testing.T) {
+	t.Parallel()
+	ctx, source := setup.Setup(t)
+	for _, tc := range []struct {
+		name, path string
+		code       int32
+	}{
+		{"empty", "", 40352},
+		{"trailingDot", "scope.", 40353},
+		{"emptyComponent", "scope..key", 15998},
+		{"dollarComponent", "scope.$key", 16410},
+		{"nullByte", "scope.k\x00ey", 16411},
+		{"tooDeep", strings.Repeat("x.", 200) + "key", 15},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			aggregate := bson.D{
+				{"aggregate", source.Name()},
+				{"pipeline", bson.A{bson.D{{"$merge", bson.D{{"into", "missing_target"}, {"on", tc.path}}}}}},
+				{"cursor", bson.D{}},
+			}
+			for _, command := range []bson.D{aggregate, {{"explain", aggregate}, {"verbosity", "queryPlanner"}}} {
+				var cmdErr mongo.CommandError
+				require.ErrorAs(t, source.Database().RunCommand(ctx, command).Err(), &cmdErr)
+				require.Equal(t, tc.code, cmdErr.Code)
+			}
+		})
+	}
+}
