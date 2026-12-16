@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Accept and report explicit `sparse: true` on `2d` indexes, including
+  compound indexes used by hinted `$geoNear` queries.
+
 - Validate compound geospatial keys in `createIndexes`. Require a single
   leading `2d` field and reject mixed special index types.
 

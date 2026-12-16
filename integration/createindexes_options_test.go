@@ -371,3 +371,29 @@ func TestCreateIndexesCompoundSpatialKeyTypes(t *testing.T) {
 		})
 	}
 }
+
+func TestCreateIndexesSparsePlanar(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertMany(ctx, []any{
+		bson.D{{"name", "located"}, {"point", bson.A{1, 0}}},
+		bson.D{{"name", "missing"}},
+		bson.D{{"name", "null"}, {"point", nil}},
+		bson.D{{"name", "empty"}, {"point", bson.A{}}},
+	})
+	require.NoError(t, err)
+	name, err := collection.Indexes().CreateOne(ctx, mongo.IndexModel{
+		Keys: bson.D{{"point", "2d"}, {"name", 1}}, Options: options.Index().SetSparse(true),
+	})
+	require.NoError(t, err)
+	require.Equal(t, true, listIndexByName(t, ctx, collection, name)["sparse"])
+
+	spec := bson.D{{"near", bson.A{0, 0}}, {"key", "point"}, {"distanceField", "distance"}}
+	cursor, err := collection.Aggregate(ctx, bson.A{bson.D{{"$geoNear", spec}}}, options.Aggregate().SetHint(name))
+	require.NoError(t, err)
+	var rows []bson.M
+	require.NoError(t, cursor.All(ctx, &rows))
+	require.Len(t, rows, 1)
+	require.Equal(t, "located", rows[0]["name"])
+	require.EqualValues(t, 1, rows[0]["distance"])
+}

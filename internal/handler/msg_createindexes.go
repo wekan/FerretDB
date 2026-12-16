@@ -136,14 +136,14 @@ func (h *Handler) MsgCreateIndexes(connCtx context.Context, msg *wire.OpMsg) (*w
 			case index.PartialFilterExpression != nil:
 				return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrCannotCreateIndex,
 					"Cannot mix partialFilterExpression and sparse options", command)
-			case slices.ContainsFunc(index.Key, func(key backends.IndexKeyPair) bool { return key.Sphere2D }):
-				// The 2dsphere index version determines geospatial membership.
+			case slices.ContainsFunc(index.Key, func(key backends.IndexKeyPair) bool { return key.Sphere2D || key.Plane2D }):
+				// Geospatial keys determine index membership independently of sparse.
 			case !backends.SupportsSparseIndexes(c):
 				// Preserve legacy index creation on backends without sparse keys.
 				index.Sparse = false
 			case index.Collation != nil || index.ExpireAfterSeconds != nil ||
 				slices.ContainsFunc(index.Key, func(key backends.IndexKeyPair) bool {
-					return key.Text || key.Plane2D
+					return key.Text
 				}):
 				return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrNotImplemented,
 					"Sparse indexes require ordinary B-tree keys without collation or expiration", command)
