@@ -20,7 +20,6 @@ import (
 	"fmt"
 
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
-	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
 	"github.com/FerretDB/FerretDB/internal/util/lazyerrors"
@@ -48,38 +47,33 @@ func newLet(args ...any) (Operator, error) {
 
 	spec, ok := args[0].(*types.Document)
 	if !ok {
-		return nil, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrFailedToParse,
-			fmt.Sprintf("$let only supports an object as its argument, but got %s", handlerparams.AliasFromType(args[0])),
-			"$let",
-		)
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrorCode(16874), "$let only supports an object as its argument")
+	}
+	for _, key := range spec.Keys() {
+		if key != "vars" && key != "in" {
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrorCode(16875), "Unrecognized parameter to $let: "+key)
+		}
 	}
 
 	varsVal, err := spec.Get("vars")
 	if err != nil {
-		return nil, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrFailedToParse,
-			"Missing 'vars' parameter to $let",
-			"$let",
-		)
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrorCode(16876), "Missing 'vars' parameter to $let")
+	}
+	in, err := spec.Get("in")
+	if err != nil {
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrorCode(16877), "Missing 'in' parameter to $let")
 	}
 
 	vars, ok := varsVal.(*types.Document)
 	if !ok {
-		return nil, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrFailedToParse,
-			fmt.Sprintf("invalid parameter: expected an object (vars), but found %s", handlerparams.AliasFromType(varsVal)),
-			"$let",
-		)
-	}
-
-	in, err := spec.Get("in")
-	if err != nil {
-		return nil, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrFailedToParse,
-			"Missing 'in' parameter to $let",
-			"$let",
-		)
+		array, isArray := varsVal.(*types.Array)
+		if !isArray {
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrorCode(10065), "invalid parameter: expected an object (vars)")
+		}
+		if array.Len() != 0 {
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrFailedToParse, VariableNameErrorMessage("0", true))
+		}
+		vars = types.MakeDocument(0)
 	}
 
 	return &letOp{vars: vars, in: in}, nil

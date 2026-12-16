@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Fold the body of an empty `$let` directly. Optimize nonempty binding
+  initializers before the body, while preserving their enclosing scope.
+- Match MongoDB's `$let` argument validation and error codes.
+
 - Match MongoDB's optimization and error timing for `$replaceOne` and
   `$replaceAll` by validating options before folding operands and checking
   their types when a document reaches the expression.

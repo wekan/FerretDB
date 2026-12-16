@@ -128,6 +128,32 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 		// MongoDB parses these operands without optimizing them, so an
 		// unused value or an expression on an empty input cannot fail at runtime.
 		return value, false, validateUnfoldedExpression(value)
+	case "$let":
+		op, err := NewOperator(value)
+		if err != nil {
+			return nil, false, err
+		}
+		binding := op.(*letOp)
+		if err := validateUnfoldedExpression(value); err != nil {
+			return nil, false, err
+		}
+		if binding.vars.Len() == 0 {
+			return foldConstantValue(binding.in)
+		}
+		vars := types.MakeDocument(binding.vars.Len())
+		for _, name := range binding.vars.Keys() {
+			folded, _, err := foldConstantValue(must.NotFail(binding.vars.Get(name)))
+			if err != nil {
+				return nil, false, err
+			}
+			vars.Set(name, folded)
+		}
+		body, _, err := foldConstantValue(binding.in)
+		if err != nil {
+			return nil, false, err
+		}
+		spec := must.NotFail(types.NewDocument("vars", vars, "in", body))
+		return must.NotFail(types.NewDocument(name, spec)), false, nil
 	case "$map", "$filter", "$reduce", "$zip":
 		if err := validateUnfoldedExpression(value); err != nil {
 			return nil, false, err

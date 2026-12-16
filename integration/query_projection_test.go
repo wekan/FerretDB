@@ -1273,6 +1273,72 @@ func TestQueryConstantProjectionErrors(t *testing.T) {
 	})
 }
 
+func TestLetExpressionOptimization(t *testing.T) {
+	t.Parallel()
+	ctx, coll := setup.Setup(t)
+	_, err := coll.InsertOne(ctx, bson.M{"_id": 1})
+	require.NoError(t, err)
+
+	let := func(vars, body any) bson.M {
+		return bson.M{"$let": bson.M{"vars": vars, "in": body}}
+	}
+	divide := func(denominator any) bson.M {
+		return bson.M{"$divide": bson.A{1, denominator}}
+	}
+	for _, tc := range []struct {
+		name       string
+		expression any
+		id         int
+		want       any
+		code       int32
+	}{
+		{"empty bindings propagate constant", divide(let(bson.D{}, 0)), 2, nil, 2},
+		{"empty binding array propagates constant", divide(let(bson.A{}, 0)), 2, nil, 2},
+		{"binding is not substituted during optimization", let(bson.M{"v": 0}, divide("$$v")), 2, nil, 0},
+		{"bound failure on matching document", let(bson.M{"v": 0}, divide("$$v")), 1, nil, 2},
+		{"binding before body", bson.M{"$let": bson.D{{"in", bson.M{"$toInt": "wrong"}}, {"vars", bson.M{"v": divide(0)}}}}, 2, nil, 2},
+		{"invalid body parsed before optimization", let(bson.M{"v": divide(0)}, bson.M{"$badOperator": 1}), 2, nil, 168},
+		{"nested initializer reads outer scope", let(bson.M{"v": 7}, let(bson.D{{"v", 11}, {"saved", "$$v"}}, bson.A{"$$v", "$$saved"})), 1, bson.A{int32(11), int32(7)}, 0},
+		{"sibling initializer is out of scope", let(bson.D{{"v", 7}, {"sibling", "$$v"}}, "$$sibling"), 2, nil, 17276},
+		{"non-object specification", bson.M{"$let": bson.A{}}, 2, nil, 16874},
+		{"unknown option", bson.M{"$let": bson.M{"vars": bson.M{"v": divide(0)}, "in": 1, "other": true}}, 2, nil, 16875},
+		{"missing bindings", bson.M{"$let": bson.M{"in": 1}}, 2, nil, 16876},
+		{"missing body before binding type", bson.M{"$let": bson.M{"vars": 1}}, 2, nil, 16877},
+		{"invalid binding type", let(1, 0), 2, nil, 10065},
+		{"invalid binding array name", let(bson.A{1}, 0), 2, nil, 9},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			filter := bson.M{"_id": tc.id}
+			project := bson.M{"result": tc.expression, "_id": false}
+			for _, aggregate := range []bool{false, true} {
+				var cursor *mongo.Cursor
+				var err error
+				if aggregate {
+					cursor, err = coll.Aggregate(ctx, bson.A{bson.M{"$match": filter}, bson.M{"$project": project}})
+				} else {
+					cursor, err = coll.Find(ctx, filter, options.Find().SetProjection(project))
+				}
+				var docs []bson.M
+				if err == nil {
+					err = cursor.All(ctx, &docs)
+				}
+				if tc.code != 0 {
+					var commandError mongo.CommandError
+					require.ErrorAs(t, err, &commandError, "aggregate=%t", aggregate)
+					require.Equal(t, tc.code, commandError.Code, "aggregate=%t", aggregate)
+					continue
+				}
+				require.NoError(t, err, "aggregate=%t", aggregate)
+				if tc.want == nil {
+					require.Empty(t, docs)
+				} else {
+					require.Equal(t, []bson.M{{"result": tc.want}}, docs)
+				}
+			}
+		})
+	}
+}
+
 func TestReplaceExpressionOptimization(t *testing.T) {
 	t.Parallel()
 	ctx, coll := setup.Setup(t)

@@ -213,7 +213,7 @@ func validateScopedProjection(operator string, spec *types.Document, scope []str
 	var names []string
 	switch operator {
 	case "$let":
-		bindings := must.NotFail(spec.Get("vars")).(*types.Document)
+		bindings, _ := must.NotFail(spec.Get("vars")).(*types.Document)
 		iter := bindings.Iterator()
 		defer iter.Close()
 		for {
