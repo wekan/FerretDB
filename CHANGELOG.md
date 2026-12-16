@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Support `$$USER_ROLES` for local connections without assigned roles in
+  find, aggregation and pipeline writes. Return an empty array consistent
+  with connection status. Reject references in command `let` initializers
+  and legacy count and distinct expressions with error 51144.
+
 - Preserve `$$SEARCH_META` across grouping, document replacement, counts
   and facets, including facets with zero hits. Reject references outside
   search scope before execution, even on empty collections. Keep lookup

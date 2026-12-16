@@ -156,7 +156,7 @@ func (h *Handler) explainCommand(connCtx context.Context, command string, params
 	}
 
 	if params.Count != nil || cmd.Command() == "distinct" {
-		if err := validateLegacyQueryTime(params.Filter); err != nil {
+		if err := validateLegacySystemVariables(params.Filter); err != nil {
 			return nil, err
 		}
 	}
@@ -483,9 +483,9 @@ func (h *Handler) explainCollectionlessAggregate(ctx context.Context, db backend
 	}
 	if first == "$documents" && params.Verbosity == "queryPlanner" {
 		source := params.StagesDocs[0].(*types.Document).DeepCopy()
-		if referencesCommandTime(source) {
+		if referencesSystemVariables(source) {
 			pipeline := []any{source}
-			if err := h.bindPipelineTime(pipeline); err != nil {
+			if err := h.bindPipelineSystemVariables(pipeline); err != nil {
 				return nil, err
 			}
 			source = pipeline[0].(*types.Document)
@@ -699,8 +699,8 @@ func (h *Handler) explainAggregatePipeline(ctx context.Context, db backends.Data
 	if stream || params.Verbosity == "queryPlanner" {
 		// Folding replaces stages. Keep the submitted pipeline for plan rendering.
 		pipeline := slices.Clone(params.StagesDocs)
-		if referencesCommandTime(params.Command) {
-			if err := h.bindPipelineTime(pipeline); err != nil {
+		if referencesSystemVariables(params.Command) {
+			if err := h.bindPipelineSystemVariables(pipeline); err != nil {
 				return err
 			}
 		}

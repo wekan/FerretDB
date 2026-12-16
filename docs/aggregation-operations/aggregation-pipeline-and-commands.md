@@ -143,6 +143,28 @@ value. A computed field assigned that result is omitted. `$ifNull` skips
 missing and null inputs, and its final replacement expression can return
 a missing value of its own.
 
+## Current user roles
+
+Local connections expose the [`$$USER_ROLES` system variable](https://www.mongodb.com/docs/manual/reference/aggregation-variables/)
+in aggregation expressions, computed find projections, `$expr` filters
+and pipeline updates, including `findAndModify`.
+
+```js
+db.sales.aggregate([
+  { $project: { roles: '$$USER_ROLES', names: '$$USER_ROLES.role' } }
+])
+```
+
+Both projected fields return `[]`. Local `createUser` and `updateUser`
+accept only empty MongoDB role lists. This matches the empty
+`authInfo.authenticatedUserRoles` array from `connectionStatus`.
+The variable does not describe SQL grants or enforce access control.
+Do not use it to authorize users or isolate tenants in local deployments.
+
+Command-level `let` initializers and legacy `count` and `distinct` expressions
+reject the variable with error 51144. Use `{ $literal: '$$USER_ROLES' }`
+to return the variable name as text.
+
 ## Timestamps in write commands
 
 Use `$$NOW` in `$expr` filters for `update`, `findAndModify`, and `delete`,

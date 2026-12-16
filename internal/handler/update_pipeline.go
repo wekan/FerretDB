@@ -33,8 +33,8 @@ func (h *Handler) writeCommandBindings(command, bindings *types.Document) (*type
 	if err != nil {
 		return nil, err
 	}
-	if referencesCommandTime(command) {
-		h.bindCommandTime(vars)
+	if referencesSystemVariables(command) {
+		h.bindSystemVariables(vars)
 	}
 	return vars, nil
 }

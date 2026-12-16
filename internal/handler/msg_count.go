@@ -49,7 +49,7 @@ func (h *Handler) MsgCount(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMs
 		return nil, err
 	}
 
-	if err := validateLegacyQueryTime(params.Filter); err != nil {
+	if err := validateLegacySystemVariables(params.Filter); err != nil {
 		return nil, err
 	}
 

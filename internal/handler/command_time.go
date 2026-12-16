@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/stages"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/must"
@@ -40,25 +41,26 @@ func (h *Handler) clusterTimestamp(now time.Time) types.Timestamp {
 	}
 }
 
-func (h *Handler) bindCommandTime(vars *types.Document) {
+func (h *Handler) bindSystemVariables(vars *types.Document) {
 	now := time.Now().UTC().Truncate(time.Millisecond)
 	vars.Set("NOW", now)
+	vars.Set("USER_ROLES", common.AuthenticatedUserRoles())
 	if stamp := h.clusterTimestamp(now); stamp != 0 {
 		vars.Set("CLUSTER_TIME", stamp)
 	}
 }
 
-func (h *Handler) bindPipelineTime(pipeline []any) error {
+func (h *Handler) bindPipelineSystemVariables(pipeline []any) error {
 	now := time.Now().UTC().Truncate(time.Millisecond)
 	return stages.BindPipelineTimes(pipeline, now, h.clusterTimestamp(now))
 }
 
-// referencesCommandTime detects potential $$NOW and $$CLUSTER_TIME references so that queries
+// referencesSystemVariables detects command-scoped system variables so that queries
 // without variables can keep using the ordinary filter and projection paths.
-func referencesCommandTime(value any) bool {
+func referencesSystemVariables(value any) bool {
 	switch value := value.(type) {
 	case string:
-		return value == "$$NOW" || strings.HasPrefix(value, "$$NOW.") ||
+		return value == "$$USER_ROLES" || strings.HasPrefix(value, "$$USER_ROLES.") || value == "$$NOW" || strings.HasPrefix(value, "$$NOW.") ||
 			value == "$$CLUSTER_TIME" || strings.HasPrefix(value, "$$CLUSTER_TIME.")
 	case *types.Document:
 		iter := value.Iterator()
@@ -68,13 +70,13 @@ func referencesCommandTime(value any) bool {
 			if err != nil {
 				return false
 			}
-			if referencesCommandTime(operand) {
+			if referencesSystemVariables(operand) {
 				return true
 			}
 		}
 	case *types.Array:
 		for i := 0; i < value.Len(); i++ {
-			if referencesCommandTime(must.NotFail(value.Get(i))) {
+			if referencesSystemVariables(must.NotFail(value.Get(i))) {
 				return true
 			}
 		}
@@ -82,10 +84,10 @@ func referencesCommandTime(value any) bool {
 	return false
 }
 
-// Legacy count and distinct do not install command times, even on a
+// Legacy count and distinct do not install these variables, even on a
 // replica set. Visit only expression slots so literal filters still work.
-func validateLegacyQueryTime(filter *types.Document) error {
-	if !referencesCommandTime(filter) {
+func validateLegacySystemVariables(filter *types.Document) error {
+	if !referencesSystemVariables(filter) {
 		return nil
 	}
 	return stages.ValidateLegacyQueryTime(filter)

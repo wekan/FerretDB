@@ -588,3 +588,68 @@ func TestSystemClusterTime(t *testing.T) {
 	require.ErrorAs(t, err, &cmdErr)
 	require.EqualValues(t, 51144, cmdErr.Code)
 }
+
+func TestSystemUserRoles(t *testing.T) {
+	t.Parallel()
+	ctx, coll := setup.Setup(t)
+	var status struct {
+		AuthInfo struct {
+			Roles bson.A `bson:"authenticatedUserRoles"`
+		} `bson:"authInfo"`
+	}
+	require.NoError(t, coll.Database().RunCommand(ctx, bson.D{{"connectionStatus", 1}}).Decode(&status))
+	if len(status.AuthInfo.Roles) > 0 {
+		t.Skip("Requires a connection without assigned roles")
+	}
+	const roles = "$$USER_ROLES"
+	_, err := coll.InsertMany(ctx, []any{bson.M{"_id": 1, "text": roles}, bson.M{"_id": 2, "text": roles}})
+	require.NoError(t, err)
+	filter := bson.M{"text": roles, "$expr": bson.M{"$eq": bson.A{bson.M{"$size": roles}, 0}}}
+	projection := bson.M{"_id": 0, "roles": roles, "names": roles + ".role", "literal": bson.M{"$literal": roles}}
+	check := func(t *testing.T, c *mongo.Cursor, err error) {
+		t.Helper()
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, c.All(ctx, &rows))
+		require.Len(t, rows, 2)
+		for _, row := range rows {
+			require.Equal(t, bson.M{"roles": bson.A{}, "names": bson.A{}, "literal": roles}, row)
+		}
+	}
+	t.Run("Find", func(t *testing.T) {
+		c, err := coll.Find(ctx, filter, options.Find().SetProjection(projection).SetBatchSize(1))
+		check(t, c, err)
+	})
+	t.Run("Aggregate", func(t *testing.T) {
+		c, err := coll.Aggregate(ctx, bson.A{bson.M{"$match": filter}, bson.M{"$facet": bson.M{"docs": bson.A{bson.M{"$project": projection}}}}, bson.M{"$unwind": "$docs"}, bson.M{"$replaceWith": "$docs"}}, options.Aggregate().SetBatchSize(1))
+		check(t, c, err)
+	})
+	unavailable := func(t *testing.T, err error) {
+		t.Helper()
+		var cmd mongo.CommandError
+		require.ErrorAs(t, err, &cmd)
+		require.EqualValues(t, 51144, cmd.Code)
+	}
+	t.Run("Let", func(t *testing.T) {
+		_, err := coll.Aggregate(ctx, bson.A{bson.M{"$project": bson.M{"roles": "$$bound"}}}, options.Aggregate().SetLet(bson.M{"bound": roles}))
+		unavailable(t, err)
+	})
+	t.Run("Write", func(t *testing.T) {
+		_, err := coll.UpdateMany(ctx, filter, bson.A{bson.M{"$set": bson.M{"roles": roles, "names": roles + ".role", "literal": bson.M{"$literal": roles}}}})
+		require.NoError(t, err)
+		c, err := coll.Find(ctx, bson.M{}, options.Find().SetProjection(bson.M{"_id": 0, "text": 0}))
+		check(t, c, err)
+		var row bson.M
+		err = coll.FindOneAndUpdate(ctx, filter, bson.A{bson.M{"$set": bson.M{"result": roles}}}, options.FindOneAndUpdate().SetReturnDocument(options.After)).Decode(&row)
+		require.NoError(t, err)
+		require.Equal(t, bson.A{}, row["result"])
+	})
+	t.Run("Count", func(t *testing.T) {
+		err := coll.Database().RunCommand(ctx, bson.D{{"count", coll.Name()}, {"query", filter}}).Err()
+		unavailable(t, err)
+	})
+	t.Run("Distinct", func(t *testing.T) {
+		_, err := coll.Distinct(ctx, "text", filter)
+		unavailable(t, err)
+	})
+}

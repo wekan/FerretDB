@@ -223,7 +223,7 @@ func replaceConstantReferences(expr any, variables, input *types.Document, defer
 					return nil, constantFieldReferenceError()
 				}
 				resolved = input
-			case name == "CLUSTER_TIME" || constant && name == "NOW":
+			case name == "CLUSTER_TIME" || constant && (name == "NOW" || name == "USER_ROLES"):
 				return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrorCode(51144), "Builtin variable '$$"+name+"' is not available")
 			default:
 				return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrGroupUndefinedVariable, "Use of undefined variable: "+name)

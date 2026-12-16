@@ -205,8 +205,8 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 		}
 	}
 	aggregationStages := must.NotFail(iterator.ConsumeValues(pipeline.Iterator()))
-	if referencesCommandTime(pipeline) {
-		if err := h.bindPipelineTime(aggregationStages); err != nil {
+	if referencesSystemVariables(pipeline) {
+		if err := h.bindPipelineSystemVariables(aggregationStages); err != nil {
 			return nil, err
 		}
 	}

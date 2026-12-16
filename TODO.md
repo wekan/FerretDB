@@ -53,10 +53,10 @@ newest push, and the platforms each test image publishes from its registry.
   Add locale-specific aggregation collation and verify collation-aware ranking for array selection and accumulators.
   Extend locale-specific comparisons to read and write commands and verify index eligibility.
   Implement locale-specific collection defaults and index comparison semantics.
-  Support `$$USER_ROLES`.
   Extend the single-member `$$CLUSTER_TIME` clock to durable replication
   positions when the backend exposes a shared deployment clock.
-  Role expressions depend on a role catalog and authenticated role lookup.
+  Implement the role catalog, authenticated role lookup and enforcement.
+  Populate `$$USER_ROLES` and connection status for nonempty role assignments.
 
 - **Find planning:** SQLite, native PostgreSQL, MySQL, and MariaDB honor names and ordered key
   patterns for ordinary visible B-tree indexes. They evaluate explicit bounds

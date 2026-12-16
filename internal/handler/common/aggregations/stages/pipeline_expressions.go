@@ -212,10 +212,13 @@ func BindPipelineNow(pipeline []any, now time.Time) error {
 	return BindPipelineTimes(pipeline, now, 0)
 }
 
-// BindPipelineTimes freezes command time variables in expression slots.
+// BindPipelineTimes freezes command times and the local role list in expression slots.
 // A zero timestamp denotes a standalone server.
 func BindPipelineTimes(pipeline []any, now time.Time, stamp types.Timestamp) error {
-	replacements := map[string]any{"$$NOW": must.NotFail(types.NewDocument("$literal", now))}
+	replacements := map[string]any{
+		"$$NOW":        must.NotFail(types.NewDocument("$literal", now)),
+		"$$USER_ROLES": must.NotFail(types.NewDocument("$literal", common.AuthenticatedUserRoles())),
+	}
 	if stamp != 0 {
 		replacements["$$CLUSTER_TIME"] = must.NotFail(types.NewDocument("$literal", stamp))
 	}
@@ -436,10 +439,15 @@ func replaceExpressionReferences(value any, replacements map[string]any, replace
 		if replaceDotted {
 			name, _, dotted := strings.Cut(value, ".")
 			_, ok := replacements[name]
-			if !ok && (name == "$$CLUSTER_TIME" || name == "$$NOW") {
+			if !ok && (name == "$$CLUSTER_TIME" || name == "$$NOW" || name == "$$USER_ROLES") {
 				return nil, handlererrors.NewCommandErrorMsg(51144, "Builtin variable '"+name+"' is not available")
 			}
 			if dotted && ok {
+				if name == "$$USER_ROLES" {
+					literal := replacements[name].(*types.Document)
+					roles := must.NotFail(literal.Get("$literal"))
+					return operators.BindLookupExpression(value, must.NotFail(types.NewDocument("USER_ROLES", roles)))
+				}
 				return "$$REMOVE", nil
 			}
 		}

@@ -298,12 +298,12 @@ func (h *Handler) parseFindParams(document *types.Document) (*common.FindParams,
 		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "$natural sort is not allowed with a $text query")
 	}
 
-	if params.Let != nil || referencesCommandTime(params.Filter) || referencesCommandTime(params.Projection) {
+	if params.Let != nil || referencesSystemVariables(params.Filter) || referencesSystemVariables(params.Projection) {
 		vars, err := operators.ConstantBindings(params.Let)
 		if err != nil {
 			return nil, err
 		}
-		h.bindCommandTime(vars)
+		h.bindSystemVariables(vars)
 		params.Filter, err = stages.BindQueryExpressions(params.Filter, vars)
 		if err != nil {
 			return nil, err
