@@ -237,7 +237,7 @@ func visitPlanarPair(value any, bounds backends.Plane2DOptions, visit func(float
 		return 13027, fmt.Errorf("point not in interval of [%g, %g]", bounds.Min, bounds.Max)
 	}
 	if spherical && (math.Abs(x) > 180 || math.Abs(y) > 90) {
-		return handlererrors.ErrBadValue, errors.New("longitude and latitude must be within [-180, 180] and [-90, 90]")
+		return 0, nil
 	}
 	if visit != nil {
 		visit(x, y, value)

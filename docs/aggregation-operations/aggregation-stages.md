@@ -190,6 +190,8 @@ Scalar locations and empty objects are also skipped. A `2d` index can
 accept objects containing named coordinate pairs, but `$geoNear` skips
 those objects. Store multiple locations in an array of coordinate pairs
 to rank them and return the nearest original pair in `includeLocs`.
+If custom `2d` bounds permit points outside valid longitude and latitude,
+spherical queries skip those points. Planar queries still use them.
 Geospatial index types cannot be mixed with one another or with text or
 hashed keys in the same index.
 Without a hint, a non-leading geospatial field requires an indexable

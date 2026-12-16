@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Skip points outside valid longitude and latitude in spherical
+  `$geoNear` queries on a `2d` index, including when a document also has
+  a valid point.
+
 - Skip named objects of coordinate pairs in `$geoNear` on a `2d` index.
   Return the nearest original pair from an array of coordinate pairs.
 

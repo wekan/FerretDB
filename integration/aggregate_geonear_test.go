@@ -1975,3 +1975,53 @@ func TestAggregateGeoNearNamedPlanarLocations(t *testing.T) {
 		require.InDelta(t, 2*unit, rows[1].Distance, 1e-8)
 	}
 }
+
+func TestAggregateGeoNearSphericalPlanarStoredBounds(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertMany(ctx, []any{
+		bson.D{{"_id", "valid"}, {"point", bson.A{1, 0}}},
+		bson.D{{"_id", "outside"}, {"point", bson.A{200, 0}}},
+		bson.D{{"_id", "mixed"}, {"point", bson.A{bson.A{0, 100}, bson.A{2, 0}}}},
+	})
+	require.NoError(t, err)
+	_, err = collection.Indexes().CreateOne(ctx, mongo.IndexModel{
+		Keys: bson.D{{"point", "2d"}}, Options: options.Index().SetMin(-300).SetMax(300),
+	})
+	require.NoError(t, err)
+	for _, test := range []struct {
+		name        string
+		spherical   bool
+		maxDistance float64
+		ids         []string
+	}{
+		{"planarShort", false, 0.1, nil},
+		{"planarWide", false, 400, []string{"valid", "mixed", "outside"}},
+		{"sphericalShort", true, 0.1, []string{"valid", "mixed"}},
+		{"sphericalWide", true, 400, []string{"valid", "mixed"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			spec := bson.D{{"near", bson.A{0, 0}}, {"distanceField", "distance"},
+				{"includeLocs", "location"}, {"spherical", test.spherical}, {"maxDistance", test.maxDistance}}
+			cursor, err := collection.Aggregate(ctx, bson.A{bson.D{{"$geoNear", spec}}})
+			require.NoError(t, err)
+			var rows []struct {
+				ID       string `bson:"_id"`
+				Distance float64
+				Location []int
+			}
+			require.NoError(t, cursor.All(ctx, &rows))
+			require.Len(t, rows, len(test.ids))
+			unit := 1.0
+			if test.spherical {
+				unit = math.Pi / 180
+			}
+			degrees := []int{1, 2, 200}
+			for i, row := range rows {
+				require.Equal(t, test.ids[i], row.ID)
+				require.InDelta(t, float64(degrees[i])*unit, row.Distance, 1e-8)
+				require.Equal(t, []int{degrees[i], 0}, row.Location)
+			}
+		})
+	}
+}
