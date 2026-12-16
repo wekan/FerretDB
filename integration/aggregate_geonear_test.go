@@ -798,6 +798,10 @@ func TestAggregateGeoNearPartialIndexDecimalBounds(t *testing.T) {
 		{"LooserDecimal", decimal("5.0"), 291},
 		{"JustBelowDecimal", decimal("5.099999999999999999999999999999999"), 291},
 		{"NaN", decimal("NaN"), 291},
+		{"PositiveDecimalInfinity", decimal("Infinity"), 0},
+		{"PositiveDoubleInfinity", math.Inf(1), 0},
+		{"NegativeDecimalInfinity", decimal("-Infinity"), 291},
+		{"NegativeDoubleInfinity", math.Inf(-1), 291},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			spec := bson.D{{"near", point}, {"distanceField", "distance"}, {"key", "location"},

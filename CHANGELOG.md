@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Recognize positive and negative infinity in partial-index range comparisons
+  for double and Decimal128 values.
+
 - Compare finite Decimal128 bounds in partial-index eligibility, including
   mixed numeric types, without converting decimal values to doubles.
 

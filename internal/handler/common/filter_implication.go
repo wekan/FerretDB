@@ -287,18 +287,18 @@ func filterTypeSet(value any) map[handlerparams.TypeCode]struct{} {
 }
 
 func compareFilterBounds(a, b any) (types.CompareResult, bool) {
-	finiteNumber := func(value any) bool {
+	orderedNumber := func(value any) bool {
 		switch number := value.(type) {
 		case int32, int64:
 			return true
 		case float64:
-			return !math.IsNaN(number) && !math.IsInf(number, 0)
+			return !math.IsNaN(number)
 		case types.Decimal128:
-			return !number.IsNaN() && number.IsInf() == 0
+			return !number.IsNaN()
 		}
 		return false
 	}
-	if finiteNumber(a) && finiteNumber(b) {
+	if orderedNumber(a) && orderedNumber(b) {
 		return types.CompareForAggregation(a, b), true
 	}
 	if reflect.TypeOf(a) == reflect.TypeOf(b) {
