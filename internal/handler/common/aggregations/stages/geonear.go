@@ -202,12 +202,8 @@ func parseGeoPoint(value any, stored bool) (point geoPoint, geoJSON bool, err er
 	if coordinates == nil || coordinates.Len() < 2 || (!geoJSON && !stored && coordinates.Len() != 2) {
 		return point, false, geoNearError("Location must contain a coordinate pair")
 	}
-	// GeoJSON permits altitude. A proximity query uses just longitude and latitude.
-	count := coordinates.Len()
-	if stored && !geoJSON {
-		count = 2
-	}
-	for i := 0; i < count; i++ {
+	// Only the first two ordinates participate in distance calculations.
+	for i := 0; i < 2; i++ {
 		value, _ := coordinates.Get(i)
 		number, ok := common.GeoNumber(value)
 		if !ok || math.IsNaN(number) || math.IsInf(number, 0) {

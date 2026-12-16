@@ -1277,3 +1277,40 @@ func TestAggregateGeoNearStoredLegacyExtras(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateGeoNearGeoJSONExtraOrdinates(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	point := func(x float64, extra any) bson.M {
+		return bson.M{"type": "Point", "coordinates": bson.A{x, float64(0), extra}}
+	}
+	_, err := collection.InsertOne(ctx, bson.D{{"_id", "altitude"}, {"location", point(1, float64(100))}})
+	require.NoError(t, err)
+	_, err = collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"location", "2dsphere"}}})
+	require.NoError(t, err)
+	_, err = collection.InsertOne(ctx, bson.D{{"_id", "tag"}, {"location", point(2, "tag")}})
+	require.NoError(t, err)
+	_, err = collection.InsertOne(ctx, bson.D{{"_id", "nonfinite"}, {"location", point(3, math.Inf(1))}})
+	require.NoError(t, err)
+
+	for _, extra := range []any{100, "origin tag", math.Inf(1)} {
+		spec := bson.D{{"near", point(0, extra)}, {"distanceField", "distance"}, {"includeLocs", "point"}}
+		cursor, err := collection.Aggregate(ctx, bson.A{bson.D{{"$geoNear", spec}}})
+		require.NoError(t, err, "origin ordinate %v", extra)
+		var rows []bson.M
+		require.NoError(t, cursor.All(ctx, &rows))
+		require.Len(t, rows, 3)
+		require.Equal(t, "altitude", rows[0]["_id"])
+		require.Equal(t, "tag", rows[1]["_id"])
+		require.Equal(t, "nonfinite", rows[2]["_id"])
+		for i, row := range rows {
+			require.InDelta(t, float64(i+1)*6_378_100*math.Pi/180, row["distance"], 1e-6)
+			require.Equal(t, row["location"], row["point"])
+		}
+	}
+
+	filter := bson.D{{"location", bson.D{{"$geoWithin", bson.D{{"$centerSphere", bson.A{bson.A{0, 0}, 4 * math.Pi / 180}}}}}}}
+	count, err := collection.CountDocuments(ctx, filter)
+	require.NoError(t, err)
+	require.EqualValues(t, 3, count)
+}

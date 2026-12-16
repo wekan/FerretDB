@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Ignore trailing GeoJSON point ordinates in `$geoNear` distance calculations,
+  while preserving the original coordinates in `includeLocs`.
+
 - Accept trailing values in stored legacy geospatial points while using only
   the first two coordinates for indexing and spatial queries.
 
