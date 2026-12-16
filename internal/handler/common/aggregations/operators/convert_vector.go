@@ -20,6 +20,7 @@ import (
 	"math"
 
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
+	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/must"
 	"github.com/FerretDB/FerretDB/internal/vector"
@@ -46,23 +47,18 @@ func decodeConversionVector(input types.Binary, order binary.ByteOrder) (*types.
 	return result, nil
 }
 
-// Check each BSON number in its original type before narrowing it.
+// Only BSON int32 and integral doubles can supply INT8 elements.
 func vectorInt8(value any) (int8, bool) {
-	switch n := value.(type) {
-	case int32:
-		if n >= math.MinInt8 && n <= math.MaxInt8 {
-			return int8(n), true
-		}
-	case float64:
-		if n != math.Trunc(n) {
-			return 0, false
-		}
-		if n < math.MinInt8 || n > math.MaxInt8 {
-			return 0, false
-		}
-		return int8(n), true
+	switch value.(type) {
+	case int32, float64:
+	default:
+		return 0, false
 	}
-	return 0, false
+	n, err := handlerparams.GetWholeNumberParam(value)
+	if err != nil || n < math.MinInt8 || n > math.MaxInt8 {
+		return 0, false
+	}
+	return int8(n), true
 }
 
 // vectorLayout checks element counts before computing the byte length including the header.

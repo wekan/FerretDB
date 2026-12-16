@@ -264,7 +264,10 @@ func TestVectorConversionLimits(t *testing.T) {
 			assert.Nil(t, got)
 		}
 	}
-	for _, n := range []float64{-129, 128, -0.5, math.NaN(), math.Inf(-1), math.Inf(1)} {
+	for _, n := range []float64{
+		-129, 128, -0.5, math.Nextafter(-128, -129), math.Nextafter(127, 128),
+		-0x1p63, 0x1p63, 0x1p64, math.NaN(), math.Inf(-1), math.Inf(1),
+	} {
 		floats, err := encode(int32(-1), n)
 		require.NoError(t, err)
 		assert.Equal(t, vector.Float32, floats[0])

@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Use checked integer conversion for INT8 vector elements and `$mod` field
+  values. Preserve truncation toward zero for fractional `$mod` inputs.
+  By @xet7. Thanks to xet7.
+
 - Preserve DBRef equality predicates when seeding an upsert or selecting
   an array element for a positional update. Seed literal singleton `$in`
   predicates as equalities.

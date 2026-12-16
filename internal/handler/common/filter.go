@@ -1821,21 +1821,12 @@ func filterFieldMod(fieldValue, exprValue any) (bool, error) {
 }
 
 func matchesModulo(value any, divisor, remainder int64) bool {
-	var field int64
-	switch value := value.(type) {
-	case float64:
-		if math.IsNaN(value) || value < math.MinInt64 || value >= 1<<63 {
-			return false
-		}
-		field = int64(value)
-	case int32:
-		field = int64(value)
-	case int64:
-		field = value
-	default:
-		return false
+	// $mod truncates fractional doubles toward zero before matching.
+	if v, ok := value.(float64); ok {
+		value = math.Trunc(v)
 	}
-	return field%divisor == remainder
+	field, err := handlerparams.GetWholeNumberParam(value)
+	return err == nil && field%divisor == remainder
 }
 
 // filterFieldExprExists handles {field: {$exists: value}} filter.
