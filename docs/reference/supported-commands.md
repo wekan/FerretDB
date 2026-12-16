@@ -833,10 +833,15 @@ Without an explicit sort, a document with `k: ["a", "c"]` sorts at
 `"c"`, its first in-range key. FerretDB applies BSON bounds and ordering
 after SQL candidate selection.
 
-Shared SQL storage can narrow candidates when both leading bounds
-belong to the same comparison group. Supported groups are numbers, dates,
-strings (including Symbols), ObjectIDs, Booleans and BSON timestamps.
-The same ordered keys help filter `$gt`, `$gte`, `$lt` and `$lte` queries.
+Shared SQL storage can narrow candidates for one-sided bounds, mixed
+BSON types and numeric array positions. For example, on the same ascending
+index, `min({ k: 10 }).max({ k: "b" })` includes numbers from 10 onward
+and strings before `"b"`. Omitting `max` leaves the upper end open.
+An explicit null endpoint is a BSON value. Missing fields generate null
+keys and empty terminal arrays generate undefined keys.
+
+The ordered keys for numbers, dates, strings (including Symbols), ObjectIDs,
+Booleans and BSON timestamps also help filter `$gt`, `$gte`, `$lt` and `$lte` queries.
 For array fields, different elements can satisfy separate filter conditions.
 A hinted index interval requires a single key in the interval.
 
@@ -847,8 +852,9 @@ BSON values. Rows written before the corresponding ordered keys were
 available remain eligible for that check.
 
 `explain` reports `IXSCAN` and the index name for this range lookup.
-One-sided bounds, mixed numeric and date bounds, and paths with numeric
-array positions fall back to BSON checks and can show a collection scan.
+Composite keys such as embedded documents share a bucket by BSON type.
+FerretDB checks their full values and any trailing compound index fields.
+An unbounded hint can still show a collection scan.
 The local suite exercises these plans on Turso and DuckDB.
 
 | Command                           | Argument / Option              | Property                  | Status | Comments                                                  |

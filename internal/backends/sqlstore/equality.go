@@ -135,6 +135,27 @@ func orderedRangeKey(value any) (key, coverage []byte) {
 	return raw[:], scalarRangeCoverageKey[:]
 }
 
+var (
+	bsonRangePrefix      = sha256.Sum256([]byte("ferretdb ordered bson v1"))
+	bsonRangeCoverageKey = sha256.Sum256([]byte("ferretdb range coverage: bson v1"))
+)
+
+// bsonRangeKey groups keys by BSON comparison rank before their scalar
+// payload. Composite values share a bucket and need exact residual checks.
+func bsonRangeKey(value any, unbounded byte) []byte {
+	var key [32]byte
+	copy(key[:15], bsonRangePrefix[:])
+	if value == nil {
+		key[15] = unbounded
+		return key[:]
+	}
+	key[15] = types.BSONTypeRank(value)
+	if ordered, _ := orderedRangeKey(value); ordered != nil {
+		copy(key[16:], ordered[16:])
+	}
+	return key[:]
+}
+
 type equalityIndex struct {
 	key        []byte
 	field      string
@@ -237,7 +258,7 @@ func (c *collection) putEqualityKeys(ctx context.Context, tx *sql.Tx, id int64, 
 			}
 			continue
 		}
-		for _, coverage := range [][]byte{equalityCoverageKey[:], allNumericEqualityCoverageKey[:], numericEqualityCoverageKey[:], dateEqualityCoverageKey[:], dateRangeCoverageKey[:], numericRangeCoverageKey[:], scalarRangeCoverageKey[:]} {
+		for _, coverage := range [][]byte{equalityCoverageKey[:], allNumericEqualityCoverageKey[:], numericEqualityCoverageKey[:], dateEqualityCoverageKey[:], dateRangeCoverageKey[:], numericRangeCoverageKey[:], scalarRangeCoverageKey[:], bsonRangeCoverageKey[:]} {
 			if _, err := tx.ExecContext(ctx, query, id, index.key, coverage, document); err != nil {
 				return err
 			}
@@ -247,21 +268,31 @@ func (c *collection) putEqualityKeys(ctx context.Context, tx *sql.Tx, id int64, 
 			return err
 		}
 		seen := map[string]bool{}
+		put := func(candidate []byte) error {
+			if candidate == nil || seen[string(candidate)] {
+				return nil
+			}
+			seen[string(candidate)] = true
+			_, err := tx.ExecContext(ctx, query, id, index.key, candidate, document)
+			return err
+		}
 		for _, value := range values {
 			key, err := equalityValueKey(value)
 			if err != nil {
 				return err
 			}
-			ordered, _ := orderedRangeKey(value)
-			for _, candidate := range [][]byte{key, ordered} {
-				if candidate == nil || seen[string(candidate)] {
-					continue
-				}
-				seen[string(candidate)] = true
-				if _, err := tx.ExecContext(ctx, query, id, index.key, candidate, document); err != nil {
-					return err
-				}
+			if err := put(key); err != nil {
+				return err
 			}
+			ordered, _ := orderedRangeKey(value)
+			if err := put(ordered); err != nil {
+				return err
+			}
+		}
+		if err := indexbounds.VisitFieldKeys(doc, index.field, func(value any) error {
+			return put(bsonRangeKey(value, 0))
+		}); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -599,8 +630,8 @@ func (c *collection) equalityCandidateSQLForIndex(query string, args []any, fiel
 // Include both endpoint buckets for compound suffixes and rounded numbers.
 // Rows without coverage from an older writer still need the BSON check.
 func (c *collection) hintedOrdinaryRange(query string, args []any, index backends.IndexInfo, bounds *indexbounds.Bounds) (string, []any, bool) {
-	field, low, high, ok := bounds.LeadingRange()
-	if !ok || index.Sparse || field != equalityField(index) || hasNumericPathComponent(field) {
+	field, low, high, ok := bounds.LeadingInterval()
+	if !ok || index.Sparse || field != equalityField(index) {
 		return query, args, false
 	}
 	if _, hashed := hashedEqualityIndex(nil, index); hashed {
@@ -608,8 +639,9 @@ func (c *collection) hintedOrdinaryRange(query string, args []any, index backend
 	}
 	lower, coverage := orderedRangeKey(low)
 	upper, _ := orderedRangeKey(high)
-	if lower == nil || upper == nil || !bytes.Equal(lower[:16], upper[:16]) {
-		return query, args, false
+	if lower == nil || upper == nil || !bytes.Equal(lower[:16], upper[:16]) || hasNumericPathComponent(field) {
+		lower, upper = bsonRangeKey(low, 0), bsonRangeKey(high, 255)
+		coverage = bsonRangeCoverageKey[:]
 	}
 	key := sha256.Sum256([]byte(index.Name))
 	p, n := c.dialect.bind, len(args)

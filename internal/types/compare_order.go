@@ -48,6 +48,13 @@ const (
 	maxKeyDataType
 )
 
+// BSONTypeRank returns the comparison group used by CompareForAggregation.
+// Shared SQL range keys persist these ranks. Changes to their numbering
+// require a new range prefix and coverage marker.
+func BSONTypeRank(value any) byte {
+	return byte(detectDataType(value))
+}
+
 // detectDataType returns a sequence for build-in type.
 //
 // It panics if the value is not a valid BSON type.

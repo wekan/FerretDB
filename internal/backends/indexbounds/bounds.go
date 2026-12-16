@@ -94,10 +94,22 @@ func HasSparseKey(doc *types.Document, paths [][]string) (bool, error) {
 // leading key when the request supplied both endpoints. A physical seek
 // using this interval still needs the exact residual bound check.
 func (b *Bounds) LeadingRange() (field string, lower, upper any, ok bool) {
-	if b == nil || b.min == nil || b.max == nil || b.keys[0].Hashed {
+	field, lower, upper, ok = b.LeadingInterval()
+	return field, lower, upper, ok && lower != nil && upper != nil
+}
+
+// LeadingInterval returns the ascending candidate interval. A nil endpoint
+// is unbounded, distinct from an explicit BSON null.
+func (b *Bounds) LeadingInterval() (field string, lower, upper any, ok bool) {
+	if b == nil || (b.min == nil && b.max == nil) || b.keys[0].Hashed {
 		return "", nil, nil, false
 	}
-	lower, upper = b.min[0], b.max[0]
+	if b.min != nil {
+		lower = b.min[0]
+	}
+	if b.max != nil {
+		upper = b.max[0]
+	}
 	if b.keys[0].Descending {
 		lower, upper = upper, lower
 	}
@@ -146,6 +158,19 @@ type indexPathValue struct {
 	remaining []string
 	expanded  bool
 	missing   bool
+}
+
+// VisitFieldKeys visits the BSON keys of one ordinary index field,
+// including null for missing paths and undefined for empty arrays.
+func VisitFieldKeys(doc *types.Document, field string, visit func(any) error) error {
+	paths := []indexPathValue{{value: doc, remaining: strings.Split(field, ".")}}
+	_, err := new(Bounds).walkKeys(paths, false, false, func(key []any) error {
+		if _, empty := key[0].(emptyArrayIndexKey); empty {
+			return visit(types.UndefinedType{})
+		}
+		return visit(key[0])
+	})
+	return err
 }
 
 // ValidateCompoundPaths checks every reachable key branch without retaining keys.

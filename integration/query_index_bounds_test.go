@@ -409,15 +409,9 @@ func TestFindIndexBoundsPhysicalRange(t *testing.T) {
 					} `bson:"executionStats"`
 				}
 				require.NoError(t, coll.Database().RunCommand(ctx, bson.D{{"explain", command}, {"verbosity", "executionStats"}}).Decode(&explain))
-				_, dateEnd := tc.end.(time.Time)
-				if tc.field != "num" || !dateEnd {
-					require.Equal(t, "IXSCAN", explain.Planner["stage"])
-					require.Equal(t, name, explain.Planner["indexName"])
-					require.Equal(t, []string{name}, explain.Stats.Indexes)
-				} else {
-					require.Equal(t, "COLLSCAN", explain.Planner["stage"])
-					require.Empty(t, explain.Stats.Indexes)
-				}
+				require.Equal(t, "IXSCAN", explain.Planner["stage"])
+				require.Equal(t, name, explain.Planner["indexName"])
+				require.Equal(t, []string{name}, explain.Stats.Indexes)
 			} else if setup.IsPostgreSQL(t) {
 				var explain struct {
 					Stats struct {
@@ -636,4 +630,60 @@ func TestUniqueIndexSymbolAndString(t *testing.T) {
 	require.NoError(t, err)
 	_, err = collection.InsertOne(ctx, bson.D{{"_id", 2}, {"value", "name"}})
 	require.True(t, mongo.IsDuplicateKeyError(err), "expected duplicate key, got %v", err)
+}
+
+func TestFindIndexBoundsMixed(t *testing.T) {
+	t.Parallel()
+	requireIndexBoundsBackend(t)
+	ctx, coll := setup.Setup(t)
+	_, err := coll.InsertMany(ctx, []any{
+		bson.M{"_id": 1, "v": bson.A{}}, bson.M{"_id": 2}, bson.M{"_id": 3, "v": nil},
+		bson.M{"_id": 4, "v": int64(10)}, bson.M{"_id": 5, "v": bson.A{-10, "b"}},
+		bson.M{"_id": 6, "v": bson.D{{"k", 1}}}, bson.M{"_id": 7, "v": true},
+		bson.M{"_id": 8, "v": time.UnixMilli(1)},
+	})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name      string
+		direction int
+		min, max  bson.D
+		ids       []int
+	}{
+		{"minimum", 1, bson.D{{"v", "b"}}, nil, []int{5, 6, 7, 8}},
+		{"maximum", 1, nil, bson.D{{"v", nil}}, []int{1}},
+		{"descendingMinimum", -1, bson.D{{"v", true}}, nil, []int{1, 2, 3, 4, 5, 6, 7}},
+		{"descendingMaximum", -1, nil, bson.D{{"v", 10}}, []int{5, 6, 7, 8}},
+		{"mixed", 1, bson.D{{"v", nil}}, bson.D{{"v", "b"}}, []int{2, 3, 4, 5}},
+		{"descendingMixed", -1, bson.D{{"v", true}}, bson.D{{"v", 10}}, []int{5, 6, 7}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			name, err := coll.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"v", tc.direction}}})
+			require.NoError(t, err)
+			cmd := bson.D{{"find", coll.Name()}, {"hint", name}, {"sort", bson.D{{"_id", 1}}}}
+			if tc.min != nil {
+				cmd = append(cmd, bson.E{"min", tc.min})
+			}
+			if tc.max != nil {
+				cmd = append(cmd, bson.E{"max", tc.max})
+			}
+			cursor, err := coll.Database().RunCommandCursor(ctx, cmd)
+			require.NoError(t, err)
+			var rows []struct {
+				ID int `bson:"_id"`
+			}
+			require.NoError(t, cursor.All(ctx, &rows))
+			var ids []int
+			for _, row := range rows {
+				ids = append(ids, row.ID)
+			}
+			require.Equal(t, tc.ids, ids)
+			if setup.IsSQLStore(t) {
+				var explain struct {
+					Planner bson.M `bson:"queryPlanner"`
+				}
+				require.NoError(t, coll.Database().RunCommand(ctx, bson.D{{"explain", cmd}}).Decode(&explain))
+				require.Equal(t, name, explain.Planner["indexName"])
+			}
+		})
+	}
 }

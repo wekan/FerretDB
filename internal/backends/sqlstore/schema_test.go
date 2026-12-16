@@ -196,6 +196,14 @@ func testSchema(t *testing.T, dialect Dialect, environment string) {
 		var candidates int
 		require.NoError(t, db.QueryRowContext(ctx, q, args...).Scan(&candidates))
 		require.Equal(t, 2, candidates)
+		// A one-sided seek uses the cross-type keys. The legacy row has
+		// no coverage marker and must remain eligible alongside the modern one.
+		index, bounds, err = coll.readIndex(ctx, "tenant_1", nil, min, nil, true)
+		require.NoError(t, err)
+		q, args, ok = coll.hintedOrdinaryRange("SELECT COUNT(*) FROM ferret_documents d WHERE d.collection_id = "+p(1), []any{id}, index, bounds)
+		require.True(t, ok)
+		require.NoError(t, db.QueryRowContext(ctx, q, args...).Scan(&candidates))
+		require.Equal(t, 2, candidates)
 		response, err := coll.Query(ctx, &backends.QueryParams{Filter: must.NotFail(types.NewDocument("tenant", must.NotFail(types.NewDocument("$gte", "shared", "$lt", "t"))))})
 		require.NoError(t, err)
 		docs, err := iterator.ConsumeValues(response.Iter)

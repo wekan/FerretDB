@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Narrow shared SQL index scans for one-sided bounds, mixed BSON types
+  and numeric array positions. Preserve descending order, explicit null
+  bounds and empty-array keys. Include older rows without ordered BSON
+  keys until they are rewritten.
+
 - Use ordered keys for string, Symbol, ObjectID, Boolean and BSON timestamp
   ranges in shared SQL filters and hinted reads. Check full strings after
   matching 16-byte prefixes and retain candidates from older catalogs.

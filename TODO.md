@@ -70,10 +70,8 @@ newest push, and the platforms each test image publishes from its registry.
   MySQL, and MariaDB can seek when both leading endpoints are strings,
   ObjectIDs, Booleans, dates, or timestamps of the same type. Shared plain
   string prefixes narrow the candidate range. Symbols share string bounds.
-  Extend ordinary shared SQL index range lookups to one-sided and
-  mixed-type bounds beyond the supported numeric, date, string, Symbol,
-  ObjectID, Boolean and timestamp intervals. Verify bounds and ordering on remote engines beyond
-  Turso and DuckDB.
+  Verify ordinary shared SQL index bounds and ordering on remote engines
+  beyond Turso and DuckDB. Narrow composite values within BSON type groups.
   Extend range seeks to other key types and backends. Extend numeric path validation, bounds, and
   hints to other backends and index types. SQLite supports ordinary sparse B-trees,
   including unique keys, explicit hints, and automatic selection for supported
