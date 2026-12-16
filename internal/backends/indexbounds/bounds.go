@@ -72,6 +72,20 @@ func New(keys []backends.IndexKeyPair, min, max *types.Document, ordered bool) (
 	return b, nil
 }
 
+// LeadingRange returns the ascending, inclusive candidate interval for the
+// leading key when the request supplied both endpoints. A physical seek
+// using this interval still needs the exact residual bound check.
+func (b *Bounds) LeadingRange() (field string, lower, upper any, ok bool) {
+	if b == nil || b.min == nil || b.max == nil {
+		return "", nil, nil, false
+	}
+	lower, upper = b.min[0], b.max[0]
+	if b.keys[0].Descending {
+		lower, upper = upper, lower
+	}
+	return b.keys[0].Field, lower, upper, true
+}
+
 type emptyArrayIndexKey struct{}
 
 func (b *Bounds) compare(key, bound []any) types.CompareResult {

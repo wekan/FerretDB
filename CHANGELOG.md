@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Use SQLite B-tree range seeks for bounded finds when both leading
+  endpoints are ObjectIDs, Booleans, dates, or timestamps of the same type.
+  Preserve exact BSON bounds and matches through arrays.
+
 - Return unbounded hinted finds in BSON index-key order on SQLite, MySQL,
   and MariaDB when no explicit sort is supplied.
 

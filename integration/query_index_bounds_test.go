@@ -16,9 +16,11 @@ package integration
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
 
@@ -274,4 +276,68 @@ func TestNumericIndexRejectsAmbiguousArrayField(t *testing.T) {
 	require.NoError(t, err)
 	_, err = coll.InsertOne(ctx, bson.M{"_id": 2, "items": ambiguous})
 	require.NoError(t, err)
+}
+
+func TestFindIndexBoundsPhysicalRange(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+		t.Skip("physical range seeks require SQLite or MongoDB")
+	}
+	ctx, coll := setup.Setup(t)
+	objectID := func(n byte) primitive.ObjectID { return primitive.ObjectID{11: n} }
+	negativeTime := func(milliseconds int64) time.Time { return time.UnixMilli(-milliseconds) }
+	ts := func(n uint32) primitive.Timestamp { return primitive.Timestamp{T: 10, I: n} }
+	_, err := coll.InsertMany(ctx, []any{
+		bson.M{"_id": 1, "a": objectID(2), "o": bson.M{"x": objectID(2)}, "b": false, "d": negativeTime(110), "e": negativeTime(110), "t": ts(1)},
+		bson.M{"_id": 2, "a": objectID(3), "o": bson.A{bson.M{"x": objectID(3)}}, "b": true, "d": negativeTime(120), "e": time.UnixMilli(1), "t": ts(2)},
+		bson.M{"_id": 3, "a": objectID(4), "o": bson.A{bson.M{"x": objectID(4)}}, "d": negativeTime(130), "e": time.UnixMilli(23), "t": ts(3)},
+		bson.M{"_id": 4, "a": objectID(2).Hex(), "b": bson.A{true, false}},
+		bson.M{"_id": 5, "a": bson.A{objectID(1), objectID(3)}, "o": bson.M{"x": bson.A{objectID(1), objectID(3)}}},
+	})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		field      string
+		direction  int
+		start, end any
+		ids        []int
+	}{
+		{"a", 1, objectID(2), objectID(4), []int{1, 2, 5}},
+		{"o.x", -1, objectID(4), objectID(2), []int{2, 3, 5}},
+		{"b", 1, false, true, []int{1, 4}},
+		{"d", 1, negativeTime(130), negativeTime(90), []int{1, 2, 3}},
+		{"e", 1, negativeTime(110), time.UnixMilli(10), []int{1, 2}},
+		{"t", 1, ts(1), ts(3), []int{1, 2}},
+	} {
+		t.Run(tc.field, func(t *testing.T) {
+			hint := bson.D{{Key: tc.field, Value: tc.direction}}
+			name, err := coll.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: hint})
+			require.NoError(t, err)
+			command := bson.D{
+				{Key: "find", Value: coll.Name()},
+				{Key: "hint", Value: name},
+				{Key: "min", Value: bson.M{tc.field: tc.start}},
+				{Key: "max", Value: bson.M{tc.field: tc.end}},
+				{Key: "sort", Value: bson.M{"_id": 1}},
+			}
+			cursor, err := coll.Database().RunCommandCursor(ctx, command)
+			require.NoError(t, err)
+			var rows []struct {
+				ID int `bson:"_id"`
+			}
+			require.NoError(t, cursor.All(ctx, &rows))
+			var ids []int
+			for _, row := range rows {
+				ids = append(ids, row.ID)
+			}
+			require.Equal(t, tc.ids, ids)
+			if setup.IsSQLite(t) {
+				var explain struct {
+					Planner bson.Raw `bson:"queryPlanner"`
+				}
+				require.NoError(t, coll.Database().RunCommand(ctx, bson.D{{Key: "explain", Value: command}}).Decode(&explain))
+				require.Contains(t, explain.Planner.String(), "SEARCH")
+				require.Contains(t, explain.Planner.String(), name)
+			}
+		})
+	}
 }
