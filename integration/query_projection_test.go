@@ -1480,7 +1480,11 @@ func TestLogicalExpressionConstantFolding(t *testing.T) {
 	require.NoError(t, err)
 	decimalNaN, err := primitive.ParseDecimal128("NaN")
 	require.NoError(t, err)
-	_, err = coll.InsertOne(ctx, bson.M{"_id": 1, "zero": 0, "text": "value", "decimalZero": decimalZero})
+	stamp := primitive.Timestamp{T: math.MaxUint32, I: math.MaxUint32}
+	dateEquals := func(input any, ms int64) bson.M {
+		return bson.M{"$eq": bson.A{bson.M{"$toDate": input}, primitive.DateTime(ms)}}
+	}
+	_, err = coll.InsertOne(ctx, bson.M{"_id": 1, "zero": 0, "text": "value", "decimalZero": decimalZero, "stamp": stamp, "millis": int32(1234), "overflow": float64(1 << 63)})
 	require.NoError(t, err)
 
 	perDocumentError := bson.M{"$divide": bson.A{1, "$zero"}}
@@ -1492,6 +1496,21 @@ func TestLogicalExpressionConstantFolding(t *testing.T) {
 		want       bool
 		code       int32
 	}{
+		{"DateConversionTimestamp", dateEquals("$stamp", 4294967295000), 1, true, 0},
+		{"DateConversionTimestampConstant", dateEquals(stamp, 4294967295000), 1, true, 0},
+		{"DateConversionTimestampEpoch", dateEquals(primitive.Timestamp{I: 17}, 0), 1, true, 0},
+		{"DateConversionInt", bson.M{"$toDate": int32(1234)}, 2, false, 241},
+		{"DateConversionIntField", bson.M{"$toDate": "$millis"}, 1, false, 241},
+		{"DateConversionLong", dateEquals(int64(1234), 1234), 1, true, 0},
+		{"DateConversionFraction", dateEquals(-1234.99, -1234), 1, true, 0},
+		{"DateConversionMinimum", dateEquals(float64(-1<<63), math.MinInt64), 1, true, 0},
+		{"DateConversionLargestDouble", dateEquals(math.Nextafter(1<<63, 0), math.MaxInt64-1023), 1, true, 0},
+		{"DateConversionNaN", bson.M{"$toDate": math.NaN()}, 2, false, 241},
+		{"DateConversionInfinity", bson.M{"$toDate": math.Inf(1)}, 2, false, 241},
+		{"DateConversionOverflow", bson.M{"$toDate": float64(1 << 63)}, 2, false, 241},
+		{"DateConversionUnderflow", bson.M{"$toDate": math.Nextafter(-1<<63, math.Inf(-1))}, 2, false, 241},
+		{"DateConversionFallback", bson.M{"$convert": bson.M{"to": "date", "input": "$overflow", "onError": true}}, 1, true, 0},
+		{"DateConversionGeneric", bson.M{"$eq": bson.A{bson.M{"$convert": bson.M{"to": "date", "input": "$stamp"}}, primitive.DateTime(4294967295000)}}, 1, true, 0},
 		{"ConversionIntOverflow", bson.M{"$toInt": int64(2147483648)}, 2, false, 241},
 		{"ConversionLongParse", bson.M{"$toLong": "$text"}, 1, false, 241},
 		{"ConversionDoubleParse", bson.M{"$toDouble": "wrong"}, 2, false, 241},

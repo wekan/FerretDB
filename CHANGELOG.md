@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Convert BSON timestamps to dates using their unsigned seconds component
+  in `$toDate` and `$convert`. Reject BSON int32 and out-of-range double
+  inputs with error 241 and honor `onError` for date conversion failures.
+
 - Report conversion failure code 241 for invalid numeric, date, and ObjectId
   strings and integer overflow. Preserve explicit `$convert.onError` fallbacks.
 

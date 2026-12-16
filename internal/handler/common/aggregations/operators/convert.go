@@ -137,6 +137,18 @@ func toIntValueConv(v any) (any, error) {
 	}
 }
 
+// doubleToInt64 checks the representable range before converting. The
+// largest int64 rounds up to 2^63 as a double, so the upper bound is open.
+func doubleToInt64(v float64, target string) (int64, error) {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0, convertError(fmt.Sprintf("Attempt to convert %v to %s", v, target))
+	}
+	if v >= 1<<63 || v < -1<<63 {
+		return 0, convertError(fmt.Sprintf("Conversion would overflow target type: %v", v))
+	}
+	return int64(v), nil
+}
+
 // toLongValueConv converts a BSON value to a 64-bit integer.
 func toLongValueConv(v any) (any, error) {
 	switch v := v.(type) {
@@ -147,16 +159,7 @@ func toLongValueConv(v any) (any, error) {
 	case int64:
 		return v, nil
 	case float64:
-		if math.IsNaN(v) || math.IsInf(v, 0) {
-			return nil, convertError(fmt.Sprintf("Attempt to convert %v to long", v))
-		}
-
-		t := math.Trunc(v)
-		if t >= math.MaxInt64 || t < math.MinInt64 {
-			return nil, convertError(fmt.Sprintf("Conversion would overflow target type: %v", v))
-		}
-
-		return int64(t), nil
+		return doubleToInt64(v, "long")
 	case bool:
 		if v {
 			return int64(1), nil
@@ -261,16 +264,17 @@ func toDateValueConv(v any) (any, error) {
 		return time.UnixMilli(n).UTC(), nil
 	case time.Time:
 		return v, nil
-	case int32:
-		return time.UnixMilli(int64(v)).UTC(), nil
+	case types.Timestamp:
+		return v.Time(), nil
 	case int64:
 		return time.UnixMilli(v).UTC(), nil
 	case float64:
-		if math.IsNaN(v) || math.IsInf(v, 0) {
-			return nil, convertError(fmt.Sprintf("Attempt to convert %v to date", v))
+		// Dates use the same signed millisecond limits and truncation as $toLong.
+		ms, err := doubleToInt64(v, "date")
+		if err != nil {
+			return nil, err
 		}
-
-		return time.UnixMilli(int64(math.Trunc(v))).UTC(), nil
+		return time.UnixMilli(ms).UTC(), nil
 	case types.ObjectID:
 		secs := int64(uint32(v[0])<<24 | uint32(v[1])<<16 | uint32(v[2])<<8 | uint32(v[3]))
 		return time.Unix(secs, 0).UTC(), nil
