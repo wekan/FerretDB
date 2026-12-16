@@ -901,7 +901,7 @@ func TestUpdateReplacementEquivalentNumericID(t *testing.T) {
 	ctx, collection := setup.Setup(t)
 	_, err := collection.InsertOne(ctx, bson.D{{"_id", int32(7)}, {"v", "before"}})
 	require.NoError(t, err)
-	_, err = collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"v", 1}}})
+	_, err = collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"v", 1}}, Options: options.Index().SetUnique(true).SetSparse(true)})
 	require.NoError(t, err)
 	filter := bson.D{{"_id", int32(7)}}
 	replacement := bson.D{{"_id", int64(7)}, {"v", "after"}}
@@ -914,6 +914,8 @@ func TestUpdateReplacementEquivalentNumericID(t *testing.T) {
 	require.Equal(t, "after", row.Lookup("v").StringValue())
 	require.ErrorIs(t, collection.FindOne(ctx, bson.D{{"v", "before"}}).Err(), mongo.ErrNoDocuments)
 	require.NoError(t, collection.FindOne(ctx, bson.D{{"v", "after"}}).Err())
+	_, err = collection.InsertOne(ctx, bson.D{{"_id", "reuse-old-key"}, {"v", "before"}})
+	require.NoError(t, err)
 
 	result, err = collection.UpdateOne(ctx, bson.D{{"_id", int64(7)}}, bson.D{{"$set", bson.D{{"v", "updated"}}}})
 	require.NoError(t, err)

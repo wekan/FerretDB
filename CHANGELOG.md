@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Verify numeric `_id` replacement and change-stream resumption on native
+  PostgreSQL 16. Cover reuse of the old unique sparse index key after
+  replacing a document's identifier with an equivalent BSON value.
+
 - Keep the original BSON identifier in replacement change stream document
   keys when the new document changes the type of a numerically equal `_id`.
 
