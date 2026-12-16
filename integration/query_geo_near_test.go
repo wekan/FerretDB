@@ -121,6 +121,32 @@ func TestFindGeoNear(t *testing.T) {
 		require.ErrorAs(t, err, &commandErr)
 		require.EqualValues(t, 291, commandErr.Code)
 	})
+	t.Run("partialIndex", func(t *testing.T) {
+		partial := collection.Database().Collection(collection.Name() + "_partial")
+		_, err := partial.InsertMany(ctx, []any{
+			bson.D{{"_id", "active"}, {"active", true}, {"point", bson.A{1, 0}}},
+			bson.D{{"_id", "inactive"}, {"active", false}, {"point", bson.A{0, 0}}},
+		})
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, partial.Drop(ctx)) })
+		active := bson.D{{"active", true}}
+		_, err = partial.Indexes().CreateOne(ctx, mongo.IndexModel{
+			Keys: bson.D{{"point", "2dsphere"}}, Options: options.Index().SetPartialFilterExpression(active),
+		})
+		require.NoError(t, err)
+
+		scoped := bson.D{{"$and", bson.A{query, active}}}
+		cursor, err := partial.Find(ctx, scoped, options.Find().SetProjection(bson.D{{"_id", 1}}))
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cursor.All(ctx, &rows))
+		require.Equal(t, []bson.M{{"_id": "active"}}, rows)
+
+		_, err = partial.Find(ctx, query)
+		var commandErr mongo.CommandError
+		require.ErrorAs(t, err, &commandErr)
+		require.EqualValues(t, 291, commandErr.Code)
+	})
 	t.Run("emptyCollection", func(t *testing.T) {
 		name := collection.Name() + "_empty"
 		db := collection.Database()
