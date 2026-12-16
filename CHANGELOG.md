@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Accept Decimal128 bounds and fractional numeric `bits` for `2d` indexes.
+  Truncate precision toward zero and match MongoDB error codes for
+  nonnumeric options, out-of-range precision, and reversed or equal bounds.
+
 - Accept and report explicit `sparse: true` on `2d` indexes, including
   compound indexes used by hinted `$geoNear` queries.
 

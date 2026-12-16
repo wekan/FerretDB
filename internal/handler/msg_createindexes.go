@@ -668,10 +668,15 @@ func processPlane2DOptions(command string, spec *types.Document, keys []backends
 	}
 	options = options.WithDefaults()
 	if value, err := spec.Get("bits"); err == nil {
-		bits, err := handlerparams.GetWholeNumberParam(value)
-		if err != nil || bits < 1 || bits > 32 {
-			return options, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue,
-				"2d index bits must be an integer from 1 to 32", command)
+		bits, ok := common.GeoNumber(value)
+		if !ok {
+			return options, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrTypeMismatch,
+				"2d index bits must be a number", command)
+		}
+		bits = math.Trunc(bits)
+		if !(bits >= 1 && bits <= 32) {
+			return options, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrInvalidOptions,
+				"2d index bits must be from 1 to 32", command)
 		}
 		options.Bits = int32(bits)
 	}
@@ -683,24 +688,19 @@ func processPlane2DOptions(command string, spec *types.Document, keys []backends
 		if err != nil {
 			continue
 		}
-		switch value := value.(type) {
-		case float64:
-			*bound.target = value
-		case int32:
-			*bound.target = float64(value)
-		case int64:
-			*bound.target = float64(value)
-		default:
+		number, ok := common.GeoNumber(value)
+		if !ok {
 			return options, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrTypeMismatch,
 				"2d index "+bound.key+" must be a number", command)
 		}
+		*bound.target = number
 		if math.IsInf(*bound.target, 0) || math.IsNaN(*bound.target) {
 			return options, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue,
 				"2d index "+bound.key+" must be finite", command)
 		}
 	}
 	if options.Min >= options.Max || math.IsInf(options.Max-options.Min, 0) {
-		return options, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue,
+		return options, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrInvalidOptions,
 			"2d index min must be less than max and define a finite range", command)
 	}
 	return options, nil

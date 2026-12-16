@@ -182,6 +182,8 @@ Hidden geospatial indexes also participate in implicit field selection. Set
 `key` explicitly when a hidden index would select a different field.
 A compound index contributes its first geospatial field to implicit selection.
 A compound `2d` index has exactly one `2d` field, which must come first.
+The `min` and `max` bounds accept Decimal128. The numeric `bits` option
+truncates toward zero and must then be between 1 and 32.
 It accepts `sparse: true`. Missing, null, and empty-array locations
 are excluded from a `$geoNear` scan, even if other indexed fields exist.
 Geospatial index types cannot be mixed with one another or with text or

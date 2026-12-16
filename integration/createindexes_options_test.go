@@ -397,3 +397,51 @@ func TestCreateIndexesSparsePlanar(t *testing.T) {
 	require.Equal(t, "located", rows[0]["name"])
 	require.EqualValues(t, 1, rows[0]["distance"])
 }
+
+func TestCreateIndexesPlanarOptionValues(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.D{{"fixture", true}})
+	require.NoError(t, err)
+	decimal, err := primitive.ParseDecimal128("16.5")
+	require.NoError(t, err)
+	for _, test := range []struct {
+		name  string
+		extra bson.D
+		code  int32
+	}{
+		{"bitsZero", bson.D{{"bits", 0}}, 72},
+		{"bitsNegative", bson.D{{"bits", -1}}, 72},
+		{"bitsLarge", bson.D{{"bits", 33}}, 72},
+		{"bitsFraction", bson.D{{"bits", 16.5}}, 0},
+		{"bitsDecimal", bson.D{{"bits", decimal}}, 0},
+		{"bitsString", bson.D{{"bits", "16"}}, 14},
+		{"bitsNull", bson.D{{"bits", nil}}, 14},
+		{"boundedDecimal", bson.D{{"max", decimal}}, 0},
+		{"boundedString", bson.D{{"max", "16"}}, 14},
+		{"equal", bson.D{{"min", 5}, {"max", 5}}, 72},
+		{"reverse", bson.D{{"min", 10}, {"max", -10}}, 72},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			spec := append(bson.D{{"name", test.name}, {"key", bson.D{{test.name, "2d"}}}}, test.extra...)
+			err := collection.Database().RunCommand(ctx, bson.D{{"createIndexes", collection.Name()}, {"indexes", bson.A{spec}}}).Err()
+			if test.code != 0 {
+				var commandErr mongo.CommandError
+				require.ErrorAs(t, err, &commandErr)
+				require.Equal(t, test.code, commandErr.Code)
+				return
+			}
+			require.NoError(t, err)
+			index := listIndexByName(t, ctx, collection, test.name)
+			if test.name == "boundedDecimal" {
+				require.EqualValues(t, 16.5, index["max"])
+				_, err = collection.InsertOne(ctx, bson.D{{test.name, bson.A{16.5, 0}}})
+				require.NoError(t, err)
+				_, err = collection.InsertOne(ctx, bson.D{{test.name, bson.A{17, 0}}})
+				require.Error(t, err)
+				return
+			}
+			require.EqualValues(t, 16, index["bits"])
+		})
+	}
+}
