@@ -16,7 +16,6 @@ package common
 
 import (
 	"context"
-	"strconv"
 
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
 	"github.com/FerretDB/FerretDB/internal/handler/commonpath"
@@ -58,14 +57,6 @@ func filterDottedNullComparison(ctx context.Context, doc *types.Document, path t
 		return false, false, nil
 	}
 
-	// Positional paths can take both an array slot and a document branch
-	// at the same component. Keep their existing query behavior here.
-	for _, component := range path.Slice()[1:] {
-		if _, err := strconv.Atoi(component); err == nil {
-			return false, false, nil
-		}
-	}
-
 	// A negated expression applies to the whole path. For example, two
 	// operators in $not can be satisfied by two different array branches.
 	if negated, err := nulls.Get("$not"); err == nil {
@@ -90,7 +81,9 @@ func filterDottedNullComparison(ctx context.Context, doc *types.Document, path t
 }
 
 func filterDottedNullBranches(doc *types.Document, path types.Path, nulls *types.Document) (bool, error) {
-	values, err := commonpath.FindValues(doc, path, &commonpath.FindValuesOpts{
+	values, positional, err := commonpath.FindValuesWithPositionalArrays(doc, path, &commonpath.FindValuesOpts{
+		FindArrayIndex:       true,
+		ArrayIndexMode:       commonpath.ArrayIndexAndDocuments,
 		FindArrayDocuments:   true,
 		IncludeMissingAsNull: true,
 	})
@@ -101,7 +94,38 @@ func filterDottedNullBranches(doc *types.Document, path types.Path, nulls *types
 	for i, value := range values {
 		docs[i] = must.NotFail(types.NewDocument(path.Suffix(), value))
 	}
+	if len(positional) != 0 {
+		// A terminal positional array does not contribute its members.
+		// Of the null-sensitive predicates only $in and $nin can compare
+		// it to a whole array candidate.
+		for _, operator := range []string{"$in", "$nin"} {
+			value, _ := nulls.Get(operator)
+			candidates, ok := value.(*types.Array)
+			if !ok || !containsPositionalArray(candidates, positional) {
+				continue
+			}
+			if operator == "$nin" {
+				return false, nil
+			}
+			nulls.Remove(operator)
+		}
+	}
 	return filterQuantified(docs, path.String(), path.Suffix(), nulls)
+}
+
+func containsPositionalArray(candidates *types.Array, positional []any) bool {
+	for i := 0; i < candidates.Len(); i++ {
+		value := must.NotFail(candidates.Get(i))
+		if _, ok := value.(*types.Array); !ok {
+			continue
+		}
+		for _, array := range positional {
+			if types.CompareForAggregation(array, value) == types.Equal {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func comparesDottedNull(operator string, operand any) bool {

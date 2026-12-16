@@ -408,3 +408,52 @@ func TestFindSparseIndexDottedNull(t *testing.T) {
 		})
 	}
 }
+
+func TestFindPositionalDottedNull(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+		t.Skip("positional null comparison coverage requires SQLite or MongoDB")
+	}
+	ctx, coll := setup.Setup(t)
+	_, err := coll.InsertMany(ctx, []any{
+		bson.M{"_id": 1},
+		bson.M{"_id": 2, "a": bson.A{}},
+		bson.M{"_id": 3, "a": bson.A{1}},
+		bson.M{"_id": 4, "a": bson.A{nil}},
+		bson.M{"_id": 5, "a": bson.A{bson.A{nil}}},
+		bson.M{"_id": 6, "a": bson.A{bson.M{"x": 1}}},
+		bson.M{"_id": 7, "a": bson.A{bson.M{"0": nil}}},
+		bson.M{"_id": 8, "a": bson.A{bson.A{bson.M{"x": nil}}}},
+		bson.M{"_id": 9, "a": bson.M{"0": bson.M{"x": 1}}},
+	})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name, field string
+		value       any
+		ids         []int32
+	}{
+		{"position", "a.0", nil, []int32{1, 4, 6, 7}},
+		{"position negated", "a.0", bson.M{"$not": bson.M{"$eq": nil}}, []int32{2, 3, 5, 8, 9}},
+		{"position in", "a.0", bson.M{"$in": bson.A{nil, bson.A{nil}}}, []int32{1, 4, 5, 6, 7}},
+		{"position nin", "a.0", bson.M{"$nin": bson.A{nil, bson.A{nil}}}, []int32{2, 3, 8, 9}},
+		{"position child", "a.0.x", bson.M{"$eq": nil}, []int32{1, 6, 7, 8}},
+		{"nested positions", "a.0.0", nil, []int32{1, 5, 6, 7, 8, 9}},
+		{"literal numeric spelling", "a.00", nil, []int32{1, 6, 7, 9}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			filter := bson.M{tc.field: tc.value}
+			cursor, err := coll.Find(ctx, filter, options.Find().SetSort(bson.M{"_id": 1}))
+			require.NoError(t, err)
+			var rows []struct {
+				ID int32 `bson:"_id"`
+			}
+			require.NoError(t, cursor.All(ctx, &rows))
+			var ids []int32
+			for _, row := range rows {
+				ids = append(ids, row.ID)
+			}
+			require.Equal(t, tc.ids, ids)
+		})
+	}
+}

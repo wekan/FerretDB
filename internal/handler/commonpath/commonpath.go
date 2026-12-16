@@ -74,6 +74,17 @@ type FindValuesOpts struct {
 //
 // It returns next values after iterating path elements.
 func FindValues(doc *types.Document, path types.Path, opts *FindValuesOpts) ([]any, error) {
+	values, positional, err := findValues(doc, path, opts, false)
+	return append(values, positional...), err
+}
+
+// FindValuesWithPositionalArrays returns arrays selected by a terminal
+// explicit slot separately so a query can compare them as whole values.
+func FindValuesWithPositionalArrays(doc *types.Document, path types.Path, opts *FindValuesOpts) ([]any, []any, error) {
+	return findValues(doc, path, opts, true)
+}
+
+func findValues(doc *types.Document, path types.Path, opts *FindValuesOpts, separatePositional bool) ([]any, []any, error) {
 	if opts == nil {
 		opts = new(FindValuesOpts)
 	}
@@ -109,12 +120,12 @@ func FindValues(doc *types.Document, path types.Path, opts *FindValuesOpts) ([]a
 						if index <= math.MaxInt && index < uint64(next.Len()) {
 							res, err := next.Get(int(index))
 							if err != nil {
-								return nil, lazyerrors.Error(err)
+								return nil, nil, lazyerrors.Error(err)
 							}
 							if opts.ArrayIndexMode == ArrayIndexAndDocuments {
 								switch res.(type) {
 								case *types.Array:
-									if leaf && opts.IncludeLeafArrayElements {
+									if leaf && (opts.IncludeLeafArrayElements || separatePositional) {
 										positionalArrays = append(positionalArrays, res)
 										break
 									}
@@ -139,7 +150,7 @@ func FindValues(doc *types.Document, path types.Path, opts *FindValuesOpts) ([]a
 				if opts.FindArrayDocuments {
 					res, err := lookupArrayDocuments(next, e, opts.IncludeMissingAsNull)
 					if err != nil {
-						return nil, lazyerrors.Error(err)
+						return nil, nil, lazyerrors.Error(err)
 					}
 
 					values = append(values, res...)
@@ -161,16 +172,15 @@ func FindValues(doc *types.Document, path types.Path, opts *FindValuesOpts) ([]a
 				for i := 0; i < array.Len(); i++ {
 					element, err := array.Get(i)
 					if err != nil {
-						return nil, lazyerrors.Error(err)
+						return nil, nil, lazyerrors.Error(err)
 					}
 					nextValues = append(nextValues, element)
 				}
 			}
 		}
-		nextValues = append(nextValues, positionalArrays...)
 	}
 
-	return nextValues, nil
+	return nextValues, positionalArrays, nil
 }
 
 // findArrayIndex returns the value by valid array index.

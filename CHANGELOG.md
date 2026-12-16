@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Match dotted null predicates through explicit and nested array positions.
+  Compare arrays selected by a terminal position as whole values for null-inclusive membership.
+
 - Evaluate field-level `$not` around non-positional dotted null comparisons
   across the whole path, including conjunctions spanning multiple array branches.
 

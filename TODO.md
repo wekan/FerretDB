@@ -59,9 +59,9 @@ newest push, and the platforms each test image publishes from its registry.
   including unique keys, explicit hints, and automatic selection for supported
   predicates that guarantee index membership, including eligible dotted paths.
   Extend automatic sparse selection to more predicates and support sparse B-trees
-  on other backends. Verify null-sensitive selectors with explicit array positions.
-  Non-positional dotted selectors, including nested negation, distinguish missing
-  document branches from empty intermediate arrays. Extend compound parallel-array validation beyond ordinary
+  on other backends. Dotted null comparisons, including explicit array positions
+  and nested negation, distinguish missing document branches from empty intermediate
+  arrays. Verify remaining positional query operators and mixed predicates. Extend compound parallel-array validation beyond ordinary
   SQLite, PostgreSQL, MySQL, MariaDB, and shared SQL indexes. Natural record order is verified on MySQL 8.4 and MariaDB
   12.3. Verify other MySQL-compatible engines and extend natural order to
   backends without record-order support.
