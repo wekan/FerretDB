@@ -79,8 +79,8 @@ type QueryParams struct {
 	// IndexHint is an optional index name or key pattern for capable backends.
 	IndexHint any
 	Min, Max  *types.Document
-	// OrderByIndexBounds requests index-key order for a bounded find without an explicit sort.
-	OrderByIndexBounds bool
+	// OrderByIndex requests BSON index-key order for a hinted find without an explicit sort.
+	OrderByIndex bool
 
 	// MatchCollectionUUID restricts the read to the specified incarnation of
 	// the named collection. Native change stream backends enforce it in SQL.

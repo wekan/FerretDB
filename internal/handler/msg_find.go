@@ -458,9 +458,11 @@ func (h *Handler) makeFindQueryParams(ctx context.Context, params *common.FindPa
 		qp.Min, qp.Max = params.Min, params.Max
 	}
 
+	qp.OrderByIndex = qp.IndexHint != nil && cInfo.IndexBounds && params.Sort.Len() == 0 && !params.Tailable
+
 	// Filters and computed projections can read fields their keys do not name.
 	projection, inclusion, projectionErr := common.ValidateProjection(params.Projection)
-	if !bounded && projectionErr == nil && inclusion && !common.ProjectionNeedsWholeDocument(projection) && !filterNeedsWholeDocument(params.Filter) {
+	if !bounded && !qp.OrderByIndex && projectionErr == nil && inclusion && !common.ProjectionNeedsWholeDocument(projection) && !filterNeedsWholeDocument(params.Filter) {
 		// ProjectDocument always reads _id first because MongoDB includes it by
 		// default and only then applies an explicit {_id: 0}. Keep it available in
 		// both cases; omitting it makes the projection iterator panic.
@@ -520,11 +522,9 @@ func (h *Handler) makeFindQueryParams(ctx context.Context, params *common.FindPa
 		// Sorting by $natural and hinting it both request a collection scan.
 		qp.Filter = nil
 		qp.Sort = must.NotFail(types.NewDocument("$natural", params.NaturalDirection))
-	case !h.DisablePushdown && params.Sort.Len() == 0 && cInfo.Capped():
+	case !h.DisablePushdown && !qp.OrderByIndex && params.Sort.Len() == 0 && cInfo.Capped():
 		qp.Sort = must.NotFail(types.NewDocument("$natural", int64(1)))
 	}
-
-	qp.OrderByIndexBounds = bounded && params.Sort.Len() == 0 && !params.Tailable
 
 	// The backend may apply the client's sort itself (backends.QueryResult.Ordered).
 	if !h.DisablePushdown && !params.PointLookupSort && params.Sort.Len() > 0 && qp.Sort.Len() == 0 && params.Sort.Keys()[0] != "$natural" {
@@ -536,7 +536,7 @@ func (h *Handler) makeFindQueryParams(ctx context.Context, params *common.FindPa
 	//  - `filter` is set, it must fetch all documents to filter them in memory;
 	//  - a non-natural `sort` is set and must run in memory;
 	//  - `skip` is non-zero value, skip pushdown is not supported yet.
-	if !bounded && !h.DisablePushdown && params.Filter.Len() == 0 && params.Sort.Len() == 0 && params.Skip == 0 {
+	if !bounded && !qp.OrderByIndex && !h.DisablePushdown && params.Filter.Len() == 0 && params.Sort.Len() == 0 && params.Skip == 0 {
 		qp.Limit = params.Limit
 	}
 

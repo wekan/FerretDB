@@ -128,7 +128,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 
 	iter := newQueryIterator(ctx, rows, params.OnlyRecordIDs)
 	iter.tx = tx
-	return &backends.QueryResult{Iter: query.bounds.Wrap(ctx, iter, params.OrderByIndexBounds), CollectionScanned: params.MeasureCollectionScan}, nil
+	return &backends.QueryResult{Iter: query.bounds.Wrap(ctx, iter, params.OrderByIndex), CollectionScanned: params.MeasureCollectionScan}, nil
 }
 
 type selectStatement struct {
@@ -160,7 +160,7 @@ func (c *collection) selectQuery(meta *metadata.Collection, params *backends.Que
 	var bounds *indexbounds.Bounds
 	if hint != nil {
 		q += " FORCE INDEX (" + metadata.QuoteIdent(hint.Index) + ")"
-		bounds, err = indexbounds.New(hint.BackendInfo().Key, params.Min, params.Max)
+		bounds, err = indexbounds.New(hint.BackendInfo().Key, params.Min, params.Max, params.OrderByIndex)
 		if err != nil {
 			return query, fallback, err
 		}

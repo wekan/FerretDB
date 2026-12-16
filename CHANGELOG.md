@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Return unbounded hinted finds in BSON index-key order on SQLite, MySQL,
+  and MariaDB when no explicit sort is supplied.
+
 - Support inclusive `find.min` and exclusive `find.max` with visible MySQL
   and MariaDB B-tree index hints, including compound and multikey bounds,
   BSON index order, and `explain`.

@@ -37,9 +37,10 @@ type Bounds struct {
 	min, max []any
 }
 
-// New validates the interval for the selected index. An empty interval specification returns nil.
-func New(keys []backends.IndexKeyPair, min, max *types.Document) (*Bounds, error) {
-	if min.Len() == 0 && max.Len() == 0 {
+// New validates the interval for the selected index. An empty interval
+// specification returns nil unless index-key ordering is requested.
+func New(keys []backends.IndexKeyPair, min, max *types.Document, ordered bool) (*Bounds, error) {
+	if !ordered && min.Len() == 0 && max.Len() == 0 {
 		return nil, nil
 	}
 	b := &Bounds{keys: keys}

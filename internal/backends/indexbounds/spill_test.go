@@ -38,7 +38,7 @@ func TestBoundedIndexOrderSpill(t *testing.T) {
 		doc.SetRecordID(int64(i + 1))
 	}
 	bounds, err := New([]backends.IndexKeyPair{{Field: "a", Descending: true}, {Field: "b"}},
-		nil, must.NotFail(types.NewDocument("a", int32(1), "b", types.Null)))
+		nil, must.NotFail(types.NewDocument("a", int32(1), "b", types.Null)), true)
 	require.NoError(t, err)
 	makeIterator := func(t *testing.T) *orderedBoundsIterator {
 		t.Helper()
@@ -87,7 +87,7 @@ func TestBoundedIndexOrderSpill(t *testing.T) {
 func TestBoundedIndexAmbiguousNumericField(t *testing.T) {
 	t.Parallel()
 	keys := []backends.IndexKeyPair{{Field: "items.0"}}
-	bounds, err := New(keys, nil, must.NotFail(types.NewDocument("items.0", "end")))
+	bounds, err := New(keys, nil, must.NotFail(types.NewDocument("items.0", "end")), true)
 	require.NoError(t, err)
 	existingField := must.NotFail(types.NewDocument("0", "ambiguous"))
 	doc := must.NotFail(types.NewDocument("items", must.NotFail(types.NewArray(int32(3), existingField))))

@@ -140,3 +140,55 @@ func TestFindIndexHint(t *testing.T) {
 		})
 	}
 }
+
+func TestFindIndexHintOrder(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsMySQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("BSON index scan ordering requires SQLite, MySQL, or MongoDB")
+	}
+	ctx, coll := setup.Setup(t)
+	_, err := coll.InsertMany(ctx, []any{
+		bson.M{"_id": 40, "a": 10},
+		bson.M{"_id": 10, "a": "2"},
+		bson.M{"_id": 20, "a": 2},
+		bson.M{"_id": 30, "a": bson.A{1, 21, 12}},
+		bson.M{"_id": 50},
+		bson.M{"_id": 60, "a": bson.A{}},
+	})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name        string
+		direction   int
+		skip, limit int64
+		sort        bson.D
+		ids         []int
+	}{
+		{name: "ascending", direction: 1, ids: []int{60, 50, 30, 20, 40, 10}},
+		{name: "descending", direction: -1, ids: []int{10, 30, 40, 20, 50, 60}},
+		{name: "skip and limit", direction: -1, skip: 1, limit: 2, ids: []int{30, 40}},
+		{name: "limit without skip", direction: -1, limit: 1, ids: []int{10}},
+		{name: "explicit sort", direction: -1, sort: bson.D{{Key: "_id", Value: 1}}, limit: 2, ids: []int{10, 20}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hint := bson.D{{Key: "a", Value: tc.direction}}
+			_, err := coll.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: hint})
+			require.NoError(t, err)
+			options := options.Find().SetHint(hint).SetProjection(bson.M{"_id": 1}).
+				SetBatchSize(1).SetSkip(tc.skip).SetLimit(tc.limit)
+			if tc.sort != nil {
+				options.SetSort(tc.sort)
+			}
+			cursor, err := coll.Find(ctx, bson.D{}, options)
+			require.NoError(t, err)
+			var rows []struct {
+				ID int `bson:"_id"`
+			}
+			require.NoError(t, cursor.All(ctx, &rows))
+			var ids []int
+			for _, row := range rows {
+				ids = append(ids, row.ID)
+			}
+			require.Equal(t, tc.ids, ids)
+		})
+	}
+}

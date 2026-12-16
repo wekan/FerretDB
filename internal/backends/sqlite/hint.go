@@ -27,7 +27,7 @@ import (
 
 // resolveIndexHint looks up a MongoDB hint in the same catalog used for the query.
 // SQLite index names are derived from that catalog rather than the client input.
-func resolveIndexHint(collection *metadata.Collection, hint any, min, max *types.Document) (string, *indexbounds.Bounds, error) {
+func resolveIndexHint(collection *metadata.Collection, hint any, min, max *types.Document, ordered bool) (string, *indexbounds.Bounds, error) {
 	if hint == nil {
 		if min.Len() != 0 || max.Len() != 0 {
 			return "", nil, backends.ErrIndexBoundsHintRequired
@@ -60,7 +60,7 @@ func resolveIndexHint(collection *metadata.Collection, hint any, min, max *types
 	for _, key := range match.Key {
 		keys = append(keys, backends.IndexKeyPair{Field: key.Field, Descending: key.Descending})
 	}
-	bounds, err := indexbounds.New(keys, min, max)
+	bounds, err := indexbounds.New(keys, min, max, ordered)
 	if err != nil {
 		return "", nil, err
 	}

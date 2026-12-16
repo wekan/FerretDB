@@ -78,7 +78,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 
 	distinctPushdown := params.DistinctField != "" && len(params.DecodeFields) != 0 &&
 		!params.OnlyRecordIDs && !meta.HasRecordIDs()
-	index, bounds, err := resolveIndexHint(meta, params.IndexHint, params.Min, params.Max)
+	index, bounds, err := resolveIndexHint(meta, params.IndexHint, params.Min, params.Max, params.OrderByIndex)
 	if err != nil {
 		return nil, err
 	}
@@ -254,7 +254,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 		}}
 	}
 
-	result = bounds.Wrap(ctx, result, params.OrderByIndexBounds)
+	result = bounds.Wrap(ctx, result, params.OrderByIndex)
 	res := &backends.QueryResult{Iter: result, CollectionScanned: params.MeasureCollectionScan}
 	if meta.TimeSeries() {
 		res.TimeSeries = &meta.Settings.TimeSeries
@@ -566,7 +566,7 @@ func (c *collection) Explain(ctx context.Context, params *backends.ExplainParams
 	var mkCond, mkIndex string
 	var mkArgs []any
 	var mkOK bool
-	index, _, err := resolveIndexHint(meta, params.IndexHint, params.Min, params.Max)
+	index, _, err := resolveIndexHint(meta, params.IndexHint, params.Min, params.Max, false)
 	if err != nil {
 		return nil, err
 	}

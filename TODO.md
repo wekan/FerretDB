@@ -49,10 +49,9 @@ newest push, and the platforms each test image publishes from its registry.
 
 - **Find planning:** SQLite, MySQL, and MariaDB honor names and ordered key
   patterns for ordinary visible B-tree indexes. They evaluate explicit bounds
-  using BSON key comparisons and order ordinary bounded cursors by their first
+  using BSON key comparisons and order ordinary hinted cursors by their first
   matching key when no sort is supplied. Large sorts spill to disk. Add
-  physical range seeks and complete BSON ordering for MySQL and MariaDB hints
-  without bounds or a sort. Extend numeric path validation, bounds, and hints
+  physical range seeks and extend numeric path validation, bounds, and hints
   to other backends and index types, including sparse B-trees once the sparse
   option is stored. Natural record order is verified on MySQL 8.4 and MariaDB
   12.3. Verify other MySQL-compatible engines and extend natural order to
