@@ -2,6 +2,11 @@
 
 <!-- markdownlint-disable MD024 MD034 -->
 
+## Upcoming FerretDB release
+
+- Seed upserts from single-branch `$or` filters and nested same-path
+  disjunctions that reduce to one literal equality.
+
 ## [v1.134.0](https://github.com/wekan/FerretDB/releases/tag/v1.134.0) (2026-12-16)
 
 - Seed upserts from `$in` lists whose repeated literals all compare equal,

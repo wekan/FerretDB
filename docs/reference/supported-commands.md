@@ -157,7 +157,9 @@ and an optional string `$db` on writes. A direct predicate such as
 `{ owner: { $ref: "users", $id: 42 } }` matches the entire embedded document. Such predicates can select elements
 for positional updates and supply values to upserts. An `$in` list
 whose members all compare equal to the same literal supplies an equality
-value to an upsert. BSON document field order matters. An entry that starts with a query
+value to an upsert. A single-branch `$or` supplies its branch's equalities,
+and a same-path disjunction supplies a value when all alternatives reduce
+to one literal equality. BSON document field order matters. An entry that starts with a query
 operator produces a parse error.
 
 ### Element matching on dotted paths

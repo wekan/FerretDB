@@ -198,7 +198,7 @@ func positionalPredicates(filter *types.Document) []positionalPredicate {
 						candidates = append(candidates, positionalPredicates(child)...)
 					}
 				}
-			} else if field, values, ok := positionalOrEqualities(clauses); ok {
+			} else if field, values, ok := samePathOrEqualities(clauses); ok {
 				synthetic := must.NotFail(types.NewDocument(field, must.NotFail(types.NewDocument("$in", values))))
 				candidates = append(candidates, positionalPredicates(synthetic)...)
 			}
@@ -242,37 +242,53 @@ func parsePositionalIndex(segment string) bool {
 	return true
 }
 
-// An OR of equalities on the same path can supply a position through the
-// equivalent IN predicate. Other disjunctions do not supply a match key.
-func positionalOrEqualities(clauses *types.Array) (string, *types.Array, bool) {
+// samePathOrEqualities reduces nested same-path disjunctions of literal
+// equalities to the operands of an equivalent $in predicate.
+func samePathOrEqualities(clauses *types.Array) (string, *types.Array, bool) {
 	values := types.MakeArray(clauses.Len())
 	var field string
-	for i := 0; i < clauses.Len(); i++ {
-		doc, ok := must.NotFail(clauses.Get(i)).(*types.Document)
-		if !ok || doc.Len() != 1 {
-			return "", nil, false
-		}
-		key := doc.Keys()[0]
-		if strings.HasPrefix(key, "$") || i > 0 && key != field {
-			return "", nil, false
-		}
-		value := must.NotFail(doc.Get(key))
-		if expr, ok := value.(*types.Document); ok && isFieldQueryExpression(expr) {
-			var err error
-			if expr.Len() != 1 {
-				return "", nil, false
+	var appendClauses func(*types.Array) bool
+	appendClauses = func(clauses *types.Array) bool {
+		for i := range clauses.Len() {
+			doc, ok := must.NotFail(clauses.Get(i)).(*types.Document)
+			if !ok || doc.Len() != 1 {
+				return false
 			}
-			value, err = expr.Get("$eq")
-			if err != nil {
-				return "", nil, false
+			key := doc.Command()
+			value := must.NotFail(doc.Get(key))
+			if key == "$or" {
+				nested, ok := value.(*types.Array)
+				if !ok || nested.Len() == 0 || !appendClauses(nested) {
+					return false
+				}
+				continue
 			}
-		} else if _, regex := value.(types.Regex); regex {
-			return "", nil, false
+			if strings.HasPrefix(key, "$") || values.Len() > 0 && key != field {
+				return false
+			}
+			if expr, ok := value.(*types.Document); ok && isFieldQueryExpression(expr) {
+				if expr.Len() != 1 {
+					return false
+				}
+				var err error
+				value, err = expr.Get("$eq")
+				if err != nil {
+					return false
+				}
+			}
+			if _, regex := value.(types.Regex); regex {
+				return false
+			}
+			field = key
+			values.Append(value)
 		}
-		field = key
-		values.Append(value)
+		return true
 	}
-	return field, values, values.Len() != 0
+
+	if !appendClauses(clauses) || values.Len() == 0 {
+		return "", nil, false
+	}
+	return field, values, true
 }
 
 // matchingPositionalIndex locates the array index supplied by the query.

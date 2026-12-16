@@ -249,22 +249,32 @@ func wholeValueUpdatePaths(update *types.Document) []string {
 
 // processFilterEqualityCondition seeds an upsert with unconditional equality
 // predicates. Conjunctions preserve their children's equality requirements;
-// disjunctions and negations do not supply a definite value.
+// same-path disjunctions can reduce to one equality.
 func processFilterEqualityCondition(command string, doc, filter *types.Document) error {
 	var paths []types.Path
 	var copyEqualities func(*types.Document) error
 	copyEqualities = func(predicate *types.Document) error {
 		for _, key := range predicate.Keys() {
 			value := must.NotFail(predicate.Get(key))
-			if key == "$and" {
+			if key == "$and" || key == "$or" {
 				clauses, ok := value.(*types.Array)
 				if !ok {
-					return NewUpdateError(handlererrors.ErrBadValue, "$and must be an array of objects", command)
+					return NewUpdateError(handlererrors.ErrBadValue, key+" must be an array of objects", command)
 				}
-				for i := 0; i < clauses.Len(); i++ {
+				if key == "$or" && clauses.Len() > 1 {
+					field, values, ok := samePathOrEqualities(clauses)
+					if ok {
+						membership := must.NotFail(types.NewDocument("$in", values))
+						if err := copyEqualities(must.NotFail(types.NewDocument(field, membership))); err != nil {
+							return err
+						}
+					}
+					continue
+				}
+				for i := range clauses.Len() {
 					clause, ok := must.NotFail(clauses.Get(i)).(*types.Document)
 					if !ok {
-						return NewUpdateError(handlererrors.ErrBadValue, "$and must be an array of objects", command)
+						return NewUpdateError(handlererrors.ErrBadValue, key+" must be an array of objects", command)
 					}
 					if err := copyEqualities(clause); err != nil {
 						return err
