@@ -26,7 +26,6 @@ import (
 
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
-	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -280,11 +279,20 @@ func processFilterEqualityCondition(command string, doc, filter *types.Document)
 			case types.Regex:
 				continue
 			case *types.Document:
-				if operators.IsOperator(expression) {
+				if isFieldQueryExpression(expression) {
 					var err error
 					value, err = expression.Get("$eq")
 					if err != nil {
-						continue
+						// A singleton membership test with a literal is an equality.
+						operand, _ := expression.Get("$in")
+						values, ok := operand.(*types.Array)
+						if !ok || values.Len() != 1 {
+							continue
+						}
+						value = must.NotFail(values.Get(0))
+						if _, regex := value.(types.Regex); regex {
+							continue
+						}
 					}
 				}
 			}

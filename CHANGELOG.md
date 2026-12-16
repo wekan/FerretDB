@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Preserve DBRef equality predicates when seeding an upsert or selecting
+  an array element for a positional update. Seed literal singleton `$in`
+  predicates as equalities.
+
 - Match DBRef documents by direct equality in find queries and aggregation
   filters, including array members and dotted paths.
 

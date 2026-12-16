@@ -656,3 +656,75 @@ func TestUpdateFieldErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestUpdateUpsertDBRefEquality(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	ref := bson.D{{"$ref", "users"}, {"$id", 42}, {"$db", "example"}}
+	modifier := bson.D{{"$set", bson.D{{"active", true}}}}
+	for _, tc := range []struct {
+		name      string
+		predicate any
+		update    any
+	}{
+		{"Modifier", ref, modifier},
+		{"Pipeline", ref, mongo.Pipeline{modifier}},
+		{"ExplicitEquality", bson.D{{"$eq", ref}}, modifier},
+		{"SingletonMembership", bson.D{{"$in", bson.A{ref}}}, modifier},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			filter := bson.D{{"$and", bson.A{
+				bson.D{{"_id", tc.name}},
+				bson.D{{"meta.owner", tc.predicate}},
+			}}}
+			result, err := collection.UpdateOne(ctx, filter, tc.update, options.Update().SetUpsert(true))
+			require.NoError(t, err)
+			require.EqualValues(t, 1, result.UpsertedCount)
+			require.NoError(t, collection.FindOne(ctx, filter).Err())
+		})
+	}
+
+	t.Run("FindAndModify", func(t *testing.T) {
+		filter := bson.D{{"_id", "modify"}, {"owner", ref}}
+		var row struct {
+			Owner bson.D `bson:"owner"`
+		}
+		err := collection.FindOneAndUpdate(ctx, filter, modifier,
+			options.FindOneAndUpdate().SetUpsert(true).SetReturnDocument(options.After)).Decode(&row)
+		require.NoError(t, err)
+		require.Equal(t, bson.D{{"$ref", "users"}, {"$id", int32(42)}, {"$db", "example"}}, row.Owner)
+	})
+
+	t.Run("MembershipDoesNotSeed", func(t *testing.T) {
+		filter := bson.D{{"_id", "membership"}, {"owner", bson.D{{"$in", bson.A{ref, "other"}}}}}
+		result, err := collection.UpdateOne(ctx, filter, modifier, options.Update().SetUpsert(true))
+		require.NoError(t, err)
+		require.EqualValues(t, 1, result.UpsertedCount)
+		var row bson.M
+		require.NoError(t, collection.FindOne(ctx, bson.D{{"_id", "membership"}}).Decode(&row))
+		require.NotContains(t, row, "owner")
+	})
+}
+
+func TestUpdatePositionalDBRefEquality(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	ref := bson.D{{"$ref", "users"}, {"$id", 42}}
+	other := bson.D{{"$ref", "users"}, {"$id", 7}}
+	_, err := collection.InsertOne(ctx, bson.D{{"_id", 1}, {"owners", bson.A{other, ref}}})
+	require.NoError(t, err)
+	filter := bson.D{{"owners", ref}}
+	update := bson.D{{"$set", bson.D{{"owners.$.active", true}}}}
+	result, err := collection.UpdateOne(ctx, filter, update)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, result.ModifiedCount)
+
+	var row struct {
+		Owners []bson.D `bson:"owners"`
+	}
+	require.NoError(t, collection.FindOne(ctx, bson.D{{"_id", 1}}).Decode(&row))
+	require.Equal(t, []bson.D{
+		{{"$ref", "users"}, {"$id", int32(7)}},
+		{{"$ref", "users"}, {"$id", int32(42)}, {"active", true}},
+	}, row.Owners)
+}

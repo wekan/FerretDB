@@ -21,7 +21,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/lazyerrors"
@@ -208,7 +207,7 @@ func positionalPredicates(filter *types.Document) []positionalPredicate {
 
 		switch expr := value.(type) {
 		case *types.Document:
-			if operators.IsOperator(expr) {
+			if isFieldQueryExpression(expr) {
 				for _, op := range expr.Keys() {
 					rank := slices.Index(positionalPredicateOrder, op)
 					if rank < 0 || op == "$exists" && must.NotFail(expr.Get(op)) == false {
@@ -258,7 +257,7 @@ func positionalOrEqualities(clauses *types.Array) (string, *types.Array, bool) {
 			return "", nil, false
 		}
 		value := must.NotFail(doc.Get(key))
-		if expr, ok := value.(*types.Document); ok && operators.IsOperator(expr) {
+		if expr, ok := value.(*types.Document); ok && isFieldQueryExpression(expr) {
 			var err error
 			if expr.Len() != 1 {
 				return "", nil, false

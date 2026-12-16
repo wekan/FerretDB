@@ -173,7 +173,8 @@ newest push, and the platforms each test image publishes from its registry.
   regex members on dotted paths. `$all`, `$in`, and `$nin` validate array
   operands and regex members before scanning. Membership filters accept
   literal DBRef documents and reject nested query operators. Direct equality
-  also matches DBRef documents. Dotted `$elemMatch` also considers both
+  also matches DBRef documents and supplies them to modifier upserts and
+  positional updates. Singleton literal membership can seed upserts. Dotted `$elemMatch` also considers both
   explicit array positions and document fields with numeric names, as do
   `$size`, `$mod`, bit predicates, and `$type`. The latter keeps omitted
   branches distinct from BSON null.
