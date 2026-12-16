@@ -89,7 +89,39 @@ A featured match with weight 3 scores 9. Missing or nonnumeric fields use
 `undefined`, which defaults to zero. A zero score still counts as a match.
 For a fixed positive multiplier use `score: { boost: { value: 3 } }`.
 A modifier inside `filter` or `mustNot` cannot contribute to the parent
-score. The local engine does not support `score.function`.
+score.
+
+### Compute a score
+
+Use `score.function` to combine the current operator's relevance with numeric
+fields. This query adds one point for nine views and two points for 99 views.
+
+```javascript
+db.articles.aggregate([
+  { $search: { text: {
+    path: "title", query: "release",
+    score: { function: { add: [
+      { score: "relevance" },
+      { log1p: { path: { value: "stats.views", undefined: 0 } } }
+    ] } }
+  } } },
+  { $project: { title: 1, relevance: { $meta: "searchScore" } } }
+]);
+```
+
+- `add` and `multiply` take arrays of at least two expressions. Use
+  `{ constant: -2 }` to subtract two points in an addition.
+- `{ path: "stats.views" }` uses zero for a missing or nonnumeric value.
+  The object form above lets you change the fallback.
+- `log` computes the base-10 logarithm. `log1p` adds one before taking it.
+- `{ gauss: { path: "ageDays", origin: 0, offset: 2, scale: 5, decay: 0.5 } }`
+  gives a two-day-old article 1, a seven-day-old article 0.5 and a
+  twelve-day-old article 0.0625. Distance beyond the offset is divided by
+  the positive scale and squared to form the exponent of the decay factor.
+  Offset defaults to zero and decay defaults to 0.5.
+
+Negative intermediate values participate in arithmetic. A negative or
+nonfinite final function score becomes zero and the document still matches.
 
 ## Text matching and ranking
 

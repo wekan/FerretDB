@@ -138,7 +138,37 @@ func TestAggregateLocalTextSearch(t *testing.T) {
 		require.Equal(t, []bson.M{{"_id": int32(1), "score": 10.5}, {"_id": int32(2), "score": 0.0}}, run(t, query, project))
 		require.Equal(t, []bson.M{{"count": bson.M{"lowerBound": int64(2)}}}, run(t, bson.M{"$searchMeta": query["$search"]}))
 	})
+	t.Run("Function", func(t *testing.T) {
+		evaluate := func(expr bson.M) map[int32]float64 {
+			clause := text("apple")
+			clause["score"] = bson.M{"function": expr}
+			rows := run(t, bson.M{"$search": bson.M{"text": clause}}, bson.M{"$project": bson.M{"s": score}})
+			require.Len(t, rows, 2)
+			result := map[int32]float64{}
+			for _, row := range rows {
+				result[row["_id"].(int32)] = row["s"].(float64)
+			}
+			return result
+		}
+		weight := bson.M{"path": bson.M{"value": "stats.weight", "undefined": 2}}
+		values := evaluate(bson.M{"add": bson.A{bson.M{"multiply": bson.A{weight, bson.M{"constant": -2}}}, bson.M{"score": "relevance"}, bson.M{"constant": 5}}})
+		require.Equal(t, 0.0, values[1])
+		require.Equal(t, 2.0, values[2])
+		require.InDelta(t, 1.0, evaluate(bson.M{"log1p": bson.M{"constant": 9}})[1], 1e-12)
+		require.Equal(t, 2.0, evaluate(bson.M{"log": bson.M{"constant": 100}})[1])
+		require.Zero(t, evaluate(bson.M{"add": bson.A{bson.M{"log": bson.M{"constant": -1}}, bson.M{"constant": 5}}})[2])
+		require.Zero(t, evaluate(bson.M{"path": "stats.weight"})[2])
+		gauss := bson.M{"path": "stats.weight", "origin": 0, "offset": 1, "scale": 1}
+		require.Equal(t, map[int32]float64{1: 0.0625, 2: 1}, evaluate(bson.M{"gauss": gauss}))
+		gauss["path"] = weight["path"]
+		gauss["decay"] = 0.25
+		require.Equal(t, 0.25, evaluate(bson.M{"gauss": gauss})[2])
+	})
 	for name, invalid := range map[string]bson.M{
+		"ShortAdd":        {"function": bson.M{"add": bson.A{bson.M{"constant": 2}}}},
+		"UnknownScore":    {"function": bson.M{"score": "foo"}},
+		"BadScale":        {"function": bson.M{"gauss": bson.M{"path": "_id", "origin": 1, "scale": 0}}},
+		"NestedInvalid":   {"function": bson.M{"log": bson.M{"path": bson.M{"value": "a", "undefined": "x"}}}},
 		"MixedModifiers":  {"boost": bson.M{"value": 1}, "constant": bson.M{"value": 2}},
 		"NegativeBoost":   {"boost": bson.M{"value": -1}},
 		"MixedBoost":      {"boost": bson.M{"value": 2, "path": "title"}},

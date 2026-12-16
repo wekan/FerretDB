@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Support `score.function` in local searches. Combine relevance and numeric
+  fields with arithmetic, base-10 logarithms and Gaussian decay. Keep matches
+  with negative or undefined final function results at score zero.
+
 - Support `score.constant` and `score.boost` on local `text`, `equals` and
   `compound` searches. Boost by a positive multiplier or a numeric field
   with an optional fallback. Keep zero-score matches in results and counts.
