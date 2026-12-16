@@ -326,6 +326,29 @@ func TestCommandsCompoundHashedIndexes(t *testing.T) {
 	require.Error(t, err)
 }
 
+func TestCommandsHashedIndexMinMaxKey(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMySQL(t) && !setup.IsMongoDB(t) && !setup.IsSQLStore(t) {
+		t.Skip("requires a backend with hashed indexes")
+	}
+	ctx, collection := setup.Setup(t)
+	low, high := primitive.MinKey{}, primitive.MaxKey{}
+	_, err := collection.InsertOne(ctx, bson.D{{"_id", "low"}, {"value", low}})
+	require.NoError(t, err)
+	_, err = collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"value", "hashed"}}})
+	require.NoError(t, err)
+	_, err = collection.InsertOne(ctx, bson.D{{"_id", "high"}, {"value", high}})
+	require.NoError(t, err)
+	for _, test := range []struct {
+		value any
+		id    string
+	}{{low, "low"}, {high, "high"}} {
+		var row bson.M
+		require.NoError(t, collection.FindOne(ctx, bson.D{{"value", test.value}}).Decode(&row))
+		require.Equal(t, test.id, row["_id"])
+	}
+}
+
 func TestCommandsHashedIndexUndefined(t *testing.T) {
 	t.Parallel()
 	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMySQL(t) && !setup.IsMongoDB(t) && !setup.IsSQLStore(t) {

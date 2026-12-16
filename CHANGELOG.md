@@ -8,6 +8,7 @@
   storage. Support BSON sort ordering, query and aggregation `$type`, and
   Extended JSON wrappers for both values. Verified on SQLite, Turso, and DuckDB.
   SQLite also honors MinKey and MaxKey in explicit B-tree query bounds.
+  Hashed indexes can index both values using their BSON type ranks.
   Direct string conversion reports MongoDB error 241 for either value,
   and `$convert` can supply an `onError` fallback.
 

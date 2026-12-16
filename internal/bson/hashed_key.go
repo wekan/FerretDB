@@ -63,6 +63,7 @@ func HashedIndexKey(value any) (int64, error) {
 
 // These tags are the canonical MongoDB BSON sort ranks used by hashed indexes.
 var hashTypeTags = map[bsontype.Type]int32{
+	bsontype.MinKey: -1, bsontype.MaxKey: 127,
 	bsontype.Undefined: 0, bsontype.Null: 5, bsontype.Double: 10, bsontype.Int32: 10, bsontype.Int64: 10, bsontype.Decimal128: 10,
 	bsontype.String: 15, bsontype.EmbeddedDocument: 20, bsontype.Array: 25,
 	bsontype.Binary: 30, bsontype.ObjectID: 35, bsontype.Boolean: 40,
