@@ -65,8 +65,13 @@ func newFunction(args ...any) (Operator, error) {
 		)
 	}
 
-	body, ok := bodyVal.(string)
-	if !ok {
+	var body string
+	switch source := bodyVal.(type) {
+	case string:
+		body = source
+	case types.JavaScript:
+		body = string(source)
+	default:
 		return nil, newOperatorError(
 			ErrArgsInvalidLen,
 			"$function",

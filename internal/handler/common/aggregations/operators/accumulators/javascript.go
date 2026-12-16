@@ -59,11 +59,14 @@ func newJavaScriptAccumulator(args ...any) (Accumulator, error) {
 			if err != nil {
 				return nil, err
 			}
-			text, ok := source.(string)
-			if !ok {
+			switch text := source.(type) {
+			case string:
+				programs[name] = text
+			case types.JavaScript:
+				programs[name] = string(text)
+			default:
 				return nil, handlererrors.NewCommandErrorMsg(4544702, "$accumulator "+name+" must be a String or Code")
 			}
-			programs[name] = text
 		case "initArgs":
 			acc.initArgs = value
 		case "accumulateArgs":

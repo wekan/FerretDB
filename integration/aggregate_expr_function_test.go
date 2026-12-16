@@ -21,6 +21,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
 
 	"github.com/FerretDB/FerretDB/integration/setup"
@@ -58,6 +59,14 @@ func TestAggregateExprFunction(t *testing.T) {
 					{"lang", "js"},
 				}}},
 				res: bson.D{{"r", int32(7)}},
+			},
+			"CodeBody": {
+				expr: bson.D{{"$function", bson.D{
+					{"body", primitive.JavaScript("function(a, b) { return String(a + b); }")},
+					{"args", bson.A{"$x", "$y"}},
+					{"lang", "js"},
+				}}},
+				res: bson.D{{"r", "7"}},
 			},
 			"Multiply": {
 				expr: bson.D{{"$function", bson.D{
@@ -336,6 +345,17 @@ func TestAggregateJavaScriptAccumulator(t *testing.T) {
 			require.EqualValues(t, want[j], values[j])
 		}
 	}
+
+	codeSpec := make(bson.M, len(spec))
+	for key, value := range spec {
+		codeSpec[key] = value
+	}
+	for _, key := range []string{"init", "accumulate", "merge", "finalize"} {
+		codeSpec[key] = primitive.JavaScript(spec[key].(string))
+	}
+	codeRows, err := runGroup(codeSpec)
+	require.NoError(t, err)
+	require.Equal(t, rows, codeRows)
 
 	for _, tc := range []struct {
 		field string

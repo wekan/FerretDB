@@ -32,8 +32,7 @@ newest push, and the platforms each test image publishes from its registry.
   Verify last-place rounding parity for Decimal128 `$tanh`, `$atanh`,
   `$sinh`, `$cosh`, `$asinh`, `$acosh`, `$atan`, `$atan2`, `$asin`, `$acos`, `$sin`, `$cos`, and `$tan`. Verify intermediate
   rounding for `$asinh` within the binary128 subnormal range.
-  Accept BSON Code in `$accumulator` function bodies. Verify JavaScript
-  BSON value conversion against MongoDB.
+  Verify JavaScript BSON value conversion and error timing against MongoDB.
   Verify MinKey and MaxKey storage and explicit index bounds on PostgreSQL
   and MySQL, and storage on remote SQL backends.
   Array search, range, set operations, object/array conversions, and minimum and maximum

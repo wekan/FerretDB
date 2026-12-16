@@ -6,7 +6,9 @@
 
 - Preserve BSON Code without scope through the wire codec and document
   storage. Support `$type: "javascript"` and the Extended JSON
-  `$code` wrapper.
+  `$code` wrapper. Accept BSON Code as the function body of `$function`
+  and in the `init`, `accumulate`, `merge`, and `finalize` options of
+  `$accumulator`.
 
 - Preserve deprecated BSON Symbol values through the wire codec and document
   storage. Support `$type: "symbol"`, string-equivalent BSON comparisons,
