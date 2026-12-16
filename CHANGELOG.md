@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Honor B-tree index key order and inclusive lower and exclusive upper bounds
+  for native PostgreSQL hints, including sparse and multikey indexes.
+
 - Build non-unique sparse B-tree indexes on native PostgreSQL, including compound
   and dotted keys. Apply sparse membership to explicit hints and eligible filters.
 

@@ -682,6 +682,19 @@ func TestFindPostgreSQLSparseIndex(t *testing.T) {
 	require.NoError(t, err)
 	find("sparse_ax_b", bson.M{}, []int32{3, 4, 5, 7})
 
+	// Bound and order the BSON keys of a sparse index without allowing
+	// the missing branch to supply a synthetic null key.
+	opts := options.Find().SetHint("sparse_ax_b").
+		SetMin(bson.D{{Key: "a.x", Value: nil}, {Key: "b", Value: 3}}).
+		SetMax(bson.D{{Key: "a.x", Value: 8}, {Key: "b", Value: nil}}).
+		SetSkip(1).SetLimit(1).SetBatchSize(1)
+	cursor, err = coll.Find(ctx, bson.M{}, opts)
+	require.NoError(t, err)
+	var bounded []bson.M
+	require.NoError(t, cursor.All(ctx, &bounded))
+	require.Len(t, bounded, 1)
+	require.EqualValues(t, 4, bounded[0]["_id"])
+
 	n, err := coll.CountDocuments(ctx, bson.M{}, options.Count().SetHint("sparse_ax_b"))
 	require.NoError(t, err)
 	require.EqualValues(t, 4, n)

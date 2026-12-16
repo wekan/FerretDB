@@ -47,7 +47,7 @@ newest push, and the platforms each test image publishes from its registry.
   `$$CLUSTER_TIME`, `$$SEARCH_META`, and `$$USER_ROLES`.
   Role expressions depend on a role catalog and authenticated role lookup.
 
-- **Find planning:** SQLite, MySQL, and MariaDB honor names and ordered key
+- **Find planning:** SQLite, native PostgreSQL, MySQL, and MariaDB honor names and ordered key
   patterns for ordinary visible B-tree indexes. They evaluate explicit bounds
   using BSON key comparisons and order ordinary hinted cursors by their first
   matching key when no sort is supplied. Large sorts spill to disk. SQLite,
@@ -60,7 +60,7 @@ newest push, and the platforms each test image publishes from its registry.
   predicates that guarantee index membership, including eligible dotted paths.
   Native PostgreSQL supports non-unique sparse B-trees and uses their membership
   predicates for hinted reads and eligible filters. Add PostgreSQL sparse uniqueness,
-  hinted key order and bounds, and sparse B-trees on the remaining backends. Dotted null comparisons, including explicit array positions
+  physical PostgreSQL range seeks, and sparse B-trees on the remaining backends. Dotted null comparisons, including explicit array positions
   and nested negation, distinguish missing document branches from empty intermediate
   arrays. Dotted existence checks use canonical array positions and literal field
   names, including under negation. Dotted ranges, equality, and membership use

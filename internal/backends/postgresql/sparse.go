@@ -15,35 +15,68 @@
 package postgresql
 
 import (
+	"fmt"
+	"slices"
+
 	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/backends/indexbounds"
 	"github.com/FerretDB/FerretDB/internal/backends/postgresql/metadata"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/must"
 )
 
-// sparseReadPredicate narrows candidates for explicit sparse hints, or when
-// the query itself proves that all matches are members of a sparse index.
-func sparseReadPredicate(schema string, indexes metadata.Indexes, hint any, filter *types.Document) (string, error) {
-	var best *metadata.IndexInfo
-	if hint == nil && filter.Len() == 0 {
-		return "", nil
+// readIndex resolves ordinary B-tree hints on native PostgreSQL and supplies
+// the exact BSON bounds and any sparse membership condition for the read.
+func (c *collection) readIndex(indexes metadata.Indexes, hint any, min, max *types.Document, ordered bool, filter *types.Document) (string, *indexbounds.Bounds, error) {
+	if !c.r.NativePostgreSQL() {
+		return "", nil, nil
 	}
-	matching := 0
+	if hint == nil {
+		if min.Len() != 0 || max.Len() != 0 {
+			return "", nil, backends.ErrIndexBoundsHintRequired
+		}
+		return automaticSparsePredicate(c.dbName, indexes, filter), nil, nil
+	}
+
+	var match *metadata.IndexInfo
 	for i := range indexes {
 		index := &indexes[i]
-		if index.Hidden {
+		if index.Hidden || !btreeHintMatches(hint, index) {
 			continue
 		}
-		if hint != nil {
-			if sparseHintMatches(hint, index) {
-				matching++
-				if index.Sparse {
-					best = index
-				}
-			}
-			continue
+		if match != nil {
+			return "", nil, backends.ErrIndexHintAmbiguous
 		}
-		if !index.Sparse || best != nil && len(index.Key) >= len(best.Key) {
+		match = index
+	}
+	if match == nil {
+		return "", nil, backends.ErrIndexHintNotFound
+	}
+	if match.Collation != nil || match.PartialFilterExpression != nil ||
+		slices.ContainsFunc(match.Key, func(key metadata.IndexKeyPair) bool {
+			return key.Hashed || key.Plane2D || key.Sphere2D
+		}) {
+		return "", nil, fmt.Errorf("%w: %q", backends.ErrIndexHintUnsupported, match.Name)
+	}
+	bounds, err := indexbounds.New(match.BackendInfo().Key, min, max, ordered)
+	if err != nil {
+		return "", nil, err
+	}
+	if match.Sparse {
+		bounds.SetSparse()
+		return metadata.SparsePredicate(c.dbName, *match), bounds, nil
+	}
+	return "", bounds, nil
+}
+
+func automaticSparsePredicate(schema string, indexes metadata.Indexes, filter *types.Document) string {
+	if filter.Len() == 0 {
+		return ""
+	}
+	var best *metadata.IndexInfo
+	for i := range indexes {
+		index := &indexes[i]
+		if index.Hidden || !index.Sparse || best != nil && len(index.Key) >= len(best.Key) {
 			continue
 		}
 		fields := make([]string, len(index.Key))
@@ -55,15 +88,12 @@ func sparseReadPredicate(schema string, indexes metadata.Indexes, hint any, filt
 		}
 	}
 	if best == nil {
-		return "", nil
+		return ""
 	}
-	if matching > 1 {
-		return "", backends.ErrIndexHintAmbiguous
-	}
-	return metadata.SparsePredicate(schema, *best), nil
+	return metadata.SparsePredicate(schema, *best)
 }
 
-func sparseHintMatches(hint any, index *metadata.IndexInfo) bool {
+func btreeHintMatches(hint any, index *metadata.IndexInfo) bool {
 	switch hint := hint.(type) {
 	case string:
 		return hint == index.Name

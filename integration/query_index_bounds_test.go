@@ -29,8 +29,8 @@ import (
 
 func TestFindIndexBounds(t *testing.T) {
 	t.Parallel()
-	if !setup.IsSQLite(t) && !setup.IsMySQL(t) && !setup.IsMongoDB(t) {
-		t.Skip("explicit B-tree bounds require SQLite, MySQL, or MongoDB")
+	if !setup.IsSQLite(t) && !setup.IsMySQL(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("explicit B-tree bounds require SQLite, MySQL, PostgreSQL, or MongoDB")
 	}
 	ctx, coll := setup.Setup(t)
 	_, err := coll.InsertMany(ctx, []any{
@@ -97,8 +97,8 @@ func TestFindIndexBounds(t *testing.T) {
 
 func TestFindIndexBoundsCorrelatedArray(t *testing.T) {
 	t.Parallel()
-	if !setup.IsSQLite(t) && !setup.IsMySQL(t) && !setup.IsMongoDB(t) {
-		t.Skip("explicit B-tree bounds require SQLite, MySQL, or MongoDB")
+	if !setup.IsSQLite(t) && !setup.IsMySQL(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("explicit B-tree bounds require SQLite, MySQL, PostgreSQL, or MongoDB")
 	}
 	ctx, coll := setup.Setup(t)
 	_, err := coll.InsertMany(ctx, []any{

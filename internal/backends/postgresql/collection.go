@@ -112,7 +112,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 	if err != nil {
 		return nil, lazyerrors.Error(err)
 	}
-	predicate, err := sparseReadPredicate(c.dbName, meta.Indexes, params.IndexHint, params.Filter)
+	predicate, bounds, err := c.readIndex(meta.Indexes, params.IndexHint, params.Min, params.Max, params.OrderByIndex, params.Filter)
 	if err != nil {
 		return nil, err
 	}
@@ -153,7 +153,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 	q += sort
 	args = append(args, sortArgs...)
 
-	if params.Limit != 0 {
+	if params.Limit != 0 && bounds == nil {
 		q += fmt.Sprintf(` LIMIT %s`, placeholder.Next())
 		args = append(args, params.Limit)
 	}
@@ -175,12 +175,14 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 			conn.Release()
 			return nil, lazyerrors.Error(err)
 		}
-		iter := newQueryIterator(ctx, rows, params.OnlyRecordIDs)
+		source := newQueryIterator(ctx, rows, params.OnlyRecordIDs)
+		iter := iterator.WithClose(source, func() {
+			source.Close()
+			conn.Release()
+		})
 		return &backends.QueryResult{
-			Iter: iterator.WithClose(iter, func() {
-				iter.Close()
-				conn.Release()
-			}),
+			Iter:              bounds.Wrap(ctx, iter, params.OrderByIndex),
+			Ordered:           bounds != nil && params.OrderByIndex,
 			CollectionScanned: params.MeasureCollectionScan,
 		}, nil
 	}
@@ -206,7 +208,8 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 	}
 
 	return &backends.QueryResult{
-		Iter:              iter,
+		Iter:              bounds.Wrap(ctx, iter, params.OrderByIndex),
+		Ordered:           bounds != nil && params.OrderByIndex,
 		CollectionScanned: params.MeasureCollectionScan,
 	}, nil
 }
@@ -516,7 +519,7 @@ func (c *collection) Explain(ctx context.Context, params *backends.ExplainParams
 		return nil, lazyerrors.Error(err)
 	}
 
-	predicate, err := sparseReadPredicate(c.dbName, meta.Indexes, params.IndexHint, params.Filter)
+	predicate, _, err := c.readIndex(meta.Indexes, params.IndexHint, params.Min, params.Max, false, params.Filter)
 	if err != nil {
 		return nil, err
 	}

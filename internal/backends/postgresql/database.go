@@ -92,6 +92,7 @@ func (db *database) ListCollections(ctx context.Context, params *backends.ListCo
 			CappedDocuments:    c.CappedDocuments,
 			ChangeStreamImages: c.ChangeStreamImages,
 			NaturalOrder:       heapOrder,
+			IndexBounds:        heapOrder,
 		}
 	}
 
