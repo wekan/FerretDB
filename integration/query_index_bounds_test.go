@@ -522,3 +522,16 @@ func TestSortUndefinedAndEmptyArray(t *testing.T) {
 		})
 	}
 }
+
+func TestUniqueIndexSymbolAndString(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.Indexes().CreateOne(ctx, mongo.IndexModel{
+		Keys: bson.D{{"value", 1}}, Options: options.Index().SetUnique(true),
+	})
+	require.NoError(t, err)
+	_, err = collection.InsertOne(ctx, bson.D{{"_id", 1}, {"value", primitive.Symbol("name")}})
+	require.NoError(t, err)
+	_, err = collection.InsertOne(ctx, bson.D{{"_id", 2}, {"value", "name"}})
+	require.True(t, mongo.IsDuplicateKeyError(err), "expected duplicate key, got %v", err)
+}
