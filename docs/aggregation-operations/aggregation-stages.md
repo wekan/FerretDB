@@ -212,7 +212,7 @@ If no other predicate or index supplies a plan, both execution and
 `queryPlanner` explain return error 291. When every unhinted plan depends
 on `$expr` bounds, planning can scan the collection to check for arrays.
 It does not evaluate the query or calculate distances during this check.
-On SQLite and native PostgreSQL, a compound `2dsphere` index remembers
+On SQLite, native PostgreSQL, MySQL and MariaDB, a compound `2dsphere` index remembers
 when an indexed document contains an array along the leading ordinary path. For a partial index,
 only documents matching the partial filter contribute. For example, with
 `partialFilterExpression: { active: true }`, an inactive document with an
@@ -227,9 +227,17 @@ Upgrading from format 7 preserves ordinary index history.
 Native PostgreSQL creates a small history table per affected index. When
 opening an older database, FerretDB scans each affected collection under a
 shared table lock to initialize missing history. Writes can wait for this
-scan. Rolling back a write also rolls back its history change. Arrays removed
-before tracking began cannot be recovered. Other backends use current
-documents only.
+scan. Rolling back a write also rolls back its history change.
+
+MySQL and MariaDB store the flag in the index catalog. Opening an older
+database initializes missing flags from the collection under an exclusive
+catalog lock. Writes that can set a new flag take the same lock and commit
+the flag with the document. These backends also retain the collation of
+new indexes for planning. Recreate indexes whose collation was lost on
+older versions.
+
+Arrays removed before tracking began cannot be recovered. Other backends
+use current documents only.
 
 When the leading field is itself a `2dsphere` key, use spherical
 `$geoWithin` or `$geoIntersects` on that field. Array equality and

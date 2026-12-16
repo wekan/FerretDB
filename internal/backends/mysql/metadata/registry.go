@@ -257,7 +257,7 @@ func (r *Registry) initCollections(ctx context.Context, dbName string, p *fsql.D
 	q := fmt.Sprintf(
 		`SELECT %s FROM %s.%s`,
 		DefaultColumn,
-		dbName, metadataTableName,
+		QuoteIdent(dbName), metadataTableName,
 	)
 
 	rows, err := p.QueryContext(ctx, q)
@@ -288,6 +288,9 @@ func (r *Registry) initCollections(ctx context.Context, dbName string, p *fsql.D
 	for _, c := range colls {
 		if !c.Capped() {
 			r.ensureRecordOrder(ctx, p, dbName, c)
+		}
+		if err := upgradeGeoHistory(ctx, p, dbName, c); err != nil {
+			return err
 		}
 		r.ensureMultikey(ctx, p, dbName, c.TableName, c.Indexes)
 	}
@@ -389,7 +392,7 @@ func (r *Registry) databaseGetOrCreate(ctx context.Context, p *fsql.DB, dbName s
 
 	q := fmt.Sprintf(
 		`CREATE SCHEMA IF NOT EXISTS %s`,
-		dbName,
+		QuoteIdent(dbName),
 	)
 
 	var err error
@@ -429,7 +432,7 @@ func (r *Registry) databaseGetOrCreate(ctx context.Context, p *fsql.DB, dbName s
 
 	q = fmt.Sprintf(
 		`CREATE TABLE %s.%s (%s json)`,
-		dbName, metadataTableName,
+		QuoteIdent(dbName), metadataTableName,
 		DefaultColumn,
 	)
 
@@ -447,7 +450,7 @@ func (r *Registry) databaseGetOrCreate(ctx context.Context, p *fsql.DB, dbName s
 		 ADD COLUMN %s VARCHAR(255) GENERATED ALWAYS AS ((%s)) VIRTUAL,
     	 ADD COLUMN %s VARCHAR(255) GENERATED ALWAYS AS ((%s)) VIRTUAL
 		`,
-		dbName, metadataTableName,
+		QuoteIdent(dbName), metadataTableName,
 		IDIndexColumn, IDColumn,
 		TableIndexColumn, "JSON_EXTRACT("+DefaultColumn+", '$.table')",
 	)
@@ -460,7 +463,7 @@ func (r *Registry) databaseGetOrCreate(ctx context.Context, p *fsql.DB, dbName s
 	q = fmt.Sprintf(
 		`CREATE UNIQUE INDEX %s ON %s.%s (%s)`,
 		metadataTableName+"_id_idx",
-		dbName, metadataTableName,
+		QuoteIdent(dbName), metadataTableName,
 		IDIndexColumn,
 	)
 
@@ -472,7 +475,7 @@ func (r *Registry) databaseGetOrCreate(ctx context.Context, p *fsql.DB, dbName s
 	q = fmt.Sprintf(
 		`CREATE UNIQUE INDEX %s ON %s.%s (%s)`,
 		metadataTableName+"_table_idx",
-		dbName, metadataTableName,
+		QuoteIdent(dbName), metadataTableName,
 		TableIndexColumn,
 	)
 
@@ -519,7 +522,7 @@ func (r *Registry) databaseDrop(ctx context.Context, p *fsql.DB, dbName string) 
 	// fix cascade delete for mysql
 	q := fmt.Sprintf(
 		`DROP DATABASE %s`,
-		dbName,
+		QuoteIdent(dbName),
 	)
 
 	if _, err := p.ExecContext(ctx, q); err != nil {
@@ -664,7 +667,7 @@ func (r *Registry) collectionCreate(ctx context.Context, p *fsql.DB, params *Col
 		CappedDocuments: params.CappedDocuments,
 	}
 
-	q := fmt.Sprintf(`CREATE TABLE %s.%s (`, dbName, tableName)
+	q := fmt.Sprintf(`CREATE TABLE %s.%s (`, QuoteIdent(dbName), tableName)
 
 	if params.Capped() {
 		q += fmt.Sprintf(`%s bigint PRIMARY KEY, `, RecordIDColumn)
@@ -681,12 +684,12 @@ func (r *Registry) collectionCreate(ctx context.Context, p *fsql.DB, params *Col
 
 	q = fmt.Sprintf(
 		`INSERT INTO %s.%s (%s) VALUES (?)`,
-		dbName, metadataTableName,
+		QuoteIdent(dbName), metadataTableName,
 		DefaultColumn,
 	)
 
 	if _, err = p.ExecContext(ctx, q, c); err != nil {
-		q = fmt.Sprintf(`DROP TABLE %s.%s`, dbName, tableName)
+		q = fmt.Sprintf(`DROP TABLE %s.%s`, QuoteIdent(dbName), tableName)
 		_, _ = p.ExecContext(ctx, q)
 
 		return false, lazyerrors.Error(err)
@@ -730,15 +733,15 @@ func (r *Registry) collectionCreate(ctx context.Context, p *fsql.DB, params *Col
 		castExpr := fmt.Sprintf("CAST(JSON_UNQUOTE(JSON_EXTRACT(%s, '$.ts')) AS DECIMAL(65,10))", DefaultColumn)
 
 		// 1. MySQL: a functional index directly on the CAST expression.
-		funcIdxQ := fmt.Sprintf("CREATE INDEX %s ON %s.%s ((%s))", idxName, dbName, tableName, castExpr)
+		funcIdxQ := fmt.Sprintf("CREATE INDEX %s ON %s.%s ((%s))", idxName, QuoteIdent(dbName), tableName, castExpr)
 		if _, err = p.ExecContext(ctx, funcIdxQ); err != nil {
 			// 2. MariaDB fallback: a STORED generated column on the CAST, then index the column.
 			tsCol := tableName + "_ts"
 			genColQ := fmt.Sprintf(
 				"ALTER TABLE %s.%s ADD COLUMN %s DECIMAL(65,10) GENERATED ALWAYS AS (%s) STORED",
-				dbName, tableName, tsCol, castExpr,
+				QuoteIdent(dbName), tableName, tsCol, castExpr,
 			)
-			colIdxQ := fmt.Sprintf("CREATE INDEX %s ON %s.%s (%s)", idxName, dbName, tableName, tsCol)
+			colIdxQ := fmt.Sprintf("CREATE INDEX %s ON %s.%s (%s)", idxName, QuoteIdent(dbName), tableName, tsCol)
 
 			_, genErr := p.ExecContext(ctx, genColQ)
 			var colErr error
@@ -1348,6 +1351,9 @@ func (r *Registry) indexesCreate(ctx context.Context, p *fsql.DB, dbName, collec
 			if err := backfillHashedIndexes(ctx, tx, dbName, c.TableName, hashedIndexes); err != nil {
 				return err
 			}
+		}
+		if err := initializeGeoHistory(ctx, tx, dbName, c.TableName, pending); err != nil {
+			return err
 		}
 		updated.Indexes = append(updated.Indexes, pending...)
 		return storeCollectionIndexes(ctx, tx, dbName, updated)

@@ -772,3 +772,65 @@ func TestCollectionRenameRejectsChangedTargetIndexes(t *testing.T) {
 	require.Equal(t, expected.Collection.UUID, current.UUID)
 	require.Len(t, current.Indexes, len(expected.Indexes)+1)
 }
+
+func TestGeoHistoryUpgrade(t *testing.T) {
+	if os.Getenv("TEST_MYSQL_URL") == "" {
+		t.Skip("requires a MySQL test server")
+	}
+	ctx := conninfo.Ctx(testutil.Ctx(t), conninfo.New())
+	r, p, schema := createDatabase(t, ctx)
+	const name = "places"
+	index := IndexInfo{Name: "geo_tag", Key: []IndexKeyPair{{Field: "tag.child"}, {Field: "point", Sphere2D: true}}, PartialFilterExpression: must.NotFail(types.NewDocument("active", true))}
+	require.NoError(t, r.IndexesCreate(ctx, schema, name, []IndexInfo{index}))
+	c, err := r.CollectionGet(ctx, schema, name)
+	require.NoError(t, err)
+	source := QuoteIdent(schema) + "." + QuoteIdent(c.TableName)
+	doc := must.NotFail(types.NewDocument("_id", "a", "active", true, "tag", must.NotFail(types.NewArray("x")), "point", must.NotFail(types.NewArray(int32(1), int32(2)))))
+	raw := must.NotFail(sjson.Marshal(doc))
+	insert := "INSERT INTO " + source + " (" + DefaultColumn + ") VALUES (?)"
+	check := func(want bool) {
+		t.Helper()
+		current, err := r.ReadIndexCatalog(ctx, schema, name)
+		require.NoError(t, err)
+		for _, idx := range current.Indexes.GeoPlannerIndexes() {
+			if idx.Name == index.Name {
+				require.Equal(t, want, idx.GeoPrefixMultikey)
+				return
+			}
+		}
+		t.Fatal("missing geospatial index")
+	}
+	docs := []*types.Document{doc}
+	rollback := fmt.Errorf("rollback test")
+	err = InIndexWriteTransaction(ctx, p, schema, c.TableName, docs, func(tx *fsql.Tx, current *Collection) error {
+		if _, err := tx.ExecContext(ctx, insert, raw); err != nil {
+			return err
+		}
+		if err := current.RecordGeoHistory(ctx, tx, schema, docs); err != nil {
+			return err
+		}
+		return rollback
+	})
+	require.ErrorIs(t, err, rollback)
+	check(false)
+	// Emulate an older server that stored the index without history.
+	require.NoError(t, p.InTransaction(ctx, func(tx *fsql.Tx) error {
+		current, err := LockCollectionIndexes(ctx, tx, schema, c.TableName, true)
+		if err != nil {
+			return err
+		}
+		for i := range current.Indexes {
+			current.Indexes[i].geoPrefixMultikey = nil
+		}
+		if _, err := tx.ExecContext(ctx, insert, raw); err != nil {
+			return err
+		}
+		return storeCollectionIndexes(ctx, tx, schema, current)
+	}))
+	require.NoError(t, r.initCollections(ctx, schema, p))
+	check(true)
+	_, err = p.ExecContext(ctx, "DELETE FROM "+source)
+	require.NoError(t, err)
+	require.NoError(t, r.initCollections(ctx, schema, p))
+	check(true)
+}

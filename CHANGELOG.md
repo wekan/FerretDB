@@ -4,6 +4,12 @@
 
 ## Upcoming FerretDB release
 
+- Persist multikey history for leading fields of ordinary and partial
+  compound `2dsphere` indexes on MySQL and MariaDB. Backfill existing
+  indexes and retain collation metadata for geospatial planning.
+  Quote schema names so hyphenated database names work during setup and
+  cleanup.
+
 - Persist multikey history for leading ordinary fields of compound
   `2dsphere` indexes on native PostgreSQL, including partial indexes.
   Index builds and upgrades check existing data. Inserts and updates record

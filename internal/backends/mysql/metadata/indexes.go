@@ -43,6 +43,8 @@ func (indexes Indexes) BackendIndexes() []backends.IndexInfo {
 
 // IndexInfo represents information about a single index.
 type IndexInfo struct {
+	// nil identifies an index that predates history tracking.
+	geoPrefixMultikey       *bool
 	ExpireAfterSeconds      *int32
 	StatsOffset             int64
 	StatsSince              time.Time
@@ -52,6 +54,7 @@ type IndexInfo struct {
 	Unique                  bool
 	Sparse                  bool
 	Hidden                  bool
+	Collation               *types.Document
 	PartialFilterExpression *types.Document
 	Sphere2DIndexVersion    int32
 	Plane2DOptions          backends.Plane2DOptions
@@ -64,6 +67,7 @@ func (index IndexInfo) BackendInfo() backends.IndexInfo {
 		Name:                    index.Name,
 		ExpireAfterSeconds:      index.ExpireAfterSeconds,
 		Hidden:                  index.Hidden,
+		Collation:               index.Collation,
 		PartialFilterExpression: index.PartialFilterExpression,
 		Sphere2DIndexVersion:    index.Sphere2DIndexVersion,
 		Plane2DOptions:          index.Plane2DOptions,
@@ -113,6 +117,13 @@ func (indexes Indexes) deepCopy() Indexes {
 			Sphere2DIndexVersion: index.Sphere2DIndexVersion,
 			Plane2DOptions:       index.Plane2DOptions,
 			TextOptions:          cloneTextOptions(index.TextOptions),
+		}
+		if index.Collation != nil {
+			res[i].Collation = index.Collation.DeepCopy()
+		}
+		if index.geoPrefixMultikey != nil {
+			value := *index.geoPrefixMultikey
+			res[i].geoPrefixMultikey = &value
 		}
 		if index.ExpireAfterSeconds != nil {
 			seconds := *index.ExpireAfterSeconds
@@ -172,6 +183,12 @@ func (indexes Indexes) marshal() *types.Array {
 			"key", key,
 			"unique", index.Unique,
 		))
+		if index.geoPrefixMultikey != nil {
+			entry.Set("geoPrefixMultikey", *index.geoPrefixMultikey)
+		}
+		if index.Collation != nil {
+			entry.Set("collation", index.Collation)
+		}
 		if index.Sparse {
 			entry.Set("sparse", true)
 		}
@@ -241,6 +258,8 @@ func (s *Indexes) unmarshal(a *types.Array) error {
 		geo, _ := geoValue.(*types.Document)
 		hiddenValue, _ := index.Get("hidden")
 		hidden, _ := hiddenValue.(bool)
+		collationValue, _ := index.Get("collation")
+		collation, _ := collationValue.(*types.Document)
 		partialValue, _ := index.Get("partialFilterExpression")
 		partial, _ := partialValue.(*types.Document)
 		versionValue, _ := index.Get("2dsphereIndexVersion")
@@ -292,9 +311,15 @@ func (s *Indexes) unmarshal(a *types.Array) error {
 			Unique:                  unique,
 			Sparse:                  sparse,
 			Hidden:                  hidden,
+			Collation:               collation,
 			PartialFilterExpression: partial,
 			Sphere2DIndexVersion:    version,
 			Plane2DOptions:          planar,
+		}
+		if value, _ := index.Get("geoPrefixMultikey"); value != nil {
+			if flag, ok := value.(bool); ok {
+				res[i].geoPrefixMultikey = &flag
+			}
 		}
 		if value, _ := index.Get("textOptions"); value != nil {
 			entry := value.(*types.Document)

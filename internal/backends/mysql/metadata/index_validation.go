@@ -96,17 +96,17 @@ func HasUniqueSparseIndex(indexes Indexes) bool {
 }
 
 // InIndexWriteTransaction keeps the catalog stable while a document is written.
-// Regular writes keep their shared lock. If the catalog shows a sparse unique
-// index, start over with an exclusive lock before invoking the write.
-func InIndexWriteTransaction(ctx context.Context, db *fsql.DB, schema, table string, write func(*fsql.Tx, *Collection) error) error {
-	retry := errors.New("sparse unique index requires exclusive write lock")
+// Regular writes keep their shared lock. Restart with an exclusive lock before
+// checking sparse uniqueness or recording a potentially multikey prefix.
+func InIndexWriteTransaction(ctx context.Context, db *fsql.DB, schema, table string, docs []*types.Document, write func(*fsql.Tx, *Collection) error) error {
+	retry := errors.New("index maintenance requires exclusive write lock")
 	run := func(exclusive bool) error {
 		return db.InTransaction(ctx, func(tx *fsql.Tx) error {
 			current, err := LockCollectionIndexes(ctx, tx, schema, table, exclusive)
 			if err != nil {
 				return err
 			}
-			if !exclusive && HasUniqueSparseIndex(current.Indexes) {
+			if !exclusive && (HasUniqueSparseIndex(current.Indexes) || maySetGeoHistory(current.Indexes, docs)) {
 				return retry
 			}
 			return write(tx, current)

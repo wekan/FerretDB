@@ -365,7 +365,7 @@ func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllPa
 		return nil, lazyerrors.Error(err)
 	}
 
-	err = metadata.InIndexWriteTransaction(ctx, p, c.dbName, meta.TableName, func(tx *fsql.Tx, current *metadata.Collection) error {
+	err = metadata.InIndexWriteTransaction(ctx, p, c.dbName, meta.TableName, params.Docs, func(tx *fsql.Tx, current *metadata.Collection) error {
 		if c.name == backends.SearchIndexCatalogName {
 			for _, doc := range params.Docs {
 				value, _ := doc.Get("owner")
@@ -418,7 +418,7 @@ func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllPa
 			}
 		}
 
-		return nil
+		return current.RecordGeoHistory(ctx, tx, c.dbName, params.Docs)
 	})
 	if err != nil {
 		return nil, err
@@ -448,7 +448,7 @@ func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllPa
 		return &res, nil
 	}
 
-	err = metadata.InIndexWriteTransaction(ctx, p, c.dbName, meta.TableName, func(tx *fsql.Tx, current *metadata.Collection) error {
+	err = metadata.InIndexWriteTransaction(ctx, p, c.dbName, meta.TableName, params.Docs, func(tx *fsql.Tx, current *metadata.Collection) error {
 		if err := metadata.ValidateWriteIndexKeys(current.Indexes, params.Docs); err != nil {
 			return err
 		}
@@ -509,6 +509,11 @@ func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllPa
 				return lazyerrors.Error(err)
 			}
 
+			if ra > 0 {
+				if err := current.RecordGeoHistory(ctx, tx, c.dbName, params.Docs[i:i+1]); err != nil {
+					return err
+				}
+			}
 			res.Updated += int32(ra)
 		}
 
@@ -896,6 +901,9 @@ func (c *collection) ListIndexes(ctx context.Context, params *backends.ListIndex
 		)
 	}
 
+	if params != nil && params.GeoHistory {
+		return &backends.ListIndexesResult{TextIndexMetadata: true, Indexes: coll.Indexes.GeoPlannerIndexes()}, nil
+	}
 	return &backends.ListIndexesResult{TextIndexMetadata: true, Indexes: coll.Indexes.BackendIndexes()}, nil
 }
 
@@ -910,6 +918,7 @@ func (c *collection) CreateIndexes(ctx context.Context, params *backends.CreateI
 			Name:                    index.Name,
 			ExpireAfterSeconds:      index.ExpireAfterSeconds,
 			Hidden:                  index.Hidden,
+			Collation:               index.Collation,
 			PartialFilterExpression: index.PartialFilterExpression,
 			Sphere2DIndexVersion:    index.Sphere2DIndexVersion,
 			Plane2DOptions:          index.Plane2DOptions,
