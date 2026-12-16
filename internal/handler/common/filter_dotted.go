@@ -138,6 +138,17 @@ func filterDottedBranches(doc *types.Document, path types.Path, branches *types.
 		}
 	}
 
+	if operand, _ := branches.Get("$type"); operand != nil {
+		matched, err := filterDottedType(doc, path, operand)
+		if !matched || err != nil {
+			return false, err
+		}
+		branches.Remove("$type")
+		if branches.Len() == 0 {
+			return true, nil
+		}
+	}
+
 	values, positional, err := commonpath.FindValuesWithPositionalArrays(doc, path, &commonpath.FindValuesOpts{
 		FindArrayIndex:       true,
 		ArrayIndexMode:       commonpath.ArrayIndexAndDocuments,
@@ -193,6 +204,33 @@ func filterDottedBranches(doc *types.Document, path types.Path, branches *types.
 	return filterQuantified(docs, path.String(), path.Suffix(), branches)
 }
 
+// filterDottedType keeps missing paths separate from BSON null and checks
+// terminal positional arrays without also checking their elements.
+func filterDottedType(doc *types.Document, path types.Path, operand any) (bool, error) {
+	values, positional, err := commonpath.FindValuesWithPositionalArrays(doc, path, &commonpath.FindValuesOpts{
+		FindArrayIndex:     true,
+		ArrayIndexMode:     commonpath.ArrayIndexAndDocuments,
+		FindArrayDocuments: true,
+	})
+	if err != nil {
+		return false, err
+	}
+	if len(values) == 0 && len(positional) == 0 {
+		return filterFieldExprType(nil, operand, false)
+	}
+	for _, value := range values {
+		if matched, err := filterFieldExprType(value, operand, true); matched || err != nil {
+			return matched, err
+		}
+	}
+	for _, value := range positional {
+		if matched, err := filterFieldExprType(value, operand, false); matched || err != nil {
+			return matched, err
+		}
+	}
+	return false, nil
+}
+
 func matchesPositionalPredicate(operator string, operand any, positional []any) bool {
 	if operator == "$in" || operator == "$nin" {
 		candidates := operand.(*types.Array)
@@ -240,7 +278,7 @@ func usesDottedTraversal(operator string, operand any) bool {
 	case "$exists":
 		_, ok := operand.(bool)
 		return ok
-	case "$regex", "$elemMatch", "$all", "$size", "$mod", "$bitsAllClear", "$bitsAllSet", "$bitsAnyClear", "$bitsAnySet":
+	case "$regex", "$elemMatch", "$all", "$size", "$type", "$mod", "$bitsAllClear", "$bitsAllSet", "$bitsAnyClear", "$bitsAnySet":
 		return true
 	case "$not":
 		if _, regex := operand.(types.Regex); regex {

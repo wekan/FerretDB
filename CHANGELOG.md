@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Match dotted `$type` predicates across explicit array indexes and
+  numeric document fields. Test terminal positional arrays as whole values
+  and keep missing paths distinct from BSON null in type queries.
+
 - Use MongoDB dotted-path traversal for `$size`, `$mod`, and bit-test
   predicates. Match modulo predicates on immediate elements of ordinary
   arrays while treating terminal positional arrays as whole values.

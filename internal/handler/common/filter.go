@@ -1120,12 +1120,7 @@ func filterFieldExpr(doc *types.Document, filterKey, filterSuffix string, expr *
 		fieldValue, err := doc.Get(filterSuffix)
 		if err != nil {
 			switch exprKey {
-			case "$exists", "$not", "$elemMatch":
-			case "$type":
-				if v, ok := exprValue.(string); ok && v == "null" {
-					// null and unset are different for $type operator.
-					return false, nil
-				}
+			case "$exists", "$not", "$elemMatch", "$type":
 			default:
 				// Set non-existent field to null for the operator
 				// to compute result. The comparison treats non-existent
@@ -1444,7 +1439,7 @@ func filterFieldExpr(doc *types.Document, filterKey, filterSuffix string, expr *
 
 		case "$type":
 			// {field: {$type: value}}
-			res, err := filterFieldExprType(fieldValue, exprValue)
+			res, err := filterFieldExprType(fieldValue, exprValue, true)
 			if !res || err != nil {
 				return false, err
 			}
@@ -1918,7 +1913,7 @@ func filterFieldExprExists(fieldExist bool, exprValue any) (bool, error) {
 }
 
 // filterFieldExprType handles {field: {$type: value}} filter.
-func filterFieldExprType(fieldValue, exprValue any) (bool, error) {
+func filterFieldExprType(fieldValue, exprValue any, traverseArray bool) (bool, error) {
 	switch exprValue := exprValue.(type) {
 	case *types.Array:
 		hasSameType := handlerparams.HasSameTypeElements(exprValue)
@@ -1952,7 +1947,7 @@ func filterFieldExprType(fieldValue, exprValue any) (bool, error) {
 					continue
 				}
 
-				res, err := filterFieldValueByTypeCode(fieldValue, code)
+				res, err := filterFieldValueByTypeCode(fieldValue, code, traverseArray)
 				if err != nil {
 					return false, err
 				}
@@ -1965,7 +1960,7 @@ func filterFieldExprType(fieldValue, exprValue any) (bool, error) {
 				if err != nil {
 					return false, err
 				}
-				res, err := filterFieldValueByTypeCode(fieldValue, code)
+				res, err := filterFieldValueByTypeCode(fieldValue, code, traverseArray)
 				if err != nil {
 					return false, err
 				}
@@ -1982,7 +1977,7 @@ func filterFieldExprType(fieldValue, exprValue any) (bool, error) {
 					continue
 				}
 
-				res, err := filterFieldValueByTypeCode(fieldValue, code)
+				res, err := filterFieldValueByTypeCode(fieldValue, code, traverseArray)
 				if err != nil {
 					return false, err
 				}
@@ -2020,7 +2015,7 @@ func filterFieldExprType(fieldValue, exprValue any) (bool, error) {
 			return false, err
 		}
 
-		return filterFieldValueByTypeCode(fieldValue, code)
+		return filterFieldValueByTypeCode(fieldValue, code, traverseArray)
 
 	case string:
 		code, err := handlerparams.ParseTypeCode(exprValue)
@@ -2028,7 +2023,7 @@ func filterFieldExprType(fieldValue, exprValue any) (bool, error) {
 			return false, err
 		}
 
-		return filterFieldValueByTypeCode(fieldValue, code)
+		return filterFieldValueByTypeCode(fieldValue, code, traverseArray)
 
 	case int32:
 		code, err := handlerparams.NewTypeCode(exprValue)
@@ -2036,7 +2031,7 @@ func filterFieldExprType(fieldValue, exprValue any) (bool, error) {
 			return false, err
 		}
 
-		return filterFieldValueByTypeCode(fieldValue, code)
+		return filterFieldValueByTypeCode(fieldValue, code, traverseArray)
 
 	default:
 		return false, handlererrors.NewCommandErrorMsgWithArgument(
@@ -2048,9 +2043,9 @@ func filterFieldExprType(fieldValue, exprValue any) (bool, error) {
 }
 
 // filterFieldValueByTypeCode filters fieldValue by given type code.
-func filterFieldValueByTypeCode(fieldValue any, code handlerparams.TypeCode) (bool, error) {
+func filterFieldValueByTypeCode(fieldValue any, code handlerparams.TypeCode, traverseArray bool) (bool, error) {
 	// check types.Array elements for match to given code.
-	if array, ok := fieldValue.(*types.Array); ok && code != handlerparams.TypeCodeArray {
+	if array, ok := fieldValue.(*types.Array); ok && traverseArray && code != handlerparams.TypeCodeArray {
 		for i := 0; i < array.Len(); i++ {
 			value, _ := array.Get(i)
 
@@ -2059,7 +2054,7 @@ func filterFieldValueByTypeCode(fieldValue any, code handlerparams.TypeCode) (bo
 				continue
 			}
 
-			res, err := filterFieldValueByTypeCode(value, code)
+			res, err := filterFieldValueByTypeCode(value, code, false)
 			if err != nil {
 				return false, err
 			}

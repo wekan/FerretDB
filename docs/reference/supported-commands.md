@@ -157,7 +157,9 @@ independently.
 On these paths, `$size` tests the selected array itself. `$mod` and bit
 predicates can match elements in ordinary array fields, including fields
 with numeric names. An array selected by an explicit index is tested as a
-whole value.
+whole value. `$type` also tests terminal positional arrays as whole values.
+For ordinary array fields, `$type` can match an element's type. A missing
+path never matches the BSON null type.
 
 ### Projection Operators
 

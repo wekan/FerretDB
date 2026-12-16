@@ -661,3 +661,46 @@ func TestQuerySizeModBitsDottedPositions(t *testing.T) {
 		})
 	}
 }
+
+func TestQueryTypeDottedPositions(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertMany(ctx, []any{
+		bson.M{"_id": "slot-array", "a": bson.A{bson.A{9, nil}}},
+		bson.M{"_id": "slot-scalar", "a": bson.A{9}},
+		bson.M{"_id": "slot-null", "a": bson.A{nil}},
+		bson.M{"_id": "document-array", "a": bson.A{"other", bson.M{"0": bson.A{9, nil}}}},
+		bson.M{"_id": "document-scalar", "a": bson.A{"other", bson.M{"0": 9}}},
+		bson.M{"_id": "missing"},
+		bson.M{"_id": "mixed", "a": bson.A{bson.M{"v": "present"}, bson.M{}}},
+	})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name, path string
+		predicate  bson.D
+		ids        []string
+	}{
+		{"Array", "a.0", bson.D{{"$type", "array"}}, []string{"slot-array", "document-array"}},
+		{"Number", "a.0", bson.D{{"$type", bson.A{"int", "long"}}}, []string{"slot-scalar", "document-array", "document-scalar"}},
+		{"Null", "a.0", bson.D{{"$type", bson.A{"null"}}}, []string{"slot-null", "document-array"}},
+		{"NumericNull", "a.0", bson.D{{"$type", 10}}, []string{"slot-null", "document-array"}},
+		{"NegatedNumber", "a.0", bson.D{{"$not", bson.D{{"$type", "number"}}}}, []string{"slot-array", "slot-null", "missing", "mixed"}},
+		{"NullOrMissingSibling", "a.v", bson.D{{"$type", "string"}, {"$eq", nil}}, []string{"mixed"}},
+		{"NoDottedNull", "a.v", bson.D{{"$type", 10}}, nil},
+		{"NoTopLevelNull", "absent", bson.D{{"$type", 10}}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cursor, err := collection.Find(ctx, bson.D{{tc.path, tc.predicate}})
+			require.NoError(t, err)
+			var rows []struct {
+				ID string `bson:"_id"`
+			}
+			require.NoError(t, cursor.All(ctx, &rows))
+			var ids []string
+			for _, row := range rows {
+				ids = append(ids, row.ID)
+			}
+			require.ElementsMatch(t, tc.ids, ids)
+		})
+	}
+}
