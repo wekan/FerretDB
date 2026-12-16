@@ -549,17 +549,7 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 		return nil, handleMaxTimeMSError(err, maxTimeMS, "aggregate")
 	}
 
-	stages.BindAggregationSources(collStatsDocuments, allowDiskUse, func(ctx context.Context, name string) (types.DocumentsIterator, error) {
-		foreign, err := db.Collection(name)
-		if err != nil {
-			return nil, err
-		}
-		res, err := foreign.Query(ctx, &backends.QueryParams{Operation: "aggregate"})
-		if err != nil {
-			return nil, err
-		}
-		return res.Iter, nil
-	})
+	stages.BindAggregationSources(collStatsDocuments, allowDiskUse, aggregateSource(db))
 
 	// Load the foreign input of lookup and union stages before execution.
 	var bindingStats []aggregations.StageExecutionStats
@@ -1123,6 +1113,21 @@ func readGeoNearHint(value any) (any, error) {
 		return spec, nil
 	}
 	return hint, nil
+}
+
+// aggregateSource opens a collection for pipeline reads and multikey checks.
+func aggregateSource(db backends.Database) func(context.Context, string) (types.DocumentsIterator, error) {
+	return func(ctx context.Context, name string) (types.DocumentsIterator, error) {
+		foreign, err := db.Collection(name)
+		if err != nil {
+			return nil, err
+		}
+		res, err := foreign.Query(ctx, &backends.QueryParams{Operation: "aggregate"})
+		if err != nil {
+			return nil, err
+		}
+		return res.Iter, nil
+	}
 }
 
 // aggregateIndexLister reads metadata for geospatial index selection.

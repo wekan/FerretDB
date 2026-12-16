@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Check multikey `$expr` bounds during `$geoNear` planner-only explain.
+  Report error 291 when no unhinted plan remains. Accept an explicit
+  hint that permits an ordinary scan without evaluating distances.
+
 - Handle hinted compound `2dsphere` scans when a multikey prefix prevents
   `$expr` bounds. Return error 9911902 for matching index members and an
   empty result when the scan has no matches, regardless of document order.

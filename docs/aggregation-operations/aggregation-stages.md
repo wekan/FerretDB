@@ -208,7 +208,10 @@ must supply a predicate on the leading field.
 An unhinted query cannot rely on `$expr` alone when the leading path
 traverses an array in an indexed document. FerretDB checks current index
 members before applying the query filter, including for dotted paths.
-If no other predicate or index supplies a plan, execution returns error 291.
+If no other predicate or index supplies a plan, both execution and
+`queryPlanner` explain return error 291. When every unhinted plan depends
+on `$expr` bounds, planning can scan the collection to check for arrays.
+It does not evaluate the query or calculate distances during this check.
 Removing the last indexed array clears this restriction because FerretDB
 does not yet persist multikey path history.
 When the leading field is itself a `2dsphere` key, use spherical
@@ -231,8 +234,7 @@ when no eligible predicate constrains its leading field. This includes
 queries where only `$expr` constrains a currently multikey prefix. A
 separate equality predicate on the same field can still provide bounds.
 If the ordinary scan has no matching index members, it returns an empty
-result. If that scan
-finds a matching indexed document, execution returns error `9911902`
+result. If that scan finds a matching indexed document, execution returns error `9911902`
 because the document has no distance metadata. Planner-only explain can
 succeed in this case. With a version-1 `2dsphere` index, a missing
 geospatial field can still produce an index entry. Version-1 indexes

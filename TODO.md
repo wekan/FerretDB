@@ -121,7 +121,6 @@ newest push, and the platforms each test image publishes from its registry.
   Verify compound geospatial index eligibility for remaining leading-field
   predicates, multikey paths, and collations. Persist multikey
   path history for compound geospatial indexes across deletes and updates.
-  Verify planner-only explain for multikey `$expr` bounds.
   Verify remaining find proximity predicate syntax, option combinations, and
   planner details against MongoDB.
   Verify on live backends and against MongoDB.

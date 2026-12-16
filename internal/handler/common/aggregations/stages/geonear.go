@@ -242,9 +242,12 @@ func SetGeoNearHint(stage aggregations.Stage, hint any) {
 }
 
 // ValidateGeoNearPlan checks options and index metadata in the main pipeline
-// and collection-backed union branches without constructing their iterators.
+// and collection-backed union branches without evaluating the pipeline.
 // Lookup subpipelines are planned with per-document bindings when they run.
-func ValidateGeoNearPlan(ctx context.Context, pipeline []any, collection string, hint any, vars *types.Document, list func(context.Context, string) (*backends.ListIndexesResult, error)) error {
+func ValidateGeoNearPlan(ctx context.Context, pipeline []any, collection string, hint any, vars *types.Document,
+	list func(context.Context, string) (*backends.ListIndexesResult, error),
+	open func(context.Context, string) (types.DocumentsIterator, error),
+) error {
 	for _, raw := range pipeline {
 		stage := raw.(*types.Document)
 		switch stage.Command() {
@@ -258,7 +261,11 @@ func ValidateGeoNearPlan(ctx context.Context, pipeline []any, collection string,
 				return err
 			}
 			SetGeoNearHint(parsed, hint)
-			if err := parsed.(*geoNear).selectIndex(indexes.Indexes, vars); err != nil {
+			near := parsed.(*geoNear)
+			if err := near.selectIndex(indexes.Indexes, vars); err != nil {
+				return err
+			}
+			if err := near.validateExpressionPlan(ctx, collection, open); err != nil {
 				return err
 			}
 		case "$match":
@@ -281,7 +288,7 @@ func ValidateGeoNearPlan(ctx context.Context, pipeline []any, collection string,
 			target, _ := spec.Get("coll")
 			coll, _ := target.(string)
 			children := must.NotFail(iterator.ConsumeValues(branch.Iterator()))
-			if err := ValidateGeoNearPlan(ctx, children, coll, nil, vars, list); err != nil {
+			if err := ValidateGeoNearPlan(ctx, children, coll, nil, vars, list, open); err != nil {
 				return err
 			}
 		}
@@ -551,6 +558,55 @@ type geoNearResult struct {
 	withinPlanarBounds bool
 }
 
+// A hint permits a regular scan. Only unhinted plans relying exclusively
+// on expression bounds need current index membership to establish eligibility.
+func (g *geoNear) validateExpressionPlan(ctx context.Context, collection string,
+	open func(context.Context, string) (types.DocumentsIterator, error),
+) error {
+	if g.planar || g.hint != nil || len(g.expressionIndexes) == 0 {
+		return nil
+	}
+	iter, err := open(ctx, collection)
+	if err != nil {
+		return err
+	}
+	defer iter.Close()
+	candidates := slices.Clone(g.expressionIndexes)
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		_, doc, err := iter.Next()
+		if errors.Is(err, iterator.ErrIteratorDone) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		candidates, err = checkGeoExpressionIndexes(candidates, doc, false)
+		if err != nil {
+			return err
+		}
+	}
+}
+
+func checkGeoExpressionIndexes(candidates []geoExpressionIndex, doc *types.Document, hinted bool) ([]geoExpressionIndex, error) {
+	for i := len(candidates) - 1; i >= 0; i-- {
+		multikey, err := candidates[i].multikey(doc)
+		if err != nil {
+			return nil, err
+		}
+		if multikey {
+			candidates = slices.Delete(candidates, i, i+1)
+		}
+	}
+	if len(candidates) == 0 && !hinted {
+		return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrNoQueryExecutionPlans,
+			"$geoNear cannot use $expr bounds on a multikey prefix", "$geoNear (stage)")
+	}
+	return candidates, nil
+}
+
 func (g *geoNear) Process(ctx context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser) (types.DocumentsIterator, error) {
 	if g.location.Len() == 0 {
 		return nil, geoNearError("$geoNear index metadata is unavailable")
@@ -578,17 +634,10 @@ func (g *geoNear) Process(ctx context.Context, iter types.DocumentsIterator, clo
 		}
 		// Check membership before applying the query. A nonmatching row can
 		// still make the leading index path multikey.
-		for i := len(candidates) - 1; !g.planar && i >= 0; i-- {
-			multikey, err := candidates[i].multikey(doc)
+		if !g.planar && len(candidates) != 0 {
+			candidates, err = checkGeoExpressionIndexes(candidates, doc, hintedExpression)
 			if err != nil {
 				return nil, err
-			}
-			if multikey {
-				candidates = slices.Delete(candidates, i, i+1)
-				if len(candidates) == 0 && !hintedExpression {
-					return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrNoQueryExecutionPlans,
-						"$geoNear cannot use $expr bounds on a multikey prefix", "$geoNear (stage)")
-				}
 			}
 		}
 		if g.filter != nil {

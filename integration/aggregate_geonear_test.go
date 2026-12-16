@@ -1638,12 +1638,22 @@ func TestAggregateGeoNearCompoundExprAlternatives(t *testing.T) {
 		bson.D{{"tag", bson.A{2}}, {"point", bson.A{2, 0}}},
 	})
 	require.NoError(t, err)
-	_, err = collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"tag", 1}, {"point", "2dsphere"}}})
+	index, err := collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"tag", 1}, {"point", "2dsphere"}}})
 	require.NoError(t, err)
 	filter := bson.D{{"$expr", bson.D{{"$eq", bson.A{"$tag", 1}}}}}
-	run := func(query bson.D) error {
+	pipeline := func(query bson.D) bson.A {
 		spec := bson.D{{"key", "point"}, {"near", bson.D{{"type", "Point"}, {"coordinates", bson.A{0, 0}}}}, {"distanceField", "distance"}, {"query", query}}
-		cursor, err := collection.Aggregate(ctx, bson.A{bson.D{{"$geoNear", spec}}})
+		return bson.A{bson.D{{"$geoNear", spec}}}
+	}
+	explain := func(query bson.D, hint bool) error {
+		cmd := bson.D{{"aggregate", collection.Name()}, {"pipeline", pipeline(query)}, {"cursor", bson.D{}}}
+		if hint {
+			cmd = append(cmd, bson.E{Key: "hint", Value: index})
+		}
+		return collection.Database().RunCommand(ctx, bson.D{{"explain", cmd}, {"verbosity", "queryPlanner"}}).Err()
+	}
+	run := func(query bson.D) error {
+		cursor, err := collection.Aggregate(ctx, pipeline(query))
 		if err != nil {
 			return err
 		}
@@ -1655,9 +1665,15 @@ func TestAggregateGeoNearCompoundExprAlternatives(t *testing.T) {
 	var commandErr mongo.CommandError
 	require.ErrorAs(t, run(filter), &commandErr)
 	require.EqualValues(t, 291, commandErr.Code)
-	require.NoError(t, run(append(filter, bson.E{Key: "tag", Value: 1})))
+	require.ErrorAs(t, explain(filter, false), &commandErr)
+	require.EqualValues(t, 291, commandErr.Code)
+	require.NoError(t, explain(filter, true))
+	direct := append(filter, bson.E{Key: "tag", Value: 1})
+	require.NoError(t, explain(direct, false))
+	require.NoError(t, run(direct))
 	_, err = collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"point", "2dsphere"}}})
 	require.NoError(t, err)
+	require.NoError(t, explain(filter, false))
 	require.NoError(t, run(filter))
 }
 
