@@ -2656,3 +2656,32 @@ func TestAggregateChangeStreamSymbolTypeChange(t *testing.T) {
 	require.Equal(t, "update", event.OperationType)
 	require.Equal(t, bson.M{"value": symbol}, event.UpdateDescription.UpdatedFields)
 }
+
+func TestExplainChangeStreamOptions(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	db := collection.Database()
+	requireChangeStreamTopology(t, ctx, db)
+	for _, tc := range []struct {
+		name string
+		spec bson.D
+		code int32
+	}{
+		{"valid", bson.D{}, 0},
+		{"invalidBoolean", bson.D{{"allChangesForCluster", "true"}}, 14},
+		{"invalidScope", bson.D{{"allChangesForCluster", true}}, 72},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := bson.D{{"aggregate", collection.Name()}, {"cursor", bson.D{}},
+				{"pipeline", mongo.Pipeline{{{"$changeStream", tc.spec}}}}}
+			err := db.RunCommand(ctx, bson.D{{"explain", cmd}, {"verbosity", "queryPlanner"}}).Err()
+			if tc.code == 0 {
+				require.NoError(t, err)
+				return
+			}
+			var commandErr mongo.CommandError
+			require.ErrorAs(t, err, &commandErr)
+			require.Equal(t, tc.code, commandErr.Code)
+		})
+	}
+}

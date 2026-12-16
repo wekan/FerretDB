@@ -74,6 +74,20 @@ type changeBatch struct {
 	exhausted     bool
 }
 
+// validateChangeStreamNamespace checks the requested watch scope.
+func validateChangeStreamNamespace(db, collection string, collectionLevel, cluster bool) error {
+	if cluster {
+		if db != "admin" || collectionLevel {
+			return changeStreamError(handlererrors.ErrInvalidOptions, "allChangesForCluster requires a collectionless aggregate on admin")
+		}
+		return nil
+	}
+	if strings.HasPrefix(collection, "system.") || db == "admin" || db == "local" || db == "config" {
+		return changeStreamError(handlererrors.ErrInvalidNamespace, "Change streams are unavailable on system namespaces")
+	}
+	return nil
+}
+
 func changeStreamError(code handlererrors.ErrorCode, message string) error {
 	return handlererrors.NewCommandErrorMsgWithArgument(code, message, "$changeStream")
 }

@@ -108,6 +108,16 @@ func (h *Handler) explainCommand(connCtx context.Context, command string, params
 		aggregateVars = bindings
 	}
 
+	if params.Aggregate && len(params.StagesDocs) != 0 && params.StagesDocs[0].(*types.Document).Has("$changeStream") {
+		opts, err := parseChangeStream(params.StagesDocs)
+		if err != nil {
+			return nil, err
+		}
+		if err := validateChangeStreamNamespace(params.DB, params.Collection, !params.Collectionless, opts.allChangesForCluster); err != nil {
+			return nil, err
+		}
+	}
+
 	db, err := h.b.Database(params.DB)
 	if err != nil {
 		if backends.ErrorCodeIs(err, backends.ErrorCodeDatabaseNameIsInvalid) {
