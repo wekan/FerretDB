@@ -2378,6 +2378,12 @@ func TestExplainAggregateStageArguments(t *testing.T) {
 		{"EmptyPipelineLookupLocalField", bson.D{{"$lookup", bson.D{{"from", collection.Name()}, {"as", "joined"}, {"pipeline", bson.A{}}, {"localField", ""}, {"foreignField", "value"}}}}, 9},
 		{"EqualityLookupWithLet", bson.D{{"$lookup", bson.D{{"from", collection.Name()}, {"as", "joined"}, {"let", bson.D{{"min", 5}}}, {"localField", "value"}, {"foreignField", "value"}}}}, 9},
 		{"EmptyEqualityLookupForeignField", bson.D{{"$lookup", bson.D{{"from", collection.Name()}, {"as", "joined"}, {"localField", "value"}, {"foreignField", ""}}}}, 9},
+		{"LookupOut", bson.D{{"$lookup", bson.D{{"from", collection.Name()}, {"as", "joined"}, {"pipeline", bson.A{bson.D{{"$out", "never_written"}}}}}}}, 51047},
+		{"LookupMerge", bson.D{{"$lookup", bson.D{{"from", collection.Name()}, {"as", "joined"}, {"pipeline", bson.A{bson.D{{"$merge", "never_written"}}}}}}}, 51047},
+		{"UnionOut", bson.D{{"$unionWith", bson.D{{"coll", collection.Name()}, {"pipeline", bson.A{bson.D{{"$out", "never_written"}}}}}}}, 31441},
+		{"UnionMerge", bson.D{{"$unionWith", bson.D{{"coll", collection.Name()}, {"pipeline", bson.A{bson.D{{"$merge", "never_written"}}}}}}}, 31441},
+		{"InlineUnionOut", bson.D{{"$unionWith", bson.D{{"pipeline", bson.A{bson.D{{"$documents", bson.A{}}}, bson.D{{"$out", "never_written"}}}}}}}, 31441},
+		{"InlineLookupMerge", bson.D{{"$lookup", bson.D{{"as", "joined"}, {"pipeline", bson.A{bson.D{{"$documents", bson.A{}}}, bson.D{{"$merge", "never_written"}}}}}}}, 51047},
 		{"EmptyLookupFrom", bson.D{{"$lookup", bson.D{{"from", ""}, {"as", "joined"}, {"pipeline", bson.A{}}}}}, 73},
 		{"MissingLookupFromWithoutDocuments", bson.D{{"$lookup", bson.D{{"as", "joined"}, {"pipeline", bson.A{}}}}}, 9},
 		{"LookupFromWithDocuments", bson.D{{"$lookup", bson.D{{"from", collection.Name()}, {"as", "joined"}, {"pipeline", bson.A{bson.D{{"$documents", bson.A{}}}}}}}}, 73},
@@ -2431,8 +2437,15 @@ func TestExplainAggregateStageArguments(t *testing.T) {
 					pipeline = append(bson.A{bson.D{{"$documents", bson.A{bson.D{{"value", 1}}}}}}, pipeline...)
 				}
 				command := bson.D{{"aggregate", source}, {"pipeline", pipeline}, {"cursor", bson.D{}}, {"let", bson.D{{"step", 1}}}}
-				for _, mode := range []string{"queryPlanner", "executionStats", "allPlansExecution"} {
-					request := bson.D{{"explain", command}, {"verbosity", mode}}
+				modes := []string{"queryPlanner", "executionStats", "allPlansExecution"}
+				if tc.code == 51047 || tc.code == 31441 {
+					modes = append(modes, "aggregate")
+				}
+				for _, mode := range modes {
+					request := command
+					if mode != "aggregate" {
+						request = bson.D{{"explain", command}, {"verbosity", mode}}
+					}
 					var cmdErr mongo.CommandError
 					err := collection.Database().RunCommand(ctx, request).Err()
 					if tc.code == 0 {

@@ -71,6 +71,9 @@ func newPipelineLookup(spec *types.Document, from string, compile func(string, *
 		return nil, handlererrors.NewCommandErrorMsgWithArgument(
 			handlererrors.ErrFailedToParse, "missing 'pipeline' option to $lookup stage specification", "$lookup (stage)")
 	}
+	if err := rejectForeignWrites(raw, "$lookup", 51047); err != nil {
+		return nil, err
+	}
 	foreign, err := compile(from, raw)
 	if err != nil {
 		return nil, err
@@ -264,6 +267,22 @@ func compileForeignPipeline(from string, pipeline []any, source any) (foreignPip
 		}
 	}
 	return foreignPipeline{from: from, documents: source, pipeline: pipeline, nested: nested}, nil
+}
+
+// rejectForeignWrites validates direct children before compiling their pipeline.
+func rejectForeignWrites(pipeline *types.Array, parent string, code handlererrors.ErrorCode) error {
+	for i := 0; i < pipeline.Len(); i++ {
+		stage, ok := must.NotFail(pipeline.Get(i)).(*types.Document)
+		if !ok || stage.Len() != 1 {
+			continue
+		}
+		switch name := stage.Command(); name {
+		case "$merge", "$out":
+			return handlererrors.NewCommandErrorMsgWithArgument(code,
+				fmt.Sprintf("%s is not allowed within a %s's sub-pipeline", name, parent), parent+" (stage)")
+		}
+	}
+	return nil
 }
 
 // foreignPipelineSource checks whether the pipeline has a valid foreign source.

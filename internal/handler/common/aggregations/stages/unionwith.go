@@ -37,13 +37,6 @@ func init() {
 	Stages["$unionWith"] = newUnionWith
 }
 
-// unionWithDisallowedStages contains the aggregation stages that must not appear inside a
-// $unionWith sub-pipeline (MongoDB disallows writing stages there).
-var unionWithDisallowedStages = map[string]struct{}{
-	"$out":   {},
-	"$merge": {},
-}
-
 // UnionWith represents the $unionWith stage:
 //
 //	{ $unionWith: "<collName>" }
@@ -96,14 +89,6 @@ func newUnionWith(stage *types.Document) (aggregations.Stage, error) {
 			return nil, handlererrors.NewCommandErrorMsgWithArgument(
 				handlererrors.ErrTypeMismatch,
 				"$unionWith pipeline elements must be objects",
-				"$unionWith (stage)",
-			)
-		}
-
-		if _, disallowed := unionWithDisallowedStages[stageDoc.Command()]; disallowed {
-			return nil, handlererrors.NewCommandErrorMsgWithArgument(
-				handlererrors.ErrStageInvalid,
-				fmt.Sprintf("%s is not allowed within a $unionWith's sub-pipeline", stageDoc.Command()),
 				"$unionWith (stage)",
 			)
 		}
@@ -169,6 +154,9 @@ func parseUnionOptions(value any) (string, *types.Array, error) {
 		if coll == "" && pipeline == nil {
 			return "", nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrFailedToParse,
 				"$unionWith requires a collection name or a pipeline", "$unionWith (stage)")
+		}
+		if err := rejectForeignWrites(pipeline, "$unionWith", 31441); err != nil {
+			return "", nil, err
 		}
 		return coll, pipeline, nil
 	default:

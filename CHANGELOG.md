@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Reject `$out` and `$merge` inside `$lookup` and `$unionWith` with the
+  corresponding MongoDB error in aggregation and explain.
+
 - Match MongoDB errors for unknown `$lookup` options, empty output names,
   and missing or empty equality fields in aggregation and explain.
 
