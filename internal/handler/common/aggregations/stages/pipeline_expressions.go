@@ -60,6 +60,17 @@ func validateStage(stage *types.Document, scope map[string]bool, explain bool) e
 		}
 		return nil
 	case "$lookup", "$unionWith", "$facet":
+		if explain && name == "$facet" {
+			_, err := parseFacet(stage, func(name string, branch []any) (facetField, error) {
+				for _, child := range branch {
+					if err := validateStage(child.(*types.Document), scope, true); err != nil {
+						return facetField{}, err
+					}
+				}
+				return facetField{name: name}, nil
+			})
+			return err
+		}
 		spec, _ := must.NotFail(stage.Get(name)).(*types.Document)
 		if spec == nil {
 			return nil // A string $unionWith has no nested pipeline.

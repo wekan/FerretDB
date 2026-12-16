@@ -93,7 +93,8 @@ newest push, and the platforms each test image publishes from its registry.
   once per lookup. Verify expanded inline source plans against later MongoDB
   versions and additional aggregation optimizations beyond constant folding.
   Verify remaining group and window option edge cases, and extend explain-time
-  argument validation to other specialized stages, including nested pipelines.
+  argument validation to other specialized stages, including `$lookup` and
+  `$unionWith` option documents.
   Verify planner output and add storage-level scan counters for dry-run
   writes across backends. Verify collation defaults against later MongoDB
   releases.

@@ -2370,6 +2370,12 @@ func TestExplainAggregateStageArguments(t *testing.T) {
 	}{
 		{"GroupAndWindowLookupVariable", scopedLookup, 0},
 		{"ZeroLimit", bson.D{{"$limit", 0}}, 15958},
+		{"NonObjectFacet", bson.D{{"$facet", 1}}, 40169},
+		{"EmptyFacet", bson.D{{"$facet", bson.D{}}}, 40169},
+		{"NonArrayFacetBranch", bson.D{{"$facet", bson.D{{"branch", 1}}}}, 40170},
+		{"NonObjectFacetStage", bson.D{{"$facet", bson.D{{"branch", bson.A{1}}}}}, 40171},
+		{"DisallowedFacetStage", bson.D{{"$facet", bson.D{{"branch", bson.A{bson.D{{"$out", "never_written"}}}}}}}, 40600},
+		{"EmptyFacetBranch", bson.D{{"$facet", bson.D{{"branch", bson.A{}}}}}, 0},
 		{"NonObjectGroup", bson.D{{"$group", 1}}, 15947},
 		{"MissingGroupKey", bson.D{{"$group", bson.D{}}}, 15955},
 		{"InvalidAccumulator", bson.D{{"$group", bson.D{{"_id", nil}, {"total", 1}}}}, 40234},

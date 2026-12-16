@@ -87,7 +87,7 @@ func parseFacet(stage *types.Document, compile func(string, []any) (facetField, 
 	spec, err := common.GetRequiredParam[*types.Document](stage, "$facet")
 	if err != nil {
 		return nil, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrStageInvalid,
+			handlererrors.ErrorCode(40169),
 			"$facet specification stage must be an object",
 			"$facet (stage)",
 		)
@@ -95,7 +95,7 @@ func parseFacet(stage *types.Document, compile func(string, []any) (facetField, 
 
 	if spec.Len() == 0 {
 		return nil, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrStageInvalid,
+			handlererrors.ErrorCode(40169),
 			"$facet specification must contain at least one field",
 			"$facet (stage)",
 		)
@@ -110,7 +110,7 @@ func parseFacet(stage *types.Document, compile func(string, []any) (facetField, 
 		pipeline, ok := v.(*types.Array)
 		if !ok {
 			return nil, handlererrors.NewCommandErrorMsgWithArgument(
-				handlererrors.ErrStageInvalid,
+				handlererrors.ErrorCode(40170),
 				fmt.Sprintf("arguments to $facet must be arrays, %s is not an array", name),
 				"$facet (stage)",
 			)
@@ -122,7 +122,7 @@ func parseFacet(stage *types.Document, compile func(string, []any) (facetField, 
 			stageDoc, ok := must.NotFail(pipeline.Get(i)).(*types.Document)
 			if !ok {
 				return nil, handlererrors.NewCommandErrorMsgWithArgument(
-					handlererrors.ErrStageInvalid,
+					handlererrors.ErrorCode(40171),
 					"$facet pipeline elements must be objects",
 					"$facet (stage)",
 				)
@@ -130,7 +130,7 @@ func parseFacet(stage *types.Document, compile func(string, []any) (facetField, 
 
 			if _, disallowed := facetDisallowedStages[stageDoc.Command()]; disallowed {
 				return nil, handlererrors.NewCommandErrorMsgWithArgument(
-					handlererrors.ErrStageInvalid,
+					handlererrors.ErrorCode(40600),
 					fmt.Sprintf("%s is not allowed to be used within a $facet stage", stageDoc.Command()),
 					"$facet (stage)",
 				)

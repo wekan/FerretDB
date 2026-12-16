@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Validate `$facet` branch structure and stage restrictions in all aggregation
+  explain modes, using MongoDB error codes.
+
 - Validate `$group` accumulator and `$setWindowFields` specifications in
   aggregation explain while preserving command and enclosing variables.
 
