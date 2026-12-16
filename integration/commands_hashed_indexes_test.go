@@ -543,6 +543,24 @@ func TestCommandsHashedIndexBounds(t *testing.T) {
 			require.Equal(t, tc.want, ids)
 		})
 	}
+	if setup.IsSQLite(t) {
+		var explain bson.Raw
+		err := collection.Database().RunCommand(ctx, bson.D{
+			{"explain", bson.D{
+				{"find", collection.Name()}, {"hint", name},
+				{"min", bson.D{{"value", int64(40158834000849533)}}},
+				{"max", bson.D{{"value", int64(9174449368162552349)}}},
+			}},
+		}).Decode(&explain)
+		require.NoError(t, err)
+		require.Contains(t, explain.String(), name)
+		require.Contains(t, explain.String(), "SEARCH")
+		steps, err := explain.Lookup("queryPlanner", "Plan").Array().Values()
+		require.NoError(t, err)
+		require.NotEmpty(t, steps)
+		require.Contains(t, steps[0].StringValue(), "<expr>>? AND <expr><?")
+	}
+
 	t.Run("CompoundDescendingPrefix", func(t *testing.T) {
 		_, err := collection.UpdateOne(ctx, bson.D{{"_id", 1}}, bson.D{{"$set", bson.D{{"tenant", 2}}}})
 		require.NoError(t, err)

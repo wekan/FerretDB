@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Seek signed integer ranges on leading hash keys in SQLite, MySQL, and
+  MariaDB for hinted find bounds. Continue checking the full BSON interval.
+
 - Honor explicit find bounds on hinted hashed indexes in SQLite, MySQL, and
   MariaDB. Interpret endpoints in index-key order, with raw hash values in
   hashed fields and BSON values in ordinary compound prefixes.

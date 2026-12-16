@@ -134,7 +134,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 	// only a bare {_id: X} filter was pushed down, so every other query decoded
 	// the WHOLE collection in Go on every Meteor poll.
 	whereClause, args := prepareWhereClause(filter)
-	whereClause, args = narrowByIndexBounds(whereClause, args, bounds)
+	whereClause, args = narrowByIndexBounds(whereClause, args, bounds, meta, index)
 	whereClause = addIndexPredicate(whereClause, sparse)
 	if hashCond != "" {
 		if whereClause == "" {
@@ -638,7 +638,7 @@ func (c *collection) Explain(ctx context.Context, params *backends.ExplainParams
 	// Same pushdown as Query — top-level equality conditions
 	// (superset semantics; the Go filter stays authoritative).
 	whereClause, args := prepareWhereClause(filter)
-	whereClause, args = narrowByIndexBounds(whereClause, args, bounds)
+	whereClause, args = narrowByIndexBounds(whereClause, args, bounds, meta, index)
 	whereClause = addIndexPredicate(whereClause, sparse)
 	if hashCond != "" {
 		whereClause = addIndexPredicate(whereClause, hashCond)

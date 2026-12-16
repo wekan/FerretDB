@@ -46,6 +46,28 @@ func (b *Bounds) SerializedSeek(column func(field string) string) (string, []any
 	return condition + ")", []any{start, end}
 }
 
+// HashedSeek builds signed integer comparisons against the leading physical
+// hash key. The residual comparator handles other BSON endpoint types.
+func (b *Bounds) HashedSeek(expr string) (string, []any) {
+	if b == nil || len(b.keys) == 0 || !b.keys[0].Hashed {
+		return "", nil
+	}
+	var terms []string
+	var args []any
+	for i, endpoint := range [][]any{b.min, b.max} {
+		if len(endpoint) == 0 {
+			continue
+		}
+		switch endpoint[0].(type) {
+		case int32, int64:
+			operators := [2]string{">=", "<"}
+			terms = append(terms, expr+" "+operators[i]+" ?")
+			args = append(args, endpoint[0])
+		}
+	}
+	return strings.Join(terms, " AND "), args
+}
+
 func serializedIndexRange(lower, upper any) (string, string, bool) {
 	var integerEncoding bool
 	switch lower := lower.(type) {

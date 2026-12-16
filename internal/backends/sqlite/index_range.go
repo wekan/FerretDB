@@ -14,9 +14,22 @@
 
 package sqlite
 
-import "github.com/FerretDB/FerretDB/internal/backends/indexbounds"
+import (
+	"github.com/FerretDB/FerretDB/internal/backends/indexbounds"
+	"github.com/FerretDB/FerretDB/internal/backends/sqlite/metadata"
+)
 
-func narrowByIndexBounds(where string, args []any, bounds *indexbounds.Bounds) (string, []any) {
+func narrowByIndexBounds(where string, args []any, bounds *indexbounds.Bounds, meta *metadata.Collection, indexName string) (string, []any) {
+	if bounds == nil {
+		return where, args
+	}
+	for _, index := range meta.Settings.Indexes {
+		if indexName == meta.TableName+"_"+index.Name && len(index.Key) != 0 && index.Key[0].Hashed {
+			expr := metadata.HashedKeyExpr(index.Key[0].Field, index.Key)
+			condition, values := bounds.HashedSeek(expr)
+			return addIndexPredicate(where, condition), append(args, values...)
+		}
+	}
 	condition, values := bounds.SerializedSeek(jsonPathExpr)
 	return addIndexPredicate(where, condition), append(args, values...)
 }

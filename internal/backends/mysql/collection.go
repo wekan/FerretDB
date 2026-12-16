@@ -227,6 +227,14 @@ func (c *collection) selectQuery(meta *metadata.Collection, params *backends.Que
 	}
 
 	if hintedHash {
+		hashColumn := metadata.QuoteIdent(hint.HashedColumn())
+		if seek, seekArgs := bounds.HashedSeek(hashColumn); seek != "" {
+			if hashes != "" {
+				hashes += " AND "
+			}
+			hashes += seek
+			hashArgs = append(hashArgs, seekArgs...)
+		}
 		if hashes != "" {
 			query = build(hashes, hashArgs)
 		} else {
@@ -235,7 +243,7 @@ func (c *collection) selectQuery(meta *metadata.Collection, params *backends.Que
 			leading := metadata.QuoteIdent(metadata.SafeColumnName(hint.Key[0].Field))
 			lower := "''"
 			if hint.Key[0].Hashed {
-				leading = metadata.QuoteIdent(hint.HashedColumn())
+				leading = hashColumn
 				lower = "-9223372036854775808"
 			}
 			query = build("("+leading+" IS NULL OR "+leading+" >= "+lower+")", nil)
