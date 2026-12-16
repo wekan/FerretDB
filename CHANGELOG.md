@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Reject unrecognized aggregation stage names in explain, including within
+  nested lookup, facet, and union pipelines.
+
 - Reject empty and multi-field stage documents in aggregation explain plans,
   including nested lookup, facet, and union pipelines.
 

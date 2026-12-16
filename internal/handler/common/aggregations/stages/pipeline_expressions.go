@@ -36,7 +36,13 @@ func ValidateStageVariables(stage *types.Document, scope map[string]bool) error 
 	if err := validateStageShape(stage); err != nil {
 		return err
 	}
-	switch name := stage.Command(); name {
+	name := stage.Command()
+	if _, registered := Stages[name]; !registered {
+		if _, recognized := unsupportedStages[name]; !recognized {
+			return unrecognizedStage(name)
+		}
+	}
+	switch name {
 	case "$lookup", "$unionWith", "$facet":
 		spec, _ := must.NotFail(stage.Get(name)).(*types.Document)
 		if spec == nil {

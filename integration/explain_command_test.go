@@ -2319,3 +2319,36 @@ func TestExplainAggregateStageShape(t *testing.T) {
 		})
 	}
 }
+
+func TestExplainAggregateStageNames(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	unknown := bson.D{{"$ferretUnknownStageForTest", bson.D{}}}
+	for _, tc := range []struct {
+		name  string
+		stage bson.D
+	}{
+		{"TopLevel", unknown},
+		{"Facet", bson.D{{"$facet", bson.D{{"branch", bson.A{unknown}}}}}},
+		{"Lookup", bson.D{{"$lookup", bson.D{{"from", collection.Name()}, {"as", "joined"}, {"pipeline", bson.A{unknown}}}}}},
+		{"Union", bson.D{{"$unionWith", bson.D{{"coll", collection.Name()}, {"pipeline", bson.A{unknown}}}}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, source := range []any{collection.Name(), 1} {
+				pipeline := bson.A{tc.stage}
+				if source == 1 {
+					pipeline = append(bson.A{bson.D{{"$documents", bson.A{bson.D{{"value", 1}}}}}}, pipeline...)
+				}
+				command := bson.D{{"aggregate", source}, {"pipeline", pipeline}, {"cursor", bson.D{}}}
+				for _, mode := range []string{"queryPlanner", "executionStats", "allPlansExecution"} {
+					request := bson.D{{"explain", command}, {"verbosity", mode}}
+					var cmdErr mongo.CommandError
+					err := collection.Database().RunCommand(ctx, request).Err()
+					require.ErrorAs(t, err, &cmdErr, "%v %s", source, mode)
+					require.EqualValues(t, 40324, cmdErr.Code, "%v %s", source, mode)
+					require.Contains(t, cmdErr.Message, "$ferretUnknownStageForTest")
+				}
+			}
+		})
+	}
+}

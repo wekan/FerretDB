@@ -57,21 +57,24 @@ var Stages = map[string]newStageFunc{
 	// please keep sorted alphabetically
 }
 
-// unsupportedStages maps all unsupported yet stages.
+// unsupportedStages lists recognized stages without a generic constructor.
+// The aggregate command handles some of these stages directly.
 var unsupportedStages = map[string]struct{}{
 	// sorted alphabetically
-	"$changeStream":           {},
-	"$currentOp":              {},
-	"$documents":              {},
-	"$indexStats":             {},
-	"$listLocalSessions":      {},
-	"$listSessions":           {},
-	"$merge":                  {},
-	"$out":                    {},
-	"$planCacheStats":         {},
-	"$search":                 {},
-	"$searchMeta":             {},
-	"$sharedDataDistribution": {},
+	"$changeStream":                {},
+	"$changeStreamSplitLargeEvent": {},
+	"$currentOp":                   {},
+	"$documents":                   {},
+	"$indexStats":                  {},
+	"$listLocalSessions":           {},
+	"$listSearchIndexes":           {},
+	"$listSessions":                {},
+	"$merge":                       {},
+	"$out":                         {},
+	"$planCacheStats":              {},
+	"$search":                      {},
+	"$searchMeta":                  {},
+	"$sharedDataDistribution":      {},
 	// please keep sorted alphabetically
 }
 
@@ -101,11 +104,7 @@ func NewStage(stage *types.Document) (aggregations.Stage, error) {
 		)
 
 	case !supported && !unsupported:
-		return nil, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrUnrecognizedPipelineStage,
-			fmt.Sprintf("Unrecognized pipeline stage name: '%s'", name),
-			name+" (stage)", // to differentiate update operator $set from aggregation stage $set, etc
-		)
+		return nil, unrecognizedStage(name)
 	}
 
 	panic("not reached")
@@ -120,4 +119,12 @@ func validateStageShape(stage *types.Document) error {
 		)
 	}
 	return nil
+}
+
+func unrecognizedStage(name string) error {
+	return handlererrors.NewCommandErrorMsgWithArgument(
+		handlererrors.ErrUnrecognizedPipelineStage,
+		fmt.Sprintf("Unrecognized pipeline stage name: '%s'", name),
+		name+" (stage)",
+	)
 }
