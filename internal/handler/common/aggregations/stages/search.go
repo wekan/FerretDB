@@ -33,6 +33,8 @@ import (
 // textSearch scans string fields using local analyzers. Match data
 // belongs to each execution, including repeated invocations in a lookup.
 type textSearch struct {
+	open     func(context.Context, string) (types.DocumentsIterator, error)
+	synonyms map[string]synonymSource
 	mapping  *searchMapping
 	operator string
 	argument any
@@ -168,6 +170,8 @@ func newSearch(stage *types.Document) (aggregations.Stage, error) {
 }
 
 type textClause struct {
+	phrase   bool
+	synonym  string
 	queries  []string
 	analyzer *textAnalyzer
 	paths    [][]string
@@ -177,6 +181,7 @@ type textClause struct {
 }
 
 type searchState struct {
+	synonyms map[*textClause]*synonymQuery
 	keys     []string
 	matched  map[string]bool
 	fields   map[*textClause][]bm25Field
@@ -236,6 +241,16 @@ func (stage *textSearch) parseSearchOperator(name string, raw any) (searchPredic
 	for _, key := range text.Keys() {
 		switch key {
 		case "query", "path":
+		case "synonyms":
+			raw, _ := text.Get(key)
+			s.synonym, _ = raw.(string)
+			s.phrase = !text.Has("matchCriteria")
+			if s.synonym == "" || text.Has("fuzzy") {
+				return nil, searchError("Expected a named synonym mapping without fuzzy")
+			}
+			if stage.mapping != nil && stage.synonyms[s.synonym].analyzer == nil {
+				return nil, searchError("Unknown synonym mapping")
+			}
 		case "fuzzy":
 			v, _ := text.Get(key)
 			opts, err := parseFuzzy(v)
@@ -271,27 +286,31 @@ func (stage *textSearch) parseSearchOperator(name string, raw any) (searchPredic
 	if err != nil {
 		return nil, err
 	}
-	return stage.compileText(s, paths), nil
+	return stage.compileText(s, paths)
 }
 
 func (s *textClause) scan(v any, path []string, visit func(string)) int {
+	return scanSearchValues(v, path, func(value string) int { return s.analyzer.analyze(value, visit) })
+}
+
+func scanSearchValues(v any, path []string, visit func(string) int) int {
 	switch v := v.(type) {
 	case *types.Array:
 		n := 0
 		for i := range v.Len() {
-			n += s.scan(must.NotFail(v.Get(i)), path, visit)
+			n += scanSearchValues(must.NotFail(v.Get(i)), path, visit)
 		}
 		return n
 	case *types.Document:
 		if len(path) > 0 {
 			child, _ := v.Get(path[0])
-			return s.scan(child, path[1:], visit)
+			return scanSearchValues(child, path[1:], visit)
 		}
 	case string:
 		if len(path) != 0 {
 			return 0
 		}
-		return s.analyzer.analyze(v, visit)
+		return visit(v)
 	}
 	return 0
 }
@@ -306,6 +325,9 @@ type bm25Field struct {
 func (s *textClause) frequencies(doc *types.Document, path []string, state *searchState) int {
 	freq := state.counts
 	clear(freq)
+	if query := state.synonyms[s]; query != nil {
+		return scanSearchValues(doc, path, func(value string) int { return query.count(value, s.analyzer, freq) })
+	}
 	if s.fuzzy != nil {
 		expanded := state.expanded[s]
 		return s.scan(doc, path, func(term string) {
@@ -395,7 +417,11 @@ func (s *textClause) matchText(doc *types.Document, state *searchState) (float64
 			score += idf * freq / (freq + norm)
 		}
 	}
-	return score, len(state.matched) > 0 && (!s.all || len(state.matched) == len(s.terms))
+	required := len(s.terms)
+	if query := state.synonyms[s]; query != nil {
+		required = query.groups
+	}
+	return score, len(state.matched) > 0 && (!s.all || len(state.matched) == required)
 }
 
 func (s *textSearch) Process(ctx context.Context, input types.DocumentsIterator, closer *iterator.MultiCloser) (types.DocumentsIterator, error) {
@@ -413,6 +439,9 @@ func (s *textSearch) ProcessWithStats(ctx context.Context, input types.Documents
 	var matches int64
 	sourceIndex := -1
 	freq := &searchState{counts: map[string]float64{}, matched: map[string]bool{}}
+	if err := s.prepareSynonyms(ctx, freq); err != nil {
+		return nil, err
+	}
 	if len(s.fuzzy) > 0 {
 		var err error
 		input, err = s.expandFuzzy(ctx, input, closer, payloads, freq)

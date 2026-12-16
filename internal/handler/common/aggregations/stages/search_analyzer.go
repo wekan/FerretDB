@@ -31,6 +31,7 @@ import (
 type analyzerRegistry map[string]*textAnalyzer
 type tokenFilter func(string) string
 type textAnalyzer struct {
+	hasGrams   bool
 	builtin    string
 	characters []func(string) string
 	grams      tokenExpansion
@@ -231,6 +232,7 @@ func compileAnalyzer(spec *types.Document) (*textAnalyzer, error) {
 		a.filters = append(a.filters, expand)
 		return nil
 	})
+	a.hasGrams = hasGrams
 	return a, err
 }
 

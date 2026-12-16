@@ -544,3 +544,87 @@ func TestAggregateLocalTextSearchLanguages(t *testing.T) {
 	}
 	check(t, "custom", "run", 1)
 }
+
+func TestAggregateLocalTextSearchSynonyms(t *testing.T) {
+	t.Parallel()
+	if setup.IsMongoDB(t) {
+		t.Skip("Local search reads synonym collections at query time")
+	}
+	ctx, coll := setup.Setup(t)
+	db := coll.Database()
+	source := db.Collection(coll.Name() + "_syn")
+	defer source.Drop(ctx)
+	_, err := source.InsertMany(ctx, []any{
+		bson.M{"mappingType": "equivalent", "synonyms": bson.A{"car", "vehicle", "motor car"}},
+		bson.M{"mappingType": "explicit", "input": bson.A{"nyc", "big apple"}, "synonyms": bson.A{"New York"}},
+	})
+	require.NoError(t, err)
+	for i, title := range []any{"red car", "red vehicle", "blue motor car", "New York", "nyc", "New busy York", bson.A{"New", "York"}, "Big Apple"} {
+		_, err = coll.InsertOne(ctx, bson.M{"_id": i + 1, "title": title})
+		require.NoError(t, err)
+	}
+	mapping := bson.M{"name": "aliases", "analyzer": "lucene.standard", "source": bson.M{"collection": source.Name()}}
+	def := bson.M{"mappings": bson.M{"dynamic": true}, "synonyms": bson.A{mapping}}
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"createSearchIndexes", coll.Name()}, {"indexes", bson.A{bson.M{"name": "words", "definition": def}}}}).Err())
+	text := bson.M{"path": "title", "synonyms": "aliases", "matchCriteria": "all"}
+	query := bson.M{"index": "words", "text": text}
+	check := func(q string, ids ...int32) {
+		t.Helper()
+		text["query"] = q
+		cursor, err := coll.Aggregate(ctx, bson.A{bson.M{"$search": query}, bson.M{"$sort": bson.M{"_id": 1}}})
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cursor.All(ctx, &rows))
+		require.Len(t, rows, len(ids), q)
+		for i, row := range rows {
+			require.Equal(t, ids[i], row["_id"], q)
+		}
+	}
+	check("VEHICLE", 1, 2, 3)
+	check("motor car", 1, 2, 3)
+	check("red vehicle", 1, 2)
+	check("nyc", 4)
+	check("big apple", 4)
+	check("apple", 8)
+	check("New York", 4, 6, 7)
+	delete(text, "matchCriteria")
+	check("New York", 4)
+	check("red motor car", 1, 2)
+	check("vehicle red")
+	text["matchCriteria"] = "any"
+	check("blue vehicle", 1, 2, 3)
+	text["matchCriteria"] = "all"
+	_, err = source.InsertOne(ctx, bson.M{"mappingType": "explicit", "input": bson.A{"nyc"}, "synonyms": bson.A{"NYC"}})
+	require.NoError(t, err)
+	check("nyc", 4, 5)
+	cursor, err := coll.Aggregate(ctx, bson.A{bson.M{"$searchMeta": query}})
+	require.NoError(t, err)
+	var rows []bson.M
+	require.NoError(t, cursor.All(ctx, &rows))
+	require.Equal(t, []bson.M{{"count": bson.M{"lowerBound": int64(2)}}}, rows)
+	reject := func() {
+		t.Helper()
+		_, err := coll.Aggregate(ctx, bson.A{bson.M{"$search": query}})
+		require.Error(t, err)
+	}
+	text["synonyms"] = "missing"
+	reject()
+	text["synonyms"] = "aliases"
+	text["fuzzy"] = bson.M{}
+	reject()
+	delete(text, "fuzzy")
+	_, err = source.InsertOne(ctx, bson.M{"mappingType": "explicit", "synonyms": bson.A{"broken"}})
+	require.NoError(t, err)
+	reject()
+	_, err = source.DeleteMany(ctx, bson.M{})
+	require.NoError(t, err)
+	check("nyc", 5)
+	def["analyzer"] = "lucene.keyword"
+	update := func() error {
+		return db.RunCommand(ctx, bson.D{{"updateSearchIndex", coll.Name()}, {"name", "words"}, {"definition", def}}).Err()
+	}
+	require.NoError(t, update())
+	reject()
+	def["synonyms"] = bson.A{mapping, mapping}
+	require.Error(t, update())
+}

@@ -188,12 +188,15 @@ func (m *searchMapping) resolve(path []string, kind, multi string) (analyzerPair
 
 func (s *textSearch) bindTextIndex(def *types.Document) error {
 	for _, key := range def.Keys() {
-		if key != "analyzers" && key != "mappings" && key != "analyzer" && key != "searchAnalyzer" {
+		if key != "synonyms" && key != "analyzers" && key != "mappings" && key != "analyzer" && key != "searchAnalyzer" {
 			return searchError("Unknown text index option: " + key)
 		}
 	}
 	registry, err := newAnalyzerRegistry(def)
 	if err != nil {
+		return err
+	}
+	if err := s.parseSynonyms(def, registry); err != nil {
 		return err
 	}
 	standard := registry["lucene.standard"]
@@ -222,7 +225,7 @@ func (s *textSearch) bindTextIndex(def *types.Document) error {
 
 // Combine paths with the same analyzer pair so all-term queries can
 // satisfy different terms in different fields of the same group.
-func (stage *textSearch) compileText(spec *textClause, paths []searchPath) searchPredicate {
+func (stage *textSearch) compileText(spec *textClause, paths []searchPath) (searchPredicate, error) {
 	groups := map[analyzerPair]*textClause{}
 	var clauses []*textClause
 	for _, selected := range paths {
@@ -231,9 +234,15 @@ func (stage *textSearch) compileText(spec *textClause, paths []searchPath) searc
 		if !ok {
 			continue
 		}
+		if spec.synonym != "" && stage.mapping != nil {
+			a := stage.synonyms[spec.synonym].analyzer
+			if a != pair.field || a != pair.query {
+				return nil, searchError("Synonym analyzer must match the text field and query analyzers")
+			}
+		}
 		clause := groups[pair]
 		if clause == nil {
-			clause = &textClause{terms: map[string]string{}, queries: spec.queries, analyzer: pair.field, all: spec.all, fuzzy: spec.fuzzy}
+			clause = &textClause{phrase: spec.phrase, synonym: spec.synonym, terms: map[string]string{}, queries: spec.queries, analyzer: pair.field, all: spec.all, fuzzy: spec.fuzzy}
 			clause.analyzeQuery(pair.query)
 			groups[pair] = clause
 			clauses = append(clauses, clause)
@@ -245,7 +254,7 @@ func (stage *textSearch) compileText(spec *textClause, paths []searchPath) searc
 		clause.paths = append(clause.paths, path)
 	}
 	if len(clauses) == 1 {
-		return clauses[0].matchText
+		return clauses[0].matchText, nil
 	}
 	return func(doc *types.Document, state *searchState) (float64, bool) {
 		var score float64
@@ -257,7 +266,7 @@ func (stage *textSearch) compileText(spec *textClause, paths []searchPath) searc
 			}
 		}
 		return score, matched
-	}
+	}, nil
 }
 
 func (s *textClause) analyzeQuery(analyzer *textAnalyzer) {

@@ -414,7 +414,7 @@ nonfinite final function score becomes zero and the document still matches.
 Both `path` and `query` accept a string or an array of strings. Dotted paths
 traverse arrays. The default analyzer lowercases runs of Unicode letters, numbers
 and marks. The default `matchCriteria` is `"any"`. Select a language analyzer for
-stemming. Synonyms are unavailable.
+stemming. With synonyms, omitted `matchCriteria` uses phrase matching.
 
 Local text search uses [BM25](https://www.mongodb.com/docs/search/query/score/get-details/)
 with `k1 = 1.2` and `b = 0.75`. Each field contributes separately. For a
@@ -436,6 +436,55 @@ compound filters. Other tenants' documents can influence relevance even
 when results and counts are filtered. Input documents can spill to disk
 with `allowDiskUse: true`. Scores, offsets and term statistics stay in memory.
 Exact `$searchMeta` queries skip this buffering and ranking pass.
+
+### Match synonyms
+
+Store [synonym rules](https://www.mongodb.com/docs/search/indexes/synonyms/)
+in an ordinary collection in the same database. Reference it by name in
+the index and choose the mapping in the text query.
+
+```javascript
+db.articleTerms.insertMany([
+  { mappingType: "equivalent", synonyms: ["car", "vehicle", "motor car"] },
+  { mappingType: "explicit", input: ["nyc"], synonyms: ["new york"] }
+]);
+db.runCommand({
+  createSearchIndexes: "articles",
+  indexes: [{
+    name: "withTerms",
+    definition: {
+      mappings: { dynamic: true },
+      synonyms: [{
+        name: "aliases",
+        analyzer: "lucene.standard",
+        source: { collection: "articleTerms" }
+      }]
+    }
+  }]
+});
+db.articles.aggregate([{ $search: {
+  index: "withTerms",
+  text: { path: "title", query: "red vehicle", synonyms: "aliases", matchCriteria: "all" }
+} }]);
+```
+
+The example matches `red car`. Equivalent rules work in both directions.
+Explicit rules replace their inputs. Here `nyc` finds `new york`. Add
+`nyc` to the output list to match the abbreviation as well.
+
+- Choose `any` or `all` to combine query terms. Each synonym group counts
+  as one condition. Without `matchCriteria`, each query string must match
+  in order as a contiguous phrase within one field value. An array of
+  query strings offers alternative phrases.
+- FerretDB expands the longest matching input once and counts alternatives
+  together for local BM25. Phrases use analyzed tokens. Overlapping rules
+  and positions around removed stopwords can differ from Atlas.
+- Use the same analyzer for the mapping, field and query. Gram analyzers
+  and the `fuzzy` option cannot be combined with synonym expansion.
+- Each search stage reads the selected source into memory at execution
+  time. Edits take effect on the next query. Malformed rules fail the
+  search. Source rules apply across the collection, including when a
+  compound filter restricts the result to one tenant.
 
 ### Match spelling variants
 

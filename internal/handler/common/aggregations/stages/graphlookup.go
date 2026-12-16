@@ -146,6 +146,7 @@ func BindAggregationSources(stages []aggregations.Stage, allowDiskUse bool, open
 	for _, stage := range stages {
 		switch s := stage.(type) {
 		case *textSearch:
+			s.open = open
 			s.disk.allowDiskUse = allowDiskUse
 		case *rankFusion:
 			s.disk.allowDiskUse = allowDiskUse

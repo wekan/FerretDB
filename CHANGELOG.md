@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Support collection-backed equivalent and explicit synonyms in local
+  `$search` and `$searchMeta`. Resolve multiword phrases within a string
+  and reload selected mappings for each execution.
+
 - Add 15 language analyzers to local text search, including Finnish, English
   and Turkish. Support `snowballStemming` and `porterStemming` token filters
   in custom analyzers without automatically dropping stopwords.
