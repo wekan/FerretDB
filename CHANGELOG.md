@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Reject empty and multi-field stage documents in aggregation explain plans,
+  including nested lookup, facet, and union pipelines.
+
 - Report constant-expression optimization errors in planner-only aggregation
   explain, before reading any documents.
 

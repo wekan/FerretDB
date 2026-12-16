@@ -77,12 +77,8 @@ var unsupportedStages = map[string]struct{}{
 
 // NewStage creates a new aggregation stage.
 func NewStage(stage *types.Document) (aggregations.Stage, error) {
-	if stage.Len() != 1 {
-		return nil, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrStageInvalid,
-			"A pipeline stage specification object must contain exactly one field.",
-			"aggregate",
-		)
+	if err := validateStageShape(stage); err != nil {
+		return nil, err
 	}
 
 	name := stage.Command()
@@ -113,4 +109,15 @@ func NewStage(stage *types.Document) (aggregations.Stage, error) {
 	}
 
 	panic("not reached")
+}
+
+func validateStageShape(stage *types.Document) error {
+	if stage.Len() != 1 {
+		return handlererrors.NewCommandErrorMsgWithArgument(
+			handlererrors.ErrStageInvalid,
+			"A pipeline stage specification object must contain exactly one field.",
+			"aggregate",
+		)
+	}
+	return nil
 }

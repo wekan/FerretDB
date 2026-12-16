@@ -33,6 +33,9 @@ import (
 // without executing or substituting values. Validate assignment paths before
 // visiting the expressions attached to them.
 func ValidateStageVariables(stage *types.Document, scope map[string]bool) error {
+	if err := validateStageShape(stage); err != nil {
+		return err
+	}
 	switch name := stage.Command(); name {
 	case "$lookup", "$unionWith", "$facet":
 		spec, _ := must.NotFail(stage.Get(name)).(*types.Document)
