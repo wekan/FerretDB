@@ -52,12 +52,49 @@ func (d Dialect) sessionCatalogSchema() schemaStatement {
 	return stmt
 }
 
+type sessionCatalog struct {
+	db      *sql.DB
+	dialect Dialect
+
+	// The DocStore backend does not initialize the shared SQL schema.
+	prepare func(ctx context.Context, create bool) (bool, error)
+}
+
 // SessionCatalog returns the catalog in the connected SQL schema.
-func (b *backend) SessionCatalog() backends.SessionCatalog { return b }
+func (b *backend) SessionCatalog() backends.SessionCatalog {
+	return &sessionCatalog{db: b.db, dialect: b.dialect}
+}
+
+// NewHANASessionCatalog opens the session catalog independently of the
+// shared SQL document tables for the legacy HANA DocStore backend.
+func NewHANASessionCatalog(db *sql.DB) backends.SessionCatalog {
+	stmt := HANA.sessionCatalogSchema()
+	return &sessionCatalog{
+		db: db, dialect: HANA,
+		prepare: func(ctx context.Context, create bool) (bool, error) {
+			found, err := hanaStorageObjectExists(ctx, db, stmt)
+			if err != nil || found || !create {
+				return found, err
+			}
+			if _, err := db.ExecContext(ctx, stmt.sql); err != nil {
+				// Another instance may have created the table after the check.
+				if found, checkErr := hanaStorageObjectExists(ctx, db, stmt); checkErr != nil || !found {
+					return false, err
+				}
+			}
+			return true, nil
+		},
+	}
+}
 
 // RefreshSessions retries if another server inserted an absent row while this
 // refresh was in progress.
-func (b *backend) RefreshSessions(ctx context.Context, records []backends.SessionRecord, cutoff time.Time) error {
+func (s *sessionCatalog) RefreshSessions(ctx context.Context, records []backends.SessionRecord, cutoff time.Time) error {
+	if s.prepare != nil {
+		if ready, err := s.prepare(ctx, len(records) != 0); err != nil || !ready {
+			return err
+		}
+	}
 	refresh := func(c catalog) error {
 		for _, record := range records {
 			if err := c.mergeSessionRecord(ctx, record); err != nil {
@@ -67,9 +104,9 @@ func (b *backend) RefreshSessions(ctx context.Context, records []backends.Sessio
 		_, err := c.db.ExecContext(ctx, "DELETE FROM "+sessionCatalogTable+" WHERE last_use < "+c.dialect.bind(1), cutoff.UnixNano())
 		return err
 	}
-	err := b.updateCatalog(ctx, refresh)
+	err := updateCatalog(ctx, s.db, s.dialect, refresh)
 	if isUniqueViolation(err) || errors.Is(err, errSessionRefreshRace) {
-		err = b.updateCatalog(ctx, refresh)
+		err = updateCatalog(ctx, s.db, s.dialect, refresh)
 	}
 	return err
 }
@@ -116,18 +153,23 @@ func (c catalog) mergeSessionRecord(ctx context.Context, record backends.Session
 }
 
 // ListSessions returns live refreshed records, optionally limited to user IDs.
-func (b *backend) ListSessions(ctx context.Context, users [][32]byte, cutoff time.Time) ([]backends.SessionRecord, error) {
-	query := "SELECT user_digest, session_id, last_use FROM " + sessionCatalogTable + " WHERE ended = 0 AND last_use >= " + b.dialect.bind(1)
+func (s *sessionCatalog) ListSessions(ctx context.Context, users [][32]byte, cutoff time.Time) ([]backends.SessionRecord, error) {
+	if s.prepare != nil {
+		if ready, err := s.prepare(ctx, false); err != nil || !ready {
+			return nil, err
+		}
+	}
+	query := "SELECT user_digest, session_id, last_use FROM " + sessionCatalogTable + " WHERE ended = 0 AND last_use >= " + s.dialect.bind(1)
 	args := []any{cutoff.UnixNano()}
 	if len(users) != 0 {
 		params := make([]string, len(users))
 		for i := range users {
-			params[i] = b.dialect.bind(len(args) + 1)
+			params[i] = s.dialect.bind(len(args) + 1)
 			args = append(args, users[i][:])
 		}
 		query += " AND user_digest IN (" + strings.Join(params, ", ") + ")"
 	}
-	rows, err := b.db.QueryContext(ctx, query, args...)
+	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}

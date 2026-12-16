@@ -203,10 +203,10 @@ newest push, and the platforms each test image publishes from its registry.
   to remaining operators and expression entry points. JavaScript
   `$accumulator` callbacks and group-key evaluation honor operation cancellation.
 - **Session listing parity:** authorize cross-user `$listLocalSessions`
-  through role-based privileges. SQLite, native PostgreSQL, MySQL, and the shared SQL backend support
-  persistent `$listSessions` for the authenticated caller. Verify hosted
-  shared SQL dialects, extend storage to legacy HANA, and add
-  cross-user listing through cluster privileges.
+  through role-based privileges. SQLite, native PostgreSQL, MySQL, HANA DocStore,
+  and the shared SQL backend implement persistent `$listSessions` for the
+  authenticated caller. Verify HANA DocStore and hosted shared SQL dialects
+  and add cross-user listing through cluster privileges.
   Sessionless cursors use a ten-minute idle timeout and honor `noCursorTimeout`.
 - **Time-series collections:** add physical bucket storage,
   MongoDB-compatible columnar size accounting, and

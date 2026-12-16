@@ -46,6 +46,11 @@ func IsMySQL(tb testtb.TB) bool {
 	return *targetBackendF == "ferretdb-mysql"
 }
 
+// IsHANA reports whether the target uses the legacy HANA DocStore backend.
+func IsHANA(tb testtb.TB) bool {
+	return *targetBackendF == "ferretdb-hana"
+}
+
 // IsSQLStore reports whether the target uses shared SQL storage.
 func IsSQLStore(tb testtb.TB) bool {
 	switch *targetBackendF {

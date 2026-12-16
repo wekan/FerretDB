@@ -101,12 +101,16 @@ func (b *backend) DropDatabase(ctx context.Context, params *backends.DropDatabas
 }
 
 func (b *backend) updateCatalog(ctx context.Context, update func(catalog) error) error {
-	tx, err := b.db.BeginTx(ctx, nil)
+	return updateCatalog(ctx, b.db, b.dialect, update)
+}
+
+func updateCatalog(ctx context.Context, db *sql.DB, dialect Dialect, update func(catalog) error) error {
+	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if err := update(catalog{db: tx, dialect: b.dialect}); err != nil {
+	if err := update(catalog{db: tx, dialect: dialect}); err != nil {
 		return err
 	}
 	return tx.Commit()

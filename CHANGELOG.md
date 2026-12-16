@@ -4,6 +4,8 @@
 
 ## Upcoming FerretDB release
 
+- Persist logical sessions for `$listSessions` on the HANA DocStore backend.
+
 - Add a persistent `$listSessions` catalog to the shared SQL backend.
 
 - Persist logical sessions for `$listSessions` on MySQL using the configured

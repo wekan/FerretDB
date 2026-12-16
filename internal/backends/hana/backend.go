@@ -23,6 +23,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/backends/sqlstore"
 	"github.com/FerretDB/FerretDB/internal/util/fsql"
 	"github.com/FerretDB/FerretDB/internal/util/lazyerrors"
 	"github.com/FerretDB/FerretDB/internal/util/state"
@@ -30,8 +31,9 @@ import (
 
 // backend implements backends.Backend interface.
 type backend struct {
-	hdb *fsql.DB
-	l   *slog.Logger
+	hdb      *fsql.DB
+	l        *slog.Logger
+	sessions backends.SessionCatalog
 }
 
 // NewBackendParams represents the parameters of NewBackend function.
@@ -55,10 +57,14 @@ func NewBackend(params *NewBackendParams) (backends.Backend, error) {
 	hdb.BatchSize = params.BatchSize
 
 	return backends.BackendContract(&backend{
-		hdb: hdb,
-		l:   params.L,
+		hdb:      hdb,
+		l:        params.L,
+		sessions: sqlstore.NewHANASessionCatalog(db),
 	}), nil
 }
+
+// SessionCatalog returns the catalog maintained by the configured HANA user.
+func (b *backend) SessionCatalog() backends.SessionCatalog { return b.sessions }
 
 // Close implements backends.Backend interface.
 func (b *backend) Close() {
