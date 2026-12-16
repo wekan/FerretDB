@@ -73,13 +73,12 @@ func parseGeoWithinShape(key string, arg any) (geoWithinRegion, error) {
 	case "$geometry":
 		return parseGeoWithinGeometry(arg)
 	}
-	pair, ok := arg.(*types.Array)
-	if !ok || pair.Len() != 2 {
+	length, field := geoContainerFields(arg)
+	if length < 2 || (key != "$box" && length != 2) {
 		return geoWithinRegion{}, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue,
 			"$geoWithin requires two arguments for "+key)
 	}
-	first, _ := pair.Get(0)
-	second, _ := pair.Get(1)
+	first, second := field(0), field(1)
 	x, y, valid := geoWithinPoint(first)
 	if valid {
 		switch key {
@@ -146,16 +145,16 @@ func sphericalGeoWithinCircle(lon, lat, radius float64) geoWithinRegion {
 }
 
 func parseGeoWithinPolygon(value any) (geoWithinRegion, error) {
-	array, ok := value.(*types.Array)
-	if !ok || array.Len() < 3 {
+	length, field := geoContainerFields(value)
+	if length < 3 {
 		return geoWithinRegion{}, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue,
 			"$polygon requires at least three finite coordinate pairs")
 	}
 
 	type vertex struct{ x, y float64 }
-	vertices := make([]vertex, array.Len())
+	vertices := make([]vertex, length)
 	for i := range vertices {
-		point, _ := array.Get(i)
+		point := field(i)
 		x, y, ok := geoWithinPoint(point)
 		if !ok {
 			return geoWithinRegion{}, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue,

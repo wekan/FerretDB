@@ -1043,3 +1043,78 @@ func TestIndexTTLMultikey(t *testing.T) {
 	}
 	require.ElementsMatch(t, want, ids)
 }
+
+func TestGeoWithinPolygonVertexForms(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertMany(ctx, []any{
+		bson.D{{"_id", "inside"}, {"location", bson.A{1, 1}}},
+		bson.D{{"_id", "edge"}, {"location", bson.A{1, 0}}},
+		bson.D{{"_id", "corner"}, {"location", bson.A{0, 0}}},
+		bson.D{{"_id", "outside"}, {"location", bson.A{3, 3}}},
+	})
+	require.NoError(t, err)
+	for _, test := range []struct {
+		name     string
+		vertices any
+		ids      []string
+	}{
+		{"extra", bson.A{bson.A{0, 0, "ignored"}, bson.A{2, 0}, bson.A{2, 2}, bson.A{0, 2}}, nil},
+		{"object", bson.A{bson.D{{"x", 0}, {"y", 0}}, bson.A{2, 0}, bson.A{2, 2}, bson.A{0, 2}}, []string{"inside", "edge", "corner"}},
+		{"objectList", bson.D{{"a", bson.A{0, 0}}, {"b", bson.A{2, 0}}, {"c", bson.A{2, 2}}, {"d", bson.A{0, 2}}}, []string{"inside", "edge", "corner"}},
+		{"repeated", bson.A{bson.A{0, 0}, bson.A{2, 0}, bson.A{2, 0}, bson.A{2, 2}, bson.A{0, 2}, bson.A{0, 0}}, []string{"inside", "edge", "corner"}},
+		{"line", bson.A{bson.A{0, 0}, bson.A{1, 0}, bson.A{2, 0}}, []string{"edge", "corner"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			filter := bson.D{{"location", bson.D{{"$geoWithin", bson.D{{"$polygon", test.vertices}}}}}}
+			cursor, err := collection.Find(ctx, filter)
+			if test.ids == nil {
+				var commandErr mongo.CommandError
+				require.ErrorAs(t, err, &commandErr)
+				require.EqualValues(t, 2, commandErr.Code)
+				return
+			}
+			require.NoError(t, err)
+			var rows []struct {
+				ID string `bson:"_id"`
+			}
+			require.NoError(t, cursor.All(ctx, &rows))
+			var ids []string
+			for _, row := range rows {
+				ids = append(ids, row.ID)
+			}
+			require.ElementsMatch(t, test.ids, ids)
+		})
+	}
+}
+
+func TestGeoWithinNamedShapeArguments(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.D{{"location", bson.A{1, 0}}})
+	require.NoError(t, err)
+	for _, shape := range []string{"$box", "$center", "$centerSphere"} {
+		t.Run(shape, func(t *testing.T) {
+			var endpoint any = 2
+			if shape == "$box" {
+				endpoint = bson.A{2, 2}
+			}
+			for i, arguments := range []any{
+				bson.D{{"first", bson.A{0, 0}}, {"second", endpoint}},
+				bson.D{{"first", bson.A{0, 0}}, {"second", endpoint}, {"extra", "ignored"}},
+				bson.A{bson.A{0, 0}, endpoint, "ignored"},
+			} {
+				filter := bson.D{{"location", bson.D{{"$geoWithin", bson.D{{shape, arguments}}}}}}
+				count, err := collection.CountDocuments(ctx, filter)
+				if i == 0 || shape == "$box" {
+					require.NoError(t, err)
+					require.EqualValues(t, 1, count)
+				} else {
+					var commandErr mongo.CommandError
+					require.ErrorAs(t, err, &commandErr)
+					require.EqualValues(t, 2, commandErr.Code)
+				}
+			}
+		})
+	}
+}

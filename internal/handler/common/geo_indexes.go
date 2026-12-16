@@ -184,7 +184,7 @@ func VisitPlanarPoints(value any, bounds backends.Plane2DOptions, visit func(flo
 
 // Index extraction also accepts objects whose named values are points.
 func visitPlanarPoints(value any, bounds backends.Plane2DOptions, visit func(float64, float64, any), spherical, allowNamed bool) (handlererrors.ErrorCode, error) {
-	length, field := planarFields(value)
+	length, field := geoContainerFields(value)
 	if length == 0 {
 		return 0, nil
 	}
@@ -208,7 +208,7 @@ func visitPlanarPoints(value any, bounds backends.Plane2DOptions, visit func(flo
 	return 0, nil
 }
 
-func planarFields(value any) (int, func(int) any) {
+func geoContainerFields(value any) (int, func(int) any) {
 	switch value := value.(type) {
 	case *types.Array:
 		return value.Len(), func(i int) any { return must.NotFail(value.Get(i)) }
@@ -221,7 +221,7 @@ func planarFields(value any) (int, func(int) any) {
 }
 
 func visitPlanarPair(value any, bounds backends.Plane2DOptions, visit func(float64, float64, any), spherical bool) (handlererrors.ErrorCode, error) {
-	length, field := planarFields(value)
+	length, field := geoContainerFields(value)
 	switch length {
 	case 0:
 		return 0, nil

@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Accept ordered documents as argument lists for `$geoWithin` box,
+  circle, and legacy polygon shapes. Ignore trailing `$box` arguments.
+
 - Accept legacy `$centerSphere` syntax in `$geoIntersects`, matching
   MongoDB 8.0's empty result when the circle is the last supplied shape.
 

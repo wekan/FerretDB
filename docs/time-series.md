@@ -192,6 +192,11 @@ For planar `$center`, points aligned with the center on either axis are
 included at the circle boundary even if subtracting the center rounds
 their distance slightly past the radius.
 
+`$box`, `$center`, `$centerSphere`, and legacy `$polygon` accept
+ordered documents as argument lists. Values are read in field order.
+`$box` uses its first two arguments, while circle shapes require exactly
+two and polygon vertices remain coordinate pairs.
+
 Both `$center` and `$centerSphere` accept positive infinity as an unbounded
 radius. `$centerSphere` still requires valid longitude and latitude.
 
