@@ -67,7 +67,7 @@ var hashTypeTags = map[bsontype.Type]int32{
 	bsontype.Undefined: 0, bsontype.Null: 5, bsontype.Double: 10, bsontype.Int32: 10, bsontype.Int64: 10, bsontype.Decimal128: 10,
 	bsontype.String: 15, bsontype.Symbol: 15, bsontype.EmbeddedDocument: 20, bsontype.Array: 25,
 	bsontype.Binary: 30, bsontype.ObjectID: 35, bsontype.Boolean: 40,
-	bsontype.DateTime: 45, bsontype.Timestamp: 47, bsontype.Regex: 50, bsontype.JavaScript: 60,
+	bsontype.DateTime: 45, bsontype.Timestamp: 47, bsontype.Regex: 50, bsontype.JavaScript: 60, bsontype.CodeWithScope: 65,
 }
 
 func writeHashInt32(digest hash.Hash, value int32) {
@@ -88,18 +88,16 @@ func hashIndexValue(digest hash.Hash, value bsoncore.Value, name []byte) error {
 	}
 
 	switch value.Type {
+	case bsontype.CodeWithScope:
+		code, scope, ok := value.CodeWithScopeOK()
+		if !ok {
+			return fmt.Errorf("invalid BSON Code with Scope")
+		}
+		_, _ = digest.Write([]byte(code))
+		_, _ = digest.Write([]byte{0})
+		return hashIndexDocument(digest, scope)
 	case bsontype.EmbeddedDocument, bsontype.Array:
-		// BSON arrays use their decimal positions as field names.
-		elements, err := bsoncore.Document(value.Data).Elements()
-		if err != nil {
-			return err
-		}
-		for _, element := range elements {
-			if err := hashIndexValue(digest, element.Value(), element.KeyBytes()); err != nil {
-				return err
-			}
-		}
-		writeHashInt32(digest, 0) // End-of-object tag has no field name.
+		return hashIndexDocument(digest, bsoncore.Document(value.Data))
 	case bsontype.Double, bsontype.Int32, bsontype.Int64, bsontype.Decimal128:
 		var encoded [8]byte
 		binary.LittleEndian.PutUint64(encoded[:], uint64(hashIndexNumber(value)))
@@ -107,6 +105,21 @@ func hashIndexValue(digest hash.Hash, value bsoncore.Value, name []byte) error {
 	default:
 		_, _ = digest.Write(value.Data)
 	}
+	return nil
+}
+
+// hashIndexDocument hashes each field in BSON order and then the end-of-object tag.
+func hashIndexDocument(digest hash.Hash, doc bsoncore.Document) error {
+	elements, err := doc.Elements()
+	if err != nil {
+		return err
+	}
+	for _, element := range elements {
+		if err := hashIndexValue(digest, element.Value(), element.KeyBytes()); err != nil {
+			return err
+		}
+	}
+	writeHashInt32(digest, 0)
 	return nil
 }
 

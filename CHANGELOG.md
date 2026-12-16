@@ -6,7 +6,8 @@
 
 - Preserve BSON Code with Scope through the wire codec and storage. Support
   `$type: "javascriptWithScope"` and the Extended JSON `$code` and
-  `$scope` wrapper with recursively converted scope fields.
+  `$scope` wrapper with recursively converted scope fields. Index hashing
+  includes the source text and normalizes numeric values in the scope.
 
 - Preserve BSON Code without scope through the wire codec and document
   storage. Support `$type: "javascript"` and the Extended JSON
