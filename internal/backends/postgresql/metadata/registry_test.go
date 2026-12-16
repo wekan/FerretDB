@@ -22,6 +22,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -29,6 +30,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/FerretDB/FerretDB/internal/clientconn/conninfo"
+	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
+	"github.com/FerretDB/FerretDB/internal/handler/sjson"
+	"github.com/FerretDB/FerretDB/internal/types"
+	"github.com/FerretDB/FerretDB/internal/util/must"
 	"github.com/FerretDB/FerretDB/internal/util/state"
 	"github.com/FerretDB/FerretDB/internal/util/testutil"
 	"github.com/FerretDB/FerretDB/internal/util/testutil/teststress"
@@ -759,4 +764,48 @@ func TestIndexesCreateAnalyzesTheTable(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Positive(t, statistics(), "the table was analyzed when its index was created")
+}
+
+func TestCompoundIndexValidationSerializesWithWrite(t *testing.T) {
+	t.Parallel()
+	ctx := conninfo.Ctx(testutil.Ctx(t), conninfo.New())
+	r, p, dbName := createDatabase(t, ctx)
+	const name = "compound"
+	_, err := r.CollectionCreate(ctx, &CollectionCreateParams{DBName: dbName, Name: name})
+	require.NoError(t, err)
+	c, err := r.CollectionGet(ctx, dbName, name)
+	require.NoError(t, err)
+	table := pgx.Identifier{dbName, c.TableName}.Sanitize()
+	tx, err := p.Begin(ctx)
+	require.NoError(t, err)
+	defer tx.Rollback(ctx)
+
+	array := must.NotFail(types.NewArray(int32(1)))
+	doc := must.NotFail(types.NewDocument("_id", int32(1), "a", array, "b", must.NotFail(types.NewArray(int32(2)))))
+	require.NoError(t, ValidateWriteIndexKeys(ctx, tx, dbName, c, []*types.Document{doc}))
+	raw, err := sjson.Marshal(doc)
+	require.NoError(t, err)
+	_, err = tx.Exec(ctx, fmt.Sprintf("INSERT INTO %s (%s) VALUES ($1)", table, DefaultColumn), raw)
+	require.NoError(t, err)
+
+	createResult := make(chan error, 1)
+	go func() {
+		createResult <- r.IndexesCreate(ctx, dbName, name, []IndexInfo{{Name: "parallel", Key: []IndexKeyPair{{Field: "a"}, {Field: "b"}}}})
+	}()
+	require.Eventually(t, func() bool {
+		var waiting bool
+		err := p.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_locks
+			WHERE relation = to_regclass($1) AND mode = 'ShareLock' AND NOT granted)`, table).Scan(&waiting)
+		return err == nil && waiting
+	}, 5*time.Second, 10*time.Millisecond, "index creation must wait for the in-flight write")
+
+	require.NoError(t, tx.Commit(ctx))
+	select {
+	case err = <-createResult:
+		var commandErr *handlererrors.CommandError
+		require.ErrorAs(t, err, &commandErr)
+		require.Equal(t, handlererrors.ErrCannotIndexParallelArrays, commandErr.Code())
+	case <-ctx.Done():
+		t.Fatal(context.Cause(ctx))
+	}
 }

@@ -81,10 +81,10 @@ type Registry struct {
 	// One global lock should be replaced by more granular locks – one per database or even one per collection.
 	// But that requires some redesign.
 	// TODO https://github.com/FerretDB/FerretDB/issues/2755
-	rw         sync.RWMutex
-	colls      map[string]map[string]*Collection // database name -> collection name -> collection
-	yugabyteDB bool
-	heapOrder  bool
+	rw               sync.RWMutex
+	colls            map[string]map[string]*Collection // database name -> collection name -> collection
+	yugabyteDB       bool
+	nativePostgreSQL bool
 }
 
 // NewRegistry creates a registry for PostgreSQL databases with a given base URI.
@@ -160,7 +160,7 @@ func (r *Registry) getPool(ctx context.Context) (*pgxpool.Pool, error) {
 		return nil, lazyerrors.Error(err)
 	}
 	r.yugabyteDB = strings.Contains(version, "-YB-")
-	r.heapOrder = strings.HasPrefix(version, "PostgreSQL ") && !r.yugabyteDB
+	r.nativePostgreSQL = strings.HasPrefix(version, "PostgreSQL ") && !r.yugabyteDB
 
 	r.colls = make(map[string]map[string]*Collection, len(dbNames))
 	for _, dbName := range dbNames {
@@ -179,11 +179,11 @@ func (r *Registry) YugabyteDB() bool {
 	return r.yugabyteDB
 }
 
-// HeapOrder reports whether ordinary collections can order rows by their physical location.
-func (r *Registry) HeapOrder() bool {
+// NativePostgreSQL reports whether the connected server identifies as PostgreSQL.
+func (r *Registry) NativePostgreSQL() bool {
 	r.rw.RLock()
 	defer r.rw.RUnlock()
-	return r.heapOrder
+	return r.nativePostgreSQL
 }
 
 // YugabyteIndexExpression retains the JSON representation, including string
@@ -1180,6 +1180,11 @@ func (r *Registry) indexesCreate(ctx context.Context, p *pgxpool.Pool, dbName, c
 
 	var created []IndexInfo
 	err = r.runIndexDDL(ctx, p, dbName, c, func(exec indexExecutor) error {
+		if tx, ok := exec.(pgx.Tx); ok && r.nativePostgreSQL {
+			if err := validateExistingIndexKeys(ctx, tx, dbName, c, indexes); err != nil {
+				return err
+			}
+		}
 		var hashFunctionsReady bool
 		for _, index := range indexes {
 			if slices.ContainsFunc(c.Indexes, func(i IndexInfo) bool { return index.Name == i.Name }) {

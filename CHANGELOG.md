@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Reject parallel arrays and ambiguous numeric array fields when creating or
+  writing ordinary PostgreSQL B-tree indexes. Serialize index creation with
+  concurrent document writes.
+
 - Reject parallel arrays when creating or writing ordinary compound SQLite
   B-tree indexes. Paths through the same array still share each array element.
 

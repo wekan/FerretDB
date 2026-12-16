@@ -82,7 +82,7 @@ func (db *database) ListCollections(ctx context.Context, params *backends.ListCo
 	}
 
 	res = make([]backends.CollectionInfo, len(list))
-	heapOrder := db.r.HeapOrder()
+	heapOrder := db.r.NativePostgreSQL()
 
 	for i, c := range list {
 		res[i] = backends.CollectionInfo{

@@ -262,7 +262,17 @@ func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllPa
 		return nil, lazyerrors.Error(err)
 	}
 
+	if meta == nil {
+		return nil, backends.NewError(backends.ErrorCodeCollectionDoesNotExist, nil)
+	}
+	validateIndexes := c.r.NativePostgreSQL()
+
 	err = pool.InTransaction(ctx, p, func(tx pgx.Tx) error {
+		if validateIndexes {
+			if err := metadata.ValidateWriteIndexKeys(ctx, tx, c.dbName, meta, params.Docs); err != nil {
+				return err
+			}
+		}
 		if c.name == backends.SearchIndexCatalogName {
 			for _, doc := range params.Docs {
 				value, _ := doc.Get("owner")
@@ -347,7 +357,14 @@ func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllPa
 		metadata.IDColumn,
 	)
 
+	yugabyte := c.r.YugabyteDB()
+	validateIndexes := c.r.NativePostgreSQL()
 	err = pool.InTransaction(ctx, p, func(tx pgx.Tx) error {
+		if validateIndexes {
+			if err := metadata.ValidateWriteIndexKeys(ctx, tx, c.dbName, meta, params.Docs); err != nil {
+				return err
+			}
+		}
 		if params.Replacement {
 			if _, err := tx.Exec(ctx, "SELECT set_config('ferretdb.change_replacement', 'on', true)"); err != nil {
 				return lazyerrors.Error(err)
@@ -373,7 +390,7 @@ func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllPa
 			res.Updated += int32(tag.RowsAffected())
 		}
 
-		if !params.UpdatePaths.Empty() && res.Updated != 0 && !params.Replacement && !c.r.YugabyteDB() {
+		if !params.UpdatePaths.Empty() && res.Updated != 0 && !params.Replacement && !yugabyte {
 			return meta.MarkJournalUpdate(ctx, tx, c.dbName, params.UpdatePaths, res.Updated)
 		}
 		return nil
