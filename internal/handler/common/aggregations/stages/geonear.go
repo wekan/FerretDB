@@ -350,6 +350,9 @@ func (g *geoNear) selectIndex(indexes []backends.IndexInfo) error {
 		}
 		g.key = g.location.String()
 	}
+	if err := common.ValidateGeoNearFilter(g.filter); err != nil {
+		return err
+	}
 	if g.hint == nil {
 		if err := g.selectGeoIndex(indexes); err != nil {
 			return err

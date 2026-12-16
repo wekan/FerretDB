@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Validate malformed `$geoNear.query` predicates before scanning documents,
+  including on empty collections and in planner-only explain.
+
 - Recognize spherical `$geoWithin` and `$geoIntersects` predicates on a
   leading `2dsphere` field when planning `$geoNear` on a later field in
   the same index.

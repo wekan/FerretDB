@@ -39,6 +39,15 @@ import (
 // ValidateGraphLookupFilter checks traversal predicates without evaluating
 // expressions or depending on the contents of the foreign collection.
 func ValidateGraphLookupFilter(filter *types.Document) error {
+	return validateQueryFilter(filter, handlererrors.ErrBadValue)
+}
+
+// ValidateGeoNearFilter checks query syntax before geospatial index planning.
+func ValidateGeoNearFilter(filter *types.Document) error {
+	return validateQueryFilter(filter, handlererrors.ErrIndexNotFound)
+}
+
+func validateQueryFilter(filter *types.Document, textError handlererrors.ErrorCode) error {
 	for _, key := range filter.Keys() {
 		value := must.NotFail(filter.Get(key))
 		switch key {
@@ -52,11 +61,13 @@ func ValidateGraphLookupFilter(filter *types.Document) error {
 				if !ok {
 					return handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "$and/$or/$nor entries need to be full objects")
 				}
-				if err := ValidateGraphLookupFilter(branch); err != nil {
+				if err := validateQueryFilter(branch, textError); err != nil {
 					return err
 				}
 			}
-		case "$where", "$text":
+		case "$text":
+			return handlererrors.NewCommandErrorMsg(textError, "$text is not allowed in this context")
+		case "$where":
 			return handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, key+" is not allowed in this context")
 		case "$expr":
 			if err := validateGraphFilterExpression(value); err != nil {

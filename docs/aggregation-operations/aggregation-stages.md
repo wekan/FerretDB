@@ -234,6 +234,10 @@ does not change these membership rules. `2dsphereIndexVersion` accepts
 versions 1, 2, and 3. MongoDB 8.0 checks whether the numeric value represents a whole version
 at double precision.
 
+FerretDB validates `$geoNear.query` during planning, even for an empty
+collection. If `key` is omitted, it first resolves the geospatial field
+from the collection's indexes.
+
 Use `$geoNear` as the first stage to find nearby points. Create a geospatial
 index on the location field:
 
