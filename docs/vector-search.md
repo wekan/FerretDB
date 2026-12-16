@@ -472,9 +472,11 @@ cosine for this translation. The 8.0 proxy also accepts Euclidean
 distance and dot product.
 
 A successful command returns `indexesCreated` with the created index
-names. Use a standalone `$listSearchIndexes` stage with either an empty
-document or a `name` filter to discover vector indexes. FerretDB reads the
-AWS `listIndexes` cursor and returns vector definitions in one batch.
+names. Start with `$listSearchIndexes` using either an empty document or
+a `name` filter to discover vector indexes. FerretDB reads the AWS
+`listIndexes` cursor and can apply `$match`, `$sort`, `$project`,
+`$skip`, and `$limit` to the vector definitions before returning one batch.
+These stages support simple collation.
 Listings include names and field definitions. Atlas IDs and build status
 are unavailable. Use AWS index commands to remove these indexes.
  [AWS vector search documentation](https://docs.aws.amazon.com/documentdb/latest/devguide/vector-search.html)

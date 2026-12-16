@@ -507,7 +507,14 @@ func TestDocumentDBListVectorIndexes(t *testing.T) {
 	}()
 
 	msg := must.NotFail(wire.NewOpMsg(must.NotFail(bson.FromDocument(d(
-		"aggregate", "items", "pipeline", array(d("$listSearchIndexes", d("name", "wanted"))),
+		"aggregate", "items", "pipeline", array(
+			d("$listSearchIndexes", d()),
+			d("$match", d("$expr", d("$eq", array("$type", "$$kind")))),
+			d("$sort", d("name", int32(1))),
+			d("$skip", int32(1)),
+			d("$limit", int32(1)),
+			d("$project", d("name", int32(1), "latestDefinition", int32(1))),
+		), "let", d("kind", "vectorSearch"),
 		"cursor", d(), "lsid", d("id", "example"), "$db", "test",
 	)))))
 	_, response, err := router.Route(ctx, &wire.MsgHeader{
@@ -525,8 +532,20 @@ func TestDocumentDBListVectorIndexes(t *testing.T) {
 
 	reply := must.NotFail(bson.ToDocument(must.NotFail(response.(*wire.OpMsg).Section0())))
 	require.Equal(t, d("id", int64(0), "ns", "test.items", "firstBatch", array(d(
-		"name", "wanted", "type", "vectorSearch",
+		"name", "wanted",
 		"latestDefinition", d("fields", array(d("type", "vector", "path", "embedding",
 			"numDimensions", int32(3), "similarity", "cosine", "indexingMethod", "hnsw"))),
 	))), must.NotFail(reply.Get("cursor")))
+}
+
+func TestDocumentDBListVectorIndexesRejectsUnsupportedTail(t *testing.T) {
+	t.Parallel()
+	d := func(pairs ...any) *types.Document { return must.NotFail(types.NewDocument(pairs...)) }
+	pipeline := must.NotFail(types.NewArray(d("$listSearchIndexes", d()), d("$lookup", d(
+		"from", "other", "localField", "name", "foreignField", "name", "as", "joined",
+	))))
+	aggregate := d("aggregate", "items", "pipeline", pipeline, "cursor", d(), "$db", "test")
+	msg := must.NotFail(wire.NewOpMsg(must.NotFail(bson.FromDocument(aggregate))))
+	_, _, err := rewriteDocumentDBIndexListing(msg)
+	require.ErrorContains(t, err, "$lookup")
 }

@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Apply `$match`, `$sort`, `$project`, `$skip`, and `$limit` after
+  `$listSearchIndexes` in the Amazon DocumentDB proxy.
+
 - List Amazon DocumentDB vector indexes through `$listSearchIndexes`.
   Collect the upstream index cursor, filter out ordinary indexes, and
   return vector definitions in a single aggregate batch.

@@ -16,17 +16,28 @@ package proxy
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/FerretDB/wire"
 	"github.com/FerretDB/wire/wirebson"
 	mongobson "go.mongodb.org/mongo-driver/v2/bson"
+
+	"github.com/FerretDB/FerretDB/internal/bson"
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/stages"
+	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
+	"github.com/FerretDB/FerretDB/internal/types"
+	"github.com/FerretDB/FerretDB/internal/util/iterator"
 )
 
 type documentDBIndexListing struct {
 	db, collection, name string
 	session              mongobson.RawValue
+	pipeline             []aggregations.Stage
 }
 
 func rewriteDocumentDBIndexListing(msg *wire.OpMsg) (*wire.OpMsg, *documentDBIndexListing, error) {
@@ -51,9 +62,6 @@ func rewriteDocumentDBIndexListing(msg *wire.OpMsg) (*wire.OpMsg, *documentDBInd
 	if err != nil {
 		return msg, nil, nil
 	}
-	if len(stages) != 1 {
-		return nil, nil, fmt.Errorf("DocumentDB requires a standalone $listSearchIndexes pipeline")
-	}
 	fields, err := first.Elements()
 	if err != nil || len(fields) != 1 {
 		return nil, nil, fmt.Errorf("invalid $listSearchIndexes stage")
@@ -73,6 +81,10 @@ func rewriteDocumentDBIndexListing(msg *wire.OpMsg) (*wire.OpMsg, *documentDBInd
 			return nil, nil, fmt.Errorf("DocumentDB $listSearchIndexes accepts only an optional index name")
 		}
 		list.name = name
+	}
+	list.pipeline, err = compileDocumentDBIndexListingPipeline(doc, stages[1:])
+	if err != nil {
+		return nil, nil, err
 	}
 	list.collection, _ = command.Value().StringValueOK()
 	list.db, _ = doc.Lookup("$db").StringValueOK()
@@ -101,6 +113,133 @@ func rewriteDocumentDBIndexListing(msg *wire.OpMsg) (*wire.OpMsg, *documentDBInd
 	}
 	translated.Flags = msg.Flags &^ wire.OpMsgFlags(wire.OpMsgChecksumPresent)
 	return translated, list, nil
+}
+
+// compileDocumentDBIndexListingPipeline permits stages that only need the
+// bounded result batch and do not require access to another collection.
+func compileDocumentDBIndexListingPipeline(command mongobson.Raw, tail []mongobson.RawValue) ([]aggregations.Stage, error) {
+	if len(tail) == 0 {
+		return nil, nil
+	}
+	if raw, err := command.LookupErr("collation"); err == nil {
+		collation, ok := raw.DocumentOK()
+		locale, _ := collation.Lookup("locale").StringValueOK()
+		if !ok || locale != "simple" {
+			return nil, fmt.Errorf("DocumentDB index listing stages support only simple collation")
+		}
+	}
+	var bindings *types.Document
+	if raw, err := command.LookupErr("let"); err == nil {
+		var ok bool
+		var doc mongobson.Raw
+		if doc, ok = raw.DocumentOK(); !ok {
+			return nil, fmt.Errorf("let must be a document")
+		}
+		decoded, err := wirebson.RawDocument(doc).Decode()
+		if err != nil {
+			return nil, err
+		}
+		bindings, err = bson.ToDocument(decoded)
+		if err != nil {
+			return nil, err
+		}
+	}
+	vars, err := operators.ConstantBindings(bindings)
+	if err != nil {
+		return nil, err
+	}
+	scope := map[string]bool{"ROOT": true, "CURRENT": true, "REMOVE": true, "NOW": true}
+	for _, name := range vars.Keys() {
+		scope[name] = true
+	}
+
+	pipeline := make([]any, 0, len(tail))
+	for _, raw := range tail {
+		doc, ok := raw.DocumentOK()
+		if !ok {
+			return nil, fmt.Errorf("aggregation stage must be a document")
+		}
+		decoded, err := wirebson.RawDocument(doc).Decode()
+		if err != nil {
+			return nil, err
+		}
+		stage, err := bson.ToDocument(decoded)
+		if err != nil {
+			return nil, err
+		}
+		switch stage.Command() {
+		case "$match", "$sort", "$project", "$skip", "$limit":
+		default:
+			return nil, fmt.Errorf("DocumentDB $listSearchIndexes does not support a following %s stage", stage.Command())
+		}
+		if err := stages.ValidateStageVariables(stage, scope); err != nil {
+			return nil, err
+		}
+		pipeline = append(pipeline, stage)
+	}
+	if err := stages.BindPipelineNow(pipeline, time.Now().UTC().Truncate(time.Millisecond)); err != nil {
+		return nil, err
+	}
+	if err := stages.BindPipelineConstants(pipeline, vars); err != nil {
+		return nil, err
+	}
+	compiled := make([]aggregations.Stage, 0, len(pipeline))
+	for _, stage := range pipeline {
+		s, err := stages.NewStage(stage.(*types.Document))
+		if err != nil {
+			return nil, err
+		}
+		compiled = append(compiled, s)
+	}
+	return compiled, nil
+}
+
+func (list *documentDBIndexListing) runPipeline(ctx context.Context, results mongobson.A) (mongobson.A, error) {
+	if len(list.pipeline) == 0 {
+		return results, nil
+	}
+	docs := make([]*types.Document, 0, len(results))
+	for _, spec := range results {
+		raw, err := mongobson.Marshal(spec)
+		if err != nil {
+			return nil, err
+		}
+		decoded, err := wirebson.RawDocument(raw).Decode()
+		if err != nil {
+			return nil, err
+		}
+		doc, err := bson.ToDocument(decoded)
+		if err != nil {
+			return nil, err
+		}
+		docs = append(docs, doc)
+	}
+	iter := iterator.Values(iterator.ForSlice(docs))
+	closer := iterator.NewMultiCloser(iter)
+	defer closer.Close()
+	filtered, err := aggregations.ProcessPipeline(ctx, iter, closer, list.pipeline)
+	if err != nil {
+		return nil, err
+	}
+	out := make(mongobson.A, 0, len(results))
+	for {
+		_, doc, err := filtered.Next()
+		if errors.Is(err, iterator.ErrIteratorDone) {
+			return out, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		encoded, err := bson.FromDocument(doc)
+		if err != nil {
+			return nil, err
+		}
+		raw, err := encoded.Encode()
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, mongobson.Raw(raw))
+	}
 }
 
 func documentDBListingMessage(doc mongobson.D) (*wire.OpMsg, error) {
@@ -152,6 +291,16 @@ func (r *Router) documentDBIndexListingReply(ctx context.Context, requestID int3
 			return nil, nil, fmt.Errorf("invalid DocumentDB index cursor")
 		}
 		if id == 0 {
+			results, err = list.runPipeline(ctx, results)
+			if err != nil {
+				res, encodeErr := wire.NewOpMsg(handlererrors.ProtocolError(err).Document())
+				if encodeErr != nil {
+					return nil, nil, encodeErr
+				}
+				updated := *header
+				updated.MessageLength = int32(wire.MsgHeaderLen + res.Size())
+				return &updated, res, nil
+			}
 			if results == nil {
 				results = mongobson.A{}
 			}
