@@ -27,8 +27,8 @@ import (
 
 func TestFindIndexHint(t *testing.T) {
 	t.Parallel()
-	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
-		t.Skip("named and key-pattern hints require SQLite or MongoDB")
+	if !setup.IsSQLite(t) && !setup.IsMySQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("named and key-pattern hints require SQLite, MySQL, or MongoDB")
 	}
 	ctx, collection := setup.Setup(t)
 	db := collection.Database()
@@ -36,6 +36,7 @@ func TestFindIndexHint(t *testing.T) {
 		bson.M{"_id": 14, "group": "keep", "ordinal": 2},
 		bson.M{"_id": 15, "group": "skip", "ordinal": 1},
 		bson.M{"_id": 16, "group": "keep", "ordinal": 4},
+		bson.M{"_id": 17, "group": "unset"},
 	})
 	require.NoError(t, err)
 
@@ -88,11 +89,37 @@ func TestFindIndexHint(t *testing.T) {
 				require.NotContains(t, explain.Planner.String(), "group_only")
 			}
 			require.EqualValues(t, 2, explain.Stats.Returned)
-			if setup.IsSQLite(t) {
+			if setup.IsSQLite(t) || setup.IsMySQL(t) {
 				require.Equal(t, []string{"by_ordinal"}, explain.Stats.Indexes)
 			}
 		})
 	}
+
+	t.Run("scan includes missing index keys", func(t *testing.T) {
+		command := bson.D{{Key: "find", Value: collection.Name()}, {Key: "hint", Value: compound}}
+		cursor, err := db.RunCommandCursor(ctx, command)
+		require.NoError(t, err)
+		var rows []struct {
+			ID int `bson:"_id"`
+		}
+		require.NoError(t, cursor.All(ctx, &rows))
+		var ids []int
+		for _, row := range rows {
+			ids = append(ids, row.ID)
+		}
+		require.ElementsMatch(t, []int{14, 15, 16, 17}, ids)
+
+		if setup.IsMySQL(t) {
+			var explain struct {
+				Stats struct {
+					Indexes []string `bson:"indexesUsed"`
+				} `bson:"executionStats"`
+			}
+			require.NoError(t, db.RunCommand(ctx, bson.D{{Key: "explain", Value: command},
+				{Key: "verbosity", Value: "executionStats"}}).Decode(&explain))
+			require.Equal(t, []string{"by_ordinal"}, explain.Stats.Indexes)
+		}
+	})
 
 	for _, tc := range []struct {
 		name string

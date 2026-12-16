@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Honor named and ordered key-pattern `find` hints for visible MySQL and
+  MariaDB B-tree indexes. Report the selected index in `explain`.
+
 - Support forward and reverse `$natural` sort and hints on ordinary MySQL and
   MariaDB collections. Add record IDs to legacy tables when the connection
   can alter them, and report natural sort pushdown in `explain`. Verified on

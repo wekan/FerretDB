@@ -47,10 +47,12 @@ newest push, and the platforms each test image publishes from its registry.
   `$$CLUSTER_TIME`, `$$SEARCH_META`, and `$$USER_ROLES`.
   Role expressions depend on a role catalog and authenticated role lookup.
 
-- **Find planning:** SQLite honors names and ordered key patterns for ordinary
-  visible B-tree indexes. SQLite evaluates explicit bounds using BSON key
-  comparisons and orders results by the first matching key for ordinary
-  bounded cursors without an explicit sort. Large sorts spill to disk. Add
+- **Find planning:** SQLite, MySQL, and MariaDB honor names and ordered key
+  patterns for ordinary visible B-tree indexes. Complete BSON index-key order
+  for MySQL and MariaDB hints without an explicit sort. SQLite evaluates
+  explicit bounds using BSON key comparisons and orders ordinary bounded
+  cursors by their first matching key when no sort is supplied. Large sorts
+  spill to disk. Add
   physical range seeks. Extend numeric path validation, bounds, and hints to
   other backends and index types, including sparse B-trees
   once the sparse option is stored. Natural record order is verified on

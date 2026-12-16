@@ -121,7 +121,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 		if tx != nil {
 			_ = tx.Rollback()
 		}
-		return nil, lazyerrors.Error(err)
+		return nil, lazyerrors.Error(mysqlIndexHintError(err, params.IndexHint))
 	}
 
 	iter := newQueryIterator(ctx, rows, params.OnlyRecordIDs)
@@ -150,11 +150,19 @@ func (c *collection) selectQuery(meta *metadata.Collection, params *backends.Que
 		OnlyRecordIDs: params.OnlyRecordIDs,
 	})
 
+	hint, err := resolveIndexHint(meta.Indexes, params.IndexHint)
+	if err != nil {
+		return query, fallback, err
+	}
+	if hint != nil {
+		q += " FORCE INDEX (" + metadata.QuoteIdent(hint.Index) + ")"
+	}
+
 	filter := params.Filter
 	var hashes string
 	var hashArgs []any
 	var hashIndex metadata.IndexInfo
-	if params.Limit == 0 && !params.OnlyRecordIDs {
+	if hint == nil && params.Limit == 0 && !params.OnlyRecordIDs {
 		var fields []string
 		hashes, hashArgs, fields, hashIndex = hashedNarrowing(filter, meta.HashedIndexes())
 		filter = backends.WithoutHashedIndexFields(filter, fields)
@@ -194,6 +202,16 @@ func (c *collection) selectQuery(meta *metadata.Collection, params *backends.Que
 		}
 
 		return selectStatement{sql: query, args: a, filterPushdown: w != "", sortPushdown: sort != ""}
+	}
+
+	if hint != nil {
+		// In the absence of a usable predicate, FORCE INDEX can still choose
+		// a table scan. Cover both missing keys and every generated VARCHAR
+		// value with ranges on the index's leading column.
+		leading := metadata.QuoteIdent(metadata.SafeColumnName(hint.Key[0].Field))
+		query = build("("+leading+" IS NULL OR "+leading+" >= '')", nil)
+		query.filterPushdown = where != ""
+		return query, fallback, nil
 	}
 
 	// The field indexes answer equalities through their generated columns
@@ -530,9 +548,10 @@ func (c *collection) Explain(ctx context.Context, params *backends.ExplainParams
 	}
 
 	query, fallback, err := c.selectQuery(meta, &backends.QueryParams{
-		Filter: params.Filter,
-		Sort:   params.Sort,
-		Limit:  params.Limit,
+		Filter:    params.Filter,
+		Sort:      params.Sort,
+		Limit:     params.Limit,
+		IndexHint: params.IndexHint,
 	})
 	if err != nil {
 		return nil, err
@@ -545,7 +564,7 @@ func (c *collection) Explain(ctx context.Context, params *backends.ExplainParams
 		plan, err = explainQuery(ctx, p, query, format)
 	}
 	if err != nil {
-		return nil, lazyerrors.Error(err)
+		return nil, lazyerrors.Error(mysqlIndexHintError(err, params.IndexHint))
 	}
 
 	return &backends.ExplainResult{
