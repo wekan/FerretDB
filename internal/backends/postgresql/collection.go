@@ -136,6 +136,21 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 		args = append(args, params.Limit)
 	}
 
+	if tx := boundTransaction(ctx); tx != nil {
+		if tx.pool != p || tx.db != c.dbName {
+			return nil, backends.ErrTransactionsUnsupported
+		}
+		iter, err := tx.query(ctx, q, args, params.OnlyRecordIDs)
+		if err != nil {
+			return nil, err
+		}
+		return &backends.QueryResult{
+			Iter:              bounds.Wrap(ctx, iter, params.OrderByIndex),
+			Ordered:           bounds != nil && params.OrderByIndex,
+			CollectionScanned: params.MeasureCollectionScan,
+		}, nil
+	}
+
 	if params.PlanStats != nil {
 		conn, err := p.Acquire(ctx)
 		if err != nil {
@@ -231,11 +246,13 @@ func yugabyteIDFilter(p *metadata.Placeholder, filter *types.Document, where str
 
 // InsertAll implements backends.Collection interface.
 func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllParams) (*backends.InsertAllResult, error) {
-	if _, err := c.r.CollectionCreate(ctx, &metadata.CollectionCreateParams{
-		DBName: c.dbName,
-		Name:   c.name,
-	}); err != nil {
-		return nil, lazyerrors.Error(err)
+	if boundTransaction(ctx) == nil {
+		if _, err := c.r.CollectionCreate(ctx, &metadata.CollectionCreateParams{
+			DBName: c.dbName,
+			Name:   c.name,
+		}); err != nil {
+			return nil, lazyerrors.Error(err)
+		}
 	}
 
 	p, err := c.r.DatabaseGetExisting(ctx, c.dbName)
@@ -249,6 +266,9 @@ func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllPa
 	}
 
 	if meta == nil {
+		if boundTransaction(ctx) != nil {
+			return nil, backends.ErrTransactionsUnsupported
+		}
 		return nil, backends.NewError(backends.ErrorCodeCollectionDoesNotExist, nil)
 	}
 	validateIndexes := c.r.NativePostgreSQL()
@@ -257,7 +277,7 @@ func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllPa
 	if validateIndexes {
 		txOptions.IsoLevel = pgx.ReadCommitted
 	}
-	err = pgx.BeginTxFunc(ctx, p, txOptions, func(tx pgx.Tx) error {
+	err = c.withTransaction(ctx, p, txOptions, func(tx pgx.Tx) error {
 		var sparse metadata.Indexes
 		if validateIndexes {
 			var err error
@@ -361,7 +381,7 @@ func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllPa
 	if validateIndexes {
 		txOptions.IsoLevel = pgx.ReadCommitted
 	}
-	err = pgx.BeginTxFunc(ctx, p, txOptions, func(tx pgx.Tx) error {
+	err = c.withTransaction(ctx, p, txOptions, func(tx pgx.Tx) error {
 		var sparse metadata.Indexes
 		if validateIndexes {
 			var err error
@@ -398,6 +418,12 @@ func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllPa
 				}
 			}
 			res.Updated += int32(tag.RowsAffected())
+		}
+
+		if params.Replacement && boundTransaction(ctx) != nil {
+			if _, err := tx.Exec(ctx, "SELECT set_config('ferretdb.change_replacement', 'off', true)"); err != nil {
+				return lazyerrors.Error(err)
+			}
 		}
 
 		if !params.UpdatePaths.Empty() && res.Updated != 0 && !params.Replacement && !yugabyte {
@@ -470,7 +496,16 @@ func (c *collection) DeleteAll(ctx context.Context, params *backends.DeleteAllPa
 	where := fmt.Sprintf("%s IN (%s)", column, strings.Join(placeholders, ", "))
 	q := fmt.Sprintf("DELETE FROM %s WHERE %s", table, where)
 
-	res, err := p.Exec(ctx, q, args...)
+	exec := p.Exec
+	if tx := boundTransaction(ctx); tx != nil {
+		if tx.pool != p || tx.db != c.dbName {
+			return nil, backends.ErrTransactionsUnsupported
+		}
+		tx.mu.Lock()
+		defer tx.mu.Unlock()
+		exec = tx.tx.Exec
+	}
+	res, err := exec(ctx, q, args...)
 	if err != nil {
 		return nil, lazyerrors.Error(err)
 	}
@@ -677,7 +712,16 @@ func (c *collection) CountAll(ctx context.Context, params *backends.CountAllPara
 
 	var res backends.CountAllResult
 	q := `SELECT COUNT(*) FROM ` + pgx.Identifier{c.dbName, coll.TableName}.Sanitize()
-	if err = p.QueryRow(ctx, q).Scan(&res.Count); err != nil {
+	queryRow := p.QueryRow
+	if tx := boundTransaction(ctx); tx != nil {
+		if tx.pool != p || tx.db != c.dbName {
+			return nil, backends.ErrTransactionsUnsupported
+		}
+		tx.mu.Lock()
+		defer tx.mu.Unlock()
+		queryRow = tx.tx.QueryRow
+	}
+	if err = queryRow(ctx, q).Scan(&res.Count); err != nil {
 		return nil, lazyerrors.Error(err)
 	}
 
@@ -751,7 +795,16 @@ func (c *collection) ListIndexes(ctx context.Context, params *backends.ListIndex
 		)
 	}
 
-	coll, err := c.r.ReadIndexCatalog(ctx, c.dbName, c.name)
+	var reader pgx.Tx
+	if tx := boundTransaction(ctx); tx != nil {
+		if tx.pool != db || tx.db != c.dbName {
+			return nil, backends.ErrTransactionsUnsupported
+		}
+		tx.mu.Lock()
+		defer tx.mu.Unlock()
+		reader = tx.tx
+	}
+	coll, err := c.r.ReadIndexCatalog(ctx, c.dbName, c.name, reader)
 	if err != nil {
 		return nil, lazyerrors.Error(err)
 	}

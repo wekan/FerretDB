@@ -15,6 +15,7 @@
 package integration
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
@@ -175,10 +176,10 @@ func TestSessionsTransactions(t *testing.T) {
 	})
 }
 
-func TestSQLiteMultiDocumentTransaction(t *testing.T) {
+func TestMultiDocumentTransaction(t *testing.T) {
 	t.Parallel()
-	if !setup.IsSQLite(t) {
-		t.Skip("requires the SQLite storage transaction backend")
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) {
+		t.Skip("requires SQLite or native PostgreSQL")
 	}
 
 	ctx, first := setup.Setup(t)
@@ -187,6 +188,10 @@ func TestSQLiteMultiDocumentTransaction(t *testing.T) {
 	t.Cleanup(func() { _ = second.Drop(ctx) })
 	require.NoError(t, db.CreateCollection(ctx, first.Name()))
 	require.NoError(t, db.CreateCollection(ctx, second.Name()))
+
+	stream, err := first.Watch(ctx, mongo.Pipeline{}, options.ChangeStream().SetMaxAwaitTime(25*time.Millisecond))
+	require.NoError(t, err)
+	defer stream.Close(ctx)
 
 	session, err := db.Client().StartSession()
 	require.NoError(t, err)
@@ -201,10 +206,18 @@ func TestSQLiteMultiDocumentTransaction(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, first.FindOne(txCtx, doc).Err())
 	require.ErrorIs(t, first.FindOne(ctx, doc).Err(), mongo.ErrNoDocuments)
+	require.False(t, stream.TryNext(ctx), "uncommitted insert appeared in the change stream")
+	require.NoError(t, stream.Err())
 	require.NoError(t, session.CommitTransaction(ctx))
 	require.NoError(t, session.CommitTransaction(ctx))
 	require.NoError(t, first.FindOne(ctx, doc).Err())
 	require.NoError(t, second.FindOne(ctx, doc).Err())
+
+	eventCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	require.True(t, stream.Next(eventCtx), "%v", stream.Err())
+	require.Equal(t, "insert", stream.Current.Lookup("operationType").StringValue())
+	require.Equal(t, "transaction", stream.Current.Lookup("documentKey").Document().Lookup("_id").StringValue())
 
 	require.NoError(t, session.StartTransaction())
 	_, err = first.DeleteOne(txCtx, doc)
@@ -212,6 +225,9 @@ func TestSQLiteMultiDocumentTransaction(t *testing.T) {
 	require.ErrorIs(t, first.FindOne(txCtx, doc).Err(), mongo.ErrNoDocuments)
 	require.NoError(t, session.AbortTransaction(ctx))
 	require.NoError(t, first.FindOne(ctx, doc).Err())
+
+	require.False(t, stream.TryNext(ctx), "aborted delete appeared in the change stream")
+	require.NoError(t, stream.Err())
 
 	failed := bson.D{{"_id", "doomed"}}
 	require.NoError(t, session.StartTransaction())
@@ -235,10 +251,10 @@ func TestSQLiteMultiDocumentTransaction(t *testing.T) {
 
 }
 
-func TestSQLiteTransactionCursor(t *testing.T) {
+func TestTransactionCursor(t *testing.T) {
 	t.Parallel()
-	if !setup.IsSQLite(t) {
-		t.Skip("requires the SQLite storage transaction backend")
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) {
+		t.Skip("requires SQLite or native PostgreSQL")
 	}
 
 	ctx, collection := setup.Setup(t)
@@ -266,6 +282,9 @@ func TestSQLiteTransactionCursor(t *testing.T) {
 	err = db.RunCommand(ctx, getMore(cursor.ID())).Err()
 	require.ErrorAs(t, err, &commandErr)
 	require.EqualValues(t, 50738, commandErr.Code)
+	_, err = collection.UpdateOne(txCtx, bson.D{{"_id", "c"}}, bson.D{{"$set", bson.D{{"updated", true}}}})
+	require.NoError(t, err)
+	require.NoError(t, collection.FindOne(txCtx, bson.D{{"_id", "c"}, {"updated", true}}).Err())
 	for _, id := range []string{"a", "b", "c"} {
 		require.True(t, cursor.Next(txCtx), "%v", cursor.Err())
 		require.Equal(t, id, cursor.Current.Lookup("_id").StringValue())
@@ -321,7 +340,7 @@ func TestSQLiteTransactionCursor(t *testing.T) {
 
 func TestTransactionAggregate(t *testing.T) {
 	t.Parallel()
-	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
 		t.Skip("requires a transaction-capable backend")
 	}
 

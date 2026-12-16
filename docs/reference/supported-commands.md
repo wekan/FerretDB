@@ -330,9 +330,10 @@ Related [issue](https://github.com/FerretDB/FerretDB/issues/8).
 
 Related [issue](https://github.com/FerretDB/FerretDB/issues/153).
 
-SQLite supports transactions across existing ordinary collections in one
-database when the legacy oplog is disabled. Start a transaction with the
-MongoDB driver's session API and use that session for each operation.
+SQLite and native PostgreSQL support transactions across existing ordinary
+collections in one database when the legacy oplog is disabled. Start a
+transaction with the MongoDB driver's session API and use that session for
+each operation.
 Supported operations include `insert`, `update`, `delete`, `findAndModify`,
 `distinct`, and `find` with ordinary cursors. Read-only aggregation supports
 same-database `$lookup`, collectionless `$documents`, and driver methods such
@@ -345,18 +346,20 @@ pending writes on abort, on an operation error, or when the session ends.
 The transaction lifetime is one minute. Other mutation commands wait for the
 active transaction to finish. Changes, including native
 change-stream journal entries, become visible to other sessions on commit.
-Other local backends require transaction support of their own.
+PostgreSQL uses repeatable-read isolation. Within a transaction, PostgreSQL
+vector queries rank candidates from the transaction snapshot using FerretDB's
+exact search path.
 
 | Command                    | Argument       | Status | Comments                                                  |
 | -------------------------- | -------------- | ------ | --------------------------------------------------------- |
-| `abortTransaction`         |                | ⚠️     | Supported with SQLite transactions                        |
+| `abortTransaction`         |                | ⚠️     | Supported on SQLite and native PostgreSQL                  |
 |                            | `txnNumber`    | ✅     |                                                           |
 |                            | `writeConcern` | ⚠️     |                                                           |
 |                            | `autocommit`   | ✅     | Must be `false`.                                           |
 |                            | `comment`      | ⚠️     |                                                           |
-| `commitTransaction`        |                | ⚠️     | Supported with SQLite transactions                        |
+| `commitTransaction`        |                | ⚠️     | Supported on SQLite and native PostgreSQL                  |
 |                            | `txnNumber`    | ✅     |                                                           |
-|                            | `writeConcern` | ⚠️     | Uses the configured SQLite durability settings.          |
+|                            | `writeConcern` | ⚠️     | Uses the configured backend durability settings.          |
 |                            | `autocommit`   | ✅     | Must be `false`.                                           |
 |                            | `comment`      | ⚠️     |                                                           |
 | `endSessions`              |                | ⚠️     | Ends the selected sessions and closes their cursors. |

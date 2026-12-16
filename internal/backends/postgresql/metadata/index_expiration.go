@@ -64,7 +64,7 @@ func MatchTTLIndex(ctx context.Context, tx pgx.Tx, dbName string, collection *Co
 
 // ReadIndexCatalog reads the current index metadata for a known collection,
 // including TTL changes committed through another registry.
-func (r *Registry) ReadIndexCatalog(ctx context.Context, dbName, name string) (*Collection, error) {
+func (r *Registry) ReadIndexCatalog(ctx context.Context, dbName, name string, tx pgx.Tx) (*Collection, error) {
 	p, err := r.getPool(ctx)
 	if err != nil {
 		return nil, err
@@ -76,7 +76,13 @@ func (r *Registry) ReadIndexCatalog(ctx context.Context, dbName, name string) (*
 	if current == nil || !native {
 		return current, nil
 	}
-	if err := readCollectionMetadata(ctx, p, dbName, current); err != nil {
+	var source interface {
+		QueryRow(context.Context, string, ...any) pgx.Row
+	} = p
+	if tx != nil {
+		source = tx
+	}
+	if err := readCollectionMetadata(ctx, source, dbName, current); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, nil
 		}

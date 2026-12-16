@@ -27,7 +27,7 @@ func (c *collection) IndexAccessStats(ctx context.Context) ([]backends.IndexAcce
 	if err != nil || pool == nil {
 		return nil, err
 	}
-	collection, err := c.r.ReadIndexCatalog(ctx, c.dbName, c.name)
+	collection, err := c.r.ReadIndexCatalog(ctx, c.dbName, c.name, nil)
 	if err != nil || collection == nil {
 		return nil, err
 	}

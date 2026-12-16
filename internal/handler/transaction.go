@@ -23,6 +23,7 @@ import (
 
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/bson"
+	"github.com/FerretDB/FerretDB/internal/clientconn/conninfo"
 	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/session"
@@ -226,7 +227,7 @@ func (h *Handler) dispatchTransaction(ctx context.Context, msg *wire.OpMsg, name
 				release()
 				return nil, err
 			}
-			tx, err := source.BeginTransaction(lifetime)
+			tx, err := source.BeginTransaction(conninfo.Ctx(lifetime, conninfo.Get(ctx)))
 			if err != nil {
 				release()
 				return nil, err

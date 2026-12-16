@@ -4,6 +4,12 @@
 
 ## Upcoming FerretDB release
 
+- Support session transactions on native PostgreSQL with repeatable-read
+  isolation. Ordinary find and aggregate cursors fetch batches through
+  PostgreSQL cursors, leaving the transaction connection available for other
+  operations. Commit publishes document changes and native journal entries
+  together.
+
 - Support read-only aggregation inside SQLite transactions, including
   same-database `$lookup`, collectionless `$documents`, and driver
   `countDocuments()`. Aggregate cursors can span multiple batches within the

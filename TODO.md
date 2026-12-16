@@ -198,7 +198,8 @@ newest push, and the platforms each test image publishes from its registry.
   numeric, date, timestamp and binary compound prefixes. Nested `$and`
   clauses can supply index keys. Bounded `$or` filters work when every branch
   supplies the required keys. Expand planning to other disjunction shapes. Verify multikey
-  restrictions and index behavior against MongoDB.
+  restrictions and index behavior against MongoDB. Add PostgreSQL hashed-key
+  extraction for MinKey, MaxKey and Symbol.
 - **Index statistics parity:** track index use on remaining backends and
   align native SQL counter lifetimes and operation counts with MongoDB, including
   externally reset PostgreSQL counters.
@@ -255,13 +256,17 @@ newest push, and the platforms each test image publishes from its registry.
   insert batch. Add the remaining cache-related counters.
   Verify remaining index and query behavior against MongoDB, and extend support
   beyond SQLite.
-- **Multi-document transaction parity:** extend SQLite transactions beyond
-  existing ordinary collections in one database. Add transactional collection
+- **Multi-document transaction parity:** extend SQLite and native PostgreSQL
+  transactions beyond existing ordinary collections in one database. Add transactional collection
   creation and cross-database transactions. Extend aggregation parity to
   additional stages and foreign namespaces. Verify cursor
-  behavior with interleaved writes, cancellation and session expiry.
-  Match MongoDB retry labels and transaction error handling. Extend backend
-  support and verify failure recovery and transaction options against MongoDB.
+  behavior with cancellation and session expiry.
+  Match MongoDB retry labels and transaction error handling. Extend support to
+  other backends and verify failure recovery and transaction options against
+  MongoDB. Verify native vector index execution inside PostgreSQL transactions.
+- **Text index parity:** preserve text keys and weights in PostgreSQL index
+  metadata. Verify text-index planning and conflicts with geospatial queries
+  against MongoDB.
 - **Search fusion stages:** extend `$rankFusion` and `$scoreFusion` for
   full-text search branches. Source documents, branch results, and fused results
   spill to disk. Add disk-backed sorting and merging for ranking keys and
