@@ -2,7 +2,7 @@
 
 <!-- markdownlint-disable MD024 MD034 -->
 
-## Upcoming FerretDB release
+## [v1.133.0](https://github.com/wekan/FerretDB/releases/tag/v1.133.0) (2026-12-16)
 
 - Store embedded DBRef documents and match them as literal values in
   `$in` and `$nin`. Reject nested query operators before scanning documents.

@@ -786,3 +786,52 @@ func TestQueryMembershipDocumentOperands(t *testing.T) {
 		})
 	}
 }
+
+func TestQueryDBRefEquality(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	ref := bson.D{{"$ref", "items"}, {"$id", 1}}
+	otherRef := bson.D{{"$ref", "items"}, {"$id", 2}}
+	_, err := collection.InsertMany(ctx, []any{
+		bson.M{"_id": "scalar", "v": ref},
+		bson.M{"_id": "array", "v": bson.A{otherRef, ref}},
+		bson.M{"_id": "dotted", "a": bson.A{bson.M{"v": otherRef}, bson.M{"v": ref}}},
+		bson.M{"_id": "other", "v": otherRef},
+	})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name, path string
+		operand    any
+		ids        []string
+	}{
+		{"Direct", "v", ref, []string{"scalar", "array"}},
+		{"Dotted", "a.v", ref, []string{"dotted"}},
+		{"Explicit", "v", bson.D{{"$eq", ref}}, []string{"scalar", "array"}},
+		{"FieldOrder", "v", bson.D{{"$id", 1}, {"$ref", "items"}}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			filter := bson.D{{tc.path, tc.operand}}
+			cursor, err := collection.Find(ctx, filter)
+			require.NoError(t, err)
+			var rows []struct {
+				ID string `bson:"_id"`
+			}
+			require.NoError(t, cursor.All(ctx, &rows))
+			var ids []string
+			for _, row := range rows {
+				ids = append(ids, row.ID)
+			}
+			require.ElementsMatch(t, tc.ids, ids)
+
+			cursor, err = collection.Aggregate(ctx, bson.A{bson.D{{"$match", filter}}})
+			require.NoError(t, err)
+			rows = nil
+			require.NoError(t, cursor.All(ctx, &rows))
+			ids = nil
+			for _, row := range rows {
+				ids = append(ids, row.ID)
+			}
+			require.ElementsMatch(t, tc.ids, ids)
+		})
+	}
+}
