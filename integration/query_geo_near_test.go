@@ -98,6 +98,29 @@ func TestFindGeoNear(t *testing.T) {
 		require.NoError(t, cursor.All(ctx, &rows))
 		require.Empty(t, rows)
 	})
+	t.Run("compoundIndex", func(t *testing.T) {
+		compound := collection.Database().Collection(collection.Name() + "_compound")
+		_, err := compound.InsertMany(ctx, []any{
+			bson.D{{"_id", "own"}, {"tenant", "one"}, {"point", bson.A{1, 0}}},
+			bson.D{{"_id", "other"}, {"tenant", "two"}, {"point", bson.A{0, 0}}},
+		})
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, compound.Drop(ctx)) })
+		_, err = compound.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"tenant", 1}, {"point", "2dsphere"}}})
+		require.NoError(t, err)
+
+		scoped := append(bson.D{{"tenant", "one"}}, query...)
+		cursor, err := compound.Find(ctx, scoped, options.Find().SetProjection(bson.D{{"_id", 1}}))
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cursor.All(ctx, &rows))
+		require.Equal(t, []bson.M{{"_id": "own"}}, rows)
+
+		_, err = compound.Find(ctx, query)
+		var commandErr mongo.CommandError
+		require.ErrorAs(t, err, &commandErr)
+		require.EqualValues(t, 291, commandErr.Code)
+	})
 	t.Run("emptyCollection", func(t *testing.T) {
 		name := collection.Name() + "_empty"
 		db := collection.Database()

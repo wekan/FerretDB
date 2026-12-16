@@ -373,6 +373,8 @@ db.places.find({
 ```
 
 FerretDB checks index eligibility and computes distances in the query handler.
+For an index such as `{ tenant: 1, location: "2dsphere" }`, include a tenant
+equality predicate so the planner can use the leading index field.
 An explicit sort reorders the matching documents. Use
 `explain("executionStats")` for the result count and scan statistics.
 
