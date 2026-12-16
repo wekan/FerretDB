@@ -332,6 +332,12 @@ func TestTimeSeriesPartialTTL(t *testing.T) {
 	require.ErrorAs(t, createIndex("t", bson.D{{"sensor.tags", bson.D{{"$all", bson.A{}}}}}), &cmdErr)
 	require.EqualValues(t, 5916301, cmdErr.Code)
 
+	invalidGeo := bson.D{{"sensor.location", bson.D{{"$geoIntersects", bson.D{
+		{"$geometry", bson.D{{"type", "Point"}, {"coordinates", bson.A{190, 1}}}},
+	}}}}}
+	require.ErrorAs(t, createIndex("t", invalidGeo), &cmdErr)
+	require.EqualValues(t, 2, cmdErr.Code)
+
 	require.NoError(t, createIndex("t", filter))
 
 	cursor, err := coll.Indexes().List(ctx)
@@ -422,10 +428,16 @@ func TestGeoIntersectsSpherical(t *testing.T) {
 	box := func(west, south, east, north int) bson.A {
 		return bson.A{bson.A{west, south}, bson.A{east, south}, bson.A{east, north}, bson.A{west, north}, bson.A{west, south}}
 	}
+	invalid := bson.D{{"location", bson.D{{"$geoIntersects", bson.D{{"$geometry", geometry("Point", bson.A{190, 2})}}}}}}
+	var cmdErr mongo.CommandError
+	require.ErrorAs(t, collection.FindOne(ctx, invalid).Err(), &cmdErr)
+	require.EqualValues(t, 2, cmdErr.Code)
+
 	point := geometry("Point", bson.A{2, 2})
-	crossing := geometry("LineString", bson.A{bson.A{-2, 5}, bson.A{12, 5}})
+	crossing := geometry("LineString", bson.A{bson.A{-2, 5, 100}, bson.A{12, 5, 200}})
 	_, err := collection.InsertMany(ctx, []any{
 		bson.D{{"_id", "point"}, {"location", point}},
+		bson.D{{"_id", "point with extra ordinates"}, {"location", geometry("Point", bson.A{2, 2, 500, "ignored"})}},
 		bson.D{{"_id", "hole"}, {"location", geometry("Point", bson.A{5, 5})}},
 		bson.D{{"_id", "line"}, {"location", crossing}},
 		bson.D{{"_id", "polygon"}, {"location", geometry("Polygon", bson.A{box(8, 8, 12, 12)})}},
@@ -441,10 +453,10 @@ func TestGeoIntersectsSpherical(t *testing.T) {
 		query bson.D
 		want  []string
 	}{
-		{"polygon with hole", geometry("Polygon", bson.A{box(0, 0, 10, 10), box(4, 4, 6, 6)}), []string{"point", "line", "polygon", "multipoint", "collection"}},
-		{"point", point, []string{"point", "multipoint", "collection"}},
+		{"polygon with hole", geometry("Polygon", bson.A{box(0, 0, 10, 10), box(4, 4, 6, 6)}), []string{"point", "point with extra ordinates", "line", "polygon", "multipoint", "collection"}},
+		{"point", geometry("Point", bson.A{2, 2, 100}), []string{"point", "point with extra ordinates", "multipoint", "collection"}},
 		{"crossing lines", geometry("LineString", bson.A{bson.A{0, 3}, bson.A{0, 7}}), []string{"line", "collection"}},
-		{"multiple polygons", geometry("MultiPolygon", bson.A{bson.A{box(1, 1, 3, 3)}, bson.A{box(19, 19, 21, 21)}}), []string{"point", "multipoint", "collection", "outside"}},
+		{"multiple polygons", geometry("MultiPolygon", bson.A{bson.A{box(1, 1, 3, 3)}, bson.A{box(19, 19, 21, 21)}}), []string{"point", "point with extra ordinates", "multipoint", "collection", "outside"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			filter := bson.D{{"location", bson.D{{"$geoIntersects", bson.D{{"$geometry", tc.query}}}}}}

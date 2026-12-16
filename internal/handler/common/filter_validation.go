@@ -101,6 +101,8 @@ func validateMatchPredicates(predicates *types.Document) error {
 
 func validateMatchPredicate(name string, operand any) error {
 	switch name {
+	case "$geoIntersects":
+		return ValidateGeoIntersects(operand)
 	case "$eq", "$ne", "$lt", "$lte", "$gt", "$gte":
 		if _, undefined := operand.(types.UndefinedType); undefined {
 			return undefinedMatchOperand()

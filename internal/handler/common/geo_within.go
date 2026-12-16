@@ -243,7 +243,7 @@ func geoWithinPolyline(coordinates *types.Array) s2.Polyline {
 	points := make(s2.Polyline, coordinates.Len())
 	for i := range points {
 		value, _ := coordinates.Get(i)
-		x, y, ok := geoWithinPoint(value)
+		x, y, ok := geoPosition(value, true)
 		if !ok || !validSphericalCoordinates(x, y) {
 			return nil
 		}
@@ -322,7 +322,7 @@ func geoWithinSphericalPolygon(rings *types.Array, strictWinding bool) (*s2.Poly
 		points := make([]s2.Point, 0, ring.Len())
 		for j := 0; j < ring.Len(); j++ {
 			value, _ := ring.Get(j)
-			x, y, ok := geoWithinPoint(value)
+			x, y, ok := geoPosition(value, true)
 			if !ok || !validSphericalCoordinates(x, y) {
 				return nil, geoWithinGeometryError("Polygon positions require valid longitude and latitude")
 			}
@@ -399,20 +399,27 @@ func geoWithinGeometryError(message string) error {
 }
 
 func geoWithinPoint(value any) (float64, float64, bool) {
+	return geoPosition(value, false)
+}
+
+// GeoJSON positions can include extra ordinates, which do not affect
+// longitude-latitude matching. Legacy coordinate pairs must have two values.
+func geoPosition(value any, allowExtra bool) (float64, float64, bool) {
 	var a, b any
 	switch v := value.(type) {
 	case *types.Array:
-		if v.Len() != 2 {
+		if v.Len() < 2 || (!allowExtra && v.Len() != 2) {
 			return 0, 0, false
 		}
 		a, _ = v.Get(0)
 		b, _ = v.Get(1)
 	case *types.Document:
-		if v.Len() != 2 {
+		if v.Len() < 2 || (!allowExtra && v.Len() != 2) {
 			return 0, 0, false
 		}
-		values := v.Values()
-		a, b = values[0], values[1]
+		keys := v.Keys()
+		a, _ = v.Get(keys[0])
+		b, _ = v.Get(keys[1])
 	default:
 		return 0, 0, false
 	}
@@ -447,7 +454,7 @@ func (region geoWithinRegion) containsGeoJSON(doc *types.Document, kind string) 
 	coordinates, _ := doc.Get("coordinates")
 	switch kind {
 	case "Point":
-		x, y, ok := geoWithinPoint(coordinates)
+		x, y, ok := geoPosition(coordinates, true)
 		return ok && region.test(x, y)
 	case "Polygon":
 		rings, ok := coordinates.(*types.Array)
@@ -466,7 +473,7 @@ func (region geoWithinRegion) containsGeoJSON(doc *types.Document, kind string) 
 		}
 		for i := 0; i < points.Len(); i++ {
 			value, _ := points.Get(i)
-			x, y, ok := geoWithinPoint(value)
+			x, y, ok := geoPosition(value, true)
 			if !ok || !region.test(x, y) {
 				return false
 			}

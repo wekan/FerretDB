@@ -122,7 +122,13 @@ func validateTimeSeriesTTLFilter(opts backends.TimeSeriesOptions, filter *types.
 					continue
 				}
 				arg, _ := predicate.Get(op)
-				if op == "$all" {
+				switch op {
+				case "$geoIntersects":
+					if err := common.ValidateGeoIntersects(arg); err != nil {
+						return err
+					}
+					continue
+				case "$all":
 					if values, ok := arg.(*types.Array); ok && values.Len() == 0 {
 						return handlererrors.NewCommandErrorMsg(5916301,
 							"Cannot translate an empty $all predicate to a time-series bucket filter")
@@ -143,8 +149,6 @@ func validTimeSeriesTTLOperator(op string, arg any) bool {
 		return true
 	case "$geoWithin":
 		return common.ValidateGeoWithin(arg) == nil
-	case "$geoIntersects":
-		return common.ValidateGeoIntersects(arg) == nil
 	case "$exists":
 		return arg == true
 	case "$in", "$all":

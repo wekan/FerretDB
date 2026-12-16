@@ -140,7 +140,9 @@ geometry overlaps the query geometry. For example, a stored LineString
 can cross a queried polygon even when both endpoints are outside it.
 Point, LineString, and Polygon geometries, their multipart forms, and
 non-nested GeometryCollection values are supported. A multipart geometry
-can match through any component.
+can match through any component. Spherical filters use the first two
+ordinates of a GeoJSON position. Invalid `$geoIntersects` query geometries
+are rejected at index creation.
 
 Use `$centerSphere` for circular filters on longitude and latitude. Supply the
 radius in radians. FerretDB matches legacy coordinate pairs and GeoJSON

@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Ignore extra GeoJSON ordinates in spherical filters. Reject malformed
+  `$geoIntersects` queries before scanning or creating a partial TTL index.
+
 - Evaluate spherical `$geoIntersects` predicates, including in SQLite
   time-series partial TTL filters.
 
