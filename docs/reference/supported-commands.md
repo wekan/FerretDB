@@ -772,6 +772,27 @@ full scoring formula remain pending.
 For indexes created by older PostgreSQL-backed versions that stored text keys
 as ordinary keys, drop and recreate the index with its original text specification.
 
+### Sparse indexes on MySQL and MariaDB
+
+New ordinary sparse indexes use a B-tree on a virtual column that records
+whether any indexed root field exists. Explicit null counts as present.
+For example, with `{ "a.x": 1, b: 1 }`, SQL can skip documents that lack
+both `a` and `b`. FerretDB then checks nested fields and array elements
+against the full BSON index definition. The SQL index contains both flag
+values, so it takes space even for documents outside the sparse index.
+
+Find can select a visible sparse index automatically when the filter
+guarantees membership. An explicit hint restricts results to members.
+Unique checks use the same membership index under the catalog lock,
+then compare BSON keys for every candidate. A collection where almost
+every document contains the indexed root may see little improvement.
+
+Older sparse indexes retain BSON scans until rebuilt. The same fallback
+applies to root names containing non-ASCII characters, control characters,
+quotes or backslashes. Dropping an index also removes its virtual column.
+
+### Hashed indexes
+
 SQLite and PostgreSQL support single-field and compound hashed indexes with one hashed key,
 such as `{ "tenant": 1, "account.id": "hashed" }`. Hashed indexes must be
 non-unique, and no indexed path may traverse or end in an array. Sparse or
@@ -922,7 +943,7 @@ The local suite exercises these plans on Turso and DuckDB.
 | `createSearchIndexes` | | | ⚠️ | Local [text](../text-search.md) and [vector](../vector-search.md) definitions. |
 | `updateSearchIndex` | | | ⚠️ | Local [text](../text-search.md) and [vector](../vector-search.md) definitions. |
 | `dropSearchIndex` | | | ⚠️ | Local [text](../text-search.md) and [vector](../vector-search.md) definitions. |
-| `createIndexes`                   |                                |                           | ✅     | Ordinary SQLite, PostgreSQL, MySQL, and MariaDB B-tree indexes reject numeric path components that match both an array position and a field in one of the array’s child documents. Ordinary compound indexes also reject keys that would expand two separate arrays in one document. Shared SQL backends apply the same checks to ordinary indexes. Both checks run during index creation, inserts, and updates. SQLite also supports ordinary sparse B-tree indexes without collation or expiration. Unique sparse indexes reject duplicate BSON keys across documents during index creation, inserts, and updates. Repeated keys within one document are allowed. Named and key-pattern `find` hints restrict the scan to documents with at least one indexed field, including explicit nulls. Unhinted queries on SQLite and shared SQL storage can use sparse indexes when predicates guarantee at least one indexed field for every match. This covers top-level and dotted fields, including canonical array positions. Dotted equality, membership, range, positive regex, and existence checks also support sparse indexes on literal numeric field names with leading zeros when the predicate guarantees an index entry. Supported predicates include equality and membership with non-null scalar, array, or document operands, non-null scalar range bounds, top-level `$ne: null`, and `$exists: true`. Each branch of a disjunction must guarantee membership. Native PostgreSQL supports ordinary sparse B-tree indexes with or without uniqueness, including compound and multikey indexes. FerretDB checks unique BSON keys when building the index and when writing through the MongoDB endpoint. The planner can use the indexes when the filter guarantees index membership. On MySQL and MariaDB, ordinary sparse indexes use BSON key scans for hinted membership and transactional uniqueness checks. Shared SQL storage prefers the eligible visible sparse index with the fewest fields, breaking ties by index name. Exact document ID lookups take precedence. Check `executionStats.indexesUsed` in `explain` for the selected sparse index. Shared SQL storage records a fingerprint for each distinct sparse key in the equality table. Unique checks compare the complete BSON keys of documents in matching buckets. Recreate sparse indexes created by versions that omitted the sparse option from the catalog. |
+| `createIndexes`                   |                                |                           | ✅     | Ordinary SQLite, PostgreSQL, MySQL, and MariaDB B-tree indexes reject numeric path components that match both an array position and a field in one of the array’s child documents. Ordinary compound indexes also reject keys that would expand two separate arrays in one document. Shared SQL backends apply the same checks to ordinary indexes. Both checks run during index creation, inserts, and updates. SQLite also supports ordinary sparse B-tree indexes without collation or expiration. Unique sparse indexes reject duplicate BSON keys across documents during index creation, inserts, and updates. Repeated keys within one document are allowed. Named and key-pattern `find` hints restrict the scan to documents with at least one indexed field, including explicit nulls. Unhinted queries on SQLite and shared SQL storage can use sparse indexes when predicates guarantee at least one indexed field for every match. This covers top-level and dotted fields, including canonical array positions. Dotted equality, membership, range, positive regex, and existence checks also support sparse indexes on literal numeric field names with leading zeros when the predicate guarantees an index entry. Supported predicates include equality and membership with non-null scalar, array, or document operands, non-null scalar range bounds, top-level `$ne: null`, and `$exists: true`. Each branch of a disjunction must guarantee membership. Native PostgreSQL supports ordinary sparse B-tree indexes with or without uniqueness, including compound and multikey indexes. FerretDB checks unique BSON keys when building the index and when writing through the MongoDB endpoint. The planner can use the indexes when the filter guarantees index membership. On MySQL and MariaDB, eligible sparse indexes use indexed root-field membership and exact BSON checks. Shared SQL storage prefers the eligible visible sparse index with the fewest fields, breaking ties by index name. Exact document ID lookups take precedence. Check `executionStats.indexesUsed` in `explain` for the selected sparse index. Shared SQL storage records a fingerprint for each distinct sparse key in the equality table. Unique checks compare the complete BSON keys of documents in matching buckets. Recreate sparse indexes created by versions that omitted the sparse option from the catalog. |
 |                                   | `indexes`                      |                           | ✅     |                                                           |
 |                                   |                                | `key`                     | ✅     |                                                           |
 |                                   |                                | `name`                    | ✅️    |                                                           |

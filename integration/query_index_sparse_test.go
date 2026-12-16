@@ -29,8 +29,8 @@ import (
 
 func TestFindSparseIndex(t *testing.T) {
 	t.Parallel()
-	if !setup.IsSQLite(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
-		t.Skip("sparse B-tree indexes require SQLite, shared SQL storage or MongoDB")
+	if !setup.IsSQLite(t) && !setup.IsMySQL(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
+		t.Skip("sparse B-tree indexes require SQLite, MySQL, MariaDB, shared SQL storage or MongoDB")
 	}
 	ctx, coll := setup.Setup(t)
 	_, err := coll.InsertMany(ctx, []any{
@@ -95,7 +95,7 @@ func TestFindSparseIndex(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			require.Equal(t, tc.ids, find(nil, tc.filter))
-			if !setup.IsSQLite(t) && !setup.IsSQLStore(t) {
+			if !setup.IsSQLite(t) && !setup.IsMySQL(t) && !setup.IsSQLStore(t) {
 				return
 			}
 			command := bson.D{{Key: "find", Value: coll.Name()}, {Key: "filter", Value: tc.filter}}
@@ -138,7 +138,7 @@ func TestFindSparseIndex(t *testing.T) {
 	} {
 		filter := bson.M{"b": bson.M{tc.operator: tc.value}}
 		require.Equal(t, tc.ids, find(nil, filter), "%v", filter)
-		if setup.IsSQLite(t) || setup.IsSQLStore(t) {
+		if setup.IsSQLite(t) || setup.IsMySQL(t) || setup.IsSQLStore(t) {
 			command := bson.D{{Key: "find", Value: coll.Name()}, {Key: "filter", Value: filter}}
 			var explain struct {
 				Stats struct {
@@ -243,7 +243,7 @@ func TestFindSparseIndex(t *testing.T) {
 
 func TestFindSparseIndexOrder(t *testing.T) {
 	t.Parallel()
-	if !setup.IsSQLStore(t) && !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+	if !setup.IsSQLStore(t) && !setup.IsSQLite(t) && !setup.IsMySQL(t) && !setup.IsMongoDB(t) {
 		t.Skip("requires ordered sparse index scans")
 	}
 	ctx, coll := setup.Setup(t)
@@ -364,8 +364,8 @@ func TestFindSparseIndexUnique(t *testing.T) {
 
 func TestFindSparseIndexDottedPositions(t *testing.T) {
 	t.Parallel()
-	if !setup.IsSQLite(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
-		t.Skip("sparse B-tree indexes require SQLite, shared SQL storage or MongoDB")
+	if !setup.IsSQLite(t) && !setup.IsMySQL(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
+		t.Skip("sparse B-tree indexes require SQLite, MySQL, MariaDB, shared SQL storage or MongoDB")
 	}
 	ctx, coll := setup.Setup(t)
 	_, err := coll.InsertMany(ctx, []any{
@@ -389,7 +389,7 @@ func TestFindSparseIndexDottedPositions(t *testing.T) {
 		n, err := coll.CountDocuments(ctx, filter)
 		require.NoError(t, err)
 		require.Equal(t, count, n)
-		if setup.IsSQLite(t) || setup.IsSQLStore(t) {
+		if setup.IsSQLite(t) || setup.IsMySQL(t) || setup.IsSQLStore(t) {
 			var explain struct {
 				Stats struct {
 					Indexes []string `bson:"indexesUsed"`
@@ -429,8 +429,8 @@ func TestFindSparseIndexDottedPositions(t *testing.T) {
 
 func TestFindSparseIndexDottedNull(t *testing.T) {
 	t.Parallel()
-	if !setup.IsSQLite(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
-		t.Skip("sparse B-tree indexes require SQLite, shared SQL storage or MongoDB")
+	if !setup.IsSQLite(t) && !setup.IsMySQL(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
+		t.Skip("sparse B-tree indexes require SQLite, MySQL, MariaDB, shared SQL storage or MongoDB")
 	}
 	ctx, coll := setup.Setup(t)
 	_, err := coll.InsertMany(ctx, []any{

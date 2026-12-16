@@ -305,6 +305,7 @@ func (h *Handler) explainCommand(connCtx context.Context, command string, params
 		}
 		qp.Filter, qp.Sort, qp.Limit, qp.IndexHint = findQuery.Filter, findQuery.Sort, findQuery.Limit, findQuery.IndexHint
 		qp.Min, qp.Max = findQuery.Min, findQuery.Max
+		qp.SparseFilter = findQuery.SparseFilter
 	} else {
 		switch {
 		case h.DisablePushdown || writeCommand:

@@ -232,8 +232,32 @@ func (c *collection) selectQuery(meta *metadata.Collection, params *backends.Que
 		return selectStatement{sql: query, args: a, filterPushdown: w != "", sortPushdown: sort != "", limitPushdown: limitPushdown}
 	}
 
+	if hint == nil && hashes == "" && params.Limit == 0 {
+		membership := filter
+		if params.SparseFilter != nil {
+			membership = params.SparseFilter
+		}
+		for i := range meta.Indexes {
+			idx := &meta.Indexes[i]
+			if !idx.Sparse || idx.SparseColumn == "" || idx.Hidden || idx.PartialFilterExpression != nil || hint != nil && len(hint.Key) <= len(idx.Key) {
+				continue
+			}
+			fields := make([]string, len(idx.Key))
+			for j, k := range idx.Key {
+				fields[j] = k.Field
+			}
+			if backends.SparseFilterImpliesMembership(membership, fields) {
+				hint = idx
+			}
+		}
+	}
 	if hint != nil && hint.Sparse {
-		query = build("", nil)
+		predicate := ""
+		if hint.SparseColumn != "" {
+			q += " FORCE INDEX (" + metadata.QuoteIdent(hint.Index) + ")"
+			predicate = metadata.QuoteIdent(hint.SparseColumn) + " = 1"
+		}
+		query = build(predicate, nil)
 		query.bounds = bounds
 		return query, fallback, nil
 	}
@@ -659,12 +683,13 @@ func (c *collection) Explain(ctx context.Context, params *backends.ExplainParams
 	}
 
 	query, fallback, err := c.selectQuery(meta, &backends.QueryParams{
-		Filter:    params.Filter,
-		Sort:      params.Sort,
-		Limit:     params.Limit,
-		IndexHint: params.IndexHint,
-		Min:       params.Min,
-		Max:       params.Max,
+		Filter:       params.Filter,
+		Sort:         params.Sort,
+		Limit:        params.Limit,
+		IndexHint:    params.IndexHint,
+		SparseFilter: params.SparseFilter,
+		Min:          params.Min,
+		Max:          params.Max,
 	})
 	if err != nil {
 		return nil, err

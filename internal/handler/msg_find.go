@@ -493,6 +493,7 @@ func (h *Handler) makeFindQueryParams(ctx context.Context, params *common.FindPa
 	}
 
 	if !h.EnableNestedPushdown && !h.NestedPushdownSuperset && qp.Filter != nil {
+		qp.SparseFilter = qp.Filter
 		qp.Filter = qp.Filter.DeepCopy()
 
 		for _, k := range qp.Filter.Keys() {
@@ -526,6 +527,7 @@ func (h *Handler) makeFindQueryParams(ctx context.Context, params *common.FindPa
 		}
 		// Sorting by $natural and hinting it both request a collection scan.
 		qp.Filter = nil
+		qp.SparseFilter = nil
 		qp.Sort = must.NotFail(types.NewDocument("$natural", params.NaturalDirection))
 	case !h.DisablePushdown && !qp.OrderByIndex && params.Sort.Len() == 0 && cInfo.Capped():
 		qp.Sort = must.NotFail(types.NewDocument("$natural", int64(1)))

@@ -76,6 +76,8 @@ func CollectionContract(c Collection) Collection {
 
 // QueryParams represents the parameters of Collection.Query method.
 type QueryParams struct {
+	// SparseFilter retains dotted predicates for membership proofs only.
+	SparseFilter *types.Document
 	// IndexHint is an optional index name or key pattern for capable backends.
 	IndexHint any
 	Min, Max  *types.Document
@@ -191,11 +193,13 @@ func (cc *collectionContract) Query(ctx context.Context, params *QueryParams) (*
 
 // ExplainParams represents the parameters of Collection.Explain method.
 type ExplainParams struct {
-	IndexHint any
-	Min, Max  *types.Document
-	Filter    *types.Document
-	Sort      *types.Document
-	Limit     int64
+	// SparseFilter retains dotted predicates for membership proofs only.
+	SparseFilter *types.Document
+	IndexHint    any
+	Min, Max     *types.Document
+	Filter       *types.Document
+	Sort         *types.Document
+	Limit        int64
 }
 
 // ExplainResult represents the results of Collection.Explain method.

@@ -53,6 +53,7 @@ type IndexInfo struct {
 	Key                     []IndexKeyPair
 	Unique                  bool
 	Sparse                  bool
+	SparseColumn            string
 	Hidden                  bool
 	Collation               *types.Document
 	PartialFilterExpression *types.Document
@@ -113,6 +114,7 @@ func (indexes Indexes) deepCopy() Indexes {
 			Key:                  slices.Clone(index.Key),
 			Unique:               index.Unique,
 			Sparse:               index.Sparse,
+			SparseColumn:         index.SparseColumn,
 			Hidden:               index.Hidden,
 			Sphere2DIndexVersion: index.Sphere2DIndexVersion,
 			Plane2DOptions:       index.Plane2DOptions,
@@ -191,6 +193,9 @@ func (indexes Indexes) marshal() *types.Array {
 		}
 		if index.Sparse {
 			entry.Set("sparse", true)
+			if index.SparseColumn != "" {
+				entry.Set("sparseColumn", index.SparseColumn)
+			}
 		}
 		if !index.StatsSince.IsZero() {
 			entry.Set("statsOffset", index.StatsOffset)
@@ -303,6 +308,8 @@ func (s *Indexes) unmarshal(a *types.Array) error {
 		unique, _ := v.(bool)
 		v, _ = index.Get("sparse")
 		sparse, _ := v.(bool)
+		v, _ = index.Get("sparseColumn")
+		sparseColumn, _ := v.(string)
 
 		res[i] = IndexInfo{
 			Name:                    must.NotFail(index.Get("name")).(string),
@@ -310,6 +317,7 @@ func (s *Indexes) unmarshal(a *types.Array) error {
 			Key:                     key,
 			Unique:                  unique,
 			Sparse:                  sparse,
+			SparseColumn:            sparseColumn,
 			Hidden:                  hidden,
 			Collation:               collation,
 			PartialFilterExpression: partial,

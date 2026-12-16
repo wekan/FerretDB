@@ -4,6 +4,12 @@
 
 ## Upcoming FerretDB release
 
+- Use indexed root-field membership for new ordinary sparse indexes on
+  MySQL and MariaDB. Narrow hinted reads, eligible automatic scans and
+  transactional uniqueness checks before testing exact BSON keys.
+  Preserve array candidates for numeric ranges outside the special `ts`
+  path and missing fields for non-null `$ne` comparisons.
+
 - Narrow shared SQL range scans within embedded documents and nested
   arrays using BSON comparison prefixes. Keep older rows eligible and
   resolve prefix ties with the full BSON index key.

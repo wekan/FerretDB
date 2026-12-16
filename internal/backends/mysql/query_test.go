@@ -105,8 +105,8 @@ func TestPrepareWhereClause(t *testing.T) {
 	// query answer "Error 1064 (42000)".
 	whereContain := " WHERE JSON_CONTAINS(JSON_EXTRACT(_ferretdb_sjson, ?), JSON_EXTRACT(?, '$'), '$')"
 	whereGt := " WHERE JSON_EXTRACT(_ferretdb_sjson, ?) > ?"
-	whereNotEq := ` WHERE NOT ( JSON_CONTAINS(JSON_EXTRACT(_ferretdb_sjson, ?), JSON_EXTRACT(?, '$'), '$') AND ` +
-		`JSON_UNQUOTE(JSON_EXTRACT(_ferretdb_sjson, ?)) = ? )`
+	whereNotEq := ` WHERE NOT COALESCE( JSON_CONTAINS(JSON_EXTRACT(_ferretdb_sjson, ?), JSON_EXTRACT(?, '$'), '$') AND ` +
+		`JSON_UNQUOTE(JSON_EXTRACT(_ferretdb_sjson, ?)) = ?, FALSE )`
 
 	for name, tc := range map[string]struct {
 		filter   *types.Document
@@ -185,9 +185,9 @@ func TestPrepareWhereClause(t *testing.T) {
 		"RangeNumberLte": {
 			filter: must.NotFail(types.NewDocument("count",
 				must.NotFail(types.NewDocument("$lte", int64(100))))),
-			expected: ` WHERE JSON_TYPE(JSON_EXTRACT(_ferretdb_sjson, ?)) IN ('INTEGER', 'UNSIGNED INTEGER', 'DOUBLE', 'DECIMAL') ` +
-				`AND JSON_EXTRACT(_ferretdb_sjson, ?) <= ?`,
-			args: []any{`$."count"`, `$."count"`, int64(100)},
+			expected: ` WHERE (JSON_TYPE(JSON_EXTRACT(_ferretdb_sjson, ?)) IN ('ARRAY', 'STRING') OR (JSON_TYPE(JSON_EXTRACT(_ferretdb_sjson, ?)) IN ('INTEGER', 'UNSIGNED INTEGER', 'DOUBLE', 'DECIMAL') ` +
+				`AND JSON_EXTRACT(_ferretdb_sjson, ?) <= ?))`,
+			args: []any{`$."count"`, `$."count"`, `$."count"`, int64(100)},
 		},
 		"RangeStringBoundNotPushed": {
 			// a non-number bound stays in the Go filter (no WHERE).

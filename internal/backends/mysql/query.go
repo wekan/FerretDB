@@ -403,11 +403,11 @@ func prepareWhereClauseWith(sqlFilters *types.Document, opts whereOptions) (stri
 				case "$ne":
 					// Every path and every value is BOUND: the type name is the last
 					// piece of this that used to be formatted into the statement.
-					sql := `NOT ( ` +
+					sql := `NOT COALESCE( ` +
 						// check if the value under the key is equal to filter value
 						`JSON_CONTAINS(JSON_EXTRACT(%[1]s, ?), JSON_EXTRACT(?, '$'), '$') AND ` +
 						// check if value type is equal to filter's
-						`JSON_UNQUOTE(JSON_EXTRACT(%[1]s, ?)) = ? )`
+						`JSON_UNQUOTE(JSON_EXTRACT(%[1]s, ?)) = ?, FALSE )`
 
 					switch v := v.(type) {
 					case *types.Document, *types.Array, types.Binary,
@@ -462,11 +462,17 @@ func prepareWhereClauseWith(sqlFilters *types.Document, opts whereOptions) (stri
 						continue
 					}
 
-					filters = append(filters, fmt.Sprintf(
+					// Keep arrays for BSON element matching and strings for
+					// Decimal128 and non-finite numeric encodings.
+					condition := fmt.Sprintf(
 						`JSON_TYPE(JSON_EXTRACT(%[1]s, ?)) IN `+jsonNumberTypes+` `+
 							`AND JSON_EXTRACT(%[1]s, ?) %[2]s ?`,
-						metadata.DefaultColumn, sqlOp,
-					))
+						metadata.DefaultColumn, sqlOp)
+					if rootKey != "ts" {
+						condition = fmt.Sprintf(`(JSON_TYPE(JSON_EXTRACT(%s, ?)) IN ('ARRAY', 'STRING') OR (%s))`, metadata.DefaultColumn, condition)
+						args = append(args, jsonPath(rootKey))
+					}
+					filters = append(filters, condition)
 					args = append(args, jsonPath(rootKey), jsonPath(rootKey), num)
 
 					// The capped-collection "ts" index is on the DECIMAL form (see

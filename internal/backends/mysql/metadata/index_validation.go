@@ -179,7 +179,11 @@ func checkUniqueSparseIndex(ctx context.Context, tx *fsql.Tx, schema, table stri
 	}
 	// A locking read sees the newest committed data even inside an existing
 	// transaction with an older consistent-read snapshot.
-	rows, err := tx.QueryContext(ctx, "SELECT "+DefaultColumn+" FROM "+QuoteIdent(schema)+"."+QuoteIdent(table)+" LOCK IN SHARE MODE")
+	query := "SELECT " + DefaultColumn + " FROM " + QuoteIdent(schema) + "." + QuoteIdent(table)
+	if index.SparseColumn != "" {
+		query += " FORCE INDEX (" + QuoteIdent(index.Index) + ") WHERE " + QuoteIdent(index.SparseColumn) + " = 1"
+	}
+	rows, err := tx.QueryContext(ctx, query+" LOCK IN SHARE MODE")
 	if err != nil {
 		return err
 	}

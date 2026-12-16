@@ -1078,10 +1078,12 @@ func (r *Registry) indexesCreate(ctx context.Context, p *fsql.DB, dbName, collec
 			return
 		}
 		for _, index := range createdIndexes {
-			if index.Sparse || slices.ContainsFunc(current.Indexes, func(existing IndexInfo) bool { return existing.Index == index.Index }) {
+			if slices.ContainsFunc(current.Indexes, func(existing IndexInfo) bool { return existing.Index == index.Index }) {
 				continue
 			}
-			if index.hashed() {
+			if index.Sparse {
+				_ = dropSparseIndex(cleanup, p, dbName, c.TableName, index)
+			} else if index.hashed() {
 				_ = dropHashedIndex(cleanup, p, dbName, c.TableName, index)
 			} else {
 				q := fmt.Sprintf("DROP INDEX %s ON %s.%s", QuoteIdent(index.Index), QuoteIdent(dbName), QuoteIdent(c.TableName))
@@ -1137,8 +1139,9 @@ func (r *Registry) indexesCreate(ctx context.Context, p *fsql.DB, dbName, collec
 
 		index.Index = mysqlIndexName
 		if index.Sparse {
-			// Generated VARCHAR columns cannot represent all BSON keys.
-			// Publish the logical index with its transactional BSON checks.
+			if err := createSparseIndex(ctx, p, dbName, c.TableName, &index); err != nil {
+				return err
+			}
 			createdIndexes = append(createdIndexes, index)
 			allIndexes[index.Name] = collectionName
 			allMySQLIndexes[index.Index] = collectionName
@@ -1317,7 +1320,7 @@ func (r *Registry) indexesCreate(ctx context.Context, p *fsql.DB, dbName, collec
 		if updated.Name != collectionName {
 			return backends.NewError(backends.ErrorCodeCollectionDoesNotExist, nil)
 		}
-		// A sparse index has no physical DDL to arbitrate concurrent builds.
+		// Recheck sparse catalog entries while holding the publication lock.
 		pending := make(Indexes, 0, len(createdIndexes))
 		for _, index := range createdIndexes {
 			if index.Sparse {
@@ -1465,6 +1468,13 @@ func (r *Registry) indexesDrop(ctx context.Context, p *fsql.DB, dbName, collecti
 	for _, index := range droppedHashed {
 		if err := dropHashedIndex(ctx, p, dbName, c.TableName, index); err != nil {
 			return err
+		}
+	}
+	for _, index := range dropped {
+		if index.Sparse {
+			if err := dropSparseIndex(ctx, p, dbName, c.TableName, index); err != nil {
+				return err
+			}
 		}
 	}
 	return r.dropMultikey(ctx, p, dbName, c.TableName, dropped, updated.Indexes)
