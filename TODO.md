@@ -113,7 +113,8 @@ newest push, and the platforms each test image publishes from its registry.
   `2dsphere` key extraction error code.
   Extend partial-filter implication and verify index-key edge cases.
   Verify compound geospatial index eligibility for remaining leading-field
-  predicates, multikey paths, collations, and hinted scans.
+  predicates, multikey paths, collations, and hinted scans. Exclude
+  `$expr` bounds when the leading compound index path is multikey.
   Verify on live backends and against MongoDB.
 - **Native change stream parity:** SQLite and PostgreSQL support collection-level
   and database-wide document mutation streams with filtering and durable

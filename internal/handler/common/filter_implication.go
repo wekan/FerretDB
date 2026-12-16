@@ -140,6 +140,10 @@ func FilterSupportsGeoIndexPrefix(filter *types.Document, field string) bool {
 				switch op {
 				case "$eq", "$gt", "$gte", "$lt", "$lte", "$in", "$regex", "$type", "$mod", "$all":
 					return true
+				case "$elemMatch":
+					if operand, _ := doc.Get(op); geoIndexPrefixElemMatch(operand) {
+						return true
+					}
 				case "$exists":
 					if exists, _ := doc.Get(op); exists == true {
 						return true
@@ -149,6 +153,23 @@ func FilterSupportsGeoIndexPrefix(filter *types.Document, field string) bool {
 		}
 	}
 	return false
+}
+
+// geoIndexPrefixElemMatch distinguishes value predicates on the indexed field
+// from object predicates on paths below that field.
+func geoIndexPrefixElemMatch(operand any) bool {
+	doc, ok := operand.(*types.Document)
+	if !ok || doc.Len() == 0 {
+		return false
+	}
+	for _, op := range doc.Keys() {
+		switch op {
+		case "$eq", "$ne", "$gt", "$gte", "$lt", "$lte", "$in":
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func geoIndexPrefixExpression(expr *types.Document, field string) bool {

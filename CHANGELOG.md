@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Recognize value comparisons inside `$elemMatch` on a leading array field
+  when planning an unhinted `$geoNear` query.
+
 - Recognize `$type`, `$mod`, and `$all` predicates on the leading field
   of a compound index for unhinted `$geoNear` queries.
 

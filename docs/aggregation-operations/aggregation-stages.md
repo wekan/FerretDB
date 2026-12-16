@@ -183,7 +183,7 @@ Hidden geospatial indexes also participate in implicit field selection. Set
 A compound index contributes its first geospatial field to implicit selection.
 Without a hint, a non-leading geospatial field requires an indexable
 predicate on the leading field, such as an equality or range comparison,
-`$type`, `$mod`, or `$all`.
+`$type`, `$mod`, `$all`, or a value comparison inside `$elemMatch`.
 Each branch of a disjunction must supply that predicate.
 
 Use `$geoNear` as the first stage to find nearby points. Create a geospatial

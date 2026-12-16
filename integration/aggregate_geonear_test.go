@@ -1591,3 +1591,38 @@ func TestAggregateGeoNearCompoundPrefixPredicate(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateGeoNearCompoundMultikeyPrefix(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.D{{"tag", bson.A{1, 2}}, {"point", bson.A{1, 0}}})
+	require.NoError(t, err)
+	_, err = collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"tag", 1}, {"point", "2dsphere"}}})
+	require.NoError(t, err)
+
+	for _, test := range []struct {
+		name   string
+		filter bson.D
+		valid  bool
+	}{
+		{"elemMatchRange", bson.D{{"tag", bson.D{{"$elemMatch", bson.D{{"$gte", 1}, {"$lte", 2}}}}}}, true},
+		{"elemMatchNegated", bson.D{{"tag", bson.D{{"$elemMatch", bson.D{{"$ne", 3}}}}}}, true},
+		{"elemMatchField", bson.D{{"tag", bson.D{{"$elemMatch", bson.D{{"child", 1}}}}}}, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			spec := bson.D{{"near", bson.D{{"type", "Point"}, {"coordinates", bson.A{0, 0}}}}, {"distanceField", "distance"}, {"query", test.filter}}
+			cursor, err := collection.Aggregate(ctx, bson.A{bson.D{{"$geoNear", spec}}})
+			if !test.valid {
+				var commandErr mongo.CommandError
+				require.ErrorAs(t, err, &commandErr)
+				require.EqualValues(t, 291, commandErr.Code)
+				return
+			}
+			require.NoError(t, err)
+			var rows []bson.M
+			require.NoError(t, cursor.All(ctx, &rows))
+			require.Len(t, rows, 1)
+			require.InDelta(t, 6_378_100*math.Pi/180, rows[0]["distance"], 1e-6)
+		})
+	}
+}
