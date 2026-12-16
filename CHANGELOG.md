@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Support BSON regular expressions inside `$all` query predicates, including
+  mixed regex and literal values and early change stream filtering after
+  `$redact`.
+
 - Use eligible `$all`, `$elemMatch`, and `$mod` metadata predicates after
   `$redact` to reject change stream events before required-image checks.
 

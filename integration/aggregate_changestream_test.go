@@ -2490,6 +2490,8 @@ func TestAggregateChangeStreamRequiredImagesWithFilter(t *testing.T) {
 	check("redaction then numeric document field", bson.D{{"documentKey._id.01", "beta"}}, false, redact, false)
 	check("redaction then nonpositional document key", bson.D{{"documentKey._id.tenants.name", "beta"}}, true, redact, false)
 	check("positional document key without redaction", bson.D{{"documentKey._id.tenants.0.name", "beta"}}, true, nil, false)
+	check("redaction then all regex mismatch", bson.D{{"operationType", bson.D{{"$all", bson.A{primitive.Regex{Pattern: "^INSERT$", Options: "i"}, nil}}}}}, true, redact, false)
+	check("redaction then all regex match", bson.D{{"operationType", bson.D{{"$all", bson.A{primitive.Regex{Pattern: "^UPDATE$", Options: "i"}, nil}}}}}, false, redact, false)
 	check("redaction then scalar all", bson.D{{"operationType", bson.D{{"$all", bson.A{nil, "insert"}}}}}, true, redact, false)
 	check("redaction then null only all", bson.D{{"operationType", bson.D{{"$all", bson.A{nil}}}}}, false, redact, false)
 	check("redaction then object element match", bson.D{{"documentKey._id.tenants", bson.D{{"$elemMatch", bson.D{{"name", "beta"}, {"missing", bson.D{{"$exists", false}}}}}}}}, true, redact, false)

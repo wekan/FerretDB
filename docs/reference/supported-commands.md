@@ -854,7 +854,7 @@ full BSON interval before returning matches.
 |                                   | `comment`                      |                           | ⚠️     |                                                           |
 | `currentOp`                       |                                |                           | ✅     | Basic command supported (empty `inprog`)                  |
 |                                   | `$ownOps`                      |                           | ⚠️     |                                                           |
-|                                   | `$all`                         |                           | ⚠️     |                                                           |
+|                                   | `$all`                         |                           | ⚠️     | Supports BSON regex members alongside literal values. |
 |                                   | `comment`                      |                           | ⚠️     |                                                           |
 | `drop`                            |                                |                           | ✅     |                                                           |
 |                                   | `writeConcern`                 |                           | ⚠️     | Ignored                                                   |

@@ -1512,28 +1512,25 @@ func filterFieldRegex(fieldValue any, regex types.Regex) (bool, error) {
 		return matched, nil
 	}
 
-	switch fieldValue := fieldValue.(type) {
-	case *types.Array:
-		for i := 0; i < fieldValue.Len(); i++ {
-			arrValue := must.NotFail(fieldValue.Get(i))
-			s, isString := arrValue.(string)
-			if !isString {
-				continue
-			}
-			if matched, err := match(s); matched || err != nil {
+	matchValue := func(value any) (bool, error) {
+		switch value := value.(type) {
+		case string:
+			return match(value)
+		case types.Regex:
+			return types.Compare(value, regex) == types.Equal, nil
+		default:
+			return false, nil
+		}
+	}
+	if array, ok := fieldValue.(*types.Array); ok {
+		for i := range array.Len() {
+			if matched, err := matchValue(must.NotFail(array.Get(i))); matched || err != nil {
 				return matched, err
 			}
 		}
-
-	case string:
-		return match(fieldValue)
-
-	case types.Regex:
-		result := types.Compare(fieldValue, regex)
-		return result == types.Equal, nil
+		return false, nil
 	}
-
-	return false, nil
+	return matchValue(fieldValue)
 }
 
 // filterFieldExprRegex handles {field: {$regex: regexValue, $options: optionsValue}} filter.
@@ -1646,26 +1643,28 @@ func filterFieldExprAll(fieldValue any, allValue any) (bool, error) {
 		return false, nil
 	}
 
-	switch value := fieldValue.(type) {
-	case *types.Document:
-		// For documents we return false as $all doesn't work on documents.
+	if _, ok := fieldValue.(*types.Document); ok {
 		return false, nil
-
-	case *types.Array:
-		// For arrays we check that the array contains all the elements of the query.
-		return value.ContainsAll(query), nil
-
-	default:
-		// For other types (scalars) we check that the value is equal to each scalar in the query.
-		// Example: value: 42, query: [42, 42] should give us `true`
-		for i := 0; i < query.Len(); i++ {
-			res := types.Compare(value, must.NotFail(query.Get(i)))
-			if res != types.Equal {
+	}
+	array, isArray := fieldValue.(*types.Array)
+	for i := range query.Len() {
+		operand := must.NotFail(query.Get(i))
+		if regex, ok := operand.(types.Regex); ok {
+			matched, err := filterFieldRegex(fieldValue, regex)
+			if !matched || err != nil {
+				return false, err
+			}
+			continue
+		}
+		if isArray {
+			if !array.Contains(operand) {
 				return false, nil
 			}
+		} else if types.Compare(fieldValue, operand) != types.Equal {
+			return false, nil
 		}
-		return true, nil
 	}
+	return true, nil
 }
 
 // filterFieldExprBitsAllClear handles {field: {$bitsAllClear: value}} filter.

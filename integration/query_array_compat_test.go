@@ -310,6 +310,47 @@ func TestQueryArrayCompatAll(t *testing.T) {
 	testQueryCompat(t, testCases)
 }
 
+func TestQueryAllRegex(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	caseInsensitive := primitive.Regex{Pattern: "^ALPHA$", Options: "i"}
+	beta := primitive.Regex{Pattern: "^beta$"}
+	_, err := collection.InsertMany(ctx, []any{
+		bson.M{"_id": "scalar", "value": "alpha"},
+		bson.M{"_id": "array", "value": bson.A{"alpha", "beta"}},
+		bson.M{"_id": "nested", "value": bson.A{bson.A{"alpha"}}},
+		bson.M{"_id": "regex", "value": caseInsensitive},
+		bson.M{"_id": "regexArray", "value": bson.A{caseInsensitive, "beta"}},
+		bson.M{"_id": "missing"},
+	})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name string
+		all  bson.A
+		ids  []string
+	}{
+		{"Single", bson.A{caseInsensitive}, []string{"scalar", "array", "regex", "regexArray"}},
+		{"Multiple", bson.A{caseInsensitive, beta}, []string{"array", "regexArray"}},
+		{"Mixed", bson.A{caseInsensitive, "beta"}, []string{"array", "regexArray"}},
+		{"Unmatched", bson.A{caseInsensitive, "missing"}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			filter := bson.D{{"value", bson.D{{"$all", tc.all}}}}
+			cursor, err := collection.Find(ctx, filter)
+			require.NoError(t, err)
+			var rows []struct {
+				ID string `bson:"_id"`
+			}
+			require.NoError(t, cursor.All(ctx, &rows))
+			var ids []string
+			for _, row := range rows {
+				ids = append(ids, row.ID)
+			}
+			require.ElementsMatch(t, tc.ids, ids)
+		})
+	}
+}
+
 func TestQueryElemMatchElementBinding(t *testing.T) {
 	t.Parallel()
 	ctx, collection := setup.Setup(t)

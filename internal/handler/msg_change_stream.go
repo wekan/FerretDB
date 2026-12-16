@@ -474,7 +474,7 @@ func changeMetadataRedactOperand(op string, operand any) any {
 		for i := range values.Len() {
 			value := must.NotFail(values.Get(i))
 			switch {
-			case changeMetadataScalar(value), op == "$in" && changeMetadataRedactScalar(value):
+			case changeMetadataRedactScalar(value):
 				safe.Append(value)
 			case op == "$in":
 				return nil
