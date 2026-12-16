@@ -15,9 +15,26 @@
 package backends
 
 import (
+	"maps"
+	"slices"
+
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/must"
 )
+
+// TextIndexWeights returns the indexed text paths and their weights.
+func (index IndexInfo) TextIndexWeights() map[string]int32 {
+	weights := make(map[string]int32)
+	for _, key := range index.Key {
+		if key.Text {
+			weights[key.Field] = 1
+		}
+	}
+	if index.TextOptions != nil {
+		maps.Copy(weights, index.TextOptions.Weights)
+	}
+	return weights
+}
 
 // Document returns the MongoDB representation of an index specification.
 func (index IndexInfo) Document() *types.Document {
@@ -86,21 +103,10 @@ func (index IndexInfo) Document() *types.Document {
 	if isText {
 		// Report the text index options, defaulting like MongoDB does
 		// (weight 1 per field, english, "language", textIndexVersion 3).
-		weights := must.NotFail(types.NewDocument())
-
-		for _, key := range index.Key {
-			if !key.Text {
-				continue
-			}
-
-			w := int32(1)
-			if index.TextOptions != nil {
-				if wv, ok := index.TextOptions.Weights[key.Field]; ok {
-					w = wv
-				}
-			}
-
-			weights.Set(key.Field, w)
+		fields := index.TextIndexWeights()
+		weights := types.MakeDocument(len(fields))
+		for _, path := range slices.Sorted(maps.Keys(fields)) {
+			weights.Set(path, fields[path])
 		}
 
 		defaultLanguage := "english"

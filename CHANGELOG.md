@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Include fields named only in text-index `weights` in text matching,
+  scoring, and `listIndexes`. A `$**` weight enables wildcard text matching.
+
 - Validate text-index versions and the supported weight range at creation.
   For versions 2 and 3, reject unknown default languages and non-adjacent
   text keys in compound indexes.

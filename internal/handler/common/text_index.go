@@ -107,33 +107,24 @@ func LoadTextIndexWithLister(ctx context.Context, filter *types.Document, list f
 				continue
 			}
 			seenText = true
-			if key.Field == "$**" {
-				index.wildcard = true
-				continue
-			}
-			weight := int32(1)
-			if spec.TextOptions != nil && spec.TextOptions.Weights[key.Field] > 0 {
-				weight = spec.TextOptions.Weights[key.Field]
-			}
-			index.weights[key.Field] = weight
-			for i, r := range key.Field {
-				if r == '.' {
-					index.prefixes[key.Field[:i]] = true
-				}
-			}
-		}
-		if index.wildcard && spec.TextOptions != nil {
-			for field, weight := range spec.TextOptions.Weights {
-				if weight > 0 {
-					index.weights[field] = weight
-				}
-			}
 		}
 		if seenText {
 			for _, field := range leadingFields {
 				if !hasTextPrefixEquality(filter, field) {
 					return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrNoQueryExecutionPlans,
 						"text search requires an equality predicate on the index prefix field "+field)
+				}
+			}
+			for field, weight := range spec.TextIndexWeights() {
+				if field == "$**" {
+					index.wildcard = true
+					continue
+				}
+				index.weights[field] = max(weight, 1)
+				for i, r := range field {
+					if r == '.' {
+						index.prefixes[field[:i]] = true
+					}
 				}
 			}
 			return index, nil

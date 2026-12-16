@@ -267,20 +267,15 @@ newest push, and the platforms each test image publishes from its registry.
   other backends and verify failure recovery and transaction options against
   MongoDB. Verify native vector index execution inside PostgreSQL transactions.
 - **Text index parity:** add native inverted-index execution. Verify remaining
-  phrase matching edge cases and legacy version 1 field traversal and scoring. Compare accent folding across
-  scripts, stop-word lists, tokenizer behavior, and index-version rules
-  against MongoDB. Verify recovery for older MySQL text indexes whose catalogs kept only generic
-  keys. Extend text-index metadata to remaining backends and verify
-  indexed-field traversal beyond the verified wildcard weight rules, remaining
-  remaining index creation rules such as language override field validation,
-  and query restrictions beyond the verified
-  logical-clause and index-hint checks,
-  including missing
-  text indexes on backends that still
-  lack text-index metadata. Verify legacy SAP HANA DocStore text-index DDL
-  and catalog lifecycle against a live server. Verify text-score propagation across additional aggregation
-  stages and subpipelines beyond collection-backed union and lookup branches,
-  and result ordering.
+  phrase matching cases, legacy version 1 field traversal and scoring, and
+  accent folding, stop-word lists, and tokenizer behavior against MongoDB.
+  Verify recovery for older MySQL indexes stored as generic keys and verify
+  SAP HANA DocStore text-index DDL and catalog lifecycle on a live server.
+  Extend text-index metadata and missing-index errors to remaining backends.
+  Verify remaining index creation and query restrictions, including language
+  override field validation, indexed-field traversal beyond the verified
+  wildcard and dotted weight-only paths, text-score propagation through
+  additional aggregation stages and subpipelines, and result ordering.
 - **Search fusion stages:** extend `$rankFusion` and `$scoreFusion` for
   full-text search branches. Source documents, branch results, and fused results
   spill to disk. Add disk-backed sorting and merging for ranking keys and

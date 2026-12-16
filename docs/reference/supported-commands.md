@@ -203,7 +203,8 @@ hidden, the query returns `NoQueryExecutionPlans` (291).
 
 Text index versions are 1, 2, and 3, and field weights range from 1 to 99,999.
 Versions 2 and 3 require a recognized default language and adjacent text keys
-in a compound index.
+in a compound index. Paths listed only in `weights` are searchable and appear
+in `listIndexes`. Adding `$**` to `weights` enables wildcard matching.
 
 A collection can have one text index, including a hidden one. Repeating the
 same definition with explicit default weights and language settings is

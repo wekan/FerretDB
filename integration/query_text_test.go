@@ -1443,3 +1443,57 @@ func TestQueryTextIndexOptionsValidation(t *testing.T) {
 		require.NoError(t, err)
 	})
 }
+
+func TestQueryTextWeightOnlyFields(t *testing.T) {
+	t.Parallel()
+	ctx, base := setup.Setup(t)
+	for _, test := range []struct {
+		name    string
+		version int32
+	}{{"v1", 1}, {"v2", 2}, {"v3", 3}} {
+		t.Run(test.name, func(t *testing.T) {
+			collection := base.Database().Collection(base.Name() + "_" + test.name)
+			_, err := collection.Indexes().CreateOne(ctx, mongo.IndexModel{
+				Keys: bson.D{{"body", "text"}},
+				Options: options.Index().SetTextVersion(test.version).SetDefaultLanguage("none").
+					SetWeights(bson.D{{"details.title", 4}}),
+			})
+			require.NoError(t, err)
+			indexes, err := collection.Indexes().List(ctx)
+			require.NoError(t, err)
+			var specs []struct {
+				Weights map[string]int32
+			}
+			require.NoError(t, indexes.All(ctx, &specs))
+			require.Contains(t, specs, struct{ Weights map[string]int32 }{map[string]int32{"body": 1, "details.title": 4}})
+
+			_, err = collection.InsertMany(ctx, []any{
+				bson.D{{"_id", "weighted"}, {"details", bson.D{{"title", "coffee"}}}},
+				bson.D{{"_id", "ordinary"}, {"body", "coffee"}},
+				bson.D{{"_id", "excluded"}, {"details", bson.D{{"other", "coffee"}}}},
+			})
+			require.NoError(t, err)
+			filter := bson.D{{"$text", bson.D{{"$search", "coffee"}}}}
+			require.Equal(t, []string{"ordinary", "weighted"}, findTextIDs(t, ctx, collection, filter))
+			var result struct{ Score float64 }
+			err = collection.FindOne(ctx, append(filter, bson.E{Key: "_id", Value: "weighted"}),
+				options.FindOne().SetProjection(bson.D{{"score", bson.D{{"$meta", "textScore"}}}})).Decode(&result)
+			require.NoError(t, err)
+			require.InDelta(t, 4.4, result.Score, 1e-12)
+		})
+	}
+}
+
+func TestQueryTextWildcardFromWeights(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.Indexes().CreateOne(ctx, mongo.IndexModel{
+		Keys:    bson.D{{"body", "text"}},
+		Options: options.Index().SetDefaultLanguage("none").SetWeights(bson.D{{"$**", 1}}),
+	})
+	require.NoError(t, err)
+	_, err = collection.InsertOne(ctx, bson.D{{"_id", "sample"}, {"nested", bson.D{{"other", "coffee"}}}})
+	require.NoError(t, err)
+	filter := bson.D{{"$text", bson.D{{"$search", "coffee"}}}}
+	require.Equal(t, []string{"sample"}, findTextIDs(t, ctx, collection, filter))
+}

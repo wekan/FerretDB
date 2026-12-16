@@ -924,12 +924,7 @@ func indexConflictKey(index backends.IndexInfo) string {
 func textIndexOptionsEqual(a, b backends.IndexInfo) bool {
 	normalize := func(index backends.IndexInfo) (string, string, int32, map[string]int32) {
 		language, override, version := "english", "language", int32(3)
-		weights := make(map[string]int32)
-		for _, key := range index.Key {
-			if key.Text {
-				weights[key.Field] = 1
-			}
-		}
+
 		if opts := index.TextOptions; opts != nil {
 			if opts.DefaultLanguage != "" {
 				language = opts.DefaultLanguage
@@ -940,9 +935,8 @@ func textIndexOptionsEqual(a, b backends.IndexInfo) bool {
 			if opts.TextIndexVersion != 0 {
 				version = opts.TextIndexVersion
 			}
-			maps.Copy(weights, opts.Weights)
 		}
-		return language, override, version, weights
+		return language, override, version, index.TextIndexWeights()
 	}
 	al, ao, av, aw := normalize(a)
 	bl, bo, bv, bw := normalize(b)
