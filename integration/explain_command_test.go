@@ -2189,3 +2189,54 @@ func TestExplainAggregateCommandBindings(t *testing.T) {
 		})
 	}
 }
+
+func TestExplainAggregateStageVariables(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	project := func(value any) bson.D {
+		return bson.D{{"$project", bson.D{{"value", value}}}}
+	}
+	lookup := func(pipeline bson.A) bson.D {
+		return bson.D{{"$lookup", bson.D{
+			{"from", collection.Name()}, {"as", "joined"},
+			{"let", bson.D{{"local", "$field"}}}, {"pipeline", pipeline},
+		}}}
+	}
+	facet := func(pipeline bson.A) bson.D {
+		return bson.D{{"$facet", bson.D{{"branch", pipeline}}}}
+	}
+	for _, tc := range []struct {
+		name     string
+		pipeline bson.A
+		code     int32
+	}{
+		{"DefinedCommandVariable", bson.A{project("$$bound")}, 0},
+		{"UndefinedVariable", bson.A{project("$$missing")}, 17276},
+		{"Literal", bson.A{project(bson.D{{"$literal", "$$missing"}})}, 0},
+		{"UnreachableBranch", bson.A{project(bson.D{{"$cond", bson.A{true, 1, "$$missing"}}})}, 17276},
+		{"NestedLookupScope", bson.A{lookup(bson.A{facet(bson.A{project("$$local")})})}, 0},
+		{"NestedUndefinedVariable", bson.A{lookup(bson.A{facet(bson.A{project("$$missing")})})}, 17276},
+		{"LookupVariableOutsideScope", bson.A{lookup(bson.A{project("$$local")}), project("$$local")}, 17276},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, source := range []any{collection.Name(), 1} {
+				pipeline := tc.pipeline
+				if source == 1 {
+					pipeline = append(bson.A{bson.D{{"$documents", bson.A{bson.D{{"field", 1}}}}}}, pipeline...)
+				}
+				command := bson.D{{"aggregate", source}, {"pipeline", pipeline}, {"cursor", bson.D{}}, {"let", bson.D{{"bound", 5}}}}
+				for _, mode := range []string{"queryPlanner", "executionStats", "allPlansExecution"} {
+					request := bson.D{{"explain", command}, {"verbosity", mode}}
+					err := collection.Database().RunCommand(ctx, request).Err()
+					if tc.code == 0 {
+						require.NoError(t, err, "%v %s", source, mode)
+						continue
+					}
+					var cmdErr mongo.CommandError
+					require.ErrorAs(t, err, &cmdErr, "%v %s", source, mode)
+					require.Equal(t, tc.code, cmdErr.Code, "%v %s", source, mode)
+				}
+			}
+		})
+	}
+}

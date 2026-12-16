@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Validate aggregation stage variable references in planner-only explain,
+  including nested pipeline scopes.
+
 - Validate aggregate command `let` bindings in planner-only explain and reuse
   them for inline source plans.
 

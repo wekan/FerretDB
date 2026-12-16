@@ -209,10 +209,7 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 		return nil, err
 	}
 	// Validate lexical scopes before folding can remove an unreachable branch.
-	scope := map[string]bool{"NOW": true, "CLUSTER_TIME": true, "SEARCH_META": true, "USER_ROLES": true}
-	for _, name := range vars.Keys() {
-		scope[name] = true
-	}
+	scope := aggregateVariableScope(vars)
 	var watching, diagnosticSource, persistentSessions bool
 	if len(aggregationStages) != 0 {
 		first, _ := aggregationStages[0].(*types.Document)
@@ -1051,6 +1048,16 @@ func processStagesStats(ctx context.Context, closer *iterator.MultiCloser, p *st
 	closer.Add(iter)
 
 	return processMeasuredAggregatePipeline(ctx, iter, closer, p.stages, p.stats)
+}
+
+// aggregateVariableScope contains system and command variables visible before
+// entering a stage or a nested lexical scope.
+func aggregateVariableScope(vars *types.Document) map[string]bool {
+	scope := map[string]bool{"NOW": true, "CLUSTER_TIME": true, "SEARCH_META": true, "USER_ROLES": true}
+	for _, name := range vars.Keys() {
+		scope[name] = true
+	}
+	return scope
 }
 
 // aggregateCommandBindings validates and evaluates the aggregate command's let constants.

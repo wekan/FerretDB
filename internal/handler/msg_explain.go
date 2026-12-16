@@ -629,6 +629,12 @@ func (h *Handler) explainAggregatePipeline(ctx context.Context, reply *types.Doc
 		reply.Set("stages", must.NotFail(types.NewArray(params.StagesDocs...)))
 	}
 	if stream || params.Verbosity == "queryPlanner" {
+		scope := aggregateVariableScope(vars)
+		for _, raw := range params.StagesDocs {
+			if err := stages.ValidateStageVariables(raw.(*types.Document), scope); err != nil {
+				return err
+			}
+		}
 		setUnmeasuredUnionPlans(reply, params, vars)
 		return nil
 	}
