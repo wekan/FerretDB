@@ -697,7 +697,9 @@ as collection UUIDs, as well as explicit `$literal` and `$const` operands.
 After `$redact`, metadata filters can still exclude an event using positive
 scalar comparisons, `$type`, `$regex` with options, or `$in` with scalar
 values and regular expressions. A membership list containing null stays
-after redaction because redaction can remove the field.
+after redaction because redaction can remove the field. Paths containing a
+component made entirely of digits also stay after redaction because array
+positions can change.
 A NOR can discard an event when an exact metadata branch matches.
 Predicates that need an image still require it.
 Use `collMod` to change the setting for future writes. Replayed events use

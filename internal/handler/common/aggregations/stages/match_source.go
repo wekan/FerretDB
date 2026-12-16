@@ -30,7 +30,16 @@ func MatchSourcePath(stage aggregations.Stage, path string, redactSafe bool) (st
 	case *match:
 		return path, true
 	case *redact:
-		return path, redactSafe
+		if !redactSafe {
+			return "", false
+		}
+		// Redaction can remove array elements and change their positions.
+		for _, segment := range strings.Split(path, ".") {
+			if segment != "" && strings.Trim(segment, "0123456789") == "" {
+				return "", false
+			}
+		}
+		return path, true
 	case *project:
 		return matchSourceProjection(stage.projection, path, !stage.inclusion, true)
 	case *unset:

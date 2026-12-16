@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Preserve required change stream image checks for predicates with numeric
+  path components after `$redact`, matching MongoDB 8.0.
+
 - Apply supported metadata type and regex predicates after `$redact` before
   checking for required change stream images. This includes regex options
   and scalar membership lists containing regex values.

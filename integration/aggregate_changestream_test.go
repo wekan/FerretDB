@@ -2477,6 +2477,14 @@ func TestAggregateChangeStreamRequiredImagesWithFilter(t *testing.T) {
 	check("embedded document key match", bson.D{{"documentKey._id.tenant.name", "alpha"}}, false, nil, false)
 	check("embedded document key expression", bson.D{{"$expr", bson.D{{"$eq", bson.A{"$documentKey._id.tenant.name", "beta"}}}}}, true, nil, false)
 	check("embedded document key alias", bson.D{{"key.tenant.name", "beta"}}, false, mongo.Pipeline{{{"$project", bson.D{{"key", "$documentKey._id"}}}}}, false)
+	id = bson.D{{"tenants", bson.A{bson.D{{"name", "alpha"}}}}, {"01", "alpha"}}
+	_, err = items.InsertOne(ctx, bson.M{"_id": id, "v": 0})
+	require.NoError(t, err)
+	redact := mongo.Pipeline{{{"$redact", "$$DESCEND"}}}
+	check("redaction then positional document key", bson.D{{"documentKey._id.tenants.0.name", "beta"}}, false, redact, false)
+	check("redaction then numeric document field", bson.D{{"documentKey._id.01", "beta"}}, false, redact, false)
+	check("redaction then nonpositional document key", bson.D{{"documentKey._id.tenants.name", "beta"}}, true, redact, false)
+	check("positional document key without redaction", bson.D{{"documentKey._id.tenants.0.name", "beta"}}, true, nil, false)
 
 }
 
