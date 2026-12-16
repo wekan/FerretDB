@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Return `NoQueryExecutionPlans` when a collection's only text index is
+  hidden.
+
 - Validate the position of aggregation `$text` matches in execution and
   planner-only explain. They must start their pipeline, and a `$facet`
   branch cannot start a text search on its input.

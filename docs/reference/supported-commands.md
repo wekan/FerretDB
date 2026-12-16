@@ -189,6 +189,9 @@ A later `$text` match returns error 17313. Starting a text search inside a
 `$facet` branch returns error 40218. These rules also apply to planner-only
 aggregate explain.
 
+A hidden text index cannot serve a text query. If the only text index is
+hidden, the query returns `NoQueryExecutionPlans` (291).
+
 A compound text index requires an equality predicate on every key that
 precedes the text key. Literal equality, `$eq`, and a single non-regex
 value in `$in` qualify, including predicates inside `$and`. Missing or

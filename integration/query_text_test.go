@@ -1196,3 +1196,34 @@ func TestQueryTextAggregationPosition(t *testing.T) {
 		})
 	}
 }
+
+func TestQueryTextHiddenIndex(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires text index metadata")
+	}
+	ctx, collection := setup.Setup(t)
+	filter := bson.D{{"$text", bson.D{{"$search", "coffee"}}}}
+	_, err := collection.InsertOne(ctx, bson.D{{"_id", "sample"}, {"body", "coffee"}})
+	require.NoError(t, err)
+	check := func() {
+		t.Helper()
+		_, err := collection.Find(ctx, filter)
+		var commandErr mongo.CommandError
+		require.ErrorAs(t, err, &commandErr)
+		require.EqualValues(t, 291, commandErr.Code, "%v", err)
+		_, err = collection.Aggregate(ctx, mongo.Pipeline{bson.D{{"$match", filter}}})
+		require.ErrorAs(t, err, &commandErr)
+		require.EqualValues(t, 291, commandErr.Code, "%v", err)
+	}
+	name, err := collection.Indexes().CreateOne(ctx, mongo.IndexModel{
+		Keys: bson.D{{"body", "text"}}, Options: options.Index().SetHidden(true),
+	})
+	require.NoError(t, err)
+	check()
+	_, err = collection.Indexes().DropOne(ctx, name)
+	require.NoError(t, err)
+	_, err = collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"body", "text"}}})
+	require.NoError(t, err)
+	require.Equal(t, []string{"sample"}, findTextIDs(t, ctx, collection, filter))
+}

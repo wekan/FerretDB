@@ -65,8 +65,12 @@ func LoadTextIndexWithLister(ctx context.Context, filter *types.Document, list f
 	if err != nil {
 		return nil, err
 	}
+	var hiddenTextIndex bool
 	for _, spec := range indexes {
 		if spec.Hidden {
+			for _, key := range spec.Key {
+				hiddenTextIndex = hiddenTextIndex || key.Text
+			}
 			continue
 		}
 		index := &TextIndex{
@@ -127,6 +131,10 @@ func LoadTextIndexWithLister(ctx context.Context, filter *types.Document, list f
 			}
 			return index, nil
 		}
+	}
+	if hiddenTextIndex {
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrNoQueryExecutionPlans,
+			"text search requires a visible text index")
 	}
 	return nil, nil
 }
