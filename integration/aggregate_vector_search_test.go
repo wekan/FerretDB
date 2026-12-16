@@ -314,9 +314,9 @@ func TestAggregateVectorSearchIndexedPrefilter(t *testing.T) {
 	priority, err := primitive.ParseDecimal128("7.0")
 	require.NoError(t, err)
 	_, err = coll.InsertMany(ctx, []any{
-		bson.M{"_id": "blocked", "tenant": "private", "access": bson.M{"tenant": "private"}, "embedding": bson.A{1, 0}},
+		bson.M{"_id": "blocked", "tenant": "private", "published": "2026-01-01", "access": bson.M{"tenant": "private"}, "embedding": bson.A{1, 0}},
 		bson.M{"_id": "array-tenant", "active": false, "tenant": bson.A{"public", "shared"}, "access": bson.A{bson.M{"tenant": "public"}}, "embedding": bson.A{2, 1}},
-		bson.M{"_id": "scalar-tenant", "active": true, "priority": priority, "published": bson.A{date}, "tenant": tenant, "access": bson.M{"tenant": "public"}, "embedding": bson.A{1, 1}},
+		bson.M{"_id": "scalar-tenant", "active": true, "priority": priority, "published": bson.A{date, primitive.DateTime(1234)}, "tenant": tenant, "access": bson.M{"tenant": "public"}, "embedding": bson.A{1, 1}},
 		bson.M{"_id": "invalid-vector", "tenant": "public", "access": bson.M{"tenant": "public"}, "embedding": bson.A{1}},
 		bson.M{"_id": "missing-access", "embedding": bson.A{1, 0}},
 		bson.M{"_id": "denied-access", "access": bson.A{bson.M{"tenant": "private"}}, "embedding": bson.A{1, 0}},
@@ -448,6 +448,23 @@ func TestAggregateVectorSearchIndexedPrefilter(t *testing.T) {
 		require.Equal(t, search(coll, "", priority), search(coll, "embedding_by_tenant", priority))
 
 		for _, predicate := range []any{date, bson.M{"$eq": date}, bson.M{"$in": bson.A{date, "draft"}}} {
+			filter := bson.M{"published": predicate}
+			require.EqualValues(t, 6, candidates("", filter))
+			require.EqualValues(t, 1, candidates("embedding_by_tenant", filter))
+			hits := search(coll, "embedding_by_tenant", filter)
+			require.Equal(t, search(coll, "", filter), hits)
+			require.Equal(t, "scalar-tenant", hits[0]["_id"])
+			require.Equal(t, search(source, "", filter), search(source, "embedding_by_tenant", filter))
+		}
+
+		for _, predicate := range []bson.M{
+			{"$gt": date},
+			{"$gte": date},
+			{"$lt": primitive.DateTime(0)},
+			{"$lte": date},
+			// Each bound is satisfied by a different member of the array.
+			{"$gte": primitive.DateTime(1000), "$lte": primitive.DateTime(-1000)},
+		} {
 			filter := bson.M{"published": predicate}
 			require.EqualValues(t, 6, candidates("", filter))
 			require.EqualValues(t, 1, candidates("embedding_by_tenant", filter))

@@ -273,7 +273,7 @@ func testSchema(t *testing.T, dialect Dialect, environment string) {
 			return must.NotFail(types.NewDocument("_id", id, "published", published))
 		}
 		_, err = coll.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{
-			doc("exact", date), doc("other", date.Add(time.Millisecond)), doc("legacy", date),
+			doc("exact", date), doc("other", date.Add(time.Millisecond)), doc("legacy", date), doc("equality-only", date),
 		}})
 		require.NoError(t, err)
 		id := must.NotFail(c.collectionID(ctx, database, name))
@@ -292,7 +292,23 @@ func testSchema(t *testing.T, dialect Dialect, environment string) {
 		for _, doc := range docs {
 			ids = append(ids, must.NotFail(doc.Get("_id")))
 		}
-		require.ElementsMatch(t, []any{"exact", "legacy"}, ids)
+		require.ElementsMatch(t, []any{"exact", "legacy", "equality-only"}, ids)
+		// Neither the oldest writer nor the equality-only writer stored ordered date keys.
+		_, err = db.ExecContext(ctx, "DELETE FROM ferret_equality_keys WHERE collection_id = "+p(1)+
+			" AND document_key IN ("+p(2)+", "+p(3)+") AND value_key IN ("+p(4)+", "+p(5)+")",
+			id, key, must.NotFail(documentKey("equality-only")), dateRangeKey(date.UnixMilli()), dateRangeCoverageKey[:])
+		require.NoError(t, err)
+		response, err = coll.Query(ctx, &backends.QueryParams{Filter: must.NotFail(types.NewDocument(
+			"published", must.NotFail(types.NewDocument("$lte", date)),
+		))})
+		require.NoError(t, err)
+		docs, err = iterator.ConsumeValues(response.Iter)
+		require.NoError(t, err)
+		ids = ids[:0]
+		for _, doc := range docs {
+			ids = append(ids, must.NotFail(doc.Get("_id")))
+		}
+		require.ElementsMatch(t, []any{"exact", "legacy", "equality-only"}, ids)
 		require.NoError(t, updateCatalog(ctx, db, dialect, func(tx catalog) error {
 			return tx.dropCollection(ctx, database, name)
 		}))

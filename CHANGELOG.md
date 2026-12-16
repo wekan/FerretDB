@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Push BSON date ranges in vector search prefilters into ordinary shared SQL
+  indexes. Preserve array matching and keep older rows eligible for BSON matching.
+
 - Push BSON date equality and membership in vector search prefilters into
   ordinary shared SQL indexes. Preserve matches on rows whose index entries
   predate BSON date coverage.

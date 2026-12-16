@@ -18,6 +18,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/binary"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -43,6 +45,18 @@ var allNumericEqualityCoverageKey = sha256.Sum256([]byte("ferretdb equality cove
 
 // dateEqualityCoverageKey marks rows whose scalar keys cover BSON dates.
 var dateEqualityCoverageKey = sha256.Sum256([]byte("ferretdb equality coverage: bson date"))
+
+// dateRangeCoverageKey distinguishes rows with ordered date keys from older rows.
+var dateRangeCoverageKey = sha256.Sum256([]byte("ferretdb equality coverage: bson date range"))
+
+// dateRangePrefix reserves a band of the fixed-width binary index key space.
+var dateRangePrefix = sha256.Sum256([]byte("ferretdb ordered date"))
+
+func dateRangeKey(ms int64) []byte {
+	key := dateRangePrefix
+	binary.BigEndian.PutUint64(key[24:], uint64(ms)^(uint64(1)<<63))
+	return key[:]
+}
 
 type equalityIndex struct {
 	key        []byte
@@ -146,7 +160,7 @@ func (c *collection) putEqualityKeys(ctx context.Context, tx *sql.Tx, id int64, 
 			}
 			continue
 		}
-		for _, coverage := range [][]byte{equalityCoverageKey[:], allNumericEqualityCoverageKey[:], numericEqualityCoverageKey[:], dateEqualityCoverageKey[:]} {
+		for _, coverage := range [][]byte{equalityCoverageKey[:], allNumericEqualityCoverageKey[:], numericEqualityCoverageKey[:], dateEqualityCoverageKey[:], dateRangeCoverageKey[:]} {
 			if _, err := tx.ExecContext(ctx, query, id, index.key, coverage, document); err != nil {
 				return err
 			}
@@ -167,6 +181,11 @@ func (c *collection) putEqualityKeys(ctx context.Context, tx *sql.Tx, id int64, 
 			seen[string(key)] = true
 			if _, err := tx.ExecContext(ctx, query, id, index.key, key, document); err != nil {
 				return err
+			}
+			if date, ok := value.(time.Time); ok {
+				if _, err := tx.ExecContext(ctx, query, id, index.key, dateRangeKey(date.UnixMilli()), document); err != nil {
+					return err
+				}
 			}
 		}
 	}
@@ -368,8 +387,70 @@ func (c *collection) filterCandidates(query string, args []any, filter *types.Do
 			break // Leave large conjunctions to the residual matcher.
 		}
 	}
+	query, args = c.dateRangeCandidates(query, args, filter)
 	query, args = c.hashedFilterCandidates(query, args, filter)
 	return query, args, nil
+}
+
+// dateRangeCandidates treats each comparison as a separate necessary
+// condition because different array elements can satisfy the two endpoints.
+func (c *collection) dateRangeCandidates(query string, args []any, filter *types.Document) (string, []any) {
+	for _, field := range filter.Keys() {
+		if !isEqualityField(field) || hasNumericPathComponent(field) {
+			continue
+		}
+		value, _ := filter.Get(field)
+		operators, ok := value.(*types.Document)
+		if !ok {
+			continue
+		}
+		for _, name := range operators.Keys() {
+			if len(args)+4 > 32 {
+				return query, args
+			}
+			value, _ := operators.Get(name)
+			date, ok := value.(time.Time)
+			if !ok {
+				continue
+			}
+			var lower, upper = int64(math.MinInt64), int64(math.MaxInt64)
+			lowOp, highOp := ">=", "<="
+			switch name {
+			case "$gt":
+				lower, lowOp = date.UnixMilli(), ">"
+			case "$gte":
+				lower = date.UnixMilli()
+			case "$lt":
+				upper, highOp = date.UnixMilli(), "<"
+			case "$lte":
+				upper = date.UnixMilli()
+			default:
+				continue
+			}
+			p := c.dialect.bind
+			n := len(args)
+			query += " AND NOT EXISTS (SELECT 1 FROM ferret_indexes i WHERE i.collection_id = d.collection_id" +
+				" AND i.equality_field = " + p(n+1) +
+				" AND EXISTS (SELECT 1 FROM ferret_equality_keys m WHERE m.collection_id = i.collection_id" +
+				" AND m.index_key = i.index_key AND m.value_key = " + p(n+2) + " AND m.document_key = d.document_key)" +
+				" AND NOT EXISTS (SELECT 1 FROM ferret_equality_keys k WHERE k.collection_id = i.collection_id" +
+				" AND k.index_key = i.index_key AND k.value_key " + lowOp + " " + p(n+3) +
+				" AND k.value_key " + highOp + " " + p(n+4) + " AND k.document_key = d.document_key))"
+			args = append(args, []byte(field), dateRangeCoverageKey[:], dateRangeKey(lower), dateRangeKey(upper))
+		}
+	}
+	return query, args
+}
+
+// hasNumericPathComponent excludes paths where the matcher can traverse
+// both an array position and a document field with the same name.
+func hasNumericPathComponent(field string) bool {
+	for _, component := range strings.Split(field, ".")[1:] {
+		if _, err := strconv.Atoi(component); err == nil {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *collection) equalityCandidateSQL(query string, args []any, field string, keys [][]byte) (string, []any) {

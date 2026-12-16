@@ -192,7 +192,7 @@ func (s *VectorSearch) CandidateFilter(numeric, allNumeric, dates bool) *types.D
 	return filter
 }
 
-// addCandidateConditions extracts necessary equality conditions. It only
+// addCandidateConditions extracts necessary indexed conditions. It only
 // descends into conjunctions and keeps one condition per field.
 func (s *VectorSearch) addCandidateConditions(filter, clause *types.Document, numeric, allNumeric, dates bool) {
 	for _, field := range clause.Keys() {
@@ -244,6 +244,9 @@ func vectorCandidateCondition(value any, numeric, allNumeric, dates bool) bool {
 	if !ok {
 		return vectorCandidateScalar(value, numeric, allNumeric, dates)
 	}
+	if dates && expression.Len() != 0 && vectorDateRange(expression) {
+		return true
+	}
 	if expression.Len() != 1 {
 		return false
 	}
@@ -266,6 +269,20 @@ func vectorCandidateCondition(value any, numeric, allNumeric, dates bool) bool {
 	default:
 		return false
 	}
+}
+
+func vectorDateRange(expression *types.Document) bool {
+	for _, operator := range expression.Keys() {
+		switch operator {
+		case "$gt", "$gte", "$lt", "$lte":
+			if _, ok := must.NotFail(expression.Get(operator)).(time.Time); !ok {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func vectorCandidateScalar(value any, numeric, allNumeric, dates bool) bool {
