@@ -231,53 +231,57 @@ func TestMySQLSparseMembership(t *testing.T) {
 	if base == "" {
 		t.Skip("requires a MySQL test server")
 	}
-	ctx := conninfo.Ctx(testutil.Ctx(t), conninfo.New())
-	uri := testutil.TestMySQLURI(t, ctx, base)
-	r, err := metadata.NewRegistry(uri, testutil.Logger(t), must.NotFail(state.NewProvider("")))
-	require.NoError(t, err)
-	t.Cleanup(r.Close)
-	dbName, name := testutil.DirectoryName(t), "sparse_items"
-	c := newCollection(r, dbName, name)
-	missing := must.NotFail(types.NewDocument("_id", "absent"))
-	present := must.NotFail(types.NewDocument("_id", "present", "key", types.Null))
-	_, err = c.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{missing, present}})
-	require.NoError(t, err)
-	_, err = c.CreateIndexes(ctx, &backends.CreateIndexesParams{Indexes: []backends.IndexInfo{{
-		Name: "key_sparse", Sparse: true, Unique: true, Key: []backends.IndexKeyPair{{Field: "key"}},
-	}}})
-	require.NoError(t, err)
-	meta, err := r.ReadIndexCatalog(ctx, dbName, name)
-	require.NoError(t, err)
-	var sparse metadata.IndexInfo
-	for _, index := range meta.Indexes {
-		if index.Name == "key_sparse" {
-			sparse = index
-		}
+	for i, field := range []string{"key", "ää漢🚀", "a'b", "a\"b", "a\\b", "a\nb"} {
+		t.Run(fmt.Sprintf("field%d", i), func(t *testing.T) {
+			ctx := conninfo.Ctx(testutil.Ctx(t), conninfo.New())
+			uri := testutil.TestMySQLURI(t, ctx, base)
+			r, err := metadata.NewRegistry(uri, testutil.Logger(t), must.NotFail(state.NewProvider("")))
+			require.NoError(t, err)
+			t.Cleanup(r.Close)
+			dbName, name := testutil.DirectoryName(t), "sparse_items"
+			c := newCollection(r, dbName, name)
+			missing := must.NotFail(types.NewDocument("_id", "absent"))
+			present := must.NotFail(types.NewDocument("_id", "present", field, types.Null))
+			_, err = c.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{missing, present}})
+			require.NoError(t, err)
+			_, err = c.CreateIndexes(ctx, &backends.CreateIndexesParams{Indexes: []backends.IndexInfo{{
+				Name: "key_sparse", Sparse: true, Unique: true, Key: []backends.IndexKeyPair{{Field: field}},
+			}}})
+			require.NoError(t, err)
+			meta, err := r.ReadIndexCatalog(ctx, dbName, name)
+			require.NoError(t, err)
+			var sparse metadata.IndexInfo
+			for _, index := range meta.Indexes {
+				if index.Name == "key_sparse" {
+					sparse = index
+				}
+			}
+			require.NotEmpty(t, sparse.SparseColumn)
+			db, err := r.DatabaseGetExisting(ctx, dbName)
+			require.NoError(t, err)
+			q := fmt.Sprintf("SELECT COUNT(*) FROM %s.%s FORCE INDEX (%s) WHERE %s = 1", metadata.QuoteIdent(dbName), metadata.QuoteIdent(meta.TableName), metadata.QuoteIdent(sparse.Index), metadata.QuoteIdent(sparse.SparseColumn))
+			check := func(want int) {
+				t.Helper()
+				var n int
+				require.NoError(t, db.QueryRowContext(ctx, q).Scan(&n))
+				require.Equal(t, want, n)
+			}
+			check(1)
+			missing = missing.DeepCopy()
+			missing.Set(field, int32(42))
+			_, err = c.UpdateAll(ctx, &backends.UpdateAllParams{Docs: []*types.Document{missing}})
+			require.NoError(t, err)
+			check(2)
+			present = present.DeepCopy()
+			present.Remove(field)
+			_, err = c.UpdateAll(ctx, &backends.UpdateAllParams{Docs: []*types.Document{present}})
+			require.NoError(t, err)
+			check(1)
+			_, err = c.DropIndexes(ctx, &backends.DropIndexesParams{Indexes: []string{sparse.Name}})
+			require.NoError(t, err)
+			var count int
+			require.NoError(t, db.QueryRowContext(ctx, "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=? AND table_name=? AND column_name=?", dbName, meta.TableName, sparse.SparseColumn).Scan(&count))
+			require.Zero(t, count)
+		})
 	}
-	require.NotEmpty(t, sparse.SparseColumn)
-	db, err := r.DatabaseGetExisting(ctx, dbName)
-	require.NoError(t, err)
-	q := fmt.Sprintf("SELECT COUNT(*) FROM %s.%s FORCE INDEX (%s) WHERE %s = 1", metadata.QuoteIdent(dbName), metadata.QuoteIdent(meta.TableName), metadata.QuoteIdent(sparse.Index), metadata.QuoteIdent(sparse.SparseColumn))
-	check := func(want int) {
-		t.Helper()
-		var n int
-		require.NoError(t, db.QueryRowContext(ctx, q).Scan(&n))
-		require.Equal(t, want, n)
-	}
-	check(1)
-	missing = missing.DeepCopy()
-	missing.Set("key", int32(42))
-	_, err = c.UpdateAll(ctx, &backends.UpdateAllParams{Docs: []*types.Document{missing}})
-	require.NoError(t, err)
-	check(2)
-	present = present.DeepCopy()
-	present.Remove("key")
-	_, err = c.UpdateAll(ctx, &backends.UpdateAllParams{Docs: []*types.Document{present}})
-	require.NoError(t, err)
-	check(1)
-	_, err = c.DropIndexes(ctx, &backends.DropIndexesParams{Indexes: []string{sparse.Name}})
-	require.NoError(t, err)
-	var count int
-	require.NoError(t, db.QueryRowContext(ctx, "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=? AND table_name=? AND column_name=?", dbName, meta.TableName, sparse.SparseColumn).Scan(&count))
-	require.Zero(t, count)
 }

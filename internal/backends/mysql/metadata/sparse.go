@@ -18,6 +18,7 @@ package metadata
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -27,20 +28,32 @@ import (
 // A dotted key can traverse arrays. Test only its root in SQL and let
 // BSON traversal decide exact membership, including explicit nulls.
 func createSparseIndex(ctx context.Context, db *fsql.DB, schema, table string, index *IndexInfo) error {
-	var paths []string
+	var paths, terms []string
 	for _, key := range index.Key {
 		root, _, _ := strings.Cut(key.Field, ".")
-		// Unusual JSON path escaping differs between MySQL and MariaDB.
-		// Keep the BSON-only path for names outside the portable subset.
-		if root == "" || strings.IndexFunc(root, func(r rune) bool { return r < 32 || r > 126 || r == '"' || r == '\\' || r == '\'' }) >= 0 {
+		if root == "" {
 			return nil
 		}
-		paths = append(paths, QuoteString(IndexJSONPath(root)))
+		// Encode JSON path syntax independently of the connection charset
+		// and SQL modes such as NO_BACKSLASH_ESCAPES.
+		quoted, err := json.Marshal(root)
+		if err != nil {
+			return err
+		}
+		// MariaDB interprets some escapes in JSON paths literally.
+		if string(quoted[1:len(quoted)-1]) != root {
+			terms = append(terms, fmt.Sprintf("JSON_CONTAINS(JSON_KEYS(%s), CONVERT(UNHEX('%x') USING utf8mb4))", DefaultColumn, quoted))
+			continue
+		}
+		paths = append(paths, fmt.Sprintf("CONVERT(UNHEX('%x') USING utf8mb4)", "$."+string(quoted)))
+	}
+	if len(paths) > 0 {
+		terms = append(terms, fmt.Sprintf("JSON_CONTAINS_PATH(%s, 'one', %s)", DefaultColumn, strings.Join(paths, ", ")))
 	}
 	digest := sha256.Sum256([]byte(index.Index))
 	index.SparseColumn = fmt.Sprintf("_ferretdb_sparse_%x", digest[:16])
 	col := QuoteIdent(index.SparseColumn)
-	q := fmt.Sprintf("ALTER TABLE %s.%s ADD COLUMN %s TINYINT GENERATED ALWAYS AS (JSON_CONTAINS_PATH(%s, 'one', %s)) VIRTUAL, ADD INDEX %s (%s)", QuoteIdent(schema), QuoteIdent(table), col, DefaultColumn, strings.Join(paths, ", "), QuoteIdent(index.Index), col)
+	q := fmt.Sprintf("ALTER TABLE %s.%s ADD COLUMN %s TINYINT GENERATED ALWAYS AS (%s) VIRTUAL, ADD INDEX %s (%s)", QuoteIdent(schema), QuoteIdent(table), col, strings.Join(terms, " OR "), QuoteIdent(index.Index), col)
 	_, err := db.ExecContext(ctx, q)
 	return err
 }

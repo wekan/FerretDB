@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Extend sparse membership indexes on MySQL and MariaDB to Unicode and
+  escaped root field names. Preserve explicit nulls and update membership
+  when a write adds or removes one of these fields.
+
 - Use indexed root-field membership for new ordinary sparse indexes on
   MySQL and MariaDB. Narrow hinted reads, eligible automatic scans and
   transactional uniqueness checks before testing exact BSON keys.

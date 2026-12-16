@@ -787,9 +787,11 @@ Unique checks use the same membership index under the catalog lock,
 then compare BSON keys for every candidate. A collection where almost
 every document contains the indexed root may see little improvement.
 
-Older sparse indexes retain BSON scans until rebuilt. The same fallback
-applies to root names containing non-ASCII characters, control characters,
-quotes or backslashes. Dropping an index also removes its virtual column.
+New sparse indexes support Unicode root names, including emoji, and
+names containing quotes, backslashes or newlines. For names that require
+JSON escaping, the generated column checks the list of root keys directly.
+If an older index uses a BSON scan, drop and recreate it to enable indexed
+membership. Dropping an index also removes its virtual column.
 
 ### Hashed indexes
 
