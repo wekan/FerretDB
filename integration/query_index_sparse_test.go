@@ -355,6 +355,8 @@ func TestFindSparseIndexDottedPositions(t *testing.T) {
 		{"a.01": "literal"},
 		{"a.01": bson.M{"$in": bson.A{"literal", "other"}}},
 		{"a.01": bson.M{"$gte": "lit", "$lt": "m"}},
+		{"a.01": primitive.Regex{Pattern: "^lit"}},
+		{"a.01": bson.M{"$regex": "^LIT", "$options": "i"}},
 	} {
 		want := int64(1)
 		if filter["a.01"] == 2 {
@@ -568,6 +570,55 @@ func TestFindDottedDocumentEquality(t *testing.T) {
 				}
 			}
 
+			n, err := coll.CountDocuments(ctx, filter)
+			require.NoError(t, err)
+			require.EqualValues(t, len(tc.ids), n)
+		})
+	}
+}
+
+func TestFindDottedRegexPositions(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+		t.Skip("dotted regex comparison coverage requires SQLite or MongoDB")
+	}
+	ctx, coll := setup.Setup(t)
+	_, err := coll.InsertMany(ctx, []any{
+		bson.M{"_id": 1, "a": bson.A{"MATCH"}},
+		bson.M{"_id": 2, "a": bson.A{bson.A{"MATCH"}}},
+		bson.M{"_id": 3, "a": bson.A{bson.M{"0": "alias"}}},
+		bson.M{"_id": 4, "a": bson.A{bson.M{"00": "MATCH"}}},
+		bson.M{"_id": 5, "a": bson.M{"0": bson.A{"MATCH"}}},
+		bson.M{"_id": 6, "a": bson.M{"0": primitive.Regex{Pattern: "^match", Options: "i"}}},
+		bson.M{"_id": 7},
+	})
+	require.NoError(t, err)
+	regex := primitive.Regex{Pattern: "^match", Options: "i"}
+	for _, tc := range []struct {
+		name, path string
+		value      any
+		ids        []int32
+	}{
+		{"literal", "a.0", regex, []int32{1, 5, 6}},
+		{"operator with options", "a.0", bson.M{"$regex": "^match", "$options": "i"}, []int32{1, 5, 6}},
+		{"regex alias", "a.00", regex, []int32{4}},
+		{"literal negation", "a.0", bson.M{"$not": regex}, []int32{2, 3, 4, 7}},
+		{"operator negation", "a.0", bson.M{"$not": bson.M{"$regex": "^match", "$options": "i"}}, []int32{2, 3, 4, 7}},
+		{"membership and options", "a.0", bson.M{"$regex": "^match", "$options": "i", "$nin": bson.A{"MATCH"}}, []int32{6}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			filter := bson.M{tc.path: tc.value}
+			cursor, err := coll.Find(ctx, filter, options.Find().SetSort(bson.M{"_id": 1}))
+			require.NoError(t, err)
+			var rows []struct {
+				ID int32 `bson:"_id"`
+			}
+			require.NoError(t, cursor.All(ctx, &rows))
+			var ids []int32
+			for _, row := range rows {
+				ids = append(ids, row.ID)
+			}
+			require.Equal(t, tc.ids, ids)
 			n, err := coll.CountDocuments(ctx, filter)
 			require.NoError(t, err)
 			require.EqualValues(t, len(tc.ids), n)

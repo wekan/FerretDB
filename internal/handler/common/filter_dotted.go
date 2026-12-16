@@ -30,7 +30,7 @@ func filterDottedPredicates(ctx context.Context, doc *types.Document, path types
 
 	switch value := value.(type) {
 	case types.Regex:
-		return false, false, nil
+		branches = must.NotFail(types.NewDocument("$regex", value))
 	case *types.Document:
 		if !operators.IsOperator(value) {
 			branches = must.NotFail(types.NewDocument("$eq", value))
@@ -47,6 +47,9 @@ func filterDottedPredicates(ctx context.Context, doc *types.Document, path types
 		}
 		if branches == nil {
 			return false, false, nil
+		}
+		if branches.Has("$regex") && value.Has("$options") {
+			branches.Set("$options", must.NotFail(value.Get("$options")))
 		}
 		if branches.Len() != value.Len() {
 			residual = value.DeepCopy()
@@ -105,6 +108,14 @@ func filterDottedBranches(doc *types.Document, path types.Path, branches *types.
 	})
 	if err != nil {
 		return false, err
+	}
+	if len(values) == 0 && branches.Has("$regex") {
+		// Validate the regex even when the path provides no string values.
+		operand := must.NotFail(branches.Get("$regex"))
+		options, _ := branches.Get("$options")
+		if _, err := filterFieldExprRegex(types.Null, operand, options); err != nil {
+			return false, err
+		}
 	}
 	docs := make([]*types.Document, len(values))
 	for i, value := range values {
@@ -175,7 +186,12 @@ func usesDottedTraversal(operator string, operand any) bool {
 	case "$exists":
 		_, ok := operand.(bool)
 		return ok
+	case "$regex":
+		return true
 	case "$not":
+		if _, regex := operand.(types.Regex); regex {
+			return true
+		}
 		expr, ok := operand.(*types.Document)
 		if !ok || !operators.IsOperator(expr) {
 			return false

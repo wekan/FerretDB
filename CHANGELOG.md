@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Match dotted regex predicates, options, and negation through canonical array
+  positions and literal numeric fields. A terminal array position does not
+  match a regex against its individual elements.
+
 - Match embedded-document equality and membership in array elements while
   preserving BSON field order. Dotted predicates honor explicit array positions,
   and SQLite can use eligible sparse indexes for document and array operands.

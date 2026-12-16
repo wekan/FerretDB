@@ -16,7 +16,6 @@ package sqlite
 
 import (
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/FerretDB/FerretDB/internal/backends/sqlite/metadata"
@@ -77,7 +76,7 @@ func impliesSparseMembership(filter *types.Document, keys []metadata.IndexKeyPai
 				continue
 			}
 			if slices.ContainsFunc(keys, func(key metadata.IndexKeyPair) bool { return key.Field == field }) &&
-				requiresSparseField(value, strings.Contains(field, ".")) && sparsePathCompatible(field, value) {
+				requiresSparseField(value, strings.Contains(field, ".")) && sparsePathCompatible(field) {
 				return true
 			}
 		}
@@ -85,24 +84,9 @@ func impliesSparseMembership(filter *types.Document, keys []metadata.IndexKeyPai
 	return false
 }
 
-// sparsePathCompatible validates path components. A bare regex still uses
-// legacy query traversal, which can read an array slot through an alias
-// such as "01" that the B-tree treats as a literal field name.
-func sparsePathCompatible(field string, predicate any) bool {
-	_, regex := predicate.(types.Regex)
-	parts := strings.Split(field, ".")
-	for i, part := range parts {
-		if part == "" {
-			return false
-		}
-		if i == 0 {
-			continue
-		}
-		if position, err := strconv.Atoi(part); regex && err == nil && (position < 0 || strconv.Itoa(position) != part) {
-			return false
-		}
-	}
-	return true
+// sparsePathCompatible excludes invalid empty path components.
+func sparsePathCompatible(field string) bool {
+	return !slices.Contains(strings.Split(field, "."), "")
 }
 
 func requiresSparseField(value any, dotted bool) bool {
@@ -116,6 +100,11 @@ func requiresSparseField(value any, dotted bool) bool {
 	for _, operator := range predicates.Keys() {
 		operand := must.NotFail(predicates.Get(operator))
 		switch operator {
+		case "$regex":
+			switch operand.(type) {
+			case string, types.Regex:
+				return true
+			}
 		case "$exists":
 			if operand == true {
 				return true
