@@ -103,13 +103,12 @@ func newGeoNear(stage *types.Document) (aggregations.Stage, error) {
 			return nil, handlererrors.NewCommandErrorMsgWithArgument(field.code,
 				"$geoNear "+field.name+" must be a string", "$geoNear (stage)")
 		}
-		if name == "" {
-			return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrEmptyFieldPath,
-				"$geoNear "+field.name+" must be a nonempty field path", "$geoNear (stage)")
+		if code, message := aggregations.FieldPathError(name); code != 0 {
+			return nil, handlererrors.NewCommandErrorMsgWithArgument(code, message, "$geoNear (stage)")
 		}
-		path, err := geoNearPath(name)
+		path, err := types.NewPathFromString(name)
 		if err != nil {
-			return nil, err
+			return nil, geoNearError(err.Error())
 		}
 		*field.path = path
 	}

@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Use aggregation field-path validation for `$geoNear` output paths, including
+  empty components, dollar-prefixed names, and embedded null bytes.
+
 - Match MongoDB errors for unknown `$geoNear` options, invalid `key`, `query`,
   and `near` types, and empty output paths.
 

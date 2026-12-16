@@ -96,7 +96,7 @@ newest push, and the platforms each test image publishes from its registry.
   argument validation to other specialized stages. Verify remaining
   `$lookup` namespace forms and remaining nested stage restrictions. Verify
   `$geoNear` planner validation in specialized pipeline branches, remaining
-  remaining output path and coordinate error cases, and additional
+  remaining output path assignment and coordinate cases, and additional
   index-selection cases involving non-simple query collation and remaining
   partial filter implications, including mixed collations and additional BSON
   types beyond verified numeric, Boolean, and binary bounds.

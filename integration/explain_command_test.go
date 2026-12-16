@@ -2556,6 +2556,13 @@ func TestExplainGeoNearOptions(t *testing.T) {
 		{"EmptyKey", bson.D{{"near", point}, {"distanceField", "distance"}, {"key", ""}}, 2},
 		{"EmptyDistanceField", bson.D{{"near", point}, {"distanceField", ""}}, 40352},
 		{"EmptyIncludeLocs", bson.D{{"near", point}, {"distanceField", "distance"}, {"includeLocs", ""}}, 40352},
+		{"TrailingDotDistance", bson.D{{"near", point}, {"distanceField", "result."}}, 40353},
+		{"LeadingDotInclude", bson.D{{"near", point}, {"distanceField", "distance"}, {"includeLocs", ".point"}}, 15998},
+		{"DottedDistanceWithEmptyComponent", bson.D{{"near", point}, {"distanceField", "result..distance"}}, 15998},
+		{"DottedIncludeWithEmptyComponent", bson.D{{"near", point}, {"distanceField", "distance"}, {"includeLocs", "result..point"}}, 15998},
+		{"DollarPrefixedDistance", bson.D{{"near", point}, {"distanceField", "$distance"}}, 16410},
+		{"DollarPrefixedIncludeComponent", bson.D{{"near", point}, {"distanceField", "distance"}, {"includeLocs", "result.$point"}}, 16410},
+		{"NullByteDistance", bson.D{{"near", point}, {"distanceField", "distance\x00name"}}, 16411},
 		{"OneCoordinate", bson.D{{"near", bson.A{0}}, {"distanceField", "distance"}}, 2},
 		{"NonNumericCoordinate", bson.D{{"near", bson.A{"x", 0}}, {"distanceField", "distance"}}, 2},
 	} {
