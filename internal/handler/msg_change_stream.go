@@ -704,7 +704,11 @@ func (c *changeStreamCursor) readBatch(requestCtx context.Context, batchSize int
 		if err := ctx.Err(); err != nil {
 			return changeBatch{}, err
 		}
-		page, err := c.journal.Read(ctx, position, 64)
+		limit := 64
+		if c.readThrough != nil {
+			limit = int(min(int64(limit), *c.readThrough-position))
+		}
+		page, err := c.journal.Read(ctx, position, limit)
 		if errors.Is(err, backends.ErrChangeJournalInvalidated) {
 			return changeBatch{}, changeStreamError(handlererrors.ErrChangeStreamHistoryLost, "The watched collection was dropped or renamed")
 		}

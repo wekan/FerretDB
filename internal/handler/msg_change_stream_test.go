@@ -15,6 +15,7 @@
 package handler
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -22,6 +23,7 @@ import (
 
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/types"
+	"github.com/FerretDB/FerretDB/internal/util/must"
 )
 
 func TestChangeClusterTimeIncrementRollover(t *testing.T) {
@@ -32,4 +34,45 @@ func TestChangeClusterTimeIncrementRollover(t *testing.T) {
 	require.Equal(t, types.NewTimestamp(wall, ^uint32(0)), before)
 	require.Equal(t, types.NewTimestamp(wall.Add(time.Second), 0), after)
 	require.Greater(t, uint64(after), uint64(before))
+}
+
+type snapshotTestJournal struct {
+	read func(int64, int) backends.ChangeBatch
+}
+
+func (snapshotTestJournal) CollectionID() string { return "test" }
+func (snapshotTestJournal) Position() int64      { return 7 }
+func (j snapshotTestJournal) Read(_ context.Context, after int64, limit int) (backends.ChangeBatch, error) {
+	return j.read(after, limit), nil
+}
+
+func TestChangeStreamExplainJournalBoundary(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	horizon := int64(7)
+	calls := 0
+	journal := snapshotTestJournal{
+		read: func(after int64, limit int) backends.ChangeBatch {
+			calls++
+			require.EqualValues(t, 6, after)
+			require.Equal(t, 1, limit)
+			return backends.ChangeBatch{
+				Earliest: 6,
+				Latest:   8,
+				// A gap can make a later sequence fall inside SQL's LIMIT.
+				Records: []backends.ChangeRecord{{Sequence: 8, Operation: "invalidate"}},
+			}
+		},
+	}
+	stream := changeStreamCursor{
+		ctx: ctx, journal: journal, readThrough: &horizon, position: 6,
+		namespace: must.NotFail(types.NewDocument("db", "test", "coll", "items")),
+	}
+	batch, err := stream.readBatch(ctx, 10, 0)
+	require.NoError(t, err)
+	require.Equal(t, 1, calls)
+	require.Zero(t, batch.documents.Len())
+	require.Zero(t, batch.recordsExamined)
+	require.False(t, batch.exhausted)
+	require.EqualValues(t, 6, stream.position)
 }
