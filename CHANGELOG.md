@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Store embedded DBRef documents and match them as literal values in
+  `$in` and `$nin`. Reject nested query operators before scanning documents.
+
 - Validate array operands and BSON regular expressions in `$in` and `$nin`
   before scanning documents, even when an earlier list member matches.
 

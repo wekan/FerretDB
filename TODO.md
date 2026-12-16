@@ -171,7 +171,8 @@ newest push, and the platforms each test image publishes from its registry.
   predicates. Query `$all` supports independent `$elemMatch` members and
   handles missing branches and terminal array positions for literal and
   regex members on dotted paths. `$all`, `$in`, and `$nin` validate array
-  operands and regex members before scanning. Dotted `$elemMatch` also considers both
+  operands and regex members before scanning. Membership filters accept
+  literal DBRef documents and reject nested query operators. Dotted `$elemMatch` also considers both
   explicit array positions and document fields with numeric names, as do
   `$size`, `$mod`, bit predicates, and `$type`. The latter keeps omitted
   branches distinct from BSON null.

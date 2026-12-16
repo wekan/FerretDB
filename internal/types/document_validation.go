@@ -75,6 +75,12 @@ func (d *Document) validateData(isTopLevel bool) error {
 	keys := d.Keys()
 	values := d.Values()
 
+	ref, _ := d.Get("$ref")
+	database, _ := d.Get("$db")
+	_, stringRef := ref.(string)
+	_, stringDatabase := database.(string)
+	dbRef := !isTopLevel && stringRef && d.Has("$id") && (database == nil || stringDatabase)
+
 	duplicateChecker := make(map[string]struct{}, len(keys))
 	var idPresent bool
 
@@ -85,7 +91,7 @@ func (d *Document) validateData(isTopLevel bool) error {
 			return newValidationError(ErrValidation, fmt.Errorf("invalid key: %q (not a valid UTF-8 string)", key))
 		}
 
-		if strings.HasPrefix(key, "$") {
+		if strings.HasPrefix(key, "$") && !(dbRef && (key == "$ref" || key == "$id" || key == "$db")) {
 			return newValidationError(ErrValidation, fmt.Errorf("invalid key: %q (key must not start with '$' sign)", key))
 		}
 

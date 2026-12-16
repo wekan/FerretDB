@@ -144,6 +144,11 @@ func validateMatchPredicate(name string, operand any) error {
 			if _, undefined := value.(types.UndefinedType); undefined {
 				return undefinedMatchOperand()
 			}
+			if name != "$all" {
+				if err := membershipDocumentError(value, name); err != nil {
+					return err
+				}
+			}
 			if elementMode {
 				doc := value.(*types.Document)
 				if err := validateMatchPredicate("$elemMatch", must.NotFail(doc.Get("$elemMatch"))); err != nil {

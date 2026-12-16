@@ -732,3 +732,57 @@ func TestQueryMembershipOperandValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestQueryMembershipDocumentOperands(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	ref := bson.D{{"$ref", "items"}, {"$id", 1}, {"$db", "example"}}
+	literal := bson.D{{"name", "literal"}, {"$gt", 1}}
+	_, err := collection.InsertMany(ctx, []any{
+		bson.M{"_id": "ref", "v": ref},
+		bson.M{"_id": "other", "v": "actual"},
+	})
+	require.NoError(t, err)
+	pipeline := bson.A{
+		bson.D{{"$documents", bson.D{{"$literal", bson.A{bson.D{{"v", literal}}}}}}},
+		bson.D{{"$match", bson.D{{"v", bson.D{{"$in", bson.A{literal}}}}}}},
+	}
+	literalCursor, err := collection.Database().Aggregate(ctx, pipeline)
+	require.NoError(t, err)
+	var literalRows []bson.D
+	require.NoError(t, literalCursor.All(ctx, &literalRows))
+	require.Len(t, literalRows, 1)
+
+	for _, tc := range []struct {
+		operator string
+		ids      []string
+	}{
+		{"$in", []string{"ref"}},
+		{"$nin", []string{"other"}},
+	} {
+		t.Run(tc.operator, func(t *testing.T) {
+			filter := bson.D{{"v", bson.D{{tc.operator, bson.A{ref}}}}}
+			cursor, err := collection.Find(ctx, filter)
+			require.NoError(t, err)
+			var rows []struct {
+				ID string `bson:"_id"`
+			}
+			require.NoError(t, cursor.All(ctx, &rows))
+			var ids []string
+			for _, row := range rows {
+				ids = append(ids, row.ID)
+			}
+			require.ElementsMatch(t, tc.ids, ids)
+
+			invalid := bson.D{{"v", bson.D{{tc.operator, bson.A{"actual", bson.D{{"$gt", 1}}}}}}}
+			empty := collection.Database().Collection(collection.Name() + "_empty")
+			for _, coll := range []*mongo.Collection{collection, empty} {
+				err := coll.FindOne(ctx, invalid).Err()
+				var commandErr mongo.CommandError
+				require.ErrorAs(t, err, &commandErr)
+				require.EqualValues(t, 2, commandErr.Code)
+				require.Contains(t, commandErr.Message, "cannot nest $ under $in")
+			}
+		})
+	}
+}

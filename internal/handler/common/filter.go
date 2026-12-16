@@ -1250,102 +1250,10 @@ func filterFieldExpr(doc *types.Document, filterKey, filterSuffix string, expr *
 				return false, nil
 			}
 
-		case "$in":
-			// {field: {$in: [value1, value2, ...]}}
-			arr, ok := exprValue.(*types.Array)
-			if !ok {
-				return false, handlererrors.NewCommandErrorMsgWithArgument(
-					handlererrors.ErrBadValue,
-					"$in needs an array",
-					exprKey,
-				)
-			}
-
-			var found bool
-			for i := 0; i < arr.Len(); i++ {
-				if found {
-					break
-				}
-
-				switch arrValue := must.NotFail(arr.Get(i)).(type) {
-				case *types.Document:
-					for _, key := range arrValue.Keys() {
-						if strings.HasPrefix(key, "$") {
-							return false, handlererrors.NewCommandErrorMsgWithArgument(
-								handlererrors.ErrBadValue,
-								"cannot nest $ under $in",
-								exprKey,
-							)
-						}
-					}
-
-					found = matchesEquality(fieldValue, arrValue)
-				case types.Regex:
-					match, err := filterFieldRegex(fieldValue, arrValue)
-					switch {
-					case err != nil:
-						return false, err
-					case match:
-						found = true
-					}
-				default:
-					if matchesEquality(fieldValue, arrValue) {
-						found = true
-					}
-				}
-			}
-
-			if !found {
-				return false, nil
-			}
-
-		case "$nin":
-			// {field: {$nin: [value1, value2, ...]}}
-			arr, ok := exprValue.(*types.Array)
-			if !ok {
-				return false, handlererrors.NewCommandErrorMsgWithArgument(
-					handlererrors.ErrBadValue,
-					"$nin needs an array",
-					exprKey,
-				)
-			}
-
-			var found bool
-			for i := 0; i < arr.Len(); i++ {
-				if found {
-					break
-				}
-
-				switch arrValue := must.NotFail(arr.Get(i)).(type) {
-				case *types.Document:
-					for _, key := range arrValue.Keys() {
-						if strings.HasPrefix(key, "$") {
-							return false, handlererrors.NewCommandErrorMsgWithArgument(
-								handlererrors.ErrBadValue,
-								"cannot nest $ under $in",
-								exprKey,
-							)
-						}
-					}
-
-					found = matchesEquality(fieldValue, arrValue)
-				case types.Regex:
-					match, err := filterFieldRegex(fieldValue, arrValue)
-					switch {
-					case err != nil:
-						return false, err
-					case match:
-						found = true
-					}
-				default:
-					if matchesEquality(fieldValue, arrValue) {
-						found = true
-					}
-				}
-			}
-
-			if found {
-				return false, nil
+		case "$in", "$nin":
+			found, err := filterFieldMembership(fieldValue, exprValue, exprKey)
+			if err != nil || found != (exprKey == "$in") {
+				return false, err
 			}
 
 		case "$not":
@@ -1454,6 +1362,40 @@ func filterFieldExpr(doc *types.Document, filterKey, filterSuffix string, expr *
 	}
 
 	return true, nil
+}
+
+// membershipDocumentError distinguishes query expressions from literal
+// documents. DBRefs are literal documents with both $ref and $id fields.
+func membershipDocumentError(value any, operator string) error {
+	if doc, ok := value.(*types.Document); ok && strings.HasPrefix(doc.Command(), "$") &&
+		!(doc.Has("$ref") && doc.Has("$id")) {
+		return handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue,
+			"cannot nest $ under $in", operator)
+	}
+	return nil
+}
+
+func filterFieldMembership(fieldValue, operand any, operator string) (bool, error) {
+	values, ok := operand.(*types.Array)
+	if !ok {
+		return false, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue,
+			operator+" needs an array", operator)
+	}
+	for i := range values.Len() {
+		value := must.NotFail(values.Get(i))
+		if err := membershipDocumentError(value, operator); err != nil {
+			return false, err
+		}
+		if regex, ok := value.(types.Regex); ok {
+			matched, err := filterFieldRegex(fieldValue, regex)
+			if matched || err != nil {
+				return matched, err
+			}
+		} else if matchesEquality(fieldValue, value) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // filterFieldRegex handles {field: /regex/} filter. Provides regular expression capabilities
