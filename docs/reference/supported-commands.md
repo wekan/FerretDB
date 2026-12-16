@@ -578,7 +578,7 @@ before any document matches.
 | `$toDate`                 | ✅     | Supported |
 | `$toDecimal`              | ✅     | Converts decimal strings, numbers, booleans, and dates to BSON Decimal128. Decimal strings truncate to 34 significant digits, and finite double inputs round to 15. NaN conversions retain the sign and canonical payload bits. Null and missing return null. |
 | `$toDouble`               | ✅     | Also decodes little-endian BSON binary values of 4 or 8 bytes. Decimal128 NaNs retain the sign and representable canonical payload bits. A signaling Decimal128 NaN raises a conversion error. |
-| `$toHashedIndexKey`       | ✅     | Computes a BSON long during expression evaluation. Missing input hashes as null. BSON undefined has its own hash, including when nested. |
+| `$toHashedIndexKey`       | ✅     | Computes a BSON long during expression evaluation. Decimal128 fractional values round to the nearest integer, with ties to even. Missing input hashes as null. BSON undefined has its own hash, including when nested. |
 | `$toInt`                  | ✅     | Also decodes little-endian BSON binary values of 1, 2, or 4 bytes. |
 | `$toLong`                 | ✅     | Also decodes little-endian BSON binary values of 1, 2, 4, or 8 bytes. |
 | `$toLower`                | ✅     | Coerces supported operands to strings and converts ASCII letters to lowercase. Other bytes are preserved. |
@@ -613,7 +613,10 @@ serialization. A null
 prefix also matches a missing field. The BSON filter checks candidates for
 collisions before returning results. Indexed predicates can come from separate or nested
 `$and` clauses, or from small `$or` filters where every branch constrains the
-required index keys.
+required index keys. The hashed field supports Decimal128. For PostgreSQL
+schemas with hashed indexes from an older release, creating a new hashed
+index refreshes the schema's hash functions before writing Decimal128 or BSON
+undefined into an existing hashed field.
 
 MySQL supports creating, listing, maintaining, and dropping single-field
 and compound hashed indexes. Inserts and updates maintain hash keys in the

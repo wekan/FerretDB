@@ -365,3 +365,52 @@ func TestCommandsHashedIndexUndefined(t *testing.T) {
 	lookup(bson.D{{"$type", "undefined"}}, 1, 2)
 	lookup(bson.D{{"$eq", nil}}, 3)
 }
+
+func TestCommandsHashedIndexDecimal(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMySQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires SQLite, PostgreSQL, MySQL, or MongoDB")
+	}
+	ctx, collection := setup.Setup(t)
+	fraction, err := primitive.ParseDecimal128("7.5")
+	require.NoError(t, err)
+	boundary, err := primitive.ParseDecimal128("9223372036854775808")
+	require.NoError(t, err)
+	_, err = collection.InsertMany(ctx, []any{
+		bson.D{{"_id", 1}, {"value", fraction}},
+		bson.D{{"_id", 2}, {"value", 7.5}},
+		bson.D{{"_id", 3}, {"value", 8}},
+		bson.D{{"_id", 4}, {"value", boundary}},
+		bson.D{{"_id", 5}, {"value", float64(0x1p63)}},
+	})
+	require.NoError(t, err)
+	_, err = collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"value", "hashed"}}})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		value any
+		ids   []int32
+	}{
+		{fraction, []int32{1, 2}},
+		{7.5, []int32{1, 2}},
+		{boundary, []int32{4, 5}},
+		{float64(0x1p63), []int32{4, 5}},
+	} {
+		opts := options.Find().SetSort(bson.D{{"_id", 1}})
+		if setup.IsMongoDB(t) {
+			// Compare against the unpruned MongoDB equality predicate.
+			opts.SetHint(bson.D{{"$natural", 1}})
+		}
+		cursor, err := collection.Find(ctx, bson.D{{"value", tc.value}}, opts)
+		require.NoError(t, err)
+		var rows []struct {
+			ID int32 `bson:"_id"`
+		}
+		require.NoError(t, cursor.All(ctx, &rows))
+		ids := make([]int32, len(rows))
+		for i, row := range rows {
+			ids[i] = row.ID
+		}
+		require.Equal(t, tc.ids, ids)
+	}
+}

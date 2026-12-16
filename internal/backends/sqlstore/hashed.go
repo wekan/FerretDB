@@ -74,21 +74,15 @@ func (c *collection) hashedFilterCandidates(query string, args []any, filter *ty
 		if len(args) >= 32 {
 			break
 		}
-		terms := backends.HashedEqualityValues(filter, field)
-		if len(args)+len(terms)+1 > 32 {
+		hashes := backends.ScalarEqualityHashes(backends.HashedEqualityValues(filter, field))
+		if len(hashes) == 0 || len(args)+len(hashes)+1 > 32 {
 			continue
 		}
-		keys := make([][]byte, 0, len(terms))
-		for _, term := range terms {
-			hash, ok := backends.ScalarEqualityHash(term)
-			if !ok {
-				break
-			}
-			keys = append(keys, sqlHashedValueKey(hash))
+		keys := make([][]byte, 0, len(hashes))
+		for _, hash := range hashes {
+			keys = append(keys, sqlHashedValueKey(hash.(int64)))
 		}
-		if len(keys) != 0 && len(keys) == len(terms) {
-			query, args = c.equalityCandidateSQL(query, args, hashedFieldMarker(field), keys)
-		}
+		query, args = c.equalityCandidateSQL(query, args, hashedFieldMarker(field), keys)
 	}
 	return query, args
 }

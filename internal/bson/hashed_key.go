@@ -21,8 +21,10 @@ import (
 	"fmt"
 	"hash"
 	"math"
+	"math/big"
 
 	"go.mongodb.org/mongo-driver/bson/bsontype"
+	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/x/bsonx/bsoncore"
 
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -61,7 +63,7 @@ func HashedIndexKey(value any) (int64, error) {
 
 // These tags are the canonical MongoDB BSON sort ranks used by hashed indexes.
 var hashTypeTags = map[bsontype.Type]int32{
-	bsontype.Undefined: 0, bsontype.Null: 5, bsontype.Double: 10, bsontype.Int32: 10, bsontype.Int64: 10,
+	bsontype.Undefined: 0, bsontype.Null: 5, bsontype.Double: 10, bsontype.Int32: 10, bsontype.Int64: 10, bsontype.Decimal128: 10,
 	bsontype.String: 15, bsontype.EmbeddedDocument: 20, bsontype.Array: 25,
 	bsontype.Binary: 30, bsontype.ObjectID: 35, bsontype.Boolean: 40,
 	bsontype.DateTime: 45, bsontype.Timestamp: 47, bsontype.Regex: 50,
@@ -97,7 +99,7 @@ func hashIndexValue(digest hash.Hash, value bsoncore.Value, name []byte) error {
 			}
 		}
 		writeHashInt32(digest, 0) // End-of-object tag has no field name.
-	case bsontype.Double, bsontype.Int32, bsontype.Int64:
+	case bsontype.Double, bsontype.Int32, bsontype.Int64, bsontype.Decimal128:
 		var encoded [8]byte
 		binary.LittleEndian.PutUint64(encoded[:], uint64(hashIndexNumber(value)))
 		_, _ = digest.Write(encoded[:])
@@ -113,6 +115,8 @@ func hashIndexNumber(value bsoncore.Value) int64 {
 		return int64(value.Int32())
 	case bsontype.Int64:
 		return value.Int64()
+	case bsontype.Decimal128:
+		return hashIndexDecimal(value.Decimal128())
 	}
 	number := value.Double()
 	const upper = 0x1p63
@@ -127,4 +131,45 @@ func hashIndexNumber(value bsoncore.Value) int64 {
 	default:
 		return int64(number)
 	}
+}
+
+// MongoDB rounds Decimal128 ties to even, while doubles are truncated.
+func hashIndexDecimal(number primitive.Decimal128) int64 {
+	if number.IsNaN() {
+		return 0
+	}
+	switch number.IsInf() {
+	case -1:
+		return math.MinInt64
+	case 1:
+		return math.MaxInt64
+	}
+	coefficient, exponent, _ := number.BigInt()
+	sign := coefficient.Sign()
+	if sign == 0 || exponent < -34 {
+		return 0
+	}
+	if exponent <= 18 {
+		if exponent < 0 {
+			divisor := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(-exponent)), nil)
+			var remainder big.Int
+			coefficient.QuoRem(coefficient, divisor, &remainder)
+			remainder.Abs(&remainder)
+			remainder.Lsh(&remainder, 1)
+			cmp := remainder.Cmp(divisor)
+			if cmp > 0 || (cmp == 0 && coefficient.Bit(0) != 0) {
+				coefficient.Add(coefficient, big.NewInt(int64(sign)))
+			}
+		} else if exponent > 0 {
+			scale := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(exponent)), nil)
+			coefficient.Mul(coefficient, scale)
+		}
+		if coefficient.IsInt64() {
+			return coefficient.Int64()
+		}
+	}
+	if sign < 0 {
+		return math.MinInt64
+	}
+	return math.MaxInt64
 }

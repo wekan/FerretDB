@@ -23,6 +23,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
+	"go.mongodb.org/mongo-driver/bson/primitive"
 
 	"github.com/FerretDB/FerretDB/internal/bson"
 	"github.com/FerretDB/FerretDB/internal/handler/sjson"
@@ -59,6 +60,14 @@ func TestPostgreSQLHashedKey(t *testing.T) {
 		{"Fraction", 7.9},
 		{"Subnormal", math.SmallestNonzeroFloat64},
 		{"OverflowBoundary", float64(1 << 63)},
+		{"Undefined", types.UndefinedType{}},
+		{"DecimalEvenTie", must.NotFail(primitive.ParseDecimal128("8.5"))},
+		{"DecimalOddTie", must.NotFail(primitive.ParseDecimal128("7.5"))},
+		{"DecimalNegativeTie", must.NotFail(primitive.ParseDecimal128("-7.5"))},
+		{"DecimalOverflow", must.NotFail(primitive.ParseDecimal128("1e6144"))},
+		{"DecimalMinLong", must.NotFail(primitive.ParseDecimal128("-9223372036854775808"))},
+		{"DecimalNaN", must.NotFail(primitive.ParseDecimal128("NaN"))},
+		{"DecimalInfinity", must.NotFail(primitive.ParseDecimal128("Infinity"))},
 		{"NaN", math.NaN()},
 		{"Infinity", math.Inf(1)},
 		{"EmptyDoc", types.MakeDocument(0)},

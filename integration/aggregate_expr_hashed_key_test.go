@@ -33,6 +33,12 @@ func TestAggregateExprHashedIndexKey(t *testing.T) {
 	_, err := collection.InsertOne(ctx, bson.D{{"_id", int32(7)}})
 	require.NoError(t, err)
 
+	decimal := func(value string) primitive.Decimal128 {
+		d, err := primitive.ParseDecimal128(value)
+		require.NoError(t, err)
+		return d
+	}
+
 	for _, tc := range []struct {
 		name string
 		expr any
@@ -41,6 +47,18 @@ func TestAggregateExprHashedIndexKey(t *testing.T) {
 		{"IntField", "$_id", 9174449368162552349},
 		{"Long", int64(7), 9174449368162552349},
 		{"Fraction", 7.9, 9174449368162552349},
+		{"DecimalFraction", decimal("7.99"), -6200100076853976706},
+		{"DecimalNegativeFraction", decimal("-0.4"), 4854801880128277513},
+		{"DecimalEvenTie", decimal("8.5"), -6200100076853976706},
+		{"DecimalOddTie", decimal("7.5"), -6200100076853976706},
+		{"DecimalNegativeTie", decimal("-7.5"), -699288217023006158},
+		{"DecimalMaxLong", decimal("9223372036854775807"), 921523596458303250},
+		{"DecimalTwoTo63", decimal("9223372036854775808"), 921523596458303250},
+		{"DecimalMinLong", decimal("-9223372036854775808"), 4532067210535695462},
+		{"DecimalOverflow", decimal("1e6144"), 921523596458303250},
+		{"DecimalUnderflow", decimal("-1e6144"), 4532067210535695462},
+		{"DecimalInfinity", decimal("Infinity"), 921523596458303250},
+		{"DecimalNaN", decimal("NaN"), 4854801880128277513},
 		{"Boundary", float64(1 << 63), 4532067210535695462},
 		{"MinLong", int64(math.MinInt64), 4532067210535695462},
 		{"Infinity", math.Inf(1), 921523596458303250},

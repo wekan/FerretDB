@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Hash Decimal128 values with MongoDB rounding and overflow rules.
+  Include both candidate hashes in mixed Decimal128 and double equality
+  lookups when equal numbers can hash differently.
+
 - Reject BSON undefined operands in match comparisons and membership
   lists before reading documents. Preserve undefined inside literal arrays,
   documents, and aggregation expressions.

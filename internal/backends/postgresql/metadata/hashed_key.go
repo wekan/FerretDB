@@ -94,6 +94,15 @@ DECLARE
 	i integer;
 	number double precision;
 	integer_value bigint;
+	decimal_text text;
+	high_bits bigint;
+	low_bits bigint;
+	negative boolean;
+	decimal_exp integer;
+	coefficient numeric;
+	scale_factor numeric;
+	remainder numeric;
+	whole numeric;
 	subtype integer;
 BEGIN
 	IF field_name IS NOT NULL THEN
@@ -113,6 +122,48 @@ BEGIN
 				OR number <= -9223372036854775808::double precision THEN -9223372036854775808
 			WHEN number > 9223372036854775808::double precision THEN 9223372036854775807
 			ELSE trunc(number)::bigint
+		END;
+		payload := %[2]s(integer_value, 8);
+	WHEN 'undefined' THEN tag := 0;
+	WHEN 'decimal' THEN
+		tag := 10;
+		-- SJSON stores the original IEEE Decimal128 bits in big-endian hex.
+		decimal_text := value #>> '{}';
+		high_bits := ('x' || left(decimal_text, 16))::bit(64)::bigint;
+		low_bits := ('x' || right(decimal_text, 16))::bit(64)::bigint;
+		negative := high_bits < 0;
+		IF ((high_bits >> 58) & 31) = 31 THEN
+			whole := 0; -- NaN
+		ELSIF ((high_bits >> 58) & 31) = 30 THEN
+			whole := 9223372036854775808; -- Infinity, clamped below.
+		ELSIF ((high_bits >> 61) & 3) = 3 THEN
+			whole := 0; -- Noncanonical significand encoding.
+		ELSE
+			decimal_exp := ((high_bits >> 49) & 16383) - 6176;
+			coefficient := (high_bits & 562949953421311)::numeric * 18446744073709551616 + low_bits;
+			IF low_bits < 0 THEN
+				coefficient := coefficient + 18446744073709551616;
+			END IF;
+			IF coefficient = 0 OR decimal_exp < -34 THEN
+				whole := 0;
+			ELSIF decimal_exp > 18 THEN
+				whole := 9223372036854775808;
+			ELSE
+				scale_factor := ('1' || repeat('0', abs(decimal_exp)))::numeric;
+				IF decimal_exp < 0 THEN
+					whole := div(coefficient, scale_factor);
+					remainder := mod(coefficient, scale_factor) * 2;
+					IF remainder > scale_factor OR (remainder = scale_factor AND mod(whole, 2) = 1) THEN
+						whole := whole + 1;
+					END IF;
+				ELSE
+					whole := coefficient * scale_factor;
+				END IF;
+			END IF;
+		END IF;
+		integer_value := CASE
+			WHEN negative THEN greatest(-whole, -9223372036854775808)
+			ELSE least(whole, 9223372036854775807)
 		END;
 		payload := %[2]s(integer_value, 8);
 	WHEN 'string' THEN

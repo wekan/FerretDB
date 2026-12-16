@@ -54,15 +54,8 @@ func hashedCandidates(meta *metadata.Collection, filter *types.Document) (string
 		}
 		values := backends.HashedEqualityValues(filter, field)
 
-		hashes := make([]any, 0, len(values))
-		for _, value := range values {
-			hash, ok := backends.ScalarEqualityHash(value)
-			if !ok {
-				break
-			}
-			hashes = append(hashes, hash)
-		}
-		if len(hashes) == 0 || len(hashes) != len(values) {
+		hashes := backends.ScalarEqualityHashes(values)
+		if len(hashes) == 0 || len(args)+len(hashes) > 512 {
 			continue
 		}
 

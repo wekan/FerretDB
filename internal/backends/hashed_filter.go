@@ -16,6 +16,7 @@ package backends
 
 import (
 	"math"
+	"strconv"
 	"strings"
 	"time"
 
@@ -143,21 +144,49 @@ func removeHashedIndexFields(filter *types.Document, fields []string) {
 	}
 }
 
-// ScalarEqualityHash returns a hash suitable for BSON equality candidates.
-func ScalarEqualityHash(value any) (int64, bool) {
-	switch v := value.(type) {
-	case float64:
-		if math.IsNaN(v) {
-			return 0, false
+// ScalarEqualityHashes returns candidate hashes for a complete match operand
+// list. A nil result means the filter must be evaluated without hash pruning.
+func ScalarEqualityHashes(values []any) []any {
+	hashes := make([]any, 0, len(values))
+	for _, value := range values {
+		var alternate any
+		switch v := value.(type) {
+		case float64:
+			switch {
+			case math.IsNaN(v):
+				return nil
+			case v == 0x1p63:
+				alternate = int64(math.MaxInt64)
+			case v > -0x1p63 && v < 0x1p63 && math.RoundToEven(v) != math.Trunc(v):
+				alternate = int64(math.RoundToEven(v))
+			}
+		case types.Decimal128:
+			if v.IsNaN() {
+				return nil
+			}
+			// A double equal to this decimal can hash differently. A rounded
+			// double that isn't equal only adds an extra candidate.
+			alternate, _ = strconv.ParseFloat(v.String(), 64)
+		case int32, int64, string, bool, time.Time, types.NullType, types.ObjectID, types.Binary, types.Timestamp:
+		default:
+			return nil
 		}
-	case int32, int64, string, bool, time.Time, types.NullType, types.ObjectID, types.Binary, types.Timestamp:
-	default:
-		// In particular, regex operands and composite values can compare by
-		// rules other than byte equality, so their hash is unsafe for pruning.
-		return 0, false
+		hash, err := bson.HashedIndexKey(value)
+		if err != nil {
+			return nil
+		}
+		hashes = append(hashes, hash)
+		if alternate != nil {
+			second, err := bson.HashedIndexKey(alternate)
+			if err != nil {
+				return nil
+			}
+			if second != hash {
+				hashes = append(hashes, second)
+			}
+		}
 	}
-	hash, err := bson.HashedIndexKey(value)
-	return hash, err == nil
+	return hashes
 }
 
 // AppendNumericEqualityJSON appends all SJSON spellings for a finite BSON

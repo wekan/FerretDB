@@ -51,15 +51,8 @@ func hashedNarrowing(filter *types.Document, indexes metadata.Indexes) (string, 
 				continue
 			}
 
-			hashes := make([]any, 0, len(values))
-			for _, value := range values {
-				hash, ok := backends.ScalarEqualityHash(value)
-				if !ok {
-					break
-				}
-				hashes = append(hashes, hash)
-			}
-			if len(hashes) != len(values) {
+			hashes := backends.ScalarEqualityHashes(values)
+			if len(hashes) == 0 || len(args)+len(hashes) > 512 {
 				break
 			}
 			clauses = append(clauses, hashedColumnCondition(metadata.QuoteIdent(index.HashedColumn()), len(hashes), "?"))
