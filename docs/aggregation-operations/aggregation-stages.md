@@ -205,6 +205,12 @@ predicate on the leading field, such as an equality or range comparison,
 An object `$elemMatch` on an ancestor array can supply the predicate
 when it matches the indexed child path. Each branch of a disjunction
 must supply a predicate on the leading field.
+An unhinted query cannot rely on `$expr` alone when the leading path
+traverses an array in an indexed document. FerretDB checks current index
+members before applying the query filter, including for dotted paths.
+If no other predicate or index supplies a plan, execution returns error 291.
+Removing the last indexed array clears this restriction because FerretDB
+does not yet persist multikey path history.
 When the leading field is itself a `2dsphere` key, use spherical
 `$geoWithin` or `$geoIntersects` on that field. Array equality and
 planar shapes do not make a later geospatial key eligible.

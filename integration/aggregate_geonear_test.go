@@ -1607,6 +1607,7 @@ func TestAggregateGeoNearCompoundMultikeyPrefix(t *testing.T) {
 		filter bson.D
 		valid  bool
 	}{
+		{"expr", bson.D{{"$expr", bson.D{{"$eq", bson.A{"$tag", 1}}}}}, false},
 		{"elemMatchRange", bson.D{{"tag", bson.D{{"$elemMatch", bson.D{{"$gte", 1}, {"$lte", 2}}}}}}, true},
 		{"elemMatchNegated", bson.D{{"tag", bson.D{{"$elemMatch", bson.D{{"$ne", 3}}}}}}, true},
 		{"elemMatchField", bson.D{{"tag", bson.D{{"$elemMatch", bson.D{{"child", 1}}}}}}, false},
@@ -1629,6 +1630,37 @@ func TestAggregateGeoNearCompoundMultikeyPrefix(t *testing.T) {
 	}
 }
 
+func TestAggregateGeoNearCompoundExprAlternatives(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertMany(ctx, []any{
+		bson.D{{"tag", 1}, {"point", bson.A{1, 0}}},
+		bson.D{{"tag", bson.A{2}}, {"point", bson.A{2, 0}}},
+	})
+	require.NoError(t, err)
+	_, err = collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"tag", 1}, {"point", "2dsphere"}}})
+	require.NoError(t, err)
+	filter := bson.D{{"$expr", bson.D{{"$eq", bson.A{"$tag", 1}}}}}
+	run := func(query bson.D) error {
+		spec := bson.D{{"key", "point"}, {"near", bson.D{{"type", "Point"}, {"coordinates", bson.A{0, 0}}}}, {"distanceField", "distance"}, {"query", query}}
+		cursor, err := collection.Aggregate(ctx, bson.A{bson.D{{"$geoNear", spec}}})
+		if err != nil {
+			return err
+		}
+		var rows []bson.M
+		require.NoError(t, cursor.All(ctx, &rows))
+		require.Len(t, rows, 1)
+		return nil
+	}
+	var commandErr mongo.CommandError
+	require.ErrorAs(t, run(filter), &commandErr)
+	require.EqualValues(t, 291, commandErr.Code)
+	require.NoError(t, run(append(filter, bson.E{Key: "tag", Value: 1})))
+	_, err = collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"point", "2dsphere"}}})
+	require.NoError(t, err)
+	require.NoError(t, run(filter))
+}
+
 func TestAggregateGeoNearCompoundDottedPrefix(t *testing.T) {
 	t.Parallel()
 	ctx, collection := setup.Setup(t)
@@ -1642,6 +1674,7 @@ func TestAggregateGeoNearCompoundDottedPrefix(t *testing.T) {
 		filter bson.D
 		valid  bool
 	}{
+		{"expr", bson.D{{"$expr", bson.D{{"$eq", bson.A{"$tag.child", 1}}}}}, false},
 		{"direct", bson.D{{"tag.child", 1}}, true},
 		{"object", bson.D{{"tag", bson.D{{"$elemMatch", bson.D{{"child", 1}}}}}}, true},
 		{"unrelated", bson.D{{"tag", bson.D{{"$elemMatch", bson.D{{"other", 1}}}}}}, false},

@@ -126,12 +126,12 @@ func anyFilterBranch(value any, test func(*types.Document) bool) bool {
 
 // FilterSupportsGeoIndexPrefix reports whether the filter supplies an indexable
 // predicate on a leading field before a non-leading geospatial key.
-func FilterSupportsGeoIndexPrefix(filter *types.Document, field string, collated, spherical bool) bool {
+func FilterSupportsGeoIndexPrefix(filter *types.Document, field string, collated, spherical, multikey bool) bool {
 	if filter.Len() == 0 {
 		return false
 	}
 	nested := func(branch *types.Document) bool {
-		return FilterSupportsGeoIndexPrefix(branch, field, collated, spherical)
+		return FilterSupportsGeoIndexPrefix(branch, field, collated, spherical, multikey)
 	}
 	for _, key := range filter.Keys() {
 		value := must.NotFail(filter.Get(key))
@@ -145,7 +145,7 @@ func FilterSupportsGeoIndexPrefix(filter *types.Document, field string, collated
 				return true
 			}
 		case "$expr":
-			if expr, ok := value.(*types.Document); !spherical && ok && geoIndexPrefixExpression(expr, field, collated) {
+			if expr, ok := value.(*types.Document); !multikey && !spherical && ok && geoIndexPrefixExpression(expr, field, collated) {
 				return true
 			}
 		case field:
@@ -190,7 +190,7 @@ func FilterSupportsGeoIndexPrefix(filter *types.Document, field string, collated
 				continue
 			}
 			operand, _ := parent.Get("$elemMatch")
-			if match, ok := operand.(*types.Document); ok && FilterSupportsGeoIndexPrefix(match, child, collated, spherical) {
+			if match, ok := operand.(*types.Document); ok && FilterSupportsGeoIndexPrefix(match, child, collated, spherical, multikey) {
 				return true
 			}
 		}

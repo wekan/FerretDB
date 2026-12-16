@@ -36,7 +36,14 @@ import (
 // MongoDB uses the Earth's equatorial radius for geospatial query distances.
 const geoEarthRadiusMeters = 6_378_100
 
+type geoExpressionIndex struct {
+	prefix    types.Path
+	partial   *types.Document
+	locations []types.Path
+}
+
 type geoNear struct {
+	expressionIndexes               []geoExpressionIndex
 	hint                            any
 	hintedScanKeys                  []types.Path
 	hintedScanVersion1              bool
@@ -426,6 +433,7 @@ func (g *geoNear) selectIndex(indexes []backends.IndexInfo, vars *types.Document
 }
 
 func (g *geoNear) selectGeoIndex(indexes []backends.IndexInfo) error {
+	g.expressionIndexes = nil
 	g.planar = false
 	g.hintedScanKeys = nil
 	g.hintedScanVersion1 = false
@@ -459,21 +467,39 @@ func (g *geoNear) selectGeoIndex(indexes []backends.IndexInfo) error {
 				planar = append(planar, key.Field)
 				g.planeOptions = index.Plane2DOptions.WithDefaults()
 			}
-			if key.Sphere2D && (g.key == "" || len(sphere) == 0) {
-				if position > 0 && g.key != "" && !common.FilterSupportsGeoIndexPrefix(g.filter, index.Key[0].Field, collated, index.Key[0].Sphere2D) {
+			if key.Sphere2D && (g.key == "" || len(sphere) == 0 || len(g.expressionIndexes) != 0) {
+				if position > 0 && g.key != "" && !common.FilterSupportsGeoIndexPrefix(g.filter, index.Key[0].Field, collated, index.Key[0].Sphere2D, false) {
 					if g.hint == nil {
 						continue
 					}
 					g.hintedScanVersion1 = index.Sphere2DIndexVersion == 1
-					for _, component := range index.Key {
-						if component.Sphere2D {
-							path, err := types.NewPathFromString(component.Field)
-							if err != nil {
-								return err
-							}
-							g.hintedScanKeys = append(g.hintedScanKeys, path)
-						}
+					locations, err := geoIndexLocations(index)
+					if err != nil {
+						return err
 					}
+					g.hintedScanKeys = locations
+				}
+				// Keep every alternative until at least one plan works without
+				// expression bounds. The catalog lacks per-path multikey flags.
+				if g.key != "" && g.hint == nil && position > 0 && !common.FilterSupportsGeoIndexPrefix(g.filter, index.Key[0].Field, collated, index.Key[0].Sphere2D, true) {
+					prefix, err := types.NewPathFromString(index.Key[0].Field)
+					if err != nil {
+						return err
+					}
+					candidate := geoExpressionIndex{prefix: prefix, partial: index.PartialFilterExpression}
+					if index.Sphere2DIndexVersion != 1 {
+						locations, err := geoIndexLocations(index)
+						if err != nil {
+							return err
+						}
+						candidate.locations = locations
+					}
+					g.expressionIndexes = append(g.expressionIndexes, candidate)
+				} else {
+					g.expressionIndexes = nil
+				}
+				if g.key != "" && len(sphere) != 0 {
+					break
 				}
 				sphere = append(sphere, key.Field)
 				if g.key == "" {
@@ -533,6 +559,7 @@ func (g *geoNear) Process(ctx context.Context, iter types.DocumentsIterator, clo
 		return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrorCode(16433),
 			"The query point is outside the 2d index bounds", "$geoNear (stage)")
 	}
+	candidates := slices.Clone(g.expressionIndexes)
 	var results []geoNearResult
 	for {
 		if err := ctx.Err(); err != nil {
@@ -544,6 +571,21 @@ func (g *geoNear) Process(ctx context.Context, iter types.DocumentsIterator, clo
 		}
 		if err != nil {
 			return nil, err
+		}
+		// Check membership before applying the query. A nonmatching row can
+		// still make the leading index path multikey.
+		for i := len(candidates) - 1; !g.planar && i >= 0; i-- {
+			multikey, err := candidates[i].multikey(doc)
+			if err != nil {
+				return nil, err
+			}
+			if multikey {
+				candidates = slices.Delete(candidates, i, i+1)
+				if len(candidates) == 0 {
+					return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrNoQueryExecutionPlans,
+						"$geoNear cannot use $expr bounds on a multikey prefix", "$geoNear (stage)")
+				}
+			}
 		}
 		if g.filter != nil {
 			matches, err := common.FilterDocument(doc, g.filter)
@@ -611,15 +653,67 @@ func (g *geoNear) Process(ctx context.Context, iter types.DocumentsIterator, clo
 	return res, nil
 }
 
+func geoIndexLocations(index backends.IndexInfo) ([]types.Path, error) {
+	var locations []types.Path
+	for _, component := range index.Key {
+		if !component.Sphere2D {
+			continue
+		}
+		path, err := types.NewPathFromString(component.Field)
+		if err != nil {
+			return nil, err
+		}
+		locations = append(locations, path)
+	}
+	return locations, nil
+}
+
+func (index geoExpressionIndex) multikey(doc *types.Document) (bool, error) {
+	parent := doc
+	for _, field := range index.prefix.Slice() {
+		value, _ := parent.Get(field)
+		switch v := value.(type) {
+		case *types.Document:
+			parent = v
+			continue
+		case *types.Array:
+			// This path expands into index keys if the document is indexed.
+		default:
+			return false, nil
+		}
+		if index.partial != nil {
+			if matches, err := common.FilterDocument(doc, index.partial); err != nil || !matches {
+				return false, err
+			}
+		}
+		if len(index.locations) == 0 {
+			return true, nil
+		}
+		return geoIndexContainsDocument(doc, index.locations)
+	}
+	return false, nil
+}
+
 // checkHintedScanDocument checks whether a sparse compound 2dsphere index
 // would return the filtered document from a scan without distance metadata.
 func (g *geoNear) checkHintedScanDocument(doc *types.Document) error {
-	for _, path := range g.hintedScanKeys {
+	member, err := geoIndexContainsDocument(doc, g.hintedScanKeys)
+	if err != nil {
+		return err
+	}
+	if member {
+		return geoNearMissingDistanceError()
+	}
+	return nil
+}
+
+func geoIndexContainsDocument(doc *types.Document, paths []types.Path) (bool, error) {
+	for _, path := range paths {
 		values, err := commonpath.FindValues(doc, path, &commonpath.FindValuesOpts{
 			FindArrayDocuments: true, FindArrayIndex: true,
 		})
 		if err != nil {
-			return err
+			return false, err
 		}
 		for _, value := range values {
 			switch value := value.(type) {
@@ -630,10 +724,10 @@ func (g *geoNear) checkHintedScanDocument(doc *types.Document) error {
 					continue
 				}
 			}
-			return geoNearMissingDistanceError()
+			return true, nil
 		}
 	}
-	return nil
+	return false, nil
 }
 
 func geoNearMissingDistanceError() error {

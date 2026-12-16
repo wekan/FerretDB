@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Reject unhinted `$geoNear` queries with error 291 when every eligible
+  compound index depends on `$expr` bounds on a currently multikey leading
+  path. Allow an independent predicate or another eligible index.
+
 - Verify that MySQL and MariaDB retain a replacement's numerically equivalent
   64-bit identifier when a new client queries by the original 32-bit value.
   Check sparse unique key reuse and subsequent updates on the new connection.
