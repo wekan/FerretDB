@@ -197,7 +197,9 @@ finds a matching indexed document, execution returns error `9911902`
 because the document has no distance metadata. Planner-only explain can
 succeed in this case. With a version-1 `2dsphere` index, a missing
 geospatial field can still produce an index entry. Version-1 indexes
-reject explicit null and empty-array locations. Versions 2 and 3 omit
+reject explicit null and empty-array locations. They accept legacy pairs
+and GeoJSON Point, LineString, and Polygon. Multi-geometries and geometry
+collections require a newer index version. Versions 2 and 3 omit
 documents with no indexed geospatial location. Setting `sparse: true`
 does not change these membership rules.
 

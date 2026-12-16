@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Restrict version-1 `2dsphere` keys to legacy coordinate pairs and
+  GeoJSON Point, LineString, and Polygon geometries during index creation
+  and writes.
+
 - Accept and report explicit `sparse: true` for `2dsphere` indexes.
   Geospatial membership follows the index version. Verify compound
   `$geoNear` hints on index versions 1, 2, and 3.

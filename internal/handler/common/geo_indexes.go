@@ -155,15 +155,23 @@ var sphereIndexRegion = geoWithinRegion{
 }
 
 func validSphereIndexGeometry(value any, version1 bool) bool {
-	if version1 {
-		return sphereIndexRegion.containsGeometry(value)
-	}
 	switch value := value.(type) {
 	case types.NullType:
-		return true
+		return !version1
 	case *types.Array:
 		if value.Len() == 0 {
-			return true
+			return !version1
+		}
+	case *types.Document:
+		if version1 {
+			raw, _ := value.Get("type")
+			if kind, ok := raw.(string); ok {
+				switch kind {
+				case "Point", "LineString", "Polygon":
+				default:
+					return false
+				}
+			}
 		}
 	}
 	return sphereIndexRegion.containsGeometry(value)

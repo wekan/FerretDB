@@ -1827,3 +1827,58 @@ func testAggregateGeoNearHintedCompoundVersion1(t *testing.T, sparse bool) {
 	require.ErrorAs(t, err, &commandErr)
 	require.EqualValues(t, 9911902, commandErr.Code)
 }
+
+func TestSphereIndexVersion1GeometryTypes(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	create := func() error {
+		return collection.Database().RunCommand(ctx, bson.D{{"createIndexes", collection.Name()}, {"indexes", bson.A{
+			bson.D{{"name", "legacy_geo"}, {"key", bson.D{{"point", "2dsphere"}}}, {"2dsphereIndexVersion", 1}},
+		}}}).Err()
+	}
+
+	pair := bson.A{1, 0}
+	line := bson.A{pair, bson.A{2, 0}}
+	ring := bson.A{pair, bson.A{2, 0}, bson.A{2, 1}, pair}
+	polygon := bson.A{ring}
+	multiPoint := bson.D{{"type", "MultiPoint"}, {"coordinates", line}}
+	insert, err := collection.InsertOne(ctx, bson.D{{"point", multiPoint}})
+	require.NoError(t, err)
+	var commandErr mongo.CommandError
+	require.ErrorAs(t, create(), &commandErr)
+	require.EqualValues(t, 16755, commandErr.Code)
+	_, err = collection.DeleteOne(ctx, bson.D{{"_id", insert.InsertedID}})
+	require.NoError(t, err)
+	require.NoError(t, create())
+	_, err = collection.InsertOne(ctx, bson.D{{"point", pair}})
+	require.NoError(t, err)
+
+	for _, test := range []struct {
+		kind        string
+		coordinates any
+		valid       bool
+	}{
+		{"Point", pair, true},
+		{"LineString", line, true},
+		{"Polygon", polygon, true},
+		{"MultiPoint", line, false},
+		{"MultiLineString", bson.A{line}, false},
+		{"MultiPolygon", bson.A{polygon}, false},
+		{"GeometryCollection", nil, false},
+	} {
+		t.Run(test.kind, func(t *testing.T) {
+			geometry := bson.D{{"type", test.kind}, {"coordinates", test.coordinates}}
+			if test.kind == "GeometryCollection" {
+				geometry = bson.D{{"type", test.kind}, {"geometries", bson.A{bson.D{{"type", "Point"}, {"coordinates", pair}}}}}
+			}
+			_, err := collection.InsertOne(ctx, bson.D{{"point", geometry}})
+			if test.valid {
+				require.NoError(t, err)
+				return
+			}
+			var serverErr mongo.ServerError
+			require.ErrorAs(t, err, &serverErr)
+			require.True(t, serverErr.HasErrorCode(16755), "%v", err)
+		})
+	}
+}
