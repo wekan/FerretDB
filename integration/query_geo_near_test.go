@@ -50,6 +50,7 @@ func TestFindGeoNear(t *testing.T) {
 		{"legacySphere", legacy, nil, []string{"closest", "near"}, 0},
 		{"legacyNear", bson.D{{"point", bson.D{{"$near", bson.A{0, 0}}}}}, nil, nil, 291},
 		{"and", bson.D{{"$and", bson.A{query, bson.D{{"active", true}}}}}, nil, []string{"near"}, 0},
+		{"singleOr", bson.D{{"$or", bson.A{query}}}, nil, []string{"closest", "near"}, 0},
 		{"or", bson.D{{"$or", bson.A{query, bson.D{{"active", true}}}}}, nil, nil, 2},
 		{"two", bson.D{{"$and", bson.A{query, legacy}}}, nil, nil, 2},
 		{"explicitIndex", query, name, []string{"closest", "near"}, 0},

@@ -5,7 +5,8 @@
 ## Upcoming FerretDB release
 
 - Support `$near` and `$nearSphere` in `find`, with distance bounds,
-  index eligibility checks, and execution-statistics explain.
+  index eligibility checks, and execution-statistics explain. A single-clause
+  `$or` can contain the proximity predicate.
 
 - Validate the shape and spherical coordinate range of a `$geoNear`
   origin after implicit field selection and before checking index

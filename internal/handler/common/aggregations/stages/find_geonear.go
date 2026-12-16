@@ -76,10 +76,12 @@ func extractGeoNearPredicate(filter *types.Document, topLevel bool, near **geoNe
 		switch field {
 		case "$and", "$or", "$nor":
 			if clauses, ok := value.(*types.Array); ok {
+				// A singleton OR is equivalent to its only clause.
+				allowNear := topLevel && (field == "$and" || field == "$or" && clauses.Len() == 1)
 				for i := 0; i < clauses.Len(); i++ {
 					clause, _ := clauses.Get(i)
 					if doc, ok := clause.(*types.Document); ok {
-						if err := extractGeoNearPredicate(doc, topLevel && field == "$and", near); err != nil {
+						if err := extractGeoNearPredicate(doc, allowNear, near); err != nil {
 							return err
 						}
 					}
