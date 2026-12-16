@@ -44,10 +44,14 @@ func parseSampleRate(value any) (float64, error) {
 // ValidateMatchFilter checks match operands that must be validated before
 // scanning documents, including in logical branches.
 func ValidateMatchFilter(filter *types.Document) error {
-	return validateMatchFilter(filter, false)
+	return new(matchValidation).validate(filter, false, false)
 }
 
-func validateMatchFilter(filter *types.Document, element bool) error {
+type matchValidation struct {
+	textSeen bool
+}
+
+func (v *matchValidation) validate(filter *types.Document, element, underNor bool) error {
 	for _, key := range filter.Keys() {
 		value := must.NotFail(filter.Get(key))
 		switch key {
@@ -62,12 +66,22 @@ func validateMatchFilter(filter *types.Document, element bool) error {
 			if branches, ok := value.(*types.Array); ok {
 				for i := range branches.Len() {
 					if branch, ok := must.NotFail(branches.Get(i)).(*types.Document); ok {
-						if err := validateMatchFilter(branch, element); err != nil {
+						if err := v.validate(branch, element, underNor || key == "$nor"); err != nil {
 							return err
 						}
 					}
 				}
 			}
+		case "$text":
+			switch {
+			case element:
+				return handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "$text is not allowed in $elemMatch")
+			case underNor:
+				return handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "$text is not allowed in $nor")
+			case v.textSeen:
+				return handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "Too many text expressions")
+			}
+			v.textSeen = true
 		default:
 			if strings.HasPrefix(key, "$") {
 				if element {
@@ -131,7 +145,7 @@ func validateMatchPredicate(name string, operand any) error {
 		}
 	case "$elemMatch":
 		if doc, ok := operand.(*types.Document); ok {
-			return validateMatchFilter(doc, true)
+			return new(matchValidation).validate(doc, true, false)
 		}
 	}
 	return nil

@@ -206,6 +206,9 @@ precedes the text key. Literal equality, `$eq`, and a single non-regex
 value in `$in` qualify, including predicates inside `$and`. Missing or
 range-only prefix predicates return `NoQueryExecutionPlans` (291).
 
+A match filter accepts at most one `$text` clause. A `$text` clause inside
+`$nor` or `$elemMatch` returns `BadValue` (2).
+
 In an indexed `$text` search, `-coffee-tea` excludes both terms, while
 `- coffee` searches for coffee. Adjacent quoted phrases can carry the same
 negation, as in `-"coffee tea"-"tea coffee"`.

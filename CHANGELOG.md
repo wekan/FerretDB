@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Reject match filters with multiple `$text` clauses or a `$text` clause
+  inside `$nor` or `$elemMatch` before scanning documents.
+
 - Persist legacy SAP HANA DocStore text-index definitions in a catalog
   keyed by collection identity. Text queries can use the stored keys,
   weights, language settings, version, and visibility.

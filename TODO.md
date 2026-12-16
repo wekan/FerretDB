@@ -272,7 +272,8 @@ newest push, and the platforms each test image publishes from its registry.
   against MongoDB. Verify recovery for older MySQL text indexes whose catalogs kept only generic
   keys. Extend text-index metadata to remaining backends and verify
   indexed-field traversal beyond the verified wildcard weight rules, remaining
-  query restrictions, including missing text indexes on backends that still
+  query restrictions beyond the verified logical-clause checks, including missing
+  text indexes on backends that still
   lack text-index metadata. Verify legacy SAP HANA DocStore text-index DDL
   and catalog lifecycle against a live server. Verify text-score propagation across additional aggregation
   stages and subpipelines beyond collection-backed union and lookup branches,

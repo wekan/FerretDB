@@ -1297,3 +1297,33 @@ func TestQueryTextMissingIndex(t *testing.T) {
 	require.NoError(t, err)
 	check(collection)
 }
+
+func TestQueryTextLogicalRestrictions(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"body", "text"}}})
+	require.NoError(t, err)
+	search := func(term string) bson.D {
+		return bson.D{{"$text", bson.D{{"$search", term}}}}
+	}
+	for _, test := range []struct {
+		name   string
+		filter bson.D
+	}{
+		{"duplicate", bson.D{{"$and", bson.A{search("coffee"), search("tea")}}}},
+		{"nor", bson.D{{"$nor", bson.A{search("coffee")}}}},
+		{"nestedNor", bson.D{{"$nor", bson.A{bson.D{{"$and", bson.A{search("coffee")}}}}}}},
+		{"elemMatch", bson.D{{"pieces", bson.D{{"$elemMatch", search("coffee")}}}}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var commandErr mongo.CommandError
+			_, err := collection.Find(ctx, test.filter)
+			require.ErrorAs(t, err, &commandErr)
+			require.EqualValues(t, 2, commandErr.Code, "%v", err)
+
+			_, err = collection.Aggregate(ctx, mongo.Pipeline{bson.D{{"$match", test.filter}}})
+			require.ErrorAs(t, err, &commandErr)
+			require.EqualValues(t, 2, commandErr.Code, "%v", err)
+		})
+	}
+}
