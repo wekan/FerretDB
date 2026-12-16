@@ -309,15 +309,12 @@ func BindGeoNearIndexes(ctx context.Context, pipeline []aggregations.Stage, coll
 				}
 			}
 		case *UnionWith:
-			if s.inline != nil {
-				s.vars = vars
-				if err := s.inline.bindGeoNearIndexes(ctx, list); err != nil {
-					return err
+			s.vars = vars
+			s.bindGeoNear = func(ctx context.Context) error {
+				if s.inline != nil {
+					return s.inline.bindGeoNearIndexes(ctx, list)
 				}
-				continue
-			}
-			if err := BindGeoNearIndexes(ctx, s.pipeline, s.Coll(), vars, list); err != nil {
-				return err
+				return BindGeoNearIndexes(ctx, s.pipeline, s.Coll(), vars, list)
 			}
 		}
 	}

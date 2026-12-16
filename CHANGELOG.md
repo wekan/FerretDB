@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Defer execution-time `$geoNear` index binding in `$unionWith` until the
+  branch starts. A downstream limit can skip a branch with no eligible index.
+
 - Report `$geoNear` origins outside the selected `2d` index bounds during
   execution with MongoDB error 16433.
 

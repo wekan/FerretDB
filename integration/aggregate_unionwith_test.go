@@ -19,6 +19,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
 
 	"github.com/FerretDB/FerretDB/integration/setup"
@@ -216,4 +217,41 @@ func TestAggregateUnionWithLazyBranch(t *testing.T) {
 	require.True(t, cursor.Next(ctx), cursor.Err())
 	require.False(t, cursor.Next(ctx))
 	require.ErrorContains(t, cursor.Err(), "divide by zero")
+}
+
+func TestAggregateUnionWithLazyGeoNearIndex(t *testing.T) {
+	t.Parallel()
+	ctx, local := setup.Setup(t)
+	foreign := local.Database().Collection(local.Name() + "_geo")
+	t.Cleanup(func() { _ = foreign.Drop(ctx) })
+	_, err := local.InsertOne(ctx, bson.D{{"source", "outer"}})
+	require.NoError(t, err)
+	point := bson.D{{"type", "Point"}, {"coordinates", bson.A{0, 0}}}
+	_, err = foreign.InsertOne(ctx, bson.D{{"location", point}})
+	require.NoError(t, err)
+	geo := bson.D{{"$geoNear", bson.D{{"near", point}, {"distanceField", "distance"}}}}
+	pipeline := bson.A{bson.D{{"$unionWith", bson.D{{"coll", foreign.Name()}, {"pipeline", bson.A{geo}}}}}}
+	limited, err := local.Aggregate(ctx, append(pipeline, bson.D{{"$limit", 1}}))
+	require.NoError(t, err)
+	var docs []bson.M
+	require.NoError(t, limited.All(ctx, &docs))
+	require.Len(t, docs, 1)
+	require.Equal(t, "outer", docs[0]["source"])
+
+	for _, mode := range []string{"executionStats", "allPlansExecution"} {
+		command := bson.D{
+			{"aggregate", local.Name()}, {"pipeline", append(pipeline, bson.D{{"$limit", 1}})}, {"cursor", bson.D{}},
+		}
+		request := bson.D{{"explain", command}, {"verbosity", mode}}
+		require.NoError(t, local.Database().RunCommand(ctx, request).Err(), "%s", mode)
+	}
+
+	cursor, err := local.Aggregate(ctx, pipeline, options.Aggregate().SetBatchSize(1))
+	require.NoError(t, err)
+	defer cursor.Close(ctx)
+	require.True(t, cursor.Next(ctx), cursor.Err())
+	require.False(t, cursor.Next(ctx))
+	var cmdErr mongo.CommandError
+	require.ErrorAs(t, cursor.Err(), &cmdErr)
+	require.EqualValues(t, 27, cmdErr.Code)
 }

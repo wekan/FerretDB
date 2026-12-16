@@ -54,8 +54,9 @@ type UnionWith struct {
 	inline   *foreignPipeline
 	vars     *types.Document
 
-	openSource func(context.Context) (types.DocumentsIterator, error)
-	bindBranch func(context.Context, []aggregations.StageExecutionStats) error
+	openSource  func(context.Context) (types.DocumentsIterator, error)
+	bindBranch  func(context.Context, []aggregations.StageExecutionStats) error
+	bindGeoNear func(context.Context) error
 }
 
 // newUnionWith creates a new $unionWith stage.
@@ -191,6 +192,11 @@ func (u *UnionWith) Process(ctx context.Context, iter types.DocumentsIterator, c
 // ProcessWithStats records execution measurements for the union subpipeline.
 func (u *UnionWith) ProcessWithStats(ctx context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser, stats *aggregations.StageExecutionStats) (types.DocumentsIterator, error) {
 	out := unionDocuments(ctx, iter, closer, stats, func(branch *iterator.MultiCloser) (types.DocumentsIterator, error) {
+		if u.bindGeoNear != nil {
+			if err := u.bindGeoNear(ctx); err != nil {
+				return nil, err
+			}
+		}
 		if u.inline != nil {
 			return u.inline.runUnion(ctx, branch, u.vars, stats)
 		}
