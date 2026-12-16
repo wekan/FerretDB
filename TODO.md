@@ -203,7 +203,7 @@ newest push, and the platforms each test image publishes from its registry.
   to remaining operators and expression entry points. JavaScript
   `$accumulator` callbacks and group-key evaluation honor operation cancellation.
 - **Session listing parity:** authorize cross-user `$listLocalSessions`
-  through role-based privileges. SQLite and native PostgreSQL support
+  through role-based privileges. SQLite, native PostgreSQL, and MySQL support
   persistent `$listSessions` for the authenticated caller. Extend storage
   to other backends and add
   cross-user listing through cluster privileges.

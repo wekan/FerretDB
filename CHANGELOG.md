@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Persist logical sessions for `$listSessions` on MySQL using the configured
+  backend connection.
+
 - Persist logical sessions for `$listSessions` on native PostgreSQL using
   the configured backend role.
 

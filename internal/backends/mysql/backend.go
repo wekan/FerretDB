@@ -55,6 +55,9 @@ func NewBackend(params *NewBackendParams) (backends.Backend, error) {
 	}), nil
 }
 
+// SessionCatalog returns the MySQL-backed session catalog.
+func (b *backend) SessionCatalog() backends.SessionCatalog { return b.r }
+
 // Close implements backends.Backend interface.
 func (b *backend) Close() {
 	b.r.Close()
