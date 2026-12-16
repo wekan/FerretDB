@@ -161,7 +161,7 @@ func newGeoNear(stage *types.Document) (aggregations.Stage, error) {
 		return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrorCode(5860401),
 			"$geoNear near must be an array or an object", "$geoNear (stage)")
 	}
-	g.near, g.geoJSON, err = parseGeoPoint(value)
+	g.near, g.geoJSON, err = parseGeoPoint(value, false)
 	if err != nil {
 		return nil, err
 	}
@@ -176,7 +176,7 @@ func geoNearPath(name string) (types.Path, error) {
 	return path, nil
 }
 
-func parseGeoPoint(value any) (point geoPoint, geoJSON bool, err error) {
+func parseGeoPoint(value any, stored bool) (point geoPoint, geoJSON bool, err error) {
 	var coordinates *types.Array
 	switch value := value.(type) {
 	case *types.Array:
@@ -185,8 +185,8 @@ func parseGeoPoint(value any) (point geoPoint, geoJSON bool, err error) {
 		raw, _ := value.Get("type")
 		kind, isGeoJSON := raw.(string)
 		if !isGeoJSON {
-			if value.Len() == 2 {
-				coordinates = types.MakeArray(2)
+			if value.Len() >= 2 {
+				coordinates = types.MakeArray(value.Len())
 				coordinates.Append(value.Values()...)
 			}
 			break
@@ -199,11 +199,15 @@ func parseGeoPoint(value any) (point geoPoint, geoJSON bool, err error) {
 		geoJSON = true
 	}
 
-	if coordinates == nil || coordinates.Len() < 2 || (!geoJSON && coordinates.Len() != 2) {
+	if coordinates == nil || coordinates.Len() < 2 || (!geoJSON && !stored && coordinates.Len() != 2) {
 		return point, false, geoNearError("Location must contain a coordinate pair")
 	}
 	// GeoJSON permits altitude. A proximity query uses just longitude and latitude.
-	for i := 0; i < coordinates.Len(); i++ {
+	count := coordinates.Len()
+	if stored && !geoJSON {
+		count = 2
+	}
+	for i := 0; i < count; i++ {
 		value, _ := coordinates.Get(i)
 		number, ok := common.GeoNumber(value)
 		if !ok || math.IsNaN(number) || math.IsInf(number, 0) {
@@ -597,7 +601,7 @@ func (g *geoNear) nearest(value any, best *geoNearResult) error {
 		}
 	}
 
-	point, _, err := parseGeoPoint(value)
+	point, _, err := parseGeoPoint(value, true)
 	if err != nil {
 		return err
 	}

@@ -1223,3 +1223,57 @@ func TestAggregateGeoNearDecimalIndexKeys(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateGeoNearStoredLegacyExtras(t *testing.T) {
+	t.Parallel()
+	ctx, local := setup.Setup(t)
+	for _, indexType := range []string{"2d", "2dsphere"} {
+		t.Run(indexType, func(t *testing.T) {
+			collection := local.Database().Collection(local.Name() + "_" + indexType)
+			t.Cleanup(func() { _ = collection.Drop(ctx) })
+			points := []any{
+				bson.A{float64(1), float64(0), float64(300)},
+				bson.A{float64(2), float64(0), "tag"},
+				bson.D{{"x", float64(3)}, {"y", float64(0)}, {"tag", "legacy"}},
+			}
+			_, err := collection.InsertOne(ctx, bson.D{{"_id", 1}, {"location", points[0]}})
+			require.NoError(t, err)
+			_, err = collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"location", indexType}}})
+			require.NoError(t, err)
+			for i, point := range points[1:] {
+				_, err := collection.InsertOne(ctx, bson.D{{"_id", i + 2}, {"location", point}})
+				require.NoError(t, err, "point %v", point)
+			}
+			spec := bson.D{{"near", bson.A{0, 0}}, {"distanceField", "distance"}, {"includeLocs", "point"}, {"spherical", indexType == "2dsphere"}}
+			cursor, err := collection.Aggregate(ctx, bson.A{bson.D{{"$geoNear", spec}}})
+			require.NoError(t, err)
+			var rows []struct {
+				ID       int `bson:"_id"`
+				Distance float64
+				Point    bson.RawValue
+			}
+			require.NoError(t, cursor.All(ctx, &rows))
+			require.Len(t, rows, 3)
+			unit := 1.0
+			if indexType == "2dsphere" {
+				unit = math.Pi / 180
+			}
+			for i, row := range rows {
+				require.Equal(t, i+1, row.ID)
+				require.InDelta(t, float64(i+1)*unit, row.Distance, 1e-8)
+				typeCode, data, err := bson.MarshalValue(points[i])
+				require.NoError(t, err)
+				require.Equal(t, typeCode, row.Point.Type)
+				require.Equal(t, data, row.Point.Value)
+			}
+			shape, radius := "$center", 4.0
+			if indexType == "2dsphere" {
+				shape, radius = "$centerSphere", 4*math.Pi/180
+			}
+			filter := bson.D{{"location", bson.D{{"$geoWithin", bson.D{{shape, bson.A{bson.A{0, 0}, radius}}}}}}}
+			count, err := collection.CountDocuments(ctx, filter)
+			require.NoError(t, err)
+			require.EqualValues(t, 3, count)
+		})
+	}
+}

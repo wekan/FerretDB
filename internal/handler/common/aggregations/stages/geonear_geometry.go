@@ -108,7 +108,7 @@ func geoGeometryPosition(value any) (geoPoint, error) {
 	if _, ok := value.(*types.Array); !ok {
 		return geoPoint{}, geoNearError("GeoJSON positions must be coordinate arrays")
 	}
-	point, _, err := parseGeoPoint(must.NotFail(types.NewDocument("type", "Point", "coordinates", value)))
+	point, _, err := parseGeoPoint(must.NotFail(types.NewDocument("type", "Point", "coordinates", value)), true)
 	if err != nil {
 		return geoPoint{}, err
 	}

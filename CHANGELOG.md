@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Accept trailing values in stored legacy geospatial points while using only
+  the first two coordinates for indexing and spatial queries.
+
 - Accept finite Decimal128 coordinates in stored `2d` and `2dsphere` point
   keys during index creation, writes, and `$geoNear` reads.
 

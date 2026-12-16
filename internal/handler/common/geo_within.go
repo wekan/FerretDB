@@ -408,8 +408,9 @@ func geoWithinPoint(value any) (float64, float64, bool) {
 	return geoPosition(value, false)
 }
 
-// GeoJSON positions can include extra ordinates, which do not affect
-// longitude-latitude matching. Legacy coordinate pairs must have two values.
+// GeoJSON positions and stored legacy points can include extra ordinates,
+// which do not affect longitude-latitude matching. Legacy query origins
+// must have two values.
 func geoPosition(value any, allowExtra bool) (float64, float64, bool) {
 	var a, b any
 	switch v := value.(type) {
@@ -448,7 +449,7 @@ func (region geoWithinRegion) containsGeometry(value any) bool {
 			return region.containsGeoJSON(doc, kind)
 		}
 	}
-	x, y, ok := geoWithinPoint(value)
+	x, y, ok := geoPosition(value, true)
 	return ok && region.test(x, y)
 }
 

@@ -185,13 +185,13 @@ func VisitPlanarPoints(value any, bounds backends.Plane2DOptions, visit func(flo
 			}
 			return nil
 		}
-		if value.Len() == 2 {
+		if value.Len() >= 2 {
 			pair = []any{must.NotFail(value.Get(0)), must.NotFail(value.Get(1))}
 		}
 	case *types.Document:
 		kind, _ := value.Get("type")
-		if _, geoJSON := kind.(string); !geoJSON && value.Len() == 2 {
-			pair = value.Values()
+		if _, geoJSON := kind.(string); !geoJSON && value.Len() >= 2 {
+			pair = value.Values()[:2]
 		}
 	}
 	if len(pair) != 2 {
