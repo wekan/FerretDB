@@ -477,7 +477,7 @@ current document.
 
 [MongoDB `$documents` reference](https://www.mongodb.com/docs/manual/reference/operator/aggregation/documents/)
 
-## Write results to a new collection with $out
+## Write results to a collection with $out
 
 Use `$out` as the final stage to write the pipeline results to a new
 regular collection.
@@ -492,8 +492,14 @@ db.orders.aggregate([
 Use `{ db: "reporting", coll: "shippedOrders" }` as the stage argument
 to specify a destination database. FerretDB creates the destination even
 when no documents match. It publishes the collection after all writes
-succeed and returns an empty cursor. Existing destinations and time-series
-destinations are pending.
+succeed and returns an empty cursor.
+
+On SQLite, `$out` can also atomically replace an existing regular collection.
+FerretDB preserves secondary indexes and change-stream image settings. Index
+validation failures leave the original collection in place. Replacement also
+fails if the destination's identity, options, or indexes changed during the
+operation. Existing destinations on other backends and time-series destinations
+are pending.
 
 ## Explain a $merge target
 

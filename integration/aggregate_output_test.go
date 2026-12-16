@@ -70,3 +70,46 @@ func TestAggregateOut(t *testing.T) {
 	require.NoError(t, err)
 	require.ElementsMatch(t, []string{source.Name(), "output", "empty"}, names)
 }
+
+func TestAggregateOutReplace(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires checked collection replacement")
+	}
+	ctx, source := setup.Setup(t)
+	db := source.Database()
+	target := db.Collection("replacement")
+	_, err := source.InsertMany(ctx, []any{bson.D{{"_id", 1}}, bson.D{{"_id", 2}}})
+	require.NoError(t, err)
+	_, err = target.InsertOne(ctx, bson.D{{"_id", 9}, {"value", 9}})
+	require.NoError(t, err)
+	_, err = target.Indexes().CreateOne(ctx, mongo.IndexModel{
+		Keys:    bson.D{{"value", 1}},
+		Options: options.Index().SetName("unique_value").SetUnique(true),
+	})
+	require.NoError(t, err)
+
+	// A secondary index failure must leave the old target and its index intact.
+	_, err = source.Aggregate(ctx, mongo.Pipeline{
+		{{"$set", bson.D{{"value", 1}}}}, {{"$out", target.Name()}},
+	})
+	var commandErr mongo.CommandError
+	require.ErrorAs(t, err, &commandErr)
+	require.EqualValues(t, 11000, commandErr.Code)
+	require.NoError(t, target.FindOne(ctx, bson.D{{"_id", 9}}).Err())
+	names, err := db.ListCollectionNames(ctx, bson.D{})
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{source.Name(), target.Name()}, names)
+
+	cursor, err := source.Aggregate(ctx, mongo.Pipeline{
+		{{"$set", bson.D{{"value", "$_id"}}}}, {{"$out", target.Name()}},
+	})
+	require.NoError(t, err)
+	require.NoError(t, cursor.Close(ctx))
+	count, err := target.CountDocuments(ctx, bson.D{})
+	require.NoError(t, err)
+	require.EqualValues(t, 2, count)
+	require.ErrorIs(t, target.FindOne(ctx, bson.D{{"_id", 9}}).Err(), mongo.ErrNoDocuments)
+	_, err = target.InsertOne(ctx, bson.D{{"_id", 3}, {"value", 2}})
+	require.True(t, mongo.IsDuplicateKeyError(err), "%v", err)
+}

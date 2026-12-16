@@ -1435,7 +1435,7 @@ func TestCollectionListDropStress(t *testing.T) {
 				_, err = r.CollectionList(ctx, name)
 				require.NoError(t, err, "CollectionList(%s)", name)
 
-				_, err = r.CollectionRename(ctx, name, "absent", "renamed", false)
+				_, err = r.CollectionRename(ctx, name, &backends.RenameCollectionParams{OldName: "absent", NewName: "renamed"})
 				require.NoError(t, err, "CollectionRename(%s)", name)
 			}
 
@@ -1607,4 +1607,40 @@ func TestWildcardTextIndexUpgrade(t *testing.T) {
 	require.NoError(t, db.QueryRowContext(ctx, "SELECT sql FROM sqlite_schema WHERE name = ?", c.TableName+"_"+index.Name).Scan(&ddl))
 	require.NotContains(t, ddl, "$**")
 	require.Contains(t, ddl, "(NULL)")
+}
+
+func TestCollectionRenameRejectsChangedTargetIndexes(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Ctx(t)
+	sp, err := state.NewProvider("")
+	require.NoError(t, err)
+	r, err := NewRegistry(testutil.TestSQLiteURI(t, ""), 100, testutil.Logger(t), sp)
+	require.NoError(t, err)
+	t.Cleanup(r.Close)
+
+	const db, source, target = "db", "source", "target"
+	for _, name := range []string{source, target} {
+		_, err := r.CollectionCreate(ctx, &CollectionCreateParams{DBName: db, Name: name})
+		require.NoError(t, err)
+	}
+	before := mustCollectionGet(t, ctx, r, db, target)
+	indexes, err := before.Settings.BackendIndexes()
+	require.NoError(t, err)
+	expected := &backends.RenameTargetSnapshot{
+		Collection: backends.CollectionInfo{UUID: before.Settings.UUID},
+		Indexes:    indexes,
+	}
+	require.NoError(t, r.IndexesCreate(ctx, db, target, []IndexInfo{{
+		Name: "value_1", Key: []IndexKeyPair{{Field: "value"}},
+	}}))
+
+	renamed, err := r.CollectionRename(ctx, db, &backends.RenameCollectionParams{
+		OldName: source, NewName: target, DropTarget: true, ExpectedTarget: expected,
+	})
+	require.ErrorIs(t, err, backends.ErrRenameTargetChanged)
+	require.False(t, renamed)
+	require.NotNil(t, mustCollectionGet(t, ctx, r, db, source))
+	current := mustCollectionGet(t, ctx, r, db, target)
+	require.Equal(t, expected.Collection.UUID, current.Settings.UUID)
+	require.Len(t, current.Settings.Indexes, len(indexes)+1)
 }

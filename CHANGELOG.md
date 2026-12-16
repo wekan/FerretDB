@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Replace existing regular SQLite collections atomically with `$out`,
+  preserving secondary indexes and change-stream image settings. Abort if
+  the destination metadata changed or the result violates a unique index.
+
 - Run terminal `$out` pipelines into new regular collections. Publish the
   destination only after all documents have been written successfully.
 

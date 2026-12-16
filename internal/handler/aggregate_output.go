@@ -18,10 +18,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/bson"
+	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
@@ -29,8 +31,9 @@ import (
 )
 
 type aggregateOutput struct {
-	db   backends.Database
-	name string
+	db       backends.Database
+	name     string
+	expected *backends.RenameTargetSnapshot
 }
 
 // prepareAggregateOutput resolves a validated $out destination.
@@ -53,20 +56,34 @@ func (h *Handler) prepareAggregateOutput(ctx context.Context, dbName string, spe
 	if err != nil {
 		return nil, err
 	}
-	if _, err := db.Collection(name); err != nil {
-		if backends.ErrorCodeIs(err, backends.ErrorCodeCollectionNameIsInvalid) {
-			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidNamespace, "Invalid $out target collection")
-		}
+	coll, err := db.Collection(name)
+	if backends.ErrorCodeIs(err, backends.ErrorCodeCollectionNameIsInvalid) {
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidNamespace, "Invalid $out target collection")
+	}
+	if err != nil {
 		return nil, err
 	}
 	list, err := db.ListCollections(ctx, &backends.ListCollectionsParams{Name: name})
 	if err != nil {
 		return nil, err
 	}
-	if len(list.Collections) != 0 {
-		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrNotImplemented, "$out replacement of an existing collection is not implemented yet")
+	output := &aggregateOutput{db: db, name: name}
+	if len(list.Collections) == 0 {
+		return output, nil
 	}
-	return &aggregateOutput{db: db, name: name}, nil
+	info := list.Collections[0]
+	if info.Capped() {
+		return nil, handlererrors.NewCommandErrorMsg(17152, "$out cannot write to a capped collection")
+	}
+	if info.TimeSeries != nil {
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrNotImplemented, "$out to a time-series collection is not implemented yet")
+	}
+	indexes, err := coll.ListIndexes(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	output.expected = &backends.RenameTargetSnapshot{Collection: info, Indexes: indexes.Indexes}
+	return output, nil
 }
 
 // writeAggregateOutput stages the documents before making the destination visible.
@@ -77,7 +94,11 @@ func (h *Handler) writeAggregateOutput(ctx context.Context, output *aggregateOut
 	if err != nil {
 		return err
 	}
-	if err := output.db.CreateCollection(ctx, &backends.CreateCollectionParams{Name: temp}); err != nil {
+	create := &backends.CreateCollectionParams{Name: temp}
+	if output.expected != nil {
+		create.ChangeStreamImages = output.expected.Collection.ChangeStreamImages
+	}
+	if err := output.db.CreateCollection(ctx, create); err != nil {
 		return err
 	}
 	published := false
@@ -134,9 +155,28 @@ func (h *Handler) writeAggregateOutput(ctx context.Context, output *aggregateOut
 	}
 	iter.Close()
 
-	if err := output.db.RenameCollection(ctx, &backends.RenameCollectionParams{OldName: temp, NewName: output.name}); err != nil {
-		if backends.ErrorCodeIs(err, backends.ErrorCodeCollectionAlreadyExists) {
-			return handlererrors.NewCommandErrorMsg(handlererrors.ErrNamespaceExists, "$out target was created while the pipeline ran")
+	if output.expected != nil {
+		indexes := slices.DeleteFunc(slices.Clone(output.expected.Indexes), func(index backends.IndexInfo) bool {
+			return index.Name == "_id_"
+		})
+		if len(indexes) != 0 {
+			if err := common.ValidateIndexDocuments(ctx, coll, indexes); err != nil {
+				return err
+			}
+			if _, err := coll.CreateIndexes(ctx, &backends.CreateIndexesParams{Indexes: indexes}); err != nil {
+				return err
+			}
+		}
+	}
+	rename := &backends.RenameCollectionParams{
+		OldName: temp, NewName: output.name, DropTarget: output.expected != nil, ExpectedTarget: output.expected,
+	}
+	if err := output.db.RenameCollection(ctx, rename); err != nil {
+		switch {
+		case errors.Is(err, backends.ErrRenameDropTargetUnsupported):
+			return handlererrors.NewCommandErrorMsg(handlererrors.ErrNotImplemented, "$out replacement is not supported by this backend")
+		case errors.Is(err, backends.ErrRenameTargetChanged), backends.ErrorCodeIs(err, backends.ErrorCodeCollectionAlreadyExists):
+			return handlererrors.NewCommandErrorMsg(handlererrors.ErrNamespaceExists, "$out target changed while the pipeline ran")
 		}
 		return err
 	}

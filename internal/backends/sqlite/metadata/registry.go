@@ -24,6 +24,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
@@ -1001,7 +1002,8 @@ func dropCollectionInTransaction(ctx context.Context, tx *fsql.Tx, dbName string
 //
 // Returned boolean value indicates whether the collection was renamed.
 // If database or collection did not exist, (false, nil) is returned.
-func (r *Registry) CollectionRename(ctx context.Context, dbName, oldCollectionName, newCollectionName string, dropTarget bool) (bool, error) {
+func (r *Registry) CollectionRename(ctx context.Context, dbName string, params *backends.RenameCollectionParams) (bool, error) {
+	oldCollectionName, newCollectionName := params.OldName, params.NewName
 	// As CollectionList: the connection is taken while holding the lock.
 	r.rw.Lock()
 	defer r.rw.Unlock()
@@ -1046,7 +1048,7 @@ func (r *Registry) CollectionRename(ctx context.Context, dbName, oldCollectionNa
 	}
 	var catalog *Collection
 	if target != nil {
-		if !dropTarget {
+		if !params.DropTarget {
 			return false, backends.NewError(backends.ErrorCodeCollectionAlreadyExists, nil)
 		}
 		if target.TimeSeries() {
@@ -1063,6 +1065,29 @@ func (r *Registry) CollectionRename(ctx context.Context, dbName, oldCollectionNa
 	if err := db.InTransaction(ctx, func(tx *fsql.Tx) error {
 		if err := readIndexSettings(ctx, tx, c); err != nil {
 			return err
+		}
+		if expected := params.ExpectedTarget; expected != nil {
+			if target == nil {
+				return backends.ErrRenameTargetChanged
+			}
+			if err := readIndexSettings(ctx, tx, target); err != nil {
+				if errors.Is(err, sql.ErrNoRows) {
+					return backends.ErrRenameTargetChanged
+				}
+				return err
+			}
+			settings := target.Settings
+			indexes, err := settings.BackendIndexes()
+			if err != nil {
+				return err
+			}
+			if settings.UUID != expected.Collection.UUID ||
+				settings.CappedSize != expected.Collection.CappedSize ||
+				settings.CappedDocuments != expected.Collection.CappedDocuments ||
+				!reflect.DeepEqual(settings.ChangeStreamImages, expected.Collection.ChangeStreamImages) ||
+				!reflect.DeepEqual(indexes, expected.Indexes) {
+				return backends.ErrRenameTargetChanged
+			}
 		}
 		change := backends.CollectionChange{Operation: "rename", Name: oldCollectionName, UUID: c.Settings.UUID, Target: newCollectionName}
 		if target != nil {
@@ -1190,6 +1215,10 @@ func (r *Registry) indexesCreate(ctx context.Context, dbName, collectionName str
 				return err
 			}
 			if _, err := tx.ExecContext(ctx, indexCreateSQL(c.TableName, index)); err != nil {
+				if pool.IsUniqueConstraint(err) {
+					return handlererrors.NewCommandErrorMsg(handlererrors.ErrDuplicateKeyInsert,
+						fmt.Sprintf("E11000 duplicate key error while building index %s", index.Name))
+				}
 				return pool.MapIndexKeyError(err)
 			}
 			if index.Sparse && index.Unique {

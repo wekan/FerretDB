@@ -174,9 +174,12 @@ func (db *database) DropCollection(ctx context.Context, params *backends.DropCol
 // SupportsRenameDropTarget marks SQLite rename as capable of replacing its target atomically.
 func (db *database) SupportsRenameDropTarget() bool { return true }
 
+// SupportsCheckedRename reports that SQLite validates the target inside the rename transaction.
+func (db *database) SupportsCheckedRename() bool { return true }
+
 // RenameCollection implements backends.Database interface.
 func (db *database) RenameCollection(ctx context.Context, params *backends.RenameCollectionParams) error {
-	renamed, err := db.r.CollectionRename(ctx, db.name, params.OldName, params.NewName, params.DropTarget)
+	renamed, err := db.r.CollectionRename(ctx, db.name, params)
 	if err != nil {
 		return err
 	}

@@ -18,7 +18,22 @@ import (
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/handler/sjson"
 	"github.com/FerretDB/FerretDB/internal/util/lazyerrors"
+	"sort"
 )
+
+// BackendIndexes converts and sorts the collection indexes for callers.
+func (s Settings) BackendIndexes() ([]backends.IndexInfo, error) {
+	indexes := make([]backends.IndexInfo, len(s.Indexes))
+	for i, index := range s.Indexes {
+		info, err := index.BackendInfo()
+		if err != nil {
+			return nil, err
+		}
+		indexes[i] = info
+	}
+	sort.Slice(indexes, func(i, j int) bool { return indexes[i].Name < indexes[j].Name })
+	return indexes, nil
+}
 
 // BackendInfo returns the public index metadata.
 func (index IndexInfo) BackendInfo() (backends.IndexInfo, error) {

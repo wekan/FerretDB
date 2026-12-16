@@ -20,7 +20,6 @@ import (
 	"fmt"
 	"os"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
@@ -906,23 +905,11 @@ func (c *collection) ListIndexes(ctx context.Context, params *backends.ListIndex
 		)
 	}
 
-	res := backends.ListIndexesResult{
-		TextIndexMetadata: true,
-		Indexes:           make([]backends.IndexInfo, len(coll.Settings.Indexes)),
+	indexes, err := coll.Settings.BackendIndexes()
+	if err != nil {
+		return nil, err
 	}
-
-	for i, index := range coll.Settings.Indexes {
-		res.Indexes[i], err = index.BackendInfo()
-		if err != nil {
-			return nil, err
-		}
-	}
-
-	sort.Slice(res.Indexes, func(i, j int) bool {
-		return res.Indexes[i].Name < res.Indexes[j].Name
-	})
-
-	return &res, nil
+	return &backends.ListIndexesResult{TextIndexMetadata: true, Indexes: indexes}, nil
 }
 
 // CreateIndexes implements backends.Collection interface.
