@@ -121,7 +121,15 @@ func hashedPrefixCondition(field string, values []any) (string, []any) {
 			path += `."$s"."p"` + strings.TrimPrefix(jsonPath(part), "$")
 		}
 		typeExpr := "JSON_UNQUOTE(JSON_EXTRACT(" + metadata.DefaultColumn + ", ?))"
-		clauses = append(clauses, typeExpr+backends.HashedNumericTypeCondition(decimal))
+		condition := typeExpr + backends.HashedNumericTypeCondition(decimal)
+		if !decimal {
+			// Decimal128 is stored as a quoted, lowercase 32-digit hex string.
+			// Bound the type fallback so the ordinary numeric alternatives can
+			// still seek through both parts of a compound hashed index.
+			const bounds = ` BETWEEN '"00000000000000000000000000000000"' AND '"ffffffffffffffffffffffffffffffff"' AND `
+			condition = "(" + col + bounds + condition + ")"
+		}
+		clauses = append(clauses, condition)
 		args = append(args, path+`."t"`)
 	}
 	if len(clauses) == 0 {

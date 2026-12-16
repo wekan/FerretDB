@@ -30,6 +30,13 @@ import (
 	"github.com/FerretDB/FerretDB/internal/util/fsql"
 )
 
+// The versioned column name distinguishes membership-only catalogs.
+const sparseDigestPrefix = "_ferretdb_sparse_v2_"
+
+func (i IndexInfo) sparseDigest() bool {
+	return i.Unique && i.Sparse && strings.HasPrefix(i.SparseColumn, sparseDigestPrefix)
+}
+
 // A dotted key can traverse arrays. Test only its root in SQL and let
 // BSON traversal decide exact membership, including explicit nulls.
 func createSparseIndex(ctx context.Context, db *fsql.DB, schema, table string, index *IndexInfo) error {
@@ -56,9 +63,19 @@ func createSparseIndex(ctx context.Context, db *fsql.DB, schema, table string, i
 		terms = append(terms, fmt.Sprintf("JSON_CONTAINS_PATH(%s, 'one', %s)", DefaultColumn, strings.Join(paths, ", ")))
 	}
 	digest := sha256.Sum256([]byte(index.Index))
-	index.SparseColumn = fmt.Sprintf("_ferretdb_sparse_%x", digest[:16])
+	prefix := "_ferretdb_sparse_"
+	if index.Unique {
+		prefix = sparseDigestPrefix
+	}
+	index.SparseColumn = fmt.Sprintf("%s%x", prefix, digest[:16])
 	col := QuoteIdent(index.SparseColumn)
-	q := fmt.Sprintf("ALTER TABLE %s.%s ADD COLUMN %s TINYINT GENERATED ALWAYS AS (%s) VIRTUAL, ADD INDEX %s (%s)", QuoteIdent(schema), QuoteIdent(table), col, strings.Join(terms, " OR "), QuoteIdent(index.Index), col)
+	q := fmt.Sprintf("ALTER TABLE %s.%s ADD COLUMN %s TINYINT GENERATED ALWAYS AS (%s) VIRTUAL", QuoteIdent(schema), QuoteIdent(table), col, strings.Join(terms, " OR "))
+	if index.sparseDigest() {
+		hash := QuoteIdent(index.HashedColumn())
+		q += ", ADD COLUMN " + hash + " BINARY(32) NULL"
+		col += ", " + hash
+	}
+	q += ", ADD INDEX " + QuoteIdent(index.Index) + " (" + col + ")"
 	_, err := db.ExecContext(ctx, q)
 	return err
 }
@@ -68,6 +85,9 @@ func dropSparseIndex(ctx context.Context, db *fsql.DB, schema, table string, ind
 		return nil
 	}
 	q := fmt.Sprintf("ALTER TABLE %s.%s DROP INDEX %s, DROP COLUMN %s", QuoteIdent(schema), QuoteIdent(table), QuoteIdent(index.Index), QuoteIdent(index.SparseColumn))
+	if index.sparseDigest() {
+		q += ", DROP COLUMN " + QuoteIdent(index.HashedColumn())
+	}
 	_, err := db.ExecContext(ctx, q)
 	return err
 }
@@ -101,6 +121,11 @@ func (r *Registry) ensureSparseIndexes(ctx context.Context, db *fsql.DB, schema 
 			}
 			for i, existing := range current.Indexes {
 				if existing.Name == old.Name && existing.Index == old.Index && existing.Sparse && existing.SparseColumn == "" && slices.Equal(existing.Key, old.Key) {
+					if idx.sparseDigest() {
+						if err := backfillHashedIndexes(ctx, tx, schema, c.TableName, []IndexInfo{idx}); err != nil {
+							return err
+						}
+					}
 					current.Indexes[i].Index = idx.Index
 					current.Indexes[i].SparseColumn = idx.SparseColumn
 					published = true

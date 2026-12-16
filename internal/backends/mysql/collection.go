@@ -413,7 +413,7 @@ func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllPa
 		if err := metadata.ValidateUniqueSparseKeys(ctx, tx, c.dbName, meta.TableName, current.Indexes, params.Docs, nil); err != nil {
 			return err
 		}
-		hashed := current.HashedIndexes()
+		hashed := current.WriteHashIndexes()
 
 		const batchSize = 100
 
@@ -488,7 +488,7 @@ func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllPa
 				return err
 			}
 		}
-		hashed := current.HashedIndexes()
+		hashed := current.WriteHashIndexes()
 		assignments := []string{metadata.DefaultColumn + " = ?"}
 		for _, index := range hashed {
 			assignments = append(assignments, metadata.QuoteIdent(index.HashedColumn())+" = ?")

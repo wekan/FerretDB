@@ -183,7 +183,16 @@ func checkUniqueSparseIndex(ctx context.Context, tx *fsql.Tx, schema, table stri
 	if index.SparseColumn != "" {
 		query += " FORCE INDEX (" + QuoteIdent(index.Index) + ") WHERE " + QuoteIdent(index.SparseColumn) + " = 1"
 	}
-	rows, err := tx.QueryContext(ctx, query+" LOCK IN SHARE MODE")
+	var args []any
+	// Keep full scans for index construction and oversized batches.
+	if index.sparseDigest() && len(known) > 0 && len(known) <= 1024 {
+		col := QuoteIdent(index.HashedColumn())
+		query += " AND (" + col + " IS NULL OR " + col + " IN (" + strings.Repeat("?,", len(known)-1) + "?))"
+		for hash := range known {
+			args = append(args, hash[:])
+		}
+	}
+	rows, err := tx.QueryContext(ctx, query+" LOCK IN SHARE MODE", args...)
 	if err != nil {
 		return err
 	}

@@ -26,6 +26,7 @@ import (
 	"github.com/go-sql-driver/mysql"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/backends/indexbounds"
 	"github.com/FerretDB/FerretDB/internal/bson"
 	"github.com/FerretDB/FerretDB/internal/handler/sjson"
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -58,10 +59,39 @@ func (c *Collection) HashedIndexes() []IndexInfo {
 	return indexes
 }
 
+// WriteHashIndexes includes sparse fingerprints without exposing them
+// to the query planner as MongoDB hashed indexes.
+func (c *Collection) WriteHashIndexes() []IndexInfo {
+	indexes := c.HashedIndexes()
+	for _, idx := range c.Indexes {
+		if idx.sparseDigest() {
+			indexes = append(indexes, idx)
+		}
+	}
+	return indexes
+}
+
 // HashIndexKeys validates each indexed path and computes the stored keys.
 func HashIndexKeys(doc *types.Document, indexes []IndexInfo) ([]any, error) {
 	values := make([]any, 0, len(indexes))
 	for _, index := range indexes {
+		if index.sparseDigest() {
+			paths := make([][]string, len(index.Key))
+			for i, k := range index.Key {
+				paths[i] = strings.Split(k.Field, ".")
+			}
+			keys, err := indexbounds.SparseFingerprints(doc, paths)
+			if err != nil {
+				return nil, err
+			}
+			// NULL keeps documents with multiple keys in every candidate scan.
+			var digest any
+			if len(keys) == 1 {
+				digest = keys[0].Hash[:]
+			}
+			values = append(values, digest)
+			continue
+		}
 		var hashed any
 		for _, key := range index.Key {
 			value, err := backends.HashedIndexPathValue(doc, strings.Split(key.Field, "."))

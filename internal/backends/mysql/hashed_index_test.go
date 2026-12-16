@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.mongodb.org/mongo-driver/bson/primitive"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/backends/mysql/metadata"
@@ -93,7 +94,9 @@ func TestMySQLHashedIndexKeys(t *testing.T) {
 	numericTenant := doc("numeric-tenant", int32(777))
 	const large = int64(9223372036854774784)
 	numericTenant.Set("tenant", float64(large))
-	docs = append(docs, numericTenant)
+	decimalTenant := doc("decimal-tenant", int32(778))
+	decimalTenant.Set("tenant", must.NotFail(primitive.ParseDecimal128("-42.000")))
+	docs = append(docs, numericTenant, decimalTenant)
 	date := time.UnixMilli(-1234).UTC()
 	stamp := types.Timestamp(1<<63 + 7)
 	bin := types.Binary{Subtype: 0x80, B: []byte{1, 2, 3}}
@@ -142,6 +145,13 @@ func TestMySQLHashedIndexKeys(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "numeric-tenant", must.NotFail(numericDoc.Get("_id")))
 
+	decimalFilter := must.NotFail(types.NewDocument("tenant", int32(-42), "value", int32(778)))
+	decimal, err := c.Query(ctx, &backends.QueryParams{Filter: decimalFilter})
+	require.NoError(t, err)
+	_, decimalDoc, err := decimal.Iter.Next()
+	decimal.Iter.Close()
+	require.NoError(t, err)
+	require.Equal(t, "decimal-tenant", must.NotFail(decimalDoc.Get("_id")))
 	for i, tenant := range typedTenants {
 		filter := must.NotFail(types.NewDocument("tenant", tenant, "value", int32(888+i)))
 		explain(filter, metadata.SafeColumnName("tenant"))
@@ -260,10 +270,13 @@ func TestMySQLSparseMembership(t *testing.T) {
 			db, err := r.DatabaseGetExisting(ctx, dbName)
 			require.NoError(t, err)
 			q := fmt.Sprintf("SELECT COUNT(*) FROM %s.%s FORCE INDEX (%s) WHERE %s = 1", metadata.QuoteIdent(dbName), metadata.QuoteIdent(meta.TableName), metadata.QuoteIdent(sparse.Index), metadata.QuoteIdent(sparse.SparseColumn))
+			digest := metadata.QuoteIdent(sparse.HashedColumn())
 			check := func(want int) {
 				t.Helper()
 				var n int
 				require.NoError(t, db.QueryRowContext(ctx, q).Scan(&n))
+				require.Equal(t, want, n)
+				require.NoError(t, db.QueryRowContext(ctx, q+" AND "+digest+" IS NOT NULL").Scan(&n))
 				require.Equal(t, want, n)
 			}
 			check(1)
@@ -277,10 +290,21 @@ func TestMySQLSparseMembership(t *testing.T) {
 			_, err = c.UpdateAll(ctx, &backends.UpdateAllParams{Docs: []*types.Document{present}})
 			require.NoError(t, err)
 			check(1)
+			array := must.NotFail(types.NewDocument("_id", "array", field, must.NotFail(types.NewArray(int32(6), int32(7)))))
+			_, err = c.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{array}})
+			require.NoError(t, err)
+			var multi int
+			require.NoError(t, db.QueryRowContext(ctx, q+" AND "+digest+" IS NULL").Scan(&multi))
+			require.Equal(t, 1, multi)
+			for _, value := range []int64{42, 7} {
+				duplicate := must.NotFail(types.NewDocument("_id", "duplicate", field, value))
+				_, err = c.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{duplicate}})
+				require.True(t, backends.ErrorCodeIs(err, backends.ErrorCodeInsertDuplicateID), "%v", err)
+			}
 			_, err = c.DropIndexes(ctx, &backends.DropIndexesParams{Indexes: []string{sparse.Name}})
 			require.NoError(t, err)
 			var count int
-			require.NoError(t, db.QueryRowContext(ctx, "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=? AND table_name=? AND column_name=?", dbName, meta.TableName, sparse.SparseColumn).Scan(&count))
+			require.NoError(t, db.QueryRowContext(ctx, "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=? AND table_name=? AND column_name IN (?,?)", dbName, meta.TableName, sparse.SparseColumn, sparse.HashedColumn()).Scan(&count))
 			require.Zero(t, count)
 		})
 	}

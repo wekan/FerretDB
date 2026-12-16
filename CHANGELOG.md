@@ -4,6 +4,12 @@
 
 ## Upcoming FerretDB release
 
+- Narrow unique sparse index checks on MySQL and MariaDB with indexed
+  BSON fingerprints for documents producing one key. Compare candidate
+  keys in BSON and include multikey rows in the checks.
+- Bound Decimal128 candidates for numeric equality on compound hashed
+  index prefixes so MySQL and MariaDB can use both index columns.
+
 - Automatically build missing sparse membership indexes when loading older
   MySQL and MariaDB catalogs. Keep BSON scans available when the table
   cannot be altered. Persist the hidden flag for ordinary indexes.

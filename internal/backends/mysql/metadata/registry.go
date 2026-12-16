@@ -1143,6 +1143,9 @@ func (r *Registry) indexesCreate(ctx context.Context, p *fsql.DB, dbName, collec
 			if err := createSparseIndex(ctx, p, dbName, c.TableName, &index); err != nil {
 				return err
 			}
+			if index.sparseDigest() {
+				hashedIndexes = append(hashedIndexes, index)
+			}
 			createdIndexes = append(createdIndexes, index)
 			allIndexes[index.Name] = collectionName
 			allMySQLIndexes[index.Index] = collectionName
