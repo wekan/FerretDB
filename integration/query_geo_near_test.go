@@ -62,6 +62,7 @@ func TestFindGeoNear(t *testing.T) {
 		{"or", bson.D{{"$or", bson.A{query, bson.D{{"active", true}}}}}, nil, nil, 2},
 		{"two", bson.D{{"$and", bson.A{query, legacy}}}, nil, nil, 2},
 		{"explicitIndex", query, name, []string{"closest", "near"}, 0},
+		{"keyPatternHint", query, bson.D{{"point", "2dsphere"}}, []string{"closest", "near"}, 0},
 		{"wrongIndex", query, "_id_", nil, 291},
 		{"natural", query, bson.D{{"$natural", 1}}, nil, 2},
 	} {
