@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Match points on spherical polygon edges and vertices in `$geoIntersects`
+  filters, including SQLite time-series expiration predicates.
+
 - Ignore extra GeoJSON ordinates in spherical filters. Reject malformed
   `$geoIntersects` queries before scanning or creating a partial TTL index.
 

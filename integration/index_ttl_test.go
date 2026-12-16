@@ -402,6 +402,10 @@ func TestTimeSeriesPartialTTL(t *testing.T) {
 			{"type", "LineString"}, {"coordinates", bson.A{bson.A{98, 5}, bson.A{112, 5}}},
 		}}}}, {"label", "expired"}},
 		bson.D{{"t", old}, {"sensor", bson.D{{"location", bson.D{
+			{"type", "Point"}, {"coordinates", bson.A{105, 0}},
+		}}}}, {"label", "expired"}},
+
+		bson.D{{"t", old}, {"sensor", bson.D{{"location", bson.D{
 			{"type", "LineString"}, {"coordinates", bson.A{bson.A{98, 15}, bson.A{112, 15}}},
 		}}}}, {"label", "keep"}},
 
@@ -467,6 +471,62 @@ func TestGeoIntersectsSpherical(t *testing.T) {
 			}
 			require.NoError(t, cursor.All(ctx, &results))
 			ids := make([]string, 0, len(results))
+			for _, result := range results {
+				ids = append(ids, result.ID)
+			}
+			require.ElementsMatch(t, tc.want, ids)
+		})
+	}
+}
+
+func TestGeoIntersectsSphericalBoundary(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	point := func(x, y int) bson.D {
+		return bson.D{{"type", "Point"}, {"coordinates", bson.A{x, y}}}
+	}
+	line := func(coords ...bson.A) bson.D {
+		return bson.D{{"type", "LineString"}, {"coordinates", coords}}
+	}
+	polygon := bson.D{{"type", "Polygon"}, {"coordinates", bson.A{
+		bson.A{bson.A{0, 0}, bson.A{10, 0}, bson.A{10, 10}, bson.A{0, 10}, bson.A{0, 0}},
+	}}}
+	shapes := []bson.D{
+		line(bson.A{1, 0}, bson.A{9, 0}),
+		line(bson.A{4, 0}, bson.A{4, -4}),
+		line(bson.A{3, 0}, bson.A{7, 0}),
+		line(bson.A{4, -4}, bson.A{4, 4}),
+		point(4, 0),
+		point(10, 0),
+		point(20, 0),
+		polygon,
+	}
+	docs := make([]any, len(shapes))
+	for i, shape := range shapes {
+		docs[i] = bson.D{{"_id", int32(i)}, {"location", shape}}
+	}
+	_, err := collection.InsertMany(ctx, docs)
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name  string
+		query bson.D
+		want  []int32
+	}{
+		{"point on edge", point(4, 0), []int32{0, 1, 2, 3, 4, 7}},
+		{"line on edge", line(bson.A{2, 0}, bson.A{8, 0}), []int32{3, 4}},
+		{"polygon", polygon, []int32{3, 4, 5, 7}},
+		{"polygon vertex", point(0, 0), []int32{7}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			filter := bson.D{{"location", bson.D{{"$geoIntersects", bson.D{{"$geometry", tc.query}}}}}}
+			cursor, err := collection.Find(ctx, filter)
+			require.NoError(t, err)
+			var results []struct {
+				ID int32 `bson:"_id"`
+			}
+			require.NoError(t, cursor.All(ctx, &results))
+			ids := make([]int32, 0, len(results))
 			for _, result := range results {
 				ids = append(ids, result.ID)
 			}

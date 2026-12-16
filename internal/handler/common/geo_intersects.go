@@ -195,17 +195,15 @@ func (shape *geoIntersectionShape) intersects(other *geoIntersectionShape) bool 
 }
 
 func (shape *geoIntersectionShape) intersectsPoint(point s2.Point) bool {
-	// Allow for rounding when converting coordinates to unit vectors.
-	const roundingRadians = 1e-15
 	for _, other := range shape.points {
-		if point.Distance(other).Radians() <= roundingRadians {
+		if point.Distance(other).Radians() <= geoIntersectionRoundingRadians {
 			return true
 		}
 	}
 	for _, line := range shape.lines {
 		for i := range line.NumEdges() {
 			edge := line.Edge(i)
-			if s2.DistanceFromSegment(point, edge.V0, edge.V1).Radians() <= roundingRadians {
+			if geoPointOnEdge(point, edge) {
 				return true
 			}
 		}
@@ -214,8 +212,20 @@ func (shape *geoIntersectionShape) intersectsPoint(point s2.Point) bool {
 		if polygon.ContainsPoint(point) {
 			return true
 		}
+		for i := range polygon.NumEdges() {
+			if geoPointOnEdge(point, polygon.Edge(i)) {
+				return true
+			}
+		}
 	}
 	return false
+}
+
+// Allow for rounding when converting coordinates to unit vectors.
+const geoIntersectionRoundingRadians = 1e-15
+
+func geoPointOnEdge(point s2.Point, edge s2.Edge) bool {
+	return s2.DistanceFromSegment(point, edge.V0, edge.V1).Radians() <= geoIntersectionRoundingRadians
 }
 
 func geoPolygonIntersectsLine(polygon *s2.Polygon, line *s2.Polyline) bool {

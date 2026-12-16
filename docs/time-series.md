@@ -137,7 +137,8 @@ metadata path. Use `$box`,
 
 Use `$geoIntersects` with `$geometry` to expire a series whose metadata
 geometry overlaps the query geometry. For example, a stored LineString
-can cross a queried polygon even when both endpoints are outside it.
+can cross a queried polygon even when both endpoints are outside it. A
+point on an edge or vertex of the polygon also matches.
 Point, LineString, and Polygon geometries, their multipart forms, and
 non-nested GeometryCollection values are supported. A multipart geometry
 can match through any component. Spherical filters use the first two
