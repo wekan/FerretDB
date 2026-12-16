@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Narrow shared SQL range scans within embedded documents and nested
+  arrays using BSON comparison prefixes. Keep older rows eligible and
+  resolve prefix ties with the full BSON index key.
+
 - Narrow shared SQL index scans for one-sided bounds, mixed BSON types
   and numeric array positions. Preserve descending order, explicit null
   bounds and empty-array keys. Include older rows without ordered BSON

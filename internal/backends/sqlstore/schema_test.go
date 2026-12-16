@@ -152,6 +152,33 @@ func testSchema(t *testing.T, dialect Dialect, environment string) {
 		}
 	})
 
+	t.Run("DocumentRange", func(t *testing.T) {
+		const name = "document_range"
+		coll := collection{db: db, dialect: dialect, database: database, name: name}
+		bound := func(n int32) *types.Document {
+			return must.NotFail(types.NewDocument("v", must.NotFail(types.NewDocument("k", n))))
+		}
+		var docs []*types.Document
+		for n := int32(1); n <= 10; n++ {
+			doc := bound(n)
+			doc.Set("_id", n)
+			docs = append(docs, doc)
+		}
+		_, err := coll.InsertAll(ctx, &backends.InsertAllParams{Docs: docs})
+		require.NoError(t, err)
+		_, err = coll.CreateIndexes(ctx, &backends.CreateIndexesParams{Indexes: []backends.IndexInfo{{Name: "v_1", Key: []backends.IndexKeyPair{{Field: "v"}}}}})
+		require.NoError(t, err)
+		id := must.NotFail(c.collectionID(ctx, database, name))
+		index, bounds, err := coll.readIndex(ctx, "v_1", nil, bound(4), bound(6), true)
+		require.NoError(t, err)
+		q, args, ok := coll.hintedOrdinaryRange("SELECT COUNT(*) FROM ferret_documents d WHERE d.collection_id = "+dialect.bind(1), []any{id}, index, bounds)
+		require.True(t, ok)
+		var candidates int
+		require.NoError(t, db.QueryRowContext(ctx, q, args...).Scan(&candidates))
+		require.Equal(t, 3, candidates, "inclusive candidate buckets include the exclusive endpoint")
+		require.NoError(t, updateCatalog(ctx, db, dialect, func(tx catalog) error { return tx.dropCollection(ctx, database, name) }))
+	})
+
 	t.Run("LegacySymbolEqualityKeys", func(t *testing.T) {
 		const name = "symbol_equality"
 		coll := collection{db: db, dialect: dialect, database: database, name: name}
@@ -1032,4 +1059,23 @@ func testSparsePlanning(t *testing.T, ctx context.Context, c *collection) {
 	check(2)
 	create("single", false, "y")
 	check(2)
+}
+
+func TestBSONRangeKeyOrder(t *testing.T) {
+	doc := func(v ...any) *types.Document { return must.NotFail(types.NewDocument(v...)) }
+	arr := func(v ...any) *types.Array { return must.NotFail(types.NewArray(v...)) }
+	values := []any{doc(), doc("a", true), doc("a", false), doc("z", int32(1)), doc("a", ""), doc("a", "\x00"), doc("a", "a"), doc("a", "a\x00"), doc("a", types.Symbol("a")), doc("a", "a", "b", true), doc("a", arr("x", false)), doc("a", arr("x", true)), doc("a", doc("b", int64(-1))), doc("a", doc("b", float64(1))), arr(), arr(types.Null), arr("a"), arr("a", false), arr("a", true), arr("a\x00"), arr(arr("x")), arr(arr("y")), types.Binary{B: []byte{255}}, types.Binary{B: []byte{0, 1}}, types.Regex{Pattern: "a"}, types.Regex{Pattern: "a", Options: "i"}}
+	for _, a := range values {
+		for _, b := range values {
+			order := bytes.Compare(bsonRangeKey(a, 0), bsonRangeKey(b, 0))
+			if order != 0 {
+				require.Equal(t, int(types.CompareForAggregation(a, b)), order, "%v vs %v", a, b)
+			}
+		}
+	}
+	// The numeric payload ties, so a later Boolean must not reverse the order.
+	left := arr(int64(1<<53), true)
+	right := arr(int64(1<<53+1), false)
+	require.Equal(t, types.Less, types.CompareForAggregation(left, right))
+	require.Equal(t, bsonRangeKey(left, 0), bsonRangeKey(right, 0))
 }

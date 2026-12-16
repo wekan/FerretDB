@@ -687,3 +687,44 @@ func TestFindIndexBoundsMixed(t *testing.T) {
 		})
 	}
 }
+
+func TestFindIndexBoundsComposite(t *testing.T) {
+	t.Parallel()
+	requireIndexBoundsBackend(t)
+	ctx, coll := setup.Setup(t)
+	obj := func(v any) bson.D { return bson.D{{"k", v}} }
+	_, err := coll.InsertMany(ctx, []any{
+		bson.M{"_id": 1, "v": obj(1)}, bson.M{"_id": 2, "v": obj(2)},
+		bson.M{"_id": 3, "v": obj(3)}, bson.M{"_id": 4, "v": obj(bson.A{"x", true})},
+		bson.M{"_id": 5, "v": bson.A{bson.A{"x", true}, bson.A{"z"}}},
+		bson.M{"_id": 6, "v": bson.A{bson.A{"x", false}}},
+		bson.M{"_id": 7, "v": bson.D{{"z", 1}}},
+	})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name     string
+		min, max any
+		ids      []int
+	}{
+		{"document", obj(2), obj(3), []int{2}},
+		{"fieldOrder", obj(3), obj("a"), []int{3, 7}},
+		{"embeddedArray", obj(bson.A{"x"}), obj(bson.A{"y"}), []int{4}},
+		{"nestedArray", bson.A{"x", true}, bson.A{"y"}, []int{5}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			name, err := coll.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"v", 1}}})
+			require.NoError(t, err)
+			cur, err := coll.Find(ctx, bson.D{}, options.Find().SetHint(name).SetMin(bson.D{{"v", tc.min}}).SetMax(bson.D{{"v", tc.max}}).SetSort(bson.D{{"_id", 1}}))
+			require.NoError(t, err)
+			var rows []struct {
+				ID int `bson:"_id"`
+			}
+			require.NoError(t, cur.All(ctx, &rows))
+			var ids []int
+			for _, row := range rows {
+				ids = append(ids, row.ID)
+			}
+			require.Equal(t, tc.ids, ids)
+		})
+	}
+}

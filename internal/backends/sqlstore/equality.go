@@ -135,27 +135,6 @@ func orderedRangeKey(value any) (key, coverage []byte) {
 	return raw[:], scalarRangeCoverageKey[:]
 }
 
-var (
-	bsonRangePrefix      = sha256.Sum256([]byte("ferretdb ordered bson v1"))
-	bsonRangeCoverageKey = sha256.Sum256([]byte("ferretdb range coverage: bson v1"))
-)
-
-// bsonRangeKey groups keys by BSON comparison rank before their scalar
-// payload. Composite values share a bucket and need exact residual checks.
-func bsonRangeKey(value any, unbounded byte) []byte {
-	var key [32]byte
-	copy(key[:15], bsonRangePrefix[:])
-	if value == nil {
-		key[15] = unbounded
-		return key[:]
-	}
-	key[15] = types.BSONTypeRank(value)
-	if ordered, _ := orderedRangeKey(value); ordered != nil {
-		copy(key[16:], ordered[16:])
-	}
-	return key[:]
-}
-
 type equalityIndex struct {
 	key        []byte
 	field      string

@@ -852,8 +852,13 @@ BSON values. Rows written before the corresponding ordered keys were
 available remain eligible for that check.
 
 `explain` reports `IXSCAN` and the index name for this range lookup.
-Composite keys such as embedded documents share a bucket by BSON type.
-FerretDB checks their full values and any trailing compound index fields.
+For embedded documents and nested arrays, the range key stores a 16-byte
+prefix of the BSON comparison sequence. Document fields contribute their
+value type, field name and value in document order. Array elements contribute
+their type and value in array order. The prefix stops after a numeric value
+because rounding can make two different numbers compare equal in SQL.
+FerretDB checks full values and trailing compound index fields before
+returning results. Older keys remain eligible until the row is rewritten.
 An unbounded hint can still show a collection scan.
 The local suite exercises these plans on Turso and DuckDB.
 

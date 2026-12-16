@@ -71,7 +71,7 @@ newest push, and the platforms each test image publishes from its registry.
   ObjectIDs, Booleans, dates, or timestamps of the same type. Shared plain
   string prefixes narrow the candidate range. Symbols share string bounds.
   Verify ordinary shared SQL index bounds and ordering on remote engines
-  beyond Turso and DuckDB. Narrow composite values within BSON type groups.
+  beyond Turso and DuckDB.
   Extend range seeks to other key types and backends. Extend numeric path validation, bounds, and
   hints to other backends and index types. SQLite supports ordinary sparse B-trees,
   including unique keys, explicit hints, and automatic selection for supported
