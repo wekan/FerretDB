@@ -842,3 +842,56 @@ func TestUpdateReplacementUpsertID(t *testing.T) {
 		})
 	}
 }
+
+func TestUpdateReplacementBSONChanges(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	for _, tc := range []struct {
+		name      string
+		before    any
+		after     any
+		unchanged bool
+	}{
+		{"NumericType", int32(7), int64(7), false},
+		{"ArrayToScalar", bson.A{int32(7)}, int32(7), false},
+		{"NestedNumericType", bson.D{{"n", int32(7)}}, bson.D{{"n", int64(7)}}, false},
+		{"Identical", bson.A{int64(7)}, bson.A{int64(7)}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			filter := bson.D{{"_id", tc.name}}
+			_, err := collection.InsertOne(ctx, bson.D{{"_id", tc.name}, {"v", tc.before}})
+			require.NoError(t, err)
+			replacement := bson.D{{"_id", tc.name}, {"v", tc.after}}
+			result, err := collection.ReplaceOne(ctx, filter, replacement)
+			require.NoError(t, err)
+			if tc.unchanged {
+				require.Zero(t, result.ModifiedCount)
+			} else {
+				require.EqualValues(t, 1, result.ModifiedCount)
+			}
+			var row bson.Raw
+			require.NoError(t, collection.FindOne(ctx, filter).Decode(&row))
+			want, err := bson.Marshal(replacement)
+			require.NoError(t, err)
+			require.Equal(t, bson.Raw(want).Lookup("v"), row.Lookup("v"))
+		})
+	}
+}
+
+func TestUpdateReplacementEmbeddedIDShape(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	id := bson.D{{"key", bson.A{7}}}
+	_, err := collection.InsertOne(ctx, bson.D{{"_id", id}, {"active", false}})
+	require.NoError(t, err)
+	filter := bson.D{{"_id", id}}
+	replacement := bson.D{{"_id", bson.D{{"key", 7}}}, {"active", true}}
+	_, err = collection.ReplaceOne(ctx, filter, replacement)
+	var serverErr mongo.ServerError
+	require.ErrorAs(t, err, &serverErr)
+	require.True(t, serverErr.HasErrorCode(66), "%v", err)
+
+	var row bson.M
+	require.NoError(t, collection.FindOne(ctx, filter).Decode(&row))
+	require.Equal(t, false, row["active"])
+}

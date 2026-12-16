@@ -161,7 +161,9 @@ value to an upsert. A single-branch `$or` supplies its branch's equalities,
 and a same-path disjunction supplies a value when all alternatives reduce
 to one literal equality. BSON document field order matters. Replacement
 upserts infer only the complete `_id` from the query. A predicate on an
-`_id` subfield cannot supply a replacement document's identifier. An entry that starts with a query
+`_id` subfield cannot supply a replacement document's identifier. Replacing a regular
+field with a different BSON numeric type or array shape counts as a
+modification. Embedded identifiers are compared as whole BSON values. An entry that starts with a query
 operator produces a parse error.
 
 ### Element matching on dotted paths

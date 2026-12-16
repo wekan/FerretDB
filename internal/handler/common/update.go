@@ -357,14 +357,14 @@ func upsertMembershipEquality(operand any) any {
 // original _id.
 // Returns true if the document is changed. Returns error when _id is attempted to be changed.
 func processReplacementDoc(command string, doc, update *types.Document) (bool, error) {
-	if types.Compare(doc, update) == types.Equal {
+	if types.Identical(doc, update) {
 		return false, nil
 	}
 
 	docId, _ := doc.Get("_id")
 	updatedId, _ := update.Get("_id")
 
-	if docId != nil && updatedId != nil && types.Compare(docId, updatedId) != types.Equal {
+	if docId != nil && updatedId != nil && types.CompareForAggregation(docId, updatedId) != types.Equal {
 		return false, NewUpdateError(
 			handlererrors.ErrImmutableField,
 			"Performing an update on the path '_id' would modify the immutable field '_id'",

@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Persist replacement updates that change a BSON value's numeric type or
+  array shape. Compare embedded `_id` values as whole values when checking
+  immutability.
+
 - Infer only a complete `_id` from the query when inserting a replacement
   upsert. Keep equality conflict checks for modifier and pipeline upserts.
 
