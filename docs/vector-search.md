@@ -109,12 +109,16 @@ rebuilding the index enables the storage prefilter for those rows.
 
 Pushdown applies to declared fields using equality or a non-empty `$in`
 over strings, booleans, and ObjectIDs. SQLite and PostgreSQL also accept 32-bit
-integers for pushdown. This includes dotted paths such as `access.tenantId`
-whose components are ordinary object labels. FerretDB can push eligible
+integers for pushdown, as do shared SQL backends for indexed fields. This
+includes dotted paths such as `access.tenantId` whose components are ordinary
+object labels. FerretDB can push eligible
 predicates from nested `$and` clauses even when other clauses require BSON
 evaluation. It uses at most one predicate per path and leaves the contents of
-`$or` branches for BSON evaluation. Shared SQL backends can accelerate eligible dotted paths
-and keep numeric predicates for BSON comparison. Aggregation
+`$or` branches for BSON evaluation. On shared SQL backends, indexed int32
+comparisons also match equivalent
+BSON int64, double, and Decimal128 values. Older rows without numeric
+index coverage stay eligible until the document is rewritten or the index is
+rebuilt. Numeric `_id` predicates still use BSON comparison. Aggregation
 `explain("executionStats")` reports `nCandidatesRead` for `$vectorSearch`,
 which counts documents delivered to the ranker.
 The storage query retains array candidates and FerretDB rechecks

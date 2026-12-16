@@ -189,6 +189,42 @@ func testSchema(t *testing.T, dialect Dialect, environment string) {
 		}))
 	})
 
+	t.Run("NumericEqualityKeys", func(t *testing.T) {
+		const name = "numeric_equality"
+		coll := collection{db: db, dialect: dialect, database: database, name: name}
+		_, err := coll.CreateIndexes(ctx, &backends.CreateIndexesParams{Indexes: []backends.IndexInfo{{
+			Name: "priority_1", Key: []backends.IndexKeyPair{{Field: "priority"}},
+		}}})
+		require.NoError(t, err)
+		doc := func(id string, priority any) *types.Document {
+			return must.NotFail(types.NewDocument("_id", id, "priority", priority))
+		}
+		_, err = coll.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{
+			doc("int32", int32(7)), doc("int64", int64(7)), doc("double", float64(7)),
+			doc("fraction", 7.5), doc("legacy", int64(7)),
+		}})
+		require.NoError(t, err)
+		id := must.NotFail(c.collectionID(ctx, database, name))
+		key := must.NotFail(documentKey("legacy"))
+		p := dialect.bind
+		// A writer with Symbol coverage did not record numeric keys or coverage.
+		_, err = db.ExecContext(ctx, "DELETE FROM ferret_equality_keys WHERE collection_id = "+p(1)+
+			" AND document_key = "+p(2)+" AND value_key <> "+p(3), id, key, equalityCoverageKey[:])
+		require.NoError(t, err)
+		response, err := coll.Query(ctx, &backends.QueryParams{Filter: must.NotFail(types.NewDocument("priority", int32(7)))})
+		require.NoError(t, err)
+		docs, err := iterator.ConsumeValues(response.Iter)
+		require.NoError(t, err)
+		var ids []any
+		for _, doc := range docs {
+			ids = append(ids, must.NotFail(doc.Get("_id")))
+		}
+		require.ElementsMatch(t, []any{"int32", "int64", "double", "legacy"}, ids)
+		require.NoError(t, updateCatalog(ctx, db, dialect, func(tx catalog) error {
+			return tx.dropCollection(ctx, database, name)
+		}))
+	})
+
 	// A maximal character-count collection name can exceed 900 UTF-8 bytes.
 	original := strings.Repeat("😀", 234) + " "
 	params := &backends.CreateCollectionParams{Name: original, CappedSize: 4096, CappedDocuments: 10}

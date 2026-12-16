@@ -296,7 +296,8 @@ newest push, and the platforms each test image publishes from its registry.
 - **Indexed vector search:** PostgreSQL supports filtered and unfiltered HNSW queries
   through pgvector. Ordinary prefilter pushdown retains eligible conjuncts
   alongside conditions evaluated in BSON. Shared SQL primary-key lookups
-  cover bounded string and ObjectID membership on `_id`.
+  cover bounded string and ObjectID membership on `_id`. Extend shared SQL
+  vector prefilters to additional numeric query types and range predicates.
   Extend native ANN to other backends. Evaluate MariaDB Vector and
   MySQL HeatWave separately because their native index interfaces differ. Extend filter
   acceleration to legacy HANA DocStore and verify indexed prefilters on

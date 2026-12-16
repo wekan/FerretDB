@@ -198,7 +198,7 @@ func (c *collection) hintedHashCandidates(query string, args []any, index backen
 	for i, hash := range hashes {
 		keys[i] = sqlHashedValueKey(hash.(int64))
 	}
-	return c.equalityCandidateSQLForIndex(query, args, hashedFieldMarker(hashIndex.field), keys, hashIndex.key, false)
+	return c.equalityCandidateSQLForIndex(query, args, hashedFieldMarker(hashIndex.field), keys, hashIndex.key, nil)
 }
 
 // hintedHashRange includes rows with no ordered key yet. Pre-upgrade rows

@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Use shared SQL indexes for int32 equality and membership vector prefilters.
+  Equivalent BSON int64, double, and Decimal128 values share the same key.
+  Rows with older index entries remain eligible for BSON filtering.
+
 - Preserve BSON string and Symbol equality in shared SQL index prefilters,
   including named vector search. Rows whose legacy keys lack Symbol
   coverage remain candidates for BSON filtering.

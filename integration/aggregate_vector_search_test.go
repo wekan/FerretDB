@@ -324,6 +324,7 @@ func TestAggregateVectorSearchIndexedPrefilter(t *testing.T) {
 	_, err = coll.Indexes().CreateMany(ctx, []mongo.IndexModel{
 		{Keys: bson.D{{"tenant", 1}}},
 		{Keys: bson.D{{"active", 1}}},
+		{Keys: bson.D{{"priority", 1}}},
 		{Keys: bson.D{{"access.tenant", 1}}},
 	})
 	require.NoError(t, err)
@@ -438,6 +439,11 @@ func TestAggregateVectorSearchIndexedPrefilter(t *testing.T) {
 			require.EqualValues(t, 1, result.Stages[0].Returned)
 			return result.Stages[0].Candidates
 		}
+		priority := bson.M{"priority": bson.M{"$in": bson.A{int32(7), int32(8)}}}
+		require.EqualValues(t, 6, candidates("", priority))
+		require.EqualValues(t, 1, candidates("embedding_by_tenant", priority))
+		require.Equal(t, search(coll, "", priority), search(coll, "embedding_by_tenant", priority))
+
 		ids := bson.M{"_id": bson.M{"$in": bson.A{"scalar-tenant", "array-tenant"}}}
 		require.EqualValues(t, 6, candidates("", ids))
 		require.EqualValues(t, 2, candidates("embedding_by_tenant", ids))

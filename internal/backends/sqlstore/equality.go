@@ -18,7 +18,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
-	"slices"
+	"math"
 	"strconv"
 	"strings"
 
@@ -34,6 +34,9 @@ const maxEqualityFieldBytes = 940
 // equalityCoverageKey marks rows whose scalar keys include BSON Symbols.
 // Its input is not a JSON value, so it is distinct from documentKey inputs.
 var equalityCoverageKey = sha256.Sum256([]byte("ferretdb equality coverage: bson symbol"))
+
+// numericEqualityCoverageKey marks rows whose scalar keys cover int32 comparisons.
+var numericEqualityCoverageKey = sha256.Sum256([]byte("ferretdb equality coverage: int32 numeric"))
 
 type equalityIndex struct {
 	key        []byte
@@ -64,11 +67,24 @@ func isEqualityField(field string) bool {
 
 func equalityScalar(value any) bool {
 	switch value.(type) {
-	case string, types.Symbol, types.ObjectID, bool:
+	case string, types.Symbol, types.ObjectID, bool, int32:
 		return true
 	default:
 		return false
 	}
+}
+
+// equalityValueKey shares a key across BSON numeric types equal to an int32.
+func equalityValueKey(value any) ([]byte, error) {
+	number, integral, ok := types.NumericInt64Ceiling(value)
+	if ok && integral && number >= math.MinInt32 && number <= math.MaxInt32 {
+		key := sha256.Sum256([]byte("ferretdb numeric equality: " + strconv.FormatInt(number, 10)))
+		return key[:], nil
+	}
+	if equalityScalar(value) {
+		return documentKey(value)
+	}
+	return nil, nil
 }
 
 // equalityValues includes immediate array elements because matching a scalar
@@ -120,8 +136,10 @@ func (c *collection) putEqualityKeys(ctx context.Context, tx *sql.Tx, id int64, 
 			}
 			continue
 		}
-		if _, err := tx.ExecContext(ctx, query, id, index.key, equalityCoverageKey[:], document); err != nil {
-			return err
+		for _, coverage := range [][]byte{equalityCoverageKey[:], numericEqualityCoverageKey[:]} {
+			if _, err := tx.ExecContext(ctx, query, id, index.key, coverage, document); err != nil {
+				return err
+			}
 		}
 		values, err := equalityValues(doc, index.field)
 		if err != nil {
@@ -129,14 +147,11 @@ func (c *collection) putEqualityKeys(ctx context.Context, tx *sql.Tx, id int64, 
 		}
 		seen := map[string]bool{}
 		for _, value := range values {
-			if !equalityScalar(value) {
-				continue
-			}
-			key, err := documentKey(value)
+			key, err := equalityValueKey(value)
 			if err != nil {
 				return err
 			}
-			if seen[string(key)] {
+			if key == nil || seen[string(key)] {
 				continue
 			}
 			seen[string(key)] = true
@@ -307,24 +322,29 @@ func positivePredicates(filter *types.Document) []equalityPredicate {
 func (c *collection) filterCandidates(query string, args []any, filter *types.Document) (string, []any, error) {
 	for _, predicate := range positivePredicates(filter) {
 		keys := make([][]byte, len(predicate.terms))
+		var needsSymbols, needsNumeric bool
 		for i, term := range predicate.terms {
-			key, err := documentKey(term)
+			key, err := equalityValueKey(term)
 			if err != nil {
 				return "", nil, err
 			}
 			keys[i] = key
-		}
-		// Old writers omitted Symbol keys. A string predicate can exclude a
-		// row only when the index records that its keys cover Symbols.
-		needsCoverage := slices.ContainsFunc(predicate.terms, func(term any) bool {
 			switch term.(type) {
 			case string, types.Symbol:
-				return true
-			default:
-				return false
+				needsSymbols = true
+			case int32:
+				needsNumeric = true
 			}
-		})
-		query, args = c.equalityCandidateSQLForIndex(query, args, predicate.field, keys, nil, needsCoverage)
+		}
+		// Older rows stay eligible until their keys cover all query terms.
+		var coverageKeys [][]byte
+		if needsSymbols {
+			coverageKeys = append(coverageKeys, equalityCoverageKey[:])
+		}
+		if needsNumeric {
+			coverageKeys = append(coverageKeys, numericEqualityCoverageKey[:])
+		}
+		query, args = c.equalityCandidateSQLForIndex(query, args, predicate.field, keys, nil, coverageKeys)
 		if len(args) >= 32 {
 			break // Leave large conjunctions to the residual matcher.
 		}
@@ -334,10 +354,10 @@ func (c *collection) filterCandidates(query string, args []any, filter *types.Do
 }
 
 func (c *collection) equalityCandidateSQL(query string, args []any, field string, keys [][]byte) (string, []any) {
-	return c.equalityCandidateSQLForIndex(query, args, field, keys, nil, false)
+	return c.equalityCandidateSQLForIndex(query, args, field, keys, nil, nil)
 }
 
-func (c *collection) equalityCandidateSQLForIndex(query string, args []any, field string, keys [][]byte, indexKey []byte, needsCoverage bool) (string, []any) {
+func (c *collection) equalityCandidateSQLForIndex(query string, args []any, field string, keys [][]byte, indexKey []byte, coverageKeys [][]byte) (string, []any) {
 	p := c.dialect.bind
 	fieldMarker := p(len(args) + 1)
 	args = append(args, []byte(field))
@@ -347,10 +367,10 @@ func (c *collection) equalityCandidateSQLForIndex(query string, args []any, fiel
 		args = append(args, indexKey)
 	}
 	var coverage string
-	if needsCoverage {
+	for _, key := range coverageKeys {
 		marker := p(len(args) + 1)
-		args = append(args, equalityCoverageKey[:])
-		coverage = " AND EXISTS (SELECT 1 FROM ferret_equality_keys m WHERE m.collection_id = i.collection_id" +
+		args = append(args, key)
+		coverage += " AND EXISTS (SELECT 1 FROM ferret_equality_keys m WHERE m.collection_id = i.collection_id" +
 			" AND m.index_key = i.index_key AND m.value_key = " + marker + " AND m.document_key = d.document_key)"
 	}
 	markers := make([]string, len(keys))
