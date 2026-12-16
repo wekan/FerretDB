@@ -258,8 +258,8 @@ func geoIndexPrefixExpression(expr *types.Document, field string, collated bool)
 }
 
 // FilterUsesStringComparison conservatively reports whether a match filter's
-// operands may depend on collation. A $type alias names a type rather than a
-// string to compare. Literal embedded documents remain string-sensitive.
+// operands may depend on collation. Type aliases and geometry syntax do not
+// compare strings. Literal embedded documents remain string-sensitive.
 func FilterUsesStringComparison(filter *types.Document) bool {
 	for _, field := range filter.Keys() {
 		value := must.NotFail(filter.Get(field))
@@ -276,7 +276,12 @@ func FilterUsesStringComparison(filter *types.Document) bool {
 				continue
 			}
 			if !eachFieldTerm(value, func(op string, operand any) bool {
-				return op == "$type" || !containsFilterString(operand)
+				switch op {
+				case "$type", "$geoWithin", "$within", "$geoIntersects":
+					return true
+				default:
+					return !containsFilterString(operand)
+				}
 			}) {
 				return true
 			}

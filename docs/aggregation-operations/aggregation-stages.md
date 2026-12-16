@@ -208,7 +208,8 @@ must supply a predicate on the leading field.
 A partial index with a default-winding `$geoWithin` Polygon or MultiPolygon
 filter can be eligible when each query polygon fits within an index filter
 component. Polygon holes affect containment. Shared boundaries may prevent
-FerretDB from proving containment. With simple query collation,
+FerretDB from proving containment. A non-simple index collation does not
+affect geometry containment under a simple query collation. With simple query collation,
 comparisons to strings, documents, or arrays on the leading field of a
 non-simple index cannot supply that predicate. Every `$in` value must be
 compatible, while `$all` can use a compatible member. Numeric comparisons,

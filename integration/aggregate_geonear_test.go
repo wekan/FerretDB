@@ -2400,6 +2400,14 @@ func TestAggregateGeoNearPartialPolygon(t *testing.T) {
 
 func TestAggregateGeoNearPartialMultiPolygon(t *testing.T) {
 	t.Parallel()
+	t.Run("simple", func(t *testing.T) { testAggregateGeoNearPartialMultiPolygon(t, nil) })
+	t.Run("collated", func(t *testing.T) {
+		testAggregateGeoNearPartialMultiPolygon(t, &options.Collation{Locale: "en", Strength: 2})
+	})
+}
+
+func testAggregateGeoNearPartialMultiPolygon(t *testing.T, collation *options.Collation) {
+	t.Helper()
 	ctx, collection := setup.Setup(t)
 	ring := func(minimum, maximum int) bson.A {
 		return bson.A{bson.A{minimum, minimum}, bson.A{maximum, minimum}, bson.A{maximum, maximum}, bson.A{minimum, maximum}, bson.A{minimum, minimum}}
@@ -2424,7 +2432,7 @@ func TestAggregateGeoNearPartialMultiPolygon(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			name, err := collection.Indexes().CreateOne(ctx, mongo.IndexModel{
-				Keys: bson.D{{"location", "2dsphere"}}, Options: options.Index().SetPartialFilterExpression(test.partial),
+				Keys: bson.D{{"location", "2dsphere"}}, Options: options.Index().SetPartialFilterExpression(test.partial).SetCollation(collation),
 			})
 			require.NoError(t, err)
 			defer func() {

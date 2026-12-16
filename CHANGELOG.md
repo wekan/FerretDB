@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Allow default-winding polygon containment to qualify a collated partial
+  index for a simple-collation `$geoNear` query. GeoJSON type and CRS
+  strings do not use collation.
+
 - Support default-winding MultiPolygon containment when checking partial
   geospatial index eligibility. Require every query component to fit
   inside an index filter component and respect polygon holes.
