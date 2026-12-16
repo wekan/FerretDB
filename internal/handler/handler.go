@@ -91,7 +91,8 @@ type Handler struct {
 	ttlCleanupStop            chan struct{}
 	cleanupTTLCollectionsDocs *prometheus.CounterVec
 
-	selfRegulateStop chan struct{}
+	selfRegulateStop   chan struct{}
+	sessionRefreshStop chan struct{}
 }
 
 // NewOpts represents handler configuration.
@@ -134,10 +135,13 @@ type NewOpts struct {
 	VectorPrefilterNumeric  bool
 	CappedCleanupInterval   time.Duration
 	CappedCleanupPercentage uint8
-	TTLCleanupInterval      time.Duration
-	EnableNewAuth           bool
-	BatchSize               int
-	MaxBsonObjectSizeBytes  int
+	// SessionRefreshInterval overrides the session catalog refresh interval in tests.
+	SessionRefreshInterval time.Duration
+
+	TTLCleanupInterval     time.Duration
+	EnableNewAuth          bool
+	BatchSize              int
+	MaxBsonObjectSizeBytes int
 }
 
 // New returns a new handler.
@@ -218,7 +222,8 @@ func New(opts *NewOpts) (*Handler, error) {
 			[]string{"db", "collection"},
 		),
 
-		selfRegulateStop: make(chan struct{}),
+		selfRegulateStop:   make(chan struct{}),
+		sessionRefreshStop: make(chan struct{}),
 
 		ttlCleanupStop: make(chan struct{}),
 		cleanupTTLCollectionsDocs: prometheus.NewCounterVec(
@@ -264,6 +269,14 @@ func New(opts *NewOpts) (*Handler, error) {
 
 		h.runSelfRegulation()
 	}()
+
+	if catalog := h.sessionCatalog(); catalog != nil {
+		h.wg.Add(1)
+		go func() {
+			defer h.wg.Done()
+			h.runSessionCatalogRefresh(catalog)
+		}()
+	}
 
 	return h, nil
 }
@@ -651,11 +664,12 @@ func (h *Handler) cleanupTTLCollection(ctx context.Context, coll backends.Collec
 // It should be called after listener closes all client connections and stops listening.
 func (h *Handler) Close() {
 	h.cursors.Close()
-	h.sessions.Stop()
 	close(h.cappedCleanupStop)
 	close(h.ttlCleanupStop)
 	close(h.selfRegulateStop)
+	close(h.sessionRefreshStop)
 	h.wg.Wait()
+	h.sessions.Stop()
 }
 
 // Describe implements [prometheus.Collector].

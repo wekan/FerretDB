@@ -17,24 +17,28 @@ package handler
 import (
 	"context"
 	"fmt"
+	"time"
 
+	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
+	"github.com/FerretDB/FerretDB/internal/handler/session"
 	"github.com/FerretDB/FerretDB/internal/types"
+	"github.com/FerretDB/FerretDB/internal/util/logging"
 	"github.com/FerretDB/FerretDB/internal/util/must"
 )
 
-func (h *Handler) listLocalSessionDocuments(ctx context.Context, value any) ([]*types.Document, error) {
+func (h *Handler) sessionListUsers(ctx context.Context, stage string, value any) ([][32]byte, error) {
 	spec, ok := value.(*types.Document)
 	if !ok {
 		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrTypeMismatch, fmt.Sprintf(
-			"$listLocalSessions options must be specified in an object, but found: %s", handlerparams.AliasFromType(value)))
+			"%s options must be specified in an object, but found: %s", stage, handlerparams.AliasFromType(value)))
 	}
 	for _, key := range spec.Keys() {
 		if key != "allUsers" && key != "users" {
 			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrorCode(40415),
-				fmt.Sprintf("BSON field '$listLocalSessions.%s' is an unknown field.", key))
+				fmt.Sprintf("BSON field '%s.%s' is an unknown field.", stage, key))
 		}
 	}
 
@@ -48,20 +52,24 @@ func (h *Handler) listLocalSessionDocuments(ctx context.Context, value any) ([]*
 	}
 	if allUsers && users.Len() != 0 {
 		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrorCode(12),
-			"$listLocalSessions may not specify {allUsers:true} and {users:[...]} at the same time")
+			stage+" may not specify {allUsers:true} and {users:[...]} at the same time")
 	}
 
 	username, authDB, err := h.diagnosticIdentity(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if allUsers && username != "" {
-		return nil, listLocalSessionsUnauthorized()
+	if stage == "$listSessions" && username != "" && authDB == "" {
+		authDB = "admin"
 	}
+	if allUsers && username != "" {
+		return nil, sessionListUnauthorized(stage)
+	}
+	selected := make([][32]byte, 0, users.Len())
 	for i := range users.Len() {
 		user, ok := must.NotFail(users.Get(i)).(*types.Document)
 		if !ok {
-			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrTypeMismatch, "$listLocalSessions users must be objects")
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrTypeMismatch, stage+" users must be objects")
 		}
 		name, err := common.GetRequiredParam[string](user, "user")
 		if err != nil {
@@ -71,24 +79,90 @@ func (h *Handler) listLocalSessionDocuments(ctx context.Context, value any) ([]*
 		if err != nil {
 			return nil, err
 		}
-		if name != username || db != authDB {
-			return nil, listLocalSessionsUnauthorized()
+		if (username != "" || stage == "$listLocalSessions") && (name != username || db != authDB) {
+			return nil, sessionListUnauthorized(stage)
 		}
+		selected = append(selected, session.GetUIDFromUsername(db, name))
+	}
+	if len(selected) == 0 && username != "" {
+		selected = append(selected, session.GetUIDFromUsername(authDB, username))
+	}
+	return selected, nil
+}
+
+func (h *Handler) listLocalSessionDocuments(ctx context.Context, value any) ([]*types.Document, error) {
+	if _, err := h.sessionListUsers(ctx, "$listLocalSessions", value); err != nil {
+		return nil, err
 	}
 
 	sessions := h.sessions.LocalSessions(ctx)
 	documents := make([]*types.Document, 0, len(sessions))
 	for _, session := range sessions {
-		id := must.NotFail(types.NewDocument(
-			"id", types.Binary{Subtype: types.BinaryUUID, B: session.ID[:]},
-			"uid", types.Binary{Subtype: types.BinaryGeneric, B: session.User[:]},
-		))
-		documents = append(documents, must.NotFail(types.NewDocument("_id", id, "lastUse", session.LastUse.UTC())))
+		documents = append(documents, sessionDocument(session.ID, session.User, session.LastUse))
 	}
 	return documents, nil
 }
 
-func listLocalSessionsUnauthorized() error {
+func sessionListUnauthorized(stage string) error {
 	return handlererrors.NewCommandErrorMsg(handlererrors.ErrUnauthorized,
-		"$listLocalSessions can only list sessions belonging to the current user")
+		stage+" can only list sessions belonging to the current user")
+}
+
+func (h *Handler) listSessionDocuments(ctx context.Context, value any) ([]*types.Document, error) {
+	users, err := h.sessionListUsers(ctx, "$listSessions", value)
+	if err != nil {
+		return nil, err
+	}
+	catalog := h.sessionCatalog()
+	if catalog == nil {
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrNotImplemented, "Persistent session storage is unavailable on this backend")
+	}
+	cutoff := time.Now().Add(-time.Duration(logicalSessionTimeoutMinutes) * time.Minute)
+	records, err := catalog.ListSessions(ctx, users, cutoff)
+	if err != nil {
+		return nil, err
+	}
+	documents := make([]*types.Document, 0, len(records))
+	for _, record := range records {
+		documents = append(documents, sessionDocument(record.ID, record.User, record.LastUse))
+	}
+	return documents, nil
+}
+
+func sessionDocument(id [16]byte, user [32]byte, lastUse time.Time) *types.Document {
+	key := must.NotFail(types.NewDocument(
+		"id", types.Binary{Subtype: types.BinaryUUID, B: id[:]},
+		"uid", types.Binary{Subtype: types.BinaryGeneric, B: user[:]},
+	))
+	return must.NotFail(types.NewDocument("_id", key, "lastUse", lastUse.UTC()))
+}
+
+func (h *Handler) sessionCatalog() backends.SessionCatalog {
+	if b, ok := h.NewOpts.Backend.(backends.SessionCatalogBackend); ok {
+		return b.SessionCatalog()
+	}
+	return nil
+}
+
+func (h *Handler) runSessionCatalogRefresh(catalog backends.SessionCatalog) {
+	interval := h.SessionRefreshInterval
+	if interval <= 0 {
+		interval = 5 * time.Minute
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-h.sessionRefreshStop:
+			return
+		case <-ticker.C:
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			cutoff := time.Now().Add(-time.Duration(logicalSessionTimeoutMinutes) * time.Minute)
+			err := catalog.RefreshSessions(ctx, h.sessions.CatalogSnapshot(), cutoff)
+			cancel()
+			if err != nil {
+				h.L.Warn("Failed to refresh the session catalog", logging.Error(err))
+			}
+		}
+	}
 }

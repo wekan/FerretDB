@@ -220,11 +220,12 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 	for _, name := range vars.Keys() {
 		scope[name] = true
 	}
-	var watching, diagnosticSource bool
+	var watching, diagnosticSource, persistentSessions bool
 	if len(aggregationStages) != 0 {
 		first, _ := aggregationStages[0].(*types.Document)
 		watching = first != nil && first.Has("$changeStream")
-		diagnosticSource = first != nil && (first.Has("$listLocalSessions") || first.Has("$currentOp"))
+		persistentSessions = first != nil && first.Has("$listSessions")
+		diagnosticSource = persistentSessions || first != nil && (first.Has("$listLocalSessions") || first.Has("$currentOp"))
 	}
 	for i, entry := range aggregationStages {
 		if stage, ok := entry.(*types.Document); ok {
@@ -373,6 +374,27 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 			spec := must.NotFail(d.Get("$listLocalSessions"))
 			sourceStart := time.Now()
 			supplied, err = h.listLocalSessionDocuments(connCtx, spec)
+			if len(stageStats) > 0 {
+				stageStats[0].Elapsed += time.Since(sourceStart)
+			}
+			if err != nil {
+				return nil, err
+			}
+			continue
+		}
+
+		if d.Len() == 1 && d.Has("$listSessions") {
+			if i != 0 {
+				return nil, handlererrors.NewCommandErrorMsg(40602, "$listSessions is only valid as the first stage in a pipeline")
+			}
+			if !collectionLevel || dbName != "config" || cName != "system.sessions" {
+				return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidNamespace, "$listSessions may only be run against config.system.sessions")
+			}
+			if document.Has("autocommit") {
+				return nil, handlererrors.NewCommandErrorMsg(263, "$listSessions cannot be used in a transaction")
+			}
+			sourceStart := time.Now()
+			supplied, err = h.listSessionDocuments(connCtx, must.NotFail(d.Get("$listSessions")))
 			if len(stageStats) > 0 {
 				stageStats[0].Elapsed += time.Since(sourceStart)
 			}
@@ -557,7 +579,7 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 		return nil, handleMaxTimeMSError(err, maxTimeMS, "aggregate")
 	}
 
-	if !collectionLevel {
+	if !collectionLevel || persistentSessions {
 		initial = iterator.Values(iterator.ForSlice(supplied))
 		iter, err = processStagesDocuments(ctx, closer, &stagesDocumentsParams{
 			stages: stagesDocuments, initial: initial, stats: stageStats,

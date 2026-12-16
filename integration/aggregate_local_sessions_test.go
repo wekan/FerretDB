@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
@@ -87,4 +88,72 @@ func TestAggregateListLocalSessions(t *testing.T) {
 		}).Err())
 		require.Empty(t, list(t))
 	}
+}
+
+func TestAggregateListSessions(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+		t.Skip("persistent session catalog requires SQLite or MongoDB")
+	}
+	s := setup.SetupWithOpts(t, &setup.SetupOpts{
+		BackendOptions: &setup.BackendOpts{SessionRefreshInterval: 100 * time.Millisecond},
+	})
+	ctx := s.Ctx
+	client := s.Collection.Database().Client()
+	catalog := client.Database("config").Collection("system.sessions")
+	pipeline := mongo.Pipeline{{{"$listSessions", bson.D{}}}}
+	_, err := s.Collection.Aggregate(ctx, pipeline)
+	var commandErr mongo.CommandError
+	require.ErrorAs(t, err, &commandErr)
+	require.EqualValues(t, 73, commandErr.Code)
+	_, err = catalog.Aggregate(ctx, mongo.Pipeline{{{"$match", bson.D{}}}, pipeline[0]})
+	require.ErrorAs(t, err, &commandErr)
+	require.EqualValues(t, 40602, commandErr.Code)
+	_, err = catalog.Aggregate(ctx, mongo.Pipeline{{{"$listSessions", false}}})
+	require.ErrorAs(t, err, &commandErr)
+	require.EqualValues(t, 14, commandErr.Code)
+	cursor, err := catalog.Aggregate(ctx, pipeline)
+	require.NoError(t, err)
+	require.NoError(t, cursor.Close(ctx))
+	if setup.IsMongoDB(t) {
+		return
+	}
+
+	_, err = catalog.Aggregate(ctx, mongo.Pipeline{{{"$listSessions", bson.D{{"allUsers", true}}}}})
+	require.ErrorAs(t, err, &commandErr)
+	require.EqualValues(t, 13, commandErr.Code)
+	others := bson.D{{"users", bson.A{bson.D{{"user", "someone-else"}, {"db", "admin"}}}}}
+	_, err = catalog.Aggregate(ctx, mongo.Pipeline{{{"$listSessions", others}}})
+	require.ErrorAs(t, err, &commandErr)
+	require.EqualValues(t, 13, commandErr.Code)
+
+	id := make([]byte, 16)
+	_, err = rand.Read(id)
+	require.NoError(t, err)
+	wireID := primitive.Binary{Subtype: 4, Data: id}
+	sessions := bson.A{bson.D{{"id", wireID}}}
+	admin := client.Database("admin")
+	require.NoError(t, admin.RunCommand(ctx, bson.D{{"refreshSessions", sessions}}).Err())
+	pipeline = append(pipeline, bson.D{{"$match", bson.D{{"_id.id", wireID}}}})
+	list := func() ([]bson.Raw, error) {
+		cursor, err := catalog.Aggregate(ctx, pipeline, options.Aggregate().SetBatchSize(1))
+		if err != nil {
+			return nil, err
+		}
+		var rows []bson.Raw
+		err = cursor.All(ctx, &rows)
+		return rows, err
+	}
+	require.EventuallyWithT(t, func(t *assert.CollectT) {
+		rows, err := list()
+		require.NoError(t, err)
+		require.Len(t, rows, 1)
+		require.Positive(t, rows[0].Lookup("lastUse").DateTime())
+	}, 5*time.Second, 50*time.Millisecond)
+	require.NoError(t, admin.RunCommand(ctx, bson.D{{"endSessions", sessions}}).Err())
+	require.EventuallyWithT(t, func(t *assert.CollectT) {
+		rows, err := list()
+		require.NoError(t, err)
+		require.Empty(t, rows)
+	}, 5*time.Second, 50*time.Millisecond)
 }

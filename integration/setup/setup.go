@@ -105,7 +105,8 @@ type BackendOpts struct {
 	CappedCleanupPercentage uint8
 
 	// TTL indexes cleanup interval. If not set, FerretDB defaults to 60s.
-	TTLCleanupInterval time.Duration
+	TTLCleanupInterval     time.Duration
+	SessionRefreshInterval time.Duration
 
 	// MaxBsonObjectSizeBytes is the maximum allowed size of a document, if not set FerretDB sets the default.
 	MaxBsonObjectSizeBytes int

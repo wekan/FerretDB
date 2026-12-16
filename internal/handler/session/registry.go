@@ -25,6 +25,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/logging"
 	"github.com/FerretDB/FerretDB/internal/util/resource"
@@ -44,6 +45,7 @@ type Registry struct {
 
 	// Note that different users can have sessions with the same UUID value,
 	// so a UUID is not really unique here.
+	ended    map[sessionKey]time.Time
 	sessions map[UserID]map[uuid.UUID]*sessionInfo // userID -> sessionID -> sessionInfo, empty UUID for no lsid
 
 	timeout time.Duration
@@ -61,6 +63,7 @@ type Registry struct {
 func NewRegistry(timeout time.Duration, l *slog.Logger) *Registry {
 	r := &Registry{
 		sessions: map[UserID]map[uuid.UUID]*sessionInfo{},
+		ended:    make(map[sessionKey]time.Time),
 		timeout:  timeout,
 		stop:     make(chan struct{}),
 		stopped:  make(chan struct{}),
@@ -142,6 +145,32 @@ func (r *Registry) LocalSessions(ctx context.Context) []LocalSession {
 	return result
 }
 
+type sessionKey struct {
+	user UserID
+	id   uuid.UUID
+}
+
+// CatalogSnapshot returns current sessions and end markers for a refresh.
+func (r *Registry) CatalogSnapshot() []backends.SessionRecord {
+	r.rw.RLock()
+	defer r.rw.RUnlock()
+	cutoff := time.Now().Add(-r.timeout)
+	var records []backends.SessionRecord
+	for user, sessions := range r.sessions {
+		for id, info := range sessions {
+			if id != uuid.Nil && !info.ended && !info.lastUsed.Before(cutoff) {
+				records = append(records, backends.SessionRecord{ID: id, User: user, LastUse: info.lastUsed})
+			}
+		}
+	}
+	for key, ended := range r.ended {
+		if !ended.Before(cutoff) {
+			records = append(records, backends.SessionRecord{ID: key.id, User: key.user, LastUse: ended, Ended: true})
+		}
+	}
+	return records
+}
+
 // NewSession creates a new session with a freshly generated ID and adds it to the registry.
 func (r *Registry) NewSession(ctx context.Context) uuid.UUID {
 	r.rw.Lock()
@@ -176,6 +205,9 @@ func (r *Registry) EndSessions(ctx context.Context, sessionIDs []uuid.UUID) {
 	userID := getUserID(ctx)
 
 	for _, sessionID := range sessionIDs {
+		if sessionID != uuid.Nil {
+			r.ended[sessionKey{user: userID, id: sessionID}] = time.Now()
+		}
 		if _, ok := r.sessions[userID][sessionID]; !ok {
 			continue
 		}
@@ -300,6 +332,9 @@ func (r *Registry) DeleteSessionsByIDs(userID UserID, sessionIDs []uuid.UUID) {
 // It does not hold RWMutex, hence the caller should hold RWMutex.
 func (r *Registry) deleteSessions(userID UserID, sessionIDs []uuid.UUID, reason string) {
 	for _, sessionID := range sessionIDs {
+		if reason == "killed" && sessionID != uuid.Nil {
+			r.ended[sessionKey{user: userID, id: sessionID}] = time.Now()
+		}
 		info := r.sessions[userID][sessionID]
 		if info == nil {
 			continue
@@ -321,6 +356,12 @@ func (r *Registry) deleteSessions(userID UserID, sessionIDs []uuid.UUID, reason 
 func (r *Registry) DeleteExpired() {
 	r.rw.Lock()
 	defer r.rw.Unlock()
+
+	for key, ended := range r.ended {
+		if time.Since(ended) > r.timeout {
+			delete(r.ended, key)
+		}
+	}
 
 	toEnd := map[UserID][]uuid.UUID{}
 	toExpire := map[UserID][]uuid.UUID{}

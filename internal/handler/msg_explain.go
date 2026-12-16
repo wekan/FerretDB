@@ -389,7 +389,7 @@ func (h *Handler) explainCollectionlessAggregate(ctx context.Context, params *co
 		first = params.StagesDocs[0].(*types.Document).Command()
 	}
 	switch first {
-	case "$currentOp", "$listLocalSessions", "$changeStream":
+	case "$currentOp", "$listLocalSessions", "$listSessions", "$changeStream":
 		// These sources do not require a leading $documents stage.
 	default:
 		if _, err := stages.CollectionlessSource(params.StagesDocs, true); err != nil {

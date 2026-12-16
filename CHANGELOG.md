@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Add `$listSessions` for SQLite using a periodically refreshed persistent
+  logical session catalog.
+
 - Allow `collMod` to increase SQLite time-series bucketing intervals
   without rebuilding existing buckets.
 
