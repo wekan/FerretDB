@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Use primary-key lookups for bounded `_id` membership filters on shared
+  SQL backends, including named vector-search prefilters.
+
 - Apply `$match`, `$sort`, `$project`, `$skip`, and `$limit` after
   `$listSearchIndexes` in the Amazon DocumentDB proxy.
 

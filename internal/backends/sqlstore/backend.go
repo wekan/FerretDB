@@ -203,7 +203,7 @@ func (c *collection) Explain(ctx context.Context, params *backends.ExplainParams
 	if err != nil {
 		return nil, err
 	}
-	_, indexed := exactDocumentID(params.Filter)
+	indexed := len(exactDocumentIDs(params.Filter)) != 0
 	fields := []any{"stage", "COLLSCAN"}
 	if indexed {
 		fields = []any{"stage", "IXSCAN", "indexName", backends.DefaultIndexName}

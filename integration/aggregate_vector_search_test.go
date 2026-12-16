@@ -330,6 +330,7 @@ func TestAggregateVectorSearchIndexedPrefilter(t *testing.T) {
 			"definition": bson.M{"fields": bson.A{
 				bson.M{"type": "vector", "path": "embedding", "numDimensions": 2, "similarity": "cosine"},
 				bson.M{"type": "filter", "path": "tenant"},
+				bson.M{"type": "filter", "path": "_id"},
 				bson.M{"type": "filter", "path": "active"},
 				bson.M{"type": "filter", "path": "priority"},
 				bson.M{"type": "filter", "path": "access.tenant"},
@@ -433,6 +434,11 @@ func TestAggregateVectorSearchIndexedPrefilter(t *testing.T) {
 			require.EqualValues(t, 1, result.Stages[0].Returned)
 			return result.Stages[0].Candidates
 		}
+		ids := bson.M{"_id": bson.M{"$in": bson.A{"scalar-tenant", "array-tenant"}}}
+		require.EqualValues(t, 6, candidates("", ids))
+		require.EqualValues(t, 2, candidates("embedding_by_tenant", ids))
+		require.Equal(t, search(coll, "", ids), search(coll, "embedding_by_tenant", ids))
+
 		require.EqualValues(t, 6, candidates("", active))
 		require.EqualValues(t, 1, candidates("embedding_by_tenant", active))
 		residual := bson.M{"$and": bson.A{
@@ -441,6 +447,17 @@ func TestAggregateVectorSearchIndexedPrefilter(t *testing.T) {
 		}}
 		require.EqualValues(t, 6, candidates("", residual))
 		require.EqualValues(t, 3, candidates("embedding_by_tenant", residual))
+
+		objectID := primitive.NewObjectID()
+		_, err := coll.InsertOne(ctx, bson.M{"_id": objectID, "embedding": bson.A{1, 0}})
+		require.NoError(t, err)
+		mixedIDs := bson.M{"_id": bson.M{"$in": bson.A{"scalar-tenant", objectID}}}
+		require.EqualValues(t, 7, candidates("", mixedIDs))
+		require.EqualValues(t, 2, candidates("embedding_by_tenant", mixedIDs))
+		require.Equal(t, []bson.M{{"_id": objectID, "score": float64(1)}}, search(coll, "embedding_by_tenant", mixedIDs))
+
+		numericID := bson.M{"_id": bson.M{"$in": bson.A{"scalar-tenant", int32(7)}}}
+		require.EqualValues(t, 7, candidates("embedding_by_tenant", numericID))
 	}
 }
 

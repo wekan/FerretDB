@@ -19,6 +19,8 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"errors"
+	"strings"
+
 	"sync"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
@@ -63,13 +65,17 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 		query += documentsByDatabase + p(1) + " AND c.collection_name = " + p(2)
 		args = []any{[]byte(c.database), []byte(c.name)}
 	}
-	if id, ok := exactDocumentID(params.Filter); ok {
-		key, err := documentKey(id)
-		if err != nil {
-			return nil, err
+	if ids := exactDocumentIDs(params.Filter); len(ids) != 0 {
+		markers := make([]string, 0, len(ids))
+		for _, id := range ids {
+			key, err := documentKey(id)
+			if err != nil {
+				return nil, err
+			}
+			markers = append(markers, p(len(args)+1))
+			args = append(args, key)
 		}
-		query += " AND d.document_key = " + p(len(args)+1)
-		args = append(args, key)
+		query += " AND d.document_key IN (" + strings.Join(markers, ", ") + ")"
 	} else if index.Name != "" {
 		query, args = c.hintedHashCandidates(query, args, index, params.Filter)
 	} else {
@@ -188,29 +194,25 @@ func (it *documentRows) close() {
 	}
 }
 
-// exactDocumentID recognizes predicates whose MongoDB equality matches
-// the stored key encoding. Other types, notably cross-type numeric values,
-// still use the handler's comparator over the complete result set.
-func exactDocumentID(filter *types.Document) (any, bool) {
+// exactDocumentIDs recognizes equality and small membership predicates on
+// ID types with a stable SQL key. Arrays cannot be stored as document IDs.
+func exactDocumentIDs(filter *types.Document) []any {
 	if filter.Len() == 0 {
-		return nil, false
+		return nil
 	}
 	id, err := filter.Get("_id")
 	if err != nil {
-		return nil, false
+		return nil
 	}
-	if ops, ok := id.(*types.Document); ok && ops.Len() == 1 {
-		id, err = ops.Get("$eq")
-		if err != nil {
-			return nil, false
+	terms := equalityTerms(id)
+	for _, term := range terms {
+		switch term.(type) {
+		case string, types.ObjectID:
+		default:
+			return nil
 		}
 	}
-	switch id.(type) {
-	case string, types.ObjectID:
-		return id, true
-	default:
-		return nil, false
-	}
+	return terms
 }
 
 func documentKey(id any) ([]byte, error) {

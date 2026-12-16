@@ -101,6 +101,8 @@ starts with `$vectorSearch`. A vector-search branch streams its candidates
 into the ranker. The storage query can use
 an existing ordinary index on the filter field. For example, add an ordinary
 index with `db.items.createIndex({ tenantId: 1 })` for the definition above.
+On shared SQL backends, a declared `_id` filter using `$in` with at most
+16 string or ObjectID values can use primary-key lookups.
 
 Pushdown applies to declared fields using equality or a non-empty `$in`
 over strings, booleans, and ObjectIDs. SQLite and PostgreSQL also accept 32-bit
