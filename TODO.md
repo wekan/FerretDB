@@ -280,9 +280,9 @@ newest push, and the platforms each test image publishes from its registry.
   shared SQL path on remote engines and the MySQL path on MariaDB, and
   support time-series destinations. Match `$merge` write batch byte boundaries
   and error ordering precisely, and revalidate destination placement and
-  indexes against concurrent writers in other server processes. Verify dotted and
-  compound keys, collation, remaining pipeline bindings, index write validation, and
-  backend failure behavior. Implement destination authorization.
+  indexes against concurrent writers in other server processes. Verify remaining dotted and compound key cases,
+  collation, pipeline bindings, index write validation, and backend failure
+  behavior. Implement destination authorization.
 - **Search fusion stages:** extend `$rankFusion` and `$scoreFusion` for
   full-text search branches. Source documents, branch results, and fused results
   spill to disk. Add disk-backed sorting and merging for ranking keys and

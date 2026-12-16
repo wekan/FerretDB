@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Resolve dotted `$merge` join keys through embedded documents. Reject
+  paths that cross an array, even when a component looks like a position.
+  Verify matching and insertion using a compound unique index with a
+  dotted field.
+
 - Keep `$$NOW` consistent in `$merge` source stages, `let` bindings,
   and matched update pipelines. Resolve source variables before submitting
   a batch so a binding error leaves that batch unwritten.

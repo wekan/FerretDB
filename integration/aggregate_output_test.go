@@ -350,3 +350,63 @@ func TestAggregateMergeBindingErrorBeforeBatch(t *testing.T) {
 	require.NoError(t, target.FindOne(ctx, bson.D{{"_id", 1}, {"value", 1}}).Err())
 	require.NoError(t, target.FindOne(ctx, bson.D{{"_id", 2}, {"value", 2}}).Err())
 }
+
+func TestAggregateMergeCompoundDottedKey(t *testing.T) {
+	t.Parallel()
+	ctx, source := setup.Setup(t)
+	target := source.Database().Collection("compound_dotted")
+	embedded := bson.D{{"key", "x"}}
+	_, err := source.InsertMany(ctx, []any{
+		bson.D{{"_id", 1}, {"tenant", "a"}, {"scope", embedded}, {"value", 3}},
+		bson.D{{"_id", 2}, {"tenant", "b"}, {"scope", embedded}, {"value", 4}},
+	})
+	require.NoError(t, err)
+	_, err = target.InsertOne(ctx, bson.D{{"_id", 9}, {"tenant", "a"}, {"scope", embedded}, {"value", 1}})
+	require.NoError(t, err)
+	_, err = target.Indexes().CreateOne(ctx, mongo.IndexModel{
+		Keys: bson.D{{"tenant", 1}, {"scope.key", 1}}, Options: options.Index().SetUnique(true),
+	})
+	require.NoError(t, err)
+
+	cursor, err := source.Aggregate(ctx, mongo.Pipeline{
+		{{"$unset", "_id"}},
+		{{"$merge", bson.D{{"into", target.Name()}, {"on", bson.A{"scope.key", "tenant"}}}}},
+	})
+	require.NoError(t, err)
+	require.NoError(t, cursor.Close(ctx))
+	require.NoError(t, target.FindOne(ctx, bson.D{{"_id", 9}, {"tenant", "a"}, {"value", 3}}).Err())
+	require.NoError(t, target.FindOne(ctx, bson.D{{"tenant", "b"}, {"value", 4}}).Err())
+}
+
+func TestAggregateMergeDottedKeyThroughArray(t *testing.T) {
+	t.Parallel()
+	ctx, source := setup.Setup(t)
+	target := source.Database().Collection("dotted_array")
+	_, err := source.InsertOne(ctx, bson.D{{"_id", 1}, {"scope", bson.A{bson.D{{"key", "x"}}}}})
+	require.NoError(t, err)
+	_, err = target.Indexes().CreateOne(ctx, mongo.IndexModel{
+		Keys: bson.D{{"scope.0.key", 1}}, Options: options.Index().SetUnique(true),
+	})
+	require.NoError(t, err)
+	_, err = source.Aggregate(ctx, mongo.Pipeline{
+		{{"$merge", bson.D{{"into", target.Name()}, {"on", "scope.0.key"}}}},
+	})
+	var cmdErr mongo.CommandError
+	require.ErrorAs(t, err, &cmdErr)
+	require.EqualValues(t, 51132, cmdErr.Code)
+	count, err := target.CountDocuments(ctx, bson.D{})
+	require.NoError(t, err)
+	require.Zero(t, count)
+
+	// The same numeric component can name a field in an embedded document.
+	_, err = source.ReplaceOne(ctx, bson.D{{"_id", 1}}, bson.D{
+		{"_id", 1}, {"scope", bson.D{{"0", bson.D{{"key", "x"}}}}},
+	})
+	require.NoError(t, err)
+	cursor, err := source.Aggregate(ctx, mongo.Pipeline{
+		{{"$merge", bson.D{{"into", target.Name()}, {"on", "scope.0.key"}}}},
+	})
+	require.NoError(t, err)
+	require.NoError(t, cursor.Close(ctx))
+	require.NoError(t, target.FindOne(ctx, bson.D{{"_id", 1}}).Err())
+}

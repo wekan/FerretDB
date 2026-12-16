@@ -317,12 +317,25 @@ func (h *Handler) writeAggregateMerge(ctx context.Context, m *aggregateMerge, it
 
 const mergeNoMatchCode = handlererrors.ErrorCode(13113)
 
+// mergeKeyValue traverses embedded documents. Numeric components are field names.
+func mergeKeyValue(doc *types.Document, path types.Path) any {
+	var value any = doc
+	for _, component := range path.Slice() {
+		nested, ok := value.(*types.Document)
+		if !ok {
+			return nil
+		}
+		value, _ = nested.Get(component)
+	}
+	return value
+}
+
 func (m *aggregateMerge) filter(doc *types.Document) (*types.Document, error) {
 	filter := types.MakeDocument(len(m.keys))
 	for _, key := range m.keys {
-		value, err := doc.GetByPath(key)
-		if err != nil && key.String() == "_id" {
-			value, err = types.NewObjectID(), nil
+		value := mergeKeyValue(doc, key)
+		if value == nil && key.String() == "_id" {
+			value = types.NewObjectID()
 			doc.Set("_id", value)
 		}
 		switch value.(type) {
@@ -330,9 +343,6 @@ func (m *aggregateMerge) filter(doc *types.Document) (*types.Document, error) {
 			return nil, handlererrors.NewCommandErrorMsg(51185, "$merge 'on' field is an array: "+key.String())
 		case nil, types.NullType, types.UndefinedType:
 			return nil, handlererrors.NewCommandErrorMsg(51132, "$merge 'on' field is missing or null: "+key.String())
-		}
-		if err != nil {
-			return nil, handlererrors.NewCommandErrorMsg(51132, "$merge 'on' field is missing: "+key.String())
 		}
 		filter.Set(key.String(), must.NotFail(types.NewDocument("$eq", value)))
 	}
@@ -437,8 +447,8 @@ func (check mergeCheckKeys) Process(_ context.Context, iter types.DocumentsItera
 			if path.String() == "_id" {
 				continue // The update pipeline preserves and validates _id.
 			}
-			value, err := doc.GetByPath(path)
-			if err != nil || types.Compare(value, must.NotFail(check.source.GetByPath(path))) != types.Equal {
+			value := mergeKeyValue(doc, path)
+			if value == nil || types.Compare(value, mergeKeyValue(check.source, path)) != types.Equal {
 				return key, nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrImmutableField,
 					"$merge update pipeline would modify an 'on' field: "+path.String())
 			}
