@@ -233,3 +233,43 @@ func lookupArrayDocuments(array *types.Array, documentKey string, includeMissing
 
 	return res, nil
 }
+
+// TraversesArray reports whether a path encounters an array at any component.
+func TraversesArray(doc *types.Document, path []string) bool {
+	for _, field := range path {
+		value, _ := doc.Get(field)
+		switch v := value.(type) {
+		case *types.Document:
+			doc = v
+		case *types.Array:
+			return true
+		default:
+			return false
+		}
+	}
+	return false
+}
+
+// GeoIndexContainsDocument checks sparse membership for 2dsphere versions 2 and 3.
+func GeoIndexContainsDocument(doc *types.Document, paths []types.Path) (bool, error) {
+	for _, path := range paths {
+		values, err := FindValues(doc, path, &FindValuesOpts{
+			FindArrayDocuments: true, FindArrayIndex: true,
+		})
+		if err != nil {
+			return false, err
+		}
+		for _, value := range values {
+			switch value := value.(type) {
+			case types.NullType:
+				continue
+			case *types.Array:
+				if value.Len() == 0 {
+					continue
+				}
+			}
+			return true, nil
+		}
+	}
+	return false, nil
+}

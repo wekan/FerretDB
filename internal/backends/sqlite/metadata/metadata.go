@@ -37,7 +37,9 @@ const (
 	//   4: indexes with numeric path components receive write validation triggers;
 	//   5: ordinary compound B-tree write checks also reject parallel arrays.
 	//   6: wildcard text declarations no longer use an invalid JSON path.
-	CurrentIndexFormat = 6
+	//   7: compound 2dsphere indexes retain leading multikey history.
+	CurrentIndexFormat = 7
+	geoHistoryFormat   = 7
 
 	// wildcardTextIndexFormat fixes physical placeholders for wildcard text indexes.
 	wildcardTextIndexFormat = 6

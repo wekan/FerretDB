@@ -1137,7 +1137,7 @@ func aggregateIndexLister(db backends.Database) func(context.Context, string) (*
 		if err != nil {
 			return nil, err
 		}
-		indexes, err := target.ListIndexes(ctx, new(backends.ListIndexesParams))
+		indexes, err := target.ListIndexes(ctx, &backends.ListIndexesParams{GeoHistory: true})
 		if backends.ErrorCodeIs(err, backends.ErrorCodeCollectionDoesNotExist, backends.ErrorCodeDatabaseDoesNotExist) {
 			return &backends.ListIndexesResult{TextIndexMetadata: true}, nil
 		}

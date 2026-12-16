@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Persist multikey history for the leading ordinary field of non-partial
+  compound `2dsphere` indexes on SQLite. Updates and deletes retain the
+  restriction on `$expr` bounds until index rebuild. SQLite index format 7
+  initializes this history from existing documents during upgrade.
+
 - Check multikey `$expr` bounds during `$geoNear` planner-only explain.
   Report error 291 when no unhinted plan remains. Accept an explicit
   hint that permits an ordinary scan without evaluating distances.

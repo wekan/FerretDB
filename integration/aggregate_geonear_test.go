@@ -1677,6 +1677,62 @@ func TestAggregateGeoNearCompoundExprAlternatives(t *testing.T) {
 	require.NoError(t, run(filter))
 }
 
+func TestAggregateGeoNearMultikeyHistory(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires durable geospatial multikey metadata")
+	}
+	ctx, coll := setup.Setup(t)
+	point := bson.A{1, 0}
+	_, err := coll.InsertOne(ctx, bson.D{{"_id", 1}, {"tag", bson.A{1}}, {"point", point}})
+	require.NoError(t, err)
+	model := mongo.IndexModel{Keys: bson.D{{"tag", 1}, {"point", "2dsphere"}}}
+	index, err := coll.Indexes().CreateOne(ctx, model)
+	require.NoError(t, err)
+	query := bson.D{{"$expr", bson.D{{"$eq", bson.A{"$tag", 1}}}}}
+	spec := bson.D{{"key", "point"}, {"near", bson.D{{"type", "Point"}, {"coordinates", bson.A{0, 0}}}}, {"distanceField", "distance"}, {"query", query}}
+	cmd := bson.D{{"aggregate", coll.Name()}, {"pipeline", bson.A{bson.D{{"$geoNear", spec}}}}, {"cursor", bson.D{}}}
+	check := func(multikey bool) {
+		t.Helper()
+		for _, request := range []bson.D{cmd, {{"explain", cmd}, {"verbosity", "queryPlanner"}}} {
+			err := coll.Database().RunCommand(ctx, request).Err()
+			if !multikey {
+				require.NoError(t, err)
+				continue
+			}
+			var ce mongo.CommandError
+			require.ErrorAs(t, err, &ce)
+			require.EqualValues(t, 291, ce.Code)
+		}
+	}
+	rebuild := func() {
+		t.Helper()
+		_, err := coll.Indexes().DropOne(ctx, index)
+		require.NoError(t, err)
+		_, err = coll.Indexes().CreateOne(ctx, model)
+		require.NoError(t, err)
+		check(false)
+	}
+	set := func(tag any) {
+		t.Helper()
+		_, err := coll.UpdateOne(ctx, bson.M{"_id": 1}, bson.M{"$set": bson.M{"tag": tag}})
+		require.NoError(t, err)
+	}
+	set(1)
+	check(true)
+	rebuild()
+	_, err = coll.InsertOne(ctx, bson.D{{"_id", 2}, {"tag", bson.A{2}}, {"point", point}})
+	require.NoError(t, err)
+	_, err = coll.DeleteOne(ctx, bson.M{"_id": 2})
+	require.NoError(t, err)
+	check(true)
+	rebuild()
+	set(bson.A{2})
+	set(1)
+	check(true)
+	rebuild()
+}
+
 func TestAggregateGeoNearCompoundDottedPrefix(t *testing.T) {
 	t.Parallel()
 	ctx, collection := setup.Setup(t)

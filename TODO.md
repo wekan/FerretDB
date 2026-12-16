@@ -119,8 +119,9 @@ newest push, and the platforms each test image publishes from its registry.
   MongoDB 8.0 can omit points across the antimeridian or near the poles
   even when their spherical distance is within the requested radius.
   Verify compound geospatial index eligibility for remaining leading-field
-  predicates, multikey paths, and collations. Persist multikey
-  path history for compound geospatial indexes across deletes and updates.
+  predicates, multikey paths, and collations. Persist leading
+  multikey history for partial compound geospatial indexes on SQLite
+  and for compound geospatial indexes on other backends.
   Verify remaining find proximity predicate syntax, option combinations, and
   planner details against MongoDB.
   Verify on live backends and against MongoDB.

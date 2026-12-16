@@ -495,7 +495,10 @@ func (cc *collectionContract) Compact(ctx context.Context, params *CompactParams
 }
 
 // ListIndexesParams represents the parameters of Collection.ListIndexes method.
-type ListIndexesParams struct{}
+type ListIndexesParams struct {
+	// GeoHistory requests multikey history for geospatial planning.
+	GeoHistory bool
+}
 
 // ListIndexesResult represents the results of Collection.ListIndexes method.
 type ListIndexesResult struct {
@@ -506,8 +509,10 @@ type ListIndexesResult struct {
 
 // IndexInfo represents information about a single index.
 type IndexInfo struct {
-	Name string
-	Key  []IndexKeyPair
+	// GeoPrefixMultikey records array history for a leading ordinary key before a 2dsphere key.
+	GeoPrefixMultikey bool
+	Name              string
+	Key               []IndexKeyPair
 	// ExpireAfterSeconds, when non-nil, marks this as a TTL index; documents whose
 	// indexed date field is older than this many seconds are removed by the background reaper.
 	ExpireAfterSeconds *int32

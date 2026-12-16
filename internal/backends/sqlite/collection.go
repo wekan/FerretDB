@@ -909,6 +909,11 @@ func (c *collection) ListIndexes(ctx context.Context, params *backends.ListIndex
 	if err != nil {
 		return nil, err
 	}
+	if params != nil && params.GeoHistory {
+		if err := coll.LoadGeoHistory(ctx, db, indexes); err != nil {
+			return nil, err
+		}
+	}
 	return &backends.ListIndexesResult{TextIndexMetadata: true, Indexes: indexes}, nil
 }
 

@@ -24,6 +24,7 @@ import (
 
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/backends/indexbounds"
+	"github.com/FerretDB/FerretDB/internal/handler/commonpath"
 	"github.com/FerretDB/FerretDB/internal/handler/sjson"
 	"github.com/FerretDB/FerretDB/internal/types"
 )
@@ -40,11 +41,40 @@ const SparseKeyFunction = "ferret_has_sparse_index_key"
 // SparseKeysFunction extracts the encoded key list for a unique sparse index.
 const SparseKeysFunction = "ferret_sparse_index_keys"
 
+// GeoMultikeyFunction detects indexed arrays on a compound 2dsphere prefix.
+const GeoMultikeyFunction = "ferret_geo_multikey"
+
+func geoMultikey(args ...driver.Value) (driver.Value, error) {
+	doc, paths, err := decodeIndexPaths(args)
+	if err != nil {
+		return nil, err
+	}
+	if !commonpath.TraversesArray(doc, paths[0]) {
+		return int64(0), nil
+	}
+	if len(paths) == 1 {
+		return int64(1), nil
+	}
+	var locations []types.Path
+	for _, path := range paths[1:] {
+		locations = append(locations, types.NewStaticPath(path...))
+	}
+	member, err := commonpath.GeoIndexContainsDocument(doc, locations)
+	if err != nil {
+		return nil, err
+	}
+	if member {
+		return int64(1), nil
+	}
+	return int64(0), nil
+}
+
 var indexKeyFunctions = []struct {
 	name string
 	argc int32
 	call func(...driver.Value) (driver.Value, error)
 }{
+	{GeoMultikeyFunction, -1, geoMultikey},
 	{SparseKeysFunction, -1, sparseKeys},
 	{SparseKeyFunction, -1, sparseKey},
 	{ValidateNumericPathFunction, 2, validateNumericPath},

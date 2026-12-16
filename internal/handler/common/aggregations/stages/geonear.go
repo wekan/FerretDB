@@ -475,7 +475,7 @@ func (g *geoNear) selectGeoIndex(indexes []backends.IndexInfo) error {
 				g.planeOptions = index.Plane2DOptions.WithDefaults()
 			}
 			if key.Sphere2D && (g.key == "" || len(sphere) == 0 || (g.hint == nil && len(g.expressionIndexes) != 0)) {
-				if position > 0 && g.key != "" && !common.FilterSupportsGeoIndexPrefix(g.filter, index.Key[0].Field, collated, index.Key[0].Sphere2D, false) {
+				if position > 0 && g.key != "" && !common.FilterSupportsGeoIndexPrefix(g.filter, index.Key[0].Field, collated, index.Key[0].Sphere2D, index.GeoPrefixMultikey) {
 					if g.hint == nil {
 						continue
 					}
@@ -734,21 +734,10 @@ func geoIndexLocations(index backends.IndexInfo) ([]types.Path, error) {
 }
 
 func (index geoExpressionIndex) multikey(doc *types.Document) (bool, error) {
-	parent := doc
-	for _, field := range index.prefix.Slice() {
-		value, _ := parent.Get(field)
-		switch v := value.(type) {
-		case *types.Document:
-			parent = v
-			continue
-		case *types.Array:
-			// This path expands into index keys if the document is indexed.
-		default:
-			return false, nil
-		}
-		return index.contains(doc)
+	if !commonpath.TraversesArray(doc, index.prefix.Slice()) {
+		return false, nil
 	}
-	return false, nil
+	return index.contains(doc)
 }
 
 func (index geoExpressionIndex) contains(doc *types.Document) (bool, error) {
@@ -760,13 +749,13 @@ func (index geoExpressionIndex) contains(doc *types.Document) (bool, error) {
 	if len(index.locations) == 0 {
 		return true, nil
 	}
-	return geoIndexContainsDocument(doc, index.locations)
+	return commonpath.GeoIndexContainsDocument(doc, index.locations)
 }
 
 // checkHintedScanDocument checks whether a sparse compound 2dsphere index
 // would return the filtered document from a scan without distance metadata.
 func (g *geoNear) checkHintedScanDocument(doc *types.Document) error {
-	member, err := geoIndexContainsDocument(doc, g.hintedScanKeys)
+	member, err := commonpath.GeoIndexContainsDocument(doc, g.hintedScanKeys)
 	if err != nil {
 		return err
 	}
@@ -774,29 +763,6 @@ func (g *geoNear) checkHintedScanDocument(doc *types.Document) error {
 		return geoNearMissingDistanceError()
 	}
 	return nil
-}
-
-func geoIndexContainsDocument(doc *types.Document, paths []types.Path) (bool, error) {
-	for _, path := range paths {
-		values, err := commonpath.FindValues(doc, path, &commonpath.FindValuesOpts{
-			FindArrayDocuments: true, FindArrayIndex: true,
-		})
-		if err != nil {
-			return false, err
-		}
-		for _, value := range values {
-			switch value := value.(type) {
-			case types.NullType:
-				continue
-			case *types.Array:
-				if value.Len() == 0 {
-					continue
-				}
-			}
-			return true, nil
-		}
-	}
-	return false, nil
 }
 
 func geoNearMissingDistanceError() error {

@@ -30,6 +30,8 @@ import (
 
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
+	"github.com/FerretDB/FerretDB/internal/handler/sjson"
+	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/fsql"
 	"github.com/FerretDB/FerretDB/internal/util/state"
 	"github.com/FerretDB/FerretDB/internal/util/testutil"
@@ -1708,4 +1710,58 @@ func TestPublishTimeSeriesRejectsChangedRetention(t *testing.T) {
 	require.Equal(t, expected.Collection.UUID, current.Settings.UUID)
 	require.EqualValues(t, 86400, current.Settings.TimeSeries.ExpireAfterSeconds)
 	require.NotNil(t, mustCollectionGet(t, ctx, r, db, staged))
+}
+
+func TestGeoHistoryUpgrade(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Ctx(t)
+	uri := testutil.TestSQLiteURI(t, "")
+	sp, err := state.NewProvider("")
+	require.NoError(t, err)
+	const dbName, name = "geo", "items"
+	index := IndexInfo{Name: "geo_tag", Key: []IndexKeyPair{{Field: "tag.child"}, {Field: "point", Sphere2D: true}}}
+	open := func() *Registry {
+		r, err := NewRegistry(uri, 100, testutil.Logger(t), sp)
+		require.NoError(t, err)
+		return r
+	}
+	func() {
+		r := open()
+		defer r.Close()
+		require.NoError(t, r.IndexesCreate(ctx, dbName, name, []IndexInfo{index}))
+		c := mustCollectionGet(t, ctx, r, dbName, name)
+		db := r.DatabaseGetExisting(ctx, dbName)
+		c.Settings.IndexFormat = geoHistoryFormat - 1
+		require.NoError(t, db.InTransaction(ctx, func(tx *fsql.Tx) error {
+			if err := dropGeoHistory(ctx, tx, c.TableName, index); err != nil {
+				return err
+			}
+			_, err := tx.ExecContext(ctx, "UPDATE "+journalIdentifier(metadataTableName)+" SET settings=? WHERE name=?", c.Settings, name)
+			return err
+		}))
+		tag, err := types.NewArray("x")
+		require.NoError(t, err)
+		point, err := types.NewArray(int32(1), int32(2))
+		require.NoError(t, err)
+		doc, err := types.NewDocument("_id", "a", "tag", tag, "point", point)
+		require.NoError(t, err)
+		data, err := sjson.Marshal(doc)
+		require.NoError(t, err)
+		_, err = db.ExecContext(ctx, fmt.Sprintf("INSERT INTO %s (%s) VALUES (jsonb(?))", journalIdentifier(c.TableName), DefaultColumn), string(data))
+		require.NoError(t, err)
+	}()
+	func() {
+		r := open()
+		defer r.Close()
+		c := mustCollectionGet(t, ctx, r, dbName, name)
+		require.Equal(t, CurrentIndexFormat, c.Settings.IndexFormat)
+		_, err := r.DatabaseGetExisting(ctx, dbName).ExecContext(ctx, "DELETE FROM "+journalIdentifier(c.TableName))
+		require.NoError(t, err)
+	}()
+	r := open()
+	defer r.Close()
+	c := mustCollectionGet(t, ctx, r, dbName, name)
+	indexes := []backends.IndexInfo{{Name: index.Name}}
+	require.NoError(t, c.LoadGeoHistory(ctx, r.DatabaseGetExisting(ctx, dbName), indexes))
+	require.True(t, indexes[0].GeoPrefixMultikey)
 }

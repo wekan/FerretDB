@@ -327,6 +327,11 @@ func (r *Registry) upgradeIndexFormat(
 		}
 
 		for _, index := range c.Settings.Indexes {
+			if c.Settings.IndexFormat < geoHistoryFormat {
+				if err := createGeoHistory(ctx, tx, c.TableName, index); err != nil {
+					return err
+				}
+			}
 			if c.Settings.IndexFormat < compoundIndexChecksFormat {
 				// Existing invalid rows remain visible so they can be repaired.
 				if err := ensureBtreeIndexChecks(ctx, tx, c.TableName, index, false); err != nil {
@@ -959,6 +964,11 @@ func dropCollectionInTransaction(ctx context.Context, tx *fsql.Tx, dbName string
 	if _, err := tx.ExecContext(ctx, q, c.Name); err != nil {
 		return err
 	}
+	for _, index := range c.Settings.Indexes {
+		if err := dropGeoHistory(ctx, tx, c.TableName, index); err != nil {
+			return err
+		}
+	}
 	q = fmt.Sprintf("DROP TABLE %s", journalIdentifier(c.TableName))
 	if _, err := tx.ExecContext(ctx, q); err != nil {
 		return err
@@ -1234,6 +1244,9 @@ func (r *Registry) indexesCreate(ctx context.Context, dbName, collectionName str
 					return err
 				}
 			}
+			if err := createGeoHistory(ctx, tx, c.TableName, index); err != nil {
+				return err
+			}
 			if err := ensureBtreeIndexChecks(ctx, tx, c.TableName, index, true); err != nil {
 				return err
 			}
@@ -1320,6 +1333,9 @@ func (r *Registry) indexesDrop(ctx context.Context, dbName, collectionName strin
 			}
 			q := "DROP INDEX " + journalIdentifier(c.TableName+"_"+name)
 			if _, err := tx.ExecContext(ctx, q); err != nil {
+				return err
+			}
+			if err := dropGeoHistory(ctx, tx, c.TableName, c.Settings.Indexes[i]); err != nil {
 				return err
 			}
 			insert, update := numericIndexTriggerNames(c.TableName, name)
