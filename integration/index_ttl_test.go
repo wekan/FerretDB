@@ -15,6 +15,7 @@
 package integration
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -1116,5 +1117,51 @@ func TestGeoWithinNamedShapeArguments(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestGeoWithinSphericalCircleGeometryTypes(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	point := bson.D{{"type", "Point"}, {"coordinates", bson.A{0, 0}}}
+	line := bson.D{{"type", "LineString"}, {"coordinates", bson.A{bson.A{-1, 0}, bson.A{1, 0}}}}
+	polygon := bson.D{{"type", "Polygon"}, {"coordinates", bson.A{bson.A{bson.A{-1, -1}, bson.A{1, -1}, bson.A{0, 1}, bson.A{-1, -1}}}}}
+	for _, test := range []struct {
+		id    string
+		value any
+	}{
+		{"point", point},
+		{"line", line},
+		{"polygon", polygon},
+		{"collection", bson.D{{"type", "GeometryCollection"}, {"geometries", bson.A{point, line, polygon}}}},
+		{"multiPoint", bson.D{{"type", "MultiPoint"}, {"coordinates", bson.A{bson.A{0, 0}, bson.A{1, 0}}}}},
+		{"crossing", bson.D{{"type", "LineString"}, {"coordinates", bson.A{bson.A{0, 0}, bson.A{100, 0}}}}},
+		{"antimeridianLine", bson.D{{"type", "LineString"}, {"coordinates", bson.A{bson.A{160, 0}, bson.A{-160, 0}}}}},
+		{"antimeridianPolygon", bson.D{{"type", "Polygon"}, {"coordinates", bson.A{bson.A{bson.A{160, -15}, bson.A{-160, -15}, bson.A{180, 30}, bson.A{160, -15}}}}}},
+	} {
+		_, err := collection.InsertOne(ctx, bson.D{{"_id", test.id}, {"location", test.value}})
+		require.NoError(t, err)
+	}
+	nearby := []string{"point", "line", "polygon", "collection", "multiPoint"}
+	for _, test := range []struct {
+		radius float64
+		ids    []string
+	}{
+		{0.1, nearby},
+		{170 * math.Pi / 180, append(append([]string{}, nearby...), "crossing")},
+		{4, append(append([]string{}, nearby...), "crossing", "antimeridianLine", "antimeridianPolygon")},
+	} {
+		filter := bson.D{{"location", bson.D{{"$geoWithin", bson.D{{"$centerSphere", bson.A{bson.A{0, 0}, test.radius}}}}}}}
+		cursor, err := collection.Find(ctx, filter)
+		require.NoError(t, err)
+		var rows []struct {
+			ID string `bson:"_id"`
+		}
+		require.NoError(t, cursor.All(ctx, &rows))
+		var ids []string
+		for _, row := range rows {
+			ids = append(ids, row.ID)
+		}
+		require.ElementsMatch(t, test.ids, ids, "radius %v", test.radius)
 	}
 }

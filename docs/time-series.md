@@ -202,7 +202,9 @@ radius. `$centerSphere` still requires valid longitude and latitude.
 
 Use `$centerSphere` for circular filters on longitude and latitude. Supply the
 radius in radians. FerretDB matches legacy coordinate pairs and GeoJSON
-`Point` values.
+points, lines, polygons, and multipart geometries. A line or polygon must
+be entirely inside the circle, and every member of a geometry collection
+must be inside.
 
 `$geometry` also accepts GeoJSON Polygon and MultiPolygon regions for
 Point and MultiPoint metadata with the default coordinate system. A

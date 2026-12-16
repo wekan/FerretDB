@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Support GeoJSON line and polygon containment in spherical
+  `$geoWithin.$centerSphere` queries, including multipart geometries
+  and geometry collections. Check complete arcs and polygon interiors.
+
 - Accept ordered documents as argument lists for `$geoWithin` box,
   circle, and legacy polygon shapes. Ignore trailing `$box` arguments.
 

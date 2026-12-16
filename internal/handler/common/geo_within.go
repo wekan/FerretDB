@@ -18,6 +18,7 @@ import (
 	"cmp"
 	"math"
 
+	"github.com/golang/geo/s1"
 	"github.com/golang/geo/s2"
 
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
@@ -131,6 +132,13 @@ func sphericalGeoWithinCircle(lon, lat, radius float64) geoWithinRegion {
 	const radians = math.Pi / 180
 	centerLat := lat * radians
 	centerCos := math.Cos(centerLat)
+	center := s2.PointFromLatLng(s2.LatLngFromDegrees(lat, lon))
+	antipode := s2.Point{Vector: center.Mul(-1)}
+	limit := s1.ChordAngleFromAngle(s1.Angle(min(radius, math.Pi)))
+	containsEdge := func(a, b s2.Point) bool {
+		_, outside := s2.UpdateMaxDistance(center, a, b, limit)
+		return !outside
+	}
 	return geoWithinRegion{spherical: true, test: func(pointLon, pointLat float64) bool {
 		if !validSphericalCoordinates(pointLon, pointLat) {
 			return false
@@ -141,6 +149,29 @@ func sphericalGeoWithinCircle(lon, lat, radius float64) geoWithinRegion {
 		h := sinLat*sinLat + centerCos*math.Cos(pointLat*radians)*sinLon*sinLon
 		angle := 2 * math.Asin(math.Sqrt(min(1, max(0, h))))
 		return angle <= radius
+	}, line: func(coordinates *types.Array) bool {
+		points := geoWithinPolyline(coordinates)
+		if points == nil {
+			return false
+		}
+		for i := 1; i < len(points); i++ {
+			if !containsEdge(points[i-1], points[i]) {
+				return false
+			}
+		}
+		return true
+	}, area: func(coordinates *types.Array) bool {
+		polygon, err := geoWithinSphericalPolygon(coordinates, false)
+		if err != nil || (radius < math.Pi && polygon.ContainsPoint(antipode)) {
+			return false
+		}
+		for i := range polygon.NumEdges() {
+			edge := polygon.Edge(i)
+			if !containsEdge(edge.V0, edge.V1) {
+				return false
+			}
+		}
+		return true
 	}}
 }
 
