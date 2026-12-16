@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Match MongoDB errors for misplaced and repeated `$documents` stages in
+  `$lookup` and `$unionWith` pipelines.
+
 - Reject `$out` and `$merge` inside `$lookup` and `$unionWith` with the
   corresponding MongoDB error in aggregation and explain.
 

@@ -81,6 +81,10 @@ func newUnionWith(stage *types.Document) (aggregations.Stage, error) {
 		return res, nil
 	}
 
+	if _, err := validateForeignSource(coll, pipeline); err != nil {
+		return nil, err
+	}
+
 	subStages := make([]aggregations.Stage, 0, pipeline.Len())
 
 	for i := 0; i < pipeline.Len(); i++ {
@@ -93,10 +97,6 @@ func newUnionWith(stage *types.Document) (aggregations.Stage, error) {
 			)
 		}
 
-		if stageDoc.Has("$documents") {
-			return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrInvalidNamespace,
-				"$unionWith with a $documents source requires omitting coll", "$documents (stage)")
-		}
 		if stageDoc.Has("$geoNear") && i != 0 {
 			return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue, "$geoNear must be the first stage", "aggregate")
 		}

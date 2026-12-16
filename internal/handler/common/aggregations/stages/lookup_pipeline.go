@@ -287,13 +287,17 @@ func rejectForeignWrites(pipeline *types.Array, parent string, code handlererror
 
 // foreignPipelineSource checks whether the pipeline has a valid foreign source.
 func foreignPipelineSource(from string, pipeline []any) (any, error) {
-	source, err := CollectionlessSource(pipeline, from == "")
-	var cmdErr *handlererrors.CommandError
-	if from == "" && errors.As(err, &cmdErr) && cmdErr.Code() == handlererrors.ErrInvalidNamespace {
-		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrFailedToParse,
-			"A foreign pipeline without a collection must start with $documents")
+	if from == "" {
+		var first *types.Document
+		if len(pipeline) != 0 {
+			first, _ = pipeline[0].(*types.Document)
+		}
+		if first == nil || !first.Has("$documents") {
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrFailedToParse,
+				"A foreign pipeline without a collection must start with $documents")
+		}
 	}
-	return source, err
+	return CollectionlessSource(pipeline, from == "")
 }
 
 func newForeignUnion(value any) (foreignPipeline, error) {

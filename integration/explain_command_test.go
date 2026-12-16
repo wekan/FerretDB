@@ -2363,6 +2363,8 @@ func TestExplainAggregateStageArguments(t *testing.T) {
 			bson.D{{"$setWindowFields", bson.D{{"output", bson.D{{"total", bson.D{{"$sum", "$$local"}}}}}}}},
 		}},
 	}}}
+	lateDocuments := bson.A{bson.D{{"$limit", 1}}, bson.D{{"$documents", bson.A{}}}}
+	repeatedDocuments := bson.A{bson.D{{"$documents", bson.A{}}}, bson.D{{"$documents", bson.A{}}}}
 	for _, tc := range []struct {
 		name  string
 		stage bson.D
@@ -2384,6 +2386,12 @@ func TestExplainAggregateStageArguments(t *testing.T) {
 		{"UnionMerge", bson.D{{"$unionWith", bson.D{{"coll", collection.Name()}, {"pipeline", bson.A{bson.D{{"$merge", "never_written"}}}}}}}, 31441},
 		{"InlineUnionOut", bson.D{{"$unionWith", bson.D{{"pipeline", bson.A{bson.D{{"$documents", bson.A{}}}, bson.D{{"$out", "never_written"}}}}}}}, 31441},
 		{"InlineLookupMerge", bson.D{{"$lookup", bson.D{{"as", "joined"}, {"pipeline", bson.A{bson.D{{"$documents", bson.A{}}}, bson.D{{"$merge", "never_written"}}}}}}}, 51047},
+		{"LateDocumentsInLookup", bson.D{{"$lookup", bson.D{{"from", collection.Name()}, {"as", "joined"}, {"pipeline", lateDocuments}}}}, 40602},
+		{"LateDocumentsInInlineLookup", bson.D{{"$lookup", bson.D{{"as", "joined"}, {"pipeline", lateDocuments}}}}, 9},
+		{"LateDocumentsInUnion", bson.D{{"$unionWith", bson.D{{"coll", collection.Name()}, {"pipeline", lateDocuments}}}}, 40602},
+		{"LateDocumentsInInlineUnion", bson.D{{"$unionWith", bson.D{{"pipeline", lateDocuments}}}}, 9},
+		{"RepeatedDocumentsInInlineLookup", bson.D{{"$lookup", bson.D{{"as", "joined"}, {"pipeline", repeatedDocuments}}}}, 40602},
+		{"RepeatedDocumentsInInlineUnion", bson.D{{"$unionWith", bson.D{{"pipeline", repeatedDocuments}}}}, 40602},
 		{"EmptyLookupFrom", bson.D{{"$lookup", bson.D{{"from", ""}, {"as", "joined"}, {"pipeline", bson.A{}}}}}, 73},
 		{"MissingLookupFromWithoutDocuments", bson.D{{"$lookup", bson.D{{"as", "joined"}, {"pipeline", bson.A{}}}}}, 9},
 		{"LookupFromWithDocuments", bson.D{{"$lookup", bson.D{{"from", collection.Name()}, {"as", "joined"}, {"pipeline", bson.A{bson.D{{"$documents", bson.A{}}}}}}}}, 73},
@@ -2438,7 +2446,7 @@ func TestExplainAggregateStageArguments(t *testing.T) {
 				}
 				command := bson.D{{"aggregate", source}, {"pipeline", pipeline}, {"cursor", bson.D{}}, {"let", bson.D{{"step", 1}}}}
 				modes := []string{"queryPlanner", "executionStats", "allPlansExecution"}
-				if tc.code == 51047 || tc.code == 31441 {
+				if tc.code == 51047 || tc.code == 31441 || tc.code == 40602 || tc.name == "LateDocumentsInInlineLookup" || tc.name == "LateDocumentsInInlineUnion" {
 					modes = append(modes, "aggregate")
 				}
 				for _, mode := range modes {
