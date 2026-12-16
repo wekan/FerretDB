@@ -2,6 +2,14 @@
 
 <!-- markdownlint-disable MD024 MD034 -->
 
+## Upcoming FerretDB release
+
+- Support read-only aggregation inside SQLite transactions, including
+  same-database `$lookup`, collectionless `$documents`, and driver
+  `countDocuments()`. Aggregate cursors can span multiple batches within the
+  transaction. Reject restricted stages in nested pipelines and reject the
+  legacy `count` command inside a transaction.
+
 ## [v1.128.0](https://github.com/wekan/FerretDB/releases/tag/v1.128.0) (2026-12-16)
 
 - Allow ordinary SQLite find cursors to span multiple batches within a

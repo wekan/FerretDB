@@ -141,25 +141,9 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 		return nil, unsupportedTransaction("Tailable cursors are unsupported in a transaction")
 	}
 
-	executionCtx := connCtx
 	closer := iterator.NewMultiCloser()
-	var cancelCursor context.CancelCauseFunc
-	if lifetime != nil {
-		// Retain the storage transaction binding, but let getMore continue
-		// executing after this request's context has been canceled.
-		executionCtx, cancelCursor = context.WithCancelCause(context.WithoutCancel(connCtx))
-		stop := context.AfterFunc(lifetime, func() { cancelCursor(context.Cause(lifetime)) })
-		closer.Add(iterator.CloserFunc(func() {
-			stop()
-			cancelCursor(nil)
-		}))
-		interrupt := func() { cancelCursor(context.Cause(connCtx)) }
-		stopRequest := context.AfterFunc(connCtx, interrupt)
-		defer stopRequest()
-		if connCtx.Err() != nil {
-			interrupt()
-		}
-	}
+	executionCtx, cancelCursor, stopRequest := transactionCursorExecution(connCtx, closer)
+	defer stopRequest()
 	ctx, budget := cursor.NewTimeBudget(executionCtx, time.Duration(params.MaxTimeMS)*time.Millisecond)
 	defer budget.Start()()
 	if budget != nil {

@@ -23,9 +23,11 @@ import (
 
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/bson"
+	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/session"
 	"github.com/FerretDB/FerretDB/internal/types"
+	"github.com/FerretDB/FerretDB/internal/util/iterator"
 )
 
 type transactionCommandKey struct{}
@@ -56,29 +58,51 @@ func transactionError(err error) error {
 
 func transactionTarget(doc *types.Document) (dbName, collection string, err error) {
 	switch doc.Command() {
-	case "count", "delete", "distinct", "find", "findAndModify", "findandmodify", "getMore", "insert", "killCursors", "update":
+	case "aggregate", "delete", "distinct", "find", "findAndModify", "findandmodify", "getMore", "insert", "killCursors", "update":
 	default:
 		return "", "", unsupportedTransaction("Command is unsupported in a transaction")
 	}
 
 	db, _ := doc.Get("$db")
 	dbName, _ = db.(string)
-	field := doc.Command()
-	if field == "getMore" {
-		field = "collection"
+	if dbName == "" {
+		return "", "", handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidNamespace, "Invalid transaction database")
 	}
-	value, _ := doc.Get(field)
-	collection, _ = value.(string)
-	if dbName == "" || collection == "" {
-		return "", "", handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidNamespace, "Invalid transaction collection")
+	if dbName == "local" || dbName == "config" || dbName == "admin" {
+		return "", "", unsupportedTransaction("Transactions require a user database")
 	}
-	if strings.HasPrefix(collection, "system.") || dbName == "local" || dbName == "config" || dbName == "admin" {
-		return "", "", unsupportedTransaction("Transactions require an ordinary user collection")
+	switch doc.Command() {
+	case "aggregate":
+		var collectionless bool
+		collection, collectionless, err = common.AggregateCollection(doc)
+		if err != nil {
+			return dbName, "", err
+		}
+		if collectionless {
+			return dbName, "", nil
+		}
+	case "getMore":
+		// The cursor handler validates its actual namespace and ownership.
+		return dbName, "", nil
+	case "killCursors":
+		return dbName, "", nil
+	default:
+		value, _ := doc.Get(doc.Command())
+		collection, _ = value.(string)
+	}
+	if collection == "" {
+		return dbName, "", handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidNamespace, "Invalid transaction collection")
+	}
+	if strings.HasPrefix(collection, "system.") {
+		return dbName, "", unsupportedTransaction("Transactions require an ordinary user collection")
 	}
 	return dbName, collection, nil
 }
 
 func checkTransactionCollection(ctx context.Context, db backends.Database, collection string) error {
+	if collection == "" {
+		return nil
+	}
 	result, err := db.ListCollections(ctx, &backends.ListCollectionsParams{Name: collection})
 	if err != nil {
 		return err
@@ -91,6 +115,28 @@ func checkTransactionCollection(ctx context.Context, db backends.Database, colle
 		return unsupportedTransaction("Transactions require an ordinary collection")
 	}
 	return nil
+}
+
+// transactionCursorExecution keeps a cursor's storage binding and transaction
+// lifetime across requests. The caller stops forwarding request cancellation
+// as it leaves the initial batch.
+func transactionCursorExecution(request context.Context, closer *iterator.MultiCloser) (context.Context, context.CancelCauseFunc, func() bool) {
+	lifetime := session.TransactionLifetime(request)
+	if lifetime == nil {
+		return request, nil, func() bool { return false }
+	}
+	ctx, cancel := context.WithCancelCause(context.WithoutCancel(request))
+	stopLifetime := context.AfterFunc(lifetime, func() { cancel(context.Cause(lifetime)) })
+	closer.Add(iterator.CloserFunc(func() {
+		stopLifetime()
+		cancel(nil)
+	}))
+	interrupt := func() { cancel(context.Cause(request)) }
+	stopRequest := context.AfterFunc(request, interrupt)
+	if request.Err() != nil {
+		interrupt()
+	}
+	return ctx, cancel, stopRequest
 }
 
 // gatedTransaction keeps other mutations from reading an older snapshot
@@ -227,4 +273,56 @@ func (h *Handler) dispatchTransaction(ctx context.Context, msg *wire.OpMsg, name
 		return response, nil
 	}
 	return response, transactionError(err)
+}
+
+// validateTransactionPipeline checks stage names in pipeline positions only.
+// Expression documents and values may contain the same keys as stage names.
+func validateTransactionPipeline(pipeline *types.Array) error {
+	iter := pipeline.Iterator()
+	defer iter.Close()
+	for {
+		_, value, err := iter.Next()
+		if errors.Is(err, iterator.ErrIteratorDone) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		stage, ok := value.(*types.Document)
+		if !ok || stage.Len() != 1 {
+			continue // the aggregation parser reports malformed stages
+		}
+		name := stage.Command()
+		var branches *types.Document
+		value, _ = stage.Get(name)
+		fields, _ := value.(*types.Document)
+
+		switch name {
+		case "$changeStream", "$collStats", "$currentOp", "$indexStats", "$listLocalSessions",
+			"$listSessions", "$listSearchIndexes", "$merge", "$out", "$planCacheStats", "$unionWith":
+			return unsupportedTransaction(name + " cannot be used in a transaction")
+		case "$lookup":
+			value, _ = fields.Get("pipeline")
+			if nested, ok := value.(*types.Array); ok {
+				if err = validateTransactionPipeline(nested); err != nil {
+					return err
+				}
+			}
+		case "$facet":
+			branches = fields
+		case "$rankFusion", "$scoreFusion":
+			value, _ = fields.Get("input")
+			input, _ := value.(*types.Document)
+			value, _ = input.Get("pipelines")
+			branches, _ = value.(*types.Document)
+		}
+		for _, key := range branches.Keys() {
+			value, _ = branches.Get(key)
+			if nested, ok := value.(*types.Array); ok {
+				if err = validateTransactionPipeline(nested); err != nil {
+					return err
+				}
+			}
+		}
+	}
 }

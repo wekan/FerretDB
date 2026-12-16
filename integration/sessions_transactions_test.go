@@ -318,3 +318,89 @@ func TestSQLiteTransactionCursor(t *testing.T) {
 	require.ErrorAs(t, err, &commandErr)
 	require.EqualValues(t, 50739, commandErr.Code)
 }
+
+func TestTransactionAggregate(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires a transaction-capable backend")
+	}
+
+	ctx, collection := setup.Setup(t)
+	if setup.IsMongoDB(t) {
+		var hello struct {
+			SetName string `bson:"setName"`
+		}
+		require.NoError(t, collection.Database().RunCommand(ctx, bson.D{{"hello", 1}}).Decode(&hello))
+		if hello.SetName == "" {
+			t.Skip("requires a MongoDB replica set")
+		}
+	}
+	db := collection.Database()
+	foreign := db.Collection(collection.Name() + "_foreign")
+	t.Cleanup(func() { _ = foreign.Drop(ctx) })
+	require.NoError(t, db.CreateCollection(ctx, collection.Name()))
+	require.NoError(t, db.CreateCollection(ctx, foreign.Name()))
+
+	session, err := db.Client().StartSession()
+	require.NoError(t, err)
+	defer session.EndSession(ctx)
+	txCtx := mongo.NewSessionContext(ctx, session)
+	require.NoError(t, session.StartTransaction())
+
+	count, err := collection.CountDocuments(txCtx, bson.D{})
+	require.NoError(t, err)
+	require.Zero(t, count)
+
+	docs := []any{bson.D{{"_id", "a"}}, bson.D{{"_id", "b"}}}
+	_, err = collection.InsertMany(txCtx, docs)
+	require.NoError(t, err)
+	_, err = foreign.InsertMany(txCtx, docs)
+	require.NoError(t, err)
+
+	pipeline := mongo.Pipeline{
+		{{"$sort", bson.D{{"_id", 1}}}},
+		{{"$lookup", bson.D{{"from", foreign.Name()}, {"localField", "_id"}, {"foreignField", "_id"}, {"as", "joined"}}}},
+	}
+	cursor, err := collection.Aggregate(txCtx, pipeline, options.Aggregate().SetBatchSize(1))
+	require.NoError(t, err)
+	defer cursor.Close(txCtx)
+	require.NotZero(t, cursor.ID())
+	for _, id := range []string{"a", "b"} {
+		require.True(t, cursor.Next(txCtx), "%v", cursor.Err())
+		require.Equal(t, id, cursor.Current.Lookup("_id").StringValue())
+		joined, err := cursor.Current.Lookup("joined").Array().Values()
+		require.NoError(t, err)
+		require.Len(t, joined, 1)
+		require.Equal(t, id, joined[0].Document().Lookup("_id").StringValue())
+	}
+	require.False(t, cursor.Next(txCtx))
+	require.NoError(t, cursor.Err())
+	count, err = foreign.CountDocuments(ctx, bson.D{})
+	require.NoError(t, err)
+	require.Zero(t, count)
+
+	// A collectionless pipeline also uses the transaction cursor machinery.
+	docsOnly, err := db.Aggregate(txCtx, mongo.Pipeline{{{"$documents", docs}}}, options.Aggregate().SetBatchSize(1))
+	require.NoError(t, err)
+	var rows []bson.D
+	require.NoError(t, docsOnly.All(txCtx, &rows))
+	require.Len(t, rows, 2)
+
+	// A restricted stage inside a real subpipeline aborts the transaction.
+	_, err = collection.Aggregate(txCtx, mongo.Pipeline{
+		{{"$lookup", bson.D{{"from", foreign.Name()}, {"as", "joined"}, {"pipeline", mongo.Pipeline{
+			{{"$unionWith", collection.Name()}},
+		}}}}},
+	})
+	var commandErr mongo.CommandError
+	require.ErrorAs(t, err, &commandErr)
+	require.EqualValues(t, 263, commandErr.Code)
+	require.Contains(t, commandErr.Message, "$unionWith")
+
+	count, err = collection.CountDocuments(ctx, bson.D{})
+	require.NoError(t, err)
+	require.Zero(t, count)
+	count, err = foreign.CountDocuments(ctx, bson.D{})
+	require.NoError(t, err)
+	require.Zero(t, count)
+}

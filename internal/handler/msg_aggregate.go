@@ -36,6 +36,7 @@ import (
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/stages"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
+	"github.com/FerretDB/FerretDB/internal/handler/session"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
 	"github.com/FerretDB/FerretDB/internal/util/lazyerrors"
@@ -197,6 +198,12 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 		)
 	}
 
+	lifetime := session.TransactionLifetime(connCtx)
+	if lifetime != nil {
+		if err := validateTransactionPipeline(pipeline); err != nil {
+			return nil, err
+		}
+	}
 	aggregationStages := must.NotFail(iterator.ConsumeValues(pipeline.Iterator()))
 	if referencesNow(pipeline) {
 		now := time.Now().UTC().Truncate(time.Millisecond)
@@ -458,10 +465,14 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 		stages.SetGeoNearHint(collStatsDocuments[0], hint)
 	}
 
-	ctx, budget := cursor.NewTimeBudget(connCtx, time.Duration(maxTimeMS)*time.Millisecond)
+	closer := iterator.NewMultiCloser()
+	executionCtx, cancelCursor, stopRequest := transactionCursorExecution(connCtx, closer)
+	defer stopRequest()
+	ctx, budget := cursor.NewTimeBudget(executionCtx, time.Duration(maxTimeMS)*time.Millisecond)
 	defer budget.Start()()
-
-	closer := iterator.NewMultiCloser(budget)
+	if budget != nil {
+		closer.Add(budget)
+	}
 
 	var iter iterator.Interface[struct{}, *types.Document]
 
@@ -695,16 +706,20 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 	})
 	closer.Add(results)
 
+	if lifetime == nil {
+		cancelCursor = retainOperation(ctx)
+	}
 	cursor := h.cursors.NewCursor(ctx, iterator.WithClose(results, closer.Close), &cursor.NewParams{
-		AuthDB:     cursorAuthDB(ctx),
-		Origin:     "aggregate",
-		Budget:     budget,
-		Cancel:     retainOperation(ctx),
-		DB:         dbName,
-		Collection: cName,
-		Username:   username,
-		Type:       cursor.Normal,
-		Session:    cursorSession,
+		AuthDB:      cursorAuthDB(ctx),
+		Origin:      "aggregate",
+		Budget:      budget,
+		Cancel:      cancelCursor,
+		DB:          dbName,
+		Collection:  cName,
+		Username:    username,
+		Type:        cursor.Normal,
+		Session:     cursorSession,
+		Transaction: lifetime,
 	})
 
 	cursorID := cursor.ID
