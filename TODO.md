@@ -57,9 +57,11 @@ newest push, and the platforms each test image publishes from its registry.
   other key types and backends. Extend numeric path validation, bounds, and
   hints to other backends and index types. SQLite supports ordinary sparse B-trees,
   including unique keys, explicit hints, and automatic selection for supported
-  top-level predicates that guarantee index membership, including scalar ranges
-  and non-null checks. Extend automatic selection to eligible dotted and other
-  predicates and support sparse B-trees on other backends. Extend compound parallel-array validation beyond ordinary
+  predicates that guarantee index membership, including eligible dotted paths.
+  Extend automatic sparse selection to more predicates and support sparse B-trees
+  on other backends. Verify dotted null equality across mixed arrays of documents
+  and empty intermediate arrays. MongoDB 8.0 matches a missing child field in a
+  mixed array and skips empty intermediate arrays for this comparison. Extend compound parallel-array validation beyond ordinary
   SQLite, PostgreSQL, MySQL, MariaDB, and shared SQL indexes. Natural record order is verified on MySQL 8.4 and MariaDB
   12.3. Verify other MySQL-compatible engines and extend natural order to
   backends without record-order support.

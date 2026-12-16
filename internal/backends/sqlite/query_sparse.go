@@ -16,6 +16,7 @@ package sqlite
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/FerretDB/FerretDB/internal/backends/sqlite/metadata"
@@ -47,8 +48,8 @@ func preferredSparseIndex(collection *metadata.Collection, filter *types.Documen
 }
 
 // impliesSparseMembership proves that a filter requires at least one key.
-// Dotted matches can traverse arrays differently from index key extraction,
-// so only prove membership from predicates on whole top-level fields.
+// A dotted predicate can prove membership when query and index traversal
+// interpret each path component in the same way.
 func impliesSparseMembership(filter *types.Document, keys []metadata.IndexKeyPair) bool {
 	for _, field := range filter.Keys() {
 		value := must.NotFail(filter.Get(field))
@@ -72,16 +73,35 @@ func impliesSparseMembership(filter *types.Document, keys []metadata.IndexKeyPai
 				return true
 			}
 		default:
-			if strings.Contains(field, ".") || strings.HasPrefix(field, "$") {
+			if strings.HasPrefix(field, "$") {
 				continue
 			}
 			if slices.ContainsFunc(keys, func(key metadata.IndexKeyPair) bool { return key.Field == field }) &&
-				requiresSparseField(value) {
+				requiresSparseField(value) && sparsePathCompatible(field) {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+// sparsePathCompatible excludes aliases such as "01". Query traversal uses
+// strconv.Atoi for array positions, whereas B-tree traversal requires their
+// canonical decimal spelling. An alias can match a row with no index entry.
+func sparsePathCompatible(field string) bool {
+	parts := strings.Split(field, ".")
+	for i, part := range parts {
+		if part == "" {
+			return false
+		}
+		if i == 0 {
+			continue
+		}
+		if position, err := strconv.Atoi(part); err == nil && (position < 0 || strconv.Itoa(position) != part) {
+			return false
+		}
+	}
+	return true
 }
 
 func requiresSparseField(value any) bool {

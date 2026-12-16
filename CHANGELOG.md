@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Automatically select eligible SQLite sparse indexes for dotted predicates,
+  including canonical array positions, when the filter guarantees an index entry.
+
 - Select eligible SQLite sparse indexes for top-level scalar range comparisons
   with non-null bounds and for non-null checks using `$ne: null`. Keep array
   values and text-encoded numbers available for exact range comparison.

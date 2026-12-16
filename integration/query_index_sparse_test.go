@@ -84,6 +84,9 @@ func TestFindSparseIndex(t *testing.T) {
 		sparse bool
 	}{
 		{"exists", bson.M{"b": bson.M{"$exists": true}}, []int32{4}, true},
+		{"dotted exists", bson.M{"a.x": bson.M{"$exists": true}}, []int32{2, 5}, true},
+		{"dotted missing", bson.M{"a.x": bson.M{"$exists": false}}, []int32{1, 3, 4, 6}, false},
+		{"dotted range", bson.M{"a.x": bson.M{"$gte": "a"}}, []int32{2}, true},
 		{"conjunction", bson.M{"$and": bson.A{bson.M{"b": nil}, bson.M{"b": bson.M{"$exists": true}}}}, []int32{4}, true},
 		{"qualified disjunction", bson.M{"$or": bson.A{bson.M{"b": 1}, bson.M{"b": bson.M{"$in": bson.A{2, 3}}}}}, nil, true},
 		{"disjunction with missing keys", bson.M{"$or": bson.A{bson.M{"b": 1}, bson.M{"b": nil}}}, []int32{1, 2, 3, 4, 5, 6}, false},
@@ -299,4 +302,49 @@ func TestFindSparseIndexUnique(t *testing.T) {
 	_, err = coll.Indexes().CreateOne(ctx, model)
 	require.NoError(t, err)
 	require.NoError(t, insert(2, rows(bson.M{"x": 7})))
+}
+
+func TestFindSparseIndexDottedPositions(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+		t.Skip("sparse B-tree indexes require SQLite or MongoDB")
+	}
+	ctx, coll := setup.Setup(t)
+	_, err := coll.InsertMany(ctx, []any{
+		bson.M{"_id": 1, "a": bson.A{1, 2}},
+		bson.M{"_id": 2, "a": bson.M{"1": 2}},
+		bson.M{"_id": 3, "a": bson.A{1}},
+		bson.M{"_id": 4},
+	})
+	require.NoError(t, err)
+	for _, field := range []string{"a.1", "a.01"} {
+		_, err = coll.Indexes().CreateOne(ctx, mongo.IndexModel{
+			Keys: bson.D{{Key: field, Value: 1}}, Options: options.Index().SetName(field).SetSparse(true),
+		})
+		require.NoError(t, err)
+	}
+
+	check := func(field string, count int64, useIndex bool) {
+		t.Helper()
+		filter := bson.M{field: bson.M{"$exists": true}}
+		n, err := coll.CountDocuments(ctx, filter)
+		require.NoError(t, err)
+		require.Equal(t, count, n)
+		if setup.IsSQLite(t) {
+			var explain struct {
+				Stats struct {
+					Indexes []string `bson:"indexesUsed"`
+				} `bson:"executionStats"`
+			}
+			command := bson.D{{Key: "find", Value: coll.Name()}, {Key: "filter", Value: filter}}
+			require.NoError(t, coll.Database().RunCommand(ctx, bson.D{
+				{Key: "explain", Value: command}, {Key: "verbosity", Value: "executionStats"},
+			}).Decode(&explain))
+			require.Equal(t, useIndex, len(explain.Stats.Indexes) == 1 && explain.Stats.Indexes[0] == field)
+		}
+	}
+	check("a.1", 2, true)
+	if setup.IsSQLite(t) {
+		check("a.01", 1, false)
+	}
 }
