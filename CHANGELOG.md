@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Fold only ASCII case in positive and negated quoted phrase checks on
+  version 1 and 2 text indexes.
+
 - Parse hyphens, whitespace, and adjacent quotes in indexed `$text`
   searches using MongoDB's negation and phrase boundaries.
 

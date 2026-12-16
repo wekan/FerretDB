@@ -164,6 +164,19 @@ func basicTextSeparator(r rune, keepApostrophe bool) bool {
 	return strings.ContainsRune(" \t\n\v\f\r~`!@#$%^&*()-=+[]{}|\\;:\"<>,./?", r)
 }
 
+// foldCase applies the case folding used by this text index version.
+func (options textMatchOptions) foldCase(value string) string {
+	if !options.basicTokenizer {
+		return strings.ToLower(value)
+	}
+	return strings.Map(func(r rune) rune {
+		if r >= 'A' && r <= 'Z' {
+			return r + ('a' - 'A')
+		}
+		return r
+	}, value)
+}
+
 // terms normalizes words using the declared language. It preserves the
 // original spelling for case-sensitive matching.
 func (language *textLanguage) terms(value string, options textMatchOptions) []string {
@@ -175,21 +188,13 @@ func (language *textLanguage) terms(value string, options textMatchOptions) []st
 		}
 		return isTextWordSeparator(r) && !unicode.IsMark(r) && r != '\''
 	}) {
-		var folded string
-		if options.basicTokenizer {
-			folded = strings.Map(func(r rune) rune {
-				if r >= 'A' && r <= 'Z' {
-					return r + ('a' - 'A')
-				}
-				return r
-			}, word)
-		} else {
+		if !options.basicTokenizer {
 			word = strings.Trim(word, "'")
 			if word == "" {
 				continue
 			}
-			folded = strings.ToLower(word)
 		}
+		folded := options.foldCase(word)
 		if language.stops[folded] {
 			continue
 		}

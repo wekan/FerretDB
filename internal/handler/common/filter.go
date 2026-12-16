@@ -695,7 +695,7 @@ func filterTextOperator(ctx context.Context, doc *types.Document, filterValue an
 	}
 
 	for _, p := range negPhrases {
-		if containsPhrase(texts, p, options.caseSensitive) {
+		if containsPhrase(texts, p, options) {
 			return false, nil
 		}
 	}
@@ -708,7 +708,7 @@ func filterTextOperator(ctx context.Context, doc *types.Document, filterValue an
 
 	if language != nil {
 		for _, phrase := range posPhrases {
-			if !containsPhrase(texts, phrase, options.caseSensitive) {
+			if !containsPhrase(texts, phrase, options) {
 				return false, nil
 			}
 		}
@@ -725,7 +725,7 @@ func filterTextOperator(ctx context.Context, doc *types.Document, filterValue an
 	}
 
 	for _, p := range posPhrases {
-		if containsPhrase(texts, p, options.caseSensitive) {
+		if containsPhrase(texts, p, options) {
 			return true, nil
 		}
 	}
@@ -1065,19 +1065,19 @@ func containsWord(texts []weightedText, term string, caseSensitive bool) bool {
 }
 
 // containsPhrase reports whether phrase appears as a contiguous substring in any of the texts.
-func containsPhrase(texts []weightedText, phrase string, caseSensitive bool) bool {
+func containsPhrase(texts []weightedText, phrase string, options textMatchOptions) bool {
 	if phrase == "" {
 		return false
 	}
 
-	if !caseSensitive {
-		phrase = strings.ToLower(phrase)
+	if !options.caseSensitive {
+		phrase = options.foldCase(phrase)
 	}
 
 	for _, entry := range texts {
 		text := entry.value
-		if !caseSensitive {
-			text = strings.ToLower(text)
+		if !options.caseSensitive {
+			text = options.foldCase(text)
 		}
 
 		if strings.Contains(text, phrase) {

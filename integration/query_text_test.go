@@ -776,3 +776,42 @@ func TestQueryTextQueryDelimiters(t *testing.T) {
 		require.ElementsMatch(t, test.want, findTextIDs(t, ctx, collection, filter), "%q", test.search)
 	}
 }
+
+func TestQueryTextBasicPhraseCase(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires text index metadata")
+	}
+	for _, test := range []struct {
+		name    string
+		version int32
+	}{
+		{"v1", 1}, {"v2", 2},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ctx, collection := setup.Setup(t)
+			_, err := collection.Indexes().CreateOne(ctx, mongo.IndexModel{
+				Keys:    bson.D{{"body", "text"}},
+				Options: options.Index().SetTextVersion(test.version).SetDefaultLanguage("none"),
+			})
+			require.NoError(t, err)
+			_, err = collection.InsertMany(ctx, []any{
+				bson.D{{"_id", "lower"}, {"body", "école tea"}},
+				bson.D{{"_id", "upper"}, {"body", "ÉCOLE TEA"}},
+			})
+			require.NoError(t, err)
+			for _, phrase := range []struct {
+				search string
+				want   string
+			}{
+				{`"école tea"`, "lower"},
+				{`"École tea"`, "upper"},
+				{`tea -"école tea"`, "upper"},
+				{`tea -"École tea"`, "lower"},
+			} {
+				filter := bson.D{{"$text", bson.D{{"$search", phrase.search}}}}
+				require.Equal(t, []string{phrase.want}, findTextIDs(t, ctx, collection, filter), phrase.search)
+			}
+		})
+	}
+}

@@ -182,8 +182,8 @@ In an indexed `$text` search, `-coffee-tea` excludes both terms, while
 `- coffee` searches for coffee. Adjacent quoted phrases can carry the same
 negation, as in `-"coffee tea"-"tea coffee"`.
 
-Versions 1 and 2 use ASCII case folding and retain underscores and non-ASCII
-punctuation inside tokens. The basic tokenizer treats apostrophes as separators
+Versions 1 and 2 fold ASCII case in terms and quoted phrases. They retain
+underscores and non-ASCII punctuation inside tokens. The basic tokenizer treats apostrophes as separators
 unless the resolved language is English.
 
 Version 1 text indexes apply the document language override only at the root.

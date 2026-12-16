@@ -266,10 +266,10 @@ newest push, and the platforms each test image publishes from its registry.
   Match MongoDB retry labels and transaction error handling. Extend support to
   other backends and verify failure recovery and transaction options against
   MongoDB. Verify native vector index execution inside PostgreSQL transactions.
-- **Text index parity:** add native inverted-index execution. Verify legacy version 1
-  phrase matching edge cases, stop-word lists, and remaining field
-  traversal cases, and their effect on scores. Verify accent folding across more scripts and
-  compare stop-word lists, tokenizer behavior, and index-version rules
+- **Text index parity:** add native inverted-index execution. Verify remaining
+  phrase matching edge cases, including embedded NULs, and legacy version 1
+  field traversal and its effect on scores. Compare accent folding across
+  scripts, stop-word lists, tokenizer behavior, and index-version rules
   against MongoDB. Extend text-index metadata to remaining backends and verify
   indexed-field traversal beyond the verified wildcard weight rules, query
   restrictions, and result ordering.
