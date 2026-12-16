@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
@@ -140,13 +141,19 @@ func newGeoNear(stage *types.Document) (aggregations.Stage, error) {
 		}
 		value, _ := spec.Get(option.name)
 		number, ok := toFloat64(value)
-		if !ok || math.IsNaN(number) || math.IsInf(number, 0) || number < 0 {
-			return nil, geoNearOptionError(fmt.Sprintf("%s must be a non-negative finite number", option.name))
+		if decimal, isDecimal := value.(types.Decimal128); isDecimal {
+			// A numeric overflow yields infinity, which is a valid bound.
+			number, _ = strconv.ParseFloat(decimal.String(), 64)
+			ok = true
+		}
+		if !ok {
+			return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrTypeMismatch,
+				fmt.Sprintf("$geoNear %s must be a number", option.name), "$geoNear (stage)")
+		}
+		if math.IsNaN(number) || number < 0 {
+			return nil, geoNearError(fmt.Sprintf("%s must be a non-negative number", option.name))
 		}
 		*option.dest = number
-	}
-	if g.minimum > g.maximum {
-		return nil, geoNearError("minDistance must not exceed maxDistance")
 	}
 	value, err := spec.Get("near")
 	if err != nil {

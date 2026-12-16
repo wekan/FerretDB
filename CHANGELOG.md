@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Match MongoDB `$geoNear` distance-option errors and accept Decimal128 and
+  positive infinity. A reversed distance range returns no results.
+
 - Match MongoDB BSON truthiness for `$geoNear.spherical` and the error code
   for non-string `includeLocs` values.
 

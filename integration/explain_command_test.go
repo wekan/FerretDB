@@ -2547,7 +2547,6 @@ func TestExplainGeoNearOptions(t *testing.T) {
 		{"WrongKeyType", bson.D{{"near", near}, {"key", 1}}, 25278},
 		{"WrongDistanceFieldType", bson.D{{"near", near}, {"distanceField", 1}}, 16606},
 		{"WrongQueryType", bson.D{{"near", near}, {"query", 1}}, 25278},
-		{"NegativeDistance", bson.D{{"near", near}, {"minDistance", -1}}, 25278},
 		{"WrongNearType", bson.D{{"near", 1}}, 25278},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

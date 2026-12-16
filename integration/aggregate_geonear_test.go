@@ -1011,3 +1011,68 @@ func TestAggregateGeoNearSphericalOptions(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateGeoNearDistanceOptions(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	point := bson.D{{"type", "Point"}, {"coordinates", bson.A{0, 0}}}
+	_, err := collection.InsertOne(ctx, bson.D{{"location", point}})
+	require.NoError(t, err)
+	_, err = collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"location", "2dsphere"}}})
+	require.NoError(t, err)
+	decimalMaximum, err := primitive.ParseDecimal128("1.25")
+	require.NoError(t, err)
+	decimalMultiplier, err := primitive.ParseDecimal128("2.5")
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name    string
+		options bson.D
+		code    int32
+	}{
+		{"NonNumericMinimum", bson.D{{"minDistance", "near"}}, 14},
+		{"NonNumericMaximum", bson.D{{"maxDistance", "far"}}, 14},
+		{"NegativeMinimum", bson.D{{"minDistance", -1}}, 2},
+		{"NegativeMaximum", bson.D{{"maxDistance", -1}}, 2},
+		{"NonNumericMultiplier", bson.D{{"distanceMultiplier", "scale"}}, 14},
+		{"NegativeMultiplier", bson.D{{"distanceMultiplier", -1}}, 2},
+		{"InfiniteMaximum", bson.D{{"maxDistance", math.Inf(1)}}, 0},
+		{"DecimalMaximum", bson.D{{"maxDistance", decimalMaximum}}, 0},
+		{"DecimalMultiplier", bson.D{{"distanceMultiplier", decimalMultiplier}}, 0},
+		{"InfiniteMinimum", bson.D{{"minDistance", math.Inf(1)}}, 0},
+		{"InfiniteMultiplier", bson.D{{"distanceMultiplier", math.Inf(1)}}, 0},
+		{"NaNMaximum", bson.D{{"maxDistance", math.NaN()}}, 2},
+		{"NaNMultiplier", bson.D{{"distanceMultiplier", math.NaN()}}, 2},
+		{"ReversedRange", bson.D{{"minDistance", 10}, {"maxDistance", 1}}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := append(bson.D{{"near", point}, {"distanceField", "distance"}}, tc.options...)
+			cmd := bson.D{{"aggregate", collection.Name()}, {"pipeline", bson.A{bson.D{{"$geoNear", spec}}}}, {"cursor", bson.D{}}}
+			for _, mode := range []string{"aggregate", "queryPlanner", "executionStats", "allPlansExecution"} {
+				request := cmd
+				if mode != "aggregate" {
+					request = bson.D{{"explain", cmd}, {"verbosity", mode}}
+				}
+				result := collection.Database().RunCommand(ctx, request)
+				err := result.Err()
+				if tc.code == 0 {
+					require.NoError(t, err, "%s", mode)
+					if mode == "aggregate" {
+						var reply struct {
+							Cursor struct{ FirstBatch []bson.M }
+						}
+						require.NoError(t, result.Decode(&reply))
+						if tc.name == "ReversedRange" || tc.name == "InfiniteMinimum" {
+							require.Empty(t, reply.Cursor.FirstBatch)
+						} else {
+							require.Len(t, reply.Cursor.FirstBatch, 1)
+						}
+					}
+					continue
+				}
+				var cmdErr mongo.CommandError
+				require.ErrorAs(t, err, &cmdErr, "%s", mode)
+				require.Equal(t, tc.code, cmdErr.Code, "%s", mode)
+			}
+		})
+	}
+}
