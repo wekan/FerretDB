@@ -12,7 +12,8 @@ newest push, and the platforms each test image publishes from its registry.
 - **BSON compatibility:** verify legacy BSON storage on PostgreSQL, MySQL, and
   remote shared SQL engines. SQLite, Turso, and DuckDB are covered.
   Verify Symbol indexing and conversion edge cases across
-  backends. Verify legacy BSON undefined
+  backends. Preserve embedded NUL characters in PostgreSQL BSON strings and
+  composite values stored in JSONB. Verify legacy BSON undefined
   behavior beyond the covered string, regex, timestamp, BSON size, object merge,
   and `$ifNull` cases. Verify undefined in backend index paths beyond the
   covered SQLite B-tree bounds, sparse unique constraints, compound sorts,
@@ -198,8 +199,9 @@ newest push, and the platforms each test image publishes from its registry.
   numeric, date, timestamp and binary compound prefixes. Nested `$and`
   clauses can supply index keys. Bounded `$or` filters work when every branch
   supplies the required keys. Expand planning to other disjunction shapes. Verify multikey
-  restrictions and index behavior against MongoDB. Add PostgreSQL hashed-key
-  extraction for MinKey, MaxKey and Symbol.
+  restrictions and index behavior against MongoDB. Verify legacy hashed
+  values in compound prefix planning and check candidate equality for values
+  with nested numeric types.
 - **Index statistics parity:** track index use on remaining backends and
   align native SQL counter lifetimes and operation counts with MongoDB, including
   externally reset PostgreSQL counters.

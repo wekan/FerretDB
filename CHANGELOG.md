@@ -4,6 +4,12 @@
 
 ## Upcoming FerretDB release
 
+- Support MinKey, MaxKey, Symbol, JavaScript, DBPointer, and Code with Scope
+  in native PostgreSQL hashed indexes. Existing schemas refresh their hash
+  functions on load, preserving keys for previously supported values.
+  PostgreSQL evaluates legacy BSON comparisons in the BSON matcher when SQL
+  pushdown has no safe predicate.
+
 - Support session transactions on native PostgreSQL with repeatable-read
   isolation. Ordinary find and aggregate cursors fetch batches through
   PostgreSQL cursors, leaving the transaction connection available for other

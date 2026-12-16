@@ -77,6 +77,12 @@ func TestPostgreSQLHashedKey(t *testing.T) {
 		{"EmptyDoc", types.MakeDocument(0)},
 		{"Nested", nested},
 		{"String", "é"},
+		{"Symbol", types.Symbol("é")},
+		{"MinKey", types.MinKeyType{}},
+		{"MaxKey", types.MaxKeyType{}},
+		{"JavaScript", types.JavaScript("return amount")},
+		{"CodeWithScope", types.CodeWithScope{Code: "return amount", Scope: nested}},
+		{"DBPointer", types.DBPointer{Namespace: "élan.items", ID: types.ObjectID{1, 2}}},
 		{"Bool", true},
 		{"Date", time.UnixMilli(-1).UTC()},
 		{"Timestamp", types.Timestamp(math.MaxUint64)},
@@ -147,9 +153,17 @@ func TestPostgreSQLHashedKeyUpgrade(t *testing.T) {
 	modern := hashedKeyFunctions(db)[1]
 	head, tail, found := strings.Cut(modern, "\tWHEN 'undefined' THEN")
 	require.True(t, found)
-	_, tail, found = strings.Cut(tail, "\tWHEN 'string' THEN")
+	_, tail, found = strings.Cut(tail, "\tWHEN 'string', 'symbol', 'javascript' THEN")
 	require.True(t, found)
-	_, err = pool.Exec(ctx, head+"\tWHEN 'string' THEN"+tail)
+	legacy := head + "\tWHEN 'string' THEN" + tail
+	for _, kind := range []string{"minKey", "maxKey"} {
+		before, after, found := strings.Cut(legacy, "\tWHEN '"+kind+"' THEN")
+		require.True(t, found)
+		_, after, found = strings.Cut(after, "\n")
+		require.True(t, found)
+		legacy = before + after
+	}
+	_, err = pool.Exec(ctx, legacy)
 	require.NoError(t, err)
 
 	table := pgx.Identifier{db, coll.TableName}.Sanitize()
@@ -173,8 +187,13 @@ func TestPostgreSQLHashedKeyUpgrade(t *testing.T) {
 	require.NoError(t, err)
 	_, err = pool.Exec(ctx, insert, doc(3, types.UndefinedType{}))
 	require.NoError(t, err)
+	legacyKeys := []any{types.MinKeyType{}, types.MaxKeyType{}, types.Symbol("upgraded")}
+	for i, value := range legacyKeys {
+		_, err = pool.Exec(ctx, insert, doc(int32(i+4), value))
+		require.NoError(t, err)
+	}
 	query := fmt.Sprintf("SELECT count(*) FROM %s WHERE %s = $1", table, HashedIndexExpr(db, "value", keys))
-	for _, value := range []any{int32(7), decimal, types.UndefinedType{}} {
+	for _, value := range append([]any{int32(7), decimal, types.UndefinedType{}}, legacyKeys...) {
 		var n int
 		err := pool.QueryRow(ctx, query, must.NotFail(bson.HashedIndexKey(value))).Scan(&n)
 		require.NoError(t, err)

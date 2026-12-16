@@ -360,7 +360,7 @@ func TestCommandsHashedIndexMinMaxKey(t *testing.T) {
 	low, high := primitive.MinKey{}, primitive.MaxKey{}
 	_, err := collection.InsertOne(ctx, bson.D{{"_id", "low"}, {"value", low}})
 	require.NoError(t, err)
-	_, err = collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"value", "hashed"}}})
+	index, err := collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"value", "hashed"}}})
 	require.NoError(t, err)
 	_, err = collection.InsertOne(ctx, bson.D{{"_id", "high"}, {"value", high}})
 	require.NoError(t, err)
@@ -369,7 +369,42 @@ func TestCommandsHashedIndexMinMaxKey(t *testing.T) {
 		id    string
 	}{{low, "low"}, {high, "high"}} {
 		var row bson.M
-		require.NoError(t, collection.FindOne(ctx, bson.D{{"value", test.value}}).Decode(&row))
+		require.NoError(t, collection.FindOne(ctx, bson.D{{"value", test.value}}, options.FindOne().SetHint(index)).Decode(&row))
+		require.Equal(t, test.id, row["_id"])
+	}
+}
+
+func TestCommandsHashedIndexLegacyScalars(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires legacy BSON storage and named hashed index hints")
+	}
+	ctx, collection := setup.Setup(t)
+	code := primitive.JavaScript("return amount")
+	pointer := primitive.DBPointer{DB: "élan.items", Pointer: primitive.ObjectID{1, 2}}
+	scoped := primitive.CodeWithScope{Code: code, Scope: bson.D{{"amount", int32(7)}, {"scope", bson.A{primitive.MinKey{}}}}}
+	for _, doc := range []any{
+		bson.D{{"_id", "code"}, {"value", code}},
+		bson.D{{"_id", "string"}, {"value", string(code)}},
+		bson.D{{"_id", "pointer"}, {"value", pointer}},
+	} {
+		_, err := collection.InsertOne(ctx, doc)
+		require.NoError(t, err)
+	}
+
+	index, err := collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"value", "hashed"}}})
+	require.NoError(t, err)
+	_, err = collection.InsertOne(ctx, bson.D{{"_id", "scoped"}, {"value", scoped}})
+	require.NoError(t, err)
+
+	for _, test := range []struct {
+		id    string
+		value any
+	}{{"code", code}, {"pointer", pointer}, {"scoped", scoped}} {
+		var row bson.M
+		err := collection.FindOne(ctx, bson.D{{"value", bson.D{{"$eq", test.value}}}},
+			options.FindOne().SetHint(index)).Decode(&row)
+		require.NoError(t, err)
 		require.Equal(t, test.id, row["_id"])
 	}
 }

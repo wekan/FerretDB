@@ -170,7 +170,8 @@ func ScalarEqualityHashes(values []any) []any {
 			// A double equal to this decimal can hash differently. A rounded
 			// double that isn't equal only adds an extra candidate.
 			alternate, _ = strconv.ParseFloat(v.String(), 64)
-		case int32, int64, string, bool, time.Time, types.NullType, types.ObjectID, types.Binary, types.Timestamp:
+		case int32, int64, string, bool, time.Time, types.NullType, types.ObjectID, types.Binary, types.Timestamp,
+			types.Symbol, types.MinKeyType, types.MaxKeyType, types.JavaScript, types.DBPointer:
 		default:
 			return nil
 		}

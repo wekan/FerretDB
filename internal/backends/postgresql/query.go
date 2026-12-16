@@ -270,7 +270,7 @@ func prepareWhereClause(p *metadata.Placeholder, sqlFilters *types.Document) (st
 						args = append(args, rootKey, string(must.NotFail(sjson.MarshalSingleValue(v))))
 
 					default:
-						panic(fmt.Sprintf("Unexpected type of value: %v", v))
+						// Leave values without a safe SQL predicate to the BSON matcher.
 					}
 
 				case "$gt", "$gte", "$lt", "$lte":
@@ -334,14 +334,14 @@ func prepareWhereClause(p *metadata.Placeholder, sqlFilters *types.Document) (st
 		case *types.Array, types.Binary, types.NullType, types.Regex, types.Timestamp:
 			// type not supported for pushdown
 
-		case float64, string, types.ObjectID, bool, time.Time, int32, int64:
+		case float64, string, types.Symbol, types.ObjectID, bool, time.Time, int32, int64:
 			if f, a := filterEqual(p, key, v, keyOperator); f != "" {
 				filters = append(filters, f)
 				args = append(args, a...)
 			}
 
 		default:
-			panic(fmt.Sprintf("Unexpected type of value: %v", v))
+			// Leave values without a safe SQL predicate to the BSON matcher.
 		}
 
 		// JSONB paths can index arrays but cannot traverse all their elements as
@@ -686,7 +686,7 @@ func filterEqualIndexed(p *metadata.Placeholder, field string, v any) (string, [
 	var arg any
 
 	switch v := v.(type) {
-	case string, types.ObjectID, time.Time:
+	case string, types.Symbol, types.ObjectID, time.Time:
 		arg = string(must.NotFail(sjson.MarshalSingleValue(v)))
 	case bool, int32:
 		arg = v
@@ -756,7 +756,7 @@ func filterEqual(p *metadata.Placeholder, k any, v any, operator string) (filter
 		filter = fmt.Sprintf(sql, metadata.DefaultColumn, operator, p.Next(), p.Next())
 		args = append(args, k, v)
 
-	case string, types.ObjectID, time.Time:
+	case string, types.Symbol, types.ObjectID, time.Time:
 		// merge with the case below?
 		// TODO https://github.com/FerretDB/FerretDB/issues/3626
 
@@ -793,7 +793,7 @@ func filterEqual(p *metadata.Placeholder, k any, v any, operator string) (filter
 		args = append(args, k, v)
 
 	default:
-		panic(fmt.Sprintf("Unexpected type of value: %v", v))
+		// Leave values without a safe SQL predicate to the BSON matcher.
 	}
 
 	return

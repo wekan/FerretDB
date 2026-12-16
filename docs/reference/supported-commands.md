@@ -632,9 +632,12 @@ serialization. A null
 prefix also matches a missing field. Numeric prefixes retain candidates across BSON numeric types, including
 Decimal128. The BSON filter checks candidates before returning results. Indexed predicates can come from separate or nested
 `$and` clauses, or from small `$or` filters where every branch constrains the
-required index keys. The hashed field supports Decimal128. Native PostgreSQL refreshes older hash functions when it loads a schema
-with hashed indexes after upgrade. The connecting role needs permission to
-replace older functions in that schema.
+required index keys. The hashed field supports Decimal128. Native PostgreSQL
+also stores MinKey, MaxKey, Symbol, JavaScript, DBPointer, and Code with Scope
+in hashed indexes. Symbol and string values with the same spelling share a hash.
+PostgreSQL refreshes older hash functions when it loads a schema with hashed
+indexes after upgrade. The connecting role needs permission to replace older
+functions in that schema.
 
 MySQL supports creating, listing, maintaining, and dropping single-field
 and compound hashed indexes. Inserts and updates maintain hash keys in the
