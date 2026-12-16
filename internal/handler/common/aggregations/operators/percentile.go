@@ -73,26 +73,41 @@ func (s *PercentileSpec) bindProbabilities() error {
 	if s.median || len(s.probabilities) != 0 {
 		return nil
 	}
-	const name = "$percentile"
-	value, err := EvaluateConstant(s.p, nil)
+	folded, constant, err := FoldConstantExpression(s.p)
+	if err != nil {
+		return err
+	}
+	if !constant {
+		return handlererrors.NewCommandErrorMsg(handlererrors.ErrorCode(7750300),
+			"The $percentile 'p' field must be an array of constant values")
+	}
+	value, err := EvaluateConstant(folded, nil)
 	if err != nil {
 		return err
 	}
 	probabilities, ok := value.(*types.Array)
 	if !ok || probabilities.Len() == 0 {
-		return percentileError(name, "'p' must evaluate to a nonempty array of probabilities")
+		return percentileProbabilityError(7750301)
 	}
 	result := make([]float64, 0, probabilities.Len())
 	for i := range probabilities.Len() {
 		value := must.NotFail(probabilities.Get(i))
-		q, numeric := PercentileNumber(value)
-		if !numeric || q < 0 || q > 1 {
-			return percentileError(name, "'p' must contain probabilities between 0 and 1")
+		q, numeric := PercentileNumericValue(value)
+		if !numeric {
+			return percentileProbabilityError(7750302)
+		}
+		if q < 0 || q > 1 || math.IsNaN(q) {
+			return percentileProbabilityError(7750303)
 		}
 		result = append(result, q)
 	}
+
 	s.probabilities = result
 	return nil
+}
+
+func percentileProbabilityError(code handlererrors.ErrorCode) error {
+	return handlererrors.NewCommandErrorMsg(code, "The $percentile 'p' field must be an array of numbers from [0.0, 1.0]")
 }
 
 func percentileError(name, message string) error {
@@ -103,6 +118,13 @@ func newPercentile(name string) newOperatorFunc {
 	return func(args ...any) (Operator, error) {
 		if len(args) != 1 {
 			return nil, percentileError(name, "requires one object argument")
+		}
+		if _, ok := args[0].(*types.Document); !ok {
+			code := handlererrors.ErrorCode(7436200)
+			if name == "$median" {
+				code = 7436201
+			}
+			return nil, handlererrors.NewCommandErrorMsg(code, "specification must be an object")
 		}
 		return parsePercentileSpec(name, args[0])
 	}
@@ -124,8 +146,8 @@ func (s PercentileSpec) Process(doc *types.Document) (any, error) {
 				sample = append(sample, n)
 			}
 		}
-	} else if n, ok := PercentileNumber(value); ok {
-		sample = append(sample, n)
+	} else if n, ok := PercentileNumericValue(value); ok {
+		return s.results(1, func(int64) float64 { return n }), nil
 	}
 	return s.Discrete(sample), nil
 }

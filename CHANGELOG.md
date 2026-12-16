@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Validate and fold `$percentile.p` before reading projection input. Report
+  distinct errors for nonconstant, empty, nonnumeric, and out-of-range values.
+- Defer `$median` and `$percentile` input evaluation until a document reaches
+  the expression. Preserve scalar NaN as a numeric result.
+
 - Fold the body of an empty `$let` directly. Optimize nonempty binding
   initializers before the body, while preserving their enclosing scope.
 - Match MongoDB's `$let` argument validation and error codes.

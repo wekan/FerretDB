@@ -15,6 +15,7 @@
 package integration
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -1271,6 +1272,76 @@ func TestQueryConstantProjectionErrors(t *testing.T) {
 			{"localYear", int32(2023)}, {"isoWeekYear", int64(2023)}, {"dynamicHour", int32(5)},
 		}, got)
 	})
+}
+
+func TestPercentileExpressionOptimization(t *testing.T) {
+	t.Parallel()
+	ctx, coll := setup.Setup(t)
+	_, err := coll.InsertOne(ctx, bson.M{"_id": 1})
+	require.NoError(t, err)
+
+	percentile := func(input, p any) bson.M {
+		return bson.M{"$percentile": bson.M{"input": input, "p": p, "method": "approximate"}}
+	}
+	median := func(input any) bson.M {
+		return bson.M{"$median": bson.M{"input": input, "method": "approximate"}}
+	}
+	divide := bson.M{"$divide": bson.A{1, 0}}
+	for _, tc := range []struct {
+		name       string
+		expression any
+		id         int
+		want       any
+		code       int32
+	}{
+		{"median input deferred", median(divide), 2, nil, 0},
+		{"median input evaluated", median(divide), 1, nil, 2},
+		{"scalar NaN remains numeric", bson.M{"$type": median(math.NaN())}, 1, "double", 0},
+		{"percentile input deferred", percentile(divide, bson.A{0.5}), 2, nil, 0},
+		{"percentile input evaluated", percentile(divide, bson.A{0.5}), 1, nil, 2},
+		{"computed probabilities", percentile(bson.A{1, 4, 9}, bson.M{"$concatArrays": bson.A{bson.A{0}, bson.A{0.5, 1}}}), 1, bson.A{float64(1), float64(4), float64(9)}, 0},
+		{"command probabilities", percentile(bson.A{1, 4, 9}, "$$levels"), 1, bson.A{float64(4)}, 0},
+		{"probability initialization error", percentile("$missing", bson.A{divide}), 2, nil, 2},
+		{"document dependent probabilities", percentile(divide, bson.A{"$p"}), 2, nil, 7750300},
+		{"local probabilities not constant", bson.M{"$let": bson.M{"vars": bson.M{"local": bson.A{0.5}}, "in": percentile(1, "$$local")}}, 2, nil, 7750300},
+		{"empty probabilities", percentile(divide, bson.A{}), 2, nil, 7750301},
+		{"non-array probabilities", percentile(divide, 0.5), 2, nil, 7750301},
+		{"non-numeric probability", percentile(divide, bson.A{"wrong"}), 2, nil, 7750302},
+		{"out-of-range probability", percentile(divide, bson.A{1.1}), 2, nil, 7750303},
+		{"non-object percentile", bson.M{"$percentile": bson.A{}}, 2, nil, 7436200},
+		{"non-object median", bson.M{"$median": bson.A{}}, 2, nil, 7436201},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			filter := bson.M{"_id": tc.id}
+			project := bson.M{"result": tc.expression, "_id": false}
+			vars := bson.M{"levels": bson.A{0.5}}
+			for _, aggregate := range []bool{false, true} {
+				var cursor *mongo.Cursor
+				var err error
+				if aggregate {
+					cursor, err = coll.Aggregate(ctx, bson.A{bson.M{"$match": filter}, bson.M{"$project": project}}, options.Aggregate().SetLet(vars))
+				} else {
+					cursor, err = coll.Find(ctx, filter, options.Find().SetProjection(project).SetLet(vars))
+				}
+				var docs []bson.M
+				if err == nil {
+					err = cursor.All(ctx, &docs)
+				}
+				if tc.code != 0 {
+					var commandError mongo.CommandError
+					require.ErrorAs(t, err, &commandError, "aggregate=%t", aggregate)
+					require.Equal(t, tc.code, commandError.Code, "aggregate=%t", aggregate)
+					continue
+				}
+				require.NoError(t, err, "aggregate=%t", aggregate)
+				if tc.want == nil {
+					require.Empty(t, docs)
+				} else {
+					require.Equal(t, []bson.M{{"result": tc.want}}, docs)
+				}
+			}
+		})
+	}
 }
 
 func TestLetExpressionOptimization(t *testing.T) {

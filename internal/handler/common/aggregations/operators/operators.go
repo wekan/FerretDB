@@ -127,7 +127,7 @@ func NewOperator(doc *types.Document) (Operator, error) {
 		return parseZip(expr, validateUnfoldedExpression)
 	case "$replaceOne", "$replaceAll":
 		return newReplaceOp(operator, operator == "$replaceAll", validateUnfoldedExpression)(expr)
-	case "$literal", "$const", "$rand", "$createObjectId", "$map", "$filter", "$reduce", "$let", "$sigmoid", "$serializeEJSON", "$deserializeEJSON", "$hash", "$hexHash", "$trim", "$ltrim", "$rtrim", "$getField", "$setField", "$unsetField", "$top", "$bottom", "$topN", "$bottomN", "$firstN", "$lastN", "$minN", "$maxN":
+	case "$literal", "$const", "$rand", "$createObjectId", "$map", "$filter", "$reduce", "$let", "$sigmoid", "$median", "$percentile", "$serializeEJSON", "$deserializeEJSON", "$hash", "$hexHash", "$trim", "$ltrim", "$rtrim", "$getField", "$setField", "$unsetField", "$top", "$bottom", "$topN", "$bottomN", "$firstN", "$lastN", "$minN", "$maxN":
 		return newOperator(expr)
 	}
 
