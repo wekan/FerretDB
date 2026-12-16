@@ -325,3 +325,43 @@ func TestCommandsCompoundHashedIndexes(t *testing.T) {
 	})
 	require.Error(t, err)
 }
+
+func TestCommandsHashedIndexUndefined(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMySQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires SQLite, PostgreSQL, MySQL, or MongoDB")
+	}
+	ctx, collection := setup.Setup(t)
+	undefined := primitive.Undefined{}
+	_, err := collection.InsertMany(ctx, []any{
+		bson.D{{"_id", 1}, {"value", undefined}},
+		bson.D{{"_id", 2}, {"value", nil}},
+		bson.D{{"_id", 3}},
+	})
+	require.NoError(t, err)
+	_, err = collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"value", "hashed"}}})
+	require.NoError(t, err)
+
+	lookup := func(predicate bson.D, want ...int32) {
+		t.Helper()
+		cursor, err := collection.Find(ctx, bson.D{{"value", predicate}},
+			options.Find().SetSort(bson.D{{"_id", 1}}))
+		require.NoError(t, err)
+		var rows []struct {
+			ID int32 `bson:"_id"`
+		}
+		require.NoError(t, cursor.All(ctx, &rows))
+		ids := make([]int32, len(rows))
+		for i, row := range rows {
+			ids[i] = row.ID
+		}
+		require.Equal(t, want, ids)
+	}
+	lookup(bson.D{{"$type", "undefined"}}, 1)
+	lookup(bson.D{{"$eq", nil}}, 2, 3)
+
+	_, err = collection.UpdateOne(ctx, bson.D{{"_id", 2}}, bson.D{{"$set", bson.D{{"value", undefined}}}})
+	require.NoError(t, err)
+	lookup(bson.D{{"$type", "undefined"}}, 1, 2)
+	lookup(bson.D{{"$eq", nil}}, 3)
+}

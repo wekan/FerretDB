@@ -50,6 +50,8 @@ func TestAggregateExprHashedIndexKey(t *testing.T) {
 		{"ReversedKeys", bson.D{{"y", true}, {"x", 1}}, 3598480046051296716},
 		{"Missing", "$missing", 2338878944348059895},
 		{"Null", nil, 2338878944348059895},
+		{"Undefined", primitive.Undefined{}, 40158834000849533},
+		{"NestedUndefined", bson.D{{"x", primitive.Undefined{}}}, -4179596223444938007},
 		{"String", "é", -590412542577746911},
 		{"Bool", true, 6405873908747105701},
 		{"Date", time.UnixMilli(-1), -9185066864950842249},

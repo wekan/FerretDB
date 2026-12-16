@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Hash BSON undefined, including nested occurrences, for
+  `$toHashedIndexKey` and hashed index creation and maintenance.
+
 - Treat empty arrays and BSON undefined as equal compound-sort keys so
   later sort fields break ties as in MongoDB.
 
