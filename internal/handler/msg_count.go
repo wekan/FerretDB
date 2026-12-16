@@ -90,6 +90,9 @@ type countExecution struct {
 // executeCount applies the same filter, skip, and limit for count and explain.
 func (h *Handler) executeCount(ctx context.Context, c backends.Collection, params *common.CountParams, reads *explainReadStats) (countExecution, error) {
 	var stats countExecution
+	if err := validateTextIndexHint(params.Filter, params.Hint); err != nil {
+		return stats, err
+	}
 	hint, err := readIndexHint(params.Hint)
 	if err != nil {
 		return stats, err

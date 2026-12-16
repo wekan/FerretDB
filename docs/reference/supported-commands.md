@@ -209,6 +209,10 @@ range-only prefix predicates return `NoQueryExecutionPlans` (291).
 A match filter accepts at most one `$text` clause. A `$text` clause inside
 `$nor` or `$elemMatch` returns `BadValue` (2).
 
+A `$text` query rejects explicit index hints, including hints naming the text
+index and `$natural` hints. An empty hint document is accepted. A text
+`find` also rejects a `$natural` sort.
+
 In an indexed `$text` search, `-coffee-tea` excludes both terms, while
 `- coffee` searches for coffee. Adjacent quoted phrases can carry the same
 negation, as in `-"coffee tea"-"tea coffee"`.

@@ -316,8 +316,14 @@ func (h *Handler) parseFindParams(document *types.Document) (*common.FindParams,
 	if err != nil {
 		return nil, err
 	}
+	if err := validateTextIndexHint(params.Filter, params.Hint); err != nil {
+		return nil, err
+	}
 	if err := parseFindNaturalOrder(params); err != nil {
 		return nil, err
+	}
+	if params.NaturalDirection != 0 && common.FilterHasText(params.Filter) {
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "$natural sort is not allowed with a $text query")
 	}
 
 	if params.Let != nil || referencesNow(params.Filter) || referencesNow(params.Projection) {
@@ -681,6 +687,20 @@ func (h *Handler) makeFindIterWithStage(ctx context.Context, iter types.Document
 	}
 
 	return iterator.WithClose(iter, closer.Close), nil
+}
+
+// validateTextIndexHint rejects an explicit index request for a text query.
+func validateTextIndexHint(filter *types.Document, hint any) error {
+	if hint == nil {
+		return nil
+	}
+	if pattern, ok := hint.(*types.Document); ok && pattern.Len() == 0 {
+		return nil
+	}
+	if common.FilterHasText(filter) {
+		return handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "hint is not allowed with a $text query")
+	}
+	return nil
 }
 
 // readIndexHint accepts the wire forms shared by read commands.

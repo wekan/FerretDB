@@ -161,13 +161,16 @@ func (h *Handler) explainCommand(connCtx context.Context, command string, params
 		if _, err := aggregateBatchSize(cmd); err != nil {
 			return nil, err
 		}
+		params.Filter, params.Sort = aggregations.GetPushdownQuery(params.StagesDocs)
 		if len(params.StagesDocs) == 0 || !params.StagesDocs[0].(*types.Document).Has("$geoNear") {
 			hint, _ := cmd.Get("hint")
+			if err := validateTextIndexHint(params.Filter, hint); err != nil {
+				return nil, err
+			}
 			if qp.IndexHint, err = readIndexHint(hint); err != nil {
 				return nil, err
 			}
 		}
-		params.Filter, params.Sort = aggregations.GetPushdownQuery(params.StagesDocs)
 		params.Sort = common.AggregationPushdownSort(params.Sort, params.Filter)
 	}
 
@@ -331,6 +334,9 @@ func (h *Handler) explainCommand(connCtx context.Context, command string, params
 	}
 
 	if params.Count != nil {
+		if err := validateTextIndexHint(params.Count.Filter, params.Count.Hint); err != nil {
+			return nil, err
+		}
 		if qp.IndexHint, err = readIndexHint(params.Count.Hint); err != nil {
 			return nil, err
 		}

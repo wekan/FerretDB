@@ -1327,3 +1327,45 @@ func TestQueryTextLogicalRestrictions(t *testing.T) {
 		})
 	}
 }
+
+func TestQueryTextIndexHints(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	indexName, err := collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"body", "text"}}})
+	require.NoError(t, err)
+	filter := bson.D{{"$text", bson.D{{"$search", "coffee"}}}}
+	emptyHint := bson.D{{"find", collection.Name()}, {"filter", filter}, {"hint", bson.D{}}}
+	require.NoError(t, collection.Database().RunCommand(ctx, emptyHint).Err())
+
+	naturalSort := bson.D{{"find", collection.Name()}, {"filter", filter}, {"sort", bson.D{{"$natural", 1}}}}
+	var cmdErr mongo.CommandError
+	err = collection.Database().RunCommand(ctx, naturalSort).Err()
+	require.ErrorAs(t, err, &cmdErr)
+	require.EqualValues(t, 2, cmdErr.Code)
+
+	for _, hint := range []struct {
+		name  string
+		value any
+	}{
+		{"textIndex", indexName},
+		{"ordinaryIndex", "_id_"},
+		{"keyPattern", bson.D{{"_id", 1}}},
+		{"natural", bson.D{{"$natural", 1}}},
+	} {
+		t.Run(hint.name, func(t *testing.T) {
+			for _, command := range []bson.D{
+				{{"find", collection.Name()}, {"filter", filter}, {"hint", hint.value}},
+				{{"aggregate", collection.Name()}, {"pipeline", mongo.Pipeline{bson.D{{"$match", filter}}}}, {"cursor", bson.D{}}, {"hint", hint.value}},
+				{{"count", collection.Name()}, {"query", filter}, {"hint", hint.value}},
+			} {
+				var cmdErr mongo.CommandError
+				err := collection.Database().RunCommand(ctx, command).Err()
+				require.ErrorAs(t, err, &cmdErr)
+				require.EqualValues(t, 2, cmdErr.Code, "%s: %v", command[0].Key, err)
+				err = collection.Database().RunCommand(ctx, bson.D{{"explain", command}, {"verbosity", "queryPlanner"}}).Err()
+				require.ErrorAs(t, err, &cmdErr)
+				require.EqualValues(t, 2, cmdErr.Code, "explain %s: %v", command[0].Key, err)
+			}
+		})
+	}
+}

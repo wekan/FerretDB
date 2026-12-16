@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Reject explicit index hints for `$text` queries in `find`, `count`,
+  aggregation, and explain. Reject `$natural` sorts on text finds.
+
 - Reject match filters with multiple `$text` clauses or a `$text` clause
   inside `$nor` or `$elemMatch` before scanning documents.
 

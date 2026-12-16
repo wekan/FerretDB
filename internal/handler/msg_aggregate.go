@@ -577,6 +577,10 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 
 		// only documents stages or no stages - fetch documents from the DB and apply stages to them
 		value, _ := document.Get("hint")
+		if err := validateTextIndexHint(filter, value); err != nil {
+			closer.Close()
+			return nil, err
+		}
 		var hint any
 		if !geoNear {
 			if hint, err = readIndexHint(value); err != nil {
