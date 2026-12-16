@@ -87,7 +87,9 @@ counters `numBucketsClosedDueToCount`, `numBucketsClosedDueToSize`, and
 an earlier window. `numBucketsReopened` and `numBucketsClosedDueToReopening`
 record reopening a compatible bucket and closing the one it replaces.
 A bucket already written in the same batch can be reused without a
-reopen event.
+reopen event. Reopening an older bucket whose schema conflicts with the
+incoming measurement records a reopen and a schema closure. The measurement
+is assigned to a compatible bucket.
 `numBucketsFetched` counts reopening an archived bucket by its known ID.
 `numBucketsQueried` counts reopening a time-closed bucket found by a catalog
 query. Query-based reopening uses a visible ascending index starting with

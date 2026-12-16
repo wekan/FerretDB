@@ -222,6 +222,7 @@ newest push, and the platforms each test image publishes from its registry.
   SQLite uses the current index definitions for query-based reopening and
   can fetch archived buckets by ID independently. Reusing a compatible
   bucket already written in the same batch leaves the reopen counters alone.
+  Reopened buckets with incompatible schemas record both transitions.
   SQLite reports active buckets and successful bucket fetches and queries
   on reopening, query misses for new series and earlier windows, and
   buckets opened for new metadata series.

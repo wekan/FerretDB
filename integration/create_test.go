@@ -745,6 +745,52 @@ func TestTimeSeriesBucketReuseWithinBatch(t *testing.T) {
 	}
 }
 
+func TestTimeSeriesBucketReopeningSchemaConflict(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+		t.Skip("time-series bucket statistics require SQLite or MongoDB")
+	}
+	ctx, base := setup.Setup(t)
+	db := base.Database()
+	start := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name                             string
+		seconds                          []int
+		expectedFetched, expectedQueried int64
+	}{
+		{"closed", []int{0, 60, 1, 2}, 0, 1},
+		{"archived", []int{60, 0, 61, 62}, 1, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			name := base.Name() + "_" + tc.name
+			collection := db.Collection(name)
+			t.Cleanup(func() { _ = collection.Drop(ctx) })
+			require.NoError(t, db.RunCommand(ctx, bson.D{{"create", name}, {"timeseries", bson.D{
+				{"timeField", "t"}, {"metaField", "s"}, {"bucketMaxSpanSeconds", 60}, {"bucketRoundingSeconds", 60},
+			}}}).Err())
+			for i, sec := range tc.seconds {
+				var reading any = 1
+				if i == 2 {
+					reading = "schema changed"
+				}
+				_, err := collection.InsertOne(ctx, bson.D{{"t", start.Add(time.Duration(sec) * time.Second)}, {"s", "sensor"}, {"reading", reading}})
+				require.NoError(t, err)
+				var result bson.Raw
+				require.NoError(t, db.RunCommand(ctx, bson.D{{"collStats", name}}).Decode(&result))
+				stats := result.Lookup("timeseries").Document()
+				require.EqualValues(t, i+1, stats.Lookup("bucketCount").AsInt64())
+				if i >= 2 {
+					require.EqualValues(t, 1, stats.Lookup("numBucketsReopened").AsInt64())
+					require.EqualValues(t, tc.expectedFetched, stats.Lookup("numBucketsFetched").AsInt64())
+					require.EqualValues(t, tc.expectedQueried, stats.Lookup("numBucketsQueried").AsInt64())
+					require.EqualValues(t, i-1, stats.Lookup("numBucketsClosedDueToSchemaChange").AsInt64())
+					require.EqualValues(t, 1, stats.Lookup("numBucketsClosedDueToReopening").AsInt64())
+				}
+			}
+		})
+	}
+}
+
 func TestTimeSeriesBucketReopeningIndex(t *testing.T) {
 	t.Parallel()
 	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {

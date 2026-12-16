@@ -30,7 +30,7 @@ func timeSeriesBucketCatalog(table string) string {
 const (
 	timeSeriesCatalogSuffix  = "__ferretdb_bucket_catalog"
 	timeSeriesCounterSuffix  = "__ferretdb_bucket_counters"
-	timeSeriesClosureTrigger = "__ferretdb_bucket_closed_lookup_stats"
+	timeSeriesClosureTrigger = "__ferretdb_bucket_closed_reopen_schema"
 )
 
 func timeSeriesBucketCounters(table string) string {
@@ -81,17 +81,19 @@ func ensureTimeSeriesCounterColumns(ctx context.Context, tx *fsql.Tx, table stri
 
 func ensureTimeSeriesClosureTrigger(ctx context.Context, tx *fsql.Tx, table string) error {
 	trigger := journalIdentifier(table + timeSeriesClosureTrigger)
-	if _, err := tx.ExecContext(ctx, "DROP TRIGGER IF EXISTS "+journalIdentifier(table+"__ferretdb_bucket_closed")); err != nil {
-		return err
+	for _, suffix := range []string{"__ferretdb_bucket_closed", "__ferretdb_bucket_closed_lookup_stats"} {
+		if _, err := tx.ExecContext(ctx, "DROP TRIGGER IF EXISTS "+journalIdentifier(table+suffix)); err != nil {
+			return err
+		}
 	}
 	q := fmt.Sprintf(`CREATE TRIGGER IF NOT EXISTS %[1]s AFTER UPDATE OF closure_reason ON %[2]s
 		WHEN OLD.closure_reason <> NEW.closure_reason BEGIN
 			INSERT INTO %[3]s (id, inserts, updates, measurements, closed_count, closed_schema, closed_size, closed_time_forward, reopened, archived_time_backward, closed_reopening, fetched, queried)
-			VALUES (1, 0, 0, 0, NEW.closure_reason = %[4]d, NEW.closure_reason = %[5]d, NEW.closure_reason = %[6]d,
-				NEW.closure_reason = %[7]d, OLD.closure_reason IN (%[7]d, %[8]d, %[9]d) AND NEW.closure_reason = 0,
+			VALUES (1, 0, 0, 0, NEW.closure_reason = %[4]d, NEW.closure_reason IN (%[5]d, %[10]d), NEW.closure_reason = %[6]d,
+				NEW.closure_reason = %[7]d, OLD.closure_reason IN (%[7]d, %[8]d, %[9]d) AND NEW.closure_reason IN (0, %[10]d),
 				NEW.closure_reason = %[8]d, NEW.closure_reason = %[9]d,
-				OLD.closure_reason = %[8]d AND NEW.closure_reason = 0,
-				OLD.closure_reason IN (%[7]d, %[9]d) AND NEW.closure_reason = 0)
+				OLD.closure_reason = %[8]d AND NEW.closure_reason IN (0, %[10]d),
+				OLD.closure_reason IN (%[7]d, %[9]d) AND NEW.closure_reason IN (0, %[10]d))
 			ON CONFLICT(id) DO UPDATE SET closed_count = closed_count + excluded.closed_count,
 				closed_schema = closed_schema + excluded.closed_schema, closed_size = closed_size + excluded.closed_size,
 				closed_time_forward = closed_time_forward + excluded.closed_time_forward, reopened = reopened + excluded.reopened,
@@ -100,7 +102,7 @@ func ensureTimeSeriesClosureTrigger(ctx context.Context, tx *fsql.Tx, table stri
 				fetched = fetched + excluded.fetched, queried = queried + excluded.queried;
 		END`, trigger, timeSeriesBucketCatalog(table), timeSeriesBucketCounters(table),
 		timeSeriesClosedByCount, timeSeriesClosedBySchema, timeSeriesClosedBySize, timeSeriesClosedByTimeForward,
-		timeSeriesArchivedByTimeBackward, timeSeriesClosedByReopening)
+		timeSeriesArchivedByTimeBackward, timeSeriesClosedByReopening, timeSeriesClosedBySchemaOnReopen)
 	_, err := tx.ExecContext(ctx, q)
 	return err
 }

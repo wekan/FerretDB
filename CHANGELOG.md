@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Record a time-series bucket reopening and schema closure when SQLite
+  finds an older bucket whose schema cannot accept the incoming measurement.
+
 - Reuse SQLite time-series buckets already written in the current batch
   without treating them as reopened buckets.
 
