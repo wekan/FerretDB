@@ -603,7 +603,8 @@ func TestUpgradeNaturalRecordOrder(t *testing.T) {
 		require.NoError(t, err)
 	}()
 
-	for range 2 {
+	var firstOrder []int
+	for i := range 2 {
 		r := open()
 		func() {
 			defer r.Close()
@@ -612,9 +613,30 @@ func TestUpgradeNaturalRecordOrder(t *testing.T) {
 			require.Equal(t, RecordIDColumn, c.RecordOrderColumn)
 			p, err := r.getPool(ctx)
 			require.NoError(t, err)
-			var n int
-			require.NoError(t, p.QueryRowContext(ctx, "SELECT COUNT(DISTINCT "+QuoteIdent(RecordIDColumn)+") FROM "+table).Scan(&n))
-			require.Equal(t, 2, n)
+
+			q := "SELECT " + QuoteIdent(c.RecordOrderColumn) + ", " + IDColumn +
+				" FROM " + table + " ORDER BY " + QuoteIdent(c.RecordOrderColumn)
+			rows, err := p.QueryContext(ctx, q)
+			require.NoError(t, err)
+			defer rows.Close()
+
+			var order []int
+			var previous int64
+			for rows.Next() {
+				var record int64
+				var id int
+				require.NoError(t, rows.Scan(&record, &id))
+				require.Greater(t, record, previous)
+				previous = record
+				order = append(order, id)
+			}
+			require.NoError(t, rows.Err())
+			require.ElementsMatch(t, []int{17, 2}, order)
+			if i == 0 {
+				firstOrder = order
+			} else {
+				require.Equal(t, firstOrder, order, "reopening the database must preserve record order")
+			}
 		}()
 	}
 }

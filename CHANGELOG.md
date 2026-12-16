@@ -4,9 +4,10 @@
 
 ## Upcoming FerretDB release
 
-- Support forward and reverse `$natural` sort and hints on ordinary MySQL
-  collections. Add record IDs to legacy tables when the connection can alter
-  them, and report natural sort pushdown in `explain`.
+- Support forward and reverse `$natural` sort and hints on ordinary MySQL and
+  MariaDB collections. Add record IDs to legacy tables when the connection
+  can alter them, and report natural sort pushdown in `explain`. Verified on
+  MySQL 8.4 and MariaDB 12.3.
 
 - Honor forward and reverse `$natural` sort and hints on shared SQL
   backends and report the scan direction in `explain`.
