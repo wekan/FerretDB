@@ -404,7 +404,7 @@ func (g *geoNear) selectGeoIndex(indexes []backends.IndexInfo) error {
 			if g.key != "" && key.Field != g.key {
 				continue
 			}
-			if key.Plane2D && !g.geoJSON && (g.key == "" || len(planar) == 0) {
+			if key.Plane2D && (g.key == "" || !g.geoJSON) && (g.key == "" || len(planar) == 0) {
 				planar = append(planar, key.Field)
 				g.planeOptions = index.Plane2DOptions.WithDefaults()
 			}

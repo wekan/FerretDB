@@ -117,7 +117,9 @@ func TestAggregateGeoNear(t *testing.T) {
 		require.Equal(t, float64(5), rows[0]["distance"].(bson.M)["value"])
 	})
 	t.Run("invalid specifications and index selection", func(t *testing.T) {
-		_, err := collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"otherPoint", "2dsphere"}}})
+		_, err := collection.Indexes().DropOne(ctx, "flat_2d")
+		require.NoError(t, err)
+		_, err = collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"otherPoint", "2dsphere"}}})
 		require.NoError(t, err)
 		_, err = collection.Aggregate(ctx, pipeline(spec()))
 		require.ErrorContains(t, err, "specify its field using key")
@@ -1403,4 +1405,47 @@ func TestAggregateGeoNearLegacyOriginShape(t *testing.T) {
 			require.EqualValues(t, 2, commandErr.Code)
 		})
 	}
+}
+
+func TestAggregateGeoNearGeoJSONPlanarIndex(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.D{{"location", bson.A{1, 0}}, {"sphere", bson.A{2, 0}}})
+	require.NoError(t, err)
+	_, err = collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"location", "2d"}}})
+	require.NoError(t, err)
+
+	for _, explicit := range []bool{false, true} {
+		for _, spherical := range []bool{false, true} {
+			origin := bson.D{{"type", "Point"}, {"coordinates", bson.A{0, 0}}}
+			spec := bson.D{{"near", origin}, {"distanceField", "distance"}, {"spherical", spherical}}
+			if explicit {
+				spec = append(spec, bson.E{Key: "key", Value: "location"})
+			}
+			command := bson.D{{"aggregate", collection.Name()}, {"pipeline", bson.A{bson.D{{"$geoNear", spec}}}}, {"cursor", bson.D{}}}
+			for _, request := range []bson.D{command, {{"explain", command}, {"verbosity", "queryPlanner"}}} {
+				var commandErr mongo.CommandError
+				err := collection.Database().RunCommand(ctx, request).Err()
+				require.ErrorAs(t, err, &commandErr)
+				require.Equal(t, int32(291), commandErr.Code, "explicit=%v spherical=%v: %v", explicit, spherical, err)
+			}
+		}
+	}
+
+	_, err = collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"sphere", "2dsphere"}}})
+	require.NoError(t, err)
+	origin := bson.D{{"type", "Point"}, {"coordinates", bson.A{0, 0}}}
+	spec := bson.D{{"near", origin}, {"distanceField", "distance"}}
+	_, err = collection.Aggregate(ctx, bson.A{bson.D{{"$geoNear", spec}}})
+	var commandErr mongo.CommandError
+	require.ErrorAs(t, err, &commandErr)
+	require.EqualValues(t, 291, commandErr.Code)
+
+	spec = append(spec, bson.E{Key: "key", Value: "sphere"})
+	cursor, err := collection.Aggregate(ctx, bson.A{bson.D{{"$geoNear", spec}}})
+	require.NoError(t, err)
+	var rows []bson.M
+	require.NoError(t, cursor.All(ctx, &rows))
+	require.Len(t, rows, 1)
+	require.InDelta(t, 2*6_378_100*math.Pi/180, rows[0]["distance"], 1e-6)
 }

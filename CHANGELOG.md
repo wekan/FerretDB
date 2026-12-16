@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Resolve the implicit `$geoNear.key` from the `2d` index before checking
+  whether the selected field has an index eligible for a GeoJSON origin.
+
 - Validate GeoJSON coordinate reference systems on `$geoNear` origins.
   Accept EPSG:4326 and CRS84 and reject malformed, unknown, and strict-winding
   declarations with MongoDB error code 2.
