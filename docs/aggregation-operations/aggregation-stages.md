@@ -500,8 +500,20 @@ indexes. Shared SQL replacement was verified on DuckDB and Turso. SQLite
 and PostgreSQL also preserve change-stream image settings. Replacement
 leaves the original collection in place if index validation fails or if the
 destination's identity, options, or indexes change during the operation.
-Existing destinations on other backends and time-series destinations are
-pending.
+Existing destinations on other backends and replacement of existing
+time-series collections are pending.
+
+With SQLite, use the `timeseries` option to create a new destination
+with bucket storage.
+
+```javascript
+db.readings.aggregate([
+  { $out: { db: "reporting", coll: "readings", timeseries: { timeField: "time", metaField: "sensor" } } }
+])
+```
+
+Each result needs a BSON date in the configured time field. A failed
+write leaves the destination and its bucket namespace unpublished.
 
 ## Merge results into a collection with $merge
 

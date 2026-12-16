@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Write `$out` results to new SQLite time-series collections. Publish the
+  collection and its bucket namespace together after validating and
+  storing the measurements.
+
 - Validate malformed `$merge.on` field paths before checking destination
   indexes in both aggregation and explain.
 

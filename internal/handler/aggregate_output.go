@@ -31,20 +31,26 @@ import (
 )
 
 type aggregateOutput struct {
-	db       backends.Database
-	name     string
-	expected *backends.RenameTargetSnapshot
+	db         backends.Database
+	name       string
+	expected   *backends.RenameTargetSnapshot
+	timeSeries *backends.TimeSeriesOptions
 }
 
 // prepareAggregateOutput resolves a validated $out destination.
 func (h *Handler) prepareAggregateOutput(ctx context.Context, dbName string, spec any) (*aggregateOutput, error) {
 	var name string
+	var timeSeries *backends.TimeSeriesOptions
 	switch spec := spec.(type) {
 	case string:
 		name = spec
 	case *types.Document:
 		if options, _ := spec.Get("timeseries"); options != nil && options != types.Null {
-			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrNotImplemented, "$out to a time-series collection is not implemented yet")
+			opts, err := parseTimeSeriesOptions("$out", options)
+			if err != nil {
+				return nil, err
+			}
+			timeSeries = &opts
 		}
 		dbName = must.NotFail(spec.Get("db")).(string)
 		name = must.NotFail(spec.Get("coll")).(string)
@@ -67,7 +73,7 @@ func (h *Handler) prepareAggregateOutput(ctx context.Context, dbName string, spe
 	if err != nil {
 		return nil, err
 	}
-	output := &aggregateOutput{db: db, name: name}
+	output := &aggregateOutput{db: db, name: name, timeSeries: timeSeries}
 	if len(list.Collections) == 0 {
 		return output, nil
 	}
@@ -75,8 +81,8 @@ func (h *Handler) prepareAggregateOutput(ctx context.Context, dbName string, spe
 	if info.Capped() {
 		return nil, handlererrors.NewCommandErrorMsg(17152, "$out cannot write to a capped collection")
 	}
-	if info.TimeSeries != nil {
-		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrNotImplemented, "$out to a time-series collection is not implemented yet")
+	if timeSeries != nil || info.TimeSeries != nil {
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrNotImplemented, "$out time-series replacement of an existing destination is not implemented yet")
 	}
 	indexes, err := coll.ListIndexes(ctx, nil)
 	if err != nil {
@@ -94,11 +100,14 @@ func (h *Handler) writeAggregateOutput(ctx context.Context, output *aggregateOut
 	if err != nil {
 		return err
 	}
-	create := &backends.CreateCollectionParams{Name: temp}
+	create := &backends.CreateCollectionParams{Name: temp, TimeSeries: output.timeSeries}
 	if output.expected != nil {
 		create.ChangeStreamImages = output.expected.Collection.ChangeStreamImages
 	}
 	if err := output.db.CreateCollection(ctx, create); err != nil {
+		if errors.Is(err, backends.ErrTimeSeriesUnsupported) {
+			return handlererrors.NewCommandErrorMsg(handlererrors.ErrNotImplemented, "$out time-series output is not supported by this backend")
+		}
 		return err
 	}
 	published := false
@@ -144,6 +153,10 @@ func (h *Handler) writeAggregateOutput(ctx context.Context, output *aggregateOut
 				if backends.ErrorCodeIs(err, backends.ErrorCodeInsertDuplicateID) {
 					return handlererrors.NewCommandErrorMsg(handlererrors.ErrDuplicateKeyInsert, "E11000 duplicate key error in $out")
 				}
+				var measurement *backends.InvalidTimeSeriesMeasurementError
+				if errors.As(err, &measurement) {
+					return handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, measurement.Error())
+				}
 				return err
 			}
 			clear(batch)
@@ -170,6 +183,7 @@ func (h *Handler) writeAggregateOutput(ctx context.Context, output *aggregateOut
 	}
 	rename := &backends.RenameCollectionParams{
 		OldName: temp, NewName: output.name, DropTarget: output.expected != nil, ExpectedTarget: output.expected,
+		PublishTimeSeries: output.timeSeries != nil,
 	}
 	if err := output.db.RenameCollection(ctx, rename); err != nil {
 		switch {

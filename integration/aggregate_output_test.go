@@ -439,3 +439,58 @@ func TestAggregateMergeMalformedPaths(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateOutTimeSeries(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires time-series collections")
+	}
+	ctx, source := setup.Setup(t)
+	db := source.Database()
+	stamp := primitive.DateTime(1700000000000)
+	_, err := source.InsertMany(ctx, []any{
+		bson.D{{"_id", 1}, {"time", stamp}, {"sensor", "a"}, {"value", 11}},
+		bson.D{{"_id", 2}, {"time", stamp + 1000}, {"sensor", "a"}, {"value", 12}},
+	})
+	require.NoError(t, err)
+	out := func(name string) bson.D {
+		return bson.D{{"$out", bson.D{
+			{"db", db.Name()}, {"coll", name},
+			{"timeseries", bson.D{{"timeField", "time"}, {"metaField", "sensor"}, {"granularity", "minutes"}}},
+		}}}
+	}
+
+	cursor, err := source.Aggregate(ctx, mongo.Pipeline{
+		{{"$set", bson.D{{"_id", 1}}}}, out("measurements"),
+	})
+	require.NoError(t, err)
+	require.NoError(t, cursor.Close(ctx))
+	target := db.Collection("measurements")
+	count, err := target.CountDocuments(ctx, bson.D{{"_id", 1}, {"sensor", "a"}})
+	require.NoError(t, err)
+	require.EqualValues(t, 2, count)
+	views, err := db.ListCollections(ctx, bson.D{{"name", target.Name()}})
+	require.NoError(t, err)
+	var records []bson.M
+	require.NoError(t, views.All(ctx, &records))
+	require.Len(t, records, 1)
+	require.Equal(t, "timeseries", records[0]["type"])
+	require.Equal(t, "minutes", records[0]["options"].(bson.M)["timeseries"].(bson.M)["granularity"])
+	count, err = db.Collection("system.buckets.measurements").CountDocuments(ctx, bson.D{})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, count)
+
+	_, err = source.Aggregate(ctx, mongo.Pipeline{
+		{{"$set", bson.D{{"time", "not a date"}}}}, out("invalid_measurements"),
+	})
+	var cmdErr mongo.CommandError
+	require.ErrorAs(t, err, &cmdErr)
+	require.EqualValues(t, 2, cmdErr.Code)
+	names, err := db.ListCollectionNames(ctx, bson.D{})
+	require.NoError(t, err)
+	require.NotContains(t, names, "invalid_measurements")
+	require.NotContains(t, names, "system.buckets.invalid_measurements")
+	for _, name := range names {
+		require.NotContains(t, name, "tmp.agg_out")
+	}
+}

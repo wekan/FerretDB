@@ -87,7 +87,7 @@ func TestParseTimeSeriesOptions(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			got, err := parseTimeSeriesOptions(must.NotFail(types.NewDocument(tc.args...)))
+			got, err := parseTimeSeriesOptions("create", must.NotFail(types.NewDocument(tc.args...)))
 			if tc.code == 0 {
 				require.NoError(t, err)
 				require.Equal(t, tc.want, got)

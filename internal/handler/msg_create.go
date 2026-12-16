@@ -48,7 +48,7 @@ func (h *Handler) MsgCreate(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 	var ts *backends.TimeSeriesOptions
 	timeseries, _ := document.Get("timeseries")
 	if _, isNull := timeseries.(types.NullType); timeseries != nil && !isNull {
-		opts, err := parseTimeSeriesOptions(timeseries)
+		opts, err := parseTimeSeriesOptions("create", timeseries)
 		if err != nil {
 			return nil, err
 		}
@@ -81,7 +81,7 @@ func (h *Handler) MsgCreate(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 				dbName, _ := document.Get("$db")
 				name, _ := document.Get("create")
 				msg := fmt.Sprintf("%s.%s: 'timeseries' is not allowed with '%s'", dbName, name, option)
-				return nil, timeSeriesError(handlererrors.ErrInvalidOptions, msg)
+				return nil, timeSeriesError("create", handlererrors.ErrInvalidOptions, msg)
 			}
 		}
 	}
@@ -144,7 +144,7 @@ func (h *Handler) MsgCreate(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 
 	if ts != nil && capped {
 		msg := fmt.Sprintf("%s.%s: 'timeseries' is not allowed with 'capped'", dbName, collectionName)
-		return nil, timeSeriesError(handlererrors.ErrInvalidOptions, msg)
+		return nil, timeSeriesError("create", handlererrors.ErrInvalidOptions, msg)
 	}
 
 	db, err := h.b.Database(dbName)

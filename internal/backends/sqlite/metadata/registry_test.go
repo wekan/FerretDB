@@ -29,6 +29,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/util/fsql"
 	"github.com/FerretDB/FerretDB/internal/util/state"
 	"github.com/FerretDB/FerretDB/internal/util/testutil"
@@ -1643,4 +1644,35 @@ func TestCollectionRenameRejectsChangedTargetIndexes(t *testing.T) {
 	current := mustCollectionGet(t, ctx, r, db, target)
 	require.Equal(t, expected.Collection.UUID, current.Settings.UUID)
 	require.Len(t, current.Settings.Indexes, len(indexes)+1)
+}
+
+func TestPublishTimeSeriesRejectsOccupiedBucketNamespace(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Ctx(t)
+	sp, err := state.NewProvider("")
+	require.NoError(t, err)
+	r, err := NewRegistry(testutil.TestSQLiteURI(t, ""), 100, testutil.Logger(t), sp)
+	require.NoError(t, err)
+	t.Cleanup(r.Close)
+
+	const db, staged, target = "db", "staged", "target"
+	_, err = r.CollectionCreate(ctx, &CollectionCreateParams{
+		DBName:     db,
+		Name:       staged,
+		TimeSeries: backends.TimeSeriesOptions{TimeField: "time", Granularity: "seconds", BucketMaxSpanSeconds: 3600, ExpireAfterSeconds: -1},
+	})
+	require.NoError(t, err)
+	_, err = r.CollectionCreate(ctx, &CollectionCreateParams{DBName: db, Name: "system.buckets." + target})
+	require.NoError(t, err)
+
+	published, err := r.CollectionRename(ctx, db, &backends.RenameCollectionParams{
+		OldName: staged, NewName: target, PublishTimeSeries: true,
+	})
+	var commandErr *handlererrors.CommandError
+	require.ErrorAs(t, err, &commandErr)
+	require.Equal(t, handlererrors.ErrNamespaceExists, commandErr.Code())
+	require.False(t, published)
+	require.Nil(t, mustCollectionGet(t, ctx, r, db, target))
+	require.NotNil(t, mustCollectionGet(t, ctx, r, db, "system.buckets."+target))
+	require.True(t, mustCollectionGet(t, ctx, r, db, staged).TimeSeries())
 }

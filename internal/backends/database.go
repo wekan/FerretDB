@@ -270,6 +270,8 @@ type RenameCollectionParams struct {
 	NewName        string
 	DropTarget     bool
 	ExpectedTarget *RenameTargetSnapshot
+	// PublishTimeSeries permits internal publication of a staged time-series collection.
+	PublishTimeSeries bool
 }
 
 // RenameCollection renames existing collection in the database.
@@ -284,6 +286,12 @@ func (dbc *databaseContract) RenameCollection(ctx context.Context, params *Renam
 
 	if err == nil {
 		err = validateCollectionName(params.NewName)
+	}
+
+	if err == nil && params.PublishTimeSeries {
+		if backend, ok := dbc.db.(interface{ SupportsTimeSeries() bool }); !ok || !backend.SupportsTimeSeries() {
+			return ErrTimeSeriesUnsupported
+		}
 	}
 
 	if err == nil && params.ExpectedTarget != nil {

@@ -1016,7 +1016,7 @@ func (r *Registry) CollectionRename(ctx context.Context, dbName string, params *
 	if err != nil {
 		return false, err
 	}
-	if c != nil && c.TimeSeries() {
+	if c != nil && c.TimeSeries() && !params.PublishTimeSeries {
 		return false, handlererrors.NewCommandErrorMsg(handlererrors.ErrCommandNotSupportedOnView,
 			fmt.Sprintf("cannot rename view: %s.%s", dbName, oldCollectionName))
 	}
@@ -1064,6 +1064,19 @@ func (r *Registry) CollectionRename(ctx context.Context, dbName string, params *
 	if err := db.InTransaction(ctx, func(tx *fsql.Tx) error {
 		if err := readIndexSettings(ctx, tx, c); err != nil {
 			return err
+		}
+		if params.PublishTimeSeries {
+			if !c.TimeSeries() || oldBucket || newBucket || params.DropTarget {
+				return handlererrors.NewCommandErrorMsg(handlererrors.ErrIllegalOperation, "Invalid time-series output publication")
+			}
+			q := fmt.Sprintf("SELECT EXISTS (SELECT 1 FROM %q WHERE name = ?)", metadataTableName)
+			var occupied bool
+			if err := tx.QueryRowContext(ctx, q, "system.buckets."+newCollectionName).Scan(&occupied); err != nil {
+				return err
+			}
+			if occupied {
+				return handlererrors.NewCommandErrorMsg(handlererrors.ErrNamespaceExists, "time-series bucket namespace already exists")
+			}
 		}
 		if expected := params.ExpectedTarget; expected != nil {
 			if target == nil {

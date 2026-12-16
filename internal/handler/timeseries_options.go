@@ -26,9 +26,9 @@ import (
 	"github.com/FerretDB/FerretDB/internal/types"
 )
 
-// parseTimeSeriesOptions validates and normalizes the create command's timeseries subdocument.
-func parseTimeSeriesOptions(value any) (backends.TimeSeriesOptions, error) {
-	opts, presence, err := decodeTimeSeriesOptions("create", value)
+// parseTimeSeriesOptions validates and normalizes time-series creation options.
+func parseTimeSeriesOptions(command string, value any) (backends.TimeSeriesOptions, error) {
+	opts, presence, err := decodeTimeSeriesOptions(command, value)
 	if err != nil {
 		return opts, err
 	}
@@ -36,18 +36,18 @@ func parseTimeSeriesOptions(value any) (backends.TimeSeriesOptions, error) {
 
 	switch {
 	case strings.Contains(opts.TimeField, "."):
-		return opts, timeSeriesError(handlererrors.ErrInvalidOptions, "'timeField' must be a top-level field and not contain a '.'")
+		return opts, timeSeriesError(command, handlererrors.ErrInvalidOptions, "'timeField' must be a top-level field and not contain a '.'")
 	case strings.Contains(opts.MetaField, "."):
-		return opts, timeSeriesError(handlererrors.ErrInvalidOptions, "'metaField' must be a top-level field and not contain a '.'")
+		return opts, timeSeriesError(command, handlererrors.ErrInvalidOptions, "'metaField' must be a top-level field and not contain a '.'")
 	case opts.HasMetaField && opts.MetaField == opts.TimeField:
-		return opts, timeSeriesError(handlererrors.ErrInvalidOptions, "'metaField' cannot be the same as 'timeField'")
+		return opts, timeSeriesError(command, handlererrors.ErrInvalidOptions, "'metaField' cannot be the same as 'timeField'")
 	case opts.MetaField == "_id":
-		return opts, timeSeriesError(handlererrors.ErrInvalidOptions, "'metaField' cannot be \"_id\"")
+		return opts, timeSeriesError(command, handlererrors.ErrInvalidOptions, "'metaField' cannot be \"_id\"")
 	}
 
 	if !hasGranularity && (hasSpan || hasRounding) {
 		if !hasSpan || !hasRounding || opts.BucketMaxSpanSeconds != opts.BucketRoundingSeconds {
-			return opts, timeSeriesError(handlererrors.ErrInvalidOptions, "Time-series 'bucketRoundingSeconds' must be equal to 'bucketMaxSpanSeconds'")
+			return opts, timeSeriesError(command, handlererrors.ErrInvalidOptions, "Time-series 'bucketRoundingSeconds' must be equal to 'bucketMaxSpanSeconds'")
 		}
 		return opts, nil
 	}
@@ -56,17 +56,17 @@ func parseTimeSeriesOptions(value any) (backends.TimeSeriesOptions, error) {
 		opts.Granularity = "seconds"
 	}
 
-	span, err := timeSeriesGranularitySpan("create", opts.Granularity)
+	span, err := timeSeriesGranularitySpan(command, opts.Granularity)
 	if err != nil {
 		return opts, err
 	}
 
 	if hasSpan && opts.BucketMaxSpanSeconds != span {
 		msg := fmt.Sprintf("Time-series 'bucketMaxSpanSeconds' cannot be set to a value other than the default of %d for the provided granularity", span)
-		return opts, timeSeriesError(handlererrors.ErrInvalidOptions, msg)
+		return opts, timeSeriesError(command, handlererrors.ErrInvalidOptions, msg)
 	}
 	if hasRounding {
-		return opts, timeSeriesError(handlererrors.ErrInvalidOptions, "Time-series 'bucketRoundingSeconds' cannot be set alongside the granularity parameter")
+		return opts, timeSeriesError(command, handlererrors.ErrInvalidOptions, "Time-series 'bucketRoundingSeconds' cannot be set alongside the granularity parameter")
 	}
 
 	opts.BucketMaxSpanSeconds = span
@@ -219,8 +219,8 @@ func parseTimeSeriesBucketSeconds(command, key string, value any) (int64, error)
 	return seconds, nil
 }
 
-func timeSeriesError(code handlererrors.ErrorCode, message string) error {
-	return handlererrors.NewCommandErrorMsgWithArgument(code, message, "create")
+func timeSeriesError(command string, code handlererrors.ErrorCode, message string) error {
+	return handlererrors.NewCommandErrorMsgWithArgument(code, message, command)
 }
 
 // parseTimeSeriesExpiration decodes the expiry in whole seconds.
