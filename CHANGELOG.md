@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Support `$near` and `$nearSphere` in `find`, with distance bounds,
+  index eligibility checks, and execution-statistics explain.
+
 - Validate the shape and spherical coordinate range of a `$geoNear`
   origin after implicit field selection and before checking index
   eligibility, matching MongoDB's error order.

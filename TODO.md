@@ -122,6 +122,8 @@ newest push, and the platforms each test image publishes from its registry.
   Verify compound geospatial index eligibility for remaining leading-field
   predicates, multikey paths, and collations. Exclude
   `$expr` bounds when the leading compound index path is multikey.
+  Verify remaining find proximity predicate syntax, option combinations, and
+  planner details against MongoDB.
   Verify on live backends and against MongoDB.
 - **Native change stream parity:** SQLite and PostgreSQL support collection-level
   and database-wide document mutation streams with filtering and durable

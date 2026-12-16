@@ -1,0 +1,100 @@
+// Copyright 2021 FerretDB Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package integration
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/mongo"
+	"go.mongodb.org/mongo-driver/mongo/options"
+
+	"github.com/FerretDB/FerretDB/integration/setup"
+)
+
+func TestFindGeoNear(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertMany(ctx, []any{
+		bson.D{{"_id", "far"}, {"point", bson.A{3, 0}}, {"active", true}},
+		bson.D{{"_id", "near"}, {"point", bson.A{1, 0}}, {"active", true}},
+		bson.D{{"_id", "closest"}, {"point", bson.A{0, 0}}, {"active", false}},
+	})
+	require.NoError(t, err)
+	name, err := collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"point", "2dsphere"}}})
+	require.NoError(t, err)
+	geo := bson.D{{"$geometry", bson.D{{"type", "Point"}, {"coordinates", bson.A{0, 0}}}}, {"$maxDistance", 250000}}
+	query := bson.D{{"point", bson.D{{"$near", geo}}}}
+	legacy := bson.D{{"point", bson.D{{"$nearSphere", bson.A{0, 0}}, {"$maxDistance", 0.04}}}}
+	for _, test := range []struct {
+		name   string
+		filter bson.D
+		hint   any
+		ids    []string
+		code   int32
+	}{
+		{"GeoJSON", query, nil, []string{"closest", "near"}, 0},
+		{"legacySphere", legacy, nil, []string{"closest", "near"}, 0},
+		{"legacyNear", bson.D{{"point", bson.D{{"$near", bson.A{0, 0}}}}}, nil, nil, 291},
+		{"and", bson.D{{"$and", bson.A{query, bson.D{{"active", true}}}}}, nil, []string{"near"}, 0},
+		{"or", bson.D{{"$or", bson.A{query, bson.D{{"active", true}}}}}, nil, nil, 2},
+		{"two", bson.D{{"$and", bson.A{query, legacy}}}, nil, nil, 2},
+		{"explicitIndex", query, name, []string{"closest", "near"}, 0},
+		{"wrongIndex", query, "_id_", nil, 291},
+		{"natural", query, bson.D{{"$natural", 1}}, nil, 2},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			opts := options.Find()
+			if test.hint != nil {
+				opts.SetHint(test.hint)
+			}
+			cursor, err := collection.Find(ctx, test.filter, opts)
+			if test.code != 0 {
+				var commandErr mongo.CommandError
+				require.ErrorAs(t, err, &commandErr)
+				require.Equal(t, test.code, commandErr.Code)
+				return
+			}
+			require.NoError(t, err)
+			var rows []struct {
+				ID string `bson:"_id"`
+			}
+			require.NoError(t, cursor.All(ctx, &rows))
+			ids := make([]string, len(rows))
+			for i, row := range rows {
+				ids[i] = row.ID
+			}
+			require.Equal(t, test.ids, ids)
+		})
+	}
+	t.Run("explain", func(t *testing.T) {
+		find := bson.D{{"find", collection.Name()}, {"filter", query}, {"skip", 1}, {"limit", 1}}
+		command := bson.D{{"explain", find}, {"verbosity", "executionStats"}}
+		var report struct {
+			ExecutionStats struct {
+				Returned int64 `bson:"nReturned"`
+			} `bson:"executionStats"`
+		}
+		require.NoError(t, collection.Database().RunCommand(ctx, command).Decode(&report))
+		require.EqualValues(t, 1, report.ExecutionStats.Returned)
+		find = append(find, bson.E{Key: "hint", Value: "_id_"})
+		command = bson.D{{"explain", find}, {"verbosity", "queryPlanner"}}
+		var commandErr mongo.CommandError
+		require.ErrorAs(t, collection.Database().RunCommand(ctx, command).Err(), &commandErr)
+		require.EqualValues(t, 291, commandErr.Code)
+	})
+
+}

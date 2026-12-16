@@ -336,6 +336,32 @@ to recognize them.
 
 [MongoDB `$geoNear` reference](https://www.mongodb.com/docs/manual/reference/operator/aggregation/geonear/)
 
+### Proximity queries with `find`
+
+Use `$near` or `$nearSphere` to return nearby documents in distance order.
+A GeoJSON point requires a `2dsphere` index and uses meters for distance
+bounds. A legacy coordinate pair with `$near` requires a `2d` index
+and uses the units of the stored coordinates. Legacy `$nearSphere`
+uses radians.
+
+```javascript
+db.places.createIndex({ location: "2dsphere" })
+db.places.find({
+  active: true,
+  location: {
+    $near: {
+      $geometry: { type: "Point", coordinates: [24.9384, 60.1699] },
+      $maxDistance: 5000
+    }
+  }
+}).limit(10)
+```
+
+FerretDB checks index eligibility and computes distances in the query handler.
+An explicit sort reorders the matching documents. Use
+`explain("executionStats")` for the result count and scan statistics.
+
+
 ## Lookup
 
 Use a correlated `$lookup` when each document supplies its own search point

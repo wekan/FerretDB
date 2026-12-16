@@ -239,6 +239,7 @@ func (h *Handler) explainCommand(connCtx context.Context, command string, params
 
 	var find *common.FindParams
 	var findQuery *backends.QueryParams
+	var findNear aggregations.Stage
 	if cmd.Command() == "find" {
 		if find, err = h.parseFindParams(cmd); err != nil {
 			return nil, err
@@ -250,6 +251,15 @@ func (h *Handler) explainCommand(connCtx context.Context, command string, params
 		find.PointLookupSort = cInfo.TimeSeries == nil && !cInfo.TimeSeriesBucket && permitsPointLookupSort(cmd, find)
 		if findQuery, err = h.makeFindQueryParams(connCtx, find, &cInfo); err != nil {
 			return nil, err
+		}
+		var filter *types.Document
+		if findNear, filter, err = stages.PlanFindGeoNear(connCtx, coll, find); err != nil {
+			return nil, err
+		}
+		if findNear != nil {
+			findQuery = &backends.QueryParams{Operation: "find", Comment: findQuery.Comment}
+			find.Filter = filter
+			find.PointLookupSort = false
 		}
 		qp.Filter, qp.Sort, qp.Limit, qp.IndexHint = findQuery.Filter, findQuery.Sort, findQuery.Limit, findQuery.IndexHint
 		qp.Min, qp.Max = findQuery.Min, findQuery.Max
@@ -312,7 +322,7 @@ func (h *Handler) explainCommand(connCtx context.Context, command string, params
 		"ok", float64(1),
 	))
 	if find != nil && params.Verbosity != "queryPlanner" {
-		stats, err := h.explainFindExecution(connCtx, coll, find, findQuery)
+		stats, err := h.explainFindExecution(connCtx, coll, find, findQuery, findNear)
 		if err != nil {
 			return nil, err
 		}
@@ -801,7 +811,7 @@ func (s *explainReadStats) addTo(reply *types.Document) {
 }
 
 // explainFindExecution consumes a find without registering a client cursor.
-func (h *Handler) explainFindExecution(ctx context.Context, coll backends.Collection, find *common.FindParams, qp *backends.QueryParams) (*types.Document, error) {
+func (h *Handler) explainFindExecution(ctx context.Context, coll backends.Collection, find *common.FindParams, qp *backends.QueryParams, near aggregations.Stage) (*types.Document, error) {
 	if find.MaxTimeMS > 0 {
 		timeout := min(find.MaxTimeMS, math.MaxInt64/int64(time.Millisecond))
 		var cancel context.CancelFunc
@@ -818,7 +828,7 @@ func (h *Handler) explainFindExecution(ctx context.Context, coll backends.Collec
 	}
 	closer := iterator.NewMultiCloser()
 	defer closer.Close()
-	iter, err := h.makeFindIter(ctx, iterator.WithCount(res.Iter, &reads.candidates), closer, find, res.Ordered)
+	iter, err := h.makeFindIterWithStage(ctx, iterator.WithCount(res.Iter, &reads.candidates), closer, find, res.Ordered, near)
 	if err != nil {
 		return nil, handleMaxTimeMSError(indexHintError(err), find.MaxTimeMS, "find")
 	}

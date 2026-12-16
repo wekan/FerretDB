@@ -30,6 +30,7 @@ import (
 	"github.com/FerretDB/FerretDB/internal/clientconn/conninfo"
 	"github.com/FerretDB/FerretDB/internal/clientconn/cursor"
 	"github.com/FerretDB/FerretDB/internal/handler/common"
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/stages"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
@@ -110,9 +111,19 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 	}
 
 	params.PointLookupSort = cInfo.TimeSeries == nil && !cInfo.TimeSeriesBucket && permitsPointLookupSort(document, params)
+	near, filter, err := stages.PlanFindGeoNear(connCtx, coll, params)
+	if err != nil {
+		return nil, err
+	}
 	qp, err := h.makeFindQueryParams(connCtx, params, &cInfo)
 	if err != nil {
 		return nil, err
+	}
+
+	if near != nil {
+		qp = &backends.QueryParams{Operation: "find", Comment: qp.Comment}
+		params.Filter = filter
+		params.PointLookupSort = false
 	}
 
 	var notifier oplogNotifier
@@ -135,7 +146,7 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 		return nil, handleMaxTimeMSError(indexHintError(err), params.MaxTimeMS, "find")
 	}
 
-	iter, err := h.makeFindIter(ctx, queryRes.Iter, closer, params, queryRes.Ordered)
+	iter, err := h.makeFindIterWithStage(ctx, queryRes.Iter, closer, params, queryRes.Ordered, near)
 	if err != nil {
 		return nil, handleMaxTimeMSError(indexHintError(err), params.MaxTimeMS, "find")
 	}
@@ -576,9 +587,22 @@ func collectDecodeFields(doc *types.Document, fields map[string]struct{}) {
 //
 //nolint:lll // for readability
 func (h *Handler) makeFindIter(ctx context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser, params *common.FindParams, ordered bool) (types.DocumentsIterator, error) { //nolint:lll // for readability
-	closer.Add(iter)
+	return h.makeFindIterWithStage(ctx, iter, closer, params, ordered, nil)
+}
 
-	iter = common.FilterIterator(ctx, iter, closer, params.Filter)
+func (h *Handler) makeFindIterWithStage(ctx context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser, params *common.FindParams, ordered bool, stage aggregations.Stage) (types.DocumentsIterator, error) {
+	closer.Add(iter)
+	if stage == nil {
+		iter = common.FilterIterator(ctx, iter, closer, params.Filter)
+	} else {
+		var err error
+		iter, err = stage.Process(ctx, iter, closer)
+		if err != nil {
+			closer.Close()
+			return nil, err
+		}
+		ordered = false
+	}
 
 	sortDoc := params.Sort
 	if params.PointLookupSort && sortDoc.Len() != 0 {

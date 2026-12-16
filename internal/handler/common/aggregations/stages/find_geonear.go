@@ -1,0 +1,165 @@
+// Copyright 2021 FerretDB Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package stages
+
+import (
+	"context"
+	"math"
+
+	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
+
+	"github.com/FerretDB/FerretDB/internal/handler/common"
+	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
+	"github.com/FerretDB/FerretDB/internal/types"
+)
+
+// PlanFindGeoNear resolves a find proximity predicate using collection indexes.
+// A nil stage means the filter contains no proximity predicate.
+func PlanFindGeoNear(ctx context.Context, coll backends.Collection, params *common.FindParams) (aggregations.Stage, *types.Document, error) {
+	near, err := extractFindGeoNear(params.Filter)
+	if err != nil || near == nil {
+		return nil, params.Filter, err
+	}
+	if params.NaturalDirection != 0 {
+		return nil, nil, geoNearError("geoNear expression not allowed with $natural hint")
+	}
+	if params.Tailable || params.Min.Len() != 0 || params.Max.Len() != 0 {
+		return nil, nil, geoNearError("geo $near cannot be combined with tailable or index bounds")
+	}
+	indexes, err := coll.ListIndexes(ctx, new(backends.ListIndexesParams))
+	if backends.ErrorCodeIs(err, backends.ErrorCodeCollectionDoesNotExist) {
+		indexes, err = new(backends.ListIndexesResult), nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	near.hint = params.Hint
+	if err := near.selectIndex(indexes.Indexes, nil); err != nil {
+		return nil, nil, err
+	}
+	return near, near.filter, nil
+}
+
+// extractFindGeoNear locates a proximity predicate and removes it from a copy
+// of the filter. The remaining predicates can be used during distance execution.
+func extractFindGeoNear(filter *types.Document) (*geoNear, error) {
+	if filter.Len() == 0 {
+		return nil, nil
+	}
+	var near *geoNear
+	residual := filter.DeepCopy()
+	if err := extractGeoNearPredicate(residual, true, &near); err != nil {
+		return nil, err
+	}
+	if near != nil {
+		near.filter = residual
+	}
+	return near, nil
+}
+
+func extractGeoNearPredicate(filter *types.Document, topLevel bool, near **geoNear) error {
+	for _, field := range filter.Keys() {
+		value, _ := filter.Get(field)
+		switch field {
+		case "$and", "$or", "$nor":
+			if clauses, ok := value.(*types.Array); ok {
+				for i := 0; i < clauses.Len(); i++ {
+					clause, _ := clauses.Get(i)
+					if doc, ok := clause.(*types.Document); ok {
+						if err := extractGeoNearPredicate(doc, topLevel && field == "$and", near); err != nil {
+							return err
+						}
+					}
+				}
+			}
+			continue
+		}
+		spec, ok := value.(*types.Document)
+		if !ok {
+			continue
+		}
+		for _, op := range spec.Keys() {
+			switch op {
+			case "$near", "$nearSphere":
+				if !topLevel {
+					return geoNearError("geo $near must be top-level expr")
+				}
+				if *near != nil {
+					return geoNearError("Too many geoNear expressions")
+				}
+				parsed, err := parseFindGeoNear(field, op, spec)
+				if err != nil {
+					return err
+				}
+				*near = parsed
+				spec.Remove(op)
+				spec.Remove("$minDistance")
+				spec.Remove("$maxDistance")
+				if spec.Len() == 0 {
+					filter.Remove(field)
+				}
+			case "$not", "$elemMatch":
+				if nested, _ := spec.Get(op); nested != nil {
+					if doc, ok := nested.(*types.Document); ok {
+						if doc.Has("$near") || doc.Has("$nearSphere") {
+							return geoNearError("geo $near must be top-level expr")
+						}
+						if err := extractGeoNearPredicate(doc, false, near); err != nil {
+							return err
+						}
+					}
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func parseFindGeoNear(field, op string, spec *types.Document) (*geoNear, error) {
+	origin, _ := spec.Get(op)
+	bounds := spec
+	if geometry, ok := origin.(*types.Document); ok && geometry.Has("$geometry") {
+		bounds = geometry
+		origin, _ = geometry.Get("$geometry")
+		for _, option := range geometry.Keys() {
+			switch option {
+			case "$geometry", "$minDistance", "$maxDistance":
+			default:
+				return nil, geoNearError("invalid geo $near option: " + option)
+			}
+		}
+	}
+	g := &geoNear{key: field, nearValue: origin, spherical: op == "$nearSphere", maximum: math.Inf(1), multiplier: 1}
+	for _, bound := range []struct {
+		key  string
+		dest *float64
+	}{
+		{"$minDistance", &g.minimum},
+		{"$maxDistance", &g.maximum},
+	} {
+		if !bounds.Has(bound.key) {
+			continue
+		}
+		value, _ := bounds.Get(bound.key)
+		number, ok := common.GeoNumber(value)
+		if !ok || math.IsNaN(number) || number < 0 {
+			return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue,
+				bound.key+" must be a non-negative number", op)
+		}
+		*bound.dest = number
+	}
+	return g, nil
+}
