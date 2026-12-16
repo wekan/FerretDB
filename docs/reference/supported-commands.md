@@ -632,10 +632,15 @@ alias. The index's `default_language` defaults to English, the
 selects the query language. Use `none` to keep stop words and skip stemming.
 Stop-word lists come from PostgreSQL and can differ from MongoDB's lists.
 
+Version 3 indexes match accent variants by default. Set
+`$diacriticSensitive: true` to preserve accents. Earlier index versions
+always preserve accents. Accent handling applies to terms and quoted phrases.
+All positive phrases in an indexed query must match.
+
 Find projections use the same fields and apply their configured weights to
 term and phrase counts. Collections without available text-index metadata
-retain document-wide matching. Native inverted-index execution,
-`$diacriticSensitive`, and MongoDB's full scoring formula remain pending.
+retain document-wide matching. Native inverted-index execution and MongoDB's
+full scoring formula remain pending.
 For indexes created by older PostgreSQL-backed versions that stored text keys
 as ordinary keys, drop and recreate the index with its original text specification.
 

@@ -382,3 +382,83 @@ func TestQueryTextIndexDefaultLanguage(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{"spanish"}, findTextIDs(t, ctx, collection, bson.D{{"$text", bson.D{{"$search", "hablar"}}}}))
 }
+
+func TestQueryTextDiacritics(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires text index metadata")
+	}
+	ctx, collection := setup.Setup(t)
+	_, err := collection.Indexes().CreateOne(ctx, mongo.IndexModel{
+		Keys:    bson.D{{"body", "text"}},
+		Options: options.Index().SetDefaultLanguage("none"),
+	})
+	require.NoError(t, err)
+	_, err = collection.InsertMany(ctx, []any{
+		bson.D{{"_id", "accent"}, {"body", "café au lait"}},
+		bson.D{{"_id", "decomposed"}, {"body", "cafe\u0301 au lait"}},
+		bson.D{{"_id", "plain"}, {"body", "cafe au lait"}},
+		bson.D{{"_id", "upper"}, {"body", "CAFÉ au lait"}},
+		bson.D{{"_id", "upperPlain"}, {"body", "CAFE au lait"}},
+		bson.D{{"_id", "other"}, {"body", "du lait chaud"}},
+	})
+	require.NoError(t, err)
+
+	for _, test := range []struct {
+		name, search                      string
+		caseSensitive, diacriticSensitive bool
+		want                              []string
+	}{
+		{name: "defaultTerm", search: "cafe", want: []string{"accent", "decomposed", "plain", "upper", "upperPlain"}},
+		{name: "sensitiveTerm", search: "café", diacriticSensitive: true, want: []string{"accent", "upper"}},
+		{name: "sensitivePlainTerm", search: "cafe", diacriticSensitive: true, want: []string{"plain", "upperPlain"}},
+		{name: "caseOnly", search: "CAFÉ", caseSensitive: true, want: []string{"upper", "upperPlain"}},
+		{name: "caseAndAccent", search: "CAFÉ", caseSensitive: true, diacriticSensitive: true, want: []string{"upper"}},
+		{name: "defaultPhrase", search: `"cafe au lait"`, want: []string{"accent", "decomposed", "plain", "upper", "upperPlain"}},
+		{name: "sensitivePhrase", search: `"café au lait"`, diacriticSensitive: true, want: []string{"accent", "upper"}},
+		{name: "phraseAndWord", search: `chaud "café au lait"`, want: []string{"accent", "decomposed", "plain", "upper", "upperPlain"}},
+		{name: "requiredPhrases", search: `"café au lait" "du lait chaud"`},
+		{name: "defaultNegation", search: "lait -café", want: []string{"other"}},
+		{name: "sensitiveNegation", search: "lait -café", diacriticSensitive: true, want: []string{"decomposed", "other", "plain", "upperPlain"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			filter := bson.D{{"$text", bson.D{
+				{"$search", test.search}, {"$caseSensitive", test.caseSensitive}, {"$diacriticSensitive", test.diacriticSensitive},
+			}}}
+			require.ElementsMatch(t, test.want, findTextIDs(t, ctx, collection, filter))
+			count, err := collection.CountDocuments(ctx, filter)
+			require.NoError(t, err)
+			require.EqualValues(t, len(test.want), count)
+		})
+	}
+
+	var score struct {
+		Score float64 `bson:"score"`
+	}
+	err = collection.FindOne(ctx, bson.D{{"_id", "accent"}, {"$text", bson.D{{"$search", "cafe"}}}},
+		options.FindOne().SetProjection(bson.D{{"score", bson.D{{"$meta", "textScore"}}}})).Decode(&score)
+	require.NoError(t, err)
+	require.Positive(t, score.Score)
+}
+
+func TestQueryTextLegacyIndexDiacritics(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires text index metadata")
+	}
+	ctx, collection := setup.Setup(t)
+	_, err := collection.Indexes().CreateOne(ctx, mongo.IndexModel{
+		Keys:    bson.D{{"body", "text"}},
+		Options: options.Index().SetDefaultLanguage("none").SetTextVersion(2),
+	})
+	require.NoError(t, err)
+	_, err = collection.InsertMany(ctx, []any{
+		bson.D{{"_id", "accent"}, {"body", "café"}},
+		bson.D{{"_id", "plain"}, {"body", "cafe"}},
+	})
+	require.NoError(t, err)
+	for _, sensitive := range []bool{false, true} {
+		filter := bson.D{{"$text", bson.D{{"$search", "cafe"}, {"$diacriticSensitive", sensitive}}}}
+		require.Equal(t, []string{"plain"}, findTextIDs(t, ctx, collection, filter))
+	}
+}

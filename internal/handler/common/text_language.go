@@ -35,6 +35,7 @@ import (
 	"github.com/blevesearch/snowballstem/spanish"
 	"github.com/blevesearch/snowballstem/swedish"
 	"github.com/blevesearch/snowballstem/turkish"
+	"golang.org/x/text/unicode/norm"
 )
 
 //go:embed text_stopwords/*.stop text_stopwords/LICENSE-PostgreSQL
@@ -88,9 +89,39 @@ func lookupTextLanguage(name string) *textLanguage {
 	return textLanguages[strings.ToLower(name)]
 }
 
+type textMatchOptions struct {
+	caseSensitive      bool
+	diacriticSensitive bool
+}
+
+// forIndex preserves accents when the index predates version 3 or when
+// legacy document-wide matching is used without index metadata.
+func (options textMatchOptions) forIndex(index *TextIndex) textMatchOptions {
+	if index == nil || index.version < 3 {
+		options.diacriticSensitive = true
+	}
+	return options
+}
+
+// normalizeDiacritics removes Unicode combining diacritics after stemming.
+// Recomposing the remaining characters preserves unrelated decompositions.
+func (options textMatchOptions) normalizeDiacritics(value string) string {
+	if options.diacriticSensitive {
+		return value
+	}
+	decomposed := norm.NFD.String(value)
+	stripped := strings.Map(func(r rune) rune {
+		if unicode.IsMark(r) && unicode.Is(unicode.Diacritic, r) {
+			return -1
+		}
+		return r
+	}, decomposed)
+	return norm.NFC.String(stripped)
+}
+
 // terms normalizes words using the declared language. It preserves the
 // original spelling for case-sensitive matching.
-func (language *textLanguage) terms(value string, caseSensitive bool) []string {
+func (language *textLanguage) terms(value string, options textMatchOptions) []string {
 	var env *snowballstem.Env
 	var terms []string
 	for _, word := range strings.FieldsFunc(value, func(r rune) bool {
@@ -104,7 +135,7 @@ func (language *textLanguage) terms(value string, caseSensitive bool) []string {
 		if language.stops[folded] {
 			continue
 		}
-		if !caseSensitive {
+		if !options.caseSensitive {
 			word = folded
 		}
 		if language.stem != nil {
@@ -116,6 +147,7 @@ func (language *textLanguage) terms(value string, caseSensitive bool) []string {
 			language.stem(env)
 			word = env.Current()
 		}
+		word = options.normalizeDiacritics(word)
 		if word != "" {
 			terms = append(terms, word)
 		}

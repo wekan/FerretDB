@@ -30,6 +30,7 @@ type TextIndex struct {
 	wildcard         bool
 	languageOverride string
 	defaultLanguage  *textLanguage
+	version          int32
 }
 
 type textIndexContextKey struct{}
@@ -53,7 +54,7 @@ func LoadTextIndex(ctx context.Context, coll backends.Collection, filter *types.
 		}
 		index := &TextIndex{
 			weights: make(map[string]int32), prefixes: make(map[string]bool), languageOverride: "language",
-			defaultLanguage: textLanguages["english"],
+			defaultLanguage: textLanguages["english"], version: 3,
 		}
 		if spec.TextOptions != nil && spec.TextOptions.LanguageOverride != "" {
 			index.languageOverride = spec.TextOptions.LanguageOverride
@@ -64,6 +65,9 @@ func LoadTextIndex(ctx context.Context, coll backends.Collection, filter *types.
 				// Old catalogs could store an unrecognized language name.
 				index.defaultLanguage = textLanguages["none"]
 			}
+		}
+		if spec.TextOptions != nil && spec.TextOptions.TextIndexVersion != 0 {
+			index.version = spec.TextOptions.TextIndexVersion
 		}
 		for _, key := range spec.Key {
 			if !key.Text {
@@ -116,27 +120,27 @@ func textIndex(ctx context.Context) *TextIndex {
 	return index
 }
 
-func searchableText(ctx context.Context, doc *types.Document, caseSensitive bool) []weightedText {
+func searchableText(ctx context.Context, doc *types.Document, options textMatchOptions) []weightedText {
 	index := textIndex(ctx)
 	var texts []weightedText
 	if index == nil {
 		collectStrings(doc, &texts)
 	} else {
-		index.collect(doc, "", false, index.defaultLanguage, caseSensitive, &texts)
+		index.collect(doc, "", false, index.defaultLanguage, options, &texts)
 	}
 	return texts
 }
 
-func (index *TextIndex) collect(value any, path string, fromArray bool, language *textLanguage, caseSensitive bool, texts *[]weightedText) {
+func (index *TextIndex) collect(value any, path string, fromArray bool, language *textLanguage, options textMatchOptions, texts *[]weightedText) {
 	weight := index.weights[path]
 	switch v := value.(type) {
 	case string:
 		if weight != 0 || index.wildcard {
 			terms := make(map[string]int64)
-			for _, term := range language.terms(v, caseSensitive) {
+			for _, term := range language.terms(v, options) {
 				terms[term]++
 			}
-			*texts = append(*texts, weightedText{value: v, weight: max(weight, 1), terms: terms})
+			*texts = append(*texts, weightedText{value: options.normalizeDiacritics(v), weight: max(weight, 1), terms: terms})
 		}
 	case *types.Document:
 		if path != "" && !index.wildcard && !index.prefixes[path] {
@@ -156,14 +160,14 @@ func (index *TextIndex) collect(value any, path string, fromArray bool, language
 			if path != "" {
 				child = path + "." + field
 			}
-			index.collect(must.NotFail(v.Get(field)), child, false, language, caseSensitive, texts)
+			index.collect(must.NotFail(v.Get(field)), child, false, language, options, texts)
 		}
 	case *types.Array:
 		if !index.wildcard && (fromArray || (weight == 0 && !index.prefixes[path])) {
 			return
 		}
 		for i := range v.Len() {
-			index.collect(must.NotFail(v.Get(i)), path, true, language, caseSensitive, texts)
+			index.collect(must.NotFail(v.Get(i)), path, true, language, options, texts)
 		}
 	}
 }

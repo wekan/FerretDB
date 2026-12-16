@@ -566,10 +566,10 @@ func filterWhereOperator(ctx context.Context, doc *types.Document, filterValue a
 	return matches, nil
 }
 
-func parseTextFilter(filterValue any, missingSearchCode handlererrors.ErrorCode) (string, bool, error) {
+func parseTextFilter(filterValue any, missingSearchCode handlererrors.ErrorCode) (string, textMatchOptions, error) {
 	textDoc, ok := filterValue.(*types.Document)
 	if !ok {
-		return "", false, handlererrors.NewCommandErrorMsgWithArgument(
+		return "", textMatchOptions{}, handlererrors.NewCommandErrorMsgWithArgument(
 			handlererrors.ErrBadValue,
 			"$text expects an object",
 			"$text",
@@ -578,7 +578,7 @@ func parseTextFilter(filterValue any, missingSearchCode handlererrors.ErrorCode)
 
 	searchVal, err := textDoc.Get("$search")
 	if err != nil {
-		return "", false, handlererrors.NewCommandErrorMsgWithArgument(
+		return "", textMatchOptions{}, handlererrors.NewCommandErrorMsgWithArgument(
 			missingSearchCode,
 			"$search is required for $text",
 			"$text",
@@ -587,32 +587,32 @@ func parseTextFilter(filterValue any, missingSearchCode handlererrors.ErrorCode)
 
 	search, ok := searchVal.(string)
 	if !ok {
-		return "", false, handlererrors.NewCommandErrorMsgWithArgument(
+		return "", textMatchOptions{}, handlererrors.NewCommandErrorMsgWithArgument(
 			handlererrors.ErrTypeMismatch,
 			fmt.Sprintf("$search had the wrong type. Expected string, found %s", handlerparams.AliasFromType(searchVal)),
 			"$text",
 		)
 	}
 
-	caseSensitive := false
+	var options textMatchOptions
 
 	if v, err := textDoc.Get("$caseSensitive"); err == nil {
 		b, ok := v.(bool)
 		if !ok {
-			return "", false, handlererrors.NewCommandErrorMsgWithArgument(
+			return "", textMatchOptions{}, handlererrors.NewCommandErrorMsgWithArgument(
 				handlererrors.ErrTypeMismatch,
 				"$caseSensitive must be a boolean",
 				"$text",
 			)
 		}
 
-		caseSensitive = b
+		options.caseSensitive = b
 	}
 
 	// Language and diacritic options must have the proper BSON types.
 	if v, err := textDoc.Get("$language"); err == nil {
 		if _, ok := v.(string); !ok {
-			return "", false, handlererrors.NewCommandErrorMsgWithArgument(
+			return "", textMatchOptions{}, handlererrors.NewCommandErrorMsgWithArgument(
 				handlererrors.ErrTypeMismatch,
 				"$language must be a string",
 				"$text",
@@ -621,16 +621,18 @@ func parseTextFilter(filterValue any, missingSearchCode handlererrors.ErrorCode)
 	}
 
 	if v, err := textDoc.Get("$diacriticSensitive"); err == nil {
-		if _, ok := v.(bool); !ok {
-			return "", false, handlererrors.NewCommandErrorMsgWithArgument(
+		b, ok := v.(bool)
+		if !ok {
+			return "", textMatchOptions{}, handlererrors.NewCommandErrorMsgWithArgument(
 				handlererrors.ErrTypeMismatch,
 				"$diacriticSensitive must be a boolean",
 				"$text",
 			)
 		}
+		options.diacriticSensitive = b
 	}
 
-	return search, caseSensitive, nil
+	return search, options, nil
 }
 
 // indexedSearchLanguage resolves the search language independently of a
@@ -652,26 +654,23 @@ func indexedSearchLanguage(ctx context.Context, spec *types.Document) (*textLang
 	return language, nil
 }
 
-func indexedSearchTerms(language *textLanguage, words, phrases []string, caseSensitive bool) ([]string, []string) {
+func indexedSearchTerms(language *textLanguage, words, phrases []string, options textMatchOptions) ([]string, []string) {
 	if language == nil {
 		return words, phrases
 	}
 	var terms []string
 	for _, word := range words {
-		terms = append(terms, language.terms(word, caseSensitive)...)
+		terms = append(terms, language.terms(word, options)...)
 	}
-	var searchablePhrases []string
-	for _, phrase := range phrases {
-		if len(language.terms(phrase, caseSensitive)) != 0 {
-			searchablePhrases = append(searchablePhrases, phrase)
-		}
+	for i, phrase := range phrases {
+		phrases[i] = options.normalizeDiacritics(phrase)
 	}
-	return terms, searchablePhrases
+	return terms, phrases
 }
 
 // filterTextOperator matches analyzed words and literal phrases against searchable fields.
 func filterTextOperator(ctx context.Context, doc *types.Document, filterValue any) (bool, error) {
-	search, caseSensitive, err := parseTextFilter(filterValue, handlererrors.ErrBadValue)
+	search, options, err := parseTextFilter(filterValue, handlererrors.ErrBadValue)
 	if err != nil {
 		return false, err
 	}
@@ -679,23 +678,29 @@ func filterTextOperator(ctx context.Context, doc *types.Document, filterValue an
 	if err != nil {
 		return false, err
 	}
+	options = options.forIndex(textIndex(ctx))
 	posWords, posPhrases, negWords, negPhrases := parseTextSearch(search)
-	posWords, posPhrases = indexedSearchTerms(language, posWords, posPhrases, caseSensitive)
-	negWords, negPhrases = indexedSearchTerms(language, negWords, negPhrases, caseSensitive)
-	if language != nil && len(posWords)+len(posPhrases) == 0 {
+	if language != nil {
+		// Indexed search considers tokens from positive phrases for candidate
+		// selection, then checks each phrase literally for those candidates.
+		posWords = append(posWords, posPhrases...)
+	}
+	posWords, posPhrases = indexedSearchTerms(language, posWords, posPhrases, options)
+	negWords, negPhrases = indexedSearchTerms(language, negWords, negPhrases, options)
+	if language != nil && len(posWords) == 0 {
 		return false, nil
 	}
-	texts := searchableText(ctx, doc, caseSensitive)
+	texts := searchableText(ctx, doc, options)
 
 	// A document containing any negated term/phrase is excluded.
 	for _, w := range negWords {
-		if containsWord(texts, w, caseSensitive) {
+		if containsWord(texts, w, options.caseSensitive) {
 			return false, nil
 		}
 	}
 
 	for _, p := range negPhrases {
-		if containsPhrase(texts, p, caseSensitive) {
+		if containsPhrase(texts, p, options.caseSensitive) {
 			return false, nil
 		}
 	}
@@ -706,14 +711,26 @@ func filterTextOperator(ctx context.Context, doc *types.Document, filterValue an
 		return true, nil
 	}
 
+	if language != nil {
+		for _, phrase := range posPhrases {
+			if !containsPhrase(texts, phrase, options.caseSensitive) {
+				return false, nil
+			}
+		}
+	}
+
 	for _, w := range posWords {
-		if containsWord(texts, w, caseSensitive) {
+		if containsWord(texts, w, options.caseSensitive) {
 			return true, nil
 		}
 	}
 
+	if language != nil {
+		return false, nil
+	}
+
 	for _, p := range posPhrases {
-		if containsPhrase(texts, p, caseSensitive) {
+		if containsPhrase(texts, p, options.caseSensitive) {
 			return true, nil
 		}
 	}
@@ -724,44 +741,33 @@ func filterTextOperator(ctx context.Context, doc *types.Document, filterValue an
 // textSearchScore weights positive term and phrase occurrences by their text
 // index field. The score uses the same searchable text as the matcher.
 func textSearchScore(ctx context.Context, doc *types.Document, textDoc *types.Document) (float64, error) {
-	searchVal, err := textDoc.Get("$search")
+	search, options, err := parseTextFilter(textDoc, handlererrors.ErrBadValue)
 	if err != nil {
-		return 0, nil
+		return 0, err
 	}
-
-	search, ok := searchVal.(string)
-	if !ok {
-		return 0, nil
-	}
-
-	caseSensitive := false
-	if v, e := textDoc.Get("$caseSensitive"); e == nil {
-		if b, isBool := v.(bool); isBool {
-			caseSensitive = b
-		}
-	}
+	options = options.forIndex(textIndex(ctx))
 
 	language, err := indexedSearchLanguage(ctx, textDoc)
 	if err != nil {
 		return 0, err
 	}
 	posWords, posPhrases, _, _ := parseTextSearch(search)
-	posWords, posPhrases = indexedSearchTerms(language, posWords, posPhrases, caseSensitive)
+	posWords, posPhrases = indexedSearchTerms(language, posWords, posPhrases, options)
 
 	if len(posWords) == 0 && len(posPhrases) == 0 {
 		return 1, nil
 	}
 
-	texts := searchableText(ctx, doc, caseSensitive)
+	texts := searchableText(ctx, doc, options)
 
 	var score float64
 
 	for _, w := range posWords {
-		score += float64(countWord(texts, w, caseSensitive))
+		score += float64(countWord(texts, w, options.caseSensitive))
 	}
 
 	for _, p := range posPhrases {
-		score += float64(countPhrase(texts, p, caseSensitive))
+		score += float64(countPhrase(texts, p, options.caseSensitive))
 	}
 
 	return score, nil

@@ -2,6 +2,13 @@
 
 <!-- markdownlint-disable MD024 MD034 -->
 
+## Upcoming FerretDB release
+
+- Match accent variants by default in version 3 text indexes and honor
+  `$diacriticSensitive` in term, phrase, negation, and score calculations.
+  Earlier index versions preserve accents. Require each positive quoted
+  phrase in indexed text queries.
+
 ## [v1.129.0](https://github.com/wekan/FerretDB/releases/tag/v1.129.0) (2026-12-16)
 
 - Analyze indexed `$text` queries and document fields using Snowball stemming
