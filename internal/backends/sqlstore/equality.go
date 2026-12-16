@@ -18,7 +18,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
-	"math"
 	"strconv"
 	"strings"
 
@@ -37,6 +36,9 @@ var equalityCoverageKey = sha256.Sum256([]byte("ferretdb equality coverage: bson
 
 // numericEqualityCoverageKey marks rows whose scalar keys cover int32 comparisons.
 var numericEqualityCoverageKey = sha256.Sum256([]byte("ferretdb equality coverage: int32 numeric"))
+
+// allNumericEqualityCoverageKey marks rows with keys for every BSON number.
+var allNumericEqualityCoverageKey = sha256.Sum256([]byte("ferretdb equality coverage: all numeric"))
 
 type equalityIndex struct {
 	key        []byte
@@ -67,18 +69,18 @@ func isEqualityField(field string) bool {
 
 func equalityScalar(value any) bool {
 	switch value.(type) {
-	case string, types.Symbol, types.ObjectID, bool, int32:
+	case string, types.Symbol, types.ObjectID, bool, int32, int64, float64, types.Decimal128:
 		return true
 	default:
 		return false
 	}
 }
 
-// equalityValueKey shares a key across BSON numeric types equal to an int32.
+// equalityValueKey shares a key across equivalent BSON numeric values.
 func equalityValueKey(value any) ([]byte, error) {
-	number, integral, ok := types.NumericInt64Ceiling(value)
-	if ok && integral && number >= math.MinInt32 && number <= math.MaxInt32 {
-		key := sha256.Sum256([]byte("ferretdb numeric equality: " + strconv.FormatInt(number, 10)))
+	switch value.(type) {
+	case int32, int64, float64, types.Decimal128:
+		key := sha256.Sum256([]byte("ferretdb numeric equality: " + types.NumericEqualityKey(value)))
 		return key[:], nil
 	}
 	if equalityScalar(value) {
@@ -136,7 +138,7 @@ func (c *collection) putEqualityKeys(ctx context.Context, tx *sql.Tx, id int64, 
 			}
 			continue
 		}
-		for _, coverage := range [][]byte{equalityCoverageKey[:], numericEqualityCoverageKey[:]} {
+		for _, coverage := range [][]byte{equalityCoverageKey[:], allNumericEqualityCoverageKey[:], numericEqualityCoverageKey[:]} {
 			if _, err := tx.ExecContext(ctx, query, id, index.key, coverage, document); err != nil {
 				return err
 			}
@@ -244,7 +246,7 @@ func (c *collection) removeDocumentIndexKeys(ctx context.Context, tx *sql.Tx, id
 }
 
 // equalityTerms returns the scalar values for an exact match or a bounded
-// membership test. Mixed numeric, null and regex comparisons use the handler.
+// membership test. Null and regex comparisons use the handler.
 func equalityTerms(value any) []any {
 	if ops, ok := value.(*types.Document); ok && ops.Len() == 1 {
 		if eq, err := ops.Get("$eq"); err == nil && equalityScalar(eq) {
@@ -322,7 +324,7 @@ func positivePredicates(filter *types.Document) []equalityPredicate {
 func (c *collection) filterCandidates(query string, args []any, filter *types.Document) (string, []any, error) {
 	for _, predicate := range positivePredicates(filter) {
 		keys := make([][]byte, len(predicate.terms))
-		var needsSymbols, needsNumeric bool
+		var needsSymbols, needsNumeric, needsAllNumeric bool
 		for i, term := range predicate.terms {
 			key, err := equalityValueKey(term)
 			if err != nil {
@@ -334,6 +336,8 @@ func (c *collection) filterCandidates(query string, args []any, filter *types.Do
 				needsSymbols = true
 			case int32:
 				needsNumeric = true
+			case int64, float64, types.Decimal128:
+				needsAllNumeric = true
 			}
 		}
 		// Older rows stay eligible until their keys cover all query terms.
@@ -341,7 +345,9 @@ func (c *collection) filterCandidates(query string, args []any, filter *types.Do
 		if needsSymbols {
 			coverageKeys = append(coverageKeys, equalityCoverageKey[:])
 		}
-		if needsNumeric {
+		if needsAllNumeric {
+			coverageKeys = append(coverageKeys, allNumericEqualityCoverageKey[:])
+		} else if needsNumeric {
 			coverageKeys = append(coverageKeys, numericEqualityCoverageKey[:])
 		}
 		query, args = c.equalityCandidateSQLForIndex(query, args, predicate.field, keys, nil, coverageKeys)

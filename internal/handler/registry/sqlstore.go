@@ -76,17 +76,17 @@ func newSQLHandler(name string, dialect sqlstore.Dialect, getURL func(*NewHandle
 			ConnMetrics:   opts.ConnMetrics,
 			StateProvider: opts.StateProvider,
 
-			DisablePushdown:         opts.DisablePushdown,
-			VectorPrefilterPushdown: true,
-			VectorPrefilterNumeric:  true,
-			EnableNestedPushdown:    opts.EnableNestedPushdown,
-			CappedCleanupPercentage: opts.CappedCleanupPercentage,
-			CappedCleanupInterval:   opts.CappedCleanupInterval,
-			TTLCleanupInterval:      opts.TTLCleanupInterval,
-			SessionRefreshInterval:  opts.SessionRefreshInterval,
-			EnableNewAuth:           opts.EnableNewAuth,
-			BatchSize:               opts.BatchSize,
-			MaxBsonObjectSizeBytes:  opts.MaxBsonObjectSizeBytes,
+			DisablePushdown:           opts.DisablePushdown,
+			VectorPrefilterPushdown:   true,
+			VectorPrefilterAllNumeric: true,
+			EnableNestedPushdown:      opts.EnableNestedPushdown,
+			CappedCleanupPercentage:   opts.CappedCleanupPercentage,
+			CappedCleanupInterval:     opts.CappedCleanupInterval,
+			TTLCleanupInterval:        opts.TTLCleanupInterval,
+			SessionRefreshInterval:    opts.SessionRefreshInterval,
+			EnableNewAuth:             opts.EnableNewAuth,
+			BatchSize:                 opts.BatchSize,
+			MaxBsonObjectSizeBytes:    opts.MaxBsonObjectSizeBytes,
 		}
 
 		h, err := handler.New(handlerOpts)

@@ -225,6 +225,42 @@ func testSchema(t *testing.T, dialect Dialect, environment string) {
 		}))
 	})
 
+	t.Run("WideNumericEqualityKeys", func(t *testing.T) {
+		const name = "wide_numeric_equality"
+		const exact = int64(9007199254740993)
+		coll := collection{db: db, dialect: dialect, database: database, name: name}
+		_, err := coll.CreateIndexes(ctx, &backends.CreateIndexesParams{Indexes: []backends.IndexInfo{{
+			Name: "priority_1", Key: []backends.IndexKeyPair{{Field: "priority"}},
+		}}})
+		require.NoError(t, err)
+		doc := func(id string, priority any) *types.Document {
+			return must.NotFail(types.NewDocument("_id", id, "priority", priority))
+		}
+		_, err = coll.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{
+			doc("exact", exact), doc("rounded", float64(exact-1)), doc("legacy", exact),
+		}})
+		require.NoError(t, err)
+		id := must.NotFail(c.collectionID(ctx, database, name))
+		key := must.NotFail(documentKey("legacy"))
+		p := dialect.bind
+		// Earlier writers covered int32 comparisons only.
+		_, err = db.ExecContext(ctx, "DELETE FROM ferret_equality_keys WHERE collection_id = "+p(1)+
+			" AND document_key = "+p(2)+" AND value_key <> "+p(3), id, key, numericEqualityCoverageKey[:])
+		require.NoError(t, err)
+		response, err := coll.Query(ctx, &backends.QueryParams{Filter: must.NotFail(types.NewDocument("priority", exact))})
+		require.NoError(t, err)
+		docs, err := iterator.ConsumeValues(response.Iter)
+		require.NoError(t, err)
+		var ids []any
+		for _, doc := range docs {
+			ids = append(ids, must.NotFail(doc.Get("_id")))
+		}
+		require.ElementsMatch(t, []any{"exact", "legacy"}, ids)
+		require.NoError(t, updateCatalog(ctx, db, dialect, func(tx catalog) error {
+			return tx.dropCollection(ctx, database, name)
+		}))
+	})
+
 	// A maximal character-count collection name can exceed 900 UTF-8 bytes.
 	original := strings.Repeat("😀", 234) + " "
 	params := &backends.CreateCollectionParams{Name: original, CappedSize: 4096, CappedDocuments: 10}

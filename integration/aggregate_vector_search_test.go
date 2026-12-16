@@ -439,7 +439,7 @@ func TestAggregateVectorSearchIndexedPrefilter(t *testing.T) {
 			require.EqualValues(t, 1, result.Stages[0].Returned)
 			return result.Stages[0].Candidates
 		}
-		priority := bson.M{"priority": bson.M{"$in": bson.A{int32(7), int32(8)}}}
+		priority := bson.M{"priority": bson.M{"$in": bson.A{int64(7), float64(8.5)}}}
 		require.EqualValues(t, 6, candidates("", priority))
 		require.EqualValues(t, 1, candidates("embedding_by_tenant", priority))
 		require.Equal(t, search(coll, "", priority), search(coll, "embedding_by_tenant", priority))

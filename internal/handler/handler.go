@@ -132,9 +132,11 @@ type NewOpts struct {
 
 	// VectorPrefilterNumeric permits numeric vector predicates when storage
 	// comparisons retain all matching BSON numeric types.
-	VectorPrefilterNumeric  bool
-	CappedCleanupInterval   time.Duration
-	CappedCleanupPercentage uint8
+	VectorPrefilterNumeric bool
+	// VectorPrefilterAllNumeric also permits int64, double and Decimal128.
+	VectorPrefilterAllNumeric bool
+	CappedCleanupInterval     time.Duration
+	CappedCleanupPercentage   uint8
 	// SessionRefreshInterval overrides the session catalog refresh interval in tests.
 	SessionRefreshInterval time.Duration
 
