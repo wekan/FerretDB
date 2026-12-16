@@ -19,6 +19,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -412,6 +413,9 @@ func testSchema(t *testing.T, dialect Dialect, environment string) {
 	testDocuments(t, ctx, &collection{db: db, dialect: dialect, database: database, name: "documents"})
 	t.Run("TTL", func(t *testing.T) {
 		testTTL(t, ctx, &collection{db: db, dialect: dialect, database: database, name: "ttl_documents"})
+	})
+	t.Run("GeoHistory", func(t *testing.T) {
+		testGeoHistory(t, ctx, &collection{db: db, dialect: dialect, database: database, name: "geo_history"})
 	})
 	t.Run("CompoundIndexValidation", func(t *testing.T) {
 		testCompoundIndexValidation(t, ctx, &collection{db: db, dialect: dialect, database: database, name: "compound_arrays"})
@@ -891,4 +895,52 @@ func testCompoundIndexValidation(t *testing.T, ctx context.Context, c *collectio
 	require.NoError(t, err)
 	require.Len(t, docs, 1)
 	require.Equal(t, types.Equal, types.CompareForAggregation(valid, docs[0]))
+}
+
+func testGeoHistory(t *testing.T, ctx context.Context, c *collection) {
+	array := func(v ...any) *types.Array { return must.NotFail(types.NewArray(v...)) }
+	object := func(v ...any) *types.Document { return must.NotFail(types.NewDocument(v...)) }
+	index := backends.IndexInfo{Name: "geo_tag", Key: []backends.IndexKeyPair{{Field: "tag.child"}, {Field: "point", Sphere2D: true}}, PartialFilterExpression: object("active", true)}
+	create := func() {
+		t.Helper()
+		_, err := c.CreateIndexes(ctx, &backends.CreateIndexesParams{Indexes: []backends.IndexInfo{index}})
+		require.NoError(t, err)
+	}
+	check := func(want bool) {
+		t.Helper()
+		listed, err := c.ListIndexes(ctx, &backends.ListIndexesParams{GeoHistory: true})
+		require.NoError(t, err)
+		require.Len(t, listed.Indexes, 2)
+		require.Equal(t, want, listed.Indexes[1].GeoPrefixMultikey)
+		public, err := c.ListIndexes(ctx, nil)
+		require.NoError(t, err)
+		require.False(t, public.Indexes[1].GeoPrefixMultikey)
+	}
+	create()
+	doc := object("_id", "a", "active", true, "tag", array(object("child", int32(1))), "point", array(int32(1), int32(2)))
+	_, err := c.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{doc, doc}})
+	require.Error(t, err)
+	check(false)
+	_, err = c.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{doc}})
+	require.NoError(t, err)
+	check(true)
+	create()
+	check(true)
+
+	// A legacy definition contains no initialization marker. Startup must
+	// recover its flag before the indexed array can disappear.
+	def := must.NotFail(decodeIndex(must.NotFail(marshalIndex(index))))
+	def.GeoHistory = false
+	raw := must.NotFail(json.Marshal(def))
+	id := must.NotFail((catalog{db: c.db, dialect: c.dialect}).collectionID(ctx, c.database, c.name))
+	p := c.dialect.bind
+	_, err = c.db.ExecContext(ctx, "UPDATE ferret_indexes SET definition = "+p(1)+" WHERE collection_id = "+p(2), c.dialect.binaryValue(raw), id)
+	require.NoError(t, err)
+	check(false)
+	require.NoError(t, c.dialect.backfillIndexes(ctx, c.db))
+	check(true)
+	_, err = c.DeleteAll(ctx, &backends.DeleteAllParams{IDs: []any{"a"}})
+	require.NoError(t, err)
+	require.NoError(t, c.dialect.backfillIndexes(ctx, c.db))
+	check(true)
 }

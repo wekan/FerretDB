@@ -1679,7 +1679,7 @@ func TestAggregateGeoNearCompoundExprAlternatives(t *testing.T) {
 
 func TestAggregateGeoNearMultikeyHistory(t *testing.T) {
 	t.Parallel()
-	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMySQL(t) && !setup.IsMongoDB(t) {
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMySQL(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
 		t.Skip("requires durable geospatial multikey metadata")
 	}
 	t.Run("ordinary", func(t *testing.T) { testGeoNearMultikeyHistory(t, false) })

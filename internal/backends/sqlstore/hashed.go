@@ -240,9 +240,9 @@ func missingHashRangePredicate(marker string) string {
 		" AND h.index_key = " + marker + " AND h.document_key = d.document_key)"
 }
 
-// backfillHashRanges fills missing keys before serving requests. Each
+// backfillIndexes initializes geospatial history and ordered hash keys before serving requests. Each
 // collection's write lock keeps the backfill atomic with concurrent updates.
-func (d Dialect) backfillHashRanges(ctx context.Context, db *sql.DB) error {
+func (d Dialect) backfillIndexes(ctx context.Context, db *sql.DB) error {
 	rows, err := db.QueryContext(ctx, "SELECT c.database_name, c.collection_name, c.collection_id, i.definition"+
 		" FROM ferret_indexes i JOIN ferret_collections c ON c.collection_id = i.collection_id")
 	if err != nil {
@@ -254,6 +254,7 @@ func (d Dialect) backfillHashRanges(ctx context.Context, db *sql.DB) error {
 		collection collection
 		id         int64
 		key        []byte
+		geo        bool
 	}
 	var pending []pendingIndex
 	for rows.Next() {
@@ -262,15 +263,17 @@ func (d Dialect) backfillHashRanges(ctx context.Context, db *sql.DB) error {
 		if err := rows.Scan(&database, &name, &id, &raw); err != nil {
 			return err
 		}
-		index, err := unmarshalIndex(raw)
+		def, err := decodeIndex(raw)
 		if err != nil {
 			return err
 		}
-		if slices.ContainsFunc(index.Key, func(key backends.IndexKeyPair) bool { return key.Hashed }) {
+		index := def.IndexInfo
+		geo := !def.GeoHistory && tracksGeoHistory(index)
+		if geo || slices.ContainsFunc(index.Key, func(key backends.IndexKeyPair) bool { return key.Hashed }) {
 			key := sha256.Sum256([]byte(index.Name))
 			pending = append(pending, pendingIndex{
 				collection{db: db, dialect: d, database: string(database), name: string(name)},
-				id, key[:],
+				id, key[:], geo,
 			})
 		}
 	}
@@ -284,12 +287,14 @@ func (d Dialect) backfillHashRanges(ctx context.Context, db *sql.DB) error {
 	probe := "SELECT d.record_id FROM ferret_documents d WHERE d.collection_id = " + p(1) +
 		missingHashRangePredicate(p(2)) + " ORDER BY d.record_id" + d.limitRows("1")
 	for _, entry := range pending {
-		var recordID int64
-		if err := db.QueryRowContext(ctx, probe, entry.id, entry.key).Scan(&recordID); err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				continue
+		if !entry.geo {
+			var recordID int64
+			if err := db.QueryRowContext(ctx, probe, entry.id, entry.key).Scan(&recordID); err != nil {
+				if errors.Is(err, sql.ErrNoRows) {
+					continue
+				}
+				return err
 			}
-			return err
 		}
 		c := &entry.collection
 		if err := c.writeDocuments(ctx, false, func(tx *sql.Tx, id int64) error {
@@ -301,9 +306,16 @@ func (d Dialect) backfillHashRanges(ctx context.Context, db *sql.DB) error {
 				}
 				return err
 			}
-			index, err := unmarshalIndex(raw)
+			def, err := decodeIndex(raw)
 			if err != nil {
 				return err
+			}
+			index := def.IndexInfo
+			if entry.geo {
+				if def.GeoHistory || !tracksGeoHistory(index) {
+					return nil
+				}
+				return c.backfillGeoHistory(ctx, tx, id, index)
 			}
 			if !slices.ContainsFunc(index.Key, func(key backends.IndexKeyPair) bool { return key.Hashed }) {
 				return nil
@@ -311,7 +323,7 @@ func (d Dialect) backfillHashRanges(ctx context.Context, db *sql.DB) error {
 			hashIndex, _ := hashedEqualityIndex(entry.key, index)
 			return c.backfillHashIndex(ctx, tx, id, hashIndex)
 		}); err != nil {
-			return fmt.Errorf("backfill ordered hash keys for %s.%s: %w", c.database, c.name, err)
+			return fmt.Errorf("backfill index for %s.%s: %w", c.database, c.name, err)
 		}
 	}
 	return nil

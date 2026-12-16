@@ -32,13 +32,14 @@ import (
 )
 
 type indexDefinition struct {
+	GeoHistory bool `json:",omitempty"`
 	backends.IndexInfo
 	Collation               []byte
 	PartialFilterExpression []byte
 }
 
 func marshalIndex(index backends.IndexInfo) ([]byte, error) {
-	def := indexDefinition{IndexInfo: index}
+	def := indexDefinition{IndexInfo: index, GeoHistory: tracksGeoHistory(index)}
 	var err error
 	if index.Collation != nil {
 		def.Collation, err = sjson.Marshal(index.Collation)
@@ -58,27 +59,32 @@ func marshalIndex(index backends.IndexInfo) ([]byte, error) {
 }
 
 func unmarshalIndex(raw []byte) (backends.IndexInfo, error) {
+	def, err := decodeIndex(raw)
+	return def.IndexInfo, err
+}
+
+func decodeIndex(raw []byte) (indexDefinition, error) {
 	var def indexDefinition
 	if err := json.Unmarshal(raw, &def); err != nil {
-		return backends.IndexInfo{}, err
+		return indexDefinition{}, err
 	}
 	var err error
 	if len(def.Collation) > 0 {
 		def.IndexInfo.Collation, err = sjson.Unmarshal(def.Collation)
 		if err != nil {
-			return backends.IndexInfo{}, err
+			return indexDefinition{}, err
 		}
 	}
 	if len(def.PartialFilterExpression) > 0 {
 		def.IndexInfo.PartialFilterExpression, err = sjson.Unmarshal(def.PartialFilterExpression)
 	}
-	return def.IndexInfo, err
+	return def, err
 }
 
 // SupportsPlanarIndexes reports that 2d index metadata is persisted.
 func (c *collection) SupportsPlanarIndexes() bool { return true }
 
-func (c *collection) ListIndexes(ctx context.Context, _ *backends.ListIndexesParams) (*backends.ListIndexesResult, error) {
+func (c *collection) ListIndexes(ctx context.Context, params *backends.ListIndexesParams) (*backends.ListIndexesResult, error) {
 	catalog := catalog{db: c.db, dialect: c.dialect}
 	id, err := catalog.collectionID(ctx, c.database, c.name)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -87,17 +93,22 @@ func (c *collection) ListIndexes(ctx context.Context, _ *backends.ListIndexesPar
 	if err != nil {
 		return nil, err
 	}
-	indexes, err := catalog.listIndexes(ctx, id)
+	indexes, err := catalog.listIndexes(ctx, id, params != nil && params.GeoHistory)
 	if err != nil {
 		return nil, err
 	}
 	return &backends.ListIndexesResult{Indexes: indexes, TextIndexMetadata: true}, nil
 }
 
-func (c catalog) listIndexes(ctx context.Context, id int64) ([]backends.IndexInfo, error) {
+func (c catalog) listIndexes(ctx context.Context, id int64, geoHistory bool) ([]backends.IndexInfo, error) {
 	indexes, err := c.indexDefinitions(ctx, id)
 	if err != nil {
 		return nil, err
+	}
+	if !geoHistory {
+		for i := range indexes {
+			indexes[i].GeoPrefixMultikey = false
+		}
 	}
 	indexes = append(indexes, backends.IndexInfo{
 		Name: backends.DefaultIndexName, Key: []backends.IndexKeyPair{{Field: "_id"}}, Unique: true,
@@ -138,6 +149,7 @@ func (c *collection) CreateIndexes(ctx context.Context, params *backends.CreateI
 			if index.Name == backends.DefaultIndexName {
 				continue
 			}
+			index.GeoPrefixMultikey = false
 			raw, err := marshalIndex(index)
 			if err != nil {
 				return err
@@ -148,6 +160,18 @@ func (c *collection) CreateIndexes(ctx context.Context, params *backends.CreateI
 				"SELECT definition FROM ferret_indexes WHERE collection_id = "+p(1)+" AND index_key = "+p(2),
 				id, key[:],
 			).Scan(&existing)
+			// Compare definitions independently of history and older catalog encodings.
+			if err == nil && !bytes.Equal(existing, raw) {
+				stored, decodeErr := unmarshalIndex(existing)
+				if decodeErr != nil {
+					return decodeErr
+				}
+				stored.GeoPrefixMultikey = false
+				existing, decodeErr = marshalIndex(stored)
+				if decodeErr != nil {
+					return decodeErr
+				}
+			}
 			switch {
 			case err == nil && bytes.Equal(existing, raw):
 				continue
@@ -159,6 +183,9 @@ func (c *collection) CreateIndexes(ctx context.Context, params *backends.CreateI
 			}
 			var field []byte
 			var indexes documentIndexes
+			if err := indexes.addGeoHistory(index); err != nil {
+				return err
+			}
 			if hashed, ok := hashedEqualityIndex(key[:], index); ok {
 				if !index.Hidden {
 					field = []byte(hashedFieldMarker(hashed.field))

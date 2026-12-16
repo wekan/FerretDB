@@ -4,6 +4,12 @@
 
 ## Upcoming FerretDB release
 
+- Persist multikey history for the leading ordinary field of compound
+  `2dsphere` indexes in shared SQL storage, including partial indexes.
+  Initialize existing definitions at startup and preserve the flag when
+  creating the same index again. Verify rollback and upgrades on Turso
+  and DuckDB.
+
 - Persist multikey history for leading fields of ordinary and partial
   compound `2dsphere` indexes on MySQL and MariaDB. Backfill existing
   indexes and retain collation metadata for geospatial planning.

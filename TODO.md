@@ -121,7 +121,9 @@ newest push, and the platforms each test image publishes from its registry.
   Verify compound geospatial index eligibility for remaining leading-field
   predicates, multikey paths, and collations. Persist leading
   multikey history for compound geospatial indexes on remaining backends.
-  SQLite, native PostgreSQL, MySQL and MariaDB retain it.
+  SQLite, native PostgreSQL, MySQL, MariaDB and shared SQL storage retain it.
+  Verify shared SQL history upgrades and rollback on remote engines beyond
+  the local Turso and DuckDB tests.
   Verify remaining find proximity predicate syntax, option combinations, and
   planner details against MongoDB.
   Verify on live backends and against MongoDB.

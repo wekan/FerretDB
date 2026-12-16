@@ -248,6 +248,7 @@ func (c *collection) removeEqualityKeys(ctx context.Context, tx *sql.Tx, id int6
 }
 
 type documentIndexes struct {
+	geo        []geoHistory
 	unique     []uniqueIndex
 	equality   []equalityIndex
 	validation [][][]string
@@ -258,7 +259,7 @@ func (i documentIndexes) hasKeys() bool {
 }
 
 func (i documentIndexes) empty() bool {
-	return !i.hasKeys() && len(i.validation) == 0
+	return !i.hasKeys() && len(i.validation) == 0 && len(i.geo) == 0
 }
 
 func (c *collection) loadDocumentIndexes(ctx context.Context, tx *sql.Tx, id int64) (documentIndexes, error) {
@@ -277,6 +278,9 @@ func (c *collection) loadDocumentIndexes(ctx context.Context, tx *sql.Tx, id int
 		}
 		index, err := unmarshalIndex(raw)
 		if err != nil {
+			return result, err
+		}
+		if err := result.addGeoHistory(index); err != nil {
 			return result, err
 		}
 		if paths := indexbounds.ValidationPaths(index); len(paths) != 0 {
@@ -307,6 +311,22 @@ func (c *collection) putDocumentIndexKeys(ctx context.Context, tx *sql.Tx, id in
 	}
 	if err := c.putUniqueKeys(ctx, tx, id, document, doc, indexes.unique); err != nil {
 		return err
+	}
+	for i := range indexes.geo {
+		entry := &indexes.geo[i]
+		if entry.index.GeoPrefixMultikey {
+			continue
+		}
+		found, err := entry.check.Multikey(doc)
+		if err != nil {
+			return err
+		}
+		if found {
+			entry.index.GeoPrefixMultikey = true
+			if err := c.saveGeoHistory(ctx, tx, id, entry.index); err != nil {
+				return err
+			}
+		}
 	}
 	return c.putEqualityKeys(ctx, tx, id, document, doc, indexes.equality)
 }

@@ -212,8 +212,9 @@ If no other predicate or index supplies a plan, both execution and
 `queryPlanner` explain return error 291. When every unhinted plan depends
 on `$expr` bounds, planning can scan the collection to check for arrays.
 It does not evaluate the query or calculate distances during this check.
-On SQLite, native PostgreSQL, MySQL and MariaDB, a compound `2dsphere` index remembers
-when an indexed document contains an array along the leading ordinary path. For a partial index,
+On SQLite, native PostgreSQL, MySQL, MariaDB and shared SQL storage,
+a compound `2dsphere` index remembers when an indexed document contains
+an array along the leading ordinary path. For a partial index,
 only documents matching the partial filter contribute. For example, with
 `partialFilterExpression: { active: true }`, an inactive document with an
 array prefix and a location sets the flag when it becomes active. Making
@@ -235,6 +236,13 @@ catalog lock. Writes that can set a new flag take the same lock and commit
 the flag with the document. These backends also retain the collation of
 new indexes for planning. Recreate indexes whose collation was lost on
 older versions.
+
+Shared SQL storage keeps the flag in the index definition. Startup checks
+older definitions under the collection write lock and reads the documents
+in batches. This can delay writes during the first upgrade. Subsequent
+writes update the flag in the document transaction. Repeating the same
+`createIndexes` request preserves the flag. Local tests cover Turso and
+DuckDB.
 
 Arrays removed before tracking began cannot be recovered. Other backends
 use current documents only.
