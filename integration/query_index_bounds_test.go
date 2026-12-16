@@ -506,7 +506,7 @@ func TestFindCompoundIndexBoundsMinMaxKey(t *testing.T) {
 
 func TestSparseUniqueIndexUndefined(t *testing.T) {
 	t.Parallel()
-	if !setup.IsSQLite(t) && !setup.IsMySQL(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+	if !setup.IsSQLite(t) && !setup.IsSQLStore(t) && !setup.IsMySQL(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
 		t.Skip("requires sparse unique B-tree indexes")
 	}
 	ctx, coll := setup.Setup(t)

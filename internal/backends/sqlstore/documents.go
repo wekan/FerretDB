@@ -40,13 +40,14 @@ type collection struct {
 const documentsByDatabase = " FROM ferret_documents d JOIN ferret_collections c ON d.collection_id = c.collection_id WHERE c.database_name = "
 
 func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*backends.QueryResult, error) {
-	index, bounds, err := c.readHashHint(ctx, params.IndexHint, params.Min, params.Max, params.OrderByIndex)
+	index, bounds, err := c.readIndexHint(ctx, params.IndexHint, params.Min, params.Max, params.OrderByIndex)
 	if err != nil {
 		return nil, queryError(ctx, err)
 	}
 	p := c.dialect.bind
 	query := "SELECT d.record_id"
-	if !params.OnlyRecordIDs {
+	onlyIDs := params.OnlyRecordIDs && bounds == nil
+	if !onlyIDs {
 		query += ", d.document"
 	}
 	var args []any
@@ -65,7 +66,9 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 		query += documentsByDatabase + p(1) + " AND c.collection_name = " + p(2)
 		args = []any{[]byte(c.database), []byte(c.name)}
 	}
-	if ids := exactDocumentIDs(params.Filter); len(ids) != 0 {
+	if ordinarySparse(index) {
+		query, args = c.sparseCandidates(query, args, index)
+	} else if ids := exactDocumentIDs(params.Filter); len(ids) != 0 {
 		markers := make([]string, 0, len(ids))
 		for _, id := range ids {
 			key, err := documentKey(id)
@@ -104,7 +107,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 		return nil, queryError(ctx, err)
 	}
 	return &backends.QueryResult{
-		Iter:              bounds.Wrap(ctx, &documentRows{ctx: ctx, rows: rows, onlyIDs: params.OnlyRecordIDs}, params.OrderByIndex),
+		Iter:              bounds.Wrap(ctx, &documentRows{ctx: ctx, rows: rows, onlyIDs: onlyIDs}, params.OrderByIndex),
 		CollectionScanned: params.MeasureCollectionScan,
 	}, nil
 }

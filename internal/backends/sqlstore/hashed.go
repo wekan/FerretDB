@@ -119,8 +119,8 @@ func collectHashedFields(filter *types.Document, seen map[string]bool, fields *[
 	}
 }
 
-// readHashHint resolves explicit names and key patterns against the SQL catalog.
-func (c *collection) readHashHint(ctx context.Context, hint any, min, max *types.Document, ordered bool) (backends.IndexInfo, *indexbounds.Bounds, error) {
+// readIndexHint resolves explicit names and key patterns against the SQL catalog.
+func (c *collection) readIndexHint(ctx context.Context, hint any, min, max *types.Document, ordered bool) (backends.IndexInfo, *indexbounds.Bounds, error) {
 	bounded := min.Len() != 0 || max.Len() != 0
 	if hint == nil {
 		if bounded {
@@ -137,7 +137,7 @@ func (c *collection) readHashHint(ctx context.Context, hint any, min, max *types
 	}
 	var match backends.IndexInfo
 	for _, index := range result.Indexes {
-		if index.Hidden || !hashedHintMatches(hint, index) {
+		if index.Hidden || !indexHintMatches(hint, index) {
 			continue
 		}
 		if match.Name != "" {
@@ -147,6 +147,14 @@ func (c *collection) readHashHint(ctx context.Context, hint any, min, max *types
 	}
 	if match.Name == "" {
 		return backends.IndexInfo{}, nil, backends.ErrIndexHintNotFound
+	}
+	if ordinarySparse(match) {
+		bounds, err := indexbounds.New(match.Key, min, max, true)
+		if err != nil {
+			return backends.IndexInfo{}, nil, err
+		}
+		bounds.SetSparse()
+		return match, bounds, nil
 	}
 	if !slices.ContainsFunc(match.Key, func(key backends.IndexKeyPair) bool { return key.Hashed }) {
 		if bounded {
@@ -158,7 +166,7 @@ func (c *collection) readHashHint(ctx context.Context, hint any, min, max *types
 	return match, bounds, err
 }
 
-func hashedHintMatches(hint any, index backends.IndexInfo) bool {
+func indexHintMatches(hint any, index backends.IndexInfo) bool {
 	switch hint := hint.(type) {
 	case string:
 		return hint == index.Name
@@ -204,7 +212,7 @@ func (c *collection) hintedHashCandidates(query string, args []any, index backen
 // hintedHashRange includes rows with no ordered key yet. Pre-upgrade rows
 // remain eligible until rewritten, and the BSON iterator checks the full tuple.
 func (c *collection) hintedHashRange(query string, args []any, index backends.IndexInfo, bounds *indexbounds.Bounds) (string, []any) {
-	if len(index.Key) == 0 {
+	if len(index.Key) == 0 || ordinarySparse(index) {
 		return query, args
 	}
 	p := c.dialect.bind

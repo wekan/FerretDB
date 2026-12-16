@@ -199,13 +199,16 @@ func (d *database) Stats(ctx context.Context, _ *backends.DatabaseStatsParams) (
 }
 
 func (c *collection) Explain(ctx context.Context, params *backends.ExplainParams) (*backends.ExplainResult, error) {
-	index, bounds, err := c.readHashHint(ctx, params.IndexHint, params.Min, params.Max, false)
+	index, bounds, err := c.readIndexHint(ctx, params.IndexHint, params.Min, params.Max, false)
 	if err != nil {
 		return nil, err
 	}
 	indexed := len(exactDocumentIDs(params.Filter)) != 0
 	fields := []any{"stage", "COLLSCAN"}
-	if indexed {
+	if ordinarySparse(index) {
+		indexed = true
+		fields = []any{"stage", "IXSCAN", "indexName", index.Name}
+	} else if indexed {
 		fields = []any{"stage", "IXSCAN", "indexName", backends.DefaultIndexName}
 	}
 	if !indexed && index.Name != "" {

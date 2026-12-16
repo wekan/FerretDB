@@ -29,8 +29,8 @@ import (
 
 func TestFindSparseIndex(t *testing.T) {
 	t.Parallel()
-	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
-		t.Skip("sparse B-tree indexes require SQLite or MongoDB")
+	if !setup.IsSQLite(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
+		t.Skip("sparse B-tree indexes require SQLite, shared SQL storage or MongoDB")
 	}
 	ctx, coll := setup.Setup(t)
 	_, err := coll.InsertMany(ctx, []any{
@@ -241,10 +241,42 @@ func TestFindSparseIndex(t *testing.T) {
 	require.Equal(t, []int32{1, 2, 3, 4, 5, 6}, find("dense_ax_b", bson.M{}))
 }
 
+func TestFindSparseIndexOrder(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLStore(t) && !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires ordered sparse index scans")
+	}
+	ctx, coll := setup.Setup(t)
+	_, err := coll.InsertMany(ctx, []any{
+		bson.M{"_id": 1}, bson.M{"_id": 2, "v": 2}, bson.M{"_id": 3, "v": bson.A{1, 4, 4}}, bson.M{"_id": 4, "v": 3},
+	})
+	require.NoError(t, err)
+	key := bson.D{{"v", -1}}
+	name, err := coll.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: key, Options: options.Index().SetSparse(true)})
+	require.NoError(t, err)
+	find := func(opts *options.FindOptions) []int32 {
+		t.Helper()
+		cur, err := coll.Find(ctx, bson.D{}, opts)
+		require.NoError(t, err)
+		var rows []struct {
+			ID int32 `bson:"_id"`
+		}
+		require.NoError(t, cur.All(ctx, &rows))
+		var ids []int32
+		for _, row := range rows {
+			ids = append(ids, row.ID)
+		}
+		return ids
+	}
+	require.Equal(t, []int32{3, 4}, find(options.Find().SetHint(name).SetLimit(2)))
+	// Only the array's smaller key falls inside these descending bounds.
+	require.Equal(t, []int32{4, 2, 3}, find(options.Find().SetHint(key).SetMin(bson.D{{"v", 3}}).SetMax(bson.D{{"v", 0}})))
+}
+
 func TestFindSparseIndexUnique(t *testing.T) {
 	t.Parallel()
-	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMySQL(t) && !setup.IsMongoDB(t) {
-		t.Skip("unique sparse B-tree indexes require SQLite, PostgreSQL, MySQL, or MongoDB")
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMySQL(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
+		t.Skip("unique sparse B-tree indexes require SQLite, PostgreSQL, MySQL, shared SQL storage or MongoDB")
 	}
 	ctx, coll := setup.Setup(t)
 	key := bson.D{{Key: "a.x", Value: 1}, {Key: "a.y", Value: -1}}
@@ -332,8 +364,8 @@ func TestFindSparseIndexUnique(t *testing.T) {
 
 func TestFindSparseIndexDottedPositions(t *testing.T) {
 	t.Parallel()
-	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
-		t.Skip("sparse B-tree indexes require SQLite or MongoDB")
+	if !setup.IsSQLite(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
+		t.Skip("sparse B-tree indexes require SQLite, shared SQL storage or MongoDB")
 	}
 	ctx, coll := setup.Setup(t)
 	_, err := coll.InsertMany(ctx, []any{
@@ -397,8 +429,8 @@ func TestFindSparseIndexDottedPositions(t *testing.T) {
 
 func TestFindSparseIndexDottedNull(t *testing.T) {
 	t.Parallel()
-	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
-		t.Skip("sparse B-tree indexes require SQLite or MongoDB")
+	if !setup.IsSQLite(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
+		t.Skip("sparse B-tree indexes require SQLite, shared SQL storage or MongoDB")
 	}
 	ctx, coll := setup.Setup(t)
 	_, err := coll.InsertMany(ctx, []any{

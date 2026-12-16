@@ -248,6 +248,7 @@ func (c *collection) removeEqualityKeys(ctx context.Context, tx *sql.Tx, id int6
 }
 
 type documentIndexes struct {
+	sparse     []sparseIndex
 	geo        []geoHistory
 	unique     []uniqueIndex
 	equality   []equalityIndex
@@ -255,7 +256,7 @@ type documentIndexes struct {
 }
 
 func (i documentIndexes) hasKeys() bool {
-	return len(i.unique) != 0 || len(i.equality) != 0
+	return len(i.sparse) != 0 || len(i.unique) != 0 || len(i.equality) != 0
 }
 
 func (i documentIndexes) empty() bool {
@@ -287,6 +288,10 @@ func (c *collection) loadDocumentIndexes(ctx context.Context, tx *sql.Tx, id int
 			result.validation = append(result.validation, paths)
 		}
 
+		if ordinarySparse(index) {
+			result.sparse = append(result.sparse, makeSparseIndex(key, index))
+			continue
+		}
 		if hashed, ok := hashedEqualityIndex(key, index); ok {
 			result.equality = append(result.equality, hashed)
 		} else if len(field) != 0 {
@@ -306,6 +311,11 @@ func (c *collection) loadDocumentIndexes(ctx context.Context, tx *sql.Tx, id int
 func (c *collection) putDocumentIndexKeys(ctx context.Context, tx *sql.Tx, id int64, document []byte, doc *types.Document, indexes documentIndexes) error {
 	for _, paths := range indexes.validation {
 		if err := indexbounds.ValidateDocument(doc, paths); err != nil {
+			return err
+		}
+	}
+	for _, index := range indexes.sparse {
+		if err := c.putSparseKeys(ctx, tx, id, document, doc, index); err != nil {
 			return err
 		}
 	}

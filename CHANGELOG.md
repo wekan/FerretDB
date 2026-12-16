@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Support ordinary sparse indexes in shared SQL storage. Restrict hinted
+  reads and counts to indexed documents, check BSON bounds, and enforce
+  unique compound multikey constraints during builds and writes. Compare
+  full BSON keys when fingerprints match.
+
 - Persist multikey history for the leading ordinary field of compound
   `2dsphere` indexes in shared SQL storage, including partial indexes.
   Initialize existing definitions at startup and preserve the flag when

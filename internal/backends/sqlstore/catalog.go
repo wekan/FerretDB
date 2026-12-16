@@ -338,6 +338,9 @@ func requireAffected(result sql.Result, err error, code backends.ErrorCode) erro
 }
 
 func isUniqueViolation(err error) bool {
+	if errors.Is(err, errSparseDuplicate) {
+		return true
+	}
 	if err != nil {
 		message := strings.ToLower(err.Error())
 		if strings.Contains(message, "unique constraint failed:") ||
