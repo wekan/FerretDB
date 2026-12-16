@@ -20,6 +20,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
 
@@ -750,6 +751,58 @@ func TestAggregateGeoNearPartialIndexCollation(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			spec := bson.D{{"near", point}, {"distanceField", "distance"}, {"key", "location"}, {"query", tc.query}}
 			cmd := bson.D{{"aggregate", collection.Name()}, {"pipeline", bson.A{bson.D{{"$geoNear", spec}}}}, {"cursor", bson.D{}}, {"hint", tc.hint}}
+			for _, mode := range []string{"aggregate", "queryPlanner", "executionStats", "allPlansExecution"} {
+				request := cmd
+				if mode != "aggregate" {
+					request = bson.D{{"explain", cmd}, {"verbosity", mode}}
+				}
+				err := collection.Database().RunCommand(ctx, request).Err()
+				if tc.code == 0 {
+					require.NoError(t, err, "%s", mode)
+					continue
+				}
+				var cmdErr mongo.CommandError
+				require.ErrorAs(t, err, &cmdErr, "%s", mode)
+				require.Equal(t, tc.code, cmdErr.Code, "%s", mode)
+			}
+		})
+	}
+}
+
+func TestAggregateGeoNearPartialIndexDecimalBounds(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	decimal := func(value string) primitive.Decimal128 {
+		t.Helper()
+		d, err := primitive.ParseDecimal128(value)
+		require.NoError(t, err)
+		return d
+	}
+	point := bson.D{{"type", "Point"}, {"coordinates", bson.A{0, 0}}}
+	_, err := collection.InsertOne(ctx, bson.D{{"location", point}, {"rating", decimal("6.0")}})
+	require.NoError(t, err)
+	_, err = collection.Indexes().CreateOne(ctx, mongo.IndexModel{
+		Keys: bson.D{{"location", "2dsphere"}}, Options: options.Index().SetName("partial_geo").
+			SetPartialFilterExpression(bson.D{{"rating", bson.D{{"$gte", decimal("5.1")}}}}),
+	})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name  string
+		bound any
+		code  int32
+	}{
+		{"TighterDecimal", decimal("5.2"), 0},
+		{"JustAboveDecimal", decimal("5.100000000000000000000000000000001"), 0},
+		{"TighterInteger", 6, 0},
+		{"TighterDouble", 5.2, 0},
+		{"LooserDecimal", decimal("5.0"), 291},
+		{"JustBelowDecimal", decimal("5.099999999999999999999999999999999"), 291},
+		{"NaN", decimal("NaN"), 291},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := bson.D{{"near", point}, {"distanceField", "distance"}, {"key", "location"},
+				{"query", bson.D{{"rating", bson.D{{"$gte", tc.bound}}}}}}
+			cmd := bson.D{{"aggregate", collection.Name()}, {"pipeline", bson.A{bson.D{{"$geoNear", spec}}}}, {"cursor", bson.D{}}, {"hint", "partial_geo"}}
 			for _, mode := range []string{"aggregate", "queryPlanner", "executionStats", "allPlansExecution"} {
 				request := cmd
 				if mode != "aggregate" {

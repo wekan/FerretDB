@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Compare finite Decimal128 bounds in partial-index eligibility, including
+  mixed numeric types, without converting decimal values to doubles.
+
 - Recognize equivalent `$type` predicates when checking partial geospatial
   index eligibility, including numeric codes and reordered type aliases.
 

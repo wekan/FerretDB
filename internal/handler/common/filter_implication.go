@@ -293,6 +293,8 @@ func compareFilterBounds(a, b any) (types.CompareResult, bool) {
 			return true
 		case float64:
 			return !math.IsNaN(number) && !math.IsInf(number, 0)
+		case types.Decimal128:
+			return !number.IsNaN() && number.IsInf() == 0
 		}
 		return false
 	}
