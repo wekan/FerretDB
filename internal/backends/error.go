@@ -29,11 +29,12 @@ var ErrTimeSeriesUnsupported = errors.New("time-series collections are unsupport
 
 // Errors returned when a requested index hint cannot be applied.
 var (
-	ErrIndexBoundsFields    = errors.New("the hinted index does not match the min/max fields")
-	ErrIndexBoundsOrder     = errors.New("min must come before max in the hinted index")
-	ErrIndexHintNotFound    = errors.New("hint does not match an available index")
-	ErrIndexHintAmbiguous   = errors.New("hint matches multiple indexes; use an index name")
-	ErrIndexHintUnsupported = errors.New("hint is unsupported for this index type or options")
+	ErrIndexBoundsHintRequired = errors.New("an index hint is required with min or max")
+	ErrIndexBoundsFields       = errors.New("the hinted index does not match the min/max fields")
+	ErrIndexBoundsOrder        = errors.New("min must come before max in the hinted index")
+	ErrIndexHintNotFound       = errors.New("hint does not match an available index")
+	ErrIndexHintAmbiguous      = errors.New("hint matches multiple indexes; use an index name")
+	ErrIndexHintUnsupported    = errors.New("hint is unsupported for this index type or options")
 )
 
 // ErrorCode represent a backend error code.

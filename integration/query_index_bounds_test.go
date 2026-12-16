@@ -58,6 +58,8 @@ func TestFindIndexBounds(t *testing.T) {
 		{"one-sided with limit", bson.D{{Key: "hint", Value: "ascending"}, {Key: "min", Value: bson.M{"a": 25}}, {Key: "limit", Value: 1}}, []int{5}, 0},
 		{"maximum only", bson.D{{Key: "hint", Value: "ascending"}, {Key: "max", Value: bson.M{"a": 2}}}, []int{0, 6}, 0},
 		{"needs hint", bson.D{{Key: "min", Value: bson.M{"a": 2}}}, nil, 291},
+		{"literal ID equality needs a hint", bson.D{{Key: "filter", Value: bson.M{"_id": 3}}, {Key: "min", Value: bson.M{"_id": 1}}}, nil, 291},
+		{"hinted ID equality respects the bounds", bson.D{{Key: "filter", Value: bson.M{"_id": 3}}, {Key: "hint", Value: "_id_"}, {Key: "min", Value: bson.M{"_id": 4}}}, []int{}, 0},
 		{"requires all compound fields", bson.D{{Key: "hint", Value: desc}, {Key: "min", Value: bson.M{"a": 10}}}, nil, 51174},
 		{"incompatible bound names", bson.D{{Key: "hint", Value: "ascending"}, {Key: "min", Value: bson.M{"a": 2}}, {Key: "max", Value: bson.M{"b": 10}}}, nil, 51176},
 		{"equal bounds", bson.D{{Key: "hint", Value: "ascending"}, {Key: "min", Value: bson.M{"a": 2}}, {Key: "max", Value: bson.M{"a": 2}}}, nil, 51175},

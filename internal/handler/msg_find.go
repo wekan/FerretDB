@@ -452,7 +452,7 @@ func (h *Handler) makeFindQueryParams(ctx context.Context, params *common.FindPa
 				return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrNotImplemented, "index bounds are unavailable for this collection")
 			}
 			if qp.IndexHint == nil {
-				return nil, handlererrors.NewCommandErrorMsg(291, "an index hint is required with min or max")
+				return nil, findIndexHintError(backends.ErrIndexBoundsHintRequired)
 			}
 		}
 		qp.Min, qp.Max = params.Min, params.Max
@@ -643,6 +643,8 @@ func (h *Handler) makeFindIter(ctx context.Context, iter types.DocumentsIterator
 // findIndexHintError maps storage index selection failures to command errors.
 func findIndexHintError(err error) error {
 	switch {
+	case errors.Is(err, backends.ErrIndexBoundsHintRequired):
+		return handlererrors.NewCommandErrorMsg(291, err.Error())
 	case errors.Is(err, backends.ErrIndexBoundsFields):
 		return handlererrors.NewCommandErrorMsg(51174, err.Error())
 	case errors.Is(err, backends.ErrIndexBoundsOrder):

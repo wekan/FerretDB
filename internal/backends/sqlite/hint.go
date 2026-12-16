@@ -28,6 +28,9 @@ import (
 // SQLite index names are derived from that catalog rather than the client input.
 func resolveIndexHint(collection *metadata.Collection, hint any, min, max *types.Document) (string, *indexBounds, error) {
 	if hint == nil {
+		if min.Len() != 0 || max.Len() != 0 {
+			return "", nil, backends.ErrIndexBoundsHintRequired
+		}
 		return "", nil, nil
 	}
 	var match *metadata.IndexInfo

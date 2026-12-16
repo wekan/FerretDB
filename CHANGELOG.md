@@ -6,6 +6,7 @@
 
 - Support inclusive `find.min` and exclusive `find.max` with a visible
   SQLite B-tree index hint, including compound bounds and `explain`.
+  As in MongoDB 8.0, an explicit hint is required even with an `_id` equality filter.
 
 - Honor named and key-pattern `find` hints for visible SQLite B-tree indexes
   and report the selected index in `explain`.

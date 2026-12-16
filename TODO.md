@@ -50,9 +50,9 @@ newest push, and the platforms each test image publishes from its registry.
 - **Find planning:** SQLite honors names and ordered key patterns for ordinary
   visible B-tree indexes. SQLite evaluates explicit bounds using BSON key
   comparisons. Add physical range seeks and BSON index ordering when no sort
-  is supplied, complete multikey numeric path handling and the unhinted
-  literal `_id` shortcut, and extend bounds and hints to other backends and
-  index types, including sparse B-trees once the sparse option is stored. Extend natural order to other backends.
+  is supplied, complete multikey numeric path handling, and extend bounds
+  and hints to other backends and index types, including sparse B-trees once
+  the sparse option is stored. Extend natural order to other backends.
 
 - **Explain parity:** add physical storage scan counters and candidate-plan
   statistics for `find`, `count`, and `distinct`. Execution modes report
