@@ -346,13 +346,24 @@ func TestFindSparseIndexDottedPositions(t *testing.T) {
 	}
 	check("a.1", 2, true)
 	check("a.01", 1, true)
-	if setup.IsSQLite(t) {
-		// A non-null equality still uses legacy numeric aliases. It
-		// can match a row that has no literal a.01 index entry.
-		n, err := coll.CountDocuments(ctx, bson.M{"a.01": 2})
+	// Noncanonical numeric components name literal fields, including
+	// when the sparse index is selected for equality or membership.
+	_, err = coll.UpdateOne(ctx, bson.M{"_id": 5}, bson.M{"$set": bson.M{"a": bson.A{bson.M{"01": "literal"}}}})
+	require.NoError(t, err)
+	for _, filter := range []bson.M{
+		{"a.01": 2},
+		{"a.01": "literal"},
+		{"a.01": bson.M{"$in": bson.A{"literal", "other"}}},
+	} {
+		want := int64(1)
+		if filter["a.01"] == 2 {
+			want = 0
+		}
+		n, err := coll.CountDocuments(ctx, filter)
 		require.NoError(t, err)
-		require.EqualValues(t, 1, n)
+		require.Equal(t, want, n)
 	}
+
 }
 
 func TestFindSparseIndexDottedNull(t *testing.T) {
@@ -446,6 +457,13 @@ func TestFindPositionalDottedNull(t *testing.T) {
 		{"not exists", "a.0.x", bson.M{"$not": bson.M{"$exists": true}}, []int32{1, 2, 3, 4, 5, 7}},
 		{"exists numeric literal", "a.00", bson.M{"$exists": true}, nil},
 		{"missing and null", "a.0.x", bson.M{"$exists": false, "$eq": nil}, []int32{1, 7}},
+		{"position scalar", "a.0", 1, []int32{3}},
+		{"position array equality", "a.0", bson.A{nil}, []int32{5}},
+		{"position array operator", "a.0", bson.M{"$eq": bson.A{nil}}, []int32{5}},
+		{"position array negation", "a.0", bson.M{"$ne": bson.A{nil}}, []int32{1, 2, 3, 4, 6, 7, 8, 9}},
+		{"position non-null membership", "a.0", bson.M{"$in": bson.A{1, bson.A{nil}}}, []int32{3, 5}},
+		{"position non-null negated membership", "a.0", bson.M{"$nin": bson.A{1, bson.A{nil}}}, []int32{1, 2, 4, 6, 7, 8, 9}},
+		{"literal numeric equality", "a.00", 1, nil},
 		{"position", "a.0", nil, []int32{1, 4, 6, 7}},
 		{"position negated", "a.0", bson.M{"$not": bson.M{"$eq": nil}}, []int32{2, 3, 5, 8, 9}},
 		{"position in", "a.0", bson.M{"$in": bson.A{nil, bson.A{nil}}}, []int32{1, 4, 5, 6, 7}},

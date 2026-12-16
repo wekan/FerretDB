@@ -29,8 +29,8 @@ func filterDottedPredicates(ctx context.Context, doc *types.Document, path types
 	var branches, residual *types.Document
 
 	switch value := value.(type) {
-	case types.NullType:
-		branches = must.NotFail(types.NewDocument("$eq", value))
+	case types.Regex:
+		return false, false, nil
 	case *types.Document:
 		if !operators.IsOperator(value) {
 			return false, false, nil
@@ -54,7 +54,7 @@ func filterDottedPredicates(ctx context.Context, doc *types.Document, path types
 			}
 		}
 	default:
-		return false, false, nil
+		branches = must.NotFail(types.NewDocument("$eq", value))
 	}
 
 	// A negated expression applies to the whole path. For example, two
@@ -110,34 +110,49 @@ func filterDottedBranches(doc *types.Document, path types.Path, branches *types.
 		docs[i] = must.NotFail(types.NewDocument(path.Suffix(), value))
 	}
 	if len(positional) != 0 {
-		// A terminal positional array does not contribute its members.
-		// Of the null-sensitive predicates only $in and $nin can compare
-		// it to a whole array candidate.
-		for _, operator := range []string{"$in", "$nin"} {
-			value, _ := branches.Get(operator)
-			candidates, ok := value.(*types.Array)
-			if !ok || !containsPositionalArray(candidates, positional) {
+		// A terminal positional array is one value, with no traversal
+		// of its elements. Compare candidate arrays as whole BSON values.
+		for _, operator := range []string{"$eq", "$ne", "$in", "$nin"} {
+			operand, err := branches.Get(operator)
+			if err != nil {
 				continue
 			}
-			if operator == "$nin" {
+			var matched bool
+			if operator == "$in" || operator == "$nin" {
+				matched = containsPositionalArray(operand.(*types.Array), positional)
+			} else {
+				matched = matchesPositionalArray(operand, positional)
+			}
+			if !matched {
+				continue
+			}
+			if operator == "$ne" || operator == "$nin" {
 				return false, nil
 			}
 			branches.Remove(operator)
 		}
 	}
+
 	return filterQuantified(docs, path.String(), path.Suffix(), branches)
 }
 
 func containsPositionalArray(candidates *types.Array, positional []any) bool {
 	for i := 0; i < candidates.Len(); i++ {
 		value := must.NotFail(candidates.Get(i))
-		if _, ok := value.(*types.Array); !ok {
-			continue
+		if matchesPositionalArray(value, positional) {
+			return true
 		}
-		for _, array := range positional {
-			if types.CompareForAggregation(array, value) == types.Equal {
-				return true
-			}
+	}
+	return false
+}
+
+func matchesPositionalArray(value any, positional []any) bool {
+	if _, ok := value.(*types.Array); !ok {
+		return false
+	}
+	for _, array := range positional {
+		if types.CompareForAggregation(array, value) == types.Equal {
+			return true
 		}
 	}
 	return false
@@ -158,19 +173,21 @@ func usesDottedTraversal(operator string, operand any) bool {
 				return true
 			}
 		}
-	case "$eq", "$ne", "$gte", "$lte":
+	case "$eq", "$ne":
+		switch operand.(type) {
+		case *types.Document:
+			return false
+		case types.Regex:
+			return operator == "$eq"
+		default:
+			return true
+		}
+	case "$gte", "$lte":
 		_, null := operand.(types.NullType)
 		return null
 	case "$in", "$nin":
-		array, ok := operand.(*types.Array)
-		if !ok {
-			return false
-		}
-		for i := 0; i < array.Len(); i++ {
-			if _, null := must.NotFail(array.Get(i)).(types.NullType); null {
-				return true
-			}
-		}
+		_, ok := operand.(*types.Array)
+		return ok
 	}
 	return false
 }

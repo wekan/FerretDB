@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Use canonical array positions and literal numeric field names for dotted
+  scalar and array equality and membership predicates. Compare arrays selected
+  by a terminal position as whole values.
+
 - Evaluate dotted `$exists` across array branches and explicit positions.
   Treat noncanonical numeric components as literal field names.
 
