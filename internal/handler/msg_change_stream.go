@@ -423,6 +423,42 @@ func changeMetadataScalar(value any) bool {
 func (h *Handler) openChangeStream(connCtx, readCtx context.Context, db, name, username string,
 	database backends.Database, collection backends.Collection, opts changeStreamOptions, batchSize int64, cursorSession *session.CursorSession,
 ) (*wire.OpMsg, error) {
+	stream, err := prepareChangeStream(readCtx, db, name, database, collection, opts)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithCancel(connCtx)
+	stream.ctx = ctx
+	batch, err := stream.readBatch(readCtx, batchSize, 0)
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	if batch.exhausted {
+		cancel()
+		return changeStreamReply(0, db+"."+name, "firstBatch", batch)
+	}
+	empty := iterator.Values(iterator.ForSlice([]*types.Document(nil)))
+	c := h.cursors.NewCursor(ctx, iterator.WithClose(empty, func() { empty.Close(); cancel() }), &cursor.NewParams{
+		AuthDB:  cursorAuthDB(ctx),
+		Origin:  "aggregate",
+		Cancel:  retainOperation(ctx),
+		Session: cursorSession,
+		DB:      db, Collection: name, Username: username, Type: cursor.Normal, Data: stream,
+	})
+	response, err := changeStreamReply(c.ID, db+"."+name, "firstBatch", batch)
+	if err != nil {
+		c.Close()
+	}
+	if err == nil {
+		c.RecordBatch(batch.documents.Len())
+	}
+
+	return response, err
+}
+
+// prepareChangeStream resolves the journal and starting position without registering a cursor.
+func prepareChangeStream(readCtx context.Context, db, name string, database backends.Database, collection backends.Collection, opts changeStreamOptions) (*changeStreamCursor, error) {
 	var journal backends.ChangeJournal
 	var archive backends.ChangeJournalArchive
 	var err error
@@ -532,37 +568,10 @@ func (h *Handler) openChangeStream(connCtx, readCtx context.Context, db, name, u
 		}
 	}
 
-	ctx, cancel := context.WithCancel(connCtx)
-	stream := &changeStreamCursor{
-		ctx: ctx, journal: journal, collection: collection, database: database, options: opts, position: position, fragment: fragment,
+	return &changeStreamCursor{
+		ctx: readCtx, journal: journal, collection: collection, database: database, options: opts, position: position, fragment: fragment,
 		namespace: must.NotFail(types.NewDocument("db", db, "coll", name)),
-	}
-	batch, err := stream.readBatch(readCtx, batchSize, 0)
-	if err != nil {
-		cancel()
-		return nil, err
-	}
-	if batch.exhausted {
-		cancel()
-		return changeStreamReply(0, db+"."+name, "firstBatch", batch)
-	}
-	empty := iterator.Values(iterator.ForSlice([]*types.Document(nil)))
-	c := h.cursors.NewCursor(ctx, iterator.WithClose(empty, func() { empty.Close(); cancel() }), &cursor.NewParams{
-		AuthDB:  cursorAuthDB(ctx),
-		Origin:  "aggregate",
-		Cancel:  retainOperation(ctx),
-		Session: cursorSession,
-		DB:      db, Collection: name, Username: username, Type: cursor.Normal, Data: stream,
-	})
-	response, err := changeStreamReply(c.ID, db+"."+name, "firstBatch", batch)
-	if err != nil {
-		c.Close()
-	}
-	if err == nil {
-		c.RecordBatch(batch.documents.Len())
-	}
-
-	return response, err
+	}, nil
 }
 
 func parseChangeToken(token *types.Document) (string, int64, *types.Timestamp, int, error) {
