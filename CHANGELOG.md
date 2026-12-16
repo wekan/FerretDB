@@ -7,6 +7,7 @@
 - Preserve BSON MinKey and MaxKey through the wire codec and document
   storage. Support BSON sort ordering, query and aggregation `$type`, and
   Extended JSON wrappers for both values. Verified on SQLite, Turso, and DuckDB.
+  SQLite also honors MinKey and MaxKey in explicit B-tree query bounds.
 
 - Support `$near` and `$nearSphere` in `find`, with distance bounds,
   index eligibility checks, and execution-statistics explain. A single-clause

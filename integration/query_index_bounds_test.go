@@ -441,6 +441,29 @@ func TestFindIndexBoundsUndefined(t *testing.T) {
 	require.ElementsMatch(t, []int{1, 2}, []int{rows[0].ID, rows[1].ID})
 }
 
+func TestFindIndexBoundsMinMaxKey(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsMySQL(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("explicit B-tree bounds require SQLite, MySQL, PostgreSQL, or MongoDB")
+	}
+	ctx, coll := setup.Setup(t)
+	low, high := primitive.MinKey{}, primitive.MaxKey{}
+	_, err := coll.InsertMany(ctx, []any{
+		bson.D{{"_id", "high"}, {"a", high}},
+		bson.D{{"_id", "number"}, {"a", 7}},
+		bson.D{{"_id", "low"}, {"a", low}},
+	})
+	require.NoError(t, err)
+	index, err := coll.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"a", 1}}})
+	require.NoError(t, err)
+	cursor, err := coll.Find(ctx, bson.D{}, options.Find().SetHint(index).
+		SetMin(bson.D{{"a", low}}).SetMax(bson.D{{"a", high}}).SetProjection(bson.D{{"_id", 1}}))
+	require.NoError(t, err)
+	var rows []bson.M
+	require.NoError(t, cursor.All(ctx, &rows))
+	require.Equal(t, []bson.M{{"_id": "low"}, {"_id": "number"}}, rows)
+}
+
 func TestSparseUniqueIndexUndefined(t *testing.T) {
 	t.Parallel()
 	if !setup.IsSQLite(t) && !setup.IsMySQL(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {

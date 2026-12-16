@@ -36,9 +36,9 @@ newest push, and the platforms each test image publishes from its registry.
   `$accumulator` function bodies. The current wire decoder rejects BSON
   type 0x0d before command handling. Verify JavaScript BSON value
   conversion against MongoDB.
-  Verify aggregation string conversions and indexed query bounds for MinKey
-  and MaxKey. Verify their storage behavior on PostgreSQL, MySQL, and remote
-  SQL backends.
+  Verify aggregation string conversions for MinKey and MaxKey. Verify their
+  storage and explicit index bounds on PostgreSQL and MySQL, and storage
+  on remote SQL backends.
   Array search, range, set operations, object/array conversions, and minimum and maximum
   folds follow the verified cases. Set expressions compare whole array elements.
   `$indexOfArray` also validates constant array operands with document-dependent
