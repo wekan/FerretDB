@@ -147,6 +147,11 @@ Reference a variable as `$$name` in the pipeline or inside a selector's
 Use `$sampleRate` in a query filter or aggregation `$match` stage to select
 each eligible document with a numeric probability between 0 and 1, inclusive.
 
+### Membership operands
+
+`$in` and `$nin` take arrays. FerretDB validates every BSON regex in
+the array before scanning documents, including on an empty collection.
+
 ### Element matching on dotted paths
 
 In query filters, `$elemMatch` on a path such as `items.0` can match

@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Validate array operands and BSON regular expressions in `$in` and `$nin`
+  before scanning documents, even when an earlier list member matches.
+
 - Reject non-array `$all` operands and malformed regular expressions in
   `$all` lists before scanning documents.
 

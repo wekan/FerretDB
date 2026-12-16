@@ -129,11 +129,8 @@ func validateMatchPredicate(name string, operand any) error {
 	case "$in", "$nin", "$all":
 		values, ok := operand.(*types.Array)
 		if !ok {
-			if name == "$all" {
-				return handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue,
-					"$all needs an array", "$all")
-			}
-			return nil
+			return handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue,
+				name+" needs an array", name)
 		}
 		var elementMode bool
 		if name == "$all" {
@@ -153,7 +150,7 @@ func validateMatchPredicate(name string, operand any) error {
 					return err
 				}
 			}
-			if regex, ok := value.(types.Regex); name == "$all" && ok {
+			if regex, ok := value.(types.Regex); ok {
 				if _, err := filterFieldRegex(nil, regex); err != nil {
 					return err
 				}
