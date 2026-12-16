@@ -606,3 +606,35 @@ func TestAggregateWriteRejectsInternalDestinations(t *testing.T) {
 		}
 	}
 }
+
+func TestAggregateMergeMatchedPipelineStageRestrictions(t *testing.T) {
+	t.Parallel()
+	ctx, source := setup.Setup(t)
+	target := source.Database().Collection("pipeline_restrictions")
+	_, err := source.InsertOne(ctx, bson.D{{"_id", 1}})
+	require.NoError(t, err)
+	_, err = target.InsertOne(ctx, bson.D{{"_id", 1}})
+	require.NoError(t, err)
+
+	for _, stage := range []bson.D{
+		{{"$match", bson.D{}}},
+		{{"$lookup", bson.D{{"from", target.Name()}, {"localField", "_id"}, {"foreignField", "_id"}, {"as", "joined"}}}},
+	} {
+		write := bson.D{{"$merge", bson.D{{"into", target.Name()}, {"whenMatched", bson.A{stage}}}}}
+		aggregate := bson.D{
+			{"aggregate", source.Name()}, {"pipeline", bson.A{write}}, {"cursor", bson.D{}},
+		}
+		require.NoError(t, source.Database().RunCommand(ctx, bson.D{
+			{"explain", aggregate}, {"verbosity", "queryPlanner"},
+		}).Err())
+
+		_, err := source.Aggregate(ctx, mongo.Pipeline{write})
+		var cmdErr mongo.CommandError
+		require.ErrorAs(t, err, &cmdErr)
+		require.EqualValues(t, 72, cmdErr.Code)
+
+		cursor, err := source.Aggregate(ctx, mongo.Pipeline{{{"$match", bson.D{{"_id", 0}}}}, write})
+		require.NoError(t, err)
+		require.NoError(t, cursor.Close(ctx))
+	}
+}

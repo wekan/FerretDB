@@ -65,13 +65,6 @@ func (h *Handler) prepareAggregateMerge(ctx context.Context, dbName string, targ
 				m.matched = mode
 			case *types.Array:
 				m.matched, m.pipeline = "pipeline", mode
-				for _, raw := range must.NotFail(iterator.ConsumeValues(mode.Iterator())) {
-					switch name := raw.(*types.Document).Command(); name {
-					case "$addFields", "$set", "$project", "$unset", "$replaceRoot", "$replaceWith":
-					default:
-						return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, name+" is not allowed in a $merge update pipeline")
-					}
-				}
 			}
 		}
 		if mode, err := spec.Get("whenNotMatched"); err == nil {

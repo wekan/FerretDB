@@ -548,7 +548,10 @@ the incoming document as `$$new` or use explicit source variables from
 custom bindings. The source pipeline, `let` bindings, and matched pipeline share
 one `$$NOW` value for the command. An error evaluating a source binding
 leaves the pending batch unwritten. Unmatched modes include `insert`, `discard`, and `fail`.
-Use valid combinations of these modes.
+Use valid combinations of these modes. The matched update pipeline
+supports `$addFields`, `$set`, `$project`, `$unset`, `$replaceRoot`, and
+`$replaceWith`. FerretDB checks these restrictions when it attempts a
+write. An empty input does not run the update pipeline.
 
 FerretDB reads the input before writing. It buffers inputs on disk by
 default and uses up to 100 MiB of BSON input when disk use is disabled.

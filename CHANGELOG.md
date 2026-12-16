@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Validate `$merge` update-stage restrictions when a write is attempted.
+  Empty input can complete without executing the matched pipeline.
+
 - Supply implicit `$$new` to insert-mode `$merge` update pipelines with
   custom source bindings. Reject `$merge` and `$out` destinations in
   the internal databases `admin`, `config`, and `local`.
