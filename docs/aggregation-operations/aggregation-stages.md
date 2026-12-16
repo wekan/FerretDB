@@ -359,7 +359,8 @@ db.places.find({
 ```
 
 You can also pass the GeoJSON Point directly. In this form, put the distance
-bounds alongside `$near`.
+bounds after `$near`. In a legacy coordinate array, an explicit
+`$maxDistance` after `$near` overrides the third value.
 
 ```javascript
 db.places.find({

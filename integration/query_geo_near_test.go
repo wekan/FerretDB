@@ -131,5 +131,17 @@ func TestFindGeoNear(t *testing.T) {
 		rows = nil
 		require.NoError(t, count.All(ctx, &rows))
 		require.Len(t, rows, 2)
+		explicit := bson.D{{"point", bson.D{{"$near", bson.A{0, 0, 2}}, {"$maxDistance", 4}}}}
+		cursor, err = collection.Find(ctx, explicit)
+		require.NoError(t, err)
+		rows = nil
+		require.NoError(t, cursor.All(ctx, &rows))
+		require.Len(t, rows, 3)
+
+		reversed := bson.D{{"point", bson.D{{"$maxDistance", 4}, {"$near", bson.A{0, 0, 2}}}}}
+		_, err = collection.Find(ctx, reversed)
+		var commandErr mongo.CommandError
+		require.ErrorAs(t, err, &commandErr)
+		require.EqualValues(t, 2, commandErr.Code)
 	})
 }

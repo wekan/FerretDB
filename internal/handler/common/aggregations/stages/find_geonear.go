@@ -145,6 +145,14 @@ func extractGeoNearPredicate(filter *types.Document, topLevel bool, near **geoNe
 }
 
 func parseFindGeoNear(field, op string, spec *types.Document) (*geoNear, error) {
+	for _, key := range spec.Keys() {
+		if key == op {
+			break
+		}
+		if key == "$minDistance" || key == "$maxDistance" {
+			return nil, geoNearError("unknown operator: " + key)
+		}
+	}
 	origin, _ := spec.Get(op)
 	bounds := spec
 	if geometry, ok := origin.(*types.Document); ok && geometry.Has("$geometry") {

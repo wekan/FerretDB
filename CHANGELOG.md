@@ -10,7 +10,8 @@
   accept an inline maximum distance as their third value. The legacy
   `$geoNear` query alias also works in `find`. A proximity query on a
   missing collection returns an empty cursor. A proximity operator with
-  `$geometry` requires a GeoJSON Point.
+  `$geometry` requires a GeoJSON Point. Distance bounds outside `$geometry`
+  follow the proximity operator in BSON field order.
 
 - Validate the shape and spherical coordinate range of a `$geoNear`
   origin after implicit field selection and before checking index
