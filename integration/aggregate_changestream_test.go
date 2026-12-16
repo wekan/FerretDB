@@ -2312,6 +2312,32 @@ func TestAggregateChangeStreamRequiredImagesWithFilter(t *testing.T) {
 	_, err := items.InsertOne(ctx, bson.M{"_id": "ignored", "v": 0})
 	require.NoError(t, err)
 
+	check := func(name string, filter bson.D, skip bool, prefix mongo.Pipeline, expanded bool) {
+		t.Run(name, func(t *testing.T) {
+			pipeline := append(prefix, bson.D{{"$match", filter}})
+			stream, err := items.Watch(ctx, pipeline, options.ChangeStream().
+				SetShowExpandedEvents(expanded).SetMaxAwaitTime(60*time.Millisecond).SetFullDocument(options.Required).SetFullDocumentBeforeChange(options.Required))
+			require.NoError(t, err)
+			defer stream.Close(ctx)
+			_, err = items.UpdateOne(ctx, bson.M{"_id": "ignored"}, bson.M{"$inc": bson.M{"v": 1}})
+			require.NoError(t, err)
+			for range 6 {
+				require.False(t, stream.TryNext(ctx))
+				if stream.Err() != nil {
+					break
+				}
+			}
+			if skip {
+				require.NoError(t, stream.Err())
+				require.NotZero(t, stream.ID())
+				return
+			}
+			var commandErr mongo.CommandError
+			require.ErrorAs(t, stream.Err(), &commandErr)
+			require.EqualValues(t, 47, commandErr.Code)
+		})
+	}
+
 	for _, tc := range []struct {
 		name   string
 		filter bson.D
@@ -2400,30 +2426,11 @@ func TestAggregateChangeStreamRequiredImagesWithFilter(t *testing.T) {
 		{"image alias", bson.D{{"snapshot.v", 1}}, false, mongo.Pipeline{{{"$project", bson.D{{"snapshot", "$fullDocument"}}}}}},
 		{"mixed disjunction", bson.D{{"$or", bson.A{bson.D{{"documentKey._id", "visible"}}, bson.D{{"fullDocument.v", 1}}}}}, false, nil},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			pipeline := append(tc.prefix, bson.D{{"$match", tc.filter}})
-			stream, err := items.Watch(ctx, pipeline, options.ChangeStream().
-				SetMaxAwaitTime(60*time.Millisecond).SetFullDocument(options.Required).SetFullDocumentBeforeChange(options.Required))
-			require.NoError(t, err)
-			defer stream.Close(ctx)
-			_, err = items.UpdateOne(ctx, bson.M{"_id": "ignored"}, bson.M{"$inc": bson.M{"v": 1}})
-			require.NoError(t, err)
-			for range 6 {
-				require.False(t, stream.TryNext(ctx))
-				if stream.Err() != nil {
-					break
-				}
-			}
-			if tc.skip {
-				require.NoError(t, stream.Err())
-				require.NotZero(t, stream.ID())
-				return
-			}
-			var commandErr mongo.CommandError
-			require.ErrorAs(t, stream.Err(), &commandErr)
-			require.EqualValues(t, 47, commandErr.Code)
-		})
+		check(tc.name, tc.filter, tc.skip, tc.prefix, false)
 	}
+
+	check("expanded stream UUID mismatch", bson.D{{"collectionUUID", primitive.Binary{Subtype: 4, Data: make([]byte, 16)}}}, true, nil, true)
+	check("expanded stream UUID present", bson.D{{"collectionUUID", bson.D{{"$exists", true}}}}, false, nil, true)
 }
 
 func TestAggregateChangeStreamUUIDLookupOption(t *testing.T) {

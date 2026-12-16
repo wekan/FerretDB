@@ -472,7 +472,8 @@ Writes made without enabling the setting have no images for `whenAvailable` and 
 `$match` can exclude an event before that check when predicates on
 `_id` or `_id._data` (the resume token), `operationType`, `ns`, `ns.db`,
 `ns.coll`, `documentKey`, `documentKey._id`, `clusterTime`, `wallTime`,
-`collectionUUID`, or `updateDescription` already reject the event. This also applies
+`collectionUUID`, or `updateDescription` already reject the event. For document changes,
+`collectionUUID` is available with `showExpandedEvents: true`. This also applies
 through `$project`, `$set`, `$addFields`, and `$unset` when those stages
 preserve the matched field or copy it to a direct alias.
 This includes direct metadata comparisons, membership, and negation in
