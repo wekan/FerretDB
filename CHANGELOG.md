@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Report `$geoNear` origins outside the selected `2d` index bounds during
+  execution with MongoDB error 16433.
+
 - Validate `$geoNear` coordinates against the index selected after hinting,
   and require spherical mode for legacy coordinates on a `2dsphere` index.
 

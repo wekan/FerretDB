@@ -448,9 +448,6 @@ func (g *geoNear) validateGeoIndex() error {
 		return handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrNoQueryExecutionPlans,
 			"$geoNear requires spherical: true to use a 2dsphere index with legacy coordinates", "$geoNear (stage)")
 	}
-	if g.planar && !g.planeOptions.Contains(g.near.x, g.near.y) {
-		return geoNearError("The query point is outside the 2d index bounds")
-	}
 	if (!g.planar || g.spherical) && !g.near.isLongitudeLatitude() {
 		return geoNearError("Longitude and latitude must be within [-180, 180] and [-90, 90]")
 	}
@@ -466,6 +463,10 @@ type geoNearResult struct {
 func (g *geoNear) Process(ctx context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser) (types.DocumentsIterator, error) {
 	if g.location.Len() == 0 {
 		return nil, geoNearError("$geoNear index metadata is unavailable")
+	}
+	if g.planar && !g.planeOptions.Contains(g.near.x, g.near.y) {
+		return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrorCode(16433),
+			"The query point is outside the 2d index bounds", "$geoNear (stage)")
 	}
 	var results []geoNearResult
 	for {

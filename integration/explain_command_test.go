@@ -2744,3 +2744,43 @@ func TestExplainGeoNearMixedIndexBounds(t *testing.T) {
 		})
 	}
 }
+
+func TestExplainGeoNearPlanarBounds(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.D{{"location", bson.A{0, 0}}})
+	require.NoError(t, err)
+	_, err = collection.Indexes().CreateOne(ctx, mongo.IndexModel{
+		Keys: bson.D{{"location", "2d"}}, Options: options.Index().SetMin(-10).SetMax(10),
+	})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name string
+		x    int
+		code int32
+	}{
+		{"BelowMinimum", -11, 16433},
+		{"AtMinimum", -10, 0},
+		{"AtMaximum", 10, 0},
+		{"AboveMaximum", 11, 16433},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := bson.D{{"near", bson.A{tc.x, 0}}, {"distanceField", "distance"}}
+			command := bson.D{{"aggregate", collection.Name()}, {"pipeline", bson.A{bson.D{{"$geoNear", spec}}}}, {"cursor", bson.D{}}}
+			for _, mode := range []string{"aggregate", "queryPlanner", "executionStats", "allPlansExecution"} {
+				request := command
+				if mode != "aggregate" {
+					request = bson.D{{"explain", command}, {"verbosity", mode}}
+				}
+				err := collection.Database().RunCommand(ctx, request).Err()
+				if tc.code == 0 || mode == "queryPlanner" {
+					require.NoError(t, err, "%s", mode)
+					continue
+				}
+				var cmdErr mongo.CommandError
+				require.ErrorAs(t, err, &cmdErr, "%s", mode)
+				require.Equal(t, tc.code, cmdErr.Code, "%s", mode)
+			}
+		})
+	}
+}

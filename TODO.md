@@ -96,8 +96,7 @@ newest push, and the platforms each test image publishes from its registry.
   argument validation to other specialized stages. Verify remaining
   `$lookup` namespace forms and remaining nested stage restrictions. Verify
   `$geoNear` planner validation in specialized pipeline branches and additional
-  index-selection cases involving partial indexes. Verify planner versus
-  execution error timing for origins outside the selected 2d index bounds.
+  index-selection cases involving partial indexes.
   Verify planner output and add storage-level scan counters for dry-run
   writes across backends. Verify collation defaults against later MongoDB
   releases.
