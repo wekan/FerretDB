@@ -31,9 +31,18 @@ type getField struct {
 
 // newGetField accepts a shorthand expression or a document with field and input options.
 func newGetField(args ...any) (Operator, error) {
-	spec, ok := args[0].(*types.Document)
+	return parseGetField(args[0], nil)
+}
+
+func parseGetField(arg any, validate func(any) error) (Operator, error) {
+	spec, ok := arg.(*types.Document)
 	if !ok || (spec.Len() > 0 && strings.HasPrefix(spec.Command(), "$")) {
-		return &getField{field: args[0], input: "$$CURRENT"}, nil
+		if validate != nil {
+			if err := validate(arg); err != nil {
+				return nil, err
+			}
+		}
+		return &getField{field: arg, input: "$$CURRENT"}, nil
 	}
 
 	op := new(getField)
@@ -47,6 +56,11 @@ func newGetField(args ...any) (Operator, error) {
 		default:
 			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrGetFieldUnknownOption,
 				fmt.Sprintf("$getField found an unknown argument: %s", key))
+		}
+		if validate != nil {
+			if err := validate(value); err != nil {
+				return nil, err
+			}
 		}
 	}
 	if op.field == nil {
@@ -101,16 +115,16 @@ type setField struct {
 
 // newSetField returns the $setField operator.
 func newSetField(args ...any) (Operator, error) {
-	return parseSetField("$setField", args[0])
+	return parseSetField("$setField", args[0], nil)
 }
 
 // newUnsetField returns the $unsetField operator.
 func newUnsetField(args ...any) (Operator, error) {
-	return parseSetField("$unsetField", args[0])
+	return parseSetField("$unsetField", args[0], nil)
 }
 
 // parseSetField validates the options and extracts the constant key.
-func parseSetField(name string, arg any) (Operator, error) {
+func parseSetField(name string, arg any, validate func(any) error) (Operator, error) {
 	spec, ok := arg.(*types.Document)
 	if !ok {
 		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrSetFieldSpecType,
@@ -131,6 +145,11 @@ func parseSetField(name string, arg any) (Operator, error) {
 		default:
 			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrSetFieldUnknownOption,
 				fmt.Sprintf("%s found an unknown argument: %s", name, key))
+		}
+		if validate != nil {
+			if err := validate(operand); err != nil {
+				return nil, err
+			}
 		}
 	}
 	if field == nil {
@@ -167,6 +186,9 @@ func parseSetField(name string, arg any) (Operator, error) {
 	if !ok {
 		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrSetFieldNameType,
 			fmt.Sprintf("%s requires 'field' to evaluate to type String", name))
+	}
+	if strings.IndexByte(key, 0) >= 0 {
+		return nil, handlererrors.NewCommandErrorMsg(9534700, name+" field name cannot contain an embedded null byte")
 	}
 	return &setField{field: key, input: input, value: value}, nil
 }

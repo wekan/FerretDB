@@ -494,7 +494,7 @@ func validateUnfoldedExpression(expr any) error {
 			}
 			// These operators validate their operands during construction.
 			switch value.Command() {
-			case "$convert", "$cond", "$switch", "$literal", "$const", "$sortArray", "$zip", "$replaceOne", "$replaceAll":
+			case "$getField", "$setField", "$unsetField", "$convert", "$cond", "$switch", "$literal", "$const", "$sortArray", "$zip", "$replaceOne", "$replaceAll":
 				return nil
 			}
 		}

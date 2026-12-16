@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Reject embedded NUL bytes in `$setField` and `$unsetField` names with
+  error 9534700. Validate nested expressions in option order for both
+  operators and `$getField`, even when no documents match.
+
 - Validate `$switch` options and branch expressions in BSON order. Report
   MongoDB error codes for invalid specifications and unmatched branches,
   including when the input document is exactly `{key: "value"}`.

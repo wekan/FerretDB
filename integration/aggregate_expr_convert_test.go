@@ -306,6 +306,9 @@ func TestAggregateGetField(t *testing.T) {
 		want bson.D
 		code int32
 	}{
+		{name: "GetBeforeUnknown", expr: bson.D{{"$getField", bson.D{{"field", bson.D{{"$bad", 1}}}, {"other", 1}}}}, code: 168},
+		{name: "UnknownBeforeSyntax", expr: bson.D{{"$getField", bson.D{{"other", 1}, {"field", bson.D{{"$bad", 1}}}}}}, code: 3041701},
+		{name: "EmbeddedNull", expr: get("null\x00tail", "$obj"), want: bson.D{}},
 		{name: "Computed", expr: get("$key", bson.D{{"$literal", bson.D{{"a.b", "dotted"}}}}), want: bson.D{{"r", "dotted"}}},
 		{name: "Dollar", expr: get(bson.D{{"$literal", "$price"}}, bson.D{{"$literal", bson.D{{"$price", "dollar"}}}}), want: bson.D{{"r", "dollar"}}},
 		{name: "MissingKey", expr: get("absent", "$obj"), want: bson.D{}},
@@ -358,6 +361,12 @@ func TestAggregateSetField(t *testing.T) {
 		want any
 		code int32
 	}{
+		{name: "EmbeddedNull", expr: set("a\x00b", "$obj", 1), code: 9534700},
+		{name: "LiteralNullByte", expr: set(bson.D{{"$literal", "\x00"}}, "$obj", 1), code: 9534700},
+		{name: "UnsetNullByte", expr: bson.D{{"$unsetField", bson.D{{"field", "a\x00b"}, {"input", "$obj"}}}}, code: 9534700},
+		{name: "InvalidFieldSyntax", expr: set(bson.D{{"$bad", 1}}, "$obj", 1), code: 168},
+		{name: "InputBeforeUnknown", expr: bson.D{{"$unsetField", bson.D{{"input", bson.D{{"$bad", 1}}}, {"other", 1}}}}, code: 168},
+		{name: "ValueBeforeMissing", expr: bson.D{{"$setField", bson.D{{"value", bson.D{{"$bad", 1}}}}}}, code: 168},
 		{name: "Remove", expr: set("a", "$obj", "$$REMOVE"), want: bson.D{{"b", int32(2)}}},
 		{name: "MissingValue", expr: set("a", "$obj", "$absent"), want: bson.D{{"b", int32(2)}}},
 		{name: "ExplicitNull", expr: set("a", "$obj", nil), want: bson.D{{"a", nil}, {"b", int32(2)}}},

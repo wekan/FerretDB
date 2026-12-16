@@ -287,6 +287,16 @@ missing result, and `$type` reports it as `"missing"`.
 with a dollar sign. A null or missing input returns null. A missing value or
 `$$REMOVE` removes the key, while an explicit null value stores BSON null.
 
+BSON keys cannot contain a NUL byte. For example, looking up
+`"a\u0000b"` with `$getField` returns a missing result, even if the
+object contains a key named `a`. Both `$setField` and `$unsetField`
+reject that name with error 9534700, including inside `$literal`.
+
+All three operators check nested expression syntax in the order the
+options appear, even on empty input. Evaluation waits for a document.
+For example, a null `$setField` input skips evaluation of `value`, but
+an unknown operator in `value` still fails during parsing.
+
 ```js
 db.samples.aggregate([
   { $project: {
