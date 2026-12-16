@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Honor named and key-pattern `find` hints for visible SQLite B-tree indexes
+  and report the selected index in `explain`.
+
 - Support `$natural` sort and hints on SQLite document collections and
   capped collections with record order, for `find` and `explain`.
 

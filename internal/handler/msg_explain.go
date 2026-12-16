@@ -235,7 +235,7 @@ func (h *Handler) explainCommand(connCtx context.Context, command string, params
 		if findQuery, err = h.makeFindQueryParams(connCtx, find, &cInfo); err != nil {
 			return nil, err
 		}
-		qp.Filter, qp.Sort, qp.Limit = findQuery.Filter, findQuery.Sort, findQuery.Limit
+		qp.Filter, qp.Sort, qp.Limit, qp.IndexHint = findQuery.Filter, findQuery.Sort, findQuery.Limit, findQuery.IndexHint
 	} else {
 		switch {
 		case h.DisablePushdown || writeCommand:
@@ -271,7 +271,7 @@ func (h *Handler) explainCommand(connCtx context.Context, command string, params
 
 	res, err := coll.Explain(connCtx, qp)
 	if err != nil {
-		return nil, lazyerrors.Error(err)
+		return nil, lazyerrors.Error(findIndexHintError(err))
 	}
 
 	reply := must.NotFail(types.NewDocument(
@@ -771,7 +771,7 @@ func (h *Handler) explainFindExecution(ctx context.Context, coll backends.Collec
 	qp.PlanStats = &reads.plan
 	res, err := coll.Query(ctx, qp)
 	if err != nil {
-		return nil, handleMaxTimeMSError(err, find.MaxTimeMS, "find")
+		return nil, handleMaxTimeMSError(findIndexHintError(err), find.MaxTimeMS, "find")
 	}
 	closer := iterator.NewMultiCloser()
 	defer closer.Close()

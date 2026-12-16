@@ -132,7 +132,7 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 	queryRes, err := coll.Query(ctx, qp)
 	if err != nil {
 		closer.Close()
-		return nil, handleMaxTimeMSError(err, params.MaxTimeMS, "find")
+		return nil, handleMaxTimeMSError(findIndexHintError(err), params.MaxTimeMS, "find")
 	}
 
 	iter, err := h.makeFindIter(ctx, queryRes.Iter, closer, params, queryRes.Ordered)
@@ -428,6 +428,20 @@ func (h *Handler) makeFindQueryParams(ctx context.Context, params *common.FindPa
 		Operation: "find",
 	}
 
+	if params.NaturalDirection == 0 {
+		switch hint := params.Hint.(type) {
+		case nil:
+		case string:
+			qp.IndexHint = hint
+		case *types.Document:
+			if hint.Len() != 0 {
+				qp.IndexHint = hint
+			}
+		default:
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "hint must be an index name or a key pattern")
+		}
+	}
+
 	// Filters and computed projections can read fields their keys do not name.
 	projection, inclusion, projectionErr := common.ValidateProjection(params.Projection)
 	if projectionErr == nil && inclusion && !common.ProjectionNeedsWholeDocument(projection) && !filterNeedsWholeDocument(params.Filter) {
@@ -608,6 +622,20 @@ func (h *Handler) makeFindIter(ctx context.Context, iter types.DocumentsIterator
 	}
 
 	return iterator.WithClose(iter, closer.Close), nil
+}
+
+// findIndexHintError maps storage index selection failures to command errors.
+func findIndexHintError(err error) error {
+	switch {
+	case errors.Is(err, backends.ErrIndexHintNotFound):
+		return handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, err.Error())
+	case errors.Is(err, backends.ErrIndexHintAmbiguous):
+		return handlererrors.NewCommandErrorMsg(handlererrors.ErrIndexNotFound, err.Error())
+	case errors.Is(err, backends.ErrIndexHintUnsupported):
+		return handlererrors.NewCommandErrorMsg(handlererrors.ErrNotImplemented, err.Error())
+	default:
+		return err
+	}
 }
 
 // handleMaxTimeMSError returns the MaxTimeMSExpired error if provided error is a result of context cancellation.

@@ -78,12 +78,17 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 
 	distinctPushdown := params.DistinctField != "" && len(params.DecodeFields) != 0 &&
 		!params.OnlyRecordIDs && !meta.HasRecordIDs()
-	index := ""
-	if numericIndex, field := preferredNumericRangeIndex(meta.TableName, meta.Settings.Indexes, params.Filter); field != "" {
-		q := fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %q ON %q (%s)`, numericIndex, meta.TableName,
-			fmt.Sprintf(`%s->>%s`, metadata.DefaultColumn, quoteJSONLabel(field)))
-		if _, err := db.ExecContext(ctx, q); err == nil {
-			index = numericIndex
+	index, err := resolveIndexHint(meta, params.IndexHint)
+	if err != nil {
+		return nil, err
+	}
+	if index == "" {
+		if numericIndex, field := preferredNumericRangeIndex(meta.TableName, meta.Settings.Indexes, params.Filter); field != "" {
+			q := fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %q ON %q (%s)`, numericIndex, meta.TableName,
+				fmt.Sprintf(`%s->>%s`, metadata.DefaultColumn, quoteJSONLabel(field)))
+			if _, err := db.ExecContext(ctx, q); err == nil {
+				index = numericIndex
+			}
 		}
 	}
 	// An array membership filter: candidates by _id from the multikey side
@@ -209,6 +214,9 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 	rows, err := db.QueryContext(ctx, q, args...)
 	queryDuration := time.Since(queryStarted)
 	if err != nil {
+		if params.IndexHint != nil && strings.Contains(err.Error(), "no such index:") {
+			return nil, backends.ErrIndexHintNotFound
+		}
 		if params.MatchCollectionUUID != "" && strings.Contains(err.Error(), "no such table:") {
 			return &backends.QueryResult{Iter: newQueryIterator(ctx, nil, params.OnlyRecordIDs)}, nil
 		}
@@ -557,10 +565,16 @@ func (c *collection) Explain(ctx context.Context, params *backends.ExplainParams
 	var mkCond, mkIndex string
 	var mkArgs []any
 	var mkOK bool
-	if !meta.TimeSeries() {
+	index, err := resolveIndexHint(meta, params.IndexHint)
+	if err != nil {
+		return nil, err
+	}
+	if index == "" && !meta.TimeSeries() {
 		mkCond, mkArgs, mkIndex, mkOK = multikeyCandidates(meta, params.Filter)
 	}
-	if mkOK {
+	if index != "" {
+		selectClause += indexHint(index)
+	} else if mkOK {
 		selectClause += indexHint(mkIndex)
 	} else if index := preferredCompoundIndex(meta.TableName, meta.Settings.Indexes, params.Filter); index != "" {
 		selectClause += indexHint(index)
@@ -594,6 +608,9 @@ func (c *collection) Explain(ctx context.Context, params *backends.ExplainParams
 
 	rows, err := db.QueryContext(ctx, q, args...)
 	if err != nil {
+		if params.IndexHint != nil && strings.Contains(err.Error(), "no such index:") {
+			return nil, backends.ErrIndexHintNotFound
+		}
 		return nil, lazyerrors.Error(err)
 	}
 

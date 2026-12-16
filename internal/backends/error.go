@@ -27,6 +27,13 @@ import (
 // ErrTimeSeriesUnsupported indicates that a backend cannot create time-series collections.
 var ErrTimeSeriesUnsupported = errors.New("time-series collections are unsupported by this backend")
 
+// Errors returned when a requested index hint cannot be applied.
+var (
+	ErrIndexHintNotFound    = errors.New("hint does not match an available index")
+	ErrIndexHintAmbiguous   = errors.New("hint matches multiple indexes; use an index name")
+	ErrIndexHintUnsupported = errors.New("hint is unsupported for this index type or options")
+)
+
 // ErrorCode represent a backend error code.
 type ErrorCode int
 

@@ -44,7 +44,7 @@ replacement, comparable to FerretDB v2 (PostgreSQL).
 |                 | `filter`                   | ✅     |                                                           |
 |                 | `sort`                     | ✅     | `$natural: 1` and `$natural: -1` use storage order on SQLite document collections and supported capped collections. |
 |                 | `projection`               | ✅     | Fields, dot notation, and the `$`, `$slice`, `$elemMatch` and `$meta` operators |
-|                 | `hint`                     | ⚠️     | Supports `$natural` on collections with storage-order scans. Named and key-pattern hints are ignored. |
+|                 | `hint`                     | ⚠️     | Supports `$natural` on collections with storage-order scans. SQLite honors names and ordered key patterns for visible regular B-tree indexes with default collation. Other backends ignore named and key-pattern hints. |
 |                 | `skip`                     | ⚠️     |                                                           |
 |                 | `limit`                    | ✅     |                                                           |
 |                 | `batchSize`                | ✅     |                                                           |

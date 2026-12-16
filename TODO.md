@@ -47,8 +47,9 @@ newest push, and the platforms each test image publishes from its registry.
   `$$CLUSTER_TIME`, `$$SEARCH_META`, and `$$USER_ROLES`.
   Role expressions depend on a role catalog and authenticated role lookup.
 
-- **Find planning:** support named and key-pattern index hints, explicit index
-  bounds, and natural order on additional ordinary collection backends.
+- **Find planning:** SQLite honors names and ordered key patterns for ordinary
+  visible B-tree indexes. Extend hints to additional backends and index types,
+  implement explicit index bounds, and extend natural order to other backends.
 
 - **Explain parity:** add physical storage scan counters and candidate-plan
   statistics for `find`, `count`, and `distinct`. Execution modes report
