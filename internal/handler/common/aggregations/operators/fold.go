@@ -161,6 +161,15 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 			return result, err
 		})
 		return folded, false, err
+	case "$and", "$or":
+		op, err := NewOperator(value)
+		if err != nil {
+			return nil, false, err
+		}
+		if conjunction, ok := op.(*and); ok {
+			return foldLogicalOperands(name, conjunction.args)
+		}
+		return foldLogicalOperands(name, op.(*or).args)
 	case "$setEquals":
 		op, err := NewOperator(value)
 		if err != nil {
@@ -284,7 +293,7 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 		"$ceil", "$exp", "$sigmoid", "$floor", "$ln", "$log", "$log10", "$pow", "$round", "$sqrt", "$trunc",
 		"$acos", "$acosh", "$asin", "$asinh", "$atan", "$atan2", "$atanh",
 		"$cos", "$cosh", "$degreesToRadians", "$radiansToDegrees", "$sin", "$sinh", "$tan", "$tanh",
-		"$eq", "$ne", "$gt", "$gte", "$lt", "$lte", "$cmp", "$cond", "$ifNull",
+		"$eq", "$ne", "$gt", "$gte", "$lt", "$lte", "$cmp", "$cond", "$ifNull", "$not",
 		"$binarySize", "$bsonSize", "$subtype", "$isArray", "$isNumber", "$size", "$type",
 		"$bitNot",
 		"$allElementsTrue", "$anyElementTrue", "$arrayElemAt", "$concatArrays", "$in", "$indexOfArray",
@@ -307,6 +316,75 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 		}
 	}
 	return folded, false, nil
+}
+
+// foldLogicalOperands optimizes every child before removing neutral operands
+// or applying a decisive constant. Constant child errors remain visible, even
+// when a decisive constant makes document-dependent evaluation unnecessary.
+func foldLogicalOperands(name string, args []any) (any, bool, error) {
+	decisive := name == "$or"
+	resolved := !decisive
+	pending := types.MakeArray(len(args))
+	for _, arg := range args {
+		folded, constant, err := foldConstantValue(arg)
+		if err != nil {
+			return nil, false, err
+		}
+		if !constant {
+			pending.Append(folded)
+			continue
+		}
+		value, err := EvaluateExpressionPreservingMissing(folded, types.MakeDocument(0))
+		if err != nil {
+			return nil, false, err
+		}
+		if isTruthy(value) == decisive {
+			resolved = decisive
+		}
+	}
+	if pending.Len() == 0 || resolved == decisive {
+		for _, arg := range args {
+			if err := validateDiscardedExpression(arg); err != nil {
+				return nil, false, err
+			}
+		}
+		return constantReference(resolved), true, nil
+	}
+	// Retain the logical operator even for one remaining operand so the
+	// result is coerced to a boolean.
+	return must.NotFail(types.NewDocument(name, pending)), false, nil
+}
+
+// validateDiscardedExpression prevents folding from hiding syntax errors
+// before the stage that owns the expression parses it.
+func validateDiscardedExpression(expr any) error {
+	switch value := expr.(type) {
+	case *types.Document:
+		if IsOperator(value) {
+			if _, err := NewOperator(value); err != nil {
+				var opErr OperatorError
+				if errors.As(err, &opErr) && opErr.Code() == ErrNotImplemented {
+					return handlererrors.NewCommandErrorMsg(handlererrors.ErrNotImplemented, opErr.Error())
+				}
+				return processExprOperatorErrors(err, value.Command())
+			}
+			if value.Command() == "$literal" || value.Command() == "$const" {
+				return nil
+			}
+		}
+		for _, key := range value.Keys() {
+			if err := validateDiscardedExpression(must.NotFail(value.Get(key))); err != nil {
+				return err
+			}
+		}
+	case *types.Array:
+		for i := 0; i < value.Len(); i++ {
+			if err := validateDiscardedExpression(must.NotFail(value.Get(i))); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // foldSetEquals validates every constant operand and prepares the first

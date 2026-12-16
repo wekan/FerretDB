@@ -424,7 +424,7 @@ before any document matches.
 | `$add` (date)             | ✅     | Adds numeric millisecond offsets to one date. Fractional offsets round in evaluation order. Decimal128 offsets round ties to even. Duplicate dates or a date overflow raise an error. |
 | `$addToSet`               | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1468) |
 | `$allElementsTrue`        | ✅     | Supported |
-| `$and`                    | ✅     | Supported |
+| `$and`                    | ✅     | Constant false operands can determine the result after child expressions are optimized. Decimal128 zero is falsy. |
 | `$anyElementTrue`         | ✅     | Added in FerretDB v1 |
 | `$arrayElemAt`            | ✅     | Supported |
 | `$arrayToObject`          | ✅     | Supported |
@@ -523,9 +523,9 @@ before any document matches.
 | `$month`                  | ✅     | Supported |
 | `$multiply`               | ✅     | Multiplies numeric operands, promoting to Decimal128 when encountered. An empty operand list returns one. Integer overflow promotes the result to double. |
 | `$ne`                     | ✅     | Added in FerretDB v1 |
-| `$not`                    | ✅     | Supported |
+| `$not`                    | ✅     | Constant operands fold before reading documents. |
 | `$objectToArray`          | ✅     | Added in FerretDB v1 |
-| `$or`                     | ✅     | Added in FerretDB v1 |
+| `$or`                     | ✅     | Constant true operands can determine the result after child expressions are optimized. |
 | `$pow`                    | ✅     | Raises a numeric base to a numeric exponent. Zero cannot have a negative exponent. Integer powers keep an exact integer result where representable, with double results for overflow. Preserves Decimal128 results when either operand is decimal. Rounds intermediate Decimal128 results for general fractional powers. Last-digit parity for bases near one and some subnormal results remains open. |
 | `$push`                   | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1467) |
 | `$radiansToDegrees`       | ✅     | Supports Decimal128 inputs and returns Decimal128 for them. |

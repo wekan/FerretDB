@@ -21,6 +21,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
 
@@ -1270,4 +1271,80 @@ func TestQueryConstantProjectionErrors(t *testing.T) {
 			{"localYear", int32(2023)}, {"isoWeekYear", int64(2023)}, {"dynamicHour", int32(5)},
 		}, got)
 	})
+}
+
+func TestLogicalExpressionConstantFolding(t *testing.T) {
+	t.Parallel()
+	ctx, coll := setup.Setup(t)
+	decimalZero, err := primitive.ParseDecimal128("-0E-22")
+	require.NoError(t, err)
+	decimalNaN, err := primitive.ParseDecimal128("NaN")
+	require.NoError(t, err)
+	_, err = coll.InsertOne(ctx, bson.M{"_id": 1, "zero": 0, "text": "value", "decimalZero": decimalZero})
+	require.NoError(t, err)
+
+	perDocumentError := bson.M{"$divide": bson.A{1, "$zero"}}
+	constantError := bson.M{"$divide": bson.A{1, 0}}
+	for _, tc := range []struct {
+		name       string
+		expression any
+		id         int
+		want       bool
+		code       int32
+	}{
+		{"AndDominated", bson.M{"$and": bson.A{perDocumentError, nil}}, 1, false, 0},
+		{"OrDominated", bson.M{"$or": bson.A{perDocumentError, 1}}, 1, true, 0},
+		{"NestedAndDominated", bson.M{"$and": bson.A{perDocumentError, bson.M{"$and": bson.A{"$text", false}}}}, 1, false, 0},
+		{"AndFoldedMissingDominates", bson.M{"$and": bson.A{perDocumentError, bson.M{"$arrayElemAt": bson.A{bson.A{}, 0}}}}, 1, false, 0},
+		{"DecimalZeroDominates", bson.M{"$and": bson.A{perDocumentError, decimalZero}}, 1, false, 0},
+		{"DecimalNaNDominates", bson.M{"$or": bson.A{perDocumentError, decimalNaN}}, 1, true, 0},
+		{"DecimalZeroInDocument", bson.M{"$not": bson.A{"$decimalZero"}}, 1, true, 0},
+		{"AndCoercesRemainingOperand", bson.M{"$and": bson.A{"$text", 7}}, 1, true, 0},
+		{"OrCoercesRemainingOperand", bson.M{"$or": bson.A{"$missing", nil}}, 1, false, 0},
+		{"AndEmpty", bson.M{"$and": bson.A{}}, 1, true, 0},
+		{"OrEmpty", bson.M{"$or": bson.A{}}, 1, false, 0},
+		{"AndStillParsesDiscardedChildren", bson.M{"$and": bson.A{false, bson.M{"$nope": "$text"}}}, 2, false, 168},
+		{"OrStillParsesDiscardedChildren", bson.M{"$or": bson.A{true, bson.M{"$cond": bson.A{
+			true, "$text", bson.M{"$nope": 1},
+		}}}}, 2, false, 168},
+		{"AndStillOptimizesChildren", bson.M{"$and": bson.A{false, constantError}}, 2, false, 2},
+		{"OrStillOptimizesChildren", bson.M{"$or": bson.A{true, constantError}}, 2, false, 2},
+		{"NotConstantPropagates", bson.M{"$divide": bson.A{1, bson.M{"$cond": bson.A{
+			bson.M{"$not": bson.A{true}}, "$zero", 0,
+		}}}}, 2, false, 2},
+		{"AndConstantPropagates", bson.M{"$divide": bson.A{1, bson.M{"$cond": bson.A{
+			bson.M{"$and": bson.A{perDocumentError, false}}, 1, 0,
+		}}}}, 2, false, 2},
+		{"OrConstantPropagates", bson.M{"$divide": bson.A{1, bson.M{"$cond": bson.A{
+			bson.M{"$or": bson.A{perDocumentError, true}}, 0, 1,
+		}}}}, 2, false, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			projection := bson.M{"result": tc.expression, "_id": false}
+			for _, aggregate := range []bool{false, true} {
+				var docs []bson.M
+				var cursor *mongo.Cursor
+				var err error
+				if aggregate {
+					cursor, err = coll.Aggregate(ctx, bson.A{
+						bson.M{"$match": bson.M{"_id": tc.id}},
+						bson.M{"$project": projection},
+					})
+				} else {
+					cursor, err = coll.Find(ctx, bson.M{"_id": tc.id}, options.Find().SetProjection(projection))
+				}
+				if err == nil {
+					err = cursor.All(ctx, &docs)
+				}
+				if tc.code != 0 {
+					var commandError mongo.CommandError
+					require.ErrorAs(t, err, &commandError, "aggregate=%t", aggregate)
+					require.Equal(t, tc.code, commandError.Code)
+					continue
+				}
+				require.NoError(t, err, "aggregate=%t", aggregate)
+				require.Equal(t, []bson.M{{"result": tc.want}}, docs)
+			}
+		})
+	}
 }

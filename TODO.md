@@ -14,7 +14,7 @@ newest push, and the platforms each test image publishes from its registry.
   through the native wire codec and storage.
 
 - **Expression parity:** extend constant folding beyond the supported
-  arithmetic, trigonometric, comparison, string, type, size and conversion
+  arithmetic, trigonometric, comparison, logical, string, type, size and conversion
   operators and the supported array, date extraction, arithmetic and conversion
   expressions.
   Constant string search and substring expressions fold before reading
