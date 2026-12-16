@@ -43,6 +43,8 @@ const (
 	TypeCodeArray = TypeCode(4) // array
 	// TypeCodeBinData is a binary data type code.
 	TypeCodeBinData = TypeCode(5) // binData
+	// TypeCodeUndefined is the deprecated undefined type code.
+	TypeCodeUndefined = TypeCode(6) // undefined
 	// TypeCodeObjectID is an object id type code.
 	TypeCodeObjectID = TypeCode(7) // objectId
 	// TypeCodeBool is a boolean type code.
@@ -81,7 +83,7 @@ func NewTypeCode(code int32) (TypeCode, error) {
 	c := TypeCode(code)
 	switch c {
 	case TypeCodeDouble, TypeCodeString, TypeCodeObject, TypeCodeArray,
-		TypeCodeBinData, TypeCodeObjectID, TypeCodeBool, TypeCodeDate,
+		TypeCodeBinData, TypeCodeUndefined, TypeCodeObjectID, TypeCodeBool, TypeCodeDate,
 		TypeCodeNull, TypeCodeRegex, TypeCodeInt, TypeCodeTimestamp, TypeCodeLong, TypeCodeDecimal, TypeCodeNumber:
 		return c, nil
 	case TypeCodeMinKey, TypeCodeMaxKey:
@@ -134,7 +136,7 @@ var aliasToTypeCode = map[string]TypeCode{}
 func init() {
 	for _, i := range []TypeCode{
 		TypeCodeDouble, TypeCodeString, TypeCodeObject, TypeCodeArray,
-		TypeCodeBinData, TypeCodeObjectID, TypeCodeBool, TypeCodeDate, TypeCodeNull,
+		TypeCodeBinData, TypeCodeUndefined, TypeCodeObjectID, TypeCodeBool, TypeCodeDate, TypeCodeNull,
 		TypeCodeRegex, TypeCodeInt, TypeCodeTimestamp, TypeCodeLong, TypeCodeDecimal, TypeCodeNumber,
 	} {
 		aliasToTypeCode[i.String()] = i
@@ -162,6 +164,8 @@ func AliasFromType(v any) string {
 		return TypeCodeBool.String()
 	case time.Time:
 		return TypeCodeDate.String()
+	case types.UndefinedType:
+		return TypeCodeUndefined.String()
 	case types.NullType:
 		return TypeCodeNull.String()
 	case types.Regex:

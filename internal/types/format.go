@@ -66,6 +66,8 @@ func FormatAnyValue(value any) string {
 		return fmt.Sprintf("%v", value)
 	case time.Time:
 		return fmt.Sprintf("new Date(%d)", value.UnixMilli())
+	case UndefinedType:
+		return "undefined"
 	case NullType:
 		return "null"
 	case Regex:

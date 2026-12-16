@@ -59,6 +59,7 @@ const (
 	elemTypeObjectID  elemType = "objectId"
 	elemTypeBool      elemType = "bool"
 	elemTypeDate      elemType = "date"
+	elemTypeUndefined elemType = "undefined"
 	elemTypeNull      elemType = "null"
 	elemTypeRegex     elemType = "regex"
 	elemTypeInt       elemType = "int"
@@ -89,6 +90,8 @@ func GetTypeOfValue(v any) string {
 		return string(elemTypeBool)
 	case time.Time:
 		return string(elemTypeDate)
+	case types.UndefinedType:
+		return string(elemTypeUndefined)
 	case types.NullType:
 		return string(elemTypeNull)
 	case types.Regex:
@@ -270,6 +273,9 @@ func marshalElemForSingleValue(value any) ([]byte, error) {
 
 	case time.Time:
 		buf.WriteString(`{"t":"date"}`)
+
+	case types.UndefinedType:
+		buf.WriteString(`{"t":"undefined"}`)
 
 	case types.NullType:
 		buf.WriteString(`{"t":"null"}`)

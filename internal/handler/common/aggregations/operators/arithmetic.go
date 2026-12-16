@@ -37,11 +37,14 @@ func numberValue(v any) bool {
 	}
 }
 
-// isNullValue reports whether v is Null (or a missing value resolved to Null).
+// isNullValue reports whether v is nullish, including a missing value resolved to Null.
 func isNullValue(v any) bool {
-	_, ok := v.(types.NullType)
-
-	return ok
+	switch v.(type) {
+	case types.NullType, types.UndefinedType:
+		return true
+	default:
+		return false
+	}
 }
 
 // toFloat64 converts a numeric BSON value to float64.

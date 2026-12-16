@@ -43,6 +43,7 @@
 //	bool       bool             Boolean
 //	date       time.Time        UTC datetime
 //	null       types.NullType   Null
+//	undefined  types.UndefinedType Deprecated BSON undefined
 //	regex      types.Regex      Regular expression
 //	int        int32            32-bit integer
 //	timestamp  types.Timestamp  Timestamp
@@ -67,9 +68,12 @@ const MaxSafeDouble = float64(1<<53 - 1) // 52bit mantissa max value = 900719925
 // Decimal128 is the BSON 128-bit decimal floating-point value.
 type Decimal128 = primitive.Decimal128
 
+// UndefinedType is the deprecated BSON undefined value.
+type UndefinedType struct{}
+
 // ScalarType represents scalar type.
 type ScalarType interface {
-	float64 | string | Binary | ObjectID | bool | time.Time | NullType | Regex | int32 | Timestamp | int64 | Decimal128
+	float64 | string | Binary | ObjectID | bool | time.Time | NullType | UndefinedType | Regex | int32 | Timestamp | int64 | Decimal128
 }
 
 // CompositeType represents composite type - *Document or *Array.
@@ -104,7 +108,7 @@ func assertType(value any) {
 	switch value := value.(type) {
 	case *Document, *Array:
 		return
-	case float64, string, Binary, ObjectID, bool, time.Time, NullType, Regex, int32, Timestamp, int64, Decimal128:
+	case float64, string, Binary, ObjectID, bool, time.Time, NullType, UndefinedType, Regex, int32, Timestamp, int64, Decimal128:
 		return
 	case nil:
 		panic("types: unexpected nil type")
@@ -120,7 +124,7 @@ func isScalar(value any) bool {
 	assertType(value)
 
 	switch value.(type) {
-	case float64, string, Binary, ObjectID, bool, time.Time, NullType, Regex, int32, Timestamp, int64, Decimal128:
+	case float64, string, Binary, ObjectID, bool, time.Time, NullType, UndefinedType, Regex, int32, Timestamp, int64, Decimal128:
 		return true
 	}
 
@@ -183,7 +187,7 @@ func deepCopy(value any) any {
 		return value
 	case time.Time:
 		return value
-	case NullType:
+	case NullType, UndefinedType:
 		return value
 	case Regex:
 		return value

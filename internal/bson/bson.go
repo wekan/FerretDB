@@ -99,6 +99,8 @@ func convertFromTypes(v any) (any, error) {
 		return v, nil
 	case time.Time:
 		return v, nil
+	case types.UndefinedType:
+		return wirebson.Undefined, nil
 	case types.NullType:
 		return wirebson.Null, nil
 	case types.Regex:
@@ -239,6 +241,8 @@ func convertToTypes(v any) (any, error) {
 		return v, nil
 	case time.Time:
 		return v, nil
+	case wirebson.UndefinedType:
+		return types.UndefinedType{}, nil
 	case wirebson.NullType:
 		return types.Null, nil
 	case wirebson.Regex:

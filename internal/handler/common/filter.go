@@ -1969,6 +1969,10 @@ func filterFieldValueByTypeCode(fieldValue any, code handlerparams.TypeCode) (bo
 		if _, ok := fieldValue.(time.Time); !ok {
 			return false, nil
 		}
+	case handlerparams.TypeCodeUndefined:
+		if _, ok := fieldValue.(types.UndefinedType); !ok {
+			return false, nil
+		}
 	case handlerparams.TypeCodeNull:
 		if _, ok := fieldValue.(types.NullType); !ok {
 			return false, nil

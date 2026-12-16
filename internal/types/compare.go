@@ -179,12 +179,7 @@ func compareScalars(v1, v2 any) CompareResult {
 
 		return compareOrdered(v1.UnixMilli(), v.UnixMilli())
 
-	case NullType:
-		_, ok := v2.(NullType)
-		if ok {
-			return Equal
-		}
-
+	case NullType, UndefinedType:
 		return compareTypeOrder(v1, v2)
 
 	case Regex:

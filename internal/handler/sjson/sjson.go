@@ -54,6 +54,7 @@
 //	bool       bool             *sjson.boolType       {"t":"bool"}                           JSON true / false values
 //	date       time.Time        *sjson.dateTimeType   {"t":"date"}                           milliseconds since epoch as JSON number
 //	null       types.NullType   *sjson.nullType       {"t":"null"}                           JSON null
+//	undefined  types.UndefinedType direct scalar codec {"t":"undefined"}                    JSON true
 //	regex      types.Regex      *sjson.regexType      {"t":"regex",
 //	                                                   "o": "<string w/o terminating 0x0>"}  "<string w/o terminating 0x0>"
 //	int        int32            *sjson.int32Type      {"t":"int"}                            JSON number
@@ -507,6 +508,11 @@ func unmarshalSingleValue(data json.RawMessage, sch *elem) (any, error) {
 	// exactly one complete value and rejects trailing non-whitespace data, while
 	// avoiding a decoder, reader and buffered-state allocation for every field.
 	switch sch.Type {
+	case elemTypeUndefined:
+		if !bytes.Equal(data, []byte("true")) {
+			return nil, lazyerrors.Errorf("invalid SJSON undefined payload: %s", data)
+		}
+		return types.UndefinedType{}, nil
 	case elemTypeDecimal:
 		var encoded string
 		if err := json.Unmarshal(data, &encoded); err != nil {
@@ -722,6 +728,10 @@ func MarshalSingleValue(v any) ([]byte, error) {
 	// The enclosing document schema retains the negative sign when present.
 	if number, ok := v.(float64); ok && number == 0 {
 		return []byte("0"), nil
+	}
+
+	if _, ok := v.(types.UndefinedType); ok {
+		return []byte("true"), nil
 	}
 
 	if decimal, ok := v.(types.Decimal128); ok {

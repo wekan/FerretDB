@@ -145,6 +145,9 @@ func Identical(a, b any) bool {
 		}
 
 		return a.UnixMilli() == b.UnixMilli()
+	case UndefinedType:
+		_, ok := b.(UndefinedType)
+		return ok
 	case NullType:
 		_, ok := b.(NullType)
 		return ok

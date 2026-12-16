@@ -56,7 +56,7 @@ func (o *ifNull) processWithContext(ctx context.Context, doc *types.Document) (a
 			return nil, err
 		}
 
-		if _, isNull := v.(types.NullType); !isNull {
+		if !isNullValue(v) {
 			return v, nil
 		}
 	}

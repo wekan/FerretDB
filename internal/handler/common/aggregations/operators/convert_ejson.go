@@ -207,6 +207,8 @@ func serializeEJSONScalar(input any, relaxed bool) any {
 			"subType", strconv.FormatUint(uint64(value.Subtype), 16)))
 	case types.Regex:
 		return ejsonDocument("$regularExpression", ejsonDocument("pattern", value.Pattern, "options", value.Options))
+	case types.UndefinedType:
+		return ejsonDocument("$undefined", true)
 	case types.Timestamp:
 		return ejsonDocument("$timestamp", ejsonDocument("t", value.Time().Unix(), "i", int64(value.Increment())))
 	}
@@ -226,6 +228,10 @@ func isEJSONWrapper(key string) bool {
 func parseEJSONWrapper(key string, value any) (any, error) {
 	text, stringValue := value.(string)
 	switch key {
+	case "$undefined":
+		if flag, ok := value.(bool); ok && flag {
+			return types.UndefinedType{}, nil
+		}
 	case "$numberInt":
 		n, err := parseEJSONInteger(text, 32)
 		if stringValue && err == nil {

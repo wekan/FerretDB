@@ -468,7 +468,7 @@ before any document matches.
 | `$degreesToRadians`       | ✅     | Supports Decimal128 inputs and returns Decimal128 for them. |
 | `$denseRank`              | ✅     | In `$setWindowFields`. Requires one sort field and an empty argument object. Equal rank keys tie without gaps. Dotted rank inputs use aggregation field path traversal. |
 | `$derivative`             | ✅️     | In `$setWindowFields`. Decimal128 sort keys and input values produce Decimal128 slopes. |
-| `$deserializeEJSON`      | ✅     | Converts Extended JSON values and supported type wrappers to BSON. Accepts an optional `onError` fallback. |
+| `$deserializeEJSON`      | ✅     | Converts Extended JSON values and supported type wrappers to BSON, including `{"$undefined": true}`. Accepts an optional `onError` fallback. |
 | `$divide`                 | ✅     | Returns Decimal128 when either operand is Decimal128. A zero divisor raises an error. |
 | `$documentNumber`         | ✅     | In `$setWindowFields`. Requires one sort field and an empty argument object. Counts rows from one, including tied rows. |
 | `$eq`                     | ✅     | Added in FerretDB v1 |
@@ -542,7 +542,7 @@ before any document matches.
 | `$round`                  | ✅     | Rounds integers and doubles to the requested decimal place, breaking ties toward the even result. The optional place is an integer from -20 through 100. Supports Decimal128 results and integral Decimal128 places. |
 | `$rtrim`                  | ✅     | Trims the end using the same character and argument rules as `$trim`. |
 | `$second`                 | ✅     | Supported |
-| `$serializeEJSON`        | ✅     | Converts BSON values to Extended JSON wrappers. Defaults to relaxed mode, matching MongoDB 8.3.0. Set `relaxed: false` for canonical output. |
+| `$serializeEJSON`        | ✅     | Converts BSON values to Extended JSON wrappers, including `{"$undefined": true}`. Defaults to relaxed mode, matching MongoDB 8.3.0. Set `relaxed: false` for canonical output. |
 | `$setDifference`          | ✅     | Supported |
 | `$setEquals`              | ✅     | Constant operands are validated before execution and the first constant set is reused. Missing and null operands raise errors when evaluated. |
 | `$setField`               | ✅     | Requires a constant field name. Missing values and `$$REMOVE` remove the key. A null or missing input returns null before evaluating the value expression. |

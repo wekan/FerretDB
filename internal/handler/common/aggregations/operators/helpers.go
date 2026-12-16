@@ -216,7 +216,7 @@ func isTruthy(v any) bool {
 	switch v := v.(type) {
 	case bool:
 		return v
-	case nil, types.NullType:
+	case nil, types.NullType, types.UndefinedType:
 		return false
 	case float64:
 		return v != 0

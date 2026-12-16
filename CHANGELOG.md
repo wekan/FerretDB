@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Preserve legacy BSON undefined values in wire and SQL storage, including
+  nested fields and arrays. Support the Extended JSON undefined wrapper and
+  the BSON type alias. Treat undefined as nullish in `$ifNull` while keeping it
+  distinct from null for equality queries, as in MongoDB 8.0 and later.
+
 - Parse aggregation `$zip` input and default expressions in query option
   order before checking required inputs and padding rules.
 

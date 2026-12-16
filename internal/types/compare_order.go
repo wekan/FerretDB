@@ -28,6 +28,7 @@ type compareTypeOrderResult uint8
 
 const (
 	_ compareTypeOrderResult = iota
+	undefinedDataType
 	nullDataType
 	nanDataType
 	numbersDataType
@@ -73,6 +74,8 @@ func detectDataType(value any) compareTypeOrderResult {
 		return booleanDataType
 	case time.Time:
 		return dateDataType
+	case UndefinedType:
+		return undefinedDataType
 	case NullType:
 		return nullDataType
 	case Regex:

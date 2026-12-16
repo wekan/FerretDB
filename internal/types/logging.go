@@ -93,6 +93,9 @@ func slogValue(v any, depth int) slog.Value {
 	case time.Time:
 		return slog.TimeValue(v.Truncate(time.Millisecond).UTC())
 
+	case UndefinedType:
+		return slog.StringValue("undefined")
+
 	case NullType:
 		return slog.Value{}
 

@@ -81,6 +81,7 @@ func TestAggregateExprEJSON(t *testing.T) {
 		{"Regex", primitive.Regex{Pattern: "a+", Options: "im"}, bson.D{{"$regularExpression", bson.D{{"pattern", "a+"}, {"options", "im"}}}}, bson.D{{"$regularExpression", bson.D{{"pattern", "a+"}, {"options", "im"}}}}},
 		{"Nested", bson.D{{"a", bson.A{int32(1), true, nil}}}, bson.D{{"a", bson.A{bson.D{{"$numberInt", "1"}}, true, nil}}}, bson.D{{"a", bson.A{int32(1), true, nil}}}},
 		{"EmptyKey", bson.D{{"", "value"}}, bson.D{{"", "value"}}, bson.D{{"", "value"}}},
+		{"NestedUndefined", bson.A{primitive.Undefined{}}, bson.A{bson.D{{"$undefined", true}}}, bson.A{bson.D{{"$undefined", true}}}},
 		{"Null", nil, nil, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -104,6 +105,7 @@ func TestAggregateExprEJSON(t *testing.T) {
 		want       bson.D
 		code       int32
 	}{
+		{name: "MalformedUndefined", expression: bson.D{{"$deserializeEJSON", bson.D{{"input", literal(bson.D{{"$undefined", false}})}}}}, code: 241},
 		{name: "Missing", expression: bson.D{{"$serializeEJSON", bson.D{{"input", "$absent"}}}}, want: bson.D{{"result", nil}}},
 		{name: "MalformedWrapper", expression: bson.D{{"$deserializeEJSON", bson.D{{"input", literal(bson.D{{"$oid", "bad"}})}}}}, code: 241},
 		{name: "MisplacedWrapper", expression: bson.D{{"$deserializeEJSON", bson.D{{"input", literal(bson.D{{"a", 1}, {"$numberInt", "1"}})}}}}, code: 241},
@@ -148,4 +150,40 @@ func TestAggregateExprEJSON(t *testing.T) {
 	var stored bson.M
 	require.NoError(t, collection.FindOne(ctx, bson.D{{"_id", id}}).Decode(&stored))
 	require.Equal(t, int64(7), stored["number"])
+}
+
+// TestBSONUndefined verifies that deprecated undefined values survive storage
+// and remain distinct from BSON null.
+func TestBSONUndefined(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	undefined := primitive.Undefined{}
+	_, err := collection.InsertMany(ctx, []any{
+		bson.D{{"_id", 1}, {"value", nil}},
+		bson.D{{"_id", 2}, {"value", undefined}, {"nested", bson.A{undefined}}},
+	})
+	require.NoError(t, err)
+
+	var stored bson.D
+	require.NoError(t, collection.FindOne(ctx, bson.D{{"value", bson.D{{"$type", "undefined"}}}}).Decode(&stored))
+	require.Equal(t, bson.D{{"_id", int32(2)}, {"value", undefined}, {"nested", bson.A{undefined}}}, stored)
+
+	count, err := collection.CountDocuments(ctx, bson.D{{"value", nil}})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, count)
+
+	cursor, err := collection.Aggregate(ctx, bson.A{
+		bson.D{{"$sort", bson.D{{"value", 1}}}},
+		bson.D{{"$project", bson.D{
+			{"kind", bson.D{{"$type", "$value"}}},
+			{"value", bson.D{{"$ifNull", bson.A{"$value", "fallback"}}}},
+		}}},
+	})
+	require.NoError(t, err)
+	var rows []bson.D
+	require.NoError(t, cursor.All(ctx, &rows))
+	require.Equal(t, []bson.D{
+		{{"_id", int32(2)}, {"kind", "undefined"}, {"value", "fallback"}},
+		{{"_id", int32(1)}, {"kind", "null"}, {"value", "fallback"}},
+	}, rows)
 }
