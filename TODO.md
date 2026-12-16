@@ -51,8 +51,9 @@ newest push, and the platforms each test image publishes from its registry.
   patterns for ordinary visible B-tree indexes. They evaluate explicit bounds
   using BSON key comparisons and order ordinary hinted cursors by their first
   matching key when no sort is supplied. Large sorts spill to disk. SQLite,
-  MySQL, and MariaDB can seek when both leading endpoints are ObjectIDs,
-  Booleans, dates, or timestamps of the same type. Extend range seeks to
+  MySQL, and MariaDB can seek when both leading endpoints are strings,
+  ObjectIDs, Booleans, dates, or timestamps of the same type. Shared plain
+  string prefixes narrow the candidate range. Extend range seeks to
   other key types and backends. Extend numeric path validation, bounds, and
   hints to other backends and index types, including sparse B-trees once the sparse
   option is stored. Natural record order is verified on MySQL 8.4 and MariaDB

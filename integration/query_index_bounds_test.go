@@ -288,11 +288,12 @@ func TestFindIndexBoundsPhysicalRange(t *testing.T) {
 	negativeTime := func(milliseconds int64) time.Time { return time.UnixMilli(-milliseconds) }
 	ts := func(n uint32) primitive.Timestamp { return primitive.Timestamp{T: 10, I: n} }
 	_, err := coll.InsertMany(ctx, []any{
-		bson.M{"_id": 1, "a": objectID(2), "o": bson.M{"x": objectID(2)}, "b": false, "d": negativeTime(110), "e": negativeTime(110), "t": ts(1)},
-		bson.M{"_id": 2, "a": objectID(3), "o": bson.A{bson.M{"x": objectID(3)}}, "b": true, "d": negativeTime(120), "e": time.UnixMilli(1), "t": ts(2)},
-		bson.M{"_id": 3, "a": objectID(4), "o": bson.A{bson.M{"x": objectID(4)}}, "d": negativeTime(130), "e": time.UnixMilli(23), "t": ts(3)},
-		bson.M{"_id": 4, "a": objectID(2).Hex(), "b": bson.A{true, false}},
-		bson.M{"_id": 5, "a": bson.A{objectID(1), objectID(3)}, "o": bson.M{"x": bson.A{objectID(1), objectID(3)}}},
+		bson.M{"_id": 1, "a": objectID(2), "o": bson.M{"x": objectID(2)}, "b": false, "d": negativeTime(110), "e": negativeTime(110), "t": ts(1), "s": "tenant-", "q": "key\"a", "text": "alpha"},
+		bson.M{"_id": 2, "a": objectID(3), "o": bson.A{bson.M{"x": objectID(3)}}, "b": true, "d": negativeTime(120), "e": time.UnixMilli(1), "t": ts(2), "s": "tenant-\nvalue", "q": "key\"b", "text": "beta"},
+		bson.M{"_id": 3, "a": objectID(4), "o": bson.A{bson.M{"x": objectID(4)}}, "d": negativeTime(130), "e": time.UnixMilli(23), "t": ts(3), "s": "tenant-<tag>", "q": "key\"z", "text": "zulu"},
+		bson.M{"_id": 4, "a": objectID(2).Hex(), "b": bson.A{true, false}, "s": "tenant-z", "q": "key\\b", "text": false},
+		bson.M{"_id": 5, "a": bson.A{objectID(1), objectID(3)}, "o": bson.M{"x": bson.A{objectID(1), objectID(3)}}, "s": bson.A{"other", "tenant-\\key"}, "q": bson.A{"key\"z", "key\"b"}, "text": bson.A{"omega", "beta"}},
+		bson.M{"_id": 6, "s": "tenant-ä", "q": "key", "text": "\nnot"},
 	})
 	require.NoError(t, err)
 	for _, tc := range []struct {
@@ -307,6 +308,9 @@ func TestFindIndexBoundsPhysicalRange(t *testing.T) {
 		{"d", 1, negativeTime(130), negativeTime(90), []int{1, 2, 3}},
 		{"e", 1, negativeTime(110), time.UnixMilli(10), []int{1, 2}},
 		{"t", 1, ts(1), ts(3), []int{1, 2}},
+		{"s", 1, "tenant-", "tenant-z", []int{1, 2, 3, 5}},
+		{"q", 1, "key\"a", "key\"z", []int{1, 2, 5}},
+		{"text", 1, "alpha", "omega", []int{1, 2, 5}},
 	} {
 		t.Run(tc.field, func(t *testing.T) {
 			hint := bson.D{{Key: tc.field, Value: tc.direction}}

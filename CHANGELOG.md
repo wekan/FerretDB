@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Use B-tree range seeks for string bounds on SQLite, MySQL, and MariaDB.
+  A shared unescaped prefix narrows the scan while exact BSON comparisons
+  preserve escaped string and multikey matches.
+
 - Use MySQL and MariaDB B-tree range seeks for bounded finds when both leading
   endpoints are ObjectIDs, Booleans, dates, or timestamps of the same type.
   Preserve exact BSON bounds and matches through arrays.

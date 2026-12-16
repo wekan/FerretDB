@@ -48,7 +48,13 @@ func (b *Bounds) SerializedSeek(column func(field string) string) (string, []any
 
 func serializedIndexRange(lower, upper any) (string, string, bool) {
 	var integerEncoding bool
-	switch lower.(type) {
+	switch lower := lower.(type) {
+	case string:
+		if upper, ok := upper.(string); ok {
+			start, end := serializedStringEnvelope(lower, upper)
+			return start, end, true
+		}
+		return "", "", false
 	case types.ObjectID:
 		if _, ok := upper.(types.ObjectID); !ok {
 			return "", "", false
@@ -90,6 +96,29 @@ func serializedIndexRange(lower, upper any) (string, string, bool) {
 		}
 	}
 	return start, end, true
+}
+
+// serializedStringEnvelope uses the common prefix of the two BSON strings.
+// Every string in the interval shares that prefix. Stop before any byte
+// that the JSON encoders could escape differently. If there is no usable
+// prefix, the opening double quote still selects serialized strings.
+func serializedStringEnvelope(lower, upper string) (string, string) {
+	// MySQL's generated index columns are VARCHAR(255). Leave a byte
+	// for the leading quote even when the BSON strings are longer.
+	const maxPrefix = 254
+	var n int
+	for n < min(len(lower), len(upper), maxPrefix) {
+		c := lower[n]
+		if c != upper[n] || c < ' ' || c > '~' || strings.ContainsRune("\"\\<>&", rune(c)) {
+			break
+		}
+		n++
+	}
+	start := "\"" + lower[:n]
+	// A successor need not be itself valid JSON. All strings with
+	// this prefix fall before it in SQLite and the SQL binary collation.
+	end := start[:len(start)-1] + string(start[len(start)-1]+1)
+	return start, end
 }
 
 // unsignedRangeEnvelope includes every canonical decimal integer between two
