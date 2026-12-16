@@ -264,7 +264,7 @@ func TestAggregateLocalTextSearchIndexes(t *testing.T) {
 		t.Skip("Local scan analyzers use the local search catalog")
 	}
 	ctx, coll := setup.Setup(t)
-	_, err := coll.InsertMany(ctx, []any{bson.M{"_id": 1, "title": "Red apple"}, bson.M{"_id": 2, "title": "APPLE"}, bson.M{"_id": 3, "title": "Apple-42"}})
+	_, err := coll.InsertMany(ctx, []any{bson.M{"_id": 1, "title": "Red apple", "tenant": "A", "weight": 7, "comments": bson.A{bson.M{"body": "Fresh Apple", "secret": "private"}}}, bson.M{"_id": 2, "title": "APPLE"}, bson.M{"_id": 3, "title": "Apple-42"}})
 	require.NoError(t, err)
 	command := func(op string, fields ...bson.E) error {
 		return coll.Database().RunCommand(ctx, append(bson.D{{op, coll.Name()}}, fields...)).Err()
@@ -313,6 +313,46 @@ func TestAggregateLocalTextSearchIndexes(t *testing.T) {
 	require.Len(t, run(search), 1)
 	text["query"] = "APPLE"
 	require.Empty(t, run(search))
+	fields := bson.M{
+		"title":    bson.M{"type": "string", "analyzer": "lucene.keyword"},
+		"comments": bson.M{"type": "document", "fields": bson.M{"body": bson.M{"type": "string"}}},
+		"tenant":   bson.M{"type": "token"},
+	}
+	mappings := bson.M{"dynamic": false, "fields": fields}
+	static := bson.M{"mappings": mappings}
+	require.NoError(t, update(static))
+	find := func(path any, q string) []bson.M {
+		return run(bson.M{"$search": bson.M{"index": "codes", "text": bson.M{"path": path, "query": q}}})
+	}
+	require.Empty(t, find("title", "apple"))
+	require.Len(t, find("title", "APPLE"), 1)
+	require.Len(t, find("comments.body", "apple"), 1)
+	require.Empty(t, find("comments.secret", "private"))
+	require.Empty(t, find("tenant", "A"))
+	require.Len(t, find(bson.A{"title", "comments.body"}, "APPLE"), 2)
+	eq := func(path string, value any) bson.M { return bson.M{"equals": bson.M{"path": path, "value": value}} }
+	filtered := bson.M{"filter": bson.A{eq("tenant", "A")}, "must": bson.A{bson.M{"text": bson.M{"path": "comments.body", "query": "appl", "fuzzy": bson.M{"maxEdits": 1}}}}}
+	require.Equal(t, []bson.M{{"count": bson.M{"lowerBound": int64(1)}}}, run(bson.M{"$searchMeta": bson.M{"index": "codes", "compound": filtered}}))
+	filtered["filter"] = bson.A{eq("comments.secret", "private")}
+	require.Empty(t, run(bson.M{"$search": bson.M{"index": "codes", "compound": filtered}}))
+	weighted := bson.M{"$search": bson.M{"index": "codes", "text": bson.M{"path": "comments.body", "query": "apple", "score": bson.M{"function": bson.M{"path": bson.M{"value": "weight", "undefined": 2}}}}}}
+	project := bson.M{"$project": bson.M{"s": bson.M{"$meta": "searchScore"}}}
+	require.Equal(t, []bson.M{{"_id": int32(1), "s": 2.0}}, run(weighted, project))
+	fields["weight"] = bson.M{"type": "number"}
+	require.NoError(t, update(static))
+	require.Equal(t, []bson.M{{"_id": int32(1), "s": 7.0}}, run(weighted, project))
+	mappings["dynamic"] = true
+	require.NoError(t, update(static))
+	require.Empty(t, find("comments.secret", "private"))
+	require.Len(t, find("tenant", "A"), 0)
+	fields["comments"] = bson.M{"type": "document", "dynamic": true}
+	require.NoError(t, update(static))
+	require.Len(t, find("comments.secret", "private"), 1)
+	for _, bad := range []bson.M{{"type": "unknown"}, {"type": "document", "dynamic": "yes"}, {"type": "string", "analyzer": "bogus"}, {"type": "token", "fields": bson.M{}}} {
+		fields["comments"] = bad
+		require.Error(t, update(static))
+	}
+	require.Len(t, find("comments.secret", "private"), 1)
 	require.NoError(t, command("dropSearchIndex", bson.E{Key: "name", Value: "codes"}))
 	_, err = coll.Aggregate(ctx, bson.A{search})
 	require.Error(t, err)

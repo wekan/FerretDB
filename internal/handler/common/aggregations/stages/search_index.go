@@ -24,10 +24,17 @@ import (
 // ValidateTextIndex checks the same options used when binding a saved definition.
 func ValidateTextIndex(def *types.Document) error { return new(textSearch).bindTextIndex(def) }
 
-func (s *textSearch) bindTextIndex(def *types.Document) error {
-	analyzer, query := "lucene.standard", ""
-	for _, key := range def.Keys() {
-		if key == "mappings" {
+type analyzerPair struct{ field, query string }
+type searchMapping struct {
+	kind      string
+	dynamic   bool
+	analyzers analyzerPair
+	fields    map[string]*searchMapping
+}
+
+func readAnalyzers(def *types.Document, defaults analyzerPair) (analyzerPair, error) {
+	for _, key := range []string{"analyzer", "searchAnalyzer"} {
+		if !def.Has(key) {
 			continue
 		}
 		raw, _ := def.Get(key)
@@ -35,34 +42,157 @@ func (s *textSearch) bindTextIndex(def *types.Document) error {
 		switch name {
 		case "lucene.standard", "lucene.keyword", "lucene.simple", "lucene.whitespace":
 		default:
-			return searchError("Unsupported text analyzer for " + key)
+			return analyzerPair{}, searchError("Unsupported text analyzer for " + key)
 		}
-		switch key {
-		case "analyzer":
-			analyzer = name
-		case "searchAnalyzer":
-			query = name
+		if key == "analyzer" {
+			defaults.field = name
+			defaults.query = name
+		} else {
+			defaults.query = name
+		}
+	}
+	return defaults, nil
+}
+
+func parseMapping(spec *types.Document, defaults analyzerPair, root bool) (*searchMapping, error) {
+	m := &searchMapping{kind: "document", analyzers: defaults}
+	if !root {
+		raw, _ := spec.Get("type")
+		m.kind, _ = raw.(string)
+		switch m.kind {
+		case "document", "string", "token", "number", "boolean", "date", "objectId":
 		default:
+			return nil, searchError("Unsupported search field type")
+		}
+	}
+	for _, key := range spec.Keys() {
+		raw, _ := spec.Get(key)
+		switch {
+		case !root && key == "type":
+		case m.kind == "string" && (key == "analyzer" || key == "searchAnalyzer"):
+		case m.kind == "document" && key == "dynamic":
+			dynamic, ok := raw.(bool)
+			if !ok {
+				return nil, searchError("dynamic must be boolean")
+			}
+			m.dynamic = dynamic
+		case m.kind == "document" && key == "fields":
+			fields, ok := raw.(*types.Document)
+			if !ok {
+				return nil, searchError("fields must be an object")
+			}
+			m.fields = make(map[string]*searchMapping, fields.Len())
+			for _, name := range fields.Keys() {
+				value, _ := fields.Get(name)
+				child, ok := value.(*types.Document)
+				if !ok || name == "" || strings.Contains(name, ".") || strings.HasPrefix(name, "$") {
+					return nil, searchError("Invalid search field: " + name)
+				}
+				nested, err := parseMapping(child, defaults, false)
+				if err != nil {
+					return nil, err
+				}
+				m.fields[name] = nested
+			}
+		default:
+			return nil, searchError("Invalid search mapping option: " + key)
+		}
+	}
+	if m.kind == "document" && !m.dynamic && len(m.fields) == 0 {
+		return nil, searchError("Static mappings require fields")
+	}
+	if m.kind == "string" {
+		pair, err := readAnalyzers(spec, defaults)
+		if err != nil {
+			return nil, err
+		}
+		m.analyzers = pair
+	}
+	return m, nil
+}
+
+// A dynamic parent covers unspecified paths. An explicit child replaces
+// that policy for its entire subtree.
+func (m *searchMapping) resolve(path []string, kind string) (analyzerPair, bool) {
+	if m == nil {
+		return analyzerPair{}, true
+	}
+	for _, part := range path {
+		child := m.fields[part]
+		if child == nil {
+			return m.analyzers, m.dynamic
+		}
+		m = child
+	}
+	return m.analyzers, m.kind != "document" && (kind == "" || m.kind == kind)
+}
+
+func (s *textSearch) bindTextIndex(def *types.Document) error {
+	for _, key := range def.Keys() {
+		if key != "mappings" && key != "analyzer" && key != "searchAnalyzer" {
 			return searchError("Unknown text index option: " + key)
 		}
 	}
+	defaults, err := readAnalyzers(def, analyzerPair{"lucene.standard", "lucene.standard"})
+	if err != nil {
+		return err
+	}
 	raw, _ := def.Get("mappings")
-	mapping, ok := raw.(*types.Document)
-	if !ok || mapping.Len() != 1 {
-		return searchError("Expected dynamic text mappings")
+	spec, ok := raw.(*types.Document)
+	if !ok {
+		return searchError("Expected text mappings")
 	}
-	dynamic, _ := mapping.Get("dynamic")
-	if dynamic != true {
-		return searchError("Local text indexes require mappings.dynamic true")
+	mapping, err := parseMapping(spec, defaults, true)
+	if err != nil {
+		return err
 	}
-	if query == "" {
-		query = analyzer
+	if s.operator == "" {
+		return nil
 	}
-	for _, clause := range s.clauses {
-		clause.analyzer = analyzer
-		clause.analyzeQuery(query)
+	s.mapping = mapping
+	s.clauses = nil
+	s.fuzzy = nil
+	s.match, err = s.parseSearchPredicate(s.operator, s.argument)
+	return err
+}
+
+// Combine paths with the same analyzer pair so all-term queries can
+// satisfy different terms in different fields of the same group.
+func (stage *textSearch) compileText(spec *textClause) searchPredicate {
+	groups := map[analyzerPair]*textClause{}
+	var clauses []*textClause
+	for _, path := range spec.paths {
+		pair, ok := stage.mapping.resolve(path, "string")
+		if !ok {
+			continue
+		}
+		clause := groups[pair]
+		if clause == nil {
+			clause = &textClause{terms: map[string]string{}, queries: spec.queries, analyzer: pair.field, all: spec.all, fuzzy: spec.fuzzy}
+			clause.analyzeQuery(pair.query)
+			groups[pair] = clause
+			clauses = append(clauses, clause)
+			stage.clauses = append(stage.clauses, clause)
+			if clause.fuzzy != nil {
+				stage.fuzzy = append(stage.fuzzy, clause)
+			}
+		}
+		clause.paths = append(clause.paths, path)
 	}
-	return nil
+	if len(clauses) == 1 {
+		return clauses[0].matchText
+	}
+	return func(doc *types.Document, state *searchState) (float64, bool) {
+		var score float64
+		matched := false
+		for _, clause := range clauses {
+			if n, ok := clause.matchText(doc, state); ok {
+				score += n
+				matched = true
+			}
+		}
+		return score, matched
+	}
 }
 
 func (s *textClause) analyzeQuery(analyzer string) {

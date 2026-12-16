@@ -30,9 +30,12 @@ import (
 	"github.com/FerretDB/FerretDB/internal/util/must"
 )
 
-// textSearch scans string fields using a single local analyzer. Match data
+// textSearch scans string fields using local analyzers. Match data
 // belongs to each execution, including repeated invocations in a lookup.
 type textSearch struct {
+	mapping  *searchMapping
+	operator string
+	argument any
 	index    string
 	match    searchPredicate
 	fuzzy    []*textClause
@@ -121,6 +124,7 @@ func newSearch(stage *types.Document) (aggregations.Stage, error) {
 			return nil, searchError("Expected one search operator")
 		}
 		v, _ := spec.Get(key)
+		s.operator, s.argument = key, v
 		s.match, err = s.parseSearchPredicate(key, v)
 		if err != nil {
 			return nil, err
@@ -166,7 +170,7 @@ func (stage *textSearch) parseSearchPredicate(name string, raw any) (searchPredi
 		}
 	}
 	modifier, _ := spec.Get("score")
-	modify, err := parseSearchScore(modifier)
+	modify, err := stage.parseSearchScore(modifier)
 	if err != nil {
 		return nil, err
 	}
@@ -188,12 +192,12 @@ func (stage *textSearch) parseSearchOperator(name string, raw any) (searchPredic
 	case "compound":
 		return stage.parseCompound(raw)
 	case "equals":
-		return parseSearchEquals(raw)
+		return stage.parseSearchEquals(raw)
 	case "text":
 	default:
 		return nil, searchError("Unsupported search operator: " + name)
 	}
-	s := &textClause{terms: map[string]string{}}
+	s := &textClause{}
 	text, ok := raw.(*types.Document)
 	if !ok {
 		return nil, searchError("Local search requires a text operator")
@@ -208,7 +212,7 @@ func (stage *textSearch) parseSearchOperator(name string, raw any) (searchPredic
 				return nil, err
 			}
 			s.fuzzy = opts
-			stage.fuzzy = append(stage.fuzzy, s)
+
 		case "matchCriteria":
 			v, _ := text.Get(key)
 			if v != "any" && v != "all" {
@@ -243,9 +247,7 @@ func (stage *textSearch) parseSearchOperator(name string, raw any) (searchPredic
 	if err != nil {
 		return nil, err
 	}
-	s.analyzeQuery("")
-	stage.clauses = append(stage.clauses, s)
-	return s.matchText, nil
+	return stage.compileText(s), nil
 }
 
 func (s *textClause) scan(v any, path []string, visit func(string)) int {
@@ -465,7 +467,7 @@ func (s *textSearch) ProcessWithStats(ctx context.Context, input types.Documents
 	return result, nil
 }
 
-func parseSearchEquals(raw any) (searchPredicate, error) {
+func (stage *textSearch) parseSearchEquals(raw any) (searchPredicate, error) {
 	spec, ok := raw.(*types.Document)
 	if !ok || spec.Len() != 2 {
 		return nil, searchError("equals requires path and value")
@@ -477,13 +479,25 @@ func parseSearchEquals(raw any) (searchPredicate, error) {
 		return nil, searchError("Invalid equals path")
 	}
 	value, _ := spec.Get("value")
+	kind := ""
 	switch value.(type) {
-	case string, bool, int32, int64, float64, time.Time, types.ObjectID, types.NullType:
+	case string:
+		kind = "token"
+	case bool:
+		kind = "boolean"
+	case int32, int64, float64:
+		kind = "number"
+	case time.Time:
+		kind = "date"
+	case types.ObjectID:
+		kind = "objectId"
+	case types.NullType:
 	default:
 		return nil, searchError("Unsupported equals value")
 	}
+	_, mapped := stage.mapping.resolve(path.Slice(), kind)
 	return func(doc *types.Document, _ *searchState) (float64, bool) {
-		if searchEquals(doc, path.Slice(), value) {
+		if mapped && searchEquals(doc, path.Slice(), value) {
 			return 1, true
 		}
 		return 0, false

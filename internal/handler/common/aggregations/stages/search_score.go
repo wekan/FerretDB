@@ -37,14 +37,14 @@ func searchNumber(value any) (float64, bool) {
 	}
 }
 
-func parseSearchScore(raw any) (searchScoreExpr, error) {
+func (stage *textSearch) parseSearchScore(raw any) (searchScoreExpr, error) {
 	score, ok := raw.(*types.Document)
 	if !ok || score.Len() != 1 || (!score.Has("constant") && !score.Has("boost") && !score.Has("function")) {
 		return nil, searchError("score requires exactly one of constant, boost or function")
 	}
 	arg, _ := score.Get(score.Keys()[0])
 	if score.Has("function") {
-		expr, err := parseScoreExpr(arg)
+		expr, err := stage.parseScoreExpr(arg)
 		if err != nil {
 			return nil, err
 		}
@@ -74,14 +74,14 @@ func parseSearchScore(raw any) (searchScoreExpr, error) {
 		}
 		return func(_ *types.Document, base float64) float64 { return base * n }, nil
 	}
-	factor, err := scorePath(opts, "path")
+	factor, err := stage.scorePath(opts, "path")
 	if err != nil {
 		return nil, err
 	}
 	return func(doc *types.Document, base float64) float64 { return base * factor(doc, base) }, nil
 }
 
-func scorePath(opts *types.Document, key string) (searchScoreExpr, error) {
+func (stage *textSearch) scorePath(opts *types.Document, key string) (searchScoreExpr, error) {
 	field, _ := opts.Get(key)
 	name, _ := field.(string)
 	path, err := types.NewPathFromString(name)
@@ -100,7 +100,11 @@ func scorePath(opts *types.Document, key string) (searchScoreExpr, error) {
 	if opts.Len() > 2 || opts.Len() == 2 && !opts.Has("undefined") {
 		return nil, searchError("Unknown score path option")
 	}
+	_, mapped := stage.mapping.resolve(path.Slice(), "number")
 	return func(doc *types.Document, base float64) float64 {
+		if !mapped {
+			return fallback
+		}
 		v, _ := doc.GetByPath(path)
 		n, ok := searchNumber(v)
 		if !ok {
@@ -110,12 +114,12 @@ func scorePath(opts *types.Document, key string) (searchScoreExpr, error) {
 	}, nil
 }
 
-func functionPath(raw any) (searchScoreExpr, error) {
+func (stage *textSearch) functionPath(raw any) (searchScoreExpr, error) {
 	switch v := raw.(type) {
 	case string:
-		return scorePath(must.NotFail(types.NewDocument("value", v)), "value")
+		return stage.scorePath(must.NotFail(types.NewDocument("value", v)), "value")
 	case *types.Document:
-		return scorePath(v, "value")
+		return stage.scorePath(v, "value")
 	default:
 		return nil, searchError("Expected a numeric field path")
 	}
@@ -123,7 +127,7 @@ func functionPath(raw any) (searchScoreExpr, error) {
 
 // Compile once per pipeline. Undefined logarithms propagate through arithmetic
 // as NaN. Only the outer score modifier floors negative or undefined results.
-func parseScoreExpr(raw any) (searchScoreExpr, error) {
+func (stage *textSearch) parseScoreExpr(raw any) (searchScoreExpr, error) {
 	spec, ok := raw.(*types.Document)
 	if !ok || spec.Len() != 1 {
 		return nil, searchError("Expected a single search score expression")
@@ -143,11 +147,11 @@ func parseScoreExpr(raw any) (searchScoreExpr, error) {
 		}
 		return func(*types.Document, float64) float64 { return value }, nil
 	case "path":
-		return functionPath(arg)
+		return stage.functionPath(arg)
 	case "gauss":
-		return parseSearchGauss(arg)
+		return stage.parseSearchGauss(arg)
 	case "log", "log1p":
-		child, err := parseScoreExpr(arg)
+		child, err := stage.parseScoreExpr(arg)
 		if err != nil {
 			return nil, err
 		}
@@ -165,7 +169,7 @@ func parseScoreExpr(raw any) (searchScoreExpr, error) {
 		}
 		children := make([]searchScoreExpr, args.Len())
 		for i := range children {
-			child, err := parseScoreExpr(must.NotFail(args.Get(i)))
+			child, err := stage.parseScoreExpr(must.NotFail(args.Get(i)))
 			if err != nil {
 				return nil, err
 			}
@@ -187,13 +191,13 @@ func parseScoreExpr(raw any) (searchScoreExpr, error) {
 	}
 }
 
-func parseSearchGauss(raw any) (searchScoreExpr, error) {
+func (stage *textSearch) parseSearchGauss(raw any) (searchScoreExpr, error) {
 	spec, ok := raw.(*types.Document)
 	if !ok || !spec.Has("origin") || !spec.Has("scale") {
 		return nil, searchError("gauss requires origin, scale and path")
 	}
 	field, _ := spec.Get("path")
-	path, err := functionPath(field)
+	path, err := stage.functionPath(field)
 	if err != nil {
 		return nil, err
 	}

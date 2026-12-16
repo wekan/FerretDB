@@ -63,7 +63,7 @@ db.runCommand({ dropSearchIndex: "articles", name: "codes" });
 
 The same `index` option works in `$searchMeta`. Unknown names fail.
 An update replaces the definition and keeps its type. Omitting `type`
-during creation selects `search`. Only dynamic mappings are supported.
+during creation selects `search`. Use dynamic or static mappings.
 The field analyzer defaults to `lucene.standard`. The query analyzer
 defaults to the field analyzer. The local approximations are as follows.
 
@@ -73,6 +73,53 @@ defaults to the field analyzer. The local approximations are as follows.
 | `lucene.simple` | Lowercase runs of letters |
 | `lucene.whitespace` | Split on whitespace, preserving case and punctuation |
 | `lucene.keyword` | Keep each nonempty string as one case-sensitive token |
+
+### Static and mixed mappings
+
+Declare searchable paths under `fields`. With `dynamic: false`, omitted
+fields cannot match a search clause. A `document` mapping controls its own
+children, including objects inside arrays. Each level defaults to static
+mapping. Set `dynamic: true` at a level to include unspecified fields there.
+Explicit mappings take precedence.
+
+```javascript
+db.runCommand({
+  createSearchIndexes: "articles",
+  indexes: [{
+    name: "articlesByTenant",
+    definition: {
+      mappings: {
+        dynamic: false,
+        fields: {
+          tenantId: { type: "token" },
+          title: { type: "string" },
+          code: { type: "string", analyzer: "lucene.keyword" },
+          comments: { type: "document", fields: { body: { type: "string" } } },
+          popularity: { type: "number" }
+        }
+      }
+    }
+  }]
+});
+db.articles.aggregate([{ $search: {
+  index: "articlesByTenant",
+  compound: {
+    filter: [{ equals: { path: "tenantId", value: "acme" } }],
+    must: [{ text: { path: ["title", "comments.body"], query: "release" } }]
+  }
+} }]);
+```
+
+Use `string` for text and `token` for exact string equality. Other equality
+types are `number`, `boolean`, `date` and `objectId`. Numeric score expressions
+use their fallback for unmapped paths. Each field accepts one mapping.
+A string field can override `analyzer` and `searchAnalyzer`. An explicit
+field analyzer also sets the query analyzer unless the field specifies both.
+For multi-path queries, FerretDB groups fields by analyzer pair and applies
+`matchCriteria` within each group. Matching groups contribute to the score.
+
+Mappings control search matching. Returned documents still contain unmapped
+fields unless you project them out.
 
 ## Tenant-scoped queries
 
