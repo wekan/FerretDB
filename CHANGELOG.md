@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Match MongoDB errors for empty collection names and conflicting or missing
+  `$documents` sources in `$lookup` and `$unionWith`.
+
 - Validate `$lookup` and `$unionWith` option types in all aggregation explain
   modes without opening foreign collections.
 

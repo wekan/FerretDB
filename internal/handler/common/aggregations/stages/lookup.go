@@ -73,7 +73,7 @@ func parseLookup(stage *types.Document, compile func(string, *types.Array) (fore
 				return nil, err
 			}
 			if from == "" {
-				return nil, lookupPipelineError("$lookup from must name a collection")
+				return nil, invalidLookupCollection()
 			}
 		}
 		return newPipelineLookup(specDoc, from, compile)
@@ -82,6 +82,10 @@ func parseLookup(stage *types.Document, compile func(string, *types.Array) (fore
 	from, err := getRequiredStringField(specDoc, "from")
 	if err != nil {
 		return nil, err
+	}
+
+	if from == "" {
+		return nil, invalidLookupCollection()
 	}
 
 	localField, err := getRequiredStringField(specDoc, "localField")
@@ -105,6 +109,11 @@ func parseLookup(stage *types.Document, compile func(string, *types.Array) (fore
 		foreignField:    foreignField,
 		outputPath:      path,
 	}, nil
+}
+
+func invalidLookupCollection() error {
+	return handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrInvalidNamespace,
+		"$lookup from must name a collection", "$lookup (stage)")
 }
 
 // lookupOutputPath parses the destination shared by both forms of lookup.

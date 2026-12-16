@@ -221,7 +221,7 @@ func newForeignPipeline(from string, raw *types.Array) (foreignPipeline, error) 
 	for i := range pipeline {
 		pipeline[i] = must.NotFail(raw.Get(i))
 	}
-	source, err := CollectionlessSource(pipeline, from == "")
+	source, err := foreignPipelineSource(from, pipeline)
 	if err != nil {
 		return foreignPipeline{}, err
 	}
@@ -281,37 +281,26 @@ func compileForeignPipeline(from string, pipeline []any, source any) (foreignPip
 	return foreignPipeline{from: from, documents: source, pipeline: pipeline, nested: nested}, nil
 }
 
-func newForeignUnion(value any) (foreignPipeline, error) {
-	switch spec := value.(type) {
-	case string:
-		if spec != "" {
-			return foreignPipeline{from: spec}, nil
-		}
-		return foreignPipeline{}, lookupPipelineError("$unionWith coll must name a collection")
-	case *types.Document:
-		var from string
-		if spec.Has("coll") {
-			var err error
-			from, err = common.GetRequiredParam[string](spec, "coll")
-			if err != nil {
-				return foreignPipeline{}, err
-			}
-			if from == "" {
-				return foreignPipeline{}, lookupPipelineError("$unionWith coll must name a collection")
-			}
-		}
-		if !spec.Has("pipeline") && from != "" {
-			return foreignPipeline{from: from}, nil
-		}
-		pipeline, err := common.GetRequiredParam[*types.Array](spec, "pipeline")
-		if err != nil {
-			return foreignPipeline{}, err
-		}
-		return newForeignPipeline(from, pipeline)
-	default:
-		return foreignPipeline{}, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrFailedToParse,
-			"$unionWith requires a collection name or an object", "$unionWith (stage)")
+// foreignPipelineSource checks whether the pipeline has a valid foreign source.
+func foreignPipelineSource(from string, pipeline []any) (any, error) {
+	source, err := CollectionlessSource(pipeline, from == "")
+	var cmdErr *handlererrors.CommandError
+	if from == "" && errors.As(err, &cmdErr) && cmdErr.Code() == handlererrors.ErrInvalidNamespace {
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrFailedToParse,
+			"A foreign pipeline without a collection must start with $documents")
 	}
+	return source, err
+}
+
+func newForeignUnion(value any) (foreignPipeline, error) {
+	from, pipeline, err := parseUnionOptions(value)
+	if err != nil {
+		return foreignPipeline{}, err
+	}
+	if pipeline == nil {
+		return foreignPipeline{from: from}, nil
+	}
+	return newForeignPipeline(from, pipeline)
 }
 
 func (l *Lookup) processLookupPipeline(ctx context.Context, input types.DocumentsIterator, closer *iterator.MultiCloser, stats *aggregations.StageExecutionStats) types.DocumentsIterator {

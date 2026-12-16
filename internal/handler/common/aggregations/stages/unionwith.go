@@ -76,10 +76,7 @@ func newUnionWith(stage *types.Document) (aggregations.Stage, error) {
 	if err != nil {
 		return nil, err
 	}
-	if doc, ok := spec.(*types.Document); ok && !doc.Has("coll") {
-		if pipeline == nil {
-			return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue, "required parameter \"pipeline\" is missing", "pipeline")
-		}
+	if coll == "" {
 		inline, err := newForeignPipeline(coll, pipeline)
 		if err != nil {
 			return nil, err
@@ -144,6 +141,9 @@ func newUnionWith(stage *types.Document) (aggregations.Stage, error) {
 func parseUnionOptions(value any) (string, *types.Array, error) {
 	switch spec := value.(type) {
 	case string:
+		if spec == "" {
+			return "", nil, invalidUnionCollection()
+		}
 		return spec, nil, nil
 	case *types.Document:
 		for _, field := range spec.Keys() {
@@ -159,8 +159,18 @@ func parseUnionOptions(value any) (string, *types.Array, error) {
 		if err != nil {
 			return "", nil, err
 		}
+		if spec.Has("coll") && coll == "" {
+			return "", nil, invalidUnionCollection()
+		}
 		pipeline, err := common.GetOptionalParam(spec, "pipeline", (*types.Array)(nil))
-		return coll, pipeline, err
+		if err != nil {
+			return "", nil, err
+		}
+		if coll == "" && pipeline == nil {
+			return "", nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrFailedToParse,
+				"$unionWith requires a collection name or a pipeline", "$unionWith (stage)")
+		}
+		return coll, pipeline, nil
 	default:
 		return "", nil, handlererrors.NewCommandErrorMsgWithArgument(
 			handlererrors.ErrFailedToParse,
@@ -168,6 +178,11 @@ func parseUnionOptions(value any) (string, *types.Array, error) {
 			"$unionWith (stage)",
 		)
 	}
+}
+
+func invalidUnionCollection() error {
+	return handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrInvalidNamespace,
+		"$unionWith coll must name a collection", "$unionWith (stage)")
 }
 
 // Coll returns the name of the collection whose documents are unioned into the pipeline.

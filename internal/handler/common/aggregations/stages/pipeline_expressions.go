@@ -162,7 +162,7 @@ func validateStage(stage *types.Document, scope map[string]bool, explain bool) e
 // whose arguments and scope are validated separately.
 func validateForeignSource(from string, pipeline *types.Array) (foreignPipeline, error) {
 	stages := must.NotFail(iterator.ConsumeValues(pipeline.Iterator()))
-	_, err := CollectionlessSource(stages, from == "")
+	_, err := foreignPipelineSource(from, stages)
 	return foreignPipeline{}, err
 }
 
