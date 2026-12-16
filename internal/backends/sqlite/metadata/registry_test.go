@@ -488,9 +488,13 @@ func TestTimeSeriesBucketCatalogLifecycle(t *testing.T) {
 	// Upgrade the lookup counters without rebuilding the current catalog
 	// or resetting earlier write statistics.
 	for _, sql := range []string{
+		"DROP TRIGGER " + journalIdentifier(tableName+timeSeriesBucketAssign),
+		fmt.Sprintf("CREATE TRIGGER %s AFTER INSERT ON %s BEGIN SELECT 1; END",
+			journalIdentifier(tableName+timeSeriesPreviousWindowAssign), table),
 		"DROP TRIGGER " + journalIdentifier(tableName+timeSeriesClosureTrigger),
 		"ALTER TABLE " + timeSeriesBucketCounters(tableName) + " DROP COLUMN fetched",
 		"ALTER TABLE " + timeSeriesBucketCounters(tableName) + " DROP COLUMN queried",
+		"ALTER TABLE " + timeSeriesBucketCounters(tableName) + " DROP COLUMN queries_failed",
 	} {
 		_, err = db.ExecContext(ctx, sql)
 		require.NoError(t, err)
@@ -500,6 +504,8 @@ func TestTimeSeriesBucketCatalogLifecycle(t *testing.T) {
 	require.EqualValues(t, 3, stats.MeasurementsCommitted)
 	require.Zero(t, stats.Fetched)
 	require.Zero(t, stats.Queried)
+	require.Zero(t, stats.QueriesFailed)
+	check(3, 1000, 3000)
 
 	// A catalog that already tracks closure reasons must be reused, not rebuilt.
 	require.NoError(t, db.InTransaction(ctx, func(tx *fsql.Tx) error {
