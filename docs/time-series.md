@@ -130,7 +130,9 @@ db.temperature.createIndex(
 ```
 
 SQLite supports metadata equality, range, type, membership, existence, and
-`$geoWithin` predicates, including `$and` and `$or` combinations. Use `$box`,
+`$geoWithin` predicates, including `$and` and `$or` combinations. Use `$all`
+with a nonempty list of equality values to require every value along a
+metadata path. Use `$box`,
 `$center`, or `$polygon` for planar regions.
 
 Use `$centerSphere` for circular filters on longitude and latitude. Supply the

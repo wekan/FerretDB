@@ -21,6 +21,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
 
@@ -296,6 +297,7 @@ func TestTimeSeriesPartialTTL(t *testing.T) {
 	}}}}}
 	filter := bson.D{{"$or", bson.A{
 		bson.D{{"sensor.policy", "short"}},
+		bson.D{{"sensor.tags.name", bson.D{{"$all", bson.A{"local", "temporary"}}}}},
 		bson.D{{"sensor.policy", bson.D{{"$in", bson.A{"temporary", "ephemeral"}}}}},
 		bson.D{{"sensor.location", box}},
 		bson.D{{"sensor.location", circle}},
@@ -317,6 +319,13 @@ func TestTimeSeriesPartialTTL(t *testing.T) {
 	}
 	require.ErrorAs(t, createIndex("t", bson.D{{"sensor.policy", bson.D{{"$ne", "long"}}}}), &cmdErr)
 	require.EqualValues(t, 67, cmdErr.Code)
+	for _, invalid := range []any{primitive.Regex{Pattern: "local"}, bson.D{{"$elemMatch", bson.D{{"name", "local"}}}}} {
+		require.ErrorAs(t, createIndex("t", bson.D{{"sensor.tags", bson.D{{"$all", bson.A{invalid}}}}}), &cmdErr)
+		require.EqualValues(t, 67, cmdErr.Code)
+	}
+	require.ErrorAs(t, createIndex("t", bson.D{{"sensor.tags", bson.D{{"$all", bson.A{}}}}}), &cmdErr)
+	require.EqualValues(t, 5916301, cmdErr.Code)
+
 	require.NoError(t, createIndex("t", filter))
 
 	cursor, err := coll.Indexes().List(ctx)
@@ -343,6 +352,9 @@ func TestTimeSeriesPartialTTL(t *testing.T) {
 	_, err = coll.InsertMany(ctx, []any{
 		bson.D{{"_id", 7}, {"t", old}, {"sensor", bson.D{{"policy", "short"}}}, {"label", "expired"}},
 		bson.D{{"_id", 7}, {"t", old}, {"sensor", bson.D{{"policy", "ephemeral"}}}, {"label", "expired"}},
+		bson.D{{"t", old}, {"sensor", bson.D{{"tags", bson.A{bson.D{{"name", "local"}}, bson.D{{"name", "temporary"}}}}}}, {"label", "expired"}},
+		bson.D{{"t", old}, {"sensor", bson.D{{"tags", bson.A{bson.D{{"name", "local"}}}}}}, {"label", "keep"}},
+
 		bson.D{{"_id", 7}, {"t", old}, {"sensor", bson.D{{"policy", "long"}}}, {"label", "keep"}},
 		bson.D{{"_id", 7}, {"t", old}, {"sensor", bson.D{{"location", bson.A{10, 0}}}}, {"label", "expired"}},
 		bson.D{{"_id", 7}, {"t", old}, {"sensor", bson.D{{"location", bson.A{11, 0}}}}, {"label", "keep"}},
@@ -385,7 +397,7 @@ func TestTimeSeriesPartialTTL(t *testing.T) {
 	require.NoError(t, err)
 	var docs []bson.D
 	require.NoError(t, remaining.All(ctx, &docs))
-	require.Len(t, docs, 8)
+	require.Len(t, docs, 9)
 }
 
 func TestGeoWithinPlanarCenter(t *testing.T) {

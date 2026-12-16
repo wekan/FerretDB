@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Support equality-only `$all` in SQLite time-series partial TTL filters,
+  including dotted metadata paths through arrays.
+
 - Report SQLite time-series buckets opened for new metadata series in
   collection statistics.
 
