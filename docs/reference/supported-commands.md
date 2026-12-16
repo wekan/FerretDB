@@ -474,7 +474,7 @@ before any document matches.
 | `$eq`                     | ✅     | Added in FerretDB v1 |
 | `$exp`                    | ✅     | Preserves Decimal128 results for decimal inputs. |
 | `$expMovingAvg`           | ✅️     | Uses decimal arithmetic in `$setWindowFields`, accepts Decimal128 weights, and returns Decimal128 from the first contributing decimal input in each partition. |
-| `$filter`                 | ✅     | Supports zero-based `$$IDX` and named `arrayIndexAs` bindings. |
+| `$filter`                 | ✅     | Supports zero-based `$$IDX` and named `arrayIndexAs` bindings. A non-null limit must be a positive signed 32-bit integer, including an integral Decimal128 value. Empty arrays skip runtime limit evaluation. |
 | `$first` (accumulator)    | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1467) |
 | `$first` (array operator) | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1454) |
 | `$firstN`                 | ✅     | Returns the first elements in input order, including nulls. Accepts positive integer counts, including Decimal128. Evaluates operands when a document reaches the expression. |
@@ -510,7 +510,7 @@ before any document matches.
 | `$lt`                     | ✅     | Supported |
 | `$lte`                    | ✅     | Supported |
 | `$ltrim`                  | ✅     | Trims the start using the same character and argument rules as `$trim`. |
-| `$map`                    | ✅     | Supports zero-based `$$IDX` and named `arrayIndexAs` bindings. |
+| `$map`                    | ✅     | Supports zero-based `$$IDX` and named `arrayIndexAs` bindings. Validates options before optimizing the input and then the body. |
 | `$max`                    | ✅     | Supported |
 | `$maxN`                   | ✅     | Returns the largest values in reverse BSON order and skips nulls. Emits retained ties in reverse input order. Accepts positive integer counts, including Decimal128. Evaluates operands when a document reaches the expression. |
 | `$mergeObjects`           | ✅     | Folds constant merges and evaluates document-dependent operands from left to right, including in `$expr` filters. Ignores null and missing operands and returns error 40400 for invalid inputs. The window form returns the same code in document and range frames, as in MongoDB 8.3. |
@@ -532,7 +532,7 @@ before any document matches.
 | `$rand`                   | ✅     | Takes an empty object or array and returns a fresh double in [0, 1) per evaluation. |
 | `$range`                  | ✅     | Supported |
 | `$rank`                   | ✅     | In `$setWindowFields`. Requires one sort field and an empty argument object. Equal rank keys tie, with gaps after ties. Dotted rank inputs use aggregation field path traversal. |
-| `$reduce`                 | ✅     | Supports `as`, `valueAs`, and zero-based `$$IDX` or `arrayIndexAs` bindings. |
+| `$reduce`                 | ✅     | Supports `as`, `valueAs`, and zero-based `$$IDX` or `arrayIndexAs` bindings. Optimizes the input, initial value, and body in that order. |
 | `$regexFind`              | ⚠️     | Returns a match, code-point index, and captures. All three aggregation regex expressions compile constant patterns and options before reading documents and reuse the compiled pattern during execution. Uses Go regular expressions where supported and falls back to PCRE2 for constructs such as lookaround and numbered and named backreferences. Lookbehind requires a fixed length. `$` can match before a final newline, while `\z` requires the absolute end of the string. With multiline mode, `^` matches the start of the input and positions after internal newlines. Accepts the `i`, `m`, `s`, `x`, and `u` options. UTF-8 is enabled by default. Supports scoped inline `x` and `xx` switches. Inline `xx` also ignores unescaped spaces and tabs inside character classes. Supports inline comments, `(?^)` resets, inline no-auto-capture mode `(?n)`, and PCRE whitespace escapes `\h`, `\H`, `\v`, and `\V`. Also supports `\N` for non-newlines and code point escapes `\N{U+...}`, `\o{...}`, and `\cX`. |
 | `$regexFindAll`           | ⚠️     | Returns nonoverlapping matches, including zero-width matches. Uses the same regex syntax and options as `$regexFind`. |
 | `$regexMatch`             | ✅     | Uses the same regex syntax and options as `$regexFind`. |

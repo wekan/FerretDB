@@ -171,10 +171,10 @@ func TestConversionBounds(t *testing.T) {
 		}
 	})
 
-	t.Run("FilterLargeLimit", func(t *testing.T) {
+	t.Run("FilterLimitBounds", func(t *testing.T) {
 		arr, err := types.NewArray(int32(1), int32(2))
 		require.NoError(t, err)
-		spec, err := types.NewDocument("input", arr, "cond", true, "limit", int64(math.MaxInt64))
+		spec, err := types.NewDocument("input", arr, "cond", true, "limit", int64(math.MaxInt32))
 		require.NoError(t, err)
 		op, err := newFilter(spec)
 		require.NoError(t, err)
@@ -182,6 +182,14 @@ func TestConversionBounds(t *testing.T) {
 		actual, err := op.Process(doc)
 		require.NoError(t, err)
 		assert.Equal(t, 2, actual.(*types.Array).Len())
+
+		spec.Set("limit", int64(math.MaxInt64))
+		op, err = newFilter(spec)
+		require.NoError(t, err)
+		_, err = op.Process(doc)
+		var commandErr *handlererrors.CommandError
+		require.ErrorAs(t, err, &commandErr)
+		require.EqualValues(t, 327391, commandErr.Code())
 	})
 
 	t.Run("DateDoubleOverflowRejected", func(t *testing.T) {

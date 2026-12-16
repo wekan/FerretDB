@@ -21,6 +21,7 @@ import (
 	"strings"
 
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
+	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
@@ -52,35 +53,24 @@ func newMap(args ...any) (Operator, error) {
 
 	spec, ok := args[0].(*types.Document)
 	if !ok {
-		return nil, newOperatorError(
-			ErrArgsInvalidLen,
-			"$map",
-			fmt.Sprintf("$map only supports an object as its argument, but got %s", handlerparams.AliasFromType(args[0])),
-		)
-	}
-
-	input, err := spec.Get("input")
-	if err != nil {
-		return nil, newOperatorError(
-			ErrArgsInvalidLen,
-			"$map",
-			"Missing 'input' parameter to $map",
-		)
-	}
-
-	in, err := spec.Get("in")
-	if err != nil {
-		return nil, newOperatorError(
-			ErrArgsInvalidLen,
-			"$map",
-			"Missing 'in' parameter to $map",
-		)
+		return nil, handlererrors.NewCommandErrorMsg(16878, "$map only supports an object as its argument")
 	}
 
 	bindings, err := parseArrayBindings("$map", spec)
 	if err != nil {
 		return nil, err
 	}
+
+	input, err := spec.Get("input")
+	if err != nil {
+		return nil, handlererrors.NewCommandErrorMsg(16880, "Missing 'input' parameter to $map")
+	}
+
+	in, err := spec.Get("in")
+	if err != nil {
+		return nil, handlererrors.NewCommandErrorMsg(16882, "Missing 'in' parameter to $map")
+	}
+
 	return &mapOp{input: input, in: in, bindings: bindings}, nil
 }
 
@@ -101,11 +91,7 @@ func (m *mapOp) processWithContext(ctx context.Context, doc *types.Document) (an
 
 	arr, ok := input.(*types.Array)
 	if !ok {
-		return nil, newOperatorError(
-			ErrArgsInvalidLen,
-			"$map",
-			fmt.Sprintf("input to $map must be an array not %s", handlerparams.AliasFromType(input)),
-		)
+		return nil, handlererrors.NewCommandErrorMsg(16883, fmt.Sprintf("input to $map must be an array not %s", handlerparams.AliasFromType(input)))
 	}
 
 	res := types.MakeArray(arr.Len())

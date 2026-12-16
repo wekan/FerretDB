@@ -316,9 +316,7 @@ func replaceConstantReferences(expr any, variables, input *types.Document, defer
 		if value.Len() == 1 {
 			switch name := value.Command(); name {
 			case "$map", "$filter", "$reduce":
-				if spec, ok := must.NotFail(value.Get(name)).(*types.Document); ok {
-					return bindScopedArrayOperator(name, spec, variables, input, deferred, constant)
-				}
+				return bindScopedArrayOperator(value, variables, input, deferred, constant)
 			}
 		}
 
@@ -365,11 +363,22 @@ func constantLiteral(value any) *types.Document {
 
 // bindScopedArrayOperator preserves variables introduced by the array operator
 // while resolving inherited references in both the input and the body.
-func bindScopedArrayOperator(operator string, spec, vars, input *types.Document, deferred map[string]bool, constant bool) (*types.Document, error) {
-	bindings, err := parseArrayBindings(operator, spec)
+func bindScopedArrayOperator(expression, vars, input *types.Document, deferred map[string]bool, constant bool) (*types.Document, error) {
+	op, err := NewOperator(expression)
 	if err != nil {
 		return nil, err
 	}
+	var bindings arrayBindings
+	switch op := op.(type) {
+	case *mapOp:
+		bindings = op.bindings
+	case *filter:
+		bindings = op.bindings
+	case *reduce:
+		bindings = op.bindings
+	}
+	operator := expression.Command()
+	spec := must.NotFail(expression.Get(operator)).(*types.Document)
 	scoped := make(map[string]bool, len(deferred)+3)
 	maps.Copy(scoped, deferred)
 	scoped[bindings.element] = true

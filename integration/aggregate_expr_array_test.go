@@ -1156,3 +1156,91 @@ func TestAggregateExprDeferredOperandValidation(t *testing.T) {
 		})
 	}
 }
+
+func TestHigherOrderArrayExpressionTiming(t *testing.T) {
+	t.Parallel()
+	ctx, coll := setup.Setup(t)
+	_, err := coll.InsertOne(ctx, bson.M{"_id": 1, "zero": 0})
+	require.NoError(t, err)
+	decimalOne, err := primitive.ParseDecimal128("1.0")
+	require.NoError(t, err)
+	decimalFraction, err := primitive.ParseDecimal128("1.5")
+	require.NoError(t, err)
+	decimalNearOne, err := primitive.ParseDecimal128("1.000000000000000000000000000001")
+	require.NoError(t, err)
+
+	filter := func(input, limit any) bson.M {
+		return bson.M{"$filter": bson.M{"input": input, "cond": true, "limit": limit}}
+	}
+	array := bson.A{1, 2}
+	constantDivide := bson.M{"$divide": bson.A{1, 0}}
+	constantMod := bson.M{"$mod": bson.A{1, 0}}
+	for _, tc := range []struct {
+		name       string
+		expression bson.M
+		id         int
+		want       any
+		code       int32
+	}{
+		{"EmptyArraySkipsZeroLimit", filter(bson.A{}, 0), 1, bson.A{}, 0},
+		{"EmptyArraySkipsDocumentDependentLimit", filter(bson.A{}, bson.M{"$divide": bson.A{1, "$zero"}}), 1, bson.A{}, 0},
+		{"EmptyArrayOptimizesConstantLimit", filter(bson.A{}, constantDivide), 1, nil, 2},
+		{"NullInputSkipsLimit", filter(nil, 0), 1, nil, 0},
+		{"DecimalIntegralLimit", filter(array, decimalOne), 1, bson.A{int32(1)}, 0},
+		{"DecimalNearIntegralLimit", filter(array, decimalNearOne), 1, nil, 327391},
+		{"DecimalFractionalLimit", filter(array, decimalFraction), 1, nil, 327391},
+		{"DoubleIntegralLimit", filter(array, 1.0), 1, bson.A{int32(1)}, 0},
+		{"DoubleFractionalLimit", filter(array, 1.5), 1, nil, 327391},
+		{"MaximumIntegralLimit", filter(array, int64(math.MaxInt32)), 1, bson.A{int32(1), int32(2)}, 0},
+		{"OversizedLimit", filter(array, int64(math.MaxInt32)+1), 1, nil, 327391},
+		{"UndersizedLimit", filter(array, int64(math.MinInt32)-1), 1, nil, 327391},
+		{"MinimumIntLimit", filter(array, int32(math.MinInt32)), 1, nil, 327392},
+		{"ZeroLimit", filter(array, 0), 1, nil, 327392},
+		{"InvalidLimitWithNoDocuments", filter(array, 0), 2, nil, 0},
+		{"InvalidFilterInput", filter(1, 0), 1, nil, 28651},
+		{"InvalidMapInput", bson.M{"$map": bson.M{"input": 1, "in": "$$this"}}, 1, nil, 16883},
+		{"InvalidReduceInput", bson.M{"$reduce": bson.M{"input": 1, "initialValue": 0, "in": "$$value"}}, 1, nil, 40080},
+		{"FilterOptimizesConditionBeforeLimit", bson.M{"$filter": bson.D{{"limit", constantMod}, {"input", array}, {"cond", constantDivide}}}, 2, nil, 2},
+		{"MapOptimizesInputBeforeBody", bson.M{"$map": bson.D{{"in", constantMod}, {"input", constantDivide}}}, 2, nil, 2},
+		{"ReduceOptimizesInitialBeforeBody", bson.M{"$reduce": bson.D{{"in", constantMod}, {"input", array}, {"initialValue", constantDivide}}}, 2, nil, 2},
+		{"FilterRejectsArraySpec", bson.M{"$filter": bson.A{bson.M{"input": array, "cond": true}}}, 2, nil, 28646},
+		{"MapRejectsArraySpec", bson.M{"$map": bson.A{bson.M{"input": array, "in": "$$this"}}}, 2, nil, 16878},
+		{"ReduceRejectsArraySpec", bson.M{"$reduce": bson.A{bson.M{"input": array, "initialValue": 0, "in": "$$value"}}}, 2, nil, 40075},
+		{"FilterRequiresCondition", bson.M{"$filter": bson.M{"input": array}}, 2, nil, 28650},
+		{"MapRequiresBody", bson.M{"$map": bson.M{"input": array}}, 2, nil, 16882},
+		{"ReduceRequiresInitialValue", bson.M{"$reduce": bson.M{"input": array, "in": "$$value"}}, 2, nil, 40078},
+		{"FilterRejectsUnknownOption", bson.M{"$filter": bson.M{"input": array, "cond": true, "extra": constantDivide}}, 2, nil, 28647},
+		{"MapRejectsUnknownOption", bson.M{"$map": bson.M{"input": array, "in": "$$this", "extra": constantDivide}}, 2, nil, 16879},
+		{"ReduceRejectsUnknownOption", bson.M{"$reduce": bson.M{"input": array, "initialValue": 0, "in": "$$value", "extra": constantDivide}}, 2, nil, 40076},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			match := bson.M{"_id": tc.id}
+			projection := bson.M{"_id": false, "value": tc.expression}
+			for _, aggregate := range []bool{false, true} {
+				var cursor *mongo.Cursor
+				var err error
+				if aggregate {
+					cursor, err = coll.Aggregate(ctx, bson.A{bson.M{"$match": match}, bson.M{"$project": projection}})
+				} else {
+					cursor, err = coll.Find(ctx, match, options.Find().SetProjection(projection))
+				}
+				var rows []bson.M
+				if err == nil {
+					err = cursor.All(ctx, &rows)
+				}
+				if tc.code != 0 {
+					var commandError mongo.CommandError
+					require.ErrorAs(t, err, &commandError, "aggregate=%t", aggregate)
+					require.Equal(t, tc.code, commandError.Code, "aggregate=%t", aggregate)
+					continue
+				}
+				require.NoError(t, err, "aggregate=%t", aggregate)
+				if tc.id == 2 {
+					require.Empty(t, rows)
+				} else {
+					require.Equal(t, []bson.M{{"value": tc.want}}, rows)
+				}
+			}
+		})
+	}
+}

@@ -16,6 +16,7 @@ package operators
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -29,7 +30,36 @@ func isArrayBindingOption(key string) bool {
 	return key == "as" || key == "arrayIndexAs" || key == "valueAs"
 }
 
+// arrayOperatorOperands lists expression options in MongoDB's optimization order.
+func arrayOperatorOperands(operator string) []string {
+	switch operator {
+	case "$map":
+		return []string{"input", "in"}
+	case "$filter":
+		return []string{"input", "cond", "limit"}
+	case "$reduce":
+		return []string{"input", "initialValue", "in"}
+	default:
+		return nil
+	}
+}
+
 func parseArrayBindings(operator string, spec *types.Document) (arrayBindings, error) {
+	operands := arrayOperatorOperands(operator)
+	for _, key := range spec.Keys() {
+		if slices.Contains(operands, key) || key == "as" || key == "arrayIndexAs" || (key == "valueAs" && operator == "$reduce") {
+			continue
+		}
+		switch operator {
+		case "$reduce":
+			return arrayBindings{}, handlererrors.NewCommandErrorMsg(40076, "$reduce found an unknown argument: "+key)
+		case "$filter":
+			return arrayBindings{}, handlererrors.NewCommandErrorMsg(28647, "Unrecognized parameter to $filter: "+key)
+		default:
+			return arrayBindings{}, handlererrors.NewCommandErrorMsg(16879, "Unrecognized parameter to $map: "+key)
+		}
+	}
+
 	element, err := arrayBindingName(spec, "as", "this")
 	if err != nil {
 		return arrayBindings{}, err
@@ -57,13 +87,6 @@ func parseArrayBindings(operator string, spec *types.Document) (arrayBindings, e
 			}
 		}
 	case "$map", "$filter":
-		if spec.Has("valueAs") {
-			code := handlererrors.ErrorCode(16879)
-			if operator == "$filter" {
-				code = 28647
-			}
-			return arrayBindings{}, handlererrors.NewCommandErrorMsg(code, "Unrecognized parameter to "+operator+": valueAs")
-		}
 		if element == index {
 			code := handlererrors.ErrorCode(9375801)
 			if operator == "$filter" {

@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Match MongoDB's option validation and operand optimization order for
+  `$map`, `$filter`, and `$reduce`. Skip runtime `$filter` limit evaluation
+  for empty arrays and accept positive integral limits within the signed
+  32-bit range, including Decimal128 values.
+
 - Defer operand evaluation in `$getField`, `$setField`, and `$unsetField`
   until a document reaches the expression. Validate syntax on empty input
   and skip `$setField` value evaluation when the input is null or missing.

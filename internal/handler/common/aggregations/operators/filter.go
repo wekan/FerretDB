@@ -18,7 +18,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 
+	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
@@ -52,35 +54,24 @@ func newFilter(args ...any) (Operator, error) {
 
 	spec, ok := args[0].(*types.Document)
 	if !ok {
-		return nil, newOperatorError(
-			ErrArgsInvalidLen,
-			"$filter",
-			fmt.Sprintf("$filter only supports an object as its argument, but got %s", handlerparams.AliasFromType(args[0])),
-		)
-	}
-
-	input, err := spec.Get("input")
-	if err != nil {
-		return nil, newOperatorError(
-			ErrArgsInvalidLen,
-			"$filter",
-			"Missing 'input' parameter to $filter",
-		)
-	}
-
-	cond, err := spec.Get("cond")
-	if err != nil {
-		return nil, newOperatorError(
-			ErrArgsInvalidLen,
-			"$filter",
-			"Missing 'cond' parameter to $filter",
-		)
+		return nil, handlererrors.NewCommandErrorMsg(28646, "$filter only supports an object as its argument")
 	}
 
 	bindings, err := parseArrayBindings("$filter", spec)
 	if err != nil {
 		return nil, err
 	}
+
+	input, err := spec.Get("input")
+	if err != nil {
+		return nil, handlererrors.NewCommandErrorMsg(28648, "Missing 'input' parameter to $filter")
+	}
+
+	cond, err := spec.Get("cond")
+	if err != nil {
+		return nil, handlererrors.NewCommandErrorMsg(28650, "Missing 'cond' parameter to $filter")
+	}
+
 	f := &filter{input: input, cond: cond, bindings: bindings}
 
 	if spec.Has("limit") {
@@ -108,11 +99,11 @@ func (f *filter) processWithContext(ctx context.Context, doc *types.Document) (a
 
 	arr, ok := input.(*types.Array)
 	if !ok {
-		return nil, newOperatorError(
-			ErrArgsInvalidLen,
-			"$filter",
-			fmt.Sprintf("input to $filter must be an array not %s", handlerparams.AliasFromType(input)),
-		)
+		return nil, handlererrors.NewCommandErrorMsg(28651, fmt.Sprintf("input to $filter must be an array not %s", handlerparams.AliasFromType(input)))
+	}
+
+	if arr.Len() == 0 {
+		return arr, nil
 	}
 
 	limit := int64(-1)
@@ -124,21 +115,14 @@ func (f *filter) processWithContext(ctx context.Context, doc *types.Document) (a
 		}
 
 		if !isNullValue(limitValue) {
-			n, err := handlerparams.GetWholeNumberParam(limitValue)
-			if err != nil {
-				return nil, newOperatorError(
-					ErrArgsInvalidLen,
-					"$filter",
-					fmt.Sprintf("$filter: limit must be represented as a 32-bit integral value: %s", handlerparams.AliasFromType(limitValue)),
-				)
+			n, err := filterLimitInteger(limitValue)
+			if err != nil || n < math.MinInt32 || n > math.MaxInt32 {
+				return nil, handlererrors.NewCommandErrorMsg(327391,
+					fmt.Sprintf("$filter: limit must be represented as a 32-bit integral value: %s", types.FormatAnyValue(limitValue)))
 			}
-
 			if n < 1 {
-				return nil, newOperatorError(
-					ErrArgsInvalidLen,
-					"$filter",
-					fmt.Sprintf("$filter: limit must be greater than 0: %d", n),
-				)
+				return nil, handlererrors.NewCommandErrorMsg(327392,
+					fmt.Sprintf("$filter: limit must be greater than 0: %s", types.FormatAnyValue(limitValue)))
 			}
 
 			limit = n
@@ -182,6 +166,18 @@ func (f *filter) processWithContext(ctx context.Context, doc *types.Document) (a
 	}
 
 	return res, nil
+}
+
+// filterLimitInteger accepts exact integer values, including integral Decimal128.
+func filterLimitInteger(value any) (int64, error) {
+	if decimal, ok := value.(types.Decimal128); ok {
+		number, err := DecimalOperand(decimal)
+		if err != nil {
+			return 0, err
+		}
+		return number.Int64()
+	}
+	return handlerparams.GetWholeNumberParam(value)
 }
 
 // check interfaces

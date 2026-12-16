@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
@@ -51,43 +52,27 @@ func newReduce(args ...any) (Operator, error) {
 
 	spec, ok := args[0].(*types.Document)
 	if !ok {
-		return nil, newOperatorError(
-			ErrArgsInvalidLen,
-			"$reduce",
-			fmt.Sprintf("$reduce only supports an object as its argument, but got %s", handlerparams.AliasFromType(args[0])),
-		)
-	}
-
-	input, err := spec.Get("input")
-	if err != nil {
-		return nil, newOperatorError(
-			ErrArgsInvalidLen,
-			"$reduce",
-			"Missing 'input' parameter to $reduce",
-		)
-	}
-
-	initialValue, err := spec.Get("initialValue")
-	if err != nil {
-		return nil, newOperatorError(
-			ErrArgsInvalidLen,
-			"$reduce",
-			"Missing 'initialValue' parameter to $reduce",
-		)
-	}
-
-	in, err := spec.Get("in")
-	if err != nil {
-		return nil, newOperatorError(
-			ErrArgsInvalidLen,
-			"$reduce",
-			"Missing 'in' parameter to $reduce",
-		)
+		return nil, handlererrors.NewCommandErrorMsg(40075, "$reduce only supports an object as its argument")
 	}
 
 	bindings, err := parseArrayBindings("$reduce", spec)
 	if err != nil {
 		return nil, err
+	}
+
+	input, err := spec.Get("input")
+	if err != nil {
+		return nil, handlererrors.NewCommandErrorMsg(40077, "$reduce requires 'input' to be specified")
+	}
+
+	initialValue, err := spec.Get("initialValue")
+	if err != nil {
+		return nil, handlererrors.NewCommandErrorMsg(40078, "$reduce requires 'initialValue' to be specified")
+	}
+
+	in, err := spec.Get("in")
+	if err != nil {
+		return nil, handlererrors.NewCommandErrorMsg(40079, "$reduce requires 'in' to be specified")
 	}
 
 	return &reduce{
@@ -115,11 +100,7 @@ func (r *reduce) processWithContext(ctx context.Context, doc *types.Document) (a
 
 	arr, ok := input.(*types.Array)
 	if !ok {
-		return nil, newOperatorError(
-			ErrArgsInvalidLen,
-			"$reduce",
-			fmt.Sprintf("input to $reduce must be an array not %s", handlerparams.AliasFromType(input)),
-		)
+		return nil, handlererrors.NewCommandErrorMsg(40080, fmt.Sprintf("input to $reduce must be an array not %s", handlerparams.AliasFromType(input)))
 	}
 
 	accumulator, err := evaluateExpressionValue(ctx, r.initialValue, doc, false)

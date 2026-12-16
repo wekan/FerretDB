@@ -39,7 +39,7 @@ newest push, and the platforms each test image publishes from its registry.
   `$indexOfArray` also validates constant array operands with document-dependent
   searches and bounds. `$sortArray` parses its literal sort pattern before
   reading documents and compares complete array values. Verify remaining
-  array-expression optimizations. Add locale-specific aggregation collation
+  array-expression optimizations and cross-backend execution. Add locale-specific aggregation collation
   and verify collation-aware ranking for array selection and accumulators.
   Extend locale-specific comparisons to read and write commands and verify index eligibility.
   Implement locale-specific collection defaults and index comparison semantics.
