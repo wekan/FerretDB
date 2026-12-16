@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Run MongoDB wire regressions for Turso and DuckDB with
+  `./build.sh test-sqlstore-local`, including partial TTL and `collMod`.
+
 - Add ordinary `collMod` TTL edits and atomic expiration rechecks to the shared
   SQL backend. Verify Turso and DuckDB, including partial filters, stale
   candidates, and rollback when a recheck fails.

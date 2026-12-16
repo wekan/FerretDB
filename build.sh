@@ -26,7 +26,7 @@
 #   ./build.sh test-sqlserver [regex] # SQL Server live tests (FERRETDB_SQLSERVER_URL)
 #   ./build.sh test-firebird [regex]  # Firebird live tests (FERRETDB_FIREBIRD_URL)
 #   ./build.sh test-hana-sql [regex]  # HANA SQL live tests (FERRETDB_HANA_SQL_URL)
-#   ./build.sh test-sqlstore-local     # embedded DuckDB and Turso SQL backend tests
+#   ./build.sh test-sqlstore-local     # Turso and DuckDB storage and wire tests
 #   ./build.sh test-ibm-drivers        # opt-in Db2/Informix compatibility probes
 #   ./build.sh test-one <Test> [seq|par]   # one integration test (default parallel)
 #   ./build.sh test-proxy              # proxy TLS and wire translation tests
@@ -815,6 +815,23 @@ act_test_sqlstore() {
   fi
 }
 
+act_test_sqlstore_local() (
+  local tags=ferretdb_enterprise_sql,ferretdb_duckdb,ferretdb_turso work backend
+  go_env || return
+  export CGO_ENABLED=1
+  go test -count=1 -tags "$tags" -run '^Test(DuckDB|Turso)$' ./internal/backends/sqlstore || return
+
+  work="$(mktemp -d "${TMPDIR:-$ROOT/tmp}/ferretdb-sqlstore-local.XXXXXX")" || return
+  trap 'rm -rf -- "$work"' EXIT
+  work="$(cd "$work" && pwd -P)" || return
+  cd integration || return
+  go test -c -tags "$tags" -o "$work/integration.test" . || return
+  for backend in ferretdb-turso ferretdb-duckdb; do
+    "$work/integration.test" -test.run '^TestIndexTTLMultikey$' -test.timeout=10m \
+      -target-backend="$backend" -target-tls || return
+  done
+)
+
 # ---- test menu and logs --------------------------------------------------
 wekan_checkout() {
   local dir="$ROOT"
@@ -1046,11 +1063,7 @@ case "${1:-}" in
   test-sqlserver) act_test_sqlstore FERRETDB_SQLSERVER_URL SQLServer sqlserver "${2:-}" ;;
   test-firebird) act_test_sqlstore FERRETDB_FIREBIRD_URL Firebird firebird "${2:-}" ;;
   test-hana-sql) act_test_sqlstore FERRETDB_HANA_SQL_URL HANA hana-sql "${2:-}" ;;
-  test-sqlstore-local)
-    go_env
-    CGO_ENABLED=1 go test -count=1 -tags ferretdb_enterprise_sql,ferretdb_duckdb,ferretdb_turso \
-      -run '^Test(DuckDB|Turso)$' ./internal/backends/sqlstore
-    ;;
+  test-sqlstore-local) act_test_sqlstore_local ;;
   test-ibm-drivers) test_with_log ibm-driver-probe act_test_ibm_drivers ;;
   unit)       act_unit ;;
   lint)       act_lint ;;

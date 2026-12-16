@@ -783,8 +783,8 @@ func TestTimeSeriesRejectsIndexExpirationChange(t *testing.T) {
 
 func TestIndexTTLMultikey(t *testing.T) {
 	t.Parallel()
-	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMySQL(t) && !setup.IsMongoDB(t) {
-		t.Skip("requires SQLite, native PostgreSQL, MySQL, or MongoDB")
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMySQL(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires SQLite, native PostgreSQL, MySQL, shared SQL storage, or MongoDB")
 	}
 	s := setup.SetupWithOpts(t, &setup.SetupOpts{
 		BackendOptions: &setup.BackendOpts{TTLCleanupInterval: 100 * time.Millisecond},
@@ -809,10 +809,14 @@ func TestIndexTTLMultikey(t *testing.T) {
 			Options: options.Index().SetExpireAfterSeconds(7200).SetPartialFilterExpression(bson.M{"policy": "<short>"}),
 		})
 		require.NoError(t, err)
-		require.NoError(t, coll.Database().RunCommand(ctx, bson.D{
+		var reply bson.M
+		err = coll.Database().RunCommand(ctx, bson.D{
 			{"collMod", coll.Name()},
 			{"index", bson.D{{"keyPattern", bson.D{{field, 1}}}, {"expireAfterSeconds", 0}}},
-		}).Err())
+		}).Decode(&reply)
+		require.NoError(t, err)
+		require.EqualValues(t, 7200, reply["expireAfterSeconds_old"])
+		require.EqualValues(t, 0, reply["expireAfterSeconds_new"])
 	}
 
 	want := []string{"outsideFilter", "future", "nestedArray", "empty", "wrongPosition"}

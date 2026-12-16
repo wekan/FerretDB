@@ -46,9 +46,15 @@ func IsMySQL(tb testtb.TB) bool {
 	return *targetBackendF == "ferretdb-mysql"
 }
 
-// IsSQLStore reports whether the target uses Oracle or SQL Server storage.
+// IsSQLStore reports whether the target uses shared SQL storage.
 func IsSQLStore(tb testtb.TB) bool {
-	return *targetBackendF == "ferretdb-oracle" || *targetBackendF == "ferretdb-sqlserver" || *targetBackendF == "ferretdb-firebird" || *targetBackendF == "ferretdb-hana-sql"
+	switch *targetBackendF {
+	case "ferretdb-oracle", "ferretdb-sqlserver", "ferretdb-firebird", "ferretdb-hana-sql",
+		"ferretdb-turso", "ferretdb-duckdb":
+		return true
+	default:
+		return false
+	}
 }
 
 // IsMongoDB returns true if the current test is running for MongoDB.

@@ -163,6 +163,10 @@ self-hosted libSQL endpoint, set `FERRETDB_LIBSQL_AUTH_TOKEN`. Supply tokens
 as environment variables. The [official libSQL Docker image](https://github.com/tursodatabase/libsql/blob/main/docs/DOCKER.md)
 can be used for a local test.
 
+In this FerretDB checkout, run `./build.sh test-sqlstore-local` for the
+Turso and DuckDB storage tests and MongoDB wire tests for partial TTL cleanup
+and `collMod`.
+
 In the WeKan checkout, run `./build.sh test-db turso,duckdb,libsql` to test
 both native builds and a temporary libSQL Docker instance. To test managed
 Turso Cloud, set `FERRETDB_TURSO_CLOUD_URL` and

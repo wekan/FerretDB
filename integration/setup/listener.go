@@ -113,7 +113,7 @@ func setupListener(tb testtb.TB, ctx context.Context, logger *slog.Logger, opts 
 
 	require.Empty(tb, *targetURLF, "-target-url must be empty for in-process FerretDB")
 
-	var handler, oracleURL, sqlServerURL, firebirdURL, hanaSQLURL string
+	var handler, oracleURL, sqlServerURL, firebirdURL, hanaSQLURL, tursoURL, duckDBURL string
 
 	switch *targetBackendF {
 	case "ferretdb-postgresql":
@@ -144,12 +144,18 @@ func setupListener(tb testtb.TB, ctx context.Context, logger *slog.Logger, opts 
 		require.NotEmpty(tb, *hanaURLF, "-hana-url must be set for %q", *targetBackendF)
 		handler = "hana"
 
-	case "ferretdb-oracle", "ferretdb-sqlserver", "ferretdb-firebird", "ferretdb-hana-sql":
+	case "ferretdb-oracle", "ferretdb-sqlserver", "ferretdb-firebird", "ferretdb-hana-sql", "ferretdb-turso", "ferretdb-duckdb":
 		require.Empty(tb, *postgreSQLURLF)
 		require.Empty(tb, *sqliteURLF)
 		require.Empty(tb, *mysqlURLF)
 		require.Empty(tb, *hanaURLF)
 		switch *targetBackendF {
+		case "ferretdb-turso":
+			handler = "turso"
+			tursoURL = filepath.Join(tb.TempDir(), "catalog.db")
+		case "ferretdb-duckdb":
+			handler = "duckdb"
+			duckDBURL = filepath.Join(tb.TempDir(), "catalog.db")
 		case "ferretdb-oracle":
 			handler = "oracle"
 			oracleURL = os.Getenv("FERRETDB_ORACLE_URL")
@@ -217,6 +223,8 @@ func setupListener(tb testtb.TB, ctx context.Context, logger *slog.Logger, opts 
 		SQLServerURL:  sqlServerURL,
 		FirebirdURL:   firebirdURL,
 		HANASQLURL:    hanaSQLURL,
+		TursoURL:      tursoURL,
+		DuckDBURL:     duckDBURL,
 
 		TestOpts: registry.TestOpts{
 			DisablePushdown:         *disablePushdownF,
