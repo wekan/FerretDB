@@ -111,6 +111,45 @@ func TestFindSparseIndex(t *testing.T) {
 		})
 	}
 
+	// Top-level range comparisons can use an ordinary sparse index even
+	// when some records have nulls, arrays, or no indexed field.
+	_, err = coll.UpdateOne(ctx, bson.M{"_id": 1}, bson.M{"$set": bson.M{"b": bson.A{1, 5}}})
+	require.NoError(t, err)
+	_, err = coll.UpdateOne(ctx, bson.M{"_id": 3}, bson.M{"$set": bson.M{"b": 3}})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		operator string
+		value    any
+		ids      []int32
+		sparse   bool
+	}{
+		{"$lt", 2, []int32{1}, true},
+		{"$lte", 3, []int32{1, 3}, true},
+		{"$gt", 3, []int32{1}, true},
+		{"$gte", 3, []int32{1, 3}, true},
+		{"$ne", nil, []int32{1, 3}, true},
+		{"$ne", 3, []int32{1, 2, 4, 5, 6}, false},
+		{"$gte", nil, []int32{2, 4, 5, 6}, false},
+		{"$lte", nil, []int32{2, 4, 5, 6}, false},
+	} {
+		filter := bson.M{"b": bson.M{tc.operator: tc.value}}
+		require.Equal(t, tc.ids, find(nil, filter), "%v", filter)
+		if setup.IsSQLite(t) {
+			command := bson.D{{Key: "find", Value: coll.Name()}, {Key: "filter", Value: filter}}
+			var explain struct {
+				Stats struct {
+					Indexes []string `bson:"indexesUsed"`
+				} `bson:"executionStats"`
+			}
+			require.NoError(t, coll.Database().RunCommand(ctx, bson.D{
+				{Key: "explain", Value: command}, {Key: "verbosity", Value: "executionStats"},
+			}).Decode(&explain))
+			require.Equal(t, tc.sparse, len(explain.Stats.Indexes) == 1 && explain.Stats.Indexes[0] == "sparse_ax_b", "%v", filter)
+		}
+	}
+	_, err = coll.UpdateMany(ctx, bson.M{"_id": bson.M{"$in": bson.A{1, 3}}}, bson.M{"$unset": bson.M{"b": 1}})
+	require.NoError(t, err)
+
 	count := func(query bson.M, hint any, skip, limit int64, want int64) {
 		t.Helper()
 		command := bson.D{{Key: "count", Value: coll.Name()}, {Key: "query", Value: query}}

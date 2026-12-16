@@ -602,21 +602,21 @@ func TestPrepareWhereClause(t *testing.T) {
 		"RangeLtePushed": {
 			filter: must.NotFail(types.NewDocument("count",
 				must.NotFail(types.NewDocument("$lte", int64(100))))),
-			expectWhere: ` WHERE ` + scalarExpr("count") + ` <= ?`,
+			expectWhere: ` WHERE (` + scalarExpr("count") + ` <= ? OR typeof(` + scalarExpr("count") + `) = 'text')`,
 			expectArgs:  []any{int64(100)},
 		},
 		"RangeDatePushed": {
 			// a date bound is compared as its Unix-millis (how sjson stores dates).
 			filter: must.NotFail(types.NewDocument("dueAt",
 				must.NotFail(types.NewDocument("$lte", time.UnixMilli(1700))))),
-			expectWhere: ` WHERE ` + scalarExpr("dueAt") + ` <= ?`,
+			expectWhere: ` WHERE (` + scalarExpr("dueAt") + ` <= ? OR typeof(` + scalarExpr("dueAt") + `) = 'text')`,
 			expectArgs:  []any{int64(1700)},
 		},
 		"RangeBetweenPushed": {
 			// week filter shape {$gte: A, $lte: B}: both arms ANDed.
 			filter: must.NotFail(types.NewDocument("dueAt",
 				must.NotFail(types.NewDocument("$gte", int64(10), "$lte", int64(20))))),
-			expectWhere: ` WHERE (` + scalarExpr("dueAt") + ` >= ? AND ` + scalarExpr("dueAt") + ` <= ?)`,
+			expectWhere: ` WHERE ((` + scalarExpr("dueAt") + ` >= ? AND ` + scalarExpr("dueAt") + ` <= ?) OR typeof(` + scalarExpr("dueAt") + `) = 'text')`,
 			expectArgs:  []any{int64(10), int64(20)},
 		},
 		"RangeStringBoundNotPushed": {

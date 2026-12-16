@@ -792,7 +792,20 @@ func operatorCondition(expr, key string, doc *types.Document) (string, []any, bo
 	// numeric/date range operators, extracted with ->> (see rangeConditions).
 	scalarExpr := fmt.Sprintf(`%s->>%s`, metadata.DefaultColumn, quoteJSONLabel(key))
 
-	return rangeConditions(scalarExpr, doc)
+	condition, args, ok := rangeConditions(scalarExpr, doc)
+	if !ok {
+		return "", nil, false
+	}
+	// SQLite extracts arrays, Decimal128 and non-finite doubles as
+	// text. Text already passes numeric lower bounds. Keep it explicitly
+	// for upper bounds so the BSON filter can inspect the original value.
+	for _, operator := range []string{"$lt", "$lte"} {
+		value, _ := doc.Get(operator)
+		if _, pushed := numericBound(value); pushed {
+			return fmt.Sprintf("(%s OR typeof(%s) = 'text')", condition, scalarExpr), args, true
+		}
+	}
+	return condition, args, true
 }
 
 // elemMatchCondition pushes the document form of $elemMatch when every inner

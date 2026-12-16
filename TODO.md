@@ -57,8 +57,9 @@ newest push, and the platforms each test image publishes from its registry.
   other key types and backends. Extend numeric path validation, bounds, and
   hints to other backends and index types. SQLite supports ordinary sparse B-trees,
   including unique keys, explicit hints, and automatic selection for supported
-  top-level predicates that guarantee index membership. Extend automatic selection
-  to more predicates and support sparse B-trees on other backends. Extend compound parallel-array validation beyond ordinary
+  top-level predicates that guarantee index membership, including scalar ranges
+  and non-null checks. Extend automatic selection to eligible dotted and other
+  predicates and support sparse B-trees on other backends. Extend compound parallel-array validation beyond ordinary
   SQLite, PostgreSQL, MySQL, MariaDB, and shared SQL indexes. Natural record order is verified on MySQL 8.4 and MariaDB
   12.3. Verify other MySQL-compatible engines and extend natural order to
   backends without record-order support.

@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Select eligible SQLite sparse indexes for top-level scalar range comparisons
+  with non-null bounds and for non-null checks using `$ne: null`. Keep array
+  values and text-encoded numbers available for exact range comparison.
+
 - Automatically use eligible SQLite sparse indexes when top-level equality,
   membership, or existence predicates guarantee a sparse index entry for each
   match. Handle conjunctions and disjunctions without dropping missing-field matches.

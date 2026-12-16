@@ -89,11 +89,28 @@ func requiresSparseField(value any) bool {
 	if !ok {
 		return sparseScalar(value)
 	}
-	if exists, _ := predicates.Get("$exists"); exists == true {
-		return true
-	}
-	if eq, err := predicates.Get("$eq"); err == nil && sparseScalar(eq) {
-		return true
+	for _, operator := range predicates.Keys() {
+		operand := must.NotFail(predicates.Get(operator))
+		switch operator {
+		case "$exists":
+			if operand == true {
+				return true
+			}
+		case "$eq":
+			if sparseScalar(operand) {
+				return true
+			}
+		case "$gt", "$gte", "$lt", "$lte":
+			// Non-null scalar bounds cannot match a missing field because
+			// the query comparison brackets by BSON type.
+			if _, regex := operand.(types.Regex); !regex && sparseScalar(operand) {
+				return true
+			}
+		case "$ne":
+			if _, null := operand.(types.NullType); null {
+				return true
+			}
+		}
 	}
 	candidates, _ := predicates.Get("$in")
 	values, ok := candidates.(*types.Array)
