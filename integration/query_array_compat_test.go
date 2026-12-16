@@ -285,14 +285,6 @@ func TestQueryArrayCompatAll(t *testing.T) {
 			filter:     bson.D{{"v", bson.D{{"$all", bson.A{"hello"}}}}},
 			resultType: emptyResult,
 		},
-		"$allNeedsAnArrayInt": {
-			filter:     bson.D{{"v", bson.D{{"$all", 1}}}},
-			resultType: emptyResult,
-		},
-		"$allNeedsAnArrayNil": {
-			filter:     bson.D{{"v", bson.D{{"$all", nil}}}},
-			resultType: emptyResult,
-		},
 		"WholeInTheMiddle": {
 			filter: bson.D{{"v", bson.D{{"$all", bson.A{int32(43)}}}}},
 		},

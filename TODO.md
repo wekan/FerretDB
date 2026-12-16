@@ -170,7 +170,7 @@ newest push, and the platforms each test image publishes from its registry.
   Binary bit tests can also participate. Verify remaining redaction-safe
   predicates. Query `$all` supports independent `$elemMatch` members and
   handles missing branches and terminal array positions for literal and
-  regex members on dotted paths. Dotted `$elemMatch` also considers both
+  regex members on dotted paths, with operand validation before scanning. Dotted `$elemMatch` also considers both
   explicit array positions and document fields with numeric names, as do
   `$size`, `$mod`, bit predicates, and `$type`. The latter keeps omitted
   branches distinct from BSON null.

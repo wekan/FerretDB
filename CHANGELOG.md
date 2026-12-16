@@ -2,6 +2,11 @@
 
 <!-- markdownlint-disable MD024 MD034 -->
 
+## Upcoming FerretDB release
+
+- Reject non-array `$all` operands and malformed regular expressions in
+  `$all` lists before scanning documents.
+
 ## [v1.132.0](https://github.com/wekan/FerretDB/releases/tag/v1.132.0) (2026-12-16)
 
 - Support mixed BSON type aliases and numeric codes in `$type` lists.

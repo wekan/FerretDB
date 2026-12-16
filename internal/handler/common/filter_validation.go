@@ -127,24 +127,35 @@ func validateMatchPredicate(name string, operand any) error {
 			return undefinedMatchOperand()
 		}
 	case "$in", "$nin", "$all":
-		if values, ok := operand.(*types.Array); ok {
-			var elementMode bool
+		values, ok := operand.(*types.Array)
+		if !ok {
 			if name == "$all" {
-				var err error
-				if elementMode, err = parseAllMode(values); err != nil {
+				return handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue,
+					"$all needs an array", "$all")
+			}
+			return nil
+		}
+		var elementMode bool
+		if name == "$all" {
+			var err error
+			if elementMode, err = parseAllMode(values); err != nil {
+				return err
+			}
+		}
+		for i := range values.Len() {
+			value := must.NotFail(values.Get(i))
+			if _, undefined := value.(types.UndefinedType); undefined {
+				return undefinedMatchOperand()
+			}
+			if elementMode {
+				doc := value.(*types.Document)
+				if err := validateMatchPredicate("$elemMatch", must.NotFail(doc.Get("$elemMatch"))); err != nil {
 					return err
 				}
 			}
-			for i := range values.Len() {
-				value := must.NotFail(values.Get(i))
-				if _, undefined := value.(types.UndefinedType); undefined {
-					return undefinedMatchOperand()
-				}
-				if elementMode {
-					doc := value.(*types.Document)
-					if err := validateMatchPredicate("$elemMatch", must.NotFail(doc.Get("$elemMatch"))); err != nil {
-						return err
-					}
+			if regex, ok := value.(types.Regex); name == "$all" && ok {
+				if _, err := filterFieldRegex(nil, regex); err != nil {
+					return err
 				}
 			}
 		}
