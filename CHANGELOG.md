@@ -9,7 +9,8 @@
   stages in explain output for every verbosity. Execution explain reports
   the journal records examined and events returned by the initial batch,
   plus per-stage output counts and elapsed-time estimates including the
-  change stream source and large-event splitting.
+  change stream source and large-event splitting. Explain enforces placement
+  and option rules for both change stream stages.
 
 - Return MongoDB conversion error 241 for direct string conversion of
   Symbol, Code, Code with Scope, and DBPointer. `$convert` supports an

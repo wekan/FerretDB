@@ -2705,6 +2705,33 @@ func TestExplainChangeStreamOptions(t *testing.T) {
 	}
 }
 
+func TestExplainChangeStreamPosition(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	db := collection.Database()
+	requireChangeStreamTopology(t, ctx, db)
+	stream := bson.D{{"$changeStream", bson.D{}}}
+	match := bson.D{{"$match", bson.D{}}}
+	split := bson.D{{"$changeStreamSplitLargeEvent", bson.D{}}}
+	for _, test := range []struct {
+		pipeline mongo.Pipeline
+		code     int32
+	}{
+		{mongo.Pipeline{match, stream}, 40602},
+		{mongo.Pipeline{stream, stream}, 40602},
+		{mongo.Pipeline{stream, split, match}, 7182802},
+		{mongo.Pipeline{stream, bson.D{{"$changeStreamSplitLargeEvent", bson.D{{"invalid", true}}}}}, 7182800},
+	} {
+		cmd := bson.D{{"aggregate", collection.Name()}, {"cursor", bson.D{}}, {"pipeline", test.pipeline}}
+		for _, verbosity := range []string{"queryPlanner", "executionStats", "allPlansExecution"} {
+			err := db.RunCommand(ctx, bson.D{{"explain", cmd}, {"verbosity", verbosity}}).Err()
+			var commandErr mongo.CommandError
+			require.ErrorAs(t, err, &commandErr)
+			require.Equal(t, test.code, commandErr.Code)
+		}
+	}
+}
+
 func TestExplainChangeStreamJournalStats(t *testing.T) {
 	t.Parallel()
 	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) {

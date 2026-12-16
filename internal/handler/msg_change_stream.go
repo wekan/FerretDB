@@ -79,6 +79,29 @@ type changeBatch struct {
 	exhausted       bool
 }
 
+// validateChangeStreamStage checks placement and the split stage specification.
+func validateChangeStreamStage(stage *types.Document, index, length int, watching bool) error {
+	if stage.Len() != 1 {
+		return nil
+	}
+	if index != 0 && stage.Has("$changeStream") {
+		return changeStreamError(handlererrors.ErrorCode(40602), "$changeStream is only valid as the first stage in a pipeline")
+	}
+	if stage.Has("$changeStreamSplitLargeEvent") {
+		value, _ := stage.Get("$changeStreamSplitLargeEvent")
+		spec, ok := value.(*types.Document)
+		switch {
+		case !ok || spec.Len() != 0:
+			return changeStreamError(handlererrors.ErrChangeStreamSplitSpec, "$changeStreamSplitLargeEvent spec should be an empty object")
+		case !watching:
+			return changeStreamError(handlererrors.ErrIllegalOperation, "$changeStreamSplitLargeEvent can only be used in a $changeStream pipeline")
+		case index != length-1:
+			return changeStreamError(handlererrors.ErrChangeStreamSplitPosition, "$changeStreamSplitLargeEvent must be the last stage in the pipeline")
+		}
+	}
+	return nil
+}
+
 // validateChangeStreamNamespace checks the requested watch scope.
 func validateChangeStreamNamespace(db, collection string, collectionLevel, cluster bool) error {
 	if cluster {
