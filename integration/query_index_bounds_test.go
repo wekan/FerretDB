@@ -1,0 +1,125 @@
+// Copyright 2021 FerretDB Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package integration
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/mongo"
+	"go.mongodb.org/mongo-driver/mongo/options"
+
+	"github.com/FerretDB/FerretDB/integration/setup"
+)
+
+func TestFindIndexBounds(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+		t.Skip("explicit B-tree bounds require SQLite or MongoDB")
+	}
+	ctx, coll := setup.Setup(t)
+	_, err := coll.InsertMany(ctx, []any{
+		bson.M{"_id": 0, "a": -9, "b": "z"},
+		bson.M{"_id": 1, "a": 2, "b": "z"},
+		bson.M{"_id": 2, "a": 10, "b": "a"},
+		bson.M{"_id": 3, "a": 10, "b": "m"},
+		bson.M{"_id": 4, "a": 10, "b": "z"},
+		bson.M{"_id": 5, "a": "2", "b": "z"},
+		bson.M{"_id": 6, "a": bson.A{1, 25}, "b": "z"},
+	})
+	require.NoError(t, err)
+	desc := bson.D{{Key: "a", Value: -1}, {Key: "b", Value: 1}}
+	_, err = coll.Indexes().CreateMany(ctx, []mongo.IndexModel{
+		{Keys: bson.D{{Key: "a", Value: 1}}, Options: options.Index().SetName("ascending")},
+		{Keys: desc, Options: options.Index().SetName("descending")},
+	})
+	require.NoError(t, err)
+	tests := []struct {
+		name    string
+		options bson.D
+		ids     []int
+		code    int32
+	}{
+		{"inclusive minimum and exclusive maximum", bson.D{{Key: "hint", Value: "ascending"}, {Key: "min", Value: bson.M{"a": 2}}, {Key: "max", Value: bson.M{"a": 10}}}, []int{1}, 0},
+		{"descending compound", bson.D{{Key: "hint", Value: desc}, {Key: "min", Value: bson.D{{Key: "a", Value: 10}, {Key: "b", Value: "m"}}}, {Key: "max", Value: bson.D{{Key: "a", Value: 2}, {Key: "b", Value: "z"}}}}, []int{3, 4}, 0},
+		{"one-sided with limit", bson.D{{Key: "hint", Value: "ascending"}, {Key: "min", Value: bson.M{"a": 25}}, {Key: "limit", Value: 1}}, []int{5}, 0},
+		{"maximum only", bson.D{{Key: "hint", Value: "ascending"}, {Key: "max", Value: bson.M{"a": 2}}}, []int{0, 6}, 0},
+		{"needs hint", bson.D{{Key: "min", Value: bson.M{"a": 2}}}, nil, 291},
+		{"requires all compound fields", bson.D{{Key: "hint", Value: desc}, {Key: "min", Value: bson.M{"a": 10}}}, nil, 51174},
+		{"incompatible bound names", bson.D{{Key: "hint", Value: "ascending"}, {Key: "min", Value: bson.M{"a": 2}}, {Key: "max", Value: bson.M{"b": 10}}}, nil, 51176},
+		{"equal bounds", bson.D{{Key: "hint", Value: "ascending"}, {Key: "min", Value: bson.M{"a": 2}}, {Key: "max", Value: bson.M{"a": 2}}}, nil, 51175},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := bson.D{{Key: "find", Value: coll.Name()}, {Key: "sort", Value: bson.M{"_id": 1}}, {Key: "projection", Value: bson.M{"_id": 1}}, {Key: "batchSize", Value: 1}}
+			cmd = append(cmd, tc.options...)
+			cursor, err := coll.Database().RunCommandCursor(ctx, cmd)
+			if tc.code != 0 {
+				var cmdErr mongo.CommandError
+				require.ErrorAs(t, err, &cmdErr)
+				require.Equal(t, tc.code, cmdErr.Code)
+				return
+			}
+			require.NoError(t, err)
+			var rows []struct {
+				ID int `bson:"_id"`
+			}
+			require.NoError(t, cursor.All(ctx, &rows))
+			ids := make([]int, 0, len(rows))
+			for _, row := range rows {
+				ids = append(ids, row.ID)
+			}
+			require.Equal(t, tc.ids, ids)
+			var explain bson.M
+			require.NoError(t, coll.Database().RunCommand(ctx, bson.D{{Key: "explain", Value: cmd}, {Key: "verbosity", Value: "executionStats"}}).Decode(&explain))
+			stats := explain["executionStats"].(bson.M)
+			require.EqualValues(t, len(ids), stats["nReturned"])
+		})
+	}
+}
+
+func TestFindIndexBoundsCorrelatedArray(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+		t.Skip("explicit B-tree bounds require SQLite or MongoDB")
+	}
+	ctx, coll := setup.Setup(t)
+	_, err := coll.InsertMany(ctx, []any{
+		bson.M{"_id": 1, "pairs": bson.A{bson.M{"x": 1, "y": 2}, bson.M{"x": 2, "y": 1}}},
+		bson.M{"_id": 2, "pairs": bson.A{bson.M{"x": 1, "y": 1}, bson.M{"x": 2, "y": 2}}},
+		bson.M{"_id": 3, "pairs": bson.A{bson.M{"x": 1, "y": 1}}},
+	})
+	require.NoError(t, err)
+	key := bson.D{{Key: "pairs.x", Value: 1}, {Key: "pairs.y", Value: 1}}
+	_, err = coll.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: key})
+	require.NoError(t, err)
+
+	// IDs 2 and 3 each contribute (1,1). ID 1 only contributes (1,2)
+	// and (2,1), even though its independent field values contain both 1s.
+	cursor, err := coll.Find(ctx, bson.D{}, options.Find().
+		SetHint(key).
+		SetMin(bson.D{{Key: "pairs.x", Value: 1}, {Key: "pairs.y", Value: 1}}).
+		SetMax(bson.D{{Key: "pairs.x", Value: 1}, {Key: "pairs.y", Value: 2}}).
+		SetBatchSize(1).
+		SetLimit(2))
+	require.NoError(t, err)
+	var rows []struct {
+		ID int `bson:"_id"`
+	}
+	require.NoError(t, cursor.All(ctx, &rows))
+	require.Len(t, rows, 2)
+	require.ElementsMatch(t, []int{2, 3}, []int{rows[0].ID, rows[1].ID})
+}

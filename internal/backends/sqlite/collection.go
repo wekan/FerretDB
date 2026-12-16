@@ -78,7 +78,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 
 	distinctPushdown := params.DistinctField != "" && len(params.DecodeFields) != 0 &&
 		!params.OnlyRecordIDs && !meta.HasRecordIDs()
-	index, err := resolveIndexHint(meta, params.IndexHint)
+	index, bounds, err := resolveIndexHint(meta, params.IndexHint, params.Min, params.Max)
 	if err != nil {
 		return nil, err
 	}
@@ -167,7 +167,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 	}
 
 	// The client's sort, applied by SQLite when it can be (query_ordered.go).
-	if params.OrderBy.Len() > 0 && params.Sort.Len() == 0 && params.Limit == 0 &&
+	if bounds == nil && params.OrderBy.Len() > 0 && params.Sort.Len() == 0 && params.Limit == 0 &&
 		!meta.HasRecordIDs() && !params.OnlyRecordIDs && !distinctPushdown {
 		if orderBy := orderByClause(params.OrderBy); orderBy != "" {
 			suffix := indexClause + whereClause + orderBy
@@ -254,6 +254,9 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 		}}
 	}
 
+	if bounds != nil {
+		result = &boundedIndexIterator{DocumentsIterator: result, bounds: bounds}
+	}
 	res := &backends.QueryResult{Iter: result, CollectionScanned: params.MeasureCollectionScan}
 	if meta.TimeSeries() {
 		res.TimeSeries = &meta.Settings.TimeSeries
@@ -565,7 +568,7 @@ func (c *collection) Explain(ctx context.Context, params *backends.ExplainParams
 	var mkCond, mkIndex string
 	var mkArgs []any
 	var mkOK bool
-	index, err := resolveIndexHint(meta, params.IndexHint)
+	index, _, err := resolveIndexHint(meta, params.IndexHint, params.Min, params.Max)
 	if err != nil {
 		return nil, err
 	}

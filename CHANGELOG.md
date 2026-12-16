@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Support inclusive `find.min` and exclusive `find.max` with a visible
+  SQLite B-tree index hint, including compound bounds and `explain`.
+
 - Honor named and key-pattern `find` hints for visible SQLite B-tree indexes
   and report the selected index in `explain`.
 

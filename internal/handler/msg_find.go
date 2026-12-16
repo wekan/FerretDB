@@ -137,7 +137,7 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 
 	iter, err := h.makeFindIter(ctx, queryRes.Iter, closer, params, queryRes.Ordered)
 	if err != nil {
-		return nil, handleMaxTimeMSError(err, params.MaxTimeMS, "find")
+		return nil, handleMaxTimeMSError(findIndexHintError(err), params.MaxTimeMS, "find")
 	}
 
 	t := cursor.Normal
@@ -183,7 +183,7 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 	}
 	if err != nil {
 		c.Close()
-		return nil, handleMaxTimeMSError(err, params.MaxTimeMS, "find")
+		return nil, handleMaxTimeMSError(findIndexHintError(err), params.MaxTimeMS, "find")
 	}
 
 	h.L.DebugContext(
@@ -442,9 +442,25 @@ func (h *Handler) makeFindQueryParams(ctx context.Context, params *common.FindPa
 		}
 	}
 
+	bounded := params.Min.Len() != 0 || params.Max.Len() != 0
+	if bounded {
+		if params.Min.Len() != 0 && params.Max.Len() != 0 && !slices.Equal(params.Min.Keys(), params.Max.Keys()) {
+			return nil, handlererrors.NewCommandErrorMsg(51176, "min and max must have the same field names in the same order")
+		}
+		if cInfo.Name != "" {
+			if !cInfo.IndexBounds {
+				return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrNotImplemented, "index bounds are unavailable for this collection")
+			}
+			if qp.IndexHint == nil {
+				return nil, handlererrors.NewCommandErrorMsg(291, "an index hint is required with min or max")
+			}
+		}
+		qp.Min, qp.Max = params.Min, params.Max
+	}
+
 	// Filters and computed projections can read fields their keys do not name.
 	projection, inclusion, projectionErr := common.ValidateProjection(params.Projection)
-	if projectionErr == nil && inclusion && !common.ProjectionNeedsWholeDocument(projection) && !filterNeedsWholeDocument(params.Filter) {
+	if !bounded && projectionErr == nil && inclusion && !common.ProjectionNeedsWholeDocument(projection) && !filterNeedsWholeDocument(params.Filter) {
 		// ProjectDocument always reads _id first because MongoDB includes it by
 		// default and only then applies an explicit {_id: 0}. Keep it available in
 		// both cases; omitting it makes the projection iterator panic.
@@ -518,7 +534,7 @@ func (h *Handler) makeFindQueryParams(ctx context.Context, params *common.FindPa
 	//  - `filter` is set, it must fetch all documents to filter them in memory;
 	//  - a non-natural `sort` is set and must run in memory;
 	//  - `skip` is non-zero value, skip pushdown is not supported yet.
-	if !h.DisablePushdown && params.Filter.Len() == 0 && params.Sort.Len() == 0 && params.Skip == 0 {
+	if !bounded && !h.DisablePushdown && params.Filter.Len() == 0 && params.Sort.Len() == 0 && params.Skip == 0 {
 		qp.Limit = params.Limit
 	}
 
@@ -627,6 +643,10 @@ func (h *Handler) makeFindIter(ctx context.Context, iter types.DocumentsIterator
 // findIndexHintError maps storage index selection failures to command errors.
 func findIndexHintError(err error) error {
 	switch {
+	case errors.Is(err, backends.ErrIndexBoundsFields):
+		return handlererrors.NewCommandErrorMsg(51174, err.Error())
+	case errors.Is(err, backends.ErrIndexBoundsOrder):
+		return handlererrors.NewCommandErrorMsg(51175, err.Error())
 	case errors.Is(err, backends.ErrIndexHintNotFound):
 		return handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, err.Error())
 	case errors.Is(err, backends.ErrIndexHintAmbiguous):

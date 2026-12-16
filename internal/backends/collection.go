@@ -78,6 +78,7 @@ func CollectionContract(c Collection) Collection {
 type QueryParams struct {
 	// IndexHint is an optional index name or key pattern for capable backends.
 	IndexHint any
+	Min, Max  *types.Document
 	// MatchCollectionUUID restricts the read to the specified incarnation of
 	// the named collection. Native change stream backends enforce it in SQL.
 	MatchCollectionUUID string
@@ -188,6 +189,7 @@ func (cc *collectionContract) Query(ctx context.Context, params *QueryParams) (*
 // ExplainParams represents the parameters of Collection.Explain method.
 type ExplainParams struct {
 	IndexHint any
+	Min, Max  *types.Document
 	Filter    *types.Document
 	Sort      *types.Document
 	Limit     int64

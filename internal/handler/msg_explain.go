@@ -236,6 +236,7 @@ func (h *Handler) explainCommand(connCtx context.Context, command string, params
 			return nil, err
 		}
 		qp.Filter, qp.Sort, qp.Limit, qp.IndexHint = findQuery.Filter, findQuery.Sort, findQuery.Limit, findQuery.IndexHint
+		qp.Min, qp.Max = findQuery.Min, findQuery.Max
 	} else {
 		switch {
 		case h.DisablePushdown || writeCommand:
@@ -777,12 +778,12 @@ func (h *Handler) explainFindExecution(ctx context.Context, coll backends.Collec
 	defer closer.Close()
 	iter, err := h.makeFindIter(ctx, iterator.WithCount(res.Iter, &reads.candidates), closer, find, res.Ordered)
 	if err != nil {
-		return nil, handleMaxTimeMSError(err, find.MaxTimeMS, "find")
+		return nil, handleMaxTimeMSError(findIndexHintError(err), find.MaxTimeMS, "find")
 	}
 
 	returned, err := countExplainResults(iter)
 	if err != nil {
-		return nil, handleMaxTimeMSError(err, find.MaxTimeMS, "find")
+		return nil, handleMaxTimeMSError(findIndexHintError(err), find.MaxTimeMS, "find")
 	}
 	stats := explainExecutionSummary(returned, start)
 	reads.addTo(stats)

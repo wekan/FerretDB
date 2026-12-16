@@ -35,14 +35,14 @@ func TestResolveIndexHintConflictingAndUnsupportedIndexes(t *testing.T) {
 			{Name: "hashed_c", Key: []metadata.IndexKeyPair{{Field: "c", Hashed: true}}},
 		},
 	}}
-	_, err := resolveIndexHint(collection, must.NotFail(types.NewDocument("a", int64(1))))
+	_, _, err := resolveIndexHint(collection, must.NotFail(types.NewDocument("a", int64(1))), nil, nil)
 	require.ErrorIs(t, err, backends.ErrIndexHintAmbiguous)
-	name, err := resolveIndexHint(collection, "unique_a")
+	name, _, err := resolveIndexHint(collection, "unique_a", nil, nil)
 	require.NoError(t, err)
 	require.Equal(t, "rows_unique_a", name)
 
 	for _, hint := range []any{"partial_b", must.NotFail(types.NewDocument("c", "hashed"))} {
-		_, err := resolveIndexHint(collection, hint)
+		_, _, err := resolveIndexHint(collection, hint, nil, nil)
 		require.ErrorIs(t, err, backends.ErrIndexHintUnsupported)
 	}
 }

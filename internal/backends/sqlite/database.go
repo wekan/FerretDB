@@ -81,6 +81,7 @@ func (db *database) ListCollections(ctx context.Context, params *backends.ListCo
 			CappedDocuments:    c.Settings.CappedDocuments,
 			ChangeStreamImages: c.Settings.ChangeStreamImages,
 			NaturalOrder:       true,
+			IndexBounds:        true,
 		}
 		if c.TimeSeries() {
 			res[i].TimeSeries = &c.Settings.TimeSeries

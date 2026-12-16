@@ -26,9 +26,9 @@ import (
 
 // resolveIndexHint looks up a MongoDB hint in the same catalog used for the query.
 // SQLite index names are derived from that catalog rather than the client input.
-func resolveIndexHint(collection *metadata.Collection, hint any) (string, error) {
+func resolveIndexHint(collection *metadata.Collection, hint any, min, max *types.Document) (string, *indexBounds, error) {
 	if hint == nil {
-		return "", nil
+		return "", nil, nil
 	}
 	var match *metadata.IndexInfo
 	for _, index := range collection.Settings.Indexes {
@@ -36,12 +36,12 @@ func resolveIndexHint(collection *metadata.Collection, hint any) (string, error)
 			continue
 		}
 		if match != nil {
-			return "", backends.ErrIndexHintAmbiguous
+			return "", nil, backends.ErrIndexHintAmbiguous
 		}
 		match = &index
 	}
 	if match == nil {
-		return "", backends.ErrIndexHintNotFound
+		return "", nil, backends.ErrIndexHintNotFound
 	}
 
 	// A regular SQLite B-tree contains every row. Special indexes and options
@@ -50,9 +50,13 @@ func resolveIndexHint(collection *metadata.Collection, hint any) (string, error)
 		len(match.PartialFilterExpression) != 0 || slices.ContainsFunc(match.Key, func(key metadata.IndexKeyPair) bool {
 		return key.Hashed || key.Text || key.Sphere2D || key.Plane2D
 	}) {
-		return "", fmt.Errorf("%w: %q", backends.ErrIndexHintUnsupported, match.Name)
+		return "", nil, fmt.Errorf("%w: %q", backends.ErrIndexHintUnsupported, match.Name)
 	}
-	return collection.TableName + "_" + match.Name, nil
+	bounds, err := newIndexBounds(match.Key, min, max)
+	if err != nil {
+		return "", nil, err
+	}
+	return collection.TableName + "_" + match.Name, bounds, nil
 }
 
 func indexHintMatches(index metadata.IndexInfo, hint any) bool {

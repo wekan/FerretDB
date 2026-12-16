@@ -112,6 +112,7 @@ type CollectionInfo struct {
 	TimeSeries           *TimeSeriesOptions
 	TimeSeriesTTLIndexes bool
 	TimeSeriesBucket     bool
+	IndexBounds          bool     // explicit B-tree bounds are available
 	NaturalOrder         bool     // storage order is available on regular collections
 	_                    struct{} // prevent unkeyed literals
 }
