@@ -415,3 +415,46 @@ func TestCompoundIndexRejectsParallelArrays(t *testing.T) {
 	_, err = coll.InsertOne(ctx, bson.M{"_id": 2, "items": parallel})
 	require.NoError(t, err)
 }
+
+func TestFindIndexBoundsUndefined(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsMySQL(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("explicit B-tree bounds require SQLite, MySQL, PostgreSQL, or MongoDB")
+	}
+	ctx, coll := setup.Setup(t)
+	_, err := coll.InsertMany(ctx, []any{
+		bson.D{{"_id", 1}, {"a", bson.A{}}},
+		bson.D{{"_id", 2}, {"a", primitive.Undefined{}}},
+		bson.D{{"_id", 3}, {"a", nil}},
+	})
+	require.NoError(t, err)
+	name, err := coll.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"a", 1}}})
+	require.NoError(t, err)
+	cursor, err := coll.Find(ctx, bson.D{}, options.Find().SetHint(name).
+		SetMin(bson.D{{"a", primitive.Undefined{}}}).SetMax(bson.D{{"a", nil}}))
+	require.NoError(t, err)
+	var rows []struct {
+		ID int `bson:"_id"`
+	}
+	require.NoError(t, cursor.All(ctx, &rows))
+	require.Len(t, rows, 2)
+	require.ElementsMatch(t, []int{1, 2}, []int{rows[0].ID, rows[1].ID})
+}
+
+func TestSparseUniqueIndexUndefined(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsMySQL(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires sparse unique B-tree indexes")
+	}
+	ctx, coll := setup.Setup(t)
+	_, err := coll.InsertOne(ctx, bson.D{{"_id", 1}, {"a", bson.A{}}})
+	require.NoError(t, err)
+	_, err = coll.Indexes().CreateOne(ctx, mongo.IndexModel{
+		Keys: bson.D{{"a", 1}}, Options: options.Index().SetUnique(true).SetSparse(true),
+	})
+	require.NoError(t, err)
+	_, err = coll.InsertOne(ctx, bson.D{{"_id", 2}, {"a", primitive.Undefined{}}})
+	require.True(t, mongo.IsDuplicateKeyError(err), "expected duplicate key, got %v", err)
+	_, err = coll.InsertOne(ctx, bson.D{{"_id", 3}, {"a", nil}})
+	require.NoError(t, err)
+}

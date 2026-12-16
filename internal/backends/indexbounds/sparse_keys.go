@@ -80,7 +80,7 @@ func equalityHashValue(value any) any {
 			items[i] = []any{field, equalityHashValue(must.NotFail(value.Get(field)))}
 		}
 		return []any{"document", items}
-	case emptyArrayIndexKey:
+	case emptyArrayIndexKey, types.UndefinedType:
 		return []any{"empty array key"}
 	default:
 		return []any{"scalar", string(must.NotFail(sjson.MarshalSingleValue(value)))}

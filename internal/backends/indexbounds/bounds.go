@@ -118,21 +118,16 @@ func (b *Bounds) compare(key, bound []any) types.CompareResult {
 	return types.Equal
 }
 
-// An empty terminal array generates an undefined index key, which sorts
-// before the BSON values currently supported by the wire codec.
+// An empty terminal array generates a BSON undefined index key.
+// The marker remains distinct in the serialized keys for existing indexes.
 func compareBoundsValues(a, b any) types.CompareResult {
-	_, leftEmpty := a.(emptyArrayIndexKey)
-	_, rightEmpty := b.(emptyArrayIndexKey)
-	switch {
-	case leftEmpty && rightEmpty:
-		return types.Equal
-	case leftEmpty:
-		return types.Less
-	case rightEmpty:
-		return types.Greater
-	default:
-		return types.CompareForAggregation(a, b)
+	if _, empty := a.(emptyArrayIndexKey); empty {
+		a = types.UndefinedType{}
 	}
+	if _, empty := b.(emptyArrayIndexKey); empty {
+		b = types.UndefinedType{}
+	}
+	return types.CompareForAggregation(a, b)
 }
 
 type indexPathValue struct {

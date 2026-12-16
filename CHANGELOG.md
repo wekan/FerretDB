@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Use the same B-tree index key for BSON undefined and empty arrays in
+  explicit bounds and sparse unique constraints.
+
 - Match MongoDB nullish handling for BSON undefined in string, regular
   expression, timestamp, BSON size, and object merge expressions.
 
