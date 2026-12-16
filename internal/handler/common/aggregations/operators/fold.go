@@ -145,6 +145,21 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 			spec.Set(operand, folded)
 		}
 		return must.NotFail(types.NewDocument(name, spec)), false, nil
+	case "$replaceOne", "$replaceAll":
+		if _, err := NewOperator(value); err != nil {
+			return nil, false, err
+		}
+		// MongoDB optimizes the operands in evaluation order and leaves
+		// replacement type checks to execution.
+		spec := must.NotFail(value.Get(name)).(*types.Document).DeepCopy()
+		for _, key := range [...]string{"input", "find", "replacement"} {
+			operand, _, err := foldConstantValue(must.NotFail(spec.Get(key)))
+			if err != nil {
+				return nil, false, err
+			}
+			spec.Set(key, operand)
+		}
+		return must.NotFail(types.NewDocument(name, spec)), false, nil
 	case "$convert", "$sigmoid":
 		// Check option names and shapes before optimizing their expressions.
 		if _, err := NewOperator(value); err != nil {
@@ -388,9 +403,9 @@ func validateUnfoldedExpression(expr any) error {
 				}
 				return processExprOperatorErrors(err, value.Command())
 			}
-			// $sortArray and $zip validate their operands during construction.
+			// These operators validate their operands during construction.
 			switch value.Command() {
-			case "$literal", "$const", "$sortArray", "$zip":
+			case "$literal", "$const", "$sortArray", "$zip", "$replaceOne", "$replaceAll":
 				return nil
 			}
 		}

@@ -547,7 +547,9 @@ FerretDB folds document-independent expressions such as `$round`, `$sin`,
 `$type`, `$size`, `$convert`, `$arrayElemAt`, `$trim`, `$year`, `$dateDiff`,
 `$dateFromString`, and the bitwise operators in supported projection and
 pipeline expression slots. A constant evaluation error in a find projection can occur
-before any document matches.
+before any document matches. `$replaceOne` and `$replaceAll` validate their
+options before folding `input`, `find`, and `replacement` in that order. They
+check the resulting operand types when a document reaches the expression.
 
 | Operator                  | Status | Comments                                                  |
 | ------------------------- | ------ | --------------------------------------------------------- |

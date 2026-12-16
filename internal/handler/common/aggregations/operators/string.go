@@ -888,7 +888,7 @@ type replace struct {
 }
 
 // newReplaceOp returns a constructor for a replace operator with the given name.
-func newReplaceOp(name string, all bool) newOperatorFunc {
+func newReplaceOp(name string, all bool, validate func(any) error) newOperatorFunc {
 	return func(args ...any) (Operator, error) {
 		if len(args) != 1 {
 			return nil, newOperatorError(
@@ -909,6 +909,12 @@ func newReplaceOp(name string, all bool) newOperatorFunc {
 		for _, key := range spec.Keys() {
 			switch key {
 			case "input", "find", "replacement":
+				if validate != nil {
+					operand, _ := spec.Get(key)
+					if err := validate(operand); err != nil {
+						return nil, err
+					}
+				}
 			default:
 				return nil, handlererrors.NewCommandErrorMsg(
 					handlererrors.ErrorCode(51750), fmt.Sprintf("%s found an unknown argument: %s", name, key),
@@ -941,12 +947,12 @@ func newReplaceOp(name string, all bool) newOperatorFunc {
 
 // newReplaceOne returns `$replaceOne` operator.
 func newReplaceOne(args ...any) (Operator, error) {
-	return newReplaceOp("$replaceOne", false)(args...)
+	return newReplaceOp("$replaceOne", false, nil)(args...)
 }
 
 // newReplaceAll returns `$replaceAll` operator.
 func newReplaceAll(args ...any) (Operator, error) {
-	return newReplaceOp("$replaceAll", true)(args...)
+	return newReplaceOp("$replaceAll", true, nil)(args...)
 }
 
 // Process implements Operator interface.

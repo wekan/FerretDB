@@ -1273,6 +1273,61 @@ func TestQueryConstantProjectionErrors(t *testing.T) {
 	})
 }
 
+func TestReplaceExpressionOptimization(t *testing.T) {
+	t.Parallel()
+	ctx, coll := setup.Setup(t)
+	_, err := coll.InsertOne(ctx, bson.M{"_id": 1})
+	require.NoError(t, err)
+
+	for _, operator := range []string{"$replaceOne", "$replaceAll"} {
+		t.Run(operator, func(t *testing.T) {
+			divide := bson.M{"$divide": bson.A{1, 0}}
+			for _, tc := range []struct {
+				name string
+				spec any
+				id   int
+				code int32
+			}{
+				{"invalid specification", "wrong", 2, 51751},
+				{"unknown option before optimization", bson.D{{"input", divide}, {"unknown", true}}, 2, 51750},
+				{"child syntax before later option", bson.D{{"input", bson.M{"$badOperator": 1}}, {"unknown", true}}, 2, 168},
+				{"earlier option before child syntax", bson.D{{"unknown", true}, {"input", bson.M{"$badOperator": 1}}}, 2, 51750},
+				{"input optimized before find", bson.D{{"find", bson.M{"$toInt": "wrong"}}, {"input", divide}, {"replacement", "c"}}, 2, 2},
+				{"missing find before optimization", bson.M{"input": divide, "replacement": "c"}, 2, 51748},
+				{"constant operand error", bson.M{"input": "a", "find": divide, "replacement": "c"}, 2, 2},
+				{"deferred type check with no match", bson.M{"input": 1, "find": "a", "replacement": "c"}, 2, 0},
+				{"deferred type check with match", bson.M{"input": 1, "find": "a", "replacement": "c"}, 1, 51746},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					query := bson.M{"_id": tc.id}
+					projection := bson.M{"result": bson.M{operator: tc.spec}, "_id": false}
+					for _, aggregate := range []bool{false, true} {
+						var cursor *mongo.Cursor
+						var err error
+						if aggregate {
+							cursor, err = coll.Aggregate(ctx, bson.A{bson.M{"$match": query}, bson.M{"$project": projection}})
+						} else {
+							cursor, err = coll.Find(ctx, query, options.Find().SetProjection(projection))
+						}
+						var docs []bson.M
+						if err == nil {
+							err = cursor.All(ctx, &docs)
+						}
+						if tc.code == 0 {
+							require.NoError(t, err, "aggregate=%t", aggregate)
+							require.Empty(t, docs)
+						} else {
+							var commandError mongo.CommandError
+							require.ErrorAs(t, err, &commandError, "aggregate=%t", aggregate)
+							require.Equal(t, tc.code, commandError.Code, "aggregate=%t", aggregate)
+						}
+					}
+				})
+			}
+		})
+	}
+}
+
 func TestLogicalExpressionConstantFolding(t *testing.T) {
 	t.Parallel()
 	ctx, coll := setup.Setup(t)

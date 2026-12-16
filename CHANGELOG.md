@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Match MongoDB's optimization and error timing for `$replaceOne` and
+  `$replaceAll` by validating options before folding operands and checking
+  their types when a document reaches the expression.
+
 - Push mixed BSON numeric ranges in vector search prefilters into ordinary shared
   SQL indexes. Recheck boundary buckets exactly before ranking vectors.
 
