@@ -523,7 +523,9 @@ The `into` option also accepts a document containing `coll` and an
 optional `db`. Supported matched modes include `merge`, `replace`,
 `keepExisting`, `fail`, and an update pipeline. The pipeline can use
 the incoming document as `$$new` or use explicit source variables from
-`let`. Unmatched modes include `insert`, `discard`, and `fail`.
+`let`. The source pipeline, `let` bindings, and matched pipeline share
+one `$$NOW` value for the command. An error evaluating a source binding
+leaves the pending batch unwritten. Unmatched modes include `insert`, `discard`, and `fail`.
 Use valid combinations of these modes.
 
 FerretDB reads the input before writing. It buffers inputs on disk by

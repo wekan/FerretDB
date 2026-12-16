@@ -235,7 +235,7 @@ func (h *Handler) writeAggregateMerge(ctx context.Context, m *aggregateMerge, it
 		return err
 	}
 	type write struct {
-		doc, filter *types.Document
+		doc, filter, vars *types.Document
 	}
 	var batch []write
 	var batchBytes int64
@@ -245,7 +245,7 @@ func (h *Handler) writeAggregateMerge(ctx context.Context, m *aggregateMerge, it
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			err := h.mergeDocument(ctx, m, coll, indexChecks, op.doc, op.filter)
+			err := h.mergeDocument(ctx, m, coll, indexChecks, op.doc, op.filter, op.vars)
 			if err == nil {
 				continue
 			}
@@ -292,9 +292,16 @@ func (h *Handler) writeAggregateMerge(ctx context.Context, m *aggregateMerge, it
 		if err != nil {
 			return err
 		}
+		vars, err := m.sourceVariables(ctx, doc)
+		if err != nil {
+			return err
+		}
 		size := bson.DocumentSize(doc)
 		if m.matched != "fail" {
 			size += bson.DocumentSize(filter) + pipelineBytes
+			if vars != nil {
+				size += bson.DocumentSize(vars)
+			}
 		}
 		if len(batch) != 0 && (batchBytes+size > batchLimit || len(batch) >= int(maxWriteBatchSize)) {
 			if err := flush(); err != nil {
@@ -303,7 +310,7 @@ func (h *Handler) writeAggregateMerge(ctx context.Context, m *aggregateMerge, it
 			clear(batch)
 			batch, batchBytes = batch[:0], 0
 		}
-		batch = append(batch, write{doc: doc, filter: filter})
+		batch = append(batch, write{doc: doc, filter: filter, vars: vars})
 		batchBytes += size
 	}
 }
@@ -333,7 +340,31 @@ func (m *aggregateMerge) filter(doc *types.Document) (*types.Document, error) {
 	return filter, nil
 }
 
-func (h *Handler) mergeDocument(ctx context.Context, m *aggregateMerge, coll backends.Collection, checks common.IndexChecks, doc, filter *types.Document) error {
+// sourceVariables resolves incoming expressions before any write in the batch.
+func (m *aggregateMerge) sourceVariables(ctx context.Context, doc *types.Document) (*types.Document, error) {
+	if m.pipeline == nil {
+		return nil, nil
+	}
+	vars := m.vars.DeepCopy()
+	if m.let == nil {
+		vars.Set("new", doc)
+	}
+	for _, name := range m.let.Keys() {
+		expr := must.NotFail(m.let.Get(name))
+		bound, err := operators.BindLookupExpression(expr, m.vars)
+		if err != nil {
+			return nil, err
+		}
+		value, err := operators.EvaluateExpressionContext(ctx, bound, doc)
+		if err != nil {
+			return nil, err
+		}
+		vars.Set(name, value)
+	}
+	return vars, nil
+}
+
+func (h *Handler) mergeDocument(ctx context.Context, m *aggregateMerge, coll backends.Collection, checks common.IndexChecks, doc, filter, vars *types.Document) error {
 	if m.matched != "fail" {
 		params := &common.FindAndModifyParams{DB: m.db, Collection: m.collection, Query: filter}
 		var pipeline []aggregations.Stage
@@ -350,22 +381,6 @@ func (h *Handler) mergeDocument(ctx context.Context, m *aggregateMerge, coll bac
 			params.Update = must.NotFail(types.NewDocument("$set", types.MakeDocument(0)))
 			params.HasUpdateOperators = true
 		case "pipeline":
-			vars := m.vars.DeepCopy()
-			if m.let == nil {
-				vars.Set("new", doc)
-			}
-			for _, name := range m.let.Keys() {
-				expr := must.NotFail(m.let.Get(name))
-				bound, err := operators.BindLookupExpression(expr, m.vars)
-				if err != nil {
-					return err
-				}
-				value, err := operators.EvaluateExpressionContext(ctx, bound, doc)
-				if err != nil {
-					return err
-				}
-				vars.Set(name, value)
-			}
 			var err error
 			pipeline, err = compileUpdatePipeline("findAndModify", m.pipeline, vars)
 			if err != nil {

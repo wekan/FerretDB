@@ -20,6 +20,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/bson/primitive"
+
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
 
@@ -282,4 +284,69 @@ func TestAggregateMergeStopsBeforeNextBatch(t *testing.T) {
 	require.ErrorAs(t, err, &cmdErr)
 	require.EqualValues(t, 11000, cmdErr.Code)
 	require.ErrorIs(t, target.FindOne(ctx, bson.D{{"_id", 2}}).Err(), mongo.ErrNoDocuments)
+}
+
+func TestAggregateMergeNow(t *testing.T) {
+	t.Parallel()
+	ctx, source := setup.Setup(t)
+	target := source.Database().Collection("merge_now")
+	docs := []any{bson.D{{"_id", 1}}, bson.D{{"_id", 2}}}
+	_, err := source.InsertMany(ctx, docs)
+	require.NoError(t, err)
+	_, err = target.InsertMany(ctx, docs)
+	require.NoError(t, err)
+
+	cursor, err := source.Aggregate(ctx, mongo.Pipeline{
+		{{"$set", bson.D{{"sourceNow", "$$NOW"}}}},
+		{{"$merge", bson.D{
+			{"into", target.Name()},
+			{"let", bson.D{{"sourceTime", "$sourceNow"}, {"bindingTime", "$$NOW"}}},
+			{"whenMatched", bson.A{bson.D{{"$set", bson.D{
+				{"sourceTime", "$$sourceTime"},
+				{"bindingTime", "$$bindingTime"},
+				{"matchedTime", "$$NOW"},
+				{"literal", bson.D{{"$literal", "$$NOW"}}},
+			}}}}},
+		}}},
+	})
+	require.NoError(t, err)
+	require.NoError(t, cursor.Close(ctx))
+
+	cursor, err = target.Find(ctx, bson.D{}, options.Find().SetSort(bson.D{{"_id", 1}}))
+	require.NoError(t, err)
+	var records []bson.M
+	require.NoError(t, cursor.All(ctx, &records))
+	require.Len(t, records, 2)
+	want := records[0]["sourceTime"]
+	require.IsType(t, primitive.DateTime(0), want)
+	for _, record := range records {
+		require.Equal(t, want, record["sourceTime"])
+		require.Equal(t, want, record["bindingTime"])
+		require.Equal(t, want, record["matchedTime"])
+		require.Equal(t, "$$NOW", record["literal"])
+	}
+}
+
+func TestAggregateMergeBindingErrorBeforeBatch(t *testing.T) {
+	t.Parallel()
+	ctx, source := setup.Setup(t)
+	target := source.Database().Collection("merge_binding")
+	_, err := source.InsertMany(ctx, []any{bson.D{{"_id", 1}, {"divisor", 2}}, bson.D{{"_id", 2}, {"divisor", 0}}})
+	require.NoError(t, err)
+	_, err = target.InsertMany(ctx, []any{bson.D{{"_id", 1}, {"value", 1}}, bson.D{{"_id", 2}, {"value", 2}}})
+	require.NoError(t, err)
+
+	_, err = source.Aggregate(ctx, mongo.Pipeline{
+		{{"$sort", bson.D{{"_id", 1}}}},
+		{{"$merge", bson.D{
+			{"into", target.Name()},
+			{"let", bson.D{{"incoming", bson.D{{"$divide", bson.A{10, "$divisor"}}}}}},
+			{"whenMatched", bson.A{bson.D{{"$set", bson.D{{"value", "$$incoming"}}}}}},
+		}}},
+	})
+	var cmdErr mongo.CommandError
+	require.ErrorAs(t, err, &cmdErr)
+	require.EqualValues(t, 2, cmdErr.Code)
+	require.NoError(t, target.FindOne(ctx, bson.D{{"_id", 1}, {"value", 1}}).Err())
+	require.NoError(t, target.FindOne(ctx, bson.D{{"_id", 2}, {"value", 2}}).Err())
 }

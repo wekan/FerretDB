@@ -195,7 +195,7 @@ func BindPipelineNow(pipeline []any, now time.Time) error {
 	literal := must.NotFail(types.NewDocument("$literal", now))
 	return bindPipelineExpressions(pipeline, func(value any) (any, error) {
 		return bindNowExpression(value, literal)
-	}, pipelineBindOptions{bindLookup: true, bindGeoNearQuery: true})
+	}, pipelineBindOptions{bindLookup: true, bindGeoNearQuery: true, bindMerge: true})
 }
 
 // BindPipelineConstants applies command variables to expression slots.
@@ -218,6 +218,7 @@ func FoldPipelineConstants(pipeline []any) error {
 type pipelineBindOptions struct {
 	bindGeoNearQuery bool
 	bindLookup       bool
+	bindMerge        bool
 	foldConstants    bool
 }
 
@@ -327,6 +328,19 @@ func bindPipelineStage(value any, bind expressionBinder, options pipelineBindOpt
 					}
 				}
 			}
+		}
+		return types.NewDocument(name, fields)
+	case "$merge":
+		fields, ok := spec.(*types.Document)
+		if !options.bindMerge || !ok {
+			return stage, nil
+		}
+		fields = fields.DeepCopy()
+		if err := bindExpressionFields(fields, bind, "let"); err != nil {
+			return nil, err
+		}
+		if err := bindNestedPipeline(fields, "whenMatched", bind, options); err != nil {
+			return nil, err
 		}
 		return types.NewDocument(name, fields)
 	default:

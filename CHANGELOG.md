@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Keep `$$NOW` consistent in `$merge` source stages, `let` bindings,
+  and matched update pipelines. Resolve source variables before submitting
+  a batch so a binding error leaves that batch unwritten.
+
 - Complete the current `$merge` write batch after a document-level error.
   Return the batch error before starting the next batch.
 
