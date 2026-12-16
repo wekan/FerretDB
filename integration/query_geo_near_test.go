@@ -47,6 +47,7 @@ func TestFindGeoNear(t *testing.T) {
 		code   int32
 	}{
 		{"GeoJSON", query, nil, []string{"closest", "near"}, 0},
+		{"geoNearAlias", bson.D{{"point", bson.D{{"$geoNear", geo}}}}, nil, []string{"closest", "near"}, 0},
 		{"legacySphere", legacy, nil, []string{"closest", "near"}, 0},
 		{"legacyNear", bson.D{{"point", bson.D{{"$near", bson.A{0, 0}}}}}, nil, nil, 291},
 		{"and", bson.D{{"$and", bson.A{query, bson.D{{"active", true}}}}}, nil, []string{"near"}, 0},

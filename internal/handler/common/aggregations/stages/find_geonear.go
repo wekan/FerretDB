@@ -95,7 +95,7 @@ func extractGeoNearPredicate(filter *types.Document, topLevel bool, near **geoNe
 		}
 		for _, op := range spec.Keys() {
 			switch op {
-			case "$near", "$nearSphere":
+			case "$near", "$nearSphere", "$geoNear":
 				if !topLevel {
 					return geoNearError("geo $near must be top-level expr")
 				}
@@ -116,7 +116,7 @@ func extractGeoNearPredicate(filter *types.Document, topLevel bool, near **geoNe
 			case "$not", "$elemMatch":
 				if nested, _ := spec.Get(op); nested != nil {
 					if doc, ok := nested.(*types.Document); ok {
-						if doc.Has("$near") || doc.Has("$nearSphere") {
+						if doc.Has("$near") || doc.Has("$nearSphere") || doc.Has("$geoNear") {
 							return geoNearError("geo $near must be top-level expr")
 						}
 						if err := extractGeoNearPredicate(doc, false, near); err != nil {
