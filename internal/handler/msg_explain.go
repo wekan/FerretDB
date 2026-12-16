@@ -124,6 +124,11 @@ func (h *Handler) explainCommand(connCtx context.Context, command string, params
 		if err := validateChangeStreamNamespace(params.DB, params.Collection, !params.Collectionless, opts.allChangesForCluster); err != nil {
 			return nil, err
 		}
+		if params.Verbosity == "queryPlanner" && opts.resumeToken != nil && !opts.allChangesForCluster {
+			if _, _, _, _, err := parseChangeToken(opts.resumeToken); err != nil {
+				return nil, err
+			}
+		}
 	}
 
 	db, err := h.b.Database(params.DB)

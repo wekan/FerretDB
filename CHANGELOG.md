@@ -10,7 +10,8 @@
   the journal records examined and events returned by the initial batch,
   plus per-stage output counts and elapsed-time estimates including the
   change stream source and large-event splitting. Explain enforces placement
-  and option rules for both change stream stages.
+  and option rules for both change stream stages. Planner-only explain
+  validates the native resume token format.
 
 - Return MongoDB conversion error 241 for direct string conversion of
   Symbol, Code, Code with Scope, and DBPointer. `$convert` supports an

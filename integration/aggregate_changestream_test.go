@@ -2687,6 +2687,8 @@ func TestExplainChangeStreamOptions(t *testing.T) {
 		{"allPlansExecution", bson.D{}, 0, "allPlansExecution"},
 		{"invalidBoolean", bson.D{{"allChangesForCluster", "true"}}, 14, "queryPlanner"},
 		{"invalidScope", bson.D{{"allChangesForCluster", true}}, 72, "queryPlanner"},
+		{"emptyResumeToken", bson.D{{"resumeAfter", bson.D{{"_data", ""}}}}, 40649, "queryPlanner"},
+		{"invalidResumeTokenType", bson.D{{"startAfter", bson.D{{"_data", 9}}}}, 40647, "queryPlanner"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cmd := bson.D{{"aggregate", collection.Name()}, {"cursor", bson.D{}},
