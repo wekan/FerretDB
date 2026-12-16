@@ -150,6 +150,19 @@ func FilterSupportsGeoIndexPrefix(filter *types.Document, field string) bool {
 					}
 				}
 			}
+		default:
+			child, ok := strings.CutPrefix(field, key+".")
+			if !ok {
+				continue
+			}
+			parent, ok := value.(*types.Document)
+			if !ok {
+				continue
+			}
+			operand, _ := parent.Get("$elemMatch")
+			if match, ok := operand.(*types.Document); ok && FilterSupportsGeoIndexPrefix(match, child) {
+				return true
+			}
 		}
 	}
 	return false

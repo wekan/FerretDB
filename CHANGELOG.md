@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Recognize object `$elemMatch` predicates on indexed child paths when
+  planning an unhinted `$geoNear` query with a compound index.
+
 - Recognize value comparisons inside `$elemMatch` on a leading array field
   when planning an unhinted `$geoNear` query.
 

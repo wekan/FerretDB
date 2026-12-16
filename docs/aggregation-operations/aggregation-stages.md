@@ -184,7 +184,9 @@ A compound index contributes its first geospatial field to implicit selection.
 Without a hint, a non-leading geospatial field requires an indexable
 predicate on the leading field, such as an equality or range comparison,
 `$type`, `$mod`, `$all`, or a value comparison inside `$elemMatch`.
-Each branch of a disjunction must supply that predicate.
+An object `$elemMatch` on an ancestor array can supply the predicate
+when it matches the indexed child path. Each branch of a disjunction
+must supply a predicate on the leading field.
 
 Use `$geoNear` as the first stage to find nearby points. Create a geospatial
 index on the location field:
