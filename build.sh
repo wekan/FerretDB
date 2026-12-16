@@ -535,7 +535,7 @@ run_integration() {
 
 act_test_proxy() {
   go_env || return 1
-  go test -count=1 ./internal/handler/proxy
+  go test -count=1 ./internal/bson ./internal/handler/proxy
 }
 
 act_test()     { act_test_proxy && run_integration "" "${1:-par}"; }
