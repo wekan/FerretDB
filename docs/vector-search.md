@@ -103,6 +103,9 @@ an existing ordinary index on the filter field. For example, add an ordinary
 index with `db.items.createIndex({ tenantId: 1 })` for the definition above.
 On shared SQL backends, a declared `_id` filter using `$in` with at most
 16 string or ObjectID values can use primary-key lookups.
+For ordinary shared SQL indexes, string prefilters retain older rows
+whose index entries lack BSON Symbol coverage. Rewriting the document or
+rebuilding the index enables the storage prefilter for those rows.
 
 Pushdown applies to declared fields using equality or a non-empty `$in`
 over strings, booleans, and ObjectIDs. SQLite and PostgreSQL also accept 32-bit

@@ -306,12 +306,16 @@ func TestAggregateVectorSearchIndexedPrefilter(t *testing.T) {
 		t.Skip("vector candidate pushdown requires SQLite, PostgreSQL, MySQL, or shared SQL storage")
 	}
 	ctx, coll := setup.Setup(t)
+	var tenant any = "public"
+	if setup.IsSQLStore(t) {
+		tenant = primitive.Symbol("public")
+	}
 	priority, err := primitive.ParseDecimal128("7.0")
 	require.NoError(t, err)
 	_, err = coll.InsertMany(ctx, []any{
 		bson.M{"_id": "blocked", "tenant": "private", "access": bson.M{"tenant": "private"}, "embedding": bson.A{1, 0}},
 		bson.M{"_id": "array-tenant", "active": false, "tenant": bson.A{"public", "shared"}, "access": bson.A{bson.M{"tenant": "public"}}, "embedding": bson.A{2, 1}},
-		bson.M{"_id": "scalar-tenant", "active": true, "priority": priority, "tenant": "public", "access": bson.M{"tenant": "public"}, "embedding": bson.A{1, 1}},
+		bson.M{"_id": "scalar-tenant", "active": true, "priority": priority, "tenant": tenant, "access": bson.M{"tenant": "public"}, "embedding": bson.A{1, 1}},
 		bson.M{"_id": "invalid-vector", "tenant": "public", "access": bson.M{"tenant": "public"}, "embedding": bson.A{1}},
 		bson.M{"_id": "missing-access", "embedding": bson.A{1, 0}},
 		bson.M{"_id": "denied-access", "access": bson.A{bson.M{"tenant": "private"}}, "embedding": bson.A{1, 0}},

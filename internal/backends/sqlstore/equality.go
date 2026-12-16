@@ -16,7 +16,9 @@ package sqlstore
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -28,6 +30,10 @@ import (
 
 // maxEqualityFieldBytes matches the equality_field column in both dialects.
 const maxEqualityFieldBytes = 940
+
+// equalityCoverageKey marks rows whose scalar keys include BSON Symbols.
+// Its input is not a JSON value, so it is distinct from documentKey inputs.
+var equalityCoverageKey = sha256.Sum256([]byte("ferretdb equality coverage: bson symbol"))
 
 type equalityIndex struct {
 	key        []byte
@@ -58,7 +64,7 @@ func isEqualityField(field string) bool {
 
 func equalityScalar(value any) bool {
 	switch value.(type) {
-	case string, types.ObjectID, bool:
+	case string, types.Symbol, types.ObjectID, bool:
 		return true
 	default:
 		return false
@@ -113,6 +119,9 @@ func (c *collection) putEqualityKeys(ctx context.Context, tx *sql.Tx, id int64, 
 				return err
 			}
 			continue
+		}
+		if _, err := tx.ExecContext(ctx, query, id, index.key, equalityCoverageKey[:], document); err != nil {
+			return err
 		}
 		values, err := equalityValues(doc, index.field)
 		if err != nil {
@@ -305,7 +314,17 @@ func (c *collection) filterCandidates(query string, args []any, filter *types.Do
 			}
 			keys[i] = key
 		}
-		query, args = c.equalityCandidateSQL(query, args, predicate.field, keys)
+		// Old writers omitted Symbol keys. A string predicate can exclude a
+		// row only when the index records that its keys cover Symbols.
+		needsCoverage := slices.ContainsFunc(predicate.terms, func(term any) bool {
+			switch term.(type) {
+			case string, types.Symbol:
+				return true
+			default:
+				return false
+			}
+		})
+		query, args = c.equalityCandidateSQLForIndex(query, args, predicate.field, keys, nil, needsCoverage)
 		if len(args) >= 32 {
 			break // Leave large conjunctions to the residual matcher.
 		}
@@ -315,10 +334,10 @@ func (c *collection) filterCandidates(query string, args []any, filter *types.Do
 }
 
 func (c *collection) equalityCandidateSQL(query string, args []any, field string, keys [][]byte) (string, []any) {
-	return c.equalityCandidateSQLForIndex(query, args, field, keys, nil)
+	return c.equalityCandidateSQLForIndex(query, args, field, keys, nil, false)
 }
 
-func (c *collection) equalityCandidateSQLForIndex(query string, args []any, field string, keys [][]byte, indexKey []byte) (string, []any) {
+func (c *collection) equalityCandidateSQLForIndex(query string, args []any, field string, keys [][]byte, indexKey []byte, needsCoverage bool) (string, []any) {
 	p := c.dialect.bind
 	fieldMarker := p(len(args) + 1)
 	args = append(args, []byte(field))
@@ -327,13 +346,20 @@ func (c *collection) equalityCandidateSQLForIndex(query string, args []any, fiel
 		indexPredicate = " AND i.index_key = " + p(len(args)+1)
 		args = append(args, indexKey)
 	}
+	var coverage string
+	if needsCoverage {
+		marker := p(len(args) + 1)
+		args = append(args, equalityCoverageKey[:])
+		coverage = " AND EXISTS (SELECT 1 FROM ferret_equality_keys m WHERE m.collection_id = i.collection_id" +
+			" AND m.index_key = i.index_key AND m.value_key = " + marker + " AND m.document_key = d.document_key)"
+	}
 	markers := make([]string, len(keys))
 	for i, key := range keys {
 		markers[i] = p(len(args) + 1)
 		args = append(args, key)
 	}
 	query += " AND NOT EXISTS (SELECT 1 FROM ferret_indexes i WHERE i.collection_id = d.collection_id" +
-		" AND i.equality_field = " + fieldMarker + indexPredicate + " AND NOT EXISTS (" +
+		" AND i.equality_field = " + fieldMarker + indexPredicate + coverage + " AND NOT EXISTS (" +
 		"SELECT 1 FROM ferret_equality_keys k WHERE k.collection_id = i.collection_id AND k.index_key = i.index_key" +
 		" AND k.value_key IN (" + strings.Join(markers, ", ") + ") AND k.document_key = d.document_key))"
 	return query, args

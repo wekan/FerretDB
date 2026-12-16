@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Preserve BSON string and Symbol equality in shared SQL index prefilters,
+  including named vector search. Rows whose legacy keys lack Symbol
+  coverage remain candidates for BSON filtering.
+
 - Use primary-key lookups for bounded `_id` membership filters on shared
   SQL backends, including named vector-search prefilters.
 

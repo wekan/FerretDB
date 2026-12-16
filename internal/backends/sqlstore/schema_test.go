@@ -151,6 +151,44 @@ func testSchema(t *testing.T, dialect Dialect, environment string) {
 		}
 	})
 
+	t.Run("LegacySymbolEqualityKeys", func(t *testing.T) {
+		const name = "symbol_equality"
+		coll := collection{db: db, dialect: dialect, database: database, name: name}
+		_, err := coll.CreateIndexes(ctx, &backends.CreateIndexesParams{Indexes: []backends.IndexInfo{{
+			Name: "tenant_1", Key: []backends.IndexKeyPair{{Field: "tenant"}},
+		}}})
+		require.NoError(t, err)
+		doc := func(id string, tenant any) *types.Document {
+			return must.NotFail(types.NewDocument("_id", id, "tenant", tenant))
+		}
+		legacy := doc("legacy", types.Symbol("shared"))
+		modern := doc("modern", types.Symbol("shared"))
+		_, err = coll.InsertAll(ctx, &backends.InsertAllParams{
+			Docs: []*types.Document{legacy, modern, doc("nonmatch", "private")},
+		})
+		require.NoError(t, err)
+		id, err := c.collectionID(ctx, database, name)
+		require.NoError(t, err)
+		key, err := documentKey("legacy")
+		require.NoError(t, err)
+		// Old writers recorded neither a Symbol equality key nor coverage.
+		p := dialect.bind
+		_, err = db.ExecContext(ctx, "DELETE FROM ferret_equality_keys WHERE collection_id = "+p(1)+" AND document_key = "+p(2), id, key)
+		require.NoError(t, err)
+		for _, term := range []any{"shared", types.Symbol("shared")} {
+			response, err := coll.Query(ctx, &backends.QueryParams{Filter: must.NotFail(types.NewDocument("tenant", term))})
+			require.NoError(t, err)
+			docs, err := iterator.ConsumeValues(response.Iter)
+			require.NoError(t, err)
+			require.Len(t, docs, 2)
+			require.Equal(t, "legacy", must.NotFail(docs[0].Get("_id")))
+			require.Equal(t, "modern", must.NotFail(docs[1].Get("_id")))
+		}
+		require.NoError(t, updateCatalog(ctx, db, dialect, func(tx catalog) error {
+			return tx.dropCollection(ctx, database, name)
+		}))
+	})
+
 	// A maximal character-count collection name can exceed 900 UTF-8 bytes.
 	original := strings.Repeat("😀", 234) + " "
 	params := &backends.CreateCollectionParams{Name: original, CappedSize: 4096, CappedDocuments: 10}
