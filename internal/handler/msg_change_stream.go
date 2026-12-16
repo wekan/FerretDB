@@ -279,6 +279,16 @@ func changeMetadataExpr(value any, prefix []aggregations.Stage, partial bool) *t
 		}
 		for i := range operands.Len() {
 			operand := must.NotFail(operands.Get(i))
+			if literal, ok := operand.(*types.Document); ok && literal.Len() == 1 &&
+				(literal.Has("$literal") || literal.Has("$const")) {
+				if name == "$in" && i == 1 {
+					if _, ok := must.NotFail(literal.Get(literal.Command())).(*types.Array); !ok {
+						return nil
+					}
+				}
+				out.Append(literal)
+				continue
+			}
 			if name == "$in" && i == 1 {
 				values, ok := operand.(*types.Array)
 				if !ok {

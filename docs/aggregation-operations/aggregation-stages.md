@@ -480,8 +480,9 @@ can also match fields within an embedded `documentKey._id`. A predicate on
 a nested field reached through a projection alias of the key still needs
 the required image.
 This includes direct metadata comparisons, membership, and negation in
-`$expr`. Comparisons and membership can use binary literals such as collection
-UUIDs. Positive scalar comparisons, membership, and regex also work after
+`$expr`. Comparisons and membership accept binary values such as collection
+UUIDs, as well as explicit `$literal` and `$const` operands. Positive scalar comparisons,
+membership, and regex also work after
 `$redact`. A NOR can discard an event when an exact metadata branch matches.
 Predicates that need an image still require it.
 Use `collMod` to change the setting for future writes. Replayed events use

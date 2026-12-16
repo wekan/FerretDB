@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Evaluate explicit `$literal` and `$const` operands in change-stream metadata
+  comparisons and membership before reporting missing required images.
+
 - Evaluate binary literals in change-stream metadata comparisons and
   membership in `$expr` before reporting a missing required image.
 
