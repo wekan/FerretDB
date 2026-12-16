@@ -256,7 +256,9 @@ newest push, and the platforms each test image publishes from its registry.
   Verify remaining index and query behavior against MongoDB, and extend support
   beyond SQLite.
 - **Multi-document transactions:** bind logical sessions to backend
-  transactions. Cover commit, abort, isolation, retries and failure recovery
+  transactions. The SQLite SQL wrapper can route command operations through
+  an explicitly owned transaction while keeping the transaction open across
+  commands. Connect that transaction lifetime to sessions. Cover commit, abort, isolation, retries and failure recovery
   on the storage backends.
 - **Search fusion stages:** extend `$rankFusion` and `$scoreFusion` for
   full-text search branches. Source documents, branch results, and fused results

@@ -29,26 +29,36 @@ import (
 //
 // It exposes the subset of *sql.Tx methods we use.
 type Tx struct {
+	db    *DB
 	sqlTx *sql.Tx
 	l     *slog.Logger
 	token *resource.Token
 }
 
 // wrapTx creates new Tx.
-func wrapTx(tx *sql.Tx, l *slog.Logger) *Tx {
+func wrapTx(tx *sql.Tx, db *DB) *Tx {
 	if tx == nil {
 		return nil
 	}
 
 	res := &Tx{
 		sqlTx: tx,
-		l:     l,
+		l:     db.l,
+		db:    db,
 		token: resource.NewToken(),
 	}
 
 	resource.Track(res, res.token)
 
 	return res
+}
+
+type transactionContextKey struct{ db *DB }
+
+// Context routes operations on the owning DB through this transaction. The
+// caller owns commit or rollback and must not use the context afterwards.
+func (tx *Tx) Context(ctx context.Context) context.Context {
+	return context.WithValue(ctx, transactionContextKey{db: tx.db}, tx)
 }
 
 // Commit calls [*sql.Tx.Commit].

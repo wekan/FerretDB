@@ -96,6 +96,10 @@ func (db *DB) QueryContext(ctx context.Context, query string, args ...any) (*Row
 		return nil, err
 	}
 
+	if tx, ok := ctx.Value(transactionContextKey{db: db}).(*Tx); ok {
+		return tx.QueryContext(ctx, query, args...)
+	}
+
 	start := time.Now()
 
 	fields := []any{slog.Any("args", args)}
@@ -113,6 +117,10 @@ func (db *DB) QueryContext(ctx context.Context, query string, args ...any) (*Row
 
 // QueryRowContext calls [*sql.DB.QueryRowContext].
 func (db *DB) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
+	if tx, ok := ctx.Value(transactionContextKey{db: db}).(*Tx); ok {
+		return tx.QueryRowContext(ctx, query, args...)
+	}
+
 	start := time.Now()
 
 	fields := []any{slog.Any("args", args)}
@@ -132,6 +140,10 @@ func (db *DB) QueryRowContext(ctx context.Context, query string, args ...any) *s
 func (db *DB) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
 	if err := db.guard(ctx, query); err != nil {
 		return nil, err
+	}
+
+	if tx, ok := ctx.Value(transactionContextKey{db: db}).(*Tx); ok {
+		return tx.ExecContext(ctx, query, args...)
 	}
 
 	start := time.Now()
@@ -160,13 +172,18 @@ func (db *DB) BeginTransaction(ctx context.Context) (*Tx, error) {
 	if err != nil {
 		return nil, lazyerrors.Error(err)
 	}
-	return wrapTx(sqlTx, db.l), nil
+	return wrapTx(sqlTx, db), nil
 }
 
 // InTransaction wraps the given function f in a transaction.
 //
 // If f returns an error or context is canceled, the transaction is rolled back.
+// An explicitly bound transaction is owned by its caller, including on error.
 func (db *DB) InTransaction(ctx context.Context, f func(*Tx) error) (err error) {
+	if tx, ok := ctx.Value(transactionContextKey{db: db}).(*Tx); ok {
+		return f(tx)
+	}
+
 	tx, err := db.BeginTransaction(ctx)
 	if err != nil {
 		return err
