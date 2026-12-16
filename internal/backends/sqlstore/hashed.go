@@ -119,14 +119,15 @@ func collectHashedFields(filter *types.Document, seen map[string]bool, fields *[
 	}
 }
 
-// readIndexHint resolves explicit names and key patterns against the SQL catalog.
-func (c *collection) readIndexHint(ctx context.Context, hint any, min, max *types.Document, ordered bool) (backends.IndexInfo, *indexbounds.Bounds, error) {
+// readIndex resolves explicit hints or selects an eligible sparse index.
+func (c *collection) readIndex(ctx context.Context, hint any, filter, min, max *types.Document, ordered bool) (backends.IndexInfo, *indexbounds.Bounds, error) {
 	bounded := min.Len() != 0 || max.Len() != 0
 	if hint == nil {
 		if bounded {
 			return backends.IndexInfo{}, nil, backends.ErrIndexBoundsHintRequired
 		}
-		return backends.IndexInfo{}, nil, nil
+		index, err := c.preferredSparseIndex(ctx, filter)
+		return index, nil, err
 	}
 	result, err := c.ListIndexes(ctx, nil)
 	if backends.ErrorCodeIs(err, backends.ErrorCodeCollectionDoesNotExist) {
@@ -248,10 +249,10 @@ func missingHashRangePredicate(marker string) string {
 		" AND h.index_key = " + marker + " AND h.document_key = d.document_key)"
 }
 
-// backfillIndexes initializes geospatial history and ordered hash keys before serving requests. Each
+// backfillIndexes initializes sparse markers, geospatial history and ordered hash keys before serving requests. Each
 // collection's write lock keeps the backfill atomic with concurrent updates.
 func (d Dialect) backfillIndexes(ctx context.Context, db *sql.DB) error {
-	rows, err := db.QueryContext(ctx, "SELECT c.database_name, c.collection_name, c.collection_id, i.definition"+
+	rows, err := db.QueryContext(ctx, "SELECT c.database_name, c.collection_name, c.collection_id, i.definition, i.equality_field"+
 		" FROM ferret_indexes i JOIN ferret_collections c ON c.collection_id = i.collection_id")
 	if err != nil {
 		return err
@@ -263,12 +264,13 @@ func (d Dialect) backfillIndexes(ctx context.Context, db *sql.DB) error {
 		id         int64
 		key        []byte
 		geo        bool
+		sparse     bool
 	}
 	var pending []pendingIndex
 	for rows.Next() {
-		var database, name, raw []byte
+		var database, name, raw, field []byte
 		var id int64
-		if err := rows.Scan(&database, &name, &id, &raw); err != nil {
+		if err := rows.Scan(&database, &name, &id, &raw, &field); err != nil {
 			return err
 		}
 		def, err := decodeIndex(raw)
@@ -277,11 +279,12 @@ func (d Dialect) backfillIndexes(ctx context.Context, db *sql.DB) error {
 		}
 		index := def.IndexInfo
 		geo := !def.GeoHistory && tracksGeoHistory(index)
-		if geo || slices.ContainsFunc(index.Key, func(key backends.IndexKeyPair) bool { return key.Hashed }) {
+		sparse := ordinarySparse(index) && !index.Hidden && len(field) == 0
+		if geo || sparse || slices.ContainsFunc(index.Key, func(key backends.IndexKeyPair) bool { return key.Hashed }) {
 			key := sha256.Sum256([]byte(index.Name))
 			pending = append(pending, pendingIndex{
 				collection{db: db, dialect: d, database: string(database), name: string(name)},
-				id, key[:], geo,
+				id, key[:], geo, sparse,
 			})
 		}
 	}
@@ -295,7 +298,7 @@ func (d Dialect) backfillIndexes(ctx context.Context, db *sql.DB) error {
 	probe := "SELECT d.record_id FROM ferret_documents d WHERE d.collection_id = " + p(1) +
 		missingHashRangePredicate(p(2)) + " ORDER BY d.record_id" + d.limitRows("1")
 	for _, entry := range pending {
-		if !entry.geo {
+		if !entry.geo && !entry.sparse {
 			var recordID int64
 			if err := db.QueryRowContext(ctx, probe, entry.id, entry.key).Scan(&recordID); err != nil {
 				if errors.Is(err, sql.ErrNoRows) {
@@ -319,6 +322,14 @@ func (d Dialect) backfillIndexes(ctx context.Context, db *sql.DB) error {
 				return err
 			}
 			index := def.IndexInfo
+			if entry.sparse {
+				if !ordinarySparse(index) || index.Hidden {
+					return nil
+				}
+				q := "UPDATE ferret_indexes SET equality_field=" + p(1) + " WHERE collection_id=" + p(2) + " AND index_key=" + p(3) + " AND equality_field IS NULL"
+				_, err := tx.ExecContext(ctx, q, sparseMarker(index), id, entry.key)
+				return err
+			}
 			if entry.geo {
 				if def.GeoHistory || !tracksGeoHistory(index) {
 					return nil

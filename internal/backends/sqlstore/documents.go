@@ -40,7 +40,7 @@ type collection struct {
 const documentsByDatabase = " FROM ferret_documents d JOIN ferret_collections c ON d.collection_id = c.collection_id WHERE c.database_name = "
 
 func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*backends.QueryResult, error) {
-	index, bounds, err := c.readIndexHint(ctx, params.IndexHint, params.Min, params.Max, params.OrderByIndex)
+	index, bounds, err := c.readIndex(ctx, params.IndexHint, params.Filter, params.Min, params.Max, params.OrderByIndex)
 	if err != nil {
 		return nil, queryError(ctx, err)
 	}
@@ -66,7 +66,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 		query += documentsByDatabase + p(1) + " AND c.collection_name = " + p(2)
 		args = []any{[]byte(c.database), []byte(c.name)}
 	}
-	if ordinarySparse(index) {
+	if ordinarySparse(index) && params.IndexHint != nil {
 		query, args = c.sparseCandidates(query, args, index)
 	} else if ids := exactDocumentIDs(params.Filter); len(ids) != 0 {
 		markers := make([]string, 0, len(ids))
@@ -79,9 +79,12 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 			args = append(args, key)
 		}
 		query += " AND d.document_key IN (" + strings.Join(markers, ", ") + ")"
-	} else if index.Name != "" {
+	} else if index.Name != "" && !ordinarySparse(index) {
 		query, args = c.hintedHashCandidates(query, args, index, params.Filter)
 	} else {
+		if ordinarySparse(index) {
+			query, args = c.autoSparseCandidates(query, args, index)
+		}
 		query, args, err = c.filterCandidates(query, args, params.Filter)
 		if err != nil {
 			return nil, err
@@ -105,6 +108,12 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 	rows, err := c.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, queryError(ctx, err)
+	}
+	if params.PlanStats != nil {
+		params.PlanStats.IndexesUsed = nil
+		if ordinarySparse(index) {
+			params.PlanStats.IndexesUsed = []string{index.Name}
+		}
 	}
 	return &backends.QueryResult{
 		Iter:              bounds.Wrap(ctx, &documentRows{ctx: ctx, rows: rows, onlyIDs: onlyIDs}, params.OrderByIndex),

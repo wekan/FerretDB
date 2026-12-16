@@ -414,6 +414,9 @@ func testSchema(t *testing.T, dialect Dialect, environment string) {
 	t.Run("TTL", func(t *testing.T) {
 		testTTL(t, ctx, &collection{db: db, dialect: dialect, database: database, name: "ttl_documents"})
 	})
+	t.Run("SparsePlanning", func(t *testing.T) {
+		testSparsePlanning(t, ctx, &collection{db: db, dialect: dialect, database: database, name: "sparse_planning"})
+	})
 	t.Run("GeoHistory", func(t *testing.T) {
 		testGeoHistory(t, ctx, &collection{db: db, dialect: dialect, database: database, name: "geo_history"})
 	})
@@ -943,4 +946,46 @@ func testGeoHistory(t *testing.T, ctx context.Context, c *collection) {
 	require.NoError(t, err)
 	require.NoError(t, c.dialect.backfillIndexes(ctx, c.db))
 	check(true)
+}
+
+func testSparsePlanning(t *testing.T, ctx context.Context, c *collection) {
+	doc := func(v ...any) *types.Document { return must.NotFail(types.NewDocument(v...)) }
+	_, err := c.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{doc("_id", "a", "x", true), doc("_id", "b", "y", true)}})
+	require.NoError(t, err)
+	create := func(name string, hidden bool, fields ...string) {
+		t.Helper()
+		idx := backends.IndexInfo{Name: name, Sparse: true, Hidden: hidden}
+		for _, f := range fields {
+			idx.Key = append(idx.Key, backends.IndexKeyPair{Field: f})
+		}
+		_, err := c.CreateIndexes(ctx, &backends.CreateIndexesParams{Indexes: []backends.IndexInfo{idx}})
+		require.NoError(t, err)
+	}
+	create("compound", false, "x", "y")
+	create("single", false, "x")
+	create("hidden", true, "z")
+	idx, err := c.preferredSparseIndex(ctx, doc("z", true))
+	require.NoError(t, err)
+	require.Empty(t, idx.Name)
+	id := must.NotFail((catalog{db: c.db, dialect: c.dialect}).collectionID(ctx, c.database, c.name))
+	p := c.dialect.bind
+	_, err = c.db.ExecContext(ctx, "UPDATE ferret_indexes SET equality_field=NULL WHERE collection_id="+p(1), id)
+	require.NoError(t, err)
+	require.NoError(t, c.dialect.backfillIndexes(ctx, c.db))
+	idx, err = c.preferredSparseIndex(ctx, doc("x", true))
+	require.NoError(t, err)
+	require.Equal(t, "single", idx.Name)
+	q, args := c.autoSparseCandidates("SELECT COUNT(*) FROM ferret_documents d WHERE d.collection_id="+p(1), []any{id}, idx)
+	check := func(want int) {
+		t.Helper()
+		var n int
+		require.NoError(t, c.db.QueryRowContext(ctx, q, args...).Scan(&n))
+		require.Equal(t, want, n)
+	}
+	check(1)
+	_, err = c.DropIndexes(ctx, &backends.DropIndexesParams{Indexes: []string{idx.Name}})
+	require.NoError(t, err)
+	check(2)
+	create("single", false, "y")
+	check(2)
 }

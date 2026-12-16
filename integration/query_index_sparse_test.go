@@ -95,7 +95,7 @@ func TestFindSparseIndex(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			require.Equal(t, tc.ids, find(nil, tc.filter))
-			if !setup.IsSQLite(t) {
+			if !setup.IsSQLite(t) && !setup.IsSQLStore(t) {
 				return
 			}
 			command := bson.D{{Key: "find", Value: coll.Name()}, {Key: "filter", Value: tc.filter}}
@@ -138,7 +138,7 @@ func TestFindSparseIndex(t *testing.T) {
 	} {
 		filter := bson.M{"b": bson.M{tc.operator: tc.value}}
 		require.Equal(t, tc.ids, find(nil, filter), "%v", filter)
-		if setup.IsSQLite(t) {
+		if setup.IsSQLite(t) || setup.IsSQLStore(t) {
 			command := bson.D{{Key: "find", Value: coll.Name()}, {Key: "filter", Value: filter}}
 			var explain struct {
 				Stats struct {
@@ -389,7 +389,7 @@ func TestFindSparseIndexDottedPositions(t *testing.T) {
 		n, err := coll.CountDocuments(ctx, filter)
 		require.NoError(t, err)
 		require.Equal(t, count, n)
-		if setup.IsSQLite(t) {
+		if setup.IsSQLite(t) || setup.IsSQLStore(t) {
 			var explain struct {
 				Stats struct {
 					Indexes []string `bson:"indexesUsed"`

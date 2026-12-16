@@ -81,6 +81,7 @@ func newSQLHandler(name string, dialect sqlstore.Dialect, getURL func(*NewHandle
 			VectorPrefilterAllNumeric: true,
 			VectorPrefilterDates:      true,
 			EnableNestedPushdown:      opts.EnableNestedPushdown,
+			NestedPushdownSuperset:    true,
 			CappedCleanupPercentage:   opts.CappedCleanupPercentage,
 			CappedCleanupInterval:     opts.CappedCleanupInterval,
 			TTLCleanupInterval:        opts.TTLCleanupInterval,

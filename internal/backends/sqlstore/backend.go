@@ -199,7 +199,7 @@ func (d *database) Stats(ctx context.Context, _ *backends.DatabaseStatsParams) (
 }
 
 func (c *collection) Explain(ctx context.Context, params *backends.ExplainParams) (*backends.ExplainResult, error) {
-	index, bounds, err := c.readIndexHint(ctx, params.IndexHint, params.Min, params.Max, false)
+	index, bounds, err := c.readIndex(ctx, params.IndexHint, params.Filter, params.Min, params.Max, false)
 	if err != nil {
 		return nil, err
 	}

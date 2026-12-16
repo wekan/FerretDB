@@ -19,6 +19,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -51,7 +52,7 @@ func makeSparseIndex(key []byte, index backends.IndexInfo) sparseIndex {
 
 var errSparseDuplicate = errors.New("duplicate sparse index key")
 
-// Sparse indexes use the equality table with a NULL equality_field. The
+// Sparse indexes use a reserved marker in the equality catalog. The
 // buckets represent complete BSON tuples, not scalar leading-field values.
 func (c *collection) putSparseKeys(ctx context.Context, tx *sql.Tx, id int64, document []byte, doc *types.Document, index sparseIndex) error {
 	keys, err := indexbounds.SparseFingerprints(doc, index.paths)
@@ -118,4 +119,65 @@ func (c *collection) sparseCandidates(query string, args []any, index backends.I
 	key := sha256.Sum256([]byte(index.Name))
 	query += " AND EXISTS (SELECT 1 FROM ferret_equality_keys k WHERE k.collection_id=d.collection_id AND k.document_key=d.document_key AND k.index_key=" + c.dialect.bind(len(args)+1) + ")"
 	return query, append(args, key[:])
+}
+
+// sparseMarker identifies the ordered paths of a sparse index independently
+// of its name. Ordinary equality fields cannot start with a dollar sign.
+func sparseMarker(index backends.IndexInfo) []byte {
+	h := sha256.New()
+	for _, key := range index.Key {
+		fmt.Fprintf(h, "%d:%s:%t", len(key.Field), key.Field, key.Descending)
+	}
+	return []byte(fmt.Sprintf("$sparse:%x", h.Sum(nil)))
+}
+
+// preferredSparseIndex chooses the narrowest visible index that includes all
+// matches. Ordering by name breaks ties independently of catalog row order.
+func (c *collection) preferredSparseIndex(ctx context.Context, filter *types.Document) (backends.IndexInfo, error) {
+	var best backends.IndexInfo
+	if filter.Len() == 0 || len(exactDocumentIDs(filter)) != 0 {
+		return best, nil
+	}
+	p := c.dialect.bind
+	q := "SELECT i.definition FROM ferret_indexes i JOIN ferret_collections c ON c.collection_id=i.collection_id WHERE c.database_name=" + p(1) + " AND c.collection_name=" + p(2) + " AND i.equality_field IS NOT NULL"
+	rows, err := c.db.QueryContext(ctx, q, []byte(c.database), []byte(c.name))
+	if err != nil {
+		return best, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			return best, err
+		}
+		index, err := unmarshalIndex(raw)
+		if err != nil {
+			return best, err
+		}
+		if index.Hidden || !ordinarySparse(index) {
+			continue
+		}
+		if best.Name != "" && (len(index.Key) > len(best.Key) || len(index.Key) == len(best.Key) && index.Name >= best.Name) {
+			continue
+		}
+		fields := make([]string, len(index.Key))
+		for i, key := range index.Key {
+			fields[i] = key.Field
+		}
+		if backends.SparseFilterImpliesMembership(filter, fields) {
+			best = index
+		}
+	}
+	return best, rows.Err()
+}
+
+// An index can disappear or be recreated between planning and execution.
+// Exclude a row only if the expected sparse definition still exists and
+// that document has no keys in it. The handler checks the original filter.
+func (c *collection) autoSparseCandidates(query string, args []any, index backends.IndexInfo) (string, []any) {
+	key := sha256.Sum256([]byte(index.Name))
+	p := c.dialect.bind
+	query += " AND NOT EXISTS (SELECT 1 FROM ferret_indexes i WHERE i.collection_id=d.collection_id AND i.index_key=" + p(len(args)+1) +
+		" AND i.equality_field=" + p(len(args)+2) + " AND NOT EXISTS (SELECT 1 FROM ferret_equality_keys k WHERE k.collection_id=i.collection_id AND k.index_key=i.index_key AND k.document_key=d.document_key))"
+	return query, append(args, key[:], sparseMarker(index))
 }

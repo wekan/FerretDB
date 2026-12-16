@@ -66,9 +66,8 @@ newest push, and the platforms each test image publishes from its registry.
   and uses membership predicates for hinted reads and eligible filters. Extend
   PostgreSQL range seeks to remaining endpoint types. Add physical sparse B-tree
   access plans and indexed uniqueness checks to MySQL and MariaDB and extend
-  sparse index support to the remaining backends. Add automatic sparse
-  index selection to shared SQL storage and verify hinted membership and
-  uniqueness on remote engines beyond the local Turso and DuckDB tests.
+  sparse index support to the remaining backends. Verify automatic selection,
+  hinted membership, and uniqueness on remote engines beyond the local Turso and DuckDB tests.
   PostgreSQL narrows bounded scans for numeric, Boolean,
   date, timestamp, string, and ObjectID endpoints before checking exact BSON keys.
   String and ObjectID intervals use exact storage endpoints under bytewise

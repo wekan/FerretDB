@@ -186,6 +186,9 @@ func (c *collection) CreateIndexes(ctx context.Context, params *backends.CreateI
 			if err := indexes.addGeoHistory(index); err != nil {
 				return err
 			}
+			if ordinarySparse(index) && !index.Hidden {
+				field = sparseMarker(index)
+			}
 			if ordinarySparse(index) {
 				indexes.sparse = []sparseIndex{makeSparseIndex(key[:], index)}
 			} else if hashed, ok := hashedEqualityIndex(key[:], index); ok {

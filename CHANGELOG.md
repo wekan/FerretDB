@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Automatically select visible sparse indexes in shared SQL storage when
+  every match must have an index entry. Include dotted predicates and
+  report the selected index in explain output. Fall back to the full
+  candidate set if the index disappears or its key pattern changes.
+
 - Support ordinary sparse indexes in shared SQL storage. Restrict hinted
   reads and counts to indexed documents, check BSON bounds, and enforce
   unique compound multikey constraints during builds and writes. Compare
