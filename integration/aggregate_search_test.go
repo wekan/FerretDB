@@ -480,3 +480,67 @@ func TestAggregateLocalTextSearchIndexes(t *testing.T) {
 	require.NoError(t, command("dropSearchIndex", bson.E{Key: "name", Value: "default"}))
 	require.Len(t, run(search), 3)
 }
+
+func TestAggregateLocalTextSearchLanguages(t *testing.T) {
+	t.Parallel()
+	if setup.IsMongoDB(t) {
+		t.Skip("Local search uses Snowball and embedded stopword lists")
+	}
+	ctx, coll := setup.Setup(t)
+	cases := []struct{ language, source, query string }{
+		{"danish", "huse", "hus"}, {"dutch", "paarden", "paard"},
+		{"english", "The runners were running", "run"}, {"finnish", "ja talossa", "talo"},
+		{"french", "maisons", "maison"}, {"german", "Häuser", "Haus"},
+		{"hungarian", "házak", "ház"}, {"italian", "ragazzi", "ragazzo"},
+		{"norwegian", "biler", "bil"}, {"portuguese", "casas", "casa"},
+		{"romanian", "caselor", "casa"}, {"russian", "машины", "машина"},
+		{"spanish", "libros", "libro"}, {"swedish", "bilar", "bil"}, {"turkish", "KİTAPLAR", "kitap"},
+	}
+	fields, doc := bson.M{}, bson.M{}
+	for _, tc := range cases {
+		fields[tc.language] = bson.M{"type": "string", "analyzer": "lucene." + tc.language}
+		doc[tc.language] = tc.source
+	}
+	doc["custom"] = "The runners were running"
+	doc["plain"] = doc["custom"]
+	doc["porter"] = doc["custom"]
+	fields["plain"] = bson.M{"type": "string"}
+	fields["custom"] = bson.M{"type": "string", "analyzer": "stem"}
+	fields["porter"] = bson.M{"type": "string", "analyzer": "porter"}
+	_, err := coll.InsertOne(ctx, doc)
+	require.NoError(t, err)
+	analyzer := func(name string, filter bson.M) bson.M {
+		return bson.M{"name": name, "tokenizer": bson.M{"type": "standard"}, "tokenFilters": bson.A{bson.M{"type": "lowercase"}, filter}}
+	}
+	snow := bson.M{"type": "snowballStemming", "stemmerName": "english"}
+	definition := bson.M{"mappings": bson.M{"fields": fields}, "analyzers": bson.A{analyzer("stem", snow), analyzer("porter", bson.M{"type": "porterStemming"})}}
+	create := func() error {
+		return coll.Database().RunCommand(ctx, bson.D{{"createSearchIndexes", coll.Name()}, {"indexes", bson.A{bson.M{"name": "words", "definition": definition}}}}).Err()
+	}
+	require.NoError(t, create())
+	check := func(t *testing.T, path, query string, want int) {
+		t.Helper()
+		stage := bson.M{"$search": bson.M{"index": "words", "text": bson.M{"path": path, "query": query, "matchCriteria": "all"}}}
+		cursor, err := coll.Aggregate(ctx, bson.A{stage})
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cursor.All(ctx, &rows))
+		require.Len(t, rows, want)
+	}
+	for _, tc := range cases {
+		t.Run(tc.language, func(t *testing.T) { check(t, tc.language, tc.query, 1) })
+	}
+	check(t, "english", "the", 0)
+	check(t, "english", "the run", 1)
+	check(t, "finnish", "ja", 0)
+	check(t, "custom", "the", 1)
+	check(t, "custom", "run", 1)
+	check(t, "porter", "run", 1)
+	check(t, "plain", "run", 0)
+	for _, name := range []string{"en", "none", "unknown"} {
+		snow["stemmerName"] = name
+		err := coll.Database().RunCommand(ctx, bson.D{{"updateSearchIndex", coll.Name()}, {"name", "words"}, {"definition", definition}}).Err()
+		require.Error(t, err)
+	}
+	check(t, "custom", "run", 1)
+}

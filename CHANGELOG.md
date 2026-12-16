@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Add 15 language analyzers to local text search, including Finnish, English
+  and Turkish. Support `snowballStemming` and `porterStemming` token filters
+  in custom analyzers without automatically dropping stopwords.
+
 - Add HTML stripping, Latin ASCII folding and Unicode n-grams to custom
   search analyzers. Generate prefixes or substrings from whole fields or
   individual tokens, then run subsequent filters on each generated token.

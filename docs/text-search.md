@@ -74,6 +74,52 @@ defaults to the field analyzer. The local approximations are as follows.
 | `lucene.whitespace` | Split on whitespace, preserving case and punctuation |
 | `lucene.keyword` | Keep each nonempty string as one case-sensitive token |
 
+### Language analyzers
+
+Choose a [language analyzer](https://www.mongodb.com/docs/search/indexes/analyzers/language/)
+for the index or for individual string fields. The following example matches
+a Finnish title containing `talossa` when the query is `talo`.
+
+```javascript
+db.runCommand({
+  createSearchIndexes: "articles",
+  indexes: [{
+    name: "translations",
+    definition: {
+      mappings: {
+        fields: {
+          titleFi: { type: "string", analyzer: "lucene.finnish" },
+          titleEn: { type: "string", analyzer: "lucene.english" }
+        }
+      }
+    }
+  }]
+});
+db.articles.aggregate([{ $search: {
+  index: "translations", text: { path: "titleFi", query: "talo" }
+} }]);
+```
+
+Append one of the following names to `lucene.` in lowercase.
+
+- `danish`, `dutch`, `english`, `finnish`, `french`
+- `german`, `hungarian`, `italian`, `norwegian`, `portuguese`
+- `romanian`, `russian`, `spanish`, `swedish`, `turkish`
+
+FerretDB applies its standard tokenizer, lowercases words, removes embedded
+stopwords and stems the remaining terms with Snowball. Turkish uses
+language-specific casing. Romanian currently skips stopword removal.
+Token boundaries, stopwords and stems can differ from Lucene. A query
+consisting entirely of stopwords produces no hits.
+
+For control over the order of these steps, use a custom analyzer with
+`tokenFilters: [{ type: "lowercase" }, { type: "snowballStemming", stemmerName: "finnish" }]`.
+The [stemming filter](https://www.mongodb.com/docs/search/indexes/analyzers/token-filters/)
+accepts the names above without the `lucene.` prefix, plus `arabic`, `irish`
+and `porter`. Use `{ type: "porterStemming" }` for the original English
+Porter algorithm. Both filters preserve stopwords unless another filter
+removes them.
+
 ### Custom analyzers
 
 Define [custom analyzers](https://www.mongodb.com/docs/search/indexes/analyzers/custom/)
@@ -367,8 +413,8 @@ nonfinite final function score becomes zero and the document still matches.
 
 Both `path` and `query` accept a string or an array of strings. Dotted paths
 traverse arrays. The default analyzer lowercases runs of Unicode letters, numbers
-and marks. The default `matchCriteria` is `"any"`. Stemming and synonyms
-are unavailable.
+and marks. The default `matchCriteria` is `"any"`. Select a language analyzer for
+stemming. Synonyms are unavailable.
 
 Local text search uses [BM25](https://www.mongodb.com/docs/search/query/score/get-details/)
 with `k1 = 1.2` and `b = 0.75`. Each field contributes separately. For a

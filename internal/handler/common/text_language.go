@@ -20,6 +20,7 @@ import (
 	"unicode"
 
 	"github.com/blevesearch/snowballstem"
+	"github.com/blevesearch/snowballstem/arabic"
 	"github.com/blevesearch/snowballstem/danish"
 	"github.com/blevesearch/snowballstem/dutch"
 	"github.com/blevesearch/snowballstem/english"
@@ -27,6 +28,7 @@ import (
 	"github.com/blevesearch/snowballstem/french"
 	"github.com/blevesearch/snowballstem/german"
 	"github.com/blevesearch/snowballstem/hungarian"
+	"github.com/blevesearch/snowballstem/irish"
 	"github.com/blevesearch/snowballstem/italian"
 	"github.com/blevesearch/snowballstem/norwegian"
 	"github.com/blevesearch/snowballstem/porter"
@@ -221,4 +223,53 @@ func (language *textLanguage) terms(value string, options textMatchOptions) []st
 		}
 	}
 	return terms
+}
+
+// SearchStemmer resolves a MongoDB Search token filter without applying
+// case folding or stop words. Each call owns its mutable Snowball state.
+func SearchStemmer(name string) func(string) string {
+	var stem func(*snowballstem.Env) bool
+	switch name {
+	case "arabic":
+		stem = arabic.Stem
+	case "irish":
+		stem = irish.Stem
+	case "porter":
+		stem = porter.Stem
+	default:
+		language := textLanguages[name]
+		if len(name) <= 2 || language == nil || language.stem == nil {
+			return nil
+		}
+		stem = language.stem
+	}
+	return func(token string) string {
+		env := snowballstem.NewEnv(token)
+		stem(env)
+		return env.Current()
+	}
+}
+
+// SearchLanguageFilters returns named analyzers for the full language names.
+// Short aliases and legacy $text behavior remain private to text indexes.
+func SearchLanguageFilters() map[string]func(string) string {
+	filters := map[string]func(string) string{}
+	for name, language := range textLanguages {
+		if len(name) <= 2 || language.stem == nil {
+			continue
+		}
+		stem := SearchStemmer(name)
+		filters[name] = func(token string) string {
+			if name == "turkish" {
+				token = strings.ToLowerSpecial(unicode.TurkishCase, token)
+			} else {
+				token = strings.ToLower(token)
+			}
+			if language.stops[token] {
+				return ""
+			}
+			return stem(token)
+		}
+	}
+	return filters
 }

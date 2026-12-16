@@ -21,6 +21,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/must"
@@ -39,8 +40,27 @@ type textAnalyzer struct {
 	filters    []tokenExpansion
 }
 
+func singleToken(f tokenFilter) tokenExpansion {
+	return func(token string, emit func(string)) {
+		if out := f(token); out != "" {
+			emit(out)
+		}
+	}
+}
+
+var languageAnalyzers = func() analyzerRegistry {
+	registry := analyzerRegistry{}
+	for name, filter := range common.SearchLanguageFilters() {
+		registry["lucene."+name] = &textAnalyzer{tokenizer: "standard", limit: 255, filters: []tokenExpansion{singleToken(filter)}}
+	}
+	return registry
+}()
+
 func newAnalyzerRegistry(def *types.Document) (analyzerRegistry, error) {
 	registry := analyzerRegistry{}
+	for name, a := range languageAnalyzers {
+		registry[name] = a
+	}
 	for _, name := range []string{"lucene.standard", "lucene.keyword", "lucene.simple", "lucene.whitespace"} {
 		registry[name] = &textAnalyzer{builtin: name}
 	}
@@ -203,11 +223,7 @@ func compileAnalyzer(spec *types.Document) (*textAnalyzer, error) {
 		default:
 			var f tokenFilter
 			f, err = compileTokenFilter(filter)
-			expand = func(token string, emit func(string)) {
-				if out := f(token); out != "" {
-					emit(out)
-				}
-			}
+			expand = singleToken(f)
 		}
 		if err != nil {
 			return err
@@ -221,6 +237,18 @@ func compileAnalyzer(spec *types.Document) (*textAnalyzer, error) {
 func compileTokenFilter(spec *types.Document) (tokenFilter, error) {
 	kind, _ := spec.Get("type")
 	switch kind {
+	case "snowballStemming":
+		raw, _ := spec.Get("stemmerName")
+		name, _ := raw.(string)
+		stem := common.SearchStemmer(name)
+		if spec.Len() != 2 || stem == nil {
+			return nil, searchError("Unsupported Snowball stemmer: " + name)
+		}
+		return stem, nil
+	case "porterStemming":
+		if spec.Len() == 1 {
+			return common.SearchStemmer("porter"), nil
+		}
 	case "lowercase":
 		if spec.Len() == 1 {
 			return strings.ToLower, nil
