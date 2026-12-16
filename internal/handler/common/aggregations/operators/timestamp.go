@@ -50,7 +50,7 @@ func (o *timestampPart) Process(doc *types.Document) (any, error) {
 	}
 
 	switch value := value.(type) {
-	case types.NullType:
+	case types.NullType, types.UndefinedType:
 		return types.Null, nil
 	case types.Timestamp:
 		if o.name == "$tsSecond" {

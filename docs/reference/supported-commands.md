@@ -441,7 +441,7 @@ before any document matches.
 | `$bitNot`                  | ✅     | BSON int and long operands |
 | `$bitOr`                   | ✅     | BSON int and long operands |
 | `$bitXor`                  | ✅     | BSON int and long operands |
-| `$bsonSize`               | ✅     | Supported |
+| `$bsonSize`               | ✅     | Returns null for null, missing, or BSON undefined inputs. |
 | `$ceil`                   | ✅     | Rounds up. Integer inputs retain their original value and BSON type. Supports Decimal128 and rounds to an integral value toward positive infinity. |
 | `$cmp`                    | ✅     | Compares whole BSON values in type order. Arrays compare element by element. |
 | `$concat`                 | ✅     | Supported |
@@ -513,7 +513,7 @@ before any document matches.
 | `$map`                    | ✅     | Supports zero-based `$$IDX` and named `arrayIndexAs` bindings. Validates options before optimizing the input and then the body. |
 | `$max`                    | ✅     | Supported |
 | `$maxN`                   | ✅     | Returns the largest values in reverse BSON order and skips nulls. Emits retained ties in reverse input order. Accepts positive integer counts, including Decimal128. Evaluates operands when a document reaches the expression. |
-| `$mergeObjects`           | ✅     | Folds constant merges and evaluates document-dependent operands from left to right, including in `$expr` filters. Ignores null and missing operands and returns error 40400 for invalid inputs. The window form returns the same code in document and range frames, as in MongoDB 8.3. |
+| `$mergeObjects`           | ✅     | Folds constant merges and evaluates document-dependent operands from left to right, including in `$expr` filters. Ignores null, missing, and BSON undefined operands and returns error 40400 for invalid inputs. The window form returns the same code in document and range frames, as in MongoDB 8.3. |
 | `$meta`                   | ⚠️     | Supports `vectorSearchScore`, `score`, and `scoreDetails` in aggregation. |
 | `$millisecond`            | ✅     | Supported |
 | `$min`                    | ✅     | Supported |
@@ -590,8 +590,8 @@ before any document matches.
 | `$toUUID`                 | ✅     | Converts a hyphenated UUID string to BSON binary subtype 4. Binary input keeps its bytes and uses subtype 4, following MongoDB 8.0. Null and missing return null. |
 | `$trim`                   | ✅     | Trims both ends. With no custom `chars`, removes NUL and the MongoDB whitespace set, including U+00A0, U+1680, and U+2000 through U+200A. Custom `chars` replaces that set and accepts up to 4096 UTF-8 bytes. Larger values return error 12066800. Null or missing input, or an explicitly null or missing `chars` value, returns null. |
 | `$trunc`                  | ✅     | Truncates integers and doubles toward zero at the requested decimal place. The optional place is an integer from -20 through 100. Supports Decimal128 results and integral Decimal128 places. |
-| `$tsIncrement`            | ✅     | Returns the unsigned increment as a BSON long. Null and missing return null. |
-| `$tsSecond`               | ✅     | Returns epoch seconds as a BSON long. Null and missing return null. |
+| `$tsIncrement`            | ✅     | Returns the unsigned increment as a BSON long. Null, missing, and BSON undefined return null. |
+| `$tsSecond`               | ✅     | Returns epoch seconds as a BSON long. Null, missing, and BSON undefined return null. |
 | `$type`                   | ✅     | Reports BSON Decimal128 as `decimal`. |
 | `$unsetField`             | ✅     | Removes an exact key specified by a constant field name. Input expressions are evaluated only for documents that reach the operator. |
 | `$week`                   | ✅     | Supported |

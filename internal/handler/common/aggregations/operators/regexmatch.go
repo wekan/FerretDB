@@ -248,7 +248,7 @@ func (o *regexExpression) resolveRegex(doc *types.Document) (pattern, options st
 		options = r.Options
 	case string:
 		pattern = r
-	case types.NullType:
+	case types.NullType, types.UndefinedType:
 		isNull = true
 	default:
 		return "", "", false, handlererrors.NewCommandErrorMsgWithArgument(
@@ -267,7 +267,7 @@ func (o *regexExpression) resolveRegex(doc *types.Document) (pattern, options st
 	}
 
 	switch opt := optionsVal.(type) {
-	case types.NullType:
+	case types.NullType, types.UndefinedType:
 		// no additional options
 	case string:
 		if options != "" {

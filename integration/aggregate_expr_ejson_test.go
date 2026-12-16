@@ -187,3 +187,38 @@ func TestBSONUndefined(t *testing.T) {
 		{{"_id", int32(1)}, {"kind", "null"}, {"value", "fallback"}},
 	}, rows)
 }
+
+func TestBSONUndefinedAggregation(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.D{{"value", primitive.Undefined{}}})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name string
+		expr bson.D
+		want any
+	}{
+		{"Concat", bson.D{{"$concat", bson.A{"$value", "x"}}}, nil},
+		{"ToUpper", bson.D{{"$toUpper", "$value"}}, ""},
+		{"ToLower", bson.D{{"$toLower", "$value"}}, ""},
+		{"Split", bson.D{{"$split", bson.A{"abc", "$value"}}}, nil},
+		{"TsSecond", bson.D{{"$tsSecond", "$value"}}, nil},
+		{"TsIncrement", bson.D{{"$tsIncrement", "$value"}}, nil},
+		{"RegexInput", bson.D{{"$regexMatch", bson.D{{"input", "$value"}, {"regex", "a"}}}}, false},
+		{"RegexPattern", bson.D{{"$regexFind", bson.D{{"input", "a"}, {"regex", "$value"}}}}, nil},
+		{"RegexOptions", bson.D{{"$regexMatch", bson.D{{"input", "a"}, {"regex", "a"}, {"options", "$value"}}}}, true},
+		{"BsonSize", bson.D{{"$bsonSize", "$value"}}, nil},
+		{"MergeObjects", bson.D{{"$mergeObjects", bson.A{"$value", bson.D{{"a", int32(1)}}}}}, bson.D{{"a", int32(1)}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cursor, err := collection.Aggregate(ctx, bson.A{
+				bson.D{{"$project", bson.D{{"_id", 0}, {"result", tc.expr}}}},
+			})
+			require.NoError(t, err)
+			var rows []bson.D
+			require.NoError(t, cursor.All(ctx, &rows))
+			require.Equal(t, []bson.D{{{"result", tc.want}}}, rows)
+		})
+	}
+}

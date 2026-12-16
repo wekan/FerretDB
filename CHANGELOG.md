@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Match MongoDB nullish handling for BSON undefined in string, regular
+  expression, timestamp, BSON size, and object merge expressions.
+
 - Preserve legacy BSON undefined values in wire and SQL storage, including
   nested fields and arrays. Support the Extended JSON undefined wrapper and
   the BSON type alias. Treat undefined as nullish in `$ifNull` while keeping it

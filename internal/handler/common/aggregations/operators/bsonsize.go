@@ -63,7 +63,7 @@ func (o *bsonSize) Process(doc *types.Document) (any, error) {
 		}
 
 		return int32(len(raw)), nil
-	case types.NullType:
+	case types.NullType, types.UndefinedType:
 		return types.Null, nil
 	default:
 		return nil, handlererrors.NewCommandErrorMsgWithArgument(

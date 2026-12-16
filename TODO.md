@@ -11,8 +11,9 @@ newest push, and the platforms each test image publishes from its registry.
 
 - **Extended JSON:** add wrappers for MinKey, MaxKey, Code, Code
   with Scope, Symbol, and DBPointer when those BSON types can round-trip
-  through the native wire codec and storage. Verify legacy BSON undefined behavior
-  in the remaining aggregation operators and across backend index paths.
+  through the native wire codec and storage. Verify legacy BSON undefined
+  behavior beyond the covered string, regex, timestamp, BSON size, object merge,
+  and `$ifNull` cases, and across backend index paths.
 
 - **Expression parity:** extend constant folding beyond the supported
   arithmetic, trigonometric, comparison, logical, string, type, size and conversion

@@ -58,10 +58,10 @@ func (m *mergeObjects) Process(doc *types.Document) (any, error) {
 	return result, nil
 }
 
-// MergeObjectInto merges the fields of an operand in order, ignoring null.
+// MergeObjectInto merges the fields of an operand in order, ignoring nullish values.
 func MergeObjectInto(result *types.Document, value any, invalidInputCode handlererrors.ErrorCode) error {
 	switch value := value.(type) {
-	case nil, types.NullType:
+	case nil, types.NullType, types.UndefinedType:
 		return nil
 	case *types.Document:
 		for _, key := range value.Keys() {

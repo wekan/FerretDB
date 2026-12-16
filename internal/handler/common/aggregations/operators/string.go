@@ -29,13 +29,13 @@ import (
 
 // stringValue reports the string form of a BSON value evaluated by an operator.
 //
-// isNull is true for Null (and missing values resolved to Null); isString is
+// isNull is true for nullish values; isString is
 // true when v is a string. When isString is true, s holds the string.
 func stringValue(v any) (s string, isNull bool, isString bool) {
 	switch v := v.(type) {
 	case string:
 		return v, false, true
-	case types.NullType:
+	case types.NullType, types.UndefinedType:
 		return "", true, false
 	default:
 		return "", false, false
@@ -168,7 +168,7 @@ func asciiUpperByte(b byte) byte {
 // coerceExpressionString applies MongoDB string coercion for string expressions.
 func coerceExpressionString(value any) (string, error) {
 	switch value := value.(type) {
-	case types.NullType:
+	case types.NullType, types.UndefinedType:
 		return "", nil
 	case string:
 		return value, nil
