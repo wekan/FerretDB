@@ -270,7 +270,8 @@ newest push, and the platforms each test image publishes from its registry.
   tokenization, stop-word lists, and field traversal and their effect on scores. Verify accent folding across more scripts and
   compare stop-word lists, tokenizer behavior, and index-version rules
   against MongoDB. Extend text-index metadata to remaining backends and verify
-  indexed-field traversal, query restrictions, and result ordering.
+  indexed-field traversal beyond the verified wildcard weight rules, query
+  restrictions, and result ordering.
 - **Search fusion stages:** extend `$rankFusion` and `$scoreFusion` for
   full-text search branches. Source documents, branch results, and fused results
   spill to disk. Add disk-backed sorting and merging for ranking keys and

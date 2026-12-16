@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Apply custom field weights to wildcard text scores. Version 1 text indexes
+  look up a weight by the leaf field name, and versions 2 and 3 use the full
+  dotted path.
+
 - Resolve version 1 text-index language names case-sensitively. Support
   legacy aliases and the Porter stemmer, and retain stop words for aliases
   such as `en` and `eng`. Unrecognized query languages select `none`.

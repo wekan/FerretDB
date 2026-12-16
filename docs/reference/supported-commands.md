@@ -181,6 +181,8 @@ with an exclusion.
 Version 1 text indexes apply the document language override only at the root.
 Language names are case-sensitive. Unrecognized names select language `none`.
 Legacy aliases such as `en` and `eng` stem terms and retain stop words.
+Wildcard text indexes use the leaf field name for weight lookup in version 1
+and the full dotted path in versions 2 and 3. Unweighted fields have weight 1.
 
 ## Query Plan Cache Commands
 

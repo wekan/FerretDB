@@ -588,3 +588,44 @@ func TestQueryTextLegacyLanguageNames(t *testing.T) {
 		require.ElementsMatch(t, test.want, findTextIDs(t, ctx, collection, filter), "%s %s", test.search, test.language)
 	}
 }
+
+func TestQueryTextWildcardWeights(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires text index metadata")
+	}
+	for _, test := range []struct {
+		name         string
+		version      int32
+		nestedWeight float64
+	}{
+		{"v1", 1, 5},
+		{"v2", 2, 7},
+		{"v3", 3, 7},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ctx, collection := setup.Setup(t)
+			_, err := collection.Indexes().CreateOne(ctx, mongo.IndexModel{
+				Keys: bson.D{{"$**", "text"}},
+				Options: options.Index().SetTextVersion(test.version).SetDefaultLanguage("none").
+					SetWeights(bson.D{{"body", 5}, {"nested.body", 7}}),
+			})
+			require.NoError(t, err)
+			_, err = collection.InsertOne(ctx, bson.D{
+				{"body", "coffee"},
+				{"nested", bson.A{bson.D{{"body", "tea"}, {"extra", "cocoa"}}}},
+			})
+			require.NoError(t, err)
+			for _, term := range []struct {
+				word   string
+				weight float64
+			}{{"coffee", 5}, {"tea", test.nestedWeight}, {"cocoa", 1}} {
+				var result struct{ Score float64 }
+				err := collection.FindOne(ctx, bson.D{{"$text", bson.D{{"$search", term.word}}}},
+					options.FindOne().SetProjection(bson.D{{"score", bson.D{{"$meta", "textScore"}}}})).Decode(&result)
+				require.NoError(t, err, term.word)
+				require.InDelta(t, 1.1*term.weight, result.Score, 1e-12, term.word)
+			}
+		})
+	}
+}

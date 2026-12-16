@@ -88,6 +88,13 @@ func LoadTextIndex(ctx context.Context, coll backends.Collection, filter *types.
 				}
 			}
 		}
+		if index.wildcard && spec.TextOptions != nil {
+			for field, weight := range spec.TextOptions.Weights {
+				if weight > 0 {
+					index.weights[field] = weight
+				}
+			}
+		}
 		if index.wildcard || len(index.weights) != 0 {
 			return index, nil
 		}
@@ -136,6 +143,10 @@ func (index *TextIndex) collect(value any, path string, fromArray bool, language
 	weight := index.weights[path]
 	switch v := value.(type) {
 	case string:
+		if index.wildcard && index.version == 1 {
+			field := path[strings.LastIndexByte(path, '.')+1:]
+			weight = index.weights[field]
+		}
 		if weight != 0 || index.wildcard {
 			terms := make(map[string]int64)
 			for _, term := range language.terms(v, options) {
