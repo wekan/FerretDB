@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/util/fsql"
 	"github.com/FerretDB/FerretDB/internal/util/must"
 )
@@ -30,6 +31,44 @@ import (
 func (r *Registry) SetTimeSeriesRetention(ctx context.Context, dbName, name string, seconds int64) error {
 	return r.withTimeSeriesSettings(ctx, dbName, name, func(tx *fsql.Tx, c *Collection) error {
 		c.Settings.TimeSeries.ExpireAfterSeconds = seconds
+		q := fmt.Sprintf("UPDATE %q SET settings = ? WHERE name = ? AND table_name = ?", metadataTableName)
+		_, err := tx.ExecContext(ctx, q, &c.Settings, c.Name, c.TableName)
+		return err
+	})
+}
+
+// SetTimeSeriesBucketing changes assignment rules without rebuilding existing
+// buckets or their execution counters.
+func (r *Registry) SetTimeSeriesBucketing(ctx context.Context, dbName, name string, opts backends.TimeSeriesOptions) error {
+	return r.withTimeSeriesSettings(ctx, dbName, name, func(tx *fsql.Tx, c *Collection) error {
+		current := c.Settings.TimeSeries
+		if opts.BucketMaxSpanSeconds == 0 {
+			return nil
+		}
+		if opts.BucketMaxSpanSeconds < current.BucketMaxSpanSeconds ||
+			opts.EffectiveRoundingSeconds() < current.EffectiveRoundingSeconds() {
+			return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "Cannot decrease time-series bucket intervals")
+		}
+		if opts.Granularity == current.Granularity && opts.BucketMaxSpanSeconds == current.BucketMaxSpanSeconds &&
+			opts.BucketRoundingSeconds == current.BucketRoundingSeconds {
+			return nil
+		}
+
+		c.Settings.TimeSeries.Granularity = opts.Granularity
+		c.Settings.TimeSeries.BucketMaxSpanSeconds = opts.BucketMaxSpanSeconds
+		c.Settings.TimeSeries.BucketRoundingSeconds = opts.BucketRoundingSeconds
+		next := c.Settings.TimeSeries
+		if err := ensureTimeSeriesBucketAssignment(ctx, tx, c.TableName, next, true); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "DROP INDEX IF EXISTS "+journalIdentifier(c.TableName+"__ferretdb_buckets")); err != nil {
+			return err
+		}
+		if next.BucketRoundingSeconds == next.BucketMaxSpanSeconds {
+			if err := createTimeSeriesBucketIndex(ctx, tx, c.TableName, newTimeSeriesBucketKeys(next)); err != nil {
+				return err
+			}
+		}
 		q := fmt.Sprintf("UPDATE %q SET settings = ? WHERE name = ? AND table_name = ?", metadataTableName)
 		_, err := tx.ExecContext(ctx, q, &c.Settings, c.Name, c.TableName)
 		return err

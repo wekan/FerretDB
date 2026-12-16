@@ -39,7 +39,7 @@ func (h *Handler) MsgCollMod(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 		return nil, err
 	}
 
-	if doc.Has("index") {
+	if doc.Has("index") && !doc.Has("timeseries") {
 		return h.modifyIndexExpiration(connCtx, doc)
 	}
 
@@ -49,7 +49,20 @@ func (h *Handler) MsgCollMod(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 		return nil, err
 	}
 	expire, _ := doc.Get("expireAfterSeconds")
-	if expire == nil && imageSetting == nil {
+	var bucketing *backends.TimeSeriesOptions
+	if value, err := doc.Get("timeseries"); err == nil {
+		options, err := parseTimeSeriesBucketingChange(value)
+		if err != nil {
+			return nil, err
+		}
+		if expire != nil || imageSetting != nil || doc.Has("index") || doc.Has("validator") ||
+			doc.Has("validationLevel") || doc.Has("validationAction") {
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions,
+				"Cannot combine timeseries option with other modification options in a single collMod command")
+		}
+		bucketing = &options
+	}
+	if expire == nil && imageSetting == nil && bucketing == nil {
 		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrNotImplemented, "this collMod operation is not implemented yet")
 	}
 
@@ -62,7 +75,7 @@ func (h *Handler) MsgCollMod(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 		return nil, err
 	}
 	var seconds int64
-	if imageSetting == nil {
+	if imageSetting == nil && bucketing == nil {
 		seconds, err = parseTimeSeriesExpiration("collMod", expire, time.Now())
 		if err != nil {
 			return nil, err
@@ -76,7 +89,7 @@ func (h *Handler) MsgCollMod(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 			if key == "expireAfterSeconds" && imageSetting != nil {
 				return nil, common.Unimplemented(doc, key)
 			}
-		case "changeStreamPreAndPostImages":
+		case "changeStreamPreAndPostImages", "timeseries":
 		case "validator", "validationLevel", "validationAction":
 			if imageSetting != nil {
 				return nil, common.Unimplemented(doc, key)
@@ -97,7 +110,11 @@ func (h *Handler) MsgCollMod(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 				err = backends.ErrChangeJournalUnsupported
 			}
 		} else if retention, ok := db.(backends.TimeSeriesRetentionDatabase); ok {
-			err = retention.SetTimeSeriesRetention(connCtx, name, seconds)
+			if bucketing != nil {
+				err = retention.SetTimeSeriesBucketing(connCtx, name, *bucketing)
+			} else {
+				err = retention.SetTimeSeriesRetention(connCtx, name, seconds)
+			}
 		} else {
 			err = backends.ErrTimeSeriesUnsupported
 		}
@@ -109,6 +126,8 @@ func (h *Handler) MsgCollMod(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrNamespaceNotFound, "ns does not exist")
 	case backends.ErrorCodeIs(err, backends.ErrorCodeDatabaseNameIsInvalid, backends.ErrorCodeCollectionNameIsInvalid):
 		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidNamespace, fmt.Sprintf("Invalid namespace specified '%s.%s'", dbName, name))
+	case bucketing != nil && errors.Is(err, backends.ErrTimeSeriesRequired):
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "timeseries options require a time-series collection")
 	case errors.Is(err, backends.ErrTimeSeriesRequired):
 		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "'expireAfterSeconds' option is only supported on collections clustered by _id")
 	case imageSetting != nil && errors.Is(err, backends.ErrTimeSeriesUnsupported):

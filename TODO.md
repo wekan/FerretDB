@@ -214,7 +214,9 @@ newest push, and the platforms each test image publishes from its registry.
   matches points on polygon edges and vertices. LineString parsing discards
   consecutive duplicate vertices. SQLite stores
   bucket summaries and counts shared metadata once for size-based rollover in
-  fixed windows and named granularities. Bucket namespace reads and counts
+  fixed windows and named granularities. SQLite supports widening bucket
+  intervals through `collMod` while keeping existing bucket identities.
+  Bucket namespace reads and counts
   use the SQLite catalog, and the bucket control bounds include nested
   fields and array positions. SQLite also rolls over on incompatible BSON types
   and reports bucket storage, commits, count, size, schema, and forward-time

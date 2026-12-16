@@ -430,6 +430,91 @@ func TestCreateTimeSeriesCollection(t *testing.T) {
 	require.EqualValues(t, 1, count)
 }
 
+func TestTimeSeriesModifyBucketing(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+		t.Skip("time-series bucket settings require SQLite or MongoDB")
+	}
+	ctx, base := setup.Setup(t)
+	db := base.Database()
+	name := base.Name() + "_resize"
+	collection := db.Collection(name)
+	t.Cleanup(func() { _ = collection.Drop(ctx) })
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"create", name}, {"timeseries", bson.D{
+		{"timeField", "t"}, {"metaField", "sensor"}, {"bucketMaxSpanSeconds", 60}, {"bucketRoundingSeconds", 60},
+	}}}).Err())
+	start := time.Date(2026, 1, 1, 12, 1, 0, 0, time.UTC)
+	insert := func(seconds int, sensor string) {
+		t.Helper()
+		_, err := collection.InsertOne(ctx, bson.D{{"t", start.Add(time.Duration(seconds) * time.Second)}, {"sensor", sensor}})
+		require.NoError(t, err)
+	}
+	set := func(opts bson.D, extra ...bson.E) error {
+		t.Helper()
+		cmd := append(bson.D{{"collMod", name}, {"timeseries", opts}}, extra...)
+		return db.RunCommand(ctx, cmd).Err()
+	}
+	checkOptions := func(span, rounding int64, granularity string) {
+		t.Helper()
+		cursor, err := db.ListCollections(ctx, bson.D{{"name", name}})
+		require.NoError(t, err)
+		var results []bson.Raw
+		require.NoError(t, cursor.All(ctx, &results))
+		require.Len(t, results, 1)
+		options := results[0].Lookup("options", "timeseries").Document()
+		require.Equal(t, "t", options.Lookup("timeField").StringValue())
+		require.Equal(t, "sensor", options.Lookup("metaField").StringValue())
+		require.Equal(t, span, options.Lookup("bucketMaxSpanSeconds").AsInt64())
+		if granularity == "" {
+			require.Equal(t, rounding, options.Lookup("bucketRoundingSeconds").AsInt64())
+		} else {
+			require.Equal(t, granularity, options.Lookup("granularity").StringValue())
+		}
+	}
+	readBucket := func(sensor string) bson.Raw {
+		t.Helper()
+		var result bson.Raw
+		require.NoError(t, db.Collection("system.buckets."+name).FindOne(ctx, bson.D{{"meta", sensor}}).Decode(&result))
+		return result
+	}
+	insert(0, "A")
+	original := readBucket("A")
+	fixed := bson.D{{"bucketMaxSpanSeconds", 120}, {"bucketRoundingSeconds", 120}}
+	require.NoError(t, set(fixed))
+	checkOptions(120, 120, "")
+	insert(90, "A")
+	insert(0, "B")
+	updated := readBucket("A")
+	require.Equal(t, original.Lookup("_id").ObjectID(), updated.Lookup("_id").ObjectID())
+	require.Equal(t, start.UnixMilli(), updated.Lookup("control", "min", "t").DateTime())
+	require.Equal(t, start.Add(-time.Minute).UnixMilli(), readBucket("B").Lookup("control", "min", "t").DateTime())
+
+	var stats bson.Raw
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"collStats", name}}).Decode(&stats))
+	require.EqualValues(t, 2, stats.Lookup("timeseries", "bucketCount").AsInt64())
+	require.EqualValues(t, 0, stats.Lookup("timeseries", "numBucketsReopened").AsInt64())
+
+	var cmdErr mongo.CommandError
+	for _, invalid := range []bson.D{
+		{{"bucketMaxSpanSeconds", 60}, {"bucketRoundingSeconds", 60}},
+		{{"bucketMaxSpanSeconds", 180}},
+		{{"bucketMaxSpanSeconds", 180}, {"bucketRoundingSeconds", 120}},
+	} {
+		require.ErrorAs(t, set(invalid), &cmdErr)
+		require.EqualValues(t, 72, cmdErr.Code)
+	}
+	require.ErrorAs(t, set(fixed, bson.E{Key: "expireAfterSeconds", Value: 600}), &cmdErr)
+	require.EqualValues(t, 72, cmdErr.Code)
+	require.ErrorAs(t, set(bson.D{{"timeField", "other"}}), &cmdErr)
+	require.EqualValues(t, 40415, cmdErr.Code)
+	checkOptions(120, 120, "")
+	require.NoError(t, set(bson.D{{"granularity", "minutes"}}))
+	checkOptions(86400, 0, "minutes")
+	insert(3600, "A")
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"collStats", name}}).Decode(&stats))
+	require.EqualValues(t, 2, stats.Lookup("timeseries", "bucketCount").AsInt64())
+}
+
 func TestReadTimeSeriesBucketNamespace(t *testing.T) {
 	t.Parallel()
 	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {

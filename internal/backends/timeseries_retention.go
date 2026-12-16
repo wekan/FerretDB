@@ -23,9 +23,10 @@ import (
 // ErrTimeSeriesRequired indicates that the target is an ordinary collection.
 var ErrTimeSeriesRequired = errors.New("time-series collection required")
 
-// TimeSeriesRetentionDatabase is implemented by databases that manage measurement expiration.
+// TimeSeriesRetentionDatabase is implemented by databases that manage time-series retention and bucketing.
 type TimeSeriesRetentionDatabase interface {
 	SetTimeSeriesRetention(ctx context.Context, name string, seconds int64) error
+	SetTimeSeriesBucketing(ctx context.Context, name string, opts TimeSeriesOptions) error
 	ExpireTimeSeries(ctx context.Context, name string, now time.Time) (int32, error)
 }
 
@@ -38,6 +39,17 @@ func (dbc *databaseContract) SetTimeSeriesRetention(ctx context.Context, name st
 		return ErrTimeSeriesUnsupported
 	}
 	return db.SetTimeSeriesRetention(ctx, name, seconds)
+}
+
+func (dbc *databaseContract) SetTimeSeriesBucketing(ctx context.Context, name string, opts TimeSeriesOptions) error {
+	if err := validateCollectionName(name); err != nil {
+		return err
+	}
+	db, ok := dbc.db.(TimeSeriesRetentionDatabase)
+	if !ok {
+		return ErrTimeSeriesUnsupported
+	}
+	return db.SetTimeSeriesBucketing(ctx, name, opts)
 }
 
 func (dbc *databaseContract) ExpireTimeSeries(ctx context.Context, name string, now time.Time) (int32, error) {

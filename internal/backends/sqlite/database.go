@@ -240,6 +240,11 @@ func (db *database) SetTimeSeriesRetention(ctx context.Context, name string, sec
 	return db.r.SetTimeSeriesRetention(ctx, db.name, name, seconds)
 }
 
+// SetTimeSeriesBucketing persists wider bucket intervals.
+func (db *database) SetTimeSeriesBucketing(ctx context.Context, name string, opts backends.TimeSeriesOptions) error {
+	return db.r.SetTimeSeriesBucketing(ctx, db.name, name, opts)
+}
+
 // ExpireTimeSeries deletes measurements using the committed retention interval.
 func (db *database) ExpireTimeSeries(ctx context.Context, name string, now time.Time) (int32, error) {
 	return db.r.ExpireTimeSeries(ctx, db.name, name, now)

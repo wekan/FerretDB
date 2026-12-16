@@ -73,6 +73,30 @@ func parseTimeSeriesOptions(value any) (backends.TimeSeriesOptions, error) {
 	return opts, nil
 }
 
+func parseTimeSeriesBucketingChange(value any) (backends.TimeSeriesOptions, error) {
+	opts, presence, err := decodeTimeSeriesOptions("collMod", value)
+	if err != nil {
+		return opts, err
+	}
+	if presence.granularity {
+		if presence.span || presence.rounding {
+			return opts, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrInvalidOptions,
+				"Cannot combine granularity with custom time-series bucket intervals", "collMod")
+		}
+		opts.BucketMaxSpanSeconds, err = timeSeriesGranularitySpan("collMod", opts.Granularity)
+		return opts, err
+	}
+	if presence.span != presence.rounding {
+		return opts, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrInvalidOptions,
+			"Timeseries 'bucketMaxSpanSeconds' and 'bucketRoundingSeconds' need to be set alongside each other", "collMod")
+	}
+	if opts.BucketMaxSpanSeconds != opts.BucketRoundingSeconds {
+		return opts, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrInvalidOptions,
+			"Timeseries 'bucketRoundingSeconds' needs to be equal to 'bucketMaxSpanSeconds'", "collMod")
+	}
+	return opts, nil
+}
+
 type timeSeriesOptionPresence struct {
 	granularity bool
 	span        bool
@@ -97,6 +121,10 @@ func decodeTimeSeriesOptions(command string, value any) (backends.TimeSeriesOpti
 	var hasTime bool
 	for _, key := range doc.Keys() {
 		v, _ := doc.Get(key)
+		if command == "collMod" && (key == "timeField" || key == "metaField") {
+			return opts, presence, seriesOptionError(handlererrors.ErrFailedToParseInput,
+				fmt.Sprintf("BSON field '%s.%s' is an unknown field.", field, key))
+		}
 		if _, isNull := v.(types.NullType); isNull {
 			switch key {
 			case "timeField", "metaField", "granularity", "bucketMaxSpanSeconds", "bucketRoundingSeconds":
@@ -137,7 +165,7 @@ func decodeTimeSeriesOptions(command string, value any) (backends.TimeSeriesOpti
 		}
 	}
 
-	if !hasTime {
+	if !hasTime && command == "create" {
 		return opts, presence, seriesOptionError(handlererrors.ErrMissingField, fmt.Sprintf("BSON field '%s.timeField' is missing but a required field", field))
 	}
 

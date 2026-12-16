@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Allow `collMod` to increase SQLite time-series bucketing intervals
+  without rebuilding existing buckets.
+
 - Record a time-series bucket reopening and schema closure when SQLite
   finds an older bucket whose schema cannot accept the incoming measurement.
 

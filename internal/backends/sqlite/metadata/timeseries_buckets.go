@@ -53,15 +53,11 @@ const (
 // EnsureTimeSeriesBucketAssignment adds storage and an insert trigger for
 // bucket membership. Old rows keep their membership or grace-period behavior.
 func EnsureTimeSeriesBucketAssignment(ctx context.Context, tx *fsql.Tx, table string, opts backends.TimeSeriesOptions) error {
-	rounding := opts.BucketRoundingSeconds * 1000
-	switch opts.Granularity {
-	case "seconds":
-		rounding = 60000
-	case "minutes":
-		rounding = 3600000
-	case "hours":
-		rounding = 86400000
-	}
+	return ensureTimeSeriesBucketAssignment(ctx, tx, table, opts, false)
+}
+
+func ensureTimeSeriesBucketAssignment(ctx context.Context, tx *fsql.Tx, table string, opts backends.TimeSeriesOptions, replace bool) error {
+	rounding := opts.EffectiveRoundingSeconds() * 1000
 	if rounding <= 0 {
 		return nil
 	}
@@ -79,7 +75,7 @@ func EnsureTimeSeriesBucketAssignment(ctx context.Context, tx *fsql.Tx, table st
 		return err
 	}
 	keys := newTimeSeriesBucketKeys(opts)
-	if installed && closureInstalled {
+	if installed && closureInstalled && !replace {
 		return ensureTimeSeriesBucketCatalog(ctx, tx, table, keys, false)
 	}
 
@@ -87,7 +83,7 @@ func EnsureTimeSeriesBucketAssignment(ctx context.Context, tx *fsql.Tx, table st
 		return err
 	}
 
-	if installed {
+	if installed && !replace {
 		return ensureTimeSeriesClosureTrigger(ctx, tx, table)
 	}
 
@@ -103,7 +99,7 @@ func EnsureTimeSeriesBucketAssignment(ctx context.Context, tx *fsql.Tx, table st
 	}
 
 	tableID := journalIdentifier(table)
-	for _, suffix := range []string{"__ferretdb_bucket_assign", "__ferretdb_bucket_assign_count", "__ferretdb_bucket_assign_bytes", "__ferretdb_bucket_assign_catalog", "__ferretdb_bucket_assign_catalog_meta_once", "__ferretdb_bucket_assign_schema", timeSeriesPreviousCountAssign, timeSeriesPreviousClosureAssign, timeSeriesPreviousTimeAssign, timeSeriesPreviousWindowAssign, timeSeriesPreviousQueryAssign, timeSeriesPreviousMetadataAssign, timeSeriesPreviousLargeAssign, timeSeriesPreviousUnsortedAssign, timeSeriesPreviousReopenAssign, timeSeriesPreviousPendingAssign} {
+	for _, suffix := range []string{"__ferretdb_bucket_assign", "__ferretdb_bucket_assign_count", "__ferretdb_bucket_assign_bytes", "__ferretdb_bucket_assign_catalog", "__ferretdb_bucket_assign_catalog_meta_once", "__ferretdb_bucket_assign_schema", timeSeriesPreviousCountAssign, timeSeriesPreviousClosureAssign, timeSeriesPreviousTimeAssign, timeSeriesPreviousWindowAssign, timeSeriesPreviousQueryAssign, timeSeriesPreviousMetadataAssign, timeSeriesPreviousLargeAssign, timeSeriesPreviousUnsortedAssign, timeSeriesPreviousReopenAssign, timeSeriesPreviousPendingAssign, timeSeriesBucketAssign} {
 		if _, err := tx.ExecContext(ctx, "DROP TRIGGER IF EXISTS "+journalIdentifier(table+suffix)); err != nil {
 			return err
 		}
@@ -169,7 +165,7 @@ func EnsureTimeSeriesBucketAssignment(ctx context.Context, tx *fsql.Tx, table st
 		if _, err := tx.ExecContext(ctx, "ALTER TABLE "+catalog+" RENAME COLUMN closed_by_count TO closure_reason"); err != nil {
 			return err
 		}
-	} else if !previousClosure && !previousTimeRollover && !previousWindow {
+	} else if !installed && !previousClosure && !previousTimeRollover && !previousWindow {
 		if err := ensureTimeSeriesBucketCatalog(ctx, tx, table, keys, true); err != nil {
 			return err
 		}

@@ -133,6 +133,15 @@ func (db *database) SetTimeSeriesRetention(ctx context.Context, name string, sec
 	return wrapped.SetTimeSeriesRetention(ctx, name, seconds)
 }
 
+// SetTimeSeriesBucketing delegates changes to the bucket interval.
+func (db *database) SetTimeSeriesBucketing(ctx context.Context, name string, opts backends.TimeSeriesOptions) error {
+	wrapped, ok := db.origDB.(backends.TimeSeriesRetentionDatabase)
+	if !ok {
+		return backends.ErrTimeSeriesUnsupported
+	}
+	return wrapped.SetTimeSeriesBucketing(ctx, name, opts)
+}
+
 // ExpireTimeSeries delegates the atomic expiration of measurements.
 func (db *database) ExpireTimeSeries(ctx context.Context, name string, now time.Time) (int32, error) {
 	wrapped, ok := db.origDB.(backends.TimeSeriesRetentionDatabase)

@@ -102,6 +102,20 @@ type TimeSeriesOptions struct {
 	ExpireAfterSeconds int64 `json:"expireAfterSeconds"`
 }
 
+// EffectiveRoundingSeconds returns the start-time alignment for new buckets.
+func (opts TimeSeriesOptions) EffectiveRoundingSeconds() int64 {
+	switch opts.Granularity {
+	case "seconds":
+		return 60
+	case "minutes":
+		return 3600
+	case "hours":
+		return 86400
+	default:
+		return opts.BucketRoundingSeconds
+	}
+}
+
 // CollectionInfo represents information about a single collection.
 type CollectionInfo struct {
 	Name                 string

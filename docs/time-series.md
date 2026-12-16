@@ -67,6 +67,22 @@ A time-series collection keeps its original name for its lifetime.
 `renameCollection` rejects renaming the logical collection and moving
 collections into or out of a bucket namespace.
 
+## Increase the bucket interval
+
+SQLite accepts a wider named granularity or a wider pair of equal custom
+intervals. Existing buckets keep their start times and measurements. Later
+writes use the wider interval when selecting a bucket.
+
+```javascript
+db.runCommand({
+  collMod: "temperature",
+  timeseries: { bucketMaxSpanSeconds: 7200, bucketRoundingSeconds: 7200 }
+});
+```
+
+To select a named interval, supply `timeseries: { granularity: "minutes" }`.
+Run retention changes in a separate `collMod` command.
+
 ## Bucket storage statistics
 
 On the logical time-series collection, the `collStats` command includes
