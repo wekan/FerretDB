@@ -168,6 +168,7 @@ func (h *Handler) explainCommand(connCtx context.Context, command string, params
 			}
 		}
 		params.Filter, params.Sort = aggregations.GetPushdownQuery(params.StagesDocs)
+		params.Sort = common.AggregationPushdownSort(params.Sort, params.Filter)
 	}
 
 	var deleteOp *common.Delete

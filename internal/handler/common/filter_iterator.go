@@ -38,6 +38,29 @@ func FilterIterator(ctx context.Context, iter types.DocumentsIterator, closer *i
 	return res
 }
 
+// WithTextScores attaches scores to documents matched by an aggregation text query.
+func WithTextScores(ctx context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser, filter *types.Document) types.DocumentsIterator {
+	text := textFilterDoc(filter)
+	if text == nil {
+		return iter
+	}
+	scored := iterator.ForFunc(func() (struct{}, *types.Document, error) {
+		key, doc, err := iter.Next()
+		if err != nil {
+			return key, nil, err
+		}
+		score, err := textSearchScore(ctx, doc, text)
+		if err != nil {
+			return key, nil, err
+		}
+		doc = doc.DeepCopy()
+		doc.SetTextScore(score)
+		return key, doc, nil
+	})
+	closer.Add(scored)
+	return scored
+}
+
 // filterIterator is returned by FilterIterator.
 type filterIterator struct {
 	ctx    context.Context

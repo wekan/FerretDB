@@ -116,6 +116,9 @@ func (p *fusionPayloads) spill(ctx context.Context) error {
 
 func (p *fusionPayloads) write(doc *types.Document) (fusionPayload, error) {
 	envelope := must.NotFail(types.NewDocument("document", doc, "recordID", doc.RecordID()))
+	if score, ok := doc.TextScore(); ok {
+		envelope.Set("textScore", score)
+	}
 	if score, ok := doc.VectorSearchScore(); ok {
 		envelope.Set("vectorScore", score)
 	}
@@ -173,6 +176,9 @@ func (p *fusionPayloads) read(ctx context.Context, index int) (*types.Document, 
 	}
 	doc := must.NotFail(envelope.Get("document")).(*types.Document)
 	doc.SetRecordID(must.NotFail(envelope.Get("recordID")).(int64))
+	if value, _ := envelope.Get("textScore"); value != nil {
+		doc.SetTextScore(value.(float64))
+	}
 	if value, _ := envelope.Get("vectorScore"); value != nil {
 		doc.SetVectorSearchScore(value.(float64))
 	}

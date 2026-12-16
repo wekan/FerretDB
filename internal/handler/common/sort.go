@@ -63,10 +63,6 @@ func SortDocuments(ctx context.Context, docs []*types.Document, sortDoc *types.D
 
 // NewDocumentSort validates and compiles a sort specification for repeated key generation.
 func NewDocumentSort(sortDoc *types.Document) (*DocumentSort, error) {
-	return newDocumentSort(sortDoc, false)
-}
-
-func newDocumentSort(sortDoc *types.Document, allowTextScore bool) (*DocumentSort, error) {
 	if sortDoc.Len() == 0 {
 		return &DocumentSort{}, nil
 	}
@@ -81,9 +77,6 @@ func newDocumentSort(sortDoc *types.Document, allowTextScore bool) (*DocumentSor
 			keyword, err := parseSortMetadata(metadata)
 			if err != nil {
 				return nil, err
-			}
-			if keyword == metaTextScore && !allowTextScore {
-				return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrNotImplemented, "Unsupported $meta sort: "+keyword)
 			}
 			result.fields[i] = sortField{order: types.Descending, metadata: keyword}
 			continue
@@ -165,7 +158,7 @@ func WithFindTextSort(ctx context.Context, filter *types.Document) context.Conte
 
 func newContextDocumentSort(ctx context.Context, sortDoc *types.Document) (*DocumentSort, error) {
 	text, _ := ctx.Value(findTextSortKey{}).(*types.Document)
-	spec, err := newDocumentSort(sortDoc, text != nil)
+	spec, err := NewDocumentSort(sortDoc)
 	if err != nil {
 		return nil, err
 	}
@@ -177,18 +170,30 @@ func newContextDocumentSort(ctx context.Context, sortDoc *types.Document) (*Docu
 	return spec, nil
 }
 
-// ValidateFindSort accepts text score metadata when a text query supplies it.
-func ValidateFindSort(sortDoc, filter *types.Document) (*types.Document, bool, error) {
-	var hasTextScore bool
+// AggregationPushdownSort keeps a text score sort after the producing match.
+func AggregationPushdownSort(sortDoc, filter *types.Document) *types.Document {
+	if textFilterDoc(filter) != nil && hasTextScoreSort(sortDoc) {
+		return nil
+	}
+	return sortDoc
+}
+
+func hasTextScoreSort(sortDoc *types.Document) bool {
 	for _, key := range sortDoc.Keys() {
 		value := must.NotFail(sortDoc.Get(key))
 		if doc, ok := value.(*types.Document); ok {
 			meta, _ := doc.Get("$meta")
 			if meta == metaTextScore {
-				hasTextScore = true
+				return true
 			}
 		}
 	}
+	return false
+}
+
+// ValidateFindSort accepts text score metadata when a text query supplies it.
+func ValidateFindSort(sortDoc, filter *types.Document) (*types.Document, bool, error) {
+	hasTextScore := hasTextScoreSort(sortDoc)
 	sorted, err := validateSortDocument(sortDoc, hasTextScore)
 	if err == nil && hasTextScore && textFilterDoc(filter) == nil {
 		err = unavailableSortMetadata(metaTextScore)

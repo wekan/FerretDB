@@ -570,6 +570,7 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 		})
 	} else if len(collStatsDocuments) == len(stagesDocuments) {
 		filter, sort := aggregations.GetPushdownQuery(aggregationStages)
+		sort = common.AggregationPushdownSort(sort, filter)
 
 		// only documents stages or no stages - fetch documents from the DB and apply stages to them
 		value, _ := document.Get("hint")

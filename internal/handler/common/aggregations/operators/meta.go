@@ -32,15 +32,19 @@ func newMeta(args ...any) (Operator, error) {
 	switch {
 	case len(args) != 1:
 		return nil, newOperatorError(ErrArgsInvalidLen, "$meta", "$meta expects one metadata keyword")
-	case args[0] == "vectorSearchScore", args[0] == "score", args[0] == "scoreDetails":
+	case args[0] == "vectorSearchScore", args[0] == "score", args[0] == "scoreDetails", args[0] == "textScore":
 		return &meta{keyword: args[0].(string)}, nil
 	default:
-		return nil, newOperatorError(ErrNotImplemented, "$meta", "Supported aggregation metadata is vectorSearchScore, score, and scoreDetails")
+		return nil, newOperatorError(ErrNotImplemented, "$meta", "Supported aggregation metadata is vectorSearchScore, score, scoreDetails, and textScore")
 	}
 }
 
 func (o *meta) Process(doc *types.Document) (any, error) {
 	switch o.keyword {
+	case "textScore":
+		if score, ok := doc.TextScore(); ok {
+			return score, nil
+		}
 	case "score":
 		if score, ok := doc.Score(); ok {
 			return score, nil

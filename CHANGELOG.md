@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Carry text scores from a leading aggregation `$match` with `$text`.
+  Later `$sort`, `$project`, and `$set` stages can read
+  `$meta: "textScore"`, including after a projection removes the text fields.
+
 - Support descending `$meta: "textScore"` sort keys in `find`, including
   compound sorts, limits, and projections that omit the score.
 

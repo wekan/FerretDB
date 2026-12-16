@@ -1007,3 +1007,46 @@ func TestQueryTextScoreSort(t *testing.T) {
 	require.ErrorAs(t, err, &commandErr)
 	require.EqualValues(t, 40218, commandErr.Code)
 }
+
+func TestQueryTextAggregateScore(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires text index metadata")
+	}
+	ctx, collection := setup.Setup(t)
+	_, err := collection.Indexes().CreateOne(ctx, mongo.IndexModel{
+		Keys: bson.D{{"body", "text"}}, Options: options.Index().SetDefaultLanguage("none"),
+	})
+	require.NoError(t, err)
+	_, err = collection.InsertMany(ctx, []any{
+		bson.D{{"_id", "low"}, {"body", "coffee tea"}},
+		bson.D{{"_id", "high"}, {"body", "coffee coffee"}},
+	})
+	require.NoError(t, err)
+	meta := bson.D{{"$meta", "textScore"}}
+	match := bson.D{{"$match", bson.D{{"$text", bson.D{{"$search", "coffee"}}}}}}
+	sort := bson.D{{"$sort", bson.D{{"score", meta}}}}
+	project := bson.D{{"$project", bson.D{{"_id", 1}, {"score", meta}}}}
+	set := bson.D{{"$set", bson.D{{"score", meta}}}}
+	for _, pipeline := range []mongo.Pipeline{
+		{match, sort, set},
+		{match, project, sort},
+	} {
+		cursor, err := collection.Aggregate(ctx, pipeline, options.Aggregate().SetBatchSize(1))
+		require.NoError(t, err)
+		var docs []struct {
+			ID    string `bson:"_id"`
+			Score float64
+		}
+		require.NoError(t, cursor.All(ctx, &docs))
+		require.Len(t, docs, 2)
+		require.Equal(t, "high", docs[0].ID)
+		require.InDelta(t, 1.5, docs[0].Score, 1e-12)
+		require.Equal(t, "low", docs[1].ID)
+		require.InDelta(t, 0.75, docs[1].Score, 1e-12)
+	}
+	_, err = collection.Aggregate(ctx, mongo.Pipeline{set})
+	var commandErr mongo.CommandError
+	require.ErrorAs(t, err, &commandErr)
+	require.EqualValues(t, 40218, commandErr.Code)
+}

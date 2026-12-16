@@ -81,7 +81,9 @@ func BindTextMatch(ctx context.Context, collection backends.Collection, pipeline
 
 // Process implements Stage interface.
 func (m *match) Process(ctx context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser) (types.DocumentsIterator, error) { //nolint:lll // for readability
-	return common.FilterIterator(common.WithTextIndex(ctx, m.textIndex), iter, closer, m.filter), nil
+	ctx = common.WithTextIndex(ctx, m.textIndex)
+	iter = common.FilterIterator(ctx, iter, closer, m.filter)
+	return common.WithTextScores(ctx, iter, closer, m.filter), nil
 }
 
 // validateMatch validates $expr field if any.

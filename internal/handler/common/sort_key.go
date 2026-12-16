@@ -52,7 +52,8 @@ func (s *DocumentSort) Key(doc *types.Document) ([]any, error) {
 			var available bool
 			switch field.metadata {
 			case metaTextScore:
-				if s.textScore != nil {
+				value, available = doc.TextScore()
+				if !available && s.textScore != nil {
 					var err error
 					value, err = s.textScore(doc)
 					if err != nil {

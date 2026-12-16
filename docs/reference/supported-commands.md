@@ -181,7 +181,9 @@ with an exclusion.
 In a `find` with a `$text` filter, a sort field with
 `{ $meta: "textScore" }` orders results from highest to lowest score. Add
 ordinary sort fields to break ties. The metadata sort field can be omitted
-from the projection.
+from the projection. In aggregation, a leading `$match` with `$text`
+supplies `textScore` metadata to later `$sort`, `$project`, and `$set`
+stages.
 
 A compound text index requires an equality predicate on every key that
 precedes the text key. Literal equality, `$eq`, and a single non-regex
@@ -453,7 +455,7 @@ Related [issue](https://github.com/FerretDB/FerretDB/issues/1917).
 | `$set`               | ✅     | Alias of `$addFields` with the same output path validation. |
 | `$setWindowFields`   | ✅     | Supported |
 | `$skip`              | ✅    | Supported |
-| `$sort`              | ✅    | Dotted sort paths traverse arrays. Compound fields sharing an array use the same element. Parallel arrays and ambiguous numeric paths raise errors. Supports descending `score` and `vectorSearchScore` metadata keys. Empty arrays and BSON undefined compare equally as sort keys. |
+| `$sort`              | ✅    | Dotted sort paths traverse arrays. Compound fields sharing an array use the same element. Parallel arrays and ambiguous numeric paths raise errors. Supports descending `score`, `vectorSearchScore`, and `textScore` metadata keys. Empty arrays and BSON undefined compare equally as sort keys. |
 | `$sortByCount`       | ✅     | Supported |
 | `$unionWith`         | ✅     | Supported |
 | `$unset`             | ✅    | Uses exclusion projection rules for dotted paths, invalid names, and path collisions. |

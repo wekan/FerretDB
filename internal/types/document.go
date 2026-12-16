@@ -48,10 +48,12 @@ type Document struct {
 	fields               []field
 	recordID             int64
 	vectorSearchScore    float64
+	textScore            float64
 	score                float64
 	frozen               bool
 	hasVectorSearchScore bool
 	hasScore             bool
+	hasTextScore         bool
 }
 
 // SetCompiledRegex attaches a compiled pattern to an internal regex literal.
@@ -87,6 +89,17 @@ func (d *Document) SetVectorSearchScore(score float64) {
 	d.vectorSearchScore, d.hasVectorSearchScore = score, true
 }
 
+// TextScore returns metadata attached by a text search.
+func (d *Document) TextScore() (float64, bool) {
+	return d.textScore, d.hasTextScore
+}
+
+// SetTextScore attaches text search metadata without adding a BSON field.
+func (d *Document) SetTextScore(score float64) {
+	d.checkFrozen()
+	d.textScore, d.hasTextScore = score, true
+}
+
 // Score returns aggregation scoring metadata, or the vector score when available.
 func (d *Document) Score() (float64, bool) {
 	if d.hasScore {
@@ -108,6 +121,7 @@ func (d *Document) SetScore(score float64, details *Document) {
 func (d *Document) CopyScoreMetadata(source *Document) {
 	d.checkFrozen()
 	d.vectorSearchScore, d.hasVectorSearchScore = source.vectorSearchScore, source.hasVectorSearchScore
+	d.textScore, d.hasTextScore = source.textScore, source.hasTextScore
 	d.score, d.hasScore, d.scoreDetails = source.score, source.hasScore, source.scoreDetails
 }
 
