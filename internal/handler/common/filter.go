@@ -679,12 +679,7 @@ func filterTextOperator(ctx context.Context, doc *types.Document, filterValue an
 		return false, err
 	}
 	options = options.forIndex(textIndex(ctx))
-	posWords, posPhrases, negWords, negPhrases := parseTextSearch(search)
-	if language != nil {
-		// Indexed search considers tokens from positive phrases for candidate
-		// selection, then checks each phrase literally for those candidates.
-		posWords = append(posWords, posPhrases...)
-	}
+	posWords, posPhrases, negWords, negPhrases := parseTextSearch(search, language != nil)
 	posWords, posPhrases = indexedSearchTerms(language, posWords, posPhrases, options)
 	negWords, negPhrases = indexedSearchTerms(language, negWords, negPhrases, options)
 	if language != nil && len(posWords) == 0 {
@@ -750,9 +745,9 @@ func textSearchScore(ctx context.Context, doc *types.Document, textDoc *types.Do
 	if err != nil {
 		return 0, err
 	}
-	posWords, posPhrases, _, _ := parseTextSearch(search)
+	posWords, posPhrases, _, _ := parseTextSearch(search, language != nil)
 	if index := textIndex(ctx); index != nil {
-		return indexedTextScore(searchableText(ctx, doc, textMatchOptions{}.forIndex(index)), language, index, posWords, posPhrases), nil
+		return indexedTextScore(searchableText(ctx, doc, textMatchOptions{}.forIndex(index)), language, index, posWords), nil
 	}
 
 	posWords, posPhrases = indexedSearchTerms(language, posWords, posPhrases, options)
@@ -778,10 +773,10 @@ func textSearchScore(ctx context.Context, doc *types.Document, textDoc *types.Do
 
 // indexedTextScore adds each distinct positive term's contribution from each
 // indexed string. Case and accent sensitivity determine matches separately.
-func indexedTextScore(texts []weightedText, language *textLanguage, index *TextIndex, words, phrases []string) float64 {
+func indexedTextScore(texts []weightedText, language *textLanguage, index *TextIndex, words []string) float64 {
 	var terms []string
 	seen := make(map[string]bool)
-	for _, input := range slices.Concat(words, phrases) {
+	for _, input := range words {
 		for _, term := range language.terms(input, textMatchOptions{}.forIndex(index)) {
 			if !seen[term] {
 				terms = append(terms, term)
@@ -887,9 +882,67 @@ func countPhrase(texts []weightedText, phrase string, caseSensitive bool) int64 
 	return n
 }
 
-// parseTextSearch tokenizes a $text $search string into positive/negative words and
+// parseTextSearch separates indexed query terms and literal phrase checks.
+func parseTextSearch(search string, indexed bool) (posWords, posPhrases, negWords, negPhrases []string) {
+	if !indexed {
+		return parseUnindexedTextSearch(search)
+	}
+
+	negated, boundary := false, true
+	phraseStart := -1
+	for i := 0; i < len(search); {
+		switch search[i] {
+		case ' ', '\n', '\v', '\f', '\r':
+			boundary = true
+			i++
+			continue
+		case '-':
+			if boundary && phraseStart < 0 {
+				negated = true
+			}
+			i++
+		case '"':
+			if phraseStart < 0 {
+				if boundary {
+					negated = false
+				}
+				phraseStart = i + 1
+			} else {
+				if phraseStart < i {
+					phrase := search[phraseStart:i]
+					if negated {
+						negPhrases = append(negPhrases, phrase)
+					} else {
+						posPhrases = append(posPhrases, phrase)
+					}
+				}
+				phraseStart = -1
+			}
+			i++
+		default:
+			start := i
+			for i < len(search) && !strings.ContainsRune(" \n\v\f\r-\"", rune(search[i])) {
+				i++
+			}
+			if !negated || phraseStart < 0 {
+				if boundary {
+					negated = false
+				}
+				if negated {
+					negWords = append(negWords, search[start:i])
+				} else {
+					posWords = append(posWords, search[start:i])
+				}
+			}
+		}
+		boundary = false
+	}
+	return posWords, posPhrases, negWords, negPhrases
+}
+
+// parseUnindexedTextSearch tokenizes a $text $search string into positive/negative words and
 // phrases. Double-quoted runs become phrases; a leading '-' marks a term as negated.
-func parseTextSearch(search string) (posWords, posPhrases, negWords, negPhrases []string) {
+func parseUnindexedTextSearch(search string) (posWords, posPhrases, negWords, negPhrases []string) {
 	runes := []rune(search)
 	i := 0
 

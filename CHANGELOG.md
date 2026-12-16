@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Parse hyphens, whitespace, and adjacent quotes in indexed `$text`
+  searches using MongoDB's negation and phrase boundaries.
+
 - Use the basic tokenizer for version 1 and 2 text indexes, preserving
   underscores and non-ASCII punctuation within words and folding ASCII case.
   Apostrophes separate tokens unless the resolved language is English.

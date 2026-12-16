@@ -741,3 +741,38 @@ func TestQueryTextBasicTokenizer(t *testing.T) {
 		})
 	}
 }
+
+func TestQueryTextQueryDelimiters(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires text index metadata")
+	}
+	ctx, collection := setup.Setup(t)
+	_, err := collection.Indexes().CreateOne(ctx, mongo.IndexModel{
+		Keys: bson.D{{"body", "text"}}, Options: options.Index().SetDefaultLanguage("none"),
+	})
+	require.NoError(t, err)
+	_, err = collection.InsertMany(ctx, []any{
+		bson.D{{"_id", "coffee"}, {"body", "coffee"}},
+		bson.D{{"_id", "tea"}, {"body", "tea"}},
+		bson.D{{"_id", "ordered"}, {"body", "coffee tea"}},
+		bson.D{{"_id", "reverse"}, {"body", "tea coffee"}},
+		bson.D{{"_id", "milk"}, {"body", "milk"}},
+	})
+	require.NoError(t, err)
+	for _, test := range []struct {
+		search string
+		want   []string
+	}{
+		{"coffee-tea", []string{"coffee", "ordered", "reverse", "tea"}},
+		{"coffee - tea", []string{"coffee", "ordered", "reverse", "tea"}},
+		{"coffee\v-tea", []string{"coffee"}},
+		{"milk -coffee-tea", []string{"milk"}},
+		{`milk"coffee tea"`, []string{"ordered"}},
+		{`milk -"coffee tea"-"tea coffee" coffee`, []string{"coffee", "milk"}},
+		{`"coffee tea`, []string{"coffee", "ordered", "reverse", "tea"}},
+	} {
+		filter := bson.D{{"$text", bson.D{{"$search", test.search}}}}
+		require.ElementsMatch(t, test.want, findTextIDs(t, ctx, collection, filter), "%q", test.search)
+	}
+}
