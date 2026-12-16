@@ -831,8 +831,18 @@ db.items.find().hint("by_key").min({ k: "b" }).max({ k: "z" }).limit(2)
 This includes `"b"` and excludes `"z"`. Symbols compare like strings.
 Without an explicit sort, a document with `k: ["a", "c"]` sorts at
 `"c"`, its first in-range key. FerretDB applies BSON bounds and ordering
-after SQL candidate selection. An ordinary hint can still show a collection
-scan in `explain`. The local suite exercises this behavior on Turso and DuckDB.
+after SQL candidate selection.
+
+When both leading bounds are numeric or both are dates, shared SQL storage
+can narrow candidates using the named index's ordered keys. Numeric keys
+use binary64 buckets. Two distinct integers may share a bucket, so the SQL
+query includes both endpoints and FerretDB checks the original BSON values.
+Rows written before ordered keys were available remain eligible.
+
+`explain` reports `IXSCAN` and the index name for this range lookup.
+One-sided bounds, mixed numeric and date bounds, and paths with numeric
+array positions fall back to BSON checks and can show a collection scan.
+The local suite exercises these plans on Turso and DuckDB.
 
 | Command                           | Argument / Option              | Property                  | Status | Comments                                                  |
 | --------------------------------- | ------------------------------ | ------------------------- | ------ | --------------------------------------------------------- |

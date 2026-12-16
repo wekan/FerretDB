@@ -162,10 +162,6 @@ func (c *collection) readIndex(ctx context.Context, hint any, filter, min, max *
 			slices.ContainsFunc(match.Key, func(key backends.IndexKeyPair) bool { return key.Text || key.Plane2D || key.Sphere2D }) {
 			return backends.IndexInfo{}, nil, backends.ErrIndexHintUnsupported
 		}
-		// Ordinary indexes have no ordered SQL key table. Use normal candidate
-		// selection and enforce BSON bounds and index order before skip and limit.
-		bounds, err := indexbounds.New(match.Key, min, max, ordered)
-		return backends.IndexInfo{}, bounds, err
 	}
 	bounds, err := indexbounds.New(match.Key, min, max, ordered)
 	return match, bounds, err
@@ -202,7 +198,10 @@ func indexHintMatches(hint any, index backends.IndexInfo) bool {
 
 func (c *collection) hintedHashCandidates(query string, args []any, index backends.IndexInfo, filter *types.Document) (string, []any) {
 	key := sha256.Sum256([]byte(index.Name))
-	hashIndex, _ := hashedEqualityIndex(key[:], index)
+	hashIndex, ok := hashedEqualityIndex(key[:], index)
+	if !ok {
+		return query, args
+	}
 	hashes := backends.ScalarEqualityHashes(backends.HashedEqualityValues(filter, hashIndex.field))
 	if len(hashes) == 0 || len(args)+len(hashes)+2 > 32 {
 		return query, args

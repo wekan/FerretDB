@@ -327,12 +327,12 @@ func TestFindIndexBoundsPhysicalRange(t *testing.T) {
 	negativeTime := func(milliseconds int64) time.Time { return time.UnixMilli(-milliseconds) }
 	ts := func(n uint32) primitive.Timestamp { return primitive.Timestamp{T: 10, I: n} }
 	_, err := coll.InsertMany(ctx, []any{
-		bson.M{"_id": 1, "sym": primitive.Symbol("key-a"), "a": objectID(2), "o": bson.M{"x": objectID(2)}, "b": false, "d": negativeTime(110), "e": negativeTime(110), "t": ts(1), "s": "tenant-", "q": "key\"a", "text": "alpha"},
-		bson.M{"_id": 2, "sym": "key-b", "a": objectID(3), "o": bson.A{bson.M{"x": objectID(3)}}, "b": true, "d": negativeTime(120), "e": time.UnixMilli(1), "t": ts(2), "s": "tenant-\nvalue", "q": "key\"b", "text": "beta"},
-		bson.M{"_id": 3, "sym": primitive.Symbol("key-c"), "a": objectID(4), "o": bson.A{bson.M{"x": objectID(4)}}, "d": negativeTime(130), "e": time.UnixMilli(23), "t": ts(3), "s": "tenant-<tag>", "q": "key\"z", "text": "zulu"},
-		bson.M{"_id": 4, "sym": false, "a": objectID(2).Hex(), "b": bson.A{true, false}, "s": "tenant-z", "q": "key\\b", "text": false},
-		bson.M{"_id": 5, "sym": bson.A{primitive.Symbol("key-bb"), "outside"}, "a": bson.A{objectID(1), objectID(3)}, "o": bson.M{"x": bson.A{objectID(1), objectID(3)}}, "s": bson.A{"other", "tenant-\\key"}, "q": bson.A{"key\"z", "key\"b"}, "text": bson.A{"omega", "beta"}},
-		bson.M{"_id": 6, "sym": "key-z", "s": "tenant-ä", "q": "key", "text": "\nnot"},
+		bson.M{"_id": 1, "num": int32(1), "sym": primitive.Symbol("key-a"), "a": objectID(2), "o": bson.M{"x": objectID(2)}, "b": false, "d": negativeTime(110), "e": negativeTime(110), "t": ts(1), "s": "tenant-", "q": "key\"a", "text": "alpha"},
+		bson.M{"_id": 2, "num": 2.5, "sym": "key-b", "a": objectID(3), "o": bson.A{bson.M{"x": objectID(3)}}, "b": true, "d": negativeTime(120), "e": time.UnixMilli(1), "t": ts(2), "s": "tenant-\nvalue", "q": "key\"b", "text": "beta"},
+		bson.M{"_id": 3, "num": int64(3), "sym": primitive.Symbol("key-c"), "a": objectID(4), "o": bson.A{bson.M{"x": objectID(4)}}, "d": negativeTime(130), "e": time.UnixMilli(23), "t": ts(3), "s": "tenant-<tag>", "q": "key\"z", "text": "zulu"},
+		bson.M{"_id": 4, "num": "three", "sym": false, "a": objectID(2).Hex(), "b": bson.A{true, false}, "s": "tenant-z", "q": "key\\b", "text": false},
+		bson.M{"_id": 5, "num": bson.A{-1, 2.25}, "sym": bson.A{primitive.Symbol("key-bb"), "outside"}, "a": bson.A{objectID(1), objectID(3)}, "o": bson.M{"x": bson.A{objectID(1), objectID(3)}}, "s": bson.A{"other", "tenant-\\key"}, "q": bson.A{"key\"z", "key\"b"}, "text": bson.A{"omega", "beta"}},
+		bson.M{"_id": 6, "num": negativeTime(110), "sym": "key-z", "s": "tenant-ä", "q": "key", "text": "\nnot"},
 	})
 	require.NoError(t, err)
 	for _, tc := range []struct {
@@ -341,6 +341,9 @@ func TestFindIndexBoundsPhysicalRange(t *testing.T) {
 		start, end any
 		ids        []int
 	}{
+		{"num", -1, int64(3), float64(1), []int{2, 3, 5}},
+		{"num", 1, 2.25, int32(3), []int{2, 5}},
+		{"num", 1, int32(3), negativeTime(100), []int{3, 4, 6}},
 		{"a", 1, objectID(2), objectID(4), []int{1, 2, 5}},
 		{"o.x", -1, objectID(4), objectID(2), []int{2, 3, 5}},
 		{"b", 1, false, true, []int{1, 4}},
@@ -377,7 +380,8 @@ func TestFindIndexBoundsPhysicalRange(t *testing.T) {
 				ids = append(ids, row.ID)
 			}
 			require.Equal(t, tc.ids, ids)
-			if setup.IsSQLite(t) || setup.IsMySQL(t) {
+			// Serialized JSON indexes cannot seek on numeric bounds.
+			if (setup.IsSQLite(t) || setup.IsMySQL(t)) && tc.field != "num" {
 				var explain struct {
 					Planner bson.Raw `bson:"queryPlanner"`
 					Stats   struct {
@@ -392,6 +396,23 @@ func TestFindIndexBoundsPhysicalRange(t *testing.T) {
 					require.Regexp(t, `"access_type"\s*:\s*"range"`, explain.Planner.String())
 				}
 				require.Equal(t, []string{name}, explain.Stats.Indexes)
+			} else if setup.IsSQLStore(t) {
+				var explain struct {
+					Planner bson.M `bson:"queryPlanner"`
+					Stats   struct {
+						Indexes []string `bson:"indexesUsed"`
+					} `bson:"executionStats"`
+				}
+				require.NoError(t, coll.Database().RunCommand(ctx, bson.D{{"explain", command}, {"verbosity", "executionStats"}}).Decode(&explain))
+				_, dateEnd := tc.end.(time.Time)
+				if tc.field == "d" || tc.field == "e" || (tc.field == "num" && !dateEnd) {
+					require.Equal(t, "IXSCAN", explain.Planner["stage"])
+					require.Equal(t, name, explain.Planner["indexName"])
+					require.Equal(t, []string{name}, explain.Stats.Indexes)
+				} else if tc.field == "num" {
+					require.Equal(t, "COLLSCAN", explain.Planner["stage"])
+					require.Empty(t, explain.Stats.Indexes)
+				}
 			} else if setup.IsPostgreSQL(t) {
 				var explain struct {
 					Stats struct {

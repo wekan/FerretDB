@@ -568,3 +568,33 @@ func (c *collection) equalityCandidateSQLForIndex(query string, args []any, fiel
 		" AND k.value_key IN (" + strings.Join(markers, ", ") + ") AND k.document_key = d.document_key))"
 	return query, args
 }
+
+// hintedOrdinaryRange narrows both bounds against the same indexed value.
+// Include both endpoint buckets for compound suffixes and rounded numbers.
+// Rows without coverage from an older writer still need the BSON check.
+func (c *collection) hintedOrdinaryRange(query string, args []any, index backends.IndexInfo, bounds *indexbounds.Bounds) (string, []any, bool) {
+	field, low, high, ok := bounds.LeadingRange()
+	if !ok || index.Sparse || field != equalityField(index) || hasNumericPathComponent(field) {
+		return query, args, false
+	}
+	if _, hashed := hashedEqualityIndex(nil, index); hashed {
+		return query, args, false
+	}
+	lower, upper := orderedRangeKey(low), orderedRangeKey(high)
+	_, lowDate := low.(time.Time)
+	_, highDate := high.(time.Time)
+	if lower == nil || upper == nil || lowDate != highDate {
+		return query, args, false
+	}
+	coverage := numericRangeCoverageKey[:]
+	if lowDate {
+		coverage = dateRangeCoverageKey[:]
+	}
+	key := sha256.Sum256([]byte(index.Name))
+	p, n := c.dialect.bind, len(args)
+	prefix := " FROM ferret_equality_keys k WHERE k.collection_id = d.collection_id AND k.index_key = "
+	query += " AND (d.document_key IN (SELECT k.document_key" + prefix + p(n+1) +
+		" AND k.value_key BETWEEN " + p(n+2) + " AND " + p(n+3) + ")" +
+		" OR NOT EXISTS (SELECT 1" + prefix + p(n+4) + " AND k.value_key = " + p(n+5) + " AND k.document_key = d.document_key))"
+	return query, append(args, key[:], lower, upper, key[:], coverage), true
+}

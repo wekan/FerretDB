@@ -66,6 +66,8 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 		query += documentsByDatabase + p(1) + " AND c.collection_name = " + p(2)
 		args = []any{[]byte(c.database), []byte(c.name)}
 	}
+	var ordinaryRange bool
+	_, hashed := hashedEqualityIndex(nil, index)
 	if ordinarySparse(index) && params.IndexHint != nil {
 		query, args = c.sparseCandidates(query, args, index)
 	} else if ids := exactDocumentIDs(params.Filter); len(ids) != 0 {
@@ -79,12 +81,13 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 			args = append(args, key)
 		}
 		query += " AND d.document_key IN (" + strings.Join(markers, ", ") + ")"
-	} else if index.Name != "" && !ordinarySparse(index) {
+	} else if hashed {
 		query, args = c.hintedHashCandidates(query, args, index, params.Filter)
 	} else {
 		if ordinarySparse(index) {
 			query, args = c.autoSparseCandidates(query, args, index)
 		}
+		query, args, ordinaryRange = c.hintedOrdinaryRange(query, args, index, bounds)
 		query, args, err = c.filterCandidates(query, args, params.Filter)
 		if err != nil {
 			return nil, err
@@ -111,7 +114,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 	}
 	if params.PlanStats != nil {
 		params.PlanStats.IndexesUsed = nil
-		if ordinarySparse(index) {
+		if ordinarySparse(index) || ordinaryRange {
 			params.PlanStats.IndexesUsed = []string{index.Name}
 		}
 	}

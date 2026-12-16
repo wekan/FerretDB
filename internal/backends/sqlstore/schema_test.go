@@ -269,6 +269,26 @@ func testSchema(t *testing.T, dialect Dialect, environment string) {
 		}
 		// The narrow BSON matcher can reject the boundary bucket's extra row.
 		require.ElementsMatch(t, []any{"exact", "rounded", "legacy"}, ids)
+		// The SQL interval must discard the small key, retain uncovered rows
+		// and allow the rounded bucket through for exact BSON filtering.
+		min := must.NotFail(types.NewDocument("priority", exact))
+		max := must.NotFail(types.NewDocument("priority", exact+1))
+		index, bounds, err := coll.readIndex(ctx, "priority_1", nil, min, max, true)
+		require.NoError(t, err)
+		q, args, ok := coll.hintedOrdinaryRange("SELECT COUNT(*) FROM ferret_documents d WHERE d.collection_id = "+p(1), []any{id}, index, bounds)
+		require.True(t, ok)
+		var candidates int
+		require.NoError(t, db.QueryRowContext(ctx, q, args...).Scan(&candidates))
+		require.Equal(t, 3, candidates)
+		response, err = coll.Query(ctx, &backends.QueryParams{IndexHint: "priority_1", Min: min, Max: max, OrderByIndex: true})
+		require.NoError(t, err)
+		docs, err = iterator.ConsumeValues(response.Iter)
+		require.NoError(t, err)
+		ids = ids[:0]
+		for _, doc := range docs {
+			ids = append(ids, must.NotFail(doc.Get("_id")))
+		}
+		require.ElementsMatch(t, []any{"exact", "legacy"}, ids)
 		require.NoError(t, updateCatalog(ctx, db, dialect, func(tx catalog) error {
 			return tx.dropCollection(ctx, database, name)
 		}))

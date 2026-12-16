@@ -211,6 +211,10 @@ func (c *collection) Explain(ctx context.Context, params *backends.ExplainParams
 	} else if indexed {
 		fields = []any{"stage", "IXSCAN", "indexName", backends.DefaultIndexName}
 	}
+	if _, _, ok := c.hintedOrdinaryRange("", nil, index, bounds); !indexed && ok {
+		indexed = true
+		fields = []any{"stage", "IXSCAN", "indexName", index.Name}
+	}
 	if !indexed && index.Name != "" {
 		if _, args := c.hintedHashCandidates("", nil, index, params.Filter); len(args) != 0 {
 			indexed = true

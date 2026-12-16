@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Narrow hinted shared SQL reads using ordered numeric and date keys
+  when both leading bounds have the same BSON comparison type. Preserve
+  older rows without ordered keys and check exact bounds after SQL
+  filtering. Report eligible range lookups in explain and execution stats.
+
 - Support ordinary find hints by name and key pattern on shared SQL storage.
   Apply inclusive `min` and exclusive `max` bounds in BSON key order.
   Without an explicit sort, order multikey documents by the first matching
