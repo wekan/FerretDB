@@ -120,7 +120,7 @@ func btreeHintMatches(hint any, index *metadata.IndexInfo) bool {
 	}
 }
 
-func appendSparsePredicate(where, predicate string) string {
+func appendIndexPredicate(where, predicate string) string {
 	if predicate == "" {
 		return where
 	}

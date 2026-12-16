@@ -116,7 +116,10 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 	if err != nil {
 		return nil, err
 	}
-	where = appendSparsePredicate(where, predicate)
+	where = appendIndexPredicate(where, predicate)
+	seek, seekArgs := indexRangePredicate(&placeholder, bounds)
+	where = appendIndexPredicate(where, seek)
+	args = append(args, seekArgs...)
 	if hashes != "" {
 		if where == "" {
 			where = " WHERE " + hashes
@@ -519,11 +522,14 @@ func (c *collection) Explain(ctx context.Context, params *backends.ExplainParams
 		return nil, lazyerrors.Error(err)
 	}
 
-	predicate, _, err := c.readIndex(meta.Indexes, params.IndexHint, params.Min, params.Max, false, params.Filter)
+	predicate, bounds, err := c.readIndex(meta.Indexes, params.IndexHint, params.Min, params.Max, false, params.Filter)
 	if err != nil {
 		return nil, err
 	}
-	where = appendSparsePredicate(where, predicate)
+	where = appendIndexPredicate(where, predicate)
+	seek, seekArgs := indexRangePredicate(&placeholder, bounds)
+	where = appendIndexPredicate(where, seek)
+	args = append(args, seekArgs...)
 
 	// The same membership narrowing as Query.
 	if mk, mkArgs := multikeyWhere(&placeholder, meta, params.Filter); mk != "" {

@@ -87,10 +87,10 @@ func HasSparseKey(doc *types.Document, paths [][]string) (bool, error) {
 	return key != nil, err
 }
 
-// leadingRange returns the ascending, inclusive candidate interval for the
+// LeadingRange returns the ascending, inclusive candidate interval for the
 // leading key when the request supplied both endpoints. A physical seek
 // using this interval still needs the exact residual bound check.
-func (b *Bounds) leadingRange() (field string, lower, upper any, ok bool) {
+func (b *Bounds) LeadingRange() (field string, lower, upper any, ok bool) {
 	if b == nil || b.min == nil || b.max == nil {
 		return "", nil, nil, false
 	}

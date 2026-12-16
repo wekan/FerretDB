@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Use PostgreSQL JSONB B-tree ranges for numeric, Boolean, date, and timestamp
+  bounds. Retain possible multikey and alternate numeric encodings for exact
+  BSON comparison.
+
 - Honor B-tree index key order and inclusive lower and exclusive upper bounds
   for native PostgreSQL hints, including sparse and multikey indexes.
 

@@ -30,7 +30,7 @@ import (
 // Keep serialized arrays and unresolved dotted paths because they can
 // contribute keys through array expansion.
 func (b *Bounds) SerializedSeek(column func(field string) string) (string, []any) {
-	field, lower, upper, ok := b.leadingRange()
+	field, lower, upper, ok := b.LeadingRange()
 	if !ok {
 		return "", nil
 	}
