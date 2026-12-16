@@ -337,6 +337,11 @@ func (h *Handler) explainCommand(connCtx context.Context, command string, params
 		if err := validateTextIndexHint(params.Count.Filter, params.Count.Hint); err != nil {
 			return nil, err
 		}
+		if params.Verbosity == "queryPlanner" {
+			if _, err := common.LoadTextIndex(connCtx, coll, params.Count.Filter); err != nil {
+				return nil, err
+			}
+		}
 		if qp.IndexHint, err = readIndexHint(params.Count.Hint); err != nil {
 			return nil, err
 		}

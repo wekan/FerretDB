@@ -1583,7 +1583,7 @@ func TestQueryTextPartialIndexEligibility(t *testing.T) {
 	}
 	ctx, collection := setup.Setup(t)
 	_, err := collection.Indexes().CreateOne(ctx, mongo.IndexModel{
-		Keys: bson.D{{"body", "text"}},
+		Keys:    bson.D{{"body", "text"}},
 		Options: options.Index().SetPartialFilterExpression(bson.D{{"priority", bson.D{{"$gte", 2}}}}),
 	})
 	require.NoError(t, err)

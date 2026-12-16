@@ -272,9 +272,12 @@ newest push, and the platforms each test image publishes from its registry.
   Verify recovery for older MySQL indexes stored as generic keys and verify
   SAP HANA DocStore text-index DDL and catalog lifecycle on a live server.
   Extend text-index metadata and missing-index errors to remaining backends.
-  Verify remaining index creation and query restrictions, including language
-  overrides on aggregation writes, indexed-field traversal beyond wildcard and dotted weight-only paths, and text-score propagation through
+  Verify remaining index creation and query restrictions, including
+  indexed-field traversal beyond wildcard and dotted weight-only paths, and text-score propagation through
   additional aggregation stages and subpipelines, and result ordering.
+- **Aggregation writes:** execute `$out` and `$merge` pipelines, including
+  destination authorization, collection and index validation, text-index
+  language overrides, and verified failure behavior for each stage.
 - **Search fusion stages:** extend `$rankFusion` and `$scoreFusion` for
   full-text search branches. Source documents, branch results, and fused results
   spill to disk. Add disk-backed sorting and merging for ranking keys and

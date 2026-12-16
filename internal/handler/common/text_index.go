@@ -100,6 +100,17 @@ func LoadTextIndexWithLister(ctx context.Context, filter *types.Document, list f
 				}
 			}
 
+			if spec.PartialFilterExpression != nil {
+				implies, err := FilterImplies(filter, spec.PartialFilterExpression)
+				if err != nil {
+					return nil, err
+				}
+				if !implies {
+					return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrNoQueryExecutionPlans,
+						"text search filter must imply the partial text index filter")
+				}
+			}
+
 			return newTextIndex(spec), nil
 		}
 	}

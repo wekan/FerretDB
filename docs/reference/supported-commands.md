@@ -223,6 +223,8 @@ A compound text index requires an equality predicate on every key that
 precedes the text key. Literal equality, `$eq`, and a single non-regex
 value in `$in` qualify, including predicates inside `$and`. Missing or
 range-only prefix predicates return `NoQueryExecutionPlans` (291).
+A partial text index also requires the query filter to imply the index's
+partial filter. A missing or weaker predicate returns the same error.
 
 A match filter accepts at most one `$text` clause. A `$text` clause inside
 `$nor` or `$elemMatch` returns `BadValue` (2).
