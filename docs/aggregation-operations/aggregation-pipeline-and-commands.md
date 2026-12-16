@@ -719,7 +719,10 @@ the resulting object or array when you need JSON text.
 `$deserializeEJSON` recursively restores BSON values from type wrappers
 in an input value. If your source is a JSON object or array string, parse
 it with `$convert` first. Use `$literal` when you supply a wrapper
-directly in a pipeline.
+directly in a pipeline. Both expressions support MinKey and MaxKey through
+`{"$minKey": 1}` and `{"$maxKey": 1}`. These BSON values sort before and
+after other BSON types, respectively. Use `$type` with `minKey` or `maxKey`
+to match documents that store them.
 
 ```javascript
 db.items.aggregate([

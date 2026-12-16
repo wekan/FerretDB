@@ -99,6 +99,10 @@ func convertFromTypes(v any) (any, error) {
 		return v, nil
 	case time.Time:
 		return v, nil
+	case types.MinKeyType:
+		return wirebson.MinKeyType{}, nil
+	case types.MaxKeyType:
+		return wirebson.MaxKeyType{}, nil
 	case types.UndefinedType:
 		return wirebson.Undefined, nil
 	case types.NullType:
@@ -241,6 +245,10 @@ func convertToTypes(v any) (any, error) {
 		return v, nil
 	case time.Time:
 		return v, nil
+	case wirebson.MinKeyType:
+		return types.MinKeyType{}, nil
+	case wirebson.MaxKeyType:
+		return types.MaxKeyType{}, nil
 	case wirebson.UndefinedType:
 		return types.UndefinedType{}, nil
 	case wirebson.NullType:

@@ -81,6 +81,8 @@ func TestAggregateExprEJSON(t *testing.T) {
 		{"Regex", primitive.Regex{Pattern: "a+", Options: "im"}, bson.D{{"$regularExpression", bson.D{{"pattern", "a+"}, {"options", "im"}}}}, bson.D{{"$regularExpression", bson.D{{"pattern", "a+"}, {"options", "im"}}}}},
 		{"Nested", bson.D{{"a", bson.A{int32(1), true, nil}}}, bson.D{{"a", bson.A{bson.D{{"$numberInt", "1"}}, true, nil}}}, bson.D{{"a", bson.A{int32(1), true, nil}}}},
 		{"EmptyKey", bson.D{{"", "value"}}, bson.D{{"", "value"}}, bson.D{{"", "value"}}},
+		{"MinKey", primitive.MinKey{}, bson.D{{"$minKey", int32(1)}}, bson.D{{"$minKey", int32(1)}}},
+		{"MaxKey", primitive.MaxKey{}, bson.D{{"$maxKey", int32(1)}}, bson.D{{"$maxKey", int32(1)}}},
 		{"NestedUndefined", bson.A{primitive.Undefined{}}, bson.A{bson.D{{"$undefined", true}}}, bson.A{bson.D{{"$undefined", true}}}},
 		{"Null", nil, nil, nil},
 	} {
@@ -155,9 +157,6 @@ func TestAggregateExprEJSON(t *testing.T) {
 // TestBSONMinMaxKey specifies the wire round trip and ordering needed by the native backend.
 func TestBSONMinMaxKey(t *testing.T) {
 	t.Parallel()
-	if !setup.IsMongoDB(t) {
-		t.Skip("native BSON codec does not yet support MinKey and MaxKey")
-	}
 	ctx, collection := setup.Setup(t)
 	low, high := primitive.MinKey{}, primitive.MaxKey{}
 	_, err := collection.InsertMany(ctx, []any{
@@ -166,6 +165,14 @@ func TestBSONMinMaxKey(t *testing.T) {
 		bson.D{{"_id", "low"}, {"value", low}},
 	})
 	require.NoError(t, err)
+	for _, test := range []struct {
+		queryType any
+		id        string
+	}{{"minKey", "low"}, {int32(127), "high"}} {
+		var row bson.M
+		require.NoError(t, collection.FindOne(ctx, bson.D{{"value", bson.D{{"$type", test.queryType}}}}).Decode(&row))
+		require.Equal(t, test.id, row["_id"])
+	}
 	cursor, err := collection.Aggregate(ctx, mongo.Pipeline{
 		bson.D{{"$sort", bson.D{{"value", 1}}}},
 		bson.D{{"$project", bson.D{{"_id", 1}, {"value", 1}, {"type", bson.D{{"$type", "$value"}}}}}},

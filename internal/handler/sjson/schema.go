@@ -60,6 +60,8 @@ const (
 	elemTypeBool      elemType = "bool"
 	elemTypeDate      elemType = "date"
 	elemTypeUndefined elemType = "undefined"
+	elemTypeMinKey    elemType = "minKey"
+	elemTypeMaxKey    elemType = "maxKey"
 	elemTypeNull      elemType = "null"
 	elemTypeRegex     elemType = "regex"
 	elemTypeInt       elemType = "int"
@@ -90,6 +92,10 @@ func GetTypeOfValue(v any) string {
 		return string(elemTypeBool)
 	case time.Time:
 		return string(elemTypeDate)
+	case types.MinKeyType:
+		return string(elemTypeMinKey)
+	case types.MaxKeyType:
+		return string(elemTypeMaxKey)
 	case types.UndefinedType:
 		return string(elemTypeUndefined)
 	case types.NullType:
@@ -274,6 +280,10 @@ func marshalElemForSingleValue(value any) ([]byte, error) {
 	case time.Time:
 		buf.WriteString(`{"t":"date"}`)
 
+	case types.MinKeyType:
+		buf.WriteString(`{"t":"minKey"}`)
+	case types.MaxKeyType:
+		buf.WriteString(`{"t":"maxKey"}`)
 	case types.UndefinedType:
 		buf.WriteString(`{"t":"undefined"}`)
 

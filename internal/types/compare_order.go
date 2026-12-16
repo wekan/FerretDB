@@ -28,6 +28,7 @@ type compareTypeOrderResult uint8
 
 const (
 	_ compareTypeOrderResult = iota
+	minKeyDataType
 	undefinedDataType
 	nullDataType
 	nanDataType
@@ -41,6 +42,7 @@ const (
 	dateDataType
 	timestampDataType
 	regexDataType
+	maxKeyDataType
 )
 
 // detectDataType returns a sequence for build-in type.
@@ -74,6 +76,10 @@ func detectDataType(value any) compareTypeOrderResult {
 		return booleanDataType
 	case time.Time:
 		return dateDataType
+	case MinKeyType:
+		return minKeyDataType
+	case MaxKeyType:
+		return maxKeyDataType
 	case UndefinedType:
 		return undefinedDataType
 	case NullType:

@@ -71,9 +71,15 @@ type Decimal128 = primitive.Decimal128
 // UndefinedType is the deprecated BSON undefined value.
 type UndefinedType struct{}
 
+// MinKeyType is the BSON sentinel that sorts before other BSON values.
+type MinKeyType struct{}
+
+// MaxKeyType is the BSON sentinel that sorts after other BSON values.
+type MaxKeyType struct{}
+
 // ScalarType represents scalar type.
 type ScalarType interface {
-	float64 | string | Binary | ObjectID | bool | time.Time | NullType | UndefinedType | Regex | int32 | Timestamp | int64 | Decimal128
+	float64 | string | Binary | ObjectID | bool | time.Time | NullType | UndefinedType | MinKeyType | MaxKeyType | Regex | int32 | Timestamp | int64 | Decimal128
 }
 
 // CompositeType represents composite type - *Document or *Array.
@@ -108,7 +114,7 @@ func assertType(value any) {
 	switch value := value.(type) {
 	case *Document, *Array:
 		return
-	case float64, string, Binary, ObjectID, bool, time.Time, NullType, UndefinedType, Regex, int32, Timestamp, int64, Decimal128:
+	case float64, string, Binary, ObjectID, bool, time.Time, NullType, UndefinedType, MinKeyType, MaxKeyType, Regex, int32, Timestamp, int64, Decimal128:
 		return
 	case nil:
 		panic("types: unexpected nil type")
@@ -124,7 +130,7 @@ func isScalar(value any) bool {
 	assertType(value)
 
 	switch value.(type) {
-	case float64, string, Binary, ObjectID, bool, time.Time, NullType, UndefinedType, Regex, int32, Timestamp, int64, Decimal128:
+	case float64, string, Binary, ObjectID, bool, time.Time, NullType, UndefinedType, MinKeyType, MaxKeyType, Regex, int32, Timestamp, int64, Decimal128:
 		return true
 	}
 
@@ -187,7 +193,7 @@ func deepCopy(value any) any {
 		return value
 	case time.Time:
 		return value
-	case NullType, UndefinedType:
+	case NullType, UndefinedType, MinKeyType, MaxKeyType:
 		return value
 	case Regex:
 		return value

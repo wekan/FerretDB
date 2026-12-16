@@ -9,12 +9,9 @@ newest push, and the platforms each test image publishes from its registry.
 
 ## MongoDB compatibility
 
-- **Extended JSON:** add wrappers for MinKey, MaxKey, Code, Code
-  with Scope, Symbol, and DBPointer when those BSON types can round-trip
-  through the native wire codec and storage. The pinned wire decoder rejects
-  the MinKey (0xff) and MaxKey (0x7f) tags. Enable the BSON MinKey/MaxKey
-  round-trip and sort integration test on native backends once the wire codec
-  and storage preserve both values. Verify legacy BSON undefined
+- **Extended JSON:** add wrappers for Code, Code with Scope, Symbol, and
+  DBPointer when those BSON types can round-trip through the native wire codec
+  and storage. Verify legacy BSON undefined
   behavior beyond the covered string, regex, timestamp, BSON size, object merge,
   and `$ifNull` cases. Verify undefined in backend index paths beyond the
   covered SQLite B-tree bounds, sparse unique constraints, compound sorts,
@@ -39,8 +36,9 @@ newest push, and the platforms each test image publishes from its registry.
   `$accumulator` function bodies. The current wire decoder rejects BSON
   type 0x0d before command handling. Verify JavaScript BSON value
   conversion against MongoDB.
-  Add MinKey and MaxKey support to the wire codec and storage before
-  verifying their aggregation string conversions.
+  Verify aggregation string conversions and indexed query bounds for MinKey
+  and MaxKey. Verify their storage behavior on PostgreSQL, MySQL, and remote
+  SQL backends.
   Array search, range, set operations, object/array conversions, and minimum and maximum
   folds follow the verified cases. Set expressions compare whole array elements.
   `$indexOfArray` also validates constant array operands with document-dependent

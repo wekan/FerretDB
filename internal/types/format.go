@@ -66,6 +66,10 @@ func FormatAnyValue(value any) string {
 		return fmt.Sprintf("%v", value)
 	case time.Time:
 		return fmt.Sprintf("new Date(%d)", value.UnixMilli())
+	case MinKeyType:
+		return "MinKey()"
+	case MaxKeyType:
+		return "MaxKey()"
 	case UndefinedType:
 		return "undefined"
 	case NullType:

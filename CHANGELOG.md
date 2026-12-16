@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Preserve BSON MinKey and MaxKey through the wire codec and document
+  storage. Support BSON sort ordering, query and aggregation `$type`, and
+  Extended JSON wrappers for both values. Verified on SQLite, Turso, and DuckDB.
+
 - Support `$near` and `$nearSphere` in `find`, with distance bounds,
   index eligibility checks, and execution-statistics explain. A single-clause
   `$or` can contain the proximity predicate. Legacy coordinate arrays

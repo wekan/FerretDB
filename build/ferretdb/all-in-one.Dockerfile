@@ -29,6 +29,7 @@ RUN go telemetry off
 ENV GOPROXY=https://proxy.golang.org
 
 COPY go.mod go.sum /src/
+COPY third_party/wire/go.mod /src/third_party/wire/go.mod
 
 WORKDIR /src
 

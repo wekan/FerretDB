@@ -508,6 +508,14 @@ func unmarshalSingleValue(data json.RawMessage, sch *elem) (any, error) {
 	// exactly one complete value and rejects trailing non-whitespace data, while
 	// avoiding a decoder, reader and buffered-state allocation for every field.
 	switch sch.Type {
+	case elemTypeMinKey, elemTypeMaxKey:
+		if !bytes.Equal(data, []byte("true")) {
+			return nil, lazyerrors.Errorf("invalid SJSON %s payload: %s", sch.Type, data)
+		}
+		if sch.Type == elemTypeMinKey {
+			return types.MinKeyType{}, nil
+		}
+		return types.MaxKeyType{}, nil
 	case elemTypeUndefined:
 		if !bytes.Equal(data, []byte("true")) {
 			return nil, lazyerrors.Errorf("invalid SJSON undefined payload: %s", data)
@@ -730,7 +738,8 @@ func MarshalSingleValue(v any) ([]byte, error) {
 		return []byte("0"), nil
 	}
 
-	if _, ok := v.(types.UndefinedType); ok {
+	switch v.(type) {
+	case types.UndefinedType, types.MinKeyType, types.MaxKeyType:
 		return []byte("true"), nil
 	}
 

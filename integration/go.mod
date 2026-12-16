@@ -105,3 +105,5 @@ require (
 	modernc.org/sqlite v1.64.0 // indirect
 	turso.tech/database/tursogo v0.8.4 // indirect
 )
+
+replace github.com/FerretDB/wire => ../third_party/wire

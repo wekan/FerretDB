@@ -93,6 +93,10 @@ func slogValue(v any, depth int) slog.Value {
 	case time.Time:
 		return slog.TimeValue(v.Truncate(time.Millisecond).UTC())
 
+	case MinKeyType:
+		return slog.StringValue("MinKey")
+	case MaxKeyType:
+		return slog.StringValue("MaxKey")
 	case UndefinedType:
 		return slog.StringValue("undefined")
 

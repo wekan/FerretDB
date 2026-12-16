@@ -84,14 +84,9 @@ func NewTypeCode(code int32) (TypeCode, error) {
 	switch c {
 	case TypeCodeDouble, TypeCodeString, TypeCodeObject, TypeCodeArray,
 		TypeCodeBinData, TypeCodeUndefined, TypeCodeObjectID, TypeCodeBool, TypeCodeDate,
-		TypeCodeNull, TypeCodeRegex, TypeCodeInt, TypeCodeTimestamp, TypeCodeLong, TypeCodeDecimal, TypeCodeNumber:
+		TypeCodeNull, TypeCodeRegex, TypeCodeInt, TypeCodeTimestamp, TypeCodeLong, TypeCodeDecimal, TypeCodeNumber,
+		TypeCodeMinKey, TypeCodeMaxKey:
 		return c, nil
-	case TypeCodeMinKey, TypeCodeMaxKey:
-		return 0, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrNotImplemented,
-			fmt.Sprintf(`Type code %v not implemented`, code),
-			"$type",
-		)
 	default:
 		return 0, handlererrors.NewCommandErrorMsgWithArgument(
 			handlererrors.ErrBadValue,
@@ -137,7 +132,7 @@ func init() {
 	for _, i := range []TypeCode{
 		TypeCodeDouble, TypeCodeString, TypeCodeObject, TypeCodeArray,
 		TypeCodeBinData, TypeCodeUndefined, TypeCodeObjectID, TypeCodeBool, TypeCodeDate, TypeCodeNull,
-		TypeCodeRegex, TypeCodeInt, TypeCodeTimestamp, TypeCodeLong, TypeCodeDecimal, TypeCodeNumber,
+		TypeCodeRegex, TypeCodeInt, TypeCodeTimestamp, TypeCodeLong, TypeCodeDecimal, TypeCodeNumber, TypeCodeMinKey, TypeCodeMaxKey,
 	} {
 		aliasToTypeCode[i.String()] = i
 	}
@@ -164,6 +159,10 @@ func AliasFromType(v any) string {
 		return TypeCodeBool.String()
 	case time.Time:
 		return TypeCodeDate.String()
+	case types.MinKeyType:
+		return TypeCodeMinKey.String()
+	case types.MaxKeyType:
+		return TypeCodeMaxKey.String()
 	case types.UndefinedType:
 		return TypeCodeUndefined.String()
 	case types.NullType:

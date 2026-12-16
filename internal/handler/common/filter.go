@@ -2031,12 +2031,12 @@ func filterFieldValueByTypeCode(fieldValue any, code handlerparams.TypeCode) (bo
 	case handlerparams.TypeCodeDecimal:
 		_, ok := fieldValue.(types.Decimal128)
 		return ok, nil
-	case handlerparams.TypeCodeMinKey, handlerparams.TypeCodeMaxKey:
-		return false, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrNotImplemented,
-			fmt.Sprintf(`Type code %v not implemented`, code),
-			"$type",
-		)
+	case handlerparams.TypeCodeMinKey:
+		_, ok := fieldValue.(types.MinKeyType)
+		return ok, nil
+	case handlerparams.TypeCodeMaxKey:
+		_, ok := fieldValue.(types.MaxKeyType)
+		return ok, nil
 	default:
 		return false, handlererrors.NewCommandErrorMsgWithArgument(
 			handlererrors.ErrBadValue,
