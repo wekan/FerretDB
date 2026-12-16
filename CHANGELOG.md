@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Add ordinary `collMod` TTL edits and atomic expiration rechecks to the shared
+  SQL backend. Verify Turso and DuckDB, including partial filters, stale
+  candidates, and rollback when a recheck fails.
+
 - Verify ordinary and partial TTL cleanup, TTL edits through `collMod`, and
   index access counter resets on MariaDB 12.3.4 using the MySQL backend. Skip
   a database that is dropped during catalog discovery so other databases

@@ -199,6 +199,9 @@ func testSchema(t *testing.T, dialect Dialect, environment string) {
 	require.Empty(t, databases)
 
 	testDocuments(t, ctx, &collection{db: db, dialect: dialect, database: database, name: "documents"})
+	t.Run("TTL", func(t *testing.T) {
+		testTTL(t, ctx, &collection{db: db, dialect: dialect, database: database, name: "ttl_documents"})
+	})
 	t.Run("CompoundIndexValidation", func(t *testing.T) {
 		testCompoundIndexValidation(t, ctx, &collection{db: db, dialect: dialect, database: database, name: "compound_arrays"})
 	})

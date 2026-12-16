@@ -87,16 +87,28 @@ func (c *collection) ListIndexes(ctx context.Context, _ *backends.ListIndexesPar
 	if err != nil {
 		return nil, err
 	}
-	rows, err := c.db.QueryContext(ctx,
+	indexes, err := c.indexDefinitions(ctx, c.db, id)
+	if err != nil {
+		return nil, err
+	}
+	indexes = append(indexes, backends.IndexInfo{
+		Name: backends.DefaultIndexName, Key: []backends.IndexKeyPair{{Field: "_id"}}, Unique: true,
+	})
+	slices.SortFunc(indexes, func(a, b backends.IndexInfo) int { return strings.Compare(a.Name, b.Name) })
+	return &backends.ListIndexesResult{Indexes: indexes}, nil
+}
+
+func (c *collection) indexDefinitions(ctx context.Context, source interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}, id int64) ([]backends.IndexInfo, error) {
+	rows, err := source.QueryContext(ctx,
 		"SELECT definition FROM ferret_indexes WHERE collection_id = "+c.dialect.bind(1), id)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
-	result := &backends.ListIndexesResult{Indexes: []backends.IndexInfo{{
-		Name: backends.DefaultIndexName, Key: []backends.IndexKeyPair{{Field: "_id"}}, Unique: true,
-	}}}
+	var indexes []backends.IndexInfo
 	for rows.Next() {
 		var raw []byte
 		if err := rows.Scan(&raw); err != nil {
@@ -106,10 +118,9 @@ func (c *collection) ListIndexes(ctx context.Context, _ *backends.ListIndexesPar
 		if err != nil {
 			return nil, err
 		}
-		result.Indexes = append(result.Indexes, index)
+		indexes = append(indexes, index)
 	}
-	slices.SortFunc(result.Indexes, func(a, b backends.IndexInfo) int { return strings.Compare(a.Name, b.Name) })
-	return result, rows.Err()
+	return indexes, rows.Err()
 }
 
 func (c *collection) CreateIndexes(ctx context.Context, params *backends.CreateIndexesParams) (*backends.CreateIndexesResult, error) {

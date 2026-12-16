@@ -328,7 +328,19 @@ func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllPa
 
 func (c *collection) DeleteAll(ctx context.Context, params *backends.DeleteAllParams) (*backends.DeleteAllResult, error) {
 	result := new(backends.DeleteAllResult)
+	recheck := params.TTLIndex != nil && params.TTLMatch != nil
+	if recheck {
+		result.DeletedIDs = make([]any, 0)
+	}
+
 	err := c.writeDocuments(ctx, false, func(tx *sql.Tx, id int64) error {
+		if recheck {
+			matches, err := c.matchesExpirationPolicy(ctx, tx, id, params.TTLIndex)
+			if err != nil || !matches {
+				return err
+			}
+		}
+
 		p := c.dialect.bind
 		query := "DELETE FROM ferret_documents WHERE collection_id = " + p(1)
 		for _, record := range params.RecordIDs {
@@ -357,12 +369,24 @@ func (c *collection) DeleteAll(ctx context.Context, params *backends.DeleteAllPa
 			if err != nil {
 				return err
 			}
+			if recheck {
+				expires, err := c.documentStillExpires(ctx, tx, id, key, params.TTLMatch)
+				if err != nil {
+					return err
+				}
+				if !expires {
+					continue
+				}
+			}
 			if err := c.removeDocumentIndexKeys(ctx, tx, id, key); err != nil {
 				return err
 			}
 			n, err := execCount(ctx, tx, query+" AND document_key = "+p(2), id, key)
 			if err != nil {
 				return err
+			}
+			if recheck && n != 0 {
+				result.DeletedIDs = append(result.DeletedIDs, documentID)
 			}
 			result.Deleted += n
 		}
