@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Persist named text search definitions alongside vector indexes. Support
+  dynamic mappings and separate field and query analyzers for local scans.
+  Resolve definitions for text searches, counts, unions and fusion branches.
+
 - Rank local text hits with per-field BM25. Compute document frequencies
   and average field lengths per execution, reuse the fuzzy input spool,
   and keep exact count-only searches streaming.

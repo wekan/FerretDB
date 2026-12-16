@@ -21,7 +21,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
@@ -34,6 +33,7 @@ import (
 // textSearch scans string fields using a single local analyzer. Match data
 // belongs to each execution, including repeated invocations in a lookup.
 type textSearch struct {
+	index    string
 	match    searchPredicate
 	fuzzy    []*textClause
 	clauses  []*textClause
@@ -72,15 +72,17 @@ func newSearch(stage *types.Document) (aggregations.Stage, error) {
 	if !ok {
 		return nil, searchError(stage.Command() + " requires an object")
 	}
-	s := &textSearch{metaOnly: stage.Has("$searchMeta"), disk: defaultFusionDiskPolicy(), count: "lowerBound"}
+	s := &textSearch{index: "default", metaOnly: stage.Has("$searchMeta"), disk: defaultFusionDiskPolicy(), count: "lowerBound"}
 	for _, k := range spec.Keys() {
 		v, _ := spec.Get(k)
 		switch k {
 		case "text", "compound", "equals":
 		case "index":
-			if v != "default" {
-				return nil, searchError("Local text search supports only the default index")
+			index, ok := v.(string)
+			if !ok || index == "" {
+				return nil, searchError("Invalid text index name")
 			}
+			s.index = index
 		case "count":
 			c, ok := v.(*types.Document)
 			if !ok {
@@ -131,10 +133,12 @@ func newSearch(stage *types.Document) (aggregations.Stage, error) {
 }
 
 type textClause struct {
-	paths [][]string
-	terms map[string]string
-	fuzzy *fuzzyOptions
-	all   bool
+	queries  []string
+	analyzer string
+	paths    [][]string
+	terms    map[string]string
+	fuzzy    *fuzzyOptions
+	all      bool
 }
 
 type searchState struct {
@@ -233,21 +237,15 @@ func (stage *textSearch) parseSearchOperator(name string, raw any) (searchPredic
 	}
 	query, _ := text.Get("query")
 	err = searchStrings(query, func(q string) error {
-		for token := range strings.FieldsFuncSeq(q, searchSeparator) {
-			term := strings.ToLower(token)
-			s.terms[term] = term
-		}
+		s.queries = append(s.queries, q)
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
+	s.analyzeQuery("")
 	stage.clauses = append(stage.clauses, s)
 	return s.matchText, nil
-}
-
-func searchSeparator(r rune) bool {
-	return !unicode.IsLetter(r) && !unicode.IsNumber(r) && !unicode.IsMark(r)
 }
 
 func (s *textClause) scan(v any, path []string, visit func(string)) int {
@@ -267,12 +265,7 @@ func (s *textClause) scan(v any, path []string, visit func(string)) int {
 		if len(path) != 0 {
 			return 0
 		}
-		n := 0
-		for token := range strings.FieldsFuncSeq(v, searchSeparator) {
-			n++
-			visit(strings.ToLower(token))
-		}
-		return n
+		return analyzeText(s.analyzer, v, visit)
 	}
 	return 0
 }

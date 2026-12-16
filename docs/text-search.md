@@ -2,7 +2,8 @@
 
 Start the pipeline with `$search` for ranked documents or `$searchMeta` for
 counts alone. FerretDB scans the collection in its local aggregation engine.
-No index setup is needed. Omit `index` or use `"default"`. Proxy connections
+Omitting `index` selects `"default"`. If no default definition exists,
+FerretDB uses its built-in standard analyzer. Proxy connections
 depend on the upstream server's own search capabilities.
 
 ```javascript
@@ -29,6 +30,49 @@ The first query returns up to five hits containing both terms, which can
 occur in different fields. The second returns one count document even when
 there are no matches. The default count key is `lowerBound`. The scan computes
 an exact count even above an optional positive lower-bound threshold.
+
+## Named text indexes
+
+Create the collection first. The local search catalog stores definitions by
+collection UUID and shares names with [vector indexes](vector-search.md).
+A text definition controls tokenization during scans. It does not create an
+inverted index or accelerate reads. Use a backend with collection UUIDs and
+search catalog support.
+
+```javascript
+db.runCommand({
+  createSearchIndexes: "articles",
+  indexes: [{
+    name: "codes", type: "search",
+    definition: { mappings: { dynamic: true }, analyzer: "lucene.keyword" }
+  }]
+});
+db.articles.aggregate([{ $listSearchIndexes: { name: "codes" } }]);
+db.articles.aggregate([
+  { $search: { index: "codes", text: { path: "code", query: "AB-42" } } }
+]);
+db.runCommand({
+  updateSearchIndex: "articles", name: "codes",
+  definition: {
+    mappings: { dynamic: true },
+    analyzer: "lucene.whitespace", searchAnalyzer: "lucene.keyword"
+  }
+});
+db.runCommand({ dropSearchIndex: "articles", name: "codes" });
+```
+
+The same `index` option works in `$searchMeta`. Unknown names fail.
+An update replaces the definition and keeps its type. Omitting `type`
+during creation selects `search`. Only dynamic mappings are supported.
+The field analyzer defaults to `lucene.standard`. The query analyzer
+defaults to the field analyzer. The local approximations are as follows.
+
+| Analyzer | Tokenization |
+| --- | --- |
+| `lucene.standard` | Lowercase runs of Unicode letters, numbers and marks |
+| `lucene.simple` | Lowercase runs of letters |
+| `lucene.whitespace` | Split on whitespace, preserving case and punctuation |
+| `lucene.keyword` | Keep each nonempty string as one case-sensitive token |
 
 ## Tenant-scoped queries
 
@@ -126,7 +170,7 @@ nonfinite final function score becomes zero and the document still matches.
 ## Text matching and ranking
 
 Both `path` and `query` accept a string or an array of strings. Dotted paths
-traverse arrays. The analyzer lowercases runs of Unicode letters, numbers
+traverse arrays. The default analyzer lowercases runs of Unicode letters, numbers
 and marks. The default `matchCriteria` is `"any"`. Stemming, synonyms and
 custom analyzers are unavailable.
 

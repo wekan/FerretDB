@@ -321,8 +321,8 @@ newest push, and the platforms each test image publishes from its registry.
   indexes against concurrent writers in other server processes. Verify remaining dotted and compound key cases,
   collation, pipeline bindings, index write validation, and backend failure
   behavior. Implement destination authorization.
-- **Search:** implement named search indexes, configurable analyzers,
-  and synonyms. Extend `$$SEARCH_META` scope
+- **Search:** implement physical inverted indexes, static field mappings,
+  custom analyzer pipelines, language analyzers and synonyms. Extend `$$SEARCH_META` scope
   across document-replacing stages and validate variable boundaries on empty inputs.
 - **Search fusion stages:** add disk-backed sorting and merging for ranking keys
   and offsets, and extend spilling to remaining blocking stages in branches.

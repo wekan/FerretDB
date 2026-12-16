@@ -541,9 +541,9 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 		initial = iterator.Values(iterator.ForSlice(records))
 		closer.Add(initial)
 	}
-	if err := stages.BindVectorSearchIndexes(stagesDocuments, cName, func(name string, search *stages.VectorSearch) error {
+	if err := stages.BindSearchIndexes(stagesDocuments, cName, func(name string, search *stages.VectorSearch) error {
 		return bindVectorSearch(ctx, db, name, search)
-	}); err != nil {
+	}, func(name, index string) (*types.Document, error) { return textIndexDefinition(ctx, db, name, index) }); err != nil {
 		closer.Close()
 		return nil, handleMaxTimeMSError(err, maxTimeMS, "aggregate")
 	}

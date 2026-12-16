@@ -242,7 +242,7 @@ func (h *Handler) searchIndexCommand(ctx context.Context, msg *wire.OpMsg) (*typ
 	return doc, catalog, err
 }
 
-// MsgCreateSearchIndexes implements createSearchIndexes for local vector indexes.
+// MsgCreateSearchIndexes implements createSearchIndexes for local text and vector indexes.
 func (h *Handler) MsgCreateSearchIndexes(ctx context.Context, msg *wire.OpMsg) (*wire.OpMsg, error) {
 	h.searchIndexesMu.Lock()
 	defer h.searchIndexesMu.Unlock()
@@ -271,8 +271,8 @@ func (h *Handler) MsgCreateSearchIndexes(ctx context.Context, msg *wire.OpMsg) (
 			}
 		}
 		kind, err := common.GetOptionalParam(spec, "type", "search")
-		if err != nil || kind != "vectorSearch" {
-			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrNotImplemented, "Only vectorSearch indexes are supported")
+		if err != nil || kind != "vectorSearch" && kind != "search" {
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrNotImplemented, "Expected search or vectorSearch index type")
 		}
 		name, err := common.GetOptionalParam(spec, "name", "default")
 		if err != nil || name == "" || len(name) > 255 {
@@ -282,12 +282,12 @@ func (h *Handler) MsgCreateSearchIndexes(ctx context.Context, msg *wire.OpMsg) (
 		if err != nil {
 			return nil, err
 		}
-		if _, err := parseVectorIndex(definition); err != nil {
+		if err := validateSearchDefinition(kind, definition); err != nil {
 			return nil, err
 		}
 		id := uuid.NewString()
 		records = append(records, must.NotFail(types.NewDocument(
-			"_id", catalog.owner+"/"+name, "owner", catalog.owner, "id", id, "name", name, "definition", definition,
+			"_id", catalog.owner+"/"+name, "owner", catalog.owner, "id", id, "name", name, "type", kind, "definition", definition,
 		)))
 		created.Append(must.NotFail(types.NewDocument("id", id, "name", name)))
 	}
@@ -322,12 +322,12 @@ func (h *Handler) MsgCreateSearchIndexes(ctx context.Context, msg *wire.OpMsg) (
 	return documentOpMsg(must.NotFail(types.NewDocument("indexesCreated", created, "ok", float64(1))))
 }
 
-// MsgUpdateSearchIndex replaces a local vector index definition.
+// MsgUpdateSearchIndex replaces a local search index definition.
 func (h *Handler) MsgUpdateSearchIndex(ctx context.Context, msg *wire.OpMsg) (*wire.OpMsg, error) {
 	return h.modifySearchIndex(ctx, msg, false)
 }
 
-// MsgDropSearchIndex drops a local vector index.
+// MsgDropSearchIndex drops a local search index.
 func (h *Handler) MsgDropSearchIndex(ctx context.Context, msg *wire.OpMsg) (*wire.OpMsg, error) {
 	return h.modifySearchIndex(ctx, msg, true)
 }
@@ -369,15 +369,15 @@ func (h *Handler) modifySearchIndex(ctx context.Context, msg *wire.OpMsg, drop b
 			h.cleanupVectorIndex(ctx, catalog, oldSpec)
 		}
 	} else {
-		kind, err := common.GetOptionalParam(doc, "type", "vectorSearch")
-		if err != nil || kind != "vectorSearch" {
+		kind, err := common.GetOptionalParam(doc, "type", searchIndexType(record))
+		if err != nil || kind != searchIndexType(record) {
 			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "Cannot change the search index type")
 		}
 		definition, err := common.GetRequiredParam[*types.Document](doc, "definition")
 		if err != nil {
 			return nil, err
 		}
-		if _, err := parseVectorIndex(definition); err != nil {
+		if err := validateSearchDefinition(kind, definition); err != nil {
 			return nil, err
 		}
 		record = record.DeepCopy()
@@ -438,7 +438,7 @@ func listSearchIndexes(ctx context.Context, db backends.Database, name string, s
 	for _, record := range records {
 		results = append(results, must.NotFail(types.NewDocument(
 			"id", must.NotFail(record.Get("id")), "name", must.NotFail(record.Get("name")),
-			"type", "vectorSearch", "status", "READY", "queryable", true,
+			"type", searchIndexType(record), "status", "READY", "queryable", true,
 			"latestDefinition", must.NotFail(record.Get("definition")),
 		)))
 	}
@@ -494,6 +494,9 @@ func (index vectorIndexDefinition) nativeSpec(owner, id string) backends.VectorI
 }
 
 func (c searchIndexCatalog) nativeSpec(record *types.Document) (backends.VectorIndexSpec, bool, error) {
+	if searchIndexType(record) == "search" {
+		return backends.VectorIndexSpec{}, false, nil
+	}
 	def, err := common.GetRequiredParam[*types.Document](record, "definition")
 	if err != nil {
 		return backends.VectorIndexSpec{}, false, err
@@ -542,4 +545,45 @@ func (h *Handler) cleanupVectorIndex(ctx context.Context, catalog searchIndexCat
 	if err := catalog.native.DropVectorIndex(cleanup, spec); err != nil {
 		h.L.WarnContext(cleanup, "Failed to clean up the native vector index", "error", err)
 	}
+}
+
+// Records created before text index support contain only vector definitions.
+func searchIndexType(record *types.Document) string {
+	if v, _ := record.Get("type"); v == "search" {
+		return "search"
+	}
+	return "vectorSearch"
+}
+
+func validateSearchDefinition(kind string, def *types.Document) error {
+	if kind == "search" {
+		return stages.ValidateTextIndex(def)
+	}
+	_, err := parseVectorIndex(def)
+	return err
+}
+
+func textIndexDefinition(ctx context.Context, db backends.Database, name, index string) (*types.Document, error) {
+	catalog, err := openSearchIndexCatalog(ctx, db, name)
+	if err != nil {
+		var command *handlererrors.CommandError
+		if index == "default" && errors.As(err, &command) && (command.Code() == handlererrors.ErrNamespaceNotFound || command.Code() == handlererrors.ErrNotImplemented) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	records, err := catalog.read(ctx, searchIndexSelector{name: index})
+	if err != nil {
+		return nil, err
+	}
+	if len(records) == 0 {
+		if index == "default" {
+			return nil, nil
+		}
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "Unknown search index: "+index)
+	}
+	if searchIndexType(records[0]) != "search" {
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "Expected a text search index")
+	}
+	return common.GetRequiredParam[*types.Document](records[0], "definition")
 }

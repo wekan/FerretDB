@@ -118,34 +118,44 @@ func newVectorSearch(stage *types.Document) (aggregations.Stage, error) {
 	return &VectorSearch{index: index, pathName: pathName, path: path, query: query, limit: limit, filter: filter, candidates: candidates}, nil
 }
 
-// BindVectorSearchIndexes resolves named indexes for a pipeline, its facet branches, and its unions.
-func BindVectorSearchIndexes(list []aggregations.Stage, name string, bind func(string, *VectorSearch) error) error {
+// BindSearchIndexes resolves named indexes for a pipeline, its facet branches, and its unions.
+func BindSearchIndexes(list []aggregations.Stage, name string, bind func(string, *VectorSearch) error, resolve func(string, string) (*types.Document, error)) error {
 	for _, stage := range list {
 		switch stage := stage.(type) {
+		case *textSearch:
+			def, err := resolve(name, stage.index)
+			if err != nil {
+				return err
+			}
+			if def != nil {
+				if err := stage.bindTextIndex(def); err != nil {
+					return err
+				}
+			}
 		case *VectorSearch:
 			if err := bind(name, stage); err != nil {
 				return err
 			}
 		case *facet:
 			for _, field := range stage.fields {
-				if err := BindVectorSearchIndexes(field.stages, name, bind); err != nil {
+				if err := BindSearchIndexes(field.stages, name, bind, resolve); err != nil {
 					return err
 				}
 			}
 		case *scoreFusion:
 			for _, branch := range stage.branches {
-				if err := BindVectorSearchIndexes(branch.pipeline, name, bind); err != nil {
+				if err := BindSearchIndexes(branch.pipeline, name, bind, resolve); err != nil {
 					return err
 				}
 			}
 		case *rankFusion:
 			for _, branch := range stage.branches {
-				if err := BindVectorSearchIndexes(branch.pipeline, name, bind); err != nil {
+				if err := BindSearchIndexes(branch.pipeline, name, bind, resolve); err != nil {
 					return err
 				}
 			}
 		case *UnionWith:
-			if err := BindVectorSearchIndexes(stage.pipeline, stage.Coll(), bind); err != nil {
+			if err := BindSearchIndexes(stage.pipeline, stage.Coll(), bind, resolve); err != nil {
 				return err
 			}
 		}

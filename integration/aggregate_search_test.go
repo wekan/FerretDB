@@ -257,3 +257,70 @@ func TestAggregateLocalTextSearch(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateLocalTextSearchIndexes(t *testing.T) {
+	t.Parallel()
+	if setup.IsMongoDB(t) {
+		t.Skip("Local scan analyzers use the local search catalog")
+	}
+	ctx, coll := setup.Setup(t)
+	_, err := coll.InsertMany(ctx, []any{bson.M{"_id": 1, "title": "Red apple"}, bson.M{"_id": 2, "title": "APPLE"}, bson.M{"_id": 3, "title": "Apple-42"}})
+	require.NoError(t, err)
+	command := func(op string, fields ...bson.E) error {
+		return coll.Database().RunCommand(ctx, append(bson.D{{op, coll.Name()}}, fields...)).Err()
+	}
+	run := func(stages ...bson.M) []bson.M {
+		t.Helper()
+		cursor, err := coll.Aggregate(ctx, stages)
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cursor.All(ctx, &rows))
+		return rows
+	}
+	definition := func(analyzer string) bson.M { return bson.M{"mappings": bson.M{"dynamic": true}, "analyzer": analyzer} }
+	spec := bson.M{"name": "codes", "definition": definition("lucene.keyword")}
+	create := func() error { return command("createSearchIndexes", bson.E{Key: "indexes", Value: bson.A{spec}}) }
+	require.NoError(t, create())
+	require.Error(t, create())
+	listed := run(bson.M{"$listSearchIndexes": bson.M{"name": "codes"}})
+	require.Len(t, listed, 1)
+	require.Equal(t, "search", listed[0]["type"])
+	require.Equal(t, spec["definition"], listed[0]["latestDefinition"])
+	text := bson.M{"path": "title", "query": "apple"}
+	query := bson.M{"index": "codes", "text": text}
+	search := bson.M{"$search": query}
+	require.Empty(t, run(search))
+	text["query"] = "Red apple"
+	require.Len(t, run(search), 1)
+	text["query"] = "apple"
+	update := func(def bson.M) error {
+		return command("updateSearchIndex", bson.E{Key: "name", Value: "codes"}, bson.E{Key: "definition", Value: def})
+	}
+	require.Error(t, update(definition("unknown")))
+	require.Error(t, command("updateSearchIndex", bson.E{Key: "name", Value: "codes"}, bson.E{Key: "type", Value: "vectorSearch"}, bson.E{Key: "definition", Value: definition("lucene.simple")}))
+	require.Empty(t, run(search))
+	require.NoError(t, update(definition("lucene.whitespace")))
+	require.Equal(t, int32(1), run(search)[0]["_id"])
+	require.Equal(t, []bson.M{{"count": bson.M{"lowerBound": int64(1)}}}, run(bson.M{"$searchMeta": query}))
+	require.Len(t, run(bson.M{"$rankFusion": bson.M{"input": bson.M{"pipelines": bson.M{"titles": bson.A{search}}}}}), 1)
+	require.NoError(t, update(definition("lucene.simple")))
+	require.Len(t, run(search), 3)
+	text["query"] = "42"
+	require.Empty(t, run(search))
+	def := definition("lucene.standard")
+	def["searchAnalyzer"] = "lucene.keyword"
+	require.NoError(t, update(def))
+	require.Len(t, run(search), 1)
+	text["query"] = "APPLE"
+	require.Empty(t, run(search))
+	require.NoError(t, command("dropSearchIndex", bson.E{Key: "name", Value: "codes"}))
+	_, err = coll.Aggregate(ctx, bson.A{search})
+	require.Error(t, err)
+	delete(spec, "name")
+	spec["type"] = "search"
+	require.NoError(t, create())
+	delete(query, "index")
+	require.Len(t, run(search), 1)
+	require.NoError(t, command("dropSearchIndex", bson.E{Key: "name", Value: "default"}))
+	require.Len(t, run(search), 3)
+}
