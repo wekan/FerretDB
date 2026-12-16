@@ -528,8 +528,10 @@ Use valid combinations of these modes.
 
 FerretDB reads the input before writing. It buffers inputs on disk by
 default and uses up to 100 MiB of BSON input when disk use is disabled.
-Writes stop at the first error. Earlier successful writes remain in
-the destination. Binary collation is supported for execution.
+After a document-level write error, FerretDB attempts the remaining writes
+in that batch and returns the batch error before starting the next batch.
+Successful writes remain in the destination. Batch boundaries use an
+estimate of BSON write size. Binary collation is supported for execution.
 
 ## Explain a $merge target
 

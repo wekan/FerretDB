@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Complete the current `$merge` write batch after a document-level error.
+  Return the batch error before starting the next batch.
+
 - Execute terminal `$merge` pipelines into regular collections. Match by
   `_id` or eligible unique index fields, run matched update pipelines with
   source variables, and support the documented matched and unmatched modes.

@@ -15,6 +15,7 @@
 package integration
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -135,7 +136,7 @@ func TestAggregateMerge(t *testing.T) {
 		{"keep", "keepExisting", "insert", 10, 2, true, 0},
 		{"pipeline", bson.A{bson.D{{"$set", bson.D{{"value", bson.D{{"$add", bson.A{"$value", "$$new.value"}}}}}}}},
 			"insert", 13, 2, true, 0},
-		{"failMatch", "fail", "insert", 10, 0, true, 11000},
+		{"failMatch", "fail", "insert", 10, 2, true, 11000},
 		{"failMissing", "merge", "fail", 3, 1, true, 13113},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -240,4 +241,45 @@ func TestAggregateMergeSameCollection(t *testing.T) {
 	var record bson.M
 	require.NoError(t, source.FindOne(ctx, bson.D{{"_id", 1}}).Decode(&record))
 	require.EqualValues(t, 2, record["value"])
+}
+
+func TestAggregateMergeContinuesAfterMissingMatch(t *testing.T) {
+	t.Parallel()
+	ctx, source := setup.Setup(t)
+	target := source.Database().Collection("strict_merge")
+	_, err := source.InsertMany(ctx, []any{bson.D{{"_id", 1}}, bson.D{{"_id", 2}, {"value", 3}}})
+	require.NoError(t, err)
+	_, err = target.InsertOne(ctx, bson.D{{"_id", 2}, {"value", 1}})
+	require.NoError(t, err)
+
+	_, err = source.Aggregate(ctx, mongo.Pipeline{
+		{{"$sort", bson.D{{"_id", 1}}}},
+		{{"$merge", bson.D{{"into", target.Name()}, {"whenNotMatched", "fail"}}}},
+	})
+	var cmdErr mongo.CommandError
+	require.ErrorAs(t, err, &cmdErr)
+	require.EqualValues(t, 13113, cmdErr.Code)
+	require.ErrorIs(t, target.FindOne(ctx, bson.D{{"_id", 1}}).Err(), mongo.ErrNoDocuments)
+	require.NoError(t, target.FindOne(ctx, bson.D{{"_id", 2}, {"value", 3}}).Err())
+}
+
+func TestAggregateMergeStopsBeforeNextBatch(t *testing.T) {
+	t.Parallel()
+	ctx, source := setup.Setup(t)
+	target := source.Database().Collection("batch_target")
+	_, err := source.InsertMany(ctx, []any{bson.D{{"_id", 1}}, bson.D{{"_id", 2}}})
+	require.NoError(t, err)
+	_, err = target.InsertOne(ctx, bson.D{{"_id", 1}})
+	require.NoError(t, err)
+
+	// A batch cannot include two input documents of this size.
+	_, err = source.Aggregate(ctx, mongo.Pipeline{
+		{{"$sort", bson.D{{"_id", 1}}}},
+		{{"$set", bson.D{{"payload", strings.Repeat("x", 9*1024*1024)}}}},
+		{{"$merge", bson.D{{"into", target.Name()}, {"whenMatched", "fail"}}}},
+	})
+	var cmdErr mongo.CommandError
+	require.ErrorAs(t, err, &cmdErr)
+	require.EqualValues(t, 11000, cmdErr.Code)
+	require.ErrorIs(t, target.FindOne(ctx, bson.D{{"_id", 2}}).Err(), mongo.ErrNoDocuments)
 }

@@ -234,24 +234,83 @@ func (h *Handler) writeAggregateMerge(ctx context.Context, m *aggregateMerge, it
 	if err != nil {
 		return err
 	}
+	type write struct {
+		doc, filter *types.Document
+	}
+	var batch []write
+	var batchBytes int64
+	flush := func() error {
+		var firstError, missingMatch error
+		for _, op := range batch {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			err := h.mergeDocument(ctx, m, coll, indexChecks, op.doc, op.filter)
+			if err == nil {
+				continue
+			}
+			var commandErr *handlererrors.CommandError
+			if !errors.As(err, &commandErr) || ctx.Err() != nil {
+				return err
+			}
+			switch commandErr.Code() {
+			case handlererrors.ErrUnauthorized, handlererrors.ErrNamespaceNotFound, handlererrors.ErrMaxTimeMSExpired:
+				return err
+			case mergeNoMatchCode:
+				if missingMatch == nil {
+					missingMatch = err
+				}
+			default:
+				if firstError == nil {
+					firstError = err
+				}
+			}
+		}
+		if firstError != nil {
+			return firstError
+		}
+		return missingMatch
+	}
+	// Bound the batch by estimated wire size and by the server's write limit.
+	batchLimit := int64(h.MaxBsonObjectSizeBytes)
+	var pipelineBytes int64
+	if m.pipeline != nil {
+		pipelineBytes = bson.DocumentSize(must.NotFail(types.NewDocument("pipeline", m.pipeline)))
+	}
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		doc, err := next()
 		if errors.Is(err, io.EOF) {
-			return nil
+			return flush()
 		}
 		if err != nil {
 			return err
 		}
-		if err := h.mergeDocument(ctx, m, coll, indexChecks, doc); err != nil {
+		filter, err := m.filter(doc)
+		if err != nil {
 			return err
 		}
+		size := bson.DocumentSize(doc)
+		if m.matched != "fail" {
+			size += bson.DocumentSize(filter) + pipelineBytes
+		}
+		if len(batch) != 0 && (batchBytes+size > batchLimit || len(batch) >= int(maxWriteBatchSize)) {
+			if err := flush(); err != nil {
+				return err
+			}
+			clear(batch)
+			batch, batchBytes = batch[:0], 0
+		}
+		batch = append(batch, write{doc: doc, filter: filter})
+		batchBytes += size
 	}
 }
 
-func (h *Handler) mergeDocument(ctx context.Context, m *aggregateMerge, coll backends.Collection, checks common.IndexChecks, doc *types.Document) error {
+const mergeNoMatchCode = handlererrors.ErrorCode(13113)
+
+func (m *aggregateMerge) filter(doc *types.Document) (*types.Document, error) {
 	filter := types.MakeDocument(len(m.keys))
 	for _, key := range m.keys {
 		value, err := doc.GetByPath(key)
@@ -261,16 +320,20 @@ func (h *Handler) mergeDocument(ctx context.Context, m *aggregateMerge, coll bac
 		}
 		switch value.(type) {
 		case *types.Array:
-			return handlererrors.NewCommandErrorMsg(51185, "$merge 'on' field is an array: "+key.String())
+			return nil, handlererrors.NewCommandErrorMsg(51185, "$merge 'on' field is an array: "+key.String())
 		case nil, types.NullType, types.UndefinedType:
-			return handlererrors.NewCommandErrorMsg(51132, "$merge 'on' field is missing or null: "+key.String())
+			return nil, handlererrors.NewCommandErrorMsg(51132, "$merge 'on' field is missing or null: "+key.String())
 		}
 		if err != nil {
-			return handlererrors.NewCommandErrorMsg(51132, "$merge 'on' field is missing: "+key.String())
+			return nil, handlererrors.NewCommandErrorMsg(51132, "$merge 'on' field is missing: "+key.String())
 		}
 		filter.Set(key.String(), must.NotFail(types.NewDocument("$eq", value)))
 	}
 
+	return filter, nil
+}
+
+func (h *Handler) mergeDocument(ctx context.Context, m *aggregateMerge, coll backends.Collection, checks common.IndexChecks, doc, filter *types.Document) error {
 	if m.matched != "fail" {
 		params := &common.FindAndModifyParams{DB: m.db, Collection: m.collection, Query: filter}
 		var pipeline []aggregations.Stage
@@ -318,7 +381,7 @@ func (h *Handler) mergeDocument(ctx context.Context, m *aggregateMerge, coll bac
 			return nil
 		}
 		if m.notMatched == "fail" {
-			return handlererrors.NewCommandErrorMsg(13113, "$merge could not find a matching document in the target collection")
+			return handlererrors.NewCommandErrorMsg(mergeNoMatchCode, "$merge could not find a matching document in the target collection")
 		}
 	}
 

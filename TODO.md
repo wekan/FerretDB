@@ -278,9 +278,9 @@ newest push, and the platforms each test image publishes from its registry.
 - **Aggregation writes:** extend atomic `$out` replacement with
   destination options and indexes to additional backends, verify the
   shared SQL path on remote engines and the MySQL path on MariaDB, and
-  support time-series destinations. Extend `$merge` with MongoDB's unordered
-  write-batch error behavior and revalidate destination placement and indexes
-  against concurrent writers in other server processes. Verify dotted and
+  support time-series destinations. Match `$merge` write batch byte boundaries
+  and error ordering precisely, and revalidate destination placement and
+  indexes against concurrent writers in other server processes. Verify dotted and
   compound keys, collation, pipeline bindings, index write validation, and
   backend failure behavior. Implement destination authorization.
 - **Search fusion stages:** extend `$rankFusion` and `$scoreFusion` for
