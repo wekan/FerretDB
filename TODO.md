@@ -97,7 +97,7 @@ newest push, and the platforms each test image publishes from its registry.
   `$lookup` namespace forms and remaining nested stage restrictions. Verify
   `$geoNear` planner validation in specialized pipeline branches and additional
   index-selection cases involving non-simple query collation and remaining
-  string-sensitive partial filter implications.
+  partial filter implications, including mixed collations and type inference.
   Verify planner output and add storage-level scan counters for dry-run
   writes across backends. Verify collation defaults against later MongoDB
   releases.

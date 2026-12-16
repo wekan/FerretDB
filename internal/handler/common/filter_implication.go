@@ -107,6 +107,54 @@ func anyFilterBranch(value any, test func(*types.Document) bool) bool {
 	return false
 }
 
+// FilterUsesStringComparison conservatively reports whether a match filter's
+// operands may depend on collation. A $type alias names a type rather than a
+// string to compare. Literal embedded documents remain string-sensitive.
+func FilterUsesStringComparison(filter *types.Document) bool {
+	for _, field := range filter.Keys() {
+		value := must.NotFail(filter.Get(field))
+		switch field {
+		case "$and", "$or", "$nor":
+			if anyFilterBranch(value, FilterUsesStringComparison) {
+				return true
+			}
+		default:
+			if strings.HasPrefix(field, "$") {
+				if containsFilterString(value) {
+					return true
+				}
+				continue
+			}
+			if !eachFieldTerm(value, func(op string, operand any) bool {
+				return op == "$type" || !containsFilterString(operand)
+			}) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func containsFilterString(value any) bool {
+	switch value := value.(type) {
+	case string:
+		return true
+	case *types.Document:
+		for _, field := range value.Values() {
+			if containsFilterString(field) {
+				return true
+			}
+		}
+	case *types.Array:
+		for i := 0; i < value.Len(); i++ {
+			if containsFilterString(must.NotFail(value.Get(i))) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // fieldFilterImplies requires one query term to prove each index term.
 // Independently satisfied array predicates cannot be combined into an interval.
 func fieldFilterImplies(query, partial any) bool {

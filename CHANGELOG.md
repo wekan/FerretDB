@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Treat `$type` aliases as collation-independent in partial geospatial index
+  filters, including within logical clauses.
+
 - Allow `$geoNear` to use a collated partial index when the simple-collation
   query implies a partial filter with no string operands.
 

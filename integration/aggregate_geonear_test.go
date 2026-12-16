@@ -713,11 +713,18 @@ func TestAggregateGeoNearPartialIndexCollation(t *testing.T) {
 	_, err := collection.InsertOne(ctx, bson.D{{"location", point}, {"active", true}, {"label", "A"}})
 	require.NoError(t, err)
 	collation := &options.Collation{Locale: "en", Strength: 2}
+	stringType := bson.D{{"label", bson.D{{"$type", "string"}}}}
+	nestedType := bson.D{{"$and", bson.A{bson.D{{"active", true}}, stringType}}}
+	typeWithStringEquality := bson.D{{"$and", bson.A{stringType, bson.D{{"label", "A"}}}}}
 	_, err = collection.Indexes().CreateMany(ctx, []mongo.IndexModel{
 		{Keys: bson.D{{"location", "2dsphere"}, {"active", 1}}, Options: options.Index().SetName("active_geo").SetCollation(collation).
 			SetPartialFilterExpression(bson.D{{"active", true}})},
 		{Keys: bson.D{{"location", "2dsphere"}, {"label", 1}}, Options: options.Index().SetName("label_geo").SetCollation(collation).
 			SetPartialFilterExpression(bson.D{{"label", "A"}})},
+		{Keys: bson.D{{"location", "2dsphere"}, {"active", 1}, {"label", 1}}, Options: options.Index().SetName("label_type_geo").SetCollation(collation).
+			SetPartialFilterExpression(nestedType)},
+		{Keys: bson.D{{"location", "2dsphere"}, {"label", 1}, {"active", 1}}, Options: options.Index().SetName("label_type_and_equality_geo").SetCollation(collation).
+			SetPartialFilterExpression(typeWithStringEquality)},
 	})
 	require.NoError(t, err)
 	for _, tc := range []struct {
@@ -727,6 +734,8 @@ func TestAggregateGeoNearPartialIndexCollation(t *testing.T) {
 	}{
 		{"CollationIndependentFilter", "active_geo", bson.D{{"active", true}}, 0},
 		{"StringFilter", "label_geo", bson.D{{"label", "A"}}, 291},
+		{"StringTypeFilter", "label_type_geo", nestedType, 0},
+		{"StringTypeAndEqualityFilter", "label_type_and_equality_geo", typeWithStringEquality, 291},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			spec := bson.D{{"near", point}, {"distanceField", "distance"}, {"key", "location"}, {"query", tc.query}}
