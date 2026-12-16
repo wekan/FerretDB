@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Support nested `compound` and `equals` in local `$search` and `$searchMeta`.
+  Apply filters before counting and ranking. Combine `must` and `should`
+  scores and support `mustNot` exclusions and `minimumShouldMatch`.
+
 - Add scan-based `$search.text` and `$searchMeta` with any/all term matching,
   count metadata through `$$SEARCH_META`, and `$meta: "searchScore"`.
   Support text branches in `$rankFusion` and `$scoreFusion` and spill matching

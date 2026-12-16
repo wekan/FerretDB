@@ -20,6 +20,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
@@ -33,11 +34,10 @@ import (
 // textSearch scans string fields using a single local analyzer. Match data
 // belongs to each execution, including repeated invocations in a lookup.
 type textSearch struct {
-	paths         [][]string
-	terms         map[string]bool
-	all, metaOnly bool
-	count         string
-	disk          fusionDiskPolicy
+	match    searchPredicate
+	metaOnly bool
+	count    string
+	disk     fusionDiskPolicy
 }
 
 func searchError(message string) error {
@@ -70,11 +70,11 @@ func newSearch(stage *types.Document) (aggregations.Stage, error) {
 	if !ok {
 		return nil, searchError(stage.Command() + " requires an object")
 	}
-	s := &textSearch{terms: map[string]bool{}, metaOnly: stage.Has("$searchMeta"), disk: defaultFusionDiskPolicy(), count: "lowerBound"}
+	s := &textSearch{metaOnly: stage.Has("$searchMeta"), disk: defaultFusionDiskPolicy(), count: "lowerBound"}
 	for _, k := range spec.Keys() {
 		v, _ := spec.Get(k)
 		switch k {
-		case "text":
+		case "text", "compound", "equals":
 		case "index":
 			if v != "default" {
 				return nil, searchError("Local text search supports only the default index")
@@ -107,7 +107,47 @@ func newSearch(stage *types.Document) (aggregations.Stage, error) {
 			return nil, searchError("Unsupported search option: " + k)
 		}
 	}
-	raw, _ = spec.Get("text")
+	var err error
+	for _, key := range spec.Keys() {
+		switch key {
+		case "index", "count":
+			continue
+		}
+		if s.match != nil {
+			return nil, searchError("Expected one search operator")
+		}
+		v, _ := spec.Get(key)
+		s.match, err = parseSearchPredicate(key, v)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if s.match == nil {
+		return nil, searchError("Missing search operator")
+	}
+	return s, nil
+}
+
+type textClause struct {
+	paths [][]string
+	terms map[string]bool
+	all   bool
+}
+
+// Predicates share a per-execution scratch map. Each text clause clears it before use.
+type searchPredicate func(*types.Document, map[string]int) (float64, bool)
+
+func parseSearchPredicate(name string, raw any) (searchPredicate, error) {
+	switch name {
+	case "compound":
+		return parseCompound(raw)
+	case "equals":
+		return parseSearchEquals(raw)
+	case "text":
+	default:
+		return nil, searchError("Unsupported search operator: " + name)
+	}
+	s := &textClause{terms: map[string]bool{}}
 	text, ok := raw.(*types.Document)
 	if !ok {
 		return nil, searchError("Local search requires a text operator")
@@ -151,14 +191,14 @@ func newSearch(stage *types.Document) (aggregations.Stage, error) {
 	if err != nil {
 		return nil, err
 	}
-	return s, nil
+	return s.matchText, nil
 }
 
 func searchSeparator(r rune) bool {
 	return !unicode.IsLetter(r) && !unicode.IsNumber(r) && !unicode.IsMark(r)
 }
 
-func (s *textSearch) scan(v any, path []string, freq map[string]int) int {
+func (s *textClause) scan(v any, path []string, freq map[string]int) int {
 	switch v := v.(type) {
 	case *types.Array:
 		n := 0
@@ -188,6 +228,29 @@ func (s *textSearch) scan(v any, path []string, freq map[string]int) int {
 	return 0
 }
 
+func (s *textClause) matchText(doc *types.Document, freq map[string]int) (float64, bool) {
+	clear(freq)
+	length := 0
+	for _, path := range s.paths {
+		length += s.scan(doc, path, freq)
+	}
+	if len(freq) == 0 || s.all && len(freq) != len(s.terms) {
+		return 0, false
+	}
+	// Normalize term frequency by field length. Repeated matches have
+	// diminishing weight. Sum in sorted order to keep ties deterministic.
+	keys := make([]string, 0, len(freq))
+	for k := range freq {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	var score float64
+	for _, k := range keys {
+		score += math.Sqrt(float64(freq[k]))
+	}
+	return score / math.Sqrt(float64(length)), true
+}
+
 func (s *textSearch) Process(ctx context.Context, input types.DocumentsIterator, closer *iterator.MultiCloser) (types.DocumentsIterator, error) {
 	return s.ProcessWithStats(ctx, input, closer, nil)
 }
@@ -213,34 +276,19 @@ func (s *textSearch) ProcessWithStats(ctx context.Context, input types.Documents
 		if err != nil {
 			return nil, err
 		}
-		clear(freq)
-		length := 0
-		for _, path := range s.paths {
-			length += s.scan(doc, path, freq)
-		}
-		if len(freq) == 0 || s.all && len(freq) != len(s.terms) {
+		score, ok := s.match(doc, freq)
+		if !ok {
 			continue
 		}
 		matches++
 		if s.metaOnly {
 			continue
 		}
-		// Normalize term frequency by field length. Repeated matches have
-		// diminishing weight. Sum in sorted order to keep ties deterministic.
-		keys := make([]string, 0, len(freq))
-		for k := range freq {
-			keys = append(keys, k)
-		}
-		slices.Sort(keys)
-		var score float64
-		for _, k := range keys {
-			score += math.Sqrt(float64(freq[k]))
-		}
 		index, err := payloads.add(ctx, doc)
 		if err != nil {
 			return nil, err
 		}
-		hits = append(hits, hit{index, score / math.Sqrt(float64(length))})
+		hits = append(hits, hit{index, score})
 	}
 	meta := must.NotFail(types.NewDocument("count", must.NotFail(types.NewDocument(s.count, matches))))
 	if s.metaOnly {
@@ -274,4 +322,124 @@ func (s *textSearch) ProcessWithStats(ctx context.Context, input types.Documents
 	})
 	closer.Add(result)
 	return result, nil
+}
+
+func parseSearchEquals(raw any) (searchPredicate, error) {
+	spec, ok := raw.(*types.Document)
+	if !ok || spec.Len() != 2 {
+		return nil, searchError("equals requires path and value")
+	}
+	field, _ := spec.Get("path")
+	name, _ := field.(string)
+	path, err := types.NewPathFromString(name)
+	if err != nil || name == "" || strings.HasPrefix(name, "$") {
+		return nil, searchError("Invalid equals path")
+	}
+	value, _ := spec.Get("value")
+	switch value.(type) {
+	case string, bool, int32, int64, float64, time.Time, types.ObjectID, types.NullType:
+	default:
+		return nil, searchError("Unsupported equals value")
+	}
+	return func(doc *types.Document, _ map[string]int) (float64, bool) {
+		if searchEquals(doc, path.Slice(), value) {
+			return 1, true
+		}
+		return 0, false
+	}, nil
+}
+
+func searchEquals(v any, path []string, value any) bool {
+	if a, ok := v.(*types.Array); ok {
+		for i := range a.Len() {
+			if searchEquals(must.NotFail(a.Get(i)), path, value) {
+				return true
+			}
+		}
+		return false
+	}
+	if len(path) == 0 {
+		return v != nil && types.CompareForAggregation(v, value) == types.Equal
+	}
+	d, ok := v.(*types.Document)
+	if !ok {
+		return false
+	}
+	child, _ := d.Get(path[0])
+	return searchEquals(child, path[1:], value)
+}
+
+func parseCompound(raw any) (searchPredicate, error) {
+	spec, ok := raw.(*types.Document)
+	if !ok {
+		return nil, searchError("compound requires an object")
+	}
+	groups := map[string][]searchPredicate{}
+	minimum := 0
+	for _, key := range spec.Keys() {
+		raw, _ := spec.Get(key)
+		switch key {
+		case "minimumShouldMatch":
+			n, err := handlerparams.GetWholeNumberParam(raw)
+			if err != nil || n < 0 || n > math.MaxInt32 {
+				return nil, searchError("Invalid minimumShouldMatch")
+			}
+			minimum = int(n)
+			continue
+		case "must", "should", "mustNot", "filter":
+		default:
+			return nil, searchError("Unsupported compound option: " + key)
+		}
+		a, ok := raw.(*types.Array)
+		if !ok || a.Len() == 0 {
+			return nil, searchError("Compound clauses require nonempty arrays")
+		}
+		for i := range a.Len() {
+			sub, ok := must.NotFail(a.Get(i)).(*types.Document)
+			if !ok || sub.Len() != 1 {
+				return nil, searchError("Expected one operator per compound clause")
+			}
+			name := sub.Keys()[0]
+			arg, _ := sub.Get(name)
+			pred, err := parseSearchPredicate(name, arg)
+			if err != nil {
+				return nil, err
+			}
+			groups[key] = append(groups[key], pred)
+		}
+	}
+	if len(groups) == 0 || minimum > len(groups["should"]) {
+		return nil, searchError("Invalid compound clauses or minimumShouldMatch")
+	}
+	if minimum == 0 && len(groups["should"]) > 0 && len(groups["must"])+len(groups["filter"]) == 0 {
+		minimum = 1
+	}
+	return func(doc *types.Document, freq map[string]int) (float64, bool) {
+		for _, test := range groups["filter"] {
+			if _, ok := test(doc, freq); !ok {
+				return 0, false
+			}
+		}
+		for _, test := range groups["mustNot"] {
+			if _, ok := test(doc, freq); ok {
+				return 0, false
+			}
+		}
+		var total float64
+		for _, test := range groups["must"] {
+			score, ok := test(doc, freq)
+			if !ok {
+				return 0, false
+			}
+			total += score
+		}
+		hits := 0
+		for _, test := range groups["should"] {
+			if score, ok := test(doc, freq); ok {
+				total += score
+				hits++
+			}
+		}
+		return total, hits >= minimum
+	}, nil
 }

@@ -30,10 +30,42 @@ occur in different fields. The second returns one count document even when
 there are no matches. The default count key is `lowerBound`. The scan computes
 an exact count even above an optional positive lower-bound threshold.
 
-**Counts include every match before later filters or limits.** For shared
-collections, apply the tenant filter immediately after search, before limiting
-or combining results. Compute tenant counts with `$count` after that filter.
-Keep collection-wide search metadata out of tenant responses.
+## Tenant-scoped queries
+
+A later `$match` cannot change search counts. Put the tenant restriction
+inside `compound.filter` so it applies before counting, ranking and limiting.
+Supply the tenant ID from authenticated server state and use the same
+restriction in every fusion branch.
+
+```javascript
+function searchArticles(tenantId, query) {
+  if (typeof tenantId !== "string" || !tenantId) throw new Error("Missing tenant");
+  const compound = {
+    filter: [{ equals: { path: "tenantId", value: tenantId } }],
+    must: [{ text: { path: "title", query } }]
+  };
+  return db.articles.aggregate([
+    { $search: { compound, count: { type: "total" } } },
+    { $limit: 5 },
+    { $project: { title: 1, total: "$$SEARCH_META.count.total" } }
+  ]);
+}
+```
+
+Use the same compound query in `$searchMeta` for counts alone.
+Each clause accepts a nonempty array of `text`, `equals` or nested `compound`
+queries. All `filter` and `must` conditions must match. Any `mustNot` match
+excludes a document. Set `minimumShouldMatch` to require a number of `should`
+matches. With only `should`, at least one match is required. With a `must`
+or `filter` clause, `should` matches are optional by default.
+
+Only matching `must` and `should` scores are added. An `equals` match scores
+one and checks a single dotted path for a string, number, boolean, date,
+ObjectId or explicit null. Strings are case sensitive. Any matching array
+element qualifies, so store a single tenant ID per document for exclusive
+ownership. Missing fields never match.
+
+## Text matching and ranking
 
 Both `path` and `query` accept a string or an array of strings. Dotted paths
 traverse arrays. The analyzer lowercases runs of Unicode letters, numbers

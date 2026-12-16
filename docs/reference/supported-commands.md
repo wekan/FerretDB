@@ -531,8 +531,8 @@ Related [issue](https://github.com/FerretDB/FerretDB/issues/1917).
 | `$replaceRoot`       | ✅     | Supported |
 | `$replaceWith`       | ✅     | Supported |
 | `$sample`            | ✅     | Samples without replacement using a reservoir. Size follows MongoDB 8.0 numeric conversion rules. |
-| `$search`            | ⚠️     | [Local text scan with any/all matching](../text-search.md) |
-| `$searchMeta`        | ⚠️     | [Local text match counts](../text-search.md) |
+| `$search`            | ⚠️     | [Local text, equals and compound queries](../text-search.md) |
+| `$searchMeta`        | ⚠️     | [Local text, equals and compound match counts](../text-search.md) |
 | `$score`              | ✅     | Sets score metadata from a numeric expression, with optional sigmoid or min-max normalization, weighting, and score details. |
 | `$scoreFusion`        | ✅     | Combines named scored pipelines from one collection with normalization, weights or a custom expression, and optional score details. |
 | `$set`               | ✅     | Alias of `$addFields` with the same output path validation. |

@@ -32,8 +32,8 @@ func TestAggregateLocalTextSearch(t *testing.T) {
 	}
 	ctx, coll := setup.Setup(t)
 	_, err := coll.InsertMany(ctx, []any{
-		bson.M{"_id": 1, "title": "Red apple", "tags": bson.A{bson.M{"name": "fruit"}}},
-		bson.M{"_id": 2, "title": "APPLE", "tags": bson.A{bson.M{"name": true}}},
+		bson.M{"_id": 1, "tenant": "A", "title": "Red apple", "tags": bson.A{bson.M{"name": "fruit"}}},
+		bson.M{"_id": 2, "tenant": "B", "title": "APPLE", "tags": bson.A{bson.M{"name": true}}},
 		bson.M{"_id": 3, "title": "pineapple", "tags": bson.A{bson.M{"name": bson.A{"Red", "berry"}}}},
 		bson.M{"_id": 4, "title": "unrelated"},
 	})
@@ -82,7 +82,7 @@ func TestAggregateLocalTextSearch(t *testing.T) {
 		_, err := coll.Aggregate(ctx, bson.A{bson.M{"$project": bson.M{"meta": "$$SEARCH_META"}}})
 		require.Error(t, err)
 		rows := run(t, bson.M{"$match": bson.M{"_id": 2}})
-		require.Equal(t, []bson.M{{"_id": int32(2), "title": "APPLE", "tags": bson.A{bson.M{"name": true}}}}, rows)
+		require.Equal(t, []bson.M{{"_id": int32(2), "tenant": "B", "title": "APPLE", "tags": bson.A{bson.M{"name": true}}}}, rows)
 	})
 	t.Run("Sort", func(t *testing.T) {
 		rows := run(t, search, bson.M{"$sort": bson.M{"_id": 1}}, bson.M{"$sort": bson.M{"value": score}})
@@ -101,13 +101,41 @@ func TestAggregateLocalTextSearch(t *testing.T) {
 			require.Greater(t, rows[0]["value"].(float64), rows[1]["value"].(float64))
 		})
 	}
+	t.Run("Compound", func(t *testing.T) {
+		apple := bson.M{"text": text("apple")}
+		red := bson.M{"text": text("red")}
+		tenant := bson.M{"equals": bson.M{"path": "tenant", "value": "A"}}
+		spec := bson.M{"compound": bson.M{"filter": bson.A{tenant}, "must": bson.A{apple}}, "count": bson.M{"type": "total"}}
+		project := bson.M{"$project": bson.M{"value": score, "count": "$$SEARCH_META.count.total"}}
+		rows := run(t, bson.M{"$search": spec}, project)
+		require.Len(t, rows, 1)
+		require.Equal(t, int32(1), rows[0]["_id"])
+		require.Equal(t, int64(1), rows[0]["count"])
+		require.Equal(t, run(t, search, project)[1]["value"], rows[0]["value"])
+		require.Equal(t, []bson.M{{"count": bson.M{"total": int64(1)}}}, run(t, bson.M{"$searchMeta": spec}))
+		spec["compound"] = bson.M{"filter": bson.A{bson.M{"equals": bson.M{"path": "tags.name", "value": "berry"}}}}
+		require.Equal(t, []bson.M{{"_id": int32(3), "value": float64(0), "count": int64(1)}}, run(t, bson.M{"$search": spec}, project))
+		either := bson.M{"should": bson.A{red, apple}}
+		spec["compound"] = either
+		rows = run(t, bson.M{"$search": spec}, project)
+		require.Len(t, rows, 3)
+		require.Equal(t, int32(1), rows[0]["_id"])
+		either["minimumShouldMatch"] = 2
+		require.Len(t, run(t, bson.M{"$search": spec}), 1)
+		spec["compound"] = bson.M{"mustNot": bson.A{tenant}, "must": bson.A{bson.M{"compound": either}}}
+		require.Empty(t, run(t, bson.M{"$search": spec}))
+	})
 	for name, pipeline := range map[string]bson.A{
-		"Position":    {bson.M{"$limit": 1}, search},
-		"Index":       {bson.M{"$search": bson.M{"text": text("apple"), "index": "unknown"}}},
-		"MissingPath": {bson.M{"$search": bson.M{"text": bson.M{"query": "a"}}}},
-		"Criteria":    {bson.M{"$search": bson.M{"text": bson.M{"path": "title", "query": "a", "matchCriteria": "some"}}}},
-		"Count":       {bson.M{"$searchMeta": bson.M{"text": text("apple"), "count": bson.M{"threshold": -1}}}},
-		"Unsupported": {bson.M{"$search": bson.M{"text": bson.M{"path": "title", "query": "a", "fuzzy": bson.M{}}}}},
+		"Mixed":          {bson.M{"$search": bson.M{"text": text("apple"), "compound": bson.M{"must": bson.A{search}}}}},
+		"EmptyClause":    {bson.M{"$search": bson.M{"compound": bson.M{"filter": bson.A{}}}}},
+		"InvalidMinimum": {bson.M{"$search": bson.M{"compound": bson.M{"should": bson.A{bson.M{"text": text("a")}}, "minimumShouldMatch": 2}}}},
+		"MissingValue":   {bson.M{"$searchMeta": bson.M{"equals": bson.M{"path": "tenant"}}}},
+		"Position":       {bson.M{"$limit": 1}, search},
+		"Index":          {bson.M{"$search": bson.M{"text": text("apple"), "index": "unknown"}}},
+		"MissingPath":    {bson.M{"$search": bson.M{"text": bson.M{"query": "a"}}}},
+		"Criteria":       {bson.M{"$search": bson.M{"text": bson.M{"path": "title", "query": "a", "matchCriteria": "some"}}}},
+		"Count":          {bson.M{"$searchMeta": bson.M{"text": text("apple"), "count": bson.M{"threshold": -1}}}},
+		"Unsupported":    {bson.M{"$search": bson.M{"text": bson.M{"path": "title", "query": "a", "fuzzy": bson.M{}}}}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := coll.Aggregate(ctx, pipeline)
