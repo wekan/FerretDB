@@ -1,1 +1,1 @@
-FROM citusdata/citus:14.2
+FROM citusdata/citus:15.0
