@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Resolve the implicit `$geoNear.key` before applying partial-index eligibility,
+  matching MongoDB errors for ambiguous fields and ineligible partial indexes.
+
 - Read geospatial index metadata when correlated foreign pipelines execute
   `$geoNear`, including `$unionWith` branches opened by a later cursor batch.
 

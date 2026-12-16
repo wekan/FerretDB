@@ -640,3 +640,68 @@ func TestAggregateGeoNearInCorrelatedUnionUsesIndexAtOpen(t *testing.T) {
 	require.False(t, cursor.Next(ctx))
 	require.NoError(t, cursor.Err())
 }
+
+func TestAggregateGeoNearPartialIndexHint(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	point := bson.D{{"type", "Point"}, {"coordinates", bson.A{0, 0}}}
+	_, err := collection.InsertOne(ctx, bson.D{{"location", point}, {"active", true}})
+	require.NoError(t, err)
+	_, err = collection.Indexes().CreateOne(ctx, mongo.IndexModel{
+		Keys: bson.D{{"location", "2dsphere"}}, Options: options.Index().SetName("partial_geo").SetPartialFilterExpression(bson.D{{"active", true}}),
+	})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name, key, hint string
+		query           bson.D
+		match           bool
+		code            int32
+	}{
+		{"ExplicitKeyAndImpliedFilter", "location", "partial_geo", bson.D{{"active", true}}, false, 0},
+		{"ExplicitKeyWithoutFilter", "location", "partial_geo", nil, false, 291},
+		{"ImplicitKeyWithoutFilter", "", "", nil, false, 291},
+		{"HintWithoutFilter", "", "partial_geo", nil, false, 291},
+		{"FollowingMatch", "location", "partial_geo", nil, true, 291},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := bson.D{{"near", point}, {"distanceField", "distance"}}
+			if tc.key != "" {
+				spec = append(spec, bson.E{Key: "key", Value: tc.key})
+			}
+			if tc.query != nil {
+				spec = append(spec, bson.E{Key: "query", Value: tc.query})
+			}
+			pipeline := bson.A{bson.D{{"$geoNear", spec}}}
+			if tc.match {
+				pipeline = append(pipeline, bson.D{{"$match", bson.D{{"active", true}}}})
+			}
+			command := bson.D{{"aggregate", collection.Name()}, {"pipeline", pipeline}, {"cursor", bson.D{}}}
+			if tc.hint != "" {
+				command = append(command, bson.E{Key: "hint", Value: tc.hint})
+			}
+			for _, mode := range []string{"aggregate", "queryPlanner", "executionStats", "allPlansExecution"} {
+				request := command
+				if mode != "aggregate" {
+					request = bson.D{{"explain", command}, {"verbosity", mode}}
+				}
+				err := collection.Database().RunCommand(ctx, request).Err()
+				if tc.code == 0 {
+					require.NoError(t, err, "%s", mode)
+					continue
+				}
+				var cmdErr mongo.CommandError
+				require.ErrorAs(t, err, &cmdErr, "%s", mode)
+				require.Equal(t, tc.code, cmdErr.Code, "%s", mode)
+			}
+		})
+	}
+	t.Run("PartialIndexStillMakesImplicitKeyAmbiguous", func(t *testing.T) {
+		_, err := collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"otherLocation", "2dsphere"}}})
+		require.NoError(t, err)
+		pipeline := bson.A{bson.D{{"$geoNear", bson.D{{"near", point}, {"distanceField", "distance"}}}}}
+		_, err = collection.Aggregate(ctx, pipeline)
+		var cmdErr mongo.CommandError
+		require.ErrorAs(t, err, &cmdErr)
+		require.EqualValues(t, 27, cmdErr.Code)
+	})
+}

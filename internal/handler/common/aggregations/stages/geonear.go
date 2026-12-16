@@ -336,18 +336,19 @@ func (p *foreignPipeline) setGeoNearIndexReader(list func(context.Context, strin
 }
 
 func (g *geoNear) selectIndex(indexes []backends.IndexInfo) error {
+	if g.key == "" {
+		// MongoDB resolves the geospatial field before considering the query
+		// filter or applying the hint.
+		if err := g.selectGeoIndex(indexes); err != nil {
+			return err
+		}
+		g.key = g.location.String()
+	}
 	if g.hint == nil {
 		if err := g.selectGeoIndex(indexes); err != nil {
 			return err
 		}
 		return g.validateGeoIndex()
-	}
-	if g.key == "" {
-		// MongoDB resolves the geospatial field before applying the hint.
-		if err := g.selectGeoIndex(indexes); err != nil {
-			return err
-		}
-		g.key = g.location.String()
 	}
 	var hinted []backends.IndexInfo
 	for _, index := range indexes {
@@ -379,13 +380,18 @@ func (g *geoNear) selectGeoIndex(indexes []backends.IndexInfo) error {
 	g.planar = false
 	var planar, sphere []string
 	for _, index := range indexes {
-		if index.Hidden || !common.FilterImplies(g.filter, index.PartialFilterExpression) {
+		if index.Hidden {
 			continue
 		}
-		if index.PartialFilterExpression != nil && index.Collation != nil {
-			locale, _ := index.Collation.Get("locale")
-			if locale != "simple" {
+		if g.key != "" && index.PartialFilterExpression != nil {
+			if !common.FilterImplies(g.filter, index.PartialFilterExpression) {
 				continue
+			}
+			if index.Collation != nil {
+				locale, _ := index.Collation.Get("locale")
+				if locale != "simple" {
+					continue
+				}
 			}
 		}
 		for _, key := range index.Key {
