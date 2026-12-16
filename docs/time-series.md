@@ -170,6 +170,11 @@ shape. With `$within` it can appear on either side, and the last shape
 applies if several valid shapes are supplied. Invalid regions are rejected
 when creating the index.
 
+`$geoIntersects` accepts a legacy longitude-latitude pair as `$geometry`,
+in either array or document form. A legacy query pair requires exactly two
+numeric coordinates. The deprecated `$uniqueDocs` option is ignored
+before or after the geometry.
+
 Use `$geoIntersects` with `$geometry` to expire a series whose metadata
 geometry overlaps the query geometry. For example, a stored LineString
 can cross a queried polygon even when both endpoints are outside it. A

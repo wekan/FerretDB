@@ -34,16 +34,29 @@ func ValidateGeoIntersects(value any) error {
 }
 
 func parseGeoIntersects(value any) (*geoIntersectionShape, error) {
-	if expr, ok := value.(*types.Document); ok && expr.Len() == 1 {
-		if value, err := expr.Get("$geometry"); err == nil {
-			query := new(geoIntersectionShape)
-			if doc, ok := value.(*types.Document); ok && query.addGeoJSON(doc, true) {
-				return query, nil
+	if expr, ok := value.(*types.Document); ok {
+		var geometry any
+		for _, key := range expr.Keys() {
+			switch key {
+			case "$uniqueDocs":
+				continue
+			case "$geometry":
+				geometry, _ = expr.Get(key)
+			default:
+				return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue,
+					"unknown geo specifier: "+key)
 			}
+		}
+		query := new(geoIntersectionShape)
+		if query.addPoint(geometry, false) {
+			return query, nil
+		}
+		if doc, ok := geometry.(*types.Document); ok && query.addGeoJSON(doc, true) {
+			return query, nil
 		}
 	}
 	return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue,
-		"$geoIntersects requires a valid GeoJSON $geometry")
+		"$geoIntersects requires a valid $geometry")
 }
 
 // addGeoJSON flattens multipart geometries. Callers discard the shape when
@@ -68,9 +81,9 @@ func (shape *geoIntersectionShape) addGeoJSON(doc *types.Document, query bool) b
 	coords, _ := doc.Get("coordinates")
 	switch kind {
 	case "Point":
-		return shape.addPoint(coords)
+		return shape.addPoint(coords, true)
 	case "MultiPoint":
-		return allGeoIntersectionMembers(coords, func(value any) bool { return shape.addPoint(value) })
+		return allGeoIntersectionMembers(coords, func(value any) bool { return shape.addPoint(value, true) })
 	case "LineString":
 		return shape.addLine(coords)
 	case "MultiLineString":
@@ -98,8 +111,8 @@ func allGeoIntersectionMembers(value any, add func(any) bool) bool {
 	return true
 }
 
-func (shape *geoIntersectionShape) addPoint(value any) bool {
-	lon, lat, ok := geoPosition(value, true)
+func (shape *geoIntersectionShape) addPoint(value any, allowExtra bool) bool {
+	lon, lat, ok := geoPosition(value, allowExtra)
 	if !ok || !validSphericalCoordinates(lon, lat) {
 		return false
 	}
@@ -153,7 +166,7 @@ func (query *geoIntersectionShape) matchesGeometry(value any) bool {
 	if doc, ok := value.(*types.Document); ok && doc.Has("type") {
 		return stored.addGeoJSON(doc, false) && query.intersects(&stored)
 	}
-	return stored.addPoint(value) && query.intersects(&stored)
+	return stored.addPoint(value, true) && query.intersects(&stored)
 }
 
 func (shape *geoIntersectionShape) intersects(other *geoIntersectionShape) bool {

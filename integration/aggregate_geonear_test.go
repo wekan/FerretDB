@@ -2215,3 +2215,50 @@ func TestGeoWithinLegacyOptions(t *testing.T) {
 		})
 	}
 }
+
+func TestGeoIntersectsLegacyOptions(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	point := bson.D{{"type", "Point"}, {"coordinates", bson.A{1, 0}}}
+	_, err := collection.InsertOne(ctx, bson.D{{"_id", "matching"}, {"point", point}})
+	require.NoError(t, err)
+	geometry := bson.E{Key: "$geometry", Value: point}
+	for _, test := range []struct {
+		name  string
+		shape bson.D
+		valid bool
+	}{
+		{"first", bson.D{{"$uniqueDocs", true}, geometry}, true},
+		{"last", bson.D{geometry, {"$uniqueDocs", false}}, true},
+		{"alone", bson.D{{"$uniqueDocs", true}}, false},
+		{"unknown", bson.D{{"$unused", false}, geometry}, false},
+		{"legacyShape", bson.D{{"$center", bson.A{bson.A{1, 0}, 1}}}, false},
+		{"legacyPoint", bson.D{{"$geometry", bson.A{1, 0}}}, true},
+		{"legacyPointObject", bson.D{{"$geometry", bson.D{{"x", 1}, {"y", 0}}}}, true},
+		{"legacyPointExtra", bson.D{{"$geometry", bson.A{1, 0, 7}}}, false},
+		{"legacyPointOutside", bson.D{{"$geometry", bson.A{181, 0}}}, false},
+		{"nestedGeometryCollection", bson.D{{"$geometry", bson.D{{"type", "GeometryCollection"}, {"geometries", bson.A{
+			bson.D{{"type", "GeometryCollection"}, {"geometries", bson.A{point}}},
+		}}}}}, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			filter := bson.D{{"point", bson.D{{"$geoIntersects", test.shape}}}}
+			check := func(cursor *mongo.Cursor, err error) {
+				t.Helper()
+				if !test.valid {
+					var commandErr mongo.CommandError
+					require.ErrorAs(t, err, &commandErr)
+					require.EqualValues(t, 2, commandErr.Code)
+					return
+				}
+				require.NoError(t, err)
+				var rows []bson.M
+				require.NoError(t, cursor.All(ctx, &rows))
+				require.Len(t, rows, 1)
+				require.Equal(t, "matching", rows[0]["_id"])
+			}
+			check(collection.Find(ctx, filter))
+			check(collection.Aggregate(ctx, bson.A{bson.D{{"$match", filter}}}))
+		})
+	}
+}

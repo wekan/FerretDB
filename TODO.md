@@ -112,6 +112,8 @@ newest push, and the platforms each test image publishes from its registry.
   and written locations for `2d` and `2dsphere` indexes, including the
   `2dsphere` key extraction error code.
   Extend partial-filter implication and verify index-key edge cases.
+  Verify legacy `$geoIntersects` with `$centerSphere`. MongoDB 8.0
+  accepts the syntax but did not match a point inside the test cap.
   Match candidate selection for spherical `$geoNear` on legacy `2d` indexes.
   MongoDB 8.0 can omit points across the antimeridian or near the poles
   even when their spherical distance is within the requested radius.

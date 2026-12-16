@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Accept legacy longitude-latitude pairs as `$geoIntersects.$geometry`
+  and ignore `$uniqueDocs` before or after the geometry.
+
 - Support the legacy `$uniqueDocs` option in geospatial containment filters.
   Match MongoDB's option ordering for `$geoWithin` and last-shape behavior
   for `$within`.
