@@ -165,14 +165,13 @@ newest push, and the platforms each test image publishes from its registry.
   write shapes. SQLite excludes explain and TTL cleanup reads from its counters.
   Unhinted whole-collection fast counts leave counters unchanged, and hinted
   document counts increment them.
-- **TTL indexes:** extend ordinary `collMod` index TTL edits beyond SQLite, native PostgreSQL,
-  and the MySQL backend.
-  SQLite matches MongoDB's rejection of index-level TTL changes on time-series
-  collections, which use collection-level retention for `collMod`. Verify
-  ordinary multikey and partial TTL cleanup on the remaining backends, including
-  live MariaDB coverage for the MySQL path. SQLite, native PostgreSQL, and MySQL
-  recheck the document and index policy in the deletion transaction. Extend
-  atomic cleanup to the remaining backends.
+- **TTL indexes:** extend ordinary `collMod` index TTL edits beyond SQLite,
+  native PostgreSQL, and the MySQL backend. SQLite matches MongoDB's rejection
+  of index-level TTL changes on time-series collections, which use
+  collection-level retention for `collMod`. Extend atomic cleanup and verify
+  ordinary multikey and partial TTL behavior on the remaining backends. SQLite,
+  native PostgreSQL, and the MySQL backend recheck the document and index policy
+  in the deletion transaction.
 - **Operation listing parity:** support idle transaction sessions, cross-user access through
   the `inprog` and `killop` privileges. Extend cancellation to long-running
   expressions. `$project`, `$set`, and `$addFields` can interrupt nested

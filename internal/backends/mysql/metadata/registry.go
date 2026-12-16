@@ -28,6 +28,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/go-sql-driver/mysql"
 	"github.com/google/uuid"
 	"github.com/prometheus/client_golang/prometheus"
 	"golang.org/x/exp/maps"
@@ -155,6 +156,10 @@ func (r *Registry) getPool(ctx context.Context) (*fsql.DB, error) {
 	r.rw.Lock()
 	defer r.rw.Unlock()
 
+	if r.colls != nil {
+		return p, nil
+	}
+
 	dbNames, err := r.initDBs(ctx, p)
 	if err != nil {
 		return nil, lazyerrors.Error(err)
@@ -174,18 +179,30 @@ func (r *Registry) getPool(ctx context.Context) (*fsql.DB, error) {
 	}
 	r.explainFormat = serverExplainFormat(version, versionComment)
 
+	if err := r.initDiscoveredCollections(ctx, p, dbNames); err != nil {
+		return nil, lazyerrors.Error(err)
+	}
+	return p, nil
+}
+
+// initDiscoveredCollections loads the schemas reported by discovery. A schema
+// can be removed between discovery and the read of its FerretDB catalog.
+func (r *Registry) initDiscoveredCollections(ctx context.Context, p *fsql.DB, dbNames []string) error {
 	r.colls = make(map[string]map[string]*Collection, len(dbNames))
 	for _, dbName := range dbNames {
-		if err = r.initCollections(ctx, dbName, p); err != nil {
-			return nil, lazyerrors.Error(err)
+		if err := r.initCollections(ctx, dbName, p); err != nil {
+			var mysqlErr *mysql.MySQLError
+			if errors.As(err, &mysqlErr) && (mysqlErr.Number == 1049 || mysqlErr.Number == 1146) {
+				continue
+			}
+			r.colls = nil
+			return err
 		}
 	}
-
-	for _, dbName := range dbNames {
+	for dbName := range r.colls {
 		r.retryDetachedCollections(ctx, p, dbName)
 	}
-
-	return p, nil
+	return nil
 }
 
 // initDBs returns a list of database names using schema information.
@@ -202,10 +219,6 @@ func (r *Registry) initDBs(ctx context.Context, p *fsql.DB) ([]string, error) {
 		return nil, lazyerrors.Error(err)
 	}
 	defer rows.Close()
-
-	if err = rows.Err(); err != nil {
-		return nil, lazyerrors.Error(err)
-	}
 
 	var dbNames []string
 
@@ -235,7 +248,7 @@ func (r *Registry) initDBs(ctx context.Context, p *fsql.DB) ([]string, error) {
 		}
 	}
 
-	return dbNames, nil
+	return dbNames, rows.Err()
 }
 
 // initCollection loads collection metadata from the database during initialization.

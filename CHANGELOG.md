@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Verify ordinary and partial TTL cleanup, TTL edits through `collMod`, and
+  index access counter resets on MariaDB 12.3.4 using the MySQL backend. Skip
+  a database that is dropped during catalog discovery so other databases
+  remain available on startup.
+
 - Add MySQL `collMod` TTL edits by index name or key pattern, including partial
   indexes. Reset the reported fetch count when Performance Schema statistics
   are available. The edit also works with instrumentation disabled.

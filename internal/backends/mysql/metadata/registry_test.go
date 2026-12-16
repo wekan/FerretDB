@@ -508,6 +508,40 @@ func TestServerExplainFormat(t *testing.T) {
 	assert.Equal(t, "JSON", serverExplainFormat("13.1.2-MariaDB", "MariaDB Server"))
 }
 
+func TestLoadDiscoveredCollectionsAfterDatabaseDrop(t *testing.T) {
+	t.Parallel()
+	baseURI := os.Getenv("TEST_MYSQL_URL")
+	if baseURI == "" {
+		t.Skip("requires a MySQL test server")
+	}
+	ctx := conninfo.Ctx(testutil.Ctx(t), conninfo.New())
+	uri := testutil.TestMySQLURI(t, ctx, baseURI)
+	provider, err := state.NewProvider("")
+	require.NoError(t, err)
+	r, err := NewRegistry(uri, testutil.Logger(t), provider)
+	require.NoError(t, err)
+	t.Cleanup(r.Close)
+
+	live := testutil.DirectoryName(t)
+	dropped := live + "_dropped"
+	for _, dbName := range []string{live, dropped} {
+		created, err := r.CollectionCreate(ctx, &CollectionCreateParams{DBName: dbName, Name: "events"})
+		require.NoError(t, err)
+		require.True(t, created)
+	}
+	p, err := r.getPool(ctx)
+	require.NoError(t, err)
+	databases, err := r.initDBs(ctx, p)
+	require.NoError(t, err)
+	require.Contains(t, databases, dropped)
+	_, err = r.DatabaseDrop(ctx, dropped)
+	require.NoError(t, err)
+
+	require.NoError(t, r.initDiscoveredCollections(ctx, p, []string{dropped, live}))
+	require.NotContains(t, r.colls, dropped)
+	require.Contains(t, r.colls[live], "events")
+}
+
 func TestDetachedCollectionCleanupAfterRestart(t *testing.T) {
 	t.Parallel()
 	baseURI := os.Getenv("TEST_MYSQL_URL")
