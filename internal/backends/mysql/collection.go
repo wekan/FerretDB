@@ -463,6 +463,10 @@ func (c *collection) DeleteAll(ctx context.Context, params *backends.DeleteAllPa
 		return &backends.DeleteAllResult{Deleted: 0}, nil
 	}
 
+	if params.TTLIndex != nil && params.TTLMatch != nil {
+		return deleteExpiredDocuments(ctx, p, c.dbName, meta, params)
+	}
+
 	var column string
 	var placeholders []string
 	var args []any
@@ -828,6 +832,7 @@ func (c *collection) CreateIndexes(ctx context.Context, params *backends.CreateI
 	for i, index := range params.Indexes {
 		indexes[i] = metadata.IndexInfo{
 			Name:                    index.Name,
+			ExpireAfterSeconds:      index.ExpireAfterSeconds,
 			Hidden:                  index.Hidden,
 			PartialFilterExpression: index.PartialFilterExpression,
 			Sphere2DIndexVersion:    index.Sphere2DIndexVersion,
@@ -901,6 +906,12 @@ func unknownColumn(err error) bool {
 // deleteByIDs returns the DELETE of the documents with the given _ids (their
 // sjson texts), matched like idEquals.
 func deleteByIDs(dbName, table string, ids []any) (string, []any) {
+	where, args := documentIDPredicate(ids)
+	return fmt.Sprintf("DELETE FROM %s.%s WHERE %s", metadata.QuoteIdent(dbName), metadata.QuoteIdent(table), where), args
+}
+
+// documentIDPredicate matches indexed string keys and compares their exact bytes.
+func documentIDPredicate(ids []any) (string, []any) {
 	col := metadata.QuoteIdent(metadata.SafeColumnName("_id"))
 
 	plain := make([]string, len(ids))
@@ -910,11 +921,9 @@ func deleteByIDs(dbName, table string, ids []any) (string, []any) {
 		binary[i] = "CAST(? AS BINARY)"
 	}
 
-	q := fmt.Sprintf(
-		`DELETE FROM %s.%s WHERE %[3]s IN (%[4]s) AND CAST(%[3]s AS BINARY) IN (%[5]s)`,
-		metadata.QuoteIdent(dbName), metadata.QuoteIdent(table),
+	where := fmt.Sprintf(
+		`%[1]s IN (%[2]s) AND CAST(%[1]s AS BINARY) IN (%[3]s)`,
 		col, strings.Join(plain, ", "), strings.Join(binary, ", "),
 	)
-
-	return q, append(append([]any{}, ids...), ids...)
+	return where, append(append([]any{}, ids...), ids...)
 }

@@ -30,6 +30,7 @@ type Indexes []IndexInfo
 
 // IndexInfo represents information about a single index.
 type IndexInfo struct {
+	ExpireAfterSeconds      *int32
 	Name                    string
 	Index                   string
 	Key                     []IndexKeyPair
@@ -44,6 +45,7 @@ type IndexInfo struct {
 func (index IndexInfo) BackendInfo() backends.IndexInfo {
 	info := backends.IndexInfo{
 		Name:                    index.Name,
+		ExpireAfterSeconds:      index.ExpireAfterSeconds,
 		Hidden:                  index.Hidden,
 		PartialFilterExpression: index.PartialFilterExpression,
 		Sphere2DIndexVersion:    index.Sphere2DIndexVersion,
@@ -86,6 +88,10 @@ func (indexes Indexes) deepCopy() Indexes {
 			Hidden:               index.Hidden,
 			Sphere2DIndexVersion: index.Sphere2DIndexVersion,
 			Plane2DOptions:       index.Plane2DOptions,
+		}
+		if index.ExpireAfterSeconds != nil {
+			seconds := *index.ExpireAfterSeconds
+			res[i].ExpireAfterSeconds = &seconds
 		}
 		if index.PartialFilterExpression != nil {
 			res[i].PartialFilterExpression = index.PartialFilterExpression.DeepCopy()
@@ -130,6 +136,12 @@ func (indexes Indexes) marshal() *types.Array {
 		))
 		if geo.Len() != 0 {
 			entry.Set("geo", geo)
+		}
+		if index.ExpireAfterSeconds != nil {
+			entry.Set("expireAfterSeconds", *index.ExpireAfterSeconds)
+			if index.PartialFilterExpression != nil {
+				entry.Set("partialFilterExpression", index.PartialFilterExpression)
+			}
 		}
 		if geo.Len() != 0 || slices.ContainsFunc(index.Key, func(key IndexKeyPair) bool { return key.Hashed }) {
 			if index.Hidden {
@@ -221,6 +233,11 @@ func (s *Indexes) unmarshal(a *types.Array) error {
 			PartialFilterExpression: partial,
 			Sphere2DIndexVersion:    version,
 			Plane2DOptions:          planar,
+		}
+		if value, _ := index.Get("expireAfterSeconds"); value != nil {
+			if seconds, ok := value.(int32); ok {
+				res[i].ExpireAfterSeconds = &seconds
+			}
 		}
 	}
 

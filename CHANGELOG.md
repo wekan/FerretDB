@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Persist ordinary TTL index options on the MySQL backend, including partial
+  filters. Recheck the index policy and BSON documents under locks before
+  deleting expired records.
+
 - Add native PostgreSQL `collMod` TTL edits by index name or key pattern.
   Record a new usage baseline against PostgreSQL's native scan count. SQLite
   and native PostgreSQL can change the TTL of ordinary partial indexes.

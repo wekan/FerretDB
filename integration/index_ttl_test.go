@@ -778,8 +778,8 @@ func TestTimeSeriesRejectsIndexExpirationChange(t *testing.T) {
 
 func TestIndexTTLMultikey(t *testing.T) {
 	t.Parallel()
-	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
-		t.Skip("requires SQLite, native PostgreSQL, or MongoDB")
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMySQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires SQLite, native PostgreSQL, MySQL, or MongoDB")
 	}
 	s := setup.SetupWithOpts(t, &setup.SetupOpts{
 		BackendOptions: &setup.BackendOpts{TTLCleanupInterval: 100 * time.Millisecond},
@@ -798,16 +798,22 @@ func TestIndexTTLMultikey(t *testing.T) {
 		bson.M{"_id": "wrongPosition", "slots": bson.A{future, old}, "policy": "<short>"},
 	})
 	require.NoError(t, err)
+	seconds := int32(7200)
+	if setup.IsMySQL(t) {
+		seconds = 0 // This backend creates TTL indexes directly.
+	}
 	for _, field := range []string{"ttl", "items.when", "slots.0"} {
 		_, err := coll.Indexes().CreateOne(ctx, mongo.IndexModel{
 			Keys:    bson.D{{field, 1}},
-			Options: options.Index().SetExpireAfterSeconds(7200).SetPartialFilterExpression(bson.M{"policy": "<short>"}),
+			Options: options.Index().SetExpireAfterSeconds(seconds).SetPartialFilterExpression(bson.M{"policy": "<short>"}),
 		})
 		require.NoError(t, err)
-		require.NoError(t, coll.Database().RunCommand(ctx, bson.D{
-			{"collMod", coll.Name()},
-			{"index", bson.D{{"keyPattern", bson.D{{field, 1}}}, {"expireAfterSeconds", 0}}},
-		}).Err())
+		if seconds != 0 {
+			require.NoError(t, coll.Database().RunCommand(ctx, bson.D{
+				{"collMod", coll.Name()},
+				{"index", bson.D{{"keyPattern", bson.D{{field, 1}}}, {"expireAfterSeconds", 0}}},
+			}).Err())
+		}
 	}
 
 	want := []string{"outsideFilter", "future", "nestedArray", "empty", "wrongPosition"}
