@@ -23,7 +23,8 @@ import (
 )
 
 const (
-	timeSeriesBucketAssign           = "__ferretdb_bucket_assign_large_stats"
+	timeSeriesBucketAssign           = "__ferretdb_bucket_assign_unsorted_stats"
+	timeSeriesPreviousLargeAssign    = "__ferretdb_bucket_assign_large_stats"
 	timeSeriesPreviousMetadataAssign = "__ferretdb_bucket_assign_metadata_stats"
 	timeSeriesPreviousQueryAssign    = "__ferretdb_bucket_assign_query_stats"
 	timeSeriesPreviousWindowAssign   = "__ferretdb_bucket_assign_time_windows"
@@ -91,14 +92,14 @@ func EnsureTimeSeriesBucketAssignment(ctx context.Context, tx *fsql.Tx, table st
 		EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'trigger' AND name = ?),
 		EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'trigger' AND name = ?),
 		EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'trigger' AND name = ?),
-		EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'trigger' AND name IN (?, ?, ?))`,
-		table+timeSeriesPreviousCountAssign, table+timeSeriesPreviousClosureAssign, table+timeSeriesPreviousTimeAssign, table+timeSeriesPreviousWindowAssign, table+timeSeriesPreviousQueryAssign, table+timeSeriesPreviousMetadataAssign).
+		EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'trigger' AND name IN (?, ?, ?, ?))`,
+		table+timeSeriesPreviousCountAssign, table+timeSeriesPreviousClosureAssign, table+timeSeriesPreviousTimeAssign, table+timeSeriesPreviousWindowAssign, table+timeSeriesPreviousQueryAssign, table+timeSeriesPreviousMetadataAssign, table+timeSeriesPreviousLargeAssign).
 		Scan(&previousCountClosure, &previousClosure, &previousTimeRollover, &previousWindow); err != nil {
 		return err
 	}
 
 	tableID := journalIdentifier(table)
-	for _, suffix := range []string{"__ferretdb_bucket_assign", "__ferretdb_bucket_assign_count", "__ferretdb_bucket_assign_bytes", "__ferretdb_bucket_assign_catalog", "__ferretdb_bucket_assign_catalog_meta_once", "__ferretdb_bucket_assign_schema", timeSeriesPreviousCountAssign, timeSeriesPreviousClosureAssign, timeSeriesPreviousTimeAssign, timeSeriesPreviousWindowAssign, timeSeriesPreviousQueryAssign, timeSeriesPreviousMetadataAssign} {
+	for _, suffix := range []string{"__ferretdb_bucket_assign", "__ferretdb_bucket_assign_count", "__ferretdb_bucket_assign_bytes", "__ferretdb_bucket_assign_catalog", "__ferretdb_bucket_assign_catalog_meta_once", "__ferretdb_bucket_assign_schema", timeSeriesPreviousCountAssign, timeSeriesPreviousClosureAssign, timeSeriesPreviousTimeAssign, timeSeriesPreviousWindowAssign, timeSeriesPreviousQueryAssign, timeSeriesPreviousMetadataAssign, timeSeriesPreviousLargeAssign} {
 		if _, err := tx.ExecContext(ctx, "DROP TRIGGER IF EXISTS "+journalIdentifier(table+suffix)); err != nil {
 			return err
 		}
@@ -169,17 +170,18 @@ func EnsureTimeSeriesBucketAssignment(ctx context.Context, tx *fsql.Tx, table st
 			return err
 		}
 	}
-	var hasLargeMarker bool
-	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?) WHERE name = 'kept_open_large')",
-		table+timeSeriesCatalogSuffix).Scan(&hasLargeMarker); err != nil {
-		return err
-	}
-	if !hasLargeMarker {
-		if _, err := tx.ExecContext(ctx, "ALTER TABLE "+catalog+" ADD COLUMN kept_open_large INTEGER NOT NULL DEFAULT 0"); err != nil {
+	for _, column := range []string{"kept_open_large", "unsorted"} {
+		var exists bool
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?) WHERE name = ?)",
+			table+timeSeriesCatalogSuffix, column).Scan(&exists); err != nil {
 			return err
 		}
+		if !exists {
+			if _, err := tx.ExecContext(ctx, "ALTER TABLE "+catalog+" ADD COLUMN "+column+" INTEGER NOT NULL DEFAULT 0"); err != nil {
+				return err
+			}
+		}
 	}
-
 	if err := ensureTimeSeriesClosureTrigger(ctx, tx, table); err != nil {
 		return err
 	}

@@ -96,6 +96,9 @@ zero when an existing catalog upgrades.
 `numBucketsKeptOpenDueToLargeMeasurements` counts a bucket once when it
 first accepts a write past its target size under the minimum-count
 exception. SQLite uses its own stored measurement sizes for this decision.
+`numCompressedBucketsConvertedToUnsorted` counts a bucket once when a new
+insert batch contains a timestamp earlier than one already committed in
+that bucket. SQLite derives this count from its logical bucket timestamps.
 Each successful insert batch counts one commit per affected bucket. SQLite
 persists these counters across restarts. They track writes made after the
 feature is enabled, and deleting measurements preserves the totals.

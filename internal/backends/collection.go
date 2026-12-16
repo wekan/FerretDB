@@ -401,6 +401,7 @@ type TimeSeriesBucketStats struct {
 	QueriesFailed                  int64
 	OpenedDueToMetadata            int64
 	KeptOpenDueToLargeMeasurements int64
+	ConvertedToUnsorted            int64
 }
 
 // CountAllParams represents the parameters of Collection.CountAll method.

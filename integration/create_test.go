@@ -795,6 +795,48 @@ func TestTimeSeriesBucketSizeAndSchemaClosure(t *testing.T) {
 	}
 }
 
+func TestTimeSeriesBucketConvertedToUnsorted(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+		t.Skip("time-series bucket statistics require SQLite or MongoDB")
+	}
+	ctx, base := setup.Setup(t)
+	db := base.Database()
+	name := base.Name() + "_unsorted"
+	collection := db.Collection(name)
+	t.Cleanup(func() { _ = collection.Drop(ctx) })
+	require.NoError(t, db.RunCommand(ctx, bson.D{
+		{"create", name}, {"timeseries", bson.D{
+			{"timeField", "t"}, {"bucketMaxSpanSeconds", 60}, {"bucketRoundingSeconds", 60},
+		}},
+	}).Err())
+
+	start := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		seconds   []int
+		converted int64
+	}{
+		{[]int{10, 9, 8}, 0},
+		{[]int{10}, 0},
+		{[]int{25, 23}, 0},
+		{[]int{24}, 1},
+		{[]int{22}, 1},
+		{[]int{61, 60}, 1},
+		{[]int{60}, 2},
+		{[]int{60}, 2},
+	} {
+		docs := make([]any, len(tc.seconds))
+		for i, second := range tc.seconds {
+			docs[i] = bson.D{{"t", start.Add(time.Duration(second) * time.Second)}}
+		}
+		_, err := collection.InsertMany(ctx, docs)
+		require.NoError(t, err)
+		var result bson.Raw
+		require.NoError(t, db.RunCommand(ctx, bson.D{{"collStats", name}}).Decode(&result))
+		require.Equal(t, tc.converted, result.Lookup("timeseries", "numCompressedBucketsConvertedToUnsorted").AsInt64())
+	}
+}
+
 func TestTimeSeriesBucketSchemaRollover(t *testing.T) {
 	t.Parallel()
 	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {

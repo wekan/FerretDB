@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Report when a later insert batch makes a previously ordered SQLite
+  time-series bucket unsorted.
+
 - Report SQLite time-series buckets kept open when large measurements
   exceed the target bucket size before the minimum measurement count.
 

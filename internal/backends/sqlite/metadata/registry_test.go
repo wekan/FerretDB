@@ -434,7 +434,7 @@ func TestTimeSeriesBucketCatalogLifecycle(t *testing.T) {
 		_, err = db.ExecContext(ctx, q, `{"$s":{"p":{"t":{"t":"date"},"sensor":{"t":"string"}}},"t":1000,"sensor":"legacy"}`, `{"$s":{"p":{"t":{"t":"date"},"sensor":{"t":"string"}}},"t":2000,"sensor":"legacy"}`, `{"$s":{"p":{"t":{"t":"date"},"sensor":{"t":"string"}}},"t":3000,"sensor":"legacy"}`)
 		require.NoError(t, err)
 		require.NoError(t, db.InTransaction(ctx, func(tx *fsql.Tx) error {
-			return RecordTimeSeriesInserts(ctx, tx, tableName, 0)
+			return RecordTimeSeriesInserts(ctx, tx, tableName, collection.Settings.TimeSeries, 0)
 		}))
 		// Simulate the earlier catalog and execution counter layouts.
 		_, err = db.ExecContext(ctx, "DROP TRIGGER "+journalIdentifier(tableName+timeSeriesBucketAssign))
@@ -497,6 +497,8 @@ func TestTimeSeriesBucketCatalogLifecycle(t *testing.T) {
 		"ALTER TABLE " + timeSeriesBucketCounters(tableName) + " DROP COLUMN opened_metadata",
 		"ALTER TABLE " + timeSeriesBucketCounters(tableName) + " DROP COLUMN kept_open_large",
 		"ALTER TABLE " + catalog + " DROP COLUMN kept_open_large",
+		"ALTER TABLE " + timeSeriesBucketCounters(tableName) + " DROP COLUMN converted_unsorted",
+		"ALTER TABLE " + catalog + " DROP COLUMN unsorted",
 	} {
 		_, err = db.ExecContext(ctx, sql)
 		require.NoError(t, err)
@@ -509,6 +511,7 @@ func TestTimeSeriesBucketCatalogLifecycle(t *testing.T) {
 	require.EqualValues(t, 1, stats.QueriesFailed)
 	require.Zero(t, stats.OpenedDueToMetadata)
 	require.Zero(t, stats.KeptOpenDueToLargeMeasurements)
+	require.Zero(t, stats.ConvertedToUnsorted)
 	check(3, 1000, 3000)
 
 	// A catalog that already tracks closure reasons must be reused, not rebuilt.

@@ -386,7 +386,7 @@ func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllPa
 		}
 
 		if meta.TimeSeries() {
-			return metadata.RecordTimeSeriesInserts(ctx, tx, meta.TableName, watermark)
+			return metadata.RecordTimeSeriesInserts(ctx, tx, meta.TableName, meta.Settings.TimeSeries, watermark)
 		}
 		return nil
 	})

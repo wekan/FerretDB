@@ -223,7 +223,8 @@ newest push, and the platforms each test image publishes from its registry.
   on reopening, query misses for new series and earlier windows, and
   buckets opened for new metadata series.
   SQLite also counts buckets kept open below the minimum measurement count
-  after exceeding the target size. Add the remaining cache-related counters.
+  after exceeding the target size and buckets made unsorted by a later
+  insert batch. Add the remaining cache-related counters.
   Verify remaining index and query behavior against MongoDB, and extend support
   beyond SQLite.
 - **Multi-document transactions:** bind logical sessions to backend

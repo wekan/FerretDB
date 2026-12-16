@@ -45,7 +45,8 @@ func ensureTimeSeriesBucketCounters(ctx context.Context, tx *fsql.Tx, table stri
 		closed_time_forward INTEGER NOT NULL DEFAULT 0, reopened INTEGER NOT NULL DEFAULT 0,
 		archived_time_backward INTEGER NOT NULL DEFAULT 0, closed_reopening INTEGER NOT NULL DEFAULT 0,
 		fetched INTEGER NOT NULL DEFAULT 0, queried INTEGER NOT NULL DEFAULT 0, queries_failed INTEGER NOT NULL DEFAULT 0,
-		opened_metadata INTEGER NOT NULL DEFAULT 0, kept_open_large INTEGER NOT NULL DEFAULT 0
+		opened_metadata INTEGER NOT NULL DEFAULT 0, kept_open_large INTEGER NOT NULL DEFAULT 0,
+		converted_unsorted INTEGER NOT NULL DEFAULT 0
 	) STRICT`)
 	return err
 }
@@ -53,7 +54,7 @@ func ensureTimeSeriesBucketCounters(ctx context.Context, tx *fsql.Tx, table stri
 // ensureTimeSeriesClosureCounters adds counters introduced after the table
 // was created without resetting its existing totals.
 func ensureTimeSeriesClosureCounters(ctx context.Context, tx *fsql.Tx, table string) error {
-	for _, column := range []string{"closed_count", "closed_schema", "closed_size", "closed_time_forward", "reopened", "archived_time_backward", "closed_reopening", "fetched", "queried", "queries_failed", "opened_metadata", "kept_open_large"} {
+	for _, column := range []string{"closed_count", "closed_schema", "closed_size", "closed_time_forward", "reopened", "archived_time_backward", "closed_reopening", "fetched", "queried", "queries_failed", "opened_metadata", "kept_open_large", "converted_unsorted"} {
 		var exists bool
 		q := "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?) WHERE name = ?)"
 		if err := tx.QueryRowContext(ctx, q, table+timeSeriesCounterSuffix, column).Scan(&exists); err != nil {
@@ -105,16 +106,38 @@ func TimeSeriesInsertWatermark(ctx context.Context, tx *fsql.Tx, table string) (
 
 // RecordTimeSeriesInserts counts one commit per touched bucket. It shares the
 // measurements' transaction, so retrying a rolled-back batch counts it once.
-func RecordTimeSeriesInserts(ctx context.Context, tx *fsql.Tx, table string, watermark int64) error {
-	q := fmt.Sprintf(`INSERT INTO %[1]s (id, inserts, updates, measurements)
+func RecordTimeSeriesInserts(ctx context.Context, tx *fsql.Tx, table string, opts backends.TimeSeriesOptions, watermark int64) error {
+	keys := newTimeSeriesBucketKeys(opts)
+	// Measurements in one batch can be ordered together. A bucket becomes
+	// unsorted when a new batch contains a timestamp earlier than a previously
+	// committed timestamp in that bucket.
+	q := fmt.Sprintf(`UPDATE %[1]s SET unsorted = 1 WHERE unsorted = 0 AND id IN (
+		SELECT incoming.%[2]s FROM %[3]s AS incoming
+		WHERE incoming.%[4]s > ?1 AND incoming.%[2]s <= ?1
+		GROUP BY incoming.%[2]s
+		HAVING min(incoming.%[5]s) < (
+			SELECT max(prior.%[5]s) FROM %[3]s AS prior
+			WHERE prior.%[2]s = incoming.%[2]s AND prior.%[4]s <= ?1
+		)
+	)`, timeSeriesBucketCatalog(table), timeSeriesBucketID, journalIdentifier(table), RecordIDColumn, keys.timestamp)
+	result, err := tx.ExecContext(ctx, q, watermark)
+	if err != nil {
+		return err
+	}
+	converted, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	q = fmt.Sprintf(`INSERT INTO %[1]s (id, inserts, updates, measurements, converted_unsorted)
 		SELECT 1, count(DISTINCT CASE WHEN %[2]s > ?1 THEN %[2]s END),
-			count(DISTINCT CASE WHEN %[2]s <= ?1 THEN %[2]s END), count(*)
+			count(DISTINCT CASE WHEN %[2]s <= ?1 THEN %[2]s END), count(*), ?2
 		FROM %[3]s WHERE %[4]s > ?1 AND %[2]s IS NOT NULL
 		HAVING count(*) > 0
 		ON CONFLICT(id) DO UPDATE SET inserts = inserts + excluded.inserts,
-			updates = updates + excluded.updates, measurements = measurements + excluded.measurements`,
+			updates = updates + excluded.updates, measurements = measurements + excluded.measurements,
+			converted_unsorted = converted_unsorted + excluded.converted_unsorted`,
 		timeSeriesBucketCounters(table), timeSeriesBucketID, journalIdentifier(table), RecordIDColumn)
-	_, err := tx.ExecContext(ctx, q, watermark)
+	_, err = tx.ExecContext(ctx, q, watermark, converted)
 	return err
 }
 
@@ -172,7 +195,7 @@ func ensureTimeSeriesBucketCatalog(ctx context.Context, tx *fsql.Tx, table strin
 
 	// All definitions, initial summaries, and trigger installation commit together.
 	statements := []string{
-		"CREATE TABLE " + catalog + " (id INTEGER PRIMARY KEY, start INTEGER NOT NULL, earliest INTEGER, latest INTEGER, measurements INTEGER NOT NULL, bytes INTEGER NOT NULL, schema TEXT NOT NULL DEFAULT '{}', closure_reason INTEGER NOT NULL DEFAULT 0, kept_open_large INTEGER NOT NULL DEFAULT 0) STRICT",
+		"CREATE TABLE " + catalog + " (id INTEGER PRIMARY KEY, start INTEGER NOT NULL, earliest INTEGER, latest INTEGER, measurements INTEGER NOT NULL, bytes INTEGER NOT NULL, schema TEXT NOT NULL DEFAULT '{}', closure_reason INTEGER NOT NULL DEFAULT 0, kept_open_large INTEGER NOT NULL DEFAULT 0, unsorted INTEGER NOT NULL DEFAULT 0) STRICT",
 		fmt.Sprintf("CREATE INDEX IF NOT EXISTS %s ON %s (%s, %s)", journalIdentifier(table+"__ferretdb_bucket_catalog_members"),
 			tableID, timeSeriesBucketID, keys.timestamp),
 		fmt.Sprintf("CREATE INDEX %s ON %s (latest)", journalIdentifier(table+"__ferretdb_bucket_catalog_expiry"), catalog),
@@ -291,6 +314,7 @@ func (r *Registry) TimeSeriesStats(ctx context.Context, dbName, name string) (*b
 		COALESCE((SELECT queries_failed FROM %[3]s WHERE id = 1), 0),
 		COALESCE((SELECT opened_metadata FROM %[3]s WHERE id = 1), 0),
 		COALESCE((SELECT kept_open_large FROM %[3]s WHERE id = 1), 0),
+		COALESCE((SELECT converted_unsorted FROM %[3]s WHERE id = 1), 0),
 		count(*) FILTER (WHERE b.closure_reason IN (0, %[4]d))
 		FROM %[2]s AS b`, bucketBytes, timeSeriesBucketCatalog(c.TableName), timeSeriesBucketCounters(c.TableName),
 		timeSeriesArchivedByTimeBackward)
@@ -299,7 +323,7 @@ func (r *Registry) TimeSeriesStats(ctx context.Context, dbName, name string) (*b
 		&stats.Count, &stats.AverageSize, &stats.Inserts, &stats.Updates, &stats.MeasurementsCommitted, &stats.ClosedDueToCount,
 		&stats.ClosedDueToSchema, &stats.ClosedDueToSize, &stats.ClosedDueToTimeForward, &stats.Reopened,
 		&stats.ArchivedDueToTimeBackward, &stats.ClosedDueToReopening, &stats.Fetched, &stats.Queried, &stats.QueriesFailed,
-		&stats.OpenedDueToMetadata, &stats.KeptOpenDueToLargeMeasurements, &stats.Active,
+		&stats.OpenedDueToMetadata, &stats.KeptOpenDueToLargeMeasurements, &stats.ConvertedToUnsorted, &stats.Active,
 	); err != nil {
 		return nil, err
 	}
