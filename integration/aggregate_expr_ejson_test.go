@@ -392,6 +392,19 @@ func TestBSONCodeWithScope(t *testing.T) {
 	require.Equal(t, bson.D{{"_id", int32(1)}, {"value", scoped}, {"nested", bson.A{scoped}}}, result)
 	require.NoError(t, collection.FindOne(ctx, bson.D{{"value", bson.D{{"$type", "javascriptWithScope"}}}}).Decode(&result))
 	require.Equal(t, scoped, result[1].Value)
+
+	// Comparisons of scoped code must use BSON semantics even when the
+	// storage planner has no native predicate for the type.
+	_, err = collection.InsertOne(ctx, bson.D{{"_id", 2}, {"value", scoped.Code}})
+	require.NoError(t, err)
+	for _, filter := range []any{scoped, bson.D{{"$eq", scoped}}, bson.D{{"$in", bson.A{scoped}}}} {
+		count, err := collection.CountDocuments(ctx, bson.D{{"value", filter}})
+		require.NoError(t, err)
+		require.EqualValues(t, 1, count)
+	}
+	var different bson.D
+	require.NoError(t, collection.FindOne(ctx, bson.D{{"value", bson.D{{"$ne", scoped}}}}).Decode(&different))
+	require.Equal(t, bson.D{{"_id", int32(2)}, {"value", scoped.Code}}, different)
 }
 
 func TestBSONDBPointer(t *testing.T) {

@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Keep comparisons of legacy BSON values such as code with scope in the BSON
+  matcher for MySQL and MariaDB, avoiding a connection-closing planner error.
+  Verify legacy BSON storage and MinKey and MaxKey bounds on both servers.
+
 - Narrow native PostgreSQL compound index scans whose two bounds share a
   leading MinKey or MaxKey. Check exact BSON types and trailing keys before
   returning matches. Verify legacy BSON storage and index behavior on PostgreSQL.

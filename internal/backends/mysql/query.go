@@ -421,7 +421,7 @@ func prepareWhereClauseWith(sqlFilters *types.Document, opts whereOptions) (stri
 							schemaTypePath(rootKey), sjson.GetTypeOfValue(v))
 
 					default:
-						panic(fmt.Sprintf("Unexpected type of value: %v", v))
+						// Leave values without a safe SQL predicate to the BSON matcher.
 					}
 
 				case "$gt", "$gte", "$lt", "$lte":
@@ -493,7 +493,7 @@ func prepareWhereClauseWith(sqlFilters *types.Document, opts whereOptions) (stri
 			}
 
 		default:
-			panic(fmt.Sprintf("Unexpected type of value: %v", v))
+			// Leave values without a safe SQL predicate to the BSON matcher.
 		}
 	}
 
@@ -735,7 +735,7 @@ func filterEqual(k string, v any) (filter string, args []any) {
 		args = append(args, jsonPath(k), jsonValue(v))
 
 	default:
-		panic(fmt.Sprintf("Unexpected type of value: %v", v))
+		// Leave values without a safe SQL predicate to the BSON matcher.
 	}
 
 	return
