@@ -68,7 +68,7 @@ func hashedWhere(p *metadata.Placeholder, schema string, indexes metadata.Indexe
 
 func hashedPrefixWhere(p *metadata.Placeholder, field string, values []any) (string, []any) {
 	var args []any
-	var null bool
+	var null, numeric, decimal bool
 	for _, value := range values {
 		switch v := value.(type) {
 		case string:
@@ -82,7 +82,11 @@ func hashedPrefixWhere(p *metadata.Placeholder, field string, values []any) (str
 				args = append(args, "null", `""`)
 				continue
 			}
+		case types.Decimal128:
+			decimal = true
+			continue
 		case int32, int64, float64:
+			numeric = true
 			var ok bool
 			args, ok = backends.AppendNumericEqualityJSON(args, value)
 			if !ok {
@@ -103,11 +107,23 @@ func hashedPrefixWhere(p *metadata.Placeholder, field string, values []any) (str
 	}
 
 	expr := metadata.IndexFieldExpr(field)
+	var clauses []string
 	if null {
 		args = append(args, "null")
-		return "(" + hashedLookupCondition(p, expr, len(args)) + " OR " + expr + " IS NULL)", args
 	}
-	return hashedLookupCondition(p, expr, len(args)), args
+	if len(args) != 0 {
+		clauses = append(clauses, hashedLookupCondition(p, expr, len(args)))
+	}
+	if null {
+		clauses = append(clauses, expr+" IS NULL")
+	}
+	if numeric || decimal {
+		clauses = append(clauses, metadata.IndexFieldTypeExpr(field)+backends.HashedNumericTypeCondition(decimal))
+	}
+	if len(clauses) == 0 {
+		return "", nil
+	}
+	return "(" + strings.Join(clauses, " OR ") + ")", args
 }
 
 func hashedLookupCondition(p *metadata.Placeholder, expr string, count int) string {

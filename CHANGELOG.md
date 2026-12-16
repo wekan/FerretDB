@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Preserve matches across Decimal128, integer, and double values in ordinary
+  prefixes of compound hashed indexes, including dotted prefixes.
+
 - Refresh older native PostgreSQL hash functions when loading an existing
   schema with hashed indexes. Existing indexes can accept Decimal128 and
   BSON undefined after upgrade.

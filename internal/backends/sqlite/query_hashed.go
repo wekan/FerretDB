@@ -79,7 +79,7 @@ func hashedLookupCondition(expr string, count int) string {
 func hashedPrefixCondition(filter *types.Document, field string) (string, []any) {
 	values := backends.HashedEqualityValues(filter, field)
 	var args []any
-	var hasNull bool
+	var hasNull, numeric, decimal bool
 	for _, value := range values {
 		switch v := value.(type) {
 		case string:
@@ -93,7 +93,11 @@ func hashedPrefixCondition(filter *types.Document, field string) (string, []any)
 				args = append(args, "null", `""`)
 				continue
 			}
+		case types.Decimal128:
+			decimal = true
+			continue
 		case int32, int64, float64:
+			numeric = true
 			var ok bool
 			args, ok = backends.AppendNumericEqualityJSON(args, value)
 			if !ok {
@@ -110,13 +114,25 @@ func hashedPrefixCondition(filter *types.Document, field string) (string, []any)
 	}
 
 	expr := jsonPathExpr(field)
-	if !hasNull {
-		if len(args) == 0 {
-			return "", nil
-		}
-		return hashedLookupCondition(expr, len(args)), args
+	var clauses []string
+	if hasNull {
+		args = append(args, marshalPushdownValue(types.Null))
 	}
-
-	args = append(args, marshalPushdownValue(types.Null))
-	return "(" + hashedLookupCondition(expr, len(args)) + " OR " + expr + " IS NULL)", args
+	if len(args) != 0 {
+		clauses = append(clauses, hashedLookupCondition(expr, len(args)))
+	}
+	if hasNull {
+		clauses = append(clauses, expr+" IS NULL")
+	}
+	if numeric || decimal {
+		typeExpr := metadata.DefaultColumn
+		for _, part := range strings.Split(field, ".") {
+			typeExpr += `->'$."$s"'->'p'->` + quoteJSONLabel(part)
+		}
+		clauses = append(clauses, typeExpr+"->>'t'"+backends.HashedNumericTypeCondition(decimal))
+	}
+	if len(clauses) == 0 {
+		return "", nil
+	}
+	return "(" + strings.Join(clauses, " OR ") + ")", args
 }

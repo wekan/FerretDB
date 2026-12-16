@@ -610,8 +610,8 @@ small scalar `$in` filters. Preceding compound keys support direct equality,
 `$eq`, and small `$in` filters on strings, ObjectIDs, booleans, finite numbers,
 dates, timestamps, binary values, or null. SQLite restricts string prefixes to values with matching JSON
 serialization. A null
-prefix also matches a missing field. The BSON filter checks candidates for
-collisions before returning results. Indexed predicates can come from separate or nested
+prefix also matches a missing field. Numeric prefixes retain candidates across BSON numeric types, including
+Decimal128. The BSON filter checks candidates before returning results. Indexed predicates can come from separate or nested
 `$and` clauses, or from small `$or` filters where every branch constrains the
 required index keys. The hashed field supports Decimal128. Native PostgreSQL refreshes older hash functions when it loads a schema
 with hashed indexes after upgrade. The connecting role needs permission to
@@ -622,8 +622,9 @@ and compound hashed indexes. Inserts and updates maintain hash keys in the
 document transaction. Eligible scalar equality and small `$in` filters use
 the hash column. Compound lookups can use preceding ObjectIDs, booleans, null,
 finite numbers, dates, timestamps, binary values, or strings with a stable
-generated-column representation. The BSON filter
-checks candidates for collisions. Verified on MySQL 8.4 and MariaDB 12.3.
+generated-column representation. Numeric prefixes retain candidates across
+BSON numeric types, including Decimal128. The BSON filter checks candidates
+before returning results. Verified on MySQL 8.4 and MariaDB 12.3.
 Set `TEST_MYSQL_URL` to a dedicated test server and run
 `./build.sh test-one '^TestCommands(Compound)?HashedIndexes$' seq` to exercise
 this lifecycle on either server.

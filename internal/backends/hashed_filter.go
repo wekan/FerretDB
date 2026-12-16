@@ -16,9 +16,12 @@ package backends
 
 import (
 	"math"
+	"math/big"
 	"strconv"
 	"strings"
 	"time"
+
+	"go.mongodb.org/mongo-driver/bson/primitive"
 
 	"github.com/FerretDB/FerretDB/internal/bson"
 	"github.com/FerretDB/FerretDB/internal/handler/sjson"
@@ -157,7 +160,7 @@ func ScalarEqualityHashes(values []any) []any {
 				return nil
 			case v == 0x1p63:
 				alternate = int64(math.MaxInt64)
-			case v > -0x1p63 && v < 0x1p63 && math.RoundToEven(v) != math.Trunc(v):
+			case v > -0x1p63 && v < 0x1p63 && math.RoundToEven(v) != math.Trunc(v) && hasExactDecimalFraction(v):
 				alternate = int64(math.RoundToEven(v))
 			}
 		case types.Decimal128:
@@ -187,6 +190,27 @@ func ScalarEqualityHashes(values []any) []any {
 		}
 	}
 	return hashes
+}
+
+// A finite fractional double is an integer divided by a power of two.
+// Its exact base-ten coefficient cannot fit in Decimal128 beyond 48 places.
+func hasExactDecimalFraction(value float64) bool {
+	r := new(big.Rat).SetFloat64(value)
+	places := r.Denom().BitLen() - 1
+	if places > 48 {
+		return false
+	}
+	_, err := primitive.ParseDecimal128(r.FloatString(places))
+	return err == nil
+}
+
+// HashedNumericTypeCondition is the SQL suffix for numeric prefix candidates
+// whose SJSON payload might differ despite BSON numeric equality.
+func HashedNumericTypeCondition(decimalOperand bool) string {
+	if decimalOperand {
+		return " IN ('int', 'long', 'double', 'decimal')"
+	}
+	return " = 'decimal'"
 }
 
 // AppendNumericEqualityJSON appends all SJSON spellings for a finite BSON

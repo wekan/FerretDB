@@ -1158,6 +1158,15 @@ func IndexFieldExpr(field string) string {
 	return DefaultColumn + "->" + strings.Join(parts, " -> ")
 }
 
+// IndexFieldTypeExpr reads the SJSON type of a dotted field without inspecting its payload.
+func IndexFieldTypeExpr(field string) string {
+	expr := DefaultColumn
+	for _, part := range strings.Split(field, ".") {
+		expr += "->'$s'->'p'->" + quoteString(part)
+	}
+	return expr + "->>'t'"
+}
+
 func (r *Registry) indexCreateSQL(dbName, tableName string, index IndexInfo) string {
 	q := "CREATE "
 

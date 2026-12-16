@@ -64,7 +64,7 @@ func hashedNarrowing(filter *types.Document, indexes metadata.Indexes) (string, 
 
 func hashedPrefixCondition(field string, values []any) (string, []any) {
 	var args []any
-	var null bool
+	var null, numeric, decimal bool
 	for _, value := range values {
 		switch value := value.(type) {
 		case types.NullType:
@@ -77,7 +77,11 @@ func hashedPrefixCondition(field string, values []any) (string, []any) {
 				args = append(args, "null", `""`)
 				continue
 			}
+		case types.Decimal128:
+			decimal = true
+			continue
 		case int32, int64, float64:
+			numeric = true
 			var ok bool
 			args, ok = backends.AppendNumericEqualityJSON(args, value)
 			if !ok {
@@ -99,15 +103,31 @@ func hashedPrefixCondition(field string, values []any) (string, []any) {
 	}
 
 	col := metadata.QuoteIdent(metadata.SafeColumnName(field))
-	// Use the server's JSON text for each constant, the same representation
-	// the generated VARCHAR column uses. Numeric SJSON variants are still
-	// necessary when equal BSON integers and doubles serialize differently.
+	// The generated VARCHAR column uses the server's JSON text for numeric values.
 	const marker = "CAST(JSON_EXTRACT(?, '$') AS CHAR)"
+	var clauses []string
 	if null {
 		args = append(args, "null")
-		return "(" + hashedColumnCondition(col, len(args), marker) + " OR " + col + " IS NULL)", args
 	}
-	return hashedColumnCondition(col, len(args), marker), args
+	if len(args) != 0 {
+		clauses = append(clauses, hashedColumnCondition(col, len(args), marker))
+	}
+	if null {
+		clauses = append(clauses, col+" IS NULL")
+	}
+	if numeric || decimal {
+		path := "$"
+		for _, part := range strings.Split(field, ".") {
+			path += `."$s"."p"` + strings.TrimPrefix(jsonPath(part), "$")
+		}
+		typeExpr := "JSON_UNQUOTE(JSON_EXTRACT(" + metadata.DefaultColumn + ", ?))"
+		clauses = append(clauses, typeExpr+backends.HashedNumericTypeCondition(decimal))
+		args = append(args, path+`."t"`)
+	}
+	if len(clauses) == 0 {
+		return "", nil
+	}
+	return "(" + strings.Join(clauses, " OR ") + ")", args
 }
 
 func hashedColumnCondition(column string, count int, marker string) string {

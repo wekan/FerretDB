@@ -414,3 +414,44 @@ func TestCommandsHashedIndexDecimal(t *testing.T) {
 		require.Equal(t, tc.ids, ids)
 	}
 }
+
+func TestCommandsCompoundHashedDecimalPrefix(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMySQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires SQLite, PostgreSQL, MySQL, or MongoDB")
+	}
+	ctx, collection := setup.Setup(t)
+	decimal, err := primitive.ParseDecimal128("7.50")
+	require.NoError(t, err)
+	other, err := primitive.ParseDecimal128("7.51")
+	require.NoError(t, err)
+	_, err = collection.InsertMany(ctx, []any{
+		bson.D{{"_id", 1}, {"tenant", bson.D{{"key", decimal}}}, {"value", "match"}},
+		bson.D{{"_id", 2}, {"tenant", bson.D{{"key", 7.5}}}, {"value", "match"}},
+		bson.D{{"_id", 3}, {"tenant", bson.D{{"key", other}}}, {"value", "match"}},
+		bson.D{{"_id", 4}, {"tenant", bson.D{{"key", decimal}}}, {"value", "other"}},
+		bson.D{{"_id", 5}, {"tenant", bson.D{{"key", "7.5"}}}, {"value", "match"}},
+	})
+	require.NoError(t, err)
+	_, err = collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"tenant.key", 1}, {"value", "hashed"}}})
+	require.NoError(t, err)
+
+	for _, prefix := range []any{7.5, decimal, bson.D{{"$in", bson.A{7.5, "absent"}}}} {
+		filter := bson.D{{"tenant.key", prefix}, {"value", "match"}}
+		opts := options.Find().SetSort(bson.D{{"_id", 1}})
+		if setup.IsMongoDB(t) {
+			opts.SetHint(bson.D{{"$natural", 1}})
+		}
+		cursor, err := collection.Find(ctx, filter, opts)
+		require.NoError(t, err)
+		var rows []struct {
+			ID int32 `bson:"_id"`
+		}
+		require.NoError(t, cursor.All(ctx, &rows))
+		var ids []int32
+		for _, row := range rows {
+			ids = append(ids, row.ID)
+		}
+		require.Equal(t, []int32{1, 2}, ids, "prefix %v", prefix)
+	}
+}
