@@ -27,6 +27,9 @@ import (
 // ErrTimeSeriesUnsupported indicates that a backend cannot create time-series collections.
 var ErrTimeSeriesUnsupported = errors.New("time-series collections are unsupported by this backend")
 
+// ErrParallelIndexArrays indicates that one compound key crosses independent arrays.
+var ErrParallelIndexArrays = errors.New("cannot index parallel arrays")
+
 // Errors returned when a requested index hint cannot be applied.
 var (
 	ErrIndexBoundsHintRequired  = errors.New("an index hint is required with min or max")

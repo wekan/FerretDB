@@ -232,7 +232,7 @@ func (h *Handler) updateDocument(ctx context.Context, params *common.UpdateParam
 		result, err := common.UpdateDocument(ctx, c, "update", iter, &u, geoChecks)
 		if err != nil {
 			var commandErr *handlererrors.CommandError
-			if !errors.As(err, &commandErr) || commandErr.Code() != 16746 {
+			if !errors.As(err, &commandErr) || (commandErr.Code() != 16746 && commandErr.Code() != handlererrors.ErrCannotIndexParallelArrays) {
 				return 0, 0, nil, lazyerrors.Error(err)
 			}
 			writeErrors.Append(WriteErrorDocument(&mongo.WriteError{

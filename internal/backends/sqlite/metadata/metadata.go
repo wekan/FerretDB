@@ -34,8 +34,9 @@ const (
 	//      indexes, making BSON-aware distinct scans covering;
 	//   3: an index whose leading key is ARRAY.FIELD gets its multikey side
 	//      table (multikey.go);
-	//   4: indexes with numeric path components receive write validation triggers.
-	CurrentIndexFormat = 4
+	//   4: indexes with numeric path components receive write validation triggers;
+	//   5: ordinary compound B-tree write checks also reject parallel arrays.
+	CurrentIndexFormat = 5
 
 	// coveringIndexFormat is the format that added covering distinct indexes.
 	coveringIndexFormat = 2

@@ -91,6 +91,6 @@ func TestBoundedIndexAmbiguousNumericField(t *testing.T) {
 	require.NoError(t, err)
 	existingField := must.NotFail(types.NewDocument("0", "ambiguous"))
 	doc := must.NotFail(types.NewDocument("items", must.NotFail(types.NewArray(int32(3), existingField))))
-	_, err = bounds.matchingKey([]indexPathValue{{value: doc, remaining: bounds.paths[0]}}, true)
+	_, err = bounds.matchingKey([]indexPathValue{{value: doc, remaining: bounds.paths[0]}}, true, false)
 	require.ErrorIs(t, err, backends.ErrIndexBoundsAmbiguousPath)
 }

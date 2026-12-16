@@ -188,7 +188,7 @@ func (h *Handler) MsgInsert(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 			case errors.As(err, &measurementErr):
 				writeError.Code = int(handlererrors.ErrBadValue)
 				writeError.Message = measurementErr.Error()
-			case errors.As(err, &commandErr) && (commandErr.Code() == handlererrors.ErrHashedIndexArray || commandErr.Code() == 16746):
+			case errors.As(err, &commandErr) && (commandErr.Code() == handlererrors.ErrHashedIndexArray || commandErr.Code() == 16746 || commandErr.Code() == handlererrors.ErrCannotIndexParallelArrays):
 				writeError.Code = int(commandErr.Code())
 				writeError.Message = commandErr.Err().Error()
 			default:

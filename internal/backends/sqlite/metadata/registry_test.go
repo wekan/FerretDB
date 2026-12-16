@@ -1519,7 +1519,8 @@ func TestUpgradeNumericIndexChecks(t *testing.T) {
 	db, err := r.DatabaseGetOrCreate(ctx, dbName)
 	require.NoError(t, err)
 	index := IndexInfo{Name: "by_position", Key: []IndexKeyPair{{Field: "items.0"}}}
-	require.NoError(t, r.IndexesCreate(ctx, dbName, name, []IndexInfo{index}))
+	compound := IndexInfo{Name: "by_position_and_other", Key: []IndexKeyPair{{Field: "items.0"}, {Field: "other"}}}
+	require.NoError(t, r.IndexesCreate(ctx, dbName, name, []IndexInfo{index, compound}))
 	c := mustCollectionGet(t, ctx, r, dbName, name)
 	insertTrigger, updateTrigger := numericIndexTriggerNames(c.TableName, index.Name)
 	for _, trigger := range []string{insertTrigger, updateTrigger} {
@@ -1527,11 +1528,22 @@ func TestUpgradeNumericIndexChecks(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	c.Settings.IndexFormat = multikeyIndexFormat
+	// Simulate the old numeric-only trigger on the compound index.
+	oldInsert, _ := numericIndexTriggerNames(c.TableName, compound.Name)
+	_, err = db.ExecContext(ctx, "DROP TRIGGER "+oldInsert)
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, fmt.Sprintf("CREATE TRIGGER %s BEFORE INSERT ON %s BEGIN SELECT 1; END", oldInsert, journalIdentifier(c.TableName)))
+	require.NoError(t, err)
+
+	c.Settings.IndexFormat = 4
 	require.NoError(t, r.upgradeIndexFormat(ctx, dbName, db, c, new(indexUpgradeProgress)))
 	q := "SELECT count(*) FROM sqlite_master WHERE type = 'trigger' AND name IN (?, ?)"
 	var n int
 	require.NoError(t, db.QueryRowContext(ctx, q, c.TableName+"_"+index.Name+"__numeric_path_insert", c.TableName+"_"+index.Name+"__numeric_path_update").Scan(&n))
 	require.Equal(t, 2, n)
 	require.Equal(t, CurrentIndexFormat, c.Settings.IndexFormat)
+	var triggerSQL string
+	nameOfOldInsert := c.TableName + "_" + compound.Name + "__numeric_path_insert"
+	require.NoError(t, db.QueryRowContext(ctx, "SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?", nameOfOldInsert).Scan(&triggerSQL))
+	require.Contains(t, triggerSQL, "ferret_validate_compound_index_paths")
 }

@@ -29,19 +29,29 @@ func numericIndexTriggerNames(table, index string) (string, string) {
 	return journalIdentifier(base + "_insert"), journalIdentifier(base + "_update")
 }
 
-func ensureNumericIndexChecks(ctx context.Context, tx *fsql.Tx, table string, index IndexInfo, validateExisting bool) error {
+func ensureBtreeIndexChecks(ctx context.Context, tx *fsql.Tx, table string, index IndexInfo, validateExisting bool) error {
 	if len(index.PartialFilterExpression) != 0 || index.TimeSeriesTTL {
 		return nil
 	}
 	var paths []string
+	compound := len(index.Key) > 1
+	function := pool.ValidateNumericPathFunction
+	if compound {
+		function = pool.ValidateCompoundPathsFunction
+	}
 	for _, key := range index.Key {
 		if key.Hashed || key.Text || key.Plane2D || key.Sphere2D {
 			return nil
 		}
+		quoted := "'" + strings.ReplaceAll(key.Field, "'", "''") + "'"
+		if compound {
+			paths = append(paths, quoted)
+			continue
+		}
 		_, suffix, _ := strings.Cut(key.Field, ".")
 		for _, part := range strings.Split(suffix, ".") {
 			if _, ok := backends.NumericIndexPosition(part); ok {
-				paths = append(paths, "'"+strings.ReplaceAll(key.Field, "'", "''")+"'")
+				paths = append(paths, quoted)
 				break
 			}
 		}
@@ -51,20 +61,26 @@ func ensureNumericIndexChecks(ctx context.Context, tx *fsql.Tx, table string, in
 	}
 	tableSQL := journalIdentifier(table)
 	col := journalIdentifier(DefaultColumn)
-	var body strings.Builder
-	for _, path := range paths {
-		if validateExisting {
-			q := fmt.Sprintf("SELECT count(*) FROM %s WHERE %s(json(%s), %s)", tableSQL, pool.ValidateNumericPathFunction, col, path)
-			var n int64
-			if err := tx.QueryRowContext(ctx, q).Scan(&n); err != nil {
-				return pool.MapIndexKeyError(err)
+	arguments := strings.Join(paths, ", ")
+	if validateExisting {
+		q := fmt.Sprintf("SELECT count(*) FROM %s WHERE %s(json(%s), %s)", tableSQL, function, col, arguments)
+		var n int64
+		if err := tx.QueryRowContext(ctx, q).Scan(&n); err != nil {
+			return pool.MapIndexKeyError(err)
+		}
+	}
+	body := fmt.Sprintf("SELECT %s(json(NEW.%s), %s);", function, col, arguments)
+	insert, update := numericIndexTriggerNames(table, index.Name)
+	if compound && !validateExisting {
+		// Replace any numeric-only checks installed by format 4.
+		for _, name := range []string{insert, update} {
+			if _, err := tx.ExecContext(ctx, "DROP TRIGGER IF EXISTS "+name); err != nil {
+				return err
 			}
 		}
-		fmt.Fprintf(&body, "SELECT %s(json(NEW.%s), %s); ", pool.ValidateNumericPathFunction, col, path)
 	}
-	insert, update := numericIndexTriggerNames(table, index.Name)
 	for _, trigger := range []struct{ name, event string }{{insert, "INSERT"}, {update, "UPDATE OF " + col}} {
-		q := fmt.Sprintf("CREATE TRIGGER IF NOT EXISTS %s BEFORE %s ON %s BEGIN %sEND", trigger.name, trigger.event, tableSQL, body.String())
+		q := fmt.Sprintf("CREATE TRIGGER IF NOT EXISTS %s BEFORE %s ON %s BEGIN %s END", trigger.name, trigger.event, tableSQL, body)
 		if _, err := tx.ExecContext(ctx, q); err != nil {
 			return err
 		}

@@ -56,7 +56,8 @@ newest push, and the platforms each test image publishes from its registry.
   string prefixes narrow the candidate range. Extend range seeks to
   other key types and backends. Extend numeric path validation, bounds, and
   hints to other backends and index types, including sparse B-trees once the sparse
-  option is stored. Natural record order is verified on MySQL 8.4 and MariaDB
+  option is stored. Extend compound parallel-array validation beyond ordinary
+  SQLite indexes. Natural record order is verified on MySQL 8.4 and MariaDB
   12.3. Verify other MySQL-compatible engines and extend natural order to
   backends without record-order support.
 

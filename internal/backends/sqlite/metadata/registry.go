@@ -320,7 +320,7 @@ func (r *Registry) upgradeIndexFormat(
 
 		for _, index := range c.Settings.Indexes {
 			// Existing invalid rows remain visible so they can be repaired.
-			if err := ensureNumericIndexChecks(ctx, tx, c.TableName, index, false); err != nil {
+			if err := ensureBtreeIndexChecks(ctx, tx, c.TableName, index, false); err != nil {
 				return err
 			}
 			if c.Settings.IndexFormat >= coveringIndexFormat || !coveringDistinctIndex(index) {
@@ -1141,7 +1141,7 @@ func (r *Registry) indexesCreate(ctx context.Context, dbName, collectionName str
 					return err
 				}
 			}
-			if err := ensureNumericIndexChecks(ctx, tx, c.TableName, index, true); err != nil {
+			if err := ensureBtreeIndexChecks(ctx, tx, c.TableName, index, true); err != nil {
 				return err
 			}
 			if _, err := tx.ExecContext(ctx, indexCreateSQL(c.TableName, index)); err != nil {

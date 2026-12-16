@@ -353,3 +353,50 @@ func TestFindIndexBoundsPhysicalRange(t *testing.T) {
 		})
 	}
 }
+
+func TestCompoundIndexRejectsParallelArrays(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+		t.Skip("compound key validation requires SQLite or MongoDB")
+	}
+	ctx, coll := setup.Setup(t)
+	keys := bson.D{{Key: "items.a", Value: 1}, {Key: "items.b", Value: 1}}
+	parallel := bson.A{bson.M{"a": 1, "b": 1}, bson.M{"a": bson.A{2}, "b": bson.A{3}}}
+	shared := bson.A{bson.M{"a": bson.A{1, 2}, "b": 1}, bson.M{"a": 3, "b": bson.A{2, 3}}}
+	_, err := coll.InsertOne(ctx, bson.M{"_id": 1, "items": parallel})
+	require.NoError(t, err)
+	model := mongo.IndexModel{Keys: keys}
+	_, err = coll.Indexes().CreateOne(ctx, model)
+	var commandErr mongo.CommandError
+	require.ErrorAs(t, err, &commandErr)
+	require.EqualValues(t, 171, commandErr.Code)
+	require.Equal(t, "CannotIndexParallelArrays", commandErr.Name)
+	_, err = coll.DeleteOne(ctx, bson.M{"_id": 1})
+	require.NoError(t, err)
+	name, err := coll.Indexes().CreateOne(ctx, model)
+	require.NoError(t, err)
+	_, err = coll.InsertMany(ctx, []any{
+		bson.M{"_id": 1, "items": shared},
+		bson.M{"_id": 2, "items": parallel},
+		bson.M{"_id": 3, "items": shared},
+	}, options.InsertMany().SetOrdered(false))
+	var bulkErr mongo.BulkWriteException
+	require.ErrorAs(t, err, &bulkErr)
+	require.Len(t, bulkErr.WriteErrors, 1)
+	require.Equal(t, 1, bulkErr.WriteErrors[0].Index)
+	require.Equal(t, 171, bulkErr.WriteErrors[0].Code)
+
+	_, err = coll.UpdateOne(ctx, bson.M{"_id": 1}, bson.M{"$set": bson.M{"items": parallel}})
+	var writeErr mongo.WriteException
+	require.ErrorAs(t, err, &writeErr)
+	require.Len(t, writeErr.WriteErrors, 1)
+	require.Equal(t, 171, writeErr.WriteErrors[0].Code)
+	rows, err := coll.CountDocuments(ctx, bson.M{"items.a": 3})
+	require.NoError(t, err)
+	require.EqualValues(t, 2, rows)
+
+	_, err = coll.Indexes().DropOne(ctx, name)
+	require.NoError(t, err)
+	_, err = coll.InsertOne(ctx, bson.M{"_id": 2, "items": parallel})
+	require.NoError(t, err)
+}

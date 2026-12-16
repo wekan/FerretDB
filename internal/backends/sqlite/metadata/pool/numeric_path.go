@@ -22,11 +22,15 @@ import (
 	"modernc.org/sqlite"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/backends/indexbounds"
 	"github.com/FerretDB/FerretDB/internal/handler/sjson"
 )
 
 // ValidateNumericPathFunction validates a numeric B-tree index path.
 const ValidateNumericPathFunction = "ferret_validate_numeric_index_path"
+
+// ValidateCompoundPathsFunction validates all key branches of a compound B-tree index.
+const ValidateCompoundPathsFunction = "ferret_validate_compound_index_paths"
 
 func init() {
 	sqlite.MustRegisterDeterministicScalarFunction(ValidateNumericPathFunction, 2,
@@ -42,6 +46,35 @@ func init() {
 				return nil, err
 			}
 			if err = backends.ValidateNumericIndexPath(doc, parts); err != nil {
+				return nil, err
+			}
+			return int64(1), nil
+		})
+
+	sqlite.MustRegisterDeterministicScalarFunction(ValidateCompoundPathsFunction, -1,
+		func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
+			if len(args) < 3 {
+				return nil, errors.New("compound index validation requires a JSON document and field paths")
+			}
+			data, ok := args[0].(string)
+			if !ok {
+				return nil, errors.New("compound index validation requires a JSON document")
+			}
+			paths := make([][]string, len(args)-1)
+			fields := make([]string, len(paths))
+			for i, arg := range args[1:] {
+				path, ok := arg.(string)
+				if !ok {
+					return nil, errors.New("compound index validation requires string field paths")
+				}
+				paths[i] = strings.Split(path, ".")
+				fields[i] = paths[i][0]
+			}
+			doc, err := sjson.UnmarshalFields([]byte(data), fields)
+			if err != nil {
+				return nil, err
+			}
+			if err := indexbounds.ValidateCompoundPaths(doc, paths); err != nil {
 				return nil, err
 			}
 			return int64(1), nil

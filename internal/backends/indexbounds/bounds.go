@@ -125,16 +125,31 @@ type indexPathValue struct {
 	expanded  bool
 }
 
+// ValidateCompoundPaths checks every reachable key branch without retaining keys.
+func ValidateCompoundPaths(doc *types.Document, paths [][]string) error {
+	b := new(Bounds)
+	_, err := b.matchingKey(indexPaths(doc, paths), true, true)
+	return err
+}
+
+func indexPaths(doc *types.Document, paths [][]string) []indexPathValue {
+	values := make([]indexPathValue, len(paths))
+	for i, path := range paths {
+		values[i] = indexPathValue{value: doc, remaining: path}
+	}
+	return values
+}
+
 // matchingKey finds an in-range compound key. Paths traversing the same array
 // consume the same element before continuing with their individual suffixes.
-func (b *Bounds) matchingKey(paths []indexPathValue, firstInOrder bool) ([]any, error) {
+func (b *Bounds) matchingKey(paths []indexPathValue, firstInOrder, validateOnly bool) ([]any, error) {
 	var array *types.Array
 	members := make([]int, 0, len(paths))
 	for i, p := range paths {
 		for {
 			if a, ok := p.value.(*types.Array); ok && !p.expanded {
 				if array != nil && array != a {
-					return nil, backends.ErrIndexHintUnsupported
+					return nil, backends.ErrParallelIndexArrays
 				}
 				array = a
 				if selected, ok, err := selectIndexPosition(a, p.remaining); err != nil {
@@ -164,9 +179,12 @@ func (b *Bounds) matchingKey(paths []indexPathValue, firstInOrder bool) ([]any, 
 		paths[i] = p
 	}
 	if array != nil && len(members) == 0 {
-		return b.matchingKey(paths, firstInOrder)
+		return b.matchingKey(paths, firstInOrder, validateOnly)
 	}
 	if array == nil {
+		if validateOnly {
+			return nil, nil
+		}
 		key := make([]any, len(paths))
 		for i, p := range paths {
 			key[i] = p.value
@@ -193,7 +211,7 @@ func (b *Bounds) matchingKey(paths []indexPathValue, firstInOrder bool) ([]any, 
 			}
 			p.expanded = true
 		}
-		key, err := b.matchingKey(next, firstInOrder)
+		key, err := b.matchingKey(next, firstInOrder, validateOnly)
 		if err != nil {
 			return nil, err
 		}
@@ -255,11 +273,7 @@ func (it *boundedIndexIterator) nextMatch(firstInOrder bool) (*types.Document, [
 		if err != nil {
 			return nil, nil, err
 		}
-		paths := make([]indexPathValue, len(it.bounds.paths))
-		for i, path := range it.bounds.paths {
-			paths[i] = indexPathValue{value: doc, remaining: path}
-		}
-		key, err := it.bounds.matchingKey(paths, firstInOrder)
+		key, err := it.bounds.matchingKey(indexPaths(doc, it.bounds.paths), firstInOrder, false)
 		if err != nil {
 			return nil, nil, err
 		}

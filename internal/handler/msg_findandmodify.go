@@ -289,7 +289,7 @@ func handleUpdateError(db, coll, command string, err error) error {
 	var ve *types.ValidationError
 	var ce *handlererrors.CommandError
 
-	if errors.As(err, &ce) && ce.Code() == 16746 {
+	if errors.As(err, &ce) && (ce.Code() == 16746 || ce.Code() == handlererrors.ErrCannotIndexParallelArrays) {
 		return common.NewUpdateError(ce.Code(), ce.Err().Error(), command)
 	}
 

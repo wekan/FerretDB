@@ -647,6 +647,8 @@ func findIndexHintError(err error) error {
 	switch {
 	case errors.Is(err, backends.ErrIndexBoundsHintRequired):
 		return handlererrors.NewCommandErrorMsg(291, err.Error())
+	case errors.Is(err, backends.ErrParallelIndexArrays):
+		return handlererrors.NewCommandErrorMsg(handlererrors.ErrCannotIndexParallelArrays, err.Error())
 	case errors.Is(err, backends.ErrIndexBoundsAmbiguousPath):
 		return handlererrors.NewCommandErrorMsg(16746, err.Error())
 	case errors.Is(err, backends.ErrIndexBoundsFields):

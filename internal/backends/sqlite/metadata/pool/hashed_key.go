@@ -38,6 +38,9 @@ func MapIndexKeyError(err error) error {
 	if err != nil && strings.Contains(err.Error(), backends.ErrIndexBoundsAmbiguousPath.Error()) {
 		return handlererrors.NewCommandErrorMsg(16746, err.Error())
 	}
+	if err != nil && strings.Contains(err.Error(), backends.ErrParallelIndexArrays.Error()) {
+		return handlererrors.NewCommandErrorMsg(handlererrors.ErrCannotIndexParallelArrays, err.Error())
+	}
 	return err
 }
 

@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Reject parallel arrays when creating or writing ordinary compound SQLite
+  B-tree indexes. Paths through the same array still share each array element.
+
 - Use B-tree range seeks for string bounds on SQLite, MySQL, and MariaDB.
   A shared unescaped prefix narrows the scan while exact BSON comparisons
   preserve escaped string and multikey matches.

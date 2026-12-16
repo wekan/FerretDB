@@ -26,6 +26,9 @@ import (
 // ErrorCode represents wire protocol error code.
 type ErrorCode int32
 
+// ErrCannotIndexParallelArrays indicates that a compound index would expand independent arrays.
+const ErrCannotIndexParallelArrays = ErrorCode(171) // CannotIndexParallelArrays
+
 // ErrHashedIndexArray indicates that an indexed path reaches an array.
 const ErrHashedIndexArray = ErrorCode(16766)
 
