@@ -1025,11 +1025,13 @@ func (c *changeStreamCursor) event(ctx context.Context, record backends.ChangeRe
 }
 
 func (c *changeStreamCursor) addDocumentChangeFields(ctx context.Context, event *types.Document, record backends.ChangeRecord) error {
-	image := record.After
-	if image == nil {
-		image = record.Before
+	// The document key addresses the document as it existed before the write.
+	// A replacement can change the BSON encoding of a numerically equal _id.
+	keyImage := record.Before
+	if keyImage == nil {
+		keyImage = record.After
 	}
-	id, err := image.Get("_id")
+	id, err := keyImage.Get("_id")
 	if err != nil {
 		return err
 	}

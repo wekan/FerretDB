@@ -178,7 +178,9 @@ newest push, and the platforms each test image publishes from its registry.
   that reduce to one equality can seed upserts. Replacement upserts infer
   only complete `_id` values. Verify replacement of numerically equivalent
   `_id` values on live PostgreSQL, MySQL, MariaDB, HANA and remote shared SQL
-  engines. SQLite, DuckDB and Turso have local integration coverage. Dotted `$elemMatch` also considers both
+  engines. SQLite, DuckDB and Turso have local replacement coverage.
+  SQLite also verifies that the replacement change event keeps the original
+  identifier in its key and can resume into a later update. Dotted `$elemMatch` also considers both
   explicit array positions and document fields with numeric names, as do
   `$size`, `$mod`, bit predicates, and `$type`. The latter keeps omitted
   branches distinct from BSON null.

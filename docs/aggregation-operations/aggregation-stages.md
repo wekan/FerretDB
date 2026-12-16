@@ -707,6 +707,10 @@ still runs after redaction. The early check can use scalar and regex members of
 A NOR can discard an event when an exact metadata branch matches and no intervening
 redaction can remove the matched path.
 Predicates that need an image still require it.
+When a replacement changes the BSON type of a numerically equal `_id`,
+the event's `documentKey._id` holds the original identifier. The
+`fullDocument._id` holds the replacement value.
+
 Use `collMod` to change the setting for future writes. Replayed events use
 the setting captured when the write committed. With `showExpandedEvents: true`,
 collection and database watches receive a `modify` event containing

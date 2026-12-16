@@ -2896,3 +2896,40 @@ func TestExplainDatabaseChangeStreamJournalStats(t *testing.T) {
 	require.EqualValues(t, 2, result.Stages[0]["nReturned"])
 	require.EqualValues(t, 1, result.Stages[1]["nReturned"])
 }
+
+func TestAggregateChangeStreamEquivalentReplacementID(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires native change streams")
+	}
+	ctx, items := setup.Setup(t)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	requireChangeStreamTopology(t, ctx, items.Database())
+
+	_, err := items.InsertOne(ctx, bson.D{{"_id", int32(7)}, {"v", "before"}})
+	require.NoError(t, err)
+	stream, err := items.Watch(ctx, mongo.Pipeline{})
+	require.NoError(t, err)
+	defer stream.Close(ctx)
+
+	result, err := items.ReplaceOne(ctx, bson.D{{"_id", int32(7)}}, bson.D{{"_id", int64(7)}, {"v", "after"}})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, result.ModifiedCount)
+	require.True(t, stream.Next(ctx), "%v", stream.Err())
+	event := stream.Current
+	require.Equal(t, "replace", event.Lookup("operationType").StringValue())
+	require.Equal(t, bson.TypeInt32, event.Lookup("documentKey", "_id").Type)
+	require.Equal(t, bson.TypeInt64, event.Lookup("fullDocument", "_id").Type)
+	require.Equal(t, "after", event.Lookup("fullDocument", "v").StringValue())
+
+	resumed, err := items.Watch(ctx, mongo.Pipeline{}, options.ChangeStream().SetResumeAfter(stream.ResumeToken()))
+	require.NoError(t, err)
+	defer resumed.Close(ctx)
+	_, err = items.UpdateOne(ctx, bson.D{{"_id", int64(7)}}, bson.D{{"$set", bson.D{{"v", "resumed"}}}})
+	require.NoError(t, err)
+	require.True(t, resumed.Next(ctx), "%v", resumed.Err())
+	require.Equal(t, "update", resumed.Current.Lookup("operationType").StringValue())
+	require.Equal(t, bson.TypeInt64, resumed.Current.Lookup("documentKey", "_id").Type)
+	require.Equal(t, "resumed", resumed.Current.Lookup("updateDescription", "updatedFields", "v").StringValue())
+}

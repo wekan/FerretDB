@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Keep the original BSON identifier in replacement change stream document
+  keys when the new document changes the type of a numerically equal `_id`.
+
 - Locate a replacement by the stored `_id` when the replacement supplies
   a numerically equal identifier with a different BSON type. Update shared
   SQL document keys and secondary index entries together.
