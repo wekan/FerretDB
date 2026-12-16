@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Replace scalar and array parents when writing nested `$geoNear` output
+  paths, while preserving sibling fields in existing documents.
+
 - Use aggregation field-path validation for `$geoNear` output paths, including
   empty components, dollar-prefixed names, and embedded null bytes.
 

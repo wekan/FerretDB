@@ -519,14 +519,10 @@ func (g *geoNear) Process(ctx context.Context, iter types.DocumentsIterator, clo
 			doc.SetScore(-result.distance, nil)
 		}
 		if g.distance.Len() != 0 {
-			if err := doc.SetByPath(g.distance, result.distance*g.multiplier); err != nil {
-				return nil, geoNearError(err.Error())
-			}
+			setDocumentPathReplacingParents(doc, g.distance, result.distance*g.multiplier)
 		}
 		if g.includeLocs.Len() != 0 {
-			if err := doc.SetByPath(g.includeLocs, result.location); err != nil {
-				return nil, geoNearError(err.Error())
-			}
+			setDocumentPathReplacingParents(doc, g.includeLocs, result.location)
 		}
 		out = append(out, doc)
 	}

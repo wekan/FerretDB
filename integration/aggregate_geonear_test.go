@@ -1076,3 +1076,45 @@ func TestAggregateGeoNearDistanceOptions(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateGeoNearOutputPaths(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	point := bson.M{"type": "Point", "coordinates": bson.A{float64(0), float64(0)}}
+	_, err := collection.InsertMany(ctx, []any{
+		bson.M{"_id": "scalar", "location": point, "result": 1},
+		bson.M{"_id": "array", "location": point, "result": bson.A{bson.M{"keep": true}}},
+		bson.M{"_id": "document", "location": point, "result": bson.M{"0": bson.M{"keep": true}, "sibling": true}},
+	})
+	require.NoError(t, err)
+	_, err = collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"location", "2dsphere"}}})
+	require.NoError(t, err)
+	read := func(t *testing.T, distance, location string) map[string]bson.M {
+		t.Helper()
+		spec := bson.D{{"near", point}, {"distanceField", distance}, {"includeLocs", location}}
+		cursor, err := collection.Aggregate(ctx, bson.A{bson.D{{"$geoNear", spec}}})
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cursor.All(ctx, &rows))
+		results := make(map[string]bson.M, len(rows))
+		for _, row := range rows {
+			results[row["_id"].(string)] = row["result"].(bson.M)
+		}
+		require.Len(t, results, 3)
+		return results
+	}
+	t.Run("ReplaceNonDocumentParents", func(t *testing.T) {
+		results := read(t, "result.0.distance", "result.0.point")
+		replaced := bson.M{"0": bson.M{"distance": float64(0), "point": point}}
+		require.Equal(t, replaced, results["scalar"])
+		require.Equal(t, replaced, results["array"])
+		require.Equal(t, bson.M{
+			"0": bson.M{"distance": float64(0), "point": point, "keep": true}, "sibling": true,
+		}, results["document"])
+	})
+	t.Run("IncludeLocsOverwritesPreviouslyAssignedDistance", func(t *testing.T) {
+		for _, result := range read(t, "result", "result.point") {
+			require.Equal(t, bson.M{"point": point}, result)
+		}
+	})
+}
