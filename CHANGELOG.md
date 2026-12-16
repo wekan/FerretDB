@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Accept positive infinity as an unbounded radius for `$geoWithin`
+  with `$center` or `$centerSphere`.
+
 - Include axis-aligned points at the boundary of a planar `$geoWithin`
   circle even when subtracting the center rounds past its radius.
 

@@ -182,6 +182,9 @@ For planar `$center`, points aligned with the center on either axis are
 included at the circle boundary even if subtracting the center rounds
 their distance slightly past the radius.
 
+Both `$center` and `$centerSphere` accept positive infinity as an unbounded
+radius. `$centerSphere` still requires valid longitude and latitude.
+
 Use `$centerSphere` for circular filters on longitude and latitude. Supply the
 radius in radians. FerretDB matches legacy coordinate pairs and GeoJSON
 `Point` values.

@@ -71,7 +71,7 @@ func parseGeoWithin(value any) (geoWithinRegion, error) {
 			}
 		case "$center":
 			radius := planarCoordinate(second)
-			if radius >= 0 && !math.IsInf(radius, 0) {
+			if radius >= 0 {
 				return geoWithinRegion{test: func(px, py float64) bool {
 					switch {
 					case px == x:
@@ -85,7 +85,7 @@ func parseGeoWithin(value any) (geoWithinRegion, error) {
 			}
 		case "$centerSphere":
 			radius := planarCoordinate(second)
-			if validSphericalCoordinates(x, y) && radius >= 0 && !math.IsInf(radius, 0) {
+			if validSphericalCoordinates(x, y) && radius >= 0 {
 				return sphericalGeoWithinCircle(x, y, radius), nil
 			}
 		}

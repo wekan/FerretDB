@@ -2104,3 +2104,65 @@ func TestGeoWithinPlanarRoundedBoundary(t *testing.T) {
 	check(collection.Find(ctx, filter))
 	check(collection.Aggregate(ctx, bson.A{bson.D{{"$match", filter}}}))
 }
+
+func TestGeoWithinCircleRadius(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertMany(ctx, []any{
+		bson.D{{"_id", "origin"}, {"point", bson.A{0, 0}}},
+		bson.D{{"_id", "far"}, {"point", bson.A{180, 0}}},
+		bson.D{{"_id", "planarOnly"}, {"point", bson.A{300, 0}}},
+	})
+	require.NoError(t, err)
+	decimalInfinity, err := primitive.ParseDecimal128("Infinity")
+	require.NoError(t, err)
+	for _, shape := range []string{"$center", "$centerSphere"} {
+		t.Run(shape, func(t *testing.T) {
+			unbounded := []string{"origin", "far"}
+			finite := []string{"origin", "far"}
+			if shape == "$center" {
+				unbounded = append(unbounded, "planarOnly")
+				finite = []string{"origin"}
+			}
+			for _, test := range []struct {
+				name   string
+				radius any
+				ids    []string
+			}{
+				{"infinity", math.Inf(1), unbounded},
+				{"decimalInfinity", decimalInfinity, unbounded},
+				{"finite", math.Pi, finite},
+				{"negativeInfinity", math.Inf(-1), nil},
+				{"nan", math.NaN(), nil},
+				{"negative", -1, nil},
+				{"string", "1", nil},
+				{"null", nil, nil},
+			} {
+				t.Run(test.name, func(t *testing.T) {
+					filter := bson.D{{"point", bson.D{{"$geoWithin", bson.D{{shape, bson.A{bson.A{0, 0}, test.radius}}}}}}}
+					check := func(cursor *mongo.Cursor, err error) {
+						t.Helper()
+						if test.ids == nil {
+							var commandErr mongo.CommandError
+							require.ErrorAs(t, err, &commandErr)
+							require.EqualValues(t, 2, commandErr.Code)
+							return
+						}
+						require.NoError(t, err)
+						var rows []struct {
+							ID string `bson:"_id"`
+						}
+						require.NoError(t, cursor.All(ctx, &rows))
+						var ids []string
+						for _, row := range rows {
+							ids = append(ids, row.ID)
+						}
+						require.ElementsMatch(t, test.ids, ids)
+					}
+					check(collection.Find(ctx, filter))
+					check(collection.Aggregate(ctx, bson.A{bson.D{{"$match", filter}}}))
+				})
+			}
+		})
+	}
+}
