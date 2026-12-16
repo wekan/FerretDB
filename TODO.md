@@ -159,7 +159,8 @@ newest push, and the platforms each test image publishes from its registry.
   supplies the required keys. Expand planning to other disjunction shapes. Verify multikey
   restrictions and index behavior against MongoDB.
 - **Index statistics parity:** track index use on remaining backends and
-  align counter lifetimes and operation counts with MongoDB.
+  align native SQL counter lifetimes and operation counts with MongoDB.
+  Verify SQLite write, fast-count, and index-modification accounting.
 - **Operation listing parity:** support idle transaction sessions, cross-user access through
   the `inprog` and `killop` privileges. Extend cancellation to long-running
   expressions. `$project`, `$set`, and `$addFields` can interrupt nested

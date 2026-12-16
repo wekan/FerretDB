@@ -378,7 +378,7 @@ Related [issue](https://github.com/FerretDB/FerretDB/issues/1917).
 | `$geoNear`           | ❌     | Not implemented |
 | `$graphLookup`       | ✅     | Traverses a collection in the same database, with a disk-backed index when needed. Supports whole Decimal128 depth limits and mixed BSON numeric keys. |
 | `$group`             | ⚠️    | Supported; accumulators limited to `$sum` and `$count` |
-| `$indexStats`        | ⚠️     | PostgreSQL reports native scans with `track_counts` enabled and omits `accesses.since`. SQLite starts collecting process-local query-plan counts for the collection on its first `$indexStats` call and reports the tracking start time. MySQL reports Performance Schema `COUNT_FETCH` when table I/O instrumentation is enabled and the backend user can read its statistics. It omits `accesses.since`. |
+| `$indexStats`        | ⚠️     | PostgreSQL reports native scans with `track_counts` enabled and omits `accesses.since`. SQLite reports process-local document query-plan counts from collection registration, including queries before the first `$indexStats` call. Indexes created in the current process report their creation time as `accesses.since`. MySQL reports Performance Schema `COUNT_FETCH` when table I/O instrumentation is enabled and the backend user can read its statistics. It omits `accesses.since`. |
 | `$limit`             | ✅    | Supported |
 | `$listLocalSessions` | ⚠️     | First stage of a database-level pipeline. Lists active in-memory sessions for the current identity. Cross-user listing requires role-based authorization, which is pending. |
 | `$listSessions`      | ❌     | Not implemented |

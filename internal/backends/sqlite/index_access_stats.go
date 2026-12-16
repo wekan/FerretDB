@@ -27,7 +27,7 @@ import (
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
 )
 
-// IndexAccessStats starts or reads the collection's local query-plan counters.
+// IndexAccessStats reads the collection's local query-plan counters.
 func (c *collection) IndexAccessStats(ctx context.Context) ([]backends.IndexAccessStats, error) {
 	meta, err := c.r.CollectionGet(ctx, c.dbName, c.name)
 	if err != nil || meta == nil {

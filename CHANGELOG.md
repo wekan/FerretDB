@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Collect SQLite index usage from collection registration, so the first
+  `$indexStats` request includes earlier indexed document queries. Newly created
+  indexes start with their own counters.
+
 - Support unique sparse B-tree indexes on native PostgreSQL, including compound
   and multikey indexes. Reject duplicate BSON keys across documents during index
   creation, inserts, and updates.

@@ -90,8 +90,8 @@ func TestAggregateIndexStats(t *testing.T) {
 		return records, err
 	}
 
-	if setup.IsSQLite(t) {
-		require.NoError(t, collection.FindOne(ctx, bson.M{"value": "v500"}).Err())
+	if setup.IsSQLite(t) || setup.IsMongoDB(t) {
+		require.NoError(t, collection.FindOne(ctx, bson.M{"value": "v500"}, options.FindOne().SetHint("value_index")).Err())
 	}
 
 	initial, err := list()
@@ -109,8 +109,8 @@ func TestAggregateIndexStats(t *testing.T) {
 	require.NotEmpty(t, initial[0].Host)
 	require.GreaterOrEqual(t, initial[0].Accesses.Ops, int64(0))
 
-	if setup.IsSQLite(t) {
-		require.Equal(t, int64(0), initial[0].Accesses.Ops)
+	if setup.IsSQLite(t) || setup.IsMongoDB(t) {
+		require.Equal(t, int64(1), initial[0].Accesses.Ops)
 		require.False(t, initial[0].Accesses.Since.IsZero())
 	}
 

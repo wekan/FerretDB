@@ -31,8 +31,19 @@ type indexUsageCount struct {
 	since time.Time
 }
 
-// IndexUsage starts tracking an existing collection and returns a snapshot.
-// Tracking is process-local and starts when statistics are first requested.
+// registerIndexUsage starts process-local tracking when a collection is registered.
+func (r *Registry) registerIndexUsage(uuid string) {
+	if uuid == "" {
+		return
+	}
+	r.usageMu.Lock()
+	defer r.usageMu.Unlock()
+	if r.usage[uuid] == nil {
+		r.usage[uuid] = &indexUsage{since: time.Now().UTC(), indexes: make(map[string]indexUsageCount)}
+	}
+}
+
+// IndexUsage returns a snapshot of the collection's process-local counters.
 func (r *Registry) IndexUsage(db, name, uuid string) ([]backends.IndexAccessStats, error) {
 	r.rw.RLock()
 	defer r.rw.RUnlock()
@@ -43,13 +54,9 @@ func (r *Registry) IndexUsage(db, name, uuid string) ([]backends.IndexAccessStat
 
 	r.usageMu.Lock()
 	defer r.usageMu.Unlock()
-	if r.usage == nil {
-		r.usage = make(map[string]*indexUsage)
-	}
 	usage := r.usage[uuid]
 	if usage == nil {
-		usage = &indexUsage{since: time.Now().UTC(), indexes: make(map[string]indexUsageCount)}
-		r.usage[uuid] = usage
+		return nil, nil
 	}
 
 	result := make([]backends.IndexAccessStats, 0, len(collection.Settings.Indexes))
@@ -68,7 +75,7 @@ func (r *Registry) IndexUsage(db, name, uuid string) ([]backends.IndexAccessStat
 	return result, nil
 }
 
-// IndexUsageTracker returns a recorder only after tracking has been enabled.
+// IndexUsageTracker returns a recorder tied to the current index catalog.
 // A plan from before a catalog change cannot update counters after that change.
 func (r *Registry) IndexUsageTracker(uuid string) func([]string) {
 	r.usageMu.Lock()
@@ -87,7 +94,7 @@ func (r *Registry) IndexUsageTracker(uuid string) func([]string) {
 		for _, name := range names {
 			counter := usage.indexes[name]
 			if counter.since.IsZero() {
-				counter.since = time.Now().UTC()
+				counter.since = usage.since
 			}
 			counter.count++
 			usage.indexes[name] = counter

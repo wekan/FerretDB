@@ -94,6 +94,7 @@ func NewRegistry(u string, batchSize int, l *slog.Logger, sp *state.Provider) (*
 		l:         l,
 		BatchSize: batchSize,
 		colls:     map[string]map[string]*Collection{},
+		usage:     make(map[string]*indexUsage),
 	}
 
 	for name, db := range initDBs {
@@ -172,6 +173,9 @@ func (r *Registry) initCollections(ctx context.Context, dbName string, db *fsql.
 		return lazyerrors.Error(err)
 	}
 
+	for _, c := range colls {
+		r.registerIndexUsage(c.Settings.UUID)
+	}
 	r.colls[dbName] = colls
 
 	return nil
@@ -209,6 +213,7 @@ func (r *Registry) discoverCollections(ctx context.Context, dbName string, db *f
 	}
 	for name, c := range discovered {
 		if r.colls[dbName][name] == nil || c.TimeSeries() || r.colls[dbName][name].TimeSeries() {
+			r.registerIndexUsage(c.Settings.UUID)
 			r.colls[dbName][name] = c
 		}
 	}
@@ -798,6 +803,7 @@ func (r *Registry) collectionCreate(ctx context.Context, params *CollectionCreat
 	if r.colls[dbName] == nil {
 		r.colls[dbName] = map[string]*Collection{}
 	}
+	r.registerIndexUsage(settings.UUID)
 	r.colls[dbName][collectionName] = &Collection{
 		Name:      collectionName,
 		TableName: tableName,
