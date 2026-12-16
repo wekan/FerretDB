@@ -9,8 +9,8 @@ newest push, and the platforms each test image publishes from its registry.
 
 ## MongoDB compatibility
 
-- **BSON compatibility:** verify DBPointer and Code with Scope on remote
-  storage backends.
+- **BSON compatibility:** verify legacy BSON storage on PostgreSQL, MySQL, and
+  remote shared SQL engines. SQLite, Turso, and DuckDB are covered.
   Verify Symbol indexing and conversion edge cases across
   backends. Verify legacy BSON undefined
   behavior beyond the covered string, regex, timestamp, BSON size, object merge,

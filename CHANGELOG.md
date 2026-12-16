@@ -6,7 +6,8 @@
 
 - Preserve legacy BSON DBPointer namespace and ObjectID values through
   the wire codec and native storage. Support `$type: "dbPointer"`, BSON
-  ordering, and the Extended JSON `$dbPointer` wrapper.
+  ordering, and the Extended JSON `$dbPointer` wrapper. Legacy BSON
+  storage and Extended JSON integration tests also pass on Turso and DuckDB.
 
 - Preserve BSON Code with Scope through the wire codec and storage. Support
   `$type: "javascriptWithScope"` and the Extended JSON `$code` and
