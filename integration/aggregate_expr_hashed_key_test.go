@@ -69,6 +69,8 @@ func TestAggregateExprHashedIndexKey(t *testing.T) {
 		{"Missing", "$missing", 2338878944348059895},
 		{"Null", nil, 2338878944348059895},
 		{"Undefined", primitive.Undefined{}, 40158834000849533},
+		{"MinKey", primitive.MinKey{}, 7961148599568647290},
+		{"MaxKey", primitive.MaxKey{}, 5504842513779440750},
 		{"NestedUndefined", bson.D{{"x", primitive.Undefined{}}}, -4179596223444938007},
 		{"String", "é", -590412542577746911},
 		{"Bool", true, 6405873908747105701},
