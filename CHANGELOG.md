@@ -2,7 +2,7 @@
 
 <!-- markdownlint-disable MD024 MD034 -->
 
-## Upcoming FerretDB release
+## [v1.131.0](https://github.com/wekan/FerretDB/releases/tag/v1.131.0) (2026-12-16)
 
 - Match literal and regex `$all` members independently on dotted paths.
   Preserve missing branches for null comparisons and compare terminal array
