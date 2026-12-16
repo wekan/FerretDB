@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Persist ordinary TTL index options on native PostgreSQL. Recheck current
+  documents and the committed TTL policy under locks before deleting expired
+  documents.
+
 - Recheck SQLite TTL candidates against the current document and index policy
   in the deletion transaction. A document updated to a future date or outside
   the partial filter survives cleanup.

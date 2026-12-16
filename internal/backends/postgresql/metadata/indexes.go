@@ -30,6 +30,7 @@ type Indexes []IndexInfo
 
 // IndexInfo represents information about a single index.
 type IndexInfo struct {
+	ExpireAfterSeconds      *int32
 	Name                    string
 	PgIndex                 string
 	Key                     []IndexKeyPair
@@ -65,6 +66,10 @@ func (indexes Indexes) deepCopy() Indexes {
 			Hidden:               index.Hidden,
 			Sphere2DIndexVersion: index.Sphere2DIndexVersion,
 			Plane2DOptions:       index.Plane2DOptions,
+		}
+		if index.ExpireAfterSeconds != nil {
+			seconds := *index.ExpireAfterSeconds
+			res[i].ExpireAfterSeconds = &seconds
 		}
 		if index.Collation != nil {
 			res[i].Collation = index.Collation.DeepCopy()
@@ -110,6 +115,9 @@ func (indexes Indexes) marshal() *types.Array {
 			"key", key,
 			"unique", index.Unique,
 		))
+		if index.ExpireAfterSeconds != nil {
+			entry.Set("expireAfterSeconds", *index.ExpireAfterSeconds)
+		}
 		if geo.Len() != 0 {
 			entry.Set("geo", geo)
 		}
@@ -214,6 +222,11 @@ func (s *Indexes) unmarshal(a *types.Array) error {
 			PartialFilterExpression: partial,
 			Sphere2DIndexVersion:    version,
 			Plane2DOptions:          planar,
+		}
+		if value, _ := index.Get("expireAfterSeconds"); value != nil {
+			if seconds, ok := value.(int32); ok {
+				res[i].ExpireAfterSeconds = &seconds
+			}
 		}
 	}
 

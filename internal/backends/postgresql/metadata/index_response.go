@@ -22,6 +22,7 @@ import (
 func (index IndexInfo) BackendInfo() backends.IndexInfo {
 	result := backends.IndexInfo{
 		Name:                    index.Name,
+		ExpireAfterSeconds:      index.ExpireAfterSeconds,
 		Hidden:                  index.Hidden,
 		Collation:               index.Collation,
 		PartialFilterExpression: index.PartialFilterExpression,

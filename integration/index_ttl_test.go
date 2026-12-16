@@ -755,8 +755,8 @@ func TestTimeSeriesRejectsIndexExpirationChange(t *testing.T) {
 
 func TestIndexTTLMultikey(t *testing.T) {
 	t.Parallel()
-	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
-		t.Skip("TTL parity verified on SQLite and MongoDB")
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires SQLite, native PostgreSQL, or MongoDB")
 	}
 	s := setup.SetupWithOpts(t, &setup.SetupOpts{
 		BackendOptions: &setup.BackendOpts{TTLCleanupInterval: 100 * time.Millisecond},

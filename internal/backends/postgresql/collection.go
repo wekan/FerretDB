@@ -456,6 +456,10 @@ func (c *collection) DeleteAll(ctx context.Context, params *backends.DeleteAllPa
 		return &backends.DeleteAllResult{Deleted: 0}, nil
 	}
 
+	if c.r.NativePostgreSQL() && params.TTLIndex != nil && params.TTLMatch != nil {
+		return deleteExpiredDocuments(ctx, p, c.dbName, meta, params)
+	}
+
 	// TODO https://github.com/FerretDB/FerretDB/issues/3888
 
 	var column string
@@ -486,11 +490,9 @@ func (c *collection) DeleteAll(ctx context.Context, params *backends.DeleteAllPa
 		column = metadata.RecordIDColumn
 	}
 
-	q := fmt.Sprintf(`DELETE FROM %s WHERE %s IN (%s)`,
-		pgx.Identifier{c.dbName, meta.TableName}.Sanitize(),
-		column,
-		strings.Join(placeholders, ", "),
-	)
+	table := pgx.Identifier{c.dbName, meta.TableName}.Sanitize()
+	where := fmt.Sprintf("%s IN (%s)", column, strings.Join(placeholders, ", "))
+	q := fmt.Sprintf("DELETE FROM %s WHERE %s", table, where)
 
 	res, err := p.Exec(ctx, q, args...)
 	if err != nil {
@@ -817,6 +819,10 @@ func (c *collection) CreateIndexes(ctx context.Context, params *backends.CreateI
 			Key:                     make([]metadata.IndexKeyPair, len(index.Key)),
 			Unique:                  index.Unique,
 			Sparse:                  index.Sparse,
+		}
+
+		if c.r.NativePostgreSQL() {
+			indexes[i].ExpireAfterSeconds = index.ExpireAfterSeconds
 		}
 
 		for j, key := range index.Key {
