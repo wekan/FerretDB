@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Validate `$addFields`, `$match`, `$project`, `$replaceRoot`, and `$set`
+  arguments in aggregation explain. Match MongoDB error codes for invalid
+  `$replaceRoot` specifications.
+
 - Validate `$count`, `$limit`, `$sample`, `$skip`, `$sort`, `$unset`, and
   `$unwind` arguments in all aggregation explain modes.
 

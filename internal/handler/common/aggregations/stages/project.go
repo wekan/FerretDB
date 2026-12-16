@@ -40,13 +40,9 @@ type project struct {
 
 // newProject validates projection document and creates a new $project stage.
 func newProject(stage *types.Document) (aggregations.Stage, error) {
-	fields, err := common.GetRequiredParam[*types.Document](stage, "$project")
+	fields, err := projectFields(stage)
 	if err != nil {
-		return nil, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrProjectBadExpression,
-			"$project specification must be an object",
-			"$project (stage)",
-		)
+		return nil, err
 	}
 
 	validated, inclusion, err := projection.ValidateProjection(fields)
@@ -58,6 +54,18 @@ func newProject(stage *types.Document) (aggregations.Stage, error) {
 		projection: validated,
 		inclusion:  inclusion,
 	}, nil
+}
+
+func projectFields(stage *types.Document) (*types.Document, error) {
+	fields, err := common.GetRequiredParam[*types.Document](stage, "$project")
+	if err != nil {
+		return nil, handlererrors.NewCommandErrorMsgWithArgument(
+			handlererrors.ErrProjectBadExpression,
+			"$project specification must be an object",
+			"$project (stage)",
+		)
+	}
+	return fields, nil
 }
 
 // Process implements Stage interface.

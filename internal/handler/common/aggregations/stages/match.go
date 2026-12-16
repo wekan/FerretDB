@@ -32,6 +32,21 @@ type match struct {
 
 // newMatch creates a new $match stage.
 func newMatch(stage *types.Document) (aggregations.Stage, error) {
+	filter, err := parseMatchFilter(stage)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateMatch(filter); err != nil {
+		return nil, err
+	}
+
+	return &match{
+		filter: filter,
+	}, nil
+}
+
+// parseMatchFilter validates query operands without evaluating expressions.
+func parseMatchFilter(stage *types.Document) (*types.Document, error) {
 	filter, err := common.GetRequiredParam[*types.Document](stage, "$match")
 	if err != nil {
 		return nil, handlererrors.NewCommandErrorMsgWithArgument(
@@ -44,13 +59,7 @@ func newMatch(stage *types.Document) (aggregations.Stage, error) {
 	if err := common.ValidateMatchFilter(filter); err != nil {
 		return nil, err
 	}
-	if err := validateMatch(filter); err != nil {
-		return nil, err
-	}
-
-	return &match{
-		filter: filter,
-	}, nil
+	return filter, nil
 }
 
 // Process implements Stage interface.

@@ -199,14 +199,8 @@ func (m *projectionMode) record(key string, root bool, value any) (any, error) {
 //   - `ErrAggregatePositionalProject` when positional projection contains empty path;
 //   - `ErrNotImplemented` when there is unimplemented projection operators and expressions.
 func ValidateProjection(projection *types.Document) (*types.Document, bool, error) {
-	if projection.Len() == 0 {
-		return nil, false, projectionPathError("$project", handlererrors.ErrEmptyProject,
-			"projection specification must have at least one field")
-	}
-
-	flattened := types.MakeDocument(projection.Len())
-	var mode projectionMode
-	if err := make(projectionPaths).validate(projection, "", flattened, "$project", &mode); err != nil {
+	flattened, inclusion, err := parseProjection(projection)
+	if err != nil {
 		return nil, false, err
 	}
 
@@ -229,6 +223,27 @@ func ValidateProjection(projection *types.Document) (*types.Document, bool, erro
 		}
 	}
 
+	return flattened, inclusion, nil
+}
+
+// ValidateProjectionShape checks selection modes and output paths without
+// evaluating expressions that may refer to enclosing pipeline variables.
+func ValidateProjectionShape(projection *types.Document) error {
+	_, _, err := parseProjection(projection)
+	return err
+}
+
+func parseProjection(projection *types.Document) (*types.Document, bool, error) {
+	if projection.Len() == 0 {
+		return nil, false, projectionPathError("$project", handlererrors.ErrEmptyProject,
+			"projection specification must have at least one field")
+	}
+
+	flattened := types.MakeDocument(projection.Len())
+	var mode projectionMode
+	if err := make(projectionPaths).validate(projection, "", flattened, "$project", &mode); err != nil {
+		return nil, false, err
+	}
 	return flattened, mode.isInclusion(), nil
 }
 

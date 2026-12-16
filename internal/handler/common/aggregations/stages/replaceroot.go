@@ -47,17 +47,27 @@ func newReplaceRoot(stage *types.Document) (aggregations.Stage, error) {
 	fields, err := common.GetRequiredParam[*types.Document](stage, "$replaceRoot")
 	if err != nil {
 		return nil, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrTypeMismatch,
+			handlererrors.ErrorCode(40229),
 			"expected an object as specification for $replaceRoot stage",
 			"$replaceRoot (stage)",
 		)
 	}
 
+	for _, field := range fields.Keys() {
+		if field != "newRoot" {
+			return nil, handlererrors.NewCommandErrorMsgWithArgument(
+				handlererrors.ErrFailedToParseInput,
+				fmt.Sprintf("BSON field '$replaceRoot.%s' is an unknown field.", field),
+				"$replaceRoot (stage)",
+			)
+		}
+	}
+
 	newRoot, err := fields.Get("newRoot")
 	if err != nil {
 		return nil, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrFailedToParse,
-			"$replaceRoot requires an object with a 'newRoot' field",
+			handlererrors.ErrMissingField,
+			"BSON field '$replaceRoot.newRoot' is missing but a required field",
 			"$replaceRoot (stage)",
 		)
 	}

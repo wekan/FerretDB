@@ -105,7 +105,24 @@ func validateStage(stage *types.Document, scope map[string]bool, explain bool) e
 			return handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrFailedToParse,
 				"Invalid $project :: caused by :: "+cmdErr.Err().Error(), "$project (stage)")
 		}
-		return err
+		if err != nil || !explain {
+			return err
+		}
+		switch name {
+		case "$match":
+			_, err = parseMatchFilter(stage)
+			return err
+		case "$project":
+			fields, err := projectFields(stage)
+			if err != nil {
+				return err
+			}
+			return projection.ValidateProjectionShape(fields)
+		case "$addFields", "$replaceRoot", "$set":
+			_, err = NewStage(stage)
+			return err
+		}
+		return nil
 	}
 }
 

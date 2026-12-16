@@ -2362,6 +2362,14 @@ func TestExplainAggregateStageArguments(t *testing.T) {
 		code  int32
 	}{
 		{"ZeroLimit", bson.D{{"$limit", 0}}, 15958},
+		{"EmptyProjection", bson.D{{"$project", bson.D{}}}, 51272},
+		{"MixedProjection", bson.D{{"$project", bson.D{{"include", 1}, {"exclude", 0}}}}, 31254},
+		{"NonObjectSet", bson.D{{"$set", 1}}, 40272},
+		{"NonObjectAddFields", bson.D{{"$addFields", 1}}, 40272},
+		{"NonObjectMatch", bson.D{{"$match", 1}}, 15959},
+		{"NonObjectReplaceRoot", bson.D{{"$replaceRoot", 1}}, 40229},
+		{"MissingNewRoot", bson.D{{"$replaceRoot", bson.D{}}}, 40414},
+		{"UnknownReplaceRootField", bson.D{{"$replaceRoot", bson.D{{"newRoot", "$$ROOT"}, {"extra", true}}}}, 40415},
 		{"NegativeSkip", bson.D{{"$skip", -1}}, 5107200},
 		{"EmptySort", bson.D{{"$sort", bson.D{}}}, 15976},
 		{"EmptyCountField", bson.D{{"$count", ""}}, 40157},
