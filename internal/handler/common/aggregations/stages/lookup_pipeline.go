@@ -229,9 +229,6 @@ func compileForeignPipeline(from string, pipeline []any, source any) (foreignPip
 		}
 		switch stage.Command() {
 		case "$geoNear":
-			if i != 0 || source != nil {
-				return foreignPipeline{}, lookupPipelineError("$geoNear must be first in a $lookup pipeline")
-			}
 			if _, err := common.GetRequiredParam[*types.Document](stage, "$geoNear"); err != nil {
 				return foreignPipeline{}, err
 			}
@@ -464,7 +461,7 @@ func (p *foreignPipeline) run(ctx context.Context, docs []*types.Document, vars 
 // process executes scoped stages over input supplied by the source or a facet.
 func (p *foreignPipeline) process(ctx context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser, vars *types.Document, stats []aggregations.StageExecutionStats) (types.DocumentsIterator, error) {
 	pipeline := p.pipeline
-	if len(pipeline) > 0 && pipeline[0].(*types.Document).Has("$geoNear") {
+	if p.documents == nil && len(pipeline) > 0 && pipeline[0].(*types.Document).Has("$geoNear") {
 		pipeline = append([]any(nil), pipeline...)
 		if err := ResolveGeoNearConstants(pipeline[:1], vars); err != nil {
 			return nil, err
@@ -472,6 +469,11 @@ func (p *foreignPipeline) process(ctx context.Context, iter types.DocumentsItera
 	}
 
 	for i, value := range pipeline {
+		spec := value.(*types.Document)
+		if spec.Has("$geoNear") && (i != 0 || p.documents != nil) {
+			return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrorCode(40603),
+				"$geoNear must be the first stage in the pipeline", "$geoNear (stage)")
+		}
 		var stageStats []aggregations.StageExecutionStats
 		if stats != nil {
 			stageStats = stats[i : i+1]
@@ -510,7 +512,7 @@ func (p *foreignPipeline) process(ctx context.Context, iter types.DocumentsItera
 			scoped.allowDiskUse = p.allowDiskUse
 			stage = &scoped
 		default:
-			spec, err := BindStageExpressions(value.(*types.Document), vars)
+			spec, err := BindStageExpressions(spec, vars)
 			if err != nil {
 				return nil, err
 			}

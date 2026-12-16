@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Report misplaced `$geoNear` in a `$lookup` pipeline only when it runs for
+  an outer document, matching MongoDB error 40603.
+
 - Reject misplaced `$geoNear` stages in `$unionWith` pipelines with MongoDB
   error 40603 in aggregation and explain.
 

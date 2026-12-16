@@ -2472,3 +2472,39 @@ func TestExplainAggregateStageArguments(t *testing.T) {
 		})
 	}
 }
+
+func TestExplainLookupGeoNearPlacement(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.D{{"_id", 1}})
+	require.NoError(t, err)
+	geoNear := bson.D{{"$geoNear", bson.D{{"near", bson.A{0, 0}}, {"distanceField", "distance"}}}}
+	for _, tc := range []struct {
+		name   string
+		lookup bson.D
+	}{
+		{"Collection", bson.D{{"from", collection.Name()}, {"as", "joined"}, {"pipeline", bson.A{bson.D{{"$limit", 1}}, geoNear}}}},
+		{"Inline", bson.D{{"as", "joined"}, {"pipeline", bson.A{bson.D{{"$documents", bson.A{bson.D{{"value", 1}}}}}, geoNear}}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, id := range []int{0, 1} {
+				pipeline := bson.A{bson.D{{"$match", bson.D{{"_id", id}}}}, bson.D{{"$lookup", tc.lookup}}}
+				command := bson.D{{"aggregate", collection.Name()}, {"pipeline", pipeline}, {"cursor", bson.D{}}}
+				for _, mode := range []string{"aggregate", "queryPlanner", "executionStats", "allPlansExecution"} {
+					request := command
+					if mode != "aggregate" {
+						request = bson.D{{"explain", command}, {"verbosity", mode}}
+					}
+					err := collection.Database().RunCommand(ctx, request).Err()
+					if id == 0 || mode == "queryPlanner" {
+						require.NoError(t, err, "id=%d %s", id, mode)
+						continue
+					}
+					var cmdErr mongo.CommandError
+					require.ErrorAs(t, err, &cmdErr, "id=%d %s", id, mode)
+					require.EqualValues(t, 40603, cmdErr.Code, "id=%d %s", id, mode)
+				}
+			}
+		})
+	}
+}

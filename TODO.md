@@ -94,8 +94,7 @@ newest push, and the platforms each test image publishes from its registry.
   versions and additional aggregation optimizations beyond constant folding.
   Verify remaining group and window option edge cases, and extend explain-time
   argument validation to other specialized stages. Verify remaining
-  `$lookup` namespace forms and nested stage restrictions, including when
-  correlated `$lookup` reports a misplaced `$geoNear` at execution time.
+  `$lookup` namespace forms and remaining nested stage restrictions.
   Verify planner output and add storage-level scan counters for dry-run
   writes across backends. Verify collation defaults against later MongoDB
   releases.

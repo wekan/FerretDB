@@ -240,7 +240,7 @@ func BindGeoNearIndexes(ctx context.Context, pipeline []aggregations.Stage, coll
 }
 
 func (p *foreignPipeline) bindGeoNearIndexes(ctx context.Context, list func(context.Context, string) ([]backends.IndexInfo, error)) error {
-	if len(p.pipeline) > 0 && p.pipeline[0].(*types.Document).Has("$geoNear") {
+	if p.documents == nil && len(p.pipeline) > 0 && p.pipeline[0].(*types.Document).Has("$geoNear") {
 		indexes, err := list(ctx, p.from)
 		if err != nil {
 			return err
