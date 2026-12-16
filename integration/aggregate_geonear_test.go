@@ -1484,3 +1484,54 @@ func TestAggregateGeoNearImplicitHiddenIndex(t *testing.T) {
 	require.Len(t, rows, 1)
 	require.InDelta(t, 2*6_378_100*math.Pi/180, rows[0]["distance"], 1e-6)
 }
+
+func TestAggregateGeoNearMultipleSphericalKeys(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.D{{"first", bson.A{1, 0}}, {"second", bson.A{2, 0}}, {"tag", 1}})
+	require.NoError(t, err)
+	indexes := collection.Indexes()
+	geoKeys := bson.D{{"first", "2dsphere"}, {"second", "2dsphere"}}
+	index, err := indexes.CreateOne(ctx, mongo.IndexModel{Keys: geoKeys})
+	require.NoError(t, err)
+
+	check := func(key string, filter bson.D, degrees float64) {
+		t.Helper()
+		origin := bson.D{{"type", "Point"}, {"coordinates", bson.A{0, 0}}}
+		spec := bson.D{{"near", origin}, {"distanceField", "distance"}}
+		if key != "" {
+			spec = append(spec, bson.E{Key: "key", Value: key})
+		}
+		if filter != nil {
+			spec = append(spec, bson.E{Key: "query", Value: filter})
+		}
+		cursor, err := collection.Aggregate(ctx, bson.A{bson.D{{"$geoNear", spec}}})
+		if degrees == 0 {
+			var commandErr mongo.CommandError
+			require.ErrorAs(t, err, &commandErr)
+			require.EqualValues(t, 291, commandErr.Code)
+			return
+		}
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cursor.All(ctx, &rows))
+		require.Len(t, rows, 1)
+		require.InDelta(t, degrees*6_378_100*math.Pi/180, rows[0]["distance"], 1e-6)
+	}
+
+	check("", nil, 1)
+	check("first", nil, 1)
+	check("second", nil, 0)
+
+	_, err = indexes.DropOne(ctx, index)
+	require.NoError(t, err)
+	_, err = indexes.CreateOne(ctx, mongo.IndexModel{Keys: append(bson.D{{"tag", 1}}, geoKeys...)})
+	require.NoError(t, err)
+	check("", nil, 0)
+	check("first", nil, 0)
+	check("second", nil, 0)
+	filter := bson.D{{"tag", 1}}
+	check("", filter, 1)
+	check("first", filter, 1)
+	check("second", filter, 2)
+}

@@ -400,7 +400,10 @@ func (g *geoNear) selectGeoIndex(indexes []backends.IndexInfo) error {
 				}
 			}
 		}
-		for _, key := range index.Key {
+		for position, key := range index.Key {
+			if position > 0 && g.key != "" && g.hint == nil && (g.filter == nil || g.filter.Len() == 0) {
+				break
+			}
 			if g.key != "" && key.Field != g.key {
 				continue
 			}
@@ -410,6 +413,9 @@ func (g *geoNear) selectGeoIndex(indexes []backends.IndexInfo) error {
 			}
 			if key.Sphere2D && (g.key == "" || len(sphere) == 0) {
 				sphere = append(sphere, key.Field)
+				if g.key == "" {
+					break
+				}
 			}
 		}
 	}

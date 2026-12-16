@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Resolve an implicit `$geoNear.key` from the first geospatial field of a
+  compound index. Require the selected field to lead the index for queries
+  without a filter or hint.
+
 - Include hidden geospatial indexes when resolving an implicit `$geoNear.key`,
   then require a visible eligible index to execute the query.
 
