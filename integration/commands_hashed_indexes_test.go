@@ -326,6 +326,31 @@ func TestCommandsCompoundHashedIndexes(t *testing.T) {
 	require.Error(t, err)
 }
 
+func TestCommandsHashedIndexSymbol(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMySQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires named hashed index hints")
+	}
+	ctx, collection := setup.Setup(t)
+	symbol := primitive.Symbol("name")
+	_, err := collection.InsertMany(ctx, []any{
+		bson.D{{"_id", "symbol"}, {"value", symbol}},
+		bson.D{{"_id", "string"}, {"value", "name"}},
+		bson.D{{"_id", "other"}, {"value", "other"}},
+	})
+	require.NoError(t, err)
+	index, err := collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"value", "hashed"}}})
+	require.NoError(t, err)
+	for _, value := range []any{symbol, "name"} {
+		cursor, err := collection.Find(ctx, bson.D{{"value", value}},
+			options.Find().SetHint(index).SetSort(bson.D{{"_id", 1}}).SetProjection(bson.D{{"_id", 1}}))
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cursor.All(ctx, &rows))
+		require.Equal(t, []bson.M{{"_id": "string"}, {"_id": "symbol"}}, rows)
+	}
+}
+
 func TestCommandsHashedIndexMinMaxKey(t *testing.T) {
 	t.Parallel()
 	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMySQL(t) && !setup.IsMongoDB(t) && !setup.IsSQLStore(t) {

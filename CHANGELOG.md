@@ -6,7 +6,8 @@
 
 - Preserve deprecated BSON Symbol values through the wire codec and document
   storage. Support `$type: "symbol"`, string-equivalent BSON comparisons,
-  and the Extended JSON `$symbol` wrapper.
+  and the Extended JSON `$symbol` wrapper. Hashed indexes use the same key
+  for a Symbol and a string with identical text.
 
 - Preserve BSON MinKey and MaxKey through the wire codec and document
   storage. Support BSON sort ordering, query and aggregation `$type`, and
