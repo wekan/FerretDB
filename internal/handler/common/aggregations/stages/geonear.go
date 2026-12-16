@@ -389,7 +389,7 @@ func (g *geoNear) selectGeoIndex(indexes []backends.IndexInfo) error {
 			}
 			if index.Collation != nil {
 				locale, _ := index.Collation.Get("locale")
-				if locale != "simple" {
+				if locale != "simple" && hasGeoNearFilterString(index.PartialFilterExpression) {
 					continue
 				}
 			}
@@ -432,6 +432,29 @@ func (g *geoNear) selectGeoIndex(indexes []backends.IndexInfo) error {
 			"More than one geospatial index matches $geoNear; specify its field using key", "$geoNear (stage)")
 	}
 	return nil
+}
+
+// hasGeoNearFilterString detects partial filters whose string comparisons
+// cannot be proven under the query's simple collation. Field names themselves
+// are independent of collation.
+func hasGeoNearFilterString(value any) bool {
+	switch value := value.(type) {
+	case string:
+		return true
+	case *types.Document:
+		for _, field := range value.Values() {
+			if hasGeoNearFilterString(field) {
+				return true
+			}
+		}
+	case *types.Array:
+		for i := 0; i < value.Len(); i++ {
+			if hasGeoNearFilterString(must.NotFail(value.Get(i))) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // validateGeoIndex checks the origin against the index chosen after hinting.

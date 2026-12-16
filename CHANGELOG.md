@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Allow `$geoNear` to use a collated partial index when the simple-collation
+  query implies a partial filter with no string operands.
+
 - Resolve the implicit `$geoNear.key` before applying partial-index eligibility,
   matching MongoDB errors for ambiguous fields and ineligible partial indexes.
 
