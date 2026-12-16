@@ -895,3 +895,28 @@ func TestUpdateReplacementEmbeddedIDShape(t *testing.T) {
 	require.NoError(t, collection.FindOne(ctx, filter).Decode(&row))
 	require.Equal(t, false, row["active"])
 }
+
+func TestUpdateReplacementEquivalentNumericID(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.D{{"_id", int32(7)}, {"v", "before"}})
+	require.NoError(t, err)
+	_, err = collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"v", 1}}})
+	require.NoError(t, err)
+	filter := bson.D{{"_id", int32(7)}}
+	replacement := bson.D{{"_id", int64(7)}, {"v", "after"}}
+	result, err := collection.ReplaceOne(ctx, filter, replacement)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, result.ModifiedCount)
+	var row bson.Raw
+	require.NoError(t, collection.FindOne(ctx, filter).Decode(&row))
+	require.Equal(t, bson.TypeInt64, row.Lookup("_id").Type)
+	require.Equal(t, "after", row.Lookup("v").StringValue())
+	require.ErrorIs(t, collection.FindOne(ctx, bson.D{{"v", "before"}}).Err(), mongo.ErrNoDocuments)
+	require.NoError(t, collection.FindOne(ctx, bson.D{{"v", "after"}}).Err())
+
+	result, err = collection.UpdateOne(ctx, bson.D{{"_id", int64(7)}}, bson.D{{"$set", bson.D{{"v", "updated"}}}})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, result.ModifiedCount)
+	require.NoError(t, collection.FindOne(ctx, bson.D{{"v", "updated"}}).Err())
+}

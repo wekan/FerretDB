@@ -188,13 +188,13 @@ func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllPa
 
 	updateSQL := "UPDATE %q.%q SET %q = parse_json('%s') WHERE \"_id\" = '%s'"
 
-	for _, doc := range params.Docs {
+	for i, doc := range params.Docs {
 		jsonBytes, err := marshalHana(doc)
 		if err != nil {
 			return nil, lazyerrors.Error(err)
 		}
 
-		id, _ := doc.Get("_id")
+		id := params.LookupID(i)
 		must.NotBeZero(id)
 
 		line := fmt.Sprintf(updateSQL, c.database, c.name, c.name, jsonBytes, id)

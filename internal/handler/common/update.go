@@ -101,6 +101,7 @@ func updateDocument(ctx context.Context, c backends.Collection, cmd string, iter
 			}
 		}
 
+		originalID, _ := doc.Get("_id")
 		var updatePaths backends.UpdateJournalPaths
 		switch {
 		case param.Pipeline != nil:
@@ -166,7 +167,11 @@ func updateDocument(ctx context.Context, c backends.Collection, cmd string, iter
 			return result, nil
 		} else if modified {
 			if c != nil {
-				if _, err := c.UpdateAll(ctx, &backends.UpdateAllParams{Docs: []*types.Document{doc}, Replacement: replacement, UpdatePaths: updatePaths}); err != nil {
+				params := &backends.UpdateAllParams{Docs: []*types.Document{doc}, Replacement: replacement, UpdatePaths: updatePaths}
+				if replacement && !types.Identical(originalID, must.NotFail(doc.Get("_id"))) {
+					params.OriginalIDs = []any{originalID}
+				}
+				if _, err := c.UpdateAll(ctx, params); err != nil {
 					return nil, lazyerrors.Error(err)
 				}
 			}

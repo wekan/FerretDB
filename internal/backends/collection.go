@@ -284,9 +284,20 @@ func (cc *collectionContract) InsertAll(ctx context.Context, params *InsertAllPa
 
 // UpdateAllParams represents the parameters of Collection.Update method.
 type UpdateAllParams struct {
-	Docs        []*types.Document
+	Docs []*types.Document
+	// OriginalIDs optionally supplies the stored identifiers in Docs order.
+	// Use it when the resulting BSON encoding of an identifier changes.
+	OriginalIDs []any
 	Replacement bool
 	UpdatePaths UpdateJournalPaths // Modifier intent for change stream deltas.
+}
+
+// LookupID returns the identifier of the stored row to update.
+func (p *UpdateAllParams) LookupID(i int) any {
+	if p.OriginalIDs != nil {
+		return p.OriginalIDs[i]
+	}
+	return must.NotFail(p.Docs[i].Get("_id"))
 }
 
 // UpdateAllResult represents the results of Collection.Update method.

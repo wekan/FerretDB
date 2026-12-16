@@ -304,20 +304,34 @@ func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllPa
 		}
 		p := c.dialect.bind
 		query := "UPDATE ferret_documents SET document = " + p(1) + " WHERE collection_id = " + p(2) + " AND document_key = " + p(3)
-		for _, doc := range params.Docs {
+		rekey := "UPDATE ferret_documents SET document = " + p(1) + ", document_key = " + p(2) + " WHERE collection_id = " + p(3) + " AND document_key = " + p(4)
+		for i, doc := range params.Docs {
 			key, data, err := encodeDocument(doc)
 			if err != nil {
 				return err
 			}
-			n, err := execCount(ctx, tx, query, c.dialect.binaryValue(data), id, key)
-			if err != nil {
-				return err
+			oldKey := key
+			var n int32
+			if params.OriginalIDs != nil {
+				oldKey, err = documentKey(params.LookupID(i))
+				if err != nil {
+					return err
+				}
+				n, err = execCount(ctx, tx, rekey, c.dialect.binaryValue(data), key, id, oldKey)
+				if err != nil {
+					return duplicateDocumentError(err)
+				}
+			} else {
+				n, err = execCount(ctx, tx, query, c.dialect.binaryValue(data), id, key)
+				if err != nil {
+					return err
+				}
 			}
 			if n == 0 {
 				continue
 			}
 			if indexes.hasKeys() {
-				if err := c.removeDocumentIndexKeys(ctx, tx, id, key); err != nil {
+				if err := c.removeDocumentIndexKeys(ctx, tx, id, oldKey); err != nil {
 					return err
 				}
 			}

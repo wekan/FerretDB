@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Locate a replacement by the stored `_id` when the replacement supplies
+  a numerically equal identifier with a different BSON type. Update shared
+  SQL document keys and secondary index entries together.
+
 - Persist replacement updates that change a BSON value's numeric type or
   array shape. Compare embedded `_id` values as whole values when checking
   immutability.

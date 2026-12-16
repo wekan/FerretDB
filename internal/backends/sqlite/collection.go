@@ -453,7 +453,7 @@ func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllPa
 			}
 		}
 
-		for _, doc := range params.Docs {
+		for i, doc := range params.Docs {
 			b, err := sjson.Marshal(doc)
 			if err != nil {
 				return lazyerrors.Error(err)
@@ -466,7 +466,7 @@ func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllPa
 				}
 				arg = doc.RecordID()
 			} else {
-				id, _ := doc.Get("_id")
+				id := params.LookupID(i)
 				must.NotBeZero(id)
 				arg = string(must.NotFail(sjson.MarshalSingleValue(id)))
 			}

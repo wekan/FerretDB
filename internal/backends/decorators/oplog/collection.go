@@ -161,7 +161,7 @@ func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllPa
 				// also included immutable _id; clients rejected that modifier and had
 				// to re-fetch every update, stalling sorted/limited observers.
 				o:  doc,
-				o2: must.NotFail(types.NewDocument("_id", must.NotFail(doc.Get("_id")))),
+				o2: must.NotFail(types.NewDocument("_id", params.LookupID(i))),
 				ns: c.dbName + "." + c.name,
 				op: "u",
 			}

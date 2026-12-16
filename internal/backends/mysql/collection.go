@@ -453,7 +453,7 @@ func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllPa
 			metadata.QuoteIdent(c.dbName), metadata.QuoteIdent(meta.TableName), strings.Join(assignments, ", "))
 		q := base + idEquals()
 
-		for _, doc := range params.Docs {
+		for i, doc := range params.Docs {
 			var b []byte
 
 			b, err = sjson.Marshal(doc)
@@ -461,7 +461,7 @@ func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllPa
 				return lazyerrors.Error(err)
 			}
 
-			id, _ := doc.Get("_id")
+			id := params.LookupID(i)
 			must.NotBeZero(id)
 
 			arg := must.NotFail(sjson.MarshalSingleValue(id))

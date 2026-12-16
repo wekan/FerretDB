@@ -176,8 +176,9 @@ newest push, and the platforms each test image publishes from its registry.
   also matches DBRef documents and supplies them to modifier upserts and
   positional updates. Membership lists with one distinct literal and same-path disjunctions
   that reduce to one equality can seed upserts. Replacement upserts infer
-  only complete `_id` values. Verify storage updates across backends when
-  a replacement changes the BSON type of a numerically equivalent `_id`. Dotted `$elemMatch` also considers both
+  only complete `_id` values. Verify replacement of numerically equivalent
+  `_id` values on live PostgreSQL, MySQL, MariaDB, HANA and remote shared SQL
+  engines. SQLite, DuckDB and Turso have local integration coverage. Dotted `$elemMatch` also considers both
   explicit array positions and document fields with numeric names, as do
   `$size`, `$mod`, bit predicates, and `$type`. The latter keeps omitted
   branches distinct from BSON null.

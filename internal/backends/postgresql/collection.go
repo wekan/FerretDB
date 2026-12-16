@@ -395,13 +395,13 @@ func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllPa
 			}
 		}
 
-		for _, doc := range params.Docs {
+		for i, doc := range params.Docs {
 			var b []byte
 			if b, err = sjson.Marshal(doc); err != nil {
 				return lazyerrors.Error(err)
 			}
 
-			id, _ := doc.Get("_id")
+			id := params.LookupID(i)
 			must.NotBeZero(id)
 
 			arg := must.NotFail(sjson.MarshalSingleValue(id))
