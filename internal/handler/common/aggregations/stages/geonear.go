@@ -20,7 +20,6 @@ import (
 	"fmt"
 	"math"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
@@ -141,7 +140,7 @@ func newGeoNear(stage *types.Document) (aggregations.Stage, error) {
 			continue
 		}
 		value, _ := spec.Get(option.name)
-		number, ok := geoNearNumber(value)
+		number, ok := common.GeoNumber(value)
 		if !ok {
 			return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrTypeMismatch,
 				fmt.Sprintf("$geoNear %s must be a number", option.name), "$geoNear (stage)")
@@ -177,16 +176,6 @@ func geoNearPath(name string) (types.Path, error) {
 	return path, nil
 }
 
-// geoNearNumber converts BSON numbers to the precision used by the distance
-// math. Callers decide whether overflow to infinity is valid for their input.
-func geoNearNumber(value any) (float64, bool) {
-	if decimal, ok := value.(types.Decimal128); ok {
-		number, _ := strconv.ParseFloat(decimal.String(), 64)
-		return number, true
-	}
-	return toFloat64(value)
-}
-
 func parseGeoPoint(value any) (point geoPoint, geoJSON bool, err error) {
 	var coordinates *types.Array
 	switch value := value.(type) {
@@ -216,7 +205,7 @@ func parseGeoPoint(value any) (point geoPoint, geoJSON bool, err error) {
 	// GeoJSON permits altitude. A proximity query uses just longitude and latitude.
 	for i := 0; i < coordinates.Len(); i++ {
 		value, _ := coordinates.Get(i)
-		number, ok := geoNearNumber(value)
+		number, ok := common.GeoNumber(value)
 		if !ok || math.IsNaN(number) || math.IsInf(number, 0) {
 			return point, false, geoNearError("Location coordinates must be finite numbers")
 		}

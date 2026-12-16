@@ -1169,3 +1169,57 @@ func TestAggregateGeoNearDecimalOrigin(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateGeoNearDecimalIndexKeys(t *testing.T) {
+	t.Parallel()
+	ctx, local := setup.Setup(t)
+	decimal := func(value string) primitive.Decimal128 {
+		t.Helper()
+		d, err := primitive.ParseDecimal128(value)
+		require.NoError(t, err)
+		return d
+	}
+	for _, indexType := range []string{"2d", "2dsphere"} {
+		t.Run(indexType, func(t *testing.T) {
+			collection := local.Database().Collection(local.Name() + "_" + indexType)
+			t.Cleanup(func() { _ = collection.Drop(ctx) })
+			location := func(x any) any {
+				pair := bson.A{x, decimal("0")}
+				if indexType == "2d" {
+					return pair
+				}
+				return bson.M{"type": "Point", "coordinates": pair}
+			}
+			_, err := collection.InsertOne(ctx, bson.D{{"_id", "before"}, {"location", location(decimal("0.1"))}})
+			require.NoError(t, err)
+			_, err = collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"location", indexType}}})
+			require.NoError(t, err)
+			_, err = collection.InsertOne(ctx, bson.D{{"_id", "after"}, {"location", location(decimal("0.3"))}})
+			require.NoError(t, err)
+			updated := location(decimal("0.2"))
+			_, err = collection.UpdateByID(ctx, "after", bson.D{{"$set", bson.D{{"location", updated}}}})
+			require.NoError(t, err)
+			_, err = collection.InsertOne(ctx, bson.D{{"_id", "invalid"}, {"location", location(decimal("Infinity"))}})
+			require.Error(t, err)
+
+			near := bson.A{0, 0}
+			var origin any = near
+			unit := 1.0
+			if indexType == "2dsphere" {
+				origin = bson.D{{"type", "Point"}, {"coordinates", near}}
+				unit = 6_378_100 * math.Pi / 180
+			}
+			spec := bson.D{{"near", origin}, {"distanceField", "distance"}, {"includeLocs", "point"}}
+			cursor, err := collection.Aggregate(ctx, bson.A{bson.D{{"$geoNear", spec}}})
+			require.NoError(t, err)
+			var rows []bson.M
+			require.NoError(t, cursor.All(ctx, &rows))
+			require.Len(t, rows, 2)
+			require.Equal(t, "before", rows[0]["_id"])
+			require.Equal(t, "after", rows[1]["_id"])
+			require.InDelta(t, 0.1*unit, rows[0]["distance"], 1e-6)
+			require.InDelta(t, 0.2*unit, rows[1]["distance"], 1e-6)
+			require.Equal(t, updated, rows[1]["point"])
+		})
+	}
+}

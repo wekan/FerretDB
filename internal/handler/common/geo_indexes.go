@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strconv"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/handler/commonpath"
@@ -210,14 +211,27 @@ func VisitPlanarPoints(value any, bounds backends.Plane2DOptions, visit func(flo
 }
 
 func planarCoordinate(value any) float64 {
+	number, ok := GeoNumber(value)
+	if !ok {
+		return math.NaN()
+	}
+	return number
+}
+
+// GeoNumber converts a BSON number to the precision used by geometry
+// calculations. Callers decide whether infinity is valid for their input.
+func GeoNumber(value any) (float64, bool) {
 	switch value := value.(type) {
 	case float64:
-		return value
+		return value, true
 	case int32:
-		return float64(value)
+		return float64(value), true
 	case int64:
-		return float64(value)
+		return float64(value), true
+	case types.Decimal128:
+		number, _ := strconv.ParseFloat(value.String(), 64)
+		return number, true
 	default:
-		return math.NaN()
+		return 0, false
 	}
 }

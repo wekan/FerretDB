@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Accept finite Decimal128 coordinates in stored `2d` and `2dsphere` point
+  keys during index creation, writes, and `$geoNear` reads.
+
 - Accept finite Decimal128 coordinates in `$geoNear` origins expressed as
   GeoJSON points or legacy coordinate pairs.
 
