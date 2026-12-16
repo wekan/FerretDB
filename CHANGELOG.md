@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Validate `$lookup` and `$unionWith` option types in all aggregation explain
+  modes without opening foreign collections.
+
 - Validate `$facet` branch structure and stage restrictions in all aggregation
   explain modes, using MongoDB error codes.
 

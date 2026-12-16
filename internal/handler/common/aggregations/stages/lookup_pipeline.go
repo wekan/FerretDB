@@ -62,7 +62,7 @@ func lookupPipelineError(message string) error {
 	return handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrNotImplemented, message, "$lookup (stage)")
 }
 
-func newPipelineLookup(spec *types.Document, from string) (*Lookup, error) {
+func newPipelineLookup(spec *types.Document, from string, compile func(string, *types.Array) (foreignPipeline, error)) (*Lookup, error) {
 	for _, key := range spec.Keys() {
 		switch key {
 		case "from", "as", "let", "pipeline", "localField", "foreignField":
@@ -71,11 +71,15 @@ func newPipelineLookup(spec *types.Document, from string) (*Lookup, error) {
 		}
 	}
 
-	raw, err := common.GetRequiredParam[*types.Array](spec, "pipeline")
+	raw, err := common.GetOptionalParam(spec, "pipeline", (*types.Array)(nil))
 	if err != nil {
 		return nil, err
 	}
-	foreign, err := newForeignPipeline(from, raw)
+	if raw == nil {
+		return nil, handlererrors.NewCommandErrorMsgWithArgument(
+			handlererrors.ErrFailedToParse, "missing 'pipeline' option to $lookup stage specification", "$lookup (stage)")
+	}
+	foreign, err := compile(from, raw)
 	if err != nil {
 		return nil, err
 	}
@@ -84,7 +88,8 @@ func newPipelineLookup(spec *types.Document, from string) (*Lookup, error) {
 	if spec.Has("let") {
 		bindings, err = common.GetRequiredParam[*types.Document](spec, "let")
 		if err != nil {
-			return nil, err
+			return nil, handlererrors.NewCommandErrorMsgWithArgument(
+				handlererrors.ErrFailedToParse, "'let' option to $lookup must be an object", "$lookup (stage)")
 		}
 	}
 	path, err := lookupOutputPath(spec)

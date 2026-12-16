@@ -71,6 +71,24 @@ func validateStage(stage *types.Document, scope map[string]bool, explain bool) e
 			})
 			return err
 		}
+		if explain {
+			switch name {
+			case "$lookup":
+				if _, err := parseLookup(stage, validateForeignSource); err != nil {
+					return err
+				}
+			case "$unionWith":
+				coll, pipeline, err := parseUnionOptions(must.NotFail(stage.Get(name)))
+				if err != nil {
+					return err
+				}
+				if pipeline != nil {
+					if _, err := validateForeignSource(coll, pipeline); err != nil {
+						return err
+					}
+				}
+			}
+		}
 		spec, _ := must.NotFail(stage.Get(name)).(*types.Document)
 		if spec == nil {
 			return nil // A string $unionWith has no nested pipeline.
@@ -138,6 +156,14 @@ func validateStage(stage *types.Document, scope map[string]bool, explain bool) e
 		}
 		return nil
 	}
+}
+
+// validateForeignSource checks the pipeline namespace without compiling sub-stages,
+// whose arguments and scope are validated separately.
+func validateForeignSource(from string, pipeline *types.Array) (foreignPipeline, error) {
+	stages := must.NotFail(iterator.ConsumeValues(pipeline.Iterator()))
+	_, err := CollectionlessSource(stages, from == "")
+	return foreignPipeline{}, err
 }
 
 // validateNestedPipelineVariables checks stages from a parsed subpipeline.

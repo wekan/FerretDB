@@ -46,6 +46,11 @@ type Lookup struct {
 
 // newLookup creates a new $lookup stage for an equality join or a subpipeline.
 func newLookup(stage *types.Document) (aggregations.Stage, error) {
+	return parseLookup(stage, newForeignPipeline)
+}
+
+// parseLookup validates options with a caller-provided foreign pipeline compiler.
+func parseLookup(stage *types.Document, compile func(string, *types.Array) (foreignPipeline, error)) (aggregations.Stage, error) {
 	spec, err := stage.Get("$lookup")
 	if err != nil {
 		return nil, lazyerrors.Error(err)
@@ -71,7 +76,7 @@ func newLookup(stage *types.Document) (aggregations.Stage, error) {
 				return nil, lookupPipelineError("$lookup from must name a collection")
 			}
 		}
-		return newPipelineLookup(specDoc, from)
+		return newPipelineLookup(specDoc, from, compile)
 	}
 
 	from, err := getRequiredStringField(specDoc, "from")

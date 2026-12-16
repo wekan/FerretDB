@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -71,69 +72,23 @@ func newUnionWith(stage *types.Document) (aggregations.Stage, error) {
 		return nil, lazyerrors.Error(err)
 	}
 
-	switch spec := spec.(type) {
-	case string:
-		// Short form: { $unionWith: "<collName>" }.
-		return &UnionWith{coll: spec}, nil
-
-	case *types.Document:
-		// Long form: { $unionWith: { coll: "<collName>", pipeline: [ ... ] } }.
-		return newUnionWithObject(spec)
-
-	default:
-		return nil, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrFailedToParse,
-			fmt.Sprintf(
-				"the $unionWith stage specification must be a string or an object, got %s",
-				types.FormatAnyValue(spec),
-			),
-			"$unionWith (stage)",
-		)
+	coll, pipeline, err := parseUnionOptions(spec)
+	if err != nil {
+		return nil, err
 	}
-}
-
-// newUnionWithObject creates a $unionWith stage from its object form.
-func newUnionWithObject(specDoc *types.Document) (aggregations.Stage, error) {
-	if !specDoc.Has("coll") {
-		pipeline, err := newForeignUnion(specDoc)
+	if doc, ok := spec.(*types.Document); ok && !doc.Has("coll") {
+		if pipeline == nil {
+			return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue, "required parameter \"pipeline\" is missing", "pipeline")
+		}
+		inline, err := newForeignPipeline(coll, pipeline)
 		if err != nil {
 			return nil, err
 		}
-		return &UnionWith{inline: &pipeline}, nil
+		return &UnionWith{inline: &inline}, nil
 	}
-	collV, err := specDoc.Get("coll")
-	if err != nil {
-		return nil, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrFailedToParse,
-			"missing 'coll' option to $unionWith stage specification",
-			"$unionWith (stage)",
-		)
-	}
-
-	coll, ok := collV.(string)
-	if !ok {
-		return nil, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrFailedToParse,
-			fmt.Sprintf("'coll' option to $unionWith stage must be a string, is type %s", types.FormatAnyValue(collV)),
-			"$unionWith (stage)",
-		)
-	}
-
 	res := &UnionWith{coll: coll}
-
-	pipelineV, err := specDoc.Get("pipeline")
-	if err != nil {
-		// pipeline is optional.
+	if pipeline == nil {
 		return res, nil
-	}
-
-	pipeline, ok := pipelineV.(*types.Array)
-	if !ok {
-		return nil, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrTypeMismatch,
-			fmt.Sprintf("'pipeline' option to $unionWith stage must be an array, is type %s", types.FormatAnyValue(pipelineV)),
-			"$unionWith (stage)",
-		)
 	}
 
 	subStages := make([]aggregations.Stage, 0, pipeline.Len())
@@ -183,6 +138,36 @@ func newUnionWithObject(specDoc *types.Document) (aggregations.Stage, error) {
 	res.pipeline = subStages
 
 	return res, nil
+}
+
+// parseUnionOptions validates the collection and pipeline fields before compilation.
+func parseUnionOptions(value any) (string, *types.Array, error) {
+	switch spec := value.(type) {
+	case string:
+		return spec, nil, nil
+	case *types.Document:
+		for _, field := range spec.Keys() {
+			if field != "coll" && field != "pipeline" {
+				return "", nil, handlererrors.NewCommandErrorMsgWithArgument(
+					handlererrors.ErrFailedToParseInput,
+					fmt.Sprintf("BSON field '$unionWith.%s' is an unknown field.", field),
+					"$unionWith (stage)",
+				)
+			}
+		}
+		coll, err := common.GetOptionalParam(spec, "coll", "")
+		if err != nil {
+			return "", nil, err
+		}
+		pipeline, err := common.GetOptionalParam(spec, "pipeline", (*types.Array)(nil))
+		return coll, pipeline, err
+	default:
+		return "", nil, handlererrors.NewCommandErrorMsgWithArgument(
+			handlererrors.ErrFailedToParse,
+			fmt.Sprintf("the $unionWith stage specification must be a string or an object, got %s", types.FormatAnyValue(value)),
+			"$unionWith (stage)",
+		)
+	}
 }
 
 // Coll returns the name of the collection whose documents are unioned into the pipeline.
