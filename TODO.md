@@ -203,8 +203,9 @@ newest push, and the platforms each test image publishes from its registry.
   to remaining operators and expression entry points. JavaScript
   `$accumulator` callbacks and group-key evaluation honor operation cancellation.
 - **Session listing parity:** authorize cross-user `$listLocalSessions`
-  through role-based privileges. SQLite supports persistent `$listSessions`
-  for the authenticated caller. Extend storage to other backends and add
+  through role-based privileges. SQLite and native PostgreSQL support
+  persistent `$listSessions` for the authenticated caller. Extend storage
+  to other backends and add
   cross-user listing through cluster privileges.
   Sessionless cursors use a ten-minute idle timeout and honor `noCursorTimeout`.
 - **Time-series collections:** add physical bucket storage,

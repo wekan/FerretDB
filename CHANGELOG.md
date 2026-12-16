@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Persist logical sessions for `$listSessions` on native PostgreSQL using
+  the configured backend role.
+
 - Add `$listSessions` for SQLite using a periodically refreshed persistent
   logical session catalog.
 
