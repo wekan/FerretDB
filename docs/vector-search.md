@@ -454,6 +454,11 @@ TLS and connection settings.
   and a finite, nonzero query vector with at most 2,000 dimensions. FerretDB
   converts BSON subtype 9 query vectors to numeric arrays for the classic stage.
 
+Both proxy modes convert BSON subtype 9 in the `vector` field of an
+explicit AWS `$search.vectorSearch` stage. This preserves the application's
+distance metric and index-specific options, including IVFFlat `probes`.
+The proxy leaves score metadata expressions unchanged.
+
 Both proxy modes also apply their conversion when a client wraps the
 aggregation in an `explain` command. FerretDB forwards the requested
 verbosity and returns the upstream plan.

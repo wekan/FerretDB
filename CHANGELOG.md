@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Convert BSON subtype 9 vectors in Amazon DocumentDB's classic
+  `$search.vectorSearch` in either proxy mode while preserving the query options.
+
 - Apply Amazon DocumentDB vector query conversion inside wire-protocol
   `explain` requests, for both the 5.0 and 8.0 proxy modes.
 

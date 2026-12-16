@@ -332,3 +332,42 @@ func testDocumentDBProxyTLS(t *testing.T, version DocumentDBVersion, stageName s
 		require.Equal(t, must.NotFail(types.NewArray(float64(1), float64(0))), must.NotFail(options.Get("queryVector")))
 	}
 }
+
+func TestDocumentDBClassicSearchBinaryVector(t *testing.T) {
+	t.Parallel()
+	d := func(pairs ...any) *types.Document { return must.NotFail(types.NewDocument(pairs...)) }
+	build := func(stage *types.Document, first bool) *wire.OpMsg {
+		stages := []any{stage, d("$project", d("name", int32(1)))}
+		if !first {
+			stages[0], stages[1] = stages[1], stages[0]
+		}
+		aggregate := d("aggregate", "items", "pipeline", must.NotFail(types.NewArray(stages...)), "cursor", d())
+		return must.NotFail(wire.NewOpMsg(must.NotFail(bson.FromDocument(d(
+			"explain", aggregate, "verbosity", "queryPlanner", "$db", "test",
+		)))))
+	}
+	stage := func(query any) *types.Document {
+		return d("$search", d("vectorSearch", d(
+			"path", "embedding", "similarity", "euclidean", "probes", int32(3),
+			"k", int32(7), "vector", query,
+		)))
+	}
+	binary := types.Binary{Subtype: types.BinaryVector, B: []byte{vector.Int8, 0, 0, 254}}
+	numeric := build(stage(must.NotFail(types.NewArray(0.0, -2.0))), true)
+	textSearch := build(d("$search", d("text", d("query", "example", "path", "name"))), true)
+	for _, version := range []DocumentDBVersion{DocumentDB5, DocumentDB8} {
+		got, err := rewriteDocumentDBVector(build(stage(binary), true), version)
+		require.NoError(t, err)
+		require.Equal(t, numeric.Section0Raw(), got.Section0Raw())
+		for _, original := range []*wire.OpMsg{numeric, textSearch} {
+			passthrough, err := rewriteDocumentDBVector(original, version)
+			require.NoError(t, err)
+			require.Same(t, original, passthrough)
+		}
+		_, err = rewriteDocumentDBVector(build(stage(binary), false), version)
+		require.ErrorContains(t, err, "$search.vectorSearch must be a standalone first stage")
+		bad := types.Binary{Subtype: types.BinaryVector, B: []byte{vector.Int8, 1, 0}}
+		_, err = rewriteDocumentDBVector(build(stage(bad), true), version)
+		require.ErrorContains(t, err, "vector must be a BSON vector")
+	}
+}

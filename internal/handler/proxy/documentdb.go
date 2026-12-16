@@ -104,6 +104,20 @@ func rewriteDocumentDBVectorPipeline(request mongobson.Raw, version DocumentDBVe
 		}
 		rawSpec, err := stage.LookupErr("$vectorSearch")
 		if err != nil {
+			classic, err := rewriteClassicBinaryVector(stage)
+			if err != nil {
+				return nil, err
+			}
+			if classic != nil {
+				fields, err := stage.Elements()
+				if err != nil {
+					return nil, err
+				}
+				if i != 0 || len(fields) != 1 {
+					return nil, fmt.Errorf("$search.vectorSearch must be a standalone first stage")
+				}
+				replacement = classic
+			}
 			continue
 		}
 		spec, ok := rawSpec.DocumentOK()
@@ -187,26 +201,46 @@ func rewriteClassicVector(specDoc mongobson.Raw) (mongobson.Raw, error) {
 	return mongobson.Raw(raw), err
 }
 
+func rewriteClassicBinaryVector(stage mongobson.Raw) (mongobson.Raw, error) {
+	search, ok := stage.Lookup("$search").DocumentOK()
+	if !ok {
+		return nil, nil
+	}
+	spec, ok := search.Lookup("vectorSearch").DocumentOK()
+	if !ok {
+		return nil, nil
+	}
+	subtype, data, ok := spec.Lookup("vector").BinaryOK()
+	if !ok || subtype != byte(types.BinaryVector) {
+		return nil, nil
+	}
+	options, err := replaceDocumentDBBinaryVector(spec, "vector", data)
+	if err != nil {
+		return nil, err
+	}
+	search, err = replaceDocumentDBField(search, "vectorSearch", options)
+	if err != nil {
+		return nil, err
+	}
+	return replaceDocumentDBField(stage, "$search", search)
+}
+
 func rewriteBinaryQueryVector(spec mongobson.Raw, data []byte) (mongobson.Raw, error) {
+	options, err := replaceDocumentDBBinaryVector(spec, "queryVector", data)
+	if err != nil {
+		return nil, err
+	}
+	return mongobson.Marshal(mongobson.D{{Key: "$vectorSearch", Value: options}})
+}
+
+func replaceDocumentDBBinaryVector(spec mongobson.Raw, key string, data []byte) (mongobson.Raw, error) {
 	// DocumentDB can store up to 16,000 dimensions without a vector index.
 	// Let the upstream apply its index and query-specific limits.
 	components := vector.DecodeWithLimit(types.Binary{Subtype: types.BinaryVector, B: data}, 16000)
 	if len(components) == 0 {
-		return nil, fmt.Errorf("queryVector must be a BSON vector of 1 to 16000 finite numbers")
+		return nil, fmt.Errorf("%s must be a BSON vector of 1 to 16000 finite numbers", key)
 	}
-	fields, err := spec.Elements()
-	if err != nil {
-		return nil, err
-	}
-	result := make(mongobson.D, 0, len(fields))
-	for _, field := range fields {
-		var value any = field.Value()
-		if field.Key() == "queryVector" {
-			value = components
-		}
-		result = append(result, mongobson.E{Key: field.Key(), Value: value})
-	}
-	return mongobson.Marshal(mongobson.D{{Key: "$vectorSearch", Value: result}})
+	return replaceDocumentDBField(spec, key, components)
 }
 
 func documentDB5Stage(spec *types.Document) (*types.Document, error) {
