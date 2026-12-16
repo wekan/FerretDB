@@ -299,9 +299,7 @@ func BindGeoNearIndexes(ctx context.Context, pipeline []aggregations.Stage, coll
 			}
 		case *Lookup:
 			s.inherited = vars
-			if err := s.bindGeoNearIndexes(ctx, list); err != nil {
-				return err
-			}
+			s.setGeoNearIndexReader(list)
 		case *facet:
 			for _, field := range s.fields {
 				if err := BindGeoNearIndexes(ctx, field.stages, collection, vars, list); err != nil {
@@ -310,10 +308,11 @@ func BindGeoNearIndexes(ctx context.Context, pipeline []aggregations.Stage, coll
 			}
 		case *UnionWith:
 			s.vars = vars
+			if s.inline != nil {
+				s.inline.setGeoNearIndexReader(list)
+				continue
+			}
 			s.bindGeoNear = func(ctx context.Context) error {
-				if s.inline != nil {
-					return s.inline.bindGeoNearIndexes(ctx, list)
-				}
 				return BindGeoNearIndexes(ctx, s.pipeline, s.Coll(), vars, list)
 			}
 		}
@@ -321,29 +320,19 @@ func BindGeoNearIndexes(ctx context.Context, pipeline []aggregations.Stage, coll
 	return nil
 }
 
-func (p *foreignPipeline) bindGeoNearIndexes(ctx context.Context, list func(context.Context, string) ([]backends.IndexInfo, error)) error {
-	if p.documents == nil && len(p.pipeline) > 0 && p.pipeline[0].(*types.Document).Has("$geoNear") {
-		indexes, err := list(ctx, p.from)
-		if err != nil {
-			return err
-		}
-		p.geoIndexes = indexes
-	}
+// setGeoNearIndexReader leaves metadata reads to the executing foreign branch.
+func (p *foreignPipeline) setGeoNearIndexReader(list func(context.Context, string) ([]backends.IndexInfo, error)) {
+	p.listGeoNearIndexes = list
 	for _, child := range p.nested {
 		if source := child.source(); source != nil {
-			if err := source.bindGeoNearIndexes(ctx, list); err != nil {
-				return err
-			}
+			source.setGeoNearIndexReader(list)
 		}
 		if child.facet != nil {
 			for _, field := range child.facet.fields {
-				if err := field.scoped.bindGeoNearIndexes(ctx, list); err != nil {
-					return err
-				}
+				field.scoped.setGeoNearIndexReader(list)
 			}
 		}
 	}
-	return nil
 }
 
 func (g *geoNear) selectIndex(indexes []backends.IndexInfo) error {

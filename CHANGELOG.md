@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Read geospatial index metadata when correlated foreign pipelines execute
+  `$geoNear`, including `$unionWith` branches opened by a later cursor batch.
+
 - Defer execution-time `$geoNear` index binding in `$unionWith` until the
   branch starts. A downstream limit can skip a branch with no eligible index.
 

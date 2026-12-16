@@ -596,3 +596,47 @@ func TestAggregateGeoNearCorrelatedLookup(t *testing.T) {
 	_, err = origins.Aggregate(ctx, []bson.M{lookup}, opts)
 	require.Error(t, err)
 }
+
+func TestAggregateGeoNearInCorrelatedUnionUsesIndexAtOpen(t *testing.T) {
+	t.Parallel()
+	ctx, outer := setup.Setup(t)
+	base := outer.Database().Collection(outer.Name() + "_base")
+	geo := outer.Database().Collection(outer.Name() + "_geo")
+	t.Cleanup(func() {
+		_ = base.Drop(ctx)
+		_ = geo.Drop(ctx)
+	})
+	_, err := outer.InsertMany(ctx, []any{bson.D{{"_id", 1}}, bson.D{{"_id", 2}}})
+	require.NoError(t, err)
+	_, err = base.InsertOne(ctx, bson.D{{"_id", 1}, {"source", "base"}})
+	require.NoError(t, err)
+	point := bson.D{{"type", "Point"}, {"coordinates", bson.A{0, 0}}}
+	_, err = geo.InsertOne(ctx, bson.D{{"location", point}, {"source", "geo"}})
+	require.NoError(t, err)
+
+	pipeline := bson.A{
+		bson.D{{"$sort", bson.D{{"_id", 1}}}},
+		bson.D{{"$lookup", bson.D{
+			{"from", base.Name()}, {"as", "joined"}, {"let", bson.D{{"outerId", "$_id"}}},
+			{"pipeline", bson.A{
+				bson.D{{"$match", bson.D{{"$expr", bson.D{{"$eq", bson.A{"$_id", "$$outerId"}}}}}}},
+				bson.D{{"$unionWith", bson.D{{"coll", geo.Name()}, {"pipeline", bson.A{
+					bson.D{{"$geoNear", bson.D{{"near", point}, {"distanceField", "distance"}}}},
+				}}}}},
+				bson.D{{"$limit", 1}},
+			}},
+		}}},
+	}
+	cursor, err := outer.Aggregate(ctx, pipeline, options.Aggregate().SetBatchSize(1))
+	require.NoError(t, err)
+	defer cursor.Close(ctx)
+	require.True(t, cursor.Next(ctx), cursor.Err())
+	require.Equal(t, "base", cursor.Current.Lookup("joined", "0", "source").StringValue())
+
+	_, err = geo.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"location", "2dsphere"}}})
+	require.NoError(t, err)
+	require.True(t, cursor.Next(ctx), cursor.Err())
+	require.Equal(t, "geo", cursor.Current.Lookup("joined", "0", "source").StringValue())
+	require.False(t, cursor.Next(ctx))
+	require.NoError(t, cursor.Err())
+}
