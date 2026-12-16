@@ -16,7 +16,6 @@ package operators
 
 import (
 	"fmt"
-	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -81,22 +80,16 @@ func unitMillis(unit string) (int64, bool) {
 
 // asInt coerces a numeric BSON value to int64 for the given operator.
 func asInt(name, field string, v any) (int64, error) {
-	switch v := v.(type) {
-	case int32:
-		return int64(v), nil
-	case int64:
-		return v, nil
-	case float64:
-		if math.IsNaN(v) || math.IsInf(v, 0) || v != math.Trunc(v) ||
-			v >= float64(math.MaxInt64) || v < float64(math.MinInt64) {
-			return 0, dateError(name, fmt.Sprintf("%s expects an integer for %s", name, field))
-		}
-
-		return int64(v), nil
-	default:
+	n, err := handlerparams.GetWholeNumberParam(v)
+	switch err {
+	case nil:
+		return n, nil
+	case handlerparams.ErrUnexpectedType:
 		return 0, dateError(name, fmt.Sprintf(
 			"%s expects a number for %s, but got %s", name, field, handlerparams.AliasFromType(v),
 		))
+	default:
+		return 0, dateError(name, fmt.Sprintf("%s expects an integer for %s", name, field))
 	}
 }
 

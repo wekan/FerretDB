@@ -4,6 +4,15 @@
 
 ## Upcoming FerretDB release
 
+- Reject doubles at or above 2^63 when converting whole numbers to signed
+  64-bit integers. Share the range checks with date and arithmetic operators,
+  check INT8 vector elements before encoding, and format integral doubles
+  without narrowing them.
+
+- Pin the wire module to `klauspost/compress` v1.20.5, synchronize integration
+  dependencies, and exclude downloaded Go modules from release source checks.
+  Skip the invalid v0.62.0 update for the separate fallback certificate module.
+
 - Support MinKey, MaxKey, Symbol, JavaScript, DBPointer, and Code with Scope
   in native PostgreSQL hashed indexes. Existing schemas refresh their hash
   functions on load, preserving keys for previously supported values.

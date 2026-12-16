@@ -94,6 +94,11 @@ class DependencyFloors(unittest.TestCase):
             problems += below_floor(sync.requirements(mod), str(mod.relative_to(ROOT)))
         self.assertEqual(problems, [], 'upgrade with `go get <module>@<floor>` and `go mod tidy`')
 
+    def test_wire_pins_compress(self):
+        # Tidy can drop the override and leave the drivers selecting v1.16.7.
+        wire = sync.requirements(ROOT / 'third_party/wire/go.mod')
+        self.assertIn('github.com/klauspost/compress', wire)
+
     def test_detects_affected_version(self):
         # Negative test: the version Dependabot alert #55 was raised for.
         self.assertEqual(below_floor({'github.com/go-jose/go-jose/v4': 'v4.1.4'}, 'tools/go.mod'),

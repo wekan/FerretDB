@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parent.parent
 GO_COMMAND = re.compile(
     r"^[^#\n]*(?:(?:^|[ ;&(|])go (?:build|test|run|install|mod|vet|generate|get|list|env)\b"
     r"|actions/setup-go)", re.M)
-SKIP = {'.git', '.goroot', 'tmp', 'bin', 'node_modules'}
+SKIP = {'.git', '.goroot', '.gomodcache', 'tmp', 'bin', 'node_modules'}
 
 
 def runs_go(text):

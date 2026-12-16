@@ -47,7 +47,7 @@ func FormatAnyValue(value any) string {
 		case value > 1000 || value < -1000 || value == math.SmallestNonzeroFloat64:
 			return fmt.Sprintf("%.15e", value)
 		case math.Trunc(value) == value:
-			return fmt.Sprintf("%d.0", int64(value))
+			return fmt.Sprintf("%.1f", value)
 		default:
 			res := fmt.Sprintf("%.2f", value)
 

@@ -15,6 +15,7 @@
 package operators
 
 import (
+	"encoding/binary"
 	"math"
 	"strconv"
 	"testing"
@@ -23,7 +24,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
+	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
 	"github.com/FerretDB/FerretDB/internal/types"
+	"github.com/FerretDB/FerretDB/internal/vector"
 )
 
 func TestConversionBounds(t *testing.T) {
@@ -205,4 +208,55 @@ func TestConversionBounds(t *testing.T) {
 			require.NoError(t, err)
 		}
 	})
+}
+
+func TestLongConversionLimits(t *testing.T) {
+	t.Parallel()
+	const limit = float64(1 << 63)
+	_, err := handlerparams.GetWholeNumberParam(limit)
+	require.ErrorIs(t, err, handlerparams.ErrLongExceededPositive)
+	for _, value := range []float64{limit, math.Nextafter(-limit, math.Inf(-1)), math.NaN(), math.Inf(1), math.Inf(-1)} {
+		_, err := asInt("$dateAdd", "amount", value)
+		require.Error(t, err)
+		_, err = coerceNumericLong(value)
+		require.Error(t, err)
+	}
+	for value, want := range map[float64]int64{-limit: math.MinInt64, math.Nextafter(limit, 0): math.MaxInt64 - 1023} {
+		got, err := asInt("$dateAdd", "amount", value)
+		require.NoError(t, err)
+		assert.Equal(t, want, got)
+		got, err = coerceNumericLong(value)
+		require.NoError(t, err)
+		assert.Equal(t, want, got)
+	}
+	_, err = asInt("$dateAdd", "amount", -1.75)
+	require.Error(t, err)
+	got, err := coerceNumericLong(-1.75)
+	require.NoError(t, err)
+	assert.Equal(t, int64(-1), got)
+	assert.Equal(t, "-1000.0", types.FormatAnyValue(-1000.0))
+	assert.Equal(t, "-0.0", types.FormatAnyValue(math.Copysign(0, -1)))
+}
+
+func TestVectorConversionLimits(t *testing.T) {
+	t.Parallel()
+	encode := func(values ...any) ([]byte, error) {
+		input, err := types.NewArray(values...)
+		require.NoError(t, err)
+		result, err := encodeConversionVector(input, int32(types.BinaryVector), binary.LittleEndian)
+		return result.B, err
+	}
+	bits, err := encode(true, int32(0), int32(1), false, false, false, false, true, true)
+	require.NoError(t, err)
+	assert.Equal(t, []byte{vector.PackedBits, 7, 0xa1, 0x80}, bits)
+	ints, err := encode(int32(-128), 127.0, -1.0)
+	require.NoError(t, err)
+	assert.Equal(t, []byte{vector.Int8, 0, 0x80, 0x7f, 0xff}, ints)
+	for _, n := range []int32{-129, 128} {
+		_, err := encode(n)
+		require.Error(t, err)
+	}
+	floats, err := encode(128.0)
+	require.NoError(t, err)
+	assert.Equal(t, vector.Float32, floats[0])
 }

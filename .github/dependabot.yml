@@ -47,6 +47,11 @@ updates:
     labels: ["deps", "not ready"]
     assignees: [AlekSi]
     open-pull-requests-limit: 20
+    # v0.62.0 belongs to the parent x/crypto module. The separate root
+    # certificate module uses pseudo-versions and has no such release.
+    ignore:
+      - dependency-name: "golang.org/x/crypto/x509roots/fallback"
+        versions: ["0.62.0"]
     groups:
       ferretdb:
         patterns: ["*"]

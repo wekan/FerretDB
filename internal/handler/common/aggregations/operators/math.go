@@ -352,17 +352,14 @@ func roundQuotient(numerator, denominator *big.Int, nearest bool) *big.Int {
 	return whole
 }
 
-// coerceNumericLong truncates doubles toward zero after checking their range.
+// coerceNumericLong truncates doubles toward zero before checking the int64 range.
 func coerceNumericLong(value any) (int64, error) {
-	switch n := value.(type) {
-	case int32:
-		return int64(n), nil
-	case int64:
+	number := value
+	if n, ok := value.(float64); ok {
+		number = math.Trunc(n)
+	}
+	if n, err := handlerparams.GetWholeNumberParam(number); err == nil {
 		return n, nil
-	case float64:
-		if n >= math.MinInt64 && n < -float64(math.MinInt64) {
-			return int64(n), nil
-		}
 	}
 	return 0, handlererrors.NewCommandErrorMsg(31109,
 		fmt.Sprintf("Can't coerce out of range value %s to long", types.FormatAnyValue(value)))

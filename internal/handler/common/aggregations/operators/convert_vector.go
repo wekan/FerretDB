@@ -116,8 +116,13 @@ func encodeConversionVector(input *types.Array, rawSubtype any, order binary.Byt
 		}
 		switch kind {
 		case vector.PackedBits:
-			payload[i/8] |= byte(n) << uint(7-i%8)
+			if n == 1 {
+				payload[i/8] |= 1 << uint(7-i%8)
+			}
 		case vector.Int8:
+			if n < math.MinInt8 || n > math.MaxInt8 || n != math.Trunc(n) {
+				return types.Binary{}, handlererrors.NewCommandErrorMsg(conversionFailure, "Conversion to a BSON vector supports only INT8 integers")
+			}
 			payload[i] = byte(int8(n))
 		case vector.Float32:
 			order.PutUint32(payload[i*4:], math.Float32bits(float32(n)))

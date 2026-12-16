@@ -52,18 +52,20 @@ func GetWholeNumberParam(value any) (int64, error) {
 	// add string support
 	// TODO https://github.com/FerretDB/FerretDB/issues/1089
 	case float64:
+		whole := math.Trunc(value)
 		switch {
 		case math.IsInf(value, 1):
 			return 0, ErrInfinity
-		case value > float64(math.MaxInt64):
+		// MaxInt64 rounds up to 2^63 as a double. The upper bound is exclusive.
+		case value >= 1<<63:
 			return 0, ErrLongExceededPositive
 		case value < float64(math.MinInt64):
 			return 0, ErrLongExceededNegative
-		case value != math.Trunc(value):
+		case value != whole:
 			return 0, ErrNotWholeNumber
 		}
 
-		return int64(value), nil
+		return int64(whole), nil
 	case int32:
 		return int64(value), nil
 	case int64:

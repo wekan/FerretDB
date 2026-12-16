@@ -17,7 +17,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SKIP = {'.git', '.goroot', 'tmp', 'bin', 'node_modules', 'vendor'}
+SKIP = {'.git', '.goroot', '.gomodcache', 'tmp', 'bin', 'node_modules', 'vendor'}
 
 
 def files(pattern):
