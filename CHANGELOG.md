@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Support binary fields in all four bit-test query predicates with numeric
+  masks, binary masks, or explicit positions beyond 64 bits. Apply eligible
+  bit tests before required change stream image checks after `$redact`.
+
 - Support BSON regular expressions inside `$all` query predicates, including
   mixed regex and literal values and early change stream filtering after
   `$redact`.

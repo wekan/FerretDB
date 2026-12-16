@@ -2512,6 +2512,11 @@ func TestAggregateChangeStreamRequiredImagesWithFilter(t *testing.T) {
 		check("redaction then element "+logic.operator,
 			bson.D{{elementField, bson.D{{"$elemMatch", predicate}}}}, logic.skip, redact, false)
 	}
+	id = bson.D{{"mask", primitive.Binary{Data: []byte{1}}}}
+	_, err = items.InsertOne(ctx, bson.M{"_id": id, "v": 0})
+	require.NoError(t, err)
+	check("redaction then binary bit mismatch", bson.D{{"documentKey._id.mask", bson.D{{"$bitsAllSet", bson.A{73}}}}}, true, redact, false)
+	check("redaction then binary bit match", bson.D{{"documentKey._id.mask", bson.D{{"$bitsAllClear", bson.A{73}}}}}, false, redact, false)
 
 }
 

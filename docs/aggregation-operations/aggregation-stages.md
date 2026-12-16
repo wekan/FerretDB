@@ -703,7 +703,7 @@ positions can change. When conditions on the same metadata field are joined,
 an eligible condition can reject the event early while the complete predicate
 still runs after redaction. The early check can use scalar and regex members of
 `$all`, eligible scalar or document predicates inside `$elemMatch`, and
-`$mod` comparisons.
+`$mod` and bit-test predicates. Bit tests also work on BSON binary metadata.
 A NOR can discard an event when an exact metadata branch matches and no intervening
 redaction can remove the matched path.
 Predicates that need an image still require it.

@@ -16,6 +16,7 @@ package common
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"math"
@@ -1403,30 +1404,8 @@ func filterFieldExpr(doc *types.Document, filterKey, filterSuffix string, expr *
 				return false, err
 			}
 
-		case "$bitsAllClear":
-			// {field: {$bitsAllClear: value}}
-			res, err := filterFieldExprBitsAllClear(fieldValue, exprValue)
-			if !res || err != nil {
-				return false, err
-			}
-
-		case "$bitsAllSet":
-			// {field: {$bitsAllSet: value}}
-			res, err := filterFieldExprBitsAllSet(fieldValue, exprValue)
-			if !res || err != nil {
-				return false, err
-			}
-
-		case "$bitsAnyClear":
-			// {field: {$bitsAnyClear: value}}
-			res, err := filterFieldExprBitsAnyClear(fieldValue, exprValue)
-			if !res || err != nil {
-				return false, err
-			}
-
-		case "$bitsAnySet":
-			// {field: {$bitsAnySet: value}}
-			res, err := filterFieldExprBitsAnySet(fieldValue, exprValue)
+		case "$bitsAllClear", "$bitsAllSet", "$bitsAnyClear", "$bitsAnySet":
+			res, err := filterFieldBits(exprKey, fieldValue, exprValue)
 			if !res || err != nil {
 				return false, err
 			}
@@ -1667,153 +1646,79 @@ func filterFieldExprAll(fieldValue any, allValue any) (bool, error) {
 	return true, nil
 }
 
-// filterFieldExprBitsAllClear handles {field: {$bitsAllClear: value}} filter.
-func filterFieldExprBitsAllClear(fieldValue, maskValue any) (bool, error) {
-	bitmask, err := getBinaryMaskParam("$bitsAllClear", maskValue)
+// filterFieldBits evaluates a bit predicate on a scalar or an immediate array element.
+func filterFieldBits(operator string, fieldValue, maskValue any) (bool, error) {
+	mask, err := getBinaryMaskParam(operator, maskValue)
 	if err != nil {
 		return false, err
 	}
-
-	switch value := fieldValue.(type) {
-	case float64:
-		if isInvalidBitwiseValue(value) {
-			return false, nil
+	if array, ok := fieldValue.(*types.Array); ok {
+		for i := range array.Len() {
+			if matchFieldBits(operator, must.NotFail(array.Get(i)), mask) {
+				return true, nil
+			}
 		}
-
-		return (^uint64(value) & bitmask) == bitmask, nil
-
-	case types.Binary:
-		// TODO https://github.com/FerretDB/FerretDB/issues/508
-		return false, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrNotImplemented,
-			"BinData() not supported yet",
-			"$bitsAllClear",
-		)
-
-	case int32:
-		return (^uint64(value) & bitmask) == bitmask, nil
-
-	case int64:
-		return (^uint64(value) & bitmask) == bitmask, nil
-
-	default:
 		return false, nil
+	}
+	return matchFieldBits(operator, fieldValue, mask), nil
+}
+
+func matchFieldBits(operator string, value any, mask bitQueryMask) bool {
+	var anySet, anyClear bool
+	if data, ok := value.(types.Binary); ok {
+		anySet, anyClear = matchBinaryMask(data.B, mask)
+	} else {
+		number, integral, ok := types.NumericInt64Ceiling(value)
+		if !ok || !integral {
+			return false
+		}
+		anySet = uint64(number)&mask.numeric != 0
+		anyClear = ^uint64(number)&mask.numeric != 0
+	}
+	switch operator {
+	case "$bitsAllClear":
+		return !anySet
+	case "$bitsAllSet":
+		return !anyClear
+	case "$bitsAnyClear":
+		return anyClear
+	default:
+		return anySet
 	}
 }
 
-// filterFieldExprBitsAllSet handles {field: {$bitsAllSet: value}} filter.
-func filterFieldExprBitsAllSet(fieldValue, maskValue any) (bool, error) {
-	bitmask, err := getBinaryMaskParam("$bitsAllSet", maskValue)
-	if err != nil {
-		return false, err
-	}
-
-	switch value := fieldValue.(type) {
-	case float64:
-		if isInvalidBitwiseValue(value) {
-			return false, nil
+func matchBinaryMask(data []byte, mask bitQueryMask) (anySet, anyClear bool) {
+	if mask.positions != nil {
+		for _, position := range mask.positions {
+			index := position / 8
+			set := index < int64(len(data)) && data[index]&(1<<(position%8)) != 0
+			anySet = anySet || set
+			anyClear = anyClear || !set
+			if anySet && anyClear {
+				break
+			}
 		}
-
-		return (uint64(value) & bitmask) == bitmask, nil
-
-	case types.Binary:
-		// TODO https://github.com/FerretDB/FerretDB/issues/508
-		return false, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrNotImplemented,
-			"BinData() not supported yet",
-			"$bitsAllSet",
-		)
-
-	case int32:
-		return (uint64(value) & bitmask) == bitmask, nil
-
-	case int64:
-		return (uint64(value) & bitmask) == bitmask, nil
-
-	default:
-		return false, nil
-	}
-}
-
-// filterFieldExprBitsAnyClear handles {field: {$bitsAnyClear: value}} filter.
-func filterFieldExprBitsAnyClear(fieldValue, maskValue any) (bool, error) {
-	bitmask, err := getBinaryMaskParam("$bitsAnyClear", maskValue)
-	if err != nil {
-		return false, err
+		return anySet, anyClear
 	}
 
-	switch value := fieldValue.(type) {
-	case float64:
-		if isInvalidBitwiseValue(value) {
-			return false, nil
+	expected := mask.bytes
+	if expected == nil {
+		var numeric [8]byte
+		binary.LittleEndian.PutUint64(numeric[:], mask.numeric)
+		expected = numeric[:]
+	}
+	for i, bits := range expected {
+		var value byte
+		if i < len(data) {
+			value = data[i]
 		}
-
-		return (^uint64(value) & bitmask) != 0, nil
-
-	case types.Binary:
-		// TODO https://github.com/FerretDB/FerretDB/issues/508
-		return false, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrNotImplemented,
-			"BinData() not supported yet",
-			"$bitsAnyClear",
-		)
-
-	case int32:
-		return (^uint64(value) & bitmask) != 0, nil
-
-	case int64:
-		return (^uint64(value) & bitmask) != 0, nil
-
-	default:
-		return false, nil
-	}
-}
-
-// filterFieldExprBitsAnySet handles {field: {$bitsAnySet: value}} filter.
-func filterFieldExprBitsAnySet(fieldValue, maskValue any) (bool, error) {
-	bitmask, err := getBinaryMaskParam("$bitsAnySet", maskValue)
-	if err != nil {
-		return false, err
-	}
-
-	switch value := fieldValue.(type) {
-	case float64:
-		if isInvalidBitwiseValue(value) {
-			return false, nil
+		anySet = anySet || value&bits != 0
+		anyClear = anyClear || ^value&bits != 0
+		if anySet && anyClear {
+			break
 		}
-
-		return (uint64(value) & bitmask) != 0, nil
-
-	case types.Binary:
-		// TODO https://github.com/FerretDB/FerretDB/issues/508
-		return false, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrNotImplemented,
-			"BinData() not supported yet",
-			"$bitsAnySet",
-		)
-
-	case int32:
-		return (uint64(value) & bitmask) != 0, nil
-
-	case int64:
-		return (uint64(value) & bitmask) != 0, nil
-
-	default:
-		return false, nil
 	}
-}
-
-// isInvalidBitwiseValue returns true for an invalid value of float64
-// use for bitwise operation.
-// Non-integer float64, Nan, Inf are unsupported.
-// The value less than math.MaxInt64,
-// and greater than or equal to math.MinInt64 are unsupported.
-func isInvalidBitwiseValue(value float64) bool {
-	return value != math.Trunc(value) ||
-		math.IsNaN(value) ||
-		math.IsInf(value, 0) ||
-		value >= math.MaxInt64 ||
-		value < math.MinInt64
+	return anySet, anyClear
 }
 
 // filterFieldMod handles {field: {$mod: [divisor, remainder]}} filter.

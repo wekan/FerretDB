@@ -209,13 +209,22 @@ func GetSkipStageParam(value any) (int64, error) {
 	return limit, nil
 }
 
+// bitQueryMask keeps the original representation for binary fields and a
+// sign-extended 64-bit mask for numeric fields.
+type bitQueryMask struct {
+	numeric   uint64
+	positions []int64
+	bytes     []byte
+}
+
 // getBinaryMaskParam matches value type, returning bit mask and error if match failed.
 // Possible values are: position array ([1,3,5] == 010101), whole number value and types.Binary value.
-func getBinaryMaskParam(operator string, mask any) (uint64, error) {
-	var bitmask uint64
+func getBinaryMaskParam(operator string, mask any) (bitQueryMask, error) {
+	var bitmask bitQueryMask
 
 	switch mask := mask.(type) {
 	case *types.Array:
+		bitmask.positions = make([]int64, 0, mask.Len())
 		// {field: {$bitsAllClear: [position1, position2]}}
 		for i := 0; i < mask.Len(); i++ {
 			val := must.NotFail(mask.Get(i))
@@ -225,13 +234,13 @@ func getBinaryMaskParam(operator string, mask any) (uint64, error) {
 				switch {
 				case errors.Is(err, handlerparams.ErrNotWholeNumber), errors.Is(err, handlerparams.ErrInfinity),
 					errors.Is(err, handlerparams.ErrLongExceededPositive), errors.Is(err, handlerparams.ErrLongExceededNegative):
-					return 0, handlererrors.NewCommandErrorMsgWithArgument(
+					return bitQueryMask{}, handlererrors.NewCommandErrorMsgWithArgument(
 						handlererrors.ErrBadValue,
 						fmt.Sprintf(`Failed to parse bit position. Expected an integer: %d: %#v`, i, val),
 						operator,
 					)
 				default:
-					return 0, handlererrors.NewCommandErrorMsgWithArgument(
+					return bitQueryMask{}, handlererrors.NewCommandErrorMsgWithArgument(
 						handlererrors.ErrBadValue,
 						fmt.Sprintf(`Failed to parse bit position. Expected a number in: %d: %#v`, i, val),
 						operator,
@@ -240,20 +249,21 @@ func getBinaryMaskParam(operator string, mask any) (uint64, error) {
 			}
 
 			if b < 0 {
-				return 0, handlererrors.NewCommandErrorMsgWithArgument(
+				return bitQueryMask{}, handlererrors.NewCommandErrorMsgWithArgument(
 					handlererrors.ErrBadValue,
 					fmt.Sprintf("Failed to parse bit position. Expected a non-negative number in: %d: %d", i, b),
 					operator,
 				)
 			}
 
-			bitmask |= 1 << uint64(math.Min(float64(b), 63))
+			bitmask.positions = append(bitmask.positions, b)
+			bitmask.numeric |= 1 << min(b, 63)
 		}
 
 	case float64:
 		// {field: {$bitsAllClear: bitmask}}
 		if mask != math.Trunc(mask) || math.IsInf(mask, 0) {
-			return 0, handlererrors.NewCommandErrorMsgWithArgument(
+			return bitQueryMask{}, handlererrors.NewCommandErrorMsgWithArgument(
 				handlererrors.ErrFailedToParse,
 				fmt.Sprintf("Expected an integer: %s: %#v", operator, mask),
 				operator,
@@ -261,16 +271,17 @@ func getBinaryMaskParam(operator string, mask any) (uint64, error) {
 		}
 
 		if mask < 0 {
-			return 0, handlererrors.NewCommandErrorMsgWithArgument(
+			return bitQueryMask{}, handlererrors.NewCommandErrorMsgWithArgument(
 				handlererrors.ErrFailedToParse,
 				fmt.Sprintf(`Expected a non-negative number in: %s: %.1f`, operator, mask),
 				operator,
 			)
 		}
 
-		bitmask = uint64(mask)
+		bitmask.numeric = uint64(mask)
 
 	case types.Binary:
+		bitmask.bytes = mask.B
 		// {field: {$bitsAllClear: BinData()}}
 		for b := 0; b < len(mask.B); b++ {
 			byteAt := mask.B[b]
@@ -280,38 +291,38 @@ func getBinaryMaskParam(operator string, mask any) (uint64, error) {
 			}
 
 			if b < 8 {
-				bitmask |= uint64(byteAt) << uint64(b*8)
+				bitmask.numeric |= uint64(byteAt) << uint64(b*8)
 			} else {
-				bitmask |= 1 << 63
+				bitmask.numeric |= 1 << 63
 			}
 		}
 
 	case int32:
 		// {field: {$bitsAllClear: bitmask}}
 		if mask < 0 {
-			return 0, handlererrors.NewCommandErrorMsgWithArgument(
+			return bitQueryMask{}, handlererrors.NewCommandErrorMsgWithArgument(
 				handlererrors.ErrFailedToParse,
 				fmt.Sprintf(`Expected a non-negative number in: %s: %v`, operator, mask),
 				operator,
 			)
 		}
 
-		bitmask = uint64(mask)
+		bitmask.numeric = uint64(mask)
 
 	case int64:
 		// {field: {$bitsAllClear: bitmask}}
 		if mask < 0 {
-			return 0, handlererrors.NewCommandErrorMsgWithArgument(
+			return bitQueryMask{}, handlererrors.NewCommandErrorMsgWithArgument(
 				handlererrors.ErrFailedToParse,
 				fmt.Sprintf(`Expected a non-negative number in: %s: %v`, operator, mask),
 				operator,
 			)
 		}
 
-		bitmask = uint64(mask)
+		bitmask.numeric = uint64(mask)
 
 	default:
-		return 0, handlererrors.NewCommandErrorMsgWithArgument(
+		return bitQueryMask{}, handlererrors.NewCommandErrorMsgWithArgument(
 			handlererrors.ErrBadValue,
 			fmt.Sprintf(`value takes an Array, a number, or a BinData but received: %s: %#v`, operator, mask),
 			operator,

@@ -458,7 +458,7 @@ func changeMetadataRedactPortion(value any) any {
 
 func changeMetadataRedactOperand(op string, operand any) any {
 	switch op {
-	case "$type", "$regex", "$options", "$mod":
+	case "$type", "$regex", "$options", "$mod", "$bitsAllClear", "$bitsAllSet", "$bitsAnyClear", "$bitsAnySet":
 		// The match parser has already validated these operators.
 		return operand
 	case "$eq", "$lt", "$lte", "$gt", "$gte":

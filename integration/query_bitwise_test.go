@@ -706,3 +706,51 @@ func TestQueryBitwiseAnySet(t *testing.T) {
 		})
 	}
 }
+
+func TestQueryBitwiseBinary(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	wide := primitive.Binary{Data: []byte{1, 0, 0, 0, 0, 0, 0, 0, 0, 2}}
+	short := primitive.Binary{Data: []byte{1}}
+	_, err := collection.InsertMany(ctx, []any{
+		bson.M{"_id": "wide", "v": wide},
+		bson.M{"_id": "short", "v": short},
+		bson.M{"_id": "array", "v": bson.A{"ignore", wide}},
+		bson.M{"_id": "empty", "v": primitive.Binary{}},
+		bson.M{"_id": "negative", "v": int64(-1)},
+		bson.M{"_id": "positive", "v": int64(1)},
+		bson.M{"_id": "missing"},
+	})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name, op string
+		mask     any
+		ids      []string
+	}{
+		{"WideMask", "$bitsAllSet", wide, []string{"wide", "array", "negative"}},
+		{"WidePosition", "$bitsAllSet", bson.A{73}, []string{"wide", "array", "negative"}},
+		{"ClearWidePosition", "$bitsAllClear", bson.A{73}, []string{"short", "empty", "positive"}},
+		{"ClearOutside", "$bitsAllClear", bson.A{200}, []string{"wide", "short", "array", "empty", "positive"}},
+		{"AnyClear", "$bitsAnyClear", wide, []string{"short", "empty", "positive"}},
+		{"AnySet", "$bitsAnySet", bson.A{7, 73}, []string{"wide", "array", "negative"}},
+		{"NumericMask", "$bitsAllSet", int32(1), []string{"wide", "short", "array", "negative", "positive"}},
+		{"EmptyMaskAll", "$bitsAllSet", primitive.Binary{}, []string{"wide", "short", "array", "empty", "negative", "positive"}},
+		{"EmptyMaskAny", "$bitsAnyClear", primitive.Binary{}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			filter := bson.D{{"v", bson.D{{tc.op, tc.mask}}}}
+			cursor, err := collection.Find(ctx, filter)
+			require.NoError(t, err)
+			var rows []struct {
+				ID string `bson:"_id"`
+			}
+			require.NoError(t, cursor.All(ctx, &rows))
+			var ids []string
+			for _, row := range rows {
+				ids = append(ids, row.ID)
+			}
+			require.ElementsMatch(t, tc.ids, ids)
+		})
+	}
+}
