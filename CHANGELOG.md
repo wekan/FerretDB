@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Seed upserts from `$in` lists whose repeated literals all compare equal,
+  including equivalent BSON numeric values and identical DBRef documents.
+
 - Use checked integer conversion for INT8 vector elements and `$mod` field
   values. Preserve truncation toward zero for fractional `$mod` inputs.
   By @xet7. Thanks to xet7.

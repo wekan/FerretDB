@@ -174,7 +174,7 @@ newest push, and the platforms each test image publishes from its registry.
   operands and regex members before scanning. Membership filters accept
   literal DBRef documents and reject nested query operators. Direct equality
   also matches DBRef documents and supplies them to modifier upserts and
-  positional updates. Singleton literal membership can seed upserts. Dotted `$elemMatch` also considers both
+  positional updates. Membership lists with one distinct literal can seed upserts. Dotted `$elemMatch` also considers both
   explicit array positions and document fields with numeric names, as do
   `$size`, `$mod`, bit predicates, and `$type`. The latter keeps omitted
   branches distinct from BSON null.

@@ -156,7 +156,8 @@ Embedded documents can be matched literally, including DBRefs with
 and an optional string `$db` on writes. A direct predicate such as
 `{ owner: { $ref: "users", $id: 42 } }` matches the entire embedded document. Such predicates can select elements
 for positional updates and supply values to upserts. An `$in` list
-with one literal supplies an equality value to an upsert. An entry that starts with a query
+whose members all compare equal to the same literal supplies an equality
+value to an upsert. BSON document field order matters. An entry that starts with a query
 operator produces a parse error.
 
 ### Element matching on dotted paths

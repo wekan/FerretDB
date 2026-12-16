@@ -283,14 +283,9 @@ func processFilterEqualityCondition(command string, doc, filter *types.Document)
 					var err error
 					value, err = expression.Get("$eq")
 					if err != nil {
-						// A singleton membership test with a literal is an equality.
 						operand, _ := expression.Get("$in")
-						values, ok := operand.(*types.Array)
-						if !ok || values.Len() != 1 {
-							continue
-						}
-						value = must.NotFail(values.Get(0))
-						if _, regex := value.(types.Regex); regex {
+						value = upsertMembershipEquality(operand)
+						if value == nil {
 							continue
 						}
 					}
@@ -318,6 +313,26 @@ func processFilterEqualityCondition(command string, doc, filter *types.Document)
 		return nil
 	}
 	return copyEqualities(filter)
+}
+
+// upsertMembershipEquality extracts a literal when every member describes
+// the same BSON value. Compare whole values so array and document order count.
+func upsertMembershipEquality(operand any) any {
+	values, ok := operand.(*types.Array)
+	if !ok || values.Len() == 0 {
+		return nil
+	}
+	first := must.NotFail(values.Get(0))
+	if _, regex := first.(types.Regex); regex {
+		return nil
+	}
+	for i := 1; i < values.Len(); i++ {
+		value := must.NotFail(values.Get(i))
+		if types.CompareForAggregation(first, value) != types.Equal {
+			return nil
+		}
+	}
+	return first
 }
 
 // processReplacementDoc replaces the given document with a new document while retaining its

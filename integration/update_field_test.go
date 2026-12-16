@@ -671,6 +671,8 @@ func TestUpdateUpsertDBRefEquality(t *testing.T) {
 		{"Pipeline", ref, mongo.Pipeline{modifier}},
 		{"ExplicitEquality", bson.D{{"$eq", ref}}, modifier},
 		{"SingletonMembership", bson.D{{"$in", bson.A{ref}}}, modifier},
+		{"RepeatedMembership", bson.D{{"$in", bson.A{ref, ref}}}, modifier},
+		{"EquivalentNumericMembership", bson.D{{"$in", bson.A{int32(42), int64(42), float64(42)}}}, modifier},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			filter := bson.D{{"$and", bson.A{
@@ -704,6 +706,17 @@ func TestUpdateUpsertDBRefEquality(t *testing.T) {
 		require.NoError(t, collection.FindOne(ctx, bson.D{{"_id", "membership"}}).Decode(&row))
 		require.NotContains(t, row, "owner")
 	})
+	t.Run("ReorderedDocumentsDoNotSeed", func(t *testing.T) {
+		reordered := bson.D{{"$id", 42}, {"$ref", "users"}, {"$db", "example"}}
+		filter := bson.D{{"_id", "reordered"}, {"owner", bson.D{{"$in", bson.A{ref, reordered}}}}}
+		result, err := collection.UpdateOne(ctx, filter, modifier, options.Update().SetUpsert(true))
+		require.NoError(t, err)
+		require.EqualValues(t, 1, result.UpsertedCount)
+		var row bson.M
+		require.NoError(t, collection.FindOne(ctx, bson.D{{"_id", "reordered"}}).Decode(&row))
+		require.NotContains(t, row, "owner")
+	})
+
 }
 
 func TestUpdatePositionalDBRefEquality(t *testing.T) {
