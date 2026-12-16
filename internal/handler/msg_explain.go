@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -634,6 +635,16 @@ func (h *Handler) explainAggregatePipeline(ctx context.Context, reply *types.Doc
 			if err := stages.ValidateStageVariables(raw.(*types.Document), scope); err != nil {
 				return err
 			}
+		}
+		// Folding replaces stages. Keep the submitted pipeline for plan rendering.
+		pipeline := slices.Clone(params.StagesDocs)
+		if referencesNow(params.Command) {
+			if err := stages.BindPipelineNow(pipeline, time.Now().UTC().Truncate(time.Millisecond)); err != nil {
+				return err
+			}
+		}
+		if err := optimizeAggregateConstants(pipeline, vars); err != nil {
+			return err
 		}
 		setUnmeasuredUnionPlans(reply, params, vars)
 		return nil

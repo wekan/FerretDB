@@ -2240,3 +2240,48 @@ func TestExplainAggregateStageVariables(t *testing.T) {
 		})
 	}
 }
+
+func TestExplainAggregateConstantExpressions(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	project := func(value any) bson.D {
+		return bson.D{{"$project", bson.D{{"value", value}}}}
+	}
+	divide := func(numerator, divisor any) bson.D {
+		return bson.D{{"$divide", bson.A{numerator, divisor}}}
+	}
+	invalid := project(divide(1, bson.D{{"$subtract", bson.A{5, 5}}}))
+	for _, tc := range []struct {
+		name  string
+		stage bson.D
+		code  int32
+	}{
+		{"FoldedDivision", invalid, 2},
+		{"CommandConstant", project(divide(1, "$$zero")), 2},
+		{"NestedFacet", bson.D{{"$facet", bson.D{{"branch", bson.A{invalid}}}}}, 2},
+		{"DocumentDependent", project(divide("$value", 0)), 0},
+		{"UnreachedBranch", project(bson.D{{"$cond", bson.A{true, 1, divide(1, 0)}}}), 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, source := range []any{collection.Name(), 1} {
+				pipeline := bson.A{bson.D{{"$match", bson.D{{"_id", -1}}}}, tc.stage}
+				if source == 1 {
+					pipeline = append(bson.A{bson.D{{"$documents", bson.A{bson.D{{"value", 1}}}}}}, pipeline...)
+				}
+				command := bson.D{{"aggregate", source}, {"pipeline", pipeline}, {"cursor", bson.D{}}, {"let", bson.D{{"zero", 0}}}}
+				for _, mode := range []string{"queryPlanner", "executionStats", "allPlansExecution"} {
+					request := bson.D{{"explain", command}, {"verbosity", mode}}
+					err := collection.Database().RunCommand(ctx, request).Err()
+					if tc.code == 0 {
+						require.NoError(t, err, "%v %s", source, mode)
+						continue
+					}
+					var cmdErr mongo.CommandError
+					require.ErrorAs(t, err, &cmdErr, "%v %s", source, mode)
+					require.Equal(t, tc.code, cmdErr.Code, "%v %s", source, mode)
+					require.Contains(t, cmdErr.Message, "can't $divide by zero")
+				}
+			}
+		})
+	}
+}

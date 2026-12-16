@@ -239,10 +239,7 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 			}
 		}
 	}
-	if err := stages.BindPipelineConstants(aggregationStages, vars); err != nil {
-		return nil, err
-	}
-	if err := stages.FoldPipelineConstants(aggregationStages); err != nil {
+	if err := optimizeAggregateConstants(aggregationStages, vars); err != nil {
 		return nil, err
 	}
 
@@ -1048,6 +1045,14 @@ func processStagesStats(ctx context.Context, closer *iterator.MultiCloser, p *st
 	closer.Add(iter)
 
 	return processMeasuredAggregatePipeline(ctx, iter, closer, p.stages, p.stats)
+}
+
+// optimizeAggregateConstants binds command variables and folds deterministic expressions.
+func optimizeAggregateConstants(pipeline []any, vars *types.Document) error {
+	if err := stages.BindPipelineConstants(pipeline, vars); err != nil {
+		return err
+	}
+	return stages.FoldPipelineConstants(pipeline)
 }
 
 // aggregateVariableScope contains system and command variables visible before

@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Report constant-expression optimization errors in planner-only aggregation
+  explain, before reading any documents.
+
 - Validate aggregation stage variable references in planner-only explain,
   including nested pipeline scopes.
 

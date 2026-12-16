@@ -91,7 +91,7 @@ newest push, and the platforms each test image publishes from its registry.
   candidate reads. Add safe dotted pushdown to the remaining backends.
   Unfiltered prefetches report foreign document and collection scan counts
   once per lookup. Verify expanded inline source plans against later MongoDB
-  versions and aggregation optimizations.
+  versions and additional aggregation optimizations beyond constant folding.
   Verify planner output and add storage-level scan counters for dry-run
   writes across backends. Verify collation defaults against later MongoDB
   releases.
