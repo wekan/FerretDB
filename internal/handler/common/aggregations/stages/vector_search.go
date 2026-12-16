@@ -244,7 +244,7 @@ func vectorCandidateCondition(value any, numeric, allNumeric, dates bool) bool {
 	if !ok {
 		return vectorCandidateScalar(value, numeric, allNumeric, dates)
 	}
-	if dates && expression.Len() != 0 && vectorDateRange(expression) {
+	if expression.Len() != 0 && vectorCandidateRange(expression, allNumeric, dates) {
 		return true
 	}
 	if expression.Len() != 1 {
@@ -271,11 +271,20 @@ func vectorCandidateCondition(value any, numeric, allNumeric, dates bool) bool {
 	}
 }
 
-func vectorDateRange(expression *types.Document) bool {
+func vectorCandidateRange(expression *types.Document, numeric, dates bool) bool {
 	for _, operator := range expression.Keys() {
 		switch operator {
 		case "$gt", "$gte", "$lt", "$lte":
-			if _, ok := must.NotFail(expression.Get(operator)).(time.Time); !ok {
+			switch must.NotFail(expression.Get(operator)).(type) {
+			case time.Time:
+				if !dates {
+					return false
+				}
+			case int32, int64, float64, types.Decimal128:
+				if !numeric {
+					return false
+				}
+			default:
 				return false
 			}
 		default:

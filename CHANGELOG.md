@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Push mixed BSON numeric ranges in vector search prefilters into ordinary shared
+  SQL indexes. Recheck boundary buckets exactly before ranking vectors.
+
 - Push BSON date ranges in vector search prefilters into ordinary shared SQL
   indexes. Preserve array matching and keep older rows eligible for BSON matching.
 

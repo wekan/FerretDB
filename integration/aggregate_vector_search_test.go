@@ -498,6 +498,28 @@ func TestAggregateVectorSearchIndexedPrefilter(t *testing.T) {
 
 		numericID := bson.M{"_id": bson.M{"$in": bson.A{"scalar-tenant", int32(7)}}}
 		require.EqualValues(t, 7, candidates("embedding_by_tenant", numericID))
+
+		const boundary = int64(9007199254740992)
+		decimal, err := primitive.ParseDecimal128("9007199254740992.1")
+		require.NoError(t, err)
+		_, err = coll.InsertMany(ctx, []any{
+			bson.M{"_id": "rounded", "priority": float64(boundary), "embedding": bson.A{1, 0}},
+			bson.M{"_id": "fraction", "priority": decimal, "embedding": bson.A{1, 1}},
+			bson.M{"_id": "large-integer", "priority": bson.A{boundary, boundary + 1}, "embedding": bson.A{0, 1}},
+		})
+		require.NoError(t, err)
+		for _, filter := range []bson.M{
+			{"priority": bson.M{"$gt": boundary}},
+			{"priority": bson.M{"$gt": boundary, "$lte": decimal}},
+		} {
+			require.EqualValues(t, 10, candidates("", filter))
+			require.EqualValues(t, 3, candidates("embedding_by_tenant", filter))
+			hits := search(coll, "embedding_by_tenant", filter)
+			require.Equal(t, search(coll, "", filter), hits)
+			require.Equal(t, "fraction", hits[0]["_id"])
+			require.Equal(t, search(source, "", filter), search(source, "embedding_by_tenant", filter))
+		}
+
 	}
 }
 

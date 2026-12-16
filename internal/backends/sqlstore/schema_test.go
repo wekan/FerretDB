@@ -237,7 +237,7 @@ func testSchema(t *testing.T, dialect Dialect, environment string) {
 			return must.NotFail(types.NewDocument("_id", id, "priority", priority))
 		}
 		_, err = coll.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{
-			doc("exact", exact), doc("rounded", float64(exact-1)), doc("legacy", exact),
+			doc("exact", exact), doc("rounded", float64(exact-1)), doc("legacy", exact), doc("small", int32(7)),
 		}})
 		require.NoError(t, err)
 		id := must.NotFail(c.collectionID(ctx, database, name))
@@ -256,6 +256,18 @@ func testSchema(t *testing.T, dialect Dialect, environment string) {
 			ids = append(ids, must.NotFail(doc.Get("_id")))
 		}
 		require.ElementsMatch(t, []any{"exact", "legacy"}, ids)
+		response, err = coll.Query(ctx, &backends.QueryParams{Filter: must.NotFail(types.NewDocument(
+			"priority", must.NotFail(types.NewDocument("$gt", exact-1)),
+		))})
+		require.NoError(t, err)
+		docs, err = iterator.ConsumeValues(response.Iter)
+		require.NoError(t, err)
+		ids = ids[:0]
+		for _, doc := range docs {
+			ids = append(ids, must.NotFail(doc.Get("_id")))
+		}
+		// The narrow BSON matcher can reject the boundary bucket's extra row.
+		require.ElementsMatch(t, []any{"exact", "rounded", "legacy"}, ids)
 		require.NoError(t, updateCatalog(ctx, db, dialect, func(tx catalog) error {
 			return tx.dropCollection(ctx, database, name)
 		}))

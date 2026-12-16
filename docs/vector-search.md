@@ -111,12 +111,14 @@ Pushdown applies to declared fields using equality or a non-empty `$in`
 over strings, booleans, and ObjectIDs. SQLite and PostgreSQL also accept 32-bit
 integers for pushdown. Shared SQL backends also accept int64, double,
 Decimal128, and BSON dates for indexed fields. Shared SQL can also push
-`$gt`, `$gte`, `$lt`, and `$lte` BSON date comparisons on those fields.
-Each comparison can match a different date in an array. Pushdown includes dotted paths
-such as `access.tenantId` whose components are ordinary object labels. FerretDB
-can push eligible predicates from nested `$and` clauses even when other clauses
-require BSON evaluation. It uses at most one predicate per path and leaves the contents of
-`$or` branches for BSON evaluation. On shared SQL backends, indexed
+`$gt`, `$gte`, `$lt`, and `$lte` comparisons on BSON numbers and dates.
+Numeric ranges retain the full endpoint bucket in storage and compare the
+original BSON values before scoring. Each bound can match a different array
+element. Pushdown includes dotted paths such as `access.tenantId` whose
+components are ordinary object labels. FerretDB can push eligible predicates
+from nested `$and` clauses even when other clauses require BSON evaluation.
+It selects at most one clause per path and leaves the contents of `$or` branches
+for BSON evaluation. On shared SQL backends, indexed
 numeric comparisons match equivalent values across the four BSON numeric types.
 Older rows without the required numeric or date index coverage stay eligible
 for BSON matching until the document is rewritten or the index is rebuilt.
