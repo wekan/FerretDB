@@ -100,3 +100,32 @@ func TestAggregateExprHashedIndexKey(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateExprHashedIndexKeyDefersOperandEvaluation(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.D{{"_id", 1}})
+	require.NoError(t, err)
+
+	divide := bson.D{{"$divide", bson.A{1, 0}}}
+	hash := bson.D{{"$toHashedIndexKey", divide}}
+	for _, stage := range []string{"$project", "$set"} {
+		t.Run(stage, func(t *testing.T) {
+			output := bson.D{{stage, bson.D{{"hash", hash}}}}
+			cursor, err := collection.Aggregate(ctx, bson.A{
+				bson.D{{"$match", bson.D{{"_id", -1}}}}, output,
+			})
+			require.NoError(t, err)
+			require.False(t, cursor.Next(ctx))
+			require.NoError(t, cursor.Err())
+			require.NoError(t, cursor.Close(ctx))
+
+			_, err = collection.Aggregate(ctx, bson.A{output})
+			var commandErr mongo.CommandError
+			require.ErrorAs(t, err, &commandErr)
+			require.Equal(t, int32(2), commandErr.Code)
+			require.Contains(t, commandErr.Message, "can't $divide by zero")
+			require.NotContains(t, commandErr.Message, "Failed to optimize pipeline")
+		})
+	}
+}

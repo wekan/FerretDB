@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Defer `$toHashedIndexKey` operand evaluation until a document reaches the
+  expression, matching MongoDB 8.0 for empty inputs and runtime errors.
+
 - Support `$first` and `$last` as array expressions. Match MongoDB 8.0
   projection behavior for empty, null, and missing arrays, and fold constant
   operands before reading documents.

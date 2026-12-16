@@ -124,7 +124,7 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 		if _, err := NewOperator(value); err != nil {
 			return nil, false, err
 		}
-	case "$getField", "$setField", "$unsetField":
+	case "$getField", "$setField", "$unsetField", "$toHashedIndexKey":
 		// MongoDB parses these operands without optimizing them, so an
 		// unused value or an expression on an empty input cannot fail at runtime.
 		return value, false, validateUnfoldedExpression(value)

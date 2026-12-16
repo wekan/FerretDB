@@ -676,7 +676,7 @@ before any document matches.
 | `$toDate`                 | ✅     | Supported |
 | `$toDecimal`              | ✅     | Converts decimal strings, numbers, booleans, and dates to BSON Decimal128. Decimal strings truncate to 34 significant digits, and finite double inputs round to 15. NaN conversions retain the sign and canonical payload bits. Null and missing return null. |
 | `$toDouble`               | ✅     | Also decodes little-endian BSON binary values of 4 or 8 bytes. Decimal128 NaNs retain the sign and representable canonical payload bits. A signaling Decimal128 NaN raises a conversion error. |
-| `$toHashedIndexKey`       | ✅     | Computes a BSON long during expression evaluation. Decimal128 fractional values round to the nearest integer, with ties to even. Missing input hashes as null. BSON undefined has its own hash, including when nested. |
+| `$toHashedIndexKey`       | ✅     | Computes a BSON long when the input document is evaluated. Operand errors are deferred until evaluation. Decimal128 fractional values round to the nearest integer, with ties to even. Missing input hashes as null. BSON undefined has its own hash, including when nested. |
 | `$toInt`                  | ✅     | Also decodes little-endian BSON binary values of 1, 2, or 4 bytes. |
 | `$toLong`                 | ✅     | Also decodes little-endian BSON binary values of 1, 2, 4, or 8 bytes. |
 | `$toLower`                | ✅     | Coerces supported operands to strings and converts ASCII letters to lowercase. Other bytes are preserved. |
