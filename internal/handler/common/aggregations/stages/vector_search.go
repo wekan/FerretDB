@@ -339,6 +339,11 @@ func (h *vectorHits) Pop() any {
 }
 
 func (s *VectorSearch) Process(ctx context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser) (types.DocumentsIterator, error) {
+	return s.ProcessWithStats(ctx, iter, closer, nil)
+}
+
+// ProcessWithStats records the number of documents passed to the ranker.
+func (s *VectorSearch) ProcessWithStats(ctx context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser, stats *aggregations.StageExecutionStats) (types.DocumentsIterator, error) {
 	if s.index != "" && s.metric == "" {
 		return nil, vectorSearchError("The search index was not resolved for this pipeline")
 	}
@@ -370,6 +375,9 @@ func (s *VectorSearch) Process(ctx context.Context, iter types.DocumentsIterator
 		}
 		if err != nil {
 			return nil, err
+		}
+		if stats != nil {
+			stats.VectorCandidatesRead++
 		}
 		value, err := doc.GetByPath(s.path)
 		if err != nil {

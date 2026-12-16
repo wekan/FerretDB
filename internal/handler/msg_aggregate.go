@@ -837,6 +837,9 @@ func aggregateStageReport(pipeline *types.Array, stats []aggregations.StageExecu
 				spec.Set("indexesUsed", types.MakeArray(0))
 			}
 		}
+		if spec.Has("$vectorSearch") {
+			spec.Set("nCandidatesRead", stat.VectorCandidatesRead)
+		}
 		spec.Set("nReturned", stat.Returned)
 		if stat.Spills > 0 {
 			spec.Set("usedDisk", true)

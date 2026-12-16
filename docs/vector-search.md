@@ -94,7 +94,8 @@ collection drop. Its live rename, recreate, and cleanup test runs when
 `FERRETDB_HANA_URL` is set for `build.sh unit`.
 
 Definitions support one vector field and optional filter fields. SQLite,
-PostgreSQL, and MySQL pass eligible prefilters for named searches to the storage query
+PostgreSQL, MySQL, and shared SQL backends pass eligible prefilters for named
+searches to the storage query
 before ranking, including when a collection-backed `$unionWith` branch
 starts with `$vectorSearch`. A vector-search branch streams its candidates
 into the ranker. The storage query can use
@@ -102,11 +103,13 @@ an existing ordinary index on the filter field. For example, add an ordinary
 index with `db.items.createIndex({ tenantId: 1 })` for the definition above.
 
 Pushdown applies to declared fields using equality or a non-empty `$in`
-over strings, booleans, and ObjectIDs. PostgreSQL also accepts 32-bit
+over strings, booleans, and ObjectIDs. SQLite and PostgreSQL also accept 32-bit
 integers for pushdown. This includes dotted paths such as `access.tenantId`
 whose components are ordinary object labels. Nested `$and` clauses can also use pushdown for supported predicates on
-distinct paths. MySQL can still push an eligible tenant predicate when a
-numeric predicate must be evaluated using BSON comparison.
+distinct paths. Shared SQL backends can accelerate eligible dotted paths
+and keep numeric predicates for BSON comparison. Aggregation
+`explain("executionStats")` reports `nCandidatesRead` for `$vectorSearch`,
+which counts documents delivered to the ranker.
 The storage query retains array candidates and FerretDB rechecks
 the full prefilter before scoring. MySQL accelerates top-level predicates
 on strings, booleans, and ObjectIDs. It retains numeric and dotted predicates

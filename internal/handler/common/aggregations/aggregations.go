@@ -45,13 +45,14 @@ type LookupSourceStats struct {
 
 // StageExecutionStats measures consumed output and elapsed time for one stage.
 type StageExecutionStats struct {
-	UnionInvocations int64
-	Spills           int64
-	LookupSource     *LookupSourceStats
-	Returned         int64
-	Elapsed          time.Duration
-	Pipeline         []StageExecutionStats
-	NamedBranches    map[string][]StageExecutionStats
+	UnionInvocations     int64
+	VectorCandidatesRead int64
+	Spills               int64
+	LookupSource         *LookupSourceStats
+	Returned             int64
+	Elapsed              time.Duration
+	Pipeline             []StageExecutionStats
+	NamedBranches        map[string][]StageExecutionStats
 }
 
 // NamedBranch returns the counters for one submitted branch, shared between

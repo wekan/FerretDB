@@ -286,7 +286,8 @@ newest push, and the platforms each test image publishes from its registry.
   through pgvector and ordinary prefilter pushdown on supported fields.
   Extend native ANN to other backends. Evaluate MariaDB Vector and
   MySQL HeatWave separately because their native index interfaces differ. Extend filter
-  acceleration beyond SQLite, PostgreSQL, and MySQL. Verify the legacy
+  acceleration to legacy HANA DocStore and verify indexed prefilters on
+  remote shared SQL engines. Verify the legacy
   HANA catalog identity and named index lifecycle on a live server. Verify search catalog cleanup on remote shared SQL engines and legacy
   HANA DocStore. Verify lifecycle
   and ranking across backends. Exact nested conjunction ranking is covered

@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Push eligible named vector-search prefilters into shared SQL storage,
+  including Turso and DuckDB. Report candidates read by the vector ranker
+  in aggregation execution statistics.
+
 - Use PostgreSQL HNSW candidate scans inside multi-document transactions.
   Scans see the transaction's writes and discard their cursor and planner
   settings after each search. Enable iterative HNSW scans on pgvector 0.8

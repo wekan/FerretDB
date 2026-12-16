@@ -302,8 +302,8 @@ func TestAggregateVectorSearchIndexLifecycle(t *testing.T) {
 
 func TestAggregateVectorSearchIndexedPrefilter(t *testing.T) {
 	t.Parallel()
-	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMySQL(t) {
-		t.Skip("vector candidate pushdown requires SQLite, PostgreSQL, or MySQL")
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMySQL(t) && !setup.IsSQLStore(t) {
+		t.Skip("vector candidate pushdown requires SQLite, PostgreSQL, MySQL, or shared SQL storage")
 	}
 	ctx, coll := setup.Setup(t)
 	priority, err := primitive.ParseDecimal128("7.0")
@@ -398,7 +398,7 @@ func TestAggregateVectorSearchIndexedPrefilter(t *testing.T) {
 	require.Equal(t, "scalar-tenant", hits[0]["_id"])
 	require.Equal(t, []bson.M{{"_id": "source"}, hits[0]}, search(source, "embedding_by_tenant", active))
 
-	if setup.IsMySQL(t) {
+	if setup.IsMySQL(t) || setup.IsSQLStore(t) {
 		numeric := bson.M{"$and": bson.A{bson.M{"tenant": "public"}, bson.M{"priority": int32(7)}}}
 		hits := search(coll, "embedding_by_tenant", numeric)
 		require.Equal(t, search(coll, "", numeric), hits)
@@ -406,6 +406,36 @@ func TestAggregateVectorSearchIndexedPrefilter(t *testing.T) {
 		require.Equal(t, "scalar-tenant", hits[0]["_id"])
 	}
 
+	if setup.IsSQLStore(t) {
+		candidates := func(index string) int64 {
+			t.Helper()
+			spec := bson.M{
+				"path": "embedding", "queryVector": bson.A{1, 0}, "filter": active,
+				"exact": true, "limit": 1,
+			}
+			if index != "" {
+				spec["index"] = index
+			}
+			var result struct {
+				Stages []struct {
+					Candidates int64 `bson:"nCandidatesRead"`
+					Returned   int64 `bson:"nReturned"`
+				}
+			}
+			err := coll.Database().RunCommand(ctx, bson.D{
+				{"explain", bson.D{
+					{"aggregate", coll.Name()}, {"pipeline", mongo.Pipeline{{{"$vectorSearch", spec}}}}, {"cursor", bson.D{}},
+				}},
+				{"verbosity", "executionStats"},
+			}).Decode(&result)
+			require.NoError(t, err)
+			require.Len(t, result.Stages, 1)
+			require.EqualValues(t, 1, result.Stages[0].Returned)
+			return result.Stages[0].Candidates
+		}
+		require.EqualValues(t, 6, candidates(""))
+		require.EqualValues(t, 1, candidates("embedding_by_tenant"))
+	}
 }
 
 func TestAggregateVectorSearchHNSW(t *testing.T) {
