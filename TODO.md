@@ -208,7 +208,8 @@ newest push, and the platforms each test image publishes from its registry.
 - **Time-series collections:** add physical bucket storage,
   MongoDB-compatible columnar size accounting, and
   remaining partial TTL filter operators and geospatial edge cases. SQLite
-  supports equality-only `$all` and spherical `$geoIntersects` on metadata.
+  supports equality-only `$all`, spherical `$geoIntersects`, and the legacy
+  `$within` alias on metadata.
   Spherical filters ignore extra GeoJSON ordinates, and `$geoIntersects`
   matches points on polygon edges and vertices. LineString parsing discards
   consecutive duplicate vertices. SQLite stores

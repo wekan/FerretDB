@@ -285,7 +285,7 @@ func TestTimeSeriesPartialTTL(t *testing.T) {
 		return db.RunCommand(ctx, bson.D{{"createIndexes", name}, {"indexes", bson.A{spec}}}).Err()
 	}
 
-	box := bson.D{{"$geoWithin", bson.D{{"$box", bson.A{bson.A{-10, -10}, bson.A{10, 10}}}}}}
+	box := bson.D{{"$within", bson.D{{"$box", bson.A{bson.A{-10, -10}, bson.A{10, 10}}}}}}
 	circle := bson.D{{"$geoWithin", bson.D{{"$center", bson.A{bson.A{30, 0}, 5}}}}}
 	polygon := bson.D{{"$geoWithin", bson.D{{"$polygon", bson.A{
 		bson.A{50, 0}, bson.A{60, 0}, bson.A{60, 5}, bson.A{55, 5}, bson.A{55, 10}, bson.A{50, 10},
@@ -337,6 +337,12 @@ func TestTimeSeriesPartialTTL(t *testing.T) {
 	}}}}}
 	require.ErrorAs(t, createIndex("t", invalidGeo), &cmdErr)
 	require.EqualValues(t, 2, cmdErr.Code)
+
+	for _, op := range []string{"$geoWithin", "$within"} {
+		badRegion := bson.D{{"sensor.location", bson.D{{op, bson.D{{"$center", bson.A{bson.A{0, 0}, -1}}}}}}}
+		require.ErrorAs(t, createIndex("t", badRegion), &cmdErr)
+		require.EqualValues(t, 2, cmdErr.Code)
+	}
 
 	require.NoError(t, createIndex("t", filter))
 
@@ -581,6 +587,13 @@ func TestGeoIntersectsSphericalPolygonChords(t *testing.T) {
 func TestGeoWithinPlanarCenter(t *testing.T) {
 	t.Parallel()
 	ctx, collection := setup.Setup(t)
+	for _, op := range []string{"$geoWithin", "$within"} {
+		filter := bson.D{{"location", bson.D{{op, bson.D{{"$center", bson.A{bson.A{0, 0}, -1}}}}}}}
+		var cmdErr mongo.CommandError
+		require.ErrorAs(t, collection.FindOne(ctx, filter).Err(), &cmdErr)
+		require.EqualValues(t, 2, cmdErr.Code)
+	}
+
 	_, err := collection.InsertMany(ctx, []any{
 		bson.D{{"_id", "inside"}, {"location", bson.A{1, 1}}},
 		bson.D{{"_id", "edge"}, {"location", bson.A{3, 4}}},

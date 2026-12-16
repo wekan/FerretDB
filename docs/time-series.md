@@ -132,8 +132,9 @@ db.temperature.createIndex(
 SQLite supports metadata equality, range, type, membership, existence, and
 `$geoWithin` predicates, including `$and` and `$or` combinations. Use `$all`
 with a nonempty list of equality values to require every value along a
-metadata path. Use `$box`,
-`$center`, or `$polygon` for planar regions.
+metadata path. Use `$box`, `$center`, or `$polygon` for planar regions.
+`$within` is a legacy alias for `$geoWithin`. Invalid regions are rejected
+when creating the index.
 
 Use `$geoIntersects` with `$geometry` to expire a series whose metadata
 geometry overlaps the query geometry. For example, a stored LineString

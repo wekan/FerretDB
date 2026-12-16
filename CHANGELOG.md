@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Accept the legacy `$within` spelling in queries and SQLite time-series
+  partial TTL filters. Reject malformed regions before a query scan or TTL
+  index creation.
+
 - Ignore consecutive duplicate LineString positions in spherical geographic
   filters, including SQLite time-series partial TTL filters.
 
