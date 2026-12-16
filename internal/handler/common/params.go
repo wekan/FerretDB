@@ -217,119 +217,106 @@ type bitQueryMask struct {
 	bytes     []byte
 }
 
-// getBinaryMaskParam matches value type, returning bit mask and error if match failed.
-// Possible values are: position array ([1,3,5] == 010101), whole number value and types.Binary value.
+// getBinaryMaskParam validates a position array, a numeric mask, or a BSON binary mask.
 func getBinaryMaskParam(operator string, mask any) (bitQueryMask, error) {
 	var bitmask bitQueryMask
 
 	switch mask := mask.(type) {
 	case *types.Array:
 		bitmask.positions = make([]int64, 0, mask.Len())
-		// {field: {$bitsAllClear: [position1, position2]}}
-		for i := 0; i < mask.Len(); i++ {
-			val := must.NotFail(mask.Get(i))
-
-			b, err := handlerparams.GetWholeNumberParam(val)
-			if err != nil {
-				switch {
-				case errors.Is(err, handlerparams.ErrNotWholeNumber), errors.Is(err, handlerparams.ErrInfinity),
-					errors.Is(err, handlerparams.ErrLongExceededPositive), errors.Is(err, handlerparams.ErrLongExceededNegative):
-					return bitQueryMask{}, handlererrors.NewCommandErrorMsgWithArgument(
-						handlererrors.ErrBadValue,
-						fmt.Sprintf(`Failed to parse bit position. Expected an integer: %d: %#v`, i, val),
-						operator,
-					)
-				default:
-					return bitQueryMask{}, handlererrors.NewCommandErrorMsgWithArgument(
-						handlererrors.ErrBadValue,
-						fmt.Sprintf(`Failed to parse bit position. Expected a number in: %d: %#v`, i, val),
-						operator,
-					)
-				}
-			}
-
-			if b < 0 {
+		for i := range mask.Len() {
+			value := must.NotFail(mask.Get(i))
+			position, reason := parseBitQueryInteger(value, fmt.Sprint(i), true)
+			if reason != "" {
 				return bitQueryMask{}, handlererrors.NewCommandErrorMsgWithArgument(
-					handlererrors.ErrBadValue,
-					fmt.Sprintf("Failed to parse bit position. Expected a non-negative number in: %d: %d", i, b),
-					operator,
+					handlererrors.ErrBadValue, "Failed to parse bit position. "+reason, operator,
 				)
 			}
-
-			bitmask.positions = append(bitmask.positions, b)
-			bitmask.numeric |= 1 << min(b, 63)
+			bitmask.positions = append(bitmask.positions, position)
+			bitmask.numeric |= 1 << min(position, 63)
 		}
-
-	case float64:
-		// {field: {$bitsAllClear: bitmask}}
-		if mask != math.Trunc(mask) || math.IsInf(mask, 0) {
-			return bitQueryMask{}, handlererrors.NewCommandErrorMsgWithArgument(
-				handlererrors.ErrFailedToParse,
-				fmt.Sprintf("Expected an integer: %s: %#v", operator, mask),
-				operator,
-			)
-		}
-
-		if mask < 0 {
-			return bitQueryMask{}, handlererrors.NewCommandErrorMsgWithArgument(
-				handlererrors.ErrFailedToParse,
-				fmt.Sprintf(`Expected a non-negative number in: %s: %.1f`, operator, mask),
-				operator,
-			)
-		}
-
-		bitmask.numeric = uint64(mask)
 
 	case types.Binary:
 		bitmask.bytes = mask.B
-		// {field: {$bitsAllClear: BinData()}}
-		for b := 0; b < len(mask.B); b++ {
-			byteAt := mask.B[b]
-
-			if byteAt == 0 {
+		for i, bits := range mask.B {
+			if bits == 0 {
 				continue
 			}
-
-			if b < 8 {
-				bitmask.numeric |= uint64(byteAt) << uint64(b*8)
+			if i < 8 {
+				bitmask.numeric |= uint64(bits) << (i * 8)
 			} else {
 				bitmask.numeric |= 1 << 63
+				break
 			}
 		}
 
-	case int32:
-		// {field: {$bitsAllClear: bitmask}}
-		if mask < 0 {
+	case int32, int64, float64, types.Decimal128:
+		number, reason := parseBitQueryInteger(mask, operator, false)
+		if reason != "" {
 			return bitQueryMask{}, handlererrors.NewCommandErrorMsgWithArgument(
-				handlererrors.ErrFailedToParse,
-				fmt.Sprintf(`Expected a non-negative number in: %s: %v`, operator, mask),
-				operator,
+				handlererrors.ErrFailedToParse, reason, operator,
 			)
 		}
-
-		bitmask.numeric = uint64(mask)
-
-	case int64:
-		// {field: {$bitsAllClear: bitmask}}
-		if mask < 0 {
-			return bitQueryMask{}, handlererrors.NewCommandErrorMsgWithArgument(
-				handlererrors.ErrFailedToParse,
-				fmt.Sprintf(`Expected a non-negative number in: %s: %v`, operator, mask),
-				operator,
-			)
-		}
-
-		bitmask.numeric = uint64(mask)
+		bitmask.numeric = uint64(number)
 
 	default:
 		return bitQueryMask{}, handlererrors.NewCommandErrorMsgWithArgument(
 			handlererrors.ErrBadValue,
-			fmt.Sprintf(`value takes an Array, a number, or a BinData but received: %s: %#v`, operator, mask),
+			fmt.Sprintf("value takes an Array, a number, or a BinData but received: %s: %s", operator, types.FormatAnyValue(mask)),
 			operator,
 		)
 	}
 
 	return bitmask, nil
+}
+
+// parseBitQueryInteger uses the signed 32-bit range for positions and the
+// signed 64-bit range for masks, then rejects negative values.
+func parseBitQueryInteger(value any, key string, position bool) (int64, string) {
+	number, reason := bitQueryInteger(value)
+	if reason == "" && (!position || number >= math.MinInt32 && number <= math.MaxInt32) && number >= 0 {
+		return number, ""
+	}
+	formatted := types.FormatAnyValue(value)
+	if decimal, ok := value.(types.Decimal128); ok {
+		formatted = decimal.String()
+	}
+	element := key + ": " + formatted
+	switch {
+	case reason != "":
+		return 0, reason + ": " + element
+	case position && (number < math.MinInt32 || number > math.MaxInt32):
+		return 0, "Cannot represent " + element + " in an int"
+	default:
+		return 0, "Expected a non-negative number in: " + element
+	}
+}
+
+func bitQueryInteger(value any) (int64, string) {
+	switch value := value.(type) {
+	case int32:
+		return int64(value), ""
+	case int64:
+		return value, ""
+	case float64:
+		switch {
+		case math.IsNaN(value):
+			return 0, "Expected an integer, but found NaN in"
+		case value < math.MinInt64 || value >= 1<<63:
+			return 0, "Cannot represent as a 64-bit integer"
+		case math.Trunc(value) != value:
+			return 0, "Expected an integer"
+		default:
+			return int64(value), ""
+		}
+	case types.Decimal128:
+		if number, integral, ok := types.NumericInt64Ceiling(value); ok && integral {
+			return number, ""
+		}
+		return 0, "Cannot represent as a 64-bit integer"
+	default:
+		return 0, "Expected a number in"
+	}
 }
 
 // addNumbers returns the result of v1 and v2 addition and error if addition failed.

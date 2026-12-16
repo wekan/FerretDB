@@ -855,7 +855,7 @@ full BSON interval before returning matches.
 | `currentOp`                       |                                |                           | ✅     | Basic command supported (empty `inprog`)                  |
 |                                   | `$ownOps`                      |                           | ⚠️     |                                                           |
 |                                   | `$all`                         |                           | ⚠️     | Supports BSON regex members alongside literal values. |
-|                                   | `$bitsAllClear`, `$bitsAllSet`, `$bitsAnyClear`, `$bitsAnySet` | | ⚠️ | Supports binary values and masks as little-endian bit sequences with zero extension. Numeric fields use sign extension. |
+|                                   | `$bitsAllClear`, `$bitsAllSet`, `$bitsAnyClear`, `$bitsAnySet` | | ⚠️ | Supports binary values and masks as little-endian bit sequences with zero extension. Numeric fields use sign extension. Numeric masks must fit a non-negative signed 64-bit integer and individual positions must fit a non-negative signed 32-bit integer, including when written as Decimal128. |
 |                                   | `comment`                      |                           | ⚠️     |                                                           |
 | `drop`                            |                                |                           | ✅     |                                                           |
 |                                   | `writeConcern`                 |                           | ⚠️     | Ignored                                                   |

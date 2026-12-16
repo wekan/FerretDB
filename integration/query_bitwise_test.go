@@ -754,3 +754,55 @@ func TestQueryBitwiseBinary(t *testing.T) {
 		})
 	}
 }
+
+func TestQueryBitwiseNumericOperands(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.D{{"_id", 1}, {"v", int64(-1)}})
+	require.NoError(t, err)
+
+	decimal := func(value string) primitive.Decimal128 {
+		d, err := primitive.ParseDecimal128(value)
+		require.NoError(t, err)
+		return d
+	}
+	query := func(operand any) error {
+		return collection.FindOne(ctx, bson.D{{"v", bson.D{{"$bitsAllSet", operand}}}}).Err()
+	}
+
+	for _, tc := range []struct {
+		name    string
+		operand any
+		code    int32
+		message string
+	}{
+		{"DecimalMask", decimal("1.0"), 0, ""},
+		{"LargestDecimalMask", decimal("9223372036854775807"), 0, ""},
+		{"LargestSignedMask", int64(math.MaxInt64), 0, ""},
+		{"DecimalPosition", bson.A{decimal("73.0")}, 0, ""},
+		{"LargestPosition", bson.A{int32(math.MaxInt32)}, 0, ""},
+		{"PositionTooLarge", bson.A{int64(math.MaxInt32) + 1}, 2, "Cannot represent 0: 2147483648 in an int"},
+		{"PositionBelowIntRange", bson.A{int64(math.MinInt32) - 1}, 2, "Cannot represent 0: -2147483649 in an int"},
+		{"NegativePosition", bson.A{int32(-1)}, 2, "Expected a non-negative number in: 0: -1"},
+		{"FractionalDecimalPosition", bson.A{decimal("1.5")}, 2, "Cannot represent as a 64-bit integer: 0: 1.5"},
+		{"NaNPosition", bson.A{math.NaN()}, 2, "Expected an integer, but found NaN in: 0:"},
+		{"NegativeDecimalMask", decimal("-1.0"), 9, "Expected a non-negative number in: $bitsAllSet: -1.0"},
+		{"FractionalDecimalMask", decimal("1.5"), 9, "Cannot represent as a 64-bit integer: $bitsAllSet: 1.5"},
+		{"OverflowDecimalMask", decimal("9223372036854775808"), 9, "Cannot represent as a 64-bit integer"},
+		{"OverflowDoubleMask", float64(1 << 63), 9, "Cannot represent as a 64-bit integer"},
+		{"InfiniteMask", math.Inf(1), 9, "Cannot represent as a 64-bit integer"},
+		{"NaNMask", math.NaN(), 9, "Expected an integer, but found NaN"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := query(tc.operand)
+			if tc.code == 0 {
+				require.NoError(t, err)
+				return
+			}
+			var commandErr mongo.CommandError
+			require.ErrorAs(t, err, &commandErr)
+			require.Equal(t, tc.code, commandErr.Code)
+			require.Contains(t, commandErr.Message, tc.message)
+		})
+	}
+}

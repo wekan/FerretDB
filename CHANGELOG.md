@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Accept integral Decimal128 bit masks and positions. Reject masks outside
+  the non-negative signed 64-bit range and positions outside the
+  non-negative signed 32-bit range with MongoDB-compatible error codes.
+
 - Support binary fields in all four bit-test query predicates with numeric
   masks, binary masks, or explicit positions beyond 64 bits. Apply eligible
   bit tests before required change stream image checks after `$redact`.
