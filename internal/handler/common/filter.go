@@ -316,6 +316,18 @@ func matchesEquality(fieldValue, operand any) bool {
 			return field.Contains(query)
 		}
 	}
+	if query, ok := operand.(*types.Document); ok {
+		if array, ok := fieldValue.(*types.Array); ok {
+			for i := 0; i < array.Len(); i++ {
+				element := must.NotFail(array.Get(i))
+				if types.CompareForAggregation(element, query) == types.Equal {
+					return true
+				}
+			}
+			return false
+		}
+		return types.CompareForAggregation(fieldValue, query) == types.Equal
+	}
 	return types.Compare(fieldValue, operand) == types.Equal
 }
 
@@ -919,10 +931,7 @@ func filterFieldExpr(doc *types.Document, filterKey, filterSuffix string, expr *
 		if err != nil {
 			return false, nil
 		}
-		if fieldValue, ok := fieldValue.(*types.Document); ok && fieldValue.Len() == 0 {
-			return true, nil
-		}
-		return false, nil
+		return matchesEquality(fieldValue, expr), nil
 	}
 
 	for _, exprKey := range expr.Keys() {
@@ -951,49 +960,25 @@ func filterFieldExpr(doc *types.Document, filterKey, filterSuffix string, expr *
 		}
 
 		if !strings.HasPrefix(exprKey, "$") {
-			if documentValue, ok := fieldValue.(*types.Document); ok {
-				result := types.Compare(documentValue, expr)
-				return result == types.Equal, nil
-			}
-			return false, nil
+			return matchesEquality(fieldValue, expr), nil
 		}
 
 		switch exprKey {
 		case "$eq":
-			// {field: {$eq: exprValue}}
-			switch exprValue := exprValue.(type) {
-			case *types.Document:
-				if fieldValue, ok := fieldValue.(*types.Document); ok {
-					result := types.Compare(exprValue, fieldValue)
-					return result == types.Equal, nil
-				}
+			if !matchesEquality(fieldValue, exprValue) {
 				return false, nil
-			default:
-				if !matchesEquality(fieldValue, exprValue) {
-					return false, nil
-				}
 			}
 
 		case "$ne":
-			// {field: {$ne: exprValue}}
-			switch exprValue := exprValue.(type) {
-			case *types.Document:
-				if fieldValue, ok := fieldValue.(*types.Document); ok {
-					result := types.Compare(exprValue, fieldValue)
-					return result != types.Equal, nil
-				}
-
-				return true, nil
-			case types.Regex:
+			if _, regex := exprValue.(types.Regex); regex {
 				return false, handlererrors.NewCommandErrorMsgWithArgument(
 					handlererrors.ErrBadValue,
 					"Can't have regex as arg to $ne.",
 					exprKey,
 				)
-			default:
-				if matchesEquality(fieldValue, exprValue) {
-					return false, nil
-				}
+			}
+			if matchesEquality(fieldValue, exprValue) {
+				return false, nil
 			}
 
 		case "$gt":
@@ -1124,11 +1109,7 @@ func filterFieldExpr(doc *types.Document, filterKey, filterSuffix string, expr *
 						}
 					}
 
-					if fieldValue, ok := fieldValue.(*types.Document); ok {
-						if result := types.Compare(fieldValue, arrValue); result == types.Equal {
-							found = true
-						}
-					}
+					found = matchesEquality(fieldValue, arrValue)
 				case types.Regex:
 					match, err := filterFieldRegex(fieldValue, arrValue)
 					switch {
@@ -1177,11 +1158,7 @@ func filterFieldExpr(doc *types.Document, filterKey, filterSuffix string, expr *
 						}
 					}
 
-					if fieldValue, ok := fieldValue.(*types.Document); ok {
-						if result := types.Compare(fieldValue, arrValue); result == types.Equal {
-							found = true
-						}
-					}
+					found = matchesEquality(fieldValue, arrValue)
 				case types.Regex:
 					match, err := filterFieldRegex(fieldValue, arrValue)
 					switch {

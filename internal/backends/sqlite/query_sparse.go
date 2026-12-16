@@ -108,7 +108,10 @@ func sparsePathCompatible(field string, predicate any) bool {
 func requiresSparseField(value any, dotted bool) bool {
 	predicates, ok := value.(*types.Document)
 	if !ok {
-		return sparseScalar(value)
+		return sparseEqualityValue(value)
+	}
+	if !slices.ContainsFunc(predicates.Keys(), func(key string) bool { return strings.HasPrefix(key, "$") }) {
+		return true
 	}
 	for _, operator := range predicates.Keys() {
 		operand := must.NotFail(predicates.Get(operator))
@@ -118,7 +121,7 @@ func requiresSparseField(value any, dotted bool) bool {
 				return true
 			}
 		case "$eq":
-			if sparseScalar(operand) {
+			if sparseEqualityValue(operand) {
 				return true
 			}
 		case "$gt", "$gte", "$lt", "$lte":
@@ -139,11 +142,16 @@ func requiresSparseField(value any, dotted bool) bool {
 		return false
 	}
 	for i := 0; i < values.Len(); i++ {
-		if !sparseScalar(must.NotFail(values.Get(i))) {
+		if !sparseEqualityValue(must.NotFail(values.Get(i))) {
 			return false
 		}
 	}
 	return true
+}
+
+func sparseEqualityValue(value any) bool {
+	_, null := value.(types.NullType)
+	return value != nil && !null
 }
 
 func sparseScalar(value any) bool {

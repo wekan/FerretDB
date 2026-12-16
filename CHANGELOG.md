@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Match embedded-document equality and membership in array elements while
+  preserving BSON field order. Dotted predicates honor explicit array positions,
+  and SQLite can use eligible sparse indexes for document and array operands.
+
 - Compare dotted range predicates through canonical array positions and literal
   numeric fields. Arrays selected by a terminal position use whole-array ordering.
 

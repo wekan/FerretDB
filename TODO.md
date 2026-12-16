@@ -62,8 +62,9 @@ newest push, and the platforms each test image publishes from its registry.
   on other backends. Dotted null comparisons, including explicit array positions
   and nested negation, distinguish missing document branches from empty intermediate
   arrays. Dotted existence checks use canonical array positions and literal field
-  names, including under negation. Verify remaining positional query operators
-  and mixed predicates. Extend compound parallel-array validation beyond ordinary
+  names, including under negation. Dotted ranges, equality, and membership use
+  the same traversal, including embedded-document operands for equality and
+  membership. Verify remaining positional query operators and mixed predicates. Extend compound parallel-array validation beyond ordinary
   SQLite, PostgreSQL, MySQL, MariaDB, and shared SQL indexes. Natural record order is verified on MySQL 8.4 and MariaDB
   12.3. Verify other MySQL-compatible engines and extend natural order to
   backends without record-order support.

@@ -33,7 +33,8 @@ func filterDottedPredicates(ctx context.Context, doc *types.Document, path types
 		return false, false, nil
 	case *types.Document:
 		if !operators.IsOperator(value) {
-			return false, false, nil
+			branches = must.NotFail(types.NewDocument("$eq", value))
+			break
 		}
 		for _, operator := range value.Keys() {
 			operand := must.NotFail(value.Get(operator))
@@ -186,8 +187,6 @@ func usesDottedTraversal(operator string, operand any) bool {
 		}
 	case "$eq", "$ne":
 		switch operand.(type) {
-		case *types.Document:
-			return false
 		case types.Regex:
 			return operator == "$eq"
 		default:

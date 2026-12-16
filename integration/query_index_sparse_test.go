@@ -495,3 +495,82 @@ func TestFindPositionalDottedNull(t *testing.T) {
 		})
 	}
 }
+
+func TestFindDottedDocumentEquality(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+		t.Skip("dotted document equality coverage requires SQLite or MongoDB")
+	}
+	ctx, coll := setup.Setup(t)
+	value := bson.D{{Key: "x", Value: 1}, {Key: "y", Value: bson.A{2}}}
+	reordered := bson.D{{Key: "y", Value: bson.A{2}}, {Key: "x", Value: 1}}
+	_, err := coll.InsertMany(ctx, []any{
+		bson.M{"_id": 1, "a": bson.M{"x": value}},
+		bson.M{"_id": 2, "a": bson.M{"x": bson.A{value, reordered}}},
+		bson.M{"_id": 3, "a": bson.M{"x": bson.A{bson.A{value}}}},
+		bson.M{"_id": 4, "a": bson.M{"x": reordered}},
+		bson.M{"_id": 5, "a": bson.M{"x": bson.M{"x": 1, "y": 2}}},
+		bson.M{"_id": 6, "a": bson.A{bson.M{}, bson.M{"x": value}}},
+		bson.M{"_id": 7, "a": bson.A{bson.M{"01": value}}},
+		bson.M{"_id": 8, "a": bson.A{value}},
+		bson.M{"_id": 9, "a": bson.A{bson.A{value}}},
+		bson.M{"_id": 10, "a": bson.M{"x": bson.A{bson.D{}}}},
+	})
+	require.NoError(t, err)
+
+	_, err = coll.Indexes().CreateOne(ctx, mongo.IndexModel{
+		Keys: bson.D{{Key: "a.x", Value: 1}}, Options: options.Index().SetName("doc_sparse").SetSparse(true),
+	})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name, path string
+		value      any
+		ids        []int32
+	}{
+		{"literal", "a.x", value, []int32{1, 2, 6}},
+		{"explicit equality", "a.x", bson.M{"$eq": value}, []int32{1, 2, 6}},
+		{"inequality", "a.x", bson.M{"$ne": value}, []int32{3, 4, 5, 7, 8, 9, 10}},
+		{"membership", "a.x", bson.M{"$in": bson.A{value}}, []int32{1, 2, 6}},
+		{"negated membership", "a.x", bson.M{"$nin": bson.A{value}}, []int32{3, 4, 5, 7, 8, 9, 10}},
+		{"empty document", "a.x", bson.D{}, []int32{10}},
+		{"literal numeric key", "a.01", value, []int32{7}},
+		{"explicit array slot", "a.0", value, []int32{8}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			filter := bson.M{tc.path: tc.value}
+			cursor, err := coll.Find(ctx, filter, options.Find().SetSort(bson.M{"_id": 1}))
+			require.NoError(t, err)
+			var rows []struct {
+				ID int32 `bson:"_id"`
+			}
+			require.NoError(t, cursor.All(ctx, &rows))
+			var ids []int32
+			for _, row := range rows {
+				ids = append(ids, row.ID)
+			}
+			require.Equal(t, tc.ids, ids)
+			if setup.IsSQLite(t) && tc.path == "a.x" {
+				var explain struct {
+					Stats struct {
+						Indexes []string `bson:"indexesUsed"`
+					} `bson:"executionStats"`
+				}
+				command := bson.D{{Key: "find", Value: coll.Name()}, {Key: "filter", Value: filter}}
+				require.NoError(t, coll.Database().RunCommand(ctx, bson.D{
+					{Key: "explain", Value: command}, {Key: "verbosity", Value: "executionStats"},
+				}).Decode(&explain))
+				switch tc.name {
+				case "inequality", "negated membership":
+					require.NotContains(t, explain.Stats.Indexes, "doc_sparse")
+				default:
+					require.Contains(t, explain.Stats.Indexes, "doc_sparse")
+				}
+			}
+
+			n, err := coll.CountDocuments(ctx, filter)
+			require.NoError(t, err)
+			require.EqualValues(t, len(tc.ids), n)
+		})
+	}
+}
