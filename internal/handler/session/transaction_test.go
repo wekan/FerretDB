@@ -1,0 +1,103 @@
+// Copyright 2021 FerretDB Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package session
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
+	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/clientconn/conninfo"
+	"github.com/FerretDB/FerretDB/internal/types"
+	"github.com/FerretDB/FerretDB/internal/util/must"
+	"github.com/FerretDB/FerretDB/internal/util/testutil"
+)
+
+type testStorageTransaction struct {
+	ended chan string
+}
+
+func (tx *testStorageTransaction) Context(ctx context.Context) context.Context {
+	return context.WithValue(ctx, testTransactionKey{}, tx)
+}
+
+func (tx *testStorageTransaction) Commit() error {
+	tx.ended <- "commit"
+	return nil
+}
+
+func (tx *testStorageTransaction) Rollback() error {
+	tx.ended <- "rollback"
+	return nil
+}
+
+type testTransactionKey struct{}
+
+func TestTransactionLifecycle(t *testing.T) {
+	t.Parallel()
+	connection := func() context.Context {
+		return conninfo.Ctx(testutil.Ctx(t), conninfo.New())
+	}
+	ctx := connection()
+	r := NewRegistry(time.Minute, testutil.Logger(t))
+	t.Cleanup(r.Stop)
+	id := uuid.New()
+	request := must.NotFail(types.NewDocument("lsid",
+		must.NotFail(types.NewDocument("id", types.Binary{Subtype: types.BinaryUUID, B: id[:]}))))
+	tx := &testStorageTransaction{ended: make(chan string, 8)}
+	begin := func(ctx context.Context) (backends.Transaction, error) {
+		require.NoError(t, ctx.Err())
+		return tx, nil
+	}
+	run := func(ctx context.Context) error {
+		require.Same(t, tx, ctx.Value(testTransactionKey{}))
+		return nil
+	}
+
+	first, cancel := context.WithCancel(ctx)
+	require.NoError(t, r.RunTransaction(first, request, 1, "db", begin, run))
+	cancel()
+	require.NoError(t, r.RunTransaction(connection(), request, 1, "db", nil, run))
+	require.NoError(t, r.FinishTransaction(ctx, request, 1, true))
+	require.Equal(t, "commit", <-tx.ended)
+	require.NoError(t, r.FinishTransaction(connection(), request, 1, true))
+	require.Empty(t, tx.ended)
+	require.ErrorIs(t, r.FinishTransaction(ctx, request, 1, false), ErrNoSuchTransaction)
+
+	require.NoError(t, r.RunTransaction(ctx, request, 2, "db", begin, run))
+	require.ErrorIs(t, r.FinishTransaction(ctx, request, 1, true), ErrTransactionTooOld)
+	require.ErrorIs(t, r.RunTransaction(ctx, request, 2, "other", nil, run), ErrTransactionDatabaseMismatch)
+	require.Equal(t, "rollback", <-tx.ended)
+	require.ErrorIs(t, r.FinishTransaction(ctx, request, 2, true), ErrNoSuchTransaction)
+
+	fail := errors.New("command failed")
+	require.ErrorIs(t, r.RunTransaction(ctx, request, 3, "db", begin, func(context.Context) error { return fail }), fail)
+	require.Equal(t, "rollback", <-tx.ended)
+
+	require.NoError(t, r.RunTransaction(ctx, request, 4, "db", begin, run))
+	r.EndSessions(ctx, []uuid.UUID{id})
+	select {
+	case outcome := <-tx.ended:
+		require.Equal(t, "rollback", outcome)
+	case <-time.After(time.Second):
+		t.Fatal("ending the session did not roll back its storage transaction")
+	}
+	require.ErrorIs(t, r.FinishTransaction(ctx, request, 4, true), ErrNoSuchTransaction)
+}

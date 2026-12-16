@@ -14,11 +14,8 @@
 
 // Package session provides access to the logical session registry.
 //
-// It is adapted from FerretDB v2's internal/handler/session package. Unlike v2,
-// this v1 port tracks only the session lifecycle (creation, last-used time,
-// ended state, per-user grouping and expiry). Cursor-association tracking from
-// v2 is intentionally omitted because v1's cursor registry differs; sessions
-// therefore do not carry cursor IDs here.
+// The registry tracks session lifetime, transaction ownership and the context
+// used by the cursor registry.
 package session
 
 import (
@@ -26,6 +23,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -49,6 +47,9 @@ func (s UserID) String() string {
 
 // sessionInfo contains information about a single session.
 type sessionInfo struct {
+	txnMu sync.Mutex
+	txn   *transaction
+
 	created  time.Time
 	lastUsed time.Time
 	ended    bool

@@ -6,7 +6,9 @@
 
 - Add caller-owned SQLite storage transactions for existing collections in
   a single database. Writes and native journal entries commit or roll back
-  together. MongoDB session commands still need to be connected to storage.
+  together. The session registry tracks the transaction lifetime and can
+  roll back storage when a session ends. MongoDB commands still need to be
+  connected to the registry.
 
 - Return a command parse error for duplicated top-level BSON fields while
   keeping the client connection open.

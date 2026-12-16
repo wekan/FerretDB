@@ -1,0 +1,171 @@
+// Copyright 2021 FerretDB Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package session
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/types"
+)
+
+var (
+	ErrTransactionSessionRequired  = errors.New("transactions require a logical session")
+	ErrTransactionTooOld           = errors.New("transaction number is older than the session's last transaction")
+	ErrNoSuchTransaction           = errors.New("no active transaction with that number")
+	ErrTransactionDatabaseMismatch = errors.New("transaction operations must use the same database")
+	ErrTransactionAlreadyStarted   = errors.New("transaction already started")
+)
+
+type transaction struct {
+	number    int64
+	database  string
+	ctx       context.Context
+	cancel    context.CancelFunc
+	storage   backends.Transaction
+	committed bool
+}
+
+// abort releases the storage transaction while retaining its number.
+func (tx *transaction) abort() error {
+	storage := tx.storage
+	tx.storage = nil
+	defer tx.cancel()
+	return storage.Rollback()
+}
+
+func (r *Registry) transactionSession(ctx context.Context, request *types.Document) (*sessionInfo, error) {
+	id, err := getSessionUUID(request)
+	if err != nil {
+		return nil, err
+	}
+	if id == uuid.Nil {
+		return nil, ErrTransactionSessionRequired
+	}
+
+	user := getUserID(ctx)
+	r.rw.Lock()
+	defer r.rw.Unlock()
+	r.createOrUpdateSessions(ctx, user, []uuid.UUID{id})
+	return r.sessions[user][id], nil
+}
+
+// RunTransaction runs an operation in the active transaction. A non-nil begin
+// callback starts a transaction. An operation error aborts the transaction.
+func (r *Registry) RunTransaction(ctx context.Context, request *types.Document, number int64, database string,
+	begin func(context.Context) (backends.Transaction, error), run func(context.Context) error,
+) error {
+	s, err := r.transactionSession(ctx, request)
+	if err != nil {
+		return err
+	}
+	s.txnMu.Lock()
+	defer s.txnMu.Unlock()
+
+	if err = ctx.Err(); err != nil {
+		return err
+	}
+	if s.ctx.Err() != nil {
+		return ErrNoSuchTransaction
+	}
+	tx := s.txn
+	if tx != nil && number < tx.number {
+		return ErrTransactionTooOld
+	}
+	if begin != nil {
+		if tx != nil && tx.number == number {
+			return ErrTransactionAlreadyStarted
+		}
+		if tx != nil && tx.storage != nil {
+			_ = tx.abort()
+		}
+
+		lifetime, cancel := context.WithTimeout(s.ctx, time.Minute)
+		tx = &transaction{number: number, database: database, ctx: lifetime, cancel: cancel}
+		s.txn = tx
+		tx.storage, err = begin(lifetime)
+		if err != nil {
+			cancel()
+			return err
+		}
+		context.AfterFunc(lifetime, func() {
+			s.txnMu.Lock()
+			defer s.txnMu.Unlock()
+			if tx.storage != nil {
+				_ = tx.abort()
+			}
+		})
+	}
+	if tx == nil || tx.number != number || tx.storage == nil || tx.ctx.Err() != nil {
+		return ErrNoSuchTransaction
+	}
+
+	if database != tx.database {
+		_ = tx.abort()
+		return ErrTransactionDatabaseMismatch
+	}
+
+	opCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := context.AfterFunc(tx.ctx, cancel)
+	defer stop()
+	err = run(tx.storage.Context(opCtx))
+	if err != nil {
+		_ = tx.abort()
+	}
+	return err
+}
+
+// FinishTransaction commits or aborts the active transaction. A repeated commit
+// for a transaction that committed successfully returns success.
+func (r *Registry) FinishTransaction(ctx context.Context, request *types.Document, number int64, commit bool) error {
+	s, err := r.transactionSession(ctx, request)
+	if err != nil {
+		return err
+	}
+	s.txnMu.Lock()
+	defer s.txnMu.Unlock()
+
+	if err = ctx.Err(); err != nil {
+		return err
+	}
+	tx := s.txn
+	if tx == nil || number > tx.number || s.ctx.Err() != nil {
+		return ErrNoSuchTransaction
+	}
+	if number < tx.number {
+		return ErrTransactionTooOld
+	}
+	if commit && tx.committed {
+		return nil
+	}
+	if tx.storage == nil || tx.ctx.Err() != nil {
+		return ErrNoSuchTransaction
+	}
+	if !commit {
+		return tx.abort()
+	}
+
+	storage := tx.storage
+	tx.storage = nil
+	defer tx.cancel()
+	err = storage.Commit()
+	tx.committed = err == nil
+	return err
+}

@@ -259,8 +259,10 @@ newest push, and the platforms each test image publishes from its registry.
   transactions. The SQLite backend can open a caller-owned transaction for
   existing ordinary collections in one database. Collection reads and writes
   share the transaction, and journal entries become visible on commit.
-  Connect the transaction lifetime to sessions, enforce command and namespace
-  restrictions, and support transactional collection creation.
+  The session registry owns storage transactions across requests and rolls them
+  back at session end or transaction expiry. Wire the command dispatcher to the
+  registry, enforce collection restrictions, and support transactional collection
+  creation.
   Verify wire-level commit, abort, isolation, retries and failure recovery,
   and extend transaction support to other backends.
 - **Search fusion stages:** extend `$rankFusion` and `$scoreFusion` for
