@@ -112,8 +112,8 @@ newest push, and the platforms each test image publishes from its registry.
   and written locations for `2d` and `2dsphere` indexes, including the
   `2dsphere` key extraction error code.
   Extend partial-filter implication and verify index-key edge cases.
-  Verify compound geospatial index eligibility for remaining query predicates
-  and hinted scans, including predicates on leading index fields.
+  Verify compound geospatial index eligibility for remaining leading-field
+  predicates, multikey paths, collations, and hinted scans.
   Verify on live backends and against MongoDB.
 - **Native change stream parity:** SQLite and PostgreSQL support collection-level
   and database-wide document mutation streams with filtering and durable

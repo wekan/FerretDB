@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Require an indexable leading-field predicate to use a non-leading
+  `2dsphere` key in an unhinted `$geoNear` query.
+
 - Resolve an implicit `$geoNear.key` from the first geospatial field of a
   compound index. Require the selected field to lead the index for queries
   without a filter or hint.

@@ -401,7 +401,7 @@ func (g *geoNear) selectGeoIndex(indexes []backends.IndexInfo) error {
 			}
 		}
 		for position, key := range index.Key {
-			if position > 0 && g.key != "" && g.hint == nil && (g.filter == nil || g.filter.Len() == 0) {
+			if position > 0 && g.key != "" && g.hint == nil && !common.FilterSupportsGeoIndexPrefix(g.filter, index.Key[0].Field) {
 				break
 			}
 			if g.key != "" && key.Field != g.key {

@@ -181,7 +181,9 @@ When a `2d` index is present on a different field, set `key` to the
 Hidden geospatial indexes also participate in implicit field selection. Set
 `key` explicitly when a hidden index would select a different field.
 A compound index contributes its first geospatial field to implicit selection.
-Without a query filter or hint, the selected field must lead the index.
+Without a hint, a non-leading geospatial field requires an indexable
+predicate on the leading field, such as an equality or range comparison.
+Each branch of a disjunction must supply that predicate.
 
 Use `$geoNear` as the first stage to find nearby points. Create a geospatial
 index on the location field:

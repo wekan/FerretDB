@@ -109,6 +109,81 @@ func anyFilterBranch(value any, test func(*types.Document) bool) bool {
 	return false
 }
 
+// FilterSupportsGeoIndexPrefix reports whether the filter supplies an indexable
+// predicate on a leading field before a non-leading geospatial key.
+func FilterSupportsGeoIndexPrefix(filter *types.Document, field string) bool {
+	if filter.Len() == 0 {
+		return false
+	}
+	nested := func(branch *types.Document) bool { return FilterSupportsGeoIndexPrefix(branch, field) }
+	for _, key := range filter.Keys() {
+		value := must.NotFail(filter.Get(key))
+		switch key {
+		case "$and":
+			if anyFilterBranch(value, nested) {
+				return true
+			}
+		case "$or":
+			if allFilterBranches(value, nested) {
+				return true
+			}
+		case "$expr":
+			if expr, ok := value.(*types.Document); ok && geoIndexPrefixExpression(expr, field) {
+				return true
+			}
+		case field:
+			doc, ok := value.(*types.Document)
+			if !ok || doc.Len() == 0 || !strings.HasPrefix(doc.Keys()[0], "$") {
+				return true
+			}
+			for _, op := range doc.Keys() {
+				switch op {
+				case "$eq", "$gt", "$gte", "$lt", "$lte", "$in", "$regex":
+					return true
+				case "$exists":
+					if exists, _ := doc.Get(op); exists == true {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
+}
+
+func geoIndexPrefixExpression(expr *types.Document, field string) bool {
+	if expr.Len() != 1 {
+		return false
+	}
+	op := expr.Keys()[0]
+	switch op {
+	case "$eq", "$gt", "$gte", "$lt", "$lte":
+	default:
+		return false
+	}
+	value := must.NotFail(expr.Get(op))
+	args, ok := value.(*types.Array)
+	if !ok || args.Len() != 2 {
+		return false
+	}
+	left := must.NotFail(args.Get(0))
+	right := must.NotFail(args.Get(1))
+	if right == "$"+field {
+		left, right = right, left
+	}
+	if left != "$"+field {
+		return false
+	}
+	switch right := right.(type) {
+	case *types.Array, *types.Document:
+		return false
+	case string:
+		return !strings.HasPrefix(right, "$")
+	default:
+		return true
+	}
+}
+
 // FilterUsesStringComparison conservatively reports whether a match filter's
 // operands may depend on collation. A $type alias names a type rather than a
 // string to compare. Literal embedded documents remain string-sensitive.
