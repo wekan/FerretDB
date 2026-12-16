@@ -79,7 +79,7 @@ func (o *anyElementTrue) Process(doc *types.Document) (any, error) {
 			return nil, lazyerrors.Error(err)
 		}
 
-		if isTruthy(elem) {
+		if IsTruthy(elem) {
 			return true, nil
 		}
 	}

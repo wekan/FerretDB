@@ -140,7 +140,7 @@ func (o *switchOp) processWithContext(ctx context.Context, doc *types.Document) 
 			return nil, err
 		}
 
-		if isTruthy(v) {
+		if IsTruthy(v) {
 			return EvaluateExpressionPreservingMissingContext(ctx, branch.thenExpr, doc)
 		}
 	}

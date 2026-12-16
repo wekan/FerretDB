@@ -208,11 +208,11 @@ func evaluateExpressionValue(ctx context.Context, arg any, doc *types.Document, 
 	}
 }
 
-// isTruthy reports whether value is truthy using MongoDB boolean semantics.
+// IsTruthy reports whether value is truthy using MongoDB boolean semantics.
 //
 // Falsy values are false, null (and missing, which is resolved to null) and a
 // numeric zero of any type; every other value is truthy.
-func isTruthy(v any) bool {
+func IsTruthy(v any) bool {
 	switch v := v.(type) {
 	case bool:
 		return v

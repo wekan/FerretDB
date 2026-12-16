@@ -160,7 +160,7 @@ func (f *filter) processWithContext(ctx context.Context, doc *types.Document) (a
 			return nil, err
 		}
 
-		if isTruthy(v) {
+		if IsTruthy(v) {
 			res.Append(elem)
 		}
 	}

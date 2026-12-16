@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Evaluate standalone boolean and metadata predicates in change-stream
+  `$expr` filters before reporting a missing required image. Apply aggregation
+  boolean coercion to `$expr` results, including missing fields.
+
 - Evaluate explicit `$literal` and `$const` operands in change-stream metadata
   comparisons and membership before reporting missing required images.
 

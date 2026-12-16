@@ -54,7 +54,7 @@ func (o *not) processWithContext(ctx context.Context, doc *types.Document) (any,
 		return nil, err
 	}
 
-	return !isTruthy(v), nil
+	return !IsTruthy(v), nil
 }
 
 // check interfaces

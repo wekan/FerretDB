@@ -41,7 +41,7 @@ func (o *or) processWithContext(ctx context.Context, doc *types.Document) (any, 
 			return nil, err
 		}
 
-		if isTruthy(v) {
+		if IsTruthy(v) {
 			return true, nil
 		}
 	}

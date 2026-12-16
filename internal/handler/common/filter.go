@@ -513,18 +513,7 @@ func filterExprOperator(ctx context.Context, doc, filter *types.Document) (bool,
 		return false, lazyerrors.Error(err)
 	}
 
-	switch v := v.(type) {
-	case *types.Document, *types.Array, string, types.Binary, types.ObjectID, time.Time, types.Regex, types.Timestamp:
-		return true, nil
-	case float64, int32, int64:
-		return types.Compare(v, int32(0)) != types.Equal, nil
-	case bool:
-		return v, nil
-	case types.NullType:
-		return false, nil
-	default:
-		panic(fmt.Sprintf("common.filterExprOperator: unexpected type %[1]T (%#[1]v)", v))
-	}
+	return operators.IsTruthy(v), nil
 }
 
 // filterWhereOperator evaluates a {$where: <js>} filter using the embedded

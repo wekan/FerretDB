@@ -42,7 +42,7 @@ func (o *and) processWithContext(ctx context.Context, doc *types.Document) (any,
 			return nil, err
 		}
 
-		if !isTruthy(v) {
+		if !IsTruthy(v) {
 			return false, nil
 		}
 	}

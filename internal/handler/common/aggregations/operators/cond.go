@@ -83,7 +83,7 @@ func (o *cond) processWithContext(ctx context.Context, doc *types.Document) (any
 		return nil, err
 	}
 
-	if isTruthy(condition) {
+	if IsTruthy(condition) {
 		return EvaluateExpressionPreservingMissingContext(ctx, o.thenExpr, doc)
 	}
 

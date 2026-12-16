@@ -264,7 +264,7 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 			if err != nil {
 				return nil, false, err
 			}
-			if isTruthy(result) {
+			if IsTruthy(result) {
 				return foldConstantValue(cond.thenExpr)
 			}
 			return foldConstantValue(cond.elseExpr)
@@ -358,7 +358,7 @@ func foldLogicalOperands(name string, args []any) (any, bool, error) {
 		if err != nil {
 			return nil, false, err
 		}
-		if isTruthy(value) == decisive {
+		if IsTruthy(value) == decisive {
 			resolved = decisive
 		}
 	}
@@ -485,7 +485,7 @@ func foldConstantSwitch(op *switchOp) (any, bool, error) {
 			if err != nil {
 				return nil, false, err
 			}
-			if !isTruthy(result) {
+			if !IsTruthy(result) {
 				continue
 			}
 		}

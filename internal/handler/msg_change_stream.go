@@ -198,7 +198,7 @@ func changeMetadataMatch(filter *types.Document, prefix []aggregations.Stage, pa
 				return types.MakeDocument(0)
 			}
 		case "$expr":
-			if expr := changeMetadataExpr(value, prefix, partial); expr != nil {
+			if expr := changeMetadataBooleanExpr(value, prefix, partial); expr != nil {
 				result.Append(must.NotFail(types.NewDocument("$expr", expr)))
 			} else if !partial {
 				return types.MakeDocument(0)
@@ -243,6 +243,29 @@ func changeMetadataSource(path string, prefix []aggregations.Stage, redactSafe b
 	}
 }
 
+// changeMetadataBooleanExpr rewrites a standalone boolean value or a metadata
+// expression. Bare values are kept out of partial logical branch extraction.
+func changeMetadataBooleanExpr(value any, prefix []aggregations.Stage, partial bool) any {
+	switch value := value.(type) {
+	case bool:
+		return value
+	case string:
+		if ref, ok := strings.CutPrefix(value, "$"); ok {
+			if path, ok := changeMetadataSource(ref, prefix, false); ok {
+				return "$" + path
+			}
+		}
+	case *types.Document:
+		if value.Len() == 1 && (value.Has("$literal") || value.Has("$const")) {
+			return value
+		}
+		if expr := changeMetadataExpr(value, prefix, partial); expr != nil {
+			return expr
+		}
+	}
+	return nil
+}
+
 // changeMetadataExpr preserves aggregation comparison semantics across
 // BSON types, arrays and missing values.
 func changeMetadataExpr(value any, prefix []aggregations.Stage, partial bool) *types.Document {
@@ -270,7 +293,7 @@ func changeMetadataExpr(value any, prefix []aggregations.Stage, partial bool) *t
 					out.Append(must.NotFail(types.NewDocument("$or", moved)))
 				}
 			}
-		} else if moved := changeMetadataExpr(child, prefix, false); moved != nil {
+		} else if moved := changeMetadataBooleanExpr(child, prefix, false); moved != nil {
 			out.Append(moved)
 		}
 	case "$eq", "$ne", "$lt", "$lte", "$gt", "$gte", "$in":
