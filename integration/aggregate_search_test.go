@@ -32,7 +32,7 @@ func TestAggregateLocalTextSearch(t *testing.T) {
 	}
 	ctx, coll := setup.Setup(t)
 	_, err := coll.InsertMany(ctx, []any{
-		bson.M{"_id": 1, "tenant": "A", "title": "Red apple", "tags": bson.A{bson.M{"name": "fruit"}}},
+		bson.M{"_id": 1, "tenant": "A", "stats": bson.M{"weight": 3}, "title": "Red apple", "tags": bson.A{bson.M{"name": "fruit"}}},
 		bson.M{"_id": 2, "tenant": "B", "title": "APPLE", "tags": bson.A{bson.M{"name": true}}},
 		bson.M{"_id": 3, "title": "pineapple", "tags": bson.A{bson.M{"name": bson.A{"Red", "berry"}}}},
 		bson.M{"_id": 4, "title": "unrelated"},
@@ -125,6 +125,35 @@ func TestAggregateLocalTextSearch(t *testing.T) {
 		spec["compound"] = bson.M{"mustNot": bson.A{tenant}, "must": bson.A{bson.M{"compound": either}}}
 		require.Empty(t, run(t, bson.M{"$search": spec}))
 	})
+	t.Run("ScoreOverrides", func(t *testing.T) {
+		clause := text("apple")
+		clause["score"] = bson.M{"constant": bson.M{"value": 2}}
+		bonus := bson.M{"equals": bson.M{"path": "tenant", "value": "A", "score": bson.M{"boost": bson.M{"value": 1.5}}}}
+		boost := bson.M{"path": "stats.weight", "undefined": 2}
+		compound := bson.M{"must": bson.A{bson.M{"text": clause}}, "should": bson.A{bonus}, "score": bson.M{"boost": boost}}
+		query := bson.M{"$search": bson.M{"compound": compound}}
+		project := bson.M{"$project": bson.M{"score": score}}
+		require.Equal(t, []bson.M{{"_id": int32(1), "score": 10.5}, {"_id": int32(2), "score": 4.0}}, run(t, query, project))
+		delete(boost, "undefined")
+		require.Equal(t, []bson.M{{"_id": int32(1), "score": 10.5}, {"_id": int32(2), "score": 0.0}}, run(t, query, project))
+		require.Equal(t, []bson.M{{"count": bson.M{"lowerBound": int64(2)}}}, run(t, bson.M{"$searchMeta": query["$search"]}))
+	})
+	for name, invalid := range map[string]bson.M{
+		"MixedModifiers":  {"boost": bson.M{"value": 1}, "constant": bson.M{"value": 2}},
+		"NegativeBoost":   {"boost": bson.M{"value": -1}},
+		"MixedBoost":      {"boost": bson.M{"value": 2, "path": "title"}},
+		"InvalidFallback": {"boost": bson.M{"path": "title", "undefined": "x"}},
+		"InvalidConstant": {"constant": bson.M{"value": "x"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			spec := text("apple")
+			spec["score"] = invalid
+			_, err := coll.Aggregate(ctx, bson.A{bson.M{"$search": bson.M{"text": spec}}})
+			var cmdErr mongo.CommandError
+			require.ErrorAs(t, err, &cmdErr)
+			require.EqualValues(t, 2, cmdErr.Code)
+		})
+	}
 	for name, pipeline := range map[string]bson.A{
 		"Mixed":          {bson.M{"$search": bson.M{"text": text("apple"), "compound": bson.M{"must": bson.A{search}}}}},
 		"EmptyClause":    {bson.M{"$search": bson.M{"compound": bson.M{"filter": bson.A{}}}}},

@@ -65,6 +65,32 @@ ObjectId or explicit null. Strings are case sensitive. Any matching array
 element qualifies, so store a single tenant ID per document for exclusive
 ownership. Missing fields never match.
 
+## Adjust relevance
+
+Use one [score modifier](https://www.mongodb.com/docs/search/query/score/modify-score/)
+inside a `text`, `equals` or `compound` operator. For example, give each title
+match two points, add one point for a featured article, then multiply the
+sum by the article's editorial weight.
+
+```javascript
+db.articles.aggregate([
+  { $search: { compound: {
+    must: [{ text: {
+      path: "title", query: "release", score: { constant: { value: 2 } }
+    } }],
+    should: [{ equals: { path: "featured", value: true } }],
+    score: { boost: { path: "stats.weight", undefined: 1 } }
+  } } },
+  { $project: { title: 1, relevance: { $meta: "searchScore" } } }
+]);
+```
+
+A featured match with weight 3 scores 9. Missing or nonnumeric fields use
+`undefined`, which defaults to zero. A zero score still counts as a match.
+For a fixed positive multiplier use `score: { boost: { value: 3 } }`.
+A modifier inside `filter` or `mustNot` cannot contribute to the parent
+score. The local engine does not support `score.function`.
+
 ## Text matching and ranking
 
 Both `path` and `query` accept a string or an array of strings. Dotted paths

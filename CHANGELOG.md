@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Support `score.constant` and `score.boost` on local `text`, `equals` and
+  `compound` searches. Boost by a positive multiplier or a numeric field
+  with an optional fallback. Keep zero-score matches in results and counts.
+
 - Support nested `compound` and `equals` in local `$search` and `$searchMeta`.
   Apply filters before counting and ranking. Combine `must` and `should`
   scores and support `mustNot` exclusions and `minimumShouldMatch`.
