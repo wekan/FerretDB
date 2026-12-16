@@ -106,4 +106,19 @@ func TestPostgreSQLIndexRangeSeek(t *testing.T) {
 		})
 	}
 
+	_, err = conn.Exec(ctx, "INSERT INTO documents VALUES ($1), ($2), ($3)",
+		`{"value":true}`, `{"value":[true,12]}`, `{"value":false}`)
+	require.NoError(t, err)
+	for _, endpoint := range []any{types.MinKeyType{}, types.MaxKeyType{}} {
+		bounds := must.NotFail(indexbounds.New([]backends.IndexKeyPair{{Field: "value"}, {Field: "tiebreaker"}},
+			must.NotFail(types.NewDocument("value", endpoint, "tiebreaker", int32(1))),
+			must.NotFail(types.NewDocument("value", endpoint, "tiebreaker", int32(3))), false))
+		var p metadata.Placeholder
+		condition, args := indexRangePredicate(&p, bounds, false)
+		require.Equal(t, []any{"true", "true"}, args)
+		var count int64
+		require.NoError(t, conn.QueryRow(ctx, "SELECT count(*) FROM documents WHERE "+condition, args...).Scan(&count))
+		require.EqualValues(t, 3, count) // one true payload and two nonempty arrays
+	}
+
 }

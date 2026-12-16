@@ -92,6 +92,12 @@ func jsonbRangeEndpoints(lower, upper any, bytewise bool) (start, end any, keepS
 		_, ok = upper.(types.Timestamp)
 	case bool:
 		_, ok = upper.(bool)
+	// SJSON uses true for both extremes. The residual BSON check reads
+	// the type from the document schema and rejects the other true values.
+	case types.MinKeyType:
+		_, ok = upper.(types.MinKeyType)
+	case types.MaxKeyType:
+		_, ok = upper.(types.MaxKeyType)
 	case int32, int64, float64:
 		start, startOK := widenedNumericEndpoint(lower, math.Inf(-1))
 		end, endOK := widenedNumericEndpoint(upper, math.Inf(1))

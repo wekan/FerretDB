@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Narrow native PostgreSQL compound index scans whose two bounds share a
+  leading MinKey or MaxKey. Check exact BSON types and trailing keys before
+  returning matches. Verify legacy BSON storage and index behavior on PostgreSQL.
+
 - Validate nested `$percentile.p` arguments before optimizing surrounding
   expressions, including in discarded branches and operators with deferred inputs.
 

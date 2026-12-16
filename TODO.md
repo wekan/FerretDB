@@ -9,8 +9,8 @@ newest push, and the platforms each test image publishes from its registry.
 
 ## MongoDB compatibility
 
-- **BSON compatibility:** verify legacy BSON storage on PostgreSQL, MySQL, and
-  remote shared SQL engines. SQLite, Turso, and DuckDB are covered.
+- **BSON compatibility:** verify legacy BSON storage on MySQL and remote shared SQL engines.
+  SQLite, PostgreSQL, Turso, and DuckDB are covered.
   Verify Symbol indexing and conversion edge cases across
   backends. Preserve embedded NUL characters in PostgreSQL BSON strings and
   composite values stored in JSONB. Verify legacy BSON undefined
@@ -35,8 +35,8 @@ newest push, and the platforms each test image publishes from its registry.
   `$sinh`, `$cosh`, `$asinh`, `$acosh`, `$atan`, `$atan2`, `$asin`, `$acos`, `$sin`, `$cos`, and `$tan`. Verify intermediate
   rounding for `$asinh` within the binary128 subnormal range.
   Verify JavaScript BSON value conversion and error timing against MongoDB.
-  Verify MinKey and MaxKey storage and explicit index bounds on PostgreSQL
-  and MySQL, and storage on remote SQL backends.
+  Verify MinKey and MaxKey storage and explicit index bounds on MySQL,
+  and storage on remote SQL backends.
   Array search, range, endpoint selection, set operations, object/array conversions, and minimum and maximum
   folds follow the verified cases. Set expressions compare whole array elements.
   `$indexOfArray` also validates constant array operands with document-dependent
