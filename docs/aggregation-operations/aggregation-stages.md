@@ -236,7 +236,9 @@ at double precision.
 
 FerretDB validates `$geoNear.query` during planning, even for an empty
 collection. If `key` is omitted, it first resolves the geospatial field
-from the collection's indexes.
+from the collection's indexes. A valid `$text` predicate cannot be combined
+with `$geoNear`. An existing text index, including a hidden one, produces
+error 2. A missing text index produces error 27.
 
 Use `$geoNear` as the first stage to find nearby points. Create a geospatial
 index on the location field:

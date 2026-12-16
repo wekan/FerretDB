@@ -350,7 +350,10 @@ func (g *geoNear) selectIndex(indexes []backends.IndexInfo) error {
 		}
 		g.key = g.location.String()
 	}
-	if err := common.ValidateGeoNearFilter(g.filter); err != nil {
+	hasTextIndex := slices.ContainsFunc(indexes, func(index backends.IndexInfo) bool {
+		return slices.ContainsFunc(index.Key, func(key backends.IndexKeyPair) bool { return key.Text })
+	})
+	if err := common.ValidateGeoNearFilter(g.filter, hasTextIndex); err != nil {
 		return err
 	}
 	if g.hint == nil {

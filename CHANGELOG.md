@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Match MongoDB planning errors for `$text` inside `$geoNear.query`.
+  Validate text options first and distinguish a missing text index from
+  a conflict with an existing visible or hidden text index.
+
 - Validate malformed `$geoNear.query` predicates before scanning documents,
   including on empty collections and in planner-only explain.
 

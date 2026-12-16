@@ -2631,3 +2631,35 @@ func TestAggregateGeoNearQueryValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestAggregateGeoNearTextIndexConflict(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.D{{"point", bson.A{1, 0}}, {"body", "needle"}})
+	require.NoError(t, err)
+	_, err = collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"point", "2dsphere"}}})
+	require.NoError(t, err)
+
+	for _, hidden := range []bool{false, true} {
+		name, err := collection.Indexes().CreateOne(ctx, mongo.IndexModel{
+			Keys: bson.D{{"body", "text"}}, Options: options.Index().SetHidden(hidden),
+		})
+		require.NoError(t, err)
+		for _, test := range []struct {
+			operand any
+			code    int32
+		}{{bson.D{{"$search", "needle"}}, 2}, {1, 2}, {bson.D{}, 4}} {
+			spec := bson.D{{"near", bson.D{{"type", "Point"}, {"coordinates", bson.A{0, 0}}}},
+				{"key", "point"}, {"distanceField", "distance"}, {"query", bson.D{{"$text", test.operand}}}}
+			command := bson.D{{"aggregate", collection.Name()}, {"pipeline", bson.A{bson.D{{"$geoNear", spec}}}}, {"cursor", bson.D{}}}
+			for _, request := range []bson.D{command, {{"explain", command}, {"verbosity", "queryPlanner"}}} {
+				err := collection.Database().RunCommand(ctx, request).Err()
+				var commandErr mongo.CommandError
+				require.ErrorAs(t, err, &commandErr)
+				require.Equal(t, test.code, commandErr.Code, "hidden=%v mode=%s", hidden, request[0].Key)
+			}
+		}
+		_, err = collection.Indexes().DropOne(ctx, name)
+		require.NoError(t, err)
+	}
+}

@@ -112,8 +112,7 @@ newest push, and the platforms each test image publishes from its registry.
   and written locations for `2d` and `2dsphere` indexes, including the
   `2dsphere` key extraction error code.
   Extend partial-filter implication and verify index-key edge cases.
-  Verify `$geoNear.query` error precedence for undefined expression
-  variables and for `$text` when a text index exists.
+  Verify `$geoNear.query` error precedence for undefined expression variables.
   Match polygon containment on shared edges for partial indexes. MongoDB
   8.0 can use a partial index for a polygon that shares part of its boundary
   even when the current S2 containment check cannot prove inclusion.

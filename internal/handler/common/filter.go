@@ -39,15 +39,25 @@ import (
 // ValidateGraphLookupFilter checks traversal predicates without evaluating
 // expressions or depending on the contents of the foreign collection.
 func ValidateGraphLookupFilter(filter *types.Document) error {
-	return validateQueryFilter(filter, handlererrors.ErrBadValue)
+	return validateQueryFilter(filter, func(any) error {
+		return handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "$text is not allowed in this context")
+	})
 }
 
 // ValidateGeoNearFilter checks query syntax before geospatial index planning.
-func ValidateGeoNearFilter(filter *types.Document) error {
-	return validateQueryFilter(filter, handlererrors.ErrIndexNotFound)
+func ValidateGeoNearFilter(filter *types.Document, hasTextIndex bool) error {
+	return validateQueryFilter(filter, func(operand any) error {
+		if _, _, err := parseTextFilter(operand, 4); err != nil {
+			return err
+		}
+		if !hasTextIndex {
+			return handlererrors.NewCommandErrorMsg(handlererrors.ErrIndexNotFound, "text index required for $text query")
+		}
+		return handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "text and geoNear not allowed in same query")
+	})
 }
 
-func validateQueryFilter(filter *types.Document, textError handlererrors.ErrorCode) error {
+func validateQueryFilter(filter *types.Document, validateText func(any) error) error {
 	for _, key := range filter.Keys() {
 		value := must.NotFail(filter.Get(key))
 		switch key {
@@ -61,12 +71,12 @@ func validateQueryFilter(filter *types.Document, textError handlererrors.ErrorCo
 				if !ok {
 					return handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "$and/$or/$nor entries need to be full objects")
 				}
-				if err := validateQueryFilter(branch, textError); err != nil {
+				if err := validateQueryFilter(branch, validateText); err != nil {
 					return err
 				}
 			}
 		case "$text":
-			return handlererrors.NewCommandErrorMsg(textError, "$text is not allowed in this context")
+			return validateText(value)
 		case "$where":
 			return handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, key+" is not allowed in this context")
 		case "$expr":
@@ -556,6 +566,73 @@ func filterWhereOperator(ctx context.Context, doc *types.Document, filterValue a
 	return matches, nil
 }
 
+func parseTextFilter(filterValue any, missingSearchCode handlererrors.ErrorCode) (string, bool, error) {
+	textDoc, ok := filterValue.(*types.Document)
+	if !ok {
+		return "", false, handlererrors.NewCommandErrorMsgWithArgument(
+			handlererrors.ErrBadValue,
+			"$text expects an object",
+			"$text",
+		)
+	}
+
+	searchVal, err := textDoc.Get("$search")
+	if err != nil {
+		return "", false, handlererrors.NewCommandErrorMsgWithArgument(
+			missingSearchCode,
+			"$search is required for $text",
+			"$text",
+		)
+	}
+
+	search, ok := searchVal.(string)
+	if !ok {
+		return "", false, handlererrors.NewCommandErrorMsgWithArgument(
+			handlererrors.ErrTypeMismatch,
+			fmt.Sprintf("$search had the wrong type. Expected string, found %s", handlerparams.AliasFromType(searchVal)),
+			"$text",
+		)
+	}
+
+	caseSensitive := false
+
+	if v, err := textDoc.Get("$caseSensitive"); err == nil {
+		b, ok := v.(bool)
+		if !ok {
+			return "", false, handlererrors.NewCommandErrorMsgWithArgument(
+				handlererrors.ErrTypeMismatch,
+				"$caseSensitive must be a boolean",
+				"$text",
+			)
+		}
+
+		caseSensitive = b
+	}
+
+	// $language and $diacriticSensitive are accepted but ignored; still type-check them.
+	if v, err := textDoc.Get("$language"); err == nil {
+		if _, ok := v.(string); !ok {
+			return "", false, handlererrors.NewCommandErrorMsgWithArgument(
+				handlererrors.ErrTypeMismatch,
+				"$language must be a string",
+				"$text",
+			)
+		}
+	}
+
+	if v, err := textDoc.Get("$diacriticSensitive"); err == nil {
+		if _, ok := v.(bool); !ok {
+			return "", false, handlererrors.NewCommandErrorMsgWithArgument(
+				handlererrors.ErrTypeMismatch,
+				"$diacriticSensitive must be a boolean",
+				"$text",
+			)
+		}
+	}
+
+	return search, caseSensitive, nil
+}
+
 // filterTextOperator evaluates a {$text: {$search: <string>, ...}} filter.
 //
 // This is a PARTIAL, self-contained implementation of MongoDB's `$text` operator.
@@ -575,69 +652,10 @@ func filterWhereOperator(ctx context.Context, doc *types.Document, filterValue a
 // substring) and contains none of the negated terms/phrases. `$caseSensitive: true`
 // makes matching case-sensitive.
 func filterTextOperator(doc *types.Document, filterValue any) (bool, error) {
-	textDoc, ok := filterValue.(*types.Document)
-	if !ok {
-		return false, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrBadValue,
-			"$text expects an object",
-			"$text",
-		)
-	}
-
-	searchVal, err := textDoc.Get("$search")
+	search, caseSensitive, err := parseTextFilter(filterValue, handlererrors.ErrBadValue)
 	if err != nil {
-		return false, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrBadValue,
-			"$search is required for $text",
-			"$text",
-		)
+		return false, err
 	}
-
-	search, ok := searchVal.(string)
-	if !ok {
-		return false, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrTypeMismatch,
-			fmt.Sprintf("$search had the wrong type. Expected string, found %s", handlerparams.AliasFromType(searchVal)),
-			"$text",
-		)
-	}
-
-	caseSensitive := false
-
-	if v, err := textDoc.Get("$caseSensitive"); err == nil {
-		b, ok := v.(bool)
-		if !ok {
-			return false, handlererrors.NewCommandErrorMsgWithArgument(
-				handlererrors.ErrTypeMismatch,
-				"$caseSensitive must be a boolean",
-				"$text",
-			)
-		}
-
-		caseSensitive = b
-	}
-
-	// $language and $diacriticSensitive are accepted but ignored; still type-check them.
-	if v, err := textDoc.Get("$language"); err == nil {
-		if _, ok := v.(string); !ok {
-			return false, handlererrors.NewCommandErrorMsgWithArgument(
-				handlererrors.ErrTypeMismatch,
-				"$language must be a string",
-				"$text",
-			)
-		}
-	}
-
-	if v, err := textDoc.Get("$diacriticSensitive"); err == nil {
-		if _, ok := v.(bool); !ok {
-			return false, handlererrors.NewCommandErrorMsgWithArgument(
-				handlererrors.ErrTypeMismatch,
-				"$diacriticSensitive must be a boolean",
-				"$text",
-			)
-		}
-	}
-
 	posWords, posPhrases, negWords, negPhrases := parseTextSearch(search)
 
 	// Gather all string values from the document.
