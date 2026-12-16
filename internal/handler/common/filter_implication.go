@@ -138,7 +138,7 @@ func FilterSupportsGeoIndexPrefix(filter *types.Document, field string) bool {
 			}
 			for _, op := range doc.Keys() {
 				switch op {
-				case "$eq", "$gt", "$gte", "$lt", "$lte", "$in", "$regex":
+				case "$eq", "$gt", "$gte", "$lt", "$lte", "$in", "$regex", "$type", "$mod", "$all":
 					return true
 				case "$exists":
 					if exists, _ := doc.Get(op); exists == true {

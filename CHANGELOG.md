@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Recognize `$type`, `$mod`, and `$all` predicates on the leading field
+  of a compound index for unhinted `$geoNear` queries.
+
 - Require an indexable leading-field predicate to use a non-leading
   `2dsphere` key in an unhinted `$geoNear` query.
 

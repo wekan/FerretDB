@@ -1560,6 +1560,15 @@ func TestAggregateGeoNearCompoundPrefixPredicate(t *testing.T) {
 		{"mixedOr", bson.D{{"$or", bson.A{prefix, other}}}, false},
 		{"prefixOr", bson.D{{"$or", bson.A{prefix, bson.D{{"tag", 2}}}}}, true},
 		{"expr", bson.D{{"$expr", bson.D{{"$eq", bson.A{"$tag", 1}}}}}, true},
+		{"missing", bson.D{{"tag", bson.D{{"$exists", false}}}}, false},
+		{"type", bson.D{{"tag", bson.D{{"$type", "number"}}}}, true},
+		{"mod", bson.D{{"tag", bson.D{{"$mod", bson.A{2, 1}}}}}, true},
+		{"size", bson.D{{"tag", bson.D{{"$size", 1}}}}, false},
+		{"all", bson.D{{"tag", bson.D{{"$all", bson.A{1}}}}}, true},
+		{"in", bson.D{{"tag", bson.D{{"$in", bson.A{1, 2}}}}}, true},
+		{"notRange", bson.D{{"tag", bson.D{{"$not", bson.D{{"$gt", 2}}}}}}, false},
+		{"bits", bson.D{{"tag", bson.D{{"$bitsAllSet", 1}}}}, false},
+		{"literalArray", bson.D{{"tag", bson.D{{"$eq", bson.A{1}}}}}, true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			spec := bson.D{{"near", bson.D{{"type", "Point"}, {"coordinates", bson.A{0, 0}}}}, {"distanceField", "distance"}, {"query", test.filter}}
@@ -1573,6 +1582,10 @@ func TestAggregateGeoNearCompoundPrefixPredicate(t *testing.T) {
 			require.NoError(t, err)
 			var rows []bson.M
 			require.NoError(t, cursor.All(ctx, &rows))
+			if test.name == "literalArray" {
+				require.Empty(t, rows)
+				return
+			}
 			require.Len(t, rows, 1)
 			require.InDelta(t, 6_378_100*math.Pi/180, rows[0]["distance"], 1e-6)
 		})
