@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Stop indexed text phrase checks at the first embedded NUL in a field.
+  Versions 2 and 3 also stop extracting score terms there.
+
 - Fold only ASCII case in positive and negated quoted phrase checks on
   version 1 and 2 text indexes.
 

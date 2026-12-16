@@ -186,6 +186,9 @@ Versions 1 and 2 fold ASCII case in terms and quoted phrases. They retain
 underscores and non-ASCII punctuation inside tokens. The basic tokenizer treats apostrophes as separators
 unless the resolved language is English.
 
+Phrase matching reads an indexed string up to its first embedded NUL. Versions
+2 and 3 also use only that prefix to extract indexed terms and compute scores.
+
 Version 1 text indexes apply the document language override only at the root.
 Language names are case-sensitive. Unrecognized names select language `none`.
 Legacy aliases such as `en` and `eng` stem terms and retain stop words.

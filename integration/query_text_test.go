@@ -815,3 +815,45 @@ func TestQueryTextBasicPhraseCase(t *testing.T) {
 		})
 	}
 }
+
+func TestQueryTextEmbeddedNUL(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires text index metadata and storage of embedded NULs")
+	}
+	for _, test := range []struct {
+		name    string
+		version int32
+	}{
+		{"v1", 1}, {"v2", 2}, {"v3", 3},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ctx, collection := setup.Setup(t)
+			_, err := collection.Indexes().CreateOne(ctx, mongo.IndexModel{
+				Keys:    bson.D{{"body", "text"}},
+				Options: options.Index().SetTextVersion(test.version).SetDefaultLanguage("none"),
+			})
+			require.NoError(t, err)
+			_, err = collection.InsertOne(ctx, bson.D{{"_id", "sample"}, {"body", "fresh coffee \x00 fresh tea suffix"}})
+			require.NoError(t, err)
+			for _, phrase := range []struct {
+				search    string
+				sensitive bool
+				match     bool
+			}{
+				{`"fresh tea"`, false, false},
+				{`"fresh tea"`, true, false},
+				{`fresh -"fresh tea"`, false, true},
+				{`fresh -"fresh tea"`, true, true},
+				{"suffix", false, test.version == 1},
+			} {
+				filter := bson.D{{"$text", bson.D{{"$search", phrase.search}, {"$caseSensitive", phrase.sensitive}}}}
+				want := []string{}
+				if phrase.match {
+					want = []string{"sample"}
+				}
+				require.Equal(t, want, findTextIDs(t, ctx, collection, filter), "%s case-sensitive=%t", phrase.search, phrase.sensitive)
+			}
+		})
+	}
+}

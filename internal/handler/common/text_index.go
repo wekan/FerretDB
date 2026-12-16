@@ -197,11 +197,16 @@ func (index *TextIndex) collect(value any, path string, fromArray bool, language
 			weight = index.weights[field]
 		}
 		if weight != 0 || index.wildcard {
+			phraseText, _, _ := strings.Cut(v, "\x00")
+			indexText := v
+			if index.version >= 2 {
+				indexText = phraseText
+			}
 			terms := make(map[string]int64)
-			for _, term := range language.terms(v, options) {
+			for _, term := range language.terms(indexText, options) {
 				terms[term]++
 			}
-			*texts = append(*texts, weightedText{original: v, value: options.normalizeDiacritics(v), weight: max(weight, 1), terms: terms})
+			*texts = append(*texts, weightedText{original: indexText, value: options.normalizeDiacritics(phraseText), weight: max(weight, 1), terms: terms})
 		}
 	case *types.Document:
 		if index.version == 1 && !index.wildcard && fromArray {
