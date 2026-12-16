@@ -15,6 +15,7 @@
 package integration
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -242,8 +243,8 @@ func TestFindSparseIndex(t *testing.T) {
 
 func TestFindSparseIndexUnique(t *testing.T) {
 	t.Parallel()
-	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
-		t.Skip("unique sparse B-tree indexes require SQLite, PostgreSQL, or MongoDB")
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMySQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("unique sparse B-tree indexes require SQLite, PostgreSQL, MySQL, or MongoDB")
 	}
 	ctx, coll := setup.Setup(t)
 	key := bson.D{{Key: "a.x", Value: 1}, {Key: "a.y", Value: -1}}
@@ -294,6 +295,11 @@ func TestFindSparseIndexUnique(t *testing.T) {
 	_, err = coll.DeleteOne(ctx, bson.M{"_id": 13})
 	require.NoError(t, err)
 	require.NoError(t, insert(13, rows(bson.M{"x": objectID})))
+
+	long := strings.Repeat("x", 300)
+	require.NoError(t, insert(15, rows(bson.M{"x": long + "a"})))
+	require.NoError(t, insert(16, rows(bson.M{"x": long + "b"})))
+	require.True(t, mongo.IsDuplicateKeyError(insert(17, rows(bson.M{"x": long + "a"}))))
 
 	_, err = coll.Indexes().DropOne(ctx, "unique_sparse")
 	require.NoError(t, err)

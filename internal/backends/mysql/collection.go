@@ -139,6 +139,7 @@ type selectStatement struct {
 	args           []any
 	filterPushdown bool
 	sortPushdown   bool
+	limitPushdown  bool
 	hashedIndex    metadata.IndexInfo
 	bounds         *indexbounds.Bounds
 }
@@ -163,11 +164,16 @@ func (c *collection) selectQuery(meta *metadata.Collection, params *backends.Que
 	var bounds *indexbounds.Bounds
 	var hintedHash bool
 	if hint != nil {
-		q += " FORCE INDEX (" + metadata.QuoteIdent(hint.Index) + ")"
+		if !hint.Sparse {
+			q += " FORCE INDEX (" + metadata.QuoteIdent(hint.Index) + ")"
+		}
 		hintedHash = slices.ContainsFunc(hint.Key, func(key metadata.IndexKeyPair) bool { return key.Hashed })
-		bounds, err = indexbounds.New(hint.BackendInfo().Key, params.Min, params.Max, params.OrderByIndex)
+		bounds, err = indexbounds.New(hint.BackendInfo().Key, params.Min, params.Max, params.OrderByIndex || hint.Sparse)
 		if err != nil {
 			return query, fallback, err
+		}
+		if hint.Sparse {
+			bounds.SetSparse()
 		}
 	} else if params.Min.Len() != 0 || params.Max.Len() != 0 {
 		return query, fallback, backends.ErrIndexBoundsHintRequired
@@ -217,12 +223,19 @@ func (c *collection) selectQuery(meta *metadata.Collection, params *backends.Que
 		query := q + w + sort
 		a = append(a, sortArgs...)
 
-		if params.Limit != 0 {
+		limitPushdown := params.Limit != 0 && (hint == nil || !hint.Sparse)
+		if limitPushdown {
 			query += ` LIMIT ?`
 			a = append(a, params.Limit)
 		}
 
-		return selectStatement{sql: query, args: a, filterPushdown: w != "", sortPushdown: sort != ""}
+		return selectStatement{sql: query, args: a, filterPushdown: w != "", sortPushdown: sort != "", limitPushdown: limitPushdown}
+	}
+
+	if hint != nil && hint.Sparse {
+		query = build("", nil)
+		query.bounds = bounds
+		return query, fallback, nil
 	}
 
 	if hintedHash {
@@ -352,7 +365,7 @@ func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllPa
 		return nil, lazyerrors.Error(err)
 	}
 
-	err = p.InTransaction(ctx, func(tx *fsql.Tx) error {
+	err = metadata.InIndexWriteTransaction(ctx, p, c.dbName, meta.TableName, func(tx *fsql.Tx, current *metadata.Collection) error {
 		if c.name == backends.SearchIndexCatalogName {
 			for _, doc := range params.Docs {
 				value, _ := doc.Get("owner")
@@ -370,11 +383,10 @@ func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllPa
 			}
 		}
 
-		current, err := metadata.LockCollectionIndexes(ctx, tx, c.dbName, meta.TableName, false)
-		if err != nil {
+		if err := metadata.ValidateWriteIndexKeys(current.Indexes, params.Docs); err != nil {
 			return err
 		}
-		if err := metadata.ValidateWriteIndexKeys(current.Indexes, params.Docs); err != nil {
+		if err := metadata.ValidateUniqueSparseKeys(ctx, tx, c.dbName, meta.TableName, current.Indexes, params.Docs, nil); err != nil {
 			return err
 		}
 		hashed := current.HashedIndexes()
@@ -436,13 +448,21 @@ func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllPa
 		return &res, nil
 	}
 
-	err = p.InTransaction(ctx, func(tx *fsql.Tx) error {
-		current, err := metadata.LockCollectionIndexes(ctx, tx, c.dbName, meta.TableName, false)
-		if err != nil {
-			return err
-		}
+	err = metadata.InIndexWriteTransaction(ctx, p, c.dbName, meta.TableName, func(tx *fsql.Tx, current *metadata.Collection) error {
 		if err := metadata.ValidateWriteIndexKeys(current.Indexes, params.Docs); err != nil {
 			return err
+		}
+		if metadata.HasUniqueSparseIndex(current.Indexes) {
+			ids := make([]any, len(params.Docs))
+			for i := range ids {
+				ids[i] = params.LookupID(i)
+			}
+			if err := metadata.ValidateUniqueSparseKeys(ctx, tx, c.dbName, meta.TableName, current.Indexes, params.Docs, ids); err != nil {
+				if backends.ErrorCodeIs(err, backends.ErrorCodeInsertDuplicateID) {
+					return handlererrors.NewCommandErrorMsg(handlererrors.ErrDuplicateKeyInsert, err.Error())
+				}
+				return err
+			}
 		}
 		hashed := current.HashedIndexes()
 		assignments := []string{metadata.DefaultColumn + " = ?"}
@@ -659,7 +679,7 @@ func (c *collection) Explain(ctx context.Context, params *backends.ExplainParams
 		QueryPlanner:   plan,
 		FilterPushdown: query.filterPushdown,
 		SortPushdown:   query.sortPushdown,
-		LimitPushdown:  params.Limit != 0,
+		LimitPushdown:  query.limitPushdown,
 	}, nil
 }
 
@@ -879,6 +899,9 @@ func (c *collection) ListIndexes(ctx context.Context, params *backends.ListIndex
 	return &backends.ListIndexesResult{TextIndexMetadata: true, Indexes: coll.Indexes.BackendIndexes()}, nil
 }
 
+// SupportsSparseIndexes reports support for ordinary sparse indexes.
+func (c *collection) SupportsSparseIndexes() bool { return true }
+
 // CreateIndexes implements backends.Collection interface.
 func (c *collection) CreateIndexes(ctx context.Context, params *backends.CreateIndexesParams) (*backends.CreateIndexesResult, error) { //nolint:lll // for readability
 	indexes := make([]metadata.IndexInfo, len(params.Indexes))
@@ -893,6 +916,9 @@ func (c *collection) CreateIndexes(ctx context.Context, params *backends.CreateI
 			TextOptions:             index.TextOptions,
 			Key:                     make([]metadata.IndexKeyPair, len(index.Key)),
 			Unique:                  index.Unique,
+			Sparse: index.Sparse && !slices.ContainsFunc(index.Key, func(key backends.IndexKeyPair) bool {
+				return key.Hashed || key.Text || key.Sphere2D || key.Plane2D
+			}),
 		}
 
 		for j, key := range index.Key {

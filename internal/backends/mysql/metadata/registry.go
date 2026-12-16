@@ -36,6 +36,7 @@ import (
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/backends/mysql/metadata/pool"
 	"github.com/FerretDB/FerretDB/internal/clientconn/conninfo"
+	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/sjson"
 	"github.com/FerretDB/FerretDB/internal/util/fsql"
 	"github.com/FerretDB/FerretDB/internal/util/lazyerrors"
@@ -1074,7 +1075,7 @@ func (r *Registry) indexesCreate(ctx context.Context, p *fsql.DB, dbName, collec
 			return
 		}
 		for _, index := range createdIndexes {
-			if slices.ContainsFunc(current.Indexes, func(existing IndexInfo) bool { return existing.Index == index.Index }) {
+			if index.Sparse || slices.ContainsFunc(current.Indexes, func(existing IndexInfo) bool { return existing.Index == index.Index }) {
 				continue
 			}
 			if index.hashed() {
@@ -1132,6 +1133,14 @@ func (r *Registry) indexesCreate(ctx context.Context, p *fsql.DB, dbName, collec
 		}
 
 		index.Index = mysqlIndexName
+		if index.Sparse {
+			// Generated VARCHAR columns cannot represent all BSON keys.
+			// Publish the logical index with its transactional BSON checks.
+			createdIndexes = append(createdIndexes, index)
+			allIndexes[index.Name] = collectionName
+			allMySQLIndexes[index.Index] = collectionName
+			continue
+		}
 
 		q := `
 			SELECT column_name FROM INFORMATION_SCHEMA.COLUMNS WHERE table_schema = ? AND table_name = ?
@@ -1305,7 +1314,34 @@ func (r *Registry) indexesCreate(ctx context.Context, p *fsql.DB, dbName, collec
 		if updated.Name != collectionName {
 			return backends.NewError(backends.ErrorCodeCollectionDoesNotExist, nil)
 		}
-		if err := validateExistingIndexKeys(ctx, tx, dbName, c.TableName, createdIndexes); err != nil {
+		// A sparse index has no physical DDL to arbitrate concurrent builds.
+		pending := make(Indexes, 0, len(createdIndexes))
+		for _, index := range createdIndexes {
+			if index.Sparse {
+				i := slices.IndexFunc(updated.Indexes, func(existing IndexInfo) bool { return existing.Name == index.Name })
+				if i >= 0 {
+					prior := updated.Indexes[i]
+					if !slices.Equal(prior.Key, index.Key) {
+						return handlererrors.NewCommandErrorMsg(handlererrors.ErrIndexKeySpecsConflict, "Index name already exists with different keys")
+					}
+					if !prior.Sparse || prior.Unique != index.Unique || prior.Hidden != index.Hidden {
+						return handlererrors.NewCommandErrorMsg(handlererrors.ErrIndexOptionsConflict, "Index name already exists with different options")
+					}
+					continue
+				}
+			}
+			pending = append(pending, index)
+		}
+		if len(pending) == 0 {
+			return nil
+		}
+		if err := validateExistingIndexKeys(ctx, tx, dbName, c.TableName, pending); err != nil {
+			return err
+		}
+		if err := ValidateUniqueSparseKeys(ctx, tx, dbName, c.TableName, pending, nil, nil); err != nil {
+			if backends.ErrorCodeIs(err, backends.ErrorCodeInsertDuplicateID) {
+				return handlererrors.NewCommandErrorMsg(handlererrors.ErrDuplicateKeyInsert, err.Error())
+			}
 			return err
 		}
 		if len(hashedIndexes) != 0 {
@@ -1313,7 +1349,7 @@ func (r *Registry) indexesCreate(ctx context.Context, p *fsql.DB, dbName, collec
 				return err
 			}
 		}
-		updated.Indexes = append(updated.Indexes, createdIndexes...)
+		updated.Indexes = append(updated.Indexes, pending...)
 		return storeCollectionIndexes(ctx, tx, dbName, updated)
 	})
 	if err != nil {
@@ -1370,6 +1406,11 @@ func (r *Registry) indexesDrop(ctx context.Context, p *fsql.DB, dbName, collecti
 
 		if c.Indexes[i].hashed() {
 			droppedHashed = append(droppedHashed, c.Indexes[i])
+			continue
+		}
+
+		if c.Indexes[i].Sparse {
+			dropped = append(dropped, c.Indexes[i])
 			continue
 		}
 

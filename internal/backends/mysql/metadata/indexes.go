@@ -50,6 +50,7 @@ type IndexInfo struct {
 	Index                   string
 	Key                     []IndexKeyPair
 	Unique                  bool
+	Sparse                  bool
 	Hidden                  bool
 	PartialFilterExpression *types.Document
 	Sphere2DIndexVersion    int32
@@ -68,6 +69,7 @@ func (index IndexInfo) BackendInfo() backends.IndexInfo {
 		Plane2DOptions:          index.Plane2DOptions,
 		TextOptions:             cloneTextOptions(index.TextOptions),
 		Unique:                  index.Unique,
+		Sparse:                  index.Sparse,
 		Key:                     make([]backends.IndexKeyPair, len(index.Key)),
 	}
 
@@ -106,6 +108,7 @@ func (indexes Indexes) deepCopy() Indexes {
 			StatsSince:           index.StatsSince,
 			Key:                  slices.Clone(index.Key),
 			Unique:               index.Unique,
+			Sparse:               index.Sparse,
 			Hidden:               index.Hidden,
 			Sphere2DIndexVersion: index.Sphere2DIndexVersion,
 			Plane2DOptions:       index.Plane2DOptions,
@@ -169,6 +172,9 @@ func (indexes Indexes) marshal() *types.Array {
 			"key", key,
 			"unique", index.Unique,
 		))
+		if index.Sparse {
+			entry.Set("sparse", true)
+		}
 		if !index.StatsSince.IsZero() {
 			entry.Set("statsOffset", index.StatsOffset)
 			entry.Set("statsSince", index.StatsSince)
@@ -276,12 +282,15 @@ func (s *Indexes) unmarshal(a *types.Array) error {
 
 		v, _ = index.Get("unique")
 		unique, _ := v.(bool)
+		v, _ = index.Get("sparse")
+		sparse, _ := v.(bool)
 
 		res[i] = IndexInfo{
 			Name:                    must.NotFail(index.Get("name")).(string),
 			Index:                   must.NotFail(index.Get("index")).(string),
 			Key:                     key,
 			Unique:                  unique,
+			Sparse:                  sparse,
 			Hidden:                  hidden,
 			PartialFilterExpression: partial,
 			Sphere2DIndexVersion:    version,

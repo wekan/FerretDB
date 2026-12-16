@@ -16,6 +16,13 @@ package metadata
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/util/must"
 
 	"github.com/FerretDB/FerretDB/internal/backends/indexbounds"
 	"github.com/FerretDB/FerretDB/internal/handler/sjson"
@@ -77,6 +84,126 @@ func validateExistingIndexKeys(ctx context.Context, tx *fsql.Tx, db, table strin
 			if err := indexbounds.ValidateDocument(doc, paths); err != nil {
 				return err
 			}
+		}
+	}
+	return rows.Err()
+}
+
+// HasUniqueSparseIndex reports whether writes need the exclusive catalog lock
+// used to serialize BSON uniqueness checks.
+func HasUniqueSparseIndex(indexes Indexes) bool {
+	return slices.ContainsFunc(indexes, func(index IndexInfo) bool { return index.Unique && index.Sparse })
+}
+
+// InIndexWriteTransaction keeps the catalog stable while a document is written.
+// Regular writes keep their shared lock. If the catalog shows a sparse unique
+// index, start over with an exclusive lock before invoking the write.
+func InIndexWriteTransaction(ctx context.Context, db *fsql.DB, schema, table string, write func(*fsql.Tx, *Collection) error) error {
+	retry := errors.New("sparse unique index requires exclusive write lock")
+	run := func(exclusive bool) error {
+		return db.InTransaction(ctx, func(tx *fsql.Tx) error {
+			current, err := LockCollectionIndexes(ctx, tx, schema, table, exclusive)
+			if err != nil {
+				return err
+			}
+			if !exclusive && HasUniqueSparseIndex(current.Indexes) {
+				return retry
+			}
+			return write(tx, current)
+		})
+	}
+	err := run(fsql.HasTransaction(ctx))
+	if err == retry {
+		return run(true)
+	}
+	return err
+}
+
+// ValidateUniqueSparseKeys checks BSON keys against the current collection
+// before publication or a write. The caller holds its exclusive catalog lock.
+// Writes retain only the incoming keys; index builds retain all distinct keys.
+func ValidateUniqueSparseKeys(ctx context.Context, tx *fsql.Tx, schema, table string, indexes Indexes, incoming []*types.Document, replacedIDs []any) error {
+	if !HasUniqueSparseIndex(indexes) {
+		return nil
+	}
+	replaced := make(map[string]bool, len(replacedIDs))
+	for _, id := range replacedIDs {
+		raw, err := sjson.MarshalSingleValue(id)
+		if err != nil {
+			return err
+		}
+		replaced[string(raw)] = true
+	}
+	for _, index := range indexes {
+		if index.Unique && index.Sparse {
+			if err := checkUniqueSparseIndex(ctx, tx, schema, table, index, incoming, replaced); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func checkUniqueSparseIndex(ctx context.Context, tx *fsql.Tx, schema, table string, index IndexInfo, incoming []*types.Document, replaced map[string]bool) error {
+	paths := make([][]string, len(index.Key))
+	roots := []string{"_id"}
+	for i, key := range index.Key {
+		paths[i] = strings.Split(key.Field, ".")
+		roots = append(roots, paths[i][0])
+	}
+	known := map[[32]byte][]string{}
+	check := func(doc *types.Document, remember bool) error {
+		keys, err := indexbounds.SparseFingerprints(doc, paths)
+		if err != nil {
+			return err
+		}
+		for _, key := range keys {
+			for _, prior := range known[key.Hash] {
+				if indexbounds.CompareEncodedKeys(key.Key, prior) == 0 {
+					return backends.NewError(backends.ErrorCodeInsertDuplicateID, fmt.Errorf("E11000 duplicate key error for index %q", index.Name))
+				}
+			}
+			if remember {
+				known[key.Hash] = append(known[key.Hash], key.Key)
+			}
+		}
+		return nil
+	}
+	for _, doc := range incoming {
+		if err := check(doc, true); err != nil {
+			return err
+		}
+	}
+	if incoming != nil && len(known) == 0 {
+		return nil
+	}
+	// A locking read sees the newest committed data even inside an existing
+	// transaction with an older consistent-read snapshot.
+	rows, err := tx.QueryContext(ctx, "SELECT "+DefaultColumn+" FROM "+QuoteIdent(schema)+"."+QuoteIdent(table)+" LOCK IN SHARE MODE")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			return err
+		}
+		doc, err := sjson.UnmarshalFields(raw, roots)
+		if err != nil {
+			return err
+		}
+		if len(replaced) != 0 {
+			id, err := sjson.MarshalSingleValue(must.NotFail(doc.Get("_id")))
+			if err != nil {
+				return err
+			}
+			if replaced[string(id)] {
+				continue
+			}
+		}
+		if err := check(doc, incoming == nil); err != nil {
+			return err
 		}
 	}
 	return rows.Err()

@@ -17,8 +17,7 @@ newest push, and the platforms each test image publishes from its registry.
   behavior beyond the covered string, regex, timestamp, BSON size, object merge,
   and `$ifNull` cases. Verify undefined in backend index paths beyond the
   covered SQLite B-tree bounds, sparse unique constraints, compound sorts,
-  and hashed index maintenance. On MySQL and MariaDB, enforce the sparse unique
-  collision between an empty array and BSON undefined.
+  and hashed index maintenance.
 
 - **Expression parity:** extend constant folding beyond the supported
   arithmetic, trigonometric, comparison, logical, string, type, size and conversion
@@ -65,8 +64,9 @@ newest push, and the platforms each test image publishes from its registry.
   predicates that guarantee index membership, including eligible dotted paths.
   Native PostgreSQL supports ordinary sparse B-trees, including unique keys,
   and uses membership predicates for hinted reads and eligible filters. Extend
-  PostgreSQL range seeks to remaining endpoint types and sparse B-trees to
-  the remaining backends. PostgreSQL narrows bounded scans for numeric, Boolean,
+  PostgreSQL range seeks to remaining endpoint types. Add physical sparse B-tree
+  access plans and indexed uniqueness checks to MySQL and MariaDB and extend
+  sparse index support to the remaining backends. PostgreSQL narrows bounded scans for numeric, Boolean,
   date, timestamp, string, and ObjectID endpoints before checking exact BSON keys.
   String and ObjectID intervals use exact storage endpoints under bytewise
   collations and the JSONB string band under other collations. Dotted null comparisons, including explicit array positions

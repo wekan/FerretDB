@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Support ordinary sparse indexes on MySQL and MariaDB using BSON index keys.
+  Enforce uniqueness during index builds and writes, including the collision
+  between an empty array and undefined. Sparse hints restrict returned documents
+  to index members.
+
 - Keep comparisons of legacy BSON values such as code with scope in the BSON
   matcher for MySQL and MariaDB, avoiding a connection-closing planner error.
   Verify legacy BSON storage and MinKey and MaxKey bounds on both servers.
