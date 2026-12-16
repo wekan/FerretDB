@@ -143,7 +143,8 @@ Point, LineString, and Polygon geometries, their multipart forms, and
 non-nested GeometryCollection values are supported. A multipart geometry
 can match through any component. Spherical filters use the first two
 ordinates of a GeoJSON position. Invalid `$geoIntersects` query geometries
-are rejected at index creation.
+are rejected at index creation. Consecutive duplicate LineString positions
+are ignored. A line must retain at least two positions.
 
 Use `$centerSphere` for circular filters on longitude and latitude. Supply the
 radius in radians. FerretDB matches legacy coordinate pairs and GeoJSON

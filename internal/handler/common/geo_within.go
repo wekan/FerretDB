@@ -240,14 +240,20 @@ func geoWithinPolyline(coordinates *types.Array) s2.Polyline {
 	if coordinates.Len() < 2 {
 		return nil
 	}
-	points := make(s2.Polyline, coordinates.Len())
-	for i := range points {
+	points := make(s2.Polyline, 0, coordinates.Len())
+	for i := range coordinates.Len() {
 		value, _ := coordinates.Get(i)
 		x, y, ok := geoPosition(value, true)
 		if !ok || !validSphericalCoordinates(x, y) {
 			return nil
 		}
-		points[i] = s2.PointFromLatLng(s2.LatLngFromDegrees(y, x))
+		point := s2.PointFromLatLng(s2.LatLngFromDegrees(y, x))
+		if len(points) == 0 || point != points[len(points)-1] {
+			points = append(points, point)
+		}
+	}
+	if len(points) < 2 {
+		return nil
 	}
 	if err := points.Validate(); err != nil {
 		return nil

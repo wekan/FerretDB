@@ -210,7 +210,8 @@ newest push, and the platforms each test image publishes from its registry.
   remaining partial TTL filter operators and geospatial edge cases. SQLite
   supports equality-only `$all` and spherical `$geoIntersects` on metadata.
   Spherical filters ignore extra GeoJSON ordinates, and `$geoIntersects`
-  matches points on polygon edges and vertices. SQLite stores
+  matches points on polygon edges and vertices. LineString parsing discards
+  consecutive duplicate vertices. SQLite stores
   bucket summaries and counts shared metadata once for size-based rollover in
   fixed windows and named granularities. Bucket namespace reads and counts
   use the SQLite catalog, and the bucket control bounds include nested

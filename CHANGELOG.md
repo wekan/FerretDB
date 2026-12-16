@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Ignore consecutive duplicate LineString positions in spherical geographic
+  filters, including SQLite time-series partial TTL filters.
+
 - Match points on spherical polygon edges and vertices in `$geoIntersects`
   filters, including SQLite time-series expiration predicates.
 

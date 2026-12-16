@@ -399,7 +399,7 @@ func TestTimeSeriesPartialTTL(t *testing.T) {
 			}},
 		}}}}, {"label", "expired"}},
 		bson.D{{"t", old}, {"sensor", bson.D{{"location", bson.D{
-			{"type", "LineString"}, {"coordinates", bson.A{bson.A{98, 5}, bson.A{112, 5}}},
+			{"type", "LineString"}, {"coordinates", bson.A{bson.A{98, 5}, bson.A{98, 5}, bson.A{112, 5}}},
 		}}}}, {"label", "expired"}},
 		bson.D{{"t", old}, {"sensor", bson.D{{"location", bson.D{
 			{"type", "Point"}, {"coordinates", bson.A{105, 0}},
@@ -437,6 +437,11 @@ func TestGeoIntersectsSpherical(t *testing.T) {
 	require.ErrorAs(t, collection.FindOne(ctx, invalid).Err(), &cmdErr)
 	require.EqualValues(t, 2, cmdErr.Code)
 
+	degenerate := geometry("LineString", bson.A{bson.A{2, 2}, bson.A{2, 2}})
+	invalid = bson.D{{"location", bson.D{{"$geoIntersects", bson.D{{"$geometry", degenerate}}}}}}
+	require.ErrorAs(t, collection.FindOne(ctx, invalid).Err(), &cmdErr)
+	require.EqualValues(t, 2, cmdErr.Code)
+
 	point := geometry("Point", bson.A{2, 2})
 	crossing := geometry("LineString", bson.A{bson.A{-2, 5, 100}, bson.A{12, 5, 200}})
 	_, err := collection.InsertMany(ctx, []any{
@@ -459,7 +464,7 @@ func TestGeoIntersectsSpherical(t *testing.T) {
 	}{
 		{"polygon with hole", geometry("Polygon", bson.A{box(0, 0, 10, 10), box(4, 4, 6, 6)}), []string{"point", "point with extra ordinates", "line", "polygon", "multipoint", "collection"}},
 		{"point", geometry("Point", bson.A{2, 2, 100}), []string{"point", "point with extra ordinates", "multipoint", "collection"}},
-		{"crossing lines", geometry("LineString", bson.A{bson.A{0, 3}, bson.A{0, 7}}), []string{"line", "collection"}},
+		{"crossing lines", geometry("LineString", bson.A{bson.A{0, 3}, bson.A{0, 7}, bson.A{0, 7}}), []string{"line", "collection"}},
 		{"multiple polygons", geometry("MultiPolygon", bson.A{bson.A{box(1, 1, 3, 3)}, bson.A{box(19, 19, 21, 21)}}), []string{"point", "point with extra ordinates", "multipoint", "collection", "outside"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -533,6 +538,44 @@ func TestGeoIntersectsSphericalBoundary(t *testing.T) {
 			require.ElementsMatch(t, tc.want, ids)
 		})
 	}
+}
+
+func TestGeoIntersectsSphericalPolygonChords(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	polygon := bson.D{{"type", "Polygon"}, {"coordinates", bson.A{
+		bson.A{bson.A{0, 0}, bson.A{10, 0}, bson.A{10, 10}, bson.A{0, 10}, bson.A{0, 0}},
+	}}}
+	lines := []bson.A{
+		{bson.A{0, 0}, bson.A{10, 10}},
+		{bson.A{0, 0}, bson.A{10, 0}},
+		{bson.A{0, 0}, bson.A{-10, -10}},
+		{bson.A{-10, -10}, bson.A{10, 10}},
+		{bson.A{0, 0}, bson.A{0, 10}},
+		{bson.A{0, 10}, bson.A{10, 0}},
+		{bson.A{0, 0}, bson.A{20, 20}},
+		{bson.A{5, 0}, bson.A{5, 10}},
+		{bson.A{0, 0}, bson.A{0, 0}, bson.A{10, 10}},
+	}
+	docs := make([]any, len(lines))
+	for i, line := range lines {
+		docs[i] = bson.D{{"_id", int32(i)}, {"location", bson.D{{"type", "LineString"}, {"coordinates", line}}}}
+	}
+	_, err := collection.InsertMany(ctx, docs)
+	require.NoError(t, err)
+	cursor, err := collection.Find(ctx, bson.D{
+		{"location", bson.D{{"$geoIntersects", bson.D{{"$geometry", polygon}}}}},
+	})
+	require.NoError(t, err)
+	var results []struct {
+		ID int32 `bson:"_id"`
+	}
+	require.NoError(t, cursor.All(ctx, &results))
+	ids := make([]int32, 0, len(results))
+	for _, result := range results {
+		ids = append(ids, result.ID)
+	}
+	require.ElementsMatch(t, []int32{0, 1, 3, 5, 6, 7, 8}, ids)
 }
 
 func TestGeoWithinPlanarCenter(t *testing.T) {
