@@ -49,6 +49,9 @@ func parsePercentileSpec(name string, value any) (*PercentileSpec, error) {
 	if !ok || !doc.Has("input") || !doc.Has("method") {
 		return nil, percentileError(name, "requires 'input' and 'method'")
 	}
+	if key, duplicate := doc.DuplicateKey(); duplicate {
+		return nil, percentileError(name, "contains duplicate option "+key)
+	}
 	method := must.NotFail(doc.Get("method"))
 	if method != "approximate" {
 		return nil, percentileError(name, "'method' must be 'approximate'")
@@ -67,6 +70,112 @@ func parsePercentileSpec(name string, value any) (*PercentileSpec, error) {
 	}
 	spec.p = p
 	return spec, nil
+}
+
+// preparePercentileExpressions resolves probability arguments before the
+// optimizer can discard branches or defer evaluation of their inputs.
+func preparePercentileExpressions(expr any) (any, bool, error) {
+	switch value := expr.(type) {
+	case *types.Document:
+		// The enclosing expression parser owns duplicate-key diagnostics.
+		if _, duplicate := value.DuplicateKey(); duplicate {
+			return value, false, nil
+		}
+		if value.Len() == 1 {
+			switch value.Command() {
+			case "$literal", "$const":
+				return value, false, nil
+			case "$median", "$percentile":
+				return preparePercentileExpression(value)
+			case "$sortArray":
+				// sortBy is a literal pattern.
+				spec, ok := must.NotFail(value.Get("$sortArray")).(*types.Document)
+				if !ok {
+					return value, false, nil
+				}
+				if _, duplicate := spec.DuplicateKey(); duplicate {
+					return value, false, nil
+				}
+				raw, err := spec.Get("input")
+				if err != nil {
+					return value, false, nil
+				}
+				input, changed, err := preparePercentileExpressions(raw)
+				if err != nil || !changed {
+					return value, false, err
+				}
+				rewritten := spec.DeepCopy()
+				rewritten.Set("input", input)
+				return must.NotFail(types.NewDocument("$sortArray", rewritten)), true, nil
+			}
+		}
+		result := value
+		for _, key := range value.Keys() {
+			operand, changed, err := preparePercentileExpressions(must.NotFail(value.Get(key)))
+			if err != nil {
+				return nil, false, err
+			}
+			if changed {
+				if result == value {
+					result = value.DeepCopy()
+				}
+				result.Set(key, operand)
+			}
+		}
+		return result, result != value, nil
+	case *types.Array:
+		result := value
+		for i := range value.Len() {
+			operand, changed, err := preparePercentileExpressions(must.NotFail(value.Get(i)))
+			if err != nil {
+				return nil, false, err
+			}
+			if changed {
+				if result == value {
+					result = value.DeepCopy()
+				}
+				must.NoError(result.Set(i, operand))
+			}
+		}
+		return result, result != value, nil
+	default:
+		return expr, false, nil
+	}
+}
+
+func preparePercentileExpression(value *types.Document) (any, bool, error) {
+	name := value.Command()
+	op, err := NewOperator(value)
+	if err != nil {
+		return nil, false, err
+	}
+	parsed := op.(*PercentileSpec)
+	if err := validateUnfoldedExpression(parsed.Input); err != nil {
+		return nil, false, err
+	}
+	input, changed, err := preparePercentileExpressions(parsed.Input)
+	if err != nil {
+		return nil, false, err
+	}
+	if parsed.median && !changed {
+		return value, false, nil
+	}
+	spec := must.NotFail(value.Get(name)).(*types.Document).DeepCopy()
+	spec.Set("input", input)
+	if !parsed.median {
+		if err := validateUnfoldedExpression(parsed.p); err != nil {
+			return nil, false, err
+		}
+		if err := parsed.bindProbabilities(); err != nil {
+			return nil, false, err
+		}
+		p := types.MakeArray(len(parsed.probabilities))
+		for _, probability := range parsed.probabilities {
+			p.Append(probability)
+		}
+		spec.Set("p", constantReference(p))
+	}
+	return must.NotFail(types.NewDocument(name, spec)), true, nil
 }
 
 func (s *PercentileSpec) bindProbabilities() error {

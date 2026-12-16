@@ -554,7 +554,8 @@ An empty `$let.vars` allows its body to fold into the surrounding expression.
 Nonempty `$let` expressions optimize binding initializers before the body, and
 initializers read the enclosing variable scope. In projections, `$percentile.p`
 must fold to a nonempty array of numbers between 0 and 1 before documents are
-read. The `input` for `$median` and `$percentile` is evaluated per document.
+read, including when a surrounding operator defers evaluation or drops the branch.
+The `input` for `$median` and `$percentile` is evaluated per document.
 
 | Operator                  | Status | Comments                                                  |
 | ------------------------- | ------ | --------------------------------------------------------- |

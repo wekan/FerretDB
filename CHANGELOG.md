@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Validate nested `$percentile.p` arguments before optimizing surrounding
+  expressions, including in discarded branches and operators with deferred inputs.
+
 - Validate and fold `$percentile.p` before reading projection input. Report
   distinct errors for nonconstant, empty, nonnumeric, and out-of-range values.
 - Defer `$median` and `$percentile` input evaluation until a document reaches

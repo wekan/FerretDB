@@ -29,6 +29,10 @@ import (
 // FoldProjectionConstants folds supported deterministic expressions once the
 // projection has passed syntax and scope validation.
 func FoldProjectionConstants(value any) (any, error) {
+	value, _, err := preparePercentileExpressions(value)
+	if err != nil {
+		return nil, err
+	}
 	folded, constant, err := foldConstantValue(value)
 	if err != nil {
 		return nil, err
@@ -58,7 +62,7 @@ func FoldPipelineExpression(value any) (any, error) {
 	if op, ok := value.(*types.Document); ok && IsOperator(op) {
 		folded, err = FoldProjectionConstants(value)
 	} else {
-		folded, _, err = foldConstantValue(value)
+		folded, _, err = FoldConstantExpression(value)
 	}
 	var syntaxErr OperatorError
 	if errors.As(err, &syntaxErr) {
@@ -70,6 +74,10 @@ func FoldPipelineExpression(value any) (any, error) {
 // FoldConstantExpression reports whether the folded expression is deterministic
 // and independent of the current document.
 func FoldConstantExpression(expr any) (any, bool, error) {
+	expr, _, err := preparePercentileExpressions(expr)
+	if err != nil {
+		return nil, false, err
+	}
 	return foldConstantValue(expr)
 }
 
@@ -172,32 +180,8 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 		}
 		return must.NotFail(types.NewDocument(name, spec)), false, nil
 	case "$median", "$percentile":
-		op, err := NewOperator(value)
-		if err != nil {
-			return nil, false, err
-		}
-		parsed := op.(*PercentileSpec)
-		if err := validateUnfoldedExpression(parsed.Input); err != nil {
-			return nil, false, err
-		}
-		// Only the probability operand is optimized; input evaluation is deferred.
-		if parsed.median {
-			return value, false, nil
-		}
-		if err := validateUnfoldedExpression(parsed.p); err != nil {
-			return nil, false, err
-		}
-		if err := parsed.bindProbabilities(); err != nil {
-			return nil, false, err
-		}
-		spec := must.NotFail(value.Get(name)).(*types.Document)
-		p := types.MakeArray(len(parsed.probabilities))
-		for _, probability := range parsed.probabilities {
-			p.Append(probability)
-		}
-		rewritten := spec.DeepCopy()
-		rewritten.Set("p", constantReference(p))
-		return must.NotFail(types.NewDocument(name, rewritten)), false, nil
+		// Probability constants are prepared before folding any inputs.
+		return value, false, nil
 	case "$replaceOne", "$replaceAll":
 		if _, err := NewOperator(value); err != nil {
 			return nil, false, err
