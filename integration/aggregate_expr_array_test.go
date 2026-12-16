@@ -512,6 +512,15 @@ func TestAggregateExprZipConstantTiming(t *testing.T) {
 				spec: bson.D{{"inputs", bson.A{bson.D{{"$divide", bson.A{1, 0}}}}}},
 				code: 2,
 			},
+			{
+				name: "InputsOptimizedBeforeDefaults",
+				spec: bson.D{
+					{"defaults", bson.A{bson.D{{"$pow", bson.A{0, -1}}}}},
+					{"useLongestLength", true},
+					{"inputs", bson.A{bson.D{{"$divide", bson.A{1, 0}}}}},
+				},
+				code: 2,
+			},
 		} {
 			t.Run(stage+"/"+tc.name, func(t *testing.T) {
 				pipeline := bson.A{

@@ -128,7 +128,7 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 		// MongoDB parses these operands without optimizing them, so an
 		// unused value or an expression on an empty input cannot fail at runtime.
 		return value, false, validateUnfoldedExpression(value)
-	case "$map", "$filter", "$reduce":
+	case "$map", "$filter", "$reduce", "$zip":
 		if err := validateUnfoldedExpression(value); err != nil {
 			return nil, false, err
 		}
@@ -145,9 +145,8 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 			spec.Set(operand, folded)
 		}
 		return must.NotFail(types.NewDocument(name, spec)), false, nil
-	case "$zip", "$convert", "$sigmoid":
+	case "$convert", "$sigmoid":
 		// Check option names and shapes before optimizing their expressions.
-		// A zip's operands are folded, but the zip itself runs per document.
 		if _, err := NewOperator(value); err != nil {
 			return nil, false, err
 		}

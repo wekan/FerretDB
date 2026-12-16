@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Optimize aggregation `$zip` inputs before defaults, matching MongoDB
+  error precedence regardless of the order of options in the query.
+
 - Match MongoDB's option validation and operand optimization order for
   `$map`, `$filter`, and `$reduce`. Skip runtime `$filter` limit evaluation
   for empty arrays and accept positive integral limits within the signed

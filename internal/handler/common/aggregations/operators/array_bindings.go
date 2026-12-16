@@ -39,6 +39,8 @@ func arrayOperatorOperands(operator string) []string {
 		return []string{"input", "cond", "limit"}
 	case "$reduce":
 		return []string{"input", "initialValue", "in"}
+	case "$zip":
+		return []string{"inputs", "defaults"}
 	default:
 		return nil
 	}
