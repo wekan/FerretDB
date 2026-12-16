@@ -2667,3 +2667,47 @@ func TestAggregateGeoNearTextIndexConflict(t *testing.T) {
 		require.NoError(t, err)
 	}
 }
+
+func TestAggregateGeoNearOriginValidationOrder(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	require.NoError(t, collection.Database().CreateCollection(ctx, collection.Name()))
+	for _, indexed := range []bool{false, true} {
+		if indexed {
+			_, err := collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"point", "2dsphere"}}})
+			require.NoError(t, err)
+		}
+		for _, test := range []struct {
+			name      string
+			near      any
+			spherical bool
+		}{
+			{"badCoordinate", bson.D{{"type", "Point"}, {"coordinates", bson.A{181, 0}}}, false},
+			{"badShape", bson.D{{"type", "LineString"}, {"coordinates", bson.A{bson.A{0, 0}, bson.A{1, 0}}}}, false},
+			{"badPair", bson.A{0}, false},
+			{"sphericalOutOfBounds", bson.A{181, 0}, true},
+			{"legacyOutOfBounds", bson.A{181, 0}, false},
+		} {
+			for _, explicit := range []bool{false, true} {
+				spec := bson.D{{"near", test.near}, {"distanceField", "distance"}, {"spherical", test.spherical}}
+				if explicit {
+					spec = append(spec, bson.E{Key: "key", Value: "point"})
+				}
+				command := bson.D{{"aggregate", collection.Name()}, {"pipeline", bson.A{bson.D{{"$geoNear", spec}}}}, {"cursor", bson.D{}}}
+				code := int32(2)
+				switch {
+				case !indexed && !explicit:
+					code = 27
+				case test.name == "legacyOutOfBounds":
+					code = 291
+				}
+				for _, request := range []bson.D{command, {{"explain", command}, {"verbosity", "queryPlanner"}}} {
+					err := collection.Database().RunCommand(ctx, request).Err()
+					var commandErr mongo.CommandError
+					require.ErrorAs(t, err, &commandErr)
+					require.Equal(t, code, commandErr.Code, "%s indexed=%v explicit=%v mode=%s", test.name, indexed, explicit, request[0].Key)
+				}
+			}
+		}
+	}
+}

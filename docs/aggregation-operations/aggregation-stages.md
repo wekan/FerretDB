@@ -236,7 +236,8 @@ at double precision.
 
 FerretDB validates `$geoNear.query` during planning, even for an empty
 collection. If `key` is omitted, it first resolves the geospatial field
-from the collection's indexes. Query expression variables are resolved
+from the collection's indexes. Point shape and spherical coordinates are
+validated after field selection. Query expression variables are resolved
 after that step. An undefined variable returns error `17276` once the
 geospatial field is known. A valid `$text` predicate cannot be combined
 with `$geoNear`. An existing text index, including a hidden one, produces

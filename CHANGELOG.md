@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Validate the shape and spherical coordinate range of a `$geoNear`
+  origin after implicit field selection and before checking index
+  eligibility, matching MongoDB's error order.
+
 - Resolve `$geoNear.query` variables after implicit geospatial field
   selection, matching MongoDB's error order for undefined variables.
 

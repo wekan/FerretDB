@@ -43,6 +43,7 @@ type geoNear struct {
 	fusionDistance                  bool
 	key                             string
 	location, distance, includeLocs types.Path
+	nearValue                       any
 	near                            geoPoint
 	geoJSON, spherical, planar      bool
 	planeOptions                    backends.Plane2DOptions
@@ -163,10 +164,7 @@ func newGeoNear(stage *types.Document) (aggregations.Stage, error) {
 		return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrorCode(5860401),
 			"$geoNear near must be an array or an object", "$geoNear (stage)")
 	}
-	g.near, g.geoJSON, err = parseGeoPoint(value, false)
-	if err != nil {
-		return nil, err
-	}
+	g.nearValue = value
 	return g, nil
 }
 
@@ -350,6 +348,14 @@ func (g *geoNear) selectIndex(indexes []backends.IndexInfo, vars *types.Document
 		}
 		g.key = g.location.String()
 	}
+	var err error
+	g.near, g.geoJSON, err = parseGeoPoint(g.nearValue, false)
+	if err != nil {
+		return err
+	}
+	if (g.geoJSON || g.spherical) && !g.near.isLongitudeLatitude() {
+		return geoNearError("Longitude and latitude must be within [-180, 180] and [-90, 90]")
+	}
 	if g.filter.Len() != 0 {
 		filter, err := BindQueryExpressions(g.filter, vars)
 		if err != nil {
@@ -487,9 +493,6 @@ func (g *geoNear) validateGeoIndex() error {
 	if !g.planar && !g.geoJSON && !g.spherical {
 		return handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrNoQueryExecutionPlans,
 			"$geoNear requires spherical: true to use a 2dsphere index with legacy coordinates", "$geoNear (stage)")
-	}
-	if (!g.planar || g.spherical) && !g.near.isLongitudeLatitude() {
-		return geoNearError("Longitude and latitude must be within [-180, 180] and [-90, 90]")
 	}
 	return nil
 }
