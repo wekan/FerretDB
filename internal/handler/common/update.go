@@ -85,8 +85,10 @@ func updateDocument(ctx context.Context, c backends.Collection, cmd string, iter
 			}
 		}
 
+		replacement := param.Pipeline == nil && !param.HasUpdateOperators
+
 		if upsert {
-			if err = processFilterEqualityCondition(cmd, doc, param.Filter); err != nil {
+			if err = processFilterEqualityCondition(cmd, doc, param.Filter, replacement); err != nil {
 				return nil, lazyerrors.Error(err)
 			}
 		} else {
@@ -100,7 +102,6 @@ func updateDocument(ctx context.Context, c backends.Collection, cmd string, iter
 		}
 
 		var updatePaths backends.UpdateJournalPaths
-		replacement := param.Pipeline == nil && !param.HasUpdateOperators
 		switch {
 		case param.Pipeline != nil:
 			updatePaths.Pipeline = true
@@ -250,7 +251,7 @@ func wholeValueUpdatePaths(update *types.Document) []string {
 // processFilterEqualityCondition seeds an upsert with unconditional equality
 // predicates. Conjunctions preserve their children's equality requirements;
 // same-path disjunctions can reduce to one equality.
-func processFilterEqualityCondition(command string, doc, filter *types.Document) error {
+func processFilterEqualityCondition(command string, doc, filter *types.Document, replacement bool) error {
 	var paths []types.Path
 	var copyEqualities func(*types.Document) error
 	copyEqualities = func(predicate *types.Document) error {
@@ -300,6 +301,13 @@ func processFilterEqualityCondition(command string, doc, filter *types.Document)
 						}
 					}
 				}
+			}
+			if replacement && key != "_id" {
+				if strings.HasPrefix(key, "_id.") {
+					return NewUpdateError(handlererrors.ErrorCode(111),
+						fmt.Sprintf("field '_id' must be exactly specified, found inferred subpath '%s'", key), command)
+				}
+				continue
 			}
 			path, err := types.NewPathFromString(key)
 			if err != nil {

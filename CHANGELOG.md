@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Infer only a complete `_id` from the query when inserting a replacement
+  upsert. Keep equality conflict checks for modifier and pipeline upserts.
+
 - Seed upserts from single-branch `$or` filters and nested same-path
   disjunctions that reduce to one literal equality.
 

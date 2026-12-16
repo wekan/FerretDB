@@ -175,7 +175,8 @@ newest push, and the platforms each test image publishes from its registry.
   literal DBRef documents and reject nested query operators. Direct equality
   also matches DBRef documents and supplies them to modifier upserts and
   positional updates. Membership lists with one distinct literal and same-path disjunctions
-  that reduce to one equality can seed upserts. Dotted `$elemMatch` also considers both
+  that reduce to one equality can seed upserts. Replacement upserts infer
+  only complete `_id` values. Dotted `$elemMatch` also considers both
   explicit array positions and document fields with numeric names, as do
   `$size`, `$mod`, bit predicates, and `$type`. The latter keeps omitted
   branches distinct from BSON null.

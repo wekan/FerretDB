@@ -159,7 +159,9 @@ for positional updates and supply values to upserts. An `$in` list
 whose members all compare equal to the same literal supplies an equality
 value to an upsert. A single-branch `$or` supplies its branch's equalities,
 and a same-path disjunction supplies a value when all alternatives reduce
-to one literal equality. BSON document field order matters. An entry that starts with a query
+to one literal equality. BSON document field order matters. Replacement
+upserts infer only the complete `_id` from the query. A predicate on an
+`_id` subfield cannot supply a replacement document's identifier. An entry that starts with a query
 operator produces a parse error.
 
 ### Element matching on dotted paths

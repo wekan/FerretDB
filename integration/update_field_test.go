@@ -784,3 +784,61 @@ func TestUpdateUpsertOrEquality(t *testing.T) {
 		})
 	}
 }
+
+func TestUpdateUpsertRepeatedEqualities(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	for _, tc := range []struct {
+		name    string
+		clauses bson.A
+	}{
+		{"Identical", bson.A{bson.D{{"v", 1}}, bson.D{{"v", 1}}}},
+		{"NumericEquivalent", bson.A{bson.D{{"v", int32(1)}}, bson.D{{"v", int64(1)}}}},
+		{"ExplicitEquality", bson.A{bson.D{{"v", 1}}, bson.D{{"v", bson.D{{"$eq", 1}}}}}},
+		{"Distinct", bson.A{bson.D{{"v", 1}}, bson.D{{"v", 2}}}},
+		{"ParentAndChild", bson.A{bson.D{{"v", bson.D{{"child", 1}}}}, bson.D{{"v.child", 1}}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			filter := bson.D{{"_id", tc.name}, {"$and", tc.clauses}}
+			_, err := collection.UpdateOne(ctx, filter, bson.D{{"$set", bson.D{{"active", true}}}}, options.Update().SetUpsert(true))
+			var serverErr mongo.ServerError
+			require.ErrorAs(t, err, &serverErr)
+			require.True(t, serverErr.HasErrorCode(54), "%v", err)
+
+			result, err := collection.ReplaceOne(ctx, filter, bson.D{{"active", true}}, options.Replace().SetUpsert(true))
+			require.NoError(t, err)
+			require.Equal(t, tc.name, result.UpsertedID)
+			var row bson.M
+			require.NoError(t, collection.FindOne(ctx, bson.D{{"_id", tc.name}}).Decode(&row))
+			require.Equal(t, bson.M{"_id": tc.name, "active": true}, row)
+		})
+	}
+}
+
+func TestUpdateReplacementUpsertID(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	id := bson.D{{"tenant", "example"}}
+	row := bson.D{{"active", true}}
+	var result bson.M
+	err := collection.FindOneAndReplace(ctx, bson.D{{"_id", id}, {"label", "ignored"}}, row,
+		options.FindOneAndReplace().SetUpsert(true).SetReturnDocument(options.After)).Decode(&result)
+	require.NoError(t, err)
+	require.Equal(t, bson.M{"_id": bson.M{"tenant": "example"}, "active": true}, result)
+
+	for _, tc := range []struct {
+		name   string
+		filter bson.D
+		code   int
+	}{
+		{"PartialID", bson.D{{"_id.tenant", "subpath"}}, 111},
+		{"RepeatedID", bson.D{{"$and", bson.A{bson.D{{"_id", "repeat"}}, bson.D{{"_id", "repeat"}}}}}, 54},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := collection.ReplaceOne(ctx, tc.filter, row, options.Replace().SetUpsert(true))
+			var serverErr mongo.ServerError
+			require.ErrorAs(t, err, &serverErr)
+			require.True(t, serverErr.HasErrorCode(tc.code), "%v", err)
+		})
+	}
+}
