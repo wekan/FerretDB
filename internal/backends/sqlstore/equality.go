@@ -20,6 +20,7 @@ import (
 	"database/sql"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/backends/indexbounds"
@@ -39,6 +40,9 @@ var numericEqualityCoverageKey = sha256.Sum256([]byte("ferretdb equality coverag
 
 // allNumericEqualityCoverageKey marks rows with keys for every BSON number.
 var allNumericEqualityCoverageKey = sha256.Sum256([]byte("ferretdb equality coverage: all numeric"))
+
+// dateEqualityCoverageKey marks rows whose scalar keys cover BSON dates.
+var dateEqualityCoverageKey = sha256.Sum256([]byte("ferretdb equality coverage: bson date"))
 
 type equalityIndex struct {
 	key        []byte
@@ -69,7 +73,7 @@ func isEqualityField(field string) bool {
 
 func equalityScalar(value any) bool {
 	switch value.(type) {
-	case string, types.Symbol, types.ObjectID, bool, int32, int64, float64, types.Decimal128:
+	case string, types.Symbol, types.ObjectID, bool, time.Time, int32, int64, float64, types.Decimal128:
 		return true
 	default:
 		return false
@@ -81,6 +85,10 @@ func equalityValueKey(value any) ([]byte, error) {
 	switch value.(type) {
 	case int32, int64, float64, types.Decimal128:
 		key := sha256.Sum256([]byte("ferretdb numeric equality: " + types.NumericEqualityKey(value)))
+		return key[:], nil
+	}
+	if date, ok := value.(time.Time); ok {
+		key := sha256.Sum256([]byte("ferretdb date equality: " + strconv.FormatInt(date.UnixMilli(), 10)))
 		return key[:], nil
 	}
 	if equalityScalar(value) {
@@ -138,7 +146,7 @@ func (c *collection) putEqualityKeys(ctx context.Context, tx *sql.Tx, id int64, 
 			}
 			continue
 		}
-		for _, coverage := range [][]byte{equalityCoverageKey[:], allNumericEqualityCoverageKey[:], numericEqualityCoverageKey[:]} {
+		for _, coverage := range [][]byte{equalityCoverageKey[:], allNumericEqualityCoverageKey[:], numericEqualityCoverageKey[:], dateEqualityCoverageKey[:]} {
 			if _, err := tx.ExecContext(ctx, query, id, index.key, coverage, document); err != nil {
 				return err
 			}
@@ -324,7 +332,7 @@ func positivePredicates(filter *types.Document) []equalityPredicate {
 func (c *collection) filterCandidates(query string, args []any, filter *types.Document) (string, []any, error) {
 	for _, predicate := range positivePredicates(filter) {
 		keys := make([][]byte, len(predicate.terms))
-		var needsSymbols, needsNumeric, needsAllNumeric bool
+		var needsSymbols, needsNumeric, needsAllNumeric, needsDates bool
 		for i, term := range predicate.terms {
 			key, err := equalityValueKey(term)
 			if err != nil {
@@ -338,6 +346,8 @@ func (c *collection) filterCandidates(query string, args []any, filter *types.Do
 				needsNumeric = true
 			case int64, float64, types.Decimal128:
 				needsAllNumeric = true
+			case time.Time:
+				needsDates = true
 			}
 		}
 		// Older rows stay eligible until their keys cover all query terms.
@@ -349,6 +359,9 @@ func (c *collection) filterCandidates(query string, args []any, filter *types.Do
 			coverageKeys = append(coverageKeys, allNumericEqualityCoverageKey[:])
 		} else if needsNumeric {
 			coverageKeys = append(coverageKeys, numericEqualityCoverageKey[:])
+		}
+		if needsDates {
+			coverageKeys = append(coverageKeys, dateEqualityCoverageKey[:])
 		}
 		query, args = c.equalityCandidateSQLForIndex(query, args, predicate.field, keys, nil, coverageKeys)
 		if len(args) >= 32 {

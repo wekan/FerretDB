@@ -22,6 +22,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
@@ -179,12 +180,12 @@ func FirstVectorSearch(pipeline []aggregations.Stage) *VectorSearch {
 
 // CandidateFilter returns a prefilter that can use the backend's ordinary
 // indexes. The original filter still runs when the vectors are ranked.
-func (s *VectorSearch) CandidateFilter(numeric, allNumeric bool) *types.Document {
+func (s *VectorSearch) CandidateFilter(numeric, allNumeric, dates bool) *types.Document {
 	if s.filter.Len() == 0 || len(s.filterPaths) == 0 {
 		return nil
 	}
 	filter := types.MakeDocument(s.filter.Len())
-	s.addCandidateConditions(filter, s.filter, numeric, allNumeric)
+	s.addCandidateConditions(filter, s.filter, numeric, allNumeric, dates)
 	if filter.Len() == 0 {
 		return nil
 	}
@@ -193,21 +194,21 @@ func (s *VectorSearch) CandidateFilter(numeric, allNumeric bool) *types.Document
 
 // addCandidateConditions extracts necessary equality conditions. It only
 // descends into conjunctions and keeps one condition per field.
-func (s *VectorSearch) addCandidateConditions(filter, clause *types.Document, numeric, allNumeric bool) {
+func (s *VectorSearch) addCandidateConditions(filter, clause *types.Document, numeric, allNumeric, dates bool) {
 	for _, field := range clause.Keys() {
 		value := must.NotFail(clause.Get(field))
 		if field == "$and" {
 			if children, ok := value.(*types.Array); ok {
 				for i := range children.Len() {
 					if child, ok := must.NotFail(children.Get(i)).(*types.Document); ok {
-						s.addCandidateConditions(filter, child, numeric, allNumeric)
+						s.addCandidateConditions(filter, child, numeric, allNumeric, dates)
 					}
 				}
 			}
 			continue
 		}
 		if filter.Has(field) || !slices.Contains(s.filterPaths, field) ||
-			!vectorCandidatePath(field) || !vectorCandidateCondition(value, numeric, allNumeric) {
+			!vectorCandidatePath(field) || !vectorCandidateCondition(value, numeric, allNumeric, dates) {
 			continue
 		}
 		if expression, ok := value.(*types.Document); ok && expression.Command() == "$eq" {
@@ -238,10 +239,10 @@ func vectorCandidatePath(field string) bool {
 	return true
 }
 
-func vectorCandidateCondition(value any, numeric, allNumeric bool) bool {
+func vectorCandidateCondition(value any, numeric, allNumeric, dates bool) bool {
 	expression, ok := value.(*types.Document)
 	if !ok {
-		return vectorCandidateScalar(value, numeric, allNumeric)
+		return vectorCandidateScalar(value, numeric, allNumeric, dates)
 	}
 	if expression.Len() != 1 {
 		return false
@@ -250,14 +251,14 @@ func vectorCandidateCondition(value any, numeric, allNumeric bool) bool {
 	value = must.NotFail(expression.Get(operator))
 	switch operator {
 	case "$eq":
-		return vectorCandidateScalar(value, numeric, allNumeric)
+		return vectorCandidateScalar(value, numeric, allNumeric, dates)
 	case "$in":
 		values, ok := value.(*types.Array)
 		if !ok || values.Len() == 0 {
 			return false
 		}
 		for i := 0; i < values.Len(); i++ {
-			if !vectorCandidateScalar(must.NotFail(values.Get(i)), numeric, allNumeric) {
+			if !vectorCandidateScalar(must.NotFail(values.Get(i)), numeric, allNumeric, dates) {
 				return false
 			}
 		}
@@ -267,7 +268,7 @@ func vectorCandidateCondition(value any, numeric, allNumeric bool) bool {
 	}
 }
 
-func vectorCandidateScalar(value any, numeric, allNumeric bool) bool {
+func vectorCandidateScalar(value any, numeric, allNumeric, dates bool) bool {
 	switch value.(type) {
 	case string, bool, types.ObjectID:
 		return true
@@ -275,6 +276,8 @@ func vectorCandidateScalar(value any, numeric, allNumeric bool) bool {
 		return numeric || allNumeric
 	case int64, float64, types.Decimal128:
 		return allNumeric
+	case time.Time:
+		return dates
 	default:
 		return false
 	}

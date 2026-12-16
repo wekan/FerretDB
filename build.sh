@@ -836,7 +836,7 @@ act_test_sqlstore_local() (
   cd integration || return
   go test -c -tags "$tags" -o "$work/integration.test" . || return
   for backend in ferretdb-turso ferretdb-duckdb; do
-    "$work/integration.test" -test.run '^Test(AggregateList(Local)?Sessions|IndexTTLMultikey|CommandsHashedIndex(Decimal|Undefined|Bounds|Hint)|CommandsCompoundHashedDecimalPrefix)$' -test.timeout=10m \
+    "$work/integration.test" -test.run '^Test(AggregateList(Local)?Sessions|IndexTTLMultikey|CommandsHashedIndex(Decimal|Undefined|Bounds|Hint)|CommandsCompoundHashedDecimalPrefix|AggregateVectorSearchIndexedPrefilter)$' -test.timeout=10m \
       -target-backend="$backend" -target-tls || return
   done
 )

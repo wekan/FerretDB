@@ -306,6 +306,7 @@ func TestAggregateVectorSearchIndexedPrefilter(t *testing.T) {
 		t.Skip("vector candidate pushdown requires SQLite, PostgreSQL, MySQL, or shared SQL storage")
 	}
 	ctx, coll := setup.Setup(t)
+	date := primitive.DateTime(-1234)
 	var tenant any = "public"
 	if setup.IsSQLStore(t) {
 		tenant = primitive.Symbol("public")
@@ -315,7 +316,7 @@ func TestAggregateVectorSearchIndexedPrefilter(t *testing.T) {
 	_, err = coll.InsertMany(ctx, []any{
 		bson.M{"_id": "blocked", "tenant": "private", "access": bson.M{"tenant": "private"}, "embedding": bson.A{1, 0}},
 		bson.M{"_id": "array-tenant", "active": false, "tenant": bson.A{"public", "shared"}, "access": bson.A{bson.M{"tenant": "public"}}, "embedding": bson.A{2, 1}},
-		bson.M{"_id": "scalar-tenant", "active": true, "priority": priority, "tenant": tenant, "access": bson.M{"tenant": "public"}, "embedding": bson.A{1, 1}},
+		bson.M{"_id": "scalar-tenant", "active": true, "priority": priority, "published": bson.A{date}, "tenant": tenant, "access": bson.M{"tenant": "public"}, "embedding": bson.A{1, 1}},
 		bson.M{"_id": "invalid-vector", "tenant": "public", "access": bson.M{"tenant": "public"}, "embedding": bson.A{1}},
 		bson.M{"_id": "missing-access", "embedding": bson.A{1, 0}},
 		bson.M{"_id": "denied-access", "access": bson.A{bson.M{"tenant": "private"}}, "embedding": bson.A{1, 0}},
@@ -325,6 +326,7 @@ func TestAggregateVectorSearchIndexedPrefilter(t *testing.T) {
 		{Keys: bson.D{{"tenant", 1}}},
 		{Keys: bson.D{{"active", 1}}},
 		{Keys: bson.D{{"priority", 1}}},
+		{Keys: bson.D{{"published", 1}}},
 		{Keys: bson.D{{"access.tenant", 1}}},
 	})
 	require.NoError(t, err)
@@ -338,6 +340,7 @@ func TestAggregateVectorSearchIndexedPrefilter(t *testing.T) {
 				bson.M{"type": "filter", "path": "_id"},
 				bson.M{"type": "filter", "path": "active"},
 				bson.M{"type": "filter", "path": "priority"},
+				bson.M{"type": "filter", "path": "published"},
 				bson.M{"type": "filter", "path": "access.tenant"},
 			}},
 		}}},
@@ -443,6 +446,16 @@ func TestAggregateVectorSearchIndexedPrefilter(t *testing.T) {
 		require.EqualValues(t, 6, candidates("", priority))
 		require.EqualValues(t, 1, candidates("embedding_by_tenant", priority))
 		require.Equal(t, search(coll, "", priority), search(coll, "embedding_by_tenant", priority))
+
+		for _, predicate := range []any{date, bson.M{"$eq": date}, bson.M{"$in": bson.A{date, "draft"}}} {
+			filter := bson.M{"published": predicate}
+			require.EqualValues(t, 6, candidates("", filter))
+			require.EqualValues(t, 1, candidates("embedding_by_tenant", filter))
+			hits := search(coll, "embedding_by_tenant", filter)
+			require.Equal(t, search(coll, "", filter), hits)
+			require.Equal(t, "scalar-tenant", hits[0]["_id"])
+			require.Equal(t, search(source, "", filter), search(source, "embedding_by_tenant", filter))
+		}
 
 		ids := bson.M{"_id": bson.M{"$in": bson.A{"scalar-tenant", "array-tenant"}}}
 		require.EqualValues(t, 6, candidates("", ids))

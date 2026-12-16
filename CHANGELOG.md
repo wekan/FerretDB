@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Push BSON date equality and membership in vector search prefilters into
+  ordinary shared SQL indexes. Preserve matches on rows whose index entries
+  predate BSON date coverage.
+
 - Verify required-image filters and journal execution statistics on native
   PostgreSQL 16. Test that replacement change-stream explain reports the
   original identifier's BSON type for metadata filtering.
