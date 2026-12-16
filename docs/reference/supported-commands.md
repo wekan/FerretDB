@@ -624,14 +624,20 @@ the language override field, and the text index version in `listIndexes`.
 `$geoNear` uses that metadata when validating a conflicting `$text` filter.
 When a backend supplies visible text-index metadata, `$text` matches the
 declared fields, including dotted paths through arrays and wildcard keys.
+Indexed searches use Snowball stemming for Danish, Dutch, English, Finnish,
+French, German, Hungarian, Italian, Norwegian, Portuguese, Romanian, Russian,
+Spanish, Swedish, and Turkish. Use a language name or its MongoDB two-letter
+alias. The index's `default_language` defaults to English, the
+`language_override` field selects the document language, and `$language`
+selects the query language. Use `none` to keep stop words and skip stemming.
+Stop-word lists come from PostgreSQL and can differ from MongoDB's lists.
+
 Find projections use the same fields and apply their configured weights to
 term and phrase counts. Collections without available text-index metadata
-retain document-wide matching. SQLite automatically repairs wildcard text
-index declarations that previously generated invalid JSON paths. Native
-inverted-index execution, language stemming, and MongoDB's full scoring
-formula remain pending. For indexes
-created by older PostgreSQL-backed versions that stored text keys as ordinary
-keys, drop and recreate the index with its original text specification.
+retain document-wide matching. Native inverted-index execution,
+`$diacriticSensitive`, and MongoDB's full scoring formula remain pending.
+For indexes created by older PostgreSQL-backed versions that stored text keys
+as ordinary keys, drop and recreate the index with its original text specification.
 
 SQLite and PostgreSQL support single-field and compound hashed indexes with one hashed key,
 such as `{ "tenant": 1, "account.id": "hashed" }`. Hashed indexes must be

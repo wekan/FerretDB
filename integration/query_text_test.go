@@ -195,7 +195,7 @@ func TestQueryText(t *testing.T) {
 			{"$text", bson.D{{"$search", "coffee -tea"}}},
 		}))
 
-	// $language and $diacriticSensitive are accepted and ignored.
+	// An explicit English query language matches the default English index.
 	assert.Equal(t, []string{"a", "b", "d"},
 		findTextIDs(t, ctx, collection, bson.D{
 			{"$text", bson.D{{"$search", "coffee"}, {"$language", "english"}, {"$diacriticSensitive", false}}},
@@ -312,4 +312,73 @@ func TestQueryTextWildcardIndex(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Equal(t, []string{"wildcard"}, findTextIDs(t, ctx, collection, bson.D{{"$text", bson.D{{"$search", "spanish"}}}}))
+}
+
+func TestQueryTextLanguages(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires text index metadata")
+	}
+	ctx, collection := setup.Setup(t)
+	_, err := collection.Indexes().CreateOne(ctx, mongo.IndexModel{
+		Keys:    bson.D{{"body", "text"}},
+		Options: options.Index().SetLanguageOverride("locale"),
+	})
+	require.NoError(t, err)
+	_, err = collection.InsertMany(ctx, []any{
+		bson.D{{"_id", "english"}, {"body", "the dogs are running"}},
+		bson.D{{"_id", "unprocessed"}, {"body", "the dogs are running"}, {"locale", "none"}},
+		bson.D{{"_id", "spanish"}, {"body", "estamos hablando"}, {"locale", "es"}},
+	})
+	require.NoError(t, err)
+
+	for _, test := range []struct {
+		name, search, language string
+		want                   []string
+	}{
+		{name: "defaultEnglish", search: "run", want: []string{"english"}},
+		{name: "englishAlias", search: "dog", language: "en", want: []string{"english"}},
+		{name: "englishStopWords", search: "the and"},
+		{name: "noneDoesNotStem", search: "running", language: "none", want: []string{"unprocessed"}},
+		{name: "noneKeepsStopWords", search: "the", language: "none", want: []string{"unprocessed"}},
+		{name: "spanishOverride", search: "hablar", language: "es", want: []string{"spanish"}},
+		{name: "spanishStopWords", search: "estamos", language: "es"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			text := bson.D{{"$search", test.search}}
+			if test.language != "" {
+				text = append(text, bson.E{Key: "$language", Value: test.language})
+			}
+			filter := bson.D{{"$text", text}}
+			require.ElementsMatch(t, test.want, findTextIDs(t, ctx, collection, filter))
+			n, err := collection.CountDocuments(ctx, filter)
+			require.NoError(t, err)
+			require.EqualValues(t, len(test.want), n)
+		})
+	}
+
+	// Scoring sees the same English stem and the same resolved fields as matching.
+	var scored struct {
+		Score float64 `bson:"score"`
+	}
+	err = collection.FindOne(ctx, bson.D{{"$text", bson.D{{"$search", "run"}}}},
+		options.FindOne().SetProjection(bson.D{{"score", bson.D{{"$meta", "textScore"}}}})).Decode(&scored)
+	require.NoError(t, err)
+	require.Positive(t, scored.Score)
+}
+
+func TestQueryTextIndexDefaultLanguage(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires text index metadata")
+	}
+	ctx, collection := setup.Setup(t)
+	_, err := collection.Indexes().CreateOne(ctx, mongo.IndexModel{
+		Keys:    bson.D{{"body", "text"}},
+		Options: options.Index().SetDefaultLanguage("spanish"),
+	})
+	require.NoError(t, err)
+	_, err = collection.InsertOne(ctx, bson.D{{"_id", "spanish"}, {"body", "estamos hablando"}})
+	require.NoError(t, err)
+	require.Equal(t, []string{"spanish"}, findTextIDs(t, ctx, collection, bson.D{{"$text", bson.D{{"$search", "hablar"}}}}))
 }

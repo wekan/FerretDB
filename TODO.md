@@ -266,10 +266,11 @@ newest push, and the platforms each test image publishes from its registry.
   Match MongoDB retry labels and transaction error handling. Extend support to
   other backends and verify failure recovery and transaction options against
   MongoDB. Verify native vector index execution inside PostgreSQL transactions.
-- **Text index parity:** implement language stemming, MongoDB's scoring
-  normalization, and native inverted-index execution. Extend text-index
-  metadata to remaining backends and verify indexed-field traversal, query
-  restrictions, and result ordering against MongoDB.
+- **Text index parity:** add MongoDB's scoring normalization,
+  diacritic-sensitive matching, and native inverted-index execution.
+  Compare stop-word lists, tokenizer behavior, and index-version rules
+  against MongoDB. Extend text-index metadata to remaining backends and verify
+  indexed-field traversal, query restrictions, and result ordering.
 - **Search fusion stages:** extend `$rankFusion` and `$scoreFusion` for
   full-text search branches. Source documents, branch results, and fused results
   spill to disk. Add disk-backed sorting and merging for ranking keys and

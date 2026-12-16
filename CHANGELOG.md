@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Analyze indexed `$text` queries and document fields using Snowball stemming
+  and language stop words. Honor the index's default language, per-document
+  language overrides, and query language aliases. Language `none` keeps
+  stop words and disables stemming. Scores use the analyzed terms.
+
 - Scope `$text` matching to the fields of the collection's visible text index,
   including dotted paths and wildcard keys. Use the same fields and their
   configured weights for find `textScore` projections. Repair existing SQLite

@@ -13,6 +13,7 @@ require (
 	github.com/SAP/go-hdb v1.23.3
 	github.com/alecthomas/kong v1.17.0
 	github.com/arl/statsviz v0.8.2
+	github.com/blevesearch/snowballstem v0.9.0
 	github.com/cespare/xxhash/v2 v2.3.0
 	github.com/cockroachdb/apd/v3 v3.2.3
 	github.com/dop251/goja v0.0.0-20261021140635-64adc8bb4d51

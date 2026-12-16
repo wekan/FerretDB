@@ -609,7 +609,7 @@ func parseTextFilter(filterValue any, missingSearchCode handlererrors.ErrorCode)
 		caseSensitive = b
 	}
 
-	// $language and $diacriticSensitive are accepted but ignored; still type-check them.
+	// Language and diacritic options must have the proper BSON types.
 	if v, err := textDoc.Get("$language"); err == nil {
 		if _, ok := v.(string); !ok {
 			return "", false, handlererrors.NewCommandErrorMsgWithArgument(
@@ -633,30 +633,59 @@ func parseTextFilter(filterValue any, missingSearchCode handlererrors.ErrorCode)
 	return search, caseSensitive, nil
 }
 
-// filterTextOperator evaluates a {$text: {$search: <string>, ...}} filter.
-//
-// This is a PARTIAL, self-contained implementation of MongoDB's `$text` operator.
-// Because the query filter only sees one document at a time (and FerretDB does not
-// build a real inverted/full-text index), matching is performed directly against the
-// document's string fields instead of consulting the collection's text index. In
-// particular there is NO stemming/language processing. `$language` and
-// `$diacriticSensitive` are accepted and ignored. A relevance score IS produced,
-// by textSearchScore below, counted from this same matching rather than from an
-// index - see the note there on how far it agrees with MongoDB's.
-//
-// Terms match whole words or quoted substrings. An index scopes matching
-// to the declared fields. Without index metadata the matcher scans all strings.
+// indexedSearchLanguage resolves the search language independently of a
+// document's index language. A nil language keeps legacy unindexed matching.
+func indexedSearchLanguage(ctx context.Context, spec *types.Document) (*textLanguage, error) {
+	index := textIndex(ctx)
+	if index == nil {
+		return nil, nil
+	}
+	value, _ := spec.Get("$language")
+	name, _ := value.(string)
+	if name == "" {
+		return index.defaultLanguage, nil
+	}
+	language := lookupTextLanguage(name)
+	if language == nil {
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "unsupported text search language: "+name)
+	}
+	return language, nil
+}
+
+func indexedSearchTerms(language *textLanguage, words, phrases []string, caseSensitive bool) ([]string, []string) {
+	if language == nil {
+		return words, phrases
+	}
+	var terms []string
+	for _, word := range words {
+		terms = append(terms, language.terms(word, caseSensitive)...)
+	}
+	var searchablePhrases []string
+	for _, phrase := range phrases {
+		if len(language.terms(phrase, caseSensitive)) != 0 {
+			searchablePhrases = append(searchablePhrases, phrase)
+		}
+	}
+	return terms, searchablePhrases
+}
+
+// filterTextOperator matches analyzed words and literal phrases against searchable fields.
 func filterTextOperator(ctx context.Context, doc *types.Document, filterValue any) (bool, error) {
 	search, caseSensitive, err := parseTextFilter(filterValue, handlererrors.ErrBadValue)
 	if err != nil {
 		return false, err
 	}
+	language, err := indexedSearchLanguage(ctx, filterValue.(*types.Document))
+	if err != nil {
+		return false, err
+	}
 	posWords, posPhrases, negWords, negPhrases := parseTextSearch(search)
-
-	texts := searchableText(ctx, doc)
-	if textIndex(ctx) != nil && (len(texts) == 0 || len(posWords)+len(posPhrases) == 0) {
+	posWords, posPhrases = indexedSearchTerms(language, posWords, posPhrases, caseSensitive)
+	negWords, negPhrases = indexedSearchTerms(language, negWords, negPhrases, caseSensitive)
+	if language != nil && len(posWords)+len(posPhrases) == 0 {
 		return false, nil
 	}
+	texts := searchableText(ctx, doc, caseSensitive)
 
 	// A document containing any negated term/phrase is excluded.
 	for _, w := range negWords {
@@ -712,13 +741,18 @@ func textSearchScore(ctx context.Context, doc *types.Document, textDoc *types.Do
 		}
 	}
 
+	language, err := indexedSearchLanguage(ctx, textDoc)
+	if err != nil {
+		return 0, err
+	}
 	posWords, posPhrases, _, _ := parseTextSearch(search)
+	posWords, posPhrases = indexedSearchTerms(language, posWords, posPhrases, caseSensitive)
 
 	if len(posWords) == 0 && len(posPhrases) == 0 {
 		return 1, nil
 	}
 
-	texts := searchableText(ctx, doc)
+	texts := searchableText(ctx, doc, caseSensitive)
 
 	var score float64
 
@@ -747,6 +781,10 @@ func countWord(texts []weightedText, term string, caseSensitive bool) int64 {
 	var n int64
 
 	for _, entry := range texts {
+		if entry.terms != nil {
+			n += entry.terms[term] * int64(entry.weight)
+			continue
+		}
 		text := entry.value
 		if !caseSensitive {
 			text = strings.ToLower(text)
@@ -869,7 +907,7 @@ func collectStrings(v any, out *[]weightedText) {
 			collectStrings(must.NotFail(v.Get(i)), out)
 		}
 	case string:
-		*out = append(*out, weightedText{v, 1})
+		*out = append(*out, weightedText{value: v, weight: 1})
 	}
 }
 
@@ -889,6 +927,12 @@ func containsWord(texts []weightedText, term string, caseSensitive bool) bool {
 	}
 
 	for _, entry := range texts {
+		if entry.terms != nil {
+			if entry.terms[term] > 0 {
+				return true
+			}
+			continue
+		}
 		text := entry.value
 		if !caseSensitive {
 			text = strings.ToLower(text)
