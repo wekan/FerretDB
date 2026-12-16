@@ -81,6 +81,7 @@ func TestAggregateExprEJSON(t *testing.T) {
 		{"Regex", primitive.Regex{Pattern: "a+", Options: "im"}, bson.D{{"$regularExpression", bson.D{{"pattern", "a+"}, {"options", "im"}}}}, bson.D{{"$regularExpression", bson.D{{"pattern", "a+"}, {"options", "im"}}}}},
 		{"Nested", bson.D{{"a", bson.A{int32(1), true, nil}}}, bson.D{{"a", bson.A{bson.D{{"$numberInt", "1"}}, true, nil}}}, bson.D{{"a", bson.A{int32(1), true, nil}}}},
 		{"EmptyKey", bson.D{{"", "value"}}, bson.D{{"", "value"}}, bson.D{{"", "value"}}},
+		{"Symbol", primitive.Symbol("name"), bson.D{{"$symbol", "name"}}, bson.D{{"$symbol", "name"}}},
 		{"MinKey", primitive.MinKey{}, bson.D{{"$minKey", int32(1)}}, bson.D{{"$minKey", int32(1)}}},
 		{"MaxKey", primitive.MaxKey{}, bson.D{{"$maxKey", int32(1)}}, bson.D{{"$maxKey", int32(1)}}},
 		{"NestedUndefined", bson.A{primitive.Undefined{}}, bson.A{bson.D{{"$undefined", true}}}, bson.A{bson.D{{"$undefined", true}}}},
@@ -107,6 +108,7 @@ func TestAggregateExprEJSON(t *testing.T) {
 		want       bson.D
 		code       int32
 	}{
+		{name: "MalformedSymbol", expression: bson.D{{"$deserializeEJSON", bson.D{{"input", literal(bson.D{{"$symbol", 7}})}}}}, code: 241},
 		{name: "MalformedUndefined", expression: bson.D{{"$deserializeEJSON", bson.D{{"input", literal(bson.D{{"$undefined", false}})}}}}, code: 241},
 		{name: "Missing", expression: bson.D{{"$serializeEJSON", bson.D{{"input", "$absent"}}}}, want: bson.D{{"result", nil}}},
 		{name: "MalformedWrapper", expression: bson.D{{"$deserializeEJSON", bson.D{{"input", literal(bson.D{{"$oid", "bad"}})}}}}, code: 241},
@@ -332,4 +334,21 @@ func TestMatchUndefinedOperands(t *testing.T) {
 			check(collection.Aggregate(ctx, bson.A{bson.D{{"$match", tc.query}}}))
 		})
 	}
+}
+
+func TestBSONSymbol(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	symbol := primitive.Symbol("name")
+	_, err := collection.InsertMany(ctx, []any{
+		bson.D{{"_id", "symbol"}, {"value", symbol}, {"array", bson.A{symbol}}},
+		bson.D{{"_id", "string"}, {"value", "name"}},
+	})
+	require.NoError(t, err)
+	var row bson.M
+	require.NoError(t, collection.FindOne(ctx, bson.D{{"value", bson.D{{"$type", "symbol"}}}}).Decode(&row))
+	require.Equal(t, bson.M{"_id": "symbol", "value": symbol, "array": bson.A{symbol}}, row)
+	count, err := collection.CountDocuments(ctx, bson.D{{"value", "name"}})
+	require.NoError(t, err)
+	require.EqualValues(t, 2, count)
 }

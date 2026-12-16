@@ -85,6 +85,8 @@ func convertFromTypes(v any) (any, error) {
 		return v, nil
 	case string:
 		return v, nil
+	case types.Symbol:
+		return wirebson.Symbol(v), nil
 	case types.Decimal128:
 		h, l := v.GetBytes()
 		return wirebson.Decimal128{H: h, L: l}, nil
@@ -249,6 +251,8 @@ func convertToTypes(v any) (any, error) {
 		return types.MinKeyType{}, nil
 	case wirebson.MaxKeyType:
 		return types.MaxKeyType{}, nil
+	case wirebson.Symbol:
+		return types.Symbol(v), nil
 	case wirebson.UndefinedType:
 		return types.UndefinedType{}, nil
 	case wirebson.NullType:

@@ -49,3 +49,14 @@ func TestMinMaxKeyWireRoundTrip(t *testing.T) {
 		})
 	}
 }
+
+func TestSymbolWireRoundTrip(t *testing.T) {
+	t.Parallel()
+	raw := wirebson.RawDocument{14, 0, 0, 0, 0x0e, 'v', 0, 2, 0, 0, 0, 'x', 0, 0}
+	doc, err := raw.Decode()
+	require.NoError(t, err)
+	require.Equal(t, wirebson.Symbol("x"), doc.Get("v"))
+	encoded, err := doc.Encode()
+	require.NoError(t, err)
+	require.Equal(t, raw, encoded)
+}

@@ -125,12 +125,16 @@ func compareScalars(v1, v2 any) CompareResult {
 		}
 
 	case string:
-		v, ok := v2.(string)
-		if ok {
+		switch v := v2.(type) {
+		case string:
 			return compareOrdered(v1, v)
+		case Symbol:
+			return compareOrdered(v1, string(v))
+		default:
+			return compareTypeOrder(v1, v2)
 		}
-
-		return compareTypeOrder(v1, v2)
+	case Symbol:
+		return compareScalars(string(v1), v2)
 
 	case Binary:
 		v, ok := v2.(Binary)

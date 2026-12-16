@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Preserve deprecated BSON Symbol values through the wire codec and document
+  storage. Support `$type: "symbol"`, string-equivalent BSON comparisons,
+  and the Extended JSON `$symbol` wrapper.
+
 - Preserve BSON MinKey and MaxKey through the wire codec and document
   storage. Support BSON sort ordering, query and aggregation `$type`, and
   Extended JSON wrappers for both values. Verified on SQLite, Turso, and DuckDB.

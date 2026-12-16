@@ -722,7 +722,8 @@ it with `$convert` first. Use `$literal` when you supply a wrapper
 directly in a pipeline. Both expressions support MinKey and MaxKey through
 `{"$minKey": 1}` and `{"$maxKey": 1}`. These BSON values sort before and
 after other BSON types, respectively. Use `$type` with `minKey` or `maxKey`
-to match documents that store them.
+to match documents that store them. The `{"$symbol": "text"}` wrapper
+also preserves deprecated BSON Symbol values.
 
 ```javascript
 db.items.aggregate([

@@ -19,6 +19,9 @@ import (
 	"fmt"
 )
 
+// Symbol is the deprecated BSON symbol type.
+type Symbol string
+
 // sizeString returns the size of the encoding of v string in bytes.
 func sizeString(v string) int {
 	return len(v) + 5

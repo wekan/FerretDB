@@ -207,6 +207,8 @@ func serializeEJSONScalar(input any, relaxed bool) any {
 			"subType", strconv.FormatUint(uint64(value.Subtype), 16)))
 	case types.Regex:
 		return ejsonDocument("$regularExpression", ejsonDocument("pattern", value.Pattern, "options", value.Options))
+	case types.Symbol:
+		return ejsonDocument("$symbol", string(value))
 	case types.MinKeyType:
 		return ejsonDocument("$minKey", int32(1))
 	case types.MaxKeyType:
@@ -232,6 +234,10 @@ func isEJSONWrapper(key string) bool {
 func parseEJSONWrapper(key string, value any) (any, error) {
 	text, stringValue := value.(string)
 	switch key {
+	case "$symbol":
+		if stringValue {
+			return types.Symbol(text), nil
+		}
 	case "$minKey":
 		if value == int32(1) {
 			return types.MinKeyType{}, nil

@@ -128,7 +128,13 @@ func decodeScalarField(b []byte, t tag) (v any, size int, err error) {
 		v = re
 		size = sizeRegex(re)
 
-	case tagDBPointer, tagJavaScript, tagSymbol, tagJavaScriptScope:
+	case tagSymbol:
+		var symbol string
+		symbol, err = decodeString(b)
+		v = Symbol(symbol)
+		size = sizeString(symbol)
+
+	case tagDBPointer, tagJavaScript, tagJavaScriptScope:
 		err = lazyerrors.Errorf("unsupported tag %s: %w", t, ErrDecodeInvalidInput)
 
 	case tagInt32:

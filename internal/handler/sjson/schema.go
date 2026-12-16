@@ -55,6 +55,7 @@ const (
 	elemTypeDouble    elemType = "double"
 	elemTypeDecimal   elemType = "decimal"
 	elemTypeString    elemType = "string"
+	elemTypeSymbol    elemType = "symbol"
 	elemTypeBinData   elemType = "binData"
 	elemTypeObjectID  elemType = "objectId"
 	elemTypeBool      elemType = "bool"
@@ -82,6 +83,8 @@ func GetTypeOfValue(v any) string {
 		return string(elemTypeDouble)
 	case types.Decimal128:
 		return string(elemTypeDecimal)
+	case types.Symbol:
+		return string(elemTypeSymbol)
 	case string:
 		return string(elemTypeString)
 	case types.Binary:
@@ -258,6 +261,8 @@ func marshalElemForSingleValue(value any) ([]byte, error) {
 			buf.WriteString(`{"t":"double"}`)
 		}
 
+	case types.Symbol:
+		buf.WriteString(`{"t":"symbol"}`)
 	case string:
 		buf.WriteString(`{"t":"string"}`)
 

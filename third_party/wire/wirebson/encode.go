@@ -117,6 +117,8 @@ func encodeScalarField(buf *bytes.Buffer, name string, v any) error {
 		buf.WriteByte(byte(tagFloat64))
 	case string:
 		buf.WriteByte(byte(tagString))
+	case Symbol:
+		buf.WriteByte(byte(tagSymbol))
 	case Binary:
 		buf.WriteByte(byte(tagBinary))
 	case UndefinedType:
@@ -176,6 +178,8 @@ func encodeScalarValue(b []byte, v any) {
 		encodeFloat64(b, v)
 	case string:
 		encodeString(b, v)
+	case Symbol:
+		encodeString(b, string(v))
 	case Binary:
 		encodeBinary(b, v)
 	case UndefinedType, MinKeyType, MaxKeyType:

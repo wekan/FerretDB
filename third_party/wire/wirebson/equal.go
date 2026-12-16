@@ -196,6 +196,9 @@ func equalScalars(v1, v2 any) bool {
 	case MaxKeyType:
 		_, ok := v2.(MaxKeyType)
 		return ok
+	case Symbol:
+		s2, ok := v2.(Symbol)
+		return ok && s1 == s2
 	case UndefinedType:
 		_, ok := v2.(UndefinedType)
 		return ok

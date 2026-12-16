@@ -66,7 +66,7 @@ func detectDataType(value any) compareTypeOrderResult {
 			return nanDataType
 		}
 		return numbersDataType
-	case string:
+	case string, Symbol:
 		return stringDataType
 	case Binary:
 		return binDataType

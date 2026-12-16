@@ -68,7 +68,7 @@ type CompositeType interface {
 //
 // CString is not included as it is not a real BSON type.
 type ScalarType interface {
-	float64 | string | Binary | UndefinedType | MinKeyType | MaxKeyType | ObjectID | bool | time.Time | NullType | Regex | int32 | Timestamp | int64 | Decimal128
+	float64 | string | Symbol | Binary | UndefinedType | MinKeyType | MaxKeyType | ObjectID | bool | time.Time | NullType | Regex | int32 | Timestamp | int64 | Decimal128
 }
 
 // AnyDocument represents a BSON document type (both [*Document] and [RawDocument]).
@@ -108,7 +108,7 @@ func validBSONType(v any) error {
 	case AnyDocument:
 	case AnyArray:
 	case float64:
-	case string:
+	case string, Symbol:
 	case Binary:
 	case UndefinedType, MinKeyType, MaxKeyType:
 	case ObjectID:
@@ -176,6 +176,8 @@ func FromDriver(v any) (any, error) {
 		return v, nil
 	case string:
 		return v, nil
+	case bson.Symbol:
+		return Symbol(v), nil
 	case bson.Binary:
 		return Binary{B: slices.Clip(slices.Clone(v.Data)), Subtype: BinarySubtype(v.Subtype)}, nil
 	case bson.Undefined:
@@ -204,6 +206,8 @@ func FromDriver(v any) (any, error) {
 		h, l := v.GetBytes()
 		return Decimal128{H: h, L: l}, nil
 
+	case oldbson.Symbol:
+		return Symbol(v), nil
 	case oldbson.Binary:
 		return Binary{B: slices.Clip(slices.Clone(v.Data)), Subtype: BinarySubtype(v.Subtype)}, nil
 	case oldbson.Undefined:
@@ -264,6 +268,8 @@ func ToDriver(v any) (any, error) {
 		return v, nil
 	case string:
 		return v, nil
+	case Symbol:
+		return bson.Symbol(v), nil
 	case Binary:
 		return bson.Binary{
 			Subtype: byte(v.Subtype),

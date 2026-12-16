@@ -69,6 +69,8 @@ func sizeScalar(v any) int {
 		return sizeFloat64
 	case string:
 		return sizeString(v)
+	case Symbol:
+		return sizeString(string(v))
 	case Binary:
 		return sizeBinary(v)
 	case UndefinedType, MinKeyType, MaxKeyType:
