@@ -256,10 +256,13 @@ newest push, and the platforms each test image publishes from its registry.
   Verify remaining index and query behavior against MongoDB, and extend support
   beyond SQLite.
 - **Multi-document transactions:** bind logical sessions to backend
-  transactions. The SQLite SQL wrapper can route command operations through
-  an explicitly owned transaction while keeping the transaction open across
-  commands. Connect that transaction lifetime to sessions. Cover commit, abort, isolation, retries and failure recovery
-  on the storage backends.
+  transactions. The SQLite backend can open a caller-owned transaction for
+  existing ordinary collections in one database. Collection reads and writes
+  share the transaction, and journal entries become visible on commit.
+  Connect the transaction lifetime to sessions, enforce command and namespace
+  restrictions, and support transactional collection creation.
+  Verify wire-level commit, abort, isolation, retries and failure recovery,
+  and extend transaction support to other backends.
 - **Search fusion stages:** extend `$rankFusion` and `$scoreFusion` for
   full-text search branches. Source documents, branch results, and fused results
   spill to disk. Add disk-backed sorting and merging for ranking keys and

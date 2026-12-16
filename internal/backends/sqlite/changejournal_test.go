@@ -15,6 +15,7 @@
 package sqlite
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -210,4 +211,66 @@ func TestDatabaseChangeJournalPersistsAcrossRestart(t *testing.T) {
 	require.Equal(t, "create", firstEvent.Records[0].Operation)
 	require.Equal(t, "after-restart", must.NotFail(firstEvent.Records[1].After.Get("_id")))
 
+}
+
+func TestTransactionCollectionMutations(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Ctx(t)
+	logger := testutil.Logger(t)
+	backend := oplog.NewBackend(must.NotFail(NewBackend(&NewBackendParams{
+		URI: "file:" + t.TempDir() + "/", L: logger, P: must.NotFail(state.NewProvider("")), BatchSize: 1,
+	})), logger)
+	t.Cleanup(func() { backend.Close() })
+	db := must.NotFail(backend.Database("journal"))
+	first := must.NotFail(db.Collection("first"))
+	second := must.NotFail(db.Collection("second"))
+
+	insert := func(ctx context.Context, collection backends.Collection, id string) {
+		t.Helper()
+		doc := must.NotFail(types.NewDocument("_id", id))
+		_, err := collection.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{doc}})
+		require.NoError(t, err)
+	}
+	for _, collection := range []backends.Collection{first, second} {
+		insert(ctx, collection, "existing")
+	}
+	journal, err := first.(backends.ChangeJournalCollection).OpenChangeJournal(ctx)
+	require.NoError(t, err)
+	position := journal.Position()
+
+	for _, commit := range []bool{false, true} {
+		tx, err := db.(backends.TransactionDatabase).BeginTransaction(ctx)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = tx.Rollback() })
+		txCtx := tx.Context(ctx)
+		for _, collection := range []backends.Collection{first, second} {
+			insert(txCtx, collection, "pending")
+			count, err := collection.CountAll(txCtx, new(backends.CountAllParams))
+			require.NoError(t, err)
+			require.EqualValues(t, 2, count.Count)
+			count, err = collection.CountAll(ctx, new(backends.CountAllParams))
+			require.NoError(t, err)
+			require.EqualValues(t, 1, count.Count)
+		}
+		before, err := journal.Read(ctx, position, 10)
+		require.NoError(t, err)
+		require.Empty(t, before.Records)
+		if commit {
+			require.NoError(t, tx.Commit())
+		} else {
+			require.NoError(t, tx.Rollback())
+		}
+		expected := 0
+		if commit {
+			expected = 1
+		}
+		after, err := journal.Read(ctx, position, 10)
+		require.NoError(t, err)
+		require.Len(t, after.Records, expected)
+		for _, collection := range []backends.Collection{first, second} {
+			count, err := collection.CountAll(ctx, new(backends.CountAllParams))
+			require.NoError(t, err)
+			require.EqualValues(t, 1+expected, count.Count)
+		}
+	}
 }

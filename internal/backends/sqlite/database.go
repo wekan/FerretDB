@@ -249,3 +249,18 @@ func (db *database) SetTimeSeriesBucketing(ctx context.Context, name string, opt
 func (db *database) ExpireTimeSeries(ctx context.Context, name string, now time.Time) (int32, error) {
 	return db.r.ExpireTimeSeries(ctx, db.name, name, now)
 }
+
+// BeginTransaction begins a storage transaction on an existing SQLite database.
+func (db *database) BeginTransaction(ctx context.Context) (backends.Transaction, error) {
+	storage := db.r.DatabaseGetExisting(ctx, db.name)
+	if storage == nil {
+		return nil, backends.NewError(backends.ErrorCodeDatabaseDoesNotExist, nil)
+	}
+	tx, err := storage.BeginTransaction(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return tx, nil
+}
+
+var _ backends.TransactionDatabase = (*database)(nil)

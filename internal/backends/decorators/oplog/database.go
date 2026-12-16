@@ -150,3 +150,23 @@ func (db *database) ExpireTimeSeries(ctx context.Context, name string, now time.
 	}
 	return wrapped.ExpireTimeSeries(ctx, name, now)
 }
+
+// BeginTransaction forwards transactions when legacy oplog writes are disabled.
+func (db *database) BeginTransaction(ctx context.Context) (backends.Transaction, error) {
+	source, ok := db.origDB.(backends.TransactionDatabase)
+	if !ok || db.name == oplogDatabase {
+		return nil, backends.ErrTransactionsUnsupported
+	}
+	local, err := db.origB.Database(oplogDatabase)
+	if err != nil {
+		return nil, err
+	}
+	collections, err := local.ListCollections(ctx, &backends.ListCollectionsParams{Name: oplogCollection})
+	if err != nil {
+		return nil, err
+	}
+	if len(collections.Collections) != 0 {
+		return nil, backends.ErrTransactionsUnsupported
+	}
+	return source.BeginTransaction(ctx)
+}

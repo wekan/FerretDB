@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Add caller-owned SQLite storage transactions for existing collections in
+  a single database. Writes and native journal entries commit or roll back
+  together. MongoDB session commands still need to be connected to storage.
+
 - Return a command parse error for duplicated top-level BSON fields while
   keeping the client connection open.
 
