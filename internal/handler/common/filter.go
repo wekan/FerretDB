@@ -751,7 +751,7 @@ func textSearchScore(ctx context.Context, doc *types.Document, textDoc *types.Do
 		return 0, err
 	}
 	posWords, posPhrases, _, _ := parseTextSearch(search)
-	if index := textIndex(ctx); index != nil && index.version >= 2 {
+	if index := textIndex(ctx); index != nil {
 		return indexedTextScore(searchableText(ctx, doc, textMatchOptions{}.forIndex(index)), language, index, posWords, posPhrases), nil
 	}
 

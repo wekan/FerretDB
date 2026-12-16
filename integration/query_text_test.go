@@ -466,8 +466,8 @@ func TestQueryTextLegacyIndexDiacritics(t *testing.T) {
 func TestQueryTextScoreNormalization(t *testing.T) {
 	t.Parallel()
 
-	for _, version := range []int32{2, 3} {
-		t.Run(map[int32]string{2: "v2", 3: "v3"}[version], func(t *testing.T) {
+	for _, version := range []int32{1, 2, 3} {
+		t.Run(map[int32]string{1: "v1", 2: "v2", 3: "v3"}[version], func(t *testing.T) {
 			ctx, collection := setup.Setup(t)
 			_, err := collection.Indexes().CreateOne(ctx, mongo.IndexModel{
 				Keys: bson.D{{"title", "text"}, {"body", "text"}},
@@ -493,7 +493,7 @@ func TestQueryTextScoreNormalization(t *testing.T) {
 				{"repeat", "Coffee", true, 1.25},
 				{"repeat", `"coffee tea"`, false, 1.25 + 2.0/3},
 				{"weighted", "coffee", false, 5.5 + 0.75 + 1.1},
-				{"accent", "café", false, map[int32]float64{2: 1.1, 3: 1}[version]},
+				{"accent", "café", false, map[int32]float64{1: 1.1, 2: 1.1, 3: 1}[version]},
 			} {
 				var result struct{ Score float64 }
 				err := collection.FindOne(ctx, bson.D{{"_id", test.id}, {"$text", bson.D{

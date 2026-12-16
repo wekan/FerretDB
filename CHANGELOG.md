@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Apply normalized find `textScore` scoring to version 1 text indexes,
+  preserving their accent-sensitive indexed terms.
+
 - Normalize find `textScore` projections for version 2 and 3 text indexes
   using per-string term frequency, index field weights, and the whole-string
   match bonus. Score each distinct positive query term, including terms in
