@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Return MongoDB conversion error 241 for direct string conversion of
+  Symbol, Code, Code with Scope, and DBPointer. `$convert` supports an
+  `onError` fallback for these values.
+
 - Preserve legacy BSON DBPointer namespace and ObjectID values through
   the wire codec and native storage. Support `$type: "dbPointer"`, BSON
   ordering, and the Extended JSON `$dbPointer` wrapper. Legacy BSON

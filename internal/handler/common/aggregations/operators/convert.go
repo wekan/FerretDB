@@ -80,7 +80,7 @@ func toStringValueConv(v any) (any, error) {
 		return fmt.Sprintf("/%s/%s", v.Pattern, v.Options), nil
 	case types.Timestamp:
 		return fmt.Sprintf("Timestamp(%d, %d)", v.Time().Unix(), v.Increment()), nil
-	case types.MinKeyType, types.MaxKeyType:
+	case types.MinKeyType, types.MaxKeyType, types.Symbol, types.JavaScript, types.CodeWithScope, types.DBPointer:
 		return nil, handlererrors.NewCommandErrorMsg(conversionFailure,
 			fmt.Sprintf("Unsupported conversion from %s to string", handlerparams.AliasFromType(v)))
 	default:

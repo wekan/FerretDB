@@ -451,3 +451,34 @@ func TestBSONSymbolAggregationEquality(t *testing.T) {
 	require.Len(t, rows, 1)
 	require.Equal(t, 2, rows[0].Count)
 }
+
+func TestBSONLegacyStringConversion(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.D{
+		{"symbol", primitive.Symbol("text")},
+		{"code", primitive.JavaScript("return 1")},
+		{"scoped", primitive.CodeWithScope{Code: "return n", Scope: bson.D{{"n", 1}}}},
+		{"pointer", primitive.DBPointer{DB: "db.items", Pointer: primitive.ObjectID{1}}},
+	})
+	require.NoError(t, err)
+	for _, key := range []string{"symbol", "code", "scoped", "pointer"} {
+		t.Run(key, func(t *testing.T) {
+			_, err := collection.Aggregate(ctx, mongo.Pipeline{
+				bson.D{{"$project", bson.D{{"result", bson.D{{"$toString", "$" + key}}}}}},
+			})
+			var commandErr mongo.CommandError
+			require.ErrorAs(t, err, &commandErr)
+			require.EqualValues(t, 241, commandErr.Code)
+
+			fallback := bson.D{{"$convert", bson.D{{"input", "$" + key}, {"to", "string"}, {"onError", "unsupported"}}}}
+			cursor, err := collection.Aggregate(ctx, mongo.Pipeline{
+				bson.D{{"$project", bson.D{{"_id", 0}, {"result", fallback}}}},
+			})
+			require.NoError(t, err)
+			var rows []bson.M
+			require.NoError(t, cursor.All(ctx, &rows))
+			require.Equal(t, []bson.M{{"result": "unsupported"}}, rows)
+		})
+	}
+}
