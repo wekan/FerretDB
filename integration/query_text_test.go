@@ -699,3 +699,45 @@ func TestQueryTextNumberedArrayPath(t *testing.T) {
 		})
 	}
 }
+
+func TestQueryTextBasicTokenizer(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires text index metadata")
+	}
+	for _, test := range []struct {
+		name    string
+		version int32
+	}{
+		{"v1", 1}, {"v2", 2},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ctx, collection := setup.Setup(t)
+			_, err := collection.Indexes().CreateOne(ctx, mongo.IndexModel{
+				Keys:    bson.D{{"body", "text"}},
+				Options: options.Index().SetTextVersion(test.version).SetDefaultLanguage("none"),
+			})
+			require.NoError(t, err)
+			_, err = collection.InsertMany(ctx, []any{
+				bson.D{{"_id", "underscore"}, {"body", "coffee_tea"}},
+				bson.D{{"_id", "apostrophe"}, {"body", "coffee'tea"}},
+				bson.D{{"_id", "unicode"}, {"body", "coffee—tea"}},
+				bson.D{{"_id", "accent"}, {"body", "ÉCOLE"}},
+			})
+			require.NoError(t, err)
+			for _, term := range []struct {
+				word string
+				want []string
+			}{
+				{"coffee", []string{"apostrophe"}},
+				{"COFFEE_TEA", []string{"underscore"}},
+				{"coffee—tea", []string{"unicode"}},
+				{"École", []string{"accent"}},
+				{"école", nil},
+			} {
+				filter := bson.D{{"$text", bson.D{{"$search", term.word}}}}
+				require.ElementsMatch(t, term.want, findTextIDs(t, ctx, collection, filter), term.word)
+			}
+		})
+	}
+}

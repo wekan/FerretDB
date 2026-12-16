@@ -178,6 +178,10 @@ with an exclusion.
 | `searchHighlights`  | ❌     | Atlas Search                                                     |
 | `vectorSearchScore` | ❌     | Atlas Vector Search                                              |
 
+Versions 1 and 2 use ASCII case folding and retain underscores and non-ASCII
+punctuation inside tokens. The basic tokenizer treats apostrophes as separators
+unless the resolved language is English.
+
 Version 1 text indexes apply the document language override only at the root.
 Language names are case-sensitive. Unrecognized names select language `none`.
 Legacy aliases such as `en` and `eng` stem terms and retain stop words.

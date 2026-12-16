@@ -43,8 +43,9 @@ import (
 var stopWordFiles embed.FS
 
 type textLanguage struct {
-	stem  func(*snowballstem.Env) bool
-	stops map[string]bool
+	stem                func(*snowballstem.Env) bool
+	stops               map[string]bool
+	keepBasicApostrophe bool
 }
 
 var textLanguages = func() map[string]*textLanguage {
@@ -69,7 +70,7 @@ var textLanguages = func() map[string]*textLanguage {
 		{"swedish", "sv", swedish.Stem},
 		{"turkish", "tr", turkish.Stem},
 	} {
-		language := &textLanguage{stem: spec.stem}
+		language := &textLanguage{stem: spec.stem, keepBasicApostrophe: spec.name == "english"}
 		if spec.name != "romanian" {
 			raw, err := stopWordFiles.ReadFile("text_stopwords/" + spec.name + ".stop")
 			if err != nil {
@@ -126,12 +127,14 @@ func lookupTextLanguage(name string) *textLanguage {
 type textMatchOptions struct {
 	caseSensitive      bool
 	diacriticSensitive bool
+	basicTokenizer     bool
 }
 
 // forIndex preserves accents when the index predates version 3 or when
 // legacy document-wide matching is used without index metadata.
 func (options textMatchOptions) forIndex(index *TextIndex) textMatchOptions {
-	if index == nil || index.version < 3 {
+	options.basicTokenizer = index != nil && index.version < 3
+	if index == nil || options.basicTokenizer {
 		options.diacriticSensitive = true
 	}
 	return options
@@ -153,19 +156,40 @@ func (options textMatchOptions) normalizeDiacritics(value string) string {
 	return norm.NFC.String(stripped)
 }
 
+// basicTextSeparator is the ASCII word boundary used by text indexes 1 and 2.
+func basicTextSeparator(r rune, keepApostrophe bool) bool {
+	if r == '\'' {
+		return !keepApostrophe
+	}
+	return strings.ContainsRune(" \t\n\v\f\r~`!@#$%^&*()-=+[]{}|\\;:\"<>,./?", r)
+}
+
 // terms normalizes words using the declared language. It preserves the
 // original spelling for case-sensitive matching.
 func (language *textLanguage) terms(value string, options textMatchOptions) []string {
 	var env *snowballstem.Env
 	var terms []string
 	for _, word := range strings.FieldsFunc(value, func(r rune) bool {
+		if options.basicTokenizer {
+			return basicTextSeparator(r, language.keepBasicApostrophe)
+		}
 		return isTextWordSeparator(r) && !unicode.IsMark(r) && r != '\''
 	}) {
-		word = strings.Trim(word, "'")
-		if word == "" {
-			continue
+		var folded string
+		if options.basicTokenizer {
+			folded = strings.Map(func(r rune) rune {
+				if r >= 'A' && r <= 'Z' {
+					return r + ('a' - 'A')
+				}
+				return r
+			}, word)
+		} else {
+			word = strings.Trim(word, "'")
+			if word == "" {
+				continue
+			}
+			folded = strings.ToLower(word)
 		}
-		folded := strings.ToLower(word)
 		if language.stops[folded] {
 			continue
 		}

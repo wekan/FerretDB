@@ -984,8 +984,9 @@ func containsWord(texts []weightedText, term string, caseSensitive bool) bool {
 		return false
 	}
 
+	comparisonTerm := term
 	if !caseSensitive {
-		term = strings.ToLower(term)
+		comparisonTerm = strings.ToLower(term)
 	}
 
 	for _, entry := range texts {
@@ -1001,7 +1002,7 @@ func containsWord(texts []weightedText, term string, caseSensitive bool) bool {
 		}
 
 		for _, word := range strings.FieldsFunc(text, isTextWordSeparator) {
-			if word == term {
+			if word == comparisonTerm {
 				return true
 			}
 		}

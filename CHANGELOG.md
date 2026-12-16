@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Use the basic tokenizer for version 1 and 2 text indexes, preserving
+  underscores and non-ASCII punctuation within words and folding ASCII case.
+  Apostrophes separate tokens unless the resolved language is English.
+
 - Support explicit array positions such as `sections.0.body` in version 1
   text-index paths.
 
