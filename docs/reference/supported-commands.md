@@ -188,6 +188,9 @@ unless the resolved language is English.
 
 Phrase matching reads an indexed string up to its first embedded NUL. Versions
 2 and 3 also use only that prefix to extract indexed terms and compute scores.
+Version 1 uses the field prefix to check case-sensitive and negated terms.
+Case-insensitive phrase comparisons in versions 1 and 2 also stop at the
+first NUL in the query phrase.
 
 Version 1 text indexes apply the document language override only at the root.
 Language names are case-sensitive. Unrecognized names select language `none`.

@@ -846,6 +846,9 @@ func TestQueryTextEmbeddedNUL(t *testing.T) {
 				{`fresh -"fresh tea"`, false, true},
 				{`fresh -"fresh tea"`, true, true},
 				{"suffix", false, test.version == 1},
+				{"suffix", true, false},
+				{"fresh -suffix", false, true},
+				{"fresh -suffix", true, true},
 			} {
 				filter := bson.D{{"$text", bson.D{{"$search", phrase.search}, {"$caseSensitive", phrase.sensitive}}}}
 				want := []string{}
@@ -853,6 +856,47 @@ func TestQueryTextEmbeddedNUL(t *testing.T) {
 					want = []string{"sample"}
 				}
 				require.Equal(t, want, findTextIDs(t, ctx, collection, filter), "%s case-sensitive=%t", phrase.search, phrase.sensitive)
+			}
+		})
+	}
+}
+
+func TestQueryTextPhraseQueryNUL(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires text index metadata")
+	}
+	for _, test := range []struct {
+		name    string
+		version int32
+	}{
+		{"v1", 1}, {"v2", 2}, {"v3", 3},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ctx, collection := setup.Setup(t)
+			_, err := collection.Indexes().CreateOne(ctx, mongo.IndexModel{
+				Keys:    bson.D{{"body", "text"}},
+				Options: options.Index().SetTextVersion(test.version).SetDefaultLanguage("none"),
+			})
+			require.NoError(t, err)
+			_, err = collection.InsertOne(ctx, bson.D{{"_id", "sample"}, {"body", "coffee milk tea"}})
+			require.NoError(t, err)
+			for _, phrase := range []struct {
+				search    string
+				sensitive bool
+				match     bool
+			}{
+				{"\"coffee\x00 tea\"", false, test.version < 3},
+				{"\"coffee\x00 tea\"", true, false},
+				{"tea -\"coffee\x00 tea\"", false, test.version >= 3},
+				{"tea -\"coffee\x00 tea\"", true, true},
+			} {
+				filter := bson.D{{"$text", bson.D{{"$search", phrase.search}, {"$caseSensitive", phrase.sensitive}}}}
+				want := []string{}
+				if phrase.match {
+					want = []string{"sample"}
+				}
+				require.Equal(t, want, findTextIDs(t, ctx, collection, filter), "%q case-sensitive=%t", phrase.search, phrase.sensitive)
 			}
 		})
 	}

@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Stop case-insensitive version 1 and 2 phrase comparisons at an embedded
+  NUL in the query phrase. For version 1, check case-sensitive and negated
+  terms against the field prefix before its first NUL.
+
 - Stop indexed text phrase checks at the first embedded NUL in a field.
   Versions 2 and 3 also stop extracting score terms there.
 

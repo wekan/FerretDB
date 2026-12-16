@@ -689,7 +689,7 @@ func filterTextOperator(ctx context.Context, doc *types.Document, filterValue an
 
 	// A document containing any negated term/phrase is excluded.
 	for _, w := range negWords {
-		if containsWord(texts, w, options.caseSensitive) {
+		if containsWord(texts, w, options.caseSensitive, true) {
 			return false, nil
 		}
 	}
@@ -715,7 +715,7 @@ func filterTextOperator(ctx context.Context, doc *types.Document, filterValue an
 	}
 
 	for _, w := range posWords {
-		if containsWord(texts, w, options.caseSensitive) {
+		if containsWord(texts, w, options.caseSensitive, options.caseSensitive) {
 			return true, nil
 		}
 	}
@@ -1032,7 +1032,7 @@ func isTextWordSeparator(r rune) bool {
 }
 
 // containsWord reports whether term appears as a whole word in any of the texts.
-func containsWord(texts []weightedText, term string, caseSensitive bool) bool {
+func containsWord(texts []weightedText, term string, caseSensitive, checkPrefix bool) bool {
 	if term == "" {
 		return false
 	}
@@ -1043,6 +1043,12 @@ func containsWord(texts []weightedText, term string, caseSensitive bool) bool {
 	}
 
 	for _, entry := range texts {
+		if checkPrefix && entry.prefixTerms != nil {
+			if entry.prefixTerms[term] {
+				return true
+			}
+			continue
+		}
 		if entry.terms != nil {
 			if entry.terms[term] > 0 {
 				return true
@@ -1071,6 +1077,9 @@ func containsPhrase(texts []weightedText, phrase string, options textMatchOption
 	}
 
 	if !options.caseSensitive {
+		if options.basicTokenizer {
+			phrase, _, _ = strings.Cut(phrase, "\x00")
+		}
 		phrase = options.foldCase(phrase)
 	}
 

@@ -267,8 +267,7 @@ newest push, and the platforms each test image publishes from its registry.
   other backends and verify failure recovery and transaction options against
   MongoDB. Verify native vector index execution inside PostgreSQL transactions.
 - **Text index parity:** add native inverted-index execution. Verify remaining
-  phrase matching edge cases, including NULs in the query, and legacy version 1
-  post-filter term matching after embedded NULs, field traversal, and scoring. Compare accent folding across
+  phrase matching edge cases and legacy version 1 field traversal and scoring. Compare accent folding across
   scripts, stop-word lists, tokenizer behavior, and index-version rules
   against MongoDB. Extend text-index metadata to remaining backends and verify
   indexed-field traversal beyond the verified wildcard weight rules, query
