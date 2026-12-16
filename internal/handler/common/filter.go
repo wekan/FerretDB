@@ -1790,7 +1790,7 @@ func filterFieldMod(fieldValue, exprValue any) (bool, error) {
 		)
 	}
 
-	var field, divisor, remainder int64
+	var divisor, remainder int64
 	switch d := must.NotFail(arr.Get(0)).(type) {
 	case float64:
 		if math.IsNaN(d) || math.IsInf(d, 0) {
@@ -1870,34 +1870,33 @@ func filterFieldMod(fieldValue, exprValue any) (bool, error) {
 		)
 	}
 
-	switch f := fieldValue.(type) {
+	if array, ok := fieldValue.(*types.Array); ok {
+		for i := range array.Len() {
+			if matchesModulo(must.NotFail(array.Get(i)), divisor, remainder) {
+				return true, nil
+			}
+		}
+		return false, nil
+	}
+	return matchesModulo(fieldValue, divisor, remainder), nil
+}
+
+func matchesModulo(value any, divisor, remainder int64) bool {
+	var field int64
+	switch value := value.(type) {
 	case float64:
-		if math.IsNaN(f) || math.IsInf(f, 0) {
-			return false, nil
+		if math.IsNaN(value) || value < math.MinInt64 || value >= 1<<63 {
+			return false
 		}
-		f = math.Trunc(f)
-		field = int64(f)
-
-		if f != float64(field) {
-			return false, nil
-		}
-
+		field = int64(value)
 	case int32:
-		field = int64(f)
-
+		field = int64(value)
 	case int64:
-		field = f
-
+		field = value
 	default:
-		return false, nil
+		return false
 	}
-
-	f := field % divisor
-	if f != remainder {
-		return false, nil
-	}
-
-	return true, nil
+	return field%divisor == remainder
 }
 
 // filterFieldExprExists handles {field: {$exists: value}} filter.
@@ -2272,6 +2271,15 @@ func filterQuantified(docs []*types.Document, filterKey, filterSuffix string, ex
 		sub := must.NotFail(types.NewDocument(k, must.NotFail(expr.Get(k))))
 		if k == "$regex" && expr.Has("$options") {
 			sub.Set("$options", must.NotFail(expr.Get("$options")))
+		}
+
+		if len(docs) == 0 {
+			switch k {
+			case "$size", "$mod", "$bitsAllClear", "$bitsAllSet", "$bitsAnyClear", "$bitsAnySet":
+				// Validate the operand even when no path value can match.
+				_, err := filterFieldExpr(types.MakeDocument(0), filterKey, filterSuffix, sub)
+				return false, err
+			}
 		}
 
 		every := slices.Contains(negationOperators, k)

@@ -160,13 +160,13 @@ func filterDottedBranches(doc *types.Document, path types.Path, branches *types.
 		docs[i] = must.NotFail(types.NewDocument(path.Suffix(), value))
 	}
 	if len(positional) != 0 {
-		// Explicit element predicates can inspect terminal positional arrays.
+		// Element and size predicates can inspect terminal positional arrays.
 		// Other predicates compare those arrays as whole BSON values.
-		elementPredicates := types.MakeDocument(2)
+		arrayPredicates := types.MakeDocument(3)
 		for _, operator := range branches.Keys() {
 			operand := must.NotFail(branches.Get(operator))
-			if operator == "$elemMatch" || operator == "$all" {
-				elementPredicates.Set(operator, operand)
+			if operator == "$elemMatch" || operator == "$all" || operator == "$size" {
+				arrayPredicates.Set(operator, operand)
 				branches.Remove(operator)
 				continue
 			}
@@ -178,12 +178,12 @@ func filterDottedBranches(doc *types.Document, path types.Path, branches *types.
 			}
 			branches.Remove(operator)
 		}
-		if elementPredicates.Len() > 0 {
+		if arrayPredicates.Len() > 0 {
 			allDocs := docs
 			for _, value := range positional {
 				allDocs = append(allDocs, must.NotFail(types.NewDocument(path.Suffix(), value)))
 			}
-			matched, err := filterQuantified(allDocs, path.String(), path.Suffix(), elementPredicates)
+			matched, err := filterQuantified(allDocs, path.String(), path.Suffix(), arrayPredicates)
 			if !matched || err != nil {
 				return false, err
 			}
@@ -240,7 +240,7 @@ func usesDottedTraversal(operator string, operand any) bool {
 	case "$exists":
 		_, ok := operand.(bool)
 		return ok
-	case "$regex", "$elemMatch", "$all":
+	case "$regex", "$elemMatch", "$all", "$size", "$mod", "$bitsAllClear", "$bitsAllSet", "$bitsAnyClear", "$bitsAnySet":
 		return true
 	case "$not":
 		if _, regex := operand.(types.Regex); regex {

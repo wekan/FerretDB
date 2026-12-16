@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Use MongoDB dotted-path traversal for `$size`, `$mod`, and bit-test
+  predicates. Match modulo predicates on immediate elements of ordinary
+  arrays while treating terminal positional arrays as whole values.
+
 - Match dotted `$elemMatch` predicates against both explicit array positions
   and document fields with the same numeric name. This also applies to
   `$all` lists of element predicates and negated element matches.

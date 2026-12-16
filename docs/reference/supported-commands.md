@@ -154,6 +154,11 @@ the array at index zero or an array under a document field named `0`.
 A list of `$elemMatch` conditions inside `$all` evaluates each condition
 independently.
 
+On these paths, `$size` tests the selected array itself. `$mod` and bit
+predicates can match elements in ordinary array fields, including fields
+with numeric names. An array selected by an explicit index is tested as a
+whole value.
+
 ### Projection Operators
 
 The following operators are available in the `find` command `projection` argument.

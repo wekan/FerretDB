@@ -618,3 +618,46 @@ func TestQueryElemMatchDottedPositions(t *testing.T) {
 		})
 	}
 }
+
+func TestQuerySizeModBitsDottedPositions(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertMany(ctx, []any{
+		bson.M{"_id": "slot-array", "a": bson.A{bson.A{9}}},
+		bson.M{"_id": "slot-scalar", "a": bson.A{9}},
+		bson.M{"_id": "document-array", "a": bson.A{"other", bson.M{"0": bson.A{9}}}},
+		bson.M{"_id": "document-scalar", "a": bson.A{"other", bson.M{"0": 9}}},
+		bson.M{"_id": "missing"},
+	})
+	require.NoError(t, err)
+	err = collection.FindOne(ctx, bson.D{{"a.9", bson.D{{"$size", "bad"}}}}).Err()
+	var commandErr mongo.CommandError
+	require.ErrorAs(t, err, &commandErr)
+	require.EqualValues(t, 2, commandErr.Code)
+
+	for _, tc := range []struct {
+		name      string
+		predicate bson.D
+		ids       []string
+	}{
+		{"Size", bson.D{{"$size", 1}}, []string{"slot-array", "document-array"}},
+		{"Mod", bson.D{{"$mod", bson.A{2, 1}}}, []string{"slot-scalar", "document-array", "document-scalar"}},
+		{"Bits", bson.D{{"$bitsAllSet", 1}}, []string{"slot-scalar", "document-array", "document-scalar"}},
+		{"SizeAndMod", bson.D{{"$size", 1}, {"$mod", bson.A{2, 1}}}, []string{"document-array"}},
+		{"NegatedMod", bson.D{{"$not", bson.D{{"$mod", bson.A{2, 1}}}}}, []string{"slot-array", "missing"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cursor, err := collection.Find(ctx, bson.D{{"a.0", tc.predicate}})
+			require.NoError(t, err)
+			var rows []struct {
+				ID string `bson:"_id"`
+			}
+			require.NoError(t, cursor.All(ctx, &rows))
+			var ids []string
+			for _, row := range rows {
+				ids = append(ids, row.ID)
+			}
+			require.ElementsMatch(t, tc.ids, ids)
+		})
+	}
+}
