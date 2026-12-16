@@ -1,0 +1,118 @@
+// Copyright 2021 FerretDB Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package sqlite
+
+import (
+	"slices"
+	"strings"
+
+	"github.com/FerretDB/FerretDB/internal/backends/sqlite/metadata"
+	"github.com/FerretDB/FerretDB/internal/types"
+	"github.com/FerretDB/FerretDB/internal/util/must"
+)
+
+// preferredSparseIndex finds the narrowest visible sparse index that covers
+// every possible match. The physical partial index and candidate query must
+// have the same membership predicate for SQLite to use INDEXED BY.
+func preferredSparseIndex(collection *metadata.Collection, filter *types.Document) (string, string) {
+	if filter.Len() == 0 {
+		return "", ""
+	}
+	var best *metadata.IndexInfo
+	for i := range collection.Settings.Indexes {
+		index := &collection.Settings.Indexes[i]
+		if !index.Sparse || index.Hidden || best != nil && len(index.Key) >= len(best.Key) {
+			continue
+		}
+		if impliesSparseMembership(filter, index.Key) {
+			best = index
+		}
+	}
+	if best == nil {
+		return "", ""
+	}
+	return collection.TableName + "_" + best.Name, metadata.SparsePredicate(*best)
+}
+
+// impliesSparseMembership proves that a filter requires at least one key.
+// Dotted matches can traverse arrays differently from index key extraction,
+// so only prove membership from predicates on whole top-level fields.
+func impliesSparseMembership(filter *types.Document, keys []metadata.IndexKeyPair) bool {
+	for _, field := range filter.Keys() {
+		value := must.NotFail(filter.Get(field))
+		switch field {
+		case "$and", "$or":
+			clauses, ok := value.(*types.Array)
+			if !ok || clauses.Len() == 0 {
+				continue
+			}
+			all := field == "$or"
+			implied := all
+			for i := 0; i < clauses.Len(); i++ {
+				clause, valid := must.NotFail(clauses.Get(i)).(*types.Document)
+				proven := valid && impliesSparseMembership(clause, keys)
+				if proven != all {
+					implied = proven
+					break
+				}
+			}
+			if implied {
+				return true
+			}
+		default:
+			if strings.Contains(field, ".") || strings.HasPrefix(field, "$") {
+				continue
+			}
+			if slices.ContainsFunc(keys, func(key metadata.IndexKeyPair) bool { return key.Field == field }) &&
+				requiresSparseField(value) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func requiresSparseField(value any) bool {
+	predicates, ok := value.(*types.Document)
+	if !ok {
+		return sparseScalar(value)
+	}
+	if exists, _ := predicates.Get("$exists"); exists == true {
+		return true
+	}
+	if eq, err := predicates.Get("$eq"); err == nil && sparseScalar(eq) {
+		return true
+	}
+	candidates, _ := predicates.Get("$in")
+	values, ok := candidates.(*types.Array)
+	if !ok || values.Len() == 0 {
+		return false
+	}
+	for i := 0; i < values.Len(); i++ {
+		if !sparseScalar(must.NotFail(values.Get(i))) {
+			return false
+		}
+	}
+	return true
+}
+
+func sparseScalar(value any) bool {
+	switch value.(type) {
+	case types.NullType, *types.Document, *types.Array, nil:
+		return false
+	default:
+		return true
+	}
+}

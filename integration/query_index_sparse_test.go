@@ -77,6 +77,40 @@ func TestFindSparseIndex(t *testing.T) {
 	require.Equal(t, []int32{2, 4, 5}, find(key, bson.M{}))
 	require.Equal(t, []int32{1, 2, 3, 4, 5, 6}, find(nil, bson.M{"b": nil}))
 
+	for _, tc := range []struct {
+		name   string
+		filter bson.M
+		ids    []int32
+		sparse bool
+	}{
+		{"exists", bson.M{"b": bson.M{"$exists": true}}, []int32{4}, true},
+		{"conjunction", bson.M{"$and": bson.A{bson.M{"b": nil}, bson.M{"b": bson.M{"$exists": true}}}}, []int32{4}, true},
+		{"qualified disjunction", bson.M{"$or": bson.A{bson.M{"b": 1}, bson.M{"b": bson.M{"$in": bson.A{2, 3}}}}}, nil, true},
+		{"disjunction with missing keys", bson.M{"$or": bson.A{bson.M{"b": 1}, bson.M{"b": nil}}}, []int32{1, 2, 3, 4, 5, 6}, false},
+		{"membership with null", bson.M{"b": bson.M{"$in": bson.A{nil, 2}}}, []int32{1, 2, 3, 4, 5, 6}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.ids, find(nil, tc.filter))
+			if !setup.IsSQLite(t) {
+				return
+			}
+			command := bson.D{{Key: "find", Value: coll.Name()}, {Key: "filter", Value: tc.filter}}
+			var explain struct {
+				Stats struct {
+					Indexes []string `bson:"indexesUsed"`
+				} `bson:"executionStats"`
+			}
+			require.NoError(t, coll.Database().RunCommand(ctx, bson.D{
+				{Key: "explain", Value: command}, {Key: "verbosity", Value: "executionStats"},
+			}).Decode(&explain))
+			if tc.sparse {
+				require.Contains(t, explain.Stats.Indexes, "sparse_ax_b")
+			} else {
+				require.NotContains(t, explain.Stats.Indexes, "sparse_ax_b")
+			}
+		})
+	}
+
 	count := func(query bson.M, hint any, skip, limit int64, want int64) {
 		t.Helper()
 		command := bson.D{{Key: "count", Value: coll.Name()}, {Key: "query", Value: query}}

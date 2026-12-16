@@ -113,6 +113,9 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 	if index == "" && distinctPushdown {
 		index = preferredDistinctIndex(meta.TableName, meta.Settings.Indexes, params.DistinctField, params.DecodeFields)
 	}
+	if index == "" {
+		index, sparse = preferredSparseIndex(meta, params.Filter)
+	}
 	indexClause := ""
 	if index != "" {
 		indexClause = indexHint(index)
@@ -578,11 +581,16 @@ func (c *collection) Explain(ctx context.Context, params *backends.ExplainParams
 	if index == "" && !meta.TimeSeries() {
 		mkCond, mkArgs, mkIndex, mkOK = multikeyCandidates(meta, params.Filter)
 	}
+	if index == "" {
+		index = mkIndex
+	}
+	if index == "" {
+		index = preferredCompoundIndex(meta.TableName, meta.Settings.Indexes, params.Filter)
+	}
+	if index == "" {
+		index, sparse = preferredSparseIndex(meta, params.Filter)
+	}
 	if index != "" {
-		selectClause += indexHint(index)
-	} else if mkOK {
-		selectClause += indexHint(mkIndex)
-	} else if index := preferredCompoundIndex(meta.TableName, meta.Settings.Indexes, params.Filter); index != "" {
 		selectClause += indexHint(index)
 	}
 

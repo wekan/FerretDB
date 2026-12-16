@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Automatically use eligible SQLite sparse indexes when top-level equality,
+  membership, or existence predicates guarantee a sparse index entry for each
+  match. Handle conjunctions and disjunctions without dropping missing-field matches.
+
 - Support unique sparse B-tree indexes on SQLite. Enforce BSON key uniqueness
   across documents during index creation, inserts, and updates, including
   compound and multikey indexes.
