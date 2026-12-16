@@ -99,8 +99,13 @@ func (r *Router) Close() {
 func (r *Router) Route(ctx context.Context, header *wire.MsgHeader, body wire.MsgBody) (*wire.MsgHeader, wire.MsgBody, error) {
 	msg, _ := body.(*wire.OpMsg)
 	noReply := msg != nil && msg.Flags.FlagSet(wire.OpMsgMoreToCome)
+	var createdIndexes []string
 	if r.documentDBVersion != 0 && msg != nil && !noReply {
-		translated, err := rewriteDocumentDBVector(msg, r.documentDBVersion)
+		translated, names, err := rewriteDocumentDBSearchIndexes(msg, r.documentDBVersion)
+		if err == nil && translated == msg {
+			translated, err = rewriteDocumentDBVector(msg, r.documentDBVersion)
+		}
+		createdIndexes = names
 		if err != nil {
 			response := wire.MustOpMsg("ok", float64(0), "code", int32(2), "codeName", "BadValue", "errmsg", err.Error())
 			return &wire.MsgHeader{OpCode: wire.OpCodeMsg, ResponseTo: header.RequestID,
@@ -128,7 +133,11 @@ func (r *Router) Route(ctx context.Context, header *wire.MsgHeader, body wire.Ms
 		return nil, nil, nil
 	}
 
-	return r.ReadResponse()
+	replyHeader, reply, err := r.ReadResponse()
+	if err != nil {
+		return nil, nil, err
+	}
+	return documentDBSearchIndexReply(replyHeader, reply, createdIndexes)
 }
 
 // ReadResponse reads the next frame from the upstream, including exhaust replies.

@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Translate supported MongoDB `createSearchIndexes` vector definitions to
+  Amazon DocumentDB HNSW `createIndexes` requests and return the index names.
+
 - Convert BSON subtype 9 vectors in Amazon DocumentDB's classic
   `$search.vectorSearch` in either proxy mode while preserving the query options.
 

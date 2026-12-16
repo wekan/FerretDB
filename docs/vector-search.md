@@ -463,5 +463,15 @@ Both proxy modes also apply their conversion when a client wraps the
 aggregation in an `explain` command. FerretDB forwards the requested
 verbosity and returns the upstream plan.
 
-Search indexes on AWS are managed with the DocumentDB `createIndexes` command
-and its `vectorOptions` field. [AWS vector search documentation](https://docs.aws.amazon.com/documentdb/latest/devguide/vector-search.html)
+The proxy translates MongoDB `createSearchIndexes` definitions of type
+`vectorSearch` to DocumentDB `createIndexes` with `vectorOptions`. Each
+definition needs one vector field with 1 to 2,000 dimensions. The
+translation defaults to HNSW. Explicit flat indexing, quantization,
+and filter fields are rejected. The DocumentDB 5.0 proxy accepts
+cosine for this translation. The 8.0 proxy also accepts Euclidean
+distance and dot product.
+
+A successful command returns `indexesCreated` with the created index
+names. Use the AWS index commands to inspect or remove these indexes.
+The proxy does not issue Atlas search index IDs.
+ [AWS vector search documentation](https://docs.aws.amazon.com/documentdb/latest/devguide/vector-search.html)

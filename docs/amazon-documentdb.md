@@ -65,7 +65,7 @@ use polling reactivity as shown in the Compose configuration.
 | Feature | Behavior |
 | --- | --- |
 | Reads, writes, indexes, aggregation and transactions | The proxy forwards the MongoDB commands. The [AWS API matrix](https://docs.aws.amazon.com/documentdb/latest/devguide/mongo-apis.html) and [transaction limits](https://docs.aws.amazon.com/documentdb/latest/devguide/transactions.html) describe what the upstream supports. |
-| Vector search | DocumentDB 8.0 handles `$vectorSearch`. Create a named HNSW vector index with AWS `createIndexes` and `vectorOptions`. See [vector queries and tenant isolation](vector-search.md). |
+| Vector search | DocumentDB 8.0 handles `$vectorSearch`. Create a named HNSW index with AWS `createIndexes` or send a supported MongoDB `createSearchIndexes` request through the proxy. See [vector queries and tenant isolation](vector-search.md). |
 | Change streams | DocumentDB 8.0 supports change streams after you [enable them for the relevant collections](https://docs.aws.amazon.com/documentdb/latest/devguide/change_streams.html). The proxy forwards cursor operations. Meteor subscription recovery after a disconnect remains unverified. Meteor reopens from a token with `startAfter`, which is absent from the [AWS stage reference](https://docs.aws.amazon.com/documentdb/latest/devguide/changeStream.html). |
 | Oplog tailing | Amazon DocumentDB does not expose MongoDB's oplog. Leave `MONGO_OPLOG_URL` empty. |
 | Retryable writes | The example uses `retryWrites=false` across the 8.0 series. AWS supports [retryable writes](https://docs.aws.amazon.com/documentdb/latest/devguide/retryable-writes.html) starting with 8.0.2, subject to its operation and driver requirements. |

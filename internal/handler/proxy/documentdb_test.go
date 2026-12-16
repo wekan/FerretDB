@@ -21,6 +21,8 @@ import (
 	"encoding/binary"
 	"encoding/pem"
 	"math"
+	"net"
+
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -370,4 +372,88 @@ func TestDocumentDBClassicSearchBinaryVector(t *testing.T) {
 		_, err = rewriteDocumentDBVector(build(stage(bad), true), version)
 		require.ErrorContains(t, err, "vector must be a BSON vector")
 	}
+}
+
+func TestDocumentDBCreateVectorIndex(t *testing.T) {
+	t.Parallel()
+	d := func(pairs ...any) *types.Document { return must.NotFail(types.NewDocument(pairs...)) }
+	field := d("type", "vector", "path", "items.embedding", "numDimensions", int32(3), "similarity", "cosine")
+	spec := d("type", "vectorSearch", "name", "embedding", "definition", d("fields", must.NotFail(types.NewArray(field))))
+	request := d("createSearchIndexes", "items", "indexes", must.NotFail(types.NewArray(spec)), "comment", "keep", "$db", "test")
+	msg := must.NotFail(wire.NewOpMsg(must.NotFail(bson.FromDocument(request))))
+
+	for _, version := range []DocumentDBVersion{DocumentDB5, DocumentDB8} {
+		client, server := net.Pipe()
+		t.Cleanup(func() {
+			client.Close()
+			server.Close()
+		})
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		require.NoError(t, server.SetDeadline(time.Now().Add(5*time.Second)))
+		router := Router{documentDBVersion: version, conn: client, bufr: bufio.NewReader(client), bufw: bufio.NewWriter(client)}
+		type upstreamResult struct {
+			body wire.MsgBody
+			err  error
+		}
+		upstream := make(chan upstreamResult, 1)
+		go func() {
+			header, body, err := wire.ReadMessage(bufio.NewReader(server))
+			if err == nil {
+				reply := wire.MustOpMsg("ok", float64(1), "numIndexesAfter", int32(2))
+				w := bufio.NewWriter(server)
+				err = wire.WriteMessage(w, &wire.MsgHeader{
+					MessageLength: int32(wire.MsgHeaderLen + reply.Size()),
+					OpCode:        wire.OpCodeMsg, ResponseTo: header.RequestID,
+				}, reply)
+				if err == nil {
+					err = w.Flush()
+				}
+			}
+			upstream <- upstreamResult{body: body, err: err}
+		}()
+		header, response, err := router.Route(ctx, &wire.MsgHeader{
+			MessageLength: int32(wire.MsgHeaderLen + msg.Size()), OpCode: wire.OpCodeMsg, RequestID: 8,
+		}, msg)
+		require.NoError(t, err)
+		got := <-upstream
+		require.NoError(t, got.err)
+		forwarded := must.NotFail(bson.ToDocument(must.NotFail(got.body.(*wire.OpMsg).Section0())))
+		require.Equal(t, "createIndexes", forwarded.Command())
+		require.Equal(t, "items", must.NotFail(forwarded.Get("createIndexes")))
+		require.Equal(t, "keep", must.NotFail(forwarded.Get("comment")))
+		index := must.NotFail(must.NotFail(forwarded.Get("indexes")).(*types.Array).Get(0))
+		require.Equal(t, d("name", "embedding", "key", d("items.embedding", "vector"),
+			"vectorOptions", d("type", "hnsw", "dimensions", int32(3), "similarity", "cosine")), index)
+		require.Equal(t, int32(8), header.ResponseTo)
+		require.Equal(t, int32(wire.MsgHeaderLen+response.Size()), header.MessageLength)
+		reply := must.NotFail(bson.ToDocument(must.NotFail(response.(*wire.OpMsg).Section0())))
+		created := must.NotFail(must.NotFail(reply.Get("indexesCreated")).(*types.Array).Get(0))
+		require.Equal(t, d("name", "embedding"), created)
+		require.EqualValues(t, 2, must.NotFail(reply.Get("numIndexesAfter")))
+	}
+
+	// Invalid options are rejected before the command can reach the upstream.
+	for _, tc := range []struct {
+		key, message string
+		value        any
+	}{
+		{"quantization", "quantization", "scalar"},
+		{"indexingMethod", "HNSW", "flat"},
+		{"numDimensions", "2000", int32(2001)},
+		{"similarity", "cosine", "euclidean"},
+	} {
+		testField := field.DeepCopy()
+		testField.Set(tc.key, tc.value)
+		testSpec := spec.DeepCopy()
+		testSpec.Set("definition", d("fields", must.NotFail(types.NewArray(testField))))
+		_, _, err := documentDBVectorIndex(testSpec, DocumentDB5)
+		require.ErrorContains(t, err, tc.message)
+	}
+	failed := wire.MustOpMsg("ok", float64(0), "code", int32(85), "errmsg", "conflict")
+	header := &wire.MsgHeader{OpCode: wire.OpCodeMsg}
+	gotHeader, gotReply, err := documentDBSearchIndexReply(header, failed, []string{"embedding"})
+	require.NoError(t, err)
+	require.Same(t, header, gotHeader)
+	require.Same(t, failed, gotReply)
 }
