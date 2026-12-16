@@ -57,7 +57,7 @@ func (o *binarySize) Process(doc *types.Document) (any, error) {
 		return int32(len(v.B)), nil
 	default:
 		return nil, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrTypeMismatch,
+			51276,
 			fmt.Sprintf("$binarySize requires a string or binData argument, found: %s", handlerparams.AliasFromType(v)),
 			"$binarySize",
 		)

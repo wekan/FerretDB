@@ -546,3 +546,53 @@ func TestBSONLegacyStringConversion(t *testing.T) {
 		})
 	}
 }
+
+func TestBSONSymbolConversion(t *testing.T) {
+	t.Parallel()
+	ctx, coll := setup.Setup(t)
+	symbol := primitive.Symbol("AbC")
+	scaled, err := primitive.ParseDecimal128("1.2300")
+	require.NoError(t, err)
+	_, err = coll.InsertOne(ctx, bson.D{{"s", symbol}})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name string
+		expr bson.D
+		want any
+		code int32
+	}{
+		{"Upper", bson.D{{"$toUpper", "$s"}}, "ABC", 0},
+		{"Lower", bson.D{{"$toLower", symbol}}, "abc", 0},
+		{"Compare", bson.D{{"$strcasecmp", bson.A{"$s", "ABC"}}}, int32(0), 0},
+		{"Substring", bson.D{{"$substrCP", bson.A{"$s", 1, 2}}}, "bC", 0},
+		{"Bytes", bson.D{{"$substrBytes", bson.A{symbol, 0, 2}}}, "Ab", 0},
+		{"String", bson.D{{"$toString", "$s"}}, nil, 241},
+		{"Boolean", bson.D{{"$toBool", "$s"}}, true, 0},
+		{"EmptyBoolean", bson.D{{"$toBool", primitive.Symbol("")}}, true, 0},
+		{"Fallback", bson.D{{"$convert", bson.D{{"input", "$s"}, {"to", "string"}, {"onError", "fallback"}}}}, "fallback", 0},
+		{"Concat", bson.D{{"$concat", bson.A{"$s", "!"}}}, nil, 16702},
+		{"Length", bson.D{{"$strLenCP", "$s"}}, nil, 34471},
+		{"BinarySize", bson.D{{"$binarySize", "$s"}}, nil, 51276},
+		{"NullBeforeSymbol", bson.D{{"$concat", bson.A{"$missing", "$s"}}}, nil, 0},
+		{"SymbolBeforeNull", bson.D{{"$concat", bson.A{"$s", nil}}}, nil, 16702},
+		{"ConstantNullFirst", bson.D{{"$concat", bson.A{nil, symbol}}}, nil, 0},
+		{"ScaledDecimal", bson.D{{"$substrCP", bson.A{scaled, 0, 10}}}, "1.2300", 0},
+		{"Decimal", bson.D{{"$toUpper", primitive.NewDecimal128(0x3040000000000000, 123)}}, "123", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cursor, err := coll.Aggregate(ctx, mongo.Pipeline{bson.D{{"$project", bson.D{{"_id", 0}, {"v", tc.expr}}}}})
+			var rows []bson.D
+			if err == nil {
+				err = cursor.All(ctx, &rows)
+			}
+			if tc.code != 0 {
+				var ce mongo.CommandError
+				require.ErrorAs(t, err, &ce)
+				require.Equal(t, tc.code, ce.Code, ce.Message)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, []bson.D{{{"v", tc.want}}}, rows)
+		})
+	}
+}

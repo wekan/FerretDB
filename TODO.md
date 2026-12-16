@@ -11,8 +11,8 @@ newest push, and the platforms each test image publishes from its registry.
 
 - **BSON compatibility:** verify legacy BSON storage on remote shared SQL engines.
   SQLite, PostgreSQL, MySQL, MariaDB, Turso, and DuckDB are covered.
-  Verify Symbol indexing and conversion edge cases across
-  backends. Preserve embedded NUL characters in PostgreSQL BSON strings and
+  Verify Symbol indexing and conversions beyond the covered Boolean,
+  string, case, substring, comparison, length and concatenation cases. Preserve embedded NUL characters in PostgreSQL BSON strings and
   composite values stored in JSONB. Verify legacy BSON undefined
   behavior beyond the covered string, regex, timestamp, BSON size, object merge,
   `$binarySize`, `$objectToArray`, `$allElementsTrue`, `$anyElementTrue`,

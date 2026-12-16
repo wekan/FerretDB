@@ -143,6 +143,19 @@ value. A computed field assigned that result is omitted. `$ifNull` skips
 missing and null inputs, and its final replacement expression can return
 a missing value of its own.
 
+## Legacy Symbols in string expressions
+
+`$toUpper`, `$toLower`, `$strcasecmp`, `$substrBytes` and `$substrCP`
+accept BSON Symbols and Decimal128 values. For example, if `label` holds
+the Symbol `AbC`, `{ $toLower: "$label" }` returns the string `"abc"`.
+Substring expressions preserve the trailing zeros in Decimal128 text
+such as `1.2300`.
+
+`$toString` on a Symbol raises conversion error 241. Use `$convert`
+with `onError` to supply a fallback. A Symbol converts to Boolean true,
+even when empty. Operators that require strings, including `$concat`
+and `$strLenCP`, reject Symbols.
+
 ## Conditional branches with `$switch`
 
 Use a nonempty `branches` array. Each branch requires exactly `case` and

@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Support BSON Symbols and Decimal128 values in case conversion,
+  case-insensitive comparison and substring expressions. Stop `$concat`
+  at the first null, missing or undefined operand. Match MongoDB type
+  errors 16702 for `$concat` and 51276 for `$binarySize`.
+
 - Return null for BSON undefined inputs to `$binarySize` and `$objectToArray`.
   Preserve undefined values inside objects. Match MongoDB errors for
   non-object inputs to `$objectToArray` and non-array inputs to

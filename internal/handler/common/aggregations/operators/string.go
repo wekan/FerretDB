@@ -69,8 +69,6 @@ func newConcat(args ...any) (Operator, error) {
 func (o *concat) Process(doc *types.Document) (any, error) {
 	var sb strings.Builder
 
-	hasNull := false
-
 	for _, arg := range o.args {
 		v, err := evaluateExpression(arg, doc)
 		if err != nil {
@@ -81,20 +79,16 @@ func (o *concat) Process(doc *types.Document) (any, error) {
 
 		switch {
 		case isNull:
-			hasNull = true
+			return types.Null, nil
 		case isString:
 			sb.WriteString(s)
 		default:
 			return nil, handlererrors.NewCommandErrorMsgWithArgument(
-				handlererrors.ErrTypeMismatch,
+				16702,
 				fmt.Sprintf("$concat only supports strings, not %s", handlerparams.AliasFromType(v)),
 				"$concat",
 			)
 		}
-	}
-
-	if hasNull {
-		return types.Null, nil
 	}
 
 	return sb.String(), nil
@@ -172,6 +166,10 @@ func coerceExpressionString(value any) (string, error) {
 		return "", nil
 	case string:
 		return value, nil
+	case types.Symbol:
+		return string(value), nil
+	case types.Decimal128:
+		return value.String(), nil
 	case int32:
 		return strconv.FormatInt(int64(value), 10), nil
 	case int64:
