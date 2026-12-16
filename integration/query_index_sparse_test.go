@@ -315,6 +315,7 @@ func TestFindSparseIndexDottedPositions(t *testing.T) {
 		bson.M{"_id": 2, "a": bson.M{"1": 2}},
 		bson.M{"_id": 3, "a": bson.A{1}},
 		bson.M{"_id": 4},
+		bson.M{"_id": 5, "a": bson.A{bson.M{"01": nil}}},
 	})
 	require.NoError(t, err)
 	for _, field := range []string{"a.1", "a.01"} {
@@ -344,8 +345,13 @@ func TestFindSparseIndexDottedPositions(t *testing.T) {
 		}
 	}
 	check("a.1", 2, true)
+	check("a.01", 1, true)
 	if setup.IsSQLite(t) {
-		check("a.01", 1, false)
+		// A non-null equality still uses legacy numeric aliases. It
+		// can match a row that has no literal a.01 index entry.
+		n, err := coll.CountDocuments(ctx, bson.M{"a.01": 2})
+		require.NoError(t, err)
+		require.EqualValues(t, 1, n)
 	}
 }
 
@@ -433,6 +439,13 @@ func TestFindPositionalDottedNull(t *testing.T) {
 		value       any
 		ids         []int32
 	}{
+		{"exists position", "a.0", bson.M{"$exists": true}, []int32{3, 4, 5, 6, 7, 8, 9}},
+		{"missing position", "a.0", bson.M{"$exists": false}, []int32{1, 2}},
+		{"exists child", "a.0.x", bson.M{"$exists": true}, []int32{6, 8, 9}},
+		{"missing child", "a.0.x", bson.M{"$exists": false}, []int32{1, 2, 3, 4, 5, 7}},
+		{"not exists", "a.0.x", bson.M{"$not": bson.M{"$exists": true}}, []int32{1, 2, 3, 4, 5, 7}},
+		{"exists numeric literal", "a.00", bson.M{"$exists": true}, nil},
+		{"missing and null", "a.0.x", bson.M{"$exists": false, "$eq": nil}, []int32{1, 7}},
 		{"position", "a.0", nil, []int32{1, 4, 6, 7}},
 		{"position negated", "a.0", bson.M{"$not": bson.M{"$eq": nil}}, []int32{2, 3, 5, 8, 9}},
 		{"position in", "a.0", bson.M{"$in": bson.A{nil, bson.A{nil}}}, []int32{1, 4, 5, 6, 7}},

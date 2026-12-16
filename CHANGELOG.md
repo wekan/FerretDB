@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Evaluate dotted `$exists` across array branches and explicit positions.
+  Treat noncanonical numeric components as literal field names.
+
 - Match dotted null predicates through explicit and nested array positions.
   Compare arrays selected by a terminal position as whole values for null-inclusive membership.
 

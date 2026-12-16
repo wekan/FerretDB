@@ -219,7 +219,7 @@ func filterDocumentPair(ctx context.Context, doc *types.Document, filterKey stri
 
 		filterSuffix = path.Suffix()
 
-		if matched, handled, err := filterDottedNullComparison(ctx, doc, path, filterValue); handled {
+		if matched, handled, err := filterDottedPredicates(ctx, doc, path, filterValue); handled {
 			return matched, err
 		}
 

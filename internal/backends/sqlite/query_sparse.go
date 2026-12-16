@@ -77,7 +77,7 @@ func impliesSparseMembership(filter *types.Document, keys []metadata.IndexKeyPai
 				continue
 			}
 			if slices.ContainsFunc(keys, func(key metadata.IndexKeyPair) bool { return key.Field == field }) &&
-				requiresSparseField(value, strings.Contains(field, ".")) && sparsePathCompatible(field) {
+				requiresSparseField(value, strings.Contains(field, ".")) && sparsePathCompatible(field, value) {
 				return true
 			}
 		}
@@ -85,10 +85,12 @@ func impliesSparseMembership(filter *types.Document, keys []metadata.IndexKeyPai
 	return false
 }
 
-// sparsePathCompatible excludes aliases such as "01". Query traversal uses
-// strconv.Atoi for array positions, whereas B-tree traversal requires their
-// canonical decimal spelling. An alias can match a row with no index entry.
-func sparsePathCompatible(field string) bool {
+// sparsePathCompatible excludes aliases such as "01" for predicates that
+// still use legacy array traversal. Boolean existence uses canonical slots
+// and treats these components as literal field names, as the B-tree does.
+func sparsePathCompatible(field string, predicate any) bool {
+	expr, _ := predicate.(*types.Document)
+	exists, _ := expr.Get("$exists")
 	parts := strings.Split(field, ".")
 	for i, part := range parts {
 		if part == "" {
@@ -97,7 +99,7 @@ func sparsePathCompatible(field string) bool {
 		if i == 0 {
 			continue
 		}
-		if position, err := strconv.Atoi(part); err == nil && (position < 0 || strconv.Itoa(position) != part) {
+		if position, err := strconv.Atoi(part); exists != true && err == nil && (position < 0 || strconv.Itoa(position) != part) {
 			return false
 		}
 	}

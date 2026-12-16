@@ -23,33 +23,33 @@ import (
 	"github.com/FerretDB/FerretDB/internal/util/must"
 )
 
-// filterDottedNullComparison retains missing document branches for null
-// comparisons. An exhausted intermediate array contributes no branch.
-func filterDottedNullComparison(ctx context.Context, doc *types.Document, path types.Path, value any) (bool, bool, error) {
-	var nulls, residual *types.Document
+// filterDottedPredicates evaluates predicates that distinguish missing branches
+// from explicit null or require BSON array-position traversal.
+func filterDottedPredicates(ctx context.Context, doc *types.Document, path types.Path, value any) (bool, bool, error) {
+	var branches, residual *types.Document
 
 	switch value := value.(type) {
 	case types.NullType:
-		nulls = must.NotFail(types.NewDocument("$eq", value))
+		branches = must.NotFail(types.NewDocument("$eq", value))
 	case *types.Document:
 		if !operators.IsOperator(value) {
 			return false, false, nil
 		}
 		for _, operator := range value.Keys() {
 			operand := must.NotFail(value.Get(operator))
-			if comparesDottedNull(operator, operand) {
-				if nulls == nil {
-					nulls = types.MakeDocument(1)
+			if usesDottedTraversal(operator, operand) {
+				if branches == nil {
+					branches = types.MakeDocument(1)
 				}
-				nulls.Set(operator, operand)
+				branches.Set(operator, operand)
 			}
 		}
-		if nulls == nil {
+		if branches == nil {
 			return false, false, nil
 		}
-		if nulls.Len() != value.Len() {
+		if branches.Len() != value.Len() {
 			residual = value.DeepCopy()
-			for _, operator := range nulls.Keys() {
+			for _, operator := range branches.Keys() {
 				residual.Remove(operator)
 			}
 		}
@@ -59,16 +59,16 @@ func filterDottedNullComparison(ctx context.Context, doc *types.Document, path t
 
 	// A negated expression applies to the whole path. For example, two
 	// operators in $not can be satisfied by two different array branches.
-	if negated, err := nulls.Get("$not"); err == nil {
+	if negated, err := branches.Get("$not"); err == nil {
 		matched, err := filterDocumentPair(ctx, doc, path.String(), negated)
 		if matched || err != nil {
 			return false, true, err
 		}
-		nulls.Remove("$not")
+		branches.Remove("$not")
 	}
 
-	if nulls.Len() != 0 {
-		matched, err := filterDottedNullBranches(doc, path, nulls)
+	if branches.Len() != 0 {
+		matched, err := filterDottedBranches(doc, path, branches)
 		if err != nil || !matched {
 			return matched, true, err
 		}
@@ -80,7 +80,22 @@ func filterDottedNullComparison(ctx context.Context, doc *types.Document, path t
 	return matched, true, err
 }
 
-func filterDottedNullBranches(doc *types.Document, path types.Path, nulls *types.Document) (bool, error) {
+func filterDottedBranches(doc *types.Document, path types.Path, branches *types.Document) (bool, error) {
+	if operand, _ := branches.Get("$exists"); operand != nil {
+		values, err := commonpath.FindValues(doc, path, &commonpath.FindValuesOpts{
+			FindArrayIndex:     true,
+			ArrayIndexMode:     commonpath.ArrayIndexAndDocuments,
+			FindArrayDocuments: true,
+		})
+		if err != nil || (len(values) != 0) != operand.(bool) {
+			return false, err
+		}
+		branches.Remove("$exists")
+		if branches.Len() == 0 {
+			return true, nil
+		}
+	}
+
 	values, positional, err := commonpath.FindValuesWithPositionalArrays(doc, path, &commonpath.FindValuesOpts{
 		FindArrayIndex:       true,
 		ArrayIndexMode:       commonpath.ArrayIndexAndDocuments,
@@ -99,7 +114,7 @@ func filterDottedNullBranches(doc *types.Document, path types.Path, nulls *types
 		// Of the null-sensitive predicates only $in and $nin can compare
 		// it to a whole array candidate.
 		for _, operator := range []string{"$in", "$nin"} {
-			value, _ := nulls.Get(operator)
+			value, _ := branches.Get(operator)
 			candidates, ok := value.(*types.Array)
 			if !ok || !containsPositionalArray(candidates, positional) {
 				continue
@@ -107,10 +122,10 @@ func filterDottedNullBranches(doc *types.Document, path types.Path, nulls *types
 			if operator == "$nin" {
 				return false, nil
 			}
-			nulls.Remove(operator)
+			branches.Remove(operator)
 		}
 	}
-	return filterQuantified(docs, path.String(), path.Suffix(), nulls)
+	return filterQuantified(docs, path.String(), path.Suffix(), branches)
 }
 
 func containsPositionalArray(candidates *types.Array, positional []any) bool {
@@ -128,15 +143,18 @@ func containsPositionalArray(candidates *types.Array, positional []any) bool {
 	return false
 }
 
-func comparesDottedNull(operator string, operand any) bool {
+func usesDottedTraversal(operator string, operand any) bool {
 	switch operator {
+	case "$exists":
+		_, ok := operand.(bool)
+		return ok
 	case "$not":
 		expr, ok := operand.(*types.Document)
 		if !ok || !operators.IsOperator(expr) {
 			return false
 		}
 		for _, nested := range expr.Keys() {
-			if comparesDottedNull(nested, must.NotFail(expr.Get(nested))) {
+			if usesDottedTraversal(nested, must.NotFail(expr.Get(nested))) {
 				return true
 			}
 		}
