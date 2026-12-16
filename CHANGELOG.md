@@ -2,7 +2,7 @@
 
 <!-- markdownlint-disable MD024 MD034 -->
 
-## Upcoming FerretDB release
+## [v1.130.0](https://github.com/wekan/FerretDB/releases/tag/v1.130.0) (2026-12-16)
 
 - Validate version 2 and 3 text-index language override values when creating
   an index and when inserting or updating documents. Check nested objects

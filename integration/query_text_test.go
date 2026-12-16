@@ -1575,3 +1575,43 @@ func TestQueryTextNestedDocumentLanguageValidation(t *testing.T) {
 	require.Len(t, writeErr.WriteErrors, 1)
 	require.EqualValues(t, 17262, writeErr.WriteErrors[0].Code)
 }
+
+func TestQueryTextPartialIndexEligibility(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires text and partial index metadata")
+	}
+	ctx, collection := setup.Setup(t)
+	_, err := collection.Indexes().CreateOne(ctx, mongo.IndexModel{
+		Keys: bson.D{{"body", "text"}},
+		Options: options.Index().SetPartialFilterExpression(bson.D{{"priority", bson.D{{"$gte", 2}}}}),
+	})
+	require.NoError(t, err)
+	_, err = collection.InsertMany(ctx, []any{
+		bson.D{{"_id", "included"}, {"body", "coffee"}, {"priority", 3}},
+		bson.D{{"_id", "excluded"}, {"body", "coffee"}, {"priority", 1}},
+	})
+	require.NoError(t, err)
+	text := bson.E{Key: "$text", Value: bson.D{{"$search", "coffee"}}}
+	require.Equal(t, []string{"included"}, findTextIDs(t, ctx, collection, bson.D{text, {"priority", 3}}))
+	require.Equal(t, []string{"included"}, findTextIDs(t, ctx, collection, bson.D{text, {"priority", bson.D{{"$gt", 2}}}}))
+
+	for _, filter := range []bson.D{
+		{text},
+		{text, {"priority", bson.D{{"$gte", 1}}}},
+	} {
+		for _, command := range []bson.D{
+			{{"find", collection.Name()}, {"filter", filter}},
+			{{"count", collection.Name()}, {"query", filter}},
+			{{"aggregate", collection.Name()}, {"pipeline", mongo.Pipeline{bson.D{{"$match", filter}}}}, {"cursor", bson.D{}}},
+		} {
+			var commandErr mongo.CommandError
+			err := collection.Database().RunCommand(ctx, command).Err()
+			require.ErrorAs(t, err, &commandErr)
+			require.EqualValues(t, 291, commandErr.Code, "%v", err)
+			err = collection.Database().RunCommand(ctx, bson.D{{"explain", command}, {"verbosity", "queryPlanner"}}).Err()
+			require.ErrorAs(t, err, &commandErr)
+			require.EqualValues(t, 291, commandErr.Code, "%v", err)
+		}
+	}
+}
