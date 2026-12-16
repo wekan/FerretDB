@@ -2913,6 +2913,11 @@ func TestAggregateChangeStreamEquivalentReplacementID(t *testing.T) {
 	require.NoError(t, err)
 	defer stream.Close(ctx)
 
+	_, err = items.InsertOne(ctx, bson.D{{"_id", "marker"}})
+	require.NoError(t, err)
+	require.True(t, stream.Next(ctx), "%v", stream.Err())
+	marker := append(bson.Raw(nil), stream.ResumeToken()...)
+
 	result, err := items.ReplaceOne(ctx, bson.D{{"_id", int32(7)}}, bson.D{{"_id", int64(7)}, {"v", "after"}})
 	require.NoError(t, err)
 	require.EqualValues(t, 1, result.ModifiedCount)
@@ -2932,4 +2937,29 @@ func TestAggregateChangeStreamEquivalentReplacementID(t *testing.T) {
 	require.Equal(t, "update", resumed.Current.Lookup("operationType").StringValue())
 	require.Equal(t, bson.TypeInt64, resumed.Current.Lookup("documentKey", "_id").Type)
 	require.Equal(t, "resumed", resumed.Current.Lookup("updateDescription", "updatedFields", "v").StringValue())
+
+	if !setup.IsMongoDB(t) {
+		aggregate := bson.D{
+			{"aggregate", items.Name()},
+			{"cursor", bson.D{}},
+			{"pipeline", mongo.Pipeline{
+				{{"$changeStream", bson.D{{"resumeAfter", marker}}}},
+				{{"$match", bson.D{{"documentKey._id", bson.D{{"$type", "int"}}}}}},
+			}},
+		}
+		var result struct {
+			Stages         []bson.M `bson:"stages"`
+			ExecutionStats struct {
+				Returned int `bson:"nReturned"`
+				Examined int `bson:"nJournalRecordsExamined"`
+			} `bson:"executionStats"`
+		}
+		require.NoError(t, items.Database().RunCommand(ctx,
+			bson.D{{"explain", aggregate}, {"verbosity", "executionStats"}}).Decode(&result))
+		require.Equal(t, 2, result.ExecutionStats.Examined)
+		require.Equal(t, 1, result.ExecutionStats.Returned)
+		require.Len(t, result.Stages, 2)
+		require.EqualValues(t, 2, result.Stages[0]["nReturned"])
+		require.EqualValues(t, 1, result.Stages[1]["nReturned"])
+	}
 }

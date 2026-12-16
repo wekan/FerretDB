@@ -710,7 +710,9 @@ Predicates that need an image still require it.
 When a replacement changes the BSON type of a numerically equal `_id`,
 the event's `documentKey._id` holds the original identifier. The
 `fullDocument._id` holds the replacement value. SQLite and native PostgreSQL
-16 cover this behavior, including resumption into a later update.
+16 cover this behavior, including resumption into a later update. When
+`explain("executionStats")` replays the journal, a type predicate on
+`documentKey._id` also sees the original type for the replacement event.
 
 Use `collMod` to change the setting for future writes. Replayed events use
 the setting captured when the write committed. With `showExpandedEvents: true`,

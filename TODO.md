@@ -133,7 +133,8 @@ newest push, and the platforms each test image publishes from its registry.
   drop, along with index creation and removal. Both backends preserve terminal
   events across database drops. Cursor replies report their latest scanned
   operation time. Add a shared logical clock for collection, database and
-  deployment streams. Verify change stream execution explain on PostgreSQL. Implement deployment-wide watches for
+  deployment streams. Collection and database execution explain and required-image
+  filters are verified on PostgreSQL 16. Implement deployment-wide watches for
   `allChangesForCluster: true` on `admin`.
   Modifier `$set` retains whole-object and whole-array assignments. Array
   removal modifiers retain their whole-array changes and `$rename` retains

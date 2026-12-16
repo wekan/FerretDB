@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Verify required-image filters and journal execution statistics on native
+  PostgreSQL 16. Test that replacement change-stream explain reports the
+  original identifier's BSON type for metadata filtering.
+
 - Verify numeric `_id` replacement and change-stream resumption on native
   PostgreSQL 16. Cover reuse of the old unique sparse index key after
   replacing a document's identifier with an equivalent BSON value.
