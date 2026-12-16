@@ -44,3 +44,28 @@ func TestGeospatialIndexMetadata(t *testing.T) {
 	copy[2].PartialFilterExpression.Set("active", false)
 	require.Equal(t, true, must.NotFail(decoded[2].PartialFilterExpression.Get("active")))
 }
+
+func TestTextIndexMetadata(t *testing.T) {
+	t.Parallel()
+	original := Indexes{
+		{Name: "plain", PgIndex: "plain", Key: []IndexKeyPair{{Field: "body"}}},
+		{
+			Name: "text", PgIndex: "text", Key: []IndexKeyPair{{Field: "tenant"}, {Field: "title", Text: true}, {Field: "body", Text: true}},
+			TextOptions: &backends.TextIndexOptions{
+				Weights: map[string]int32{"title": 5, "body": 2}, DefaultLanguage: "spanish",
+				LanguageOverride: "locale", TextIndexVersion: 2,
+			},
+		},
+	}
+	var decoded Indexes
+	require.NoError(t, decoded.unmarshal(original.marshal()))
+	require.Equal(t, original, decoded)
+	require.False(t, decoded[0].HasText())
+	require.True(t, decoded[1].HasText())
+	require.True(t, decoded[1].BackendInfo().Key[2].Text)
+	require.Equal(t, original[1].TextOptions, decoded[1].BackendInfo().TextOptions)
+
+	copy := decoded.deepCopy()
+	copy[1].TextOptions.Weights["title"] = 1
+	require.EqualValues(t, 5, decoded[1].TextOptions.Weights["title"])
+}

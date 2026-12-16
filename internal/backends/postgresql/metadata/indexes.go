@@ -16,6 +16,7 @@ package metadata
 
 import (
 	"errors"
+	"maps"
 	"slices"
 	"time"
 
@@ -44,6 +45,7 @@ type IndexInfo struct {
 	PartialFilterExpression *types.Document
 	Sphere2DIndexVersion    int32
 	Plane2DOptions          backends.Plane2DOptions
+	TextOptions             *backends.TextIndexOptions
 }
 
 // IndexKeyPair consists of a field name and a sort order that are part of the index.
@@ -53,6 +55,12 @@ type IndexKeyPair struct {
 	Descending bool
 	Sphere2D   bool
 	Plane2D    bool
+	Text       bool
+}
+
+// HasText reports whether the index has a text key.
+func (index IndexInfo) HasText() bool {
+	return slices.ContainsFunc(index.Key, func(key IndexKeyPair) bool { return key.Text })
 }
 
 // deepCopy returns a deep copy.
@@ -71,6 +79,11 @@ func (indexes Indexes) deepCopy() Indexes {
 			Hidden:               index.Hidden,
 			Sphere2DIndexVersion: index.Sphere2DIndexVersion,
 			Plane2DOptions:       index.Plane2DOptions,
+		}
+		if index.TextOptions != nil {
+			options := *index.TextOptions
+			options.Weights = maps.Clone(options.Weights)
+			res[i].TextOptions = &options
 		}
 		if index.ExpireAfterSeconds != nil {
 			seconds := *index.ExpireAfterSeconds
@@ -96,8 +109,12 @@ func (indexes Indexes) marshal() *types.Array {
 		geo := types.MakeDocument(0)
 
 		for _, pair := range index.Key {
-			if pair.Hashed {
+			switch {
+			case pair.Hashed:
 				key.Set(pair.Field, "hashed")
+				continue
+			case pair.Text:
+				key.Set(pair.Field, "text")
 				continue
 			}
 			order := int32(1)
@@ -147,6 +164,18 @@ func (indexes Indexes) marshal() *types.Array {
 		}
 		if options := index.Plane2DOptions; options.Bits != 0 {
 			entry.Set("plane2DOptions", must.NotFail(types.NewDocument("min", options.Min, "max", options.Max, "bits", options.Bits)))
+		}
+		if options := index.TextOptions; options != nil {
+			weights := types.MakeDocument(len(options.Weights))
+			for _, field := range slices.Sorted(maps.Keys(options.Weights)) {
+				weights.Set(field, options.Weights[field])
+			}
+			entry.Set("textOptions", must.NotFail(types.NewDocument(
+				"weights", weights,
+				"defaultLanguage", options.DefaultLanguage,
+				"languageOverride", options.LanguageOverride,
+				"textIndexVersion", options.TextIndexVersion,
+			)))
 		}
 		res.Append(entry)
 	}
@@ -198,8 +227,12 @@ func (s *Indexes) unmarshal(a *types.Array) error {
 		key := make([]IndexKeyPair, keyDoc.Len())
 
 		for j, f := range fields {
-			if orders[j] == "hashed" {
+			switch orders[j] {
+			case "hashed":
 				key[j] = IndexKeyPair{Field: f, Hashed: true}
+				continue
+			case "text":
+				key[j] = IndexKeyPair{Field: f, Text: true}
 				continue
 			}
 			descending := false
@@ -231,6 +264,21 @@ func (s *Indexes) unmarshal(a *types.Array) error {
 			PartialFilterExpression: partial,
 			Sphere2DIndexVersion:    version,
 			Plane2DOptions:          planar,
+		}
+		if value, _ := index.Get("textOptions"); value != nil {
+			options := value.(*types.Document)
+			weights := must.NotFail(options.Get("weights")).(*types.Document)
+			res[i].TextOptions = &backends.TextIndexOptions{
+				DefaultLanguage:  must.NotFail(options.Get("defaultLanguage")).(string),
+				LanguageOverride: must.NotFail(options.Get("languageOverride")).(string),
+				TextIndexVersion: must.NotFail(options.Get("textIndexVersion")).(int32),
+			}
+			if weights.Len() != 0 {
+				res[i].TextOptions.Weights = make(map[string]int32, weights.Len())
+				for _, field := range weights.Keys() {
+					res[i].TextOptions.Weights[field] = must.NotFail(weights.Get(field)).(int32)
+				}
+			}
 		}
 		if value, _ := index.Get("statsSince"); value != nil {
 			res[i].StatsSince, _ = value.(time.Time)

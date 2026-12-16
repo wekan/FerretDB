@@ -619,6 +619,14 @@ before any document matches.
 
 ## Administration commands
 
+PostgreSQL preserves text-index keys, field weights, the default language,
+the language override field, and the text index version in `listIndexes`.
+`$geoNear` uses that metadata when validating a conflicting `$text` filter.
+Text search uses FerretDB's document matcher, with native inverted-index
+execution, language stemming, and weighted scoring still pending. For indexes
+created by older PostgreSQL-backed versions that stored text keys as ordinary
+keys, drop and recreate the index with its original text specification.
+
 SQLite and PostgreSQL support single-field and compound hashed indexes with one hashed key,
 such as `{ "tenant": 1, "account.id": "hashed" }`. Hashed indexes must be
 non-unique, and no indexed path may traverse or end in an array. Sparse or

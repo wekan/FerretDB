@@ -22,6 +22,7 @@ import (
 func (index IndexInfo) BackendInfo() backends.IndexInfo {
 	result := backends.IndexInfo{
 		Name:                    index.Name,
+		TextOptions:             index.TextOptions,
 		ExpireAfterSeconds:      index.ExpireAfterSeconds,
 		Hidden:                  index.Hidden,
 		Collation:               index.Collation,
@@ -40,6 +41,7 @@ func (index IndexInfo) BackendInfo() backends.IndexInfo {
 			Sphere2D:   key.Sphere2D,
 			Plane2D:    key.Plane2D,
 			Hashed:     key.Hashed,
+			Text:       key.Text,
 		}
 	}
 

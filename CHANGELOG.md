@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Preserve PostgreSQL text index keys and options in the collection catalog
+  and `listIndexes`. `$geoNear` recognizes the text index when validating a
+  conflicting `$text` expression. Ordinary B-tree hints reject text indexes.
+
 - Reject doubles at or above 2^63 when converting whole numbers to signed
   64-bit integers. Share the range checks with date and arithmetic operators,
   check INT8 vector elements before encoding, and format integral doubles

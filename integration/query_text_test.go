@@ -106,13 +106,16 @@ func TestQueryText(t *testing.T) {
 	// A separate collection verifies text index options (weights, default_language)
 	// are accepted and round-tripped through listIndexes.
 	weightedColl := collection.Database().Collection(collection.Name() + "_weighted")
+	t.Cleanup(func() { _ = weightedColl.Drop(ctx) })
 
 	weightedName, err := weightedColl.Indexes().CreateOne(ctx, mongo.IndexModel{
 		Keys: bson.D{{"title", "text"}},
 		Options: options.Index().
 			SetName("title_weighted").
 			SetWeights(bson.D{{"title", 5}}).
-			SetDefaultLanguage("english"),
+			SetDefaultLanguage("spanish").
+			SetLanguageOverride("locale").
+			SetTextVersion(2),
 	})
 	require.NoError(t, err)
 	require.Equal(t, "title_weighted", weightedName)
@@ -134,11 +137,16 @@ func TestQueryText(t *testing.T) {
 			weights, ok := m["weights"].(bson.D)
 			require.True(t, ok, "weighted text index must report weights")
 			assert.EqualValues(t, 5, weights.Map()["title"])
-			assert.Equal(t, "english", m["default_language"])
+			assert.Equal(t, "spanish", m["default_language"])
+			assert.Equal(t, "locale", m["language_override"])
+			assert.EqualValues(t, 2, m["textIndexVersion"])
 		}
 	}
 
 	assert.True(t, foundWeighted, "weighted text index must be listed")
+
+	_, err = weightedColl.Indexes().DropOne(ctx, weightedName)
+	require.NoError(t, err)
 
 	// Insert test documents.
 	docs := []any{

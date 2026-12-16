@@ -52,7 +52,7 @@ func (c *collection) readIndex(indexes metadata.Indexes, hint any, min, max *typ
 	if match == nil {
 		return "", nil, nil, backends.ErrIndexHintNotFound
 	}
-	if match.Collation != nil || match.PartialFilterExpression != nil ||
+	if match.HasText() || match.Collation != nil || match.PartialFilterExpression != nil ||
 		slices.ContainsFunc(match.Key, func(key metadata.IndexKeyPair) bool {
 			return key.Plane2D || key.Sphere2D
 		}) {
@@ -107,9 +107,12 @@ func btreeHintMatches(hint any, index *metadata.IndexInfo) bool {
 				return false
 			}
 			var dir any = int32(1)
-			if key.Hashed {
+			switch {
+			case key.Hashed:
 				dir = "hashed"
-			} else if key.Descending {
+			case key.Text:
+				dir = "text"
+			case key.Descending:
 				dir = int32(-1)
 			}
 			if types.CompareForAggregation(must.NotFail(hint.Get(field)), dir) != types.Equal {

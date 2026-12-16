@@ -837,6 +837,7 @@ func (c *collection) CreateIndexes(ctx context.Context, params *backends.CreateI
 	for i, index := range params.Indexes {
 		indexes[i] = metadata.IndexInfo{
 			Name:                    index.Name,
+			TextOptions:             index.TextOptions,
 			Hidden:                  index.Hidden,
 			Collation:               index.Collation,
 			PartialFilterExpression: index.PartialFilterExpression,
@@ -858,6 +859,7 @@ func (c *collection) CreateIndexes(ctx context.Context, params *backends.CreateI
 				Sphere2D:   key.Sphere2D,
 				Plane2D:    key.Plane2D,
 				Hashed:     key.Hashed,
+				Text:       key.Text,
 			}
 		}
 	}

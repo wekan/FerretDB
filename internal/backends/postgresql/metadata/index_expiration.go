@@ -134,7 +134,7 @@ func (r *Registry) SetIndexExpiration(ctx context.Context, dbName, name string, 
 			return handlererrors.NewCommandErrorMsg(handlererrors.ErrIndexNotFound, "cannot find index to modify")
 		}
 		if len(target.Key) != 1 || target.Name == backends.DefaultIndexName ||
-			target.Key[0].Hashed || target.Key[0].Sphere2D || target.Key[0].Plane2D {
+			target.Key[0].Text || target.Key[0].Hashed || target.Key[0].Sphere2D || target.Key[0].Plane2D {
 			return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "TTL requires a single-field non-_id B-tree index")
 		}
 

@@ -45,7 +45,7 @@ var plainName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]*$`)
 // two-segment dotted path ARRAY.FIELD.
 func MultikeyPath(index IndexInfo) (string, string, bool) {
 	if len(index.Key) == 0 || index.Key[0].Sphere2D || index.Key[0].Plane2D ||
-		slices.ContainsFunc(index.Key, func(key IndexKeyPair) bool { return key.Hashed }) {
+		slices.ContainsFunc(index.Key, func(key IndexKeyPair) bool { return key.Hashed || key.Text }) {
 		return "", "", false
 	}
 
