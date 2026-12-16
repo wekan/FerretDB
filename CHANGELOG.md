@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Recognize tighter Boolean and binary bounds when checking partial-index eligibility.
+- Verify `$geoNear.query` NaN comparisons for scalar and array fields.
+
 - Recognize equivalent inclusive NaN predicates across double and Decimal128
   when checking partial-index eligibility.
 

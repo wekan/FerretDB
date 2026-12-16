@@ -877,3 +877,93 @@ func TestAggregateGeoNearPartialIndexNaNBounds(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateGeoNearQueryNaNComparisons(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	decimalNaN, err := primitive.ParseDecimal128("NaN")
+	require.NoError(t, err)
+	point := bson.D{{"type", "Point"}, {"coordinates", bson.A{0, 0}}}
+	_, err = collection.InsertMany(ctx, []any{
+		bson.D{{"_id", "double"}, {"location", point}, {"rating", math.NaN()}},
+		bson.D{{"_id", "decimal"}, {"location", point}, {"rating", decimalNaN}},
+		bson.D{{"_id", "array"}, {"location", point}, {"rating", bson.A{math.NaN(), 1}}},
+		bson.D{{"_id", "finite"}, {"location", point}, {"rating", 2}},
+	})
+	require.NoError(t, err)
+	_, err = collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"location", "2dsphere"}}})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name, op string
+		bound    any
+		want     []string
+	}{
+		{"Equality", "$eq", math.NaN(), []string{"double", "decimal", "array"}},
+		{"StrictLowerNaN", "$gt", math.NaN(), nil},
+		{"StrictUpperNaN", "$lt", decimalNaN, nil},
+		{"InclusiveLowerNaN", "$gte", math.NaN(), []string{"double", "decimal", "array"}},
+		{"InclusiveUpperNaN", "$lte", decimalNaN, []string{"double", "decimal", "array"}},
+		{"FiniteLowerBound", "$gte", 1, []string{"array", "finite"}},
+		{"FiniteUpperBound", "$lte", 1, []string{"array"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := bson.D{{"near", point}, {"distanceField", "distance"},
+				{"query", bson.D{{"rating", bson.D{{tc.op, tc.bound}}}}}}
+			cursor, err := collection.Aggregate(ctx, bson.A{bson.D{{"$geoNear", spec}}})
+			require.NoError(t, err)
+			var rows []struct {
+				ID string `bson:"_id"`
+			}
+			require.NoError(t, cursor.All(ctx, &rows))
+			var got []string
+			for _, row := range rows {
+				got = append(got, row.ID)
+			}
+			require.ElementsMatch(t, tc.want, got)
+		})
+	}
+}
+
+func TestAggregateGeoNearPartialIndexNonNumericBounds(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	point := bson.D{{"type", "Point"}, {"coordinates", bson.A{0, 0}}}
+	_, err := collection.InsertOne(ctx, bson.D{{"location", point}, {"active", true}, {"data", []byte{2}}})
+	require.NoError(t, err)
+	_, err = collection.Indexes().CreateMany(ctx, []mongo.IndexModel{
+		{Keys: bson.D{{"location", "2dsphere"}, {"active", 1}}, Options: options.Index().SetName("active_geo").
+			SetPartialFilterExpression(bson.D{{"active", bson.D{{"$gte", false}}}})},
+		{Keys: bson.D{{"location", "2dsphere"}, {"data", 1}}, Options: options.Index().SetName("data_geo").
+			SetPartialFilterExpression(bson.D{{"data", bson.D{{"$gte", []byte{1}}}}})},
+	})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name, hint string
+		query      bson.D
+		code       int32
+	}{
+		{"TighterBoolean", "active_geo", bson.D{{"active", bson.D{{"$gte", true}}}}, 0},
+		{"OppositeBooleanRange", "active_geo", bson.D{{"active", bson.D{{"$lte", true}}}}, 291},
+		{"TighterBinary", "data_geo", bson.D{{"data", bson.D{{"$gte", []byte{2}}}}}, 0},
+		{"LooserBinary", "data_geo", bson.D{{"data", bson.D{{"$gte", []byte{0}}}}}, 291},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := bson.D{{"near", point}, {"distanceField", "distance"}, {"key", "location"}, {"query", tc.query}}
+			cmd := bson.D{{"aggregate", collection.Name()}, {"pipeline", bson.A{bson.D{{"$geoNear", spec}}}}, {"cursor", bson.D{}}, {"hint", tc.hint}}
+			for _, mode := range []string{"aggregate", "queryPlanner", "executionStats", "allPlansExecution"} {
+				request := cmd
+				if mode != "aggregate" {
+					request = bson.D{{"explain", cmd}, {"verbosity", mode}}
+				}
+				err := collection.Database().RunCommand(ctx, request).Err()
+				if tc.code == 0 {
+					require.NoError(t, err, "%s", mode)
+					continue
+				}
+				var cmdErr mongo.CommandError
+				require.ErrorAs(t, err, &cmdErr, "%s", mode)
+				require.Equal(t, tc.code, cmdErr.Code, "%s", mode)
+			}
+		})
+	}
+}

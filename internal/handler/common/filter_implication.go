@@ -323,7 +323,7 @@ func compareFilterBounds(a, b any) (types.CompareResult, bool) {
 	}
 	if reflect.TypeOf(a) == reflect.TypeOf(b) {
 		switch a.(type) {
-		case string, time.Time, types.Timestamp, types.ObjectID:
+		case bool, string, time.Time, types.Timestamp, types.ObjectID, types.Binary:
 			return types.CompareForAggregation(a, b), true
 		}
 	}
