@@ -219,6 +219,8 @@ newest push, and the platforms each test image publishes from its registry.
   fields and array positions. SQLite also rolls over on incompatible BSON types
   and reports bucket storage, commits, count, size, schema, and forward-time
   closures, backward-time archival, and reopening of compatible buckets.
+  SQLite uses the current index definitions for query-based reopening and
+  can fetch archived buckets by ID independently.
   SQLite reports active buckets and successful bucket fetches and queries
   on reopening, query misses for new series and earlier windows, and
   buckets opened for new metadata series.

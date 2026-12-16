@@ -88,8 +88,13 @@ an earlier window. `numBucketsReopened` and `numBucketsClosedDueToReopening`
 record reopening a compatible bucket and closing the one it replaces.
 `numBucketsFetched` counts reopening an archived bucket by its known ID.
 `numBucketsQueried` counts reopening a time-closed bucket found by a catalog
-query. `numBucketQueriesFailed` counts catalog misses for a new series or
-an earlier time window. `numBucketsOpenedDueToMetadata` counts opening the
+query. Query-based reopening uses a visible ascending index starting with
+the time field, or with the metadata and time fields in that order when a
+metadata field is configured. A partial index cannot supply a bucket for
+reopening. Archived buckets can still be fetched by ID.
+`numBucketQueriesFailed` counts catalog misses for a new series or an earlier
+time window when a suitable index definition exists. A hidden matching
+index can still cause a lookup attempt. `numBucketsOpenedDueToMetadata` counts opening the
 first bucket of a metadata series, including a series with missing metadata
 and a series recreated after its buckets are deleted. New counters start at
 zero when an existing catalog upgrades.

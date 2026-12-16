@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Require a suitable index for query-based reopening of SQLite time-series
+  buckets. Archived buckets can still reopen by ID.
+
 - Report when a later insert batch makes a previously ordered SQLite
   time-series bucket unsorted.
 

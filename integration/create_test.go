@@ -707,6 +707,65 @@ func TestTimeSeriesBucketOpenedDueToMetadata(t *testing.T) {
 	}
 }
 
+func TestTimeSeriesBucketReopeningIndex(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+		t.Skip("time-series bucket statistics require SQLite or MongoDB")
+	}
+	ctx, base := setup.Setup(t)
+	db := base.Database()
+	start := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name     string
+		meta     bool
+		keys     bson.D
+		hidden   bool
+		drop     bool
+		seconds  []int
+		expected [4]int64
+	}{
+		{"unindexed", false, nil, false, false, []int{0, 60, 1}, [4]int64{3, 0, 0, 0}},
+		{"defaultMetadata", true, nil, false, false, []int{0, 60, 1}, [4]int64{2, 1, 0, 1}},
+		{"timePrefix", false, bson.D{{"t", 1}, {"reading", 1}}, false, false, []int{0, 60, 1}, [4]int64{2, 1, 0, 1}},
+		{"descending", false, bson.D{{"t", -1}}, false, false, []int{0, 60, 1}, [4]int64{3, 0, 0, 0}},
+		{"hidden", false, bson.D{{"t", 1}}, true, false, []int{0, 60, 1}, [4]int64{3, 0, 0, 2}},
+		{"dropped", false, bson.D{{"t", 1}}, false, true, []int{0, 60, 1}, [4]int64{3, 0, 0, 1}},
+		{"archived", false, nil, false, false, []int{120, 0, 121, 1}, [4]int64{3, 1, 1, 0}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			name := base.Name() + "_" + tc.name
+			collection := db.Collection(name)
+			t.Cleanup(func() { _ = collection.Drop(ctx) })
+			settings := bson.D{{"timeField", "t"}, {"bucketMaxSpanSeconds", 60}, {"bucketRoundingSeconds", 60}}
+			if tc.meta {
+				settings = append(settings, bson.E{Key: "metaField", Value: "sensor"})
+			}
+			require.NoError(t, db.RunCommand(ctx, bson.D{{"create", name}, {"timeseries", settings}}).Err())
+			const indexName = "reopen"
+			if tc.keys != nil {
+				_, err := collection.Indexes().CreateOne(ctx, mongo.IndexModel{
+					Keys: tc.keys, Options: options.Index().SetName(indexName).SetHidden(tc.hidden),
+				})
+				require.NoError(t, err)
+			}
+			for i, sec := range tc.seconds {
+				if tc.drop && i == len(tc.seconds)-1 {
+					_, err := collection.Indexes().DropOne(ctx, indexName)
+					require.NoError(t, err)
+				}
+				_, err := collection.InsertOne(ctx, bson.D{{"t", start.Add(time.Duration(sec) * time.Second)}, {"reading", 1}})
+				require.NoError(t, err)
+			}
+			var result bson.Raw
+			require.NoError(t, db.RunCommand(ctx, bson.D{{"collStats", name}}).Decode(&result))
+			stats := result.Lookup("timeseries").Document()
+			for i, field := range []string{"bucketCount", "numBucketsReopened", "numBucketsFetched", "numBucketQueriesFailed"} {
+				require.Equal(t, tc.expected[i], stats.Lookup(field).AsInt64(), field)
+			}
+		})
+	}
+}
+
 func TestTimeSeriesBucketCountClosure(t *testing.T) {
 	t.Parallel()
 	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
