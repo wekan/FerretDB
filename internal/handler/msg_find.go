@@ -35,6 +35,7 @@ import (
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/stages"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
+	"github.com/FerretDB/FerretDB/internal/handler/session"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
 	"github.com/FerretDB/FerretDB/internal/util/lazyerrors"
@@ -135,11 +136,35 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 		}
 	}
 
-	ctx, budget := cursor.NewTimeBudget(connCtx, time.Duration(params.MaxTimeMS)*time.Millisecond)
-	defer budget.Start()()
+	lifetime := session.TransactionLifetime(connCtx)
+	if lifetime != nil && (params.Tailable || params.AwaitData) {
+		return nil, unsupportedTransaction("Tailable cursors are unsupported in a transaction")
+	}
 
-	// The cursor owns the execution context and query resources.
-	closer := iterator.NewMultiCloser(budget)
+	executionCtx := connCtx
+	closer := iterator.NewMultiCloser()
+	var cancelCursor context.CancelCauseFunc
+	if lifetime != nil {
+		// Retain the storage transaction binding, but let getMore continue
+		// executing after this request's context has been canceled.
+		executionCtx, cancelCursor = context.WithCancelCause(context.WithoutCancel(connCtx))
+		stop := context.AfterFunc(lifetime, func() { cancelCursor(context.Cause(lifetime)) })
+		closer.Add(iterator.CloserFunc(func() {
+			stop()
+			cancelCursor(nil)
+		}))
+		interrupt := func() { cancelCursor(context.Cause(connCtx)) }
+		stopRequest := context.AfterFunc(connCtx, interrupt)
+		defer stopRequest()
+		if connCtx.Err() != nil {
+			interrupt()
+		}
+	}
+	ctx, budget := cursor.NewTimeBudget(executionCtx, time.Duration(params.MaxTimeMS)*time.Millisecond)
+	defer budget.Start()()
+	if budget != nil {
+		closer.Add(budget)
+	}
 	queryRes, err := coll.Query(ctx, qp)
 	if err != nil {
 		closer.Close()
@@ -165,11 +190,14 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 	if t == cursor.Normal {
 		cursorBudget = budget
 	}
+	if lifetime == nil {
+		cancelCursor = retainOperation(ctx)
+	}
 	c := h.cursors.NewCursor(ctx, iter, &cursor.NewParams{
 		AuthDB: cursorAuthDB(ctx),
 		Origin: "find",
 		Budget: cursorBudget,
-		Cancel: retainOperation(ctx),
+		Cancel: cancelCursor,
 		Data: &findCursorData{
 			coll:         coll,
 			qp:           qp,
@@ -184,6 +212,7 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 		ShowRecordID:    params.ShowRecordId,
 		NoCursorTimeout: params.NoCursorTimeout,
 		Session:         cursorSession,
+		Transaction:     lifetime,
 	})
 
 	cursorID := c.ID
@@ -206,11 +235,6 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 		slog.Int64("batch_size", params.BatchSize),
 		slog.Bool("single_batch", params.SingleBatch),
 	)
-
-	if inTransaction(connCtx) && (params.Tailable || params.AwaitData || (!params.SingleBatch && !exhausted)) {
-		h.cursors.CloseAndRemove(c)
-		return nil, unsupportedTransaction("Find cursors cannot span commands in this transaction")
-	}
 
 	if params.SingleBatch || exhausted {
 		// Close the consumed iterator either way (Close is idempotent and, for a tailable

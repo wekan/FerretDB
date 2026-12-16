@@ -56,14 +56,18 @@ func transactionError(err error) error {
 
 func transactionTarget(doc *types.Document) (dbName, collection string, err error) {
 	switch doc.Command() {
-	case "count", "delete", "distinct", "find", "findAndModify", "findandmodify", "insert", "update":
+	case "count", "delete", "distinct", "find", "findAndModify", "findandmodify", "getMore", "insert", "killCursors", "update":
 	default:
 		return "", "", unsupportedTransaction("Command is unsupported in a transaction")
 	}
 
 	db, _ := doc.Get("$db")
 	dbName, _ = db.(string)
-	value, _ := doc.Get(doc.Command())
+	field := doc.Command()
+	if field == "getMore" {
+		field = "collection"
+	}
+	value, _ := doc.Get(field)
 	collection, _ = value.(string)
 	if dbName == "" || collection == "" {
 		return "", "", handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidNamespace, "Invalid transaction collection")
@@ -147,6 +151,9 @@ func (h *Handler) dispatchTransaction(ctx context.Context, msg *wire.OpMsg, name
 	var db backends.Database
 	var begin func(context.Context) (backends.Transaction, error)
 	if start == true {
+		if name == "getMore" || name == "killCursors" {
+			return nil, unsupportedTransaction("A cursor continuation cannot start a transaction")
+		}
 		if targetErr != nil {
 			return nil, targetErr
 		}

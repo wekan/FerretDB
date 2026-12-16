@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Allow ordinary SQLite find cursors to span multiple batches within a
+  session transaction. Continuations require the originating transaction,
+  and outstanding cursors close when it ends.
+
 - Support MongoDB session transactions for ordinary SQLite collections in one
   database with the legacy oplog disabled. Supported reads see pending writes
   in their own session. Commit publishes writes and native change-stream

@@ -15,13 +15,16 @@
 package integration
 
 import (
+	"errors"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
+	"go.mongodb.org/mongo-driver/mongo/options"
 
 	"github.com/FerretDB/FerretDB/integration/setup"
 )
@@ -230,4 +233,88 @@ func TestSQLiteMultiDocumentTransaction(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, names)
 
+}
+
+func TestSQLiteTransactionCursor(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) {
+		t.Skip("requires the SQLite storage transaction backend")
+	}
+
+	ctx, collection := setup.Setup(t)
+	db := collection.Database()
+	require.NoError(t, db.CreateCollection(ctx, collection.Name()))
+
+	session, err := db.Client().StartSession()
+	require.NoError(t, err)
+	defer session.EndSession(ctx)
+	txCtx := mongo.NewSessionContext(ctx, session)
+	require.NoError(t, session.StartTransaction())
+	_, err = collection.InsertMany(txCtx, []any{bson.D{{"_id", "a"}}, bson.D{{"_id", "b"}}, bson.D{{"_id", "c"}}})
+	require.NoError(t, err)
+
+	find := options.Find().SetSort(bson.D{{"_id", 1}}).SetBatchSize(1)
+	cursor, err := collection.Find(txCtx, bson.D{}, find)
+	require.NoError(t, err)
+	require.NotZero(t, cursor.ID())
+	getMore := func(id int64) bson.D {
+		return bson.D{{"getMore", id}, {"collection", collection.Name()}, {"batchSize", int32(1)}}
+	}
+
+	// An unrelated session cannot read the uncommitted results even with the cursor ID.
+	var commandErr mongo.CommandError
+	err = db.RunCommand(ctx, getMore(cursor.ID())).Err()
+	require.ErrorAs(t, err, &commandErr)
+	require.EqualValues(t, 50738, commandErr.Code)
+	for _, id := range []string{"a", "b", "c"} {
+		require.True(t, cursor.Next(txCtx), "%v", cursor.Err())
+		require.Equal(t, id, cursor.Current.Lookup("_id").StringValue())
+	}
+	require.False(t, cursor.Next(txCtx))
+	require.NoError(t, cursor.Err())
+	require.NoError(t, cursor.Close(txCtx))
+
+	// Closing an active cursor in the transaction must not abort it.
+	closed, err := collection.Find(txCtx, bson.D{}, find)
+	require.NoError(t, err)
+	closedID := closed.ID()
+	require.NotZero(t, closedID)
+	require.NoError(t, closed.Close(txCtx))
+	require.NoError(t, collection.FindOne(txCtx, bson.D{{"_id", "a"}}).Err())
+
+	// Commit while another cursor is still open, then confirm the server removes both.
+	pending, err := collection.Find(txCtx, bson.D{}, find)
+	require.NoError(t, err)
+	pendingID := pending.ID()
+	require.NotZero(t, pendingID)
+	require.NoError(t, session.CommitTransaction(ctx))
+	requireClosed := func(id int64) {
+		t.Helper()
+		require.Eventually(t, func() bool {
+			var e mongo.CommandError
+			return errors.As(db.RunCommand(txCtx, getMore(id)).Err(), &e) && e.Code == 43
+		}, time.Second, 10*time.Millisecond)
+	}
+	requireClosed(pendingID)
+	requireClosed(closedID)
+	require.NoError(t, pending.Close(ctx))
+
+	require.NoError(t, session.StartTransaction())
+	aborted, err := collection.Find(txCtx, bson.D{}, find)
+	require.NoError(t, err)
+	id := aborted.ID()
+	require.NotZero(t, id)
+	require.NoError(t, session.AbortTransaction(ctx))
+	requireClosed(id)
+	require.NoError(t, aborted.Close(ctx))
+
+	// A cursor created before StartTransaction cannot be continued in it.
+	outside, err := collection.Find(txCtx, bson.D{}, find)
+	require.NoError(t, err)
+	defer outside.Close(txCtx)
+	require.NoError(t, session.StartTransaction())
+	require.NoError(t, collection.FindOne(txCtx, bson.D{{"_id", "a"}}).Err())
+	err = db.RunCommand(txCtx, getMore(outside.ID())).Err()
+	require.ErrorAs(t, err, &commandErr)
+	require.EqualValues(t, 50739, commandErr.Code)
 }

@@ -257,7 +257,8 @@ newest push, and the platforms each test image publishes from its registry.
   beyond SQLite.
 - **Multi-document transaction parity:** extend SQLite transactions beyond
   existing ordinary collections in one database. Add transactional collection
-  creation, cross-database transactions, multi-batch cursors and aggregation.
+  creation, cross-database transactions and aggregation. Verify cursor
+  behavior with interleaved writes, cancellation and session expiry.
   Match MongoDB retry labels and transaction error handling. Extend backend
   support and verify failure recovery and transaction options against MongoDB.
 - **Search fusion stages:** extend `$rankFusion` and `$scoreFusion` for

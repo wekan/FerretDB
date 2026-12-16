@@ -334,8 +334,9 @@ SQLite supports transactions across existing ordinary collections in one
 database when the legacy oplog is disabled. Start a transaction with the
 MongoDB driver's session API and use that session for each operation.
 Supported operations include `insert`, `update`, `delete`, `findAndModify`,
-`count`, `distinct`, and `find` when results fit in the initial batch.
-Use `findOne` or a single-batch find for bounded reads. FerretDB rolls back
+`count`, `distinct`, and `find` with ordinary cursors. Use the same
+transaction to continue or close a cursor with `getMore` or `killCursors`.
+Transaction cursors close when the transaction ends. FerretDB rolls back
 pending writes on abort, on an operation error, or when the session ends.
 The transaction lifetime is one minute. Other mutation commands wait for the
 active transaction to finish. Changes, including native

@@ -30,6 +30,7 @@ import (
 	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
+	"github.com/FerretDB/FerretDB/internal/handler/session"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/ctxutil"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
@@ -199,6 +200,16 @@ func (h *Handler) MsgGetMore(connCtx context.Context, msg *wire.OpMsg) (response
 	if err := h.sessions.TouchCursorSession(connCtx, document, c.Session); err != nil {
 		return nil, err
 	}
+	lifetime := session.TransactionLifetime(connCtx)
+	switch {
+	case c.Transaction == lifetime:
+	case c.Transaction == nil:
+		return nil, handlererrors.NewCommandErrorMsg(50739, "Cannot continue a non-transactional cursor in a transaction")
+	case lifetime == nil:
+		return nil, handlererrors.NewCommandErrorMsg(50740, "Cannot continue a transaction cursor outside its transaction")
+	default:
+		return nil, handlererrors.NewCommandErrorMsg(50741, "Cannot continue a cursor in a different transaction")
+	}
 	if c.Session != nil {
 		var cancel context.CancelFunc
 		connCtx, cancel = context.WithCancel(connCtx)
@@ -222,8 +233,9 @@ func (h *Handler) MsgGetMore(connCtx context.Context, msg *wire.OpMsg) (response
 
 	if c.Cancel != nil {
 		interrupt := func() {
-			if errors.Is(context.Cause(connCtx), errOperationKilled) {
-				c.Cancel(errOperationKilled)
+			cause := context.Cause(connCtx)
+			if cause != nil && (lifetime != nil || errors.Is(cause, errOperationKilled)) {
+				c.Cancel(cause)
 			}
 		}
 		stop := context.AfterFunc(connCtx, interrupt)

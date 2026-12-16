@@ -134,6 +134,7 @@ type NewParams struct {
 	ShowRecordID    bool
 	NoCursorTimeout bool
 	Session         *session.CursorSession
+	Transaction     context.Context // Identity of the transaction that opened the cursor.
 
 	_ struct{} // prevent unkeyed literals
 }

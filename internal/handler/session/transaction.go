@@ -33,6 +33,15 @@ var (
 	ErrTransactionAlreadyStarted   = errors.New("transaction already started")
 )
 
+type transactionLifetimeKey struct{}
+
+// TransactionLifetime identifies the active transaction and is canceled when it
+// ends. It is nil for operations outside transactions.
+func TransactionLifetime(ctx context.Context) context.Context {
+	lifetime, _ := ctx.Value(transactionLifetimeKey{}).(context.Context)
+	return lifetime
+}
+
 type transaction struct {
 	number    int64
 	database  string
@@ -125,7 +134,7 @@ func (r *Registry) RunTransaction(ctx context.Context, request *types.Document, 
 	defer cancel()
 	stop := context.AfterFunc(tx.ctx, cancel)
 	defer stop()
-	err = run(tx.storage.Context(opCtx))
+	err = run(tx.storage.Context(context.WithValue(opCtx, transactionLifetimeKey{}, tx.ctx)))
 	if err != nil {
 		_ = tx.abort()
 	}

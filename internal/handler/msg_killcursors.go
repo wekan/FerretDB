@@ -25,6 +25,7 @@ import (
 	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
+	"github.com/FerretDB/FerretDB/internal/handler/session"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
 	"github.com/FerretDB/FerretDB/internal/util/lazyerrors"
@@ -94,9 +95,10 @@ func (h *Handler) MsgKillCursors(connCtx context.Context, msg *wire.OpMsg) (*wir
 		ids = append(ids, id)
 	}
 
+	lifetime := session.TransactionLifetime(connCtx)
 	for _, id := range ids {
 		cursor := h.cursors.Get(id)
-		if cursor == nil || cursor.DB != db || cursor.Collection != collection || cursor.Username != username {
+		if cursor == nil || cursor.DB != db || cursor.Collection != collection || cursor.Username != username || cursor.Transaction != lifetime {
 			cursorsNotFound.Append(id)
 			continue
 		}
