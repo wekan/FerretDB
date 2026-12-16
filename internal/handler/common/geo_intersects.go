@@ -34,29 +34,42 @@ func ValidateGeoIntersects(value any) error {
 }
 
 func parseGeoIntersects(value any) (*geoIntersectionShape, error) {
+	var query *geoIntersectionShape
 	if expr, ok := value.(*types.Document); ok {
-		var geometry any
 		for _, key := range expr.Keys() {
 			switch key {
 			case "$uniqueDocs":
 				continue
 			case "$geometry":
-				geometry, _ = expr.Get(key)
+				geometry, _ := expr.Get(key)
+				query = new(geoIntersectionShape)
+				if query.addPoint(geometry, false) {
+					continue
+				}
+				if doc, ok := geometry.(*types.Document); ok && query.addGeoJSON(doc, true) {
+					continue
+				}
+				return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue,
+					"$geoIntersects requires a valid $geometry")
+			case "$centerSphere":
+				circle, _ := expr.Get(key)
+				if _, err := parseGeoWithinShape(key, circle); err != nil {
+					return nil, err
+				}
+				// The legacy circle parses successfully but supplies no
+				// geometry that can participate in an intersection.
+				query = new(geoIntersectionShape)
 			default:
 				return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue,
 					"unknown geo specifier: "+key)
 			}
 		}
-		query := new(geoIntersectionShape)
-		if query.addPoint(geometry, false) {
-			return query, nil
-		}
-		if doc, ok := geometry.(*types.Document); ok && query.addGeoJSON(doc, true) {
-			return query, nil
-		}
 	}
-	return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue,
-		"$geoIntersects requires a valid $geometry")
+	if query == nil {
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue,
+			"$geoIntersects requires a geometry")
+	}
+	return query, nil
 }
 
 // addGeoJSON flattens multipart geometries. Callers discard the shape when

@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Accept legacy `$centerSphere` syntax in `$geoIntersects`, matching
+  MongoDB 8.0's empty result when the circle is the last supplied shape.
+
 - Accept legacy longitude-latitude pairs as `$geoIntersects.$geometry`
   and ignore `$uniqueDocs` before or after the geometry.
 

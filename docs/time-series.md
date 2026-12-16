@@ -173,7 +173,9 @@ when creating the index.
 `$geoIntersects` accepts a legacy longitude-latitude pair as `$geometry`,
 in either array or document form. A legacy query pair requires exactly two
 numeric coordinates. The deprecated `$uniqueDocs` option is ignored
-before or after the geometry.
+before or after the geometry. MongoDB 8.0 also accepts a legacy
+`$centerSphere` in `$geoIntersects` and returns no matches when the
+circle is the last shape. Use `$geoWithin` to match locations within a circle.
 
 Use `$geoIntersects` with `$geometry` to expire a series whose metadata
 geometry overlaps the query geometry. For example, a stored LineString

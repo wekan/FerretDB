@@ -2262,3 +2262,60 @@ func TestGeoIntersectsLegacyOptions(t *testing.T) {
 		})
 	}
 }
+
+func TestGeoIntersectsLegacySphericalCircle(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	point := bson.D{{"type", "Point"}, {"coordinates", bson.A{0, 0}}}
+	line := bson.D{{"type", "LineString"}, {"coordinates", bson.A{bson.A{-1, 0}, bson.A{1, 0}}}}
+	polygon := bson.D{{"type", "Polygon"}, {"coordinates", bson.A{bson.A{bson.A{-1, -1}, bson.A{1, -1}, bson.A{0, 1}, bson.A{-1, -1}}}}}
+	_, err := collection.InsertMany(ctx, []any{
+		bson.D{{"location", bson.A{0, 0}}},
+		bson.D{{"location", point}},
+		bson.D{{"location", line}},
+		bson.D{{"location", polygon}},
+		bson.D{{"location", bson.D{{"type", "GeometryCollection"}, {"geometries", bson.A{point, line, polygon}}}}},
+	})
+	require.NoError(t, err)
+	cap := bson.E{Key: "$centerSphere", Value: bson.A{bson.A{0, 0}, 0.1}}
+	geometry := bson.E{Key: "$geometry", Value: point}
+	filter := func(operands bson.D) bson.D {
+		return bson.D{{"location", bson.D{{"$geoIntersects", operands}}}}
+	}
+	for _, test := range []struct {
+		name     string
+		operands bson.D
+		matches  bool
+		code     int32
+	}{
+		{"zero", bson.D{{"$centerSphere", bson.A{bson.A{0, 0}, 0}}}, false, 0},
+		{"small", bson.D{cap}, false, 0},
+		{"wholeSphere", bson.D{{"$centerSphere", bson.A{bson.A{0, 0}, math.Pi}}}, false, 0},
+		{"infinity", bson.D{{"$centerSphere", bson.A{bson.A{0, 0}, math.Inf(1)}}}, false, 0},
+		{"negative", bson.D{{"$centerSphere", bson.A{bson.A{0, 0}, -1}}}, false, 2},
+		{"outOfRange", bson.D{{"$centerSphere", bson.A{bson.A{181, 0}, 1}}}, false, 2},
+		{"geometryLast", bson.D{cap, geometry}, true, 0},
+		{"circleLast", bson.D{geometry, cap}, false, 0},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			count, err := collection.CountDocuments(ctx, filter(test.operands))
+			if test.code != 0 {
+				var commandErr mongo.CommandError
+				require.ErrorAs(t, err, &commandErr)
+				require.Equal(t, test.code, commandErr.Code)
+				return
+			}
+			require.NoError(t, err)
+			if test.matches {
+				require.Positive(t, count)
+			} else {
+				require.Zero(t, count)
+			}
+		})
+	}
+	_, err = collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"location", "2dsphere"}}})
+	require.NoError(t, err)
+	count, err := collection.CountDocuments(ctx, filter(bson.D{cap}))
+	require.NoError(t, err)
+	require.Zero(t, count)
+}
