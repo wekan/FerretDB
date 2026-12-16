@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Check BSON integers and doubles in their original numeric types before
+  converting them to signed 8-bit vector elements.
+
 - Support lists of `$elemMatch` conditions inside `$all`, including on
   dotted paths. Reject lists mixing element conditions and literals before
   scanning documents.

@@ -46,26 +46,38 @@ func decodeConversionVector(input types.Binary, order binary.ByteOrder) (*types.
 	return result, nil
 }
 
+// Check each BSON number in its original type before narrowing it.
+func vectorInt8(value any) (int8, bool) {
+	switch n := value.(type) {
+	case int32:
+		if n >= math.MinInt8 && n <= math.MaxInt8 {
+			return int8(n), true
+		}
+	case float64:
+		if n >= math.MinInt8 && n <= math.MaxInt8 && n == math.Trunc(n) {
+			return int8(n), true
+		}
+	}
+	return 0, false
+}
+
 func encodeConversionVector(input *types.Array, rawSubtype any, order binary.ByteOrder) (types.Binary, error) {
 	kind := vector.PackedBits
 	for i := range input.Len() {
 		switch n := must.NotFail(input.Get(i)).(type) {
 		case bool:
 		case int32:
-			switch {
-			case n < -128 || n > 127:
+			if _, ok := vectorInt8(n); !ok {
 				return types.Binary{}, handlererrors.NewCommandErrorMsg(conversionFailure, "Conversion to a BSON vector supports only INT8 integers")
-			case n != 0 && n != 1 && kind == vector.PackedBits:
+			}
+			if n != 0 && n != 1 && kind == vector.PackedBits {
 				kind = vector.Int8
 			}
 		case float64:
-			switch {
-			case n >= -128 && n <= 127 && n == math.Trunc(n):
-				if kind == vector.PackedBits {
-					kind = vector.Int8
-				}
-			default:
+			if _, ok := vectorInt8(n); !ok {
 				kind = vector.Float32
+			} else if kind == vector.PackedBits {
+				kind = vector.Int8
 			}
 		default:
 			return types.Binary{}, handlererrors.NewCommandErrorMsg(conversionFailure, "Conversion to a BSON vector requires booleans, int32, or doubles")
@@ -97,13 +109,23 @@ func encodeConversionVector(input *types.Array, rawSubtype any, order binary.Byt
 	data[0], data[1] = kind, byte(padding)
 	payload := data[2:]
 	for i := range input.Len() {
-		var n float64
-		switch value := must.NotFail(input.Get(i)).(type) {
-		case bool:
-			switch kind {
-			case vector.Int8:
+		element := must.NotFail(input.Get(i))
+		if kind == vector.Int8 {
+			if _, ok := element.(bool); ok {
 				return types.Binary{}, handlererrors.NewCommandErrorMsg(16003, "Cannot convert BSON boolean to an INT8 vector element")
-			case vector.Float32:
+			}
+			n, ok := vectorInt8(element)
+			if !ok {
+				return types.Binary{}, handlererrors.NewCommandErrorMsg(conversionFailure, "Conversion to a BSON vector supports only INT8 integers")
+			}
+			payload[i] = byte(n)
+			continue
+		}
+
+		var n float64
+		switch value := element.(type) {
+		case bool:
+			if kind == vector.Float32 {
 				return types.Binary{}, handlererrors.NewCommandErrorMsg(16005, "Cannot convert BSON boolean to a FLOAT32 vector element")
 			}
 			if value {
@@ -119,11 +141,6 @@ func encodeConversionVector(input *types.Array, rawSubtype any, order binary.Byt
 			if n == 1 {
 				payload[i/8] |= 1 << uint(7-i%8)
 			}
-		case vector.Int8:
-			if n < math.MinInt8 || n > math.MaxInt8 || n != math.Trunc(n) {
-				return types.Binary{}, handlererrors.NewCommandErrorMsg(conversionFailure, "Conversion to a BSON vector supports only INT8 integers")
-			}
-			payload[i] = byte(int8(n))
 		case vector.Float32:
 			order.PutUint32(payload[i*4:], math.Float32bits(float32(n)))
 		}

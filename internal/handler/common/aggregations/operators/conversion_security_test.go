@@ -252,11 +252,23 @@ func TestVectorConversionLimits(t *testing.T) {
 	ints, err := encode(int32(-128), 127.0, -1.0)
 	require.NoError(t, err)
 	assert.Equal(t, []byte{vector.Int8, 0, 0x80, 0x7f, 0xff}, ints)
-	for _, n := range []int32{-129, 128} {
-		_, err := encode(n)
-		require.Error(t, err)
+	for n := int32(math.MinInt8); n <= math.MaxInt8; n++ {
+		got, err := encode(int32(-1), n, float64(n))
+		require.NoError(t, err)
+		assert.Equal(t, []byte{vector.Int8, 0, 0xff, byte(n), byte(n)}, got)
 	}
-	floats, err := encode(128.0)
-	require.NoError(t, err)
-	assert.Equal(t, vector.Float32, floats[0])
+	for _, n := range []int32{math.MinInt32, -129, 128, math.MaxInt32} {
+		for _, prefix := range []any{int32(-1), 0.5} {
+			got, err := encode(prefix, n)
+			require.Error(t, err)
+			assert.Nil(t, got)
+		}
+	}
+	for _, n := range []float64{-129, 128, -0.5, math.NaN(), math.Inf(-1), math.Inf(1)} {
+		floats, err := encode(int32(-1), n)
+		require.NoError(t, err)
+		assert.Equal(t, vector.Float32, floats[0])
+	}
+	_, err = encode(true, int32(-1))
+	require.Error(t, err)
 }
