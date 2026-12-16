@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Evaluate whole change-stream namespace and document key predicates and
+  resume token presence before reporting a missing required image.
+
 - Use change-stream cluster timestamps, wall times, and update descriptions
   when evaluating metadata filters before a missing required-image error.
   Preserve the recorded wall time when decoding PostgreSQL journal rows.

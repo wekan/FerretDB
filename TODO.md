@@ -143,7 +143,8 @@ newest push, and the platforms each test image publishes from its registry.
   Verify remaining change-stream match rewrites beyond metadata comparisons,
   membership and negation in `$expr` and positive scalar predicates after
   `$redact`. Time and update-description predicates use the metadata already
-  present before image lookup. MongoDB 8.0 and FerretDB
+  present before image lookup, as do whole namespace, whole document key,
+  and resume token presence predicates. MongoDB 8.0 and FerretDB
   both retain the required-image error in the tested cases after root
   replacement and when a filter depends on a computed field.
   Extend atomic recording to the other backends and

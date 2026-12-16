@@ -232,7 +232,8 @@ func changeMetadataSource(path string, prefix []aggregations.Stage, redactSafe b
 		}
 	}
 	switch path {
-	case "operationType", "ns.db", "ns.coll", "documentKey._id", "clusterTime", "wallTime", "updateDescription":
+	case "_id", "operationType", "ns", "ns.db", "ns.coll", "documentKey", "documentKey._id",
+		"clusterTime", "wallTime", "updateDescription":
 		return path, true
 	default:
 		return path, strings.HasPrefix(path, "updateDescription.")

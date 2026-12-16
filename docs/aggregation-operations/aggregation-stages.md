@@ -470,8 +470,9 @@ On SQLite and PostgreSQL, pre- and post-images are disabled by default.
 Writes made without enabling the setting have no images for `whenAvailable` and `required`. Optional images return
 `null`, while required images close the stream with `NoMatchingDocument`. A
 `$match` can exclude an event before that check when predicates on
-`operationType`, `ns.db`, `ns.coll`, `documentKey._id`, `clusterTime`,
-`wallTime`, or `updateDescription` already reject the event. This also applies
+`_id` (the resume token), `operationType`, `ns`, `ns.db`, `ns.coll`,
+`documentKey`, `documentKey._id`, `clusterTime`, `wallTime`, or
+`updateDescription` already reject the event. This also applies
 through `$project`, `$set`, `$addFields`, and `$unset` when those stages
 preserve the matched field or copy it to a direct alias.
 This includes direct metadata comparisons, membership, and negation in
