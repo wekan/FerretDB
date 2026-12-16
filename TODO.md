@@ -120,8 +120,7 @@ newest push, and the platforms each test image publishes from its registry.
   even when their spherical distance is within the requested radius.
   Verify compound geospatial index eligibility for remaining leading-field
   predicates, multikey paths, and collations. Persist leading
-  multikey history for partial compound geospatial indexes on SQLite
-  and for compound geospatial indexes on other backends.
+  multikey history for compound geospatial indexes on backends other than SQLite.
   Verify remaining find proximity predicate syntax, option combinations, and
   planner details against MongoDB.
   Verify on live backends and against MongoDB.

@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Persist leading multikey history for partial compound `2dsphere` indexes
+  on SQLite. Only indexed documents matching the partial filter set the flag.
+  Index format 8 initializes partial index history without resetting the
+  history of ordinary indexes.
+
 - Persist multikey history for the leading ordinary field of non-partial
   compound `2dsphere` indexes on SQLite. Updates and deletes retain the
   restriction on `$expr` bounds until index rebuild. SQLite index format 7

@@ -38,8 +38,10 @@ const (
 	//   5: ordinary compound B-tree write checks also reject parallel arrays.
 	//   6: wildcard text declarations no longer use an invalid JSON path.
 	//   7: compound 2dsphere indexes retain leading multikey history.
-	CurrentIndexFormat = 7
-	geoHistoryFormat   = 7
+	//   8: partial compound 2dsphere indexes retain filtered multikey history.
+	CurrentIndexFormat      = 8
+	partialGeoHistoryFormat = 8
+	geoHistoryFormat        = 7
 
 	// wildcardTextIndexFormat fixes physical placeholders for wildcard text indexes.
 	wildcardTextIndexFormat = 6

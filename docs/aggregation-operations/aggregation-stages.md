@@ -212,13 +212,20 @@ If no other predicate or index supplies a plan, both execution and
 `queryPlanner` explain return error 291. When every unhinted plan depends
 on `$expr` bounds, planning can scan the collection to check for arrays.
 It does not evaluate the query or calculate distances during this check.
-On SQLite, a compound `2dsphere` index without a partial filter remembers
-when an indexed document contains an array along the leading ordinary path.
+On SQLite, a compound `2dsphere` index remembers when an indexed document
+contains an array along the leading ordinary path. For a partial index,
+only documents matching the partial filter contribute. For example, with
+`partialFilterExpression: { active: true }`, an inactive document with an
+array prefix and a location sets the flag when it becomes active. Making
+it inactive again leaves the flag set.
+
 The restriction survives updates, deletes, and restarts. Drop and recreate
-the index to recalculate it. Upgrading to SQLite index format 7 scans
-existing documents once per affected index. Arrays removed before the
-upgrade cannot be recovered. Partial indexes and other backends use
-current documents only.
+the index to recalculate it. SQLite index formats 7 and 8 initialize history
+from existing documents for ordinary and partial indexes respectively.
+Upgrading from format 7 preserves ordinary index history. Arrays removed
+before tracking began cannot be recovered. Other backends use current
+documents only.
+
 When the leading field is itself a `2dsphere` key, use spherical
 `$geoWithin` or `$geoIntersects` on that field. Array equality and
 planar shapes do not make a later geospatial key eligible.

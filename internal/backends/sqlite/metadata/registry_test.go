@@ -1714,12 +1714,27 @@ func TestPublishTimeSeriesRejectsChangedRetention(t *testing.T) {
 
 func TestGeoHistoryUpgrade(t *testing.T) {
 	t.Parallel()
+	t.Run("ordinary", func(t *testing.T) { testGeoHistoryUpgrade(t, geoHistoryFormat-1) })
+	t.Run("partial", func(t *testing.T) { testGeoHistoryUpgrade(t, partialGeoHistoryFormat-1) })
+}
+
+func testGeoHistoryUpgrade(t *testing.T, format int) {
 	ctx := testutil.Ctx(t)
 	uri := testutil.TestSQLiteURI(t, "")
 	sp, err := state.NewProvider("")
 	require.NoError(t, err)
 	const dbName, name = "geo", "items"
 	index := IndexInfo{Name: "geo_tag", Key: []IndexKeyPair{{Field: "tag.child"}, {Field: "point", Sphere2D: true}}}
+	indexesToCreate := []IndexInfo{index}
+	if format == geoHistoryFormat {
+		filter, err := types.NewDocument("active", true)
+		require.NoError(t, err)
+		index.PartialFilterExpression, err = sjson.Marshal(filter)
+		require.NoError(t, err)
+		// Format 7 already has a history table for the ordinary index.
+		indexesToCreate[0].Name = "ordinary"
+		indexesToCreate = append(indexesToCreate, index)
+	}
 	open := func() *Registry {
 		r, err := NewRegistry(uri, 100, testutil.Logger(t), sp)
 		require.NoError(t, err)
@@ -1728,10 +1743,10 @@ func TestGeoHistoryUpgrade(t *testing.T) {
 	func() {
 		r := open()
 		defer r.Close()
-		require.NoError(t, r.IndexesCreate(ctx, dbName, name, []IndexInfo{index}))
+		require.NoError(t, r.IndexesCreate(ctx, dbName, name, indexesToCreate))
 		c := mustCollectionGet(t, ctx, r, dbName, name)
 		db := r.DatabaseGetExisting(ctx, dbName)
-		c.Settings.IndexFormat = geoHistoryFormat - 1
+		c.Settings.IndexFormat = format
 		require.NoError(t, db.InTransaction(ctx, func(tx *fsql.Tx) error {
 			if err := dropGeoHistory(ctx, tx, c.TableName, index); err != nil {
 				return err
@@ -1743,7 +1758,7 @@ func TestGeoHistoryUpgrade(t *testing.T) {
 		require.NoError(t, err)
 		point, err := types.NewArray(int32(1), int32(2))
 		require.NoError(t, err)
-		doc, err := types.NewDocument("_id", "a", "tag", tag, "point", point)
+		doc, err := types.NewDocument("_id", "a", "tag", tag, "point", point, "active", true)
 		require.NoError(t, err)
 		data, err := sjson.Marshal(doc)
 		require.NoError(t, err)
@@ -1761,7 +1776,12 @@ func TestGeoHistoryUpgrade(t *testing.T) {
 	r := open()
 	defer r.Close()
 	c := mustCollectionGet(t, ctx, r, dbName, name)
-	indexes := []backends.IndexInfo{{Name: index.Name}}
+	indexes := make([]backends.IndexInfo, len(indexesToCreate))
+	for i, created := range indexesToCreate {
+		indexes[i].Name = created.Name
+	}
 	require.NoError(t, c.LoadGeoHistory(ctx, r.DatabaseGetExisting(ctx, dbName), indexes))
-	require.True(t, indexes[0].GeoPrefixMultikey)
+	for _, loaded := range indexes {
+		require.True(t, loaded.GeoPrefixMultikey, loaded.Name)
+	}
 }

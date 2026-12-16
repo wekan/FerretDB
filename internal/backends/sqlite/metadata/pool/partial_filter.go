@@ -24,16 +24,17 @@ import (
 	"github.com/FerretDB/FerretDB/internal/handler/sjson"
 )
 
-// TimeSeriesTTLFilter matches a validated metadata filter against a measurement.
-const TimeSeriesTTLFilter = "ferret_timeseries_ttl_filter"
+// PartialIndexFilter evaluates a BSON partial index predicate. Keep the SQL
+// function name used in existing time-series TTL index definitions.
+const PartialIndexFilter = "ferret_timeseries_ttl_filter"
 
 func init() {
-	sqlite.MustRegisterDeterministicScalarFunction(TimeSeriesTTLFilter, 2,
+	sqlite.MustRegisterDeterministicScalarFunction(PartialIndexFilter, 2,
 		func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
 			document, validDocument := args[0].(string)
 			filter, validFilter := args[1].(string)
 			if !validDocument || !validFilter {
-				return nil, errors.New("time-series TTL filter requires two SJSON documents")
+				return nil, errors.New("partial index filter requires two SJSON documents")
 			}
 			doc, err := sjson.Unmarshal([]byte(document))
 			if err != nil {

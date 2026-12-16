@@ -1682,14 +1682,26 @@ func TestAggregateGeoNearMultikeyHistory(t *testing.T) {
 	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
 		t.Skip("requires durable geospatial multikey metadata")
 	}
+	t.Run("ordinary", func(t *testing.T) { testGeoNearMultikeyHistory(t, false) })
+	t.Run("partial", func(t *testing.T) { testGeoNearMultikeyHistory(t, true) })
+}
+
+func testGeoNearMultikeyHistory(t *testing.T, partial bool) {
 	ctx, coll := setup.Setup(t)
 	point := bson.A{1, 0}
-	_, err := coll.InsertOne(ctx, bson.D{{"_id", 1}, {"tag", bson.A{1}}, {"point", point}})
+	_, err := coll.InsertOne(ctx, bson.D{{"_id", 1}, {"tag", bson.A{1}}, {"point", point}, {"scope", "team's"}})
 	require.NoError(t, err)
 	model := mongo.IndexModel{Keys: bson.D{{"tag", 1}, {"point", "2dsphere"}}}
+	partialFilter := bson.D{{"scope", "team's"}}
+	if partial {
+		model.Options = options.Index().SetPartialFilterExpression(partialFilter)
+	}
 	index, err := coll.Indexes().CreateOne(ctx, model)
 	require.NoError(t, err)
 	query := bson.D{{"$expr", bson.D{{"$eq", bson.A{"$tag", 1}}}}}
+	if partial {
+		query = append(query, partialFilter...)
+	}
 	spec := bson.D{{"key", "point"}, {"near", bson.D{{"type", "Point"}, {"coordinates", bson.A{0, 0}}}}, {"distanceField", "distance"}, {"query", query}}
 	cmd := bson.D{{"aggregate", coll.Name()}, {"pipeline", bson.A{bson.D{{"$geoNear", spec}}}}, {"cursor", bson.D{}}}
 	check := func(multikey bool) {
@@ -1721,7 +1733,7 @@ func TestAggregateGeoNearMultikeyHistory(t *testing.T) {
 	set(1)
 	check(true)
 	rebuild()
-	_, err = coll.InsertOne(ctx, bson.D{{"_id", 2}, {"tag", bson.A{2}}, {"point", point}})
+	_, err = coll.InsertOne(ctx, bson.D{{"_id", 2}, {"tag", bson.A{2}}, {"point", point}, {"scope", "team's"}})
 	require.NoError(t, err)
 	_, err = coll.DeleteOne(ctx, bson.M{"_id": 2})
 	require.NoError(t, err)
@@ -1731,6 +1743,18 @@ func TestAggregateGeoNearMultikeyHistory(t *testing.T) {
 	set(1)
 	check(true)
 	rebuild()
+	if partial {
+		_, err = coll.InsertOne(ctx, bson.D{{"_id", 3}, {"tag", bson.A{3}}, {"point", point}, {"scope", "other"}})
+		require.NoError(t, err)
+		check(false)
+		rebuild()
+		for _, scope := range []string{"team's", "other"} {
+			_, err = coll.UpdateOne(ctx, bson.M{"_id": 3}, bson.M{"$set": bson.M{"scope": scope}})
+			require.NoError(t, err)
+		}
+		check(true)
+		rebuild()
+	}
 }
 
 func TestAggregateGeoNearCompoundDottedPrefix(t *testing.T) {

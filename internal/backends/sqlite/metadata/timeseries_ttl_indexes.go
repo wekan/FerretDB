@@ -213,7 +213,7 @@ func timeSeriesTTLPredicate(filter []byte) string {
 			filter = must.NotFail(sjson.Marshal(normalized))
 		}
 	}
-	return fmt.Sprintf("%s(json(%s), %s) = 1", pool.TimeSeriesTTLFilter, DefaultColumn, LabelLiteral(string(filter)))
+	return fmt.Sprintf("%s(json(%s), %s) = 1", pool.PartialIndexFilter, DefaultColumn, LabelLiteral(string(filter)))
 }
 
 // normalizeTimeSeriesTTLAll expands each validated $all into independent

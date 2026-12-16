@@ -327,7 +327,11 @@ func (r *Registry) upgradeIndexFormat(
 		}
 
 		for _, index := range c.Settings.Indexes {
-			if c.Settings.IndexFormat < geoHistoryFormat {
+			historyFormat := geoHistoryFormat
+			if len(index.PartialFilterExpression) != 0 {
+				historyFormat = partialGeoHistoryFormat
+			}
+			if c.Settings.IndexFormat < historyFormat {
 				if err := createGeoHistory(ctx, tx, c.TableName, index); err != nil {
 					return err
 				}

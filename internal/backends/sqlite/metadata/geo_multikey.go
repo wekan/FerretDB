@@ -26,7 +26,7 @@ import (
 )
 
 func geoHistoryName(table string, index IndexInfo) string {
-	if len(index.Key) < 2 || index.Key[0].Sphere2D || len(index.PartialFilterExpression) != 0 {
+	if len(index.Key) < 2 || index.Key[0].Sphere2D {
 		return ""
 	}
 	for _, key := range index.Key[1:] {
@@ -44,19 +44,24 @@ func createGeoHistory(ctx context.Context, tx *fsql.Tx, table string, index Inde
 	if name == "" {
 		return nil
 	}
-	quote := func(field string) string { return "'" + strings.ReplaceAll(field, "'", "''") + "'" }
-	fields := []string{quote(index.Key[0].Field)}
+	fields := []string{LabelLiteral(index.Key[0].Field)}
 	if index.Sphere2DIndexVersion != 1 {
 		for _, key := range index.Key[1:] {
 			if key.Sphere2D {
-				fields = append(fields, quote(key.Field))
+				fields = append(fields, LabelLiteral(key.Field))
 			}
 		}
 	}
 	col := journalIdentifier(DefaultColumn)
 	source := journalIdentifier(table)
 	check := func(value string) string {
-		return pool.GeoMultikeyFunction + "(json(" + value + "), " + strings.Join(fields, ", ") + ")"
+		array := pool.GeoMultikeyFunction + "(json(" + value + "), " + strings.Join(fields, ", ") + ")"
+		if len(index.PartialFilterExpression) == 0 {
+			return array
+		}
+		// Only decode the full document for arrays with an indexed location.
+		filter := pool.PartialIndexFilter + "(json(" + value + "), " + LabelLiteral(string(index.PartialFilterExpression)) + ")"
+		return "CASE WHEN " + array + " THEN " + filter + " ELSE 0 END"
 	}
 	if _, err := tx.ExecContext(ctx, "CREATE TABLE "+name+" (flag INTEGER PRIMARY KEY)"); err != nil {
 		return err
