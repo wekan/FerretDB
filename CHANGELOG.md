@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Accept finite Decimal128 coordinates in `$geoNear` origins expressed as
+  GeoJSON points or legacy coordinate pairs.
+
 - Replace scalar and array parents when writing nested `$geoNear` output
   paths, while preserving sibling fields in existing documents.
 

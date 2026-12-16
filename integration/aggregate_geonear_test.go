@@ -1118,3 +1118,54 @@ func TestAggregateGeoNearOutputPaths(t *testing.T) {
 		}
 	})
 }
+
+func TestAggregateGeoNearDecimalOrigin(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	point := bson.D{{"type", "Point"}, {"coordinates", bson.A{0, 0}}}
+	_, err := collection.InsertOne(ctx, bson.D{{"location", point}})
+	require.NoError(t, err)
+	_, err = collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"location", "2dsphere"}}})
+	require.NoError(t, err)
+	longitude, err := primitive.ParseDecimal128("0.1")
+	require.NoError(t, err)
+	zero, err := primitive.ParseDecimal128("0")
+	require.NoError(t, err)
+	nan, err := primitive.ParseDecimal128("NaN")
+	require.NoError(t, err)
+	infinity, err := primitive.ParseDecimal128("Infinity")
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name     string
+		near     any
+		distance float64
+		code     int32
+	}{
+		{"GeoJSON", bson.D{{"type", "Point"}, {"coordinates", bson.A{longitude, zero}}}, 6_378_100 * math.Pi / 1800, 0},
+		{"LegacyArray", bson.A{longitude, zero}, math.Pi / 1800, 0},
+		{"LegacyDocument", bson.D{{"x", longitude}, {"y", zero}}, math.Pi / 1800, 0},
+		{"NaN", bson.D{{"type", "Point"}, {"coordinates", bson.A{nan, zero}}}, 0, 2},
+		{"Infinity", bson.D{{"type", "Point"}, {"coordinates", bson.A{infinity, zero}}}, 0, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := bson.D{{"near", tc.near}, {"distanceField", "distance"}, {"spherical", true}}
+			pipeline := bson.A{bson.D{{"$geoNear", spec}}}
+			cmd := bson.D{{"aggregate", collection.Name()}, {"pipeline", pipeline}, {"cursor", bson.D{}}}
+			request := bson.D{{"explain", cmd}, {"verbosity", "queryPlanner"}}
+			err := collection.Database().RunCommand(ctx, request).Err()
+			if tc.code != 0 {
+				var cmdErr mongo.CommandError
+				require.ErrorAs(t, err, &cmdErr)
+				require.Equal(t, tc.code, cmdErr.Code)
+				return
+			}
+			require.NoError(t, err)
+			cursor, err := collection.Aggregate(ctx, pipeline)
+			require.NoError(t, err)
+			var rows []struct{ Distance float64 }
+			require.NoError(t, cursor.All(ctx, &rows))
+			require.Len(t, rows, 1)
+			require.InDelta(t, tc.distance, rows[0].Distance, 1e-6)
+		})
+	}
+}
