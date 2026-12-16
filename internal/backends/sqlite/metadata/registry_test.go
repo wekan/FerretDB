@@ -498,6 +498,7 @@ func TestTimeSeriesBucketCatalogLifecycle(t *testing.T) {
 		"ALTER TABLE " + timeSeriesBucketCounters(tableName) + " DROP COLUMN kept_open_large",
 		"ALTER TABLE " + catalog + " DROP COLUMN kept_open_large",
 		"ALTER TABLE " + timeSeriesBucketCounters(tableName) + " DROP COLUMN converted_unsorted",
+		"ALTER TABLE " + timeSeriesBucketCounters(tableName) + " DROP COLUMN batch_watermark",
 		"ALTER TABLE " + catalog + " DROP COLUMN unsorted",
 	} {
 		_, err = db.ExecContext(ctx, sql)

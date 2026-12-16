@@ -86,6 +86,8 @@ counters `numBucketsClosedDueToCount`, `numBucketsClosedDueToSize`, and
 `numBucketsArchivedDueToTimeBackward` counts archival when a write needs
 an earlier window. `numBucketsReopened` and `numBucketsClosedDueToReopening`
 record reopening a compatible bucket and closing the one it replaces.
+A bucket already written in the same batch can be reused without a
+reopen event.
 `numBucketsFetched` counts reopening an archived bucket by its known ID.
 `numBucketsQueried` counts reopening a time-closed bucket found by a catalog
 query. Query-based reopening uses a visible ascending index starting with

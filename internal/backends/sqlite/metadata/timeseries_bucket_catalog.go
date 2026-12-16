@@ -46,14 +46,14 @@ func ensureTimeSeriesBucketCounters(ctx context.Context, tx *fsql.Tx, table stri
 		archived_time_backward INTEGER NOT NULL DEFAULT 0, closed_reopening INTEGER NOT NULL DEFAULT 0,
 		fetched INTEGER NOT NULL DEFAULT 0, queried INTEGER NOT NULL DEFAULT 0, queries_failed INTEGER NOT NULL DEFAULT 0,
 		opened_metadata INTEGER NOT NULL DEFAULT 0, kept_open_large INTEGER NOT NULL DEFAULT 0,
-		converted_unsorted INTEGER NOT NULL DEFAULT 0
+		converted_unsorted INTEGER NOT NULL DEFAULT 0, batch_watermark INTEGER
 	) STRICT`)
 	return err
 }
 
-// ensureTimeSeriesClosureCounters adds counters introduced after the table
+// ensureTimeSeriesCounterColumns adds counters introduced after the table
 // was created without resetting its existing totals.
-func ensureTimeSeriesClosureCounters(ctx context.Context, tx *fsql.Tx, table string) error {
+func ensureTimeSeriesCounterColumns(ctx context.Context, tx *fsql.Tx, table string) error {
 	for _, column := range []string{"closed_count", "closed_schema", "closed_size", "closed_time_forward", "reopened", "archived_time_backward", "closed_reopening", "fetched", "queried", "queries_failed", "opened_metadata", "kept_open_large", "converted_unsorted"} {
 		var exists bool
 		q := "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?) WHERE name = ?)"
@@ -66,6 +66,15 @@ func ensureTimeSeriesClosureCounters(ctx context.Context, tx *fsql.Tx, table str
 				return err
 			}
 		}
+	}
+	var hasWatermark bool
+	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?) WHERE name = 'batch_watermark')",
+		table+timeSeriesCounterSuffix).Scan(&hasWatermark); err != nil {
+		return err
+	}
+	if !hasWatermark {
+		_, err := tx.ExecContext(ctx, "ALTER TABLE "+timeSeriesBucketCounters(table)+" ADD COLUMN batch_watermark INTEGER")
+		return err
 	}
 	return nil
 }
@@ -96,11 +105,17 @@ func ensureTimeSeriesClosureTrigger(ctx context.Context, tx *fsql.Tx, table stri
 	return err
 }
 
-// TimeSeriesInsertWatermark records the last live measurement before a batch.
+// TimeSeriesInsertWatermark records the last live measurement before a batch
+// so assignment can distinguish pending measurements from committed ones.
 func TimeSeriesInsertWatermark(ctx context.Context, tx *fsql.Tx, table string) (int64, error) {
 	q := fmt.Sprintf("SELECT COALESCE(max(%s), 0) FROM %s", RecordIDColumn, journalIdentifier(table))
 	var watermark int64
-	err := tx.QueryRowContext(ctx, q).Scan(&watermark)
+	if err := tx.QueryRowContext(ctx, q).Scan(&watermark); err != nil {
+		return 0, err
+	}
+	q = "INSERT INTO " + timeSeriesBucketCounters(table) + " (id, inserts, updates, measurements, batch_watermark)" +
+		" VALUES (1, 0, 0, 0, ?) ON CONFLICT(id) DO UPDATE SET batch_watermark = excluded.batch_watermark"
+	_, err := tx.ExecContext(ctx, q, watermark)
 	return watermark, err
 }
 
@@ -132,10 +147,9 @@ func RecordTimeSeriesInserts(ctx context.Context, tx *fsql.Tx, table string, opt
 		SELECT 1, count(DISTINCT CASE WHEN %[2]s > ?1 THEN %[2]s END),
 			count(DISTINCT CASE WHEN %[2]s <= ?1 THEN %[2]s END), count(*), ?2
 		FROM %[3]s WHERE %[4]s > ?1 AND %[2]s IS NOT NULL
-		HAVING count(*) > 0
 		ON CONFLICT(id) DO UPDATE SET inserts = inserts + excluded.inserts,
 			updates = updates + excluded.updates, measurements = measurements + excluded.measurements,
-			converted_unsorted = converted_unsorted + excluded.converted_unsorted`,
+			converted_unsorted = converted_unsorted + excluded.converted_unsorted, batch_watermark = NULL`,
 		timeSeriesBucketCounters(table), timeSeriesBucketID, journalIdentifier(table), RecordIDColumn)
 	_, err = tx.ExecContext(ctx, q, watermark, converted)
 	return err

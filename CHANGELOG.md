@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Reuse SQLite time-series buckets already written in the current batch
+  without treating them as reopened buckets.
+
 - Require a suitable index for query-based reopening of SQLite time-series
   buckets. Archived buckets can still reopen by ID.
 
