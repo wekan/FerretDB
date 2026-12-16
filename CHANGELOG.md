@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- List Amazon DocumentDB vector indexes through `$listSearchIndexes`.
+  Collect the upstream index cursor, filter out ordinary indexes, and
+  return vector definitions in a single aggregate batch.
+
 - Translate supported MongoDB `createSearchIndexes` vector definitions to
   Amazon DocumentDB HNSW `createIndexes` requests and return the index names.
 

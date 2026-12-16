@@ -175,7 +175,8 @@ newest push, and the platforms each test image publishes from its registry.
   DocumentDB 5.0 and 8.0 clusters. Verify which vector score metadata, if any,
   the hosted engines expose before mapping MongoDB's `vectorSearchScore`.
   Verify translated vector index creation and index visibility on live
-  clusters. Evaluate search-index list, update, and drop translation.
+  clusters, including paginated listing. Evaluate search-index update and
+  drop translation.
 - **Hashed indexes:** SQLite maintains single-field and compound hashed
   indexes and uses them for eligible scalar equality and membership filters.
   Decimal128 keys use MongoDB rounding. Numeric candidates cover differing

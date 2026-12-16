@@ -100,10 +100,14 @@ func (r *Router) Route(ctx context.Context, header *wire.MsgHeader, body wire.Ms
 	msg, _ := body.(*wire.OpMsg)
 	noReply := msg != nil && msg.Flags.FlagSet(wire.OpMsgMoreToCome)
 	var createdIndexes []string
+	var indexListing *documentDBIndexListing
 	if r.documentDBVersion != 0 && msg != nil && !noReply {
 		translated, names, err := rewriteDocumentDBSearchIndexes(msg, r.documentDBVersion)
 		if err == nil && translated == msg {
-			translated, err = rewriteDocumentDBVector(msg, r.documentDBVersion)
+			translated, indexListing, err = rewriteDocumentDBIndexListing(msg)
+			if err == nil && translated == msg {
+				translated, err = rewriteDocumentDBVector(msg, r.documentDBVersion)
+			}
 		}
 		createdIndexes = names
 		if err != nil {
@@ -136,6 +140,9 @@ func (r *Router) Route(ctx context.Context, header *wire.MsgHeader, body wire.Ms
 	replyHeader, reply, err := r.ReadResponse()
 	if err != nil {
 		return nil, nil, err
+	}
+	if indexListing != nil {
+		return r.documentDBIndexListingReply(ctx, header.RequestID, replyHeader, reply, indexListing)
 	}
 	return documentDBSearchIndexReply(replyHeader, reply, createdIndexes)
 }

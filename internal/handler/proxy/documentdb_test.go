@@ -457,3 +457,76 @@ func TestDocumentDBCreateVectorIndex(t *testing.T) {
 	require.Same(t, header, gotHeader)
 	require.Same(t, failed, gotReply)
 }
+
+func TestDocumentDBListVectorIndexes(t *testing.T) {
+	t.Parallel()
+	d := func(pairs ...any) *types.Document { return must.NotFail(types.NewDocument(pairs...)) }
+	array := func(values ...any) *types.Array { return must.NotFail(types.NewArray(values...)) }
+	op := func(pairs ...any) *wire.OpMsg {
+		return must.NotFail(wire.NewOpMsg(must.NotFail(bson.FromDocument(d(pairs...)))))
+	}
+	client, server := net.Pipe()
+	defer client.Close()
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	require.NoError(t, server.SetDeadline(time.Now().Add(5*time.Second)))
+	router := Router{documentDBVersion: DocumentDB8, conn: client, bufr: bufio.NewReader(client), bufw: bufio.NewWriter(client)}
+	results := make(chan wire.MsgBody, 2)
+	upstreamErr := make(chan error, 1)
+	go func() {
+		reader, writer := bufio.NewReader(server), bufio.NewWriter(server)
+		const ns = "test.$cmd.listIndexes.items"
+		batches := []*wire.OpMsg{
+			op("ok", float64(1), "cursor", d("id", int64(11), "ns", ns, "firstBatch",
+				array(d("name", "_id_", "key", d("_id", int32(1)))))),
+			op("ok", float64(1), "cursor", d("id", int64(0), "ns", ns, "nextBatch", array(
+				d("name", "wanted", "key", d("embedding", "vector"), "vectorOptions", d("type", "hnsw", "dimensions", int32(3), "similarity", "cosine")),
+				d("name", "other", "key", d("otherField", "vector"), "vectorOptions", d("type", "ivfflat", "dimensions", int32(3), "similarity", "euclidean")),
+			))),
+		}
+		for _, reply := range batches {
+			header, body, err := wire.ReadMessage(reader)
+			if err != nil {
+				upstreamErr <- err
+				return
+			}
+			results <- body
+			err = wire.WriteMessage(writer, &wire.MsgHeader{
+				MessageLength: int32(wire.MsgHeaderLen + reply.Size()), OpCode: wire.OpCodeMsg, ResponseTo: header.RequestID,
+			}, reply)
+			if err == nil {
+				err = writer.Flush()
+			}
+			if err != nil {
+				upstreamErr <- err
+				return
+			}
+		}
+		upstreamErr <- nil
+	}()
+
+	msg := must.NotFail(wire.NewOpMsg(must.NotFail(bson.FromDocument(d(
+		"aggregate", "items", "pipeline", array(d("$listSearchIndexes", d("name", "wanted"))),
+		"cursor", d(), "lsid", d("id", "example"), "$db", "test",
+	)))))
+	_, response, err := router.Route(ctx, &wire.MsgHeader{
+		MessageLength: int32(wire.MsgHeaderLen + msg.Size()), OpCode: wire.OpCodeMsg, RequestID: 8,
+	}, msg)
+	require.NoError(t, err)
+	require.NoError(t, <-upstreamErr)
+	forwarded := must.NotFail(bson.ToDocument(must.NotFail((<-results).(*wire.OpMsg).Section0())))
+	require.Equal(t, "listIndexes", forwarded.Command())
+	require.Equal(t, "items", must.NotFail(forwarded.Get("listIndexes")))
+	next := must.NotFail(bson.ToDocument(must.NotFail((<-results).(*wire.OpMsg).Section0())))
+	require.EqualValues(t, 11, must.NotFail(next.Get("getMore")))
+	require.Equal(t, "$cmd.listIndexes.items", must.NotFail(next.Get("collection")))
+	require.Equal(t, must.NotFail(forwarded.Get("lsid")), must.NotFail(next.Get("lsid")))
+
+	reply := must.NotFail(bson.ToDocument(must.NotFail(response.(*wire.OpMsg).Section0())))
+	require.Equal(t, d("id", int64(0), "ns", "test.items", "firstBatch", array(d(
+		"name", "wanted", "type", "vectorSearch",
+		"latestDefinition", d("fields", array(d("type", "vector", "path", "embedding",
+			"numDimensions", int32(3), "similarity", "cosine", "indexingMethod", "hnsw"))),
+	))), must.NotFail(reply.Get("cursor")))
+}
