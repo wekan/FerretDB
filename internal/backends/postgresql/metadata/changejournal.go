@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgerrcode"
@@ -333,7 +334,7 @@ func (j *changeJournal) Read(ctx context.Context, sequence int64, limit int) (ba
 		var op *string
 		var before, after []byte
 		var record backends.ChangeRecord
-		wallTime := &record.WallTime
+		var wallTime *time.Time
 		var sameCollection bool
 		if err := rows.Scan(&batch.Earliest, &batch.Latest, &seq, &wallTime, &op, &before, &after, &record.Collection, &sameCollection, &batch.Retired); err != nil {
 			return backends.ChangeBatch{}, err
@@ -345,6 +346,7 @@ func (j *changeJournal) Read(ctx context.Context, sequence int64, limit int) (ba
 			continue
 		}
 		record.Sequence = *seq
+		record.WallTime = *wallTime
 		if err := record.DecodeJournalOperation(*op); err != nil {
 			return backends.ChangeBatch{}, err
 		}

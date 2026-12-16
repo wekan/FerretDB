@@ -108,6 +108,8 @@ func TestChangeJournalTransactions(t *testing.T) {
 	require.Len(t, batch.Records, 2)
 	for i, record := range batch.Records {
 		require.EqualValues(t, i+1, record.Sequence)
+		require.False(t, record.WallTime.IsZero())
+
 		id, err := record.After.Get("_id")
 		require.NoError(t, err)
 		require.EqualValues(t, i+2, id)

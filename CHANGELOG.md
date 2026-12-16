@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Use change-stream cluster timestamps, wall times, and update descriptions
+  when evaluating metadata filters before a missing required-image error.
+  Preserve the recorded wall time when decoding PostgreSQL journal rows.
+
 - Extend required change-stream image filtering to metadata comparisons,
   membership and negation in `$expr`, and positive comparisons, membership
   and regex after `$redact`. Mixed NOR filters can discard events using exact

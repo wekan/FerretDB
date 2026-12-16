@@ -232,10 +232,10 @@ func changeMetadataSource(path string, prefix []aggregations.Stage, redactSafe b
 		}
 	}
 	switch path {
-	case "operationType", "ns.db", "ns.coll", "documentKey._id":
+	case "operationType", "ns.db", "ns.coll", "documentKey._id", "clusterTime", "wallTime", "updateDescription":
 		return path, true
 	default:
-		return "", false
+		return path, strings.HasPrefix(path, "updateDescription.")
 	}
 }
 
@@ -356,7 +356,7 @@ func changeMetadataRedactSafe(value any) bool {
 
 func changeMetadataScalar(value any) bool {
 	switch value.(type) {
-	case string, int32, int64, float64, types.Decimal128, bool, types.ObjectID:
+	case string, int32, int64, float64, types.Decimal128, bool, types.ObjectID, types.Timestamp, time.Time:
 		return true
 	default:
 		return false
