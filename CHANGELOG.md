@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Accept and report explicit `sparse: true` for `2dsphere` indexes.
+  Geospatial membership follows the index version. Verify compound
+  `$geoNear` hints on index versions 1, 2, and 3.
+
 - Reject null and empty-array points in version-1 `2dsphere` indexes.
   Include documents with missing locations when a hinted version-1
   compound index scan would return them without `$geoNear` distance metadata.

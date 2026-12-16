@@ -1721,6 +1721,12 @@ func TestAggregateGeoNearCompoundCollatedPrefix(t *testing.T) {
 
 func TestAggregateGeoNearHintedCompoundPrefix(t *testing.T) {
 	t.Parallel()
+	t.Run("version2", func(t *testing.T) { testAggregateGeoNearHintedCompoundPrefix(t, 2) })
+	t.Run("version3", func(t *testing.T) { testAggregateGeoNearHintedCompoundPrefix(t, 3) })
+}
+
+func testAggregateGeoNearHintedCompoundPrefix(t *testing.T, version int32) {
+	t.Helper()
 	ctx, collection := setup.Setup(t)
 	_, err := collection.InsertMany(ctx, []any{
 		bson.D{{"tag", 1}, {"point", bson.A{1, 0}}},
@@ -1730,7 +1736,10 @@ func TestAggregateGeoNearHintedCompoundPrefix(t *testing.T) {
 		bson.D{{"tag", 5}, {"other", "secondary"}, {"second", bson.A{2, 0}}},
 	})
 	require.NoError(t, err)
-	index, err := collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"tag", 1}, {"point", "2dsphere"}, {"second", "2dsphere"}}})
+	const index = "compound_geo"
+	err = collection.Database().RunCommand(ctx, bson.D{{"createIndexes", collection.Name()}, {"indexes", bson.A{
+		bson.D{{"name", index}, {"key", bson.D{{"tag", 1}, {"point", "2dsphere"}, {"second", "2dsphere"}}}, {"2dsphereIndexVersion", version}},
+	}}}).Err()
 	require.NoError(t, err)
 	for _, test := range []struct {
 		name   string
@@ -1769,14 +1778,38 @@ func TestAggregateGeoNearHintedCompoundPrefix(t *testing.T) {
 
 func TestAggregateGeoNearHintedCompoundVersion1(t *testing.T) {
 	t.Parallel()
+	for _, sparse := range []bool{false, true} {
+		name := "nonSparse"
+		if sparse {
+			name = "sparse"
+		}
+		t.Run(name, func(t *testing.T) { testAggregateGeoNearHintedCompoundVersion1(t, sparse) })
+	}
+}
+
+func testAggregateGeoNearHintedCompoundVersion1(t *testing.T, sparse bool) {
+	t.Helper()
 	ctx, collection := setup.Setup(t)
-	_, err := collection.InsertOne(ctx, bson.D{{"tag", 1}})
+	_, err := collection.InsertOne(ctx, bson.D{{"other", 1}})
 	require.NoError(t, err)
 	const index = "legacy_geo"
 	err = collection.Database().RunCommand(ctx, bson.D{{"createIndexes", collection.Name()}, {"indexes", bson.A{
-		bson.D{{"name", index}, {"key", bson.D{{"tag", 1}, {"point", "2dsphere"}}}, {"2dsphereIndexVersion", 1}},
+		bson.D{{"name", index}, {"key", bson.D{{"tag", 1}, {"point", "2dsphere"}}}, {"2dsphereIndexVersion", 1}, {"sparse", sparse}},
 	}}}).Err()
 	require.NoError(t, err)
+	cursor, err := collection.Indexes().List(ctx)
+	require.NoError(t, err)
+	var indexes []bson.M
+	require.NoError(t, cursor.All(ctx, &indexes))
+	require.Len(t, indexes, 2)
+	for _, entry := range indexes {
+		if entry["name"] == index {
+			require.EqualValues(t, 1, entry["2dsphereIndexVersion"])
+			if sparse {
+				require.Equal(t, true, entry["sparse"])
+			}
+		}
+	}
 
 	for _, point := range []any{nil, bson.A{}} {
 		_, err = collection.InsertOne(ctx, bson.D{{"tag", 2}, {"point", point}})
