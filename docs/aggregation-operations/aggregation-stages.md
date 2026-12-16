@@ -475,7 +475,10 @@ Writes made without enabling the setting have no images for `whenAvailable` and 
 `collectionUUID`, or `updateDescription` already reject the event. For document changes,
 `collectionUUID` is available with `showExpandedEvents: true`. This also applies
 through `$project`, `$set`, `$addFields`, and `$unset` when those stages
-preserve the matched field or copy it to a direct alias.
+preserve the matched field or copy it to a direct alias. Direct predicates
+can also match fields within an embedded `documentKey._id`. A predicate on
+a nested field reached through a projection alias of the key still needs
+the required image.
 This includes direct metadata comparisons, membership, and negation in
 `$expr`, and positive scalar comparisons, membership, and regex after
 `$redact`. A NOR can discard an event when an exact metadata branch matches.

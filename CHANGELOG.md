@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Evaluate direct filters on fields inside embedded change-stream document
+  keys before reporting a missing required image.
+
 - Consider resume token data and collection UUID filters before reporting a
   missing required change-stream image. Integration coverage includes UUID
   filters on standard and expanded streams.

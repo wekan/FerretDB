@@ -226,17 +226,20 @@ func changeMetadataSource(path string, prefix []aggregations.Stage, redactSafe b
 		return "", false
 	}
 	for i := len(prefix) - 1; i >= 0; i-- {
-		var ok bool
-		if path, ok = stages.MatchSourcePath(prefix[i], path, redactSafe); !ok {
+		source, ok := stages.MatchSourcePath(prefix[i], path, redactSafe)
+		// MongoDB retains the required-image error for a filter through a
+		// projected alias of an embedded document key.
+		if !ok || (source != path && strings.HasPrefix(source, "documentKey._id.")) {
 			return "", false
 		}
+		path = source
 	}
 	switch path {
 	case "_id", "_id._data", "operationType", "ns", "ns.db", "ns.coll", "documentKey", "documentKey._id",
 		"clusterTime", "wallTime", "collectionUUID", "updateDescription":
 		return path, true
 	default:
-		return path, strings.HasPrefix(path, "updateDescription.")
+		return path, strings.HasPrefix(path, "updateDescription.") || strings.HasPrefix(path, "documentKey._id.")
 	}
 }
 

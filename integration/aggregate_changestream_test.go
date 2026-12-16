@@ -2309,7 +2309,8 @@ func TestAggregateChangeStreamRequiredImagesWithFilter(t *testing.T) {
 	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
 	requireChangeStreamTopology(t, ctx, items.Database())
-	_, err := items.InsertOne(ctx, bson.M{"_id": "ignored", "v": 0})
+	var id any = "ignored"
+	_, err := items.InsertOne(ctx, bson.M{"_id": id, "v": 0})
 	require.NoError(t, err)
 
 	check := func(name string, filter bson.D, skip bool, prefix mongo.Pipeline, expanded bool) {
@@ -2319,7 +2320,7 @@ func TestAggregateChangeStreamRequiredImagesWithFilter(t *testing.T) {
 				SetShowExpandedEvents(expanded).SetMaxAwaitTime(60*time.Millisecond).SetFullDocument(options.Required).SetFullDocumentBeforeChange(options.Required))
 			require.NoError(t, err)
 			defer stream.Close(ctx)
-			_, err = items.UpdateOne(ctx, bson.M{"_id": "ignored"}, bson.M{"$inc": bson.M{"v": 1}})
+			_, err = items.UpdateOne(ctx, bson.M{"_id": id}, bson.M{"$inc": bson.M{"v": 1}})
 			require.NoError(t, err)
 			for range 6 {
 				require.False(t, stream.TryNext(ctx))
@@ -2431,6 +2432,14 @@ func TestAggregateChangeStreamRequiredImagesWithFilter(t *testing.T) {
 
 	check("expanded stream UUID mismatch", bson.D{{"collectionUUID", primitive.Binary{Subtype: 4, Data: make([]byte, 16)}}}, true, nil, true)
 	check("expanded stream UUID present", bson.D{{"collectionUUID", bson.D{{"$exists", true}}}}, false, nil, true)
+	id = bson.D{{"tenant", bson.D{{"name", "alpha"}}}}
+	_, err = items.InsertOne(ctx, bson.M{"_id": id, "v": 0})
+	require.NoError(t, err)
+	check("embedded document key mismatch", bson.D{{"documentKey._id.tenant.name", "beta"}}, true, nil, false)
+	check("embedded document key match", bson.D{{"documentKey._id.tenant.name", "alpha"}}, false, nil, false)
+	check("embedded document key expression", bson.D{{"$expr", bson.D{{"$eq", bson.A{"$documentKey._id.tenant.name", "beta"}}}}}, true, nil, false)
+	check("embedded document key alias", bson.D{{"key.tenant.name", "beta"}}, false, mongo.Pipeline{{{"$project", bson.D{{"key", "$documentKey._id"}}}}}, false)
+
 }
 
 func TestAggregateChangeStreamUUIDLookupOption(t *testing.T) {
