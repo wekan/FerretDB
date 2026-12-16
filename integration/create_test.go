@@ -764,12 +764,12 @@ func TestTimeSeriesBucketSizeAndSchemaClosure(t *testing.T) {
 		large[i] = base64.StdEncoding.EncodeToString(data)
 	}
 	for _, tc := range []struct {
-		name         string
-		values       []any
-		size, schema int64
+		name               string
+		values             []any
+		size, schema, kept int64
 	}{
-		{"schema", []any{1, "changed", 2}, 0, 2},
-		{"size", large, 1, 0},
+		{"schema", []any{1, "changed", 2}, 0, 2, 0},
+		{"size", large, 1, 0, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			name := base.Name() + "_" + tc.name
@@ -790,6 +790,7 @@ func TestTimeSeriesBucketSizeAndSchemaClosure(t *testing.T) {
 			require.Equal(t, tc.size+tc.schema+1, buckets.Lookup("bucketCount").AsInt64())
 			require.Equal(t, tc.size, buckets.Lookup("numBucketsClosedDueToSize").AsInt64())
 			require.Equal(t, tc.schema, buckets.Lookup("numBucketsClosedDueToSchemaChange").AsInt64())
+			require.Equal(t, tc.kept, buckets.Lookup("numBucketsKeptOpenDueToLargeMeasurements").AsInt64())
 		})
 	}
 }

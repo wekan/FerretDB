@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Report SQLite time-series buckets kept open when large measurements
+  exceed the target bucket size before the minimum measurement count.
+
 - Accept the legacy `$within` spelling in queries and SQLite time-series
   partial TTL filters. Reject malformed regions before a query scan or TTL
   index creation.

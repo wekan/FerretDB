@@ -24,10 +24,11 @@ import (
 )
 
 func timeSeriesBucketCatalog(table string) string {
-	return journalIdentifier(table + "__ferretdb_bucket_catalog")
+	return journalIdentifier(table + timeSeriesCatalogSuffix)
 }
 
 const (
+	timeSeriesCatalogSuffix  = "__ferretdb_bucket_catalog"
 	timeSeriesCounterSuffix  = "__ferretdb_bucket_counters"
 	timeSeriesClosureTrigger = "__ferretdb_bucket_closed_lookup_stats"
 )
@@ -44,7 +45,7 @@ func ensureTimeSeriesBucketCounters(ctx context.Context, tx *fsql.Tx, table stri
 		closed_time_forward INTEGER NOT NULL DEFAULT 0, reopened INTEGER NOT NULL DEFAULT 0,
 		archived_time_backward INTEGER NOT NULL DEFAULT 0, closed_reopening INTEGER NOT NULL DEFAULT 0,
 		fetched INTEGER NOT NULL DEFAULT 0, queried INTEGER NOT NULL DEFAULT 0, queries_failed INTEGER NOT NULL DEFAULT 0,
-		opened_metadata INTEGER NOT NULL DEFAULT 0
+		opened_metadata INTEGER NOT NULL DEFAULT 0, kept_open_large INTEGER NOT NULL DEFAULT 0
 	) STRICT`)
 	return err
 }
@@ -52,7 +53,7 @@ func ensureTimeSeriesBucketCounters(ctx context.Context, tx *fsql.Tx, table stri
 // ensureTimeSeriesClosureCounters adds counters introduced after the table
 // was created without resetting its existing totals.
 func ensureTimeSeriesClosureCounters(ctx context.Context, tx *fsql.Tx, table string) error {
-	for _, column := range []string{"closed_count", "closed_schema", "closed_size", "closed_time_forward", "reopened", "archived_time_backward", "closed_reopening", "fetched", "queried", "queries_failed", "opened_metadata"} {
+	for _, column := range []string{"closed_count", "closed_schema", "closed_size", "closed_time_forward", "reopened", "archived_time_backward", "closed_reopening", "fetched", "queried", "queries_failed", "opened_metadata", "kept_open_large"} {
 		var exists bool
 		q := "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?) WHERE name = ?)"
 		if err := tx.QueryRowContext(ctx, q, table+timeSeriesCounterSuffix, column).Scan(&exists); err != nil {
@@ -171,7 +172,7 @@ func ensureTimeSeriesBucketCatalog(ctx context.Context, tx *fsql.Tx, table strin
 
 	// All definitions, initial summaries, and trigger installation commit together.
 	statements := []string{
-		"CREATE TABLE " + catalog + " (id INTEGER PRIMARY KEY, start INTEGER NOT NULL, earliest INTEGER, latest INTEGER, measurements INTEGER NOT NULL, bytes INTEGER NOT NULL, schema TEXT NOT NULL DEFAULT '{}', closure_reason INTEGER NOT NULL DEFAULT 0) STRICT",
+		"CREATE TABLE " + catalog + " (id INTEGER PRIMARY KEY, start INTEGER NOT NULL, earliest INTEGER, latest INTEGER, measurements INTEGER NOT NULL, bytes INTEGER NOT NULL, schema TEXT NOT NULL DEFAULT '{}', closure_reason INTEGER NOT NULL DEFAULT 0, kept_open_large INTEGER NOT NULL DEFAULT 0) STRICT",
 		fmt.Sprintf("CREATE INDEX IF NOT EXISTS %s ON %s (%s, %s)", journalIdentifier(table+"__ferretdb_bucket_catalog_members"),
 			tableID, timeSeriesBucketID, keys.timestamp),
 		fmt.Sprintf("CREATE INDEX %s ON %s (latest)", journalIdentifier(table+"__ferretdb_bucket_catalog_expiry"), catalog),
@@ -289,6 +290,7 @@ func (r *Registry) TimeSeriesStats(ctx context.Context, dbName, name string) (*b
 		COALESCE((SELECT queried FROM %[3]s WHERE id = 1), 0),
 		COALESCE((SELECT queries_failed FROM %[3]s WHERE id = 1), 0),
 		COALESCE((SELECT opened_metadata FROM %[3]s WHERE id = 1), 0),
+		COALESCE((SELECT kept_open_large FROM %[3]s WHERE id = 1), 0),
 		count(*) FILTER (WHERE b.closure_reason IN (0, %[4]d))
 		FROM %[2]s AS b`, bucketBytes, timeSeriesBucketCatalog(c.TableName), timeSeriesBucketCounters(c.TableName),
 		timeSeriesArchivedByTimeBackward)
@@ -297,7 +299,7 @@ func (r *Registry) TimeSeriesStats(ctx context.Context, dbName, name string) (*b
 		&stats.Count, &stats.AverageSize, &stats.Inserts, &stats.Updates, &stats.MeasurementsCommitted, &stats.ClosedDueToCount,
 		&stats.ClosedDueToSchema, &stats.ClosedDueToSize, &stats.ClosedDueToTimeForward, &stats.Reopened,
 		&stats.ArchivedDueToTimeBackward, &stats.ClosedDueToReopening, &stats.Fetched, &stats.Queried, &stats.QueriesFailed,
-		&stats.OpenedDueToMetadata, &stats.Active,
+		&stats.OpenedDueToMetadata, &stats.KeptOpenDueToLargeMeasurements, &stats.Active,
 	); err != nil {
 		return nil, err
 	}

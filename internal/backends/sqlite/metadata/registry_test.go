@@ -495,6 +495,8 @@ func TestTimeSeriesBucketCatalogLifecycle(t *testing.T) {
 		"ALTER TABLE " + timeSeriesBucketCounters(tableName) + " DROP COLUMN fetched",
 		"ALTER TABLE " + timeSeriesBucketCounters(tableName) + " DROP COLUMN queried",
 		"ALTER TABLE " + timeSeriesBucketCounters(tableName) + " DROP COLUMN opened_metadata",
+		"ALTER TABLE " + timeSeriesBucketCounters(tableName) + " DROP COLUMN kept_open_large",
+		"ALTER TABLE " + catalog + " DROP COLUMN kept_open_large",
 	} {
 		_, err = db.ExecContext(ctx, sql)
 		require.NoError(t, err)
@@ -506,6 +508,7 @@ func TestTimeSeriesBucketCatalogLifecycle(t *testing.T) {
 	require.Zero(t, stats.Queried)
 	require.EqualValues(t, 1, stats.QueriesFailed)
 	require.Zero(t, stats.OpenedDueToMetadata)
+	require.Zero(t, stats.KeptOpenDueToLargeMeasurements)
 	check(3, 1000, 3000)
 
 	// A catalog that already tracks closure reasons must be reused, not rebuilt.

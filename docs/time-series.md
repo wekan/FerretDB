@@ -93,6 +93,9 @@ an earlier time window. `numBucketsOpenedDueToMetadata` counts opening the
 first bucket of a metadata series, including a series with missing metadata
 and a series recreated after its buckets are deleted. New counters start at
 zero when an existing catalog upgrades.
+`numBucketsKeptOpenDueToLargeMeasurements` counts a bucket once when it
+first accepts a write past its target size under the minimum-count
+exception. SQLite uses its own stored measurement sizes for this decision.
 Each successful insert batch counts one commit per affected bucket. SQLite
 persists these counters across restarts. They track writes made after the
 feature is enabled, and deleting measurements preserves the totals.

@@ -23,12 +23,13 @@ import (
 )
 
 const (
-	timeSeriesBucketAssign          = "__ferretdb_bucket_assign_metadata_stats"
-	timeSeriesPreviousQueryAssign   = "__ferretdb_bucket_assign_query_stats"
-	timeSeriesPreviousWindowAssign  = "__ferretdb_bucket_assign_time_windows"
-	timeSeriesPreviousTimeAssign    = "__ferretdb_bucket_assign_time_rollover"
-	timeSeriesPreviousClosureAssign = "__ferretdb_bucket_assign_closure"
-	timeSeriesPreviousCountAssign   = "__ferretdb_bucket_assign_count_closure"
+	timeSeriesBucketAssign           = "__ferretdb_bucket_assign_large_stats"
+	timeSeriesPreviousMetadataAssign = "__ferretdb_bucket_assign_metadata_stats"
+	timeSeriesPreviousQueryAssign    = "__ferretdb_bucket_assign_query_stats"
+	timeSeriesPreviousWindowAssign   = "__ferretdb_bucket_assign_time_windows"
+	timeSeriesPreviousTimeAssign     = "__ferretdb_bucket_assign_time_rollover"
+	timeSeriesPreviousClosureAssign  = "__ferretdb_bucket_assign_closure"
+	timeSeriesPreviousCountAssign    = "__ferretdb_bucket_assign_count_closure"
 
 	timeSeriesClosedByCount          = 1
 	timeSeriesClosedBySchema         = 2
@@ -90,14 +91,14 @@ func EnsureTimeSeriesBucketAssignment(ctx context.Context, tx *fsql.Tx, table st
 		EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'trigger' AND name = ?),
 		EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'trigger' AND name = ?),
 		EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'trigger' AND name = ?),
-		EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'trigger' AND name IN (?, ?))`,
-		table+timeSeriesPreviousCountAssign, table+timeSeriesPreviousClosureAssign, table+timeSeriesPreviousTimeAssign, table+timeSeriesPreviousWindowAssign, table+timeSeriesPreviousQueryAssign).
+		EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'trigger' AND name IN (?, ?, ?))`,
+		table+timeSeriesPreviousCountAssign, table+timeSeriesPreviousClosureAssign, table+timeSeriesPreviousTimeAssign, table+timeSeriesPreviousWindowAssign, table+timeSeriesPreviousQueryAssign, table+timeSeriesPreviousMetadataAssign).
 		Scan(&previousCountClosure, &previousClosure, &previousTimeRollover, &previousWindow); err != nil {
 		return err
 	}
 
 	tableID := journalIdentifier(table)
-	for _, suffix := range []string{"__ferretdb_bucket_assign", "__ferretdb_bucket_assign_count", "__ferretdb_bucket_assign_bytes", "__ferretdb_bucket_assign_catalog", "__ferretdb_bucket_assign_catalog_meta_once", "__ferretdb_bucket_assign_schema", timeSeriesPreviousCountAssign, timeSeriesPreviousClosureAssign, timeSeriesPreviousTimeAssign, timeSeriesPreviousWindowAssign, timeSeriesPreviousQueryAssign} {
+	for _, suffix := range []string{"__ferretdb_bucket_assign", "__ferretdb_bucket_assign_count", "__ferretdb_bucket_assign_bytes", "__ferretdb_bucket_assign_catalog", "__ferretdb_bucket_assign_catalog_meta_once", "__ferretdb_bucket_assign_schema", timeSeriesPreviousCountAssign, timeSeriesPreviousClosureAssign, timeSeriesPreviousTimeAssign, timeSeriesPreviousWindowAssign, timeSeriesPreviousQueryAssign, timeSeriesPreviousMetadataAssign} {
 		if _, err := tx.ExecContext(ctx, "DROP TRIGGER IF EXISTS "+journalIdentifier(table+suffix)); err != nil {
 			return err
 		}
@@ -168,6 +169,17 @@ func EnsureTimeSeriesBucketAssignment(ctx context.Context, tx *fsql.Tx, table st
 			return err
 		}
 	}
+	var hasLargeMarker bool
+	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?) WHERE name = 'kept_open_large')",
+		table+timeSeriesCatalogSuffix).Scan(&hasLargeMarker); err != nil {
+		return err
+	}
+	if !hasLargeMarker {
+		if _, err := tx.ExecContext(ctx, "ALTER TABLE "+catalog+" ADD COLUMN kept_open_large INTEGER NOT NULL DEFAULT 0"); err != nil {
+			return err
+		}
+	}
+
 	if err := ensureTimeSeriesClosureTrigger(ctx, tx, table); err != nil {
 		return err
 	}
@@ -183,6 +195,7 @@ func EnsureTimeSeriesBucketAssignment(ctx context.Context, tx *fsql.Tx, table st
 	// a new earlier window is needed. Either can be reopened later. Count a
 	// catalog query miss before changing bucket state. An insert into a
 	// current or later window can proceed without a lookup for an older bucket.
+	// changes() counts whether this insertion marked the selected bucket oversized.
 	q = fmt.Sprintf(`CREATE TRIGGER %[1]s AFTER INSERT ON %[2]s BEGIN
 		INSERT INTO %[22]s (id, inserts, updates, measurements, queries_failed, opened_metadata)
 		SELECT 1, 0, 0, 0, 1, NOT EXISTS (
@@ -222,6 +235,15 @@ func EnsureTimeSeriesBucketAssignment(ctx context.Context, tx *fsql.Tx, table st
 			) ORDER BY preference, start DESC, id DESC LIMIT 1
 		) WHERE %[9]s = NEW.%[9]s;
 
+		UPDATE %[11]s SET kept_open_large = 1
+		WHERE id = (SELECT %[4]s FROM %[2]s WHERE %[9]s = NEW.%[9]s)
+			AND kept_open_large = 0 AND measurements BETWEEN 2 AND %[23]d
+			AND bytes - %[24]s + length(CAST(NEW.%[25]s AS BLOB)) > %[26]d;
+
+		INSERT INTO %[22]s (id, inserts, updates, measurements, kept_open_large)
+		SELECT 1, 0, 0, 0, 1 WHERE changes() = 1
+		ON CONFLICT(id) DO UPDATE SET kept_open_large = kept_open_large + excluded.kept_open_large;
+
 		UPDATE %[11]s SET closure_reason = %[21]d
 		WHERE id IN (
 			SELECT candidate.id FROM %[11]s AS candidate WHERE candidate.closure_reason = 0 AND %[5]s
@@ -237,7 +259,8 @@ func EnsureTimeSeriesBucketAssignment(ctx context.Context, tx *fsql.Tx, table st
 		seriesConditions("candidate"), schemaConflict, timeSeriesBucketLimit, rounded, RecordIDColumn, sizeLimit,
 		catalog, timeSeriesClosedByCount, timeSeriesClosedBySchema, timeSeriesClosedBySize,
 		timeSeriesClosedByTimeForward, inWindow("candidate"), seriesConditions("peer")+" AND "+inWindow("peer"),
-		reopenable, timestamp, timeSeriesArchivedByTimeBackward, timeSeriesClosedByReopening, timeSeriesBucketCounters(table))
+		reopenable, timestamp, timeSeriesArchivedByTimeBackward, timeSeriesClosedByReopening, timeSeriesBucketCounters(table),
+		timeSeriesBucketMinCount, keys.measurementBytes("NEW."+DefaultColumn), DefaultColumn, timeSeriesBucketTargetSize)
 
 	_, err := tx.ExecContext(ctx, q)
 	return err
