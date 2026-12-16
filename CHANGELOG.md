@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Backfill ordered keys for existing leading hashed indexes when opening a
+  shared SQL catalog. The backfill resumes at missing keys and keeps the
+  existing equality keys in place.
+
 - Store ordered hash keys in the shared SQL catalog and use them for signed
   integer bounds on leading hashed fields. Older digest-only rows still
   participate in reads and acquire ordered keys when rewritten.

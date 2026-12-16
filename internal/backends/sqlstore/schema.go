@@ -470,7 +470,7 @@ func (d Dialect) Initialize(ctx context.Context, db *sql.DB) error {
 		}
 	}
 
-	return nil
+	return d.backfillHashRanges(ctx, db)
 }
 
 // hanaStorageObjectExists checks tables and indexes in the connected schema.

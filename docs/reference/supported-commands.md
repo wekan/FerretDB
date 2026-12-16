@@ -640,9 +640,10 @@ Run the local catalog and wire tests on DuckDB and Turso with
 hashed keys, mixed numeric queries with dotted compound prefixes, and
 hashed-index find hints by name and key pattern. The shared SQL catalog
 uses digest keys for equality and ordered hash keys for eligible signed
-integer ranges on the leading hash field. Rows written before the upgrade
-remain readable and acquire ordered keys when rewritten. FerretDB checks
-the full BSON interval before returning matches.
+integer ranges on the leading hash field. When opening an older catalog,
+FerretDB backfills missing ordered keys for leading hashed indexes before
+serving requests. A restart can skip keys already filled. FerretDB checks the
+full BSON interval before returning matches.
 
 | Command                           | Argument / Option              | Property                  | Status | Comments                                                  |
 | --------------------------------- | ------------------------------ | ------------------------- | ------ | --------------------------------------------------------- |

@@ -109,9 +109,7 @@ func (c *collection) putEqualityKeys(ctx context.Context, tx *sql.Tx, id int64, 
 			if _, err := tx.ExecContext(ctx, query, id, index.key, sqlHashedValueKey(hash), document); err != nil {
 				return err
 			}
-			rangeInsert := "INSERT INTO ferret_hash_ranges (collection_id, index_key, document_key, hash_value) VALUES (" +
-				p(1) + ", " + p(2) + ", " + p(3) + ", " + p(4) + ")"
-			if _, err := tx.ExecContext(ctx, rangeInsert, id, index.key, document, hash); err != nil {
+			if err := c.putHashRange(ctx, tx, id, index.key, document, hash); err != nil {
 				return err
 			}
 			continue

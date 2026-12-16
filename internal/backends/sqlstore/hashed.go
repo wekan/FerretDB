@@ -17,7 +17,9 @@ package sqlstore
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -25,6 +27,7 @@ import (
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/backends/indexbounds"
 	"github.com/FerretDB/FerretDB/internal/bson"
+	"github.com/FerretDB/FerretDB/internal/handler/sjson"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/must"
 )
@@ -222,4 +225,118 @@ func (c *collection) hintedHashRange(query string, args []any, index backends.In
 	args = append(args, key[:])
 	args = append(args, values...)
 	return query, append(args, key[:])
+}
+
+func (c *collection) putHashRange(ctx context.Context, tx *sql.Tx, id int64, index, document []byte, hash int64) error {
+	p := c.dialect.bind
+	query := "INSERT INTO ferret_hash_ranges (collection_id, index_key, document_key, hash_value) VALUES (" +
+		p(1) + ", " + p(2) + ", " + p(3) + ", " + p(4) + ")"
+	_, err := tx.ExecContext(ctx, query, id, index, document, hash)
+	return err
+}
+
+func missingHashRangePredicate(marker string) string {
+	return " AND NOT EXISTS (SELECT 1 FROM ferret_hash_ranges h WHERE h.collection_id = d.collection_id" +
+		" AND h.index_key = " + marker + " AND h.document_key = d.document_key)"
+}
+
+// backfillHashRanges fills missing keys before serving requests. Each
+// collection's write lock keeps the backfill atomic with concurrent updates.
+func (d Dialect) backfillHashRanges(ctx context.Context, db *sql.DB) error {
+	rows, err := db.QueryContext(ctx, "SELECT c.database_name, c.collection_name, c.collection_id, i.definition"+
+		" FROM ferret_indexes i JOIN ferret_collections c ON c.collection_id = i.collection_id")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+
+	type pendingIndex struct {
+		collection collection
+		id         int64
+		key        []byte
+	}
+	var pending []pendingIndex
+	for rows.Next() {
+		var database, name, raw []byte
+		var id int64
+		if err := rows.Scan(&database, &name, &id, &raw); err != nil {
+			return err
+		}
+		index, err := unmarshalIndex(raw)
+		if err != nil {
+			return err
+		}
+		if len(index.Key) != 0 && index.Key[0].Hashed {
+			key := sha256.Sum256([]byte(index.Name))
+			pending = append(pending, pendingIndex{
+				collection{db: db, dialect: d, database: string(database), name: string(name)},
+				id, key[:],
+			})
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	p := d.bind
+	probe := "SELECT d.record_id FROM ferret_documents d WHERE d.collection_id = " + p(1) +
+		missingHashRangePredicate(p(2)) + " ORDER BY d.record_id" + d.limitRows("1")
+	for _, entry := range pending {
+		var recordID int64
+		if err := db.QueryRowContext(ctx, probe, entry.id, entry.key).Scan(&recordID); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				continue
+			}
+			return err
+		}
+		c := &entry.collection
+		if err := c.writeDocuments(ctx, false, func(tx *sql.Tx, id int64) error {
+			var raw []byte
+			q := "SELECT definition FROM ferret_indexes WHERE collection_id = " + p(1) + " AND index_key = " + p(2)
+			if err := tx.QueryRowContext(ctx, q, id, entry.key).Scan(&raw); err != nil {
+				if errors.Is(err, sql.ErrNoRows) {
+					return nil
+				}
+				return err
+			}
+			index, err := unmarshalIndex(raw)
+			if err != nil {
+				return err
+			}
+			if len(index.Key) == 0 || !index.Key[0].Hashed {
+				return nil
+			}
+			hashIndex, _ := hashedEqualityIndex(entry.key, index)
+			return c.backfillHashIndex(ctx, tx, id, hashIndex)
+		}); err != nil {
+			return fmt.Errorf("backfill ordered hash keys for %s.%s: %w", c.database, c.name, err)
+		}
+	}
+	return nil
+}
+
+func (c *collection) backfillHashIndex(ctx context.Context, tx *sql.Tx, id int64, index equalityIndex) error {
+	var after int64
+	for {
+		page, err := c.indexPage(ctx, tx, id, after, index.key)
+		if err != nil || len(page) == 0 {
+			return err
+		}
+		for _, row := range page {
+			doc, err := sjson.Unmarshal(row.raw)
+			if err != nil {
+				return err
+			}
+			hash, err := index.hashedValue(doc)
+			if err != nil {
+				return err
+			}
+			if err := c.putHashRange(ctx, tx, id, index.key, row.key, hash); err != nil {
+				return err
+			}
+		}
+		after = page[len(page)-1].recordID
+	}
 }

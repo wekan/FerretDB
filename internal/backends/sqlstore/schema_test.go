@@ -490,6 +490,13 @@ func testHashedIndex(t *testing.T, ctx context.Context, c *collection) {
 		require.ElementsMatch(t, want, ids)
 	}
 	checkRange("a", "b")
+	require.NoError(t, c.dialect.Initialize(ctx, c.db))
+	err = c.db.QueryRowContext(ctx, "SELECT hash_value FROM ferret_hash_ranges WHERE collection_id = "+bind(1)+
+		" AND index_key = "+bind(2)+" AND document_key = "+bind(3), id, key[:], docKey).Scan(&stored)
+	require.NoError(t, err)
+	require.Equal(t, int64(9174449368162552349), stored)
+	require.NoError(t, c.dialect.Initialize(ctx, c.db))
+	checkRange("a", "b")
 	_, err = c.UpdateAll(ctx, &backends.UpdateAllParams{Docs: []*types.Document{build("b", "org", int32(12))}})
 	require.NoError(t, err)
 	checkRange("a")
