@@ -484,40 +484,15 @@ func fieldTermImplies(queryOp string, query any, op string, value any) bool {
 // filterTypeSet normalizes equivalent $type syntax for partial index matching.
 // Unrecognized operands cannot prove equivalence.
 func filterTypeSet(value any) map[handlerparams.TypeCode]struct{} {
-	values := []any{value}
-	if array, ok := value.(*types.Array); ok {
-		if !handlerparams.HasSameTypeElements(array) {
-			return nil
-		}
-		values = make([]any, array.Len())
-		for i := range values {
-			values[i] = must.NotFail(array.Get(i))
-		}
+	codes, err := parseQueryTypeCodes(value)
+	if err != nil {
+		return nil
 	}
-	codes := make(map[handlerparams.TypeCode]struct{}, len(values))
-	for _, item := range values {
-		var code handlerparams.TypeCode
-		var err error
-		switch item := item.(type) {
-		case string:
-			code, err = handlerparams.ParseTypeCode(item)
-		case int32:
-			code, err = handlerparams.NewTypeCode(item)
-		case float64:
-			n, numberErr := handlerparams.GetWholeNumberParam(item)
-			if numberErr != nil || n < math.MinInt32 || n > math.MaxInt32 {
-				return nil
-			}
-			code, err = handlerparams.NewTypeCode(int32(n))
-		default:
-			return nil
-		}
-		if err != nil {
-			return nil
-		}
-		codes[code] = struct{}{}
+	result := make(map[handlerparams.TypeCode]struct{}, len(codes))
+	for _, code := range codes {
+		result[code] = struct{}{}
 	}
-	return codes
+	return result
 }
 
 func isFilterNaN(value any) bool {

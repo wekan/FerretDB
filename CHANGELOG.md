@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Support mixed BSON type aliases and numeric codes in `$type` lists.
+  Validate every member before matching documents and use the same type
+  interpretation for partial-index eligibility.
+
 - Escape quoted values in BSON and aggregation error messages. Check vector
   lengths before calculating allocation sizes and reject out-of-range doubles
   before converting to INT8. By @xet7. Thanks to xet7.

@@ -1912,134 +1912,71 @@ func filterFieldExprExists(fieldExist bool, exprValue any) (bool, error) {
 	}
 }
 
-// filterFieldExprType handles {field: {$type: value}} filter.
-func filterFieldExprType(fieldValue, exprValue any, traverseArray bool) (bool, error) {
-	switch exprValue := exprValue.(type) {
-	case *types.Array:
-		hasSameType := handlerparams.HasSameTypeElements(exprValue)
-
-		for i := 0; i < exprValue.Len(); i++ {
-			exprValue := must.NotFail(exprValue.Get(i))
-
-			switch exprValue := exprValue.(type) {
-			case float64:
-				if math.IsNaN(exprValue) || math.IsInf(exprValue, 0) {
-					return false, handlererrors.NewCommandErrorMsgWithArgument(
-						handlererrors.ErrBadValue,
-						`Invalid numerical type code: `+strings.Trim(strings.ToLower(fmt.Sprintf("%v", exprValue)), "+"),
-						"$type",
-					)
-				}
-				if exprValue != math.Trunc(exprValue) {
-					return false, handlererrors.NewCommandErrorMsgWithArgument(
-						handlererrors.ErrBadValue,
-						fmt.Sprintf(`Invalid numerical type code: %v`, exprValue),
-						"$type",
-					)
-				}
-
-				code, err := handlerparams.NewTypeCode(int32(exprValue))
-				if err != nil {
-					return false, err
-				}
-
-				if !hasSameType {
-					continue
-				}
-
-				res, err := filterFieldValueByTypeCode(fieldValue, code, traverseArray)
-				if err != nil {
-					return false, err
-				}
-				if res {
-					return true, nil
-				}
-
-			case string:
-				code, err := handlerparams.ParseTypeCode(exprValue)
-				if err != nil {
-					return false, err
-				}
-				res, err := filterFieldValueByTypeCode(fieldValue, code, traverseArray)
-				if err != nil {
-					return false, err
-				}
-				if res {
-					return true, nil
-				}
-			case int32:
-				code, err := handlerparams.NewTypeCode(exprValue)
-				if err != nil {
-					return false, err
-				}
-
-				if !hasSameType {
-					continue
-				}
-
-				res, err := filterFieldValueByTypeCode(fieldValue, code, traverseArray)
-				if err != nil {
-					return false, err
-				}
-				if res {
-					return true, nil
-				}
-			default:
-				return false, handlererrors.NewCommandErrorMsgWithArgument(
-					handlererrors.ErrBadValue,
-					fmt.Sprintf(`Invalid numerical type code: %s`, exprValue),
-					"$type",
-				)
+// parseQueryTypeCodes validates every member before matching a field value.
+func parseQueryTypeCodes(operand any) ([]handlerparams.TypeCode, error) {
+	if array, ok := operand.(*types.Array); ok {
+		if array.Len() == 0 {
+			return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrFailedToParse,
+				"$type must match at least one type", "$type")
+		}
+		codes := make([]handlerparams.TypeCode, 0, array.Len())
+		for i := range array.Len() {
+			code, err := parseQueryTypeCode(must.NotFail(array.Get(i)))
+			if err != nil {
+				return nil, err
 			}
+			codes = append(codes, code)
 		}
-		return false, nil
-
-	case float64:
-		if math.IsNaN(exprValue) || math.IsInf(exprValue, 0) {
-			return false, handlererrors.NewCommandErrorMsgWithArgument(
-				handlererrors.ErrBadValue,
-				`Invalid numerical type code: `+strings.Trim(strings.ToLower(fmt.Sprintf("%v", exprValue)), "+"),
-				"$type",
-			)
-		}
-		if exprValue != math.Trunc(exprValue) {
-			return false, handlererrors.NewCommandErrorMsgWithArgument(
-				handlererrors.ErrBadValue,
-				fmt.Sprintf(`Invalid numerical type code: %v`, exprValue),
-				"$type",
-			)
-		}
-
-		code, err := handlerparams.NewTypeCode(int32(exprValue))
-		if err != nil {
-			return false, err
-		}
-
-		return filterFieldValueByTypeCode(fieldValue, code, traverseArray)
-
-	case string:
-		code, err := handlerparams.ParseTypeCode(exprValue)
-		if err != nil {
-			return false, err
-		}
-
-		return filterFieldValueByTypeCode(fieldValue, code, traverseArray)
-
-	case int32:
-		code, err := handlerparams.NewTypeCode(exprValue)
-		if err != nil {
-			return false, err
-		}
-
-		return filterFieldValueByTypeCode(fieldValue, code, traverseArray)
-
-	default:
-		return false, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrBadValue,
-			fmt.Sprintf(`Invalid numerical type code: %v`, exprValue),
-			"$type",
-		)
+		return codes, nil
 	}
+	code, err := parseQueryTypeCode(operand)
+	if err != nil {
+		return nil, err
+	}
+	return []handlerparams.TypeCode{code}, nil
+}
+
+func parseQueryTypeCode(value any) (handlerparams.TypeCode, error) {
+	switch value := value.(type) {
+	case string:
+		if value == "missing" {
+			return 0, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue,
+				"'missing' is not a legal type name. To query for non-existence of a field, use {$exists:false}.", "$type")
+		}
+		return handlerparams.ParseTypeCode(value)
+	case int32, int64, float64, types.Decimal128:
+		number, integral, ok := types.NumericInt64Ceiling(value)
+		if ok && integral && number >= math.MinInt32 && number <= math.MaxInt32 && number != int64(handlerparams.TypeCodeNumber) {
+			if number == 0 {
+				return 0, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue,
+					"Invalid numerical type code: 0. Instead use {$exists:false}.", "$type")
+			}
+			return handlerparams.NewTypeCode(int32(number))
+		}
+		return 0, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue,
+			fmt.Sprintf("Invalid numerical type code: %v", value), "$type")
+	default:
+		return 0, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrTypeMismatch,
+			"type must be represented as a number or a string", "$type")
+	}
+}
+
+func filterFieldExprType(fieldValue, exprValue any, traverseArray bool) (bool, error) {
+	codes, err := parseQueryTypeCodes(exprValue)
+	if err != nil {
+		return false, err
+	}
+	return matchesQueryTypes(fieldValue, codes, traverseArray)
+}
+
+func matchesQueryTypes(value any, codes []handlerparams.TypeCode, traverseArray bool) (bool, error) {
+	for _, code := range codes {
+		matched, err := filterFieldValueByTypeCode(value, code, traverseArray)
+		if matched || err != nil {
+			return matched, err
+		}
+	}
+	return false, nil
 }
 
 // filterFieldValueByTypeCode filters fieldValue by given type code.

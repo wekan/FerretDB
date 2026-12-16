@@ -115,6 +115,9 @@ func validateMatchPredicates(predicates *types.Document) error {
 
 func validateMatchPredicate(name string, operand any) error {
 	switch name {
+	case "$type":
+		_, err := parseQueryTypeCodes(operand)
+		return err
 	case "$geoIntersects":
 		return ValidateGeoIntersects(operand)
 	case "$geoWithin", "$within":

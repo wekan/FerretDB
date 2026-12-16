@@ -207,6 +207,10 @@ func filterDottedBranches(doc *types.Document, path types.Path, branches *types.
 // filterDottedType keeps missing paths separate from BSON null and checks
 // terminal positional arrays without also checking their elements.
 func filterDottedType(doc *types.Document, path types.Path, operand any) (bool, error) {
+	codes, err := parseQueryTypeCodes(operand)
+	if err != nil {
+		return false, err
+	}
 	values, positional, err := commonpath.FindValuesWithPositionalArrays(doc, path, &commonpath.FindValuesOpts{
 		FindArrayIndex:     true,
 		ArrayIndexMode:     commonpath.ArrayIndexAndDocuments,
@@ -215,16 +219,13 @@ func filterDottedType(doc *types.Document, path types.Path, operand any) (bool, 
 	if err != nil {
 		return false, err
 	}
-	if len(values) == 0 && len(positional) == 0 {
-		return filterFieldExprType(nil, operand, false)
-	}
 	for _, value := range values {
-		if matched, err := filterFieldExprType(value, operand, true); matched || err != nil {
+		if matched, err := matchesQueryTypes(value, codes, true); matched || err != nil {
 			return matched, err
 		}
 	}
 	for _, value := range positional {
-		if matched, err := filterFieldExprType(value, operand, false); matched || err != nil {
+		if matched, err := matchesQueryTypes(value, codes, false); matched || err != nil {
 			return matched, err
 		}
 	}

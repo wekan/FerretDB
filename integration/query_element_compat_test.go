@@ -18,7 +18,11 @@ import (
 	"math"
 	"testing"
 
+	"github.com/FerretDB/FerretDB/integration/setup"
+	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/bson/primitive"
+	"go.mongodb.org/mongo-driver/mongo"
 )
 
 func TestQueryElementCompatExist(t *testing.T) {
@@ -141,4 +145,72 @@ func TestQueryElementCompatElementType(t *testing.T) {
 	}
 
 	testQueryCompat(t, testCases)
+}
+
+func TestQueryTypeMixedOperands(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertMany(ctx, []any{
+		bson.M{"_id": "int", "v": int32(7)},
+		bson.M{"_id": "string", "v": "seven"},
+		bson.M{"_id": "null", "v": nil},
+		bson.M{"_id": "missing"},
+	})
+	require.NoError(t, err)
+	decimal, err := primitive.ParseDecimal128("16.0")
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name    string
+		operand any
+		ids     []string
+	}{
+		{"Mixed", bson.A{"string", int32(16), int64(10)}, []string{"string", "int", "null"}},
+		{"MixedReverse", bson.A{float64(16), "string"}, []string{"string", "int"}},
+		{"LongCode", int64(16), []string{"int"}},
+		{"DecimalCode", decimal, []string{"int"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cursor, err := collection.Find(ctx, bson.D{{"v", bson.D{{"$type", tc.operand}}}})
+			require.NoError(t, err)
+			var rows []struct {
+				ID string `bson:"_id"`
+			}
+			require.NoError(t, cursor.All(ctx, &rows))
+			var ids []string
+			for _, row := range rows {
+				ids = append(ids, row.ID)
+			}
+			require.ElementsMatch(t, tc.ids, ids)
+		})
+	}
+
+	empty := collection.Database().Collection(collection.Name() + "_empty")
+	for _, tc := range []struct {
+		name, message string
+		operand       any
+		code          int32
+	}{
+		{"EmptyList", "must match at least one type", bson.A{}, 9},
+		{"UnknownAlias", "Unknown type name alias", bson.A{"string", "unknown"}, 2},
+		{"InvalidMember", "type must be represented as a number or a string", bson.A{"string", true}, 14},
+		{"Overflow", "Invalid numerical type code", int64(1<<32) + 16, 2},
+		{"Zero", "Instead use {$exists:false}", 0, 2},
+		{"MissingAlias", "'missing' is not a legal type name", "missing", 2},
+		{"InternalNumberCode", "Invalid numerical type code", -128, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			filter := bson.D{{"v", bson.D{{"$type", tc.operand}}}}
+			for _, coll := range []*mongo.Collection{collection, empty} {
+				err := coll.FindOne(ctx, filter).Err()
+				var commandErr mongo.CommandError
+				require.ErrorAs(t, err, &commandErr)
+				require.Equal(t, tc.code, commandErr.Code)
+				require.Contains(t, commandErr.Message, tc.message)
+			}
+			_, err := empty.Aggregate(ctx, bson.A{bson.D{{"$match", filter}}})
+			var commandErr mongo.CommandError
+			require.ErrorAs(t, err, &commandErr)
+			require.Equal(t, tc.code, commandErr.Code)
+		})
+	}
 }

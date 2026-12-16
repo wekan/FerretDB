@@ -34,6 +34,7 @@ func TestFilterImplies(t *testing.T) {
 	in := func(values ...any) *types.Document {
 		return term("$in", must.NotFail(types.NewArray(values...)))
 	}
+	mixed := field(term("$type", must.NotFail(types.NewArray("string", int64(16)))))
 	tests := []struct {
 		name           string
 		query, partial *types.Document
@@ -50,6 +51,8 @@ func TestFilterImplies(t *testing.T) {
 		{"non-null equality implies existence", field(int32(7)), field(term("$exists", true)), true},
 		{"same scalar at different paths does not imply equality", field(int32(7)), term("other", int32(7)), false},
 		{"array branch operators must match", field(in(term("nested", int32(7)))), field(in(term("other", int32(7)))), false},
+		{"equivalent mixed type filters", field(term("$type", must.NotFail(types.NewArray("int", int32(2))))), mixed, true},
+		{"mixed type filter does not imply one member", mixed, field(term("$type", "string")), false},
 		{"null equality matches missing", field(types.Null), field(term("$exists", true)), false},
 		{"null membership matches missing", field(in(types.Null, int32(7))), field(term("$exists", true)), false},
 	}
