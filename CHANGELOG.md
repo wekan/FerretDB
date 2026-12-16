@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Support default-winding MultiPolygon containment when checking partial
+  geospatial index eligibility. Require every query component to fit
+  inside an index filter component and respect polygon holes.
+
 - Use a partial geospatial index when the query's default-winding
   GeoJSON polygon is proven to be inside the index filter's polygon.
 

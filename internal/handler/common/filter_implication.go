@@ -330,18 +330,36 @@ func eachFieldTerm(value any, test func(string, any) bool) bool {
 	return test("$eq", value)
 }
 
+func geoWithinFilterImplies(query, partial any) bool {
+	inner, err := parseGeoWithin("$geoWithin", query)
+	if err != nil || len(inner.implicationPolygons) == 0 {
+		return false
+	}
+	outer, err := parseGeoWithin("$geoWithin", partial)
+	if err != nil || len(outer.implicationPolygons) == 0 {
+		return false
+	}
+	for _, component := range inner.implicationPolygons {
+		contained := false
+		for _, region := range outer.implicationPolygons {
+			if region.Contains(component) {
+				contained = true
+				break
+			}
+		}
+		if !contained {
+			return false
+		}
+	}
+	return true
+}
+
 func fieldTermImplies(queryOp string, query any, op string, value any) bool {
 	if queryOp == op && op != "$regex" && sameFilterValue(query, value) {
 		return true
 	}
 	if queryOp == "$geoWithin" && op == "$geoWithin" {
-		inner, err := parseGeoWithin(queryOp, query)
-		if err != nil || inner.implicationPolygon == nil {
-			return false
-		}
-		outer, err := parseGeoWithin(op, value)
-		return err == nil && outer.implicationPolygon != nil &&
-			outer.implicationPolygon.Contains(inner.implicationPolygon)
+		return geoWithinFilterImplies(query, value)
 	}
 	if queryOp == "$type" && op == "$type" {
 		queryTypes, partialTypes := filterTypeSet(query), filterTypeSet(value)
