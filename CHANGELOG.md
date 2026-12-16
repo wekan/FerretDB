@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Honor visible hashed-index names and key patterns in MySQL and MariaDB
+  find hints. Seek eligible equality filters and scan the hinted index for
+  other filters.
+
 - Honor visible hashed-index names and key patterns in SQLite find hints.
   Seek eligible equality filters and scan the hinted index for other filters.
 

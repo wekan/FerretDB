@@ -104,6 +104,10 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 		if !slices.ContainsFunc(current.HashedIndexes(), func(index metadata.IndexInfo) bool {
 			return index.Index == query.hashedIndex.Index && !index.Hidden && slices.Equal(index.Key, query.hashedIndex.Key)
 		}) {
+			if params.IndexHint != nil {
+				_ = tx.Rollback()
+				return nil, backends.ErrIndexHintNotFound
+			}
 			query, fallback = fallback, selectStatement{}
 		}
 	}
@@ -158,11 +162,19 @@ func (c *collection) selectQuery(meta *metadata.Collection, params *backends.Que
 		return query, fallback, err
 	}
 	var bounds *indexbounds.Bounds
+	var hintedHash bool
 	if hint != nil {
 		q += " FORCE INDEX (" + metadata.QuoteIdent(hint.Index) + ")"
-		bounds, err = indexbounds.New(hint.BackendInfo().Key, params.Min, params.Max, params.OrderByIndex)
-		if err != nil {
-			return query, fallback, err
+		hintedHash = slices.ContainsFunc(hint.Key, func(key metadata.IndexKeyPair) bool { return key.Hashed })
+		if hintedHash {
+			if params.Min.Len() != 0 || params.Max.Len() != 0 {
+				return query, fallback, fmt.Errorf("%w: %q", backends.ErrIndexHintUnsupported, hint.Name)
+			}
+		} else {
+			bounds, err = indexbounds.New(hint.BackendInfo().Key, params.Min, params.Max, params.OrderByIndex)
+			if err != nil {
+				return query, fallback, err
+			}
 		}
 	} else if params.Min.Len() != 0 || params.Max.Len() != 0 {
 		return query, fallback, backends.ErrIndexBoundsHintRequired
@@ -172,9 +184,15 @@ func (c *collection) selectQuery(meta *metadata.Collection, params *backends.Que
 	var hashes string
 	var hashArgs []any
 	var hashIndex metadata.IndexInfo
-	if hint == nil && params.Limit == 0 && !params.OnlyRecordIDs {
+	if (hint == nil || hintedHash) && params.Limit == 0 && !params.OnlyRecordIDs {
+		var indexes metadata.Indexes
+		if hintedHash {
+			indexes = metadata.Indexes{*hint}
+		} else {
+			indexes = meta.HashedIndexes()
+		}
 		var fields []string
-		hashes, hashArgs, fields, hashIndex = hashedNarrowing(filter, meta.HashedIndexes())
+		hashes, hashArgs, fields, hashIndex = hashedNarrowing(filter, indexes)
 		filter = backends.WithoutHashedIndexFields(filter, fields)
 	}
 
@@ -212,6 +230,25 @@ func (c *collection) selectQuery(meta *metadata.Collection, params *backends.Que
 		}
 
 		return selectStatement{sql: query, args: a, filterPushdown: w != "", sortPushdown: sort != ""}
+	}
+
+	if hintedHash {
+		if hashes != "" {
+			query = build(hashes, hashArgs)
+		} else {
+			// Give the server a range over every leading key. FORCE INDEX
+			// alone may still result in a table scan for an unbounded query.
+			leading := metadata.QuoteIdent(metadata.SafeColumnName(hint.Key[0].Field))
+			lower := "''"
+			if hint.Key[0].Hashed {
+				leading = metadata.QuoteIdent(hint.HashedColumn())
+				lower = "-9223372036854775808"
+			}
+			query = build("("+leading+" IS NULL OR "+leading+" >= "+lower+")", nil)
+			query.filterPushdown = where != ""
+		}
+		query.hashedIndex = *hint
+		return query, fallback, nil
 	}
 
 	if hint != nil {

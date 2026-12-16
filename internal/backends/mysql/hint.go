@@ -47,7 +47,7 @@ func resolveIndexHint(indexes metadata.Indexes, hint any) (*metadata.IndexInfo, 
 		return nil, fmt.Errorf("%w: %q", backends.ErrIndexHintUnsupported, found.Name)
 	}
 	for _, key := range found.Key {
-		if key.Hashed || key.Plane2D || key.Sphere2D {
+		if key.Plane2D || key.Sphere2D {
 			return nil, fmt.Errorf("%w: %q", backends.ErrIndexHintUnsupported, found.Name)
 		}
 	}

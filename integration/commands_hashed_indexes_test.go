@@ -458,8 +458,8 @@ func TestCommandsCompoundHashedDecimalPrefix(t *testing.T) {
 
 func TestCommandsHashedIndexHint(t *testing.T) {
 	t.Parallel()
-	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
-		t.Skip("requires SQLite or MongoDB hashed index hints")
+	if !setup.IsSQLite(t) && !setup.IsMySQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires SQLite, MySQL, or MongoDB hashed index hints")
 	}
 	ctx, collection := setup.Setup(t)
 	key := bson.D{{"value", "hashed"}}
