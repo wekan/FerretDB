@@ -1754,6 +1754,57 @@ func TestAggregateGeoNearCompoundCollatedPrefix(t *testing.T) {
 	}
 }
 
+func TestAggregateGeoNearHintedMultikeyExpr(t *testing.T) {
+	t.Parallel()
+	for _, arrayFirst := range []bool{false, true} {
+		name := "scalarFirst"
+		if arrayFirst {
+			name = "arrayFirst"
+		}
+		t.Run(name, func(t *testing.T) {
+			ctx, collection := setup.Setup(t)
+			docs := []any{
+				bson.D{{"tag", 1}, {"point", bson.A{1, 0}}},
+				bson.D{{"tag", bson.A{2}}, {"point", bson.A{2, 0}}},
+				bson.D{{"tag", 3}},
+			}
+			if arrayFirst {
+				docs[0], docs[1] = docs[1], docs[0]
+			}
+			_, err := collection.InsertMany(ctx, docs)
+			require.NoError(t, err)
+			index, err := collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"tag", 1}, {"point", "2dsphere"}}})
+			require.NoError(t, err)
+			run := func(tag int, direct bool) (int, error) {
+				query := bson.D{{"$expr", bson.D{{"$eq", bson.A{"$tag", tag}}}}}
+				if direct {
+					query = append(query, bson.E{Key: "tag", Value: tag})
+				}
+				spec := bson.D{{"key", "point"}, {"near", bson.D{{"type", "Point"}, {"coordinates", bson.A{0, 0}}}}, {"distanceField", "distance"}, {"query", query}}
+				cursor, err := collection.Aggregate(ctx, bson.A{bson.D{{"$geoNear", spec}}}, options.Aggregate().SetHint(index))
+				if err != nil {
+					return 0, err
+				}
+				var rows []bson.M
+				err = cursor.All(ctx, &rows)
+				return len(rows), err
+			}
+			_, err = run(1, false)
+			var commandErr mongo.CommandError
+			require.ErrorAs(t, err, &commandErr)
+			require.EqualValues(t, 9911902, commandErr.Code)
+			for _, tag := range []int{2, 3, 4} {
+				count, err := run(tag, false)
+				require.NoError(t, err)
+				require.Zero(t, count)
+			}
+			count, err := run(1, true)
+			require.NoError(t, err)
+			require.Equal(t, 1, count)
+		})
+	}
+}
+
 func TestAggregateGeoNearHintedCompoundPrefix(t *testing.T) {
 	t.Parallel()
 	t.Run("version2", func(t *testing.T) { testAggregateGeoNearHintedCompoundPrefix(t, 2) })

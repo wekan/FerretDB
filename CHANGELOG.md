@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Handle hinted compound `2dsphere` scans when a multikey prefix prevents
+  `$expr` bounds. Return error 9911902 for matching index members and an
+  empty result when the scan has no matches, regardless of document order.
+
 - Reject unhinted `$geoNear` queries with error 291 when every eligible
   compound index depends on `$expr` bounds on a currently multikey leading
   path. Allow an independent predicate or another eligible index.

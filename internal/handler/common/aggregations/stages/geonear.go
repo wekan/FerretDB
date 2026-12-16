@@ -467,7 +467,7 @@ func (g *geoNear) selectGeoIndex(indexes []backends.IndexInfo) error {
 				planar = append(planar, key.Field)
 				g.planeOptions = index.Plane2DOptions.WithDefaults()
 			}
-			if key.Sphere2D && (g.key == "" || len(sphere) == 0 || len(g.expressionIndexes) != 0) {
+			if key.Sphere2D && (g.key == "" || len(sphere) == 0 || (g.hint == nil && len(g.expressionIndexes) != 0)) {
 				if position > 0 && g.key != "" && !common.FilterSupportsGeoIndexPrefix(g.filter, index.Key[0].Field, collated, index.Key[0].Sphere2D, false) {
 					if g.hint == nil {
 						continue
@@ -481,7 +481,7 @@ func (g *geoNear) selectGeoIndex(indexes []backends.IndexInfo) error {
 				}
 				// Keep every alternative until at least one plan works without
 				// expression bounds. The catalog lacks per-path multikey flags.
-				if g.key != "" && g.hint == nil && position > 0 && !common.FilterSupportsGeoIndexPrefix(g.filter, index.Key[0].Field, collated, index.Key[0].Sphere2D, true) {
+				if g.key != "" && len(g.hintedScanKeys) == 0 && position > 0 && !common.FilterSupportsGeoIndexPrefix(g.filter, index.Key[0].Field, collated, index.Key[0].Sphere2D, true) {
 					prefix, err := types.NewPathFromString(index.Key[0].Field)
 					if err != nil {
 						return err
@@ -560,6 +560,10 @@ func (g *geoNear) Process(ctx context.Context, iter types.DocumentsIterator, clo
 			"The query point is outside the 2d index bounds", "$geoNear (stage)")
 	}
 	candidates := slices.Clone(g.expressionIndexes)
+	// A hint can fall back to an ordinary scan without distance metadata.
+	// A matching member may precede the row that makes the prefix multikey.
+	hintedExpression := !g.planar && g.hint != nil && len(candidates) != 0
+	var matchedMember bool
 	var results []geoNearResult
 	for {
 		if err := ctx.Err(); err != nil {
@@ -581,7 +585,7 @@ func (g *geoNear) Process(ctx context.Context, iter types.DocumentsIterator, clo
 			}
 			if multikey {
 				candidates = slices.Delete(candidates, i, i+1)
-				if len(candidates) == 0 {
+				if len(candidates) == 0 && !hintedExpression {
 					return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrNoQueryExecutionPlans,
 						"$geoNear cannot use $expr bounds on a multikey prefix", "$geoNear (stage)")
 				}
@@ -593,6 +597,15 @@ func (g *geoNear) Process(ctx context.Context, iter types.DocumentsIterator, clo
 				return nil, err
 			}
 			if !matches {
+				continue
+			}
+		}
+		if hintedExpression && !matchedMember {
+			matchedMember, err = g.expressionIndexes[0].contains(doc)
+			if err != nil {
+				return nil, err
+			}
+			if !matchedMember {
 				continue
 			}
 		}
@@ -624,6 +637,9 @@ func (g *geoNear) Process(ctx context.Context, iter types.DocumentsIterator, clo
 		if best.location != nil && withinBounds {
 			results = append(results, best)
 		}
+	}
+	if hintedExpression && len(candidates) == 0 && matchedMember {
+		return nil, geoNearMissingDistanceError()
 	}
 	slices.SortStableFunc(results, func(a, b geoNearResult) int {
 		if a.distance < b.distance {
@@ -681,17 +697,21 @@ func (index geoExpressionIndex) multikey(doc *types.Document) (bool, error) {
 		default:
 			return false, nil
 		}
-		if index.partial != nil {
-			if matches, err := common.FilterDocument(doc, index.partial); err != nil || !matches {
-				return false, err
-			}
-		}
-		if len(index.locations) == 0 {
-			return true, nil
-		}
-		return geoIndexContainsDocument(doc, index.locations)
+		return index.contains(doc)
 	}
 	return false, nil
+}
+
+func (index geoExpressionIndex) contains(doc *types.Document) (bool, error) {
+	if index.partial != nil {
+		if matches, err := common.FilterDocument(doc, index.partial); err != nil || !matches {
+			return false, err
+		}
+	}
+	if len(index.locations) == 0 {
+		return true, nil
+	}
+	return geoIndexContainsDocument(doc, index.locations)
 }
 
 // checkHintedScanDocument checks whether a sparse compound 2dsphere index
