@@ -850,12 +850,25 @@ func explainChangeStreamExecution(ctx context.Context, db backends.Database, rep
 	}
 	through := stream.journal.Position()
 	stream.readThrough = &through
+	stream.stageStats = make([]aggregations.StageExecutionStats, len(opts.pipeline))
 	batch, err := stream.readBatch(ctx, batchSize, 0)
 	if err != nil {
 		return err
 	}
 	stats := explainExecutionSummary(int64(batch.documents.Len()), start)
 	stats.Set("nJournalRecordsExamined", batch.recordsExamined)
+	report := types.MakeArray(len(params.StagesDocs))
+	for i, stage := range params.StagesDocs {
+		doc := stage.(*types.Document).DeepCopy()
+		if i != 0 && !doc.Has("$changeStreamSplitLargeEvent") {
+			measured := stream.stageStats[0]
+			stream.stageStats = stream.stageStats[1:]
+			doc.Set("nReturned", measured.Returned)
+			doc.Set("executionTimeMillisEstimate", measured.Elapsed.Milliseconds())
+		}
+		report.Append(doc)
+	}
+	reply.Set("stages", report)
 	reply.Set("executionStats", stats)
 	return nil
 }

@@ -2709,9 +2709,11 @@ func TestExplainChangeStreamJournalStats(t *testing.T) {
 	aggregate := bson.D{{"aggregate", collection.Name()}, {"cursor", bson.D{}},
 		{"pipeline", mongo.Pipeline{
 			{{"$changeStream", bson.D{{"resumeAfter", token}}}},
+			{{"$project", bson.D{{"documentKey", 1}}}},
 			{{"$match", bson.D{{"documentKey._id", 2}}}},
 		}}}
 	var result struct {
+		Stages         []bson.M `bson:"stages"`
 		ExecutionStats struct {
 			Success  bool `bson:"executionSuccess"`
 			Returned int  `bson:"nReturned"`
@@ -2723,4 +2725,8 @@ func TestExplainChangeStreamJournalStats(t *testing.T) {
 	require.True(t, result.ExecutionStats.Success)
 	require.Equal(t, 1, result.ExecutionStats.Returned)
 	require.Equal(t, 2, result.ExecutionStats.Examined)
+	require.Len(t, result.Stages, 3)
+	require.EqualValues(t, 2, result.Stages[1]["nReturned"])
+	require.EqualValues(t, 1, result.Stages[2]["nReturned"])
+	require.Contains(t, result.Stages[1], "executionTimeMillisEstimate")
 }

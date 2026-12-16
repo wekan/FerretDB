@@ -491,7 +491,9 @@ Planner explain validates the change stream options and watch namespace
 without opening a cursor. On native journals, execution explain reads the
 initial batch up to the journal position captured for the explain. It reports
 `nJournalRecordsExamined` before event filtering and `nReturned` after
-filtering. It does not wait for new events or register a client cursor.
+filtering. Filter and transformation stages also report individual output
+counts and elapsed-time estimates. Execution explain does not wait for new
+events or register a client cursor.
 
 On SQLite and PostgreSQL, open a MongoDB-compatible change stream on a collection
 using `watch()` or a pipeline that starts with `$changeStream`. The stage

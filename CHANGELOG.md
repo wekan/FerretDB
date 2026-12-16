@@ -7,7 +7,8 @@
 - Validate change stream options and watch namespaces in `explain`,
   including invalid deployment-wide watch targets. Include submitted stream
   stages in explain output for every verbosity. Execution explain reports
-  the journal records examined and events returned by the initial batch.
+  the journal records examined and events returned by the initial batch,
+  plus output counts and elapsed-time estimates for filters and transformations.
 
 - Return MongoDB conversion error 241 for direct string conversion of
   Symbol, Code, Code with Scope, and DBPointer. `$convert` supports an

@@ -64,6 +64,7 @@ type changeStreamCursor struct {
 	operationTime types.Timestamp
 	fragment      int
 	pending       []sizedChangeEvent
+	stageStats    []aggregations.StageExecutionStats
 	readThrough   *int64 // limits explain to the journal snapshot opened for planning
 	exhausted     bool
 }
@@ -860,7 +861,7 @@ func (c *changeStreamCursor) event(ctx context.Context, record backends.ChangeRe
 	defer closer.Close()
 	iter := iterator.Values(iterator.ForSlice([]*types.Document{event}))
 	closer.Add(iter)
-	iter, err := aggregations.ProcessPipeline(ctx, iter, closer, c.options.pipeline)
+	iter, err := aggregations.ProcessPipelineWithStats(ctx, iter, closer, c.options.pipeline, c.stageStats)
 	if err != nil {
 		return nil, err
 	}
