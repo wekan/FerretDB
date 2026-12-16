@@ -152,6 +152,34 @@ func TestAggregateExprEJSON(t *testing.T) {
 	require.Equal(t, int64(7), stored["number"])
 }
 
+// TestBSONMinMaxKey specifies the wire round trip and ordering needed by the native backend.
+func TestBSONMinMaxKey(t *testing.T) {
+	t.Parallel()
+	if !setup.IsMongoDB(t) {
+		t.Skip("native BSON codec does not yet support MinKey and MaxKey")
+	}
+	ctx, collection := setup.Setup(t)
+	low, high := primitive.MinKey{}, primitive.MaxKey{}
+	_, err := collection.InsertMany(ctx, []any{
+		bson.D{{"_id", "high"}, {"value", high}},
+		bson.D{{"_id", "number"}, {"value", int32(7)}},
+		bson.D{{"_id", "low"}, {"value", low}},
+	})
+	require.NoError(t, err)
+	cursor, err := collection.Aggregate(ctx, mongo.Pipeline{
+		bson.D{{"$sort", bson.D{{"value", 1}}}},
+		bson.D{{"$project", bson.D{{"_id", 1}, {"value", 1}, {"type", bson.D{{"$type", "$value"}}}}}},
+	})
+	require.NoError(t, err)
+	var rows []bson.M
+	require.NoError(t, cursor.All(ctx, &rows))
+	require.Equal(t, []bson.M{
+		{"_id": "low", "value": low, "type": "minKey"},
+		{"_id": "number", "value": int32(7), "type": "int"},
+		{"_id": "high", "value": high, "type": "maxKey"},
+	}, rows)
+}
+
 // TestBSONUndefined verifies that deprecated undefined values survive storage
 // and remain distinct from BSON null.
 func TestBSONUndefined(t *testing.T) {

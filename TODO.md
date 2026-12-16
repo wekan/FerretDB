@@ -11,7 +11,10 @@ newest push, and the platforms each test image publishes from its registry.
 
 - **Extended JSON:** add wrappers for MinKey, MaxKey, Code, Code
   with Scope, Symbol, and DBPointer when those BSON types can round-trip
-  through the native wire codec and storage. Verify legacy BSON undefined
+  through the native wire codec and storage. The pinned wire decoder rejects
+  the MinKey (0xff) and MaxKey (0x7f) tags. Enable the BSON MinKey/MaxKey
+  round-trip and sort integration test on native backends once the wire codec
+  and storage preserve both values. Verify legacy BSON undefined
   behavior beyond the covered string, regex, timestamp, BSON size, object merge,
   and `$ifNull` cases. Verify undefined in backend index paths beyond the
   covered SQLite B-tree bounds, sparse unique constraints, compound sorts,
