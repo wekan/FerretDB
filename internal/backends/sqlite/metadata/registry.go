@@ -24,7 +24,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"sort"
 	"strings"
@@ -1081,11 +1080,11 @@ func (r *Registry) CollectionRename(ctx context.Context, dbName string, params *
 			if err != nil {
 				return err
 			}
-			if settings.UUID != expected.Collection.UUID ||
-				settings.CappedSize != expected.Collection.CappedSize ||
-				settings.CappedDocuments != expected.Collection.CappedDocuments ||
-				!reflect.DeepEqual(settings.ChangeStreamImages, expected.Collection.ChangeStreamImages) ||
-				!reflect.DeepEqual(indexes, expected.Indexes) {
+			info := backends.CollectionInfo{
+				UUID: settings.UUID, CappedSize: settings.CappedSize,
+				CappedDocuments: settings.CappedDocuments, ChangeStreamImages: settings.ChangeStreamImages,
+			}
+			if !expected.Matches(info, indexes) {
 				return backends.ErrRenameTargetChanged
 			}
 		}

@@ -16,6 +16,7 @@ package metadata
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"hash/fnv"
 	"log/slog"
@@ -967,7 +968,8 @@ func (r *Registry) dropCollectionInTransaction(ctx context.Context, tx pgx.Tx, d
 // If database or collection did not exist, (false, nil) is returned.
 //
 // If the user is not authenticated, it returns error.
-func (r *Registry) CollectionRename(ctx context.Context, dbName, oldCollectionName, newCollectionName string, dropTarget bool) (bool, error) {
+func (r *Registry) CollectionRename(ctx context.Context, dbName string, params *backends.RenameCollectionParams) (bool, error) {
+	oldCollectionName, newCollectionName, dropTarget := params.OldName, params.NewName, params.DropTarget
 	p, err := r.getPool(ctx)
 	if err != nil {
 		return false, lazyerrors.Error(err)
@@ -1029,10 +1031,26 @@ func (r *Registry) CollectionRename(ctx context.Context, dbName, oldCollectionNa
 			if _, err := tx.Exec(ctx, "LOCK TABLE "+source+" IN SHARE ROW EXCLUSIVE MODE"); err != nil {
 				return err
 			}
+			expected := params.ExpectedTarget
+			if expected != nil && target == nil {
+				return backends.ErrRenameTargetChanged
+			}
 			change := backends.CollectionChange{Operation: "rename", Name: oldCollectionName, UUID: c.UUID, Target: newCollectionName}
 			if target != nil {
 				if err := readCollectionMetadata(ctx, tx, dbName, target); err != nil {
+					if expected != nil && errors.Is(err, pgx.ErrNoRows) {
+						return backends.ErrRenameTargetChanged
+					}
 					return err
+				}
+				if expected != nil {
+					info := backends.CollectionInfo{
+						UUID: target.UUID, CappedSize: target.CappedSize,
+						CappedDocuments: target.CappedDocuments, ChangeStreamImages: target.ChangeStreamImages,
+					}
+					if !expected.Matches(info, target.Indexes.BackendIndexes()) {
+						return backends.ErrRenameTargetChanged
+					}
 				}
 				change.DropTargetUUID = target.UUID
 				if err := r.dropCollectionInTransaction(ctx, tx, dbName, target, &change); err != nil {

@@ -370,7 +370,7 @@ func TestRenameCollection(t *testing.T) {
 
 	t.Run("CollectionRename", func(t *testing.T) {
 		var renamed bool
-		renamed, err = r.CollectionRename(ctx, dbName, oldCollectionName, newCollectionName, false)
+		renamed, err = r.CollectionRename(ctx, dbName, &backends.RenameCollectionParams{OldName: oldCollectionName, NewName: newCollectionName})
 		require.NoError(t, err)
 		require.True(t, renamed)
 	})
@@ -838,4 +838,41 @@ func TestSparseIndexPredicate(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, definition, "WHERE")
 	require.Contains(t, definition, backends.ReservedPrefix+"sparse_path")
+}
+
+func TestCollectionRenameRejectsChangedTargetIndexes(t *testing.T) {
+	t.Parallel()
+	ctx := conninfo.Ctx(testutil.Ctx(t), conninfo.New())
+	r, _, dbName := createDatabase(t, ctx)
+	if r.YugabyteDB() {
+		t.Skip("requires transactional DDL")
+	}
+
+	const source, target = "source", "target"
+	for _, name := range []string{source, target} {
+		_, err := r.CollectionCreate(ctx, &CollectionCreateParams{DBName: dbName, Name: name})
+		require.NoError(t, err)
+	}
+	before, err := r.CollectionGet(ctx, dbName, target)
+	require.NoError(t, err)
+	expected := &backends.RenameTargetSnapshot{
+		Collection: backends.CollectionInfo{UUID: before.UUID},
+		Indexes:    before.Indexes.BackendIndexes(),
+	}
+	require.NoError(t, r.IndexesCreate(ctx, dbName, target, []IndexInfo{{
+		Name: "value_1", Key: []IndexKeyPair{{Field: "value"}},
+	}}))
+
+	renamed, err := r.CollectionRename(ctx, dbName, &backends.RenameCollectionParams{
+		OldName: source, NewName: target, DropTarget: true, ExpectedTarget: expected,
+	})
+	require.ErrorIs(t, err, backends.ErrRenameTargetChanged)
+	require.False(t, renamed)
+	staged, err := r.CollectionGet(ctx, dbName, source)
+	require.NoError(t, err)
+	require.NotNil(t, staged)
+	current, err := r.CollectionGet(ctx, dbName, target)
+	require.NoError(t, err)
+	require.Equal(t, expected.Collection.UUID, current.UUID)
+	require.Len(t, current.Indexes, len(expected.Indexes)+1)
 }

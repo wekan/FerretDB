@@ -18,7 +18,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sort"
 	"strings"
 
 	"github.com/jackc/pgerrcode"
@@ -816,20 +815,7 @@ func (c *collection) ListIndexes(ctx context.Context, params *backends.ListIndex
 		)
 	}
 
-	res := backends.ListIndexesResult{
-		TextIndexMetadata: true,
-		Indexes:           make([]backends.IndexInfo, len(coll.Indexes)),
-	}
-
-	for i, index := range coll.Indexes {
-		res.Indexes[i] = index.BackendInfo()
-	}
-
-	sort.Slice(res.Indexes, func(i, j int) bool {
-		return res.Indexes[i].Name < res.Indexes[j].Name
-	})
-
-	return &res, nil
+	return &backends.ListIndexesResult{TextIndexMetadata: true, Indexes: coll.Indexes.BackendIndexes()}, nil
 }
 
 // CreateIndexes implements backends.Collection interface.
@@ -867,6 +853,11 @@ func (c *collection) CreateIndexes(ctx context.Context, params *backends.CreateI
 
 	err := c.r.IndexesCreate(ctx, c.dbName, c.name, indexes)
 	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == pgerrcode.UniqueViolation {
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrDuplicateKeyInsert,
+				"E11000 duplicate key error while building index")
+		}
 		return nil, lazyerrors.Error(err)
 	}
 

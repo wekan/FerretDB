@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Extend atomic `$out` replacement to PostgreSQL, preserving secondary
+  indexes and change-stream image settings and rejecting concurrent
+  destination catalog changes.
+
 - Replace existing regular SQLite collections atomically with `$out`,
   preserving secondary indexes and change-stream image settings. Abort if
   the destination metadata changed or the result violates a unique index.

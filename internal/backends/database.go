@@ -18,6 +18,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"reflect"
 	"slices"
 
 	"go.opentelemetry.io/otel"
@@ -252,6 +253,15 @@ var ErrRenameTargetChanged = errors.New("rename target collection options or ind
 type RenameTargetSnapshot struct {
 	Collection CollectionInfo
 	Indexes    []IndexInfo
+}
+
+// Matches reports whether the target identity, options and sorted indexes still match.
+func (snapshot *RenameTargetSnapshot) Matches(info CollectionInfo, indexes []IndexInfo) bool {
+	return info.UUID == snapshot.Collection.UUID &&
+		info.CappedSize == snapshot.Collection.CappedSize &&
+		info.CappedDocuments == snapshot.Collection.CappedDocuments &&
+		reflect.DeepEqual(info.ChangeStreamImages, snapshot.Collection.ChangeStreamImages) &&
+		reflect.DeepEqual(indexes, snapshot.Indexes)
 }
 
 // RenameCollectionParams represents the parameters of Database.RenameCollection method.

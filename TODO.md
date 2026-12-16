@@ -275,7 +275,7 @@ newest push, and the platforms each test image publishes from its registry.
   Verify remaining index creation and query restrictions, including
   indexed-field traversal beyond wildcard and dotted weight-only paths, and text-score propagation through
   additional aggregation stages and subpipelines, and result ordering.
-- **Aggregation writes:** extend SQLite's atomic `$out` replacement
+- **Aggregation writes:** extend SQLite and PostgreSQL's atomic `$out` replacement
   with destination options and indexes to other backends, and support
   time-series destinations. Execute `$merge` pipelines. Implement
   destination authorization, write-time collection and index validation,

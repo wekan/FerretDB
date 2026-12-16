@@ -15,8 +15,20 @@
 package metadata
 
 import (
+	"sort"
+
 	"github.com/FerretDB/FerretDB/internal/backends"
 )
+
+// BackendIndexes converts and sorts the collection indexes for callers.
+func (indexes Indexes) BackendIndexes() []backends.IndexInfo {
+	public := make([]backends.IndexInfo, len(indexes))
+	for i, index := range indexes {
+		public[i] = index.BackendInfo()
+	}
+	sort.Slice(public, func(i, j int) bool { return public[i].Name < public[j].Name })
+	return public
+}
 
 // BackendInfo returns the public index metadata.
 func (index IndexInfo) BackendInfo() backends.IndexInfo {
