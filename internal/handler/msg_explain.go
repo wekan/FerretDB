@@ -645,6 +645,9 @@ func (h *Handler) explainAggregatePipeline(ctx context.Context, db backends.Data
 	var stream bool
 	for i, raw := range params.StagesDocs {
 		stage := raw.(*types.Document) // GetExplainParams checks stage types.
+		if err := stages.ValidateTextMatchPosition(stage, i == 0); err != nil {
+			return err
+		}
 		if err := stages.ValidateGeoNearPosition(stage, i == 0); err != nil {
 			return err
 		}

@@ -229,6 +229,9 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 			if err := validateChangeStreamStage(stage, i, len(aggregationStages), watching); err != nil {
 				return nil, err
 			}
+			if err := stages.ValidateTextMatchPosition(stage, i == 0); err != nil {
+				return nil, err
+			}
 			if err := stages.ValidateStageVariables(stage, scope); err != nil {
 				return nil, err
 			}

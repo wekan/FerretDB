@@ -1156,3 +1156,43 @@ func TestQueryTextLookupScore(t *testing.T) {
 	require.ErrorAs(t, err, &commandErr)
 	require.EqualValues(t, 291, commandErr.Code)
 }
+
+func TestQueryTextAggregationPosition(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.D{{"_id", "sample"}, {"body", "coffee"}})
+	require.NoError(t, err)
+	match := bson.D{{"$match", bson.D{{"$and", bson.A{bson.D{{"$text", bson.D{{"$search", "coffee"}}}}}}}}}
+	for _, test := range []struct {
+		name     string
+		pipeline mongo.Pipeline
+		code     int32
+	}{
+		{"second", mongo.Pipeline{bson.D{{"$limit", 1}}, match}, 17313},
+		{"facet", mongo.Pipeline{bson.D{{"$facet", bson.D{{"hits", mongo.Pipeline{match}}}}}}, 40218},
+		{"lookup", mongo.Pipeline{bson.D{{"$lookup", bson.D{
+			{"from", collection.Name()}, {"as", "hits"}, {"pipeline", mongo.Pipeline{bson.D{{"$limit", 1}}, match}},
+		}}}}, 17313},
+		{"union", mongo.Pipeline{bson.D{{"$unionWith", bson.D{
+			{"pipeline", mongo.Pipeline{bson.D{{"$documents", bson.A{bson.D{{"body", "coffee"}}}}}, match}},
+		}}}}, 17313},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			cursor, err := collection.Aggregate(ctx, test.pipeline)
+			if err == nil {
+				var docs []bson.D
+				err = cursor.All(ctx, &docs)
+			}
+			var commandErr mongo.CommandError
+			require.ErrorAs(t, err, &commandErr)
+			require.Equal(t, test.code, commandErr.Code, "%v", err)
+
+			err = collection.Database().RunCommand(ctx, bson.D{
+				{"explain", bson.D{{"aggregate", collection.Name()}, {"pipeline", test.pipeline}, {"cursor", bson.D{}}}},
+				{"verbosity", "queryPlanner"},
+			}).Err()
+			require.ErrorAs(t, err, &commandErr)
+			require.Equal(t, test.code, commandErr.Code, "%v", err)
+		})
+	}
+}

@@ -48,6 +48,20 @@ func newMatch(stage *types.Document) (aggregations.Stage, error) {
 	}, nil
 }
 
+func stageHasTextMatch(stage *types.Document) bool {
+	value, _ := stage.Get("$match")
+	filter, _ := value.(*types.Document)
+	return common.FilterHasText(filter)
+}
+
+// ValidateTextMatchPosition requires a text match to start its pipeline.
+func ValidateTextMatchPosition(stage *types.Document, first bool) error {
+	if !first && stageHasTextMatch(stage) {
+		return handlererrors.NewCommandErrorMsg(17313, "$match with $text is only allowed as the first pipeline stage")
+	}
+	return nil
+}
+
 // parseMatchFilter validates query operands without evaluating expressions.
 func parseMatchFilter(stage *types.Document) (*types.Document, error) {
 	filter, err := common.GetRequiredParam[*types.Document](stage, "$match")

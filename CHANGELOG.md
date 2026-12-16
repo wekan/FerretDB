@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Validate the position of aggregation `$text` matches in execution and
+  planner-only explain. They must start their pipeline, and a `$facet`
+  branch cannot start a text search on its input.
+
 - Bind a leading `$text` match in a collection-backed `$lookup` pipeline
   to the foreign collection's text index. Later stages in the pipeline can
   project its score into the joined results.

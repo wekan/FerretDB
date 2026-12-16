@@ -271,7 +271,8 @@ newest push, and the platforms each test image publishes from its registry.
   scripts, stop-word lists, tokenizer behavior, and index-version rules
   against MongoDB. Extend text-index metadata to remaining backends and verify
   indexed-field traversal beyond the verified wildcard weight rules, remaining
-  query restrictions, text-score propagation across additional aggregation
+  query restrictions beyond the verified aggregation stage placement rules,
+  text-score propagation across additional aggregation
   stages and subpipelines beyond collection-backed union and lookup branches,
   and result ordering.
 - **Search fusion stages:** extend `$rankFusion` and `$scoreFusion` for

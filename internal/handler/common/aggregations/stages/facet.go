@@ -136,6 +136,13 @@ func parseFacet(stage *types.Document, compile func(string, []any) (facetField, 
 				)
 			}
 
+			if err := ValidateTextMatchPosition(stageDoc, i == 0); err != nil {
+				return nil, err
+			}
+			if stageHasTextMatch(stageDoc) {
+				return nil, handlererrors.NewCommandErrorMsg(40218, "query requires text score metadata, but it is not available")
+			}
+
 			branch[i] = stageDoc
 		}
 		field, err := compile(name, branch)

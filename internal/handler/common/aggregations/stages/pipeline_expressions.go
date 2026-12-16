@@ -179,6 +179,9 @@ func validateNestedPipelineVariables(spec *types.Document, key string, scope map
 			return handlererrors.NewCommandErrorMsg(handlererrors.ErrTypeMismatch,
 				"Each element of the 'pipeline' array must be an object")
 		}
+		if err := ValidateTextMatchPosition(doc, i == 0); err != nil {
+			return err
+		}
 		if err := validateStage(doc, scope, explain); err != nil {
 			return err
 		}

@@ -536,6 +536,11 @@ func metaValue(ctx context.Context, keyword string, doc, filter *types.Document)
 	}
 }
 
+// FilterHasText reports whether a query contains a text search.
+func FilterHasText(filter *types.Document) bool {
+	return textFilterDoc(filter) != nil
+}
+
 // textFilterDoc finds the `$text` clause of a query, or nil when it has none.
 // It descends into logical clauses while leaving literal field values alone.
 func textFilterDoc(filter *types.Document) *types.Document {

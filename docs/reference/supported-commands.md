@@ -185,6 +185,9 @@ from the projection. In aggregation, a leading `$match` with `$text`
 supplies `textScore` metadata to later `$sort`, `$project`, and `$set`
 stages. A collection-backed `$unionWith` or `$lookup` pipeline can start
 with a `$text` match and use the foreign collection's index and weights.
+A later `$text` match returns error 17313. Starting a text search inside a
+`$facet` branch returns error 40218. These rules also apply to planner-only
+aggregate explain.
 
 A compound text index requires an equality predicate on every key that
 precedes the text key. Literal equality, `$eq`, and a single non-regex
