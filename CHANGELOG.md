@@ -2,7 +2,7 @@
 
 <!-- markdownlint-disable MD024 MD034 -->
 
-## Upcoming FerretDB release
+## [v1.132.0](https://github.com/wekan/FerretDB/releases/tag/v1.132.0) (2026-12-16)
 
 - Support mixed BSON type aliases and numeric codes in `$type` lists.
   Validate every member before matching documents and use the same type

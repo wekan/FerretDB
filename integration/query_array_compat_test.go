@@ -704,3 +704,36 @@ func TestQueryTypeDottedPositions(t *testing.T) {
 		})
 	}
 }
+
+func TestQueryAllOperandValidation(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	empty := collection.Database().Collection(collection.Name() + "_empty")
+	_, err := collection.InsertOne(ctx, bson.M{"v": "actual"})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name    string
+		operand any
+		code    int32
+	}{
+		{"NonArray", int32(7), 2},
+		{"Null", nil, 2},
+		{"InvalidRegex", bson.A{primitive.Regex{Pattern: "("}}, 51091},
+		{"InvalidRegexAfterNonMatch", bson.A{"other", primitive.Regex{Pattern: "("}}, 51091},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			filter := bson.D{{"v", bson.D{{"$all", tc.operand}}}}
+			for _, coll := range []*mongo.Collection{empty, collection} {
+				err := coll.FindOne(ctx, filter).Err()
+				var commandErr mongo.CommandError
+				require.ErrorAs(t, err, &commandErr)
+				require.Equal(t, tc.code, commandErr.Code)
+			}
+			_, err := empty.Aggregate(ctx, bson.A{bson.D{{"$match", filter}}})
+			var commandErr mongo.CommandError
+			require.ErrorAs(t, err, &commandErr)
+			require.Equal(t, tc.code, commandErr.Code)
+		})
+	}
+}
