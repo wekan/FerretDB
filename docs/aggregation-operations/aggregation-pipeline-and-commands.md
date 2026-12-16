@@ -143,6 +143,32 @@ value. A computed field assigned that result is omitted. `$ifNull` skips
 missing and null inputs, and its final replacement expression can return
 a missing value of its own.
 
+## Conditional branches with `$switch`
+
+Use a nonempty `branches` array. Each branch requires exactly `case` and
+`then`. The first truthy case wins. Supply a `default` for unmatched rows.
+
+```javascript
+db.orders.aggregate([
+  { $project: { status: { $switch: {
+    branches: [
+      { case: "$cancelled", then: "cancelled" },
+      { case: "$paid", then: "paid" }
+    ],
+    default: "pending"
+  } } } }
+])
+```
+
+FerretDB checks syntax in every branch, including unreachable ones.
+Constant folding skips the result of a constant false case and stops at
+the first constant true case. A constant `default` expression can fail
+during optimization even if a branch always matches.
+
+Without a default, all constant false cases cause error 40069 even on an
+empty collection. If matching depends on document fields, error 40066
+occurs only when a document reaches the end without a match.
+
 ## Current user roles
 
 Local connections expose the [`$$USER_ROLES` system variable](https://www.mongodb.com/docs/manual/reference/aggregation-variables/)

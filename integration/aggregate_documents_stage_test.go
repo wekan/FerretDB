@@ -653,3 +653,54 @@ func TestSystemUserRoles(t *testing.T) {
 		unavailable(t, err)
 	})
 }
+
+func TestAggregateSwitchValidation(t *testing.T) {
+	t.Parallel()
+	ctx, coll := setup.Setup(t)
+	spec := func(branches ...any) bson.D { return bson.D{{"branches", bson.A(branches)}} }
+	branch := func(condition, result any) bson.D { return bson.D{{"case", condition}, {"then", result}} }
+	bad := bson.D{{"$unknownOperator", 1}}
+	divide := bson.D{{"$divide", bson.A{1, 0}}}
+	yes := branch(true, 1)
+	check := func(name string, operand any, code int32) {
+		t.Run(name, func(t *testing.T) {
+			cursor, err := coll.Aggregate(ctx, bson.A{
+				bson.D{{"$project", bson.D{{"_id", 0}, {"key", bson.D{{"$literal", "value"}}}}}},
+				bson.D{{"$project", bson.D{{"result", bson.D{{"$switch", operand}}}}}},
+			})
+			if err == nil {
+				defer cursor.Close(ctx)
+				var rows []bson.M
+				err = cursor.All(ctx, &rows)
+			}
+			if code == 0 {
+				require.NoError(t, err)
+				return
+			}
+			var ce mongo.CommandError
+			require.ErrorAs(t, err, &ce)
+			require.Equal(t, code, ce.Code, ce.Message)
+		})
+	}
+	check("array", bson.A{spec(yes)}, 40060)
+	check("branchesType", bson.D{{"branches", 1}}, 40061)
+	check("branchType", spec(1), 40062)
+	check("branchOption", spec(append(yes, bson.E{"extra", 1})), 40063)
+	check("missingCase", spec(bson.D{{"then", 1}}), 40064)
+	check("missingThen", spec(bson.D{{"case", true}}), 40065)
+	check("option", append(spec(yes), bson.E{"extra", 1}), 40067)
+	check("missing", bson.D{}, 40068)
+	check("empty", bson.D{{"branches", bson.A{}}}, 40068)
+	check("constantMiss", spec(branch(false, 1)), 40069)
+	check("unreachableSyntax", spec(yes, branch(false, bad)), 168)
+	check("defaultFirst", bson.D{{"default", bad}, {"branches", 1}}, 168)
+	check("thenFirst", spec(bson.D{{"then", bad}, {"extra", 1}}), 168)
+	check("unusedThen", spec(branch(false, divide), yes), 0)
+	check("unusedCase", spec(yes, branch(divide, 1)), 0)
+	check("unusedDefault", append(spec(yes), bson.E{"default", divide}), 2)
+	dynamic := spec(branch("$missing", 1))
+	check("emptyInput", dynamic, 0)
+	_, err := coll.InsertOne(ctx, bson.D{{"x", 1}})
+	require.NoError(t, err)
+	check("runtimeMiss", dynamic, 40066)
+}

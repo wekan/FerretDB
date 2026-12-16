@@ -429,7 +429,7 @@ func requiresProjectionInput(value any) bool {
 		switch value.Command() {
 		case "$literal", "$const":
 			return false
-		case "$getField", "$setField", "$unsetField", "$toHashedIndexKey", "$let", "$median", "$percentile":
+		case "$switch", "$getField", "$setField", "$unsetField", "$toHashedIndexKey", "$let", "$median", "$percentile":
 			// These operators defer operand evaluation until they receive input.
 			return true
 		case "$convert", "$toBool", "$toDate", "$toDecimal", "$toDouble", "$toInt", "$toLong", "$toObjectId", "$toString", "$toUUID",

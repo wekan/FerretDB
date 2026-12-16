@@ -16,13 +16,11 @@ package operators
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
-	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
+	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
-	"github.com/FerretDB/FerretDB/internal/util/iterator"
-	"github.com/FerretDB/FerretDB/internal/util/lazyerrors"
+	"github.com/FerretDB/FerretDB/internal/util/must"
 )
 
 // switchBranch is a single `case`/`then` pair of the `$switch` operator.
@@ -47,85 +45,79 @@ type switchOp struct {
 // when there is no `default`.
 func newSwitch(args ...any) (Operator, error) {
 	if len(args) != 1 {
-		return nil, newOperatorError(
-			ErrArgsInvalidLen,
-			"$switch",
-			fmt.Sprintf("Expression $switch takes exactly 1 argument. %d were passed in.", len(args)),
-		)
+		return nil, handlererrors.NewCommandErrorMsg(40060, "$switch requires an object as an argument")
 	}
+	return parseSwitch(args[0], nil)
+}
 
-	spec, ok := args[0].(*types.Document)
+func parseSwitch(expr any, validate func(any) error) (Operator, error) {
+	spec, ok := expr.(*types.Document)
 	if !ok {
-		return nil, newOperatorError(
-			ErrArgsInvalidLen,
-			"$switch",
-			fmt.Sprintf("$switch requires an object as an argument, found: %s", handlerparams.AliasFromType(args[0])),
-		)
+		return nil, handlererrors.NewCommandErrorMsg(40060, "$switch requires an object as an argument")
 	}
-
-	branchesValue, err := spec.Get("branches")
-	if err != nil {
-		return nil, newOperatorError(ErrArgsInvalidLen, "$switch", "$switch requires at least one branch.")
+	var op switchOp
+	for _, key := range spec.Keys() {
+		value := must.NotFail(spec.Get(key))
+		switch key {
+		case "default":
+			if validate != nil {
+				if err := validate(value); err != nil {
+					return nil, err
+				}
+			}
+			op.defaultExpr, op.hasDefault = value, true
+		case "branches":
+			arr, ok := value.(*types.Array)
+			if !ok {
+				return nil, handlererrors.NewCommandErrorMsg(40061, "$switch expected an array for 'branches'")
+			}
+			for i := 0; i < arr.Len(); i++ {
+				branch, err := parseSwitchBranch(must.NotFail(arr.Get(i)), validate)
+				if err != nil {
+					return nil, err
+				}
+				op.branches = append(op.branches, branch)
+			}
+		default:
+			return nil, handlererrors.NewCommandErrorMsg(40067, fmt.Sprintf("$switch found an unknown argument: %s", key))
+		}
 	}
+	if len(op.branches) == 0 {
+		return nil, handlererrors.NewCommandErrorMsg(40068, "$switch requires at least one branch.")
+	}
+	return &op, nil
+}
 
-	branchesArr, ok := branchesValue.(*types.Array)
+// Parse every expression in BSON order, even after an unconditional match.
+func parseSwitchBranch(value any, validate func(any) error) (switchBranch, error) {
+	var branch switchBranch
+	doc, ok := value.(*types.Document)
 	if !ok {
-		return nil, newOperatorError(
-			ErrArgsInvalidLen,
-			"$switch",
-			fmt.Sprintf("$switch expected an array for 'branches', found: %s", handlerparams.AliasFromType(branchesValue)),
-		)
+		return branch, handlererrors.NewCommandErrorMsg(40062, "$switch expected each branch to be an object")
 	}
-
-	if branchesArr.Len() == 0 {
-		return nil, newOperatorError(ErrArgsInvalidLen, "$switch", "$switch requires at least one branch.")
+	for _, key := range doc.Keys() {
+		expr := must.NotFail(doc.Get(key))
+		switch key {
+		case "case":
+			branch.caseExpr = expr
+		case "then":
+			branch.thenExpr = expr
+		default:
+			return branch, handlererrors.NewCommandErrorMsg(40063, fmt.Sprintf("$switch found an unknown argument to a branch: %s", key))
+		}
+		if validate != nil {
+			if err := validate(expr); err != nil {
+				return branch, err
+			}
+		}
 	}
-
-	var branches []switchBranch
-
-	iter := branchesArr.Iterator()
-	defer iter.Close()
-
-	for {
-		_, v, err := iter.Next()
-		if errors.Is(err, iterator.ErrIteratorDone) {
-			break
-		}
-
-		if err != nil {
-			return nil, lazyerrors.Error(err)
-		}
-
-		branchDoc, ok := v.(*types.Document)
-		if !ok {
-			return nil, newOperatorError(
-				ErrArgsInvalidLen,
-				"$switch",
-				fmt.Sprintf("$switch expected each branch to be an object, found: %s", handlerparams.AliasFromType(v)),
-			)
-		}
-
-		caseExpr, err := branchDoc.Get("case")
-		if err != nil {
-			return nil, newOperatorError(ErrArgsInvalidLen, "$switch", "$switch requires each branch have a 'case' expression")
-		}
-
-		thenExpr, err := branchDoc.Get("then")
-		if err != nil {
-			return nil, newOperatorError(ErrArgsInvalidLen, "$switch", "$switch requires each branch have a 'then' expression.")
-		}
-
-		branches = append(branches, switchBranch{caseExpr: caseExpr, thenExpr: thenExpr})
+	if branch.caseExpr == nil {
+		return branch, handlererrors.NewCommandErrorMsg(40064, "$switch requires each branch have a 'case' expression")
 	}
-
-	res := &switchOp{branches: branches}
-
-	if spec.Has("default") {
-		res.defaultExpr, _ = spec.Get("default")
-		res.hasDefault = true
+	if branch.thenExpr == nil {
+		return branch, handlererrors.NewCommandErrorMsg(40065, "$switch requires each branch have a 'then' expression.")
 	}
-
-	return res, nil
+	return branch, nil
 }
 
 // Process implements Operator interface.
@@ -149,34 +141,7 @@ func (o *switchOp) processWithContext(ctx context.Context, doc *types.Document) 
 		return EvaluateExpressionPreservingMissingContext(ctx, o.defaultExpr, doc)
 	}
 
-	if isValidationDoc(doc) {
-		// tolerate the `$project` validation dry-run, where every field path
-		// resolves to null and therefore no branch can match
-		return types.Null, nil
-	}
-
-	return nil, newOperatorError(
-		ErrArgsInvalidLen,
-		"$switch",
-		"$switch could not find a matching branch for an input, and no default was specified.",
-	)
-}
-
-// isValidationDoc reports whether doc is the sentinel document used by the
-// `$project`/`$addFields` operator validation dry-run (`{key: "value"}`).
-func isValidationDoc(doc *types.Document) bool {
-	if doc.Len() != 1 {
-		return false
-	}
-
-	v, err := doc.Get("key")
-	if err != nil {
-		return false
-	}
-
-	s, ok := v.(string)
-
-	return ok && s == "value"
+	return nil, handlererrors.NewCommandErrorMsg(40066, "$switch could not find a matching branch for an input, and no default was specified.")
 }
 
 // check interfaces

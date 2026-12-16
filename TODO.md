@@ -26,7 +26,8 @@ newest push, and the platforms each test image publishes from its registry.
   Constant string search and substring expressions fold before reading
   documents. Hashed index key expressions defer operand evaluation. Verify
   folding and error timing for remaining operators beyond the covered
-  multi-input `$ifNull`, both forms of `$cond`, timestamp and numeric
+  multi-input `$ifNull`, both forms of `$cond`, `$switch` branch validation and
+  no-match errors, timestamp and numeric
   conversions to dates, MongoDB 8.0 string conversions to double, and
   `$convert` fallback results and operand ordering.
   Verify additional accumulator merge and window edge cases and

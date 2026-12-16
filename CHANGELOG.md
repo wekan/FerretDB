@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Validate `$switch` options and branch expressions in BSON order. Report
+  MongoDB error codes for invalid specifications and unmatched branches,
+  including when the input document is exactly `{key: "value"}`.
+
 - Support `$$USER_ROLES` for local connections without assigned roles in
   find, aggregation and pipeline writes. Return an empty array consistent
   with connection status. Reject references in command `let` initializers
