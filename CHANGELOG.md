@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Seek leading hashed keys with fractional double and Decimal128 endpoints
+  when their exact ceiling fits in a signed 64-bit integer. Keep equal upper
+  hash keys in compound seeks so the remaining keys can decide membership.
+
 - Backfill ordered keys for existing leading hashed indexes when opening a
   shared SQL catalog. The backfill resumes at missing keys and keeps the
   existing equality keys in place.

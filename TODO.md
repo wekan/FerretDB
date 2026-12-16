@@ -156,9 +156,9 @@ newest push, and the platforms each test image publishes from its registry.
   cases are verified on SQLite, native PostgreSQL, MySQL 8.4.13, MariaDB 12.3.4,
   DuckDB, and Turso. Verify the remaining hosted SQL dialects.
   SQLite, MySQL, MariaDB, and native PostgreSQL honor hashed-index find hints
-  and explicit bounds. They can seek signed integer endpoints on leading
-  hash keys. The shared SQL catalog accepts hashed hints and applies exact
-  BSON bounds, with signed integer seeks on leading hash keys. Shared SQL
+  and explicit bounds. They can seek numeric endpoints on leading hash keys
+  when the exact ceiling fits in a signed 64-bit integer. The shared SQL catalog accepts hashed hints and applies exact
+  BSON bounds, with exact numeric seeks on leading hash keys. Shared SQL
   startup backfills missing ordered keys for those indexes. Verify hosted SQL dialects.
   Expand prefix planning beyond supported scalar equality and membership,
   and implement maintenance and lookups on the remaining backend paths.

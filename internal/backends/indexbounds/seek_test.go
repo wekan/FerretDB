@@ -19,7 +19,9 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.mongodb.org/mongo-driver/bson/primitive"
 
+	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/handler/sjson"
 )
 
@@ -49,4 +51,25 @@ func TestSerializedStringEnvelope(t *testing.T) {
 	start, end := serializedStringEnvelope(strings.Repeat("x", 300)+"a", strings.Repeat("x", 300)+"z")
 	require.Len(t, start, 255)
 	require.Equal(t, "\""+strings.Repeat("x", 253)+"y", end)
+}
+
+func TestHashedSeekNumericEndpoints(t *testing.T) {
+	t.Parallel()
+	lower, err := primitive.ParseDecimal128("9223372036854775806.25")
+	require.NoError(t, err)
+	upper, err := primitive.ParseDecimal128("9223372036854775808")
+	require.NoError(t, err)
+	bounds := Bounds{
+		keys: []backends.IndexKeyPair{{Field: "hash", Hashed: true}, {Field: "suffix"}},
+		min:  []any{lower, int32(0)},
+		max:  []any{upper, int32(1)},
+	}
+	marker := func() string { return "?" }
+	where, args := bounds.HashedSeek("h", marker)
+	require.Equal(t, "h >= ?", where)
+	require.Equal(t, []any{int64(9223372036854775807)}, args)
+	bounds.max[0] = int64(9223372036854775807)
+	where, args = bounds.HashedSeek("h", marker)
+	require.Equal(t, "h >= ? AND h <= ?", where)
+	require.Equal(t, []any{int64(9223372036854775807), int64(9223372036854775807)}, args)
 }

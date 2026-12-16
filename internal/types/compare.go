@@ -319,6 +319,34 @@ func NumericEqualityKey(value any) string {
 	}
 }
 
+// NumericInt64Ceiling returns the least int64 greater than or equal to
+// a finite BSON numeric value, and whether that value was already integral.
+func NumericInt64Ceiling(value any) (result int64, integral, ok bool) {
+	switch value := value.(type) {
+	case int32:
+		return int64(value), true, true
+	case int64:
+		return value, true, true
+	case float64, Decimal128:
+		if numberIsNaN(value) {
+			return 0, false, false
+		}
+		n, inf := finiteNumber(value)
+		if inf != 0 {
+			return 0, false, false
+		}
+		var ceiling, remainder big.Int
+		ceiling.QuoRem(n.Num(), n.Denom(), &remainder)
+		if remainder.Sign() > 0 {
+			ceiling.Add(&ceiling, big.NewInt(1))
+		}
+		if ceiling.IsInt64() {
+			return ceiling.Int64(), remainder.Sign() == 0, true
+		}
+	}
+	return 0, false, false
+}
+
 func finiteNumber(value any) (*big.Rat, int) {
 	switch value := value.(type) {
 	case Decimal128:
