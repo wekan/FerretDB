@@ -123,7 +123,27 @@ func (h *Handler) MsgCreateIndexes(connCtx context.Context, msg *wire.OpMsg) (*w
 		return nil, err
 	}
 
-	for _, index := range toCreate {
+	for i := range toCreate {
+		index := &toCreate[i]
+		if index.Sparse {
+			switch {
+			case formatIndexKey(index.Key) == "_id: 1":
+				return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrInvalidIndexSpecificationOption,
+					"The field 'sparse' is not valid for an _id index specification", command)
+			case index.PartialFilterExpression != nil:
+				return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrCannotCreateIndex,
+					"Cannot mix partialFilterExpression and sparse options", command)
+			case !backends.SupportsSparseIndexes(c):
+				// Preserve legacy index creation on backends without sparse keys.
+				index.Sparse = false
+			case index.Unique || index.Collation != nil || index.ExpireAfterSeconds != nil ||
+				slices.ContainsFunc(index.Key, func(key backends.IndexKeyPair) bool {
+					return key.Text || key.Plane2D || key.Sphere2D
+				}):
+				return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrNotImplemented,
+					"Sparse indexes require ordinary non-unique B-tree keys without collation or expiration", command)
+			}
+		}
 		if index.Collation != nil {
 			if formatIndexKey(index.Key) == "_id: 1" {
 				return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue,
@@ -413,8 +433,7 @@ func processIndex(command string, indexDoc *types.Document) (*backends.IndexInfo
 			// restoring that metadata into a newer server.
 
 		case "sparse":
-			// Ignore for now to make Meteor apps work.
-			// TODO https://github.com/FerretDB/FerretDB/issues/2448
+			index.Sparse, _ = must.NotFail(indexDoc.Get("sparse")).(bool)
 
 		case "expireAfterSeconds":
 			v := must.NotFail(indexDoc.Get("expireAfterSeconds"))
@@ -855,7 +874,7 @@ func validateIndexesForCreation(command string, existing, toCreate []backends.In
 				return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrIndexKeySpecsConflict, msg, command)
 			}
 
-			if newKey == otherKey && sameCollation {
+			if newKey == otherKey && sameCollation && newIdx.Sparse == toCreate[j].Sparse {
 				msg := fmt.Sprintf(
 					"Index already exists with a different name: %s", otherName,
 				)
@@ -876,6 +895,11 @@ func validateIndexesForCreation(command string, existing, toCreate []backends.In
 					"An index with this name exists with different 2d options", command)
 			}
 
+			if newIdx.Name == existingIdx.Name && newKey == existingKey && sameCollation && newIdx.Sparse != existingIdx.Sparse {
+				return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrIndexOptionsConflict,
+					"An index with this name exists with a different sparse option", command)
+			}
+
 			if (newIdx.Name == existingIdx.Name && newKey == existingKey && sameCollation) || newKey == "_id: 1" {
 				// Fully identical indexes are ignored, no need to attempt to create them.
 				alreadyExists = true
@@ -894,7 +918,7 @@ func validateIndexesForCreation(command string, existing, toCreate []backends.In
 				return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrIndexKeySpecsConflict, msg, command)
 			}
 
-			if newKey == existingKey && sameCollation {
+			if newKey == existingKey && sameCollation && newIdx.Sparse == existingIdx.Sparse {
 				msg := fmt.Sprintf("Index already exists with a different name: %s", existingIdx.Name)
 				return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrIndexOptionsConflict, msg, command)
 			}

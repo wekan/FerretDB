@@ -256,6 +256,9 @@ func (c *collection) IndexAccessStats(ctx context.Context) ([]backends.IndexAcce
 	return backends.ReadIndexAccessStats(ctx, c.origC)
 }
 
+// SupportsSparseIndexes delegates the underlying collection capability.
+func (c *collection) SupportsSparseIndexes() bool { return backends.SupportsSparseIndexes(c.origC) }
+
 // SupportsPlanarIndexes delegates the underlying collection capability.
 func (c *collection) SupportsPlanarIndexes() bool { return backends.SupportsPlanarIndexes(c.origC) }
 

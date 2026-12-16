@@ -78,7 +78,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 
 	distinctPushdown := params.DistinctField != "" && len(params.DecodeFields) != 0 &&
 		!params.OnlyRecordIDs && !meta.HasRecordIDs()
-	index, bounds, err := resolveIndexHint(meta, params.IndexHint, params.Min, params.Max, params.OrderByIndex)
+	index, sparse, bounds, err := resolveIndexHint(meta, params.IndexHint, params.Min, params.Max, params.OrderByIndex)
 	if err != nil {
 		return nil, err
 	}
@@ -124,6 +124,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 	// the WHOLE collection in Go on every Meteor poll.
 	whereClause, args := prepareWhereClause(filter)
 	whereClause, args = narrowByIndexBounds(whereClause, args, bounds)
+	whereClause = addIndexPredicate(whereClause, sparse)
 	if hashCond != "" {
 		if whereClause == "" {
 			whereClause = " WHERE " + hashCond
@@ -567,7 +568,7 @@ func (c *collection) Explain(ctx context.Context, params *backends.ExplainParams
 	var mkCond, mkIndex string
 	var mkArgs []any
 	var mkOK bool
-	index, bounds, err := resolveIndexHint(meta, params.IndexHint, params.Min, params.Max, false)
+	index, sparse, bounds, err := resolveIndexHint(meta, params.IndexHint, params.Min, params.Max, false)
 	if err != nil {
 		return nil, err
 	}
@@ -586,6 +587,7 @@ func (c *collection) Explain(ctx context.Context, params *backends.ExplainParams
 	// (superset semantics; the Go filter stays authoritative).
 	whereClause, args := prepareWhereClause(params.Filter)
 	whereClause, args = narrowByIndexBounds(whereClause, args, bounds)
+	whereClause = addIndexPredicate(whereClause, sparse)
 	if mkOK {
 		if whereClause == "" {
 			whereClause = ` WHERE ` + mkCond
@@ -813,6 +815,9 @@ func (c *collection) Compact(ctx context.Context, params *backends.CompactParams
 // SupportsHashedIndexes reports that hashed indexes are stored in SQLite.
 func (c *collection) SupportsHashedIndexes() bool { return true }
 
+// SupportsSparseIndexes reports that ordinary sparse indexes are supported.
+func (c *collection) SupportsSparseIndexes() bool { return true }
+
 // SupportsPlanarIndexes reports that 2d index metadata is persisted.
 func (c *collection) SupportsPlanarIndexes() bool { return true }
 
@@ -864,6 +869,7 @@ func (c *collection) CreateIndexes(ctx context.Context, params *backends.CreateI
 			Key:                  make([]metadata.IndexKeyPair, len(index.Key)),
 			ExpireAfterSeconds:   index.ExpireAfterSeconds,
 			Unique:               index.Unique,
+			Sparse:               index.Sparse,
 			Hidden:               index.Hidden,
 			Sphere2DIndexVersion: index.Sphere2DIndexVersion,
 			Plane2DOptions:       index.Plane2DOptions,

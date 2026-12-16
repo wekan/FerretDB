@@ -35,6 +35,7 @@ type Bounds struct {
 	keys     []backends.IndexKeyPair
 	paths    [][]string
 	min, max []any
+	sparse   bool
 }
 
 // New validates the interval for the selected index. An empty interval
@@ -70,6 +71,20 @@ func New(keys []backends.IndexKeyPair, min, max *types.Document, ordered bool) (
 		return nil, backends.ErrIndexBoundsOrder
 	}
 	return b, nil
+}
+
+// SetSparse restricts bounds and ordering to keys present in a sparse index.
+func (b *Bounds) SetSparse() {
+	if b != nil {
+		b.sparse = true
+	}
+}
+
+// HasSparseKey reports whether any compound key branch contributes an index entry.
+func HasSparseKey(doc *types.Document, paths [][]string) (bool, error) {
+	b := Bounds{sparse: true}
+	key, err := b.matchingKey(indexPaths(doc, paths), false, false)
+	return key != nil, err
 }
 
 // leadingRange returns the ascending, inclusive candidate interval for the
@@ -123,6 +138,7 @@ type indexPathValue struct {
 	value     any
 	remaining []string
 	expanded  bool
+	missing   bool
 }
 
 // ValidateCompoundPaths checks every reachable key branch without retaining keys.
@@ -166,12 +182,12 @@ func (b *Bounds) matchingKey(paths []indexPathValue, firstInOrder, validateOnly 
 			}
 			doc, ok := p.value.(*types.Document)
 			if !ok {
-				p = indexPathValue{value: types.Null}
+				p = indexPathValue{value: types.Null, missing: true}
 				break
 			}
 			v, err := doc.Get(p.remaining[0])
 			if err != nil {
-				p = indexPathValue{value: types.Null}
+				p = indexPathValue{value: types.Null, missing: true}
 				break
 			}
 			p = indexPathValue{value: v, remaining: p.remaining[1:]}
@@ -182,7 +198,7 @@ func (b *Bounds) matchingKey(paths []indexPathValue, firstInOrder, validateOnly 
 		return b.matchingKey(paths, firstInOrder, validateOnly)
 	}
 	if array == nil {
-		if validateOnly {
+		if validateOnly || b.sparse && !slices.ContainsFunc(paths, func(p indexPathValue) bool { return !p.missing }) {
 			return nil, nil
 		}
 		key := make([]any, len(paths))
@@ -206,6 +222,7 @@ func (b *Bounds) matchingKey(paths []indexPathValue, firstInOrder, validateOnly 
 				p.value = must.NotFail(array.Get(j))
 			case len(p.remaining) > 0:
 				p.value = types.Null
+				p.missing = true
 			default:
 				p.value = emptyArrayIndexKey{}
 			}

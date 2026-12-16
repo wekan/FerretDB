@@ -380,6 +380,18 @@ func HashedKeyExpr(field string, keys []IndexKeyPair) string {
 	return pool.HashedKeyFunction + "(" + strings.Join(args, ", ") + ")"
 }
 
+// SparsePredicate returns the partial index predicate for both DDL and hinted scans.
+func SparsePredicate(index IndexInfo) string {
+	if !index.Sparse {
+		return ""
+	}
+	args := []string{"json(" + DefaultColumn + ")"}
+	for _, key := range index.Key {
+		args = append(args, "'"+strings.ReplaceAll(key.Field, "'", "''")+"'")
+	}
+	return pool.SparseKeyFunction + "(" + strings.Join(args, ", ") + ")"
+}
+
 func indexCreateSQL(table string, index IndexInfo) string {
 	q := "CREATE "
 	if index.Unique {
@@ -416,6 +428,8 @@ func indexCreateSQL(table string, index IndexInfo) string {
 	statement := fmt.Sprintf(q, journalIdentifier(table+"_"+index.Name), journalIdentifier(table), strings.Join(columns, ", "))
 	if index.TimeSeriesTTL {
 		statement += " WHERE " + timeSeriesTTLPredicate(index.PartialFilterExpression)
+	} else if sparse := SparsePredicate(index); sparse != "" {
+		statement += " WHERE " + sparse
 	}
 	return statement
 }

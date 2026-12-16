@@ -25,6 +25,7 @@ func (index IndexInfo) BackendInfo() (backends.IndexInfo, error) {
 	result := backends.IndexInfo{
 		Name:                 index.Name,
 		Unique:               index.Unique,
+		Sparse:               index.Sparse,
 		ExpireAfterSeconds:   index.ExpireAfterSeconds,
 		Hidden:               index.Hidden,
 		Sphere2DIndexVersion: index.Sphere2DIndexVersion,

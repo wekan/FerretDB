@@ -27,12 +27,12 @@ import (
 
 // resolveIndexHint looks up a MongoDB hint in the same catalog used for the query.
 // SQLite index names are derived from that catalog rather than the client input.
-func resolveIndexHint(collection *metadata.Collection, hint any, min, max *types.Document, ordered bool) (string, *indexbounds.Bounds, error) {
+func resolveIndexHint(collection *metadata.Collection, hint any, min, max *types.Document, ordered bool) (string, string, *indexbounds.Bounds, error) {
 	if hint == nil {
 		if min.Len() != 0 || max.Len() != 0 {
-			return "", nil, backends.ErrIndexBoundsHintRequired
+			return "", "", nil, backends.ErrIndexBoundsHintRequired
 		}
-		return "", nil, nil
+		return "", "", nil, nil
 	}
 	var match *metadata.IndexInfo
 	for _, index := range collection.Settings.Indexes {
@@ -40,12 +40,12 @@ func resolveIndexHint(collection *metadata.Collection, hint any, min, max *types
 			continue
 		}
 		if match != nil {
-			return "", nil, backends.ErrIndexHintAmbiguous
+			return "", "", nil, backends.ErrIndexHintAmbiguous
 		}
 		match = &index
 	}
 	if match == nil {
-		return "", nil, backends.ErrIndexHintNotFound
+		return "", "", nil, backends.ErrIndexHintNotFound
 	}
 
 	// A regular SQLite B-tree contains every row. Special indexes and options
@@ -54,7 +54,7 @@ func resolveIndexHint(collection *metadata.Collection, hint any, min, max *types
 		len(match.PartialFilterExpression) != 0 || slices.ContainsFunc(match.Key, func(key metadata.IndexKeyPair) bool {
 		return key.Hashed || key.Text || key.Sphere2D || key.Plane2D
 	}) {
-		return "", nil, fmt.Errorf("%w: %q", backends.ErrIndexHintUnsupported, match.Name)
+		return "", "", nil, fmt.Errorf("%w: %q", backends.ErrIndexHintUnsupported, match.Name)
 	}
 	var keys []backends.IndexKeyPair
 	for _, key := range match.Key {
@@ -62,9 +62,12 @@ func resolveIndexHint(collection *metadata.Collection, hint any, min, max *types
 	}
 	bounds, err := indexbounds.New(keys, min, max, ordered)
 	if err != nil {
-		return "", nil, err
+		return "", "", nil, err
 	}
-	return collection.TableName + "_" + match.Name, bounds, nil
+	if match.Sparse {
+		bounds.SetSparse()
+	}
+	return collection.TableName + "_" + match.Name, metadata.SparsePredicate(*match), bounds, nil
 }
 
 func indexHintMatches(index metadata.IndexInfo, hint any) bool {

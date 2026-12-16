@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Support ordinary non-unique sparse B-tree indexes on SQLite, including
+  compound and dotted keys, index metadata, and explicit find hints.
+  Unhinted queries still consider documents that have no sparse index key.
+
 - Reject parallel arrays and ambiguous numeric array fields on ordinary
   indexes in the shared SQL backends. Validate existing documents during
   backfill and validate new keys during inserts and updates.

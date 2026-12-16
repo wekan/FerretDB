@@ -18,13 +18,17 @@ import "github.com/FerretDB/FerretDB/internal/backends/indexbounds"
 
 func narrowByIndexBounds(where string, args []any, bounds *indexbounds.Bounds) (string, []any) {
 	condition, values := bounds.SerializedSeek(jsonPathExpr)
+	return addIndexPredicate(where, condition), append(args, values...)
+}
+
+func addIndexPredicate(where, condition string) string {
 	if condition == "" {
-		return where, args
+		return where
 	}
 	if where == "" {
 		where = " WHERE " + condition
 	} else {
 		where += " AND " + condition
 	}
-	return where, append(args, values...)
+	return where
 }

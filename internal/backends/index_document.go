@@ -72,6 +72,9 @@ func (index IndexInfo) Document() *types.Document {
 	))
 
 	// only non-default unique indexes should have unique field in the response
+	if index.Sparse {
+		indexDoc.Set("sparse", true)
+	}
 	if index.Unique && index.Name != DefaultIndexName {
 		indexDoc.Set("unique", index.Unique)
 	}

@@ -24,6 +24,7 @@ import (
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/backends/indexbounds"
 	"github.com/FerretDB/FerretDB/internal/handler/sjson"
+	"github.com/FerretDB/FerretDB/internal/types"
 )
 
 // ValidateNumericPathFunction validates a numeric B-tree index path.
@@ -32,7 +33,19 @@ const ValidateNumericPathFunction = "ferret_validate_numeric_index_path"
 // ValidateCompoundPathsFunction validates all key branches of a compound B-tree index.
 const ValidateCompoundPathsFunction = "ferret_validate_compound_index_paths"
 
+// SparseKeyFunction reports whether a document contributes a sparse index key.
+const SparseKeyFunction = "ferret_has_sparse_index_key"
+
 func init() {
+	sqlite.MustRegisterDeterministicScalarFunction(SparseKeyFunction, -1,
+		func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
+			doc, paths, err := decodeIndexPaths(args)
+			if err != nil {
+				return nil, err
+			}
+			return indexbounds.HasSparseKey(doc, paths)
+		})
+
 	sqlite.MustRegisterDeterministicScalarFunction(ValidateNumericPathFunction, 2,
 		func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
 			data, ok := args[0].(string)
@@ -56,21 +69,7 @@ func init() {
 			if len(args) < 3 {
 				return nil, errors.New("compound index validation requires a JSON document and field paths")
 			}
-			data, ok := args[0].(string)
-			if !ok {
-				return nil, errors.New("compound index validation requires a JSON document")
-			}
-			paths := make([][]string, len(args)-1)
-			fields := make([]string, len(paths))
-			for i, arg := range args[1:] {
-				path, ok := arg.(string)
-				if !ok {
-					return nil, errors.New("compound index validation requires string field paths")
-				}
-				paths[i] = strings.Split(path, ".")
-				fields[i] = paths[i][0]
-			}
-			doc, err := sjson.UnmarshalFields([]byte(data), fields)
+			doc, paths, err := decodeIndexPaths(args)
 			if err != nil {
 				return nil, err
 			}
@@ -79,4 +78,26 @@ func init() {
 			}
 			return int64(1), nil
 		})
+}
+
+func decodeIndexPaths(args []driver.Value) (*types.Document, [][]string, error) {
+	if len(args) < 2 {
+		return nil, nil, errors.New("index key extraction requires a JSON document and field paths")
+	}
+	data, ok := args[0].(string)
+	if !ok {
+		return nil, nil, errors.New("index key extraction requires a JSON document")
+	}
+	paths := make([][]string, len(args)-1)
+	fields := make([]string, len(paths))
+	for i, arg := range args[1:] {
+		path, ok := arg.(string)
+		if !ok {
+			return nil, nil, errors.New("index key extraction requires string field paths")
+		}
+		paths[i] = strings.Split(path, ".")
+		fields[i] = paths[i][0]
+	}
+	doc, err := sjson.UnmarshalFields([]byte(data), fields)
+	return doc, paths, err
 }
