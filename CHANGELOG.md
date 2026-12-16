@@ -2,6 +2,12 @@
 
 <!-- markdownlint-disable MD024 MD034 -->
 
+## Upcoming FerretDB release
+
+- Require a text search filter to imply the partial text index's filter.
+  Report unavailable plans consistently in find, count, aggregation, and
+  planner-only explain.
+
 ## [v1.130.0](https://github.com/wekan/FerretDB/releases/tag/v1.130.0) (2026-12-16)
 
 - Validate version 2 and 3 text-index language override values when creating
