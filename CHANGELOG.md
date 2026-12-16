@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Use PostgreSQL HNSW candidate scans inside multi-document transactions.
+  Scans see the transaction's writes and discard their cursor and planner
+  settings after each search. Enable iterative HNSW scans on pgvector 0.8
+  and newer to keep looking past invisible rows, including aborted writes.
+
 - Require a text search filter to imply the partial text index's filter.
   Report unavailable plans consistently in find, count, aggregation, and
   planner-only explain.

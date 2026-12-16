@@ -471,7 +471,7 @@ func bindVectorSearch(ctx context.Context, db backends.Database, name string, se
 	if err := search.SetIndex(index.path, index.metric, index.dimensions, index.filterPaths); err != nil {
 		return err
 	}
-	if index.method == "hnsw" && catalog.native != nil && !inTransaction(ctx) {
+	if index.method == "hnsw" && catalog.native != nil {
 		spec, _, err := catalog.nativeSpec(records[0])
 		if err != nil {
 			return err

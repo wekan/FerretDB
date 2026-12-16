@@ -265,7 +265,7 @@ newest push, and the platforms each test image publishes from its registry.
   behavior with cancellation and session expiry.
   Match MongoDB retry labels and transaction error handling. Extend support to
   other backends and verify failure recovery and transaction options against
-  MongoDB. Verify native vector index execution inside PostgreSQL transactions.
+  MongoDB.
 - **Text index parity:** add native inverted-index execution. Verify remaining
   phrase matching cases, legacy version 1 field traversal and scoring, and
   accent folding, stop-word lists, and tokenizer behavior against MongoDB.

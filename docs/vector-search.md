@@ -41,7 +41,11 @@ The score is `(1 + cosineSimilarity) / 2` and ranges from 0 to 1.
 It stays in aggregation metadata until the pipeline requests it.
 
 Approximate requests using a PostgreSQL HNSW index can use native candidate
-selection. Other requests use exact ranking.
+selection, including inside a PostgreSQL multi-document transaction. A
+transaction's HNSW search sees its own writes and uses its snapshot. With
+pgvector 0.8 or newer, iterative scanning can continue past invisible rows
+until it finds enough candidates or reaches the scan budget. Exact requests
+use exact ranking.
 
 ### Named vector search indexes
 
@@ -141,7 +145,7 @@ template. Then run:
 
 ```sh
 TEST_POSTGRESQL_URL='postgresql://user:password@localhost/postgres' \
-  TEST_POSTGRESQL_VECTOR=1 bash build.sh test-one '^TestAggregateVectorSearchHNSW$' seq
+  TEST_POSTGRESQL_VECTOR=1 bash build.sh test-one '^Test(AggregateVectorSearchHNSW|TransactionVectorSearch)$' seq
 ```
 
 See the [pgvector index documentation](https://github.com/pgvector/pgvector#hnsw).

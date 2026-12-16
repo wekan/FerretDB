@@ -17,6 +17,7 @@ package integration
 import (
 	"context"
 	"errors"
+	"os"
 	"testing"
 	"time"
 
@@ -422,4 +423,60 @@ func TestTransactionAggregate(t *testing.T) {
 	count, err = foreign.CountDocuments(ctx, bson.D{})
 	require.NoError(t, err)
 	require.Zero(t, count)
+}
+
+func TestTransactionVectorSearch(t *testing.T) {
+	t.Parallel()
+	if !setup.IsPostgreSQL(t) || os.Getenv("TEST_POSTGRESQL_VECTOR") == "" {
+		t.Skip("requires PostgreSQL with pgvector")
+	}
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertMany(ctx, []any{
+		bson.M{"_id": "committed", "embedding": bson.A{1, 0}, "tenant": "mine"},
+		bson.M{"_id": "float64-only", "embedding": bson.A{1e100, 0}, "tenant": "mine"},
+	})
+	require.NoError(t, err)
+	require.NoError(t, collection.Database().RunCommand(ctx, bson.D{
+		{"createSearchIndexes", collection.Name()},
+		{"indexes", bson.A{bson.M{
+			"name": "ann", "type": "vectorSearch",
+			"definition": bson.M{"fields": bson.A{
+				bson.M{"type": "vector", "path": "embedding", "numDimensions": 2, "similarity": "dotProduct", "indexingMethod": "hnsw"},
+				bson.M{"type": "filter", "path": "tenant"},
+			}},
+		}}},
+	}).Err())
+
+	session, err := collection.Database().Client().StartSession()
+	require.NoError(t, err)
+	defer session.EndSession(ctx)
+	txCtx := mongo.NewSessionContext(ctx, session)
+	require.NoError(t, session.StartTransaction())
+	_, err = collection.InsertMany(txCtx, []any{
+		bson.M{"_id": "second", "embedding": bson.A{3, 0}, "tenant": "mine"},
+		bson.M{"_id": "nearest", "embedding": bson.A{4, 0}, "tenant": "other"},
+	})
+	require.NoError(t, err)
+
+	find := func(queryCtx context.Context, tenant bool, want string) {
+		t.Helper()
+		spec := bson.M{"index": "ann", "path": "embedding", "queryVector": bson.A{1, 0}, "limit": 1, "numCandidates": 1}
+		if tenant {
+			spec["filter"] = bson.M{"tenant": "mine"}
+		}
+		cursor, err := collection.Aggregate(queryCtx, mongo.Pipeline{{{"$vectorSearch", spec}}})
+		require.NoError(t, err)
+		var hits []struct {
+			ID string `bson:"_id"`
+		}
+		require.NoError(t, cursor.All(queryCtx, &hits))
+		require.Len(t, hits, 1)
+		require.Equal(t, want, hits[0].ID)
+	}
+	find(txCtx, false, "nearest")
+	find(txCtx, true, "second")
+	find(txCtx, true, "second")
+	find(ctx, true, "committed")
+	require.NoError(t, session.AbortTransaction(txCtx))
+	find(ctx, false, "committed")
 }

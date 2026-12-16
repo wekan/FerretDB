@@ -22,6 +22,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -163,7 +164,7 @@ func (c *collection) VectorCandidates(ctx context.Context, spec backends.VectorI
 		return nil, err
 	}
 	var docs []*types.Document
-	err = pool.InTransaction(ctx, p, func(tx pgx.Tx) error {
+	err = c.withVectorRead(ctx, p, func(tx pgx.Tx) error {
 		var native, legacy bool
 		name := pgx.Identifier{c.dbName, index.name}.Sanitize()
 		if err := tx.QueryRow(ctx, `SELECT to_regclass($1) IS NOT NULL, EXISTS (
@@ -181,15 +182,16 @@ func (c *collection) VectorCandidates(ctx context.Context, spec backends.VectorI
 		}
 		query := "[" + strings.Join(parts, ",") + "]"
 		budget := count
-		if filter != nil {
+		if index.iterativeScan {
+			// Invisible heap tuples can exhaust a small HNSW candidate
+			// window, including after a transaction rolls back its writes.
+			budget = max(count, 40)
+			if _, err := tx.Exec(ctx, "SET LOCAL hnsw.iterative_scan = strict_order"); err != nil {
+				return err
+			}
+		} else if filter != nil {
 			// Before pgvector 0.8 the initial window is the full scan budget.
 			budget = 1000
-			if index.iterativeScan {
-				budget = max(count, 40)
-				if _, err := tx.Exec(ctx, "SET LOCAL hnsw.iterative_scan = strict_order"); err != nil {
-					return err
-				}
-			}
 		}
 		if _, err := tx.Exec(ctx, "SELECT set_config('hnsw.ef_search', $1, true), set_config('enable_seqscan', 'off', true)",
 			strconv.Itoa(budget)); err != nil {
@@ -207,6 +209,25 @@ func (c *collection) VectorCandidates(ctx context.Context, spec backends.VectorI
 		return err
 	})
 	return docs, err
+}
+
+// withVectorRead uses the caller's snapshot. Rolling back its read-only
+// savepoint discards the HNSW session settings and the candidate cursor
+// without changing the enclosing transaction.
+func (c *collection) withVectorRead(ctx context.Context, p *pgxpool.Pool, read func(pgx.Tx) error) error {
+	if boundTransaction(ctx) == nil {
+		return pool.InTransaction(ctx, p, read)
+	}
+	return c.withTransaction(ctx, p, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		scope, err := tx.Begin(ctx)
+		if err != nil {
+			return err
+		}
+		readErr := read(scope)
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		return errors.Join(readErr, scope.Rollback(cleanupCtx))
+	})
 }
 
 // filteredVectorCandidates stops the server-side scan once enough matching
