@@ -295,6 +295,11 @@ func TestTimeSeriesPartialTTL(t *testing.T) {
 		{"type", "Polygon"},
 		{"coordinates", bson.A{bson.A{bson.A{70, 0}, bson.A{80, 0}, bson.A{80, 10}, bson.A{70, 10}, bson.A{70, 0}}}},
 	}}}}}
+	intersects := bson.D{{"$geoIntersects", bson.D{{"$geometry", bson.D{
+		{"type", "Polygon"},
+		{"coordinates", bson.A{bson.A{bson.A{100, 0}, bson.A{110, 0}, bson.A{110, 10}, bson.A{100, 10}, bson.A{100, 0}}}},
+	}}}}}
+
 	filter := bson.D{{"$or", bson.A{
 		bson.D{{"sensor.policy", "short"}},
 		bson.D{{"sensor.tags.name", bson.D{{"$all", bson.A{"local", "temporary"}}}}},
@@ -304,6 +309,7 @@ func TestTimeSeriesPartialTTL(t *testing.T) {
 		bson.D{{"sensor.location", polygon}},
 		bson.D{{"sensor.location", sphere}},
 		bson.D{{"sensor.location", geometry}},
+		bson.D{{"sensor.location", intersects}},
 	}}}
 	var cmdErr mongo.CommandError
 	for _, test := range []struct {
@@ -386,6 +392,13 @@ func TestTimeSeriesPartialTTL(t *testing.T) {
 				bson.D{{"type", "LineString"}, {"coordinates", bson.A{bson.A{73, 4}, bson.A{76, 5}}}},
 			}},
 		}}}}, {"label", "expired"}},
+		bson.D{{"t", old}, {"sensor", bson.D{{"location", bson.D{
+			{"type", "LineString"}, {"coordinates", bson.A{bson.A{98, 5}, bson.A{112, 5}}},
+		}}}}, {"label", "expired"}},
+		bson.D{{"t", old}, {"sensor", bson.D{{"location", bson.D{
+			{"type", "LineString"}, {"coordinates", bson.A{bson.A{98, 15}, bson.A{112, 15}}},
+		}}}}, {"label", "keep"}},
+
 		bson.D{{"_id", 7}, {"t", future}, {"sensor", bson.D{{"policy", "short"}}}, {"label", "keep"}},
 	})
 	require.NoError(t, err)
@@ -397,7 +410,57 @@ func TestTimeSeriesPartialTTL(t *testing.T) {
 	require.NoError(t, err)
 	var docs []bson.D
 	require.NoError(t, remaining.All(ctx, &docs))
-	require.Len(t, docs, 9)
+	require.Len(t, docs, 10)
+}
+
+func TestGeoIntersectsSpherical(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	geometry := func(kind string, coordinates bson.A) bson.D {
+		return bson.D{{"type", kind}, {"coordinates", coordinates}}
+	}
+	box := func(west, south, east, north int) bson.A {
+		return bson.A{bson.A{west, south}, bson.A{east, south}, bson.A{east, north}, bson.A{west, north}, bson.A{west, south}}
+	}
+	point := geometry("Point", bson.A{2, 2})
+	crossing := geometry("LineString", bson.A{bson.A{-2, 5}, bson.A{12, 5}})
+	_, err := collection.InsertMany(ctx, []any{
+		bson.D{{"_id", "point"}, {"location", point}},
+		bson.D{{"_id", "hole"}, {"location", geometry("Point", bson.A{5, 5})}},
+		bson.D{{"_id", "line"}, {"location", crossing}},
+		bson.D{{"_id", "polygon"}, {"location", geometry("Polygon", bson.A{box(8, 8, 12, 12)})}},
+		bson.D{{"_id", "multipoint"}, {"location", geometry("MultiPoint", bson.A{bson.A{2, 2}, bson.A{30, 30}})}},
+		bson.D{{"_id", "collection"}, {"location", bson.D{{"type", "GeometryCollection"}, {"geometries", bson.A{point, crossing}}}}},
+		bson.D{{"_id", "outside"}, {"location", geometry("Point", bson.A{20, 20})}},
+		bson.D{{"_id", "missing"}},
+	})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name  string
+		query bson.D
+		want  []string
+	}{
+		{"polygon with hole", geometry("Polygon", bson.A{box(0, 0, 10, 10), box(4, 4, 6, 6)}), []string{"point", "line", "polygon", "multipoint", "collection"}},
+		{"point", point, []string{"point", "multipoint", "collection"}},
+		{"crossing lines", geometry("LineString", bson.A{bson.A{0, 3}, bson.A{0, 7}}), []string{"line", "collection"}},
+		{"multiple polygons", geometry("MultiPolygon", bson.A{bson.A{box(1, 1, 3, 3)}, bson.A{box(19, 19, 21, 21)}}), []string{"point", "multipoint", "collection", "outside"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			filter := bson.D{{"location", bson.D{{"$geoIntersects", bson.D{{"$geometry", tc.query}}}}}}
+			cursor, err := collection.Find(ctx, filter)
+			require.NoError(t, err)
+			var results []struct {
+				ID string `bson:"_id"`
+			}
+			require.NoError(t, cursor.All(ctx, &results))
+			ids := make([]string, 0, len(results))
+			for _, result := range results {
+				ids = append(ids, result.ID)
+			}
+			require.ElementsMatch(t, tc.want, ids)
+		})
+	}
 }
 
 func TestGeoWithinPlanarCenter(t *testing.T) {

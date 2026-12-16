@@ -143,6 +143,8 @@ func validTimeSeriesTTLOperator(op string, arg any) bool {
 		return true
 	case "$geoWithin":
 		return common.ValidateGeoWithin(arg) == nil
+	case "$geoIntersects":
+		return common.ValidateGeoIntersects(arg) == nil
 	case "$exists":
 		return arg == true
 	case "$in", "$all":

@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Evaluate spherical `$geoIntersects` predicates, including in SQLite
+  time-series partial TTL filters.
+
 - Support equality-only `$all` in SQLite time-series partial TTL filters,
   including dotted metadata paths through arrays.
 

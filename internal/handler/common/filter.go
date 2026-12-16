@@ -1255,6 +1255,15 @@ func filterFieldExpr(doc *types.Document, filterKey, filterSuffix string, expr *
 				return false, nil
 			}
 
+		case "$geoIntersects":
+			query, err := parseGeoIntersects(exprValue)
+			if err != nil {
+				return false, err
+			}
+			if !query.matches(fieldValue) {
+				return false, nil
+			}
+
 		case "$mod":
 			// {field: {$mod: [divisor, remainder]}}
 			res, err := filterFieldMod(fieldValue, exprValue)

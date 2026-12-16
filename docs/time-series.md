@@ -135,6 +135,13 @@ with a nonempty list of equality values to require every value along a
 metadata path. Use `$box`,
 `$center`, or `$polygon` for planar regions.
 
+Use `$geoIntersects` with `$geometry` to expire a series whose metadata
+geometry overlaps the query geometry. For example, a stored LineString
+can cross a queried polygon even when both endpoints are outside it.
+Point, LineString, and Polygon geometries, their multipart forms, and
+non-nested GeometryCollection values are supported. A multipart geometry
+can match through any component.
+
 Use `$centerSphere` for circular filters on longitude and latitude. Supply the
 radius in radians. FerretDB matches legacy coordinate pairs and GeoJSON
 `Point` values.

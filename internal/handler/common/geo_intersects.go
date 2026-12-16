@@ -1,0 +1,237 @@
+// Copyright 2021 FerretDB Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package common
+
+import (
+	"github.com/golang/geo/s2"
+
+	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
+	"github.com/FerretDB/FerretDB/internal/types"
+)
+
+type geoIntersectionShape struct {
+	points   []s2.Point
+	lines    []*s2.Polyline
+	polygons []*s2.Polygon
+}
+
+// ValidateGeoIntersects validates the spherical query geometry.
+func ValidateGeoIntersects(value any) error {
+	_, err := parseGeoIntersects(value)
+	return err
+}
+
+func parseGeoIntersects(value any) (*geoIntersectionShape, error) {
+	if expr, ok := value.(*types.Document); ok && expr.Len() == 1 {
+		if value, err := expr.Get("$geometry"); err == nil {
+			query := new(geoIntersectionShape)
+			if doc, ok := value.(*types.Document); ok && query.addGeoJSON(doc, true) {
+				return query, nil
+			}
+		}
+	}
+	return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue,
+		"$geoIntersects requires a valid GeoJSON $geometry")
+}
+
+// addGeoJSON flattens multipart geometries. Callers discard the shape when
+// any component is invalid.
+func (shape *geoIntersectionShape) addGeoJSON(doc *types.Document, query bool) bool {
+	kind, _ := doc.Get("type")
+	strict, valid := geoWithinCRS(doc)
+	if !valid || (strict && (!query || kind != "Polygon")) {
+		return false
+	}
+	if kind == "GeometryCollection" {
+		members, _ := doc.Get("geometries")
+		return allGeoIntersectionMembers(members, func(value any) bool {
+			member, ok := value.(*types.Document)
+			if !ok {
+				return false
+			}
+			kind, _ := member.Get("type")
+			return kind != "GeometryCollection" && shape.addGeoJSON(member, false)
+		})
+	}
+	coords, _ := doc.Get("coordinates")
+	switch kind {
+	case "Point":
+		return shape.addPoint(coords)
+	case "MultiPoint":
+		return allGeoIntersectionMembers(coords, shape.addPoint)
+	case "LineString":
+		return shape.addLine(coords)
+	case "MultiLineString":
+		return allGeoIntersectionMembers(coords, shape.addLine)
+	case "Polygon":
+		return shape.addPolygon(coords, strict)
+	case "MultiPolygon":
+		return allGeoIntersectionMembers(coords, func(value any) bool { return shape.addPolygon(value, false) })
+	default:
+		return false
+	}
+}
+
+func allGeoIntersectionMembers(value any, add func(any) bool) bool {
+	members, ok := value.(*types.Array)
+	if !ok || members.Len() == 0 {
+		return false
+	}
+	for i := range members.Len() {
+		member, _ := members.Get(i)
+		if !add(member) {
+			return false
+		}
+	}
+	return true
+}
+
+func (shape *geoIntersectionShape) addPoint(value any) bool {
+	lon, lat, ok := geoWithinPoint(value)
+	if !ok || !validSphericalCoordinates(lon, lat) {
+		return false
+	}
+	shape.points = append(shape.points, s2.PointFromLatLng(s2.LatLngFromDegrees(lat, lon).Normalized()))
+	return true
+}
+
+func (shape *geoIntersectionShape) addLine(value any) bool {
+	coords, ok := value.(*types.Array)
+	if !ok {
+		return false
+	}
+	line := geoWithinPolyline(coords)
+	if line == nil {
+		return false
+	}
+	shape.lines = append(shape.lines, &line)
+	return true
+}
+
+func (shape *geoIntersectionShape) addPolygon(value any, strict bool) bool {
+	rings, ok := value.(*types.Array)
+	if !ok || (strict && rings.Len() != 1) {
+		return false
+	}
+	polygon, err := geoWithinSphericalPolygon(rings, strict)
+	if err != nil {
+		return false
+	}
+	shape.polygons = append(shape.polygons, polygon)
+	return true
+}
+
+func (query *geoIntersectionShape) matches(value any) bool {
+	if query.matchesGeometry(value) {
+		return true
+	}
+	if array, ok := value.(*types.Array); ok {
+		for i := range array.Len() {
+			member, _ := array.Get(i)
+			if query.matchesGeometry(member) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (query *geoIntersectionShape) matchesGeometry(value any) bool {
+	var stored geoIntersectionShape
+	if doc, ok := value.(*types.Document); ok && doc.Has("type") {
+		return stored.addGeoJSON(doc, false) && query.intersects(&stored)
+	}
+	return stored.addPoint(value) && query.intersects(&stored)
+}
+
+func (shape *geoIntersectionShape) intersects(other *geoIntersectionShape) bool {
+	for _, point := range shape.points {
+		if other.intersectsPoint(point) {
+			return true
+		}
+	}
+	for _, point := range other.points {
+		if shape.intersectsPoint(point) {
+			return true
+		}
+	}
+	for _, line := range shape.lines {
+		for _, otherLine := range other.lines {
+			if line.Intersects(otherLine) {
+				return true
+			}
+		}
+		for _, polygon := range other.polygons {
+			if geoPolygonIntersectsLine(polygon, line) {
+				return true
+			}
+		}
+	}
+	for _, polygon := range shape.polygons {
+		for _, line := range other.lines {
+			if geoPolygonIntersectsLine(polygon, line) {
+				return true
+			}
+		}
+		for _, otherPolygon := range other.polygons {
+			if polygon.Intersects(otherPolygon) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (shape *geoIntersectionShape) intersectsPoint(point s2.Point) bool {
+	// Allow for rounding when converting coordinates to unit vectors.
+	const roundingRadians = 1e-15
+	for _, other := range shape.points {
+		if point.Distance(other).Radians() <= roundingRadians {
+			return true
+		}
+	}
+	for _, line := range shape.lines {
+		for i := range line.NumEdges() {
+			edge := line.Edge(i)
+			if s2.DistanceFromSegment(point, edge.V0, edge.V1).Radians() <= roundingRadians {
+				return true
+			}
+		}
+	}
+	for _, polygon := range shape.polygons {
+		if polygon.ContainsPoint(point) {
+			return true
+		}
+	}
+	return false
+}
+
+func geoPolygonIntersectsLine(polygon *s2.Polygon, line *s2.Polyline) bool {
+	for _, point := range *line {
+		if polygon.ContainsPoint(point) {
+			return true
+		}
+	}
+	for i := range line.NumEdges() {
+		edge := line.Edge(i)
+		for j := range polygon.NumEdges() {
+			boundary := polygon.Edge(j)
+			if s2.CrossingSign(edge.V0, edge.V1, boundary.V0, boundary.V1) == s2.Cross {
+				return true
+			}
+		}
+	}
+	return false
+}
