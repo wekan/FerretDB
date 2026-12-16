@@ -1405,3 +1405,41 @@ func TestQueryTextIndexConflicts(t *testing.T) {
 	require.ErrorAs(t, err, &commandErr)
 	require.EqualValues(t, 85, commandErr.Code, "%v", err)
 }
+
+func TestQueryTextIndexOptionsValidation(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	for _, test := range []struct {
+		name string
+		keys bson.D
+		opts *options.IndexOptions
+	}{
+		{"zeroWeight", nil, options.Index().SetWeights(bson.D{{"body", 0}})},
+		{"negativeWeight", nil, options.Index().SetWeights(bson.D{{"body", -1}})},
+		{"largeWeight", nil, options.Index().SetWeights(bson.D{{"body", 100000}})},
+		{"overflowWeight", nil, options.Index().SetWeights(bson.D{{"body", int64(4294967297)}})},
+		{"invalidVersion", nil, options.Index().SetTextVersion(4)},
+		{"zeroVersion", nil, options.Index().SetTextVersion(0)},
+		{"invalidLanguage", nil, options.Index().SetDefaultLanguage("unrecognized")},
+		{"splitTextFields", bson.D{{"body", "text"}, {"tenant", 1}, {"title", "text"}}, nil},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			keys := test.keys
+			if keys == nil {
+				keys = bson.D{{"body", "text"}}
+			}
+			_, err := collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: keys, Options: test.opts})
+			var commandErr mongo.CommandError
+			require.ErrorAs(t, err, &commandErr)
+			require.EqualValues(t, 67, commandErr.Code, "%v", err)
+		})
+	}
+	t.Run("legacyOptions", func(t *testing.T) {
+		_, err := collection.Indexes().CreateOne(ctx, mongo.IndexModel{
+			Keys: bson.D{{"body", "text"}, {"tenant", 1}, {"title", "text"}},
+			Options: options.Index().SetTextVersion(1).SetDefaultLanguage("unrecognized").
+				SetWeights(bson.D{{"body", 99999}}),
+		})
+		require.NoError(t, err)
+	})
+}

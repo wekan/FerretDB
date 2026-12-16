@@ -120,6 +120,11 @@ func (index *TextIndex) lookupLanguage(name string) *textLanguage {
 	return lookupTextLanguage(name)
 }
 
+// SupportsTextIndexLanguage reports whether this text index version accepts a default language.
+func SupportsTextIndexLanguage(name string, version int32) bool {
+	return version == 1 || lookupTextLanguage(name) != nil
+}
+
 func lookupTextLanguage(name string) *textLanguage {
 	return textLanguages[strings.ToLower(name)]
 }

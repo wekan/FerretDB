@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Validate text-index versions and the supported weight range at creation.
+  For versions 2 and 3, reject unknown default languages and non-adjacent
+  text keys in compound indexes.
+
 - Enforce one text index per collection. Accept retries with equivalent
   default options, and report conflicts when a request changes the indexed
   fields or text options.

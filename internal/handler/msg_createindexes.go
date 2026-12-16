@@ -319,6 +319,9 @@ func processIndex(command string, indexDoc *types.Document) (*backends.IndexInfo
 				return nil, err
 			}
 			index.Plane2DOptions = planar
+			if err := validateTextIndexSpec(command, indexDoc, index); err != nil {
+				return nil, err
+			}
 			if sparse, _ := indexDoc.Get("sparse"); sparse == true &&
 				slices.ContainsFunc(index.Key, func(key backends.IndexKeyPair) bool { return key.Hashed }) {
 				return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrNotImplemented,
@@ -517,6 +520,10 @@ func processIndex(command string, indexDoc *types.Document) (*backends.IndexInfo
 					)
 				}
 
+				if w <= 0 || w >= 100000 {
+					return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrCannotCreateIndex,
+						fmt.Sprintf("Text index weight for %q must be between 1 and 99999", wField), command)
+				}
 				weights[wField] = int32(w)
 			}
 
@@ -574,6 +581,10 @@ func processIndex(command string, indexDoc *types.Document) (*backends.IndexInfo
 				)
 			}
 
+			if version < 1 || version > 3 {
+				return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrCannotCreateIndex,
+					"Text index version must be 1, 2, or 3", command)
+			}
 			index.TextOptions.TextIndexVersion = int32(version)
 
 		case "hidden":
@@ -815,6 +826,32 @@ func processIndexKey(command string, keyDoc *types.Document) ([]backends.IndexKe
 			Descending: descending,
 		})
 	}
+}
+
+func validateTextIndexSpec(command string, spec *types.Document, index backends.IndexInfo) error {
+	if !hasTextIndexKey(index) {
+		return nil
+	}
+	if index.TextOptions != nil && index.TextOptions.TextIndexVersion == 1 {
+		return nil
+	}
+	var textStarted, textEnded bool
+	for _, key := range index.Key {
+		if key.Text {
+			if textEnded {
+				return handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrCannotCreateIndex,
+					"Text fields in a compound index must be adjacent", command)
+			}
+			textStarted = true
+		} else if textStarted {
+			textEnded = true
+		}
+	}
+	if spec.Has("default_language") && !common.SupportsTextIndexLanguage(index.TextOptions.DefaultLanguage, index.TextOptions.TextIndexVersion) {
+		return handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrCannotCreateIndex,
+			"Unsupported default language for text index", command)
+	}
+	return nil
 }
 
 func validateSpatialIndexKey(keys []backends.IndexKeyPair, command string) error {

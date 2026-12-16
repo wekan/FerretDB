@@ -272,7 +272,8 @@ newest push, and the platforms each test image publishes from its registry.
   against MongoDB. Verify recovery for older MySQL text indexes whose catalogs kept only generic
   keys. Extend text-index metadata to remaining backends and verify
   indexed-field traversal beyond the verified wildcard weight rules, remaining
-  remaining index creation rules and query restrictions beyond the verified
+  remaining index creation rules such as language override field validation,
+  and query restrictions beyond the verified
   logical-clause and index-hint checks,
   including missing
   text indexes on backends that still
