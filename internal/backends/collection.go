@@ -325,7 +325,10 @@ func (cc *collectionContract) UpdateAll(ctx context.Context, params *UpdateAllPa
 // DeleteAllParams represents the parameters of Collection.Delete method.
 type DeleteAllParams struct {
 	// TTLIndex is the index whose expiration settings selected these documents.
-	TTLIndex  *IndexInfo
+	TTLIndex *IndexInfo
+	// TTLMatch reevaluates expiration against the current document on backends
+	// that support checking it atomically with deletion.
+	TTLMatch  func(*types.Document) (bool, error)
 	IDs       []any
 	RecordIDs []int64
 }
@@ -333,6 +336,8 @@ type DeleteAllParams struct {
 // DeleteAllResult represents the results of Collection.Delete method.
 type DeleteAllResult struct {
 	Deleted int32
+	// DeletedIDs is populated when the backend rechecks TTL candidates.
+	DeletedIDs []any
 }
 
 // DeleteAll deletes documents in collection.

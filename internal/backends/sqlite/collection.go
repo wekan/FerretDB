@@ -16,6 +16,7 @@ package sqlite
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"slices"
@@ -547,11 +548,25 @@ func (c *collection) DeleteAll(ctx context.Context, params *backends.DeleteAllPa
 		column = metadata.RecordIDColumn
 	}
 
-	q := fmt.Sprintf(`DELETE FROM %q WHERE %s IN (%s)`, meta.TableName, column, strings.Join(placeholders, ", "))
+	where := fmt.Sprintf("%s IN (%s)", column, strings.Join(placeholders, ", "))
 	if ttl := params.TTLIndex; ttl != nil {
-		q += " AND " + metadata.MatchTTLIndexPredicate
-		args = append(args, meta.TableName, meta.Settings.UUID, ttl.Name, *ttl.ExpireAfterSeconds, ttl.Key[0].Field)
+		var filter any
+		if ttl.PartialFilterExpression != nil {
+			encoded, err := sjson.Marshal(ttl.PartialFilterExpression)
+			if err != nil {
+				return nil, err
+			}
+			// Match the JSON encoding used when the SQLite catalog embeds sjson.
+			filter = string(must.NotFail(json.Marshal(json.RawMessage(encoded))))
+		}
+		where += " AND " + metadata.MatchTTLIndexPredicate
+		args = append(args, meta.TableName, meta.Settings.UUID, ttl.Name, *ttl.ExpireAfterSeconds, ttl.Key[0].Field, filter)
+		if params.TTLMatch != nil {
+			return deleteExpiredDocuments(ctx, db, meta.TableName, where, args, params.TTLMatch)
+		}
 	}
+
+	q := fmt.Sprintf("DELETE FROM %q WHERE %s", meta.TableName, where)
 
 	res, err := db.ExecContext(ctx, q, args...)
 	if err != nil {

@@ -965,4 +965,31 @@ func TestDeleteWithStaleTTLIndex(t *testing.T) {
 	count, err := c.CountAll(ctx, &backends.CountAllParams{})
 	require.NoError(t, err)
 	require.EqualValues(t, 1, count.Count)
+
+	_, err = backends.SetIndexExpiration(ctx, c, backends.IndexExpiration{Name: index.Name, Seconds: 0})
+	require.NoError(t, err)
+	past, future := time.Now().Add(-time.Hour), time.Now().Add(time.Hour)
+	expired := must.NotFail(types.NewDocument("_id", "removed", "expires", past, "policy", "short"))
+	moved := must.NotFail(types.NewDocument("_id", "moved", "expires", past, "policy", "short"))
+	_, err = c.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{expired, moved}})
+	require.NoError(t, err)
+
+	doc = must.NotFail(types.NewDocument("_id", "event", "expires", future, "policy", "short"))
+	moved = must.NotFail(types.NewDocument("_id", "moved", "expires", past, "policy", "long"))
+	_, err = c.UpdateAll(ctx, &backends.UpdateAllParams{Docs: []*types.Document{doc, moved}})
+	require.NoError(t, err)
+	cutoff := time.Now()
+	result, err = c.DeleteAll(ctx, &backends.DeleteAllParams{
+		IDs: []any{"event", "removed", "moved"}, TTLIndex: &index,
+		TTLMatch: func(current *types.Document) (bool, error) {
+			return must.NotFail(current.Get("policy")) == "short" &&
+				!must.NotFail(current.Get("expires")).(time.Time).After(cutoff), nil
+		},
+	})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, result.Deleted)
+	require.Equal(t, []any{"removed"}, result.DeletedIDs)
+	count, err = c.CountAll(ctx, &backends.CountAllParams{})
+	require.NoError(t, err)
+	require.EqualValues(t, 2, count.Count)
 }

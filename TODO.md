@@ -167,8 +167,9 @@ newest push, and the platforms each test image publishes from its registry.
 - **TTL indexes:** extend `collMod` index TTL edits to additional backends.
   SQLite matches MongoDB's rejection of index-level TTL changes on time-series
   collections, which use collection-level retention for `collMod`. Verify
-  ordinary multikey and partial TTL cleanup on the remaining backends and
-  recheck document values at deletion when writes race with expiration.
+  ordinary multikey and partial TTL cleanup on the remaining backends. Extend
+  SQLite's atomic recheck of current document values before deletion to the
+  other backends.
 - **Operation listing parity:** support idle transaction sessions, cross-user access through
   the `inprog` and `killop` privileges. Extend cancellation to long-running
   expressions. `$project`, `$set`, and `$addFields` can interrupt nested

@@ -764,21 +764,21 @@ func TestIndexTTLMultikey(t *testing.T) {
 	ctx, coll := s.Ctx, s.Collection
 	old, future := time.Now().Add(-time.Hour), time.Now().Add(time.Hour)
 	_, err := coll.InsertMany(ctx, []any{
-		bson.M{"_id": "array", "ttl": bson.A{future, "ignored", old}, "expire": true},
-		bson.M{"_id": "dotted", "items": bson.A{bson.M{}, bson.M{"when": old}}, "expire": true},
-		bson.M{"_id": "dottedArray", "items": bson.A{bson.M{"when": bson.A{future, old}}}, "expire": true},
-		bson.M{"_id": "position", "slots": bson.A{old, future}, "expire": true},
-		bson.M{"_id": "outsideFilter", "ttl": bson.A{old}, "expire": false},
-		bson.M{"_id": "future", "ttl": bson.A{future, 0, nil}, "expire": true},
-		bson.M{"_id": "nestedArray", "ttl": bson.A{bson.A{old}}, "expire": true},
-		bson.M{"_id": "empty", "ttl": bson.A{}, "expire": true},
-		bson.M{"_id": "wrongPosition", "slots": bson.A{future, old}, "expire": true},
+		bson.M{"_id": "array", "ttl": bson.A{future, "ignored", old}, "policy": "<short>"},
+		bson.M{"_id": "dotted", "items": bson.A{bson.M{}, bson.M{"when": old}}, "policy": "<short>"},
+		bson.M{"_id": "dottedArray", "items": bson.A{bson.M{"when": bson.A{future, old}}}, "policy": "<short>"},
+		bson.M{"_id": "position", "slots": bson.A{old, future}, "policy": "<short>"},
+		bson.M{"_id": "outsideFilter", "ttl": bson.A{old}, "policy": "long"},
+		bson.M{"_id": "future", "ttl": bson.A{future, 0, nil}, "policy": "<short>"},
+		bson.M{"_id": "nestedArray", "ttl": bson.A{bson.A{old}}, "policy": "<short>"},
+		bson.M{"_id": "empty", "ttl": bson.A{}, "policy": "<short>"},
+		bson.M{"_id": "wrongPosition", "slots": bson.A{future, old}, "policy": "<short>"},
 	})
 	require.NoError(t, err)
 	for _, field := range []string{"ttl", "items.when", "slots.0"} {
 		_, err := coll.Indexes().CreateOne(ctx, mongo.IndexModel{
 			Keys:    bson.D{{field, 1}},
-			Options: options.Index().SetExpireAfterSeconds(0).SetPartialFilterExpression(bson.M{"expire": true}),
+			Options: options.Index().SetExpireAfterSeconds(0).SetPartialFilterExpression(bson.M{"policy": "<short>"}),
 		})
 		require.NoError(t, err)
 	}

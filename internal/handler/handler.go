@@ -596,6 +596,17 @@ func (h *Handler) cleanupTTLCollection(ctx context.Context, coll backends.Collec
 		return 0, lazyerrors.Error(err)
 	}
 
+	matches := func(doc *types.Document) (bool, error) {
+		if index.PartialFilterExpression != nil {
+			matched, err := common.FilterDocumentContext(ctx, doc, index.PartialFilterExpression)
+			if err != nil || !matched {
+				return false, err
+			}
+		}
+
+		return indexbounds.HasExpiredDateKey(doc, path, cutoff)
+	}
+
 	res, err := coll.Query(backends.WithoutIndexAccessTracking(ctx), &backends.QueryParams{})
 	if err != nil {
 		return 0, lazyerrors.Error(err)
@@ -615,17 +626,7 @@ func (h *Handler) cleanupTTLCollection(ctx context.Context, coll backends.Collec
 			return 0, lazyerrors.Error(err)
 		}
 
-		if index.PartialFilterExpression != nil {
-			matched, err := common.FilterDocumentContext(ctx, doc, index.PartialFilterExpression)
-			if err != nil {
-				return 0, lazyerrors.Error(err)
-			}
-			if !matched {
-				continue
-			}
-		}
-
-		expired, err := indexbounds.HasExpiredDateKey(doc, path, cutoff)
+		expired, err := matches(doc)
 		if err != nil {
 			return 0, lazyerrors.Error(err)
 		}
@@ -638,7 +639,7 @@ func (h *Handler) cleanupTTLCollection(ctx context.Context, coll backends.Collec
 		return 0, nil
 	}
 
-	deleteRes, err := coll.DeleteAll(ctx, &backends.DeleteAllParams{IDs: ids, TTLIndex: index})
+	deleteRes, err := coll.DeleteAll(ctx, &backends.DeleteAllParams{IDs: ids, TTLIndex: index, TTLMatch: matches})
 	if err != nil {
 		return 0, lazyerrors.Error(err)
 	}

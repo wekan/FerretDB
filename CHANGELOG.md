@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Recheck SQLite TTL candidates against the current document and index policy
+  in the deletion transaction. A document updated to a future date or outside
+  the partial filter survives cleanup.
+
 - Expire ordinary TTL documents based on indexed BSON date keys, including
   multikey, dotted, and positional paths. Apply partial filters before expiration.
 - Match MongoDB's error for index-level TTL changes on time-series collections.

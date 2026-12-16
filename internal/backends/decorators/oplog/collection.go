@@ -194,12 +194,19 @@ func (c *collection) DeleteAll(ctx context.Context, params *backends.DeleteAllPa
 	}
 
 	if oplogC := c.oplogCollection(ctx); oplogC != nil {
-		oplogDocs := make([]*types.Document, len(params.IDs))
+		ids := params.IDs
+		if res.DeletedIDs != nil {
+			ids = res.DeletedIDs
+		}
+		if len(ids) == 0 {
+			return res, nil
+		}
+		oplogDocs := make([]*types.Document, len(ids))
 
 		var oplogDoc *types.Document
 		now := time.Now()
 
-		for i, id := range params.IDs {
+		for i, id := range ids {
 			if oplogDoc, err = types.NewDocument("_id", id); err != nil {
 				c.l.ErrorContext(ctx, "Failed to create _id document", logging.Error(err))
 				return res, nil
