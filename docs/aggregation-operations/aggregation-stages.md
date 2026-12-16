@@ -187,9 +187,10 @@ predicate on the leading field, such as an equality or range comparison,
 An object `$elemMatch` on an ancestor array can supply the predicate
 when it matches the indexed child path. Each branch of a disjunction
 must supply a predicate on the leading field. With simple query collation,
-string comparisons on the leading field of a non-simple index cannot
-supply that predicate. Numeric comparisons, `$type`, and regex predicates
-can still qualify.
+comparisons to strings, documents, or arrays on the leading field of a
+non-simple index cannot supply that predicate. Every `$in` value must be
+compatible, while `$all` can use a compatible member. Numeric comparisons,
+`$type`, and regex predicates can still qualify.
 
 Use `$geoNear` as the first stage to find nearby points. Create a geospatial
 index on the location field:

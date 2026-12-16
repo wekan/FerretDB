@@ -1688,6 +1688,13 @@ func TestAggregateGeoNearCompoundCollatedPrefix(t *testing.T) {
 		{"numericExpr", bson.D{{"$expr", bson.D{{"$eq", bson.A{"$tag", 1}}}}}, 2},
 		{"stringExpr", bson.D{{"$expr", bson.D{{"$eq", bson.A{"$tag", "A"}}}}}, 0},
 		{"mixedMembership", bson.D{{"tag", bson.D{{"$in", bson.A{1, "A"}}}}}, 0},
+		{"numericObject", bson.D{{"tag", bson.D{{"child", 1}}}}, 0},
+		{"numericArray", bson.D{{"tag", bson.A{1, 2}}}, 0},
+		{"arrayMembership", bson.D{{"tag", bson.D{{"$in", bson.A{1, bson.A{1, 2}}}}}}, 0},
+		{"numericMembership", bson.D{{"tag", bson.D{{"$in", bson.A{1, 2}}}}}, 2},
+		{"numericAll", bson.D{{"tag", bson.D{{"$all", bson.A{1}}}}}, 2},
+		{"mixedAll", bson.D{{"tag", bson.D{{"$all", bson.A{1, "A"}}}}}, -1},
+
 		{"unrelatedString", bson.D{{"tag", 1}, {"other", "x"}}, 2},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -1702,6 +1709,10 @@ func TestAggregateGeoNearCompoundCollatedPrefix(t *testing.T) {
 			require.NoError(t, err)
 			var rows []bson.M
 			require.NoError(t, cursor.All(ctx, &rows))
+			if test.degrees < 0 {
+				require.Empty(t, rows)
+				return
+			}
 			require.Len(t, rows, 1)
 			require.InDelta(t, test.degrees*6_378_100*math.Pi/180, rows[0]["distance"], 1e-6)
 		})

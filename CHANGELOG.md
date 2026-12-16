@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Treat BSON documents and arrays as collation-sensitive leading index
+  bounds for `$geoNear`. Check individual `$in` and `$all` operands
+  when matching a collated compound index to a simple-collation query.
+
 - Skip collation-sensitive leading-field comparisons when planning an
   unhinted `$geoNear` query with simple collation against a collated
   compound index.

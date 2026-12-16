@@ -134,7 +134,7 @@ func FilterSupportsGeoIndexPrefix(filter *types.Document, field string, collated
 		case field:
 			doc, ok := value.(*types.Document)
 			if !ok || doc.Len() == 0 || !strings.HasPrefix(doc.Keys()[0], "$") {
-				if !collated || !containsFilterString(value) {
+				if !collated || geoIndexPrefixCollationCompatible("$eq", value) {
 					return true
 				}
 				continue
@@ -142,7 +142,7 @@ func FilterSupportsGeoIndexPrefix(filter *types.Document, field string, collated
 			for _, op := range doc.Keys() {
 				switch op {
 				case "$eq", "$gt", "$gte", "$lt", "$lte", "$in", "$all":
-					if !collated || !containsFilterString(must.NotFail(doc.Get(op))) {
+					if !collated || geoIndexPrefixCollationCompatible(op, must.NotFail(doc.Get(op))) {
 						return true
 					}
 				case "$regex", "$type", "$mod":
@@ -185,7 +185,7 @@ func geoIndexPrefixElemMatch(operand any, collated bool) bool {
 	for _, op := range doc.Keys() {
 		switch op {
 		case "$eq", "$ne", "$gt", "$gte", "$lt", "$lte", "$in":
-			if collated && containsFilterString(must.NotFail(doc.Get(op))) {
+			if collated && !geoIndexPrefixCollationCompatible(op, must.NotFail(doc.Get(op))) {
 				return false
 			}
 		default:
@@ -193,6 +193,35 @@ func geoIndexPrefixElemMatch(operand any, collated bool) bool {
 		}
 	}
 	return true
+}
+
+// geoIndexPrefixCollationCompatible checks the BSON values compared by the
+// predicate when the index and query collations differ.
+func geoIndexPrefixCollationCompatible(op string, value any) bool {
+	switch op {
+	case "$in", "$all":
+		values, ok := value.(*types.Array)
+		if !ok {
+			return false
+		}
+		for i := 0; i < values.Len(); i++ {
+			compatible := geoIndexPrefixCollationCompatible("$eq", must.NotFail(values.Get(i)))
+			if op == "$all" && compatible {
+				return true
+			}
+			if op == "$in" && !compatible {
+				return false
+			}
+		}
+		return op == "$in"
+	default:
+		switch value.(type) {
+		case string, *types.Document, *types.Array:
+			return false
+		default:
+			return true
+		}
+	}
 }
 
 func geoIndexPrefixExpression(expr *types.Document, field string, collated bool) bool {
