@@ -74,6 +74,55 @@ defaults to the field analyzer. The local approximations are as follows.
 | `lucene.whitespace` | Split on whitespace, preserving case and punctuation |
 | `lucene.keyword` | Keep each nonempty string as one case-sensitive token |
 
+### Custom analyzers
+
+Define [custom analyzers](https://www.mongodb.com/docs/search/indexes/analyzers/custom/)
+inside the index. Their names are local to that definition. Use them as
+`analyzer` or `searchAnalyzer` at index level, on string fields or in
+named `multi` mappings. For example, this definition converts underscores
+to spaces, splits words, lowercases them, then removes the word `the`.
+
+```javascript
+db.runCommand({
+  createSearchIndexes: "articles",
+  indexes: [{
+    name: "labels",
+    definition: {
+      mappings: { dynamic: true },
+      analyzer: "labelWords",
+      analyzers: [{
+        name: "labelWords",
+        charFilters: [{ type: "mapping", mappings: { "_": " " } }],
+        tokenizer: { type: "whitespace" },
+        tokenFilters: [
+          { type: "lowercase" },
+          { type: "stopword", tokens: ["the"], ignoreCase: false }
+        ]
+      }]
+    }
+  }]
+});
+db.articles.aggregate([{ $search: {
+  index: "labels", text: { path: "label", query: "release" }
+} }]);
+```
+
+The query matches `THE_RELEASE`. Character filters and token filters each
+run in array order. Names must be unique and cannot start with `lucene.`,
+`builtin.` or `mongodb.`.
+
+- `mapping` replaces the longest matching input first. The local engine
+  rejects chains whose worst-case byte expansion exceeds 16 times the input.
+- `keyword` keeps the whole value. `standard` splits on characters outside
+  Unicode letters, marks and numbers. `whitespace` splits on spaces and other
+  whitespace. The latter two split long tokens at `maxTokenLength` (default
+  255 Unicode code points). Custom tokenizers preserve case.
+- `regexSplit` takes a delimiter `pattern` in Go regular expression syntax.
+  Java-specific features such as lookbehind are unavailable.
+- `lowercase` converts tokens to lowercase. `length` keeps tokens between
+  inclusive `min` and `max` bounds (defaults 0 and 255 code points).
+  `stopword` removes listed `tokens` and defaults to `ignoreCase: true`.
+
 ### Static and mixed mappings
 
 Declare searchable paths under `fields`. With `dynamic: false`, omitted
@@ -261,8 +310,8 @@ nonfinite final function score becomes zero and the document still matches.
 
 Both `path` and `query` accept a string or an array of strings. Dotted paths
 traverse arrays. The default analyzer lowercases runs of Unicode letters, numbers
-and marks. The default `matchCriteria` is `"any"`. Stemming, synonyms and
-custom analyzers are unavailable.
+and marks. The default `matchCriteria` is `"any"`. Stemming and synonyms
+are unavailable.
 
 Local text search uses [BM25](https://www.mongodb.com/docs/search/query/score/get-details/)
 with `k1 = 1.2` and `b = 0.75`. Each field contributes separately. For a

@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Support named custom search analyzers with ordered character mappings,
+  standard, whitespace, keyword and regexSplit tokenizers, and lowercase,
+  length and stopword filters. Validate definitions before catalog writes.
+
 - Support multiple search field types on one path and named `multi`
   analyzers on string fields. Mix ordinary and alternate paths in text
   searches, including fuzzy queries and metadata counts.

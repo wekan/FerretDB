@@ -169,7 +169,7 @@ func newSearch(stage *types.Document) (aggregations.Stage, error) {
 
 type textClause struct {
 	queries  []string
-	analyzer string
+	analyzer *textAnalyzer
 	paths    [][]string
 	terms    map[string]string
 	fuzzy    *fuzzyOptions
@@ -291,7 +291,7 @@ func (s *textClause) scan(v any, path []string, visit func(string)) int {
 		if len(path) != 0 {
 			return 0
 		}
-		return analyzeText(s.analyzer, v, visit)
+		return s.analyzer.analyze(v, visit)
 	}
 	return 0
 }

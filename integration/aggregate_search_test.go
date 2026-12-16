@@ -264,7 +264,7 @@ func TestAggregateLocalTextSearchIndexes(t *testing.T) {
 		t.Skip("Local scan analyzers use the local search catalog")
 	}
 	ctx, coll := setup.Setup(t)
-	_, err := coll.InsertMany(ctx, []any{bson.M{"_id": 1, "title": "Red apple", "tenant": "A", "weight": 7, "comments": bson.A{bson.M{"body": "Fresh Apple", "secret": "private"}}}, bson.M{"_id": 2, "title": "APPLE"}, bson.M{"_id": 3, "title": "Apple-42"}})
+	_, err := coll.InsertMany(ctx, []any{bson.M{"_id": 1, "label": "ÄÖ漢字 test", "title": "Red apple", "tenant": "A", "weight": 7, "comments": bson.A{bson.M{"body": "Fresh Apple", "secret": "private"}}}, bson.M{"_id": 2, "title": "APPLE"}, bson.M{"_id": 3, "title": "Apple-42"}})
 	require.NoError(t, err)
 	command := func(op string, fields ...bson.E) error {
 		return coll.Database().RunCommand(ctx, append(bson.D{{op, coll.Name()}}, fields...)).Err()
@@ -382,6 +382,49 @@ func TestAggregateLocalTextSearchIndexes(t *testing.T) {
 		_, err := coll.Aggregate(ctx, bson.A{bson.M{"$search": bson.M{"index": "codes", "text": bson.M{"path": bad, "query": "apple"}}}})
 		require.Error(t, err)
 	}
+	lower := bson.M{"type": "lowercase"}
+	stop := bson.M{"type": "stopword", "tokens": bson.A{"red"}, "ignoreCase": false}
+	custom := bson.M{"name": "parts", "tokenizer": bson.M{"type": "standard"},
+		"charFilters":  bson.A{bson.M{"type": "mapping", "mappings": bson.M{"-4": " ", "-": "x"}}},
+		"tokenFilters": bson.A{lower, stop, bson.M{"type": "length", "min": 2}}}
+	index := definition("parts")
+	index["analyzers"] = bson.A{custom}
+	require.NoError(t, update(index))
+	require.Len(t, find("title", "apple"), 3)
+	require.Empty(t, find("title", "Red"))
+	require.Empty(t, find("title", "2"))
+	custom["tokenFilters"] = bson.A{stop, lower}
+	require.NoError(t, update(index))
+	require.Len(t, find("title", "Red"), 1)
+	require.Empty(t, find("title", "red"))
+	custom["tokenizer"] = bson.M{"type": "regexSplit", "pattern": "[- ]+"}
+	delete(custom, "charFilters")
+	require.NoError(t, update(index))
+	require.Len(t, find("title", "42"), 1)
+	custom["tokenizer"] = bson.M{"type": "whitespace", "maxTokenLength": 2}
+	custom["tokenFilters"] = bson.A{lower, bson.M{"type": "length", "min": 2, "max": 2}}
+	require.NoError(t, update(index))
+	require.Len(t, find("label", "äö"), 1)
+	require.Len(t, find("label", "漢字"), 1)
+	require.Empty(t, find("label", "ö漢"))
+	custom["tokenFilters"] = bson.A{lower}
+	custom["tokenizer"] = bson.M{"type": "keyword"}
+	index["mappings"] = bson.M{"fields": bson.M{"title": bson.M{"type": "string", "analyzer": "lucene.standard", "multi": bson.M{"whole": bson.M{"type": "string", "analyzer": "parts"}}}}}
+	require.NoError(t, update(index))
+	require.Len(t, find(whole, "red APPLE"), 1)
+	require.Len(t, find(whole, "apple"), 1)
+	require.Len(t, find("title", "apple"), 3)
+	for _, bad := range []bson.A{
+		{custom, custom},
+		{bson.M{"name": "lucene.invalid", "tokenizer": bson.M{"type": "keyword"}}},
+		{bson.M{"name": "parts", "tokenizer": bson.M{"type": "regexSplit", "pattern": "["}}},
+		{bson.M{"name": "parts", "tokenizer": bson.M{"type": "keyword"}, "tokenFilters": bson.A{bson.M{"type": "length", "min": 3, "max": 1}}}},
+		{bson.M{"name": "parts", "tokenizer": bson.M{"type": "keyword"}, "charFilters": bson.A{bson.M{"type": "mapping", "mappings": bson.M{"": "x"}}}}},
+	} {
+		index["analyzers"] = bad
+		require.Error(t, update(index))
+	}
+	require.Len(t, find(whole, "red APPLE"), 1)
 	require.NoError(t, command("dropSearchIndex", bson.E{Key: "name", Value: "codes"}))
 	_, err = coll.Aggregate(ctx, bson.A{search})
 	require.Error(t, err)

@@ -24,7 +24,7 @@ import (
 // ValidateTextIndex checks the same options used when binding a saved definition.
 func ValidateTextIndex(def *types.Document) error { return new(textSearch).bindTextIndex(def) }
 
-type analyzerPair struct{ field, query string }
+type analyzerPair struct{ field, query *textAnalyzer }
 type searchMapping struct {
 	kind      string
 	dynamic   bool
@@ -33,29 +33,28 @@ type searchMapping struct {
 	multi     map[string]analyzerPair
 }
 
-func readAnalyzers(def *types.Document, defaults analyzerPair) (analyzerPair, error) {
+func (registry analyzerRegistry) readAnalyzers(def *types.Document, defaults analyzerPair) (analyzerPair, error) {
 	for _, key := range []string{"analyzer", "searchAnalyzer"} {
 		if !def.Has(key) {
 			continue
 		}
 		raw, _ := def.Get(key)
 		name, _ := raw.(string)
-		switch name {
-		case "lucene.standard", "lucene.keyword", "lucene.simple", "lucene.whitespace":
-		default:
-			return analyzerPair{}, searchError("Unsupported text analyzer for " + key)
+		analyzer, ok := registry[name]
+		if !ok {
+			return analyzerPair{}, searchError("Unknown analyzer: " + name)
 		}
 		if key == "analyzer" {
-			defaults.field = name
-			defaults.query = name
+			defaults.field = analyzer
+			defaults.query = analyzer
 		} else {
-			defaults.query = name
+			defaults.query = analyzer
 		}
 	}
 	return defaults, nil
 }
 
-func parseMapping(spec *types.Document, defaults analyzerPair, root bool) (*searchMapping, error) {
+func (registry analyzerRegistry) parseMapping(spec *types.Document, defaults analyzerPair, root bool) (*searchMapping, error) {
 	m := &searchMapping{kind: "document", analyzers: defaults}
 	if !root {
 		raw, _ := spec.Get("type")
@@ -83,7 +82,7 @@ func parseMapping(spec *types.Document, defaults analyzerPair, root bool) (*sear
 				if !ok || name == "" || alternative.Has("multi") {
 					return nil, searchError("Invalid multi analyzer: " + name)
 				}
-				variant, err := parseMapping(alternative, defaults, false)
+				variant, err := registry.parseMapping(alternative, defaults, false)
 				if err != nil {
 					return nil, err
 				}
@@ -109,7 +108,7 @@ func parseMapping(spec *types.Document, defaults analyzerPair, root bool) (*sear
 				if name == "" || strings.Contains(name, ".") || strings.HasPrefix(name, "$") {
 					return nil, searchError("Invalid search field: " + name)
 				}
-				nested, err := parseFieldMappings(value, defaults)
+				nested, err := registry.parseFieldMappings(value, defaults)
 				if err != nil {
 					return nil, err
 				}
@@ -123,7 +122,7 @@ func parseMapping(spec *types.Document, defaults analyzerPair, root bool) (*sear
 		return nil, searchError("Static mappings require fields")
 	}
 	if m.kind == "string" {
-		pair, err := readAnalyzers(spec, defaults)
+		pair, err := registry.readAnalyzers(spec, defaults)
 		if err != nil {
 			return nil, err
 		}
@@ -132,14 +131,14 @@ func parseMapping(spec *types.Document, defaults analyzerPair, root bool) (*sear
 	return m, nil
 }
 
-func parseFieldMappings(raw any, defaults analyzerPair) (map[string]*searchMapping, error) {
+func (registry analyzerRegistry) parseFieldMappings(raw any, defaults analyzerPair) (map[string]*searchMapping, error) {
 	byType := map[string]*searchMapping{}
 	err := searchValues(raw, func(value any) error {
 		spec, ok := value.(*types.Document)
 		if !ok {
 			return searchError("Expected a field mapping object")
 		}
-		child, err := parseMapping(spec, defaults, false)
+		child, err := registry.parseMapping(spec, defaults, false)
 		if err != nil {
 			return err
 		}
@@ -189,11 +188,16 @@ func (m *searchMapping) resolve(path []string, kind, multi string) (analyzerPair
 
 func (s *textSearch) bindTextIndex(def *types.Document) error {
 	for _, key := range def.Keys() {
-		if key != "mappings" && key != "analyzer" && key != "searchAnalyzer" {
+		if key != "analyzers" && key != "mappings" && key != "analyzer" && key != "searchAnalyzer" {
 			return searchError("Unknown text index option: " + key)
 		}
 	}
-	defaults, err := readAnalyzers(def, analyzerPair{"lucene.standard", "lucene.standard"})
+	registry, err := newAnalyzerRegistry(def)
+	if err != nil {
+		return err
+	}
+	standard := registry["lucene.standard"]
+	defaults, err := registry.readAnalyzers(def, analyzerPair{standard, standard})
 	if err != nil {
 		return err
 	}
@@ -202,7 +206,7 @@ func (s *textSearch) bindTextIndex(def *types.Document) error {
 	if !ok {
 		return searchError("Expected text mappings")
 	}
-	mapping, err := parseMapping(spec, defaults, true)
+	mapping, err := registry.parseMapping(spec, defaults, true)
 	if err != nil {
 		return err
 	}
@@ -256,10 +260,10 @@ func (stage *textSearch) compileText(spec *textClause, paths []searchPath) searc
 	}
 }
 
-func (s *textClause) analyzeQuery(analyzer string) {
+func (s *textClause) analyzeQuery(analyzer *textAnalyzer) {
 	clear(s.terms)
 	for _, q := range s.queries {
-		analyzeText(analyzer, q, func(term string) { s.terms[term] = term })
+		analyzer.analyze(q, func(term string) { s.terms[term] = term })
 	}
 }
 
