@@ -178,6 +178,10 @@ ordinates of a GeoJSON position. Invalid `$geoIntersects` query geometries
 are rejected at index creation. Consecutive duplicate LineString positions
 are ignored. A line must retain at least two positions.
 
+For planar `$center`, points aligned with the center on either axis are
+included at the circle boundary even if subtracting the center rounds
+their distance slightly past the radius.
+
 Use `$centerSphere` for circular filters on longitude and latitude. Supply the
 radius in radians. FerretDB matches legacy coordinate pairs and GeoJSON
 `Point` values.

@@ -2066,3 +2066,41 @@ func TestAggregateGeoNearPlanarRoundedBoundary(t *testing.T) {
 		})
 	}
 }
+
+func TestGeoWithinPlanarRoundedBoundary(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	const center, radius = 54.0, 0.002
+	upper := center + radius
+	lower := center - radius
+	require.Greater(t, upper-center, radius)
+	require.Greater(t, center-lower, radius)
+	_, err := collection.InsertMany(ctx, []any{
+		bson.D{{"_id", "east"}, {"point", bson.A{upper, center}}},
+		bson.D{{"_id", "west"}, {"point", bson.A{lower, center}}},
+		bson.D{{"_id", "north"}, {"point", bson.A{center, upper}}},
+		bson.D{{"_id", "south"}, {"point", bson.A{center, lower}}},
+		bson.D{{"_id", "outside"}, {"point", bson.A{math.Nextafter(upper, math.Inf(1)), center}}},
+		bson.D{{"_id", "diagonal"}, {"point", bson.A{upper, upper}}},
+	})
+	require.NoError(t, err)
+	filter := bson.D{{"point", bson.D{{"$geoWithin", bson.D{{"$center", bson.A{bson.A{center, center}, radius}}}}}}}
+	check := func(cursor *mongo.Cursor, err error) {
+		t.Helper()
+		require.NoError(t, err)
+		var rows []struct {
+			ID string `bson:"_id"`
+		}
+		require.NoError(t, cursor.All(ctx, &rows))
+		var ids []string
+		for _, row := range rows {
+			ids = append(ids, row.ID)
+		}
+		require.ElementsMatch(t, []string{"east", "west", "north", "south"}, ids)
+	}
+	check(collection.Find(ctx, filter))
+	_, err = collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"point", "2d"}}})
+	require.NoError(t, err)
+	check(collection.Find(ctx, filter))
+	check(collection.Aggregate(ctx, bson.A{bson.D{{"$match", filter}}}))
+}

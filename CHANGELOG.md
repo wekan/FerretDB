@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Include axis-aligned points at the boundary of a planar `$geoWithin`
+  circle even when subtracting the center rounds past its radius.
+
 - Compare axis-aligned planar `$geoNear` points with the translated
   distance boundary before filtering. Keep the calculated distance in output.
 

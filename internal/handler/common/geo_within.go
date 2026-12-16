@@ -15,6 +15,7 @@
 package common
 
 import (
+	"cmp"
 	"math"
 
 	"github.com/golang/geo/s2"
@@ -72,7 +73,14 @@ func parseGeoWithin(value any) (geoWithinRegion, error) {
 			radius := planarCoordinate(second)
 			if radius >= 0 && !math.IsInf(radius, 0) {
 				return geoWithinRegion{test: func(px, py float64) bool {
-					return math.Hypot(px-x, py-y) <= radius
+					switch {
+					case px == x:
+						return CompareAxisAlignedDistance(y, py, radius) <= 0
+					case py == y:
+						return CompareAxisAlignedDistance(x, px, radius) <= 0
+					default:
+						return math.Hypot(px-x, py-y) <= radius
+					}
 				}}, nil
 			}
 		case "$centerSphere":
@@ -84,6 +92,15 @@ func parseGeoWithin(value any) (geoWithinRegion, error) {
 	}
 
 	return geoWithinRegion{}, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "invalid $geoWithin geometry "+key)
+}
+
+// CompareAxisAlignedDistance compares a coordinate's distance from the origin
+// with radius without rounding a subtraction of the two coordinates.
+func CompareAxisAlignedDistance(origin, coordinate, radius float64) int {
+	if coordinate < origin {
+		return cmp.Compare(origin-radius, coordinate)
+	}
+	return cmp.Compare(coordinate, origin+radius)
 }
 
 func validSphericalCoordinates(lon, lat float64) bool {

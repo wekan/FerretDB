@@ -614,8 +614,8 @@ func (g *geoNear) planarDistanceWithinBounds(x, y, distance float64) bool {
 	default:
 		return distance >= g.minimum && distance <= g.maximum
 	}
-	return coordinate >= origin-g.maximum && coordinate <= origin+g.maximum &&
-		(coordinate <= origin-g.minimum || coordinate >= origin+g.minimum)
+	return common.CompareAxisAlignedDistance(origin, coordinate, g.maximum) <= 0 &&
+		common.CompareAxisAlignedDistance(origin, coordinate, g.minimum) >= 0
 }
 
 func (g *geoNear) nearest(value any, best *geoNearResult) error {
