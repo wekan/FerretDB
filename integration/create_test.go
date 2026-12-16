@@ -658,6 +658,55 @@ func TestTimeSeriesBucketTimeRollover(t *testing.T) {
 
 }
 
+func TestTimeSeriesBucketOpenedDueToMetadata(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+		t.Skip("time-series bucket statistics require SQLite or MongoDB")
+	}
+	ctx, base := setup.Setup(t)
+	db := base.Database()
+	name := base.Name() + "_metadata"
+	collection := db.Collection(name)
+	t.Cleanup(func() { _ = collection.Drop(ctx) })
+	require.NoError(t, db.RunCommand(ctx, bson.D{
+		{"create", name}, {"timeseries", bson.D{
+			{"timeField", "t"}, {"metaField", "sensor"}, {"bucketMaxSpanSeconds", 60}, {"bucketRoundingSeconds", 60},
+		}},
+	}).Err())
+
+	start := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		seconds int
+		sensor  string
+		reading any
+		opened  int64
+	}{
+		{0, "A", 1, 1},
+		{1, "A", "changed schema", 1},
+		{60, "A", 1, 1},
+		{0, "B", 1, 2},
+		{60, "", 1, 3},
+		{0, "", 1, 3},
+		{0, "A", nil, 3},
+		{120, "A", 1, 4},
+	} {
+		if tc.reading == nil {
+			_, err := collection.DeleteMany(ctx, bson.D{{"sensor", tc.sensor}})
+			require.NoError(t, err)
+		} else {
+			doc := bson.D{{"t", start.Add(time.Duration(tc.seconds) * time.Second)}, {"reading", tc.reading}}
+			if tc.sensor != "" {
+				doc = append(doc, bson.E{Key: "sensor", Value: tc.sensor})
+			}
+			_, err := collection.InsertOne(ctx, doc)
+			require.NoError(t, err)
+		}
+		var result bson.Raw
+		require.NoError(t, db.RunCommand(ctx, bson.D{{"collStats", name}}).Decode(&result))
+		require.Equal(t, tc.opened, result.Lookup("timeseries", "numBucketsOpenedDueToMetadata").AsInt64())
+	}
+}
+
 func TestTimeSeriesBucketCountClosure(t *testing.T) {
 	t.Parallel()
 	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {

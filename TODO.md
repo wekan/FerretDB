@@ -215,8 +215,9 @@ newest push, and the platforms each test image publishes from its registry.
   and reports bucket storage, commits, count, size, schema, and forward-time
   closures, backward-time archival, and reopening of compatible buckets.
   SQLite reports active buckets and successful bucket fetches and queries
-  on reopening, plus query misses for new series and earlier windows. Add
-  the remaining cache-related execution counters.
+  on reopening, query misses for new series and earlier windows, and
+  buckets opened for new metadata series.
+  Add the remaining cache-related execution counters.
   Verify remaining index and query behavior against MongoDB, and extend support
   beyond SQLite.
 - **Multi-document transactions:** bind logical sessions to backend

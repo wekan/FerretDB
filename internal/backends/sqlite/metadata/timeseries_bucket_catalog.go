@@ -43,7 +43,8 @@ func ensureTimeSeriesBucketCounters(ctx context.Context, tx *fsql.Tx, table stri
 		closed_schema INTEGER NOT NULL DEFAULT 0, closed_size INTEGER NOT NULL DEFAULT 0,
 		closed_time_forward INTEGER NOT NULL DEFAULT 0, reopened INTEGER NOT NULL DEFAULT 0,
 		archived_time_backward INTEGER NOT NULL DEFAULT 0, closed_reopening INTEGER NOT NULL DEFAULT 0,
-		fetched INTEGER NOT NULL DEFAULT 0, queried INTEGER NOT NULL DEFAULT 0, queries_failed INTEGER NOT NULL DEFAULT 0
+		fetched INTEGER NOT NULL DEFAULT 0, queried INTEGER NOT NULL DEFAULT 0, queries_failed INTEGER NOT NULL DEFAULT 0,
+		opened_metadata INTEGER NOT NULL DEFAULT 0
 	) STRICT`)
 	return err
 }
@@ -51,7 +52,7 @@ func ensureTimeSeriesBucketCounters(ctx context.Context, tx *fsql.Tx, table stri
 // ensureTimeSeriesClosureCounters adds counters introduced after the table
 // was created without resetting its existing totals.
 func ensureTimeSeriesClosureCounters(ctx context.Context, tx *fsql.Tx, table string) error {
-	for _, column := range []string{"closed_count", "closed_schema", "closed_size", "closed_time_forward", "reopened", "archived_time_backward", "closed_reopening", "fetched", "queried", "queries_failed"} {
+	for _, column := range []string{"closed_count", "closed_schema", "closed_size", "closed_time_forward", "reopened", "archived_time_backward", "closed_reopening", "fetched", "queried", "queries_failed", "opened_metadata"} {
 		var exists bool
 		q := "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?) WHERE name = ?)"
 		if err := tx.QueryRowContext(ctx, q, table+timeSeriesCounterSuffix, column).Scan(&exists); err != nil {
@@ -287,6 +288,7 @@ func (r *Registry) TimeSeriesStats(ctx context.Context, dbName, name string) (*b
 		COALESCE((SELECT fetched FROM %[3]s WHERE id = 1), 0),
 		COALESCE((SELECT queried FROM %[3]s WHERE id = 1), 0),
 		COALESCE((SELECT queries_failed FROM %[3]s WHERE id = 1), 0),
+		COALESCE((SELECT opened_metadata FROM %[3]s WHERE id = 1), 0),
 		count(*) FILTER (WHERE b.closure_reason IN (0, %[4]d))
 		FROM %[2]s AS b`, bucketBytes, timeSeriesBucketCatalog(c.TableName), timeSeriesBucketCounters(c.TableName),
 		timeSeriesArchivedByTimeBackward)
@@ -294,7 +296,8 @@ func (r *Registry) TimeSeriesStats(ctx context.Context, dbName, name string) (*b
 	if err := db.QueryRowContext(ctx, q).Scan(
 		&stats.Count, &stats.AverageSize, &stats.Inserts, &stats.Updates, &stats.MeasurementsCommitted, &stats.ClosedDueToCount,
 		&stats.ClosedDueToSchema, &stats.ClosedDueToSize, &stats.ClosedDueToTimeForward, &stats.Reopened,
-		&stats.ArchivedDueToTimeBackward, &stats.ClosedDueToReopening, &stats.Fetched, &stats.Queried, &stats.QueriesFailed, &stats.Active,
+		&stats.ArchivedDueToTimeBackward, &stats.ClosedDueToReopening, &stats.Fetched, &stats.Queried, &stats.QueriesFailed,
+		&stats.OpenedDueToMetadata, &stats.Active,
 	); err != nil {
 		return nil, err
 	}

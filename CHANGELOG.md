@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Report SQLite time-series buckets opened for new metadata series in
+  collection statistics.
+
 - Report SQLite time-series bucket query misses when a catalog lookup finds
   no bucket for a new series or an earlier time window.
 

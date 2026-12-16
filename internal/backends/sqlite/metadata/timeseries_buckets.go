@@ -23,7 +23,8 @@ import (
 )
 
 const (
-	timeSeriesBucketAssign          = "__ferretdb_bucket_assign_query_stats"
+	timeSeriesBucketAssign          = "__ferretdb_bucket_assign_metadata_stats"
+	timeSeriesPreviousQueryAssign   = "__ferretdb_bucket_assign_query_stats"
 	timeSeriesPreviousWindowAssign  = "__ferretdb_bucket_assign_time_windows"
 	timeSeriesPreviousTimeAssign    = "__ferretdb_bucket_assign_time_rollover"
 	timeSeriesPreviousClosureAssign = "__ferretdb_bucket_assign_closure"
@@ -89,14 +90,14 @@ func EnsureTimeSeriesBucketAssignment(ctx context.Context, tx *fsql.Tx, table st
 		EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'trigger' AND name = ?),
 		EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'trigger' AND name = ?),
 		EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'trigger' AND name = ?),
-		EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'trigger' AND name = ?)`,
-		table+timeSeriesPreviousCountAssign, table+timeSeriesPreviousClosureAssign, table+timeSeriesPreviousTimeAssign, table+timeSeriesPreviousWindowAssign).
+		EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'trigger' AND name IN (?, ?))`,
+		table+timeSeriesPreviousCountAssign, table+timeSeriesPreviousClosureAssign, table+timeSeriesPreviousTimeAssign, table+timeSeriesPreviousWindowAssign, table+timeSeriesPreviousQueryAssign).
 		Scan(&previousCountClosure, &previousClosure, &previousTimeRollover, &previousWindow); err != nil {
 		return err
 	}
 
 	tableID := journalIdentifier(table)
-	for _, suffix := range []string{"__ferretdb_bucket_assign", "__ferretdb_bucket_assign_count", "__ferretdb_bucket_assign_bytes", "__ferretdb_bucket_assign_catalog", "__ferretdb_bucket_assign_catalog_meta_once", "__ferretdb_bucket_assign_schema", timeSeriesPreviousCountAssign, timeSeriesPreviousClosureAssign, timeSeriesPreviousTimeAssign, timeSeriesPreviousWindowAssign} {
+	for _, suffix := range []string{"__ferretdb_bucket_assign", "__ferretdb_bucket_assign_count", "__ferretdb_bucket_assign_bytes", "__ferretdb_bucket_assign_catalog", "__ferretdb_bucket_assign_catalog_meta_once", "__ferretdb_bucket_assign_schema", timeSeriesPreviousCountAssign, timeSeriesPreviousClosureAssign, timeSeriesPreviousTimeAssign, timeSeriesPreviousWindowAssign, timeSeriesPreviousQueryAssign} {
 		if _, err := tx.ExecContext(ctx, "DROP TRIGGER IF EXISTS "+journalIdentifier(table+suffix)); err != nil {
 			return err
 		}
@@ -183,15 +184,18 @@ func EnsureTimeSeriesBucketAssignment(ctx context.Context, tx *fsql.Tx, table st
 	// catalog query miss before changing bucket state. An insert into a
 	// current or later window can proceed without a lookup for an older bucket.
 	q = fmt.Sprintf(`CREATE TRIGGER %[1]s AFTER INSERT ON %[2]s BEGIN
-		INSERT INTO %[22]s (id, inserts, updates, measurements, queries_failed)
-		SELECT 1, 0, 0, 0, 1
+		INSERT INTO %[22]s (id, inserts, updates, measurements, queries_failed, opened_metadata)
+		SELECT 1, 0, 0, 0, 1, NOT EXISTS (
+			SELECT 1 FROM %[11]s AS candidate WHERE %[5]s
+		)
 		WHERE NOT EXISTS (
 			SELECT 1 FROM %[11]s AS candidate WHERE %[5]s AND (
 				(candidate.closure_reason = 0 AND candidate.start <= %[19]s)
 				OR (candidate.closure_reason IN %[18]s AND %[16]s)
 			)
 		)
-		ON CONFLICT(id) DO UPDATE SET queries_failed = queries_failed + excluded.queries_failed;
+		ON CONFLICT(id) DO UPDATE SET queries_failed = queries_failed + excluded.queries_failed,
+			opened_metadata = opened_metadata + excluded.opened_metadata;
 
 		UPDATE %[11]s SET closure_reason = incoming.reason
 		FROM (

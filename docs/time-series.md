@@ -89,8 +89,10 @@ record reopening a compatible bucket and closing the one it replaces.
 `numBucketsFetched` counts reopening an archived bucket by its known ID.
 `numBucketsQueried` counts reopening a time-closed bucket found by a catalog
 query. `numBucketQueriesFailed` counts catalog misses for a new series or
-an earlier time window. New counters start at zero when an existing catalog
-upgrades.
+an earlier time window. `numBucketsOpenedDueToMetadata` counts opening the
+first bucket of a metadata series, including a series with missing metadata
+and a series recreated after its buckets are deleted. New counters start at
+zero when an existing catalog upgrades.
 Each successful insert batch counts one commit per affected bucket. SQLite
 persists these counters across restarts. They track writes made after the
 feature is enabled, and deleting measurements preserves the totals.
