@@ -21,6 +21,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"slices"
+	"time"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/bson"
@@ -42,6 +43,10 @@ func (c *changeStreamCursor) sizedEvents(ctx context.Context, record backends.Ch
 	doc, err := c.event(ctx, record)
 	if err != nil || doc == nil {
 		return nil, err
+	}
+	if c.splitStats != nil {
+		start := time.Now()
+		defer func() { c.splitStats.Elapsed += time.Since(start) }()
 	}
 	size, err := changeEventSize(doc)
 	if err != nil {

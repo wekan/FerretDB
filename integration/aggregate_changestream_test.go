@@ -299,6 +299,20 @@ func TestAggregateChangeStreamSplitLargeEvent(t *testing.T) {
 	require.NoError(t, stream.Decode(&continued))
 	require.Equal(t, bson.M{"fragment": int32(2), "of": int32(2)}, continued["splitEvent"])
 
+	aggregate := bson.D{{"aggregate", items.Name()}, {"cursor", bson.D{}},
+		{"pipeline", mongo.Pipeline{
+			{{"$changeStream", bson.D{{"resumeAfter", token}, {"fullDocumentBeforeChange", "whenAvailable"}}}},
+			pipeline[0],
+		}}}
+	var explain struct {
+		Stages []bson.M `bson:"stages"`
+	}
+	require.NoError(t, items.Database().RunCommand(ctx,
+		bson.D{{"explain", aggregate}, {"verbosity", "executionStats"}}).Decode(&explain))
+	require.Len(t, explain.Stages, 2)
+	require.EqualValues(t, 1, explain.Stages[0]["nReturned"])
+	require.EqualValues(t, 1, explain.Stages[1]["nReturned"])
+
 	require.NoError(t, stream.Close(ctx))
 
 	client, err := mongo.Connect(ctx, options.Client().ApplyURI(env.MongoDBURI))
@@ -2726,6 +2740,7 @@ func TestExplainChangeStreamJournalStats(t *testing.T) {
 	require.Equal(t, 1, result.ExecutionStats.Returned)
 	require.Equal(t, 2, result.ExecutionStats.Examined)
 	require.Len(t, result.Stages, 3)
+	require.EqualValues(t, 2, result.Stages[0]["nReturned"])
 	require.EqualValues(t, 2, result.Stages[1]["nReturned"])
 	require.EqualValues(t, 1, result.Stages[2]["nReturned"])
 	require.Contains(t, result.Stages[1], "executionTimeMillisEstimate")

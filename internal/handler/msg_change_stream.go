@@ -64,6 +64,8 @@ type changeStreamCursor struct {
 	operationTime types.Timestamp
 	fragment      int
 	pending       []sizedChangeEvent
+	sourceStats   *aggregations.StageExecutionStats
+	splitStats    *aggregations.StageExecutionStats
 	stageStats    []aggregations.StageExecutionStats
 	readThrough   *int64 // limits explain to the journal snapshot opened for planning
 	exhausted     bool
@@ -737,6 +739,9 @@ func (c *changeStreamCursor) readBatch(requestCtx context.Context, batchSize int
 					readyThrough = page.Latest
 				}
 				batch.Append(event.doc)
+				if c.splitStats != nil {
+					c.splitStats.Returned++
+				}
 				operationTime = timestamp
 				fragment++
 			}
@@ -799,6 +804,16 @@ func (c *changeStreamCursor) readBatch(requestCtx context.Context, batchSize int
 }
 
 func (c *changeStreamCursor) event(ctx context.Context, record backends.ChangeRecord) (*types.Document, error) {
+	var sourceStart time.Time
+	if c.sourceStats != nil {
+		sourceStart = time.Now()
+		defer func() {
+			if !sourceStart.IsZero() {
+				c.sourceStats.Elapsed += time.Since(sourceStart)
+			}
+		}()
+	}
+
 	if !c.options.showExpandedEvents {
 		switch record.Operation {
 		case "create", "createIndexes", "dropIndexes", "modify":
@@ -857,6 +872,11 @@ func (c *changeStreamCursor) event(ctx context.Context, record backends.ChangeRe
 		}
 	}
 
+	if c.sourceStats != nil {
+		c.sourceStats.Returned++
+		c.sourceStats.Elapsed += time.Since(sourceStart)
+		sourceStart = time.Time{}
+	}
 	closer := iterator.NewMultiCloser()
 	defer closer.Close()
 	iter := iterator.Values(iterator.ForSlice([]*types.Document{event}))

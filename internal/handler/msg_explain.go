@@ -851,6 +851,10 @@ func explainChangeStreamExecution(ctx context.Context, db backends.Database, rep
 	through := stream.journal.Position()
 	stream.readThrough = &through
 	stream.stageStats = make([]aggregations.StageExecutionStats, len(opts.pipeline))
+	stream.sourceStats = new(aggregations.StageExecutionStats)
+	if opts.splitLargeEvents {
+		stream.splitStats = new(aggregations.StageExecutionStats)
+	}
 	batch, err := stream.readBatch(ctx, batchSize, 0)
 	if err != nil {
 		return err
@@ -858,14 +862,21 @@ func explainChangeStreamExecution(ctx context.Context, db backends.Database, rep
 	stats := explainExecutionSummary(int64(batch.documents.Len()), start)
 	stats.Set("nJournalRecordsExamined", batch.recordsExamined)
 	report := types.MakeArray(len(params.StagesDocs))
+	pipelineStats := stream.stageStats
 	for i, stage := range params.StagesDocs {
 		doc := stage.(*types.Document).DeepCopy()
-		if i != 0 && !doc.Has("$changeStreamSplitLargeEvent") {
-			measured := stream.stageStats[0]
-			stream.stageStats = stream.stageStats[1:]
-			doc.Set("nReturned", measured.Returned)
-			doc.Set("executionTimeMillisEstimate", measured.Elapsed.Milliseconds())
+		var measured *aggregations.StageExecutionStats
+		switch {
+		case i == 0:
+			measured = stream.sourceStats
+		case doc.Has("$changeStreamSplitLargeEvent"):
+			measured = stream.splitStats
+		default:
+			measured = &pipelineStats[0]
+			pipelineStats = pipelineStats[1:]
 		}
+		doc.Set("nReturned", measured.Returned)
+		doc.Set("executionTimeMillisEstimate", measured.Elapsed.Milliseconds())
 		report.Append(doc)
 	}
 	reply.Set("stages", report)

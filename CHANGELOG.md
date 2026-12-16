@@ -8,7 +8,8 @@
   including invalid deployment-wide watch targets. Include submitted stream
   stages in explain output for every verbosity. Execution explain reports
   the journal records examined and events returned by the initial batch,
-  plus output counts and elapsed-time estimates for filters and transformations.
+  plus per-stage output counts and elapsed-time estimates including the
+  change stream source and large-event splitting.
 
 - Return MongoDB conversion error 241 for direct string conversion of
   Symbol, Code, Code with Scope, and DBPointer. `$convert` supports an
