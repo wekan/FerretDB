@@ -39,6 +39,7 @@ const geoEarthRadiusMeters = 6_378_100
 type geoNear struct {
 	hint                            any
 	hintedScanKeys                  []types.Path
+	hintedScanVersion1              bool
 	fusionDistance                  bool
 	key                             string
 	location, distance, includeLocs types.Path
@@ -386,6 +387,7 @@ func (g *geoNear) selectIndex(indexes []backends.IndexInfo) error {
 func (g *geoNear) selectGeoIndex(indexes []backends.IndexInfo) error {
 	g.planar = false
 	g.hintedScanKeys = nil
+	g.hintedScanVersion1 = false
 	var planar, sphere []string
 	for _, index := range indexes {
 		var collated bool
@@ -417,6 +419,7 @@ func (g *geoNear) selectGeoIndex(indexes []backends.IndexInfo) error {
 					if g.hint == nil {
 						continue
 					}
+					g.hintedScanVersion1 = index.Sphere2DIndexVersion == 1
 					for _, component := range index.Key {
 						if component.Sphere2D {
 							path, err := types.NewPathFromString(component.Field)
@@ -509,6 +512,9 @@ func (g *geoNear) Process(ctx context.Context, iter types.DocumentsIterator, clo
 			}
 		}
 		if len(g.hintedScanKeys) != 0 {
+			if g.hintedScanVersion1 {
+				return nil, geoNearMissingDistanceError()
+			}
 			if err := g.checkHintedScanDocument(doc); err != nil {
 				return nil, err
 			}
@@ -577,11 +583,15 @@ func (g *geoNear) checkHintedScanDocument(doc *types.Document) error {
 					continue
 				}
 			}
-			return handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrorCode(9911902),
-				"Query returned a document that is unexpectedly missing the geoNear distance", "$geoNear (stage)")
+			return geoNearMissingDistanceError()
 		}
 	}
 	return nil
+}
+
+func geoNearMissingDistanceError() error {
+	return handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrorCode(9911902),
+		"Query returned a document that is unexpectedly missing the geoNear distance", "$geoNear (stage)")
 }
 
 func (g *geoNear) nearest(value any, best *geoNearResult) error {

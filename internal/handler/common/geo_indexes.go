@@ -30,10 +30,11 @@ import (
 )
 
 type geoIndexCheck struct {
-	path   types.Path
-	filter *types.Document
-	bounds backends.Plane2DOptions
-	sphere bool
+	path           types.Path
+	filter         *types.Document
+	bounds         backends.Plane2DOptions
+	sphere         bool
+	sphereVersion1 bool
 }
 
 // GeoIndexChecks validates the indexed locations in a document.
@@ -50,7 +51,7 @@ func newGeoIndexChecks(indexes []backends.IndexInfo) (GeoIndexChecks, error) {
 			if err != nil {
 				return nil, err
 			}
-			checks = append(checks, geoIndexCheck{path, index.PartialFilterExpression, index.Plane2DOptions.WithDefaults(), key.Sphere2D})
+			checks = append(checks, geoIndexCheck{path, index.PartialFilterExpression, index.Plane2DOptions.WithDefaults(), key.Sphere2D, index.Sphere2DIndexVersion == 1})
 		}
 	}
 	return checks, nil
@@ -126,7 +127,7 @@ func (checks GeoIndexChecks) Validate(doc *types.Document) (handlererrors.ErrorC
 		}
 		for _, value := range values {
 			if check.sphere {
-				if !validSphereIndexGeometry(value) {
+				if !validSphereIndexGeometry(value, check.sphereVersion1) {
 					return handlererrors.ErrCannotExtractGeoKeys, fmt.Errorf("Can't extract geo keys: invalid 2dsphere geometry at %s", check.path)
 				}
 				continue
@@ -153,7 +154,10 @@ var sphereIndexRegion = geoWithinRegion{
 	},
 }
 
-func validSphereIndexGeometry(value any) bool {
+func validSphereIndexGeometry(value any, version1 bool) bool {
+	if version1 {
+		return sphereIndexRegion.containsGeometry(value)
+	}
 	switch value := value.(type) {
 	case types.NullType:
 		return true

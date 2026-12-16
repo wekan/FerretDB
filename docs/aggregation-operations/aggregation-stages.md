@@ -195,7 +195,9 @@ A hint on a compound `2dsphere` index can produce an ordinary index scan
 when no eligible predicate constrains its leading field. If that scan
 finds a matching indexed document, execution returns error `9911902`
 because the document has no distance metadata. Planner-only explain can
-succeed in this case.
+succeed in this case. With a version-1 `2dsphere` index, a missing
+geospatial field can still produce an index entry. Version-1 indexes
+reject explicit null and empty-array locations.
 
 Use `$geoNear` as the first stage to find nearby points. Create a geospatial
 index on the location field:

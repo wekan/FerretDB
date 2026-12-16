@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Reject null and empty-array points in version-1 `2dsphere` indexes.
+  Include documents with missing locations when a hinted version-1
+  compound index scan would return them without `$geoNear` distance metadata.
+
 - Match MongoDB 8.0 error `9911902` when a hinted compound
   `$geoNear` scan returns a matching index entry without distance metadata.
 

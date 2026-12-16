@@ -1766,3 +1766,31 @@ func TestAggregateGeoNearHintedCompoundPrefix(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateGeoNearHintedCompoundVersion1(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.D{{"tag", 1}})
+	require.NoError(t, err)
+	const index = "legacy_geo"
+	err = collection.Database().RunCommand(ctx, bson.D{{"createIndexes", collection.Name()}, {"indexes", bson.A{
+		bson.D{{"name", index}, {"key", bson.D{{"tag", 1}, {"point", "2dsphere"}}}, {"2dsphereIndexVersion", 1}},
+	}}}).Err()
+	require.NoError(t, err)
+
+	for _, point := range []any{nil, bson.A{}} {
+		_, err = collection.InsertOne(ctx, bson.D{{"tag", 2}, {"point", point}})
+		var serverErr mongo.ServerError
+		require.ErrorAs(t, err, &serverErr)
+		require.True(t, serverErr.HasErrorCode(16755), "%v", err)
+	}
+
+	spec := bson.D{{"near", bson.D{{"type", "Point"}, {"coordinates", bson.A{0, 0}}}}, {"distanceField", "distance"}}
+	command := bson.D{{"aggregate", collection.Name()}, {"pipeline", bson.A{bson.D{{"$geoNear", spec}}}}, {"cursor", bson.D{}}, {"hint", index}}
+	err = collection.Database().RunCommand(ctx, bson.D{{"explain", command}, {"verbosity", "queryPlanner"}}).Err()
+	require.NoError(t, err)
+	err = collection.Database().RunCommand(ctx, command).Err()
+	var commandErr mongo.CommandError
+	require.ErrorAs(t, err, &commandErr)
+	require.EqualValues(t, 9911902, commandErr.Code)
+}
