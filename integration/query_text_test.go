@@ -1265,3 +1265,35 @@ func TestQueryTextMySQLMetadata(t *testing.T) {
 	require.NoError(t, err)
 	require.InDelta(t, 4.4, result.Score, 1e-12)
 }
+
+func TestQueryTextMissingIndex(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMySQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires text index metadata")
+	}
+	ctx, collection := setup.Setup(t)
+	filter := bson.D{{"$text", bson.D{{"$search", "coffee"}}}}
+	missing := collection.Database().Collection(collection.Name() + "_missing")
+	check := func(target *mongo.Collection) {
+		t.Helper()
+		_, err := target.Find(ctx, filter)
+		var commandErr mongo.CommandError
+		require.ErrorAs(t, err, &commandErr)
+		require.EqualValues(t, 27, commandErr.Code)
+		_, err = target.Aggregate(ctx, mongo.Pipeline{bson.D{{"$match", filter}}})
+		require.ErrorAs(t, err, &commandErr)
+		require.EqualValues(t, 27, commandErr.Code)
+		for _, command := range []bson.D{
+			{{"find", target.Name()}, {"filter", filter}},
+			{{"aggregate", target.Name()}, {"pipeline", mongo.Pipeline{bson.D{{"$match", filter}}}}, {"cursor", bson.D{}}},
+		} {
+			err = target.Database().RunCommand(ctx, bson.D{{"explain", command}, {"verbosity", "queryPlanner"}}).Err()
+			require.ErrorAs(t, err, &commandErr)
+			require.EqualValues(t, 27, commandErr.Code)
+		}
+	}
+	check(missing)
+	_, err := collection.InsertOne(ctx, bson.D{{"_id", "sample"}, {"body", "coffee"}})
+	require.NoError(t, err)
+	check(collection)
+}

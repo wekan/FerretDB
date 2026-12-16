@@ -193,6 +193,8 @@ MySQL stores text-index keys, field weights, language settings, index version,
 and visibility. Recreate an older MySQL index if `listIndexes` reports its
 text fields as ordinary ascending keys.
 
+A `$text` query returns `IndexNotFound` (27) if the collection does not exist
+or if its SQLite, PostgreSQL, MySQL, or shared SQL catalog has no text index.
 A hidden text index cannot serve a text query. If the only text index is
 hidden, the query returns `NoQueryExecutionPlans` (291).
 

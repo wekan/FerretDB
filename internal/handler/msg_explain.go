@@ -273,6 +273,11 @@ func (h *Handler) explainCommand(connCtx context.Context, command string, params
 		if find, err = h.parseFindParams(cmd); err != nil {
 			return nil, err
 		}
+		if params.Verbosity == "queryPlanner" {
+			if _, err := common.LoadTextIndex(connCtx, coll, find.Filter); err != nil {
+				return nil, err
+			}
+		}
 		if find.Tailable && !cInfo.Capped() {
 			return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue,
 				"tailable cursor requested on non capped collection", "tailable")

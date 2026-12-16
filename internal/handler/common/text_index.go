@@ -44,7 +44,7 @@ func LoadTextIndex(ctx context.Context, coll backends.Collection, filter *types.
 	if coll == nil {
 		return nil, nil
 	}
-	return LoadTextIndexWithLister(ctx, filter, func(ctx context.Context) ([]backends.IndexInfo, error) {
+	return LoadTextIndexWithLister(ctx, filter, func(ctx context.Context) (*backends.ListIndexesResult, error) {
 		list, err := coll.ListIndexes(ctx, new(backends.ListIndexesParams))
 		if backends.ErrorCodeIs(err, backends.ErrorCodeCollectionDoesNotExist, backends.ErrorCodeDatabaseDoesNotExist) {
 			return nil, nil
@@ -52,21 +52,28 @@ func LoadTextIndex(ctx context.Context, coll backends.Collection, filter *types.
 		if err != nil {
 			return nil, err
 		}
-		return list.Indexes, nil
+		return list, nil
 	})
 }
 
 // LoadTextIndexWithLister reads indexes lazily when the filter contains a text search.
-func LoadTextIndexWithLister(ctx context.Context, filter *types.Document, list func(context.Context) ([]backends.IndexInfo, error)) (*TextIndex, error) {
-	if textFilterDoc(filter) == nil {
+func LoadTextIndexWithLister(ctx context.Context, filter *types.Document, list func(context.Context) (*backends.ListIndexesResult, error)) (*TextIndex, error) {
+	text := textFilterDoc(filter)
+	if text == nil {
 		return nil, nil
 	}
-	indexes, err := list(ctx)
+	if _, _, err := parseTextFilter(text, handlererrors.ErrBadValue); err != nil {
+		return nil, err
+	}
+	result, err := list(ctx)
 	if err != nil {
 		return nil, err
 	}
+	if result == nil {
+		return nil, missingTextIndex()
+	}
 	var hiddenTextIndex bool
-	for _, spec := range indexes {
+	for _, spec := range result.Indexes {
 		if spec.Hidden {
 			for _, key := range spec.Key {
 				hiddenTextIndex = hiddenTextIndex || key.Text
@@ -136,6 +143,9 @@ func LoadTextIndexWithLister(ctx context.Context, filter *types.Document, list f
 		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrNoQueryExecutionPlans,
 			"text search requires a visible text index")
 	}
+	if result.TextIndexMetadata {
+		return nil, missingTextIndex()
+	}
 	return nil, nil
 }
 
@@ -170,6 +180,10 @@ func hasTextPrefixEquality(filter *types.Document, field string) bool {
 		}
 	}
 	return false
+}
+
+func missingTextIndex() error {
+	return handlererrors.NewCommandErrorMsg(handlererrors.ErrIndexNotFound, "text index required for $text query")
 }
 
 // WithTextIndex binds search fields to a document matching or scoring operation.

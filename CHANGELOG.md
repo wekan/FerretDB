@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Return `IndexNotFound` for `$text` queries on missing collections or
+  when a catalog that preserves text indexes reports none. Apply the same
+  checks during planner-only explain.
+
 - Persist MySQL text-index keys, field weights, default language, language
   override, index version, and visibility. Text queries can use the stored
   definition for indexed-field matching and scoring.

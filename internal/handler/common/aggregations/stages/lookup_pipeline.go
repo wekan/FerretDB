@@ -38,7 +38,7 @@ type foreignPipeline struct {
 	nested            []foreignPipelineChild
 	fromDocs          []*types.Document
 	documents         any
-	listIndexes       func(context.Context, string) ([]backends.IndexInfo, error)
+	listIndexes       func(context.Context, string) (*backends.ListIndexesResult, error)
 	graphSource       func(context.Context, string) (types.DocumentsIterator, error)
 	allowDiskUse      bool
 	unionReader       foreignCollectionReader
@@ -536,11 +536,11 @@ func (p *foreignPipeline) process(ctx context.Context, iter types.DocumentsItera
 		case *geoNear:
 			var indexes []backends.IndexInfo
 			if p.listIndexes != nil {
-				var err error
-				indexes, err = p.listIndexes(ctx, p.from)
+				result, err := p.listIndexes(ctx, p.from)
 				if err != nil {
 					return nil, err
 				}
+				indexes = result.Indexes
 			}
 			if err := s.selectIndex(indexes, vars); err != nil {
 				return nil, err

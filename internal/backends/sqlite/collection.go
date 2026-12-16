@@ -907,7 +907,8 @@ func (c *collection) ListIndexes(ctx context.Context, params *backends.ListIndex
 	}
 
 	res := backends.ListIndexesResult{
-		Indexes: make([]backends.IndexInfo, len(coll.Settings.Indexes)),
+		TextIndexMetadata: true,
+		Indexes:           make([]backends.IndexInfo, len(coll.Settings.Indexes)),
 	}
 
 	for i, index := range coll.Settings.Indexes {

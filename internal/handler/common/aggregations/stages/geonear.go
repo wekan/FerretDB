@@ -237,7 +237,7 @@ func SetGeoNearHint(stage aggregations.Stage, hint any) {
 // ValidateGeoNearPlan checks options and index metadata in the main pipeline
 // and collection-backed union branches without constructing their iterators.
 // Lookup subpipelines are planned with per-document bindings when they run.
-func ValidateGeoNearPlan(ctx context.Context, pipeline []any, collection string, hint any, vars *types.Document, list func(context.Context, string) ([]backends.IndexInfo, error)) error {
+func ValidateGeoNearPlan(ctx context.Context, pipeline []any, collection string, hint any, vars *types.Document, list func(context.Context, string) (*backends.ListIndexesResult, error)) error {
 	for _, raw := range pipeline {
 		stage := raw.(*types.Document)
 		switch stage.Command() {
@@ -251,7 +251,14 @@ func ValidateGeoNearPlan(ctx context.Context, pipeline []any, collection string,
 				return err
 			}
 			SetGeoNearHint(parsed, hint)
-			if err := parsed.(*geoNear).selectIndex(indexes, vars); err != nil {
+			if err := parsed.(*geoNear).selectIndex(indexes.Indexes, vars); err != nil {
+				return err
+			}
+		case "$match":
+			filter, _ := must.NotFail(stage.Get("$match")).(*types.Document)
+			if _, err := common.LoadTextIndexWithLister(ctx, filter, func(ctx context.Context) (*backends.ListIndexesResult, error) {
+				return list(ctx, collection)
+			}); err != nil {
 				return err
 			}
 		case "$unionWith":
@@ -277,7 +284,7 @@ func ValidateGeoNearPlan(ctx context.Context, pipeline []any, collection string,
 
 // BindGeoNearIndexes resolves the indexed field in the current collection, including facet and union sub-pipelines.
 func BindGeoNearIndexes(ctx context.Context, pipeline []aggregations.Stage, collection string, vars *types.Document,
-	list func(context.Context, string) ([]backends.IndexInfo, error),
+	list func(context.Context, string) (*backends.ListIndexesResult, error),
 ) error {
 	for _, stage := range pipeline {
 		switch s := stage.(type) {
@@ -286,7 +293,7 @@ func BindGeoNearIndexes(ctx context.Context, pipeline []aggregations.Stage, coll
 			if err != nil {
 				return err
 			}
-			if err = s.selectIndex(indexes, vars); err != nil {
+			if err = s.selectIndex(indexes.Indexes, vars); err != nil {
 				return err
 			}
 		case *scoreFusion:
@@ -332,7 +339,7 @@ func BindGeoNearIndexes(ctx context.Context, pipeline []aggregations.Stage, coll
 }
 
 // setIndexReader leaves metadata reads to the executing foreign branch.
-func (p *foreignPipeline) setIndexReader(list func(context.Context, string) ([]backends.IndexInfo, error)) {
+func (p *foreignPipeline) setIndexReader(list func(context.Context, string) (*backends.ListIndexesResult, error)) {
 	p.listIndexes = list
 	for _, child := range p.nested {
 		if source := child.source(); source != nil {

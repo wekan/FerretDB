@@ -1068,20 +1068,20 @@ func readGeoNearHint(value any) (any, error) {
 }
 
 // aggregateIndexLister reads metadata for geospatial index selection.
-func aggregateIndexLister(db backends.Database) func(context.Context, string) ([]backends.IndexInfo, error) {
-	return func(ctx context.Context, name string) ([]backends.IndexInfo, error) {
+func aggregateIndexLister(db backends.Database) func(context.Context, string) (*backends.ListIndexesResult, error) {
+	return func(ctx context.Context, name string) (*backends.ListIndexesResult, error) {
 		target, err := db.Collection(name)
 		if err != nil {
 			return nil, err
 		}
 		indexes, err := target.ListIndexes(ctx, new(backends.ListIndexesParams))
-		if backends.ErrorCodeIs(err, backends.ErrorCodeCollectionDoesNotExist) {
-			return nil, nil
+		if backends.ErrorCodeIs(err, backends.ErrorCodeCollectionDoesNotExist, backends.ErrorCodeDatabaseDoesNotExist) {
+			return &backends.ListIndexesResult{TextIndexMetadata: true}, nil
 		}
 		if err != nil {
 			return nil, err
 		}
-		return indexes.Indexes, nil
+		return indexes, nil
 	}
 }
 

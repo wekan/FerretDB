@@ -95,7 +95,7 @@ func (c *collection) ListIndexes(ctx context.Context, _ *backends.ListIndexesPar
 		Name: backends.DefaultIndexName, Key: []backends.IndexKeyPair{{Field: "_id"}}, Unique: true,
 	})
 	slices.SortFunc(indexes, func(a, b backends.IndexInfo) int { return strings.Compare(a.Name, b.Name) })
-	return &backends.ListIndexesResult{Indexes: indexes}, nil
+	return &backends.ListIndexesResult{Indexes: indexes, TextIndexMetadata: true}, nil
 }
 
 func (c *collection) indexDefinitions(ctx context.Context, source interface {
