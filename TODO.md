@@ -48,16 +48,15 @@ newest push, and the platforms each test image publishes from its registry.
   Role expressions depend on a role catalog and authenticated role lookup.
 
 - **Find planning:** SQLite, MySQL, and MariaDB honor names and ordered key
-  patterns for ordinary visible B-tree indexes. Complete BSON index-key order
-  for MySQL and MariaDB hints without an explicit sort. SQLite evaluates
-  explicit bounds using BSON key comparisons and orders ordinary bounded
-  cursors by their first matching key when no sort is supplied. Large sorts
-  spill to disk. Add
-  physical range seeks. Extend numeric path validation, bounds, and hints to
-  other backends and index types, including sparse B-trees
-  once the sparse option is stored. Natural record order is verified on
-  MySQL 8.4 and MariaDB 12.3. Verify other MySQL-compatible engines and extend
-  natural order to backends without record-order support.
+  patterns for ordinary visible B-tree indexes. They evaluate explicit bounds
+  using BSON key comparisons and order ordinary bounded cursors by their first
+  matching key when no sort is supplied. Large sorts spill to disk. Add
+  physical range seeks and complete BSON ordering for MySQL and MariaDB hints
+  without bounds or a sort. Extend numeric path validation, bounds, and hints
+  to other backends and index types, including sparse B-trees once the sparse
+  option is stored. Natural record order is verified on MySQL 8.4 and MariaDB
+  12.3. Verify other MySQL-compatible engines and extend natural order to
+  backends without record-order support.
 
 - **Explain parity:** add physical storage scan counters and candidate-plan
   statistics for `find`, `count`, and `distinct`. Execution modes report

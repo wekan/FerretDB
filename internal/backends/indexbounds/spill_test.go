@@ -12,14 +12,14 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package sqlite
+package indexbounds
 
 import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/FerretDB/FerretDB/internal/backends/sqlite/metadata"
+	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
 	"github.com/FerretDB/FerretDB/internal/util/must"
@@ -37,7 +37,7 @@ func TestBoundedIndexOrderSpill(t *testing.T) {
 	for i, doc := range docs {
 		doc.SetRecordID(int64(i + 1))
 	}
-	bounds, err := newIndexBounds([]metadata.IndexKeyPair{{Field: "a", Descending: true}, {Field: "b"}},
+	bounds, err := New([]backends.IndexKeyPair{{Field: "a", Descending: true}, {Field: "b"}},
 		nil, must.NotFail(types.NewDocument("a", int32(1), "b", types.Null)))
 	require.NoError(t, err)
 	makeIterator := func(t *testing.T) *orderedBoundsIterator {
@@ -82,4 +82,15 @@ func TestBoundedIndexOrderSpill(t *testing.T) {
 	_, _, err = ordered.Next()
 	require.ErrorIs(t, err, iterator.ErrIteratorDone)
 	require.NoDirExists(t, dir)
+}
+
+func TestBoundedIndexAmbiguousNumericField(t *testing.T) {
+	t.Parallel()
+	keys := []backends.IndexKeyPair{{Field: "items.0"}}
+	bounds, err := New(keys, nil, must.NotFail(types.NewDocument("items.0", "end")))
+	require.NoError(t, err)
+	existingField := must.NotFail(types.NewDocument("0", "ambiguous"))
+	doc := must.NotFail(types.NewDocument("items", must.NotFail(types.NewArray(int32(3), existingField))))
+	_, err = bounds.matchingKey([]indexPathValue{{value: doc, remaining: bounds.paths[0]}}, true)
+	require.ErrorIs(t, err, backends.ErrIndexBoundsAmbiguousPath)
 }

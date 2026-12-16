@@ -81,6 +81,7 @@ func (db *database) ListCollections(ctx context.Context, params *backends.ListCo
 			CappedSize:      c.CappedSize,
 			CappedDocuments: c.CappedDocuments,
 			NaturalOrder:    c.RecordOrderColumn != "",
+			IndexBounds:     true,
 		}
 	}
 

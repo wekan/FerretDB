@@ -27,8 +27,8 @@ import (
 
 func TestFindIndexBounds(t *testing.T) {
 	t.Parallel()
-	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
-		t.Skip("explicit B-tree bounds require SQLite or MongoDB")
+	if !setup.IsSQLite(t) && !setup.IsMySQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("explicit B-tree bounds require SQLite, MySQL, or MongoDB")
 	}
 	ctx, coll := setup.Setup(t)
 	_, err := coll.InsertMany(ctx, []any{
@@ -95,8 +95,8 @@ func TestFindIndexBounds(t *testing.T) {
 
 func TestFindIndexBoundsCorrelatedArray(t *testing.T) {
 	t.Parallel()
-	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
-		t.Skip("explicit B-tree bounds require SQLite or MongoDB")
+	if !setup.IsSQLite(t) && !setup.IsMySQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("explicit B-tree bounds require SQLite, MySQL, or MongoDB")
 	}
 	ctx, coll := setup.Setup(t)
 	_, err := coll.InsertMany(ctx, []any{
@@ -128,8 +128,8 @@ func TestFindIndexBoundsCorrelatedArray(t *testing.T) {
 
 func TestFindIndexBoundsOrder(t *testing.T) {
 	t.Parallel()
-	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
-		t.Skip("explicit B-tree bounds require SQLite or MongoDB")
+	if !setup.IsSQLite(t) && !setup.IsMySQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("explicit B-tree bounds require SQLite, MySQL, or MongoDB")
 	}
 	ctx, coll := setup.Setup(t)
 	_, err := coll.InsertMany(ctx, []any{
@@ -174,8 +174,8 @@ func TestFindIndexBoundsOrder(t *testing.T) {
 
 func TestFindIndexBoundsNumericPaths(t *testing.T) {
 	t.Parallel()
-	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
-		t.Skip("explicit B-tree bounds require SQLite or MongoDB")
+	if !setup.IsSQLite(t) && !setup.IsMySQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("explicit B-tree bounds require SQLite, MySQL, or MongoDB")
 	}
 	ctx, coll := setup.Setup(t)
 	_, err := coll.InsertMany(ctx, []any{
@@ -223,7 +223,7 @@ func TestFindIndexBoundsNumericPaths(t *testing.T) {
 
 func TestNumericIndexRejectsAmbiguousArrayField(t *testing.T) {
 	t.Parallel()
-	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+	if !setup.IsSQLite(t) && !setup.IsMySQL(t) && !setup.IsMongoDB(t) {
 		t.Skip("numeric B-tree index key validation requires SQLite or MongoDB")
 	}
 	ctx, coll := setup.Setup(t)

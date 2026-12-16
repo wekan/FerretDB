@@ -46,14 +46,3 @@ func TestResolveIndexHintConflictingAndUnsupportedIndexes(t *testing.T) {
 		require.ErrorIs(t, err, backends.ErrIndexHintUnsupported)
 	}
 }
-
-func TestBoundedIndexAmbiguousNumericField(t *testing.T) {
-	t.Parallel()
-	keys := []metadata.IndexKeyPair{{Field: "items.0"}}
-	bounds, err := newIndexBounds(keys, nil, must.NotFail(types.NewDocument("items.0", "end")))
-	require.NoError(t, err)
-	existingField := must.NotFail(types.NewDocument("0", "ambiguous"))
-	doc := must.NotFail(types.NewDocument("items", must.NotFail(types.NewArray(int32(3), existingField))))
-	_, err = bounds.matchingKey([]indexPathValue{{value: doc, remaining: bounds.paths[0]}}, true)
-	require.ErrorIs(t, err, backends.ErrIndexBoundsAmbiguousPath)
-}

@@ -26,6 +26,7 @@ import (
 	"github.com/go-sql-driver/mysql"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/backends/indexbounds"
 	"github.com/FerretDB/FerretDB/internal/backends/mysql/metadata"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/sjson"
@@ -115,7 +116,8 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 	}
 	rows, err := execute(query)
 	if fallback.sql != "" && unknownColumn(err) {
-		rows, err = execute(fallback)
+		query = fallback
+		rows, err = execute(query)
 	}
 	if err != nil {
 		if tx != nil {
@@ -126,7 +128,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 
 	iter := newQueryIterator(ctx, rows, params.OnlyRecordIDs)
 	iter.tx = tx
-	return &backends.QueryResult{Iter: iter, CollectionScanned: params.MeasureCollectionScan}, nil
+	return &backends.QueryResult{Iter: query.bounds.Wrap(ctx, iter, params.OrderByIndexBounds), CollectionScanned: params.MeasureCollectionScan}, nil
 }
 
 type selectStatement struct {
@@ -135,6 +137,7 @@ type selectStatement struct {
 	filterPushdown bool
 	sortPushdown   bool
 	hashedIndex    metadata.IndexInfo
+	bounds         *indexbounds.Bounds
 }
 
 // selectQuery builds the SELECT and the retry for tables with older index columns.
@@ -154,8 +157,15 @@ func (c *collection) selectQuery(meta *metadata.Collection, params *backends.Que
 	if err != nil {
 		return query, fallback, err
 	}
+	var bounds *indexbounds.Bounds
 	if hint != nil {
 		q += " FORCE INDEX (" + metadata.QuoteIdent(hint.Index) + ")"
+		bounds, err = indexbounds.New(hint.BackendInfo().Key, params.Min, params.Max)
+		if err != nil {
+			return query, fallback, err
+		}
+	} else if params.Min.Len() != 0 || params.Max.Len() != 0 {
+		return query, fallback, backends.ErrIndexBoundsHintRequired
 	}
 
 	filter := params.Filter
@@ -211,6 +221,7 @@ func (c *collection) selectQuery(meta *metadata.Collection, params *backends.Que
 		leading := metadata.QuoteIdent(metadata.SafeColumnName(hint.Key[0].Field))
 		query = build("("+leading+" IS NULL OR "+leading+" >= '')", nil)
 		query.filterPushdown = where != ""
+		query.bounds = bounds
 		return query, fallback, nil
 	}
 
@@ -552,6 +563,8 @@ func (c *collection) Explain(ctx context.Context, params *backends.ExplainParams
 		Sort:      params.Sort,
 		Limit:     params.Limit,
 		IndexHint: params.IndexHint,
+		Min:       params.Min,
+		Max:       params.Max,
 	})
 	if err != nil {
 		return nil, err

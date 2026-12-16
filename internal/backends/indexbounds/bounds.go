@@ -12,7 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package sqlite
+// Package indexbounds applies BSON B-tree bounds to SQL index candidates.
+package indexbounds
 
 import (
 	"context"
@@ -22,24 +23,26 @@ import (
 	"sync"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
-	"github.com/FerretDB/FerretDB/internal/backends/sqlite/metadata"
+
 	"github.com/FerretDB/FerretDB/internal/bson"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
 	"github.com/FerretDB/FerretDB/internal/util/must"
 )
 
-type indexBounds struct {
-	keys     []metadata.IndexKeyPair
+// Bounds is an inclusive lower and exclusive upper interval in BSON index-key order.
+type Bounds struct {
+	keys     []backends.IndexKeyPair
 	paths    [][]string
 	min, max []any
 }
 
-func newIndexBounds(keys []metadata.IndexKeyPair, min, max *types.Document) (*indexBounds, error) {
+// New validates the interval for the selected index. An empty interval specification returns nil.
+func New(keys []backends.IndexKeyPair, min, max *types.Document) (*Bounds, error) {
 	if min.Len() == 0 && max.Len() == 0 {
 		return nil, nil
 	}
-	b := &indexBounds{keys: keys}
+	b := &Bounds{keys: keys}
 	fields := make([]string, len(keys))
 	for i, k := range keys {
 		fields[i] = k.Field
@@ -70,7 +73,7 @@ func newIndexBounds(keys []metadata.IndexKeyPair, min, max *types.Document) (*in
 
 type emptyArrayIndexKey struct{}
 
-func (b *indexBounds) compare(key, bound []any) types.CompareResult {
+func (b *Bounds) compare(key, bound []any) types.CompareResult {
 	for i, v := range key {
 		c := compareBoundsValues(v, bound[i])
 		if c == types.Equal {
@@ -109,7 +112,7 @@ type indexPathValue struct {
 
 // matchingKey finds an in-range compound key. Paths traversing the same array
 // consume the same element before continuing with their individual suffixes.
-func (b *indexBounds) matchingKey(paths []indexPathValue, firstInOrder bool) ([]any, error) {
+func (b *Bounds) matchingKey(paths []indexPathValue, firstInOrder bool) ([]any, error) {
 	var array *types.Array
 	members := make([]int, 0, len(paths))
 	for i, p := range paths {
@@ -209,9 +212,21 @@ func selectIndexPosition(array *types.Array, path []string) (indexPathValue, boo
 	return indexPathValue{value: selected, remaining: remaining, expanded: len(remaining) == 0}, true, nil
 }
 
+// Wrap applies the bounds to candidate documents from the SQL index scan.
+func (b *Bounds) Wrap(ctx context.Context, source types.DocumentsIterator, ordered bool) types.DocumentsIterator {
+	if b == nil {
+		return source
+	}
+	bounded := &boundedIndexIterator{DocumentsIterator: source, bounds: b}
+	if !ordered {
+		return bounded
+	}
+	return &orderedBoundsIterator{source: bounded, ctx: ctx, memoryLimit: boundsSortMemoryLimit}
+}
+
 type boundedIndexIterator struct {
 	types.DocumentsIterator
-	bounds *indexBounds
+	bounds *Bounds
 }
 
 func (it *boundedIndexIterator) Next() (struct{}, *types.Document, error) {
@@ -245,8 +260,8 @@ type boundedIndexRow struct {
 }
 
 // orderedBoundsIterator orders documents by their first key inside the scan
-// interval. The SQLite expression index orders serialized values and cannot
-// supply the BSON order of those keys.
+// interval. The SQL indexes order serialized values and cannot supply
+// the BSON order of those keys.
 type orderedBoundsIterator struct {
 	mu          sync.Mutex
 	source      *boundedIndexIterator

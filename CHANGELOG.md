@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Support inclusive `find.min` and exclusive `find.max` with visible MySQL
+  and MariaDB B-tree index hints, including compound and multikey bounds,
+  BSON index order, and `explain`.
+
 - Honor named and ordered key-pattern `find` hints for visible MySQL and
   MariaDB B-tree indexes. Report the selected index in `explain`.
 

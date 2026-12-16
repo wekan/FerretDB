@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package sqlite
+package indexbounds
 
 import (
 	"context"
@@ -88,7 +88,7 @@ type boundsSortSpill struct {
 	directions string
 }
 
-func newBoundsSortSpill(ctx context.Context, bounds *indexBounds) (*boundsSortSpill, error) {
+func newBoundsSortSpill(ctx context.Context, bounds *Bounds) (*boundsSortSpill, error) {
 	dir, err := os.MkdirTemp("", "ferretdb-bounds-")
 	if err != nil {
 		return nil, err
@@ -101,7 +101,7 @@ func newBoundsSortSpill(ctx context.Context, bounds *indexBounds) (*boundsSortSp
 	return spill, nil
 }
 
-func (s *boundsSortSpill) open(ctx context.Context, bounds *indexBounds) error {
+func (s *boundsSortSpill) open(ctx context.Context, bounds *Bounds) error {
 	uri := url.URL{Path: filepath.ToSlash(filepath.Join(s.dir, "sort.sqlite"))}
 	db, err := sql.Open("sqlite", "file:"+uri.EscapedPath())
 	if err != nil {

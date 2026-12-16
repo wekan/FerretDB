@@ -19,6 +19,7 @@ import (
 	"slices"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/backends/indexbounds"
 	"github.com/FerretDB/FerretDB/internal/backends/sqlite/metadata"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/must"
@@ -26,7 +27,7 @@ import (
 
 // resolveIndexHint looks up a MongoDB hint in the same catalog used for the query.
 // SQLite index names are derived from that catalog rather than the client input.
-func resolveIndexHint(collection *metadata.Collection, hint any, min, max *types.Document) (string, *indexBounds, error) {
+func resolveIndexHint(collection *metadata.Collection, hint any, min, max *types.Document) (string, *indexbounds.Bounds, error) {
 	if hint == nil {
 		if min.Len() != 0 || max.Len() != 0 {
 			return "", nil, backends.ErrIndexBoundsHintRequired
@@ -55,7 +56,11 @@ func resolveIndexHint(collection *metadata.Collection, hint any, min, max *types
 	}) {
 		return "", nil, fmt.Errorf("%w: %q", backends.ErrIndexHintUnsupported, match.Name)
 	}
-	bounds, err := newIndexBounds(match.Key, min, max)
+	var keys []backends.IndexKeyPair
+	for _, key := range match.Key {
+		keys = append(keys, backends.IndexKeyPair{Field: key.Field, Descending: key.Descending})
+	}
+	bounds, err := indexbounds.New(keys, min, max)
 	if err != nil {
 		return "", nil, err
 	}
