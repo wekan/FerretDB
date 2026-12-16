@@ -407,10 +407,10 @@ func TestAggregateVectorSearchIndexedPrefilter(t *testing.T) {
 	}
 
 	if setup.IsSQLStore(t) {
-		candidates := func(index string) int64 {
+		candidates := func(index string, filter bson.M) int64 {
 			t.Helper()
 			spec := bson.M{
-				"path": "embedding", "queryVector": bson.A{1, 0}, "filter": active,
+				"path": "embedding", "queryVector": bson.A{1, 0}, "filter": filter,
 				"exact": true, "limit": 1,
 			}
 			if index != "" {
@@ -433,8 +433,14 @@ func TestAggregateVectorSearchIndexedPrefilter(t *testing.T) {
 			require.EqualValues(t, 1, result.Stages[0].Returned)
 			return result.Stages[0].Candidates
 		}
-		require.EqualValues(t, 6, candidates(""))
-		require.EqualValues(t, 1, candidates("embedding_by_tenant"))
+		require.EqualValues(t, 6, candidates("", active))
+		require.EqualValues(t, 1, candidates("embedding_by_tenant", active))
+		residual := bson.M{"$and": bson.A{
+			bson.M{"tenant": "public"},
+			bson.M{"$and": bson.A{bson.M{"tenant": bson.M{"$ne": "private"}}}},
+		}}
+		require.EqualValues(t, 6, candidates("", residual))
+		require.EqualValues(t, 3, candidates("embedding_by_tenant", residual))
 	}
 }
 

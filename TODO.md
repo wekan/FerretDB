@@ -283,7 +283,8 @@ newest push, and the platforms each test image publishes from its registry.
   spill to disk. Add disk-backed sorting and merging for ranking keys and
   offsets, and disk spilling for stages inside input branches.
 - **Indexed vector search:** PostgreSQL supports filtered and unfiltered HNSW queries
-  through pgvector and ordinary prefilter pushdown on supported fields.
+  through pgvector. Ordinary prefilter pushdown retains eligible conjuncts
+  alongside conditions evaluated in BSON.
   Extend native ANN to other backends. Evaluate MariaDB Vector and
   MySQL HeatWave separately because their native index interfaces differ. Extend filter
   acceleration to legacy HANA DocStore and verify indexed prefilters on

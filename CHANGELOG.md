@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Keep eligible named vector-search prefilters in storage when other
+  conjuncts require BSON evaluation, including nested conjunctions.
+
 - Push eligible named vector-search prefilters into shared SQL storage,
   including Turso and DuckDB. Report candidates read by the vector ranker
   in aggregation execution statistics.

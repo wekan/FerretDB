@@ -184,38 +184,30 @@ func (s *VectorSearch) CandidateFilter(numeric bool) *types.Document {
 		return nil
 	}
 	filter := types.MakeDocument(s.filter.Len())
-	if !s.addCandidateConditions(filter, s.filter, numeric) || filter.Len() == 0 {
+	s.addCandidateConditions(filter, s.filter, numeric)
+	if filter.Len() == 0 {
 		return nil
 	}
 	return filter
 }
 
-// addCandidateConditions flattens conjunctions with distinct paths into
-// ordinary backend predicates. The full filter remains responsible for matching.
-func (s *VectorSearch) addCandidateConditions(filter, clause *types.Document, numeric bool) bool {
+// addCandidateConditions extracts necessary equality conditions. It only
+// descends into conjunctions and keeps one condition per field.
+func (s *VectorSearch) addCandidateConditions(filter, clause *types.Document, numeric bool) {
 	for _, field := range clause.Keys() {
 		value := must.NotFail(clause.Get(field))
 		if field == "$and" {
-			children, ok := value.(*types.Array)
-			if !ok || children.Len() == 0 {
-				return false
-			}
-			for i := range children.Len() {
-				child, ok := must.NotFail(children.Get(i)).(*types.Document)
-				if !ok || !s.addCandidateConditions(filter, child, numeric) {
-					return false
+			if children, ok := value.(*types.Array); ok {
+				for i := range children.Len() {
+					if child, ok := must.NotFail(children.Get(i)).(*types.Document); ok {
+						s.addCandidateConditions(filter, child, numeric)
+					}
 				}
 			}
 			continue
 		}
 		if filter.Has(field) || !slices.Contains(s.filterPaths, field) ||
-			!vectorCandidatePath(field) || !vectorCandidateCondition(value, true) {
-			return false
-		}
-		if !numeric && !vectorCandidateCondition(value, false) {
-			// A numeric predicate on storage without cross-type numeric
-			// comparison stays in the BSON filter. Other conjuncts can
-			// still narrow the candidate set.
+			!vectorCandidatePath(field) || !vectorCandidateCondition(value, numeric) {
 			continue
 		}
 		if expression, ok := value.(*types.Document); ok && expression.Command() == "$eq" {
@@ -224,7 +216,6 @@ func (s *VectorSearch) addCandidateConditions(filter, clause *types.Document, nu
 		}
 		filter.Set(field, value)
 	}
-	return true
 }
 
 // Restrict dotted pushdown to ordinary object labels. In particular a numeric
