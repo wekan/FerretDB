@@ -2025,3 +2025,44 @@ func TestAggregateGeoNearSphericalPlanarStoredBounds(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateGeoNearPlanarRoundedBoundary(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertMany(ctx, []any{
+		bson.D{{"_id", "axis-max"}, {"point", bson.A{54.001, 0}}},
+		bson.D{{"_id", "just-outside"}, {"point", bson.A{math.Nextafter(54.001, 55), 0}}},
+		bson.D{{"_id", "axis-min"}, {"point", bson.A{0, 0.001}}},
+	})
+	require.NoError(t, err)
+	_, err = collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"point", "2d"}}})
+	require.NoError(t, err)
+	for _, test := range []struct {
+		name    string
+		origin  bson.A
+		minimum float64
+		maximum float64
+		ids     []string
+	}{
+		{"maximum", bson.A{54, 0}, 0, 0.001, []string{"axis-max"}},
+		{"matchingBounds", bson.A{54, 0}, 0.001, 0.001, []string{"axis-max"}},
+		{"minimum", bson.A{54, 0}, 0.001, 1, []string{"axis-max", "just-outside"}},
+		{"vertical", bson.A{0, 0}, 0.001, 0.001, []string{"axis-min"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			spec := bson.D{{"near", test.origin}, {"distanceField", "distance"},
+				{"minDistance", test.minimum}, {"maxDistance", test.maximum}}
+			cursor, err := collection.Aggregate(ctx, bson.A{bson.D{{"$geoNear", spec}}})
+			require.NoError(t, err)
+			var rows []bson.M
+			require.NoError(t, cursor.All(ctx, &rows))
+			require.Len(t, rows, len(test.ids))
+			for i, row := range rows {
+				require.Equal(t, test.ids[i], row["_id"])
+			}
+			if test.ids[0] == "axis-max" {
+				require.Less(t, rows[0]["distance"], 0.001)
+			}
+		})
+	}
+}

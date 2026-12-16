@@ -192,6 +192,8 @@ those objects. Store multiple locations in an array of coordinate pairs
 to rank them and return the nearest original pair in `includeLocs`.
 If custom `2d` bounds permit points outside valid longitude and latitude,
 spherical queries skip those points. Planar queries still use them.
+Planar axis-aligned points at a distance boundary are included even when
+floating-point subtraction rounds their reported distance slightly past it.
 Geospatial index types cannot be mixed with one another or with text or
 hashed keys in the same index.
 Without a hint, a non-leading geospatial field requires an indexable

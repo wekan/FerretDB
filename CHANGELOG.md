@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Compare axis-aligned planar `$geoNear` points with the translated
+  distance boundary before filtering. Keep the calculated distance in output.
+
 - Skip points outside valid longitude and latitude in spherical
   `$geoNear` queries on a `2d` index, including when a document also has
   a valid point.

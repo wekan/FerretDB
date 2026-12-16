@@ -477,9 +477,10 @@ func (g *geoNear) validateGeoIndex() error {
 }
 
 type geoNearResult struct {
-	doc      *types.Document
-	location any
-	distance float64
+	doc                *types.Document
+	location           any
+	distance           float64
+	withinPlanarBounds bool
 }
 
 func (g *geoNear) Process(ctx context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser) (types.DocumentsIterator, error) {
@@ -532,7 +533,11 @@ func (g *geoNear) Process(ctx context.Context, iter types.DocumentsIterator, clo
 				return nil, err
 			}
 		}
-		if best.location != nil && best.distance >= g.minimum && best.distance <= g.maximum {
+		withinBounds := best.distance >= g.minimum && best.distance <= g.maximum
+		if g.planar && !g.spherical {
+			withinBounds = best.withinPlanarBounds
+		}
+		if best.location != nil && withinBounds {
 			results = append(results, best)
 		}
 	}
@@ -594,6 +599,25 @@ func geoNearMissingDistanceError() error {
 		"Query returned a document that is unexpectedly missing the geoNear distance", "$geoNear (stage)")
 }
 
+// Compare axis-aligned coordinates against the translated radius. Subtracting
+// a distant origin can round the distance past a boundary that includes the point.
+func (g *geoNear) planarDistanceWithinBounds(x, y, distance float64) bool {
+	if g.minimum > g.maximum {
+		return false
+	}
+	var coordinate, origin float64
+	switch {
+	case x == g.near.x:
+		coordinate, origin = y, g.near.y
+	case y == g.near.y:
+		coordinate, origin = x, g.near.x
+	default:
+		return distance >= g.minimum && distance <= g.maximum
+	}
+	return coordinate >= origin-g.maximum && coordinate <= origin+g.maximum &&
+		(coordinate <= origin-g.minimum || coordinate >= origin+g.minimum)
+}
+
 func (g *geoNear) nearest(value any, best *geoNearResult) error {
 	if g.planar {
 		_, err := common.VisitPlanarPoints(value, g.planeOptions, func(x, y float64, location any) {
@@ -605,6 +629,9 @@ func (g *geoNear) nearest(value any, best *geoNearResult) error {
 			}
 			if distance < best.distance {
 				best.distance, best.location = distance, location
+				if !g.spherical {
+					best.withinPlanarBounds = g.planarDistanceWithinBounds(x, y, distance)
+				}
 			}
 		}, g.spherical)
 		if err != nil {
