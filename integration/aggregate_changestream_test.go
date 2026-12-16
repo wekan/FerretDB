@@ -2490,6 +2490,26 @@ func TestAggregateChangeStreamRequiredImagesWithFilter(t *testing.T) {
 	check("redaction then numeric document field", bson.D{{"documentKey._id.01", "beta"}}, false, redact, false)
 	check("redaction then nonpositional document key", bson.D{{"documentKey._id.tenants.name", "beta"}}, true, redact, false)
 	check("positional document key without redaction", bson.D{{"documentKey._id.tenants.0.name", "beta"}}, true, nil, false)
+	check("redaction then scalar all", bson.D{{"operationType", bson.D{{"$all", bson.A{nil, "insert"}}}}}, true, redact, false)
+	check("redaction then null only all", bson.D{{"operationType", bson.D{{"$all", bson.A{nil}}}}}, false, redact, false)
+	check("redaction then object element match", bson.D{{"documentKey._id.tenants", bson.D{{"$elemMatch", bson.D{{"name", "beta"}, {"missing", bson.D{{"$exists", false}}}}}}}}, true, redact, false)
+	check("redaction then matching object element portion", bson.D{{"documentKey._id.tenants", bson.D{{"$elemMatch", bson.D{{"name", "alpha"}, {"missing", bson.D{{"$exists", true}}}}}}}}, false, redact, false)
+	check("redaction then scalar element match", bson.D{{"documentKey._id.tenants", bson.D{{"$elemMatch", bson.D{{"$type", "string"}, {"$ne", "beta"}}}}}}, true, redact, false)
+	check("redaction then modulo", bson.D{{"operationType", bson.D{{"$mod", bson.A{2, 0}}}}}, true, redact, false)
+	elementField := "documentKey._id.tenants"
+	branch := bson.D{{"name", "beta"}}
+	dependsOnRedaction := bson.D{{"missing", bson.D{{"$exists", false}}}}
+	for _, logic := range []struct {
+		operator string
+		skip     bool
+	}{{"$and", true}, {"$or", false}} {
+		predicate := bson.D{
+			{"name", bson.D{{"$exists", true}}},
+			{logic.operator, bson.A{branch, dependsOnRedaction}},
+		}
+		check("redaction then element "+logic.operator,
+			bson.D{{elementField, bson.D{{"$elemMatch", predicate}}}}, logic.skip, redact, false)
+	}
 
 }
 

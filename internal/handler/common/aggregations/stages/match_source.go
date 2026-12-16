@@ -30,16 +30,7 @@ func MatchSourcePath(stage aggregations.Stage, path string, redactSafe bool) (st
 	case *match:
 		return path, true
 	case *redact:
-		if !redactSafe {
-			return "", false
-		}
-		// Redaction can remove array elements and change their positions.
-		for _, segment := range strings.Split(path, ".") {
-			if segment != "" && strings.Trim(segment, "0123456789") == "" {
-				return "", false
-			}
-		}
-		return path, true
+		return path, redactSafe && RedactSafeMatchPath(path)
 	case *project:
 		return matchSourceProjection(stage.projection, path, !stage.inclusion, true)
 	case *unset:
@@ -51,6 +42,16 @@ func MatchSourcePath(stage aggregations.Stage, path string, redactSafe bool) (st
 	default:
 		return "", false
 	}
+}
+
+// RedactSafeMatchPath reports whether redaction can shift a path's array positions.
+func RedactSafeMatchPath(path string) bool {
+	for _, segment := range strings.Split(path, ".") {
+		if segment != "" && strings.Trim(segment, "0123456789") == "" {
+			return false
+		}
+	}
+	return true
 }
 
 func matchSourceProjection(fields *types.Document, path string, preserveOthers, selectors bool) (string, bool) {

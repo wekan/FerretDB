@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Use eligible `$all`, `$elemMatch`, and `$mod` metadata predicates after
+  `$redact` to reject change stream events before required-image checks.
+
 - Use eligible parts of a mixed change stream metadata predicate after
   `$redact` to reject events before required-image checks. Keep the complete
   predicate and negated filters for evaluation after redaction.

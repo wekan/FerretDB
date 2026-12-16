@@ -446,8 +446,8 @@ func changeMetadataRedactPortion(value any) any {
 	safe := types.MakeDocument(condition.Len())
 	for _, op := range condition.Keys() {
 		operand := must.NotFail(condition.Get(op))
-		if changeMetadataRedactOperator(op, operand) {
-			safe.Set(op, operand)
+		if safeOperand := changeMetadataRedactOperand(op, operand); safeOperand != nil {
+			safe.Set(op, safeOperand)
 		}
 	}
 	if safe.Len() == 0 {
@@ -456,27 +456,80 @@ func changeMetadataRedactPortion(value any) any {
 	return safe
 }
 
-func changeMetadataRedactOperator(op string, operand any) bool {
+func changeMetadataRedactOperand(op string, operand any) any {
 	switch op {
-	case "$type", "$regex", "$options":
+	case "$type", "$regex", "$options", "$mod":
 		// The match parser has already validated these operators.
-		return true
+		return operand
 	case "$eq", "$lt", "$lte", "$gt", "$gte":
-		return changeMetadataRedactScalar(operand)
-	case "$in":
+		if changeMetadataRedactScalar(operand) {
+			return operand
+		}
+	case "$in", "$all":
 		values, ok := operand.(*types.Array)
 		if !ok {
-			return false
+			return nil
 		}
+		safe := types.MakeArray(values.Len())
 		for i := range values.Len() {
-			if !changeMetadataRedactScalar(must.NotFail(values.Get(i))) {
-				return false
+			value := must.NotFail(values.Get(i))
+			switch {
+			case changeMetadataScalar(value), op == "$in" && changeMetadataRedactScalar(value):
+				safe.Append(value)
+			case op == "$in":
+				return nil
 			}
 		}
-		return true
-	default:
-		return false
+		if op == "$in" || safe.Len() > 0 {
+			return safe
+		}
+	case "$elemMatch":
+		query, ok := operand.(*types.Document)
+		if !ok || query.Len() == 0 {
+			return nil
+		}
+		if strings.HasPrefix(query.Command(), "$") {
+			return changeMetadataRedactPortion(query)
+		}
+		if safe := changeMetadataRedactQuery(query); safe.Len() > 0 {
+			return safe
+		}
 	}
+	return nil
+}
+
+// changeMetadataRedactQuery extracts necessary conditions on a single element.
+func changeMetadataRedactQuery(query *types.Document) *types.Document {
+	safe := types.MakeDocument(query.Len())
+	for _, field := range query.Keys() {
+		value := must.NotFail(query.Get(field))
+		switch {
+		case field == "$and" || field == "$or":
+			clauses, ok := value.(*types.Array)
+			if !ok {
+				continue
+			}
+			parts := types.MakeArray(clauses.Len())
+			for i := range clauses.Len() {
+				clause, ok := must.NotFail(clauses.Get(i)).(*types.Document)
+				if !ok {
+					return types.MakeDocument(0)
+				}
+				part := changeMetadataRedactQuery(clause)
+				if part.Len() > 0 {
+					parts.Append(part)
+				}
+			}
+			if parts.Len() > 0 && (field == "$and" || parts.Len() == clauses.Len()) {
+				safe.Set(field, parts)
+			}
+		case !strings.HasPrefix(field, "$") && stages.RedactSafeMatchPath(field):
+			if portion := changeMetadataRedactPortion(value); portion != nil {
+				safe.Set(field, portion)
+			}
+		}
+	}
+	return safe
 }
 
 func changeMetadataRedactScalar(value any) bool {

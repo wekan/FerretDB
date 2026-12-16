@@ -701,7 +701,9 @@ after redaction because redaction can remove the field. Paths containing a
 component made entirely of digits also stay after redaction because array
 positions can change. When conditions on the same metadata field are joined,
 an eligible condition can reject the event early while the complete predicate
-still runs after redaction.
+still runs after redaction. The early check can use scalar members of
+`$all`, eligible scalar or document predicates inside `$elemMatch`, and
+`$mod` comparisons.
 A NOR can discard an event when an exact metadata branch matches and no intervening
 redaction can remove the matched path.
 Predicates that need an image still require it.
