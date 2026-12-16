@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Require a non-null `$out.timeseries.timeField` in explain, matching
+  the time-series option validation in MongoDB 8.0.
+
 - Allow rebinding `$$CURRENT` in aggregation expressions and command
   bindings while preserving variable name validation for other declarations.
 

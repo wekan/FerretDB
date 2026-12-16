@@ -165,7 +165,7 @@ func decodeTimeSeriesOptions(command string, value any) (backends.TimeSeriesOpti
 		}
 	}
 
-	if !hasTime && command == "create" {
+	if !hasTime && (command == "create" || command == "$out") {
 		return opts, presence, seriesOptionError(handlererrors.ErrMissingField, fmt.Sprintf("BSON field '%s.timeField' is missing but a required field", field))
 	}
 
