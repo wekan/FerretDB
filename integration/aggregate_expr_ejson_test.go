@@ -269,6 +269,15 @@ func TestBSONUndefinedAggregation(t *testing.T) {
 		expr bson.D
 		want any
 	}{
+		{"Map", bson.D{{"$map", bson.M{"input": "$value", "in": "$$this"}}}, nil},
+		{"MapLiteral", bson.D{{"$map", bson.M{"input": primitive.Undefined{}, "in": "$$this"}}}, nil},
+		{"MapElement", bson.D{{"$map", bson.M{"input": bson.A{"$value"}, "in": "$$this"}}}, bson.A{primitive.Undefined{}}},
+		{"Filter", bson.D{{"$filter", bson.M{"input": "$value", "cond": true}}}, nil},
+		{"FilterLimit", bson.D{{"$filter", bson.M{"input": bson.A{1, 2}, "cond": true, "limit": "$value"}}}, bson.A{int32(1), int32(2)}},
+		{"Reduce", bson.D{{"$reduce", bson.M{"input": "$value", "initialValue": 0, "in": "$$this"}}}, nil},
+		{"ReduceInitial", bson.D{{"$reduce", bson.M{"input": bson.A{}, "initialValue": "$value", "in": "$$this"}}}, primitive.Undefined{}},
+		{"Zip", bson.D{{"$zip", bson.M{"inputs": bson.A{"$value", bson.A{1}}}}}, nil},
+		{"SortArray", bson.D{{"$sortArray", bson.M{"input": "$value", "sortBy": 1}}}, nil},
 		{"Concat", bson.D{{"$concat", bson.A{"$value", "x"}}}, nil},
 		{"ToUpper", bson.D{{"$toUpper", "$value"}}, ""},
 		{"ToLower", bson.D{{"$toLower", "$value"}}, ""},

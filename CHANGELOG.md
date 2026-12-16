@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Return null for BSON undefined input to `$map` and preserve undefined
+  array elements. Keep missing `$reduce` accumulator values distinct from
+  null across iterations, empty arrays, projections, and `$set`.
+
 - Match MongoDB 8.3 `$convert` error ordering by optimizing `byteOrder` after
   `onError` and `onNull`. Verify `base` and `byteOrder` alongside the other
   options in find projections and aggregation pipelines.

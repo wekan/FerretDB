@@ -882,11 +882,21 @@ func TestQueryMissingConditionalResult(t *testing.T) {
 	convertMissing := bson.M{"$convert": bson.M{"input": "$drop", "to": "int", "onError": "$absent", "onNull": unreachable}}
 	convertRemove := bson.M{"$convert": bson.M{"input": "$nilField", "to": "int", "onNull": "$$REMOVE", "onError": unreachable}}
 	convertNull := bson.M{"$convert": bson.M{"input": "$absent", "to": "int", "onNull": "$nilField"}}
+	reduce := func(input bson.A, initial, body any) bson.M {
+		return bson.M{"$reduce": bson.M{"input": input, "initialValue": initial, "in": body}}
+	}
+	reduceEmpty := reduce(bson.A{}, "$absent", unreachable)
+	reduceMissing := reduce(bson.A{1}, 0, "$absent")
+	reduceNext := reduce(bson.A{true, false}, 0, bson.M{"$cond": bson.A{"$$this", "$$REMOVE", bson.M{"$type": "$$value"}}})
 	projection := bson.D{
 		{"_id", 0}, {"condMissing", condMissing}, {"switchMissing", switchMissing},
 		{"defaultMissing", defaultMissing}, {"fallbackMissing", fallbackMissing},
 		{"condType", bson.M{"$type": condMissing}}, {"switchType", bson.M{"$type": switchMissing}},
 		{"fallbackType", bson.M{"$type": fallbackMissing}},
+		{"reduceEmpty", reduceEmpty}, {"reduceMissing", reduceMissing},
+		{"reduceType", bson.M{"$type": reduceMissing}}, {"reduceNext", reduceNext},
+		{"reduceInitial", reduce(bson.A{1}, "$absent", bson.M{"$type": "$$value"})},
+		{"reduceNull", reduce(bson.A{1}, 0, "$nilField")}, {"reduceArray", bson.A{reduceEmpty, reduceMissing}},
 		{"convertMissing", convertMissing}, {"convertRemove", convertRemove},
 		{"errorType", bson.M{"$type": convertMissing}}, {"nullType", bson.M{"$type": convertRemove}},
 		{"convertNull", convertNull}, {"convertArray", bson.A{convertMissing, convertRemove}},
@@ -897,6 +907,8 @@ func TestQueryMissingConditionalResult(t *testing.T) {
 	}
 	want := bson.D{
 		{"condType", "missing"}, {"switchType", "missing"}, {"fallbackType", "missing"},
+		{"reduceType", "missing"}, {"reduceNext", "missing"}, {"reduceInitial", "missing"},
+		{"reduceNull", nil}, {"reduceArray", bson.A{nil, nil}},
 		{"errorType", "missing"}, {"nullType", "missing"}, {"convertNull", nil}, {"convertArray", bson.A{nil, nil}},
 		{"explicitNull", nil}, {"nullFallback", nil}, {"valueFallback", "kept"}, {"array", bson.A{nil, nil, nil}},
 	}
@@ -917,8 +929,8 @@ func TestQueryMissingConditionalResult(t *testing.T) {
 
 	t.Run("AggregateSet", func(t *testing.T) {
 		cursor, err := collection.Aggregate(ctx, bson.A{
-			bson.M{"$set": bson.M{"drop": switchMissing, "zero": convertMissing, "take": convertRemove}},
-			bson.M{"$project": bson.D{{"_id", 1}, {"drop", 1}, {"zero", 1}, {"take", 1}}},
+			bson.M{"$set": bson.M{"drop": switchMissing, "zero": convertMissing, "take": convertRemove, "nilField": reduceMissing}},
+			bson.M{"$project": bson.D{{"_id", 1}, {"drop", 1}, {"zero", 1}, {"take", 1}, {"nilField", 1}}},
 		})
 		require.NoError(t, err)
 		var got []bson.D

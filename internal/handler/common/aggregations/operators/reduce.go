@@ -85,7 +85,7 @@ func newReduce(args ...any) (Operator, error) {
 
 // Process implements Operator interface.
 func (r *reduce) Process(doc *types.Document) (any, error) {
-	return r.processWithContext(context.Background(), doc)
+	return missingAsNull(r.processWithContext(context.Background(), doc))
 }
 
 func (r *reduce) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
@@ -103,7 +103,9 @@ func (r *reduce) processWithContext(ctx context.Context, doc *types.Document) (a
 		return nil, handlererrors.NewCommandErrorMsg(40080, fmt.Sprintf("input to $reduce must be an array not %s", handlerparams.AliasFromType(input)))
 	}
 
-	accumulator, err := evaluateExpressionValue(ctx, r.initialValue, doc, false)
+	// A missing accumulator remains observable through $type on the
+	// next iteration and can remove a projected field on the final one.
+	accumulator, err := EvaluateExpressionPreservingMissingContext(ctx, r.initialValue, doc)
 	if err != nil {
 		return nil, err
 	}
@@ -126,7 +128,7 @@ func (r *reduce) processWithContext(ctx context.Context, doc *types.Document) (a
 			return nil, err
 		}
 
-		accumulator, err = evaluateExpressionValue(ctx, bound, doc, false)
+		accumulator, err = EvaluateExpressionPreservingMissingContext(ctx, bound, doc)
 		if err != nil {
 			return nil, err
 		}

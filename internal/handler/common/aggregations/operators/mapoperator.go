@@ -85,7 +85,7 @@ func (m *mapOp) processWithContext(ctx context.Context, doc *types.Document) (an
 		return nil, err
 	}
 
-	if _, isNull := input.(types.NullType); isNull {
+	if isNullValue(input) {
 		return types.Null, nil
 	}
 
