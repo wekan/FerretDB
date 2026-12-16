@@ -165,8 +165,11 @@ upserts infer only the complete `_id` from the query. A predicate on an
 field with a different BSON numeric type or array shape counts as a
 modification. Embedded identifiers are compared as whole BSON values. A replacement can
 persist a numerically equivalent `_id` with a different BSON type. FerretDB
-locates the stored document using the original identifier. An entry that starts with a query
-operator produces a parse error.
+locates the stored document using the original identifier. For example, after
+replacing an Int32 identifier with Int64 of the same value, a new client can
+query by the Int32 value and receive the Int64 identifier. The integration
+suite checks this behavior on MySQL and MariaDB with a sparse unique index
+on another field. An entry that starts with a query operator produces a parse error.
 
 ### Element matching on dotted paths
 

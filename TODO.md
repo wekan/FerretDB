@@ -177,8 +177,7 @@ newest push, and the platforms each test image publishes from its registry.
   positional updates. Membership lists with one distinct literal and same-path disjunctions
   that reduce to one equality can seed upserts. Replacement upserts infer
   only complete `_id` values. Verify replacement of numerically equivalent
-  `_id` values on live MySQL, MariaDB, HANA and remote shared SQL
-  engines. SQLite, DuckDB, Turso, and PostgreSQL have local replacement coverage.
+  `_id` values on live HANA and remote shared SQL engines.
   SQLite and PostgreSQL also verify that the replacement change event keeps the original
   identifier in its key and can resume into a later update. Dotted `$elemMatch` also considers both
   explicit array positions and document fields with numeric names, as do

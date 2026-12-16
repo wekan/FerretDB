@@ -898,7 +898,8 @@ func TestUpdateReplacementEmbeddedIDShape(t *testing.T) {
 
 func TestUpdateReplacementEquivalentNumericID(t *testing.T) {
 	t.Parallel()
-	ctx, collection := setup.Setup(t)
+	env := setup.SetupWithOpts(t, nil)
+	ctx, collection := env.Ctx, env.Collection
 	_, err := collection.InsertOne(ctx, bson.D{{"_id", int32(7)}, {"v", "before"}})
 	require.NoError(t, err)
 	_, err = collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"v", 1}}, Options: options.Index().SetUnique(true).SetSparse(true)})
@@ -908,6 +909,12 @@ func TestUpdateReplacementEquivalentNumericID(t *testing.T) {
 	result, err := collection.ReplaceOne(ctx, filter, replacement)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, result.ModifiedCount)
+	// Read and modify the committed replacement through a fresh connection pool.
+	client, err := mongo.Connect(ctx, options.Client().ApplyURI(env.MongoDBURI))
+	require.NoError(t, err)
+	defer client.Disconnect(ctx)
+	collection = client.Database(collection.Database().Name()).Collection(collection.Name())
+
 	var row bson.Raw
 	require.NoError(t, collection.FindOne(ctx, filter).Decode(&row))
 	require.Equal(t, bson.TypeInt64, row.Lookup("_id").Type)

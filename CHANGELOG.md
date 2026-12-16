@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Verify that MySQL and MariaDB retain a replacement's numerically equivalent
+  64-bit identifier when a new client queries by the original 32-bit value.
+  Check sparse unique key reuse and subsequent updates on the new connection.
+
 - Support ordinary sparse indexes on MySQL and MariaDB using BSON index keys.
   Enforce uniqueness during index builds and writes, including the collision
   between an empty array and undefined. Sparse hints restrict returned documents
