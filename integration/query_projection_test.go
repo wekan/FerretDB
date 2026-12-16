@@ -879,11 +879,17 @@ func TestQueryMissingConditionalResult(t *testing.T) {
 		{"branches", bson.A{bson.D{{"case", false}, {"then", "wrong branch"}}}}, {"default", "$absent"},
 	}}
 	fallbackMissing := bson.M{"$ifNull": bson.A{"$absent", "$nilField", "$stillAbsent"}}
+	convertMissing := bson.M{"$convert": bson.M{"input": "$drop", "to": "int", "onError": "$absent", "onNull": unreachable}}
+	convertRemove := bson.M{"$convert": bson.M{"input": "$nilField", "to": "int", "onNull": "$$REMOVE", "onError": unreachable}}
+	convertNull := bson.M{"$convert": bson.M{"input": "$absent", "to": "int", "onNull": "$nilField"}}
 	projection := bson.D{
 		{"_id", 0}, {"condMissing", condMissing}, {"switchMissing", switchMissing},
 		{"defaultMissing", defaultMissing}, {"fallbackMissing", fallbackMissing},
 		{"condType", bson.M{"$type": condMissing}}, {"switchType", bson.M{"$type": switchMissing}},
 		{"fallbackType", bson.M{"$type": fallbackMissing}},
+		{"convertMissing", convertMissing}, {"convertRemove", convertRemove},
+		{"errorType", bson.M{"$type": convertMissing}}, {"nullType", bson.M{"$type": convertRemove}},
+		{"convertNull", convertNull}, {"convertArray", bson.A{convertMissing, convertRemove}},
 		{"explicitNull", bson.M{"$cond": bson.A{false, unreachable, "$nilField"}}},
 		{"nullFallback", bson.M{"$ifNull": bson.A{"$absent", nil}}},
 		{"valueFallback", bson.M{"$ifNull": bson.A{switchMissing, "$nilField", "kept", unreachable}}},
@@ -891,6 +897,7 @@ func TestQueryMissingConditionalResult(t *testing.T) {
 	}
 	want := bson.D{
 		{"condType", "missing"}, {"switchType", "missing"}, {"fallbackType", "missing"},
+		{"errorType", "missing"}, {"nullType", "missing"}, {"convertNull", nil}, {"convertArray", bson.A{nil, nil}},
 		{"explicitNull", nil}, {"nullFallback", nil}, {"valueFallback", "kept"}, {"array", bson.A{nil, nil, nil}},
 	}
 
@@ -910,8 +917,8 @@ func TestQueryMissingConditionalResult(t *testing.T) {
 
 	t.Run("AggregateSet", func(t *testing.T) {
 		cursor, err := collection.Aggregate(ctx, bson.A{
-			bson.M{"$set": bson.M{"drop": switchMissing}},
-			bson.M{"$project": bson.D{{"_id", 1}, {"drop", 1}}},
+			bson.M{"$set": bson.M{"drop": switchMissing, "zero": convertMissing, "take": convertRemove}},
+			bson.M{"$project": bson.D{{"_id", 1}, {"drop", 1}, {"zero", 1}, {"take", 1}}},
 		})
 		require.NoError(t, err)
 		var got []bson.D
@@ -1511,6 +1518,15 @@ func TestLogicalExpressionConstantFolding(t *testing.T) {
 		{"DateConversionUnderflow", bson.M{"$toDate": math.Nextafter(-1<<63, math.Inf(-1))}, 2, false, 241},
 		{"DateConversionFallback", bson.M{"$convert": bson.M{"to": "date", "input": "$overflow", "onError": true}}, 1, true, 0},
 		{"DateConversionGeneric", bson.M{"$eq": bson.A{bson.M{"$convert": bson.M{"to": "date", "input": "$stamp"}}, primitive.DateTime(4294967295000)}}, 1, true, 0},
+		{"ConvertOrderInputTo", bson.M{"$convert": bson.D{{"to", constantError}, {"input", bson.M{"$toInt": "bad"}}}}, 2, false, 241},
+		{"ConvertOrderToInput", bson.M{"$convert": bson.D{{"input", constantError}, {"to", bson.M{"$toInt": "bad"}}}}, 2, false, 2},
+		{"ConvertOrderErrorNull", bson.M{"$convert": bson.D{{"onNull", constantError}, {"onError", bson.M{"$toInt": "bad"}}, {"input", 1}, {"to", "int"}}}, 2, false, 241},
+		{"ConvertOrderFormatInput", bson.M{"$convert": bson.D{{"format", constantError}, {"input", bson.M{"$toInt": "bad"}}, {"to", "int"}}}, 2, false, 241},
+		{"ConvertOrderFormatError", bson.M{"$convert": bson.D{{"onError", constantError}, {"format", bson.M{"$toInt": "bad"}}, {"input", 1}, {"to", "int"}}}, 2, false, 241},
+		{"ConvertOrderToFormat", bson.M{"$convert": bson.D{{"format", constantError}, {"to", bson.M{"$toInt": "bad"}}, {"input", 1}}}, 2, false, 241},
+		{"ConvertOrderUnknownFirst", bson.M{"$convert": bson.D{{"other", true}, {"input", bson.M{"$unknown": 1}}}}, 2, false, 9},
+		{"ConvertOrderArray", bson.M{"$convert": bson.A{bson.M{"input": 1, "to": "int"}}}, 2, false, 9},
+		{"ConvertOrderParse", bson.M{"$convert": bson.D{{"input", bson.M{"$unknown": 1}}, {"other", true}}}, 2, false, 168},
 		{"ConversionIntOverflow", bson.M{"$toInt": int64(2147483648)}, 2, false, 241},
 		{"ConversionLongParse", bson.M{"$toLong": "$text"}, 1, false, 241},
 		{"ConversionDoubleParse", bson.M{"$toDouble": "wrong"}, 2, false, 241},

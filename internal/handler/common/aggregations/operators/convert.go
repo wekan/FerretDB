@@ -15,6 +15,7 @@
 package operators
 
 import (
+	"context"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
@@ -457,7 +458,11 @@ func newToUUID(args ...any) (Operator, error) {
 
 // Process implements Operator interface.
 func (o *toOp) Process(doc *types.Document) (any, error) {
-	v, err := evaluateExpression(o.arg, doc)
+	return missingAsNull(o.processWithContext(context.Background(), doc))
+}
+
+func (o *toOp) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
+	v, err := evaluateExpressionValue(ctx, o.arg, doc, false)
 	if err != nil {
 		return nil, err
 	}
@@ -497,11 +502,15 @@ func newConvert(args ...any) (Operator, error) {
 		)
 	}
 
-	spec, ok := args[0].(*types.Document)
+	return parseConvert(args[0], nil)
+}
+
+func parseConvert(arg any, validate func(any) error) (Operator, error) {
+	spec, ok := arg.(*types.Document)
 	if !ok {
 		return nil, handlererrors.NewCommandErrorMsgWithArgument(
 			handlererrors.ErrFailedToParse,
-			fmt.Sprintf("$convert expects an object of named arguments but found: %s", handlerparams.AliasFromType(args[0])),
+			fmt.Sprintf("$convert expects an object of named arguments but found: %s", handlerparams.AliasFromType(arg)),
 			"$convert",
 		)
 	}
@@ -509,6 +518,12 @@ func newConvert(args ...any) (Operator, error) {
 	for _, key := range spec.Keys() {
 		switch key {
 		case "input", "to", "base", "format", "byteOrder", "onError", "onNull":
+			if validate != nil {
+				operand, _ := spec.Get(key)
+				if err := validate(operand); err != nil {
+					return nil, err
+				}
+			}
 		default:
 			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrFailedToParse,
 				fmt.Sprintf("$convert found an unknown argument: %s", key))
@@ -616,24 +631,28 @@ func exactConvertInt32(value any) (int32, bool) {
 
 // Process implements Operator interface.
 func (o *convert) Process(doc *types.Document) (any, error) {
-	toVal, err := evaluateExpression(o.to, doc)
+	return missingAsNull(o.processWithContext(context.Background(), doc))
+}
+
+func (o *convert) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
+	toVal, err := evaluateExpressionValue(ctx, o.to, doc, false)
 	if err != nil {
 		return nil, err
 	}
 
-	input, err := evaluateExpression(o.input, doc)
+	input, err := evaluateExpressionValue(ctx, o.input, doc, false)
 	if err != nil {
 		return nil, err
 	}
-	baseValue, err := evaluateExpression(o.base, doc)
+	baseValue, err := evaluateExpressionValue(ctx, o.base, doc, false)
 	if err != nil {
 		return nil, err
 	}
-	formatValue, err := evaluateExpression(o.format, doc)
+	formatValue, err := evaluateExpressionValue(ctx, o.format, doc, false)
 	if err != nil {
 		return nil, err
 	}
-	byteOrderValue, err := evaluateExpression(o.byteOrder, doc)
+	byteOrderValue, err := evaluateExpressionValue(ctx, o.byteOrder, doc, false)
 	if err != nil {
 		return nil, err
 	}
@@ -654,7 +673,7 @@ func (o *convert) Process(doc *types.Document) (any, error) {
 
 	if isNullValue(input) {
 		if o.onNull != nil {
-			return evaluateExpression(o.onNull, doc)
+			return EvaluateExpressionPreservingMissingContext(ctx, o.onNull, doc)
 		}
 
 		return types.Null, nil
@@ -685,7 +704,7 @@ func (o *convert) Process(doc *types.Document) (any, error) {
 	}
 	var commandErr *handlererrors.CommandError
 	if o.onError != nil && errors.As(err, &commandErr) && (commandErr.Code() == conversionFailure || commandErr.Code() == handlererrors.ErrTypeMismatch) {
-		return evaluateExpression(o.onError, doc)
+		return EvaluateExpressionPreservingMissingContext(ctx, o.onError, doc)
 	}
 	return res, err
 }

@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Preserve missing results from `$convert` fallbacks in projections and
+  `$set`. Validate named arguments in source order, reject array wrappers,
+  and optimize MongoDB 8.0 operands in a fixed order so constant errors
+  surface consistently even without matching documents.
+
 - Match MongoDB 8.0 string parsing in `$toDouble` and `$convert` for signed
   zero, NaN payloads, hexadecimal inputs, and underflow. Reject numeric
   separators and decimal subnormals and honor conversion fallbacks.

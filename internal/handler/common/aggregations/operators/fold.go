@@ -197,7 +197,21 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 			spec.Set(key, operand)
 		}
 		return must.NotFail(types.NewDocument(name, spec)), false, nil
-	case "$convert", "$sigmoid":
+	case "$convert":
+		// Parse in source order, then optimize in argument order even when
+		// an earlier operand would make a fallback unreachable at runtime.
+		if _, err := NewOperator(value); err != nil {
+			return nil, false, err
+		}
+		spec := must.NotFail(value.Get(name)).(*types.Document)
+		ordered := types.MakeDocument(spec.Len())
+		for _, key := range [...]string{"input", "to", "base", "format", "byteOrder", "onError", "onNull"} {
+			if arg, err := spec.Get(key); err == nil {
+				ordered.Set(key, arg)
+			}
+		}
+		value = must.NotFail(types.NewDocument(name, ordered))
+	case "$sigmoid":
 		// Check option names and shapes before optimizing their expressions.
 		if _, err := NewOperator(value); err != nil {
 			return nil, false, err
@@ -480,7 +494,7 @@ func validateUnfoldedExpression(expr any) error {
 			}
 			// These operators validate their operands during construction.
 			switch value.Command() {
-			case "$cond", "$literal", "$const", "$sortArray", "$zip", "$replaceOne", "$replaceAll":
+			case "$convert", "$cond", "$literal", "$const", "$sortArray", "$zip", "$replaceOne", "$replaceAll":
 				return nil
 			}
 		}
