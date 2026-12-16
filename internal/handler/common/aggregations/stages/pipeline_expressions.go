@@ -109,6 +109,9 @@ func validateStage(stage *types.Document, scope map[string]bool, explain bool) e
 			return err
 		}
 		switch name {
+		case "$group":
+			_, err = parseGroup(stage, false)
+			return err
 		case "$match":
 			_, err = parseMatchFilter(stage)
 			return err
@@ -118,7 +121,7 @@ func validateStage(stage *types.Document, scope map[string]bool, explain bool) e
 				return err
 			}
 			return projection.ValidateProjectionShape(fields)
-		case "$addFields", "$replaceRoot", "$set":
+		case "$addFields", "$replaceRoot", "$set", "$setWindowFields":
 			_, err = NewStage(stage)
 			return err
 		}

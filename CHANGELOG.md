@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Validate `$group` accumulator and `$setWindowFields` specifications in
+  aggregation explain while preserving command and enclosing variables.
+
 - Validate `$addFields`, `$match`, `$project`, `$replaceRoot`, and `$set`
   arguments in aggregation explain. Match MongoDB error codes for invalid
   `$replaceRoot` specifications.

@@ -2356,12 +2356,26 @@ func TestExplainAggregateStageNames(t *testing.T) {
 func TestExplainAggregateStageArguments(t *testing.T) {
 	t.Parallel()
 	ctx, collection := setup.Setup(t)
+	scopedLookup := bson.D{{"$lookup", bson.D{
+		{"from", collection.Name()}, {"as", "joined"}, {"let", bson.D{{"local", "$value"}}},
+		{"pipeline", bson.A{
+			bson.D{{"$group", bson.D{{"_id", bson.D{{"$add", bson.A{"$value", "$$local"}}}}}}},
+			bson.D{{"$setWindowFields", bson.D{{"output", bson.D{{"total", bson.D{{"$sum", "$$local"}}}}}}}},
+		}},
+	}}}
 	for _, tc := range []struct {
 		name  string
 		stage bson.D
 		code  int32
 	}{
+		{"GroupAndWindowLookupVariable", scopedLookup, 0},
 		{"ZeroLimit", bson.D{{"$limit", 0}}, 15958},
+		{"NonObjectGroup", bson.D{{"$group", 1}}, 15947},
+		{"MissingGroupKey", bson.D{{"$group", bson.D{}}}, 15955},
+		{"InvalidAccumulator", bson.D{{"$group", bson.D{{"_id", nil}, {"total", 1}}}}, 40234},
+		{"RankWithoutSort", bson.D{{"$setWindowFields", bson.D{{"output", bson.D{{"rank", bson.D{{"$rank", bson.D{}}}}}}}}}, 5371602},
+		{"GroupCommandVariable", bson.D{{"$group", bson.D{{"_id", bson.D{{"$add", bson.A{"$value", "$$step"}}}}}}}, 0},
+		{"WindowCommandVariable", bson.D{{"$setWindowFields", bson.D{{"output", bson.D{{"total", bson.D{{"$sum", "$$step"}}}}}}}}, 0},
 		{"EmptyProjection", bson.D{{"$project", bson.D{}}}, 51272},
 		{"MixedProjection", bson.D{{"$project", bson.D{{"include", 1}, {"exclude", 0}}}}, 31254},
 		{"NonObjectSet", bson.D{{"$set", 1}}, 40272},
@@ -2386,11 +2400,15 @@ func TestExplainAggregateStageArguments(t *testing.T) {
 				if source == 1 {
 					pipeline = append(bson.A{bson.D{{"$documents", bson.A{bson.D{{"value", 1}}}}}}, pipeline...)
 				}
-				command := bson.D{{"aggregate", source}, {"pipeline", pipeline}, {"cursor", bson.D{}}}
+				command := bson.D{{"aggregate", source}, {"pipeline", pipeline}, {"cursor", bson.D{}}, {"let", bson.D{{"step", 1}}}}
 				for _, mode := range []string{"queryPlanner", "executionStats", "allPlansExecution"} {
 					request := bson.D{{"explain", command}, {"verbosity", mode}}
 					var cmdErr mongo.CommandError
 					err := collection.Database().RunCommand(ctx, request).Err()
+					if tc.code == 0 {
+						require.NoError(t, err, "%v %s", source, mode)
+						continue
+					}
 					require.ErrorAs(t, err, &cmdErr, "%v %s", source, mode)
 					require.Equal(t, tc.code, cmdErr.Code, "%v %s", source, mode)
 				}

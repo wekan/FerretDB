@@ -56,6 +56,12 @@ type groupBy struct {
 
 // newGroup creates a new $group stage.
 func newGroup(stage *types.Document) (aggregations.Stage, error) {
+	return parseGroup(stage, true)
+}
+
+// parseGroup builds the accumulator specifications. Explain has already
+// checked the grouping expression's scope and folds its constants separately.
+func parseGroup(stage *types.Document, validateKey bool) (aggregations.Stage, error) {
 	fields, err := common.GetRequiredParam[*types.Document](stage, "$group")
 	if err != nil {
 		return nil, handlererrors.NewCommandErrorMsgWithArgument(
@@ -83,8 +89,10 @@ func newGroup(stage *types.Document) (aggregations.Stage, error) {
 		}
 
 		if field == "_id" {
-			if err = validateGroupKey(v); err != nil {
-				return nil, err
+			if validateKey {
+				if err = validateGroupKey(v); err != nil {
+					return nil, err
+				}
 			}
 
 			groupKey = v
