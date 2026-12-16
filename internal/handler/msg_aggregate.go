@@ -303,6 +303,7 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 	stagesDocuments := make([]aggregations.Stage, 0, len(aggregationStages))
 	collStatsDocuments := make([]aggregations.Stage, 0, len(aggregationStages))
 
+	var output *aggregateOutput
 	var listSpec *types.Document
 	var indexStats bool
 
@@ -440,6 +441,13 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 			}
 			if err := h.validateAggregationWriteTarget(connCtx, writeStage, must.NotFail(d.Get(writeStage)), document, collation); err != nil {
 				return nil, err
+			}
+			if writeStage == "$out" && !explainExecution {
+				output, err = h.prepareAggregateOutput(connCtx, dbName, must.NotFail(d.Get(writeStage)))
+				if err != nil {
+					return nil, err
+				}
+				continue
 			}
 		}
 
@@ -711,6 +719,21 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 			summary.Set("stages", report)
 		}
 		return documentOpMsg(summary)
+	}
+
+	if output != nil {
+		defer closer.Close()
+		if err := h.writeAggregateOutput(ctx, output, iter); err != nil {
+			return nil, handleMaxTimeMSError(err, maxTimeMS, "aggregate")
+		}
+		return documentOpMsg(must.NotFail(types.NewDocument(
+			"cursor", must.NotFail(types.NewDocument(
+				"firstBatch", types.MakeArray(0),
+				"id", int64(0),
+				"ns", dbName+"."+cName,
+			)),
+			"ok", float64(1),
+		)))
 	}
 
 	// MongoDB allows an additional 16 KiB for internally generated BSON.

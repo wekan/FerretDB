@@ -1,0 +1,145 @@
+// Copyright 2021 FerretDB Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package handler
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/bson"
+	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
+	"github.com/FerretDB/FerretDB/internal/types"
+	"github.com/FerretDB/FerretDB/internal/util/iterator"
+	"github.com/FerretDB/FerretDB/internal/util/must"
+)
+
+type aggregateOutput struct {
+	db   backends.Database
+	name string
+}
+
+// prepareAggregateOutput resolves a validated $out destination.
+func (h *Handler) prepareAggregateOutput(ctx context.Context, dbName string, spec any) (*aggregateOutput, error) {
+	var name string
+	switch spec := spec.(type) {
+	case string:
+		name = spec
+	case *types.Document:
+		if options, _ := spec.Get("timeseries"); options != nil && options != types.Null {
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrNotImplemented, "$out to a time-series collection is not implemented yet")
+		}
+		dbName = must.NotFail(spec.Get("db")).(string)
+		name = must.NotFail(spec.Get("coll")).(string)
+	}
+	db, err := h.b.Database(dbName)
+	if backends.ErrorCodeIs(err, backends.ErrorCodeDatabaseNameIsInvalid) {
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidNamespace, "Invalid $out target database")
+	}
+	if err != nil {
+		return nil, err
+	}
+	if _, err := db.Collection(name); err != nil {
+		if backends.ErrorCodeIs(err, backends.ErrorCodeCollectionNameIsInvalid) {
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidNamespace, "Invalid $out target collection")
+		}
+		return nil, err
+	}
+	list, err := db.ListCollections(ctx, &backends.ListCollectionsParams{Name: name})
+	if err != nil {
+		return nil, err
+	}
+	if len(list.Collections) != 0 {
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrNotImplemented, "$out replacement of an existing collection is not implemented yet")
+	}
+	return &aggregateOutput{db: db, name: name}, nil
+}
+
+// writeAggregateOutput stages the documents before making the destination visible.
+func (h *Handler) writeAggregateOutput(ctx context.Context, output *aggregateOutput, iter types.DocumentsIterator) error {
+	id := types.NewObjectID()
+	temp := fmt.Sprintf("tmp.agg_out.%x", id[:])
+	coll, err := output.db.Collection(temp)
+	if err != nil {
+		return err
+	}
+	if err := output.db.CreateCollection(ctx, &backends.CreateCollectionParams{Name: temp}); err != nil {
+		return err
+	}
+	published := false
+	defer func() {
+		if published {
+			return
+		}
+		iter.Close()
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if err := output.db.DropCollection(cleanup, &backends.DropCollectionParams{Name: temp}); err != nil {
+			h.L.WarnContext(cleanup, "Failed to drop aggregation output collection", "collection", temp, "error", err)
+		}
+	}()
+
+	batch := make([]*types.Document, 0, max(1, h.BatchSize))
+	for {
+		_, doc, err := iter.Next()
+		done := errors.Is(err, iterator.ErrIteratorDone)
+		if err != nil && !done {
+			return err
+		}
+		if !done {
+			doc = doc.DeepCopy()
+			if !doc.Has("_id") {
+				doc.Set("_id", types.NewObjectID())
+			}
+			if err := doc.ValidateData(); err != nil {
+				code := handlererrors.ErrBadValue
+				var validation *types.ValidationError
+				if errors.As(err, &validation) && validation.Code() == types.ErrWrongIDType {
+					code = handlererrors.ErrInvalidID
+				}
+				return handlererrors.NewCommandErrorMsg(code, err.Error())
+			}
+			if bson.DocumentSize(doc) > int64(h.MaxBsonObjectSizeBytes) {
+				return handlererrors.NewCommandErrorMsg(handlererrors.ErrBSONObjectTooLarge, "$out document exceeds maximum BSON size")
+			}
+			batch = append(batch, doc)
+		}
+		if len(batch) == cap(batch) || done && len(batch) != 0 {
+			if _, err := coll.InsertAll(ctx, &backends.InsertAllParams{Docs: batch}); err != nil {
+				if backends.ErrorCodeIs(err, backends.ErrorCodeInsertDuplicateID) {
+					return handlererrors.NewCommandErrorMsg(handlererrors.ErrDuplicateKeyInsert, "E11000 duplicate key error in $out")
+				}
+				return err
+			}
+			clear(batch)
+			batch = batch[:0]
+		}
+		if done {
+			break
+		}
+	}
+	iter.Close()
+
+	if err := output.db.RenameCollection(ctx, &backends.RenameCollectionParams{OldName: temp, NewName: output.name}); err != nil {
+		if backends.ErrorCodeIs(err, backends.ErrorCodeCollectionAlreadyExists) {
+			return handlererrors.NewCommandErrorMsg(handlererrors.ErrNamespaceExists, "$out target was created while the pipeline ran")
+		}
+		return err
+	}
+	published = true
+	return nil
+}

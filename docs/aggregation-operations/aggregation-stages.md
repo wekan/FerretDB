@@ -477,6 +477,24 @@ current document.
 
 [MongoDB `$documents` reference](https://www.mongodb.com/docs/manual/reference/operator/aggregation/documents/)
 
+## Write results to a new collection with $out
+
+Use `$out` as the final stage to write the pipeline results to a new
+regular collection.
+
+```javascript
+db.orders.aggregate([
+  { $match: { status: "shipped" } },
+  { $out: "shippedOrders" }
+])
+```
+
+Use `{ db: "reporting", coll: "shippedOrders" }` as the stage argument
+to specify a destination database. FerretDB creates the destination even
+when no documents match. It publishes the collection after all writes
+succeed and returns an empty cursor. Existing destinations and time-series
+destinations are pending.
+
 ## Explain a $merge target
 
 When planning a pipeline ending in `$merge`, `explain` compares the

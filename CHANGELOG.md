@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Run terminal `$out` pipelines into new regular collections. Publish the
+  destination only after all documents have been written successfully.
+
 - Validate terminal placement and destination options for `$out` and
   `$merge` in regular aggregation commands as well as explain.
 

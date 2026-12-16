@@ -275,10 +275,12 @@ newest push, and the platforms each test image publishes from its registry.
   Verify remaining index creation and query restrictions, including
   indexed-field traversal beyond wildcard and dotted weight-only paths, and text-score propagation through
   additional aggregation stages and subpipelines, and result ordering.
-- **Aggregation writes:** execute `$out` and `$merge` pipelines. Regular
-  aggregation and explain share terminal placement and destination option
-  validation. Implement destination authorization, write-time collection and
-  index validation, text-index language overrides, and test failure behavior.
+- **Aggregation writes:** extend `$out` from new regular collections to
+  atomic replacement of existing targets with their options and indexes,
+  plus time-series destinations. Execute `$merge` pipelines. Implement
+  destination authorization, write-time collection and index validation,
+  and text-index language overrides. Verify replacement, concurrent catalog
+  changes, and failure behavior across backends.
 - **Search fusion stages:** extend `$rankFusion` and `$scoreFusion` for
   full-text search branches. Source documents, branch results, and fused results
   spill to disk. Add disk-backed sorting and merging for ranking keys and
