@@ -15,6 +15,7 @@
 package sqlstore
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -96,11 +97,42 @@ func numericRangeKey(value any) []byte {
 	return rangeKey(numericRangePrefix, bits|(uint64(1)<<63))
 }
 
-func orderedRangeKey(value any) []byte {
-	if date, ok := value.(time.Time); ok {
-		return dateRangeKey(date.UnixMilli())
+// The first 16 bytes identify the BSON comparison group. The remaining
+// bytes hold a monotonic prefix. Truncation and zero padding can create
+// ties, so string endpoint buckets always need the full BSON comparison.
+var (
+	scalarRangeCoverageKey = sha256.Sum256([]byte("ferretdb range coverage: string symbol objectid bool timestamp"))
+	stringRangePrefix      = sha256.Sum256([]byte("ferretdb ordered string"))
+	objectIDRangePrefix    = sha256.Sum256([]byte("ferretdb ordered objectid"))
+	boolRangePrefix        = sha256.Sum256([]byte("ferretdb ordered bool"))
+	timestampRangePrefix   = sha256.Sum256([]byte("ferretdb ordered timestamp"))
+)
+
+func orderedRangeKey(value any) (key, coverage []byte) {
+	var raw [32]byte
+	switch v := value.(type) {
+	case time.Time:
+		return dateRangeKey(v.UnixMilli()), dateRangeCoverageKey[:]
+	case types.Symbol:
+		return orderedRangeKey(string(v))
+	case string:
+		copy(raw[:16], stringRangePrefix[:])
+		copy(raw[16:], v)
+	case types.ObjectID:
+		copy(raw[:16], objectIDRangePrefix[:])
+		copy(raw[16:], v[:])
+	case bool:
+		copy(raw[:16], boolRangePrefix[:])
+		if v {
+			raw[16] = 1
+		}
+	case types.Timestamp:
+		copy(raw[:16], timestampRangePrefix[:])
+		binary.BigEndian.PutUint64(raw[16:], uint64(v))
+	default:
+		return numericRangeKey(v), numericRangeCoverageKey[:]
 	}
-	return numericRangeKey(value)
+	return raw[:], scalarRangeCoverageKey[:]
 }
 
 type equalityIndex struct {
@@ -205,7 +237,7 @@ func (c *collection) putEqualityKeys(ctx context.Context, tx *sql.Tx, id int64, 
 			}
 			continue
 		}
-		for _, coverage := range [][]byte{equalityCoverageKey[:], allNumericEqualityCoverageKey[:], numericEqualityCoverageKey[:], dateEqualityCoverageKey[:], dateRangeCoverageKey[:], numericRangeCoverageKey[:]} {
+		for _, coverage := range [][]byte{equalityCoverageKey[:], allNumericEqualityCoverageKey[:], numericEqualityCoverageKey[:], dateEqualityCoverageKey[:], dateRangeCoverageKey[:], numericRangeCoverageKey[:], scalarRangeCoverageKey[:]} {
 			if _, err := tx.ExecContext(ctx, query, id, index.key, coverage, document); err != nil {
 				return err
 			}
@@ -220,16 +252,13 @@ func (c *collection) putEqualityKeys(ctx context.Context, tx *sql.Tx, id int64, 
 			if err != nil {
 				return err
 			}
-			if key == nil || seen[string(key)] {
-				continue
-			}
-			seen[string(key)] = true
-			if _, err := tx.ExecContext(ctx, query, id, index.key, key, document); err != nil {
-				return err
-			}
-			if ordered := orderedRangeKey(value); ordered != nil && !seen[string(ordered)] {
-				seen[string(ordered)] = true
-				if _, err := tx.ExecContext(ctx, query, id, index.key, ordered, document); err != nil {
+			ordered, _ := orderedRangeKey(value)
+			for _, candidate := range [][]byte{key, ordered} {
+				if candidate == nil || seen[string(candidate)] {
+					continue
+				}
+				seen[string(candidate)] = true
+				if _, err := tx.ExecContext(ctx, query, id, index.key, candidate, document); err != nil {
 					return err
 				}
 			}
@@ -485,18 +514,15 @@ func (c *collection) rangeCandidates(query string, args []any, filter *types.Doc
 				return query, args
 			}
 			value, _ := operators.Get(name)
-			key := orderedRangeKey(value)
+			key, coverage := orderedRangeKey(value)
 			if key == nil {
 				continue
 			}
-			lower, upper := numericRangeKey(math.Inf(-1)), numericRangeKey(math.Inf(1))
-			coverage := numericRangeCoverageKey[:]
+			lower, upper := make([]byte, 32), bytes.Repeat([]byte{0xff}, 32)
+			copy(lower[:16], key)
+			copy(upper[:16], key)
 			lowOp, highOp := ">=", "<="
 			_, date := value.(time.Time)
-			if date {
-				lower, upper = dateRangeKey(math.MinInt64), dateRangeKey(math.MaxInt64)
-				coverage = dateRangeCoverageKey[:]
-			}
 			switch name {
 			case "$gt", "$gte":
 				lower = key
@@ -580,15 +606,10 @@ func (c *collection) hintedOrdinaryRange(query string, args []any, index backend
 	if _, hashed := hashedEqualityIndex(nil, index); hashed {
 		return query, args, false
 	}
-	lower, upper := orderedRangeKey(low), orderedRangeKey(high)
-	_, lowDate := low.(time.Time)
-	_, highDate := high.(time.Time)
-	if lower == nil || upper == nil || lowDate != highDate {
+	lower, coverage := orderedRangeKey(low)
+	upper, _ := orderedRangeKey(high)
+	if lower == nil || upper == nil || !bytes.Equal(lower[:16], upper[:16]) {
 		return query, args, false
-	}
-	coverage := numericRangeCoverageKey[:]
-	if lowDate {
-		coverage = dateRangeCoverageKey[:]
 	}
 	key := sha256.Sum256([]byte(index.Name))
 	p, n := c.dialect.bind, len(args)

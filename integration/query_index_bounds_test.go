@@ -104,11 +104,15 @@ func TestFindIndexBoundsSymbolOrder(t *testing.T) {
 	t.Parallel()
 	requireIndexBoundsBackend(t)
 	ctx, coll := setup.Setup(t)
+	const prefix = "zzzzzzzzzzzzzzzé" // The stored prefix ends inside a UTF-8 character.
 	_, err := coll.InsertMany(ctx, []any{
 		bson.M{"_id": 1, "k": "z"},
 		bson.M{"_id": 2, "k": primitive.Symbol("d")},
 		bson.M{"_id": 3, "k": bson.A{"a", primitive.Symbol("c")}},
 		bson.M{"_id": 4, "k": "b"},
+		bson.M{"_id": 5, "k": prefix + "a"},
+		bson.M{"_id": 6, "k": primitive.Symbol(prefix + "b")},
+		bson.M{"_id": 7, "k": prefix + "c"},
 	})
 	require.NoError(t, err)
 	name, err := coll.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"k", 1}}, Options: options.Index().SetName("by_key")})
@@ -120,6 +124,7 @@ func TestFindIndexBoundsSymbolOrder(t *testing.T) {
 	}{
 		{"unbounded", nil, nil, []int{3, 4}},
 		{"bounded", primitive.Symbol("b"), "z", []int{4, 3}},
+		{"long prefix", prefix + "b", prefix + "c", []int{6}},
 		{"exclusive", "c", primitive.Symbol("d"), []int{3}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -405,11 +410,11 @@ func TestFindIndexBoundsPhysicalRange(t *testing.T) {
 				}
 				require.NoError(t, coll.Database().RunCommand(ctx, bson.D{{"explain", command}, {"verbosity", "executionStats"}}).Decode(&explain))
 				_, dateEnd := tc.end.(time.Time)
-				if tc.field == "d" || tc.field == "e" || (tc.field == "num" && !dateEnd) {
+				if tc.field != "num" || !dateEnd {
 					require.Equal(t, "IXSCAN", explain.Planner["stage"])
 					require.Equal(t, name, explain.Planner["indexName"])
 					require.Equal(t, []string{name}, explain.Stats.Indexes)
-				} else if tc.field == "num" {
+				} else {
 					require.Equal(t, "COLLSCAN", explain.Planner["stage"])
 					require.Empty(t, explain.Stats.Indexes)
 				}

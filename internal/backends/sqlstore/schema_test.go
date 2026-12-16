@@ -185,6 +185,22 @@ func testSchema(t *testing.T, dialect Dialect, environment string) {
 			require.Equal(t, "legacy", must.NotFail(docs[0].Get("_id")))
 			require.Equal(t, "modern", must.NotFail(docs[1].Get("_id")))
 		}
+		// A covered out-of-range key can be excluded. Older rows without
+		// ordered keys must still reach the exact BSON comparison.
+		min := must.NotFail(types.NewDocument("tenant", types.Symbol("shared")))
+		max := must.NotFail(types.NewDocument("tenant", "t"))
+		index, bounds, err := coll.readIndex(ctx, "tenant_1", nil, min, max, true)
+		require.NoError(t, err)
+		q, args, ok := coll.hintedOrdinaryRange("SELECT COUNT(*) FROM ferret_documents d WHERE d.collection_id = "+p(1), []any{id}, index, bounds)
+		require.True(t, ok)
+		var candidates int
+		require.NoError(t, db.QueryRowContext(ctx, q, args...).Scan(&candidates))
+		require.Equal(t, 2, candidates)
+		response, err := coll.Query(ctx, &backends.QueryParams{Filter: must.NotFail(types.NewDocument("tenant", must.NotFail(types.NewDocument("$gte", "shared", "$lt", "t"))))})
+		require.NoError(t, err)
+		docs, err := iterator.ConsumeValues(response.Iter)
+		require.NoError(t, err)
+		require.Len(t, docs, 2)
 		require.NoError(t, updateCatalog(ctx, db, dialect, func(tx catalog) error {
 			return tx.dropCollection(ctx, database, name)
 		}))

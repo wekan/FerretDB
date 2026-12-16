@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Use ordered keys for string, Symbol, ObjectID, Boolean and BSON timestamp
+  ranges in shared SQL filters and hinted reads. Check full strings after
+  matching 16-byte prefixes and retain candidates from older catalogs.
+
 - Narrow hinted shared SQL reads using ordered numeric and date keys
   when both leading bounds have the same BSON comparison type. Preserve
   older rows without ordered keys and check exact bounds after SQL

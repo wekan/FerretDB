@@ -833,11 +833,18 @@ Without an explicit sort, a document with `k: ["a", "c"]` sorts at
 `"c"`, its first in-range key. FerretDB applies BSON bounds and ordering
 after SQL candidate selection.
 
-When both leading bounds are numeric or both are dates, shared SQL storage
-can narrow candidates using the named index's ordered keys. Numeric keys
-use binary64 buckets. Two distinct integers may share a bucket, so the SQL
-query includes both endpoints and FerretDB checks the original BSON values.
-Rows written before ordered keys were available remain eligible.
+Shared SQL storage can narrow candidates when both leading bounds
+belong to the same comparison group. Supported groups are numbers, dates,
+strings (including Symbols), ObjectIDs, Booleans and BSON timestamps.
+The same ordered keys help filter `$gt`, `$gte`, `$lt` and `$lte` queries.
+For array fields, different elements can satisfy separate filter conditions.
+A hinted index interval requires a single key in the interval.
+
+Strings use the first 16 bytes, padded with zeros for shorter values.
+Numeric keys use binary64 buckets. Distinct values can share a bucket,
+so SQL includes both endpoint buckets and FerretDB checks the original
+BSON values. Rows written before the corresponding ordered keys were
+available remain eligible for that check.
 
 `explain` reports `IXSCAN` and the index name for this range lookup.
 One-sided bounds, mixed numeric and date bounds, and paths with numeric
