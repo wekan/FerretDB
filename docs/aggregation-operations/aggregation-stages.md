@@ -358,10 +358,22 @@ db.places.find({
 }).limit(10)
 ```
 
+You can also pass the GeoJSON Point directly. In this form, put the distance
+bounds alongside `$near`.
+
+```javascript
+db.places.find({
+  location: {
+    $near: { type: "Point", coordinates: [24.9384, 60.1699] },
+    $minDistance: 500,
+    $maxDistance: 5000
+  }
+})
+```
+
 FerretDB checks index eligibility and computes distances in the query handler.
 An explicit sort reorders the matching documents. Use
 `explain("executionStats")` for the result count and scan statistics.
-
 
 ## Lookup
 
