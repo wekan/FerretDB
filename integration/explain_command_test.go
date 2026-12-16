@@ -2151,3 +2151,41 @@ func TestExplainFusionExecutionStats(t *testing.T) {
 		})
 	}
 }
+
+func TestExplainAggregateCommandBindings(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	for _, tc := range []struct {
+		name     string
+		bindings any
+		code     int32
+	}{
+		{"Constant", bson.D{{"limit", 1}}, 0},
+		{"WrongType", "invalid", 14},
+		{"FieldReference", bson.D{{"value", "$field"}}, 4890500},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, source := range []any{collection.Name(), 1} {
+				pipeline := bson.A{}
+				if source == 1 {
+					pipeline = append(pipeline, bson.D{{"$documents", bson.A{bson.D{{"value", 1}}}}})
+				}
+				command := bson.D{{"aggregate", source}, {"pipeline", pipeline}, {"cursor", bson.D{}}, {"let", tc.bindings}}
+				for _, mode := range []string{"aggregate", "queryPlanner", "executionStats", "allPlansExecution"} {
+					request := command
+					if mode != "aggregate" {
+						request = bson.D{{"explain", command}, {"verbosity", mode}}
+					}
+					err := collection.Database().RunCommand(ctx, request).Err()
+					if tc.code == 0 {
+						require.NoError(t, err, "%v %s", source, mode)
+						continue
+					}
+					var cmdErr mongo.CommandError
+					require.ErrorAs(t, err, &cmdErr, "%v %s", source, mode)
+					require.Equal(t, tc.code, cmdErr.Code, "%v %s", source, mode)
+				}
+			}
+		})
+	}
+}

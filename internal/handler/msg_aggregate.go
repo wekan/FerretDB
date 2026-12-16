@@ -204,14 +204,7 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 			return nil, err
 		}
 	}
-	var bindings *types.Document
-	if document.Has("let") {
-		bindings, err = common.GetRequiredParam[*types.Document](document, "let")
-		if err != nil {
-			return nil, err
-		}
-	}
-	vars, err := operators.ConstantBindings(bindings)
+	vars, err := aggregateCommandBindings(document)
 	if err != nil {
 		return nil, err
 	}
@@ -1058,4 +1051,13 @@ func processStagesStats(ctx context.Context, closer *iterator.MultiCloser, p *st
 	closer.Add(iter)
 
 	return processMeasuredAggregatePipeline(ctx, iter, closer, p.stages, p.stats)
+}
+
+// aggregateCommandBindings validates and evaluates the aggregate command's let constants.
+func aggregateCommandBindings(command *types.Document) (*types.Document, error) {
+	bindings, err := common.GetOptionalParam(command, "let", (*types.Document)(nil))
+	if err != nil {
+		return nil, err
+	}
+	return operators.ConstantBindings(bindings)
 }

@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Validate aggregate command `let` bindings in planner-only explain and reuse
+  them for inline source plans.
+
 - Persist logical sessions for `$listSessions` on the HANA DocStore backend.
 
 - Add a persistent `$listSessions` catalog to the shared SQL backend.

@@ -92,6 +92,8 @@ newest push, and the platforms each test image publishes from its registry.
   Unfiltered prefetches report foreign document and collection scan counts
   once per lookup. Verify expanded inline source plans against later MongoDB
   versions and aggregation optimizations.
+  Verify explain-time validation of aggregation stage variable references,
+  including nested lexical scopes.
   Verify planner output and add storage-level scan counters for dry-run
   writes across backends. Verify collation defaults against later MongoDB
   releases.

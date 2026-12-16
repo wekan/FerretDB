@@ -98,6 +98,15 @@ func (h *Handler) explainCommand(connCtx context.Context, command string, params
 		}
 	}
 
+	var aggregateVars *types.Document
+	if params.Aggregate {
+		bindings, err := aggregateCommandBindings(cmd)
+		if err != nil {
+			return nil, err
+		}
+		aggregateVars = bindings
+	}
+
 	db, err := h.b.Database(params.DB)
 	if err != nil {
 		if backends.ErrorCodeIs(err, backends.ErrorCodeDatabaseNameIsInvalid) {
@@ -109,7 +118,7 @@ func (h *Handler) explainCommand(connCtx context.Context, command string, params
 	}
 
 	if params.Collectionless {
-		return h.explainCollectionlessAggregate(connCtx, params, serverInfo)
+		return h.explainCollectionlessAggregate(connCtx, params, serverInfo, aggregateVars)
 	}
 
 	coll, err := db.Collection(params.Collection)
@@ -374,7 +383,7 @@ func (h *Handler) explainCommand(connCtx context.Context, command string, params
 		reads.addTo(stats)
 		reply.Set("executionStats", stats)
 	} else if params.Aggregate {
-		if err := h.explainAggregatePipeline(connCtx, reply, params); err != nil {
+		if err := h.explainAggregatePipeline(connCtx, reply, params, aggregateVars); err != nil {
 			return nil, err
 		}
 	}
@@ -383,7 +392,7 @@ func (h *Handler) explainCommand(connCtx context.Context, command string, params
 }
 
 // explainCollectionlessAggregate reports pipeline stages without consulting a collection planner.
-func (h *Handler) explainCollectionlessAggregate(ctx context.Context, params *common.ExplainParams, serverInfo *types.Document) (*wire.OpMsg, error) {
+func (h *Handler) explainCollectionlessAggregate(ctx context.Context, params *common.ExplainParams, serverInfo, vars *types.Document) (*wire.OpMsg, error) {
 	first := ""
 	if len(params.StagesDocs) != 0 {
 		first = params.StagesDocs[0].(*types.Document).Command()
@@ -406,23 +415,17 @@ func (h *Handler) explainCollectionlessAggregate(ctx context.Context, params *co
 		"serverInfo", serverInfo,
 		"ok", float64(1),
 	))
-	if err := h.explainAggregatePipeline(ctx, reply, params); err != nil {
+	if err := h.explainAggregatePipeline(ctx, reply, params, vars); err != nil {
 		return nil, err
 	}
 	if first == "$documents" && params.Verbosity == "queryPlanner" {
 		source := params.StagesDocs[0].(*types.Document).DeepCopy()
-		value, _ := params.Command.Get("let")
-		bindings, _ := value.(*types.Document)
 		if referencesNow(source) {
 			pipeline := []any{source}
 			if err := stages.BindPipelineNow(pipeline, time.Now().UTC().Truncate(time.Millisecond)); err != nil {
 				return nil, err
 			}
 			source = pipeline[0].(*types.Document)
-		}
-		vars, err := operators.ConstantBindings(bindings)
-		if err != nil {
-			return nil, err
 		}
 		expr := documentsExplainExpression(must.NotFail(source.Get("$documents")), vars)
 		report := must.NotFail(reply.Get("stages")).(*types.Array)
@@ -578,22 +581,19 @@ func (h *Handler) aggregateExecutionStats(ctx context.Context, command *types.Do
 }
 
 // setUnmeasuredUnionPlans adds expanded union source plans to an explain reply.
-func setUnmeasuredUnionPlans(reply *types.Document, params *common.ExplainParams) {
+func setUnmeasuredUnionPlans(reply *types.Document, params *common.ExplainParams, vars *types.Document) {
 	raw, _ := reply.Get("stages")
 	pipeline, ok := raw.(*types.Array)
 	if !ok {
 		pipeline = must.NotFail(types.NewArray(params.StagesDocs...))
 	}
-	value, _ := params.Command.Get("let")
-	bindings, _ := value.(*types.Document)
-	vars, _ := operators.ConstantBindings(bindings)
 	if expanded, changed := expandUnionPlans(pipeline, vars); changed {
 		reply.Set("stages", expanded)
 	}
 }
 
 // explainAggregatePipeline executes only the finite, read-only part of a pipeline.
-func (h *Handler) explainAggregatePipeline(ctx context.Context, reply *types.Document, params *common.ExplainParams) error {
+func (h *Handler) explainAggregatePipeline(ctx context.Context, reply *types.Document, params *common.ExplainParams, vars *types.Document) error {
 	collation, err := parseCommandCollation(params.Command)
 	if err != nil {
 		return err
@@ -629,7 +629,7 @@ func (h *Handler) explainAggregatePipeline(ctx context.Context, reply *types.Doc
 		reply.Set("stages", must.NotFail(types.NewArray(params.StagesDocs...)))
 	}
 	if stream || params.Verbosity == "queryPlanner" {
-		setUnmeasuredUnionPlans(reply, params)
+		setUnmeasuredUnionPlans(reply, params, vars)
 		return nil
 	}
 
@@ -662,7 +662,7 @@ func (h *Handler) explainAggregatePipeline(ctx context.Context, reply *types.Doc
 		stats.Set("nReturned", int64(0))
 	}
 	setAggregateExecutionStats(reply, stats)
-	setUnmeasuredUnionPlans(reply, params)
+	setUnmeasuredUnionPlans(reply, params, vars)
 	return nil
 }
 
