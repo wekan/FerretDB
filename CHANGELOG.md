@@ -2,7 +2,7 @@
 
 <!-- markdownlint-disable MD024 MD034 -->
 
-## Upcoming FerretDB release
+## [v1.134.0](https://github.com/wekan/FerretDB/releases/tag/v1.134.0) (2026-12-16)
 
 - Seed upserts from `$in` lists whose repeated literals all compare equal,
   including equivalent BSON numeric values and identical DBRef documents.

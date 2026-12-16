@@ -741,3 +741,46 @@ func TestUpdatePositionalDBRefEquality(t *testing.T) {
 		{{"$ref", "users"}, {"$id", int32(42)}, {"active", true}},
 	}, row.Owners)
 }
+
+func TestUpdateUpsertOrEquality(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	ref := bson.D{{"$ref", "users"}, {"$id", 42}}
+	first := bson.D{{"owner", ref}}
+	explicit := bson.D{{"owner", bson.D{{"$eq", ref}}}}
+	other := bson.D{{"owner", bson.D{{"$ref", "users"}, {"$id", 7}}}}
+	for _, tc := range []struct {
+		name    string
+		clauses bson.A
+		seed    bool
+	}{
+		{"Repeated", bson.A{first, first}, true},
+		{"Explicit", bson.A{first, explicit}, true},
+		{"SingleBranch", bson.A{bson.D{{"owner", ref}, {"kind", "single"}}}, true},
+		{"Nested", bson.A{first, bson.D{{"$or", bson.A{explicit, first}}}}, true},
+		{"Distinct", bson.A{first, other}, false},
+		{"DifferentPath", bson.A{first, bson.D{{"reviewer", ref}}}, false},
+		{"DistinctConjunctions", bson.A{
+			bson.D{{"owner", ref}, {"kind", "a"}},
+			bson.D{{"owner", ref}, {"kind", "b"}},
+		}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			filter := bson.D{{"_id", tc.name}, {"$or", tc.clauses}}
+			update := bson.D{{"$set", bson.D{{"active", true}}}}
+			result, err := collection.UpdateOne(ctx, filter, update, options.Update().SetUpsert(true))
+			require.NoError(t, err)
+			require.EqualValues(t, 1, result.UpsertedCount)
+			var row bson.M
+			require.NoError(t, collection.FindOne(ctx, bson.D{{"_id", tc.name}}).Decode(&row))
+			if tc.seed {
+				require.Equal(t, bson.M{"$ref": "users", "$id": int32(42)}, row["owner"])
+			} else {
+				require.NotContains(t, row, "owner")
+			}
+			if tc.name == "SingleBranch" {
+				require.Equal(t, "single", row["kind"])
+			}
+		})
+	}
+}
