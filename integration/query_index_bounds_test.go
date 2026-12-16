@@ -171,3 +171,52 @@ func TestFindIndexBoundsOrder(t *testing.T) {
 		})
 	}
 }
+
+func TestFindIndexBoundsNumericPaths(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+		t.Skip("explicit B-tree bounds require SQLite or MongoDB")
+	}
+	ctx, coll := setup.Setup(t)
+	_, err := coll.InsertMany(ctx, []any{
+		bson.M{"_id": 1, "items": bson.A{bson.M{"score": 4, "9": 6}, bson.M{"score": 9}}},
+		bson.M{"_id": 2, "items": bson.A{bson.M{"score": 9}, bson.M{"score": 4, "9": 5}}},
+		bson.M{"_id": 3, "items": bson.M{"0": bson.M{"score": 5}, "9": 3}},
+		bson.M{"_id": 4, "items": bson.A{}},
+		bson.M{"_id": 5, "nested": bson.A{bson.A{1, 2}}},
+		bson.M{"_id": 6, "nested": bson.A{1, 2}},
+	})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name           string
+		hint, min, max bson.D
+		want           []int
+	}{
+		{"array position and numeric object field",
+			bson.D{{Key: "items.0.score", Value: 1}}, bson.D{{Key: "items.0.score", Value: 4}}, bson.D{{Key: "items.0.score", Value: 6}}, []int{1, 3}},
+		{"missing position falls back to child fields",
+			bson.D{{Key: "items.9", Value: 1}}, bson.D{{Key: "items.9", Value: 3}}, bson.D{{Key: "items.9", Value: 7}}, []int{3, 2, 1}},
+		{"positional component with multikey sibling",
+			bson.D{{Key: "items.0.score", Value: 1}, {Key: "items.score", Value: -1}},
+			bson.D{{Key: "items.0.score", Value: 4}, {Key: "items.score", Value: 10}},
+			bson.D{{Key: "items.0.score", Value: 4}, {Key: "items.score", Value: 5}}, []int{1}},
+		{"selected nested array is a whole key",
+			bson.D{{Key: "nested.0", Value: 1}}, bson.D{{Key: "nested.0", Value: bson.A{1, 2}}}, bson.D{{Key: "nested.0", Value: bson.A{1, 3}}}, []int{5}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := coll.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: tc.hint})
+			require.NoError(t, err)
+			cursor, err := coll.Find(ctx, bson.D{}, options.Find().SetHint(tc.hint).SetMin(tc.min).SetMax(tc.max).SetBatchSize(1))
+			require.NoError(t, err)
+			var rows []struct {
+				ID int `bson:"_id"`
+			}
+			require.NoError(t, cursor.All(ctx, &rows))
+			var ids []int
+			for _, row := range rows {
+				ids = append(ids, row.ID)
+			}
+			require.Equal(t, tc.want, ids)
+		})
+	}
+}

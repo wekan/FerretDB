@@ -119,12 +119,13 @@ func (b *indexBounds) matchingKey(paths []indexPathValue, firstInOrder bool) ([]
 				if array != nil && array != a {
 					return nil, backends.ErrIndexHintUnsupported
 				}
-				if len(p.remaining) != 0 {
-					if _, err := strconv.Atoi(p.remaining[0]); err == nil {
-						return nil, backends.ErrIndexHintUnsupported
-					}
-				}
 				array = a
+				if selected, ok, err := selectIndexPosition(a, p.remaining); err != nil {
+					return nil, err
+				} else if ok {
+					p = selected
+					break
+				}
 				members = append(members, i)
 				break
 			}
@@ -144,6 +145,9 @@ func (b *indexBounds) matchingKey(paths []indexPathValue, firstInOrder bool) ([]
 			p = indexPathValue{value: v, remaining: p.remaining[1:]}
 		}
 		paths[i] = p
+	}
+	if array != nil && len(members) == 0 {
+		return b.matchingKey(paths, firstInOrder)
 	}
 	if array == nil {
 		key := make([]any, len(paths))
@@ -186,6 +190,31 @@ func (b *indexBounds) matchingKey(paths []indexPathValue, firstInOrder bool) ([]
 		}
 	}
 	return first, nil
+}
+
+// selectIndexPosition treats a component as a position only if it names
+// an existing BSON array slot. Otherwise a child document can supply that
+// literal field name, just as for a nonnumeric component.
+func selectIndexPosition(array *types.Array, path []string) (indexPathValue, bool, error) {
+	if len(path) == 0 {
+		return indexPathValue{}, false, nil
+	}
+	field := path[0]
+	position, err := strconv.Atoi(field)
+	if err != nil || position < 0 || position >= array.Len() || strconv.Itoa(position) != field {
+		return indexPathValue{}, false, nil
+	}
+	for i := 0; i < array.Len(); i++ {
+		if doc, ok := must.NotFail(array.Get(i)).(*types.Document); ok && doc.Has(field) {
+			return indexPathValue{}, false, backends.ErrIndexBoundsAmbiguousPath
+		}
+	}
+	selected := must.NotFail(array.Get(position))
+	remaining := path[1:]
+	if nested, ok := selected.(*types.Array); ok && len(remaining) == 0 && nested.Len() == 0 {
+		selected = emptyArrayIndexKey{}
+	}
+	return indexPathValue{value: selected, remaining: remaining, expanded: len(remaining) == 0}, true, nil
 }
 
 type boundedIndexIterator struct {

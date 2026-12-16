@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Support numeric array positions and numeric document fields in bounded
+  SQLite B-tree scans, including compound keys with a multikey sibling.
+
 - Spill large bounded SQLite find sorts to private temporary storage and
   clean up the sort files when the cursor finishes or closes.
 
