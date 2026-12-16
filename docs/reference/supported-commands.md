@@ -596,7 +596,7 @@ before any document matches.
 | `$unsetField`             | ✅     | Removes an exact key specified by a constant field name. Input expressions are evaluated only for documents that reach the operator. |
 | `$week`                   | ✅     | Supported |
 | `$year`                   | ✅     | Supported |
-| `$zip`                    | ✅     | Validates options before reading documents. Supports expression defaults for padding shorter arrays. Option validation precedes operand optimization. Input expressions are optimized before default expressions regardless of option order. Array input types are checked per document. |
+| `$zip`                    | ✅     | Validates options and nested operand syntax in query order before optimization. Supports expression defaults for padding shorter arrays. Input expressions are optimized before default expressions regardless of option order. Array input types are checked per document. |
 
 ## Administration commands
 

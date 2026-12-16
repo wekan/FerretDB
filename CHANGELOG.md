@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Parse aggregation `$zip` input and default expressions in query option
+  order before checking required inputs and padding rules.
+
 - Validate aggregation `$sortArray` input syntax and sort patterns in query
   order before optimizing the input expression.
 

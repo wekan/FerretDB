@@ -823,7 +823,11 @@ type zip struct {
 
 // newZip parses the option document and validates its shape before reading any rows.
 func newZip(args ...any) (Operator, error) {
-	spec, ok := args[0].(*types.Document)
+	return parseZip(args[0], nil)
+}
+
+func parseZip(arg any, validateOperand func(any) error) (Operator, error) {
+	spec, ok := arg.(*types.Document)
 	if !ok {
 		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrZipSpecType, "$zip only supports an object as an argument")
 	}
@@ -837,10 +841,20 @@ func newZip(args ...any) (Operator, error) {
 			if !ok {
 				return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrZipInputsType, "inputs must be an array of expressions")
 			}
+			if validateOperand != nil {
+				if err := validateOperand(z.inputs); err != nil {
+					return nil, err
+				}
+			}
 		case "defaults":
 			z.defaults, ok = value.(*types.Array)
 			if !ok {
 				return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrZipDefaultsType, "defaults must be an array of expressions")
+			}
+			if validateOperand != nil {
+				if err := validateOperand(z.defaults); err != nil {
+					return nil, err
+				}
 			}
 		case "useLongestLength":
 			z.useLongest, ok = value.(bool)

@@ -388,10 +388,9 @@ func validateUnfoldedExpression(expr any) error {
 				}
 				return processExprOperatorErrors(err, value.Command())
 			}
-			// $sortArray validates its input during construction and its sort
-			// pattern contains literal field names.
+			// $sortArray and $zip validate their operands during construction.
 			switch value.Command() {
-			case "$literal", "$const", "$sortArray":
+			case "$literal", "$const", "$sortArray", "$zip":
 				return nil
 			}
 		}
