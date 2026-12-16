@@ -566,22 +566,6 @@ func (g *geoNear) nearest(value any, best *geoNearResult) error {
 
 	if doc, ok := value.(*types.Document); ok {
 		kind, _ := doc.Get("type")
-		if kind == "MultiPoint" {
-			coords, err := common.GetRequiredParam[*types.Array](doc, "coordinates")
-			if err != nil {
-				return err
-			}
-			for i := 0; i < coords.Len(); i++ {
-				pair, _ := coords.Get(i)
-				point := types.MakeDocument(2)
-				point.Set("type", "Point")
-				point.Set("coordinates", pair)
-				if err := g.nearest(point, best); err != nil {
-					return err
-				}
-			}
-			return nil
-		}
 		if _, isGeoJSON := kind.(string); isGeoJSON && kind != "Point" {
 			angle, err := geoGeometryDistance(g.near, doc)
 			if err != nil {

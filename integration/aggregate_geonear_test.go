@@ -1314,3 +1314,30 @@ func TestAggregateGeoNearGeoJSONExtraOrdinates(t *testing.T) {
 	require.NoError(t, err)
 	require.EqualValues(t, 3, count)
 }
+
+func TestAggregateGeoNearIncludeLocsMultiPoint(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	origin := bson.M{"type": "Point", "coordinates": bson.A{float64(0), float64(0)}}
+	nearest := bson.M{"type": "Point", "coordinates": bson.A{float64(1), float64(0), "tag"}}
+	farther := bson.M{"type": "Point", "coordinates": bson.A{float64(3), float64(0)}}
+	multi := bson.M{"type": "MultiPoint", "coordinates": bson.A{bson.A{float64(3), float64(0)}, bson.A{float64(1), float64(0), "tag"}}}
+	_, err := collection.InsertMany(ctx, []any{
+		bson.M{"_id": "multi", "locations": bson.A{bson.M{"point": multi}}},
+		bson.M{"_id": "array", "locations": bson.A{bson.M{"point": farther}, bson.M{"point": nearest}}},
+	})
+	require.NoError(t, err)
+	_, err = collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"locations.point", "2dsphere"}}})
+	require.NoError(t, err)
+	spec := bson.D{{"near", origin}, {"distanceField", "distance"}, {"includeLocs", "point"}}
+	cursor, err := collection.Aggregate(ctx, bson.A{bson.D{{"$geoNear", spec}}})
+	require.NoError(t, err)
+	var rows []bson.M
+	require.NoError(t, cursor.All(ctx, &rows))
+	require.Len(t, rows, 2)
+	want := map[string]bson.M{"multi": multi, "array": nearest}
+	for _, row := range rows {
+		require.InDelta(t, 6_378_100*math.Pi/180, row["distance"], 1e-6)
+		require.Equal(t, want[row["_id"].(string)], row["point"])
+	}
+}

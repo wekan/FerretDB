@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Return the full matching `MultiPoint` geometry from `$geoNear.includeLocs`,
+  while calculating distance to its nearest member.
+
 - Ignore trailing GeoJSON point ordinates in `$geoNear` distance calculations,
   while preserving the original coordinates in `includeLocs`.
 
