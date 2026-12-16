@@ -63,14 +63,6 @@ func lookupPipelineError(message string) error {
 }
 
 func newPipelineLookup(spec *types.Document, from string, compile func(string, *types.Array) (foreignPipeline, error)) (*Lookup, error) {
-	for _, key := range spec.Keys() {
-		switch key {
-		case "from", "as", "let", "pipeline", "localField", "foreignField":
-		default:
-			return nil, lookupPipelineError("Unsupported $lookup option for a pipeline: " + key)
-		}
-	}
-
 	raw, err := common.GetOptionalParam(spec, "pipeline", (*types.Array)(nil))
 	if err != nil {
 		return nil, err
@@ -98,16 +90,9 @@ func newPipelineLookup(spec *types.Document, from string, compile func(string, *
 	}
 	lookup := &Lookup{foreignPipeline: foreign, outputPath: path, bindings: bindings}
 	if spec.Has("localField") || spec.Has("foreignField") {
-		lookup.localField, err = getRequiredStringField(spec, "localField")
+		lookup.localField, lookup.foreignField, err = lookupEqualityFields(spec)
 		if err != nil {
 			return nil, err
-		}
-		lookup.foreignField, err = getRequiredStringField(spec, "foreignField")
-		if err != nil {
-			return nil, err
-		}
-		if lookup.localField == "" || lookup.foreignField == "" {
-			return nil, lookupPipelineError("$lookup equality fields must be nonempty")
 		}
 		lookup.equality = true
 	}

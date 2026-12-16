@@ -65,6 +65,18 @@ func parseLookup(stage *types.Document, compile func(string, *types.Array) (fore
 		)
 	}
 
+	for _, key := range specDoc.Keys() {
+		switch key {
+		case "from", "as", "let", "pipeline", "localField", "foreignField":
+		default:
+			return nil, handlererrors.NewCommandErrorMsgWithArgument(
+				handlererrors.ErrFailedToParse,
+				"unknown argument to $lookup: "+key,
+				"$lookup (stage)",
+			)
+		}
+	}
+
 	if specDoc.Has("pipeline") || specDoc.Has("let") {
 		var from string
 		if specDoc.Has("from") {
@@ -88,12 +100,7 @@ func parseLookup(stage *types.Document, compile func(string, *types.Array) (fore
 		return nil, invalidLookupCollection()
 	}
 
-	localField, err := getRequiredStringField(specDoc, "localField")
-	if err != nil {
-		return nil, err
-	}
-
-	foreignField, err := getRequiredStringField(specDoc, "foreignField")
+	localField, foreignField, err := lookupEqualityFields(specDoc)
 	if err != nil {
 		return nil, err
 	}
@@ -116,14 +123,35 @@ func invalidLookupCollection() error {
 		"$lookup from must name a collection", "$lookup (stage)")
 }
 
+// lookupEqualityFields parses the field pair shared by equality and pipeline joins.
+func lookupEqualityFields(spec *types.Document) (string, string, error) {
+	local, err := getRequiredStringField(spec, "localField")
+	if err != nil {
+		return "", "", err
+	}
+	foreign, err := getRequiredStringField(spec, "foreignField")
+	if err != nil {
+		return "", "", err
+	}
+	if local == "" || foreign == "" {
+		return "", "", handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrFailedToParse,
+			"$lookup equality fields must be nonempty", "$lookup (stage)")
+	}
+	return local, foreign, nil
+}
+
 // lookupOutputPath parses the destination shared by both forms of lookup.
 func lookupOutputPath(spec *types.Document) (types.Path, error) {
 	as, err := getRequiredStringField(spec, "as")
 	if err != nil {
 		return types.Path{}, err
 	}
+	if as == "" {
+		return types.Path{}, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrFailedToParse,
+			"$lookup requires a nonempty as field", "$lookup (stage)")
+	}
 	path, err := types.NewPathFromString(as)
-	if err != nil || as == "" {
+	if err != nil {
 		return types.Path{}, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue,
 			"$lookup requires a valid as field path", "$lookup (stage)")
 	}
