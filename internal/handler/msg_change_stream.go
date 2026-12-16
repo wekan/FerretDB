@@ -296,7 +296,7 @@ func changeMetadataExpr(value any, prefix []aggregations.Stage, partial bool) *t
 		} else if moved := changeMetadataBooleanExpr(child, prefix, false); moved != nil {
 			out.Append(moved)
 		}
-	case "$eq", "$ne", "$lt", "$lte", "$gt", "$gte", "$in":
+	case "$eq", "$ne", "$lt", "$lte", "$gt", "$gte", "$cmp", "$in":
 		if operands.Len() != 2 {
 			return nil
 		}
@@ -332,6 +332,12 @@ func changeMetadataExpr(value any, prefix []aggregations.Stage, partial bool) *t
 					return nil
 				}
 				operand = "$" + path
+			} else if nested, ok := operand.(*types.Document); ok && nested.Has("$cmp") {
+				cmp := changeMetadataExpr(nested, prefix, false)
+				if cmp == nil {
+					return nil
+				}
+				operand = cmp
 			} else if !changeMetadataScalar(operand) {
 				return nil
 			}

@@ -480,7 +480,8 @@ can also match fields within an embedded `documentKey._id`. A predicate on
 a nested field reached through a projection alias of the key still needs
 the required image.
 This includes standalone metadata predicates, direct comparisons, membership,
-and negation in `$expr`. Comparisons and membership accept binary values such
+and negation in `$expr`. Metadata-only `$cmp` also works as a comparison
+operand. Comparisons and membership accept binary values such
 as collection UUIDs, as well as explicit `$literal` and `$const` operands.
 Positive scalar comparisons, membership, and regex also work after `$redact`.
 A NOR can discard an event when an exact metadata branch matches.

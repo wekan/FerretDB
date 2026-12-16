@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Evaluate metadata-only `$cmp` expressions, including nested comparisons,
+  before reporting missing required change-stream images.
+
 - Evaluate standalone boolean and metadata predicates in change-stream
   `$expr` filters before reporting a missing required image. Apply aggregation
   boolean coercion to `$expr` results, including missing fields.
