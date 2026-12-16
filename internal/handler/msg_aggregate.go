@@ -470,20 +470,7 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 
 	var iter iterator.Interface[struct{}, *types.Document]
 
-	if err = stages.BindGeoNearIndexes(ctx, collStatsDocuments, cName, vars, func(ctx context.Context, name string) ([]backends.IndexInfo, error) {
-		target, err := db.Collection(name)
-		if err != nil {
-			return nil, err
-		}
-		indexes, err := target.ListIndexes(ctx, new(backends.ListIndexesParams))
-		if backends.ErrorCodeIs(err, backends.ErrorCodeCollectionDoesNotExist) {
-			return nil, nil
-		}
-		if err != nil {
-			return nil, err
-		}
-		return indexes.Indexes, nil
-	}); err != nil {
+	if err = stages.BindGeoNearIndexes(ctx, collStatsDocuments, cName, vars, aggregateIndexLister(db)); err != nil {
 		closer.Close()
 		return nil, handleMaxTimeMSError(err, maxTimeMS, "aggregate")
 	}
@@ -1045,6 +1032,24 @@ func processStagesStats(ctx context.Context, closer *iterator.MultiCloser, p *st
 	closer.Add(iter)
 
 	return processMeasuredAggregatePipeline(ctx, iter, closer, p.stages, p.stats)
+}
+
+// aggregateIndexLister reads metadata for geospatial index selection.
+func aggregateIndexLister(db backends.Database) func(context.Context, string) ([]backends.IndexInfo, error) {
+	return func(ctx context.Context, name string) ([]backends.IndexInfo, error) {
+		target, err := db.Collection(name)
+		if err != nil {
+			return nil, err
+		}
+		indexes, err := target.ListIndexes(ctx, new(backends.ListIndexesParams))
+		if backends.ErrorCodeIs(err, backends.ErrorCodeCollectionDoesNotExist) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		return indexes.Indexes, nil
+	}
 }
 
 // optimizeAggregateConstants binds command variables and folds deterministic expressions.

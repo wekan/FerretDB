@@ -331,8 +331,12 @@ func (g *geoNear) selectIndex(indexes []backends.IndexInfo) error {
 	}
 	switch len(keys) {
 	case 0:
+		code := handlererrors.ErrIndexNotFound
+		if g.key != "" {
+			code = handlererrors.ErrNoQueryExecutionPlans
+		}
 		return handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrIndexNotFound, "$geoNear requires an eligible geospatial index", "$geoNear (stage)",
+			code, "$geoNear requires an eligible geospatial index", "$geoNear (stage)",
 		)
 	case 1:
 		path, err := geoNearPath(keys[0])
@@ -341,7 +345,8 @@ func (g *geoNear) selectIndex(indexes []backends.IndexInfo) error {
 		}
 		g.location = path
 	default:
-		return geoNearError("More than one geospatial index matches $geoNear; specify its field using key")
+		return handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrIndexNotFound,
+			"More than one geospatial index matches $geoNear; specify its field using key", "$geoNear (stage)")
 	}
 	if g.planar && !g.planeOptions.Contains(g.near.x, g.near.y) {
 		return geoNearError("The query point is outside the 2d index bounds")

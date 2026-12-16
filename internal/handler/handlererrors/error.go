@@ -59,6 +59,9 @@ const (
 	// ErrExceededMemoryLimit indicates an expression exceeds its memory budget.
 	ErrExceededMemoryLimit = ErrorCode(146) // ExceededMemoryLimit
 
+	// ErrNoQueryExecutionPlans indicates that no query plan satisfies the request.
+	ErrNoQueryExecutionPlans = ErrorCode(291) // NoQueryExecutionPlans
+
 	// ErrQueryExceededMemoryLimitNoDiskUseAllowed indicates a command may not spill to disk.
 	ErrQueryExceededMemoryLimitNoDiskUseAllowed = ErrorCode(292) // QueryExceededMemoryLimitNoDiskUseAllowed
 

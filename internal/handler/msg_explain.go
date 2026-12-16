@@ -119,7 +119,7 @@ func (h *Handler) explainCommand(connCtx context.Context, command string, params
 	}
 
 	if params.Collectionless {
-		return h.explainCollectionlessAggregate(connCtx, params, serverInfo, aggregateVars)
+		return h.explainCollectionlessAggregate(connCtx, db, params, serverInfo, aggregateVars)
 	}
 
 	coll, err := db.Collection(params.Collection)
@@ -384,7 +384,7 @@ func (h *Handler) explainCommand(connCtx context.Context, command string, params
 		reads.addTo(stats)
 		reply.Set("executionStats", stats)
 	} else if params.Aggregate {
-		if err := h.explainAggregatePipeline(connCtx, reply, params, aggregateVars); err != nil {
+		if err := h.explainAggregatePipeline(connCtx, db, reply, params, aggregateVars); err != nil {
 			return nil, err
 		}
 	}
@@ -393,7 +393,7 @@ func (h *Handler) explainCommand(connCtx context.Context, command string, params
 }
 
 // explainCollectionlessAggregate reports pipeline stages without consulting a collection planner.
-func (h *Handler) explainCollectionlessAggregate(ctx context.Context, params *common.ExplainParams, serverInfo, vars *types.Document) (*wire.OpMsg, error) {
+func (h *Handler) explainCollectionlessAggregate(ctx context.Context, db backends.Database, params *common.ExplainParams, serverInfo, vars *types.Document) (*wire.OpMsg, error) {
 	first := ""
 	if len(params.StagesDocs) != 0 {
 		first = params.StagesDocs[0].(*types.Document).Command()
@@ -416,7 +416,7 @@ func (h *Handler) explainCollectionlessAggregate(ctx context.Context, params *co
 		"serverInfo", serverInfo,
 		"ok", float64(1),
 	))
-	if err := h.explainAggregatePipeline(ctx, reply, params, vars); err != nil {
+	if err := h.explainAggregatePipeline(ctx, db, reply, params, vars); err != nil {
 		return nil, err
 	}
 	if first == "$documents" && params.Verbosity == "queryPlanner" {
@@ -594,7 +594,7 @@ func setUnmeasuredUnionPlans(reply *types.Document, params *common.ExplainParams
 }
 
 // explainAggregatePipeline executes only the finite, read-only part of a pipeline.
-func (h *Handler) explainAggregatePipeline(ctx context.Context, reply *types.Document, params *common.ExplainParams, vars *types.Document) error {
+func (h *Handler) explainAggregatePipeline(ctx context.Context, db backends.Database, reply *types.Document, params *common.ExplainParams, vars *types.Document) error {
 	collation, err := parseCommandCollation(params.Command)
 	if err != nil {
 		return err
@@ -654,7 +654,11 @@ func (h *Handler) explainAggregatePipeline(ctx context.Context, reply *types.Doc
 			if err := stages.ResolveGeoNearConstants(first, vars); err != nil {
 				return err
 			}
-			if _, err := stages.NewStage(first[0].(*types.Document)); err != nil {
+			stage, err := stages.NewStage(first[0].(*types.Document))
+			if err != nil {
+				return err
+			}
+			if err := stages.BindGeoNearIndexes(ctx, []aggregations.Stage{stage}, params.Collection, vars, aggregateIndexLister(db)); err != nil {
 				return err
 			}
 		}

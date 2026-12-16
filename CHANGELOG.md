@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Check geospatial index eligibility for top-level `$geoNear` in planner-only
+  explain and match MongoDB errors for missing or ambiguous indexes.
+
 - Validate top-level `$geoNear` options in planner-only explain and align
   error codes for malformed stage specifications with MongoDB.
 

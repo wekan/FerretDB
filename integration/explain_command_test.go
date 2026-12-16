@@ -2566,3 +2566,38 @@ func TestExplainGeoNearOptions(t *testing.T) {
 		})
 	}
 }
+
+func TestExplainGeoNearIndexes(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	point := bson.D{{"type", "Point"}, {"coordinates", bson.A{0, 0}}}
+	_, err := collection.InsertOne(ctx, bson.D{{"first", point}, {"second", point}})
+	require.NoError(t, err)
+	explain := func(key string, near any) error {
+		spec := bson.D{{"near", near}, {"distanceField", "distance"}}
+		if key != "" {
+			spec = append(spec, bson.E{Key: "key", Value: key})
+		}
+		command := bson.D{
+			{"aggregate", collection.Name()}, {"pipeline", bson.A{bson.D{{"$geoNear", spec}}}},
+			{"cursor", bson.D{}}, {"let", bson.D{{"origin", point}}},
+		}
+		return collection.Database().RunCommand(ctx, bson.D{{"explain", command}, {"verbosity", "queryPlanner"}}).Err()
+	}
+	requireCode := func(t *testing.T, code int32, err error) {
+		t.Helper()
+		var cmdErr mongo.CommandError
+		require.ErrorAs(t, err, &cmdErr)
+		require.Equal(t, code, cmdErr.Code)
+	}
+	t.Run("MissingIndex", func(t *testing.T) { requireCode(t, 27, explain("", point)) })
+	t.Run("MissingExplicitKey", func(t *testing.T) { requireCode(t, 291, explain("missing", point)) })
+	_, err = collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"first", "2dsphere"}}})
+	require.NoError(t, err)
+	t.Run("SingleIndex", func(t *testing.T) { require.NoError(t, explain("", "$$origin")) })
+	_, err = collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"second", "2dsphere"}}})
+	require.NoError(t, err)
+	t.Run("AmbiguousIndexes", func(t *testing.T) { requireCode(t, 27, explain("", point)) })
+	t.Run("UnindexedKey", func(t *testing.T) { requireCode(t, 291, explain("missing", point)) })
+	t.Run("ExplicitKey", func(t *testing.T) { require.NoError(t, explain("second", point)) })
+}
