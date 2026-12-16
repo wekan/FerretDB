@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Match MongoDB error 40603 for misplaced top-level `$geoNear` stages in
+  collection and collectionless aggregation and explain.
+
 - Report misplaced `$geoNear` in a `$lookup` pipeline only when it runs for
   an outer document, matching MongoDB error 40603.
 

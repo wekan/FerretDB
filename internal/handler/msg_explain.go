@@ -604,6 +604,9 @@ func (h *Handler) explainAggregatePipeline(ctx context.Context, reply *types.Doc
 	var stream bool
 	for i, raw := range params.StagesDocs {
 		stage := raw.(*types.Document) // GetExplainParams checks stage types.
+		if err := stages.ValidateGeoNearPosition(stage, i == 0); err != nil {
+			return err
+		}
 		if stage.Has("$changeStream") {
 			stream = true
 		}

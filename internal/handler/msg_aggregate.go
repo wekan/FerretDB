@@ -408,8 +408,8 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 			continue
 		}
 
-		if d.Has("$geoNear") && i != 0 {
-			return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue, "$geoNear must be the first stage", "aggregate")
+		if err := stages.ValidateGeoNearPosition(d, i == 0); err != nil {
+			return nil, err
 		}
 
 		if (d.Has("$rankFusion") || d.Has("$scoreFusion")) && (i != 0 || !collectionLevel) {

@@ -470,9 +470,8 @@ func (p *foreignPipeline) process(ctx context.Context, iter types.DocumentsItera
 
 	for i, value := range pipeline {
 		spec := value.(*types.Document)
-		if spec.Has("$geoNear") && (i != 0 || p.documents != nil) {
-			return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrorCode(40603),
-				"$geoNear must be the first stage in the pipeline", "$geoNear (stage)")
+		if err := ValidateGeoNearPosition(spec, i == 0 && p.documents == nil); err != nil {
+			return nil, err
 		}
 		var stageStats []aggregations.StageExecutionStats
 		if stats != nil {

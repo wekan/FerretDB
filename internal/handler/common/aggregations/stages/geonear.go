@@ -53,6 +53,15 @@ func geoNearError(message string) error {
 	return handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue, message, "$geoNear (stage)")
 }
 
+// ValidateGeoNearPosition checks that a $geoNear stage is first in its pipeline.
+func ValidateGeoNearPosition(stage *types.Document, first bool) error {
+	if !first && stage.Len() == 1 && stage.Has("$geoNear") {
+		return handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrorCode(40603),
+			"$geoNear must be the first stage in the pipeline", "$geoNear (stage)")
+	}
+	return nil
+}
+
 func newGeoNear(stage *types.Document) (aggregations.Stage, error) {
 	spec, err := common.GetRequiredParam[*types.Document](stage, "$geoNear")
 	if err != nil {

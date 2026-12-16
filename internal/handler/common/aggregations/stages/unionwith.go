@@ -156,9 +156,11 @@ func parseUnionOptions(value any) (string, *types.Array, error) {
 		}
 		for i := 1; i < pipeline.Len(); i++ {
 			stage, ok := must.NotFail(pipeline.Get(i)).(*types.Document)
-			if ok && stage.Len() == 1 && stage.Has("$geoNear") {
-				return "", nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrorCode(40603),
-					"$geoNear must be the first stage in the pipeline", "$geoNear (stage)")
+			if !ok {
+				continue
+			}
+			if err := ValidateGeoNearPosition(stage, false); err != nil {
+				return "", nil, err
 			}
 		}
 		return coll, pipeline, nil

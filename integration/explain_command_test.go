@@ -2508,3 +2508,26 @@ func TestExplainLookupGeoNearPlacement(t *testing.T) {
 		})
 	}
 }
+
+func TestExplainGeoNearPlacement(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	geoNear := bson.D{{"$geoNear", bson.D{{"near", bson.A{0, 0}}, {"distanceField", "distance"}}}}
+	for _, source := range []any{collection.Name(), 1} {
+		pipeline := bson.A{bson.D{{"$limit", 1}}, geoNear}
+		if source == 1 {
+			pipeline[0] = bson.D{{"$documents", bson.A{bson.D{{"value", 1}}}}}
+		}
+		command := bson.D{{"aggregate", source}, {"pipeline", pipeline}, {"cursor", bson.D{}}}
+		for _, mode := range []string{"aggregate", "queryPlanner", "executionStats", "allPlansExecution"} {
+			request := command
+			if mode != "aggregate" {
+				request = bson.D{{"explain", command}, {"verbosity", mode}}
+			}
+			var cmdErr mongo.CommandError
+			err := collection.Database().RunCommand(ctx, request).Err()
+			require.ErrorAs(t, err, &cmdErr, "%v %s", source, mode)
+			require.EqualValues(t, 40603, cmdErr.Code, "%v %s", source, mode)
+		}
+	}
+}
