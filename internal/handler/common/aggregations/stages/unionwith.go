@@ -97,10 +97,6 @@ func newUnionWith(stage *types.Document) (aggregations.Stage, error) {
 			)
 		}
 
-		if stageDoc.Has("$geoNear") && i != 0 {
-			return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue, "$geoNear must be the first stage", "aggregate")
-		}
-
 		if (stageDoc.Has("$rankFusion") || stageDoc.Has("$scoreFusion")) && i != 0 {
 			return nil, fusionError(stageDoc.Command(), 10170100, "$rankFusion/$scoreFusion can only be the first stage of an aggregation pipeline.")
 		}
@@ -157,6 +153,13 @@ func parseUnionOptions(value any) (string, *types.Array, error) {
 		}
 		if err := rejectForeignWrites(pipeline, "$unionWith", 31441); err != nil {
 			return "", nil, err
+		}
+		for i := 1; i < pipeline.Len(); i++ {
+			stage, ok := must.NotFail(pipeline.Get(i)).(*types.Document)
+			if ok && stage.Len() == 1 && stage.Has("$geoNear") {
+				return "", nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrorCode(40603),
+					"$geoNear must be the first stage in the pipeline", "$geoNear (stage)")
+			}
 		}
 		return coll, pipeline, nil
 	default:

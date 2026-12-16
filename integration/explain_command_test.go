@@ -2365,6 +2365,9 @@ func TestExplainAggregateStageArguments(t *testing.T) {
 	}}}
 	lateDocuments := bson.A{bson.D{{"$limit", 1}}, bson.D{{"$documents", bson.A{}}}}
 	repeatedDocuments := bson.A{bson.D{{"$documents", bson.A{}}}, bson.D{{"$documents", bson.A{}}}}
+	geoNear := bson.D{{"$geoNear", bson.D{{"near", bson.A{0, 0}}, {"distanceField", "distance"}}}}
+	lateGeoNear := bson.A{bson.D{{"$limit", 1}}, geoNear}
+	inlineGeoNear := bson.A{bson.D{{"$documents", bson.A{}}}, geoNear}
 	for _, tc := range []struct {
 		name  string
 		stage bson.D
@@ -2386,6 +2389,8 @@ func TestExplainAggregateStageArguments(t *testing.T) {
 		{"UnionMerge", bson.D{{"$unionWith", bson.D{{"coll", collection.Name()}, {"pipeline", bson.A{bson.D{{"$merge", "never_written"}}}}}}}, 31441},
 		{"InlineUnionOut", bson.D{{"$unionWith", bson.D{{"pipeline", bson.A{bson.D{{"$documents", bson.A{}}}, bson.D{{"$out", "never_written"}}}}}}}, 31441},
 		{"InlineLookupMerge", bson.D{{"$lookup", bson.D{{"as", "joined"}, {"pipeline", bson.A{bson.D{{"$documents", bson.A{}}}, bson.D{{"$merge", "never_written"}}}}}}}, 51047},
+		{"LateGeoNearInUnion", bson.D{{"$unionWith", bson.D{{"coll", collection.Name()}, {"pipeline", lateGeoNear}}}}, 40603},
+		{"GeoNearAfterInlineUnionSource", bson.D{{"$unionWith", bson.D{{"pipeline", inlineGeoNear}}}}, 40603},
 		{"LateDocumentsInLookup", bson.D{{"$lookup", bson.D{{"from", collection.Name()}, {"as", "joined"}, {"pipeline", lateDocuments}}}}, 40602},
 		{"LateDocumentsInInlineLookup", bson.D{{"$lookup", bson.D{{"as", "joined"}, {"pipeline", lateDocuments}}}}, 9},
 		{"LateDocumentsInUnion", bson.D{{"$unionWith", bson.D{{"coll", collection.Name()}, {"pipeline", lateDocuments}}}}, 40602},
@@ -2446,7 +2451,7 @@ func TestExplainAggregateStageArguments(t *testing.T) {
 				}
 				command := bson.D{{"aggregate", source}, {"pipeline", pipeline}, {"cursor", bson.D{}}, {"let", bson.D{{"step", 1}}}}
 				modes := []string{"queryPlanner", "executionStats", "allPlansExecution"}
-				if tc.code == 51047 || tc.code == 31441 || tc.code == 40602 || tc.name == "LateDocumentsInInlineLookup" || tc.name == "LateDocumentsInInlineUnion" {
+				if tc.code == 51047 || tc.code == 31441 || tc.code == 40602 || tc.code == 40603 || tc.name == "LateDocumentsInInlineLookup" || tc.name == "LateDocumentsInInlineUnion" {
 					modes = append(modes, "aggregate")
 				}
 				for _, mode := range modes {

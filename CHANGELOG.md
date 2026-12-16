@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Reject misplaced `$geoNear` stages in `$unionWith` pipelines with MongoDB
+  error 40603 in aggregation and explain.
+
 - Match MongoDB errors for misplaced and repeated `$documents` stages in
   `$lookup` and `$unionWith` pipelines.
 
