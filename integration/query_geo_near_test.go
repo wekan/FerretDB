@@ -147,6 +147,23 @@ func TestFindGeoNear(t *testing.T) {
 		require.ErrorAs(t, err, &commandErr)
 		require.EqualValues(t, 291, commandErr.Code)
 	})
+	t.Run("hiddenIndex", func(t *testing.T) {
+		hidden := collection.Database().Collection(collection.Name() + "_hidden")
+		name, err := hidden.Indexes().CreateOne(ctx, mongo.IndexModel{
+			Keys: bson.D{{"point", "2dsphere"}}, Options: options.Index().SetHidden(true),
+		})
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, hidden.Drop(ctx)) })
+		_, err = hidden.Find(ctx, query)
+		var commandErr mongo.CommandError
+		require.ErrorAs(t, err, &commandErr)
+		require.EqualValues(t, 291, commandErr.Code)
+
+		_, err = hidden.Find(ctx, query, options.Find().SetHint(name))
+		require.ErrorAs(t, err, &commandErr)
+		require.EqualValues(t, 2, commandErr.Code)
+		require.Contains(t, commandErr.Message, "hint provided does not correspond to an existing index")
+	})
 	t.Run("emptyCollection", func(t *testing.T) {
 		name := collection.Name() + "_empty"
 		db := collection.Database()
