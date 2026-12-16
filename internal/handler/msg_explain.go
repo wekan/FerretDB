@@ -629,13 +629,13 @@ func (h *Handler) explainAggregatePipeline(ctx context.Context, reply *types.Doc
 	if terminal != nil {
 		reply.Set("stages", must.NotFail(types.NewArray(params.StagesDocs...)))
 	}
-	if stream || params.Verbosity == "queryPlanner" {
-		scope := aggregateVariableScope(vars)
-		for _, raw := range params.StagesDocs {
-			if err := stages.ValidateStageVariables(raw.(*types.Document), scope); err != nil {
-				return err
-			}
+	scope := aggregateVariableScope(vars)
+	for _, raw := range params.StagesDocs {
+		if err := stages.ValidateStageForExplain(raw.(*types.Document), scope); err != nil {
+			return err
 		}
+	}
+	if stream || params.Verbosity == "queryPlanner" {
 		// Folding replaces stages. Keep the submitted pipeline for plan rendering.
 		pipeline := slices.Clone(params.StagesDocs)
 		if referencesNow(params.Command) {

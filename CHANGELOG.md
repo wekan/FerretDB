@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Validate `$count`, `$limit`, `$sample`, `$skip`, `$sort`, `$unset`, and
+  `$unwind` arguments in all aggregation explain modes.
+
 - Reject unrecognized aggregation stage names in explain, including within
   nested lookup, facet, and union pipelines.
 

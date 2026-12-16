@@ -33,6 +33,16 @@ import (
 // without executing or substituting values. Validate assignment paths before
 // visiting the expressions attached to them.
 func ValidateStageVariables(stage *types.Document, scope map[string]bool) error {
+	return validateStage(stage, scope, false)
+}
+
+// ValidateStageForExplain checks lexical scope and parses stage arguments that
+// can be validated without constructing a pipeline.
+func ValidateStageForExplain(stage *types.Document, scope map[string]bool) error {
+	return validateStage(stage, scope, true)
+}
+
+func validateStage(stage *types.Document, scope map[string]bool, explain bool) error {
 	if err := validateStageShape(stage); err != nil {
 		return err
 	}
@@ -43,6 +53,12 @@ func ValidateStageVariables(stage *types.Document, scope map[string]bool) error 
 		}
 	}
 	switch name {
+	case "$count", "$limit", "$sample", "$skip", "$sort", "$unset", "$unwind":
+		if explain {
+			_, err := NewStage(stage)
+			return err
+		}
+		return nil
 	case "$lookup", "$unionWith", "$facet":
 		spec, _ := must.NotFail(stage.Get(name)).(*types.Document)
 		if spec == nil {
@@ -50,7 +66,7 @@ func ValidateStageVariables(stage *types.Document, scope map[string]bool) error 
 		}
 		if name == "$facet" {
 			for _, branch := range spec.Keys() {
-				if err := validateNestedPipelineVariables(spec, branch, scope); err != nil {
+				if err := validateNestedPipelineVariables(spec, branch, scope, explain); err != nil {
 					return err
 				}
 			}
@@ -65,7 +81,7 @@ func ValidateStageVariables(stage *types.Document, scope map[string]bool) error 
 				return err
 			}
 		}
-		return validateNestedPipelineVariables(spec, "pipeline", scope)
+		return validateNestedPipelineVariables(spec, "pipeline", scope, explain)
 	default:
 		switch name {
 		case "$set", "$addFields":
@@ -94,7 +110,7 @@ func ValidateStageVariables(stage *types.Document, scope map[string]bool) error 
 }
 
 // validateNestedPipelineVariables checks stages from a parsed subpipeline.
-func validateNestedPipelineVariables(spec *types.Document, key string, scope map[string]bool) error {
+func validateNestedPipelineVariables(spec *types.Document, key string, scope map[string]bool, explain bool) error {
 	raw, _ := spec.Get(key)
 	pipeline, ok := raw.(*types.Array)
 	if !ok {
@@ -106,7 +122,7 @@ func validateNestedPipelineVariables(spec *types.Document, key string, scope map
 			return handlererrors.NewCommandErrorMsg(handlererrors.ErrTypeMismatch,
 				"Each element of the 'pipeline' array must be an object")
 		}
-		if err := ValidateStageVariables(doc, scope); err != nil {
+		if err := validateStage(doc, scope, explain); err != nil {
 			return err
 		}
 	}
