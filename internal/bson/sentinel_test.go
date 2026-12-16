@@ -71,3 +71,24 @@ func TestStringBackedWireTypes(t *testing.T) {
 		})
 	}
 }
+
+func TestCodeWithScopeWireRoundTrip(t *testing.T) {
+	t.Parallel()
+	raw := wirebson.RawDocument{23, 0, 0, 0, 0x0f, 'v', 0,
+		15, 0, 0, 0, 2, 0, 0, 0, 'x', 0, 5, 0, 0, 0, 0, 0}
+	doc, err := raw.Decode()
+	require.NoError(t, err)
+	require.Equal(t, wirebson.CodeWithScope{
+		Code: "x", Scope: wirebson.RawDocument{5, 0, 0, 0, 0},
+	}, doc.Get("v"))
+	encoded, err := doc.Encode()
+	require.NoError(t, err)
+	require.Equal(t, raw, encoded)
+
+	for _, size := range []byte{13, 14, 16, 255} {
+		malformed := append(wirebson.RawDocument(nil), raw...)
+		malformed[7] = size
+		_, err := malformed.Decode()
+		require.Error(t, err, "scope field length %d", size)
+	}
+}

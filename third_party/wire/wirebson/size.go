@@ -71,6 +71,8 @@ func sizeScalar(v any) int {
 		return sizeString(v)
 	case Symbol:
 		return sizeString(string(v))
+	case CodeWithScope:
+		return 4 + sizeString(string(v.Code)) + len(v.Scope)
 	case JavaScript:
 		return sizeString(string(v))
 	case Binary:

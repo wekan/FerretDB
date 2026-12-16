@@ -196,6 +196,9 @@ func equalScalars(v1, v2 any) bool {
 	case MaxKeyType:
 		_, ok := v2.(MaxKeyType)
 		return ok
+	case CodeWithScope:
+		s2, ok := v2.(CodeWithScope)
+		return ok && s1.Code == s2.Code && equalDocuments(s1.Scope, s2.Scope)
 	case JavaScript:
 		s2, ok := v2.(JavaScript)
 		return ok && s1 == s2

@@ -68,7 +68,7 @@ type CompositeType interface {
 //
 // CString is not included as it is not a real BSON type.
 type ScalarType interface {
-	float64 | string | Symbol | JavaScript | Binary | UndefinedType | MinKeyType | MaxKeyType | ObjectID | bool | time.Time | NullType | Regex | int32 | Timestamp | int64 | Decimal128
+	float64 | string | Symbol | JavaScript | CodeWithScope | Binary | UndefinedType | MinKeyType | MaxKeyType | ObjectID | bool | time.Time | NullType | Regex | int32 | Timestamp | int64 | Decimal128
 }
 
 // AnyDocument represents a BSON document type (both [*Document] and [RawDocument]).
@@ -109,6 +109,10 @@ func validBSONType(v any) error {
 	case AnyArray:
 	case float64:
 	case string, Symbol, JavaScript:
+	case CodeWithScope:
+		if _, err := v.Scope.Encode(); err != nil {
+			return err
+		}
 	case Binary:
 	case UndefinedType, MinKeyType, MaxKeyType:
 	case ObjectID:
@@ -176,6 +180,8 @@ func FromDriver(v any) (any, error) {
 		return v, nil
 	case string:
 		return v, nil
+	case bson.CodeWithScope:
+		return codeWithScopeFromDriver(JavaScript(v.Code), v.Scope)
 	case bson.JavaScript:
 		return JavaScript(v), nil
 	case bson.Symbol:
@@ -208,6 +214,8 @@ func FromDriver(v any) (any, error) {
 		h, l := v.GetBytes()
 		return Decimal128{H: h, L: l}, nil
 
+	case oldbson.CodeWithScope:
+		return codeWithScopeFromDriver(JavaScript(v.Code), v.Scope)
 	case oldbson.JavaScript:
 		return JavaScript(v), nil
 	case oldbson.Symbol:
@@ -237,6 +245,19 @@ func FromDriver(v any) (any, error) {
 	default:
 		return nil, lazyerrors.Errorf("invalid BSON type %T", v)
 	}
+}
+
+func codeWithScopeFromDriver(code JavaScript, scope any) (CodeWithScope, error) {
+	v, err := FromDriver(scope)
+	if err != nil {
+		return CodeWithScope{}, err
+	}
+	document, ok := v.(AnyDocument)
+	if !ok {
+		return CodeWithScope{}, lazyerrors.Errorf("BSON Code scope must be a document, got %T", v)
+	}
+	raw, err := document.Encode()
+	return CodeWithScope{Code: code, Scope: raw}, err
 }
 
 // ToDriver converts wirebson value to MongoDB driver v2 value (bson.D, bson.A, etc).
@@ -272,6 +293,12 @@ func ToDriver(v any) (any, error) {
 		return v, nil
 	case string:
 		return v, nil
+	case CodeWithScope:
+		scope, err := ToDriver(v.Scope)
+		if err != nil {
+			return nil, err
+		}
+		return bson.CodeWithScope{Code: bson.JavaScript(v.Code), Scope: scope}, nil
 	case JavaScript:
 		return bson.JavaScript(v), nil
 	case Symbol:

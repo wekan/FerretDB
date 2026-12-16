@@ -25,6 +25,12 @@ type Symbol string
 // JavaScript is BSON Code without a scope document.
 type JavaScript string
 
+// CodeWithScope is BSON Code together with its scope document.
+type CodeWithScope struct {
+	Code  JavaScript
+	Scope RawDocument
+}
+
 // sizeString returns the size of the encoding of v string in bytes.
 func sizeString(v string) int {
 	return len(v) + 5

@@ -9,8 +9,9 @@ newest push, and the platforms each test image publishes from its registry.
 
 ## MongoDB compatibility
 
-- **Extended JSON:** add wrappers for Code with Scope and DBPointer when
-  those types can round-trip through the native wire codec and storage. Verify Symbol indexing and conversion edge cases across
+- **Extended JSON:** add the DBPointer wrapper after native wire codec and
+  storage support. Verify Code with Scope hashing and remote storage.
+  Verify Symbol indexing and conversion edge cases across
   backends. Verify legacy BSON undefined
   behavior beyond the covered string, regex, timestamp, BSON size, object merge,
   and `$ifNull` cases. Verify undefined in backend index paths beyond the

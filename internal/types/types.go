@@ -77,6 +77,12 @@ type Symbol string
 // JavaScript is BSON Code without a scope document.
 type JavaScript string
 
+// CodeWithScope is BSON Code and an associated scope document.
+type CodeWithScope struct {
+	Code  JavaScript
+	Scope *Document
+}
+
 // MinKeyType is the BSON sentinel that sorts before other BSON values.
 type MinKeyType struct{}
 
@@ -85,7 +91,7 @@ type MaxKeyType struct{}
 
 // ScalarType represents scalar type.
 type ScalarType interface {
-	float64 | string | Symbol | JavaScript | Binary | ObjectID | bool | time.Time | NullType | UndefinedType | MinKeyType | MaxKeyType | Regex | int32 | Timestamp | int64 | Decimal128
+	float64 | string | Symbol | JavaScript | CodeWithScope | Binary | ObjectID | bool | time.Time | NullType | UndefinedType | MinKeyType | MaxKeyType | Regex | int32 | Timestamp | int64 | Decimal128
 }
 
 // CompositeType represents composite type - *Document or *Array.
@@ -120,7 +126,7 @@ func assertType(value any) {
 	switch value := value.(type) {
 	case *Document, *Array:
 		return
-	case float64, string, Symbol, JavaScript, Binary, ObjectID, bool, time.Time, NullType, UndefinedType, MinKeyType, MaxKeyType, Regex, int32, Timestamp, int64, Decimal128:
+	case float64, string, Symbol, JavaScript, CodeWithScope, Binary, ObjectID, bool, time.Time, NullType, UndefinedType, MinKeyType, MaxKeyType, Regex, int32, Timestamp, int64, Decimal128:
 		return
 	case nil:
 		panic("types: unexpected nil type")
@@ -136,7 +142,7 @@ func isScalar(value any) bool {
 	assertType(value)
 
 	switch value.(type) {
-	case float64, string, Symbol, JavaScript, Binary, ObjectID, bool, time.Time, NullType, UndefinedType, MinKeyType, MaxKeyType, Regex, int32, Timestamp, int64, Decimal128:
+	case float64, string, Symbol, JavaScript, CodeWithScope, Binary, ObjectID, bool, time.Time, NullType, UndefinedType, MinKeyType, MaxKeyType, Regex, int32, Timestamp, int64, Decimal128:
 		return true
 	}
 
@@ -183,6 +189,9 @@ func deepCopy(value any) any {
 		}
 
 	case float64:
+		return value
+	case CodeWithScope:
+		value.Scope = value.Scope.DeepCopy()
 		return value
 	case string, Symbol, JavaScript:
 		return value

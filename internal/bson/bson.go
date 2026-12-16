@@ -85,6 +85,16 @@ func convertFromTypes(v any) (any, error) {
 		return v, nil
 	case string:
 		return v, nil
+	case types.CodeWithScope:
+		scope, err := FromDocument(v.Scope)
+		if err != nil {
+			return nil, err
+		}
+		raw, err := scope.Encode()
+		if err != nil {
+			return nil, err
+		}
+		return wirebson.CodeWithScope{Code: wirebson.JavaScript(v.Code), Scope: raw}, nil
 	case types.JavaScript:
 		return wirebson.JavaScript(v), nil
 	case types.Symbol:
@@ -253,6 +263,12 @@ func convertToTypes(v any) (any, error) {
 		return types.MinKeyType{}, nil
 	case wirebson.MaxKeyType:
 		return types.MaxKeyType{}, nil
+	case wirebson.CodeWithScope:
+		scope, err := ToDocument(v.Scope)
+		if err != nil {
+			return nil, err
+		}
+		return types.CodeWithScope{Code: types.JavaScript(v.Code), Scope: scope}, nil
 	case wirebson.JavaScript:
 		return types.JavaScript(v), nil
 	case wirebson.Symbol:

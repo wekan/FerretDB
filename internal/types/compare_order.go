@@ -43,6 +43,7 @@ const (
 	timestampDataType
 	regexDataType
 	javaScriptDataType
+	codeWithScopeDataType
 	maxKeyDataType
 )
 
@@ -85,6 +86,8 @@ func detectDataType(value any) compareTypeOrderResult {
 		return undefinedDataType
 	case NullType:
 		return nullDataType
+	case CodeWithScope:
+		return codeWithScopeDataType
 	case JavaScript:
 		return javaScriptDataType
 	case Regex:

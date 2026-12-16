@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Preserve BSON Code with Scope through the wire codec and storage. Support
+  `$type: "javascriptWithScope"` and the Extended JSON `$code` and
+  `$scope` wrapper with recursively converted scope fields.
+
 - Preserve BSON Code without scope through the wire codec and document
   storage. Support `$type: "javascript"` and the Extended JSON
   `$code` wrapper. Accept BSON Code as the function body of `$function`

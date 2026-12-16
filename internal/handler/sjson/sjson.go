@@ -538,6 +538,16 @@ func unmarshalSingleValue(data json.RawMessage, sch *elem) (any, error) {
 			return nil, lazyerrors.Error(err)
 		}
 		return primitive.NewDecimal128(binary.BigEndian.Uint64(bits[:8]), binary.BigEndian.Uint64(bits[8:])), nil
+	case elemTypeCodeWithScope:
+		var encoded codeWithScopeValue
+		if err := json.Unmarshal(data, &encoded); err != nil {
+			return nil, err
+		}
+		scope, err := Unmarshal(encoded.Scope)
+		if err != nil {
+			return nil, err
+		}
+		return types.CodeWithScope{Code: encoded.Code, Scope: scope}, nil
 	case elemTypeJavaScript:
 		var code string
 		if err := json.Unmarshal(data, &code); err != nil {
@@ -742,6 +752,11 @@ func Marshal(d *types.Document) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
+type codeWithScopeValue struct {
+	Code  types.JavaScript `json:"code"`
+	Scope json.RawMessage  `json:"scope"`
+}
+
 // MarshalSingleValue encodes given built-in or types' package value into sjson.
 // Use it when you need to encode a single value, for example in a where clause.
 func MarshalSingleValue(v any) ([]byte, error) {
@@ -765,6 +780,14 @@ func MarshalSingleValue(v any) ([]byte, error) {
 		binary.BigEndian.PutUint64(bits[:8], h)
 		binary.BigEndian.PutUint64(bits[8:], l)
 		return json.Marshal(hex.EncodeToString(bits[:]))
+	}
+
+	if scoped, ok := v.(types.CodeWithScope); ok {
+		scope, err := Marshal(scoped.Scope)
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(codeWithScopeValue{Code: scoped.Code, Scope: scope})
 	}
 
 	b, err := toSJSON(v).MarshalJSON()

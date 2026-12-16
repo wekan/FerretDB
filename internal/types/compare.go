@@ -133,6 +133,15 @@ func compareScalars(v1, v2 any) CompareResult {
 		default:
 			return compareTypeOrder(v1, v2)
 		}
+	case CodeWithScope:
+		v, ok := v2.(CodeWithScope)
+		if !ok {
+			return compareTypeOrder(v1, v2)
+		}
+		if order := compareOrdered(v1.Code, v.Code); order != Equal {
+			return order
+		}
+		return CompareForAggregation(v1.Scope, v.Scope)
 	case JavaScript:
 		if v, ok := v2.(JavaScript); ok {
 			return compareOrdered(v1, v)

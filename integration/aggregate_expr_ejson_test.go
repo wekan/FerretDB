@@ -81,6 +81,9 @@ func TestAggregateExprEJSON(t *testing.T) {
 		{"Regex", primitive.Regex{Pattern: "a+", Options: "im"}, bson.D{{"$regularExpression", bson.D{{"pattern", "a+"}, {"options", "im"}}}}, bson.D{{"$regularExpression", bson.D{{"pattern", "a+"}, {"options", "im"}}}}},
 		{"Nested", bson.D{{"a", bson.A{int32(1), true, nil}}}, bson.D{{"a", bson.A{bson.D{{"$numberInt", "1"}}, true, nil}}}, bson.D{{"a", bson.A{int32(1), true, nil}}}},
 		{"EmptyKey", bson.D{{"", "value"}}, bson.D{{"", "value"}}, bson.D{{"", "value"}}},
+		{"CodeWithScope", primitive.CodeWithScope{Code: "return amount", Scope: bson.D{{"amount", int32(7)}}},
+			bson.D{{"$code", "return amount"}, {"$scope", bson.D{{"amount", bson.D{{"$numberInt", "7"}}}}}},
+			bson.D{{"$code", "return amount"}, {"$scope", bson.D{{"amount", int32(7)}}}}},
 		{"Code", primitive.JavaScript("return 1"), bson.D{{"$code", "return 1"}}, bson.D{{"$code", "return 1"}}},
 		{"Symbol", primitive.Symbol("name"), bson.D{{"$symbol", "name"}}, bson.D{{"$symbol", "name"}}},
 		{"MinKey", primitive.MinKey{}, bson.D{{"$minKey", int32(1)}}, bson.D{{"$minKey", int32(1)}}},
@@ -109,6 +112,7 @@ func TestAggregateExprEJSON(t *testing.T) {
 		want       bson.D
 		code       int32
 	}{
+		{name: "MalformedScope", expression: bson.D{{"$deserializeEJSON", bson.D{{"input", literal(bson.D{{"$code", "return 1"}, {"$scope", 7}})}}}}, code: 241},
 		{name: "MalformedSymbol", expression: bson.D{{"$deserializeEJSON", bson.D{{"input", literal(bson.D{{"$symbol", 7}})}}}}, code: 241},
 		{name: "MalformedUndefined", expression: bson.D{{"$deserializeEJSON", bson.D{{"input", literal(bson.D{{"$undefined", false}})}}}}, code: 241},
 		{name: "Missing", expression: bson.D{{"$serializeEJSON", bson.D{{"input", "$absent"}}}}, want: bson.D{{"result", nil}}},
@@ -369,4 +373,20 @@ func TestBSONCode(t *testing.T) {
 	count, err := collection.CountDocuments(ctx, bson.D{{"value", string(code)}})
 	require.NoError(t, err)
 	require.EqualValues(t, 1, count)
+}
+
+func TestBSONCodeWithScope(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	scoped := primitive.CodeWithScope{
+		Code:  "return amount",
+		Scope: bson.D{{"amount", int32(7)}, {"nested", bson.A{primitive.MinKey{}}}},
+	}
+	_, err := collection.InsertOne(ctx, bson.D{{"_id", 1}, {"value", scoped}, {"nested", bson.A{scoped}}})
+	require.NoError(t, err)
+	var result bson.D
+	require.NoError(t, collection.FindOne(ctx, bson.D{{"value", scoped}}).Decode(&result))
+	require.Equal(t, bson.D{{"_id", int32(1)}, {"value", scoped}, {"nested", bson.A{scoped}}}, result)
+	require.NoError(t, collection.FindOne(ctx, bson.D{{"value", bson.D{{"$type", "javascriptWithScope"}}}}).Decode(&result))
+	require.Equal(t, scoped, result[1].Value)
 }

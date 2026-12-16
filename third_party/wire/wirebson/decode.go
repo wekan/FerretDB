@@ -140,7 +140,10 @@ func decodeScalarField(b []byte, t tag) (v any, size int, err error) {
 		v = JavaScript(code)
 		size = sizeString(code)
 
-	case tagDBPointer, tagJavaScriptScope:
+	case tagJavaScriptScope:
+		v, size, err = decodeCodeWithScope(b)
+
+	case tagDBPointer:
 		err = lazyerrors.Errorf("unsupported tag %s: %w", t, ErrDecodeInvalidInput)
 
 	case tagInt32:
@@ -169,4 +172,29 @@ func decodeScalarField(b []byte, t tag) (v any, size int, err error) {
 	}
 
 	return
+}
+
+// decodeCodeWithScope checks the outer length and the exact scope boundary.
+func decodeCodeWithScope(b []byte) (CodeWithScope, int, error) {
+	total, err := decodeInt32(b)
+	if err != nil {
+		return CodeWithScope{}, 0, err
+	}
+	if total < 14 || int(total) > len(b) {
+		return CodeWithScope{}, 0, lazyerrors.Errorf("invalid BSON Code with Scope length %d: %w", total, ErrDecodeInvalidInput)
+	}
+	b = b[4:total]
+	code, err := decodeString(b)
+	if err != nil {
+		return CodeWithScope{}, 0, err
+	}
+	scope := b[sizeString(code):]
+	n, err := FindRaw(scope)
+	if err != nil {
+		return CodeWithScope{}, 0, err
+	}
+	if n != len(scope) {
+		return CodeWithScope{}, 0, lazyerrors.Errorf("trailing bytes in BSON Code with Scope: %w", ErrDecodeInvalidInput)
+	}
+	return CodeWithScope{Code: JavaScript(code), Scope: RawDocument(scope)}, int(total), nil
 }

@@ -112,6 +112,26 @@ func transformEJSON(input any, serialize, relaxed bool, depth int) (any, error) 
 		if depth >= mongoDefaultBSONDepth {
 			return nil, fmt.Errorf("result exceeds maximum BSON nesting depth")
 		}
+		if !serialize && input.Len() == 2 && input.Has("$code") && input.Has("$scope") {
+			code, _ := input.Get("$code")
+			source, ok := code.(string)
+			if !ok {
+				return nil, fmt.Errorf("$code must be a string")
+			}
+			rawScope, _ := input.Get("$scope")
+			if _, ok := rawScope.(*types.Document); !ok {
+				return nil, fmt.Errorf("$scope must be an object")
+			}
+			scope, err := transformEJSON(rawScope, false, relaxed, depth+1)
+			if err != nil {
+				return nil, err
+			}
+			document, ok := scope.(*types.Document)
+			if !ok {
+				return nil, fmt.Errorf("$scope must deserialize to an object")
+			}
+			return types.CodeWithScope{Code: types.JavaScript(source), Scope: document}, nil
+		}
 		result := types.MakeDocument(input.Len())
 		for _, key := range input.Keys() {
 			value := must.NotFail(input.Get(key))
@@ -141,6 +161,18 @@ func transformEJSON(input any, serialize, relaxed bool, depth int) (any, error) 
 			result.Append(value)
 		}
 		return result, nil
+	case types.CodeWithScope:
+		if !serialize {
+			return nil, fmt.Errorf("Extended JSON cannot contain BSON-only type %s", handlerparams.AliasFromType(input))
+		}
+		if depth >= mongoDefaultBSONDepth {
+			return nil, fmt.Errorf("result exceeds maximum BSON nesting depth")
+		}
+		scope, err := transformEJSON(input.Scope, true, relaxed, depth+1)
+		if err != nil {
+			return nil, err
+		}
+		return ejsonDocument("$code", string(input.Code), "$scope", scope), nil
 	default:
 		if !serialize {
 			switch input.(type) {

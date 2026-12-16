@@ -724,7 +724,9 @@ directly in a pipeline. Both expressions support MinKey and MaxKey through
 after other BSON types, respectively. Use `$type` with `minKey` or `maxKey`
 to match documents that store them. The `{"$symbol": "text"}` wrapper
 also preserves deprecated BSON Symbol values. Use `{"$code": "return 1"}`
-for BSON Code without a scope document. The `$function` body and the
+for BSON Code without a scope document. Add `$scope` with an object value
+to represent Code with Scope. Numeric and other typed values inside the
+scope follow the selected Extended JSON mode. The `$function` body and the
 `$accumulator` function options accept BSON Code or a string.
 
 ```javascript
