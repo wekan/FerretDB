@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Match MongoDB 8.0 string parsing in `$toDouble` and `$convert` for signed
+  zero, NaN payloads, hexadecimal inputs, and underflow. Reject numeric
+  separators and decimal subnormals and honor conversion fallbacks.
+
 - Convert BSON timestamps to dates using their unsigned seconds component
   in `$toDate` and `$convert`. Reject BSON int32 and out-of-range double
   inputs with error 241 and honor `onError` for date conversion failures.

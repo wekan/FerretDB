@@ -20,7 +20,10 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/big"
+	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
@@ -180,6 +183,63 @@ func toLongValueConv(v any) (any, error) {
 	}
 }
 
+var doubleNaNString = regexp.MustCompile(`^[+-]?[Nn][Aa][Nn](?:\(([^)]*)\))?$`)
+
+// parseDoubleString follows MongoDB 8.0 string conversion. Its explicit
+// lowercase 0x check precedes parsing, so signed and uppercase hex forms
+// reach the numeric parser. Go also accepts separators, which MongoDB rejects.
+func parseDoubleString(text string) (float64, error) {
+	if m := doubleNaNString.FindStringSubmatch(text); m != nil {
+		payload, err := strconv.ParseUint(m[1], 0, 64)
+		if err != nil {
+			payload = 0
+		}
+		bits := uint64(0x7ff8000000000000) | (payload & ((1 << 51) - 1))
+		if text[0] == '-' {
+			bits |= 1 << 63
+		}
+		return math.Float64frombits(bits), nil
+	}
+	if strings.HasPrefix(text, "0x") || strings.Contains(text, "_") {
+		return 0, strconv.ErrSyntax
+	}
+	unsigned := text
+	if len(text) > 0 && (text[0] == '+' || text[0] == '-') {
+		unsigned = text[1:]
+	}
+	hexadecimal := strings.HasPrefix(unsigned, "0x") || strings.HasPrefix(unsigned, "0X")
+	if hexadecimal && !strings.ContainsAny(text, "pP") {
+		text += "p0"
+	}
+	f, err := strconv.ParseFloat(text, 64)
+	if err != nil || math.Abs(f) >= 0x1p-1022 {
+		return f, err
+	}
+
+	// MongoDB 8.0 rejects decimal subnormals, including exact decimal
+	// expansions. An all-zero significand stays valid at any exponent.
+	if !hexadecimal {
+		mantissa := unsigned
+		if i := strings.IndexAny(mantissa, "eE"); i >= 0 {
+			mantissa = mantissa[:i]
+		}
+		if f != 0 || strings.Trim(mantissa, "0.") != "" {
+			return 0, strconv.ErrRange
+		}
+		return f, nil
+	}
+
+	// Hexadecimal subnormals must be exact at both parsing and conversion.
+	n, _, err := big.ParseFloat(text, 0, 53, big.ToNearestEven)
+	if err != nil || n.Acc() != big.Exact {
+		return 0, strconv.ErrRange
+	}
+	if _, acc := n.Float64(); acc != big.Exact {
+		return 0, strconv.ErrRange
+	}
+	return f, nil
+}
+
 // toDoubleValueConv converts a BSON value to a double.
 func toDoubleValueConv(v any) (any, error) {
 	switch v := v.(type) {
@@ -200,7 +260,7 @@ func toDoubleValueConv(v any) (any, error) {
 	case time.Time:
 		return float64(v.UnixMilli()), nil
 	case string:
-		f, err := strconv.ParseFloat(v, 64)
+		f, err := parseDoubleString(v)
 		if err != nil {
 			return nil, convertError(fmt.Sprintf("Failed to parse number %s in $convert with no onError value: %v", quoteDiagnostic(v), err))
 		}

@@ -17,6 +17,7 @@ package integration
 import (
 	"context"
 	"math"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -1625,6 +1626,76 @@ func TestFieldExpressionsDeferEvaluation(t *testing.T) {
 				require.NoError(t, err, "aggregate=%t", aggregate)
 				require.ElementsMatch(t, tc.want, docs)
 			}
+		})
+	}
+}
+
+func TestAggregateDoubleString(t *testing.T) {
+	t.Parallel()
+	ctx, coll := setup.Setup(t)
+	for _, tc := range []struct {
+		name, input string
+		want        any
+	}{
+		{"Fraction", "+.25e+2", 25.0},
+		{"TrailingPoint", "1.", 1.0},
+		{"NegativeZero", "-0e-500", math.Copysign(0, -1)},
+		{"MinimumNormal", "2.2250738585072014e-308", 0x1p-1022},
+		{"ExactSubnormal", strconv.FormatFloat(math.SmallestNonzeroFloat64, 'f', 1074, 64), nil},
+		{"RoundedHex", "+0x1.8p-1074", nil},
+		{"HexUnderflow", "-0x1p-1075", nil},
+		{"TextNaNPayload", "nan(bad!)", math.Float64frombits(0x7ff8000000000000)},
+		{"UnclosedNaN", "nan(42", nil},
+		{"NaNTrailing", "nan(42)xyz", nil},
+		{"NaNPayloadWithSpace", "nan( )", math.Float64frombits(0x7ff8000000000000)},
+		{"HexNaNPayload", "nan(0x2a)", math.Float64frombits(0x7ff800000000002a)},
+		{"Subnormal", "1e-320", nil},
+		{"Underflow", "-1e-500", nil},
+		{"Overflow", "1e309", nil},
+		{"Infinity", "+Infinity", math.Inf(1)},
+		{"ShortInfinity", "-inf", math.Inf(-1)},
+		{"NaN", "NaN", math.Float64frombits(0x7ff8000000000000)},
+		{"SignedNaN", "-NaN", math.Float64frombits(0xfff8000000000000)},
+		{"Hex", "0x1p2", nil},
+		{"NegativeHex", "-0x1p2", -4.0},
+		{"PositiveHex", "+0x1p2", 4.0},
+		{"UpperHex", "0X1p2", 4.0},
+		{"SignedHexInteger", "-0x10", -16.0},
+		{"SignedHexFraction", "+0x1.8", 1.5},
+		{"SignedHexSubnormal", "+0x1p-1074", math.SmallestNonzeroFloat64},
+		{"NaNPayload", "nan(42)", math.Float64frombits(0x7ff800000000002a)},
+		{"PlusNaN", "+nan", math.Float64frombits(0x7ff8000000000000)},
+		{"ZeroExponent", "0.00e-9999", 0.0},
+		{"ZeroExponentPositive", "0e+9999", 0.0},
+		{"NegativeSubnormal", "-2.225073858507201e-308", nil},
+		{"Separator", "1_000.0", nil},
+		{"LeadingSpace", " 2", nil},
+		{"TrailingSpace", "2 ", nil},
+		{"Empty", "", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := coll.InsertOne(ctx, bson.M{"_id": tc.name, "s": tc.input})
+			require.NoError(t, err)
+			for _, input := range []any{tc.input, "$s"} {
+				expr := bson.M{"$convert": bson.M{"input": input, "to": "double", "onError": "invalid"}}
+				var got bson.M
+				err := coll.FindOne(ctx, bson.M{"_id": tc.name}, options.FindOne().SetProjection(bson.M{"v": expr})).Decode(&got)
+				require.NoError(t, err)
+				if tc.want == nil {
+					require.Equal(t, "invalid", got["v"])
+					continue
+				}
+				require.IsType(t, float64(0), got["v"])
+				v := got["v"].(float64)
+				require.Equal(t, math.Float64bits(tc.want.(float64)), math.Float64bits(v))
+			}
+			if tc.want != nil {
+				return
+			}
+			_, err = coll.Aggregate(ctx, bson.A{bson.M{"$match": bson.M{"_id": "absent"}}, bson.M{"$project": bson.M{"v": bson.M{"$toDouble": tc.input}}}})
+			var cmdErr mongo.CommandError
+			require.ErrorAs(t, err, &cmdErr)
+			require.Equal(t, int32(241), cmdErr.Code)
 		})
 	}
 }
