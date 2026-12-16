@@ -490,9 +490,10 @@ db.orders.aggregate([
 ```
 
 Use `{ db: "reporting", coll: "shippedOrders" }` as the stage argument
-to specify a destination database. FerretDB creates the destination even
-when no documents match. It publishes the collection after all writes
-succeed and returns an empty cursor.
+to specify a destination database. The internal databases `admin`, `config`,
+and `local` are unavailable as `$out` and `$merge` destinations. FerretDB
+creates the destination even when no documents match. It publishes the
+collection after all writes succeed and returns an empty cursor.
 
 On SQLite, PostgreSQL, MySQL, and shared SQL backends, `$out` can also
 atomically replace an existing regular collection and preserve secondary
@@ -543,7 +544,8 @@ The `into` option also accepts a document containing `coll` and an
 optional `db`. Supported matched modes include `merge`, `replace`,
 `keepExisting`, `fail`, and an update pipeline. The pipeline can use
 the incoming document as `$$new` or use explicit source variables from
-`let`. The source pipeline, `let` bindings, and matched pipeline share
+`let`. With `whenNotMatched: "insert"`, `$$new` is available alongside
+custom bindings. The source pipeline, `let` bindings, and matched pipeline share
 one `$$NOW` value for the command. An error evaluating a source binding
 leaves the pending batch unwritten. Unmatched modes include `insert`, `discard`, and `fail`.
 Use valid combinations of these modes.

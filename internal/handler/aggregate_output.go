@@ -27,7 +27,6 @@ import (
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
-	"github.com/FerretDB/FerretDB/internal/util/must"
 )
 
 type aggregateOutput struct {
@@ -39,12 +38,9 @@ type aggregateOutput struct {
 
 // prepareAggregateOutput resolves a validated $out destination.
 func (h *Handler) prepareAggregateOutput(ctx context.Context, dbName string, spec any) (*aggregateOutput, error) {
-	var name string
+	dbName, name := aggregateWriteNamespace(dbName, spec)
 	var timeSeries *backends.TimeSeriesOptions
-	switch spec := spec.(type) {
-	case string:
-		name = spec
-	case *types.Document:
+	if spec, ok := spec.(*types.Document); ok {
 		if options, _ := spec.Get("timeseries"); options != nil && options != types.Null {
 			opts, err := parseTimeSeriesOptions("$out", options)
 			if err != nil {
@@ -52,8 +48,6 @@ func (h *Handler) prepareAggregateOutput(ctx context.Context, dbName string, spe
 			}
 			timeSeries = &opts
 		}
-		dbName = must.NotFail(spec.Get("db")).(string)
-		name = must.NotFail(spec.Get("coll")).(string)
 	}
 	db, err := h.b.Database(dbName)
 	if backends.ErrorCodeIs(err, backends.ErrorCodeDatabaseNameIsInvalid) {

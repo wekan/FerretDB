@@ -44,7 +44,7 @@ type aggregateMerge struct {
 }
 
 func (h *Handler) prepareAggregateMerge(ctx context.Context, dbName string, target any, vars *types.Document) (*aggregateMerge, error) {
-	m := &aggregateMerge{db: dbName, matched: "merge", notMatched: "insert", vars: vars}
+	m := &aggregateMerge{matched: "merge", notMatched: "insert", vars: vars}
 	keyNames := []string{"_id"}
 	if spec, ok := target.(*types.Document); ok {
 		target = must.NotFail(spec.Get("into"))
@@ -81,15 +81,7 @@ func (h *Handler) prepareAggregateMerge(ctx context.Context, dbName string, targ
 			m.let = local.(*types.Document)
 		}
 	}
-	switch into := target.(type) {
-	case string:
-		m.collection = into
-	case *types.Document:
-		m.collection = must.NotFail(into.Get("coll")).(string)
-		if name, err := into.Get("db"); err == nil {
-			m.db = name.(string)
-		}
-	}
+	m.db, m.collection = aggregateWriteNamespace(dbName, target)
 	for _, name := range keyNames {
 		key, err := types.NewPathFromString(name)
 		if err != nil {
@@ -356,7 +348,7 @@ func (m *aggregateMerge) sourceVariables(ctx context.Context, doc *types.Documen
 		return nil, nil
 	}
 	vars := m.vars.DeepCopy()
-	if m.let == nil {
+	if m.let == nil || m.notMatched == "insert" && !m.let.Has("new") {
 		vars.Set("new", doc)
 	}
 	for _, name := range m.let.Keys() {

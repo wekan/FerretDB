@@ -191,13 +191,13 @@ func TestAggregateMergeUniqueKey(t *testing.T) {
 	cursor, err := source.Aggregate(ctx, mongo.Pipeline{
 		{{"$unset", "_id"}},
 		{{"$merge", bson.D{{"into", target.Name()}, {"on", "key"}, {"let", bson.D{{"incoming", "$value"}}},
-			{"whenMatched", bson.A{bson.D{{"$set", bson.D{{"value", "$$incoming"}}}}}}}}},
+			{"whenMatched", bson.A{bson.D{{"$set", bson.D{{"value", bson.D{{"$add", bson.A{"$$incoming", "$$new.value"}}}}}}}}}}}},
 	}, options.Aggregate().SetAllowDiskUse(false))
 	require.NoError(t, err)
 	require.NoError(t, cursor.Close(ctx))
 	var record bson.M
 	require.NoError(t, target.FindOne(ctx, bson.D{{"_id", 9}}).Decode(&record))
-	require.EqualValues(t, 5, record["value"])
+	require.EqualValues(t, 10, record["value"])
 }
 
 func TestAggregateMergeRejectsInvalidKeys(t *testing.T) {
@@ -572,5 +572,37 @@ func TestAggregateOutReplaceTimeSeries(t *testing.T) {
 		require.NoError(t, cursor.All(ctx, &infos))
 		require.Len(t, infos, 1)
 		require.EqualValues(t, ttl, infos[0]["options"].(bson.M)["expireAfterSeconds"])
+	}
+}
+
+func TestAggregateWriteRejectsInternalDestinations(t *testing.T) {
+	t.Parallel()
+	ctx, source := setup.Setup(t)
+	for _, name := range []string{"admin", "config", "local"} {
+		for _, stage := range []struct {
+			name string
+			code int32
+		}{{"$out", 31321}, {"$merge", 31320}} {
+			for _, shorthand := range []bool{false, true} {
+				db := source.Database()
+				var target any = bson.D{{"db", name}, {"coll", "output"}}
+				if shorthand {
+					db = db.Client().Database(name)
+					target = "output"
+				} else if stage.name == "$merge" {
+					target = bson.D{{"into", target}}
+				}
+				aggregate := bson.D{
+					{"aggregate", source.Name()},
+					{"pipeline", bson.A{bson.D{{stage.name, target}}}},
+					{"cursor", bson.D{}},
+				}
+				for _, command := range []bson.D{aggregate, {{"explain", aggregate}, {"verbosity", "queryPlanner"}}} {
+					var cmdErr mongo.CommandError
+					require.ErrorAs(t, db.RunCommand(ctx, command).Err(), &cmdErr)
+					require.Equal(t, stage.code, cmdErr.Code, "%s targets %s (shorthand: %t)", stage.name, name, shorthand)
+				}
+			}
+		}
 	}
 }

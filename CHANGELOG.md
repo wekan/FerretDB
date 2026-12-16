@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Supply implicit `$$new` to insert-mode `$merge` update pipelines with
+  custom source bindings. Reject `$merge` and `$out` destinations in
+  the internal databases `admin`, `config`, and `local`.
+
 - Atomically replace existing SQLite time-series collections with `$out`.
   Preserve retention and secondary indexes, inherit omitted bucketing
   options, and reject mismatched options or concurrent catalog changes.

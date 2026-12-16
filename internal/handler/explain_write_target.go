@@ -52,14 +52,15 @@ func aggregationWriteStage(stage *types.Document, last bool) (string, error) {
 
 // validateAggregationWriteTarget checks options and reads index metadata when required.
 func (h *Handler) validateAggregationWriteTarget(ctx context.Context, stage string, target any, command, collation *types.Document) error {
+	var err error
 	switch value := target.(type) {
 	case string:
-		return validateExplainTargetCollection(stage, value)
+		err = validateExplainTargetCollection(stage, value)
 	case *types.Document:
-		if stage == "$out" {
-			return validateExplainTargetNamespace(stage, "$out", value)
+		if stage == "$merge" {
+			return h.validateExplainMerge(ctx, value, command, collation)
 		}
-		return h.validateExplainMerge(ctx, value, command, collation)
+		err = validateExplainTargetNamespace(stage, "$out", value)
 	default:
 		if stage == "$out" {
 			return handlererrors.NewCommandErrorMsg(handlererrors.ErrOutTargetType,
@@ -67,6 +68,36 @@ func (h *Handler) validateAggregationWriteTarget(ctx context.Context, stage stri
 		}
 		return handlererrors.NewCommandErrorMsg(handlererrors.ErrTypeMismatch,
 			fmt.Sprintf("$merge requires a string or object argument, but found %s", handlerparams.AliasFromType(value)))
+	}
+	if err != nil {
+		return err
+	}
+	db, _ := aggregateWriteNamespace(must.NotFail(command.Get("$db")).(string), target)
+	return validateAggregationWriteDatabase(stage, db)
+}
+
+// aggregateWriteNamespace resolves a validated string or document target.
+func aggregateWriteNamespace(db string, target any) (string, string) {
+	if name, ok := target.(string); ok {
+		return db, name
+	}
+	spec := target.(*types.Document)
+	if value, err := spec.Get("db"); err == nil {
+		db = value.(string)
+	}
+	return db, must.NotFail(spec.Get("coll")).(string)
+}
+
+func validateAggregationWriteDatabase(stage, db string) error {
+	switch db {
+	case "admin", "config", "local":
+		code := handlererrors.ErrorCode(31320)
+		if stage == "$out" {
+			code = 31321
+		}
+		return handlererrors.NewCommandErrorMsg(code, stage+" cannot target internal database "+db)
+	default:
+		return nil
 	}
 }
 
@@ -220,10 +251,14 @@ func (h *Handler) validateExplainMerge(ctx context.Context, spec, command, colla
 			return err
 		}
 	}
+	target := must.NotFail(spec.Get("into"))
+	database, collection := aggregateWriteNamespace(must.NotFail(command.Get("$db")).(string), target)
 	if len(keys) != 0 {
-		return h.validateExplainMergeIndex(ctx, must.NotFail(spec.Get("into")), command, keys, collation)
+		if err := h.validateExplainMergeIndex(ctx, database, collection, keys, collation); err != nil {
+			return err
+		}
 	}
-	return nil
+	return validateAggregationWriteDatabase("$merge", database)
 }
 
 // validateExplainMergePipeline parses the matched pipeline without executing
@@ -306,19 +341,7 @@ func parseExplainMergeKeys(value any) (map[string]struct{}, error) {
 
 // validateExplainMergeIndex checks an explicit merge key against ready index metadata.
 // No destination collection or index is created by the dry run.
-func (h *Handler) validateExplainMergeIndex(ctx context.Context, into any, command *types.Document, keys map[string]struct{}, collation *types.Document) error {
-	database := must.NotFail(command.Get("$db")).(string)
-	var collection string
-	switch target := into.(type) {
-	case string:
-		collection = target
-	case *types.Document:
-		collection = must.NotFail(target.Get("coll")).(string)
-		if value, err := target.Get("db"); err == nil {
-			database = value.(string)
-		}
-	}
-
+func (h *Handler) validateExplainMergeIndex(ctx context.Context, database, collection string, keys map[string]struct{}, collation *types.Document) error {
 	db, err := h.b.Database(database)
 	if err != nil {
 		return err
