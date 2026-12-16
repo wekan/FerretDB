@@ -1421,6 +1421,12 @@ func TestQueryTextIndexOptionsValidation(t *testing.T) {
 		{"invalidVersion", nil, options.Index().SetTextVersion(4)},
 		{"zeroVersion", nil, options.Index().SetTextVersion(0)},
 		{"invalidLanguage", nil, options.Index().SetDefaultLanguage("unrecognized")},
+		{"emptyOverride", nil, options.Index().SetLanguageOverride("")},
+		{"dottedOverride", nil, options.Index().SetLanguageOverride("locale.tag")},
+		{"dollarOverride", nil, options.Index().SetLanguageOverride("$locale")},
+		{"emptyWeightPath", nil, options.Index().SetWeights(bson.D{{"", 1}})},
+		{"emptyWeightComponent", nil, options.Index().SetWeights(bson.D{{"details..title", 1}})},
+		{"dollarWeightComponent", nil, options.Index().SetWeights(bson.D{{"details.$title", 1}})},
 		{"splitTextFields", bson.D{{"body", "text"}, {"tenant", 1}, {"title", "text"}}, nil},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -1437,7 +1443,7 @@ func TestQueryTextIndexOptionsValidation(t *testing.T) {
 	t.Run("legacyOptions", func(t *testing.T) {
 		_, err := collection.Indexes().CreateOne(ctx, mongo.IndexModel{
 			Keys: bson.D{{"body", "text"}, {"tenant", 1}, {"title", "text"}},
-			Options: options.Index().SetTextVersion(1).SetDefaultLanguage("unrecognized").
+			Options: options.Index().SetTextVersion(1).SetDefaultLanguage("unrecognized").SetLanguageOverride("locale.tag").
 				SetWeights(bson.D{{"body", 99999}}),
 		})
 		require.NoError(t, err)

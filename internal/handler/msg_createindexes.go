@@ -851,6 +851,24 @@ func validateTextIndexSpec(command string, spec *types.Document, index backends.
 		return handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrCannotCreateIndex,
 			"Unsupported default language for text index", command)
 	}
+	if spec.Has("language_override") {
+		override := index.TextOptions.LanguageOverride
+		if override == "" || strings.HasPrefix(override, "$") || strings.ContainsRune(override, '.') {
+			return handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrCannotCreateIndex,
+				"Text index language_override must be a nonempty field name without dots or a leading dollar sign", command)
+		}
+	}
+	for field := range index.TextIndexWeights() {
+		if field == "$**" {
+			continue
+		}
+		for _, part := range strings.Split(field, ".") {
+			if part == "" || strings.HasPrefix(part, "$") {
+				return handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrCannotCreateIndex,
+					"Text index weights cannot refer to an empty field or a field starting with a dollar sign", command)
+			}
+		}
+	}
 	return nil
 }
 

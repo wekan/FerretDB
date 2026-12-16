@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Validate the language override field name and weighted paths when
+  creating version 2 and 3 text indexes. Keep legacy version 1 rules.
+
 - Include fields named only in text-index `weights` in text matching,
   scoring, and `listIndexes`. A `$**` weight enables wildcard text matching.
 

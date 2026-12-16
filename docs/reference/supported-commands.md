@@ -205,6 +205,10 @@ Text index versions are 1, 2, and 3, and field weights range from 1 to 99,999.
 Versions 2 and 3 require a recognized default language and adjacent text keys
 in a compound index. Paths listed only in `weights` are searchable and appear
 in `listIndexes`. Adding `$**` to `weights` enables wildcard matching.
+In versions 2 and 3, `language_override` must be a nonempty field name
+without dots or a leading dollar sign. Weighted paths in these versions
+cannot include empty components or components beginning with a dollar sign,
+except for the wildcard `$**`.
 
 A collection can have one text index, including a hidden one. Repeating the
 same definition with explicit default weights and language settings is
