@@ -264,7 +264,7 @@ func TestAggregateLocalTextSearchIndexes(t *testing.T) {
 		t.Skip("Local scan analyzers use the local search catalog")
 	}
 	ctx, coll := setup.Setup(t)
-	_, err := coll.InsertMany(ctx, []any{bson.M{"_id": 1, "label": "ÄÖ漢字 test", "title": "Red apple", "tenant": "A", "weight": 7, "comments": bson.A{bson.M{"body": "Fresh Apple", "secret": "private"}}}, bson.M{"_id": 2, "title": "APPLE"}, bson.M{"_id": 3, "title": "Apple-42"}})
+	_, err := coll.InsertMany(ctx, []any{bson.M{"_id": 1, "label": "ÄÖ漢字 test", "markup": "<p>Caf&eacute; <b>Straße</b> <i>Crème</i></p><script>hidden</script>", "title": "Red apple", "tenant": "A", "weight": 7, "comments": bson.A{bson.M{"body": "Fresh Apple", "secret": "private"}}}, bson.M{"_id": 2, "title": "APPLE"}, bson.M{"_id": 3, "title": "Apple-42"}})
 	require.NoError(t, err)
 	command := func(op string, fields ...bson.E) error {
 		return coll.Database().RunCommand(ctx, append(bson.D{{op, coll.Name()}}, fields...)).Err()
@@ -407,6 +407,47 @@ func TestAggregateLocalTextSearchIndexes(t *testing.T) {
 	require.Len(t, find("label", "äö"), 1)
 	require.Len(t, find("label", "漢字"), 1)
 	require.Empty(t, find("label", "ö漢"))
+	index["searchAnalyzer"] = "lucene.keyword"
+	custom["tokenizer"] = bson.M{"type": "standard"}
+	custom["charFilters"] = bson.A{bson.M{"type": "htmlStrip", "ignoredTags": bson.A{"i"}}}
+	fold := bson.M{"type": "asciiFolding", "originalTokens": "include"}
+	custom["tokenFilters"] = bson.A{fold, lower}
+	require.NoError(t, update(index))
+	for _, word := range []string{"cafe", "café", "strasse", "straße", "creme", "i"} {
+		require.Len(t, find("markup", word), 1, word)
+	}
+	for _, word := range []string{"b", "p", "hidden", "script", "eacute"} {
+		require.Empty(t, find("markup", word), word)
+	}
+	delete(custom, "charFilters")
+	fold["originalTokens"] = "omit"
+	require.NoError(t, update(index))
+	require.Empty(t, find("label", "äö漢字"))
+	require.Len(t, find("label", "ao漢字"), 1)
+	gram := bson.M{"type": "nGram", "minGram": 2, "maxGram": 3}
+	custom["tokenizer"] = gram
+	custom["tokenFilters"] = bson.A{lower}
+	require.NoError(t, update(index))
+	require.Len(t, find("label", "ö漢"), 1)
+	require.Len(t, find("title", "d a"), 1)
+	require.Empty(t, find("title", "appl"))
+	gram["type"] = "edgeGram"
+	require.NoError(t, update(index))
+	require.Len(t, find("title", "app"), 2)
+	require.Empty(t, find("title", "ppl"))
+	custom["tokenizer"] = bson.M{"type": "standard"}
+	gram["termNotInBounds"] = "include"
+	custom["tokenFilters"] = bson.A{gram, lower}
+	require.NoError(t, update(index))
+	require.Len(t, find("title", "app"), 3)
+	require.Len(t, find("title", "apple"), 3)
+	gram["type"] = "nGram"
+	gram["termNotInBounds"] = "omit"
+	require.NoError(t, update(index))
+	require.Len(t, find("title", "ppl"), 3)
+	require.Empty(t, find("title", "d a"))
+	require.Empty(t, find("title", "apple"))
+	delete(index, "searchAnalyzer")
 	custom["tokenFilters"] = bson.A{lower}
 	custom["tokenizer"] = bson.M{"type": "keyword"}
 	index["mappings"] = bson.M{"fields": bson.M{"title": bson.M{"type": "string", "analyzer": "lucene.standard", "multi": bson.M{"whole": bson.M{"type": "string", "analyzer": "parts"}}}}}
@@ -416,6 +457,9 @@ func TestAggregateLocalTextSearchIndexes(t *testing.T) {
 	require.Len(t, find("title", "apple"), 3)
 	for _, bad := range []bson.A{
 		{custom, custom},
+		{bson.M{"name": "parts", "tokenizer": bson.M{"type": "nGram", "minGram": 3, "maxGram": 2}}},
+		{bson.M{"name": "parts", "tokenizer": bson.M{"type": "keyword"}, "tokenFilters": bson.A{bson.M{"type": "asciiFolding", "originalTokens": true}}}},
+		{bson.M{"name": "parts", "tokenizer": bson.M{"type": "keyword"}, "charFilters": bson.A{bson.M{"type": "htmlStrip", "ignoredTags": bson.A{42}}}}},
 		{bson.M{"name": "lucene.invalid", "tokenizer": bson.M{"type": "keyword"}}},
 		{bson.M{"name": "parts", "tokenizer": bson.M{"type": "regexSplit", "pattern": "["}}},
 		{bson.M{"name": "parts", "tokenizer": bson.M{"type": "keyword"}, "tokenFilters": bson.A{bson.M{"type": "length", "min": 3, "max": 1}}}},

@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Add HTML stripping, Latin ASCII folding and Unicode n-grams to custom
+  search analyzers. Generate prefixes or substrings from whole fields or
+  individual tokens, then run subsequent filters on each generated token.
+
 - Support named custom search analyzers with ordered character mappings,
   standard, whitespace, keyword and regexSplit tokenizers, and lowercase,
   length and stopword filters. Validate definitions before catalog writes.

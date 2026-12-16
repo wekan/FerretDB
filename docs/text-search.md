@@ -123,6 +123,63 @@ run in array order. Names must be unique and cannot start with `lucene.`,
   inclusive `min` and `max` bounds (defaults 0 and 255 code points).
   `stopword` removes listed `tokens` and defaults to `ignoreCase: true`.
 
+### Search prefixes in HTML content
+
+The following analyzer strips markup, splits visible text into words and
+indexes lowercase prefixes of each word during the scan. Use a separate
+query analyzer so a long query does not also match on its shortest prefix.
+
+```javascript
+db.runCommand({
+  createSearchIndexes: "articles",
+  indexes: [{
+    name: "bodyPrefixes",
+    definition: {
+      mappings: { dynamic: true },
+      analyzer: "prefixes",
+      searchAnalyzer: "words",
+      analyzers: [
+        {
+          name: "prefixes",
+          charFilters: [{ type: "htmlStrip", ignoredTags: [] }],
+          tokenizer: { type: "standard" },
+          tokenFilters: [
+            { type: "lowercase" }, { type: "asciiFolding" },
+            { type: "edgeGram", minGram: 2, maxGram: 12, termNotInBounds: "include" }
+          ]
+        },
+        {
+          name: "words",
+          tokenizer: { type: "standard" },
+          tokenFilters: [{ type: "lowercase" }, { type: "asciiFolding" }]
+        }
+      ]
+    }
+  }]
+});
+db.articles.aggregate([{ $search: {
+  index: "bodyPrefixes", text: { path: "body", query: "caf" }
+} }]);
+```
+
+This matches `<b>Caf&eacute;</b>`. The local implementation supports these
+[character filters](https://www.mongodb.com/docs/search/indexes/analyzers/character-filters/),
+[tokenizers](https://www.mongodb.com/docs/search/indexes/analyzers/tokenizers/)
+and [token filters](https://www.mongodb.com/docs/search/indexes/analyzers/token-filters/).
+
+- `htmlStrip` decodes entities and skips comments, scripts and styles.
+  List tag names in `ignoredTags` to retain their markup. HTML parsing and
+  word boundaries can differ from Lucene. Stored values remain unchanged.
+- `asciiFolding` removes Latin accents and converts common characters such
+  as `ß` to `ss`. Set `originalTokens: "include"` to emit the original too.
+  The local substitutions cover a subset of Lucene's folding table.
+- `nGram` emits substrings and `edgeGram` emits prefixes. As tokenizers they
+  process the entire field value, including spaces. As filters they process
+  each incoming token. Set `termNotInBounds: "include"` on a filter to keep
+  the original when its length falls outside the range. The default is
+  `"omit"`. Local scans allow one gram component per analyzer, with
+  `1 <= minGram <= maxGram <= 255` measured in Unicode code points.
+
 ### Static and mixed mappings
 
 Declare searchable paths under `fields`. With `dynamic: false`, omitted

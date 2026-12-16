@@ -30,12 +30,13 @@ import (
 type analyzerRegistry map[string]*textAnalyzer
 type tokenFilter func(string) string
 type textAnalyzer struct {
-	builtin   string
-	mappings  []*strings.Replacer
-	tokenizer string
-	split     *regexp.Regexp
-	limit     int
-	filters   []tokenFilter
+	builtin    string
+	characters []func(string) string
+	grams      tokenExpansion
+	tokenizer  string
+	split      *regexp.Regexp
+	limit      int
+	filters    []tokenExpansion
 }
 
 func newAnalyzerRegistry(def *types.Document) (analyzerRegistry, error) {
@@ -113,6 +114,12 @@ func compileAnalyzer(spec *types.Document) (*textAnalyzer, error) {
 	kind, _ := tok.Get("type")
 	a.tokenizer, _ = kind.(string)
 	switch a.tokenizer {
+	case "nGram", "edgeGram":
+		grams, err := compileGrams(tok, false)
+		if err != nil {
+			return nil, err
+		}
+		a.grams = grams
 	case "keyword":
 		if tok.Len() != 1 {
 			return nil, searchError("Unexpected keyword tokenizer option")
@@ -144,6 +151,14 @@ func compileAnalyzer(spec *types.Document) (*textAnalyzer, error) {
 	growth := 1.0
 	err := analyzerObjects(spec, "charFilters", func(filter *types.Document) error {
 		kind, _ := filter.Get("type")
+		if kind == "htmlStrip" {
+			strip, err := compileHTMLStrip(filter)
+			if err != nil {
+				return err
+			}
+			a.characters = append(a.characters, strip)
+			return nil
+		}
 		raw, _ := filter.Get("mappings")
 		table, ok := raw.(*types.Document)
 		if kind != "mapping" || filter.Len() != 2 || !ok || table.Len() == 0 {
@@ -166,18 +181,38 @@ func compileAnalyzer(spec *types.Document) (*textAnalyzer, error) {
 		if growth > 16 {
 			return searchError("Character mapping expansion exceeds 16x")
 		}
-		a.mappings = append(a.mappings, strings.NewReplacer(pairs...))
+		a.characters = append(a.characters, strings.NewReplacer(pairs...).Replace)
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
+	hasGrams := a.grams != nil
 	err = analyzerObjects(spec, "tokenFilters", func(filter *types.Document) error {
-		f, err := compileTokenFilter(filter)
+		kind, _ := filter.Get("type")
+		var expand tokenExpansion
+		switch kind {
+		case "nGram", "edgeGram":
+			if hasGrams {
+				return searchError("Only one gram component per analyzer is supported")
+			}
+			hasGrams = true
+			expand, err = compileGrams(filter, true)
+		case "asciiFolding":
+			expand, err = compileASCIIFolding(filter)
+		default:
+			var f tokenFilter
+			f, err = compileTokenFilter(filter)
+			expand = func(token string, emit func(string)) {
+				if out := f(token); out != "" {
+					emit(out)
+				}
+			}
+		}
 		if err != nil {
 			return err
 		}
-		a.filters = append(a.filters, f)
+		a.filters = append(a.filters, expand)
 		return nil
 	})
 	return a, err
@@ -258,24 +293,27 @@ func (a *textAnalyzer) analyze(value string, visit func(string)) int {
 	if a.builtin != "" {
 		return analyzeText(a.builtin, value, visit)
 	}
-	for _, mapping := range a.mappings {
-		value = mapping.Replace(value)
+	for _, transform := range a.characters {
+		value = transform(value)
 	}
 	count := 0
 	emit := func(token string) {
-		if token == "" {
-			return
+		if token != "" {
+			count++
+			visit(token)
 		}
-		for _, filter := range a.filters {
-			token = filter(token)
-			if token == "" {
-				return
+	}
+	for i := len(a.filters) - 1; i >= 0; i-- {
+		next, filter := emit, a.filters[i]
+		emit = func(token string) {
+			if token != "" {
+				filter(token, next)
 			}
 		}
-		count++
-		visit(token)
 	}
 	switch a.tokenizer {
+	case "nGram", "edgeGram":
+		a.grams(value, emit)
 	case "keyword":
 		emit(value)
 	case "regexSplit":
