@@ -191,11 +191,21 @@ func (d *database) Stats(ctx context.Context, _ *backends.DatabaseStatsParams) (
 	return result, nil
 }
 
-func (c *collection) Explain(_ context.Context, params *backends.ExplainParams) (*backends.ExplainResult, error) {
+func (c *collection) Explain(ctx context.Context, params *backends.ExplainParams) (*backends.ExplainResult, error) {
+	index, bounds, err := c.readHashHint(ctx, params.IndexHint, params.Min, params.Max, false)
+	if err != nil {
+		return nil, err
+	}
 	_, indexed := exactDocumentID(params.Filter)
 	fields := []any{"stage", "COLLSCAN"}
 	if indexed {
 		fields = []any{"stage", "IXSCAN", "indexName", backends.DefaultIndexName}
+	}
+	if !indexed && index.Name != "" {
+		if _, args := c.hintedHashCandidates("", nil, index, params.Filter); len(args) != 0 {
+			indexed = true
+			fields = []any{"stage", "IXSCAN", "indexName", index.Name}
+		}
 	}
 	direction := naturalDirection(params.Sort)
 	switch direction {
@@ -210,7 +220,7 @@ func (c *collection) Explain(_ context.Context, params *backends.ExplainParams) 
 	}
 	return &backends.ExplainResult{
 		QueryPlanner: plan, FilterPushdown: indexed, SortPushdown: direction != 0,
-		LimitPushdown: params.Filter.Len() == 0 && params.Limit > 0,
+		LimitPushdown: bounds == nil && params.Filter.Len() == 0 && params.Limit > 0,
 	}, nil
 }
 

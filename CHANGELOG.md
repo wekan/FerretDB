@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Honor shared SQL hashed-index find hints and raw hash bounds. Test the
+  catalog lookup and bounded reads on DuckDB and Turso.
+
 - Honor native PostgreSQL hashed-index find hints and explicit raw hash
   bounds. Use the chosen index expression for eligible SQL equality and
   signed integer range predicates.

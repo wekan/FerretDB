@@ -309,16 +309,25 @@ func (c *collection) filterCandidates(query string, args []any, filter *types.Do
 }
 
 func (c *collection) equalityCandidateSQL(query string, args []any, field string, keys [][]byte) (string, []any) {
+	return c.equalityCandidateSQLForIndex(query, args, field, keys, nil)
+}
+
+func (c *collection) equalityCandidateSQLForIndex(query string, args []any, field string, keys [][]byte, indexKey []byte) (string, []any) {
 	p := c.dialect.bind
 	fieldMarker := p(len(args) + 1)
 	args = append(args, []byte(field))
+	var indexPredicate string
+	if indexKey != nil {
+		indexPredicate = " AND i.index_key = " + p(len(args)+1)
+		args = append(args, indexKey)
+	}
 	markers := make([]string, len(keys))
 	for i, key := range keys {
 		markers[i] = p(len(args) + 1)
 		args = append(args, key)
 	}
 	query += " AND NOT EXISTS (SELECT 1 FROM ferret_indexes i WHERE i.collection_id = d.collection_id" +
-		" AND i.equality_field = " + fieldMarker + " AND NOT EXISTS (" +
+		" AND i.equality_field = " + fieldMarker + indexPredicate + " AND NOT EXISTS (" +
 		"SELECT 1 FROM ferret_equality_keys k WHERE k.collection_id = i.collection_id AND k.index_key = i.index_key" +
 		" AND k.value_key IN (" + strings.Join(markers, ", ") + ") AND k.document_key = d.document_key))"
 	return query, args

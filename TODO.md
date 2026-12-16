@@ -157,7 +157,9 @@ newest push, and the platforms each test image publishes from its registry.
   DuckDB, and Turso. Verify the remaining hosted SQL dialects.
   SQLite, MySQL, MariaDB, and native PostgreSQL honor hashed-index find hints
   and explicit bounds. They can seek signed integer endpoints on leading
-  hash keys. Add hashed hints and explicit bounds to the remaining backends.
+  hash keys. The shared SQL catalog accepts hashed hints and applies exact
+  BSON bounds, verified on DuckDB and Turso. Verify hosted SQL dialects and
+  extend physical range planning beyond digest-based equality keys.
   Expand prefix planning beyond supported scalar equality and membership,
   and implement maintenance and lookups on the remaining backend paths.
   MySQL builds and backfills native hashed indexes and maintains keys in the

@@ -637,7 +637,9 @@ indexes. Its query planner uses scalar equality, `$eq`, and small
 `$or` filters. FerretDB rechecks the full BSON filter.
 Run the local catalog and wire tests on DuckDB and Turso with
 `./build.sh test-sqlstore-local`. They cover Decimal128 and BSON undefined
-hashed keys and mixed numeric queries with dotted compound prefixes.
+hashed keys, mixed numeric queries with dotted compound prefixes, and
+hashed-index find hints by name and key pattern. The shared SQL catalog
+uses digest keys for equality and checks explicit raw hash bounds in BSON.
 
 | Command                           | Argument / Option              | Property                  | Status | Comments                                                  |
 | --------------------------------- | ------------------------------ | ------------------------- | ------ | --------------------------------------------------------- |

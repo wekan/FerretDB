@@ -15,12 +15,15 @@
 package sqlstore
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/binary"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/backends/indexbounds"
 	"github.com/FerretDB/FerretDB/internal/bson"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/must"
@@ -111,4 +114,86 @@ func collectHashedFields(filter *types.Document, seen map[string]bool, fields *[
 			}
 		}
 	}
+}
+
+// readHashHint resolves explicit names and key patterns against the SQL catalog.
+func (c *collection) readHashHint(ctx context.Context, hint any, min, max *types.Document, ordered bool) (backends.IndexInfo, *indexbounds.Bounds, error) {
+	bounded := min.Len() != 0 || max.Len() != 0
+	if hint == nil {
+		if bounded {
+			return backends.IndexInfo{}, nil, backends.ErrIndexBoundsHintRequired
+		}
+		return backends.IndexInfo{}, nil, nil
+	}
+	result, err := c.ListIndexes(ctx, nil)
+	if backends.ErrorCodeIs(err, backends.ErrorCodeCollectionDoesNotExist) {
+		return backends.IndexInfo{}, nil, nil
+	}
+	if err != nil {
+		return backends.IndexInfo{}, nil, err
+	}
+	var match backends.IndexInfo
+	for _, index := range result.Indexes {
+		if index.Hidden || !hashedHintMatches(hint, index) {
+			continue
+		}
+		if match.Name != "" {
+			return backends.IndexInfo{}, nil, backends.ErrIndexHintAmbiguous
+		}
+		match = index
+	}
+	if match.Name == "" {
+		return backends.IndexInfo{}, nil, backends.ErrIndexHintNotFound
+	}
+	if !slices.ContainsFunc(match.Key, func(key backends.IndexKeyPair) bool { return key.Hashed }) {
+		if bounded {
+			return backends.IndexInfo{}, nil, backends.ErrIndexHintUnsupported
+		}
+		return backends.IndexInfo{}, nil, nil
+	}
+	bounds, err := indexbounds.New(match.Key, min, max, ordered)
+	return match, bounds, err
+}
+
+func hashedHintMatches(hint any, index backends.IndexInfo) bool {
+	switch hint := hint.(type) {
+	case string:
+		return hint == index.Name
+	case *types.Document:
+		if hint.Len() != len(index.Key) {
+			return false
+		}
+		for i, field := range hint.Keys() {
+			key := index.Key[i]
+			if key.Field != field || key.Plane2D || key.Sphere2D {
+				return false
+			}
+			var want any = int32(1)
+			if key.Hashed {
+				want = "hashed"
+			} else if key.Descending {
+				want = int32(-1)
+			}
+			if types.CompareForAggregation(must.NotFail(hint.Get(field)), want) != types.Equal {
+				return false
+			}
+		}
+		return true
+	default:
+		return false
+	}
+}
+
+func (c *collection) hintedHashCandidates(query string, args []any, index backends.IndexInfo, filter *types.Document) (string, []any) {
+	key := sha256.Sum256([]byte(index.Name))
+	hashIndex, _ := hashedEqualityIndex(key[:], index)
+	hashes := backends.ScalarEqualityHashes(backends.HashedEqualityValues(filter, hashIndex.field))
+	if len(hashes) == 0 || len(args)+len(hashes)+2 > 32 {
+		return query, args
+	}
+	keys := make([][]byte, len(hashes))
+	for i, hash := range hashes {
+		keys[i] = sqlHashedValueKey(hash.(int64))
+	}
+	return c.equalityCandidateSQLForIndex(query, args, hashedFieldMarker(hashIndex.field), keys, hashIndex.key)
 }

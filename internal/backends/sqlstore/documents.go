@@ -38,6 +38,10 @@ type collection struct {
 const documentsByDatabase = " FROM ferret_documents d JOIN ferret_collections c ON d.collection_id = c.collection_id WHERE c.database_name = "
 
 func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*backends.QueryResult, error) {
+	index, bounds, err := c.readHashHint(ctx, params.IndexHint, params.Min, params.Max, params.OrderByIndex)
+	if err != nil {
+		return nil, queryError(ctx, err)
+	}
 	p := c.dialect.bind
 	query := "SELECT d.record_id"
 	if !params.OnlyRecordIDs {
@@ -66,8 +70,9 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 		}
 		query += " AND d.document_key = " + p(len(args)+1)
 		args = append(args, key)
+	} else if index.Name != "" {
+		query, args = c.hintedHashCandidates(query, args, index, params.Filter)
 	} else {
-		var err error
 		query, args, err = c.filterCandidates(query, args, params.Filter)
 		if err != nil {
 			return nil, err
@@ -83,7 +88,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 	}
 	// The handler rechecks the filter. With a filter we must leave limiting to
 	// the handler because an early limit could hide valid matches.
-	if params.Limit > 0 && params.Filter.Len() == 0 {
+	if params.Limit > 0 && params.Filter.Len() == 0 && bounds == nil {
 		query += c.dialect.limitRows(p(len(args) + 1))
 		args = append(args, params.Limit)
 	}
@@ -92,7 +97,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 		return nil, queryError(ctx, err)
 	}
 	return &backends.QueryResult{
-		Iter:              &documentRows{ctx: ctx, rows: rows, onlyIDs: params.OnlyRecordIDs},
+		Iter:              bounds.Wrap(ctx, &documentRows{ctx: ctx, rows: rows, onlyIDs: params.OnlyRecordIDs}, params.OrderByIndex),
 		CollectionScanned: params.MeasureCollectionScan,
 	}, nil
 }

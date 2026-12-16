@@ -458,7 +458,7 @@ func TestCommandsCompoundHashedDecimalPrefix(t *testing.T) {
 
 func TestCommandsHashedIndexHint(t *testing.T) {
 	t.Parallel()
-	if !setup.IsSQLite(t) && !setup.IsMySQL(t) && !setup.IsMongoDB(t) && !setup.IsPostgreSQL(t) {
+	if !setup.IsSQLite(t) && !setup.IsMySQL(t) && !setup.IsMongoDB(t) && !setup.IsPostgreSQL(t) && !setup.IsSQLStore(t) {
 		t.Skip("requires a backend with hashed index hints")
 	}
 	ctx, collection := setup.Setup(t)
@@ -496,11 +496,23 @@ func TestCommandsHashedIndexHint(t *testing.T) {
 		require.Contains(t, explain.String(), name)
 		require.Contains(t, explain.String(), "SEARCH")
 	}
+	if setup.IsSQLStore(t) {
+		var explain bson.Raw
+		err := collection.Database().RunCommand(ctx, bson.D{
+			{"explain", bson.D{{"find", collection.Name()}, {"filter", bson.D{{"value", 7.9}}}, {"hint", name}}},
+		}).Decode(&explain)
+		require.NoError(t, err)
+		plan := explain.Lookup("queryPlanner").Document()
+		require.Equal(t, "IXSCAN", plan.Lookup("stage").StringValue())
+		require.Equal(t, name, plan.Lookup("indexName").StringValue())
+		_, err = collection.Find(ctx, bson.D{}, options.Find().SetHint("missing_hashed_index"))
+		require.Error(t, err)
+	}
 }
 
 func TestCommandsHashedIndexBounds(t *testing.T) {
 	t.Parallel()
-	if !setup.IsSQLite(t) && !setup.IsMySQL(t) && !setup.IsMongoDB(t) && !setup.IsPostgreSQL(t) {
+	if !setup.IsSQLite(t) && !setup.IsMySQL(t) && !setup.IsMongoDB(t) && !setup.IsPostgreSQL(t) && !setup.IsSQLStore(t) {
 		t.Skip("requires explicit hashed index bounds")
 	}
 	ctx, collection := setup.Setup(t)
