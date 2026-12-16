@@ -111,11 +111,11 @@ func anyFilterBranch(value any, test func(*types.Document) bool) bool {
 
 // FilterSupportsGeoIndexPrefix reports whether the filter supplies an indexable
 // predicate on a leading field before a non-leading geospatial key.
-func FilterSupportsGeoIndexPrefix(filter *types.Document, field string) bool {
+func FilterSupportsGeoIndexPrefix(filter *types.Document, field string, collated bool) bool {
 	if filter.Len() == 0 {
 		return false
 	}
-	nested := func(branch *types.Document) bool { return FilterSupportsGeoIndexPrefix(branch, field) }
+	nested := func(branch *types.Document) bool { return FilterSupportsGeoIndexPrefix(branch, field, collated) }
 	for _, key := range filter.Keys() {
 		value := must.NotFail(filter.Get(key))
 		switch key {
@@ -128,20 +128,27 @@ func FilterSupportsGeoIndexPrefix(filter *types.Document, field string) bool {
 				return true
 			}
 		case "$expr":
-			if expr, ok := value.(*types.Document); ok && geoIndexPrefixExpression(expr, field) {
+			if expr, ok := value.(*types.Document); ok && geoIndexPrefixExpression(expr, field, collated) {
 				return true
 			}
 		case field:
 			doc, ok := value.(*types.Document)
 			if !ok || doc.Len() == 0 || !strings.HasPrefix(doc.Keys()[0], "$") {
-				return true
+				if !collated || !containsFilterString(value) {
+					return true
+				}
+				continue
 			}
 			for _, op := range doc.Keys() {
 				switch op {
-				case "$eq", "$gt", "$gte", "$lt", "$lte", "$in", "$regex", "$type", "$mod", "$all":
+				case "$eq", "$gt", "$gte", "$lt", "$lte", "$in", "$all":
+					if !collated || !containsFilterString(must.NotFail(doc.Get(op))) {
+						return true
+					}
+				case "$regex", "$type", "$mod":
 					return true
 				case "$elemMatch":
-					if operand, _ := doc.Get(op); geoIndexPrefixElemMatch(operand) {
+					if operand, _ := doc.Get(op); geoIndexPrefixElemMatch(operand, collated) {
 						return true
 					}
 				case "$exists":
@@ -160,7 +167,7 @@ func FilterSupportsGeoIndexPrefix(filter *types.Document, field string) bool {
 				continue
 			}
 			operand, _ := parent.Get("$elemMatch")
-			if match, ok := operand.(*types.Document); ok && FilterSupportsGeoIndexPrefix(match, child) {
+			if match, ok := operand.(*types.Document); ok && FilterSupportsGeoIndexPrefix(match, child, collated) {
 				return true
 			}
 		}
@@ -170,7 +177,7 @@ func FilterSupportsGeoIndexPrefix(filter *types.Document, field string) bool {
 
 // geoIndexPrefixElemMatch distinguishes value predicates on the indexed field
 // from object predicates on paths below that field.
-func geoIndexPrefixElemMatch(operand any) bool {
+func geoIndexPrefixElemMatch(operand any, collated bool) bool {
 	doc, ok := operand.(*types.Document)
 	if !ok || doc.Len() == 0 {
 		return false
@@ -178,6 +185,9 @@ func geoIndexPrefixElemMatch(operand any) bool {
 	for _, op := range doc.Keys() {
 		switch op {
 		case "$eq", "$ne", "$gt", "$gte", "$lt", "$lte", "$in":
+			if collated && containsFilterString(must.NotFail(doc.Get(op))) {
+				return false
+			}
 		default:
 			return false
 		}
@@ -185,7 +195,7 @@ func geoIndexPrefixElemMatch(operand any) bool {
 	return true
 }
 
-func geoIndexPrefixExpression(expr *types.Document, field string) bool {
+func geoIndexPrefixExpression(expr *types.Document, field string, collated bool) bool {
 	if expr.Len() != 1 {
 		return false
 	}
@@ -212,7 +222,7 @@ func geoIndexPrefixExpression(expr *types.Document, field string) bool {
 	case *types.Array, *types.Document:
 		return false
 	case string:
-		return !strings.HasPrefix(right, "$")
+		return !collated && !strings.HasPrefix(right, "$")
 	default:
 		return true
 	}

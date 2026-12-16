@@ -386,6 +386,11 @@ func (g *geoNear) selectGeoIndex(indexes []backends.IndexInfo) error {
 	g.planar = false
 	var planar, sphere []string
 	for _, index := range indexes {
+		var collated bool
+		if index.Collation != nil {
+			locale, _ := index.Collation.Get("locale")
+			collated = locale != "simple"
+		}
 		if g.key != "" && index.Hidden {
 			continue
 		}
@@ -393,15 +398,12 @@ func (g *geoNear) selectGeoIndex(indexes []backends.IndexInfo) error {
 			if !common.FilterImplies(g.filter, index.PartialFilterExpression) {
 				continue
 			}
-			if index.Collation != nil {
-				locale, _ := index.Collation.Get("locale")
-				if locale != "simple" && common.FilterUsesStringComparison(index.PartialFilterExpression) {
-					continue
-				}
+			if collated && common.FilterUsesStringComparison(index.PartialFilterExpression) {
+				continue
 			}
 		}
 		for position, key := range index.Key {
-			if position > 0 && g.key != "" && g.hint == nil && !common.FilterSupportsGeoIndexPrefix(g.filter, index.Key[0].Field) {
+			if position > 0 && g.key != "" && g.hint == nil && !common.FilterSupportsGeoIndexPrefix(g.filter, index.Key[0].Field, collated) {
 				break
 			}
 			if g.key != "" && key.Field != g.key {

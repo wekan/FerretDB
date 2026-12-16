@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Skip collation-sensitive leading-field comparisons when planning an
+  unhinted `$geoNear` query with simple collation against a collated
+  compound index.
+
 - Recognize object `$elemMatch` predicates on indexed child paths when
   planning an unhinted `$geoNear` query with a compound index.
 
