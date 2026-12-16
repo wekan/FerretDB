@@ -493,7 +493,9 @@ initial batch up to the journal position captured for the explain. It reports
 `nJournalRecordsExamined` before event filtering and `nReturned` after
 filtering. The source, filter, transformation, and large-event splitting
 stages also report individual output counts and elapsed-time estimates.
-The splitting stage counts fragments emitted in the measured batch. Execution explain does not wait for new
+The splitting stage counts fragments emitted in the measured batch. A zero
+`cursor.batchSize` measures no events. A positive batch size limits the
+number of output events after filtering. Execution explain does not wait for new
 events or register a client cursor.
 
 On SQLite and PostgreSQL, open a MongoDB-compatible change stream on a collection

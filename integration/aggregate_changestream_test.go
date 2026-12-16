@@ -2745,32 +2745,45 @@ func TestExplainChangeStreamJournalStats(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, watch.Next(ctx), "%v", watch.Err())
 	token := watch.ResumeToken()
-	_, err = collection.InsertMany(ctx, []any{bson.D{{"_id", 1}}, bson.D{{"_id", 2}}})
+	_, err = collection.InsertMany(ctx, []any{bson.D{{"_id", 1}}, bson.D{{"_id", 2}}, bson.D{{"_id", 3}}})
 	require.NoError(t, err)
 	aggregate := bson.D{{"aggregate", collection.Name()}, {"cursor", bson.D{}},
 		{"pipeline", mongo.Pipeline{
 			{{"$changeStream", bson.D{{"resumeAfter", token}}}},
 			{{"$project", bson.D{{"documentKey", 1}}}},
-			{{"$match", bson.D{{"documentKey._id", 2}}}},
+			{{"$match", bson.D{{"documentKey._id", bson.D{{"$gte", 2}}}}}},
 		}}}
-	var result struct {
-		Stages         []bson.M `bson:"stages"`
-		ExecutionStats struct {
-			Success  bool `bson:"executionSuccess"`
-			Returned int  `bson:"nReturned"`
-			Examined int  `bson:"nJournalRecordsExamined"`
-		} `bson:"executionStats"`
+	for _, test := range []struct {
+		name               string
+		cursor             bson.D
+		examined, returned int
+	}{
+		{"default", bson.D{}, 3, 2},
+		{"empty", bson.D{{"batchSize", 0}}, 0, 0},
+		{"one", bson.D{{"batchSize", 1}}, 2, 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			aggregate[1].Value = test.cursor
+			var result struct {
+				Stages         []bson.M `bson:"stages"`
+				ExecutionStats struct {
+					Success  bool `bson:"executionSuccess"`
+					Returned int  `bson:"nReturned"`
+					Examined int  `bson:"nJournalRecordsExamined"`
+				} `bson:"executionStats"`
+			}
+			require.NoError(t, collection.Database().RunCommand(ctx,
+				bson.D{{"explain", aggregate}, {"verbosity", "executionStats"}}).Decode(&result))
+			require.True(t, result.ExecutionStats.Success)
+			require.Equal(t, test.returned, result.ExecutionStats.Returned)
+			require.Equal(t, test.examined, result.ExecutionStats.Examined)
+			require.Len(t, result.Stages, 3)
+			require.EqualValues(t, test.examined, result.Stages[0]["nReturned"])
+			require.EqualValues(t, test.examined, result.Stages[1]["nReturned"])
+			require.EqualValues(t, test.returned, result.Stages[2]["nReturned"])
+			require.Contains(t, result.Stages[1], "executionTimeMillisEstimate")
+		})
 	}
-	require.NoError(t, collection.Database().RunCommand(ctx,
-		bson.D{{"explain", aggregate}, {"verbosity", "executionStats"}}).Decode(&result))
-	require.True(t, result.ExecutionStats.Success)
-	require.Equal(t, 1, result.ExecutionStats.Returned)
-	require.Equal(t, 2, result.ExecutionStats.Examined)
-	require.Len(t, result.Stages, 3)
-	require.EqualValues(t, 2, result.Stages[0]["nReturned"])
-	require.EqualValues(t, 2, result.Stages[1]["nReturned"])
-	require.EqualValues(t, 1, result.Stages[2]["nReturned"])
-	require.Contains(t, result.Stages[1], "executionTimeMillisEstimate")
 }
 
 func TestExplainDatabaseChangeStreamJournalStats(t *testing.T) {
