@@ -629,3 +629,40 @@ func TestQueryTextWildcardWeights(t *testing.T) {
 		})
 	}
 }
+
+func TestQueryTextMultipleArrayLevels(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires text index metadata")
+	}
+	for _, test := range []struct {
+		name    string
+		version int32
+		want    []string
+	}{
+		{"v1", 1, []string{"plain"}},
+		{"v2", 2, []string{"array", "nested", "plain"}},
+		{"v3", 3, []string{"array", "nested", "plain"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ctx, collection := setup.Setup(t)
+			_, err := collection.Indexes().CreateOne(ctx, mongo.IndexModel{
+				Keys:    bson.D{{"sections.body", "text"}},
+				Options: options.Index().SetTextVersion(test.version).SetDefaultLanguage("none"),
+			})
+			require.NoError(t, err)
+			_, err = collection.InsertMany(ctx, []any{
+				bson.D{{"_id", "plain"}, {"sections", bson.D{{"body", bson.A{"coffee"}}}}},
+				bson.D{{"_id", "array"}, {"sections", bson.A{bson.D{{"body", "coffee"}}}}},
+				bson.D{{"_id", "nested"}, {"sections", bson.A{bson.D{{"body", bson.A{"coffee"}}}}}},
+				bson.D{{"_id", "adjacent"}, {"sections", bson.A{bson.A{bson.D{{"body", "coffee"}}}}}},
+			})
+			require.NoError(t, err)
+			filter := bson.D{{"$text", bson.D{{"$search", "coffee"}}}}
+			require.Equal(t, test.want, findTextIDs(t, ctx, collection, filter))
+			count, err := collection.CountDocuments(ctx, filter)
+			require.NoError(t, err)
+			require.EqualValues(t, len(test.want), count)
+		})
+	}
+}

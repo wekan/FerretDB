@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Restrict explicit version 1 text-index paths to arrays of strings at the
+  terminal field. Dotted paths no longer traverse arrays of embedded documents.
+
 - Apply custom field weights to wildcard text scores. Version 1 text indexes
   look up a weight by the leaf field name, and versions 2 and 3 use the full
   dotted path.

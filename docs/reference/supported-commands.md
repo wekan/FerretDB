@@ -183,6 +183,9 @@ Language names are case-sensitive. Unrecognized names select language `none`.
 Legacy aliases such as `en` and `eng` stem terms and retain stop words.
 Wildcard text indexes use the leaf field name for weight lookup in version 1
 and the full dotted path in versions 2 and 3. Unweighted fields have weight 1.
+Explicit version 1 text-index paths can index string elements in an array at
+the terminal field. Versions 2 and 3 also traverse intermediate arrays of
+embedded documents.
 
 ## Query Plan Cache Commands
 

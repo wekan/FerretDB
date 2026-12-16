@@ -155,6 +155,9 @@ func (index *TextIndex) collect(value any, path string, fromArray bool, language
 			*texts = append(*texts, weightedText{original: v, value: options.normalizeDiacritics(v), weight: max(weight, 1), terms: terms})
 		}
 	case *types.Document:
+		if index.version == 1 && !index.wildcard && fromArray {
+			return
+		}
 		if path != "" && !index.wildcard && !index.prefixes[path] {
 			return
 		}
@@ -177,6 +180,10 @@ func (index *TextIndex) collect(value any, path string, fromArray bool, language
 			index.collect(must.NotFail(v.Get(field)), child, false, language, options, texts)
 		}
 	case *types.Array:
+		// Version 1 explicit paths only index arrays at the terminal field.
+		if index.version == 1 && !index.wildcard && weight == 0 {
+			return
+		}
 		if !index.wildcard && (fromArray || (weight == 0 && !index.prefixes[path])) {
 			return
 		}
