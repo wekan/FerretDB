@@ -64,14 +64,16 @@ type changeStreamCursor struct {
 	operationTime types.Timestamp
 	fragment      int
 	pending       []sizedChangeEvent
+	readThrough   *int64 // limits explain to the journal snapshot opened for planning
 	exhausted     bool
 }
 
 type changeBatch struct {
-	documents     *types.Array
-	token         *types.Document
-	operationTime types.Timestamp
-	exhausted     bool
+	recordsExamined int64
+	documents       *types.Array
+	token           *types.Document
+	operationTime   types.Timestamp
+	exhausted       bool
 }
 
 // validateChangeStreamNamespace checks the requested watch scope.
@@ -668,8 +670,11 @@ func (c *changeStreamCursor) readBatch(requestCtx context.Context, batchSize int
 	position, fragment, pending := c.position, c.fragment, c.pending
 	operationTime := c.operationTime
 	deadline := time.Now().Add(await)
-	var readyThrough int64
+	var readyThrough, recordsExamined int64
 	for int64(batch.Len()) < batchSize {
+		if c.readThrough != nil && position >= *c.readThrough {
+			break
+		}
 		if err := ctx.Err(); err != nil {
 			return changeBatch{}, err
 		}
@@ -685,6 +690,11 @@ func (c *changeStreamCursor) readBatch(requestCtx context.Context, batchSize int
 		}
 		full := false
 		for _, record := range page.Records {
+			if c.readThrough != nil && record.Sequence > *c.readThrough {
+				full = true
+				break
+			}
+			recordsExamined++
 			timestamp := changeClusterTime(record)
 			if c.options.startAt != nil && timestamp < *c.options.startAt {
 				if fragment != 0 {
@@ -774,7 +784,7 @@ func (c *changeStreamCursor) readBatch(requestCtx context.Context, batchSize int
 	}
 	c.position, c.fragment, c.pending = position, fragment, pending
 	c.operationTime = operationTime
-	result := changeBatch{documents: batch, operationTime: operationTime, exhausted: c.exhausted}
+	result := changeBatch{recordsExamined: recordsExamined, documents: batch, operationTime: operationTime, exhausted: c.exhausted}
 	switch {
 	case fragment == 0:
 		result.token = c.token(position)

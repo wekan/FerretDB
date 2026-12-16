@@ -2690,3 +2690,37 @@ func TestExplainChangeStreamOptions(t *testing.T) {
 		})
 	}
 }
+
+func TestExplainChangeStreamJournalStats(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) {
+		t.Skip("requires a native change journal")
+	}
+	ctx, collection := setup.Setup(t)
+	watch, err := collection.Watch(ctx, mongo.Pipeline{})
+	require.NoError(t, err)
+	defer watch.Close(ctx)
+	_, err = collection.InsertOne(ctx, bson.D{{"_id", "marker"}})
+	require.NoError(t, err)
+	require.True(t, watch.Next(ctx), "%v", watch.Err())
+	token := watch.ResumeToken()
+	_, err = collection.InsertMany(ctx, []any{bson.D{{"_id", 1}}, bson.D{{"_id", 2}}})
+	require.NoError(t, err)
+	aggregate := bson.D{{"aggregate", collection.Name()}, {"cursor", bson.D{}},
+		{"pipeline", mongo.Pipeline{
+			{{"$changeStream", bson.D{{"resumeAfter", token}}}},
+			{{"$match", bson.D{{"documentKey._id", 2}}}},
+		}}}
+	var result struct {
+		ExecutionStats struct {
+			Success  bool `bson:"executionSuccess"`
+			Returned int  `bson:"nReturned"`
+			Examined int  `bson:"nJournalRecordsExamined"`
+		} `bson:"executionStats"`
+	}
+	require.NoError(t, collection.Database().RunCommand(ctx,
+		bson.D{{"explain", aggregate}, {"verbosity", "executionStats"}}).Decode(&result))
+	require.True(t, result.ExecutionStats.Success)
+	require.Equal(t, 1, result.ExecutionStats.Returned)
+	require.Equal(t, 2, result.ExecutionStats.Examined)
+}

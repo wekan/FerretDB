@@ -686,6 +686,9 @@ func (h *Handler) explainAggregatePipeline(ctx context.Context, db backends.Data
 			return err
 		}
 		setUnmeasuredUnionPlans(reply, params, vars)
+		if stream && params.Verbosity != "queryPlanner" {
+			return explainChangeStreamExecution(ctx, db, reply, params, pipeline)
+		}
 		return nil
 	}
 
@@ -818,6 +821,43 @@ func (s *explainReadStats) addTo(reply *types.Document) {
 		}
 		reply.Set("indexesUsed", indexes)
 	}
+}
+
+// explainChangeStreamExecution measures the initial batch without creating a cursor.
+func explainChangeStreamExecution(ctx context.Context, db backends.Database, reply *types.Document, params *common.ExplainParams, pipeline []any) error {
+	opts, err := parseChangeStream(pipeline)
+	if err != nil {
+		return err
+	}
+	if opts.allChangesForCluster {
+		return nil // No deployment-wide journal is available.
+	}
+	batchSize, err := aggregateBatchSize(params.Command)
+	if err != nil {
+		return err
+	}
+	start := time.Now()
+	name := params.Collection
+	var coll backends.Collection
+	if params.Collectionless {
+		name = backends.DatabaseChangeJournalNamespace
+	} else if coll, err = db.Collection(name); err != nil {
+		return err
+	}
+	stream, err := prepareChangeStream(ctx, params.DB, name, db, coll, opts)
+	if err != nil {
+		return err
+	}
+	through := stream.journal.Position()
+	stream.readThrough = &through
+	batch, err := stream.readBatch(ctx, batchSize, 0)
+	if err != nil {
+		return err
+	}
+	stats := explainExecutionSummary(int64(batch.documents.Len()), start)
+	stats.Set("nJournalRecordsExamined", batch.recordsExamined)
+	reply.Set("executionStats", stats)
+	return nil
 }
 
 // explainFindExecution consumes a find without registering a client cursor.
