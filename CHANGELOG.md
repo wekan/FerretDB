@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Simplify multi-input `$ifNull` expressions in find projections and aggregation
+  pipelines. Preserve the final fallback, validate discarded expressions,
+  and report MongoDB error 1257300 for fewer than two arguments before
+  optimizing the operands.
+
 - Automatically select visible sparse indexes in shared SQL storage when
   every match must have an index entry. Include dotted predicates and
   report the selected index in explain output. Fall back to the full

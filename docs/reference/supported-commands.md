@@ -632,7 +632,7 @@ The `input` for `$median` and `$percentile` is evaluated per document.
 | `$hash`                   | ✅     | Hashes a UTF-8 string or BSON binary payload with `md5`, `sha256`, or `xxh64`. Returns binary subtype 0. Null or missing input returns null. |
 | `$hexHash`                | ✅     | Returns the same digest as uppercase hexadecimal. |
 | `$hour`                   | ✅     | Supported |
-| `$ifNull`                 | ✅     | Added in FerretDB v1 |
+| `$ifNull`                 | ✅     | Accepts two or more operands. Returns the first input that is present and neither null nor undefined, or the final fallback if none qualifies. The optimizer skips constant null and undefined inputs and discards operands after a fixed fallback. Syntax and constant evaluation errors in discarded operands still surface before reading documents. |
 | `$in`                     | ✅     | Supported |
 | `$indexOfArray`           | ✅     | Returns the first matching position within the requested bounds, or -1. Constant arrays in find and aggregation projections are indexed once for document-dependent searches. |
 | `$indexOfBytes`           | ✅     | Returns the first byte offset. The full match must fit in the requested byte range. Bounds must be nonnegative integral 32-bit values. |

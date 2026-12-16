@@ -1492,6 +1492,13 @@ func TestLogicalExpressionConstantFolding(t *testing.T) {
 		want       bool
 		code       int32
 	}{
+		{"IfNullNoInputs", bson.M{"$ifNull": bson.A{}}, 2, false, 1257300},
+		{"IfNullNoFallback", bson.M{"$ifNull": bson.A{"$text"}}, 2, false, 1257300},
+		{"IfNullArityBeforeOptimization", bson.M{"$ifNull": bson.A{constantError}}, 2, false, 1257300},
+		{"IfNullDynamicFirst", bson.M{"$ifNull": bson.A{"$missing", nil, primitive.Undefined{}, false, perDocumentError}}, 1, false, 0},
+		{"IfNullKeepsDynamic", bson.M{"$ifNull": bson.A{"$missing", nil, bson.M{"$eq": bson.A{"$zero", 1}}, true}}, 1, false, 0},
+		{"IfNullOptimizesTail", bson.M{"$ifNull": bson.A{"$missing", false, constantError}}, 2, false, 2},
+		{"IfNullParsesTail", bson.M{"$ifNull": bson.A{true, bson.M{"$unknown": 1}}}, 2, false, 168},
 		{"AndDominated", bson.M{"$and": bson.A{perDocumentError, nil}}, 1, false, 0},
 		{"OrDominated", bson.M{"$or": bson.A{perDocumentError, 1}}, 1, true, 0},
 		{"NestedAndDominated", bson.M{"$and": bson.A{perDocumentError, bson.M{"$and": bson.A{"$text", false}}}}, 1, false, 0},

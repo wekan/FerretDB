@@ -233,6 +233,12 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 			return result, err
 		})
 		return folded, false, err
+	case "$ifNull":
+		op, err := NewOperator(value)
+		if err != nil {
+			return nil, false, err
+		}
+		return foldIfNull(op.(*ifNull).args)
 	case "$and", "$or":
 		op, err := NewOperator(value)
 		if err != nil {
@@ -322,30 +328,6 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 			return foldConstantValue(cond.elseExpr)
 		}
 	}
-	if !constant && name == "$ifNull" {
-		op, err := NewOperator(folded)
-		if err != nil {
-			return nil, false, err
-		}
-		args := op.(*ifNull).args
-		for _, arg := range args[:len(args)-1] {
-			arg, static, err := foldConstantValue(arg)
-			if err != nil {
-				return nil, false, err
-			}
-			if !static {
-				return folded, false, nil
-			}
-			result, err := EvaluateExpression(arg, types.MakeDocument(0))
-			if err != nil {
-				return nil, false, err
-			}
-			if !isNullValue(result) {
-				return constantReference(result), true, nil
-			}
-		}
-		return foldConstantValue(args[len(args)-1])
-	}
 	// Restrict evaluation to deterministic operators whose operands have no
 	// document dependencies. Other operators still have their operands visited.
 	switch name {
@@ -365,7 +347,7 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 		"$ceil", "$exp", "$sigmoid", "$floor", "$ln", "$log", "$log10", "$pow", "$round", "$sqrt", "$trunc",
 		"$acos", "$acosh", "$asin", "$asinh", "$atan", "$atan2", "$atanh",
 		"$cos", "$cosh", "$degreesToRadians", "$radiansToDegrees", "$sin", "$sinh", "$tan", "$tanh",
-		"$eq", "$ne", "$gt", "$gte", "$lt", "$lte", "$cmp", "$cond", "$ifNull", "$not",
+		"$eq", "$ne", "$gt", "$gte", "$lt", "$lte", "$cmp", "$cond", "$not",
 		"$binarySize", "$bsonSize", "$subtype", "$isArray", "$isNumber", "$size", "$type",
 		"$bitNot",
 		"$allElementsTrue", "$anyElementTrue", "$arrayElemAt", "$concatArrays", "$first", "$last", "$in", "$indexOfArray",
@@ -388,6 +370,43 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 		}
 	}
 	return folded, false, nil
+}
+
+// foldIfNull removes nullish constants and stops retaining operands after
+// the first fixed fallback. Discarded children still have to parse and fold.
+func foldIfNull(args []any) (any, bool, error) {
+	for _, arg := range args {
+		if err := validateUnfoldedExpression(arg); err != nil {
+			return nil, false, err
+		}
+	}
+	pending := types.MakeArray(len(args))
+	resolved := false
+	for i, arg := range args {
+		folded, static, err := foldConstantValue(arg)
+		if err != nil {
+			return nil, false, err
+		}
+		if resolved {
+			continue
+		}
+		if static {
+			v, err := EvaluateExpressionPreservingMissing(folded, types.MakeDocument(0))
+			if err != nil {
+				return nil, false, err
+			}
+			if i < len(args)-1 && (v == nil || isNullValue(v)) {
+				continue
+			}
+			folded = constantReference(v)
+			resolved = true
+		}
+		pending.Append(folded)
+	}
+	if pending.Len() == 1 {
+		return must.NotFail(pending.Get(0)), resolved, nil
+	}
+	return must.NotFail(types.NewDocument("$ifNull", pending)), false, nil
 }
 
 // foldLogicalOperands optimizes every child before removing neutral operands

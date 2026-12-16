@@ -538,7 +538,11 @@ act_test_proxy() {
   go test -count=1 ./internal/bson ./internal/handler/proxy
 }
 
-act_test()     { act_test_proxy && run_integration "" "${1:-par}"; }
+act_test() {
+  act_test_proxy || return 1
+  go test -count=1 ./internal/handler/common/aggregations/operators || return 1
+  run_integration "" "${1:-par}"
+}
 act_test_one() {
   if [ -z "${1:-}" ]; then err "usage: $0 test-one <TestNameRegex> [seq|par]"; return 2; fi
   run_integration "$1" "${2:-par}"

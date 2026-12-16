@@ -18,6 +18,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
 )
 
@@ -33,9 +34,8 @@ type ifNull struct {
 // evaluates to null or missing.
 func newIfNull(args ...any) (Operator, error) {
 	if len(args) < 2 {
-		return nil, newOperatorError(
-			ErrArgsInvalidLen,
-			"$ifNull",
+		return nil, handlererrors.NewCommandErrorMsg(
+			handlererrors.ErrorCode(1257300),
 			fmt.Sprintf("$ifNull needs at least two arguments, had: %d", len(args)),
 		)
 	}
