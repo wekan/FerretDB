@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Support explicit array positions such as `sections.0.body` in version 1
+  text-index paths.
+
 - Restrict explicit version 1 text-index paths to arrays of strings at the
   terminal field. Dotted paths no longer traverse arrays of embedded documents.
 

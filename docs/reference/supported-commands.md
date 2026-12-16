@@ -184,8 +184,9 @@ Legacy aliases such as `en` and `eng` stem terms and retain stop words.
 Wildcard text indexes use the leaf field name for weight lookup in version 1
 and the full dotted path in versions 2 and 3. Unweighted fields have weight 1.
 Explicit version 1 text-index paths can index string elements in an array at
-the terminal field. Versions 2 and 3 also traverse intermediate arrays of
-embedded documents.
+the terminal field or select an array element by position, as in
+`sections.0.body`. Versions 2 and 3 instead traverse intermediate arrays of
+embedded documents and interpret `0` as a document field name.
 
 ## Query Plan Cache Commands
 

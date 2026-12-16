@@ -16,6 +16,9 @@ package common
 
 import (
 	"context"
+	"maps"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
@@ -133,10 +136,56 @@ func searchableText(ctx context.Context, doc *types.Document, options textMatchO
 	var texts []weightedText
 	if index == nil {
 		collectStrings(doc, &texts)
+	} else if index.version == 1 && !index.wildcard {
+		language := index.documentLanguage(doc, index.defaultLanguage)
+		for _, path := range slices.Sorted(maps.Keys(index.weights)) {
+			switch value := legacyTextPath(doc, path); value.(type) {
+			case string, *types.Array:
+				index.collect(value, path, false, language, options, &texts)
+			}
+		}
 	} else {
 		index.collect(doc, "", false, index.defaultLanguage, options, &texts)
 	}
 	return texts
+}
+
+// legacyTextPath gives an exact BSON field name precedence over splitting
+// a dotted path. Inside an array only an explicit position can be selected.
+func legacyTextPath(value any, path string) any {
+	head, tail, nested := strings.Cut(path, ".")
+	var child any
+
+	switch value := value.(type) {
+	case *types.Document:
+		if exact, err := value.Get(path); err == nil {
+			return exact
+		}
+		if nested {
+			child, _ = value.Get(head)
+		}
+	case *types.Array:
+		position, err := strconv.Atoi(head)
+		if err != nil || strconv.Itoa(position) != head {
+			return nil
+		}
+		child, _ = value.Get(position)
+	}
+
+	if nested {
+		return legacyTextPath(child, tail)
+	}
+	return child
+}
+
+func (index *TextIndex) documentLanguage(doc *types.Document, fallback *textLanguage) *textLanguage {
+	override, _ := doc.Get(index.languageOverride)
+	if name, ok := override.(string); ok && name != "" {
+		if selected := index.lookupLanguage(name); selected != nil {
+			return selected
+		}
+	}
+	return fallback
 }
 
 func (index *TextIndex) collect(value any, path string, fromArray bool, language *textLanguage, options textMatchOptions, texts *[]weightedText) {
@@ -162,12 +211,7 @@ func (index *TextIndex) collect(value any, path string, fromArray bool, language
 			return
 		}
 		if index.version != 1 || path == "" {
-			override, _ := v.Get(index.languageOverride)
-			if name, ok := override.(string); ok && name != "" {
-				if selected := index.lookupLanguage(name); selected != nil {
-					language = selected
-				}
-			}
+			language = index.documentLanguage(v, language)
 		}
 		for _, field := range v.Keys() {
 			if strings.ContainsRune(field, '.') || strings.HasPrefix(field, "$") || (index.wildcard && field == index.languageOverride) {
@@ -180,10 +224,6 @@ func (index *TextIndex) collect(value any, path string, fromArray bool, language
 			index.collect(must.NotFail(v.Get(field)), child, false, language, options, texts)
 		}
 	case *types.Array:
-		// Version 1 explicit paths only index arrays at the terminal field.
-		if index.version == 1 && !index.wildcard && weight == 0 {
-			return
-		}
 		if !index.wildcard && (fromArray || (weight == 0 && !index.prefixes[path])) {
 			return
 		}

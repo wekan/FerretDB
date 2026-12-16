@@ -666,3 +666,36 @@ func TestQueryTextMultipleArrayLevels(t *testing.T) {
 		})
 	}
 }
+
+func TestQueryTextNumberedArrayPath(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires text index metadata")
+	}
+	for _, test := range []struct {
+		name    string
+		version int32
+		want    []string
+	}{
+		{"v1", 1, []string{"first", "object"}},
+		{"v2", 2, []string{"object"}},
+		{"v3", 3, []string{"object"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ctx, collection := setup.Setup(t)
+			_, err := collection.Indexes().CreateOne(ctx, mongo.IndexModel{
+				Keys:    bson.D{{"sections.0.body", "text"}},
+				Options: options.Index().SetTextVersion(test.version).SetDefaultLanguage("none"),
+			})
+			require.NoError(t, err)
+			value := bson.D{{"body", "coffee"}}
+			_, err = collection.InsertMany(ctx, []any{
+				bson.D{{"_id", "first"}, {"sections", bson.A{value, bson.D{}}}},
+				bson.D{{"_id", "second"}, {"sections", bson.A{bson.D{}, value}}},
+				bson.D{{"_id", "object"}, {"sections", bson.D{{"0", value}}}},
+			})
+			require.NoError(t, err)
+			require.Equal(t, test.want, findTextIDs(t, ctx, collection, bson.D{{"$text", bson.D{{"$search", "coffee"}}}}))
+		})
+	}
+}
