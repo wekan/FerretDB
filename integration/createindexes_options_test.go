@@ -17,11 +17,13 @@ package integration
 import (
 	"context"
 	"errors"
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
 
 	"github.com/FerretDB/FerretDB/integration/setup"
@@ -260,4 +262,56 @@ func TestCreateIndexesOptions(t *testing.T) {
 		require.True(t, errors.As(err, &ce))
 		assert.EqualValues(t, 2, ce.Code, "unknown option must return BadValue (2)")
 	})
+}
+
+func TestCreateIndexesSphereVersionValidation(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.D{{"fixture", true}})
+	require.NoError(t, err)
+	decimal, err := primitive.ParseDecimal128("2.0")
+	require.NoError(t, err)
+	decimalFraction, err := primitive.ParseDecimal128("2.000000000000000000000000000000001")
+	require.NoError(t, err)
+
+	decimalHalf, err := primitive.ParseDecimal128("2.9")
+	require.NoError(t, err)
+
+	for _, test := range []struct {
+		name    string
+		version any
+		code    int32
+	}{
+		{"zero", 0, 67},
+		{"negative", -1, 67},
+		{"four", 4, 67},
+		{"large", int64(1<<32) + 1, 67},
+		{"aboveThree", 3.5, 2},
+		{"outsideFraction", 4.5, 67},
+		{"belowOne", 0.9, 67},
+		{"infinity", math.Inf(1), 67},
+		{"nan", math.NaN(), 67},
+		{"overflow", math.Exp2(63), 67},
+		{"decimal", decimal, 0},
+		{"decimalFraction", decimalFraction, 0}, {"decimalHalf", decimalHalf, 2},
+		{"fraction", 2.5, 2},
+		{"wholeDouble", 2.0, 0},
+		{"string", "2", 14},
+		{"null", nil, 14},
+		{"boolean", true, 14},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			err := collection.Database().RunCommand(ctx, bson.D{{"createIndexes", collection.Name()}, {"indexes", bson.A{
+				bson.D{{"name", test.name}, {"key", bson.D{{test.name, "2dsphere"}}}, {"2dsphereIndexVersion", test.version}},
+			}}}).Err()
+			if test.code == 0 {
+				require.NoError(t, err)
+				require.EqualValues(t, 2, listIndexByName(t, ctx, collection, test.name)["2dsphereIndexVersion"])
+				return
+			}
+			var commandErr mongo.CommandError
+			require.ErrorAs(t, err, &commandErr)
+			require.Equal(t, test.code, commandErr.Code)
+		})
+	}
 }

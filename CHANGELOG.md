@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Validate `2dsphereIndexVersion` before storing it. Match MongoDB 8.0
+  error codes for invalid type, fractional double, and unsupported version,
+  and normalize accepted Decimal128 versions.
+
 - Restrict version-1 `2dsphere` keys to legacy coordinate pairs and
   GeoJSON Point, LineString, and Polygon geometries during index creation
   and writes.

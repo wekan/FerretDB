@@ -201,7 +201,9 @@ reject explicit null and empty-array locations. They accept legacy pairs
 and GeoJSON Point, LineString, and Polygon. Multi-geometries and geometry
 collections require a newer index version. Versions 2 and 3 omit
 documents with no indexed geospatial location. Setting `sparse: true`
-does not change these membership rules.
+does not change these membership rules. `2dsphereIndexVersion` accepts
+versions 1, 2, and 3. MongoDB 8.0 checks whether the numeric value represents a whole version
+at double precision.
 
 Use `$geoNear` as the first stage to find nearby points. Create a geospatial
 index on the location field:

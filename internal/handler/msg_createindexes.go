@@ -627,18 +627,13 @@ func processIndex(command string, indexDoc *types.Document) (*backends.IndexInfo
 			index.PartialFilterExpression = filter
 
 		case "2dsphereIndexVersion":
-			v := must.NotFail(indexDoc.Get("2dsphereIndexVersion"))
-
-			version, err := handlerparams.GetWholeNumberParam(v)
-			if err != nil {
-				return nil, handlererrors.NewCommandErrorMsgWithArgument(
-					handlererrors.ErrTypeMismatch,
-					"'2dsphereIndexVersion' option must be specified as a number",
-					command,
-				)
+			if !slices.ContainsFunc(index.Key, func(key backends.IndexKeyPair) bool { return key.Sphere2D }) {
+				continue
 			}
-
-			index.Sphere2DIndexVersion = int32(version)
+			index.Sphere2DIndexVersion, err = parseSphereIndexVersion(must.NotFail(indexDoc.Get(opt)), command)
+			if err != nil {
+				return nil, err
+			}
 
 		case "bits", "min", "max":
 			// Validated together after reading the index key.
@@ -706,6 +701,23 @@ func processPlane2DOptions(command string, spec *types.Document, keys []backends
 			"2d index min must be less than max and define a finite range", command)
 	}
 	return options, nil
+}
+
+func parseSphereIndexVersion(value any, command string) (int32, error) {
+	const unsupported = "unsupported geo index version; only versions 1, 2, and 3 are supported"
+	const fractional = "2dsphereIndexVersion must be exactly representable as a 64-bit integer"
+	number, ok := common.GeoNumber(value)
+	if !ok {
+		return 0, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrTypeMismatch,
+			"The field '2dsphereIndexVersion' must be a number", command)
+	}
+	if !(number >= 1 && number < 4) {
+		return 0, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrCannotCreateIndex, unsupported, command)
+	}
+	if number != math.Trunc(number) {
+		return 0, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue, fractional, command)
+	}
+	return int32(number), nil
 }
 
 // processIndexKey processes the document containing the index key (set of "field-order" pairs).
