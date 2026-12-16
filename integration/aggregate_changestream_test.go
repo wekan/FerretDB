@@ -2772,3 +2772,52 @@ func TestExplainChangeStreamJournalStats(t *testing.T) {
 	require.EqualValues(t, 1, result.Stages[2]["nReturned"])
 	require.Contains(t, result.Stages[1], "executionTimeMillisEstimate")
 }
+
+func TestExplainDatabaseChangeStreamJournalStats(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) {
+		t.Skip("requires a native database change journal")
+	}
+	ctx, first := setup.Setup(t)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+
+	db := first.Database()
+	second := db.Collection("other")
+	_, err := first.InsertOne(ctx, bson.D{{"_id", "setup"}})
+	require.NoError(t, err)
+	_, err = second.InsertOne(ctx, bson.D{{"_id", "setup"}})
+	require.NoError(t, err)
+
+	watch, err := db.Watch(ctx, mongo.Pipeline{})
+	require.NoError(t, err)
+	defer watch.Close(ctx)
+	_, err = first.InsertOne(ctx, bson.D{{"_id", "marker"}})
+	require.NoError(t, err)
+	require.True(t, watch.Next(ctx), "%v", watch.Err())
+	token := watch.ResumeToken()
+
+	_, err = first.InsertOne(ctx, bson.D{{"_id", 1}})
+	require.NoError(t, err)
+	_, err = second.InsertOne(ctx, bson.D{{"_id", 2}})
+	require.NoError(t, err)
+	aggregate := bson.D{{"aggregate", 1}, {"cursor", bson.D{}},
+		{"pipeline", mongo.Pipeline{
+			{{"$changeStream", bson.D{{"resumeAfter", token}}}},
+			{{"$match", bson.D{{"ns.coll", second.Name()}}}},
+		}}}
+	var result struct {
+		Stages         []bson.M `bson:"stages"`
+		ExecutionStats struct {
+			Returned int `bson:"nReturned"`
+			Examined int `bson:"nJournalRecordsExamined"`
+		} `bson:"executionStats"`
+	}
+	require.NoError(t, db.RunCommand(ctx,
+		bson.D{{"explain", aggregate}, {"verbosity", "allPlansExecution"}}).Decode(&result))
+	require.Equal(t, 2, result.ExecutionStats.Examined)
+	require.Equal(t, 1, result.ExecutionStats.Returned)
+	require.Len(t, result.Stages, 2)
+	require.EqualValues(t, 2, result.Stages[0]["nReturned"])
+	require.EqualValues(t, 1, result.Stages[1]["nReturned"])
+}
