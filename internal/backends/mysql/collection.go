@@ -133,6 +133,7 @@ type selectStatement struct {
 	sql            string
 	args           []any
 	filterPushdown bool
+	sortPushdown   bool
 	hashedIndex    metadata.IndexInfo
 }
 
@@ -164,7 +165,14 @@ func (c *collection) selectQuery(meta *metadata.Collection, params *backends.Que
 		return query, fallback, lazyerrors.Error(err)
 	}
 
-	sort, sortArgs := prepareOrderByClause(params.Sort)
+	orderColumn := meta.RecordOrderColumn
+	if meta.Capped() {
+		orderColumn = metadata.RecordIDColumn
+	}
+	if params.Sort.Len() != 0 && orderColumn == "" {
+		return query, fallback, handlererrors.NewCommandErrorMsg(handlererrors.ErrNotImplemented, "$natural order is unavailable for this collection")
+	}
+	sort, sortArgs := prepareOrderByClause(params.Sort, orderColumn)
 
 	build := func(narrow string, narrowArgs []any) selectStatement {
 		w, a := where, slices.Clone(args)
@@ -185,7 +193,7 @@ func (c *collection) selectQuery(meta *metadata.Collection, params *backends.Que
 			a = append(a, params.Limit)
 		}
 
-		return selectStatement{sql: query, args: a, filterPushdown: w != ""}
+		return selectStatement{sql: query, args: a, filterPushdown: w != "", sortPushdown: sort != ""}
 	}
 
 	// The field indexes answer equalities through their generated columns
@@ -543,6 +551,7 @@ func (c *collection) Explain(ctx context.Context, params *backends.ExplainParams
 	return &backends.ExplainResult{
 		QueryPlanner:   plan,
 		FilterPushdown: query.filterPushdown,
+		SortPushdown:   query.sortPushdown,
 		LimitPushdown:  params.Limit != 0,
 	}, nil
 }

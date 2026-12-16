@@ -566,3 +566,55 @@ func TestDetachedCollectionCleanupAfterRestart(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEqual(t, detached, replacement.TableName)
 }
+
+func TestUpgradeNaturalRecordOrder(t *testing.T) {
+	t.Parallel()
+	baseURI := os.Getenv("TEST_MYSQL_URL")
+	if baseURI == "" {
+		t.Skip("requires a MySQL test server")
+	}
+	ctx := conninfo.Ctx(testutil.Ctx(t), conninfo.New())
+	uri := testutil.TestMySQLURI(t, ctx, baseURI)
+	provider, err := state.NewProvider("")
+	require.NoError(t, err)
+	open := func() *Registry {
+		t.Helper()
+		r, err := NewRegistry(uri, testutil.Logger(t), provider)
+		require.NoError(t, err)
+		return r
+	}
+	dbName := testutil.DirectoryName(t)
+	const name = "legacy_order"
+	var table string
+	func() {
+		r := open()
+		defer r.Close()
+		_, err := r.CollectionCreate(ctx, &CollectionCreateParams{DBName: dbName, Name: name})
+		require.NoError(t, err)
+		c, err := r.CollectionGet(ctx, dbName, name)
+		require.NoError(t, err)
+		require.Equal(t, RecordIDColumn, c.RecordOrderColumn)
+		table = QuoteIdent(dbName) + "." + QuoteIdent(c.TableName)
+		p, err := r.getPool(ctx)
+		require.NoError(t, err)
+		_, err = p.ExecContext(ctx, "ALTER TABLE "+table+" DROP PRIMARY KEY, DROP COLUMN "+QuoteIdent(RecordIDColumn))
+		require.NoError(t, err)
+		_, err = p.ExecContext(ctx, "INSERT INTO "+table+" ("+DefaultColumn+") VALUES (?), (?)", `{"_id":17}`, `{"_id":2}`)
+		require.NoError(t, err)
+	}()
+
+	for range 2 {
+		r := open()
+		func() {
+			defer r.Close()
+			c, err := r.CollectionGet(ctx, dbName, name)
+			require.NoError(t, err)
+			require.Equal(t, RecordIDColumn, c.RecordOrderColumn)
+			p, err := r.getPool(ctx)
+			require.NoError(t, err)
+			var n int
+			require.NoError(t, p.QueryRowContext(ctx, "SELECT COUNT(DISTINCT "+QuoteIdent(RecordIDColumn)+") FROM "+table).Scan(&n))
+			require.Equal(t, 2, n)
+		}()
+	}
+}

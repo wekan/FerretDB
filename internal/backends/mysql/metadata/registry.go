@@ -267,13 +267,44 @@ func (r *Registry) initCollections(ctx context.Context, dbName string, p *fsql.D
 		return lazyerrors.Error(err)
 	}
 
+	// Release the metadata cursor before schema changes on the same connection pool.
+	rows.Close()
 	r.colls[dbName] = colls
 
 	for _, c := range colls {
+		if !c.Capped() {
+			r.ensureRecordOrder(ctx, p, dbName, c)
+		}
 		r.ensureMultikey(ctx, p, dbName, c.TableName, c.Indexes)
 	}
 
 	return nil
+}
+
+// ensureRecordOrder upgrades legacy ordinary tables. If the current account
+// cannot alter a legacy table, other queries can still use that collection.
+func (r *Registry) ensureRecordOrder(ctx context.Context, p *fsql.DB, dbName string, c *Collection) {
+	const discover = `SELECT column_name FROM information_schema.columns
+		WHERE table_schema = ? AND table_name = ?
+		AND column_name IN (?, 'my_row_id') AND extra LIKE '%auto_increment%'
+		AND column_key IN ('PRI', 'UNI') ORDER BY column_name LIMIT 1`
+	lookup := func() error {
+		return p.QueryRowContext(ctx, discover, dbName, c.TableName, RecordIDColumn).Scan(&c.RecordOrderColumn)
+	}
+	err := lookup()
+	if errors.Is(err, sql.ErrNoRows) {
+		q := fmt.Sprintf("ALTER TABLE %s.%s ADD COLUMN %s BIGINT NOT NULL AUTO_INCREMENT UNIQUE",
+			QuoteIdent(dbName), QuoteIdent(c.TableName), QuoteIdent(RecordIDColumn))
+		if _, err = p.ExecContext(ctx, q); err == nil {
+			c.RecordOrderColumn = RecordIDColumn
+		} else if lookup() == nil {
+			// A second FerretDB process upgraded this table concurrently.
+			err = nil
+		}
+	}
+	if err != nil {
+		r.l.WarnContext(ctx, "MySQL collection has no usable record order", slog.String("collection", c.Name), slog.Any("error", err))
+	}
 }
 
 // DatabaseList returns a sorted list of existing databases.
@@ -623,6 +654,9 @@ func (r *Registry) collectionCreate(ctx context.Context, p *fsql.DB, params *Col
 
 	if params.Capped() {
 		q += fmt.Sprintf(`%s bigint PRIMARY KEY, `, RecordIDColumn)
+	} else {
+		q += fmt.Sprintf(`%s bigint AUTO_INCREMENT PRIMARY KEY, `, RecordIDColumn)
+		c.RecordOrderColumn = RecordIDColumn
 	}
 
 	q += fmt.Sprintf(`%s json)`, DefaultColumn)

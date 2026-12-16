@@ -458,11 +458,11 @@ func TestPrepareOrderByClause(t *testing.T) {
 		},
 		"NaturalAscending": {
 			sort:    must.NotFail(types.NewDocument("$natural", int64(1))),
-			orderBy: ` ORDER BY _ferretdb_record_id`,
+			orderBy: " ORDER BY `_ferretdb_record_id`",
 		},
 		"NaturalDescending": {
 			sort:    must.NotFail(types.NewDocument("$natural", int64(-1))),
-			orderBy: ` ORDER BY _ferretdb_record_id DESC`,
+			orderBy: " ORDER BY `_ferretdb_record_id` DESC",
 		},
 	} {
 		name, tc := name, tc
@@ -473,7 +473,7 @@ func TestPrepareOrderByClause(t *testing.T) {
 				t.Skip(tc.skip)
 			}
 
-			orderBy, args := prepareOrderByClause(tc.sort)
+			orderBy, args := prepareOrderByClause(tc.sort, metadata.RecordIDColumn)
 
 			assert.Equal(t, tc.orderBy, orderBy)
 			assert.Equal(t, tc.args, args)

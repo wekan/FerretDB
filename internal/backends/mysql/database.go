@@ -80,6 +80,7 @@ func (db *database) ListCollections(ctx context.Context, params *backends.ListCo
 			UUID:            c.UUID,
 			CappedSize:      c.CappedSize,
 			CappedDocuments: c.CappedDocuments,
+			NaturalOrder:    c.RecordOrderColumn != "",
 		}
 	}
 

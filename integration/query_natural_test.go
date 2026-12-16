@@ -26,8 +26,8 @@ import (
 
 func TestFindNaturalOrder(t *testing.T) {
 	t.Parallel()
-	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
-		t.Skip("ordinary collection natural order requires SQLite, PostgreSQL, a shared SQL backend, or MongoDB")
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsSQLStore(t) && !setup.IsMySQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("ordinary collection natural order requires SQLite, PostgreSQL, MySQL, a shared SQL backend, or MongoDB")
 	}
 	ctx, collection := setup.Setup(t)
 	db := collection.Database()

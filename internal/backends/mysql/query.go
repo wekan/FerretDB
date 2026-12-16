@@ -87,7 +87,7 @@ func prepareSelectClause(params *selectParams) string {
 	)
 }
 
-func prepareOrderByClause(sort *types.Document) (string, []any) {
+func prepareOrderByClause(sort *types.Document, recordOrderColumn string) (string, []any) {
 	if sort.Len() != 1 {
 		return "", nil
 	}
@@ -104,7 +104,7 @@ func prepareOrderByClause(sort *types.Document) (string, []any) {
 		panic("not reachable")
 	}
 
-	return fmt.Sprintf(" ORDER BY %s%s", metadata.RecordIDColumn, order), nil
+	return fmt.Sprintf(" ORDER BY %s%s", metadata.QuoteIdent(recordOrderColumn), order), nil
 }
 
 // Note on JSON_CONTAINS: its second argument must be a JSON DOCUMENT, and a bound

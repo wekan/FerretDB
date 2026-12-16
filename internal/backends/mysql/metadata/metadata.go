@@ -45,7 +45,7 @@ const (
 	// TableIndexColumn is a column name for MySQL generated column on the field 'table'.
 	TableIndexColumn = DefaultColumn + "_table"
 
-	// RecordIDColumn is a name for RecordID column to store capped collection record id.
+	// RecordIDColumn is a name for record IDs in capped and ordinary collections.
 	RecordIDColumn = backends.ReservedPrefix + "record_id"
 )
 
@@ -54,12 +54,13 @@ const (
 // Collection value should be immutable to avoid data races.
 // Use [deepCopy] to replace whole value instead of modifying fields of existing value.
 type Collection struct {
-	Name            string
-	UUID            string
-	TableName       string
-	Indexes         Indexes
-	CappedSize      int64
-	CappedDocuments int64
+	Name              string
+	UUID              string
+	TableName         string
+	Indexes           Indexes
+	CappedSize        int64
+	CappedDocuments   int64
+	RecordOrderColumn string // discovered from the physical table
 }
 
 // deepCopy returns a deep copy.
@@ -69,12 +70,13 @@ func (c *Collection) deepCopy() *Collection {
 	}
 
 	return &Collection{
-		Name:            c.Name,
-		UUID:            c.UUID,
-		TableName:       c.TableName,
-		Indexes:         c.Indexes.deepCopy(),
-		CappedSize:      c.CappedSize,
-		CappedDocuments: c.CappedDocuments,
+		Name:              c.Name,
+		UUID:              c.UUID,
+		TableName:         c.TableName,
+		Indexes:           c.Indexes.deepCopy(),
+		CappedSize:        c.CappedSize,
+		CappedDocuments:   c.CappedDocuments,
+		RecordOrderColumn: c.RecordOrderColumn,
 	}
 }
 

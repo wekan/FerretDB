@@ -53,8 +53,8 @@ newest push, and the platforms each test image publishes from its registry.
   bounded cursors without an explicit sort. Large sorts spill to disk. Add
   physical range seeks. Extend numeric path validation, bounds, and hints to
   other backends and index types, including sparse B-trees
-  once the sparse option is stored. Extend natural order to ordinary MySQL
-  collections and other backends without record-order support.
+  once the sparse option is stored. Verify natural record order on additional
+  MySQL-compatible engines and extend it to backends without record-order support.
 
 - **Explain parity:** add physical storage scan counters and candidate-plan
   statistics for `find`, `count`, and `distinct`. Execution modes report
