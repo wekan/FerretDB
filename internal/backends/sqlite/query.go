@@ -1046,7 +1046,7 @@ func quoteJSONLabel(field string) string {
 //
 // The provided sort document should be already validated.
 // Provided document should only contain a single value.
-func prepareOrderByClause(sort *types.Document) string {
+func prepareOrderByClause(sort *types.Document, hasRecordIDs bool) string {
 	if sort.Len() != 1 {
 		return ""
 	}
@@ -1063,5 +1063,9 @@ func prepareOrderByClause(sort *types.Document) string {
 		panic("not reachable")
 	}
 
-	return fmt.Sprintf(" ORDER BY %s%s", metadata.RecordIDColumn, order)
+	column := "rowid"
+	if hasRecordIDs {
+		column = metadata.RecordIDColumn
+	}
+	return fmt.Sprintf(" ORDER BY %s%s", column, order)
 }

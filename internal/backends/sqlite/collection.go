@@ -186,7 +186,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 		}
 	}
 
-	suffix := indexClause + whereClause + prepareOrderByClause(params.Sort)
+	suffix := indexClause + whereClause + prepareOrderByClause(params.Sort, meta.HasRecordIDs())
 
 	if params.Limit != 0 {
 		suffix += ` LIMIT ?`
@@ -579,7 +579,7 @@ func (c *collection) Explain(ctx context.Context, params *backends.ExplainParams
 	}
 	filterPushdown := whereClause != ""
 
-	orderByClause := prepareOrderByClause(params.Sort)
+	orderByClause := prepareOrderByClause(params.Sort, meta.HasRecordIDs())
 	sortPushdown := orderByClause != ""
 
 	q := `EXPLAIN QUERY PLAN ` + selectClause + whereClause + orderByClause

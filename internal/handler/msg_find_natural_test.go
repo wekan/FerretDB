@@ -41,21 +41,22 @@ func TestNaturalFindRemainsLazy(t *testing.T) {
 			input := &countedFindIterator{DocumentsIterator: iterator.Values(iterator.ForSlice(docs))}
 			closer := iterator.NewMultiCloser()
 			defer closer.Close()
-			h := &Handler{NewOpts: &NewOpts{DisablePushdown: disabled}}
-			result, err := h.makeFindIter(context.Background(), input, closer, &common.FindParams{
+			h := &Handler{NewOpts: &NewOpts{DisablePushdown: disabled, L: testutil.Logger(t)}}
+			params := &common.FindParams{
 				Filter: must.NotFail(types.NewDocument("matches", true)),
 				Sort:   must.NotFail(types.NewDocument("$natural", int64(-1))), Limit: 1,
-			}, false)
+			}
+			require.NoError(t, parseFindNaturalOrder(params))
+			qp, err := h.makeFindQueryParams(context.Background(), params, &backends.CollectionInfo{CappedSize: 8192})
+			require.NoError(t, err)
+			require.Equal(t, int64(-1), must.NotFail(qp.Sort.Get("$natural")))
+			result, err := h.makeFindIter(context.Background(), input, closer, params, false)
 			require.NoError(t, err)
 			got, err := iterator.ConsumeValues(result)
 			require.NoError(t, err)
 			require.Len(t, got, 1)
 			assert.Equal(t, int32(2), must.NotFail(got[0].Get("_id")))
-			if !disabled {
-				assert.Equal(t, 2, input.reads, "do not read older entries after finding the newest match")
-			} else {
-				assert.Greater(t, input.reads, 2)
-			}
+			assert.Equal(t, 2, input.reads, "do not read older entries after finding the newest match")
 		})
 	}
 }
@@ -82,7 +83,9 @@ func TestNaturalFindLimitPushdown(t *testing.T) {
 		{"FieldSort", must.NotFail(types.NewDocument("v", int64(-1))), nil, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			qp, err := h.makeFindQueryParams(testutil.Ctx(t), &common.FindParams{Sort: tc.sort, Filter: tc.filter, Limit: 1}, &backends.CollectionInfo{CappedSize: 8192})
+			params := &common.FindParams{Sort: tc.sort, Filter: tc.filter, Limit: 1}
+			require.NoError(t, parseFindNaturalOrder(params))
+			qp, err := h.makeFindQueryParams(testutil.Ctx(t), params, &backends.CollectionInfo{CappedSize: 8192})
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, qp.Limit)
 		})

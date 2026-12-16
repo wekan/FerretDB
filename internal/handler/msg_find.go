@@ -33,6 +33,7 @@ import (
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/stages"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
+	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
 	"github.com/FerretDB/FerretDB/internal/util/lazyerrors"
@@ -282,6 +283,9 @@ func (h *Handler) parseFindParams(document *types.Document) (*common.FindParams,
 	if err != nil {
 		return nil, err
 	}
+	if err := parseFindNaturalOrder(params); err != nil {
+		return nil, err
+	}
 
 	if params.Let != nil || referencesNow(params.Filter) || referencesNow(params.Projection) {
 		vars, err := operators.ConstantBindings(params.Let)
@@ -302,10 +306,57 @@ func (h *Handler) parseFindParams(document *types.Document) (*common.FindParams,
 	return params, nil
 }
 
+// parseFindNaturalOrder validates a natural sort or hint and keeps the scan
+// direction distinct from a requested field sort.
+func parseFindNaturalOrder(params *common.FindParams) error {
+	hint, _ := params.Hint.(*types.Document)
+	sortDir, err := findNaturalDirection(params.Sort, "sort")
+	if err != nil {
+		return err
+	}
+	hintDir, err := findNaturalDirection(hint, "hint")
+	if err != nil {
+		return err
+	}
+	if sortDir != 0 {
+		if hintDir != 0 && hintDir != sortDir {
+			return handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "$natural hint and sort directions must match")
+		}
+		if hintDir == 0 && (hint.Len() != 0 || params.Hint != nil && hint == nil) {
+			return handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "an index hint is incompatible with a $natural sort")
+		}
+		params.Sort = nil
+		hintDir = sortDir
+	}
+	if hintDir != 0 && (params.Min.Len() != 0 || params.Max.Len() != 0) {
+		return handlererrors.NewCommandErrorMsg(291, "min and max are incompatible with $natural")
+	}
+	if params.Tailable && hintDir < 0 {
+		return handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "tailable cursors require forward natural order")
+	}
+	params.NaturalDirection = hintDir
+	return nil
+}
+
+func findNaturalDirection(spec *types.Document, option string) (int64, error) {
+	if spec.Len() == 0 || !spec.Has("$natural") {
+		return 0, nil
+	}
+	if spec.Len() != 1 {
+		return 0, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "$natural cannot be combined with other "+option+" keys")
+	}
+	value := must.NotFail(spec.Get("$natural"))
+	direction, err := handlerparams.GetWholeNumberParam(value)
+	if err != nil || direction != 1 && direction != -1 {
+		return 0, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "$natural "+option+" must be 1 or -1")
+	}
+	return direction, nil
+}
+
 // permitsPointLookupSort recognizes the literal _id shape used by MongoDB's
 // point-query plans. Keep the sort specification for normal syntax validation.
 func permitsPointLookupSort(command *types.Document, params *common.FindParams) bool {
-	if params.Filter.Len() != 1 || params.Sort.Len() == 0 || params.Sort.Has("$natural") ||
+	if params.NaturalDirection != 0 || params.Filter.Len() != 1 || params.Sort.Len() == 0 || params.Sort.Has("$natural") ||
 		params.Skip != 0 || params.ShowRecordId || params.Tailable {
 		return false
 	}
@@ -431,25 +482,16 @@ func (h *Handler) makeFindQueryParams(ctx context.Context, params *common.FindPa
 	}
 
 	switch {
-	case h.DisablePushdown:
-		// Pushdown disabled
-	case params.Sort.Len() == 0 && cInfo.Capped():
-		// Pushdown default recordID sorting for capped collections
+	case params.NaturalDirection != 0:
+		if cInfo.Name != "" && !cInfo.Capped() && !cInfo.NaturalOrder {
+			return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrNotImplemented,
+				"$natural order is unavailable for this collection", "find")
+		}
+		// Sorting by $natural and hinting it both request a collection scan.
+		qp.Filter = nil
+		qp.Sort = must.NotFail(types.NewDocument("$natural", params.NaturalDirection))
+	case !h.DisablePushdown && params.Sort.Len() == 0 && cInfo.Capped():
 		qp.Sort = must.NotFail(types.NewDocument("$natural", int64(1)))
-	case params.Sort.Len() == 1:
-		if params.Sort.Keys()[0] != "$natural" {
-			break
-		}
-
-		if !cInfo.Capped() {
-			return nil, handlererrors.NewCommandErrorMsgWithArgument(
-				handlererrors.ErrNotImplemented,
-				"$natural sort for non-capped collection is not supported.",
-				"find",
-			)
-		}
-
-		qp.Sort = params.Sort
 	}
 
 	// The backend may apply the client's sort itself (backends.QueryResult.Ordered).
@@ -462,7 +504,7 @@ func (h *Handler) makeFindQueryParams(ctx context.Context, params *common.FindPa
 	//  - `filter` is set, it must fetch all documents to filter them in memory;
 	//  - a non-natural `sort` is set and must run in memory;
 	//  - `skip` is non-zero value, skip pushdown is not supported yet.
-	if !h.DisablePushdown && params.Filter.Len() == 0 && (params.Sort.Len() == 0 || qp.Sort.Len() != 0) && params.Skip == 0 {
+	if !h.DisablePushdown && params.Filter.Len() == 0 && params.Sort.Len() == 0 && params.Skip == 0 {
 		qp.Limit = params.Limit
 	}
 
@@ -513,13 +555,7 @@ func (h *Handler) makeFindIter(ctx context.Context, iter types.DocumentsIterator
 
 	iter = common.FilterIterator(ctx, iter, closer, params.Filter)
 
-	// The backend already applies natural order on capped collections. Keep
-	// that stream lazy: reading the newest matching log entry must not decode
-	// and sort the entire log before applying limit=1.
 	sortDoc := params.Sort
-	if !h.DisablePushdown && sortDoc.Len() == 1 && sortDoc.Keys()[0] == "$natural" {
-		sortDoc = nil
-	}
 	if params.PointLookupSort && sortDoc.Len() != 0 {
 		replayed, oneOrNone, err := peekPointLookup(iter, closer)
 		if err != nil {

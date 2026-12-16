@@ -691,7 +691,7 @@ func TestPrepareOrderByClause(t *testing.T) {
 				t.Skip(tc.skip)
 			}
 
-			orderBy := prepareOrderByClause(tc.sort)
+			orderBy := prepareOrderByClause(tc.sort, true)
 
 			assert.Equal(t, tc.orderBy, orderBy)
 		})

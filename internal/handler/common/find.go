@@ -46,9 +46,9 @@ type FindParams struct {
 
 	AllowDiskUse     bool            `ferretdb:"allowDiskUse,ignored"`
 	ReadConcern      *types.Document `ferretdb:"readConcern,ignored"`
-	Max              *types.Document `ferretdb:"max,ignored"`
-	Min              *types.Document `ferretdb:"min,ignored"`
-	Hint             any             `ferretdb:"hint,ignored"`
+	Max              *types.Document `ferretdb:"max,opt"`
+	Min              *types.Document `ferretdb:"min,opt"`
+	Hint             any             `ferretdb:"hint,opt"`
 	LSID             any             `ferretdb:"lsid,ignored"`
 	TxnNumber        int64           `ferretdb:"txnNumber,ignored"`
 	StartTransaction bool            `ferretdb:"startTransaction,ignored"`
@@ -61,6 +61,9 @@ type FindParams struct {
 	AllowPartialResults bool `ferretdb:"allowPartialResults,unimplemented-non-default"`
 
 	NoCursorTimeout bool `ferretdb:"noCursorTimeout,opt"`
+
+	// NaturalDirection requests a storage-order scan, optionally followed by an explicit sort.
+	NaturalDirection int64 `ferretdb:"-"`
 
 	// PointLookupSort permits skipping sort-key evaluation after the filter
 	// confirms that the direct _id lookup produced at most one document.

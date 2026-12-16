@@ -42,9 +42,9 @@ replacement, comparable to FerretDB v2 (PostgreSQL).
 |                 | `hint`                     | ⚠️     | Ignored                                                   |
 | `find`          |                            | ✅     | Eligible literal `_id` lookups validate the sort specification and skip sort-key generation for a single match. |
 |                 | `filter`                   | ✅     |                                                           |
-|                 | `sort`                     | ✅     |                                                           |
+|                 | `sort`                     | ✅     | `$natural: 1` and `$natural: -1` use storage order on SQLite document collections and supported capped collections. |
 |                 | `projection`               | ✅     | Fields, dot notation, and the `$`, `$slice`, `$elemMatch` and `$meta` operators |
-|                 | `hint`                     | ⚠️     | Ignored                                                   |
+|                 | `hint`                     | ⚠️     | Supports `$natural` on collections with storage-order scans. Named and key-pattern hints are ignored. |
 |                 | `skip`                     | ⚠️     |                                                           |
 |                 | `limit`                    | ✅     |                                                           |
 |                 | `batchSize`                | ✅     |                                                           |
@@ -63,7 +63,7 @@ replacement, comparable to FerretDB v2 (PostgreSQL).
 |                 | `allowPartialResults`      | ❌     | Unimplemented                                             |
 |                 | `collation`                | 🟡     | Supports binary collation with `locale: "simple"`.         |
 |                 | `allowDiskUse`             | ⚠️     | Ignored                                                   |
-|                 | `let`                      | ❌     | Unimplemented                                             |
+|                 | `let`                      | ✅     | Command constants are available in `$expr` filters and computed projections. |
 | `findAndModify` |                            | ✅     | Basic command is fully supported                          |
 |                 | `query`                    | ✅     |                                                           |
 |                 | `sort`                     | ✅     |                                                           |

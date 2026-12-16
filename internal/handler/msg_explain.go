@@ -223,7 +223,7 @@ func (h *Handler) explainCommand(connCtx context.Context, command string, params
 
 	var find *common.FindParams
 	var findQuery *backends.QueryParams
-	if cmd.Command() == "find" && params.Verbosity != "queryPlanner" {
+	if cmd.Command() == "find" {
 		if find, err = h.parseFindParams(cmd); err != nil {
 			return nil, err
 		}
@@ -288,7 +288,7 @@ func (h *Handler) explainCommand(connCtx context.Context, command string, params
 
 		"ok", float64(1),
 	))
-	if find != nil {
+	if find != nil && params.Verbosity != "queryPlanner" {
 		stats, err := h.explainFindExecution(connCtx, coll, find, findQuery)
 		if err != nil {
 			return nil, err

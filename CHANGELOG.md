@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Support `$natural` sort and hints on SQLite document collections and
+  capped collections with record order, for `find` and `explain`.
+
 - Bind cursors to their logical sessions. Reject `getMore` from a different
   session and close cursors when their session ends, is killed, or expires.
 
