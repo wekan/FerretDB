@@ -90,6 +90,23 @@ func TestFindGeoNear(t *testing.T) {
 			require.Equal(t, test.ids, ids)
 		})
 	}
+	t.Run("getMore", func(t *testing.T) {
+		cursor, err := collection.Find(ctx, legacy, options.Find().SetBatchSize(1))
+		require.NoError(t, err)
+		defer cursor.Close(ctx)
+		require.NotZero(t, cursor.ID())
+
+		var ids []string
+		for cursor.Next(ctx) {
+			var row struct {
+				ID string `bson:"_id"`
+			}
+			require.NoError(t, cursor.Decode(&row))
+			ids = append(ids, row.ID)
+		}
+		require.NoError(t, cursor.Err())
+		require.Equal(t, []string{"closest", "near"}, ids)
+	})
 	t.Run("missingCollection", func(t *testing.T) {
 		missing := collection.Database().Collection(collection.Name() + "_missing")
 		cursor, err := missing.Find(ctx, query)
