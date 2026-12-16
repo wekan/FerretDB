@@ -97,4 +97,15 @@ func TestFindGeoNear(t *testing.T) {
 		require.EqualValues(t, 291, commandErr.Code)
 	})
 
+	t.Run("planar", func(t *testing.T) {
+		_, err := collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"point", "2d"}}})
+		require.NoError(t, err)
+		filter := bson.D{{"point", bson.D{{"$near", bson.A{0, 0}}, {"$maxDistance", 2}}}}
+		cursor, err := collection.Find(ctx, filter, options.Find().SetSort(bson.D{{"_id", -1}}).
+			SetSkip(1).SetLimit(1).SetProjection(bson.D{{"active", 1}}))
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cursor.All(ctx, &rows))
+		require.Equal(t, []bson.M{{"_id": "closest", "active": false}}, rows)
+	})
 }
