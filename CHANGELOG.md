@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Match MongoDB 8.3 validation order for `$map`, `$filter`, and `$reduce`.
+  Check unknown options before missing operands and validate aliases
+  afterward. Report parse error 9 for non-string variable names.
+
 - Return null for BSON undefined input to `$map` and preserve undefined
   array elements. Keep missing `$reduce` accumulator values distinct from
   null across iterations, empty arrays, projections, and `$set`.

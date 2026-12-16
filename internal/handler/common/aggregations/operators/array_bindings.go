@@ -15,7 +15,6 @@
 package operators
 
 import (
-	"fmt"
 	"slices"
 
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
@@ -46,7 +45,9 @@ func arrayOperatorOperands(operator string) []string {
 	}
 }
 
-func parseArrayBindings(operator string, spec *types.Document) (arrayBindings, error) {
+// MongoDB reports unknown options before missing operands and validates
+// variable names only after all required operands are present.
+func validateArrayOptions(operator string, spec *types.Document) error {
 	operands := arrayOperatorOperands(operator)
 	for _, key := range spec.Keys() {
 		if slices.Contains(operands, key) || key == "as" || key == "arrayIndexAs" || (key == "valueAs" && operator == "$reduce") {
@@ -54,14 +55,18 @@ func parseArrayBindings(operator string, spec *types.Document) (arrayBindings, e
 		}
 		switch operator {
 		case "$reduce":
-			return arrayBindings{}, handlererrors.NewCommandErrorMsg(40076, "$reduce found an unknown argument: "+key)
+			return handlererrors.NewCommandErrorMsg(40076, "$reduce found an unknown argument: "+key)
 		case "$filter":
-			return arrayBindings{}, handlererrors.NewCommandErrorMsg(28647, "Unrecognized parameter to $filter: "+key)
+			return handlererrors.NewCommandErrorMsg(28647, "Unrecognized parameter to $filter: "+key)
 		default:
-			return arrayBindings{}, handlererrors.NewCommandErrorMsg(16879, "Unrecognized parameter to $map: "+key)
+			return handlererrors.NewCommandErrorMsg(16879, "Unrecognized parameter to $map: "+key)
 		}
 	}
 
+	return nil
+}
+
+func parseArrayBindings(operator string, spec *types.Document) (arrayBindings, error) {
 	element, err := arrayBindingName(spec, "as", "this")
 	if err != nil {
 		return arrayBindings{}, err
@@ -110,10 +115,8 @@ func arrayBindingName(spec *types.Document, option, defaultName string) (string,
 	if !spec.Has(option) {
 		return defaultName, nil
 	}
-	name, ok := readArrayBindingName(spec, option)
-	if !ok {
-		return "", handlererrors.NewCommandErrorMsg(handlererrors.ErrTypeMismatch, fmt.Sprintf("'%s' must be a string", option))
-	}
+	// A present non-string option is parsed as an empty variable name.
+	name, _ := readArrayBindingName(spec, option)
 	if message := VariableNameErrorMessage(name, true); message != "" {
 		return "", handlererrors.NewCommandErrorMsg(handlererrors.ErrFailedToParse, message)
 	}

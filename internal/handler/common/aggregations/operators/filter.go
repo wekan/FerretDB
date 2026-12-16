@@ -57,8 +57,7 @@ func newFilter(args ...any) (Operator, error) {
 		return nil, handlererrors.NewCommandErrorMsg(28646, "$filter only supports an object as its argument")
 	}
 
-	bindings, err := parseArrayBindings("$filter", spec)
-	if err != nil {
+	if err := validateArrayOptions("$filter", spec); err != nil {
 		return nil, err
 	}
 
@@ -70,6 +69,11 @@ func newFilter(args ...any) (Operator, error) {
 	cond, err := spec.Get("cond")
 	if err != nil {
 		return nil, handlererrors.NewCommandErrorMsg(28650, "Missing 'cond' parameter to $filter")
+	}
+
+	bindings, err := parseArrayBindings("$filter", spec)
+	if err != nil {
+		return nil, err
 	}
 
 	f := &filter{input: input, cond: cond, bindings: bindings}

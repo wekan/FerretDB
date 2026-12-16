@@ -55,8 +55,7 @@ func newReduce(args ...any) (Operator, error) {
 		return nil, handlererrors.NewCommandErrorMsg(40075, "$reduce only supports an object as its argument")
 	}
 
-	bindings, err := parseArrayBindings("$reduce", spec)
-	if err != nil {
+	if err := validateArrayOptions("$reduce", spec); err != nil {
 		return nil, err
 	}
 
@@ -73,6 +72,11 @@ func newReduce(args ...any) (Operator, error) {
 	in, err := spec.Get("in")
 	if err != nil {
 		return nil, handlererrors.NewCommandErrorMsg(40079, "$reduce requires 'in' to be specified")
+	}
+
+	bindings, err := parseArrayBindings("$reduce", spec)
+	if err != nil {
+		return nil, err
 	}
 
 	return &reduce{
