@@ -21,14 +21,29 @@ import (
 	"strings"
 	"time"
 
+	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/must"
 )
 
 // FilterImplies reports whether query is known to satisfy partial on every
-// matching document. Unsupported relationships are treated as unproven.
-func FilterImplies(query, partial *types.Document) bool {
+// matching document. Unsupported relationships are treated as unproven unless
+// comparing them is a query-planning error.
+func FilterImplies(query, partial *types.Document) (bool, error) {
+	var check filterImplication
+	implies := check.implies(query, partial)
+	return implies && check.err == nil, check.err
+}
+
+type filterImplication struct {
+	err error
+}
+
+func (check *filterImplication) implies(query, partial *types.Document) bool {
+	if check.err != nil {
+		return false
+	}
 	if partial.Len() == 0 {
 		return true
 	}
@@ -42,42 +57,42 @@ func FilterImplies(query, partial *types.Document) bool {
 	// A disjunction can imply another disjunction even if different query
 	// branches imply different branches of the partial filter.
 	if raw, err := query.Get("$or"); err == nil {
-		if allFilterBranches(raw, func(branch *types.Document) bool { return FilterImplies(branch, partial) }) {
+		if allFilterBranches(raw, func(branch *types.Document) bool { return check.implies(branch, partial) }) {
 			return true
 		}
 	}
 	for _, key := range partial.Keys() {
-		if !queryImpliesClause(query, key, must.NotFail(partial.Get(key))) {
+		if !check.queryImpliesClause(query, key, must.NotFail(partial.Get(key))) {
 			return false
 		}
 	}
 	return true
 }
 
-func queryImpliesClause(query *types.Document, key string, constraint any) bool {
+func (check *filterImplication) queryImpliesClause(query *types.Document, key string, constraint any) bool {
 	if predicate, err := query.Get(key); err == nil && sameFilterValue(predicate, constraint) {
 		return true
 	}
 	switch key {
 	case "$and":
-		return allFilterBranches(constraint, func(branch *types.Document) bool { return FilterImplies(query, branch) })
+		return allFilterBranches(constraint, func(branch *types.Document) bool { return check.implies(query, branch) })
 	case "$or":
-		return anyFilterBranch(constraint, func(branch *types.Document) bool { return FilterImplies(query, branch) })
+		return anyFilterBranch(constraint, func(branch *types.Document) bool { return check.implies(query, branch) })
 	}
 	if strings.HasPrefix(key, "$") {
 		return false
 	}
 
-	if predicate, err := query.Get(key); err == nil && fieldFilterImplies(predicate, constraint) {
+	if predicate, err := query.Get(key); err == nil && check.fieldFilterImplies(predicate, constraint) {
 		return true
 	}
 	if raw, err := query.Get("$and"); err == nil {
-		if anyFilterBranch(raw, func(branch *types.Document) bool { return queryImpliesClause(branch, key, constraint) }) {
+		if anyFilterBranch(raw, func(branch *types.Document) bool { return check.queryImpliesClause(branch, key, constraint) }) {
 			return true
 		}
 	}
 	if raw, err := query.Get("$or"); err == nil {
-		return allFilterBranches(raw, func(branch *types.Document) bool { return queryImpliesClause(branch, key, constraint) })
+		return allFilterBranches(raw, func(branch *types.Document) bool { return check.queryImpliesClause(branch, key, constraint) })
 	}
 	return false
 }
@@ -312,9 +327,17 @@ func containsFilterString(value any) bool {
 
 // fieldFilterImplies requires one query term to prove each index term.
 // Independently satisfied array predicates cannot be combined into an interval.
-func fieldFilterImplies(query, partial any) bool {
+func (check *filterImplication) fieldFilterImplies(query, partial any) bool {
 	return eachFieldTerm(partial, func(op string, value any) bool {
 		return !eachFieldTerm(query, func(queryOp string, queryValue any) bool {
+			if check.err != nil {
+				return false
+			}
+			if queryOp == "$geoWithin" && op == "$geoWithin" && !sameFilterValue(queryValue, value) {
+				var implies bool
+				implies, check.err = geoWithinFilterImplies(queryValue, value)
+				return !implies
+			}
 			return !fieldTermImplies(queryOp, queryValue, op, value)
 		})
 	})
@@ -335,14 +358,17 @@ func eachFieldTerm(value any, test func(string, any) bool) bool {
 	return test("$eq", value)
 }
 
-func geoWithinFilterImplies(query, partial any) bool {
+func geoWithinFilterImplies(query, partial any) (bool, error) {
 	inner, err := parseGeoWithin("$geoWithin", query)
 	if err != nil || len(inner.implicationPolygons) == 0 {
-		return false
+		return false, nil
 	}
 	outer, err := parseGeoWithin("$geoWithin", partial)
 	if err != nil || len(outer.implicationPolygons) == 0 {
-		return false
+		return false, nil
+	}
+	if inner.strictWinding || outer.strictWinding {
+		return false, handlererrors.NewCommandErrorMsg(7323500, "Checking if geometry contains big polygon is not supported")
 	}
 	for _, component := range inner.implicationPolygons {
 		contained := false
@@ -353,18 +379,15 @@ func geoWithinFilterImplies(query, partial any) bool {
 			}
 		}
 		if !contained {
-			return false
+			return false, nil
 		}
 	}
-	return true
+	return true, nil
 }
 
 func fieldTermImplies(queryOp string, query any, op string, value any) bool {
 	if queryOp == op && op != "$regex" && sameFilterValue(query, value) {
 		return true
-	}
-	if queryOp == "$geoWithin" && op == "$geoWithin" {
-		return geoWithinFilterImplies(query, value)
 	}
 	if queryOp == "$type" && op == "$type" {
 		queryTypes, partialTypes := filterTypeSet(query), filterTypeSet(value)

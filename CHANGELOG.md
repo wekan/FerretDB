@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Return MongoDB error `7323500` when determining partial geospatial
+  index eligibility requires comparing different polygons and either
+  uses strict winding. Identical filters remain eligible.
+
 - Allow default-winding polygon containment to qualify a collated partial
   index for a simple-collation `$geoNear` query. GeoJSON type and CRS
   strings do not use collation.

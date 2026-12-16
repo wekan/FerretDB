@@ -56,7 +56,9 @@ func TestFilterImplies(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			require.Equal(t, tt.implies, FilterImplies(tt.query, tt.partial))
+			implies, err := FilterImplies(tt.query, tt.partial)
+			require.NoError(t, err)
+			require.Equal(t, tt.implies, implies)
 		})
 	}
 }

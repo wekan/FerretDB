@@ -397,7 +397,11 @@ func (g *geoNear) selectGeoIndex(indexes []backends.IndexInfo) error {
 			continue
 		}
 		if g.key != "" && index.PartialFilterExpression != nil {
-			if !common.FilterImplies(g.filter, index.PartialFilterExpression) {
+			implies, err := common.FilterImplies(g.filter, index.PartialFilterExpression)
+			if err != nil {
+				return err
+			}
+			if !implies {
 				continue
 			}
 			if collated && common.FilterUsesStringComparison(index.PartialFilterExpression) {

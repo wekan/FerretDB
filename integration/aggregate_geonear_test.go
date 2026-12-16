@@ -2454,3 +2454,62 @@ func testAggregateGeoNearPartialMultiPolygon(t *testing.T, collation *options.Co
 		})
 	}
 }
+
+func TestAggregateGeoNearPartialStrictWinding(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	polygon := func(minimum, maximum int, winding string) bson.D {
+		ring := bson.A{bson.A{minimum, minimum}, bson.A{maximum, minimum}, bson.A{maximum, maximum}, bson.A{minimum, maximum}, bson.A{minimum, minimum}}
+		if winding == "large" {
+			ring[1], ring[3] = ring[3], ring[1]
+		}
+		geometry := bson.D{{"type", "Polygon"}, {"coordinates", bson.A{ring}}}
+		if winding != "" {
+			geometry = append(geometry, bson.E{Key: "crs", Value: bson.D{
+				{"type", "name"}, {"properties", bson.D{{"name", "urn:x-mongodb:crs:strictwinding:EPSG:4326"}}},
+			}})
+		}
+		return bson.D{{"scope", bson.D{{"$geoWithin", bson.D{{"$geometry", geometry}}}}}}
+	}
+	_, err := collection.InsertMany(ctx, []any{
+		bson.D{{"_id", "inside"}, {"scope", bson.A{1, 1}}, {"location", bson.A{1, 0}}},
+		bson.D{{"_id", "outside"}, {"scope", bson.A{30, 30}}, {"location", bson.A{2, 0}}},
+	})
+	require.NoError(t, err)
+	for _, test := range []struct {
+		name           string
+		partial, query bson.D
+		identical      bool
+	}{
+		{"strictInsideDefault", polygon(-5, 5, ""), polygon(-2, 2, "small"), false},
+		{"defaultInsideStrict", polygon(-5, 5, "small"), polygon(-2, 2, ""), false},
+		{"strictInsideStrict", polygon(-5, 5, "small"), polygon(-2, 2, "small"), false},
+		{"largeStrictInsideLargeStrict", polygon(-2, 2, "large"), polygon(-5, 5, "large"), false},
+		{"smallDefaultInsideLargeStrict", polygon(-2, 2, "large"), polygon(20, 40, ""), false},
+		{"sameLargeStrict", polygon(-2, 2, "large"), polygon(-2, 2, "large"), true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			name, err := collection.Indexes().CreateOne(ctx, mongo.IndexModel{
+				Keys: bson.D{{"location", "2dsphere"}}, Options: options.Index().SetPartialFilterExpression(test.partial),
+			})
+			require.NoError(t, err)
+			t.Cleanup(func() {
+				_, err := collection.Indexes().DropOne(ctx, name)
+				require.NoError(t, err)
+			})
+			spec := bson.D{{"near", bson.D{{"type", "Point"}, {"coordinates", bson.A{0, 0}}}}, {"key", "location"}, {"distanceField", "distance"}, {"query", test.query}}
+			cursor, err := collection.Aggregate(ctx, bson.A{bson.D{{"$geoNear", spec}}}, options.Aggregate().SetHint(name))
+			if !test.identical {
+				var commandErr mongo.CommandError
+				require.ErrorAs(t, err, &commandErr)
+				require.EqualValues(t, 7323500, commandErr.Code)
+				return
+			}
+			require.NoError(t, err)
+			var rows []bson.M
+			require.NoError(t, cursor.All(ctx, &rows))
+			require.Len(t, rows, 1)
+			require.Equal(t, "outside", rows[0]["_id"])
+		})
+	}
+}
