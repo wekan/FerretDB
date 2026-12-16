@@ -81,6 +81,7 @@ func newSQLHandler(name string, dialect sqlstore.Dialect, getURL func(*NewHandle
 			CappedCleanupPercentage: opts.CappedCleanupPercentage,
 			CappedCleanupInterval:   opts.CappedCleanupInterval,
 			TTLCleanupInterval:      opts.TTLCleanupInterval,
+			SessionRefreshInterval:  opts.SessionRefreshInterval,
 			EnableNewAuth:           opts.EnableNewAuth,
 			BatchSize:               opts.BatchSize,
 			MaxBsonObjectSizeBytes:  opts.MaxBsonObjectSizeBytes,

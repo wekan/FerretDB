@@ -413,6 +413,7 @@ func (d Dialect) Initialize(ctx context.Context, db *sql.DB) error {
 			return fmt.Errorf("Firebird 3.0 or later is required, server reported %q", version)
 		}
 	}
+	statements = append(statements, d.sessionCatalogSchema())
 	statements = append(statements, d.hashRangeSchema()...)
 	for i, stmt := range statements {
 		if d == Oracle {

@@ -92,8 +92,8 @@ func TestAggregateListLocalSessions(t *testing.T) {
 
 func TestAggregateListSessions(t *testing.T) {
 	t.Parallel()
-	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMySQL(t) && !setup.IsMongoDB(t) {
-		t.Skip("persistent session catalog requires SQLite, PostgreSQL, MySQL, or MongoDB")
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMySQL(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
+		t.Skip("persistent session catalog is unavailable on this backend")
 	}
 	s := setup.SetupWithOpts(t, &setup.SetupOpts{
 		BackendOptions: &setup.BackendOpts{SessionRefreshInterval: 100 * time.Millisecond},

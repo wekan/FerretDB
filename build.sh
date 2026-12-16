@@ -819,7 +819,7 @@ act_test_sqlstore_local() (
   local tags=ferretdb_enterprise_sql,ferretdb_duckdb,ferretdb_turso work backend
   go_env || return
   export CGO_ENABLED=1
-  go test -count=1 -tags "$tags" -run '^Test(DuckDB|Turso)$' ./internal/backends/sqlstore || return
+  go test -count=1 -tags "$tags" -run '^Test(DuckDB|Turso|SessionCatalogPersistence)$' ./internal/backends/sqlstore || return
 
   work="$(mktemp -d "${TMPDIR:-$ROOT/tmp}/ferretdb-sqlstore-local.XXXXXX")" || return
   trap 'rm -rf -- "$work"' EXIT
@@ -827,7 +827,7 @@ act_test_sqlstore_local() (
   cd integration || return
   go test -c -tags "$tags" -o "$work/integration.test" . || return
   for backend in ferretdb-turso ferretdb-duckdb; do
-    "$work/integration.test" -test.run '^Test(IndexTTLMultikey|CommandsHashedIndex(Decimal|Undefined|Bounds|Hint)|CommandsCompoundHashedDecimalPrefix)$' -test.timeout=10m \
+    "$work/integration.test" -test.run '^Test(AggregateList(Local)?Sessions|IndexTTLMultikey|CommandsHashedIndex(Decimal|Undefined|Bounds|Hint)|CommandsCompoundHashedDecimalPrefix)$' -test.timeout=10m \
       -target-backend="$backend" -target-tls || return
   done
 )
