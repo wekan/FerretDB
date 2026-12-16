@@ -24,6 +24,7 @@ import (
 
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/backends/sqlite/metadata"
+	"github.com/FerretDB/FerretDB/internal/bson"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
 	"github.com/FerretDB/FerretDB/internal/util/must"
@@ -72,20 +73,7 @@ type emptyArrayIndexKey struct{}
 
 func (b *indexBounds) compare(key, bound []any) types.CompareResult {
 	for i, v := range key {
-		// An empty terminal array generates an undefined index key, which
-		// sorts before all BSON values currently supported by the wire codec.
-		_, leftEmpty := v.(emptyArrayIndexKey)
-		_, rightEmpty := bound[i].(emptyArrayIndexKey)
-		var c types.CompareResult
-		switch {
-		case leftEmpty && rightEmpty:
-		case leftEmpty:
-			c = types.Less
-		case rightEmpty:
-			c = types.Greater
-		default:
-			c = types.CompareForAggregation(v, bound[i])
-		}
+		c := compareBoundsValues(v, bound[i])
 		if c == types.Equal {
 			continue
 		}
@@ -95,6 +83,23 @@ func (b *indexBounds) compare(key, bound []any) types.CompareResult {
 		return c
 	}
 	return types.Equal
+}
+
+// An empty terminal array generates an undefined index key, which sorts
+// before the BSON values currently supported by the wire codec.
+func compareBoundsValues(a, b any) types.CompareResult {
+	_, leftEmpty := a.(emptyArrayIndexKey)
+	_, rightEmpty := b.(emptyArrayIndexKey)
+	switch {
+	case leftEmpty && rightEmpty:
+		return types.Equal
+	case leftEmpty:
+		return types.Less
+	case rightEmpty:
+		return types.Greater
+	default:
+		return types.CompareForAggregation(a, b)
+	}
 }
 
 type indexPathValue struct {
@@ -222,10 +227,12 @@ type boundedIndexRow struct {
 // interval. The SQLite expression index orders serialized values and cannot
 // supply the BSON order of those keys.
 type orderedBoundsIterator struct {
-	mu     sync.Mutex
-	source *boundedIndexIterator
-	ctx    context.Context
-	rows   []boundedIndexRow
+	mu          sync.Mutex
+	source      *boundedIndexIterator
+	ctx         context.Context
+	rows        []boundedIndexRow
+	spill       *boundsSortSpill
+	memoryLimit int64
 }
 
 func (it *orderedBoundsIterator) Next() (struct{}, *types.Document, error) {
@@ -237,16 +244,23 @@ func (it *orderedBoundsIterator) Next() (struct{}, *types.Document, error) {
 		it.source.Close()
 		it.source = nil
 		if err != nil {
-			it.rows = nil
+			it.clear()
 			return struct{}{}, nil, err
 		}
 	}
-	if len(it.rows) == 0 {
+	if it.spill == nil && len(it.rows) == 0 {
 		return struct{}{}, nil, iterator.ErrIteratorDone
 	}
 	if err := context.Cause(it.ctx); err != nil {
-		it.rows = nil
+		it.clear()
 		return struct{}{}, nil, err
+	}
+	if it.spill != nil {
+		doc, err := it.spill.next()
+		if err != nil {
+			it.clear()
+		}
+		return struct{}{}, doc, err
 	}
 	doc := it.rows[0].doc
 	it.rows[0] = boundedIndexRow{}
@@ -255,6 +269,7 @@ func (it *orderedBoundsIterator) Next() (struct{}, *types.Document, error) {
 }
 
 func (it *orderedBoundsIterator) load() error {
+	var bytes int64
 	for {
 		doc, key, err := it.source.nextMatch(true)
 		if errors.Is(err, iterator.ErrIteratorDone) {
@@ -263,7 +278,30 @@ func (it *orderedBoundsIterator) load() error {
 		if err != nil {
 			return err
 		}
-		it.rows = append(it.rows, boundedIndexRow{doc: doc, key: key})
+		row := boundedIndexRow{doc: doc, key: key}
+		if it.spill == nil {
+			bytes += bson.DocumentSize(doc) + 128 + int64(len(key))*16
+			if bytes <= it.memoryLimit {
+				it.rows = append(it.rows, row)
+				continue
+			}
+			it.spill, err = newBoundsSortSpill(it.ctx, it.source.bounds)
+			if err != nil {
+				return err
+			}
+			for _, prior := range it.rows {
+				if err = it.spill.add(it.ctx, prior); err != nil {
+					return err
+				}
+			}
+			it.rows = nil
+		}
+		if err = it.spill.add(it.ctx, row); err != nil {
+			return err
+		}
+	}
+	if it.spill != nil {
+		return it.spill.finish(it.ctx)
 	}
 	slices.SortStableFunc(it.rows, func(a, b boundedIndexRow) int {
 		return int(it.source.bounds.compare(a.key, b.key))
@@ -278,5 +316,13 @@ func (it *orderedBoundsIterator) Close() {
 		it.source.Close()
 		it.source = nil
 	}
+	it.clear()
+}
+
+func (it *orderedBoundsIterator) clear() {
 	it.rows = nil
+	if it.spill != nil {
+		it.spill.close()
+		it.spill = nil
+	}
 }

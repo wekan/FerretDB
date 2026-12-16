@@ -258,7 +258,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 		bounded := &boundedIndexIterator{DocumentsIterator: result, bounds: bounds}
 		result = bounded
 		if params.OrderByIndexBounds {
-			result = &orderedBoundsIterator{source: bounded, ctx: ctx}
+			result = &orderedBoundsIterator{source: bounded, ctx: ctx, memoryLimit: boundsSortMemoryLimit}
 		}
 	}
 	res := &backends.QueryResult{Iter: result, CollectionScanned: params.MeasureCollectionScan}

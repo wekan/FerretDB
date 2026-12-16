@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Spill large bounded SQLite find sorts to private temporary storage and
+  clean up the sort files when the cursor finishes or closes.
+
 - Return unsorted bounded SQLite finds in BSON index-key order. A multikey
   document takes the position of its first index key within the bounds.
 

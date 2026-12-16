@@ -52,7 +52,7 @@ replacement, comparable to FerretDB v2 (PostgreSQL).
 |                 | `comment`                  | ⚠️     |                                                           |
 |                 | `maxTimeMS`                | ✅     |                                                           |
 |                 | `readConcern`              | ⚠️     | Ignored                                                   |
-|                 | `max`                      | 🟡     | Exclusive upper bound for a hinted SQLite B-tree index with default collation. Supply all index fields in key-pattern order. SQLite checks BSON bounds while scanning the hinted index. Ordinary cursors without an explicit `sort` order matches in memory by each document’s first BSON key inside the range. |
+|                 | `max`                      | 🟡     | Exclusive upper bound for a hinted SQLite B-tree index with default collation. Supply all index fields in key-pattern order. SQLite checks BSON bounds while scanning the hinted index. Ordinary cursors without an explicit `sort` order matches by each document’s first BSON key inside the range. Large sorts use temporary storage. |
 |                 | `min`                      | 🟡     | Inclusive lower bound for a hinted SQLite B-tree index with default collation. The hint is required even with an `_id` equality filter. Supply all index fields in key-pattern order. Use an explicit `sort` when result order matters. |
 |                 | `returnKey`                | ❌     | Unimplemented                                             |
 |                 | `showRecordId`             | ✅     |                                                           |
