@@ -206,6 +206,26 @@ func TestDocumentDB8QueryVector(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, ordinary.Section0Raw(), translated.Section0Raw())
 
+	explain := func(aggregate *wire.OpMsg) *wire.OpMsg {
+		t.Helper()
+		raw, err := mongobson.Marshal(mongobson.D{
+			{Key: "explain", Value: mongobson.Raw(aggregate.Section0Raw())},
+			{Key: "verbosity", Value: "executionStats"},
+			{Key: "comment", Value: mongobson.Binary{Subtype: 0x80, Data: []byte{1, 0, 2}}},
+			{Key: "$db", Value: "test"},
+		})
+		require.NoError(t, err)
+		return must.NotFail(wire.NewOpMsg(wirebson.RawDocument(raw)))
+	}
+	wrapped := explain(binary)
+	translated, err = rewriteDocumentDBVector(wrapped, DocumentDB8)
+	require.NoError(t, err)
+	require.Equal(t, explain(ordinary).Section0Raw(), translated.Section0Raw())
+	unchanged := explain(ordinary)
+	passthrough, err = rewriteDocumentDBVector(unchanged, DocumentDB8)
+	require.NoError(t, err)
+	require.Same(t, unchanged, passthrough)
+
 	invalid := command(mongobson.Binary{Subtype: byte(types.BinaryVector), Data: []byte{vector.Int8, 1, 0}})
 	_, err = rewriteDocumentDBVector(invalid, DocumentDB8)
 	require.ErrorContains(t, err, "queryVector")
@@ -215,15 +235,23 @@ func TestDocumentDBProxyUsesCAWithoutClientCertificate(t *testing.T) {
 	t.Parallel()
 	t.Run("classic", func(t *testing.T) {
 		t.Parallel()
-		testDocumentDBProxyTLS(t, DocumentDB5, "$search")
+		testDocumentDBProxyTLS(t, DocumentDB5, "$search", false)
 	})
 	t.Run("native", func(t *testing.T) {
 		t.Parallel()
-		testDocumentDBProxyTLS(t, DocumentDB8, "$vectorSearch")
+		testDocumentDBProxyTLS(t, DocumentDB8, "$vectorSearch", false)
+	})
+	t.Run("classicExplain", func(t *testing.T) {
+		t.Parallel()
+		testDocumentDBProxyTLS(t, DocumentDB5, "$search", true)
+	})
+	t.Run("nativeExplain", func(t *testing.T) {
+		t.Parallel()
+		testDocumentDBProxyTLS(t, DocumentDB8, "$vectorSearch", true)
 	})
 }
 
-func testDocumentDBProxyTLS(t *testing.T, version DocumentDBVersion, stageName string) {
+func testDocumentDBProxyTLS(t *testing.T, version DocumentDBVersion, stageName string, explain bool) {
 	t.Helper()
 	// Reuse the standard test certificate for a mock upstream that speaks the wire protocol.
 	seed := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
@@ -277,6 +305,9 @@ func testDocumentDBProxyTLS(t *testing.T, version DocumentDBVersion, stageName s
 		"queryVector", query, "limit", int32(2), "numCandidates", int32(40)))
 	pipeline := must.NotFail(types.NewArray(stage))
 	request := d("aggregate", "items", "pipeline", pipeline, "cursor", d(), "$db", "test")
+	if explain {
+		request = d("explain", request, "verbosity", "queryPlanner", "$db", "test")
+	}
 	msg := must.NotFail(wire.NewOpMsg(must.NotFail(bson.FromDocument(request))))
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -290,6 +321,10 @@ func testDocumentDBProxyTLS(t *testing.T, version DocumentDBVersion, stageName s
 	forwarded := <-received
 	require.NoError(t, forwarded.err)
 	decoded := must.NotFail(bson.ToDocument(must.NotFail(forwarded.body.(*wire.OpMsg).Section0())))
+	if explain {
+		require.Equal(t, "queryPlanner", must.NotFail(decoded.Get("verbosity")))
+		decoded = must.NotFail(decoded.Get("explain")).(*types.Document)
+	}
 	first := must.NotFail(must.NotFail(decoded.Get("pipeline")).(*types.Array).Get(0)).(*types.Document)
 	require.Equal(t, stageName, first.Command())
 	if version == DocumentDB8 {

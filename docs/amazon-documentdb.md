@@ -83,7 +83,9 @@ From the FerretDB repository, run the proxy tests with:
 ```
 
 The mock TLS endpoint verifies upstream CA trust and a wire-protocol round trip.
-The suite also exercises DocumentDB 5.0 vector query translation, including
+The suite covers vector query conversion inside `explain` for both proxy
+modes using a mock TLS upstream. It also exercises DocumentDB 5.0 vector
+query translation, including
 BSON values passed through unchanged outside the translated stage in both
 regular and debug builds. Proxy response logging reads the status directly
 from raw BSON so it can forward fields supported only by the upstream. The 8.0

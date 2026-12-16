@@ -171,6 +171,8 @@ newest push, and the platforms each test image publishes from its registry.
   Extend atomic recording to the other backends and
   verify Meteor reconnects on supported hosted backends. Run the documented
   `./build.sh test-meteor` probe against a live Amazon DocumentDB 8.0 cluster.
+  Verify vector plan replies for translated `explain` requests on live
+  DocumentDB 5.0 and 8.0 clusters.
 - **Hashed indexes:** SQLite maintains single-field and compound hashed
   indexes and uses them for eligible scalar equality and membership filters.
   Decimal128 keys use MongoDB rounding. Numeric candidates cover differing

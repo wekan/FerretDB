@@ -44,13 +44,52 @@ func rewriteDocumentDBVector(msg *wire.OpMsg, version DocumentDBVersion) (*wire.
 	if err != nil {
 		return nil, err
 	}
-	if command.Key() != "aggregate" {
+	aggregate := request
+	switch command.Key() {
+	case "aggregate":
+	case "explain":
+		var ok bool
+		aggregate, ok = command.Value().DocumentOK()
+		if !ok {
+			return msg, nil
+		}
+		nested, err := aggregate.IndexErr(0)
+		if err != nil || nested.Key() != "aggregate" {
+			return msg, nil
+		}
+	default:
 		return msg, nil
 	}
 
+	raw, err := rewriteDocumentDBVectorPipeline(aggregate, version)
+	if err != nil {
+		return nil, err
+	}
+	if raw == nil {
+		return msg, nil
+	}
+	if _, err := msg.DocumentRaw(); err != nil {
+		return nil, err
+	}
+	if command.Key() == "explain" {
+		raw, err = replaceDocumentDBField(request, "explain", raw)
+		if err != nil {
+			return nil, err
+		}
+	}
+	reply, err := wire.NewOpMsg(wirebson.RawDocument(raw))
+	if err != nil {
+		return nil, err
+	}
+	reply.Flags = msg.Flags &^ wire.OpMsgFlags(wire.OpMsgChecksumPresent)
+	return reply, nil
+}
+
+// rewriteDocumentDBVectorPipeline returns nil when the aggregate is forwarded unchanged.
+func rewriteDocumentDBVectorPipeline(request mongobson.Raw, version DocumentDBVersion) (mongobson.Raw, error) {
 	pipeline, ok := request.Lookup("pipeline").ArrayOK()
 	if !ok {
-		return msg, nil
+		return nil, nil
 	}
 	stages, err := pipeline.Values()
 	if err != nil {
@@ -99,41 +138,32 @@ func rewriteDocumentDBVector(msg *wire.OpMsg, version DocumentDBVersion) (*wire.
 		}
 	}
 	if replacement == nil {
-		return msg, nil
+		return nil, nil
 	}
 
-	// Only the first stage changes. Keep other BSON values in their original
-	// wire representation, even when the local backend cannot decode them.
-	if _, err := msg.DocumentRaw(); err != nil {
-		return nil, err
-	}
-	fields, err := request.Elements()
-	if err != nil {
-		return nil, err
-	}
 	translated := make(mongobson.A, 1, len(stages))
 	translated[0] = replacement
 	for _, stage := range stages[1:] {
 		translated = append(translated, stage)
 	}
+	return replaceDocumentDBField(request, "pipeline", translated)
+}
+
+// replaceDocumentDBField keeps unrelated fields in their original BSON representation.
+func replaceDocumentDBField(request mongobson.Raw, name string, replacement any) (mongobson.Raw, error) {
+	fields, err := request.Elements()
+	if err != nil {
+		return nil, err
+	}
 	result := make(mongobson.D, 0, len(fields))
 	for _, field := range fields {
 		var value any = field.Value()
-		if field.Key() == "pipeline" {
-			value = translated
+		if field.Key() == name {
+			value = replacement
 		}
 		result = append(result, mongobson.E{Key: field.Key(), Value: value})
 	}
-	raw, err := mongobson.Marshal(result)
-	if err != nil {
-		return nil, err
-	}
-	reply, err := wire.NewOpMsg(wirebson.RawDocument(raw))
-	if err != nil {
-		return nil, err
-	}
-	reply.Flags = msg.Flags &^ wire.OpMsgFlags(wire.OpMsgChecksumPresent)
-	return reply, nil
+	return mongobson.Marshal(result)
 }
 
 func rewriteClassicVector(specDoc mongobson.Raw) (mongobson.Raw, error) {

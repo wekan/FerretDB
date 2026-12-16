@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Apply Amazon DocumentDB vector query conversion inside wire-protocol
+  `explain` requests, for both the 5.0 and 8.0 proxy modes.
+
 - Validate `$merge` update-stage restrictions when a write is attempted.
   Empty input can complete without executing the matched pipeline.
 

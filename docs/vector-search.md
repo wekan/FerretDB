@@ -454,5 +454,9 @@ TLS and connection settings.
   and a finite, nonzero query vector with at most 2,000 dimensions. FerretDB
   converts BSON subtype 9 query vectors to numeric arrays for the classic stage.
 
+Both proxy modes also apply their conversion when a client wraps the
+aggregation in an `explain` command. FerretDB forwards the requested
+verbosity and returns the upstream plan.
+
 Search indexes on AWS are managed with the DocumentDB `createIndexes` command
 and its `vectorOptions` field. [AWS vector search documentation](https://docs.aws.amazon.com/documentdb/latest/devguide/vector-search.html)
