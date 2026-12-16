@@ -22,6 +22,7 @@ import (
 	"strings"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/must"
 )
@@ -72,10 +73,16 @@ func LoadTextIndex(ctx context.Context, coll backends.Collection, filter *types.
 				index.defaultLanguage = textLanguages["none"]
 			}
 		}
+		var leadingFields []string
+		seenText := false
 		for _, key := range spec.Key {
 			if !key.Text {
+				if !seenText {
+					leadingFields = append(leadingFields, key.Field)
+				}
 				continue
 			}
+			seenText = true
 			if key.Field == "$**" {
 				index.wildcard = true
 				continue
@@ -98,11 +105,50 @@ func LoadTextIndex(ctx context.Context, coll backends.Collection, filter *types.
 				}
 			}
 		}
-		if index.wildcard || len(index.weights) != 0 {
+		if seenText {
+			for _, field := range leadingFields {
+				if !hasTextPrefixEquality(filter, field) {
+					return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrNoQueryExecutionPlans,
+						"text search requires an equality predicate on the index prefix field "+field)
+				}
+			}
 			return index, nil
 		}
 	}
 	return nil, nil
+}
+
+// hasTextPrefixEquality finds a point predicate guaranteed by the filter.
+func hasTextPrefixEquality(filter *types.Document, field string) bool {
+	if value, err := filter.Get(field); err == nil {
+		switch value := value.(type) {
+		case types.Regex:
+			// A top-level regex is a pattern predicate.
+		case *types.Document:
+			keys := value.Keys()
+			if len(keys) == 0 || !strings.HasPrefix(keys[0], "$") || value.Has("$eq") {
+				return true
+			}
+			operand, _ := value.Get("$in")
+			if list, ok := operand.(*types.Array); ok && list.Len() == 1 {
+				if _, regex := must.NotFail(list.Get(0)).(types.Regex); !regex {
+					return true
+				}
+			}
+		default:
+			return true
+		}
+	}
+
+	operand, _ := filter.Get("$and")
+	if clauses, ok := operand.(*types.Array); ok {
+		for i := range clauses.Len() {
+			if clause, ok := must.NotFail(clauses.Get(i)).(*types.Document); ok && hasTextPrefixEquality(clause, field) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // WithTextIndex binds search fields to a document matching or scoring operation.

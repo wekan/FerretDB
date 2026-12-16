@@ -901,3 +901,56 @@ func TestQueryTextPhraseQueryNUL(t *testing.T) {
 		})
 	}
 }
+
+func TestQueryTextCompoundPrefix(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires text index metadata")
+	}
+	ctx, collection := setup.Setup(t)
+	_, err := collection.Indexes().CreateOne(ctx, mongo.IndexModel{
+		Keys: bson.D{{"tenant", 1}, {"group", -1}, {"body", "text"}, {"suffix", 1}},
+	})
+	require.NoError(t, err)
+	_, err = collection.InsertMany(ctx, []any{
+		bson.D{{"_id", "match"}, {"tenant", "one"}, {"group", 1}, {"body", "coffee"}},
+		bson.D{{"_id", "other"}, {"tenant", "two"}, {"group", 1}, {"body", "coffee"}},
+	})
+	require.NoError(t, err)
+
+	for _, test := range []struct {
+		name   string
+		prefix bson.D
+		valid  bool
+	}{
+		{"literal", bson.D{{"tenant", "one"}, {"group", 1}}, true},
+		{"explicit", bson.D{{"tenant", bson.D{{"$eq", "one"}}}, {"group", 1}}, true},
+		{"and", bson.D{{"$and", bson.A{bson.D{{"tenant", "one"}}, bson.D{{"group", 1}}}}}, true},
+		{"missing", bson.D{{"tenant", "one"}}, false},
+		{"range", bson.D{{"tenant", "one"}, {"group", bson.D{{"$gte", 1}}}}, false},
+		{"singleIn", bson.D{{"tenant", bson.D{{"$in", bson.A{"one"}}}}, {"group", 1}}, true},
+		{"multipleIn", bson.D{{"tenant", bson.D{{"$in", bson.A{"one", "two"}}}}, {"group", 1}}, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			filter := append(bson.D{{"$text", bson.D{{"$search", "coffee"}}}}, test.prefix...)
+			check := func(cursor *mongo.Cursor, err error) {
+				t.Helper()
+				if !test.valid {
+					var commandErr mongo.CommandError
+					require.ErrorAs(t, err, &commandErr)
+					require.EqualValues(t, 291, commandErr.Code)
+					return
+				}
+				require.NoError(t, err)
+				var results []struct {
+					ID string `bson:"_id"`
+				}
+				require.NoError(t, cursor.All(ctx, &results))
+				require.Len(t, results, 1)
+				require.Equal(t, "match", results[0].ID)
+			}
+			check(collection.Find(ctx, filter))
+			check(collection.Aggregate(ctx, mongo.Pipeline{bson.D{{"$match", filter}}}))
+		})
+	}
+}

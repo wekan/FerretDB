@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Require point predicates on every field before the text key in compound
+  text indexes. Accept literal equality, `$eq`, and single-value `$in`
+  predicates, including clauses inside `$and`.
+
 - Stop case-insensitive version 1 and 2 phrase comparisons at an embedded
   NUL in the query phrase. For version 1, check case-sensitive and negated
   terms against the field prefix before its first NUL.

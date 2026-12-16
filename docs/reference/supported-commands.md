@@ -178,6 +178,11 @@ with an exclusion.
 | `searchHighlights`  | ❌     | Atlas Search                                                     |
 | `vectorSearchScore` | ❌     | Atlas Vector Search                                              |
 
+A compound text index requires an equality predicate on every key that
+precedes the text key. Literal equality, `$eq`, and a single non-regex
+value in `$in` qualify, including predicates inside `$and`. Missing or
+range-only prefix predicates return `NoQueryExecutionPlans` (291).
+
 In an indexed `$text` search, `-coffee-tea` excludes both terms, while
 `- coffee` searches for coffee. Adjacent quoted phrases can carry the same
 negation, as in `-"coffee tea"-"tea coffee"`.
