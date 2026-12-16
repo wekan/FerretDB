@@ -15,6 +15,7 @@
 package integration
 
 import (
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -32,10 +33,10 @@ func TestAggregateLocalTextSearch(t *testing.T) {
 	}
 	ctx, coll := setup.Setup(t)
 	_, err := coll.InsertMany(ctx, []any{
-		bson.M{"_id": 1, "word": "äplpe", "tenant": "A", "stats": bson.M{"weight": 3}, "title": "Red apple", "tags": bson.A{bson.M{"name": "fruit"}}},
+		bson.M{"_id": 1, "body": "common common common", "word": "äplpe", "tenant": "A", "stats": bson.M{"weight": 3}, "title": "Red apple", "tags": bson.A{bson.M{"name": "fruit"}}},
 		bson.M{"_id": 2, "word": "äpple", "tenant": "B", "title": "APPLE", "tags": bson.A{bson.M{"name": true}}},
-		bson.M{"_id": 3, "word": "äpplex", "title": "pineapple", "tags": bson.A{bson.M{"name": bson.A{"Red", "berry"}}}},
-		bson.M{"_id": 4, "word": "opplx", "title": "unrelated"},
+		bson.M{"_id": 3, "body": "common other other", "word": "äpplex", "title": "pineapple", "tags": bson.A{bson.M{"name": bson.A{"Red", "berry"}}}},
+		bson.M{"_id": 4, "body": "rare other other", "word": "opplx", "title": "unrelated"},
 	})
 	require.NoError(t, err)
 	run := func(t *testing.T, stages ...bson.M) []bson.M {
@@ -49,6 +50,26 @@ func TestAggregateLocalTextSearch(t *testing.T) {
 	text := func(query any) bson.M { return bson.M{"query": query, "path": bson.A{"title", "tags.name"}} }
 	search := bson.M{"$search": bson.M{"text": text("apple"), "count": bson.M{"type": "total"}}}
 	score := bson.M{"$meta": "searchScore"}
+	t.Run("BM25", func(t *testing.T) {
+		// Four nonempty titles, five tokens. Apple occurs in two titles.
+		rows := run(t, search, bson.M{"$project": bson.M{"s": score}})
+		require.Len(t, rows, 2)
+		require.InDelta(t, math.Log(2)/(1+1.2*(0.25+0.75/1.25)), rows[0]["s"], 1e-12)
+		require.InDelta(t, math.Log(2)/(1+1.2*(0.25+0.75*2/1.25)), rows[1]["s"], 1e-12)
+		// Only two documents have tokens in tags.name, independent of title.
+		rows = run(t, bson.M{"$search": bson.M{"text": text("fruit apple")}}, bson.M{"$project": bson.M{"s": score}})
+		require.Equal(t, int32(1), rows[0]["_id"])
+		require.InDelta(t, math.Log(2)/(1+1.2*(0.25+0.75*2/1.25))+math.Log(2)/(1+1.2*(0.25+0.75/1.5)), rows[0]["s"], 1e-12)
+	})
+	t.Run("BM25Saturation", func(t *testing.T) {
+		rows := run(t, bson.M{"$search": bson.M{"text": bson.M{"query": "rare common", "path": "body"}}}, bson.M{"$project": bson.M{"s": score}})
+		require.Len(t, rows, 3)
+		require.Equal(t, int32(4), rows[0]["_id"])
+		require.InDelta(t, math.Log(4.0/1.5)/2.2, rows[0]["s"], 1e-12)
+		require.Equal(t, int32(1), rows[1]["_id"])
+		require.InDelta(t, math.Log(4.0/2.5)*3/4.2, rows[1]["s"], 1e-12)
+		require.InDelta(t, math.Log(4.0/2.5)/2.2, rows[2]["s"], 1e-12)
+	})
 	t.Run("Metadata", func(t *testing.T) {
 		rows := run(t, search, bson.M{"$project": bson.M{"_id": 1, "value": score}}, bson.M{"$set": bson.M{"meta": "$$SEARCH_META", "total": "$$SEARCH_META.count.total", "literal": bson.M{"$literal": "$$SEARCH_META"}}})
 		require.Len(t, rows, 2)
@@ -140,7 +161,10 @@ func TestAggregateLocalTextSearch(t *testing.T) {
 		require.Len(t, run(t, query), 2)
 		opts["prefixLength"] = 0
 		opts["maxExpansions"] = 1
-		require.Equal(t, []bson.M{{"_id": int32(2), "s": 1.0}}, run(t, query, project))
+		rows = run(t, query, project)
+		require.Len(t, rows, 1)
+		require.Equal(t, int32(2), rows[0]["_id"])
+		require.InDelta(t, math.Log(5.0/1.5)/2.2, rows[0]["s"], 1e-12)
 		clause["query"] = "äpple opplx"
 		require.Equal(t, []bson.M{{"count": bson.M{"lowerBound": int64(2)}}}, run(t, bson.M{"$searchMeta": query["$search"]}))
 
@@ -180,7 +204,7 @@ func TestAggregateLocalTextSearch(t *testing.T) {
 		weight := bson.M{"path": bson.M{"value": "stats.weight", "undefined": 2}}
 		values := evaluate(bson.M{"add": bson.A{bson.M{"multiply": bson.A{weight, bson.M{"constant": -2}}}, bson.M{"score": "relevance"}, bson.M{"constant": 5}}})
 		require.Equal(t, 0.0, values[1])
-		require.Equal(t, 2.0, values[2])
+		require.InDelta(t, 1+math.Log(2)/(1+1.2*(0.25+0.75/1.25)), values[2], 1e-12)
 		require.InDelta(t, 1.0, evaluate(bson.M{"log1p": bson.M{"constant": 9}})[1], 1e-12)
 		require.Equal(t, 2.0, evaluate(bson.M{"log": bson.M{"constant": 100}})[1])
 		require.Zero(t, evaluate(bson.M{"add": bson.A{bson.M{"log": bson.M{"constant": -1}}, bson.M{"constant": 5}}})[2])

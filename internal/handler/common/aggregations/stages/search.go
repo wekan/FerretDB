@@ -36,6 +36,7 @@ import (
 type textSearch struct {
 	match    searchPredicate
 	fuzzy    []*textClause
+	clauses  []*textClause
 	metaOnly bool
 	count    string
 	disk     fusionDiskPolicy
@@ -131,9 +132,17 @@ func newSearch(stage *types.Document) (aggregations.Stage, error) {
 
 type textClause struct {
 	paths [][]string
-	terms map[string]bool
+	terms map[string]string
 	fuzzy *fuzzyOptions
 	all   bool
+}
+
+type searchState struct {
+	keys     []string
+	matched  map[string]bool
+	fields   map[*textClause][]bm25Field
+	counts   map[string]float64
+	expanded map[*textClause]map[string]map[string]float64
 }
 
 // Predicates share a per-execution scratch map. Each text clause clears it before use.
@@ -180,7 +189,7 @@ func (stage *textSearch) parseSearchOperator(name string, raw any) (searchPredic
 	default:
 		return nil, searchError("Unsupported search operator: " + name)
 	}
-	s := &textClause{terms: map[string]bool{}}
+	s := &textClause{terms: map[string]string{}}
 	text, ok := raw.(*types.Document)
 	if !ok {
 		return nil, searchError("Local search requires a text operator")
@@ -225,13 +234,15 @@ func (stage *textSearch) parseSearchOperator(name string, raw any) (searchPredic
 	query, _ := text.Get("query")
 	err = searchStrings(query, func(q string) error {
 		for token := range strings.FieldsFuncSeq(q, searchSeparator) {
-			s.terms[strings.ToLower(token)] = true
+			term := strings.ToLower(token)
+			s.terms[term] = term
 		}
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
+	stage.clauses = append(stage.clauses, s)
 	return s.matchText, nil
 }
 
@@ -266,41 +277,106 @@ func (s *textClause) scan(v any, path []string, visit func(string)) int {
 	return 0
 }
 
-func (s *textClause) matchText(doc *types.Document, state *searchState) (float64, bool) {
+// Each field has its own document frequency and average length. Keep these
+// statistics local to one invocation, including correlated lookup pipelines.
+type bm25Field struct {
+	docs, tokens int64
+	df           map[string]int64
+}
+
+func (s *textClause) frequencies(doc *types.Document, path []string, state *searchState) int {
 	freq := state.counts
-	visit := func(term string) {
-		if s.terms[term] {
-			freq[term]++
-		}
-	}
+	clear(freq)
 	if s.fuzzy != nil {
 		expanded := state.expanded[s]
-		visit = func(term string) {
+		return s.scan(doc, path, func(term string) {
 			for query, weight := range expanded[term] {
 				freq[query] += weight
 			}
+		})
+	}
+	return s.scan(doc, path, func(term string) {
+		// Retain the query string instead of a slice of a large input field.
+		if query, ok := s.terms[term]; ok {
+			freq[query]++
+		}
+	})
+}
+
+func (s *textSearch) collectBM25(ctx context.Context, input types.DocumentsIterator, closer *iterator.MultiCloser, source *fusionPayloads, state *searchState) (types.DocumentsIterator, error) {
+	state.fields = map[*textClause][]bm25Field{}
+	for _, clause := range s.clauses {
+		fields := make([]bm25Field, len(clause.paths))
+		for i := range fields {
+			fields[i].df = map[string]int64{}
+		}
+		state.fields[clause] = fields
+	}
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		_, doc, err := input.Next()
+		if errors.Is(err, iterator.ErrIteratorDone) {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		// Fuzzy expansion already retained every document for replay.
+		if len(s.fuzzy) == 0 {
+			if _, err = source.add(ctx, doc); err != nil {
+				return nil, err
+			}
+		}
+		for clause, fields := range state.fields {
+			for i, path := range clause.paths {
+				length := clause.frequencies(doc, path, state)
+				if length == 0 {
+					continue
+				}
+				fields[i].docs++
+				fields[i].tokens += int64(length)
+				for term := range state.counts {
+					fields[i].df[term]++
+				}
+			}
 		}
 	}
-	clear(freq)
-	length := 0
-	for _, path := range s.paths {
-		length += s.scan(doc, path, visit)
-	}
-	if len(freq) == 0 || s.all && len(freq) != len(s.terms) {
-		return 0, false
-	}
-	// Normalize term frequency by field length. Repeated matches have
-	// diminishing weight. Sum in sorted order to keep ties deterministic.
-	keys := make([]string, 0, len(freq))
-	for k := range freq {
-		keys = append(keys, k)
-	}
-	slices.Sort(keys)
+	replay := source.iterator(ctx)
+	closer.Add(replay)
+	return replay, nil
+}
+
+func (s *textClause) matchText(doc *types.Document, state *searchState) (float64, bool) {
+	const k1, b = 1.2, 0.75
+	clear(state.matched)
 	var score float64
-	for _, k := range keys {
-		score += math.Sqrt(freq[k])
+	for i, path := range s.paths {
+		length := s.frequencies(doc, path, state)
+		if len(state.counts) == 0 {
+			continue
+		}
+		state.keys = state.keys[:0]
+		for term := range state.counts {
+			state.matched[term] = true
+			state.keys = append(state.keys, term)
+		}
+		if state.fields == nil {
+			continue
+		}
+		field := state.fields[s][i]
+		avg := float64(field.tokens) / float64(field.docs)
+		norm := k1 * (1 - b + b*float64(length)/avg)
+		slices.Sort(state.keys)
+		for _, term := range state.keys {
+			n := field.df[term]
+			idf := math.Log1p((float64(field.docs-n) + 0.5) / (float64(n) + 0.5))
+			freq := state.counts[term]
+			score += idf * freq / (freq + norm)
+		}
 	}
-	return score / math.Sqrt(float64(length)), true
+	return score, len(state.matched) > 0 && (!s.all || len(state.matched) == len(s.terms))
 }
 
 func (s *textSearch) Process(ctx context.Context, input types.DocumentsIterator, closer *iterator.MultiCloser) (types.DocumentsIterator, error) {
@@ -317,10 +393,17 @@ func (s *textSearch) ProcessWithStats(ctx context.Context, input types.Documents
 	var hits []hit
 	var matches int64
 	sourceIndex := -1
-	freq := &searchState{counts: map[string]float64{}}
+	freq := &searchState{counts: map[string]float64{}, matched: map[string]bool{}}
 	if len(s.fuzzy) > 0 {
 		var err error
 		input, err = s.expandFuzzy(ctx, input, closer, payloads, freq)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if !s.metaOnly && len(s.clauses) > 0 {
+		var err error
+		input, err = s.collectBM25(ctx, input, closer, payloads, freq)
 		if err != nil {
 			return nil, err
 		}
@@ -345,9 +428,9 @@ func (s *textSearch) ProcessWithStats(ctx context.Context, input types.Documents
 		if s.metaOnly {
 			continue
 		}
-		// Fuzzy expansion already retained every input in this spool.
+		// Ranked text searches already retained the input for field statistics.
 		index := sourceIndex
-		if len(s.fuzzy) == 0 {
+		if len(s.clauses) == 0 {
 			index, err = payloads.add(ctx, doc)
 			if err != nil {
 				return nil, err

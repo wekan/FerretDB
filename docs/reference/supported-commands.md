@@ -214,7 +214,7 @@ with an exclusion.
 | `textScore`         | ⚠️     | Text indexes weight distinct positive terms by their frequency within each indexed string and apply a bonus for whole-string matches. Versions 1 and 2 preserve accents in the indexed terms. A `$text` filter is required. |
 | `indexKey`          | ❌     | The index a query used is not available to the projection        |
 | `sortKey`           | ❌     | Internal to the query plan                                       |
-| `searchScore`       | ⚠️     | [Local text relevance on search hits](../text-search.md) |
+| `searchScore`       | ⚠️     | [Local BM25 text relevance and score overrides](../text-search.md) |
 | `searchHighlights`  | ❌     | Atlas Search                                                     |
 | `vectorSearchScore` | ❌     | Atlas Vector Search                                              |
 

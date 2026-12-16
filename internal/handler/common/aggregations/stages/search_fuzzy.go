@@ -26,10 +26,6 @@ import (
 )
 
 type fuzzyOptions struct{ edits, prefix, limit int }
-type searchState struct {
-	counts   map[string]float64
-	expanded map[*textClause]map[string]map[string]float64
-}
 
 func parseFuzzy(raw any) (*fuzzyOptions, error) {
 	d, ok := raw.(*types.Document)

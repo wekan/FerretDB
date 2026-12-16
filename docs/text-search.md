@@ -130,11 +130,26 @@ traverse arrays. The analyzer lowercases runs of Unicode letters, numbers
 and marks. The default `matchCriteria` is `"any"`. Stemming, synonyms and
 custom analyzers are unavailable.
 
-Each distinct matching term contributes the square root of its frequency.
-FerretDB divides the sum by the square root of the total token count across
-the selected fields. Higher scores come first and ties retain input order.
-Scores can differ from Atlas Search. Matching documents can spill to disk
-with `allowDiskUse: true`. Scores and offsets remain in memory.
+Local text search uses [BM25](https://www.mongodb.com/docs/search/query/score/get-details/)
+with `k1 = 1.2` and `b = 0.75`. Each field contributes separately. For a
+field with tokens in N documents, a term present in n of them contributes
+
+```text
+idf = ln(1 + (N - n + 0.5) / (n + 0.5))
+score = idf * frequency / (frequency + 1.2 * (0.25 + 0.75 * length / averageLength))
+```
+
+Length counts tokens across all values of the field in one document.
+Repeating a term increases its score with diminishing returns. FerretDB
+sums the contributions across terms and fields, then applies score modifiers.
+Higher scores come first and ties retain input order. Local tokenization,
+field lengths and fuzzy weighting can produce different scores from Atlas.
+
+Ranked text queries buffer the input to compute statistics before applying
+compound filters. Other tenants' documents can influence relevance even
+when results and counts are filtered. Input documents can spill to disk
+with `allowDiskUse: true`. Scores, offsets and term statistics stay in memory.
+Exact `$searchMeta` queries skip this buffering and ranking pass.
 
 ### Match spelling variants
 

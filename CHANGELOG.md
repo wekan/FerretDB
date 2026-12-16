@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Rank local text hits with per-field BM25. Compute document frequencies
+  and average field lengths per execution, reuse the fuzzy input spool,
+  and keep exact count-only searches streaming.
+
 - Support fuzzy text queries in local `$search` and `$searchMeta`. Match
   Unicode spelling variants with one or two edits, exact prefixes and
   per-term expansion limits. Reuse spill storage for the second pass.

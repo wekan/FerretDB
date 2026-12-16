@@ -16,6 +16,7 @@ package stages
 
 import (
 	"context"
+	"math"
 	"os"
 	"strings"
 	"testing"
@@ -114,6 +115,20 @@ func TestSearchSpill(t *testing.T) {
 	ctx := context.Background()
 	doc := func(values ...any) *types.Document { return must.NotFail(types.NewDocument(values...)) }
 	source := doc("title", "apple")
+	t.Run("CountWithoutSpool", func(t *testing.T) {
+		stage, err := newSearch(doc("$searchMeta", doc("text", doc("path", "title", "query", "apple"))))
+		require.NoError(t, err)
+		search := stage.(*textSearch)
+		search.disk = fusionDiskPolicy{memoryLimit: 1}
+		input := iterator.Values(iterator.ForSlice([]*types.Document{source}))
+		closer := iterator.NewMultiCloser(input)
+		defer closer.Close()
+		result, err := search.Process(ctx, input, closer)
+		require.NoError(t, err)
+		_, meta, err := result.Next()
+		require.NoError(t, err)
+		require.Equal(t, doc("count", doc("lowerBound", int64(1))), meta)
+	})
 	for _, fuzzy := range []bool{false, true} {
 		clause := doc("path", "title", "query", "apple")
 		if fuzzy {
@@ -134,7 +149,7 @@ func TestSearchSpill(t *testing.T) {
 				_, hit, err := result.Next()
 				require.NoError(t, err)
 				score, meta := hit.SearchMetadata()
-				require.Equal(t, 1.0, score)
+				require.InDelta(t, math.Log(4.0/2.5)/2.2, score, 1e-12)
 				require.Equal(t, doc("count", doc("lowerBound", int64(2))), meta)
 				_, original := source.SearchMetadata()
 				require.Nil(t, original)
