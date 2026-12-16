@@ -59,15 +59,15 @@ func LoadTextIndex(ctx context.Context, coll backends.Collection, filter *types.
 		if spec.TextOptions != nil && spec.TextOptions.LanguageOverride != "" {
 			index.languageOverride = spec.TextOptions.LanguageOverride
 		}
+		if spec.TextOptions != nil && spec.TextOptions.TextIndexVersion != 0 {
+			index.version = spec.TextOptions.TextIndexVersion
+		}
 		if spec.TextOptions != nil && spec.TextOptions.DefaultLanguage != "" {
-			index.defaultLanguage = lookupTextLanguage(spec.TextOptions.DefaultLanguage)
+			index.defaultLanguage = index.lookupLanguage(spec.TextOptions.DefaultLanguage)
 			if index.defaultLanguage == nil {
 				// Old catalogs could store an unrecognized language name.
 				index.defaultLanguage = textLanguages["none"]
 			}
-		}
-		if spec.TextOptions != nil && spec.TextOptions.TextIndexVersion != 0 {
-			index.version = spec.TextOptions.TextIndexVersion
 		}
 		for _, key := range spec.Key {
 			if !key.Text {
@@ -150,10 +150,8 @@ func (index *TextIndex) collect(value any, path string, fromArray bool, language
 		if index.version != 1 || path == "" {
 			override, _ := v.Get(index.languageOverride)
 			if name, ok := override.(string); ok && name != "" {
-				if selected := lookupTextLanguage(name); selected != nil {
+				if selected := index.lookupLanguage(name); selected != nil {
 					language = selected
-				} else if index.version == 1 {
-					language = lookupTextLanguage("none")
 				}
 			}
 		}

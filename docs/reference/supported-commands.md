@@ -179,7 +179,8 @@ with an exclusion.
 | `vectorSearchScore` | ❌     | Atlas Vector Search                                              |
 
 Version 1 text indexes apply the document language override only at the root.
-An unrecognized root override selects language `none`.
+Language names are case-sensitive. Unrecognized names select language `none`.
+Legacy aliases such as `en` and `eng` stem terms and retain stop words.
 
 ## Query Plan Cache Commands
 

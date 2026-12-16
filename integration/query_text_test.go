@@ -556,3 +556,35 @@ func TestQueryTextNestedLanguageOverride(t *testing.T) {
 		})
 	}
 }
+
+func TestQueryTextLegacyLanguageNames(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires text index metadata")
+	}
+	ctx, collection := setup.Setup(t)
+	_, err := collection.Indexes().CreateOne(ctx, mongo.IndexModel{
+		Keys: bson.D{{"body", "text"}}, Options: options.Index().SetTextVersion(1),
+	})
+	require.NoError(t, err)
+	_, err = collection.InsertMany(ctx, []any{
+		bson.D{{"_id", "english"}, {"body", "the running"}},
+		bson.D{{"_id", "short"}, {"body", "the running"}, {"language", "en"}},
+		bson.D{{"_id", "iso"}, {"body", "the running"}, {"language", "eng"}},
+		bson.D{{"_id", "uppercase"}, {"body", "the running"}, {"language", "ENGLISH"}},
+	})
+	require.NoError(t, err)
+	for _, test := range []struct {
+		search, language string
+		want             []string
+	}{
+		{"the", "english", nil},
+		{"the", "en", []string{"iso", "short", "uppercase"}},
+		{"run", "eng", []string{"english", "iso", "short"}},
+		{"running", "ENGLISH", []string{"uppercase"}},
+		{"running", "unrecognized", []string{"uppercase"}},
+	} {
+		filter := bson.D{{"$text", bson.D{{"$search", test.search}, {"$language", test.language}}}}
+		require.ElementsMatch(t, test.want, findTextIDs(t, ctx, collection, filter), "%s %s", test.search, test.language)
+	}
+}

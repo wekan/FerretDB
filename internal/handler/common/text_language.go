@@ -29,6 +29,7 @@ import (
 	"github.com/blevesearch/snowballstem/hungarian"
 	"github.com/blevesearch/snowballstem/italian"
 	"github.com/blevesearch/snowballstem/norwegian"
+	"github.com/blevesearch/snowballstem/porter"
 	"github.com/blevesearch/snowballstem/portuguese"
 	"github.com/blevesearch/snowballstem/romanian"
 	"github.com/blevesearch/snowballstem/russian"
@@ -84,6 +85,39 @@ var textLanguages = func() map[string]*textLanguage {
 	}
 	return languages
 }()
+
+// legacyTextLanguages keeps aliases separate so that they can stem without
+// using the full language name's stop-word list.
+var legacyTextLanguages = func() map[string]*textLanguage {
+	languages := map[string]*textLanguage{
+		"none":   textLanguages["none"],
+		"porter": {stem: porter.Stem},
+	}
+	for name, aliases := range map[string]string{
+		"danish": "da dan", "dutch": "nl nld dut", "english": "en eng",
+		"finnish": "fi fin", "french": "fr fra fre", "german": "de deu ger",
+		"hungarian": "hu hun", "italian": "it ita", "norwegian": "no nor",
+		"portuguese": "pt por", "romanian": "ro ron rum", "russian": "ru rus",
+		"spanish": "es esl spa", "swedish": "sv swe", "turkish": "tr tur",
+	} {
+		languages[name] = textLanguages[name]
+		aliasLanguage := &textLanguage{stem: languages[name].stem}
+		for _, alias := range strings.Fields(aliases) {
+			languages[alias] = aliasLanguage
+		}
+	}
+	return languages
+}()
+
+func (index *TextIndex) lookupLanguage(name string) *textLanguage {
+	if index.version == 1 {
+		if language := legacyTextLanguages[name]; language != nil {
+			return language
+		}
+		return legacyTextLanguages["none"]
+	}
+	return lookupTextLanguage(name)
+}
 
 func lookupTextLanguage(name string) *textLanguage {
 	return textLanguages[strings.ToLower(name)]

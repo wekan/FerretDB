@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Resolve version 1 text-index language names case-sensitively. Support
+  legacy aliases and the Porter stemmer, and retain stop words for aliases
+  such as `en` and `eng`. Unrecognized query languages select `none`.
+
 - Resolve version 1 text-index language overrides at the document root.
   Treat unrecognized root overrides as language `none`.
 

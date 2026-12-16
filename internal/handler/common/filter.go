@@ -647,7 +647,7 @@ func indexedSearchLanguage(ctx context.Context, spec *types.Document) (*textLang
 	if name == "" {
 		return index.defaultLanguage, nil
 	}
-	language := lookupTextLanguage(name)
+	language := index.lookupLanguage(name)
 	if language == nil {
 		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "unsupported text search language: "+name)
 	}
