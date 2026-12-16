@@ -56,6 +56,9 @@ func stageHasTextMatch(stage *types.Document) bool {
 
 // ValidateTextMatchPosition requires a text match to start its pipeline.
 func ValidateTextMatchPosition(stage *types.Document, first bool) error {
+	if !first && (stage.Has("$search") || stage.Has("$searchMeta")) {
+		return searchError(stage.Command() + " must be the first stage")
+	}
 	if !first && stageHasTextMatch(stage) {
 		return handlererrors.NewCommandErrorMsg(17313, "$match with $text is only allowed as the first pipeline stage")
 	}

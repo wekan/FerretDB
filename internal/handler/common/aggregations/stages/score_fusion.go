@@ -326,6 +326,7 @@ func (f *scoreFusion) combine(hits []fusionHit) (*types.Document, error) {
 			"normalization", f.normalization, "combination", method, "details", entries))
 	}
 	doc := hits[0].doc.DeepCopy()
+	doc.SetSearchMetadata(0, nil) // Branch counts do not describe the fused results.
 	doc.SetScore(score, details)
 	return doc, nil
 }

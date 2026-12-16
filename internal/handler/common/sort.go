@@ -118,9 +118,9 @@ func parseSortMetadata(spec *types.Document) (string, error) {
 	}
 	keyword, _ := must.NotFail(spec.Get("$meta")).(string)
 	switch keyword {
-	case "score", "vectorSearchScore", metaTextScore:
+	case "score", "searchScore", "vectorSearchScore", metaTextScore:
 		return keyword, nil
-	case "randVal", "geoNearDistance", "searchScore":
+	case "randVal", "geoNearDistance":
 		return "", handlererrors.NewCommandErrorMsg(handlererrors.ErrNotImplemented, "Unsupported $meta sort: "+keyword)
 	default:
 		return "", handlererrors.NewCommandErrorMsg(31138, "Illegal $meta sort: "+types.FormatAnyValue(spec))

@@ -53,7 +53,7 @@ newest push, and the platforms each test image publishes from its registry.
   Add locale-specific aggregation collation and verify collation-aware ranking for array selection and accumulators.
   Extend locale-specific comparisons to read and write commands and verify index eligibility.
   Implement locale-specific collection defaults and index comparison semantics.
-  Support `$$SEARCH_META` and `$$USER_ROLES`.
+  Support `$$USER_ROLES`.
   Extend the single-member `$$CLUSTER_TIME` clock to durable replication
   positions when the backend exposes a shared deployment clock.
   Role expressions depend on a role catalog and authenticated role lookup.
@@ -321,10 +321,11 @@ newest push, and the platforms each test image publishes from its registry.
   indexes against concurrent writers in other server processes. Verify remaining dotted and compound key cases,
   collation, pipeline bindings, index write validation, and backend failure
   behavior. Implement destination authorization.
-- **Search fusion stages:** extend `$rankFusion` and `$scoreFusion` for
-  full-text search branches. Source documents, branch results, and fused results
-  spill to disk. Add disk-backed sorting and merging for ranking keys and
-  offsets, and disk spilling for stages inside input branches.
+- **Search:** implement named search indexes, configurable analyzers, BM25,
+  compound filters, fuzzy matching and synonyms. Extend `$$SEARCH_META` scope
+  across document-replacing stages and validate variable boundaries on empty inputs.
+- **Search fusion stages:** add disk-backed sorting and merging for ranking keys
+  and offsets, and extend spilling to remaining blocking stages in branches.
 - **Indexed vector search:** PostgreSQL supports filtered and unfiltered HNSW queries
   through pgvector. Ordinary prefilter pushdown retains eligible conjuncts
   alongside conditions evaluated in BSON. Shared SQL primary-key lookups

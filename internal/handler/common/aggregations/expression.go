@@ -81,8 +81,9 @@ func (e *ExpressionError) Name() string {
 // For accessing embedded document or array, a dollar sign $ should be followed by dot notation.
 // Options can be provided to specify how to access fields in embedded array.
 type Expression struct {
-	opts commonpath.FindValuesOpts
-	path types.Path
+	searchMeta bool
+	opts       commonpath.FindValuesOpts
+	path       types.Path
 }
 
 // NewExpression returns Expression from dollar sign $ prefixed string.
@@ -99,6 +100,7 @@ func NewExpression(expression string, opts *commonpath.FindValuesOpts) (*Express
 	}
 
 	var val string
+	var searchMeta bool
 
 	switch {
 	case strings.HasPrefix(expression, "$$"):
@@ -113,11 +115,12 @@ func NewExpression(expression string, opts *commonpath.FindValuesOpts) (*Express
 		}
 
 		name, path, nested := strings.Cut(v, ".")
-		if name != "ROOT" && name != "CURRENT" {
+		searchMeta = name == "SEARCH_META"
+		if name != "ROOT" && name != "CURRENT" && !searchMeta {
 			return nil, newExpressionError(ErrUndefinedVariable, v)
 		}
 		if !nested {
-			return &Expression{opts: *opts}, nil
+			return &Expression{opts: *opts, searchMeta: searchMeta}, nil
 		}
 		val = path
 	case strings.HasPrefix(expression, "$"):
@@ -139,8 +142,9 @@ func NewExpression(expression string, opts *commonpath.FindValuesOpts) (*Express
 	}
 
 	return &Expression{
-		path: path,
-		opts: *opts,
+		searchMeta: searchMeta,
+		path:       path,
+		opts:       *opts,
 	}, nil
 }
 
@@ -151,6 +155,13 @@ func NewExpression(expression string, opts *commonpath.FindValuesOpts) (*Express
 // It returns error if field value was not found. With embedded array field being exception,
 // that case it returns empty array instead of error.
 func (e *Expression) Evaluate(doc *types.Document) (any, error) {
+	if e.searchMeta {
+		_, meta := doc.SearchMetadata()
+		if meta == nil {
+			return nil, newExpressionError(ErrUndefinedVariable, "SEARCH_META")
+		}
+		doc = meta.DeepCopy()
+	}
 	path := e.path
 	if path.Len() == 0 {
 		return doc, nil

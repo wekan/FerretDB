@@ -46,6 +46,8 @@ var Stages = map[string]newStageFunc{
 	"$replaceWith":     newReplaceWith,
 	"$sample":          newSample,
 	"$score":           newScore,
+	"$search":          newSearch,
+	"$searchMeta":      newSearch,
 	"$set":             newSet,
 	"$setWindowFields": newSetWindowFields,
 	"$skip":            newSkip,
@@ -72,8 +74,6 @@ var unsupportedStages = map[string]struct{}{
 	"$merge":                       {},
 	"$out":                         {},
 	"$planCacheStats":              {},
-	"$search":                      {},
-	"$searchMeta":                  {},
 	"$sharedDataDistribution":      {},
 	// please keep sorted alphabetically
 }

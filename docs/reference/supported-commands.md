@@ -214,7 +214,7 @@ with an exclusion.
 | `textScore`         | ⚠️     | Text indexes weight distinct positive terms by their frequency within each indexed string and apply a bonus for whole-string matches. Versions 1 and 2 preserve accents in the indexed terms. A `$text` filter is required. |
 | `indexKey`          | ❌     | The index a query used is not available to the projection        |
 | `sortKey`           | ❌     | Internal to the query plan                                       |
-| `searchScore`       | ❌     | Atlas Search                                                     |
+| `searchScore`       | ⚠️     | [Local text relevance on search hits](../text-search.md) |
 | `searchHighlights`  | ❌     | Atlas Search                                                     |
 | `vectorSearchScore` | ❌     | Atlas Vector Search                                              |
 
@@ -526,13 +526,13 @@ Related [issue](https://github.com/FerretDB/FerretDB/issues/1917).
 | `$out`               | 🟡     | Writes pipeline results to a new regular collection. Supports string and database/collection targets. Publishes the collection after all writes succeed, including for an empty result. SQLite, PostgreSQL, MySQL, and shared SQL backends also replace existing regular targets atomically and preserve secondary indexes. Shared SQL replacement is verified on DuckDB and Turso. SQLite and PostgreSQL preserve image settings. SQLite also supports creating and replacing time-series targets. Explicit time-series options must match the existing target. Regular replacement on remaining backends is pending. |
 | `$planCacheStats`    | ❌     | Not implemented |
 | `$project`           | ✅     | Validates field paths, collisions, and inclusion and exclusion rules before evaluation. Combines nested and dotted projection syntax, including partial `_id` projections and computed fields through arrays. |
-| `$rankFusion`         | ✅     | Combines named ranked pipelines on one collection, using sorted, vector search, or geospatial selections. Supports weights and score metadata. |
+| `$rankFusion`         | ✅     | Combines named ranked pipelines on one collection, using sorted, text search, vector search, or geospatial selections. Supports weights and score metadata. |
 | `$redact`            | ✅     | `$$KEEP`, `$$PRUNE`, and `$$DESCEND`; nested objects and arrays; `$$ROOT` refers to the original document |
 | `$replaceRoot`       | ✅     | Supported |
 | `$replaceWith`       | ✅     | Supported |
 | `$sample`            | ✅     | Samples without replacement using a reservoir. Size follows MongoDB 8.0 numeric conversion rules. |
-| `$search`            | ❌     | Not implemented |
-| `$searchMeta`        | ❌     | Not implemented |
+| `$search`            | ⚠️     | [Local text scan with any/all matching](../text-search.md) |
+| `$searchMeta`        | ⚠️     | [Local text match counts](../text-search.md) |
 | `$score`              | ✅     | Sets score metadata from a numeric expression, with optional sigmoid or min-max normalization, weighting, and score details. |
 | `$scoreFusion`        | ✅     | Combines named scored pipelines from one collection with normalization, weights or a custom expression, and optional score details. |
 | `$set`               | ✅     | Alias of `$addFields` with the same output path validation. |

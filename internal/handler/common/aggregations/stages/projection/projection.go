@@ -215,6 +215,7 @@ func ValidateProjection(projection *types.Document) (*types.Document, bool, erro
 		}
 		if !requiresProjectionInput(expr) && !operators.ContainsJavaScriptFunction(expr) {
 			sample := must.NotFail(types.NewDocument("key", "value"))
+			sample.SetSearchMetadata(0.5, types.MakeDocument(0))
 			sample.SetVectorSearchScore(0.5)
 			sample.SetTextScore(0.5)
 			sample.SetScore(0.5, types.MakeDocument(0))

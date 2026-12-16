@@ -106,3 +106,51 @@ func TestFusionSpill(t *testing.T) {
 		})
 	}
 }
+
+func TestSearchSpill(t *testing.T) {
+	temp := t.TempDir()
+	t.Setenv("TMPDIR", temp)
+	t.Setenv("TMP", temp)
+	ctx := context.Background()
+	doc := func(values ...any) *types.Document { return must.NotFail(types.NewDocument(values...)) }
+	source := doc("title", "apple")
+	for _, allow := range []bool{false, true} {
+		stage, err := newSearch(doc("$search", doc("text", doc("path", "title", "query", "apple"))))
+		require.NoError(t, err)
+		search := stage.(*textSearch)
+		search.disk = fusionDiskPolicy{memoryLimit: 1, allowDiskUse: allow}
+		input := iterator.Values(iterator.ForSlice([]*types.Document{source, source}))
+		closer := iterator.NewMultiCloser(input)
+		stats := new(aggregations.StageExecutionStats)
+		result, err := search.ProcessWithStats(ctx, input, closer, stats)
+		if allow {
+			require.NoError(t, err)
+			require.EqualValues(t, 1, stats.Spills)
+			_, hit, err := result.Next()
+			require.NoError(t, err)
+			score, meta := hit.SearchMetadata()
+			require.Equal(t, 1.0, score)
+			require.Equal(t, doc("count", doc("lowerBound", int64(2))), meta)
+			_, original := source.SearchMetadata()
+			require.Nil(t, original)
+			// A second spill can occur when a fusion branch stores its hits.
+			spool := fusionPayloads{policy: search.disk}
+			closer.Add(&spool)
+			i, err := spool.add(ctx, hit)
+			require.NoError(t, err)
+			restored, err := spool.read(ctx, i)
+			require.NoError(t, err)
+			score2, meta2 := restored.SearchMetadata()
+			require.Equal(t, score, score2)
+			require.Equal(t, meta, meta2)
+		} else {
+			var commandError *handlererrors.CommandError
+			require.ErrorAs(t, err, &commandError)
+			require.Equal(t, handlererrors.ErrQueryExceededMemoryLimitNoDiskUseAllowed, commandError.Code())
+		}
+		closer.Close()
+		files, err := os.ReadDir(temp)
+		require.NoError(t, err)
+		require.Empty(t, files)
+	}
+}

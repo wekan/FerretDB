@@ -145,10 +145,18 @@ func graphLookupDepth(value any) (int64, error) {
 func BindAggregationSources(stages []aggregations.Stage, allowDiskUse bool, open func(context.Context, string) (types.DocumentsIterator, error)) {
 	for _, stage := range stages {
 		switch s := stage.(type) {
+		case *textSearch:
+			s.disk.allowDiskUse = allowDiskUse
 		case *rankFusion:
 			s.disk.allowDiskUse = allowDiskUse
+			for _, branch := range s.branches {
+				BindAggregationSources(branch.pipeline, allowDiskUse, open)
+			}
 		case *scoreFusion:
 			s.disk.allowDiskUse = allowDiskUse
+			for _, branch := range s.branches {
+				BindAggregationSources(branch.pipeline, allowDiskUse, open)
+			}
 		case *graphLookup:
 			s.open = open
 			s.allowDiskUse = allowDiskUse

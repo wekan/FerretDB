@@ -45,6 +45,8 @@ var facetDisallowedStages = map[string]struct{}{
 	"$changeStream": {},
 	"$rankFusion":   {},
 	"$scoreFusion":  {},
+	"$search":       {},
+	"$searchMeta":   {},
 	"$vectorSearch": {},
 }
 

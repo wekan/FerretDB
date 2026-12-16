@@ -196,6 +196,9 @@ func evaluateExpressionValue(ctx context.Context, arg any, doc *types.Document, 
 
 		v, err := expression.Evaluate(doc)
 		if err != nil {
+			if errors.As(err, &exprErr) && exprErr.Code() == aggregations.ErrUndefinedVariable {
+				return nil, handlererrors.NewCommandErrorMsg(6347902, "Can't access $$SEARCH_META without a preceding $search stage")
+			}
 			if preserveMissing {
 				return nil, nil
 			}

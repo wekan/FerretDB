@@ -67,6 +67,11 @@ published for it. A repository's first push creates it with the registry's
 default visibility (private on Quay.io and GHCR), so a new image name has to be
 made public once after its first release.
 
+# Local text search
+
+See [text search](docs/text-search.md) for ranked queries, counts, and
+combining text and vector results.
+
 # Amazon DocumentDB 8.0
 
 FerretDB v1 can proxy MongoDB wire traffic to an existing Amazon DocumentDB

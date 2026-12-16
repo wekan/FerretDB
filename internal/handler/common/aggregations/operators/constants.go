@@ -209,7 +209,7 @@ func replaceConstantReferences(expr any, variables, input *types.Document, defer
 		}
 		// Keep explicit ROOT and CURRENT references distinct: a local
 		// CURRENT binding must not redirect a ROOT path to another document.
-		if name == "REMOVE" || deferred[name] {
+		if name == "REMOVE" || deferred[name] || name == "SEARCH_META" && !constant {
 			return expr, nil
 		}
 		resolved, err := variables.Get(name)

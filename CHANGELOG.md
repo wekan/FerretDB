@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Add scan-based `$search.text` and `$searchMeta` with any/all term matching,
+  count metadata through `$$SEARCH_META`, and `$meta: "searchScore"`.
+  Support text branches in `$rankFusion` and `$scoreFusion` and spill matching
+  documents when disk use is enabled. Scoring uses local term frequencies.
+
 - Support `$$CLUSTER_TIME` in single-member replica-set mode. Share one BSON
   timestamp across a command's expression slots, nested pipelines, cursor
   batches, and multi-document writes. Use the same process-local clock for

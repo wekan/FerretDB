@@ -41,6 +41,8 @@ type document interface {
 // that is not a field and can't be accessed by most methods.
 // It is used to locate the document in the backend.
 type Document struct {
+	searchMeta           *Document
+	searchScore          float64
 	scoreDetails         *Document
 	compiledRegex        *CompiledRegex
 	aggregationSet       *Array
@@ -100,10 +102,22 @@ func (d *Document) SetTextScore(score float64) {
 	d.textScore, d.hasTextScore = score, true
 }
 
-// Score returns aggregation scoring metadata, or the vector score when available.
+// SetSearchMetadata attaches an immutable count document and a per-hit score.
+func (d *Document) SetSearchMetadata(score float64, meta *Document) {
+	d.checkFrozen()
+	d.searchScore, d.searchMeta = score, meta
+}
+
+// SearchMetadata returns the score and shared read-only metadata of a text search.
+func (d *Document) SearchMetadata() (float64, *Document) { return d.searchScore, d.searchMeta }
+
+// Score returns explicit scoring metadata or the result's search score.
 func (d *Document) Score() (float64, bool) {
 	if d.hasScore {
 		return d.score, true
+	}
+	if d.searchMeta != nil {
+		return d.searchScore, true
 	}
 	return d.VectorSearchScore()
 }
@@ -120,6 +134,7 @@ func (d *Document) SetScore(score float64, details *Document) {
 // CopyScoreMetadata carries transient scores across a document transformation.
 func (d *Document) CopyScoreMetadata(source *Document) {
 	d.checkFrozen()
+	d.searchScore, d.searchMeta = source.searchScore, source.searchMeta
 	d.vectorSearchScore, d.hasVectorSearchScore = source.vectorSearchScore, source.hasVectorSearchScore
 	d.textScore, d.hasTextScore = source.textScore, source.hasTextScore
 	d.score, d.hasScore, d.scoreDetails = source.score, source.hasScore, source.scoreDetails

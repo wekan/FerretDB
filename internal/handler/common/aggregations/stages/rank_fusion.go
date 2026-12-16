@@ -313,7 +313,7 @@ func (f *rankFusion) combine(hits []fusionHit) (*types.Document, error) {
 			if next < len(hits) && hits[next].branch == i {
 				entry.Set("rank", hits[next].rank)
 				entry.Set("weight", branch.weight)
-				if value, ok := hits[next].doc.VectorSearchScore(); ok {
+				if value, ok := hits[next].doc.Score(); ok {
 					entry.Set("value", value)
 				}
 				next++
@@ -325,6 +325,7 @@ func (f *rankFusion) combine(hits []fusionHit) (*types.Document, error) {
 			"details", entries))
 	}
 	doc := hits[0].doc.DeepCopy()
+	doc.SetSearchMetadata(0, nil) // Branch counts do not describe the fused results.
 	doc.SetScore(score, details)
 	return doc, nil
 }

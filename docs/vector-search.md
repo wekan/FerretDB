@@ -231,7 +231,7 @@ and returns zero when all input scores are equal.
 
 Put `$rankFusion` first in the collection pipeline. Each named input
 pipeline selects documents from that collection and either contains a
-`$sort` or starts with `$vectorSearch` or `$geoNear`. Each branch must
+`$sort` or starts with [`$search`](text-search.md), `$vectorSearch` or `$geoNear`. Each branch must
 preserve the document fields. The stage merges results by `_id` and adds
 `weight / (60 + rank)` for each branch that returned that document.
 The default weight is 1. Equal scores sort by `_id`.
@@ -278,7 +278,7 @@ selection. Omit the `scoreDetails` projection when details are disabled.
 ### Combine scores with `$scoreFusion`
 
 Put `$scoreFusion` first in the collection pipeline. Each branch preserves
-document fields and provides score metadata through `$score` or
+document fields and provides score metadata through `$score`, [`$search`](text-search.md) or
 `$vectorSearch`. The stage groups the results by `_id`, combines the
 scores, and returns higher final scores first. Equal scores sort by `_id`.
 

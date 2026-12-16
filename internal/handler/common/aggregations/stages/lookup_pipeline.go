@@ -545,6 +545,8 @@ func (p *foreignPipeline) process(ctx context.Context, iter types.DocumentsItera
 			if err := s.selectIndex(indexes, vars); err != nil {
 				return nil, err
 			}
+		case *textSearch:
+			s.disk.allowDiskUse = p.allowDiskUse
 		case *graphLookup:
 			s.open = p.graphSource
 			s.allowDiskUse = p.allowDiskUse

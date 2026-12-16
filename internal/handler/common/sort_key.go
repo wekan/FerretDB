@@ -61,6 +61,10 @@ func (s *DocumentSort) Key(doc *types.Document) ([]any, error) {
 					}
 					available = true
 				}
+			case "searchScore":
+				var meta *types.Document
+				value, meta = doc.SearchMetadata()
+				available = meta != nil
 			case "score":
 				value, available = doc.Score()
 			default:

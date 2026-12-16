@@ -53,7 +53,7 @@ func validateStage(stage *types.Document, scope map[string]bool, explain bool) e
 		}
 	}
 	switch name {
-	case "$count", "$limit", "$sample", "$skip", "$sort", "$unset", "$unwind":
+	case "$search", "$searchMeta", "$count", "$limit", "$sample", "$skip", "$sort", "$unset", "$unwind":
 		if explain {
 			_, err := NewStage(stage)
 			return err
