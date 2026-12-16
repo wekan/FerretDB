@@ -834,3 +834,57 @@ func TestGeoHistoryUpgrade(t *testing.T) {
 	require.NoError(t, r.initCollections(ctx, schema, p))
 	check(true)
 }
+
+func TestSparseIndexUpgrade(t *testing.T) {
+	if os.Getenv("TEST_MYSQL_URL") == "" {
+		t.Skip("requires a MySQL test server")
+	}
+	ctx := conninfo.Ctx(testutil.Ctx(t), conninfo.New())
+	r, p, schema := createDatabase(t, ctx)
+	const name = "legacy"
+	_, err := r.CollectionCreate(ctx, &CollectionCreateParams{DBName: schema, Name: name})
+	require.NoError(t, err)
+	c, err := r.CollectionGet(ctx, schema, name)
+	require.NoError(t, err)
+	old := IndexInfo{Name: "old_sparse", Index: "old_physical_name", Key: []IndexKeyPair{{Field: "a.b"}, {Field: "tag"}}, Sparse: true, Unique: true, Hidden: true}
+	require.NoError(t, p.InTransaction(ctx, func(tx *fsql.Tx) error {
+		current, err := LockCollectionIndexes(ctx, tx, schema, c.TableName, true)
+		if err != nil {
+			return err
+		}
+		current.Indexes = append(current.Indexes, old)
+		return storeCollectionIndexes(ctx, tx, schema, current)
+	}))
+	source := QuoteIdent(schema) + "." + QuoteIdent(c.TableName)
+	for _, doc := range []*types.Document{must.NotFail(types.NewDocument("_id", "absent")), must.NotFail(types.NewDocument("_id", "present", "tag", types.Null))} {
+		_, err = p.ExecContext(ctx, "INSERT INTO "+source+" ("+DefaultColumn+") VALUES (?)", must.NotFail(sjson.Marshal(doc)))
+		require.NoError(t, err)
+	}
+	stale, err := r.ReadIndexCatalog(ctx, schema, name)
+	require.NoError(t, err)
+	var first IndexInfo
+	for attempt := 0; attempt < 2; attempt++ {
+		require.NoError(t, r.initCollections(ctx, schema, p))
+		current, err := r.ReadIndexCatalog(ctx, schema, name)
+		require.NoError(t, err)
+		require.Len(t, current.Indexes, 2)
+		idx := current.Indexes[1]
+		require.Equal(t, old.BackendInfo(), idx.BackendInfo())
+		require.NotEmpty(t, idx.SparseColumn)
+		if attempt == 0 {
+			first = idx
+		} else {
+			require.Equal(t, first.Index, idx.Index)
+		}
+		var n int
+		require.NoError(t, p.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+source+" FORCE INDEX ("+QuoteIdent(idx.Index)+") WHERE "+QuoteIdent(idx.SparseColumn)+"=1").Scan(&n))
+		require.Equal(t, 1, n)
+	}
+	// A second initializer read the old catalog before publication.
+	r.ensureSparseIndexes(ctx, p, schema, stale)
+	require.Equal(t, first.Index, stale.Indexes[1].Index)
+	var count int
+	require.NoError(t, p.QueryRowContext(ctx, "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=? AND table_name=? AND column_name LIKE '_ferretdb_sparse_%'", schema, c.TableName).Scan(&count))
+	require.Equal(t, 1, count)
+	require.NoError(t, r.IndexesDrop(ctx, schema, name, []string{old.Name}))
+}

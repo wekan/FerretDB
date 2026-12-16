@@ -289,6 +289,7 @@ func (r *Registry) initCollections(ctx context.Context, dbName string, p *fsql.D
 		if !c.Capped() {
 			r.ensureRecordOrder(ctx, p, dbName, c)
 		}
+		r.ensureSparseIndexes(ctx, p, dbName, c)
 		if err := upgradeGeoHistory(ctx, p, dbName, c); err != nil {
 			return err
 		}

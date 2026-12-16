@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Automatically build missing sparse membership indexes when loading older
+  MySQL and MariaDB catalogs. Keep BSON scans available when the table
+  cannot be altered. Persist the hidden flag for ordinary indexes.
+
 - Extend sparse membership indexes on MySQL and MariaDB to Unicode and
   escaped root field names. Preserve explicit nulls and update membership
   when a write adds or removes one of these fields.

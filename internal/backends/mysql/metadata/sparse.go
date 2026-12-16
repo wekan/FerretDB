@@ -20,7 +20,12 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"log/slog"
+	"slices"
 	"strings"
+	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/FerretDB/FerretDB/internal/util/fsql"
 )
@@ -65,4 +70,68 @@ func dropSparseIndex(ctx context.Context, db *fsql.DB, schema, table string, ind
 	q := fmt.Sprintf("ALTER TABLE %s.%s DROP INDEX %s, DROP COLUMN %s", QuoteIdent(schema), QuoteIdent(table), QuoteIdent(index.Index), QuoteIdent(index.SparseColumn))
 	_, err := db.ExecContext(ctx, q)
 	return err
+}
+
+// ensureSparseIndexes upgrades logical sparse indexes on catalog load.
+// DDL commits independently, so each builder owns a distinct physical name.
+func (r *Registry) ensureSparseIndexes(ctx context.Context, db *fsql.DB, schema string, c *Collection) {
+	for _, old := range c.Indexes {
+		if !old.Sparse || old.SparseColumn != "" {
+			continue
+		}
+		idx := old
+		idx.Index = "_ferretdb_sparse_" + uuid.NewString()
+		if err := createSparseIndex(ctx, db, schema, c.TableName, &idx); err != nil {
+			r.l.WarnContext(ctx, "Using BSON scan for legacy sparse index", slog.String("index", old.Name), slog.Any("error", err))
+			continue
+		}
+		if idx.SparseColumn == "" {
+			continue
+		}
+		var current *Collection
+		published := false
+		err := db.InTransaction(ctx, func(tx *fsql.Tx) error {
+			var err error
+			current, err = LockCollectionIndexes(ctx, tx, schema, c.TableName, true)
+			if err != nil {
+				return err
+			}
+			if current.UUID != c.UUID || current.Name != c.Name {
+				return nil
+			}
+			for i, existing := range current.Indexes {
+				if existing.Name == old.Name && existing.Index == old.Index && existing.Sparse && existing.SparseColumn == "" && slices.Equal(existing.Key, old.Key) {
+					current.Indexes[i].Index = idx.Index
+					current.Indexes[i].SparseColumn = idx.SparseColumn
+					published = true
+					return storeCollectionIndexes(ctx, tx, schema, current)
+				}
+			}
+			return nil
+		})
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		if err != nil {
+			// A failed COMMIT can still have reached the server.
+			r.l.WarnContext(ctx, "Checking sparse index publication", slog.Any("error", err))
+			err = db.InTransaction(cleanup, func(tx *fsql.Tx) error {
+				var err error
+				current, err = LockCollectionIndexes(cleanup, tx, schema, c.TableName, true)
+				return err
+			})
+			if err != nil {
+				cancel()
+				continue
+			}
+			published = slices.ContainsFunc(current.Indexes, func(x IndexInfo) bool { return x.Index == idx.Index })
+		}
+		if !published {
+			if err := dropSparseIndex(cleanup, db, schema, c.TableName, idx); err != nil {
+				r.l.WarnContext(ctx, "Could not remove unpublished sparse index", slog.Any("error", err))
+			}
+		}
+		cancel()
+		if current.UUID == c.UUID && current.Name == c.Name {
+			c.Indexes = current.Indexes
+		}
+	}
 }

@@ -80,8 +80,7 @@ newest push, and the platforms each test image publishes from its registry.
   and uses membership predicates for hinted reads and eligible filters. Extend
   PostgreSQL range seeks to remaining endpoint types. Extend MySQL and MariaDB
   sparse uniqueness checks from root membership to exact key lookups.
-  Upgrade older sparse index catalogs automatically. Extend
-  sparse index support to the remaining backends. Verify automatic selection,
+  Extend sparse index support to the remaining backends. Verify automatic selection,
   hinted membership, and uniqueness on remote engines beyond the local Turso and DuckDB tests.
   PostgreSQL narrows bounded scans for numeric, Boolean,
   date, timestamp, string, and ObjectID endpoints before checking exact BSON keys.

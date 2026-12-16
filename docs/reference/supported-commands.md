@@ -790,8 +790,13 @@ every document contains the indexed root may see little improvement.
 New sparse indexes support Unicode root names, including emoji, and
 names containing quotes, backslashes or newlines. For names that require
 JSON escaping, the generated column checks the list of root keys directly.
-If an older index uses a BSON scan, drop and recreate it to enable indexed
-membership. Dropping an index also removes its virtual column.
+
+When FerretDB loads a collection catalog, it automatically builds missing
+membership indexes for older sparse definitions. Allow time for an
+`ALTER TABLE` per index on the first load. If the account cannot alter
+the table, FerretDB logs a warning and continues with BSON scans. Grant
+the required privileges and restart FerretDB to retry the upgrade.
+Dropping an index also removes its virtual column.
 
 ### Hashed indexes
 

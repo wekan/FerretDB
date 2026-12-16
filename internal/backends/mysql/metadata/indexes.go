@@ -220,10 +220,10 @@ func (indexes Indexes) marshal() *types.Array {
 				"textIndexVersion", options.TextIndexVersion, "weights", weights,
 			)))
 		}
+		if index.Hidden {
+			entry.Set("hidden", true)
+		}
 		if geo.Len() != 0 || slices.ContainsFunc(index.Key, func(key IndexKeyPair) bool { return key.Hashed || key.Text }) {
-			if index.Hidden {
-				entry.Set("hidden", true)
-			}
 			if index.PartialFilterExpression != nil {
 				entry.Set("partialFilterExpression", index.PartialFilterExpression)
 			}
