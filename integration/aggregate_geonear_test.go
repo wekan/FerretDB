@@ -212,11 +212,13 @@ func TestAggregateGeoNearLet(t *testing.T) {
 	near := bson.M{"$geoNear": bson.M{
 		"near": "$$settings.origin", "distanceField": "distance", "key": "point",
 		"minDistance": "$$minimum", "maxDistance": bson.M{"$multiply": bson.A{"$$radius", 2}},
+		"query": bson.M{"$expr": bson.M{"$eq": bson.A{"$_id", "$$selected"}}},
 	}}
 	bindings := bson.D{
 		{"settings", bson.M{"origin": point(0)}},
 		{"minimum", 100_000},
-		{"baseRadius", 50_000},
+		{"baseRadius", 170_000},
+		{"selected", "near"},
 		{"radius", bson.M{"$let": bson.M{
 			"vars": bson.M{"offset": 30_000},
 			"in":   bson.M{"$add": bson.A{"$$baseRadius", "$$offset"}},
@@ -2610,6 +2612,8 @@ func TestAggregateGeoNearQueryValidation(t *testing.T) {
 			{"nested", bson.D{{"$or", bson.A{bson.D{{"scope", 1}}, bson.D{{"scope", bson.D{{"$geoIntersects", bson.D{{"$geometry", bson.A{0}}}}}}}}}}, 2},
 			{"unknown", bson.D{{"scope", bson.D{{"$unknown", 1}}}}, 2},
 			{"text", bson.D{{"$text", bson.D{{"$search", "word"}}}}, 27},
+			{"expr", bson.D{{"$expr", bson.D{{"$eq", bson.A{"$scope", "$$missing"}}}}}, 17276},
+			{"nestedExpr", bson.D{{"$or", bson.A{bson.D{{"scope", 1}}, bson.D{{"$expr", bson.D{{"$eq", bson.A{"$scope", "$$missing"}}}}}}}}, 17276},
 		} {
 			for _, explicit := range []bool{false, true} {
 				spec := bson.D{{"near", bson.D{{"type", "Point"}, {"coordinates", bson.A{0, 0}}}}, {"distanceField", "distance"}, {"query", test.query}}

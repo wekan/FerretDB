@@ -192,7 +192,7 @@ func BindPipelineNow(pipeline []any, now time.Time) error {
 	literal := must.NotFail(types.NewDocument("$literal", now))
 	return bindPipelineExpressions(pipeline, func(value any) (any, error) {
 		return bindNowExpression(value, literal)
-	}, pipelineBindOptions{bindLookup: true})
+	}, pipelineBindOptions{bindLookup: true, bindGeoNearQuery: true})
 }
 
 // BindPipelineConstants applies command variables to expression slots.
@@ -213,8 +213,9 @@ func FoldPipelineConstants(pipeline []any) error {
 }
 
 type pipelineBindOptions struct {
-	bindLookup    bool
-	foldConstants bool
+	bindGeoNearQuery bool
+	bindLookup       bool
+	foldConstants    bool
 }
 
 func bindPipelineExpressions(pipeline []any, bind expressionBinder, options pipelineBindOptions) error {
@@ -293,7 +294,8 @@ func bindPipelineStage(value any, bind expressionBinder, options pipelineBindOpt
 			if err := bindExpressionFields(fields, bind, "near", "minDistance", "maxDistance"); err != nil {
 				return nil, err
 			}
-			if query, _ := fields.Get("query"); query != nil {
+			if options.bindGeoNearQuery {
+				query, _ := fields.Get("query")
 				if query, ok := query.(*types.Document); ok {
 					bound, err := bindQueryExpressions(query, bind)
 					if err != nil {

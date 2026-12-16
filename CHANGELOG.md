@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Resolve `$geoNear.query` variables after implicit geospatial field
+  selection, matching MongoDB's error order for undefined variables.
+
 - Match MongoDB planning errors for `$text` inside `$geoNear.query`.
   Validate text options first and distinguish a missing text index from
   a conflict with an existing visible or hidden text index.

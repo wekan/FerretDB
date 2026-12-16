@@ -239,7 +239,7 @@ func SetGeoNearHint(stage aggregations.Stage, hint any) {
 // ValidateGeoNearPlan checks options and index metadata in the main pipeline
 // and collection-backed union branches without constructing their iterators.
 // Lookup subpipelines are planned with per-document bindings when they run.
-func ValidateGeoNearPlan(ctx context.Context, pipeline []any, collection string, hint any, list func(context.Context, string) ([]backends.IndexInfo, error)) error {
+func ValidateGeoNearPlan(ctx context.Context, pipeline []any, collection string, hint any, vars *types.Document, list func(context.Context, string) ([]backends.IndexInfo, error)) error {
 	for _, raw := range pipeline {
 		stage := raw.(*types.Document)
 		switch stage.Command() {
@@ -253,7 +253,7 @@ func ValidateGeoNearPlan(ctx context.Context, pipeline []any, collection string,
 				return err
 			}
 			SetGeoNearHint(parsed, hint)
-			if err := parsed.(*geoNear).selectIndex(indexes); err != nil {
+			if err := parsed.(*geoNear).selectIndex(indexes, vars); err != nil {
 				return err
 			}
 		case "$unionWith":
@@ -269,7 +269,7 @@ func ValidateGeoNearPlan(ctx context.Context, pipeline []any, collection string,
 			target, _ := spec.Get("coll")
 			coll, _ := target.(string)
 			children := must.NotFail(iterator.ConsumeValues(branch.Iterator()))
-			if err := ValidateGeoNearPlan(ctx, children, coll, nil, list); err != nil {
+			if err := ValidateGeoNearPlan(ctx, children, coll, nil, vars, list); err != nil {
 				return err
 			}
 		}
@@ -288,7 +288,7 @@ func BindGeoNearIndexes(ctx context.Context, pipeline []aggregations.Stage, coll
 			if err != nil {
 				return err
 			}
-			if err = s.selectIndex(indexes); err != nil {
+			if err = s.selectIndex(indexes, vars); err != nil {
 				return err
 			}
 		case *scoreFusion:
@@ -341,7 +341,7 @@ func (p *foreignPipeline) setGeoNearIndexReader(list func(context.Context, strin
 	}
 }
 
-func (g *geoNear) selectIndex(indexes []backends.IndexInfo) error {
+func (g *geoNear) selectIndex(indexes []backends.IndexInfo, vars *types.Document) error {
 	if g.key == "" {
 		// MongoDB resolves the geospatial field before considering the query
 		// filter or applying the hint.
@@ -349,6 +349,16 @@ func (g *geoNear) selectIndex(indexes []backends.IndexInfo) error {
 			return err
 		}
 		g.key = g.location.String()
+	}
+	if g.filter.Len() != 0 {
+		filter, err := BindQueryExpressions(g.filter, vars)
+		if err != nil {
+			return err
+		}
+		g.filter, err = bindQueryExpressions(filter, operators.FoldPipelineExpression)
+		if err != nil {
+			return pipelineOptimizationError(err)
+		}
 	}
 	hasTextIndex := slices.ContainsFunc(indexes, func(index backends.IndexInfo) bool {
 		return slices.ContainsFunc(index.Key, func(key backends.IndexKeyPair) bool { return key.Text })

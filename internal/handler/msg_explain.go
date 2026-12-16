@@ -662,7 +662,7 @@ func (h *Handler) explainAggregatePipeline(ctx context.Context, db backends.Data
 				return err
 			}
 		}
-		if err := stages.ValidateGeoNearPlan(ctx, pipeline, params.Collection, geoHint, aggregateIndexLister(db)); err != nil {
+		if err := stages.ValidateGeoNearPlan(ctx, pipeline, params.Collection, geoHint, vars, aggregateIndexLister(db)); err != nil {
 			return err
 		}
 		setUnmeasuredUnionPlans(reply, params, vars)

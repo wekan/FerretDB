@@ -536,7 +536,7 @@ func (p *foreignPipeline) process(ctx context.Context, iter types.DocumentsItera
 					return nil, err
 				}
 			}
-			if err := s.selectIndex(indexes); err != nil {
+			if err := s.selectIndex(indexes, vars); err != nil {
 				return nil, err
 			}
 		case *graphLookup:
