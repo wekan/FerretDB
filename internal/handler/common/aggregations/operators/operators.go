@@ -121,6 +121,8 @@ func NewOperator(doc *types.Document) (Operator, error) {
 
 	// These operators consume the raw operand, including arrays.
 	switch operator {
+	case "$cond":
+		return parseCond(expr, validateUnfoldedExpression)
 	case "$sortArray":
 		return parseSortArray(expr, validateUnfoldedExpression)
 	case "$zip":

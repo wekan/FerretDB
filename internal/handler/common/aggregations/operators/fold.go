@@ -233,6 +233,12 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 			return result, err
 		})
 		return folded, false, err
+	case "$cond":
+		op, err := NewOperator(value)
+		if err != nil {
+			return nil, false, err
+		}
+		return foldCond(op.(*cond))
 	case "$ifNull":
 		op, err := NewOperator(value)
 		if err != nil {
@@ -307,27 +313,6 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 		}
 		return folded, false, nil
 	}
-	if !constant && name == "$cond" {
-		op, err := NewOperator(folded)
-		if err != nil {
-			return nil, false, err
-		}
-		cond := op.(*cond)
-		condition, static, err := foldConstantValue(cond.ifExpr)
-		if err != nil {
-			return nil, false, err
-		}
-		if static {
-			result, err := EvaluateExpression(condition, types.MakeDocument(0))
-			if err != nil {
-				return nil, false, err
-			}
-			if IsTruthy(result) {
-				return foldConstantValue(cond.thenExpr)
-			}
-			return foldConstantValue(cond.elseExpr)
-		}
-	}
 	// Restrict evaluation to deterministic operators whose operands have no
 	// document dependencies. Other operators still have their operands visited.
 	switch name {
@@ -347,7 +332,7 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 		"$ceil", "$exp", "$sigmoid", "$floor", "$ln", "$log", "$log10", "$pow", "$round", "$sqrt", "$trunc",
 		"$acos", "$acosh", "$asin", "$asinh", "$atan", "$atan2", "$atanh",
 		"$cos", "$cosh", "$degreesToRadians", "$radiansToDegrees", "$sin", "$sinh", "$tan", "$tanh",
-		"$eq", "$ne", "$gt", "$gte", "$lt", "$lte", "$cmp", "$cond", "$not",
+		"$eq", "$ne", "$gt", "$gte", "$lt", "$lte", "$cmp", "$not",
 		"$binarySize", "$bsonSize", "$subtype", "$isArray", "$isNumber", "$size", "$type",
 		"$bitNot",
 		"$allElementsTrue", "$anyElementTrue", "$arrayElemAt", "$concatArrays", "$first", "$last", "$in", "$indexOfArray",
@@ -370,6 +355,40 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 		}
 	}
 	return folded, false, nil
+}
+
+// foldCond optimizes both branches in semantic order regardless of the
+// order of fields in the object syntax. Only constant conditions select
+// a branch here. Dynamic conditions keep runtime short-circuit evaluation.
+func foldCond(c *cond) (any, bool, error) {
+	args := [...]any{c.ifExpr, c.thenExpr, c.elseExpr}
+	var static [3]bool
+	for i, arg := range args {
+		var err error
+		args[i], static[i], err = foldConstantValue(arg)
+		if err != nil {
+			return nil, false, err
+		}
+	}
+	if !static[0] {
+		return must.NotFail(types.NewDocument("$cond", must.NotFail(types.NewArray(args[:]...)))), false, nil
+	}
+	v, err := EvaluateExpression(args[0], types.MakeDocument(0))
+	if err != nil {
+		return nil, false, err
+	}
+	selected := 2
+	if IsTruthy(v) {
+		selected = 1
+	}
+	if !static[selected] {
+		return args[selected], false, nil
+	}
+	result, err := EvaluateExpressionPreservingMissing(args[selected], types.MakeDocument(0))
+	if err != nil {
+		return nil, false, err
+	}
+	return constantReference(result), true, nil
 }
 
 // foldIfNull removes nullish constants and stops retaining operands after
@@ -461,7 +480,7 @@ func validateUnfoldedExpression(expr any) error {
 			}
 			// These operators validate their operands during construction.
 			switch value.Command() {
-			case "$literal", "$const", "$sortArray", "$zip", "$replaceOne", "$replaceAll":
+			case "$cond", "$literal", "$const", "$sortArray", "$zip", "$replaceOne", "$replaceAll":
 				return nil
 			}
 		}

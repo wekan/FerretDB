@@ -26,7 +26,8 @@ newest push, and the platforms each test image publishes from its registry.
   Constant string search and substring expressions fold before reading
   documents. Hashed index key expressions defer operand evaluation. Verify
   folding and error timing for remaining operators beyond the covered
-  multi-input `$ifNull` cases. Verify additional accumulator merge and window edge cases and
+  multi-input `$ifNull` and array and object `$cond` cases.
+  Verify additional accumulator merge and window edge cases and
   compound multikey sort behavior with collations and backend ordering.
   Extend Decimal128 fractional power rounding coverage around the near-one
   algorithm boundary and across the subnormal range. Verify Decimal128 behavior

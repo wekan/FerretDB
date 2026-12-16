@@ -4,6 +4,14 @@
 
 ## Upcoming FerretDB release
 
+- Report conversion failure code 241 for invalid numeric, date, and ObjectId
+  strings and integer overflow. Preserve explicit `$convert.onError` fallbacks.
+
+- Validate both forms of `$cond` in find projections and aggregation pipelines.
+  Report missing and unknown options in MongoDB's parsing order, distinguish
+  a single-element array from an object, and fold constant expressions in
+  `if`, `then`, `else` order while keeping per-document branch evaluation lazy.
+
 - Simplify multi-input `$ifNull` expressions in find projections and aggregation
   pipelines. Preserve the final fallback, validate discarded expressions,
   and report MongoDB error 1257300 for fewer than two arguments before

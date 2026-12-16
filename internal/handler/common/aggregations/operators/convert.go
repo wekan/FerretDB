@@ -46,7 +46,7 @@ var dateParseLayouts = []string{
 // convertError returns a MongoDB-style conversion failure error.
 func convertError(msg string) error {
 	return handlererrors.NewCommandErrorMsgWithArgument(
-		handlererrors.ErrTypeMismatch,
+		conversionFailure,
 		msg,
 		"$convert",
 	)

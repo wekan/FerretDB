@@ -18,7 +18,9 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
+	"github.com/FerretDB/FerretDB/internal/util/must"
 )
 
 // cond represents `$cond` operator.
@@ -34,42 +36,59 @@ type cond struct {
 // object form `{$cond: {if: <e>, then: <e>, else: <e>}}`. It evaluates `if` and
 // returns `then` when it is truthy, otherwise `else`.
 func newCond(args ...any) (Operator, error) {
-	switch len(args) {
-	case 3:
-		return &cond{ifExpr: args[0], thenExpr: args[1], elseExpr: args[2]}, nil
-	case 1:
-		spec, ok := args[0].(*types.Document)
-		if !ok {
-			return nil, newOperatorError(
-				ErrArgsInvalidLen,
-				"$cond",
-				fmt.Sprintf("Expression $cond takes exactly 3 arguments. %d were passed in.", len(args)),
-			)
-		}
-
-		ifExpr, err := spec.Get("if")
-		if err != nil {
-			return nil, newOperatorError(ErrArgsInvalidLen, "$cond", "Missing 'if' parameter to $cond")
-		}
-
-		thenExpr, err := spec.Get("then")
-		if err != nil {
-			return nil, newOperatorError(ErrArgsInvalidLen, "$cond", "Missing 'then' parameter to $cond")
-		}
-
-		elseExpr, err := spec.Get("else")
-		if err != nil {
-			return nil, newOperatorError(ErrArgsInvalidLen, "$cond", "Missing 'else' parameter to $cond")
-		}
-
-		return &cond{ifExpr: ifExpr, thenExpr: thenExpr, elseExpr: elseExpr}, nil
-	default:
-		return nil, newOperatorError(
-			ErrArgsInvalidLen,
-			"$cond",
-			fmt.Sprintf("Expression $cond takes exactly 3 arguments. %d were passed in.", len(args)),
-		)
+	if len(args) == 1 {
+		return parseCond(args[0], nil)
 	}
+	return parseCond(must.NotFail(types.NewArray(args...)), nil)
+}
+
+func parseCond(expr any, validate func(any) error) (Operator, error) {
+	if spec, ok := expr.(*types.Document); ok {
+		var c cond
+		for _, key := range spec.Keys() {
+			value := must.NotFail(spec.Get(key))
+			switch key {
+			case "if":
+				c.ifExpr = value
+			case "then":
+				c.thenExpr = value
+			case "else":
+				c.elseExpr = value
+			default:
+				return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrorCode(17083), "Unrecognized parameter to $cond: "+key)
+			}
+			if validate != nil {
+				if err := validate(value); err != nil {
+					return nil, err
+				}
+			}
+		}
+		if c.ifExpr == nil {
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrorCode(17080), "Missing 'if' parameter to $cond")
+		}
+		if c.thenExpr == nil {
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrorCode(17081), "Missing 'then' parameter to $cond")
+		}
+		if c.elseExpr == nil {
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrorCode(17082), "Missing 'else' parameter to $cond")
+		}
+		return &c, nil
+	}
+
+	if validate != nil {
+		if err := validate(expr); err != nil {
+			return nil, err
+		}
+	}
+	n := 1
+	if a, ok := expr.(*types.Array); ok {
+		n = a.Len()
+		if n == 3 {
+			return &cond{ifExpr: must.NotFail(a.Get(0)), thenExpr: must.NotFail(a.Get(1)), elseExpr: must.NotFail(a.Get(2))}, nil
+		}
+	}
+	return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrOperatorWrongLenOfArgs,
+		fmt.Sprintf("Expression $cond takes exactly 3 arguments. %d were passed in.", n))
 }
 
 // Process implements Operator interface.
