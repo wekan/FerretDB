@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Include hidden geospatial indexes when resolving an implicit `$geoNear.key`,
+  then require a visible eligible index to execute the query.
+
 - Resolve the implicit `$geoNear.key` from the `2d` index before checking
   whether the selected field has an index eligible for a GeoJSON origin.
 

@@ -386,7 +386,7 @@ func (g *geoNear) selectGeoIndex(indexes []backends.IndexInfo) error {
 	g.planar = false
 	var planar, sphere []string
 	for _, index := range indexes {
-		if index.Hidden {
+		if g.key != "" && index.Hidden {
 			continue
 		}
 		if g.key != "" && index.PartialFilterExpression != nil {

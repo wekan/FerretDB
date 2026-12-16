@@ -178,6 +178,8 @@ two numeric values. Stored legacy points may contain trailing values.
 A GeoJSON origin requires a `2dsphere` index on the selected field.
 When a `2d` index is present on a different field, set `key` to the
 `2dsphere` field. Implicit field selection checks `2d` indexes first.
+Hidden geospatial indexes also participate in implicit field selection. Set
+`key` explicitly when a hidden index would select a different field.
 
 Use `$geoNear` as the first stage to find nearby points. Create a geospatial
 index on the location field:

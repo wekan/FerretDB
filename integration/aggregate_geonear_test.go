@@ -1449,3 +1449,38 @@ func TestAggregateGeoNearGeoJSONPlanarIndex(t *testing.T) {
 	require.Len(t, rows, 1)
 	require.InDelta(t, 2*6_378_100*math.Pi/180, rows[0]["distance"], 1e-6)
 }
+
+func TestAggregateGeoNearImplicitHiddenIndex(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.D{{"hidden", bson.A{1, 0}}, {"visible", bson.A{2, 0}}})
+	require.NoError(t, err)
+	_, err = collection.Indexes().CreateOne(ctx, mongo.IndexModel{
+		Keys: bson.D{{"hidden", "2d"}}, Options: options.Index().SetHidden(true),
+	})
+	require.NoError(t, err)
+	spec := bson.D{{"near", bson.D{{"type", "Point"}, {"coordinates", bson.A{0, 0}}}}, {"distanceField", "distance"}}
+	checkImplicit := func() {
+		t.Helper()
+		command := bson.D{{"aggregate", collection.Name()}, {"pipeline", bson.A{bson.D{{"$geoNear", spec}}}}, {"cursor", bson.D{}}}
+		for _, request := range []bson.D{command, {{"explain", command}, {"verbosity", "queryPlanner"}}} {
+			var commandErr mongo.CommandError
+			err := collection.Database().RunCommand(ctx, request).Err()
+			require.ErrorAs(t, err, &commandErr)
+			require.EqualValues(t, 291, commandErr.Code)
+		}
+	}
+	checkImplicit()
+
+	_, err = collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"visible", "2dsphere"}}})
+	require.NoError(t, err)
+	checkImplicit()
+
+	spec = append(spec, bson.E{Key: "key", Value: "visible"})
+	cursor, err := collection.Aggregate(ctx, bson.A{bson.D{{"$geoNear", spec}}})
+	require.NoError(t, err)
+	var rows []bson.M
+	require.NoError(t, cursor.All(ctx, &rows))
+	require.Len(t, rows, 1)
+	require.InDelta(t, 2*6_378_100*math.Pi/180, rows[0]["distance"], 1e-6)
+}
