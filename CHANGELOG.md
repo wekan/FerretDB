@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Validate `$geoNear` options and foreign collection indexes in planner-only
+  explain for `$unionWith` branches.
+
 - Check geospatial index eligibility for top-level `$geoNear` in planner-only
   explain and match MongoDB errors for missing or ambiguous indexes.
 

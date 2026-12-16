@@ -29,6 +29,7 @@ import (
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
+	"github.com/FerretDB/FerretDB/internal/util/must"
 )
 
 // MongoDB uses the Earth's equatorial radius for geospatial query distances.
@@ -219,6 +220,46 @@ func parseGeoPoint(value any) (point geoPoint, geoJSON bool, err error) {
 
 func (p geoPoint) isLongitudeLatitude() bool {
 	return math.Abs(p.x) <= 180 && math.Abs(p.y) <= 90
+}
+
+// ValidateGeoNearPlan checks options and index metadata in the main pipeline
+// and collection-backed union branches without constructing their iterators.
+// Lookup subpipelines are planned with per-document bindings when they run.
+func ValidateGeoNearPlan(ctx context.Context, pipeline []any, collection string, list func(context.Context, string) ([]backends.IndexInfo, error)) error {
+	for _, raw := range pipeline {
+		stage := raw.(*types.Document)
+		switch stage.Command() {
+		case "$geoNear":
+			parsed, err := newGeoNear(stage)
+			if err != nil {
+				return err
+			}
+			indexes, err := list(ctx, collection)
+			if err != nil {
+				return err
+			}
+			if err := parsed.(*geoNear).selectIndex(indexes); err != nil {
+				return err
+			}
+		case "$unionWith":
+			spec, ok := must.NotFail(stage.Get("$unionWith")).(*types.Document)
+			if !ok {
+				continue
+			}
+			value, _ := spec.Get("pipeline")
+			branch, _ := value.(*types.Array)
+			if branch == nil {
+				continue
+			}
+			target, _ := spec.Get("coll")
+			coll, _ := target.(string)
+			children := must.NotFail(iterator.ConsumeValues(branch.Iterator()))
+			if err := ValidateGeoNearPlan(ctx, children, coll, list); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // BindGeoNearIndexes resolves the indexed field in the current collection, including facet and union sub-pipelines.

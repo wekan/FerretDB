@@ -649,18 +649,11 @@ func (h *Handler) explainAggregatePipeline(ctx context.Context, db backends.Data
 		if err := optimizeAggregateConstants(pipeline, vars); err != nil {
 			return err
 		}
-		if len(pipeline) != 0 && pipeline[0].(*types.Document).Has("$geoNear") {
-			first := pipeline[:1]
-			if err := stages.ResolveGeoNearConstants(first, vars); err != nil {
-				return err
-			}
-			stage, err := stages.NewStage(first[0].(*types.Document))
-			if err != nil {
-				return err
-			}
-			if err := stages.BindGeoNearIndexes(ctx, []aggregations.Stage{stage}, params.Collection, vars, aggregateIndexLister(db)); err != nil {
-				return err
-			}
+		if err := stages.ResolveGeoNearConstants(pipeline, vars); err != nil {
+			return err
+		}
+		if err := stages.ValidateGeoNearPlan(ctx, pipeline, params.Collection, aggregateIndexLister(db)); err != nil {
+			return err
 		}
 		setUnmeasuredUnionPlans(reply, params, vars)
 		return nil

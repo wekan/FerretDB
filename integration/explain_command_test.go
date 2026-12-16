@@ -2601,3 +2601,40 @@ func TestExplainGeoNearIndexes(t *testing.T) {
 	t.Run("UnindexedKey", func(t *testing.T) { requireCode(t, 291, explain("missing", point)) })
 	t.Run("ExplicitKey", func(t *testing.T) { require.NoError(t, explain("second", point)) })
 }
+
+func TestExplainUnionGeoNearIndexes(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	foreign := collection.Database().Collection(collection.Name() + "_geo")
+	t.Cleanup(func() { _ = foreign.Drop(ctx) })
+	point := bson.D{{"type", "Point"}, {"coordinates", bson.A{0, 0}}}
+	_, err := collection.InsertOne(ctx, bson.D{{"location", point}})
+	require.NoError(t, err)
+	_, err = collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"location", "2dsphere"}}})
+	require.NoError(t, err)
+	_, err = foreign.InsertOne(ctx, bson.D{{"location", point}})
+	require.NoError(t, err)
+	explain := func(spec bson.D) error {
+		union := bson.D{{"coll", foreign.Name()}, {"pipeline", bson.A{bson.D{{"$geoNear", spec}}}}}
+		cmd := bson.D{
+			{"aggregate", collection.Name()}, {"pipeline", bson.A{bson.D{{"$unionWith", union}}}},
+			{"cursor", bson.D{}}, {"let", bson.D{{"origin", point}}},
+		}
+		return collection.Database().RunCommand(ctx, bson.D{{"explain", cmd}, {"verbosity", "queryPlanner"}}).Err()
+	}
+	t.Run("MalformedOptions", func(t *testing.T) {
+		var cmdErr mongo.CommandError
+		require.ErrorAs(t, explain(bson.D{{"distanceField", "distance"}}), &cmdErr)
+		require.EqualValues(t, 5860400, cmdErr.Code)
+	})
+	t.Run("MissingForeignIndex", func(t *testing.T) {
+		var cmdErr mongo.CommandError
+		require.ErrorAs(t, explain(bson.D{{"near", point}, {"distanceField", "distance"}}), &cmdErr)
+		require.EqualValues(t, 27, cmdErr.Code)
+	})
+	_, err = foreign.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"location", "2dsphere"}}})
+	require.NoError(t, err)
+	t.Run("ForeignIndexAndCommandVariable", func(t *testing.T) {
+		require.NoError(t, explain(bson.D{{"near", "$$origin"}, {"key", "location"}, {"distanceField", "distance"}}))
+	})
+}
