@@ -126,11 +126,13 @@ func anyFilterBranch(value any, test func(*types.Document) bool) bool {
 
 // FilterSupportsGeoIndexPrefix reports whether the filter supplies an indexable
 // predicate on a leading field before a non-leading geospatial key.
-func FilterSupportsGeoIndexPrefix(filter *types.Document, field string, collated bool) bool {
+func FilterSupportsGeoIndexPrefix(filter *types.Document, field string, collated, spherical bool) bool {
 	if filter.Len() == 0 {
 		return false
 	}
-	nested := func(branch *types.Document) bool { return FilterSupportsGeoIndexPrefix(branch, field, collated) }
+	nested := func(branch *types.Document) bool {
+		return FilterSupportsGeoIndexPrefix(branch, field, collated, spherical)
+	}
 	for _, key := range filter.Keys() {
 		value := must.NotFail(filter.Get(key))
 		switch key {
@@ -143,11 +145,17 @@ func FilterSupportsGeoIndexPrefix(filter *types.Document, field string, collated
 				return true
 			}
 		case "$expr":
-			if expr, ok := value.(*types.Document); ok && geoIndexPrefixExpression(expr, field, collated) {
+			if expr, ok := value.(*types.Document); !spherical && ok && geoIndexPrefixExpression(expr, field, collated) {
 				return true
 			}
 		case field:
 			doc, ok := value.(*types.Document)
+			if spherical {
+				if ok && filterSupportsSphericalIndexPrefix(doc) {
+					return true
+				}
+				continue
+			}
 			if !ok || doc.Len() == 0 || !strings.HasPrefix(doc.Keys()[0], "$") {
 				if !collated || geoIndexPrefixCollationCompatible("$eq", value) {
 					return true
@@ -182,7 +190,25 @@ func FilterSupportsGeoIndexPrefix(filter *types.Document, field string, collated
 				continue
 			}
 			operand, _ := parent.Get("$elemMatch")
-			if match, ok := operand.(*types.Document); ok && FilterSupportsGeoIndexPrefix(match, child, collated) {
+			if match, ok := operand.(*types.Document); ok && FilterSupportsGeoIndexPrefix(match, child, collated, spherical) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func filterSupportsSphericalIndexPrefix(predicate *types.Document) bool {
+	for _, op := range predicate.Keys() {
+		value := must.NotFail(predicate.Get(op))
+		switch op {
+		case "$geoWithin", "$within":
+			region, err := parseGeoWithin(op, value)
+			if err == nil && region.spherical {
+				return true
+			}
+		case "$geoIntersects":
+			if _, err := parseGeoIntersects(value); err == nil {
 				return true
 			}
 		}

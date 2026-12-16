@@ -417,7 +417,7 @@ func (g *geoNear) selectGeoIndex(indexes []backends.IndexInfo) error {
 				g.planeOptions = index.Plane2DOptions.WithDefaults()
 			}
 			if key.Sphere2D && (g.key == "" || len(sphere) == 0) {
-				if position > 0 && g.key != "" && !common.FilterSupportsGeoIndexPrefix(g.filter, index.Key[0].Field, collated) {
+				if position > 0 && g.key != "" && !common.FilterSupportsGeoIndexPrefix(g.filter, index.Key[0].Field, collated, index.Key[0].Sphere2D) {
 					if g.hint == nil {
 						continue
 					}

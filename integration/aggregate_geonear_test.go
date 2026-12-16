@@ -2513,3 +2513,81 @@ func TestAggregateGeoNearPartialStrictWinding(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateGeoNearPartialPlanarRegion(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	filter := func(kind string, min, max int) bson.D {
+		corners := bson.A{bson.A{min, min}, bson.A{max, max}}
+		if kind == "$polygon" {
+			corners = bson.A{bson.A{min, min}, bson.A{max, min}, bson.A{max, max}, bson.A{min, max}}
+		}
+		return bson.D{{"scope", bson.D{{"$geoWithin", bson.D{{kind, corners}}}}}}
+	}
+	_, err := collection.InsertOne(ctx, bson.D{{"scope", bson.A{1, 1}}, {"location", bson.A{1, 0}}})
+	require.NoError(t, err)
+	for _, partialShape := range []string{"$box", "$polygon"} {
+		t.Run(partialShape, func(t *testing.T) {
+			name, err := collection.Indexes().CreateOne(ctx, mongo.IndexModel{
+				Keys: bson.D{{"location", "2dsphere"}}, Options: options.Index().SetPartialFilterExpression(filter(partialShape, -5, 5)),
+			})
+			require.NoError(t, err)
+			t.Cleanup(func() {
+				_, err := collection.Indexes().DropOne(ctx, name)
+				require.NoError(t, err)
+			})
+			for _, queryShape := range []string{"$box", "$polygon"} {
+				spec := bson.D{{"near", bson.D{{"type", "Point"}, {"coordinates", bson.A{0, 0}}}}, {"key", "location"}, {"distanceField", "distance"}, {"query", filter(queryShape, -2, 2)}}
+				_, err := collection.Aggregate(ctx, bson.A{bson.D{{"$geoNear", spec}}}, options.Aggregate().SetHint(name))
+				var commandErr mongo.CommandError
+				require.ErrorAs(t, err, &commandErr)
+				require.EqualValues(t, 291, commandErr.Code, "%s filter and %s query", partialShape, queryShape)
+			}
+		})
+	}
+}
+
+func TestAggregateGeoNearCompoundSpatialPrefix(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.D{{"scope", bson.A{1, 0}}, {"location", bson.A{2, 0}}})
+	require.NoError(t, err)
+	name, err := collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"scope", "2dsphere"}, {"location", "2dsphere"}}})
+	require.NoError(t, err)
+
+	polygon := bson.D{{"type", "Polygon"}, {"coordinates", bson.A{bson.A{bson.A{-2, -2}, bson.A{2, -2}, bson.A{2, 2}, bson.A{-2, 2}, bson.A{-2, -2}}}}}
+	for _, test := range []struct {
+		name      string
+		predicate bson.D
+		eligible  bool
+	}{
+		{"polygon", bson.D{{"$geoWithin", bson.D{{"$geometry", polygon}}}}, true},
+		{"circle", bson.D{{"$geoWithin", bson.D{{"$centerSphere", bson.A{bson.A{0, 0}, 0.1}}}}}, true},
+		{"planar", bson.D{{"$geoWithin", bson.D{{"$center", bson.A{bson.A{0, 0}, 2}}}}}, false},
+		{"intersects", bson.D{{"$geoIntersects", bson.D{{"$geometry", polygon}}}}, true},
+		{"equal", bson.D{{"$eq", bson.A{1, 0}}}, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			spec := bson.D{{"near", bson.D{{"type", "Point"}, {"coordinates", bson.A{0, 0}}}}, {"key", "location"}, {"distanceField", "distance"}, {"query", bson.D{{"scope", test.predicate}}}}
+			for _, hint := range []any{nil, name} {
+				opts := options.Aggregate().SetHint(hint)
+				cursor, err := collection.Aggregate(ctx, bson.A{bson.D{{"$geoNear", spec}}}, opts)
+				if !test.eligible {
+					var commandErr mongo.CommandError
+					require.ErrorAs(t, err, &commandErr)
+					code := int32(291)
+					if hint != nil {
+						code = 9911902
+					}
+					require.Equal(t, code, commandErr.Code)
+					continue
+				}
+				require.NoError(t, err)
+				var rows []bson.M
+				require.NoError(t, cursor.All(ctx, &rows))
+				require.Len(t, rows, 1)
+				require.InDelta(t, 2*6_378_100*math.Pi/180, rows[0]["distance"], 1e-6)
+			}
+		})
+	}
+}

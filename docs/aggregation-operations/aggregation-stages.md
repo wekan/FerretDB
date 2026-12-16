@@ -205,6 +205,9 @@ predicate on the leading field, such as an equality or range comparison,
 An object `$elemMatch` on an ancestor array can supply the predicate
 when it matches the indexed child path. Each branch of a disjunction
 must supply a predicate on the leading field.
+When the leading field is itself a `2dsphere` key, use spherical
+`$geoWithin` or `$geoIntersects` on that field. Array equality and
+planar shapes do not make a later geospatial key eligible.
 A partial index with a default-winding `$geoWithin` Polygon or MultiPolygon
 filter can be eligible when each query polygon fits within an index filter
 component. Polygon holes affect containment. Shared boundaries may prevent

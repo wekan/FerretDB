@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Recognize spherical `$geoWithin` and `$geoIntersects` predicates on a
+  leading `2dsphere` field when planning `$geoNear` on a later field in
+  the same index.
+
 - Return MongoDB error `7323500` when determining partial geospatial
   index eligibility requires comparing different polygons and either
   uses strict winding. Identical filters remain eligible.
