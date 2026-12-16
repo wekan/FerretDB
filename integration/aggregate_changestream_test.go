@@ -2623,3 +2623,36 @@ func TestAggregateChangeStreamZeroMaxTimeMS(t *testing.T) {
 	require.Len(t, batch, 1)
 	require.Equal(t, bson.M{"_id": "available"}, batch[0]["documentKey"])
 }
+
+func TestAggregateChangeStreamSymbolTypeChange(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires a supported change journal or MongoDB")
+	}
+
+	ctx, collection := setup.Setup(t)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+
+	filter := bson.D{{"_id", 1}}
+	_, err := collection.InsertOne(ctx, bson.D{{"_id", 1}, {"value", "name"}})
+	require.NoError(t, err)
+	stream, err := collection.Watch(ctx, mongo.Pipeline{})
+	require.NoError(t, err)
+	defer stream.Close(ctx)
+
+	symbol := primitive.Symbol("name")
+	result, err := collection.UpdateOne(ctx, filter, bson.D{{"$set", bson.D{{"value", symbol}}}})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, result.ModifiedCount)
+	require.True(t, stream.Next(ctx), "%v", stream.Err())
+	var event struct {
+		OperationType     string `bson:"operationType"`
+		UpdateDescription struct {
+			UpdatedFields bson.M `bson:"updatedFields"`
+		} `bson:"updateDescription"`
+	}
+	require.NoError(t, stream.Decode(&event))
+	require.Equal(t, "update", event.OperationType)
+	require.Equal(t, bson.M{"value": symbol}, event.UpdateDescription.UpdatedFields)
+}
