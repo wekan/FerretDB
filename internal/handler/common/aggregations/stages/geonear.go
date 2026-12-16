@@ -596,7 +596,7 @@ func geoNearMissingDistanceError() error {
 
 func (g *geoNear) nearest(value any, best *geoNearResult) error {
 	if g.planar {
-		err := common.VisitPlanarPoints(value, g.planeOptions, func(x, y float64, location any) {
+		_, err := common.VisitPlanarPoints(value, g.planeOptions, func(x, y float64, location any) {
 			var distance float64
 			if g.spherical {
 				distance = sphereAngle(g.near, geoPoint{x, y})

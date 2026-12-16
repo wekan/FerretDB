@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Match MongoDB `2d` key extraction during index creation and writes.
+  Accept named coordinate pairs, skip scalar locations and empty objects,
+  and preserve distinct errors for malformed and out-of-bounds coordinates.
+
 - Accept Decimal128 bounds and fractional numeric `bits` for `2d` indexes.
   Truncate precision toward zero and match MongoDB error codes for
   nonnumeric options, out-of-range precision, and reversed or equal bounds.

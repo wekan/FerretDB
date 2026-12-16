@@ -97,7 +97,7 @@ func ValidateGeoIndexes(ctx context.Context, collection backends.Collection, ind
 			return err
 		}
 		if code, err := checks.Validate(doc); err != nil {
-			if code == handlererrors.ErrCannotExtractGeoKeys {
+			if code != handlererrors.ErrBadValue {
 				return handlererrors.NewCommandErrorMsgWithArgument(code, err.Error(), "createIndexes")
 			}
 			return handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrCannotCreateIndex,
@@ -132,8 +132,8 @@ func (checks GeoIndexChecks) Validate(doc *types.Document) (handlererrors.ErrorC
 				}
 				continue
 			}
-			if err := VisitPlanarPoints(value, check.bounds, nil, false); err != nil {
-				return handlererrors.ErrBadValue, err
+			if code, err := VisitPlanarPoints(value, check.bounds, nil, false); err != nil {
+				return code, err
 			}
 		}
 	}
@@ -179,47 +179,63 @@ func validSphereIndexGeometry(value any, version1 bool) bool {
 
 // VisitPlanarPoints validates a 2d point or a list of points, then optionally
 // passes each validated point and its original BSON value to visit.
-func VisitPlanarPoints(value any, bounds backends.Plane2DOptions, visit func(float64, float64, any), spherical bool) error {
-	var pair []any
-	switch value := value.(type) {
-	case types.NullType:
-		return nil
-	case *types.Array:
-		if value.Len() == 0 {
-			return nil
-		}
-		switch must.NotFail(value.Get(0)).(type) {
+func VisitPlanarPoints(value any, bounds backends.Plane2DOptions, visit func(float64, float64, any), spherical bool) (handlererrors.ErrorCode, error) {
+	length, field := planarFields(value)
+	if length == 0 {
+		return 0, nil
+	}
+	if _, numeric := GeoNumber(field(0)); numeric {
+		return visitPlanarPair(value, bounds, visit, spherical)
+	}
+	for i := 0; i < length; i++ {
+		point := field(i)
+		switch point.(type) {
 		case *types.Array, *types.Document:
-			for i := 0; i < value.Len(); i++ {
-				if err := VisitPlanarPoints(must.NotFail(value.Get(i)), bounds, visit, spherical); err != nil {
-					return err
-				}
+			if code, err := visitPlanarPair(point, bounds, visit, spherical); err != nil {
+				return code, err
 			}
-			return nil
+		default:
+			return 16804, errors.New("location object expected, location array not in correct format")
 		}
-		if value.Len() >= 2 {
-			pair = []any{must.NotFail(value.Get(0)), must.NotFail(value.Get(1))}
-		}
+	}
+	return 0, nil
+}
+
+func planarFields(value any) (int, func(int) any) {
+	switch value := value.(type) {
+	case *types.Array:
+		return value.Len(), func(i int) any { return must.NotFail(value.Get(i)) }
 	case *types.Document:
-		kind, _ := value.Get("type")
-		if _, geoJSON := kind.(string); !geoJSON && value.Len() >= 2 {
-			pair = value.Values()[:2]
-		}
+		fields := value.Values()
+		return len(fields), func(i int) any { return fields[i] }
+	default:
+		return 0, nil
 	}
-	if len(pair) != 2 {
-		return errors.New("a 2d index requires legacy coordinate pairs")
+}
+
+func visitPlanarPair(value any, bounds backends.Plane2DOptions, visit func(float64, float64, any), spherical bool) (handlererrors.ErrorCode, error) {
+	length, field := planarFields(value)
+	switch length {
+	case 0:
+		return 0, nil
+	case 1:
+		return 13068, errors.New("geo field only has 1 element")
 	}
-	x, y := planarCoordinate(pair[0]), planarCoordinate(pair[1])
+	x, xOK := GeoNumber(field(0))
+	y, yOK := GeoNumber(field(1))
+	if !xOK || !yOK {
+		return 13026, errors.New("geo values must be legacy coordinate pairs for 2d indexes")
+	}
 	if !bounds.Contains(x, y) {
-		return fmt.Errorf("a point must contain finite coordinates within the 2d index bounds [%g, %g]", bounds.Min, bounds.Max)
+		return 13027, fmt.Errorf("point not in interval of [%g, %g]", bounds.Min, bounds.Max)
 	}
 	if spherical && (math.Abs(x) > 180 || math.Abs(y) > 90) {
-		return errors.New("longitude and latitude must be within [-180, 180] and [-90, 90]")
+		return handlererrors.ErrBadValue, errors.New("longitude and latitude must be within [-180, 180] and [-90, 90]")
 	}
 	if visit != nil {
 		visit(x, y, value)
 	}
-	return nil
+	return 0, nil
 }
 
 func planarCoordinate(value any) float64 {

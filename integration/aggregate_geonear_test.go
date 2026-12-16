@@ -1882,3 +1882,59 @@ func TestSphereIndexVersion1GeometryTypes(t *testing.T) {
 		})
 	}
 }
+
+func TestPlanarIndexInvalidLocationCodes(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	for _, test := range []struct {
+		name  string
+		value any
+		code  int32
+	}{
+		{"bounds", bson.A{11, 0}, 13027},
+		{"missingCoordinate", bson.A{0}, 13068},
+		{"stringCoordinate", bson.A{0, "x"}, 13026},
+		{"nonfinite", bson.A{0, math.NaN()}, 13027},
+		{"scalar", 1, 0},
+		{"emptyObject", bson.D{}, 0},
+		{"geoJSON", bson.D{{"type", "Point"}, {"coordinates", bson.A{0, 0}}}, 16804},
+		{"mixedLocations", bson.A{bson.A{0, 0}, 1}, 16804},
+		{"nestedLocations", bson.A{bson.A{bson.A{0, 0}}}, 13068},
+		{"firstString", bson.A{"x", 0}, 16804},
+		{"namedLocations", bson.D{{"a", bson.A{0, 0}}, {"b", bson.A{1, 0}}}, 0},
+		{"emptyMember", bson.A{bson.A{}, bson.A{1, 0}}, 0},
+		{"nullMember", bson.A{bson.A{0, 0}, nil}, 16804},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			id, err := collection.InsertOne(ctx, bson.D{{"point", test.value}})
+			require.NoError(t, err)
+			index := mongo.IndexModel{Keys: bson.D{{"point", "2d"}}, Options: options.Index().SetMin(-10).SetMax(10)}
+			name, err := collection.Indexes().CreateOne(ctx, index)
+			if test.code == 0 {
+				require.NoError(t, err)
+			} else {
+				var commandErr mongo.CommandError
+				require.ErrorAs(t, err, &commandErr)
+				require.Equal(t, test.code, commandErr.Code)
+			}
+			_, err = collection.DeleteOne(ctx, bson.D{{"_id", id.InsertedID}})
+			require.NoError(t, err)
+			if name == "" {
+				name, err = collection.Indexes().CreateOne(ctx, index)
+				require.NoError(t, err)
+			}
+			_, err = collection.InsertOne(ctx, bson.D{{"point", test.value}})
+			if test.code == 0 {
+				require.NoError(t, err)
+			} else {
+				var serverErr mongo.ServerError
+				require.ErrorAs(t, err, &serverErr)
+				require.True(t, serverErr.HasErrorCode(int(test.code)), "%v", err)
+			}
+			_, err = collection.DeleteMany(ctx, bson.D{})
+			require.NoError(t, err)
+			_, err = collection.Indexes().DropOne(ctx, name)
+			require.NoError(t, err)
+		})
+	}
+}
