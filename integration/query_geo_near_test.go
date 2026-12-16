@@ -97,6 +97,26 @@ func TestFindGeoNear(t *testing.T) {
 		require.NoError(t, cursor.All(ctx, &rows))
 		require.Empty(t, rows)
 	})
+	t.Run("emptyCollection", func(t *testing.T) {
+		name := collection.Name() + "_empty"
+		db := collection.Database()
+		require.NoError(t, db.CreateCollection(ctx, name))
+		empty := db.Collection(name)
+		t.Cleanup(func() { require.NoError(t, empty.Drop(ctx)) })
+
+		_, err := empty.Find(ctx, query)
+		var commandErr mongo.CommandError
+		require.ErrorAs(t, err, &commandErr)
+		require.EqualValues(t, 291, commandErr.Code)
+
+		_, err = empty.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"point", "2dsphere"}}})
+		require.NoError(t, err)
+		cursor, err := empty.Find(ctx, query)
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cursor.All(ctx, &rows))
+		require.Empty(t, rows)
+	})
 	t.Run("explain", func(t *testing.T) {
 		find := bson.D{{"find", collection.Name()}, {"filter", query}, {"skip", 1}, {"limit", 1}}
 		command := bson.D{{"explain", find}, {"verbosity", "executionStats"}}
