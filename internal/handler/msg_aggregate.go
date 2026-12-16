@@ -466,7 +466,7 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 	geoNear := len(aggregationStages) != 0 && aggregationStages[0].(*types.Document).Has("$geoNear")
 	if geoNear {
 		value, _ := document.Get("hint")
-		hint, err := readIndexHint(value)
+		hint, err := readGeoNearHint(value)
 		if err != nil {
 			return nil, err
 		}
@@ -1044,6 +1044,19 @@ func processStagesStats(ctx context.Context, closer *iterator.MultiCloser, p *st
 	closer.Add(iter)
 
 	return processMeasuredAggregatePipeline(ctx, iter, closer, p.stages, p.stats)
+}
+
+// readGeoNearHint keeps a valid $natural hint so geospatial index selection
+// can reject it rather than silently planning without a hint.
+func readGeoNearHint(value any) (any, error) {
+	hint, err := readIndexHint(value)
+	if err != nil {
+		return nil, err
+	}
+	if spec, ok := value.(*types.Document); ok && spec.Has("$natural") {
+		return spec, nil
+	}
+	return hint, nil
 }
 
 // aggregateIndexLister reads metadata for geospatial index selection.

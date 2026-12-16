@@ -2648,6 +2648,8 @@ func TestExplainGeoNearHint(t *testing.T) {
 	_, err = collection.Indexes().CreateMany(ctx, []mongo.IndexModel{
 		{Keys: bson.D{{"first", "2dsphere"}}},
 		{Keys: bson.D{{"second", "2dsphere"}}},
+		{Keys: bson.D{{"hidden", "2dsphere"}}, Options: options.Index().SetName("hidden_geo").SetHidden(true)},
+		{Keys: bson.D{{"first", "2dsphere"}, {"tag", 1}}, Options: options.Index().SetName("geo_tag")},
 	})
 	require.NoError(t, err)
 	for _, tc := range []struct {
@@ -2661,6 +2663,12 @@ func TestExplainGeoNearHint(t *testing.T) {
 		{"ConflictingHint", "first", "second_2dsphere", 291},
 		{"MissingHint", "first", "missing", 2},
 		{"NonGeoHint", "first", "_id_", 291},
+		{"NaturalAscending", "first", bson.D{{"$natural", 1}}, 2},
+		{"NaturalDescending", "first", bson.D{{"$natural", -1}}, 2},
+		{"NaturalAmbiguous", "", bson.D{{"$natural", 1}}, 27},
+		{"HiddenHint", "first", "hidden_geo", 2},
+		{"CompoundPattern", "first", bson.D{{"first", "2dsphere"}, {"tag", 1}}, 0},
+		{"ReversedCompoundPattern", "first", bson.D{{"tag", 1}, {"first", "2dsphere"}}, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			spec := bson.D{{"near", point}, {"distanceField", "distance"}}

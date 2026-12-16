@@ -4,6 +4,8 @@
 
 ## Upcoming FerretDB release
 
+- Reject `$natural` hints for top-level `$geoNear` in aggregation and explain.
+
 - Honor index-name and key-pattern hints for top-level `$geoNear` in aggregation
   and explain, after resolving the geospatial field.
 

@@ -657,7 +657,7 @@ func (h *Handler) explainAggregatePipeline(ctx context.Context, db backends.Data
 		var geoHint any
 		if len(pipeline) != 0 && pipeline[0].(*types.Document).Has("$geoNear") {
 			rawHint, _ := params.Command.Get("hint")
-			geoHint, err = readIndexHint(rawHint)
+			geoHint, err = readGeoNearHint(rawHint)
 			if err != nil {
 				return err
 			}
