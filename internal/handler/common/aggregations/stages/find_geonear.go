@@ -150,6 +150,13 @@ func parseFindGeoNear(field, op string, spec *types.Document) (*geoNear, error) 
 	if geometry, ok := origin.(*types.Document); ok && geometry.Has("$geometry") {
 		bounds = geometry
 		origin, _ = geometry.Get("$geometry")
+		point, ok := origin.(*types.Document)
+		if !ok {
+			return nil, geoNearError("$geometry must be a GeoJSON Point")
+		}
+		if kind, _ := point.Get("type"); kind != "Point" {
+			return nil, geoNearError("$geometry must be a GeoJSON Point")
+		}
 		for _, option := range geometry.Keys() {
 			switch option {
 			case "$geometry", "$minDistance", "$maxDistance":

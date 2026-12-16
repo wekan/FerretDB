@@ -47,6 +47,8 @@ func TestFindGeoNear(t *testing.T) {
 		code   int32
 	}{
 		{"GeoJSON", query, nil, []string{"closest", "near"}, 0},
+		{"geometryArray", bson.D{{"point", bson.D{{"$nearSphere", bson.D{{"$geometry", bson.A{0, 0}}}}}}}, nil, nil, 2},
+		{"geometryLine", bson.D{{"point", bson.D{{"$near", bson.D{{"$geometry", bson.D{{"type", "LineString"}, {"coordinates", bson.A{bson.A{0, 0}, bson.A{1, 0}}}}}}}}}}, nil, nil, 2},
 		{"geoNearAlias", bson.D{{"point", bson.D{{"$geoNear", geo}}}}, nil, []string{"closest", "near"}, 0},
 		{"legacySphere", legacy, nil, []string{"closest", "near"}, 0},
 		{"legacyNear", bson.D{{"point", bson.D{{"$near", bson.A{0, 0}}}}}, nil, nil, 291},
