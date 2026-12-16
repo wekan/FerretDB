@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Apply change-stream metadata equality in `$expr` and safe scalar
+  equality after `$redact` before reporting a missing required image.
+
 - Seek compound hashed index ranges when both endpoints fix the same
   ordinary prefix. Keep full tuple comparisons for bounds spanning prefixes.
 

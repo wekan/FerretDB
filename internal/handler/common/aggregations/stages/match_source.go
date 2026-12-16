@@ -25,10 +25,12 @@ import (
 // MatchSourcePath returns the original path for a predicate that may move
 // before a stage. Computed fields and paths overlapping modified children
 // cannot move. Direct aliases to top-level output fields can be rewritten.
-func MatchSourcePath(stage aggregations.Stage, path string) (string, bool) {
+func MatchSourcePath(stage aggregations.Stage, path string, redactSafe bool) (string, bool) {
 	switch stage := stage.(type) {
 	case *match:
 		return path, true
+	case *redact:
+		return path, redactSafe
 	case *project:
 		return matchSourceProjection(stage.projection, path, !stage.inclusion, true)
 	case *unset:

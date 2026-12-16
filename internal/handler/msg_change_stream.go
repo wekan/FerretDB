@@ -195,8 +195,14 @@ func changeMetadataMatch(filter *types.Document, prefix []aggregations.Stage, pa
 			} else if !partial {
 				return types.MakeDocument(0)
 			}
+		case "$expr":
+			if expr := changeMetadataExpr(value, prefix, partial); expr != nil {
+				result.Append(must.NotFail(types.NewDocument("$expr", expr)))
+			} else if !partial {
+				return types.MakeDocument(0)
+			}
 		default:
-			if source, ok := changeMetadataSource(key, prefix); ok {
+			if source, ok := changeMetadataSource(key, prefix, changeMetadataRedactSafe(value)); ok {
 				result.Append(must.NotFail(types.NewDocument(source, value)))
 			} else if !partial {
 				return types.MakeDocument(0)
@@ -213,13 +219,13 @@ func changeMetadataMatch(filter *types.Document, prefix []aggregations.Stage, pa
 	}
 }
 
-func changeMetadataSource(path string, prefix []aggregations.Stage) (string, bool) {
+func changeMetadataSource(path string, prefix []aggregations.Stage, redactSafe bool) (string, bool) {
 	if strings.HasPrefix(path, "$") {
 		return "", false
 	}
 	for i := len(prefix) - 1; i >= 0; i-- {
 		var ok bool
-		if path, ok = stages.MatchSourcePath(prefix[i], path); !ok {
+		if path, ok = stages.MatchSourcePath(prefix[i], path, redactSafe); !ok {
 			return "", false
 		}
 	}
@@ -228,6 +234,74 @@ func changeMetadataSource(path string, prefix []aggregations.Stage) (string, boo
 		return path, true
 	default:
 		return "", false
+	}
+}
+
+// changeMetadataExpr preserves expression equality rather than translating
+// it into a query predicate, which has different array and missing semantics.
+func changeMetadataExpr(value any, prefix []aggregations.Stage, partial bool) *types.Document {
+	expr, ok := value.(*types.Document)
+	if !ok || expr.Len() != 1 {
+		return nil
+	}
+	name := expr.Command()
+	operands, ok := must.NotFail(expr.Get(name)).(*types.Array)
+	if !ok || operands.Len() == 0 {
+		return nil
+	}
+	out := types.MakeArray(operands.Len())
+	switch name {
+	case "$and", "$or":
+		allowPartial := name == "$and" && partial
+		for i := range operands.Len() {
+			child := changeMetadataExpr(must.NotFail(operands.Get(i)), prefix, allowPartial)
+			if child != nil {
+				out.Append(child)
+			} else if !allowPartial {
+				return nil
+			}
+		}
+	case "$eq":
+		if operands.Len() != 2 {
+			return nil
+		}
+		for i := range operands.Len() {
+			operand := must.NotFail(operands.Get(i))
+			if ref, ok := operand.(string); ok && strings.HasPrefix(ref, "$") {
+				path, ok := changeMetadataSource(ref[1:], prefix, false)
+				if !ok {
+					return nil
+				}
+				operand = "$" + path
+			} else if !changeMetadataScalar(operand) {
+				return nil
+			}
+			out.Append(operand)
+		}
+	default:
+		return nil
+	}
+	if out.Len() == 0 {
+		return nil
+	}
+	return must.NotFail(types.NewDocument(name, out))
+}
+
+// Positive scalar equality can move before redaction because removing a path
+// cannot create a match. Null equality can also match a removed field.
+func changeMetadataRedactSafe(value any) bool {
+	if doc, ok := value.(*types.Document); ok && doc.Len() == 1 && doc.Command() == "$eq" {
+		value = must.NotFail(doc.Get("$eq"))
+	}
+	return changeMetadataScalar(value)
+}
+
+func changeMetadataScalar(value any) bool {
+	switch value.(type) {
+	case string, int32, int64, float64, types.Decimal128, bool, types.ObjectID:
+		return true
+	default:
+		return false
 	}
 }
 

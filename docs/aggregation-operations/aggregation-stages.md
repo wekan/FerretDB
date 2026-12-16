@@ -473,7 +473,8 @@ Writes made without enabling the setting have no images for `whenAvailable` and 
 `operationType`, `ns.db`, `ns.coll`, or `documentKey._id` already reject the
 event. This also applies through `$project`, `$set`, `$addFields`, and `$unset`
 when those stages preserve the matched field or copy it to a direct alias.
-Predicates that need an image still require it.
+This includes direct metadata equality in `$expr` and positive scalar
+query equality after `$redact`. Predicates that need an image still require it.
 Use `collMod` to change the setting for future writes. Replayed events use
 the setting captured when the write committed. With `showExpandedEvents: true`,
 collection and database watches receive a `modify` event containing

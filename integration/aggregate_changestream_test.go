@@ -2306,7 +2306,7 @@ func TestAggregateChangeStreamRequiredImagesWithFilter(t *testing.T) {
 		t.Skip("requires change stream image settings")
 	}
 	ctx, items := setup.Setup(t)
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	requireChangeStreamTopology(t, ctx, items.Database())
 	_, err := items.InsertOne(ctx, bson.M{"_id": "ignored", "v": 0})
@@ -2326,6 +2326,22 @@ func TestAggregateChangeStreamRequiredImagesWithFilter(t *testing.T) {
 		{"metadata disjunction", bson.D{{"$or", bson.A{bson.D{{"documentKey._id", "visible"}}, bson.D{{"operationType", "insert"}}}}}, true, nil},
 		{"matching metadata", bson.D{{"documentKey._id", "ignored"}}, false, nil},
 		{"image dependency", bson.D{{"fullDocument.v", 1}}, false, nil},
+		{"expression operation", bson.D{{"$expr", bson.D{{"$eq", bson.A{"$operationType", "insert"}}}}}, true, nil},
+		{"expression document key", bson.D{{"$expr", bson.D{{"$eq", bson.A{"$documentKey._id", "visible"}}}}}, true, nil},
+		{"expression namespace", bson.D{{"$expr", bson.D{{"$eq", bson.A{"$ns.coll", "different"}}}}}, true, nil},
+		{"expression mixed conjunction", bson.D{{"$expr", bson.D{{"$and", bson.A{
+			bson.D{{"$eq", bson.A{"$operationType", "insert"}}},
+			bson.D{{"$eq", bson.A{"$fullDocument.v", 1}}},
+		}}}}}, true, nil},
+		{"expression mixed disjunction", bson.D{{"$expr", bson.D{{"$or", bson.A{
+			bson.D{{"$eq", bson.A{"$operationType", "insert"}}},
+			bson.D{{"$eq", bson.A{"$fullDocument.v", 1}}},
+		}}}}}, false, nil},
+		{"redaction then operation", bson.D{{"operationType", "insert"}}, true, mongo.Pipeline{{{"$redact", "$$KEEP"}}}},
+		{"redaction then image filter", bson.D{{"fullDocument.v", 1}}, false, mongo.Pipeline{{{"$redact", "$$KEEP"}}}},
+		{"expression alias", bson.D{{"$expr", bson.D{{"$eq", bson.A{"$kind", "insert"}}}}}, true, mongo.Pipeline{{{"$project", bson.D{{"kind", "$operationType"}}}}}},
+		{"redaction then null equality", bson.D{{"documentKey._id", nil}}, false, mongo.Pipeline{{{"$redact", "$$DESCEND"}}}},
+		{"redaction then expression", bson.D{{"$expr", bson.D{{"$eq", bson.A{"$operationType", "insert"}}}}}, false, mongo.Pipeline{{{"$redact", "$$KEEP"}}}},
 		{"inclusion projection", bson.D{{"operationType", "insert"}}, true, mongo.Pipeline{{{"$project", bson.D{{"operationType", 1}}}}}},
 		{"exclusion projection", bson.D{{"operationType", "insert"}}, true, mongo.Pipeline{{{"$project", bson.D{{"wallTime", 0}}}}}},
 		{"alias projection", bson.D{{"kind", "insert"}}, true, mongo.Pipeline{{{"$project", bson.D{{"kind", "$operationType"}}}}}},
