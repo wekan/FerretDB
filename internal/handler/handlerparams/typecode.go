@@ -67,6 +67,8 @@ const (
 
 	// Not implemented.
 
+	// TypeCodeJavaScript is the BSON Code type code.
+	TypeCodeJavaScript = TypeCode(13) // javascript
 	// TypeCodeSymbol is the deprecated symbol type code.
 	TypeCodeSymbol = TypeCode(14) // symbol
 	// TypeCodeMinKey is a minKey type code.
@@ -87,7 +89,7 @@ func NewTypeCode(code int32) (TypeCode, error) {
 	case TypeCodeDouble, TypeCodeString, TypeCodeObject, TypeCodeArray,
 		TypeCodeBinData, TypeCodeUndefined, TypeCodeObjectID, TypeCodeBool, TypeCodeDate,
 		TypeCodeNull, TypeCodeRegex, TypeCodeInt, TypeCodeTimestamp, TypeCodeLong, TypeCodeDecimal, TypeCodeNumber,
-		TypeCodeMinKey, TypeCodeMaxKey, TypeCodeSymbol:
+		TypeCodeMinKey, TypeCodeMaxKey, TypeCodeSymbol, TypeCodeJavaScript:
 		return c, nil
 	default:
 		return 0, handlererrors.NewCommandErrorMsgWithArgument(
@@ -134,7 +136,7 @@ func init() {
 	for _, i := range []TypeCode{
 		TypeCodeDouble, TypeCodeString, TypeCodeObject, TypeCodeArray,
 		TypeCodeBinData, TypeCodeUndefined, TypeCodeObjectID, TypeCodeBool, TypeCodeDate, TypeCodeNull,
-		TypeCodeRegex, TypeCodeInt, TypeCodeTimestamp, TypeCodeLong, TypeCodeDecimal, TypeCodeNumber, TypeCodeMinKey, TypeCodeMaxKey, TypeCodeSymbol,
+		TypeCodeRegex, TypeCodeInt, TypeCodeTimestamp, TypeCodeLong, TypeCodeDecimal, TypeCodeNumber, TypeCodeMinKey, TypeCodeMaxKey, TypeCodeSymbol, TypeCodeJavaScript,
 	} {
 		aliasToTypeCode[i.String()] = i
 	}
@@ -149,6 +151,8 @@ func AliasFromType(v any) string {
 		return TypeCodeArray.String()
 	case float64:
 		return TypeCodeDouble.String()
+	case types.JavaScript:
+		return TypeCodeJavaScript.String()
 	case types.Symbol:
 		return TypeCodeSymbol.String()
 	case string:

@@ -71,6 +71,8 @@ func sizeScalar(v any) int {
 		return sizeString(v)
 	case Symbol:
 		return sizeString(string(v))
+	case JavaScript:
+		return sizeString(string(v))
 	case Binary:
 		return sizeBinary(v)
 	case UndefinedType, MinKeyType, MaxKeyType:

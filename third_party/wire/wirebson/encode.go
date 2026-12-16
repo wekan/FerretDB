@@ -117,6 +117,8 @@ func encodeScalarField(buf *bytes.Buffer, name string, v any) error {
 		buf.WriteByte(byte(tagFloat64))
 	case string:
 		buf.WriteByte(byte(tagString))
+	case JavaScript:
+		buf.WriteByte(byte(tagJavaScript))
 	case Symbol:
 		buf.WriteByte(byte(tagSymbol))
 	case Binary:
@@ -178,6 +180,8 @@ func encodeScalarValue(b []byte, v any) {
 		encodeFloat64(b, v)
 	case string:
 		encodeString(b, v)
+	case JavaScript:
+		encodeString(b, string(v))
 	case Symbol:
 		encodeString(b, string(v))
 	case Binary:

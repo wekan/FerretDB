@@ -133,6 +133,11 @@ func compareScalars(v1, v2 any) CompareResult {
 		default:
 			return compareTypeOrder(v1, v2)
 		}
+	case JavaScript:
+		if v, ok := v2.(JavaScript); ok {
+			return compareOrdered(v1, v)
+		}
+		return compareTypeOrder(v1, v2)
 	case Symbol:
 		return compareScalars(string(v1), v2)
 

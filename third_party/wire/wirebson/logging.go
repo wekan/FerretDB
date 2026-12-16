@@ -105,6 +105,8 @@ func slogValue(v any, depth int) slog.Value {
 
 	case string:
 		return slog.StringValue(v)
+	case JavaScript:
+		return slog.StringValue(string(v))
 	case Symbol:
 		return slog.StringValue(string(v))
 
@@ -322,6 +324,8 @@ func logMessage(v any, indent, depth int, b *strings.Builder) {
 		b.WriteString("MinKey")
 	case MaxKeyType:
 		b.WriteString("MaxKey")
+	case JavaScript:
+		b.WriteString(fmt.Sprintf("Code(%q)", v))
 	case Symbol:
 		b.WriteString(fmt.Sprintf("Symbol(%q)", v))
 	case UndefinedType:

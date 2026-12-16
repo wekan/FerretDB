@@ -22,6 +22,9 @@ import (
 // Symbol is the deprecated BSON symbol type.
 type Symbol string
 
+// JavaScript is BSON Code without a scope document.
+type JavaScript string
+
 // sizeString returns the size of the encoding of v string in bytes.
 func sizeString(v string) int {
 	return len(v) + 5

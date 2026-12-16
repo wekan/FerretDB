@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Preserve BSON Code without scope through the wire codec and document
+  storage. Support `$type: "javascript"` and the Extended JSON
+  `$code` wrapper.
+
 - Preserve deprecated BSON Symbol values through the wire codec and document
   storage. Support `$type: "symbol"`, string-equivalent BSON comparisons,
   and the Extended JSON `$symbol` wrapper. Hashed indexes use the same key

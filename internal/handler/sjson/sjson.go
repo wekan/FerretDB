@@ -270,6 +270,8 @@ func toSJSON(v any) sjsontype {
 		return pointer.To(arrayType(*v))
 	case float64:
 		return pointer.To(doubleType(v))
+	case types.JavaScript:
+		return pointer.To(stringType(v))
 	case types.Symbol:
 		return pointer.To(stringType(v))
 	case string:
@@ -536,6 +538,12 @@ func unmarshalSingleValue(data json.RawMessage, sch *elem) (any, error) {
 			return nil, lazyerrors.Error(err)
 		}
 		return primitive.NewDecimal128(binary.BigEndian.Uint64(bits[:8]), binary.BigEndian.Uint64(bits[8:])), nil
+	case elemTypeJavaScript:
+		var code string
+		if err := json.Unmarshal(data, &code); err != nil {
+			return nil, lazyerrors.Error(err)
+		}
+		return types.JavaScript(code), nil
 	case elemTypeSymbol:
 		var symbol string
 		if err := json.Unmarshal(data, &symbol); err != nil {

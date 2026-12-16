@@ -67,7 +67,7 @@ var hashTypeTags = map[bsontype.Type]int32{
 	bsontype.Undefined: 0, bsontype.Null: 5, bsontype.Double: 10, bsontype.Int32: 10, bsontype.Int64: 10, bsontype.Decimal128: 10,
 	bsontype.String: 15, bsontype.Symbol: 15, bsontype.EmbeddedDocument: 20, bsontype.Array: 25,
 	bsontype.Binary: 30, bsontype.ObjectID: 35, bsontype.Boolean: 40,
-	bsontype.DateTime: 45, bsontype.Timestamp: 47, bsontype.Regex: 50,
+	bsontype.DateTime: 45, bsontype.Timestamp: 47, bsontype.Regex: 50, bsontype.JavaScript: 60,
 }
 
 func writeHashInt32(digest hash.Hash, value int32) {

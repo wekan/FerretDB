@@ -723,7 +723,8 @@ directly in a pipeline. Both expressions support MinKey and MaxKey through
 `{"$minKey": 1}` and `{"$maxKey": 1}`. These BSON values sort before and
 after other BSON types, respectively. Use `$type` with `minKey` or `maxKey`
 to match documents that store them. The `{"$symbol": "text"}` wrapper
-also preserves deprecated BSON Symbol values.
+also preserves deprecated BSON Symbol values. Use `{"$code": "return 1"}`
+for BSON Code without a scope document.
 
 ```javascript
 db.items.aggregate([

@@ -81,6 +81,7 @@ func TestAggregateExprEJSON(t *testing.T) {
 		{"Regex", primitive.Regex{Pattern: "a+", Options: "im"}, bson.D{{"$regularExpression", bson.D{{"pattern", "a+"}, {"options", "im"}}}}, bson.D{{"$regularExpression", bson.D{{"pattern", "a+"}, {"options", "im"}}}}},
 		{"Nested", bson.D{{"a", bson.A{int32(1), true, nil}}}, bson.D{{"a", bson.A{bson.D{{"$numberInt", "1"}}, true, nil}}}, bson.D{{"a", bson.A{int32(1), true, nil}}}},
 		{"EmptyKey", bson.D{{"", "value"}}, bson.D{{"", "value"}}, bson.D{{"", "value"}}},
+		{"Code", primitive.JavaScript("return 1"), bson.D{{"$code", "return 1"}}, bson.D{{"$code", "return 1"}}},
 		{"Symbol", primitive.Symbol("name"), bson.D{{"$symbol", "name"}}, bson.D{{"$symbol", "name"}}},
 		{"MinKey", primitive.MinKey{}, bson.D{{"$minKey", int32(1)}}, bson.D{{"$minKey", int32(1)}}},
 		{"MaxKey", primitive.MaxKey{}, bson.D{{"$maxKey", int32(1)}}, bson.D{{"$maxKey", int32(1)}}},
@@ -351,4 +352,21 @@ func TestBSONSymbol(t *testing.T) {
 	count, err := collection.CountDocuments(ctx, bson.D{{"value", "name"}})
 	require.NoError(t, err)
 	require.EqualValues(t, 2, count)
+}
+
+func TestBSONCode(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	code := primitive.JavaScript("return 1")
+	_, err := collection.InsertMany(ctx, []any{
+		bson.D{{"_id", "code"}, {"value", code}, {"array", bson.A{code}}},
+		bson.D{{"_id", "string"}, {"value", string(code)}},
+	})
+	require.NoError(t, err)
+	var row bson.M
+	require.NoError(t, collection.FindOne(ctx, bson.D{{"value", bson.D{{"$type", "javascript"}}}}).Decode(&row))
+	require.Equal(t, bson.M{"_id": "code", "value": code, "array": bson.A{code}}, row)
+	count, err := collection.CountDocuments(ctx, bson.D{{"value", string(code)}})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, count)
 }

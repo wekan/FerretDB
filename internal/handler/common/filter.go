@@ -1976,6 +1976,9 @@ func filterFieldValueByTypeCode(fieldValue any, code handlerparams.TypeCode) (bo
 		if _, ok := fieldValue.(float64); !ok {
 			return false, nil
 		}
+	case handlerparams.TypeCodeJavaScript:
+		_, ok := fieldValue.(types.JavaScript)
+		return ok, nil
 	case handlerparams.TypeCodeSymbol:
 		_, ok := fieldValue.(types.Symbol)
 		return ok, nil

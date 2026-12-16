@@ -50,13 +50,24 @@ func TestMinMaxKeyWireRoundTrip(t *testing.T) {
 	}
 }
 
-func TestSymbolWireRoundTrip(t *testing.T) {
+func TestStringBackedWireTypes(t *testing.T) {
 	t.Parallel()
-	raw := wirebson.RawDocument{14, 0, 0, 0, 0x0e, 'v', 0, 2, 0, 0, 0, 'x', 0, 0}
-	doc, err := raw.Decode()
-	require.NoError(t, err)
-	require.Equal(t, wirebson.Symbol("x"), doc.Get("v"))
-	encoded, err := doc.Encode()
-	require.NoError(t, err)
-	require.Equal(t, raw, encoded)
+	for _, test := range []struct {
+		name  string
+		tag   byte
+		value any
+	}{
+		{"Symbol", 0x0e, wirebson.Symbol("x")},
+		{"JavaScript", 0x0d, wirebson.JavaScript("x")},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			raw := wirebson.RawDocument{14, 0, 0, 0, test.tag, 'v', 0, 2, 0, 0, 0, 'x', 0, 0}
+			doc, err := raw.Decode()
+			require.NoError(t, err)
+			require.Equal(t, test.value, doc.Get("v"))
+			encoded, err := doc.Encode()
+			require.NoError(t, err)
+			require.Equal(t, raw, encoded)
+		})
+	}
 }

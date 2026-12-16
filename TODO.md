@@ -9,8 +9,8 @@ newest push, and the platforms each test image publishes from its registry.
 
 ## MongoDB compatibility
 
-- **Extended JSON:** add wrappers for Code, Code with Scope, and DBPointer when those BSON types can round-trip through the native wire codec
-  and storage. Verify Symbol indexing and conversion edge cases across
+- **Extended JSON:** add wrappers for Code with Scope and DBPointer when
+  those types can round-trip through the native wire codec and storage. Verify Symbol indexing and conversion edge cases across
   backends. Verify legacy BSON undefined
   behavior beyond the covered string, regex, timestamp, BSON size, object merge,
   and `$ifNull` cases. Verify undefined in backend index paths beyond the
@@ -32,10 +32,8 @@ newest push, and the platforms each test image publishes from its registry.
   Verify last-place rounding parity for Decimal128 `$tanh`, `$atanh`,
   `$sinh`, `$cosh`, `$asinh`, `$acosh`, `$atan`, `$atan2`, `$asin`, `$acos`, `$sin`, `$cos`, and `$tan`. Verify intermediate
   rounding for `$asinh` within the binary128 subnormal range.
-  Add BSON Code support to the wire codec before accepting Code in
-  `$accumulator` function bodies. The current wire decoder rejects BSON
-  type 0x0d before command handling. Verify JavaScript BSON value
-  conversion against MongoDB.
+  Accept BSON Code in `$accumulator` function bodies. Verify JavaScript
+  BSON value conversion against MongoDB.
   Verify MinKey and MaxKey storage and explicit index bounds on PostgreSQL
   and MySQL, and storage on remote SQL backends.
   Array search, range, set operations, object/array conversions, and minimum and maximum

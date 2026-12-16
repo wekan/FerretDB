@@ -102,6 +102,9 @@ func Identical(a, b any) bool {
 		}
 
 		return math.Float64bits(a) == math.Float64bits(b)
+	case JavaScript:
+		value, ok := b.(JavaScript)
+		return ok && a == value
 	case Symbol:
 		value, ok := b.(Symbol)
 		return ok && a == value

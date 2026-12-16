@@ -50,24 +50,25 @@ type elemType string
 
 // List of possible types in the schema elements.
 const (
-	elemTypeObject    elemType = "object"
-	elemTypeArray     elemType = "array"
-	elemTypeDouble    elemType = "double"
-	elemTypeDecimal   elemType = "decimal"
-	elemTypeString    elemType = "string"
-	elemTypeSymbol    elemType = "symbol"
-	elemTypeBinData   elemType = "binData"
-	elemTypeObjectID  elemType = "objectId"
-	elemTypeBool      elemType = "bool"
-	elemTypeDate      elemType = "date"
-	elemTypeUndefined elemType = "undefined"
-	elemTypeMinKey    elemType = "minKey"
-	elemTypeMaxKey    elemType = "maxKey"
-	elemTypeNull      elemType = "null"
-	elemTypeRegex     elemType = "regex"
-	elemTypeInt       elemType = "int"
-	elemTypeTimestamp elemType = "timestamp"
-	elemTypeLong      elemType = "long"
+	elemTypeObject     elemType = "object"
+	elemTypeArray      elemType = "array"
+	elemTypeDouble     elemType = "double"
+	elemTypeDecimal    elemType = "decimal"
+	elemTypeString     elemType = "string"
+	elemTypeSymbol     elemType = "symbol"
+	elemTypeJavaScript elemType = "javascript"
+	elemTypeBinData    elemType = "binData"
+	elemTypeObjectID   elemType = "objectId"
+	elemTypeBool       elemType = "bool"
+	elemTypeDate       elemType = "date"
+	elemTypeUndefined  elemType = "undefined"
+	elemTypeMinKey     elemType = "minKey"
+	elemTypeMaxKey     elemType = "maxKey"
+	elemTypeNull       elemType = "null"
+	elemTypeRegex      elemType = "regex"
+	elemTypeInt        elemType = "int"
+	elemTypeTimestamp  elemType = "timestamp"
+	elemTypeLong       elemType = "long"
 )
 
 // GetTypeOfValue returns sjson type of supported value.
@@ -83,6 +84,8 @@ func GetTypeOfValue(v any) string {
 		return string(elemTypeDouble)
 	case types.Decimal128:
 		return string(elemTypeDecimal)
+	case types.JavaScript:
+		return string(elemTypeJavaScript)
 	case types.Symbol:
 		return string(elemTypeSymbol)
 	case string:
@@ -261,6 +264,8 @@ func marshalElemForSingleValue(value any) ([]byte, error) {
 			buf.WriteString(`{"t":"double"}`)
 		}
 
+	case types.JavaScript:
+		buf.WriteString(`{"t":"javascript"}`)
 	case types.Symbol:
 		buf.WriteString(`{"t":"symbol"}`)
 	case string:
