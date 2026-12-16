@@ -483,6 +483,7 @@ act_dist() {
 cpu_count() { nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4; }
 
 # Integration tests use SQLite by default. Set TEST_POSTGRESQL_URL or TEST_MYSQL_URL to use a dedicated SQL server.
+# Set TEST_EMBEDDED_BACKEND to turso or duckdb to use a temporary local database.
 # -target-tls is REQUIRED (otherwise the client hits SCRAM auth with no
 # credentials and the run hangs). Certs live in build/certs/.
 #
@@ -501,6 +502,14 @@ run_integration() {
   elif [ -n "${TEST_MYSQL_URL:-}" ]; then
     backend=MySQL
     args+=(-target-backend=ferretdb-mysql -mysql-url="$TEST_MYSQL_URL")
+  elif [ -n "${TEST_EMBEDDED_BACKEND:-}" ]; then
+    case "$TEST_EMBEDDED_BACKEND" in
+      turso) backend=Turso ;;
+      duckdb) backend=DuckDB ;;
+      *) err "TEST_EMBEDDED_BACKEND must be turso or duckdb"; return 2 ;;
+    esac
+    args+=("-tags=ferretdb_enterprise_sql,ferretdb_$TEST_EMBEDDED_BACKEND"
+      "-target-backend=ferretdb-$TEST_EMBEDDED_BACKEND")
   else
     rm -rf "$SQLITE_TEST_DIR"; mkdir -p "$SQLITE_TEST_DIR"
     args+=(-target-backend=ferretdb-sqlite -sqlite-url="file:../tmp/sqlite-tests/")
