@@ -156,7 +156,7 @@ func FilterSupportsGeoIndexPrefix(filter *types.Document, field string, collated
 				}
 				continue
 			}
-			if !ok || doc.Len() == 0 || !strings.HasPrefix(doc.Keys()[0], "$") {
+			if !ok || !isFieldQueryExpression(doc) {
 				if !collated || geoIndexPrefixCollationCompatible("$eq", value) {
 					return true
 				}
@@ -370,7 +370,7 @@ func (check *filterImplication) fieldFilterImplies(query, partial any) bool {
 }
 
 func eachFieldTerm(value any, test func(string, any) bool) bool {
-	if doc, ok := value.(*types.Document); ok && doc.Len() > 0 && strings.HasPrefix(doc.Command(), "$") {
+	if doc, ok := value.(*types.Document); ok && isFieldQueryExpression(doc) {
 		for _, key := range doc.Keys() {
 			if !test(key, must.NotFail(doc.Get(key))) {
 				return false

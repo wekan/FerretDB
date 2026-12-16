@@ -17,7 +17,6 @@ package common
 import (
 	"strings"
 
-	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/must"
@@ -94,7 +93,7 @@ func (v *matchValidation) validate(filter *types.Document, element, underNor boo
 			if _, undefined := value.(types.UndefinedType); undefined {
 				return undefinedMatchOperand()
 			}
-			if predicates, ok := value.(*types.Document); ok && operators.IsOperator(predicates) {
+			if predicates, ok := value.(*types.Document); ok && isFieldQueryExpression(predicates) {
 				if err := validateMatchPredicates(predicates); err != nil {
 					return err
 				}

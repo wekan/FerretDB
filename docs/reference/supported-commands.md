@@ -153,7 +153,8 @@ each eligible document with a numeric probability between 0 and 1, inclusive.
 the array before scanning documents, including on an empty collection.
 Embedded documents can be matched literally, including DBRefs with
 `$ref` and `$id`. FerretDB accepts embedded DBRefs with a string `$ref`
-and an optional string `$db` on writes. An entry that starts with a query
+and an optional string `$db` on writes. A direct predicate such as
+`{ owner: { $ref: "users", $id: 42 } }` matches the entire embedded document. An entry that starts with a query
 operator produces a parse error.
 
 ### Element matching on dotted paths

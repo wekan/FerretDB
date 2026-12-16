@@ -32,7 +32,7 @@ func filterDottedPredicates(ctx context.Context, doc *types.Document, path types
 	case types.Regex:
 		branches = must.NotFail(types.NewDocument("$regex", value))
 	case *types.Document:
-		if !operators.IsOperator(value) {
+		if !isFieldQueryExpression(value) {
 			branches = must.NotFail(types.NewDocument("$eq", value))
 			break
 		}

@@ -97,7 +97,7 @@ func validateQueryFilter(filter *types.Document, validateText func(any) error) e
 			default:
 				switch value := value.(type) {
 				case *types.Document:
-					if operators.IsOperator(value) {
+					if isFieldQueryExpression(value) {
 						if err := validateGraphFieldFilter(key, value); err != nil {
 							return err
 						}
@@ -281,7 +281,7 @@ func filterDocumentPair(ctx context.Context, doc *types.Document, filterKey stri
 		// of them ({"a.b": {$ne: 1}} matches when NO element's b is 1); any
 		// other operator holds when it holds for one. Each operator of the
 		// expression is quantified on its own, and the expression is their AND.
-		if len(docs) > 1 && operators.IsOperator(filterValue) {
+		if len(docs) > 1 && isFieldQueryExpression(filterValue) {
 			return filterQuantified(docs, filterKey, filterSuffix, filterValue)
 		}
 
@@ -1100,8 +1100,7 @@ func containsPhrase(texts []weightedText, phrase string, options textMatchOption
 
 // filterFieldExpr handles {field: {expr}} or {field: {document}} filter.
 func filterFieldExpr(doc *types.Document, filterKey, filterSuffix string, expr *types.Document) (bool, error) {
-	// check if both documents are empty
-	if expr.Len() == 0 {
+	if !isFieldQueryExpression(expr) {
 		fieldValue, err := doc.Get(filterSuffix)
 		if err != nil {
 			return false, nil
@@ -1364,11 +1363,14 @@ func filterFieldExpr(doc *types.Document, filterKey, filterSuffix string, expr *
 	return true, nil
 }
 
-// membershipDocumentError distinguishes query expressions from literal
-// documents. DBRefs are literal documents with both $ref and $id fields.
+// isFieldQueryExpression distinguishes operators from literal documents,
+// including DBRefs, based on the first key.
+func isFieldQueryExpression(doc *types.Document) bool {
+	return strings.HasPrefix(doc.Command(), "$") && !(doc.Has("$ref") && doc.Has("$id"))
+}
+
 func membershipDocumentError(value any, operator string) error {
-	if doc, ok := value.(*types.Document); ok && strings.HasPrefix(doc.Command(), "$") &&
-		!(doc.Has("$ref") && doc.Has("$id")) {
+	if doc, ok := value.(*types.Document); ok && isFieldQueryExpression(doc) {
 		return handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue,
 			"cannot nest $ under $in", operator)
 	}
