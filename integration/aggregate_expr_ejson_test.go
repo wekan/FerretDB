@@ -414,3 +414,40 @@ func TestBSONDBPointer(t *testing.T) {
 	require.NoError(t, cursor.All(ctx, &rows))
 	require.Equal(t, []bson.M{{"_id": "short", "value": short}, {"_id": "long", "value": long}}, rows)
 }
+
+func TestBSONSymbolAggregationEquality(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	symbol := primitive.Symbol("name")
+	_, err := collection.InsertMany(ctx, []any{
+		bson.D{{"value", symbol}},
+		bson.D{{"value", "name"}},
+		bson.D{{"value", primitive.JavaScript("name")}},
+	})
+	require.NoError(t, err)
+
+	groups, err := collection.Aggregate(ctx, mongo.Pipeline{
+		bson.D{{"$group", bson.D{{"_id", "$value"}, {"count", bson.D{{"$sum", 1}}}}}},
+		bson.D{{"$sort", bson.D{{"count", -1}}}},
+	})
+	require.NoError(t, err)
+	var rows []struct {
+		Count int `bson:"count"`
+	}
+	require.NoError(t, groups.All(ctx, &rows))
+	require.Len(t, rows, 2)
+	require.Equal(t, 2, rows[0].Count)
+	require.Equal(t, 1, rows[1].Count)
+
+	values := bson.D{{"$literal", bson.A{symbol, "name", primitive.JavaScript("name")}}}
+	unique := bson.D{{"$setUnion", bson.A{values, bson.A{}}}}
+	cursor, err := collection.Aggregate(ctx, mongo.Pipeline{
+		bson.D{{"$limit", 1}},
+		bson.D{{"$project", bson.D{{"count", bson.D{{"$size", unique}}}}}},
+	})
+	require.NoError(t, err)
+	rows = nil
+	require.NoError(t, cursor.All(ctx, &rows))
+	require.Len(t, rows, 1)
+	require.Equal(t, 2, rows[0].Count)
+}
