@@ -28,8 +28,7 @@ newest push, and the platforms each test image publishes from its registry.
   folding and error timing for remaining operators beyond the covered
   multi-input `$ifNull`, both forms of `$cond`, timestamp and numeric
   conversions to dates, MongoDB 8.0 string conversions to double, and
-  `$convert` fallback results and operand ordering. Verify optimization order
-  for newer `base` and `byteOrder` options against servers supporting them.
+  `$convert` fallback results and operand ordering.
   Verify additional accumulator merge and window edge cases and
   compound multikey sort behavior with collations and backend ordering.
   Extend Decimal128 fractional power rounding coverage around the near-one

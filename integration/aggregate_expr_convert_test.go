@@ -1699,3 +1699,77 @@ func TestAggregateDoubleString(t *testing.T) {
 		})
 	}
 }
+
+// TestAggregateConvertOptionOrder uses two different errors to expose the
+// order of optimization and evaluation independently of BSON field order.
+func TestAggregateConvertOptionOrder(t *testing.T) {
+	t.Parallel()
+	ctx, coll := setup.Setup(t)
+	if setup.IsMongoDB(t) && !mongoVersionAtLeast(t, ctx, coll, 8, 3) {
+		t.Skip("Explicit bases require MongoDB 8.3 or later")
+	}
+	_, err := coll.InsertOne(ctx, bson.M{"_id": 1, "zero": 0, "bad": "wrong"})
+	require.NoError(t, err)
+	check := func(t *testing.T, spec bson.D, id int, code int32) {
+		t.Helper()
+		projection := bson.M{"v": bson.M{"$convert": spec}}
+		filter := bson.M{"_id": id}
+		for _, aggregate := range []bool{false, true} {
+			var cursor *mongo.Cursor
+			var err error
+			if aggregate {
+				cursor, err = coll.Aggregate(ctx, bson.A{bson.M{"$match": filter}, bson.M{"$project": projection}})
+			} else {
+				cursor, err = coll.Find(ctx, filter, options.Find().SetProjection(projection))
+			}
+			if err == nil {
+				err = cursor.All(ctx, &[]bson.M{})
+			}
+			var cmdErr mongo.CommandError
+			require.ErrorAs(t, err, &cmdErr)
+			require.Equal(t, code, cmdErr.Code, "aggregate=%t, spec=%v: %s", aggregate, spec, cmdErr.Message)
+		}
+	}
+	for _, phase := range []struct {
+		name      string
+		keys      []string
+		zero, bad any
+		id        int
+	}{
+		{"Optimize", []string{"input", "to", "base", "format", "onError", "onNull", "byteOrder"}, 0, "wrong", 2},
+		{"Evaluate", []string{"to", "input", "base", "format", "byteOrder"}, "$zero", "$bad", 1},
+	} {
+		for i, first := range phase.keys {
+			for _, second := range phase.keys[i+1:] {
+				t.Run(phase.name+"/"+first+"Before"+second, func(t *testing.T) {
+					for _, reverse := range []bool{false, true} {
+						spec := bson.D{{second, bson.M{"$divide": bson.A{1, phase.zero}}}, {first, bson.M{"$toInt": phase.bad}}}
+						if reverse {
+							spec[0], spec[1] = spec[1], spec[0]
+						}
+						if first != "input" && second != "input" {
+							spec = append(spec, bson.E{Key: "input", Value: 1})
+						}
+						if first != "to" && second != "to" {
+							spec = append(spec, bson.E{Key: "to", Value: "int"})
+						}
+						check(t, spec, phase.id, 241)
+					}
+				})
+			}
+		}
+	}
+
+	for _, tc := range []struct {
+		name string
+		spec bson.D
+		code int32
+	}{
+		{"TargetBeforeBase", bson.D{{"input", 1}, {"to", "unknown"}, {"base", 3}}, 2},
+		{"BaseBeforeFormat", bson.D{{"input", 1}, {"to", "int"}, {"format", "unknown"}, {"base", 3}}, 3501301},
+		{"FormatBeforeByteOrder", bson.D{{"input", 1}, {"to", "int"}, {"byteOrder", "unknown"}, {"format", "unknown"}}, 4341125},
+		{"ByteOrderBeforeTargetValidation", bson.D{{"input", 1}, {"to", "unknown"}, {"byteOrder", bson.M{"$toInt": "$bad"}}}, 241},
+	} {
+		t.Run("Validate/"+tc.name, func(t *testing.T) { check(t, tc.spec, 1, tc.code) })
+	}
+}

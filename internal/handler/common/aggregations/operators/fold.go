@@ -205,7 +205,7 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 		}
 		spec := must.NotFail(value.Get(name)).(*types.Document)
 		ordered := types.MakeDocument(spec.Len())
-		for _, key := range [...]string{"input", "to", "base", "format", "byteOrder", "onError", "onNull"} {
+		for _, key := range [...]string{"input", "to", "base", "format", "onError", "onNull", "byteOrder"} {
 			if arg, err := spec.Get(key); err == nil {
 				ordered.Set(key, arg)
 			}

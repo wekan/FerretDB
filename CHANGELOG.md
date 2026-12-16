@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Match MongoDB 8.3 `$convert` error ordering by optimizing `byteOrder` after
+  `onError` and `onNull`. Verify `base` and `byteOrder` alongside the other
+  options in find projections and aggregation pipelines.
+
 - Preserve missing results from `$convert` fallbacks in projections and
   `$set`. Validate named arguments in source order, reject array wrappers,
   and optimize MongoDB 8.0 operands in a fixed order so constant errors
