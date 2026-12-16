@@ -88,7 +88,7 @@ func prepareUpdates(document *types.Document, params *common.UpdateParams) ([]*t
 	for i := range params.Updates {
 		update := &params.Updates[i]
 		originalFilters[i] = update.Filter
-		if err := common.ValidateSampleRate(update.Filter); err != nil {
+		if err := common.ValidateMatchFilter(update.Filter); err != nil {
 			return nil, err
 		}
 

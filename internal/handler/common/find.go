@@ -92,7 +92,7 @@ func GetFindParams(doc *types.Document, l *slog.Logger) (*FindParams, error) {
 		)
 	}
 
-	if err := ValidateSampleRate(params.Filter); err != nil {
+	if err := ValidateMatchFilter(params.Filter); err != nil {
 		return nil, err
 	}
 

@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Reject BSON undefined operands in match comparisons and membership
+  lists before reading documents. Preserve undefined inside literal arrays,
+  documents, and aggregation expressions.
+
 - Hash BSON undefined, including nested occurrences, for
   `$toHashedIndexKey` and hashed index creation and maintenance.
 

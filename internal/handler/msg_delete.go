@@ -153,7 +153,7 @@ func (h *Handler) execDelete(ctx context.Context, c backends.Collection, p *comm
 
 // visitDeleteMatches selects the documents targeted by a single delete operation.
 func (h *Handler) visitDeleteMatches(ctx context.Context, c backends.Collection, p *common.Delete, visit func(*types.Document, bool)) error {
-	if err := common.ValidateSampleRate(p.Filter); err != nil {
+	if err := common.ValidateMatchFilter(p.Filter); err != nil {
 		return err
 	}
 

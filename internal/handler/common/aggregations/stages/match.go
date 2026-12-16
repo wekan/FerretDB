@@ -41,7 +41,7 @@ func newMatch(stage *types.Document) (aggregations.Stage, error) {
 		)
 	}
 
-	if err := common.ValidateSampleRate(filter); err != nil {
+	if err := common.ValidateMatchFilter(filter); err != nil {
 		return nil, err
 	}
 	if err := validateMatch(filter); err != nil {

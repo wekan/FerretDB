@@ -151,7 +151,7 @@ func (h *Handler) explainCommand(connCtx context.Context, command string, params
 				return nil, err
 			}
 		}
-		if err := common.ValidateSampleRate(deleteOp.Filter); err != nil {
+		if err := common.ValidateMatchFilter(deleteOp.Filter); err != nil {
 			return nil, err
 		}
 		params.Filter = deleteOp.Filter

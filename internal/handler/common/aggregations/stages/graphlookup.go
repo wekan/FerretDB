@@ -107,6 +107,9 @@ func newGraphLookup(stage *types.Document) (aggregations.Stage, error) {
 		if err != nil {
 			return nil, handlererrors.NewCommandErrorMsg(40185, "restrictSearchWithMatch must be an object")
 		}
+		if err := common.ValidateMatchFilter(g.filter); err != nil {
+			return nil, fmt.Errorf("Failed to parse 'restrictSearchWithMatch' option to $graphLookup: %w", err)
+		}
 		if err := common.ValidateGraphLookupFilter(g.filter); err != nil {
 			return nil, fmt.Errorf("Failed to parse 'restrictSearchWithMatch' option to $graphLookup: %w", err)
 		}

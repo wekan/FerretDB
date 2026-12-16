@@ -95,7 +95,7 @@ func prepareFindAndModify(document *types.Document, params *common.FindAndModify
 	if err := requireBinaryCollation(document); err != nil {
 		return nil, err
 	}
-	if err := common.ValidateSampleRate(params.Query); err != nil {
+	if err := common.ValidateMatchFilter(params.Query); err != nil {
 		return nil, err
 	}
 

@@ -222,3 +222,54 @@ func TestBSONUndefinedAggregation(t *testing.T) {
 		})
 	}
 }
+
+func TestMatchUndefinedOperands(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	u := primitive.Undefined{}
+	for _, tc := range []struct {
+		name  string
+		query bson.D
+		code  int32
+	}{
+		{"ImplicitEq", bson.D{{"a", u}}, 2},
+		{"Eq", bson.D{{"a", bson.D{{"$eq", u}}}}, 2},
+		{"Ne", bson.D{{"a", bson.D{{"$ne", u}}}}, 2},
+		{"Lt", bson.D{{"a", bson.D{{"$lt", u}}}}, 2},
+		{"Lte", bson.D{{"a", bson.D{{"$lte", u}}}}, 2},
+		{"Gt", bson.D{{"a", bson.D{{"$gt", u}}}}, 2},
+		{"Gte", bson.D{{"a", bson.D{{"$gte", u}}}}, 2},
+		{"In", bson.D{{"a", bson.D{{"$in", bson.A{1, u}}}}}, 2},
+		{"Nin", bson.D{{"a", bson.D{{"$nin", bson.A{u}}}}}, 2},
+		{"All", bson.D{{"a", bson.D{{"$all", bson.A{u}}}}}, 2},
+		{"AllElemMatch", bson.D{{"a", bson.D{{"$all", bson.A{bson.D{{"$elemMatch", bson.D{{"b", u}}}}}}}}}, 2},
+		{"Not", bson.D{{"a", bson.D{{"$not", bson.D{{"$eq", u}}}}}}, 2},
+		{"ElemMatchValue", bson.D{{"a", bson.D{{"$elemMatch", bson.D{{"$eq", u}}}}}}, 2},
+		{"ElemMatchDocument", bson.D{{"a", bson.D{{"$elemMatch", bson.D{{"b", u}}}}}}, 2},
+		{"LogicalBranch", bson.D{{"$or", bson.A{bson.D{{"a", 1}}, bson.D{{"b", u}}}}}, 2},
+		{"NestedLiteralDocument", bson.D{{"a", bson.D{{"b", u}}}}, 0},
+		{"NestedLiteralArray", bson.D{{"a", bson.A{u}}}, 0},
+		{"InNestedLiteral", bson.D{{"a", bson.D{{"$in", bson.A{bson.D{{"b", u}}}}}}}, 0},
+		{"Expression", bson.D{{"$expr", bson.D{{"$eq", bson.A{"$a", u}}}}}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			check := func(cursor *mongo.Cursor, err error) {
+				t.Helper()
+				if err == nil {
+					var rows []bson.D
+					err = cursor.All(ctx, &rows)
+					require.Empty(t, rows)
+				}
+				if tc.code == 0 {
+					require.NoError(t, err)
+					return
+				}
+				var commandErr mongo.CommandError
+				require.ErrorAs(t, err, &commandErr)
+				require.Equal(t, tc.code, commandErr.Code)
+			}
+			check(collection.Find(ctx, tc.query))
+			check(collection.Aggregate(ctx, bson.A{bson.D{{"$match", tc.query}}}))
+		})
+	}
+}

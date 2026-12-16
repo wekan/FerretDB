@@ -383,7 +383,7 @@ Related [issue](https://github.com/FerretDB/FerretDB/issues/1917).
 | `$listLocalSessions` | ⚠️     | First stage of a database-level pipeline. Lists active in-memory sessions for the current identity. Cross-user listing requires role-based authorization, which is pending. |
 | `$listSessions`      | ❌     | Not implemented |
 | `$lookup`            | ✅     | Equality joins and correlated pipelines with `let`, including inline `$documents` sources and lookups inside `$facet` branches. An expression equality match compares whole BSON values, while a field equality query can match an array element. |
-| `$match`             | ✅     | Supported |
+| `$match`             | ✅     | Direct BSON undefined operands in comparisons and membership lists return BadValue. Use the `undefined` type alias to locate stored values. |
 | `$merge`             | ❌     | Not implemented |
 | `$out`               | ❌     | Not implemented |
 | `$planCacheStats`    | ❌     | Not implemented |

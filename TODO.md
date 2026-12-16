@@ -15,8 +15,7 @@ newest push, and the platforms each test image publishes from its registry.
   behavior beyond the covered string, regex, timestamp, BSON size, object merge,
   and `$ifNull` cases. Verify undefined in backend index paths beyond the
   covered SQLite B-tree bounds, sparse unique constraints, compound sorts,
-  and hashed index maintenance. Verify when MongoDB rejects undefined literals
-  in match comparison predicates.
+  and hashed index maintenance.
 
 - **Expression parity:** extend constant folding beyond the supported
   arithmetic, trigonometric, comparison, logical, string, type, size and conversion
