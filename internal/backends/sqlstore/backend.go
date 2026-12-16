@@ -197,12 +197,19 @@ func (c *collection) Explain(_ context.Context, params *backends.ExplainParams) 
 	if indexed {
 		fields = []any{"stage", "IXSCAN", "indexName", backends.DefaultIndexName}
 	}
+	direction := naturalDirection(params.Sort)
+	switch direction {
+	case 1:
+		fields = append(fields, "direction", "forward")
+	case -1:
+		fields = append(fields, "direction", "backward")
+	}
 	plan, err := types.NewDocument(fields...)
 	if err != nil {
 		return nil, err
 	}
 	return &backends.ExplainResult{
-		QueryPlanner: plan, FilterPushdown: indexed, SortPushdown: params.Sort.Len() > 0,
+		QueryPlanner: plan, FilterPushdown: indexed, SortPushdown: direction != 0,
 		LimitPushdown: params.Filter.Len() == 0 && params.Limit > 0,
 	}, nil
 }

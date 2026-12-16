@@ -78,7 +78,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 		args = append(args, params.StartRecordID)
 	}
 	query += " ORDER BY d.record_id"
-	if params.Sort.Map()["$natural"] == int64(-1) {
+	if naturalDirection(params.Sort) == -1 {
 		query += " DESC"
 	}
 	// The handler rechecks the filter. With a filter we must leave limiting to
@@ -95,6 +95,15 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 		Iter:              &documentRows{ctx: ctx, rows: rows, onlyIDs: params.OnlyRecordIDs},
 		CollectionScanned: params.MeasureCollectionScan,
 	}, nil
+}
+
+func naturalDirection(sort *types.Document) int64 {
+	if sort.Len() == 0 {
+		return 0
+	}
+	value, _ := sort.Get("$natural")
+	direction, _ := value.(int64)
+	return direction
 }
 
 // Drivers can return a server cancellation error instead of the context error.

@@ -26,8 +26,8 @@ import (
 
 func TestFindNaturalOrder(t *testing.T) {
 	t.Parallel()
-	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
-		t.Skip("ordinary collection natural order requires SQLite, PostgreSQL, or MongoDB")
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
+		t.Skip("ordinary collection natural order requires SQLite, PostgreSQL, a shared SQL backend, or MongoDB")
 	}
 	ctx, collection := setup.Setup(t)
 	db := collection.Database()
@@ -67,7 +67,7 @@ func TestFindNaturalOrder(t *testing.T) {
 			}
 			require.Equal(t, tc.ids, ids)
 
-			if setup.IsSQLite(t) || setup.IsPostgreSQL(t) {
+			if !setup.IsMongoDB(t) {
 				var explain struct {
 					FilterPushdown bool `bson:"filterPushdown"`
 					SortPushdown   bool `bson:"sortPushdown"`

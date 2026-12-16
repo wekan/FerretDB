@@ -42,7 +42,7 @@ replacement, comparable to FerretDB v2 (PostgreSQL).
 |                 | `hint`                     | ⚠️     | Ignored                                                   |
 | `find`          |                            | ✅     | Eligible literal `_id` lookups validate the sort specification and skip sort-key generation for a single match. |
 |                 | `filter`                   | ✅     |                                                           |
-|                 | `sort`                     | ✅     | `$natural: 1` and `$natural: -1` use storage order on SQLite document collections, PostgreSQL heap collections, and supported capped collections. PostgreSQL heap order can change when rows are updated or moved. |
+|                 | `sort`                     | ✅     | `$natural: 1` and `$natural: -1` use storage order on SQLite document collections, PostgreSQL heap collections, shared SQL backends, and supported capped collections. Shared SQL backends use their assigned record IDs. PostgreSQL heap order can change when rows are updated or moved. |
 |                 | `projection`               | ✅     | Fields, dot notation, and the `$`, `$slice`, `$elemMatch` and `$meta` operators |
 |                 | `hint`                     | ⚠️     | Supports `$natural` on collections with storage-order scans. SQLite honors names and ordered key patterns for visible regular B-tree indexes with default collation. Other backends ignore named and key-pattern hints. |
 |                 | `skip`                     | ⚠️     |                                                           |

@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Honor forward and reverse `$natural` sort and hints on shared SQL
+  backends and report the scan direction in `explain`.
+
 - Support forward and reverse `$natural` sort and hints on PostgreSQL heap
   collections for `find` and `explain`.
 

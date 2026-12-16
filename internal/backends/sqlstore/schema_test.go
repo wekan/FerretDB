@@ -317,9 +317,21 @@ func testDocuments(t *testing.T, ctx context.Context, c *collection) {
 	require.NoError(t, err)
 	require.Equal(t, "edited", value)
 	bRecord := doc.RecordID()
+
 	_, _, err = res.Iter.Next()
 	require.ErrorIs(t, err, iterator.ErrIteratorDone)
 	res.Iter.Close()
+
+	collections, err := catalog.collections(ctx, c.database, c.name)
+	require.NoError(t, err)
+	require.Len(t, collections, 1)
+	require.True(t, collections[0].NaturalOrder)
+	reversePlan, err := c.Explain(ctx, &backends.ExplainParams{Sort: reverse})
+	require.NoError(t, err)
+	require.True(t, reversePlan.SortPushdown)
+	direction, err := reversePlan.QueryPlanner.Get("direction")
+	require.NoError(t, err)
+	require.Equal(t, "backward", direction)
 
 	res, err = c.Query(ctx, &backends.QueryParams{OnlyRecordIDs: true, StartRecordID: bRecord})
 	require.NoError(t, err)

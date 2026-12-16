@@ -102,6 +102,7 @@ func (c catalog) collections(ctx context.Context, database, name string) ([]back
 			UUID:            options.UUID,
 			CappedSize:      options.CappedSize,
 			CappedDocuments: options.CappedDocuments,
+			NaturalOrder:    true,
 		})
 	}
 	slices.SortFunc(result, func(a, b backends.CollectionInfo) int { return strings.Compare(a.Name, b.Name) })
