@@ -613,10 +613,9 @@ serialization. A null
 prefix also matches a missing field. The BSON filter checks candidates for
 collisions before returning results. Indexed predicates can come from separate or nested
 `$and` clauses, or from small `$or` filters where every branch constrains the
-required index keys. The hashed field supports Decimal128. For PostgreSQL
-schemas with hashed indexes from an older release, creating a new hashed
-index refreshes the schema's hash functions before writing Decimal128 or BSON
-undefined into an existing hashed field.
+required index keys. The hashed field supports Decimal128. Native PostgreSQL refreshes older hash functions when it loads a schema
+with hashed indexes after upgrade. The connecting role needs permission to
+replace older functions in that schema.
 
 MySQL supports creating, listing, maintaining, and dropping single-field
 and compound hashed indexes. Inserts and updates maintain hash keys in the

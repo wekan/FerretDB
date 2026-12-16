@@ -150,8 +150,9 @@ newest push, and the platforms each test image publishes from its registry.
 - **Hashed indexes:** SQLite maintains single-field and compound hashed
   indexes and uses them for eligible scalar equality and membership filters.
   Decimal128 keys use MongoDB rounding. Numeric candidates cover differing
-  Decimal128 and double hashes. Verify these paths beyond SQLite and native
-  PostgreSQL, and refresh already-installed PostgreSQL hash functions on upgrade.
+  Decimal128 and double hashes. Existing native PostgreSQL schemas refresh
+  hash functions on first use after upgrading. Verify these paths beyond
+  SQLite and native PostgreSQL.
   Expand prefix planning beyond supported scalar equality and membership,
   and implement maintenance and lookups on the remaining backend paths.
   MySQL builds and backfills native hashed indexes and maintains keys in the

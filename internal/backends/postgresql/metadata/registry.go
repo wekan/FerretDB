@@ -151,6 +151,10 @@ func (r *Registry) getPool(ctx context.Context) (*pgxpool.Pool, error) {
 	r.rw.Lock()
 	defer r.rw.Unlock()
 
+	if r.colls != nil {
+		return p, nil
+	}
+
 	dbNames, err := r.initDBs(ctx, p)
 	if err != nil {
 		return nil, lazyerrors.Error(err)
@@ -174,6 +178,7 @@ func (r *Registry) getPool(ctx context.Context) (*pgxpool.Pool, error) {
 	r.colls = make(map[string]map[string]*Collection, len(dbNames))
 	for _, dbName := range dbNames {
 		if err = r.initCollections(ctx, dbName, p); err != nil {
+			r.colls = nil
 			return nil, lazyerrors.Error(err)
 		}
 	}
@@ -314,11 +319,27 @@ func (r *Registry) initCollections(ctx context.Context, dbName string, p *pgxpoo
 		}
 	}
 
-	// Refresh active journal functions before the first write after upgrade.
+	// Refresh index and journal functions before the first write after upgrade.
+	hasHashedIndexes := false
+	if r.nativePostgreSQL {
+		for _, c := range colls {
+			hasHashedIndexes = slices.ContainsFunc(c.Indexes, func(index IndexInfo) bool {
+				return slices.ContainsFunc(index.Key, func(key IndexKeyPair) bool { return key.Hashed })
+			})
+			if hasHashedIndexes {
+				break
+			}
+		}
+	}
 	if len(colls) != 0 {
 		if err := pool.InTransaction(ctx, p, func(tx pgx.Tx) error {
 			if err := lockDatabaseJournalDDL(ctx, tx, dbName); err != nil {
 				return err
+			}
+			if hasHashedIndexes {
+				if err := refreshHashedKeyFunctions(ctx, tx, dbName); err != nil {
+					return err
+				}
 			}
 			for _, c := range colls {
 				journal := &changeJournal{dbName: dbName, table: changeJournalName(dbName, c.changeJournalID())}

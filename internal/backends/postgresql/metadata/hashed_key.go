@@ -16,6 +16,7 @@
 package metadata
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -78,6 +79,32 @@ func hashedKeyFunctions(schema string) []string {
 		fmt.Sprintf(hashedKeyBytesSQL, hashBytes, littleEndian),
 		fmt.Sprintf(hashedKeySQL, hashedKey, hashBytes),
 	}
+}
+
+// refreshHashedKeyFunctions checks the stored extractor body under the
+// schema DDL lock. Existing expression keys keep the same byte representation.
+func refreshHashedKeyFunctions(ctx context.Context, tx pgx.Tx, schema string) error {
+	statements := hashedKeyFunctions(schema)
+	function := pgx.Identifier{schema, backends.ReservedPrefix + "hash_bytes"}.Sanitize()
+	_, body, _ := strings.Cut(statements[1], "$fn$")
+	body, _, _ = strings.Cut(body, "$fn$")
+	const query = `SELECT coalesce((
+		SELECT prosrc = $2 FROM pg_catalog.pg_proc
+		WHERE oid = pg_catalog.to_regprocedure($1)
+	), false)`
+	var current bool
+	if err := tx.QueryRow(ctx, query, function+"(jsonb,jsonb,text)", body).Scan(&current); err != nil {
+		return err
+	}
+	if current {
+		return nil
+	}
+	for _, statement := range statements {
+		if _, err := tx.Exec(ctx, statement); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // The byte stream uses MongoDB's canonical BSON type tags, not JSON types.

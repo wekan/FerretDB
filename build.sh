@@ -565,7 +565,7 @@ act_unit() {
     go test -count=1 -tags ferretdb_debug,ferretdb_hana -run '^TestHANACollectionUUIDLifecycle$' ./internal/backends/hana || return
   fi
   if [ -n "${TEST_POSTGRESQL_URL:-}" ]; then
-    go test -count=1 -tags=ferretdb_debug -run '^Test(ChangeJournalTransactions|PostgreSQLHashedKey|SparseIndexPredicate)$' ./internal/backends/postgresql/metadata || return
+    go test -count=1 -tags=ferretdb_debug -run '^Test(ChangeJournalTransactions|PostgreSQLHashedKey(Upgrade)?|SparseIndexPredicate)$' ./internal/backends/postgresql/metadata || return
     go test -count=1 -tags=ferretdb_debug -run '^Test(NativeVectorIndex|PostgreSQLHashedSearchPlan|PostgreSQLIndexRangeSeek|SearchIndexCatalogDrop)$' ./internal/backends/postgresql
   fi
 }

@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Refresh older native PostgreSQL hash functions when loading an existing
+  schema with hashed indexes. Existing indexes can accept Decimal128 and
+  BSON undefined after upgrade.
+
 - Hash Decimal128 values with MongoDB rounding and overflow rules.
   Include both candidate hashes in mixed Decimal128 and double equality
   lookups when equal numbers can hash differently.

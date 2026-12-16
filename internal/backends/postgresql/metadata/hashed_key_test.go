@@ -16,8 +16,10 @@
 package metadata
 
 import (
+	"fmt"
 	"math"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -26,9 +28,11 @@ import (
 	"go.mongodb.org/mongo-driver/bson/primitive"
 
 	"github.com/FerretDB/FerretDB/internal/bson"
+	"github.com/FerretDB/FerretDB/internal/clientconn/conninfo"
 	"github.com/FerretDB/FerretDB/internal/handler/sjson"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/must"
+	"github.com/FerretDB/FerretDB/internal/util/state"
 	"github.com/FerretDB/FerretDB/internal/util/testutil"
 )
 
@@ -115,4 +119,65 @@ func TestHashedIndexMetadata(t *testing.T) {
 	var decoded Indexes
 	require.NoError(t, decoded.unmarshal(original.marshal()))
 	require.Equal(t, original, decoded)
+}
+
+func TestPostgreSQLHashedKeyUpgrade(t *testing.T) {
+	t.Parallel()
+	ctx := conninfo.Ctx(testutil.Ctx(t), conninfo.New())
+	uri := testutil.TestPostgreSQLURI(t, ctx, os.Getenv("TEST_POSTGRESQL_URL"))
+	sp, err := state.NewProvider("")
+	require.NoError(t, err)
+	registry, err := NewRegistry(uri, 100, testutil.Logger(t), sp)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		if registry != nil {
+			registry.Close()
+		}
+	})
+
+	const db, name = "hash_upgrade", "items"
+	_, err = registry.CollectionCreate(ctx, &CollectionCreateParams{DBName: db, Name: name})
+	require.NoError(t, err)
+	keys := []IndexKeyPair{{Field: "value", Hashed: true}}
+	require.NoError(t, registry.IndexesCreate(ctx, db, name, []IndexInfo{{Name: "value_hashed", Key: keys}}))
+	coll, err := registry.CollectionGet(ctx, db, name)
+	require.NoError(t, err)
+	pool, err := registry.getPool(ctx)
+	require.NoError(t, err)
+	modern := hashedKeyFunctions(db)[1]
+	head, tail, found := strings.Cut(modern, "\tWHEN 'undefined' THEN")
+	require.True(t, found)
+	_, tail, found = strings.Cut(tail, "\tWHEN 'string' THEN")
+	require.True(t, found)
+	_, err = pool.Exec(ctx, head+"\tWHEN 'string' THEN"+tail)
+	require.NoError(t, err)
+
+	table := pgx.Identifier{db, coll.TableName}.Sanitize()
+	insert := fmt.Sprintf("INSERT INTO %s (%s) VALUES ($1)", table, DefaultColumn)
+	doc := func(id int32, value any) []byte {
+		return must.NotFail(sjson.Marshal(must.NotFail(types.NewDocument("_id", id, "value", value))))
+	}
+	_, err = pool.Exec(ctx, insert, doc(1, int32(7)))
+	require.NoError(t, err)
+	decimal := must.NotFail(primitive.ParseDecimal128("7.5"))
+	_, err = pool.Exec(ctx, insert, doc(2, decimal))
+	require.ErrorContains(t, err, "Unsupported BSON index key type: decimal")
+	registry.Close()
+	registry = nil
+
+	registry, err = NewRegistry(uri, 100, testutil.Logger(t), sp)
+	require.NoError(t, err)
+	pool, err = registry.getPool(ctx)
+	require.NoError(t, err)
+	_, err = pool.Exec(ctx, insert, doc(2, decimal))
+	require.NoError(t, err)
+	_, err = pool.Exec(ctx, insert, doc(3, types.UndefinedType{}))
+	require.NoError(t, err)
+	query := fmt.Sprintf("SELECT count(*) FROM %s WHERE %s = $1", table, HashedIndexExpr(db, "value", keys))
+	for _, value := range []any{int32(7), decimal, types.UndefinedType{}} {
+		var n int
+		err := pool.QueryRow(ctx, query, must.NotFail(bson.HashedIndexKey(value))).Scan(&n)
+		require.NoError(t, err)
+		require.Equal(t, 1, n)
+	}
 }
