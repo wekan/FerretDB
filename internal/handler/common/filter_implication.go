@@ -15,11 +15,13 @@
 package common
 
 import (
+	"maps"
 	"math"
 	"reflect"
 	"strings"
 	"time"
 
+	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/must"
 )
@@ -184,6 +186,10 @@ func fieldTermImplies(queryOp string, query any, op string, value any) bool {
 	if queryOp == op && op != "$regex" && sameFilterValue(query, value) {
 		return true
 	}
+	if queryOp == "$type" && op == "$type" {
+		queryTypes, partialTypes := filterTypeSet(query), filterTypeSet(value)
+		return len(queryTypes) != 0 && maps.Equal(queryTypes, partialTypes)
+	}
 	if queryOp == "$in" {
 		items, ok := query.(*types.Array)
 		if !ok || items.Len() == 0 {
@@ -239,6 +245,45 @@ func fieldTermImplies(queryOp string, query any, op string, value any) bool {
 		return comparison == types.Less || comparison == types.Equal && (op == "$lte" || queryOp == "$lt")
 	}
 	return false
+}
+
+// filterTypeSet normalizes equivalent $type syntax for partial index matching.
+// Unrecognized operands cannot prove equivalence.
+func filterTypeSet(value any) map[handlerparams.TypeCode]struct{} {
+	values := []any{value}
+	if array, ok := value.(*types.Array); ok {
+		if !handlerparams.HasSameTypeElements(array) {
+			return nil
+		}
+		values = make([]any, array.Len())
+		for i := range values {
+			values[i] = must.NotFail(array.Get(i))
+		}
+	}
+	codes := make(map[handlerparams.TypeCode]struct{}, len(values))
+	for _, item := range values {
+		var code handlerparams.TypeCode
+		var err error
+		switch item := item.(type) {
+		case string:
+			code, err = handlerparams.ParseTypeCode(item)
+		case int32:
+			code, err = handlerparams.NewTypeCode(item)
+		case float64:
+			n, numberErr := handlerparams.GetWholeNumberParam(item)
+			if numberErr != nil || n < math.MinInt32 || n > math.MaxInt32 {
+				return nil
+			}
+			code, err = handlerparams.NewTypeCode(int32(n))
+		default:
+			return nil
+		}
+		if err != nil {
+			return nil
+		}
+		codes[code] = struct{}{}
+	}
+	return codes
 }
 
 func compareFilterBounds(a, b any) (types.CompareResult, bool) {

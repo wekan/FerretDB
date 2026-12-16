@@ -725,6 +725,8 @@ func TestAggregateGeoNearPartialIndexCollation(t *testing.T) {
 			SetPartialFilterExpression(nestedType)},
 		{Keys: bson.D{{"location", "2dsphere"}, {"label", 1}, {"active", 1}}, Options: options.Index().SetName("label_type_and_equality_geo").SetCollation(collation).
 			SetPartialFilterExpression(typeWithStringEquality)},
+		{Keys: bson.D{{"location", "2dsphere"}, {"label", 1}, {"aux", 1}}, Options: options.Index().SetName("label_type_union_geo").SetCollation(collation).
+			SetPartialFilterExpression(bson.D{{"label", bson.D{{"$type", bson.A{"string", "bool"}}}}})},
 	})
 	require.NoError(t, err)
 	for _, tc := range []struct {
@@ -735,6 +737,14 @@ func TestAggregateGeoNearPartialIndexCollation(t *testing.T) {
 		{"CollationIndependentFilter", "active_geo", bson.D{{"active", true}}, 0},
 		{"StringFilter", "label_geo", bson.D{{"label", "A"}}, 291},
 		{"StringTypeFilter", "label_type_geo", nestedType, 0},
+		{"StringTypeSubset", "label_type_union_geo", stringType, 291},
+		{"NumericCodeStringTypeSubset", "label_type_union_geo", bson.D{{"label", bson.D{{"$type", 2}}}}, 291},
+		{"EquivalentNumericTypeCode", "label_type_geo", bson.D{{"active", true}, {"label", bson.D{{"$type", 2}}}}, 0},
+		{"EquivalentReorderedTypeAliases", "label_type_union_geo", bson.D{{"label", bson.D{{"$type", bson.A{"bool", "string"}}}}}, 0},
+		{"MixedTypeNotSubset", "label_type_union_geo", bson.D{{"label", bson.D{{"$type", bson.A{"string", "int"}}}}}, 291},
+		{"EqualityDoesNotProveStringType", "label_type_geo", bson.D{{"active", true}, {"label", "A"}}, 291},
+		{"MembershipDoesNotProveStringType", "label_type_geo", bson.D{{"active", true}, {"label", bson.D{{"$in", bson.A{"A", "B"}}}}}, 291},
+		{"MixedMembershipDoesNotImplyStringType", "label_type_geo", bson.D{{"active", true}, {"label", bson.D{{"$in", bson.A{"A", 1}}}}}, 291},
 		{"StringTypeAndEqualityFilter", "label_type_and_equality_geo", typeWithStringEquality, 291},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

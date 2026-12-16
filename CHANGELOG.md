@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Recognize equivalent `$type` predicates when checking partial geospatial
+  index eligibility, including numeric codes and reordered type aliases.
+
 - Treat `$type` aliases as collation-independent in partial geospatial index
   filters, including within logical clauses.
 
