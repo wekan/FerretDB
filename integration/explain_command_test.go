@@ -2536,6 +2536,11 @@ func TestExplainGeoNearOptions(t *testing.T) {
 	t.Parallel()
 	ctx, collection := setup.Setup(t)
 	near := bson.A{0, 0}
+	point := bson.D{{"type", "Point"}, {"coordinates", near}}
+	_, err := collection.InsertOne(ctx, bson.D{{"location", point}})
+	require.NoError(t, err)
+	_, err = collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"location", "2dsphere"}}})
+	require.NoError(t, err)
 	for _, tc := range []struct {
 		name string
 		spec any
@@ -2543,11 +2548,16 @@ func TestExplainGeoNearOptions(t *testing.T) {
 	}{
 		{"NonObject", 1, 10065},
 		{"MissingNear", bson.D{{"distanceField", "distance"}}, 5860400},
-		{"UnknownOption", bson.D{{"near", near}, {"extra", true}}, 25278},
-		{"WrongKeyType", bson.D{{"near", near}, {"key", 1}}, 25278},
+		{"UnknownOption", bson.D{{"near", near}, {"distanceField", "distance"}, {"extra", true}}, 2},
+		{"WrongKeyType", bson.D{{"near", near}, {"distanceField", "distance"}, {"key", 1}}, 14},
 		{"WrongDistanceFieldType", bson.D{{"near", near}, {"distanceField", 1}}, 16606},
-		{"WrongQueryType", bson.D{{"near", near}, {"query", 1}}, 25278},
-		{"WrongNearType", bson.D{{"near", 1}}, 25278},
+		{"WrongQueryType", bson.D{{"near", near}, {"distanceField", "distance"}, {"query", 1}}, 14},
+		{"WrongNearType", bson.D{{"near", 1}, {"distanceField", "distance"}}, 5860401},
+		{"EmptyKey", bson.D{{"near", point}, {"distanceField", "distance"}, {"key", ""}}, 2},
+		{"EmptyDistanceField", bson.D{{"near", point}, {"distanceField", ""}}, 40352},
+		{"EmptyIncludeLocs", bson.D{{"near", point}, {"distanceField", "distance"}, {"includeLocs", ""}}, 40352},
+		{"OneCoordinate", bson.D{{"near", bson.A{0}}, {"distanceField", "distance"}}, 2},
+		{"NonNumericCoordinate", bson.D{{"near", bson.A{"x", 0}}, {"distanceField", "distance"}}, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			pipeline := bson.A{bson.D{{"$geoNear", tc.spec}}}

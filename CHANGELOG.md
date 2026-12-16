@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Match MongoDB errors for unknown `$geoNear` options, invalid `key`, `query`,
+  and `near` types, and empty output paths.
+
 - Match MongoDB `$geoNear` distance-option errors and accept Decimal128 and
   positive infinity. A reversed distance range returns no results.
 
