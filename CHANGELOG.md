@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Exclude SQLite's internal multikey document fetches from the `_id_` usage
+  counter. Explicit indexed `_id` selectors still count, including mixed
+  multikey and `_id` branches of an `$or` query.
+
 - Attribute SQLite multikey side-table lookups to the matching registered
   index in `$indexStats` and execution statistics.
 

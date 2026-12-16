@@ -24,6 +24,13 @@ import (
 	"github.com/FerretDB/FerretDB/internal/util/must"
 )
 
+type multikeySelection struct {
+	where     string
+	args      []any
+	index     string
+	selectsID bool
+}
+
 // multikeyCandidates narrows a query to the documents a multikey side table
 // (metadata/multikey.go) names, when every document the filter matches must be
 // one of them:
@@ -35,13 +42,12 @@ import (
 //     _id ({_id: X} or {_id: {$in: [...]}}) - a matching document matches a
 //     branch, so it is among that branch's _ids.
 //
-// It returns the condition, its arguments and the _id index to read them by
-// (the side table yields _ids, and the unique _id index turns each into its
-// row), or ok=false when the filter has no such shape. The candidates are a
+// The side table yields _ids, and the unique _id index turns each into its
+// row. selectsID records an explicit _id branch. The candidates are a
 // SUPERSET of the matches; the Go filter still decides.
-func multikeyCandidates(meta *metadata.Collection, filter *types.Document) (string, []any, string, bool) {
+func multikeyCandidates(meta *metadata.Collection, filter *types.Document) multikeySelection {
 	if filter == nil || filter.Len() == 0 || meta.Capped() {
-		return "", nil, "", false
+		return multikeySelection{}
 	}
 
 	paths := map[[2]string]string{}
@@ -56,7 +62,7 @@ func multikeyCandidates(meta *metadata.Collection, filter *types.Document) (stri
 	}
 
 	if len(paths) == 0 {
-		return "", nil, "", false
+		return multikeySelection{}
 	}
 
 	idIndex := meta.TableName + "_" + backends.DefaultIndexName
@@ -66,36 +72,37 @@ func multikeyCandidates(meta *metadata.Collection, filter *types.Document) (stri
 		value := must.NotFail(filter.Get(key))
 
 		if key == "$or" {
-			if sub, args, ok := orCandidates(paths, value); ok {
-				return idExpr + ` IN (` + sub + `)`, args, idIndex, true
+			if sub, args, selectsID, ok := orCandidates(paths, value); ok {
+				return multikeySelection{where: idExpr + ` IN (` + sub + `)`, args: args, index: idIndex, selectsID: selectsID}
 			}
 
 			continue
 		}
 
 		if sub, args, ok := elemMatchCandidates(paths, key, value); ok {
-			return idExpr + ` IN (` + sub + `)`, args, idIndex, true
+			return multikeySelection{where: idExpr + ` IN (` + sub + `)`, args: args, index: idIndex}
 		}
 	}
 
-	return "", nil, "", false
+	return multikeySelection{}
 }
 
 // orCandidates is the union of every branch's candidates, or ok=false when a
 // branch has none to offer (it could match a document no other branch names).
-func orCandidates(paths map[[2]string]string, v any) (string, []any, bool) {
+func orCandidates(paths map[[2]string]string, v any) (string, []any, bool, bool) {
 	branches, ok := v.(*types.Array)
 	if !ok || branches.Len() == 0 {
-		return "", nil, false
+		return "", nil, false, false
 	}
 
+	var selectsID bool
 	var selects []string
 	var args []any
 
 	for i := 0; i < branches.Len(); i++ {
 		branch, ok := must.NotFail(branches.Get(i)).(*types.Document)
 		if !ok || branch.Len() == 0 {
-			return "", nil, false
+			return "", nil, false, false
 		}
 
 		found := false
@@ -116,6 +123,7 @@ func orCandidates(paths map[[2]string]string, v any) (string, []any, bool) {
 
 			if found {
 				if sub != "" {
+					selectsID = selectsID || key == "_id"
 					selects = append(selects, sub)
 					args = append(args, subArgs...)
 				}
@@ -125,16 +133,16 @@ func orCandidates(paths map[[2]string]string, v any) (string, []any, bool) {
 		}
 
 		if !found {
-			return "", nil, false
+			return "", nil, false, false
 		}
 	}
 
 	if len(selects) == 0 {
 		// Every branch names no _id at all: nothing can match.
-		return `SELECT NULL WHERE 0`, nil, true
+		return `SELECT NULL WHERE 0`, nil, false, true
 	}
 
-	return strings.Join(selects, ` UNION `), args, true
+	return strings.Join(selects, ` UNION `), args, selectsID, true
 }
 
 // idCandidates returns the _ids {_id: X} or {_id: {$in: [...]}} names - sub is

@@ -215,16 +215,40 @@ func TestAggregateIndexStats(t *testing.T) {
 			Keys: bson.D{{Key: "items.value", Value: 1}}, Options: options.Index().SetName("items_index"),
 		})
 		require.NoError(t, err)
-		_, err = collection.InsertOne(ctx, bson.M{"items": bson.A{bson.M{"value": "match"}}})
+		_, err = collection.InsertMany(ctx, []any{
+			bson.M{"_id": "array", "items": bson.A{bson.M{"value": "match"}}},
+			bson.M{"_id": "direct"},
+		})
 		require.NoError(t, err)
+		readOps := func() map[string]int64 {
+			t.Helper()
+			cur, err := collection.Aggregate(ctx, bson.A{source})
+			require.NoError(t, err)
+			var records []stats
+			require.NoError(t, cur.All(ctx, &records))
+			ops := make(map[string]int64, len(records))
+			for _, record := range records {
+				ops[record.Name] = record.Accesses.Ops
+			}
+			require.Contains(t, ops, "_id_")
+			require.Contains(t, ops, "items_index")
+			return ops
+		}
 		filter := bson.M{"items": bson.M{"$elemMatch": bson.M{"value": "match"}}}
+		before := readOps()
 		require.NoError(t, collection.FindOne(ctx, filter).Err())
-		cur, err := collection.Aggregate(ctx, bson.A{source, bson.M{"$match": bson.M{"name": "items_index"}}})
+		after := readOps()
+		require.Equal(t, before["_id_"], after["_id_"])
+		require.Equal(t, before["items_index"]+1, after["items_index"])
+
+		cur, err := collection.Find(ctx, bson.M{"$or": bson.A{filter, bson.M{"_id": "direct"}}})
 		require.NoError(t, err)
-		var records []stats
-		require.NoError(t, cur.All(ctx, &records))
-		require.Len(t, records, 1)
-		require.EqualValues(t, 1, records[0].Accesses.Ops)
+		var matches []bson.M
+		require.NoError(t, cur.All(ctx, &matches))
+		require.Len(t, matches, 2)
+		mixed := readOps()
+		require.Equal(t, after["_id_"]+1, mixed["_id_"])
+		require.Equal(t, after["items_index"]+1, mixed["items_index"])
 	}
 
 	_, err = collection.Indexes().DropOne(ctx, "value_index")

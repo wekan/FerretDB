@@ -18,6 +18,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -96,11 +97,10 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 	}
 	// An array membership filter: candidates by _id from the multikey side
 	// table (query_multikey.go), read through the unique _id index.
-	mkCond, mkArgs, mkIndex, mkOK := "", []any(nil), "", false
+	var multikey multikeySelection
 	if index == "" && !meta.TimeSeries() {
-		if mkCond, mkArgs, mkIndex, mkOK = multikeyCandidates(meta, params.Filter); mkOK {
-			index = mkIndex
-		}
+		multikey = multikeyCandidates(meta, params.Filter)
+		index = multikey.index
 	}
 	filter := params.Filter
 	var hashCond string
@@ -139,14 +139,24 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 		}
 		args = append(args, hashArgs...)
 	}
-	if mkOK {
-		if whereClause == "" {
-			whereClause = ` WHERE ` + mkCond
-		} else {
-			whereClause += ` AND ` + mkCond
+	if multikey.where != "" {
+		if tracker != nil && !multikey.selectsID && !strings.Contains(whereClause, jsonPathExpr("_id")) {
+			record := tracker
+			tracker = func(indexes []string) {
+				indexes = slices.DeleteFunc(slices.Clone(indexes), func(name string) bool {
+					return name == backends.DefaultIndexName
+				})
+				record(indexes)
+			}
 		}
-		args = append(args, mkArgs...)
+		if whereClause == "" {
+			whereClause = " WHERE " + multikey.where
+		} else {
+			whereClause += " AND " + multikey.where
+		}
+		args = append(args, multikey.args...)
 	}
+
 	if params.MatchCollectionUUID != "" {
 		if whereClause == "" {
 			whereClause = " WHERE "
@@ -574,18 +584,14 @@ func (c *collection) Explain(ctx context.Context, params *backends.ExplainParams
 	}
 
 	selectClause := prepareSelectClause(meta.TableName, "", meta.HasRecordIDs(), false)
-	var mkCond, mkIndex string
-	var mkArgs []any
-	var mkOK bool
+	var multikey multikeySelection
 	index, sparse, bounds, err := resolveIndexHint(meta, params.IndexHint, params.Min, params.Max, false)
 	if err != nil {
 		return nil, err
 	}
 	if index == "" && !meta.TimeSeries() {
-		mkCond, mkArgs, mkIndex, mkOK = multikeyCandidates(meta, params.Filter)
-	}
-	if index == "" {
-		index = mkIndex
+		multikey = multikeyCandidates(meta, params.Filter)
+		index = multikey.index
 	}
 	if index == "" {
 		index = preferredCompoundIndex(meta.TableName, meta.Settings.Indexes, params.Filter)
@@ -602,13 +608,13 @@ func (c *collection) Explain(ctx context.Context, params *backends.ExplainParams
 	whereClause, args := prepareWhereClause(params.Filter)
 	whereClause, args = narrowByIndexBounds(whereClause, args, bounds)
 	whereClause = addIndexPredicate(whereClause, sparse)
-	if mkOK {
+	if multikey.where != "" {
 		if whereClause == "" {
-			whereClause = ` WHERE ` + mkCond
+			whereClause = ` WHERE ` + multikey.where
 		} else {
-			whereClause += ` AND ` + mkCond
+			whereClause += ` AND ` + multikey.where
 		}
-		args = append(args, mkArgs...)
+		args = append(args, multikey.args...)
 	}
 	filterPushdown := whereClause != ""
 
