@@ -219,6 +219,10 @@ func filterDocumentPair(ctx context.Context, doc *types.Document, filterKey stri
 
 		filterSuffix = path.Suffix()
 
+		if matched, handled, err := filterDottedNullComparison(ctx, doc, path, filterValue); handled {
+			return matched, err
+		}
+
 		// filter using dot notation returns the value by valid array index
 		// or values for the given key in array's document
 		if vals, err = commonpath.FindValues(doc, path, &commonpath.FindValuesOpts{

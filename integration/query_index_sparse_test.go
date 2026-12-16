@@ -348,3 +348,59 @@ func TestFindSparseIndexDottedPositions(t *testing.T) {
 		check("a.01", 1, false)
 	}
 }
+
+func TestFindSparseIndexDottedNull(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+		t.Skip("sparse B-tree indexes require SQLite or MongoDB")
+	}
+	ctx, coll := setup.Setup(t)
+	_, err := coll.InsertMany(ctx, []any{
+		bson.M{"_id": 1},
+		bson.M{"_id": 2, "a": bson.A{bson.M{}, bson.M{"x": "match"}}},
+		bson.M{"_id": 3, "a": bson.A{bson.M{"y": 2}}},
+		bson.M{"_id": 4, "a": bson.M{"x": nil}},
+		bson.M{"_id": 5, "a": bson.M{"x": bson.A{}}},
+		bson.M{"_id": 6, "a": bson.A{}},
+		bson.M{"_id": 7, "a": bson.A{1}},
+		bson.M{"_id": 8, "a": 1},
+	})
+	require.NoError(t, err)
+	_, err = coll.Indexes().CreateOne(ctx, mongo.IndexModel{
+		Keys: bson.D{{Key: "a.x", Value: 1}}, Options: options.Index().SetName("sparse_ax").SetSparse(true),
+	})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name  string
+		value any
+		ids   []int32
+	}{
+		{"literal", nil, []int32{1, 2, 3, 4, 8}},
+		{"equal", bson.M{"$eq": nil}, []int32{1, 2, 3, 4, 8}},
+		{"gte", bson.M{"$gte": nil}, []int32{1, 2, 3, 4, 8}},
+		{"lte", bson.M{"$lte": nil}, []int32{1, 2, 3, 4, 8}},
+		{"in", bson.M{"$in": bson.A{nil, "match"}}, []int32{1, 2, 3, 4, 8}},
+		{"ne", bson.M{"$ne": nil}, []int32{5, 6, 7}},
+		{"nin", bson.M{"$nin": bson.A{nil, "match"}}, []int32{5, 6, 7}},
+		{"exists and equality", bson.M{"$exists": true, "$eq": nil}, []int32{2, 4}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			filter := bson.M{"a.x": tc.value}
+			cursor, err := coll.Find(ctx, filter, options.Find().SetSort(bson.M{"_id": 1}))
+			require.NoError(t, err)
+			var rows []struct {
+				ID int32 `bson:"_id"`
+			}
+			require.NoError(t, cursor.All(ctx, &rows))
+			var ids []int32
+			for _, row := range rows {
+				ids = append(ids, row.ID)
+			}
+			require.Equal(t, tc.ids, ids)
+			n, err := coll.CountDocuments(ctx, filter)
+			require.NoError(t, err)
+			require.EqualValues(t, len(tc.ids), n)
+		})
+	}
+}

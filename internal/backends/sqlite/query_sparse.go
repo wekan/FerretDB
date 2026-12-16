@@ -77,7 +77,7 @@ func impliesSparseMembership(filter *types.Document, keys []metadata.IndexKeyPai
 				continue
 			}
 			if slices.ContainsFunc(keys, func(key metadata.IndexKeyPair) bool { return key.Field == field }) &&
-				requiresSparseField(value) && sparsePathCompatible(field) {
+				requiresSparseField(value, strings.Contains(field, ".")) && sparsePathCompatible(field) {
 				return true
 			}
 		}
@@ -104,7 +104,7 @@ func sparsePathCompatible(field string) bool {
 	return true
 }
 
-func requiresSparseField(value any) bool {
+func requiresSparseField(value any, dotted bool) bool {
 	predicates, ok := value.(*types.Document)
 	if !ok {
 		return sparseScalar(value)
@@ -127,7 +127,7 @@ func requiresSparseField(value any) bool {
 				return true
 			}
 		case "$ne":
-			if _, null := operand.(types.NullType); null {
+			if _, null := operand.(types.NullType); null && !dotted {
 				return true
 			}
 		}

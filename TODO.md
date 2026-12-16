@@ -59,9 +59,9 @@ newest push, and the platforms each test image publishes from its registry.
   including unique keys, explicit hints, and automatic selection for supported
   predicates that guarantee index membership, including eligible dotted paths.
   Extend automatic sparse selection to more predicates and support sparse B-trees
-  on other backends. Verify dotted null equality across mixed arrays of documents
-  and empty intermediate arrays. MongoDB 8.0 matches a missing child field in a
-  mixed array and skips empty intermediate arrays for this comparison. Extend compound parallel-array validation beyond ordinary
+  on other backends. Verify null-sensitive selectors with explicit array positions
+  and nested negation. Non-positional dotted selectors distinguish missing document
+  branches from empty intermediate arrays. Extend compound parallel-array validation beyond ordinary
   SQLite, PostgreSQL, MySQL, MariaDB, and shared SQL indexes. Natural record order is verified on MySQL 8.4 and MariaDB
   12.3. Verify other MySQL-compatible engines and extend natural order to
   backends without record-order support.

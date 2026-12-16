@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Match missing document branches in non-positional dotted null comparisons.
+  Empty intermediate arrays contribute no match, and dotted `$ne: null`
+  queries can still find documents with those arrays.
+
 - Automatically select eligible SQLite sparse indexes for dotted predicates,
   including canonical array positions, when the filter guarantees an index entry.
 
