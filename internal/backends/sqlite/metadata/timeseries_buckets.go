@@ -63,17 +63,24 @@ func EnsureTimeSeriesBucketAssignment(ctx context.Context, tx *fsql.Tx, table st
 	}
 
 	trigger := table + timeSeriesBucketAssign
-	var installed bool
-	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'trigger' AND name = ?)", trigger).Scan(&installed); err != nil {
+	var installed, closureInstalled bool
+	if err := tx.QueryRowContext(ctx, `SELECT
+		EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'trigger' AND name = ?),
+		EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'trigger' AND name = ?)`,
+		trigger, table+timeSeriesClosureTrigger).Scan(&installed, &closureInstalled); err != nil {
 		return err
 	}
 	keys := newTimeSeriesBucketKeys(opts)
-	if installed {
+	if installed && closureInstalled {
 		return ensureTimeSeriesBucketCatalog(ctx, tx, table, keys, false)
 	}
 
 	if err := ensureTimeSeriesClosureCounters(ctx, tx, table); err != nil {
 		return err
+	}
+
+	if installed {
+		return ensureTimeSeriesClosureTrigger(ctx, tx, table)
 	}
 
 	var previousCountClosure, previousClosure, previousTimeRollover bool

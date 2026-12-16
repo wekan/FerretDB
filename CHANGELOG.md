@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Report successful time-series bucket fetches and queries in SQLite
+  collection statistics. Preserve earlier counters when upgrading.
+
 - Evaluate metadata-only `$cmp` expressions, including nested comparisons,
   before reporting missing required change-stream images.
 

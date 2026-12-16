@@ -395,6 +395,8 @@ type TimeSeriesBucketStats struct {
 	Reopened                  int64
 	ArchivedDueToTimeBackward int64
 	ClosedDueToReopening      int64
+	Fetched                   int64
+	Queried                   int64
 }
 
 // CountAllParams represents the parameters of Collection.CountAll method.

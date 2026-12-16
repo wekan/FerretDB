@@ -305,7 +305,7 @@ func TestTimeSeriesBucketCountRollover(t *testing.T) {
 			require.NoError(t, db.InTransaction(ctx, func(tx *fsql.Tx) error {
 				for _, sql := range []string{
 					"DROP TRIGGER " + journalIdentifier(collection.TableName+timeSeriesBucketAssign),
-					"DROP TRIGGER " + journalIdentifier(collection.TableName+"__ferretdb_bucket_closed"),
+					"DROP TRIGGER " + journalIdentifier(collection.TableName+timeSeriesClosureTrigger),
 					"ALTER TABLE " + timeSeriesBucketCounters(collection.TableName) + " DROP COLUMN closed_schema",
 					"ALTER TABLE " + timeSeriesBucketCounters(collection.TableName) + " DROP COLUMN closed_size",
 					"ALTER TABLE " + catalog + " RENAME COLUMN closure_reason TO closed_by_count",
@@ -439,7 +439,7 @@ func TestTimeSeriesBucketCatalogLifecycle(t *testing.T) {
 		// Simulate the earlier catalog and execution counter layouts.
 		_, err = db.ExecContext(ctx, "DROP TRIGGER "+journalIdentifier(tableName+timeSeriesBucketAssign))
 		require.NoError(t, err)
-		_, err = db.ExecContext(ctx, "DROP TRIGGER "+journalIdentifier(tableName+"__ferretdb_bucket_closed"))
+		_, err = db.ExecContext(ctx, "DROP TRIGGER "+journalIdentifier(tableName+timeSeriesClosureTrigger))
 		require.NoError(t, err)
 		for _, column := range []string{"closed_count", "closed_schema", "closed_size", "closed_time_forward", "reopened", "archived_time_backward", "closed_reopening"} {
 			_, err = db.ExecContext(ctx, "ALTER TABLE "+timeSeriesBucketCounters(tableName)+" DROP COLUMN "+column)
@@ -484,6 +484,22 @@ func TestTimeSeriesBucketCatalogLifecycle(t *testing.T) {
 	require.Zero(t, stats.Updates)
 	require.Zero(t, stats.ClosedDueToCount)
 	require.EqualValues(t, 3, stats.MeasurementsCommitted)
+
+	// Upgrade the lookup counters without rebuilding the current catalog
+	// or resetting earlier write statistics.
+	for _, sql := range []string{
+		"DROP TRIGGER " + journalIdentifier(tableName+timeSeriesClosureTrigger),
+		"ALTER TABLE " + timeSeriesBucketCounters(tableName) + " DROP COLUMN fetched",
+		"ALTER TABLE " + timeSeriesBucketCounters(tableName) + " DROP COLUMN queried",
+	} {
+		_, err = db.ExecContext(ctx, sql)
+		require.NoError(t, err)
+	}
+	stats, err = r.TimeSeriesStats(ctx, dbName, name)
+	require.NoError(t, err)
+	require.EqualValues(t, 3, stats.MeasurementsCommitted)
+	require.Zero(t, stats.Fetched)
+	require.Zero(t, stats.Queried)
 
 	// A catalog that already tracks closure reasons must be reused, not rebuilt.
 	require.NoError(t, db.InTransaction(ctx, func(tx *fsql.Tx) error {

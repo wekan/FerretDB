@@ -27,7 +27,10 @@ func timeSeriesBucketCatalog(table string) string {
 	return journalIdentifier(table + "__ferretdb_bucket_catalog")
 }
 
-const timeSeriesCounterSuffix = "__ferretdb_bucket_counters"
+const (
+	timeSeriesCounterSuffix  = "__ferretdb_bucket_counters"
+	timeSeriesClosureTrigger = "__ferretdb_bucket_closed_lookup_stats"
+)
 
 func timeSeriesBucketCounters(table string) string {
 	return journalIdentifier(table + timeSeriesCounterSuffix)
@@ -39,7 +42,8 @@ func ensureTimeSeriesBucketCounters(ctx context.Context, tx *fsql.Tx, table stri
 		updates INTEGER NOT NULL, measurements INTEGER NOT NULL, closed_count INTEGER NOT NULL DEFAULT 0,
 		closed_schema INTEGER NOT NULL DEFAULT 0, closed_size INTEGER NOT NULL DEFAULT 0,
 		closed_time_forward INTEGER NOT NULL DEFAULT 0, reopened INTEGER NOT NULL DEFAULT 0,
-		archived_time_backward INTEGER NOT NULL DEFAULT 0, closed_reopening INTEGER NOT NULL DEFAULT 0
+		archived_time_backward INTEGER NOT NULL DEFAULT 0, closed_reopening INTEGER NOT NULL DEFAULT 0,
+		fetched INTEGER NOT NULL DEFAULT 0, queried INTEGER NOT NULL DEFAULT 0
 	) STRICT`)
 	return err
 }
@@ -47,7 +51,7 @@ func ensureTimeSeriesBucketCounters(ctx context.Context, tx *fsql.Tx, table stri
 // ensureTimeSeriesClosureCounters adds counters introduced after the table
 // was created without resetting its existing totals.
 func ensureTimeSeriesClosureCounters(ctx context.Context, tx *fsql.Tx, table string) error {
-	for _, column := range []string{"closed_count", "closed_schema", "closed_size", "closed_time_forward", "reopened", "archived_time_backward", "closed_reopening"} {
+	for _, column := range []string{"closed_count", "closed_schema", "closed_size", "closed_time_forward", "reopened", "archived_time_backward", "closed_reopening", "fetched", "queried"} {
 		var exists bool
 		q := "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?) WHERE name = ?)"
 		if err := tx.QueryRowContext(ctx, q, table+timeSeriesCounterSuffix, column).Scan(&exists); err != nil {
@@ -64,21 +68,24 @@ func ensureTimeSeriesClosureCounters(ctx context.Context, tx *fsql.Tx, table str
 }
 
 func ensureTimeSeriesClosureTrigger(ctx context.Context, tx *fsql.Tx, table string) error {
-	trigger := journalIdentifier(table + "__ferretdb_bucket_closed")
-	if _, err := tx.ExecContext(ctx, "DROP TRIGGER IF EXISTS "+trigger); err != nil {
+	trigger := journalIdentifier(table + timeSeriesClosureTrigger)
+	if _, err := tx.ExecContext(ctx, "DROP TRIGGER IF EXISTS "+journalIdentifier(table+"__ferretdb_bucket_closed")); err != nil {
 		return err
 	}
-	q := fmt.Sprintf(`CREATE TRIGGER %[1]s AFTER UPDATE OF closure_reason ON %[2]s
+	q := fmt.Sprintf(`CREATE TRIGGER IF NOT EXISTS %[1]s AFTER UPDATE OF closure_reason ON %[2]s
 		WHEN OLD.closure_reason <> NEW.closure_reason BEGIN
-			INSERT INTO %[3]s (id, inserts, updates, measurements, closed_count, closed_schema, closed_size, closed_time_forward, reopened, archived_time_backward, closed_reopening)
+			INSERT INTO %[3]s (id, inserts, updates, measurements, closed_count, closed_schema, closed_size, closed_time_forward, reopened, archived_time_backward, closed_reopening, fetched, queried)
 			VALUES (1, 0, 0, 0, NEW.closure_reason = %[4]d, NEW.closure_reason = %[5]d, NEW.closure_reason = %[6]d,
 				NEW.closure_reason = %[7]d, OLD.closure_reason IN (%[7]d, %[8]d, %[9]d) AND NEW.closure_reason = 0,
-				NEW.closure_reason = %[8]d, NEW.closure_reason = %[9]d)
+				NEW.closure_reason = %[8]d, NEW.closure_reason = %[9]d,
+				OLD.closure_reason = %[8]d AND NEW.closure_reason = 0,
+				OLD.closure_reason IN (%[7]d, %[9]d) AND NEW.closure_reason = 0)
 			ON CONFLICT(id) DO UPDATE SET closed_count = closed_count + excluded.closed_count,
 				closed_schema = closed_schema + excluded.closed_schema, closed_size = closed_size + excluded.closed_size,
 				closed_time_forward = closed_time_forward + excluded.closed_time_forward, reopened = reopened + excluded.reopened,
 				archived_time_backward = archived_time_backward + excluded.archived_time_backward,
-				closed_reopening = closed_reopening + excluded.closed_reopening;
+				closed_reopening = closed_reopening + excluded.closed_reopening,
+				fetched = fetched + excluded.fetched, queried = queried + excluded.queried;
 		END`, trigger, timeSeriesBucketCatalog(table), timeSeriesBucketCounters(table),
 		timeSeriesClosedByCount, timeSeriesClosedBySchema, timeSeriesClosedBySize, timeSeriesClosedByTimeForward,
 		timeSeriesArchivedByTimeBackward, timeSeriesClosedByReopening)
@@ -276,13 +283,15 @@ func (r *Registry) TimeSeriesStats(ctx context.Context, dbName, name string) (*b
 		COALESCE((SELECT closed_time_forward FROM %[3]s WHERE id = 1), 0),
 		COALESCE((SELECT reopened FROM %[3]s WHERE id = 1), 0),
 		COALESCE((SELECT archived_time_backward FROM %[3]s WHERE id = 1), 0),
-		COALESCE((SELECT closed_reopening FROM %[3]s WHERE id = 1), 0)
+		COALESCE((SELECT closed_reopening FROM %[3]s WHERE id = 1), 0),
+		COALESCE((SELECT fetched FROM %[3]s WHERE id = 1), 0),
+		COALESCE((SELECT queried FROM %[3]s WHERE id = 1), 0)
 		FROM %[2]s AS b`, bucketBytes, timeSeriesBucketCatalog(c.TableName), timeSeriesBucketCounters(c.TableName))
 	var stats backends.TimeSeriesBucketStats
 	if err := db.QueryRowContext(ctx, q).Scan(
 		&stats.Count, &stats.AverageSize, &stats.Inserts, &stats.Updates, &stats.MeasurementsCommitted, &stats.ClosedDueToCount,
 		&stats.ClosedDueToSchema, &stats.ClosedDueToSize, &stats.ClosedDueToTimeForward, &stats.Reopened,
-		&stats.ArchivedDueToTimeBackward, &stats.ClosedDueToReopening,
+		&stats.ArchivedDueToTimeBackward, &stats.ClosedDueToReopening, &stats.Fetched, &stats.Queried,
 	); err != nil {
 		return nil, err
 	}
@@ -305,8 +314,9 @@ func (r *Registry) timeSeriesBucketSource(ctx context.Context, dbName, name stri
 	var installed bool
 	if err := db.QueryRowContext(ctx, `SELECT
 		EXISTS(SELECT 1 FROM sqlite_schema WHERE name = ? AND type = 'trigger') AND
-		EXISTS(SELECT 1 FROM sqlite_schema WHERE name = ? AND type = 'table')`,
-		c.TableName+timeSeriesBucketAssign, c.TableName+timeSeriesCounterSuffix).Scan(&installed); err != nil {
+		EXISTS(SELECT 1 FROM sqlite_schema WHERE name = ? AND type = 'table') AND
+		EXISTS(SELECT 1 FROM sqlite_schema WHERE name = ? AND type = 'trigger')`,
+		c.TableName+timeSeriesBucketAssign, c.TableName+timeSeriesCounterSuffix, c.TableName+timeSeriesClosureTrigger).Scan(&installed); err != nil {
 		return nil, nil, err
 	}
 	if !installed {
