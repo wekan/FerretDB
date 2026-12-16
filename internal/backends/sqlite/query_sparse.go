@@ -85,15 +85,11 @@ func impliesSparseMembership(filter *types.Document, keys []metadata.IndexKeyPai
 	return false
 }
 
-// sparsePathCompatible excludes aliases such as "01" for predicates that
-// still use legacy array traversal. Existence, equality, and membership
-// use canonical slots and interpret these components as literal field names.
+// sparsePathCompatible validates path components. A bare regex still uses
+// legacy query traversal, which can read an array slot through an alias
+// such as "01" that the B-tree treats as a literal field name.
 func sparsePathCompatible(field string, predicate any) bool {
-	expr, _ := predicate.(*types.Document)
-	exists, _ := expr.Get("$exists")
-	eq, _ := expr.Get("$eq")
 	_, regex := predicate.(types.Regex)
-	canonical := expr == nil && !regex || exists == true || sparseScalar(eq) || sparseNonNullIn(expr)
 	parts := strings.Split(field, ".")
 	for i, part := range parts {
 		if part == "" {
@@ -102,7 +98,7 @@ func sparsePathCompatible(field string, predicate any) bool {
 		if i == 0 {
 			continue
 		}
-		if position, err := strconv.Atoi(part); !canonical && err == nil && (position < 0 || strconv.Itoa(position) != part) {
+		if position, err := strconv.Atoi(part); regex && err == nil && (position < 0 || strconv.Itoa(position) != part) {
 			return false
 		}
 	}
@@ -137,10 +133,6 @@ func requiresSparseField(value any, dotted bool) bool {
 			}
 		}
 	}
-	return sparseNonNullIn(predicates)
-}
-
-func sparseNonNullIn(predicates *types.Document) bool {
 	candidates, _ := predicates.Get("$in")
 	values, ok := candidates.(*types.Array)
 	if !ok || values.Len() == 0 {

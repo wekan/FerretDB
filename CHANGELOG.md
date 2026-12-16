@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Compare dotted range predicates through canonical array positions and literal
+  numeric fields. Arrays selected by a terminal position use whole-array ordering.
+
 - Use canonical array positions and literal numeric field names for dotted
   scalar and array equality and membership predicates. Compare arrays selected
   by a terminal position as whole values.

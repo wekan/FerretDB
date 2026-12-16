@@ -354,6 +354,7 @@ func TestFindSparseIndexDottedPositions(t *testing.T) {
 		{"a.01": 2},
 		{"a.01": "literal"},
 		{"a.01": bson.M{"$in": bson.A{"literal", "other"}}},
+		{"a.01": bson.M{"$gte": "lit", "$lt": "m"}},
 	} {
 		want := int64(1)
 		if filter["a.01"] == 2 {
@@ -464,6 +465,12 @@ func TestFindPositionalDottedNull(t *testing.T) {
 		{"position non-null membership", "a.0", bson.M{"$in": bson.A{1, bson.A{nil}}}, []int32{3, 5}},
 		{"position non-null negated membership", "a.0", bson.M{"$nin": bson.A{1, bson.A{nil}}}, []int32{1, 2, 4, 6, 7, 8, 9}},
 		{"literal numeric equality", "a.00", 1, nil},
+		{"position scalar range", "a.0", bson.M{"$gte": 1, "$lte": 1}, []int32{3}},
+		{"position mixed range", "a.0", bson.M{"$gt": 0, "$lt": 2}, []int32{3}},
+		{"position array lower range", "a.0", bson.M{"$gt": bson.A{nil}}, []int32{8}},
+		{"position array upper range", "a.0", bson.M{"$lte": bson.A{nil}}, []int32{5}},
+		{"position array type bracket", "a.0", bson.M{"$lt": 2}, []int32{3}},
+		{"position array range under negation", "a.0", bson.M{"$not": bson.M{"$gt": bson.A{nil}}}, []int32{1, 2, 3, 4, 5, 6, 7, 9}},
 		{"position", "a.0", nil, []int32{1, 4, 6, 7}},
 		{"position negated", "a.0", bson.M{"$not": bson.M{"$eq": nil}}, []int32{2, 3, 5, 8, 9}},
 		{"position in", "a.0", bson.M{"$in": bson.A{nil, bson.A{nil}}}, []int32{1, 4, 5, 6, 7}},

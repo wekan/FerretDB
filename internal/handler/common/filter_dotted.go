@@ -112,18 +112,9 @@ func filterDottedBranches(doc *types.Document, path types.Path, branches *types.
 	if len(positional) != 0 {
 		// A terminal positional array is one value, with no traversal
 		// of its elements. Compare candidate arrays as whole BSON values.
-		for _, operator := range []string{"$eq", "$ne", "$in", "$nin"} {
-			operand, err := branches.Get(operator)
-			if err != nil {
-				continue
-			}
-			var matched bool
-			if operator == "$in" || operator == "$nin" {
-				matched = containsPositionalArray(operand.(*types.Array), positional)
-			} else {
-				matched = matchesPositionalArray(operand, positional)
-			}
-			if !matched {
+		for _, operator := range branches.Keys() {
+			operand := must.NotFail(branches.Get(operator))
+			if !matchesPositionalPredicate(operator, operand, positional) {
 				continue
 			}
 			if operator == "$ne" || operator == "$nin" {
@@ -136,23 +127,43 @@ func filterDottedBranches(doc *types.Document, path types.Path, branches *types.
 	return filterQuantified(docs, path.String(), path.Suffix(), branches)
 }
 
-func containsPositionalArray(candidates *types.Array, positional []any) bool {
-	for i := 0; i < candidates.Len(); i++ {
-		value := must.NotFail(candidates.Get(i))
-		if matchesPositionalArray(value, positional) {
-			return true
+func matchesPositionalPredicate(operator string, operand any, positional []any) bool {
+	if operator == "$in" || operator == "$nin" {
+		candidates := operand.(*types.Array)
+		for i := 0; i < candidates.Len(); i++ {
+			if matchesPositionalPredicate("$eq", must.NotFail(candidates.Get(i)), positional) {
+				return true
+			}
 		}
+		return false
 	}
-	return false
-}
 
-func matchesPositionalArray(value any, positional []any) bool {
-	if _, ok := value.(*types.Array); !ok {
+	if _, ok := operand.(*types.Array); !ok {
 		return false
 	}
 	for _, array := range positional {
-		if types.CompareForAggregation(array, value) == types.Equal {
-			return true
+		result := types.CompareForAggregation(array, operand)
+		switch operator {
+		case "$eq", "$ne":
+			if result == types.Equal {
+				return true
+			}
+		case "$gt":
+			if result == types.Greater {
+				return true
+			}
+		case "$gte":
+			if result >= types.Equal {
+				return true
+			}
+		case "$lt":
+			if result == types.Less {
+				return true
+			}
+		case "$lte":
+			if result <= types.Equal {
+				return true
+			}
 		}
 	}
 	return false
@@ -182,9 +193,9 @@ func usesDottedTraversal(operator string, operand any) bool {
 		default:
 			return true
 		}
-	case "$gte", "$lte":
-		_, null := operand.(types.NullType)
-		return null
+	case "$gt", "$gte", "$lt", "$lte":
+		_, regex := operand.(types.Regex)
+		return !regex
 	case "$in", "$nin":
 		_, ok := operand.(*types.Array)
 		return ok
