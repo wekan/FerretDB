@@ -26,30 +26,41 @@ import (
 	"github.com/FerretDB/FerretDB/internal/types"
 )
 
-// ValidateWriteIndexKeys pins the table before reading the current indexes.
+// PrepareWriteIndexKeys pins the table before reading the current indexes.
 // CREATE INDEX validates with a conflicting table lock, so the two checks
 // remain consistent across processes sharing the same PostgreSQL database.
-func ValidateWriteIndexKeys(ctx context.Context, tx pgx.Tx, dbName string, collection *Collection, docs []*types.Document) error {
+func PrepareWriteIndexKeys(ctx context.Context, tx pgx.Tx, dbName string, collection *Collection, docs []*types.Document) (Indexes, error) {
 	table := pgx.Identifier{dbName, collection.TableName}.Sanitize()
 	if _, err := tx.Exec(ctx, "LOCK TABLE "+table+" IN ROW EXCLUSIVE MODE"); err != nil {
-		return err
+		return nil, err
 	}
 	current := *collection
 	if err := readCollectionInTransaction(ctx, tx, dbName, &current); err != nil {
-		return err
+		return nil, err
 	}
+	var uniqueSparse Indexes
 	for _, index := range current.Indexes {
+		if index.Unique && index.Sparse {
+			uniqueSparse = append(uniqueSparse, index)
+		}
 		paths := indexbounds.ValidationPaths(index.BackendInfo())
 		if len(paths) == 0 {
 			continue
 		}
 		for _, doc := range docs {
 			if err := indexbounds.ValidateDocument(doc, paths); err != nil {
-				return err
+				return nil, err
 			}
 		}
 	}
-	return nil
+	if len(uniqueSparse) != 0 {
+		// Serialize key checks across all writers for this collection. The
+		// write transaction uses READ COMMITTED so checks see earlier commits.
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", table); err != nil {
+			return nil, err
+		}
+	}
+	return uniqueSparse, nil
 }
 
 func validateExistingIndexKeys(ctx context.Context, tx pgx.Tx, dbName string, c *Collection, indexes []IndexInfo) error {

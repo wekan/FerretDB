@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Support unique sparse B-tree indexes on native PostgreSQL, including compound
+  and multikey indexes. Reject duplicate BSON keys across documents during index
+  creation, inserts, and updates.
+
 - Narrow PostgreSQL B-tree scans for string and ObjectID bounds. Bytewise
   database collations use the encoded endpoints. Other collations preserve
   the JSONB string band for exact BSON filtering.

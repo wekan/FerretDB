@@ -58,9 +58,9 @@ newest push, and the platforms each test image publishes from its registry.
   hints to other backends and index types. SQLite supports ordinary sparse B-trees,
   including unique keys, explicit hints, and automatic selection for supported
   predicates that guarantee index membership, including eligible dotted paths.
-  Native PostgreSQL supports non-unique sparse B-trees and uses their membership
-  predicates for hinted reads and eligible filters. Add PostgreSQL sparse uniqueness,
-  PostgreSQL range seeks for remaining endpoint types, and sparse B-trees on
+  Native PostgreSQL supports ordinary sparse B-trees, including unique keys,
+  and uses membership predicates for hinted reads and eligible filters. Extend
+  PostgreSQL range seeks to remaining endpoint types and sparse B-trees to
   the remaining backends. PostgreSQL narrows bounded scans for numeric, Boolean,
   date, timestamp, string, and ObjectID endpoints before checking exact BSON keys.
   String and ObjectID intervals use exact storage endpoints under bytewise

@@ -784,7 +784,8 @@ func TestCompoundIndexValidationSerializesWithWrite(t *testing.T) {
 
 	array := must.NotFail(types.NewArray(int32(1)))
 	doc := must.NotFail(types.NewDocument("_id", int32(1), "a", array, "b", must.NotFail(types.NewArray(int32(2)))))
-	require.NoError(t, ValidateWriteIndexKeys(ctx, tx, dbName, c, []*types.Document{doc}))
+	_, err = PrepareWriteIndexKeys(ctx, tx, dbName, c, []*types.Document{doc})
+	require.NoError(t, err)
 	raw, err := sjson.Marshal(doc)
 	require.NoError(t, err)
 	_, err = tx.Exec(ctx, fmt.Sprintf("INSERT INTO %s (%s) VALUES ($1)", table, DefaultColumn), raw)

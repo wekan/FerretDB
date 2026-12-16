@@ -198,6 +198,9 @@ func dropDatabaseWithHistory(ctx context.Context, tx pgx.Tx, dbName string) erro
 	}
 	for i := range collections {
 		c := &collections[i]
+		if err := dropUniqueSparseKeys(ctx, tx, dbName, c.Indexes); err != nil {
+			return err
+		}
 		change := backends.CollectionChange{Operation: "drop", Name: c.Name, UUID: c.UUID}
 		retired, err := retireCollectionJournal(ctx, tx, dbName, c, change)
 		if err != nil {

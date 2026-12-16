@@ -34,7 +34,6 @@ import (
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/backends/postgresql/metadata/pool"
 	"github.com/FerretDB/FerretDB/internal/clientconn/conninfo"
-	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/sjson"
 	"github.com/FerretDB/FerretDB/internal/util/lazyerrors"
 	"github.com/FerretDB/FerretDB/internal/util/must"
@@ -917,6 +916,9 @@ func (r *Registry) dropCollectionInTransaction(ctx context.Context, tx pgx.Tx, d
 	if r.yugabyteDB {
 		return nil
 	}
+	if err := dropUniqueSparseKeys(ctx, tx, dbName, c.Indexes); err != nil {
+		return err
+	}
 	change := backends.CollectionChange{Operation: "drop", Name: c.Name, UUID: c.UUID}
 	if replacement != nil {
 		change = *replacement
@@ -1138,7 +1140,7 @@ func IndexFieldExpr(field string) string {
 func (r *Registry) indexCreateSQL(dbName, tableName string, index IndexInfo) string {
 	q := "CREATE "
 
-	if index.Unique {
+	if index.Unique && !index.Sparse {
 		q += "UNIQUE "
 	}
 
@@ -1176,12 +1178,6 @@ func (r *Registry) indexCreateSQL(dbName, tableName string, index IndexInfo) str
 //
 // It does not hold the lock.
 func (r *Registry) indexesCreate(ctx context.Context, p *pgxpool.Pool, dbName, collectionName string, indexes []IndexInfo) error {
-	for _, index := range indexes {
-		if index.Sparse && index.Unique {
-			return handlererrors.NewCommandErrorMsg(handlererrors.ErrNotImplemented,
-				"Unique sparse indexes require BSON key enforcement, which is unavailable on PostgreSQL")
-		}
-	}
 	_, err := r.collectionCreate(ctx, p, &CollectionCreateParams{DBName: dbName, Name: collectionName})
 	if err != nil {
 		return lazyerrors.Error(err)
@@ -1233,6 +1229,11 @@ func (r *Registry) indexesCreate(ctx context.Context, p *pgxpool.Pool, dbName, c
 			index.PgIndex = pgIndexName(c.TableName, index.Name, allPgIndexes)
 			if _, err := exec.Exec(ctx, r.indexCreateSQL(dbName, c.TableName, index)); err != nil {
 				return MapHashedIndexError(err)
+			}
+			if index.Sparse && index.Unique {
+				if err := createUniqueSparseKeys(ctx, exec.(pgx.Tx), dbName, c.TableName, index); err != nil {
+					return err
+				}
 			}
 			created = append(created, index)
 			if err := ensureMultikey(ctx, exec, dbName, c.TableName, []IndexInfo{index}); err != nil {
@@ -1319,6 +1320,9 @@ func (r *Registry) indexesDrop(ctx context.Context, p *pgxpool.Pool, dbName, col
 			}
 			q := "DROP INDEX " + pgx.Identifier{dbName, c.Indexes[i].PgIndex}.Sanitize()
 			if _, err := exec.Exec(ctx, q); err != nil {
+				return err
+			}
+			if err := dropUniqueSparseKeys(ctx, exec, dbName, []IndexInfo{c.Indexes[i]}); err != nil {
 				return err
 			}
 			dropped = append(dropped, c.Indexes[i])

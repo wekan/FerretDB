@@ -278,12 +278,50 @@ func compareDecimalNumber(a, b any) CompareResult {
 	if result := compareTypeOrder(a, b); result != Equal || detectDataType(a) != numbersDataType {
 		return result
 	}
+	if aNaN, bNaN := numberIsNaN(a), numberIsNaN(b); aNaN || bNaN {
+		switch {
+		case aNaN && bNaN:
+			return Equal
+		case aNaN:
+			return Less
+		default:
+			return Greater
+		}
+	}
 	x, xInf := finiteNumber(a)
 	y, yInf := finiteNumber(b)
 	if xInf != 0 || yInf != 0 {
 		return compareOrdered(xInf, yInf)
 	}
 	return CompareResult(x.Cmp(y))
+}
+
+func numberIsNaN(value any) bool {
+	switch value := value.(type) {
+	case float64:
+		return math.IsNaN(value)
+	case Decimal128:
+		return value.IsNaN()
+	default:
+		return false
+	}
+}
+
+// NumericEqualityKey returns a canonical representation shared by BSON
+// numbers that compare equal, including across BSON numeric types.
+func NumericEqualityKey(value any) string {
+	if numberIsNaN(value) {
+		return "NaN"
+	}
+	n, inf := finiteNumber(value)
+	switch inf {
+	case -1:
+		return "-Inf"
+	case 1:
+		return "+Inf"
+	default:
+		return n.RatString()
+	}
 }
 
 func finiteNumber(value any) (*big.Rat, int) {

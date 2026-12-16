@@ -27,7 +27,6 @@ import (
 
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/backends/postgresql/metadata"
-	"github.com/FerretDB/FerretDB/internal/backends/postgresql/metadata/pool"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/sjson"
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -278,9 +277,16 @@ func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllPa
 	}
 	validateIndexes := c.r.NativePostgreSQL()
 
-	err = pool.InTransaction(ctx, p, func(tx pgx.Tx) error {
+	txOptions := pgx.TxOptions{}
+	if validateIndexes {
+		txOptions.IsoLevel = pgx.ReadCommitted
+	}
+	err = pgx.BeginTxFunc(ctx, p, txOptions, func(tx pgx.Tx) error {
+		var sparse metadata.Indexes
 		if validateIndexes {
-			if err := metadata.ValidateWriteIndexKeys(ctx, tx, c.dbName, meta, params.Docs); err != nil {
+			var err error
+			sparse, err = metadata.PrepareWriteIndexKeys(ctx, tx, c.dbName, meta, params.Docs)
+			if err != nil {
 				return err
 			}
 		}
@@ -331,6 +337,11 @@ func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllPa
 			}
 		}
 
+		for _, doc := range params.Docs {
+			if err := metadata.WriteUniqueSparseKeys(ctx, tx, c.dbName, sparse, doc); err != nil {
+				return err
+			}
+		}
 		return nil
 	})
 	if err != nil {
@@ -370,9 +381,16 @@ func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllPa
 
 	yugabyte := c.r.YugabyteDB()
 	validateIndexes := c.r.NativePostgreSQL()
-	err = pool.InTransaction(ctx, p, func(tx pgx.Tx) error {
+	txOptions := pgx.TxOptions{}
+	if validateIndexes {
+		txOptions.IsoLevel = pgx.ReadCommitted
+	}
+	err = pgx.BeginTxFunc(ctx, p, txOptions, func(tx pgx.Tx) error {
+		var sparse metadata.Indexes
 		if validateIndexes {
-			if err := metadata.ValidateWriteIndexKeys(ctx, tx, c.dbName, meta, params.Docs); err != nil {
+			var err error
+			sparse, err = metadata.PrepareWriteIndexKeys(ctx, tx, c.dbName, meta, params.Docs)
+			if err != nil {
 				return err
 			}
 		}
@@ -398,6 +416,11 @@ func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllPa
 				return lazyerrors.Error(metadata.MapHashedIndexError(err))
 			}
 
+			if tag.RowsAffected() != 0 {
+				if err := metadata.WriteUniqueSparseKeys(ctx, tx, c.dbName, sparse, doc); err != nil {
+					return err
+				}
+			}
 			res.Updated += int32(tag.RowsAffected())
 		}
 

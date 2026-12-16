@@ -242,8 +242,8 @@ func TestFindSparseIndex(t *testing.T) {
 
 func TestFindSparseIndexUnique(t *testing.T) {
 	t.Parallel()
-	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
-		t.Skip("unique sparse B-tree indexes require SQLite or MongoDB")
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("unique sparse B-tree indexes require SQLite, PostgreSQL, or MongoDB")
 	}
 	ctx, coll := setup.Setup(t)
 	key := bson.D{{Key: "a.x", Value: 1}, {Key: "a.y", Value: -1}}
@@ -302,6 +302,26 @@ func TestFindSparseIndexUnique(t *testing.T) {
 	_, err = coll.Indexes().CreateOne(ctx, model)
 	require.NoError(t, err)
 	require.NoError(t, insert(2, rows(bson.M{"x": 7})))
+	start := make(chan struct{})
+	results := make(chan error, 2)
+	for _, id := range []int{20, 21} {
+		go func(id int) {
+			<-start
+			results <- insert(id, rows(bson.M{"x": "concurrent"}))
+		}(id)
+	}
+	close(start)
+	first, second := <-results, <-results
+	if first == nil {
+		first, second = second, first
+	}
+	require.True(t, mongo.IsDuplicateKeyError(first), "%v", first)
+	require.NoError(t, second)
+
+	require.NoError(t, coll.Drop(ctx))
+	_, err = coll.Indexes().CreateOne(ctx, model)
+	require.NoError(t, err)
+	require.NoError(t, insert(20, rows(bson.M{"x": "concurrent"})))
 }
 
 func TestFindSparseIndexDottedPositions(t *testing.T) {
