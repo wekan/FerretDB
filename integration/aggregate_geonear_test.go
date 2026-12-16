@@ -824,3 +824,56 @@ func TestAggregateGeoNearPartialIndexDecimalBounds(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateGeoNearPartialIndexNaNBounds(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	decimalNaN, err := primitive.ParseDecimal128("NaN")
+	require.NoError(t, err)
+	point := bson.D{{"type", "Point"}, {"coordinates", bson.A{0, 0}}}
+	_, err = collection.InsertMany(ctx, []any{
+		bson.D{{"location", point}, {"rating", decimalNaN}},
+		bson.D{{"location", point}, {"rating", math.NaN()}},
+		bson.D{{"location", point}, {"rating", 0}},
+	})
+	require.NoError(t, err)
+	_, err = collection.Indexes().CreateOne(ctx, mongo.IndexModel{
+		Keys: bson.D{{"location", "2dsphere"}}, Options: options.Index().SetName("partial_nan_geo").
+			SetPartialFilterExpression(bson.D{{"rating", bson.D{{"$gte", decimalNaN}}}}),
+	})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name, op string
+		bound    any
+		code     int32
+	}{
+		{"EquivalentDoubleNaN", "$gte", math.NaN(), 0},
+		{"EqualityDecimalNaN", "$eq", decimalNaN, 0},
+		{"EqualityDoubleNaN", "$eq", math.NaN(), 0},
+		{"NaNMembership", "$in", bson.A{math.NaN(), decimalNaN}, 0},
+		{"MixedMembership", "$in", bson.A{math.NaN(), 0}, 291},
+		{"OppositeInclusiveNaN", "$lte", math.NaN(), 0},
+		{"StrictNaN", "$gt", math.NaN(), 291},
+		{"FiniteLowerBound", "$gte", 0, 291},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := bson.D{{"near", point}, {"distanceField", "distance"}, {"key", "location"},
+				{"query", bson.D{{"rating", bson.D{{tc.op, tc.bound}}}}}}
+			cmd := bson.D{{"aggregate", collection.Name()}, {"pipeline", bson.A{bson.D{{"$geoNear", spec}}}}, {"cursor", bson.D{}}, {"hint", "partial_nan_geo"}}
+			request := bson.D{{"explain", cmd}, {"verbosity", "queryPlanner"}}
+			err := collection.Database().RunCommand(ctx, request).Err()
+			if tc.code == 0 {
+				require.NoError(t, err)
+				var result struct {
+					Cursor struct{ FirstBatch []bson.M }
+				}
+				require.NoError(t, collection.Database().RunCommand(ctx, cmd).Decode(&result))
+				require.Len(t, result.Cursor.FirstBatch, 2)
+				return
+			}
+			var cmdErr mongo.CommandError
+			require.ErrorAs(t, err, &cmdErr)
+			require.Equal(t, tc.code, cmdErr.Code)
+		})
+	}
+}

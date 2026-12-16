@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Recognize equivalent inclusive NaN predicates across double and Decimal128
+  when checking partial-index eligibility.
+
 - Recognize positive and negative infinity in partial-index range comparisons
   for double and Decimal128 values.
 

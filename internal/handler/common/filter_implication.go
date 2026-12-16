@@ -226,6 +226,11 @@ func fieldTermImplies(queryOp string, query any, op string, value any) bool {
 		}
 	}
 
+	if isFilterNaN(query) && isFilterNaN(value) {
+		// Inclusive comparisons to NaN match the same values as equality.
+		return isInclusiveNaNComparison(queryOp) && isInclusiveNaNComparison(op)
+	}
+
 	comparison, ok := compareFilterBounds(query, value)
 	if !ok {
 		return false
@@ -284,6 +289,21 @@ func filterTypeSet(value any) map[handlerparams.TypeCode]struct{} {
 		codes[code] = struct{}{}
 	}
 	return codes
+}
+
+func isFilterNaN(value any) bool {
+	switch value := value.(type) {
+	case float64:
+		return math.IsNaN(value)
+	case types.Decimal128:
+		return value.IsNaN()
+	default:
+		return false
+	}
+}
+
+func isInclusiveNaNComparison(op string) bool {
+	return op == "$eq" || op == "$gte" || op == "$lte"
 }
 
 func compareFilterBounds(a, b any) (types.CompareResult, bool) {

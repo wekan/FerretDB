@@ -98,7 +98,7 @@ newest push, and the platforms each test image publishes from its registry.
   `$geoNear` planner validation in specialized pipeline branches and additional
   index-selection cases involving non-simple query collation and remaining
   partial filter implications, including mixed collations and additional BSON
-  types and NaN-specific comparison cases.
+  types and remaining NaN-specific query cases outside partial-index eligibility.
   Verify planner output and add storage-level scan counters for dry-run
   writes across backends. Verify collation defaults against later MongoDB
   releases.
