@@ -614,22 +614,22 @@ func TestTimeSeriesBucketTimeRollover(t *testing.T) {
 
 	start := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
-		seconds                                                          int
-		sensor                                                           string
-		buckets, forward, reopened, archived, replaced, fetched, queried int64
+		seconds                                                                  int
+		sensor                                                                   string
+		buckets, forward, reopened, archived, replaced, fetched, queried, active int64
 	}{
-		{0, "A", 1, 0, 0, 0, 0, 0, 0},
-		{60, "B", 2, 0, 0, 0, 0, 0, 0},
-		{60, "A", 3, 1, 0, 0, 0, 0, 0},
-		{1, "A", 3, 1, 1, 0, 1, 0, 1},
-		{120, "A", 4, 2, 1, 0, 1, 0, 1},
-		{61, "A", 4, 2, 2, 0, 2, 0, 2},
-		{120, "C", 5, 2, 2, 0, 2, 0, 2},
-		{0, "C", 6, 2, 2, 1, 2, 0, 2},
-		{121, "C", 6, 2, 3, 1, 3, 1, 2},
-		{1, "C", 6, 2, 4, 1, 4, 1, 3},
-		{-60, "C", 7, 2, 4, 2, 4, 1, 3},
-		{2, "C", 7, 2, 5, 2, 5, 2, 3},
+		{0, "A", 1, 0, 0, 0, 0, 0, 0, 1},
+		{60, "B", 2, 0, 0, 0, 0, 0, 0, 2},
+		{60, "A", 3, 1, 0, 0, 0, 0, 0, 2},
+		{1, "A", 3, 1, 1, 0, 1, 0, 1, 2},
+		{120, "A", 4, 2, 1, 0, 1, 0, 1, 2},
+		{61, "A", 4, 2, 2, 0, 2, 0, 2, 2},
+		{120, "C", 5, 2, 2, 0, 2, 0, 2, 3},
+		{0, "C", 6, 2, 2, 1, 2, 0, 2, 4},
+		{121, "C", 6, 2, 3, 1, 3, 1, 2, 3},
+		{1, "C", 6, 2, 4, 1, 4, 1, 3, 3},
+		{-60, "C", 7, 2, 4, 2, 4, 1, 3, 4},
+		{2, "C", 7, 2, 5, 2, 5, 2, 3, 3},
 	} {
 		_, err := collection.InsertOne(ctx, bson.D{{"sensor", tc.sensor}, {"t", start.Add(time.Duration(tc.seconds) * time.Second)}})
 		require.NoError(t, err)
@@ -642,8 +642,19 @@ func TestTimeSeriesBucketTimeRollover(t *testing.T) {
 		require.Equal(t, tc.replaced, stats.Lookup("numBucketsClosedDueToReopening").AsInt64())
 		require.Equal(t, tc.fetched, stats.Lookup("numBucketsFetched").AsInt64())
 		require.Equal(t, tc.queried, stats.Lookup("numBucketsQueried").AsInt64())
+		require.Equal(t, tc.active, stats.Lookup("numActiveBuckets").AsInt64())
 		require.Equal(t, tc.buckets, stats.Lookup("bucketCount").AsInt64())
 	}
+
+	cursor, err := collection.Aggregate(ctx, mongo.Pipeline{
+		bson.D{{"$collStats", bson.D{{"storageStats", bson.D{}}}}},
+	})
+	require.NoError(t, err)
+	var stageStats []bson.Raw
+	require.NoError(t, cursor.All(ctx, &stageStats))
+	require.Len(t, stageStats, 1)
+	require.EqualValues(t, 3, stageStats[0].Lookup("storageStats", "timeseries", "numActiveBuckets").AsInt64())
+
 }
 
 func TestTimeSeriesBucketCountClosure(t *testing.T) {

@@ -285,13 +285,15 @@ func (r *Registry) TimeSeriesStats(ctx context.Context, dbName, name string) (*b
 		COALESCE((SELECT archived_time_backward FROM %[3]s WHERE id = 1), 0),
 		COALESCE((SELECT closed_reopening FROM %[3]s WHERE id = 1), 0),
 		COALESCE((SELECT fetched FROM %[3]s WHERE id = 1), 0),
-		COALESCE((SELECT queried FROM %[3]s WHERE id = 1), 0)
-		FROM %[2]s AS b`, bucketBytes, timeSeriesBucketCatalog(c.TableName), timeSeriesBucketCounters(c.TableName))
+		COALESCE((SELECT queried FROM %[3]s WHERE id = 1), 0),
+		count(*) FILTER (WHERE b.closure_reason IN (0, %[4]d))
+		FROM %[2]s AS b`, bucketBytes, timeSeriesBucketCatalog(c.TableName), timeSeriesBucketCounters(c.TableName),
+		timeSeriesArchivedByTimeBackward)
 	var stats backends.TimeSeriesBucketStats
 	if err := db.QueryRowContext(ctx, q).Scan(
 		&stats.Count, &stats.AverageSize, &stats.Inserts, &stats.Updates, &stats.MeasurementsCommitted, &stats.ClosedDueToCount,
 		&stats.ClosedDueToSchema, &stats.ClosedDueToSize, &stats.ClosedDueToTimeForward, &stats.Reopened,
-		&stats.ArchivedDueToTimeBackward, &stats.ClosedDueToReopening, &stats.Fetched, &stats.Queried,
+		&stats.ArchivedDueToTimeBackward, &stats.ClosedDueToReopening, &stats.Fetched, &stats.Queried, &stats.Active,
 	); err != nil {
 		return nil, err
 	}

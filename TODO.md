@@ -214,8 +214,8 @@ newest push, and the platforms each test image publishes from its registry.
   fields and array positions. SQLite also rolls over on incompatible BSON types
   and reports bucket storage, commits, count, size, schema, and forward-time
   closures, backward-time archival, and reopening of compatible buckets.
-  SQLite reports successful bucket fetches and queries on reopening. Add
-  the remaining cache-related execution counters.
+  SQLite reports active buckets and successful bucket fetches and queries
+  on reopening. Add the remaining cache-related execution counters.
   Verify remaining index and query behavior against MongoDB, and extend support
   beyond SQLite.
 - **Multi-document transactions:** bind logical sessions to backend

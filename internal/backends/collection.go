@@ -383,6 +383,7 @@ type CollectionStatsResult struct {
 
 // TimeSeriesBucketStats describes the bucket catalog for a time-series collection.
 type TimeSeriesBucketStats struct {
+	Active                    int64
 	Count                     int64
 	AverageSize               int64
 	Inserts                   int64

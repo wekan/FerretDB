@@ -76,7 +76,9 @@ the same fields under `storageStats.timeseries`. The average uses SQLite
 measurement bytes and counts shared metadata once per bucket. To count
 measurements, use `countDocuments({})` on the logical collection.
 
-After the first successful write, both statistics forms also report
+After the first successful write, both statistics forms report
+`numActiveBuckets`. It counts currently open buckets and buckets archived
+when a write needed an earlier window. Both forms also report
 `numBucketInserts`, `numBucketUpdates`, `numCommits`,
 `numMeasurementsCommitted`, `avgNumMeasurementsPerCommit`, and the closure
 counters `numBucketsClosedDueToCount`, `numBucketsClosedDueToSize`, and

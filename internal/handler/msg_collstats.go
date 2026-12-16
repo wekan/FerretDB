@@ -182,6 +182,7 @@ func timeSeriesStatsDocument(db, collection string, stats *backends.TimeSeriesBu
 	}
 	commits := stats.Inserts + stats.Updates
 	if commits > 0 {
+		doc.Set("numActiveBuckets", stats.Active)
 		doc.Set("numBucketInserts", stats.Inserts)
 		doc.Set("numBucketUpdates", stats.Updates)
 		doc.Set("numBucketsClosedDueToCount", stats.ClosedDueToCount)

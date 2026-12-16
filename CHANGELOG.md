@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Report active SQLite time-series buckets in collection statistics. Count
+  open buckets and buckets archived when an earlier window was needed.
+
 - Report successful time-series bucket fetches and queries in SQLite
   collection statistics. Preserve earlier counters when upgrading.
 
