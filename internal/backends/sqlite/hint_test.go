@@ -47,7 +47,7 @@ func TestResolveIndexHintConflictingAndUnsupportedIndexes(t *testing.T) {
 	name, _, bounds, err := resolveIndexHint(collection, hint, nil, nil, true)
 	require.NoError(t, err)
 	require.Equal(t, "rows_hashed_c", name)
-	require.Nil(t, bounds)
+	require.NotNil(t, bounds)
 	_, _, _, err = resolveIndexHint(collection, hint, must.NotFail(types.NewDocument("c", int32(7))), nil, false)
-	require.ErrorIs(t, err, backends.ErrIndexHintUnsupported)
+	require.NoError(t, err)
 }

@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Honor explicit find bounds on hinted hashed indexes in SQLite, MySQL, and
+  MariaDB. Interpret endpoints in index-key order, with raw hash values in
+  hashed fields and BSON values in ordinary compound prefixes.
+
 - Honor visible hashed-index names and key patterns in MySQL and MariaDB
   find hints. Seek eligible equality filters and scan the hinted index for
   other filters.

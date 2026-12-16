@@ -56,15 +56,9 @@ func resolveIndexHint(collection *metadata.Collection, hint any, min, max *types
 	}) {
 		return "", "", nil, fmt.Errorf("%w: %q", backends.ErrIndexHintUnsupported, match.Name)
 	}
-	if slices.ContainsFunc(match.Key, func(key metadata.IndexKeyPair) bool { return key.Hashed }) {
-		if min.Len() != 0 || max.Len() != 0 {
-			return "", "", nil, fmt.Errorf("%w: %q", backends.ErrIndexHintUnsupported, match.Name)
-		}
-		return collection.TableName + "_" + match.Name, "", nil, nil
-	}
 	var keys []backends.IndexKeyPair
 	for _, key := range match.Key {
-		keys = append(keys, backends.IndexKeyPair{Field: key.Field, Descending: key.Descending})
+		keys = append(keys, backends.IndexKeyPair{Field: key.Field, Descending: key.Descending, Hashed: key.Hashed})
 	}
 	bounds, err := indexbounds.New(keys, min, max, ordered)
 	if err != nil {

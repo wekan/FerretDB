@@ -166,15 +166,9 @@ func (c *collection) selectQuery(meta *metadata.Collection, params *backends.Que
 	if hint != nil {
 		q += " FORCE INDEX (" + metadata.QuoteIdent(hint.Index) + ")"
 		hintedHash = slices.ContainsFunc(hint.Key, func(key metadata.IndexKeyPair) bool { return key.Hashed })
-		if hintedHash {
-			if params.Min.Len() != 0 || params.Max.Len() != 0 {
-				return query, fallback, fmt.Errorf("%w: %q", backends.ErrIndexHintUnsupported, hint.Name)
-			}
-		} else {
-			bounds, err = indexbounds.New(hint.BackendInfo().Key, params.Min, params.Max, params.OrderByIndex)
-			if err != nil {
-				return query, fallback, err
-			}
+		bounds, err = indexbounds.New(hint.BackendInfo().Key, params.Min, params.Max, params.OrderByIndex)
+		if err != nil {
+			return query, fallback, err
 		}
 	} else if params.Min.Len() != 0 || params.Max.Len() != 0 {
 		return query, fallback, backends.ErrIndexBoundsHintRequired
@@ -248,6 +242,7 @@ func (c *collection) selectQuery(meta *metadata.Collection, params *backends.Que
 			query.filterPushdown = where != ""
 		}
 		query.hashedIndex = *hint
+		query.bounds = bounds
 		return query, fallback, nil
 	}
 

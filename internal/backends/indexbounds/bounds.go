@@ -37,6 +37,7 @@ type Bounds struct {
 	paths    [][]string
 	min, max []any
 	sparse   bool
+	hashed   bool
 }
 
 // New validates the interval for the selected index. An empty interval
@@ -49,6 +50,7 @@ func New(keys []backends.IndexKeyPair, min, max *types.Document, ordered bool) (
 	fields := make([]string, len(keys))
 	for i, k := range keys {
 		fields[i] = k.Field
+		b.hashed = b.hashed || k.Hashed
 		b.paths = append(b.paths, strings.Split(k.Field, "."))
 	}
 	for i, bound := range []*types.Document{min, max} {
@@ -92,7 +94,7 @@ func HasSparseKey(doc *types.Document, paths [][]string) (bool, error) {
 // leading key when the request supplied both endpoints. A physical seek
 // using this interval still needs the exact residual bound check.
 func (b *Bounds) LeadingRange() (field string, lower, upper any, ok bool) {
-	if b == nil || b.min == nil || b.max == nil {
+	if b == nil || b.min == nil || b.max == nil || b.keys[0].Hashed {
 		return "", nil, nil, false
 	}
 	lower, upper = b.min[0], b.max[0]
@@ -296,6 +298,35 @@ func (b *Bounds) Wrap(ctx context.Context, source types.DocumentsIterator, order
 	return &orderedBoundsIterator{source: bounded, ctx: ctx, memoryLimit: boundsSortMemoryLimit}
 }
 
+// documentKey selects a concrete key in the interval. Hashed indexes
+// reject array paths, so each document contributes exactly one tuple.
+func (b *Bounds) documentKey(doc *types.Document, firstInOrder bool) ([]any, error) {
+	if !b.hashed {
+		return b.matchingKey(indexPaths(doc, b.paths), firstInOrder, false)
+	}
+
+	values := make([]any, len(b.keys))
+	for i, key := range b.keys {
+		value, err := backends.HashedIndexPathValue(doc, b.paths[i])
+		if err != nil {
+			return nil, err
+		}
+		if key.Hashed {
+			value, err = bson.HashedIndexKey(value)
+			if err != nil {
+				return nil, err
+			}
+		} else if value == nil {
+			value = types.Null
+		}
+		values[i] = value
+	}
+	if b.min != nil && b.compare(values, b.min) < 0 || b.max != nil && b.compare(values, b.max) >= 0 {
+		return nil, nil
+	}
+	return values, nil
+}
+
 type boundedIndexIterator struct {
 	types.DocumentsIterator
 	bounds *Bounds
@@ -312,7 +343,7 @@ func (it *boundedIndexIterator) nextMatch(firstInOrder bool) (*types.Document, [
 		if err != nil {
 			return nil, nil, err
 		}
-		key, err := it.bounds.matchingKey(indexPaths(doc, it.bounds.paths), firstInOrder, false)
+		key, err := it.bounds.documentKey(doc, firstInOrder)
 		if err != nil {
 			return nil, nil, err
 		}

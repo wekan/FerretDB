@@ -497,3 +497,70 @@ func TestCommandsHashedIndexHint(t *testing.T) {
 		require.Contains(t, explain.String(), "SEARCH")
 	}
 }
+
+func TestCommandsHashedIndexBounds(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsMySQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires explicit hashed index bounds")
+	}
+	ctx, collection := setup.Setup(t)
+	key := bson.D{{"value", "hashed"}}
+	_, err := collection.InsertMany(ctx, []any{
+		bson.D{{"_id", 1}, {"value", 7.1}},
+		bson.D{{"_id", 2}, {"value", 7.9}},
+		bson.D{{"_id", 3}, {"value", primitive.Undefined{}}},
+		bson.D{{"_id", 4}, {"value", 8}},
+	})
+	require.NoError(t, err)
+	name, err := collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: key})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name     string
+		min, max bson.D
+		want     []int32
+	}{
+		{"Window", bson.D{{"value", int64(40158834000849533)}}, bson.D{{"value", int64(9174449368162552349)}}, []int32{3}},
+		{"LowerOnly", bson.D{{"value", int64(9174449368162552349)}}, nil, []int32{1, 2}},
+		{"UpperOnly", nil, bson.D{{"value", int64(0)}}, []int32{4}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := options.Find().SetHint(name).SetSort(bson.D{{"_id", 1}})
+			if tc.min != nil {
+				opts.SetMin(tc.min)
+			}
+			if tc.max != nil {
+				opts.SetMax(tc.max)
+			}
+			cursor, err := collection.Find(ctx, bson.D{}, opts)
+			require.NoError(t, err)
+			var rows []bson.M
+			require.NoError(t, cursor.All(ctx, &rows))
+			var ids []int32
+			for _, row := range rows {
+				ids = append(ids, row["_id"].(int32))
+			}
+			require.Equal(t, tc.want, ids)
+		})
+	}
+	t.Run("CompoundDescendingPrefix", func(t *testing.T) {
+		_, err := collection.UpdateOne(ctx, bson.D{{"_id", 1}}, bson.D{{"$set", bson.D{{"tenant", 2}}}})
+		require.NoError(t, err)
+		_, err = collection.UpdateMany(ctx, bson.D{{"_id", bson.D{{"$gt", 1}}}}, bson.D{{"$set", bson.D{{"tenant", 1}}}})
+		require.NoError(t, err)
+		compound := bson.D{{"tenant", -1}, {"value", "hashed"}}
+		_, err = collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: compound})
+		require.NoError(t, err)
+
+		opts := options.Find().SetHint(compound).
+			SetMin(bson.D{{"tenant", 2}, {"value", int64(9174449368162552349)}}).
+			SetMax(bson.D{{"tenant", 1}, {"value", int64(40158834000849533)}})
+		cursor, err := collection.Find(ctx, bson.D{}, opts)
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cursor.All(ctx, &rows))
+		require.Len(t, rows, 2)
+		require.Equal(t, int32(1), rows[0]["_id"])
+		require.Equal(t, int32(4), rows[1]["_id"])
+	})
+}
