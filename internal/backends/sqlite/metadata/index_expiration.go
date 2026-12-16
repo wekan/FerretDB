@@ -76,9 +76,6 @@ func (r *Registry) SetIndexExpiration(ctx context.Context, dbName, name string, 
 			target.Key[0].Hashed || target.Key[0].Text || target.Key[0].Sphere2D || target.Key[0].Plane2D {
 			return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "TTL requires a single-field non-_id B-tree index")
 		}
-		if len(target.PartialFilterExpression) != 0 {
-			return backends.ErrIndexExpirationUnsupported
-		}
 
 		old = target.ExpireAfterSeconds
 		target.ExpireAfterSeconds = &expiration.Seconds

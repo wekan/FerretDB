@@ -881,7 +881,7 @@ func (r *Registry) collectionDrop(ctx context.Context, p *pgxpool.Pool, dbName, 
 			if err := lockDatabaseJournalDDL(ctx, tx, dbName); err != nil {
 				return err
 			}
-			if err := readCollectionInTransaction(ctx, tx, dbName, c); err != nil {
+			if err := readCollectionMetadata(ctx, tx, dbName, c); err != nil {
 				return err
 			}
 		}
@@ -1001,7 +1001,7 @@ func (r *Registry) CollectionRename(ctx context.Context, dbName, oldCollectionNa
 			if err := lockDatabaseJournalDDL(ctx, tx, dbName); err != nil {
 				return err
 			}
-			if err := readCollectionInTransaction(ctx, tx, dbName, c); err != nil {
+			if err := readCollectionMetadata(ctx, tx, dbName, c); err != nil {
 				return err
 			}
 			source := pgx.Identifier{dbName, c.TableName}.Sanitize()
@@ -1010,7 +1010,7 @@ func (r *Registry) CollectionRename(ctx context.Context, dbName, oldCollectionNa
 			}
 			change := backends.CollectionChange{Operation: "rename", Name: oldCollectionName, UUID: c.UUID, Target: newCollectionName}
 			if target != nil {
-				if err := readCollectionInTransaction(ctx, tx, dbName, target); err != nil {
+				if err := readCollectionMetadata(ctx, tx, dbName, target); err != nil {
 					return err
 				}
 				change.DropTargetUUID = target.UUID
@@ -1354,27 +1354,45 @@ func (r *Registry) runIndexDDL(ctx context.Context, p *pgxpool.Pool, dbName stri
 		if err := lockDatabaseJournalDDL(ctx, tx, dbName); err != nil {
 			return err
 		}
-		if err := readCollectionInTransaction(ctx, tx, dbName, c); err != nil {
+		if err := readCollectionMetadata(ctx, tx, dbName, c); err != nil {
 			return err
 		}
 		return run(tx)
 	})
 }
 
-func readCollectionInTransaction(ctx context.Context, tx pgx.Tx, dbName string, c *Collection) error {
+func readCollectionMetadata(ctx context.Context, source interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}, dbName string, c *Collection) error {
 	arg, err := sjson.MarshalSingleValue(c.Name)
 	if err != nil {
 		return err
 	}
 	q := fmt.Sprintf("SELECT %s FROM %s WHERE %s = $1 AND %s->>'table' = $2",
 		DefaultColumn, pgx.Identifier{dbName, metadataTableName}.Sanitize(), IDColumn, DefaultColumn)
-	return tx.QueryRow(ctx, q, arg, c.TableName).Scan(c)
+	return source.QueryRow(ctx, q, arg, c.TableName).Scan(c)
 }
 
 func finishIndexChange(ctx context.Context, exec indexExecutor, dbName string, c *Collection, operation string, indexes []IndexInfo) error {
 	if len(indexes) == 0 {
 		return nil
 	}
+	if err := writeCollectionIndexMetadata(ctx, exec, dbName, c); err != nil {
+		return err
+	}
+
+	tx, ok := exec.(pgx.Tx)
+	if !ok {
+		return nil
+	}
+	public := make([]backends.IndexInfo, 0, len(indexes))
+	for _, index := range indexes {
+		public = append(public, index.BackendInfo())
+	}
+	return recordWatchedCollectionChanges(ctx, tx, dbName, c.changeJournalID(), backends.CollectionIndexChanges(operation, c.Name, c.UUID, public)...)
+}
+
+func writeCollectionIndexMetadata(ctx context.Context, exec indexExecutor, dbName string, c *Collection) error {
 	b, err := sjson.Marshal(c.marshal())
 	if err != nil {
 		return err
@@ -1388,16 +1406,7 @@ func finishIndexChange(ctx context.Context, exec indexExecutor, dbName string, c
 	if _, err := exec.Exec(ctx, q, string(b), arg); err != nil {
 		return err
 	}
-
-	tx, ok := exec.(pgx.Tx)
-	if !ok {
-		return nil
-	}
-	public := make([]backends.IndexInfo, 0, len(indexes))
-	for _, index := range indexes {
-		public = append(public, index.BackendInfo())
-	}
-	return recordWatchedCollectionChanges(ctx, tx, dbName, c.changeJournalID(), backends.CollectionIndexChanges(operation, c.Name, c.UUID, public)...)
+	return nil
 }
 
 // recordWatchedCollectionChanges saves events for both collection and database watches.

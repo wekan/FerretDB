@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Add native PostgreSQL `collMod` TTL edits by index name or key pattern.
+  Record a new usage baseline against PostgreSQL's native scan count. SQLite
+  and native PostgreSQL can change the TTL of ordinary partial indexes.
+
 - Persist ordinary TTL index options on native PostgreSQL. Recheck current
   documents and the committed TTL policy under locks before deleting expired
   documents.

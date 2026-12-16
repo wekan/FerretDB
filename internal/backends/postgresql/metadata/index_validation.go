@@ -35,7 +35,7 @@ func PrepareWriteIndexKeys(ctx context.Context, tx pgx.Tx, dbName string, collec
 		return nil, err
 	}
 	current := *collection
-	if err := readCollectionInTransaction(ctx, tx, dbName, &current); err != nil {
+	if err := readCollectionMetadata(ctx, tx, dbName, &current); err != nil {
 		return nil, err
 	}
 	var uniqueSparse Indexes

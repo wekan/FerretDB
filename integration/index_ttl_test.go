@@ -616,8 +616,8 @@ func TestGeoWithinStrictWinding(t *testing.T) {
 
 func TestCollModIndexExpiration(t *testing.T) {
 	t.Parallel()
-	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
-		t.Skip("requires SQLite or MongoDB")
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires SQLite, native PostgreSQL, or MongoDB")
 	}
 	s := setup.SetupWithOpts(t, &setup.SetupOpts{
 		BackendOptions: &setup.BackendOpts{TTLCleanupInterval: 100 * time.Millisecond},
@@ -627,8 +627,20 @@ func TestCollModIndexExpiration(t *testing.T) {
 	key := bson.D{{Key: "expires", Value: 1}}
 	_, err := coll.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: key})
 	require.NoError(t, err)
-	_, err = coll.InsertOne(ctx, bson.M{"expires": time.Now().Add(-time.Hour)})
+	expired := time.Now().Add(-time.Hour).Truncate(time.Millisecond)
+	_, err = coll.InsertOne(ctx, bson.M{"expires": expired})
 	require.NoError(t, err)
+	var live int64
+	if setup.IsPostgreSQL(t) {
+		// Make the date interval selective enough for PostgreSQL to use the B-tree.
+		docs := make([]any, 768)
+		for i := range docs {
+			docs[i] = bson.M{"expires": i, "padding": "retain enough rows to exercise native index scans"}
+		}
+		_, err := coll.InsertMany(ctx, docs)
+		require.NoError(t, err)
+		live = int64(len(docs))
+	}
 
 	index := "expires_1"
 	ops := func() int64 {
@@ -647,8 +659,18 @@ func TestCollModIndexExpiration(t *testing.T) {
 	}
 	read := func() {
 		t.Helper()
-		require.NoError(t, coll.FindOne(ctx, bson.M{}, options.FindOne().SetHint(index)).Err())
-		require.EqualValues(t, 1, ops())
+		if setup.IsPostgreSQL(t) {
+			cur, err := coll.Find(ctx, bson.M{}, options.Find().SetHint(index).
+				SetMin(bson.D{{"expires", expired}}).SetMax(bson.D{{"expires", expired.Add(time.Second)}}))
+			require.NoError(t, err)
+			var docs []bson.M
+			require.NoError(t, cur.All(ctx, &docs))
+			require.Len(t, docs, 1)
+			require.Eventually(t, func() bool { return ops() > 0 }, 5*time.Second, 100*time.Millisecond)
+		} else {
+			require.NoError(t, coll.FindOne(ctx, bson.M{}, options.FindOne().SetHint(index)).Err())
+			require.EqualValues(t, 1, ops())
+		}
 	}
 	modify := func(selector bson.E, seconds int32) (bson.M, error) {
 		cmd := bson.D{{Key: "collMod", Value: coll.Name()}, {Key: "index", Value: bson.D{
@@ -659,7 +681,7 @@ func TestCollModIndexExpiration(t *testing.T) {
 		return reply, err
 	}
 	var stream *mongo.ChangeStream
-	if setup.IsSQLite(t) {
+	if setup.IsSQLite(t) || setup.IsPostgreSQL(t) {
 		stream, err = coll.Watch(ctx, mongo.Pipeline{}, options.ChangeStream().SetShowExpandedEvents(true))
 		require.NoError(t, err)
 		defer stream.Close(ctx)
@@ -695,11 +717,12 @@ func TestCollModIndexExpiration(t *testing.T) {
 	require.Zero(t, ops())
 	read()
 
+	before := ops()
 	for _, name := range []string{"missing", "_id_"} {
 		_, err := modify(bson.E{Key: "name", Value: name}, 1)
 		require.Error(t, err)
 	}
-	require.EqualValues(t, 1, ops())
+	require.Equal(t, before, ops())
 
 	reply, err = modify(bson.E{Key: "keyPattern", Value: key}, 0)
 	require.NoError(t, err)
@@ -717,10 +740,10 @@ func TestCollModIndexExpiration(t *testing.T) {
 			require.EqualValues(t, 0, spec["expireAfterSeconds"])
 		}
 	}
-	if setup.IsSQLite(t) {
+	if setup.IsSQLite(t) || setup.IsPostgreSQL(t) {
 		require.Eventually(t, func() bool {
 			n, err := coll.EstimatedDocumentCount(ctx)
-			return err == nil && n == 0
+			return err == nil && n == live
 		}, 5*time.Second, 100*time.Millisecond)
 		require.Zero(t, ops())
 	}
@@ -778,9 +801,13 @@ func TestIndexTTLMultikey(t *testing.T) {
 	for _, field := range []string{"ttl", "items.when", "slots.0"} {
 		_, err := coll.Indexes().CreateOne(ctx, mongo.IndexModel{
 			Keys:    bson.D{{field, 1}},
-			Options: options.Index().SetExpireAfterSeconds(0).SetPartialFilterExpression(bson.M{"policy": "<short>"}),
+			Options: options.Index().SetExpireAfterSeconds(7200).SetPartialFilterExpression(bson.M{"policy": "<short>"}),
 		})
 		require.NoError(t, err)
+		require.NoError(t, coll.Database().RunCommand(ctx, bson.D{
+			{"collMod", coll.Name()},
+			{"index", bson.D{{"keyPattern", bson.D{{field, 1}}}, {"expireAfterSeconds", 0}}},
+		}).Err())
 	}
 
 	want := []string{"outsideFilter", "future", "nestedArray", "empty", "wrongPosition"}

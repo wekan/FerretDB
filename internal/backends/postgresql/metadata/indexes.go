@@ -17,6 +17,7 @@ package metadata
 import (
 	"errors"
 	"slices"
+	"time"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -31,6 +32,8 @@ type Indexes []IndexInfo
 // IndexInfo represents information about a single index.
 type IndexInfo struct {
 	ExpireAfterSeconds      *int32
+	StatsOffset             int64
+	StatsSince              time.Time
 	Name                    string
 	PgIndex                 string
 	Key                     []IndexKeyPair
@@ -60,6 +63,8 @@ func (indexes Indexes) deepCopy() Indexes {
 		res[i] = IndexInfo{
 			Name:                 index.Name,
 			PgIndex:              index.PgIndex,
+			StatsOffset:          index.StatsOffset,
+			StatsSince:           index.StatsSince,
 			Key:                  slices.Clone(index.Key),
 			Unique:               index.Unique,
 			Sparse:               index.Sparse,
@@ -117,6 +122,10 @@ func (indexes Indexes) marshal() *types.Array {
 		))
 		if index.ExpireAfterSeconds != nil {
 			entry.Set("expireAfterSeconds", *index.ExpireAfterSeconds)
+		}
+		if !index.StatsSince.IsZero() {
+			entry.Set("statsOffset", index.StatsOffset)
+			entry.Set("statsSince", index.StatsSince)
 		}
 		if geo.Len() != 0 {
 			entry.Set("geo", geo)
@@ -222,6 +231,12 @@ func (s *Indexes) unmarshal(a *types.Array) error {
 			PartialFilterExpression: partial,
 			Sphere2DIndexVersion:    version,
 			Plane2DOptions:          planar,
+		}
+		if value, _ := index.Get("statsSince"); value != nil {
+			res[i].StatsSince, _ = value.(time.Time)
+		}
+		if value, _ := index.Get("statsOffset"); value != nil {
+			res[i].StatsOffset, _ = value.(int64)
 		}
 		if value, _ := index.Get("expireAfterSeconds"); value != nil {
 			if seconds, ok := value.(int32); ok {

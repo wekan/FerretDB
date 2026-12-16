@@ -27,7 +27,7 @@ func (c *collection) IndexAccessStats(ctx context.Context) ([]backends.IndexAcce
 	if err != nil || pool == nil {
 		return nil, err
 	}
-	collection, err := c.r.CollectionGet(ctx, c.dbName, c.name)
+	collection, err := c.r.ReadIndexCatalog(ctx, c.dbName, c.name)
 	if err != nil || collection == nil {
 		return nil, err
 	}
@@ -67,7 +67,9 @@ func (c *collection) IndexAccessStats(ctx context.Context) ([]backends.IndexAcce
 	result := make([]backends.IndexAccessStats, 0, len(collection.Indexes))
 	for _, index := range collection.Indexes {
 		if scans, ok := scansByName[index.PgIndex]; ok {
-			result = append(result, backends.IndexAccessStats{Index: index.BackendInfo(), Ops: scans})
+			result = append(result, backends.IndexAccessStats{
+				Index: index.BackendInfo(), Ops: max(0, scans-index.StatsOffset), Since: index.StatsSince,
+			})
 		}
 	}
 	return result, nil

@@ -88,4 +88,24 @@ func TestPostgreSQLRechecksTTLDocuments(t *testing.T) {
 	require.NoError(t, err)
 	require.EqualValues(t, 1, res.Deleted)
 	require.Equal(t, []any{"expired"}, res.DeletedIDs)
+
+	reader, err := metadata.NewRegistry(uri, 100, testutil.Logger(t), sp)
+	require.NoError(t, err)
+	t.Cleanup(reader.Close)
+	remote := newCollection(reader, dbName, "events")
+	indexes, err := remote.ListIndexes(ctx, &backends.ListIndexesParams{})
+	require.NoError(t, err)
+	require.Len(t, indexes.Indexes, 2)
+	require.NotNil(t, indexes.Indexes[1].ExpireAfterSeconds)
+	require.EqualValues(t, 0, *indexes.Indexes[1].ExpireAfterSeconds)
+
+	old, err := backends.SetIndexExpiration(ctx, c, backends.IndexExpiration{Name: index.Name, Seconds: 3600})
+	require.NoError(t, err)
+	require.EqualValues(t, 0, *old)
+	indexes, err = remote.ListIndexes(ctx, &backends.ListIndexesParams{})
+	require.NoError(t, err)
+	require.Len(t, indexes.Indexes, 2)
+	require.NotNil(t, indexes.Indexes[1].ExpireAfterSeconds)
+	require.EqualValues(t, 3600, *indexes.Indexes[1].ExpireAfterSeconds)
+
 }

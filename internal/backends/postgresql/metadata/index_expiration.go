@@ -18,11 +18,15 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/backends/postgresql/metadata/pool"
+	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
+	"github.com/FerretDB/FerretDB/internal/util/must"
 )
 
 // MatchTTLIndex pins the database catalog against concurrent DDL and checks
@@ -33,7 +37,7 @@ func MatchTTLIndex(ctx context.Context, tx pgx.Tx, dbName string, collection *Co
 		return false, err
 	}
 	current := *collection
-	err := readCollectionInTransaction(ctx, tx, dbName, &current)
+	err := readCollectionMetadata(ctx, tx, dbName, &current)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
@@ -56,4 +60,99 @@ func MatchTTLIndex(ctx context.Context, tx pgx.Tx, dbName string, collection *Co
 		return types.CompareForAggregation(a, b) == types.Equal, nil
 	}
 	return false, nil
+}
+
+// ReadIndexCatalog reads the current index metadata for a known collection,
+// including TTL changes committed through another registry.
+func (r *Registry) ReadIndexCatalog(ctx context.Context, dbName, name string) (*Collection, error) {
+	p, err := r.getPool(ctx)
+	if err != nil {
+		return nil, err
+	}
+	r.rw.RLock()
+	current := r.collectionGet(dbName, name)
+	native := r.nativePostgreSQL
+	r.rw.RUnlock()
+	if current == nil || !native {
+		return current, nil
+	}
+	if err := readCollectionMetadata(ctx, p, dbName, current); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return current, nil
+}
+
+// SetIndexExpiration updates an existing index's TTL and restarts its reported scan count.
+func (r *Registry) SetIndexExpiration(ctx context.Context, dbName, name string, expiration backends.IndexExpiration) (*int32, error) {
+	p, err := r.getPool(ctx)
+	if err != nil {
+		return nil, err
+	}
+	r.rw.Lock()
+	defer r.rw.Unlock()
+	if !r.nativePostgreSQL {
+		return nil, backends.ErrIndexExpirationUnsupported
+	}
+	c := r.collectionGet(dbName, name)
+	if c == nil {
+		return nil, backends.NewError(backends.ErrorCodeCollectionDoesNotExist, nil)
+	}
+	var old *int32
+	err = pool.InTransaction(ctx, p, func(tx pgx.Tx) error {
+		if err := lockDatabaseJournalDDL(ctx, tx, dbName); err != nil {
+			return err
+		}
+		if err := readCollectionMetadata(ctx, tx, dbName, c); err != nil {
+			return err
+		}
+		if c.Capped() {
+			return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "index expiration modification requires an ordinary collection")
+		}
+
+		var target *IndexInfo
+		for i := range c.Indexes {
+			index := &c.Indexes[i]
+			if expiration.Name != "" && index.Name != expiration.Name ||
+				expiration.Name == "" && !slices.Equal(expiration.Key, index.BackendInfo().Key) {
+				continue
+			}
+			if target != nil {
+				return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "multiple indexes match the key pattern; specify an index name")
+			}
+			target = index
+		}
+		if target == nil {
+			return handlererrors.NewCommandErrorMsg(handlererrors.ErrIndexNotFound, "cannot find index to modify")
+		}
+		if len(target.Key) != 1 || target.Name == backends.DefaultIndexName ||
+			target.Key[0].Hashed || target.Key[0].Sphere2D || target.Key[0].Plane2D {
+			return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "TTL requires a single-field non-_id B-tree index")
+		}
+
+		const stats = "SELECT idx_scan FROM pg_catalog.pg_stat_all_indexes WHERE schemaname = $1 AND relname = $2 AND indexrelname = $3"
+		if err := tx.QueryRow(ctx, stats, dbName, c.TableName, target.PgIndex).Scan(&target.StatsOffset); err != nil {
+			return err
+		}
+		target.StatsSince = time.Now().UTC()
+		old = target.ExpireAfterSeconds
+		target.ExpireAfterSeconds = &expiration.Seconds
+		if err := writeCollectionIndexMetadata(ctx, tx, dbName, c); err != nil {
+			return err
+		}
+		index := must.NotFail(types.NewDocument("name", target.Name, "expireAfterSeconds", expiration.Seconds))
+		return recordWatchedCollectionChanges(ctx, tx, dbName, c.changeJournalID(), backends.CollectionChange{
+			Operation: "modify", Name: name, UUID: c.UUID, ModifiedIndex: index,
+		})
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, backends.NewError(backends.ErrorCodeCollectionDoesNotExist, nil)
+	}
+	if err != nil {
+		return nil, err
+	}
+	r.colls[dbName][name] = c
+	return old, nil
 }

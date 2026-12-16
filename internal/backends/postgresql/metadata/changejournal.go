@@ -203,7 +203,7 @@ func (r *Registry) SetChangeStreamImages(ctx context.Context, dbName, name strin
 		if err := lockDatabaseJournalDDL(ctx, tx, dbName); err != nil {
 			return err
 		}
-		if err := readCollectionInTransaction(ctx, tx, dbName, c); err != nil {
+		if err := readCollectionMetadata(ctx, tx, dbName, c); err != nil {
 			return err
 		}
 		table := pgx.Identifier{dbName, c.TableName}.Sanitize()
