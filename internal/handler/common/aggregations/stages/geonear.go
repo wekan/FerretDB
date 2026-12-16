@@ -194,6 +194,12 @@ func parseGeoPoint(value any, stored bool) (point geoPoint, geoJSON bool, err er
 		if kind != "Point" {
 			return point, false, geoNearError("GeoJSON location must be a Point")
 		}
+		if !stored {
+			strictWinding, valid := common.GeoJSONCRS(value)
+			if !valid || strictWinding {
+				return point, false, geoNearError("Unsupported coordinate reference system for GeoJSON Point")
+			}
+		}
 		raw, _ = value.Get("coordinates")
 		coordinates, _ = raw.(*types.Array)
 		geoJSON = true

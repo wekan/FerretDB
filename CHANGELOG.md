@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Validate GeoJSON coordinate reference systems on `$geoNear` origins.
+  Accept EPSG:4326 and CRS84 and reject malformed, unknown, and strict-winding
+  declarations with MongoDB error code 2.
+
 - Return the full matching `MultiPoint` geometry from `$geoNear.includeLocs`,
   while calculating distance to its nearest member.
 

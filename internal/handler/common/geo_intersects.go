@@ -50,7 +50,7 @@ func parseGeoIntersects(value any) (*geoIntersectionShape, error) {
 // any component is invalid.
 func (shape *geoIntersectionShape) addGeoJSON(doc *types.Document, query bool) bool {
 	kind, _ := doc.Get("type")
-	strict, valid := geoWithinCRS(doc)
+	strict, valid := GeoJSONCRS(doc)
 	if !valid || (strict && (!query || kind != "Polygon")) {
 		return false
 	}

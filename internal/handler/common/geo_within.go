@@ -162,7 +162,7 @@ func parseGeoWithinGeometry(value any) (geoWithinRegion, error) {
 		return geoWithinRegion{}, geoWithinGeometryError("coordinates must be a nonempty array")
 	}
 
-	strictWinding, validCRS := geoWithinCRS(doc)
+	strictWinding, validCRS := GeoJSONCRS(doc)
 	if !validCRS {
 		return geoWithinRegion{}, geoWithinGeometryError("invalid or unsupported GeoJSON coordinate reference system")
 	}
@@ -284,9 +284,9 @@ func geoWithinPolygonContainsLine(polygon *s2.Polygon, points s2.Polyline) bool 
 	return true
 }
 
-// geoWithinCRS reports whether winding determines the polygon interior and
+// GeoJSONCRS reports whether winding determines the polygon interior and
 // whether the geometry declares a supported coordinate reference system.
-func geoWithinCRS(doc *types.Document) (strictWinding, valid bool) {
+func GeoJSONCRS(doc *types.Document) (strictWinding, valid bool) {
 	value, err := doc.Get("crs")
 	if err != nil {
 		return false, true
@@ -454,7 +454,7 @@ func (region geoWithinRegion) containsGeometry(value any) bool {
 }
 
 func (region geoWithinRegion) containsGeoJSON(doc *types.Document, kind string) bool {
-	strictWinding, validCRS := geoWithinCRS(doc)
+	strictWinding, validCRS := GeoJSONCRS(doc)
 	if !validCRS || strictWinding {
 		return false
 	}

@@ -170,6 +170,10 @@ cursor. The output document remains subject to the BSON size limit.
 
 ## Geo near
 
+A GeoJSON `near` point may omit `crs` or name `EPSG:4326` or
+`urn:ogc:def:crs:OGC:1.3:CRS84`. Malformed declarations, unknown systems,
+and MongoDB's strict-winding polygon CRS return error code 2.
+
 Use `$geoNear` as the first stage to find nearby points. Create a geospatial
 index on the location field:
 

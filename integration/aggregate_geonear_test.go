@@ -1341,3 +1341,43 @@ func TestAggregateGeoNearIncludeLocsMultiPoint(t *testing.T) {
 		require.Equal(t, want[row["_id"].(string)], row["point"])
 	}
 }
+
+func TestAggregateGeoNearCRS(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.D{{"location", bson.A{1, 0}}})
+	require.NoError(t, err)
+	_, err = collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"location", "2dsphere"}}})
+	require.NoError(t, err)
+
+	named := func(name string) bson.M {
+		return bson.M{"type": "name", "properties": bson.M{"name": name}}
+	}
+	for name, test := range map[string]struct {
+		crs   any
+		valid bool
+	}{
+		"CRS84":         {named("urn:ogc:def:crs:OGC:1.3:CRS84"), true},
+		"EPSG4326":      {named("EPSG:4326"), true},
+		"unknown":       {named("EPSG:3857"), false},
+		"malformed":     {"EPSG:4326", false},
+		"strictWinding": {named("urn:x-mongodb:crs:strictwinding:EPSG:4326"), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			origin := bson.M{"type": "Point", "coordinates": bson.A{0, 0}, "crs": test.crs}
+			spec := bson.D{{"near", origin}, {"distanceField", "distance"}}
+			cursor, err := collection.Aggregate(ctx, bson.A{bson.D{{"$geoNear", spec}}})
+			if !test.valid {
+				var commandErr mongo.CommandError
+				require.ErrorAs(t, err, &commandErr)
+				require.EqualValues(t, 2, commandErr.Code)
+				return
+			}
+			require.NoError(t, err)
+			var rows []bson.M
+			require.NoError(t, cursor.All(ctx, &rows))
+			require.Len(t, rows, 1)
+			require.InDelta(t, 6_378_100*math.Pi/180, rows[0]["distance"], 1e-6)
+		})
+	}
+}
