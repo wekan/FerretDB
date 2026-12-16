@@ -187,6 +187,31 @@ func TestBSONMinMaxKey(t *testing.T) {
 	}, rows)
 }
 
+func TestBSONMinMaxKeyStringConversion(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertMany(ctx, []any{
+		bson.D{{"value", primitive.MinKey{}}},
+		bson.D{{"value", primitive.MaxKey{}}},
+	})
+	require.NoError(t, err)
+	fallback := bson.D{{"$convert", bson.D{{"input", "$value"}, {"to", "string"}, {"onError", "unsupported"}}}}
+	cursor, err := collection.Aggregate(ctx, mongo.Pipeline{
+		bson.D{{"$project", bson.D{{"_id", 0}, {"result", fallback}}}},
+	})
+	require.NoError(t, err)
+	var rows []bson.M
+	require.NoError(t, cursor.All(ctx, &rows))
+	require.Equal(t, []bson.M{{"result": "unsupported"}, {"result": "unsupported"}}, rows)
+
+	_, err = collection.Aggregate(ctx, mongo.Pipeline{
+		bson.D{{"$project", bson.D{{"result", bson.D{{"$toString", "$value"}}}}}},
+	})
+	var commandErr mongo.CommandError
+	require.ErrorAs(t, err, &commandErr)
+	require.EqualValues(t, 241, commandErr.Code)
+}
+
 // TestBSONUndefined verifies that deprecated undefined values survive storage
 // and remain distinct from BSON null.
 func TestBSONUndefined(t *testing.T) {

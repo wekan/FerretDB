@@ -8,6 +8,8 @@
   storage. Support BSON sort ordering, query and aggregation `$type`, and
   Extended JSON wrappers for both values. Verified on SQLite, Turso, and DuckDB.
   SQLite also honors MinKey and MaxKey in explicit B-tree query bounds.
+  Direct string conversion reports MongoDB error 241 for either value,
+  and `$convert` can supply an `onError` fallback.
 
 - Support `$near` and `$nearSphere` in `find`, with distance bounds,
   index eligibility checks, and execution-statistics explain. A single-clause
