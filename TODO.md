@@ -141,7 +141,8 @@ newest push, and the platforms each test image publishes from its registry.
   zero for new writes. The local journals use BSON delta sizes to choose
   between nested deltas, complete values, and replacement events.
   Verify remaining change-stream match rewrites beyond metadata comparisons,
-  membership and negation in `$expr` and positive scalar predicates after
+  membership and negation in `$expr` (including binary literals) and positive
+  scalar predicates after
   `$redact`. Time and update-description predicates use the metadata already
   present before image lookup, as do whole namespace, document keys and direct embedded key paths,
   resume token metadata, and collection UUID predicates. MongoDB 8.0 and FerretDB

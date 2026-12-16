@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Evaluate binary literals in change-stream metadata comparisons and
+  membership in `$expr` before reporting a missing required image.
+
 - Evaluate direct filters on fields inside embedded change-stream document
   keys before reporting a missing required image.
 

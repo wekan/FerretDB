@@ -2430,8 +2430,13 @@ func TestAggregateChangeStreamRequiredImagesWithFilter(t *testing.T) {
 		check(tc.name, tc.filter, tc.skip, tc.prefix, false)
 	}
 
-	check("expanded stream UUID mismatch", bson.D{{"collectionUUID", primitive.Binary{Subtype: 4, Data: make([]byte, 16)}}}, true, nil, true)
+	missingUUID := primitive.Binary{Subtype: 4, Data: make([]byte, 16)}
+	check("expanded stream UUID mismatch", bson.D{{"collectionUUID", missingUUID}}, true, nil, true)
 	check("expanded stream UUID present", bson.D{{"collectionUUID", bson.D{{"$exists", true}}}}, false, nil, true)
+	check("expanded stream UUID expression mismatch", bson.D{{"$expr", bson.D{{"$eq", bson.A{"$collectionUUID", missingUUID}}}}}, true, nil, true)
+	check("expanded stream UUID expression match", bson.D{{"$expr", bson.D{{"$ne", bson.A{"$collectionUUID", missingUUID}}}}}, false, nil, true)
+	check("expanded stream UUID expression membership", bson.D{{"$expr", bson.D{{"$in", bson.A{"$collectionUUID", bson.A{missingUUID}}}}}}, true, nil, true)
+
 	id = bson.D{{"tenant", bson.D{{"name", "alpha"}}}}
 	_, err = items.InsertOne(ctx, bson.M{"_id": id, "v": 0})
 	require.NoError(t, err)
