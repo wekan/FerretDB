@@ -967,3 +967,47 @@ func TestAggregateGeoNearPartialIndexNonNumericBounds(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateGeoNearSphericalOptions(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.D{{"location", bson.A{0, 0}}})
+	require.NoError(t, err)
+	_, err = collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"location", "2dsphere"}}})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name, option string
+		value        any
+		code         int32
+	}{
+		{"NonzeroSpherical", "spherical", 1, 0},
+		{"ZeroSpherical", "spherical", 0, 291},
+		{"NullSpherical", "spherical", nil, 291},
+		{"StringSpherical", "spherical", "", 0},
+		{"NumericIncludeLocs", "includeLocs", 1, 16607},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := bson.D{{"near", bson.A{0, 0}}, {"distanceField", "distance"}, {"key", "location"}, {"spherical", true}}
+			if tc.option == "spherical" {
+				spec[3].Value = tc.value
+			} else {
+				spec = append(spec, bson.E{Key: tc.option, Value: tc.value})
+			}
+			cmd := bson.D{{"aggregate", collection.Name()}, {"pipeline", bson.A{bson.D{{"$geoNear", spec}}}}, {"cursor", bson.D{}}}
+			for _, mode := range []string{"aggregate", "queryPlanner", "executionStats", "allPlansExecution"} {
+				request := cmd
+				if mode != "aggregate" {
+					request = bson.D{{"explain", cmd}, {"verbosity", mode}}
+				}
+				err := collection.Database().RunCommand(ctx, request).Err()
+				if tc.code == 0 {
+					require.NoError(t, err, "%s", mode)
+					continue
+				}
+				var cmdErr mongo.CommandError
+				require.ErrorAs(t, err, &cmdErr, "%s", mode)
+				require.Equal(t, tc.code, cmdErr.Code, "%s", mode)
+			}
+		})
+	}
+}

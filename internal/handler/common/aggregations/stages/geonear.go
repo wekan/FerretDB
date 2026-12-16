@@ -25,6 +25,7 @@ import (
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
 	"github.com/FerretDB/FerretDB/internal/handler/commonpath"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -93,19 +94,17 @@ func newGeoNear(stage *types.Document) (aggregations.Stage, error) {
 	for _, field := range []struct {
 		name string
 		path *types.Path
+		code handlererrors.ErrorCode
 	}{
-		{"distanceField", &g.distance}, {"includeLocs", &g.includeLocs},
+		{"distanceField", &g.distance, 16606}, {"includeLocs", &g.includeLocs, 16607},
 	} {
 		if !spec.Has(field.name) {
 			continue
 		}
 		name, err := common.GetRequiredParam[string](spec, field.name)
 		if err != nil {
-			if field.name == "distanceField" {
-				return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrorCode(16606),
-					"$geoNear distanceField must be a string", "$geoNear (stage)")
-			}
-			return nil, err
+			return nil, handlererrors.NewCommandErrorMsgWithArgument(field.code,
+				"$geoNear "+field.name+" must be a string", "$geoNear (stage)")
 		}
 		path, err := geoNearPath(name)
 		if err != nil {
@@ -122,10 +121,8 @@ func newGeoNear(stage *types.Document) (aggregations.Stage, error) {
 			return nil, err
 		}
 	}
-	g.spherical, err = common.GetOptionalParam(spec, "spherical", false)
-	if err != nil {
-		return nil, err
-	}
+	spherical, _ := spec.Get("spherical")
+	g.spherical = operators.IsTruthy(spherical)
 	if spec.Has("query") {
 		g.filter, err = common.GetRequiredParam[*types.Document](spec, "query")
 		if err != nil {

@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Match MongoDB BSON truthiness for `$geoNear.spherical` and the error code
+  for non-string `includeLocs` values.
+
 - Recognize tighter Boolean and binary bounds when checking partial-index eligibility.
 - Verify `$geoNear.query` NaN comparisons for scalar and array fields.
 
