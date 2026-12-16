@@ -234,7 +234,12 @@ func (h *Handler) explainCommand(connCtx context.Context, command string, params
 		}
 	}
 
-	if params.Sort, err = common.ValidateSortDocument(params.Sort); err != nil {
+	if cmd.Command() == "find" {
+		params.Sort, _, err = common.ValidateFindSort(params.Sort, params.Filter)
+	} else {
+		params.Sort, err = common.ValidateSortDocument(params.Sort)
+	}
+	if err != nil {
 		var pathErr *types.PathError
 		if errors.As(err, &pathErr) && pathErr.Code() == types.ErrPathElementEmpty {
 			return nil, handlererrors.NewCommandErrorMsgWithArgument(

@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Support descending `$meta: "textScore"` sort keys in `find`, including
+  compound sorts, limits, and projections that omit the score.
+
 - Require point predicates on every field before the text key in compound
   text indexes. Accept literal equality, `$eq`, and single-value `$in`
   predicates, including clauses inside `$and`.

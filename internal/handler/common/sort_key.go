@@ -26,7 +26,8 @@ import (
 
 // DocumentSort generates correlated BSON sort keys and compares them.
 type DocumentSort struct {
-	fields []sortField
+	fields    []sortField
+	textScore func(*types.Document) (float64, error)
 }
 
 type sortField struct {
@@ -49,9 +50,19 @@ func (s *DocumentSort) Key(doc *types.Document) ([]any, error) {
 		if field.metadata != "" {
 			var value float64
 			var available bool
-			if field.metadata == "score" {
+			switch field.metadata {
+			case metaTextScore:
+				if s.textScore != nil {
+					var err error
+					value, err = s.textScore(doc)
+					if err != nil {
+						return nil, err
+					}
+					available = true
+				}
+			case "score":
 				value, available = doc.Score()
-			} else {
+			default:
 				value, available = doc.VectorSearchScore()
 			}
 			if !available {

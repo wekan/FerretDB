@@ -64,7 +64,7 @@ func SortLimitIterator(ctx context.Context, iter types.DocumentsIterator, closer
 		return SortIterator(ctx, iter, closer, sortDoc)
 	}
 
-	spec, err := NewDocumentSort(sortDoc)
+	spec, err := newContextDocumentSort(ctx, sortDoc)
 	if err != nil {
 		return nil, lazyerrors.Error(err)
 	}

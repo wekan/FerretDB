@@ -178,6 +178,11 @@ with an exclusion.
 | `searchHighlights`  | ❌     | Atlas Search                                                     |
 | `vectorSearchScore` | ❌     | Atlas Vector Search                                              |
 
+In a `find` with a `$text` filter, a sort field with
+`{ $meta: "textScore" }` orders results from highest to lowest score. Add
+ordinary sort fields to break ties. The metadata sort field can be omitted
+from the projection.
+
 A compound text index requires an equality predicate on every key that
 precedes the text key. Literal equality, `$eq`, and a single non-regex
 value in `$in` qualify, including predicates inside `$and`. Missing or

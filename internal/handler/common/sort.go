@@ -35,7 +35,7 @@ func SortDocuments(ctx context.Context, docs []*types.Document, sortDoc *types.D
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	spec, err := NewDocumentSort(sortDoc)
+	spec, err := newContextDocumentSort(ctx, sortDoc)
 	if err != nil {
 		return err
 	}
@@ -63,6 +63,10 @@ func SortDocuments(ctx context.Context, docs []*types.Document, sortDoc *types.D
 
 // NewDocumentSort validates and compiles a sort specification for repeated key generation.
 func NewDocumentSort(sortDoc *types.Document) (*DocumentSort, error) {
+	return newDocumentSort(sortDoc, false)
+}
+
+func newDocumentSort(sortDoc *types.Document, allowTextScore bool) (*DocumentSort, error) {
 	if sortDoc.Len() == 0 {
 		return &DocumentSort{}, nil
 	}
@@ -77,6 +81,9 @@ func NewDocumentSort(sortDoc *types.Document) (*DocumentSort, error) {
 			keyword, err := parseSortMetadata(metadata)
 			if err != nil {
 				return nil, err
+			}
+			if keyword == metaTextScore && !allowTextScore {
+				return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrNotImplemented, "Unsupported $meta sort: "+keyword)
 			}
 			result.fields[i] = sortField{order: types.Descending, metadata: keyword}
 			continue
@@ -118,9 +125,9 @@ func parseSortMetadata(spec *types.Document) (string, error) {
 	}
 	keyword, _ := must.NotFail(spec.Get("$meta")).(string)
 	switch keyword {
-	case "score", "vectorSearchScore":
+	case "score", "vectorSearchScore", metaTextScore:
 		return keyword, nil
-	case "textScore", "randVal", "geoNearDistance", "searchScore":
+	case "randVal", "geoNearDistance", "searchScore":
 		return "", handlererrors.NewCommandErrorMsg(handlererrors.ErrNotImplemented, "Unsupported $meta sort: "+keyword)
 	default:
 		return "", handlererrors.NewCommandErrorMsg(31138, "Illegal $meta sort: "+types.FormatAnyValue(spec))
@@ -146,9 +153,56 @@ func ValidateAggregationSourceSort(sortDoc *types.Document) (*types.Document, er
 	return ValidateSortDocument(sortDoc)
 }
 
+type findTextSortKey struct{}
+
+// WithFindTextSort makes the text query available when generating find sort keys.
+func WithFindTextSort(ctx context.Context, filter *types.Document) context.Context {
+	if text := textFilterDoc(filter); text != nil {
+		return context.WithValue(ctx, findTextSortKey{}, text)
+	}
+	return ctx
+}
+
+func newContextDocumentSort(ctx context.Context, sortDoc *types.Document) (*DocumentSort, error) {
+	text, _ := ctx.Value(findTextSortKey{}).(*types.Document)
+	spec, err := newDocumentSort(sortDoc, text != nil)
+	if err != nil {
+		return nil, err
+	}
+	if text != nil {
+		spec.textScore = func(doc *types.Document) (float64, error) {
+			return textSearchScore(ctx, doc, text)
+		}
+	}
+	return spec, nil
+}
+
+// ValidateFindSort accepts text score metadata when a text query supplies it.
+func ValidateFindSort(sortDoc, filter *types.Document) (*types.Document, bool, error) {
+	var hasTextScore bool
+	for _, key := range sortDoc.Keys() {
+		value := must.NotFail(sortDoc.Get(key))
+		if doc, ok := value.(*types.Document); ok {
+			meta, _ := doc.Get("$meta")
+			if meta == metaTextScore {
+				hasTextScore = true
+			}
+		}
+	}
+	sorted, err := validateSortDocument(sortDoc, hasTextScore)
+	if err == nil && hasTextScore && textFilterDoc(filter) == nil {
+		err = unavailableSortMetadata(metaTextScore)
+	}
+	return sorted, hasTextScore, err
+}
+
 // ValidateSortDocument validates sort documents, and return
 // proper error if it's invalid.
 func ValidateSortDocument(sortDoc *types.Document) (*types.Document, error) {
+	return validateSortDocument(sortDoc, false)
+}
+
+func validateSortDocument(sortDoc *types.Document, textScore bool) (*types.Document, error) {
 	if sortDoc.Len() == 0 {
 		return nil, nil
 	}
@@ -185,6 +239,17 @@ func ValidateSortDocument(sortDoc *types.Document) (*types.Document, error) {
 		}
 
 		sortField := must.NotFail(sortDoc.Get(sortKey))
+
+		if metadata, ok := sortField.(*types.Document); ok && textScore {
+			keyword, err := parseSortMetadata(metadata)
+			if err != nil {
+				return nil, err
+			}
+			if keyword == metaTextScore {
+				res.Set(sortKey, metadata)
+				continue
+			}
+		}
 
 		sortValue, err := getSortValue(sortKey, sortField)
 		if err != nil {

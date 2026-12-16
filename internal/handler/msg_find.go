@@ -526,7 +526,8 @@ func (h *Handler) makeFindQueryParams(ctx context.Context, params *common.FindPa
 		}
 	}
 
-	if params.Sort, err = common.ValidateSortDocument(params.Sort); err != nil {
+	var textScoreSort bool
+	if params.Sort, textScoreSort, err = common.ValidateFindSort(params.Sort, params.Filter); err != nil {
 		var pathErr *types.PathError
 		if errors.As(err, &pathErr) && pathErr.Code() == types.ErrPathElementEmpty {
 			return nil, handlererrors.NewCommandErrorMsgWithArgument(
@@ -553,7 +554,7 @@ func (h *Handler) makeFindQueryParams(ctx context.Context, params *common.FindPa
 	}
 
 	// The backend may apply the client's sort itself (backends.QueryResult.Ordered).
-	if !h.DisablePushdown && !params.PointLookupSort && params.Sort.Len() > 0 && qp.Sort.Len() == 0 && params.Sort.Keys()[0] != "$natural" {
+	if !textScoreSort && !h.DisablePushdown && !params.PointLookupSort && params.Sort.Len() > 0 && qp.Sort.Len() == 0 && params.Sort.Keys()[0] != "$natural" {
 		qp.OrderBy = params.Sort
 	}
 
@@ -627,6 +628,7 @@ func (h *Handler) makeFindIterWithStage(ctx context.Context, iter types.Document
 	}
 
 	sortDoc := params.Sort
+	ctx = common.WithFindTextSort(ctx, params.Filter)
 	if params.PointLookupSort && sortDoc.Len() != 0 {
 		replayed, oneOrNone, err := peekPointLookup(iter, closer)
 		if err != nil {

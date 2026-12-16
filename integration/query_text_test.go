@@ -954,3 +954,56 @@ func TestQueryTextCompoundPrefix(t *testing.T) {
 		})
 	}
 }
+
+func TestQueryTextScoreSort(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires text index metadata")
+	}
+	ctx, collection := setup.Setup(t)
+	_, err := collection.Indexes().CreateOne(ctx, mongo.IndexModel{
+		Keys: bson.D{{"body", "text"}}, Options: options.Index().SetDefaultLanguage("none"),
+	})
+	require.NoError(t, err)
+	_, err = collection.InsertMany(ctx, []any{
+		bson.D{{"_id", "a"}, {"body", "coffee tea"}, {"rank", 99}},
+		bson.D{{"_id", "b"}, {"body", "coffee coffee"}, {"rank", -1}},
+		bson.D{{"_id", "c"}, {"body", "coffee coffee"}, {"rank", 0}},
+	})
+	require.NoError(t, err)
+	filter := bson.D{{"$text", bson.D{{"$search", "coffee"}}}}
+	sort := bson.D{{"rank", bson.D{{"$meta", "textScore"}}}, {"_id", -1}}
+	for _, test := range []struct {
+		limit int64
+		want  []string
+	}{{0, []string{"c", "b", "a"}}, {2, []string{"c", "b"}}} {
+		cursor, err := collection.Find(ctx, filter, options.Find().SetSort(sort).SetLimit(test.limit).
+			SetProjection(bson.D{{"_id", 1}}).SetBatchSize(1))
+		require.NoError(t, err)
+		var docs []struct {
+			ID string `bson:"_id"`
+		}
+		require.NoError(t, cursor.All(ctx, &docs))
+		ids := make([]string, len(docs))
+		for i, doc := range docs {
+			ids[i] = doc.ID
+		}
+		require.Equal(t, test.want, ids)
+	}
+	var explained struct {
+		ExecutionStats struct {
+			Returned int32 `bson:"nReturned"`
+		} `bson:"executionStats"`
+	}
+	err = collection.Database().RunCommand(ctx, bson.D{
+		{"explain", bson.D{{"find", collection.Name()}, {"filter", filter}, {"sort", sort}, {"limit", 2}}},
+		{"verbosity", "executionStats"},
+	}).Decode(&explained)
+	require.NoError(t, err)
+	require.EqualValues(t, 2, explained.ExecutionStats.Returned)
+
+	_, err = collection.Find(ctx, bson.D{{"_id", "a"}}, options.Find().SetSort(sort))
+	var commandErr mongo.CommandError
+	require.ErrorAs(t, err, &commandErr)
+	require.EqualValues(t, 40218, commandErr.Code)
+}
