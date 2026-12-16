@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Return unsorted bounded SQLite finds in BSON index-key order. A multikey
+  document takes the position of its first index key within the bounds.
+
 - Support inclusive `find.min` and exclusive `find.max` with a visible
   SQLite B-tree index hint, including compound bounds and `explain`.
   As in MongoDB 8.0, an explicit hint is required even with an `_id` equality filter.

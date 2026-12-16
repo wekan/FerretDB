@@ -15,13 +15,17 @@
 package sqlite
 
 import (
+	"context"
+	"errors"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/backends/sqlite/metadata"
 	"github.com/FerretDB/FerretDB/internal/types"
+	"github.com/FerretDB/FerretDB/internal/util/iterator"
 	"github.com/FerretDB/FerretDB/internal/util/must"
 )
 
@@ -70,8 +74,16 @@ func (b *indexBounds) compare(key, bound []any) types.CompareResult {
 	for i, v := range key {
 		// An empty terminal array generates an undefined index key, which
 		// sorts before all BSON values currently supported by the wire codec.
-		c := types.Less
-		if _, empty := v.(emptyArrayIndexKey); !empty {
+		_, leftEmpty := v.(emptyArrayIndexKey)
+		_, rightEmpty := bound[i].(emptyArrayIndexKey)
+		var c types.CompareResult
+		switch {
+		case leftEmpty && rightEmpty:
+		case leftEmpty:
+			c = types.Less
+		case rightEmpty:
+			c = types.Greater
+		default:
 			c = types.CompareForAggregation(v, bound[i])
 		}
 		if c == types.Equal {
@@ -91,20 +103,20 @@ type indexPathValue struct {
 	expanded  bool
 }
 
-// contains tests correlated compound keys. Paths traversing the same array
+// matchingKey finds an in-range compound key. Paths traversing the same array
 // consume the same element before continuing with their individual suffixes.
-func (b *indexBounds) contains(paths []indexPathValue) (bool, error) {
+func (b *indexBounds) matchingKey(paths []indexPathValue, firstInOrder bool) ([]any, error) {
 	var array *types.Array
 	members := make([]int, 0, len(paths))
 	for i, p := range paths {
 		for {
 			if a, ok := p.value.(*types.Array); ok && !p.expanded {
 				if array != nil && array != a {
-					return false, backends.ErrIndexHintUnsupported
+					return nil, backends.ErrIndexHintUnsupported
 				}
 				if len(p.remaining) != 0 {
 					if _, err := strconv.Atoi(p.remaining[0]); err == nil {
-						return false, backends.ErrIndexHintUnsupported
+						return nil, backends.ErrIndexHintUnsupported
 					}
 				}
 				array = a
@@ -133,9 +145,13 @@ func (b *indexBounds) contains(paths []indexPathValue) (bool, error) {
 		for i, p := range paths {
 			key[i] = p.value
 		}
-		return (b.min == nil || b.compare(key, b.min) >= 0) && (b.max == nil || b.compare(key, b.max) < 0), nil
+		if (b.min == nil || b.compare(key, b.min) >= 0) && (b.max == nil || b.compare(key, b.max) < 0) {
+			return key, nil
+		}
+		return nil, nil
 	}
 
+	var first []any
 	next := slices.Clone(paths)
 	for j := 0; j < max(array.Len(), 1); j++ {
 		copy(next, paths)
@@ -151,12 +167,20 @@ func (b *indexBounds) contains(paths []indexPathValue) (bool, error) {
 			}
 			p.expanded = true
 		}
-		match, err := b.contains(next)
-		if match || err != nil {
-			return match, err
+		key, err := b.matchingKey(next, firstInOrder)
+		if err != nil {
+			return nil, err
+		}
+		if key != nil {
+			if !firstInOrder {
+				return key, nil
+			}
+			if first == nil || b.compare(key, first) < 0 {
+				first = key
+			}
 		}
 	}
-	return false, nil
+	return first, nil
 }
 
 type boundedIndexIterator struct {
@@ -165,21 +189,94 @@ type boundedIndexIterator struct {
 }
 
 func (it *boundedIndexIterator) Next() (struct{}, *types.Document, error) {
+	doc, _, err := it.nextMatch(false)
+	return struct{}{}, doc, err
+}
+
+func (it *boundedIndexIterator) nextMatch(firstInOrder bool) (*types.Document, []any, error) {
 	for {
-		key, doc, err := it.DocumentsIterator.Next()
+		_, doc, err := it.DocumentsIterator.Next()
 		if err != nil {
-			return key, nil, err
+			return nil, nil, err
 		}
 		paths := make([]indexPathValue, len(it.bounds.paths))
 		for i, path := range it.bounds.paths {
 			paths[i] = indexPathValue{value: doc, remaining: path}
 		}
-		match, err := it.bounds.contains(paths)
+		key, err := it.bounds.matchingKey(paths, firstInOrder)
 		if err != nil {
-			return key, nil, err
+			return nil, nil, err
 		}
-		if match {
-			return key, doc, nil
+		if key != nil {
+			return doc, key, nil
 		}
 	}
+}
+
+type boundedIndexRow struct {
+	doc *types.Document
+	key []any
+}
+
+// orderedBoundsIterator orders documents by their first key inside the scan
+// interval. The SQLite expression index orders serialized values and cannot
+// supply the BSON order of those keys.
+type orderedBoundsIterator struct {
+	mu     sync.Mutex
+	source *boundedIndexIterator
+	ctx    context.Context
+	rows   []boundedIndexRow
+}
+
+func (it *orderedBoundsIterator) Next() (struct{}, *types.Document, error) {
+	it.mu.Lock()
+	defer it.mu.Unlock()
+
+	if it.source != nil {
+		err := it.load()
+		it.source.Close()
+		it.source = nil
+		if err != nil {
+			it.rows = nil
+			return struct{}{}, nil, err
+		}
+	}
+	if len(it.rows) == 0 {
+		return struct{}{}, nil, iterator.ErrIteratorDone
+	}
+	if err := context.Cause(it.ctx); err != nil {
+		it.rows = nil
+		return struct{}{}, nil, err
+	}
+	doc := it.rows[0].doc
+	it.rows[0] = boundedIndexRow{}
+	it.rows = it.rows[1:]
+	return struct{}{}, doc, nil
+}
+
+func (it *orderedBoundsIterator) load() error {
+	for {
+		doc, key, err := it.source.nextMatch(true)
+		if errors.Is(err, iterator.ErrIteratorDone) {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		it.rows = append(it.rows, boundedIndexRow{doc: doc, key: key})
+	}
+	slices.SortStableFunc(it.rows, func(a, b boundedIndexRow) int {
+		return int(it.source.bounds.compare(a.key, b.key))
+	})
+	return context.Cause(it.ctx)
+}
+
+func (it *orderedBoundsIterator) Close() {
+	it.mu.Lock()
+	defer it.mu.Unlock()
+	if it.source != nil {
+		it.source.Close()
+		it.source = nil
+	}
+	it.rows = nil
 }

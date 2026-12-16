@@ -255,7 +255,11 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 	}
 
 	if bounds != nil {
-		result = &boundedIndexIterator{DocumentsIterator: result, bounds: bounds}
+		bounded := &boundedIndexIterator{DocumentsIterator: result, bounds: bounds}
+		result = bounded
+		if params.OrderByIndexBounds {
+			result = &orderedBoundsIterator{source: bounded, ctx: ctx}
+		}
 	}
 	res := &backends.QueryResult{Iter: result, CollectionScanned: params.MeasureCollectionScan}
 	if meta.TimeSeries() {

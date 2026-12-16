@@ -125,3 +125,49 @@ func TestFindIndexBoundsCorrelatedArray(t *testing.T) {
 	require.Len(t, rows, 2)
 	require.ElementsMatch(t, []int{2, 3}, []int{rows[0].ID, rows[1].ID})
 }
+
+func TestFindIndexBoundsOrder(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+		t.Skip("explicit B-tree bounds require SQLite or MongoDB")
+	}
+	ctx, coll := setup.Setup(t)
+	_, err := coll.InsertMany(ctx, []any{
+		bson.M{"_id": 40, "a": bson.A{1, 21, 12}},
+		bson.M{"_id": 30, "a": 11},
+		bson.M{"_id": 20, "a": 3},
+		bson.M{"_id": 10, "a": bson.A{10, 3.5, 15}},
+		bson.M{"_id": 50, "a": "2"},
+	})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name        string
+		direction   int
+		min, max    any
+		skip, limit int64
+		ids         []int
+	}{
+		{"ascending", 1, 2, "3", 0, 0, []int{20, 10, 30, 40, 50}},
+		{"ascending with skip and limit", 1, 5, "3", 1, 2, []int{30, 40}},
+		{"descending", -1, "3", 2, 0, 0, []int{50, 40, 10, 30, 20}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hint := bson.D{{Key: "a", Value: tc.direction}}
+			_, err := coll.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: hint})
+			require.NoError(t, err)
+			cursor, err := coll.Find(ctx, bson.D{}, options.Find().
+				SetHint(hint).SetMin(bson.M{"a": tc.min}).SetMax(bson.M{"a": tc.max}).
+				SetProjection(bson.M{"_id": 1}).SetBatchSize(1).SetSkip(tc.skip).SetLimit(tc.limit))
+			require.NoError(t, err)
+			var rows []struct {
+				ID int `bson:"_id"`
+			}
+			require.NoError(t, cursor.All(ctx, &rows))
+			var ids []int
+			for _, row := range rows {
+				ids = append(ids, row.ID)
+			}
+			require.Equal(t, tc.ids, ids)
+		})
+	}
+}

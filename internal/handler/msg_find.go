@@ -524,6 +524,8 @@ func (h *Handler) makeFindQueryParams(ctx context.Context, params *common.FindPa
 		qp.Sort = must.NotFail(types.NewDocument("$natural", int64(1)))
 	}
 
+	qp.OrderByIndexBounds = bounded && params.Sort.Len() == 0 && !params.Tailable
+
 	// The backend may apply the client's sort itself (backends.QueryResult.Ordered).
 	if !h.DisablePushdown && !params.PointLookupSort && params.Sort.Len() > 0 && qp.Sort.Len() == 0 && params.Sort.Keys()[0] != "$natural" {
 		qp.OrderBy = params.Sort
