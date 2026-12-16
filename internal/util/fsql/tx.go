@@ -53,12 +53,18 @@ func wrapTx(tx *sql.Tx, db *DB) *Tx {
 	return res
 }
 
-type transactionContextKey struct{ db *DB }
+type transactionContextKey struct{}
+
+// HasTransaction reports whether ctx carries a caller-owned transaction.
+func HasTransaction(ctx context.Context) bool {
+	_, ok := ctx.Value(transactionContextKey{}).(*Tx)
+	return ok
+}
 
 // Context routes operations on the owning DB through this transaction. The
 // caller owns commit or rollback and must not use the context afterwards.
 func (tx *Tx) Context(ctx context.Context) context.Context {
-	return context.WithValue(ctx, transactionContextKey{db: tx.db}, tx)
+	return context.WithValue(ctx, transactionContextKey{}, tx)
 }
 
 // Commit calls [*sql.Tx.Commit].

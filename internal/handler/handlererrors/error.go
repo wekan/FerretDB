@@ -33,6 +33,10 @@ const ErrCannotIndexParallelArrays = ErrorCode(171) // CannotIndexParallelArrays
 const ErrHashedIndexArray = ErrorCode(16766)
 
 const (
+	ErrNoSuchTransaction                  = ErrorCode(251)   // NoSuchTransaction
+	ErrOperationNotSupportedInTransaction = ErrorCode(263)   // OperationNotSupportedInTransaction
+	ErrTransactionTooOld                  = ErrorCode(50911) // TransactionTooOld
+
 	errUnset = ErrorCode(0) // Unset
 
 	// For ProtocolError only.

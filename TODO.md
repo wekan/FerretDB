@@ -255,16 +255,11 @@ newest push, and the platforms each test image publishes from its registry.
   insert batch. Add the remaining cache-related counters.
   Verify remaining index and query behavior against MongoDB, and extend support
   beyond SQLite.
-- **Multi-document transactions:** bind logical sessions to backend
-  transactions. The SQLite backend can open a caller-owned transaction for
-  existing ordinary collections in one database. Collection reads and writes
-  share the transaction, and journal entries become visible on commit.
-  The session registry owns storage transactions across requests and rolls them
-  back at session end or transaction expiry. Wire the command dispatcher to the
-  registry, enforce collection restrictions, and support transactional collection
-  creation.
-  Verify wire-level commit, abort, isolation, retries and failure recovery,
-  and extend transaction support to other backends.
+- **Multi-document transaction parity:** extend SQLite transactions beyond
+  existing ordinary collections in one database. Add transactional collection
+  creation, cross-database transactions, multi-batch cursors and aggregation.
+  Match MongoDB retry labels and transaction error handling. Extend backend
+  support and verify failure recovery and transaction options against MongoDB.
 - **Search fusion stages:** extend `$rankFusion` and `$scoreFusion` for
   full-text search branches. Source documents, branch results, and fused results
   spill to disk. Add disk-backed sorting and merging for ranking keys and

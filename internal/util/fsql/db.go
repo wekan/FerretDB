@@ -96,7 +96,7 @@ func (db *DB) QueryContext(ctx context.Context, query string, args ...any) (*Row
 		return nil, err
 	}
 
-	if tx, ok := ctx.Value(transactionContextKey{db: db}).(*Tx); ok {
+	if tx, ok := ctx.Value(transactionContextKey{}).(*Tx); ok && tx.db == db {
 		return tx.QueryContext(ctx, query, args...)
 	}
 
@@ -117,7 +117,7 @@ func (db *DB) QueryContext(ctx context.Context, query string, args ...any) (*Row
 
 // QueryRowContext calls [*sql.DB.QueryRowContext].
 func (db *DB) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
-	if tx, ok := ctx.Value(transactionContextKey{db: db}).(*Tx); ok {
+	if tx, ok := ctx.Value(transactionContextKey{}).(*Tx); ok && tx.db == db {
 		return tx.QueryRowContext(ctx, query, args...)
 	}
 
@@ -142,7 +142,7 @@ func (db *DB) ExecContext(ctx context.Context, query string, args ...any) (sql.R
 		return nil, err
 	}
 
-	if tx, ok := ctx.Value(transactionContextKey{db: db}).(*Tx); ok {
+	if tx, ok := ctx.Value(transactionContextKey{}).(*Tx); ok && tx.db == db {
 		return tx.ExecContext(ctx, query, args...)
 	}
 
@@ -180,7 +180,10 @@ func (db *DB) BeginTransaction(ctx context.Context) (*Tx, error) {
 // If f returns an error or context is canceled, the transaction is rolled back.
 // An explicitly bound transaction is owned by its caller, including on error.
 func (db *DB) InTransaction(ctx context.Context, f func(*Tx) error) (err error) {
-	if tx, ok := ctx.Value(transactionContextKey{db: db}).(*Tx); ok {
+	if tx, ok := ctx.Value(transactionContextKey{}).(*Tx); ok {
+		if tx.db != db {
+			return lazyerrors.New("transaction database changed")
+		}
 		return f(tx)
 	}
 

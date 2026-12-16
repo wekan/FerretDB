@@ -26,12 +26,8 @@ import (
 	"github.com/FerretDB/FerretDB/integration/setup"
 )
 
-// TestSessionsTransactions verifies that FerretDB accepts logical sessions and the
-// transaction command family as compatibility commands. FerretDB v1 with the SQLite
-// backend has no real multi-document transactions: every write auto-commits, so the
-// transaction commands are no-ops that must nonetheless succeed so that MongoDB
-// drivers (and Meteor) do not error. It also verifies that ordinary write commands
-// accept the retryable-write / session fields (`lsid`, `txnNumber`).
+// TestSessionsTransactions checks wire session commands, missing transactions,
+// and acceptance of retryable-write session fields.
 func TestSessionsTransactions(t *testing.T) {
 	t.Parallel()
 
@@ -69,31 +65,27 @@ func TestSessionsTransactions(t *testing.T) {
 	t.Run("CommitTransaction", func(t *testing.T) {
 		t.Parallel()
 
-		var res bson.D
-		err := db.RunCommand(ctx, bson.D{
+		err := db.Client().Database("admin").RunCommand(ctx, bson.D{
 			{"commitTransaction", 1},
 			{"txnNumber", int64(1)},
 			{"autocommit", false},
-		}).Decode(&res)
-		require.NoError(t, err)
-
-		m := res.Map()
-		assert.Equal(t, float64(1), m["ok"])
+		}).Err()
+		var commandErr mongo.CommandError
+		require.ErrorAs(t, err, &commandErr)
+		require.EqualValues(t, 251, commandErr.Code)
 	})
 
 	t.Run("AbortTransaction", func(t *testing.T) {
 		t.Parallel()
 
-		var res bson.D
-		err := db.RunCommand(ctx, bson.D{
+		err := db.Client().Database("admin").RunCommand(ctx, bson.D{
 			{"abortTransaction", 1},
 			{"txnNumber", int64(1)},
 			{"autocommit", false},
-		}).Decode(&res)
-		require.NoError(t, err)
-
-		m := res.Map()
-		assert.Equal(t, float64(1), m["ok"])
+		}).Err()
+		var commandErr mongo.CommandError
+		require.ErrorAs(t, err, &commandErr)
+		require.EqualValues(t, 251, commandErr.Code)
 	})
 
 	t.Run("EndSessions", func(t *testing.T) {
@@ -178,4 +170,64 @@ func TestSessionsTransactions(t *testing.T) {
 		require.ErrorAs(t, err, &cmdErr)
 		assert.Equal(t, int32(59), cmdErr.Code, "unknown command should return CommandNotFound (59)")
 	})
+}
+
+func TestSQLiteMultiDocumentTransaction(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) {
+		t.Skip("requires the SQLite storage transaction backend")
+	}
+
+	ctx, first := setup.Setup(t)
+	db := first.Database()
+	second := db.Collection(first.Name() + "_second")
+	t.Cleanup(func() { _ = second.Drop(ctx) })
+	require.NoError(t, db.CreateCollection(ctx, first.Name()))
+	require.NoError(t, db.CreateCollection(ctx, second.Name()))
+
+	session, err := db.Client().StartSession()
+	require.NoError(t, err)
+	defer session.EndSession(ctx)
+	txCtx := mongo.NewSessionContext(ctx, session)
+	doc := bson.D{{"_id", "transaction"}}
+
+	require.NoError(t, session.StartTransaction())
+	_, err = first.InsertOne(txCtx, doc)
+	require.NoError(t, err)
+	_, err = second.InsertOne(txCtx, doc)
+	require.NoError(t, err)
+	require.NoError(t, first.FindOne(txCtx, doc).Err())
+	require.ErrorIs(t, first.FindOne(ctx, doc).Err(), mongo.ErrNoDocuments)
+	require.NoError(t, session.CommitTransaction(ctx))
+	require.NoError(t, session.CommitTransaction(ctx))
+	require.NoError(t, first.FindOne(ctx, doc).Err())
+	require.NoError(t, second.FindOne(ctx, doc).Err())
+
+	require.NoError(t, session.StartTransaction())
+	_, err = first.DeleteOne(txCtx, doc)
+	require.NoError(t, err)
+	require.ErrorIs(t, first.FindOne(txCtx, doc).Err(), mongo.ErrNoDocuments)
+	require.NoError(t, session.AbortTransaction(ctx))
+	require.NoError(t, first.FindOne(ctx, doc).Err())
+
+	failed := bson.D{{"_id", "doomed"}}
+	require.NoError(t, session.StartTransaction())
+	_, err = second.InsertOne(txCtx, failed)
+	require.NoError(t, err)
+	_, err = first.InsertOne(txCtx, doc)
+	require.True(t, mongo.IsDuplicateKeyError(err), "%v", err)
+	require.ErrorIs(t, second.FindOne(ctx, failed).Err(), mongo.ErrNoDocuments)
+	var commandErr mongo.CommandError
+	require.ErrorAs(t, session.CommitTransaction(ctx), &commandErr)
+	require.EqualValues(t, 251, commandErr.Code)
+
+	missing := db.Collection(first.Name() + "_missing")
+	require.NoError(t, session.StartTransaction())
+	_, err = missing.InsertOne(txCtx, doc)
+	require.ErrorAs(t, err, &commandErr)
+	require.EqualValues(t, 263, commandErr.Code)
+	names, err := db.ListCollectionNames(ctx, bson.D{{"name", missing.Name()}})
+	require.NoError(t, err)
+	require.Empty(t, names)
+
 }

@@ -4,11 +4,11 @@
 
 ## Upcoming FerretDB release
 
-- Add caller-owned SQLite storage transactions for existing collections in
-  a single database. Writes and native journal entries commit or roll back
-  together. The session registry tracks the transaction lifetime and can
-  roll back storage when a session ends. MongoDB commands still need to be
-  connected to the registry.
+- Support MongoDB session transactions for ordinary SQLite collections in one
+  database with the legacy oplog disabled. Supported reads see pending writes
+  in their own session. Commit publishes writes and native change-stream
+  journal entries together. Abort, transaction errors, and session
+  termination roll back pending writes. A successful commit can be retried.
 
 - Return a command parse error for duplicated top-level BSON fields while
   keeping the client connection open.

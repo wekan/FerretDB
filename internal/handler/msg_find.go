@@ -207,6 +207,11 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 		slog.Bool("single_batch", params.SingleBatch),
 	)
 
+	if inTransaction(connCtx) && (params.Tailable || params.AwaitData || (!params.SingleBatch && !exhausted)) {
+		h.cursors.CloseAndRemove(c)
+		return nil, unsupportedTransaction("Find cursors cannot span commands in this transaction")
+	}
+
 	if params.SingleBatch || exhausted {
 		// Close the consumed iterator either way (Close is idempotent and, for a tailable
 		// cursor, does NOT remove it from the registry — getMore installs a fresh iterator

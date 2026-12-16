@@ -60,6 +60,10 @@ func (h *Handler) serializeMutationCommands() {
 		}
 		inner := cmd.Handler
 		cmd.Handler = func(ctx context.Context, msg *wire.OpMsg) (*wire.OpMsg, error) {
+			// An active storage transaction already owns the mutation gate.
+			if inTransaction(ctx) {
+				return inner(ctx, msg)
+			}
 			release, err := h.lockMutation(ctx)
 			if err != nil {
 				return nil, err

@@ -40,9 +40,7 @@ func sessionOKResponse() (*wire.OpMsg, error) {
 
 // MsgEndSessions implements `endSessions` command.
 //
-// Logical sessions are tracked in the handler's session registry (adapted from
-// FerretDB v2). Ending a session marks it as ended so that it is pruned later;
-// transactions themselves remain no-ops in v1. It always returns `{ok: 1}`.
+// Ending a session cancels its transaction and marks the session for pruning.
 //
 // The passed context is canceled when the client connection is closed.
 func (h *Handler) MsgEndSessions(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg, error) {

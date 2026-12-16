@@ -18,23 +18,9 @@ import (
 	"context"
 
 	"github.com/FerretDB/wire"
-
-	"github.com/FerretDB/FerretDB/internal/types"
-	"github.com/FerretDB/FerretDB/internal/util/must"
 )
 
-// MsgCommitTransaction implements `commitTransaction` command.
-//
-// FerretDB v1 with the SQLite backend has no real multi-document transactions;
-// every write auto-commits on its own. This command is therefore a compatibility
-// no-op that always succeeds so MongoDB drivers do not error. It provides no
-// atomicity or isolation across the operations of a logical transaction.
-//
-// The passed context is canceled when the client connection is closed.
-func (h *Handler) MsgCommitTransaction(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg, error) {
-	return documentOpMsg(
-		must.NotFail(types.NewDocument(
-			"ok", float64(1),
-		)),
-	)
+// MsgCommitTransaction implements `commitTransaction`.
+func (h *Handler) MsgCommitTransaction(ctx context.Context, msg *wire.OpMsg) (*wire.OpMsg, error) {
+	return h.dispatchTransaction(ctx, msg, "commitTransaction", nil)
 }

@@ -357,6 +357,12 @@ func (h *Handler) initCommands() {
 	h.serializeMutationCommands()
 
 	for name, cmd := range h.commands {
+		if name != "commitTransaction" && name != "abortTransaction" {
+			inner := cmd.Handler
+			cmd.Handler = func(ctx context.Context, msg *wire.OpMsg) (*wire.OpMsg, error) {
+				return h.dispatchTransaction(ctx, msg, name, inner)
+			}
+		}
 		if h.EnableNewAuth && !cmd.anonymous {
 			cmdHandler := h.commands[name].Handler
 
