@@ -144,7 +144,7 @@ newest push, and the platforms each test image publishes from its registry.
   membership and negation in `$expr` and positive scalar predicates after
   `$redact`. Time and update-description predicates use the metadata already
   present before image lookup, as do whole namespace, whole document key,
-  and resume token presence predicates. MongoDB 8.0 and FerretDB
+  resume token metadata, and collection UUID predicates. MongoDB 8.0 and FerretDB
   both retain the required-image error in the tested cases after root
   replacement and when a filter depends on a computed field.
   Extend atomic recording to the other backends and

@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Consider resume token data and collection UUID filters before reporting a
+  missing required change-stream image.
+
 - Evaluate whole change-stream namespace and document key predicates and
   resume token presence before reporting a missing required image.
 
