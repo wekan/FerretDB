@@ -25,17 +25,17 @@ import (
 	"github.com/FerretDB/FerretDB/internal/util/must"
 )
 
-// readIndex resolves ordinary B-tree hints on native PostgreSQL and supplies
+// readIndex resolves B-tree and hashed hints on native PostgreSQL and supplies
 // the exact BSON bounds and any sparse membership condition for the read.
-func (c *collection) readIndex(indexes metadata.Indexes, hint any, min, max *types.Document, ordered bool, filter *types.Document) (string, *indexbounds.Bounds, error) {
+func (c *collection) readIndex(indexes metadata.Indexes, hint any, min, max *types.Document, ordered bool, filter *types.Document) (string, *indexbounds.Bounds, *metadata.IndexInfo, error) {
 	if !c.r.NativePostgreSQL() {
-		return "", nil, nil
+		return "", nil, nil, nil
 	}
 	if hint == nil {
 		if min.Len() != 0 || max.Len() != 0 {
-			return "", nil, backends.ErrIndexBoundsHintRequired
+			return "", nil, nil, backends.ErrIndexBoundsHintRequired
 		}
-		return automaticSparsePredicate(c.dbName, indexes, filter), nil, nil
+		return automaticSparsePredicate(c.dbName, indexes, filter), nil, nil, nil
 	}
 
 	var match *metadata.IndexInfo
@@ -45,28 +45,28 @@ func (c *collection) readIndex(indexes metadata.Indexes, hint any, min, max *typ
 			continue
 		}
 		if match != nil {
-			return "", nil, backends.ErrIndexHintAmbiguous
+			return "", nil, nil, backends.ErrIndexHintAmbiguous
 		}
 		match = index
 	}
 	if match == nil {
-		return "", nil, backends.ErrIndexHintNotFound
+		return "", nil, nil, backends.ErrIndexHintNotFound
 	}
 	if match.Collation != nil || match.PartialFilterExpression != nil ||
 		slices.ContainsFunc(match.Key, func(key metadata.IndexKeyPair) bool {
-			return key.Hashed || key.Plane2D || key.Sphere2D
+			return key.Plane2D || key.Sphere2D
 		}) {
-		return "", nil, fmt.Errorf("%w: %q", backends.ErrIndexHintUnsupported, match.Name)
+		return "", nil, nil, fmt.Errorf("%w: %q", backends.ErrIndexHintUnsupported, match.Name)
 	}
 	bounds, err := indexbounds.New(match.BackendInfo().Key, min, max, ordered)
 	if err != nil {
-		return "", nil, err
+		return "", nil, nil, err
 	}
 	if match.Sparse {
 		bounds.SetSparse()
-		return metadata.SparsePredicate(c.dbName, *match), bounds, nil
+		return metadata.SparsePredicate(c.dbName, *match), bounds, match, nil
 	}
-	return "", bounds, nil
+	return "", bounds, match, nil
 }
 
 func automaticSparsePredicate(schema string, indexes metadata.Indexes, filter *types.Document) string {
@@ -103,12 +103,14 @@ func btreeHintMatches(hint any, index *metadata.IndexInfo) bool {
 		}
 		for i, field := range hint.Keys() {
 			key := index.Key[i]
-			if key.Field != field || key.Hashed || key.Plane2D || key.Sphere2D {
+			if key.Field != field || key.Plane2D || key.Sphere2D {
 				return false
 			}
-			dir := int32(1)
-			if key.Descending {
-				dir = -1
+			var dir any = int32(1)
+			if key.Hashed {
+				dir = "hashed"
+			} else if key.Descending {
+				dir = int32(-1)
 			}
 			if types.CompareForAggregation(must.NotFail(hint.Get(field)), dir) != types.Equal {
 				return false

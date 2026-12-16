@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Honor native PostgreSQL hashed-index find hints and explicit raw hash
+  bounds. Use the chosen index expression for eligible SQL equality and
+  signed integer range predicates.
+
 - Seek signed integer ranges on leading hash keys in SQLite, MySQL, and
   MariaDB for hinted find bounds. Continue checking the full BSON interval.
 

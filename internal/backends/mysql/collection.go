@@ -228,7 +228,7 @@ func (c *collection) selectQuery(meta *metadata.Collection, params *backends.Que
 
 	if hintedHash {
 		hashColumn := metadata.QuoteIdent(hint.HashedColumn())
-		if seek, seekArgs := bounds.HashedSeek(hashColumn); seek != "" {
+		if seek, seekArgs := bounds.HashedSeek(hashColumn, func() string { return "?" }); seek != "" {
 			if hashes != "" {
 				hashes += " AND "
 			}

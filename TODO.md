@@ -155,9 +155,9 @@ newest push, and the platforms each test image publishes from its registry.
   hash functions on first use after upgrading. The Decimal128 and undefined
   cases are verified on SQLite, native PostgreSQL, MySQL 8.4.13, MariaDB 12.3.4,
   DuckDB, and Turso. Verify the remaining hosted SQL dialects.
-  SQLite, MySQL, and MariaDB honor hashed-index find hints. Add hashed hints
-  and explicit bounds to the other backends. SQLite, MySQL, and MariaDB seek
-  signed integer endpoints on leading hash keys.
+  SQLite, MySQL, MariaDB, and native PostgreSQL honor hashed-index find hints
+  and explicit bounds. They can seek signed integer endpoints on leading
+  hash keys. Add hashed hints and explicit bounds to the remaining backends.
   Expand prefix planning beyond supported scalar equality and membership,
   and implement maintenance and lookups on the remaining backend paths.
   MySQL builds and backfills native hashed indexes and maintains keys in the

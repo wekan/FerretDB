@@ -98,34 +98,10 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 
 	var placeholder metadata.Placeholder
 
-	filter := params.Filter
-	var hashes string
-	var hashArgs []any
-	if params.Limit == 0 && !params.OnlyRecordIDs {
-		var indexedFields []string
-		hashes, hashArgs, indexedFields = hashedWhere(&placeholder, c.dbName, meta.Indexes, filter)
-		filter = backends.WithoutHashedIndexFields(filter, indexedFields)
-	}
-
-	where, args, err := c.prepareReadWhere(&placeholder, filter)
-	if err != nil {
-		return nil, lazyerrors.Error(err)
-	}
-	predicate, bounds, err := c.readIndex(meta.Indexes, params.IndexHint, params.Min, params.Max, params.OrderByIndex, params.Filter)
+	where, args, filter, bounds, err := c.prepareIndexedRead(&placeholder, meta, params.Filter, params.IndexHint,
+		params.Min, params.Max, params.OrderByIndex, params.Limit == 0 && !params.OnlyRecordIDs)
 	if err != nil {
 		return nil, err
-	}
-	where = appendIndexPredicate(where, predicate)
-	seek, seekArgs := indexRangePredicate(&placeholder, bounds, c.r.BytewiseJSONB())
-	where = appendIndexPredicate(where, seek)
-	args = append(args, seekArgs...)
-	if hashes != "" {
-		if where == "" {
-			where = " WHERE " + hashes
-		} else {
-			where += " AND " + hashes
-		}
-		args = append(hashArgs, args...)
 	}
 
 	// Membership tests through the arrays' GIN indexes (query_multikey.go).
@@ -542,22 +518,14 @@ func (c *collection) Explain(ctx context.Context, params *backends.ExplainParams
 
 	var placeholder metadata.Placeholder
 
-	where, args, err := c.prepareReadWhere(&placeholder, params.Filter)
-	if err != nil {
-		return nil, lazyerrors.Error(err)
-	}
-
-	predicate, bounds, err := c.readIndex(meta.Indexes, params.IndexHint, params.Min, params.Max, false, params.Filter)
+	where, args, filter, _, err := c.prepareIndexedRead(&placeholder, meta, params.Filter, params.IndexHint,
+		params.Min, params.Max, false, params.IndexHint != nil && params.Limit == 0)
 	if err != nil {
 		return nil, err
 	}
-	where = appendIndexPredicate(where, predicate)
-	seek, seekArgs := indexRangePredicate(&placeholder, bounds, c.r.BytewiseJSONB())
-	where = appendIndexPredicate(where, seek)
-	args = append(args, seekArgs...)
 
 	// The same membership narrowing as Query.
-	if mk, mkArgs := multikeyWhere(&placeholder, meta, params.Filter); mk != "" {
+	if mk, mkArgs := multikeyWhere(&placeholder, meta, filter); mk != "" {
 		if where == "" {
 			where = ` WHERE ` + mk
 		} else {

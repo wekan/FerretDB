@@ -458,8 +458,8 @@ func TestCommandsCompoundHashedDecimalPrefix(t *testing.T) {
 
 func TestCommandsHashedIndexHint(t *testing.T) {
 	t.Parallel()
-	if !setup.IsSQLite(t) && !setup.IsMySQL(t) && !setup.IsMongoDB(t) {
-		t.Skip("requires SQLite, MySQL, or MongoDB hashed index hints")
+	if !setup.IsSQLite(t) && !setup.IsMySQL(t) && !setup.IsMongoDB(t) && !setup.IsPostgreSQL(t) {
+		t.Skip("requires a backend with hashed index hints")
 	}
 	ctx, collection := setup.Setup(t)
 	key := bson.D{{"value", "hashed"}}
@@ -500,7 +500,7 @@ func TestCommandsHashedIndexHint(t *testing.T) {
 
 func TestCommandsHashedIndexBounds(t *testing.T) {
 	t.Parallel()
-	if !setup.IsSQLite(t) && !setup.IsMySQL(t) && !setup.IsMongoDB(t) {
+	if !setup.IsSQLite(t) && !setup.IsMySQL(t) && !setup.IsMongoDB(t) && !setup.IsPostgreSQL(t) {
 		t.Skip("requires explicit hashed index bounds")
 	}
 	ctx, collection := setup.Setup(t)
@@ -543,7 +543,7 @@ func TestCommandsHashedIndexBounds(t *testing.T) {
 			require.Equal(t, tc.want, ids)
 		})
 	}
-	if setup.IsSQLite(t) {
+	if setup.IsSQLite(t) || setup.IsPostgreSQL(t) {
 		var explain bson.Raw
 		err := collection.Database().RunCommand(ctx, bson.D{
 			{"explain", bson.D{
@@ -553,12 +553,19 @@ func TestCommandsHashedIndexBounds(t *testing.T) {
 			}},
 		}).Decode(&explain)
 		require.NoError(t, err)
-		require.Contains(t, explain.String(), name)
-		require.Contains(t, explain.String(), "SEARCH")
-		steps, err := explain.Lookup("queryPlanner", "Plan").Array().Values()
-		require.NoError(t, err)
-		require.NotEmpty(t, steps)
-		require.Contains(t, steps[0].StringValue(), "<expr>>? AND <expr><?")
+		if setup.IsSQLite(t) {
+			require.Contains(t, explain.String(), name)
+			require.Contains(t, explain.String(), "SEARCH")
+			steps, err := explain.Lookup("queryPlanner", "Plan").Array().Values()
+			require.NoError(t, err)
+			require.NotEmpty(t, steps)
+			require.Contains(t, steps[0].StringValue(), "<expr>>? AND <expr><?")
+		} else {
+			plan := explain.Lookup("queryPlanner").Document().String()
+			require.Contains(t, plan, "_ferretdb_hashed_key")
+			require.Contains(t, plan, "40158834000849533")
+			require.Contains(t, plan, "9174449368162552349")
+		}
 	}
 
 	t.Run("CompoundDescendingPrefix", func(t *testing.T) {

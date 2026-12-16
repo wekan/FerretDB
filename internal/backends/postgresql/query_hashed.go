@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/backends/indexbounds"
 	"github.com/FerretDB/FerretDB/internal/backends/postgresql/metadata"
 	"github.com/FerretDB/FerretDB/internal/handler/sjson"
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -135,4 +136,41 @@ func hashedLookupCondition(p *metadata.Placeholder, expr string, count int) stri
 		params[i] = p.Next()
 	}
 	return expr + " IN (" + strings.Join(params, ", ") + ")"
+}
+
+// prepareIndexedRead keeps the resolved hint and exact BSON bounds aligned
+// with the optional SQL equality and range predicates used by Query and Explain.
+func (c *collection) prepareIndexedRead(p *metadata.Placeholder, meta *metadata.Collection, filter *types.Document,
+	hint any, min, max *types.Document, ordered, useHashEquality bool,
+) (string, []any, *types.Document, *indexbounds.Bounds, error) {
+	predicate, bounds, hinted, err := c.readIndex(meta.Indexes, hint, min, max, ordered, filter)
+	if err != nil {
+		return "", nil, nil, nil, err
+	}
+	var hashes string
+	var hashArgs []any
+	if useHashEquality {
+		indexes := meta.Indexes
+		if hinted != nil {
+			indexes = metadata.Indexes{*hinted}
+		}
+		var fields []string
+		hashes, hashArgs, fields = hashedWhere(p, c.dbName, indexes, filter)
+		filter = backends.WithoutHashedIndexFields(filter, fields)
+	}
+
+	where, args, err := c.prepareReadWhere(p, filter)
+	if err != nil {
+		return "", nil, nil, nil, err
+	}
+	where = appendIndexPredicate(where, predicate)
+	where = appendIndexPredicate(where, hashes)
+	args = append(hashArgs, args...)
+	seek, seekArgs := indexRangePredicate(p, bounds, c.r.BytewiseJSONB())
+	if hinted != nil && len(hinted.Key) != 0 && hinted.Key[0].Hashed {
+		expr := metadata.HashedIndexExpr(c.dbName, hinted.Key[0].Field, hinted.Key)
+		seek, seekArgs = bounds.HashedSeek(expr, p.Next)
+	}
+	where = appendIndexPredicate(where, seek)
+	return where, append(args, seekArgs...), filter, bounds, nil
 }

@@ -26,7 +26,7 @@ func narrowByIndexBounds(where string, args []any, bounds *indexbounds.Bounds, m
 	for _, index := range meta.Settings.Indexes {
 		if indexName == meta.TableName+"_"+index.Name && len(index.Key) != 0 && index.Key[0].Hashed {
 			expr := metadata.HashedKeyExpr(index.Key[0].Field, index.Key)
-			condition, values := bounds.HashedSeek(expr)
+			condition, values := bounds.HashedSeek(expr, func() string { return "?" })
 			return addIndexPredicate(where, condition), append(args, values...)
 		}
 	}
