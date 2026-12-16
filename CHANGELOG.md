@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Extend atomic `$out` replacement to the MySQL backend. Preserve secondary
+  indexes, reject destination catalog changes, and report unique-index
+  violations before replacing the original collection.
+
 - Extend atomic `$out` replacement to PostgreSQL, preserving secondary
   indexes and change-stream image settings and rejecting concurrent
   destination catalog changes.

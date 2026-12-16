@@ -910,7 +910,8 @@ func deleteCollectionMetadata(ctx context.Context, tx *fsql.Tx, dbName string, c
 // If database or collection did not exist, (false, nil) is returned.
 //
 // If the user is not authenticated, it returns error.
-func (r *Registry) CollectionRename(ctx context.Context, dbName, oldCollectionName, newCollectionName string, dropTarget bool) (bool, error) {
+func (r *Registry) CollectionRename(ctx context.Context, dbName string, params *backends.RenameCollectionParams) (bool, error) {
+	oldCollectionName, newCollectionName, dropTarget := params.OldName, params.NewName, params.DropTarget
 	p, err := r.getPool(ctx)
 	if err != nil {
 		return false, lazyerrors.Error(err)
@@ -956,13 +957,26 @@ func (r *Registry) CollectionRename(ctx context.Context, dbName, oldCollectionNa
 		}
 		current.RecordOrderColumn = c.RecordOrderColumn
 		c = current
+		expected := params.ExpectedTarget
+		if expected != nil && target == nil {
+			return backends.ErrRenameTargetChanged
+		}
 		if target != nil {
 			current, err = LockCollectionIndexes(ctx, tx, dbName, target.TableName, true)
 			if err != nil {
+				if expected != nil && errors.Is(err, sql.ErrNoRows) {
+					return backends.ErrRenameTargetChanged
+				}
 				return err
 			}
 			if current.Name != newCollectionName {
 				return backends.NewError(backends.ErrorCodeCollectionAlreadyExists, nil)
+			}
+			if expected != nil {
+				info := backends.CollectionInfo{UUID: current.UUID, CappedSize: current.CappedSize, CappedDocuments: current.CappedDocuments}
+				if !expected.Matches(info, current.Indexes.BackendIndexes()) {
+					return backends.ErrRenameTargetChanged
+				}
 			}
 			target = current
 			if err := queueDetachedCollection(ctx, tx, dbName, target); err != nil {

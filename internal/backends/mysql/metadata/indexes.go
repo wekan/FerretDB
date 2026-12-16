@@ -15,6 +15,7 @@
 package metadata
 
 import (
+	"cmp"
 	"errors"
 	"maps"
 	"slices"
@@ -29,6 +30,16 @@ import (
 
 // Indexes represents information about all indexes in a collection.
 type Indexes []IndexInfo
+
+// BackendIndexes converts and sorts the collection indexes for callers.
+func (indexes Indexes) BackendIndexes() []backends.IndexInfo {
+	public := make([]backends.IndexInfo, len(indexes))
+	for i, index := range indexes {
+		public[i] = index.BackendInfo()
+	}
+	slices.SortFunc(public, func(a, b backends.IndexInfo) int { return cmp.Compare(a.Name, b.Name) })
+	return public
+}
 
 // IndexInfo represents information about a single index.
 type IndexInfo struct {

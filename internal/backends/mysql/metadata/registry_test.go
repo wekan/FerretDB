@@ -26,6 +26,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/FerretDB/FerretDB/internal/backends"
+
 	"github.com/FerretDB/FerretDB/internal/clientconn/conninfo"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/sjson"
@@ -89,7 +91,7 @@ func testCollection(t *testing.T, ctx context.Context, r *Registry, p *fsql.DB, 
 func createDatabase(t *testing.T, ctx context.Context) (r *Registry, db *fsql.DB, dbName string) {
 	t.Helper()
 
-	u := testutil.TestMySQLURI(t, ctx, "")
+	u := testutil.TestMySQLURI(t, ctx, os.Getenv("TEST_MYSQL_URL"))
 	require.NotEmpty(t, u)
 
 	sp, err := state.NewProvider("")
@@ -380,7 +382,7 @@ func TestRenameCollection(t *testing.T) {
 
 	t.Run("CollectionRename", func(t *testing.T) {
 		var renamed bool
-		renamed, err = r.CollectionRename(ctx, dbName, oldCollectionName, newCollectionName, false)
+		renamed, err = r.CollectionRename(ctx, dbName, &backends.RenameCollectionParams{OldName: oldCollectionName, NewName: newCollectionName})
 		require.NoError(t, err)
 		require.True(t, renamed)
 	})
@@ -389,12 +391,8 @@ func TestRenameCollection(t *testing.T) {
 		err = r.initCollections(ctx, dbName, db)
 		require.NoError(t, err)
 
-		expected := &Collection{
-			Name:      newCollectionName,
-			UUID:      oldCollection.UUID,
-			TableName: oldCollection.TableName,
-			Indexes:   oldCollection.Indexes,
-		}
+		expected := oldCollection.deepCopy()
+		expected.Name = newCollectionName
 
 		actual, err := r.CollectionGet(ctx, dbName, newCollectionName)
 		require.NoError(t, err)
@@ -739,4 +737,38 @@ func TestCompoundIndexPublicationWaitsForWrite(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, c.Indexes, 1)
 	require.Equal(t, RecordIDColumn, c.RecordOrderColumn)
+}
+
+func TestCollectionRenameRejectsChangedTargetIndexes(t *testing.T) {
+	t.Parallel()
+	ctx := conninfo.Ctx(testutil.Ctx(t), conninfo.New())
+	r, _, dbName := createDatabase(t, ctx)
+
+	const source, target = "source", "target"
+	for _, name := range []string{source, target} {
+		_, err := r.CollectionCreate(ctx, &CollectionCreateParams{DBName: dbName, Name: name})
+		require.NoError(t, err)
+	}
+	before, err := r.CollectionGet(ctx, dbName, target)
+	require.NoError(t, err)
+	expected := &backends.RenameTargetSnapshot{
+		Collection: backends.CollectionInfo{UUID: before.UUID},
+		Indexes:    before.Indexes.BackendIndexes(),
+	}
+	require.NoError(t, r.IndexesCreate(ctx, dbName, target, []IndexInfo{{
+		Name: "value_1", Key: []IndexKeyPair{{Field: "value"}},
+	}}))
+
+	renamed, err := r.CollectionRename(ctx, dbName, &backends.RenameCollectionParams{
+		OldName: source, NewName: target, DropTarget: true, ExpectedTarget: expected,
+	})
+	require.ErrorIs(t, err, backends.ErrRenameTargetChanged)
+	require.False(t, renamed)
+	staged, err := r.CollectionGet(ctx, dbName, source)
+	require.NoError(t, err)
+	require.NotNil(t, staged)
+	current, err := r.CollectionGet(ctx, dbName, target)
+	require.NoError(t, err)
+	require.Equal(t, expected.Collection.UUID, current.UUID)
+	require.Len(t, current.Indexes, len(expected.Indexes)+1)
 }

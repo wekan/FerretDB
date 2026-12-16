@@ -126,9 +126,12 @@ func (db *database) DropCollection(ctx context.Context, params *backends.DropCol
 // SupportsRenameDropTarget reports that logical collection names can be replaced transactionally.
 func (db *database) SupportsRenameDropTarget() bool { return true }
 
+// SupportsCheckedRename reports that MySQL checks the target under a metadata row lock.
+func (db *database) SupportsCheckedRename() bool { return true }
+
 // RenameCollection implements backends.Database interface.
 func (db *database) RenameCollection(ctx context.Context, params *backends.RenameCollectionParams) error {
-	renamed, err := db.r.CollectionRename(ctx, db.name, params.OldName, params.NewName, params.DropTarget)
+	renamed, err := db.r.CollectionRename(ctx, db.name, params)
 	if err != nil {
 		return err
 	}

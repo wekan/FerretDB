@@ -73,7 +73,7 @@ func TestAggregateOut(t *testing.T) {
 
 func TestAggregateOutReplace(t *testing.T) {
 	t.Parallel()
-	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMySQL(t) && !setup.IsMongoDB(t) {
 		t.Skip("requires checked collection replacement")
 	}
 	ctx, source := setup.Setup(t)
