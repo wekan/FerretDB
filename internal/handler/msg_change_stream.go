@@ -428,33 +428,42 @@ func changeMetadataExprBranches(operands *types.Array, prefix []aggregations.Sta
 // Removing a path during redaction cannot create a match for positive scalar
 // comparisons, membership in non-null values, or regular expressions.
 func changeMetadataRedactSafe(value any) bool {
-	switch value := value.(type) {
-	case types.Regex:
-		return true
-	case *types.Document:
-		if value.Len() != 1 {
-			return false
-		}
-		operand := must.NotFail(value.Get(value.Command()))
-		switch value.Command() {
+	condition, ok := value.(*types.Document)
+	if !ok {
+		return changeMetadataRedactScalar(value)
+	}
+	if condition.Len() == 0 {
+		return false
+	}
+	for _, op := range condition.Keys() {
+		operand := must.NotFail(condition.Get(op))
+		switch op {
+		case "$type", "$regex", "$options":
+			// The match parser has already validated these operators.
 		case "$eq", "$lt", "$lte", "$gt", "$gte":
-			return changeMetadataScalar(operand)
+			if !changeMetadataRedactScalar(operand) {
+				return false
+			}
 		case "$in":
 			values, ok := operand.(*types.Array)
 			if !ok {
 				return false
 			}
 			for i := range values.Len() {
-				if !changeMetadataScalar(must.NotFail(values.Get(i))) {
+				if !changeMetadataRedactScalar(must.NotFail(values.Get(i))) {
 					return false
 				}
 			}
-			return true
+		default:
+			return false
 		}
-		return false
-	default:
-		return changeMetadataScalar(value)
 	}
+	return true
+}
+
+func changeMetadataRedactScalar(value any) bool {
+	_, regex := value.(types.Regex)
+	return regex || changeMetadataScalar(value)
 }
 
 func changeMetadataScalar(value any) bool {

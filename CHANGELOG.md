@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Apply supported metadata type and regex predicates after `$redact` before
+  checking for required change stream images. This includes regex options
+  and scalar membership lists containing regex values.
+
 - Defer `$toHashedIndexKey` operand evaluation until a document reaches the
   expression, matching MongoDB 8.0 for empty inputs and runtime errors.
 

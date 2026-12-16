@@ -690,11 +690,14 @@ preserve the matched field or copy it to a direct alias. Direct predicates
 can also match fields within an embedded `documentKey._id`. A predicate on
 a nested field reached through a projection alias of the key still needs
 the required image.
-This includes standalone metadata predicates, direct comparisons, membership,
-and negation in `$expr`. Metadata-only `$cmp` also works as a comparison
+Metadata-only `$expr` filters support standalone predicates, direct
+comparisons, membership, and negation. Metadata-only `$cmp` also works as a comparison
 operand. Comparisons and membership accept binary values such
 as collection UUIDs, as well as explicit `$literal` and `$const` operands.
-Positive scalar comparisons, membership, and regex also work after `$redact`.
+After `$redact`, metadata filters can still exclude an event using positive
+scalar comparisons, `$type`, `$regex` with options, or `$in` with scalar
+values and regular expressions. A membership list containing null stays
+after redaction because redaction can remove the field.
 A NOR can discard an event when an exact metadata branch matches.
 Predicates that need an image still require it.
 Use `collMod` to change the setting for future writes. Replayed events use
