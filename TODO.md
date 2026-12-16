@@ -278,7 +278,7 @@ newest push, and the platforms each test image publishes from its registry.
 - **Aggregation writes:** extend atomic `$out` replacement with
   destination options and indexes to additional backends, verify the
   shared SQL path on remote engines and the MySQL path on MariaDB, and
-  support replacing existing time-series destinations after checking their options. Match `$merge` write batch byte boundaries
+  verify additional time-series replacement options and concurrent changes. Match `$merge` write batch byte boundaries
   and error ordering precisely, and revalidate destination placement and
   indexes against concurrent writers in other server processes. Verify remaining dotted and compound key cases,
   collation, pipeline bindings, index write validation, and backend failure

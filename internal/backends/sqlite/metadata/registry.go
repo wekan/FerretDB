@@ -1050,7 +1050,7 @@ func (r *Registry) CollectionRename(ctx context.Context, dbName string, params *
 		if !params.DropTarget {
 			return false, backends.NewError(backends.ErrorCodeCollectionAlreadyExists, nil)
 		}
-		if target.TimeSeries() {
+		if target.TimeSeries() && !params.PublishTimeSeries {
 			return false, handlererrors.NewCommandErrorMsg(handlererrors.ErrCommandNotSupportedOnView,
 				fmt.Sprintf("cannot replace view: %s.%s", dbName, newCollectionName))
 		}
@@ -1066,7 +1066,7 @@ func (r *Registry) CollectionRename(ctx context.Context, dbName string, params *
 			return err
 		}
 		if params.PublishTimeSeries {
-			if !c.TimeSeries() || oldBucket || newBucket || params.DropTarget {
+			if !c.TimeSeries() || oldBucket || newBucket || params.DropTarget && params.ExpectedTarget == nil {
 				return handlererrors.NewCommandErrorMsg(handlererrors.ErrIllegalOperation, "Invalid time-series output publication")
 			}
 			q := fmt.Sprintf("SELECT EXISTS (SELECT 1 FROM %q WHERE name = ?)", metadataTableName)
@@ -1097,8 +1097,19 @@ func (r *Registry) CollectionRename(ctx context.Context, dbName string, params *
 				UUID: settings.UUID, CappedSize: settings.CappedSize,
 				CappedDocuments: settings.CappedDocuments, ChangeStreamImages: settings.ChangeStreamImages,
 			}
+			if target.TimeSeries() {
+				info.TimeSeries = &settings.TimeSeries
+			}
 			if !expected.Matches(info, indexes) {
 				return backends.ErrRenameTargetChanged
+			}
+			if params.PublishTimeSeries {
+				staged := c.Settings.TimeSeries
+				staged.ExpireAfterSeconds = settings.TimeSeries.ExpireAfterSeconds
+				if info.TimeSeries == nil || staged != *info.TimeSeries {
+					return backends.ErrRenameTargetChanged
+				}
+				c.Settings.TimeSeries = staged
 			}
 		}
 		change := backends.CollectionChange{Operation: "rename", Name: oldCollectionName, UUID: c.Settings.UUID, Target: newCollectionName}

@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Atomically replace existing SQLite time-series collections with `$out`.
+  Preserve retention and secondary indexes, inherit omitted bucketing
+  options, and reject mismatched options or concurrent catalog changes.
+
 - Write `$out` results to new SQLite time-series collections. Publish the
   collection and its bucket namespace together after validating and
   storing the measurements.

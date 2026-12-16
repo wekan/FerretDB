@@ -261,6 +261,7 @@ func (snapshot *RenameTargetSnapshot) Matches(info CollectionInfo, indexes []Ind
 		info.CappedSize == snapshot.Collection.CappedSize &&
 		info.CappedDocuments == snapshot.Collection.CappedDocuments &&
 		reflect.DeepEqual(info.ChangeStreamImages, snapshot.Collection.ChangeStreamImages) &&
+		reflect.DeepEqual(info.TimeSeries, snapshot.Collection.TimeSeries) &&
 		reflect.DeepEqual(indexes, snapshot.Indexes)
 }
 

@@ -78,11 +78,20 @@ func (h *Handler) prepareAggregateOutput(ctx context.Context, dbName string, spe
 		return output, nil
 	}
 	info := list.Collections[0]
+	if timeSeries != nil && info.TimeSeries == nil {
+		return nil, handlererrors.NewCommandErrorMsg(7268700, "$out cannot convert an existing regular collection to time-series")
+	}
 	if info.Capped() {
 		return nil, handlererrors.NewCommandErrorMsg(17152, "$out cannot write to a capped collection")
 	}
-	if timeSeries != nil || info.TimeSeries != nil {
-		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrNotImplemented, "$out time-series replacement of an existing destination is not implemented yet")
+	if stored := info.TimeSeries; stored != nil {
+		if timeSeries != nil {
+			timeSeries.ExpireAfterSeconds = stored.ExpireAfterSeconds
+			if *timeSeries != *stored {
+				return nil, handlererrors.NewCommandErrorMsg(7406103, "$out time-series options must match the existing collection")
+			}
+		}
+		output.timeSeries = stored
 	}
 	indexes, err := coll.ListIndexes(ctx, nil)
 	if err != nil {
@@ -101,6 +110,12 @@ func (h *Handler) writeAggregateOutput(ctx context.Context, output *aggregateOut
 		return err
 	}
 	create := &backends.CreateCollectionParams{Name: temp, TimeSeries: output.timeSeries}
+	if output.timeSeries != nil {
+		// Retention belongs to the published collection, not the staging collection.
+		staging := *output.timeSeries
+		staging.ExpireAfterSeconds = -1
+		create.TimeSeries = &staging
+	}
 	if output.expected != nil {
 		create.ChangeStreamImages = output.expected.Collection.ChangeStreamImages
 	}
@@ -169,9 +184,12 @@ func (h *Handler) writeAggregateOutput(ctx context.Context, output *aggregateOut
 	iter.Close()
 
 	if output.expected != nil {
-		indexes := slices.DeleteFunc(slices.Clone(output.expected.Indexes), func(index backends.IndexInfo) bool {
-			return index.Name == "_id_"
-		})
+		indexes := output.expected.Indexes
+		if output.timeSeries == nil {
+			indexes = slices.DeleteFunc(slices.Clone(indexes), func(index backends.IndexInfo) bool {
+				return index.Name == "_id_"
+			})
+		}
 		if len(indexes) != 0 {
 			if err := common.ValidateIndexDocuments(ctx, coll, indexes); err != nil {
 				return err

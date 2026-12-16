@@ -17,6 +17,7 @@ package integration
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/bson"
@@ -492,5 +493,84 @@ func TestAggregateOutTimeSeries(t *testing.T) {
 	require.NotContains(t, names, "system.buckets.invalid_measurements")
 	for _, name := range names {
 		require.NotContains(t, name, "tmp.agg_out")
+	}
+}
+
+func TestAggregateOutReplaceTimeSeries(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires time-series collections")
+	}
+	ctx, source := setup.Setup(t)
+	db := source.Database()
+	const name = "existing_measurements"
+	const ttl = int32(86400)
+	stamp := primitive.NewDateTimeFromTime(time.Now())
+	_, err := source.InsertOne(ctx, bson.D{{"_id", 1}, {"time", stamp}, {"sensor", "new"}, {"value", 12}})
+	require.NoError(t, err)
+	require.NoError(t, db.CreateCollection(ctx, name, options.CreateCollection().
+		SetTimeSeriesOptions(options.TimeSeries().SetTimeField("time").SetMetaField("sensor").SetGranularity("minutes")).
+		SetExpireAfterSeconds(int64(ttl))))
+	target := db.Collection(name)
+	_, err = target.InsertOne(ctx, bson.D{{"_id", 9}, {"time", stamp}, {"sensor", "old"}})
+	require.NoError(t, err)
+	_, err = target.Indexes().CreateOne(ctx, mongo.IndexModel{
+		Keys: bson.D{{"sensor", -1}}, Options: options.Index().SetName("sensor_desc"),
+	})
+	require.NoError(t, err)
+
+	out := func(coll, granularity string) bson.D {
+		return bson.D{{"$out", bson.D{
+			{"db", db.Name()}, {"coll", coll},
+			{"timeseries", bson.D{{"timeField", "time"}, {"metaField", "sensor"}, {"granularity", granularity}}},
+		}}}
+	}
+	for _, tc := range []struct {
+		stage bson.D
+		code  int32
+	}{
+		{out(name, "hours"), 7406103},
+		{out(source.Name(), "minutes"), 7268700},
+	} {
+		_, err := source.Aggregate(ctx, mongo.Pipeline{tc.stage})
+		var cmdErr mongo.CommandError
+		require.ErrorAs(t, err, &cmdErr)
+		require.Equal(t, tc.code, cmdErr.Code)
+	}
+	_, err = source.Aggregate(ctx, mongo.Pipeline{
+		{{"$set", bson.D{{"time", "not a date"}}}}, out(name, "minutes"),
+	})
+	var cmdErr mongo.CommandError
+	require.ErrorAs(t, err, &cmdErr)
+	require.EqualValues(t, 2, cmdErr.Code)
+	require.NoError(t, target.FindOne(ctx, bson.D{{"_id", 9}}).Err())
+
+	for i, stage := range []bson.D{out(name, "minutes"), {{"$out", name}}} {
+		if i != 0 {
+			_, err := target.Indexes().DropOne(ctx, "sensor_1_time_1")
+			require.NoError(t, err)
+		}
+		cursor, err := source.Aggregate(ctx, mongo.Pipeline{stage})
+		require.NoError(t, err)
+		require.NoError(t, cursor.Close(ctx))
+		require.NoError(t, target.FindOne(ctx, bson.D{{"_id", 1}, {"sensor", "new"}}).Err())
+		require.ErrorIs(t, target.FindOne(ctx, bson.D{{"_id", 9}}).Err(), mongo.ErrNoDocuments)
+
+		cursor, err = target.Indexes().List(ctx)
+		require.NoError(t, err)
+		var indexes []bson.M
+		require.NoError(t, cursor.All(ctx, &indexes))
+		names := make([]string, 0, len(indexes))
+		for _, index := range indexes {
+			names = append(names, index["name"].(string))
+		}
+		require.ElementsMatch(t, []string{"sensor_desc", "sensor_1_time_1"}, names)
+
+		cursor, err = db.ListCollections(ctx, bson.D{{"name", name}})
+		require.NoError(t, err)
+		var infos []bson.M
+		require.NoError(t, cursor.All(ctx, &infos))
+		require.Len(t, infos, 1)
+		require.EqualValues(t, ttl, infos[0]["options"].(bson.M)["expireAfterSeconds"])
 	}
 }

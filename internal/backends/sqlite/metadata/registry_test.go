@@ -1676,3 +1676,36 @@ func TestPublishTimeSeriesRejectsOccupiedBucketNamespace(t *testing.T) {
 	require.NotNil(t, mustCollectionGet(t, ctx, r, db, "system.buckets."+target))
 	require.True(t, mustCollectionGet(t, ctx, r, db, staged).TimeSeries())
 }
+
+func TestPublishTimeSeriesRejectsChangedRetention(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Ctx(t)
+	sp, err := state.NewProvider("")
+	require.NoError(t, err)
+	r, err := NewRegistry(testutil.TestSQLiteURI(t, ""), 100, testutil.Logger(t), sp)
+	require.NoError(t, err)
+	t.Cleanup(r.Close)
+
+	const db, staged, target = "db", "staged", "target"
+	options := backends.TimeSeriesOptions{TimeField: "time", Granularity: "seconds", BucketMaxSpanSeconds: 3600, ExpireAfterSeconds: -1}
+	for _, name := range []string{staged, target} {
+		_, err := r.CollectionCreate(ctx, &CollectionCreateParams{DBName: db, Name: name, TimeSeries: options})
+		require.NoError(t, err)
+	}
+	before := mustCollectionGet(t, ctx, r, db, target)
+	indexes, err := before.Settings.BackendIndexes()
+	require.NoError(t, err)
+	expected := &backends.RenameTargetSnapshot{
+		Collection: backends.CollectionInfo{UUID: before.Settings.UUID, TimeSeries: &options}, Indexes: indexes,
+	}
+	require.NoError(t, r.SetTimeSeriesRetention(ctx, db, target, 86400))
+	published, err := r.CollectionRename(ctx, db, &backends.RenameCollectionParams{
+		OldName: staged, NewName: target, PublishTimeSeries: true, DropTarget: true, ExpectedTarget: expected,
+	})
+	require.ErrorIs(t, err, backends.ErrRenameTargetChanged)
+	require.False(t, published)
+	current := mustCollectionGet(t, ctx, r, db, target)
+	require.Equal(t, expected.Collection.UUID, current.Settings.UUID)
+	require.EqualValues(t, 86400, current.Settings.TimeSeries.ExpireAfterSeconds)
+	require.NotNil(t, mustCollectionGet(t, ctx, r, db, staged))
+}
