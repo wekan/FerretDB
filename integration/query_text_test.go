@@ -1050,3 +1050,56 @@ func TestQueryTextAggregateScore(t *testing.T) {
 	require.ErrorAs(t, err, &commandErr)
 	require.EqualValues(t, 40218, commandErr.Code)
 }
+
+func TestQueryTextUnionScore(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires text index metadata")
+	}
+	ctx, main := setup.Setup(t)
+	branch := main.Database().Collection(main.Name() + "_union")
+	t.Cleanup(func() { _ = branch.Drop(ctx) })
+	_, err := main.InsertOne(ctx, bson.D{{"_id", "upstream"}})
+	require.NoError(t, err)
+	_, err = branch.Indexes().CreateOne(ctx, mongo.IndexModel{
+		Keys:    bson.D{{"tenant", 1}, {"body", "text"}},
+		Options: options.Index().SetDefaultLanguage("none").SetWeights(bson.D{{"body", 4}}),
+	})
+	require.NoError(t, err)
+	_, err = branch.InsertMany(ctx, []any{
+		bson.D{{"_id", "match"}, {"tenant", "one"}, {"body", "coffee"}},
+		bson.D{{"_id", "wrongTenant"}, {"tenant", "two"}, {"body", "coffee"}},
+		bson.D{{"_id", "unindexed"}, {"tenant", "one"}, {"other", "coffee"}},
+	})
+	require.NoError(t, err)
+	pipeline := func(filter bson.D) mongo.Pipeline {
+		return mongo.Pipeline{
+			bson.D{{"$unionWith", bson.D{{"coll", branch.Name()}, {"pipeline", mongo.Pipeline{
+				bson.D{{"$match", filter}},
+				bson.D{{"$project", bson.D{{"_id", 1}, {"score", bson.D{{"$meta", "textScore"}}}}}},
+			}}}}},
+		}
+	}
+	text := bson.E{Key: "$text", Value: bson.D{{"$search", "coffee"}}}
+	cursor, err := main.Aggregate(ctx, pipeline(bson.D{text, {"tenant", "one"}}), options.Aggregate().SetBatchSize(1))
+	require.NoError(t, err)
+	var docs []struct {
+		ID    string `bson:"_id"`
+		Score *float64
+	}
+	require.NoError(t, cursor.All(ctx, &docs))
+	require.Len(t, docs, 2)
+	require.Equal(t, "upstream", docs[0].ID)
+	require.Nil(t, docs[0].Score)
+	require.Equal(t, "match", docs[1].ID)
+	require.NotNil(t, docs[1].Score)
+	require.InDelta(t, 4.4, *docs[1].Score, 1e-12)
+
+	cursor, err = main.Aggregate(ctx, pipeline(bson.D{text}))
+	if err == nil {
+		err = cursor.All(ctx, &docs)
+	}
+	var commandErr mongo.CommandError
+	require.ErrorAs(t, err, &commandErr)
+	require.EqualValues(t, 291, commandErr.Code)
+}

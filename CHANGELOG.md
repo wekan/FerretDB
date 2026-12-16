@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Bind a collection-backed `$unionWith` branch to its collection's text
+  index when the branch begins. A leading `$text` match uses that index's
+  fields and weights and supplies `textScore` metadata within the branch.
+
 - Carry text scores from a leading aggregation `$match` with `$text`.
   Later `$sort`, `$project`, and `$set` stages can read
   `$meta: "textScore"`, including after a projection removes the text fields.

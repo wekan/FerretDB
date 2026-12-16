@@ -316,7 +316,18 @@ func BindGeoNearIndexes(ctx context.Context, pipeline []aggregations.Stage, coll
 				s.inline.setGeoNearIndexReader(list)
 				continue
 			}
-			s.bindGeoNear = func(ctx context.Context) error {
+			s.bindIndexes = func(ctx context.Context) error {
+				if len(s.pipeline) != 0 {
+					if first, ok := s.pipeline[0].(*match); ok {
+						index, err := common.LoadTextIndexWithLister(ctx, first.filter, func(ctx context.Context) ([]backends.IndexInfo, error) {
+							return list(ctx, s.Coll())
+						})
+						if err != nil {
+							return err
+						}
+						first.textIndex = index
+					}
+				}
 				return BindGeoNearIndexes(ctx, s.pipeline, s.Coll(), vars, list)
 			}
 		}

@@ -41,18 +41,31 @@ type textIndexContextKey struct{}
 
 // LoadTextIndex snapshots index fields and weights only when filter uses $text.
 func LoadTextIndex(ctx context.Context, coll backends.Collection, filter *types.Document) (*TextIndex, error) {
-	if coll == nil || textFilterDoc(filter) == nil {
+	if coll == nil {
 		return nil, nil
 	}
+	return LoadTextIndexWithLister(ctx, filter, func(ctx context.Context) ([]backends.IndexInfo, error) {
+		list, err := coll.ListIndexes(ctx, new(backends.ListIndexesParams))
+		if backends.ErrorCodeIs(err, backends.ErrorCodeCollectionDoesNotExist, backends.ErrorCodeDatabaseDoesNotExist) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		return list.Indexes, nil
+	})
+}
 
-	list, err := coll.ListIndexes(ctx, new(backends.ListIndexesParams))
-	if backends.ErrorCodeIs(err, backends.ErrorCodeCollectionDoesNotExist, backends.ErrorCodeDatabaseDoesNotExist) {
+// LoadTextIndexWithLister reads indexes lazily when the filter contains a text search.
+func LoadTextIndexWithLister(ctx context.Context, filter *types.Document, list func(context.Context) ([]backends.IndexInfo, error)) (*TextIndex, error) {
+	if textFilterDoc(filter) == nil {
 		return nil, nil
 	}
+	indexes, err := list(ctx)
 	if err != nil {
 		return nil, err
 	}
-	for _, spec := range list.Indexes {
+	for _, spec := range indexes {
 		if spec.Hidden {
 			continue
 		}
