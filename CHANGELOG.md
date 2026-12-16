@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Support lists of `$elemMatch` conditions inside `$all`, including on
+  dotted paths. Reject lists mixing element conditions and literals before
+  scanning documents.
+
 - Accept integral Decimal128 bit masks and positions. Reject masks outside
   the non-negative signed 64-bit range and positions outside the
   non-negative signed 32-bit range with MongoDB-compatible error codes.

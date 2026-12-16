@@ -1399,7 +1399,7 @@ func filterFieldExpr(doc *types.Document, filterKey, filterSuffix string, expr *
 
 		case "$all":
 			// {field: {$all: [value, another_value, ...]}}
-			res, err := filterFieldExprAll(fieldValue, exprValue)
+			res, err := filterFieldExprAll([]*types.Document{doc}, filterKey, filterSuffix, exprValue)
 			if !res || err != nil {
 				return false, err
 			}
@@ -1609,37 +1609,85 @@ func filterFieldExprSize(fieldValue any, sizeValue any) (bool, error) {
 	return true, nil
 }
 
-// filterFieldExprAll handles {field: {$all: [value, another_value, ...]}} filter.
-// The main purpose of $all is to filter arrays.
-// It is possible to filter non-arrays: {field: {$all: [value]}}, but such statement is equivalent to {field: value}.
-func filterFieldExprAll(fieldValue any, allValue any) (bool, error) {
-	query, ok := allValue.(*types.Array)
-	if !ok {
-		return false, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue, "$all needs an array", "$all")
+// parseAllMode validates the structure of $all and distinguishes a list of
+// $elemMatch conditions from a list of equality and regex operands.
+func parseAllMode(query *types.Array) (bool, error) {
+	elementMode := false
+	if query.Len() > 0 {
+		first, _ := must.NotFail(query.Get(0)).(*types.Document)
+		elementMode = first.Command() == "$elemMatch"
 	}
-
-	if query.Len() == 0 {
-		return false, nil
-	}
-
-	if _, ok := fieldValue.(*types.Document); ok {
-		return false, nil
-	}
-	array, isArray := fieldValue.(*types.Array)
 	for i := range query.Len() {
 		operand := must.NotFail(query.Get(i))
-		if regex, ok := operand.(types.Regex); ok {
-			matched, err := filterFieldRegex(fieldValue, regex)
-			if !matched || err != nil {
+		entry, _ := operand.(*types.Document)
+		if elementMode {
+			if entry.Command() != "$elemMatch" {
+				return false, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue,
+					"$all/$elemMatch has to be consistent", "$all")
+			}
+			condition, ok := must.NotFail(entry.Get("$elemMatch")).(*types.Document)
+			if !ok {
+				return false, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue,
+					"$elemMatch needs an Object", "$elemMatch")
+			}
+			if err := checkElemMatchScope(condition); err != nil {
 				return false, err
 			}
 			continue
 		}
-		if isArray {
-			if !array.Contains(operand) {
-				return false, nil
+		switch entry.Command() {
+		case "$eq", "$ne", "$lt", "$lte", "$gt", "$gte", "$in", "$nin", "$exists", "$type", "$size",
+			"$all", "$elemMatch", "$mod", "$regex", "$options", "$not", "$bitsAnySet", "$bitsAnyClear",
+			"$bitsAllSet", "$bitsAllClear", "$geoWithin", "$within", "$geoIntersects", "$near", "$nearSphere":
+			return false, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue,
+				"no $ expressions in $all", "$all")
+		}
+	}
+	return elementMode, nil
+}
+
+// filterFieldExprAll requires each member to match independently. A dotted
+// path can supply a different candidate field value for each member.
+func filterFieldExprAll(docs []*types.Document, filterKey, filterSuffix string, allValue any) (bool, error) {
+	query, ok := allValue.(*types.Array)
+	if !ok {
+		return false, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue, "$all needs an array", "$all")
+	}
+	if query.Len() == 0 {
+		return false, nil
+	}
+	elementMode, err := parseAllMode(query)
+	if err != nil {
+		return false, err
+	}
+	for i := range query.Len() {
+		operand := must.NotFail(query.Get(i))
+		if elementMode {
+			operand = must.NotFail(operand.(*types.Document).Get("$elemMatch"))
+		}
+		var matched bool
+		for _, doc := range docs {
+			if elementMode {
+				matched, err = filterFieldExprElemMatch(doc, filterKey, filterSuffix, operand)
+			} else {
+				value, getErr := doc.Get(filterSuffix)
+				if getErr != nil {
+					value = types.Null
+				}
+				if regex, ok := operand.(types.Regex); ok {
+					matched, err = filterFieldRegex(value, regex)
+				} else {
+					matched = matchesEquality(value, operand)
+				}
 			}
-		} else if types.Compare(fieldValue, operand) != types.Equal {
+			if err != nil {
+				return false, err
+			}
+			if matched {
+				break
+			}
+		}
+		if !matched {
 			return false, nil
 		}
 	}
@@ -2210,6 +2258,14 @@ var negationOperators = []string{"$ne", "$nin", "$not"}
 func filterQuantified(docs []*types.Document, filterKey, filterSuffix string, expr *types.Document) (bool, error) {
 	for _, k := range expr.Keys() {
 		if k == "$options" && expr.Has("$regex") {
+			continue
+		}
+
+		if k == "$all" {
+			matched, err := filterFieldExprAll(docs, filterKey, filterSuffix, must.NotFail(expr.Get(k)))
+			if !matched || err != nil {
+				return false, err
+			}
 			continue
 		}
 

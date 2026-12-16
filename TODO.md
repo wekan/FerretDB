@@ -168,7 +168,7 @@ newest push, and the platforms each test image publishes from its registry.
   with all-digit components stay after redaction. Scalar `$all`,
   `$elemMatch`, and `$mod` can participate in the early filter.
   Binary bit tests can also participate. Verify remaining redaction-safe
-  predicates.
+  predicates. Query `$all` supports independent `$elemMatch` members.
   Time and update-description predicates use the metadata already
   present before image lookup, as do whole namespace, document keys and direct embedded key paths,
   resume token metadata, and collection UUID predicates. MongoDB 8.0 and FerretDB

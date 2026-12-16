@@ -470,3 +470,62 @@ func TestQueryPositionalProjectionLogicalMatch(t *testing.T) {
 		})
 	}
 }
+
+func TestQueryAllElemMatch(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertMany(ctx, []any{
+		bson.M{"_id": "split", "rows": bson.A{bson.M{"score": 1}, bson.M{"score": 9}}, "numbers": bson.A{1, 9}},
+		bson.M{"_id": "low", "rows": bson.A{bson.M{"score": 1}}, "numbers": bson.A{1}},
+		bson.M{"_id": "scalar", "rows": bson.M{"score": 1}, "numbers": 1},
+		bson.M{"_id": "dotted", "nested": bson.A{
+			bson.M{"rows": bson.A{bson.M{"score": 1}}},
+			bson.M{"rows": bson.A{bson.M{"score": 9}}},
+		}},
+		bson.M{"_id": "missing"},
+	})
+	require.NoError(t, err)
+	elem := func(value any) bson.D { return bson.D{{"$elemMatch", value}} }
+	documents := bson.A{elem(bson.D{{"score", bson.D{{"$lt", 3}}}}), elem(bson.D{{"score", bson.D{{"$gt", 7}}}})}
+	scalars := bson.A{elem(bson.D{{"$lt", 3}}), elem(bson.D{{"$gt", 7}})}
+	for _, tc := range []struct {
+		field string
+		all   bson.A
+		id    string
+	}{
+		{"rows", documents, "split"},
+		{"nested.rows", documents, "dotted"},
+		{"numbers", scalars, "split"},
+	} {
+		t.Run(tc.field, func(t *testing.T) {
+			filter := bson.D{{tc.field, bson.D{{"$all", tc.all}}}}
+			cursor, err := collection.Find(ctx, filter)
+			require.NoError(t, err)
+			var rows []struct {
+				ID string `bson:"_id"`
+			}
+			require.NoError(t, cursor.All(ctx, &rows))
+			require.Len(t, rows, 1)
+			require.Equal(t, tc.id, rows[0].ID)
+		})
+	}
+
+	empty := collection.Database().Collection(collection.Name() + "_empty")
+	for _, tc := range []struct {
+		name, message string
+		all           bson.A
+	}{
+		{"MixedElemMatchFirst", "$all/$elemMatch has to be consistent", bson.A{elem(bson.D{}), 1}},
+		{"MixedLiteralFirst", "no $ expressions in $all", bson.A{1, elem(bson.D{})}},
+		{"BadElemMatch", "$elemMatch needs an Object", bson.A{elem(1)}},
+		{"OtherFieldOperator", "no $ expressions in $all", bson.A{bson.D{{"$gt", 1}}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := empty.FindOne(ctx, bson.D{{"rows", bson.D{{"$all", tc.all}}}}).Err()
+			var commandErr mongo.CommandError
+			require.ErrorAs(t, err, &commandErr)
+			require.Equal(t, int32(2), commandErr.Code)
+			require.Contains(t, commandErr.Message, tc.message)
+		})
+	}
+}

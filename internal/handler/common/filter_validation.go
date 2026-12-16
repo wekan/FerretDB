@@ -125,16 +125,22 @@ func validateMatchPredicate(name string, operand any) error {
 		}
 	case "$in", "$nin", "$all":
 		if values, ok := operand.(*types.Array); ok {
+			var elementMode bool
+			if name == "$all" {
+				var err error
+				if elementMode, err = parseAllMode(values); err != nil {
+					return err
+				}
+			}
 			for i := range values.Len() {
 				value := must.NotFail(values.Get(i))
 				if _, undefined := value.(types.UndefinedType); undefined {
 					return undefinedMatchOperand()
 				}
-				if name == "$all" {
-					if doc, ok := value.(*types.Document); ok && doc.Command() == "$elemMatch" {
-						if err := validateMatchPredicate("$elemMatch", must.NotFail(doc.Get("$elemMatch"))); err != nil {
-							return err
-						}
+				if elementMode {
+					doc := value.(*types.Document)
+					if err := validateMatchPredicate("$elemMatch", must.NotFail(doc.Get("$elemMatch"))); err != nil {
+						return err
 					}
 				}
 			}
