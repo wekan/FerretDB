@@ -17,6 +17,7 @@ package stages
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"time"
 
@@ -47,6 +48,17 @@ func validateStage(stage *types.Document, scope map[string]bool, explain bool) e
 		return err
 	}
 	name := stage.Command()
+	// Validate nested pipelines in their own scopes before advancing the
+	// caller's scope. A lookup let expression still sees its input metadata.
+	if _, tracked := scope["SEARCH_META"]; tracked {
+		switch name {
+		case "$search":
+			scope["SEARCH_META"] = true
+		case "$searchMeta", "$lookup", "$unionWith":
+			parent := scope
+			defer func() { parent["SEARCH_META"] = false }()
+		}
+	}
 	if _, registered := Stages[name]; !registered {
 		if _, recognized := unsupportedStages[name]; !recognized {
 			return unrecognizedStage(name)
@@ -62,6 +74,7 @@ func validateStage(stage *types.Document, scope map[string]bool, explain bool) e
 	case "$lookup", "$unionWith", "$facet":
 		if explain && name == "$facet" {
 			_, err := parseFacet(stage, func(name string, branch []any) (facetField, error) {
+				scope := maps.Clone(scope)
 				for _, child := range branch {
 					if err := validateStage(child.(*types.Document), scope, true); err != nil {
 						return facetField{}, err
@@ -95,7 +108,7 @@ func validateStage(stage *types.Document, scope map[string]bool, explain bool) e
 		}
 		if name == "$facet" {
 			for _, branch := range spec.Keys() {
-				if err := validateNestedPipelineVariables(spec, branch, scope, explain); err != nil {
+				if err := validateNestedPipelineVariables(spec, branch, maps.Clone(scope), explain); err != nil {
 					return err
 				}
 			}
@@ -109,6 +122,10 @@ func validateStage(stage *types.Document, scope map[string]bool, explain bool) e
 			if err != nil {
 				return err
 			}
+		}
+		scope = maps.Clone(scope)
+		if _, tracked := scope["SEARCH_META"]; tracked {
+			scope["SEARCH_META"] = false
 		}
 		return validateNestedPipelineVariables(spec, "pipeline", scope, explain)
 	default:

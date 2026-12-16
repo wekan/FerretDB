@@ -81,6 +81,39 @@ func TestAggregateLocalTextSearch(t *testing.T) {
 			require.Equal(t, "$$SEARCH_META", row["literal"])
 		}
 	})
+	t.Run("SearchVariableScope", func(t *testing.T) {
+		project := bson.M{"$project": bson.M{"_id": 0, "total": "$$SEARCH_META.count.total"}}
+		group := bson.M{"$group": bson.M{"_id": nil, "n": bson.M{"$sum": 1}}}
+		replace := bson.M{"$replaceWith": bson.M{"name": "$title"}}
+		want := []bson.M{{"total": int64(2)}}
+		for _, stage := range []bson.M{group, replace, bson.M{"$count": "n"}, bson.M{"$facet": bson.M{"hits": bson.A{group, project}}}} {
+			require.Equal(t, want, run(t, search, bson.M{"$limit": 1}, stage, project))
+		}
+		noHits := bson.M{"$search": bson.M{"text": text("absent"), "count": bson.M{"type": "total"}}}
+		require.Equal(t, []bson.M{{"total": int64(0)}}, run(t, noHits, bson.M{"$facet": bson.M{"hits": bson.A{project}}}, project))
+		empty := coll.Database().Collection(coll.Name() + "_empty")
+		require.NoError(t, coll.Database().CreateCollection(ctx, empty.Name()))
+		defer empty.Drop(ctx)
+		lookup := bson.M{"$lookup": bson.M{"from": coll.Name(), "localField": "_id", "foreignField": "_id", "as": "same"}}
+		union := bson.M{"$unionWith": coll.Name()}
+		for name, pipeline := range map[string]bson.A{
+			"Unbound":       {project},
+			"AfterLookup":   {search, lookup, project},
+			"AfterUnion":    {search, union, project},
+			"MetaOnly":      {bson.M{"$searchMeta": search["$search"]}, project},
+			"FacetBoundary": {search, bson.M{"$facet": bson.M{"nested": bson.A{lookup, project}}}},
+			"UnionBranch":   {search, bson.M{"$unionWith": bson.M{"coll": coll.Name(), "pipeline": bson.A{project}}}},
+		} {
+			t.Run(name, func(t *testing.T) {
+				_, err := empty.Aggregate(ctx, pipeline)
+				var cmd mongo.CommandError
+				require.ErrorAs(t, err, &cmd)
+				require.EqualValues(t, 6347902, cmd.Code)
+			})
+		}
+		require.Equal(t, want, run(t, search, bson.M{"$facet": bson.M{"joined": bson.A{lookup}, "other": bson.A{group, project}}}, project))
+		require.Len(t, run(t, bson.M{"$project": bson.M{"x": bson.M{"$literal": "$$SEARCH_META"}}}), 4)
+	})
 	t.Run("CountBeforeLimit", func(t *testing.T) {
 		rows := run(t, search, bson.M{"$limit": 1}, bson.M{"$project": bson.M{"_id": 0, "total": "$$SEARCH_META.count.total"}})
 		require.Equal(t, []bson.M{{"total": int64(2)}}, rows)

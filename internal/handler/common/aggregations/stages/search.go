@@ -517,7 +517,7 @@ func (s *textSearch) ProcessWithStats(ctx context.Context, input types.Documents
 		return struct{}{}, out, nil
 	})
 	closer.Add(result)
-	return result, nil
+	return &aggregations.SearchOutput{DocumentsIterator: result, Metadata: meta}, nil
 }
 
 func (stage *textSearch) parseSearchEquals(raw any) (searchPredicate, error) {

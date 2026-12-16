@@ -42,6 +42,7 @@ type document interface {
 // It is used to locate the document in the backend.
 type Document struct {
 	searchMeta           *Document
+	searchVariable       *Document
 	searchScore          float64
 	scoreDetails         *Document
 	compiledRegex        *CompiledRegex
@@ -106,6 +107,21 @@ func (d *Document) SetTextScore(score float64) {
 func (d *Document) SetSearchMetadata(score float64, meta *Document) {
 	d.checkFrozen()
 	d.searchScore, d.searchMeta = score, meta
+	d.searchVariable = meta
+}
+
+// SearchVariable is the pipeline count, independent of any hit score.
+func (d *Document) SearchVariable() *Document { return d.searchVariable }
+
+// WithSearchVariable attaches pipeline metadata to a replacement document
+// without mutating a possibly frozen or shared result.
+func (d *Document) WithSearchVariable(meta *Document) *Document {
+	if d.searchVariable == meta {
+		return d
+	}
+	out := d.DeepCopy()
+	out.searchVariable = meta
+	return out
 }
 
 // SearchMetadata returns the score and shared read-only metadata of a text search.
@@ -135,6 +151,7 @@ func (d *Document) SetScore(score float64, details *Document) {
 func (d *Document) CopyScoreMetadata(source *Document) {
 	d.checkFrozen()
 	d.searchScore, d.searchMeta = source.searchScore, source.searchMeta
+	d.searchVariable = source.searchVariable
 	d.vectorSearchScore, d.hasVectorSearchScore = source.vectorSearchScore, source.hasVectorSearchScore
 	d.textScore, d.hasTextScore = source.textScore, source.hasTextScore
 	d.score, d.hasScore, d.scoreDetails = source.score, source.hasScore, source.scoreDetails

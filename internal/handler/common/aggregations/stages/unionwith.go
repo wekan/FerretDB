@@ -267,3 +267,6 @@ func unionDocuments(ctx context.Context, upstream types.DocumentsIterator, close
 var (
 	_ aggregations.Stage = (*UnionWith)(nil)
 )
+
+// EndsSearchScope marks the end of the upstream $$SEARCH_META binding.
+func (*UnionWith) EndsSearchScope() {}

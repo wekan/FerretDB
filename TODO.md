@@ -324,8 +324,7 @@ newest push, and the platforms each test image publishes from its registry.
 - **Search:** implement physical inverted indexes,
   full Lucene folding tables and HTML token boundary parity,
   remaining language analyzers and Romanian stopwords. Verify overlapping
-  synonym rules and position gaps against Atlas. Extend `$$SEARCH_META` scope
-  across document-replacing stages and validate variable boundaries on empty inputs.
+  synonym rules and position gaps against Atlas.
 - **Search fusion stages:** add disk-backed sorting and merging for ranking keys
   and offsets, and extend spilling to remaining blocking stages in branches.
 - **Indexed vector search:** PostgreSQL supports filtered and unfiltered HNSW queries

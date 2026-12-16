@@ -156,7 +156,7 @@ func NewExpression(expression string, opts *commonpath.FindValuesOpts) (*Express
 // that case it returns empty array instead of error.
 func (e *Expression) Evaluate(doc *types.Document) (any, error) {
 	if e.searchMeta {
-		_, meta := doc.SearchMetadata()
+		meta := doc.SearchVariable()
 		if meta == nil {
 			return nil, newExpressionError(ErrUndefinedVariable, "SEARCH_META")
 		}

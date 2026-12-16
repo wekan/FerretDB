@@ -209,6 +209,9 @@ func replaceConstantReferences(expr any, variables, input *types.Document, defer
 		}
 		// Keep explicit ROOT and CURRENT references distinct: a local
 		// CURRENT binding must not redirect a ROOT path to another document.
+		if available, tracked := deferred["SEARCH_META"]; name == "SEARCH_META" && tracked && !available {
+			return nil, handlererrors.NewCommandErrorMsg(6347902, "Can't access $$SEARCH_META without a preceding $search in scope")
+		}
 		if name == "REMOVE" || deferred[name] || name == "SEARCH_META" && !constant {
 			return expr, nil
 		}

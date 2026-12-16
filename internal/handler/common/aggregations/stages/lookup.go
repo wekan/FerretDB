@@ -386,3 +386,6 @@ func valuesMatch(local, foreign any) bool {
 var (
 	_ aggregations.Stage = (*Lookup)(nil)
 )
+
+// EndsSearchScope marks the end of the upstream $$SEARCH_META binding.
+func (*Lookup) EndsSearchScope() {}

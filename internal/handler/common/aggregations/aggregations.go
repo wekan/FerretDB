@@ -72,9 +72,30 @@ func (s *StageExecutionStats) NamedBranch(name string, stageCount int) []StageEx
 	return branch
 }
 
+// SearchOutput exposes the count even when the search returned no hits.
+type SearchOutput struct {
+	types.DocumentsIterator
+	Metadata *types.Document
+}
+
+type searchVariableKey struct{}
+type searchVariableOutput struct {
+	types.DocumentsIterator
+	meta *types.Document
+}
+
+func (out *searchVariableOutput) Next() (struct{}, *types.Document, error) {
+	key, doc, err := out.DocumentsIterator.Next()
+	if err == nil {
+		doc = doc.WithSearchVariable(out.meta)
+	}
+	return key, doc, err
+}
+
 // ProcessPipelineWithStats executes the pipeline and optionally measures each stage.
 func ProcessPipelineWithStats(ctx context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser, stages []Stage, stats []StageExecutionStats) (types.DocumentsIterator, error) {
 	must.BeTrue(stats == nil || len(stats) == len(stages))
+	meta, _ := ctx.Value(searchVariableKey{}).(*types.Document)
 	iter = iterator.WithContext(ctx, iter)
 	for i, stage := range stages {
 		if err := ctx.Err(); err != nil {
@@ -94,12 +115,21 @@ func ProcessPipelineWithStats(ctx context.Context, iter types.DocumentsIterator,
 				next, err = stage.Process(ctx, iter, closer)
 			}
 			stats[i].Elapsed += time.Since(start)
-			if err == nil {
-				next = stats[i].MeasureOutput(next)
-			}
 		}
 		if err != nil {
 			return nil, err
+		}
+		if _, boundary := stage.(interface{ EndsSearchScope() }); boundary && meta != nil {
+			meta = nil
+			ctx = context.WithValue(ctx, searchVariableKey{}, meta)
+		} else if search, ok := next.(*SearchOutput); ok {
+			meta = search.Metadata
+			ctx = context.WithValue(ctx, searchVariableKey{}, meta)
+		} else if meta != nil {
+			next = &searchVariableOutput{DocumentsIterator: next, meta: meta}
+		}
+		if stats != nil {
+			next = stats[i].MeasureOutput(next)
 		}
 		iter = iterator.WithContext(ctx, next)
 	}

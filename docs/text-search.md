@@ -517,7 +517,30 @@ which variants qualify.
 
 ### Metadata in later stages
 
-Project metadata from hits before replacing or grouping documents.
+The [`$$SEARCH_META` variable](https://www.mongodb.com/docs/search/query/aggregation-stages/search/)
+holds the original search count across `$group`, `$replaceWith`, `$count` and
+`$facet`. For example, return a page and the total even when the page is empty.
+
+```javascript
+db.articles.aggregate([
+  { $search: {
+    text: { path: "title", query: "release" },
+    count: { type: "total" }
+  } },
+  { $facet: { page: [{ $skip: 10 }, { $limit: 10 }] } },
+  { $set: { total: "$$SEARCH_META.count.total" } }
+]);
+```
+
+Project per-hit scores before grouping if you need them later. The count
+belongs to the pipeline and does not give a new group its own hit score.
+Copy the count into a field before `$lookup` or `$unionWith` if you need it
+afterward. Each facet branch has its own scope. Using `$$SEARCH_META` without
+a preceding `$search`, after either boundary, or after `$searchMeta` raises
+an error even on empty input. Read the count document directly when using
+`$searchMeta`.
+
+
 A [fusion pipeline](vector-search.md) can use a text branch alongside a
 vector branch in `$rankFusion` or `$scoreFusion`. Read the combined result
 with `{ $meta: "score" }`. Individual search counts stay in their branch.

@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Preserve `$$SEARCH_META` across grouping, document replacement, counts
+  and facets, including facets with zero hits. Reject references outside
+  search scope before execution, even on empty collections. Keep lookup
+  and union boundaries local to their pipeline.
+
 - Support collection-backed equivalent and explicit synonyms in local
   `$search` and `$searchMeta`. Resolve multiword phrases within a string
   and reload selected mappings for each execution.

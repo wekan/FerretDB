@@ -1158,7 +1158,7 @@ func optimizeAggregateConstants(pipeline []any, vars *types.Document) error {
 // aggregateVariableScope contains system and command variables visible before
 // entering a stage or a nested lexical scope.
 func aggregateVariableScope(vars *types.Document) map[string]bool {
-	scope := map[string]bool{"NOW": true, "CLUSTER_TIME": true, "SEARCH_META": true, "USER_ROLES": true}
+	scope := map[string]bool{"NOW": true, "CLUSTER_TIME": true, "SEARCH_META": false, "USER_ROLES": true}
 	for _, name := range vars.Keys() {
 		scope[name] = true
 	}
