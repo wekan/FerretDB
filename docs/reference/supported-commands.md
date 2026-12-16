@@ -690,7 +690,7 @@ The catalog implementation is tested locally with DuckDB and Turso.
 |                                   | `writeConcern`                 |                           | ⚠️     | Ignored                                                   |
 |                                   | `encryptedFields`              |                           | ⚠️     |                                                           |
 |                                   | `comment`                      |                           | ⚠️     | Ignored                                                   |
-| `createIndexes`                   |                                |                           | ✅     |                                                           |
+| `createIndexes`                   |                                |                           | ✅     | Ordinary SQLite B-tree indexes reject numeric path components that match both an array position and a field in one of the array’s child documents. The same check applies to subsequent inserts and updates. |
 |                                   | `indexes`                      |                           | ✅     |                                                           |
 |                                   |                                | `key`                     | ✅     |                                                           |
 |                                   |                                | `name`                    | ✅️    |                                                           |

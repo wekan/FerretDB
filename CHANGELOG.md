@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Reject ambiguous numeric array field names when creating ordinary SQLite
+  B-tree indexes or writing documents covered by those indexes.
+
 - Support numeric array positions and numeric document fields in bounded
   SQLite B-tree scans, including compound keys with a multikey sibling.
 

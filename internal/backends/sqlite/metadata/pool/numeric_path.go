@@ -1,0 +1,49 @@
+// Copyright 2021 FerretDB Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package pool
+
+import (
+	"database/sql/driver"
+	"errors"
+	"strings"
+
+	"modernc.org/sqlite"
+
+	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/handler/sjson"
+)
+
+// ValidateNumericPathFunction validates a numeric B-tree index path.
+const ValidateNumericPathFunction = "ferret_validate_numeric_index_path"
+
+func init() {
+	sqlite.MustRegisterDeterministicScalarFunction(ValidateNumericPathFunction, 2,
+		func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
+			data, ok := args[0].(string)
+			path, validPath := args[1].(string)
+			if !ok || !validPath {
+				return nil, errors.New("numeric index validation requires a JSON document and field path")
+			}
+			parts := strings.Split(path, ".")
+			doc, err := sjson.UnmarshalFields([]byte(data), parts[:1])
+			if err != nil {
+				return nil, err
+			}
+			if err = backends.ValidateNumericIndexPath(doc, parts); err != nil {
+				return nil, err
+			}
+			return int64(1), nil
+		})
+}

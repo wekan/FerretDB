@@ -30,10 +30,13 @@ import (
 // HashedKeyFunction is the deterministic SQL function for BSON hashed keys.
 const HashedKeyFunction = "ferret_hashed_key"
 
-// MapHashedIndexError translates a SQLite expression-index error to its wire code.
-func MapHashedIndexError(err error) error {
+// MapIndexKeyError translates a SQLite expression-index error to its wire code.
+func MapIndexKeyError(err error) error {
 	if err != nil && strings.Contains(err.Error(), backends.HashedIndexArrayMessage) {
 		return handlererrors.NewCommandErrorMsg(handlererrors.ErrHashedIndexArray, err.Error())
+	}
+	if err != nil && strings.Contains(err.Error(), backends.ErrIndexBoundsAmbiguousPath.Error()) {
+		return handlererrors.NewCommandErrorMsg(16746, err.Error())
 	}
 	return err
 }

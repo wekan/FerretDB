@@ -231,7 +231,17 @@ func (h *Handler) updateDocument(ctx context.Context, params *common.UpdateParam
 
 		result, err := common.UpdateDocument(ctx, c, "update", iter, &u, geoChecks)
 		if err != nil {
-			return 0, 0, nil, lazyerrors.Error(err)
+			var commandErr *handlererrors.CommandError
+			if !errors.As(err, &commandErr) || commandErr.Code() != 16746 {
+				return 0, 0, nil, lazyerrors.Error(err)
+			}
+			writeErrors.Append(WriteErrorDocument(&mongo.WriteError{
+				Index: i, Code: int(commandErr.Code()), Message: commandErr.Err().Error(),
+			}))
+			if params.Ordered {
+				break
+			}
+			continue
 		}
 
 		matched += result.Matched.Count

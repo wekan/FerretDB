@@ -33,11 +33,15 @@ const (
 	//   2: the SJSON schema expression is appended to eligible single-field
 	//      indexes, making BSON-aware distinct scans covering;
 	//   3: an index whose leading key is ARRAY.FIELD gets its multikey side
-	//      table (multikey.go).
-	CurrentIndexFormat = 3
+	//      table (multikey.go);
+	//   4: indexes with numeric path components receive write validation triggers.
+	CurrentIndexFormat = 4
 
 	// coveringIndexFormat is the format that added covering distinct indexes.
 	coveringIndexFormat = 2
+
+	// multikeyIndexFormat is the format that added multikey side tables.
+	multikeyIndexFormat = 3
 
 	// DefaultColumn is a column name for all fields.
 	DefaultColumn = backends.ReservedPrefix + "sjson"

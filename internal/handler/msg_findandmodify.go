@@ -287,6 +287,11 @@ func (h *Handler) findAndModifyDocument(ctx context.Context, params *common.Find
 func handleUpdateError(db, coll, command string, err error) error {
 	var be *backends.Error
 	var ve *types.ValidationError
+	var ce *handlererrors.CommandError
+
+	if errors.As(err, &ce) && ce.Code() == 16746 {
+		return common.NewUpdateError(ce.Code(), ce.Err().Error(), command)
+	}
 
 	if errors.As(err, &be) && be.Code() == backends.ErrorCodeInsertDuplicateID {
 		err = common.NewUpdateError(

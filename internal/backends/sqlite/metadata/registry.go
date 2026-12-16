@@ -304,7 +304,7 @@ func (r *Registry) upgradeIndexFormat(
 		return nil
 	}
 
-	r.l.InfoContext(ctx, "Upgrading SQLite indexes for covering distinct scans",
+	r.l.InfoContext(ctx, "Upgrading SQLite index formats",
 		slog.String("collection", c.Name),
 	)
 
@@ -312,11 +312,17 @@ func (r *Registry) upgradeIndexFormat(
 		// Format 3: the multikey side tables, built from the existing documents.
 		// A collection already at format 2 gets only this step: its covering
 		// indexes are not rebuilt again.
-		if err := ensureMultikey(ctx, tx, c.TableName, c.Settings.Indexes); err != nil {
-			return lazyerrors.Error(err)
+		if c.Settings.IndexFormat < multikeyIndexFormat {
+			if err := ensureMultikey(ctx, tx, c.TableName, c.Settings.Indexes); err != nil {
+				return lazyerrors.Error(err)
+			}
 		}
 
 		for _, index := range c.Settings.Indexes {
+			// Existing invalid rows remain visible so they can be repaired.
+			if err := ensureNumericIndexChecks(ctx, tx, c.TableName, index, false); err != nil {
+				return err
+			}
 			if c.Settings.IndexFormat >= coveringIndexFormat || !coveringDistinctIndex(index) {
 				continue
 			}
@@ -1135,8 +1141,11 @@ func (r *Registry) indexesCreate(ctx context.Context, dbName, collectionName str
 					return err
 				}
 			}
+			if err := ensureNumericIndexChecks(ctx, tx, c.TableName, index, true); err != nil {
+				return err
+			}
 			if _, err := tx.ExecContext(ctx, indexCreateSQL(c.TableName, index)); err != nil {
-				return pool.MapHashedIndexError(err)
+				return pool.MapIndexKeyError(err)
 			}
 			if a, f, ok := MultikeyPath(index); ok && !slices.Contains(multikeyPaths(existing), [2]string{a, f}) {
 				multikey = append(multikey, index)
@@ -1210,6 +1219,12 @@ func (r *Registry) indexesDrop(ctx context.Context, dbName, collectionName strin
 			q := "DROP INDEX " + journalIdentifier(c.TableName+"_"+name)
 			if _, err := tx.ExecContext(ctx, q); err != nil {
 				return err
+			}
+			insert, update := numericIndexTriggerNames(c.TableName, name)
+			for _, trigger := range []string{insert, update} {
+				if _, err := tx.ExecContext(ctx, "DROP TRIGGER IF EXISTS "+trigger); err != nil {
+					return err
+				}
 			}
 			dropped = append(dropped, c.Settings.Indexes[i])
 			c.Settings.Indexes = slices.Delete(c.Settings.Indexes, i, i+1)

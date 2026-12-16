@@ -364,7 +364,7 @@ func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllPa
 					return backends.NewError(backends.ErrorCodeInsertDuplicateID, err)
 				}
 
-				return lazyerrors.Error(pool.MapHashedIndexError(err))
+				return lazyerrors.Error(pool.MapIndexKeyError(err))
 			}
 		}
 
@@ -454,7 +454,7 @@ func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllPa
 
 			r, err := tx.ExecContext(ctx, q, string(b), arg)
 			if err != nil {
-				return lazyerrors.Error(pool.MapHashedIndexError(err))
+				return lazyerrors.Error(pool.MapIndexKeyError(err))
 			}
 
 			ra, err := r.RowsAffected()

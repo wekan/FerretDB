@@ -1505,3 +1505,33 @@ func TestChangeJournalImageDefaultUpgrade(t *testing.T) {
 		require.Len(t, record.CollectionUUID.B, 16)
 	}
 }
+
+func TestUpgradeNumericIndexChecks(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Ctx(t)
+	sp, err := state.NewProvider("")
+	require.NoError(t, err)
+	r, err := NewRegistry(testutil.TestSQLiteURI(t, ""), 100, testutil.Logger(t), sp)
+	require.NoError(t, err)
+	t.Cleanup(r.Close)
+
+	dbName, name := testutil.DatabaseName(t), testutil.CollectionName(t)
+	db, err := r.DatabaseGetOrCreate(ctx, dbName)
+	require.NoError(t, err)
+	index := IndexInfo{Name: "by_position", Key: []IndexKeyPair{{Field: "items.0"}}}
+	require.NoError(t, r.IndexesCreate(ctx, dbName, name, []IndexInfo{index}))
+	c := mustCollectionGet(t, ctx, r, dbName, name)
+	insertTrigger, updateTrigger := numericIndexTriggerNames(c.TableName, index.Name)
+	for _, trigger := range []string{insertTrigger, updateTrigger} {
+		_, err = db.ExecContext(ctx, "DROP TRIGGER "+trigger)
+		require.NoError(t, err)
+	}
+
+	c.Settings.IndexFormat = multikeyIndexFormat
+	require.NoError(t, r.upgradeIndexFormat(ctx, dbName, db, c, new(indexUpgradeProgress)))
+	q := "SELECT count(*) FROM sqlite_master WHERE type = 'trigger' AND name IN (?, ?)"
+	var n int
+	require.NoError(t, db.QueryRowContext(ctx, q, c.TableName+"_"+index.Name+"__numeric_path_insert", c.TableName+"_"+index.Name+"__numeric_path_update").Scan(&n))
+	require.Equal(t, 2, n)
+	require.Equal(t, CurrentIndexFormat, c.Settings.IndexFormat)
+}

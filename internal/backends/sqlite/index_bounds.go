@@ -18,7 +18,6 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 
@@ -199,17 +198,10 @@ func selectIndexPosition(array *types.Array, path []string) (indexPathValue, boo
 	if len(path) == 0 {
 		return indexPathValue{}, false, nil
 	}
-	field := path[0]
-	position, err := strconv.Atoi(field)
-	if err != nil || position < 0 || position >= array.Len() || strconv.Itoa(position) != field {
-		return indexPathValue{}, false, nil
+	selected, ok, err := backends.SelectNumericIndexPosition(array, path[0])
+	if !ok || err != nil {
+		return indexPathValue{}, false, err
 	}
-	for i := 0; i < array.Len(); i++ {
-		if doc, ok := must.NotFail(array.Get(i)).(*types.Document); ok && doc.Has(field) {
-			return indexPathValue{}, false, backends.ErrIndexBoundsAmbiguousPath
-		}
-	}
-	selected := must.NotFail(array.Get(position))
 	remaining := path[1:]
 	if nested, ok := selected.(*types.Array); ok && len(remaining) == 0 && nested.Len() == 0 {
 		selected = emptyArrayIndexKey{}

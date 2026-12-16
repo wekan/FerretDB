@@ -220,3 +220,58 @@ func TestFindIndexBoundsNumericPaths(t *testing.T) {
 		})
 	}
 }
+
+func TestNumericIndexRejectsAmbiguousArrayField(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+		t.Skip("numeric B-tree index key validation requires SQLite or MongoDB")
+	}
+	ctx, coll := setup.Setup(t)
+	ambiguous := bson.A{bson.M{"score": 4}, bson.M{"0": bson.M{"score": 6}}}
+	_, err := coll.InsertOne(ctx, bson.M{"_id": 1, "items": ambiguous})
+	require.NoError(t, err)
+	model := mongo.IndexModel{Keys: bson.D{{Key: "items.0.score", Value: 1}}}
+	_, err = coll.Indexes().CreateOne(ctx, model)
+	var commandErr mongo.CommandError
+	require.ErrorAs(t, err, &commandErr)
+	require.EqualValues(t, 16746, commandErr.Code)
+	_, err = coll.DeleteOne(ctx, bson.M{"_id": 1})
+	require.NoError(t, err)
+	index, err := coll.Indexes().CreateOne(ctx, model)
+	require.NoError(t, err)
+	_, err = coll.InsertMany(ctx, []any{
+		bson.M{"_id": 1, "items": bson.A{bson.M{"score": 4}}},
+		bson.M{"_id": 2, "items": ambiguous},
+		bson.M{"_id": 3, "items": bson.A{bson.M{"score": 6}}},
+	}, options.InsertMany().SetOrdered(false))
+	var bulkErr mongo.BulkWriteException
+	require.ErrorAs(t, err, &bulkErr)
+	require.Len(t, bulkErr.WriteErrors, 1)
+	require.Equal(t, 1, bulkErr.WriteErrors[0].Index)
+	require.Equal(t, 16746, bulkErr.WriteErrors[0].Code)
+
+	_, err = coll.UpdateOne(ctx, bson.M{"_id": 1}, bson.M{"$set": bson.M{"items": ambiguous}})
+	var writeErr mongo.WriteException
+	require.ErrorAs(t, err, &writeErr)
+	require.Len(t, writeErr.WriteErrors, 1)
+	require.Equal(t, 16746, writeErr.WriteErrors[0].Code)
+	_, err = coll.BulkWrite(ctx, []mongo.WriteModel{
+		mongo.NewUpdateOneModel().SetFilter(bson.M{"_id": 1}).SetUpdate(bson.M{"$set": bson.M{"status": "first"}}),
+		mongo.NewUpdateOneModel().SetFilter(bson.M{"_id": 1}).SetUpdate(bson.M{"$set": bson.M{"items": ambiguous}}),
+		mongo.NewUpdateOneModel().SetFilter(bson.M{"_id": 3}).SetUpdate(bson.M{"$set": bson.M{"status": "last"}}),
+	}, options.BulkWrite().SetOrdered(false))
+	require.ErrorAs(t, err, &bulkErr)
+	require.Len(t, bulkErr.WriteErrors, 1)
+	require.Equal(t, 1, bulkErr.WriteErrors[0].Index)
+	require.Equal(t, 16746, bulkErr.WriteErrors[0].Code)
+	n, err := coll.CountDocuments(ctx, bson.M{"status": bson.M{"$exists": true}})
+	require.NoError(t, err)
+	require.EqualValues(t, 2, n)
+	var doc bson.M
+	require.NoError(t, coll.FindOne(ctx, bson.M{"_id": 1}).Decode(&doc))
+	require.Len(t, doc["items"], 1)
+	_, err = coll.Indexes().DropOne(ctx, index)
+	require.NoError(t, err)
+	_, err = coll.InsertOne(ctx, bson.M{"_id": 2, "items": ambiguous})
+	require.NoError(t, err)
+}
