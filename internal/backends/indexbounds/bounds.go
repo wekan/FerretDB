@@ -159,6 +159,10 @@ func indexPaths(doc *types.Document, paths [][]string) []indexPathValue {
 // matchingKey finds an in-range compound key. Paths traversing the same array
 // consume the same element before continuing with their individual suffixes.
 func (b *Bounds) matchingKey(paths []indexPathValue, firstInOrder, validateOnly bool) ([]any, error) {
+	return b.walkKeys(paths, firstInOrder, validateOnly, nil)
+}
+
+func (b *Bounds) walkKeys(paths []indexPathValue, firstInOrder, validateOnly bool, visit func([]any) error) ([]any, error) {
 	var array *types.Array
 	members := make([]int, 0, len(paths))
 	for i, p := range paths {
@@ -195,7 +199,7 @@ func (b *Bounds) matchingKey(paths []indexPathValue, firstInOrder, validateOnly 
 		paths[i] = p
 	}
 	if array != nil && len(members) == 0 {
-		return b.matchingKey(paths, firstInOrder, validateOnly)
+		return b.walkKeys(paths, firstInOrder, validateOnly, visit)
 	}
 	if array == nil {
 		if validateOnly || b.sparse && !slices.ContainsFunc(paths, func(p indexPathValue) bool { return !p.missing }) {
@@ -204,6 +208,9 @@ func (b *Bounds) matchingKey(paths []indexPathValue, firstInOrder, validateOnly 
 		key := make([]any, len(paths))
 		for i, p := range paths {
 			key[i] = p.value
+		}
+		if visit != nil {
+			return nil, visit(key)
 		}
 		if (b.min == nil || b.compare(key, b.min) >= 0) && (b.max == nil || b.compare(key, b.max) < 0) {
 			return key, nil
@@ -228,7 +235,7 @@ func (b *Bounds) matchingKey(paths []indexPathValue, firstInOrder, validateOnly 
 			}
 			p.expanded = true
 		}
-		key, err := b.matchingKey(next, firstInOrder, validateOnly)
+		key, err := b.walkKeys(next, firstInOrder, validateOnly, visit)
 		if err != nil {
 			return nil, err
 		}

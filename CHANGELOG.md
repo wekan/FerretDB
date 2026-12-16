@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Support unique sparse B-tree indexes on SQLite. Enforce BSON key uniqueness
+  across documents during index creation, inserts, and updates, including
+  compound and multikey indexes.
+
 - Honor named and key-pattern index hints on SQLite and MySQL/MariaDB for
   count and aggregation source reads. On SQLite, a sparse hint counts only
   indexed documents, including in driver countDocuments calls.

@@ -19,6 +19,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
 
@@ -161,4 +162,68 @@ func TestFindSparseIndex(t *testing.T) {
 	_, err = coll.CountDocuments(ctx, bson.M{}, options.Count().SetHint("sparse_ax_b"))
 	require.ErrorContains(t, err, "hint")
 	require.Equal(t, []int32{1, 2, 3, 4, 5, 6}, find("dense_ax_b", bson.M{}))
+}
+
+func TestFindSparseIndexUnique(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+		t.Skip("unique sparse B-tree indexes require SQLite or MongoDB")
+	}
+	ctx, coll := setup.Setup(t)
+	key := bson.D{{Key: "a.x", Value: 1}, {Key: "a.y", Value: -1}}
+	model := mongo.IndexModel{Keys: key, Options: options.Index().SetName("unique_sparse").SetSparse(true).SetUnique(true)}
+	insert := func(id int, fields bson.M) error {
+		t.Helper()
+		fields["_id"] = id
+		_, err := coll.InsertOne(ctx, fields)
+		return err
+	}
+	rows := func(entries ...bson.M) bson.M { return bson.M{"a": entries} }
+
+	require.NoError(t, insert(1, bson.M{}))
+	require.NoError(t, insert(2, rows(bson.M{}, bson.M{"x": int32(7)}, bson.M{"x": int64(7)}, bson.M{"y": 2})))
+	require.NoError(t, insert(3, rows(bson.M{"x": float64(7), "y": nil})))
+
+	_, err := coll.Indexes().CreateOne(ctx, model)
+	require.True(t, mongo.IsDuplicateKeyError(err), "%v", err)
+	_, err = coll.DeleteOne(ctx, bson.M{"_id": 3})
+	require.NoError(t, err)
+	_, err = coll.Indexes().CreateOne(ctx, model)
+	require.NoError(t, err)
+
+	require.NoError(t, insert(4, bson.M{}))
+	require.NoError(t, insert(5, rows(bson.M{"x": 7, "y": 2})))
+	require.True(t, mongo.IsDuplicateKeyError(insert(6, rows(bson.M{"x": float64(7), "y": nil}))))
+	require.True(t, mongo.IsDuplicateKeyError(insert(7, rows(bson.M{"x": nil, "y": 2}))))
+
+	require.NoError(t, insert(8, rows(bson.M{"x": bson.A{}})))
+	require.NoError(t, insert(9, rows(bson.M{"x": nil})))
+	require.True(t, mongo.IsDuplicateKeyError(insert(10, rows(bson.M{"x": bson.A{}}))))
+
+	// A failed update must preserve the old document and its unique keys.
+	_, err = coll.UpdateOne(ctx, bson.M{"_id": 5}, bson.M{"$set": rows(bson.M{"x": 7})})
+	require.True(t, mongo.IsDuplicateKeyError(err), "%v", err)
+	require.True(t, mongo.IsDuplicateKeyError(insert(11, rows(bson.M{"x": 7, "y": 2}))))
+	_, err = coll.UpdateOne(ctx, bson.M{"_id": 5}, bson.M{"$unset": bson.M{"a": 1}})
+	require.NoError(t, err)
+	require.NoError(t, insert(11, rows(bson.M{"x": 7, "y": 2})))
+
+	count, err := coll.CountDocuments(ctx, bson.M{}, options.Count().SetHint("unique_sparse"))
+	require.NoError(t, err)
+	require.EqualValues(t, 4, count)
+
+	objectID := primitive.NewObjectID()
+	require.NoError(t, insert(13, rows(bson.M{"x": objectID})))
+	require.NoError(t, insert(14, rows(bson.M{"x": objectID.Hex()})))
+	_, err = coll.DeleteOne(ctx, bson.M{"_id": 13})
+	require.NoError(t, err)
+	require.NoError(t, insert(13, rows(bson.M{"x": objectID})))
+
+	_, err = coll.Indexes().DropOne(ctx, "unique_sparse")
+	require.NoError(t, err)
+	require.NoError(t, insert(12, rows(bson.M{"x": 7})))
+	require.NoError(t, coll.Drop(ctx))
+	_, err = coll.Indexes().CreateOne(ctx, model)
+	require.NoError(t, err)
+	require.NoError(t, insert(2, rows(bson.M{"x": 7})))
 }

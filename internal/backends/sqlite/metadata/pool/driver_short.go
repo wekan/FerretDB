@@ -24,6 +24,8 @@ import (
 	"net/url"
 
 	"github.com/mattn/go-sqlite3"
+
+	"github.com/FerretDB/FerretDB/internal/backends/indexbounds"
 )
 
 type shortSQLiteConnector struct {
@@ -55,7 +57,15 @@ func init() {
 					return err
 				}
 			}
-			return conn.RegisterFunc(HashedKeyFunction, hashedKey, true)
+			if err := conn.RegisterFunc(HashedKeyFunction, hashedKey, true); err != nil {
+				return err
+			}
+			for _, fn := range indexKeyFunctions {
+				if err := conn.RegisterFunc(fn.name, fn.call, true); err != nil {
+					return err
+				}
+			}
+			return conn.RegisterCollation(indexbounds.KeyCollation, indexbounds.CompareEncodedKeys)
 		}}
 		return sql.OpenDB(shortSQLiteConnector{dsn: dsn, driver: d}), nil
 	}

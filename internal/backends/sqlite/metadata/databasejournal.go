@@ -197,6 +197,9 @@ func dropDatabaseWithHistory(ctx context.Context, tx *fsql.Tx, dbName string) er
 		if _, err := tx.ExecContext(ctx, "DROP TABLE IF EXISTS "+journalIdentifier(c.TableName)); err != nil {
 			return err
 		}
+		if err := dropUniqueSparseKeys(ctx, tx, c.TableName, c.Settings.Indexes); err != nil {
+			return err
+		}
 		if err := dropUnusedMultikey(ctx, tx, c.TableName, c.Settings.Indexes, nil); err != nil {
 			return err
 		}

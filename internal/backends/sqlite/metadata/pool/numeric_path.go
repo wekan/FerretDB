@@ -16,6 +16,7 @@ package pool
 
 import (
 	"database/sql/driver"
+	"encoding/json"
 	"errors"
 	"strings"
 
@@ -36,48 +37,82 @@ const ValidateCompoundPathsFunction = "ferret_validate_compound_index_paths"
 // SparseKeyFunction reports whether a document contributes a sparse index key.
 const SparseKeyFunction = "ferret_has_sparse_index_key"
 
+// SparseKeysFunction extracts the encoded key list for a unique sparse index.
+const SparseKeysFunction = "ferret_sparse_index_keys"
+
+var indexKeyFunctions = []struct {
+	name string
+	argc int32
+	call func(...driver.Value) (driver.Value, error)
+}{
+	{SparseKeysFunction, -1, sparseKeys},
+	{SparseKeyFunction, -1, sparseKey},
+	{ValidateNumericPathFunction, 2, validateNumericPath},
+	{ValidateCompoundPathsFunction, -1, validateCompoundPaths},
+}
+
 func init() {
-	sqlite.MustRegisterDeterministicScalarFunction(SparseKeyFunction, -1,
-		func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
-			doc, paths, err := decodeIndexPaths(args)
-			if err != nil {
-				return nil, err
-			}
-			return indexbounds.HasSparseKey(doc, paths)
-		})
+	for _, fn := range indexKeyFunctions {
+		sqlite.MustRegisterDeterministicScalarFunction(fn.name, fn.argc,
+			func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
+				return fn.call(args...)
+			})
+	}
+}
 
-	sqlite.MustRegisterDeterministicScalarFunction(ValidateNumericPathFunction, 2,
-		func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
-			data, ok := args[0].(string)
-			path, validPath := args[1].(string)
-			if !ok || !validPath {
-				return nil, errors.New("numeric index validation requires a JSON document and field path")
-			}
-			parts := strings.Split(path, ".")
-			doc, err := sjson.UnmarshalFields([]byte(data), parts[:1])
-			if err != nil {
-				return nil, err
-			}
-			if err = backends.ValidateNumericIndexPath(doc, parts); err != nil {
-				return nil, err
-			}
-			return int64(1), nil
-		})
+func sparseKeys(args ...driver.Value) (driver.Value, error) {
+	doc, paths, err := decodeIndexPaths(args)
+	if err != nil {
+		return nil, err
+	}
+	keys, err := indexbounds.SparseKeys(doc, paths)
+	if err != nil {
+		return nil, err
+	}
+	encoded, err := json.Marshal(keys)
+	return string(encoded), err
+}
 
-	sqlite.MustRegisterDeterministicScalarFunction(ValidateCompoundPathsFunction, -1,
-		func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
-			if len(args) < 3 {
-				return nil, errors.New("compound index validation requires a JSON document and field paths")
-			}
-			doc, paths, err := decodeIndexPaths(args)
-			if err != nil {
-				return nil, err
-			}
-			if err := indexbounds.ValidateCompoundPaths(doc, paths); err != nil {
-				return nil, err
-			}
-			return int64(1), nil
-		})
+func sparseKey(args ...driver.Value) (driver.Value, error) {
+	doc, paths, err := decodeIndexPaths(args)
+	if err != nil {
+		return nil, err
+	}
+	return indexbounds.HasSparseKey(doc, paths)
+}
+
+func validateNumericPath(args ...driver.Value) (driver.Value, error) {
+	if len(args) != 2 {
+		return nil, errors.New("numeric index validation requires a JSON document and field path")
+	}
+	data, ok := args[0].(string)
+	path, validPath := args[1].(string)
+	if !ok || !validPath {
+		return nil, errors.New("numeric index validation requires a JSON document and field path")
+	}
+	parts := strings.Split(path, ".")
+	doc, err := sjson.UnmarshalFields([]byte(data), parts[:1])
+	if err != nil {
+		return nil, err
+	}
+	if err = backends.ValidateNumericIndexPath(doc, parts); err != nil {
+		return nil, err
+	}
+	return int64(1), nil
+}
+
+func validateCompoundPaths(args ...driver.Value) (driver.Value, error) {
+	if len(args) < 3 {
+		return nil, errors.New("compound index validation requires a JSON document and field paths")
+	}
+	doc, paths, err := decodeIndexPaths(args)
+	if err != nil {
+		return nil, err
+	}
+	if err := indexbounds.ValidateCompoundPaths(doc, paths); err != nil {
+		return nil, err
+	}
+	return int64(1), nil
 }
 
 func decodeIndexPaths(args []driver.Value) (*types.Document, [][]string, error) {

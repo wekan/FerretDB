@@ -450,6 +450,9 @@ func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllPa
 
 			r, err := tx.ExecContext(ctx, q, string(b), arg)
 			if err != nil {
+				if pool.IsUniqueConstraint(err) {
+					return backends.NewError(backends.ErrorCodeInsertDuplicateID, err)
+				}
 				return lazyerrors.Error(pool.MapIndexKeyError(err))
 			}
 

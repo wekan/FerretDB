@@ -32,13 +32,17 @@ import (
 
 const boundsSortMemoryLimit = 32 * 1024 * 1024
 
+// KeyCollation compares encoded compound index keys using BSON value ordering.
+const KeyCollation = "ferretdb_bound_key"
+
 func init() {
-	sqlite.MustRegisterCollationUtf8("ferretdb_bound_key", compareSpilledBoundKeys)
+	sqlite.MustRegisterCollationUtf8(KeyCollation, CompareEncodedKeys)
 }
 
+// CompareEncodedKeys compares keys encoded with a direction prefix and BSON payload.
 // A fixed-width direction prefix precedes a newline and the encoded BSON
 // fields. Missing fields represent the internal empty-array index key.
-func compareSpilledBoundKeys(left, right string) int {
+func CompareEncodedKeys(left, right string) int {
 	directions, l, _ := strings.Cut(left, "\n")
 	rightDirections, r, _ := strings.Cut(right, "\n")
 	if c := strings.Compare(directions, rightDirections); c != 0 {
@@ -135,14 +139,38 @@ func (s *boundsSortSpill) open(ctx context.Context, bounds *Bounds) error {
 	return nil
 }
 
-func (s *boundsSortSpill) add(ctx context.Context, row boundedIndexRow) error {
-	key := types.MakeDocument(len(row.key))
-	for i, v := range row.key {
+// SparseKeys returns the keys a document contributes to an ordinary sparse
+// index. All directions are ascending because a unique index checks equality.
+func SparseKeys(doc *types.Document, paths [][]string) ([]string, error) {
+	keys := []string{}
+	directions := strings.Repeat("+", len(paths)) + "\n"
+	b := Bounds{sparse: true}
+	_, err := b.walkKeys(indexPaths(doc, paths), false, false, func(values []any) error {
+		key, err := encodeBoundKey(directions, values)
+		if err == nil {
+			keys = append(keys, key)
+		}
+		return err
+	})
+	return keys, err
+}
+
+func encodeBoundKey(directions string, values []any) (string, error) {
+	key := types.MakeDocument(len(values))
+	for i, v := range values {
 		if _, empty := v.(emptyArrayIndexKey); !empty {
 			key.Set(strconv.Itoa(i), v)
 		}
 	}
-	k, err := sjson.Marshal(key)
+	encoded, err := sjson.Marshal(key)
+	if err != nil {
+		return "", err
+	}
+	return directions + string(encoded), nil
+}
+
+func (s *boundsSortSpill) add(ctx context.Context, row boundedIndexRow) error {
+	key, err := encodeBoundKey(s.directions, row.key)
 	if err != nil {
 		return err
 	}
@@ -150,7 +178,7 @@ func (s *boundsSortSpill) add(ctx context.Context, row boundedIndexRow) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.insert.ExecContext(ctx, s.directions+string(k), doc, row.doc.RecordID())
+	_, err = s.insert.ExecContext(ctx, key, doc, row.doc.RecordID())
 	return err
 }
 
@@ -160,7 +188,7 @@ func (s *boundsSortSpill) finish(ctx context.Context) error {
 	}
 	s.tx = nil
 	var err error
-	s.rows, err = s.db.QueryContext(ctx, "SELECT doc, record_id FROM rows ORDER BY key COLLATE ferretdb_bound_key, rowid")
+	s.rows, err = s.db.QueryContext(ctx, "SELECT doc, record_id FROM rows ORDER BY key COLLATE "+KeyCollation+", rowid")
 	return err
 }
 

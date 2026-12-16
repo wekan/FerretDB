@@ -385,16 +385,20 @@ func SparsePredicate(index IndexInfo) string {
 	if !index.Sparse {
 		return ""
 	}
-	args := []string{"json(" + DefaultColumn + ")"}
-	for _, key := range index.Key {
+	return sparseKeyExpression(pool.SparseKeyFunction, DefaultColumn, index.Key)
+}
+
+func sparseKeyExpression(function, column string, keys []IndexKeyPair) string {
+	args := []string{"json(" + column + ")"}
+	for _, key := range keys {
 		args = append(args, "'"+strings.ReplaceAll(key.Field, "'", "''")+"'")
 	}
-	return pool.SparseKeyFunction + "(" + strings.Join(args, ", ") + ")"
+	return function + "(" + strings.Join(args, ", ") + ")"
 }
 
 func indexCreateSQL(table string, index IndexInfo) string {
 	q := "CREATE "
-	if index.Unique {
+	if index.Unique && !index.Sparse {
 		q += "UNIQUE "
 	}
 	q += "INDEX IF NOT EXISTS %s ON %s (%s)"
@@ -961,6 +965,9 @@ func dropCollectionInTransaction(ctx context.Context, tx *fsql.Tx, dbName string
 			return err
 		}
 	}
+	if err := dropUniqueSparseKeys(ctx, tx, c.TableName, c.Settings.Indexes); err != nil {
+		return err
+	}
 	return dropUnusedMultikey(ctx, tx, c.TableName, c.Settings.Indexes, nil)
 }
 
@@ -1161,6 +1168,11 @@ func (r *Registry) indexesCreate(ctx context.Context, dbName, collectionName str
 			if _, err := tx.ExecContext(ctx, indexCreateSQL(c.TableName, index)); err != nil {
 				return pool.MapIndexKeyError(err)
 			}
+			if index.Sparse && index.Unique {
+				if err := createUniqueSparseKeys(ctx, tx, c.TableName, index); err != nil {
+					return err
+				}
+			}
 			if a, f, ok := MultikeyPath(index); ok && !slices.Contains(multikeyPaths(existing), [2]string{a, f}) {
 				multikey = append(multikey, index)
 			}
@@ -1239,6 +1251,9 @@ func (r *Registry) indexesDrop(ctx context.Context, dbName, collectionName strin
 				if _, err := tx.ExecContext(ctx, "DROP TRIGGER IF EXISTS "+trigger); err != nil {
 					return err
 				}
+			}
+			if err := dropUniqueSparseKeys(ctx, tx, c.TableName, []IndexInfo{c.Settings.Indexes[i]}); err != nil {
+				return err
 			}
 			dropped = append(dropped, c.Settings.Indexes[i])
 			c.Settings.Indexes = slices.Delete(c.Settings.Indexes, i, i+1)

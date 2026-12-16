@@ -136,12 +136,12 @@ func (h *Handler) MsgCreateIndexes(connCtx context.Context, msg *wire.OpMsg) (*w
 			case !backends.SupportsSparseIndexes(c):
 				// Preserve legacy index creation on backends without sparse keys.
 				index.Sparse = false
-			case index.Unique || index.Collation != nil || index.ExpireAfterSeconds != nil ||
+			case index.Collation != nil || index.ExpireAfterSeconds != nil ||
 				slices.ContainsFunc(index.Key, func(key backends.IndexKeyPair) bool {
 					return key.Text || key.Plane2D || key.Sphere2D
 				}):
 				return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrNotImplemented,
-					"Sparse indexes require ordinary non-unique B-tree keys without collation or expiration", command)
+					"Sparse indexes require ordinary B-tree keys without collation or expiration", command)
 			}
 		}
 		if index.Collation != nil {
@@ -874,7 +874,8 @@ func validateIndexesForCreation(command string, existing, toCreate []backends.In
 				return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrIndexKeySpecsConflict, msg, command)
 			}
 
-			if newKey == otherKey && sameCollation && newIdx.Sparse == toCreate[j].Sparse {
+			if newKey == otherKey && sameCollation && newIdx.Sparse == toCreate[j].Sparse &&
+				(!newIdx.Sparse || newIdx.Unique == toCreate[j].Unique) {
 				msg := fmt.Sprintf(
 					"Index already exists with a different name: %s", otherName,
 				)
@@ -895,9 +896,9 @@ func validateIndexesForCreation(command string, existing, toCreate []backends.In
 					"An index with this name exists with different 2d options", command)
 			}
 
-			if newIdx.Name == existingIdx.Name && newKey == existingKey && sameCollation && newIdx.Sparse != existingIdx.Sparse {
+			if newIdx.Name == existingIdx.Name && newKey == existingKey && sameCollation && (newIdx.Sparse != existingIdx.Sparse || newIdx.Sparse && newIdx.Unique != existingIdx.Unique) {
 				return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrIndexOptionsConflict,
-					"An index with this name exists with a different sparse option", command)
+					"An index with this name exists with different sparse or unique options", command)
 			}
 
 			if (newIdx.Name == existingIdx.Name && newKey == existingKey && sameCollation) || newKey == "_id: 1" {
@@ -918,7 +919,8 @@ func validateIndexesForCreation(command string, existing, toCreate []backends.In
 				return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrIndexKeySpecsConflict, msg, command)
 			}
 
-			if newKey == existingKey && sameCollation && newIdx.Sparse == existingIdx.Sparse {
+			if newKey == existingKey && sameCollation && newIdx.Sparse == existingIdx.Sparse &&
+				(!newIdx.Sparse || newIdx.Unique == existingIdx.Unique) {
 				msg := fmt.Sprintf("Index already exists with a different name: %s", existingIdx.Name)
 				return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrIndexOptionsConflict, msg, command)
 			}
