@@ -935,3 +935,34 @@ func TestCompoundHashedIndexSearchPlan(t *testing.T) {
 	require.NoError(t, db.QueryRowContext(ctx, q, args...).Scan(&id, &parent, &unused, &detail))
 	require.Contains(t, detail, "(<expr>=? AND <expr>=?)")
 }
+
+func TestDeleteWithStaleTTLIndex(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Ctx(t)
+	sp, err := state.NewProvider("")
+	require.NoError(t, err)
+	r, err := metadata.NewRegistry(testutil.TestSQLiteURI(t, ""), 100, testutil.Logger(t), sp)
+	require.NoError(t, err)
+	t.Cleanup(r.Close)
+	dbName := testutil.DatabaseName(t)
+	_, err = r.CollectionCreate(ctx, &metadata.CollectionCreateParams{DBName: dbName, Name: "events"})
+	require.NoError(t, err)
+	c := newCollection(r, dbName, "events")
+
+	seconds := int32(0)
+	index := backends.IndexInfo{Name: "expires", Key: []backends.IndexKeyPair{{Field: "expires"}}, ExpireAfterSeconds: &seconds}
+	_, err = c.CreateIndexes(ctx, &backends.CreateIndexesParams{Indexes: []backends.IndexInfo{index}})
+	require.NoError(t, err)
+	doc := must.NotFail(types.NewDocument("_id", "event", "expires", time.Now().Add(-time.Hour)))
+	_, err = c.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{doc}})
+	require.NoError(t, err)
+	_, err = backends.SetIndexExpiration(ctx, c, backends.IndexExpiration{Name: index.Name, Seconds: 7200})
+	require.NoError(t, err)
+
+	result, err := c.DeleteAll(ctx, &backends.DeleteAllParams{IDs: []any{"event"}, TTLIndex: &index})
+	require.NoError(t, err)
+	require.Zero(t, result.Deleted)
+	count, err := c.CountAll(ctx, &backends.CountAllParams{})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, count.Count)
+}

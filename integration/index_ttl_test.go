@@ -22,6 +22,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/mongo"
+	"go.mongodb.org/mongo-driver/mongo/options"
 
 	"github.com/FerretDB/FerretDB/integration/setup"
 )
@@ -611,4 +612,116 @@ func TestGeoWithinStrictWinding(t *testing.T) {
 		{"type", "MultiPolygon"}, {"coordinates", bson.A{bson.A{ring}}}, {"crs", crs},
 	}))
 	require.Error(t, err)
+}
+
+func TestCollModIndexExpiration(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires SQLite or MongoDB")
+	}
+	s := setup.SetupWithOpts(t, &setup.SetupOpts{
+		BackendOptions: &setup.BackendOpts{TTLCleanupInterval: 100 * time.Millisecond},
+	})
+	ctx, coll := s.Ctx, s.Collection
+	db := coll.Database()
+	key := bson.D{{Key: "expires", Value: 1}}
+	_, err := coll.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: key})
+	require.NoError(t, err)
+	_, err = coll.InsertOne(ctx, bson.M{"expires": time.Now().Add(-time.Hour)})
+	require.NoError(t, err)
+
+	index := "expires_1"
+	ops := func() int64 {
+		t.Helper()
+		cur, err := coll.Aggregate(ctx, bson.A{
+			bson.M{"$indexStats": bson.M{}},
+			bson.M{"$match": bson.M{"name": index}},
+		})
+		require.NoError(t, err)
+		var entries []struct {
+			Accesses struct{ Ops int64 }
+		}
+		require.NoError(t, cur.All(ctx, &entries))
+		require.Len(t, entries, 1)
+		return entries[0].Accesses.Ops
+	}
+	read := func() {
+		t.Helper()
+		require.NoError(t, coll.FindOne(ctx, bson.M{}, options.FindOne().SetHint(index)).Err())
+		require.EqualValues(t, 1, ops())
+	}
+	modify := func(selector bson.E, seconds int32) (bson.M, error) {
+		cmd := bson.D{{Key: "collMod", Value: coll.Name()}, {Key: "index", Value: bson.D{
+			selector, {Key: "expireAfterSeconds", Value: seconds},
+		}}}
+		var reply bson.M
+		err := db.RunCommand(ctx, cmd).Decode(&reply)
+		return reply, err
+	}
+	var stream *mongo.ChangeStream
+	if setup.IsSQLite(t) {
+		stream, err = coll.Watch(ctx, mongo.Pipeline{}, options.ChangeStream().SetShowExpandedEvents(true))
+		require.NoError(t, err)
+		defer stream.Close(ctx)
+	}
+	read()
+	reply, err := modify(bson.E{Key: "name", Value: index}, 7200)
+	require.NoError(t, err)
+	require.NotContains(t, reply, "expireAfterSeconds_old")
+	require.EqualValues(t, 7200, reply["expireAfterSeconds_new"])
+	require.Zero(t, ops())
+	if stream != nil {
+		require.True(t, stream.Next(ctx), "%v", stream.Err())
+		var event struct {
+			OperationType        string `bson:"operationType"`
+			OperationDescription struct {
+				Index struct {
+					Name               string
+					ExpireAfterSeconds int32 `bson:"expireAfterSeconds"`
+				}
+			} `bson:"operationDescription"`
+		}
+		require.NoError(t, stream.Decode(&event))
+		require.Equal(t, "modify", event.OperationType)
+		require.Equal(t, index, event.OperationDescription.Index.Name)
+		require.EqualValues(t, 7200, event.OperationDescription.Index.ExpireAfterSeconds)
+	}
+
+	read()
+	reply, err = modify(bson.E{Key: "keyPattern", Value: key}, 7200)
+	require.NoError(t, err)
+	require.EqualValues(t, 7200, reply["expireAfterSeconds_old"])
+	require.EqualValues(t, 7200, reply["expireAfterSeconds_new"])
+	require.Zero(t, ops())
+	read()
+
+	for _, name := range []string{"missing", "_id_"} {
+		_, err := modify(bson.E{Key: "name", Value: name}, 1)
+		require.Error(t, err)
+	}
+	require.EqualValues(t, 1, ops())
+
+	reply, err = modify(bson.E{Key: "keyPattern", Value: key}, 0)
+	require.NoError(t, err)
+	require.EqualValues(t, 7200, reply["expireAfterSeconds_old"])
+	require.EqualValues(t, 0, reply["expireAfterSeconds_new"])
+	require.Zero(t, ops())
+
+	cur, err := coll.Indexes().List(ctx)
+	require.NoError(t, err)
+	var indexes []bson.M
+	require.NoError(t, cur.All(ctx, &indexes))
+	require.Len(t, indexes, 2)
+	for _, spec := range indexes {
+		if spec["name"] == index {
+			require.EqualValues(t, 0, spec["expireAfterSeconds"])
+		}
+	}
+	if setup.IsSQLite(t) {
+		require.Eventually(t, func() bool {
+			n, err := coll.EstimatedDocumentCount(ctx)
+			return err == nil && n == 0
+		}, 5*time.Second, 100*time.Millisecond)
+		require.Zero(t, ops())
+	}
 }

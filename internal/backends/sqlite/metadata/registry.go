@@ -82,6 +82,11 @@ type Registry struct {
 const MatchCollectionUUIDPredicate = "EXISTS (SELECT 1 FROM " + metadataTableName +
 	" WHERE name = ? AND table_name = ? AND settings->>'uuid' = ?)"
 
+// MatchTTLIndexPredicate checks that a reaper still holds the committed TTL settings.
+const MatchTTLIndexPredicate = "EXISTS (SELECT 1 FROM " + metadataTableName +
+	" AS m, json_each(m.settings, '$.indexes') AS i WHERE m.table_name = ? AND m.settings->>'uuid' = ?" +
+	" AND i.value->>'name' = ? AND i.value->>'expireAfterSeconds' = ? AND i.value->>'$.key[0].field' = ?)"
+
 // NewRegistry creates a registry for SQLite databases in the directory specified by SQLite URI.
 func NewRegistry(u string, batchSize int, l *slog.Logger, sp *state.Provider) (*Registry, error) {
 	p, initDBs, err := pool.New(u, l, sp)

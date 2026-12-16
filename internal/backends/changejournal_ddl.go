@@ -34,6 +34,7 @@ type CollectionChange struct {
 	CappedDocuments int64
 	Indexes         *types.Array
 	ImagesEnabled   bool
+	ModifiedIndex   *types.Document
 }
 
 // Visible reports whether the operation is in a database watch's collection scope.
@@ -65,6 +66,10 @@ func (c CollectionChange) EventFields(database string) *types.Document {
 		}
 		event.Set("operationDescription", description)
 	case "modify":
+		if c.ModifiedIndex != nil {
+			event.Set("operationDescription", must.NotFail(types.NewDocument("index", c.ModifiedIndex)))
+			break
+		}
 		options := must.NotFail(types.NewDocument("enabled", c.ImagesEnabled))
 		event.Set("operationDescription", must.NotFail(types.NewDocument("changeStreamPreAndPostImages", options)))
 	case "createIndexes", "dropIndexes":

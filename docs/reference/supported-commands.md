@@ -640,7 +640,7 @@ The catalog implementation is tested locally with DuckDB and Turso.
 |                                   | `size`                         |                           | ⚠️     |                                                           |
 |                                   | `writeConcern`                 |                           | ⚠️     |                                                           |
 |                                   | `comment`                      |                           | ⚠️     |                                                           |
-| `collMod`                         |                                |                           | ⚠️     | [SQLite time-series retention](../time-series.md#change-retention) |
+| `collMod`                         |                                |                           | ⚠️     | SQLite supports [time-series retention](../time-series.md#change-retention) and `index.expireAfterSeconds` on ordinary collections. Select an existing single-field B-tree index by name or key pattern. This can convert an eligible index to TTL or change its expiration. The command resets its `$indexStats` counters. _id and partial indexes are excluded. |
 |                                   | `index`                        |                           | ⚠️     |                                                           |
 |                                   |                                | `keyPattern`              | ⚠️     |                                                           |
 |                                   |                                | `name`                    | ⚠️     |                                                           |

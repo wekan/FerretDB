@@ -1,0 +1,105 @@
+// Copyright 2021 FerretDB Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package metadata
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"slices"
+
+	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
+	"github.com/FerretDB/FerretDB/internal/types"
+	"github.com/FerretDB/FerretDB/internal/util/fsql"
+	"github.com/FerretDB/FerretDB/internal/util/must"
+)
+
+// SetIndexExpiration changes the persisted expiration interval in a writer transaction.
+func (r *Registry) SetIndexExpiration(ctx context.Context, dbName, name string, expiration backends.IndexExpiration) (*int32, error) {
+	r.rw.Lock()
+	defer r.rw.Unlock()
+
+	db := r.DatabaseGetExisting(ctx, dbName)
+	if db == nil {
+		return nil, backends.NewError(backends.ErrorCodeCollectionDoesNotExist, nil)
+	}
+	c := &Collection{Name: name}
+	var old *int32
+	var changedName string
+	err := db.InTransaction(ctx, func(tx *fsql.Tx) error {
+		q := fmt.Sprintf("SELECT table_name, settings FROM %q WHERE name = ?", metadataTableName)
+		if err := tx.QueryRowContext(ctx, q, name).Scan(&c.TableName, &c.Settings); err != nil {
+			return err
+		}
+		if c.TimeSeries() || c.Capped() {
+			return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "index expiration modification requires an ordinary collection")
+		}
+
+		var target *IndexInfo
+		for i := range c.Settings.Indexes {
+			index := &c.Settings.Indexes[i]
+			info, err := index.BackendInfo()
+			if err != nil {
+				return err
+			}
+			if expiration.Name != "" && index.Name != expiration.Name ||
+				expiration.Name == "" && !slices.Equal(expiration.Key, info.Key) {
+				continue
+			}
+			if target != nil {
+				return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "multiple indexes match the key pattern; specify an index name")
+			}
+			target = index
+		}
+		if target == nil {
+			return handlererrors.NewCommandErrorMsg(handlererrors.ErrIndexNotFound, "cannot find index to modify")
+		}
+		if len(target.Key) != 1 || target.Name == backends.DefaultIndexName ||
+			target.Key[0].Hashed || target.Key[0].Text || target.Key[0].Sphere2D || target.Key[0].Plane2D {
+			return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "TTL requires a single-field non-_id B-tree index")
+		}
+		if len(target.PartialFilterExpression) != 0 {
+			return backends.ErrIndexExpirationUnsupported
+		}
+
+		old = target.ExpireAfterSeconds
+		target.ExpireAfterSeconds = &expiration.Seconds
+		changedName = target.Name
+		q = fmt.Sprintf("UPDATE %q SET settings = ? WHERE name = ? AND table_name = ?", metadataTableName)
+		if _, err := tx.ExecContext(ctx, q, &c.Settings, c.Name, c.TableName); err != nil {
+			return err
+		}
+		index := must.NotFail(types.NewDocument("name", target.Name, "expireAfterSeconds", expiration.Seconds))
+		return recordWatchedCollectionChanges(ctx, tx, dbName, c.Settings.changeJournalID(), backends.CollectionChange{
+			Operation: "modify", Name: name, UUID: c.Settings.UUID, ModifiedIndex: index,
+		})
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, backends.NewError(backends.ErrorCodeCollectionDoesNotExist, nil)
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	if r.colls[dbName] == nil {
+		r.colls[dbName] = make(map[string]*Collection)
+	}
+	r.registerIndexUsage(c.Settings.UUID)
+	r.indexUsageCreated(c.Settings.UUID, []string{changedName})
+	r.colls[dbName][name] = c
+	return old, nil
+}

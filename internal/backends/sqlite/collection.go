@@ -548,6 +548,10 @@ func (c *collection) DeleteAll(ctx context.Context, params *backends.DeleteAllPa
 	}
 
 	q := fmt.Sprintf(`DELETE FROM %q WHERE %s IN (%s)`, meta.TableName, column, strings.Join(placeholders, ", "))
+	if ttl := params.TTLIndex; ttl != nil {
+		q += " AND " + metadata.MatchTTLIndexPredicate
+		args = append(args, meta.TableName, meta.Settings.UUID, ttl.Name, *ttl.ExpireAfterSeconds, ttl.Key[0].Field)
+	}
 
 	res, err := db.ExecContext(ctx, q, args...)
 	if err != nil {
@@ -840,6 +844,11 @@ func (c *collection) SupportsSparseIndexes() bool { return true }
 
 // SupportsPlanarIndexes reports that 2d index metadata is persisted.
 func (c *collection) SupportsPlanarIndexes() bool { return true }
+
+// SetIndexExpiration updates the collection's stored TTL metadata.
+func (c *collection) SetIndexExpiration(ctx context.Context, expiration backends.IndexExpiration) (*int32, error) {
+	return c.r.SetIndexExpiration(ctx, c.dbName, c.name, expiration)
+}
 
 // ListIndexes implements backends.Collection interface.
 func (c *collection) ListIndexes(ctx context.Context, params *backends.ListIndexesParams) (*backends.ListIndexesResult, error) {

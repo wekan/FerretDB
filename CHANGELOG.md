@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Add SQLite `collMod.index.expireAfterSeconds` for eligible single-field
+  indexes, selected by name or key pattern. Persist the new TTL and reset
+  the index's usage counters. TTL cleanup checks the committed index metadata
+  before deleting documents.
+
 - Exclude SQLite's internal multikey document fetches from the `_id_` usage
   counter. Explicit indexed `_id` selectors still count, including mixed
   multikey and `_id` branches of an `$or` query.

@@ -251,6 +251,11 @@ func (c *collection) Compact(ctx context.Context, params *backends.CompactParams
 	return c.origC.Compact(ctx, params)
 }
 
+// SetIndexExpiration delegates the operation to the underlying collection.
+func (c *collection) SetIndexExpiration(ctx context.Context, expiration backends.IndexExpiration) (*int32, error) {
+	return backends.SetIndexExpiration(ctx, c.origC, expiration)
+}
+
 // IndexAccessStats delegates index statistics to the underlying collection.
 func (c *collection) IndexAccessStats(ctx context.Context) ([]backends.IndexAccessStats, error) {
 	return backends.ReadIndexAccessStats(ctx, c.origC)

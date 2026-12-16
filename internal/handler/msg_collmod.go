@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/FerretDB/wire"
@@ -25,6 +26,7 @@ import (
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
+	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/must"
 )
@@ -35,6 +37,10 @@ func (h *Handler) MsgCollMod(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 	doc, err := opMsgDocument(msg)
 	if err != nil {
 		return nil, err
+	}
+
+	if doc.Has("index") {
+		return h.modifyIndexExpiration(connCtx, doc)
 	}
 
 	images, _ := doc.Get("changeStreamPreAndPostImages")
@@ -112,4 +118,96 @@ func (h *Handler) MsgCollMod(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 	default:
 		return nil, err
 	}
+}
+
+// modifyIndexExpiration handles the index form of collMod.
+func (h *Handler) modifyIndexExpiration(ctx context.Context, doc *types.Document) (*wire.OpMsg, error) {
+	for _, key := range doc.Keys() {
+		switch key {
+		case "collMod", "index", "$db", "$clusterTime", "lsid", "writeConcern", "comment",
+			"apiVersion", "apiStrict", "apiDeprecationErrors":
+		default:
+			return nil, common.Unimplemented(doc, key)
+		}
+	}
+	index, err := common.GetRequiredParam[*types.Document](doc, "index")
+	if err != nil {
+		return nil, err
+	}
+	for _, key := range index.Keys() {
+		switch key {
+		case "name", "keyPattern", "expireAfterSeconds":
+		default:
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrNotImplemented, "unsupported collMod index option: "+key)
+		}
+	}
+	if index.Has("name") == index.Has("keyPattern") {
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "specify either an index name or keyPattern")
+	}
+
+	var expiration backends.IndexExpiration
+	if index.Has("name") {
+		expiration.Name, err = common.GetRequiredParam[string](index, "name")
+		if err != nil {
+			return nil, err
+		}
+		if expiration.Name == "" {
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "index name cannot be empty")
+		}
+	} else {
+		key, err := common.GetRequiredParam[*types.Document](index, "keyPattern")
+		if err != nil {
+			return nil, err
+		}
+		expiration.Key, err = processIndexKey("collMod", key)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	value, _ := index.Get("expireAfterSeconds")
+	if value == nil && !index.Has("expireAfterSeconds") {
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrNotImplemented, "collMod requires an index expiration change")
+	}
+	seconds, err := handlerparams.GetWholeNumberParam(value)
+	if err != nil {
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrTypeMismatch, "expireAfterSeconds must be an integer")
+	}
+	if seconds < 0 || seconds > math.MaxInt32 {
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "expireAfterSeconds must be between 0 and 2147483647")
+	}
+	expiration.Seconds = int32(seconds)
+
+	dbName, err := common.GetRequiredParam[string](doc, "$db")
+	if err != nil {
+		return nil, err
+	}
+	name, err := common.GetRequiredParam[string](doc, "collMod")
+	if err != nil {
+		return nil, err
+	}
+	db, err := h.b.Database(dbName)
+	if err != nil {
+		return nil, err
+	}
+	c, err := db.Collection(name)
+	if err != nil {
+		return nil, err
+	}
+	old, err := backends.SetIndexExpiration(ctx, c, expiration)
+	switch {
+	case backends.ErrorCodeIs(err, backends.ErrorCodeCollectionDoesNotExist):
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrNamespaceNotFound, "ns does not exist")
+	case errors.Is(err, backends.ErrIndexExpirationUnsupported):
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrNotImplemented, err.Error())
+	case err != nil:
+		return nil, err
+	}
+
+	reply := must.NotFail(types.NewDocument("ok", float64(1)))
+	reply.Set("expireAfterSeconds_new", expiration.Seconds)
+	if old != nil {
+		reply.Set("expireAfterSeconds_old", *old)
+	}
+	return documentOpMsg(reply)
 }

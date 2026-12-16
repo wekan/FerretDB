@@ -324,6 +324,8 @@ func (cc *collectionContract) UpdateAll(ctx context.Context, params *UpdateAllPa
 
 // DeleteAllParams represents the parameters of Collection.Delete method.
 type DeleteAllParams struct {
+	// TTLIndex is the index whose expiration settings selected these documents.
+	TTLIndex  *IndexInfo
 	IDs       []any
 	RecordIDs []int64
 }

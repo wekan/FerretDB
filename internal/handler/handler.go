@@ -556,7 +556,7 @@ func (h *Handler) cleanupAllTTLCollections(ctx context.Context) error {
 
 				cutoff := now.Add(-time.Duration(*index.ExpireAfterSeconds) * time.Second)
 
-				deleted, err := h.cleanupTTLCollection(ctx, coll, index.Key[0].Field, cutoff)
+				deleted, err := h.cleanupTTLCollection(ctx, coll, &index, cutoff)
 				if err != nil {
 					if backends.ErrorCodeIs(err, backends.ErrorCodeCollectionDoesNotExist) ||
 						backends.ErrorCodeIs(err, backends.ErrorCodeDatabaseDoesNotExist) {
@@ -588,8 +588,8 @@ func (h *Handler) cleanupAllTTLCollections(ctx context.Context) error {
 // cleanupTTLCollection deletes documents whose date field is older than or equal to the cutoff.
 //
 // Documents where the field is missing or is not a date are skipped, matching MongoDB behavior.
-func (h *Handler) cleanupTTLCollection(ctx context.Context, coll backends.Collection, field string, cutoff time.Time) (int32, error) { //nolint:lll // for readability
-	path, err := types.NewPathFromString(field)
+func (h *Handler) cleanupTTLCollection(ctx context.Context, coll backends.Collection, index *backends.IndexInfo, cutoff time.Time) (int32, error) { //nolint:lll // for readability
+	path, err := types.NewPathFromString(index.Key[0].Field)
 	if err != nil {
 		return 0, lazyerrors.Error(err)
 	}
@@ -635,7 +635,7 @@ func (h *Handler) cleanupTTLCollection(ctx context.Context, coll backends.Collec
 		return 0, nil
 	}
 
-	deleteRes, err := coll.DeleteAll(ctx, &backends.DeleteAllParams{IDs: ids})
+	deleteRes, err := coll.DeleteAll(ctx, &backends.DeleteAllParams{IDs: ids, TTLIndex: index})
 	if err != nil {
 		return 0, lazyerrors.Error(err)
 	}
