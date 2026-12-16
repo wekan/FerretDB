@@ -349,6 +349,19 @@ func (d *Document) Has(key string) bool {
 	return ok
 }
 
+// DuplicateKey returns the first duplicated field name, if any.
+func (d *Document) DuplicateKey() (string, bool) {
+	if d == nil || len(d.fields) == len(d.keys) {
+		return "", false
+	}
+	for _, field := range d.fields {
+		if d.isKeyDuplicate(field.key) {
+			return field.key, true
+		}
+	}
+	return "", false
+}
+
 // Get returns a value at the given key.
 // If the key is duplicated, it panics.
 // It returns nil for nil Document.

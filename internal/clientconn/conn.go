@@ -457,6 +457,9 @@ func (c *conn) route(connCtx context.Context, reqHeader *wire.MsgHeader, reqBody
 		} else {
 			command = doc.Command()
 			document, err = bson.ToDocument(doc)
+			if key, duplicate := document.DuplicateKey(); err == nil && duplicate {
+				err = handlererrors.NewCommandErrorMsg(handlererrors.ErrFailedToParse, fmt.Sprintf("Duplicate command field %q", key))
+			}
 		}
 
 		if err == nil {

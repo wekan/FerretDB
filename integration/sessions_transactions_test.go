@@ -45,6 +45,9 @@ func TestSessionsTransactions(t *testing.T) {
 	}
 	lsid := bson.D{{"id", lsidUUID}}
 
+	// RunCommand supplies its own lsid. The explicit ID is only used as
+	// an argument to session-management commands.
+
 	t.Run("StartSession", func(t *testing.T) {
 		t.Parallel()
 
@@ -69,7 +72,6 @@ func TestSessionsTransactions(t *testing.T) {
 		var res bson.D
 		err := db.RunCommand(ctx, bson.D{
 			{"commitTransaction", 1},
-			{"lsid", lsid},
 			{"txnNumber", int64(1)},
 			{"autocommit", false},
 		}).Decode(&res)
@@ -85,7 +87,6 @@ func TestSessionsTransactions(t *testing.T) {
 		var res bson.D
 		err := db.RunCommand(ctx, bson.D{
 			{"abortTransaction", 1},
-			{"lsid", lsid},
 			{"txnNumber", int64(1)},
 			{"autocommit", false},
 		}).Decode(&res)
@@ -134,7 +135,6 @@ func TestSessionsTransactions(t *testing.T) {
 		err := db.RunCommand(ctx, bson.D{
 			{"insert", collection.Name()},
 			{"documents", bson.A{bson.D{{"_id", "retryable1"}, {"v", int32(1)}}}},
-			{"lsid", lsid},
 			{"txnNumber", int64(2)},
 		}).Decode(&res)
 		require.NoError(t, err)

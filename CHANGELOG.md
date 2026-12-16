@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Return a command parse error for duplicated top-level BSON fields while
+  keeping the client connection open.
+
 - Require a non-null `$out.timeseries.timeField` in explain, matching
   the time-series option validation in MongoDB 8.0.
 

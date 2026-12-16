@@ -42,6 +42,20 @@ func TestQueryCommandWithMinKeyComment(t *testing.T) {
 	require.NoError(t, db.RunCommand(ctx, bson.D{{"ping", 1}}).Err())
 }
 
+func TestQueryDuplicateCommandField(t *testing.T) {
+	t.Parallel()
+	setup.SkipForMongoDB(t, "native command validation")
+	ctx, collection := setup.Setup(t)
+	db := collection.Database()
+
+	err := db.RunCommand(ctx, bson.D{{"ping", 1}, {"comment", "one"}, {"comment", "two"}}).Err()
+	var commandErr mongo.CommandError
+	require.ErrorAs(t, err, &commandErr)
+	require.Equal(t, "FailedToParse", commandErr.Name)
+	require.Contains(t, commandErr.Message, "comment")
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"ping", 1}}).Err())
+}
+
 func TestQueryBadFindType(t *testing.T) {
 	t.Parallel()
 	s := setup.SetupWithOpts(t, nil)
