@@ -36,6 +36,7 @@ import (
 const geoEarthRadiusMeters = 6_378_100
 
 type geoNear struct {
+	hint                            any
 	fusionDistance                  bool
 	key                             string
 	location, distance, includeLocs types.Path
@@ -222,10 +223,17 @@ func (p geoPoint) isLongitudeLatitude() bool {
 	return math.Abs(p.x) <= 180 && math.Abs(p.y) <= 90
 }
 
+// SetGeoNearHint applies an aggregate command hint to its top-level $geoNear.
+func SetGeoNearHint(stage aggregations.Stage, hint any) {
+	if geo, ok := stage.(*geoNear); ok {
+		geo.hint = hint
+	}
+}
+
 // ValidateGeoNearPlan checks options and index metadata in the main pipeline
 // and collection-backed union branches without constructing their iterators.
 // Lookup subpipelines are planned with per-document bindings when they run.
-func ValidateGeoNearPlan(ctx context.Context, pipeline []any, collection string, list func(context.Context, string) ([]backends.IndexInfo, error)) error {
+func ValidateGeoNearPlan(ctx context.Context, pipeline []any, collection string, hint any, list func(context.Context, string) ([]backends.IndexInfo, error)) error {
 	for _, raw := range pipeline {
 		stage := raw.(*types.Document)
 		switch stage.Command() {
@@ -238,6 +246,7 @@ func ValidateGeoNearPlan(ctx context.Context, pipeline []any, collection string,
 			if err != nil {
 				return err
 			}
+			SetGeoNearHint(parsed, hint)
 			if err := parsed.(*geoNear).selectIndex(indexes); err != nil {
 				return err
 			}
@@ -254,7 +263,7 @@ func ValidateGeoNearPlan(ctx context.Context, pipeline []any, collection string,
 			target, _ := spec.Get("coll")
 			coll, _ := target.(string)
 			children := must.NotFail(iterator.ConsumeValues(branch.Iterator()))
-			if err := ValidateGeoNearPlan(ctx, children, coll, list); err != nil {
+			if err := ValidateGeoNearPlan(ctx, children, coll, nil, list); err != nil {
 				return err
 			}
 		}
@@ -341,6 +350,41 @@ func (p *foreignPipeline) bindGeoNearIndexes(ctx context.Context, list func(cont
 }
 
 func (g *geoNear) selectIndex(indexes []backends.IndexInfo) error {
+	if g.hint == nil {
+		return g.selectGeoIndex(indexes)
+	}
+	if g.key == "" {
+		// MongoDB resolves the geospatial field before applying the hint.
+		if err := g.selectGeoIndex(indexes); err != nil {
+			return err
+		}
+		g.key = g.location.String()
+	}
+	var hinted []backends.IndexInfo
+	for _, index := range indexes {
+		if index.Hidden {
+			continue
+		}
+		switch hint := g.hint.(type) {
+		case string:
+			if index.Name == hint {
+				hinted = append(hinted, index)
+			}
+		case *types.Document:
+			key := must.NotFail(index.Document().Get("key"))
+			if types.CompareForAggregation(key, hint) == types.Equal {
+				hinted = append(hinted, index)
+			}
+		}
+	}
+	if len(hinted) == 0 {
+		return geoNearError("hint provided does not correspond to an existing index")
+	}
+	return g.selectGeoIndex(hinted)
+}
+
+func (g *geoNear) selectGeoIndex(indexes []backends.IndexInfo) error {
+	g.planar = false
 	var planar, sphere []string
 	for _, index := range indexes {
 		if index.Hidden || !common.FilterImplies(g.filter, index.PartialFilterExpression) {

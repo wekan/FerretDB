@@ -463,6 +463,16 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 		return nil, err
 	}
 
+	geoNear := len(aggregationStages) != 0 && aggregationStages[0].(*types.Document).Has("$geoNear")
+	if geoNear {
+		value, _ := document.Get("hint")
+		hint, err := readIndexHint(value)
+		if err != nil {
+			return nil, err
+		}
+		stages.SetGeoNearHint(collStatsDocuments[0], hint)
+	}
+
 	ctx, budget := cursor.NewTimeBudget(connCtx, time.Duration(maxTimeMS)*time.Millisecond)
 	defer budget.Start()()
 
@@ -568,9 +578,11 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 		// only documents stages or no stages - fetch documents from the DB and apply stages to them
 		value, _ := document.Get("hint")
 		var hint any
-		if hint, err = readIndexHint(value); err != nil {
-			closer.Close()
-			return nil, err
+		if !geoNear {
+			if hint, err = readIndexHint(value); err != nil {
+				closer.Close()
+				return nil, err
+			}
 		}
 		qp := &backends.QueryParams{Operation: "aggregate", IndexHint: hint}
 

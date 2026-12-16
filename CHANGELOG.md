@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Honor index-name and key-pattern hints for top-level `$geoNear` in aggregation
+  and explain, after resolving the geospatial field.
+
 - Validate `$geoNear` options and foreign collection indexes in planner-only
   explain for `$unionWith` branches.
 

@@ -2638,3 +2638,50 @@ func TestExplainUnionGeoNearIndexes(t *testing.T) {
 		require.NoError(t, explain(bson.D{{"near", "$$origin"}, {"key", "location"}, {"distanceField", "distance"}}))
 	})
 }
+
+func TestExplainGeoNearHint(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	point := bson.D{{"type", "Point"}, {"coordinates", bson.A{0, 0}}}
+	_, err := collection.InsertOne(ctx, bson.D{{"first", point}, {"second", point}})
+	require.NoError(t, err)
+	_, err = collection.Indexes().CreateMany(ctx, []mongo.IndexModel{
+		{Keys: bson.D{{"first", "2dsphere"}}},
+		{Keys: bson.D{{"second", "2dsphere"}}},
+	})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name, key string
+		hint      any
+		code      int32
+	}{
+		{"AmbiguousWithHint", "", "first_2dsphere", 27},
+		{"MatchingHint", "first", "first_2dsphere", 0},
+		{"MatchingPattern", "first", bson.D{{"first", "2dsphere"}}, 0},
+		{"ConflictingHint", "first", "second_2dsphere", 291},
+		{"MissingHint", "first", "missing", 2},
+		{"NonGeoHint", "first", "_id_", 291},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := bson.D{{"near", point}, {"distanceField", "distance"}}
+			if tc.key != "" {
+				spec = append(spec, bson.E{Key: "key", Value: tc.key})
+			}
+			command := bson.D{{"aggregate", collection.Name()}, {"pipeline", bson.A{bson.D{{"$geoNear", spec}}}}, {"cursor", bson.D{}}, {"hint", tc.hint}}
+			for _, mode := range []string{"aggregate", "queryPlanner", "executionStats", "allPlansExecution"} {
+				request := command
+				if mode != "aggregate" {
+					request = bson.D{{"explain", command}, {"verbosity", mode}}
+				}
+				err := collection.Database().RunCommand(ctx, request).Err()
+				if tc.code == 0 {
+					require.NoError(t, err, "%s", mode)
+					continue
+				}
+				var cmdErr mongo.CommandError
+				require.ErrorAs(t, err, &cmdErr, "%s", mode)
+				require.Equal(t, tc.code, cmdErr.Code, "%s", mode)
+			}
+		})
+	}
+}

@@ -138,9 +138,11 @@ func (h *Handler) explainCommand(connCtx context.Context, command string, params
 		if _, err := aggregateBatchSize(cmd); err != nil {
 			return nil, err
 		}
-		hint, _ := cmd.Get("hint")
-		if qp.IndexHint, err = readIndexHint(hint); err != nil {
-			return nil, err
+		if len(params.StagesDocs) == 0 || !params.StagesDocs[0].(*types.Document).Has("$geoNear") {
+			hint, _ := cmd.Get("hint")
+			if qp.IndexHint, err = readIndexHint(hint); err != nil {
+				return nil, err
+			}
 		}
 		params.Filter, params.Sort = aggregations.GetPushdownQuery(params.StagesDocs)
 	}
@@ -652,7 +654,15 @@ func (h *Handler) explainAggregatePipeline(ctx context.Context, db backends.Data
 		if err := stages.ResolveGeoNearConstants(pipeline, vars); err != nil {
 			return err
 		}
-		if err := stages.ValidateGeoNearPlan(ctx, pipeline, params.Collection, aggregateIndexLister(db)); err != nil {
+		var geoHint any
+		if len(pipeline) != 0 && pipeline[0].(*types.Document).Has("$geoNear") {
+			rawHint, _ := params.Command.Get("hint")
+			geoHint, err = readIndexHint(rawHint)
+			if err != nil {
+				return err
+			}
+		}
+		if err := stages.ValidateGeoNearPlan(ctx, pipeline, params.Collection, geoHint, aggregateIndexLister(db)); err != nil {
 			return err
 		}
 		setUnmeasuredUnionPlans(reply, params, vars)
