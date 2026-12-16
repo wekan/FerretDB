@@ -6,7 +6,8 @@
 
 - Support `$near` and `$nearSphere` in `find`, with distance bounds,
   index eligibility checks, and execution-statistics explain. A single-clause
-  `$or` can contain the proximity predicate.
+  `$or` can contain the proximity predicate. Legacy coordinate arrays
+  accept an inline maximum distance as their third value.
 
 - Validate the shape and spherical coordinate range of a `$geoNear`
   origin after implicit field selection and before checking index

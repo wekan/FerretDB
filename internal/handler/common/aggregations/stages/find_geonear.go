@@ -145,6 +145,17 @@ func parseFindGeoNear(field, op string, spec *types.Document) (*geoNear, error) 
 		}
 	}
 	g := &geoNear{key: field, nearValue: origin, spherical: op == "$nearSphere", maximum: math.Inf(1), multiplier: 1}
+	if point, ok := origin.(*types.Array); ok && point.Len() == 3 {
+		value, _ := point.Get(2)
+		maximum, ok := common.GeoNumber(value)
+		if !ok || math.IsNaN(maximum) || maximum < 0 {
+			return nil, geoNearError("$maxDistance must be a non-negative number")
+		}
+		g.maximum = maximum
+		point = point.DeepCopy()
+		point.Remove(2)
+		g.nearValue = point
+	}
 	for _, bound := range []struct {
 		key  string
 		dest *float64

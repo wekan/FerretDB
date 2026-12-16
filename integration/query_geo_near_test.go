@@ -108,5 +108,12 @@ func TestFindGeoNear(t *testing.T) {
 		var rows []bson.M
 		require.NoError(t, cursor.All(ctx, &rows))
 		require.Equal(t, []bson.M{{"_id": "closest", "active": false}}, rows)
+
+		legacyTriple := bson.D{{"point", bson.D{{"$near", bson.A{0, 0, 2}}}}}
+		count, err := collection.Find(ctx, legacyTriple)
+		require.NoError(t, err)
+		rows = nil
+		require.NoError(t, count.All(ctx, &rows))
+		require.Len(t, rows, 2)
 	})
 }

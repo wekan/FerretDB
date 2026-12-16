@@ -341,7 +341,8 @@ to recognize them.
 Use `$near` or `$nearSphere` to return nearby documents in distance order.
 A GeoJSON point requires a `2dsphere` index and uses meters for distance
 bounds. A legacy coordinate pair with `$near` requires a `2d` index
-and uses the units of the stored coordinates. Legacy `$nearSphere`
+and uses the units of the stored coordinates. A legacy `$near` array
+can include the maximum distance as its third value. Legacy `$nearSphere`
 uses radians.
 
 ```javascript
