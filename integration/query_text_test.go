@@ -61,7 +61,7 @@ func TestQueryText(t *testing.T) {
 
 	// Create a compound text index on subject and body.
 	indexName, err := collection.Indexes().CreateOne(ctx, mongo.IndexModel{
-		Keys: bson.D{{"subject", "text"}, {"body", "text"}},
+		Keys: bson.D{{"subject", "text"}, {"body", "text"}, {"tags", "text"}},
 	})
 	require.NoError(t, err)
 	require.NotEmpty(t, indexName)
@@ -243,4 +243,73 @@ func TestQueryTextErrors(t *testing.T) {
 			require.ErrorAs(t, err, &cmdErr)
 		})
 	}
+}
+
+func TestQueryTextIndexFields(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires text index metadata")
+	}
+	ctx, collection := setup.Setup(t)
+	_, err := collection.Indexes().CreateOne(ctx, mongo.IndexModel{
+		Keys: bson.D{{"title", "text"}, {"sections.body", "text"}},
+		Options: options.Index().SetDefaultLanguage("none").SetWeights(
+			bson.D{{"title", 5}, {"sections.body", 1}},
+		),
+	})
+	require.NoError(t, err)
+	_, err = collection.InsertMany(ctx, []any{
+		bson.D{{"_id", "title"}, {"title", "coffee"}, {"excluded", "tea"}},
+		bson.D{{"_id", "body"}, {"sections", bson.A{bson.D{{"body", bson.A{"coffee"}}}}}},
+		bson.D{{"_id", "excluded"}, {"excluded", "coffee"}},
+		bson.D{{"_id", "object"}, {"title", bson.D{{"nested", "coffee"}}}},
+		bson.D{{"_id", "array"}, {"title", bson.A{bson.A{"coffee"}}}},
+	})
+	require.NoError(t, err)
+	filter := bson.D{{"$text", bson.D{{"$search", "coffee -tea"}}}}
+	require.Equal(t, []string{"body", "title"}, findTextIDs(t, ctx, collection, filter))
+
+	n, err := collection.CountDocuments(ctx, filter)
+	require.NoError(t, err)
+	require.EqualValues(t, 2, n)
+	results, err := collection.Distinct(ctx, "_id", filter)
+	require.NoError(t, err)
+	require.ElementsMatch(t, []any{"body", "title"}, results)
+
+	// A continuation after the first batch keeps the same fields and weights.
+	cursor, err := collection.Find(ctx, filter, options.Find().SetBatchSize(1).SetProjection(bson.D{
+		{"_id", 1}, {"score", bson.D{{"$meta", "textScore"}}},
+	}))
+	require.NoError(t, err)
+	var scores []struct {
+		ID    string  `bson:"_id"`
+		Score float64 `bson:"score"`
+	}
+	require.NoError(t, cursor.All(ctx, &scores))
+	require.Len(t, scores, 2)
+	byID := make(map[string]float64, len(scores))
+	for _, score := range scores {
+		byID[score.ID] = score.Score
+	}
+	require.Positive(t, byID["body"])
+	require.Greater(t, byID["title"], byID["body"])
+}
+
+func TestQueryTextWildcardIndex(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires text index metadata")
+	}
+	ctx, collection := setup.Setup(t)
+	_, err := collection.Indexes().CreateOne(ctx, mongo.IndexModel{
+		Keys:    bson.D{{"$**", "text"}},
+		Options: options.Index().SetLanguageOverride("locale"),
+	})
+	require.NoError(t, err)
+	_, err = collection.InsertMany(ctx, []any{
+		bson.D{{"_id", "wildcard"}, {"nested", bson.D{{"body", "spanish"}}}},
+		bson.D{{"_id", "override"}, {"locale", "spanish"}},
+	})
+	require.NoError(t, err)
+	require.Equal(t, []string{"wildcard"}, findTextIDs(t, ctx, collection, bson.D{{"$text", bson.D{{"$search", "spanish"}}}}))
 }

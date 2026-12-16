@@ -121,6 +121,11 @@ func (h *Handler) executeCount(ctx context.Context, c backends.Collection, param
 		qp.PlanStats = &reads.plan
 		candidates = &reads.candidates
 	}
+	ctx, err = common.BindTextIndex(ctx, c, params.Filter)
+	if err != nil {
+		return stats, err
+	}
+
 	res, err := c.Query(ctx, qp)
 	if err != nil {
 		return stats, lazyerrors.Error(indexHintError(err))

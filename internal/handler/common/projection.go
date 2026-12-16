@@ -15,6 +15,7 @@
 package common
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -477,6 +478,11 @@ func setComputedProjection(path []string, value, source, projected any) any {
 // - ErrOperatorWrongLenOfArgs when the operator has an invalid number of arguments.
 // - ErrInvalidPipelineOperator when an the operator does not exist.
 func ProjectDocument(doc, projection, filter *types.Document, inclusion bool) (*types.Document, error) {
+	return ProjectDocumentContext(context.Background(), doc, projection, filter, inclusion)
+}
+
+// ProjectDocumentContext applies projection using the operation's metadata.
+func ProjectDocumentContext(ctx context.Context, doc, projection, filter *types.Document, inclusion bool) (*types.Document, error) {
 	projected, err := types.NewDocument("_id", must.NotFail(doc.Get("_id")))
 	if err != nil {
 		return nil, err
@@ -504,7 +510,7 @@ func ProjectDocument(doc, projection, filter *types.Document, inclusion bool) (*
 			if operator == projectionComputed {
 				err = applyComputedProjection([]string{"_id"}, arg, doc, projected)
 			} else {
-				err = applyProjectionOperator(operator, arg, idPath, doc, projected, filter, true)
+				err = applyProjectionOperator(ctx, operator, arg, idPath, doc, projected, filter, true)
 			}
 			if err != nil {
 				return nil, err
@@ -533,7 +539,7 @@ func ProjectDocument(doc, projection, filter *types.Document, inclusion bool) (*
 	nestedID := slices.ContainsFunc(projection.Keys(), func(key string) bool {
 		return strings.HasPrefix(key, "_id.")
 	})
-	fields, err := projectDocumentFields(doc, projection, filter, inclusion, nestedID)
+	fields, err := projectDocumentFields(ctx, doc, projection, filter, inclusion, nestedID)
 	if err != nil {
 		return nil, err
 	}
@@ -549,7 +555,7 @@ func ProjectDocument(doc, projection, filter *types.Document, inclusion bool) (*
 }
 
 // projectDocumentFields applies projection paths other than the exact _id field.
-func projectDocumentFields(doc *types.Document, projection, filter *types.Document, inclusion, nestedID bool) (*types.Document, error) {
+func projectDocumentFields(ctx context.Context, doc *types.Document, projection, filter *types.Document, inclusion, nestedID bool) (*types.Document, error) {
 	source := doc.DeepCopy()
 	if !nestedID {
 		source.Remove("_id")
@@ -609,7 +615,11 @@ func projectDocumentFields(doc *types.Document, projection, filter *types.Docume
 				elemMatches = append(elemMatches, elemMatchField{path: path, condition: arg.(*types.Document)})
 				continue
 			}
-			if err = applyProjectionOperator(operator, arg, path, source, projected, filter, inclusion); err != nil {
+			operatorSource := source
+			if operator == projectionMeta {
+				operatorSource = doc
+			}
+			if err = applyProjectionOperator(ctx, operator, arg, path, operatorSource, projected, filter, inclusion); err != nil {
 				return nil, err
 			}
 
@@ -649,7 +659,7 @@ func projectDocumentFields(doc *types.Document, projection, filter *types.Docume
 
 	// MongoDB appends fields projected with $elemMatch after the ordinary inclusions.
 	for _, match := range elemMatches {
-		if err := applyProjectionOperator(projectionElemMatch, match.condition, match.path, source, projected, filter, inclusion); err != nil {
+		if err := applyProjectionOperator(ctx, projectionElemMatch, match.condition, match.path, source, projected, filter, inclusion); err != nil {
 			return nil, err
 		}
 	}

@@ -436,7 +436,7 @@ func preferredDistinctIndex(table string, indexes []metadata.IndexInfo, field st
 func coveringIndexFields(keys []metadata.IndexKeyPair, needed map[string]struct{}) bool {
 	covered := make(map[string]struct{}, len(keys))
 	for _, key := range keys {
-		if key.Hashed || key.DateScalar || strings.Contains(key.Field, ".") {
+		if key.Text || key.Hashed || key.DateScalar || strings.Contains(key.Field, ".") {
 			return false
 		}
 		covered[key.Field] = struct{}{}

@@ -87,6 +87,13 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 		return nil, lazyerrors.Error(err)
 	}
 
+	textIndex, err := common.LoadTextIndex(connCtx, coll, params.Filter)
+	if err != nil {
+		return nil, err
+	}
+
+	connCtx = common.WithTextIndex(connCtx, textIndex)
+
 	var cList *backends.ListCollectionsResult
 	collectionParam := backends.ListCollectionsParams{Name: params.Collection}
 
@@ -186,6 +193,7 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 			coll:         coll,
 			qp:           qp,
 			findParams:   params,
+			textIndex:    textIndex,
 			notifier:     notifier,
 			notification: notification,
 		},
@@ -269,6 +277,7 @@ type findCursorData struct {
 	coll         backends.Collection
 	qp           *backends.QueryParams
 	findParams   *common.FindParams
+	textIndex    *common.TextIndex
 	notifier     oplogNotifier
 	notification <-chan struct{}
 }
@@ -664,7 +673,7 @@ func (h *Handler) makeFindIterWithStage(ctx context.Context, iter types.Document
 
 	iter = common.LimitIterator(iter, closer, params.Limit)
 
-	if iter, err = common.ProjectionIterator(iter, closer, params.Projection, params.Filter); err != nil {
+	if iter, err = common.ProjectionIterator(ctx, iter, closer, params.Projection, params.Filter); err != nil {
 		closer.Close()
 		return nil, lazyerrors.Error(err)
 	}

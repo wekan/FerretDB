@@ -36,7 +36,14 @@ const (
 	//      table (multikey.go);
 	//   4: indexes with numeric path components receive write validation triggers;
 	//   5: ordinary compound B-tree write checks also reject parallel arrays.
-	CurrentIndexFormat = 5
+	//   6: wildcard text declarations no longer use an invalid JSON path.
+	CurrentIndexFormat = 6
+
+	// wildcardTextIndexFormat fixes physical placeholders for wildcard text indexes.
+	wildcardTextIndexFormat = 6
+
+	// compoundIndexChecksFormat added write checks for parallel arrays.
+	compoundIndexChecksFormat = 5
 
 	// coveringIndexFormat is the format that added covering distinct indexes.
 	coveringIndexFormat = 2

@@ -1577,3 +1577,34 @@ func TestUpgradeNumericIndexChecks(t *testing.T) {
 	require.NoError(t, db.QueryRowContext(ctx, "SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?", nameOfOldInsert).Scan(&triggerSQL))
 	require.Contains(t, triggerSQL, "ferret_validate_compound_index_paths")
 }
+
+func TestWildcardTextIndexUpgrade(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Ctx(t)
+	sp, err := state.NewProvider("")
+	require.NoError(t, err)
+	r, err := NewRegistry(testutil.TestSQLiteURI(t, ""), 100, testutil.Logger(t), sp)
+	require.NoError(t, err)
+	t.Cleanup(r.Close)
+
+	dbName, name := testutil.DatabaseName(t), testutil.CollectionName(t)
+	db, err := r.DatabaseGetOrCreate(ctx, dbName)
+	require.NoError(t, err)
+	index := IndexInfo{Name: "wildcard_text", Key: []IndexKeyPair{{Field: "$**", Text: true}}}
+	require.NoError(t, r.IndexesCreate(ctx, dbName, name, []IndexInfo{index}))
+	c := mustCollectionGet(t, ctx, r, dbName, name)
+	sqlName := journalIdentifier(c.TableName + "_" + index.Name)
+	table := journalIdentifier(c.TableName)
+	_, err = db.ExecContext(ctx, "DROP INDEX "+sqlName)
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, fmt.Sprintf("CREATE INDEX %s ON %s (%s->'$**')", sqlName, table, DefaultColumn))
+	require.NoError(t, err)
+
+	c.Settings.IndexFormat = wildcardTextIndexFormat - 1
+	require.NoError(t, r.upgradeIndexFormat(ctx, dbName, db, c, new(indexUpgradeProgress)))
+	require.Equal(t, CurrentIndexFormat, c.Settings.IndexFormat)
+	var ddl string
+	require.NoError(t, db.QueryRowContext(ctx, "SELECT sql FROM sqlite_schema WHERE name = ?", c.TableName+"_"+index.Name).Scan(&ddl))
+	require.NotContains(t, ddl, "$**")
+	require.Contains(t, ddl, "(NULL)")
+}

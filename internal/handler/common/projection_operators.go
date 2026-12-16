@@ -15,6 +15,7 @@
 package common
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -435,13 +436,13 @@ func sliceProjection(arr *types.Array, arg any) (*types.Array, error) {
 // exclusion nature already decided, which is what MongoDB does: `$slice` on a
 // field that is not an array returns the field unchanged, and both operators on
 // a field that is not there return nothing.
-func applyProjectionOperator(operator string, arg any, path types.Path, source, projected, filter *types.Document,
+func applyProjectionOperator(ctx context.Context, operator string, arg any, path types.Path, source, projected, filter *types.Document,
 	inclusion bool,
 ) error {
 	if operator == projectionMeta {
 		// `$meta` does not project a field, it ADDS one - so unlike the other
 		// two it does not care whether the path is on the document.
-		meta, err := metaValue(arg.(string), source, filter)
+		meta, err := metaValue(ctx, arg.(string), source, filter)
 		if err != nil {
 			return err
 		}
@@ -508,7 +509,7 @@ func applyProjectionOperator(operator string, arg any, path types.Path, source, 
 //
 // Validation has already refused every keyword that is not one of these two, so
 // reaching this with another one is a bug rather than user input.
-func metaValue(keyword string, doc, filter *types.Document) (any, error) {
+func metaValue(ctx context.Context, keyword string, doc, filter *types.Document) (any, error) {
 	switch keyword {
 	case metaRecordID:
 		// The storage-level identity of the document, which every backend
@@ -528,7 +529,7 @@ func metaValue(keyword string, doc, filter *types.Document) (any, error) {
 			)
 		}
 
-		return textSearchScore(doc, textDoc)
+		return textSearchScore(ctx, doc, textDoc)
 
 	default:
 		panic(fmt.Sprintf("unhandled $meta keyword %q", keyword))
@@ -536,10 +537,7 @@ func metaValue(keyword string, doc, filter *types.Document) (any, error) {
 }
 
 // textFilterDoc finds the `$text` clause of a query, or nil when it has none.
-//
-// `$text` may only be at the top level of a query, and inside a top-level `$and`
-// - which is where a driver that combines conditions puts it - so both are
-// looked at and nothing deeper is.
+// It descends into logical clauses while leaving literal field values alone.
 func textFilterDoc(filter *types.Document) *types.Document {
 	if filter == nil {
 		return nil
@@ -551,27 +549,19 @@ func textFilterDoc(filter *types.Document) *types.Document {
 		}
 	}
 
-	v, err := filter.Get("$and")
-	if err != nil {
-		return nil
-	}
-
-	arr, ok := v.(*types.Array)
-	if !ok {
-		return nil
-	}
-
-	for i := range arr.Len() {
-		clause, ok := must.NotFail(arr.Get(i)).(*types.Document)
+	for _, op := range []string{"$and", "$or", "$nor"} {
+		value, _ := filter.Get(op)
+		arr, ok := value.(*types.Array)
 		if !ok {
 			continue
 		}
-
-		if doc := textFilterDoc(clause); doc != nil {
-			return doc
+		for i := range arr.Len() {
+			clause, _ := must.NotFail(arr.Get(i)).(*types.Document)
+			if doc := textFilterDoc(clause); doc != nil {
+				return doc
+			}
 		}
 	}
-
 	return nil
 }
 

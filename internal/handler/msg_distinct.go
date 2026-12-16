@@ -103,6 +103,11 @@ func (h *Handler) executeDistinct(ctx context.Context, c backends.Collection, ke
 		candidates = &reads.candidates
 	}
 
+	ctx, err := common.BindTextIndex(ctx, c, filter)
+	if err != nil {
+		return nil, 0, err
+	}
+
 	// TODO https://github.com/FerretDB/FerretDB/issues/3235
 	queryRes, err := c.Query(ctx, &qp)
 	if err != nil {
@@ -117,6 +122,9 @@ func (h *Handler) executeDistinct(ctx context.Context, c backends.Collection, ke
 }
 
 func distinctDecodeFields(key string, filter *types.Document) []string {
+	if filterNeedsWholeDocument(filter) {
+		return nil
+	}
 	fields := make(map[string]struct{})
 	collectDecodeFields(filter, fields)
 	root, _, _ := strings.Cut(key, ".")

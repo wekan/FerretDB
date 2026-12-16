@@ -883,6 +883,10 @@ type stagesDocumentsParams struct {
 
 // processStagesDocuments retrieves the documents from the database and then processes them through the stages.
 func processStagesDocuments(ctx context.Context, closer *iterator.MultiCloser, p *stagesDocumentsParams) (types.DocumentsIterator, error) { //nolint:lll // for readability
+	if err := stages.BindTextMatch(ctx, p.c, p.stages); err != nil {
+		closer.Close()
+		return nil, err
+	}
 	var iter types.DocumentsIterator
 
 	if stages.FirstVectorSearch(p.stages).HasNativeCandidates() {

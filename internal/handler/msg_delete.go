@@ -157,6 +157,11 @@ func (h *Handler) visitDeleteMatches(ctx context.Context, c backends.Collection,
 		return err
 	}
 
+	ctx, err := common.BindTextIndex(ctx, c, p.Filter)
+	if err != nil {
+		return err
+	}
+
 	var qp backends.QueryParams
 	if !h.DisablePushdown {
 		qp.Filter = p.Filter

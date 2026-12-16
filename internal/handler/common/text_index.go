@@ -1,0 +1,149 @@
+// Copyright 2021 FerretDB Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package common
+
+import (
+	"context"
+	"strings"
+
+	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/types"
+	"github.com/FerretDB/FerretDB/internal/util/must"
+)
+
+// TextIndex describes the searchable fields of a collection text index.
+type TextIndex struct {
+	weights          map[string]int32
+	prefixes         map[string]bool
+	wildcard         bool
+	languageOverride string
+}
+
+type textIndexContextKey struct{}
+
+// LoadTextIndex snapshots index fields and weights only when filter uses $text.
+func LoadTextIndex(ctx context.Context, coll backends.Collection, filter *types.Document) (*TextIndex, error) {
+	if coll == nil || textFilterDoc(filter) == nil {
+		return nil, nil
+	}
+
+	list, err := coll.ListIndexes(ctx, new(backends.ListIndexesParams))
+	if backends.ErrorCodeIs(err, backends.ErrorCodeCollectionDoesNotExist, backends.ErrorCodeDatabaseDoesNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	for _, spec := range list.Indexes {
+		if spec.Hidden {
+			continue
+		}
+		index := &TextIndex{
+			weights: make(map[string]int32), prefixes: make(map[string]bool), languageOverride: "language",
+		}
+		if spec.TextOptions != nil && spec.TextOptions.LanguageOverride != "" {
+			index.languageOverride = spec.TextOptions.LanguageOverride
+		}
+		for _, key := range spec.Key {
+			if !key.Text {
+				continue
+			}
+			if key.Field == "$**" {
+				index.wildcard = true
+				continue
+			}
+			weight := int32(1)
+			if spec.TextOptions != nil && spec.TextOptions.Weights[key.Field] > 0 {
+				weight = spec.TextOptions.Weights[key.Field]
+			}
+			index.weights[key.Field] = weight
+			for i, r := range key.Field {
+				if r == '.' {
+					index.prefixes[key.Field[:i]] = true
+				}
+			}
+		}
+		if index.wildcard || len(index.weights) != 0 {
+			return index, nil
+		}
+	}
+	return nil, nil
+}
+
+// WithTextIndex binds search fields to a document matching or scoring operation.
+func WithTextIndex(ctx context.Context, index *TextIndex) context.Context {
+	if index == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, textIndexContextKey{}, index)
+}
+
+// BindTextIndex loads the collection's text index for this operation.
+func BindTextIndex(ctx context.Context, coll backends.Collection, filter *types.Document) (context.Context, error) {
+	index, err := LoadTextIndex(ctx, coll, filter)
+	return WithTextIndex(ctx, index), err
+}
+
+type weightedText struct {
+	value  string
+	weight int32
+}
+
+func textIndex(ctx context.Context) *TextIndex {
+	index, _ := ctx.Value(textIndexContextKey{}).(*TextIndex)
+	return index
+}
+
+func searchableText(ctx context.Context, doc *types.Document) []weightedText {
+	index := textIndex(ctx)
+	var texts []weightedText
+	if index == nil {
+		collectStrings(doc, &texts)
+	} else {
+		index.collect(doc, "", false, &texts)
+	}
+	return texts
+}
+
+func (index *TextIndex) collect(value any, path string, fromArray bool, texts *[]weightedText) {
+	weight := index.weights[path]
+	switch v := value.(type) {
+	case string:
+		if weight != 0 || index.wildcard {
+			*texts = append(*texts, weightedText{v, max(weight, 1)})
+		}
+	case *types.Document:
+		if path != "" && !index.wildcard && !index.prefixes[path] {
+			return
+		}
+		for _, field := range v.Keys() {
+			if strings.ContainsRune(field, '.') || strings.HasPrefix(field, "$") || (index.wildcard && field == index.languageOverride) {
+				continue
+			}
+			child := field
+			if path != "" {
+				child = path + "." + field
+			}
+			index.collect(must.NotFail(v.Get(field)), child, false, texts)
+		}
+	case *types.Array:
+		if !index.wildcard && (fromArray || (weight == 0 && !index.prefixes[path])) {
+			return
+		}
+		for i := range v.Len() {
+			index.collect(must.NotFail(v.Get(i)), path, true, texts)
+		}
+	}
+}

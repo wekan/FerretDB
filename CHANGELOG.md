@@ -4,6 +4,12 @@
 
 ## Upcoming FerretDB release
 
+- Scope `$text` matching to the fields of the collection's visible text index,
+  including dotted paths and wildcard keys. Use the same fields and their
+  configured weights for find `textScore` projections. Repair existing SQLite
+  wildcard text index declarations and keep searchable fields in distinct
+  reads.
+
 - Preserve PostgreSQL text index keys and options in the collection catalog
   and `listIndexes`. `$geoNear` recognizes the text index when validating a
   conflicting `$text` expression. Ordinary B-tree hints reject text indexes.

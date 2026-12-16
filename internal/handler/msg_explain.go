@@ -795,6 +795,10 @@ func (h *Handler) explainUpdateExecution(ctx context.Context, coll backends.Coll
 			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, message)
 		}
 	}
+	ctx, err = common.BindTextIndex(ctx, coll, update.Filter)
+	if err != nil {
+		return nil, err
+	}
 	iter := common.FilterIterator(ctx, res.Iter, closer, update.Filter)
 	if !update.Multi {
 		iter = common.LimitIterator(iter, closer, 1)
@@ -909,6 +913,11 @@ func (h *Handler) explainFindExecution(ctx context.Context, coll backends.Collec
 	start := time.Now()
 	var reads explainReadStats
 	qp.PlanStats = &reads.plan
+	ctx, err := common.BindTextIndex(ctx, coll, find.Filter)
+	if err != nil {
+		return nil, err
+	}
+
 	res, err := coll.Query(ctx, qp)
 	if err != nil {
 		return nil, handleMaxTimeMSError(indexHintError(err), find.MaxTimeMS, "find")

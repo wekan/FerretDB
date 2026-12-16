@@ -195,6 +195,11 @@ func (h *Handler) updateDocument(ctx context.Context, params *common.UpdateParam
 			qp.Filter = u.Filter
 		}
 
+		filterCtx, err := common.BindTextIndex(ctx, c, u.Filter)
+		if err != nil {
+			return 0, 0, nil, err
+		}
+
 		res, err := c.Query(ctx, &qp)
 		if err != nil {
 			return 0, 0, nil, lazyerrors.Error(err)
@@ -223,7 +228,7 @@ func (h *Handler) updateDocument(ctx context.Context, params *common.UpdateParam
 
 		closer.Add(res.Iter)
 
-		iter := common.FilterIterator(ctx, res.Iter, closer, u.Filter)
+		iter := common.FilterIterator(filterCtx, res.Iter, closer, u.Filter)
 
 		if !u.Multi {
 			iter = common.LimitIterator(iter, closer, 1)

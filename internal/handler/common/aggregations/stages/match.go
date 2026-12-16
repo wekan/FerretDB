@@ -17,6 +17,8 @@ package stages
 import (
 	"context"
 
+	"github.com/FerretDB/FerretDB/internal/backends"
+
 	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
@@ -27,7 +29,8 @@ import (
 
 // match represents $match stage.
 type match struct {
-	filter *types.Document
+	filter    *types.Document
+	textIndex *common.TextIndex
 }
 
 // newMatch creates a new $match stage.
@@ -62,9 +65,23 @@ func parseMatchFilter(stage *types.Document) (*types.Document, error) {
 	return filter, nil
 }
 
+// BindTextMatch binds a collection's text metadata to its leading match stage.
+func BindTextMatch(ctx context.Context, collection backends.Collection, pipeline []aggregations.Stage) error {
+	if len(pipeline) == 0 {
+		return nil
+	}
+	m, ok := pipeline[0].(*match)
+	if !ok {
+		return nil
+	}
+	var err error
+	m.textIndex, err = common.LoadTextIndex(ctx, collection, m.filter)
+	return err
+}
+
 // Process implements Stage interface.
 func (m *match) Process(ctx context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser) (types.DocumentsIterator, error) { //nolint:lll // for readability
-	return common.FilterIterator(ctx, iter, closer, m.filter), nil
+	return common.FilterIterator(common.WithTextIndex(ctx, m.textIndex), iter, closer, m.filter), nil
 }
 
 // validateMatch validates $expr field if any.

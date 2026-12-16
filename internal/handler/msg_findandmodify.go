@@ -172,6 +172,11 @@ func (h *Handler) findAndModifyDocument(ctx context.Context, params *common.Find
 		qp.Filter = params.Query
 	}
 
+	ctx, err = common.BindTextIndex(ctx, c, params.Query)
+	if err != nil {
+		return nil, err
+	}
+
 	queryRes, err := c.Query(ctx, &qp)
 	if err != nil {
 		return nil, lazyerrors.Error(err)

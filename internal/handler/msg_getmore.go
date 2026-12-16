@@ -302,7 +302,7 @@ func (h *Handler) MsgGetMore(connCtx context.Context, msg *wire.OpMsg) (response
 			closer := iterator.NewMultiCloser()
 			defer closer.Close()
 
-			iter, err := h.makeFindIter(connCtx, queryRes.Iter, closer, data.findParams, queryRes.Ordered)
+			iter, err := h.makeFindIter(common.WithTextIndex(connCtx, data.textIndex), queryRes.Iter, closer, data.findParams, queryRes.Ordered)
 			if err != nil {
 				return nil, lazyerrors.Error(err)
 			}
@@ -433,7 +433,7 @@ func (h *Handler) awaitData(ctx context.Context, params *awaitDataParams) (resBa
 
 		var iter types.DocumentsIterator
 
-		iter, err = h.makeFindIter(ctx, queryRes.Iter, closer, data.findParams, queryRes.Ordered)
+		iter, err = h.makeFindIter(common.WithTextIndex(ctx, data.textIndex), queryRes.Iter, closer, data.findParams, queryRes.Ordered)
 		if err != nil {
 			return
 		}

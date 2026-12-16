@@ -171,7 +171,7 @@ with an exclusion.
 | Keyword             | Status | Comments                                                        |
 | ------------------- | ------ | --------------------------------------------------------------- |
 | `recordId`          | ✅️    | The storage-level identity of the document                       |
-| `textScore`         | ⚠️     | Counted from this fork's own `$text` matching, so the ORDER matches MongoDB's but the VALUES do not. Refused, as MongoDB refuses it, when the query has no `$text` |
+| `textScore`         | ⚠️     | Counts matching terms and phrases with the configured field weights. MongoDB applies additional scoring rules. A `$text` filter is required. |
 | `indexKey`          | ❌     | The index a query used is not available to the projection        |
 | `sortKey`           | ❌     | Internal to the query plan                                       |
 | `searchScore`       | ❌     | Atlas Search                                                     |
@@ -622,8 +622,14 @@ before any document matches.
 PostgreSQL preserves text-index keys, field weights, the default language,
 the language override field, and the text index version in `listIndexes`.
 `$geoNear` uses that metadata when validating a conflicting `$text` filter.
-Text search uses FerretDB's document matcher, with native inverted-index
-execution, language stemming, and weighted scoring still pending. For indexes
+When a backend supplies visible text-index metadata, `$text` matches the
+declared fields, including dotted paths through arrays and wildcard keys.
+Find projections use the same fields and apply their configured weights to
+term and phrase counts. Collections without available text-index metadata
+retain document-wide matching. SQLite automatically repairs wildcard text
+index declarations that previously generated invalid JSON paths. Native
+inverted-index execution, language stemming, and MongoDB's full scoring
+formula remain pending. For indexes
 created by older PostgreSQL-backed versions that stored text keys as ordinary
 keys, drop and recreate the index with its original text specification.
 

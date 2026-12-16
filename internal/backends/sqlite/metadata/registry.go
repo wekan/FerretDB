@@ -266,11 +266,8 @@ func (r *Registry) upgradeIndexFormats(ctx context.Context, dbs map[string]*fsql
 			continue
 		}
 		for _, c := range colls {
-			if c.Settings.IndexFormat >= coveringIndexFormat {
-				continue
-			}
 			for _, index := range c.Settings.Indexes {
-				if coveringDistinctIndex(index) {
+				if needsIndexRebuild(c.Settings.IndexFormat, index) {
 					total++
 				}
 			}
@@ -330,11 +327,13 @@ func (r *Registry) upgradeIndexFormat(
 		}
 
 		for _, index := range c.Settings.Indexes {
-			// Existing invalid rows remain visible so they can be repaired.
-			if err := ensureBtreeIndexChecks(ctx, tx, c.TableName, index, false); err != nil {
-				return err
+			if c.Settings.IndexFormat < compoundIndexChecksFormat {
+				// Existing invalid rows remain visible so they can be repaired.
+				if err := ensureBtreeIndexChecks(ctx, tx, c.TableName, index, false); err != nil {
+					return err
+				}
 			}
-			if c.Settings.IndexFormat >= coveringIndexFormat || !coveringDistinctIndex(index) {
+			if !needsIndexRebuild(c.Settings.IndexFormat, index) {
 				continue
 			}
 			progress.Database = dbName
@@ -367,12 +366,19 @@ func (r *Registry) upgradeIndexFormat(
 	return nil
 }
 
+func needsIndexRebuild(format int, index IndexInfo) bool {
+	return format < coveringIndexFormat && coveringDistinctIndex(index) ||
+		format < wildcardTextIndexFormat && slices.ContainsFunc(index.Key, func(key IndexKeyPair) bool {
+			return key.Text && key.Field == "$**"
+		})
+}
+
 func coveringDistinctIndex(index IndexInfo) bool {
 	if index.Unique || len(index.Key) == 0 {
 		return false
 	}
 	for _, key := range index.Key {
-		if key.Hashed || key.DateScalar || strings.Contains(key.Field, ".") {
+		if key.Text || key.Hashed || key.DateScalar || strings.Contains(key.Field, ".") {
 			return false
 		}
 	}
@@ -418,6 +424,12 @@ func indexCreateSQL(table string, index IndexInfo) string {
 	for i, key := range index.Key {
 		if key.Hashed {
 			columns[i] = HashedKeyExpr(key.Field, index.Key)
+			continue
+		}
+		if key.Text && key.Field == "$**" {
+			// The catalog represents the wildcard. The matcher scans string
+			// values from the document, so there is no JSON path to index.
+			columns[i] = "(NULL)"
 			continue
 		}
 		fields := strings.Split(key.Field, ".")

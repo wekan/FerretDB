@@ -504,7 +504,7 @@ func filterOperator(ctx context.Context, doc *types.Document, operator string, f
 		return filterWhereOperator(ctx, doc, filterValue)
 
 	case "$text":
-		return filterTextOperator(doc, filterValue)
+		return filterTextOperator(ctx, doc, filterValue)
 	default:
 		msg := fmt.Sprintf(
 			`unknown top level operator: %s. `+
@@ -644,23 +644,19 @@ func parseTextFilter(filterValue any, missingSearchCode handlererrors.ErrorCode)
 // by textSearchScore below, counted from this same matching rather than from an
 // index - see the note there on how far it agrees with MongoDB's.
 //
-// Matching semantics: `$search` is tokenized on whitespace into terms; double-quoted
-// runs are treated as phrases (matched as a contiguous, case-insensitive substring);
-// a leading `-` negates a term or phrase (documents containing it are excluded). A
-// document matches when any of its string fields (recursing into sub-documents and
-// arrays) contains any positive term as a whole word (or any positive phrase as a
-// substring) and contains none of the negated terms/phrases. `$caseSensitive: true`
-// makes matching case-sensitive.
-func filterTextOperator(doc *types.Document, filterValue any) (bool, error) {
+// Terms match whole words or quoted substrings. An index scopes matching
+// to the declared fields. Without index metadata the matcher scans all strings.
+func filterTextOperator(ctx context.Context, doc *types.Document, filterValue any) (bool, error) {
 	search, caseSensitive, err := parseTextFilter(filterValue, handlererrors.ErrBadValue)
 	if err != nil {
 		return false, err
 	}
 	posWords, posPhrases, negWords, negPhrases := parseTextSearch(search)
 
-	// Gather all string values from the document.
-	var texts []string
-	collectStrings(doc, &texts)
+	texts := searchableText(ctx, doc)
+	if textIndex(ctx) != nil && (len(texts) == 0 || len(posWords)+len(posPhrases) == 0) {
+		return false, nil
+	}
 
 	// A document containing any negated term/phrase is excluded.
 	for _, w := range negWords {
@@ -696,21 +692,9 @@ func filterTextOperator(doc *types.Document, filterValue any) (bool, error) {
 	return false, nil
 }
 
-// textSearchScore is the relevance `$meta: "textScore"` reports for a document
-// that filterTextOperator matched, counted from the SAME matching: how many
-// times each positive term occurs as a whole word, and each positive phrase as
-// a substring, across every string in the document.
-//
-// It is this implementation's own number, not MongoDB's. MongoDB scores against
-// a real text index with stemming, field weights and a length normalisation that
-// nothing here has, so the VALUES will not agree; what does agree is the useful
-// property, that a document matching a term more often scores above one matching
-// it less. Callers sort by it far more often than they read it.
-//
-// A matched document always scores above zero, so a client can tell "matched" from
-// "did not match" by the score alone. A $search of only negations, which matches
-// every document it does not exclude, has nothing to count and scores 1.
-func textSearchScore(doc *types.Document, textDoc *types.Document) (float64, error) {
+// textSearchScore weights positive term and phrase occurrences by their text
+// index field. The score uses the same searchable text as the matcher.
+func textSearchScore(ctx context.Context, doc *types.Document, textDoc *types.Document) (float64, error) {
 	searchVal, err := textDoc.Get("$search")
 	if err != nil {
 		return 0, nil
@@ -734,8 +718,7 @@ func textSearchScore(doc *types.Document, textDoc *types.Document) (float64, err
 		return 1, nil
 	}
 
-	var texts []string
-	collectStrings(doc, &texts)
+	texts := searchableText(ctx, doc)
 
 	var score float64
 
@@ -752,7 +735,7 @@ func textSearchScore(doc *types.Document, textDoc *types.Document) (float64, err
 
 // countWord counts how many times term appears as a whole word across texts.
 // It is containsWord that keeps counting instead of returning at the first hit.
-func countWord(texts []string, term string, caseSensitive bool) int {
+func countWord(texts []weightedText, term string, caseSensitive bool) int64 {
 	if term == "" {
 		return 0
 	}
@@ -761,16 +744,17 @@ func countWord(texts []string, term string, caseSensitive bool) int {
 		term = strings.ToLower(term)
 	}
 
-	var n int
+	var n int64
 
-	for _, text := range texts {
+	for _, entry := range texts {
+		text := entry.value
 		if !caseSensitive {
 			text = strings.ToLower(text)
 		}
 
 		for _, word := range strings.FieldsFunc(text, isTextWordSeparator) {
 			if word == term {
-				n++
+				n += int64(entry.weight)
 			}
 		}
 	}
@@ -780,7 +764,7 @@ func countWord(texts []string, term string, caseSensitive bool) int {
 
 // countPhrase counts how many times phrase appears as a substring across texts.
 // Occurrences are counted without overlapping, as strings.Count does.
-func countPhrase(texts []string, phrase string, caseSensitive bool) int {
+func countPhrase(texts []weightedText, phrase string, caseSensitive bool) int64 {
 	if phrase == "" {
 		return 0
 	}
@@ -789,14 +773,15 @@ func countPhrase(texts []string, phrase string, caseSensitive bool) int {
 		phrase = strings.ToLower(phrase)
 	}
 
-	var n int
+	var n int64
 
-	for _, text := range texts {
+	for _, entry := range texts {
+		text := entry.value
 		if !caseSensitive {
 			text = strings.ToLower(text)
 		}
 
-		n += strings.Count(text, phrase)
+		n += int64(strings.Count(text, phrase)) * int64(entry.weight)
 	}
 
 	return n
@@ -873,7 +858,7 @@ func parseTextSearch(search string) (posWords, posPhrases, negWords, negPhrases 
 }
 
 // collectStrings recursively collects all string values from the given value into out.
-func collectStrings(v any, out *[]string) {
+func collectStrings(v any, out *[]weightedText) {
 	switch v := v.(type) {
 	case *types.Document:
 		for _, k := range v.Keys() {
@@ -884,7 +869,7 @@ func collectStrings(v any, out *[]string) {
 			collectStrings(must.NotFail(v.Get(i)), out)
 		}
 	case string:
-		*out = append(*out, v)
+		*out = append(*out, weightedText{v, 1})
 	}
 }
 
@@ -894,7 +879,7 @@ func isTextWordSeparator(r rune) bool {
 }
 
 // containsWord reports whether term appears as a whole word in any of the texts.
-func containsWord(texts []string, term string, caseSensitive bool) bool {
+func containsWord(texts []weightedText, term string, caseSensitive bool) bool {
 	if term == "" {
 		return false
 	}
@@ -903,7 +888,8 @@ func containsWord(texts []string, term string, caseSensitive bool) bool {
 		term = strings.ToLower(term)
 	}
 
-	for _, text := range texts {
+	for _, entry := range texts {
+		text := entry.value
 		if !caseSensitive {
 			text = strings.ToLower(text)
 		}
@@ -919,7 +905,7 @@ func containsWord(texts []string, term string, caseSensitive bool) bool {
 }
 
 // containsPhrase reports whether phrase appears as a contiguous substring in any of the texts.
-func containsPhrase(texts []string, phrase string, caseSensitive bool) bool {
+func containsPhrase(texts []weightedText, phrase string, caseSensitive bool) bool {
 	if phrase == "" {
 		return false
 	}
@@ -928,7 +914,8 @@ func containsPhrase(texts []string, phrase string, caseSensitive bool) bool {
 		phrase = strings.ToLower(phrase)
 	}
 
-	for _, text := range texts {
+	for _, entry := range texts {
+		text := entry.value
 		if !caseSensitive {
 			text = strings.ToLower(text)
 		}
