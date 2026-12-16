@@ -84,6 +84,7 @@ type Registry struct {
 	rw         sync.RWMutex
 	colls      map[string]map[string]*Collection // database name -> collection name -> collection
 	yugabyteDB bool
+	heapOrder  bool
 }
 
 // NewRegistry creates a registry for PostgreSQL databases with a given base URI.
@@ -159,6 +160,7 @@ func (r *Registry) getPool(ctx context.Context) (*pgxpool.Pool, error) {
 		return nil, lazyerrors.Error(err)
 	}
 	r.yugabyteDB = strings.Contains(version, "-YB-")
+	r.heapOrder = strings.HasPrefix(version, "PostgreSQL ") && !r.yugabyteDB
 
 	r.colls = make(map[string]map[string]*Collection, len(dbNames))
 	for _, dbName := range dbNames {
@@ -175,6 +177,13 @@ func (r *Registry) YugabyteDB() bool {
 	r.rw.RLock()
 	defer r.rw.RUnlock()
 	return r.yugabyteDB
+}
+
+// HeapOrder reports whether ordinary collections can order rows by their physical location.
+func (r *Registry) HeapOrder() bool {
+	r.rw.RLock()
+	defer r.rw.RUnlock()
+	return r.heapOrder
 }
 
 // YugabyteIndexExpression retains the JSON representation, including string

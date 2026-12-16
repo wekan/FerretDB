@@ -491,7 +491,7 @@ func logicalWhere(p *metadata.Placeholder, op string, v any) (string, []any, err
 //
 // The provided sort document should be already validated.
 // Provided document should only contain a single value.
-func prepareOrderByClause(sort *types.Document) (string, []any) {
+func prepareOrderByClause(sort *types.Document, capped bool) (string, []any) {
 	if sort.Len() != 1 {
 		return "", nil
 	}
@@ -508,7 +508,11 @@ func prepareOrderByClause(sort *types.Document) (string, []any) {
 		panic("not reachable")
 	}
 
-	return fmt.Sprintf(" ORDER BY %s%s", metadata.RecordIDColumn, order), nil
+	column := "ctid"
+	if capped {
+		column = metadata.RecordIDColumn
+	}
+	return fmt.Sprintf(" ORDER BY %s%s", column, order), nil
 }
 
 // filterIn pushes down {field: {$in: [...]}} as an OR-union of JSONB containment arms

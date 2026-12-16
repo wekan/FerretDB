@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Support forward and reverse `$natural` sort and hints on PostgreSQL heap
+  collections for `find` and `explain`.
+
 - Reject ambiguous numeric array field names when creating ordinary SQLite
   B-tree indexes or writing documents covered by those indexes.
 

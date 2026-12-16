@@ -82,6 +82,7 @@ func (db *database) ListCollections(ctx context.Context, params *backends.ListCo
 	}
 
 	res = make([]backends.CollectionInfo, len(list))
+	heapOrder := db.r.HeapOrder()
 
 	for i, c := range list {
 		res[i] = backends.CollectionInfo{
@@ -90,6 +91,7 @@ func (db *database) ListCollections(ctx context.Context, params *backends.ListCo
 			CappedSize:         c.CappedSize,
 			CappedDocuments:    c.CappedDocuments,
 			ChangeStreamImages: c.ChangeStreamImages,
+			NaturalOrder:       heapOrder,
 		}
 	}
 
