@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Match MongoDB 8.0 error `9911902` when a hinted compound
+  `$geoNear` scan returns a matching index entry without distance metadata.
+
 - Treat BSON documents and arrays as collation-sensitive leading index
   bounds for `$geoNear`. Check individual `$in` and `$all` operands
   when matching a collated compound index to a simple-collation query.

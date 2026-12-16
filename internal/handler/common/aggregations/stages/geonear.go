@@ -38,6 +38,7 @@ const geoEarthRadiusMeters = 6_378_100
 
 type geoNear struct {
 	hint                            any
+	hintedScanKeys                  []types.Path
 	fusionDistance                  bool
 	key                             string
 	location, distance, includeLocs types.Path
@@ -384,6 +385,7 @@ func (g *geoNear) selectIndex(indexes []backends.IndexInfo) error {
 
 func (g *geoNear) selectGeoIndex(indexes []backends.IndexInfo) error {
 	g.planar = false
+	g.hintedScanKeys = nil
 	var planar, sphere []string
 	for _, index := range indexes {
 		var collated bool
@@ -403,9 +405,6 @@ func (g *geoNear) selectGeoIndex(indexes []backends.IndexInfo) error {
 			}
 		}
 		for position, key := range index.Key {
-			if position > 0 && g.key != "" && g.hint == nil && !common.FilterSupportsGeoIndexPrefix(g.filter, index.Key[0].Field, collated) {
-				break
-			}
 			if g.key != "" && key.Field != g.key {
 				continue
 			}
@@ -414,6 +413,20 @@ func (g *geoNear) selectGeoIndex(indexes []backends.IndexInfo) error {
 				g.planeOptions = index.Plane2DOptions.WithDefaults()
 			}
 			if key.Sphere2D && (g.key == "" || len(sphere) == 0) {
+				if position > 0 && g.key != "" && !common.FilterSupportsGeoIndexPrefix(g.filter, index.Key[0].Field, collated) {
+					if g.hint == nil {
+						continue
+					}
+					for _, component := range index.Key {
+						if component.Sphere2D {
+							path, err := types.NewPathFromString(component.Field)
+							if err != nil {
+								return err
+							}
+							g.hintedScanKeys = append(g.hintedScanKeys, path)
+						}
+					}
+				}
 				sphere = append(sphere, key.Field)
 				if g.key == "" {
 					break
@@ -495,6 +508,12 @@ func (g *geoNear) Process(ctx context.Context, iter types.DocumentsIterator, clo
 				continue
 			}
 		}
+		if len(g.hintedScanKeys) != 0 {
+			if err := g.checkHintedScanDocument(doc); err != nil {
+				return nil, err
+			}
+			continue
+		}
 		values, err := commonpath.FindValues(doc, g.location, &commonpath.FindValuesOpts{
 			FindArrayDocuments: true, FindArrayIndex: true,
 		})
@@ -537,6 +556,32 @@ func (g *geoNear) Process(ctx context.Context, iter types.DocumentsIterator, clo
 	res := iterator.Values(iterator.ForSlice(out))
 	closer.Add(res)
 	return res, nil
+}
+
+// checkHintedScanDocument checks whether a sparse compound 2dsphere index
+// would return the filtered document from a scan without distance metadata.
+func (g *geoNear) checkHintedScanDocument(doc *types.Document) error {
+	for _, path := range g.hintedScanKeys {
+		values, err := commonpath.FindValues(doc, path, &commonpath.FindValuesOpts{
+			FindArrayDocuments: true, FindArrayIndex: true,
+		})
+		if err != nil {
+			return err
+		}
+		for _, value := range values {
+			switch value := value.(type) {
+			case types.NullType:
+				continue
+			case *types.Array:
+				if value.Len() == 0 {
+					continue
+				}
+			}
+			return handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrorCode(9911902),
+				"Query returned a document that is unexpectedly missing the geoNear distance", "$geoNear (stage)")
+		}
+	}
+	return nil
 }
 
 func (g *geoNear) nearest(value any, best *geoNearResult) error {

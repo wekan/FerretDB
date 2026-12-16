@@ -1718,3 +1718,51 @@ func TestAggregateGeoNearCompoundCollatedPrefix(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateGeoNearHintedCompoundPrefix(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertMany(ctx, []any{
+		bson.D{{"tag", 1}, {"point", bson.A{1, 0}}},
+		bson.D{{"tag", 2}, {"other", "missing"}},
+		bson.D{{"tag", 3}, {"other", "null"}, {"point", nil}},
+		bson.D{{"tag", 4}, {"other", "empty"}, {"point", bson.A{}}},
+		bson.D{{"tag", 5}, {"other", "secondary"}, {"second", bson.A{2, 0}}},
+	})
+	require.NoError(t, err)
+	index, err := collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"tag", 1}, {"point", "2dsphere"}, {"second", "2dsphere"}}})
+	require.NoError(t, err)
+	for _, test := range []struct {
+		name   string
+		filter bson.D
+		code   int32
+	}{
+		{"empty", bson.D{}, 9911902},
+		{"prefix", bson.D{{"tag", 1}}, 0},
+		{"unrelatedMatch", bson.D{{"other", bson.D{{"$exists", false}}}}, 9911902},
+		{"unrelatedMiss", bson.D{{"other", 1}}, 0},
+		{"missingLocation", bson.D{{"other", "missing"}}, 0},
+		{"nullLocation", bson.D{{"other", "null"}}, 0},
+		{"emptyLocation", bson.D{{"other", "empty"}}, 0},
+		{"secondaryLocation", bson.D{{"other", "secondary"}}, 9911902},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			spec := bson.D{{"near", bson.D{{"type", "Point"}, {"coordinates", bson.A{0, 0}}}}, {"distanceField", "distance"}, {"query", test.filter}}
+			command := bson.D{{"aggregate", collection.Name()}, {"pipeline", bson.A{bson.D{{"$geoNear", spec}}}}, {"cursor", bson.D{}}, {"hint", index}}
+			for _, mode := range []string{"aggregate", "queryPlanner", "executionStats", "allPlansExecution"} {
+				request := command
+				if mode != "aggregate" {
+					request = bson.D{{"explain", command}, {"verbosity", mode}}
+				}
+				err := collection.Database().RunCommand(ctx, request).Err()
+				if test.code == 0 || mode == "queryPlanner" {
+					require.NoError(t, err, mode)
+					continue
+				}
+				var commandErr mongo.CommandError
+				require.ErrorAs(t, err, &commandErr, mode)
+				require.Equal(t, test.code, commandErr.Code, mode)
+			}
+		})
+	}
+}
