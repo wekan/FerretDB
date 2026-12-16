@@ -17,16 +17,30 @@ package sqlite
 import (
 	"github.com/FerretDB/FerretDB/internal/backends/indexbounds"
 	"github.com/FerretDB/FerretDB/internal/backends/sqlite/metadata"
+	"github.com/FerretDB/FerretDB/internal/util/must"
 )
 
 func narrowByIndexBounds(where string, args []any, bounds *indexbounds.Bounds, meta *metadata.Collection, indexName string) (string, []any) {
 	if bounds == nil {
 		return where, args
 	}
-	for _, index := range meta.Settings.Indexes {
-		if indexName == meta.TableName+"_"+index.Name && len(index.Key) != 0 && index.Key[0].Hashed {
-			expr := metadata.HashedKeyExpr(index.Key[0].Field, index.Key)
+	prefix, hashField := bounds.HashedSeekPrefix()
+	if hashField != "" {
+		for _, index := range meta.Settings.Indexes {
+			if indexName != meta.TableName+"_"+index.Name {
+				continue
+			}
+			expr := metadata.HashedKeyExpr(hashField, index.Key)
 			condition, values := bounds.HashedSeek(expr, func() string { return "?" })
+			if condition == "" {
+				break
+			}
+			for _, field := range prefix.Keys() {
+				value := must.NotFail(prefix.Get(field))
+				predicate, operands := hashedPrefixCondition(field, []any{value})
+				where = addIndexPredicate(where, predicate)
+				args = append(args, operands...)
+			}
 			return addIndexPredicate(where, condition), append(args, values...)
 		}
 	}

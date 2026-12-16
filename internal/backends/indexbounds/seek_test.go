@@ -60,9 +60,10 @@ func TestHashedSeekNumericEndpoints(t *testing.T) {
 	upper, err := primitive.ParseDecimal128("9223372036854775808")
 	require.NoError(t, err)
 	bounds := Bounds{
-		keys: []backends.IndexKeyPair{{Field: "hash", Hashed: true}, {Field: "suffix"}},
-		min:  []any{lower, int32(0)},
-		max:  []any{upper, int32(1)},
+		hashed: true,
+		keys:   []backends.IndexKeyPair{{Field: "hash", Hashed: true}, {Field: "suffix"}},
+		min:    []any{lower, int32(0)},
+		max:    []any{upper, int32(1)},
 	}
 	marker := func() string { return "?" }
 	where, args := bounds.HashedSeek("h", marker)

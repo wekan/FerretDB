@@ -46,27 +46,48 @@ func (b *Bounds) SerializedSeek(column func(field string) string) (string, []any
 	return condition + ")", []any{start, end}
 }
 
-// HashedSeek builds signed integer comparisons against the leading physical
-// hash key. Finite numeric endpoints can be rounded up exactly. The residual comparator
+// HashedSeekPrefix returns the ordinary keys fixed by both endpoints before
+// the hashed field. Hash narrowing is unsafe across different prefixes.
+func (b *Bounds) HashedSeekPrefix() (*types.Document, string) {
+	if b == nil || !b.hashed {
+		return nil, ""
+	}
+	prefix := types.MakeDocument(len(b.keys))
+	for i, key := range b.keys {
+		if key.Hashed {
+			return prefix, key.Field
+		}
+		if len(b.min) <= i || len(b.max) <= i || compareBoundsValues(b.min[i], b.max[i]) != types.Equal {
+			return nil, ""
+		}
+		prefix.Set(key.Field, b.min[i])
+	}
+	return nil, ""
+}
+
+// HashedSeek builds signed integer comparisons against an indexed
+// hash key with a fixed prefix. Finite numeric endpoints can be rounded up exactly. The residual comparator
 // handles the remaining BSON endpoint types and compound suffixes.
 func (b *Bounds) HashedSeek(expr string, parameter func() string) (string, []any) {
-	if b == nil || len(b.keys) == 0 || !b.keys[0].Hashed {
+	prefix, field := b.HashedSeekPrefix()
+	if field == "" {
 		return "", nil
 	}
+	position := prefix.Len()
 	var terms []string
 	var args []any
 	for i, endpoint := range [][]any{b.min, b.max} {
 		if len(endpoint) == 0 {
 			continue
 		}
-		key, integral, ok := types.NumericInt64Ceiling(endpoint[0])
+		key, integral, ok := types.NumericInt64Ceiling(endpoint[position])
 		if !ok {
 			continue
 		}
 		operator := ">="
 		if i == 1 {
 			operator = "<"
-			if integral && len(b.keys) > 1 {
+			if integral && len(b.keys) > position+1 {
 				// Equal leading hashes may still fall below the compound end.
 				operator = "<="
 			}

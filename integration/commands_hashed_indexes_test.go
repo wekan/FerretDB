@@ -606,6 +606,39 @@ func TestCommandsHashedIndexBounds(t *testing.T) {
 		require.Equal(t, int32(1), rows[0]["_id"])
 		require.Equal(t, int32(4), rows[1]["_id"])
 	})
+	t.Run("FixedStringPrefix", func(t *testing.T) {
+		_, err := collection.UpdateMany(ctx, bson.D{{"_id", bson.D{{"$in", bson.A{1, 2}}}}},
+			bson.D{{"$set", bson.D{{"scope", "east"}}}})
+		require.NoError(t, err)
+		_, err = collection.UpdateOne(ctx, bson.D{{"_id", 3}}, bson.D{{"$set", bson.D{{"scope", "west"}}}})
+		require.NoError(t, err)
+		compound := bson.D{{"scope", 1}, {"value", "hashed"}}
+		name, err := collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: compound})
+		require.NoError(t, err)
+
+		min := bson.D{{"scope", "east"}, {"value", int64(9174449368162552349)}}
+		max := bson.D{{"scope", "east"}, {"value", int64(9174449368162552350)}}
+		opts := options.Find().SetHint(name).SetMin(min).SetMax(max).SetSort(bson.D{{"_id", 1}})
+		cursor, err := collection.Find(ctx, bson.D{}, opts)
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cursor.All(ctx, &rows))
+		require.Len(t, rows, 2)
+		require.Equal(t, int32(1), rows[0]["_id"])
+		require.Equal(t, int32(2), rows[1]["_id"])
+
+		if setup.IsSQLite(t) {
+			var explain bson.Raw
+			err := collection.Database().RunCommand(ctx, bson.D{
+				{"explain", bson.D{{"find", collection.Name()}, {"hint", name}, {"min", min}, {"max", max}}},
+			}).Decode(&explain)
+			require.NoError(t, err)
+			steps, err := explain.Lookup("queryPlanner", "Plan").Array().Values()
+			require.NoError(t, err)
+			require.NotEmpty(t, steps)
+			require.Contains(t, steps[0].StringValue(), "<expr>=? AND <expr>>? AND <expr><?")
+		}
+	})
 	t.Run("CompoundLeadingHash", func(t *testing.T) {
 		compound := bson.D{{"value", "hashed"}, {"_id", 1}}
 		_, err := collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: compound})

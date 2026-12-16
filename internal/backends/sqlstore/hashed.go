@@ -204,7 +204,7 @@ func (c *collection) hintedHashCandidates(query string, args []any, index backen
 // hintedHashRange includes rows with no ordered key yet. Pre-upgrade rows
 // remain eligible until rewritten, and the BSON iterator checks the full tuple.
 func (c *collection) hintedHashRange(query string, args []any, index backends.IndexInfo, bounds *indexbounds.Bounds) (string, []any) {
-	if len(index.Key) == 0 || !index.Key[0].Hashed {
+	if len(index.Key) == 0 {
 		return query, args
 	}
 	p := c.dialect.bind
@@ -266,7 +266,7 @@ func (d Dialect) backfillHashRanges(ctx context.Context, db *sql.DB) error {
 		if err != nil {
 			return err
 		}
-		if len(index.Key) != 0 && index.Key[0].Hashed {
+		if slices.ContainsFunc(index.Key, func(key backends.IndexKeyPair) bool { return key.Hashed }) {
 			key := sha256.Sum256([]byte(index.Name))
 			pending = append(pending, pendingIndex{
 				collection{db: db, dialect: d, database: string(database), name: string(name)},
@@ -305,7 +305,7 @@ func (d Dialect) backfillHashRanges(ctx context.Context, db *sql.DB) error {
 			if err != nil {
 				return err
 			}
-			if len(index.Key) == 0 || !index.Key[0].Hashed {
+			if !slices.ContainsFunc(index.Key, func(key backends.IndexKeyPair) bool { return key.Hashed }) {
 				return nil
 			}
 			hashIndex, _ := hashedEqualityIndex(entry.key, index)

@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Seek compound hashed index ranges when both endpoints fix the same
+  ordinary prefix. Keep full tuple comparisons for bounds spanning prefixes.
+
 - Seek leading hashed keys with fractional double and Decimal128 endpoints
   when their exact ceiling fits in a signed 64-bit integer. Keep equal upper
   hash keys in compound seeks so the remaining keys can decide membership.

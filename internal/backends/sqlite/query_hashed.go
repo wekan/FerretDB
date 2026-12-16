@@ -42,7 +42,7 @@ func hashedCandidates(meta *metadata.Collection, filter *types.Document, require
 				field = key.Field
 				break
 			}
-			condition, values := hashedPrefixCondition(filter, key.Field)
+			condition, values := hashedPrefixCondition(key.Field, backends.HashedEqualityValues(filter, key.Field))
 			if condition == "" || len(args)+len(values) > 512 {
 				break
 			}
@@ -76,8 +76,7 @@ func hashedLookupCondition(expr string, count int) string {
 
 // Compound hashed indexes reject arrays along every indexed path. Null
 // equality keeps both absent fields and explicitly stored JSON null.
-func hashedPrefixCondition(filter *types.Document, field string) (string, []any) {
-	values := backends.HashedEqualityValues(filter, field)
+func hashedPrefixCondition(field string, values []any) (string, []any) {
 	var args []any
 	var hasNull, numeric, decimal bool
 	for _, value := range values {

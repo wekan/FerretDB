@@ -229,6 +229,25 @@ func (c *collection) selectQuery(meta *metadata.Collection, params *backends.Que
 	if hintedHash {
 		hashColumn := metadata.QuoteIdent(hint.HashedColumn())
 		if seek, seekArgs := bounds.HashedSeek(hashColumn, func() string { return "?" }); seek != "" {
+			prefix, _ := bounds.HashedSeekPrefix()
+			for _, field := range prefix.Keys() {
+				value := must.NotFail(prefix.Get(field))
+				if condition, values := hashedPrefixCondition(field, []any{value}); condition != "" {
+					if hashes != "" {
+						hashes += " AND "
+					}
+					hashes += condition
+					hashArgs = append(hashArgs, values...)
+				}
+			}
+			if hashes != "" {
+				hashes += " AND "
+			}
+			hashes += seek
+			hashArgs = append(hashArgs, seekArgs...)
+		} else if seek, seekArgs := bounds.SerializedSeek(func(field string) string {
+			return metadata.QuoteIdent(metadata.SafeColumnName(field))
+		}); seek != "" {
 			if hashes != "" {
 				hashes += " AND "
 			}

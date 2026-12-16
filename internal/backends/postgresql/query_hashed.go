@@ -23,6 +23,7 @@ import (
 	"github.com/FerretDB/FerretDB/internal/backends/postgresql/metadata"
 	"github.com/FerretDB/FerretDB/internal/handler/sjson"
 	"github.com/FerretDB/FerretDB/internal/types"
+	"github.com/FerretDB/FerretDB/internal/util/must"
 )
 
 // hashedWhere uses the expression index to find candidates. The original filter
@@ -166,11 +167,28 @@ func (c *collection) prepareIndexedRead(p *metadata.Placeholder, meta *metadata.
 	where = appendIndexPredicate(where, predicate)
 	where = appendIndexPredicate(where, hashes)
 	args = append(hashArgs, args...)
-	seek, seekArgs := indexRangePredicate(p, bounds, c.r.BytewiseJSONB())
-	if hinted != nil && len(hinted.Key) != 0 && hinted.Key[0].Hashed {
-		expr := metadata.HashedIndexExpr(c.dbName, hinted.Key[0].Field, hinted.Key)
-		seek, seekArgs = bounds.HashedSeek(expr, p.Next)
+	prefix, hashField := bounds.HashedSeekPrefix()
+	if hinted != nil && hashField != "" {
+		next := *p
+		var predicates []string
+		var operands []any
+		for _, field := range prefix.Keys() {
+			value := must.NotFail(prefix.Get(field))
+			condition, values := hashedPrefixWhere(&next, field, []any{value})
+			if condition != "" {
+				predicates = append(predicates, condition)
+				operands = append(operands, values...)
+			}
+		}
+		expr := metadata.HashedIndexExpr(c.dbName, hashField, hinted.Key)
+		if seek, values := bounds.HashedSeek(expr, next.Next); seek != "" {
+			*p = next
+			where = appendIndexPredicate(where, strings.Join(append(predicates, seek), " AND "))
+			args = append(args, operands...)
+			return where, append(args, values...), filter, bounds, nil
+		}
 	}
+	seek, seekArgs := indexRangePredicate(p, bounds, c.r.BytewiseJSONB())
 	where = appendIndexPredicate(where, seek)
 	return where, append(args, seekArgs...), filter, bounds, nil
 }
