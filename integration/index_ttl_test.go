@@ -1216,3 +1216,31 @@ func TestGeoJSONCoordinateContainers(t *testing.T) {
 		})
 	}
 }
+
+func TestGeoJSONEmptyGeometries(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.D{{"location", bson.A{0, 0}}})
+	require.NoError(t, err)
+	_, err = collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"location", "2dsphere"}}})
+	require.NoError(t, err)
+
+	for _, kind := range []string{"Point", "LineString", "Polygon", "MultiPoint", "MultiLineString", "MultiPolygon", "GeometryCollection"} {
+		t.Run(kind, func(t *testing.T) {
+			field := "coordinates"
+			if kind == "GeometryCollection" {
+				field = "geometries"
+			}
+			geometry := bson.D{{"type", kind}, {field, bson.A{}}}
+			_, err := collection.InsertOne(ctx, bson.D{{"location", geometry}})
+			var serverErr mongo.ServerError
+			require.ErrorAs(t, err, &serverErr)
+			require.True(t, serverErr.HasErrorCode(16755), "%v", err)
+			filter := bson.D{{"location", bson.D{{"$geoIntersects", bson.D{{"$geometry", geometry}}}}}}
+			_, err = collection.CountDocuments(ctx, filter)
+			var commandErr mongo.CommandError
+			require.ErrorAs(t, err, &commandErr)
+			require.EqualValues(t, 2, commandErr.Code)
+		})
+	}
+}

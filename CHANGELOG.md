@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Use a partial geospatial index when the query's default-winding
+  GeoJSON polygon is proven to be inside the index filter's polygon.
+
 - Accept document coordinates on standalone GeoJSON Points in `$geoNear`.
   Require array positions inside GeoJSON lines, polygon rings, and
   MultiPoints in geospatial queries and `2dsphere` index keys.

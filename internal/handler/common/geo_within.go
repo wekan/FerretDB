@@ -26,10 +26,11 @@ import (
 )
 
 type geoWithinRegion struct {
-	test      func(x, y float64) bool
-	line      func(*types.Array) bool
-	area      func(*types.Array) bool
-	spherical bool
+	test               func(x, y float64) bool
+	line               func(*types.Array) bool
+	area               func(*types.Array) bool
+	spherical          bool
+	implicationPolygon *s2.Polygon
 }
 
 // ValidateGeoWithin validates the supported planar and spherical regions.
@@ -263,7 +264,11 @@ func parseGeoWithinGeometry(value any) (geoWithinRegion, error) {
 		return geoWithinRegion{}, geoWithinGeometryError("expected a GeoJSON Polygon or MultiPolygon")
 	}
 
-	return geoWithinRegion{spherical: true, test: func(x, y float64) bool {
+	var implicationPolygon *s2.Polygon
+	if kind == "Polygon" && !strictWinding {
+		implicationPolygon = polygons[0]
+	}
+	return geoWithinRegion{spherical: true, implicationPolygon: implicationPolygon, test: func(x, y float64) bool {
 		if !validSphericalCoordinates(x, y) {
 			return false
 		}

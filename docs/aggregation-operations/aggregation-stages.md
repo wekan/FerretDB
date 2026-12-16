@@ -204,7 +204,10 @@ predicate on the leading field, such as an equality or range comparison,
 `$type`, `$mod`, `$all`, or a value comparison inside `$elemMatch`.
 An object `$elemMatch` on an ancestor array can supply the predicate
 when it matches the indexed child path. Each branch of a disjunction
-must supply a predicate on the leading field. With simple query collation,
+must supply a predicate on the leading field.
+A partial index with a `$geoWithin` Polygon filter can be eligible when the
+query uses a default-winding Polygon contained in the index filter's Polygon.
+Shared boundaries may prevent FerretDB from proving containment. With simple query collation,
 comparisons to strings, documents, or arrays on the leading field of a
 non-simple index cannot supply that predicate. Every `$in` value must be
 compatible, while `$all` can use a compatible member. Numeric comparisons,

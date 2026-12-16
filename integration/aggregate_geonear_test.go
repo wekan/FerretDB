@@ -2339,3 +2339,61 @@ func TestAggregateGeoNearGeoJSONPointCoordinateObject(t *testing.T) {
 		require.Equal(t, rows[0]["location"], rows[0]["point"])
 	}
 }
+
+func TestAggregateGeoNearPartialCircle(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	circle := func(radius float64) bson.D {
+		return bson.D{{"scope", bson.D{{"$geoWithin", bson.D{{"$centerSphere", bson.A{bson.A{0, 0}, radius}}}}}}}
+	}
+	_, err := collection.InsertOne(ctx, bson.D{{"scope", bson.A{1, 0}}, {"location", bson.A{1, 0}}})
+	require.NoError(t, err)
+	name, err := collection.Indexes().CreateOne(ctx, mongo.IndexModel{
+		Keys: bson.D{{"location", "2dsphere"}}, Options: options.Index().SetPartialFilterExpression(circle(0.1)),
+	})
+	require.NoError(t, err)
+	for _, radius := range []float64{0.05, 0.1, 0.2} {
+		spec := bson.D{{"near", bson.D{{"type", "Point"}, {"coordinates", bson.A{0, 0}}}}, {"key", "location"}, {"distanceField", "distance"}, {"query", circle(radius)}}
+		cursor, err := collection.Aggregate(ctx, bson.A{bson.D{{"$geoNear", spec}}}, options.Aggregate().SetHint(name))
+		if radius != 0.1 {
+			var commandErr mongo.CommandError
+			require.ErrorAs(t, err, &commandErr)
+			require.EqualValues(t, 291, commandErr.Code)
+			continue
+		}
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cursor.All(ctx, &rows))
+		require.Len(t, rows, 1)
+	}
+}
+
+func TestAggregateGeoNearPartialPolygon(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	polygon := func(minimum, maximum int) bson.D {
+		ring := bson.A{bson.A{minimum, minimum}, bson.A{maximum, minimum}, bson.A{maximum, maximum}, bson.A{minimum, maximum}, bson.A{minimum, minimum}}
+		geometry := bson.D{{"type", "Polygon"}, {"coordinates", bson.A{ring}}}
+		return bson.D{{"scope", bson.D{{"$geoWithin", bson.D{{"$geometry", geometry}}}}}}
+	}
+	_, err := collection.InsertOne(ctx, bson.D{{"scope", bson.A{1, 1}}, {"location", bson.A{1, 0}}})
+	require.NoError(t, err)
+	name, err := collection.Indexes().CreateOne(ctx, mongo.IndexModel{
+		Keys: bson.D{{"location", "2dsphere"}}, Options: options.Index().SetPartialFilterExpression(polygon(-5, 5)),
+	})
+	require.NoError(t, err)
+	for _, bounds := range [][2]int{{0, 3}, {-5, 5}, {-10, 10}, {5, 10}} {
+		spec := bson.D{{"near", bson.D{{"type", "Point"}, {"coordinates", bson.A{0, 0}}}}, {"key", "location"}, {"distanceField", "distance"}, {"query", polygon(bounds[0], bounds[1])}}
+		cursor, err := collection.Aggregate(ctx, bson.A{bson.D{{"$geoNear", spec}}}, options.Aggregate().SetHint(name))
+		if bounds == [2]int{-10, 10} || bounds == [2]int{5, 10} {
+			var commandErr mongo.CommandError
+			require.ErrorAs(t, err, &commandErr)
+			require.EqualValues(t, 291, commandErr.Code)
+			continue
+		}
+		require.NoError(t, err, "bounds %v", bounds)
+		var rows []bson.M
+		require.NoError(t, cursor.All(ctx, &rows))
+		require.Len(t, rows, 1)
+	}
+}

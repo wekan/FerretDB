@@ -334,6 +334,15 @@ func fieldTermImplies(queryOp string, query any, op string, value any) bool {
 	if queryOp == op && op != "$regex" && sameFilterValue(query, value) {
 		return true
 	}
+	if queryOp == "$geoWithin" && op == "$geoWithin" {
+		inner, err := parseGeoWithin(queryOp, query)
+		if err != nil || inner.implicationPolygon == nil {
+			return false
+		}
+		outer, err := parseGeoWithin(op, value)
+		return err == nil && outer.implicationPolygon != nil &&
+			outer.implicationPolygon.Contains(inner.implicationPolygon)
+	}
 	if queryOp == "$type" && op == "$type" {
 		queryTypes, partialTypes := filterTypeSet(query), filterTypeSet(value)
 		return len(queryTypes) != 0 && maps.Equal(queryTypes, partialTypes)
