@@ -1381,3 +1381,26 @@ func TestAggregateGeoNearCRS(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateGeoNearLegacyOriginShape(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	_, err := collection.InsertOne(ctx, bson.D{{"location", bson.A{1, 0}}})
+	require.NoError(t, err)
+	_, err = collection.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"location", "2dsphere"}}})
+	require.NoError(t, err)
+
+	for name, origin := range map[string]any{
+		"arrayExtra":    bson.A{0, 0, "tag"},
+		"documentExtra": bson.D{{"x", 0}, {"y", 0}, {"tag", "legacy"}},
+		"documentType":  bson.D{{"x", 0}, {"y", 0}, {"type", "legacy"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			spec := bson.D{{"near", origin}, {"distanceField", "distance"}}
+			_, err := collection.Aggregate(ctx, bson.A{bson.D{{"$geoNear", spec}}})
+			var commandErr mongo.CommandError
+			require.ErrorAs(t, err, &commandErr)
+			require.EqualValues(t, 2, commandErr.Code)
+		})
+	}
+}
