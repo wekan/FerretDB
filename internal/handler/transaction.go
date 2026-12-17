@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/FerretDB/wire"
 
@@ -37,6 +38,16 @@ type transactionCommandKey struct{}
 func inTransaction(ctx context.Context) bool {
 	active, _ := ctx.Value(transactionCommandKey{}).(bool)
 	return active
+}
+
+// writeCommandDocument consumes the transaction read concern already
+// validated by dispatchTransaction, including on a write-first transaction.
+func writeCommandDocument(ctx context.Context, msg *wire.OpMsg) (*types.Document, error) {
+	doc, err := opMsgDocument(msg)
+	if err == nil && inTransaction(ctx) {
+		doc.Remove("readConcern")
+	}
+	return doc, err
 }
 
 func unsupportedTransaction(message string) error {
@@ -160,6 +171,7 @@ func transactionCursorExecution(request context.Context, closer *iterator.MultiC
 type gatedTransaction struct {
 	backends.Transaction
 	release func()
+	applied *localOperationClock
 }
 
 func (tx *gatedTransaction) ContextForDatabase(ctx context.Context, db string) (context.Context, error) {
@@ -180,7 +192,11 @@ func (tx *gatedTransaction) RequireDurableCommit(ctx context.Context) error {
 
 func (tx *gatedTransaction) Commit() error {
 	defer tx.release()
-	return tx.Transaction.Commit()
+	err := tx.Transaction.Commit()
+	if err == nil {
+		tx.applied.publish(time.Now())
+	}
+	return err
 }
 
 func (tx *gatedTransaction) Rollback() error {
@@ -356,6 +372,13 @@ func (h *Handler) dispatchTransaction(ctx context.Context, msg *wire.OpMsg, name
 		if err = h.sessions.FinishTransaction(ctx, doc, number, name == "commitTransaction"); err != nil {
 			return nil, transactionError(err)
 		}
+		if name == "commitTransaction" {
+			reply, err := types.NewDocument("ok", float64(1), "operationTime", h.applied.current())
+			if err != nil {
+				return nil, err
+			}
+			return documentOpMsg(reply)
+		}
 		return sessionOKResponse()
 	}
 
@@ -369,12 +392,29 @@ func (h *Handler) dispatchTransaction(ctx context.Context, msg *wire.OpMsg, name
 	}
 	var db backends.Database
 	var begin func(context.Context) (backends.Transaction, error)
+	var limit int64
 	if start == true {
 		if name == "getMore" || name == "killCursors" {
 			return nil, unsupportedTransaction("A cursor continuation cannot start a transaction")
 		}
 		if targetErr != nil {
 			return nil, targetErr
+		}
+		raw, _ := doc.Get("readConcern")
+		rc, _ := raw.(*types.Document)
+		after, _ := rc.Get("afterClusterTime")
+		target, _ := after.(types.Timestamp)
+		if target != 0 && doc.Has("maxTimeMS") {
+			value, _ := doc.Get("maxTimeMS")
+			limit, err = handlerparams.GetValidatedNumberParamWithMinValue(name, "maxTimeMS", value, 0)
+			if err != nil {
+				return nil, err
+			}
+			if limit > 0 {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, time.Duration(limit)*time.Millisecond)
+				defer cancel()
+			}
 		}
 		begin = func(lifetime context.Context) (backends.Transaction, error) {
 			db, err = h.b.Database(dbName)
@@ -390,6 +430,11 @@ func (h *Handler) dispatchTransaction(ctx context.Context, msg *wire.OpMsg, name
 			defer cancel()
 			stop := context.AfterFunc(lifetime, cancel)
 			defer stop()
+			if target != 0 {
+				if err := h.applied.wait(waitCtx, target); err != nil {
+					return nil, err
+				}
+			}
 			release, err := h.lockMutation(waitCtx)
 			if err != nil {
 				return nil, err
@@ -407,7 +452,7 @@ func (h *Handler) dispatchTransaction(ctx context.Context, msg *wire.OpMsg, name
 				}
 				return nil, err
 			}
-			return &gatedTransaction{Transaction: tx, release: release}, nil
+			return &gatedTransaction{Transaction: tx, release: release, applied: &h.applied}, nil
 		}
 	}
 
@@ -448,6 +493,9 @@ func (h *Handler) dispatchTransaction(ctx context.Context, msg *wire.OpMsg, name
 		}
 		return nil
 	})
+	if limit > 0 && errors.Is(err, context.DeadlineExceeded) {
+		return nil, maxTimeMSExpiredError(name)
+	}
 	if err == writeFailed {
 		return response, nil
 	}

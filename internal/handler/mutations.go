@@ -16,6 +16,7 @@ package handler
 
 import (
 	"context"
+	"time"
 
 	"github.com/FerretDB/wire"
 )
@@ -69,7 +70,11 @@ func (h *Handler) serializeMutationCommands() {
 				return nil, err
 			}
 			defer release()
-			return inner(ctx, msg)
+			response, err := inner(ctx, msg)
+			if err == nil {
+				h.applied.publish(time.Now())
+			}
+			return response, err
 		}
 	}
 }

@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Return a local operationTime after successful transaction commits on
+  SQLite and native PostgreSQL. Wait for afterClusterTime before opening
+  a transaction snapshot, including when a driver starts with a write.
+  Honor maxTimeMS while waiting and leave other sessions free to commit.
+
 - Report SQLite lock contention as WriteConflict (112) with
   TransientTransactionError when starting, writing or committing an
   explicit transaction. Drivers can restart on a fresh snapshot after

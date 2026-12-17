@@ -17,6 +17,7 @@ package handler
 import (
 	"context"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/FerretDB/FerretDB/internal/handler/common"
@@ -92,4 +93,64 @@ func validateLegacySystemVariables(ctx context.Context, filter *types.Document) 
 		return nil
 	}
 	return stages.ValidateLegacyQueryTime(ctx, filter)
+}
+
+// localOperationClock orders completed mutations in one handler. Unlike
+// $$CLUSTER_TIME it never advances from an incoming client timestamp.
+type localOperationClock struct {
+	mu      sync.Mutex
+	last    types.Timestamp
+	changed chan struct{}
+}
+
+// publish runs before the mutation gate is released.
+func (c *localOperationClock) publish(now time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.last = max(c.last+1, types.NewTimestamp(now, 1))
+	if c.changed != nil {
+		close(c.changed)
+		c.changed = nil
+	}
+}
+
+func (c *localOperationClock) current() types.Timestamp {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.last
+}
+
+// wait never owns the mutation gate. At an idle second boundary the local
+// clock reaches increment zero. The caller must acquire the gate afterward
+// so an in-flight writer finishes before storage takes the read snapshot.
+func (c *localOperationClock) wait(ctx context.Context, target types.Timestamp) error {
+	for {
+		if err := context.Cause(ctx); err != nil {
+			return err
+		}
+		c.mu.Lock()
+		now := time.Now()
+		if max(c.last, types.NewTimestamp(now, 0)) >= target {
+			c.mu.Unlock()
+			return nil
+		}
+		if c.changed == nil {
+			c.changed = make(chan struct{})
+		}
+		changed := c.changed
+		c.mu.Unlock()
+		boundary := target.Time()
+		if target.Increment() != 0 {
+			boundary = boundary.Add(time.Second)
+		}
+		timer := time.NewTimer(time.Until(boundary))
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return context.Cause(ctx)
+		case <-changed:
+			timer.Stop()
+		case <-timer.C:
+		}
+	}
 }

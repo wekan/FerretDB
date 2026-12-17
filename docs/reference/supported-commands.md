@@ -782,9 +782,36 @@ finish command leaves the transaction open until it expires or the client
 finishes it with valid options.
 
 FerretDB rejects `available`, `linearizable` and `afterOpTime` in a transaction.
-It checks the BSON timestamp in `afterClusterTime` but does not wait for
-replication. Historical reads with `snapshot` and `atClusterTime` return
+Historical reads with `snapshot` and `atClusterTime` return
 `OperationNotSupportedInTransaction` (263).
+
+#### Local transaction ordering
+
+A successful `commitTransaction` returns a BSON timestamp in `operationTime`.
+To read after that commit, pass its timestamp as `readConcern.afterClusterTime`
+on the first statement of another transaction on the same FerretDB server.
+Drivers can send this automatically, including when the first statement is
+a write. The following example uses two MongoDB Node.js driver sessions.
+
+```js
+await writer.withTransaction(async () => {
+  await orders.insertOne({ _id: "A101" }, { session: writer })
+})
+reader.advanceOperationTime(writer.operationTime)
+await reader.withTransaction(async () => {
+  return orders.findOne({ _id: "A101" }, { session: reader, maxTimeMS: 2000 })
+})
+```
+
+The wait happens before the transaction takes the mutation lock or opens
+its snapshot. Completed local writes advance the clock. When idle, the
+clock reaches increment zero at each new second. A future timestamp cannot
+advance the server clock. If `maxTimeMS` expires while waiting, the command
+returns code 50 without opening a storage transaction.
+
+Use timestamps from this running FerretDB instance. The clock is in memory
+and cannot establish replication progress, ordering across restarts or
+visibility on another server. Change stream resume tokens remain separate.
 
 ### Transaction write concern
 

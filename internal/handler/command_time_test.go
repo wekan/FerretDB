@@ -15,7 +15,9 @@
 package handler
 
 import (
+	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -43,4 +45,43 @@ func TestCommandClusterTime(t *testing.T) {
 		require.False(t, seen[stamp])
 		seen[stamp] = true
 	}
+}
+
+func TestTransactionCausalWait(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var clock localOperationClock
+		now := time.Now()
+		clock.publish(now)
+		stamp := clock.current()
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		wait := func(target types.Timestamp) <-chan error {
+			done := make(chan error, 1)
+			go func() { done <- clock.wait(ctx, target) }()
+			synctest.Wait()
+			return done
+		}
+		first, second := wait(stamp+1), wait(stamp+2)
+		require.Empty(t, first)
+		require.Empty(t, second)
+		clock.publish(now.Add(-time.Hour))
+		synctest.Wait()
+		require.NoError(t, <-first)
+		require.Empty(t, second)
+		require.Equal(t, stamp+1, clock.current())
+		clock.publish(now)
+		require.NoError(t, <-second)
+		require.Equal(t, now, time.Now())
+		// An idle clock crosses increment zero exactly on the second boundary.
+		next := types.NewTimestamp(now.Add(time.Second), 0)
+		idle := wait(next)
+		require.Empty(t, idle)
+		require.NoError(t, <-idle)
+		require.Equal(t, now.Add(time.Second), time.Now())
+		later := wait(next + 1)
+		require.Empty(t, later)
+		cancel()
+		require.ErrorIs(t, <-later, context.Canceled)
+		require.Equal(t, stamp+2, clock.current())
+	})
 }

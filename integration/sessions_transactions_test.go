@@ -1405,3 +1405,51 @@ func TestTransactionSQLiteBusy(t *testing.T) {
 		})
 	}
 }
+
+func TestTransactionAfterClusterTime(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) {
+		t.Skip("requires local transactions")
+	}
+	ctx, coll := setup.Setup(t)
+	db := coll.Database()
+	reader, err := db.Client().StartSession()
+	require.NoError(t, err)
+	defer reader.EndSession(ctx)
+	tx := mongo.NewSessionContext(ctx, reader)
+	read := func(number int64, target primitive.Timestamp, ms int) ([]bson.M, error) {
+		var response struct {
+			Cursor struct {
+				FirstBatch []bson.M `bson:"firstBatch"`
+			}
+		}
+		err := db.RunCommand(tx, bson.D{{"find", coll.Name()}, {"txnNumber", number}, {"autocommit", false}, {"startTransaction", true},
+			{"readConcern", bson.D{{"level", "snapshot"}, {"afterClusterTime", target}}}, {"maxTimeMS", ms}}).Decode(&response)
+		return response.Cursor.FirstBatch, err
+	}
+	finish := func(number int64) error {
+		return db.Client().Database("admin").RunCommand(tx, bson.D{{"abortTransaction", 1}, {"txnNumber", number}, {"autocommit", false}}).Err()
+	}
+	future := primitive.Timestamp{T: uint32(time.Now().Unix() + 3600), I: 1}
+	_, err = read(1, future, 25)
+	var ce mongo.CommandError
+	require.ErrorAs(t, err, &ce)
+	require.EqualValues(t, 50, ce.Code)
+	require.ErrorAs(t, finish(1), &ce)
+	require.EqualValues(t, 251, ce.Code)
+	writer, err := db.Client().StartSession()
+	require.NoError(t, err)
+	defer writer.EndSession(ctx)
+	require.NoError(t, writer.StartTransaction())
+	_, err = coll.InsertOne(mongo.NewSessionContext(ctx, writer), bson.D{{"_id", "visible"}})
+	require.NoError(t, err)
+	require.NoError(t, writer.CommitTransaction(ctx))
+	stamp := writer.OperationTime()
+	require.NotNil(t, stamp)
+	require.Less(t, stamp.T, future.T)
+	rows, err := read(2, *stamp, 1000)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Equal(t, "visible", rows[0]["_id"])
+	require.NoError(t, finish(2))
+}

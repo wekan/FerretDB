@@ -86,6 +86,7 @@ type Handler struct {
 	searchIndexesMu sync.Mutex
 	mutationOnce    sync.Once
 	mutationGate    chan struct{}
+	applied         localOperationClock
 
 	cappedCleanupStop             chan struct{}
 	cleanupCappedCollectionsDocs  *prometheus.CounterVec
