@@ -929,7 +929,17 @@ func (c *collection) ListIndexes(ctx context.Context, params *backends.ListIndex
 	if params != nil && params.GeoHistory {
 		return &backends.ListIndexesResult{TextIndexMetadata: true, Indexes: coll.Indexes.GeoPlannerIndexes()}, nil
 	}
-	return &backends.ListIndexesResult{TextIndexMetadata: true, Indexes: coll.Indexes.BackendIndexes()}, nil
+	indexes := coll.Indexes.BackendIndexes()
+	if params != nil && params.CatalogOrder {
+		order := make(map[string]int64, len(indexes))
+		for i, index := range coll.Indexes {
+			order[index.Name] = int64(i + 1)
+		}
+		for i := range indexes {
+			indexes[i].CatalogOrder = order[indexes[i].Name]
+		}
+	}
+	return &backends.ListIndexesResult{TextIndexMetadata: true, Indexes: indexes}, nil
 }
 
 // SupportsSparseIndexes reports support for ordinary sparse indexes.

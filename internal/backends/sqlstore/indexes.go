@@ -97,6 +97,11 @@ func (c *collection) ListIndexes(ctx context.Context, params *backends.ListIndex
 	if err != nil {
 		return nil, err
 	}
+	if params == nil || !params.CatalogOrder {
+		for i := range indexes {
+			indexes[i].CatalogOrder = 0
+		}
+	}
 	return &backends.ListIndexesResult{Indexes: indexes, TextIndexMetadata: true}, nil
 }
 
@@ -145,11 +150,20 @@ func (c *collection) CreateIndexes(ctx context.Context, params *backends.CreateI
 		p := c.dialect.bind
 		query := "INSERT INTO ferret_indexes (collection_id, index_key, equality_field, definition) VALUES (" +
 			p(1) + ", " + p(2) + ", " + p(3) + ", " + p(4) + ")"
+		definitions, err := (catalog{db: tx, dialect: c.dialect}).indexDefinitions(ctx, id)
+		if err != nil {
+			return err
+		}
+		var last int64
+		for _, def := range definitions {
+			last = max(last, def.CatalogOrder)
+		}
 		for _, index := range params.Indexes {
 			if index.Name == backends.DefaultIndexName {
 				continue
 			}
 			index.GeoPrefixMultikey = false
+			index.CatalogOrder = 0
 			raw, err := marshalIndex(index)
 			if err != nil {
 				return err
@@ -167,6 +181,7 @@ func (c *collection) CreateIndexes(ctx context.Context, params *backends.CreateI
 					return decodeErr
 				}
 				stored.GeoPrefixMultikey = false
+				stored.CatalogOrder = 0
 				existing, decodeErr = marshalIndex(stored)
 				if decodeErr != nil {
 					return decodeErr
@@ -179,6 +194,12 @@ func (c *collection) CreateIndexes(ctx context.Context, params *backends.CreateI
 				return handlererrors.NewCommandErrorMsg(handlererrors.ErrIndexOptionsConflict,
 					fmt.Sprintf("index %q already exists with different options", index.Name))
 			case !errors.Is(err, sql.ErrNoRows):
+				return err
+			}
+			last++
+			index.CatalogOrder = last
+			raw, err = marshalIndex(index)
+			if err != nil {
 				return err
 			}
 			var field []byte

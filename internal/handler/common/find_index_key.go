@@ -15,6 +15,7 @@
 package common
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -44,6 +45,7 @@ type IndexProjection struct {
 
 type projectionBranch struct {
 	field, name string
+	indexOrder  int64
 	filter      *types.Document
 	plan        *IndexProjection
 }
@@ -80,7 +82,7 @@ func PlanIndexProjection(ctx context.Context, coll backends.Collection, p *FindP
 			}
 		}
 	}
-	list, err := coll.ListIndexes(ctx, nil)
+	list, err := coll.ListIndexes(ctx, &backends.ListIndexesParams{CatalogOrder: true})
 	if err != nil {
 		return nil, err
 	}
@@ -148,10 +150,17 @@ func planUnion(p *FindParams, indexes []backends.IndexInfo, branches *types.Arra
 			return nil, err
 		}
 		name := child.Hint.(string)
-		union.branches = append(union.branches, projectionBranch{field: branch.Command(), name: name, filter: branch, plan: scan})
+		order := slices.IndexFunc(indexes, func(idx backends.IndexInfo) bool { return idx.Name == name })
+		union.branches = append(union.branches, projectionBranch{indexOrder: indexes[order].CatalogOrder, field: branch.Command(), name: name, filter: branch, plan: scan})
 	}
-	// Use canonical field order for independent branches. Keep equal paths stable.
-	slices.SortStableFunc(union.branches, func(a, b projectionBranch) int { return strings.Compare(a.field, b.field) })
+	// A document matching several scans gets its key from the first
+	// catalog index. Preserve query order for scans of the same index.
+	slices.SortStableFunc(union.branches, func(a, b projectionBranch) int {
+		if a.indexOrder == 0 && b.indexOrder == 0 {
+			return strings.Compare(a.field, b.field)
+		}
+		return cmp.Compare(a.indexOrder, b.indexOrder)
+	})
 	return union, nil
 }
 
@@ -457,16 +466,20 @@ func projectionIdentity(doc *types.Document) (string, error) {
 // all candidate unions. Count overlap twice because each scan visits it.
 // The sample never supplies results or limits the actual cursor.
 func (plan *IndexProjection) chooseUnion(ctx context.Context, coll backends.Collection, qp *backends.QueryParams) error {
-	const sampleSize = 101
+	// End the trial after a batch of shared matches. Unrelated rows
+	// count only toward the work cap, so sparse matches can still inform it.
+	const maxCandidates = 10000
+	const targetMatches = 101
+	shared := 0
 	groups := append(plan.candidates, plan.branches)
 	plan.candidates = nil
 	scores := make([]int, len(groups))
-	res, err := coll.Query(ctx, &backends.QueryParams{Limit: sampleSize, Operation: qp.Operation, MatchCollectionUUID: qp.MatchCollectionUUID})
+	res, err := coll.Query(ctx, &backends.QueryParams{Limit: maxCandidates, Operation: qp.Operation, MatchCollectionUUID: qp.MatchCollectionUUID})
 	if err != nil {
 		return err
 	}
 	defer res.Iter.Close()
-	for n := 0; n < sampleSize; n++ {
+	for n := 0; n < maxCandidates && shared < targetMatches; n++ {
 		_, doc, err := res.Iter.Next()
 		if errors.Is(err, iterator.ErrIteratorDone) {
 			break
@@ -474,7 +487,9 @@ func (plan *IndexProjection) chooseUnion(ctx context.Context, coll backends.Coll
 		if err != nil {
 			return err
 		}
+		all := true
 		for i, group := range groups {
+			before := scores[i]
 			for _, branch := range group {
 				match, err := FilterDocumentContext(ctx, doc, branch.filter)
 				if err != nil {
@@ -486,11 +501,24 @@ func (plan *IndexProjection) chooseUnion(ctx context.Context, coll backends.Coll
 					scores[i]++
 				}
 			}
+			all = all && before != scores[i]
 		}
+		if all {
+			shared++
+		}
+	}
+	// Ties between groups use canonical field order independently of
+	// the catalog order used to visit branches within a group.
+	firstField := func(group []projectionBranch) string {
+		first := group[0].field
+		for _, branch := range group[1:] {
+			first = min(first, branch.field)
+		}
+		return first
 	}
 	best := 0
 	for i, score := range scores {
-		if score < scores[best] || score == scores[best] && groups[i][0].field < groups[best][0].field {
+		if score < scores[best] || score == scores[best] && firstField(groups[i]) < firstField(groups[best]) {
 			best = i
 		}
 	}

@@ -500,6 +500,8 @@ func (cc *collectionContract) Compact(ctx context.Context, params *CompactParams
 
 // ListIndexesParams represents the parameters of Collection.ListIndexes method.
 type ListIndexesParams struct {
+	// CatalogOrder requests the creation sequence for index scan planning.
+	CatalogOrder bool
 	// GeoHistory requests multikey history for geospatial planning.
 	GeoHistory bool
 }
@@ -513,6 +515,8 @@ type ListIndexesResult struct {
 
 // IndexInfo represents information about a single index.
 type IndexInfo struct {
+	// CatalogOrder records the creation sequence for index scan planning.
+	CatalogOrder int64 `json:",omitempty"`
 	// GeoPrefixMultikey records array history for a leading ordinary key before a 2dsphere key.
 	GeoPrefixMultikey bool
 	Name              string

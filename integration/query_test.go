@@ -1839,3 +1839,42 @@ func TestQueryIndexKeyConjoinedUnions(t *testing.T) {
 	require.NoError(t, cur.All(ctx, &rows))
 	require.ElementsMatch(t, []bson.M{{"c": int32(1)}, {"c": int32(1)}, {"d": int32(2)}, {"d": int32(2)}}, rows)
 }
+
+func TestQueryIndexKeyUnionTrial(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name          string
+		skew          bool
+		first, second string
+	}{
+		{"Tie", false, "b", "a"}, {"LateSkew", true, "d", "c"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, c := setup.Setup(t)
+			docs := []any{bson.D{{"_id", 1}, {"a", 1}, {"c", 1}}, bson.D{{"_id", 2}, {"b", 2}, {"d", 2}}, bson.D{{"_id", 3}, {"a", 1}, {"b", 2}, {"c", 1}, {"d", 2}}}
+			for i := 0; i < 110; i++ {
+				docs = append(docs, bson.D{{"other", i}})
+			}
+			if tc.skew {
+				for i := 0; i < 12; i++ {
+					docs = append(docs, bson.D{{"a", 1}})
+				}
+			}
+			_, err := c.InsertMany(ctx, docs)
+			require.NoError(t, err)
+			for _, field := range []string{"d", "c", "b", "a"} {
+				_, err = c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{field, 1}}})
+				require.NoError(t, err)
+			}
+			ab := bson.D{{"$or", bson.A{bson.D{{"a", 1}}, bson.D{{"b", 2}}}}}
+			cd := bson.D{{"$or", bson.A{bson.D{{"c", 1}}, bson.D{{"d", 2}}}}}
+			for _, groups := range []bson.A{{ab, cd}, {cd, ab}} {
+				cur, err := c.Find(ctx, bson.D{{"$and", groups}}, options.Find().SetReturnKey(true).SetBatchSize(1))
+				require.NoError(t, err)
+				var got []bson.M
+				require.NoError(t, cur.All(ctx, &got))
+				require.Equal(t, []bson.M{{tc.first: int32(2)}, {tc.first: int32(2)}, {tc.second: int32(1)}}, got)
+			}
+		})
+	}
+}

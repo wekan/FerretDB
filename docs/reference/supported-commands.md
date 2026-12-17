@@ -371,12 +371,19 @@ db.items.find({
 }).returnKey()
 ```
 
-If several groups qualify for separate branch scans, FerretDB reads up
-to 101 documents once and favors the group with the fewest branch hits.
-A document matching two branches counts twice for this estimate. The
-actual cursor checks all groups and returns each matching document once,
-including matches beyond the sample. This estimate can select a different
-index from MongoDB, especially when data is unevenly distributed.
+If several groups qualify for separate branch scans, FerretDB favors the
+group with the fewest branch hits. One trial reads up to 10,000 candidates
+or stops after 101 documents match every candidate group. A document
+matching two branches counts twice for the work estimate. A tie favors
+the group with the alphabetically first field. Estimates can differ from
+MongoDB when the distribution changes beyond the trial.
+
+Within a group, scans follow index creation order. If a document matches
+two branches, the earlier index supplies its key. Branches using the same
+index retain query order. Older shared SQL catalogs without creation
+sequence metadata use field order for those indexes. The actual cursor
+checks all conditions and returns each matching document once, including
+matches beyond the trial.
 
 When a single index can provide the requested sort, the planner can
 choose that index instead of combining scans. Otherwise FerretDB

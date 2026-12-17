@@ -4,6 +4,12 @@
 
 ## Upcoming FerretDB release
 
+- Use index creation order for overlapping `$or` scans. Break ties between
+  indexed groups by field name and count shared matches during planning
+  so unrelated documents do not exhaust the first batch. Add coverage
+  for reverse index creation and late matches to the SQLite, Turso and
+  DuckDB test runs.
+
 - Consider all mandatory `$or` groups in a find with `$and` when reporting
   `returnKey` and `$meta: "indexKey"`. Estimate branch work for competing
   indexed groups and recheck the complete filter after deduplication.
