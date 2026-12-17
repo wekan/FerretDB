@@ -37,16 +37,6 @@ import (
 // MongoDB `%Y-%m-%dT%H:%M:%S.%LZ` representation.
 const isoDateLayout = "2006-01-02T15:04:05.000Z07:00"
 
-// dateParseLayouts lists the layouts accepted when converting a string to a date.
-var dateParseLayouts = []string{
-	isoDateLayout,
-	time.RFC3339Nano,
-	time.RFC3339,
-	"2006-01-02T15:04:05Z07:00",
-	"2006-01-02T15:04:05",
-	"2006-01-02",
-}
-
 // convertError returns a MongoDB-style conversion failure error.
 func convertError(msg string) error {
 	return handlererrors.NewCommandErrorMsgWithArgument(
@@ -340,10 +330,8 @@ func toDateValueConv(v any) (any, error) {
 		secs := int64(uint32(v[0])<<24 | uint32(v[1])<<16 | uint32(v[2])<<8 | uint32(v[3]))
 		return time.Unix(secs, 0).UTC(), nil
 	case string:
-		for _, layout := range dateParseLayouts {
-			if t, err := time.Parse(layout, v); err == nil {
-				return t.UTC(), nil
-			}
+		if t, err := parseDateString(v, time.UTC); err == nil {
+			return t.UTC(), nil
 		}
 
 		return nil, convertError(fmt.Sprintf("Error parsing date string %s; unsupported format", quoteDiagnostic(v)))

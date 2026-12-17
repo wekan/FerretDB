@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Extend automatic date parsing in `$dateFromString`, `$toDate` and
+  `$convert` to common numeric, English month, ISO week and mail date
+  formats. Handle partial ISO week dates and resolve skipped and repeated
+  local times in `$dateFromString`, including half-hour clock changes.
+
 - Parse month names, ordinal days, ISO week dates, fractional seconds
   and signed offsets in `$dateFromString`. Validate options separately
   from conversion failures and return an error for invalid time zones

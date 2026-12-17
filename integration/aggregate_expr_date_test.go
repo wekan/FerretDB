@@ -840,12 +840,29 @@ func TestAggregateDateFromString(t *testing.T) {
 	require.NoError(t, err)
 	parse := func(s, format string) bson.D { return bson.D{{"dateString", s}, {"format", format}} }
 	jan := primitive.NewDateTimeFromTime(time.Date(2021, 1, 1, 0, 0, 0, 0, time.UTC))
+	zoned := func(s, zone string) bson.D { return bson.D{{"dateString", s}, {"timezone", zone}} }
+	utc := func(s string) primitive.DateTime {
+		v, err := time.Parse(time.RFC3339, s)
+		require.NoError(t, err)
+		return primitive.NewDateTimeFromTime(v)
+	}
 	for _, tc := range []struct {
 		name string
 		spec any
 		want any
 		code int32
 	}{
+		{"YearOnly", parse("2020", "%G"), utc("2019-12-30T00:00:00Z"), 0},
+		{"WeekOnly", parse("2020-53", "%G-%V"), utc("2020-12-28T00:00:00Z"), 0},
+		{"DayOnly", parse("2020-5", "%G-%u"), utc("2020-01-03T00:00:00Z"), 0},
+		{"ZeroWeek", parse("2020-00", "%G-%V"), nil, 241},
+		{"GapNY", zoned("2021-03-14T02:30:00", "America/New_York"), utc("2021-03-14T07:30:00Z"), 0},
+		{"OverlapNY", zoned("2021-11-07 01:30", "America/New_York"), utc("2021-11-07T06:30:00Z"), 0},
+		{"OverlapBerlin", zoned("2021-10-31T02:30:00", "Europe/Berlin"), utc("2021-10-31T01:30:00Z"), 0},
+		{"GapHalfHour", zoned("2021-10-03 02:15", "Australia/Lord_Howe"), utc("2021-10-02T15:45:00Z"), 0},
+		{"OverlapHalfHour", zoned("2021-04-04 01:45", "Australia/Lord_Howe"), utc("2021-04-03T15:15:00Z"), 0},
+		{"ExplicitGap", append(zoned("2021-03-14 02:30", "America/New_York"), bson.E{"format", "%Y-%m-%d %H:%M"}), utc("2021-03-14T07:30:00Z"), 0},
+		{"ZeroOffset", zoned("2021-01-01T00:00:00Z", "+00:00"), jan, 0},
 		{"ShortMonth", parse("1 jAn 2021", "%d %b %Y"), jan, 0},
 		{"FullMonth", parse("01 January 2021", "%d %B %Y"), jan, 0},
 		{"Week", parse("2020-53-5", "%G-%V-%u"), jan, 0},
@@ -882,6 +899,43 @@ func TestAggregateDateFromString(t *testing.T) {
 			}
 			require.NoError(t, err)
 			require.Equal(t, []bson.M{{"v": tc.want}}, rows)
+		})
+	}
+}
+
+func TestAggregateDateFromStringAutomatic(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertOne(ctx, bson.D{{"_id", 1}})
+	require.NoError(t, err)
+	for _, tc := range []struct{ input, want string }{
+		{"Jan 1, 2021", "2021-01-01T00:00:00Z"},
+		{"1 January 2021", "2021-01-01T00:00:00Z"},
+		{"01/02/2021", "2021-01-02T00:00:00Z"},
+		{"01-02-2021", "2021-02-01T00:00:00Z"},
+		{"20210102", "2021-01-02T00:00:00Z"},
+		{"2021/01/02", "2021-01-02T00:00:00Z"},
+		{"2021-01-02 14:15:16.123", "2021-01-02T14:15:16.123Z"},
+		{"2021-01-02T14:15:16+0200", "2021-01-02T12:15:16Z"},
+		{"Fri, 01 Jan 2021 00:00:00 GMT", "2021-01-01T00:00:00Z"},
+		{"Oct 20 2020 11:20am", "2020-10-20T11:20:00Z"},
+		{"2021-W01", "2021-01-04T00:00:00Z"},
+		{"2021-W01-2", "2021-01-05T00:00:00Z"},
+	} {
+		t.Run(tc.input, func(t *testing.T) {
+			date, err := time.Parse(time.RFC3339, tc.want)
+			require.NoError(t, err)
+			want := primitive.NewDateTimeFromTime(date)
+			project := bson.D{{"_id", 0},
+				{"parsed", bson.D{{"$dateFromString", bson.D{{"dateString", tc.input}}}}},
+				{"cast", bson.D{{"$toDate", tc.input}}},
+				{"converted", bson.D{{"$convert", bson.D{{"input", tc.input}, {"to", "date"}}}}},
+			}
+			cur, err := c.Aggregate(ctx, bson.A{bson.D{{"$project", project}}})
+			require.NoError(t, err)
+			var rows []bson.M
+			require.NoError(t, cur.All(ctx, &rows))
+			require.Equal(t, []bson.M{{"parsed": want, "cast": want, "converted": want}}, rows)
 		})
 	}
 }

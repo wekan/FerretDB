@@ -617,6 +617,11 @@ func (o *dateFromString) Process(doc *types.Document) (any, error) {
 			if err != nil {
 				return nil, err
 			}
+			if _, fixed := parseFixedOffset(v.(string)); fixed {
+				if _, offset := time.Unix(0, 0).In(loc).Zone(); offset == 0 {
+					loc = time.UTC
+				}
+			}
 		}
 	}
 	if isNullValue(sv) {
@@ -653,17 +658,57 @@ func (o *dateFromString) errorResult(doc *types.Document, err error) (any, error
 	return nil, err
 }
 
+// parseDateString implements the automatic formats shared by $dateFromString,
+// $toDate and $convert. Parse wall times in UTC first to retain skipped hours.
 func parseDateString(s string, loc *time.Location) (time.Time, error) {
-	for _, layout := range dateParseLayouts {
-		if t, err := time.ParseInLocation(layout, s, loc); err == nil {
-			if loc != time.UTC && (strings.HasSuffix(s, "Z") || strings.Contains(layout, "Z07")) {
+	s = strings.TrimSpace(s)
+	if len(s) >= 8 && s[4:6] == "-W" {
+		format := "%G-W%V"
+		if len(s) > 8 {
+			format += "-%u"
+		}
+		return parseFormattedDate(s, format, loc)
+	}
+	for _, layout := range []string{
+		time.RFC3339Nano, "2006-01-02T15:04:05Z0700", "2006-01-02T15:04Z07:00",
+		"2006-01-02 15:04:05Z07:00", "2006-01-02 15:04:05Z0700",
+		"2006-01-02 15:04:05 -0700", time.RFC1123Z,
+	} {
+		if t, err := time.ParseInLocation(layout, s, time.UTC); err == nil {
+			if loc != time.UTC {
 				return time.Time{}, fmt.Errorf("cannot combine a time zone in the date string with a timezone argument")
 			}
 			return t, nil
 		}
 	}
-
+	if strings.HasSuffix(s, " UTC") || strings.HasSuffix(s, " GMT") {
+		if loc != time.UTC {
+			return time.Time{}, fmt.Errorf("cannot combine a time zone in the date string with a timezone argument")
+		}
+		s = s[:len(s)-4]
+	}
+	for _, layout := range []string{
+		"2006-1-2", "2006-1-2T15:04:05", "2006-1-2T15:04",
+		"2006-1-2 15:04:05", "2006-1-2 15:04",
+		"20060102", "2006/1/2", "1/2/2006", "2-1-2006",
+		"Jan 2, 2006", "January 2, 2006", "Jan 2 2006", "January 2 2006",
+		"2 Jan 2006", "2 January 2006", "Jan 2 2006 3:04pm", "January 2 2006 3:04pm",
+		"Mon, 02 Jan 2006 15:04:05",
+	} {
+		if wall, err := time.Parse(layout, s); err == nil {
+			return parsedWallTime(wall, loc), nil
+		}
+	}
 	return time.Time{}, fmt.Errorf("error parsing date string '%s'; unsupported format", s)
+}
+
+// MongoDB picks the later instant in a repeated hour. Seed calendar
+// resolution with the offset after the transition, including half-hour shifts.
+func parsedWallTime(wall time.Time, loc *time.Location) time.Time {
+	if loc == time.UTC {
+		return wall
+	}
+	return resolveCalendarTime(wall.Add(24*time.Hour).In(loc), wall)
 }
 
 // check interfaces
@@ -802,25 +847,32 @@ func parseFormattedDate(s, format string, loc *time.Location) (time.Time, error)
 	year, calendar := parts['Y']
 	isoYear, iso := parts['G']
 	ordinal, hasOrdinal := parts['j']
-	week, day := parts['V'], parts['u']
+	week, hasWeek := parts['V']
+	day, hasDay := parts['u']
 	if iso {
+		if !hasWeek {
+			week = 1
+		}
+		if !hasDay {
+			day = 1
+		}
 		if calendar || hasOrdinal || parts['m'] != 0 || parts['d'] != 0 || week < 1 || week > 53 || day < 1 || day > 7 {
 			return time.Time{}, invalid
 		}
-		return isoPartsToTime(isoYear, week, day, h, m, sec, ms, loc), nil
+		return parsedWallTime(isoPartsToTime(isoYear, week, day, h, m, sec, ms, time.UTC), loc), nil
 	}
-	if !calendar || week != 0 || day != 0 {
+	if !calendar || hasWeek || hasDay {
 		return time.Time{}, invalid
 	}
 	if hasOrdinal {
 		if ordinal > 365 {
 			return time.Time{}, invalid
 		}
-		return time.Date(year, 1, 1+ordinal, h, m, sec, ms*1e6, loc), nil
+		return parsedWallTime(time.Date(year, 1, 1+ordinal, h, m, sec, ms*1e6, time.UTC), loc), nil
 	}
 	month, d := time.Month(parts['m']), parts['d']
 	if month < 1 || month > 12 || d < 1 || d > time.Date(year, month+1, 0, 0, 0, 0, 0, time.UTC).Day() {
 		return time.Time{}, invalid
 	}
-	return time.Date(year, month, d, h, m, sec, ms*1e6, loc), nil
+	return parsedWallTime(time.Date(year, month, d, h, m, sec, ms*1e6, time.UTC), loc), nil
 }

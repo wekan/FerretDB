@@ -557,8 +557,16 @@ check the resulting operand types when a document reaches the expression.
 
 **Parsing dates**
 
-Without a format, `$dateFromString` recognizes ISO-style calendar dates
-and timestamps. Use an explicit format for other inputs. For example,
+Without a format, `$dateFromString` uses the same parser as `$toDate` and
+`$convert` to date. It recognizes ISO timestamps, compact dates such as
+`20210102`, English dates such as `Jan 2, 2021`, ISO week dates such as
+`2021-W01-2` and mail dates such as `Fri, 01 Jan 2021 00:00:00 GMT`.
+Numeric dates depend on the separator. `01/02/2021` means January 2,
+while `01-02-2021` means February 1. Use an explicit format when the
+source uses a different convention.
+
+In an ISO week format, omitted week and weekday default to week 1 and
+Monday. For example,
 `{ $dateFromString: { dateString: "2020-53-5", format: "%G-%V-%u" } }`
 returns midnight UTC on January 1, 2021.
 
@@ -567,6 +575,10 @@ returns midnight UTC on January 1, 2021.
 - Use `%H:%M:%S.%L` for time with fractional seconds, `%z` for an
   offset such as `+05:30` and `%Z` for signed minutes such as `+330`.
   Supply a named time zone only for input without an embedded zone.
+- When daylight saving time skips a local time, parsing advances it by
+  the clock change. When a local time occurs twice, parsing chooses the
+  later instant. In `America/New_York`, `2021-11-07 01:30` becomes
+  `2021-11-07T06:30:00Z`.
 - `onNull` handles missing or null input. `onError` handles conversion
   failures such as February 29 in a non-leap year. Invalid format codes
   and unknown time zone options raise errors even with a fallback.
@@ -656,7 +668,7 @@ The `input` for `$median` and `$percentile` is evaluated per document.
 | `$dateAdd`                | ✅     | Accepts a date, timestamp or ObjectId and an integral amount, including Decimal128. Calendar units use the requested time zone. Month, quarter and year arithmetic clamps to the last valid day. For a repeated local time, FerretDB uses the starting UTC offset when possible. A skipped time advances by the gap. Hours and smaller units measure elapsed time. |
 | `$dateDiff`               | ✅     | Counts signed unit boundaries between dates, timestamps or ObjectIds. Weekly differences default to Sunday. Set `startOfWeek` to a weekday name or three-letter abbreviation, such as `"Mon"`. Calendar days follow local dates. Sub-day units account for UTC offset changes. Millisecond differences outside the signed 64-bit range return error 5166308. |
 | `$dateFromParts`          | ✅     | Supply either `year` with calendar fields or `isoWeekYear` with ISO week fields. Both year forms accept 1 through 9999. Other parts can roll into adjacent units. Month, day, ISO week, ISO weekday, hour and minute must fit a signed 16-bit integer. Integral Decimal128 values are accepted. |
-| `$dateFromString`         | ⚠️     | Explicit formats and ISO-style automatic parsing |
+| `$dateFromString`         | ⚠️     | Explicit formats and common automatic formats |
 | `$dateSubtract`           | ✅     | Uses the same calendar and elapsed-time rules as `$dateAdd`. Subtracting one month from March 31 returns February 28 or 29. Rejects an amount of −2⁶³ because its negation exceeds the signed 64-bit range. Both operators support the full signed BSON range for millisecond arithmetic. For larger units, MongoDB 8.0 rejects results below the first whole second and fractional results within that second. |
 | `$dateToParts`            | ✅     | Extracts local calendar and clock fields from dates, timestamps and ObjectIds. Set `iso8601: true` to return `isoWeekYear`, `isoWeek` and `isoDayOfWeek` in place of calendar fields. The default time zone is UTC. |
 | `$dateToString`           | ✅     | Supported |
