@@ -299,7 +299,7 @@ func TestDatabaseChangeJournalCommitOrder(t *testing.T) {
 
 	// Force the last increment of a future second, then cross the boundary
 	// within one statement. Each row has two AFTER triggers.
-	_, err = p.Exec(ctx, "UPDATE "+changeClockName(dbName)+" SET tick=4000000000::numeric*4294967296+4294967294")
+	_, err = p.Exec(ctx, "UPDATE "+changeClockTable+" SET tick=4000000000::numeric*4294967296+4294967294")
 	require.NoError(t, err)
 	_, err = p.Exec(ctx, firstInsert+", ($2)", document("multi1"), document("multi2"))
 	require.NoError(t, err)
@@ -315,6 +315,31 @@ func TestDatabaseChangeJournalCommitOrder(t *testing.T) {
 		require.Equal(t, types.Timestamp(uint64(4000000001)<<32-1+uint64(i)), event.ClusterTime)
 		require.Equal(t, event.ClusterTime, local.Records[i].ClusterTime)
 	}
+
+	// A different FerretDB database must continue beyond the synthetic
+	// future timestamp, even after the registry is reopened.
+	r.Close()
+	r, err = NewRegistry(uri, 100, testutil.Logger(t), sp)
+	require.NoError(t, err)
+	const otherDB = "other_clock"
+	other, err := r.OpenDatabaseJournal(ctx, otherDB)
+	require.NoError(t, err)
+	_, err = r.CollectionCreate(ctx, &CollectionCreateParams{DBName: otherDB, Name: "items"})
+	require.NoError(t, err)
+	otherPage, err := other.Read(ctx, 0, 10)
+	require.NoError(t, err)
+	require.Len(t, otherPage.Records, 1)
+	require.Greater(t, otherPage.Records[0].ClusterTime, multi.Records[1].ClusterTime)
+	p, err = r.DatabaseGetOrCreate(ctx, dbName)
+	require.NoError(t, err)
+	_, err = p.Exec(ctx, firstInsert, document("after other database"))
+	require.NoError(t, err)
+	journal, err = r.OpenDatabaseJournal(ctx, dbName)
+	require.NoError(t, err)
+	last, err := journal.Read(ctx, multi.Latest, 10)
+	require.NoError(t, err)
+	require.Len(t, last.Records, 1)
+	require.Greater(t, last.Records[0].ClusterTime, otherPage.Records[0].ClusterTime)
 
 }
 
@@ -344,8 +369,13 @@ func TestChangeJournalImageTriggerUpgrade(t *testing.T) {
 	database, err := r.OpenDatabaseJournal(ctx, dbName)
 	require.NoError(t, err)
 
+	// Simulate the per-schema clock with a high-water mark beyond wall time.
+	oldClock := pgx.Identifier{dbName, backends.ReservedPrefix + "change_clock"}.Sanitize()
+	_, err = p.Exec(ctx, "CREATE TABLE "+oldClock+" AS SELECT 4000000000::numeric*4294967296 AS tick")
+	require.NoError(t, err)
 	for _, journal := range []*changeJournal{collection.(*changeJournal), database.(*changeJournal)} {
-		legacy := strings.ReplaceAll(journal.triggerFunctionSQL(), "IS DISTINCT FROM ''true''", "= ''false''")
+		legacy := strings.ReplaceAll(journal.triggerFunctionSQL(), changeClockTable, oldClock)
+		legacy = strings.ReplaceAll(legacy, "IS DISTINCT FROM ''true''", "= ''false''")
 		legacy = strings.ReplaceAll(legacy, "collection_uuid", "unused_uuid")
 		legacy = strings.ReplaceAll(legacy, "->>''uuid''", "->>''unusedUUID''")
 		_, err = p.Exec(ctx, legacy)
@@ -368,6 +398,9 @@ func TestChangeJournalImageTriggerUpgrade(t *testing.T) {
 	require.NoError(t, err)
 	p, err = r.DatabaseGetOrCreate(ctx, dbName)
 	require.NoError(t, err)
+	// Neither trigger should still access the old table.
+	_, err = p.Exec(ctx, "DROP TABLE "+oldClock)
+	require.NoError(t, err)
 	insert("after upgrade")
 
 	reopenedCollection, err := r.OpenChangeJournal(ctx, dbName, name)
@@ -378,6 +411,8 @@ func TestChangeJournalImageTriggerUpgrade(t *testing.T) {
 		page, err := journal.Read(ctx, 0, 10)
 		require.NoError(t, err)
 		require.Len(t, page.Records, 2)
+		require.Equal(t, types.Timestamp(uint64(4000000000)<<32+1), page.Records[0].ClusterTime)
+		require.Greater(t, page.Records[1].ClusterTime, page.Records[0].ClusterTime)
 		require.False(t, page.Records[0].ImagesDisabled)
 		require.Empty(t, page.Records[0].CollectionUUID.B)
 		require.True(t, page.Records[1].ImagesDisabled)

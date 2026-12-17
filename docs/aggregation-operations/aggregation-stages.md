@@ -839,11 +839,20 @@ event's `clusterTime` as `startAtOperationTime` to replay that insert.
 The clock advances in the write transaction and survives a restart.
 Resume tokens still identify positions in individual journals. Use them
 only with the original watch scope. Entries recorded before the clock
-upgrade retain journal-local timestamps. There is no deployment-wide clock.
+upgrade retain their original timestamps.
 
-On PostgreSQL, writes to watched collections in one database lock a
-shared clock row before updating journal heads. A long-running write
-transaction can delay writers to other watched collections until it
+SQLite clocks are local to a database file. PostgreSQL uses a single
+clock across FerretDB databases in the same physical PostgreSQL database.
+New writes to watched collections in different schemas receive ordered
+timestamps. Older entries keep their original ordering within each journal.
+The `allChangesForCluster` watch remains unavailable.
+
+The PostgreSQL role that enables change recording needs permission to
+create the reserved schema `"_ferretdb.deployment"`. Keep its `change_clock`
+table when backing up and restoring journals. Writers need schema usage
+and read and update access to the clock. Each watched write locks the
+clock row before updating journal heads. A long-running transaction can
+delay writes to other watched collections across databases until it
 commits or rolls back. Keep those transactions short.
 
 For SQLite and PostgreSQL update events, explicit `$set` assignments of

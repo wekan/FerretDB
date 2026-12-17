@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Order PostgreSQL change timestamps across FerretDB databases hosted
+  in one PostgreSQL database. Migrate existing trigger clocks without
+  resetting journal positions. Test cross-database ordering after restart
+  and migration from a clock ahead of wall time.
 - Share PostgreSQL change timestamps across collection and database
   watches. Preserve resume token positions and old journal entries.
   Test cross-watch replay, commit ordering, restart, and BSON timestamp

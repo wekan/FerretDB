@@ -160,7 +160,7 @@ func appendLifecycleEvent(ctx context.Context, tx pgx.Tx, id, dbName string, cha
 	// A rename can touch both namespace journals and the database journal.
 	if change.prefix == "" {
 		var stamp int64
-		if err := tx.QueryRow(ctx, advanceChangeClock(dbName)+" RETURNING "+packedChangeTime).Scan(&stamp); err != nil {
+		if err := tx.QueryRow(ctx, advanceChangeClock+" RETURNING "+packedChangeTime).Scan(&stamp); err != nil {
 			return err
 		}
 		change.prefix = fmt.Sprintf("@%d:", stamp)

@@ -134,26 +134,35 @@ func (j *changeJournal) install(ctx context.Context, tx pgx.Tx, source string) e
 	return j.installTriggers(ctx, tx, source)
 }
 
-func changeClockName(dbName string) string {
-	return pgx.Identifier{dbName, backends.ReservedPrefix + "change_clock"}.Sanitize()
-}
+// A dot cannot occur in a MongoDB database name. This private schema is
+// independent of every user database and survives dropDatabase.
+const deploymentSchema = `"_ferretdb.deployment"`
+const changeClockTable = deploymentSchema + `."change_clock"`
 
-// Locking the singleton before journal heads orders writes across collections.
+// Locking the singleton before journal heads orders writes across schemas.
 // The clock rolls back with its transaction. Each second has 2^32 increments.
-func advanceChangeClock(dbName string) string {
-	return "UPDATE " + changeClockName(dbName) + ` SET tick = greatest(tick+1,
+const advanceChangeClock = "UPDATE " + changeClockTable + ` SET tick = greatest(tick+1,
  floor(extract(epoch FROM clock_timestamp())) * 4294967296 + 1)`
-}
 
 const packedChangeTime = `((div(tick,4294967296)::bigint << 32) | mod(tick,4294967296)::bigint)`
 
-func ensureChangeClock(ctx context.Context, tx pgx.Tx, dbName string) error {
-	table := changeClockName(dbName)
-	if _, err := tx.Exec(ctx, "CREATE TABLE IF NOT EXISTS "+table+" (singleton boolean PRIMARY KEY CHECK(singleton), tick numeric(20,0) NOT NULL)"); err != nil {
+func ensureChangeClock(ctx context.Context, tx pgx.Tx) error {
+	var exists bool
+	if err := tx.QueryRow(ctx, "SELECT to_regclass($1) IS NOT NULL", changeClockTable).Scan(&exists); err != nil || exists {
 		return err
 	}
-	_, err := tx.Exec(ctx, "INSERT INTO "+table+" VALUES (true,0) ON CONFLICT DO NOTHING")
-	return err
+	// Different schema locks can be held by two simultaneous first watches.
+	for _, q := range []string{
+		"SELECT pg_advisory_xact_lock(hashtext('ferretdb deployment clock'))",
+		"CREATE SCHEMA IF NOT EXISTS " + deploymentSchema,
+		"CREATE TABLE IF NOT EXISTS " + changeClockTable + " (singleton boolean PRIMARY KEY CHECK(singleton), tick numeric(20,0) NOT NULL)",
+		"INSERT INTO " + changeClockTable + " VALUES (true,0) ON CONFLICT DO NOTHING",
+	} {
+		if _, err := tx.Exec(ctx, q); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (j *changeJournal) triggerFunctionSQL() string {
@@ -214,7 +223,7 @@ BEGIN
      (seq <= event_seq - 10000 OR bytes <= cumulative_bytes - 67108864);
     RETURN NULL;
 END;
-`, j.table, DefaultColumn, metadata, namespaceCondition, namespaceValue, changeClockName(j.dbName), advanceChangeClock(j.dbName), packedChangeTime)
+`, j.table, DefaultColumn, metadata, namespaceCondition, namespaceValue, changeClockTable, advanceChangeClock, packedChangeTime)
 	return "CREATE OR REPLACE FUNCTION " + j.table + "() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog AS " + quoteString(body)
 }
 
@@ -281,15 +290,25 @@ func (r *Registry) SetChangeStreamImages(ctx context.Context, dbName, name strin
 func (j *changeJournal) refreshJournalTriggerFunction(ctx context.Context, tx pgx.Tx) error {
 	var legacy bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_proc
-		WHERE oid = pg_catalog.to_regprocedure($1) AND (strpos(prosrc, 'collection_uuid') = 0 OR strpos(prosrc,'shared_time')=0))`,
-		j.table+"()").Scan(&legacy); err != nil || !legacy {
+		WHERE oid = pg_catalog.to_regprocedure($1) AND (strpos(prosrc, 'collection_uuid') = 0 OR strpos(prosrc,$2)=0))`,
+		j.table+"()", changeClockTable).Scan(&legacy); err != nil || !legacy {
 		return err
 	}
-	if err := ensureChangeClock(ctx, tx, j.dbName); err != nil {
+	if err := ensureChangeClock(ctx, tx); err != nil {
 		return err
 	}
-	// Advance beyond retained legacy timestamps without changing old tokens.
-	if _, err := tx.Exec(ctx, "UPDATE "+changeClockName(j.dbName)+" SET tick=greatest(tick,(SELECT floor(extract(epoch FROM wall_time))*4294967296+total FROM "+j.table+" WHERE seq=0 AND total>0))"); err != nil {
+	// Preserve both legacy sequence-based timestamps and the previous
+	// per-schema clock, which can run ahead of wall time after rollover.
+	old := pgx.Identifier{j.dbName, backends.ReservedPrefix + "change_clock"}.Sanitize()
+	var hasClock bool
+	if err := tx.QueryRow(ctx, "SELECT to_regclass($1) IS NOT NULL", old).Scan(&hasClock); err != nil {
+		return err
+	}
+	source := "SELECT floor(extract(epoch FROM wall_time))*4294967296+total FROM " + j.table + " WHERE seq=0 AND total>0"
+	if hasClock {
+		source = "SELECT tick FROM " + old
+	}
+	if _, err := tx.Exec(ctx, "UPDATE "+changeClockTable+" SET tick=greatest(tick,("+source+"))"); err != nil {
 		return err
 	}
 	_, err := tx.Exec(ctx, j.triggerFunctionSQL())
@@ -297,7 +316,7 @@ func (j *changeJournal) refreshJournalTriggerFunction(ctx context.Context, tx pg
 }
 
 func (j *changeJournal) create(ctx context.Context, tx pgx.Tx) error {
-	if err := ensureChangeClock(ctx, tx, j.dbName); err != nil {
+	if err := ensureChangeClock(ctx, tx); err != nil {
 		return err
 	}
 	var namespaceColumn string
