@@ -553,3 +553,85 @@ func TestAggregateDateDiffValidation(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateDateTruncBoundaries(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertOne(ctx, bson.D{{"_id", 1}, {"first", "Mon"}})
+	require.NoError(t, err)
+	instant := func(s string) time.Time { v, err := time.Parse(time.RFC3339, s); require.NoError(t, err); return v }
+	two, err := primitive.ParseDecimal128("2.00")
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name, unit, zone  string
+		date, size, first any
+		want              string
+	}{
+		{"SummerHours", "hour", "America/New_York", instant("2024-07-01T16:30:00Z"), two, nil, "2024-07-01T15:00:00Z"},
+		{"FirstOverlap", "hour", "America/New_York", instant("2024-11-03T05:30:00Z"), 1, nil, "2024-11-03T05:00:00Z"},
+		{"SecondOverlap", "hour", "America/New_York", instant("2024-11-03T06:30:00Z"), 1, nil, "2024-11-03T06:00:00Z"},
+		{"SpringDay", "day", "America/New_York", instant("2024-03-11T12:00:00Z"), 1, nil, "2024-03-11T04:00:00Z"},
+		{"BeforeReference", "week", "UTC", instant("1999-12-31T12:00:00Z"), 2, nil, "1999-12-19T00:00:00Z"},
+		{"Sunday", "week", "UTC", instant("2000-01-10T00:00:00Z"), 2, nil, "2000-01-02T00:00:00Z"},
+		{"Monday", "week", "UTC", instant("2000-01-10T00:00:00Z"), 2, "$first", "2000-01-03T00:00:00Z"},
+		{"Saturday", "week", "UTC", instant("2000-01-10T00:00:00Z"), 2, "sat", "2000-01-01T00:00:00Z"},
+		{"IgnoreWeekday", "day", "UTC", time.UnixMilli(-1), 1, 1, "1969-12-31T00:00:00Z"},
+		{"Timestamp", "second", "UTC", primitive.Timestamp{T: 13, I: 5}, 5, nil, "1970-01-01T00:00:10Z"},
+		{"ObjectID", "second", "UTC", primitive.ObjectID{0, 0, 0, 13}, 5, nil, "1970-01-01T00:00:10Z"},
+		{"NegativeQuarter", "quarter", "UTC", instant("1999-12-31T00:00:00Z"), 2, nil, "1999-07-01T00:00:00Z"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := bson.D{{"date", tc.date}, {"unit", tc.unit}, {"binSize", tc.size}, {"timezone", tc.zone}}
+			if tc.first != nil {
+				spec = append(spec, bson.E{"startOfWeek", tc.first})
+			}
+			cur, err := c.Aggregate(ctx, bson.A{bson.D{{"$project", bson.D{{"v", bson.D{{"$dateTrunc", spec}}}}}}})
+			require.NoError(t, err)
+			var rows []struct{ V time.Time }
+			require.NoError(t, cur.All(ctx, &rows))
+			require.Len(t, rows, 1)
+			require.Equal(t, instant(tc.want), rows[0].V.UTC())
+		})
+	}
+}
+
+func TestAggregateDateTruncValidation(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertOne(ctx, bson.D{{"_id", 1}})
+	require.NoError(t, err)
+	epoch := time.UnixMilli(0)
+	for _, tc := range []struct {
+		name string
+		spec any
+		code int32
+	}{
+		{"Array", bson.A{}, 5439007},
+		{"Unknown", bson.D{{"unit", bson.D{{"$divide", 1}}}, {"other", 1}}, 5439008},
+		{"MissingDate", bson.D{}, 5439009},
+		{"MissingUnit", bson.D{{"date", epoch}}, 5439010},
+		{"InvalidDate", bson.D{{"date", 1}, {"unit", "hour"}}, 5439012},
+		{"BadUnit", bson.D{{"date", "$d"}, {"unit", "hours"}}, 9},
+		{"BadZone", bson.D{{"date", "$d"}, {"unit", "hour"}, {"timezone", "bad"}}, 40485},
+		{"Weekday", bson.D{{"date", "$d"}, {"unit", "week"}, {"startOfWeek", "abc"}}, 5439016},
+		{"WeekdayType", bson.D{{"date", "$d"}, {"unit", "day"}, {"startOfWeek", 1}}, 5439015},
+		{"Fraction", bson.D{{"date", epoch}, {"unit", "day"}, {"binSize", 1.5}}, 5439017},
+		{"Zero", bson.D{{"date", "$date"}, {"unit", "day"}, {"binSize", 0}}, 5439018},
+		{"CalendarLimit", bson.D{{"date", epoch}, {"unit", "day"}, {"binSize", int64(100000000001)}}, 5439006},
+		{"WidthOverflow", bson.D{{"date", epoch}, {"unit", "hour"}, {"binSize", int64(1 << 61)}}, 5439002},
+		{"ResultOverflow", bson.D{{"date", time.UnixMilli(math.MinInt64 + 1_000_000_000_000)}, {"unit", "millisecond"}, {"binSize", int64(5_000_000_000_000_000_000)}}, 5439001},
+		{"DistanceOverflow", bson.D{{"date", time.UnixMilli(math.MinInt64)}, {"unit", "hour"}}, 5439000},
+		{"UnitBeforeSize", bson.D{{"date", epoch}, {"binSize", bson.D{{"$pow", bson.A{0, -1}}}}, {"unit", bson.D{{"$divide", bson.A{1, 0}}}}}, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cur, err := c.Aggregate(ctx, bson.A{bson.D{{"$match", bson.D{{"_id", 0}}}}, bson.D{{"$project", bson.D{{"v", bson.D{{"$dateTrunc", tc.spec}}}}}}})
+			if err == nil {
+				var rows []bson.D
+				err = cur.All(ctx, &rows)
+			}
+			var commandErr mongo.CommandError
+			require.ErrorAs(t, err, &commandErr)
+			require.Equal(t, tc.code, commandErr.Code)
+		})
+	}
+}

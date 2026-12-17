@@ -17,6 +17,7 @@ package operators
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -42,22 +43,6 @@ func floorDiv(a, b int64) int64 {
 	}
 
 	return q
-}
-
-// localMillis returns the wall-clock time of t (in its location) expressed as
-// milliseconds since the Unix epoch as if the wall clock were UTC.
-func localMillis(t time.Time) int64 {
-	_, offset := t.Zone()
-
-	return t.UnixMilli() + int64(offset)*1000
-}
-
-// localMillisToTime reinterprets wall-clock milliseconds (as produced by
-// localMillis) as a time.Time in loc.
-func localMillisToTime(ms int64, loc *time.Location) time.Time {
-	u := time.UnixMilli(ms).UTC()
-
-	return time.Date(u.Year(), u.Month(), u.Day(), u.Hour(), u.Minute(), u.Second(), u.Nanosecond(), loc)
 }
 
 // unitMillis returns the number of milliseconds in a fixed-length unit, and
@@ -677,14 +662,14 @@ func parseDateDiff(expr any, validate func(any) error) (Operator, error) {
 	return &dateDiff{spec: spec}, nil
 }
 
-func dateDiffWeekday(value any) (int, error) {
+func dateWeekday(name string, value any) (int, error) {
 	s, ok := value.(string)
 	if !ok {
-		return 0, handlererrors.NewCommandErrorMsg(5439015, "$dateDiff requires 'startOfWeek' to be a string, but got "+handlerparams.AliasFromType(value))
+		return 0, handlererrors.NewCommandErrorMsg(5439015, name+" requires 'startOfWeek' to be a string, but got "+handlerparams.AliasFromType(value))
 	}
 	day, err := parseStartOfWeek(s)
 	if err != nil {
-		return 0, handlererrors.NewCommandErrorMsg(5439016, "$dateDiff parameter 'startOfWeek' value cannot be recognized as a day of a week: "+s)
+		return 0, handlererrors.NewCommandErrorMsg(5439016, name+" parameter 'startOfWeek' value cannot be recognized as a day of a week: "+s)
 	}
 	return day, nil
 }
@@ -739,7 +724,7 @@ func (o *dateDiff) Process(doc *types.Document) (any, error) {
 		if isNullValue(v) {
 			return types.Null, nil
 		}
-		first, err = dateDiffWeekday(v)
+		first, err = dateWeekday("$dateDiff", v)
 		if err != nil {
 			return nil, err
 		}
@@ -830,150 +815,136 @@ func newDateTrunc(args ...any) (Operator, error) {
 		)
 	}
 
-	spec, ok := args[0].(*types.Document)
-	if !ok {
-		return nil, dateParseError("$dateTrunc", "$dateTrunc only supports an object as its argument")
-	}
+	return parseDateTrunc(args[0], nil)
+}
 
-	for _, k := range []string{"date", "unit"} {
-		if !spec.Has(k) {
-			return nil, dateParseError("$dateTrunc", fmt.Sprintf("Missing '%s' parameter to $dateTrunc", k))
+var dateTruncKeys = []string{"date", "unit", "binSize", "timezone", "startOfWeek"}
+
+func parseDateTrunc(expr any, validate func(any) error) (Operator, error) {
+	spec, ok := expr.(*types.Document)
+	if !ok {
+		return nil, handlererrors.NewCommandErrorMsg(5439007, "$dateTrunc only supports an object as its argument")
+	}
+	for _, key := range spec.Keys() {
+		if !slices.Contains(dateTruncKeys, key) {
+			return nil, handlererrors.NewCommandErrorMsg(5439008, "Unrecognized argument to $dateTrunc: "+key+". Expected arguments are date, unit, and optionally, binSize, timezone, startOfWeek")
 		}
 	}
-
+	for i, key := range dateTruncKeys[:2] {
+		if !spec.Has(key) {
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrorCode(5439009+i), "Missing '"+key+"' parameter to $dateTrunc")
+		}
+	}
+	if validate != nil {
+		for _, key := range dateTruncKeys {
+			if arg, err := spec.Get(key); err == nil {
+				if err := validate(arg); err != nil {
+					return nil, err
+				}
+			}
+		}
+	}
 	return &dateTrunc{spec: spec}, nil
+}
+
+func dateBinSize(v any) (int64, error) {
+	n, err := exactIntegerOperand(v)
+	if err != nil {
+		return 0, handlererrors.NewCommandErrorMsg(5439017, fmt.Sprintf("$dateTrunc requires 'binSize' to be a 64-bit integer, but got value '%s' of type %s", types.FormatAnyValue(v), handlerparams.AliasFromType(v)))
+	}
+	if n < 1 {
+		return 0, handlererrors.NewCommandErrorMsg(5439018, fmt.Sprintf("$dateTrunc requires 'binSize' to be greater than 0, but got value %d", n))
+	}
+	return n, nil
 }
 
 // Process implements Operator interface.
 func (o *dateTrunc) Process(doc *types.Document) (any, error) {
-	loc, tzNull, err := evalTimezone("$dateTrunc", o.spec, doc)
-	if err != nil {
-		return nil, err
-	}
-
-	if tzNull {
-		return types.Null, nil
-	}
-
-	unit, unitNull, err := evalString("$dateTrunc", "unit", must.NotFail(o.spec.Get("unit")), doc)
-	if err != nil {
-		return nil, err
-	}
-
-	binSize := int64(1)
-
-	if o.spec.Has("binSize") {
-		v, err := evaluateExpression(must.NotFail(o.spec.Get("binSize")), doc)
+	var date any
+	var unit string
+	size := int64(1)
+	loc := time.UTC
+	first := 0
+	for _, key := range []string{"date", "binSize", "unit", "startOfWeek", "timezone"} {
+		if key == "startOfWeek" && unit != "week" {
+			continue
+		}
+		expr, err := o.spec.Get(key)
+		if err != nil {
+			continue
+		}
+		v, err := evaluateExpression(expr, doc)
 		if err != nil {
 			return nil, err
 		}
-
 		if isNullValue(v) {
 			return types.Null, nil
 		}
-
-		if binSize, err = asInt("$dateTrunc", "binSize", v); err != nil {
-			return nil, err
+		switch key {
+		case "date":
+			date = v
+		case "binSize":
+			size, err = dateBinSize(v)
+		case "unit":
+			unit, err = dateArithmeticUnit("$dateTrunc", v)
+		case "startOfWeek":
+			first, err = dateWeekday("$dateTrunc", v)
+		case "timezone":
+			loc, err = dateArithmeticZone(v)
 		}
-
-		if binSize < 1 {
-			return nil, handlererrors.NewCommandErrorMsgWithArgument(
-				handlererrors.ErrBadValue,
-				"$dateTrunc requires 'binSize' to be greater than 0",
-				"$dateTrunc",
-			)
-		}
-	}
-
-	startOfWeek := "sunday"
-
-	if o.spec.Has("startOfWeek") {
-		s, sNull, err := evalString("$dateTrunc", "startOfWeek", must.NotFail(o.spec.Get("startOfWeek")), doc)
 		if err != nil {
 			return nil, err
 		}
-
-		if sNull {
-			return types.Null, nil
-		}
-
-		startOfWeek = s
 	}
-
-	dv, err := evaluateExpression(must.NotFail(o.spec.Get("date")), doc)
+	switch date.(type) {
+	case time.Time, types.Timestamp, types.ObjectID:
+	default:
+		return nil, handlererrors.NewCommandErrorMsg(5439012, "$dateTrunc requires 'date' to be a date, but got "+handlerparams.AliasFromType(date))
+	}
+	v, err := toDateValueConv(date)
 	if err != nil {
 		return nil, err
 	}
-
-	if isNullValue(dv) || unitNull {
-		return types.Null, nil
-	}
-
-	t, err := asDate("$dateTrunc", dv)
+	result, err := truncateTimeUnit(v.(time.Time).In(loc), unit, size, first)
 	if err != nil {
 		return nil, err
 	}
-
-	res, err := truncateTimeUnit(t.In(loc), unit, binSize, startOfWeek, loc)
-	if err != nil {
-		return nil, err
-	}
-
-	return res.UTC(), nil
+	return result.UTC(), nil
 }
 
-// truncateTimeUnit truncates t down to the nearest bin boundary of the given
-// unit and binSize, aligned to MongoDB's 2000-01-01 reference point.
-func truncateTimeUnit(t time.Time, unit string, binSize int64, startOfWeek string, loc *time.Location) (time.Time, error) {
-	switch unit {
-	case "year", "quarter", "month":
-		var binMonths int64
-
-		switch unit {
-		case "year":
-			binMonths = 12 * binSize
-		case "quarter":
-			binMonths = 3 * binSize
-		default:
-			binMonths = binSize
+// Sub-day bins measure elapsed time from local midnight on the reference
+// date. Calendar bins count local boundaries and preserve wall-clock time.
+func truncateTimeUnit(t time.Time, unit string, size int64, first int) (time.Time, error) {
+	ref := time.Date(dateTruncRefYear, time.January, 1, 0, 0, 0, 0, t.Location())
+	if ms, fixed := unitMillis(unit); fixed && unit != "day" {
+		if size > math.MaxInt64/ms {
+			return time.Time{}, handlererrors.NewCommandErrorMsg(5439002, "dateTrunc overflowed")
 		}
-
-		monthsSinceRef := int64((t.Year()-dateTruncRefYear)*12 + (int(t.Month()) - 1))
-		b := floorDiv(monthsSinceRef, binMonths) * binMonths
-		y := dateTruncRefYear + int(floorDiv(b, 12))
-		m := int(b - floorDiv(b, 12)*12)
-
-		return time.Date(y, time.Month(1+m), 1, 0, 0, 0, 0, loc), nil
-
-	case "week":
-		startDow, err := parseStartOfWeek(startOfWeek)
-		if err != nil {
-			return time.Time{}, err
+		width := size * ms
+		stamp := t.UnixMilli()
+		if stamp < math.MinInt64+ref.UnixMilli() {
+			return time.Time{}, handlererrors.NewCommandErrorMsg(5439000, "dateTrunc overflowed")
 		}
-
-		ref := time.Date(dateTruncRefYear, time.January, 1, 0, 0, 0, 0, loc)
-		delta := (int(ref.Weekday()) - startDow + 7) % 7
-		ref = ref.AddDate(0, 0, -delta)
-
-		binMs := binSize * 7 * millisPerDay
-		elapsed := localMillis(t) - localMillis(ref)
-		binned := floorDiv(elapsed, binMs) * binMs
-
-		return localMillisToTime(localMillis(ref)+binned, loc), nil
-
-	default:
-		ms, ok := unitMillis(unit)
-		if !ok {
-			return time.Time{}, invalidUnitError("$dateTrunc", unit)
+		remainder := (stamp - ref.UnixMilli()) % width
+		if remainder < 0 {
+			remainder += width
 		}
-
-		ref := time.Date(dateTruncRefYear, time.January, 1, 0, 0, 0, 0, loc)
-		binMs := binSize * ms
-		elapsed := localMillis(t) - localMillis(ref)
-		binned := floorDiv(elapsed, binMs) * binMs
-
-		return localMillisToTime(localMillis(ref)+binned, loc), nil
+		if stamp < math.MinInt64+remainder {
+			return time.Time{}, handlererrors.NewCommandErrorMsg(5439001, "dateTrunc overflowed")
+		}
+		return time.UnixMilli(stamp - remainder), nil
 	}
+	if size > 100_000_000_000 {
+		return time.Time{}, handlererrors.NewCommandErrorMsg(5439006, "dateTrunc unsupported binSize value")
+	}
+	if unit == "week" {
+		ref = ref.AddDate(0, 0, (first-int(ref.Weekday())+7)%7)
+	}
+	distance, err := diffTimeUnit("$dateTrunc", ref, t, unit, first)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return addTimeUnit("$dateTrunc", ref, unit, floorDiv(distance, size)*size)
 }
 
 // parseStartOfWeek maps a MongoDB startOfWeek name to a weekday index

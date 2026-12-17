@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Align `$dateTrunc` weekly bins to the first requested weekday on or
+  after January 1, 2000. Keep repeated hours distinct across daylight-saving
+  changes. Support timestamp and ObjectId inputs and integral Decimal128
+  bin sizes. Reject invalid options and detect bin arithmetic overflow.
+
 - Support `startOfWeek`, timestamp and ObjectId endpoints in `$dateDiff`.
   Count sub-day boundaries across UTC offset changes, detect millisecond
   overflow and validate constant options before scanning documents.

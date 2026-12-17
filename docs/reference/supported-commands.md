@@ -618,7 +618,7 @@ The `input` for `$median` and `$percentile` is evaluated per document.
 | `$dateSubtract`           | ✅     | Uses the same calendar and elapsed-time rules as `$dateAdd`. Subtracting one month from March 31 returns February 28 or 29. Rejects an amount of −2⁶³ because its negation exceeds the signed 64-bit range. Both operators support the full signed BSON range for millisecond arithmetic. For larger units, MongoDB 8.0 rejects results below the first whole second and fractional results within that second. |
 | `$dateToParts`            | ✅     | Supported |
 | `$dateToString`           | ✅     | Supported |
-| `$dateTrunc`              | ✅     | Supported |
+| `$dateTrunc`              | ✅     | Accepts dates, timestamps and ObjectIds. Bins start at local midnight on January 1, 2000. Weekly bins use the first requested weekday on or after that date (Sunday by default). Sub-day bins measure elapsed time, so repeated hours remain distinct. Calendar bins follow local dates. `binSize` accepts positive whole numbers, including integral Decimal128 values. |
 | `$dayOfMonth`             | ✅     | Supported |
 | `$dayOfWeek`              | ✅     | Supported |
 | `$dayOfYear`              | ✅     | Supported |
