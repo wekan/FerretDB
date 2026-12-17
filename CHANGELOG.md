@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Match MongoDB 8.0 validation order for `$map` and `$filter`. After
+  checking required options, validate input syntax before aliases and
+  the body. Check the filter condition before the limit, even when
+  no documents reach the stage.
+
 - Validate `$reduce` operand syntax in BSON field order before reporting
   missing options. Preserve input, initial value and body order for
   constant evaluation in `$project` and `$set`.

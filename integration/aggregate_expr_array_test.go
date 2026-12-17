@@ -601,8 +601,8 @@ func TestAggregateArrayIterationIndexes(t *testing.T) {
 		{name: "MapMissingInputBeforeAlias", expression: bson.M{"$map": bson.M{"as": 1, "in": 1}}, code: 16880},
 		{name: "FilterMissingInputBeforeAlias", expression: bson.M{"$filter": bson.M{"as": 1, "cond": true}}, code: 28648},
 		{name: "ReduceMissingInputBeforeAlias", expression: bson.M{"$reduce": bson.M{"initialValue": 0, "as": 1, "in": 1}}, code: 40077},
-		{name: "MapInvalidAliasBeforeInput", expression: bson.M{"$map": bson.M{"input": bson.M{"$bad": 1}, "as": "Bad", "in": 1}}, code: 9},
-		{name: "FilterInvalidAliasBeforeInput", expression: bson.M{"$filter": bson.M{"input": bson.M{"$bad": 1}, "as": "Bad", "cond": true}}, code: 9},
+		{name: "MapInvalidInputBeforeAlias", expression: bson.M{"$map": bson.M{"input": bson.M{"$bad": 1}, "as": "Bad", "in": 1}}, code: 168},
+		{name: "FilterInvalidInputBeforeAlias", expression: bson.M{"$filter": bson.M{"input": bson.M{"$bad": 1}, "as": "Bad", "cond": true}}, code: 168},
 		{name: "ReduceInvalidAliasBeforeInput", expression: bson.M{"$reduce": bson.M{"input": bson.M{"$bad": 1}, "as": "Bad", "initialValue": 0, "in": 1}}, code: 9},
 		{name: "NestedInvalidAlias", expression: bson.M{"$map": bson.M{"input": bson.A{}, "in": bson.M{"$filter": bson.M{"input": "$$this", "as": false, "cond": true}}}}, code: 9},
 		{name: "MapMissingBodyBeforeAlias", expression: bson.M{"$map": bson.M{"input": "$values", "as": 1}}, code: 16882},
@@ -1318,6 +1318,44 @@ func TestAggregateExprReduceValidation(t *testing.T) {
 		} {
 			t.Run(stage+"/"+tc.name, func(t *testing.T) {
 				cursor, err := c.Aggregate(ctx, bson.A{bson.D{{"$match", bson.D{{"_id", "absent"}}}}, bson.D{{stage, bson.D{{"v", bson.D{{"$reduce", tc.spec}}}}}}})
+				if err == nil {
+					var rows []bson.D
+					err = cursor.All(ctx, &rows)
+				}
+				var commandErr mongo.CommandError
+				require.ErrorAs(t, err, &commandErr)
+				require.Equal(t, tc.code, commandErr.Code)
+			})
+		}
+	}
+}
+
+// TestAggregateExprIterationValidation checks syntax errors before any rows reach the projection.
+func TestAggregateExprIterationValidation(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertOne(ctx, bson.D{{"_id", "present"}})
+	require.NoError(t, err)
+	invalid := bson.D{{"$divide", bson.A{1}}}
+	unknown := bson.D{{"$bad", 1}}
+	for _, stage := range []string{"$project", "$set"} {
+		for _, tc := range []struct {
+			name, op string
+			spec     bson.D
+			code     int32
+		}{
+			{"MapInputBeforeBody", "$map", bson.D{{"in", invalid}, {"input", unknown}}, 168},
+			{"MapInputBeforeAlias", "$map", bson.D{{"as", "Bad"}, {"input", invalid}, {"in", 1}}, 16020},
+			{"MapAliasBeforeBody", "$map", bson.D{{"as", "Bad"}, {"input", bson.A{}}, {"in", invalid}}, 9},
+			{"MapMissingBody", "$map", bson.D{{"input", invalid}}, 16882},
+			{"FilterInputBeforeCondition", "$filter", bson.D{{"cond", invalid}, {"input", unknown}}, 168},
+			{"FilterInputBeforeAlias", "$filter", bson.D{{"as", "Bad"}, {"input", invalid}, {"cond", true}}, 16020},
+			{"FilterAliasBeforeCondition", "$filter", bson.D{{"as", "Bad"}, {"input", bson.A{}}, {"cond", invalid}}, 9},
+			{"FilterConditionBeforeLimit", "$filter", bson.D{{"limit", unknown}, {"cond", invalid}, {"input", bson.A{}}}, 16020},
+			{"FilterUnknownBeforeInput", "$filter", bson.D{{"input", invalid}, {"other", 1}}, 28647},
+		} {
+			t.Run(stage+"/"+tc.name, func(t *testing.T) {
+				cursor, err := c.Aggregate(ctx, bson.A{bson.D{{"$match", bson.D{{"_id", "absent"}}}}, bson.D{{stage, bson.D{{"v", bson.D{{tc.op, tc.spec}}}}}}})
 				if err == nil {
 					var rows []bson.D
 					err = cursor.All(ctx, &rows)

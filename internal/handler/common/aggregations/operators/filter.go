@@ -52,7 +52,11 @@ func newFilter(args ...any) (Operator, error) {
 		)
 	}
 
-	spec, ok := args[0].(*types.Document)
+	return parseFilter(args[0], nil)
+}
+
+func parseFilter(expr any, validate func(any) error) (Operator, error) {
+	spec, ok := expr.(*types.Document)
 	if !ok {
 		return nil, handlererrors.NewCommandErrorMsg(28646, "$filter only supports an object as its argument")
 	}
@@ -71,15 +75,30 @@ func newFilter(args ...any) (Operator, error) {
 		return nil, handlererrors.NewCommandErrorMsg(28650, "Missing 'cond' parameter to $filter")
 	}
 
+	if validate != nil {
+		if err := validate(input); err != nil {
+			return nil, err
+		}
+	}
 	bindings, err := parseArrayBindings("$filter", spec)
 	if err != nil {
 		return nil, err
 	}
 
+	if validate != nil {
+		if err := validate(cond); err != nil {
+			return nil, err
+		}
+	}
 	f := &filter{input: input, cond: cond, bindings: bindings}
 
 	if spec.Has("limit") {
 		limitValue, _ := spec.Get("limit")
+		if validate != nil {
+			if err := validate(limitValue); err != nil {
+				return nil, err
+			}
+		}
 		f.limit = limitValue
 	}
 

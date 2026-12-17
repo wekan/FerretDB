@@ -51,7 +51,11 @@ func newMap(args ...any) (Operator, error) {
 		)
 	}
 
-	spec, ok := args[0].(*types.Document)
+	return parseMap(args[0], nil)
+}
+
+func parseMap(expr any, validate func(any) error) (Operator, error) {
+	spec, ok := expr.(*types.Document)
 	if !ok {
 		return nil, handlererrors.NewCommandErrorMsg(16878, "$map only supports an object as its argument")
 	}
@@ -70,11 +74,21 @@ func newMap(args ...any) (Operator, error) {
 		return nil, handlererrors.NewCommandErrorMsg(16882, "Missing 'in' parameter to $map")
 	}
 
+	if validate != nil {
+		if err := validate(input); err != nil {
+			return nil, err
+		}
+	}
 	bindings, err := parseArrayBindings("$map", spec)
 	if err != nil {
 		return nil, err
 	}
 
+	if validate != nil {
+		if err := validate(in); err != nil {
+			return nil, err
+		}
+	}
 	return &mapOp{input: input, in: in, bindings: bindings}, nil
 }
 
