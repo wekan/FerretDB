@@ -540,6 +540,7 @@ act_test_proxy() {
 
 act_test() {
   act_test_proxy || return 1
+  go test -count=1 -run '^TestPreparedAggregationLookup' ./internal/types || return 1
   (cd "$ROOT/integration" && go test -count=1 -timeout=90s -target-tls -target-backend=ferretdb-sqlite \
     -sqlite-url="file:../tmp/?mode=memory" -run '^TestAggregateDeploymentChangeStream$' .) || return 1
   go test -count=1 -run '^Test(ChangeJournal|DatabaseChangeJournal|TransactionCollectionMutations)' ./internal/backends/sqlite ./internal/backends/sqlite/metadata || return 1

@@ -281,8 +281,8 @@ newest push, and the platforms each test image publishes from its registry.
   `$match` pass cancellation through `$expr`, including query logical
   clauses and common expression comparisons. Extend cancellation
   to standalone constant folding in bucket and JavaScript accumulator
-  parsing, explain report generation, system role substitution, constant
-  array lookup index construction and long-running string and regex calls.
+  parsing, explain report generation, system role substitution and
+  long-running regex engine calls.
 - **Session listing parity:** authorize cross-user `$listLocalSessions`
   through role-based privileges. SQLite, native PostgreSQL, MySQL, HANA DocStore,
   and the shared SQL backend implement persistent `$listSessions` for the

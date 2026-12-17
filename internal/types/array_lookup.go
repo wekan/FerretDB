@@ -16,26 +16,37 @@ package types
 
 import (
 	"context"
-	"slices"
 	"sort"
+
+	"github.com/FerretDB/FerretDB/internal/util/sortutil"
 )
 
 // PrepareAggregationLookup returns a frozen copy of a constant expression array
 // with its original positions indexed by BSON comparison order. The copy is
 // private to the expression and must only be read during evaluation.
-func (a *Array) PrepareAggregationLookup() *Array {
-	result := a.DeepCopy()
-	order := make([]int, len(result.s))
-	for i := range order {
+func (a *Array) PrepareAggregationLookup(ctx context.Context) (*Array, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	result := MakeArray(a.Len())
+	order := make([]int, a.Len())
+	for i, v := range a.s {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		result.Append(deepCopy(v))
 		order[i] = i
 	}
 	// Stability keeps positions ascending within each group of equal values.
-	slices.SortStableFunc(order, func(i, j int) int {
+	ordered, err := sortutil.StableSortContext(ctx, order, func(i, j int) int {
 		return int(CompareForAggregation(result.s[i], result.s[j]))
 	})
-	result.aggregationOrder = order
+	if err != nil {
+		return nil, err
+	}
+	result.aggregationOrder = ordered
 	result.Freeze()
-	return result
+	return result, nil
 }
 
 // FindEqualForAggregation finds the first matching position in [start, end).

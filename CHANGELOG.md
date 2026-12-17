@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Interrupt copying and stable sorting when preparing a constant
+  `$indexOfArray` lookup. Check cancellation during string case conversion,
+  comparison, code point scans, trimming, byte searches, splitting and
+  replacement. Preserve matches that span search block boundaries.
+
 - Interrupt aggregate pipeline and find projection preparation while
   substituting command variables, folding deterministic expressions,
   preparing percentile arguments and sorting cached set operands.

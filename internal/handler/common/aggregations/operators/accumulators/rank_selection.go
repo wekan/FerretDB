@@ -25,6 +25,7 @@ import (
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
+	"github.com/FerretDB/FerretDB/internal/util/sortutil"
 )
 
 type rankSelection struct {
@@ -145,7 +146,7 @@ func (r *rankSelection) accumulateContext(ctx context.Context, iter types.Docume
 			heap.Fix(&h, 0)
 		}
 	}
-	ordered, err := operators.StableSortContext(ctx, h.values, h.compareValues)
+	ordered, err := sortutil.StableSortContext(ctx, h.values, h.compareValues)
 	if err != nil {
 		return nil, err
 	}

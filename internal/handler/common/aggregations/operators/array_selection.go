@@ -23,6 +23,7 @@ import (
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/must"
+	"github.com/FerretDB/FerretDB/internal/util/sortutil"
 )
 
 // arraySelection implements the expression forms of $firstN, $lastN, $minN and $maxN.
@@ -210,7 +211,7 @@ func RankArrayValuesContext(ctx context.Context, values []any, n int64, largest 
 			}
 		}
 	}
-	ordered, err := StableSortContext(ctx, ranked, func(a, b rankedArrayValue) int { return b.compare(a) })
+	ordered, err := sortutil.StableSortContext(ctx, ranked, func(a, b rankedArrayValue) int { return b.compare(a) })
 	if err != nil {
 		return nil, err
 	}

@@ -27,6 +27,7 @@ import (
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
 	"github.com/FerretDB/FerretDB/internal/util/lazyerrors"
 	"github.com/FerretDB/FerretDB/internal/util/must"
+	"github.com/FerretDB/FerretDB/internal/util/sortutil"
 )
 
 // sortArray represents `$sortArray` operator.
@@ -312,37 +313,5 @@ func sortedValues(ctx context.Context, arr *types.Array, compare func(any, any) 
 		}
 		values[i] = v
 	}
-	return StableSortContext(ctx, values, func(a, b any) int { return int(compare(a, b)) })
-}
-
-// StableSortContext sorts a private working slice, checking cancellation
-// throughout each merge. The returned slice may use a different backing array.
-func StableSortContext[T any](ctx context.Context, values []T, compare func(T, T) int) ([]T, error) {
-	if len(values) < 2 {
-		return values, ctx.Err()
-	}
-	scratch := make([]T, len(values))
-	for width := 1; width < len(values); width *= 2 {
-		for start := 0; start < len(values); start += 2 * width {
-			mid := min(start+width, len(values))
-			end := min(mid+width, len(values))
-			i, j := start, mid
-			for k := start; k < end; k++ {
-				if k%256 == 0 {
-					if err := ctx.Err(); err != nil {
-						return nil, err
-					}
-				}
-				if i < mid && (j == end || compare(values[i], values[j]) <= 0) {
-					scratch[k] = values[i]
-					i++
-				} else {
-					scratch[k] = values[j]
-					j++
-				}
-			}
-		}
-		values, scratch = scratch, values
-	}
-	return values, ctx.Err()
+	return sortutil.StableSortContext(ctx, values, func(a, b any) int { return int(compare(a, b)) })
 }

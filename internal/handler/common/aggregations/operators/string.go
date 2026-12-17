@@ -150,6 +150,11 @@ func (o *caseConv) processWithContext(ctx context.Context, doc *types.Document) 
 	var result strings.Builder
 	result.Grow(len(s))
 	for i := 0; i < len(s); i++ {
+		if i%1024 == 0 {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+		}
 		b := s[i]
 		if o.upper {
 			b = asciiUpperByte(b)
@@ -268,6 +273,11 @@ func (o *strLen) processWithContext(ctx context.Context, doc *types.Document) (a
 
 	count := 0
 	for i := 0; i < len(s); i++ {
+		if i%1024 == 0 {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+		}
 		if !isUTF8Continuation(s[i]) {
 			count++
 		}
@@ -320,6 +330,11 @@ func (o *strcasecmp) processWithContext(ctx context.Context, doc *types.Document
 	}
 
 	for i := 0; i < min(len(a), len(b)); i++ {
+		if i%1024 == 0 {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+		}
 		switch left, right := asciiUpperByte(a[i]), asciiUpperByte(b[i]); {
 		case left < right:
 			return int32(-1), nil
@@ -423,7 +438,7 @@ func (o *substr) processWithContext(ctx context.Context, doc *types.Document) (a
 		if start < 0 {
 			return nil, handlererrors.NewCommandErrorMsg(34455, "$substrCP: the starting index must be nonnegative integer.")
 		}
-		return substrCodePoints(s, start, length)
+		return substrCodePoints(ctx, s, start, length)
 	}
 
 	for i, field := range []struct {
@@ -498,9 +513,14 @@ func utf8ByteWidth(b byte) int {
 	return max(1, bits.LeadingZeros8(^b))
 }
 
-func substrCodePoints(s string, start, length int64) (string, error) {
+func substrCodePoints(ctx context.Context, s string, start, length int64) (string, error) {
 	offset := 0
 	for i := int64(0); i < start; i++ {
+		if i%1024 == 0 {
+			if err := ctx.Err(); err != nil {
+				return "", err
+			}
+		}
 		if offset >= len(s) {
 			return "", nil
 		}
@@ -516,6 +536,11 @@ func substrCodePoints(s string, start, length int64) (string, error) {
 
 	end := offset
 	for i := int64(0); i < length && end < len(s); i++ {
+		if i%1024 == 0 {
+			if err := ctx.Err(); err != nil {
+				return "", err
+			}
+		}
 		width, err := substrCodePointWidth(s[end], 34458, 34459)
 		if err != nil {
 			return "", err
@@ -602,17 +627,38 @@ func (o *split) processWithContext(ctx context.Context, doc *types.Document) (an
 		)
 	}
 
-	parts := strings.Split(s, delim)
-
-	res := types.MakeArray(len(parts))
-	for _, p := range parts {
-		if err := ctx.Err(); err != nil {
+	res := types.MakeArray(0)
+	for {
+		at, err := stringIndex(ctx, s, delim)
+		if err != nil {
 			return nil, err
 		}
-		res.Append(p)
+		if at < 0 {
+			res.Append(s)
+			return res, nil
+		}
+		res.Append(s[:at])
+		s = s[at+len(delim):]
 	}
+}
 
-	return res, nil
+// stringIndex searches blocks of candidate starting offsets. Overlap the
+// input by len(token)-1 bytes so matches across a boundary are included.
+func stringIndex(ctx context.Context, input, token string) (int, error) {
+	if token == "" {
+		return 0, ctx.Err()
+	}
+	block := max(32*1024, len(token))
+	for start := 0; start <= len(input)-len(token); start += block {
+		if err := ctx.Err(); err != nil {
+			return -1, err
+		}
+		end := min(len(input), start+block+len(token)-1)
+		if pos := strings.Index(input[start:end], token); pos >= 0 {
+			return start + pos, nil
+		}
+	}
+	return -1, ctx.Err()
 }
 
 // trim represents the `$trim`, `$ltrim` and `$rtrim` operators.
@@ -707,30 +753,23 @@ func (o *trim) processWithContext(ctx context.Context, doc *types.Document) (any
 				o.name, types.FormatAnyValue(input), handlerparams.AliasFromType(input)))
 	}
 
-	if o.chars == nil {
-		if o.left {
-			s = strings.TrimLeft(s, defaultTrimChars)
+	cutset := defaultTrimChars
+	if o.chars != nil {
+		chars, err := EvaluateExpressionContext(ctx, o.chars, doc)
+		if err != nil {
+			return nil, err
 		}
-		if o.right {
-			s = strings.TrimRight(s, defaultTrimChars)
+		cutset, isNull, isString = stringValue(chars)
+		if isNull {
+			return types.Null, nil
 		}
-		return s, nil
-	}
+		if !isString {
+			return nil, handlererrors.NewCommandErrorMsg(50700,
+				fmt.Sprintf("%s requires 'chars' to be a string, got %s (of type %s) instead.",
+					o.name, types.FormatAnyValue(chars), handlerparams.AliasFromType(chars)))
+		}
 
-	chars, err := EvaluateExpressionContext(ctx, o.chars, doc)
-	if err != nil {
-		return nil, err
 	}
-	cutset, isNull, isString := stringValue(chars)
-	if isNull {
-		return types.Null, nil
-	}
-	if !isString {
-		return nil, handlererrors.NewCommandErrorMsg(50700,
-			fmt.Sprintf("%s requires 'chars' to be a string, got %s (of type %s) instead.",
-				o.name, types.FormatAnyValue(chars), handlerparams.AliasFromType(chars)))
-	}
-
 	const maxTrimCharsBytes = 4096
 	if len(cutset) > maxTrimCharsBytes {
 		return nil, handlererrors.NewCommandErrorMsg(12066800,
@@ -754,17 +793,23 @@ func (o *trim) processWithContext(ctx context.Context, doc *types.Document) (any
 		cutset = cutset[width:]
 	}
 	if o.left {
-		s = trimCodePoints(s, points, strings.CutPrefix)
+		s, err = trimCodePoints(ctx, s, points, strings.CutPrefix)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if o.right {
-		s = trimCodePoints(s, points, strings.CutSuffix)
+		return trimCodePoints(ctx, s, points, strings.CutSuffix)
 	}
 	return s, nil
 }
 
 // trimCodePoints removes matching byte sequences without decoding the input.
-func trimCodePoints(s string, points []string, cut func(string, string) (string, bool)) string {
+func trimCodePoints(ctx context.Context, s string, points []string, cut func(string, string) (string, bool)) (string, error) {
 	for s != "" {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
 		before := s
 		for _, point := range points {
 			if rest, ok := cut(s, point); ok {
@@ -776,7 +821,7 @@ func trimCodePoints(s string, points []string, cut func(string, string) (string,
 			break
 		}
 	}
-	return s
+	return s, nil
 }
 
 // indexOf represents the `$indexOfCP` and `$indexOfBytes` operators.
@@ -856,7 +901,11 @@ func (o *indexOf) processWithContext(ctx context.Context, doc *types.Document) (
 		return nil, err
 	}
 	if start <= end {
-		if index := strings.Index(input[start:end], token); index >= 0 {
+		index, err := stringIndex(ctx, input[start:end], token)
+		if err != nil {
+			return nil, err
+		}
+		if index >= 0 {
 			return aggregationIndex(start + index), nil
 		}
 	}
@@ -1043,16 +1092,41 @@ func (o *replace) processWithContext(ctx context.Context, doc *types.Document) (
 	}
 
 	input, find, replacement := texts[0], texts[1], texts[2]
-	if !o.all {
-		return strings.Replace(input, find, replacement, 1), nil
+	if find != "" {
+		var result strings.Builder
+		for {
+			at, err := stringIndex(ctx, input, find)
+			if err != nil {
+				return nil, err
+			}
+			if at < 0 {
+				break
+			}
+			result.WriteString(input[:at])
+			result.WriteString(replacement)
+			input = input[at+len(find):]
+			if !o.all {
+				break
+			}
+		}
+		result.WriteString(input)
+		return result.String(), nil
 	}
-	if find != "" || replacement == "" {
-		return strings.ReplaceAll(input, find, replacement), nil
+	if !o.all {
+		return replacement + input, nil
+	}
+	if replacement == "" {
+		return input, nil
 	}
 
 	// MongoDB 8.0 inserts around individual bytes when the search is empty.
 	var result strings.Builder
 	for i := 0; i < len(input); i++ {
+		if i%1024 == 0 {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+		}
 		result.WriteString(replacement)
 		result.WriteByte(input[i])
 	}

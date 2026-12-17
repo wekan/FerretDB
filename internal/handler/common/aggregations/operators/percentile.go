@@ -23,6 +23,7 @@ import (
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/must"
+	"github.com/FerretDB/FerretDB/internal/util/sortutil"
 )
 
 // PercentileSpec holds the validated operands used by expressions and accumulators.
@@ -272,7 +273,7 @@ func (s PercentileSpec) processWithContext(ctx context.Context, doc *types.Docum
 	} else if n, ok := PercentileNumericValue(value); ok {
 		return s.results(ctx, 1, func(int64) float64 { return n })
 	}
-	ordered, err := StableSortContext(ctx, sample, stdcmp.Compare[float64])
+	ordered, err := sortutil.StableSortContext(ctx, sample, stdcmp.Compare[float64])
 	if err != nil {
 		return nil, err
 	}

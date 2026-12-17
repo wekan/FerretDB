@@ -401,7 +401,11 @@ func foldConstantOperator(ctx context.Context, value *types.Document) (any, bool
 			}
 			// Cache the evaluated array in the expression while keeping the
 			// search value and bounds dependent on the input document.
-			must.NoError(operand.(*types.Array).Set(0, constantReference(array.PrepareAggregationLookup())))
+			indexed, err := array.PrepareAggregationLookup(ctx)
+			if err != nil {
+				return nil, false, err
+			}
+			must.NoError(operand.(*types.Array).Set(0, constantReference(indexed)))
 		}
 		return folded, false, nil
 	}
