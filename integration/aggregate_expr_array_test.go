@@ -1367,3 +1367,41 @@ func TestAggregateExprIterationValidation(t *testing.T) {
 		}
 	}
 }
+
+// TestAggregateExprLetValidation checks initializer syntax before variable
+// declarations and body syntax, independently of BSON option order.
+func TestAggregateExprLetValidation(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertOne(ctx, bson.D{{"_id", "present"}})
+	require.NoError(t, err)
+	invalid := bson.D{{"$divide", bson.A{1}}}
+	unknown := bson.D{{"$bad", 1}}
+	for _, stage := range []string{"$project", "$set"} {
+		for _, tc := range []struct {
+			name string
+			spec bson.D
+			code int32
+		}{
+			{"InitializerBeforeBody", bson.D{{"in", unknown}, {"vars", bson.D{{"x", invalid}}}}, 16020},
+			{"InitializerBeforeName", bson.D{{"vars", bson.D{{"Bad", invalid}}}, {"in", 1}}, 16020},
+			{"AllInitializersBeforeNames", bson.D{{"vars", bson.D{{"Bad", 1}, {"x", invalid}}}, {"in", 1}}, 16020},
+			{"NameBeforeBody", bson.D{{"in", unknown}, {"vars", bson.D{{"Bad", 1}}}}, 9},
+			{"ArrayInitializerBeforeName", bson.D{{"vars", bson.A{invalid}}, {"in", 1}}, 16020},
+			{"MissingBodyFirst", bson.D{{"vars", bson.D{{"x", invalid}}}}, 16877},
+			{"UnknownOptionFirst", bson.D{{"vars", bson.D{{"x", invalid}}}, {"other", true}}, 16875},
+			{"BodyBeforeFolding", bson.D{{"vars", bson.D{{"x", bson.D{{"$divide", bson.A{1, 0}}}}}}, {"in", unknown}}, 168},
+		} {
+			t.Run(stage+"/"+tc.name, func(t *testing.T) {
+				cursor, err := c.Aggregate(ctx, bson.A{bson.D{{"$match", bson.D{{"_id", "absent"}}}}, bson.D{{stage, bson.D{{"v", bson.D{{"$let", tc.spec}}}}}}})
+				if err == nil {
+					var rows []bson.D
+					err = cursor.All(ctx, &rows)
+				}
+				var commandErr mongo.CommandError
+				require.ErrorAs(t, err, &commandErr)
+				require.Equal(t, tc.code, commandErr.Code)
+			})
+		}
+	}
+}

@@ -142,9 +142,6 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 			return nil, false, err
 		}
 		binding := op.(*letOp)
-		if err := validateUnfoldedExpression(value); err != nil {
-			return nil, false, err
-		}
 		if binding.vars.Len() == 0 {
 			return foldConstantValue(binding.in)
 		}
@@ -494,7 +491,7 @@ func validateUnfoldedExpression(expr any) error {
 			}
 			// These operators validate their operands during construction.
 			switch value.Command() {
-			case "$getField", "$setField", "$unsetField", "$convert", "$cond", "$switch", "$literal", "$const", "$sortArray", "$map", "$filter", "$reduce", "$zip", "$replaceOne", "$replaceAll":
+			case "$getField", "$setField", "$unsetField", "$convert", "$cond", "$switch", "$literal", "$const", "$sortArray", "$let", "$map", "$filter", "$reduce", "$zip", "$replaceOne", "$replaceAll":
 				return nil
 			}
 		}

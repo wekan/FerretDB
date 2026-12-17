@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Match MongoDB 8.0 error order for `$let` in `$project` and `$set`.
+  Check initializer syntax before variable names and body syntax,
+  regardless of the order of `vars` and `in`.
+
 - Match MongoDB 8.0 validation order for `$map` and `$filter`. After
   checking required options, validate input syntax before aliases and
   the body. Check the filter condition before the limit, even when

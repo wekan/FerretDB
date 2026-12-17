@@ -554,6 +554,9 @@ pipeline expression slots. A constant evaluation error in a find projection can 
 before any document matches. `$replaceOne` and `$replaceAll` validate their
 options before folding `input`, `find`, and `replacement` in that order. They
 check the resulting operand types when a document reaches the expression.
+After checking required options, `$let` parses all initializer expressions
+before validating variable names and then parsing the body. This order
+also applies when `in` appears before `vars` and no documents match.
 An empty `$let.vars` allows its body to fold into the surrounding expression.
 Nonempty `$let` expressions optimize binding initializers before the body, and
 initializers read the enclosing variable scope. In projections, `$percentile.p`

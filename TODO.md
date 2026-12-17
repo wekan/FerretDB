@@ -29,7 +29,8 @@ newest push, and the platforms each test image publishes from its registry.
   documents. Hashed index key expressions defer operand evaluation. Verify
   folding and error timing for remaining operators beyond the covered
   multi-input `$ifNull`, both forms of `$cond`, `$switch` branch validation and
-  no-match errors, `$getField`, `$setField` and `$unsetField` option order
+  no-match errors, `$let` initializer and declaration validation,
+  `$getField`, `$setField` and `$unsetField` option order
   and NUL handling, timestamp and numeric conversions to dates,
   MongoDB 8.0 string conversions to double, and
   `$convert` fallback results and operand ordering.

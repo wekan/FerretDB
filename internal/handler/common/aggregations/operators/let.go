@@ -45,7 +45,11 @@ func newLet(args ...any) (Operator, error) {
 		)
 	}
 
-	spec, ok := args[0].(*types.Document)
+	return parseLet(args[0], nil)
+}
+
+func parseLet(expr any, validate func(any) error) (Operator, error) {
+	spec, ok := expr.(*types.Document)
 	if !ok {
 		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrorCode(16874), "$let only supports an object as its argument")
 	}
@@ -70,12 +74,35 @@ func newLet(args ...any) (Operator, error) {
 		if !isArray {
 			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrorCode(10065), "invalid parameter: expected an object (vars)")
 		}
+		if validate != nil {
+			if err := validate(array); err != nil {
+				return nil, err
+			}
+		}
 		if array.Len() != 0 {
 			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrFailedToParse, VariableNameErrorMessage("0", true))
 		}
 		vars = types.MakeDocument(0)
 	}
 
+	// MongoDB parses every initializer in the enclosing scope before
+	// declaring local names and parsing the body, even when "in" comes first.
+	if validate != nil {
+		for _, name := range vars.Keys() {
+			initializer, _ := vars.Get(name)
+			if err := validate(initializer); err != nil {
+				return nil, err
+			}
+		}
+		for _, name := range vars.Keys() {
+			if msg := VariableNameErrorMessage(name, true); msg != "" {
+				return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrFailedToParse, msg)
+			}
+		}
+		if err := validate(in); err != nil {
+			return nil, err
+		}
+	}
 	return &letOp{vars: vars, in: in}, nil
 }
 
