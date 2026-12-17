@@ -26,6 +26,30 @@ import (
 	"github.com/FerretDB/FerretDB/internal/util/must"
 )
 
+// rankedOutput streams documents in descending score order. The caller
+// registers the buffers with the pipeline closer before collecting hits.
+func rankedOutput(ctx context.Context, closer *iterator.MultiCloser, order *fusionSorter, payloads *fusionPayloads, decorate func(*types.Document, float64) *types.Document) (types.DocumentsIterator, error) {
+	if err := order.finish(ctx); err != nil {
+		return nil, err
+	}
+	result := iterator.ForFunc(func() (struct{}, *types.Document, error) {
+		hit, err := order.next(ctx)
+		if err != nil {
+			return struct{}{}, nil, err
+		}
+		doc, err := payloads.read(ctx, hit.payload)
+		if err != nil {
+			return struct{}{}, nil, err
+		}
+		if decorate != nil {
+			doc = decorate(doc, hit.score)
+		}
+		return struct{}{}, doc, nil
+	})
+	closer.Add(result)
+	return result, nil
+}
+
 // fusionSorter uses stable runs for both the branch join and the final
 // descending score order. In each pass the earlier input wins ties.
 type fusionSorter struct {

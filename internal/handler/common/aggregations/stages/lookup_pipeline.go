@@ -534,6 +534,7 @@ func (p *foreignPipeline) process(ctx context.Context, iter types.DocumentsItera
 				}
 			}
 		case *geoNear:
+			s.disk.allowDiskUse = p.allowDiskUse
 			var indexes []backends.IndexInfo
 			if p.listIndexes != nil {
 				result, err := p.listIndexes(ctx, p.from)

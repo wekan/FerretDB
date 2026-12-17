@@ -37,6 +37,7 @@ import (
 const geoEarthRadiusMeters = 6_378_100
 
 type geoNear struct {
+	disk                            fusionDiskPolicy
 	expressionIndexes               []common.GeoExpressionIndex
 	hint                            any
 	hintedScanKeys                  []types.Path
@@ -90,7 +91,7 @@ func newGeoNear(stage *types.Document) (aggregations.Stage, error) {
 			return nil, geoNearError(fmt.Sprintf("Unknown $geoNear option %q", name))
 		}
 	}
-	g := &geoNear{maximum: math.Inf(1), multiplier: 1}
+	g := &geoNear{disk: defaultFusionDiskPolicy(), maximum: math.Inf(1), multiplier: 1}
 	for _, field := range []struct {
 		name string
 		path *types.Path
@@ -538,7 +539,6 @@ func (g *geoNear) validateGeoIndex() error {
 }
 
 type geoNearResult struct {
-	doc                *types.Document
 	location           any
 	distance           float64
 	withinPlanarBounds bool
@@ -594,6 +594,10 @@ func checkGeoExpressionIndexes(candidates []common.GeoExpressionIndex, doc *type
 }
 
 func (g *geoNear) Process(ctx context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser) (types.DocumentsIterator, error) {
+	return g.ProcessWithStats(ctx, iter, closer, nil)
+}
+
+func (g *geoNear) ProcessWithStats(ctx context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser, stats *aggregations.StageExecutionStats) (types.DocumentsIterator, error) {
 	if g.location.Len() == 0 {
 		return nil, geoNearError("$geoNear index metadata is unavailable")
 	}
@@ -606,7 +610,9 @@ func (g *geoNear) Process(ctx context.Context, iter types.DocumentsIterator, clo
 	// A matching member may precede the row that makes the prefix multikey.
 	hintedExpression := !g.planar && g.hint != nil && len(candidates) != 0
 	var matchedMember bool
-	var results []geoNearResult
+	payloads := &fusionPayloads{policy: g.disk, stats: stats}
+	order := &fusionSorter{policy: g.disk, stats: stats, byScore: true}
+	closer.Add(payloads, order)
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -659,7 +665,7 @@ func (g *geoNear) Process(ctx context.Context, iter types.DocumentsIterator, clo
 		if err != nil {
 			return nil, err
 		}
-		best := geoNearResult{doc: doc, distance: math.Inf(1)}
+		best := geoNearResult{distance: math.Inf(1)}
 		for _, value := range values {
 			if err := g.nearest(value, &best); err != nil {
 				return nil, err
@@ -670,38 +676,30 @@ func (g *geoNear) Process(ctx context.Context, iter types.DocumentsIterator, clo
 			withinBounds = best.withinPlanarBounds
 		}
 		if best.location != nil && withinBounds {
-			results = append(results, best)
+			out := doc.DeepCopy()
+			if g.fusionDistance {
+				out.SetScore(-best.distance, nil)
+			}
+			if g.distance.Len() != 0 {
+				setDocumentPathReplacingParents(out, g.distance, best.distance*g.multiplier)
+			}
+			if g.includeLocs.Len() != 0 {
+				setDocumentPathReplacingParents(out, g.includeLocs, best.location)
+			}
+			index, err := payloads.add(ctx, out)
+			if err != nil {
+				return nil, err
+			}
+			// Negate the unscaled distance for nearest-first stable ranking.
+			if err := order.add(ctx, fusionHit{payload: index, score: -best.distance}); err != nil {
+				return nil, err
+			}
 		}
 	}
 	if hintedExpression && len(candidates) == 0 && matchedMember {
 		return nil, geoNearMissingDistanceError()
 	}
-	slices.SortStableFunc(results, func(a, b geoNearResult) int {
-		if a.distance < b.distance {
-			return -1
-		}
-		if a.distance > b.distance {
-			return 1
-		}
-		return 0
-	})
-	out := make([]*types.Document, 0, len(results))
-	for _, result := range results {
-		doc := result.doc.DeepCopy()
-		if g.fusionDistance {
-			doc.SetScore(-result.distance, nil)
-		}
-		if g.distance.Len() != 0 {
-			setDocumentPathReplacingParents(doc, g.distance, result.distance*g.multiplier)
-		}
-		if g.includeLocs.Len() != 0 {
-			setDocumentPathReplacingParents(doc, g.includeLocs, result.location)
-		}
-		out = append(out, doc)
-	}
-	res := iterator.Values(iterator.ForSlice(out))
-	closer.Add(res)
-	return res, nil
+	return rankedOutput(ctx, closer, order, payloads, nil)
 }
 
 // checkHintedScanDocument checks whether a sparse compound 2dsphere index

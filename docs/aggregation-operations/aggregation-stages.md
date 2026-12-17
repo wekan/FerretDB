@@ -288,6 +288,12 @@ geospatial field is known. A valid `$text` predicate cannot be combined
 with `$geoNear`. An existing text index, including a hidden one, produces
 error 2. A missing text index produces error 27.
 
+With `allowDiskUse: true`, `$geoNear` spills matching documents and
+distance keys to temporary files when either buffer exceeds its own
+estimated 100 MiB limit. With `allowDiskUse: false`, exceeding a limit
+returns a memory-limit error. Results with equal distances retain input
+order. The distance multiplier affects the output field only.
+
 Use `$geoNear` as the first stage to find nearby points. Create a geospatial
 index on the location field:
 

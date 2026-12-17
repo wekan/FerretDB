@@ -165,7 +165,52 @@ func TestSearchSpill(t *testing.T) {
 	t.Setenv("TMP", temp)
 	ctx := context.Background()
 	doc := func(values ...any) *types.Document { return must.NotFail(types.NewDocument(values...)) }
-	source := doc("title", "apple")
+	source := doc("title", "apple", "_id", int32(2))
+	t.Run("GeoNear", func(t *testing.T) {
+		path := func(name string) types.Path { return must.NotFail(types.NewPathFromString(name)) }
+		point := func(id int32, x float64) *types.Document {
+			return doc("_id", id, "loc", must.NotFail(types.NewArray(x, 0.0)))
+		}
+		rows := []*types.Document{point(3, 10), point(2, 1), point(1, 1)}
+		run := func(limit int64, allow bool) ([]*types.Document, int64, error) {
+			g := &geoNear{disk: fusionDiskPolicy{memoryLimit: limit}, location: path("loc"), distance: path("dist"), includeLocs: path("nearest"), maximum: math.Inf(1), multiplier: 2, fusionDistance: true}
+			BindAggregationSources([]aggregations.Stage{g}, allow, nil)
+			input := iterator.Values(iterator.ForSlice(rows))
+			closer := iterator.NewMultiCloser(input)
+			defer closer.Close()
+			stats := new(aggregations.StageExecutionStats)
+			out, err := g.ProcessWithStats(ctx, input, closer, stats)
+			if err != nil {
+				return nil, stats.Spills, err
+			}
+			docs, err := iterator.ConsumeValues(out)
+			return docs, stats.Spills, err
+		}
+		want, spills, err := run(fusionPayloadLimit, false)
+		require.NoError(t, err)
+		require.Zero(t, spills)
+		require.Len(t, want, 3)
+		for i, id := range []int32{2, 1, 3} {
+			require.Equal(t, id, must.NotFail(want[i].Get("_id")))
+			require.Equal(t, must.NotFail(want[i].Get("loc")), must.NotFail(want[i].Get("nearest")))
+			score, ok := want[i].Score()
+			require.True(t, ok)
+			require.Equal(t, -2*score, must.NotFail(want[i].Get("dist")))
+			require.False(t, rows[i].Has("dist"))
+		}
+		got, spills, err := run(1, true)
+		require.NoError(t, err)
+		require.EqualValues(t, 4, spills)
+		require.Equal(t, want, got)
+		_, spills, err = run(1, false)
+		var commandError *handlererrors.CommandError
+		require.ErrorAs(t, err, &commandError)
+		require.Equal(t, handlererrors.ErrQueryExceededMemoryLimitNoDiskUseAllowed, commandError.Code())
+		require.Zero(t, spills)
+		files, err := os.ReadDir(temp)
+		require.NoError(t, err)
+		require.Empty(t, files)
+	})
 	t.Run("CountWithoutSpool", func(t *testing.T) {
 		stage, err := newSearch(doc("$searchMeta", doc("text", doc("path", "title", "query", "apple"))))
 		require.NoError(t, err)
@@ -190,15 +235,19 @@ func TestSearchSpill(t *testing.T) {
 			require.NoError(t, err)
 			search := stage.(*textSearch)
 			search.disk = fusionDiskPolicy{memoryLimit: 1, allowDiskUse: allow}
-			input := iterator.Values(iterator.ForSlice([]*types.Document{doc("title", "appl"), source, source}))
+			input := iterator.Values(iterator.ForSlice([]*types.Document{doc("title", "appl"), source, doc("title", "apple", "_id", int32(1))}))
 			closer := iterator.NewMultiCloser(input)
 			stats := new(aggregations.StageExecutionStats)
 			result, err := search.ProcessWithStats(ctx, input, closer, stats)
 			if allow {
 				require.NoError(t, err)
-				require.EqualValues(t, 1, stats.Spills)
+				require.EqualValues(t, 3, stats.Spills, "one document buffer and two score runs")
 				_, hit, err := result.Next()
 				require.NoError(t, err)
+				require.Equal(t, int32(2), must.NotFail(hit.Get("_id")))
+				_, second, err := result.Next()
+				require.NoError(t, err)
+				require.Equal(t, int32(1), must.NotFail(second.Get("_id")))
 				score, meta := hit.SearchMetadata()
 				require.InDelta(t, math.Log(4.0/2.5)/2.2, score, 1e-12)
 				require.Equal(t, doc("count", doc("lowerBound", int64(2))), meta)

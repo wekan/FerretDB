@@ -287,13 +287,7 @@ func (w *fusionWorkspace) merge(ctx context.Context, closer *iterator.MultiClose
 	}
 	out := &fusionPayloads{policy: w.source.policy, stats: w.source.stats}
 	order := &fusionSorter{policy: w.source.policy, stats: w.source.stats, byScore: true}
-	published := false
-	defer func() {
-		if !published {
-			order.Close()
-			out.Close()
-		}
-	}()
+	closer.Add(order, out)
 	var group []fusionHit
 	flush := func() error {
 		doc, err := combine(group)
@@ -333,18 +327,5 @@ func (w *fusionWorkspace) merge(ctx context.Context, closer *iterator.MultiClose
 		}
 		group = append(group, hit)
 	}
-	if err := order.finish(ctx); err != nil {
-		return nil, err
-	}
-	result := iterator.ForFunc(func() (struct{}, *types.Document, error) {
-		hit, err := order.next(ctx)
-		if err != nil {
-			return struct{}{}, nil, err
-		}
-		doc, err := out.read(ctx, hit.payload)
-		return struct{}{}, doc, err
-	})
-	closer.Add(result, order, out)
-	published = true
-	return result, nil
+	return rankedOutput(ctx, closer, order, out, nil)
 }

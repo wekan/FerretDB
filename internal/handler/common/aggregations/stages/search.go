@@ -430,12 +430,8 @@ func (s *textSearch) Process(ctx context.Context, input types.DocumentsIterator,
 
 func (s *textSearch) ProcessWithStats(ctx context.Context, input types.DocumentsIterator, closer *iterator.MultiCloser, stats *aggregations.StageExecutionStats) (types.DocumentsIterator, error) {
 	payloads := &fusionPayloads{policy: s.disk, stats: stats}
-	closer.Add(payloads)
-	type hit struct {
-		index int
-		score float64
-	}
-	var hits []hit
+	order := &fusionSorter{policy: s.disk, stats: stats, byScore: true}
+	closer.Add(payloads, order)
 	var matches int64
 	sourceIndex := -1
 	freq := &searchState{counts: map[string]float64{}, matched: map[string]bool{}}
@@ -484,7 +480,9 @@ func (s *textSearch) ProcessWithStats(ctx context.Context, input types.Documents
 				return nil, err
 			}
 		}
-		hits = append(hits, hit{index, score})
+		if err := order.add(ctx, fusionHit{payload: index, score: score}); err != nil {
+			return nil, err
+		}
 	}
 	meta := must.NotFail(types.NewDocument("count", must.NotFail(types.NewDocument(s.count, matches))))
 	if s.metaOnly {
@@ -492,31 +490,14 @@ func (s *textSearch) ProcessWithStats(ctx context.Context, input types.Documents
 		closer.Add(result)
 		return result, nil
 	}
-	slices.SortStableFunc(hits, func(a, b hit) int {
-		if a.score > b.score {
-			return -1
-		}
-		if a.score < b.score {
-			return 1
-		}
-		return 0
-	})
-	pos := 0
-	result := iterator.ForFunc(func() (struct{}, *types.Document, error) {
-		if pos == len(hits) {
-			return struct{}{}, nil, iterator.ErrIteratorDone
-		}
-		h := hits[pos]
-		pos++
-		doc, err := payloads.read(ctx, h.index)
-		if err != nil {
-			return struct{}{}, nil, err
-		}
+	result, err := rankedOutput(ctx, closer, order, payloads, func(doc *types.Document, score float64) *types.Document {
 		out := doc.DeepCopy()
-		out.SetSearchMetadata(h.score, meta)
-		return struct{}{}, out, nil
+		out.SetSearchMetadata(score, meta)
+		return out
 	})
-	closer.Add(result)
+	if err != nil {
+		return nil, err
+	}
 	return &aggregations.SearchOutput{DocumentsIterator: result, Metadata: meta}, nil
 }
 

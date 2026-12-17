@@ -178,7 +178,7 @@ func parseFindGeoNear(field, op string, spec *types.Document) (*geoNear, error) 
 			}
 		}
 	}
-	g := &geoNear{key: field, nearValue: origin, spherical: op == "$nearSphere", maximum: math.Inf(1), multiplier: 1}
+	g := &geoNear{disk: defaultFusionDiskPolicy(), key: field, nearValue: origin, spherical: op == "$nearSphere", maximum: math.Inf(1), multiplier: 1}
 	if point, ok := origin.(*types.Array); ok && point.Len() == 3 {
 		value, _ := point.Get(2)
 		maximum, ok := common.GeoNumber(value)

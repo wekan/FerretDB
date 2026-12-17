@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Spill `$search` score sorting and `$geoNear` results and distance sorting
+  to disk, including in fusion branches. Preserve input order for ties
+  and honor `allowDiskUse`.
+
 - Spill ranking keys and merge sorted batches for `$rankFusion` and
   `$scoreFusion`. Preserve score ties, branch order and min-max scaling.
   Store offsets on disk with spilled fusion and search documents.
