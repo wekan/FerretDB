@@ -206,26 +206,18 @@ func (c *collection) CreateIndexes(ctx context.Context, params *backends.CreateI
 			if err != nil {
 				return err
 			}
-			var field []byte
 			var indexes documentIndexes
 			if err := indexes.addGeoHistory(index); err != nil {
 				return err
 			}
-			if ordinarySparse(index) && !index.Hidden {
-				field = sparseMarker(index)
-			}
 			if ordinarySparse(index) {
 				indexes.sparse = []sparseIndex{makeSparseIndex(key[:], index)}
 			} else if hashed, ok := hashedEqualityIndex(key[:], index); ok {
-				if !index.Hidden {
-					field = []byte(hashedFieldMarker(hashed.field))
-				}
 				indexes.equality = []equalityIndex{hashed}
 			} else if leading := equalityField(index); leading != "" {
-				field = []byte(leading)
 				indexes.equality = []equalityIndex{{key: key[:], field: leading}}
 			}
-			if _, err := tx.ExecContext(ctx, query, id, key[:], field, c.dialect.binaryValue(raw)); err != nil {
+			if _, err := tx.ExecContext(ctx, query, id, key[:], plannerField(index), c.dialect.binaryValue(raw)); err != nil {
 				return err
 			}
 			if index.Unique && !ordinarySparse(index) {
@@ -331,4 +323,21 @@ func (c *collection) indexSizes(ctx context.Context, id, documents int64) ([]bac
 func estimatedIndexPages(bytes int64) int64 {
 	const page = 8 * 1024
 	return (bytes + page - 1) / page * page
+}
+
+// plannerField is used only for candidate selection. Hidden indexes still receive keys.
+func plannerField(index backends.IndexInfo) []byte {
+	if index.Hidden {
+		return nil
+	}
+	if ordinarySparse(index) {
+		return sparseMarker(index)
+	}
+	if hashed, ok := hashedEqualityIndex(nil, index); ok {
+		return []byte(hashedFieldMarker(hashed.field))
+	}
+	if field := equalityField(index); field != "" {
+		return []byte(field)
+	}
+	return nil
 }

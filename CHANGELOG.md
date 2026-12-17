@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Support `collMod` visibility changes on ordinary shared SQL collections.
+  Keep ordinary, sparse and hashed keys up to date while hidden and
+  repair older catalogs that exposed hidden indexes to the planner.
+  Verified on Turso and DuckDB.
+
 - Support `collMod` index visibility on ordinary SQLite collections by name or
   key pattern, including atomic TTL changes. Exclude hidden indexes from
   query plans and hints while keeping uniqueness checks active. Reset

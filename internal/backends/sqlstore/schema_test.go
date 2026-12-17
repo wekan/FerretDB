@@ -485,6 +485,9 @@ func testSchema(t *testing.T, dialect Dialect, environment string) {
 	t.Run("TTL", func(t *testing.T) {
 		testTTL(t, ctx, &collection{db: db, dialect: dialect, database: database, name: "ttl_documents"})
 	})
+	t.Run("IndexVisibility", func(t *testing.T) {
+		testIndexVisibility(t, ctx, &collection{db: db, dialect: dialect, database: database, name: "visibility"})
+	})
 	t.Run("SparsePlanning", func(t *testing.T) {
 		testSparsePlanning(t, ctx, &collection{db: db, dialect: dialect, database: database, name: "sparse_planning"})
 	})
@@ -1078,4 +1081,50 @@ func TestBSONRangeKeyOrder(t *testing.T) {
 	right := arr(int64(1<<53+1), false)
 	require.Equal(t, types.Less, types.CompareForAggregation(left, right))
 	require.Equal(t, bsonRangeKey(left, 0), bsonRangeKey(right, 0))
+}
+
+func testIndexVisibility(t *testing.T, ctx context.Context, c *collection) {
+	indexes := []backends.IndexInfo{
+		{Name: "ordinary", Key: []backends.IndexKeyPair{{Field: "value"}}, Hidden: true},
+		{Name: "sparse", Key: []backends.IndexKeyPair{{Field: "optional"}}, Sparse: true, Hidden: true},
+		{Name: "hash", Key: []backends.IndexKeyPair{{Field: "tenant", Hashed: true}}, Hidden: true},
+	}
+	_, err := c.CreateIndexes(ctx, &backends.CreateIndexesParams{Indexes: indexes})
+	require.NoError(t, err)
+	id := must.NotFail((catalog{db: c.db, dialect: c.dialect}).collectionID(ctx, c.database, c.name))
+	p := c.dialect.bind
+	where := " WHERE collection_id = " + p(1) + " AND index_key = " + p(2)
+	checkMarker := func(name string, visible bool) {
+		t.Helper()
+		key := sha256.Sum256([]byte(name))
+		var field []byte
+		require.NoError(t, c.db.QueryRowContext(ctx, "SELECT equality_field FROM ferret_indexes"+where, id, key[:]).Scan(&field))
+		require.Equal(t, visible, len(field) > 0, name)
+	}
+	for _, index := range indexes {
+		checkMarker(index.Name, false)
+	}
+	// Older catalogs exposed ordinary hidden indexes to the planner.
+	key := sha256.Sum256([]byte("ordinary"))
+	_, err = c.db.ExecContext(ctx, "UPDATE ferret_indexes SET equality_field = "+p(1)+" WHERE collection_id = "+p(2)+" AND index_key = "+p(3), []byte("value"), id, key[:])
+	require.NoError(t, err)
+	require.NoError(t, c.dialect.backfillIndexes(ctx, c.db))
+	checkMarker("ordinary", false)
+	doc := must.NotFail(types.NewDocument("_id", "during", "value", "data", "optional", "present", "tenant", "org"))
+	_, err = c.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{doc}})
+	require.NoError(t, err)
+	for _, index := range indexes {
+		key := sha256.Sum256([]byte(index.Name))
+		var count int64
+		require.NoError(t, c.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM ferret_equality_keys"+where, id, key[:]).Scan(&count))
+		require.Positive(t, count, index.Name)
+		for _, hidden := range []bool{false, true} {
+			change := backends.IndexModification{IndexExpiration: backends.IndexExpiration{Name: index.Name}, Hidden: &hidden}
+			old, err := c.ModifyIndex(ctx, change)
+			require.NoError(t, err)
+			require.NotNil(t, old.Hidden)
+			require.Equal(t, !hidden, *old.Hidden)
+			checkMarker(index.Name, !hidden)
+		}
+	}
 }

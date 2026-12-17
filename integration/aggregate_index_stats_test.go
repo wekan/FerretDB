@@ -270,7 +270,7 @@ func TestAggregateIndexStats(t *testing.T) {
 }
 
 func TestCollModIndexVisibility(t *testing.T) {
-	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) && !setup.IsSQLStore(t) {
 		t.Skip("requires index visibility edits")
 	}
 	ctx, c := setup.Setup(t)
@@ -287,6 +287,23 @@ func TestCollModIndexVisibility(t *testing.T) {
 	}
 	stats := func(hidden bool, ops int64) {
 		t.Helper()
+		if setup.IsSQLStore(t) {
+			// Shared SQL has no native index usage counters.
+			rows, err := c.Indexes().List(ctx)
+			require.NoError(t, err)
+			var specs []struct {
+				Name   string
+				Hidden bool
+			}
+			require.NoError(t, rows.All(ctx, &specs))
+			for _, spec := range specs {
+				if spec.Name == "idx" {
+					require.Equal(t, hidden, spec.Hidden)
+					return
+				}
+			}
+			t.Fatal("index missing")
+		}
 		rows, err := c.Aggregate(ctx, bson.A{bson.M{"$indexStats": bson.M{}}, bson.M{"$match": bson.M{"name": "idx"}}})
 		require.NoError(t, err)
 		var data []struct {

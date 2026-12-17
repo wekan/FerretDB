@@ -273,7 +273,9 @@ newest push, and the platforms each test image publishes from its registry.
   align native SQL counter lifetimes and operation counts with MongoDB, including
   externally reset PostgreSQL counters.
   Verify SQLite uniqueness modification accounting and additional
-  write shapes. Extend index visibility edits to other backends. SQLite excludes explain and TTL cleanup reads from its counters.
+  write shapes. Extend index visibility edits beyond SQLite and shared SQL.
+  Verify visibility changes on hosted shared SQL dialects.
+  SQLite excludes explain and TTL cleanup reads from its counters.
   Unhinted whole-collection fast counts leave counters unchanged, and hinted
   document counts increment them.
 - **TTL indexes:** verify ordinary `collMod` TTL edits and atomic cleanup on

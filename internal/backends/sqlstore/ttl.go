@@ -31,11 +31,20 @@ import (
 // SetIndexExpiration updates the existing catalog entry while holding the same
 // collection lock used by document writes and TTL cleanup.
 func (c *collection) SetIndexExpiration(ctx context.Context, expiration backends.IndexExpiration) (*int32, error) {
+	old, err := c.ModifyIndex(ctx, backends.IndexModification{IndexExpiration: expiration, SetExpiration: true})
+	if err != nil {
+		return nil, err
+	}
+	return old.Expiration, nil
+}
+
+// ModifyIndex publishes the planner marker and definition in the same writer transaction.
+func (c *collection) ModifyIndex(ctx context.Context, expiration backends.IndexModification) (*backends.PreviousIndexOptions, error) {
 	if expiration.Images != nil {
 		return nil, backends.ErrChangeJournalUnsupported
 	}
 	var found bool
-	var old *int32
+	old := new(backends.PreviousIndexOptions)
 	err := c.writeDocuments(ctx, false, func(tx *sql.Tx, id int64) error {
 		found = true
 		p := c.dialect.bind
@@ -48,12 +57,12 @@ func (c *collection) SetIndexExpiration(ctx context.Context, expiration backends
 			return err
 		}
 		if options.CappedSize > 0 {
-			return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "index expiration modification requires an ordinary collection")
+			return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "index modification requires an ordinary collection")
 		}
 
 		if expiration.Name == backends.DefaultIndexName ||
 			slices.Equal(expiration.Key, []backends.IndexKeyPair{{Field: "_id"}}) {
-			return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "TTL requires a single-field non-_id B-tree index")
+			return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "cannot modify the _id index")
 		}
 
 		indexes, err := (catalog{db: tx, dialect: c.dialect}).indexDefinitions(ctx, id)
@@ -75,8 +84,8 @@ func (c *collection) SetIndexExpiration(ctx context.Context, expiration backends
 		if target == nil {
 			return handlererrors.NewCommandErrorMsg(handlererrors.ErrIndexNotFound, "cannot find index to modify")
 		}
-		if len(target.Key) != 1 || target.Key[0].Hashed || target.Key[0].Text ||
-			target.Key[0].Sphere2D || target.Key[0].Plane2D {
+		if expiration.SetExpiration && (len(target.Key) != 1 || target.Key[0].Hashed || target.Key[0].Text ||
+			target.Key[0].Sphere2D || target.Key[0].Plane2D) {
 			return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "TTL requires a single-field non-_id B-tree index")
 		}
 
@@ -90,15 +99,25 @@ func (c *collection) SetIndexExpiration(ctx context.Context, expiration backends
 				return err
 			}
 		}
-		old = target.ExpireAfterSeconds
-		target.ExpireAfterSeconds = &expiration.Seconds
+		if expiration.SetExpiration {
+			old.Expiration = target.ExpireAfterSeconds
+			target.ExpireAfterSeconds = &expiration.Seconds
+		}
+		if expiration.Hidden != nil && *expiration.Hidden != target.Hidden {
+			previous := target.Hidden
+			old.Hidden = &previous
+			target.Hidden = *expiration.Hidden
+		}
+		if !expiration.SetExpiration && old.Hidden == nil {
+			return nil
+		}
 		definition, err := marshalIndex(*target)
 		if err != nil {
 			return err
 		}
 		key := sha256.Sum256([]byte(target.Name))
-		q := "UPDATE ferret_indexes SET definition = " + p(1) + " WHERE collection_id = " + p(2) + " AND index_key = " + p(3)
-		_, err = tx.ExecContext(ctx, q, c.dialect.binaryValue(definition), id, key[:])
+		q := "UPDATE ferret_indexes SET definition = " + p(1) + ", equality_field = " + p(2) + " WHERE collection_id = " + p(3) + " AND index_key = " + p(4)
+		_, err = tx.ExecContext(ctx, q, c.dialect.binaryValue(definition), plannerField(*target), id, key[:])
 		return err
 	})
 	if err != nil {

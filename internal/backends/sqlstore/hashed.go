@@ -252,7 +252,7 @@ func missingHashRangePredicate(marker string) string {
 		" AND h.index_key = " + marker + " AND h.document_key = d.document_key)"
 }
 
-// backfillIndexes initializes sparse markers, geospatial history and ordered hash keys before serving requests. Each
+// backfillIndexes repairs planner markers, geospatial history and ordered hash keys before serving requests. Each
 // collection's write lock keeps the backfill atomic with concurrent updates.
 func (d Dialect) backfillIndexes(ctx context.Context, db *sql.DB) error {
 	rows, err := db.QueryContext(ctx, "SELECT c.database_name, c.collection_name, c.collection_id, i.definition, i.equality_field"+
@@ -263,11 +263,11 @@ func (d Dialect) backfillIndexes(ctx context.Context, db *sql.DB) error {
 	defer rows.Close()
 
 	type pendingIndex struct {
-		collection collection
-		id         int64
-		key        []byte
-		geo        bool
-		sparse     bool
+		collection   collection
+		id           int64
+		key          []byte
+		geo          bool
+		repairMarker bool
 	}
 	var pending []pendingIndex
 	for rows.Next() {
@@ -282,12 +282,12 @@ func (d Dialect) backfillIndexes(ctx context.Context, db *sql.DB) error {
 		}
 		index := def.IndexInfo
 		geo := !def.GeoHistory && tracksGeoHistory(index)
-		sparse := ordinarySparse(index) && !index.Hidden && len(field) == 0
-		if geo || sparse || slices.ContainsFunc(index.Key, func(key backends.IndexKeyPair) bool { return key.Hashed }) {
+		repairMarker := ordinarySparse(index) && !index.Hidden && len(field) == 0 || index.Hidden && len(field) != 0
+		if geo || repairMarker || slices.ContainsFunc(index.Key, func(key backends.IndexKeyPair) bool { return key.Hashed }) {
 			key := sha256.Sum256([]byte(index.Name))
 			pending = append(pending, pendingIndex{
 				collection{db: db, dialect: d, database: string(database), name: string(name)},
-				id, key[:], geo, sparse,
+				id, key[:], geo, repairMarker,
 			})
 		}
 	}
@@ -301,7 +301,7 @@ func (d Dialect) backfillIndexes(ctx context.Context, db *sql.DB) error {
 	probe := "SELECT d.record_id FROM ferret_documents d WHERE d.collection_id = " + p(1) +
 		missingHashRangePredicate(p(2)) + " ORDER BY d.record_id" + d.limitRows("1")
 	for _, entry := range pending {
-		if !entry.geo && !entry.sparse {
+		if !entry.geo && !entry.repairMarker {
 			var recordID int64
 			if err := db.QueryRowContext(ctx, probe, entry.id, entry.key).Scan(&recordID); err != nil {
 				if errors.Is(err, sql.ErrNoRows) {
@@ -325,13 +325,11 @@ func (d Dialect) backfillIndexes(ctx context.Context, db *sql.DB) error {
 				return err
 			}
 			index := def.IndexInfo
-			if entry.sparse {
-				if !ordinarySparse(index) || index.Hidden {
-					return nil
+			if entry.repairMarker {
+				q := "UPDATE ferret_indexes SET equality_field=" + p(1) + " WHERE collection_id=" + p(2) + " AND index_key=" + p(3)
+				if _, err := tx.ExecContext(ctx, q, plannerField(index), id, entry.key); err != nil {
+					return err
 				}
-				q := "UPDATE ferret_indexes SET equality_field=" + p(1) + " WHERE collection_id=" + p(2) + " AND index_key=" + p(3) + " AND equality_field IS NULL"
-				_, err := tx.ExecContext(ctx, q, sparseMarker(index), id, entry.key)
-				return err
 			}
 			if entry.geo {
 				if def.GeoHistory || !tracksGeoHistory(index) {

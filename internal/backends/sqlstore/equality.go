@@ -304,7 +304,7 @@ func (i documentIndexes) empty() bool {
 
 func (c *collection) loadDocumentIndexes(ctx context.Context, tx *sql.Tx, id int64) (documentIndexes, error) {
 	var result documentIndexes
-	query := "SELECT index_key, equality_field, definition FROM ferret_indexes WHERE collection_id = " + c.dialect.bind(1)
+	query := "SELECT index_key, definition FROM ferret_indexes WHERE collection_id = " + c.dialect.bind(1)
 	rows, err := tx.QueryContext(ctx, query, id)
 	if err != nil {
 		return result, err
@@ -312,8 +312,8 @@ func (c *collection) loadDocumentIndexes(ctx context.Context, tx *sql.Tx, id int
 	defer rows.Close()
 
 	for rows.Next() {
-		var key, field, raw []byte
-		if err := rows.Scan(&key, &field, &raw); err != nil {
+		var key, raw []byte
+		if err := rows.Scan(&key, &raw); err != nil {
 			return result, err
 		}
 		index, err := unmarshalIndex(raw)
@@ -333,8 +333,8 @@ func (c *collection) loadDocumentIndexes(ctx context.Context, tx *sql.Tx, id int
 		}
 		if hashed, ok := hashedEqualityIndex(key, index); ok {
 			result.equality = append(result.equality, hashed)
-		} else if len(field) != 0 {
-			result.equality = append(result.equality, equalityIndex{key: key, field: string(field)})
+		} else if field := equalityField(index); field != "" {
+			result.equality = append(result.equality, equalityIndex{key: key, field: field})
 		}
 		if index.Unique {
 			unique, err := makeUniqueIndex(index)
