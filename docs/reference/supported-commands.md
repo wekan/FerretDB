@@ -445,7 +445,15 @@ on another field. An entry that starts with a query operator produces a parse er
 In query filters, `$elemMatch` on a path such as `items.0` can match
 the array at index zero or an array under a document field named `0`.
 A list of `$elemMatch` conditions inside `$all` evaluates each condition
-independently.
+independently. An empty `$all` never matches. Validation error 121 reports
+that the expression always evaluates to false, even for a missing field.
+
+Value-form `$elemMatch` compares each immediate element as one BSON value.
+For example, `{ x: { $elemMatch: { $gte: 3, $lte: 6 } } }` rejects
+`{ x: [[1, 9]] }`. With `{ x: [[1, 9], 4] }`, the matching element is
+`4`, so the corresponding projection returns `{ x: [4] }` plus the default
+`_id`. Use `{ x: { $elemMatch: { $elemMatch: { $gt: 5 } } } }` to search
+inside the inner array. The same rules apply to collection validators.
 
 On these paths, `$size` tests the selected array itself. `$mod` and bit
 predicates can match elements in ordinary array fields, including fields

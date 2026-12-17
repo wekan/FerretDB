@@ -354,6 +354,45 @@ func TestRegexSymbolPredicates(t *testing.T) {
 	require.NoError(t, err)
 }
 
+func TestNestedArrayElementMatch(t *testing.T) {
+	ctx, c := setup.Setup(t)
+	pair := bson.A{1, 9}
+	_, err := c.InsertOne(ctx, bson.M{"_id": 0, "x": bson.A{pair, bson.A{"apple"}}})
+	require.NoError(t, err)
+	bounds := bson.D{{"$gte", 3}, {"$lte", 6}}
+	for _, tc := range []struct {
+		expr  any
+		count int64
+	}{
+		{bounds, 0},
+		{bson.M{"$eq": 1}, 0},
+		{bson.M{"$eq": pair}, 1},
+		{bson.M{"$in": bson.A{1, "apple"}}, 0},
+		{bson.M{"$in": bson.A{pair}}, 1},
+		{bson.M{"$nin": bson.A{1, "apple"}}, 1},
+		{bson.M{"$type": "number"}, 0},
+		{bson.M{"$type": "array"}, 1},
+		{bson.M{"$regex": "^a"}, 0},
+		{bson.M{"$mod": bson.A{2, 1}}, 0},
+		{bson.M{"$bitsAllSet": 1}, 0},
+		{bson.M{"$not": bson.M{"$in": bson.A{1, "apple"}}}, 1},
+		{bson.M{"$size": 2}, 1},
+		{bson.M{"$elemMatch": bson.M{"$gt": 5}}, 1},
+	} {
+		n, err := c.CountDocuments(ctx, bson.M{"x": bson.M{"$elemMatch": tc.expr}})
+		require.NoError(t, err)
+		require.Equal(t, tc.count, n, "%v", tc.expr)
+	}
+	_, err = c.CountDocuments(ctx, bson.M{"x": bson.M{"$elemMatch": bson.M{"$in": bson.A{bson.M{"$gt": 1}}}}})
+	require.Error(t, err)
+	_, err = c.InsertOne(ctx, bson.M{"_id": 1, "x": bson.A{pair, 4}})
+	require.NoError(t, err)
+	var projected bson.M
+	filter := bson.M{"x": bson.M{"$elemMatch": bounds}}
+	require.NoError(t, c.FindOne(ctx, bson.M{"_id": 1}, options.FindOne().SetProjection(filter)).Decode(&projected))
+	require.Equal(t, bson.A{int32(4)}, projected["x"])
+}
+
 func TestQueryValidationDetails(t *testing.T) {
 	ctx, c := setup.Setup(t)
 	_, err := c.InsertOne(ctx, bson.M{"_id": 0})
@@ -369,6 +408,22 @@ func TestQueryValidationDetails(t *testing.T) {
 		details, err := write.WriteErrors[0].Details.LookupErr("details")
 		require.NoError(t, err)
 		return details.Document()
+	}
+	nested := bson.M{"x": bson.A{bson.A{1, 9}}}
+	detail := failure(bson.M{"x": bson.M{"$elemMatch": bson.D{{"$gte", 3}, {"$lte", 6}}}}, nested)
+	require.Equal(t, "array did not satisfy the child predicate", detail.Lookup("reason").StringValue())
+	require.Equal(t, int32(9), detail.Lookup("consideredValue", "0", "1").Int32())
+	rows := bson.M{"x": bson.A{bson.M{"items": bson.A{bson.M{"n": 2}}}}}
+	child := bson.M{"$elemMatch": bson.M{"items": bson.M{"$elemMatch": bson.M{"n": bson.M{"$lt": 0}}}}}
+	detail = failure(bson.M{"x": child}, rows)
+	require.Equal(t, int32(2), detail.Lookup("consideredValue", "0", "items", "0", "n").Int32())
+	detail = failure(bson.M{"x": bson.M{"$all": bson.A{bson.M{"$elemMatch": bson.M{"items.n": 2}}, child}}}, rows)
+	require.Equal(t, "array did not contain all specified values", detail.Lookup("reason").StringValue())
+	require.Equal(t, int32(2), detail.Lookup("consideredValue", "0", "items", "0", "n").Int32())
+	for _, doc := range []bson.M{nested, {}} {
+		detail = failure(bson.M{"x": bson.M{"$all": bson.A{}}}, doc)
+		require.Equal(t, "expression always evaluates to false", detail.Lookup("reason").StringValue())
+		require.Zero(t, detail.Lookup("consideredValue").Type)
 	}
 	point := func(x int) bson.M { return bson.M{"type": "Point", "coordinates": bson.A{x, x}} }
 	for _, tc := range []struct {

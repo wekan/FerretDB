@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Bind value-form `$elemMatch` comparisons to the selected array element
+  in queries, projections and validators. Preserve nested arrays in error
+  121 and explain why an empty `$all` never matches.
+
 - Include `$geoWithin` and `$geoIntersects` diagnostics in validation
   error 121. Distinguish missing fields, invalid geometry and spatial
   mismatches, including matches rejected by `$not`.

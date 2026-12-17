@@ -1150,6 +1150,12 @@ func containsPhrase(texts []weightedText, phrase string, options textMatchOption
 
 // filterFieldExpr handles {field: {expr}} or {field: {document}} filter.
 func filterFieldExpr(ctx context.Context, doc *types.Document, filterKey, filterSuffix string, expr *types.Document) (bool, error) {
+	return matchFieldExpression(ctx, doc, filterKey, filterSuffix, expr, false)
+}
+
+// singleElement binds value-form $elemMatch predicates to the selected
+// BSON element. Only explicit array operators may inspect its contents.
+func matchFieldExpression(ctx context.Context, doc *types.Document, filterKey, filterSuffix string, expr *types.Document, singleElement bool) (bool, error) {
 	if !isFieldQueryExpression(expr) {
 		fieldValue, err := doc.Get(filterSuffix)
 		if err != nil {
@@ -1180,6 +1186,27 @@ func filterFieldExpr(ctx context.Context, doc *types.Document, filterKey, filter
 
 		if !strings.HasPrefix(exprKey, "$") {
 			return matchesEquality(fieldValue, expr), nil
+		}
+
+		if _, array := fieldValue.(*types.Array); singleElement && array {
+			switch exprKey {
+			case "$eq", "$ne", "$gt", "$gte", "$lt", "$lte":
+				if _, regex := exprValue.(types.Regex); regex && exprKey != "$eq" {
+					break // retain normal operand validation
+				}
+				found := matchesPositionalPredicate(exprKey, exprValue, []any{fieldValue})
+				if found == (exprKey == "$ne") {
+					return false, nil
+				}
+				continue
+			case "$regex", "$mod", "$bitsAllClear", "$bitsAllSet", "$bitsAnyClear", "$bitsAnySet":
+				// Validate the operand without traversing the selected array.
+				fieldValue = types.Null
+			case "$not":
+				if _, regex := exprValue.(types.Regex); regex {
+					fieldValue = types.Null
+				}
+			}
 		}
 
 		switch exprKey {
@@ -1300,7 +1327,7 @@ func filterFieldExpr(ctx context.Context, doc *types.Document, filterKey, filter
 			}
 
 		case "$in", "$nin":
-			found, err := filterFieldMembership(ctx, fieldValue, exprValue, exprKey)
+			found, err := filterFieldMembership(ctx, fieldValue, exprValue, exprKey, singleElement)
 			if err != nil || found != (exprKey == "$in") {
 				return false, err
 			}
@@ -1309,7 +1336,7 @@ func filterFieldExpr(ctx context.Context, doc *types.Document, filterKey, filter
 			// {field: {$not: {expr}}}
 			switch exprValue := exprValue.(type) {
 			case *types.Document:
-				res, err := filterFieldExpr(ctx, doc, filterKey, filterSuffix, exprValue)
+				res, err := matchFieldExpression(ctx, doc, filterKey, filterSuffix, exprValue, singleElement)
 				if res || err != nil {
 					return false, err
 				}
@@ -1396,7 +1423,7 @@ func filterFieldExpr(ctx context.Context, doc *types.Document, filterKey, filter
 
 		case "$type":
 			// {field: {$type: value}}
-			res, err := filterFieldExprType(fieldValue, exprValue, true)
+			res, err := filterFieldExprType(fieldValue, exprValue, !singleElement)
 			if !res || err != nil {
 				return false, err
 			}
@@ -1427,11 +1454,18 @@ func membershipDocumentError(value any, operator string) error {
 	return nil
 }
 
-func filterFieldMembership(ctx context.Context, fieldValue, operand any, operator string) (bool, error) {
+func filterFieldMembership(ctx context.Context, fieldValue, operand any, operator string, singleElement bool) (bool, error) {
 	values, ok := operand.(*types.Array)
 	if !ok {
 		return false, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue,
 			operator+" needs an array", operator)
+	}
+	_, array := fieldValue.(*types.Array)
+	wholeArray := singleElement && array
+	regexTarget := fieldValue
+	if wholeArray {
+		// Still compile regex operands, but never search inside this element.
+		regexTarget = types.Null
 	}
 	for i := range values.Len() {
 		value := must.NotFail(values.Get(i))
@@ -1439,9 +1473,13 @@ func filterFieldMembership(ctx context.Context, fieldValue, operand any, operato
 			return false, err
 		}
 		if regex, ok := value.(types.Regex); ok {
-			matched, err := filterFieldRegex(ctx, fieldValue, regex)
+			matched, err := filterFieldRegex(ctx, regexTarget, regex)
 			if matched || err != nil {
 				return matched, err
+			}
+		} else if wholeArray {
+			if types.CompareForAggregation(fieldValue, value) == types.Equal {
+				return true, nil
 			}
 		} else if matchesEquality(fieldValue, value) {
 			return true, nil
@@ -2136,7 +2174,7 @@ func firstElemMatch(ctx context.Context, arr *types.Array, expr *types.Document,
 			}
 		} else {
 			probe.Set(filterSuffix, element)
-			matched, err = filterFieldExpr(ctx, probe, filterKey, filterSuffix, expr)
+			matched, err = matchFieldExpression(ctx, probe, filterKey, filterSuffix, expr, true)
 		}
 		if err != nil {
 			return -1, err

@@ -280,6 +280,13 @@ func describeField(doc, filter *types.Document, key, op string, matched bool) *t
 	}
 	values := validationCandidates(doc, path)
 	detail := must.NotFail(types.NewDocument("operatorName", op, "specifiedAs", filter))
+	if op == "$all" {
+		predicate := must.NotFail(filter.Get(key)).(*types.Document)
+		if operands, ok := must.NotFail(predicate.Get(op)).(*types.Array); ok && operands.Len() == 0 {
+			detail.Set("reason", "expression always evaluates to false")
+			return detail
+		}
+	}
 	if op == "$exists" {
 		reason := "path does not exist"
 		if len(values) > 0 {
