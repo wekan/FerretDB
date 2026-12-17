@@ -103,13 +103,16 @@ func transactionTarget(doc *types.Document) (dbName, collection string, err erro
 	return dbName, collection, nil
 }
 
-func checkTransactionCollection(ctx context.Context, db backends.Database, collection string) error {
+func checkTransactionCollection(ctx context.Context, db backends.Database, collection string, allowMissing bool) error {
 	if collection == "" {
 		return nil
 	}
 	result, err := db.ListCollections(ctx, &backends.ListCollectionsParams{Name: collection})
 	if err != nil {
 		return err
+	}
+	if len(result.Collections) == 0 && allowMissing {
+		return nil
 	}
 	if len(result.Collections) != 1 {
 		return unsupportedTransaction("Transactions require an existing collection")
@@ -340,6 +343,12 @@ func (h *Handler) dispatchTransaction(ctx context.Context, msg *wire.OpMsg, name
 	}
 
 	dbName, collection, targetErr := transactionTarget(doc)
+	// Update handlers check upserts after decoding all command sections.
+	allowMissing := false
+	switch name {
+	case "find", "aggregate", "distinct", "delete", "update", "findAndModify", "findandmodify":
+		allowMissing = true
+	}
 	var db backends.Database
 	var begin func(context.Context) (backends.Transaction, error)
 	if start == true {
@@ -368,13 +377,16 @@ func (h *Handler) dispatchTransaction(ctx context.Context, msg *wire.OpMsg, name
 				return nil, err
 			}
 
-			if err = checkTransactionCollection(waitCtx, db, collection); err != nil {
+			if err = checkTransactionCollection(waitCtx, db, collection, allowMissing); err != nil {
 				release()
 				return nil, err
 			}
 			tx, err := source.BeginTransaction(conninfo.Ctx(lifetime, conninfo.Get(ctx)))
 			if err != nil {
 				release()
+				if backends.ErrorCodeIs(err, backends.ErrorCodeDatabaseDoesNotExist) {
+					return nil, unsupportedTransaction("Transactions require an existing database")
+				}
 				return nil, err
 			}
 			return &gatedTransaction{Transaction: tx, release: release}, nil
@@ -395,7 +407,7 @@ func (h *Handler) dispatchTransaction(ctx context.Context, msg *wire.OpMsg, name
 				return err
 			}
 		}
-		if err := checkTransactionCollection(txCtx, db, collection); err != nil {
+		if err := checkTransactionCollection(txCtx, db, collection, allowMissing); err != nil {
 			return err
 		}
 		txCtx = context.WithValue(txCtx, transactionCommandKey{}, true)

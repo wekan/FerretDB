@@ -671,8 +671,12 @@ Related [issue](https://github.com/FerretDB/FerretDB/issues/8).
 
 Related [issue](https://github.com/FerretDB/FerretDB/issues/153).
 
-SQLite and native PostgreSQL support transactions across existing ordinary
-collections in one database when the legacy oplog is disabled. Start a
+SQLite and native PostgreSQL support transactions on ordinary collections
+in one existing database when the legacy oplog is disabled. Within that
+database a missing collection acts like an empty input for reads, including
+`distinct`, `countDocuments()` and `$lookup`. Deletes and updates without
+upsert match nothing and leave the collection absent. Create the collection
+before starting a transaction that inserts or upserts into it. Start a
 transaction with the MongoDB driver's session API and use that session for
 each operation.
 Supported operations include `insert`, `update`, `delete`, `findAndModify`,

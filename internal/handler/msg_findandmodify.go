@@ -138,6 +138,11 @@ func (h *Handler) findAndModifyDocument(ctx context.Context, params *common.Find
 		return nil, lazyerrors.Error(err)
 	}
 
+	if inTransaction(ctx) && params.Upsert {
+		if err := checkTransactionCollection(ctx, db, params.Collection, false); err != nil {
+			return nil, err
+		}
+	}
 	c, err := db.Collection(params.Collection)
 	if err != nil {
 		// TODO https://github.com/FerretDB/FerretDB/issues/2168

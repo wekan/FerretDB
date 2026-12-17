@@ -662,3 +662,67 @@ func TestTransactionSessionExpiry(t *testing.T) {
 	require.ErrorAs(t, db.RunCommand(txCtx, bson.D{{"getMore", id}, {"collection", coll.Name()}}).Err(), &ce)
 	require.EqualValues(t, 43, ce.Code)
 }
+
+func TestTransactionMissingCollection(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) {
+		t.Skip("requires local transactions")
+	}
+	ctx, existing := setup.Setup(t)
+	db := existing.Database()
+	require.NoError(t, db.CreateCollection(ctx, existing.Name()))
+	missing := db.Collection(existing.Name() + "_missing")
+	t.Cleanup(func() { _ = missing.Drop(ctx) })
+	sess, err := db.Client().StartSession()
+	require.NoError(t, err)
+	defer sess.EndSession(ctx)
+	tx := mongo.NewSessionContext(ctx, sess)
+	require.NoError(t, sess.StartTransaction())
+	require.ErrorIs(t, missing.FindOne(tx, bson.D{}).Err(), mongo.ErrNoDocuments)
+	count, err := missing.CountDocuments(tx, bson.D{})
+	require.NoError(t, err)
+	require.Zero(t, count)
+	values, err := missing.Distinct(tx, "x", bson.D{})
+	require.NoError(t, err)
+	require.Empty(t, values)
+	del, err := missing.DeleteMany(tx, bson.D{})
+	require.NoError(t, err)
+	require.Zero(t, del.DeletedCount)
+	update := bson.D{{"$set", bson.D{{"x", 1}}}}
+	res, err := missing.UpdateMany(tx, bson.D{}, update)
+	require.NoError(t, err)
+	require.Zero(t, res.MatchedCount)
+	require.ErrorIs(t, missing.FindOneAndUpdate(tx, bson.D{}, update).Err(), mongo.ErrNoDocuments)
+	_, err = existing.InsertOne(tx, bson.D{{"_id", 1}})
+	require.NoError(t, err)
+	values, err = existing.Distinct(tx, "_id", bson.D{})
+	require.NoError(t, err)
+	require.Equal(t, []any{int32(1)}, values)
+	cur, err := existing.Aggregate(tx, mongo.Pipeline{{{"$lookup", bson.D{{"from", missing.Name()}, {"localField", "_id"}, {"foreignField", "_id"}, {"as", "joined"}}}}})
+	require.NoError(t, err)
+	var rows []struct{ Joined []bson.D }
+	require.NoError(t, cur.All(tx, &rows))
+	require.Len(t, rows, 1)
+	require.NotNil(t, rows[0].Joined)
+	require.Empty(t, rows[0].Joined)
+	require.NoError(t, sess.CommitTransaction(ctx))
+	require.NoError(t, existing.FindOne(ctx, bson.D{{"_id", 1}}).Err())
+	for _, op := range []func() error{
+		func() error {
+			_, err := missing.UpdateOne(tx, bson.D{}, update, options.Update().SetUpsert(true))
+			return err
+		},
+		func() error {
+			return missing.FindOneAndUpdate(tx, bson.D{}, update, options.FindOneAndUpdate().SetUpsert(true)).Err()
+		},
+	} {
+		require.NoError(t, sess.StartTransaction())
+		var ce mongo.CommandError
+		require.ErrorAs(t, op(), &ce)
+		require.EqualValues(t, 263, ce.Code)
+		require.NoError(t, sess.AbortTransaction(ctx))
+	}
+	names, err := db.ListCollectionNames(ctx, bson.D{{"name", missing.Name()}})
+	require.NoError(t, err)
+	require.Empty(t, names)
+}

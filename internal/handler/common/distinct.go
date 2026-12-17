@@ -42,10 +42,13 @@ type DistinctParams struct {
 
 	Collation any `ferretdb:"collation,opt"`
 
-	ReadConcern    *types.Document `ferretdb:"readConcern,ignored"`
-	LSID           any             `ferretdb:"lsid,ignored"`
-	ClusterTime    any             `ferretdb:"$clusterTime,ignored"`
-	ReadPreference *types.Document `ferretdb:"$readPreference,ignored"`
+	ReadConcern      *types.Document `ferretdb:"readConcern,ignored"`
+	LSID             any             `ferretdb:"lsid,ignored"`
+	TxnNumber        int64           `ferretdb:"txnNumber,ignored"`
+	StartTransaction bool            `ferretdb:"startTransaction,ignored"`
+	Autocommit       bool            `ferretdb:"autocommit,ignored"`
+	ClusterTime      any             `ferretdb:"$clusterTime,ignored"`
+	ReadPreference   *types.Document `ferretdb:"$readPreference,ignored"`
 
 	ApiVersion           string `ferretdb:"apiVersion,ignored"`
 	ApiStrict            bool   `ferretdb:"apiStrict,ignored"`

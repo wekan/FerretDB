@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Support transactional reads, deletes and non-upserting updates against
+  missing collections in an existing SQLite or PostgreSQL database. Avoid
+  creating a collection on a no-match update. Accept transaction fields on
+  `distinct` and verify that it sees uncommitted writes in the same session.
+
 - Support `j: true` or `fsync: true` on disk-backed SQLite transaction
   commits in WAL and DELETE modes. Reserve a connection with
   `synchronous=EXTRA` for explicit transactions and restore its previous
