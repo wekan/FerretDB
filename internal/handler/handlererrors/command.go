@@ -27,10 +27,11 @@ import (
 type CommandError struct {
 	// the order of fields is weird to make the struct smaller due to alignment
 
-	err              error
-	info             *ErrInfo
-	code             ErrorCode
-	transactionLabel string
+	err               error
+	info              *ErrInfo
+	writeConcernError *wirebson.Document
+	code              ErrorCode
+	transactionLabel  string
 }
 
 // NewRolledBackTransactionError permits a whole-transaction retry after confirmed rollback.
@@ -101,6 +102,13 @@ func (e *CommandError) Error() string {
 	return fmt.Sprintf("%[1]s (%[1]d): %[2]v", e.code, e.err)
 }
 
+// WithWriteConcernError preserves the primary command failure and includes
+// the independent acknowledgment failure for a write pipeline.
+func (e CommandError) WithWriteConcernError(failure *wirebson.Document) *CommandError {
+	e.writeConcernError = failure
+	return &e
+}
+
 // Document implements ProtoErr interface.
 func (e *CommandError) Document() *wirebson.Document {
 	d := must.NotFail(wirebson.NewDocument(
@@ -113,6 +121,9 @@ func (e *CommandError) Document() *wirebson.Document {
 		must.NoError(d.Add("codeName", e.code.String()))
 	}
 
+	if e.writeConcernError != nil {
+		must.NoError(d.Add("writeConcernError", e.writeConcernError))
+	}
 	if e.transactionLabel != "" {
 		labels := must.NotFail(wirebson.NewArray(e.transactionLabel))
 		must.NoError(d.Add("errorLabels", labels))

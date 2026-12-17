@@ -1104,6 +1104,25 @@ Related [issue](https://github.com/FerretDB/FerretDB/issues/1917).
 | `count`     |          | ✅     | Supports binary collation with `locale: "simple"` and named or key-pattern index hints on SQLite and MySQL/MariaDB. On SQLite, explicitly hinting a sparse index counts only indexed documents. Native PostgreSQL and shared SQL storage also honor recognized sparse hints for counts. The same rules apply to the aggregation used by driver `countDocuments` calls. |
 | `distinct`  |          | ✅     | Supports binary collation with `locale: "simple"`. |
 
+### Aggregation write concern
+
+`aggregate` validates [write concern options](#crud-write-concern) before
+executing the pipeline. For example, `{w: 51}` returns error 9 before
+creating a destination. On a standalone server, `{w: 2}` fails with error 2
+even for a read-only pipeline.
+
+On a single-member replica set, read-only pipelines return their cursor
+without a replication acknowledgment. For a terminal `$out` or `$merge`,
+`{w: 2}` can return `writeConcernError` 100 after the destination has
+changed. Check the destination before retrying a merge that increments
+values. If a merge also hits a duplicate key, the reply can include
+command error 11000 and a separate `writeConcernError` 100. Earlier
+successful merge operations remain visible.
+
+A successful write pipeline returns a closed cursor with an empty
+first batch when the wire request expects a reply, including with `w: 0`.
+An OP_MSG request with `moreToCome` receives no reply.
+
 ### Aggregation pipeline stages
 
 | Stage                | Status | Comments                                                  |

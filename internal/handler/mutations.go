@@ -45,7 +45,7 @@ func (h *Handler) lockMutation(ctx context.Context) (func(), error) {
 
 // serializeMutationCommands leaves reads (especially awaitable getMore,
 // change streams and handshakes) outside the gate. $out/$merge aggregation
-// stages are unsupported; if implemented they must join this mutation boundary.
+// stages acquire the gate separately after reading their source.
 // The wrapper runs before the existing command's first document query and is
 // released only after its updates, deletes, or catalog changes complete.
 func (h *Handler) serializeMutationCommands() {

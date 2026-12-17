@@ -22,6 +22,7 @@ import (
 	"io"
 	"os"
 	"slices"
+	"time"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/bson"
@@ -211,6 +212,13 @@ func (h *Handler) writeAggregateMerge(ctx context.Context, m *aggregateMerge, it
 		return err
 	}
 	defer release()
+	// A later failure does not roll back preceding merge operations.
+	var applied bool
+	defer func() {
+		if applied {
+			h.applied.publish(time.Now())
+		}
+	}()
 	coll, err := h.mergeDestination(ctx, m)
 	if err != nil {
 		return err
@@ -232,6 +240,7 @@ func (h *Handler) writeAggregateMerge(ctx context.Context, m *aggregateMerge, it
 			}
 			err := h.mergeDocument(ctx, m, coll, indexChecks, op.doc, op.filter, op.vars)
 			if err == nil {
+				applied = true
 				continue
 			}
 			var commandErr *handlererrors.CommandError

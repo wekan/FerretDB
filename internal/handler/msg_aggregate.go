@@ -51,12 +51,21 @@ func (h *Handler) MsgAggregate(connCtx context.Context, msg *wire.OpMsg) (*wire.
 		return nil, lazyerrors.Error(err)
 	}
 
-	return h.runAggregate(connCtx, document, false)
+	return h.runAggregate(connCtx, document, false, msg.Flags.FlagSet(wire.OpMsgMoreToCome))
 }
 
 // runAggregate executes a pipeline for either a cursor reply or an explain summary.
-func (h *Handler) runAggregate(connCtx context.Context, document *types.Document, explainExecution bool) (*wire.OpMsg, error) {
+func (h *Handler) runAggregate(connCtx context.Context, document *types.Document, explainExecution, noReply bool) (*wire.OpMsg, error) {
 	start := time.Now()
+	// Validate all pipelines, but only attach acknowledgment failures to writes.
+	writeCtx := connCtx
+	if !explainExecution {
+		var err error
+		writeCtx, err = h.prepareWriteConcern(connCtx, document)
+		if err != nil {
+			return nil, err
+		}
+	}
 
 	cursorSession, err := h.sessions.OpenCursorSession(connCtx, document)
 	if err != nil {
@@ -73,7 +82,7 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 
 	common.Ignored(
 		document, h.L,
-		"bypassDocumentValidation", "readConcern", "comment", "writeConcern",
+		"bypassDocumentValidation", "readConcern", "comment",
 	)
 
 	allowDiskUse, err := common.GetOptionalParam(document, "allowDiskUse", true)
@@ -274,6 +283,10 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 			}
 			if err := validateChangeStreamNamespace(dbName, cName, collectionLevel, opts.allChangesForCluster); err != nil {
 				return nil, err
+			}
+			// An unacknowledged client cannot receive a stream cursor ID.
+			if noReply {
+				return sessionOKResponse()
 			}
 			readCtx := connCtx
 			if maxTimeMS > 0 {
@@ -748,9 +761,15 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 			err = h.writeAggregateMerge(ctx, merge, iter, allowDiskUse)
 		}
 		if err != nil {
-			return nil, handleMaxTimeMSError(err, maxTimeMS, "aggregate")
+			err = handleMaxTimeMSError(err, maxTimeMS, "aggregate")
+			ack, _ := writeCtx.Value(writeConcernKey{}).(writeAcknowledgment)
+			var commandErr *handlererrors.CommandError
+			if ack.failure != nil && errors.As(err, &commandErr) {
+				return nil, commandErr.WithWriteConcernError(must.NotFail(bson.FromDocument(ack.failure)))
+			}
+			return nil, err
 		}
-		return documentOpMsg(must.NotFail(types.NewDocument(
+		return h.operationReply(writeCtx, document, must.NotFail(types.NewDocument(
 			"cursor", must.NotFail(types.NewDocument(
 				"firstBatch", types.MakeArray(0),
 				"id", int64(0),
@@ -818,6 +837,10 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 		firstBatch.Append(doc)
 	}
 
+	if noReply {
+		cursor.Close()
+		return sessionOKResponse()
+	}
 	if exhausted {
 		// let the client know that there are no more results
 		cursorID = 0

@@ -638,3 +638,63 @@ func TestAggregateMergeMatchedPipelineStageRestrictions(t *testing.T) {
 		require.NoError(t, cursor.Close(ctx))
 	}
 }
+
+func TestAggregateWriteConcern(t *testing.T) {
+	t.Parallel()
+	s := setup.SetupWithOpts(t, &setup.SetupOpts{BackendOptions: &setup.BackendOpts{ReplSetName: "integration"}})
+	ctx, c := s.Ctx, s.Collection
+	db := c.Database()
+	if setup.IsMongoDB(t) {
+		var hello bson.M
+		require.NoError(t, db.RunCommand(ctx, bson.D{{"hello", 1}}).Decode(&hello))
+		hosts, _ := hello["hosts"].(bson.A)
+		if hello["setName"] == nil || len(hosts) != 1 {
+			t.Skip("requires single-member replica set")
+		}
+	}
+	_, err := c.InsertOne(ctx, bson.M{"_id": 1})
+	require.NoError(t, err)
+	run := func(pipeline bson.A, wc any) *mongo.SingleResult {
+		return db.RunCommand(ctx, bson.D{{"aggregate", c.Name()}, {"pipeline", pipeline}, {"cursor", bson.D{}}, {"writeConcern", wc}})
+	}
+	var ce mongo.CommandError
+	require.ErrorAs(t, run(bson.A{}, bson.M{"unknown": true}).Err(), &ce)
+	require.EqualValues(t, 40415, ce.Code)
+	var read bson.M
+	require.NoError(t, run(bson.A{}, bson.M{"w": 2}).Decode(&read))
+	require.Contains(t, read, "cursor")
+	require.NotContains(t, read, "writeConcernError")
+	for _, stage := range []string{"$out", "$merge"} {
+		dest := db.Collection(stage[1:] + "_result")
+		pipeline := bson.A{bson.M{stage: dest.Name()}}
+		require.ErrorAs(t, run(pipeline, bson.M{"w": 51}).Err(), &ce)
+		require.EqualValues(t, 9, ce.Code)
+		names, err := db.ListCollectionNames(ctx, bson.M{"name": dest.Name()})
+		require.NoError(t, err)
+		require.Empty(t, names)
+		var we mongo.WriteException
+		require.ErrorAs(t, run(pipeline, bson.M{"w": 2}).Err(), &we, stage)
+		require.NotNil(t, we.WriteConcernError)
+		require.Equal(t, 100, we.WriteConcernError.Code)
+		require.NoError(t, dest.FindOne(ctx, bson.M{"_id": 1}).Err())
+		pipeline = bson.A{bson.M{"$set": bson.M{"marker": stage[1:]}}, bson.M{stage: dest.Name()}}
+		var reply bson.M
+		require.NoError(t, run(pipeline, bson.M{"w": 0}).Decode(&reply))
+		require.Contains(t, reply, "cursor")
+		require.EqualValues(t, 0, reply["cursor"].(bson.M)["id"])
+		require.NoError(t, dest.FindOne(ctx, bson.M{"marker": stage[1:]}).Err())
+	}
+
+	// Successful writes before a duplicate key remain visible. Both errors
+	// must survive serialization in the same response.
+	_, err = c.InsertOne(ctx, bson.M{"_id": 2})
+	require.NoError(t, err)
+	partial := db.Collection("partial")
+	_, err = partial.InsertOne(ctx, bson.M{"_id": 2})
+	require.NoError(t, err)
+	pipeline := bson.A{bson.M{"$sort": bson.M{"_id": 1}}, bson.M{"$merge": bson.M{"into": partial.Name(), "whenMatched": "fail"}}}
+	require.ErrorAs(t, run(pipeline, bson.M{"w": 2}).Err(), &ce)
+	require.EqualValues(t, 11000, ce.Code)
+	require.EqualValues(t, 100, ce.Raw.Lookup("writeConcernError", "code").AsInt64())
+	require.NoError(t, partial.FindOne(ctx, bson.M{"_id": 1}).Err())
+}

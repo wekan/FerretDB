@@ -193,6 +193,12 @@ func (h *Handler) writeAggregateOutput(ctx context.Context, output *aggregateOut
 			}
 		}
 	}
+	// Only serialize publication after closing the source iterator.
+	release, err := h.lockMutation(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
 	rename := &backends.RenameCollectionParams{
 		OldName: temp, NewName: output.name, DropTarget: output.expected != nil, ExpectedTarget: output.expected,
 		PublishTimeSeries: output.timeSeries != nil,
@@ -207,5 +213,6 @@ func (h *Handler) writeAggregateOutput(ctx context.Context, output *aggregateOut
 		return err
 	}
 	published = true
+	h.applied.publish(time.Now())
 	return nil
 }

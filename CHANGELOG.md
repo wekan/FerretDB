@@ -4,6 +4,12 @@
 
 ## Upcoming FerretDB release
 
+- Validate aggregate write concerns before running the pipeline and
+  report unsatisfied acknowledgments after local `$out` or `$merge` writes.
+  Preserve both errors when a merge also fails on a duplicate key.
+  Advance the local operation clock when publishing output or applying
+  merge operations, including successful operations before a later failure.
+
 - Parse transaction write concerns with the CRUD and catalog parser.
   Report single-member acknowledgment errors after commit or abort and
   preserve the local outcome on retry. Honor numeric commit durability

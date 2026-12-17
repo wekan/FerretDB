@@ -664,7 +664,7 @@ func setAggregateExecutionStats(reply, stats *types.Document) {
 
 // aggregateExecutionStats runs an aggregation in explain mode and decodes its summary.
 func (h *Handler) aggregateExecutionStats(ctx context.Context, command *types.Document) (*types.Document, error) {
-	response, err := h.runAggregate(ctx, command, true)
+	response, err := h.runAggregate(ctx, command, true, false)
 	if err != nil {
 		return nil, err
 	}

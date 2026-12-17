@@ -177,8 +177,9 @@ func (h *Handler) prepareWriteConcern(ctx context.Context, doc *types.Document) 
 			wc.Set("fsync", true)
 		}
 	}
-	ack := writeAcknowledgment{silent: w == int32(0)}
-	if timeout < 0 && h.ReplSetName != "" && code == 0 && !ack.silent {
+	// An aggregate with w:0 still returns a cursor unless OP_MSG sets moreToCome.
+	ack := writeAcknowledgment{silent: w == int32(0) && doc.Command() != "aggregate"}
+	if timeout < 0 && h.ReplSetName != "" && code == 0 && w != int32(0) {
 		code, message = handlererrors.ErrWriteConcernFailed, "waiting for replication timed out"
 	}
 	if code != 0 {
