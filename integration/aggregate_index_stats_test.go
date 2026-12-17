@@ -270,7 +270,7 @@ func TestAggregateIndexStats(t *testing.T) {
 }
 
 func TestCollModIndexVisibility(t *testing.T) {
-	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) && !setup.IsSQLStore(t) {
+	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) && !setup.IsSQLStore(t) && !setup.IsPostgreSQL(t) {
 		t.Skip("requires index visibility edits")
 	}
 	ctx, c := setup.Setup(t)
@@ -280,6 +280,14 @@ func TestCollModIndexVisibility(t *testing.T) {
 	filter := bson.M{"value": "sample"}
 	_, err = c.InsertOne(ctx, filter)
 	require.NoError(t, err)
+	if setup.IsPostgreSQL(t) {
+		docs := make([]any, 768)
+		for i := range docs {
+			docs[i] = bson.M{"value": "item" + strconv.Itoa(i), "padding": "make the indexed predicate selective"}
+		}
+		_, err = c.InsertMany(ctx, docs)
+		require.NoError(t, err)
+	}
 	mod := func(spec bson.M) (bson.M, error) {
 		var reply bson.M
 		err := c.Database().RunCommand(ctx, bson.D{{"collMod", c.Name()}, {"index", spec}}).Decode(&reply)
@@ -304,16 +312,30 @@ func TestCollModIndexVisibility(t *testing.T) {
 			}
 			t.Fatal("index missing")
 		}
-		rows, err := c.Aggregate(ctx, bson.A{bson.M{"$indexStats": bson.M{}}, bson.M{"$match": bson.M{"name": "idx"}}})
-		require.NoError(t, err)
-		var data []struct {
-			Spec     struct{ Hidden bool }
-			Accesses struct{ Ops int64 }
+		read := func() int64 {
+			rows, err := c.Aggregate(ctx, bson.A{bson.M{"$indexStats": bson.M{}}, bson.M{"$match": bson.M{"name": "idx"}}})
+			require.NoError(t, err)
+			var data []struct {
+				Spec     struct{ Hidden bool }
+				Accesses struct{ Ops int64 }
+			}
+			require.NoError(t, rows.All(ctx, &data))
+			require.Len(t, data, 1)
+			require.Equal(t, hidden, data[0].Spec.Hidden)
+			return data[0].Accesses.Ops
 		}
-		require.NoError(t, rows.All(ctx, &data))
-		require.Len(t, data, 1)
-		require.Equal(t, hidden, data[0].Spec.Hidden)
-		require.Equal(t, ops, data[0].Accesses.Ops)
+		if setup.IsPostgreSQL(t) && ops > 0 {
+			// PostgreSQL publishes scan statistics asynchronously.
+			for deadline := time.Now().Add(6 * time.Second); time.Now().Before(deadline); {
+				if read() > 0 {
+					return
+				}
+				time.Sleep(100 * time.Millisecond)
+			}
+			require.Positive(t, read())
+		} else {
+			require.Equal(t, ops, read())
+		}
 	}
 	hint := options.FindOne().SetHint("idx")
 	require.NoError(t, c.FindOne(ctx, filter, hint).Err())
@@ -337,6 +359,13 @@ func TestCollModIndexVisibility(t *testing.T) {
 	require.NotContains(t, reply, "expireAfterSeconds_new")
 	require.Error(t, c.FindOne(ctx, filter, hint).Err())
 	require.NoError(t, c.FindOne(ctx, filter).Err())
+	if setup.IsPostgreSQL(t) {
+		var plan bson.Raw
+		require.NoError(t, c.Database().RunCommand(ctx, bson.D{{"explain", bson.D{{"find", c.Name()}, {"filter", filter}}}}).Decode(&plan))
+		require.Contains(t, plan.String(), "Seq Scan")
+		require.NotContains(t, plan.String(), "Index Name")
+		require.NoError(t, c.FindOne(ctx, filter, options.FindOne().SetSort(bson.D{{"$natural", -1}})).Err())
+	}
 	stats(true, 0)
 	_, err = c.InsertOne(ctx, filter)
 	require.True(t, mongo.IsDuplicateKeyError(err))

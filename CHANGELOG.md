@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Support `collMod` visibility changes on ordinary native PostgreSQL
+  collections. Update the index scan baseline and change journal in the
+  same transaction as the catalog. Query and explain use a scan while
+  any index is hidden. Uniqueness checks remain active.
+
 - Support `collMod` visibility changes on ordinary shared SQL collections.
   Keep ordinary, sparse and hashed keys up to date while hidden and
   repair older catalogs that exposed hidden indexes to the planner.

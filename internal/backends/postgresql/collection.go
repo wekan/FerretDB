@@ -23,6 +23,7 @@ import (
 	"github.com/jackc/pgerrcode"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/backends/postgresql/metadata"
@@ -76,7 +77,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 		}, nil
 	}
 
-	meta, err := c.r.CollectionGet(ctx, c.dbName, c.name)
+	meta, err := c.readCatalog(ctx, p)
 	if err != nil {
 		return nil, lazyerrors.Error(err)
 	}
@@ -90,6 +91,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 	q := prepareSelectClause(&selectParams{
 		Schema:        c.dbName,
 		Table:         meta.TableName,
+		Indexes:       meta.Indexes,
 		Comment:       params.Comment,
 		Capped:        meta.Capped(),
 		OnlyRecordIDs: params.OnlyRecordIDs,
@@ -552,7 +554,7 @@ func (c *collection) Explain(ctx context.Context, params *backends.ExplainParams
 		}, nil
 	}
 
-	meta, err := c.r.CollectionGet(ctx, c.dbName, c.name)
+	meta, err := c.readCatalog(ctx, p)
 	if err != nil {
 		return nil, lazyerrors.Error(err)
 	}
@@ -566,9 +568,10 @@ func (c *collection) Explain(ctx context.Context, params *backends.ExplainParams
 	res := new(backends.ExplainResult)
 
 	opts := &selectParams{
-		Schema: c.dbName,
-		Table:  meta.TableName,
-		Capped: meta.Capped(),
+		Schema:  c.dbName,
+		Table:   meta.TableName,
+		Indexes: meta.Indexes,
+		Capped:  meta.Capped(),
 	}
 
 	q := `EXPLAIN (VERBOSE true, FORMAT JSON) ` + prepareSelectClause(opts)
@@ -800,7 +803,16 @@ func (c *collection) SupportsPlanarIndexes() bool { return true }
 
 // SetIndexExpiration persists a change to an ordinary index's TTL.
 func (c *collection) SetIndexExpiration(ctx context.Context, expiration backends.IndexExpiration) (*int32, error) {
-	return c.r.SetIndexExpiration(ctx, c.dbName, c.name, expiration)
+	old, err := c.ModifyIndex(ctx, backends.IndexModification{IndexExpiration: expiration, SetExpiration: true})
+	if err != nil {
+		return nil, err
+	}
+	return old.Expiration, nil
+}
+
+// ModifyIndex applies all requested options in one catalog transaction.
+func (c *collection) ModifyIndex(ctx context.Context, change backends.IndexModification) (*backends.PreviousIndexOptions, error) {
+	return c.r.ModifyIndex(ctx, c.dbName, c.name, change)
 }
 
 // ListIndexes implements backends.Collection interface.
@@ -922,3 +934,17 @@ func (c *collection) DropIndexes(ctx context.Context, params *backends.DropIndex
 var (
 	_ backends.Collection = (*collection)(nil)
 )
+
+// readCatalog observes visibility changes using the caller's snapshot.
+func (c *collection) readCatalog(ctx context.Context, db *pgxpool.Pool) (*metadata.Collection, error) {
+	var reader pgx.Tx
+	if tx := boundTransaction(ctx); tx != nil {
+		if tx.pool != db || tx.db != c.dbName {
+			return nil, backends.ErrTransactionsUnsupported
+		}
+		tx.mu.Lock()
+		defer tx.mu.Unlock()
+		reader = tx.tx
+	}
+	return c.r.ReadIndexCatalog(ctx, c.dbName, c.name, reader)
+}

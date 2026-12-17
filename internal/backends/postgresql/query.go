@@ -35,6 +35,7 @@ import (
 // selectParams contains params that specify how prepareSelectClause function will
 // build the SELECT SQL query.
 type selectParams struct {
+	Indexes metadata.Indexes
 	Schema  string
 	Table   string
 	Comment string
@@ -62,12 +63,23 @@ func prepareSelectClause(params *selectParams) string {
 		params.Comment = `/* ` + sqlguard.SafeComment(params.Comment) + ` */`
 	}
 
+	table := pgx.Identifier{params.Schema, params.Table}.Sanitize()
+	for _, index := range params.Indexes {
+		if index.Hidden {
+			// Keep predicates and sorting outside the base scan. PostgreSQL
+			// could otherwise use the hidden index even without a hint.
+			// Project ctid explicitly for $natural ordering.
+			table = "(SELECT ctid, * FROM " + table + " OFFSET 0) AS visible_documents"
+			break
+		}
+	}
+
 	if params.Capped && params.OnlyRecordIDs {
 		return fmt.Sprintf(
 			`SELECT %s %s FROM %s`,
 			params.Comment,
 			metadata.RecordIDColumn,
-			pgx.Identifier{params.Schema, params.Table}.Sanitize(),
+			table,
 		)
 	}
 
@@ -77,7 +89,7 @@ func prepareSelectClause(params *selectParams) string {
 			params.Comment,
 			metadata.RecordIDColumn,
 			metadata.DefaultColumn,
-			pgx.Identifier{params.Schema, params.Table}.Sanitize(),
+			table,
 		)
 	}
 
@@ -85,7 +97,7 @@ func prepareSelectClause(params *selectParams) string {
 		`SELECT %s %s FROM %s`,
 		params.Comment,
 		metadata.DefaultColumn,
-		pgx.Identifier{params.Schema, params.Table}.Sanitize(),
+		table,
 	)
 }
 
