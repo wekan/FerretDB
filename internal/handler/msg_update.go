@@ -194,6 +194,7 @@ func (h *Handler) updateDocument(ctx context.Context, params *common.UpdateParam
 	}
 
 	retry := retryFor(ctx)
+	budget := newValidationReplyBudget(h.MaxBsonObjectSizeBytes)
 	for i, u := range params.Updates {
 		if old, ok := retry.lookup(i); ok {
 			matched++
@@ -291,7 +292,9 @@ func (h *Handler) updateDocument(ctx context.Context, params *common.UpdateParam
 				Index: i, Code: int(commandErr.Code()), Message: commandErr.Err().Error(),
 			})
 			if failure, ok := commandErr.Err().(*handlererrors.ValidationFailure); ok {
-				entry.Set("errInfo", failure.Info)
+				if info := budget.take(failure.Info); info != nil {
+					entry.Set("errInfo", info)
+				}
 			}
 			writeErrors.Append(entry)
 			if params.Ordered {

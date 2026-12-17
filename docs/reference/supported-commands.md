@@ -276,8 +276,17 @@ is the original sampling decision. Diagnostics reuse these results and
 omit expressions skipped by logical short-circuiting.
 
 Diagnostics cover up to 16 nested levels and omit the details object
-when it exceeds 64 KiB. Failed rules can include
-field values, so treat error logs as potentially sensitive.
+when it exceeds 64 KiB. Failed rules can include field values, so treat
+error logs as potentially sensitive.
+
+Insert and update commands also limit the combined size of validation
+`errInfo` fields to 4 MiB or one quarter of the configured maximum BSON
+document size, whichever is smaller. At most one quarter of that allowance
+(1 MiB by default) goes to `details`. The limit applies across all internal
+batches of one command. When a detailed explanation no longer fits, the
+reply retains `failingDocumentId` if it fits. Each rejected operation keeps
+its index, code and message even if its entire `errInfo` field is omitted.
+Use the error code to detect rejection even when details are absent.
 
 ### Random sampling predicate
 

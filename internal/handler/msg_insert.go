@@ -26,6 +26,7 @@ import (
 
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/backends/decorators/oplog"
+	"github.com/FerretDB/FerretDB/internal/bson"
 	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -33,6 +34,45 @@ import (
 	"github.com/FerretDB/FerretDB/internal/util/lazyerrors"
 	"github.com/FerretDB/FerretDB/internal/util/must"
 )
+
+// Bound optional error information across the entire command, including
+// internal insert batches. Keep room for IDs even when large validator
+// descriptions exhaust the detail allowance.
+type validationReplyBudget struct {
+	remaining, details int64
+}
+
+func newValidationReplyBudget(maxDocumentSize int) validationReplyBudget {
+	limit := min(int64(maxDocumentSize)/4, 4<<20)
+	return validationReplyBudget{remaining: limit, details: min(limit/4, 1<<20)}
+}
+
+// take consumes a fresh failure document before the handler retains it.
+// Charge the BSON element type, terminated field name and encoded value.
+func (b *validationReplyBudget) take(info *types.Document) *types.Document {
+	if b.remaining <= 0 {
+		return nil
+	}
+	const header = 1 + len("errInfo") + 1
+	raw := info.Remove("details")
+	base := int64(header) + bson.DocumentSize(info)
+	if base > b.remaining {
+		return nil
+	}
+	if detail, ok := raw.(*types.Document); ok {
+		size := int64(1+len("details")+1) + bson.DocumentSize(detail)
+		if size <= b.details && base+size <= b.remaining {
+			info.Set("details", detail)
+			b.details -= size
+			b.remaining -= size
+		}
+	}
+	if info.Len() == 0 {
+		return nil
+	}
+	b.remaining -= base
+	return info
+}
 
 // WriteErrorDocument returns a document representation of the write error.
 //
@@ -97,6 +137,7 @@ func (h *Handler) MsgInsert(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 	var inserted, replayed int32
 	var writeErrors []*mongo.WriteError
 	validationInfo := make(map[int]*types.Document)
+	budget := newValidationReplyBudget(h.MaxBsonObjectSizeBytes)
 
 	var done bool
 	for !done {
@@ -131,7 +172,9 @@ func (h *Handler) MsgInsert(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 			if err = doc.ValidateData(); err == nil {
 				if code, err := indexChecks.ValidateWrite(connCtx, doc, nil); err != nil {
 					if failure, ok := err.(*handlererrors.ValidationFailure); ok {
-						validationInfo[i] = failure.Info
+						if info := budget.take(failure.Info); info != nil {
+							validationInfo[i] = info
+						}
 					}
 					writeErrors = append(writeErrors, &mongo.WriteError{
 						Index: i, Code: int(code), Message: err.Error(),

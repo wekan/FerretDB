@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Bound validation error details across insert and update batches.
+  Preserve operation indexes and error codes when dropping oversized
+  details, and retain rejected document IDs while space remains.
+
 - Include the original `$expr` and `$sampleRate` results in validation
   error 121. Distinguish missing results from BSON null and report
   expression evaluation failures without running the expression again.

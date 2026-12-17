@@ -411,3 +411,49 @@ func TestExpressionValidationDetails(t *testing.T) {
 	r = failure(bson.M{"$nor": bson.A{bson.M{"$sampleRate": 1}}})
 	require.True(t, r.Lookup("clausesSatisfied", "0", "details", "expressionResult").Boolean())
 }
+
+// A small command can produce much larger replies when every failure
+// includes the same schema description.
+func TestValidationBatchDetails(t *testing.T) {
+	ctx, c := setup.Setup(t)
+	const count = 20
+	docs := make([]any, count)
+	updates := make([]mongo.WriteModel, count)
+	for i := range count {
+		docs[i] = bson.M{"_id": i, "qty": 1}
+		updates[i] = mongo.NewUpdateOneModel().SetFilter(bson.M{"_id": i}).SetUpdate(bson.M{"$set": bson.M{"qty": 0}})
+	}
+	_, err := c.InsertMany(ctx, docs)
+	require.NoError(t, err)
+	validator := bson.M{"$jsonSchema": bson.M{"description": strings.Repeat("x", 60*1024), "properties": bson.M{"qty": bson.M{"minimum": 1}}}}
+	require.NoError(t, c.Database().RunCommand(ctx, bson.D{{"collMod", c.Name()}, {"validator", validator}}).Err())
+	check := func(err error, offset int) {
+		t.Helper()
+		var bulk mongo.BulkWriteException
+		require.ErrorAs(t, err, &bulk)
+		require.Len(t, bulk.WriteErrors, count)
+		total := 0
+		for i, we := range bulk.WriteErrors {
+			require.Equal(t, i, we.Index)
+			require.Equal(t, 121, we.Code)
+			require.Equal(t, int32(offset+i), we.Details.Lookup("failingDocumentId").Int32())
+			if detail, ok := we.Details.Lookup("details").DocumentOK(); ok {
+				total += len(detail)
+			}
+		}
+		require.Greater(t, total, 900*1024)
+		require.LessOrEqual(t, total, 1024*1024)
+		require.Zero(t, bulk.WriteErrors[count-1].Details.Lookup("details").Type)
+	}
+	_, err = c.BulkWrite(ctx, updates, options.BulkWrite().SetOrdered(false))
+	check(err, 0)
+	for i := range count {
+		docs[i] = bson.M{"_id": i + count, "qty": 0}
+	}
+	docs = append(docs, bson.M{"_id": 2 * count, "qty": 1})
+	_, err = c.InsertMany(ctx, docs, options.InsertMany().SetOrdered(false))
+	check(err, count)
+	n, err := c.CountDocuments(ctx, bson.M{"qty": 1})
+	require.NoError(t, err)
+	require.EqualValues(t, count+1, n)
+}
