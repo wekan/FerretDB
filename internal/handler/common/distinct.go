@@ -42,6 +42,7 @@ type DistinctParams struct {
 
 	Collation any `ferretdb:"collation,opt"`
 
+	MaxTimeMS        int64           `ferretdb:"maxTimeMS,opt,wholePositiveNumber"`
 	ReadConcern      *types.Document `ferretdb:"readConcern,ignored"`
 	LSID             any             `ferretdb:"lsid,ignored"`
 	TxnNumber        int64           `ferretdb:"txnNumber,ignored"`

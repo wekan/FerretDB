@@ -154,6 +154,7 @@ func testQueryCommandCompat(t *testing.T, testCases map[string]queryCommandCompa
 					compatDoc.Remove("operationTime")
 
 					targetDoc := ConvertDocument(t, targetRes)
+					targetDoc.Remove("operationTime")
 					testutil.AssertEqual(t, compatDoc, targetDoc)
 
 					targetDocs := targetRes.Map()["cursor"].(bson.D).Map()["firstBatch"].(primitive.A)

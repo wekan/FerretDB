@@ -322,7 +322,7 @@ newest push, and the platforms each test image publishes from its registry.
   Verify failure recovery and remaining write concern parsing
   against MongoDB. Implement
   replicated write acknowledgments with timeout handling.
-  Extend local transaction `afterClusterTime` waits to replicated and
+  Extend local session `afterClusterTime` waits to replicated and
   cross-process operation times. Implement historical snapshots for
   `atClusterTime` and verify remaining read concern parsing errors.
 - **Text index parity:** add native inverted-index execution. Verify remaining

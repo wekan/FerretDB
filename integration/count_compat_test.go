@@ -107,6 +107,7 @@ func testCountCompat(t *testing.T, testCases map[string]countCompatTestCase) {
 					compatDoc.Remove("operationTime")
 
 					targetDoc := ConvertDocument(t, targetRes)
+					targetDoc.Remove("operationTime")
 					testutil.AssertEqual(t, compatDoc, targetDoc)
 
 					if targetRes != nil || compatRes != nil {

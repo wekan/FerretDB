@@ -94,6 +94,7 @@ func testInsertCommandCompat(t *testing.T, testCases map[string]insertCommandCom
 					compatDoc.Remove("opTime")
 
 					targetDoc := ConvertDocument(t, targetRes)
+					targetDoc.Remove("operationTime")
 					testutil.AssertEqual(t, compatDoc, targetDoc)
 				})
 			}

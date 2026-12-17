@@ -73,7 +73,7 @@ func (h *Handler) MsgUpdate(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 	res.Set("nModified", modified)
 	res.Set("ok", float64(1))
 
-	return documentOpMsg(
+	return h.operationReply(connCtx, document,
 		res,
 	)
 }

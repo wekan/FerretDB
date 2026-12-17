@@ -16,12 +16,19 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/FerretDB/wire"
+	"github.com/FerretDB/wire/wirebson"
+
+	"github.com/FerretDB/FerretDB/internal/bson"
 	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/stages"
+	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
+	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/must"
 )
@@ -153,4 +160,90 @@ func (c *localOperationClock) wait(ctx context.Context, target types.Timestamp) 
 		case <-timer.C:
 		}
 	}
+}
+
+func publishesWriteTime(name string) bool {
+	switch name {
+	case "insert", "delete", "update", "findAndModify", "findandmodify":
+		return true
+	default:
+		return false
+	}
+}
+
+// operationReply adds the local applied timestamp before encoding a CRUD
+// response. Transaction statements must leave publication to commit.
+func (h *Handler) operationReply(ctx context.Context, request, reply *types.Document) (*wire.OpMsg, error) {
+	if !inTransaction(ctx) {
+		if publishesWriteTime(request.Command()) {
+			h.applied.publish(time.Now())
+		}
+		if request.Has("lsid") {
+			if stamp := h.applied.current(); stamp != 0 {
+				reply.Set("operationTime", stamp)
+			}
+		}
+	}
+	return documentOpMsg(reply)
+}
+
+// causalRead waits outside the mutation gate so a concurrent writer can
+// satisfy the requested time. A local write already published its storage
+// changes before exposing its timestamp, even if a later transaction is open.
+func (h *Handler) causalRead(ctx context.Context, msg *wire.OpMsg, header *wirebson.Document, name string, next func(context.Context, *wire.OpMsg) (*wire.OpMsg, error)) (*wire.OpMsg, error) {
+	raw, ok := header.Get("readConcern").(wirebson.AnyDocument)
+	if !ok {
+		return next(ctx, msg)
+	}
+	rc, err := bson.ToDocument(raw)
+	if err != nil {
+		return nil, err
+	}
+	if !rc.Has("afterClusterTime") {
+		return next(ctx, msg)
+	}
+	value, _ := rc.Get("afterClusterTime")
+	target, ok := value.(types.Timestamp)
+	if !ok {
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrTypeMismatch, "readConcern.afterClusterTime must be a timestamp")
+	}
+	if target == 0 || rc.Has("atClusterTime") || rc.Has("afterOpTime") {
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "afterClusterTime requires a nonzero timestamp without atClusterTime or afterOpTime")
+	}
+	if level, _ := rc.Get("level"); level == "linearizable" {
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "linearizable reads cannot specify afterClusterTime")
+	}
+	var limit int64
+	if v := header.Get("maxTimeMS"); v != nil {
+		limit, err = handlerparams.GetValidatedNumberParamWithMinValue(name, "maxTimeMS", v, 0)
+		if err != nil {
+			return nil, err
+		}
+		if limit > 0 {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, time.Duration(limit)*time.Millisecond)
+			defer cancel()
+		}
+	}
+	err = h.applied.wait(ctx, target)
+	if err == nil && h.applied.current() < target {
+		// An idle clock tick may have raced an unfinished write. Cross the
+		// gate once, without holding it during cursor execution.
+		var release func()
+		release, err = h.lockMutation(ctx)
+		if err == nil {
+			if h.applied.current() < target {
+				h.applied.publish(time.Now())
+			}
+			release()
+		}
+	}
+	var reply *wire.OpMsg
+	if err == nil {
+		reply, err = next(ctx, msg)
+	}
+	if limit > 0 && errors.Is(err, context.DeadlineExceeded) {
+		return nil, maxTimeMSExpiredError(name)
+	}
+	return reply, err
 }

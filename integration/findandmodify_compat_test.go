@@ -1073,6 +1073,7 @@ func testFindAndModifyCompat(t *testing.T, testCases map[string]findAndModifyCom
 					compat.Remove("operationTime")
 
 					target := ConvertDocument(t, targetMod)
+					target.Remove("operationTime")
 					testutil.AssertEqual(t, compat, target)
 
 					// To make sure that the results of modification are equal,

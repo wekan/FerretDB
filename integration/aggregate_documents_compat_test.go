@@ -229,6 +229,7 @@ func testAggregateCommandCompat(t *testing.T, testCases map[string]aggregateComm
 				compat.Remove("operationTime")
 
 				target := ConvertDocument(t, targetRes)
+				target.Remove("operationTime")
 				testutil.AssertEqual(t, compat, target)
 
 				if len(targetRes) > 0 || len(compatRes) > 0 {

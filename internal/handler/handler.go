@@ -211,6 +211,7 @@ func New(opts *NewOpts) (*Handler, error) {
 		sessionTimeout = time.Duration(logicalSessionTimeoutMinutes) * time.Minute
 	}
 	h := &Handler{
+		applied:  localOperationClock{last: types.NewTimestamp(time.Now(), 0)},
 		b:        b,
 		NewOpts:  opts,
 		cursors:  cursor.NewRegistry(logging.WithName(opts.L, "cursors")),

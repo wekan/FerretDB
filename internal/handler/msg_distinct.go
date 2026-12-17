@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/FerretDB/wire"
 
@@ -49,6 +50,11 @@ func (h *Handler) MsgDistinct(connCtx context.Context, msg *wire.OpMsg) (*wire.O
 		return nil, err
 	}
 
+	if params.MaxTimeMS > 0 {
+		var cancel context.CancelFunc
+		connCtx, cancel = context.WithTimeout(connCtx, time.Duration(params.MaxTimeMS)*time.Millisecond)
+		defer cancel()
+	}
 	if err := validateLegacySystemVariables(connCtx, params.Filter); err != nil {
 		return nil, err
 	}
@@ -75,9 +81,9 @@ func (h *Handler) MsgDistinct(connCtx context.Context, msg *wire.OpMsg) (*wire.O
 
 	distinct, _, err := h.executeDistinct(connCtx, c, params.Key, params.Filter, nil)
 	if err != nil {
-		return nil, err
+		return nil, handleMaxTimeMSError(err, params.MaxTimeMS, "distinct")
 	}
-	return documentOpMsg(must.NotFail(types.NewDocument("values", distinct, "ok", float64(1))))
+	return h.operationReply(connCtx, document, must.NotFail(types.NewDocument("values", distinct, "ok", float64(1))))
 }
 
 // executeDistinct consumes the same filtered values for distinct and explain.

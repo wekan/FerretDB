@@ -810,7 +810,7 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 		cursor.Close()
 	}
 
-	return documentOpMsg(
+	return h.operationReply(connCtx, document,
 		must.NotFail(types.NewDocument(
 			"cursor", must.NotFail(types.NewDocument(
 				"firstBatch", firstBatch,

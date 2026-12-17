@@ -20,6 +20,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/FerretDB/wire"
+	"github.com/FerretDB/wire/wirebson"
 	"github.com/stretchr/testify/require"
 
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -83,5 +85,36 @@ func TestTransactionCausalWait(t *testing.T) {
 		cancel()
 		require.ErrorIs(t, <-later, context.Canceled)
 		require.Equal(t, stamp+2, clock.current())
+	})
+}
+
+func TestSessionCausalRead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := &Handler{NewOpts: &NewOpts{}}
+		ctx := context.Background()
+		now := time.Now()
+		target := types.NewTimestamp(now.Add(time.Second), 0)
+		msg := wire.MustOpMsg("find", "items", "readConcern", wirebson.MustDocument("afterClusterTime", wirebson.Timestamp(target)))
+		header, err := msg.Section0()
+		require.NoError(t, err)
+		release, err := h.lockMutation(ctx)
+		require.NoError(t, err)
+		ready := make(chan error, 1)
+		run := func(context.Context, *wire.OpMsg) (*wire.OpMsg, error) { return msg, nil }
+		go func() { _, err := h.causalRead(ctx, msg, header, "find", run); ready <- err }()
+		time.Sleep(time.Second)
+		synctest.Wait()
+		require.Empty(t, ready)
+		release()
+		require.NoError(t, <-ready)
+		require.GreaterOrEqual(t, h.applied.current(), target)
+		// A later transaction must not block a read of an already published time.
+		release, err = h.lockMutation(ctx)
+		require.NoError(t, err)
+		defer release()
+		bounded, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		_, err = h.causalRead(bounded, msg, header, "find", run)
+		require.NoError(t, err)
 	})
 }

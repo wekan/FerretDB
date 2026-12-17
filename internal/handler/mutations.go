@@ -71,7 +71,8 @@ func (h *Handler) serializeMutationCommands() {
 			}
 			defer release()
 			response, err := inner(ctx, msg)
-			if err == nil {
+			// CRUD writes publish when constructing their session reply.
+			if err == nil && !publishesWriteTime(name) {
 				h.applied.publish(time.Now())
 			}
 			return response, err

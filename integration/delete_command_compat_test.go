@@ -158,5 +158,6 @@ func TestDeleteCommandCompatNotExistingDatabase(t *testing.T) {
 	compat.Remove("opTime")
 
 	target := ConvertDocument(t, targetRes)
+	target.Remove("operationTime")
 	testutil.AssertEqual(t, compat, target)
 }

@@ -85,7 +85,7 @@ func (h *Handler) MsgFindAndModify(connCtx context.Context, msg *wire.OpMsg) (*w
 
 	resDoc.Set("ok", float64(1))
 
-	return documentOpMsg(
+	return h.operationReply(connCtx, document,
 		resDoc,
 	)
 }

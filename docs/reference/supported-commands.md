@@ -785,7 +785,27 @@ FerretDB rejects `available`, `linearizable` and `afterOpTime` in a transaction.
 Historical reads with `snapshot` and `atClusterTime` return
 `OperationNotSupportedInTransaction` (263).
 
-#### Local transaction ordering
+#### Local session ordering
+
+Outside transactions, session replies for `insert`, `update`, `delete` and
+`findAndModify` report the completed write's `operationTime`. Ordinary
+`find`, `aggregate`, `count` and `distinct` reads accept
+`readConcern.afterClusterTime` and report the server's local operation time.
+A read after a completed write can proceed even while a later transaction
+is open. A timestamp that has yet to be reached can be bounded with
+`maxTimeMS`. An expired wait returns code 50.
+
+For example, use the same causally consistent Node.js driver session for
+both operations so the driver carries the timestamp.
+
+```js
+await client.withSession({ causalConsistency: true }, async session => {
+  await orders.insertOne({ _id: "A100", status: "new" }, { session })
+  return orders.findOne({ _id: "A100" }, { session, maxTimeMS: 2000 })
+})
+```
+
+#### Ordering transactions
 
 A successful `commitTransaction` returns a BSON timestamp in `operationTime`.
 To read after that commit, pass its timestamp as `readConcern.afterClusterTime`

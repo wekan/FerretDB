@@ -273,7 +273,7 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 		firstBatch.Append(doc)
 	}
 
-	return documentOpMsg(
+	return h.operationReply(connCtx, document,
 		must.NotFail(types.NewDocument(
 			"cursor", must.NotFail(types.NewDocument(
 				"firstBatch", firstBatch,

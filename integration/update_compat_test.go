@@ -377,6 +377,7 @@ func testUpdateCommandCompat(t *testing.T, testCases map[string]updateCommandCom
 							compat.Remove("opTime")
 
 							target := ConvertDocument(t, targetUpdateRes)
+							target.Remove("operationTime")
 							testutil.AssertEqual(t, compat, target)
 
 							if isMulti, ok := multi.(bool); ok && isMulti {

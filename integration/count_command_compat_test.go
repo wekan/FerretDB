@@ -106,6 +106,7 @@ func testCountCommandCompat(t *testing.T, testCases map[string]countCommandCompa
 					compatDoc.Remove("operationTime")
 
 					targetDoc := ConvertDocument(t, targetRes)
+					targetDoc.Remove("operationTime")
 					testutil.AssertEqual(t, compatDoc, targetDoc)
 
 					targetCount := targetRes.Map()["n"].(int32)

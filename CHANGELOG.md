@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Return operationTime for ordinary session reads and writes. Honor
+  afterClusterTime on find, aggregate, count and distinct outside transactions.
+  Support maxTimeMS on distinct and enforce deadlines during causal waits.
+
 - Return a local operationTime after successful transaction commits on
   SQLite and native PostgreSQL. Wait for afterClusterTime before opening
   a transaction snapshot, including when a driver starts with a write.

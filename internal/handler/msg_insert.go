@@ -232,7 +232,7 @@ func (h *Handler) MsgInsert(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 
 	res.Set("ok", float64(1))
 
-	return documentOpMsg(
+	return h.operationReply(connCtx, document,
 		res,
 	)
 }

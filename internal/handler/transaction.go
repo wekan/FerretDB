@@ -341,6 +341,12 @@ func (h *Handler) dispatchTransaction(ctx context.Context, msg *wire.OpMsg, name
 	}
 	finish := name == "commitTransaction" || name == "abortTransaction"
 	if !finish && header.Get("autocommit") == nil && header.Get("startTransaction") == nil {
+		switch name {
+		case "find", "aggregate", "distinct", "count":
+			if header.Get("readConcern") != nil {
+				return h.causalRead(ctx, msg, header, name, next)
+			}
+		}
 		return next(ctx, msg)
 	}
 

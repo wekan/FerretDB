@@ -1453,3 +1453,81 @@ func TestTransactionAfterClusterTime(t *testing.T) {
 	require.Equal(t, "visible", rows[0]["_id"])
 	require.NoError(t, finish(2))
 }
+
+func TestSessionOperationTime(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) {
+		t.Skip("requires local sessions")
+	}
+	ctx, coll := setup.Setup(t)
+	db := coll.Database()
+	writer, err := db.Client().StartSession()
+	require.NoError(t, err)
+	defer writer.EndSession(ctx)
+	write := mongo.NewSessionContext(ctx, writer)
+	key := bson.D{{"_id", "item"}}
+	require.ErrorIs(t, coll.FindOne(write, key).Err(), mongo.ErrNoDocuments)
+	initial := writer.OperationTime()
+	require.NotNil(t, initial)
+	_, err = coll.InsertOne(write, key)
+	require.NoError(t, err)
+	stamp := writer.OperationTime()
+	require.NotNil(t, stamp)
+	require.True(t, initial.Compare(*stamp) < 0)
+	reader, err := db.Client().StartSession()
+	require.NoError(t, err)
+	defer reader.EndSession(ctx)
+	require.NoError(t, reader.AdvanceOperationTime(stamp))
+	read := mongo.NewSessionContext(ctx, reader)
+	require.NoError(t, coll.FindOne(read, key).Err())
+	update := bson.D{{"$inc", bson.D{{"count", 1}}}}
+	_, err = coll.UpdateOne(write, key, update)
+	require.NoError(t, err)
+	advanced := func() {
+		t.Helper()
+		now := writer.OperationTime()
+		require.NotNil(t, now)
+		require.True(t, stamp.Compare(*now) < 0)
+		stamp = now
+	}
+	advanced()
+	require.NoError(t, coll.FindOneAndUpdate(write, key, update).Err())
+	advanced()
+	commands := []bson.D{
+		{{"find", coll.Name()}, {"filter", bson.D{{"count", 2}}}},
+		{{"count", coll.Name()}},
+		{{"distinct", coll.Name()}, {"key", "count"}},
+		{{"aggregate", coll.Name()}, {"pipeline", bson.A{}}, {"cursor", bson.D{}}},
+	}
+	for _, cmd := range commands {
+		run := func(target any) (primitive.Timestamp, error) {
+			var response struct {
+				Stamp primitive.Timestamp `bson:"operationTime"`
+			}
+			req := append(cmd, bson.E{Key: "readConcern", Value: bson.D{{"afterClusterTime", target}}}, bson.E{Key: "maxTimeMS", Value: 100})
+			err := db.RunCommand(ctx, req).Decode(&response)
+			return response.Stamp, err
+		}
+		seen, err := run(*stamp)
+		require.NoError(t, err)
+		require.True(t, seen.Compare(*stamp) >= 0)
+		for _, tc := range []struct {
+			value any
+			code  int32
+		}{
+			{primitive.Timestamp{T: uint32(time.Now().Unix() + 3600)}, 50},
+			{primitive.Timestamp{}, 72},
+			{"bad", 14},
+		} {
+			_, err = run(tc.value)
+			var ce mongo.CommandError
+			require.ErrorAs(t, err, &ce, cmd)
+			require.Equal(t, tc.code, ce.Code)
+		}
+	}
+	_, err = coll.DeleteOne(write, key)
+	require.NoError(t, err)
+	advanced()
+	require.NoError(t, reader.AdvanceOperationTime(stamp))
+	require.ErrorIs(t, coll.FindOne(read, key).Err(), mongo.ErrNoDocuments)
+}

@@ -81,7 +81,7 @@ func (h *Handler) MsgCount(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMs
 	if count.counted <= math.MaxInt32 {
 		n = int32(count.counted)
 	}
-	return documentOpMsg(must.NotFail(types.NewDocument("n", n, "ok", float64(1))))
+	return h.operationReply(connCtx, document, must.NotFail(types.NewDocument("n", n, "ok", float64(1))))
 }
 
 // countExecution holds the work completed by the count stage.
