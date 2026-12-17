@@ -16,6 +16,7 @@ package integration
 
 import (
 	"math"
+	"slices"
 	"strings"
 	"testing"
 
@@ -610,4 +611,44 @@ func TestJSONSchemaSetEquality(t *testing.T) {
 	require.Equal(t, int64(9), duplicate(bson.A{1, 9, int64(9), 1}).Int64())
 	require.Equal(t, bson.TypeNull, duplicate(bson.A{nil, 2, nil}).Type)
 	require.True(t, math.IsNaN(duplicate(bson.A{math.NaN(), math.NaN()}).Double()))
+}
+
+func TestSchemaFailureOrder(t *testing.T) {
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertOne(ctx, bson.M{"_id": 0})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		schema bson.D
+		value  any
+		want   []string
+	}{
+		{bson.D{{"minimum", 10}, {"maximum", 1}, {"multipleOf", 2}, {"enum", bson.A{6}}}, 5,
+			[]string{"multipleOf", "maximum", "minimum", "enum"}},
+		{bson.D{{"minLength", 5}, {"pattern", "^a"}, {"maxLength", 1}}, "xyz",
+			[]string{"pattern", "maxLength", "minLength"}},
+		{bson.D{{"items", bson.A{bson.M{"minimum": 3}}}, {"additionalItems", false}, {"uniqueItems", true}, {"maxItems", 1}, {"minItems", 3}}, bson.A{1, 1},
+			[]string{"minItems", "maxItems", "uniqueItems", "items", "additionalItems"}},
+		{bson.D{{"dependencies", bson.M{"n": bson.A{"missing"}}}, {"maxProperties", 1}, {"minProperties", 5}, {"required", bson.A{"absent"}}, {"patternProperties", bson.M{"^p": bson.M{"minimum": 2}}}, {"additionalProperties", false}, {"properties", bson.M{"n": bson.M{"minimum": 2}}}}, bson.M{"p": 1, "n": 1, "extra": 1},
+			[]string{"properties", "additionalProperties", "patternProperties", "required", "minProperties", "maxProperties", "dependencies"}},
+		{bson.D{{"bsonType", "int"}, {"enum", bson.A{1}}, {"not", bson.M{"type": "string"}}, {"oneOf", bson.A{bson.M{"type": "number"}}}, {"anyOf", bson.A{bson.M{"type": "array"}}}, {"allOf", bson.A{bson.M{"type": "object"}}}}, "abc",
+			[]string{"allOf", "anyOf", "oneOf", "not", "enum", "bsonType"}},
+	} {
+		for range 2 {
+			validator := bson.M{"$jsonSchema": bson.M{"properties": bson.M{"v": tc.schema}}}
+			require.NoError(t, c.Database().RunCommand(ctx, bson.D{{"collMod", c.Name()}, {"validator", validator}}).Err())
+			_, err = c.InsertOne(ctx, bson.M{"_id": 1, "v": tc.value})
+			var write mongo.WriteException
+			require.ErrorAs(t, err, &write)
+			require.Len(t, write.WriteErrors, 1)
+			require.Equal(t, 121, write.WriteErrors[0].Code)
+			rules, err := write.WriteErrors[0].Details.Lookup("details", "schemaRulesNotSatisfied", "0", "propertiesNotSatisfied", "0", "details").Array().Values()
+			require.NoError(t, err)
+			var got []string
+			for _, rule := range rules {
+				got = append(got, rule.Document().Lookup("operatorName").StringValue())
+			}
+			require.Equal(t, tc.want, got)
+			slices.Reverse(tc.schema)
+		}
+	}
 }

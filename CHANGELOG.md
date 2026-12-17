@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Report simultaneous `$jsonSchema` failures in MongoDB 8.0 keyword order,
+  including nested constraints and overlapping property restrictions.
+
 - Report array and property counts in validation error 121. Omit object
   contents from property count errors, give string length failures a
   specific reason and omit disabled exclusivity flags from numeric bounds.

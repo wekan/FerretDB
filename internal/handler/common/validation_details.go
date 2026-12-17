@@ -47,6 +47,17 @@ func copySchemaAnnotations(schema, out *types.Document) {
 	}
 }
 
+// MongoDB builds the schema matcher in keyword groups, independent of
+// BSON input order. The order here is for reporting only. Bounds include
+// their exclusivity flags and both property restrictions share one pass.
+var schemaFailureOrder = [...]string{
+	"pattern", "maxLength", "minLength", "multipleOf", "maximum", "minimum",
+	"minItems", "maxItems", "uniqueItems", "items", "additionalItems",
+	"properties", "additionalProperties", "patternProperties", "required",
+	"minProperties", "maxProperties", "dependencies",
+	"allOf", "anyOf", "oneOf", "not", "enum", "type", "bsonType",
+}
+
 // Reuse the matcher for independent constraints so diagnostics follow the
 // same numeric comparisons and BSON type semantics as the write decision.
 func failedSchemaRules(ctx context.Context, schema *types.Document, value any, depth int) *types.Array {
@@ -55,7 +66,10 @@ func failedSchemaRules(ctx context.Context, schema *types.Document, value any, d
 		return rules
 	}
 	obj, _ := value.(*types.Document)
-	for _, key := range schema.Keys() {
+	for _, key := range schemaFailureOrder {
+		if !schema.Has(key) {
+			continue
+		}
 		if ctx.Err() != nil {
 			break
 		}
@@ -372,14 +386,14 @@ func describeExtraProperties(ctx context.Context, schema, obj *types.Document, d
 	if err != nil {
 		return
 	}
-	if patterns.Len() > 0 {
-		rules.Append(must.NotFail(types.NewDocument("operatorName", "patternProperties", "details", patterns)))
-	}
 	if extras.Len() > 0 {
 		spec := must.NotFail(types.NewDocument("additionalProperties", false))
 		additional = must.NotFail(types.NewDocument("operatorName", "additionalProperties", "specifiedAs", spec, "additionalProperties", extras))
 	}
 	if additional != nil {
 		rules.Append(additional)
+	}
+	if patterns.Len() > 0 {
+		rules.Append(must.NotFail(types.NewDocument("operatorName", "patternProperties", "details", patterns)))
 	}
 }

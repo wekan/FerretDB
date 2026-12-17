@@ -282,6 +282,13 @@ required field appears in `missingProperties` on the failed `required`
 rule. Insert and update commands report errors in `writeErrors` with
 the original operation index. Unordered updates continue after a rejection.
 
+When several rules fail at the same schema level, FerretDB reports them
+in MongoDB 8.0 keyword order regardless of the order in the BSON document.
+For example, `multipleOf` comes before `maximum` and `minimum`, and
+`additionalProperties` comes before `patternProperties`. The same ordering
+applies inside nested schemas. Branch indexes still refer to positions in
+the original branch arrays.
+
 For `minItems` and `maxItems`, the failed rule includes the original array
 and its `numberOfItems`. Each nested array counts as one item. For
 `minProperties` and `maxProperties`, the rule reports `numberOfProperties`
