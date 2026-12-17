@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Match MongoDB 8.0 calendar arithmetic across skipped and repeated
+  local times in `$dateAdd` and `$dateSubtract`. Preserve the starting
+  offset when possible and advance through gaps by their actual length.
+  Check overflow at the lower BSON date boundary for non-millisecond units.
+
 - Clamp `$dateAdd` and `$dateSubtract` to the last valid day of the
   destination month for month, quarter and year arithmetic. Preserve
   elapsed hours through daylight-saving changes and handle large offsets

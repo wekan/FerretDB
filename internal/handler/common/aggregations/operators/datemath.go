@@ -548,6 +548,26 @@ func dateArithmeticZone(v any) (*time.Location, error) {
 	return loc, nil
 }
 
+// resolveCalendarTime interprets a target wall clock encoded in UTC.
+// Prefer the starting offset in an overlap, including for a zero interval.
+// In a gap, time.Date can normalize in either direction. MongoDB advances
+// by the gap, which need not be a whole hour.
+func resolveCalendarTime(start, wall time.Time) time.Time {
+	loc := start.Location()
+	_, offset := start.Zone()
+	candidate := wall.Add(-time.Duration(offset) * time.Second).In(loc)
+	if _, actual := candidate.Zone(); actual == offset {
+		return candidate
+	}
+	resolved := time.Date(wall.Year(), wall.Month(), wall.Day(), wall.Hour(), wall.Minute(), wall.Second(), wall.Nanosecond(), loc)
+	_, actual := resolved.Zone()
+	local := resolved.Add(time.Duration(actual) * time.Second)
+	if local.Before(wall) {
+		return resolved.Add(wall.Sub(local))
+	}
+	return resolved
+}
+
 func addTimeUnit(name string, t time.Time, unit string, amount int64) (time.Time, error) {
 	if max := dateAmountLimits[unit]; unit != "millisecond" && (amount > max || amount < -max) {
 		return time.Time{}, handlererrors.NewCommandErrorMsg(5976500, fmt.Sprintf("invalid dateAdd 'amount' parameter value: %d %s", amount, unit))
@@ -566,13 +586,15 @@ func addTimeUnit(name string, t time.Time, unit string, amount int64) (time.Time
 		year := int64(t.Year()) + floorDiv(target, 12)
 		month := time.Month((target%12+12)%12 + 1)
 		last := time.Date(int(year), month+1, 0, 0, 0, 0, 0, time.UTC).Day()
-		result = time.Date(int(year), month, min(t.Day(), last), t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), t.Location())
+		wall := time.Date(int(year), month, min(t.Day(), last), t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), time.UTC)
+		result = resolveCalendarTime(t, wall)
 	case "week", "day":
 		if unit == "week" {
 			amount *= 7
 		}
 		// Split whole Gregorian cycles to keep day counts within native int range.
-		result = t.AddDate(int(amount/146097)*400, 0, int(amount%146097))
+		wall := time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), time.UTC)
+		result = resolveCalendarTime(t, wall.AddDate(int(amount/146097)*400, 0, int(amount%146097)))
 	case "hour", "minute", "second":
 		scale, _ := unitMillis(unit)
 		result = time.Unix(t.Unix()+amount*(scale/1000), int64(t.Nanosecond()))
@@ -586,7 +608,11 @@ func addTimeUnit(name string, t time.Time, unit string, amount int64) (time.Time
 	default:
 		return time.Time{}, invalidUnitError(name, unit)
 	}
-	if !time.UnixMilli(result.UnixMilli()).Equal(result) {
+	// MongoDB 8.0 checks whole seconds before restoring milliseconds.
+	// At the lowest representable whole second, only an exact second
+	// survives this check. Millisecond arithmetic bypasses it above.
+	const minSecond = math.MinInt64 / 1000
+	if result.Unix() < minSecond || (result.Unix() == minSecond && result.Nanosecond() != 0) || !time.UnixMilli(result.UnixMilli()).Equal(result) {
 		return time.Time{}, handlererrors.NewCommandErrorMsg(5166406, "dateAdd overflowed")
 	}
 	return result, nil

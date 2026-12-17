@@ -15,6 +15,7 @@
 package integration
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -365,6 +366,26 @@ func TestAggregateDateArithmetic(t *testing.T) {
 		date, amount         any
 		want                 time.Time
 	}{
+		{"NYGapAdd", "$dateAdd", "day", "America/New_York", instant("2024-03-09T07:30:00.123Z"), 1, instant("2024-03-10T07:30:00.123Z")},
+		{"NYGapSubtract", "$dateSubtract", "day", "America/New_York", instant("2024-03-11T06:30:00.123Z"), 1, instant("2024-03-10T07:30:00.123Z")},
+		{"NYOverlapAdd", "$dateAdd", "day", "America/New_York", instant("2024-11-02T05:30:00.123Z"), 1, instant("2024-11-03T05:30:00.123Z")},
+		{"NYOverlapSubtract", "$dateSubtract", "day", "America/New_York", instant("2024-11-04T06:30:00.123Z"), 1, instant("2024-11-03T06:30:00.123Z")},
+		{"HelsinkiGapAdd", "$dateAdd", "day", "Europe/Helsinki", instant("2024-03-30T01:30:00.123Z"), 1, instant("2024-03-31T01:30:00.123Z")},
+		{"HelsinkiGapSubtract", "$dateSubtract", "day", "Europe/Helsinki", instant("2024-04-01T00:30:00.123Z"), 1, instant("2024-03-31T01:30:00.123Z")},
+		{"HelsinkiOverlapAdd", "$dateAdd", "day", "Europe/Helsinki", instant("2024-10-26T00:30:00.123Z"), 1, instant("2024-10-27T00:30:00.123Z")},
+		{"HelsinkiOverlapSubtract", "$dateSubtract", "day", "Europe/Helsinki", instant("2024-10-28T01:30:00.123Z"), 1, instant("2024-10-27T01:30:00.123Z")},
+		{"LordHoweGapAdd", "$dateAdd", "day", "Australia/Lord_Howe", instant("2024-10-04T15:45:00.123Z"), 1, instant("2024-10-05T15:45:00.123Z")},
+		{"LordHoweGapSubtract", "$dateSubtract", "day", "Australia/Lord_Howe", instant("2024-10-06T15:15:00.123Z"), 1, instant("2024-10-05T15:45:00.123Z")},
+		{"LordHoweOverlapAdd", "$dateAdd", "day", "Australia/Lord_Howe", instant("2024-04-05T14:45:00.123Z"), 1, instant("2024-04-06T14:45:00.123Z")},
+		{"LordHoweOverlapSubtract", "$dateSubtract", "day", "Australia/Lord_Howe", instant("2024-04-07T15:15:00.123Z"), 1, instant("2024-04-06T15:15:00.123Z")},
+		{"WinterToOverlap", "$dateAdd", "month", "America/New_York", instant("2024-01-03T06:30:00Z"), 10, instant("2024-11-03T06:30:00Z")},
+		{"SummerToOverlap", "$dateAdd", "month", "Europe/Helsinki", instant("2024-09-27T00:30:00Z"), 1, instant("2024-10-27T00:30:00Z")},
+		{"OverlapIdentity", "$dateAdd", "week", "America/New_York", instant("2024-11-03T06:30:00Z"), 0, instant("2024-11-03T06:30:00Z")},
+		{"SkippedDay", "$dateAdd", "day", "Pacific/Apia", instant("2011-12-29T22:00:00Z"), 1, instant("2011-12-30T22:00:00Z")},
+		{"MaximumMillis", "$dateAdd", "millisecond", "UTC", "$date", int64(math.MaxInt64), time.UnixMilli(math.MaxInt64)},
+		{"MinimumMillis", "$dateAdd", "millisecond", "UTC", "$date", int64(math.MinInt64), time.UnixMilli(math.MinInt64)},
+		{"LastDay", "$dateAdd", "day", "UTC", time.UnixMilli(math.MaxInt64 - 86400000), 1, time.UnixMilli(math.MaxInt64)},
+		{"FirstDay", "$dateSubtract", "day", "UTC", time.UnixMilli(math.MinInt64 + 86400000 + 808), 1, time.UnixMilli(math.MinInt64 + 808)},
 		{"CalendarDay", "$dateAdd", "day", "America/New_York", instant("2024-03-09T17:00:00Z"), whole, instant("2024-03-10T16:00:00Z")},
 		{"ElapsedHours", "$dateAdd", "hour", "America/New_York", instant("2024-03-09T17:00:00Z"), 24, instant("2024-03-10T17:00:00Z")},
 		{"LeapFebruary", "$dateAdd", "month", "UTC", instant("2024-01-31T12:15:30.123Z"), 1, instant("2024-02-29T12:15:30.123Z")},
@@ -400,6 +421,12 @@ func TestAggregateDateArithmeticErrors(t *testing.T) {
 	require.NoError(t, err)
 	epoch := time.UnixMilli(0)
 	for _, op := range []string{"$dateAdd", "$dateSubtract"} {
+		edge := int64(math.MaxInt64)
+		minCode := int32(159)
+		if op == "$dateSubtract" {
+			edge = math.MinInt64
+			minCode = 6045000
+		}
 		for _, tc := range []struct {
 			name string
 			spec any
@@ -419,6 +446,11 @@ func TestAggregateDateArithmeticErrors(t *testing.T) {
 			{"TimeZoneType", bson.D{{"startDate", "$date"}, {"unit", "day"}, {"amount", 1}, {"timezone", 1}}, 40517},
 			{"DecimalFraction", bson.D{{"startDate", epoch}, {"unit", "day"}, {"amount", fraction}}, 5166405},
 			{"EmptyZone", bson.D{{"startDate", epoch}, {"unit", "day"}, {"amount", 1}, {"timezone", ""}}, 40485},
+			{"LowPartialSecond", bson.D{{"startDate", time.UnixMilli(math.MinInt64)}, {"unit", "day"}, {"amount", 0}}, 5166406},
+			{"LowFraction", bson.D{{"startDate", time.UnixMilli(math.MinInt64 + 809)}, {"unit", "second"}, {"amount", 0}}, 5166406},
+			{"PastEdge", bson.D{{"startDate", time.UnixMilli(edge)}, {"unit", "day"}, {"amount", 1}}, 5166406},
+			{"MillisOverflow", bson.D{{"startDate", time.UnixMilli(edge)}, {"unit", "millisecond"}, {"amount", 1}}, 159},
+			{"MinimumAmount", bson.D{{"startDate", time.UnixMilli(-1)}, {"unit", "millisecond"}, {"amount", int64(math.MinInt64)}}, minCode},
 			{"DateOverflow", bson.D{{"startDate", epoch}, {"unit", "year"}, {"amount", 300000000}}, 5166406},
 			{"IntervalOverflow", bson.D{{"startDate", epoch}, {"unit", "year"}, {"amount", 584942418}}, 5976500},
 		} {
