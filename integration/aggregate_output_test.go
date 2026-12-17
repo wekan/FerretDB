@@ -831,6 +831,54 @@ func TestAggregateRoleDestinations(t *testing.T) {
 	var invalid mongo.CommandError
 	require.ErrorAs(t, db.RunCommand(ctx, bson.D{{"rolesInfo", 0}}).Err(), &invalid)
 	require.EqualValues(t, 2, invalid.Code)
+	details := func(database *mongo.Database, cmd bson.D) bson.M {
+		t.Helper()
+		var reply bson.M
+		require.NoError(t, database.RunCommand(ctx, cmd).Decode(&reply))
+		return reply
+	}
+	roleDocs := details(reader, bson.D{{"rolesInfo", bson.A{"read", grants[2]}}, {"showPrivileges", true}, {"showAuthenticationRestrictions", true}})["roles"].(bson.A)
+	require.Len(t, roleDocs, 2)
+	var expected bson.A
+	for i, entry := range roleDocs {
+		doc := entry.(bson.M)
+		require.Equal(t, bson.A{}, doc["authenticationRestrictions"])
+		require.Equal(t, bson.A{}, doc["inheritedAuthenticationRestrictions"])
+		require.Equal(t, doc["privileges"], doc["inheritedPrivileges"])
+		privs := doc["privileges"].(bson.A)
+		require.Len(t, privs, 2)
+		for j, priv := range privs {
+			resource := priv.(bson.M)["resource"]
+			require.Equal(t, bson.M{"db": doc["db"], "collection": []string{"", "system.js"}[j]}, resource)
+			actions := priv.(bson.M)["actions"]
+			require.Contains(t, actions, "find")
+			if i == 0 {
+				require.NotContains(t, actions, "insert")
+			} else {
+				require.Contains(t, actions, "insert")
+			}
+		}
+		expected = append(expected, privs...)
+	}
+	auth := details(reader, bson.D{{"connectionStatus", 1}, {"showPrivileges", true}})["authInfo"].(bson.M)
+	require.ElementsMatch(t, expected, auth["authenticatedUserPrivileges"])
+	account := details(db, bson.D{{"usersInfo", username}, {"showPrivileges", true}, {"showAuthenticationRestrictions", true}})["users"].(bson.A)[0].(bson.M)
+	require.ElementsMatch(t, expected, account["inheritedPrivileges"])
+	require.ElementsMatch(t, account["roles"], account["inheritedRoles"])
+	require.Equal(t, bson.A{}, account["authenticationRestrictions"])
+	fragment := details(db, bson.D{{"rolesInfo", bson.A{"read", "read", "readWrite"}}, {"showPrivileges", "asUserFragment"}, {"showAuthenticationRestrictions", true}})["userFragment"].(bson.M)
+	require.Len(t, fragment["roles"], 3)
+	require.Len(t, fragment["inheritedRoles"], 2)
+	require.Len(t, fragment["inheritedPrivileges"], 2)
+	require.Equal(t, bson.A{}, fragment["inheritedAuthenticationRestrictions"])
+	for _, priv := range fragment["inheritedPrivileges"].(bson.A) {
+		require.Contains(t, priv.(bson.M)["actions"], "insert")
+	}
+	for _, bad := range []bson.D{{{"rolesInfo", 1}, {"showPrivileges", "asUserFragment"}}, {{"usersInfo", 1}, {"showPrivileges", true}}} {
+		var ce mongo.CommandError
+		require.ErrorAs(t, db.RunCommand(ctx, bad).Err(), &ce)
+		require.EqualValues(t, 20, ce.Code)
+	}
 	var status bson.M
 	require.NoError(t, reader.RunCommand(ctx, bson.D{{"connectionStatus", 1}}).Decode(&status))
 	require.ElementsMatch(t, bson.A{bson.M{"role": "read", "db": db.Name()}, grants[2]}, status["authInfo"].(bson.M)["authenticatedUserRoles"])

@@ -596,8 +596,8 @@ embedded documents and interpret `0` as a document field name.
 | `usersInfo`                |                                  | ✅     |                                                           |
 |                            | `showCredentials`                | ✅     |                                                           |
 |                            | `showCustomData`                 | ⚠️     |                                                           |
-|                            | `showPrivileges`                 | ⚠️     |                                                           |
-|                            | `showAuthenticationRestrictions` | ⚠️     |                                                           |
+|                            | `showPrivileges`                 | ⚠️     | Exact user selectors only                                 |
+|                            | `showAuthenticationRestrictions` | ⚠️     | Exact user selectors only                                 |
 |                            | `filter`                         | ⚠️     | [Issue](https://github.com/FerretDB/FerretDB/issues/4141) |
 |                            | `comment`                        | ⚠️     |                                                           |
 
@@ -637,6 +637,31 @@ whole request fails with Unauthorized. The setup user can inspect any
 supported role and list the local built-ins for the current database with
 `reports.runCommand({ rolesInfo: 1, showBuiltinRoles: true })`. Without
 `showBuiltinRoles`, the listing is empty because custom roles are unavailable.
+
+To compare role definitions with the privileges of an account, run these
+commands as the setup user.
+
+```javascript
+reports.runCommand({ rolesInfo: "read", showPrivileges: true })
+reports.runCommand({
+  rolesInfo: ["read", output],
+  showPrivileges: "asUserFragment",
+  showAuthenticationRestrictions: true
+})
+reports.runCommand({ usersInfo: "analyst", showPrivileges: true })
+```
+
+The fragment combines actions for overlapping resources. It requires explicit
+role selectors. Privilege and restriction details for `usersInfo` require
+explicit user selectors. On the analyst's own connection, use
+`reports.runCommand({ connectionStatus: 1, showPrivileges: true })` and inspect
+`authInfo.authenticatedUserPrivileges`.
+
+These reports describe MongoDB 8.0 built-in role definitions. Some listed
+actions and resources, including `system.js`, are unavailable locally.
+The setup account's implicit access is outside the grant list.
+Restriction arrays are empty because local authentication restrictions
+cannot yet be configured.
 
 Coverage is partial. Administrative operations and system namespaces have
 additional restrictions. Custom roles, inheritance, complete command and
@@ -686,8 +711,8 @@ Do not use these checks as a tenant security boundary.
 |                            | `writeConcern`               | ⚠️     |                                                           |
 |                            | `comment`                    | ⚠️     |                                                           |
 | `rolesInfo`                |                              | ⚠️     | Local read and readWrite roles only                       |
-|                            | `showPrivileges`             | ❌     | Only the default false is accepted                        |
-|                            | `showAuthenticationRestrictions` | ❌  | Only the default false is accepted                        |
+|                            | `showPrivileges`             | ⚠️     | Boolean or asUserFragment for local roles                 |
+|                            | `showAuthenticationRestrictions` | ⚠️  | Empty lists for local roles                               |
 |                            | `showBuiltinRoles`           | ✅     | Lists supported built-ins for rolesInfo: 1                |
 |                            | `comment`                    | ⚠️     |                                                           |
 | `updateRole`               |                              | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1537) |
@@ -1965,7 +1990,7 @@ Local operations check for cancellation at several points.
 |                      | `maxSize` (result)     | ✅     | Scaled capped collection limit, as BSON int32 or int64 |
 | `connPoolStats`      |                        | ❌     | Unimplemented                    |
 | `connectionStatus`   |                        | ✅     | Basic command is fully supported |
-|                      | `showPrivileges`       | ✅     |                                  |
+|                      | `showPrivileges`       | ⚠️     | Local read and readWrite grants   |
 | `dataSize`           |                        | ✅     | Basic command is fully supported |
 |                      | `keyPattern`           | ⚠️     | Unimplemented                    |
 |                      | `min`                  | ⚠️     | Unimplemented                    |

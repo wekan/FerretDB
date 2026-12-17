@@ -45,13 +45,18 @@ func (h *Handler) MsgConnectionStatus(connCtx context.Context, msg *wire.OpMsg) 
 		)))
 	}
 
-	return documentOpMsg(
-		must.NotFail(types.NewDocument(
-			"authInfo", must.NotFail(types.NewDocument(
-				"authenticatedUsers", users,
-				"authenticatedUserRoles", common.AuthenticatedUserRoles(connCtx),
-			)),
-			"ok", float64(1),
-		)),
-	)
+	doc, err := opMsgDocument(msg)
+	if err != nil {
+		return nil, err
+	}
+	show, err := common.GetOptionalParam(doc, "showPrivileges", false)
+	if err != nil {
+		return nil, err
+	}
+	roles := common.AuthenticatedUserRoles(connCtx)
+	info := must.NotFail(types.NewDocument("authenticatedUsers", users, "authenticatedUserRoles", roles))
+	if show {
+		info.Set("authenticatedUserPrivileges", databasePrivileges(roles))
+	}
+	return documentOpMsg(must.NotFail(types.NewDocument("authInfo", info, "ok", float64(1))))
 }

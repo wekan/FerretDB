@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Report MongoDB 8.0 read and readWrite privilege metadata through
+  `rolesInfo`, exact `usersInfo` queries and `connectionStatus`. Combine
+  overlapping grants in `asUserFragment` and report empty authentication
+  restriction lists. Local enforcement remains partial.
+
 - Support `rolesInfo` for local read and readWrite roles. Account holders
   can inspect their own grants. The setup user can list supported built-ins
   and query roles across databases.

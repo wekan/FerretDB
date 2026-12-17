@@ -62,8 +62,7 @@ func (h *Handler) MsgUsersInfo(connCtx context.Context, msg *wire.OpMsg) (*wire.
 
 	common.Ignored(
 		document, h.L,
-		"showCustomData", "showPrivileges",
-		"showAuthenticationRestrictions", "comment", "filter",
+		"showCustomData", "comment", "filter",
 	)
 
 	var (
@@ -123,6 +122,18 @@ func (h *Handler) MsgUsersInfo(connCtx context.Context, msg *wire.OpMsg) (*wire.
 			"UserName must be either a string or an object",
 			document.Command(),
 		)
+	}
+
+	privileges, err := common.GetOptionalParam(document, "showPrivileges", false)
+	if err != nil {
+		return nil, err
+	}
+	restrictions, err := common.GetOptionalParam(document, "showAuthenticationRestrictions", false)
+	if err != nil {
+		return nil, err
+	}
+	if (privileges || restrictions) && (singleDB || allDBs) {
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrIllegalOperation, "Privilege or restriction details require exact-match usersInfo queries")
 	}
 
 	adminDB, err := h.b.Database("admin")
@@ -188,6 +199,21 @@ func (h *Handler) MsgUsersInfo(connCtx context.Context, msg *wire.OpMsg) (*wire.
 		}
 
 		if matches {
+			if privileges || restrictions {
+				raw, _ := v.Get("roles")
+				scope, err := common.GetRequiredParam[string](v, "db")
+				if err != nil {
+					return nil, err
+				}
+				roles, err := common.ParseUserRoles(scope, raw)
+				if err != nil {
+					return nil, err
+				}
+				addInheritedDetails(v, roles, true)
+				if restrictions {
+					v.Set("authenticationRestrictions", types.MakeArray(0))
+				}
+			}
 			res.Append(v)
 		}
 	}
@@ -303,9 +329,25 @@ func (h *Handler) MsgRolesInfo(ctx context.Context, msg *wire.OpMsg) (*wire.OpMs
 	if err != nil {
 		return nil, err
 	}
-	for _, key := range []string{"showPrivileges", "showAuthenticationRestrictions"} {
-		if err := common.UnimplementedNonDefault(doc, key, func(v any) bool { return v == false }); err != nil {
-			return nil, err
+	restrictions, err := common.GetOptionalParam(doc, "showAuthenticationRestrictions", false)
+	if err != nil {
+		return nil, err
+	}
+	var privileges, fragment bool
+	if doc.Has("showPrivileges") {
+		v, _ := doc.Get("showPrivileges")
+		switch value := v.(type) {
+		case bool:
+			privileges = value
+		case string:
+			fragment = value == "asUserFragment"
+		case int32, int64, float64:
+			privileges = value != int32(0) && value != int64(0) && value != float64(0)
+		default:
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "Invalid showPrivileges option")
+		}
+		if _, ok := v.(string); ok && !fragment {
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "Expected asUserFragment")
 		}
 	}
 	deny := func() error {
@@ -325,6 +367,9 @@ func (h *Handler) MsgRolesInfo(ctx context.Context, msg *wire.OpMsg) (*wire.OpMs
 		if !common.CanInspectRole(ctx, db, "") {
 			return nil, deny()
 		}
+		if fragment {
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrIllegalOperation, "Cannot get user fragment for all roles in a database")
+		}
 		refs = types.MakeArray(2)
 		if show {
 			refs.Append("read")
@@ -340,10 +385,78 @@ func (h *Handler) MsgRolesInfo(ctx context.Context, msg *wire.OpMsg) (*wire.OpMs
 		if !common.CanInspectRole(ctx, scope, name) {
 			return nil, deny()
 		}
+		if fragment {
+			result.Append(must.NotFail(types.NewDocument("role", name, "db", scope)))
+			continue
+		}
 		if name != "read" && name != "readWrite" {
 			continue
 		}
-		result.Append(must.NotFail(types.NewDocument("db", scope, "role", name, "roles", types.MakeArray(0), "inheritedRoles", types.MakeArray(0), "isBuiltin", true)))
+		role := must.NotFail(types.NewDocument("db", scope, "role", name, "roles", types.MakeArray(0), "inheritedRoles", types.MakeArray(0), "isBuiltin", true))
+		if privileges {
+			actions := types.MakeArray(2)
+			appendDatabasePrivileges(actions, scope, name == "readWrite")
+			role.Set("privileges", actions)
+			role.Set("inheritedPrivileges", actions.DeepCopy())
+		}
+		if restrictions {
+			role.Set("authenticationRestrictions", types.MakeArray(0))
+			role.Set("inheritedAuthenticationRestrictions", types.MakeArray(0))
+		}
+		result.Append(role)
+	}
+	if fragment {
+		user := must.NotFail(types.NewDocument("roles", result))
+		addInheritedDetails(user, result, restrictions)
+		return documentOpMsg(must.NotFail(types.NewDocument("userFragment", user, "ok", float64(1))))
 	}
 	return documentOpMsg(must.NotFail(types.NewDocument("roles", result, "ok", float64(1))))
+}
+
+// addInheritedDetails preserves requested roles but combines overlapping resources.
+func addInheritedDetails(user *types.Document, roles *types.Array, restrictions bool) {
+	inherited := common.ChangeUserRoles(types.MakeArray(0), roles, true)
+	user.Set("inheritedRoles", inherited)
+	user.Set("inheritedPrivileges", databasePrivileges(inherited))
+	if restrictions {
+		user.Set("inheritedAuthenticationRestrictions", types.MakeArray(0))
+	}
+}
+
+func databasePrivileges(roles *types.Array) *types.Array {
+	var databases []string
+	write := map[string]bool{}
+	for i := range roles.Len() {
+		role := must.NotFail(roles.Get(i)).(*types.Document)
+		db := must.NotFail(role.Get("db")).(string)
+		name := must.NotFail(role.Get("role")).(string)
+		if name != "read" && name != "readWrite" {
+			continue
+		}
+		if _, ok := write[db]; !ok {
+			databases = append(databases, db)
+		}
+		write[db] = write[db] || name == "readWrite"
+	}
+	result := types.MakeArray(2 * len(databases))
+	for _, db := range databases {
+		appendDatabasePrivileges(result, db, write[db])
+	}
+	return result
+}
+
+// MongoDB 8.0 built-in role metadata. Command authorization is handled separately.
+func appendDatabasePrivileges(result *types.Array, db string, write bool) {
+	names := []string{"changeStream", "collStats", "dbHash", "dbStats", "find", "killCursors", "listCollections", "listIndexes", "listSearchIndexes", "planCacheRead"}
+	if write {
+		names = []string{"changeStream", "cleanupStructuredEncryptionData", "collStats", "compactStructuredEncryptionData", "convertToCapped", "createCollection", "createIndex", "createSearchIndexes", "dbHash", "dbStats", "dropCollection", "dropIndex", "dropSearchIndex", "find", "insert", "killCursors", "listCollections", "listIndexes", "listSearchIndexes", "updateSearchIndex", "planCacheRead", "remove", "renameCollectionSameDB", "update"}
+	}
+	for _, collection := range []string{"", "system.js"} {
+		resource := must.NotFail(types.NewDocument("db", db, "collection", collection))
+		actions := types.MakeArray(len(names))
+		for _, name := range names {
+			actions.Append(name)
+		}
+		result.Append(must.NotFail(types.NewDocument("resource", resource, "actions", actions)))
+	}
 }
