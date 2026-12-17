@@ -177,6 +177,12 @@ before or after the geometry. MongoDB 8.0 also accepts a legacy
 `$centerSphere` in `$geoIntersects` and returns no matches when the
 circle is the last shape. Use `$geoWithin` to match locations within a circle.
 
+For a GeoJSON `GeometryCollection`, `$geoIntersects` ignores the wrapper’s
+`crs` field. Each member must have a supported coordinate reference system
+or omit `crs`. A malformed member invalidates the entire query geometry.
+Stored collections with invalid members do not match. Nested geometry
+collections are unsupported.
+
 Use `$geoIntersects` with `$geometry` to expire a series whose metadata
 geometry overlaps the query geometry. For example, a stored LineString
 can cross a queried polygon even when both endpoints are outside it. A

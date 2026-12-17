@@ -76,10 +76,7 @@ func parseGeoIntersects(value any) (*geoIntersectionShape, error) {
 // any component is invalid.
 func (shape *geoIntersectionShape) addGeoJSON(doc *types.Document, query bool) bool {
 	kind, _ := doc.Get("type")
-	strict, valid := GeoJSONCRS(doc)
-	if !valid || (strict && (!query || kind != "Polygon")) {
-		return false
-	}
+	// GeometryCollection parses each member with its own CRS. The wrapper has none.
 	if kind == "GeometryCollection" {
 		members, _ := doc.Get("geometries")
 		return allGeoIntersectionMembers(members, func(value any) bool {
@@ -90,6 +87,10 @@ func (shape *geoIntersectionShape) addGeoJSON(doc *types.Document, query bool) b
 			kind, _ := member.Get("type")
 			return kind != "GeometryCollection" && shape.addGeoJSON(member, false)
 		})
+	}
+	strict, valid := GeoJSONCRS(doc)
+	if !valid || (strict && (!query || kind != "Polygon")) {
+		return false
 	}
 	coords, _ := doc.Get("coordinates")
 	switch kind {

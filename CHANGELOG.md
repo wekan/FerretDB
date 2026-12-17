@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Match MongoDB 8.0 `$geoIntersects` handling of GeoJSON `GeometryCollection`
+  by validating coordinate reference systems on individual members and
+  ignoring the wrapper’s `crs` field in queries and stored values.
+
 - Stop planner and execution report generation on cancellation, including
   nested `$unionWith` branches with inline `$documents`. Check cancellation
   during recursive system variable substitution and correlated pipeline

@@ -1244,3 +1244,30 @@ func TestGeoJSONEmptyGeometries(t *testing.T) {
 		})
 	}
 }
+
+func TestGeoIntersectsCollectionCRS(t *testing.T) {
+	t.Parallel()
+	ctx, collection := setup.Setup(t)
+	crs := bson.D{{"type", "name"}, {"properties", bson.D{{"name", "unknown"}}}}
+	point := bson.D{{"type", "Point"}, {"coordinates", bson.A{1, 2}}}
+	group := func(member bson.D) bson.D {
+		return bson.D{{"type", "GeometryCollection"}, {"crs", crs}, {"geometries", bson.A{member}}}
+	}
+	bad := group(append(point, bson.E{Key: "crs", Value: crs}))
+	_, err := collection.InsertMany(ctx, []any{bson.D{{"location", group(point)}}, bson.D{{"location", bad}}, bson.D{{"location", bson.A{1, 2}}}})
+	require.NoError(t, err)
+	count := func(geometry bson.D) (int64, error) {
+		return collection.CountDocuments(ctx, bson.D{{"location", bson.D{{"$geoIntersects", bson.D{{"$geometry", geometry}}}}}})
+	}
+	for _, geometry := range []bson.D{point, group(point)} {
+		n, err := count(geometry)
+		require.NoError(t, err)
+		require.EqualValues(t, 2, n)
+	}
+	for _, geometry := range []bson.D{bad, group(group(point))} {
+		_, err := count(geometry)
+		var commandErr mongo.CommandError
+		require.ErrorAs(t, err, &commandErr)
+		require.EqualValues(t, 2, commandErr.Code)
+	}
+}
