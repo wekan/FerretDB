@@ -219,27 +219,29 @@ func (shape *geoIntersectionShape) indexRegions() s2.RegionUnion {
 	return regions
 }
 
-// sphereCovering uses MongoDB's default S2 index levels and cell budgets.
+// sphereCovering uses configured S2 index levels and cell budgets.
 // A multipart geometry shares a single budget across all of its members.
-func sphereCovering(doc *types.Document, version int32) (s2.CellUnion, error) {
+func sphereCovering(doc *types.Document, version int32, levels backends.SphereLevels) (s2.CellUnion, error) {
 	var shape geoIntersectionShape
 	if !shape.addGeoJSON(doc, false) {
 		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrCannotExtractGeoKeys, "invalid spherical geometry")
 	}
 	regions := shape.indexRegions()
-	coverer := s2.RegionCoverer{MinLevel: 2, MaxLevel: 16, MaxCells: 20}
+	coverer := s2.RegionCoverer{MaxCells: 20}
+	coverer.MinLevel, coverer.MaxLevel = levels.Resolve(version)
 	if version == 1 || version == 2 {
-		coverer = s2.RegionCoverer{MinLevel: 7, MaxLevel: 14, MaxCells: 50}
+		coverer.MaxCells = 50
 	}
 	if len(regions) == 1 {
-		return indexCovering(regions[0], coverer), nil
+		return indexCovering(regions[0], coverer)
 	}
-	return indexCovering(regions, coverer), nil
+	return indexCovering(regions, coverer)
 }
 
 // sphereGeometryKey selects the first key in BSON order. Version 3 uses
 // signed cell IDs, whose order differs from S2's unsigned cell order.
-func sphereGeometryKey(values []any, version int32, region geoWithinRegion, intersection s2.RegionUnion) (any, error) {
+func sphereGeometryKey(values []any, idx backends.IndexInfo, region geoWithinRegion, intersection s2.RegionUnion) (any, error) {
+	version := idx.Sphere2DIndexVersion
 	var best any
 	preferred := false
 	visit := func(cell s2.CellID) {
@@ -267,7 +269,7 @@ func sphereGeometryKey(values []any, version int32, region geoWithinRegion, inte
 			if kind, _ := v.Get("type"); kind == "Point" {
 				value, _ = v.Get("coordinates")
 			} else if _, ok := kind.(string); ok {
-				cells, err := sphereCovering(v, version)
+				cells, err := sphereCovering(v, version, idx.SphereLevels)
 				if err != nil {
 					return nil, err
 				}
@@ -286,7 +288,8 @@ func sphereGeometryKey(values []any, version int32, region geoWithinRegion, inte
 		}
 		cell := s2.CellIDFromLatLng(s2.LatLngFromDegrees(y, x))
 		if version == 1 || version == 2 {
-			cell = cell.Parent(14)
+			_, hi := idx.SphereLevels.Resolve(version)
+			cell = cell.Parent(hi)
 		}
 		visit(cell)
 	}
@@ -305,7 +308,7 @@ func sphereCompoundKey(doc *types.Document, idx backends.IndexInfo, paths []type
 		}
 		k := idx.Key[i]
 		if k.Sphere2D {
-			cell, err := sphereGeometryKey(values, idx.Sphere2DIndexVersion, regions[i], intersections[i])
+			cell, err := sphereGeometryKey(values, idx, regions[i], intersections[i])
 			if err != nil {
 				return nil, err
 			}

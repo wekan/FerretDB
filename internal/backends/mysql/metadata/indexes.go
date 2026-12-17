@@ -58,6 +58,7 @@ type IndexInfo struct {
 	Collation               *types.Document
 	PartialFilterExpression *types.Document
 	Sphere2DIndexVersion    int32
+	SphereLevels            backends.SphereLevels
 	Plane2DOptions          backends.Plane2DOptions
 	TextOptions             *backends.TextIndexOptions
 }
@@ -71,6 +72,7 @@ func (index IndexInfo) BackendInfo() backends.IndexInfo {
 		Collation:               index.Collation,
 		PartialFilterExpression: index.PartialFilterExpression,
 		Sphere2DIndexVersion:    index.Sphere2DIndexVersion,
+		SphereLevels:            index.SphereLevels,
 		Plane2DOptions:          index.Plane2DOptions,
 		TextOptions:             cloneTextOptions(index.TextOptions),
 		Unique:                  index.Unique,
@@ -117,6 +119,7 @@ func (indexes Indexes) deepCopy() Indexes {
 			SparseColumn:         index.SparseColumn,
 			Hidden:               index.Hidden,
 			Sphere2DIndexVersion: index.Sphere2DIndexVersion,
+			SphereLevels:         index.SphereLevels,
 			Plane2DOptions:       index.Plane2DOptions,
 			TextOptions:          cloneTextOptions(index.TextOptions),
 		}
@@ -231,6 +234,7 @@ func (indexes Indexes) marshal() *types.Array {
 				entry.Set("2dsphereIndexVersion", index.Sphere2DIndexVersion)
 			}
 		}
+		index.SphereLevels.AppendTo(entry)
 		if options := index.Plane2DOptions; options.Bits != 0 {
 			entry.Set("plane2DOptions", must.NotFail(types.NewDocument("min", options.Min, "max", options.Max, "bits", options.Bits)))
 		}
@@ -322,6 +326,7 @@ func (s *Indexes) unmarshal(a *types.Array) error {
 			Collation:               collation,
 			PartialFilterExpression: partial,
 			Sphere2DIndexVersion:    version,
+			SphereLevels:            backends.ReadSphereLevels(index),
 			Plane2DOptions:          planar,
 		}
 		if value, _ := index.Get("geoPrefixMultikey"); value != nil {

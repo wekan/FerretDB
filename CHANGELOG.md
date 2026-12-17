@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Validate and store `coarsestIndexedLevel` and `finestIndexedLevel` for
+  `2dsphere` indexes. Report explicit levels in `listIndexes` and apply
+  them to spherical key projections with `returnKey` and `$meta: "indexKey"`.
+
 - Compute `2dsphere` keys for lines, polygons, multipart geometries and
   geometry collections. Select intersecting S2 cells for point
   `$geoIntersects` queries and preserve version-specific key formats.

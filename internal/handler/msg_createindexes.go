@@ -319,6 +319,13 @@ func processIndex(command string, indexDoc *types.Document) (*backends.IndexInfo
 				return nil, err
 			}
 			index.Plane2DOptions = planar
+			if slices.ContainsFunc(index.Key, func(k backends.IndexKeyPair) bool { return k.Sphere2D }) {
+				levels, err := parseSphereLevels(indexDoc, index.Sphere2DIndexVersion)
+				if err != nil {
+					return nil, err
+				}
+				index.SphereLevels = levels
+			}
 			if err := validateTextIndexSpec(command, indexDoc, index); err != nil {
 				return nil, err
 			}
@@ -650,7 +657,9 @@ func processIndex(command string, indexDoc *types.Document) (*backends.IndexInfo
 				return nil, err
 			}
 
-		case "bits", "min", "max":
+		case "maxCellsInCovering":
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidIndexSpecificationOption, "The field 'maxCellsInCovering' is not valid for an index specification")
+		case "bits", "min", "max", "coarsestIndexedLevel", "finestIndexedLevel":
 			// Validated together after reading the index key.
 		case "storageEngine", "bucketSize", "wildcardProjection":
 			return nil, handlererrors.NewCommandErrorMsgWithArgument(
@@ -667,6 +676,39 @@ func processIndex(command string, indexDoc *types.Document) (*backends.IndexInfo
 			)
 		}
 	}
+}
+
+func parseSphereLevels(doc *types.Document, version int32) (backends.SphereLevels, error) {
+	var levels backends.SphereLevels
+	for _, field := range []string{"coarsestIndexedLevel", "finestIndexedLevel"} {
+		v, err := doc.Get(field)
+		if err != nil {
+			continue
+		}
+		n, ok := common.GeoNumber(v)
+		if !ok {
+			return levels, handlererrors.NewCommandErrorMsg(handlererrors.ErrTypeMismatch, "The field '"+field+"' must be a number")
+		}
+		if n != math.Trunc(n) || n < math.MinInt64 || n >= 1<<63 {
+			return levels, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, field+" must be exactly representable as a 64-bit integer")
+		}
+		level := int32(max(-1, min(n, 31)))
+		if field == "coarsestIndexedLevel" {
+			levels.Coarsest, levels.HasCoarsest = level, true
+		} else {
+			levels.Finest, levels.HasFinest = level, true
+		}
+	}
+	lo, hi := levels.Resolve(version)
+	switch {
+	case lo < 0:
+		return levels, handlererrors.NewCommandErrorMsg(16747, "coarsestIndexedLevel must be >= 0")
+	case hi > 30:
+		return levels, handlererrors.NewCommandErrorMsg(16748, "finestIndexedLevel must be <= 30")
+	case lo > hi:
+		return levels, handlererrors.NewCommandErrorMsg(16749, "finestIndexedLevel must be >= coarsestIndexedLevel")
+	}
+	return levels, nil
 }
 
 func processPlane2DOptions(command string, spec *types.Document, keys []backends.IndexKeyPair) (backends.Plane2DOptions, error) {

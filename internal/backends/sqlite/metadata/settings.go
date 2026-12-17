@@ -68,6 +68,7 @@ type IndexInfo struct {
 	PartialFilterExpression json.RawMessage `json:"partialFilterExpression,omitempty"`
 	// Sphere2DIndexVersion, when non-zero, is the 2dsphereIndexVersion option of a 2dsphere index.
 	Sphere2DIndexVersion int32                   `json:"sphere2dIndexVersion,omitempty"`
+	SphereLevels         backends.SphereLevels   `json:"sphereLevels,omitzero"`
 	Plane2DOptions       backends.Plane2DOptions `json:"plane2dOptions,omitzero"`
 }
 
@@ -109,6 +110,7 @@ func (s Settings) deepCopy() Settings {
 			Sparse:               index.Sparse,
 			Hidden:               index.Hidden,
 			Sphere2DIndexVersion: index.Sphere2DIndexVersion,
+			SphereLevels:         index.SphereLevels,
 			Plane2DOptions:       index.Plane2DOptions,
 		}
 

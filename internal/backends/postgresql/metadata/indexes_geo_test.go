@@ -31,7 +31,7 @@ func TestGeospatialIndexMetadata(t *testing.T) {
 		{Name: "flat", PgIndex: "flat", Key: []IndexKeyPair{{Field: "flat", Plane2D: true}},
 			Plane2DOptions: backends.Plane2DOptions{Min: -600, Max: 600, Bits: 16}},
 		{Name: "sphere", PgIndex: "sphere", Key: []IndexKeyPair{{Field: "location", Sphere2D: true}},
-			Hidden: true, Sphere2DIndexVersion: 3, PartialFilterExpression: must.NotFail(types.NewDocument("active", true))},
+			Hidden: true, Sphere2DIndexVersion: 3, SphereLevels: backends.SphereLevels{HasCoarsest: true, HasFinest: true, Finest: 8}, PartialFilterExpression: must.NotFail(types.NewDocument("active", true))},
 	}
 	encoded := original.marshal()
 	ordinary := must.NotFail(encoded.Get(0)).(*types.Document)

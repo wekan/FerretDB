@@ -14,7 +14,10 @@
 
 package common
 
-import "github.com/golang/geo/s2"
+import (
+	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
+	"github.com/golang/geo/s2"
+)
 
 // MongoDB's S2 coverer starts at the neighbors of the cap center and
 // refines large cells first. The order of equally ranked cells matters
@@ -61,7 +64,7 @@ func (q *sphereQueue) take() sphereCandidate {
 	return first
 }
 
-func indexCovering(region s2.Region, limits s2.RegionCoverer) s2.CellUnion {
+func indexCovering(region s2.Region, limits s2.RegionCoverer) (s2.CellUnion, error) {
 	var result s2.CellUnion
 	var queue sphereQueue
 	terminal := func(id s2.CellID) bool {
@@ -94,7 +97,7 @@ func indexCovering(region s2.Region, limits s2.RegionCoverer) s2.CellUnion {
 		queue.place(len(queue)-1, c)
 	}
 	cap := region.CapBound()
-	level := min(limits.MaxLevel, s2.MinWidthMetric.MaxLevel(2*cap.Radius().Radians()))
+	level := min(29, limits.MaxLevel, s2.MinWidthMetric.MaxLevel(2*cap.Radius().Radians()))
 	if level > 0 {
 		center := s2.CellIDFromLatLng(s2.LatLngFromPoint(cap.Center()))
 		for _, id := range center.VertexNeighbors(level) {
@@ -110,7 +113,11 @@ func indexCovering(region s2.Region, limits s2.RegionCoverer) s2.CellUnion {
 			}
 		}
 	}
+	// A forced minimum can override MaxCells even for a whole face.
 	for len(queue) > 0 {
+		if len(queue)+len(result) > 100000 {
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrCannotExtractGeoKeys, "spherical index covering exceeds 100000 cells")
+		}
 		c := queue.take()
 		if c.id.Level() >= limits.MinLevel && len(c.children) > 1 && len(result)+len(queue)+len(c.children) > limits.MaxCells {
 			result = append(result, c.id)
@@ -122,5 +129,5 @@ func indexCovering(region s2.Region, limits s2.RegionCoverer) s2.CellUnion {
 	}
 	result.Normalize()
 	result.Denormalize(limits.MinLevel, 1)
-	return result
+	return result, nil
 }

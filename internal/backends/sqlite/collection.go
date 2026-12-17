@@ -929,6 +929,7 @@ func (c *collection) CreateIndexes(ctx context.Context, params *backends.CreateI
 			Sparse:               index.Sparse,
 			Hidden:               index.Hidden,
 			Sphere2DIndexVersion: index.Sphere2DIndexVersion,
+			SphereLevels:         index.SphereLevels,
 			Plane2DOptions:       index.Plane2DOptions,
 		}
 

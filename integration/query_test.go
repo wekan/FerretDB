@@ -1672,3 +1672,47 @@ func TestQueryIndexKeySphereGeometries(t *testing.T) {
 		})
 	}
 }
+
+func TestQueryIndexKeySphereLevels(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		version int32
+		lo, hi  any
+		code    int32
+		want    any
+	}{
+		{"LineV2", 2, 6, 8, 0, "0f20000122"},
+		{"LineV3", 3, 6, 8, 0, int64(1153853890467201024)},
+		{"Negative", 3, -1, 8, 16747, nil},
+		{"TooFine", 3, 6, 31, 16748, nil},
+		{"Reversed", 3, 8, 6, 16749, nil},
+		{"Fraction", 3, 6, 8.5, 2, nil},
+		{"String", 3, "6", 8, 14, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, c := setup.Setup(t)
+			spec := bson.D{{"name", "s"}, {"key", bson.D{{"p", "2dsphere"}}}, {"2dsphereIndexVersion", tc.version}, {"coarsestIndexedLevel", tc.lo}, {"finestIndexedLevel", tc.hi}}
+			err := c.Database().RunCommand(ctx, bson.D{{"createIndexes", c.Name()}, {"indexes", bson.A{spec}}}).Err()
+			if tc.code != 0 {
+				var ce mongo.CommandError
+				require.ErrorAs(t, err, &ce)
+				require.Equal(t, tc.code, ce.Code)
+				return
+			}
+			require.NoError(t, err)
+			cur, err := c.Indexes().List(ctx)
+			require.NoError(t, err)
+			var rows []bson.M
+			require.NoError(t, cur.All(ctx, &rows))
+			require.Len(t, rows, 2)
+			require.Equal(t, int32(6), rows[1]["coarsestIndexedLevel"])
+			require.Equal(t, int32(8), rows[1]["finestIndexedLevel"])
+			_, err = c.InsertOne(ctx, bson.D{{"p", bson.D{{"type", "LineString"}, {"coordinates", bson.A{bson.A{1, 2}, bson.A{2, 3}}}}}})
+			require.NoError(t, err)
+			var key bson.M
+			require.NoError(t, c.FindOne(ctx, bson.D{}, options.FindOne().SetHint("s").SetReturnKey(true)).Decode(&key))
+			require.Equal(t, tc.want, key["p"])
+		})
+	}
+}

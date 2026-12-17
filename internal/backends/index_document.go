@@ -141,6 +141,7 @@ func (index IndexInfo) Document() *types.Document {
 		}
 
 		indexDoc.Set("2dsphereIndexVersion", sphereVersion)
+		index.SphereLevels.AppendTo(indexDoc)
 	}
 
 	if isPlane2D {

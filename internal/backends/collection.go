@@ -535,6 +535,7 @@ type IndexInfo struct {
 	PartialFilterExpression *types.Document
 	// Sphere2DIndexVersion, when non-zero, is the 2dsphereIndexVersion option of a 2dsphere index.
 	Sphere2DIndexVersion int32
+	SphereLevels         SphereLevels
 	// Plane2DOptions stores configurable bounds and geohash precision for a 2d index.
 	Plane2DOptions Plane2DOptions
 }
@@ -668,3 +669,44 @@ func (cc *collectionContract) DropIndexes(ctx context.Context, params *DropIndex
 var (
 	_ Collection = (*collectionContract)(nil)
 )
+
+// SphereLevels distinguishes an explicit level zero from a default.
+type SphereLevels struct {
+	Coarsest, Finest       int32
+	HasCoarsest, HasFinest bool
+}
+
+// Resolve applies the defaults for this spherical index version.
+func (l SphereLevels) Resolve(version int32) (int, int) {
+	lo, hi := 2, 16
+	if version == 1 || version == 2 {
+		lo, hi = 7, 14
+	}
+	if l.HasCoarsest {
+		lo = int(l.Coarsest)
+	}
+	if l.HasFinest {
+		hi = int(l.Finest)
+	}
+	return lo, hi
+}
+
+// AppendTo preserves only explicitly supplied options in catalog documents.
+func (l SphereLevels) AppendTo(doc *types.Document) {
+	if l.HasCoarsest {
+		doc.Set("coarsestIndexedLevel", l.Coarsest)
+	}
+	if l.HasFinest {
+		doc.Set("finestIndexedLevel", l.Finest)
+	}
+}
+
+// ReadSphereLevels decodes validated catalog settings.
+func ReadSphereLevels(doc *types.Document) SphereLevels {
+	lo, _ := doc.Get("coarsestIndexedLevel")
+	hi, _ := doc.Get("finestIndexedLevel")
+	var l SphereLevels
+	l.Coarsest, l.HasCoarsest = lo.(int32)
+	l.Finest, l.HasFinest = hi.(int32)
+	return l
+}

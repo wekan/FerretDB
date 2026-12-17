@@ -254,7 +254,7 @@ document per match with `returnKey`.
 
 For a `2dsphere` index, key projections support legacy longitude-latitude
 pairs and GeoJSON Points. A version 3 index returns a signed BSON Int64
-S2 cell identifier. Versions 1 and 2 return a level-14 face path string.
+S2 cell identifier. Versions 1 and 2 return a face path string at level 14 by default.
 For example, the point `[0, 0]` produces `1152921504606846977` in version 3
 and `"0f20000000000000"` in versions 1 and 2. Use a hint or an eligible
 spherical `$geoWithin` or `$geoIntersects` filter.
@@ -265,9 +265,26 @@ geometry. Components of a multipart geometry share the cell budget.
 A full hinted scan returns the first key in BSON order. A point
 `$geoIntersects` query prefers a cell covering the intersection, so the
 same document can return different keys for different query points.
-This behavior was checked with default version 2 and 3 index settings.
-Custom covering parameters and exact key selection for non-point query
-regions remain unverified.
+Exact key selection for non-point query regions remains unverified.
+
+Use integer levels from 0 through 30 to control the size of covering cells.
+Higher levels produce smaller cells. The coarsest level must be less than
+or equal to the finest. Defaults are 2 through 16 for version 3 and 7
+through 14 for versions 1 and 2. Version 3 always uses leaf cells for
+individual points. Older versions use the finest configured level.
+
+```js
+db.routes.createIndex(
+  { path: "2dsphere" },
+  { name: "routeCells", coarsestIndexedLevel: 6, finestIndexedLevel: 8 }
+)
+db.routes.find({}).hint("routeCells").returnKey()
+```
+
+`listIndexes` reports explicitly configured levels. A large minimum level
+can force a broad geometry to generate many cells. FerretDB stops key
+generation if the covering grows beyond 100,000 cells. The index option
+`maxCellsInCovering` is invalid.
 
 A compound index such as `{ tenant: 1, start: "2dsphere", end: "2dsphere" }`
 includes a document with either point. A missing location contributes

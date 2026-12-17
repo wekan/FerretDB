@@ -44,6 +44,7 @@ func (index IndexInfo) BackendInfo() (backends.IndexInfo, error) {
 		ExpireAfterSeconds:   index.ExpireAfterSeconds,
 		Hidden:               index.Hidden,
 		Sphere2DIndexVersion: index.Sphere2DIndexVersion,
+		SphereLevels:         index.SphereLevels,
 		Plane2DOptions:       index.Plane2DOptions,
 		Key:                  make([]backends.IndexKeyPair, len(index.Key)),
 	}

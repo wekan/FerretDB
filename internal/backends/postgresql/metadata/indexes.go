@@ -44,6 +44,7 @@ type IndexInfo struct {
 	Collation               *types.Document
 	PartialFilterExpression *types.Document
 	Sphere2DIndexVersion    int32
+	SphereLevels            backends.SphereLevels
 	Plane2DOptions          backends.Plane2DOptions
 	TextOptions             *backends.TextIndexOptions
 }
@@ -78,6 +79,7 @@ func (indexes Indexes) deepCopy() Indexes {
 			Sparse:               index.Sparse,
 			Hidden:               index.Hidden,
 			Sphere2DIndexVersion: index.Sphere2DIndexVersion,
+			SphereLevels:         index.SphereLevels,
 			Plane2DOptions:       index.Plane2DOptions,
 		}
 		if index.TextOptions != nil {
@@ -162,6 +164,7 @@ func (indexes Indexes) marshal() *types.Array {
 		if index.Sphere2DIndexVersion != 0 {
 			entry.Set("2dsphereIndexVersion", index.Sphere2DIndexVersion)
 		}
+		index.SphereLevels.AppendTo(entry)
 		if options := index.Plane2DOptions; options.Bits != 0 {
 			entry.Set("plane2DOptions", must.NotFail(types.NewDocument("min", options.Min, "max", options.Max, "bits", options.Bits)))
 		}
@@ -263,6 +266,7 @@ func (s *Indexes) unmarshal(a *types.Array) error {
 			Collation:               collation,
 			PartialFilterExpression: partial,
 			Sphere2DIndexVersion:    version,
+			SphereLevels:            backends.ReadSphereLevels(index),
 			Plane2DOptions:          planar,
 		}
 		if value, _ := index.Get("textOptions"); value != nil {

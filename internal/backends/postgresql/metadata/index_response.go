@@ -40,6 +40,7 @@ func (index IndexInfo) BackendInfo() backends.IndexInfo {
 		Collation:               index.Collation,
 		PartialFilterExpression: index.PartialFilterExpression,
 		Sphere2DIndexVersion:    index.Sphere2DIndexVersion,
+		SphereLevels:            index.SphereLevels,
 		Plane2DOptions:          index.Plane2DOptions,
 		Unique:                  index.Unique,
 		Sparse:                  index.Sparse,
