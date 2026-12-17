@@ -16,11 +16,14 @@ package common
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 
 	"github.com/FerretDB/FerretDB/internal/bson"
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
 	"github.com/FerretDB/FerretDB/internal/handler/commonpath"
+	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/must"
@@ -35,7 +38,14 @@ func describeQuery(ctx context.Context, doc, filter *types.Document, matched boo
 	if filter.Len() > 1 {
 		children := types.MakeArray(filter.Len())
 		for _, key := range filter.Keys() {
-			children.Append(must.NotFail(types.NewDocument(key, must.NotFail(filter.Get(key)))))
+			child := must.NotFail(types.NewDocument(key, must.NotFail(filter.Get(key))))
+			// Implicit conjunctions split the original predicate into new documents.
+			if trace, _ := ctx.Value(validationTraceKey{}).(*validationTrace); trace != nil {
+				if result, ok := trace.results[validationClause{filter, key}]; ok {
+					trace.results[validationClause{child, key}] = result
+				}
+			}
+			children.Append(child)
 		}
 		return describeLogical(ctx, doc, "$and", children, matched, depth)
 	}
@@ -49,6 +59,33 @@ func describeQuery(ctx context.Context, doc, filter *types.Document, matched boo
 			return nil
 		}
 		return describeLogical(ctx, doc, key, children, matched, depth)
+	case "$expr", "$sampleRate":
+		trace, _ := ctx.Value(validationTraceKey{}).(*validationTrace)
+		if trace == nil {
+			return nil
+		}
+		result, ok := trace.results[validationClause{filter, key}]
+		if !ok {
+			return nil
+		}
+		detail.Set("specifiedAs", filter)
+		if result.err != nil {
+			detail.Set("reason", "failed to evaluate aggregation expression")
+			var ce *handlererrors.CommandError
+			if errors.As(result.err, &ce) {
+				detail.Set("details", must.NotFail(types.NewDocument("code", int32(ce.Code()), "codeName", ce.Code().String(), "errmsg", ce.Err().Error())))
+			}
+			return detail
+		}
+		reason := "expression did not match"
+		if matched {
+			reason = "expression did match"
+		}
+		detail.Set("reason", reason)
+		if result.value != nil {
+			detail.Set("expressionResult", result.value)
+		}
+		return detail
 	case "$jsonSchema":
 		schema, ok := arg.(*types.Document)
 		if !ok {
@@ -118,7 +155,7 @@ func describeLogical(ctx context.Context, doc *types.Document, op string, childr
 		if !ok || ctx.Err() != nil {
 			return nil
 		}
-		if !repeatableClause(child) {
+		if ctx.Value(validationTraceKey{}) == nil && !repeatableClause(child) {
 			continue
 		}
 		pass, err := FilterDocumentContext(ctx, doc, child)
@@ -307,4 +344,41 @@ func repeatableClause(filter *types.Document) bool {
 		}
 	}
 	return true
+}
+
+// A validation trace belongs to one post-image. Clause identity includes
+// the parent filter because separate branches may have identical operands.
+type validationTraceKey struct{}
+type validationClause struct {
+	filter *types.Document
+	key    string
+}
+type validationResult struct {
+	value any
+	err   error
+}
+type validationTrace struct {
+	results map[validationClause]validationResult
+	replay  bool
+}
+
+func (t *validationTrace) evaluate(ctx context.Context, doc, filter *types.Document, key string, arg any) (bool, error) {
+	clause := validationClause{filter, key}
+	if t.replay {
+		result, ok := t.results[clause]
+		if !ok {
+			return false, errors.New("validation clause was short-circuited")
+		}
+		// A recorded evaluation error is itself a failed clause. Let the
+		// formatter include its cause instead of dropping the clause.
+		return result.err == nil && operators.IsTruthy(result.value), nil
+	}
+	var result validationResult
+	if key == "$expr" {
+		result.value, result.err = evaluateFilterExpression(ctx, doc, must.NotFail(types.NewDocument(key, arg)))
+	} else {
+		result.value, result.err = filterOperator(ctx, doc, key, arg)
+	}
+	t.results[clause] = result
+	return result.err == nil && operators.IsTruthy(result.value), result.err
 }

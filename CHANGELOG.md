@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Include the original `$expr` and `$sampleRate` results in validation
+  error 121. Distinguish missing results from BSON null and report
+  expression evaluation failures without running the expression again.
+
 - Include array, modulo and bitwise predicate failures in error 121.
   Report distinct BSON types for multikey type checks and distinguish
   incompatible values from a failed numeric or bitwise condition.

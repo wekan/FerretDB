@@ -367,3 +367,47 @@ func TestQueryValidationDetails(t *testing.T) {
 	require.Equal(t, "string", r.Lookup("consideredTypes", "1").StringValue())
 	require.Zero(t, r.Lookup("consideredTypes", "2").Type)
 }
+
+func TestExpressionValidationDetails(t *testing.T) {
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertOne(ctx, bson.M{"_id": 0})
+	require.NoError(t, err)
+	failure := func(filter any) bson.Raw {
+		t.Helper()
+		require.NoError(t, c.Database().RunCommand(ctx, bson.D{{"collMod", c.Name()}, {"validator", filter}}).Err())
+		_, err := c.InsertOne(ctx, bson.M{"_id": 1, "qty": 0, "limit": 5, "empty": nil})
+		var write mongo.WriteException
+		require.ErrorAs(t, err, &write)
+		require.Len(t, write.WriteErrors, 1)
+		require.Equal(t, 121, write.WriteErrors[0].Code)
+		details, err := write.WriteErrors[0].Details.LookupErr("details")
+		require.NoError(t, err)
+		return details.Document()
+	}
+	r := failure(bson.M{"$expr": bson.M{"$gt": bson.A{"$qty", "$limit"}}})
+	require.Equal(t, "$expr", r.Lookup("operatorName").StringValue())
+	require.False(t, r.Lookup("expressionResult").Boolean())
+	require.Equal(t, "$qty", r.Lookup("specifiedAs", "$expr", "$gt", "0").StringValue())
+	r = failure(bson.M{"$expr": "$qty"})
+	require.Equal(t, int32(0), r.Lookup("expressionResult").Int32())
+	r = failure(bson.M{"$expr": "$empty"})
+	require.Equal(t, bson.TypeNull, r.Lookup("expressionResult").Type)
+	r = failure(bson.M{"$expr": "$absent"})
+	require.Zero(t, r.Lookup("expressionResult").Type)
+	r = failure(bson.M{"$nor": bson.A{bson.M{"$expr": "$limit"}}})
+	require.Equal(t, int32(5), r.Lookup("clausesSatisfied", "0", "details", "expressionResult").Int32())
+	r = failure(bson.M{"$or": bson.A{bson.M{"$expr": "$qty"}, bson.M{"$sampleRate": 0}}})
+	require.Equal(t, int32(0), r.Lookup("clausesNotSatisfied", "0", "details", "expressionResult").Int32())
+	require.False(t, r.Lookup("clausesNotSatisfied", "1", "details", "expressionResult").Boolean())
+	r = failure(bson.D{{"qty", 0}, {"$expr", "$qty"}})
+	require.Equal(t, int32(0), r.Lookup("clausesNotSatisfied", "0", "details", "expressionResult").Int32())
+	r = failure(bson.M{"$expr": bson.M{"$divide": bson.A{"$limit", "$qty"}}})
+	require.Equal(t, "failed to evaluate aggregation expression", r.Lookup("reason").StringValue())
+	require.Zero(t, r.Lookup("expressionResult").Type)
+
+	r = failure(bson.M{"$and": bson.A{bson.M{"$expr": bson.M{"$divide": bson.A{"$limit", "$qty"}}}, bson.M{"$sampleRate": 0}}})
+	require.Equal(t, "failed to evaluate aggregation expression", r.Lookup("clausesNotSatisfied", "0", "details", "reason").StringValue())
+	require.Zero(t, r.Lookup("clausesNotSatisfied", "1").Type)
+	r = failure(bson.M{"$nor": bson.A{bson.M{"$sampleRate": 1}}})
+	require.True(t, r.Lookup("clausesSatisfied", "0", "details", "expressionResult").Boolean())
+}

@@ -67,7 +67,8 @@ newest push, and the platforms each test image publishes from its registry.
   Implement locale-specific collection defaults and index comparison semantics.
   Extend the single-member `$$CLUSTER_TIME` clock to durable replication
   positions when the backend exposes a shared deployment clock.
-  Extend error 121 details to expressions and remaining query predicates.
+  Verify error 121 exception details across expression operators, nested
+  negation of evaluation errors and remaining query predicates.
   Verify positional multikey paths, nested clause ordering, exact reason strings
   and field ordering for schema keywords. Verify diagnostic
   size limits across batches. Check rule changes between validation

@@ -267,9 +267,16 @@ For example, if the second of three `$and` clauses fails, its entry has
 in `clausesSatisfied`. A rejected `$not` describes its matching child.
 Logical clauses may include a nested `$jsonSchema` validator.
 
+For `$expr`, `expressionResult` contains the original BSON result before
+conversion to a boolean. For example, a validator of `{ $expr: "$qty" }`
+reports zero for a zero quantity, null for an explicit null and omits the
+result when the field is missing. An evaluation error has a reason and,
+when available, nested command error details. For `$sampleRate`, the result
+is the original sampling decision. Diagnostics reuse these results and
+omit expressions skipped by logical short-circuiting.
+
 Diagnostics cover up to 16 nested levels and omit the details object
-when it exceeds 64 KiB. Some predicates, including `$expr` and
-`$sampleRate`, may report only the document ID. Failed rules can include
+when it exceeds 64 KiB. Failed rules can include
 field values, so treat error logs as potentially sensitive.
 
 ### Random sampling predicate

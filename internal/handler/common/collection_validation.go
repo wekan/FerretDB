@@ -91,8 +91,8 @@ func WithValidationBypass(ctx context.Context, doc *types.Document) context.Cont
 }
 
 type documentRule struct {
-	filter         *types.Document
-	moderate, warn bool
+	filter                           *types.Document
+	moderate, warn, traceExpressions bool
 }
 
 func loadRule(ctx context.Context, options backends.ValidationOptions) (documentRule, error) {
@@ -100,14 +100,24 @@ func loadRule(ctx context.Context, options backends.ValidationOptions) (document
 		return documentRule{}, nil
 	}
 	filter, err := sjson.Unmarshal([]byte(options.Validator))
-	return documentRule{filter: filter, moderate: options.Level == "moderate", warn: options.Action == "warn"}, err
+	if err != nil {
+		return documentRule{}, err
+	}
+	return documentRule{filter: filter, moderate: options.Level == "moderate", warn: options.Action == "warn",
+		traceExpressions: options.Action != "warn" && !repeatableClause(filter)}, nil
 }
 
 func (r documentRule) check(ctx context.Context, doc, old *types.Document) (handlererrors.ErrorCode, error) {
 	if r.filter == nil {
 		return 0, nil
 	}
-	ok, err := FilterDocumentContext(ctx, doc, r.filter)
+	checkCtx := ctx
+	var trace *validationTrace
+	if r.traceExpressions {
+		trace = &validationTrace{results: make(map[validationClause]validationResult)}
+		checkCtx = context.WithValue(ctx, validationTraceKey{}, trace)
+	}
+	ok, err := FilterDocumentContext(checkCtx, doc, r.filter)
 	if err == nil && ok {
 		return 0, nil
 	}
@@ -120,5 +130,8 @@ func (r documentRule) check(ctx context.Context, doc, old *types.Document) (hand
 		slog.WarnContext(ctx, "Document would fail validation")
 		return 0, nil
 	}
-	return handlererrors.ErrDocumentValidationFailure, validationFailure(ctx, r.filter, doc)
+	if trace != nil {
+		trace.replay = true
+	}
+	return handlererrors.ErrDocumentValidationFailure, validationFailure(checkCtx, r.filter, doc)
 }

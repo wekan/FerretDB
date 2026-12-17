@@ -222,7 +222,16 @@ func FilterDocumentContext(ctx context.Context, doc, filter *types.Document) (bo
 		}
 
 		// top-level filters are ANDed together
-		matches, err := filterDocumentPair(ctx, doc, filterKey, filterValue)
+		var matches bool
+		var trace *validationTrace
+		if filterKey == "$expr" || filterKey == "$sampleRate" {
+			trace, _ = ctx.Value(validationTraceKey{}).(*validationTrace)
+		}
+		if trace != nil {
+			matches, err = trace.evaluate(ctx, doc, filter, filterKey, filterValue)
+		} else {
+			matches, err = filterDocumentPair(ctx, doc, filterKey, filterValue)
+		}
 		if err != nil {
 			return false, lazyerrors.Error(err)
 		}
@@ -530,18 +539,23 @@ func filterOperator(ctx context.Context, doc *types.Document, operator string, f
 // However, if non-boolean result is returned from processing aggregation expression,
 // it returns false for null or zero value and true for all other values.
 func filterExprOperator(ctx context.Context, doc, filter *types.Document) (bool, error) {
+	v, err := evaluateFilterExpression(ctx, doc, filter)
+	return err == nil && operators.IsTruthy(v), err
+}
+
+func evaluateFilterExpression(ctx context.Context, doc, filter *types.Document) (any, error) {
 	// TODO https://github.com/FerretDB/FerretDB/issues/3170
 	op, err := operators.NewExprContext(ctx, filter, "$expr")
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 
 	v, err := operators.ProcessPreservingMissingContext(ctx, op, doc)
 	if err != nil {
-		return false, lazyerrors.Error(err)
+		return nil, lazyerrors.Error(err)
 	}
 
-	return operators.IsTruthy(v), nil
+	return v, nil
 }
 
 // ValidateWhere checks find predicates even when the scan produces no rows.

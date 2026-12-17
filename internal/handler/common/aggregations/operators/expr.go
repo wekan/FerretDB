@@ -59,11 +59,11 @@ func NewExprContext(ctx context.Context, exprValue *types.Document, errArgument 
 
 // Process implements Operator interface.
 func (e *expr) Process(doc *types.Document) (any, error) {
-	return e.processWithContext(context.Background(), doc)
+	return missingAsNull(e.processWithContext(context.Background(), doc))
 }
 
 func (e *expr) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
-	return e.processExpr(ctx, e.exprValue, doc)
+	return e.processExpr(ctx, e.exprValue, doc, true)
 }
 
 // processExpr recursively validates operators and expressions.
@@ -150,7 +150,7 @@ func (e *expr) validateExpr(ctx context.Context, exprValue any) error {
 // Each array values and document fields are processed recursively.
 // String expression is evaluated if any, and Null is returned if field is missing.
 // Any value that does not require processing, it returns the original value.
-func (e *expr) processExpr(ctx context.Context, exprValue any, doc *types.Document) (any, error) {
+func (e *expr) processExpr(ctx context.Context, exprValue any, doc *types.Document, preserveMissing bool) (any, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -163,7 +163,7 @@ func (e *expr) processExpr(ctx context.Context, exprValue any, doc *types.Docume
 				return nil, lazyerrors.Error(err)
 			}
 
-			v, err := processOperatorContext(ctx, op, doc, false)
+			v, err := processOperatorContext(ctx, op, doc, preserveMissing)
 			if err != nil {
 				// Process does not return error for existing operators
 				return nil, lazyerrors.Error(err)
@@ -187,7 +187,7 @@ func (e *expr) processExpr(ctx context.Context, exprValue any, doc *types.Docume
 				return nil, lazyerrors.Error(err)
 			}
 
-			processed, err := e.processExpr(ctx, v, doc)
+			processed, err := e.processExpr(ctx, v, doc, false)
 			if err != nil {
 				return nil, lazyerrors.Error(err)
 			}
@@ -212,7 +212,7 @@ func (e *expr) processExpr(ctx context.Context, exprValue any, doc *types.Docume
 				return nil, lazyerrors.Error(err)
 			}
 
-			processed, err := e.processExpr(ctx, v, doc)
+			processed, err := e.processExpr(ctx, v, doc, false)
 			if err != nil {
 				return nil, lazyerrors.Error(err)
 			}
@@ -237,7 +237,10 @@ func (e *expr) processExpr(ctx context.Context, exprValue any, doc *types.Docume
 
 		v, err := expression.Evaluate(doc)
 		if err != nil {
-			// missing field is set to null
+			// Keep a missing top-level result distinct from explicit BSON null.
+			if preserveMissing {
+				return nil, nil
+			}
 			return types.Null, nil
 		}
 
