@@ -44,6 +44,7 @@ type catalogExecutor interface {
 }
 
 type collectionOptions struct {
+	Validation      backends.ValidationOptions `json:",omitzero"`
 	UUID            string
 	CappedSize      int64
 	CappedDocuments int64
@@ -98,12 +99,12 @@ func (c catalog) collections(ctx context.Context, database, name string) ([]back
 			return nil, err
 		}
 		result = append(result, backends.CollectionInfo{
-			Name:            string(name),
-			UUID:            options.UUID,
-			CappedSize:      options.CappedSize,
-			CappedDocuments: options.CappedDocuments,
-			NaturalOrder:    true,
-			IndexBounds:     true,
+			Name:       string(name),
+			UUID:       options.UUID,
+			CappedSize: options.CappedSize,
+			Validation: options.Validation, CappedDocuments: options.CappedDocuments,
+			NaturalOrder: true,
+			IndexBounds:  true,
 		})
 	}
 	slices.SortFunc(result, func(a, b backends.CollectionInfo) int { return strings.Compare(a.Name, b.Name) })
@@ -132,9 +133,9 @@ func (c catalog) createCollection(ctx context.Context, database string, params *
 		return err
 	}
 	options, err := json.Marshal(collectionOptions{
-		UUID:            uuid.NewString(),
-		CappedSize:      params.CappedSize,
-		CappedDocuments: params.CappedDocuments,
+		UUID:       uuid.NewString(),
+		CappedSize: params.CappedSize,
+		Validation: params.Validation, CappedDocuments: params.CappedDocuments,
 	})
 	if err != nil {
 		return err
@@ -196,7 +197,7 @@ func (c catalog) dropCollectionWithSnapshot(ctx context.Context, database, name 
 			if err != nil {
 				return err
 			}
-			info := backends.CollectionInfo{UUID: options.UUID, CappedSize: options.CappedSize, CappedDocuments: options.CappedDocuments}
+			info := backends.CollectionInfo{UUID: options.UUID, CappedSize: options.CappedSize, Validation: options.Validation, CappedDocuments: options.CappedDocuments}
 			if !expected.Matches(info, indexes) {
 				return backends.ErrRenameTargetChanged
 			}
@@ -399,4 +400,28 @@ func (c catalog) lockCollection(ctx context.Context, database, name string) (int
 		_, err = c.db.ExecContext(ctx, "UPDATE ferret_collections SET options = options WHERE collection_id = "+p(1), id)
 	}
 	return id, err
+}
+
+// SetValidation merges only supplied settings under the collection catalog lock.
+func (d *database) SetValidation(ctx context.Context, name string, patch backends.ValidationOptions) error {
+	return d.b.updateCatalog(ctx, func(c catalog) error {
+		id, err := c.lockCollection(ctx, d.name, name)
+		if errors.Is(err, sql.ErrNoRows) {
+			return backends.NewError(backends.ErrorCodeCollectionDoesNotExist, nil)
+		}
+		if err != nil {
+			return err
+		}
+		options, err := c.optionsByCollectionID(ctx, id)
+		if err != nil {
+			return err
+		}
+		options.Validation.Apply(patch)
+		raw, err := json.Marshal(options)
+		if err != nil {
+			return err
+		}
+		_, err = c.db.ExecContext(ctx, "UPDATE ferret_collections SET options = "+c.dialect.bind(1)+" WHERE collection_id = "+c.dialect.bind(2), raw, id)
+		return err
+	})
 }

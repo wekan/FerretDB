@@ -45,6 +45,30 @@ func mustCollectionGet(t *testing.T, ctx context.Context, r *Registry, dbName, c
 	return c
 }
 
+func TestCollectionValidationSettings(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Ctx(t)
+	sp, err := state.NewProvider("")
+	require.NoError(t, err)
+	uri := testutil.TestSQLiteURI(t, "")
+	db := testutil.DatabaseName(t)
+	original := backends.ValidationOptions{Validator: "{}", Level: "strict", Action: "error"}
+	func() {
+		r, err := NewRegistry(uri, 100, testutil.Logger(t), sp)
+		require.NoError(t, err)
+		defer r.Close()
+		created, err := r.CollectionCreate(ctx, &CollectionCreateParams{DBName: db, Name: "orders", Validation: original})
+		require.NoError(t, err)
+		require.True(t, created)
+		require.NoError(t, r.SetValidation(ctx, db, "orders", backends.ValidationOptions{Level: "moderate"}))
+	}()
+	reopened, err := NewRegistry(uri, 100, testutil.Logger(t), sp)
+	require.NoError(t, err)
+	t.Cleanup(reopened.Close)
+	original.Level = "moderate"
+	require.Equal(t, original, mustCollectionGet(t, ctx, reopened, db, "orders").Settings.Validation)
+}
+
 func TestTimeSeriesCollectionSettings(t *testing.T) {
 	t.Parallel()
 	ctx := testutil.Ctx(t)

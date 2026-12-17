@@ -614,6 +614,7 @@ func (r *Registry) CollectionList(ctx context.Context, dbName string) ([]*Collec
 
 // CollectionCreateParams contains parameters for CollectionCreate.
 type CollectionCreateParams struct {
+	Validation         backends.ValidationOptions
 	ChangeStreamImages *bool
 	DBName             string
 	Name               string
@@ -721,6 +722,7 @@ func (r *Registry) collectionCreate(ctx context.Context, p *pgxpool.Pool, params
 		TableName:          tableName,
 		CappedSize:         params.CappedSize,
 		CappedDocuments:    params.CappedDocuments,
+		Validation:         params.Validation,
 		ChangeStreamImages: params.ChangeStreamImages,
 	}
 
@@ -1105,7 +1107,8 @@ func (r *Registry) CollectionRename(ctx context.Context, dbName string, params *
 				if expected != nil {
 					info := backends.CollectionInfo{
 						UUID: target.UUID, CappedSize: target.CappedSize,
-						CappedDocuments: target.CappedDocuments, ChangeStreamImages: target.ChangeStreamImages,
+						CappedDocuments: target.CappedDocuments, Validation: target.Validation,
+						ChangeStreamImages: target.ChangeStreamImages,
 					}
 					if !expected.Matches(info, target.Indexes.BackendIndexes()) {
 						return backends.ErrRenameTargetChanged

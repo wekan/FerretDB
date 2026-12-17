@@ -178,7 +178,38 @@ Unicode string length, regex patterns, numeric bounds, `multipleOf`,
 `enum`, `allOf`, `anyOf`, `oneOf` and `not`. If you set
 `additionalProperties: false`, account for the stored `_id` field.
 Unknown keywords are rejected. This predicate filters existing documents.
-Persistent collection validators for writes are still pending.
+
+### Collection validation
+
+On ordinary collections, store a supported match predicate or `$jsonSchema`
+with `create`. Use `collMod` to replace the predicate or change individual
+options. The following example uses the `order` predicate above on a new collection.
+
+```javascript
+db.runCommand({
+  create: "orders",
+  validator: order,
+  validationLevel: "strict",
+  validationAction: "error"
+})
+db.runCommand({ collMod: "orders", validationLevel: "moderate" })
+db.getCollectionInfos({ name: "orders" })[0].options
+```
+
+By default, `strict` checks inserts and modified documents. The default
+`error` action rejects failures with code 121. Use `moderate` to keep
+checking inserts and updates to valid documents while allowing edits to
+existing invalid documents. Use `off` to suspend checks, or `warn` to log
+a warning and allow an invalid write. Changing the rule leaves existing
+documents untouched. Set `validator: {}` to clear the predicate.
+
+These checks apply to ordinary CRUD writes, upserts, `findAndModify`,
+`$merge` and `$out`. A failed `$out` leaves the destination intact.
+An authorized bypass applies to the current operation only. SQLite,
+native PostgreSQL and the shared SQL store persist validation settings.
+Time-series collections do not support these options. Detailed MongoDB
+validation failure reports and concurrent rule changes across server
+processes remain incomplete.
 
 ### Random sampling predicate
 
@@ -714,8 +745,7 @@ A request to bypass validation on these writes returns Unauthorized
 requires write access even when bypass is disabled.
 
 Read-only pipelines may set the flag without a separate privilege.
-The trusted setup account can request bypass. These checks cover permission
-to request the option. They do not implement collection validators.
+The trusted setup account can request bypass for [collection validation](#collection-validation).
 
 #### List accessible databases
 
@@ -1944,9 +1974,9 @@ The local suite exercises these plans on Turso and DuckDB.
 |                                   |                                | `hidden`                  | ⚠️     |                                                           |
 |                                   |                                | `prepareUnique`           | ⚠️     |                                                           |
 |                                   |                                | `unique`                  | ⚠️     |                                                           |
-|                                   | `validator`                    |                           | ⚠️     |                                                           |
-|                                   |                                | `validationLevel`         | ⚠️     |                                                           |
-|                                   |                                | `validationAction`        | ⚠️     |                                                           |
+|                                   | `validator`                    |                           | ⚠️     | Supported query predicates on ordinary collections        |
+|                                   | `validationLevel`              |                           | ⚠️     | strict, moderate or off                                   |
+|                                   | `validationAction`             |                           | ⚠️     | error or warn                                             |
 |                                   | `viewOn` (Views)               |                           | ⚠️     |                                                           |
 |                                   | `pipeline` (Views)             |                           | ⚠️     |                                                           |
 |                                   | `cappedSize`                   |                           | ⚠️     |                                                           |
@@ -1976,9 +2006,9 @@ The local suite exercises these plans on Turso and DuckDB.
 |                                   | `size`                         |                           | ✅️    |                                                           |
 |                                   | `max`                          |                           | ✅     |                                                           |
 |                                   | `storageEngine`                |                           | ⚠️     | Ignored                                                   |
-|                                   | `validator`                    |                           | ⚠️     | Not implemented in PostgreSQL                             |
-|                                   | `validationLevel`              |                           | ⚠️     | Unimplemented                                             |
-|                                   | `validationAction`             |                           | ⚠️     | Unimplemented                                             |
+|                                   | `validator`                    |                           | ⚠️     | Supported query predicates on ordinary collections        |
+|                                   | `validationLevel`              |                           | ⚠️     | strict, moderate or off                                   |
+|                                   | `validationAction`             |                           | ⚠️     | error or warn                                             |
 |                                   | `indexOptionDefaults`          |                           | ⚠️     | Ignored                                                   |
 |                                   | `viewOn`                       |                           | ⚠️     | Unimplemented                                             |
 |                                   | `pipeline`                     |                           | ⚠️     | Unimplemented                                             |

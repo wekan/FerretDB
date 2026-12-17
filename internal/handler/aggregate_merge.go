@@ -444,7 +444,7 @@ func (h *Handler) mergeDocument(ctx context.Context, m *aggregateMerge, coll bac
 	if bson.DocumentSize(doc) > int64(h.MaxBsonObjectSizeBytes) {
 		return handlererrors.NewCommandErrorMsg(handlererrors.ErrBSONObjectTooLarge, "$merge document exceeds maximum BSON size")
 	}
-	if code, err := checks.Validate(doc); err != nil {
+	if code, err := checks.ValidateWrite(ctx, doc, nil); err != nil {
 		return handlererrors.NewCommandErrorMsg(code, err.Error())
 	}
 	_, err := coll.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{doc}})

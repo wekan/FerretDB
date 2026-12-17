@@ -395,3 +395,18 @@ func (j *ChangeJournal) checkReadError(ctx context.Context, readErr error) error
 	}
 	return readErr
 }
+
+// SetValidation updates the persisted collection rules.
+func (r *Registry) SetValidation(ctx context.Context, dbName, name string, options backends.ValidationOptions) error {
+	return r.withCollectionSettings(ctx, dbName, name, func(tx *fsql.Tx, c *Collection) error {
+		if c.TimeSeries() {
+			return backends.ErrTimeSeriesUnsupported
+		}
+		c.Settings.Validation.Apply(options)
+		q := fmt.Sprintf("UPDATE %q SET settings = ? WHERE name = ? AND table_name = ?", metadataTableName)
+		if _, err := tx.ExecContext(ctx, q, &c.Settings, c.Name, c.TableName); err != nil {
+			return err
+		}
+		return nil
+	})
+}

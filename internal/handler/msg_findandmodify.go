@@ -50,6 +50,7 @@ func (h *Handler) MsgFindAndModify(connCtx context.Context, msg *wire.OpMsg) (*w
 		return nil, lazyerrors.Error(err)
 	}
 
+	connCtx = common.WithValidationBypass(connCtx, document)
 	params, err := common.GetFindAndModifyParams(document, h.L)
 	if err != nil {
 		return nil, err

@@ -71,16 +71,13 @@ func (h *Handler) MsgCreate(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 	}
 
 	unimplementedFields := []string{
-		"validator",
-		"validationLevel",
-		"validationAction",
 		"viewOn",
 		"pipeline",
 	}
 	if ts == nil {
 		unimplementedFields = append(unimplementedFields, "expireAfterSeconds")
 	} else {
-		for _, option := range []string{"validator", "viewOn", "clusteredIndex", "changeStreamPreAndPostImages"} {
+		for _, option := range []string{"validator", "validationLevel", "validationAction", "viewOn", "clusteredIndex", "changeStreamPreAndPostImages"} {
 			if document.Has(option) && (option != "changeStreamPreAndPostImages" || imageSetting != nil) {
 				dbName, _ := document.Get("$db")
 				name, _ := document.Get("create")
@@ -113,7 +110,11 @@ func (h *Handler) MsgCreate(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 		return nil, err
 	}
 
-	params := backends.CreateCollectionParams{
+	validation, err := common.ParseValidation(document)
+	if err != nil {
+		return nil, err
+	}
+	params := backends.CreateCollectionParams{Validation: validation,
 		Name: collectionName, TimeSeries: ts, ChangeStreamImages: imageSetting,
 	}
 
@@ -173,7 +174,7 @@ func (h *Handler) MsgCreate(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 			)),
 		)
 
-	case errors.Is(err, backends.ErrTimeSeriesUnsupported):
+	case errors.Is(err, backends.ErrTimeSeriesUnsupported), errors.Is(err, backends.ErrValidationUnsupported):
 		return nil, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrNotImplemented, err.Error(), "create")
 
 	case backends.ErrorCodeIs(err, backends.ErrorCodeCollectionNameIsInvalid):

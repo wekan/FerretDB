@@ -111,6 +111,7 @@ func (h *Handler) writeAggregateOutput(ctx context.Context, output *aggregateOut
 		create.TimeSeries = &staging
 	}
 	if output.expected != nil {
+		create.Validation = output.expected.Collection.Validation
 		create.ChangeStreamImages = output.expected.Collection.ChangeStreamImages
 	}
 	if err := output.db.CreateCollection(ctx, create); err != nil {
@@ -132,6 +133,13 @@ func (h *Handler) writeAggregateOutput(ctx context.Context, output *aggregateOut
 		}
 	}()
 
+	var checks common.IndexChecks
+	if create.Validation.Validator != "" {
+		checks, err = common.LoadIndexChecks(ctx, coll)
+		if err != nil {
+			return err
+		}
+	}
 	batch := make([]*types.Document, 0, max(1, h.BatchSize))
 	for {
 		_, doc, err := iter.Next()
@@ -154,6 +162,9 @@ func (h *Handler) writeAggregateOutput(ctx context.Context, output *aggregateOut
 			}
 			if bson.DocumentSize(doc) > int64(h.MaxBsonObjectSizeBytes) {
 				return handlererrors.NewCommandErrorMsg(handlererrors.ErrBSONObjectTooLarge, "$out document exceeds maximum BSON size")
+			}
+			if code, err := checks.ValidateWrite(ctx, doc, nil); err != nil {
+				return handlererrors.NewCommandErrorMsg(code, err.Error())
 			}
 			batch = append(batch, doc)
 		}

@@ -79,6 +79,7 @@ func (db *database) ListCollections(ctx context.Context, params *backends.ListCo
 			UUID:               c.Settings.UUID,
 			CappedSize:         c.Settings.CappedSize,
 			CappedDocuments:    c.Settings.CappedDocuments,
+			Validation:         c.Settings.Validation,
 			ChangeStreamImages: c.Settings.ChangeStreamImages,
 			NaturalOrder:       true,
 			IndexBounds:        true,
@@ -132,6 +133,7 @@ func (db *database) CreateCollection(ctx context.Context, params *backends.Creat
 		Name:               params.Name,
 		CappedSize:         params.CappedSize,
 		CappedDocuments:    params.CappedDocuments,
+		Validation:         params.Validation,
 		ChangeStreamImages: params.ChangeStreamImages,
 	}
 	if params.TimeSeries != nil {
@@ -264,3 +266,7 @@ func (db *database) BeginTransaction(ctx context.Context) (backends.Transaction,
 }
 
 var _ backends.TransactionDatabase = (*database)(nil)
+
+func (db *database) SetValidation(ctx context.Context, name string, options backends.ValidationOptions) error {
+	return db.r.SetValidation(ctx, db.name, name, options)
+}

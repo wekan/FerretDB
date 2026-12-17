@@ -42,6 +42,7 @@ const (
 // Collection value should be immutable to avoid data races.
 // Use [deepCopy] to replace the whole value instead of modifying fields of existing value.
 type Collection struct {
+	Validation         backends.ValidationOptions
 	ChangeStreamImages *bool
 	Name               string
 	UUID               string
@@ -73,6 +74,7 @@ func (c *Collection) deepCopy() *Collection {
 		Indexes:            c.Indexes.deepCopy(),
 		CappedSize:         c.CappedSize,
 		CappedDocuments:    c.CappedDocuments,
+		Validation:         c.Validation,
 		ChangeStreamImages: c.ChangeStreamImages,
 	}
 }
@@ -130,6 +132,11 @@ func (c *Collection) marshal() *types.Document {
 		"cappedSize", c.CappedSize,
 		"cappedDocs", c.CappedDocuments,
 	))
+	if c.Validation != (backends.ValidationOptions{}) {
+		doc.Set("validator", c.Validation.Validator)
+		doc.Set("validationLevel", c.Validation.Level)
+		doc.Set("validationAction", c.Validation.Action)
+	}
 	if c.JournalID != "" {
 		doc.Set("journalID", c.JournalID)
 	}
@@ -174,6 +181,12 @@ func (c *Collection) unmarshal(doc *types.Document) error {
 
 	journal, _ := doc.Get("journalID")
 	c.JournalID, _ = journal.(string)
+	validator, _ := doc.Get("validator")
+	level, _ := doc.Get("validationLevel")
+	action, _ := doc.Get("validationAction")
+	c.Validation.Validator, _ = validator.(string)
+	c.Validation.Level, _ = level.(string)
+	c.Validation.Action, _ = action.(string)
 	c.ChangeStreamImages = nil
 	if v, _ := doc.Get("changeStreamImages"); v != nil {
 		enabled := v.(bool)

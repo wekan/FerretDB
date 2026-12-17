@@ -76,6 +76,10 @@ func validateQueryFilter(filter *types.Document, validateText func(any) error) e
 					return err
 				}
 			}
+		case "$jsonSchema":
+			if _, err := matchJSONSchema(context.Background(), value, nil); err != nil {
+				return err
+			}
 		case "$text":
 			return validateText(value)
 		case "$where":

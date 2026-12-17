@@ -66,7 +66,12 @@ func (h *Handler) MsgCollMod(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 		}
 		bucketing = &options
 	}
-	if expire == nil && imageSetting == nil && bucketing == nil {
+	validation, err := common.ParseValidation(doc)
+	if err != nil {
+		return nil, err
+	}
+	modifyValidation := validation != (backends.ValidationOptions{})
+	if expire == nil && imageSetting == nil && bucketing == nil && !modifyValidation {
 		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrNotImplemented, "this collMod operation is not implemented yet")
 	}
 
@@ -79,7 +84,7 @@ func (h *Handler) MsgCollMod(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 		return nil, err
 	}
 	var seconds int64
-	if imageSetting == nil && bucketing == nil {
+	if imageSetting == nil && bucketing == nil && !modifyValidation {
 		seconds, err = parseTimeSeriesExpiration("collMod", expire, time.Now())
 		if err != nil {
 			return nil, err
@@ -98,8 +103,9 @@ func (h *Handler) MsgCollMod(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 			if imageSetting != nil {
 				return nil, common.Unimplemented(doc, key)
 			}
-			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions,
-				fmt.Sprintf("option not supported on a time-series collection: %s", key))
+			if expire != nil {
+				return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, fmt.Sprintf("option not supported on a time-series collection: %s", key))
+			}
 		default:
 			return nil, common.Unimplemented(doc, key)
 		}
@@ -107,7 +113,13 @@ func (h *Handler) MsgCollMod(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 
 	db, err := h.b.Database(dbName)
 	if err == nil {
-		if imageSetting != nil {
+		if modifyValidation {
+			if source, ok := db.(backends.ValidationDatabase); ok {
+				err = source.SetValidation(connCtx, name, validation)
+			} else {
+				err = backends.ErrValidationUnsupported
+			}
+		} else if imageSetting != nil {
 			if source, ok := db.(backends.ChangeStreamImageDatabase); ok {
 				err = source.SetChangeStreamImages(connCtx, name, *imageSetting)
 			} else {
@@ -136,7 +148,9 @@ func (h *Handler) MsgCollMod(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "'expireAfterSeconds' option is only supported on collections clustered by _id")
 	case imageSetting != nil && errors.Is(err, backends.ErrTimeSeriesUnsupported):
 		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "changeStreamPreAndPostImages is unavailable for time-series collections")
-	case errors.Is(err, backends.ErrChangeJournalUnsupported), errors.Is(err, backends.ErrTimeSeriesUnsupported):
+	case modifyValidation && errors.Is(err, backends.ErrTimeSeriesUnsupported):
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "Validation is unavailable for time-series collections")
+	case errors.Is(err, backends.ErrValidationUnsupported), errors.Is(err, backends.ErrChangeJournalUnsupported), errors.Is(err, backends.ErrTimeSeriesUnsupported):
 		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrNotImplemented, err.Error())
 	default:
 		return nil, err

@@ -90,6 +90,7 @@ func (db *database) ListCollections(ctx context.Context, params *backends.ListCo
 			UUID:               c.UUID,
 			CappedSize:         c.CappedSize,
 			CappedDocuments:    c.CappedDocuments,
+			Validation:         c.Validation,
 			ChangeStreamImages: c.ChangeStreamImages,
 			NaturalOrder:       heapOrder,
 			IndexBounds:        heapOrder,
@@ -113,6 +114,7 @@ func (db *database) CreateCollection(ctx context.Context, params *backends.Creat
 		Name:               params.Name,
 		CappedSize:         params.CappedSize,
 		CappedDocuments:    params.CappedDocuments,
+		Validation:         params.Validation,
 		ChangeStreamImages: params.ChangeStreamImages,
 	})
 	if err != nil {
@@ -224,4 +226,8 @@ func (db *database) OpenDeploymentChangeJournal(ctx context.Context) (backends.C
 		return nil, backends.ErrChangeJournalUnsupported
 	}
 	return db.r.OpenDeploymentJournal(ctx)
+}
+
+func (db *database) SetValidation(ctx context.Context, name string, options backends.ValidationOptions) error {
+	return db.r.SetValidation(ctx, db.name, name, options)
 }

@@ -21,6 +21,7 @@ import (
 	"go.mongodb.org/mongo-driver/bson"
 
 	"go.mongodb.org/mongo-driver/mongo"
+	"go.mongodb.org/mongo-driver/mongo/options"
 
 	"github.com/FerretDB/FerretDB/integration/setup"
 )
@@ -76,4 +77,82 @@ func TestJSONSchemaPredicate(t *testing.T) {
 		require.ErrorAs(t, err, &ce, "%v", bad.schema)
 		require.Equal(t, bad.code, ce.Code, "%v", bad.schema)
 	}
+}
+
+func TestCollectionValidation(t *testing.T) {
+	ctx, source := setup.Setup(t)
+	db := source.Database()
+	c := db.Collection("validated")
+	validator := bson.M{"$jsonSchema": bson.M{"required": bson.A{"qty"}, "properties": bson.M{"qty": bson.M{"bsonType": "int", "minimum": 1}}}}
+	run := func(cmd bson.D) error { return db.RunCommand(ctx, cmd).Err() }
+	require.NoError(t, run(bson.D{{"create", c.Name()}, {"validator", validator}, {"validationLevel", "strict"}, {"validationAction", "error"}}))
+	check := func() {
+		t.Helper()
+		cur, err := db.ListCollections(ctx, bson.M{"name": c.Name()})
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cur.All(ctx, &rows))
+		require.Len(t, rows, 1)
+		opts := rows[0]["options"].(bson.M)
+		require.Equal(t, "strict", opts["validationLevel"])
+		require.Equal(t, "error", opts["validationAction"])
+		require.Contains(t, opts["validator"], "$jsonSchema")
+	}
+	check()
+	invalid := func(err error) {
+		t.Helper()
+		var se mongo.ServerError
+		require.ErrorAs(t, err, &se)
+		require.True(t, se.HasErrorCode(121), "%v", err)
+	}
+	_, err := c.InsertOne(ctx, bson.M{"_id": 1, "qty": 0})
+	invalid(err)
+	_, err = c.InsertMany(ctx, []any{bson.M{"_id": 1, "qty": 1}, bson.M{"_id": 2}, bson.M{"_id": 3, "qty": 3}}, options.InsertMany().SetOrdered(false))
+	invalid(err)
+	n, err := c.CountDocuments(ctx, bson.M{})
+	require.NoError(t, err)
+	require.EqualValues(t, 2, n)
+	bad := bson.M{"$set": bson.M{"qty": -1}}
+	_, err = c.UpdateOne(ctx, bson.M{"_id": 1}, bad)
+	invalid(err)
+	invalid(c.FindOneAndUpdate(ctx, bson.M{"_id": 1}, bad).Err())
+	_, err = c.UpdateOne(ctx, bson.M{"_id": 4}, bad, options.Update().SetUpsert(true))
+	invalid(err)
+	_, err = c.InsertOne(ctx, bson.M{"_id": 2}, options.InsertOne().SetBypassDocumentValidation(true))
+	require.NoError(t, err)
+	mod := func(key string, value any) error { return run(bson.D{{"collMod", c.Name()}, {key, value}}) }
+	require.NoError(t, mod("validationLevel", "moderate"))
+	_, err = c.UpdateOne(ctx, bson.M{"_id": 2}, bad)
+	require.NoError(t, err)
+	_, err = c.UpdateOne(ctx, bson.M{"_id": 1}, bad)
+	invalid(err)
+	require.NoError(t, mod("validationLevel", "off"))
+	_, err = c.InsertOne(ctx, bson.M{"_id": 4})
+	require.NoError(t, err)
+	require.NoError(t, mod("validationLevel", "strict"))
+	require.NoError(t, mod("validationAction", "warn"))
+	_, err = c.InsertOne(ctx, bson.M{"_id": 5})
+	require.NoError(t, err)
+	require.NoError(t, mod("validationAction", "error"))
+	require.Error(t, mod("validationLevel", "unknown"))
+	require.Error(t, mod("validator", bson.M{"$jsonSchema": bson.M{"unknown": true}}))
+	check()
+	_, err = source.InsertOne(ctx, bson.M{"_id": 6})
+	require.NoError(t, err)
+	for _, stage := range []string{"$out", "$merge"} {
+		_, err = source.Aggregate(ctx, bson.A{bson.M{stage: c.Name()}})
+		invalid(err)
+		require.NoError(t, c.FindOne(ctx, bson.M{"_id": 1, "qty": 1}).Err())
+	}
+	_, err = source.Aggregate(ctx, bson.A{bson.M{"$out": c.Name()}}, options.Aggregate().SetBypassDocumentValidation(true))
+	require.NoError(t, err)
+	check()
+	_, err = c.InsertOne(ctx, bson.M{"_id": 7})
+	invalid(err)
+	require.NoError(t, mod("validator", bson.M{"qty": bson.M{"$gt": 10}}))
+	_, err = c.InsertOne(ctx, bson.M{"qty": 3})
+	invalid(err)
+	require.NoError(t, mod("validator", bson.M{}))
+	_, err = c.InsertOne(ctx, bson.M{"qty": 3})
+	require.NoError(t, err)
 }

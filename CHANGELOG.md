@@ -4,6 +4,12 @@
 
 ## Upcoming FerretDB release
 
+- Persist ordinary collection validators for SQLite, PostgreSQL and the
+  shared SQL store. Support `create`, `collMod`, `listCollections`, strict,
+  moderate and off levels, error and warn actions, and authorized bypass.
+  Check inserts, updates, upserts, `findAndModify`, `$merge` and staged
+  `$out` writes. Return code 121 for rejected documents.
+
 - Support `$jsonSchema` predicates in queries and aggregation `$match`.
   Check BSON types, nested properties, dependencies, arrays, strings,
   numeric bounds, enums and logical combinations. Validate malformed

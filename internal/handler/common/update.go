@@ -85,6 +85,10 @@ func updateDocument(ctx context.Context, c backends.Collection, cmd string, iter
 			}
 		}
 
+		var previous *types.Document
+		if !upsert && indexChecks.rule.moderate {
+			previous = doc.DeepCopy()
+		}
 		replacement := param.Pipeline == nil && !param.HasUpdateOperators
 
 		if upsert {
@@ -150,7 +154,7 @@ func updateDocument(ctx context.Context, c backends.Collection, cmd string, iter
 		}
 
 		if upsert || modified {
-			if code, err := indexChecks.Validate(doc); err != nil {
+			if code, err := indexChecks.ValidateWrite(ctx, doc, previous); err != nil {
 				return nil, NewUpdateError(code, err.Error(), cmd)
 			}
 		}

@@ -31,6 +31,7 @@ type textIndexCheck struct {
 
 // IndexChecks validates geospatial keys and text language overrides.
 type IndexChecks struct {
+	rule documentRule
 	geo  GeoIndexChecks
 	text []textIndexCheck
 }
@@ -67,7 +68,12 @@ func LoadIndexChecks(ctx context.Context, collection backends.Collection) (Index
 	if err != nil {
 		return IndexChecks{}, err
 	}
-	return newIndexChecks(result.Indexes, backends.SupportsPlanarIndexes(collection))
+	checks, err := newIndexChecks(result.Indexes, backends.SupportsPlanarIndexes(collection))
+	if err != nil {
+		return IndexChecks{}, err
+	}
+	checks.rule, err = loadRule(ctx, result.Validation)
+	return checks, err
 }
 
 // ValidateIndexDocuments checks existing documents before creating indexes.
@@ -127,4 +133,12 @@ func (checks IndexChecks) Validate(doc *types.Document) (handlererrors.ErrorCode
 		}
 	}
 	return 0, nil
+}
+
+// ValidateWrite checks the document validator and index constraints before storing a post-image.
+func (checks IndexChecks) ValidateWrite(ctx context.Context, doc, old *types.Document) (handlererrors.ErrorCode, error) {
+	if code, err := checks.rule.check(ctx, doc, old); err != nil {
+		return code, err
+	}
+	return checks.Validate(doc)
 }

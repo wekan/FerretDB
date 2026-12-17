@@ -89,6 +89,9 @@ func (h *Handler) MsgListCollections(connCtx context.Context, msg *wire.OpMsg) (
 		if !nameOnly {
 			options := must.NotFail(types.NewDocument())
 			info := must.NotFail(types.NewDocument("readOnly", false))
+			if err := common.AppendValidation(options, collection.Validation); err != nil {
+				return nil, err
+			}
 
 			if ts := collection.TimeSeries; ts != nil {
 				if ts.ExpireAfterSeconds >= 0 {

@@ -510,3 +510,47 @@ func (c *Collection) MarkJournalUpdate(ctx context.Context, tx pgx.Tx, dbName st
 	}
 	return nil
 }
+
+// SetValidation updates the persisted collection rules.
+func (r *Registry) SetValidation(ctx context.Context, dbName, name string, options backends.ValidationOptions) error {
+	p, err := r.getPool(ctx)
+	if err != nil {
+		return err
+	}
+	if r.YugabyteDB() {
+		return backends.ErrValidationUnsupported
+	}
+	r.rw.Lock()
+	defer r.rw.Unlock()
+	c := r.collectionGet(dbName, name)
+	if c == nil {
+		return backends.NewError(backends.ErrorCodeCollectionDoesNotExist, nil)
+	}
+	err = pool.InTransaction(ctx, p, func(tx pgx.Tx) error {
+		if err := lockDatabaseJournalDDL(ctx, tx, dbName); err != nil {
+			return err
+		}
+		if err := readCollectionMetadata(ctx, tx, dbName, c); err != nil {
+			return err
+		}
+		table := pgx.Identifier{dbName, c.TableName}.Sanitize()
+		if _, err := tx.Exec(ctx, "LOCK TABLE "+table+" IN SHARE ROW EXCLUSIVE MODE"); err != nil {
+			return err
+		}
+		c.Validation.Apply(options)
+		q := fmt.Sprintf("UPDATE %[1]s SET %[2]s = $1 WHERE %[2]s->>'table' = $2",
+			pgx.Identifier{dbName, metadataTableName}.Sanitize(), DefaultColumn)
+		if _, err := tx.Exec(ctx, q, c, c.TableName); err != nil {
+			return err
+		}
+		return nil
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return backends.NewError(backends.ErrorCodeCollectionDoesNotExist, nil)
+	}
+	if err != nil {
+		return err
+	}
+	r.colls[dbName][name] = c
+	return nil
+}

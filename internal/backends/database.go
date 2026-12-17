@@ -119,6 +119,7 @@ func (opts TimeSeriesOptions) EffectiveRoundingSeconds() int64 {
 
 // CollectionInfo represents information about a single collection.
 type CollectionInfo struct {
+	Validation           ValidationOptions
 	Name                 string
 	UUID                 string
 	CappedSize           int64
@@ -175,6 +176,7 @@ func (dbc *databaseContract) ListCollections(ctx context.Context, params *ListCo
 
 // CreateCollectionParams represents the parameters of Database.CreateCollection method.
 type CreateCollectionParams struct {
+	Validation         ValidationOptions
 	ChangeStreamImages *bool
 	Name               string
 	CappedSize         int64
@@ -199,6 +201,11 @@ func (dbc *databaseContract) CreateCollection(ctx context.Context, params *Creat
 	must.BeTrue(params.CappedDocuments >= 0)
 
 	err := validateCollectionName(params.Name)
+	if err == nil && params.Validation != (ValidationOptions{}) {
+		if _, ok := dbc.db.(ValidationDatabase); !ok {
+			return ErrValidationUnsupported
+		}
+	}
 	if err == nil && params.TimeSeries != nil {
 		if capable, ok := dbc.db.(interface{ SupportsTimeSeries() bool }); !ok || !capable.SupportsTimeSeries() {
 			err = ErrTimeSeriesUnsupported
@@ -260,7 +267,7 @@ func (snapshot *RenameTargetSnapshot) Matches(info CollectionInfo, indexes []Ind
 	return info.UUID == snapshot.Collection.UUID &&
 		info.CappedSize == snapshot.Collection.CappedSize &&
 		info.CappedDocuments == snapshot.Collection.CappedDocuments &&
-		reflect.DeepEqual(info.ChangeStreamImages, snapshot.Collection.ChangeStreamImages) &&
+		info.Validation == snapshot.Collection.Validation && reflect.DeepEqual(info.ChangeStreamImages, snapshot.Collection.ChangeStreamImages) &&
 		reflect.DeepEqual(info.TimeSeries, snapshot.Collection.TimeSeries) &&
 		reflect.DeepEqual(indexes, snapshot.Indexes)
 }
@@ -353,3 +360,41 @@ func (dbc *databaseContract) Stats(ctx context.Context, params *DatabaseStatsPar
 var (
 	_ Database = (*databaseContract)(nil)
 )
+
+// ValidationOptions preserves explicitly supplied settings. Validator is an
+// ordered SJSON document, with an empty string indicating an omitted option.
+type ValidationOptions struct {
+	Validator string
+	Level     string
+	Action    string
+}
+
+// Apply merges only fields supplied to collMod.
+func (v *ValidationOptions) Apply(patch ValidationOptions) {
+	if patch.Validator != "" {
+		v.Validator = patch.Validator
+	}
+	if patch.Level != "" {
+		v.Level = patch.Level
+	}
+	if patch.Action != "" {
+		v.Action = patch.Action
+	}
+}
+
+var ErrValidationUnsupported = errors.New("collection validation is not supported on this backend")
+
+type ValidationDatabase interface {
+	SetValidation(context.Context, string, ValidationOptions) error
+}
+
+func (dc *databaseContract) SetValidation(ctx context.Context, name string, options ValidationOptions) error {
+	if err := validateCollectionName(name); err != nil {
+		return err
+	}
+	db, ok := dc.db.(ValidationDatabase)
+	if !ok {
+		return ErrValidationUnsupported
+	}
+	return db.SetValidation(ctx, name, options)
+}

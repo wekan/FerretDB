@@ -756,9 +756,9 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 		defer closer.Close()
 		var err error
 		if output != nil {
-			err = h.writeAggregateOutput(ctx, output, iter)
+			err = h.writeAggregateOutput(common.WithValidationBypass(ctx, document), output, iter)
 		} else {
-			err = h.writeAggregateMerge(ctx, merge, iter, allowDiskUse)
+			err = h.writeAggregateMerge(common.WithValidationBypass(ctx, document), merge, iter, allowDiskUse)
 		}
 		if err != nil {
 			err = handleMaxTimeMSError(err, maxTimeMS, "aggregate")

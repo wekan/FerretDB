@@ -67,9 +67,9 @@ newest push, and the platforms each test image publishes from its registry.
   Implement locale-specific collection defaults and index comparison semantics.
   Extend the single-member `$$CLUSTER_TIME` clock to durable replication
   positions when the backend exposes a shared deployment clock.
-  Persist collection validators for `create`, `collMod`, `listCollections` and
-  all write paths. Support validation levels, actions, bypass and detailed
-  error 121 responses. Verify `$jsonSchema` numeric edge cases and diagnostics.
+  Add detailed error 121 responses, validator change stream events and
+  cross-process validator refresh. Check concurrent rule changes, mixed
+  collMod options and backend-specific write paths. Verify `$jsonSchema` numeric edge cases and diagnostics.
   Extend local read/readWrite grants to other built-ins, custom roles,
   inheritance, role-based authentication restrictions,
   collection privileges, complete command and cursor

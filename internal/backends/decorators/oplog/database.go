@@ -206,3 +206,11 @@ func (db *database) OpenDeploymentChangeJournal(ctx context.Context) (backends.C
 	}
 	return source.OpenDeploymentChangeJournal(ctx)
 }
+
+func (db *database) SetValidation(ctx context.Context, name string, options backends.ValidationOptions) error {
+	wrapped, ok := db.origDB.(backends.ValidationDatabase)
+	if !ok {
+		return backends.ErrValidationUnsupported
+	}
+	return wrapped.SetValidation(ctx, name, options)
+}

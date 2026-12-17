@@ -26,6 +26,7 @@ import (
 
 // Settings represents collection settings.
 type Settings struct {
+	Validation         backends.ValidationOptions `json:"validation,omitzero"`
 	ChangeStreamImages *bool                      `json:"changeStreamImages,omitempty"`
 	UUID               string                     `json:"uuid"`
 	JournalID          string                     `json:"journalID,omitempty"`
@@ -142,6 +143,7 @@ func (s Settings) deepCopy() Settings {
 		Indexes:            indexes,
 		CappedSize:         s.CappedSize,
 		CappedDocuments:    s.CappedDocuments,
+		Validation:         s.Validation,
 		ChangeStreamImages: s.ChangeStreamImages,
 		TimeSeries:         s.TimeSeries,
 		IndexFormat:        s.IndexFormat,

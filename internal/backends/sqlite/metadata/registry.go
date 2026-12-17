@@ -688,6 +688,7 @@ func (r *Registry) CollectionList(ctx context.Context, dbName string) ([]*Collec
 
 // CollectionCreateParams contains parameters for CollectionCreate.
 type CollectionCreateParams struct {
+	Validation         backends.ValidationOptions
 	ChangeStreamImages *bool
 	DBName             string
 	Name               string
@@ -842,6 +843,7 @@ func (r *Registry) collectionCreate(ctx context.Context, params *CollectionCreat
 		UUID:               uuid.NewString(),
 		CappedSize:         params.CappedSize,
 		CappedDocuments:    params.CappedDocuments,
+		Validation:         params.Validation,
 		ChangeStreamImages: params.ChangeStreamImages,
 		TimeSeries:         params.TimeSeries,
 		Indexes:            initialIndexes,
@@ -1210,7 +1212,8 @@ func (r *Registry) CollectionRename(ctx context.Context, dbName string, params *
 			}
 			info := backends.CollectionInfo{
 				UUID: settings.UUID, CappedSize: settings.CappedSize,
-				CappedDocuments: settings.CappedDocuments, ChangeStreamImages: settings.ChangeStreamImages,
+				CappedDocuments: settings.CappedDocuments, Validation: settings.Validation,
+				ChangeStreamImages: settings.ChangeStreamImages,
 			}
 			if target.TimeSeries() {
 				info.TimeSeries = &settings.TimeSeries

@@ -113,3 +113,11 @@ func (db *database) ExpireTimeSeries(ctx context.Context, name string, now time.
 	}
 	return wrapped.ExpireTimeSeries(ctx, name, now)
 }
+
+func (db *database) SetValidation(ctx context.Context, name string, options backends.ValidationOptions) error {
+	wrapped, ok := db.db.(backends.ValidationDatabase)
+	if !ok {
+		return backends.ErrValidationUnsupported
+	}
+	return wrapped.SetValidation(ctx, name, options)
+}

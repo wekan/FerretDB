@@ -102,7 +102,11 @@ func (c *collection) ListIndexes(ctx context.Context, params *backends.ListIndex
 			indexes[i].CatalogOrder = 0
 		}
 	}
-	return &backends.ListIndexesResult{Indexes: indexes, TextIndexMetadata: true}, nil
+	options, err := catalog.optionsByCollectionID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return &backends.ListIndexesResult{Indexes: indexes, TextIndexMetadata: true, Validation: options.Validation}, nil
 }
 
 func (c catalog) listIndexes(ctx context.Context, id int64, geoHistory bool) ([]backends.IndexInfo, error) {

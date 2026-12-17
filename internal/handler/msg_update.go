@@ -41,6 +41,7 @@ func (h *Handler) MsgUpdate(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 		return nil, lazyerrors.Error(err)
 	}
 
+	connCtx = common.WithValidationBypass(connCtx, document)
 	params, err := common.GetUpdateParams(document, h.L)
 	if err != nil {
 		return nil, lazyerrors.Error(err)

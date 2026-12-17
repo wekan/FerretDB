@@ -512,7 +512,8 @@ type ListIndexesParams struct {
 
 // ListIndexesResult represents the results of Collection.ListIndexes method.
 type ListIndexesResult struct {
-	Indexes []IndexInfo
+	Validation ValidationOptions
+	Indexes    []IndexInfo
 	// TextIndexMetadata indicates that the catalog preserves text-index definitions.
 	TextIndexMetadata bool
 }

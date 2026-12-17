@@ -929,7 +929,7 @@ func (c *collection) ListIndexes(ctx context.Context, params *backends.ListIndex
 			indexes[i].CatalogOrder = order[indexes[i].Name]
 		}
 	}
-	return &backends.ListIndexesResult{TextIndexMetadata: true, Indexes: indexes}, nil
+	return &backends.ListIndexesResult{Validation: coll.Settings.Validation, TextIndexMetadata: true, Indexes: indexes}, nil
 }
 
 // CreateIndexes implements backends.Collection interface.
