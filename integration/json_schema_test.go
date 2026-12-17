@@ -367,6 +367,27 @@ func TestQueryValidationDetails(t *testing.T) {
 	require.Equal(t, "$and", r.Lookup("operatorName").StringValue())
 	require.Equal(t, int32(1), r.Lookup("clausesNotSatisfied", "0", "index").Int32())
 	require.Equal(t, "int", r.Lookup("clausesNotSatisfied", "0", "details", "consideredType").StringValue())
+	// Each operator contributes one clause to the enclosing implicit AND.
+	// An explicit logical array keeps its original child indexes.
+	group := bson.D{
+		{"ok", true},
+		{"qty", bson.D{{"$exists", true}, {"$gte", 5}, {"$lt", 1}}},
+		{"name", bson.D{{"$regex", "^a"}, {"$options", "i"}}},
+		{"active", true},
+	}
+	r = failure(bson.M{"$or": bson.A{bson.M{"skip": true}, group}}, bson.M{"ok": true, "qty": 2, "name": "Bob"})
+	require.Equal(t, int32(1), r.Lookup("clausesNotSatisfied", "1", "index").Int32())
+	groupDetail := r.Lookup("clausesNotSatisfied", "1", "details").Document()
+	require.Equal(t, "$and", groupDetail.Lookup("operatorName").StringValue())
+	clauses, err := groupDetail.Lookup("clausesNotSatisfied").Array().Values()
+	require.NoError(t, err)
+	require.Len(t, clauses, 4)
+	for i, op := range []string{"$gte", "$lt", "$regex", "$eq"} {
+		clause := clauses[i].Document()
+		require.Equal(t, int32(i+2), clause.Lookup("index").Int32())
+		require.Equal(t, op, clause.Lookup("details", "operatorName").StringValue())
+	}
+	require.Equal(t, "i", clauses[2].Document().Lookup("details", "specifiedAs", "name", "$options").StringValue())
 	r = failure(bson.M{"$or": bson.A{bson.M{"x": bson.M{"$exists": true}}, bson.M{"$jsonSchema": bson.M{"required": bson.A{"y"}}}}}, bson.M{})
 	require.Equal(t, "path does not exist", r.Lookup("clausesNotSatisfied", "0", "details", "reason").StringValue())
 	require.Equal(t, "y", r.Lookup("clausesNotSatisfied", "1", "details", "schemaRulesNotSatisfied", "0", "missingProperties", "0").StringValue())
@@ -458,6 +479,9 @@ func TestExpressionValidationDetails(t *testing.T) {
 	r = failure(bson.M{"$or": bson.A{bson.M{"$expr": "$qty"}, bson.M{"$sampleRate": 0}}})
 	require.Equal(t, int32(0), r.Lookup("clausesNotSatisfied", "0", "details", "expressionResult").Int32())
 	require.False(t, r.Lookup("clausesNotSatisfied", "1", "details", "expressionResult").Boolean())
+	r = failure(bson.D{{"qty", bson.D{{"$gte", 0}, {"$lt", 3}}}, {"$expr", "$qty"}})
+	require.Equal(t, int32(2), r.Lookup("clausesNotSatisfied", "0", "index").Int32())
+	require.Equal(t, int32(0), r.Lookup("clausesNotSatisfied", "0", "details", "expressionResult").Int32())
 	r = failure(bson.D{{"qty", 0}, {"$expr", "$qty"}})
 	require.Equal(t, int32(0), r.Lookup("clausesNotSatisfied", "0", "details", "expressionResult").Int32())
 	r = failure(bson.M{"$expr": bson.M{"$divide": bson.A{"$limit", "$qty"}}})

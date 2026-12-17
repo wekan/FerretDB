@@ -29,6 +29,30 @@ import (
 	"github.com/FerretDB/FerretDB/internal/util/must"
 )
 
+// Multiple predicates on one field share the surrounding implicit AND.
+// Regex options modify the regex and never consume a separate clause index.
+func splitFieldClauses(key string, predicates *types.Document) []any {
+	count := predicates.Len()
+	if predicates.Has("$options") && predicates.Has("$regex") {
+		count--
+	}
+	if count < 2 || !strings.HasPrefix(predicates.Keys()[0], "$") {
+		return nil
+	}
+	children := make([]any, 0, count)
+	for _, name := range predicates.Keys() {
+		if name == "$options" {
+			continue
+		}
+		child := must.NotFail(types.NewDocument(name, must.NotFail(predicates.Get(name))))
+		if name == "$regex" && predicates.Has("$options") {
+			child.Set("$options", must.NotFail(predicates.Get("$options")))
+		}
+		children = append(children, must.NotFail(types.NewDocument(key, child)))
+	}
+	return children
+}
+
 // A rejected validator normally reports failed predicates. Negations
 // instead explain the matching children that caused rejection.
 func describeQuery(ctx context.Context, doc, filter *types.Document, matched bool, depth int) *types.Document {
@@ -38,7 +62,14 @@ func describeQuery(ctx context.Context, doc, filter *types.Document, matched boo
 	if filter.Len() > 1 {
 		children := types.MakeArray(filter.Len())
 		for _, key := range filter.Keys() {
-			child := must.NotFail(types.NewDocument(key, must.NotFail(filter.Get(key))))
+			arg := must.NotFail(filter.Get(key))
+			if predicates, ok := arg.(*types.Document); ok && !strings.HasPrefix(key, "$") {
+				if parts := splitFieldClauses(key, predicates); parts != nil {
+					children.Append(parts...)
+					continue
+				}
+			}
+			child := must.NotFail(types.NewDocument(key, arg))
 			// Implicit conjunctions split the original predicate into new documents.
 			if trace, _ := ctx.Value(validationTraceKey{}).(*validationTrace); trace != nil {
 				if result, ok := trace.results[validationClause{filter, key}]; ok {
@@ -109,23 +140,9 @@ func describeQuery(ctx context.Context, doc, filter *types.Document, matched boo
 	op := "$eq"
 	if predicates, ok := arg.(*types.Document); ok && predicates.Len() > 0 && strings.HasPrefix(predicates.Keys()[0], "$") {
 		op = predicates.Keys()[0]
-		count := predicates.Len()
-		if predicates.Has("$options") && predicates.Has("$regex") {
-			count--
-		}
-		if count > 1 {
-			children := types.MakeArray(predicates.Len())
-			for _, name := range predicates.Keys() {
-				if name == "$options" {
-					continue
-				}
-				child := must.NotFail(types.NewDocument(name, must.NotFail(predicates.Get(name))))
-				if name == "$regex" && predicates.Has("$options") {
-					child.Set("$options", must.NotFail(predicates.Get("$options")))
-				}
-				children.Append(must.NotFail(types.NewDocument(key, child)))
-			}
-			return describeLogical(ctx, doc, "$and", children, matched, depth)
+		if children := splitFieldClauses(key, predicates); children != nil {
+			clauses := must.NotFail(types.NewArray(children...))
+			return describeLogical(ctx, doc, "$and", clauses, matched, depth)
 		}
 		if predicates.Has("$regex") {
 			op = "$regex"

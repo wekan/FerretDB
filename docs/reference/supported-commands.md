@@ -345,6 +345,12 @@ For example, if the second of three `$and` clauses fails, its entry has
 in `clausesSatisfied`. A rejected `$not` describes its matching child.
 Logical clauses may include a nested `$jsonSchema` validator.
 
+Each operator in an implicit conjunction occupies one position in BSON
+order. For example, in `{ qty: { $gte: 0, $lt: 3 }, active: true }`, the
+`active` check has index 2. A regex and its `$options` occupy one position.
+Inside an explicit `$or`, the entire example remains one branch with its
+own nested clause indexes.
+
 For `$expr`, `expressionResult` contains the original BSON result before
 conversion to a boolean. For example, a validator of `{ $expr: "$qty" }`
 reports zero for a zero quantity, null for an explicit null and omits the

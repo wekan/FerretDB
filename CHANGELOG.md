@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Count field operators in their enclosing implicit `$and` for error 121.
+  Preserve nested logical array indexes and keep `$options` with `$regex`.
+
 - Preserve explicitly indexed arrays in error 121 and report numeric
   document fields alongside array slots in traversal order.
 
