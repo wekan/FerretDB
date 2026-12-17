@@ -544,7 +544,7 @@ act_test() {
     -sqlite-url="file:../tmp/?mode=memory" -run '^TestAggregateDeploymentChangeStream$' .) || return 1
   go test -count=1 -run '^Test(ChangeJournal|DatabaseChangeJournal|TransactionCollectionMutations)' ./internal/backends/sqlite ./internal/backends/sqlite/metadata || return 1
   go test -count=1 -run '^TestTrialKeyCount$' ./internal/backends/indexbounds || return 1
-  go test -count=1 -run '^TestIndexUnionStore' ./internal/handler/common || return 1
+  go test -count=1 -run '^Test(IndexUnionStore|RomanianSearchLanguage)' ./internal/handler/common || return 1
   go test -count=1 ./internal/handler/common/aggregations/operators || return 1
   go test -count=1 -run '^Test(Search|Fusion)Spill$' ./internal/handler/common/aggregations/stages || return 1
   go test -count=1 -run '^Test(CommandClusterTime|SearchIndexCatalogPersists)$' ./internal/handler || return 1

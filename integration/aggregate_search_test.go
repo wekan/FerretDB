@@ -526,7 +526,7 @@ func TestAggregateLocalTextSearchLanguages(t *testing.T) {
 		{"french", "maisons", "maison"}, {"german", "Häuser", "Haus"},
 		{"hungarian", "házak", "ház"}, {"italian", "ragazzi", "ragazzo"},
 		{"norwegian", "biler", "bil"}, {"portuguese", "casas", "casa"},
-		{"romanian", "caselor", "casa"}, {"russian", "машины", "машина"},
+		{"romanian", "ȘI şi în pentru caselor ştiinţă", "casa"}, {"russian", "машины", "машина"},
 		{"spanish", "libros", "libro"}, {"swedish", "bilar", "bil"}, {"turkish", "KİTAPLAR", "kitap"},
 	}
 	fields, doc := bson.M{}, bson.M{}
@@ -566,6 +566,12 @@ func TestAggregateLocalTextSearchLanguages(t *testing.T) {
 	check(t, "english", "the", 0)
 	check(t, "english", "the run", 1)
 	check(t, "finnish", "ja", 0)
+	check(t, "romanian", "ȘI", 0)
+	check(t, "romanian", "şi", 0)
+	check(t, "romanian", "în pentru", 0)
+	check(t, "romanian", "și pentru CASA", 1)
+	check(t, "romanian", "ȘTIINȚĂ", 1)
+	check(t, "romanian", "casa tren", 0)
 	check(t, "custom", "the", 1)
 	check(t, "custom", "run", 1)
 	check(t, "porter", "run", 1)

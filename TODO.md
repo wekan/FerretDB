@@ -343,7 +343,7 @@ newest push, and the platforms each test image publishes from its registry.
   behavior. Implement destination authorization.
 - **Search:** implement physical inverted indexes,
   full Lucene folding tables and HTML token boundary parity,
-  remaining language analyzers and Romanian stopwords. Verify overlapping
+  remaining language analyzers. Verify overlapping
   synonym rules and position gaps against Atlas.
 - **Search fusion stages:** add disk-backed sorting and merging for ranking keys
   and offsets, and extend spilling to remaining blocking stages in branches.

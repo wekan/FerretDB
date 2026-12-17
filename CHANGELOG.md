@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Remove Romanian stopwords in the named `lucene.romanian` search
+  analyzer and match both cedilla and comma-below spellings. Keep custom
+  Snowball filters and ordinary text indexes independent.
+
 - Support deployment change streams with SQLite `mode=memory`. Resume
   across client reconnects within a running instance and isolate journals
   between instances. Release the single connection before updates to

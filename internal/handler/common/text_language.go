@@ -74,20 +74,30 @@ var textLanguages = func() map[string]*textLanguage {
 	} {
 		language := &textLanguage{stem: spec.stem, keepBasicApostrophe: spec.name == "english"}
 		if spec.name != "romanian" {
-			raw, err := stopWordFiles.ReadFile("text_stopwords/" + spec.name + ".stop")
-			if err != nil {
-				panic(err)
-			}
-			language.stops = make(map[string]bool)
-			for _, word := range strings.Fields(string(raw)) {
-				language.stops[word] = true
-			}
+			language.stops = loadStopWords(spec.name)
 		}
 		languages[spec.name] = language
 		languages[spec.code] = language
 	}
 	return languages
 }()
+
+func loadStopWords(name string) map[string]bool {
+	raw, err := stopWordFiles.ReadFile("text_stopwords/" + name + ".stop")
+	if err != nil {
+		panic(err)
+	}
+	words := make(map[string]bool)
+	for _, line := range strings.Split(string(raw), "\n") {
+		if strings.HasPrefix(line, "#") {
+			continue
+		}
+		for _, word := range strings.Fields(line) {
+			words[word] = true
+		}
+	}
+	return words
+}
 
 // legacyTextLanguages keeps aliases separate so that they can stem without
 // using the full language name's stop-word list.
@@ -259,17 +269,32 @@ func SearchLanguageFilters() map[string]func(string) string {
 			continue
 		}
 		stem := SearchStemmer(name)
+		stops := language.stops
+		if name == "romanian" {
+			// Lucene stopwords apply only to the named search analyzer.
+			stops = loadStopWords(name)
+		}
 		filters[name] = func(token string) string {
 			if name == "turkish" {
 				token = strings.ToLowerSpecial(unicode.TurkishCase, token)
 			} else {
 				token = strings.ToLower(token)
 			}
-			if language.stops[token] {
+			if stops[token] {
 				return ""
+			}
+			if name == "romanian" {
+				// The bundled Snowball stemmer recognizes cedilla suffixes.
+				// Return modern comma-below spellings for both forms.
+				return romanianModern.Replace(stem(romanianLegacy.Replace(token)))
 			}
 			return stem(token)
 		}
 	}
 	return filters
 }
+
+var (
+	romanianLegacy = strings.NewReplacer("ș", "ş", "ț", "ţ")
+	romanianModern = strings.NewReplacer("ş", "ș", "ţ", "ț")
+)

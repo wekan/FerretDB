@@ -108,7 +108,12 @@ Append one of the following names to `lucene.` in lowercase.
 
 FerretDB applies its standard tokenizer, lowercases words, removes embedded
 stopwords and stems the remaining terms with Snowball. Turkish uses
-language-specific casing. Romanian currently skips stopword removal.
+language-specific casing. The named `lucene.romanian` analyzer uses the
+[Romanian stopword list from Apache Lucene](https://github.com/apache/lucene/blob/main/lucene/analysis/common/src/resources/org/apache/lucene/analysis/ro/stopwords.txt)
+and treats cedilla and comma-below spellings alike when stemming. For
+example, a query for `și casa` matches `caselor` even with `matchCriteria`
+set to `all`. A standalone Romanian `snowballStemming` filter only stems
+tokens. The list does not apply to ordinary `$text` indexes.
 Token boundaries, stopwords and stems can differ from Lucene. A query
 consisting entirely of stopwords produces no hits.
 
