@@ -453,6 +453,24 @@ func TestExpressionValidationDetails(t *testing.T) {
 	r = failure(bson.M{"$and": bson.A{bson.M{"$expr": bson.M{"$divide": bson.A{"$limit", "$qty"}}}, bson.M{"$sampleRate": 0}}})
 	require.Equal(t, "failed to evaluate aggregation expression", r.Lookup("clausesNotSatisfied", "0", "details", "reason").StringValue())
 	require.Zero(t, r.Lookup("clausesNotSatisfied", "1").Type)
+	divide := bson.M{"$expr": bson.M{"$divide": bson.A{"$limit", "$qty"}}}
+	negated := bson.M{"$nor": bson.A{bson.M{"qty": 1}, divide, bson.M{"$sampleRate": 1}}}
+	r = failure(negated)
+	checkNegated := func(r bson.Raw) {
+		t.Helper()
+		require.Equal(t, int32(1), r.Lookup("clausesSatisfied", "0", "index").Int32())
+		detail := r.Lookup("clausesSatisfied", "0", "details").Document()
+		require.Equal(t, "$expr", detail.Lookup("operatorName").StringValue())
+		require.Equal(t, "failed to evaluate aggregation expression", detail.Lookup("reason").StringValue())
+		require.Zero(t, detail.Lookup("expressionResult").Type)
+		require.Zero(t, r.Lookup("clausesSatisfied", "1").Type)
+	}
+	checkNegated(r)
+	r = failure(bson.M{"$nor": bson.A{negated}})
+	inner := r.Lookup("clausesSatisfied", "0", "details").Document()
+	require.Equal(t, "failed to evaluate aggregation expression", inner.Lookup("clausesNotSatisfied", "1", "details", "reason").StringValue())
+	r = failure(bson.M{"$and": bson.A{negated}})
+	checkNegated(r.Lookup("clausesNotSatisfied", "0", "details").Document())
 	r = failure(bson.M{"$nor": bson.A{bson.M{"$sampleRate": 1}}})
 	require.True(t, r.Lookup("clausesSatisfied", "0", "details", "expressionResult").Boolean())
 }

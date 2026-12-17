@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Preserve `$expr` evaluation errors in validation error 121 under `$nor`,
+  including nested negations. Keep original clause indexes and omit skipped
+  expressions.
+
 - Report simultaneous `$jsonSchema` failures in MongoDB 8.0 keyword order,
   including nested constraints and overlapping property restrictions.
 

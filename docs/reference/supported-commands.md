@@ -343,7 +343,12 @@ For `$expr`, `expressionResult` contains the original BSON result before
 conversion to a boolean. For example, a validator of `{ $expr: "$qty" }`
 reports zero for a zero quantity, null for an explicit null and omits the
 result when the field is missing. An evaluation error has a reason and,
-when available, nested command error details. For `$sampleRate`, the result
+when available, nested command error details. For example, division by
+zero inside `$nor` rejects the write and appears in `clausesSatisfied`
+with its original clause index. Nested negation preserves the exception
+without assigning a boolean `expressionResult`.
+
+For `$sampleRate`, the result
 is the original sampling decision. Diagnostics reuse these results and
 omit expressions skipped by logical short-circuiting.
 

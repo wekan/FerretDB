@@ -144,6 +144,10 @@ func describeQuery(ctx context.Context, doc, filter *types.Document, matched boo
 	return describeField(doc, filter, key, op, matched)
 }
 
+// During diagnostic replay an exception explains a rejection under either
+// polarity. Keep it distinct from skipped clauses and ordinary false results.
+var errValidationExpression = errors.New("recorded validation expression error")
+
 func describeLogical(ctx context.Context, doc *types.Document, op string, children *types.Array, matched bool, depth int) *types.Document {
 	if op == "$nor" {
 		matched = !matched
@@ -159,7 +163,7 @@ func describeLogical(ctx context.Context, doc *types.Document, op string, childr
 			continue
 		}
 		pass, err := FilterDocumentContext(ctx, doc, child)
-		if err != nil || pass != matched {
+		if !errors.Is(err, errValidationExpression) && (err != nil || pass != matched) {
 			continue
 		}
 		nested := describeQuery(ctx, doc, child, matched, depth+1)
@@ -369,9 +373,10 @@ func (t *validationTrace) evaluate(ctx context.Context, doc, filter *types.Docum
 		if !ok {
 			return false, errors.New("validation clause was short-circuited")
 		}
-		// A recorded evaluation error is itself a failed clause. Let the
-		// formatter include its cause instead of dropping the clause.
-		return result.err == nil && operators.IsTruthy(result.value), nil
+		if result.err != nil {
+			return false, errValidationExpression
+		}
+		return operators.IsTruthy(result.value), nil
 	}
 	var result validationResult
 	if key == "$expr" {
