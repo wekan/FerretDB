@@ -4,6 +4,12 @@
 
 ## Upcoming FerretDB release
 
+- Validate `$function` bodies, argument expressions and required language
+  before reading input. Accept field references and expressions that
+  produce argument arrays. Defer JavaScript compilation and argument
+  evaluation until a document reaches the expression, with MongoDB
+  error codes for syntax, execution and non-array results.
+
 - Pass BSON dates to JavaScript as native Date objects and preserve
   nested dates, field order and undefined values on return. Serialize
   ordinary JavaScript numbers as BSON doubles. Accept bare expression

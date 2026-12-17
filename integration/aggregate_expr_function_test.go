@@ -463,3 +463,62 @@ func TestAggregateJavaScriptBSON(t *testing.T) {
 		require.Equal(t, d, result["when"])
 	})
 }
+
+func TestAggregateFunctionValidation(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertOne(ctx, bson.D{{"_id", 1}, {"values", bson.A{3, 4}}})
+	require.NoError(t, err)
+	spec := func(body, args any) bson.D { return bson.D{{"body", body}, {"args", args}, {"lang", "js"}} }
+	add := "function(a,b){return a+b}"
+	for _, tc := range []struct {
+		name       string
+		expression any
+		code       int32
+		runtime    bool
+	}{
+		{"NotObject", 1, 31260, false},
+		{"Array", bson.A{spec(add, bson.A{})}, 31260, false},
+		{"MissingBody", bson.D{}, 31261, false},
+		{"BodyType", spec(1, bson.A{}), 31262, false},
+		{"DynamicBody", spec("$values", bson.A{}), 31432, false},
+		{"ComputedBody", spec(bson.D{{"$concat", bson.A{"1", "2"}}}, bson.A{}), 31432, false},
+		{"MissingArgs", bson.D{{"body", add}}, 31263, false},
+		{"MissingLanguage", bson.D{{"body", add}, {"args", bson.A{}}}, 31418, false},
+		{"Language", bson.D{{"body", add}, {"args", bson.A{}}, {"lang", "python"}}, 31419, false},
+		{"InvalidArgument", spec(add, bson.A{bson.D{{"$bogus", 1}}}), 168, false},
+		{"Scalar", spec(add, 1), 31266, true},
+		{"MissingField", spec(add, "$missing"), 31266, true},
+		{"NullArgs", spec(add, nil), 31266, true},
+		{"ArgumentError", spec(add, bson.D{{"$divide", bson.A{1, 0}}}), 2, true},
+		{"CompileBeforeEvaluation", spec("function(", bson.D{{"$divide", bson.A{1, 0}}}), 139, true},
+		{"ArgumentBeforeLanguage", bson.D{{"body", add}, {"args", bson.D{{"$bogus", 1}}}}, 168, false},
+		{"CompileBeforeArgs", spec("function(", 1), 139, true},
+		{"Throw", spec("function(){throw new Error('test')}", bson.A{}), 139, true},
+		{"FieldArgs", spec(add, "$values"), 0, true},
+		{"ComputedArgs", spec(bson.D{{"$literal", add}}, bson.D{{"$concatArrays", bson.A{bson.A{3}, bson.A{4}}}}), 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, id := range []int{0, 1} {
+				cur, err := c.Aggregate(ctx, bson.A{bson.D{{"$match", bson.D{{"_id", id}}}}, bson.D{{"$project", bson.D{{"_id", 0}, {"r", bson.D{{"$function", tc.expression}}}}}}})
+				var rows []bson.M
+				if err == nil {
+					err = cur.All(ctx, &rows)
+				}
+				if id == 0 && tc.runtime {
+					require.NoError(t, err)
+					require.Empty(t, rows)
+					continue
+				}
+				if tc.code == 0 {
+					require.NoError(t, err)
+					require.Equal(t, []bson.M{{"r": float64(7)}}, rows)
+					continue
+				}
+				var ce mongo.CommandError
+				require.ErrorAs(t, err, &ce)
+				require.Equal(t, tc.code, ce.Code, "%v", err)
+			}
+		})
+	}
+}

@@ -794,6 +794,27 @@ db.events.aggregate([
 ])
 ```
 
+The `$function` specification requires a constant string or BSON code
+in `body`, an `args` expression and `lang: "js"`. For example, with
+`values: [3, 4]`, this projection returns 7.
+
+```js
+db.items.aggregate([
+  { $project: { total: { $function: {
+    body: "function(a, b) { return a + b }",
+    args: "$values",
+    lang: "js"
+  } } } }
+])
+```
+
+FerretDB validates the specification and argument expression syntax even
+when no documents match. When a document reaches the expression,
+JavaScript compilation precedes argument evaluation. A missing, null or
+non-array result for `args` raises error 31266. JavaScript syntax errors
+and thrown exceptions raise error 139. These runtime errors do not occur
+on empty input.
+
 Ordinary JavaScript numbers return as BSON doubles, including whole
 numbers. An invalid JavaScript date returns the Unix epoch. Top-level
 `undefined` becomes null, while nested `undefined` retains its BSON type.

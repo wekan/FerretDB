@@ -24,105 +24,77 @@ import (
 	"github.com/dop251/goja/ast"
 	"github.com/dop251/goja/parser"
 
+	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
+	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
 	"github.com/FerretDB/FerretDB/internal/types"
-	"github.com/FerretDB/FerretDB/internal/util/iterator"
-	"github.com/FerretDB/FerretDB/internal/util/lazyerrors"
 )
 
 // function represents `$function` operator.
 type function struct {
 	body string
-	args []any
+	args any
 }
 
-// newFunction returns `$function` operator.
-//
-// The specification document has the shape
-// `{body: <js function source>, args: [<expr>...], lang: "js"}`.
-// `body` is required, `args` is optional (defaults to empty) and `lang`, when
-// present, must be "js".
 func newFunction(args ...any) (Operator, error) {
-	if len(args) != 1 {
-		return nil, newOperatorError(
-			ErrArgsInvalidLen,
-			"$function",
-			fmt.Sprintf("$function takes exactly 1 argument. %d were passed in.", len(args)),
-		)
-	}
+	return parseFunction(func(any) error { return nil }, args...)
+}
 
+// parseFunction validates syntax without compiling JavaScript or evaluating
+// the argument expression. Both operations require an input document.
+func parseFunction(validate func(any) error, args ...any) (Operator, error) {
+	if len(args) != 1 {
+		return nil, handlererrors.NewCommandErrorMsg(31260, "$function requires an object as an argument")
+	}
 	spec, ok := args[0].(*types.Document)
 	if !ok {
-		return nil, newOperatorError(
-			ErrArgsInvalidLen,
-			"$function",
-			"$function only supports an object as its argument",
-		)
+		return nil, handlererrors.NewCommandErrorMsg(31260, "$function requires an object as an argument, found: "+handlerparams.AliasFromType(args[0]))
 	}
-
-	bodyVal, err := spec.Get("body")
+	raw, err := spec.Get("body")
 	if err != nil {
-		return nil, newOperatorError(
-			ErrArgsInvalidLen,
-			"$function",
-			"$function requires 'body' to be specified",
-		)
+		return nil, handlererrors.NewCommandErrorMsg(31261, "The body function must be specified.")
 	}
-
-	var body string
-	switch source := bodyVal.(type) {
+	if err := validate(raw); err != nil {
+		return nil, err
+	}
+	dynamic := handlererrors.NewCommandErrorMsg(31432, "The body function must be a constant expression")
+	switch v := raw.(type) {
+	case *types.Document:
+		if v.Len() == 1 && (v.Has("$literal") || v.Has("$const")) {
+			raw, _ = v.Get(v.Command())
+		} else if v.Len() > 0 {
+			return nil, dynamic
+		}
+	case *types.Array:
+		return nil, dynamic
 	case string:
-		body = source
+		if strings.HasPrefix(v, "$") {
+			return nil, dynamic
+		}
+	}
+	var body string
+	switch v := raw.(type) {
+	case string:
+		body = v
 	case types.JavaScript:
-		body = string(source)
+		body = string(v)
 	default:
-		return nil, newOperatorError(
-			ErrArgsInvalidLen,
-			"$function",
-			"$function requires 'body' to be a string or code",
-		)
+		return nil, handlererrors.NewCommandErrorMsg(31262, "The body function must evaluate to type string or code")
 	}
-
-	if langVal, err := spec.Get("lang"); err == nil {
-		lang, ok := langVal.(string)
-		if !ok || lang != "js" {
-			return nil, newOperatorError(
-				ErrArgsInvalidLen,
-				"$function",
-				"$function only supports 'js' as its language",
-			)
-		}
+	expr, err := spec.Get("args")
+	if err != nil {
+		return nil, handlererrors.NewCommandErrorMsg(31263, "The args field must be specified.")
 	}
-
-	var fnArgs []any
-
-	if argsVal, err := spec.Get("args"); err == nil {
-		arr, ok := argsVal.(*types.Array)
-		if !ok {
-			return nil, newOperatorError(
-				ErrArgsInvalidLen,
-				"$function",
-				"$function requires 'args' to be an array",
-			)
-		}
-
-		iter := arr.Iterator()
-		defer iter.Close()
-
-		for {
-			_, v, err := iter.Next()
-			if errors.Is(err, iterator.ErrIteratorDone) {
-				break
-			}
-
-			if err != nil {
-				return nil, lazyerrors.Error(err)
-			}
-
-			fnArgs = append(fnArgs, v)
-		}
+	if err := validate(expr); err != nil {
+		return nil, err
 	}
-
-	return &function{body: body, args: fnArgs}, nil
+	lang, err := spec.Get("lang")
+	if err != nil {
+		return nil, handlererrors.NewCommandErrorMsg(31418, "The lang field must be specified.")
+	}
+	if lang != "js" {
+		return nil, handlererrors.NewCommandErrorMsg(31419, "Currently the only supported language specifier is 'js'.")
+	}
+	return &function{body: body, args: expr}, nil
 }
 
 // Process implements Operator interface.
@@ -145,21 +117,6 @@ func (o *function) processWithContext(ctx context.Context, doc *types.Document) 
 	}()
 
 	input := NewJSInput(vm)
-	jsArgs := make([]goja.Value, 0, len(o.args))
-
-	for _, arg := range o.args {
-		v, err := evaluateExpressionValue(ctx, arg, doc, false)
-		if err != nil {
-			return nil, err
-		}
-
-		argValue, err := input.Value(v)
-		if err != nil {
-			return nil, err
-		}
-		jsArgs = append(jsArgs, argValue)
-	}
-
 	program, err := compileFunctionBody(o.body)
 	if err != nil {
 		return nil, functionExecutionError(err)
@@ -178,6 +135,25 @@ func (o *function) processWithContext(ctx context.Context, doc *types.Document) 
 		)
 	}
 
+	evaluated, err := evaluateExpressionValue(ctx, o.args, doc, false)
+	if err != nil {
+		return nil, err
+	}
+	array, ok := evaluated.(*types.Array)
+	if !ok {
+		return nil, handlererrors.NewCommandErrorMsg(31266, "The args field must be of type array")
+	}
+	jsArgs := make([]goja.Value, array.Len())
+	for i := range jsArgs {
+		v, err := array.Get(i)
+		if err != nil {
+			return nil, err
+		}
+		jsArgs[i], err = input.Value(v)
+		if err != nil {
+			return nil, err
+		}
+	}
 	res, err := callable(goja.Undefined(), jsArgs...)
 	if err != nil {
 		return nil, functionExecutionError(err)
@@ -221,8 +197,7 @@ func functionExecutionError(err error) error {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return err
 	}
-	return newOperatorError(ErrArgsInvalidLen, "$function",
-		fmt.Sprintf("$function body failed to execute: %s", err))
+	return handlererrors.NewCommandErrorMsg(139, fmt.Sprintf("$function body failed to execute: %s", err))
 }
 
 // ContainsJavaScriptFunction reports whether evaluating an expression could

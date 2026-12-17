@@ -141,7 +141,7 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 		value = must.NotFail(types.NewDocument(name, ordered))
 	}
 	switch name {
-	case "$getField", "$setField", "$unsetField", "$toHashedIndexKey":
+	case "$function", "$getField", "$setField", "$unsetField", "$toHashedIndexKey":
 		// MongoDB parses these operands without optimizing them, so an
 		// unused value or an expression on an empty input cannot fail at runtime.
 		return value, false, validateUnfoldedExpression(value)
@@ -561,7 +561,7 @@ func validateUnfoldedExpression(expr any) error {
 				return nil
 			}
 			switch value.Command() {
-			case "$dateFromString", "$dateToString", "$dateFromParts", "$dateToParts", "$dateTrunc", "$dateDiff", "$dateAdd", "$dateSubtract", "$getField", "$setField", "$unsetField", "$convert", "$cond", "$switch", "$literal", "$const", "$sortArray", "$let", "$map", "$filter", "$reduce", "$zip", "$trim", "$ltrim", "$rtrim", "$replaceOne", "$replaceAll",
+			case "$function", "$dateFromString", "$dateToString", "$dateFromParts", "$dateToParts", "$dateTrunc", "$dateDiff", "$dateAdd", "$dateSubtract", "$getField", "$setField", "$unsetField", "$convert", "$cond", "$switch", "$literal", "$const", "$sortArray", "$let", "$map", "$filter", "$reduce", "$zip", "$trim", "$ltrim", "$rtrim", "$replaceOne", "$replaceAll",
 				"$regexFind", "$regexFindAll", "$regexMatch":
 				return nil
 			}
