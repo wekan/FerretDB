@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Add `lucene.cjk` for Chinese, Japanese and Korean search. Index overlapping
+  character pairs and isolated characters, normalize width variants and
+  remove common English stopwords. Cover ordered synonym phrases and
+  boundaries between array elements.
+
 - Add `lucene.arabic` and `lucene.irish` search analyzers with embedded
   stopwords. Support Arabic digit and letter normalization and light
   stemming, plus Irish elisions and initial mutations.

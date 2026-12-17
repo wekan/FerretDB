@@ -50,7 +50,7 @@ func singleToken(f tokenFilter) tokenExpansion {
 }
 
 var languageAnalyzers = func() analyzerRegistry {
-	registry := analyzerRegistry{}
+	registry := analyzerRegistry{"lucene.cjk": {tokenizer: "cjk"}}
 	for name, filter := range common.SearchLanguageFilters() {
 		tokenizer := "standard"
 		if name == "irish" {
@@ -346,6 +346,8 @@ func (a *textAnalyzer) analyze(value string, visit func(string)) int {
 		}
 	}
 	switch a.tokenizer {
+	case "cjk":
+		common.SearchCJK(value, emit)
 	case "nGram", "edgeGram":
 		a.grams(value, emit)
 	case "keyword":

@@ -521,6 +521,7 @@ func TestAggregateLocalTextSearchLanguages(t *testing.T) {
 	}
 	ctx, coll := setup.Setup(t)
 	cases := []struct{ language, source, query string }{
+		{"cjk", "東京都 ＢＯＯＫＳ ｶﾞｲﾄﾞ 한국어 中文搜索", "東京 books ガイド 한국 搜索"},
 		{"arabic", "في وَالْكِتَابَات ١٢٣", "كتاب 123"},
 		{"irish", "agus d’athair nÉireann", "athair Éireann"},
 		{"danish", "huse", "hus"}, {"dutch", "paarden", "paard"},
@@ -565,6 +566,11 @@ func TestAggregateLocalTextSearchLanguages(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.language, func(t *testing.T) { check(t, tc.language, tc.query, 1) })
 	}
+	check(t, "cjk", "the 京都", 1)
+	check(t, "cjk", "京", 0)
+	check(t, "cjk", "都ガ", 0)
+	check(t, "cjk", "中文不存在", 0)
+	check(t, "cjk", "THE", 0)
 	check(t, "arabic", "في", 0)
 	check(t, "arabic", "من كتاب", 1)
 	check(t, "arabic", "124", 0)
@@ -674,4 +680,19 @@ func TestAggregateLocalTextSearchSynonyms(t *testing.T) {
 	reject()
 	def["synonyms"] = bson.A{mapping, mapping}
 	require.Error(t, update())
+
+	// Only contiguous bigrams in one value satisfy a synonym phrase.
+	mapping["analyzer"] = "lucene.cjk"
+	def["analyzer"] = "lucene.cjk"
+	def["synonyms"] = bson.A{mapping}
+	require.NoError(t, update())
+	_, err = source.InsertOne(ctx, bson.M{"mappingType": "explicit", "input": bson.A{"Tokyo"}, "synonyms": bson.A{"東京都"}})
+	require.NoError(t, err)
+	for i, title := range []any{"東京都", "京都 東京", "東京 新宿 京都", bson.A{"東京", "京都"}} {
+		_, err = coll.InsertOne(ctx, bson.M{"_id": i + 9, "title": title})
+		require.NoError(t, err)
+	}
+	delete(text, "matchCriteria")
+	check("ＴＯＫＹＯ", 9)
+	check("東京都", 9)
 }

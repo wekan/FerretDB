@@ -102,7 +102,7 @@ db.articles.aggregate([{ $search: {
 
 Append one of the following names to `lucene.` in lowercase.
 
-- `arabic`, `danish`, `dutch`, `english`, `finnish`, `french`
+- `arabic`, `cjk`, `danish`, `dutch`, `english`, `finnish`, `french`
 - `german`, `hungarian`, `irish`, `italian`, `norwegian`, `portuguese`
 - `romanian`, `russian`, `spanish`, `swedish`, `turkish`
 
@@ -120,6 +120,15 @@ stopwords before normalizing letters and removing vowel marks and tatweel.
 It uses light Arabic stemming. A query for `كتاب 123` matches
 `وَالْكِتَابَات ١٢٣` with `matchCriteria` set to `all`.
 
+The `lucene.cjk` analyzer groups adjacent Han, Hiragana, Katakana and
+Hangul characters into overlapping pairs, including across script changes.
+For example, `東京都` produces `東京` and `京都`. Either pair matches, while
+a query for `京` alone only matches an isolated `京`. Whitespace and
+punctuation end a run. Full-width Latin letters and digits and half-width
+katakana are normalized, so `ｶﾞｲﾄﾞ` matches `ガイド`. Mixed English words
+are lowercased and common English stopwords are removed. Use this analyzer
+for character pairs without dictionary-based word segmentation.
+
 The `lucene.irish` analyzer recognizes straight and curly apostrophes in
 elisions such as `d’athair`, discards standalone mutation prefixes and
 handles initial mutations such as `nÉireann` before Snowball stemming.
@@ -131,7 +140,7 @@ consisting entirely of stopwords produces no hits.
 For control over the order of these steps, use a custom analyzer with
 `tokenFilters: [{ type: "lowercase" }, { type: "snowballStemming", stemmerName: "finnish" }]`.
 The [stemming filter](https://www.mongodb.com/docs/search/indexes/analyzers/token-filters/)
-accepts the names above without the `lucene.` prefix, plus `porter`.
+accepts the names above except `cjk`, without the `lucene.` prefix, plus `porter`.
 The custom Arabic filter uses Snowball stemming. Use `{ type: "porterStemming" }` for the original English
 Porter algorithm. Both filters preserve stopwords unless another filter
 removes them.
