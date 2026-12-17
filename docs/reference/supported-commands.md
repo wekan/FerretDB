@@ -926,6 +926,17 @@ of `$out` or `$merge`, including when explaining those stages. Changes apply
 to subsequent commands on existing connections. An empty list denies ordinary
 data access. Review existing users before upgrading.
 
+Local accounts with read access can inspect search indexes through
+`$listSearchIndexes`. Creating, updating or dropping text and vector search
+indexes requires write access to the collection's database. FerretDB checks
+these grants before looking up the collection or search index.
+
+For `dataSize`, the read grant must cover the database in the supplied
+namespace. For example, `db.runCommand({ dataSize: "reports.daily" })`
+requires read access to `reports` even if issued from another database.
+The local data roles do not grant `compact` or `validate`. Use the setup
+account for those commands.
+
 Run `renameCollection` on `admin` with both collection names qualified.
 For example, a user with `readWrite` on `reports` can run
 `db.getSiblingDB("admin").runCommand({ renameCollection: "reports.draft", to: "reports.final" })`.

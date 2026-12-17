@@ -457,7 +457,7 @@ func (h *Handler) localRoleContext(ctx context.Context, name string, msg *wire.O
 		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrUnauthorized, "Not authorized to execute "+name)
 	}
 	switch name {
-	case "grantRolesToUser", "revokeRolesFromUser", "createUser", "updateUser", "dropUser", "dropAllUsersFromDatabase", "dropDatabase", "collMod", "replSetInitiate":
+	case "grantRolesToUser", "revokeRolesFromUser", "createUser", "updateUser", "dropUser", "dropAllUsersFromDatabase", "dropDatabase", "collMod", "compact", "validate", "replSetInitiate":
 		if !setup {
 			return deny()
 		}
@@ -479,20 +479,28 @@ func (h *Handler) localRoleContext(ctx context.Context, name string, msg *wire.O
 		return deny()
 	}
 	ctx = common.WithUserRoles(ctx, roles)
+	// Catalog writes can require a write grant even when they do not
+	// advance the applied timestamp through operationReply.
+	write := false
 	switch name {
-	case "getMore", "explain", "find", "aggregate", "count", "distinct", "listCollections", "listIndexes", "collStats", "dbStats", "dbstats", "insert", "update", "delete", "findAndModify", "findandmodify", "create", "drop", "createIndexes", "dropIndexes":
-		header, err := msg.Section0()
-		if err != nil {
-			return nil, err
-		}
-		target, _ := header.Get("$db").(string)
-		collection, _ := header.Get(name).(string)
-		if name == "getMore" {
-			collection, _ = header.Get("collection").(string)
-		}
-		if strings.HasPrefix(collection, "system.") || target == "admin" && name != "find" || target == "config" || target == "local" || !common.HasDatabaseRole(ctx, target, publishesWriteTime(name)) {
-			return deny()
-		}
+	case "getMore", "explain", "find", "aggregate", "count", "distinct", "listCollections", "listIndexes", "collStats", "dbStats", "dbstats":
+	case "insert", "update", "delete", "findAndModify", "findandmodify", "create", "drop", "createIndexes", "dropIndexes",
+		"createSearchIndexes", "updateSearchIndex", "dropSearchIndex":
+		write = true
+	default:
+		return ctx, nil
+	}
+	header, err := msg.Section0()
+	if err != nil {
+		return nil, err
+	}
+	target, _ := header.Get("$db").(string)
+	collection, _ := header.Get(name).(string)
+	if name == "getMore" {
+		collection, _ = header.Get("collection").(string)
+	}
+	if strings.HasPrefix(collection, "system.") || target == "admin" && name != "find" || target == "config" || target == "local" || !common.HasDatabaseRole(ctx, target, write) {
+		return deny()
 	}
 	return ctx, nil
 }

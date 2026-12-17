@@ -17,6 +17,7 @@ package handler
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/FerretDB/wire"
@@ -63,6 +64,12 @@ func (h *Handler) MsgDataSize(connCtx context.Context, msg *wire.OpMsg) (*wire.O
 	dbName, cName, err := handlerparams.SplitNamespace(namespace, document.Command())
 	if err != nil {
 		return nil, err
+	}
+
+	// dataSize names its target explicitly, independently of the command database.
+	if common.HasLocalRoleRestrictions(connCtx) && (dbName == "config" || dbName == "local" ||
+		strings.HasPrefix(cName, "system.") || !common.HasDatabaseRole(connCtx, dbName, false)) {
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrUnauthorized, "Not authorized to execute dataSize")
 	}
 
 	db, err := h.b.Database(dbName)

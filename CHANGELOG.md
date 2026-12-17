@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Require local SCRAM write grants for search index creation, updates and
+  removal. Check read access to the namespace named by `dataSize`. Reserve
+  `compact` and `validate` for the setup user under local authentication.
+
 - Honor `renameCollectionSameDB` for local SCRAM users with `readWrite`
   or `readWriteAnyDatabase`. Check both namespaces before replacing a target.
 

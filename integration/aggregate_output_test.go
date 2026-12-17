@@ -1001,6 +1001,30 @@ func TestAggregateRoleDestinations(t *testing.T) {
 		require.NoError(t, rename(before, after, false))
 		require.NoError(t, target.Collection("after").FindOne(ctx, bson.M{"_id": 42}).Err())
 
+		definition := bson.M{"fields": bson.A{bson.M{
+			"type": "vector", "path": "embedding", "numDimensions": 2, "similarity": "cosine",
+		}}}
+		writer := client.Database(target.Name())
+		for _, cmd := range []bson.D{
+			{{"createSearchIndexes", "after"}, {"indexes", bson.A{bson.M{"name": "nearest", "type": "vectorSearch", "definition": definition}}}},
+			{{"updateSearchIndex", "after"}, {"name", "nearest"}, {"definition", definition}},
+			{{"dropSearchIndex", "after"}, {"name", "nearest"}},
+		} {
+			cmd[0].Value = source.Name()
+			denied(reader.RunCommand(ctx, cmd).Err())
+			cmd[0].Value = "after"
+			denied(client.Database("ungranted").RunCommand(ctx, cmd).Err())
+			require.NoError(t, writer.RunCommand(ctx, cmd).Err())
+			cmd[0].Value = "system.private"
+			denied(writer.RunCommand(ctx, cmd).Err())
+		}
+		for _, name := range []string{"compact", "validate"} {
+			denied(writer.RunCommand(ctx, bson.D{{name, "after"}}).Err())
+		}
+		require.NoError(t, reader.RunCommand(ctx, bson.D{{"dataSize", db.Name() + "." + source.Name()}}).Err())
+		denied(reader.RunCommand(ctx, bson.D{{"dataSize", "ungranted.after"}}).Err())
+		denied(writer.RunCommand(ctx, bson.D{{"dataSize", prefix + "system.private"}}).Err())
+
 		lookup := bson.M{"from": "system.private", "as": "joined", "localField": "_id", "foreignField": "_id"}
 		for _, explain := range []bool{false, true} {
 			denied(run("$lookup", lookup, explain))

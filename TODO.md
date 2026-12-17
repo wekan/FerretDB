@@ -74,8 +74,8 @@ newest push, and the platforms each test image publishes from its registry.
   backend-specific write paths outside local insert/update transactions.
   Extend local database grants to remaining built-ins, custom roles,
   general role inheritance, role-based authentication restrictions,
-  collection privileges, remaining command authorization outside
-  same-database renames and existing CRUD checks, and concurrent
+  collection privileges, remaining command authorization (including
+  administrative diagnostics and session management), and concurrent
   role changes across server processes. When collection-specific grants
   are added, recheck each foreign collection on cursor continuation.
 
