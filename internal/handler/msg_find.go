@@ -27,7 +27,6 @@ import (
 	"github.com/FerretDB/wire"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
-	"github.com/FerretDB/FerretDB/internal/clientconn/conninfo"
 	"github.com/FerretDB/FerretDB/internal/clientconn/cursor"
 	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
@@ -65,7 +64,7 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 		return nil, err
 	}
 
-	username := conninfo.Get(connCtx).Username()
+	username, authDB := cursorOwner(connCtx)
 
 	db, err := h.b.Database(params.DB)
 	if err != nil {
@@ -198,7 +197,7 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 		cancelCursor = retainOperation(ctx)
 	}
 	c := h.cursors.NewCursor(ctx, iter, &cursor.NewParams{
-		AuthDB: cursorAuthDB(ctx),
+		AuthDB: authDB,
 		Origin: "find",
 		Budget: cursorBudget,
 		Cancel: cancelCursor,

@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Check the authentication database alongside the username on `getMore`
+  and `killCursors` for find, aggregation and change stream cursors.
+  Verify session expiry cancels the cursor session and rolls back storage
+  even if a client later reuses the same session ID.
+
 - Validate transaction write concern before executing statements, commits
   and aborts. Reject statement-level overrides, unacknowledged writes and
   unsupported durability requests without finishing an active transaction.

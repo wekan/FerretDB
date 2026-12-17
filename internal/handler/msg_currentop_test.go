@@ -21,8 +21,12 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/FerretDB/FerretDB/internal/clientconn/conninfo"
+	"github.com/FerretDB/FerretDB/internal/clientconn/cursor"
+	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
+	"github.com/FerretDB/FerretDB/internal/util/iterator"
 	"github.com/FerretDB/FerretDB/internal/util/must"
+	"github.com/FerretDB/FerretDB/internal/util/testutil"
 )
 
 func TestCurrentOperationsIsolation(t *testing.T) {
@@ -79,4 +83,31 @@ func TestDiagnosticConnectionLifecycle(t *testing.T) {
 
 	closeConnection()
 	require.Empty(t, h.currentOperations("reader", "one", currentOpOptions{idleConnections: true}))
+}
+
+func TestCursorAuthenticationDatabase(t *testing.T) {
+	t.Parallel()
+	owner := conninfo.Ctx(testutil.Ctx(t), conninfo.New())
+	other := conninfo.Ctx(testutil.Ctx(t), conninfo.New())
+	conninfo.Get(owner).SetAuth("reader", "", nil, "one")
+	conninfo.Get(other).SetAuth("reader", "", nil, "two")
+	h := &Handler{cursors: cursor.NewRegistry(testutil.Logger(t))}
+	defer h.cursors.Close()
+	iter := iterator.Values(iterator.ForSlice([]*types.Document{}))
+	c := h.cursors.NewCursor(owner, iter, &cursor.NewParams{Username: "reader", AuthDB: "one", DB: "shared", Collection: "items", Type: cursor.Normal})
+	defer c.Close()
+	get := must.NotFail(documentOpMsg(must.NotFail(types.NewDocument("getMore", c.ID, "collection", "items", "$db", "shared", "maxTimeMS", int32(1)))))
+	_, err := h.MsgGetMore(other, get)
+	var ce *handlererrors.CommandError
+	require.ErrorAs(t, err, &ce)
+	require.Equal(t, handlererrors.ErrCursorNotFound, ce.Code())
+	kill := must.NotFail(documentOpMsg(must.NotFail(types.NewDocument("killCursors", "items", "cursors", must.NotFail(types.NewArray(c.ID)), "$db", "shared"))))
+	reply, err := h.MsgKillCursors(other, kill)
+	require.NoError(t, err)
+	result := must.NotFail(opMsgDocument(reply))
+	require.Equal(t, 1, must.NotFail(result.Get("cursorsNotFound")).(*types.Array).Len())
+	require.Same(t, c, h.cursors.Get(c.ID))
+	_, err = h.MsgKillCursors(owner, kill)
+	require.NoError(t, err)
+	require.Nil(t, h.cursors.Get(c.ID))
 }

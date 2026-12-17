@@ -547,7 +547,7 @@ func changeMetadataScalar(value any) bool {
 	}
 }
 
-func (h *Handler) openChangeStream(connCtx, readCtx context.Context, db, name, username string,
+func (h *Handler) openChangeStream(connCtx, readCtx context.Context, db, name, username, authDB string,
 	database backends.Database, collection backends.Collection, opts changeStreamOptions, batchSize int64, cursorSession *session.CursorSession,
 ) (*wire.OpMsg, error) {
 	stream, err := h.prepareChangeStream(readCtx, db, name, database, collection, opts)
@@ -567,7 +567,7 @@ func (h *Handler) openChangeStream(connCtx, readCtx context.Context, db, name, u
 	}
 	empty := iterator.Values(iterator.ForSlice([]*types.Document(nil)))
 	c := h.cursors.NewCursor(ctx, iterator.WithClose(empty, func() { empty.Close(); cancel() }), &cursor.NewParams{
-		AuthDB:  cursorAuthDB(ctx),
+		AuthDB:  authDB,
 		Origin:  "aggregate",
 		Cancel:  retainOperation(ctx),
 		Session: cursorSession,

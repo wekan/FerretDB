@@ -25,7 +25,6 @@ import (
 	"github.com/FerretDB/wire"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
-	"github.com/FerretDB/FerretDB/internal/clientconn/conninfo"
 	"github.com/FerretDB/FerretDB/internal/clientconn/cursor"
 	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
@@ -151,12 +150,12 @@ func (h *Handler) MsgGetMore(connCtx context.Context, msg *wire.OpMsg) (response
 	// Handle comment.
 	// TODO https://github.com/FerretDB/FerretDB/issues/2986
 
-	username := conninfo.Get(connCtx).Username()
+	username, authDB := cursorOwner(connCtx)
 
 	// Use ExtractParam.
 	// TODO https://github.com/FerretDB/FerretDB/issues/2859
 	c := h.cursors.Get(cursorID)
-	if c == nil || c.Username != username {
+	if c == nil || c.Username != username || c.AuthDB != authDB {
 		return nil, handlererrors.NewCommandErrorMsgWithArgument(
 			handlererrors.ErrCursorNotFound,
 			fmt.Sprintf("cursor id %d not found", cursorID),

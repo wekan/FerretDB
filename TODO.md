@@ -315,8 +315,8 @@ newest push, and the platforms each test image publishes from its registry.
 - **Multi-document transaction parity:** extend SQLite and native PostgreSQL
   transactions beyond existing ordinary collections in one database. Add transactional collection
   creation and cross-database transactions. Extend aggregation parity to
-  additional stages and foreign namespaces. Verify cursor
-  behavior with cancellation and session expiry.
+  additional stages and foreign namespaces. Verify cancellation during active
+  cursor batches and session expiry against live storage engines.
   Match remaining MongoDB retry labels and transaction errors, including
   uncertain commit outcomes and missing session history. Extend support to
   other backends. Verify failure recovery and remaining write concern parsing

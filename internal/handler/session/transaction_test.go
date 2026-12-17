@@ -119,6 +119,24 @@ func TestTransactionLifecycle(t *testing.T) {
 	}
 
 	require.NoError(t, r.RunTransaction(ctx, request, number, "db", begin, run))
+	cursorSession, err := r.OpenCursorSession(ctx, request)
+	require.NoError(t, err)
+	r.rw.Lock()
+	r.sessions[getUserID(ctx)][id].lastUsed = time.Now().Add(-2 * r.timeout)
+	r.rw.Unlock()
+	r.DeleteExpired()
+	require.ErrorIs(t, cursorSession.Context().Err(), context.Canceled)
+	select {
+	case outcome := <-tx.ended:
+		require.Equal(t, "rollback", outcome)
+	case <-time.After(time.Second):
+		t.Fatal("session expiry did not roll back its storage transaction")
+	}
+	require.ErrorIs(t, r.FinishTransaction(ctx, request, number, true), ErrNoSuchTransaction)
+	// Reusing the logical ID must not reattach the expired cursor.
+	require.Error(t, r.TouchCursorSession(ctx, request, cursorSession))
+	number++
+	require.NoError(t, r.RunTransaction(ctx, request, number, "db", begin, run))
 	r.EndSessions(ctx, []uuid.UUID{id})
 	select {
 	case outcome := <-tx.ended:

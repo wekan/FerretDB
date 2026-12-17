@@ -682,7 +682,14 @@ as `countDocuments()`. Transactions reject stages such as `$changeStream`,
 `$out`, `$merge`, and `$unionWith`, including in nested pipelines.
 Use the same transaction to continue or close a cursor with `getMore` or
 `killCursors`.
-Transaction cursors close when the transaction ends. FerretDB rolls back
+Cursor ownership includes both the username and authentication database.
+A same-named user authenticated against a different database receives
+`CursorNotFound` from `getMore` and a `cursorsNotFound` entry from
+`killCursors`. This also applies to sessionless cursors and change streams.
+
+Transaction cursors close when the transaction ends. Expiring a session
+cancels its cursors and rolls back an open transaction. Reusing the logical
+session ID does not restore those cursors. FerretDB rolls back
 pending writes on abort, on an operation error, or when the session ends.
 The transaction lifetime is one minute. Other mutation commands wait for the
 active transaction to finish. Changes, including native

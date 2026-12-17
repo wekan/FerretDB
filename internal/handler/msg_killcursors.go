@@ -21,7 +21,6 @@ import (
 
 	"github.com/FerretDB/wire"
 
-	"github.com/FerretDB/FerretDB/internal/clientconn/conninfo"
 	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
@@ -53,7 +52,7 @@ func (h *Handler) MsgKillCursors(connCtx context.Context, msg *wire.OpMsg) (*wir
 		return nil, err
 	}
 
-	username := conninfo.Get(connCtx).Username()
+	username, authDB := cursorOwner(connCtx)
 
 	cursors, err := common.GetRequiredParam[*types.Array](document, "cursors")
 	if err != nil {
@@ -98,7 +97,7 @@ func (h *Handler) MsgKillCursors(connCtx context.Context, msg *wire.OpMsg) (*wir
 	lifetime := session.TransactionLifetime(connCtx)
 	for _, id := range ids {
 		cursor := h.cursors.Get(id)
-		if cursor == nil || cursor.DB != db || cursor.Collection != collection || cursor.Username != username || cursor.Transaction != lifetime {
+		if cursor == nil || cursor.DB != db || cursor.Collection != collection || cursor.Username != username || cursor.AuthDB != authDB || cursor.Transaction != lifetime {
 			cursorsNotFound.Append(id)
 			continue
 		}

@@ -28,7 +28,6 @@ import (
 
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/bson"
-	"github.com/FerretDB/FerretDB/internal/clientconn/conninfo"
 	"github.com/FerretDB/FerretDB/internal/clientconn/cursor"
 	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
@@ -122,7 +121,7 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 
 	}
 
-	username := conninfo.Get(connCtx).Username()
+	username, authDB := cursorOwner(connCtx)
 
 	v, _ := document.Get("maxTimeMS")
 	if v == nil {
@@ -270,7 +269,7 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 				readCtx, cancel = context.WithTimeout(connCtx, time.Duration(maxTimeMS)*time.Millisecond)
 				defer cancel()
 			}
-			result, err := h.openChangeStream(connCtx, readCtx, dbName, cName, username, db, c, opts, batchSize, cursorSession)
+			result, err := h.openChangeStream(connCtx, readCtx, dbName, cName, username, authDB, db, c, opts, batchSize, cursorSession)
 			return result, handleMaxTimeMSError(err, maxTimeMS, "aggregate")
 		}
 	}
@@ -765,7 +764,7 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 		cancelCursor = retainOperation(ctx)
 	}
 	cursor := h.cursors.NewCursor(ctx, iterator.WithClose(results, closer.Close), &cursor.NewParams{
-		AuthDB:      cursorAuthDB(ctx),
+		AuthDB:      authDB,
 		Origin:      "aggregate",
 		Budget:      budget,
 		Cancel:      cancelCursor,

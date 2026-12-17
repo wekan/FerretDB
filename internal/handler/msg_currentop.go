@@ -211,13 +211,13 @@ func (h *Handler) diagnosticIdentity(ctx context.Context) (string, string, error
 	return username, authDB, nil
 }
 
-// cursorAuthDB records the authenticated database alongside the cursor owner.
-func cursorAuthDB(ctx context.Context) string {
+// cursorOwner reads both identity components under the same connection lock.
+func cursorOwner(ctx context.Context) (string, string) {
 	username, _, _, db := conninfo.Get(ctx).Auth()
-	if username != "" {
-		return db
+	if username == "" {
+		db = ""
 	}
-	return ""
+	return username, db
 }
 
 type currentOpOptions struct {
