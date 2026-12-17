@@ -16,11 +16,9 @@ package stages
 
 import (
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
 	"golang.org/x/net/html"
-	"golang.org/x/text/unicode/norm"
 
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/must"
@@ -140,8 +138,6 @@ func compileHTMLStrip(spec *types.Document) (func(string) string, error) {
 	}, nil
 }
 
-var latinFold = strings.NewReplacer("ß", "ss", "ẞ", "SS", "Æ", "AE", "æ", "ae", "Œ", "OE", "œ", "oe", "Ø", "O", "ø", "o", "Ł", "L", "ł", "l", "Đ", "D", "đ", "d", "Ð", "D", "ð", "d", "Þ", "TH", "þ", "th", "ı", "i")
-
 func compileASCIIFolding(spec *types.Document) (tokenExpansion, error) {
 	if err := checkAnalyzerKeys(spec, "type", "originalTokens"); err != nil {
 		return nil, err
@@ -151,18 +147,7 @@ func compileASCIIFolding(spec *types.Document) (tokenExpansion, error) {
 		return nil, err
 	}
 	return func(token string, emit func(string)) {
-		latin := false
-		folded := strings.Map(func(r rune) rune {
-			if unicode.Is(unicode.Mn, r) {
-				if latin {
-					return -1
-				}
-				return r
-			}
-			latin = unicode.Is(unicode.Latin, r)
-			return r
-		}, norm.NFD.String(token))
-		folded = latinFold.Replace(norm.NFC.String(folded))
+		folded := foldASCII(token)
 		emit(folded)
 		if include && folded != token {
 			emit(token)

@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Support all 1,242 Lucene ASCII folding mappings in custom search analyzers.
+  Preserve separate combining marks and other characters outside the table.
+
 - Add `lucene.thai` for local search with offline dictionary segmentation,
   Thai spelling and digit normalization, repetition and stopword filtering.
 
