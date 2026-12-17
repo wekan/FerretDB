@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Include the first repeated array item in `uniqueItems` validation
+  failures. Preserve the repeated value's BSON type and field order.
+  Verify nested numeric equality and array ordering for `enum` and
+  `uniqueItems`.
+
 - Correct `$jsonSchema` numeric matching in queries and collection validators.
   Use 15 significant decimal digits for double operands of `multipleOf`,
   preserve integer and Decimal128 precision, and handle NaN range bounds.

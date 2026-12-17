@@ -146,7 +146,20 @@ func failedSchemaRules(ctx context.Context, schema *types.Document, value any, d
 				continue
 			}
 			detail.Set("propertiesNotSatisfied", bad)
-		case "type", "bsonType", "minimum", "maximum", "multipleOf", "pattern", "enum", "minLength", "maxLength", "minItems", "maxItems", "minProperties", "maxProperties", "uniqueItems":
+		case "uniqueItems":
+			array, ok := value.(*types.Array)
+			if !ok || arg != true {
+				continue
+			}
+			_, duplicate := schemaSet(array)
+			if duplicate < 0 {
+				continue
+			}
+			detail.Set("specifiedAs", must.NotFail(types.NewDocument(key, arg)))
+			detail.Set("reason", "found a duplicate item")
+			detail.Set("consideredValue", array)
+			detail.Set("duplicatedValue", must.NotFail(array.Get(duplicate)))
+		case "type", "bsonType", "minimum", "maximum", "multipleOf", "pattern", "enum", "minLength", "maxLength", "minItems", "maxItems", "minProperties", "maxProperties":
 			spec := must.NotFail(types.NewDocument(key, arg))
 			if key == "minimum" || key == "maximum" {
 				exclusive := "exclusiveMinimum"
@@ -172,8 +185,6 @@ func failedSchemaRules(ctx context.Context, schema *types.Document, value any, d
 				reason = "value was not found in enum"
 			case "multipleOf":
 				reason = "considered value is not a multiple of the specified value"
-			case "uniqueItems":
-				reason = "found a duplicate item"
 			}
 			detail.Set("reason", reason)
 			detail.Set("consideredValue", value)

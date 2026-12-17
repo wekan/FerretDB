@@ -15,6 +15,7 @@
 package common
 
 import (
+	"cmp"
 	"context"
 	"math"
 	"math/big"
@@ -326,23 +327,17 @@ func matchJSONSchema(ctx context.Context, raw, value any) (bool, error) {
 					return invalid(handlererrors.ErrFailedToParse)
 				}
 			}
-			values := make([]any, list.Len())
-			for i := range list.Len() {
-				values[i] = schemaOrderedValue(must.NotFail(list.Get(i)))
-			}
-			compare := func(a, b any) int { return int(types.CompareForAggregation(a, b)) }
-			slices.SortFunc(values, compare)
-			for i := 1; i < len(values); i++ {
-				if compare(values[i-1], values[i]) == 0 {
-					if key == "enum" {
-						return invalid(handlererrors.ErrFailedToParse)
-					}
-					matched = false
-					break
+			values, duplicate := schemaSet(list)
+			if duplicate >= 0 {
+				if key == "enum" {
+					return invalid(handlererrors.ErrFailedToParse)
 				}
+				matched = false
 			}
 			if key == "enum" && value != nil {
-				_, found := slices.BinarySearchFunc(values, schemaOrderedValue(value), compare)
+				_, found := slices.BinarySearchFunc(values, schemaOrderedValue(value), func(item schemaItem, target any) int {
+					return int(types.CompareForAggregation(item.value, target))
+				})
 				matched = matched && found
 			}
 		case "not":
@@ -376,6 +371,34 @@ func matchJSONSchema(ctx context.Context, raw, value any) (bool, error) {
 		}
 	}
 	return matched, nil
+}
+
+type schemaItem struct {
+	value any
+	index int
+}
+
+// schemaSet orders values for enum lookup and returns the first repeated
+// position in the input, or -1. Break ties by position so that each group
+// of equal values contributes its second occurrence, in original BSON form.
+func schemaSet(list *types.Array) ([]schemaItem, int) {
+	values := make([]schemaItem, list.Len())
+	for i := range list.Len() {
+		values[i] = schemaItem{schemaOrderedValue(must.NotFail(list.Get(i))), i}
+	}
+	slices.SortFunc(values, func(a, b schemaItem) int {
+		if order := types.CompareForAggregation(a.value, b.value); order != types.Equal {
+			return int(order)
+		}
+		return cmp.Compare(a.index, b.index)
+	})
+	first := -1
+	for i := 1; i < len(values); i++ {
+		if (first < 0 || values[i].index < first) && types.CompareForAggregation(values[i-1].value, values[i].value) == types.Equal {
+			first = values[i].index
+		}
+	}
+	return values, first
 }
 
 // JSON Schema equality ignores property order but retains array order.

@@ -189,6 +189,16 @@ The rounding applies only to `multipleOf`. Numeric bounds compare the
 stored values directly. A NaN value satisfies an inclusive minimum or
 maximum only when the bound is also NaN. Exclusive bounds never match NaN.
 
+For `enum` and `uniqueItems`, nested objects compare by field name and
+value regardless of field order. Array order matters. Numerically equal
+BSON numbers compare equal across numeric types. A repeated `enum` option
+makes the schema invalid.
+
+When a write violates `uniqueItems: true`, the failed rule in error 121
+includes the original array in `consideredValue` and the first repeated
+item in `duplicatedValue`. For example, `[1, 9, 9, 1]` reports the second
+`9`. Its BSON type and any nested field order come from that occurrence.
+
 ### Collection validation
 
 On ordinary collections, store a supported match predicate or `$jsonSchema`

@@ -519,3 +519,53 @@ func TestJSONSchemaNumeric(t *testing.T) {
 	require.Equal(t, "multipleOf", detail.Lookup("operatorName").StringValue())
 	require.Equal(t, 0.31, detail.Lookup("consideredValue").Double())
 }
+
+func TestJSONSchemaSetEquality(t *testing.T) {
+	ctx, c := setup.Setup(t)
+	decimal, err := primitive.ParseDecimal128("9007199254740993")
+	require.NoError(t, err)
+	original := bson.D{{"n", int64(9007199254740993)}, {"items", bson.A{1, 2}}}
+	repeated := bson.D{{"items", bson.A{int64(1), float64(2)}}, {"n", decimal}}
+	reordered := bson.D{{"items", bson.A{2, 1}}, {"n", decimal}}
+	rounded := bson.D{{"items", bson.A{1, 2}}, {"n", float64(9007199254740992)}}
+	_, err = c.InsertMany(ctx, []any{
+		bson.M{"_id": 1, "v": bson.A{original, repeated}},
+		bson.M{"_id": 2, "v": bson.A{original, reordered}},
+		bson.M{"_id": 3, "v": bson.A{original, rounded}},
+	})
+	require.NoError(t, err)
+	schema := func(rule bson.M) bson.M { return bson.M{"$jsonSchema": bson.M{"properties": bson.M{"v": rule}}} }
+	unique := schema(bson.M{"uniqueItems": true})
+	n, err := c.CountDocuments(ctx, unique)
+	require.NoError(t, err)
+	require.EqualValues(t, 2, n)
+	n, err = c.CountDocuments(ctx, schema(bson.M{"enum": bson.A{bson.A{repeated, original}}}))
+	require.NoError(t, err)
+	require.EqualValues(t, 1, n)
+	_, err = c.Find(ctx, schema(bson.M{"enum": bson.A{original, repeated}}))
+	var ce mongo.CommandError
+	require.ErrorAs(t, err, &ce)
+	require.EqualValues(t, 9, ce.Code)
+	require.NoError(t, c.Database().RunCommand(ctx, bson.D{{"collMod", c.Name()}, {"validator", unique}}).Err())
+	duplicate := func(items bson.A) bson.RawValue {
+		t.Helper()
+		_, err := c.InsertOne(ctx, bson.M{"v": items})
+		var write mongo.WriteException
+		require.ErrorAs(t, err, &write)
+		require.Len(t, write.WriteErrors, 1)
+		require.Equal(t, 121, write.WriteErrors[0].Code)
+		rule := write.WriteErrors[0].Details.Lookup("details", "schemaRulesNotSatisfied", "0", "propertiesNotSatisfied", "0", "details", "0").Document()
+		require.Equal(t, "uniqueItems", rule.Lookup("operatorName").StringValue())
+		require.Equal(t, bson.TypeArray, rule.Lookup("consideredValue").Type)
+		value, err := rule.LookupErr("duplicatedValue")
+		require.NoError(t, err)
+		return value
+	}
+	got := duplicate(bson.A{original, 1, repeated, 1})
+	raw, err := bson.Marshal(repeated)
+	require.NoError(t, err)
+	require.Equal(t, bson.Raw(raw), got.Document())
+	require.Equal(t, int64(9), duplicate(bson.A{1, 9, int64(9), 1}).Int64())
+	require.Equal(t, bson.TypeNull, duplicate(bson.A{nil, 2, nil}).Type)
+	require.True(t, math.IsNaN(duplicate(bson.A{math.NaN(), math.NaN()}).Double()))
+}
