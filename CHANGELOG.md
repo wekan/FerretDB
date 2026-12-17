@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Version SQLite collation keys and partial index membership. Rebuild stale
+  indexes at startup, retain prepared conflicts for review and roll back
+  the collection upgrade when new comparisons violate finalized uniqueness.
+
 - Support case levels, shifted spaces and strengths 4 and 5 for SQLite
   unique indexes and partial filter comparisons. Preserve numeric run
   boundaries across shifted spaces and canonical equivalence at strength 5.

@@ -62,6 +62,9 @@ func modifyUniqueness(ctx context.Context, tx *fsql.Tx, table string, target *In
 		if err := prepareUniqueKeys(ctx, tx, table, *target); err != nil {
 			return err
 		}
+		if len(target.Collation) != 0 {
+			target.CollationKeyVersion = pool.CollationKeyVersion
+		}
 	} else if err := dropUniqueSparseKeys(ctx, tx, table, []IndexInfo{*target}); err != nil {
 		return err
 	}

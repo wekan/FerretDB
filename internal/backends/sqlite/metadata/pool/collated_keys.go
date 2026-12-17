@@ -33,6 +33,10 @@ import (
 	"github.com/FerretDB/FerretDB/internal/util/must"
 )
 
+// CollationKeyVersion identifies the tables used by every persisted comparison.
+// Bump the encoding revision when key generation changes independently of them.
+const CollationKeyVersion = "1/" + collate.UnicodeVersion + "/" + collate.CLDRVersion + "/" + norm.Version + "/" + cases.UnicodeVersion + "/" + unicode.Version
+
 // CollatedKeysFunction is persisted in triggers alongside the key format version.
 const CollatedKeysFunction = "ferret_collated_index_keys_v1"
 

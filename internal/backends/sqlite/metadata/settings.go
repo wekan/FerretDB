@@ -63,6 +63,8 @@ type IndexInfo struct {
 	TextOptions *TextIndexOptions `json:"textOptions,omitempty"`
 	// Hidden excludes the index from query planning while retaining maintenance.
 	Hidden bool `json:"hidden,omitempty"`
+	// CollationKeyVersion tracks the Unicode data used by persisted keys.
+	CollationKeyVersion string `json:"collationKeyVersion,omitempty"`
 	// Collation holds the SJSON locale options used for unique key extraction.
 	Collation json.RawMessage `json:"collation,omitempty"`
 	// PartialFilterExpression holds the SJSON predicate used for index membership.
@@ -103,12 +105,13 @@ func (s Settings) deepCopy() Settings {
 
 	for i, index := range s.Indexes {
 		indexes[i] = IndexInfo{
-			Name:               index.Name,
-			TimeSeriesTTL:      index.TimeSeriesTTL,
-			Key:                slices.Clone(index.Key),
-			ExpireAfterSeconds: index.ExpireAfterSeconds,
-			Unique:             index.Unique,
-			PrepareUnique:      index.PrepareUnique, ConvertedUnique: index.ConvertedUnique,
+			Name:                index.Name,
+			CollationKeyVersion: index.CollationKeyVersion,
+			TimeSeriesTTL:       index.TimeSeriesTTL,
+			Key:                 slices.Clone(index.Key),
+			ExpireAfterSeconds:  index.ExpireAfterSeconds,
+			Unique:              index.Unique,
+			PrepareUnique:       index.PrepareUnique, ConvertedUnique: index.ConvertedUnique,
 			Sparse:               index.Sparse,
 			Hidden:               index.Hidden,
 			Sphere2DIndexVersion: index.Sphere2DIndexVersion,

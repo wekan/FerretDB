@@ -332,7 +332,7 @@ func (r *Registry) upgradeIndexFormat(
 	c *Collection,
 	progress *indexUpgradeProgress,
 ) error {
-	if c.Settings.IndexFormat >= CurrentIndexFormat {
+	if c.Settings.IndexFormat >= CurrentIndexFormat && !slices.ContainsFunc(c.Settings.Indexes, staleCollationKeys) {
 		return nil
 	}
 
@@ -340,7 +340,15 @@ func (r *Registry) upgradeIndexFormat(
 		slog.String("collection", c.Name),
 	)
 
+	// Publish the new catalog only after all replacement constraints commit.
+	updated := c.deepCopy()
 	err := db.InTransaction(ctx, func(tx *fsql.Tx) error {
+		if c.Settings.IndexFormat >= CurrentIndexFormat {
+			// Another opener may have completed the rebuild while we waited.
+			if err := readIndexSettings(ctx, tx, updated); err != nil {
+				return err
+			}
+		}
 		// Format 3: the multikey side tables, built from the existing documents.
 		// A collection already at format 2 gets only this step: its covering
 		// indexes are not rebuilt again.
@@ -350,7 +358,7 @@ func (r *Registry) upgradeIndexFormat(
 			}
 		}
 
-		for _, index := range c.Settings.Indexes {
+		for i, index := range updated.Settings.Indexes {
 			historyFormat := geoHistoryFormat
 			if len(index.PartialFilterExpression) != 0 {
 				historyFormat = partialGeoHistoryFormat
@@ -374,8 +382,19 @@ func (r *Registry) upgradeIndexFormat(
 			progress.Index = index.Name
 			r.writeIndexUpgradeProgress(*progress)
 
+			if staleCollationKeys(index) {
+				if index.PrepareUnique || index.ConvertedUnique {
+					if err := dropUniqueSparseKeys(ctx, tx, c.TableName, []IndexInfo{index}); err != nil {
+						return err
+					}
+					if err := prepareUniqueKeys(ctx, tx, c.TableName, index); err != nil {
+						return fmt.Errorf("rebuilding collated index %q on %s.%s: %w", index.Name, dbName, c.Name, err)
+					}
+				}
+				updated.Settings.Indexes[i].CollationKeyVersion = pool.CollationKeyVersion
+			}
 			name := c.TableName + "_" + index.Name
-			if _, err := tx.ExecContext(ctx, fmt.Sprintf(`DROP INDEX IF EXISTS %q`, name)); err != nil {
+			if _, err := tx.ExecContext(ctx, "DROP INDEX IF EXISTS "+journalIdentifier(name)); err != nil {
 				return lazyerrors.Error(err)
 			}
 			if _, err := tx.ExecContext(ctx, indexCreateSQL(c.TableName, index)); err != nil {
@@ -385,9 +404,9 @@ func (r *Registry) upgradeIndexFormat(
 			r.writeIndexUpgradeProgress(*progress)
 		}
 
-		c.Settings.IndexFormat = CurrentIndexFormat
+		updated.Settings.IndexFormat = max(updated.Settings.IndexFormat, CurrentIndexFormat)
 		q := fmt.Sprintf("UPDATE %q SET settings = ? WHERE table_name = ?", metadataTableName)
-		if _, err := tx.ExecContext(ctx, q, c.Settings, c.TableName); err != nil {
+		if _, err := tx.ExecContext(ctx, q, updated.Settings, c.TableName); err != nil {
 			return lazyerrors.Error(err)
 		}
 		return nil
@@ -396,11 +415,19 @@ func (r *Registry) upgradeIndexFormat(
 	if err != nil {
 		return lazyerrors.Error(err)
 	}
+	c.Settings = updated.Settings
 	return nil
 }
 
+// Legacy binary-only indexes have no locale keys to migrate. Partial
+// expression indexes also depend on collation even without uniqueness.
+func staleCollationKeys(index IndexInfo) bool {
+	return len(index.Collation) != 0 && index.CollationKeyVersion != pool.CollationKeyVersion &&
+		(index.PrepareUnique || index.ConvertedUnique || !index.Unique && PartialBTreePredicate(index) != "")
+}
+
 func needsIndexRebuild(format int, index IndexInfo) bool {
-	return format < coveringIndexFormat && coveringDistinctIndex(index) ||
+	return staleCollationKeys(index) || format < coveringIndexFormat && coveringDistinctIndex(index) ||
 		format < wildcardTextIndexFormat && slices.ContainsFunc(index.Key, func(key IndexKeyPair) bool {
 			return key.Text && key.Field == "$**"
 		})
@@ -1454,6 +1481,9 @@ func (r *Registry) indexesCreate(ctx context.Context, dbName, collectionName str
 			}
 			if a, f, ok := MultikeyPath(index); ok && !slices.Contains(multikeyPaths(existing), [2]string{a, f}) {
 				multikey = append(multikey, index)
+			}
+			if staleCollationKeys(index) {
+				index.CollationKeyVersion = pool.CollationKeyVersion
 			}
 			added = append(added, index)
 			c.Settings.Indexes = append(c.Settings.Indexes, index)

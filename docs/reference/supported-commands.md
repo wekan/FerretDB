@@ -2570,6 +2570,28 @@ other ICU variants.
 Rebuild older unique indexes created with binary enforcement to apply their
 stored locale options. Check for conflicts before replacing an existing index.
 
+#### Upgrading SQLite collation data
+
+SQLite records the comparison key format and the Unicode, normalization,
+case and CLDR table versions for each index that stores locale-dependent
+keys or partial membership. On startup, a missing or changed marker triggers
+a rebuild from the original documents. This includes prepared, unique,
+sparse and partial indexes. Older binary-only unique indexes still require
+the manual rebuild described above.
+
+Before upgrading, back up the database and stop writers using the old
+version. Allow time and disk space to rebuild affected collections. Use the
+same FerretDB version for all processes sharing the database.
+
+Each collection upgrades in one transaction. If a new comparison makes two
+existing keys equal in a finalized unique index, startup reports `E11000`
+with the index and collection and rolls back that collection's changes.
+Earlier collections may already have committed. Resolve the conflicting
+values on a copy of the pre-upgrade backup using the previous version, then
+retry the upgrade on the corrected copy. For an index in `prepareUnique`,
+existing conflicts remain available for the `collMod` dry run below. New
+conflicting writes are rejected.
+
 #### Convert an existing SQLite index to unique
 
 For an ordinary collection, start with a non-unique B-tree index. SQLite

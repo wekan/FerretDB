@@ -1809,3 +1809,98 @@ func testGeoHistoryUpgrade(t *testing.T, format int) {
 		require.True(t, loaded.GeoPrefixMultikey, loaded.Name)
 	}
 }
+
+func TestCollationKeyUpgrade(t *testing.T) {
+	for _, mode := range []string{"unique", "prepared", "partial", "sparse"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := testutil.Ctx(t)
+			uri := testutil.TestSQLiteURI(t, "")
+			sp, err := state.NewProvider("")
+			require.NoError(t, err)
+			const dbName, name = "locale", "items"
+			open := func() *Registry {
+				r, err := NewRegistry(uri, 100, testutil.Logger(t), sp)
+				require.NoError(t, err)
+				return r
+			}
+			encode := func(fields ...any) []byte {
+				doc, err := types.NewDocument(fields...)
+				require.NoError(t, err)
+				raw, err := sjson.Marshal(doc)
+				require.NoError(t, err)
+				return raw
+			}
+			r := open()
+			defer func() { r.Close() }()
+			index := IndexInfo{Name: "candidate", Key: []IndexKeyPair{{Field: "key"}}, Sparse: mode == "sparse", Unique: mode != "prepared", Collation: encode("locale", "en", "strength", int32(3))}
+			if mode == "partial" {
+				index.PartialFilterExpression = encode("state", "active")
+			}
+			require.NoError(t, r.IndexesCreate(ctx, dbName, name, []IndexInfo{index}))
+			target := backends.IndexExpiration{Name: index.Name}
+			if mode == "prepared" {
+				enabled := true
+				_, err = r.ModifyIndex(ctx, dbName, name, backends.IndexModification{IndexExpiration: target, PrepareUnique: &enabled})
+				require.NoError(t, err)
+			}
+			c := mustCollectionGet(t, ctx, r, dbName, name)
+			insert := func(id, key, state string) error {
+				raw := encode("_id", id, "key", key, "state", state)
+				_, err := r.DatabaseGetExisting(ctx, dbName).ExecContext(ctx, "INSERT INTO "+journalIdentifier(c.TableName)+" ("+DefaultColumn+") VALUES(jsonb(?))", string(raw))
+				return err
+			}
+			require.NoError(t, insert("1", "Alice", "active"))
+			require.NoError(t, insert("2", "ALICE", "ACTIVE"))
+			// Simulate a change in comparison tables by requesting a weaker strength
+			// in the catalog while leaving the old triggers and stored keys intact.
+			idx := &c.Settings.Indexes[len(c.Settings.Indexes)-1]
+			require.Equal(t, index.Name, idx.Name)
+			require.NotEmpty(t, idx.CollationKeyVersion)
+			require.False(t, staleCollationKeys(*idx))
+			idx.Collation = encode("locale", "en", "strength", int32(2))
+			idx.CollationKeyVersion = "older-tables"
+			if mode == "partial" {
+				idx.CollationKeyVersion = ""
+			}
+			db := r.DatabaseGetExisting(ctx, dbName)
+			_, err = db.ExecContext(ctx, "UPDATE "+journalIdentifier(metadataTableName)+" SET settings=? WHERE name=?", c.Settings, name)
+			require.NoError(t, err)
+			storedIndex := func() IndexInfo {
+				var settings Settings
+				require.NoError(t, r.DatabaseGetExisting(ctx, dbName).QueryRowContext(ctx, "SELECT settings FROM "+journalIdentifier(metadataTableName)+" WHERE name=?", name).Scan(&settings))
+				return settings.Indexes[len(settings.Indexes)-1]
+			}
+			if mode != "prepared" {
+				err = r.upgradeIndexFormat(ctx, dbName, db, c, new(indexUpgradeProgress))
+				require.ErrorContains(t, err, "candidate")
+				require.ErrorContains(t, err, "E11000")
+				require.Equal(t, idx.CollationKeyVersion, storedIndex().CollationKeyVersion)
+				require.True(t, staleCollationKeys(c.Settings.Indexes[len(c.Settings.Indexes)-1]))
+				// The old constraints must survive rollback. Remove the conflicting row
+				// with the original writer, then retry by reopening the database.
+				require.ErrorContains(t, insert("3", "Alice", "active"), "UNIQUE")
+				_, err = db.ExecContext(ctx, "DELETE FROM "+journalIdentifier(c.TableName)+" WHERE "+DefaultColumn+"->>'_id'='2'")
+				require.NoError(t, err)
+			}
+			r.Close()
+			r = open()
+			c = mustCollectionGet(t, ctx, r, dbName, name)
+			idx = &c.Settings.Indexes[len(c.Settings.Indexes)-1]
+			require.False(t, staleCollationKeys(*idx))
+			require.Equal(t, idx.CollationKeyVersion, storedIndex().CollationKeyVersion)
+			require.Equal(t, mode == "prepared", idx.PrepareUnique)
+			require.ErrorContains(t, insert("4", "aLiCe", "ACTIVE"), "UNIQUE")
+			if mode == "prepared" {
+				old, err := r.ModifyIndex(ctx, dbName, name, backends.IndexModification{IndexExpiration: target, Unique: true, DryRun: true})
+				require.NoError(t, err)
+				require.Equal(t, 1, old.Violations.Len())
+			}
+			if mode == "partial" {
+				require.NoError(t, insert("5", "alice", "inactive"))
+			}
+			progress := new(indexUpgradeProgress)
+			require.NoError(t, r.upgradeIndexFormat(ctx, dbName, r.DatabaseGetExisting(ctx, dbName), c, progress))
+			require.Zero(t, progress.Step)
+		})
+	}
+}
