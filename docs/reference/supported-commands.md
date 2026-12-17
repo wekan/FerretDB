@@ -672,7 +672,13 @@ Related [issue](https://github.com/FerretDB/FerretDB/issues/8).
 Related [issue](https://github.com/FerretDB/FerretDB/issues/153).
 
 SQLite and native PostgreSQL support transactions on ordinary collections
-when the legacy oplog is disabled. Reads from a missing database return
+when the legacy oplog is disabled. With the legacy oplog enabled, transactions
+are read-only. You can use `find`, `distinct` and supported read-only
+aggregations, fetch additional cursor batches, then commit or abort.
+Writes and collection creation return error 263 because the oplog and user
+data cannot commit atomically. A rejected write aborts an active transaction.
+
+Reads from a missing database return
 empty results without creating storage. SQLite transactions stay within
 one database. An insert, upsert or explicit collection creation can create
 that database even after an empty read. Other sessions see the database
@@ -827,8 +833,19 @@ Outside transactions, session replies for `insert`, `update`, `delete` and
 `find`, `aggregate`, `count` and `distinct` reads accept
 `readConcern.afterClusterTime` and report the server's local operation time.
 A read after a completed write can proceed even while a later transaction
-is open. A timestamp that has yet to be reached can be bounded with
-`maxTimeMS`. An expired wait returns code 50.
+is open.
+
+With `FERRETDB_REPL_SET_NAME` configured, the single member rejects an
+`afterClusterTime` beyond its known clock with error 72. This applies to
+ordinary reads and transaction starts. Use a timestamp returned by the
+same server, such as a completed write's `operationTime`, a change stream
+batch's `operationTime` or `$$CLUSTER_TIME`. A read may wait for an
+in-flight mutation before opening its snapshot. The clock is local to
+this server process.
+
+In standalone mode a future timestamp waits for a local write or the wall
+clock to reach it. Use `maxTimeMS` to bound the wait. An expired wait
+returns code 50.
 
 For `find` and `aggregate`, the initial causal wait and active cursor batches
 share the original `maxTimeMS` budget. Time spent waiting for the client to

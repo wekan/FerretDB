@@ -170,8 +170,9 @@ func transactionCursorExecution(request context.Context, closer *iterator.MultiC
 // and overwriting a committed transaction with a stale replacement.
 type gatedTransaction struct {
 	backends.Transaction
-	release func()
-	applied *localOperationClock
+	release  func()
+	applied  *localOperationClock
+	readOnly bool
 }
 
 func (tx *gatedTransaction) ContextForDatabase(ctx context.Context, db string) (context.Context, error) {
@@ -468,6 +469,12 @@ func (h *Handler) dispatchTransaction(ctx context.Context, msg *wire.OpMsg, name
 
 	dbName, collection, targetErr := transactionTarget(doc)
 	readOnly := name == "find" || name == "aggregate" || name == "distinct"
+	// The legacy oplog cannot roll back changes to local.oplog.rs. Guard
+	// every statement, including delete and cross-database continuations
+	// that do not call PrepareWrite. RunTransaction aborts rejected continuations.
+	if h.ReplSetName != "" && targetErr == nil && !readOnly && name != "getMore" && name != "killCursors" {
+		targetErr = unsupportedTransaction("Transactions with the legacy oplog enabled are read-only")
+	}
 	// Update handlers check upserts after decoding all command sections.
 	allowMissing := false
 	switch name {
@@ -502,6 +509,11 @@ func (h *Handler) dispatchTransaction(ctx context.Context, msg *wire.OpMsg, name
 				ctx = context.WithValue(ctx, causalDeadlineKey{}, deadline)
 			}
 		}
+		if target != 0 {
+			if err := h.checkClusterTime(target); err != nil {
+				return nil, err
+			}
+		}
 		begin = func(lifetime context.Context) (backends.Transaction, error) {
 			db, err = h.b.Database(dbName)
 			if err != nil {
@@ -516,7 +528,7 @@ func (h *Handler) dispatchTransaction(ctx context.Context, msg *wire.OpMsg, name
 			defer cancel()
 			stop := context.AfterFunc(lifetime, cancel)
 			defer stop()
-			if target != 0 {
+			if target != 0 && h.ReplSetName == "" {
 				if err := h.applied.wait(waitCtx, target); err != nil {
 					return nil, err
 				}
@@ -526,11 +538,25 @@ func (h *Handler) dispatchTransaction(ctx context.Context, msg *wire.OpMsg, name
 				return nil, err
 			}
 
+			if h.ReplSetName != "" && h.applied.current() < target {
+				h.applied.publishAt(target)
+			}
 			if err = checkTransactionCollection(waitCtx, db, collection, allowMissing || name == "create" || name == "insert", readOnly); err != nil {
 				release()
 				return nil, err
 			}
-			tx, err := source.BeginTransaction(conninfo.Ctx(lifetime, conninfo.Get(ctx)))
+			startStorage := source.BeginTransaction
+			if h.ReplSetName != "" {
+				reader, ok := db.(interface {
+					BeginReadOnlyTransaction(context.Context) (backends.Transaction, error)
+				})
+				if !ok {
+					release()
+					return nil, backends.ErrTransactionsUnsupported
+				}
+				startStorage = reader.BeginReadOnlyTransaction
+			}
+			tx, err := startStorage(conninfo.Ctx(lifetime, conninfo.Get(ctx)))
 			if err != nil {
 				release()
 				if backends.ErrorCodeIs(err, backends.ErrorCodeDatabaseDoesNotExist) {
@@ -538,7 +564,7 @@ func (h *Handler) dispatchTransaction(ctx context.Context, msg *wire.OpMsg, name
 				}
 				return nil, err
 			}
-			return &gatedTransaction{Transaction: tx, release: release, applied: &h.applied}, nil
+			return &gatedTransaction{Transaction: tx, release: release, applied: &h.applied, readOnly: h.ReplSetName != ""}, nil
 		}
 	}
 
@@ -656,6 +682,9 @@ func validateTransactionPipeline(ctx context.Context, db backends.Database, pipe
 }
 
 func (tx *gatedTransaction) PrepareWrite(ctx context.Context) error {
+	if tx.readOnly {
+		return backends.ErrTransactionsUnsupported
+	}
 	if lazy, ok := tx.Transaction.(backends.WriteTransaction); ok {
 		return lazy.PrepareWrite(ctx)
 	}

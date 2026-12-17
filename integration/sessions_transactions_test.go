@@ -1726,3 +1726,99 @@ func TestSessionReadConcernExplain(t *testing.T) {
 		check(bson.D{{"explain", find}, {"readConcern", future}, {"maxTimeMS", 50}}, 50)
 	}
 }
+
+func TestSessionReplicaClusterTime(t *testing.T) {
+	t.Parallel()
+	s := setup.SetupWithOpts(t, &setup.SetupOpts{BackendOptions: &setup.BackendOpts{ReplSetName: "integration"}})
+	ctx, coll := s.Ctx, s.Collection
+	db := coll.Database()
+	if setup.IsMongoDB(t) {
+		var hello bson.M
+		require.NoError(t, db.RunCommand(ctx, bson.D{{"hello", 1}}).Decode(&hello))
+		if hello["setName"] == nil {
+			t.Skip("requires replica set")
+		}
+	}
+	_, err := coll.InsertOne(ctx, bson.D{{"_id", 1}})
+	require.NoError(t, err)
+	var row struct {
+		Stamp primitive.Timestamp `bson:"stamp"`
+	}
+	require.NoError(t, coll.FindOne(ctx, bson.D{}, options.FindOne().SetProjection(bson.D{{"stamp", "$$CLUSTER_TIME"}})).Decode(&row))
+	require.NotZero(t, row.Stamp.T)
+	future := primitive.Timestamp{T: row.Stamp.T + 3600, I: 1}
+	session, err := db.Client().StartSession(options.Session().SetCausalConsistency(false))
+	require.NoError(t, err)
+	defer session.EndSession(ctx)
+	tx := mongo.NewSessionContext(ctx, session)
+	for _, transaction := range []bool{false, true} {
+		if transaction && !setup.IsMongoDB(t) && !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) {
+			continue
+		}
+		read := func(target primitive.Timestamp, number int64) error {
+			cmd := bson.D{{"find", coll.Name()}, {"maxTimeMS", 1000}, {"readConcern", bson.D{{"afterClusterTime", target}}}}
+			if transaction {
+				cmd = append(cmd, bson.E{Key: "txnNumber", Value: number}, bson.E{Key: "autocommit", Value: false}, bson.E{Key: "startTransaction", Value: true})
+			}
+			return db.RunCommand(tx, cmd).Err()
+		}
+		var ce mongo.CommandError
+		require.ErrorAs(t, read(future, 101), &ce)
+		require.EqualValues(t, 72, ce.Code, ce.Message)
+		require.NoError(t, read(row.Stamp, 102))
+		if transaction {
+			require.NoError(t, db.Client().Database("admin").RunCommand(tx, bson.D{{"commitTransaction", 1}, {"txnNumber", int64(102)}, {"autocommit", false}}).Err())
+		}
+		require.NotNil(t, session.OperationTime())
+		require.GreaterOrEqual(t, session.OperationTime().Compare(row.Stamp), 0)
+		require.Less(t, session.OperationTime().Compare(future), 0)
+	}
+}
+
+func TestSessionReplicaReadOnly(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) {
+		t.Skip("requires local transactions")
+	}
+	s := setup.SetupWithOpts(t, &setup.SetupOpts{BackendOptions: &setup.BackendOpts{ReplSetName: "integration"}})
+	ctx, coll := s.Ctx, s.Collection
+	_, err := coll.InsertMany(ctx, []any{bson.D{{"_id", 1}}, bson.D{{"_id", 2}}})
+	require.NoError(t, err)
+	session, err := coll.Database().Client().StartSession()
+	require.NoError(t, err)
+	defer session.EndSession(ctx)
+	tx := mongo.NewSessionContext(ctx, session)
+	require.NoError(t, session.StartTransaction())
+	cur, err := coll.Find(tx, bson.D{}, options.Find().SetBatchSize(1))
+	require.NoError(t, err)
+	var rows []bson.M
+	require.NoError(t, cur.All(tx, &rows))
+	require.Len(t, rows, 2)
+	require.NoError(t, session.CommitTransaction(tx))
+	for _, op := range []string{"insert", "update", "delete", "create"} {
+		require.NoError(t, session.StartTransaction())
+		if op != "insert" {
+			require.NoError(t, coll.FindOne(tx, bson.D{}).Err())
+		}
+		switch op {
+		case "insert":
+			_, err = coll.InsertOne(tx, bson.D{{"_id", 3}})
+		case "update":
+			_, err = coll.UpdateMany(tx, bson.D{}, bson.D{{"$set", bson.D{{"changed", true}}}})
+		case "delete":
+			_, err = coll.DeleteMany(tx, bson.D{})
+		case "create":
+			err = coll.Database().CreateCollection(tx, "blocked")
+		}
+		var ce mongo.CommandError
+		require.ErrorAs(t, err, &ce, op)
+		require.EqualValues(t, 263, ce.Code, op)
+		_ = session.AbortTransaction(tx)
+	}
+	n, err := coll.CountDocuments(ctx, bson.D{{"changed", bson.D{{"$exists", false}}}})
+	require.NoError(t, err)
+	require.EqualValues(t, 2, n)
+	names, err := coll.Database().ListCollectionNames(ctx, bson.D{{"name", "blocked"}})
+	require.NoError(t, err)
+	require.Empty(t, names)
+}

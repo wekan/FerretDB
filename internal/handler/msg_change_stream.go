@@ -563,7 +563,7 @@ func (h *Handler) openChangeStream(connCtx, readCtx context.Context, db, name, u
 	}
 	if batch.exhausted {
 		cancel()
-		return changeStreamReply(0, db+"."+name, "firstBatch", batch)
+		return h.changeStreamReply(0, db+"."+name, "firstBatch", batch)
 	}
 	empty := iterator.Values(iterator.ForSlice([]*types.Document(nil)))
 	c := h.cursors.NewCursor(ctx, iterator.WithClose(empty, func() { empty.Close(); cancel() }), &cursor.NewParams{
@@ -573,7 +573,7 @@ func (h *Handler) openChangeStream(connCtx, readCtx context.Context, db, name, u
 		Session: cursorSession,
 		DB:      db, Collection: name, Username: username, Type: cursor.Normal, Data: stream,
 	})
-	response, err := changeStreamReply(c.ID, db+"."+name, "firstBatch", batch)
+	response, err := h.changeStreamReply(c.ID, db+"."+name, "firstBatch", batch)
 	if err != nil {
 		c.Close()
 	}
@@ -774,10 +774,11 @@ func checkChangePosition(earliest, position int64) error {
 	return nil
 }
 
-func changeStreamReply(id int64, ns, batchField string, batch changeBatch) (*wire.OpMsg, error) {
+func (h *Handler) changeStreamReply(id int64, ns, batchField string, batch changeBatch) (*wire.OpMsg, error) {
 	cur := must.NotFail(types.NewDocument("id", id, "ns", ns, batchField, batch.documents, "postBatchResumeToken", batch.token))
 	reply := must.NotFail(types.NewDocument("cursor", cur, "ok", float64(1)))
 	if batch.operationTime != 0 {
+		h.observeJournalTime(batch.operationTime)
 		reply.Set("operationTime", batch.operationTime)
 	}
 	return documentOpMsg(reply)

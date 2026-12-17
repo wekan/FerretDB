@@ -4,6 +4,12 @@
 
 ## Upcoming FerretDB release
 
+- Support read-only transactions with the legacy oplog enabled on SQLite
+  and native PostgreSQL. Reject writes before they can change data.
+- Reject future afterClusterTime values on the single-member replica set
+  and recognize timestamps from writes, change streams and $$CLUSTER_TIME.
+  Keep standalone causal waits and timeouts.
+
 - Validate read concern provenance and apply the outer read concern to
   explain commands. Match nested BSON type checks and null handling for
   find, count, distinct and aggregate.

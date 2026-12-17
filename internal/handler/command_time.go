@@ -40,7 +40,7 @@ func (h *Handler) clusterTimestamp(now time.Time) types.Timestamp {
 	if h.ReplSetName == "" {
 		return 0
 	}
-	base := uint64(types.NewTimestamp(now, 1))
+	base := uint64(max(types.NewTimestamp(now, 1), h.applied.current()))
 	for {
 		prev := h.clusterClock.Load()
 		next := max(base, prev+1)
@@ -48,6 +48,33 @@ func (h *Handler) clusterTimestamp(now time.Time) types.Timestamp {
 			return types.Timestamp(next)
 		}
 	}
+}
+
+// observeJournalTime records only timestamps from the server's own change
+// journal. A client-supplied timestamp must never advance either clock.
+func (h *Handler) observeJournalTime(stamp types.Timestamp) {
+	if h.ReplSetName == "" {
+		return
+	}
+	for {
+		prev := h.clusterClock.Load()
+		if uint64(stamp) <= prev || h.clusterClock.CompareAndSwap(prev, uint64(stamp)) {
+			return
+		}
+	}
+}
+
+// checkClusterTime bounds causal reads on a single-member replica set.
+// Standalone handlers instead wait for local writes or the next idle tick.
+func (h *Handler) checkClusterTime(target types.Timestamp) error {
+	if h.ReplSetName == "" {
+		return nil
+	}
+	known := max(types.Timestamp(h.clusterClock.Load()), h.applied.current(), types.NewTimestamp(time.Now(), 0))
+	if target > known {
+		return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "readConcern afterClusterTime value must not be greater than the cluster time")
+	}
+	return nil
 }
 
 func (h *Handler) bindSystemVariables(vars *types.Document) {
@@ -112,9 +139,14 @@ type localOperationClock struct {
 
 // publish runs before the mutation gate is released.
 func (c *localOperationClock) publish(now time.Time) {
+	c.publishAt(types.NewTimestamp(now, 1))
+}
+
+// publishAt runs under the mutation gate after a write or a validated read barrier.
+func (c *localOperationClock) publishAt(stamp types.Timestamp) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.last = max(c.last+1, types.NewTimestamp(now, 1))
+	c.last = max(c.last+1, stamp)
 	if c.changed != nil {
 		close(c.changed)
 		c.changed = nil
@@ -240,7 +272,12 @@ func (h *Handler) causalRead(ctx context.Context, msg *wire.OpMsg, header *wireb
 			defer cancel()
 		}
 	}
-	err = h.applied.wait(ctx, target)
+	if err := h.checkClusterTime(target); err != nil {
+		return nil, err
+	}
+	if h.ReplSetName == "" {
+		err = h.applied.wait(ctx, target)
+	}
 	if err == nil && h.applied.current() < target {
 		// An idle clock tick may have raced an unfinished write. Cross the
 		// gate once, without holding it during cursor execution.
@@ -248,7 +285,7 @@ func (h *Handler) causalRead(ctx context.Context, msg *wire.OpMsg, header *wireb
 		release, err = h.lockMutation(ctx)
 		if err == nil {
 			if h.applied.current() < target {
-				h.applied.publish(time.Now())
+				h.applied.publishAt(max(target, types.NewTimestamp(time.Now(), 1)))
 			}
 			release()
 		}

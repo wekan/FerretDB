@@ -151,3 +151,35 @@ func TestSessionCausalCursorBudget(t *testing.T) {
 		require.True(t, budget.Expired())
 	})
 }
+
+func TestReplicaCausalBarrier(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := &Handler{NewOpts: &NewOpts{ReplSetName: "single"}}
+		ctx := context.Background()
+		now := time.Now()
+		stamp := types.NewTimestamp(now, 100)
+		h.observeJournalTime(stamp)
+		h.observeJournalTime(stamp - 1)
+		require.Error(t, h.checkClusterTime(stamp+1))
+		require.Zero(t, h.applied.current())
+		require.NoError(t, h.checkClusterTime(stamp))
+		msg := wire.MustOpMsg("find", "items", "readConcern", wirebson.MustDocument("afterClusterTime", wirebson.Timestamp(stamp)))
+		header, err := msg.Section0()
+		require.NoError(t, err)
+		release, err := h.lockMutation(ctx)
+		require.NoError(t, err)
+		done := make(chan error, 1)
+		go func() {
+			_, err := h.causalRead(ctx, msg, header, "find", func(context.Context, *wire.OpMsg) (*wire.OpMsg, error) { return msg, nil })
+			done <- err
+		}()
+		synctest.Wait()
+		require.Empty(t, done)
+		require.Zero(t, h.applied.current())
+		release()
+		require.NoError(t, <-done)
+		require.Equal(t, now, time.Now())
+		require.Equal(t, stamp, h.applied.current())
+		require.Greater(t, h.clusterTimestamp(now), stamp)
+	})
+}

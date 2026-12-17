@@ -256,10 +256,10 @@ func (h *Handler) MsgGetMore(connCtx context.Context, msg *wire.OpMsg) (response
 		}
 		if batch.exhausted {
 			c.Close()
-			return changeStreamReply(0, db+"."+collection, "nextBatch", batch)
+			return h.changeStreamReply(0, db+"."+collection, "nextBatch", batch)
 		}
 		c.RecordBatch(batch.documents.Len())
-		return changeStreamReply(c.ID, db+"."+collection, "nextBatch", batch)
+		return h.changeStreamReply(c.ID, db+"."+collection, "nextBatch", batch)
 	}
 
 	if batchSize == 0 {

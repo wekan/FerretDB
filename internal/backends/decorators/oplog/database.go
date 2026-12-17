@@ -151,6 +151,17 @@ func (db *database) ExpireTimeSeries(ctx context.Context, name string, now time.
 	return wrapped.ExpireTimeSeries(ctx, name, now)
 }
 
+// BeginReadOnlyTransaction binds reads to a storage snapshot. The handler
+// must reject writes throughout the transaction because the legacy oplog
+// cannot commit them atomically with the user database.
+func (db *database) BeginReadOnlyTransaction(ctx context.Context) (backends.Transaction, error) {
+	source, ok := db.origDB.(backends.TransactionDatabase)
+	if !ok || db.name == oplogDatabase {
+		return nil, backends.ErrTransactionsUnsupported
+	}
+	return source.BeginTransaction(ctx)
+}
+
 // BeginTransaction forwards transactions when legacy oplog writes are disabled.
 func (db *database) BeginTransaction(ctx context.Context) (backends.Transaction, error) {
 	source, ok := db.origDB.(backends.TransactionDatabase)
