@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Add `lucene.thai` for local search with offline dictionary segmentation,
+  Thai spelling and digit normalization, repetition and stopword filtering.
+
 - Add `lucene.galician` and `lucene.sorani` search analyzers. Support
   Galician suffix exceptions, Sorani spelling variants and noun endings,
   and stopword filtering. Check both Lucene vocabularies in the test suite.

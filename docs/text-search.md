@@ -106,7 +106,7 @@ Append one of the following names to `lucene.` in lowercase.
 - `danish`, `dutch`, `english`, `finnish`, `french`, `galician`
 - `german`, `greek`, `hindi`, `hungarian`, `indonesian`, `irish`, `italian`
 - `latvian`, `lithuanian`, `norwegian`, `persian`, `portuguese`
-- `romanian`, `russian`, `sorani`, `spanish`, `swedish`, `turkish`
+- `romanian`, `russian`, `sorani`, `spanish`, `swedish`, `thai`, `turkish`
 
 These analyzers lowercase words and remove stopwords. Most use the
 standard tokenizer and Snowball stemming. Turkish uses
@@ -205,6 +205,13 @@ and noun endings. It keeps zero-width non-joiners inside tokens during
 analysis. For example, `پیاو دەرگا 123` matches `ئەم پیاوە و دەرگاکان ١٢٣`
 with `matchCriteria` set to `all`.
 
+The `lucene.thai` analyzer uses a bundled ICU dictionary to split Thai
+text without spaces. It normalizes Thai vowels and decimal digits,
+repeats the preceding word for `ๆ`, lowercases Latin text and removes
+Thai stopwords. For example, `สินค้า 123` matches `เปิดตัวสินค้า ๑๒๓`
+with `matchCriteria` set to `all`. Ambiguous compounds and unfamiliar
+names may split differently from Lucene's Java word iterator.
+
 Token boundaries, stopwords and stems can differ from Lucene. A query
 consisting entirely of stopwords produces no hits.
 
@@ -213,7 +220,7 @@ For control over the order of these steps, use a custom analyzer with
 The [stemming filter](https://www.mongodb.com/docs/search/indexes/analyzers/token-filters/)
 accepts the names above without the `lucene.` prefix, plus `porter`.
 The `bengali`, `brazilian`, `bulgarian`, `cjk`, `czech`, `galician`, `greek`, `hindi`,
-`indonesian`, `latvian`, `persian` and `sorani` analyzers are unavailable as Snowball filters.
+`indonesian`, `latvian`, `persian`, `sorani` and `thai` analyzers are unavailable as Snowball filters.
 The custom Arabic filter uses Snowball stemming. Use `{ type: "porterStemming" }` for the original English
 Porter algorithm. Both filters preserve stopwords unless another filter
 removes them.
