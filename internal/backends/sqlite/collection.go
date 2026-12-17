@@ -124,10 +124,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 	if index == "" {
 		index, sparse = preferredSparseIndex(meta, params.Filter)
 	}
-	indexClause := ""
-	if index != "" {
-		indexClause = indexHint(index)
-	}
+	indexClause := plannerIndexClause(meta, index)
 
 	// Push the filter's top-level equality conditions down to
 	// SQLite (superset semantics; the Go filter stays authoritative). Previously
@@ -645,9 +642,7 @@ func (c *collection) Explain(ctx context.Context, params *backends.ExplainParams
 	if index == "" {
 		index, sparse = preferredSparseIndex(meta, params.Filter)
 	}
-	if index != "" {
-		selectClause += indexHint(index)
-	}
+	selectClause += plannerIndexClause(meta, index)
 
 	filter := params.Filter
 	var hashCond string
@@ -902,7 +897,16 @@ func (c *collection) SupportsPlanarIndexes() bool { return true }
 
 // SetIndexExpiration updates the collection's stored TTL metadata.
 func (c *collection) SetIndexExpiration(ctx context.Context, expiration backends.IndexExpiration) (*int32, error) {
-	return c.r.SetIndexExpiration(ctx, c.dbName, c.name, expiration)
+	old, err := c.ModifyIndex(ctx, backends.IndexModification{IndexExpiration: expiration, SetExpiration: true})
+	if err != nil {
+		return nil, err
+	}
+	return old.Expiration, nil
+}
+
+// ModifyIndex applies all requested options in one catalog transaction.
+func (c *collection) ModifyIndex(ctx context.Context, change backends.IndexModification) (*backends.PreviousIndexOptions, error) {
+	return c.r.ModifyIndex(ctx, c.dbName, c.name, change)
 }
 
 // ListIndexes implements backends.Collection interface.
@@ -1024,3 +1028,16 @@ func (c *collection) DropIndexes(ctx context.Context, params *backends.DropIndex
 var (
 	_ backends.Collection = (*collection)(nil)
 )
+
+// SQLite can pick a hidden physical index on its own unless we constrain the plan.
+func plannerIndexClause(meta *metadata.Collection, index string) string {
+	if index != "" {
+		return indexHint(index)
+	}
+	for _, candidate := range meta.Settings.Indexes {
+		if candidate.Hidden {
+			return " NOT INDEXED"
+		}
+	}
+	return ""
+}

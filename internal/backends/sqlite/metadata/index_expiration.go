@@ -28,8 +28,8 @@ import (
 	"github.com/FerretDB/FerretDB/internal/util/must"
 )
 
-// SetIndexExpiration changes the persisted expiration interval in a writer transaction.
-func (r *Registry) SetIndexExpiration(ctx context.Context, dbName, name string, expiration backends.IndexExpiration) (*int32, error) {
+// ModifyIndex changes visibility and expiration in a writer transaction.
+func (r *Registry) ModifyIndex(ctx context.Context, dbName, name string, expiration backends.IndexModification) (*backends.PreviousIndexOptions, error) {
 	r.rw.Lock()
 	defer r.rw.Unlock()
 
@@ -38,7 +38,7 @@ func (r *Registry) SetIndexExpiration(ctx context.Context, dbName, name string, 
 		return nil, backends.NewError(backends.ErrorCodeCollectionDoesNotExist, nil)
 	}
 	c := &Collection{Name: name}
-	var old *int32
+	old := new(backends.PreviousIndexOptions)
 	var changedName string
 	err := db.InTransaction(ctx, func(tx *fsql.Tx) error {
 		q := fmt.Sprintf("SELECT table_name, settings FROM %q WHERE name = ?", metadataTableName)
@@ -72,16 +72,33 @@ func (r *Registry) SetIndexExpiration(ctx context.Context, dbName, name string, 
 		if target == nil {
 			return handlererrors.NewCommandErrorMsg(handlererrors.ErrIndexNotFound, "cannot find index to modify")
 		}
-		if len(target.Key) != 1 || target.Name == backends.DefaultIndexName ||
-			target.Key[0].Hashed || target.Key[0].Text || target.Key[0].Sphere2D || target.Key[0].Plane2D {
+		if expiration.SetExpiration && (len(target.Key) != 1 || target.Name == backends.DefaultIndexName ||
+			target.Key[0].Hashed || target.Key[0].Text || target.Key[0].Sphere2D || target.Key[0].Plane2D) {
 			return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "TTL requires a single-field non-_id B-tree index")
 		}
 
-		old = target.ExpireAfterSeconds
-		target.ExpireAfterSeconds = &expiration.Seconds
-		changedName = target.Name
-		index := must.NotFail(types.NewDocument("name", target.Name, "expireAfterSeconds", expiration.Seconds))
-		change := backends.CollectionChange{Operation: "modify", Name: name, UUID: c.Settings.UUID, ModifiedIndex: index}
+		index := must.NotFail(types.NewDocument("name", target.Name))
+		if expiration.SetExpiration {
+			old.Expiration = target.ExpireAfterSeconds
+			target.ExpireAfterSeconds = &expiration.Seconds
+			index.Set("expireAfterSeconds", expiration.Seconds)
+		}
+		if expiration.Hidden != nil && target.Hidden != *expiration.Hidden {
+			if target.Name == backends.DefaultIndexName {
+				return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "cannot hide the _id index")
+			}
+			previous := target.Hidden
+			old.Hidden = &previous
+			target.Hidden = *expiration.Hidden
+			index.Set("hidden", target.Hidden)
+		}
+		change := backends.CollectionChange{Operation: "modify", Name: name, UUID: c.Settings.UUID}
+		if index.Len() > 1 {
+			change.ModifiedIndex = index
+			changedName = target.Name
+		} else if expiration.Images == nil && expiration.Validation == (backends.ValidationOptions{}) {
+			return nil
+		}
 		if expiration.Images != nil || expiration.Validation != (backends.ValidationOptions{}) {
 
 			previous := c.Settings.Validation
@@ -114,7 +131,9 @@ func (r *Registry) SetIndexExpiration(ctx context.Context, dbName, name string, 
 		r.colls[dbName] = make(map[string]*Collection)
 	}
 	r.registerIndexUsage(c.Settings.UUID)
-	r.indexUsageCreated(c.Settings.UUID, []string{changedName})
+	if changedName != "" {
+		r.indexUsageCreated(c.Settings.UUID, []string{changedName})
+	}
 	r.colls[dbName][name] = c
 	return old, nil
 }

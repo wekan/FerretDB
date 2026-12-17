@@ -44,7 +44,7 @@ func (h *Handler) MsgCollMod(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 	}
 
 	if doc.Has("index") && !doc.Has("timeseries") {
-		return h.modifyIndexExpiration(connCtx, doc)
+		return h.modifyIndex(connCtx, doc)
 	}
 
 	images, _ := doc.Get("changeStreamPreAndPostImages")
@@ -154,8 +154,8 @@ func (h *Handler) MsgCollMod(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 	}
 }
 
-// modifyIndexExpiration handles the index form of collMod.
-func (h *Handler) modifyIndexExpiration(ctx context.Context, doc *types.Document) (*wire.OpMsg, error) {
+// modifyIndex handles the index form of collMod.
+func (h *Handler) modifyIndex(ctx context.Context, doc *types.Document) (*wire.OpMsg, error) {
 	for _, key := range doc.Keys() {
 		switch key {
 		case "collMod", "index", "validator", "validationLevel", "validationAction", "changeStreamPreAndPostImages", "$db", "$clusterTime", "$readPreference", "lsid", "writeConcern", "comment",
@@ -170,7 +170,7 @@ func (h *Handler) modifyIndexExpiration(ctx context.Context, doc *types.Document
 	}
 	for _, key := range index.Keys() {
 		switch key {
-		case "name", "keyPattern", "expireAfterSeconds":
+		case "name", "keyPattern", "expireAfterSeconds", "hidden":
 		default:
 			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrNotImplemented, "unsupported collMod index option: "+key)
 		}
@@ -200,17 +200,26 @@ func (h *Handler) modifyIndexExpiration(ctx context.Context, doc *types.Document
 	}
 
 	value, _ := index.Get("expireAfterSeconds")
-	if value == nil && !index.Has("expireAfterSeconds") {
-		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrNotImplemented, "collMod requires an index expiration change")
+	var hidden *bool
+	if index.Has("hidden") {
+		v, err := common.GetRequiredParam[bool](index, "hidden")
+		if err != nil {
+			return nil, err
+		}
+		hidden = &v
 	}
-	seconds, err := handlerparams.GetWholeNumberParam(value)
-	if err != nil {
-		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrTypeMismatch, "expireAfterSeconds must be an integer")
+	if index.Has("expireAfterSeconds") {
+		seconds, err := handlerparams.GetWholeNumberParam(value)
+		if err != nil {
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrTypeMismatch, "expireAfterSeconds must be an integer")
+		}
+		if seconds < 0 || seconds > math.MaxInt32 {
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "expireAfterSeconds must be between 0 and 2147483647")
+		}
+		expiration.Seconds = int32(seconds)
+	} else if hidden == nil {
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrNotImplemented, "collMod requires an index expiration or visibility change")
 	}
-	if seconds < 0 || seconds > math.MaxInt32 {
-		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "expireAfterSeconds must be between 0 and 2147483647")
-	}
-	expiration.Seconds = int32(seconds)
 	expiration.Validation, err = common.ParseValidation(doc)
 	if err != nil {
 		return nil, err
@@ -237,20 +246,26 @@ func (h *Handler) modifyIndexExpiration(ctx context.Context, doc *types.Document
 	if err != nil {
 		return nil, err
 	}
-	old, err := backends.SetIndexExpiration(ctx, c, expiration)
+	old, err := backends.ModifyIndex(ctx, c, backends.IndexModification{IndexExpiration: expiration, Hidden: hidden, SetExpiration: index.Has("expireAfterSeconds")})
 	switch {
 	case backends.ErrorCodeIs(err, backends.ErrorCodeCollectionDoesNotExist):
 		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrNamespaceNotFound, "ns does not exist")
-	case errors.Is(err, backends.ErrIndexExpirationUnsupported), errors.Is(err, backends.ErrValidationUnsupported), errors.Is(err, backends.ErrChangeJournalUnsupported):
+	case errors.Is(err, backends.ErrIndexVisibilityUnsupported), errors.Is(err, backends.ErrIndexExpirationUnsupported), errors.Is(err, backends.ErrValidationUnsupported), errors.Is(err, backends.ErrChangeJournalUnsupported):
 		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrNotImplemented, err.Error())
 	case err != nil:
 		return nil, err
 	}
 
 	reply := must.NotFail(types.NewDocument("ok", float64(1)))
-	reply.Set("expireAfterSeconds_new", expiration.Seconds)
-	if old != nil {
-		reply.Set("expireAfterSeconds_old", *old)
+	if old.Hidden != nil {
+		reply.Set("hidden_old", *old.Hidden)
+		reply.Set("hidden_new", *hidden)
+	}
+	if index.Has("expireAfterSeconds") {
+		reply.Set("expireAfterSeconds_new", expiration.Seconds)
+		if old.Expiration != nil {
+			reply.Set("expireAfterSeconds_old", *old.Expiration)
+		}
 	}
 	return h.operationReply(ctx, doc, reply)
 }

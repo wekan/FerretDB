@@ -533,8 +533,7 @@ type IndexInfo struct {
 	Sparse             bool
 	// TextOptions, when non-nil, marks this as a text index and carries its options.
 	TextOptions *TextIndexOptions
-	// Hidden, when true, marks the index as hidden. FerretDB stores and reports this
-	// flag through listIndexes but does not hide the index from the query planner.
+	// Hidden marks an index excluded from planning on backends supporting visibility.
 	Hidden bool
 	// Collation, when non-nil, is the raw collation document supplied at index creation.
 	// FerretDB stores and reports it through listIndexes but does not apply the collation.

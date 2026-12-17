@@ -59,7 +59,7 @@ type IndexInfo struct {
 	Sparse             bool   `json:"sparse,omitempty"`
 	// TextOptions, when non-nil, marks this as a text index and carries its options.
 	TextOptions *TextIndexOptions `json:"textOptions,omitempty"`
-	// Hidden, when true, marks the index as hidden. Stored and reported but not enforced.
+	// Hidden excludes the index from query planning while retaining maintenance.
 	Hidden bool `json:"hidden,omitempty"`
 	// Collation, when set, holds the sjson-marshaled collation document. Stored and reported
 	// but not enforced.

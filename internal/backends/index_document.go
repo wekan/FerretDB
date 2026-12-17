@@ -151,8 +151,7 @@ func (index IndexInfo) Document() *types.Document {
 		indexDoc.Set("max", options.Max)
 	}
 
-	// Hidden, collation and partialFilterExpression are stored and reported but
-	// not enforced by FerretDB.
+	// Visible indexes omit the hidden field.
 	if index.Hidden {
 		indexDoc.Set("hidden", true)
 	}

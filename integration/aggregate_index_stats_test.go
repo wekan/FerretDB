@@ -268,3 +268,67 @@ func TestAggregateIndexStats(t *testing.T) {
 		require.False(t, recreated[0].Accesses.Since.Before(initial[0].Accesses.Since))
 	}
 }
+
+func TestCollModIndexVisibility(t *testing.T) {
+	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires index visibility edits")
+	}
+	ctx, c := setup.Setup(t)
+	key := bson.D{{"value", 1}}
+	_, err := c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: key, Options: options.Index().SetName("idx").SetUnique(true)})
+	require.NoError(t, err)
+	filter := bson.M{"value": "sample"}
+	_, err = c.InsertOne(ctx, filter)
+	require.NoError(t, err)
+	mod := func(spec bson.M) (bson.M, error) {
+		var reply bson.M
+		err := c.Database().RunCommand(ctx, bson.D{{"collMod", c.Name()}, {"index", spec}}).Decode(&reply)
+		return reply, err
+	}
+	stats := func(hidden bool, ops int64) {
+		t.Helper()
+		rows, err := c.Aggregate(ctx, bson.A{bson.M{"$indexStats": bson.M{}}, bson.M{"$match": bson.M{"name": "idx"}}})
+		require.NoError(t, err)
+		var data []struct {
+			Spec     struct{ Hidden bool }
+			Accesses struct{ Ops int64 }
+		}
+		require.NoError(t, rows.All(ctx, &data))
+		require.Len(t, data, 1)
+		require.Equal(t, hidden, data[0].Spec.Hidden)
+		require.Equal(t, ops, data[0].Accesses.Ops)
+	}
+	hint := options.FindOne().SetHint("idx")
+	require.NoError(t, c.FindOne(ctx, filter, hint).Err())
+	reply, err := mod(bson.M{"name": "idx", "hidden": false})
+	require.NoError(t, err)
+	require.NotContains(t, reply, "hidden_old")
+	require.NotContains(t, reply, "hidden_new")
+	stats(false, 1)
+	for _, spec := range []bson.M{
+		{"name": "_id_", "hidden": true}, {"name": "missing", "hidden": true},
+		{"name": "idx", "hidden": "yes"}, {"name": "idx", "hidden": true, "expireAfterSeconds": -1},
+	} {
+		_, err = mod(spec)
+		require.Error(t, err)
+	}
+	stats(false, 1)
+	reply, err = mod(bson.M{"keyPattern": key, "hidden": true})
+	require.NoError(t, err)
+	require.Equal(t, false, reply["hidden_old"])
+	require.Equal(t, true, reply["hidden_new"])
+	require.NotContains(t, reply, "expireAfterSeconds_new")
+	require.Error(t, c.FindOne(ctx, filter, hint).Err())
+	require.NoError(t, c.FindOne(ctx, filter).Err())
+	stats(true, 0)
+	_, err = c.InsertOne(ctx, filter)
+	require.True(t, mongo.IsDuplicateKeyError(err))
+	reply, err = mod(bson.M{"name": "idx", "hidden": false, "expireAfterSeconds": 3600})
+	require.NoError(t, err)
+	require.Equal(t, true, reply["hidden_old"])
+	require.Equal(t, false, reply["hidden_new"])
+	require.EqualValues(t, 3600, reply["expireAfterSeconds_new"])
+	stats(false, 0)
+	require.NoError(t, c.FindOne(ctx, filter, hint).Err())
+	stats(false, 1)
+}

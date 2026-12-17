@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Support `collMod` index visibility on ordinary SQLite collections by name or
+  key pattern, including atomic TTL changes. Exclude hidden indexes from
+  query plans and hints while keeping uniqueness checks active. Reset
+  `$indexStats` on visibility transitions and preserve counts on no-ops.
+
 - Support `$facet`, `$sample`, `$redact` and `$setWindowFields` on local
   SCRAM session and operation listings. Check every facet branch before
   executing it and preserve the caller's visibility restrictions.

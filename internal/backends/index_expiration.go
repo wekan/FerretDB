@@ -47,3 +47,36 @@ func SetIndexExpiration(ctx context.Context, c Collection, expiration IndexExpir
 func (cc *collectionContract) SetIndexExpiration(ctx context.Context, expiration IndexExpiration) (*int32, error) {
 	return SetIndexExpiration(ctx, cc.c, expiration)
 }
+
+// IndexModification combines visibility, optional TTL and collection options atomically.
+type IndexModification struct {
+	IndexExpiration
+	SetExpiration bool
+	Hidden        *bool
+}
+
+// PreviousIndexOptions reports the previous TTL and any changed visibility.
+type PreviousIndexOptions struct {
+	Expiration *int32
+	Hidden     *bool
+}
+
+// ErrIndexVisibilityUnsupported indicates that visibility edits are unavailable.
+var ErrIndexVisibilityUnsupported = errors.New("index visibility modification is unavailable")
+
+// ModifyIndex delegates TTL-only changes to backends without visibility support.
+func ModifyIndex(ctx context.Context, c Collection, change IndexModification) (*PreviousIndexOptions, error) {
+	if change.Hidden == nil {
+		old, err := SetIndexExpiration(ctx, c, change.IndexExpiration)
+		return &PreviousIndexOptions{Expiration: old}, err
+	}
+	if cc, ok := c.(*collectionContract); ok {
+		return ModifyIndex(ctx, cc.c, change)
+	}
+	if backend, ok := c.(interface {
+		ModifyIndex(context.Context, IndexModification) (*PreviousIndexOptions, error)
+	}); ok {
+		return backend.ModifyIndex(ctx, change)
+	}
+	return nil, ErrIndexVisibilityUnsupported
+}
