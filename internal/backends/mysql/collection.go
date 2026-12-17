@@ -67,7 +67,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 		}, nil
 	}
 
-	meta, err := c.r.CollectionGet(ctx, c.dbName, c.name)
+	meta, err := c.r.ReadIndexCatalog(ctx, c.dbName, c.name)
 	if err != nil {
 		return nil, lazyerrors.Error(err)
 	}
@@ -220,7 +220,21 @@ func (c *collection) selectQuery(meta *metadata.Collection, params *backends.Que
 			a = append(a, narrowArgs...)
 		}
 
-		query := q + w + sort
+		// FORCE INDEX already limits the optimizer to a visible index.
+		// Otherwise exclude hidden physical indexes on both SQL paths.
+		query := q
+		if hint == nil || hint.Sparse && hint.SparseColumn == "" {
+			var hidden []string
+			for _, index := range meta.Indexes {
+				if index.Hidden && index.Index != "" {
+					hidden = append(hidden, metadata.QuoteIdent(index.Index))
+				}
+			}
+			if len(hidden) > 0 {
+				query += " IGNORE INDEX (" + strings.Join(hidden, ", ") + ")"
+			}
+		}
+		query += w + sort
 		a = append(a, sortArgs...)
 
 		limitPushdown := params.Limit != 0 && (hint == nil || !hint.Sparse)
@@ -686,7 +700,7 @@ func (c *collection) Explain(ctx context.Context, params *backends.ExplainParams
 		}, nil
 	}
 
-	meta, err := c.r.CollectionGet(ctx, c.dbName, c.name)
+	meta, err := c.r.ReadIndexCatalog(ctx, c.dbName, c.name)
 	if err != nil {
 		return nil, lazyerrors.Error(err)
 	}
@@ -912,13 +926,22 @@ func (c *collection) SupportsPlanarIndexes() bool { return true }
 
 // SetIndexExpiration persists a change to an ordinary index's TTL.
 func (c *collection) SetIndexExpiration(ctx context.Context, expiration backends.IndexExpiration) (*int32, error) {
+	old, err := c.ModifyIndex(ctx, backends.IndexModification{IndexExpiration: expiration, SetExpiration: true})
+	if err != nil {
+		return nil, err
+	}
+	return old.Expiration, nil
+}
+
+// ModifyIndex checks companion options before changing the catalog.
+func (c *collection) ModifyIndex(ctx context.Context, expiration backends.IndexModification) (*backends.PreviousIndexOptions, error) {
 	if expiration.Images != nil {
 		return nil, backends.ErrChangeJournalUnsupported
 	}
 	if expiration.Validation != (backends.ValidationOptions{}) {
 		return nil, backends.ErrValidationUnsupported
 	}
-	return c.r.SetIndexExpiration(ctx, c.dbName, c.name, expiration)
+	return c.r.ModifyIndex(ctx, c.dbName, c.name, expiration)
 }
 
 // ListIndexes implements backends.Collection interface.

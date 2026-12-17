@@ -273,7 +273,8 @@ newest push, and the platforms each test image publishes from its registry.
   align native SQL counter lifetimes and operation counts with MongoDB, including
   externally reset PostgreSQL counters.
   Verify SQLite uniqueness modification accounting and additional
-  write shapes. Extend index visibility edits beyond SQLite, native PostgreSQL and shared SQL.
+  write shapes. Extend index visibility edits to HANA DocStore.
+  Verify visibility on other MySQL-compatible engines.
   Allow native PostgreSQL to plan with other visible indexes while one is hidden.
   Verify visibility changes on hosted shared SQL dialects.
   SQLite excludes explain and TTL cleanup reads from its counters.

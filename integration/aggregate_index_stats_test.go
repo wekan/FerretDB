@@ -270,7 +270,7 @@ func TestAggregateIndexStats(t *testing.T) {
 }
 
 func TestCollModIndexVisibility(t *testing.T) {
-	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) && !setup.IsSQLStore(t) && !setup.IsPostgreSQL(t) {
+	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) && !setup.IsSQLStore(t) && !setup.IsPostgreSQL(t) && !setup.IsMySQL(t) {
 		t.Skip("requires index visibility edits")
 	}
 	ctx, c := setup.Setup(t)
@@ -293,7 +293,7 @@ func TestCollModIndexVisibility(t *testing.T) {
 		err := c.Database().RunCommand(ctx, bson.D{{"collMod", c.Name()}, {"index", spec}}).Decode(&reply)
 		return reply, err
 	}
-	stats := func(hidden bool, ops int64) {
+	stats := func(hidden bool, ops int64) int64 {
 		t.Helper()
 		if setup.IsSQLStore(t) {
 			// Shared SQL has no native index usage counters.
@@ -307,7 +307,7 @@ func TestCollModIndexVisibility(t *testing.T) {
 			for _, spec := range specs {
 				if spec.Name == "idx" {
 					require.Equal(t, hidden, spec.Hidden)
-					return
+					return ops
 				}
 			}
 			t.Fatal("index missing")
@@ -324,26 +324,37 @@ func TestCollModIndexVisibility(t *testing.T) {
 			require.Equal(t, hidden, data[0].Spec.Hidden)
 			return data[0].Accesses.Ops
 		}
-		if setup.IsPostgreSQL(t) && ops > 0 {
+		if setup.IsPostgreSQL(t) && ops == -1 {
 			// PostgreSQL publishes scan statistics asynchronously.
 			for deadline := time.Now().Add(6 * time.Second); time.Now().Before(deadline); {
-				if read() > 0 {
-					return
+				if n := read(); n > 0 {
+					return n
 				}
 				time.Sleep(100 * time.Millisecond)
 			}
-			require.Positive(t, read())
-		} else {
-			require.Equal(t, ops, read())
 		}
+		n := read()
+		if ops == -1 {
+			require.Positive(t, n)
+		} else {
+			require.Equal(t, ops, n)
+		}
+		return n
 	}
 	hint := options.FindOne().SetHint("idx")
 	require.NoError(t, c.FindOne(ctx, filter, hint).Err())
+	// Native counters measure physical fetches or scans. Capture the
+	// published value before the no-op and compare it exactly afterwards.
+	want := int64(1)
+	if setup.IsMySQL(t) || setup.IsPostgreSQL(t) {
+		want = -1
+	}
+	before := stats(false, want)
 	reply, err := mod(bson.M{"name": "idx", "hidden": false})
 	require.NoError(t, err)
 	require.NotContains(t, reply, "hidden_old")
 	require.NotContains(t, reply, "hidden_new")
-	stats(false, 1)
+	stats(false, before)
 	for _, spec := range []bson.M{
 		{"name": "_id_", "hidden": true}, {"name": "missing", "hidden": true},
 		{"name": "idx", "hidden": "yes"}, {"name": "idx", "hidden": true, "expireAfterSeconds": -1},
@@ -351,7 +362,7 @@ func TestCollModIndexVisibility(t *testing.T) {
 		_, err = mod(spec)
 		require.Error(t, err)
 	}
-	stats(false, 1)
+	stats(false, before)
 	reply, err = mod(bson.M{"keyPattern": key, "hidden": true})
 	require.NoError(t, err)
 	require.Equal(t, false, reply["hidden_old"])
@@ -366,6 +377,19 @@ func TestCollModIndexVisibility(t *testing.T) {
 		require.NotContains(t, plan.String(), "Index Name")
 		require.NoError(t, c.FindOne(ctx, filter, options.FindOne().SetSort(bson.D{{"$natural", -1}})).Err())
 	}
+	if setup.IsMySQL(t) {
+		_, err = c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"other", 1}}, Options: options.Index().SetName("visible")})
+		require.NoError(t, err)
+		_, err = c.InsertOne(ctx, bson.M{"value": "during", "other": "lookup"})
+		require.NoError(t, err)
+		require.NoError(t, c.FindOne(ctx, bson.M{"other": "lookup"}, options.FindOne().SetHint("visible")).Err())
+		rows, err := c.Aggregate(ctx, bson.A{bson.M{"$indexStats": bson.M{}}, bson.M{"$match": bson.M{"name": "visible", "accesses.ops": bson.M{"$gt": 0}}}})
+		require.NoError(t, err)
+		var hits []bson.Raw
+		require.NoError(t, rows.All(ctx, &hits))
+		require.Len(t, hits, 1)
+		require.Error(t, c.FindOne(ctx, filter, options.FindOne().SetHint(key)).Err())
+	}
 	stats(true, 0)
 	_, err = c.InsertOne(ctx, filter)
 	require.True(t, mongo.IsDuplicateKeyError(err))
@@ -376,5 +400,8 @@ func TestCollModIndexVisibility(t *testing.T) {
 	require.EqualValues(t, 3600, reply["expireAfterSeconds_new"])
 	stats(false, 0)
 	require.NoError(t, c.FindOne(ctx, filter, hint).Err())
-	stats(false, 1)
+	stats(false, want)
+	if setup.IsMySQL(t) {
+		require.NoError(t, c.FindOne(ctx, bson.M{"value": "during"}, hint).Err())
+	}
 }

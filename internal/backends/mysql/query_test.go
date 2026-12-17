@@ -486,13 +486,19 @@ func TestSelectQueryIndexedAndLegacy(t *testing.T) {
 	c := collection{r: new(metadata.Registry), dbName: "db"}
 	meta := &metadata.Collection{TableName: "cards", Indexes: []metadata.IndexInfo{
 		{Name: "_id_", Key: []metadata.IndexKeyPair{{Field: "_id"}}},
+		{Name: "secret", Index: "hidden_one", Hidden: true, Key: []metadata.IndexKeyPair{{Field: "secret"}}},
+		{Name: "other", Index: "hidden_two", Hidden: true, Key: []metadata.IndexKeyPair{{Field: "other"}}},
 	}}
+	require.NotContains(t, indexedFields(meta.Indexes), "secret")
 	query, fallback, err := c.selectQuery(meta, &backends.QueryParams{
 		Filter: must.NotFail(types.NewDocument("_id", "first")),
 		Limit:  2,
 	})
 	require.NoError(t, err)
 	id := metadata.QuoteIdent(metadata.SafeColumnName("_id"))
+	exclude := "IGNORE INDEX (" + metadata.QuoteIdent("hidden_one") + ", " + metadata.QuoteIdent("hidden_two") + ")"
+	require.Contains(t, query.sql, exclude)
+	require.Contains(t, fallback.sql, exclude)
 	assert.Contains(t, query.sql, id+" = ?")
 	assert.NotContains(t, fallback.sql, id)
 	assert.Contains(t, fallback.sql, "JSON_CONTAINS")

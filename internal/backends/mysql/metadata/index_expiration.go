@@ -48,12 +48,13 @@ func (r *Registry) ReadIndexCatalog(ctx context.Context, dbName, name string) (*
 	if loaded.Name != name {
 		return nil, nil
 	}
+	loaded.RecordOrderColumn = current.RecordOrderColumn
 	return loaded, nil
 }
 
-// SetIndexExpiration changes TTL settings while holding the same catalog row
+// ModifyIndex changes visibility and TTL settings while holding the same catalog row
 // lock that protects TTL cleanup from a concurrent policy change.
-func (r *Registry) SetIndexExpiration(ctx context.Context, dbName, name string, expiration backends.IndexExpiration) (*int32, error) {
+func (r *Registry) ModifyIndex(ctx context.Context, dbName, name string, expiration backends.IndexModification) (*backends.PreviousIndexOptions, error) {
 	p, err := r.getPool(ctx)
 	if err != nil {
 		return nil, err
@@ -65,7 +66,7 @@ func (r *Registry) SetIndexExpiration(ctx context.Context, dbName, name string, 
 		return nil, backends.NewError(backends.ErrorCodeCollectionDoesNotExist, nil)
 	}
 
-	var old *int32
+	old := new(backends.PreviousIndexOptions)
 	var updated *Collection
 	err = p.InTransaction(ctx, func(tx *fsql.Tx) error {
 		var err error
@@ -77,7 +78,7 @@ func (r *Registry) SetIndexExpiration(ctx context.Context, dbName, name string, 
 			return backends.NewError(backends.ErrorCodeCollectionDoesNotExist, nil)
 		}
 		if updated.Capped() {
-			return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "index expiration modification requires an ordinary collection")
+			return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "index modification requires an ordinary collection")
 		}
 
 		var target *IndexInfo
@@ -95,11 +96,25 @@ func (r *Registry) SetIndexExpiration(ctx context.Context, dbName, name string, 
 		if target == nil {
 			return handlererrors.NewCommandErrorMsg(handlererrors.ErrIndexNotFound, "cannot find index to modify")
 		}
-		if len(target.Key) != 1 || target.Name == backends.DefaultIndexName ||
-			target.Key[0].Hashed || target.Key[0].Sphere2D || target.Key[0].Plane2D {
+		if expiration.SetExpiration && (len(target.Key) != 1 || target.Name == backends.DefaultIndexName ||
+			target.Key[0].Text || target.Key[0].Hashed || target.Key[0].Sphere2D || target.Key[0].Plane2D) {
 			return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "TTL requires a single-field non-_id B-tree index")
 		}
 
+		if expiration.Hidden != nil && *expiration.Hidden != target.Hidden {
+			if target.Name == backends.DefaultIndexName {
+				return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "cannot hide the _id index")
+			}
+			previous := target.Hidden
+			old.Hidden = &previous
+			target.Hidden = *expiration.Hidden
+		}
+		if expiration.SetExpiration {
+			old.Expiration = target.ExpireAfterSeconds
+			target.ExpireAfterSeconds = &expiration.Seconds
+		} else if old.Hidden == nil {
+			return nil
+		}
 		counts, err := ReadIndexCounts(ctx, tx, dbName, c.TableName)
 		if errors.Is(err, backends.ErrIndexAccessStatsUnavailable) {
 			target.StatsOffset = 0
@@ -110,8 +125,6 @@ func (r *Registry) SetIndexExpiration(ctx context.Context, dbName, name string, 
 			target.StatsOffset = counts[target.Index]
 			target.StatsSince = time.Now().UTC()
 		}
-		old = target.ExpireAfterSeconds
-		target.ExpireAfterSeconds = &expiration.Seconds
 		return storeCollectionIndexes(ctx, tx, dbName, updated)
 	})
 	if errors.Is(err, sql.ErrNoRows) {

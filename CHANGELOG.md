@@ -4,6 +4,12 @@
 
 ## Upcoming FerretDB release
 
+- Support `collMod` index visibility on ordinary MySQL collections,
+  including combined TTL edits. Exclude hidden indexes from query and
+  explain plans while keeping other indexes usable. Reset the Performance
+  Schema fetch baseline on visibility changes. Verified on MySQL 8.4.13
+  and MariaDB 13.1.2.
+
 - Support `collMod` visibility changes on ordinary native PostgreSQL
   collections. Update the index scan baseline and change journal in the
   same transaction as the catalog. Query and explain use a scan while

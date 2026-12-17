@@ -886,7 +886,7 @@ func indexedFields(indexes metadata.Indexes) map[string]struct{} {
 	res := map[string]struct{}{}
 
 	for _, index := range indexes {
-		if index.Sparse {
+		if index.Sparse || index.Hidden {
 			continue
 		}
 		for _, key := range index.Key {
