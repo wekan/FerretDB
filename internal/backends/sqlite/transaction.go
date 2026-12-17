@@ -1,0 +1,76 @@
+// Copyright 2021 FerretDB Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package sqlite
+
+import (
+	"context"
+	"database/sql"
+	"database/sql/driver"
+	"fmt"
+	"time"
+
+	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/util/fsql"
+)
+
+type sqliteTransaction struct {
+	*fsql.Tx
+}
+
+func (tx *sqliteTransaction) RequireDurableCommit(ctx context.Context) error {
+	var mode, path string
+	var syncLevel int
+	if err := tx.QueryRowContext(ctx, "PRAGMA main.journal_mode").Scan(&mode); err != nil {
+		return err
+	}
+	if err := tx.QueryRowContext(ctx, "PRAGMA main.synchronous").Scan(&syncLevel); err != nil {
+		return err
+	}
+	if err := tx.QueryRowContext(ctx, "SELECT file FROM pragma_database_list WHERE name='main'").Scan(&path); err != nil {
+		return err
+	}
+	if path != "" && ((mode == "wal" && syncLevel >= 2) || (mode == "delete" && syncLevel == 3)) {
+		return nil
+	}
+	return backends.ErrDurableCommitUnsupported
+}
+
+// SQLite locks synchronous at BEGIN, but the client sends writeConcern at
+// commit. Prepare explicit transactions only, preserving ordinary write policy.
+func beginSQLiteTransaction(ctx context.Context, db *fsql.DB) (backends.Transaction, error) {
+	tx, err := db.BeginConfiguredTransaction(ctx, func(conn *sql.Conn) (func(), error) {
+		var original int
+		if err := conn.QueryRowContext(ctx, "PRAGMA main.synchronous").Scan(&original); err != nil {
+			return nil, err
+		}
+		if original == 3 {
+			return nil, nil
+		}
+		restore := func() {
+			cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if _, err := conn.ExecContext(cleanup, fmt.Sprintf("PRAGMA main.synchronous = %d", original)); err != nil {
+				// Never return a connection with uncertain settings to the pool.
+				_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+			}
+		}
+		_, err := conn.ExecContext(ctx, "PRAGMA main.synchronous = EXTRA")
+		return restore, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &sqliteTransaction{Tx: tx}, nil
+}

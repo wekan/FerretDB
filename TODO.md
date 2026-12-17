@@ -319,7 +319,7 @@ newest push, and the platforms each test image publishes from its registry.
   Match remaining MongoDB retry labels and transaction errors, including
   uncertain commit outcomes and missing session history. Extend support to
   other backends. Verify failure recovery and remaining write concern parsing
-  against MongoDB. Add SQLite support for durable commits and implement
+  against MongoDB. Implement
   replicated write acknowledgments with timeout handling.
   Implement causal waits for `afterClusterTime`, historical snapshots for
   `atClusterTime`, and verify remaining read concern parsing errors.

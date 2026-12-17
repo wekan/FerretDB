@@ -758,8 +758,16 @@ write-ahead log persistence. Request only one option. FerretDB raises
 stronger settings. A repeated commit can repeat the original guarantee.
 It cannot add a durability request after a successful ordinary commit.
 
-SQLite, PostgreSQL with `fsync=off`, and abort commands reject these
-durability requests with code 263. A rejected option leaves an open
+On disk-backed SQLite, `commitTransaction` accepts the same durability
+requests in WAL and DELETE journal modes. SQLite requires the synchronization
+level to be set before the transaction begins. FerretDB therefore uses
+`synchronous=EXTRA` for all explicit multi-document transactions, even if the
+client omits write concern at commit. This can increase commit latency.
+The connection returns to its configured setting afterward. Ordinary
+single-command writes keep their existing settings.
+
+In-memory SQLite, other SQLite journal modes, PostgreSQL with `fsync=off`,
+and abort commands reject these durability requests with code 263. A rejected option leaves an open
 transaction available for an explicit abort or a supported commit.
 
 ### Transaction retries

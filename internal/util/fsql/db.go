@@ -172,7 +172,38 @@ func (db *DB) ExecContext(ctx context.Context, query string, args ...any) (sql.R
 
 // BeginTransaction starts a transaction the caller must commit or roll back.
 func (db *DB) BeginTransaction(ctx context.Context) (*Tx, error) {
-	sqlTx, err := db.sqlDB.BeginTx(ctx, nil)
+	return db.begin(ctx, db.sqlDB.BeginTx)
+}
+
+// BeginConfiguredTransaction reserves one connection through commit or rollback.
+// prepare returns a cleanup function even if setup only partially succeeds.
+func (db *DB) BeginConfiguredTransaction(ctx context.Context, prepare func(*sql.Conn) (func(), error)) (*Tx, error) {
+	conn, err := db.sqlDB.Conn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	restore, err := prepare(conn)
+	release := func() {
+		if restore != nil {
+			restore()
+		}
+		_ = conn.Close()
+	}
+	if err != nil {
+		release()
+		return nil, err
+	}
+	tx, err := db.begin(ctx, conn.BeginTx)
+	if err != nil {
+		release()
+		return nil, err
+	}
+	tx.release = release
+	return tx, nil
+}
+
+func (db *DB) begin(ctx context.Context, begin func(context.Context, *sql.TxOptions) (*sql.Tx, error)) (*Tx, error) {
+	sqlTx, err := begin(ctx, nil)
 	if err != nil {
 		return nil, lazyerrors.Error(err)
 	}

@@ -596,7 +596,7 @@ func TestTransactionWriteConcern(t *testing.T) {
 		check(run(name, false, bson.D{{"w", 0}}), 72)
 		check(run(name, false, bson.D{{"w", 2}}), 263)
 		check(run(name, false, bson.D{{"w", "region"}}), 263)
-		if name == "abortTransaction" || setup.IsSQLite(t) {
+		if name == "abortTransaction" {
 			check(run(name, false, bson.D{{"j", true}}), 263)
 		}
 		check(run(name, false, bson.D{{"wtimeout", -1}}), 2)
@@ -616,7 +616,7 @@ func TestTransactionWriteConcern(t *testing.T) {
 	for _, key := range []string{"j", "fsync"} {
 		require.NoError(t, run("insert", true, nil))
 		wc := bson.D{{key, true}}
-		if setup.IsSQLite(t) || os.Getenv("TEST_POSTGRESQL_FSYNC_OFF") == "1" {
+		if setup.IsPostgreSQL(t) && os.Getenv("TEST_POSTGRESQL_FSYNC_OFF") == "1" {
 			check(run("commitTransaction", false, wc), 263)
 			require.NoError(t, run("abortTransaction", false, nil))
 			continue

@@ -259,11 +259,7 @@ func (db *database) BeginTransaction(ctx context.Context) (backends.Transaction,
 	if storage == nil {
 		return nil, backends.NewError(backends.ErrorCodeDatabaseDoesNotExist, nil)
 	}
-	tx, err := storage.BeginTransaction(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return tx, nil
+	return beginSQLiteTransaction(ctx, storage)
 }
 
 var _ backends.TransactionDatabase = (*database)(nil)

@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Support `j: true` or `fsync: true` on disk-backed SQLite transaction
+  commits in WAL and DELETE modes. Reserve a connection with
+  `synchronous=EXTRA` for explicit transactions and restore its previous
+  setting before returning it to the pool.
+
 - Support `j: true` or `fsync: true` on native PostgreSQL transaction commits.
   Require server fsync and upgrade asynchronous commits to local WAL flush
   for the transaction. Reject stronger durability requests on commit retries

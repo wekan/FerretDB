@@ -16,6 +16,8 @@ package sqlite
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -23,6 +25,7 @@ import (
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/backends/decorators/oplog"
 	"github.com/FerretDB/FerretDB/internal/types"
+	"github.com/FerretDB/FerretDB/internal/util/fsql"
 	"github.com/FerretDB/FerretDB/internal/util/must"
 	"github.com/FerretDB/FerretDB/internal/util/state"
 	"github.com/FerretDB/FerretDB/internal/util/testutil"
@@ -381,5 +384,55 @@ func checkDeployment(t *testing.T, memory bool) {
 	for _, record := range concurrent.Records {
 		require.Greater(t, record.ClusterTime, prev)
 		prev = record.ClusterTime
+	}
+}
+
+func TestTransactionDurability(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"wal", "delete", "memory", "off"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := testutil.Ctx(t)
+			path := t.TempDir() + "/test.sqlite"
+			if mode == "memory" {
+				path = ":memory:"
+			}
+			raw, err := sql.Open("sqlite", path)
+			require.NoError(t, err)
+			raw.SetMaxOpenConns(1)
+			db := fsql.WrapDB(raw, "sqlite", testutil.Logger(t))
+			defer db.Close()
+			_, err = raw.ExecContext(ctx, "PRAGMA journal_mode="+mode)
+			require.NoError(t, err)
+			_, err = raw.ExecContext(ctx, "PRAGMA synchronous=NORMAL")
+			require.NoError(t, err)
+			restored := func() {
+				t.Helper()
+				require.Zero(t, raw.Stats().InUse)
+				var level int
+				require.NoError(t, raw.QueryRowContext(ctx, "PRAGMA synchronous").Scan(&level))
+				require.Equal(t, 1, level)
+			}
+			for _, commit := range []bool{false, true} {
+				tx, err := beginSQLiteTransaction(ctx, db)
+				require.NoError(t, err)
+				err = tx.(backends.DurableTransaction).RequireDurableCommit(ctx)
+				if mode == "memory" || mode == "off" {
+					require.ErrorIs(t, err, backends.ErrDurableCommitUnsupported)
+				} else {
+					require.NoError(t, err)
+				}
+				if commit {
+					require.NoError(t, tx.Commit())
+				} else {
+					require.NoError(t, tx.Rollback())
+				}
+				restored()
+			}
+			failure := errors.New("enlistment failed")
+			db.OnBegin = func(context.Context, *fsql.Tx) (func() error, error) { return nil, failure }
+			_, err = beginSQLiteTransaction(ctx, db)
+			require.ErrorIs(t, err, failure)
+			restored()
+		})
 	}
 }

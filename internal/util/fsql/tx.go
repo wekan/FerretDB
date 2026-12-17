@@ -30,6 +30,7 @@ import (
 // It exposes the subset of *sql.Tx methods we use.
 type Tx struct {
 	beforeCommit func() error
+	release      func()
 	db           *DB
 	sqlTx        *sql.Tx
 	l            *slog.Logger
@@ -70,6 +71,10 @@ func (tx *Tx) Context(ctx context.Context) context.Context {
 
 // Commit calls [*sql.Tx.Commit].
 func (tx *Tx) Commit() error {
+	if tx.release != nil {
+		defer tx.release()
+		tx.release = nil
+	}
 	resource.Untrack(tx, tx.token)
 	if tx.beforeCommit != nil {
 		if err := tx.beforeCommit(); err != nil {
@@ -82,6 +87,10 @@ func (tx *Tx) Commit() error {
 
 // Rollback calls [*sql.Tx.Rollback].
 func (tx *Tx) Rollback() error {
+	if tx.release != nil {
+		defer tx.release()
+		tx.release = nil
+	}
 	resource.Untrack(tx, tx.token)
 	return tx.sqlTx.Rollback()
 }
