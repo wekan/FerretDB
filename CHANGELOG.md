@@ -4,6 +4,9 @@
 
 ## Upcoming FerretDB release
 
+- Honor `renameCollectionSameDB` for local SCRAM users with `readWrite`
+  or `readWriteAnyDatabase`. Check both namespaces before replacing a target.
+
 - Check protected collections in local SCRAM aggregation sources and
   explain plans, including nested branches. Verify read revocation on
   open aggregation cursors.

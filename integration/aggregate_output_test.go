@@ -985,6 +985,22 @@ func TestAggregateRoleDestinations(t *testing.T) {
 		return reader.RunCommand(ctx, cmd).Err()
 	}
 	if !setup.IsMongoDB(t) {
+		rename := func(from, to string, drop bool) error {
+			return reader.Client().Database("admin").RunCommand(ctx, bson.D{
+				{"renameCollection", from}, {"to", to}, {"dropTarget", drop},
+			}).Err()
+		}
+		prefix := target.Name() + "."
+		before, after := prefix+"before", prefix+"after"
+		_, err := target.Collection("before").InsertOne(ctx, bson.M{"_id": 42})
+		require.NoError(t, err)
+		denied(rename(db.Name()+"."+source.Name(), db.Name()+".after", false))
+		denied(rename(before, db.Name()+".after", true))
+		denied(rename(before, prefix+"system.private", true))
+		denied(rename(prefix+"system.private", after, false))
+		require.NoError(t, rename(before, after, false))
+		require.NoError(t, target.Collection("after").FindOne(ctx, bson.M{"_id": 42}).Err())
+
 		lookup := bson.M{"from": "system.private", "as": "joined", "localField": "_id", "foreignField": "_id"}
 		for _, explain := range []bool{false, true} {
 			denied(run("$lookup", lookup, explain))

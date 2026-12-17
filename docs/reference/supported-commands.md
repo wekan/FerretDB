@@ -926,6 +926,14 @@ of `$out` or `$merge`, including when explaining those stages. Changes apply
 to subsequent commands on existing connections. An empty list denies ordinary
 data access. Review existing users before upgrading.
 
+Run `renameCollection` on `admin` with both collection names qualified.
+For example, a user with `readWrite` on `reports` can run
+`db.getSiblingDB("admin").runCommand({ renameCollection: "reports.draft", to: "reports.final" })`.
+FerretDB checks the grant on `reports`. The same rule applies to
+`readWriteAnyDatabase` and to `dropTarget: true` where the backend supports
+replacement. Restricted accounts cannot rename across databases, rename
+collections in `admin`, `config` or `local`, or use a `system.*` name at either end.
+
 For restricted local accounts, FerretDB rejects reads from `system.*`
 collections in `$lookup`, `$graphLookup` and `$unionWith` before execution.
 The check covers `explain` and nested pipelines, including branches of

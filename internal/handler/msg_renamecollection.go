@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/FerretDB/wire"
 
@@ -104,6 +105,17 @@ func (h *Handler) MsgRenameCollection(connCtx context.Context, msg *wire.OpMsg) 
 			fmt.Sprintf("Invalid target namespace: %s", newName),
 			command,
 		)
+	}
+
+	// The command runs on admin, but the grant covers the parsed namespaces.
+	if common.HasLocalRoleRestrictions(connCtx) {
+		commandDB, _ := document.Get("$db")
+		if commandDB != "admin" || oldDBName != newDBName ||
+			oldDBName == "admin" || oldDBName == "local" || oldDBName == "config" ||
+			strings.HasPrefix(oldCName, "system.") || strings.HasPrefix(newCName, "system.") ||
+			!common.HasDatabaseRole(connCtx, oldDBName, true) {
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrUnauthorized, "Not authorized to execute renameCollection")
+		}
 	}
 
 	// support cross-database rename
