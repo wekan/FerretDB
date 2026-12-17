@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Spill ranking keys and merge sorted batches for `$rankFusion` and
+  `$scoreFusion`. Preserve score ties, branch order and min-max scaling.
+  Store offsets on disk with spilled fusion and search documents.
+
 - Preserve searchable text around incomplete HTML tags in `htmlStrip`.
   Recognize Unicode tag names, quoted angle brackets and script comments.
   Check all 54 Lucene malformed HTML examples in the search tests.

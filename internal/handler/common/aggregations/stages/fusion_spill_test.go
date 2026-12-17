@@ -32,6 +32,46 @@ import (
 
 func TestFusionSpill(t *testing.T) {
 	ctx := context.Background()
+	t.Run("KeyRuns", func(t *testing.T) {
+		temp := t.TempDir()
+		t.Setenv("TMPDIR", temp)
+		t.Setenv("TMP", temp)
+		key := strings.Repeat("x", 1024)
+		blocked := fusionSorter{policy: fusionDiskPolicy{memoryLimit: 512}}
+		var commandError *handlererrors.CommandError
+		require.ErrorAs(t, blocked.add(ctx, fusionHit{id: key}), &commandError)
+		require.Equal(t, handlererrors.ErrQueryExceededMemoryLimitNoDiskUseAllowed, commandError.Code())
+		blocked.Close()
+		// Thirteen equal keys leave three occupied levels. Stable merging
+		// must preserve branch order even when finishing uneven runs.
+		for _, cancelMerge := range []bool{false, true} {
+			sorter := fusionSorter{policy: fusionDiskPolicy{memoryLimit: 512, allowDiskUse: true}}
+			for i := range 13 {
+				require.NoError(t, sorter.add(ctx, fusionHit{id: key, branch: i, payload: i}))
+			}
+			require.Empty(t, sorter.batch)
+			if cancelMerge {
+				stopped, cancel := context.WithCancel(ctx)
+				cancel()
+				require.ErrorIs(t, sorter.finish(stopped), context.Canceled)
+			} else {
+				require.NoError(t, sorter.finish(ctx))
+				require.Nil(t, sorter.result.records)
+				require.NotNil(t, sorter.result.offsets)
+				for i := range 13 {
+					h, err := sorter.next(ctx)
+					require.NoError(t, err)
+					require.Equal(t, fusionHit{id: key, branch: i, payload: i}, h)
+				}
+				_, err := sorter.next(ctx)
+				require.ErrorIs(t, err, iterator.ErrIteratorDone)
+			}
+			sorter.Close()
+			files, err := os.ReadDir(temp)
+			require.NoError(t, err)
+			require.Empty(t, files)
+		}
+	})
 	makeDoc := func(values ...any) *types.Document { return must.NotFail(types.NewDocument(values...)) }
 	for _, name := range []string{"$rankFusion", "$scoreFusion"} {
 		t.Run(name, func(t *testing.T) {
@@ -76,7 +116,11 @@ func TestFusionSpill(t *testing.T) {
 				files, err := os.ReadDir(os.TempDir())
 				require.NoError(t, err)
 				if stats[0].Spills > 0 {
-					require.Len(t, files, 1, "only the cursor output spill should remain")
+					expected := 2
+					if policy.memoryLimit == 1 {
+						expected = 4
+					}
+					require.Len(t, files, expected, "only cursor data and offset files should remain")
 				}
 				if stopEarly {
 					_, _, err := output.Next()
@@ -96,6 +140,13 @@ func TestFusionSpill(t *testing.T) {
 			_, spills, err = run(fusionDiskPolicy{memoryLimit: 700, allowDiskUse: true}, true)
 			require.NoError(t, err)
 			require.EqualValues(t, 3, spills)
+			// One key per run forces multiple merge levels and an odd final run.
+			got, spills, err = run(fusionDiskPolicy{memoryLimit: 1, allowDiskUse: true}, false)
+			require.NoError(t, err)
+			require.EqualValues(t, 12, spills)
+			require.Equal(t, want, got)
+			_, _, err = run(fusionDiskPolicy{memoryLimit: 1, allowDiskUse: true}, true)
+			require.NoError(t, err)
 			files, err := os.ReadDir(os.TempDir())
 			require.NoError(t, err)
 			require.Empty(t, files)

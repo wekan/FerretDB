@@ -15,14 +15,12 @@
 package stages
 
 import (
-	"cmp"
 	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"math"
 	"os"
-	"slices"
 
 	"github.com/FerretDB/FerretDB/internal/bson"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
@@ -44,17 +42,14 @@ func defaultFusionDiskPolicy() fusionDiskPolicy {
 	return fusionDiskPolicy{memoryLimit: fusionPayloadLimit, allowDiskUse: true}
 }
 
-type fusionPayload struct {
-	doc    *types.Document
-	offset int64
-}
-
-// fusionPayloads keeps documents in memory until its byte limit is reached,
-// then keeps their offsets in memory and moves the payloads to a private file.
+// A spilled buffer stores its fixed-width offset table beside the data
+// file. Logical indices stay valid across the transition to disk.
 type fusionPayloads struct {
 	policy   fusionDiskPolicy
 	stats    *aggregations.StageExecutionStats
-	records  []fusionPayload
+	records  []*types.Document
+	count    int
+	offsets  *os.File
 	retained int64
 	file     *os.File
 	end      int64
@@ -64,7 +59,7 @@ func (p *fusionPayloads) add(ctx context.Context, doc *types.Document) (int, err
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
-	record := fusionPayload{doc: doc}
+
 	if p.file == nil {
 		size := bson.DocumentSize(doc) + 128
 		if details := doc.ScoreDetails(); details != nil {
@@ -78,13 +73,14 @@ func (p *fusionPayloads) add(ctx context.Context, doc *types.Document) (int, err
 		}
 	}
 	if p.file != nil {
-		var err error
-		if record, err = p.write(doc); err != nil {
+		if err := p.write(doc); err != nil {
 			return 0, err
 		}
+	} else {
+		p.records = append(p.records, doc)
 	}
-	index := len(p.records)
-	p.records = append(p.records, record)
+	index := p.count
+	p.count++
 	return index, nil
 }
 
@@ -98,23 +94,28 @@ func (p *fusionPayloads) spill(ctx context.Context) error {
 		return err
 	}
 	p.file = file
+	p.offsets, err = os.CreateTemp("", "ferretdb-fusion-*.offsets")
+	if err != nil {
+		return err
+	}
 	if p.stats != nil {
 		p.stats.Spills++
 	}
-	for i, record := range p.records {
+	for _, record := range p.records {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		p.records[i], err = p.write(record.doc)
+		err = p.write(record)
 		if err != nil {
 			return err
 		}
 	}
+	p.records = nil
 	p.retained = 0
 	return nil
 }
 
-func (p *fusionPayloads) write(doc *types.Document) (fusionPayload, error) {
+func (p *fusionPayloads) write(doc *types.Document) error {
 	envelope := must.NotFail(types.NewDocument("document", doc, "recordID", doc.RecordID()))
 	if score, meta := doc.SearchMetadata(); meta != nil {
 		envelope.Set("searchMeta", meta)
@@ -134,39 +135,53 @@ func (p *fusionPayloads) write(doc *types.Document) (fusionPayload, error) {
 	}
 	data, err := sjson.Marshal(envelope)
 	if err != nil {
-		return fusionPayload{}, err
+		return err
 	}
 	if uint64(len(data)) > math.MaxUint32 {
-		return fusionPayload{}, fmt.Errorf("fusion spill document is too large")
+		return fmt.Errorf("fusion spill document is too large")
 	}
 
 	var size [4]byte
 	binary.LittleEndian.PutUint32(size[:], uint32(len(data)))
-	record := fusionPayload{offset: p.end}
+	var pos [8]byte
+	binary.LittleEndian.PutUint64(pos[:], uint64(p.end))
+	if _, err := p.offsets.Write(pos[:]); err != nil {
+		return err
+	}
 	if _, err := p.file.Write(size[:]); err != nil {
-		return fusionPayload{}, err
+		return err
 	}
 	if _, err := p.file.Write(data); err != nil {
-		return fusionPayload{}, err
+		return err
 	}
 	p.end += int64(len(size) + len(data))
-	return record, nil
+	return nil
 }
 
 func (p *fusionPayloads) read(ctx context.Context, index int) (*types.Document, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	record := p.records[index]
-	if record.doc != nil {
-		return record.doc, nil
+	if index < 0 || index >= p.count {
+		return nil, fmt.Errorf("invalid fusion index %d", index)
+	}
+	if p.file == nil {
+		return p.records[index], nil
+	}
+	var pos [8]byte
+	if _, err := p.offsets.ReadAt(pos[:], int64(index)*8); err != nil {
+		return nil, err
+	}
+	start := int64(binary.LittleEndian.Uint64(pos[:]))
+	if start < 0 || start > p.end-4 {
+		return nil, fmt.Errorf("invalid fusion offset %d", start)
 	}
 	var header [4]byte
-	if _, err := p.file.ReadAt(header[:], record.offset); err != nil {
+	if _, err := p.file.ReadAt(header[:], start); err != nil {
 		return nil, err
 	}
 	size := int64(binary.LittleEndian.Uint32(header[:]))
-	offset := record.offset + int64(len(header))
+	offset := start + int64(len(header))
 	if size > p.end-offset || size > math.MaxInt {
 		return nil, fmt.Errorf("invalid fusion spill document size %d", size)
 	}
@@ -200,7 +215,7 @@ func (p *fusionPayloads) read(ctx context.Context, index int) (*types.Document, 
 func (p *fusionPayloads) iterator(ctx context.Context) types.DocumentsIterator {
 	index := 0
 	return iterator.ForFunc(func() (struct{}, *types.Document, error) {
-		if index >= len(p.records) {
+		if index >= p.count {
 			return struct{}{}, nil, iterator.ErrIteratorDone
 		}
 		doc, err := p.read(ctx, index)
@@ -210,6 +225,10 @@ func (p *fusionPayloads) iterator(ctx context.Context) types.DocumentsIterator {
 }
 
 func (p *fusionPayloads) Close() {
+	if p.offsets != nil {
+		_ = p.offsets.Close()
+		_ = os.Remove(p.offsets.Name())
+	}
 	if p.file != nil {
 		_ = p.file.Close()
 		_ = os.Remove(p.file.Name())
@@ -220,11 +239,13 @@ func (p *fusionPayloads) Close() {
 type fusionWorkspace struct {
 	source   fusionPayloads
 	payloads fusionPayloads
-	hits     []fusionHit
+	hits     fusionSorter
+	bounds   map[int][2]float64
 }
 
 func prepareFusion(ctx context.Context, input types.DocumentsIterator, policy fusionDiskPolicy, stats *aggregations.StageExecutionStats) (*fusionWorkspace, error) {
 	w := &fusionWorkspace{
+		hits: fusionSorter{policy: policy, stats: stats}, bounds: make(map[int][2]float64),
 		source:   fusionPayloads{policy: policy, stats: stats},
 		payloads: fusionPayloads{policy: policy, stats: stats},
 	}
@@ -244,6 +265,7 @@ func prepareFusion(ctx context.Context, input types.DocumentsIterator, policy fu
 }
 
 func (w *fusionWorkspace) close() {
+	w.hits.Close()
 	w.source.Close()
 	w.payloads.Close()
 }
@@ -254,70 +276,75 @@ func (w *fusionWorkspace) addHit(ctx context.Context, hit fusionHit, doc *types.
 		return err
 	}
 	hit.payload = index
-	w.hits = append(w.hits, hit)
-	return nil
+	return w.hits.add(ctx, hit)
 }
 
 func (w *fusionWorkspace) merge(ctx context.Context, closer *iterator.MultiCloser,
 	combine func([]fusionHit) (*types.Document, error),
 ) (types.DocumentsIterator, error) {
-	slices.SortStableFunc(w.hits, func(a, b fusionHit) int {
-		return int(types.CompareForAggregation(a.id, b.id))
-	})
+	if err := w.hits.finish(ctx); err != nil {
+		return nil, err
+	}
 	out := &fusionPayloads{policy: w.source.policy, stats: w.source.stats}
+	order := &fusionSorter{policy: w.source.policy, stats: w.source.stats, byScore: true}
 	published := false
 	defer func() {
 		if !published {
+			order.Close()
 			out.Close()
 		}
 	}()
-	type resultRef struct {
-		index int
-		score float64
-	}
-	var refs []resultRef
-	for hits := w.hits; len(hits) > 0; {
-		end := 1
-		for end < len(hits) && types.CompareForAggregation(hits[0].id, hits[end].id) == types.Equal {
-			end++
-		}
-		group := hits[:end]
-		for i := range group {
-			doc, err := w.payloads.read(ctx, group[i].payload)
-			if err != nil {
-				return nil, err
-			}
-			group[i].doc = doc
-		}
+	var group []fusionHit
+	flush := func() error {
 		doc, err := combine(group)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		clear(group)
+		group = group[:0]
 		index, err := out.add(ctx, doc)
+		if err != nil {
+			return err
+		}
+		score, _ := doc.Score()
+		return order.add(ctx, fusionHit{payload: index, score: score})
+	}
+	for {
+		hit, err := w.hits.next(ctx)
+		done := errors.Is(err, iterator.ErrIteratorDone)
+		if err != nil && !done {
+			return nil, err
+		}
+		if len(group) > 0 && (done || types.CompareForAggregation(group[0].id, hit.id) != types.Equal) {
+			if err := flush(); err != nil {
+				return nil, err
+			}
+		}
+		if done {
+			break
+		}
+		hit.doc, err = w.payloads.read(ctx, hit.payload)
 		if err != nil {
 			return nil, err
 		}
-		score, _ := doc.Score()
-		refs = append(refs, resultRef{index: index, score: score})
-		hits = hits[end:]
+		if bounds, ok := w.bounds[hit.branch]; ok {
+			scaler := windowScaler{min: 0.0, max: 1.0}
+			hit.score = scaler.scale(hit.score, bounds[0], bounds[1])
+		}
+		group = append(group, hit)
 	}
-	// Stable ordering preserves the _id tie break.
-	slices.SortStableFunc(refs, func(a, b resultRef) int {
-		return cmp.Compare(b.score, a.score)
-	})
-	if err := ctx.Err(); err != nil {
+	if err := order.finish(ctx); err != nil {
 		return nil, err
 	}
 	result := iterator.ForFunc(func() (struct{}, *types.Document, error) {
-		if len(refs) == 0 {
-			return struct{}{}, nil, iterator.ErrIteratorDone
+		hit, err := order.next(ctx)
+		if err != nil {
+			return struct{}{}, nil, err
 		}
-		doc, err := out.read(ctx, refs[0].index)
-		refs = refs[1:]
+		doc, err := out.read(ctx, hit.payload)
 		return struct{}{}, doc, err
 	})
-	closer.Add(result, out)
+	closer.Add(result, order, out)
 	published = true
 	return result, nil
 }

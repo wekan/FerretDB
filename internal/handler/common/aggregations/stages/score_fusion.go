@@ -219,7 +219,7 @@ func (f *scoreFusion) collect(ctx context.Context, w *fusionWorkspace, branch fu
 		return err
 	}
 
-	start := len(w.hits)
+	first := true
 	var low, high float64
 	output = iterator.WithContext(ctx, output)
 	for {
@@ -240,25 +240,21 @@ func (f *scoreFusion) collect(ctx context.Context, w *fusionWorkspace, branch fu
 		}
 		value := weightScore(raw, branch.weight, f.normalization)
 		if f.normalization == "minMaxScaler" {
-			if len(w.hits) == start || compareScalerNumbers(value, low) == types.Less {
+			if first || compareScalerNumbers(value, low) == types.Less {
 				low = value
 			}
-			if len(w.hits) == start || compareScalerNumbers(value, high) == types.Greater {
+			if first || compareScalerNumbers(value, high) == types.Greater {
 				high = value
 			}
+			first = false
 		}
 		if err := w.addHit(ctx, fusionHit{id: id, branch: index, score: value}, doc); err != nil {
 			return err
 		}
 	}
 	if f.normalization == "minMaxScaler" {
-		scaler := windowScaler{min: 0.0, max: 1.0}
-		for i := start; i < len(w.hits); i++ {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			w.hits[i].score = scaler.scale(w.hits[i].score, low, high)
-		}
+		// Apply the final bounds during merging, including already spilled hits.
+		w.bounds[index] = [2]float64{low, high}
 	}
 	return nil
 }

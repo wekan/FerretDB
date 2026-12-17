@@ -552,7 +552,8 @@ field lengths and fuzzy weighting can produce different scores from Atlas.
 Ranked text queries buffer the input to compute statistics before applying
 compound filters. Other tenants' documents can influence relevance even
 when results and counts are filtered. Input documents can spill to disk
-with `allowDiskUse: true`. Scores, offsets and term statistics stay in memory.
+with `allowDiskUse: true`. The offset table spills with the documents. Scores
+and term statistics stay in memory.
 Exact `$searchMeta` queries skip this buffering and ranking pass.
 
 ### Match synonyms

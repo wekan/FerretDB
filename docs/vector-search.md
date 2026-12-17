@@ -325,12 +325,23 @@ weights inside that expression.
 
 ### Disk use in fusion pipelines
 
-Both fusion stages buffer source documents, branch results, and fused results.
-Each buffer moves its document payloads to a temporary file when its estimated
-size exceeds 100 MiB. FerretDB counts BSON document sizes, score details, and
-per-document overhead toward this limit. Pass `{ allowDiskUse: false }` to
-`aggregate()` to return a memory-limit error instead of spilling. Merge keys,
-file offsets, and working data for stages inside a branch can still use memory.
+Both fusion stages buffer source documents, branch results and fused results.
+Each buffer moves its documents and offset table to temporary files when
+its estimated size exceeds 100 MiB. The estimate includes BSON document
+sizes, score details and per-document overhead.
+
+The stages also sort branch hits by `_id` and fused results by descending
+score. Each sort writes batches of keys to disk when its estimated size
+exceeds 100 MiB. FerretDB merges sorted batches in pairs, preserving branch
+order for matching IDs and ascending `_id` order for equal final scores.
+For `minMaxScaler`, FerretDB applies each branch's final bounds during the
+merge, including to hits written before the bounds were known.
+
+These limits apply separately to each buffer and sort. The current group
+of hits for one ID and working data inside a branch can still use memory.
+Pass `{ allowDiskUse: false }` to `aggregate()` to return a memory-limit
+error instead of spilling. Close partially consumed cursors to release
+their temporary files.
 
 ### Inspect fusion pipelines with explain
 
@@ -341,7 +352,8 @@ under the fusion stage's `input.pipelines` field. The fusion stage's own
 `nReturned` measures how many fused results the next stage consumed.
 Use the branch counters to see how much work ran before a downstream
 `$limit`. When a fusion stage spills, its execution report includes
-`usedDisk: true` and `spills`, the number of document buffers moved to disk.
+`usedDisk: true` and `spills`, the number of document buffers and initial
+sorted batches written to disk. Intermediate merge passes do not add to this count.
 
 ## Tenant-scoped search in Meteor 3
 
