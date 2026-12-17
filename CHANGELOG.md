@@ -2,7 +2,7 @@
 
 <!-- markdownlint-disable MD024 MD034 -->
 
-## Upcoming FerretDB release
+## [v1.136.0](https://github.com/wekan/FerretDB/releases/tag/v1.136.0) (2026-12-17)
 
 - Support `collMod` preparation, cancellation, dry runs and unique conversion
   on shared SQL for ordinary and sparse B-tree indexes. Report duplicate
