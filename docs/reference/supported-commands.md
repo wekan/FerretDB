@@ -777,6 +777,30 @@ before any document matches. `$replaceOne` and `$replaceAll` validate their
 options before folding `input`, `find`, and `replacement` in that order. They
 check the resulting operand types when a document reaches the expression.
 
+**JavaScript values**
+
+JavaScript in `$function`, `$accumulator` and `$where` receives BSON
+dates as native JavaScript `Date` objects, including inside arrays and
+documents. For example, this projection returns a BSON date one second
+after `createdAt`.
+
+```js
+db.events.aggregate([
+  { $project: { later: { $function: {
+    body: "function(d) { return new Date(d.getTime() + 1000) }",
+    args: ["$createdAt"],
+    lang: "js"
+  } } } }
+])
+```
+
+Ordinary JavaScript numbers return as BSON doubles, including whole
+numbers. An invalid JavaScript date returns the Unix epoch. Top-level
+`undefined` becomes null, while nested `undefined` retains its BSON type.
+ObjectId and binary arguments currently arrive as hexadecimal strings.
+Avoid relying on native MongoDB JavaScript wrappers or exact 64-bit
+integer arithmetic.
+
 **Parsing dates**
 
 Without a format, `$dateFromString` uses the same parser as `$toDate` and
@@ -934,7 +958,7 @@ The `input` for `$median` and `$percentile` is evaluated per document.
 | `$first` (array operator) | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1454) |
 | `$firstN`                 | ✅     | Returns the first elements in input order, including nulls. Accepts positive integer counts, including Decimal128. Evaluates operands when a document reaches the expression. |
 | `$floor`                  | ✅     | Rounds down. Integer inputs retain their original value and BSON type. Supports Decimal128 and rounds to an integral value toward negative infinity. |
-| `$function`               | ✅     | Supported |
+| `$function`               | ⚠️     | Supports JavaScript functions, bare expressions and statements with explicit returns. See JavaScript values above for BSON wrapper limitations. |
 | `$getField`               | ✅     | Supports computed field names and preserves missing results in projections and `$type`. Validates syntax before reading documents and evaluates operands for each input document. |
 | `$gt`                     | ✅     | Supported |
 | `$gte`                    | ✅     | Supported |

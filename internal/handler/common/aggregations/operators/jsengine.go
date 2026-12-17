@@ -19,7 +19,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"math"
+	"strconv"
+	"time"
 
 	"github.com/dop251/goja"
 
@@ -28,149 +29,140 @@ import (
 	"github.com/FerretDB/FerretDB/internal/util/lazyerrors"
 )
 
-// TypesToJS recursively converts a FerretDB internal/types value into a
-// goja-friendly Go value.
-//
-// Documents become map[string]any, arrays become []any and scalars are passed
-// through in a form the goja runtime understands. Values that have no natural
-// JavaScript representation (ObjectID, Binary, Timestamp) are converted to a
-// string so that evaluation never panics.
-func TypesToJS(v any) any {
+// JSInput converts BSON arguments into native values in one runtime.
+// Capture Date before accumulator callbacks can reassign the global.
+type JSInput struct {
+	vm   *goja.Runtime
+	date goja.Constructor
+}
+
+// NewJSInput binds argument conversion to a fresh runtime.
+func NewJSInput(vm *goja.Runtime) JSInput {
+	date, _ := goja.AssertConstructor(vm.Get("Date"))
+	return JSInput{vm: vm, date: date}
+}
+
+// Value preserves field order and treats __proto__ as ordinary BSON data.
+func (in JSInput) Value(v any) (goja.Value, error) {
 	switch v := v.(type) {
 	case *types.Document:
-		m := make(map[string]any, v.Len())
-
-		iter := v.Iterator()
-		defer iter.Close()
-
+		obj := in.vm.NewObject()
+		it := v.Iterator()
+		defer it.Close()
 		for {
-			k, val, err := iter.Next()
+			k, val, err := it.Next()
 			if errors.Is(err, iterator.ErrIteratorDone) {
-				break
+				return obj, nil
 			}
-
 			if err != nil {
-				break
+				return nil, err
 			}
-
-			m[k] = TypesToJS(val)
+			child, err := in.Value(val)
+			if err != nil {
+				return nil, err
+			}
+			if err = obj.DefineDataProperty(k, child, goja.FLAG_TRUE, goja.FLAG_TRUE, goja.FLAG_TRUE); err != nil {
+				return nil, err
+			}
 		}
-
-		return m
 	case *types.Array:
-		s := make([]any, 0, v.Len())
-
-		iter := v.Iterator()
-		defer iter.Close()
-
-		for {
-			_, val, err := iter.Next()
-			if errors.Is(err, iterator.ErrIteratorDone) {
-				break
-			}
-
+		values := make([]any, v.Len())
+		for i := range values {
+			val, err := v.Get(i)
 			if err != nil {
-				break
+				return nil, err
 			}
-
-			s = append(s, TypesToJS(val))
+			values[i], err = in.Value(val)
+			if err != nil {
+				return nil, err
+			}
 		}
-
-		return s
+		return in.vm.NewArray(values...), nil
+	case time.Time:
+		return in.date(nil, in.vm.ToValue(v.UnixMilli()))
 	case types.NullType:
-		return nil
+		return goja.Null(), nil
+	case types.UndefinedType:
+		return goja.Undefined(), nil
 	case types.ObjectID:
-		return hex.EncodeToString(v[:])
+		return in.vm.ToValue(hex.EncodeToString(v[:])), nil
 	case types.Binary:
-		return hex.EncodeToString(v.B)
+		return in.vm.ToValue(hex.EncodeToString(v.B)), nil
 	case types.Timestamp:
-		return uint64(v)
-	case float64, string, bool, int32, int64:
-		return v
+		return in.vm.ToValue(uint64(v)), nil
 	default:
-		// time.Time and any other scalar is passed through; goja handles time.Time.
-		return v
+		return in.vm.ToValue(v), nil
 	}
 }
 
-// JSToTypes converts a JavaScript value produced by goja back into a FerretDB
-// internal/types value.
-//
-// Numbers become int32/int64 when they are integral and fit, otherwise float64;
-// strings, booleans, objects and arrays are converted recursively; null and
-// undefined become types.Null.
-func JSToTypes(v goja.Value) (any, error) {
-	if v == nil || goja.IsUndefined(v) || goja.IsNull(v) {
-		return types.Null, nil
-	}
-
-	return exportedToTypes(v.Export(), 0)
+// JSToTypes preserves native dates, enumerable field order and nested
+// undefined values. Top-level undefined is returned as BSON null.
+func JSToTypes(ctx context.Context, v goja.Value) (any, error) {
+	return jsResult(ctx, v, 0)
 }
 
-// exportedToTypes converts a value produced by goja.Value.Export into a FerretDB
-// internal/types value.
-func exportedToTypes(v any, depth int) (any, error) {
+func jsResult(ctx context.Context, v goja.Value, depth int) (any, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if depth > 100 {
 		return nil, lazyerrors.Errorf("JavaScript value exceeds BSON nesting depth")
 	}
-	switch v := v.(type) {
-	case nil:
+	if v == nil || goja.IsUndefined(v) {
+		if depth > 0 {
+			return types.UndefinedType{}, nil
+		}
 		return types.Null, nil
-	case bool:
-		return v, nil
-	case string:
-		return v, nil
-	case int:
-		return normalizeInt(int64(v)), nil
-	case int32:
-		return v, nil
+	}
+	if goja.IsNull(v) {
+		return types.Null, nil
+	}
+	if obj, ok := v.(*goja.Object); ok {
+		switch obj.ClassName() {
+		case "Date":
+			if t, valid := obj.Export().(time.Time); valid {
+				return t.UTC(), nil
+			}
+			return time.UnixMilli(0).UTC(), nil
+		case "Array":
+			n := obj.Get("length").ToInteger()
+			if n < 0 || n > 16*1024*1024 {
+				return nil, lazyerrors.Errorf("JavaScript array exceeds BSON size limit")
+			}
+			arr := types.MakeArray(min(int(n), 1024))
+			for i := 0; i < int(n); i++ {
+				child, err := jsResult(ctx, obj.Get(strconv.Itoa(i)), depth+1)
+				if err != nil {
+					return nil, err
+				}
+				arr.Append(child)
+			}
+			return arr, nil
+		case "Object":
+			keys := obj.Keys()
+			doc := types.MakeDocument(len(keys))
+			for _, k := range keys {
+				child, err := jsResult(ctx, obj.Get(k), depth+1)
+				if err != nil {
+					return nil, err
+				}
+				doc.Set(k, child)
+			}
+			return doc, nil
+		}
+	}
+	switch value := v.Export().(type) {
+	case bool, string, float64:
+		return value, nil
 	case int64:
-		return normalizeInt(v), nil
-	case float64:
-		// represent integral floats that fit in int32 as int32 for nicer results
-		if v == float64(int32(v)) {
-			return int32(v), nil
-		}
-
-		return v, nil
-	case map[string]any:
-		doc := types.MakeDocument(len(v))
-
-		for k, val := range v {
-			converted, err := exportedToTypes(val, depth+1)
-			if err != nil {
-				return nil, err
-			}
-
-			doc.Set(k, converted)
-		}
-
-		return doc, nil
-	case []any:
-		arr := types.MakeArray(len(v))
-
-		for _, val := range v {
-			converted, err := exportedToTypes(val, depth+1)
-			if err != nil {
-				return nil, err
-			}
-
-			arr.Append(converted)
-		}
-
-		return arr, nil
+		return float64(value), nil
+	case int32:
+		return float64(value), nil
+	case int:
+		return float64(value), nil
 	default:
-		return nil, lazyerrors.Errorf("cannot convert JavaScript value of type %T to BSON", v)
+		return nil, lazyerrors.Errorf("cannot convert JavaScript value of type %T to BSON", value)
 	}
-}
-
-// normalizeInt returns an int32 when v fits into its range, otherwise int64.
-func normalizeInt(v int64) any {
-	if v >= math.MinInt32 && v <= math.MaxInt32 {
-		return int32(v)
-	}
-
-	return v
 }
 
 // InterruptJavaScript wakes the runtime on operation cancellation. The returned
@@ -205,7 +197,10 @@ func EvalWhere(ctx context.Context, code string, doc *types.Document) (bool, err
 	vm := goja.New()
 	defer InterruptJavaScript(ctx, vm)()
 
-	this := vm.ToValue(TypesToJS(doc))
+	this, err := NewJSInput(vm).Value(doc)
+	if err != nil {
+		return false, err
+	}
 
 	// A function source string wrapped in parentheses evaluates to a callable
 	// function; call it with `this` bound to the document.

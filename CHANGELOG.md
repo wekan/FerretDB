@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Pass BSON dates to JavaScript as native Date objects and preserve
+  nested dates, field order and undefined values on return. Serialize
+  ordinary JavaScript numbers as BSON doubles. Accept bare expression
+  bodies and statements with explicit returns in `$function`.
+
 - Recognize 144 fixed time zone abbreviations in automatic date parsing
   for `$dateFromString`, `$toDate` and `$convert`. Match MongoDB 8.0.29
   offsets, including historical seconds, and reject conflicting zones.

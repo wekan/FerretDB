@@ -138,7 +138,8 @@ func (a *javaScriptAccumulator) accumulateContext(ctx context.Context, iter type
 		group = types.MakeDocument(0)
 	}
 	vm := goja.New()
-	initArgs, err := javaScriptArgs(ctx, vm, a.initArgs, group, 4544711, "initArgs")
+	input := operators.NewJSInput(vm)
+	initArgs, err := javaScriptArgs(ctx, input, a.initArgs, group, 4544711, "initArgs")
 	if err != nil {
 		return nil, err
 	}
@@ -155,23 +156,31 @@ func (a *javaScriptAccumulator) accumulateContext(ctx context.Context, iter type
 		if err != nil {
 			return nil, err
 		}
-		args, err := javaScriptArgs(ctx, vm, a.accumulateArgs, doc, 4544712, "accumulateArgs")
+		args, err := javaScriptArgs(ctx, input, a.accumulateArgs, doc, 4544712, "accumulateArgs")
 		if err != nil {
 			return nil, err
 		}
-		args = append([]goja.Value{vm.ToValue(operators.TypesToJS(state))}, args...)
+		stateValue, err := input.Value(state)
+		if err != nil {
+			return nil, err
+		}
+		args = append([]goja.Value{stateValue}, args...)
 		state, err = runAccumulatorJS(ctx, vm, a.accumulateProgram, &accumulate, args)
 		if err != nil {
 			return nil, err
 		}
 	}
 	if a.finalize != nil {
-		return runAccumulatorJS(ctx, vm, a.finalize, nil, []goja.Value{vm.ToValue(operators.TypesToJS(state))})
+		stateValue, err := input.Value(state)
+		if err != nil {
+			return nil, err
+		}
+		return runAccumulatorJS(ctx, vm, a.finalize, nil, []goja.Value{stateValue})
 	}
 	return state, nil
 }
 
-func javaScriptArgs(ctx context.Context, vm *goja.Runtime, expression any, doc *types.Document, code handlererrors.ErrorCode, name string) ([]goja.Value, error) {
+func javaScriptArgs(ctx context.Context, input operators.JSInput, expression any, doc *types.Document, code handlererrors.ErrorCode, name string) ([]goja.Value, error) {
 	value, err := operators.EvaluateExpressionContext(ctx, expression, doc)
 	if err != nil {
 		return nil, err
@@ -185,7 +194,10 @@ func javaScriptArgs(ctx context.Context, vm *goja.Runtime, expression any, doc *
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		args[i] = vm.ToValue(operators.TypesToJS(must.NotFail(array.Get(i))))
+		args[i], err = input.Value(must.NotFail(array.Get(i)))
+		if err != nil {
+			return nil, err
+		}
 	}
 	return args, nil
 }
@@ -234,7 +246,7 @@ func runAccumulatorJS(ctx context.Context, vm *goja.Runtime, program *goja.Progr
 		return nil, accumulatorJSError(ctx, err)
 	}
 	var value any
-	if exception := vm.Try(func() { value, err = operators.JSToTypes(result) }); exception != nil {
+	if exception := vm.Try(func() { value, err = operators.JSToTypes(ctx, result) }); exception != nil {
 		return nil, accumulatorJSError(ctx, exception)
 	}
 	if err != nil {

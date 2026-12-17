@@ -52,13 +52,16 @@ func TestAggregateExprFunction(t *testing.T) {
 			expr any    // computed expression for field "r"
 			res  bson.D // expected single result document
 		}{
+			"BareNumber":     {expr: bson.D{{"$function", bson.D{{"body", "123"}, {"args", bson.A{}}, {"lang", "js"}}}}, res: bson.D{{"r", float64(123)}}},
+			"BareExpression": {expr: bson.D{{"$function", bson.D{{"body", "arguments[0]+1;"}, {"args", bson.A{"$x"}}, {"lang", "js"}}}}, res: bson.D{{"r", float64(4)}}},
+			"Statements":     {expr: bson.D{{"$function", bson.D{{"body", "var a=1;return a+1;"}, {"args", bson.A{}}, {"lang", "js"}}}}, res: bson.D{{"r", float64(2)}}},
 			"Add": {
 				expr: bson.D{{"$function", bson.D{
 					{"body", "function(a, b) { return a + b; }"},
 					{"args", bson.A{"$x", "$y"}},
 					{"lang", "js"},
 				}}},
-				res: bson.D{{"r", int32(7)}},
+				res: bson.D{{"r", float64(7)}},
 			},
 			"CodeBody": {
 				expr: bson.D{{"$function", bson.D{
@@ -74,7 +77,7 @@ func TestAggregateExprFunction(t *testing.T) {
 					{"args", bson.A{"$x", "$y"}},
 					{"lang", "js"},
 				}}},
-				res: bson.D{{"r", int32(12)}},
+				res: bson.D{{"r", float64(12)}},
 			},
 			"StringConcat": {
 				expr: bson.D{{"$function", bson.D{
@@ -90,7 +93,7 @@ func TestAggregateExprFunction(t *testing.T) {
 					{"args", bson.A{}},
 					{"lang", "js"},
 				}}},
-				res: bson.D{{"r", int32(42)}},
+				res: bson.D{{"r", float64(42)}},
 			},
 			"BoolResult": {
 				expr: bson.D{{"$function", bson.D{
@@ -147,9 +150,9 @@ func TestAggregateExprFunction(t *testing.T) {
 					{"lang", "js"},
 				}}},
 			},
-			"BodyNotFunction": {
+			"InvalidSyntax": {
 				expr: bson.D{{"$function", bson.D{
-					{"body", "123"},
+					{"body", "function("},
 					{"args", bson.A{}},
 					{"lang", "js"},
 				}}},
@@ -415,4 +418,48 @@ func TestAggregateJavaScriptAccumulator(t *testing.T) {
 	var commandErr mongo.CommandError
 	require.ErrorAs(t, err, &commandErr)
 	require.EqualValues(t, 4544714, commandErr.Code)
+}
+
+func TestAggregateJavaScriptBSON(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	d := primitive.DateTime(1609556645123)
+	_, err := c.InsertOne(ctx, bson.D{{"_id", 1}, {"when", d}, {"obj", bson.D{{"z", d}, {"b", bson.A{d}}, {"a", 3}}}})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name, expr string
+		want       any
+	}{
+		{"Date", "d", d},
+		{"Methods", "new Date(d.getTime()+1000)", d + 1000},
+		{"PreEpoch", "new Date(-123)", primitive.DateTime(-123)},
+		{"InvalidDate", "new Date(NaN)", primitive.DateTime(0)},
+		{"Native", "d instanceof Date && o.b[0] instanceof Date", true},
+		{"FieldOrder", "Object.keys(o)", bson.A{"z", "b", "a"}},
+		{"Nested", "{z:o.z, b:[o.b[0],undefined,null],a:o.a+2}", bson.D{{"z", d}, {"b", bson.A{d, primitive.Undefined{}, nil}}, {"a", float64(5)}}},
+		{"LargeNumber", "2147483648", float64(2147483648)},
+		{"Undefined", "undefined", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := bson.D{{"body", "function(d,o){return " + tc.expr + ";}"}, {"args", bson.A{"$when", "$obj"}}, {"lang", "js"}}
+			cur, err := c.Aggregate(ctx, bson.A{bson.D{{"$project", bson.D{{"_id", 0}, {"r", bson.D{{"$function", spec}}}}}}})
+			require.NoError(t, err)
+			var rows []bson.D
+			require.NoError(t, cur.All(ctx, &rows))
+			require.Equal(t, []bson.D{{{"r", tc.want}}}, rows)
+		})
+	}
+	t.Run("Accumulator", func(t *testing.T) {
+		spec := bson.D{{"init", "function(){return new Date(0)}"}, {"accumulate", "function(state,d){return new Date(state.getTime()+d.getTime())}"}, {"accumulateArgs", bson.A{"$when"}}, {"merge", "function(a,b){return new Date(a.getTime()+b.getTime())}"}, {"finalize", "function(d){return new Date(d.getTime()+1)}"}, {"lang", "js"}}
+		cur, err := c.Aggregate(ctx, bson.A{bson.D{{"$group", bson.D{{"_id", nil}, {"r", bson.D{{"$accumulator", spec}}}}}}})
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cur.All(ctx, &rows))
+		require.Equal(t, []bson.M{{"_id": nil, "r": d + 1}}, rows)
+	})
+	t.Run("Where", func(t *testing.T) {
+		var result bson.M
+		require.NoError(t, c.FindOne(ctx, bson.D{{"$where", "function(){return this.when instanceof Date && this.when.getUTCFullYear()===2021;}"}}).Decode(&result))
+		require.Equal(t, d, result["when"])
+	})
 }

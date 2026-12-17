@@ -18,8 +18,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/dop251/goja"
+	"github.com/dop251/goja/ast"
+	"github.com/dop251/goja/parser"
 
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
@@ -141,6 +144,7 @@ func (o *function) processWithContext(ctx context.Context, doc *types.Document) 
 		}
 	}()
 
+	input := NewJSInput(vm)
 	jsArgs := make([]goja.Value, 0, len(o.args))
 
 	for _, arg := range o.args {
@@ -149,19 +153,20 @@ func (o *function) processWithContext(ctx context.Context, doc *types.Document) 
 			return nil, err
 		}
 
-		jsArgs = append(jsArgs, vm.ToValue(TypesToJS(v)))
-	}
-
-	val, err := vm.RunString("(" + o.body + ")")
-	if err != nil {
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		argValue, err := input.Value(v)
+		if err != nil {
 			return nil, err
 		}
-		return nil, newOperatorError(
-			ErrArgsInvalidLen,
-			"$function",
-			fmt.Sprintf("$function body failed to compile: %s", err),
-		)
+		jsArgs = append(jsArgs, argValue)
+	}
+
+	program, err := compileFunctionBody(o.body)
+	if err != nil {
+		return nil, functionExecutionError(err)
+	}
+	val, err := vm.RunProgram(program)
+	if err != nil {
+		return nil, functionExecutionError(err)
 	}
 
 	callable, ok := goja.AssertFunction(val)
@@ -179,7 +184,7 @@ func (o *function) processWithContext(ctx context.Context, doc *types.Document) 
 	}
 
 	var result any
-	if exception := vm.Try(func() { result, err = JSToTypes(res) }); exception != nil {
+	if exception := vm.Try(func() { result, err = JSToTypes(ctx, res) }); exception != nil {
 		return nil, functionExecutionError(exception)
 	}
 	if err != nil {
@@ -188,6 +193,28 @@ func (o *function) processWithContext(ctx context.Context, doc *types.Document) 
 	}
 
 	return result, ctx.Err()
+}
+
+// Compile before invoking the body so an expression with side effects
+// is never evaluated twice. Bare expressions can use arguments just like
+// statements in an anonymous function.
+func compileFunctionBody(body string) (*goja.Program, error) {
+	source := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(body), ";"))
+	if source == "" {
+		return nil, errors.New("empty function body")
+	}
+	if tree, err := goja.Parse("", "("+source+"\n)", parser.WithDisableSourceMaps); err == nil && len(tree.Body) == 1 {
+		if expr, ok := tree.Body[0].(*ast.ExpressionStatement); ok {
+			switch expr.Expression.(type) {
+			case *ast.FunctionLiteral, *ast.ArrowFunctionLiteral:
+				return goja.CompileAST(tree, false)
+			}
+		}
+	}
+	if program, err := goja.Compile("", "(function(){return ("+source+"\n);})", false); err == nil {
+		return program, nil
+	}
+	return goja.Compile("", "(function(){"+body+"\n})", false)
 }
 
 func functionExecutionError(err error) error {
