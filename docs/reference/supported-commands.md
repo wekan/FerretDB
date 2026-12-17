@@ -555,6 +555,19 @@ before any document matches. `$replaceOne` and `$replaceAll` validate their
 options before folding `input`, `find`, and `replacement` in that order. They
 check the resulting operand types when a document reaches the expression.
 
+**Formatting dates**
+
+`$dateToString` accepts BSON Dates, Timestamps and ObjectIds. For example,
+`{ $dateToString: { date: "$_id", timezone: "+05:30", format: "%b %B %z %Z" } }`
+returns `Jan January +0530 330` for an ObjectId created on January 1 at
+midnight UTC. Use `%%` for a literal percent sign. An unknown format code
+or trailing unpaired percent sign raises an error.
+
+The default format ends in `Z` for UTC and zero numeric offsets. Other
+named zones and nonzero offsets omit the suffix. A missing or null date
+selects `onNull` (default null). With a valid date, a null format or
+time zone returns null even when `onNull` is set.
+
 **Extracting a date component**
 
 `$year`, `$month`, `$dayOfMonth`, `$dayOfWeek`, `$dayOfYear`, `$hour`,

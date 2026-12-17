@@ -37,6 +37,7 @@ newest push, and the platforms each test image publishes from its registry.
   `$dateDiff` operand validation and time zone boundary counts,
   `$dateTrunc` option validation, weekly alignment and sub-day bins,
   `$dateFromParts` and `$dateToParts` calendar and ISO field validation,
+  `$dateToString` formats and time zone defaults,
   date extraction argument forms, timestamp and ObjectId inputs,
   MongoDB 8.0 string conversions to double, and
   `$convert` fallback results and operand ordering.

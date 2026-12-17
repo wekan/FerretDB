@@ -362,23 +362,30 @@ type dateToString struct {
 // `{date: <expr>, format?: <expr>, timezone?: <expr>, onNull?: <expr>}`.
 func newDateToString(args ...any) (Operator, error) {
 	if len(args) != 1 {
-		return nil, newOperatorError(
-			ErrArgsInvalidLen,
-			"$dateToString",
-			fmt.Sprintf("Expression $dateToString takes exactly 1 arguments. %d were passed in.", len(args)),
-		)
+		return nil, handlererrors.NewCommandErrorMsg(18629, "$dateToString only supports an object as its argument")
 	}
+	return parseDateToString(args[0], func(any) error { return nil })
+}
 
-	spec, ok := args[0].(*types.Document)
+func parseDateToString(expr any, validate func(any) error) (Operator, error) {
+	spec, ok := expr.(*types.Document)
 	if !ok {
-		return nil, dateParseError("$dateToString", "$dateToString only supports an object as its argument")
+		return nil, handlererrors.NewCommandErrorMsg(18629, "$dateToString only supports an object as its argument")
 	}
-
+	for _, key := range spec.Keys() {
+		switch key {
+		case "date", "format", "timezone", "onNull":
+			if err := validate(must.NotFail(spec.Get(key))); err != nil {
+				return nil, err
+			}
+		default:
+			return nil, handlererrors.NewCommandErrorMsg(18534, "Unrecognized argument to $dateToString: "+key)
+		}
+	}
 	date, err := spec.Get("date")
 	if err != nil {
-		return nil, dateParseError("$dateToString", "Missing 'date' parameter to $dateToString")
+		return nil, handlererrors.NewCommandErrorMsg(18628, "Missing 'date' parameter to $dateToString")
 	}
-
 	op := &dateToString{date: date}
 
 	if spec.Has("format") {
@@ -399,56 +406,79 @@ func newDateToString(args ...any) (Operator, error) {
 
 // Process implements Operator interface.
 func (o *dateToString) Process(doc *types.Document) (any, error) {
-	format := defaultDateFormat
-
-	if o.format != nil {
-		f, fNull, err := evalString("$dateToString", "format", o.format, doc)
-		if err != nil {
-			return nil, err
-		}
-
-		if fNull {
-			return types.Null, nil
-		}
-
-		format = f
-	}
-
-	loc := time.UTC
-
-	if o.timezone != nil {
-		tz, tzNull, err := evalString("$dateToString", "timezone", o.timezone, doc)
-		if err != nil {
-			return nil, err
-		}
-
-		if tzNull {
-			return o.nullResult(doc)
-		}
-
-		if loc, err = loadLocation(tz); err != nil {
-			return nil, dateError("$dateToString", err.Error())
-		}
-	}
-
 	dv, err := evaluateExpression(o.date, doc)
 	if err != nil {
 		return nil, err
 	}
-
+	format := defaultDateFormat
+	nullOption := false
+	if o.format != nil {
+		v, err := evaluateExpression(o.format, doc)
+		if err != nil {
+			return nil, err
+		}
+		if isNullValue(v) {
+			nullOption = true
+		} else {
+			var ok bool
+			format, ok = v.(string)
+			if !ok {
+				return nil, handlererrors.NewCommandErrorMsg(18533, fmt.Sprintf("$dateToString requires that 'format' be a string, found: %s with value %s", handlerparams.AliasFromType(v), types.FormatAnyValue(v)))
+			}
+			for i := 0; i < len(format); i++ {
+				if format[i] != '%' {
+					continue
+				}
+				i++
+				if i == len(format) {
+					return nil, handlererrors.NewCommandErrorMsg(18535, "Unmatched '%' at end of format string")
+				}
+				if !strings.ContainsRune("bBYmdHMSLjwUGVuzZ%", rune(format[i])) {
+					return nil, handlererrors.NewCommandErrorMsg(18536, fmt.Sprintf("Invalid format character '%%%c' in format string", format[i]))
+				}
+			}
+		}
+	}
+	loc := time.UTC
+	if o.timezone != nil {
+		tz, err := evaluateExpression(o.timezone, doc)
+		if err != nil {
+			return nil, err
+		}
+		if isNullValue(tz) {
+			nullOption = true
+		} else {
+			loc, err = dateArithmeticZone(tz)
+			if err != nil {
+				return nil, err
+			}
+			// Named zones use local formatting even when their current offset is zero.
+			if o.format == nil && loc != time.UTC {
+				_, fixed := parseFixedOffset(tz.(string))
+				if _, offset := time.Unix(0, 0).In(loc).Zone(); !fixed || offset != 0 {
+					format = strings.TrimSuffix(format, "Z")
+				}
+			}
+		}
+	}
 	if isNullValue(dv) {
 		return o.nullResult(doc)
 	}
-
-	t, err := asDate("$dateToString", dv)
+	if nullOption {
+		return types.Null, nil
+	}
+	switch dv.(type) {
+	case time.Time, types.ObjectID, types.Timestamp:
+	default:
+		return nil, handlererrors.NewCommandErrorMsg(16006, "can't convert from BSON type "+handlerparams.AliasFromType(dv)+" to Date")
+	}
+	converted, err := toDateValueConv(dv)
 	if err != nil {
 		return nil, err
 	}
-
-	return formatMongoDate(t.In(loc), format), nil
+	return formatMongoDate(converted.(time.Time).In(loc), format), nil
 }
 
-// nullResult returns the configured onNull value, or Null when none is set.
 func (o *dateToString) nullResult(doc *types.Document) (any, error) {
 	if o.hasNull {
 		return evaluateExpression(o.onNull, doc)
@@ -484,6 +514,10 @@ func formatMongoDate(t time.Time, format string) string {
 		i++
 
 		switch format[i] {
+		case 'b':
+			b.WriteString(t.Month().String()[:3])
+		case 'B':
+			b.WriteString(t.Month().String())
 		case 'Y':
 			fmt.Fprintf(&b, "%04d", t.Year())
 		case 'm':
@@ -513,7 +547,8 @@ func formatMongoDate(t time.Time, format string) string {
 		case 'z':
 			fmt.Fprintf(&b, "%s%02d%02d", sign, offHH, offMM)
 		case 'Z':
-			fmt.Fprintf(&b, "%s%d", sign, offHH*60+offMM)
+			_, offset := t.Zone()
+			fmt.Fprintf(&b, "%d", offset/60)
 		case '%':
 			b.WriteByte('%')
 		default:

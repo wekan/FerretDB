@@ -786,3 +786,49 @@ func TestAggregateDateExtractionValidation(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateDateToString(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	id := primitive.NewObjectIDFromTimestamp(time.Unix(1609459200, 0))
+	_, err := c.InsertOne(ctx, bson.D{{"_id", id}, {"ts", primitive.Timestamp{T: 1609459200, I: 2}}, {"zone", "+05:30"}})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name string
+		spec any
+		want any
+		code int32
+	}{
+		{"MonthNames", bson.D{{"date", "$ts"}, {"format", "%b %B %% %Z %z"}, {"timezone", "$zone"}}, "Jan January % 330 +0530", 0},
+		{"Local", bson.D{{"date", "$_id"}, {"timezone", "$zone"}}, "2021-01-01T05:30:00.000", 0},
+		{"London", bson.D{{"date", "$_id"}, {"timezone", "Europe/London"}}, "2021-01-01T00:00:00.000", 0},
+		{"UTC", bson.D{{"date", "$_id"}, {"timezone", "+00:00"}}, "2021-01-01T00:00:00.000Z", 0},
+		{"West", bson.D{{"date", "$_id"}, {"timezone", "-03:30"}, {"format", "%B %Z"}}, "December -210", 0},
+		{"MissingZone", bson.D{{"date", "$ts"}, {"timezone", "$missing"}, {"onNull", 2}}, nil, 0},
+		{"NullDate", bson.D{{"date", nil}, {"format", nil}, {"onNull", "absent"}}, "absent", 0},
+		{"Array", bson.A{bson.D{{"date", "$_id"}}}, nil, 18629},
+		{"Missing", bson.D{}, nil, 18628},
+		{"Unknown", bson.D{{"other", 1}}, nil, 18534},
+		{"Percent", bson.D{{"date", "$ts"}, {"format", "%%%"}}, nil, 18535},
+		{"Invalid", bson.D{{"date", "$ts"}, {"format", "%q"}}, nil, 18536},
+		{"Type", bson.D{{"date", "$ts"}, {"format", 1}}, nil, 18533},
+		{"ZoneType", bson.D{{"date", "$ts"}, {"timezone", 1}}, nil, 40517},
+		{"DateType", bson.D{{"date", 1}}, nil, 16006},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cur, err := c.Aggregate(ctx, bson.A{bson.D{{"$project", bson.D{{"_id", 0}, {"v", bson.D{{"$dateToString", tc.spec}}}}}}})
+			var rows []bson.M
+			if err == nil {
+				err = cur.All(ctx, &rows)
+			}
+			if tc.code != 0 {
+				var ce mongo.CommandError
+				require.ErrorAs(t, err, &ce)
+				require.Equal(t, tc.code, ce.Code)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, []bson.M{{"v": tc.want}}, rows)
+		})
+	}
+}

@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Format timestamps and ObjectIds with `$dateToString`. Add abbreviated
+  and full month names, correct numeric minute offsets and local time
+  defaults, and validate format strings and named options.
+
 - Accept timestamps and ObjectIds in all 13 date extraction operators.
   Validate argument forms and constant time zones even on empty input.
 
