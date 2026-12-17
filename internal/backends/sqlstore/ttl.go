@@ -89,6 +89,14 @@ func (c *collection) ModifyIndex(ctx context.Context, expiration backends.IndexM
 			return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "TTL requires a single-field non-_id B-tree index")
 		}
 
+		if expiration.PrepareUnique != nil || expiration.Unique {
+			if err := c.modifyUniqueness(ctx, tx, id, target, expiration, old); err != nil {
+				return err
+			}
+			if expiration.DryRun || old.Violations.Len() > 0 {
+				return nil
+			}
+		}
 		if expiration.Validation != (backends.ValidationOptions{}) {
 			options.Validation.Apply(expiration.Validation)
 			encoded, err := json.Marshal(options)
@@ -108,7 +116,7 @@ func (c *collection) ModifyIndex(ctx context.Context, expiration backends.IndexM
 			old.Hidden = &previous
 			target.Hidden = *expiration.Hidden
 		}
-		if !expiration.SetExpiration && old.Hidden == nil {
+		if !expiration.SetExpiration && old.Hidden == nil && old.PrepareUnique == nil && !old.Unique {
 			return nil
 		}
 		definition, err := marshalIndex(*target)

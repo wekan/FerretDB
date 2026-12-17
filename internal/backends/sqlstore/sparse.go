@@ -37,13 +37,14 @@ func ordinarySparse(index backends.IndexInfo) bool {
 }
 
 type sparseIndex struct {
-	key    []byte
-	unique bool
-	paths  [][]string
+	key                      []byte
+	unique, prepared, sparse bool
+	previous                 *types.Document
+	paths                    [][]string
 }
 
 func makeSparseIndex(key []byte, index backends.IndexInfo) sparseIndex {
-	result := sparseIndex{key: key, unique: index.Unique}
+	result := sparseIndex{key: key, unique: index.Unique, prepared: index.PrepareUnique, sparse: index.Sparse}
 	for _, k := range index.Key {
 		result.paths = append(result.paths, strings.Split(k.Field, "."))
 	}
@@ -55,9 +56,19 @@ var errSparseDuplicate = errors.New("duplicate sparse index key")
 // Sparse indexes use a reserved marker in the equality catalog. The
 // buckets represent complete BSON tuples, not scalar leading-field values.
 func (c *collection) putSparseKeys(ctx context.Context, tx *sql.Tx, id int64, document []byte, doc *types.Document, index sparseIndex) error {
-	keys, err := indexbounds.SparseFingerprints(doc, index.paths)
+	keys, err := indexbounds.UniqueFingerprints(doc, index.paths, index.sparse)
 	if err != nil {
 		return err
+	}
+	prior := map[[32]byte][]string{}
+	if index.prepared && index.previous != nil {
+		old, err := indexbounds.UniqueFingerprints(index.previous, index.paths, index.sparse)
+		if err != nil {
+			return err
+		}
+		for _, k := range old {
+			prior[k.Hash] = append(prior[k.Hash], k.Key)
+		}
 	}
 	buckets := map[[32]byte][]string{}
 	for _, k := range keys {
@@ -66,7 +77,13 @@ func (c *collection) putSparseKeys(ctx context.Context, tx *sql.Tx, id int64, do
 	p := c.dialect.bind
 	insert := "INSERT INTO ferret_equality_keys (collection_id,index_key,value_key,document_key) VALUES (" + p(1) + "," + p(2) + "," + p(3) + "," + p(4) + ")"
 	for hash, values := range buckets {
-		if index.unique {
+		// Grandfather only tuples retained by this owner.
+		if index.prepared {
+			values = slices.DeleteFunc(values, func(value string) bool {
+				return slices.ContainsFunc(prior[hash], func(old string) bool { return indexbounds.CompareEncodedKeys(old, value) == 0 })
+			})
+		}
+		if (index.unique || index.prepared) && len(values) > 0 {
 			if err := c.checkSparseBucket(ctx, tx, id, index, hash, values); err != nil {
 				return err
 			}
@@ -97,7 +114,7 @@ func (c *collection) checkSparseBucket(ctx context.Context, tx *sql.Tx, id int64
 		if err != nil {
 			return err
 		}
-		keys, err := indexbounds.SparseFingerprints(doc, index.paths)
+		keys, err := indexbounds.UniqueFingerprints(doc, index.paths, index.sparse)
 		if err != nil {
 			return err
 		}

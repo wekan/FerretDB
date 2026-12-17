@@ -272,16 +272,19 @@ newest push, and the platforms each test image publishes from its registry.
 - **Index statistics parity:** track index use on remaining backends and
   align native SQL counter lifetimes and operation counts with MongoDB, including
   externally reset PostgreSQL counters.
-  Verify additional SQLite write shapes. Extend staged uniqueness conversion
-  to other backends.
+  SQLite excludes explain and TTL cleanup reads from its counters.
+  Unhinted whole-collection fast counts leave counters unchanged, and hinted
+  document counts increment them.
+- **Staged uniqueness:** extend conversion to native PostgreSQL, MySQL and
+  HANA DocStore. Verify hosted shared SQL dialects and support partial
+  filters and collations there. Bound memory when sorting large conflict
+  reports on shared SQL.
+- **Index visibility:**
   Extend index visibility edits to native HANA DocStore hash indexes.
   Verify the text index visibility lifecycle on a live HANA DocStore server.
   Verify visibility on other MySQL-compatible engines.
   Allow native PostgreSQL to plan with other visible indexes while one is hidden.
   Verify visibility changes on hosted shared SQL dialects.
-  SQLite excludes explain and TTL cleanup reads from its counters.
-  Unhinted whole-collection fast counts leave counters unchanged, and hinted
-  document counts increment them.
 - **TTL indexes:** verify ordinary `collMod` TTL edits and atomic cleanup on
   the remaining SQL dialects. SQLite, native PostgreSQL, the MySQL
   backend, and the shared SQL backend recheck the document and index policy in

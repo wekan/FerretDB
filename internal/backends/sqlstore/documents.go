@@ -341,6 +341,29 @@ func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllPa
 				if err != nil {
 					return err
 				}
+			}
+			var previous *types.Document
+			for j, index := range indexes.sparse {
+				if !index.prepared {
+					continue
+				}
+				if previous == nil {
+					var raw []byte
+					err = tx.QueryRowContext(ctx, "SELECT document FROM ferret_documents WHERE collection_id="+p(1)+" AND document_key="+p(2), id, oldKey).Scan(&raw)
+					if err == sql.ErrNoRows {
+						break
+					}
+					if err != nil {
+						return err
+					}
+					previous, err = sjson.Unmarshal(raw)
+					if err != nil {
+						return err
+					}
+				}
+				indexes.sparse[j].previous = previous
+			}
+			if params.OriginalIDs != nil {
 				n, err = execCount(ctx, tx, rekey, c.dialect.binaryValue(data), key, id, oldKey)
 				if err != nil {
 					return duplicateDocumentError(err)

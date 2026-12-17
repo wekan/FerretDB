@@ -407,7 +407,7 @@ func TestCollModIndexVisibility(t *testing.T) {
 }
 
 func TestCollModUniqueConversion(t *testing.T) {
-	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+	if !setup.IsSQLite(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
 		t.Skip("requires staged uniqueness")
 	}
 	ctx, c := setup.Setup(t)
@@ -436,6 +436,23 @@ func TestCollModUniqueConversion(t *testing.T) {
 	}
 	stats := func(prepared, unique bool, want int64) {
 		t.Helper()
+		if setup.IsSQLStore(t) {
+			cur, err := c.Indexes().List(ctx)
+			require.NoError(t, err)
+			var data []struct {
+				Name                  string
+				PrepareUnique, Unique bool
+			}
+			require.NoError(t, cur.All(ctx, &data))
+			for _, spec := range data {
+				if spec.Name == "candidate" {
+					require.Equal(t, prepared, spec.PrepareUnique)
+					require.Equal(t, unique, spec.Unique)
+					return
+				}
+			}
+			t.Fatal("missing candidate")
+		}
 		cur, err := c.Aggregate(ctx, bson.A{bson.M{"$indexStats": bson.M{}}, bson.M{"$match": bson.M{"name": "candidate"}}})
 		require.NoError(t, err)
 		var data []struct {
@@ -508,7 +525,7 @@ func TestCollModUniqueConversion(t *testing.T) {
 }
 
 func TestCollModUniqueKeys(t *testing.T) {
-	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+	if !setup.IsSQLite(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
 		t.Skip("requires staged uniqueness")
 	}
 	for _, sparse := range []bool{false, true} {
@@ -548,7 +565,7 @@ func TestCollModUniqueKeys(t *testing.T) {
 }
 
 func TestCollModUniqueReportLimit(t *testing.T) {
-	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+	if !setup.IsSQLite(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
 		t.Skip("requires staged uniqueness")
 	}
 	ctx, c := setup.Setup(t)
@@ -593,7 +610,7 @@ func TestCollModUniqueReportLimit(t *testing.T) {
 }
 
 func TestCollModUniqueOversizedFirstID(t *testing.T) {
-	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+	if !setup.IsSQLite(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
 		t.Skip("requires staged uniqueness")
 	}
 	ctx, c := setup.Setup(t)
@@ -621,7 +638,7 @@ func TestCollModUniqueOversizedFirstID(t *testing.T) {
 }
 
 func TestCollModUniqueConflictOrder(t *testing.T) {
-	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+	if !setup.IsSQLite(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
 		t.Skip("requires staged uniqueness")
 	}
 	ctx, c := setup.Setup(t)
@@ -1051,4 +1068,33 @@ func TestCollModUniqueLocaleRange(t *testing.T) {
 			require.True(t, mongo.IsDuplicateKeyError(err), "%v", err)
 		})
 	}
+}
+
+func TestCollModUniqueWrites(t *testing.T) {
+	if !setup.IsSQLite(t) && !setup.IsSQLStore(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires staged uniqueness")
+	}
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertMany(ctx, []any{bson.M{"_id": 1, "v": 1}, bson.M{"_id": 2, "v": 1}, bson.M{"_id": 3, "v": 3}})
+	require.NoError(t, err)
+	_, err = c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"v", 1}}})
+	require.NoError(t, err)
+	mod := func(option string) error {
+		return c.Database().RunCommand(ctx, bson.D{{"collMod", c.Name()}, {"index", bson.M{"name": "v_1", option: true}}}).Err()
+	}
+	require.NoError(t, mod("prepareUnique"))
+	_, err = c.ReplaceOne(ctx, bson.M{"_id": 1}, bson.M{"v": bson.A{1, 2}})
+	require.NoError(t, err)
+	_, err = c.FindOneAndUpdate(ctx, bson.M{"_id": 1}, bson.M{"$push": bson.M{"v": 3}}).DecodeBytes()
+	require.True(t, mongo.IsDuplicateKeyError(err), "%v", err)
+	var doc struct{ V []int }
+	require.NoError(t, c.FindOne(ctx, bson.M{"_id": 1}).Decode(&doc))
+	require.Equal(t, []int{1, 2}, doc.V)
+	_, err = c.UpdateByID(ctx, 4, bson.M{"$set": bson.M{"v": 2}}, options.Update().SetUpsert(true))
+	require.True(t, mongo.IsDuplicateKeyError(err), "%v", err)
+	_, err = c.UpdateByID(ctx, 1, bson.M{"$pull": bson.M{"v": 1}})
+	require.NoError(t, err)
+	_, err = c.UpdateByID(ctx, 1, bson.M{"$push": bson.M{"v": 1}})
+	require.True(t, mongo.IsDuplicateKeyError(err), "%v", err)
+	require.NoError(t, mod("unique"))
 }

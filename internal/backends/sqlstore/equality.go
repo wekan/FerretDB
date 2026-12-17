@@ -144,7 +144,7 @@ type equalityIndex struct {
 // equalityField returns the leading field for which the index can supply
 // candidates. Special indexes retain their usual handler fallback.
 func equalityField(index backends.IndexInfo) string {
-	if len(index.Key) == 0 || index.PartialFilterExpression != nil || index.Collation != nil {
+	if index.PrepareUnique || index.ConvertedUnique || len(index.Key) == 0 || index.PartialFilterExpression != nil || index.Collation != nil {
 		return ""
 	}
 	key := index.Key[0]
@@ -327,7 +327,7 @@ func (c *collection) loadDocumentIndexes(ctx context.Context, tx *sql.Tx, id int
 			result.validation = append(result.validation, paths)
 		}
 
-		if ordinarySparse(index) {
+		if ordinarySparse(index) || index.PrepareUnique || index.ConvertedUnique {
 			result.sparse = append(result.sparse, makeSparseIndex(key, index))
 			continue
 		}

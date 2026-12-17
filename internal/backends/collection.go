@@ -531,6 +531,7 @@ type IndexInfo struct {
 	ExpireAfterSeconds *int32
 	Unique             bool
 	PrepareUnique      bool
+	ConvertedUnique    bool `json:",omitempty"`
 	Sparse             bool
 	// TextOptions, when non-nil, marks this as a text index and carries its options.
 	TextOptions *TextIndexOptions

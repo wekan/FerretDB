@@ -34,10 +34,15 @@ type SparseFingerprint struct {
 // SparseFingerprints extracts the distinct encoded keys and lookup hashes
 // contributed by a document. The hash normalizes cross-type BSON numbers.
 func SparseFingerprints(doc *types.Document, paths [][]string) ([]SparseFingerprint, error) {
+	return UniqueFingerprints(doc, paths, true)
+}
+
+// UniqueFingerprints includes a null tuple for absent paths on ordinary indexes.
+func UniqueFingerprints(doc *types.Document, paths [][]string, sparse bool) ([]SparseFingerprint, error) {
 	var result []SparseFingerprint
 	seen := map[[32]byte][]string{}
 	directions := strings.Repeat("+", len(paths)) + "\n"
-	b := Bounds{sparse: true}
+	b := Bounds{sparse: sparse}
 	_, err := b.walkKeys(indexPaths(doc, paths), false, false, func(values []any) error {
 		key, err := encodeBoundKey(directions, values)
 		if err != nil {

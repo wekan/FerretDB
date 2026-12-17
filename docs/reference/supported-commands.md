@@ -2656,13 +2656,25 @@ retry the upgrade on the corrected copy. For an index in `prepareUnique`,
 existing conflicts remain available for the `collMod` dry run below. New
 conflicting writes are rejected.
 
-#### Convert an existing SQLite index to unique
+#### Convert an existing index to unique
 
 For an ordinary collection, start with a non-unique B-tree index. SQLite
 supports compound, multikey, sparse and partial indexes for this operation.
 For [collated uniqueness](#collated-uniqueness-on-sqlite), use a regular
 B-tree with supported locale options. Use either the name or the complete
 key pattern to select one index.
+
+Shared SQL storage supports this workflow for ordinary and sparse B-tree
+indexes, including compound and multikey indexes, with no partial filter
+or collation. The local suite exercises Turso and DuckDB. Other shared
+SQL dialects still need live verification.
+
+On shared SQL, preparing a non-sparse index replaces its scalar lookup
+entries with complete BSON tuples under the collection write lock.
+Queries may scan more documents while the index is prepared and after
+conversion. Canceling preparation restores scalar lookups. Allow time
+for a collection scan during preparation and cancellation. Upgrade all
+writers before preparing an index so they enforce the new key format.
 
 ```javascript
 db.accounts.createIndex({ tenant: 1, email: 1 }, { name: "tenant_email" })
@@ -2677,17 +2689,17 @@ db.runCommand({
 })
 ```
 
-Send `prepareUnique` separately from any other modification. An
+Send `prepareUnique` separately from any other modification. On SQLite, an
 [expanded change stream](../aggregation-operations/aggregation-stages.md)
 reports preparation and finalization as `modify` events.
 
 Preparation rejects new conflicting keys with error 11000. You can still
 update unrelated fields on existing duplicates. If the check returns
 `CannotConvertIndexToUnique` (359), inspect each `violations[].ids` group,
-correct the conflicting records and repeat the check. SQLite reports groups
+correct the conflicting records and repeat the check. Both backends report groups
 in index key order and IDs within each group in record order.
 
-SQLite counts BSON `_id` elements
+Both backends count BSON `_id` elements
 toward an 8 MiB report limit. If the error says “Too many conflicting
 documents”, the last group may be incomplete. The report includes the
 first ID even if it alone exceeds the limit. A single ID in a group still
@@ -2701,7 +2713,7 @@ db.runCommand({ collMod: "accounts", index: { name: "tenant_email", unique: true
 ```
 
 To cancel before finalization, use `prepareUnique: false`. After conversion,
-`unique: false` is invalid. Preparation, cancellation and finalization
+`unique: false` is invalid. On SQLite, preparation, cancellation and finalization
 reset the index usage counter. Repeating the same setting or checking with
 `dryRun: true` leaves the counter unchanged. SQLite maintains an additional
 table of BSON keys for the lifetime of the constraint.
@@ -2722,9 +2734,9 @@ table of BSON keys for the lifetime of the constraint.
 |                                   |                                | `name`                    | ⚠️     |                                                           |
 |                                   |                                | `expireAfterSeconds`      | ⚠️     |                                                           |
 |                                   |                                | `hidden`                  | ⚠️     | SAP HANA DocStore supports text catalog edits only (live verification pending). Ordinary collections on SQLite, native PostgreSQL, MySQL (tested on MySQL 8.4.13 and MariaDB 13.1.2) and shared SQL (tested on Turso and DuckDB). For example, `db.runCommand({collMod: "items", index: {name: "sku_1", hidden: true}})`. Use `hidden: false` to restore visibility. A change returns `hidden_old` and `hidden_new` and resets that index’s `$indexStats` on SQLite, native PostgreSQL and instrumented MySQL. PostgreSQL uses the last published scan count as its baseline. MySQL uses Performance Schema fetch counts, which can increase more than once per query. Shared SQL does not expose usage counters. Repeating the same visibility alone preserves existing counters and omits both fields. The `_id` index cannot be hidden. |
-|                                   |                                | `prepareUnique`           | ⚠️     | [Stage or cancel uniqueness on SQLite](#convert-an-existing-sqlite-index-to-unique). |
-|                                   |                                | `unique`                  | ⚠️     | Finalize a prepared SQLite index with `true`. |
-|                                   | `dryRun`                       |                           | ⚠️     | Check a prepared SQLite index for duplicates with `index.unique: true`. |
+|                                   |                                | `prepareUnique`           | ⚠️     | [Stage or cancel uniqueness on SQLite and shared SQL](#convert-an-existing-index-to-unique). |
+|                                   |                                | `unique`                  | ⚠️     | Finalize a prepared SQLite or shared SQL index with `true`. |
+|                                   | `dryRun`                       |                           | ⚠️     | Check a prepared SQLite or shared SQL index for duplicates with `index.unique: true`. |
 |                                   | `validator`                    |                           | ⚠️     | Supported query predicates on ordinary collections        |
 |                                   | `validationLevel`              |                           | ⚠️     | strict, moderate or off                                   |
 |                                   | `validationAction`             |                           | ⚠️     | error or warn                                             |

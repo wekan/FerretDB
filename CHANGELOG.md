@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Support `collMod` preparation, cancellation, dry runs and unique conversion
+  on shared SQL for ordinary and sparse B-tree indexes. Report duplicate
+  owners in index order. Test replacement, find-and-modify, upsert and
+  multikey updates during preparation on SQLite, Turso and DuckDB.
+
 - Compare Japanese prolonged vowels and apply Indic script priorities
   in SQLite unique indexes and partial filters. Rebuild persisted
   collation keys once on upgrade.
