@@ -1064,3 +1064,47 @@ func TestFindExactIDSortShortcut(t *testing.T) {
 		require.Error(t, err)
 	})
 }
+
+func TestQuerySortKeyProjection(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertMany(ctx, []any{
+		bson.D{{"_id", 1}, {"a", bson.A{4, 2}}, {"pairs", bson.A{bson.D{{"x", 1}, {"y", 7}}, bson.D{{"x", 2}, {"y", 3}}}}},
+		bson.D{{"_id", 2}}, bson.D{{"_id", 3}, {"a", bson.A{}}},
+	})
+	require.NoError(t, err)
+	projection := bson.D{{"_id", 1}, {"k", bson.D{{"$meta", "sortKey"}}}}
+	for _, tc := range []struct {
+		name         string
+		filter, sort bson.D
+		want         []bson.M
+	}{
+		{"Compound", bson.D{}, bson.D{{"a", 1}, {"_id", -1}}, []bson.M{
+			{"_id": int32(3), "k": bson.A{primitive.Undefined{}, int32(3)}},
+			{"_id": int32(2), "k": bson.A{nil, int32(2)}},
+			{"_id": int32(1), "k": bson.A{int32(2), int32(1)}},
+		}},
+		{"Descending", bson.D{{"_id", 1}}, bson.D{{"a", -1}}, []bson.M{{"_id": int32(1), "k": bson.A{int32(4)}}}},
+		{"SameElement", bson.D{{"_id", 1}}, bson.D{{"pairs.x", 1}, {"pairs.y", 1}}, []bson.M{{"_id": int32(1), "k": bson.A{int32(1), int32(7)}}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cur, err := c.Find(ctx, tc.filter, options.Find().SetSort(tc.sort).SetProjection(projection).SetBatchSize(1))
+			require.NoError(t, err)
+			var rows []bson.M
+			require.NoError(t, cur.All(ctx, &rows))
+			require.Equal(t, tc.want, rows)
+		})
+	}
+	t.Run("MetadataOnly", func(t *testing.T) {
+		var row bson.M
+		err := c.FindOne(ctx, bson.D{{"_id", 3}}, options.FindOne().SetProjection(projection[1:]).SetSort(bson.D{{"_id", 1}})).Decode(&row)
+		require.NoError(t, err)
+		require.Equal(t, bson.M{"_id": int32(3), "a": bson.A{}, "k": bson.A{int32(3)}}, row)
+	})
+	for _, sort := range []bson.D{{}, {{"$natural", 1}}} {
+		_, err := c.Find(ctx, bson.D{{"_id", 99}}, options.Find().SetProjection(projection).SetSort(sort))
+		var ce mongo.CommandError
+		require.ErrorAs(t, err, &ce)
+		require.Equal(t, int32(2), ce.Code)
+	}
+}

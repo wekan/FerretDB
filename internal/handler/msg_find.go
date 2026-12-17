@@ -294,6 +294,9 @@ func (h *Handler) parseFindParams(document *types.Document) (*common.FindParams,
 	if err := parseFindNaturalOrder(params); err != nil {
 		return nil, err
 	}
+	if err := common.ValidateSortKeyProjection(params.Projection, params.Sort); err != nil {
+		return nil, err
+	}
 	if params.NaturalDirection != 0 && common.FilterHasText(params.Filter) {
 		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "$natural sort is not allowed with a $text query")
 	}
@@ -655,6 +658,13 @@ func (h *Handler) makeFindIterWithStage(ctx context.Context, iter types.Document
 
 	iter = common.LimitIterator(iter, closer, params.Limit)
 
+	if params.Sort.Len() > 0 && params.Projection.Len() > 0 {
+		ctx, err = common.WithProjectionSort(ctx, params.Sort)
+		if err != nil {
+			closer.Close()
+			return nil, err
+		}
+	}
 	if iter, err = common.ProjectionIterator(ctx, iter, closer, params.Projection, params.Filter); err != nil {
 		closer.Close()
 		return nil, lazyerrors.Error(err)

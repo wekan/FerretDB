@@ -378,9 +378,12 @@ func validateProjection(projection, variables *types.Document) (*types.Document,
 	}
 
 	if inclusion == nil {
-		// Every field was a `$slice` or a `$meta`, which decide nothing: the
-		// result keeps the whole document with those arrays limited and those
-		// values added, and that is an exclusion projection excluding nothing.
+		// An explicit _id inclusion determines the result when all other
+		// fields add metadata or slice arrays without choosing a mode.
+		id, _ := validated.Get("_id")
+		if id == true {
+			return validated, true, nil
+		}
 		return validated, false, nil
 	}
 

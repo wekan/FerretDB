@@ -195,7 +195,7 @@ The following operators are available in the `find` command `projection` argumen
 | ------------ | ------ | --------------------------------------------------------- |
 | `$`          | ✅️    |                                                           |
 | `$elemMatch` | ✅️    | The first matching element; the field is absent when none match |
-| `$meta`      | ⚠️     | `recordId` and `textScore`; see below                     |
+| `$meta`      | ⚠️     | `recordId`, `sortKey` and `textScore`                     |
 | `$slice`     | ✅️    | `n`, `-n` and `[skip, n]`                                 |
 
 All four are implemented once, in the handler above the backends, so every
@@ -206,17 +206,24 @@ return the whole document, with the array limited or the value added beside it.
 `$elemMatch` names a field to keep, so it is an inclusion and cannot be mixed
 with an exclusion.
 
-`$meta` answers two keywords:
+The table lists metadata availability by keyword.
 
 | Keyword             | Status | Comments                                                        |
 | ------------------- | ------ | --------------------------------------------------------------- |
 | `recordId`          | ✅️    | The storage-level identity of the document                       |
 | `textScore`         | ⚠️     | Text indexes weight distinct positive terms by their frequency within each indexed string and apply a bonus for whole-string matches. Versions 1 and 2 preserve accents in the indexed terms. A `$text` filter is required. |
 | `indexKey`          | ❌     | The index a query used is not available to the projection        |
-| `sortKey`           | ❌     | Internal to the query plan                                       |
+| `sortKey`           | ✅     | Find projections with an explicit field sort |
 | `searchScore`       | ⚠️     | [Local BM25 text relevance and score overrides](../text-search.md) |
 | `searchHighlights`  | ❌     | Atlas Search                                                     |
 | `vectorSearchScore` | ❌     | Atlas Vector Search                                              |
+
+For example, `db.items.find({}, { _id: 1, key: { $meta: "sortKey" } }).sort({ price: 1, _id: -1 })`
+returns `{ _id: 7, key: [2, 7] }` for a document with `_id: 7` and
+`price: [4, 2]`. The key is always an array in sort field order. Missing
+fields contribute BSON null and empty arrays contribute BSON undefined.
+Omit `_id: 1` from this projection to keep the whole document alongside
+the key. A missing sort or a `$natural` sort raises error 2.
 
 In a `find` with a `$text` filter, a sort field with
 `{ $meta: "textScore" }` orders results from highest to lowest score. Add

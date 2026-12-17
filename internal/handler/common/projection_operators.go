@@ -41,6 +41,7 @@ const (
 const (
 	metaTextScore = "textScore"
 	metaRecordID  = "recordId"
+	metaSortKey   = "sortKey"
 )
 
 // The `$meta` keywords MongoDB has that this handler cannot answer, and why.
@@ -48,7 +49,6 @@ const (
 // could be filled, and an unknown keyword is a query to correct.
 var metaNotImplemented = map[string]string{
 	"indexKey":          "the index a query used is not available to the projection",
-	"sortKey":           "sort keys are internal to the query plan",
 	"searchScore":       "it belongs to Atlas Search",
 	"searchHighlights":  "it belongs to Atlas Search",
 	"vectorSearchScore": "it is available in aggregation after $vectorSearch",
@@ -296,7 +296,7 @@ func validateProjectionOperator(operator string, arg any, scope []string) error 
 		}
 
 		switch keyword {
-		case metaTextScore, metaRecordID:
+		case metaTextScore, metaRecordID, metaSortKey:
 			return nil
 		}
 
@@ -505,12 +505,57 @@ func applyProjectionOperator(ctx context.Context, operator string, arg any, path
 	}
 }
 
-// metaValue computes the value `$meta: <keyword>` adds to a document.
-//
-// Validation has already refused every keyword that is not one of these two, so
-// reaching this with another one is a bug rather than user input.
+type projectionSortContextKey struct{}
+
+// ValidateSortKeyProjection checks metadata availability even on empty collections.
+func ValidateSortKeyProjection(projection, sort *types.Document) error {
+	if sort.Len() != 0 || projection.Len() == 0 {
+		return nil
+	}
+	fields, err := flattenProjection(nil, "", projection)
+	if err != nil {
+		return err
+	}
+	for _, field := range fields {
+		if expr, ok := field.value.(*types.Document); ok && expr.Len() == 1 && expr.Has(projectionMeta) && must.NotFail(expr.Get(projectionMeta)) == metaSortKey {
+			return missingProjectionSort()
+		}
+	}
+	return nil
+}
+
+func missingProjectionSort() error {
+	return handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "cannot use sortKey $meta projection without a sort")
+}
+
+// WithProjectionSort preserves the requested sort even when a point lookup
+// or backend ordering avoids an in-memory sort.
+func WithProjectionSort(ctx context.Context, sort *types.Document) (context.Context, error) {
+	spec, err := newContextDocumentSort(ctx, sort)
+	if err != nil {
+		return ctx, err
+	}
+	return context.WithValue(ctx, projectionSortContextKey{}, spec), nil
+}
+
+// metaValue computes the value added by a find metadata projection.
 func metaValue(ctx context.Context, keyword string, doc, filter *types.Document) (any, error) {
 	switch keyword {
+	case metaSortKey:
+		spec, _ := ctx.Value(projectionSortContextKey{}).(*DocumentSort)
+		if spec == nil {
+			return nil, missingProjectionSort()
+		}
+		key, err := spec.Key(doc)
+		if err != nil {
+			return nil, err
+		}
+		for i, v := range key {
+			if v == nil {
+				key[i] = types.UndefinedType{}
+			}
+		}
+		return types.NewArray(key...)
 	case metaRecordID:
 		// The storage-level identity of the document, which every backend
 		// carries on the documents it returns.

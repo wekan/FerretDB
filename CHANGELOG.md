@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Support `{ $meta: "sortKey" }` in sorted find projections, including
+  compound array keys and point lookups. Honor explicit `_id` inclusion
+  alongside metadata and array slices.
+
 - Extend automatic date parsing in `$dateFromString`, `$toDate` and
   `$convert` to common numeric, English month, ISO week and mail date
   formats. Handle partial ISO week dates and resolve skipped and repeated
