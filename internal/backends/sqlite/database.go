@@ -253,11 +253,11 @@ func (db *database) ExpireTimeSeries(ctx context.Context, name string, now time.
 	return db.r.ExpireTimeSeries(ctx, db.name, name, now)
 }
 
-// BeginTransaction begins a storage transaction on an existing SQLite database.
+// BeginTransaction binds an existing SQLite database or an empty read snapshot.
 func (db *database) BeginTransaction(ctx context.Context) (backends.Transaction, error) {
 	storage := db.r.DatabaseGetExisting(ctx, db.name)
 	if storage == nil {
-		return nil, backends.NewError(backends.ErrorCodeDatabaseDoesNotExist, nil)
+		return metadata.EmptyTransaction{}, nil
 	}
 	return beginSQLiteTransaction(ctx, storage)
 }

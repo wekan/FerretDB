@@ -44,7 +44,7 @@ type MultiDatabaseTransaction interface {
 	ContextForDatabase(context.Context, string) (context.Context, error)
 }
 
-// TransactionDatabase starts a transaction in an existing database.
+// TransactionDatabase starts a transaction scoped to a logical database.
 // The begin context owns the lifetime and must stay live between commands.
 // Creation requires a storage binding marked with WithTransactionalDDL.
 type TransactionDatabase interface {

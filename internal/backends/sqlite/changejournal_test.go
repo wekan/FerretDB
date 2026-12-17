@@ -18,6 +18,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"os"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -435,4 +436,33 @@ func TestTransactionDurability(t *testing.T) {
 			restored()
 		})
 	}
+}
+
+func TestTransactionEmptyDatabase(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Ctx(t)
+	root := t.TempDir()
+	backend := must.NotFail(NewBackend(&NewBackendParams{
+		URI: "file:" + root + "/", L: testutil.Logger(t), P: must.NotFail(state.NewProvider("")), BatchSize: 1,
+	}))
+	t.Cleanup(func() { backend.Close() })
+	db := must.NotFail(backend.Database("missing"))
+	coll := must.NotFail(db.Collection("items"))
+	tx := must.NotFail(db.(backends.TransactionDatabase).BeginTransaction(ctx))
+	bound := tx.Context(ctx)
+	count, err := coll.CountAll(bound, new(backends.CountAllParams))
+	require.NoError(t, err)
+	require.Zero(t, count.Count)
+	require.Empty(t, must.NotFail(os.ReadDir(root)))
+	// A concurrent creator must not change this transaction's empty snapshot.
+	doc := must.NotFail(types.NewDocument("_id", int32(1)))
+	_, err = coll.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{doc}})
+	require.NoError(t, err)
+	count, err = coll.CountAll(bound, new(backends.CountAllParams))
+	require.NoError(t, err)
+	require.Zero(t, count.Count)
+	require.NoError(t, tx.Commit())
+	count, err = coll.CountAll(ctx, new(backends.CountAllParams))
+	require.NoError(t, err)
+	require.EqualValues(t, 1, count.Count)
 }

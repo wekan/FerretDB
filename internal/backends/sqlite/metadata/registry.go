@@ -507,8 +507,22 @@ func (r *Registry) DatabaseList(ctx context.Context) []string {
 	})
 }
 
+// EmptyTransaction pins the absence of a database without opening a file.
+// It does not advertise transactional DDL. Writes cannot create a database.
+type EmptyTransaction struct{}
+type emptyTransactionKey struct{}
+
+func (EmptyTransaction) Context(ctx context.Context) context.Context {
+	return context.WithValue(ctx, emptyTransactionKey{}, true)
+}
+func (EmptyTransaction) Commit() error   { return nil }
+func (EmptyTransaction) Rollback() error { return nil }
+
 // DatabaseGetExisting returns a connection to existing database or nil if it doesn't exist.
 func (r *Registry) DatabaseGetExisting(ctx context.Context, dbName string) *fsql.DB {
+	if ctx.Value(emptyTransactionKey{}) == true {
+		return nil
+	}
 	if db := r.p.GetExisting(ctx, dbName); db != nil {
 		return db
 	}
@@ -531,6 +545,9 @@ func (r *Registry) DatabaseGetOrCreate(ctx context.Context, dbName string) (*fsq
 //
 // It does not hold the lock.
 func (r *Registry) databaseGetOrCreate(ctx context.Context, dbName string) (*fsql.DB, error) {
+	if ctx.Value(emptyTransactionKey{}) == true {
+		return nil, backends.ErrTransactionsUnsupported
+	}
 	if db := r.DatabaseGetExisting(ctx, dbName); db != nil {
 		return db, nil
 	}
@@ -913,6 +930,9 @@ func (r *Registry) collectionCreate(ctx context.Context, params *CollectionCreat
 // CollectionGet returns a copy of collection metadata, or nil for an absent
 // database or collection. Discovery errors are returned separately.
 func (r *Registry) CollectionGet(ctx context.Context, dbName, collectionName string) (*Collection, error) {
+	if ctx.Value(emptyTransactionKey{}) == true {
+		return nil, nil
+	}
 	r.rw.RLock()
 	if fsql.HasTransaction(ctx) {
 		defer r.rw.RUnlock()

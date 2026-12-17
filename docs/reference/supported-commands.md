@@ -672,15 +672,20 @@ Related [issue](https://github.com/FerretDB/FerretDB/issues/8).
 Related [issue](https://github.com/FerretDB/FerretDB/issues/153).
 
 SQLite and native PostgreSQL support transactions on ordinary collections
-when the legacy oplog is disabled. SQLite transactions stay within one
-existing database. Native PostgreSQL can include several existing FerretDB
-databases mapped to schemas on the same PostgreSQL connection. All writes
-and newly created collections commit or roll back together. Open cursors
+when the legacy oplog is disabled. Reads from a missing database return
+empty results without creating storage. SQLite transactions stay within
+one database. To insert or create collections in a SQLite transaction,
+create the database beforehand.
+
+Native PostgreSQL can include several FerretDB databases mapped to schemas
+on the same PostgreSQL connection. Creating the first collection in a
+missing database creates its schema and catalog inside the transaction.
+All writes, new schemas and new collections commit or roll back together. Open cursors
 stay bound to their original namespace.
 
 For example, with the Node.js MongoDB driver and an already connected
 `client`, use one session for both databases on native PostgreSQL.
-Create the `sales` and `shipping` databases before running this example.
+The first inserts can create both `sales` and `shipping`.
 
 ```js
 await client.withSession(async session => {

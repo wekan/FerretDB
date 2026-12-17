@@ -47,15 +47,12 @@ type transaction struct {
 
 // BeginTransaction starts a transaction on native PostgreSQL.
 func (db *database) BeginTransaction(ctx context.Context) (backends.Transaction, error) {
-	p, err := db.r.DatabaseGetExisting(ctx, db.name)
+	p, err := db.r.TransactionPool(ctx)
 	if err != nil {
 		return nil, err
 	}
 	if !db.r.NativePostgreSQL() {
 		return nil, backends.ErrTransactionsUnsupported
-	}
-	if p == nil {
-		return nil, backends.NewError(backends.ErrorCodeDatabaseDoesNotExist, nil)
 	}
 	tx, err := p.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead})
 	if err != nil {

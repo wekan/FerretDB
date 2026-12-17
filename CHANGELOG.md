@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Read missing databases as empty in SQLite and native PostgreSQL
+  transactions. SQLite keeps a file-free empty snapshot. PostgreSQL creates
+  schemas and catalogs with the first collection inside the transaction
+  and publishes them only after commit.
+
 - Support transactions across existing FerretDB databases on one native
   PostgreSQL connection. Keep collection registrations separate by schema
   and publish them together after commit. Verify cursor continuation across

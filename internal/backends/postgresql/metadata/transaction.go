@@ -48,7 +48,7 @@ func (r *Registry) NewTransactionCatalog(db string, p *pgxpool.Pool, tx pgx.Tx, 
 // ForDatabase returns a separate schema binding while retaining the shared
 // connection, mutex and pending registrations for atomic publication.
 func (c *TransactionCatalog) ForDatabase(ctx context.Context, db string) (*TransactionCatalog, error) {
-	p, err := c.registry.DatabaseGetExisting(ctx, db)
+	p, err := c.registry.getPool(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -93,10 +93,21 @@ func (c *TransactionCatalog) Publish() {
 	r.rw.Lock()
 	defer r.rw.Unlock()
 	for dbName, created := range c.databases {
-		if db := r.colls[dbName]; db != nil {
-			for name, coll := range created {
-				db[name] = coll
-			}
+		if len(created) == 0 {
+			continue
+		}
+		if r.colls[dbName] == nil {
+			r.colls[dbName] = make(map[string]*Collection)
+		}
+		db := r.colls[dbName]
+
+		for name, coll := range created {
+			db[name] = coll
 		}
 	}
+}
+
+// TransactionPool authenticates a transaction even before its first schema exists.
+func (r *Registry) TransactionPool(ctx context.Context) (*pgxpool.Pool, error) {
+	return r.getPool(ctx)
 }

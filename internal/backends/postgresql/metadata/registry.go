@@ -417,6 +417,9 @@ func (r *Registry) DatabaseGetExisting(ctx context.Context, dbName string) (*pgx
 	r.rw.RLock()
 	defer r.rw.RUnlock()
 
+	if pending := r.pendingCatalog(ctx, dbName); pending != nil && len(pending.created) > 0 {
+		return p, nil
+	}
 	db := r.colls[dbName]
 	if db == nil {
 		return nil, nil
@@ -453,6 +456,16 @@ func (r *Registry) databaseGetOrCreate(ctx context.Context, p *pgxpool.Pool, dbN
 		return p, nil
 	}
 
+	if err := r.createSchema(ctx, p, dbName); err != nil {
+		return nil, err
+	}
+	r.colls[dbName] = map[string]*Collection{}
+
+	return p, nil
+}
+
+// createSchema uses the same executor for the schema, catalog and indexes.
+func (r *Registry) createSchema(ctx context.Context, p indexExecutor, dbName string) error {
 	q := fmt.Sprintf(
 		`CREATE SCHEMA IF NOT EXISTS %s`,
 		pgx.Identifier{dbName}.Sanitize(),
@@ -460,13 +473,13 @@ func (r *Registry) databaseGetOrCreate(ctx context.Context, p *pgxpool.Pool, dbN
 
 	var err error
 	if _, err = p.Exec(ctx, q); err != nil {
-		return nil, lazyerrors.Error(err)
+		return lazyerrors.Error(err)
 	}
 
 	table := pgx.Identifier{dbName, metadataTableName}.Sanitize()
 	q = fmt.Sprintf(`CREATE TABLE %s (%s jsonb)`, table, DefaultColumn)
 	if _, err = p.Exec(ctx, q); err != nil {
-		return nil, lazyerrors.Error(err)
+		return lazyerrors.Error(err)
 	}
 
 	for _, index := range []struct{ suffix, expression string }{
@@ -479,13 +492,11 @@ func (r *Registry) databaseGetOrCreate(ctx context.Context, p *pgxpool.Pool, dbN
 			// Only the table created above belongs to this attempt. Preserve
 			// the schema in case it existed before this call.
 			_, _ = p.Exec(ctx, "DROP TABLE "+table)
-			return nil, lazyerrors.Error(err)
+			return lazyerrors.Error(err)
 		}
 	}
 
-	r.colls[dbName] = map[string]*Collection{}
-
-	return p, nil
+	return nil
 }
 
 // DatabaseDrop drops the database.
@@ -582,13 +593,14 @@ func (r *Registry) CollectionList(ctx context.Context, dbName string) ([]*Collec
 	defer r.rw.RUnlock()
 
 	db := r.colls[dbName]
+	if pending := r.pendingCatalog(ctx, dbName); pending != nil && len(pending.created) > 0 {
+		merged := make(map[string]*Collection, len(db)+len(pending.created))
+		maps.Copy(merged, db)
+		maps.Copy(merged, pending.created)
+		db = merged
+	}
 	if db == nil {
 		return nil, nil
-	}
-
-	if pending := r.pendingCatalog(ctx, dbName); pending != nil && len(pending.created) > 0 {
-		db = maps.Clone(db)
-		maps.Copy(db, pending.created)
 	}
 	res := make([]*Collection, 0, len(db))
 	for _, c := range db {
@@ -656,7 +668,12 @@ func (r *Registry) collectionCreate(ctx context.Context, p *pgxpool.Pool, params
 	colls := r.colls[dbName]
 	if pending != nil {
 		if colls == nil {
-			return false, backends.ErrTransactionsUnsupported
+			if len(pending.created) == 0 {
+				if err := r.createSchema(ctx, pending.tx, dbName); err != nil {
+					return false, err
+				}
+			}
+			colls = make(map[string]*Collection)
 		}
 		if colls[collectionName] != nil || pending.created[collectionName] != nil {
 			return false, nil

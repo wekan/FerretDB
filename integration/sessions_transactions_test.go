@@ -913,3 +913,98 @@ func TestTransactionCrossDatabase(t *testing.T) {
 	}
 	require.ErrorIs(t, first.FindOne(ctx, bson.D{{"changed", true}}).Err(), mongo.ErrNoDocuments)
 }
+
+func TestTransactionMissingDatabase(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) {
+		t.Skip("requires local transactions")
+	}
+	ctx, anchor := setup.Setup(t)
+	client := anchor.Database().Client()
+	db := client.Database("empty_" + primitive.NewObjectID().Hex())
+	coll := db.Collection("items")
+	t.Cleanup(func() { _ = db.Drop(ctx) })
+	sess, err := client.StartSession()
+	require.NoError(t, err)
+	defer sess.EndSession(ctx)
+	tx := mongo.NewSessionContext(ctx, sess)
+	absent := func() {
+		t.Helper()
+		names, err := client.ListDatabaseNames(ctx, bson.D{{"name", db.Name()}})
+		require.NoError(t, err)
+		require.Empty(t, names)
+		require.ErrorIs(t, coll.FindOne(ctx, bson.D{}).Err(), mongo.ErrNoDocuments)
+	}
+	require.NoError(t, sess.StartTransaction())
+	require.ErrorIs(t, coll.FindOne(tx, bson.D{}).Err(), mongo.ErrNoDocuments)
+	n, err := coll.CountDocuments(tx, bson.D{})
+	require.NoError(t, err)
+	require.Zero(t, n)
+	vals, err := coll.Distinct(tx, "x", bson.D{})
+	require.NoError(t, err)
+	require.Empty(t, vals)
+	require.NoError(t, sess.CommitTransaction(ctx))
+	absent()
+	doc := bson.D{{"_id", 1}}
+	require.NoError(t, sess.StartTransaction())
+	_, err = coll.InsertOne(tx, doc)
+	if setup.IsSQLite(t) {
+		var ce mongo.CommandError
+		require.ErrorAs(t, err, &ce)
+		require.EqualValues(t, 263, ce.Code)
+		require.NoError(t, sess.AbortTransaction(ctx))
+		absent()
+		return
+	}
+	require.NoError(t, err)
+	require.NoError(t, coll.FindOne(tx, doc).Err())
+	absent()
+	require.NoError(t, sess.AbortTransaction(ctx))
+	absent()
+	require.NoError(t, anchor.Database().CreateCollection(ctx, anchor.Name()))
+	require.NoError(t, sess.StartTransaction())
+	_, err = anchor.InsertOne(tx, doc)
+	require.NoError(t, err)
+	require.ErrorIs(t, coll.FindOne(tx, doc).Err(), mongo.ErrNoDocuments)
+	require.NoError(t, db.CreateCollection(tx, coll.Name()))
+	_, err = coll.InsertOne(tx, doc)
+	require.NoError(t, err)
+	require.NoError(t, anchor.FindOne(tx, doc).Err())
+	absent()
+	require.NoError(t, sess.CommitTransaction(ctx))
+	require.NoError(t, coll.FindOne(ctx, doc).Err())
+	require.NoError(t, anchor.FindOne(ctx, doc).Err())
+}
+
+func TestTransactionNewDatabases(t *testing.T) {
+	t.Parallel()
+	if !setup.IsPostgreSQL(t) {
+		t.Skip("requires native PostgreSQL schema creation")
+	}
+	ctx, anchor := setup.Setup(t)
+	client := anchor.Database().Client()
+	session, err := client.StartSession()
+	require.NoError(t, err)
+	defer session.EndSession(ctx)
+	tx := mongo.NewSessionContext(ctx, session)
+	require.NoError(t, session.StartTransaction())
+	var collections []*mongo.Collection
+	for _, prefix := range []string{"sales_", "shipping_"} {
+		db := client.Database(prefix + primitive.NewObjectID().Hex())
+		t.Cleanup(func() { _ = db.Drop(ctx) })
+		for _, name := range []string{"items", "history"} {
+			coll := db.Collection(name)
+			_, err = coll.InsertOne(tx, bson.D{{"_id", db.Name()}})
+			require.NoError(t, err)
+			collections = append(collections, coll)
+		}
+	}
+	for _, coll := range collections {
+		require.ErrorIs(t, coll.FindOne(ctx, bson.D{}).Err(), mongo.ErrNoDocuments)
+		require.NoError(t, coll.FindOne(tx, bson.D{{"_id", coll.Database().Name()}}).Err())
+	}
+	require.NoError(t, session.CommitTransaction(ctx))
+	for _, coll := range collections {
+		require.NoError(t, coll.FindOne(ctx, bson.D{{"_id", coll.Database().Name()}}).Err())
+	}
+}
