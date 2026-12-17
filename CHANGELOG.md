@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Spill per-document search match counters, including in fusion branches
+  and all-term `$searchMeta` queries. Preserve BM25 score order and count
+  distinct terms across fields. Reuse one temporary file per search stage.
+
 - Spill relevant synonym rules and sorted alternatives in local search
   and fusion branches. Validate the entire source, select the longest
   matching inputs and count duplicate alternatives once.

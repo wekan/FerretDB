@@ -556,9 +556,18 @@ with `allowDiskUse: true`. The offset table spills with the documents. The score
 sort spills separately when its estimated size exceeds 100 MiB. Equal
 scores retain input order across sorted batches. BM25 document frequencies
 also spill separately at an estimated 100 MiB. FerretDB stores counters
-by field and query term in a temporary file. Field totals, query terms
-and per-document match counts stay in memory.
-Exact `$searchMeta` queries skip this buffering and ranking pass.
+by field and query term in a temporary file.
+
+Per-document match counters have their own estimated 100 MiB limit.
+With `allowDiskUse: true`, the stage reuses one temporary file across
+documents. Repeated matches contribute to each field's score, but the
+same term counts only once toward `matchCriteria: "all"` across fields.
+With `allowDiskUse: false`, exceeding the limit returns a memory-limit
+error. Query terms, field totals and phrase positions stay in memory.
+
+Exact `$searchMeta` queries skip input buffering and ranking. An
+all-term count can still spill match counters. An any-term count only
+needs to track whether a term matched.
 
 ### Match synonyms
 

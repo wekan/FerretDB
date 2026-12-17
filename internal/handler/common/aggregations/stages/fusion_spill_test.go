@@ -241,7 +241,7 @@ func TestSearchSpill(t *testing.T) {
 			result, err := search.ProcessWithStats(ctx, input, closer, stats)
 			if allow {
 				require.NoError(t, err)
-				expected := 4 // documents, frequencies and two score runs
+				expected := 5 // documents, match counters, frequencies and two score runs
 				if fuzzy {
 					expected += 3
 				} // one expansion run per input token

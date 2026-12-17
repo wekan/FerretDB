@@ -18,7 +18,6 @@ import (
 	"context"
 	"errors"
 	"math"
-	"slices"
 	"strings"
 	"time"
 
@@ -175,7 +174,7 @@ type textClause struct {
 	queries  []string
 	analyzer *textAnalyzer
 	paths    [][]string
-	terms    map[string]searchQueryTerm
+	terms    map[string]int64
 	fuzzy    *fuzzyOptions
 	all      bool
 }
@@ -184,12 +183,11 @@ type searchState struct {
 	synonymErr  error
 	frequencies searchFrequencies
 	synonyms    map[*textClause]*synonymQuery
-	keys        []string
-	matched     map[string]bool
+	counts      searchMatches
 	fields      map[*textClause][]bm25Field
-	counts      map[string]float64
-	cutoffs     map[*textClause][]*fuzzyTerm
-	expanded    map[*textClause]map[string]map[string]float64
+
+	cutoffs  map[*textClause][]*fuzzyTerm
+	expanded map[*textClause]map[string]map[string]float64
 }
 
 // Predicates share a per-execution scratch map. Each text clause clears it before use.
@@ -326,8 +324,8 @@ type bm25Field struct {
 }
 
 func (s *textClause) frequencies(doc *types.Document, path []string, state *searchState) int {
-	freq := state.counts
-	clear(freq)
+	freq := &state.counts
+	freq.beginField()
 	if query := state.synonyms[s]; query != nil {
 		length := scanSearchValues(doc, path, func(value string) int { return query.count(value, s.analyzer, freq) })
 		if query.err != nil {
@@ -344,7 +342,7 @@ func (s *textClause) frequencies(doc *types.Document, path []string, state *sear
 					}
 					weight := q.weight(token, s.fuzzy)
 					if weight > q.minimum || weight == q.minimum && token <= q.cutoff {
-						freq[q.query] += weight
+						freq.add(s.terms[q.query], weight)
 					}
 				}
 			})
@@ -352,14 +350,13 @@ func (s *textClause) frequencies(doc *types.Document, path []string, state *sear
 		expanded := state.expanded[s]
 		return s.scan(doc, path, func(term string) {
 			for query, weight := range expanded[term] {
-				freq[query] += weight
+				freq.add(s.terms[query], weight)
 			}
 		})
 	}
 	return s.scan(doc, path, func(term string) {
-		// Retain the query string instead of a slice of a large input field.
-		if query, ok := s.terms[term]; ok {
-			freq[query.word]++
+		if slot, ok := s.terms[term]; ok {
+			freq.add(slot, 1)
 		}
 	})
 }
@@ -398,6 +395,7 @@ func (s *textSearch) collectBM25(ctx context.Context, input types.DocumentsItera
 			}
 		}
 		for clause, fields := range state.fields {
+			state.counts.beginClause(false)
 			for i, path := range clause.paths {
 				length := clause.frequencies(doc, path, state)
 				if state.synonymErr != nil {
@@ -408,11 +406,10 @@ func (s *textSearch) collectBM25(ctx context.Context, input types.DocumentsItera
 				}
 				fields[i].docs++
 				fields[i].tokens += int64(length)
-				for term := range state.counts {
-					slot := fields[i].base + clause.termSlot(term)
-					if err := state.frequencies.increment(ctx, slot, s.disk, source.stats); err != nil {
-						return nil, err
-					}
+				if err := state.counts.each(func(slot int64, _ float64) error {
+					return state.frequencies.increment(ctx, fields[i].base+slot, s.disk, source.stats)
+				}); err != nil {
+					return nil, err
 				}
 			}
 		}
@@ -424,37 +421,35 @@ func (s *textSearch) collectBM25(ctx context.Context, input types.DocumentsItera
 
 func (s *textClause) matchText(doc *types.Document, state *searchState) (float64, bool) {
 	const k1, b = 1.2, 0.75
-	clear(state.matched)
+	state.counts.beginClause(state.fields == nil && !s.all)
 	var score float64
 	for i, path := range s.paths {
 		length := s.frequencies(doc, path, state)
-		if len(state.counts) == 0 {
-			continue
-		}
-		state.keys = state.keys[:0]
-		for term := range state.counts {
-			state.matched[term] = true
-			state.keys = append(state.keys, term)
-		}
-		if state.fields == nil {
+		if state.fields == nil || state.counts.high < 0 {
 			continue
 		}
 		field := state.fields[s][i]
 		avg := float64(field.tokens) / float64(field.docs)
 		norm := k1 * (1 - b + b*float64(length)/avg)
-		slices.Sort(state.keys)
-		for _, term := range state.keys {
-			n := state.frequencies.get(field.base + s.termSlot(term))
+		err := state.counts.each(func(slot int64, freq float64) error {
+			n := state.frequencies.get(field.base + slot)
+			if state.frequencies.err != nil {
+				return state.frequencies.err
+			}
 			idf := math.Log1p((float64(field.docs-n) + 0.5) / (float64(n) + 0.5))
-			freq := state.counts[term]
 			score += idf * freq / (freq + norm)
+			return nil
+		})
+		if err != nil {
+			state.counts.err = err
+			return 0, false
 		}
 	}
 	required := len(s.terms)
 	if query := state.synonyms[s]; query != nil {
 		required = query.groups
 	}
-	return score, len(state.matched) > 0 && (!s.all || len(state.matched) == required)
+	return score, state.counts.matched > 0 && (!s.all || state.counts.matched == required)
 }
 
 func (s *textSearch) Process(ctx context.Context, input types.DocumentsIterator, closer *iterator.MultiCloser) (types.DocumentsIterator, error) {
@@ -467,7 +462,8 @@ func (s *textSearch) ProcessWithStats(ctx context.Context, input types.Documents
 	closer.Add(payloads, order)
 	var matches int64
 	sourceIndex := -1
-	freq := &searchState{counts: map[string]float64{}, matched: map[string]bool{}}
+	freq := &searchState{counts: searchMatches{ctx: ctx, policy: s.disk, stats: stats}}
+	defer freq.counts.Close()
 	defer freq.frequencies.Close()
 	defer func() {
 		for _, q := range freq.synonyms {
@@ -504,6 +500,9 @@ func (s *textSearch) ProcessWithStats(ctx context.Context, input types.Documents
 		}
 		sourceIndex++
 		score, ok := s.match(doc, freq)
+		if freq.counts.err != nil {
+			return nil, freq.counts.err
+		}
 		if freq.synonymErr != nil {
 			return nil, freq.synonymErr
 		}

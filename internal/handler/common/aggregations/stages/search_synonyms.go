@@ -148,6 +148,7 @@ type synonymMatch struct {
 }
 
 type synonymQuery struct {
+	slots        []int64
 	starts       map[string][]synonymMatch
 	sequences    [][]string
 	groups       int
@@ -189,6 +190,18 @@ func (q *synonymQuery) compile(plan *synonymPlan, phrase bool, src synonymSource
 		if phrase && len(sequence) > 0 {
 			q.sequences = append(q.sequences, sequence)
 		}
+	}
+	// Decimal group and phrase IDs previously sorted as strings.
+	width := max(q.groups, len(q.sequences))
+	names := make([]string, width)
+	for i := range names {
+		names[i] = strconv.Itoa(i)
+	}
+	slices.Sort(names)
+	q.slots = make([]int64, width)
+	for slot, name := range names {
+		id, _ := strconv.Atoi(name)
+		q.slots[id] = int64(slot)
 	}
 	for i := range rules.count {
 		doc, err := rules.read(q.ctx, i)
@@ -302,7 +315,7 @@ func (q *synonymQuery) matches(words []string, visit func(string, int)) {
 	}
 }
 
-func (q *synonymQuery) count(value string, a *textAnalyzer, freq map[string]float64) int {
+func (q *synonymQuery) count(value string, a *textAnalyzer, freq *searchMatches) int {
 	var words []string
 	a.analyze(value, func(word string) { words = append(words, word) })
 	if len(q.sequences) > 0 {
@@ -332,13 +345,13 @@ func (q *synonymQuery) count(value string, a *textAnalyzer, freq map[string]floa
 				}
 			}
 			if len(ends) > 0 {
-				freq[strconv.Itoa(index)] += float64(len(ends))
+				freq.add(q.slots[index], float64(len(ends)))
 			}
 		}
 		return len(words)
 	}
 	for i := range words {
-		q.matches(words[i:], func(group string, _ int) { freq[group]++ })
+		q.matches(words[i:], func(group string, _ int) { id, _ := strconv.Atoi(group); freq.add(q.slots[id], 1) })
 	}
 	return len(words)
 }

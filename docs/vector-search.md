@@ -352,10 +352,10 @@ order for matching IDs and ascending `_id` order for equal final scores.
 For `minMaxScaler`, FerretDB applies each branch's final bounds during the
 merge, including to hits written before the bounds were known.
 
-Inside a branch, `$vectorSearch` can spill batch winners and scores,
-`$search` can spill its synonym rules and alternatives, fuzzy expansions, BM25 document frequencies
-and score sort and `$geoNear` can
-spill its matching documents and distance sort. Equal scores or distances
+Inside a branch, `$vectorSearch` can spill batch winners and scores.
+`$search` can spill synonym rules and alternatives, fuzzy expansions,
+BM25 document frequencies, per-document match counters and score sorting.
+`$geoNear` can spill matching documents and distance sorting. Equal scores or distances
 retain branch input order. Branch [sorts and samples](aggregation-operations/aggregation-stages.md#sorting-and-sampling)
 can also spill their buffers independently.
 

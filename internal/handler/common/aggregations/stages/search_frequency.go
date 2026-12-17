@@ -18,7 +18,6 @@ import (
 	"context"
 	"encoding/binary"
 	"os"
-	"strconv"
 
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
@@ -96,18 +95,4 @@ func (f *searchFrequencies) increment(ctx context.Context, slot int64, policy fu
 	}
 	f.memory = nil
 	return nil
-}
-
-type searchQueryTerm struct {
-	word string
-	slot int64
-}
-
-func (s *textClause) termSlot(term string) int64 {
-	if s.synonym != "" {
-		// Synonym groups and phrase sequences already use numeric IDs.
-		id, _ := strconv.Atoi(term)
-		return int64(id)
-	}
-	return s.terms[term].slot
 }
