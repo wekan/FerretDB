@@ -227,7 +227,7 @@ func (h *Handler) initCommands() {
 		},
 		"killOp": {
 			Handler: h.MsgKillOp,
-			Help:    "Interrupts an active operation owned by the caller.",
+			Help:    "Interrupts an authorized active operation.",
 		},
 		"killSessions": {
 			Handler: h.MsgKillSessions,
@@ -503,15 +503,12 @@ func (h *Handler) localRoleContext(ctx context.Context, name string, msg *wire.O
 	if name == "getMore" {
 		collection, _ = header.Get("collection").(string)
 		if id, ok := header.Get("getMore").(int64); ok {
-			if c := h.cursors.Get(id); c != nil && c.Owner == cursorOwner(ctx) && c.DB == target && c.Collection == collection {
-				if listing, ok := c.Data.(*sessionListCursor); ok && listing != nil {
-					if _, err := h.sessionListUsers(ctx, listing.stage, listing.spec); err != nil {
-						return nil, err
-					}
-					if target == "admin" || target == "config" {
-						return ctx, nil
-					}
-				}
+			diagnostic, err := h.checkDiagnosticCursor(ctx, id, target, collection)
+			if err != nil {
+				return nil, err
+			}
+			if diagnostic && (target == "admin" || target == "config") {
+				return ctx, nil
 			}
 		}
 	}
@@ -520,7 +517,7 @@ func (h *Handler) localRoleContext(ctx context.Context, name string, msg *wire.O
 		if err != nil {
 			return nil, err
 		}
-		if sessionPipeline(doc) {
+		if diagnosticPipeline(doc) {
 			return ctx, nil
 		}
 	}

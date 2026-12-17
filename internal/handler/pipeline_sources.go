@@ -83,7 +83,7 @@ func walkPipelineSources(ctx context.Context, pipeline *types.Array, visit func(
 // Local grants cover the command database. Foreign reads use that same
 // database, so getMore rechecks the grant for every branch on each batch.
 func authorizeReadSources(ctx context.Context, command *types.Document) error {
-	if !common.HasLocalRoleRestrictions(ctx) || sessionPipeline(command) {
+	if !common.HasLocalRoleRestrictions(ctx) || diagnosticPipeline(command) {
 		return nil
 	}
 	check := func(stage, collection string) error {

@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Allow local SCRAM users with `clusterMonitor` on admin to inspect
+  other users' operations through `inprog`. Support legacy `$ownOps`
+  and recheck cross-user aggregation cursors on each batch. Grant
+  cross-user interruption separately through `hostManager` and `killop`.
+
 - Support the `listSessions` cluster privilege through the admin
   `clusterMonitor` role for local SCRAM accounts. Allow selected users
   or all users in `$listLocalSessions` and `$listSessions`, keep the

@@ -233,6 +233,7 @@ func cursorOwner(ctx context.Context) conninfo.Principal {
 }
 
 type currentOpOptions struct {
+	allUsers        bool
 	idleConnections bool
 	idleCursors     bool
 }
@@ -260,7 +261,7 @@ func (h *Handler) currentOperations(owner conninfo.Principal, options currentOpO
 	docs := make([]*types.Document, 0)
 	busyCursors := make(map[int64]bool)
 	for id, op := range h.operations {
-		if op.owner != owner {
+		if !options.allUsers && op.owner != owner {
 			continue
 		}
 		elapsed := now.Sub(op.start)
@@ -277,7 +278,7 @@ func (h *Handler) currentOperations(owner conninfo.Principal, options currentOpO
 			cursorID := op.target.(int64)
 			busyCursors[cursorID] = true
 			if h.cursors != nil {
-				if c := h.cursors.Get(cursorID); c != nil && c.Owner == owner {
+				if c := h.cursors.Get(cursorID); c != nil && c.Owner == op.owner {
 					if detail := currentOpCursor(c); detail != nil {
 						doc.Set("cursor", detail)
 					}
@@ -288,7 +289,7 @@ func (h *Handler) currentOperations(owner conninfo.Principal, options currentOpO
 	}
 	if options.idleCursors && h.cursors != nil {
 		for _, c := range h.cursors.All() {
-			if c.Owner != owner || busyCursors[c.ID] {
+			if (!options.allUsers && c.Owner != owner) || busyCursors[c.ID] {
 				continue
 			}
 			if detail := currentOpCursor(c); detail != nil {
@@ -300,7 +301,7 @@ func (h *Handler) currentOperations(owner conninfo.Principal, options currentOpO
 	}
 	if options.idleConnections {
 		for id, connection := range h.connections {
-			if !connection.idle || connection.owner != owner {
+			if !connection.idle || (!options.allUsers && connection.owner != owner) {
 				continue
 			}
 			doc := must.NotFail(types.NewDocument("type", "idleConnection", "active", false, "connectionId", id))
@@ -333,8 +334,11 @@ func (h *Handler) currentOpDocuments(ctx context.Context, value any) ([]*types.D
 				return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrTypeMismatch,
 					fmt.Sprintf("BSON field '$currentOp.%s' is the wrong type '%s', expected type 'bool'", key, handlerparams.AliasFromType(val)))
 			}
-			if enabled && key == "allUsers" && owner.Username != "" {
-				return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrUnauthorized, "$currentOp can only list operations belonging to the current user")
+			if key == "allUsers" {
+				options.allUsers = enabled && common.HasClusterAction(ctx, "inprog")
+				if enabled && !options.allUsers && owner.Username != "" {
+					return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrUnauthorized, "$currentOp can only list operations belonging to the current user")
+				}
 			}
 			if key == "idleConnections" {
 				options.idleConnections = enabled
@@ -352,7 +356,7 @@ func (h *Handler) currentOpDocuments(ctx context.Context, value any) ([]*types.D
 	}
 	docs := h.currentOperations(owner, options)
 	if idleSessions && h.sessions != nil {
-		for _, tx := range h.sessions.IdleTransactions(ctx) {
+		for _, tx := range h.sessions.VisibleIdleTransactions(ctx, options.allUsers) {
 			open, active := tx.Open.Microseconds(), tx.Active.Microseconds()
 			params := must.NotFail(types.NewDocument("txnNumber", tx.Number, "autocommit", false))
 			transaction := must.NotFail(types.NewDocument("parameters", params,
@@ -371,7 +375,22 @@ func (h *Handler) MsgCurrentOp(connCtx context.Context, msg *wire.OpMsg) (*wire.
 	if err != nil {
 		return nil, err
 	}
-	docs := h.currentOperations(owner, currentOpOptions{})
+	doc, err := opMsgDocument(msg)
+	if err != nil {
+		return nil, err
+	}
+	var own bool
+	if value, err := doc.Get("$ownOps"); err == nil {
+		own, err = handlerparams.GetBoolOptionalParam("$ownOps", value)
+		if err != nil {
+			return nil, err
+		}
+	}
+	all := !own && common.HasClusterAction(connCtx, "inprog")
+	if !own && !all && common.HasLocalRoleRestrictions(connCtx) {
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrUnauthorized, "currentOp requires inprog or $ownOps: true")
+	}
+	docs := h.currentOperations(owner, currentOpOptions{allUsers: all})
 	operations := types.MakeArray(len(docs))
 	for _, doc := range docs {
 		operations.Append(doc)

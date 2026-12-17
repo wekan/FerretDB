@@ -451,3 +451,108 @@ func TestInterruptSessionWrite(t *testing.T) {
 	require.NoError(t, coll.FindOne(ctx, bson.M{"_id": 1, "hits": 1, "changed": bson.M{"$exists": false}}).Err())
 	require.NoError(t, coll.FindOne(ctx, bson.M{"_id": 3, "hits": bson.M{"$exists": false}}).Err())
 }
+
+func TestOperationPrivileges(t *testing.T) {
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) {
+		t.Skip("requires local SCRAM and change streams")
+	}
+	s := setup.SetupWithOpts(t, nil)
+	ctx, coll := s.Ctx, s.Collection
+	db := coll.Database()
+	user := "operation_observer"
+	monitor := bson.M{"role": "clusterMonitor", "db": "admin"}
+	host := bson.M{"role": "hostManager", "db": "admin"}
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"createUser", user}, {"pwd", "test-pass"}, {"roles", bson.A{monitor}}}).Err())
+	defer func() { require.NoError(t, db.RunCommand(ctx, bson.D{{"dropUser", user}}).Err()) }()
+	client, err := mongo.Connect(ctx, options.Client().ApplyURI(s.MongoDBURI).SetAuth(options.Credential{AuthSource: db.Name(), Username: user, Password: "test-pass", AuthMechanism: "SCRAM-SHA-256"}))
+	require.NoError(t, err)
+	defer client.Disconnect(ctx)
+	admin := client.Database("admin")
+	denied := func(err error) {
+		t.Helper()
+		var ce mongo.CommandError
+		require.ErrorAs(t, err, &ce)
+		require.EqualValues(t, 13, ce.Code)
+	}
+	_, err = coll.InsertOne(ctx, bson.M{"_id": 1})
+	require.NoError(t, err)
+	sess, err := db.Client().StartSession()
+	require.NoError(t, err)
+	defer sess.EndSession(ctx)
+	tx := mongo.NewSessionContext(ctx, sess)
+	stream, err := coll.Watch(tx, mongo.Pipeline{})
+	require.NoError(t, err)
+	defer stream.Close(tx)
+	id := stream.ID()
+	require.NotZero(t, id)
+	list := func(all bool, filter bson.M) []bson.M {
+		t.Helper()
+		c, err := admin.Aggregate(ctx, bson.A{bson.M{"$currentOp": bson.M{"allUsers": all, "idleCursors": true}}, bson.M{"$match": filter}})
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, c.All(ctx, &rows))
+		return rows
+	}
+	idle := bson.M{"type": "idleCursor", "cursor.cursorId": id}
+	require.Empty(t, list(false, idle))
+	require.Len(t, list(true, idle), 1)
+	wait, cancel := context.WithTimeout(tx, 12*time.Second)
+	defer cancel()
+	result := make(chan error, 1)
+	go func() {
+		result <- db.RunCommand(wait, bson.D{{"getMore", id}, {"collection", coll.Name()}, {"maxTimeMS", int64(8000)}}).Err()
+	}()
+	filter := bson.M{"command.getMore": id}
+	var op any
+	for deadline := time.Now().Add(4 * time.Second); time.Now().Before(deadline); {
+		if rows := list(true, filter); len(rows) == 1 {
+			op = rows[0]["opid"]
+			break
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	require.NotNil(t, op)
+	require.Empty(t, list(false, filter))
+	legacy := func(own bool) bool {
+		t.Helper()
+		var res struct {
+			Ops []bson.M `bson:"inprog"`
+		}
+		require.NoError(t, admin.RunCommand(ctx, bson.D{{"currentOp", 1}, {"$ownOps", own}}).Decode(&res))
+		for _, row := range res.Ops {
+			if row["opid"] == op {
+				return true
+			}
+		}
+		return false
+	}
+	require.True(t, legacy(false))
+	require.False(t, legacy(true))
+	kill := bson.D{{"killOp", 1}, {"op", op}}
+	denied(admin.RunCommand(ctx, kill).Err())
+	cursor, err := admin.Aggregate(ctx, bson.A{bson.M{"$currentOp": bson.M{"allUsers": true}}}, options.Aggregate().SetBatchSize(1))
+	require.NoError(t, err)
+	defer cursor.Close(ctx)
+	require.True(t, cursor.Next(ctx))
+	require.NotZero(t, cursor.ID())
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"updateUser", user}, {"roles", bson.A{host}}}).Err())
+	require.False(t, cursor.Next(ctx))
+	denied(cursor.Err())
+	_, err = admin.Aggregate(ctx, bson.A{bson.M{"$currentOp": bson.M{"allUsers": true}}})
+	denied(err)
+	var info bson.M
+	require.NoError(t, admin.RunCommand(ctx, bson.D{{"rolesInfo", "hostManager"}, {"showPrivileges", true}}).Decode(&info))
+	require.Equal(t, bson.A{bson.M{"resource": bson.M{"cluster": true}, "actions": bson.A{"killop"}}}, info["roles"].(bson.A)[0].(bson.M)["privileges"])
+	denied(admin.RunCommand(ctx, bson.D{{"currentOp", 1}}).Err())
+	require.False(t, legacy(true))
+	denied(client.Database(db.Name()).Collection(coll.Name()).FindOne(ctx, bson.M{}).Err())
+	require.NoError(t, admin.RunCommand(ctx, kill).Err())
+	select {
+	case err := <-result:
+		var ce mongo.CommandError
+		require.ErrorAs(t, err, &ce)
+		require.EqualValues(t, 11601, ce.Code)
+	case <-wait.Done():
+		t.Fatal("cross-user killOp did not interrupt getMore")
+	}
+}

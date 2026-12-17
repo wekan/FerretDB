@@ -281,7 +281,7 @@ func TestSessionListingPrivileges(t *testing.T) {
 	denied(err)
 	var info bson.M
 	require.NoError(t, admin.RunCommand(ctx, bson.D{{"rolesInfo", "clusterMonitor"}, {"showPrivileges", true}}).Decode(&info))
-	require.Contains(t, info["roles"].(bson.A)[0].(bson.M)["privileges"], bson.M{"resource": bson.M{"cluster": true}, "actions": bson.A{"listSessions"}})
+	require.Contains(t, info["roles"].(bson.A)[0].(bson.M)["privileges"], bson.M{"resource": bson.M{"cluster": true}, "actions": bson.A{"inprog", "listSessions"}})
 	var cursors []*mongo.Cursor
 	for _, stage := range []string{"$listLocalSessions", "$listSessions"} {
 		for _, tc := range []struct {

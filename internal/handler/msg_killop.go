@@ -27,7 +27,7 @@ import (
 	"github.com/FerretDB/FerretDB/internal/util/must"
 )
 
-// MsgKillOp interrupts one active operation of the caller.
+// MsgKillOp interrupts an authorized active operation.
 func (h *Handler) MsgKillOp(ctx context.Context, msg *wire.OpMsg) (*wire.OpMsg, error) {
 	doc, err := opMsgDocument(msg)
 	if err != nil {
@@ -50,20 +50,20 @@ func (h *Handler) MsgKillOp(ctx context.Context, msg *wire.OpMsg) (*wire.OpMsg, 
 	if err != nil {
 		return nil, err
 	}
-	if err = h.interruptOperation(owner, id); err != nil {
+	if err = h.interruptOperation(ctx, owner, id); err != nil {
 		return nil, err
 	}
 	return documentOpMsg(must.NotFail(types.NewDocument("info", "attempting to kill op", "ok", float64(1))))
 }
 
-func (h *Handler) interruptOperation(owner conninfo.Principal, id int64) error {
+func (h *Handler) interruptOperation(ctx context.Context, owner conninfo.Principal, id int64) error {
 	h.operationsMu.Lock()
 	defer h.operationsMu.Unlock()
 	op, ok := h.operations[id]
 	if !ok {
 		return nil
 	}
-	if op.owner != owner {
+	if op.owner != owner && !common.HasClusterAction(ctx, "killop") {
 		return handlererrors.NewCommandErrorMsg(handlererrors.ErrUnauthorized, "killOp can only interrupt operations belonging to the current user")
 	}
 	op.cancel(errOperationKilled)

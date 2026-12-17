@@ -322,21 +322,31 @@ type IdleTransaction struct {
 // IdleTransactions snapshots only the caller's live transactions. Never wait
 // for a statement or commit, since those transactions are active.
 func (r *Registry) IdleTransactions(ctx context.Context) []IdleTransaction {
+	return r.VisibleIdleTransactions(ctx, false)
+}
+
+// VisibleIdleTransactions includes other principals only after authorization.
+func (r *Registry) VisibleIdleTransactions(ctx context.Context, all bool) []IdleTransaction {
 	user := getUserID(ctx)
 	r.rw.RLock()
 	defer r.rw.RUnlock()
 	var result []IdleTransaction
-	for id, info := range r.sessions[user] {
-		if info.ended || time.Since(info.lastUsed) > r.timeout || !info.txnMu.TryLock() {
+	for principal, sessions := range r.sessions {
+		if !all && principal != user {
 			continue
 		}
-		tx := info.txn
-		if tx != nil && tx.storage != nil && tx.ctx.Err() == nil && info.ctx.Err() == nil {
-			expires, _ := tx.ctx.Deadline()
-			result = append(result, IdleTransaction{ID: id, User: user, Number: tx.number,
-				Started: tx.started, Expires: expires, Open: time.Since(tx.started), Active: tx.active})
+		for id, info := range sessions {
+			if info.ended || time.Since(info.lastUsed) > r.timeout || !info.txnMu.TryLock() {
+				continue
+			}
+			tx := info.txn
+			if tx != nil && tx.storage != nil && tx.ctx.Err() == nil && info.ctx.Err() == nil {
+				expires, _ := tx.ctx.Deadline()
+				result = append(result, IdleTransaction{ID: id, User: principal, Number: tx.number,
+					Started: tx.started, Expires: expires, Open: time.Since(tx.started), Active: tx.active})
+			}
+			info.txnMu.Unlock()
 		}
-		info.txnMu.Unlock()
 	}
 	return result
 }

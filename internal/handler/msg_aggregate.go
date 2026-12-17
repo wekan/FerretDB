@@ -361,7 +361,12 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 					"$currentOp must be run against the 'admin' database with {aggregate: 1}")
 			}
 			sourceStart := time.Now()
-			supplied, err = h.currentOpDocuments(connCtx, must.NotFail(d.Get("$currentOp")))
+			spec := must.NotFail(d.Get("$currentOp"))
+			if opts, ok := spec.(*types.Document); ok {
+				all, _ := opts.Get("allUsers")
+				listingData = &diagnosticCursor{stage: "$currentOp", allUsers: all == true}
+			}
+			supplied, err = h.currentOpDocuments(connCtx, spec)
 			if len(stageStats) > 0 {
 				stageStats[0].Elapsed += time.Since(sourceStart)
 			}
@@ -386,7 +391,7 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 			}
 			spec := must.NotFail(d.Get("$listLocalSessions"))
 			sourceStart := time.Now()
-			listingData = &sessionListCursor{stage: "$listLocalSessions", spec: spec}
+			listingData = &diagnosticCursor{stage: "$listLocalSessions", spec: spec}
 			supplied, err = h.listLocalSessionDocuments(connCtx, spec)
 			if len(stageStats) > 0 {
 				stageStats[0].Elapsed += time.Since(sourceStart)
@@ -409,7 +414,7 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 			}
 			sourceStart := time.Now()
 			spec := must.NotFail(d.Get("$listSessions"))
-			listingData = &sessionListCursor{stage: "$listSessions", spec: spec}
+			listingData = &diagnosticCursor{stage: "$listSessions", spec: spec}
 			supplied, err = h.listSessionDocuments(connCtx, spec)
 			if len(stageStats) > 0 {
 				stageStats[0].Elapsed += time.Since(sourceStart)

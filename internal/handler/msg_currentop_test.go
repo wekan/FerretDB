@@ -46,12 +46,12 @@ func TestCurrentOperationsIsolation(t *testing.T) {
 	require.Equal(t, []string{"find", "$db"}, command.Keys())
 
 	id := must.NotFail(own[0].Get("opid")).(int64)
-	require.Error(t, h.interruptOperation(conninfo.Principal{Username: "reader", AuthDB: "two"}, id))
+	require.Error(t, h.interruptOperation(ctx, conninfo.Principal{Username: "reader", AuthDB: "two"}, id))
 	replacement := conninfo.Principal{Username: "reader", AuthDB: "one", UserID: "replacement"}
 	require.Empty(t, h.currentOperations(replacement, currentOpOptions{}))
-	require.Error(t, h.interruptOperation(replacement, id))
+	require.Error(t, h.interruptOperation(ctx, replacement, id))
 	require.NoError(t, operationCtx.Err())
-	require.NoError(t, h.interruptOperation(conninfo.Principal{Username: "reader", AuthDB: "one"}, id))
+	require.NoError(t, h.interruptOperation(ctx, conninfo.Principal{Username: "reader", AuthDB: "one"}, id))
 	require.ErrorIs(t, operationCtx.Err(), context.Canceled)
 	require.Error(t, InterruptedOperation(operationCtx))
 
@@ -72,6 +72,7 @@ func TestDiagnosticConnectionLifecycle(t *testing.T) {
 	require.Empty(t, h.currentOperations(conninfo.Principal{Username: "reader", AuthDB: "one"}, currentOpOptions{}))
 	idle := h.currentOperations(conninfo.Principal{Username: "reader", AuthDB: "one"}, currentOpOptions{idleConnections: true})
 	require.Len(t, idle, 1)
+	require.Len(t, h.currentOperations(conninfo.Principal{Username: "observer"}, currentOpOptions{allUsers: true, idleConnections: true}), 1)
 	require.Equal(t, "idleConnection", must.NotFail(idle[0].Get("type")))
 	require.Equal(t, info.ID, must.NotFail(idle[0].Get("connectionId")))
 

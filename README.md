@@ -112,7 +112,8 @@ the `--setup-database`, `--setup-username`, and `--setup-password` options.
 Keep this trusted account configured to manage local users. Assign
 [`read`, `readWrite`, `readAnyDatabase` or `readWriteAnyDatabase` roles](docs/reference/supported-commands.md#local-database-roles)
 before upgrading users with empty grants. For cross-user session listings,
-see [the supported clusterMonitor privilege](docs/reference/supported-commands.md#session-listing-privileges).
+see [the supported clusterMonitor privileges](docs/reference/supported-commands.md#session-listing-privileges).
+See [operation monitoring and cancellation](docs/reference/supported-commands.md#operation-cancellation) for separate monitoring and interruption grants.
 Authorization coverage is partial.
 You can also [restrict new SCRAM logins by IP address](docs/reference/supported-commands.md#local-scram-address-restrictions).
 Do not rely on this experimental mode for tenant isolation.

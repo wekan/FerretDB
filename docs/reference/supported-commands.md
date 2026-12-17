@@ -1016,8 +1016,8 @@ Do not use these checks as a tenant security boundary.
 
 #### Session listing privileges
 
-The local SCRAM implementation of `clusterMonitor` currently grants the
-`listSessions` cluster action only. It does not grant application data
+The local SCRAM implementation of `clusterMonitor` grants the
+`listSessions` and [`inprog`](#operation-cancellation) cluster actions. It does not grant application data
 access, direct reads of `config.system.sessions`, or session termination.
 As the setup user, grant the role to an existing account in `reports`.
 
@@ -1418,9 +1418,8 @@ Use the same transaction to continue or close a cursor with `getMore` or
 `killCursors`.
 Cursor ownership includes the username, authentication database and,
 for local SCRAM accounts, the account ID. Dropping and recreating a user
-creates a new identity even with the same password. The new account cannot
-inspect or interrupt the old account's operations through `currentOp` or
-`killOp`. Revoking a database read grant blocks subsequent `getMore`
+creates a new identity even with the same password. Inspecting or
+interrupting the old account's operations then requires a cross-user grant. Revoking a database read grant blocks subsequent `getMore`
 requests on the existing connection.
 
 A replacement account or a same-named user from another database receives
@@ -1874,7 +1873,7 @@ starts a new batch, processing stops with the missing match error
 | `$changeStream`      | 🟡     | [Collection and database watches](../aggregation-operations/aggregation-stages.md#change-streams) on SQLite and PostgreSQL support durable resume tokens, event filtering, and supported expanded events. SQLite and native PostgreSQL also support deployment watches with `allChangesForCluster: true` on `admin`. |
 | `$collStats`         | ✅     | `storageStats.scale` uses a positive 32-bit factor |
 | `$count`             | ✅    | Supported |
-| `$currentOp`         | ⚠️     | First stage of a database-level pipeline on `admin`. Lists active operations for the current identity with command names, namespaces, and elapsed time. Open transactions between statements appear as `type: "idleSession"` with `lsid`, transaction parameters, start and expiry times, and open, active and inactive durations in microseconds. Set `idleSessions: false` to omit them. Set `idleConnections: true` to include idle connections and `idleCursors: true` to include open cursors between batches. `connectionId` matches the ID returned by `hello`. |
+| `$currentOp`         | ⚠️     | First stage of a database-level pipeline on `admin`. Lists active operations for the current identity with command names, namespaces, and elapsed time. With the local `clusterMonitor` role, set `allUsers: true` to include other identities. Open transactions between statements appear as `type: "idleSession"` with `lsid`, transaction parameters, start and expiry times, and open, active and inactive durations in microseconds. Set `idleSessions: false` to omit them. Set `idleConnections: true` to include idle connections and `idleCursors: true` to include open cursors between batches. `connectionId` matches the ID returned by `hello`. |
 | `$densify`           | ✅     | Supports numeric and date ranges, including Decimal128 bounds and steps. Explicit unpartitioned ranges can generate values on empty input. |
 | `$documents`         | ✅     | First stage of a database-level aggregation or a collectionless `$lookup` or `$unionWith` pipeline. The expression must produce an array of documents. |
 | `$facet`             | ✅     | Named branches include collection-backed `$lookup` and `$unionWith` stages. Inside a `$lookup` pipeline, branches inherit the lookup variables and use the supported scoped pipeline stages. |
@@ -2552,7 +2551,7 @@ The local suite exercises these plans on Turso and DuckDB.
 | `killCursors`                     |                                |                           | ✅     |                                                           |
 |                                   | `cursors`                      |                           | ✅     |                                                           |
 |                                   | `comment`                      |                           | ⚠️     |                                                           |
-| `killOp`                          |                                |                           | ⚠️     | Interrupts active operations owned by the caller. See [Operation cancellation](#operation-cancellation). |
+| `killOp`                          |                                |                           | ⚠️     | Interrupts an active operation owned by the caller or covered by `killop`. See [Operation cancellation](#operation-cancellation). |
 |                                   | `op`                           |                           | ⚠️     |                                                           |
 |                                   | `comment`                      |                           | ⚠️     |                                                           |
 | `listCollections`                 |                                |                           | ✅     |                                                           |
@@ -2596,6 +2595,36 @@ The local suite exercises these plans on Turso and DuckDB.
 |                                   | `comment`                      |                           | ⚠️     |                                                           |
 
 ### Operation cancellation
+
+Local SCRAM accounts can inspect their own operations with `$currentOp`
+and interrupt them with `killOp`. For the legacy command, use
+`db.adminCommand({ currentOp: 1, $ownOps: true })`.
+
+FerretDB supports these parts of MongoDB's built-in roles on `admin`.
+
+| Role | Supported actions | Cross-user access |
+| --- | --- | --- |
+| `clusterMonitor` | `inprog`, `listSessions` | Inspect operations and sessions. |
+| `hostManager` | `killop` | Interrupt an operation by ID. |
+
+Grant each role separately. Neither grants application data access.
+The legacy `currentOp` command lists all users for a monitor unless
+`$ownOps: true` is set. The aggregation stage defaults to the caller.
+For example, a monitor can inspect active operations across users with
+the following pipeline.
+
+```javascript
+db.getSiblingDB("admin").aggregate([
+  { $currentOp: { allUsers: true, idleSessions: false } },
+  { $match: { active: true } },
+  { $project: { opid: 1, ns: 1, secs_running: 1 } }
+])
+```
+
+The same `allUsers` selection applies to requested idle connections,
+cursors and transactions. Revoking the monitor grant blocks subsequent
+batches of a cross-user listing. Monitoring does not transfer cursor
+ownership or permission to interrupt other users.
 
 Run `$currentOp` on `admin` to find the `opid` of an active operation.
 Use that ID with `killOp` on the same server. For example, in mongosh,

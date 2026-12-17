@@ -86,6 +86,7 @@ func TestTransactionLifecycle(t *testing.T) {
 	other := connection()
 	conninfo.Get(other).SetAuth("other", "", nil, "admin")
 	require.Empty(t, r.IdleTransactions(other))
+	require.Equal(t, idle[0].User, r.VisibleIdleTransactions(other, true)[0].User)
 	require.NoError(t, r.RunTransaction(connection(), request, 1, "db", nil, run))
 	require.NoError(t, r.FinishTransaction(ctx, request, 1, true))
 	require.Empty(t, r.IdleTransactions(ctx))

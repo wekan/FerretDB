@@ -63,7 +63,7 @@ func (h *Handler) sessionListUsers(ctx context.Context, stage string, value any)
 	if username != "" && authDB == "" {
 		authDB = "admin"
 	}
-	monitor := common.CanListSessions(ctx)
+	monitor := common.HasClusterAction(ctx, "listSessions")
 	if allUsers && !monitor && (username != "" || stage == "$listLocalSessions") {
 		return nil, sessionListUnauthorized(stage)
 	}
@@ -173,15 +173,37 @@ func (h *Handler) runSessionCatalogRefresh(catalog backends.SessionCatalog) {
 	}
 }
 
-// sessionListCursor retains the selection for authorization on every batch.
-type sessionListCursor struct {
-	stage string
-	spec  any
+// diagnosticCursor retains the selection for authorization on every batch.
+type diagnosticCursor struct {
+	allUsers bool
+	stage    string
+	spec     any
 }
 
-// sessionPipeline permits a synthetic session source without granting
+// checkDiagnosticCursor verifies the original selection against the
+// current grants. Ordinary namespaces still require a database read grant.
+func (h *Handler) checkDiagnosticCursor(ctx context.Context, id int64, db, collection string) (bool, error) {
+	c := h.cursors.Get(id)
+	if c == nil || c.Owner != cursorOwner(ctx) || c.DB != db || c.Collection != collection {
+		return false, nil
+	}
+	listing, ok := c.Data.(*diagnosticCursor)
+	if !ok || listing == nil {
+		return false, nil
+	}
+	if listing.stage == "$currentOp" {
+		if listing.allUsers && !common.HasClusterAction(ctx, "inprog") {
+			return false, handlererrors.NewCommandErrorMsg(handlererrors.ErrUnauthorized, "Reading this cursor requires inprog")
+		}
+		return true, nil
+	}
+	_, err := h.sessionListUsers(ctx, listing.stage, listing.spec)
+	return true, err
+}
+
+// diagnosticPipeline permits a synthetic diagnostic source without granting
 // reads of config.system.sessions or other collections through subpipelines.
-func sessionPipeline(doc *types.Document) bool {
+func diagnosticPipeline(doc *types.Document) bool {
 	if doc.Command() != "aggregate" {
 		return false
 	}
@@ -200,7 +222,7 @@ func sessionPipeline(doc *types.Document) bool {
 		}
 		name := stage.Command()
 		if i == 0 {
-			if !(name == "$listLocalSessions" && collectionless && db == "admin" || name == "$listSessions" && db == "config" && collection == "system.sessions") {
+			if !((name == "$listLocalSessions" || name == "$currentOp") && collectionless && db == "admin" || name == "$listSessions" && db == "config" && collection == "system.sessions") {
 				return false
 			}
 			continue

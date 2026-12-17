@@ -420,7 +420,7 @@ func (h *Handler) MsgRolesInfo(ctx context.Context, msg *wire.OpMsg) (*wire.OpMs
 			refs.Append("read")
 			refs.Append("readWrite")
 			if db == "admin" {
-				refs.Append("readAnyDatabase", "readWriteAnyDatabase", "clusterMonitor")
+				refs.Append("readAnyDatabase", "readWriteAnyDatabase", "clusterMonitor", "hostManager")
 			}
 		}
 	}
@@ -452,8 +452,8 @@ func (h *Handler) MsgRolesInfo(ctx context.Context, msg *wire.OpMsg) (*wire.OpMs
 			if grant.Global {
 				scope = ""
 			}
-			if grant.Monitor {
-				appendSessionPrivileges(actions)
+			if grant.Monitor || grant.HostManager {
+				appendDiagnosticPrivileges(actions, grant.Monitor, grant.HostManager)
 			} else {
 				appendDatabasePrivileges(actions, scope, grant.Write)
 			}
@@ -501,7 +501,7 @@ func addInheritedDetails(user *types.Document, roles *types.Array, restrictions 
 
 func databasePrivileges(roles *types.Array) *types.Array {
 	var databases []string
-	var monitor bool
+	var monitor, host bool
 	write := map[string]bool{}
 	for i := range roles.Len() {
 		role := must.NotFail(roles.Get(i)).(*types.Document)
@@ -511,8 +511,9 @@ func databasePrivileges(roles *types.Array) *types.Array {
 		if !ok {
 			continue
 		}
-		if grant.Monitor {
-			monitor = true
+		if grant.Monitor || grant.HostManager {
+			monitor = monitor || grant.Monitor
+			host = host || grant.HostManager
 			continue
 		}
 		if grant.Global {
@@ -524,8 +525,8 @@ func databasePrivileges(roles *types.Array) *types.Array {
 		write[db] = write[db] || grant.Write
 	}
 	result := types.MakeArray(2 * len(databases))
-	if monitor {
-		appendSessionPrivileges(result)
+	if monitor || host {
+		appendDiagnosticPrivileges(result, monitor, host)
 	}
 	for _, db := range databases {
 		appendDatabasePrivileges(result, db, write[db])
@@ -557,7 +558,14 @@ func appendDatabasePrivileges(result *types.Array, db string, write bool) {
 	}
 }
 
-func appendSessionPrivileges(result *types.Array) {
+func appendDiagnosticPrivileges(result *types.Array, monitor, host bool) {
+	actions := types.MakeArray(3)
+	if monitor {
+		actions.Append("inprog", "listSessions")
+	}
+	if host {
+		actions.Append("killop")
+	}
 	resource := must.NotFail(types.NewDocument("cluster", true))
-	result.Append(must.NotFail(types.NewDocument("resource", resource, "actions", must.NotFail(types.NewArray("listSessions")))))
+	result.Append(must.NotFail(types.NewDocument("resource", resource, "actions", actions)))
 }

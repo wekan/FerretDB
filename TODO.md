@@ -282,8 +282,7 @@ newest push, and the platforms each test image publishes from its registry.
   the deletion transaction. The shared SQL path is verified on Turso and DuckDB.
   SQLite matches MongoDB's rejection of index-level TTL changes on time-series
   collections, which use collection-level retention for `collMod`.
-- **Operation listing parity:** support cross-user access through
-  the `inprog` and `killop` privileges.
+- **Operation listing parity:** extend diagnostic grants to custom roles.
   Investigate interrupting PCRE2 matches when automatic callouts cannot
   be compiled or an engine optimization runs between callouts.
 - **Session listing parity:** verify HANA DocStore and hosted shared SQL
