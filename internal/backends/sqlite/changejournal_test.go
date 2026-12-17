@@ -900,3 +900,95 @@ func TestTransactionDurabilityExclusive(t *testing.T) {
 	insert(tx.Context(ctx), 2)
 	require.NoError(t, tx.Commit())
 }
+
+func TestTransactionDurabilityDropRestore(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Ctx(t)
+	root, backup := t.TempDir(), t.TempDir()
+	open := func(dir string) backends.Backend {
+		return must.NotFail(NewBackend(&NewBackendParams{URI: "file:" + dir + "/", L: testutil.Logger(t), P: must.NotFail(state.NewProvider("")), BatchSize: 1}))
+	}
+	b := open(root)
+	defer func() { b.Close() }()
+	key := backends.CommitIdentity{ID: [16]byte{1}, User: [32]byte{2}, Number: 7}
+	begin := func() (backends.Transaction, error) {
+		db := must.NotFail(b.Database("orders"))
+		return db.(backends.TransactionDatabase).BeginTransaction(backends.WithCommitIdentity(ctx, key))
+	}
+	write := func() {
+		t.Helper()
+		tx := must.NotFail(begin())
+		if lazy, ok := tx.(backends.WriteTransaction); ok {
+			require.NoError(t, lazy.PrepareWrite(ctx))
+		}
+		coll := must.NotFail(must.NotFail(b.Database("orders")).Collection("items"))
+		doc := must.NotFail(types.NewDocument("_id", key.Number))
+		_, err := coll.InsertAll(tx.Context(ctx), &backends.InsertAllParams{Docs: []*types.Document{doc}})
+		require.NoError(t, err)
+		require.NoError(t, tx.Commit())
+	}
+	check := func(number int64, visible int) {
+		t.Helper()
+		catalog := b.(backends.SessionCatalogBackend).SessionCatalog().(backends.CommitCatalog)
+		n, _, found, err := catalog.LastCommit(ctx, key)
+		require.NoError(t, err)
+		require.True(t, found)
+		require.Equal(t, number, n)
+		res, err := b.ListDatabases(ctx, &backends.ListDatabasesParams{Name: "orders"})
+		require.NoError(t, err)
+		require.Len(t, res.Databases, visible)
+	}
+	write()
+	check(7, 1)
+	db := b.(backends.SessionCatalogBackend).SessionCatalog().(*backend).r.DatabaseGetExisting(ctx, "orders")
+	_, err := db.ExecContext(ctx, "VACUUM INTO ?", backup+"/orders.sqlite")
+	require.NoError(t, err)
+	key.Number++
+	// A database path becomes inaccessible between the initial number
+	// check and the commit. Neither the insert nor the marker may survive.
+	pending := must.NotFail(begin())
+	coll := must.NotFail(must.NotFail(b.Database("orders")).Collection("items"))
+	doc := must.NotFail(types.NewDocument("_id", key.Number))
+	_, err = coll.InsertAll(pending.Context(ctx), &backends.InsertAllParams{Docs: []*types.Document{doc}})
+	require.NoError(t, err)
+	bad := root + "/unavailable.sqlite"
+	require.NoError(t, os.Mkdir(bad, 0700))
+	require.ErrorIs(t, pending.Commit(), backends.ErrCommitRejected)
+	_, err = begin()
+	require.ErrorIs(t, err, backends.ErrCommitRejected)
+	catalog := b.(backends.SessionCatalogBackend).SessionCatalog().(backends.CommitCatalog)
+	_, _, found, err := catalog.LastCommit(ctx, key)
+	require.Error(t, err)
+	require.False(t, found)
+	require.NoError(t, os.Remove(bad))
+	check(7, 1)
+	write()
+	require.NoError(t, b.DropDatabase(ctx, &backends.DropDatabaseParams{Name: "orders"}))
+	check(8, 0)
+	b.Close()
+	b = open(root)
+	check(8, 0)
+	_, err = begin()
+	require.ErrorIs(t, err, backends.ErrAlreadyCommitted)
+	// Expiration must also visit the hidden file without resurrecting it.
+	cutoff := time.Now().Add(time.Hour)
+	require.NoError(t, b.(backends.SessionCatalogBackend).SessionCatalog().RefreshSessions(ctx, nil, cutoff))
+	_, _, found, err = b.(backends.SessionCatalogBackend).SessionCatalog().(backends.CommitCatalog).LastCommit(ctx, key)
+	require.NoError(t, err)
+	require.False(t, found)
+	key.Number++
+	write()
+	check(9, 1)
+	count := func() int64 {
+		coll := must.NotFail(must.NotFail(b.Database("orders")).Collection("items"))
+		return must.NotFail(coll.CountAll(ctx, new(backends.CountAllParams))).Count
+	}
+	require.EqualValues(t, 1, count())
+	b.Close()
+	b = open(backup)
+	check(7, 1)
+	require.EqualValues(t, 1, count())
+	key.Number = 7
+	_, err = begin()
+	require.ErrorIs(t, err, backends.ErrAlreadyCommitted)
+}

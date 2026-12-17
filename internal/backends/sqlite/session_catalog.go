@@ -107,9 +107,9 @@ func (b *backend) ListSessions(ctx context.Context, users [][32]byte, cutoff tim
 	return records, rows.Err()
 }
 
-const commitTable = "_ferretdb_transaction_commits"
+const commitTable = metadata.CommitTable
 
-// LastCommit searches the visible database files because commitTransaction
+// LastCommit searches active and retired database files because commitTransaction
 // is sent to admin and carries no application database name.
 func (b *backend) LastCommit(ctx context.Context, key backends.CommitIdentity) (int64, bool, bool, error) {
 	return lastCommit(ctx, b.r, key)
@@ -140,11 +140,16 @@ func lastCommit(ctx context.Context, r *metadata.Registry, key backends.CommitId
 }
 
 func visitCommitTables(ctx context.Context, r *metadata.Registry, visit func(*fsql.DB) error) error {
-	for _, name := range r.DatabaseList(ctx) {
-		db := r.DatabaseGetExisting(ctx, name)
-		if db == nil {
-			continue
+	dbs, err := r.CommitDatabases(ctx)
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
+		// Avoid publishing a commit against a partial view of history.
+		// Keep database names and filesystem errors out of client replies.
+		return errors.Join(backends.ErrCommitRejected, err)
+	}
+	for _, db := range dbs {
 		var exists bool
 		if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name=? AND type='table')", commitTable).Scan(&exists); err != nil {
 			return err

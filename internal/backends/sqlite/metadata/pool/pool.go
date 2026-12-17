@@ -292,20 +292,49 @@ func (p *Pool) Discover(ctx context.Context, name string, registered func(*fsql.
 
 // FileNames returns candidate database names that may have appeared since startup.
 func (p *Pool) FileNames() []string {
+	names, _ := p.fileNames(false)
+	return names
+}
+
+// CommitFiles requires a complete directory listing. A missing pooled
+// database or non-regular file could conceal a newer session outcome.
+func (p *Pool) CommitFiles() ([]string, error) {
+	return p.fileNames(true)
+}
+
+func (p *Pool) fileNames(strict bool) ([]string, error) {
 	if p.memory() {
-		return nil
+		return nil, nil
 	}
+	p.rw.RLock()
+	defer p.rw.RUnlock()
 	entries, err := os.ReadDir(p.uri.Path)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	var names []string
 	for _, entry := range entries {
-		if entry.Type().IsRegular() && strings.HasSuffix(entry.Name(), p.ext) {
-			names = append(names, p.databaseName(entry.Name()))
+		if !strings.HasSuffix(entry.Name(), p.ext) {
+			continue
+		}
+		if !entry.Type().IsRegular() {
+			if strict {
+				return nil, fmt.Errorf("invalid SQLite database file %q", entry.Name())
+			}
+			continue
+		}
+		names = append(names, p.databaseName(entry.Name()))
+	}
+	if strict {
+		sort.Strings(names)
+		for name := range p.dbs {
+			i := sort.SearchStrings(names, name)
+			if i == len(names) || names[i] != name {
+				return nil, fmt.Errorf("missing SQLite database file for %q", name)
+			}
 		}
 	}
-	return names
+	return names, nil
 }
 
 // GetOrCreate returns an existing database by valid name, or creates a new one.

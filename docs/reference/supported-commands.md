@@ -1659,7 +1659,7 @@ commit marker.
 
 If SQLite reports `SQLITE_FULL` or `SQLITE_IOERR` during commit, FerretDB
 discards the file connection and checks for a matching marker. Because
-`commitTransaction` is sent to `admin`, FerretDB checks the visible
+`commitTransaction` is sent to `admin`, FerretDB checks active and retired
 database files and uses the highest recorded number for that user and
 session. A matching marker confirms success even after a restart. Retry
 only the commit with the original session and transaction number. A retry
@@ -1668,9 +1668,25 @@ cannot retroactively request stronger durability.
 If the live outcome remains uncertain, FerretDB returns `HostUnreachable`
 (6) with `RetryableWriteError`. This can indicate a local storage problem.
 After restoring storage, retry the commit. If the record is unavailable,
-check application data before replaying any writes. Dropping a database,
-restoring an older backup or expiring an inactive session can remove the
-evidence of a commit.
+check application data before replaying any writes.
+
+When a database has a commit table, `dropDatabase` removes its collections
+and hides the database from `listDatabases`. FerretDB retains the file so
+that commit retries can still find the original outcome. Confirming an
+earlier commit never recreates the dropped collections. Session refresh
+can expire old markers in hidden files.
+
+A SQLite backup contains the commit history as of the snapshot. For
+example, restoring a `VACUUM INTO` snapshot taken after transaction 7
+cannot confirm transaction 8. Restore all database files from a consistent
+point in time with the servers stopped. Reconcile later writes before
+resuming the application.
+
+Keep unrelated files and directories with the configured database extension
+outside the data directory. If FerretDB cannot inspect the database files,
+it rejects new transaction starts and rolls back pending writes at the
+final check. Restore access before retrying. A missing file that was
+already absent at startup cannot be detected from the directory alone.
 
 FerretDB processes using the same SQLite directory and database filename
 settings coordinate the final transaction number check through

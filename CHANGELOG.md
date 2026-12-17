@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Preserve SQLite commit history when dropping a database. Include hidden
+  files in recovery and session expiry, and reject transactions when the
+  commit history scan fails. Test reopening, recreation and recovery from
+  an older SQLite snapshot.
+
 - Coordinate file-backed SQLite transaction commits across FerretDB
   processes sharing the same database directory. Recheck session numbers
   under a SQLite lock before committing, roll back duplicate and stale

@@ -51,6 +51,9 @@ const (
 
 	// SQLite table name where FerretDB metadata is stored.
 	metadataTableName = backends.ReservedPrefix + "collections"
+
+	// CommitTable retains session outcomes across logical database drops.
+	CommitTable = backends.ReservedPrefix + "transaction_commits"
 )
 
 // Parts of Prometheus metric names.
@@ -491,6 +494,27 @@ func indexCreateSQL(table string, index IndexInfo) string {
 	return statement
 }
 
+// CommitDatabases includes retired files that are hidden from listDatabases.
+// An incomplete scan cannot establish the latest transaction number.
+func (r *Registry) CommitDatabases(ctx context.Context) ([]*fsql.DB, error) {
+	names, err := r.p.CommitFiles()
+	if err != nil {
+		return nil, err
+	}
+	dbs := make([]*fsql.DB, 0, len(names))
+	for _, name := range names {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		db := r.DatabaseGetExisting(ctx, name)
+		if db == nil {
+			return nil, fmt.Errorf("cannot verify SQLite transaction history for database %q", name)
+		}
+		dbs = append(dbs, db)
+	}
+	return dbs, nil
+}
+
 // DatabaseList returns a sorted list of existing databases.
 func (r *Registry) DatabaseList(ctx context.Context) []string {
 	for _, name := range r.p.FileNames() {
@@ -618,9 +642,9 @@ func (r *Registry) DatabaseDrop(ctx context.Context, dbName string) (bool, error
 	}
 	var retained, dropped bool
 	err := db.InTransaction(ctx, func(tx *fsql.Tx) error {
-		q := "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name IN (?, ?) AND type = 'table'), " +
+		q := "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name IN (?, ?, ?) AND type = 'table'), " +
 			"EXISTS(SELECT 1 FROM sqlite_schema WHERE name = ? AND type = 'table')"
-		if err := tx.QueryRowContext(ctx, q, databaseJournalState, retiredCollectionJournals, droppedDatabase).Scan(&retained, &dropped); err != nil {
+		if err := tx.QueryRowContext(ctx, q, databaseJournalState, retiredCollectionJournals, CommitTable, droppedDatabase).Scan(&retained, &dropped); err != nil {
 			return err
 		}
 		if !retained || dropped {
