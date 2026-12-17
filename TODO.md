@@ -131,10 +131,9 @@ newest push, and the platforms each test image publishes from its registry.
   Verify planner output and add storage-level scan counters for dry-run
   writes across backends. Verify collation defaults against later MongoDB
   releases.
-- **Regex parity:** verify remaining PCRE syntax, Unicode semantics, and
-  behavior across MongoDB versions beyond the MongoDB 8.0 aggregation
-  operand parsing and folding cases. Query and aggregation regexes have PCRE2
-  fallback for lookaround, backreferences, and anchors around final newlines.
+- **Regex parity:** verify remaining PCRE syntax and cross-version Unicode
+  behavior, including case-insensitive category properties and differences
+  between Unicode database versions.
 - **Geospatial parity:** add native spatial index execution and storage-layer
   enforcement of geospatial index keys. The command handler validates existing
   and written locations for `2d` and `2dsphere` indexes, including the

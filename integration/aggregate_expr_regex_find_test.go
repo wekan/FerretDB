@@ -238,6 +238,20 @@ func TestRegexPCREMatching(t *testing.T) {
 		name, pattern, input, miss, options string
 		matches                             bson.A
 	}{
+		{"extendedVerticalTab", "a\vb", "ab", "a\vb", "x",
+			bson.A{bson.M{"match": "ab", "idx": int32(0), "captures": bson.A{}}}},
+		{"asciiSpace", `\s+`, "é\v\t", "\u00a0", "",
+			bson.A{bson.M{"match": "\v\t", "idx": int32(1), "captures": bson.A{}}}},
+		{"asciiNonSpaceClass", `[\S]+`, "\v\u00a0", "\v", "",
+			bson.A{bson.M{"match": "\u00a0", "idx": int32(1), "captures": bson.A{}}}},
+		{"scriptExtensions", `\p{Katakana}+`, "🙂カー", "あ", "",
+			bson.A{bson.M{"match": "カー", "idx": int32(1), "captures": bson.A{}}}},
+		{"negativeScript", `\P{Hiragana}+`, "ーZ", "あー", "",
+			bson.A{bson.M{"match": "Z", "idx": int32(1), "captures": bson.A{}}}},
+		{"tenthCapture", `(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)\10`, "abcdefghijj", "abcdefghij\b", "",
+			bson.A{bson.M{"match": "abcdefghijj", "idx": int32(0), "captures": bson.A{"a", "b", "c", "d", "e", "f", "g", "h", "i", "j"}}}},
+		{"octalWithoutCapture", `\10`, "\b", "8", "",
+			bson.A{bson.M{"match": "\b", "idx": int32(0), "captures": bson.A{}}}},
 		{"lookaround", `(?<=é)(a)(?=b)`, "éab ab", "éac ab", "u",
 			bson.A{bson.M{"match": "a", "idx": int32(1), "captures": bson.A{"a"}}}},
 		{"negativeLookaround", `(?<!x)ab(?!z)`, "xab ab abz", "xab abz", "",

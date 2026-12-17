@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Match MongoDB 8.0 regex behavior for Unicode script extensions,
+  vertical tabs in `\s`, `\S` and extended mode, and numeric escapes
+  such as `\10` with and without a tenth capture. Cover query filters,
+  `$regexMatch`, `$regexFind` and `$regexFindAll` on local SQL backends.
 - Check `find` predicates for `$where` syntax errors before scanning and
   accept BSON JavaScript and statement bodies. Compile `$accumulator`
   callbacks on first use. Report JavaScript failures as error 139 and

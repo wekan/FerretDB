@@ -104,9 +104,10 @@ func (r Regex) Compile() (*CompiledRegex, error) {
 	}
 
 	expr := r.Pattern
+	var pcreEscapes bool
 	if extended != regexLiteralWhitespace || strings.ContainsRune(expr, '\\') ||
 		strings.Contains(expr, "(?") {
-		expr = rewriteRegexPattern(expr, regexModes{extended: extended})
+		expr, pcreEscapes = rewriteRegexPattern(expr, regexModes{extended: extended})
 	}
 	if opts != "" {
 		expr = "(?" + opts + ")" + expr
@@ -117,7 +118,7 @@ func (r Regex) Compile() (*CompiledRegex, error) {
 	// inline mode switch can enable multiline even without an external flag.
 	pcreAnchors := strings.ContainsRune(expr, '$') ||
 		(strings.ContainsRune(expr, '^') && (strings.ContainsRune(opts, 'm') || strings.Contains(expr, "(?")))
-	if err == nil && !pcreAnchors {
+	if err == nil && !pcreAnchors && !pcreEscapes {
 		return &CompiledRegex{linear: re}, nil
 	}
 
@@ -168,7 +169,8 @@ func (r Regex) Compile() (*CompiledRegex, error) {
 
 // rewriteRegexPattern translates PCRE escapes and applies inline modes until
 // the enclosing group ends.
-func rewriteRegexPattern(pattern string, modes regexModes) string {
+func rewriteRegexPattern(pattern string, modes regexModes) (string, bool) {
+	var pcreEscapes bool
 	var result strings.Builder
 	var groupModes []regexModes
 	inClass, classStart, classNegated, quoted := false, false, false, false
@@ -185,6 +187,11 @@ func rewriteRegexPattern(pattern string, modes regexModes) string {
 
 		case c == '\\' && i+1 < len(pattern):
 			escape := pattern[i+1]
+			// PCRE uses script extensions for Unicode properties and resolves
+			// decimal references against the number of preceding captures.
+			if escape == 'p' || escape == 'P' || (!inClass && escape >= '1' && escape <= '9') {
+				pcreEscapes = true
+			}
 			if char, size := pcreRuneEscape(pattern[i:]); size != 0 {
 				result.WriteString(`\x{` + strconv.FormatUint(uint64(char), 16) + "}")
 				i += size - 1
@@ -232,7 +239,7 @@ func rewriteRegexPattern(pattern string, modes regexModes) string {
 			if end < 0 {
 				// Let the compiler reject an unterminated comment.
 				result.WriteString(pattern[i:])
-				return result.String()
+				return result.String(), pcreEscapes
 			}
 			i += 3 + end
 
@@ -266,17 +273,17 @@ func rewriteRegexPattern(pattern string, modes regexModes) string {
 			if end := strings.IndexByte(pattern[i:], '\n'); end >= 0 {
 				i += end
 			} else {
-				return result.String()
+				return result.String(), pcreEscapes
 			}
 
-		case modes.extended != regexLiteralWhitespace && strings.ContainsRune(" \t\r\n\f", rune(c)):
+		case modes.extended != regexLiteralWhitespace && strings.ContainsRune(" \t\r\n\f\v", rune(c)):
 			// Extended mode ignores these ASCII whitespace characters.
 
 		default:
 			result.WriteByte(c)
 		}
 	}
-	return result.String()
+	return result.String(), pcreEscapes
 }
 
 // pcreRuneEscape reads a PCRE escape that specifies a single code point.
@@ -339,6 +346,10 @@ func pcreNonNewline(suffix string) bool {
 // when embedded inside another character class.
 func pcreWhitespaceClass(escape byte) string {
 	switch escape {
+	case 's':
+		return `\x09-\x0d\x20`
+	case 'S':
+		return `\x00-\x08\x0e-\x1f\x21-\x{10ffff}`
 	case 'h':
 		return `\x09\x20\x{00a0}\x{1680}\x{180e}\x{2000}-\x{200a}\x{202f}\x{205f}\x{3000}`
 	case 'H':
