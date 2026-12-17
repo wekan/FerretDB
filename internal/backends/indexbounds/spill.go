@@ -169,6 +169,23 @@ func encodeBoundKey(directions string, values []any) (string, error) {
 	return directions + string(encoded), nil
 }
 
+// Trial rows need only a key. The transaction is discarded after counting.
+func (s *boundsSortSpill) addTrialKey(ctx context.Context, values []any) error {
+	key, err := encodeBoundKey(s.directions, values)
+	if err != nil {
+		return err
+	}
+	_, err = s.insert.ExecContext(ctx, key, nil, nil)
+	return err
+}
+
+// Use the same BSON comparisons across batches as within each batch.
+func (s *boundsSortSpill) distinctTrialKeys(ctx context.Context) (int, error) {
+	var count int
+	err := s.tx.QueryRowContext(ctx, "SELECT COUNT(DISTINCT key COLLATE "+KeyCollation+") FROM rows").Scan(&count)
+	return count, err
+}
+
 func (s *boundsSortSpill) add(ctx context.Context, row boundedIndexRow) error {
 	key, err := encodeBoundKey(s.directions, row.key)
 	if err != nil {

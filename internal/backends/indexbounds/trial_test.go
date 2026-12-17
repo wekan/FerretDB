@@ -16,6 +16,7 @@ package indexbounds
 
 import (
 	"context"
+	"os"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -27,7 +28,10 @@ import (
 )
 
 func TestTrialKeyCount(t *testing.T) {
-	t.Parallel()
+	dir := t.TempDir()
+	for _, name := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(name, dir)
+	}
 	b, err := New([]backends.IndexKeyPair{{Field: "t"}, {Field: "x", Descending: true}}, nil, nil, true)
 	require.NoError(t, err)
 	values := types.MakeArray(4100)
@@ -37,15 +41,38 @@ func TestTrialKeyCount(t *testing.T) {
 	doc := must.NotFail(types.NewDocument("t", int32(1), "x", values))
 	n, err := b.TrialKeyCount(t.Context(), doc, nil)
 	require.NoError(t, err)
-	require.Equal(t, 4096, n)
+	require.Equal(t, 4100, n)
 	n, err = b.TrialKeyCount(t.Context(), doc, func(k []any) bool { return k[1].(int32) < 3 })
 	require.NoError(t, err)
 	require.Equal(t, 3, n)
 	key, err := b.ProjectionKey(doc, false, nil)
 	require.NoError(t, err)
 	require.Equal(t, int32(4099), must.NotFail(key.Get("x")))
+	// Equivalent numeric values in different batches count only once.
+	values.Append(float64(1))
+	values.Append(int64(4096))
+	n, err = b.TrialKeyCount(t.Context(), doc, nil)
+	require.NoError(t, err)
+	require.Equal(t, 4100, n)
+	n, err = b.TrialKeyCount(t.Context(), doc, func(k []any) bool { return types.CompareForAggregation(k[1], int32(4096)) >= 0 })
+	require.NoError(t, err)
+	require.Equal(t, 4, n)
 	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	_, err = b.TrialKeyCount(ctx, doc, nil)
+	defer cancel()
+	for i := 0; i < 150; i++ {
+		values.Append(int32(5000 + i))
+	}
+	_, err = b.TrialKeyCount(ctx, doc, func(k []any) bool {
+		if k[1] == int32(4098) {
+			entries, err := os.ReadDir(dir)
+			require.NoError(t, err)
+			require.Len(t, entries, 1)
+			cancel()
+		}
+		return true
+	})
 	require.ErrorIs(t, err, context.Canceled)
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	require.Empty(t, entries)
 }

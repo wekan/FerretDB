@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Count matching multikey entries across entire arrays during index
+  selection, including distinct values after the first 4,096 entries.
+  Deduplicate batches using BSON comparisons and spill large key sets
+  to temporary SQLite storage.
+
 - Count distinct matching multikey entries when comparing index scans
   for `returnKey` and `$meta: "indexKey"`. Consider array suffixes even
   with identical equality prefixes. Deduplicate BSON-equivalent values

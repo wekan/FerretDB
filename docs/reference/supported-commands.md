@@ -357,10 +357,13 @@ favors the smaller count. The trial stops at 101 shared matches or
 An unbounded array suffix can add work even when two indexes share the
 same equality prefix. For example, `tags: [1, 2, 2]` contributes two
 distinct keys to `{ tenant: 1, tags: 1 }` for a tenant-only scan. Adding
-`tags: 2` restricts the scan to one key. The estimate samples at most
-4,096 expanded tuples per document and index. These limits apply only
-to planning. MongoDB can choose another index if the sample misses
-distinct keys or does not represent the collection.
+`tags: 2` restricts the scan to one key. For each sampled document,
+the planner checks the whole array. It removes duplicates in batches of
+4,096 keys and uses a temporary SQLite file for large sets of distinct
+keys. Equivalent BSON numbers count once even across batches. The file
+is removed when counting finishes or the query is canceled. MongoDB can
+choose another index when the sampled documents do not represent the
+collection.
 
 With an ascending price index and prices `[2, 4, 6]`, the filter
 `{ $or: [{ price: 6 }, { price: 4 }] }` returns the key `{ price: 4 }`.

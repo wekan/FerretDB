@@ -2036,11 +2036,16 @@ func TestQueryIndexKeyCompoundSelectivity(t *testing.T) {
 
 func TestQueryIndexKeyMultikeyTrial(t *testing.T) {
 	t.Parallel()
+	repeated := make(bson.A, 4096)
+	for i := range repeated {
+		repeated[i] = 1
+	}
 	for _, tc := range []struct {
 		name   string
 		values bson.A
 		scalar bool
 	}{
+		{"LateDistinct", append(repeated, 2), true},
 		{"Distinct", bson.A{1, 2, 3, 4}, true},
 		{"Duplicates", bson.A{1, 1, 1, 1}, false},
 		{"NumericEquivalence", bson.A{int32(1), int64(1), float64(1)}, false},

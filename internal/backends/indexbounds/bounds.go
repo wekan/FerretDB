@@ -536,37 +536,77 @@ func predicateValues(key []any) []any {
 	return values
 }
 
-// TrialKeyCount estimates distinct entries visited for a matching document.
-// Limit expansion per document so a single long array cannot dominate memory.
-// The actual scan always expands the complete array.
+// TrialKeyCount counts distinct keys for one matching document. Compact
+// repeated array entries in memory and spill large sets of distinct keys.
 func (b *Bounds) TrialKeyCount(ctx context.Context, doc *types.Document, matches func([]any) bool) (int, error) {
 	if b.hashed || b.extract != nil {
 		return 1, nil
 	}
-	const limit = 4096
+	const batchSize = 4096
 	var keys [][]any
+	var spill *boundsSortSpill
+	defer func() {
+		if spill != nil {
+			spill.close()
+		}
+	}()
+	compact := func() {
+		slices.SortFunc(keys, func(a, c []any) int { return int(b.compare(a, c)) })
+		keys = slices.CompactFunc(keys, func(a, c []any) bool { return b.compare(a, c) == types.Equal })
+	}
+	flush := func() error {
+		compact()
+		// Avoid spilling arrays with many repeated entries.
+		if spill == nil && len(keys) < batchSize/2 {
+			return nil
+		}
+		if spill == nil {
+			var err error
+			spill, err = newBoundsSortSpill(ctx, b)
+			if err != nil {
+				return err
+			}
+		}
+		for _, k := range keys {
+			if err := spill.addTrialKey(ctx, k); err != nil {
+				return err
+			}
+		}
+		clear(keys)
+		keys = keys[:0]
+		return nil
+	}
 	visited := 0
 	_, err := b.walkKeys(indexPaths(doc, b.paths), false, false, func(key []any) error {
-		if visited == limit {
-			return iterator.ErrIteratorDone
-		}
-		visited++
 		if visited%128 == 0 && ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if matches == nil || matches(predicateValues(key)) {
-			keys = append(keys, key)
+		visited++
+		if matches != nil && !matches(predicateValues(key)) {
+			return nil
 		}
+		if len(keys) == batchSize {
+			if err := flush(); err != nil {
+				return err
+			}
+		}
+		keys = append(keys, key)
 		return nil
 	})
-	if err != nil && !errors.Is(err, iterator.ErrIteratorDone) {
+	if err != nil {
 		return 0, err
 	}
-	if len(keys) < 2 {
-		return 1, nil
+	if spill == nil {
+		if len(keys) < 2 {
+			return 1, nil
+		}
+		compact()
+		return len(keys), nil
 	}
-	slices.SortFunc(keys, func(a, c []any) int { return int(b.compare(a, c)) })
-	return len(slices.CompactFunc(keys, func(a, c []any) bool { return b.compare(a, c) == types.Equal })), nil
+	if err := flush(); err != nil {
+		return 0, err
+	}
+	return spill.distinctTrialKeys(ctx)
 }
 
 func (b *Bounds) preferredKey(doc *types.Document, reverse bool, matches func([]any) bool) ([]any, error) {
