@@ -321,6 +321,7 @@ func describeField(doc, filter *types.Document, key, op string, matched bool) *t
 			reason = "type did match"
 		}
 	case "$regex":
+		expected = []string{"regex", "string", "symbol"}
 		reason = "regular expression did not match"
 		if matched {
 			reason = "regular expression did match"

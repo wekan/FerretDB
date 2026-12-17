@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Match BSON symbols as text in regular expression queries and validators,
+  including array elements. Report the expected BSON types in error 121
+  when a regex has no compatible candidate.
+
 - Return MongoDB error names in command replies and nested validation
   exceptions. Use `Location<number>` for unregistered assertion codes.
   Cover division, integer and decimal modulo, and conversion failures.

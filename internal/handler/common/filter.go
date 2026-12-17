@@ -1451,7 +1451,7 @@ func filterFieldMembership(ctx context.Context, fieldValue, operand any, operato
 }
 
 // filterFieldRegex handles {field: /regex/} filter. Provides regular expression capabilities
-// for pattern matching strings in queries, even if the strings are in an array.
+// for matching strings and BSON symbols, including array elements.
 func filterFieldRegex(ctx context.Context, fieldValue any, regex types.Regex) (bool, error) {
 	for _, option := range regex.Options {
 		if !slices.Contains([]rune{'i', 'm', 's', 'u', 'x'}, option) {
@@ -1487,6 +1487,8 @@ func filterFieldRegex(ctx context.Context, fieldValue any, regex types.Regex) (b
 		switch value := value.(type) {
 		case string:
 			return match(value)
+		case types.Symbol:
+			return match(string(value))
 		case types.Regex:
 			return types.Compare(value, regex) == types.Equal, nil
 		default:

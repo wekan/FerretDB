@@ -323,6 +323,37 @@ func TestSchemaFailureDetails(t *testing.T) {
 	require.Zero(t, info.Lookup("details").Type)
 }
 
+func TestRegexSymbolPredicates(t *testing.T) {
+	ctx, c := setup.Setup(t)
+	pattern := primitive.Regex{Pattern: "^al", Options: "i"}
+	symbol := primitive.Symbol("Alpha")
+	_, err := c.InsertMany(ctx, []any{
+		bson.M{"_id": 1, "x": symbol},
+		bson.M{"_id": 2, "x": bson.A{1, symbol}},
+		bson.M{"_id": 3, "x": primitive.Symbol("Beta")},
+		bson.M{"_id": 4, "x": "alpha"},
+		bson.M{"_id": 5, "x": primitive.JavaScript("Alpha")},
+	})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		predicate any
+		count     int64
+	}{
+		{pattern, 3},
+		{bson.M{"$regex": "^al", "$options": "i"}, 3},
+		{bson.M{"$in": bson.A{pattern}}, 3},
+		{bson.M{"$nin": bson.A{pattern}}, 2},
+		{bson.M{"$not": pattern}, 2},
+	} {
+		n, err := c.CountDocuments(ctx, bson.M{"x": tc.predicate})
+		require.NoError(t, err)
+		require.Equal(t, tc.count, n, "%v", tc.predicate)
+	}
+	require.NoError(t, c.Database().RunCommand(ctx, bson.D{{"collMod", c.Name()}, {"validator", bson.M{"x": pattern}}}).Err())
+	_, err = c.InsertOne(ctx, bson.M{"_id": 6, "x": symbol})
+	require.NoError(t, err)
+}
+
 func TestQueryValidationDetails(t *testing.T) {
 	ctx, c := setup.Setup(t)
 	_, err := c.InsertOne(ctx, bson.M{"_id": 0})
@@ -403,6 +434,21 @@ func TestQueryValidationDetails(t *testing.T) {
 	require.Equal(t, "comparison succeeded", r.Lookup("reason").StringValue())
 	r = failure(bson.M{"x": bson.M{"$nin": bson.A{1, 2}}}, bson.M{"x": 2})
 	require.Equal(t, "matching value found in array", r.Lookup("reason").StringValue())
+	r = failure(bson.M{"x": bson.M{"$regex": "^a"}}, bson.M{"x": 1})
+	require.Equal(t, "type did not match", r.Lookup("reason").StringValue())
+	require.Equal(t, "int", r.Lookup("consideredType").StringValue())
+	var expected []string
+	require.NoError(t, r.Lookup("expectedTypes").Unmarshal(&expected))
+	require.Equal(t, []string{"regex", "string", "symbol"}, expected)
+	pattern := primitive.Regex{Pattern: "^a"}
+	r = failure(bson.M{"x": pattern}, bson.M{"x": bson.A{2, false, 1}})
+	require.Equal(t, "bool", r.Lookup("consideredTypes", "0").StringValue())
+	require.Equal(t, "int", r.Lookup("consideredTypes", "1").StringValue())
+	for _, v := range []any{"bee", primitive.Symbol("bee"), primitive.Regex{Pattern: "b"}} {
+		r = failure(bson.M{"x": pattern}, bson.M{"x": bson.A{2, v}})
+		require.Equal(t, "regular expression did not match", r.Lookup("reason").StringValue())
+		require.Zero(t, r.Lookup("expectedTypes").Type)
+	}
 	r = failure(bson.M{"x": bson.D{{"$exists", true}, {"$regex", "^a"}, {"$options", "i"}}}, bson.M{"x": "bee"})
 	require.Equal(t, int32(1), r.Lookup("clausesNotSatisfied", "0", "index").Int32())
 	require.Equal(t, "i", r.Lookup("clausesNotSatisfied", "0", "details", "specifiedAs", "x", "$options").StringValue())
