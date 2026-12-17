@@ -102,7 +102,7 @@ db.articles.aggregate([{ $search: {
 
 Append one of the following names to `lucene.` in lowercase.
 
-- `arabic`, `cjk`, `danish`, `dutch`, `english`, `finnish`, `french`
+- `arabic`, `armenian`, `basque`, `cjk`, `danish`, `dutch`, `english`, `finnish`, `french`
 - `german`, `greek`, `hungarian`, `irish`, `italian`, `norwegian`, `portuguese`
 - `romanian`, `russian`, `spanish`, `swedish`, `turkish`
 
@@ -119,6 +119,14 @@ The `lucene.arabic` analyzer converts decimal digits to ASCII and checks
 stopwords before normalizing letters and removing vowel marks and tatweel.
 It uses light Arabic stemming. A query for `كتاب 123` matches
 `وَالْكِتَابَات ١٢٣` with `matchCriteria` set to `all`.
+
+The `lucene.armenian` and `lucene.basque` analyzers lowercase tokens,
+remove their language's stopwords, and apply Snowball suffix rules.
+With `matchCriteria` set to `all`, the Armenian query `այս աշխատանքի`
+matches `աշխատանքները` and the Basque query `baina liburuetan` matches
+`liburuak`. For stemming alone use `snowballStemming` with `stemmerName`
+set to `armenian` or `basque`. Add a `lowercase` filter before it for
+mixed-case input.
 
 The `lucene.cjk` analyzer groups adjacent Han, Hiragana, Katakana and
 Hangul characters into overlapping pairs, including across script changes.

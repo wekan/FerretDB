@@ -52,3 +52,26 @@ func TestArabicIrishSearchLanguages(t *testing.T) {
 		require.Nil(t, lookupTextLanguage(name))
 	}
 }
+
+func TestArmenianBasqueSearchLanguages(t *testing.T) {
+	t.Parallel()
+	filters := SearchLanguageFilters()
+	for _, tc := range []struct {
+		name, stop string
+		examples   map[string]string
+	}{
+		{"armenian", "այս", map[string]string{"ԱՇԽԱՏԱՆՔՆԵՐՈՒՄ": "աշխ", "դպրոցում": "դպրոց", "տներ": "տներ", "գրքերում": "գրքեր", "աշխատանք": "աշխ"}},
+		{"basque", "eta", map[string]string{"ETXEETAN": "etxe", "liburuak": "liburu", "herriaren": "herriaren", "joka": "jok", "minutuko": "minutu", "ikusiko": "ikusi"}},
+	} {
+		analyze, stem := filters[tc.name], SearchStemmer(tc.name)
+		require.NotNil(t, analyze)
+		require.NotNil(t, stem)
+		require.Nil(t, lookupTextLanguage(tc.name))
+		require.Empty(t, analyze(tc.stop))
+		require.NotEmpty(t, stem(tc.stop))
+		require.Empty(t, stem(""))
+		for word, want := range tc.examples {
+			require.Equal(t, want, analyze(word), word)
+		}
+	}
+}

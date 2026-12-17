@@ -240,6 +240,10 @@ func (language *textLanguage) terms(value string, options textMatchOptions) []st
 func SearchStemmer(name string) func(string) string {
 	var stem func(*snowballstem.Env) bool
 	switch name {
+	case "armenian":
+		return stemArmenian
+	case "basque":
+		return stemBasque
 	case "arabic":
 		stem = arabic.Stem
 	case "irish":
@@ -294,6 +298,17 @@ func SearchLanguageFilters() map[string]func(string) string {
 	filters["arabic"] = arabicSearchFilter()
 	filters["irish"] = irishSearchFilter()
 	filters["greek"] = greekSearchFilter()
+	for _, name := range []string{"armenian", "basque"} {
+		stops := loadStopWords(name)
+		stem := SearchStemmer(name)
+		filters[name] = func(token string) string {
+			token = strings.ToLower(token)
+			if stops[token] {
+				return ""
+			}
+			return stem(token)
+		}
+	}
 	return filters
 }
 

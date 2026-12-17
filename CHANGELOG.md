@@ -2,6 +2,12 @@
 
 <!-- markdownlint-disable MD024 MD034 -->
 
+## Upcoming FerretDB release
+
+- Enable `lucene.armenian` and `lucene.basque` in search indexes and
+  support both languages in custom `snowballStemming` filters. Test
+  case folding, stopword handling and inflected forms.
+
 ## [v1.135.0](https://github.com/wekan/FerretDB/releases/tag/v1.135.0) (2026-12-17)
 
 - Add `lucene.greek` search with final sigma and vowel normalization,

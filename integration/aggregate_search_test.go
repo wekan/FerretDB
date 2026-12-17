@@ -524,6 +524,8 @@ func TestAggregateLocalTextSearchLanguages(t *testing.T) {
 		{"cjk", "東京都 ＢＯＯＫＳ ｶﾞｲﾄﾞ 한국어 中文搜索", "東京 books ガイド 한국 搜索"},
 		{"arabic", "في وَالْكِتَابَات ١٢٣", "كتاب 123"},
 		{"irish", "agus d’athair nÉireann", "athair Éireann"},
+		{"armenian", "ԱՅՍ աշխատանքները դպրոցում", "աշխատանք դպրոց"},
+		{"basque", "ETXEETAN eta liburuak", "etxe liburu"},
 		{"greek", "Οι ΑΝΘΡΩΠΟΙ και το φως", "άνθρωπος ΦΩΣ"},
 		{"danish", "huse", "hus"}, {"dutch", "paarden", "paard"},
 		{"english", "The runners were running", "run"}, {"finnish", "ja talossa", "talo"},
@@ -575,6 +577,12 @@ func TestAggregateLocalTextSearchLanguages(t *testing.T) {
 	check(t, "arabic", "في", 0)
 	check(t, "arabic", "من كتاب", 1)
 	check(t, "arabic", "124", 0)
+	check(t, "armenian", "ԱՅՍ", 0)
+	check(t, "armenian", "այս աշխատանքի", 1)
+	check(t, "armenian", "դպրոց տուն", 0)
+	check(t, "basque", "ETA", 0)
+	check(t, "basque", "baina liburuetan", 1)
+	check(t, "basque", "etxe herri", 0)
 	check(t, "greek", "ΟΙ ΚΑΙ ΤΟ", 0)
 	check(t, "greek", "των ανθρώπων", 1)
 	check(t, "greek", "ανθρωποσ", 1)
@@ -595,6 +603,19 @@ func TestAggregateLocalTextSearchLanguages(t *testing.T) {
 	check(t, "custom", "run", 1)
 	check(t, "porter", "run", 1)
 	check(t, "plain", "run", 0)
+	for _, tc := range []struct{ name, word, query, stop string }{
+		{"armenian", "աշխատանքները", "աշխատանք", "այս"},
+		{"basque", "liburuetan", "liburu", "eta"},
+	} {
+		snow["stemmerName"] = tc.name
+		require.NoError(t, coll.Database().RunCommand(ctx, bson.D{{"updateSearchIndex", coll.Name()}, {"name", "words"}, {"definition", definition}}).Err())
+		_, err = coll.InsertOne(ctx, bson.M{"custom": tc.word + " " + tc.stop})
+		require.NoError(t, err)
+		check(t, "custom", tc.query, 1)
+		check(t, "custom", tc.stop, 1)
+	}
+	snow["stemmerName"] = "english"
+	require.NoError(t, coll.Database().RunCommand(ctx, bson.D{{"updateSearchIndex", coll.Name()}, {"name", "words"}, {"definition", definition}}).Err())
 	for _, name := range []string{"en", "none", "unknown"} {
 		snow["stemmerName"] = name
 		err := coll.Database().RunCommand(ctx, bson.D{{"updateSearchIndex", coll.Name()}, {"name", "words"}, {"definition", definition}}).Err()
