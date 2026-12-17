@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Change collection validation and change-stream image settings atomically
+  in one `collMod` on SQLite and native PostgreSQL. Expanded streams report
+  one `modify` event with the previous collection settings, including on resume.
+
 - Bound validation error details across insert and update batches.
   Preserve operation indexes and error codes when dropping oversized
   details, and retain rejected document IDs while space remains.

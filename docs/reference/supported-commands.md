@@ -196,6 +196,24 @@ db.runCommand({ collMod: "orders", validationLevel: "moderate" })
 db.getCollectionInfos({ name: "orders" })[0].options
 ```
 
+On SQLite and native PostgreSQL, one `collMod` can change validation and
+change-stream images on an ordinary collection. Both settings commit in
+one transaction. If either option is invalid, neither change takes effect.
+
+```javascript
+db.runCommand({
+  collMod: "orders",
+  validator: { qty: { $gt: 0 } },
+  validationLevel: "strict",
+  validationAction: "error",
+  changeStreamPreAndPostImages: { enabled: true }
+})
+```
+
+This example replaces the existing validator. Omit `validator` to keep
+the current predicate while changing its enforcement. Issue index TTL
+changes separately.
+
 By default, `strict` checks inserts and modified documents. The default
 `error` action rejects failures with code 121. Use `moderate` to keep
 checking inserts and updates to valid documents while allowing edits to

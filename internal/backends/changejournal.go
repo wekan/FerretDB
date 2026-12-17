@@ -80,13 +80,13 @@ func (dc *databaseContract) OpenDeploymentChangeJournal(ctx context.Context) (Ch
 	return db.OpenDeploymentChangeJournal(ctx)
 }
 
-// ChangeStreamImageDatabase updates the persisted collection image policy.
+// ChangeStreamImageDatabase updates the image policy and any accompanying validation patch atomically.
 type ChangeStreamImageDatabase interface {
-	SetChangeStreamImages(ctx context.Context, name string, enabled bool) error
+	SetChangeStreamImages(ctx context.Context, name string, enabled bool, validation ValidationOptions) error
 }
 
 // SetChangeStreamImages delegates image policy changes when supported.
-func (dc *databaseContract) SetChangeStreamImages(ctx context.Context, name string, enabled bool) error {
+func (dc *databaseContract) SetChangeStreamImages(ctx context.Context, name string, enabled bool, validation ValidationOptions) error {
 	if err := validateCollectionName(name); err != nil {
 		return err
 	}
@@ -94,7 +94,7 @@ func (dc *databaseContract) SetChangeStreamImages(ctx context.Context, name stri
 	if !ok {
 		return ErrChangeJournalUnsupported
 	}
-	return db.SetChangeStreamImages(ctx, name, enabled)
+	return db.SetChangeStreamImages(ctx, name, enabled, validation)
 }
 
 // OpenDatabaseChangeJournal delegates database-wide recording when supported.

@@ -228,7 +228,7 @@ END;
 }
 
 // SetChangeStreamImages serializes changes to image policy with collection writes.
-func (r *Registry) SetChangeStreamImages(ctx context.Context, dbName, name string, enabled bool) error {
+func (r *Registry) SetChangeStreamImages(ctx context.Context, dbName, name string, enabled bool, validation backends.ValidationOptions) error {
 	p, err := r.getPool(ctx)
 	if err != nil {
 		return err
@@ -267,13 +267,18 @@ func (r *Registry) SetChangeStreamImages(ctx context.Context, dbName, name strin
 				return err
 			}
 		}
+		previous := c.Validation
+		change := backends.CollectionChange{Operation: "modify", Name: c.Name, UUID: c.UUID,
+			CappedSize: c.CappedSize, CappedDocuments: c.CappedDocuments,
+			ImagesEnabled:  c.ChangeStreamImages != nil && *c.ChangeStreamImages,
+			ModifiedImages: &enabled, Validation: validation, PreviousValidation: &previous}
+		c.Validation.Apply(validation)
 		c.ChangeStreamImages = &enabled
 		q := fmt.Sprintf("UPDATE %[1]s SET %[2]s = $1 WHERE %[2]s->>'table' = $2",
 			pgx.Identifier{dbName, metadataTableName}.Sanitize(), DefaultColumn)
 		if _, err := tx.Exec(ctx, q, c, c.TableName); err != nil {
 			return err
 		}
-		change := backends.CollectionChange{Operation: "modify", Name: c.Name, UUID: c.UUID, ImagesEnabled: enabled}
 		return recordWatchedCollectionChanges(ctx, tx, dbName, c.changeJournalID(), change)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {

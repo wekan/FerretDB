@@ -72,7 +72,8 @@ newest push, and the platforms each test image publishes from its registry.
   Verify positional multikey paths, nested clause ordering, exact reason strings
   and field ordering for schema keywords. Verify total response size for
   mixed errors and upsert IDs. Check rule changes between validation
-  and commit, transaction snapshots, mixed `collMod` options and backend-specific write paths. Verify `$jsonSchema` numeric edge cases and diagnostics.
+  and commit, transaction snapshots and backend-specific write paths.
+  Support combining index TTL changes with other `collMod` options. Verify `$jsonSchema` numeric edge cases and diagnostics.
   Extend local read/readWrite grants to other built-ins, custom roles,
   inheritance, role-based authentication restrictions,
   collection privileges, complete command and cursor

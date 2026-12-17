@@ -855,7 +855,12 @@ Use `collMod` to change the setting for future writes. Replayed events use
 the setting captured when the write committed. With `showExpandedEvents: true`,
 collection and database watches receive a `modify` event containing
 `operationDescription.changeStreamPreAndPostImages`, including when the
-command repeats the current setting. Upgrading the server applies the default
+command repeats the current setting. On SQLite and native PostgreSQL,
+a [combined validation and image change](../reference/supported-commands.md#collection-validation)
+produces one `modify` event. Its `operationDescription` includes the
+requested validation options and image setting. Inspect
+`stateBeforeChange.collectionOptions` for the previous settings.
+Upgrading the server applies the default
 to future writes. Previously recorded events keep their image eligibility.
 
 ```javascript

@@ -238,7 +238,7 @@ func installChangeTriggers(ctx context.Context, tx *fsql.Tx, source, id string, 
 }
 
 // SetChangeStreamImages changes the image policy atomically with journal writes.
-func (r *Registry) SetChangeStreamImages(ctx context.Context, dbName, name string, enabled bool) error {
+func (r *Registry) SetChangeStreamImages(ctx context.Context, dbName, name string, enabled bool, validation backends.ValidationOptions) error {
 	return r.withCollectionSettings(ctx, dbName, name, func(tx *fsql.Tx, c *Collection) error {
 		if c.TimeSeries() {
 			return backends.ErrTimeSeriesUnsupported
@@ -255,12 +255,17 @@ func (r *Registry) SetChangeStreamImages(ctx context.Context, dbName, name strin
 				return err
 			}
 		}
+		previous := c.Settings.Validation
+		change := backends.CollectionChange{Operation: "modify", Name: c.Name, UUID: c.Settings.UUID,
+			CappedSize: c.Settings.CappedSize, CappedDocuments: c.Settings.CappedDocuments,
+			ImagesEnabled:  c.Settings.ChangeStreamImages != nil && *c.Settings.ChangeStreamImages,
+			ModifiedImages: &enabled, Validation: validation, PreviousValidation: &previous}
+		c.Settings.Validation.Apply(validation)
 		c.Settings.ChangeStreamImages = &enabled
 		q := fmt.Sprintf("UPDATE %q SET settings = ? WHERE name = ? AND table_name = ?", metadataTableName)
 		if _, err := tx.ExecContext(ctx, q, &c.Settings, c.Name, c.TableName); err != nil {
 			return err
 		}
-		change := backends.CollectionChange{Operation: "modify", Name: c.Name, UUID: c.Settings.UUID, ImagesEnabled: enabled}
 		return recordWatchedCollectionChanges(ctx, tx, dbName, c.Settings.changeJournalID(), change)
 	})
 }

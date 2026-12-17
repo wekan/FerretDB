@@ -100,9 +100,6 @@ func (h *Handler) MsgCollMod(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 			}
 		case "changeStreamPreAndPostImages", "timeseries":
 		case "validator", "validationLevel", "validationAction":
-			if imageSetting != nil {
-				return nil, common.Unimplemented(doc, key)
-			}
 			if expire != nil {
 				return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, fmt.Sprintf("option not supported on a time-series collection: %s", key))
 			}
@@ -113,7 +110,7 @@ func (h *Handler) MsgCollMod(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 
 	db, err := h.b.Database(dbName)
 	if err == nil {
-		if modifyValidation {
+		if modifyValidation && imageSetting == nil {
 			if source, ok := db.(backends.ValidationDatabase); ok {
 				err = source.SetValidation(connCtx, name, validation)
 			} else {
@@ -121,7 +118,7 @@ func (h *Handler) MsgCollMod(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 			}
 		} else if imageSetting != nil {
 			if source, ok := db.(backends.ChangeStreamImageDatabase); ok {
-				err = source.SetChangeStreamImages(connCtx, name, *imageSetting)
+				err = source.SetChangeStreamImages(connCtx, name, *imageSetting, validation)
 			} else {
 				err = backends.ErrChangeJournalUnsupported
 			}

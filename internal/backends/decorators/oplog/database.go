@@ -124,12 +124,12 @@ func (db *database) OpenArchivedChangeJournal(ctx context.Context, id string) (b
 }
 
 // SetChangeStreamImages delegates the collection image policy change.
-func (db *database) SetChangeStreamImages(ctx context.Context, name string, enabled bool) error {
+func (db *database) SetChangeStreamImages(ctx context.Context, name string, enabled bool, validation backends.ValidationOptions) error {
 	wrapped, ok := db.origDB.(backends.ChangeStreamImageDatabase)
 	if !ok {
 		return backends.ErrChangeJournalUnsupported
 	}
-	return wrapped.SetChangeStreamImages(ctx, name, enabled)
+	return wrapped.SetChangeStreamImages(ctx, name, enabled, validation)
 }
 
 // SetTimeSeriesRetention delegates the time-series collection option change.

@@ -35,6 +35,7 @@ type CollectionChange struct {
 	CappedDocuments    int64
 	Indexes            *types.Array
 	ImagesEnabled      bool
+	ModifiedImages     *bool
 	Validation         ValidationOptions
 	PreviousValidation *ValidationOptions
 	ModifiedIndex      *types.Document
@@ -67,6 +68,9 @@ func (c CollectionChange) EventFields(database string) (*types.Document, error) 
 			description := types.MakeDocument(3)
 			if err := c.Validation.AppendTo(description); err != nil {
 				return nil, err
+			}
+			if c.ModifiedImages != nil {
+				description.Set("changeStreamPreAndPostImages", must.NotFail(types.NewDocument("enabled", *c.ModifiedImages)))
 			}
 			previous, err := c.collectionOptions(*c.PreviousValidation)
 			if err != nil {

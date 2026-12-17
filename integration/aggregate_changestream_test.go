@@ -3110,7 +3110,7 @@ func TestAggregateChangeStreamValidation(t *testing.T) {
 	requireChangeStreamTopology(t, ctx, db)
 	c := db.Collection("orders")
 	pipeline := mongo.Pipeline{{{"$match", bson.M{"ns.coll": c.Name()}}}}
-	opts := options.ChangeStream().SetShowExpandedEvents(true)
+	opts := options.ChangeStream().SetShowExpandedEvents(true).SetFullDocumentBeforeChange(options.WhenAvailable)
 	database, err := db.Watch(ctx, pipeline, opts)
 	require.NoError(t, err)
 	defer database.Close(ctx)
@@ -3143,7 +3143,22 @@ func TestAggregateChangeStreamValidation(t *testing.T) {
 	require.Error(t, db.RunCommand(ctx, bson.D{{"collMod", c.Name()}, {"validationLevel", "invalid"}}).Err())
 	require.NoError(t, db.RunCommand(ctx, bson.D{{"collMod", c.Name()}, {"validationLevel", "moderate"}}).Err())
 	require.NoError(t, db.RunCommand(ctx, bson.D{{"collMod", c.Name()}, {"validator", bson.M{}}, {"validationAction", "warn"}}).Err())
-	resumed, err := c.Watch(ctx, pipeline, options.ChangeStream().SetShowExpandedEvents(true).SetResumeAfter(token))
+	images := func(enabled bool) bson.M { return bson.M{"enabled": enabled} }
+	// An invalid companion option must leave both settings unchanged and
+	// must not add an extra event before the successful modification.
+	require.Error(t, db.RunCommand(ctx, bson.D{{"collMod", c.Name()}, {"changeStreamPreAndPostImages", images(true)}, {"validationLevel", "invalid"}}).Err())
+	require.Error(t, db.RunCommand(ctx, bson.D{{"collMod", c.Name()}, {"validationAction", "error"}, {"changeStreamPreAndPostImages", bson.M{"enabled": "yes"}}}).Err())
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"collMod", c.Name()}, {"validator", validator}, {"validationAction", "error"}, {"changeStreamPreAndPostImages", images(true)}}).Err())
+	_, err = c.InsertOne(ctx, bson.M{"qty": 0})
+	var rejected mongo.ServerError
+	require.ErrorAs(t, err, &rejected)
+	require.True(t, rejected.HasErrorCode(121))
+	_, err = c.InsertOne(ctx, bson.M{"_id": 1, "qty": 1})
+	require.NoError(t, err)
+	_, err = c.UpdateOne(ctx, bson.M{"_id": 1}, bson.M{"$inc": bson.M{"qty": 1}})
+	require.NoError(t, err)
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"collMod", c.Name()}, {"changeStreamPreAndPostImages", images(false)}, {"validationLevel", "off"}}).Err())
+	resumed, err := c.Watch(ctx, pipeline, options.ChangeStream().SetShowExpandedEvents(true).SetFullDocumentBeforeChange(options.WhenAvailable).SetResumeAfter(token))
 	require.NoError(t, err)
 	defer resumed.Close(ctx)
 	for _, stream := range append(streams, resumed) {
@@ -3155,8 +3170,24 @@ func TestAggregateChangeStreamValidation(t *testing.T) {
 		require.Equal(t, bson.M{"validationAction": "warn", "validator": bson.M{}}, second["operationDescription"])
 		previous["validationLevel"] = "moderate"
 		require.Equal(t, previous, second["stateBeforeChange"].(bson.M)["collectionOptions"])
+		third := next(stream, "modify")
+		require.Equal(t, bson.M{"validator": validator, "validationAction": "error", "changeStreamPreAndPostImages": images(true)}, third["operationDescription"])
+		delete(previous, "validator")
+		previous["validationAction"] = "warn"
+		require.Equal(t, previous, third["stateBeforeChange"].(bson.M)["collectionOptions"])
+		next(stream, "insert")
+		update := next(stream, "update")
+		require.Equal(t, bson.M{"_id": int32(1), "qty": int32(1)}, update["fullDocumentBeforeChange"])
+		fourth := next(stream, "modify")
+		require.Equal(t, bson.M{"validationLevel": "off", "changeStreamPreAndPostImages": images(false)}, fourth["operationDescription"])
+		previous["validator"] = validator
+		previous["validationAction"] = "error"
+		previous["changeStreamPreAndPostImages"] = images(true)
+		require.Equal(t, previous, fourth["stateBeforeChange"].(bson.M)["collectionOptions"])
 	}
 	_, err = c.InsertOne(ctx, bson.M{"qty": 0})
 	require.NoError(t, err)
+	next(ordinary, "insert")
+	next(ordinary, "update")
 	next(ordinary, "insert")
 }

@@ -103,8 +103,8 @@ func (db *database) ListCollections(ctx context.Context, params *backends.ListCo
 }
 
 // SetChangeStreamImages persists the collection image policy.
-func (db *database) SetChangeStreamImages(ctx context.Context, name string, enabled bool) error {
-	return db.r.SetChangeStreamImages(ctx, db.name, name, enabled)
+func (db *database) SetChangeStreamImages(ctx context.Context, name string, enabled bool, validation backends.ValidationOptions) error {
+	return db.r.SetChangeStreamImages(ctx, db.name, name, enabled, validation)
 }
 
 // CreateCollection implements backends.Database interface.
