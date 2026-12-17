@@ -4,6 +4,8 @@
 
 ## Upcoming FerretDB release
 
+- Wait up to one minute for the documentation artifact to appear before deploying GitHub Pages.
+
 - Support German phonebook and traditional Finnish comparisons in SQLite
   collated indexes. Align Arabic hamza and vowel comparisons, Japanese
   fourth-level kana distinctions and case weights for letter expansions
