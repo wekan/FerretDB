@@ -274,8 +274,7 @@ newest push, and the platforms each test image publishes from its registry.
   externally reset PostgreSQL counters.
   Verify additional SQLite write shapes. Extend staged uniqueness conversion
   to other backends. Verify SQLite case weights and locale tailoring against
-  ICU across scripts. Cross-check migration with databases built by different
-  Unicode library releases.
+  ICU across scripts.
   Extend index visibility edits to native HANA DocStore hash indexes.
   Verify the text index visibility lifecycle on a live HANA DocStore server.
   Verify visibility on other MySQL-compatible engines.

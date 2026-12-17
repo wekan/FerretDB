@@ -2579,6 +2579,18 @@ a rebuild from the original documents. This includes prepared, unique,
 sparse and partial indexes. Older binary-only unique indexes still require
 the manual rebuild described above.
 
+FerretDB now applies canonical decomposition before computing locale
+weights. Newly recognized equivalents can collide even when the collator's
+own tables predate the characters. For example, Unicode 17 normalizes
+`U+105C9` to `U+105D2 U+0307`, while Unicode 15 treats them as distinct.
+The key format change triggers a one-time rebuild even on systems already
+using Unicode 17.
+
+`./build.sh test` writes temporary SQLite databases with the Unicode 15
+normalization tables and reopens them with the current build. Offline test
+environments also need `golang.org/x/text@v0.25.0` in the Go module cache.
+The older module is used only by the test writer.
+
 Before upgrading, back up the database and stop writers using the old
 version. Allow time and disk space to rebuild affected collections. Use the
 same FerretDB version for all processes sharing the database.

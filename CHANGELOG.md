@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Normalize SQLite index strings before computing locale weights so newer
+  canonical equivalents compare equally. Rebuild affected keys once and
+  test migration from Unicode 15 to 17 with actual SQLite databases.
+
 - Version SQLite collation keys and partial index membership. Rebuild stale
   indexes at startup, retain prepared conflicts for review and roll back
   the collection upgrade when new comparisons violate finalized uniqueness.

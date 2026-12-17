@@ -35,7 +35,7 @@ import (
 
 // CollationKeyVersion identifies the tables used by every persisted comparison.
 // Bump the encoding revision when key generation changes independently of them.
-const CollationKeyVersion = "1/" + collate.UnicodeVersion + "/" + collate.CLDRVersion + "/" + norm.Version + "/" + cases.UnicodeVersion + "/" + unicode.Version
+const CollationKeyVersion = "2/" + collate.UnicodeVersion + "/" + collate.CLDRVersion + "/" + norm.Version + "/" + cases.UnicodeVersion + "/" + unicode.Version
 
 // CollatedKeysFunction is persisted in triggers alongside the key format version.
 const CollatedKeysFunction = "ferret_collated_index_keys_v1"
@@ -121,6 +121,9 @@ func IndexCollator(raw string) (*indexCollator, error) {
 // Additional levels follow the hex key. The separator sorts before every
 // hex digit so a shorter primary key still sorts first.
 func (c *indexCollator) key(buf *collate.Buffer, value string) string {
+	// Normalize before computing any weights. The collation tables may
+	// predate canonical decompositions known to the normalization tables.
+	value = norm.NFD.String(value)
 	original := value
 	if c.spaceOnly {
 		value = strings.Map(func(r rune) rune {
@@ -170,7 +173,7 @@ func (c *indexCollator) key(buf *collate.Buffer, value string) string {
 	if c.identical {
 		// KeyFromString ends at quaternary. Canonical equivalents must still
 		// compare equal when the final tie-breaker uses Unicode code points.
-		key += "!" + hex.EncodeToString(norm.NFD.Bytes([]byte(original)))
+		key += "!" + hex.EncodeToString([]byte(original))
 	}
 	return key
 }

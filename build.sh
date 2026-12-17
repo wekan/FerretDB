@@ -538,8 +538,26 @@ act_test_proxy() {
   go test -count=1 ./internal/bson ./internal/handler/proxy
 }
 
+# Write real SQLite files with the Unicode 15 tables, then open them with
+# the current dependency. Keep the older release out of the production graph.
+test_unicode_upgrade() (
+  local work
+  work="$(mktemp -d "$GOTMPDIR/ferretdb-unicode.XXXXXX")" || return 1
+  trap 'rm -rf -- "$work"' EXIT
+  export FERRETDB_UNICODE_TEST_DIR="$(cd "$work" && pwd -P)"
+  cp go.mod "$work/old.mod" && cp go.sum "$work/old.sum" || return 1
+  cat >> "$work/old.sum" <<'SUMS'
+golang.org/x/text v0.25.0 h1:qVyWApTSYLk/drJRO5mDlNYskwQznZmkpV2c8q9zls4=
+golang.org/x/text v0.25.0/go.mod h1:WEdwpYrmk1qmdHvhkSTNPm3app7v4rsT8F2UD6+VHIA=
+SUMS
+  go mod edit -modfile="$work/old.mod" -replace=golang.org/x/text=golang.org/x/text@v0.25.0 || return 1
+  go test -mod=readonly -modfile="$work/old.mod" -count=1 -run '^TestUnicodeUpgradeWriter$' ./internal/backends/sqlite/metadata || return 1
+  go test -count=1 -run '^TestUnicodeUpgradeReader$' ./internal/backends/sqlite/metadata
+)
+
 act_test() {
   act_test_proxy || return 1
+  test_unicode_upgrade || return 1
   go test -count=1 -run '^Test(PreparedAggregationLookup|Regex)' ./internal/types || return 1
   (cd "$ROOT/integration" && go test -count=1 -timeout=90s -target-tls -target-backend=ferretdb-sqlite \
     -sqlite-url="file:../tmp/?mode=memory" -run '^TestAggregateDeploymentChangeStream$' .) || return 1

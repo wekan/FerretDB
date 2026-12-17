@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"golang.org/x/text/unicode/norm"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
@@ -1902,5 +1903,85 @@ func TestCollationKeyUpgrade(t *testing.T) {
 			require.NoError(t, r.upgradeIndexFormat(ctx, dbName, r.DatabaseGetExisting(ctx, dbName), c, progress))
 			require.Zero(t, progress.Step)
 		})
+	}
+}
+
+// These canonical equivalents were added after Unicode 15. The writer
+// and reader run in different Go test processes via build.sh.
+const (
+	unicodeSingle = "\U000105C9"
+	unicodePair   = "\U000105D2\u0307"
+)
+
+func unicodeUpgradeURI(t *testing.T, name string) string {
+	t.Helper()
+	dir := os.Getenv("FERRETDB_UNICODE_TEST_DIR")
+	if dir == "" {
+		t.Skip("requires build.sh test cross-release fixture")
+	}
+	return "file:" + filepath.ToSlash(filepath.Join(dir, name)) + "/"
+}
+
+func insertUnicodeKey(t *testing.T, r *Registry, id, key string) error {
+	t.Helper()
+	ctx := testutil.Ctx(t)
+	c := mustCollectionGet(t, ctx, r, "locale", "items")
+	doc, err := types.NewDocument("_id", id, "key", key)
+	require.NoError(t, err)
+	raw, err := sjson.Marshal(doc)
+	require.NoError(t, err)
+	_, err = r.DatabaseGetExisting(ctx, "locale").ExecContext(ctx, "INSERT INTO "+journalIdentifier(c.TableName)+" ("+DefaultColumn+") VALUES(jsonb(?))", string(raw))
+	return err
+}
+
+func TestUnicodeUpgradeWriter(t *testing.T) {
+	for _, name := range []string{"single", "conflict", "prepared"} {
+		uri := unicodeUpgradeURI(t, name)
+		require.Equal(t, "15.0.0", norm.Version)
+		require.NoError(t, os.Mkdir(filepath.Join(os.Getenv("FERRETDB_UNICODE_TEST_DIR"), name), 0o700))
+		ctx := testutil.Ctx(t)
+		sp, err := state.NewProvider("")
+		require.NoError(t, err)
+		r, err := NewRegistry(uri, 100, testutil.Logger(t), sp)
+		require.NoError(t, err)
+		defer r.Close()
+		spec, err := types.NewDocument("locale", "en", "strength", int32(5))
+		require.NoError(t, err)
+		raw, err := sjson.Marshal(spec)
+		require.NoError(t, err)
+		idx := IndexInfo{Name: "by_key", Key: []IndexKeyPair{{Field: "key"}}, Unique: name != "prepared", Collation: raw}
+		require.NoError(t, r.IndexesCreate(ctx, "locale", "items", []IndexInfo{idx}))
+		if !idx.Unique {
+			enabled := true
+			_, err = r.ModifyIndex(ctx, "locale", "items", backends.IndexModification{IndexExpiration: backends.IndexExpiration{Name: idx.Name}, PrepareUnique: &enabled})
+			require.NoError(t, err)
+		}
+		require.NoError(t, insertUnicodeKey(t, r, "1", unicodeSingle))
+		if name != "single" {
+			require.NoError(t, insertUnicodeKey(t, r, "2", unicodePair))
+		}
+	}
+}
+
+func TestUnicodeUpgradeReader(t *testing.T) {
+	for _, name := range []string{"single", "conflict", "prepared"} {
+		uri := unicodeUpgradeURI(t, name)
+		require.Equal(t, unicodePair, norm.NFD.String(unicodeSingle))
+		sp, err := state.NewProvider("")
+		require.NoError(t, err)
+		r, err := NewRegistry(uri, 100, testutil.Logger(t), sp)
+		if name == "conflict" {
+			require.ErrorContains(t, err, "E11000")
+			require.ErrorContains(t, err, "by_key")
+			continue
+		}
+		require.NoError(t, err)
+		defer r.Close()
+		require.ErrorContains(t, insertUnicodeKey(t, r, "3", unicodePair), "UNIQUE")
+		if name == "prepared" {
+			old, err := r.ModifyIndex(testutil.Ctx(t), "locale", "items", backends.IndexModification{IndexExpiration: backends.IndexExpiration{Name: "by_key"}, Unique: true, DryRun: true})
+			require.NoError(t, err)
+			require.Equal(t, 1, old.Violations.Len())
+		}
 	}
 }
