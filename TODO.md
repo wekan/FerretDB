@@ -67,8 +67,8 @@ newest push, and the platforms each test image publishes from its registry.
   Implement locale-specific collection defaults and index comparison semantics.
   Extend the single-member `$$CLUSTER_TIME` clock to durable replication
   positions when the backend exposes a shared deployment clock.
-  Verify error 121 exception details across expression operators and
-  remaining query predicates.
+  Verify error 121 exception details for expression operators beyond
+  `$divide`, `$mod` and `$toInt`, and for remaining query predicates.
   Check rule changes between validation and commit, transaction snapshots
   and backend-specific write paths.
   Extend local read/readWrite grants to other built-ins, custom roles,

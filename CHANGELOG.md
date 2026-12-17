@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Return MongoDB error names in command replies and nested validation
+  exceptions. Use `Location<number>` for unregistered assertion codes.
+  Cover division, integer and decimal modulo, and conversion failures.
+
 - Bound complete write replies including upsert IDs, mixed errors and
   session metadata. Preserve earlier results when an upsert encounters a
   duplicate key and continue unordered updates outside transactions.

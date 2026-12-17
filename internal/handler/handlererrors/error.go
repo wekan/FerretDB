@@ -17,6 +17,8 @@ package handlererrors
 
 import (
 	"errors"
+	"strconv"
+	"strings"
 
 	"github.com/FerretDB/wire/wirebson"
 )
@@ -26,11 +28,30 @@ import (
 // ErrorCode represents wire protocol error code.
 type ErrorCode int32
 
+// WireName returns the MongoDB codeName, including the Location prefix
+// for numeric assertion codes without a registered symbolic name.
+func (code ErrorCode) WireName() string {
+	name := code.String()
+	if strings.HasPrefix(name, "ErrorCode(") {
+		return "Location" + strconv.FormatInt(int64(code), 10)
+	}
+	return name
+}
+
+const (
+	ErrUnsupportedFormat            = ErrorCode(12)  // UnsupportedFormat
+	ErrNotExactValueField           = ErrorCode(111) // NotExactValueField
+	ErrJSInterpreterFailure         = ErrorCode(139) // JSInterpreterFailure
+	ErrDurationOverflow             = ErrorCode(159) // DurationOverflow
+	ErrIncompleteTransactionHistory = ErrorCode(217) // IncompleteTransactionHistory
+	ErrConversionFailure            = ErrorCode(241) // ConversionFailure
+)
+
 // ErrCannotIndexParallelArrays indicates that a compound index would expand independent arrays.
 const ErrCannotIndexParallelArrays = ErrorCode(171) // CannotIndexParallelArrays
 
 // ErrHashedIndexArray indicates that an indexed path reaches an array.
-const ErrHashedIndexArray = ErrorCode(16766)
+const ErrHashedIndexArray = ErrorCode(16766) // Location16766
 
 const (
 	ErrRoleNotFound                       = ErrorCode(31)  // RoleNotFound
@@ -192,7 +213,7 @@ const (
 	ErrNotImplemented = ErrorCode(238) // NotImplemented
 
 	// ErrMechanismUnavailable indicates that the authentication mechanism is unavailable.
-	ErrMechanismUnavailable = ErrorCode(334)
+	ErrMechanismUnavailable = ErrorCode(334) // MechanismUnavailable
 
 	// ErrUnsupportedOpQueryCommand indicates that given op query is not supported.
 	ErrUnsupportedOpQueryCommand = ErrorCode(352) // UnsupportedOpQueryCommand

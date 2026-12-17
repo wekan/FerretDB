@@ -360,6 +360,13 @@ zero inside `$nor` rejects the write and appears in `clausesSatisfied`
 with its original clause index. Nested negation preserves the exception
 without assigning a boolean `expressionResult`.
 
+For an `$expr` validator that throws, the outer write error remains 121.
+Read `errInfo.details.details` for the underlying command error's `code`,
+`codeName` and `errmsg`. Division by zero returns `BadValue` (2).
+Modulo by zero returns `Location16610` (16610) for integers and
+`Location5733415` (5733415) for Decimal128. An invalid string passed to
+`$toInt` returns `ConversionFailure` (241).
+
 For `$sampleRate`, the result
 is the original sampling decision. Diagnostics reuse these results and
 omit expressions skipped by logical short-circuiting.

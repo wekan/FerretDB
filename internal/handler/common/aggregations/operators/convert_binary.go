@@ -30,7 +30,7 @@ import (
 	"github.com/FerretDB/FerretDB/internal/types"
 )
 
-const conversionFailure = handlererrors.ErrorCode(241)
+const conversionFailure = handlererrors.ErrConversionFailure
 
 // binaryNumericTarget reports which numeric types can be decoded from binary.
 func binaryNumericTarget(code handlerparams.TypeCode) bool {

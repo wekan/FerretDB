@@ -104,7 +104,7 @@ func describeQuery(ctx context.Context, doc, filter *types.Document, matched boo
 			detail.Set("reason", "failed to evaluate aggregation expression")
 			var ce *handlererrors.CommandError
 			if errors.As(result.err, &ce) {
-				detail.Set("details", must.NotFail(types.NewDocument("code", int32(ce.Code()), "codeName", ce.Code().String(), "errmsg", ce.Err().Error())))
+				detail.Set("details", must.NotFail(types.NewDocument("code", int32(ce.Code()), "codeName", ce.Code().WireName(), "errmsg", ce.Err().Error())))
 			}
 			return detail
 		}

@@ -491,6 +491,38 @@ func TestExpressionValidationDetails(t *testing.T) {
 	r = failure(bson.M{"$and": bson.A{bson.M{"$expr": bson.M{"$divide": bson.A{"$limit", "$qty"}}}, bson.M{"$sampleRate": 0}}})
 	require.Equal(t, "failed to evaluate aggregation expression", r.Lookup("clausesNotSatisfied", "0", "details", "reason").StringValue())
 	require.Zero(t, r.Lookup("clausesNotSatisfied", "1").Type)
+	decimalZero, err := primitive.ParseDecimal128("0")
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		expr    bson.M
+		code    int32
+		name    string
+		message string
+	}{
+		{bson.M{"$divide": bson.A{"$limit", "$qty"}}, 2, "BadValue", "can't $divide by zero"},
+		{bson.M{"$divide": bson.A{"$limit", "text"}}, 14, "TypeMismatch", "$divide only supports numeric types, not int and string"},
+		{bson.M{"$mod": bson.A{"$limit", "$qty"}}, 16610, "Location16610", "can't $mod by zero"},
+		{bson.M{"$mod": bson.A{"$limit", decimalZero}}, 5733415, "Location5733415", "can't $mod by zero"},
+		{bson.M{"$mod": bson.A{"$limit", "text"}}, 16611, "Location16611", "$mod only supports numeric types, not int and string"},
+		{bson.M{"$toInt": "invalid"}, 241, "ConversionFailure", ""},
+	} {
+		r = failure(bson.M{"$expr": tc.expr})
+		d := r.Lookup("details").Document()
+		require.Equal(t, tc.code, d.Lookup("code").Int32())
+		require.Equal(t, tc.name, d.Lookup("codeName").StringValue())
+		require.NotEmpty(t, d.Lookup("errmsg").StringValue())
+		if tc.message != "" {
+			require.Equal(t, tc.message, d.Lookup("errmsg").StringValue())
+		}
+	}
+	err = c.Database().RunCommand(ctx, bson.D{{"aggregate", c.Name()}, {"pipeline", bson.A{
+		bson.M{"$project": bson.M{"value": bson.M{"$mod": bson.A{1, "$_id"}}}},
+	}}, {"cursor", bson.M{}}}).Err()
+	var command mongo.CommandError
+	require.ErrorAs(t, err, &command)
+	require.Equal(t, int32(16610), command.Code)
+	require.Equal(t, "Location16610", command.Name)
+
 	divide := bson.M{"$expr": bson.M{"$divide": bson.A{"$limit", "$qty"}}}
 	negated := bson.M{"$nor": bson.A{bson.M{"qty": 1}, divide, bson.M{"$sampleRate": 1}}}
 	r = failure(negated)

@@ -194,7 +194,7 @@ func (h *Handler) prepareWriteConcern(ctx context.Context, doc *types.Document) 
 		if code == handlererrors.ErrWriteConcernFailed {
 			info.Set("wtimeout", true)
 		}
-		ack.failure = must.NotFail(types.NewDocument("code", int32(code), "codeName", code.String(), "errmsg", message, "errInfo", info))
+		ack.failure = must.NotFail(types.NewDocument("code", int32(code), "codeName", code.WireName(), "errmsg", message, "errInfo", info))
 	}
 	return context.WithValue(ctx, writeConcernKey{}, ack), nil
 }

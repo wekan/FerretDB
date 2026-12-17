@@ -127,7 +127,7 @@ func (e *CommandError) Document() *wirebson.Document {
 
 	if e.code != errUnset {
 		must.NoError(d.Add("code", int32(e.code)))
-		must.NoError(d.Add("codeName", e.code.String()))
+		must.NoError(d.Add("codeName", e.code.WireName()))
 	}
 
 	if failure, ok := e.err.(*ValidationFailure); ok {
