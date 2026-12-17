@@ -998,12 +998,18 @@ func TestDeleteWithStaleTTLIndex(t *testing.T) {
 }
 
 func TestUniqueConversionRestart(t *testing.T) {
-	t.Run("ordinary", func(t *testing.T) { testUniqueConversionRestart(t, false, false) })
-	t.Run("partial", func(t *testing.T) { testUniqueConversionRestart(t, true, false) })
-	t.Run("collated", func(t *testing.T) { testUniqueConversionRestart(t, false, true) })
+	collation := must.NotFail(types.NewDocument("locale", "en", "strength", int32(2)))
+	for name, index := range map[string]backends.IndexInfo{
+		"ordinary":        {},
+		"partial":         {PartialFilterExpression: must.NotFail(types.NewDocument("active", true))},
+		"collated":        {Collation: collation},
+		"collated_sparse": {Collation: collation, Sparse: true},
+	} {
+		t.Run(name, func(t *testing.T) { testUniqueConversionRestart(t, index) })
+	}
 }
 
-func testUniqueConversionRestart(t *testing.T, partial, collated bool) {
+func testUniqueConversionRestart(t *testing.T, index backends.IndexInfo) {
 	ctx := testutil.Ctx(t)
 	uri := "file:" + t.TempDir() + "/"
 	dbName := testutil.DatabaseName(t)
@@ -1019,18 +1025,13 @@ func testUniqueConversionRestart(t *testing.T, partial, collated bool) {
 	_, err := r.CollectionCreate(ctx, &metadata.CollectionCreateParams{DBName: dbName, Name: "items"})
 	require.NoError(t, err)
 	c := newCollection(r, dbName, "items")
-	index := backends.IndexInfo{Name: "candidate", Key: []backends.IndexKeyPair{{Field: "value"}}}
-	if collated {
-		index.Collation = must.NotFail(types.NewDocument("locale", "en", "strength", int32(2)))
-	}
-	if partial {
-		index.PartialFilterExpression = must.NotFail(types.NewDocument("active", true))
-	}
+	index.Name = "candidate"
+	index.Key = []backends.IndexKeyPair{{Field: "value"}}
 	_, err = c.CreateIndexes(ctx, &backends.CreateIndexesParams{Indexes: []backends.IndexInfo{index}})
 	require.NoError(t, err)
 	insert := func(id string) error {
 		value := "same"
-		if collated && id == "second" {
+		if index.Collation != nil && id == "second" {
 			value = "SAME"
 		}
 		doc := must.NotFail(types.NewDocument("_id", id, "value", value, "active", true))
@@ -1055,7 +1056,12 @@ func testUniqueConversionRestart(t *testing.T, partial, collated bool) {
 		index.Unique = unique
 		index.PrepareUnique = !unique
 		require.Contains(t, indexes.Indexes, index)
-		if partial {
+		if index.Sparse {
+			doc := must.NotFail(types.NewDocument("_id", unique))
+			_, err = c.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{doc}})
+			require.NoError(t, err)
+		}
+		if index.PartialFilterExpression != nil {
 			doc := must.NotFail(types.NewDocument("_id", unique, "value", "same", "active", false))
 			_, err = c.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{doc}})
 			require.NoError(t, err)

@@ -33,6 +33,9 @@ import (
 // CollatedKeysFunction is persisted in triggers alongside the key format version.
 const CollatedKeysFunction = "ferret_collated_index_keys_v1"
 
+// CollatedSparseKeysFunction omits documents missing every indexed path.
+const CollatedSparseKeysFunction = "ferret_collated_sparse_index_keys_v1"
+
 // IndexCollator validates the options even when the collection is empty.
 func IndexCollator(raw string) (*collate.Collator, error) {
 	spec, err := sjson.Unmarshal([]byte(raw))
@@ -86,47 +89,49 @@ func IndexCollator(raw string) (*collate.Collator, error) {
 	return collate.New(tag, options...), nil
 }
 
-func collatedKeys(args ...driver.Value) (driver.Value, error) {
-	if len(args) < 3 {
-		return nil, errors.New("missing collated index paths")
-	}
-	raw, ok := args[0].(string)
-	if !ok {
-		return nil, errors.New("missing index collation")
-	}
-	c, err := IndexCollator(raw)
-	if err != nil {
-		return nil, err
-	}
-	doc, paths, err := decodeIndexPaths(args[1:])
-	if err != nil {
-		return nil, err
-	}
-	// Only this private projection is changed. Preserve BSON types and field
-	// names, including those in embedded documents and compound multikey keys.
-	var buf collate.Buffer
-	var transform func(any) any
-	transform = func(value any) any {
-		switch v := value.(type) {
-		case string:
-			buf.Reset()
-			return hex.EncodeToString(c.KeyFromString(&buf, v))
-		case *types.Document:
-			for _, k := range v.Keys() {
-				v.Set(k, transform(must.NotFail(v.Get(k))))
-			}
-		case *types.Array:
-			for i := 0; i < v.Len(); i++ {
-				must.NoError(v.Set(i, transform(must.NotFail(v.Get(i)))))
-			}
+func collatedKeys(sparse bool) func(...driver.Value) (driver.Value, error) {
+	return func(args ...driver.Value) (driver.Value, error) {
+		if len(args) < 3 {
+			return nil, errors.New("missing collated index paths")
 		}
-		return value
+		raw, ok := args[0].(string)
+		if !ok {
+			return nil, errors.New("missing index collation")
+		}
+		c, err := IndexCollator(raw)
+		if err != nil {
+			return nil, err
+		}
+		doc, paths, err := decodeIndexPaths(args[1:])
+		if err != nil {
+			return nil, err
+		}
+		// Only this private projection is changed. Preserve BSON types and field
+		// names, including those in embedded documents and compound multikey keys.
+		var buf collate.Buffer
+		var transform func(any) any
+		transform = func(value any) any {
+			switch v := value.(type) {
+			case string:
+				buf.Reset()
+				return hex.EncodeToString(c.KeyFromString(&buf, v))
+			case *types.Document:
+				for _, k := range v.Keys() {
+					v.Set(k, transform(must.NotFail(v.Get(k))))
+				}
+			case *types.Array:
+				for i := 0; i < v.Len(); i++ {
+					must.NoError(v.Set(i, transform(must.NotFail(v.Get(i)))))
+				}
+			}
+			return value
+		}
+		transform(doc)
+		keys, err := indexbounds.UniqueKeys(doc, paths, sparse)
+		if err != nil {
+			return nil, err
+		}
+		encoded, err := json.Marshal(keys)
+		return string(encoded), err
 	}
-	transform(doc)
-	keys, err := indexbounds.UniqueKeys(doc, paths, false)
-	if err != nil {
-		return nil, err
-	}
-	encoded, err := json.Marshal(keys)
-	return string(encoded), err
 }

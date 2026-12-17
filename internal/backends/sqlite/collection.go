@@ -898,6 +898,9 @@ func (c *collection) SupportsHashedIndexes() bool { return true }
 // SupportsSparseIndexes reports that ordinary sparse indexes are supported.
 func (c *collection) SupportsSparseIndexes() bool { return true }
 
+// SupportsCollatedSparseIndexes reports that collated sparse indexes are supported.
+func (c *collection) SupportsCollatedSparseIndexes() bool { return true }
+
 // SupportsPlanarIndexes reports that 2d index metadata is persisted.
 func (c *collection) SupportsPlanarIndexes() bool { return true }
 

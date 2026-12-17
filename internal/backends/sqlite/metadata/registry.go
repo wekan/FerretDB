@@ -1434,7 +1434,7 @@ func (r *Registry) indexesCreate(ctx context.Context, dbName, collectionName str
 				}
 				return pool.MapIndexKeyError(err)
 			}
-			if index.Sparse && index.Unique {
+			if index.Sparse && index.Unique && !index.ConvertedUnique {
 				if err := createUniqueSparseKeys(ctx, tx, c.TableName, index); err != nil {
 					return err
 				}

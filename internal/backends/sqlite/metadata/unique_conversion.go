@@ -86,15 +86,17 @@ func prepareUniqueKeys(ctx context.Context, tx *fsql.Tx, table string, index Ind
 	id := func(row string) string { return row + "." + col + "->" + LabelLiteral("_id") }
 	fn := pool.UniqueKeysFunction
 	if len(index.Collation) != 0 {
-		if index.Sparse || len(index.PartialFilterExpression) != 0 || slices.ContainsFunc(index.Key, func(k IndexKeyPair) bool { return k.Text || k.Plane2D || k.Sphere2D || k.Hashed }) {
+		if len(index.PartialFilterExpression) != 0 || slices.ContainsFunc(index.Key, func(k IndexKeyPair) bool { return k.Text || k.Plane2D || k.Sphere2D || k.Hashed }) {
 			return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "collated uniqueness requires a regular B-tree index")
 		}
 		if _, err := pool.IndexCollator(string(index.Collation)); err != nil {
 			return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, err.Error())
 		}
 		fn = pool.CollatedKeysFunction
-	}
-	if index.Sparse {
+		if index.Sparse {
+			fn = pool.CollatedSparseKeysFunction
+		}
+	} else if index.Sparse {
 		fn = pool.SparseKeysFunction
 	}
 	keys := func(row string) string {

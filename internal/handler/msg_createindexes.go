@@ -146,7 +146,7 @@ func (h *Handler) MsgCreateIndexes(connCtx context.Context, msg *wire.OpMsg) (*w
 			case !backends.SupportsSparseIndexes(c):
 				// Preserve legacy index creation on backends without sparse keys.
 				index.Sparse = false
-			case index.Collation != nil || index.ExpireAfterSeconds != nil ||
+			case (index.Collation != nil && !backends.SupportsCollatedSparseIndexes(c)) || index.ExpireAfterSeconds != nil ||
 				slices.ContainsFunc(index.Key, func(key backends.IndexKeyPair) bool {
 					return key.Text
 				}):

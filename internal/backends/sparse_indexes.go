@@ -24,3 +24,14 @@ func SupportsSparseIndexes(c Collection) bool {
 func (cc *collectionContract) SupportsSparseIndexes() bool {
 	return SupportsSparseIndexes(cc.c)
 }
+
+// SupportsCollatedSparseIndexes reports whether the backend builds sparse indexes with locale-aware uniqueness.
+func SupportsCollatedSparseIndexes(c Collection) bool {
+	supported, ok := c.(interface{ SupportsCollatedSparseIndexes() bool })
+	return ok && supported.SupportsCollatedSparseIndexes()
+}
+
+// SupportsCollatedSparseIndexes delegates collated sparse index capability to the collection.
+func (cc *collectionContract) SupportsCollatedSparseIndexes() bool {
+	return SupportsCollatedSparseIndexes(cc.c)
+}

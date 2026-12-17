@@ -32,7 +32,7 @@ func preferredSparseIndex(collection *metadata.Collection, filter *types.Documen
 	var best *metadata.IndexInfo
 	for i := range collection.Settings.Indexes {
 		index := &collection.Settings.Indexes[i]
-		if !index.Sparse || index.Hidden || best != nil && len(index.Key) >= len(best.Key) {
+		if !index.Sparse || index.Hidden || len(index.Collation) != 0 || best != nil && len(index.Key) >= len(best.Key) {
 			continue
 		}
 		fields := make([]string, len(index.Key))

@@ -83,6 +83,11 @@ func (c *collection) IndexAccessStats(ctx context.Context) ([]backends.IndexAcce
 // SupportsSparseIndexes delegates the underlying collection capability.
 func (c *collection) SupportsSparseIndexes() bool { return backends.SupportsSparseIndexes(c.c) }
 
+// SupportsCollatedSparseIndexes delegates the underlying collection capability.
+func (c *collection) SupportsCollatedSparseIndexes() bool {
+	return backends.SupportsCollatedSparseIndexes(c.c)
+}
+
 // SupportsPlanarIndexes delegates the underlying collection capability.
 func (c *collection) SupportsPlanarIndexes() bool { return backends.SupportsPlanarIndexes(c.c) }
 

@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Support collated sparse B-tree indexes on SQLite during creation and
+  staged unique conversion. Exclude documents missing every indexed path
+  and check explicit nulls and locale-equivalent strings for conflicts.
+
 - Compare SQLite unique B-tree keys by locale during direct creation,
   staged conversion and writes. Support strengths 1–3 and numeric ordering
   for compound keys, multikey arrays and embedded string values.

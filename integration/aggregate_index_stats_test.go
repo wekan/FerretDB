@@ -786,3 +786,65 @@ func TestCollModUniqueCollationUnsupported(t *testing.T) {
 		require.NoError(t, err)
 	}
 }
+
+func TestCollModUniqueSparseCollation(t *testing.T) {
+	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires collated sparse indexes")
+	}
+	for _, direct := range []bool{false, true} {
+		t.Run("direct_"+strconv.FormatBool(direct), func(t *testing.T) {
+			ctx, c := setup.Setup(t)
+			_, err := c.InsertMany(ctx, []any{
+				bson.M{"_id": 1}, bson.M{"_id": 2},
+				bson.M{"_id": 3, "profile": bson.M{"name": bson.A{"Alice", "ALICE"}}},
+				bson.M{"_id": 4, "profile": bson.M{"name": "alice"}},
+				bson.M{"_id": 5, "profile": bson.M{"name": nil}},
+			})
+			require.NoError(t, err)
+			build := func() error {
+				_, err := c.Indexes().CreateOne(ctx, mongo.IndexModel{
+					Keys:    bson.D{{"profile.name", 1}, {"team", 1}},
+					Options: options.Index().SetName("candidate").SetSparse(true).SetUnique(direct).SetCollation(&options.Collation{Locale: "en", Strength: 2})})
+				return err
+			}
+			mod := func(k string) error {
+				return c.Database().RunCommand(ctx, bson.D{{"collMod", c.Name()}, {"index", bson.M{"name": "candidate", k: true}}}).Err()
+			}
+			set := func(id int, v any) error {
+				_, err := c.UpdateByID(ctx, id, bson.M{"$set": bson.M{"profile.name": v}})
+				return err
+			}
+			unset := func(id int) error {
+				_, err := c.UpdateByID(ctx, id, bson.M{"$unset": bson.M{"profile.name": ""}})
+				return err
+			}
+			if direct {
+				err = build()
+				require.True(t, mongo.IsDuplicateKeyError(err), "%v", err)
+				require.NoError(t, unset(4))
+				require.NoError(t, build())
+			} else {
+				require.NoError(t, build())
+				require.NoError(t, mod("prepareUnique"))
+				require.Error(t, mod("unique"))
+				err = set(1, "aLiCe")
+				require.True(t, mongo.IsDuplicateKeyError(err), "%v", err)
+				require.NoError(t, unset(4))
+				require.NoError(t, mod("unique"))
+			}
+			for _, v := range []any{"alICe", nil} {
+				err = set(1, v)
+				require.True(t, mongo.IsDuplicateKeyError(err), "%v", err)
+			}
+			require.NoError(t, unset(3))
+			require.NoError(t, set(1, "aLiCe"))
+			_, err = c.InsertOne(ctx, bson.M{"team": "Blue"})
+			require.NoError(t, err)
+			_, err = c.InsertOne(ctx, bson.M{"team": "BLUE"})
+			require.True(t, mongo.IsDuplicateKeyError(err), "%v", err)
+			_, err = c.Indexes().DropOne(ctx, "candidate")
+			require.NoError(t, err)
+			require.NoError(t, set(2, "alice"))
+		})
+	}
+}

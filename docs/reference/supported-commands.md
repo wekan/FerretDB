@@ -2514,13 +2514,29 @@ case distinctions. With `numericOrdering: true`, `user02` conflicts with
 a string tenant ID and strings inside arrays and embedded documents.
 Field names retain their original spelling.
 
+To enforce uniqueness only for accounts with a nickname, use a single-field
+sparse index.
+
+```javascript
+db.accounts.createIndex(
+  { nickname: 1 },
+  { name: "optional_nickname", sparse: true, unique: true,
+    collation: { locale: "en", strength: 2 } }
+)
+```
+
+Many documents can omit `nickname`, but only one can store an explicit
+`null`. Removing the field releases its key. A compound sparse B-tree indexes
+a document when **any** key field is present. Adding a required tenant ID to
+this example would therefore index accounts without nicknames too.
+
 SQLite uses Go's `x/text/collate` data. Locale tailoring and Unicode versions
 can differ from MongoDB's ICU implementation. Test application-specific
 values before migration. This feature covers uniqueness on ordinary B-tree
 indexes, including staged conversion. Query sorting and matching have
 separate collation support. The `@collation=search` locale variant and
-shifted punctuation handling (the Thai default) are supported. Omit sparse
-and partial filters, other ICU variants, `caseLevel: true` and the combination
+shifted punctuation handling (the Thai default) are supported. Omit
+partial filters, other ICU variants, `caseLevel: true` and the combination
 of `alternate: "shifted"` with `maxVariable: "space"`.
 Rebuild older unique indexes created with binary enforcement to apply their
 stored locale options. Check for conflicts before replacing an existing index.
@@ -2645,7 +2661,7 @@ table of BSON keys for the lifetime of the constraint.
 |                                   |                                | `name`                    | ✅️    |                                                           |
 |                                   |                                | `unique`                  | ✅     |                                                           |
 |                                   |                                | `partialFilterExpression` | ⚠️     | [SQLite partial uniqueness](#partial-uniqueness-on-sqlite) |
-|                                   |                                | `sparse`                  | ⚠️     | Ordinary keys without collation or expiration on SQLite, native PostgreSQL, MySQL, MariaDB and shared SQL storage. |
+|                                   |                                | `sparse`                  | ⚠️     | Ordinary keys without expiration on SQLite, including [collated uniqueness](#collated-uniqueness-on-sqlite). Native PostgreSQL, MySQL, MariaDB and shared SQL storage require ordinary keys without collation or expiration. |
 |                                   |                                | `expireAfterSeconds`      | ⚠️     | Ordinary single-field TTL cleanup checks BSON date index keys, including multikey, dotted, and positional paths, and honors partial filters. SQLite, native PostgreSQL, MySQL, and the shared SQL backend recheck the current index policy and document inside the deletion transaction. The shared SQL path was verified through the MongoDB endpoint on Turso and DuckDB. Native PostgreSQL and the MySQL backend persist TTL settings for newly created indexes. Cleanup was verified on MySQL 8.4.13 and MariaDB 12.3.4. Earlier versions discarded the TTL setting on those backends. Time-series TTL supports metadata-only partial filters on SQLite. |
 |                                   |                                | `hidden`                  | ⚠️     | SQLite, native PostgreSQL, MySQL and shared SQL keep hidden indexes updated and enforce uniqueness. Queries cannot hint hidden indexes. MySQL excludes them with `IGNORE INDEX` while allowing other indexes. While any index is hidden, native PostgreSQL scans the collection for queries and explain, even when another index is visible. When a hidden index exists and FerretDB selects no visible index, SQLite falls back to a table scan. |
 |                                   |                                | `storageEngine`           | ❌     | Unimplemented                                             |
