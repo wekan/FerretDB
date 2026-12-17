@@ -102,8 +102,8 @@ db.articles.aggregate([{ $search: {
 
 Append one of the following names to `lucene.` in lowercase.
 
-- `arabic`, `armenian`, `basque`, `catalan`, `cjk`, `danish`, `dutch`, `english`, `finnish`, `french`
-- `german`, `greek`, `hungarian`, `irish`, `italian`, `lithuanian`, `norwegian`, `portuguese`
+- `arabic`, `armenian`, `basque`, `bengali`, `catalan`, `cjk`, `danish`, `dutch`, `english`, `finnish`, `french`
+- `german`, `greek`, `hindi`, `hungarian`, `irish`, `italian`, `lithuanian`, `norwegian`, `portuguese`
 - `romanian`, `russian`, `spanish`, `swedish`, `turkish`
 
 These analyzers lowercase words and remove stopwords. Most use the
@@ -127,6 +127,12 @@ matches `աշխատանքները` and the Basque query `baina liburuetan` match
 `liburuak`. For stemming alone use `snowballStemming` with `stemmerName`
 set to `armenian` or `basque`. Add a `lowercase` filter before it for
 mixed-case input.
+
+The `lucene.bengali` and `lucene.hindi` analyzers convert decimal digits
+to ASCII and compose Indic character sequences before normalizing spelling,
+removing stopwords and applying light stemming. For example, `বারী 123`
+matches `বাড়ী ১২৩` in Bengali, and `हिंदी 123` matches `हिन्दी १२३` in
+Hindi with `matchCriteria` set to `all`.
 
 The `lucene.catalan` analyzer removes elided articles and pronouns such
 as `l’` and `d'` before checking stopwords. It keeps the middle dot in
@@ -163,7 +169,8 @@ consisting entirely of stopwords produces no hits.
 For control over the order of these steps, use a custom analyzer with
 `tokenFilters: [{ type: "lowercase" }, { type: "snowballStemming", stemmerName: "finnish" }]`.
 The [stemming filter](https://www.mongodb.com/docs/search/indexes/analyzers/token-filters/)
-accepts the names above except `cjk` and `greek`, without the `lucene.` prefix, plus `porter`.
+accepts the names above except `bengali`, `cjk`, `greek` and `hindi`, without
+the `lucene.` prefix, plus `porter`.
 The custom Arabic filter uses Snowball stemming. Use `{ type: "porterStemming" }` for the original English
 Porter algorithm. Both filters preserve stopwords unless another filter
 removes them.

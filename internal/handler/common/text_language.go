@@ -302,6 +302,8 @@ func SearchLanguageFilters() map[string]func(string) string {
 	filters["arabic"] = arabicSearchFilter()
 	filters["irish"] = irishSearchFilter()
 	filters["greek"] = greekSearchFilter()
+	filters["bengali"] = indicSearchFilter("bengali", normalizeBengali, bengaliEndings)
+	filters["hindi"] = indicSearchFilter("hindi", normalizeHindi, hindiEndings)
 	for _, name := range []string{"armenian", "basque", "catalan", "lithuanian"} {
 		stops := loadStopWords(name)
 		stem := SearchStemmer(name)

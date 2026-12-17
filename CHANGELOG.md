@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Add `lucene.bengali` and `lucene.hindi` search analyzers with Indic
+  character composition, decimal digit conversion, spelling normalization,
+  stopword removal and light stemming.
+
 - Support `lucene.catalan` and `lucene.lithuanian` search analyzers and
   custom Snowball filters for both languages. Handle Catalan elisions,
   middle dots and Lithuanian consonant changes.

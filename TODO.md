@@ -344,7 +344,7 @@ newest push, and the platforms each test image publishes from its registry.
 - **Search:** implement physical inverted indexes,
   full Lucene folding tables and HTML token boundary parity,
   remaining language analyzers beyond the documented set, including
-  Bengali and Hindi. Verify overlapping
+  Bulgarian and Czech. Verify overlapping
   synonym rules and position gaps against Atlas.
 - **Search fusion stages:** add disk-backed sorting and merging for ranking keys
   and offsets, and extend spilling to remaining blocking stages in branches.
