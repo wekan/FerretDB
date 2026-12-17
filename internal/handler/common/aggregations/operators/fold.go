@@ -190,7 +190,7 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 			spec.Set(key, operand)
 		}
 		return must.NotFail(types.NewDocument(name, spec)), false, nil
-	case "$convert", "$trim", "$ltrim", "$rtrim", "$regexFind", "$regexFindAll", "$regexMatch":
+	case "$dateAdd", "$dateSubtract", "$convert", "$trim", "$ltrim", "$rtrim", "$regexFind", "$regexFindAll", "$regexMatch":
 		// Parse in source order, then optimize in argument order even when
 		// an earlier operand would make a fallback unreachable at runtime.
 		if _, err := NewOperator(value); err != nil {
@@ -200,6 +200,8 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 		ordered := types.MakeDocument(spec.Len())
 		keys := []string{"input", "chars"}
 		switch name {
+		case "$dateAdd", "$dateSubtract":
+			keys = []string{"startDate", "unit", "amount", "timezone"}
 		case "$regexFind", "$regexFindAll", "$regexMatch":
 			keys = []string{"input", "regex", "options"}
 		case "$convert":
@@ -290,6 +292,37 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 	switch name {
 	case "$regexFind", "$regexFindAll", "$regexMatch":
 		return folded, false, prepareConstantRegex(folded, operand.(*types.Document))
+	}
+	if !constant && (name == "$dateAdd" || name == "$dateSubtract") {
+		spec := operand.(*types.Document)
+		for _, key := range []string{"unit", "timezone"} {
+			arg, err := spec.Get(key)
+			if err != nil {
+				continue
+			}
+			_, static, err := foldConstantValue(arg)
+			if err != nil {
+				return nil, false, err
+			}
+			if !static {
+				continue
+			}
+			v, err := evaluateExpression(arg, types.MakeDocument(0))
+			if err != nil {
+				return nil, false, err
+			}
+			if isNullValue(v) {
+				continue
+			}
+			if key == "unit" {
+				_, err = dateArithmeticUnit(name, v)
+			} else {
+				_, err = dateArithmeticZone(v)
+			}
+			if err != nil {
+				return nil, false, err
+			}
+		}
 	}
 	if !constant && name == "$setIsSubset" {
 		op, err := NewOperator(folded)
@@ -494,7 +527,7 @@ func validateUnfoldedExpression(expr any) error {
 			}
 			// These operators validate their operands during construction.
 			switch value.Command() {
-			case "$getField", "$setField", "$unsetField", "$convert", "$cond", "$switch", "$literal", "$const", "$sortArray", "$let", "$map", "$filter", "$reduce", "$zip", "$trim", "$ltrim", "$rtrim", "$replaceOne", "$replaceAll",
+			case "$dateAdd", "$dateSubtract", "$getField", "$setField", "$unsetField", "$convert", "$cond", "$switch", "$literal", "$const", "$sortArray", "$let", "$map", "$filter", "$reduce", "$zip", "$trim", "$ltrim", "$rtrim", "$replaceOne", "$replaceAll",
 				"$regexFind", "$regexFindAll", "$regexMatch":
 				return nil
 			}

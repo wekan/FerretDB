@@ -611,11 +611,11 @@ The `input` for `$median` and `$percentile` is evaluated per document.
 | `$covariancePop` | ⚠️ | Computes population covariance in `$setWindowFields` document and range frames, including Decimal128 pairs. Mixed numeric windows use removable means and a running covariance total with BSON arithmetic. |
 | `$covarianceSamp` | ⚠️ | Computes sample covariance in `$setWindowFields` document and range frames, including Decimal128 pairs. Mixed numeric windows use removable means and a running covariance total with BSON arithmetic. |
 | `$createObjectId`         | ✅     | Accepts an empty object and generates a new BSON ObjectId each time it runs. |
-| `$dateAdd`                | ✅     | Supported |
+| `$dateAdd`                | ✅     | Accepts a date, timestamp or ObjectId and an integral amount, including Decimal128. Calendar units use the requested time zone. Month, quarter and year arithmetic clamps to the last valid day. Hours and smaller units measure elapsed time. |
 | `$dateDiff`               | ✅     | Supported |
 | `$dateFromParts`          | ✅     | Supported |
 | `$dateFromString`         | ✅     | Supported |
-| `$dateSubtract`           | ✅     | Supported |
+| `$dateSubtract`           | ✅     | Uses the same calendar and elapsed-time rules as `$dateAdd`. Subtracting one month from March 31 returns February 28 or 29. Rejects an amount of −2⁶³ because its negation exceeds the signed 64-bit range. |
 | `$dateToParts`            | ✅     | Supported |
 | `$dateToString`           | ✅     | Supported |
 | `$dateTrunc`              | ✅     | Supported |

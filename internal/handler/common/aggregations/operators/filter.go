@@ -138,7 +138,7 @@ func (f *filter) processWithContext(ctx context.Context, doc *types.Document) (a
 		}
 
 		if !isNullValue(limitValue) {
-			n, err := filterLimitInteger(limitValue)
+			n, err := exactIntegerOperand(limitValue)
 			if err != nil || n < math.MinInt32 || n > math.MaxInt32 {
 				return nil, handlererrors.NewCommandErrorMsg(327391,
 					fmt.Sprintf("$filter: limit must be represented as a 32-bit integral value: %s", types.FormatAnyValue(limitValue)))
@@ -191,8 +191,8 @@ func (f *filter) processWithContext(ctx context.Context, doc *types.Document) (a
 	return res, nil
 }
 
-// filterLimitInteger accepts exact integer values, including integral Decimal128.
-func filterLimitInteger(value any) (int64, error) {
+// exactIntegerOperand accepts exact integer values, including integral Decimal128.
+func exactIntegerOperand(value any) (int64, error) {
 	if decimal, ok := value.(types.Decimal128); ok {
 		number, err := DecimalOperand(decimal)
 		if err != nil {

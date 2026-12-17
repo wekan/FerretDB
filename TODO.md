@@ -33,8 +33,11 @@ newest push, and the platforms each test image publishes from its registry.
   no-match errors, `$let` initializer and declaration validation,
   `$getField`, `$setField` and `$unsetField` option order
   and NUL handling, timestamp and numeric conversions to dates,
+  `$dateAdd` and `$dateSubtract` operand order and calendar month ends,
   MongoDB 8.0 string conversions to double, and
   `$convert` fallback results and operand ordering.
+  Verify date arithmetic for ambiguous and nonexistent local times during
+  daylight-saving changes and near the BSON date limits.
   Verify additional accumulator merge and window edge cases and
   compound multikey sort behavior with collations and backend ordering.
   Extend Decimal128 fractional power rounding coverage around the near-one

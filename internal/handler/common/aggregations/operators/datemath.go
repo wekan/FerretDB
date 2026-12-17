@@ -16,6 +16,7 @@ package operators
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -403,19 +404,19 @@ type dateArith struct {
 
 // newDateAdd returns `$dateAdd` operator.
 func newDateAdd(args ...any) (Operator, error) {
-	return newDateArith("$dateAdd", 1)(args...)
+	return newDateArith("$dateAdd", 1, nil)(args...)
 }
 
 // newDateSubtract returns `$dateSubtract` operator.
 func newDateSubtract(args ...any) (Operator, error) {
-	return newDateArith("$dateSubtract", -1)(args...)
+	return newDateArith("$dateSubtract", -1, nil)(args...)
 }
 
 // newDateArith returns a constructor for a date add/subtract operator.
 //
 // The specification document has the shape
 // `{startDate: <expr>, unit: <expr>, amount: <expr>, timezone?: <expr>}`.
-func newDateArith(name string, sign int64) newOperatorFunc {
+func newDateArith(name string, sign int64, validate func(any) error) newOperatorFunc {
 	return func(args ...any) (Operator, error) {
 		if len(args) != 1 {
 			return nil, newOperatorError(
@@ -427,13 +428,22 @@ func newDateArith(name string, sign int64) newOperatorFunc {
 
 		spec, ok := args[0].(*types.Document)
 		if !ok {
-			return nil, dateParseError(name, fmt.Sprintf("%s only supports an object as its argument", name))
+			return nil, handlererrors.NewCommandErrorMsg(5166400, name+" expects an object as its argument")
 		}
-
-		for _, k := range []string{"startDate", "unit", "amount"} {
-			if !spec.Has(k) {
-				return nil, dateParseError(name, fmt.Sprintf("Missing '%s' parameter to %s", k, name))
+		for _, key := range spec.Keys() {
+			switch key {
+			case "startDate", "unit", "amount", "timezone":
+				if validate != nil {
+					if err := validate(must.NotFail(spec.Get(key))); err != nil {
+						return nil, err
+					}
+				}
+			default:
+				return nil, handlererrors.NewCommandErrorMsg(5166401, "Unrecognized argument to "+name+": "+key+". Expected arguments are startDate, unit, amount, and optionally timezone.")
 			}
+		}
+		if !spec.Has("startDate") || !spec.Has("unit") || !spec.Has("amount") {
+			return nil, handlererrors.NewCommandErrorMsg(5166402, name+" requires startDate, unit, and amount to be present")
 		}
 
 		return &dateArith{name: name, spec: spec, sign: sign}, nil
@@ -442,79 +452,144 @@ func newDateArith(name string, sign int64) newOperatorFunc {
 
 // Process implements Operator interface.
 func (o *dateArith) Process(doc *types.Document) (any, error) {
-	loc, tzNull, err := evalTimezone(o.name, o.spec, doc)
+	eval := func(key string) (any, error) { return evaluateExpression(must.NotFail(o.spec.Get(key)), doc) }
+	start, err := eval("startDate")
 	if err != nil {
 		return nil, err
 	}
-
-	if tzNull {
+	if isNullValue(start) {
 		return types.Null, nil
 	}
-
-	startVal, err := evaluateExpression(must.NotFail(o.spec.Get("startDate")), doc)
+	u, err := eval("unit")
 	if err != nil {
 		return nil, err
 	}
-
-	unitVal, unitNull, err := evalString(o.name, "unit", must.NotFail(o.spec.Get("unit")), doc)
-	if err != nil {
-		return nil, err
-	}
-
-	amountVal, err := evaluateExpression(must.NotFail(o.spec.Get("amount")), doc)
-	if err != nil {
-		return nil, err
-	}
-
-	if isNullValue(startVal) || isNullValue(amountVal) || unitNull {
+	if isNullValue(u) {
 		return types.Null, nil
 	}
-
-	start, err := asDate(o.name, startVal)
+	unit, err := dateArithmeticUnit(o.name, u)
 	if err != nil {
 		return nil, err
 	}
-
-	amount, err := asInt(o.name, "amount", amountVal)
+	value, err := eval("amount")
 	if err != nil {
 		return nil, err
 	}
-
-	res, err := addTimeUnit(o.name, start.In(loc), unitVal, o.sign*amount)
+	if isNullValue(value) {
+		return types.Null, nil
+	}
+	loc := time.UTC
+	if o.spec.Has("timezone") {
+		tz, err := eval("timezone")
+		if err != nil {
+			return nil, err
+		}
+		if isNullValue(tz) {
+			return types.Null, nil
+		}
+		loc, err = dateArithmeticZone(tz)
+		if err != nil {
+			return nil, err
+		}
+	}
+	switch start.(type) {
+	case time.Time, types.Timestamp, types.ObjectID:
+	default:
+		return nil, handlererrors.NewCommandErrorMsg(5166403, o.name+" requires startDate to be convertible to a date")
+	}
+	date, err := toDateValueConv(start)
 	if err != nil {
 		return nil, err
 	}
-
+	amount, err := exactIntegerOperand(value)
+	if err != nil {
+		return nil, handlererrors.NewCommandErrorMsg(5166405, o.name+" expects integer amount of time units")
+	}
+	if o.sign < 0 && amount == math.MinInt64 {
+		return nil, handlererrors.NewCommandErrorMsg(6045000, "invalid $dateSubtract 'amount' parameter value: -9223372036854775808")
+	}
+	res, err := addTimeUnit(o.name, date.(time.Time).In(loc), unit, o.sign*amount)
+	if err != nil {
+		return nil, err
+	}
 	return res.UTC(), nil
 }
 
-// addTimeUnit adds amount of the given unit to t using calendar-aware
-// arithmetic for month-based units.
-func addTimeUnit(name string, t time.Time, unit string, amount int64) (time.Time, error) {
-	a := int(amount)
+// MongoDB 8.0 bounds the interval separately from the resulting BSON date.
+var dateAmountLimits = map[string]int64{
+	"year": 584942417, "quarter": 2339769671, "month": 7019309015,
+	"week": 30500568904, "day": 213503982334, "hour": 5124095576039,
+	"minute": 307445734562399, "second": 18446744073743999, "millisecond": math.MaxInt64,
+}
 
+func dateArithmeticUnit(name string, v any) (string, error) {
+	unit, ok := v.(string)
+	if !ok {
+		return "", handlererrors.NewCommandErrorMsg(5439013, name+" requires 'unit' to be a string, but got "+handlerparams.AliasFromType(v))
+	}
+	if _, ok := dateAmountLimits[unit]; !ok {
+		return "", handlererrors.NewCommandErrorMsg(9, name+" parameter 'unit' value parsing failed :: caused by :: unknown time unit value: "+unit)
+	}
+	return unit, nil
+}
+
+func dateArithmeticZone(v any) (*time.Location, error) {
+	zone, ok := v.(string)
+	if !ok {
+		return nil, handlererrors.NewCommandErrorMsg(40517, "timezone must evaluate to a string, found "+handlerparams.AliasFromType(v))
+	}
+	if zone == "" || zone == "Local" {
+		return nil, handlererrors.NewCommandErrorMsg(40485, fmt.Sprintf("unrecognized time zone identifier: %q", zone))
+	}
+	loc, err := loadLocation(zone)
+	if err != nil {
+		return nil, handlererrors.NewCommandErrorMsg(40485, err.Error())
+	}
+	return loc, nil
+}
+
+func addTimeUnit(name string, t time.Time, unit string, amount int64) (time.Time, error) {
+	if max := dateAmountLimits[unit]; unit != "millisecond" && (amount > max || amount < -max) {
+		return time.Time{}, handlererrors.NewCommandErrorMsg(5976500, fmt.Sprintf("invalid dateAdd 'amount' parameter value: %d %s", amount, unit))
+	}
+	var result time.Time
 	switch unit {
-	case "year":
-		return t.AddDate(a, 0, 0), nil
-	case "quarter":
-		return t.AddDate(0, 3*a, 0), nil
-	case "month":
-		return t.AddDate(0, a, 0), nil
-	case "week":
-		return t.AddDate(0, 0, 7*a), nil
-	case "day":
-		return t.AddDate(0, 0, a), nil
-	case "hour":
-		return t.Add(time.Duration(amount) * time.Hour), nil
-	case "minute":
-		return t.Add(time.Duration(amount) * time.Minute), nil
-	case "second":
-		return t.Add(time.Duration(amount) * time.Second), nil
+	case "year", "quarter", "month":
+		months := amount
+		if unit == "year" {
+			months *= 12
+		} else if unit == "quarter" {
+			months *= 3
+		}
+		// Resolve the target month before applying the original local day.
+		target := int64(t.Month()) - 1 + months
+		year := int64(t.Year()) + floorDiv(target, 12)
+		month := time.Month((target%12+12)%12 + 1)
+		last := time.Date(int(year), month+1, 0, 0, 0, 0, 0, time.UTC).Day()
+		result = time.Date(int(year), month, min(t.Day(), last), t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), t.Location())
+	case "week", "day":
+		if unit == "week" {
+			amount *= 7
+		}
+		// Split whole Gregorian cycles to keep day counts within native int range.
+		result = t.AddDate(int(amount/146097)*400, 0, int(amount%146097))
+	case "hour", "minute", "second":
+		scale, _ := unitMillis(unit)
+		result = time.Unix(t.Unix()+amount*(scale/1000), int64(t.Nanosecond()))
 	case "millisecond":
-		return t.Add(time.Duration(amount) * time.Millisecond), nil
+		ms := t.UnixMilli()
+		sum := ms + amount
+		if amount > 0 && sum < ms || amount < 0 && sum > ms {
+			return time.Time{}, handlererrors.NewCommandErrorMsg(159, fmt.Sprintf("Overflow while adding %dms to %dms", amount, ms))
+		}
+		return time.UnixMilli(sum), nil
 	default:
 		return time.Time{}, invalidUnitError(name, unit)
 	}
+	if !time.UnixMilli(result.UnixMilli()).Equal(result) {
+		return time.Time{}, handlererrors.NewCommandErrorMsg(5166406, "dateAdd overflowed")
+	}
+	return result, nil
 }
 
 // invalidUnitError returns a MongoDB-style error for an unknown time unit.

@@ -21,6 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
+	"go.mongodb.org/mongo-driver/mongo"
 
 	"github.com/FerretDB/FerretDB/integration/setup"
 )
@@ -349,4 +350,88 @@ func TestAggregateExprDate(t *testing.T) {
 			})
 		}
 	})
+}
+
+func TestAggregateDateArithmetic(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertOne(ctx, bson.D{{"_id", 1}, {"date", time.UnixMilli(0)}})
+	require.NoError(t, err)
+	instant := func(s string) time.Time { v, err := time.Parse(time.RFC3339Nano, s); require.NoError(t, err); return v }
+	whole, err := primitive.ParseDecimal128("1.00")
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name, op, unit, zone string
+		date, amount         any
+		want                 time.Time
+	}{
+		{"CalendarDay", "$dateAdd", "day", "America/New_York", instant("2024-03-09T17:00:00Z"), whole, instant("2024-03-10T16:00:00Z")},
+		{"ElapsedHours", "$dateAdd", "hour", "America/New_York", instant("2024-03-09T17:00:00Z"), 24, instant("2024-03-10T17:00:00Z")},
+		{"LeapFebruary", "$dateAdd", "month", "UTC", instant("2024-01-31T12:15:30.123Z"), 1, instant("2024-02-29T12:15:30.123Z")},
+		{"PreviousFebruary", "$dateSubtract", "month", "UTC", instant("2023-03-31T00:00:00Z"), 1, instant("2023-02-28T00:00:00Z")},
+		{"Quarter", "$dateAdd", "quarter", "UTC", instant("2024-01-31T00:00:00Z"), 1, instant("2024-04-30T00:00:00Z")},
+		{"LeapYear", "$dateSubtract", "year", "UTC", instant("2024-02-29T00:00:00Z"), 1, instant("2023-02-28T00:00:00Z")},
+		{"LocalDay", "$dateAdd", "month", "America/New_York", instant("2024-04-01T01:00:00Z"), -1, instant("2024-03-01T02:00:00Z")},
+		{"WideMillis", "$dateAdd", "millisecond", "UTC", "$date", int64(10000000000000), time.UnixMilli(10000000000000)},
+		{"WideHours", "$dateSubtract", "hour", "UTC", "$date", 3000000, time.UnixMilli(-10800000000000)},
+		{"Timestamp", "$dateAdd", "second", "UTC", primitive.Timestamp{T: 10, I: 4}, 1, time.UnixMilli(11000)},
+		{"ObjectID", "$dateSubtract", "second", "UTC", primitive.ObjectID{0, 0, 0, 10}, 1, time.UnixMilli(9000)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := bson.D{{"startDate", tc.date}, {"unit", tc.unit}, {"amount", tc.amount}, {"timezone", tc.zone}}
+			cur, err := c.Aggregate(ctx, bson.A{bson.D{{"$project", bson.D{{"v", bson.D{{tc.op, spec}}}}}}})
+			require.NoError(t, err)
+			var rows []struct{ V time.Time }
+			require.NoError(t, cur.All(ctx, &rows))
+			require.Len(t, rows, 1)
+			require.Equal(t, tc.want.UnixMilli(), rows[0].V.UnixMilli())
+		})
+	}
+}
+
+func TestAggregateDateArithmeticErrors(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertOne(ctx, bson.D{{"_id", 1}})
+	require.NoError(t, err)
+	divide := bson.D{{"$divide", bson.A{1, 0}}}
+	power := bson.D{{"$pow", bson.A{0, -1}}}
+	fraction, err := primitive.ParseDecimal128("1.2")
+	require.NoError(t, err)
+	epoch := time.UnixMilli(0)
+	for _, op := range []string{"$dateAdd", "$dateSubtract"} {
+		for _, tc := range []struct {
+			name string
+			spec any
+			code int32
+		}{
+			{"Array", bson.A{bson.D{}}, 5166400},
+			{"Unknown", bson.D{{"other", 1}}, 5166401},
+			{"Missing", bson.D{{"unit", "day"}}, 5166402},
+			{"Syntax", bson.D{{"unit", bson.D{{"$divide", 1}}}, {"other", 1}}, 16020},
+			{"StartFirst", bson.D{{"amount", power}, {"unit", "day"}, {"startDate", divide}}, 2},
+			{"UnitFirst", bson.D{{"amount", divide}, {"unit", power}, {"startDate", epoch}}, 28764},
+			{"BadDate", bson.D{{"startDate", 1}, {"unit", "day"}, {"amount", 1}}, 5166403},
+			{"BadAmount", bson.D{{"startDate", epoch}, {"unit", "day"}, {"amount", 1.5}}, 5166405},
+			{"BadUnit", bson.D{{"startDate", "$date"}, {"unit", "bad"}, {"amount", 1}}, 9},
+			{"UnitType", bson.D{{"startDate", "$date"}, {"unit", 1}, {"amount", 1}}, 5439013},
+			{"TimeZone", bson.D{{"startDate", "$date"}, {"unit", "day"}, {"amount", 1}, {"timezone", "bad"}}, 40485},
+			{"TimeZoneType", bson.D{{"startDate", "$date"}, {"unit", "day"}, {"amount", 1}, {"timezone", 1}}, 40517},
+			{"DecimalFraction", bson.D{{"startDate", epoch}, {"unit", "day"}, {"amount", fraction}}, 5166405},
+			{"EmptyZone", bson.D{{"startDate", epoch}, {"unit", "day"}, {"amount", 1}, {"timezone", ""}}, 40485},
+			{"DateOverflow", bson.D{{"startDate", epoch}, {"unit", "year"}, {"amount", 300000000}}, 5166406},
+			{"IntervalOverflow", bson.D{{"startDate", epoch}, {"unit", "year"}, {"amount", 584942418}}, 5976500},
+		} {
+			t.Run(op+"/"+tc.name, func(t *testing.T) {
+				cur, err := c.Aggregate(ctx, bson.A{bson.D{{"$match", bson.D{{"_id", 0}}}}, bson.D{{"$project", bson.D{{"v", bson.D{{op, tc.spec}}}}}}})
+				if err == nil {
+					var rows []bson.D
+					err = cur.All(ctx, &rows)
+				}
+				var commandErr mongo.CommandError
+				require.ErrorAs(t, err, &commandErr)
+				require.Equal(t, tc.code, commandErr.Code)
+			})
+		}
+	}
 }

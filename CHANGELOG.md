@@ -4,6 +4,13 @@
 
 ## Upcoming FerretDB release
 
+- Clamp `$dateAdd` and `$dateSubtract` to the last valid day of the
+  destination month for month, quarter and year arithmetic. Preserve
+  elapsed hours through daylight-saving changes and handle large offsets
+  without nanosecond overflow. Accept timestamp and ObjectId starts and
+  integral Decimal128 amounts. Match MongoDB 8.0 argument parsing,
+  constant unit and time zone checks, and interval overflow errors.
+
 - Require an object for `$regexMatch`, `$regexFind` and `$regexFindAll`.
   Check syntax in BSON field order and optimize input, pattern and
   options in MongoDB 8.0 order before compiling constant patterns.
