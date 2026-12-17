@@ -142,7 +142,7 @@ func (r *Registry) ModifyIndex(ctx context.Context, dbName, name string, expirat
 		if expiration.SetExpiration {
 			old.Expiration = target.ExpireAfterSeconds
 			target.ExpireAfterSeconds = &expiration.Seconds
-			index.Set("expireAfterSeconds", expiration.Seconds)
+			index.Set("expireAfterSeconds", int64(expiration.Seconds))
 		}
 		if expiration.Hidden != nil && target.Hidden != *expiration.Hidden {
 			if target.Name == backends.DefaultIndexName {
@@ -154,7 +154,11 @@ func (r *Registry) ModifyIndex(ctx context.Context, dbName, name string, expirat
 			index.Set("hidden", target.Hidden)
 		}
 		change := backends.CollectionChange{Operation: "modify", Name: name, UUID: c.UUID}
+		previous := c.Validation
+		change.PreviousValidation = &previous
+		change.ImagesEnabled = c.ChangeStreamImages != nil && *c.ChangeStreamImages
 		if index.Len() > 1 {
+			change.PreviousIndex = old
 			change.ModifiedIndex = index
 			const stats = "SELECT idx_scan FROM pg_catalog.pg_stat_all_indexes WHERE schemaname = $1 AND relname = $2 AND indexrelname = $3"
 			if err := tx.QueryRow(ctx, stats, dbName, c.TableName, target.PgIndex).Scan(&target.StatsOffset); err != nil {
@@ -162,16 +166,14 @@ func (r *Registry) ModifyIndex(ctx context.Context, dbName, name string, expirat
 			}
 			target.StatsSince = time.Now().UTC()
 		} else if expiration.Images == nil && expiration.Validation == (backends.ValidationOptions{}) {
-			return nil
+			// A successful no-op emits an empty modify description without resetting usage.
+			return recordWatchedCollectionChanges(ctx, tx, dbName, c.changeJournalID(), change)
 		}
 		if expiration.Images != nil || expiration.Validation != (backends.ValidationOptions{}) {
 			table := pgx.Identifier{dbName, c.TableName}.Sanitize()
 			if _, err := tx.Exec(ctx, "LOCK TABLE "+table+" IN SHARE ROW EXCLUSIVE MODE"); err != nil {
 				return err
 			}
-			previous := c.Validation
-			change.PreviousValidation = &previous
-			change.ImagesEnabled = c.ChangeStreamImages != nil && *c.ChangeStreamImages
 			change.Validation = expiration.Validation
 			c.Validation.Apply(expiration.Validation)
 			if expiration.Images != nil {

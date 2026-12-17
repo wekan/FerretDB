@@ -89,7 +89,7 @@ func (r *Registry) ModifyIndex(ctx context.Context, dbName, name string, expirat
 		if expiration.SetExpiration {
 			old.Expiration = target.ExpireAfterSeconds
 			target.ExpireAfterSeconds = &expiration.Seconds
-			index.Set("expireAfterSeconds", expiration.Seconds)
+			index.Set("expireAfterSeconds", int64(expiration.Seconds))
 		}
 		if expiration.Hidden != nil && target.Hidden != *expiration.Hidden {
 			if target.Name == backends.DefaultIndexName {
@@ -100,18 +100,22 @@ func (r *Registry) ModifyIndex(ctx context.Context, dbName, name string, expirat
 			target.Hidden = *expiration.Hidden
 			index.Set("hidden", target.Hidden)
 		}
+		if old.Unique {
+			index.Set("unique", true)
+		}
 		change := backends.CollectionChange{Operation: "modify", Name: name, UUID: c.Settings.UUID}
+		previous := c.Settings.Validation
+		change.PreviousValidation = &previous
+		change.ImagesEnabled = c.Settings.ChangeStreamImages != nil && *c.Settings.ChangeStreamImages
 		if index.Len() > 1 {
+			change.PreviousIndex = old
 			change.ModifiedIndex = index
 			changedName = target.Name
 		} else if expiration.Images == nil && expiration.Validation == (backends.ValidationOptions{}) {
-			return nil
+			// A successful no-op emits an empty modify description without resetting usage.
+			return recordWatchedCollectionChanges(ctx, tx, dbName, c.Settings.changeJournalID(), change)
 		}
 		if expiration.Images != nil || expiration.Validation != (backends.ValidationOptions{}) {
-
-			previous := c.Settings.Validation
-			change.PreviousValidation = &previous
-			change.ImagesEnabled = c.Settings.ChangeStreamImages != nil && *c.Settings.ChangeStreamImages
 			change.Validation = expiration.Validation
 			c.Settings.Validation.Apply(expiration.Validation)
 			if expiration.Images != nil {

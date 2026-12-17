@@ -219,12 +219,16 @@ func (h *Handler) modifyIndex(ctx context.Context, doc *types.Document) (*wire.O
 			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "prepareUnique and unique require separate commands")
 		}
 	}
+	otherEdits := index.Len() != 2 || doc.Has("validator") || doc.Has("validationLevel") || doc.Has("validationAction") || doc.Has("changeStreamPreAndPostImages")
+	if change.PrepareUnique != nil && otherEdits {
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "prepareUnique cannot be combined with any other modification.")
+	}
 	if doc.Has("dryRun") {
 		change.DryRun, err = common.GetRequiredParam[bool](doc, "dryRun")
 		if err != nil {
 			return nil, err
 		}
-		if change.DryRun && (!change.Unique || index.Len() != 2 || doc.Has("validator") || doc.Has("validationLevel") || doc.Has("validationAction") || doc.Has("changeStreamPreAndPostImages")) {
+		if change.DryRun && (!change.Unique || otherEdits) {
 			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "dry run mode requires only an index modification with unique: true")
 		}
 	}

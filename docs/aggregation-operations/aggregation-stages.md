@@ -749,6 +749,19 @@ printjson(event.operationDescription)
 printjson(event.stateBeforeChange.collectionOptions)
 ```
 
+For index edits, `operationDescription.index` gives the index name and
+changed options. `stateBeforeChange.indexOptions` holds previous values
+for `hidden` and `expireAfterSeconds` when applicable. Both TTL values
+use BSON int64. Adding a TTL to an ordinary index produces an empty
+`indexOptions` document if no other option changes.
+
+SQLite also reports `prepareUnique` transitions. Finalizing uniqueness
+sets `operationDescription.index.unique` to `true` and leaves
+`stateBeforeChange.indexOptions` empty unless another option changed.
+Repeating an unchanged visibility or uniqueness setting produces a
+`modify` event with an empty description and no `indexOptions`. Failed
+commands and uniqueness dry runs emit no event.
+
 For validation changes, `operationDescription` contains only the options
 submitted to `collMod`. The previous settings and collection UUID appear in
 `stateBeforeChange.collectionOptions`. Clearing a validator reports
@@ -762,8 +775,8 @@ watch opened before creation, the `create` event precedes the first document
 mutation. If images are enabled at creation, the event includes
 `operationDescription.changeStreamPreAndPostImages`. A `createIndexes` event lists the indexes created by the batch in
 `operationDescription.indexes`. A `dropIndexes` event lists one dropped
-index. Failed index operations and requests that leave all indexes unchanged
-produce no index event. Expanded document mutation events include the collection
+index. Repeated index creation requests that leave all indexes unchanged
+produce no creation event. Expanded document mutation events include the collection
 UUID recorded with the write, so replay after a rename, drop, or recreation
 retains the original identity. Mutation records from before the UUID was
 recorded omit that field.

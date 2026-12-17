@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Include previous index and collection options in expanded `collMod`
+  change events on SQLite and native PostgreSQL. Record TTL values as
+  BSON int64 and replay no-op visibility changes. SQLite also reports
+  staged uniqueness transitions and rejects combined `prepareUnique` edits.
+
 - Return the conflicting IDs that fit within the 8 MiB BSON limit on
   SQLite `collMod` unique conversion errors. Order conflicts by index key
   direction and record order. Keep the first ID even if it exceeds the limit. Both dry runs and final conversion report error

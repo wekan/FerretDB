@@ -2475,6 +2475,10 @@ db.runCommand({
 })
 ```
 
+Send `prepareUnique` separately from any other modification. An
+[expanded change stream](../aggregation-operations/aggregation-stages.md)
+reports preparation and finalization as `modify` events.
+
 Preparation rejects new conflicting keys with error 11000. You can still
 update unrelated fields on existing duplicates. If the check returns
 `CannotConvertIndexToUnique` (359), inspect each `violations[].ids` group,

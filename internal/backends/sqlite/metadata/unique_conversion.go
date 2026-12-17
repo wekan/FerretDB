@@ -53,7 +53,6 @@ func modifyUniqueness(ctx context.Context, tx *fsql.Tx, table string, target *In
 		target.Unique = true
 		target.ConvertedUnique = true
 		old.Unique = true
-		modified.Set("unique", true)
 		return nil
 	}
 	if target.PrepareUnique == *change.PrepareUnique {

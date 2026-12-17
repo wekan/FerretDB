@@ -39,6 +39,7 @@ type CollectionChange struct {
 	Validation         ValidationOptions
 	PreviousValidation *ValidationOptions
 	ModifiedIndex      *types.Document
+	PreviousIndex      *PreviousIndexOptions
 }
 
 // Visible reports whether the operation is in a database watch's collection scope.
@@ -83,11 +84,21 @@ func (c CollectionChange) EventFields(database string) (*types.Document, error) 
 				previous.Set("uuid", id)
 			}
 			event.Set("operationDescription", description)
-			event.Set("stateBeforeChange", must.NotFail(types.NewDocument("collectionOptions", previous)))
-			break
-		}
-		if c.ModifiedIndex != nil {
-			event.Set("operationDescription", must.NotFail(types.NewDocument("index", c.ModifiedIndex)))
+			state := must.NotFail(types.NewDocument("collectionOptions", previous))
+			if old := c.PreviousIndex; old != nil {
+				opts := types.MakeDocument(3)
+				if old.Expiration != nil {
+					opts.Set("expireAfterSeconds", int64(*old.Expiration))
+				}
+				if old.Hidden != nil {
+					opts.Set("hidden", *old.Hidden)
+				}
+				if old.PrepareUnique != nil {
+					opts.Set("prepareUnique", *old.PrepareUnique)
+				}
+				state.Set("indexOptions", opts)
+			}
+			event.Set("stateBeforeChange", state)
 			break
 		}
 		options := must.NotFail(types.NewDocument("enabled", c.ImagesEnabled))

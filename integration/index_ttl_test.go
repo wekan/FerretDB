@@ -1311,6 +1311,7 @@ func TestCollModIndexOptions(t *testing.T) {
 	require.EqualValues(t, 60, d["index"].(bson.M)["expireAfterSeconds"])
 	require.Equal(t, "strict", d["validationLevel"])
 	require.Equal(t, bson.M{"enabled": true}, d["changeStreamPreAndPostImages"])
+	require.Equal(t, bson.M{"expireAfterSeconds": int64(120)}, event["stateBeforeChange"].(bson.M)["indexOptions"])
 	before := event["stateBeforeChange"].(bson.M)["collectionOptions"].(bson.M)
 	require.NotContains(t, before, "validator")
 	require.NotContains(t, before, "changeStreamPreAndPostImages")

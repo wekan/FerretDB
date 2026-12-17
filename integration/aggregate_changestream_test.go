@@ -3191,3 +3191,84 @@ func TestAggregateChangeStreamValidation(t *testing.T) {
 	next(ordinary, "update")
 	next(ordinary, "insert")
 }
+
+func TestCollModIndexEvents(t *testing.T) {
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires expanded index events")
+	}
+	ctx, c := setup.Setup(t)
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	db := c.Database()
+	requireChangeStreamTopology(t, ctx, db)
+	key := bson.D{{"value", 1}}
+	name, err := c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: key})
+	require.NoError(t, err)
+	open := func(token bson.Raw) *mongo.ChangeStream {
+		t.Helper()
+		opts := options.ChangeStream().SetShowExpandedEvents(true).SetBatchSize(1).SetMaxAwaitTime(100 * time.Millisecond)
+		if token != nil {
+			opts.SetResumeAfter(token)
+		}
+		stream, err := c.Watch(ctx, mongo.Pipeline{}, opts)
+		require.NoError(t, err)
+		return stream
+	}
+	stream := open(nil)
+	defer func() { _ = stream.Close(ctx) }()
+	run := func(spec bson.M, dry bool) error {
+		spec["keyPattern"] = key
+		cmd := bson.D{{"collMod", c.Name()}, {"index", spec}}
+		if dry {
+			cmd = append(cmd, bson.E{"dryRun", true})
+		}
+		return db.RunCommand(ctx, cmd).Err()
+	}
+	check := func(changes, old bson.M) {
+		t.Helper()
+		require.True(t, stream.Next(ctx), "%v", stream.Err())
+		var event bson.M
+		require.NoError(t, stream.Decode(&event))
+		require.Equal(t, "modify", event["operationType"])
+		require.NotNil(t, event["collectionUUID"])
+		desc := bson.M{}
+		state := bson.M{"collectionOptions": bson.M{"uuid": event["collectionUUID"]}}
+		if changes != nil {
+			changes["name"] = name
+			desc["index"] = changes
+			state["indexOptions"] = old
+		}
+		require.Equal(t, desc, event["operationDescription"])
+		require.Equal(t, state, event["stateBeforeChange"])
+	}
+	require.NoError(t, run(bson.M{"hidden": true}, false))
+	check(bson.M{"hidden": true}, bson.M{"hidden": false})
+	token := append(bson.Raw(nil), stream.ResumeToken()...)
+	require.NoError(t, stream.Close(ctx))
+	require.NoError(t, run(bson.M{"hidden": true}, false))
+	require.NoError(t, run(bson.M{"hidden": false}, false))
+	stream = open(token)
+	check(nil, nil)
+	check(bson.M{"hidden": false}, bson.M{"hidden": true})
+	if !setup.IsPostgreSQL(t) {
+		var ce mongo.CommandError
+		require.ErrorAs(t, run(bson.M{"prepareUnique": true, "hidden": true}, false), &ce)
+		require.EqualValues(t, 72, ce.Code)
+		for _, value := range []bool{true, true, false, true} {
+			require.NoError(t, run(bson.M{"prepareUnique": value}, false))
+		}
+		check(bson.M{"prepareUnique": true}, bson.M{"prepareUnique": false})
+		check(nil, nil)
+		check(bson.M{"prepareUnique": false}, bson.M{"prepareUnique": true})
+		check(bson.M{"prepareUnique": true}, bson.M{"prepareUnique": false})
+		require.NoError(t, run(bson.M{"unique": true}, true))
+		require.NoError(t, run(bson.M{"unique": true}, false))
+		check(bson.M{"unique": true}, bson.M{})
+		require.NoError(t, run(bson.M{"unique": true}, false))
+		check(nil, nil)
+	}
+	require.NoError(t, run(bson.M{"expireAfterSeconds": 90}, false))
+	check(bson.M{"expireAfterSeconds": int64(90)}, bson.M{})
+	require.NoError(t, run(bson.M{"expireAfterSeconds": 60, "hidden": true}, false))
+	check(bson.M{"expireAfterSeconds": int64(60), "hidden": true}, bson.M{"expireAfterSeconds": int64(90), "hidden": false})
+}
