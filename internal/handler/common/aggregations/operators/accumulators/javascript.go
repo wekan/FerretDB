@@ -123,10 +123,6 @@ func (a *javaScriptAccumulator) validateConstantInitializer() error {
 	return nil
 }
 
-func (a *javaScriptAccumulator) Accumulate(iter types.DocumentsIterator) (any, error) {
-	return a.accumulateContext(context.Background(), iter, nil)
-}
-
 func (a *javaScriptAccumulator) accumulateContext(ctx context.Context, iter types.DocumentsIterator, group *types.Document) (any, error) {
 	defer iter.Close()
 	if group == nil {

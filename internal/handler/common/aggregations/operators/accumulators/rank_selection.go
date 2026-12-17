@@ -99,10 +99,6 @@ func NewWindowRankSelection(name string, value any) (Accumulator, error) {
 	return rank, nil
 }
 
-func (r *rankSelection) Accumulate(iter types.DocumentsIterator) (any, error) {
-	return r.accumulateContext(context.Background(), iter, nil)
-}
-
 func (r *rankSelection) accumulateContext(ctx context.Context, iter types.DocumentsIterator, group *types.Document) (any, error) {
 	defer iter.Close()
 	n := int64(1)

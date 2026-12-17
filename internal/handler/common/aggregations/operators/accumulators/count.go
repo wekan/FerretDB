@@ -15,6 +15,7 @@
 package accumulators
 
 import (
+	"context"
 	"errors"
 
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
@@ -48,8 +49,7 @@ func newCount(args ...any) (Accumulator, error) {
 	return new(count), nil
 }
 
-// Accumulate implements Accumulator interface.
-func (c *count) Accumulate(iter types.DocumentsIterator) (any, error) {
+func (c *count) accumulateContext(ctx context.Context, iter types.DocumentsIterator, _ *types.Document) (any, error) {
 	defer iter.Close()
 	var count int32
 

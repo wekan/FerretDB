@@ -15,6 +15,7 @@
 package accumulators
 
 import (
+	"context"
 	"errors"
 
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
@@ -82,8 +83,7 @@ func newSum(args ...any) (Accumulator, error) {
 	return accumulator, nil
 }
 
-// Accumulate implements Accumulator interface.
-func (s *sum) Accumulate(iter types.DocumentsIterator) (any, error) {
+func (s *sum) accumulateContext(ctx context.Context, iter types.DocumentsIterator, _ *types.Document) (any, error) {
 	var total aggregations.NumericTotal
 
 	for {
@@ -99,7 +99,7 @@ func (s *sum) Accumulate(iter types.DocumentsIterator) (any, error) {
 
 		switch {
 		case s.operator != nil:
-			v, err := s.operator.Process(doc)
+			v, err := operators.ProcessContext(ctx, s.operator, doc)
 			if err != nil {
 				return nil, err
 			}

@@ -22,6 +22,7 @@
 package accumulators
 
 import (
+	"context"
 	"errors"
 	"fmt"
 
@@ -37,9 +38,9 @@ type newAccumulatorFunc func(args ...any) (Accumulator, error)
 
 // Accumulator is a common interface for aggregation accumulation operators.
 type Accumulator interface {
-	// Accumulate documents and returns the result of applying operator.
+	// accumulateContext evaluates the group with the operation context.
 	// It should always close iterator.
-	Accumulate(iter types.DocumentsIterator) (any, error)
+	accumulateContext(ctx context.Context, iter types.DocumentsIterator, _ *types.Document) (any, error)
 }
 
 // NewAccumulator returns accumulator for provided value.

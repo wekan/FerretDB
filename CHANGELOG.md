@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Carry operation cancellation into nested accumulator operands in groups,
+  buckets and windows. Interrupt duplicate checks in `$addToSet` and
+  `$setUnion`, field copying in `$mergeObjects`, and percentile sample
+  sorting and result generation.
+
 - Propagate cancellation through local array construction, slicing, lookup,
   conversion, ranking and selection expressions. Check for interruption while
   scanning UTF-8 code points and while evaluating and ordering grouped

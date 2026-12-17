@@ -15,6 +15,7 @@
 package accumulators
 
 import (
+	"context"
 	"errors"
 
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
@@ -91,8 +92,7 @@ func newFirstLast(last bool, name string, args ...any) (Accumulator, error) {
 	return accumulator, nil
 }
 
-// Accumulate implements Accumulator interface.
-func (f *firstLast) Accumulate(iter types.DocumentsIterator) (any, error) {
+func (f *firstLast) accumulateContext(ctx context.Context, iter types.DocumentsIterator, _ *types.Document) (any, error) {
 	var found any = types.Null
 
 	var seen bool
@@ -117,7 +117,7 @@ func (f *firstLast) Accumulate(iter types.DocumentsIterator) (any, error) {
 
 		switch {
 		case f.operator != nil:
-			if value, err = f.operator.Process(doc); err != nil {
+			if value, err = operators.ProcessContext(ctx, f.operator, doc); err != nil {
 				return nil, err
 			}
 		case f.expression != nil:

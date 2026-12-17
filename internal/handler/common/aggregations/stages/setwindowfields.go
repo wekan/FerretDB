@@ -768,7 +768,7 @@ func (s *setWindowFields) computeFill(ctx context.Context, part, outputs []*type
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		value, err := operators.EvaluateExpression(out.input, doc)
+		value, err := operators.EvaluateExpressionContext(ctx, out.input, doc)
 		if err != nil {
 			return err
 		}
@@ -914,11 +914,11 @@ func computeWindowMergeObjects(ctx context.Context, part, outputs []*types.Docum
 				if err := ctx.Err(); err != nil {
 					return err
 				}
-				value, err := operators.EvaluateExpression(out.input, part[next])
+				value, err := operators.EvaluateExpressionContext(ctx, out.input, part[next])
 				if err != nil {
 					return err
 				}
-				if err := operators.MergeObjectInto(merged, value, 40400); err != nil {
+				if err := operators.MergeObjectInto(ctx, merged, value, 40400); err != nil {
 					return err
 				}
 			}
@@ -958,7 +958,7 @@ func (s *setWindowFields) computeAccumulator(ctx context.Context, part, outputs 
 			} else {
 				it := iterator.Values(iterator.ForSlice(windowDocs))
 				var err error
-				value, err = out.selection.Accumulate(iterator.WithContext(ctx, it))
+				value, err = accumulators.AccumulateGroup(ctx, out.selection, it, nil)
 				if err != nil {
 					return err
 				}

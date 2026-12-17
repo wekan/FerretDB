@@ -15,6 +15,7 @@
 package accumulators
 
 import (
+	"context"
 	"errors"
 
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
@@ -39,7 +40,7 @@ func newPercentile(name string) newAccumulatorFunc {
 	}
 }
 
-func (p *percentile) Accumulate(iter types.DocumentsIterator) (any, error) {
+func (p *percentile) accumulateContext(ctx context.Context, iter types.DocumentsIterator, _ *types.Document) (any, error) {
 	defer iter.Close()
 	var digest operators.PercentileDigest
 	for {
@@ -50,7 +51,7 @@ func (p *percentile) Accumulate(iter types.DocumentsIterator) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		value, err := operators.EvaluateExpression(p.spec.Input, doc)
+		value, err := operators.EvaluateExpressionContext(ctx, p.spec.Input, doc)
 		if err != nil {
 			return nil, err
 		}
@@ -60,5 +61,5 @@ func (p *percentile) Accumulate(iter types.DocumentsIterator) (any, error) {
 		}
 		digest.Add(n)
 	}
-	return p.spec.Approximate(&digest), nil
+	return p.spec.Approximate(ctx, &digest)
 }

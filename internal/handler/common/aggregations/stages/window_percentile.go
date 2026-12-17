@@ -49,7 +49,7 @@ func computeWindowPercentile(ctx context.Context, part, outputs []*types.Documen
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			value, err := operators.EvaluateExpression(out.percentile.Input, part[j])
+			value, err := operators.EvaluateExpressionContext(ctx, out.percentile.Input, part[j])
 			if err != nil {
 				return err
 			}
@@ -78,7 +78,11 @@ func computeWindowPercentile(ctx context.Context, part, outputs []*types.Documen
 				sample = slices.Delete(sample, at, at+1)
 			}
 		}
-		outputs[i].Set(out.field, out.percentile.RankedSample(sample))
+		value, err := out.percentile.RankedSample(ctx, sample)
+		if err != nil {
+			return err
+		}
+		outputs[i].Set(out.field, value)
 		previousLo, previousHi = lo, hi
 		if lo > hi {
 			previousLo, previousHi = 0, -1

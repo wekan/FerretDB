@@ -60,16 +60,7 @@ func NewWindowArraySelection(name string, spec any) (Accumulator, error) {
 func AccumulateGroup(ctx context.Context, acc Accumulator, iter types.DocumentsIterator, key any) (any, error) {
 	iter = iterator.WithContext(ctx, iter)
 	group, _ := key.(*types.Document)
-	if contextual, ok := acc.(interface {
-		accumulateContext(context.Context, types.DocumentsIterator, *types.Document) (any, error)
-	}); ok {
-		return contextual.accumulateContext(ctx, iter, group)
-	}
-	return acc.Accumulate(iter)
-}
-
-func (a *arraySelection) Accumulate(iter types.DocumentsIterator) (any, error) {
-	return a.accumulateContext(context.Background(), iter, nil)
+	return acc.accumulateContext(ctx, iter, group)
 }
 
 func (a *arraySelection) accumulateContext(ctx context.Context, iter types.DocumentsIterator, group *types.Document) (any, error) {

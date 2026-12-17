@@ -15,6 +15,7 @@
 package accumulators
 
 import (
+	"context"
 	"errors"
 
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
@@ -91,8 +92,7 @@ func newStdDev(sample bool, name string, args ...any) (Accumulator, error) {
 	return accumulator, nil
 }
 
-// Accumulate implements Accumulator interface.
-func (s *stdDev) Accumulate(iter types.DocumentsIterator) (any, error) {
+func (s *stdDev) accumulateContext(ctx context.Context, iter types.DocumentsIterator, _ *types.Document) (any, error) {
 	var deviation aggregations.StandardDeviation
 
 	for {
@@ -110,7 +110,7 @@ func (s *stdDev) Accumulate(iter types.DocumentsIterator) (any, error) {
 
 		switch {
 		case s.operator != nil:
-			if value, err = s.operator.Process(doc); err != nil {
+			if value, err = operators.ProcessContext(ctx, s.operator, doc); err != nil {
 				return nil, err
 			}
 		case s.expression != nil:

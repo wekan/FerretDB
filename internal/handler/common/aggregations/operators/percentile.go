@@ -15,8 +15,9 @@
 package operators
 
 import (
+	stdcmp "cmp"
+	"context"
 	"math"
-	"slices"
 	"strconv"
 
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
@@ -240,10 +241,14 @@ func newPercentile(name string) newOperatorFunc {
 }
 
 func (s PercentileSpec) Process(doc *types.Document) (any, error) {
+	return s.processWithContext(context.Background(), doc)
+}
+
+func (s PercentileSpec) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
 	if err := s.bindProbabilities(); err != nil {
 		return nil, err
 	}
-	value, err := evaluateExpression(s.Input, doc)
+	value, err := EvaluateExpressionContext(ctx, s.Input, doc)
 	if err != nil {
 		return nil, err
 	}
@@ -251,14 +256,21 @@ func (s PercentileSpec) Process(doc *types.Document) (any, error) {
 	if arr, ok := value.(*types.Array); ok {
 		sample = make([]float64, 0, arr.Len())
 		for i := range arr.Len() {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			if n, ok := PercentileNumber(must.NotFail(arr.Get(i))); ok {
 				sample = append(sample, n)
 			}
 		}
 	} else if n, ok := PercentileNumericValue(value); ok {
-		return s.results(1, func(int64) float64 { return n }), nil
+		return s.results(ctx, 1, func(int64) float64 { return n })
 	}
-	return s.Discrete(sample), nil
+	ordered, err := StableSortContext(ctx, sample, stdcmp.Compare[float64])
+	if err != nil {
+		return nil, err
+	}
+	return s.RankedSample(ctx, ordered)
 }
 
 // PercentileNumber accepts numeric observations except NaN.
@@ -280,24 +292,18 @@ func PercentileNumericValue(value any) (float64, bool) {
 	return toFloat64(value), true
 }
 
-// Discrete selects the nearest rank from a caller-owned sample.
-func (s *PercentileSpec) Discrete(sample []float64) any {
-	slices.Sort(sample)
-	return s.RankedSample(sample)
-}
-
 // RankedSample selects nearest ranks from an already ordered window sample.
-func (s *PercentileSpec) RankedSample(sample []float64) any {
-	return s.results(int64(len(sample)), func(rank int64) float64 { return sample[rank] })
+func (s *PercentileSpec) RankedSample(ctx context.Context, sample []float64) (any, error) {
+	return s.results(ctx, int64(len(sample)), func(rank int64) float64 { return sample[rank] })
 }
 
 // Approximate estimates the nearest rank from a streaming digest.
-func (s *PercentileSpec) Approximate(digest *PercentileDigest) any {
+func (s *PercentileSpec) Approximate(ctx context.Context, digest *PercentileDigest) (any, error) {
 	digest.compress()
-	return s.results(digest.count, digest.at)
+	return s.results(ctx, digest.count, digest.at)
 }
 
-func (s *PercentileSpec) results(count int64, element func(int64) float64) any {
+func (s *PercentileSpec) results(ctx context.Context, count int64, element func(int64) float64) (any, error) {
 	at := func(p float64) any {
 		if count == 0 {
 			return types.Null
@@ -306,11 +312,14 @@ func (s *PercentileSpec) results(count int64, element func(int64) float64) any {
 		return element(min(count-1, max(0, rank)))
 	}
 	if s.median {
-		return at(0.5)
+		return at(0.5), ctx.Err()
 	}
 	results := types.MakeArray(len(s.probabilities))
 	for _, p := range s.probabilities {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		results.Append(at(p))
 	}
-	return results
+	return results, nil
 }

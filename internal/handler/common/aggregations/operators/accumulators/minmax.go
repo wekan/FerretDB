@@ -15,6 +15,7 @@
 package accumulators
 
 import (
+	"context"
 	"errors"
 
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
@@ -95,8 +96,7 @@ func newMinMax(max bool, name string, args ...any) (Accumulator, error) {
 	return accumulator, nil
 }
 
-// Accumulate implements Accumulator interface.
-func (m *minMax) Accumulate(iter types.DocumentsIterator) (any, error) {
+func (m *minMax) accumulateContext(ctx context.Context, iter types.DocumentsIterator, _ *types.Document) (any, error) {
 	var found any
 	var any_ bool
 
@@ -115,7 +115,7 @@ func (m *minMax) Accumulate(iter types.DocumentsIterator) (any, error) {
 
 		switch {
 		case m.operator != nil:
-			if value, err = m.operator.Process(doc); err != nil {
+			if value, err = operators.ProcessContext(ctx, m.operator, doc); err != nil {
 				return nil, err
 			}
 		case m.expression != nil:

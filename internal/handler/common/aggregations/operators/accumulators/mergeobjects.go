@@ -15,6 +15,7 @@
 package accumulators
 
 import (
+	"context"
 	"errors"
 
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
@@ -36,7 +37,7 @@ func newMergeObjects(stage string, input any) *mergeObjects {
 	return &mergeObjects{input: input, invalidInputCode: code}
 }
 
-func (m *mergeObjects) Accumulate(iter types.DocumentsIterator) (any, error) {
+func (m *mergeObjects) accumulateContext(ctx context.Context, iter types.DocumentsIterator, _ *types.Document) (any, error) {
 	defer iter.Close()
 	result := types.MakeDocument(0)
 	for {
@@ -47,11 +48,11 @@ func (m *mergeObjects) Accumulate(iter types.DocumentsIterator) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		value, err := operators.EvaluateExpression(m.input, doc)
+		value, err := operators.EvaluateExpressionContext(ctx, m.input, doc)
 		if err != nil {
 			return nil, err
 		}
-		if err := operators.MergeObjectInto(result, value, m.invalidInputCode); err != nil {
+		if err := operators.MergeObjectInto(ctx, result, value, m.invalidInputCode); err != nil {
 			return nil, err
 		}
 	}

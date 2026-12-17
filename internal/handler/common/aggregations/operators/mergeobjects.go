@@ -15,6 +15,7 @@
 package operators
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
@@ -32,26 +33,30 @@ func newMergeObjects(args ...any) (Operator, error) {
 }
 
 func (m *mergeObjects) Process(doc *types.Document) (any, error) {
+	return m.processWithContext(context.Background(), doc)
+}
+
+func (m *mergeObjects) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
 	if doc == nil {
 		return types.Null, nil // Accumulator and $expr validators supply no input document.
 	}
 
 	result := types.MakeDocument(0)
 	for _, operand := range m.operands {
-		value, err := EvaluateExpression(operand, doc)
+		value, err := EvaluateExpressionContext(ctx, operand, doc)
 		if err != nil {
 			return nil, err
 		}
 		// With one expression operand, MongoDB also accepts an array of objects.
 		if array, ok := value.(*types.Array); ok && len(m.operands) == 1 {
 			for i := 0; i < array.Len(); i++ {
-				if err := MergeObjectInto(result, must.NotFail(array.Get(i)), 40400); err != nil {
+				if err := MergeObjectInto(ctx, result, must.NotFail(array.Get(i)), 40400); err != nil {
 					return nil, err
 				}
 			}
 			continue
 		}
-		if err := MergeObjectInto(result, value, 40400); err != nil {
+		if err := MergeObjectInto(ctx, result, value, 40400); err != nil {
 			return nil, err
 		}
 	}
@@ -59,12 +64,18 @@ func (m *mergeObjects) Process(doc *types.Document) (any, error) {
 }
 
 // MergeObjectInto merges the fields of an operand in order, ignoring nullish values.
-func MergeObjectInto(result *types.Document, value any, invalidInputCode handlererrors.ErrorCode) error {
+func MergeObjectInto(ctx context.Context, result *types.Document, value any, invalidInputCode handlererrors.ErrorCode) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	switch value := value.(type) {
 	case nil, types.NullType, types.UndefinedType:
 		return nil
 	case *types.Document:
 		for _, key := range value.Keys() {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			result.Set(key, must.NotFail(value.Get(key)))
 		}
 		return nil

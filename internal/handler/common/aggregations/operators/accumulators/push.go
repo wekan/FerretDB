@@ -15,6 +15,7 @@
 package accumulators
 
 import (
+	"context"
 	"errors"
 
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
@@ -23,7 +24,6 @@ import (
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
 	"github.com/FerretDB/FerretDB/internal/util/lazyerrors"
-	"github.com/FerretDB/FerretDB/internal/util/must"
 )
 
 // push represents the $push and $addToSet aggregation accumulators.
@@ -89,8 +89,7 @@ func newPushSet(set bool, name string, args ...any) (Accumulator, error) {
 	return accumulator, nil
 }
 
-// Accumulate implements Accumulator interface.
-func (p *push) Accumulate(iter types.DocumentsIterator) (any, error) {
+func (p *push) accumulateContext(ctx context.Context, iter types.DocumentsIterator, _ *types.Document) (any, error) {
 	defer iter.Close()
 	array := types.MakeArray(0)
 
@@ -109,7 +108,7 @@ func (p *push) Accumulate(iter types.DocumentsIterator) (any, error) {
 
 		switch {
 		case p.operator != nil:
-			if value, err = p.operator.Process(doc); err != nil {
+			if value, err = operators.ProcessContext(ctx, p.operator, doc); err != nil {
 				return nil, err
 			}
 		case p.expression != nil:
@@ -119,7 +118,7 @@ func (p *push) Accumulate(iter types.DocumentsIterator) (any, error) {
 			}
 		default:
 			if p.set {
-				value, err = operators.EvaluateExpression(p.value, doc)
+				value, err = operators.EvaluateExpressionContext(ctx, p.value, doc)
 				if err != nil {
 					return nil, err
 				}
@@ -128,26 +127,18 @@ func (p *push) Accumulate(iter types.DocumentsIterator) (any, error) {
 			}
 		}
 
-		if p.set && arrayContains(array, value) {
-			continue
+		if p.set {
+			index, err := array.FindEqualForAggregationContext(ctx, value, 0, array.Len())
+			if err != nil {
+				return nil, err
+			}
+			if index >= 0 {
+				continue
+			}
 		}
-
 		array.Append(value)
 	}
-
 	return array, nil
-}
-
-// arrayContains reports whether the array already holds an equal value, using the
-// aggregation equality, so that 1 and 1.0 are one value.
-func arrayContains(array *types.Array, value any) bool {
-	for i := 0; i < array.Len(); i++ {
-		if types.CompareForAggregation(must.NotFail(array.Get(i)), value) == types.Equal {
-			return true
-		}
-	}
-
-	return false
 }
 
 // check interfaces

@@ -15,6 +15,7 @@
 package accumulators
 
 import (
+	"context"
 	"errors"
 	"fmt"
 
@@ -42,7 +43,7 @@ func newCollectArrays(name string) newAccumulatorFunc {
 	}
 }
 
-func (c *collectArrays) Accumulate(iter types.DocumentsIterator) (any, error) {
+func (c *collectArrays) accumulateContext(ctx context.Context, iter types.DocumentsIterator, _ *types.Document) (any, error) {
 	defer iter.Close()
 	result := types.MakeArray(0)
 	for {
@@ -62,7 +63,7 @@ func (c *collectArrays) Accumulate(iter types.DocumentsIterator) (any, error) {
 				continue
 			}
 		} else {
-			value, err = operators.EvaluateExpression(c.operand, doc)
+			value, err = operators.EvaluateExpressionContext(ctx, c.operand, doc)
 			if err != nil {
 				return nil, err
 			}
@@ -75,10 +76,20 @@ func (c *collectArrays) Accumulate(iter types.DocumentsIterator) (any, error) {
 		}
 
 		for i := 0; i < array.Len(); i++ {
-			element := must.NotFail(array.Get(i))
-			if c.name != "$setUnion" || !arrayContains(result, element) {
-				result.Append(element)
+			if err := ctx.Err(); err != nil {
+				return nil, err
 			}
+			element := must.NotFail(array.Get(i))
+			if c.name == "$setUnion" {
+				index, err := result.FindEqualForAggregationContext(ctx, element, 0, result.Len())
+				if err != nil {
+					return nil, err
+				}
+				if index >= 0 {
+					continue
+				}
+			}
+			result.Append(element)
 		}
 	}
 }
