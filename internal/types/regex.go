@@ -126,6 +126,12 @@ func (r Regex) Compile() (*CompiledRegex, error) {
 	// backreferences, and PCRE newline semantics.
 	context := pcre2.NewCompileContext()
 	context.SetMaxVarlookbehind(0)
+	// Automatic callouts allow cancellation during backtracking. If the
+	// extra instructions exceed PCRE2's pattern size limit, retain support
+	// for the original pattern with checks around each match.
+	if code, _, _ := pcre2.Compile([]byte(pcrePattern), pcreOptions|pcre2.PCRE2_AUTO_CALLOUT, context); code != nil {
+		return &CompiledRegex{pcre: code}, nil
+	}
 	if code, _, _ := pcre2.Compile([]byte(pcrePattern), pcreOptions, context); code != nil {
 		return &CompiledRegex{pcre: code}, nil
 	}

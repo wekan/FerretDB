@@ -103,7 +103,7 @@ func validateQueryFilter(filter *types.Document, validateText func(any) error) e
 						}
 					}
 				case types.Regex:
-					if _, err := filterFieldRegex(types.Null, value); err != nil {
+					if _, err := filterFieldRegex(context.Background(), types.Null, value); err != nil {
 						return err
 					}
 				}
@@ -162,7 +162,7 @@ func validateGraphFieldFilter(field string, predicates *types.Document) error {
 		if name == "$regex" && predicates.Has("$options") {
 			single.Set("$options", must.NotFail(predicates.Get("$options")))
 		}
-		if _, err := filterFieldExpr(probe, field, field, single); err != nil {
+		if _, err := filterFieldExpr(context.Background(), probe, field, field, single); err != nil {
 			return err
 		}
 	}
@@ -282,12 +282,12 @@ func filterDocumentPair(ctx context.Context, doc *types.Document, filterKey stri
 		// other operator holds when it holds for one. Each operator of the
 		// expression is quantified on its own, and the expression is their AND.
 		if len(docs) > 1 && isFieldQueryExpression(filterValue) {
-			return filterQuantified(docs, filterKey, filterSuffix, filterValue)
+			return filterQuantified(ctx, docs, filterKey, filterSuffix, filterValue)
 		}
 
 		for _, doc := range docs {
 			// {field: {expr}} or {field: {document}}
-			ok, err := filterFieldExpr(doc, filterKey, filterSuffix, filterValue)
+			ok, err := filterFieldExpr(ctx, doc, filterKey, filterSuffix, filterValue)
 			if err != nil {
 				return false, err
 			}
@@ -309,7 +309,7 @@ func filterDocumentPair(ctx context.Context, doc *types.Document, filterKey stri
 		}
 	case types.Regex:
 		for _, val := range vals {
-			ok, err := filterFieldRegex(val, filterValue)
+			ok, err := filterFieldRegex(ctx, val, filterValue)
 			if err != nil {
 				return false, err
 			}
@@ -1129,7 +1129,7 @@ func containsPhrase(texts []weightedText, phrase string, options textMatchOption
 }
 
 // filterFieldExpr handles {field: {expr}} or {field: {document}} filter.
-func filterFieldExpr(doc *types.Document, filterKey, filterSuffix string, expr *types.Document) (bool, error) {
+func filterFieldExpr(ctx context.Context, doc *types.Document, filterKey, filterSuffix string, expr *types.Document) (bool, error) {
 	if !isFieldQueryExpression(expr) {
 		fieldValue, err := doc.Get(filterSuffix)
 		if err != nil {
@@ -1280,7 +1280,7 @@ func filterFieldExpr(doc *types.Document, filterKey, filterSuffix string, expr *
 			}
 
 		case "$in", "$nin":
-			found, err := filterFieldMembership(fieldValue, exprValue, exprKey)
+			found, err := filterFieldMembership(ctx, fieldValue, exprValue, exprKey)
 			if err != nil || found != (exprKey == "$in") {
 				return false, err
 			}
@@ -1289,13 +1289,13 @@ func filterFieldExpr(doc *types.Document, filterKey, filterSuffix string, expr *
 			// {field: {$not: {expr}}}
 			switch exprValue := exprValue.(type) {
 			case *types.Document:
-				res, err := filterFieldExpr(doc, filterKey, filterSuffix, exprValue)
+				res, err := filterFieldExpr(ctx, doc, filterKey, filterSuffix, exprValue)
 				if res || err != nil {
 					return false, err
 				}
 			case types.Regex:
 				optionsAny, _ := expr.Get("$options")
-				res, err := filterFieldExprRegex(fieldValue, exprValue, optionsAny)
+				res, err := filterFieldExprRegex(ctx, fieldValue, exprValue, optionsAny)
 				if res || err != nil {
 					return false, err
 				}
@@ -1310,14 +1310,14 @@ func filterFieldExpr(doc *types.Document, filterKey, filterSuffix string, expr *
 		case "$regex":
 			// {field: {$regex: exprValue}}
 			optionsAny, _ := expr.Get("$options")
-			res, err := filterFieldExprRegex(fieldValue, exprValue, optionsAny)
+			res, err := filterFieldExprRegex(ctx, fieldValue, exprValue, optionsAny)
 			if !res || err != nil {
 				return false, err
 			}
 
 		case "$elemMatch":
 			// {field: {$elemMatch: value}}
-			res, err := filterFieldExprElemMatch(doc, filterKey, filterSuffix, exprValue)
+			res, err := filterFieldExprElemMatch(ctx, doc, filterKey, filterSuffix, exprValue)
 			if !res || err != nil {
 				return false, err
 			}
@@ -1331,7 +1331,7 @@ func filterFieldExpr(doc *types.Document, filterKey, filterSuffix string, expr *
 
 		case "$all":
 			// {field: {$all: [value, another_value, ...]}}
-			res, err := filterFieldExprAll([]*types.Document{doc}, filterKey, filterSuffix, exprValue)
+			res, err := filterFieldExprAll(ctx, []*types.Document{doc}, filterKey, filterSuffix, exprValue)
 			if !res || err != nil {
 				return false, err
 			}
@@ -1407,7 +1407,7 @@ func membershipDocumentError(value any, operator string) error {
 	return nil
 }
 
-func filterFieldMembership(fieldValue, operand any, operator string) (bool, error) {
+func filterFieldMembership(ctx context.Context, fieldValue, operand any, operator string) (bool, error) {
 	values, ok := operand.(*types.Array)
 	if !ok {
 		return false, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue,
@@ -1419,7 +1419,7 @@ func filterFieldMembership(fieldValue, operand any, operator string) (bool, erro
 			return false, err
 		}
 		if regex, ok := value.(types.Regex); ok {
-			matched, err := filterFieldRegex(fieldValue, regex)
+			matched, err := filterFieldRegex(ctx, fieldValue, regex)
 			if matched || err != nil {
 				return matched, err
 			}
@@ -1432,7 +1432,7 @@ func filterFieldMembership(fieldValue, operand any, operator string) (bool, erro
 
 // filterFieldRegex handles {field: /regex/} filter. Provides regular expression capabilities
 // for pattern matching strings in queries, even if the strings are in an array.
-func filterFieldRegex(fieldValue any, regex types.Regex) (bool, error) {
+func filterFieldRegex(ctx context.Context, fieldValue any, regex types.Regex) (bool, error) {
 	for _, option := range regex.Options {
 		if !slices.Contains([]rune{'i', 'm', 's', 'u', 'x'}, option) {
 			return false, handlererrors.NewCommandErrorMsgWithArgument(
@@ -1453,7 +1453,10 @@ func filterFieldRegex(fieldValue any, regex types.Regex) (bool, error) {
 	}
 
 	match := func(input string) (bool, error) {
-		matched, err := re.MatchString(input)
+		matched, err := re.MatchStringContext(ctx, input)
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
 		if err != nil {
 			return false, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue, err.Error(), "$regex")
 		}
@@ -1482,7 +1485,7 @@ func filterFieldRegex(fieldValue any, regex types.Regex) (bool, error) {
 }
 
 // filterFieldExprRegex handles {field: {$regex: regexValue, $options: optionsValue}} filter.
-func filterFieldExprRegex(fieldValue any, regexValue, optionsValue any) (bool, error) {
+func filterFieldExprRegex(ctx context.Context, fieldValue any, regexValue, optionsValue any) (bool, error) {
 	var options string
 	if optionsValue != nil {
 		var ok bool
@@ -1501,7 +1504,7 @@ func filterFieldExprRegex(fieldValue any, regexValue, optionsValue any) (bool, e
 			Pattern: regexValue,
 			Options: options,
 		}
-		return filterFieldRegex(fieldValue, regex)
+		return filterFieldRegex(ctx, fieldValue, regex)
 
 	case types.Regex:
 		if options != "" {
@@ -1513,7 +1516,7 @@ func filterFieldExprRegex(fieldValue any, regexValue, optionsValue any) (bool, e
 			}
 			regexValue.Options = options
 		}
-		return filterFieldRegex(fieldValue, regexValue)
+		return filterFieldRegex(ctx, fieldValue, regexValue)
 
 	default:
 		return false, handlererrors.NewCommandErrorMsgWithArgument(
@@ -1617,7 +1620,7 @@ func parseAllMode(query *types.Array) (bool, error) {
 
 // filterFieldExprAll requires each member to match independently. A dotted
 // path can supply a different candidate field value for each member.
-func filterFieldExprAll(docs []*types.Document, filterKey, filterSuffix string, allValue any) (bool, error) {
+func filterFieldExprAll(ctx context.Context, docs []*types.Document, filterKey, filterSuffix string, allValue any) (bool, error) {
 	query, ok := allValue.(*types.Array)
 	if !ok {
 		return false, handlererrors.NewCommandErrorMsgWithArgument(handlererrors.ErrBadValue, "$all needs an array", "$all")
@@ -1637,14 +1640,14 @@ func filterFieldExprAll(docs []*types.Document, filterKey, filterSuffix string, 
 		var matched bool
 		for _, doc := range docs {
 			if elementMode {
-				matched, err = filterFieldExprElemMatch(doc, filterKey, filterSuffix, operand)
+				matched, err = filterFieldExprElemMatch(ctx, doc, filterKey, filterSuffix, operand)
 			} else {
 				value, getErr := doc.Get(filterSuffix)
 				if getErr != nil {
 					value = types.Null
 				}
 				if regex, ok := operand.(types.Regex); ok {
-					matched, err = filterFieldRegex(value, regex)
+					matched, err = filterFieldRegex(ctx, value, regex)
 				} else {
 					matched = matchesEquality(value, operand)
 				}
@@ -2066,7 +2069,7 @@ func filterFieldValueByTypeCode(fieldValue any, code handlerparams.TypeCode, tra
 
 // filterFieldExprElemMatch handles {field: {$elemMatch: value}}.
 // Returns false if doc value is not an array.
-func filterFieldExprElemMatch(doc *types.Document, filterKey, filterSuffix string, exprValue any) (bool, error) {
+func filterFieldExprElemMatch(ctx context.Context, doc *types.Document, filterKey, filterSuffix string, exprValue any) (bool, error) {
 	expr, ok := exprValue.(*types.Document)
 	if !ok {
 		return false, handlererrors.NewCommandErrorMsgWithArgument(
@@ -2078,13 +2081,13 @@ func filterFieldExprElemMatch(doc *types.Document, filterKey, filterSuffix strin
 
 	value, _ := doc.Get(filterSuffix)
 	arr, _ := value.(*types.Array)
-	index, err := firstElemMatch(arr, expr, filterKey, filterSuffix)
+	index, err := firstElemMatch(ctx, arr, expr, filterKey, filterSuffix)
 	return index >= 0, err
 }
 
 // firstElemMatch returns the index of the first matching array element, or -1.
 // Queries and projections use the same element matcher.
-func firstElemMatch(arr *types.Array, expr *types.Document, filterKey, filterSuffix string) (int, error) {
+func firstElemMatch(ctx context.Context, arr *types.Array, expr *types.Document, filterKey, filterSuffix string) (int, error) {
 	if err := checkElemMatchScope(expr); err != nil {
 		return -1, err
 	}
@@ -2100,18 +2103,18 @@ func firstElemMatch(arr *types.Array, expr *types.Document, filterKey, filterSuf
 		if fieldForm {
 			switch element := element.(type) {
 			case *types.Document:
-				matched, err = FilterDocument(element, expr)
+				matched, err = FilterDocumentContext(ctx, element, expr)
 			case *types.Array:
 				// BSON arrays also have document keys for their indexes.
 				indexed := types.MakeDocument(element.Len())
 				for j := 0; j < element.Len(); j++ {
 					indexed.Set(strconv.Itoa(j), must.NotFail(element.Get(j)))
 				}
-				matched, err = FilterDocument(indexed, expr)
+				matched, err = FilterDocumentContext(ctx, indexed, expr)
 			}
 		} else {
 			probe.Set(filterSuffix, element)
-			matched, err = filterFieldExpr(probe, filterKey, filterSuffix, expr)
+			matched, err = filterFieldExpr(ctx, probe, filterKey, filterSuffix, expr)
 		}
 		if err != nil {
 			return -1, err
@@ -2151,14 +2154,14 @@ var negationOperators = []string{"$ne", "$nin", "$not"}
 
 // filterQuantified evaluates each operator of expr over docs - every value for a
 // negation, any value otherwise - and ANDs them. $options travels with $regex.
-func filterQuantified(docs []*types.Document, filterKey, filterSuffix string, expr *types.Document) (bool, error) {
+func filterQuantified(ctx context.Context, docs []*types.Document, filterKey, filterSuffix string, expr *types.Document) (bool, error) {
 	for _, k := range expr.Keys() {
 		if k == "$options" && expr.Has("$regex") {
 			continue
 		}
 
 		if k == "$all" {
-			matched, err := filterFieldExprAll(docs, filterKey, filterSuffix, must.NotFail(expr.Get(k)))
+			matched, err := filterFieldExprAll(ctx, docs, filterKey, filterSuffix, must.NotFail(expr.Get(k)))
 			if !matched || err != nil {
 				return false, err
 			}
@@ -2174,7 +2177,7 @@ func filterQuantified(docs []*types.Document, filterKey, filterSuffix string, ex
 			switch k {
 			case "$size", "$mod", "$bitsAllClear", "$bitsAllSet", "$bitsAnyClear", "$bitsAnySet":
 				// Validate the operand even when no path value can match.
-				_, err := filterFieldExpr(types.MakeDocument(0), filterKey, filterSuffix, sub)
+				_, err := filterFieldExpr(ctx, types.MakeDocument(0), filterKey, filterSuffix, sub)
 				return false, err
 			}
 		}
@@ -2183,7 +2186,7 @@ func filterQuantified(docs []*types.Document, filterKey, filterSuffix string, ex
 		matched := every
 
 		for _, doc := range docs {
-			ok, err := filterFieldExpr(doc, filterKey, filterSuffix, sub)
+			ok, err := filterFieldExpr(ctx, doc, filterKey, filterSuffix, sub)
 			if err != nil {
 				return false, err
 			}

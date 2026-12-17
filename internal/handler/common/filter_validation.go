@@ -15,6 +15,7 @@
 package common
 
 import (
+	"context"
 	"strings"
 
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
@@ -155,7 +156,7 @@ func validateMatchPredicate(name string, operand any) error {
 				}
 			}
 			if regex, ok := value.(types.Regex); ok {
-				if _, err := filterFieldRegex(nil, regex); err != nil {
+				if _, err := filterFieldRegex(context.Background(), nil, regex); err != nil {
 					return err
 				}
 			}

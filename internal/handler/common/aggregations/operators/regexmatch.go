@@ -16,6 +16,7 @@ package operators
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"unicode/utf8"
@@ -148,10 +149,10 @@ func (o *regexExpression) processWithContext(ctx context.Context, doc *types.Doc
 
 	switch o.name {
 	case "$regexMatch":
-		matched, err := compiled.MatchString(input)
+		matched, err := compiled.MatchStringContext(ctx, input)
 		return matched, o.matchError(err)
 	case "$regexFind":
-		indexes, err := compiled.FindStringSubmatchIndex(input)
+		indexes, err := compiled.FindStringSubmatchIndexContext(ctx, input)
 		if err != nil {
 			return nil, o.matchError(err)
 		}
@@ -160,7 +161,7 @@ func (o *regexExpression) processWithContext(ctx context.Context, doc *types.Doc
 		}
 		return regexMatchDocument(input, indexes, utf8.RuneCountInString(input[:indexes[0]])), nil
 	default:
-		indexes, err := compiled.FindAllStringSubmatchIndex(input)
+		indexes, err := compiled.FindAllStringSubmatchIndexContext(ctx, input)
 		if err != nil {
 			return nil, o.matchError(err)
 		}
@@ -219,6 +220,9 @@ func (o *regexExpression) compilePattern(re types.Regex) (*types.CompiledRegex, 
 }
 
 func (o *regexExpression) matchError(err error) error {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
 	if err == nil {
 		return nil
 	}

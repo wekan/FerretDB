@@ -540,12 +540,12 @@ act_test_proxy() {
 
 act_test() {
   act_test_proxy || return 1
-  go test -count=1 -run '^TestPreparedAggregationLookup' ./internal/types || return 1
+  go test -count=1 -run '^Test(PreparedAggregationLookup|Regex)' ./internal/types || return 1
   (cd "$ROOT/integration" && go test -count=1 -timeout=90s -target-tls -target-backend=ferretdb-sqlite \
     -sqlite-url="file:../tmp/?mode=memory" -run '^TestAggregateDeploymentChangeStream$' .) || return 1
   go test -count=1 -run '^Test(ChangeJournal|DatabaseChangeJournal|TransactionCollectionMutations)' ./internal/backends/sqlite ./internal/backends/sqlite/metadata || return 1
   go test -count=1 -run '^TestTrialKeyCount$' ./internal/backends/indexbounds || return 1
-  go test -count=1 -run '^Test(IndexUnionStore|RomanianSearchLanguage|ArabicIrishSearchLanguages|GreekSearchLanguage|ArmenianBasqueSearchLanguages|CatalanLithuanianSearchLanguages|IndicSearch|SlavicSearch|LatvianSearch|IndonesianSearch|GalicianSearch|SoraniSearch)' ./internal/handler/common || return 1
+  go test -count=1 -run '^Test(RegexFilterCancellation|IndexUnionStore|RomanianSearchLanguage|ArabicIrishSearchLanguages|GreekSearchLanguage|ArmenianBasqueSearchLanguages|CatalanLithuanianSearchLanguages|IndicSearch|SlavicSearch|LatvianSearch|IndonesianSearch|GalicianSearch|SoraniSearch)' ./internal/handler/common || return 1
   go test -count=1 -run '^TestTransactionLifecycle$' ./internal/handler/session || return 1
   go test -count=1 ./internal/handler/common/aggregations/operators/... || return 1
   go test -count=1 -run '^TestVectorCandidateStream$' ./internal/backends/postgresql || return 1

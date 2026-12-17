@@ -84,7 +84,7 @@ func filterDottedPredicates(ctx context.Context, doc *types.Document, path types
 	}
 
 	if branches.Len() != 0 {
-		matched, err := filterDottedBranches(doc, path, branches)
+		matched, err := filterDottedBranches(ctx, doc, path, branches)
 		if err != nil || !matched {
 			return matched, true, err
 		}
@@ -122,7 +122,7 @@ func filterDottedAll(ctx context.Context, doc *types.Document, path string, pred
 	return filterDocumentPair(ctx, doc, path, rest)
 }
 
-func filterDottedBranches(doc *types.Document, path types.Path, branches *types.Document) (bool, error) {
+func filterDottedBranches(ctx context.Context, doc *types.Document, path types.Path, branches *types.Document) (bool, error) {
 	if operand, _ := branches.Get("$exists"); operand != nil {
 		values, err := commonpath.FindValues(doc, path, &commonpath.FindValuesOpts{
 			FindArrayIndex:     true,
@@ -162,7 +162,7 @@ func filterDottedBranches(doc *types.Document, path types.Path, branches *types.
 		// Validate the regex even when the path provides no string values.
 		operand := must.NotFail(branches.Get("$regex"))
 		options, _ := branches.Get("$options")
-		if _, err := filterFieldExprRegex(types.Null, operand, options); err != nil {
+		if _, err := filterFieldExprRegex(ctx, types.Null, operand, options); err != nil {
 			return false, err
 		}
 	}
@@ -194,14 +194,14 @@ func filterDottedBranches(doc *types.Document, path types.Path, branches *types.
 			for _, value := range positional {
 				allDocs = append(allDocs, must.NotFail(types.NewDocument(path.Suffix(), value)))
 			}
-			matched, err := filterQuantified(allDocs, path.String(), path.Suffix(), arrayPredicates)
+			matched, err := filterQuantified(ctx, allDocs, path.String(), path.Suffix(), arrayPredicates)
 			if !matched || err != nil {
 				return false, err
 			}
 		}
 	}
 
-	return filterQuantified(docs, path.String(), path.Suffix(), branches)
+	return filterQuantified(ctx, docs, path.String(), path.Suffix(), branches)
 }
 
 // filterDottedType keeps missing paths separate from BSON null and checks

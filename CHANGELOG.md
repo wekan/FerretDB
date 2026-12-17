@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Interrupt regex matching in local query filters, array predicates and
+  aggregation expressions. Check cancellation while reading input in Go's
+  linear engine and at PCRE2 callouts during backtracking. Preserve UTF-8
+  capture offsets and empty matches in `$regexFindAll`.
+
 - Interrupt copying and stable sorting when preparing a constant
   `$indexOfArray` lookup. Check cancellation during string case conversion,
   comparison, code point scans, trimming, byte searches, splitting and

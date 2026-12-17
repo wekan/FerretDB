@@ -493,7 +493,7 @@ func applyProjectionOperator(ctx context.Context, operator string, arg any, path
 			return nil
 		}
 
-		index, err := firstElemMatch(arr, arg.(*types.Document), path.String(), path.Suffix())
+		index, err := firstElemMatch(ctx, arr, arg.(*types.Document), path.String(), path.Suffix())
 		if err != nil {
 			return err
 		}
