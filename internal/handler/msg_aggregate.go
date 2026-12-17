@@ -199,7 +199,7 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 
 	lifetime := session.TransactionLifetime(connCtx)
 	if lifetime != nil {
-		if err := validateTransactionPipeline(pipeline); err != nil {
+		if err := validateTransactionPipeline(connCtx, db, pipeline); err != nil {
 			return nil, err
 		}
 	}

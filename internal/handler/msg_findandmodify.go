@@ -139,7 +139,7 @@ func (h *Handler) findAndModifyDocument(ctx context.Context, params *common.Find
 	}
 
 	if inTransaction(ctx) && params.Upsert {
-		if err := checkTransactionCollection(ctx, db, params.Collection, backends.HasTransactionalDDL(ctx)); err != nil {
+		if err := checkTransactionCollection(ctx, db, params.Collection, backends.HasTransactionalDDL(ctx), false); err != nil {
 			return nil, err
 		}
 	}

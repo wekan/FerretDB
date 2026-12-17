@@ -27,6 +27,7 @@ import (
 	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
+	"go.mongodb.org/mongo-driver/mongo/readconcern"
 
 	"github.com/FerretDB/FerretDB/integration/setup"
 )
@@ -1028,4 +1029,95 @@ func TestTransactionNewDatabases(t *testing.T) {
 	for _, coll := range collections {
 		require.NoError(t, coll.FindOne(ctx, bson.D{{"_id", coll.Database().Name()}}).Err())
 	}
+}
+
+func TestTransactionCappedReads(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) {
+		t.Skip("requires local transactions")
+	}
+	ctx, base := setup.Setup(t)
+	db := base.Database()
+	capped := db.Collection(base.Name() + "_capped")
+	t.Cleanup(func() { _ = capped.Drop(ctx) })
+	require.NoError(t, db.CreateCollection(ctx, capped.Name(), options.CreateCollection().SetCapped(true).SetSizeInBytes(65536)))
+	doc := bson.D{{"_id", 1}}
+	for _, coll := range []*mongo.Collection{base, capped} {
+		_, err := coll.InsertOne(ctx, doc)
+		require.NoError(t, err)
+	}
+	sess, err := db.Client().StartSession()
+	require.NoError(t, err)
+	defer sess.EndSession(ctx)
+	tx := mongo.NewSessionContext(ctx, sess)
+	lookup := bson.D{{"$lookup", bson.D{{"from", capped.Name()}, {"localField", "_id"}, {"foreignField", "_id"}, {"as", "joined"}}}}
+	for _, rc := range []*readconcern.ReadConcern{readconcern.Local(), readconcern.Majority()} {
+		require.NoError(t, sess.StartTransaction(options.Transaction().SetReadConcern(rc)))
+		require.NoError(t, capped.FindOne(tx, doc).Err())
+		values, err := capped.Distinct(tx, "_id", doc)
+		require.NoError(t, err)
+		require.Len(t, values, 1)
+		cursor, err := base.Aggregate(tx, mongo.Pipeline{lookup})
+		require.NoError(t, err)
+		var rows []struct{ Joined []bson.M }
+		require.NoError(t, cursor.All(tx, &rows))
+		require.Len(t, rows, 1)
+		require.Len(t, rows[0].Joined, 1)
+		require.NoError(t, sess.CommitTransaction(ctx))
+	}
+	graph := bson.D{{"$graphLookup", bson.D{{"from", capped.Name()}, {"startWith", "$_id"}, {"connectFromField", "_id"}, {"connectToField", "_id"}, {"as", "joined"}}}}
+	for _, pipeline := range []mongo.Pipeline{nil, {lookup}, {graph}, {{{"$facet", bson.D{{"nested", mongo.Pipeline{lookup}}}}}}} {
+		require.NoError(t, sess.StartTransaction(options.Transaction().SetReadConcern(readconcern.Snapshot())))
+		require.NoError(t, base.FindOne(tx, doc).Err())
+		if pipeline == nil {
+			err = capped.FindOne(tx, doc).Err()
+		} else {
+			_, err = base.Aggregate(tx, pipeline)
+		}
+		var ce mongo.CommandError
+		require.ErrorAs(t, err, &ce)
+		require.EqualValues(t, 263, ce.Code)
+		require.NoError(t, sess.AbortTransaction(ctx))
+	}
+	require.NoError(t, sess.StartTransaction())
+	_, err = capped.InsertOne(tx, bson.D{{"_id", 2}})
+	var ce mongo.CommandError
+	require.ErrorAs(t, err, &ce)
+	require.EqualValues(t, 263, ce.Code)
+	require.NoError(t, sess.AbortTransaction(ctx))
+}
+
+func TestTransactionTimeSeriesReads(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) {
+		t.Skip("requires time-series collections and transactions")
+	}
+	ctx, series := setup.Setup(t)
+	db := series.Database()
+	spec := options.TimeSeries().SetTimeField("time").SetMetaField("sensor")
+	require.NoError(t, db.CreateCollection(ctx, series.Name(), options.CreateCollection().SetTimeSeriesOptions(spec)))
+	doc := bson.D{{"sensor", "wind"}, {"time", time.Now()}, {"speed", 5}}
+	_, err := series.InsertOne(ctx, doc)
+	require.NoError(t, err)
+	sess, err := db.Client().StartSession()
+	require.NoError(t, err)
+	defer sess.EndSession(ctx)
+	tx := mongo.NewSessionContext(ctx, sess)
+	filter := bson.D{{"sensor", "wind"}}
+	require.NoError(t, sess.StartTransaction(options.Transaction().SetReadConcern(readconcern.Snapshot())))
+	require.NoError(t, series.FindOne(tx, filter).Err())
+	n, err := series.CountDocuments(tx, filter)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, n)
+	require.NoError(t, sess.CommitTransaction(ctx))
+	require.NoError(t, sess.StartTransaction())
+	require.NoError(t, series.FindOne(tx, filter).Err())
+	_, err = series.InsertOne(tx, doc)
+	var ce mongo.CommandError
+	require.ErrorAs(t, err, &ce)
+	require.EqualValues(t, 263, ce.Code)
+	require.NoError(t, sess.AbortTransaction(ctx))
+	n, err = series.CountDocuments(ctx, filter)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, n)
 }

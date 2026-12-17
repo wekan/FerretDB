@@ -709,8 +709,15 @@ upsert match nothing and leave the collection absent. On both backends, use
 `create` inside the transaction or let an insert or upsert create an ordinary
 collection. The transaction can immediately query the new collection.
 Other sessions see the collection, its unique `_id` index and change events
-after commit. Aborting discards them together. Capped and time-series
-collections remain unsupported in transactions.
+after commit. Aborting discards them together.
+
+Transactions can read capped collections with the default, `local` or
+`majority` read concern. A transaction started with `snapshot` cannot
+read a capped collection, even on a later command or through a nested
+`$lookup` or `$graphLookup`. SQLite also allows reads from time-series
+collections with any supported transaction read concern, including
+`snapshot`. Writes to capped and time-series collections and direct
+access to internal bucket collections remain unavailable in transactions.
 
 Start a
 transaction with the MongoDB driver's session API and use that session for

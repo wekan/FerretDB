@@ -44,6 +44,14 @@ func TransactionLifetime(ctx context.Context) context.Context {
 	return lifetime
 }
 
+type snapshotConcernKey struct{}
+
+// TransactionSnapshot reports the read concern chosen on the first command.
+func TransactionSnapshot(ctx context.Context) bool {
+	lifetime := TransactionLifetime(ctx)
+	return lifetime != nil && lifetime.Value(snapshotConcernKey{}) == true
+}
+
 type transaction struct {
 	started    time.Time
 	active     time.Duration
@@ -115,6 +123,11 @@ func (r *Registry) RunTransaction(ctx context.Context, request *types.Document, 
 		}
 
 		lifetime, cancel := context.WithTimeout(s.ctx, time.Minute)
+		raw, _ := request.Get("readConcern")
+		rc, _ := raw.(*types.Document)
+		if level, _ := rc.Get("level"); level == "snapshot" {
+			lifetime = context.WithValue(lifetime, snapshotConcernKey{}, true)
+		}
 		tx = &transaction{started: started, number: number, database: database, ctx: lifetime, cancel: cancel}
 		s.txn = tx
 		tx.storage, err = begin(lifetime)

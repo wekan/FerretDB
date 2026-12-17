@@ -169,7 +169,10 @@ func (tx *transaction) query(ctx context.Context, q string, args []any, onlyReco
 		if len(batch) == 0 && !done {
 			tx.mu.Lock()
 			defer tx.mu.Unlock()
-			rows, err := tx.tx.Query(ctx, fmt.Sprintf("FETCH FORWARD %d FROM %s", fetchSize, name))
+			// Cursor names repeat on pooled connections. The same FETCH text
+			// may now return a different set of columns (e.g. capped records).
+			// Never reuse a previous cursor's cached result description.
+			rows, err := tx.tx.Query(ctx, fmt.Sprintf("FETCH FORWARD %d FROM %s", fetchSize, name), pgx.QueryExecModeExec)
 			if err != nil {
 				return struct{}{}, nil, lazyerrors.Error(err)
 			}

@@ -4,6 +4,13 @@
 
 ## Upcoming FerretDB release
 
+- Read capped collections in SQLite and native PostgreSQL transactions
+  with local or majority read concern. Apply snapshot restrictions to
+  foreign collections in nested aggregation pipelines too. SQLite also
+  supports transactional reads of time-series measurements.
+- Fix PostgreSQL cursor failures when a pooled connection switches between
+  capped and ordinary collections in successive transactions.
+
 - Allow SQLite transactions to create a database with their first collection,
   including after a read of the missing database. Other sessions see the
   database only after commit. Aborted writes remain invisible across restarts.

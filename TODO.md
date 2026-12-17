@@ -313,8 +313,8 @@ newest push, and the platforms each test image publishes from its registry.
   Verify remaining index and query behavior against MongoDB, and extend support
   beyond SQLite.
 - **Multi-document transaction parity:** add cross-database transactions on SQLite.
-  Extend aggregation parity to
-  additional stages and foreign namespaces.
+  Verify remaining aggregation stages and foreign namespaces against MongoDB,
+  including joins across sharded collections and views.
   Match remaining MongoDB retry labels and transaction errors, including
   uncertain commit outcomes and missing session history. Extend support to
   other backends. Verify failure recovery and remaining write concern parsing

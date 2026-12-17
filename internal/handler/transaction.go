@@ -103,7 +103,7 @@ func transactionTarget(doc *types.Document) (dbName, collection string, err erro
 	return dbName, collection, nil
 }
 
-func checkTransactionCollection(ctx context.Context, db backends.Database, collection string, allowMissing bool) error {
+func checkTransactionCollection(ctx context.Context, db backends.Database, collection string, allowMissing, readOnly bool) error {
 	if collection == "" {
 		return nil
 	}
@@ -118,7 +118,10 @@ func checkTransactionCollection(ctx context.Context, db backends.Database, colle
 		return unsupportedTransaction("Transactions require an existing collection")
 	}
 	info := result.Collections[0]
-	if info.Capped() || info.TimeSeries != nil || info.TimeSeriesBucket {
+	if info.Capped() && (!readOnly || session.TransactionSnapshot(ctx)) {
+		return unsupportedTransaction("Capped collections require a read without snapshot read concern")
+	}
+	if (info.TimeSeries != nil && !readOnly) || info.TimeSeriesBucket {
 		return unsupportedTransaction("Transactions require an ordinary collection")
 	}
 	return nil
@@ -351,6 +354,7 @@ func (h *Handler) dispatchTransaction(ctx context.Context, msg *wire.OpMsg, name
 	}
 
 	dbName, collection, targetErr := transactionTarget(doc)
+	readOnly := name == "find" || name == "aggregate" || name == "distinct"
 	// Update handlers check upserts after decoding all command sections.
 	allowMissing := false
 	switch name {
@@ -385,7 +389,7 @@ func (h *Handler) dispatchTransaction(ctx context.Context, msg *wire.OpMsg, name
 				return nil, err
 			}
 
-			if err = checkTransactionCollection(waitCtx, db, collection, allowMissing || name == "create" || name == "insert"); err != nil {
+			if err = checkTransactionCollection(waitCtx, db, collection, allowMissing || name == "create" || name == "insert", readOnly); err != nil {
 				release()
 				return nil, err
 			}
@@ -418,7 +422,7 @@ func (h *Handler) dispatchTransaction(ctx context.Context, msg *wire.OpMsg, name
 		if name == "create" && !backends.HasTransactionalDDL(txCtx) {
 			return unsupportedTransaction("Transactional collection creation is unavailable")
 		}
-		if err := checkTransactionCollection(txCtx, db, collection, allowMissing || backends.HasTransactionalDDL(txCtx)); err != nil {
+		if err := checkTransactionCollection(txCtx, db, collection, allowMissing || backends.HasTransactionalDDL(txCtx), readOnly); err != nil {
 			return err
 		}
 		txCtx = context.WithValue(txCtx, transactionCommandKey{}, true)
@@ -449,7 +453,7 @@ func (h *Handler) dispatchTransaction(ctx context.Context, msg *wire.OpMsg, name
 
 // validateTransactionPipeline checks stage names in pipeline positions only.
 // Expression documents and values may contain the same keys as stage names.
-func validateTransactionPipeline(pipeline *types.Array) error {
+func validateTransactionPipeline(ctx context.Context, db backends.Database, pipeline *types.Array) error {
 	iter := pipeline.Iterator()
 	defer iter.Close()
 	for {
@@ -473,10 +477,22 @@ func validateTransactionPipeline(pipeline *types.Array) error {
 		case "$changeStream", "$collStats", "$currentOp", "$indexStats", "$listLocalSessions",
 			"$listSessions", "$listSearchIndexes", "$merge", "$out", "$planCacheStats", "$unionWith":
 			return unsupportedTransaction(name + " cannot be used in a transaction")
-		case "$lookup":
+		case "$lookup", "$graphLookup":
+			from, _ := fields.Get("from")
+			if collection, ok := from.(string); ok {
+				if strings.HasPrefix(collection, "system.") {
+					return unsupportedTransaction("Transactions require an ordinary user collection")
+				}
+				if err := checkTransactionCollection(ctx, db, collection, true, true); err != nil {
+					return err
+				}
+			}
+			if name == "$graphLookup" {
+				continue
+			}
 			value, _ = fields.Get("pipeline")
 			if nested, ok := value.(*types.Array); ok {
-				if err = validateTransactionPipeline(nested); err != nil {
+				if err = validateTransactionPipeline(ctx, db, nested); err != nil {
 					return err
 				}
 			}
@@ -491,7 +507,7 @@ func validateTransactionPipeline(pipeline *types.Array) error {
 		for _, key := range branches.Keys() {
 			value, _ = branches.Get(key)
 			if nested, ok := value.(*types.Array); ok {
-				if err = validateTransactionPipeline(nested); err != nil {
+				if err = validateTransactionPipeline(ctx, db, nested); err != nil {
 					return err
 				}
 			}
