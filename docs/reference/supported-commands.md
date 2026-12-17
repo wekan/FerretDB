@@ -695,9 +695,18 @@ determines which writes can be committed atomically.
   entries on the same connection in one transaction. Other sessions see
   both after commit. A failed oplog append or an abort rolls back both.
   Tailing clients receive a notification after a successful commit.
-  Explicit collection creation, inserts, replacement-style update records
-  and deletes appear as individual legacy entries in statement order.
-  Consumers should not expect an `applyOps` transaction envelope.
+  Each write transaction produces an `admin.$cmd` record with `o.applyOps`,
+  `lsid` and `txnNumber`. Operations appear in statement order, including
+  explicit collection creation, inserts, replacement-style updates and
+  deletes. Read-only transactions produce no oplog records.
+
+  Large transactions span multiple records. Earlier records carry
+  `o.partialTxn: true`. The last carries the total operation count in
+  `o.count`. Follow `prevOpTime` back to the first record, whose timestamp
+  link is zero and term is -1. A namespace filter may omit records from
+  other databases in the same transaction. Use the session ID and
+  transaction number to retrieve the whole chain. If one operation cannot
+  fit the BSON size limit with its metadata, the transaction rolls back.
 - **SQLite** uses separate database files for user data and the oplog.
   Transactions with the oplog enabled are read-only. You can use `find`,
   `distinct` and supported read-only aggregations, fetch additional cursor

@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Group native PostgreSQL transaction writes in applyOps records with
+  collection UUIDs, authenticated session IDs and transaction numbers.
+  Link large transactions using partialTxn, prevOpTime and a final count.
+  All records become visible with the data at commit.
+
 - Group nontransactional batch inserts and deletes in admin.$cmd applyOps
   records for collections with UUIDs. Include insert identifiers, split
   oversized batches and keep single operations as direct records.

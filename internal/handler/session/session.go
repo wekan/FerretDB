@@ -131,6 +131,12 @@ func getSessionUUID(spec *types.Document) (uuid.UUID, error) {
 	return sessionID, nil
 }
 
+// TransactionIdentity uses the authenticated principal, never a client-supplied uid.
+func TransactionIdentity(ctx context.Context, request *types.Document) (uuid.UUID, UserID, error) {
+	id, err := getSessionUUID(request)
+	return id, getUserID(ctx), err
+}
+
 // getUserID returns the hash of the connection username and authentication database.
 // If there is no logged-in user, it returns a hash of an empty string.
 func getUserID(ctx context.Context) UserID {

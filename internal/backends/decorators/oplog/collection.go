@@ -168,7 +168,7 @@ func (c *collection) collectionUUID(ctx context.Context) (types.Binary, bool) {
 
 func (c *collection) recordBatch(ctx context.Context, kind string, n int, obj func(int) *types.Document) error {
 	ns := c.dbName + "." + c.name
-	// Session transactions log individual operations through their own binding.
+	// Session transactions combine statements in a separate applyOps envelope.
 	// A backend without stable collection UUIDs also retains individual entries.
 	if n > 1 && ctx.Value(journalKey{}) == nil {
 		if ui, ok := c.collectionUUID(ctx); ok {
@@ -242,10 +242,7 @@ func record(ctx context.Context, backend backends.Backend, l *slog.Logger, notif
 		if tx.failed != nil {
 			return tx.failed
 		}
-		ctx, err = tx.multi.ContextForDatabase(ctx, oplogDatabase)
-		if err != nil {
-			return err
-		}
+		return tx.queue(ctx, backend, ns, n, entry)
 	}
 	db, err := backend.Database(oplogDatabase)
 	if err != nil {
@@ -256,9 +253,6 @@ func record(ctx context.Context, backend backends.Backend, l *slog.Logger, notif
 		return err
 	}
 	if len(list.Collections) == 0 {
-		if tx != nil {
-			return backends.ErrTransactionsUnsupported
-		}
 		return nil
 	}
 	dest, err := db.Collection(oplogCollection)
@@ -280,11 +274,7 @@ func record(ctx context.Context, backend backends.Backend, l *slog.Logger, notif
 	if _, err = dest.InsertAll(ctx, &backends.InsertAllParams{Docs: docs}); err != nil {
 		return err
 	}
-	if tx != nil {
-		tx.appended = true
-	} else {
-		notify()
-	}
+	notify()
 	return nil
 }
 

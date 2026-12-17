@@ -553,13 +553,18 @@ func (h *Handler) dispatchTransaction(ctx context.Context, msg *wire.OpMsg, name
 			var restricted bool
 			if h.ReplSetName != "" {
 				decorator, ok := db.(interface {
-					BeginSessionTransaction(context.Context) (backends.Transaction, bool, error)
+					BeginSessionTransaction(context.Context, *types.Document, int64) (backends.Transaction, bool, error)
 				})
 				if !ok {
 					release()
 					return nil, backends.ErrTransactionsUnsupported
 				}
-				tx, restricted, err = decorator.BeginSessionTransaction(storageCtx)
+				id, user, identityErr := session.TransactionIdentity(ctx, doc)
+				if identityErr != nil {
+					release()
+					return nil, identityErr
+				}
+				tx, restricted, err = decorator.BeginSessionTransaction(storageCtx, sessionKeyDocument(id, user), number)
 			} else {
 				tx, err = source.BeginTransaction(storageCtx)
 			}

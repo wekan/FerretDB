@@ -162,7 +162,7 @@ func (db *database) ExpireTimeSeries(ctx context.Context, name string, now time.
 // BeginSessionTransaction allows writes only when the same transaction
 // can bind the oplog database. The handler enforces the returned read-only
 // flag on every statement, including cursor and database continuations.
-func (db *database) BeginSessionTransaction(ctx context.Context) (backends.Transaction, bool, error) {
+func (db *database) BeginSessionTransaction(ctx context.Context, lsid *types.Document, number int64) (backends.Transaction, bool, error) {
 	source, ok := db.origDB.(backends.TransactionDatabase)
 	if !ok || db.name == oplogDatabase {
 		return nil, true, backends.ErrTransactionsUnsupported
@@ -175,7 +175,7 @@ func (db *database) BeginSessionTransaction(ctx context.Context) (backends.Trans
 	if !ok {
 		return tx, true, nil
 	}
-	return &journalTransaction{Transaction: tx, multi: multi, notify: db.notify}, false, nil
+	return &journalTransaction{Transaction: tx, multi: multi, notify: db.notify, lifetime: ctx, lsid: lsid, number: number}, false, nil
 }
 
 // BeginTransaction forwards transactions when legacy oplog writes are disabled.

@@ -1841,7 +1841,7 @@ func TestSessionReplicaAtomicWrites(t *testing.T) {
 	second := other.Collection("second")
 	log := client.Database("local").Collection("oplog.rs")
 	ns := coll.Database().Name() + "." + coll.Name()
-	filter := bson.D{{"ns", bson.D{{"$in", bson.A{ns, other.Name() + ".second", other.Name() + ".$cmd"}}}}}
+	filter := bson.D{{"$or", bson.A{bson.D{{"o.applyOps.ns", ns}}, bson.D{{"ns", bson.D{{"$in", bson.A{ns, other.Name() + ".second", other.Name() + ".$cmd"}}}}}}}}
 	entries := func() []bson.M {
 		t.Helper()
 		cur, err := log.Find(ctx, filter, options.Find().SetSort(bson.D{{"ts", 1}}))
@@ -1876,7 +1876,24 @@ func TestSessionReplicaAtomicWrites(t *testing.T) {
 		require.NoError(t, session.CommitTransaction(tx))
 		require.NoError(t, coll.FindOne(ctx, bson.D{{"changed", true}}).Err())
 		require.ErrorIs(t, second.FindOne(ctx, bson.D{}).Err(), mongo.ErrNoDocuments)
-		rows := entries()
+		records := entries()
+		require.Len(t, records, 1)
+		record := records[0]
+		require.Equal(t, "admin.$cmd", record["ns"])
+		require.Equal(t, "c", record["op"])
+		require.EqualValues(t, 2, record["txnNumber"])
+		var lsid bson.M
+		require.NoError(t, bson.Unmarshal(session.ID(), &lsid))
+		require.Equal(t, lsid["id"], record["lsid"].(bson.M)["id"])
+		require.Len(t, record["lsid"].(bson.M)["uid"].(primitive.Binary).Data, 32)
+		require.Equal(t, bson.M{"ts": primitive.Timestamp{}, "t": int64(-1)}, record["prevOpTime"])
+		var rows []bson.M
+		for _, op := range record["o"].(bson.M)["applyOps"].(bson.A) {
+			row := op.(bson.M)
+			require.EqualValues(t, 4, row["ui"].(primitive.Binary).Subtype)
+			rows = append(rows, row)
+		}
+
 		require.Len(t, rows, 5)
 		require.Equal(t, "c", rows[1]["op"])
 		require.Equal(t, other.Name()+".$cmd", rows[1]["ns"])
@@ -1897,6 +1914,6 @@ func TestSessionReplicaAtomicWrites(t *testing.T) {
 	_, err = coll.InsertOne(tx, bson.D{{"_id", 1}})
 	require.True(t, mongo.IsDuplicateKeyError(err), "%v", err)
 	_ = session.AbortTransaction(tx)
-	require.Len(t, entries(), 5)
+	require.Len(t, entries(), 1)
 	require.ErrorIs(t, coll.FindOne(ctx, bson.D{{"_id", 3}}).Err(), mongo.ErrNoDocuments)
 }

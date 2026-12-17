@@ -326,7 +326,7 @@ newest push, and the platforms each test image publishes from its registry.
   cross-process operation times. Implement historical snapshots for
   `atClusterTime` and replica operation waits for `afterOpTime`.
   Commit SQLite writes and legacy oplog entries atomically across files.
-  Add transaction applyOps envelopes and retryable-write metadata, including
+  Add retryable-write metadata outside transactions, including
   statement IDs and links to preceding entries. Verify time-based batch
   boundaries for deletes and large insert splitting against MongoDB.
 - **Text index parity:** add native inverted-index execution. Verify remaining

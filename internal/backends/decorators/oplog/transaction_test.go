@@ -23,6 +23,7 @@ import (
 
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/types"
+	"github.com/FerretDB/FerretDB/internal/util/must"
 )
 
 type journalBackend struct {
@@ -40,16 +41,20 @@ type journalDatabase struct {
 }
 
 func (d journalDatabase) ListCollections(context.Context, *backends.ListCollectionsParams) (*backends.ListCollectionsResult, error) {
-	return &backends.ListCollectionsResult{Collections: []backends.CollectionInfo{{Name: oplogCollection}}}, nil
+	return &backends.ListCollectionsResult{Collections: []backends.CollectionInfo{{Name: oplogCollection, UUID: "01234567-1234-1234-1234-0123456789ab"}}}, nil
 }
 func (d journalDatabase) Collection(string) (backends.Collection, error) { return d.dest, nil }
 
 type journalDestination struct {
 	backends.Collection
-	err error
+	err  error
+	docs []*types.Document
 }
 
-func (d *journalDestination) InsertAll(context.Context, *backends.InsertAllParams) (*backends.InsertAllResult, error) {
+func (d *journalDestination) InsertAll(_ context.Context, params *backends.InsertAllParams) (*backends.InsertAllResult, error) {
+	if d.err == nil {
+		d.docs = append(d.docs, params.Docs...)
+	}
 	return &backends.InsertAllResult{}, d.err
 }
 
@@ -75,7 +80,7 @@ func TestJournalTransaction(t *testing.T) {
 		t.Run(scenario, func(t *testing.T) {
 			storage := new(testStorage)
 			notifications := 0
-			tx := &journalTransaction{Transaction: storage, multi: storage, notify: func() {
+			tx := &journalTransaction{Transaction: storage, multi: storage, lifetime: context.Background(), lsid: types.MakeDocument(0), notify: func() {
 				require.Equal(t, 1, storage.commits)
 				notifications++
 			}}
@@ -92,8 +97,8 @@ func TestJournalTransaction(t *testing.T) {
 				dest.err = failure
 			}
 			if scenario != "empty" {
-				err = record(ctx, journalBackend{dest: dest}, nil, tx.notify, "test.items", 1, func(int) *document { return &document{op: "i", o: types.MakeDocument(0)} })
-				if storage.bindErr != nil || dest.err != nil {
+				err = record(ctx, journalBackend{dest: dest}, nil, tx.notify, "test.items", 1, func(int) *document { return &document{op: "d", o: types.MakeDocument(0)} })
+				if storage.bindErr != nil {
 					require.ErrorIs(t, err, failure)
 				} else {
 					require.NoError(t, err)
@@ -120,5 +125,46 @@ func TestJournalTransaction(t *testing.T) {
 				require.Zero(t, notifications)
 			}
 		})
+	}
+}
+
+func TestJournalTransactionChain(t *testing.T) {
+	t.Parallel()
+	storage := new(testStorage)
+	dest := new(journalDestination)
+	notifications := 0
+	tx := &journalTransaction{Transaction: storage, multi: storage, lifetime: context.Background(), number: 42, lsid: types.MakeDocument(0), notify: func() { notifications++ }}
+	ctx := tx.Context(tx.lifetime)
+	recordInsert := func(id int32) {
+		t.Helper()
+		err := record(ctx, journalBackend{dest: dest}, nil, tx.notify, "test.items", 1, func(int) *document {
+			return &document{op: "i", o: must.NotFail(types.NewDocument("_id", id))}
+		})
+		require.NoError(t, err)
+	}
+	for i := int32(1); i <= 3; i++ {
+		recordInsert(i)
+		// Simulate a full record without allocating large documents.
+		tx.size = types.MaxDocumentLen
+		require.Len(t, dest.docs, int(i-1))
+		require.Zero(t, notifications)
+	}
+	require.NoError(t, tx.Commit())
+	require.Equal(t, 1, notifications)
+	require.Len(t, dest.docs, 3)
+	prev := types.Timestamp(0)
+	for i, doc := range dest.docs {
+		require.Equal(t, int64(42), must.NotFail(doc.Get("txnNumber")))
+		link := must.NotFail(doc.Get("prevOpTime")).(*types.Document)
+		require.Equal(t, prev, must.NotFail(link.Get("ts")))
+		prev = must.NotFail(doc.Get("ts")).(types.Timestamp)
+		body := must.NotFail(doc.Get("o")).(*types.Document)
+		if i < 2 {
+			require.Equal(t, true, must.NotFail(body.Get("partialTxn")))
+			require.False(t, body.Has("count"))
+		} else {
+			require.False(t, body.Has("partialTxn"))
+			require.Equal(t, int64(3), must.NotFail(body.Get("count")))
+		}
 	}
 }
