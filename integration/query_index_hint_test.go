@@ -205,3 +205,59 @@ func TestFindIndexHintOrder(t *testing.T) {
 		})
 	}
 }
+
+func TestFindPartialIndexHint(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires partial index hints")
+	}
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertMany(ctx, []any{
+		bson.M{"_id": 1, "rank": 1, "score": 0},
+		bson.M{"_id": 2, "rank": 3, "score": 9},
+		bson.M{"_id": 3, "rank": 2, "score": 5},
+		bson.M{"_id": 4, "rank": 4},
+	})
+	require.NoError(t, err)
+	key := bson.D{{"rank", 1}}
+	_, err = c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: key, Options: options.Index().SetName("qualified").SetPartialFilterExpression(bson.M{"score": bson.M{"$gte": 5}})})
+	require.NoError(t, err)
+	check := func(filter bson.M, opts *options.FindOptions, want ...int32) {
+		t.Helper()
+		cur, err := c.Find(ctx, filter, opts)
+		require.NoError(t, err)
+		var docs []bson.M
+		require.NoError(t, cur.All(ctx, &docs))
+		var ids []int32
+		for _, doc := range docs {
+			ids = append(ids, doc["_id"].(int32))
+		}
+		require.Equal(t, want, ids)
+	}
+	for _, hint := range []any{"qualified", key} {
+		check(bson.M{}, options.Find().SetHint(hint), 3, 2)
+		check(bson.M{"rank": 1}, options.Find().SetHint(hint))
+		check(bson.M{}, options.Find().SetHint(hint).SetSkip(1).SetLimit(1), 2)
+		check(bson.M{}, options.Find().SetHint(hint).SetMin(bson.D{{"rank", 3}}).SetMax(bson.D{{"rank", 5}}), 2)
+	}
+	ordered := options.Find().SetSort(bson.D{{"rank", 1}})
+	check(bson.M{"rank": bson.M{"$gte": 1}}, ordered, 1, 3, 2, 4)
+	check(bson.M{"rank": bson.M{"$gte": 1}, "score": bson.M{"$gte": 6}}, ordered, 2)
+	check(bson.M{"rank": bson.M{"$gte": 1}, "score": bson.M{"$gte": 0}}, ordered, 1, 3, 2)
+
+	if setup.IsSQLite(t) {
+		for _, minimum := range []int{0, 6} {
+			filter := bson.M{"rank": 2, "score": bson.M{"$gte": minimum}}
+			var plan bson.Raw
+			require.NoError(t, c.Database().RunCommand(ctx, bson.D{{"explain", bson.D{{"find", c.Name()}, {"filter", filter}}}}).Decode(&plan))
+			planner := plan.Lookup("queryPlanner").String()
+			if minimum >= 5 {
+				require.Contains(t, planner, "qualified")
+			} else {
+				require.NotContains(t, planner, "qualified")
+			}
+		}
+	}
+	_, err = c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"bad", 1}}, Options: options.Index().SetPartialFilterExpression(bson.M{"score": bson.M{"$exists": false}})})
+	require.Error(t, err)
+}

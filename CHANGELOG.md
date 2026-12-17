@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Build physical partial B-tree indexes on SQLite. Honor `find` hints by
+  name and key pattern, including bounded scans. Use partial indexes
+  automatically when the query implies the filter and constrains the
+  leading key. Reject unsupported partial predicates at index creation.
+
 - Enforce SQLite partial unique B-tree indexes on matching documents during
   creation, staged `collMod` conversion and writes. Updates that leave the
   filter free their keys, and updates entering it check for conflicts.

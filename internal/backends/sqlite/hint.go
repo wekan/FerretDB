@@ -48,12 +48,12 @@ func resolveIndexHint(collection *metadata.Collection, hint any, min, max *types
 		return "", "", nil, backends.ErrIndexHintNotFound
 	}
 
-	// A regular SQLite B-tree contains every row. Special indexes and options
-	// can require different candidate sets or key semantics.
+	partial := metadata.PartialBTreePredicate(*match)
 	if match.TimeSeriesTTL || match.TextOptions != nil || len(match.Collation) != 0 ||
-		len(match.PartialFilterExpression) != 0 || slices.ContainsFunc(match.Key, func(key metadata.IndexKeyPair) bool {
-		return key.Text || key.Sphere2D || key.Plane2D
-	}) {
+		(len(match.PartialFilterExpression) != 0 && partial == "") ||
+		slices.ContainsFunc(match.Key, func(key metadata.IndexKeyPair) bool {
+			return key.Text || key.Sphere2D || key.Plane2D
+		}) {
 		return "", "", nil, fmt.Errorf("%w: %q", backends.ErrIndexHintUnsupported, match.Name)
 	}
 	var keys []backends.IndexKeyPair
@@ -67,7 +67,11 @@ func resolveIndexHint(collection *metadata.Collection, hint any, min, max *types
 	if match.Sparse {
 		bounds.SetSparse()
 	}
-	return collection.TableName + "_" + match.Name, metadata.SparsePredicate(*match), bounds, nil
+	predicate := metadata.SparsePredicate(*match)
+	if len(match.PartialFilterExpression) != 0 {
+		predicate = partial
+	}
+	return collection.TableName + "_" + match.Name, predicate, bounds, nil
 }
 
 func indexHintMatches(index metadata.IndexInfo, hint any) bool {

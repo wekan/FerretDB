@@ -83,7 +83,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 
 	distinctPushdown := params.DistinctField != "" && len(params.DecodeFields) != 0 &&
 		!params.OnlyRecordIDs && !meta.HasRecordIDs()
-	index, sparse, bounds, err := resolveIndexHint(meta, params.IndexHint, params.Min, params.Max, params.OrderByIndex)
+	index, membership, bounds, err := resolveIndexHint(meta, params.IndexHint, params.Min, params.Max, params.OrderByIndex)
 	if err != nil {
 		return nil, err
 	}
@@ -122,7 +122,10 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 		index = preferredDistinctIndex(meta.TableName, meta.Settings.Indexes, params.DistinctField, params.DecodeFields)
 	}
 	if index == "" {
-		index, sparse = preferredSparseIndex(meta, params.Filter)
+		index, membership = preferredSparseIndex(meta, params.Filter)
+	}
+	if index == "" {
+		index, membership = preferredPartialIndex(meta, params.Filter)
 	}
 	indexClause := plannerIndexClause(meta, index)
 
@@ -132,7 +135,7 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 	// the WHOLE collection in Go on every Meteor poll.
 	whereClause, args := prepareWhereClause(filter)
 	whereClause, args = narrowByIndexBounds(whereClause, args, bounds, meta, index)
-	whereClause = addIndexPredicate(whereClause, sparse)
+	whereClause = addIndexPredicate(whereClause, membership)
 	if hashCond != "" {
 		if whereClause == "" {
 			whereClause = " WHERE " + hashCond
@@ -628,7 +631,7 @@ func (c *collection) Explain(ctx context.Context, params *backends.ExplainParams
 
 	selectClause := prepareSelectClause(meta.TableName, "", meta.HasRecordIDs(), false)
 	var multikey multikeySelection
-	index, sparse, bounds, err := resolveIndexHint(meta, params.IndexHint, params.Min, params.Max, false)
+	index, membership, bounds, err := resolveIndexHint(meta, params.IndexHint, params.Min, params.Max, false)
 	if err != nil {
 		return nil, err
 	}
@@ -640,7 +643,10 @@ func (c *collection) Explain(ctx context.Context, params *backends.ExplainParams
 		index = preferredCompoundIndex(meta.TableName, meta.Settings.Indexes, params.Filter)
 	}
 	if index == "" {
-		index, sparse = preferredSparseIndex(meta, params.Filter)
+		index, membership = preferredSparseIndex(meta, params.Filter)
+	}
+	if index == "" {
+		index, membership = preferredPartialIndex(meta, params.Filter)
 	}
 	selectClause += plannerIndexClause(meta, index)
 
@@ -657,7 +663,7 @@ func (c *collection) Explain(ctx context.Context, params *backends.ExplainParams
 	// (superset semantics; the Go filter stays authoritative).
 	whereClause, args := prepareWhereClause(filter)
 	whereClause, args = narrowByIndexBounds(whereClause, args, bounds, meta, index)
-	whereClause = addIndexPredicate(whereClause, sparse)
+	whereClause = addIndexPredicate(whereClause, membership)
 	if hashCond != "" {
 		whereClause = addIndexPredicate(whereClause, hashCond)
 		args = append(args, hashArgs...)

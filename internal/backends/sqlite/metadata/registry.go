@@ -446,6 +446,20 @@ func sparseKeyExpression(function, column string, keys []IndexKeyPair) string {
 	return function + "(" + strings.Join(args, ", ") + ")"
 }
 
+// PartialBTreePredicate must be identical in CREATE INDEX and INDEXED BY scans.
+// Older databases can still have a full physical index, so always filter reads.
+func PartialBTreePredicate(index IndexInfo) string {
+	if len(index.PartialFilterExpression) == 0 || index.TimeSeriesTTL || index.TextOptions != nil || len(index.Collation) != 0 {
+		return ""
+	}
+	for _, key := range index.Key {
+		if key.Hashed || key.Plane2D || key.Sphere2D || key.Text {
+			return ""
+		}
+	}
+	return pool.PartialIndexFilter + "(json(" + DefaultColumn + "), " + LabelLiteral(string(index.PartialFilterExpression)) + ") = 1"
+}
+
 func indexCreateSQL(table string, index IndexInfo) string {
 	q := "CREATE "
 	if index.Unique && !index.Sparse && !index.ConvertedUnique {
@@ -488,6 +502,8 @@ func indexCreateSQL(table string, index IndexInfo) string {
 	statement := fmt.Sprintf(q, journalIdentifier(table+"_"+index.Name), journalIdentifier(table), strings.Join(columns, ", "))
 	if index.TimeSeriesTTL {
 		statement += " WHERE " + timeSeriesTTLPredicate(index.PartialFilterExpression)
+	} else if partial := PartialBTreePredicate(index); partial != "" {
+		statement += " WHERE " + partial
 	} else if sparse := SparsePredicate(index); sparse != "" {
 		statement += " WHERE " + sparse
 	}
@@ -1395,6 +1411,11 @@ func (r *Registry) indexesCreate(ctx context.Context, dbName, collectionName str
 			}
 			if err := ensureBtreeIndexChecks(ctx, tx, c.TableName, index, true); err != nil {
 				return err
+			}
+			if !index.Unique && PartialBTreePredicate(index) != "" {
+				if err := validatePartialBTree(index); err != nil {
+					return err
+				}
 			}
 			if index.Unique && len(index.PartialFilterExpression) != 0 && !c.TimeSeries() {
 				if len(index.Collation) != 0 {

@@ -66,8 +66,7 @@ type IndexInfo struct {
 	// Collation, when set, holds the sjson-marshaled collation document. Stored and reported
 	// but not enforced.
 	Collation json.RawMessage `json:"collation,omitempty"`
-	// PartialFilterExpression, when set, holds the sjson-marshaled partial filter document.
-	// Stored and reported but not enforced.
+	// PartialFilterExpression holds the SJSON predicate used for index membership.
 	PartialFilterExpression json.RawMessage `json:"partialFilterExpression,omitempty"`
 	// Sphere2DIndexVersion, when non-zero, is the 2dsphereIndexVersion option of a 2dsphere index.
 	Sphere2DIndexVersion int32                   `json:"sphere2dIndexVersion,omitempty"`

@@ -17,6 +17,8 @@ package sqlite
 import (
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/backends/sqlite/metadata"
+	"github.com/FerretDB/FerretDB/internal/handler/common"
+	"github.com/FerretDB/FerretDB/internal/handler/sjson"
 	"github.com/FerretDB/FerretDB/internal/types"
 )
 
@@ -45,4 +47,32 @@ func preferredSparseIndex(collection *metadata.Collection, filter *types.Documen
 		return "", ""
 	}
 	return collection.TableName + "_" + best.Name, metadata.SparsePredicate(*best)
+}
+
+// preferredPartialIndex only narrows unhinted reads when the query proves
+// membership and constrains the leading key.
+func preferredPartialIndex(collection *metadata.Collection, filter *types.Document) (string, string) {
+	if filter.Len() == 0 {
+		return "", ""
+	}
+	for _, index := range collection.Settings.Indexes {
+		if index.Hidden || len(index.Key) == 0 || len(index.PartialFilterExpression) == 0 {
+			continue
+		}
+		if _, err := filter.Get(index.Key[0].Field); err != nil {
+			continue
+		}
+		predicate := metadata.PartialBTreePredicate(index)
+		if predicate == "" {
+			continue
+		}
+		partial, err := sjson.Unmarshal(index.PartialFilterExpression)
+		if err != nil {
+			continue
+		}
+		if ok, err := common.FilterImplies(filter, partial); err == nil && ok {
+			return collection.TableName + "_" + index.Name, predicate
+		}
+	}
+	return "", ""
 }

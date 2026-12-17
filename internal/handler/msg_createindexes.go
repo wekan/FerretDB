@@ -637,8 +637,7 @@ func processIndex(command string, indexDoc *types.Document) (*backends.IndexInfo
 			}
 
 		case "partialFilterExpression":
-			// The raw partial filter document is stored and reported through listIndexes,
-			// but FerretDB does not restrict the index to matching documents.
+			// Preserve the BSON predicate for backend membership checks and listIndexes.
 			v := must.NotFail(indexDoc.Get("partialFilterExpression"))
 
 			filter, ok := v.(*types.Document)

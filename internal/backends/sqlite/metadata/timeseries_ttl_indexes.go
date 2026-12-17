@@ -84,6 +84,17 @@ func prepareTimeSeriesTTLIndex(opts backends.TimeSeriesOptions, index *IndexInfo
 	return nil
 }
 
+func validatePartialBTree(index IndexInfo) error {
+	if len(index.PartialFilterExpression) == 0 {
+		return nil
+	}
+	filter, err := sjson.Unmarshal(index.PartialFilterExpression)
+	if err != nil {
+		return err
+	}
+	return validatePartialFilter(nil, filter)
+}
+
 // validatePartialFilter checks deterministic partial index operators. Time-series
 // TTL indexes additionally restrict paths to the configured metadata field.
 func validatePartialFilter(opts *backends.TimeSeriesOptions, filter *types.Document) error {

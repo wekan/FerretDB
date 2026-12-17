@@ -76,14 +76,8 @@ func modifyUniqueness(ctx context.Context, tx *fsql.Tx, table string, target *In
 // reuse an occupied slot when one exists, so SQLite's UNIQUE constraint
 // rejects the write. Updates retain unchanged keys, including old conflicts.
 func prepareUniqueKeys(ctx context.Context, tx *fsql.Tx, table string, index IndexInfo) error {
-	if len(index.PartialFilterExpression) != 0 {
-		filter, err := sjson.Unmarshal(index.PartialFilterExpression)
-		if err != nil {
-			return err
-		}
-		if err := validatePartialFilter(nil, filter); err != nil {
-			return err
-		}
+	if err := validatePartialBTree(index); err != nil {
+		return err
 	}
 	name := uniqueSparseName(table, index.Name)
 	side := journalIdentifier(name)
