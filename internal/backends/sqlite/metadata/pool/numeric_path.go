@@ -41,6 +41,9 @@ const SparseKeyFunction = "ferret_has_sparse_index_key"
 // SparseKeysFunction extracts the encoded key list for a unique sparse index.
 const SparseKeysFunction = "ferret_sparse_index_keys"
 
+// UniqueKeysFunction includes missing fields as null keys.
+const UniqueKeysFunction = "ferret_unique_index_keys"
+
 // GeoMultikeyFunction detects indexed arrays on a compound 2dsphere prefix.
 const GeoMultikeyFunction = "ferret_geo_multikey"
 
@@ -75,7 +78,8 @@ var indexKeyFunctions = []struct {
 	call func(...driver.Value) (driver.Value, error)
 }{
 	{GeoMultikeyFunction, -1, geoMultikey},
-	{SparseKeysFunction, -1, sparseKeys},
+	{SparseKeysFunction, -1, uniqueKeys(true)},
+	{UniqueKeysFunction, -1, uniqueKeys(false)},
 	{SparseKeyFunction, -1, sparseKey},
 	{ValidateNumericPathFunction, 2, validateNumericPath},
 	{ValidateCompoundPathsFunction, -1, validateCompoundPaths},
@@ -90,17 +94,20 @@ func init() {
 	}
 }
 
-func sparseKeys(args ...driver.Value) (driver.Value, error) {
-	doc, paths, err := decodeIndexPaths(args)
-	if err != nil {
-		return nil, err
+func uniqueKeys(sparse bool) func(...driver.Value) (driver.Value, error) {
+	return func(args ...driver.Value) (driver.Value, error) {
+		doc, paths, err := decodeIndexPaths(args)
+		if err != nil {
+			return nil, err
+		}
+		keys, err := indexbounds.UniqueKeys(doc, paths, sparse)
+		if err != nil {
+			return nil, err
+		}
+		encoded, err := json.Marshal(keys)
+		return string(encoded), err
 	}
-	keys, err := indexbounds.SparseKeys(doc, paths)
-	if err != nil {
-		return nil, err
-	}
-	encoded, err := json.Marshal(keys)
-	return string(encoded), err
+
 }
 
 func sparseKey(args ...driver.Value) (driver.Value, error) {

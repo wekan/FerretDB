@@ -4,6 +4,12 @@
 
 ## Upcoming FerretDB release
 
+- Support staged unique index conversion on ordinary SQLite collections.
+  `collMod` with `prepareUnique` blocks new conflicts without rejecting
+  existing duplicates. Check conflicts with `dryRun`, resolve the reported
+  document IDs, then apply `unique: true`. Preserve prepared and converted
+  constraints across restarts. Reset index usage on actual transitions.
+
 - Add `collMod` visibility edits for SAP HANA DocStore text indexes by
   name or key pattern. Preserve text weights and language settings.
   Added local catalog tests and extended the optional live lifecycle test.

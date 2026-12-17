@@ -996,3 +996,52 @@ func TestDeleteWithStaleTTLIndex(t *testing.T) {
 	require.NoError(t, err)
 	require.EqualValues(t, 2, count.Count)
 }
+
+func TestUniqueConversionRestart(t *testing.T) {
+	ctx := testutil.Ctx(t)
+	uri := "file:" + t.TempDir() + "/"
+	dbName := testutil.DatabaseName(t)
+	sp := must.NotFail(state.NewProvider(""))
+	open := func() *metadata.Registry {
+		t.Helper()
+		r, err := metadata.NewRegistry(uri, 100, testutil.Logger(t), sp)
+		require.NoError(t, err)
+		return r
+	}
+	r := open()
+	defer func() { r.Close() }()
+	_, err := r.CollectionCreate(ctx, &metadata.CollectionCreateParams{DBName: dbName, Name: "items"})
+	require.NoError(t, err)
+	c := newCollection(r, dbName, "items")
+	index := backends.IndexInfo{Name: "candidate", Key: []backends.IndexKeyPair{{Field: "value"}}}
+	_, err = c.CreateIndexes(ctx, &backends.CreateIndexesParams{Indexes: []backends.IndexInfo{index}})
+	require.NoError(t, err)
+	insert := func(id string) error {
+		doc := must.NotFail(types.NewDocument("_id", id, "value", "same"))
+		_, err := c.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{doc}})
+		return err
+	}
+	require.NoError(t, insert("first"))
+	enabled := true
+	change := backends.IndexModification{IndexExpiration: backends.IndexExpiration{Name: index.Name}, PrepareUnique: &enabled}
+	for _, unique := range []bool{false, true} {
+		if unique {
+			change.PrepareUnique = nil
+			change.Unique = true
+		}
+		_, err = backends.ModifyIndex(ctx, c, change)
+		require.NoError(t, err)
+		r.Close()
+		r = open()
+		c = newCollection(r, dbName, "items")
+		indexes, err := c.ListIndexes(ctx, &backends.ListIndexesParams{})
+		require.NoError(t, err)
+		index.Unique = unique
+		index.PrepareUnique = !unique
+		require.Contains(t, indexes.Indexes, index)
+		require.True(t, backends.ErrorCodeIs(insert("second"), backends.ErrorCodeInsertDuplicateID))
+	}
+	_, err = c.DropIndexes(ctx, &backends.DropIndexesParams{Indexes: []string{index.Name}})
+	require.NoError(t, err)
+	require.NoError(t, insert("second"))
+}

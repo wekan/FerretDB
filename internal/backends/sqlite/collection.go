@@ -904,6 +904,11 @@ func (c *collection) SetIndexExpiration(ctx context.Context, expiration backends
 	return old.Expiration, nil
 }
 
+// ModifyUniqueIndex uses the same transaction as the other index options.
+func (c *collection) ModifyUniqueIndex(ctx context.Context, change backends.IndexModification) (*backends.PreviousIndexOptions, error) {
+	return c.ModifyIndex(ctx, change)
+}
+
 // ModifyIndex applies all requested options in one catalog transaction.
 func (c *collection) ModifyIndex(ctx context.Context, change backends.IndexModification) (*backends.PreviousIndexOptions, error) {
 	return c.r.ModifyIndex(ctx, c.dbName, c.name, change)

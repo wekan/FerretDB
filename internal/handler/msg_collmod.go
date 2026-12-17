@@ -158,7 +158,7 @@ func (h *Handler) MsgCollMod(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 func (h *Handler) modifyIndex(ctx context.Context, doc *types.Document) (*wire.OpMsg, error) {
 	for _, key := range doc.Keys() {
 		switch key {
-		case "collMod", "index", "validator", "validationLevel", "validationAction", "changeStreamPreAndPostImages", "$db", "$clusterTime", "$readPreference", "lsid", "writeConcern", "comment",
+		case "collMod", "index", "dryRun", "validator", "validationLevel", "validationAction", "changeStreamPreAndPostImages", "$db", "$clusterTime", "$readPreference", "lsid", "writeConcern", "comment",
 			"apiVersion", "apiStrict", "apiDeprecationErrors":
 		default:
 			return nil, common.Unimplemented(doc, key)
@@ -170,7 +170,7 @@ func (h *Handler) modifyIndex(ctx context.Context, doc *types.Document) (*wire.O
 	}
 	for _, key := range index.Keys() {
 		switch key {
-		case "name", "keyPattern", "expireAfterSeconds", "hidden":
+		case "name", "keyPattern", "expireAfterSeconds", "hidden", "prepareUnique", "unique":
 		default:
 			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrNotImplemented, "unsupported collMod index option: "+key)
 		}
@@ -199,6 +199,35 @@ func (h *Handler) modifyIndex(ctx context.Context, doc *types.Document) (*wire.O
 		}
 	}
 
+	var change backends.IndexModification
+	if index.Has("prepareUnique") {
+		v, err := common.GetRequiredParam[bool](index, "prepareUnique")
+		if err != nil {
+			return nil, err
+		}
+		change.PrepareUnique = &v
+	}
+	if index.Has("unique") {
+		change.Unique, err = common.GetRequiredParam[bool](index, "unique")
+		if err != nil {
+			return nil, err
+		}
+		if !change.Unique {
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "Cannot make index non-unique")
+		}
+		if change.PrepareUnique != nil {
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "prepareUnique and unique require separate commands")
+		}
+	}
+	if doc.Has("dryRun") {
+		change.DryRun, err = common.GetRequiredParam[bool](doc, "dryRun")
+		if err != nil {
+			return nil, err
+		}
+		if change.DryRun && (!change.Unique || index.Len() != 2 || doc.Has("validator") || doc.Has("validationLevel") || doc.Has("validationAction") || doc.Has("changeStreamPreAndPostImages")) {
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "dry run mode requires only an index modification with unique: true")
+		}
+	}
 	value, _ := index.Get("expireAfterSeconds")
 	var hidden *bool
 	if index.Has("hidden") {
@@ -217,7 +246,7 @@ func (h *Handler) modifyIndex(ctx context.Context, doc *types.Document) (*wire.O
 			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "expireAfterSeconds must be between 0 and 2147483647")
 		}
 		expiration.Seconds = int32(seconds)
-	} else if hidden == nil {
+	} else if hidden == nil && change.PrepareUnique == nil && !change.Unique {
 		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrNotImplemented, "collMod requires an index expiration or visibility change")
 	}
 	expiration.Validation, err = common.ParseValidation(doc)
@@ -246,17 +275,33 @@ func (h *Handler) modifyIndex(ctx context.Context, doc *types.Document) (*wire.O
 	if err != nil {
 		return nil, err
 	}
-	old, err := backends.ModifyIndex(ctx, c, backends.IndexModification{IndexExpiration: expiration, Hidden: hidden, SetExpiration: index.Has("expireAfterSeconds")})
+	change.IndexExpiration = expiration
+	change.Hidden = hidden
+	change.SetExpiration = index.Has("expireAfterSeconds")
+	old, err := backends.ModifyIndex(ctx, c, change)
 	switch {
 	case backends.ErrorCodeIs(err, backends.ErrorCodeCollectionDoesNotExist):
 		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrNamespaceNotFound, "ns does not exist")
-	case errors.Is(err, backends.ErrIndexVisibilityUnsupported), errors.Is(err, backends.ErrIndexExpirationUnsupported), errors.Is(err, backends.ErrValidationUnsupported), errors.Is(err, backends.ErrChangeJournalUnsupported):
+	case errors.Is(err, backends.ErrUniqueConversionUnsupported), errors.Is(err, backends.ErrIndexVisibilityUnsupported), errors.Is(err, backends.ErrIndexExpirationUnsupported), errors.Is(err, backends.ErrValidationUnsupported), errors.Is(err, backends.ErrChangeJournalUnsupported):
 		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrNotImplemented, err.Error())
 	case err != nil:
 		return nil, err
 	}
 
 	reply := must.NotFail(types.NewDocument("ok", float64(1)))
+	if old.Violations.Len() > 0 {
+		return documentOpMsg(must.NotFail(types.NewDocument("ok", float64(0), "code", int32(359), "codeName", "CannotConvertIndexToUnique", "errmsg", "Cannot convert the index to unique. Please resolve conflicting documents before running collMod again.", "violations", old.Violations)))
+	}
+	if change.DryRun {
+		return documentOpMsg(reply)
+	}
+	if old.PrepareUnique != nil {
+		reply.Set("prepareUnique_old", *old.PrepareUnique)
+		reply.Set("prepareUnique_new", *change.PrepareUnique)
+	}
+	if old.Unique {
+		reply.Set("unique_new", true)
+	}
 	if old.Hidden != nil {
 		reply.Set("hidden_old", *old.Hidden)
 		reply.Set("hidden_new", *hidden)

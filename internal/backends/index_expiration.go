@@ -17,6 +17,8 @@ package backends
 import (
 	"context"
 	"errors"
+
+	"github.com/FerretDB/FerretDB/internal/types"
 )
 
 // ErrIndexExpirationUnsupported indicates that the backend cannot modify index expiration.
@@ -48,24 +50,44 @@ func (cc *collectionContract) SetIndexExpiration(ctx context.Context, expiration
 	return SetIndexExpiration(ctx, cc.c, expiration)
 }
 
-// IndexModification combines visibility, optional TTL and collection options atomically.
+// IndexModification combines visibility, uniqueness, TTL and collection options atomically.
 type IndexModification struct {
 	IndexExpiration
 	SetExpiration bool
+	PrepareUnique *bool
+	Unique        bool
+	DryRun        bool
 	Hidden        *bool
 }
 
-// PreviousIndexOptions reports the previous TTL and any changed visibility.
+// PreviousIndexOptions reports changed index options and conflicts during conversion.
 type PreviousIndexOptions struct {
-	Expiration *int32
-	Hidden     *bool
+	Expiration    *int32
+	PrepareUnique *bool
+	Unique        bool
+	Violations    *types.Array
+	Hidden        *bool
 }
 
 // ErrIndexVisibilityUnsupported indicates that visibility edits are unavailable.
 var ErrIndexVisibilityUnsupported = errors.New("index visibility modification is unavailable")
 
+// ErrUniqueConversionUnsupported indicates a missing uniqueness conversion capability.
+var ErrUniqueConversionUnsupported = errors.New("unique index conversion is unavailable")
+
 // ModifyIndex delegates TTL-only changes to backends without visibility support.
 func ModifyIndex(ctx context.Context, c Collection, change IndexModification) (*PreviousIndexOptions, error) {
+	if change.PrepareUnique != nil || change.Unique {
+		if cc, ok := c.(*collectionContract); ok {
+			return ModifyIndex(ctx, cc.c, change)
+		}
+		if backend, ok := c.(interface {
+			ModifyUniqueIndex(context.Context, IndexModification) (*PreviousIndexOptions, error)
+		}); ok {
+			return backend.ModifyUniqueIndex(ctx, change)
+		}
+		return nil, ErrUniqueConversionUnsupported
+	}
 	if change.Hidden == nil {
 		old, err := SetIndexExpiration(ctx, c, change.IndexExpiration)
 		return &PreviousIndexOptions{Expiration: old}, err

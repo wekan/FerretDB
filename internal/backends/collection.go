@@ -530,6 +530,7 @@ type IndexInfo struct {
 	// indexed date field is older than this many seconds are removed by the background reaper.
 	ExpireAfterSeconds *int32
 	Unique             bool
+	PrepareUnique      bool
 	Sparse             bool
 	// TextOptions, when non-nil, marks this as a text index and carries its options.
 	TextOptions *TextIndexOptions

@@ -56,6 +56,8 @@ type IndexInfo struct {
 	// ExpireAfterSeconds, when non-nil, marks this as a TTL index.
 	ExpireAfterSeconds *int32 `json:"expireAfterSeconds,omitempty"`
 	Unique             bool   `json:"unique"`
+	PrepareUnique      bool   `json:"prepareUnique,omitempty"`
+	ConvertedUnique    bool   `json:"convertedUnique,omitempty"`
 	Sparse             bool   `json:"sparse,omitempty"`
 	// TextOptions, when non-nil, marks this as a text index and carries its options.
 	TextOptions *TextIndexOptions `json:"textOptions,omitempty"`
@@ -103,11 +105,12 @@ func (s Settings) deepCopy() Settings {
 
 	for i, index := range s.Indexes {
 		indexes[i] = IndexInfo{
-			Name:                 index.Name,
-			TimeSeriesTTL:        index.TimeSeriesTTL,
-			Key:                  slices.Clone(index.Key),
-			ExpireAfterSeconds:   index.ExpireAfterSeconds,
-			Unique:               index.Unique,
+			Name:               index.Name,
+			TimeSeriesTTL:      index.TimeSeriesTTL,
+			Key:                slices.Clone(index.Key),
+			ExpireAfterSeconds: index.ExpireAfterSeconds,
+			Unique:             index.Unique,
+			PrepareUnique:      index.PrepareUnique, ConvertedUnique: index.ConvertedUnique,
 			Sparse:               index.Sparse,
 			Hidden:               index.Hidden,
 			Sphere2DIndexVersion: index.Sphere2DIndexVersion,

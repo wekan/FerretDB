@@ -139,12 +139,12 @@ func (s *boundsSortSpill) open(ctx context.Context, bounds *Bounds) error {
 	return nil
 }
 
-// SparseKeys returns the keys a document contributes to an ordinary sparse
-// index. All directions are ascending because a unique index checks equality.
-func SparseKeys(doc *types.Document, paths [][]string) ([]string, error) {
+// UniqueKeys encodes every compound key for equality checks. Sparse indexes
+// omit documents in which none of the indexed fields are present.
+func UniqueKeys(doc *types.Document, paths [][]string, sparse bool) ([]string, error) {
 	keys := []string{}
 	directions := strings.Repeat("+", len(paths)) + "\n"
-	b := Bounds{sparse: true}
+	b := Bounds{sparse: sparse}
 	_, err := b.walkKeys(indexPaths(doc, paths), false, false, func(values []any) error {
 		key, err := encodeBoundKey(directions, values)
 		if err == nil {

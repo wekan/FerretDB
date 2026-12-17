@@ -2455,6 +2455,46 @@ returning results. Older keys remain eligible until the row is rewritten.
 An unbounded hint can still show a collection scan.
 The local suite exercises these plans on Turso and DuckDB.
 
+#### Convert an existing SQLite index to unique
+
+For an ordinary collection, start with a non-unique B-tree index. SQLite
+supports compound, multikey and sparse indexes for this operation. Partial
+filters and collations are unsupported. Use either the name or the complete
+key pattern to select one index.
+
+```javascript
+db.accounts.createIndex({ tenant: 1, email: 1 }, { name: "tenant_email" })
+db.runCommand({
+  collMod: "accounts",
+  index: { name: "tenant_email", prepareUnique: true }
+})
+db.runCommand({
+  collMod: "accounts",
+  index: { name: "tenant_email", unique: true },
+  dryRun: true
+})
+```
+
+Preparation rejects new conflicting keys with error 11000. You can still
+update unrelated fields on existing duplicates. If the check returns
+`CannotConvertIndexToUnique` (359), inspect each `violations[].ids` group,
+correct the conflicting records and repeat the check. Reports exceeding
+the internal 8 MiB estimate return an error without the ID list.
+
+After the check succeeds, finalize the conversion in a separate command.
+
+```javascript
+db.runCommand({ collMod: "accounts", index: { name: "tenant_email", unique: true } })
+```
+
+To cancel before finalization, use `prepareUnique: false`. After conversion,
+`unique: false` is invalid. Preparation, cancellation and finalization
+reset the index usage counter. Repeating the same setting or checking with
+`dryRun: true` leaves the counter unchanged. SQLite maintains an additional
+table of BSON keys for the lifetime of the constraint.
+
+#### Collection commands
+
 | Command                           | Argument / Option              | Property                  | Status | Comments                                                  |
 | --------------------------------- | ------------------------------ | ------------------------- | ------ | --------------------------------------------------------- |
 | `cloneCollectionAsCapped`         |                                |                           | ❌     |                                                           |
@@ -2469,8 +2509,9 @@ The local suite exercises these plans on Turso and DuckDB.
 |                                   |                                | `name`                    | ⚠️     |                                                           |
 |                                   |                                | `expireAfterSeconds`      | ⚠️     |                                                           |
 |                                   |                                | `hidden`                  | ⚠️     | SAP HANA DocStore supports text catalog edits only (live verification pending). Ordinary collections on SQLite, native PostgreSQL, MySQL (tested on MySQL 8.4.13 and MariaDB 13.1.2) and shared SQL (tested on Turso and DuckDB). For example, `db.runCommand({collMod: "items", index: {name: "sku_1", hidden: true}})`. Use `hidden: false` to restore visibility. A change returns `hidden_old` and `hidden_new` and resets that index’s `$indexStats` on SQLite, native PostgreSQL and instrumented MySQL. PostgreSQL uses the last published scan count as its baseline. MySQL uses Performance Schema fetch counts, which can increase more than once per query. Shared SQL does not expose usage counters. Repeating the same visibility alone preserves existing counters and omits both fields. The `_id` index cannot be hidden. |
-|                                   |                                | `prepareUnique`           | ⚠️     |                                                           |
-|                                   |                                | `unique`                  | ⚠️     |                                                           |
+|                                   |                                | `prepareUnique`           | ⚠️     | [Stage or cancel uniqueness on SQLite](#convert-an-existing-sqlite-index-to-unique). |
+|                                   |                                | `unique`                  | ⚠️     | Finalize a prepared SQLite index with `true`. |
+|                                   | `dryRun`                       |                           | ⚠️     | Check a prepared SQLite index for duplicates with `index.unique: true`. |
 |                                   | `validator`                    |                           | ⚠️     | Supported query predicates on ordinary collections        |
 |                                   | `validationLevel`              |                           | ⚠️     | strict, moderate or off                                   |
 |                                   | `validationAction`             |                           | ⚠️     | error or warn                                             |

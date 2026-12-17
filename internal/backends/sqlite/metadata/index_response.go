@@ -40,6 +40,7 @@ func (index IndexInfo) BackendInfo() (backends.IndexInfo, error) {
 	result := backends.IndexInfo{
 		Name:                 index.Name,
 		Unique:               index.Unique,
+		PrepareUnique:        index.PrepareUnique,
 		Sparse:               index.Sparse,
 		ExpireAfterSeconds:   index.ExpireAfterSeconds,
 		Hidden:               index.Hidden,

@@ -448,7 +448,7 @@ func sparseKeyExpression(function, column string, keys []IndexKeyPair) string {
 
 func indexCreateSQL(table string, index IndexInfo) string {
 	q := "CREATE "
-	if index.Unique && !index.Sparse {
+	if index.Unique && !index.Sparse && !index.ConvertedUnique {
 		q += "UNIQUE "
 	}
 	q += "INDEX IF NOT EXISTS %s ON %s (%s)"

@@ -92,6 +92,9 @@ func (index IndexInfo) Document() *types.Document {
 	if index.Sparse {
 		indexDoc.Set("sparse", true)
 	}
+	if index.PrepareUnique {
+		indexDoc.Set("prepareUnique", true)
+	}
 	if index.Unique && index.Name != DefaultIndexName {
 		indexDoc.Set("unique", index.Unique)
 	}

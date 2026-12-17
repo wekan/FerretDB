@@ -543,7 +543,7 @@ act_test() {
   go test -count=1 -run '^Test(PreparedAggregationLookup|Regex)' ./internal/types || return 1
   (cd "$ROOT/integration" && go test -count=1 -timeout=90s -target-tls -target-backend=ferretdb-sqlite \
     -sqlite-url="file:../tmp/?mode=memory" -run '^TestAggregateDeploymentChangeStream$' .) || return 1
-  go test -count=1 -run '^Test(BatchRollback|CanceledInsertEncoding|HANATextIndexDefinition|HANATextIndexVisibility)$' ./internal/backends/sqlite ./internal/backends/postgresql ./internal/backends/mysql ./internal/backends/hana || return 1
+  go test -count=1 -run '^Test(BatchRollback|CanceledInsertEncoding|UniqueConversionRestart|HANATextIndexDefinition|HANATextIndexVisibility)$' ./internal/backends/sqlite ./internal/backends/postgresql ./internal/backends/mysql ./internal/backends/hana || return 1
   go test -count=1 -run '^TestSharedValidationCatalog$' ./internal/backends || return 1
   go test -count=1 -run '^Test(CollectionValidationSettings|ChangeJournal|DatabaseChangeJournal|TransactionCollectionMutations|TransactionDurability|TransactionEmptyDatabase)' ./internal/backends/sqlite ./internal/backends/sqlite/metadata || return 1
   go test -count=1 -run '^TestTrialKeyCount$' ./internal/backends/indexbounds || return 1

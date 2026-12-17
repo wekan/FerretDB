@@ -405,3 +405,144 @@ func TestCollModIndexVisibility(t *testing.T) {
 		require.NoError(t, c.FindOne(ctx, bson.M{"value": "during"}, hint).Err())
 	}
 }
+
+func TestCollModUniqueConversion(t *testing.T) {
+	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires staged uniqueness")
+	}
+	ctx, c := setup.Setup(t)
+	key := bson.D{{"tenant", 1}, {"value", 1}}
+	_, err := c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: key, Options: options.Index().SetName("candidate")})
+	require.NoError(t, err)
+	add := func(id int, v any) error {
+		_, err := c.InsertOne(ctx, bson.M{"_id": id, "tenant": "a", "value": v})
+		return err
+	}
+	require.NoError(t, add(1, bson.A{1, 1, 2}))
+	require.NoError(t, add(2, 1))
+	mod := func(option string, value, dry bool) (bson.M, error) {
+		spec := bson.M{"name": "candidate", option: value}
+		if option == "prepareUnique" {
+			delete(spec, "name")
+			spec["keyPattern"] = key
+		}
+		cmd := bson.D{{"collMod", c.Name()}, {"index", spec}}
+		if dry {
+			cmd = append(cmd, bson.E{"dryRun", true})
+		}
+		var reply bson.M
+		err := c.Database().RunCommand(ctx, cmd).Decode(&reply)
+		return reply, err
+	}
+	stats := func(prepared, unique bool, want int64) {
+		t.Helper()
+		cur, err := c.Aggregate(ctx, bson.A{bson.M{"$indexStats": bson.M{}}, bson.M{"$match": bson.M{"name": "candidate"}}})
+		require.NoError(t, err)
+		var data []struct {
+			Spec     struct{ PrepareUnique, Unique bool }
+			Accesses struct{ Ops int64 }
+		}
+		require.NoError(t, cur.All(ctx, &data))
+		require.Len(t, data, 1)
+		require.Equal(t, prepared, data[0].Spec.PrepareUnique)
+		require.Equal(t, unique, data[0].Spec.Unique)
+		require.Equal(t, want, data[0].Accesses.Ops)
+	}
+	read := func() {
+		t.Helper()
+		require.NoError(t, c.FindOne(ctx, bson.M{"tenant": "a"}, options.FindOne().SetHint("candidate")).Err())
+	}
+	var ce mongo.CommandError
+	_, err = mod("unique", true, false)
+	require.ErrorAs(t, err, &ce)
+	require.EqualValues(t, 72, ce.Code)
+	read()
+	stats(false, false, 1)
+	reply, err := mod("prepareUnique", true, false)
+	require.NoError(t, err)
+	require.Equal(t, false, reply["prepareUnique_old"])
+	require.Equal(t, true, reply["prepareUnique_new"])
+	stats(true, false, 0)
+	read()
+	reply, err = mod("prepareUnique", true, false)
+	require.NoError(t, err)
+	require.NotContains(t, reply, "prepareUnique_new")
+	stats(true, false, 1)
+	require.True(t, mongo.IsDuplicateKeyError(add(3, 1.0)))
+	_, err = c.UpdateByID(ctx, 1, bson.M{"$set": bson.M{"other": true}})
+	require.NoError(t, err)
+	for _, dry := range []bool{true, false} {
+		_, err = mod("unique", true, dry)
+		require.ErrorAs(t, err, &ce)
+		require.EqualValues(t, 359, ce.Code)
+		require.Equal(t, "CannotConvertIndexToUnique", ce.Name)
+		var report struct{ Violations []struct{ IDs []int } }
+		require.NoError(t, bson.Unmarshal(ce.Raw, &report))
+		require.Len(t, report.Violations, 1)
+		require.ElementsMatch(t, []int{1, 2}, report.Violations[0].IDs)
+	}
+	reply, err = mod("prepareUnique", false, false)
+	require.NoError(t, err)
+	require.Equal(t, false, reply["prepareUnique_new"])
+	require.NoError(t, add(3, 1))
+	_, err = c.DeleteMany(ctx, bson.M{"_id": bson.M{"$in": bson.A{2, 3}}})
+	require.NoError(t, err)
+	_, err = mod("prepareUnique", true, false)
+	require.NoError(t, err)
+	read()
+	reply, err = mod("unique", true, true)
+	require.NoError(t, err)
+	require.NotContains(t, reply, "unique_new")
+	stats(true, false, 1)
+	reply, err = mod("unique", true, false)
+	require.NoError(t, err)
+	require.Equal(t, true, reply["unique_new"])
+	stats(false, true, 0)
+	require.True(t, mongo.IsDuplicateKeyError(add(4, 2)))
+	require.NoError(t, add(4, 3))
+	_, err = c.UpdateByID(ctx, 4, bson.M{"$set": bson.M{"value": 2}})
+	require.True(t, mongo.IsDuplicateKeyError(err), "%v", err)
+	_, err = c.Indexes().DropOne(ctx, "candidate")
+	require.NoError(t, err)
+	require.NoError(t, add(5, 2))
+}
+
+func TestCollModUniqueKeys(t *testing.T) {
+	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires staged uniqueness")
+	}
+	for _, sparse := range []bool{false, true} {
+		t.Run("sparse_"+strconv.FormatBool(sparse), func(t *testing.T) {
+			ctx, c := setup.Setup(t)
+			_, err := c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"data.key", 1}}, Options: options.Index().SetName("candidate").SetSparse(sparse)})
+			require.NoError(t, err)
+			mod := func(option string, value bool) error {
+				return c.Database().RunCommand(ctx, bson.D{{"collMod", c.Name()}, {"index", bson.M{"name": "candidate", option: value}}}).Err()
+			}
+			_, err = c.InsertOne(ctx, bson.M{"_id": 1})
+			require.NoError(t, err)
+			require.NoError(t, mod("prepareUnique", true))
+			_, err = c.InsertOne(ctx, bson.M{"_id": 2, "data": bson.M{"key": nil}})
+			if sparse {
+				require.NoError(t, err)
+			} else {
+				require.True(t, mongo.IsDuplicateKeyError(err), "%v", err)
+			}
+			require.NoError(t, mod("unique", true))
+			require.NoError(t, mod("unique", true))
+			require.Error(t, mod("unique", false))
+			_, err = c.InsertOne(ctx, bson.M{"_id": 3, "data": bson.M{"key": nil}})
+			require.True(t, mongo.IsDuplicateKeyError(err), "%v", err)
+			_, err = c.InsertOne(ctx, bson.M{"_id": 4})
+			if sparse {
+				require.NoError(t, err)
+			} else {
+				require.True(t, mongo.IsDuplicateKeyError(err), "%v", err)
+			}
+			_, err = c.InsertOne(ctx, bson.M{"_id": 5, "data": bson.M{"key": bson.A{7, 7, 8}}})
+			require.NoError(t, err)
+			_, err = c.InsertOne(ctx, bson.M{"_id": 6, "data": bson.M{"key": 7.0}})
+			require.True(t, mongo.IsDuplicateKeyError(err), "%v", err)
+		})
+	}
+}

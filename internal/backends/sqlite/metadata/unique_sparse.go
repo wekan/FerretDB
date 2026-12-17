@@ -73,7 +73,7 @@ func createUniqueSparseKeys(ctx context.Context, tx *fsql.Tx, table string, inde
 
 func dropUniqueSparseKeys(ctx context.Context, tx *fsql.Tx, table string, indexes []IndexInfo) error {
 	for _, index := range indexes {
-		if !index.Sparse || !index.Unique {
+		if !index.PrepareUnique && !index.ConvertedUnique && !(index.Sparse && index.Unique) {
 			continue
 		}
 		name := uniqueSparseName(table, index.Name)
