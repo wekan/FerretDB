@@ -187,6 +187,22 @@ func (h *Handler) operationReply(ctx context.Context, request, reply *types.Docu
 	return documentOpMsg(reply)
 }
 
+type causalDeadlineKey struct{}
+
+// cursorExecutionLimit charges the causal wait against the first batch.
+// TimeBudget then suspends the remaining execution budget between batches.
+func cursorExecutionLimit(ctx context.Context, ms int64) time.Duration {
+	limit := time.Duration(ms) * time.Millisecond
+	if deadline, ok := ctx.Value(causalDeadlineKey{}).(time.Time); ok && limit > 0 {
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return -1 // zero would disable the budget
+		}
+		return min(limit, remaining)
+	}
+	return limit
+}
+
 // causalRead waits outside the mutation gate so a concurrent writer can
 // satisfy the requested time. A local write already published its storage
 // changes before exposing its timestamp, even if a later transaction is open.
@@ -213,6 +229,7 @@ func (h *Handler) causalRead(ctx context.Context, msg *wire.OpMsg, header *wireb
 	if level, _ := rc.Get("level"); level == "linearizable" {
 		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "linearizable reads cannot specify afterClusterTime")
 	}
+	request := ctx
 	var limit int64
 	if v := header.Get("maxTimeMS"); v != nil {
 		limit, err = handlerparams.GetValidatedNumberParamWithMinValue(name, "maxTimeMS", v, 0)
@@ -240,6 +257,12 @@ func (h *Handler) causalRead(ctx context.Context, msg *wire.OpMsg, header *wireb
 	}
 	var reply *wire.OpMsg
 	if err == nil {
+		if limit > 0 && (name == "find" || name == "aggregate") {
+			// A cursor can outlive this request. Preserve the operation context
+			// and transfer the deadline to its cumulative budget instead.
+			deadline, _ := ctx.Deadline()
+			ctx = context.WithValue(request, causalDeadlineKey{}, deadline)
+		}
 		reply, err = next(ctx, msg)
 	}
 	if limit > 0 && errors.Is(err, context.DeadlineExceeded) {

@@ -24,6 +24,7 @@ import (
 	"github.com/FerretDB/wire/wirebson"
 	"github.com/stretchr/testify/require"
 
+	"github.com/FerretDB/FerretDB/internal/clientconn/cursor"
 	"github.com/FerretDB/FerretDB/internal/types"
 )
 
@@ -116,5 +117,37 @@ func TestSessionCausalRead(t *testing.T) {
 		defer cancel()
 		_, err = h.causalRead(bounded, msg, header, "find", run)
 		require.NoError(t, err)
+	})
+}
+
+func TestSessionCausalCursorBudget(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := &Handler{NewOpts: &NewOpts{}}
+		now := time.Now()
+		target := types.NewTimestamp(now.Add(time.Second), 0)
+		msg := wire.MustOpMsg("find", "items", "maxTimeMS", int32(1500), "readConcern", wirebson.MustDocument("afterClusterTime", wirebson.Timestamp(target)))
+		header, err := msg.Section0()
+		require.NoError(t, err)
+		var budget *cursor.TimeBudget
+		var execution context.Context
+		_, err = h.causalRead(context.Background(), msg, header, "find", func(ctx context.Context, _ *wire.OpMsg) (*wire.OpMsg, error) {
+			require.Equal(t, time.Second, time.Since(now))
+			remaining := cursorExecutionLimit(ctx, 1500)
+			require.Equal(t, 500*time.Millisecond, remaining)
+			execution, budget = cursor.NewTimeBudget(ctx, remaining)
+			defer budget.Start()()
+			time.Sleep(100 * time.Millisecond)
+			return msg, nil
+		})
+		require.NoError(t, err)
+		defer budget.Close()
+		time.Sleep(time.Minute)
+		require.NoError(t, execution.Err())
+		defer budget.Start()()
+		time.Sleep(399 * time.Millisecond)
+		require.NoError(t, execution.Err())
+		time.Sleep(time.Millisecond)
+		synctest.Wait()
+		require.True(t, budget.Expired())
 	})
 }

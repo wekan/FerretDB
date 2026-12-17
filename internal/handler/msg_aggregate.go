@@ -500,7 +500,7 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 	closer := iterator.NewMultiCloser()
 	executionCtx, cancelCursor, stopRequest := transactionCursorExecution(connCtx, closer)
 	defer stopRequest()
-	ctx, budget := cursor.NewTimeBudget(executionCtx, time.Duration(maxTimeMS)*time.Millisecond)
+	ctx, budget := cursor.NewTimeBudget(executionCtx, cursorExecutionLimit(connCtx, maxTimeMS))
 	defer budget.Start()()
 	if budget != nil {
 		closer.Add(budget)

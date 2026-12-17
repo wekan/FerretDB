@@ -420,6 +420,8 @@ func (h *Handler) dispatchTransaction(ctx context.Context, msg *wire.OpMsg, name
 				var cancel context.CancelFunc
 				ctx, cancel = context.WithTimeout(ctx, time.Duration(limit)*time.Millisecond)
 				defer cancel()
+				deadline, _ := ctx.Deadline()
+				ctx = context.WithValue(ctx, causalDeadlineKey{}, deadline)
 			}
 		}
 		begin = func(lifetime context.Context) (backends.Transaction, error) {

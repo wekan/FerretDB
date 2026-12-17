@@ -160,7 +160,7 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 	closer := iterator.NewMultiCloser()
 	executionCtx, cancelCursor, stopRequest := transactionCursorExecution(connCtx, closer)
 	defer stopRequest()
-	ctx, budget := cursor.NewTimeBudget(executionCtx, time.Duration(params.MaxTimeMS)*time.Millisecond)
+	ctx, budget := cursor.NewTimeBudget(executionCtx, cursorExecutionLimit(connCtx, params.MaxTimeMS))
 	defer budget.Start()()
 	if budget != nil {
 		closer.Add(budget)

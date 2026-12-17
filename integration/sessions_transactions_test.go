@@ -1531,3 +1531,51 @@ func TestSessionOperationTime(t *testing.T) {
 	require.NoError(t, reader.AdvanceOperationTime(stamp))
 	require.ErrorIs(t, coll.FindOne(read, key).Err(), mongo.ErrNoDocuments)
 }
+
+func TestSessionCausalCursor(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) {
+		t.Skip("requires local sessions")
+	}
+	ctx, coll := setup.Setup(t)
+	db := coll.Database()
+	sess, err := db.Client().StartSession()
+	require.NoError(t, err)
+	defer sess.EndSession(ctx)
+	sessionCtx := mongo.NewSessionContext(ctx, sess)
+	_, err = coll.InsertMany(sessionCtx, []any{bson.D{{"_id", 1}}, bson.D{{"_id", 2}}})
+	require.NoError(t, err)
+	for _, cmd := range []bson.D{
+		{{"find", coll.Name()}, {"batchSize", 0}},
+		{{"aggregate", coll.Name()}, {"pipeline", bson.A{}}, {"cursor", bson.D{{"batchSize", 0}}}},
+	} {
+		t.Run(cmd[0].Key, func(t *testing.T) {
+			stamp := sess.OperationTime()
+			require.NotNil(t, stamp)
+			const budget = 250
+			cmd = append(cmd, bson.E{Key: "maxTimeMS", Value: budget}, bson.E{Key: "readConcern", Value: bson.D{{"afterClusterTime", *stamp}}})
+			var first struct{ Cursor struct{ ID int64 } }
+			require.NoError(t, db.RunCommand(sessionCtx, cmd).Decode(&first))
+			require.NotZero(t, first.Cursor.ID)
+			time.Sleep((budget + 50) * time.Millisecond)
+			id := first.Cursor.ID
+			count := 0
+			for id != 0 {
+				var batch struct {
+					Time   primitive.Timestamp `bson:"operationTime"`
+					Cursor struct {
+						ID        int64
+						NextBatch []bson.M
+					}
+				}
+				more := bson.D{{"getMore", id}, {"collection", coll.Name()}, {"batchSize", 1}}
+				require.NoError(t, db.RunCommand(sessionCtx, more).Decode(&batch))
+				require.True(t, batch.Time.Compare(*stamp) >= 0)
+				count += len(batch.Cursor.NextBatch)
+				id = batch.Cursor.ID
+				require.True(t, id == 0 || len(batch.Cursor.NextBatch) > 0)
+			}
+			require.Equal(t, 2, count)
+		})
+	}
+}

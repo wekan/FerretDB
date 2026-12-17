@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Keep find and aggregate cursors alive between batches after a causal
+  read with maxTimeMS. Deduct the initial wait from the execution budget
+  and return operationTime on ordinary session getMore replies.
+
 - Return operationTime for ordinary session reads and writes. Honor
   afterClusterTime on find, aggregate, count and distinct outside transactions.
   Support maxTimeMS on distinct and enforce deadlines during causal waits.

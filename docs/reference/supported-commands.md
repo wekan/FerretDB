@@ -795,6 +795,12 @@ A read after a completed write can proceed even while a later transaction
 is open. A timestamp that has yet to be reached can be bounded with
 `maxTimeMS`. An expired wait returns code 50.
 
+For `find` and `aggregate`, the initial causal wait and active cursor batches
+share the original `maxTimeMS` budget. Time spent waiting for the client to
+request another batch does not count. Ordinary session `getMore` replies
+outside transactions include `operationTime`, including the final batch.
+Change streams continue to use their journal timestamps.
+
 For example, use the same causally consistent Node.js driver session for
 both operations so the driver carries the timestamp.
 
