@@ -19,22 +19,25 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/FerretDB/FerretDB/internal/handler/sjson"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/must"
 )
 
 // CollectionChange describes a committed collection namespace operation.
 type CollectionChange struct {
-	Operation       string
-	Name            string
-	UUID            string
-	Target          string
-	DropTargetUUID  string
-	CappedSize      int64
-	CappedDocuments int64
-	Indexes         *types.Array
-	ImagesEnabled   bool
-	ModifiedIndex   *types.Document
+	Operation          string
+	Name               string
+	UUID               string
+	Target             string
+	DropTargetUUID     string
+	CappedSize         int64
+	CappedDocuments    int64
+	Indexes            *types.Array
+	ImagesEnabled      bool
+	Validation         ValidationOptions
+	PreviousValidation *ValidationOptions
+	ModifiedIndex      *types.Document
 }
 
 // Visible reports whether the operation is in a database watch's collection scope.
@@ -43,7 +46,7 @@ func (c CollectionChange) Visible() bool {
 }
 
 // EventFields returns the optional metadata persisted alongside a lifecycle event.
-func (c CollectionChange) EventFields(database string) *types.Document {
+func (c CollectionChange) EventFields(database string) (*types.Document, error) {
 	event := types.MakeDocument(3)
 	if id, err := uuid.Parse(c.UUID); err == nil {
 		event.Set("collectionUUID", types.Binary{B: id[:], Subtype: types.BinaryUUID})
@@ -53,19 +56,29 @@ func (c CollectionChange) EventFields(database string) *types.Document {
 	case "create":
 		key := must.NotFail(types.NewDocument("_id", int32(1)))
 		index := must.NotFail(types.NewDocument("v", int32(2), "key", key, "name", DefaultIndexName))
-		description := must.NotFail(types.NewDocument("idIndex", index))
-		if c.CappedSize > 0 {
-			description.Set("capped", true)
-			description.Set("size", c.CappedSize)
-			if c.CappedDocuments > 0 {
-				description.Set("max", c.CappedDocuments)
-			}
+		description, err := c.collectionOptions(c.Validation)
+		if err != nil {
+			return nil, err
 		}
-		if c.ImagesEnabled {
-			description.Set("changeStreamPreAndPostImages", must.NotFail(types.NewDocument("enabled", true)))
-		}
+		description.Set("idIndex", index)
 		event.Set("operationDescription", description)
 	case "modify":
+		if c.PreviousValidation != nil {
+			description := types.MakeDocument(3)
+			if err := c.Validation.AppendTo(description); err != nil {
+				return nil, err
+			}
+			previous, err := c.collectionOptions(*c.PreviousValidation)
+			if err != nil {
+				return nil, err
+			}
+			if id, err := event.Get("collectionUUID"); err == nil {
+				previous.Set("uuid", id)
+			}
+			event.Set("operationDescription", description)
+			event.Set("stateBeforeChange", must.NotFail(types.NewDocument("collectionOptions", previous)))
+			break
+		}
 		if c.ModifiedIndex != nil {
 			event.Set("operationDescription", must.NotFail(types.NewDocument("index", c.ModifiedIndex)))
 			break
@@ -85,7 +98,7 @@ func (c CollectionChange) EventFields(database string) *types.Document {
 		}
 		event.Set("operationDescription", description)
 	}
-	return event
+	return event, nil
 }
 
 // CollectionIndexChanges emits one creation event per batch and one removal
@@ -105,4 +118,46 @@ func CollectionIndexChanges(operation, collection, id string, indexes []IndexInf
 		change.Indexes.Append(index.Document())
 	}
 	return []CollectionChange{change}
+}
+
+func (c CollectionChange) collectionOptions(validation ValidationOptions) (*types.Document, error) {
+	description := types.MakeDocument(4)
+	if c.CappedSize > 0 {
+		description.Set("capped", true)
+		description.Set("size", c.CappedSize)
+		if c.CappedDocuments > 0 {
+			description.Set("max", c.CappedDocuments)
+		}
+	}
+	if c.ImagesEnabled {
+		description.Set("changeStreamPreAndPostImages", must.NotFail(types.NewDocument("enabled", true)))
+	}
+
+	if err := validation.AppendTo(description); err != nil {
+		return nil, err
+	}
+	// MongoDB omits an empty validator from stored options but includes it
+	// in the modify operation that clears the rule.
+	if value, _ := description.Get("validator"); value != nil && value.(*types.Document).Len() == 0 {
+		description.Remove("validator")
+	}
+	return description, nil
+}
+
+// AppendTo exposes only options explicitly stored in the catalog.
+func (v ValidationOptions) AppendTo(doc *types.Document) error {
+	if v.Validator != "" {
+		filter, err := sjson.Unmarshal([]byte(v.Validator))
+		if err != nil {
+			return err
+		}
+		doc.Set("validator", filter)
+	}
+	if v.Level != "" {
+		doc.Set("validationLevel", v.Level)
+	}
+	if v.Action != "" {
+		doc.Set("validationAction", v.Action)
+	}
+	return nil
 }

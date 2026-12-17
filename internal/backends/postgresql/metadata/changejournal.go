@@ -537,13 +537,18 @@ func (r *Registry) SetValidation(ctx context.Context, dbName, name string, optio
 		if _, err := tx.Exec(ctx, "LOCK TABLE "+table+" IN SHARE ROW EXCLUSIVE MODE"); err != nil {
 			return err
 		}
+		previous := c.Validation
 		c.Validation.Apply(options)
 		q := fmt.Sprintf("UPDATE %[1]s SET %[2]s = $1 WHERE %[2]s->>'table' = $2",
 			pgx.Identifier{dbName, metadataTableName}.Sanitize(), DefaultColumn)
 		if _, err := tx.Exec(ctx, q, c, c.TableName); err != nil {
 			return err
 		}
-		return nil
+		change := backends.CollectionChange{Operation: "modify", Name: c.Name, UUID: c.UUID,
+			Validation: options, PreviousValidation: &previous, CappedSize: c.CappedSize, CappedDocuments: c.CappedDocuments,
+			ImagesEnabled: c.ChangeStreamImages != nil && *c.ChangeStreamImages}
+		return recordWatchedCollectionChanges(ctx, tx, dbName, c.changeJournalID(), change)
+
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return backends.NewError(backends.ErrorCodeCollectionDoesNotExist, nil)

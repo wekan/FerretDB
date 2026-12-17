@@ -207,7 +207,9 @@ These checks apply to ordinary CRUD writes, upserts, `findAndModify`,
 `$merge` and `$out`. A failed `$out` leaves the destination intact.
 An authorized bypass applies to the current operation only. SQLite,
 native PostgreSQL and the shared SQL store persist validation settings.
-Time-series collections do not support these options. Detailed MongoDB
+Time-series collections do not support these options. SQLite and native
+PostgreSQL also report validation changes on [expanded change streams](../aggregation-operations/aggregation-stages.md#change-streams).
+Detailed MongoDB
 validation failure reports and concurrent rule changes across server
 processes remain incomplete.
 

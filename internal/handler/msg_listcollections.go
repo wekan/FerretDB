@@ -89,7 +89,7 @@ func (h *Handler) MsgListCollections(connCtx context.Context, msg *wire.OpMsg) (
 		if !nameOnly {
 			options := must.NotFail(types.NewDocument())
 			info := must.NotFail(types.NewDocument("readOnly", false))
-			if err := common.AppendValidation(options, collection.Validation); err != nil {
+			if err := collection.Validation.AppendTo(options); err != nil {
 				return nil, err
 			}
 

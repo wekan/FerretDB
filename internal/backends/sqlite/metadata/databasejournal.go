@@ -167,7 +167,11 @@ func appendLifecycleEvent(ctx context.Context, tx *fsql.Tx, id, dbName string, c
 		fields, values = ", collection", ", ?"
 		args = append(args, change.Name)
 	}
-	payload, err := sjson.Marshal(change.EventFields(dbName))
+	event, err := change.EventFields(dbName)
+	if err != nil {
+		return err
+	}
+	payload, err := sjson.Marshal(event)
 	if err != nil {
 		return err
 	}

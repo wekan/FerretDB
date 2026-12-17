@@ -735,6 +735,27 @@ report collection drops and renames within the database. Set
 lifecycle metadata. The journal orders these events with document mutations,
 so they can be replayed after reconnecting.
 
+SQLite and native PostgreSQL include validator changes in expanded collection
+and database watches. For example, open this watch before running `collMod`
+on `orders` in another session.
+
+```javascript
+const changes = db.orders.watch(
+  [{ $match: { operationType: "modify" } }],
+  { showExpandedEvents: true }
+)
+const event = changes.next()
+printjson(event.operationDescription)
+printjson(event.stateBeforeChange.collectionOptions)
+```
+
+For validation changes, `operationDescription` contains only the options
+submitted to `collMod`. The previous settings and collection UUID appear in
+`stateBeforeChange.collectionOptions`. Clearing a validator reports
+`validator: {}`. Expanded `create` events include a nonempty validator and
+explicit validation levels and actions. Resuming a stream replays the
+settings recorded at commit time, even if later commands changed them.
+
 Set `showExpandedEvents: true` on a collection or database watch to also
 receive collection creation and index lifecycle events. On a collection
 watch opened before creation, the `create` event precedes the first document

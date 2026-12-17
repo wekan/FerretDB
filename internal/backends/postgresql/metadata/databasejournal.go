@@ -162,7 +162,11 @@ func recordCollectionChange(ctx context.Context, tx pgx.Tx, dbName string, chang
 
 func appendLifecycleEvent(ctx context.Context, tx pgx.Tx, id, dbName string, change *lifecycleEvent, databaseWide bool) error {
 	fields, values := "", ""
-	payload, err := sjson.Marshal(change.EventFields(dbName))
+	event, err := change.EventFields(dbName)
+	if err != nil {
+		return err
+	}
+	payload, err := sjson.Marshal(event)
 	if err != nil {
 		return err
 	}

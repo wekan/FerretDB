@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Include validator settings in expanded SQLite and PostgreSQL change
+  streams. Report the changed options and previous collection settings
+  for validation changes made with `collMod`, including on resume.
+
 - Persist ordinary collection validators for SQLite, PostgreSQL and the
   shared SQL store. Support `create`, `collMod`, `listCollections`, strict,
   moderate and off levels, error and warn actions, and authorized bypass.

@@ -402,11 +402,16 @@ func (r *Registry) SetValidation(ctx context.Context, dbName, name string, optio
 		if c.TimeSeries() {
 			return backends.ErrTimeSeriesUnsupported
 		}
+		previous := c.Settings.Validation
 		c.Settings.Validation.Apply(options)
 		q := fmt.Sprintf("UPDATE %q SET settings = ? WHERE name = ? AND table_name = ?", metadataTableName)
 		if _, err := tx.ExecContext(ctx, q, &c.Settings, c.Name, c.TableName); err != nil {
 			return err
 		}
-		return nil
+		change := backends.CollectionChange{Operation: "modify", Name: c.Name, UUID: c.Settings.UUID,
+			Validation: options, PreviousValidation: &previous, CappedSize: c.Settings.CappedSize, CappedDocuments: c.Settings.CappedDocuments,
+			ImagesEnabled: c.Settings.ChangeStreamImages != nil && *c.Settings.ChangeStreamImages}
+		return recordWatchedCollectionChanges(ctx, tx, dbName, c.Settings.changeJournalID(), change)
+
 	})
 }

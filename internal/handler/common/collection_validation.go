@@ -73,24 +73,6 @@ func ParseValidation(doc *types.Document) (backends.ValidationOptions, error) {
 	return result, nil
 }
 
-// AppendValidation exposes only options explicitly stored in the catalog.
-func AppendValidation(doc *types.Document, v backends.ValidationOptions) error {
-	if v.Validator != "" {
-		filter, err := sjson.Unmarshal([]byte(v.Validator))
-		if err != nil {
-			return err
-		}
-		doc.Set("validator", filter)
-	}
-	if v.Level != "" {
-		doc.Set("validationLevel", v.Level)
-	}
-	if v.Action != "" {
-		doc.Set("validationAction", v.Action)
-	}
-	return nil
-}
-
 type bypassKey struct{}
 
 // WithValidationBypass carries the previously authorized option to nested writes.

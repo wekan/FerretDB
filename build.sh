@@ -560,7 +560,7 @@ act_test() {
   if [ -n "${TEST_POSTGRESQL_URL:-}" ]; then
     (cd "$ROOT/integration" && go test -count=1 -timeout=90s ./oplog -target-tls -target-backend=ferretdb-postgresql \
       -postgresql-url="$TEST_POSTGRESQL_URL") || return 1
-    (cd "$ROOT/integration" && go test -count=1 -timeout=90s -run '^Test(Transaction(Replica)?WriteConcern|CollectionValidation|JSONSchemaPredicate|UserCustomData|AggregateRoleDestinations)$' . -target-tls -target-backend=ferretdb-postgresql \
+    (cd "$ROOT/integration" && go test -count=1 -timeout=90s -run '^Test(Transaction(Replica)?WriteConcern|AggregateChangeStreamValidation|CollectionValidation|JSONSchemaPredicate|UserCustomData|AggregateRoleDestinations)$' . -target-tls -target-backend=ferretdb-postgresql \
       -postgresql-url="$TEST_POSTGRESQL_URL") || return 1
     go test -count=1 -run '^TestLiveTransactionOutcome$' ./internal/backends/postgresql || return 1
     go test -count=1 -run '^TestDatabaseChangeJournalCommitOrder$' ./internal/backends/postgresql/metadata || return 1

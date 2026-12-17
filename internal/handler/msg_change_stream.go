@@ -982,7 +982,7 @@ func (c *changeStreamCursor) event(ctx context.Context, record backends.ChangeRe
 		if record.Operation == "create" {
 			event.Set("nsType", "collection")
 		}
-		for _, field := range []string{"to", "operationDescription", "collectionUUID"} {
+		for _, field := range []string{"to", "operationDescription", "collectionUUID", "stateBeforeChange"} {
 			if field != "to" && !c.options.showExpandedEvents {
 				continue
 			}

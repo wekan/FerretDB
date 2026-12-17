@@ -3097,3 +3097,66 @@ func TestAggregateDeploymentChangeStream(t *testing.T) {
 	require.NoError(t, err)
 	next(stream, db.Name(), "delete")
 }
+
+func TestAggregateChangeStreamValidation(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires native change streams")
+	}
+	ctx, items := setup.Setup(t)
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	db := items.Database()
+	requireChangeStreamTopology(t, ctx, db)
+	c := db.Collection("orders")
+	pipeline := mongo.Pipeline{{{"$match", bson.M{"ns.coll": c.Name()}}}}
+	opts := options.ChangeStream().SetShowExpandedEvents(true)
+	database, err := db.Watch(ctx, pipeline, opts)
+	require.NoError(t, err)
+	defer database.Close(ctx)
+	collection, err := c.Watch(ctx, pipeline, opts)
+	require.NoError(t, err)
+	defer collection.Close(ctx)
+	ordinary, err := db.Watch(ctx, pipeline)
+	require.NoError(t, err)
+	defer ordinary.Close(ctx)
+	next := func(stream *mongo.ChangeStream, op string) bson.M {
+		t.Helper()
+		require.True(t, stream.Next(ctx), "%v", stream.Err())
+		var e bson.M
+		require.NoError(t, stream.Decode(&e))
+		require.Equal(t, op, e["operationType"])
+		return e
+	}
+	validator := bson.M{"qty": bson.M{"$gt": int32(0)}}
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"create", c.Name()}, {"validator", validator}, {"validationLevel", "strict"}, {"validationAction", "error"}}).Err())
+	streams := []*mongo.ChangeStream{database, collection}
+	for _, stream := range streams {
+		e := next(stream, "create")
+		d := e["operationDescription"].(bson.M)
+		require.Equal(t, validator, d["validator"])
+		require.Equal(t, "strict", d["validationLevel"])
+		require.Equal(t, "error", d["validationAction"])
+		require.Contains(t, d, "idIndex")
+	}
+	token := collection.ResumeToken()
+	require.Error(t, db.RunCommand(ctx, bson.D{{"collMod", c.Name()}, {"validationLevel", "invalid"}}).Err())
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"collMod", c.Name()}, {"validationLevel", "moderate"}}).Err())
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"collMod", c.Name()}, {"validator", bson.M{}}, {"validationAction", "warn"}}).Err())
+	resumed, err := c.Watch(ctx, pipeline, options.ChangeStream().SetShowExpandedEvents(true).SetResumeAfter(token))
+	require.NoError(t, err)
+	defer resumed.Close(ctx)
+	for _, stream := range append(streams, resumed) {
+		first := next(stream, "modify")
+		require.Equal(t, bson.M{"validationLevel": "moderate"}, first["operationDescription"])
+		previous := bson.M{"uuid": first["collectionUUID"], "validator": validator, "validationLevel": "strict", "validationAction": "error"}
+		require.Equal(t, previous, first["stateBeforeChange"].(bson.M)["collectionOptions"])
+		second := next(stream, "modify")
+		require.Equal(t, bson.M{"validationAction": "warn", "validator": bson.M{}}, second["operationDescription"])
+		previous["validationLevel"] = "moderate"
+		require.Equal(t, previous, second["stateBeforeChange"].(bson.M)["collectionOptions"])
+	}
+	_, err = c.InsertOne(ctx, bson.M{"qty": 0})
+	require.NoError(t, err)
+	next(ordinary, "insert")
+}
