@@ -85,6 +85,11 @@ func updateDocument(ctx context.Context, c backends.Collection, cmd string, iter
 			}
 		}
 
+		// Let exhausted single updates return their committed result for
+		// retry history before checking cancellation on the next match.
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		var previous *types.Document
 		if !upsert && indexChecks.rule.moderate {
 			previous = doc.DeepCopy()
@@ -162,6 +167,9 @@ func updateDocument(ctx context.Context, c backends.Collection, cmd string, iter
 			}
 		}
 
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if upsert {
 			if c != nil {
 				if _, err = c.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{doc}}); err != nil {

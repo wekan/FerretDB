@@ -392,7 +392,7 @@ func TestInterruptSessionWrite(t *testing.T) {
 	require.NoError(t, holder.StartTransaction())
 	_, err = coll.InsertOne(mongo.NewSessionContext(ctx, holder), bson.M{"_id": 2})
 	require.NoError(t, err)
-	interrupt := func(cmd bson.D, name string) {
+	interrupt := func(cmd bson.D, name string, ready func() bool) {
 		t.Helper()
 		writeCtx, cancel := context.WithTimeout(mongo.NewSessionContext(ctx, writer), 10*time.Second)
 		defer cancel()
@@ -407,7 +407,7 @@ func TestInterruptSessionWrite(t *testing.T) {
 				return false
 			}
 			defer c.Close(ctx)
-			return c.Next(ctx)
+			return c.Next(ctx) && (ready == nil || ready())
 		}, 4*time.Second, 25*time.Millisecond)
 		require.NoError(t, admin.RunCommand(ctx, bson.D{{name, bson.A{writer.ID()}}}).Err())
 		select {
@@ -425,16 +425,29 @@ func TestInterruptSessionWrite(t *testing.T) {
 		{{"delete", coll.Name()}, {"deletes", bson.A{bson.M{"q": bson.M{}, "limit": 1}}}},
 		{{"findAndModify", coll.Name()}, {"query", bson.M{}}, {"remove", true}},
 	} {
-		interrupt(cmd, []string{"killSessions", "endSessions"}[i%2])
+		interrupt(cmd, []string{"killSessions", "endSessions"}[i%2], nil)
 	}
 	require.NoError(t, holder.AbortTransaction(ctx))
 	// Now interrupt an update evaluating an expression with the gate free.
 	fn := bson.M{"body": "function() { var end = Date.now() + 8000; while (Date.now() < end) {} return 1; }", "args": bson.A{}, "lang": "js"}
 	pipeline := bson.A{bson.M{"$set": bson.M{"changed": bson.M{"$function": fn}}}}
-	interrupt(bson.D{{"update", coll.Name()}, {"updates", bson.A{bson.M{"q": bson.M{"_id": 1}, "u": pipeline}}}}, "killSessions")
+	interrupt(bson.D{{"update", coll.Name()}, {"updates", bson.A{bson.M{"q": bson.M{"_id": 1}, "u": pipeline}}}}, "killSessions", nil)
 	_, err = coll.InsertOne(mongo.NewSessionContext(ctx, writer), bson.M{"_id": 3})
 	require.NoError(t, err)
 	n, err := coll.CountDocuments(ctx, bson.M{"changed": bson.M{"$exists": false}})
 	require.NoError(t, err)
 	require.EqualValues(t, 2, n)
+
+	// Wait for the first statement to be visible outside the command.
+	// Interrupt the slow second update before the third can run.
+	step := func(id int, update any) bson.M {
+		return bson.M{"q": bson.M{"_id": id}, "u": update}
+	}
+	mark := bson.M{"$inc": bson.M{"hits": 1}}
+	batch := bson.A{step(1, mark), step(1, pipeline), step(3, mark)}
+	interrupt(bson.D{{"update", coll.Name()}, {"ordered", false}, {"updates", batch}}, "endSessions", func() bool {
+		return coll.FindOne(ctx, bson.M{"_id": 1, "hits": 1}).Err() == nil
+	})
+	require.NoError(t, coll.FindOne(ctx, bson.M{"_id": 1, "hits": 1, "changed": bson.M{"$exists": false}}).Err())
+	require.NoError(t, coll.FindOne(ctx, bson.M{"_id": 3, "hits": bson.M{"$exists": false}}).Err())
 }

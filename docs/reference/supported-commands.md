@@ -1408,6 +1408,13 @@ the client reuses the session ID. Cancellation also signals a running
 write, including an update pipeline evaluating an expression. Changes
 already committed outside a transaction can persist after interruption.
 
+Cancellation stops subsequent statements even with `ordered: false`.
+For example, if the first update commits and the session ends during the
+second update's expression evaluation, the first change remains and
+FerretDB skips the third update. A canceled bulk insert also skips the
+fallback that retries individual documents. Check the stored results
+before resubmitting a batch with non-idempotent operations such as `$inc`.
+
 If `killOp` interrupts a transaction’s active `getMore`, the client receives
 `Interrupted` (11601). Ending the session with `killSessions` or `endSessions`
 during the batch returns `CursorNotFound` (43). Both paths close the cursor

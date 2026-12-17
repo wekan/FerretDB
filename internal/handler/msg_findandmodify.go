@@ -250,6 +250,9 @@ func (h *Handler) findAndModifyDocument(ctx context.Context, params *common.Find
 					deletion.IDs = []any{must.NotFail(doc.Get("_id"))}
 				}
 
+				if err := ctx.Err(); err != nil {
+					return nil, err
+				}
 				if _, err = c.DeleteAll(ctx, &deletion); err != nil {
 					return nil, lazyerrors.Error(err)
 				}

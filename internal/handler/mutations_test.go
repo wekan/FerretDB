@@ -28,6 +28,8 @@ import (
 // snapshot is materialized. A racing mutation would deterministically read the
 // old document before the paused replacement is written.
 type snapshotBackend struct {
+	afterWrite func()
+	queries    int
 	backends.Backend
 	armed   atomic.Bool
 	paused  chan struct{}
@@ -61,6 +63,9 @@ type snapshotCollection struct {
 }
 
 func (c *snapshotCollection) Query(ctx context.Context, p *backends.QueryParams) (*backends.QueryResult, error) {
+	if c.hook.afterWrite != nil {
+		c.hook.queries++
+	}
 	result, err := c.Collection.Query(ctx, p)
 	if err != nil {
 		return nil, err
@@ -235,5 +240,76 @@ func TestBackgroundCleanupHonorsMutationGateCancellation(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 		require.ErrorIs(t, cleanup(ctx), context.Canceled)
+	}
+}
+
+func (c *snapshotCollection) InsertAll(ctx context.Context, p *backends.InsertAllParams) (*backends.InsertAllResult, error) {
+	if c.hook.afterWrite != nil {
+		defer c.hook.afterWrite()
+	}
+	return c.Collection.InsertAll(ctx, p)
+}
+
+func (c *snapshotCollection) UpdateAll(ctx context.Context, p *backends.UpdateAllParams) (*backends.UpdateAllResult, error) {
+	if c.hook.afterWrite != nil {
+		defer c.hook.afterWrite()
+	}
+	return c.Collection.UpdateAll(ctx, p)
+}
+
+func (c *snapshotCollection) DeleteAll(ctx context.Context, p *backends.DeleteAllParams) (*backends.DeleteAllResult, error) {
+	if c.hook.afterWrite != nil {
+		defer c.hook.afterWrite()
+	}
+	return c.Collection.DeleteAll(ctx, p)
+}
+
+// Cancel immediately after the first storage call, before the handler
+// decides whether to retry a batch or start the next statement.
+func TestCanceledWriteBatch(t *testing.T) {
+	doc := func(args ...any) *types.Document { return must.NotFail(types.NewDocument(args...)) }
+	for _, scenario := range []string{"insert", "duplicate", "update", "multi", "delete"} {
+		t.Run(scenario, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(conninfo.Ctx(testutil.Ctx(t), conninfo.New()))
+			defer cancel()
+			provider, err := state.NewProvider("")
+			require.NoError(t, err)
+			backend, err := sqlite.NewBackend(&sqlite.NewBackendParams{URI: testutil.TestSQLiteURI(t, ""), L: testutil.Logger(t), P: provider, BatchSize: 100})
+			require.NoError(t, err)
+			t.Cleanup(backend.Close)
+			db, err := backend.Database("test")
+			require.NoError(t, err)
+			require.NoError(t, db.CreateCollection(ctx, &backends.CreateCollectionParams{Name: "items"}))
+			coll, err := db.Collection("items")
+			require.NoError(t, err)
+			_, err = coll.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{doc("_id", "a"), doc("_id", "b")}})
+			require.NoError(t, err)
+			calls := 0
+			hook := &snapshotBackend{Backend: backend, afterWrite: func() { calls++; cancel() }}
+			h := &Handler{NewOpts: &NewOpts{L: testutil.Logger(t), BatchSize: 1}, b: hook}
+			a, b := doc("_id", "a"), doc("_id", "b")
+			name, field, run := "insert", "documents", h.MsgInsert
+			switch scenario {
+			case "insert":
+				a, b = doc("_id", "c"), doc("_id", "d")
+			case "duplicate":
+				h.BatchSize = 2
+			case "update", "multi":
+				name, field, run = "update", "updates", h.MsgUpdate
+				change := doc("$set", doc("changed", true))
+				if scenario == "multi" {
+					a = doc()
+				}
+				a, b = doc("q", a, "u", change, "multi", scenario == "multi"), doc("q", b, "u", change)
+			case "delete":
+				name, field, run = "delete", "deletes", h.MsgDelete
+				a, b = doc("q", a, "limit", int32(1)), doc("q", b, "limit", int32(1))
+			}
+			msg := must.NotFail(documentOpMsg(doc(name, "items", field, must.NotFail(types.NewArray(a, b)), "ordered", false, "$db", "test")))
+			_, err = run(ctx, msg)
+			require.Equal(t, 1, calls)
+			require.LessOrEqual(t, hook.queries, 1)
+			require.ErrorIs(t, err, context.Canceled)
+		})
 	}
 }

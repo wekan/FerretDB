@@ -96,6 +96,10 @@ func (h *Handler) prepareUpdates(connCtx context.Context, document *types.Docume
 	}
 	originalFilters := make([]*types.Document, len(params.Updates))
 	for i := range params.Updates {
+		if err := connCtx.Err(); err != nil {
+			return nil, err
+		}
+
 		update := &params.Updates[i]
 		originalFilters[i] = update.Filter
 		if err := common.ValidateMatchFilter(update.Filter); err != nil {
@@ -200,6 +204,10 @@ func (h *Handler) updateDocument(ctx context.Context, params *common.UpdateParam
 	retry := retryFor(ctx)
 	budget := newValidationReplyBudget(h.MaxBsonObjectSizeBytes)
 	for i, u := range params.Updates {
+		if err := ctx.Err(); err != nil {
+			return 0, 0, nil, err
+		}
+
 		if old, ok := retry.lookup(i); ok {
 			matched++
 			modified += old.Modified

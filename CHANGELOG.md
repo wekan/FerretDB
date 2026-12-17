@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Stop canceled insert, update and delete batches before later statements,
+  including unordered batches. Skip per-document retries of a failed bulk
+  insert after cancellation and check buffered matches before updating.
+
 - Cancel queued and running serialized writes when their logical session
   ends. Recheck the session after acquiring the write lock so a terminated
   request cannot resume when a competing transaction finishes. Keep the

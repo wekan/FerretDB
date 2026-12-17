@@ -81,6 +81,10 @@ func (h *Handler) MsgDelete(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 
 	retry := retryFor(connCtx)
 	for i, p := range params.Deletes {
+		if err := connCtx.Err(); err != nil {
+			return nil, err
+		}
+
 		if _, ok := retry.lookup(i); ok {
 			deleted++
 			continue
@@ -160,6 +164,9 @@ func (h *Handler) execDelete(ctx context.Context, c backends.Collection, p *comm
 	}
 
 	// visitDeleteMatches closes the read transaction before starting this write.
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
 	d, err := c.DeleteAll(ctx, &deletion)
 	if err != nil {
 		return 0, lazyerrors.Error(err)

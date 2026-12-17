@@ -198,6 +198,10 @@ func (h *Handler) MsgInsert(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 		docsIndexes := make([]int, 0, batchSize)
 
 		for j := 0; j < batchSize; j++ {
+			if err := connCtx.Err(); err != nil {
+				return nil, err
+			}
+
 			var i int
 			var d any
 
@@ -275,6 +279,9 @@ func (h *Handler) MsgInsert(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 			}
 			continue
 		}
+		if err := connCtx.Err(); err != nil {
+			return nil, err
+		}
 		if _, err = c.InsertAll(oplog.WithStatements(connCtx, docsIndexes...), &backends.InsertAllParams{Docs: docs}); err == nil {
 			inserted += int32(len(docs))
 			for _, idx := range docsIndexes {
@@ -296,6 +303,10 @@ func (h *Handler) MsgInsert(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 
 		// A failed transactional statement must not be replayed.
 		for j, doc := range docs {
+			if err := connCtx.Err(); err != nil {
+				return nil, err
+			}
+
 			if !transactional {
 				_, err = c.InsertAll(oplog.WithStatements(connCtx, docsIndexes[j]), &backends.InsertAllParams{
 					Docs: []*types.Document{doc},

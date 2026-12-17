@@ -332,7 +332,7 @@ newest push, and the platforms each test image publishes from its registry.
   responses against MongoDB. Implement backend journal and fsync overrides and
   replicated write acknowledgments with timeout handling.
   Verify session termination during backend-specific blocking calls,
-  multi-document partial writes and durable commit acknowledgment.
+  backend-internal bulk writes and durable commit acknowledgment.
   Implement audit impersonation for session termination metadata.
   Extend local session `afterClusterTime` waits to replicated and
   cross-process operation times. Implement historical snapshots for
