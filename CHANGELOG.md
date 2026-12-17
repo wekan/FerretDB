@@ -2,7 +2,7 @@
 
 <!-- markdownlint-disable MD024 MD034 -->
 
-## Upcoming FerretDB release
+## [v1.135.0](https://github.com/wekan/FerretDB/releases/tag/v1.135.0) (2026-12-17)
 
 - Add `lucene.greek` search with final sigma and vowel normalization,
   stopword removal and Greek stemming. Test noun, adjective and verb
