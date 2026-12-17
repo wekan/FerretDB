@@ -32,19 +32,9 @@ func validationFailure(ctx context.Context, filter, doc *types.Document) error {
 		info.Set("failingDocumentId", id)
 	}
 	failure := &handlererrors.ValidationFailure{Info: info}
-	raw, _ := filter.Get("$jsonSchema")
-	schema, ok := raw.(*types.Document)
-	if !ok || filter.Len() != 1 {
-		return failure
-	}
-	details := must.NotFail(types.NewDocument("operatorName", "$jsonSchema"))
-	copySchemaAnnotations(schema, details)
-	rules := failedSchemaRules(ctx, schema, doc, 0)
-	if rules.Len() > 0 {
-		details.Set("schemaRulesNotSatisfied", rules)
-		if bson.DocumentSize(details) <= maxValidationDetailsSize {
-			info.Set("details", details)
-		}
+	details := describeQuery(ctx, doc, filter, false, 0)
+	if details != nil && bson.DocumentSize(details) <= maxValidationDetailsSize {
+		info.Set("details", details)
 	}
 	return failure
 }

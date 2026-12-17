@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Report query validator failures in error 121 for comparisons, membership,
+  existence, type, regex and logical predicates. Include clause indexes,
+  field values and nested `$jsonSchema` failures where available.
+
 - Include failed property and schema dependencies, matching regular
   expressions, and unexpected field names in validation error 121 for
   `dependencies`, `patternProperties` and `additionalProperties`.

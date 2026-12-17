@@ -246,8 +246,21 @@ pattern or explicitly named in `properties` are exempt from
 unexpected names in `additionalProperties`. If it is a schema, inspect
 `failingProperty` and its nested `details` for the first failure.
 
-Diagnostics cover up to 16 schema levels and omit the details object
-when it exceeds 64 KiB. Query predicates may report only the document ID. Failed rules can include
+For query validators, `errInfo.details` identifies the failed operator,
+its `specifiedAs` predicate and the reason. Comparisons, `$in`, `$nin`,
+`$type` and `$regex` can include `consideredValue` or `consideredValues`
+for a dotted path or array. A missing field has no considered value.
+For `$exists`, the reason indicates whether the path exists.
+
+Inspect `clausesNotSatisfied` for `$and`, implicit conjunctions and `$or`.
+For example, if the second of three `$and` clauses fails, its entry has
+`index: 1` and nested `details`. A rejected `$nor` reports matching clauses
+in `clausesSatisfied`. A rejected `$not` describes its matching child.
+Logical clauses may include a nested `$jsonSchema` validator.
+
+Diagnostics cover up to 16 nested levels and omit the details object
+when it exceeds 64 KiB. Some predicates, including `$expr` and
+`$sampleRate`, may report only the document ID. Failed rules can include
 field values, so treat error logs as potentially sensitive.
 
 ### Random sampling predicate

@@ -67,7 +67,9 @@ newest push, and the platforms each test image publishes from its registry.
   Implement locale-specific collection defaults and index comparison semantics.
   Extend the single-member `$$CLUSTER_TIME` clock to durable replication
   positions when the backend exposes a shared deployment clock.
-  Extend error 121 details to query predicates and verify exact reason strings
+  Extend error 121 details to array-specific, bitwise, expression and
+  remaining query predicates. Verify multikey type reporting, nested
+  clause ordering, exact reason strings
   and field ordering for schema keywords. Verify diagnostic
   size limits across batches. Check rule changes between validation
   and commit, transaction snapshots, mixed `collMod` options and backend-specific write paths. Verify `$jsonSchema` numeric edge cases and diagnostics.

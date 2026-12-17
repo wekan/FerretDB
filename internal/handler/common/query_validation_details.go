@@ -1,0 +1,237 @@
+// Copyright 2021 FerretDB Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package common
+
+import (
+	"context"
+	"strings"
+
+	"github.com/FerretDB/FerretDB/internal/bson"
+	"github.com/FerretDB/FerretDB/internal/handler/commonpath"
+	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
+	"github.com/FerretDB/FerretDB/internal/types"
+	"github.com/FerretDB/FerretDB/internal/util/must"
+)
+
+// A rejected validator normally reports failed predicates. Negations
+// instead explain the matching children that caused rejection.
+func describeQuery(ctx context.Context, doc, filter *types.Document, matched bool, depth int) *types.Document {
+	if depth >= 16 || ctx.Err() != nil || filter.Len() == 0 {
+		return nil
+	}
+	if filter.Len() > 1 {
+		children := types.MakeArray(filter.Len())
+		for _, key := range filter.Keys() {
+			children.Append(must.NotFail(types.NewDocument(key, must.NotFail(filter.Get(key)))))
+		}
+		return describeLogical(ctx, doc, "$and", children, matched, depth)
+	}
+	key := filter.Keys()[0]
+	arg := must.NotFail(filter.Get(key))
+	detail := must.NotFail(types.NewDocument("operatorName", key))
+	switch key {
+	case "$and", "$or", "$nor":
+		children, ok := arg.(*types.Array)
+		if !ok {
+			return nil
+		}
+		return describeLogical(ctx, doc, key, children, matched, depth)
+	case "$jsonSchema":
+		schema, ok := arg.(*types.Document)
+		if !ok {
+			return nil
+		}
+		copySchemaAnnotations(schema, detail)
+		if matched {
+			detail.Set("reason", "schema matched")
+			return detail
+		}
+		rules := failedSchemaRules(ctx, schema, doc, depth)
+		if rules.Len() == 0 {
+			return nil
+		}
+		detail.Set("schemaRulesNotSatisfied", rules)
+		return detail
+	}
+	if strings.HasPrefix(key, "$") {
+		return nil
+	}
+	op := "$eq"
+	if predicates, ok := arg.(*types.Document); ok && predicates.Len() > 0 && strings.HasPrefix(predicates.Keys()[0], "$") {
+		op = predicates.Keys()[0]
+		count := predicates.Len()
+		if predicates.Has("$options") && predicates.Has("$regex") {
+			count--
+		}
+		if count > 1 {
+			children := types.MakeArray(predicates.Len())
+			for _, name := range predicates.Keys() {
+				if name == "$options" {
+					continue
+				}
+				child := must.NotFail(types.NewDocument(name, must.NotFail(predicates.Get(name))))
+				if name == "$regex" && predicates.Has("$options") {
+					child.Set("$options", must.NotFail(predicates.Get("$options")))
+				}
+				children.Append(must.NotFail(types.NewDocument(key, child)))
+			}
+			return describeLogical(ctx, doc, "$and", children, matched, depth)
+		}
+		if predicates.Has("$regex") {
+			op = "$regex"
+		}
+		if op == "$not" {
+			sub := must.NotFail(types.NewDocument(key, must.NotFail(predicates.Get(op))))
+			nested := describeQuery(ctx, doc, sub, !matched, depth+1)
+			if nested == nil {
+				return nil
+			}
+			return must.NotFail(types.NewDocument("operatorName", op, "details", nested))
+		}
+	} else if _, ok := arg.(types.Regex); ok {
+		op = "$regex"
+	}
+	return describeField(doc, filter, key, op, matched)
+}
+
+func describeLogical(ctx context.Context, doc *types.Document, op string, children *types.Array, matched bool, depth int) *types.Document {
+	if op == "$nor" {
+		matched = !matched
+	}
+	var size int64
+	clauses := types.MakeArray(0)
+	for i := range children.Len() {
+		child, ok := must.NotFail(children.Get(i)).(*types.Document)
+		if !ok || ctx.Err() != nil {
+			return nil
+		}
+		if !repeatableClause(child) {
+			continue
+		}
+		pass, err := FilterDocumentContext(ctx, doc, child)
+		if err != nil || pass != matched {
+			continue
+		}
+		nested := describeQuery(ctx, doc, child, matched, depth+1)
+		if nested != nil {
+			size += bson.DocumentSize(nested)
+			if size > maxValidationDetailsSize {
+				return nil
+			}
+			clauses.Append(must.NotFail(types.NewDocument("index", int32(i), "details", nested)))
+		}
+	}
+	if clauses.Len() == 0 {
+		return nil
+	}
+	key := "clausesNotSatisfied"
+	if matched {
+		key = "clausesSatisfied"
+	}
+	return must.NotFail(types.NewDocument("operatorName", op, key, clauses))
+}
+
+func describeField(doc, filter *types.Document, key, op string, matched bool) *types.Document {
+	path, err := types.NewPathFromString(key)
+	if err != nil {
+		return nil
+	}
+	values, err := commonpath.FindValues(doc, path, &commonpath.FindValuesOpts{FindArrayIndex: true, FindArrayDocuments: true})
+	if err != nil {
+		return nil
+	}
+	detail := must.NotFail(types.NewDocument("operatorName", op, "specifiedAs", filter))
+	if op == "$exists" {
+		reason := "path does not exist"
+		if len(values) > 0 {
+			reason = "path does exist"
+		}
+		detail.Set("reason", reason)
+		return detail
+	}
+	if len(values) == 0 {
+		detail.Set("reason", "field was missing")
+		return detail
+	}
+	var reason string
+	switch op {
+	case "$gt", "$gte", "$lt", "$lte", "$eq", "$ne":
+		reason = "comparison failed"
+		if matched != (op == "$ne") {
+			reason = "comparison succeeded"
+		}
+	case "$in", "$nin":
+		reason = "no matching value found in array"
+		if matched != (op == "$nin") {
+			reason = "matching value found in array"
+		}
+	case "$type":
+		reason = "type did not match"
+		if matched {
+			reason = "type did match"
+		}
+	case "$regex":
+		reason = "regular expression did not match"
+		if matched {
+			reason = "regular expression did match"
+		}
+	default:
+		return nil
+	}
+	detail.Set("reason", reason)
+	considered := types.MakeArray(0)
+	for _, v := range values {
+		if array, ok := v.(*types.Array); ok {
+			for i := range array.Len() {
+				considered.Append(must.NotFail(array.Get(i)))
+			}
+		} else {
+			considered.Append(v)
+		}
+	}
+	if considered.Len() == 1 {
+		v := must.NotFail(considered.Get(0))
+		detail.Set("consideredValue", v)
+		if op == "$type" {
+			detail.Set("consideredType", handlerparams.AliasFromType(v))
+		}
+	} else {
+		detail.Set("consideredValues", considered)
+	}
+	return detail
+}
+
+// Diagnostic evaluation must not sample a second time or execute an
+// expression whose result could differ from the original write decision.
+func repeatableClause(filter *types.Document) bool {
+	for _, key := range filter.Keys() {
+		switch key {
+		case "$expr", "$sampleRate", "$where":
+			return false
+		case "$and", "$or", "$nor":
+			children, ok := must.NotFail(filter.Get(key)).(*types.Array)
+			if !ok {
+				return false
+			}
+			for i := range children.Len() {
+				child, ok := must.NotFail(children.Get(i)).(*types.Document)
+				if !ok || !repeatableClause(child) {
+					return false
+				}
+			}
+		}
+	}
+	return true
+}
