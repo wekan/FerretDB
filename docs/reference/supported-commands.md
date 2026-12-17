@@ -1415,6 +1415,15 @@ FerretDB skips the third update. A canceled bulk insert also skips the
 fallback that retries individual documents. Check the stored results
 before resubmitting a batch with non-idempotent operations such as `$inc`.
 
+SQLite, PostgreSQL and MySQL check cancellation while encoding documents
+and preparing delete keys. Shared SQL backends check between rows. SAP HANA
+DocStore runs each storage batch of inserts, updates or deletes in a SQL
+transaction and requests rollback on cancellation or a statement error.
+Database and collection creation happen separately. A single client command
+can span several storage batches, so an earlier batch may already be committed.
+The DocStore transaction helper has local rollback coverage. To verify it
+against a live server, set `FERRETDB_HANA_URL` and run `bash build.sh unit`.
+
 If `killOp` interrupts a transaction’s active `getMore`, the client receives
 `Interrupted` (11601). Ending the session with `killSessions` or `endSessions`
 during the batch returns `CursorNotFound` (43). Both paths close the cursor

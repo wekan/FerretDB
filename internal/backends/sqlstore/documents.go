@@ -257,7 +257,7 @@ func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllPa
 		return &backends.InsertAllResult{}, nil
 	}
 	err := c.insert(ctx, params.Docs)
-	if backends.ErrorCodeIs(err, backends.ErrorCodeCollectionAlreadyExists) {
+	if ctx.Err() == nil && backends.ErrorCodeIs(err, backends.ErrorCodeCollectionAlreadyExists) {
 		// A concurrent first insert created the collection. Retry in a fresh
 		// transaction, since a duplicate may have invalidated the first one.
 		err = c.insert(ctx, params.Docs)
@@ -273,6 +273,9 @@ func (c *collection) insert(ctx context.Context, docs []*types.Document) error {
 		if c.name == backends.SearchIndexCatalogName {
 			catalog := catalog{db: tx, dialect: c.dialect}
 			for _, doc := range docs {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
 				value, _ := doc.Get("owner")
 				owner, ok := value.(string)
 				if !ok || owner == "" {
@@ -295,6 +298,9 @@ func (c *collection) insert(ctx context.Context, docs []*types.Document) error {
 		p := c.dialect.bind
 		query := "INSERT INTO ferret_documents (collection_id, document_key, document) VALUES (" + p(1) + ", " + p(2) + ", " + p(3) + ")"
 		for _, doc := range docs {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			key, data, err := encodeDocument(doc)
 			if err != nil {
 				return err
@@ -321,6 +327,9 @@ func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllPa
 		query := "UPDATE ferret_documents SET document = " + p(1) + " WHERE collection_id = " + p(2) + " AND document_key = " + p(3)
 		rekey := "UPDATE ferret_documents SET document = " + p(1) + ", document_key = " + p(2) + " WHERE collection_id = " + p(3) + " AND document_key = " + p(4)
 		for i, doc := range params.Docs {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			key, data, err := encodeDocument(doc)
 			if err != nil {
 				return err
@@ -381,6 +390,9 @@ func (c *collection) DeleteAll(ctx context.Context, params *backends.DeleteAllPa
 		p := c.dialect.bind
 		query := "DELETE FROM ferret_documents WHERE collection_id = " + p(1)
 		for _, record := range params.RecordIDs {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			var key []byte
 			err := tx.QueryRowContext(ctx,
 				"SELECT document_key FROM ferret_documents WHERE collection_id = "+p(1)+" AND record_id = "+p(2),
@@ -402,6 +414,9 @@ func (c *collection) DeleteAll(ctx context.Context, params *backends.DeleteAllPa
 			result.Deleted += n
 		}
 		for _, documentID := range params.IDs {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			key, err := documentKey(documentID)
 			if err != nil {
 				return err

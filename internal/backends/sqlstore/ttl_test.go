@@ -108,6 +108,27 @@ func testTTL(t *testing.T, ctx context.Context, c *collection) {
 	count, err := c.CountAll(ctx, &backends.CountAllParams{})
 	require.NoError(t, err)
 	require.EqualValues(t, 3, count.Count)
+
+	// Cancel after deleting the first document and its unique index key.
+	// The second document does not expire, and the third must not be read.
+	cancelCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var checked []any
+	params.TTLMatch = func(doc *types.Document) (bool, error) {
+		id := must.NotFail(doc.Get("_id"))
+		checked = append(checked, id)
+		if id == "later" {
+			cancel()
+			return false, nil
+		}
+		return match(doc)
+	}
+	_, err = c.DeleteAll(cancelCtx, params)
+	require.ErrorIs(t, err, context.Canceled)
+	require.Equal(t, []any{"expires", "later"}, checked)
+	count, err = c.CountAll(ctx, &backends.CountAllParams{})
+	require.NoError(t, err)
+	require.EqualValues(t, 3, count.Count)
 	params.TTLMatch = match
 
 	result, err = c.DeleteAll(ctx, params)

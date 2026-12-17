@@ -110,6 +110,25 @@ func (c *collection) Query(ctx context.Context, params *backends.QueryParams) (*
 	}, nil
 }
 
+// writeBatch keeps document DML in one transaction. A failed insert batch
+// may be retried one document at a time by the command handler.
+func (c *collection) writeBatch(ctx context.Context, n int, write func(*fsql.Tx, int) error) error {
+	if n == 0 {
+		return nil
+	}
+	return c.hdb.InTransaction(ctx, func(tx *fsql.Tx) error {
+		for i := range n {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if err := write(tx, i); err != nil {
+				return err
+			}
+		}
+		return ctx.Err()
+	})
+}
+
 // InsertAll implements backends.Collection interface.
 func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllParams) (*backends.InsertAllResult, error) {
 	var owners map[string]struct{}
@@ -141,18 +160,23 @@ func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllPa
 
 	insertSQL := "INSERT INTO %q.%q VALUES('%s')"
 
-	for _, doc := range params.Docs {
+	err = c.writeBatch(ctx, len(params.Docs), func(tx *fsql.Tx, i int) error {
+		doc := params.Docs[i]
 		jsonBytes, err := marshalHana(doc)
 		if err != nil {
-			return nil, lazyerrors.Error(err)
+			return lazyerrors.Error(err)
 		}
 
 		line := fmt.Sprintf(insertSQL, c.database, c.name, jsonBytes)
 
-		_, err = c.hdb.ExecContext(ctx, line)
+		_, err = tx.ExecContext(ctx, line)
 		if err != nil {
-			return nil, lazyerrors.Error(err)
+			return lazyerrors.Error(err)
 		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 
 	if len(owners) != 0 {
@@ -188,10 +212,11 @@ func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllPa
 
 	updateSQL := "UPDATE %q.%q SET %q = parse_json('%s') WHERE \"_id\" = '%s'"
 
-	for i, doc := range params.Docs {
+	err = c.writeBatch(ctx, len(params.Docs), func(tx *fsql.Tx, i int) error {
+		doc := params.Docs[i]
 		jsonBytes, err := marshalHana(doc)
 		if err != nil {
-			return nil, lazyerrors.Error(err)
+			return lazyerrors.Error(err)
 		}
 
 		id := params.LookupID(i)
@@ -199,17 +224,21 @@ func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllPa
 
 		line := fmt.Sprintf(updateSQL, c.database, c.name, c.name, jsonBytes, id)
 
-		execResult, err := c.hdb.ExecContext(ctx, line)
+		execResult, err := tx.ExecContext(ctx, line)
 		if err != nil {
-			return nil, lazyerrors.Error(err)
+			return lazyerrors.Error(err)
 		}
 
 		numRows, err := execResult.RowsAffected()
 		if err != nil {
-			return nil, lazyerrors.Error(err)
+			return lazyerrors.Error(err)
 		}
 
 		res.Updated += int32(numRows)
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 
 	return &res, nil
@@ -238,21 +267,26 @@ func (c *collection) DeleteAll(ctx context.Context, params *backends.DeleteAllPa
 	var res backends.DeleteAllResult
 	deleteSQL := "DELETE FROM %q.%q WHERE \"_id\" = %s"
 
-	for _, id := range params.IDs {
+	err = c.writeBatch(ctx, len(params.IDs), func(tx *fsql.Tx, i int) error {
+		id := params.IDs[i]
 		idString := jsonToHanaQueryString(string(must.NotFail(sjson.MarshalSingleValue(id))))
 		line := fmt.Sprintf(deleteSQL, c.database, c.name, idString)
 
-		execResult, err := c.hdb.ExecContext(ctx, line)
+		execResult, err := tx.ExecContext(ctx, line)
 		if err != nil {
-			return nil, lazyerrors.Error(err)
+			return lazyerrors.Error(err)
 		}
 
 		numRows, err := execResult.RowsAffected()
 		if err != nil {
-			return nil, lazyerrors.Error(err)
+			return lazyerrors.Error(err)
 		}
 
 		res.Deleted += int32(numRows)
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 
 	return &res, nil

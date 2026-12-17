@@ -392,6 +392,9 @@ func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllPa
 	err = metadata.InIndexWriteTransaction(ctx, p, c.dbName, meta.TableName, params.Docs, func(tx *fsql.Tx, current *metadata.Collection) error {
 		if c.name == backends.SearchIndexCatalogName {
 			for _, doc := range params.Docs {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
 				value, _ := doc.Get("owner")
 				owner, ok := value.(string)
 				if !ok || owner == "" {
@@ -427,7 +430,7 @@ func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllPa
 			var q string
 			var args []any
 
-			q, args, err = prepareInsertStatement(c.dbName, meta.TableName, meta.Capped(), batch, hashed...)
+			q, args, err = prepareInsertStatement(ctx, c.dbName, meta.TableName, meta.Capped(), batch, hashed...)
 			if err != nil {
 				return lazyerrors.Error(err)
 			}
@@ -498,6 +501,9 @@ func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllPa
 		q := base + idEquals()
 
 		for i, doc := range params.Docs {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			var b []byte
 
 			b, err = sjson.Marshal(doc)
@@ -590,6 +596,9 @@ func (c *collection) DeleteAll(ctx context.Context, params *backends.DeleteAllPa
 		args = make([]any, len(params.IDs))
 
 		for i, id := range params.IDs {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			placeholders[i] = "?"
 			// The stored value is JSON, and the comparison is against JSON_EXTRACT, so
 			// the argument is the id's own sjson text parsed back the same way every
@@ -604,6 +613,9 @@ func (c *collection) DeleteAll(ctx context.Context, params *backends.DeleteAllPa
 		args = make([]any, len(params.RecordIDs))
 
 		for i, id := range params.RecordIDs {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			placeholders[i] = "?"
 			args[i] = id
 		}
@@ -622,6 +634,9 @@ func (c *collection) DeleteAll(ctx context.Context, params *backends.DeleteAllPa
 	if column == metadata.IDColumn {
 		legacyPlaceholders := make([]string, len(placeholders))
 		for i := range placeholders {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			legacyPlaceholders[i] = "JSON_EXTRACT(?, '$')"
 		}
 

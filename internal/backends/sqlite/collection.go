@@ -324,6 +324,9 @@ func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllPa
 	if meta.TimeSeries() {
 		opts := meta.Settings.TimeSeries
 		for _, doc := range params.Docs {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			value, _ := doc.Get(opts.TimeField)
 			if _, ok := value.(time.Time); !ok {
 				return nil, &backends.InvalidTimeSeriesMeasurementError{TimeField: opts.TimeField}
@@ -334,6 +337,9 @@ func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllPa
 	err = db.InTransaction(ctx, func(tx *fsql.Tx) error {
 		if c.name == backends.SearchIndexCatalogName {
 			for _, doc := range params.Docs {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
 				value, _ := doc.Get("owner")
 				owner, ok := value.(string)
 				if !ok || owner == "" {
@@ -372,7 +378,7 @@ func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllPa
 			i := min(batchSize, len(docs))
 			batch, docs = docs[:i], docs[i:]
 
-			q, args, err := prepareInsertStatement(meta.TableName, meta.HasRecordIDs(), meta.JSONB(), batch)
+			q, args, err := prepareInsertStatement(ctx, meta.TableName, meta.HasRecordIDs(), meta.JSONB(), batch)
 			if err != nil {
 				return lazyerrors.Error(err)
 			}
@@ -454,6 +460,9 @@ func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllPa
 		}
 
 		for i, doc := range params.Docs {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			b, err := sjson.Marshal(doc)
 			if err != nil {
 				return lazyerrors.Error(err)
@@ -538,6 +547,9 @@ func (c *collection) DeleteAll(ctx context.Context, params *backends.DeleteAllPa
 		args = make([]any, len(params.IDs))
 
 		for i, id := range params.IDs {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			placeholders[i] = "?"
 			args[i] = string(must.NotFail(sjson.MarshalSingleValue(id)))
 		}
@@ -548,6 +560,9 @@ func (c *collection) DeleteAll(ctx context.Context, params *backends.DeleteAllPa
 		args = make([]any, len(params.RecordIDs))
 
 		for i, id := range params.RecordIDs {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			placeholders[i] = "?"
 			args[i] = id
 		}

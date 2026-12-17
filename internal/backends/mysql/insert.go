@@ -15,6 +15,7 @@
 package mysql
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
@@ -27,7 +28,7 @@ import (
 // prepareInsertStatement returns a statement and arguments for inserting the given documents.
 //
 // If capped is true, it returns a statement and arguments for inserting record IDs and documents.
-func prepareInsertStatement(schema, tableName string, capped bool, docs []*types.Document, hashed ...metadata.IndexInfo) (string, []any, error) {
+func prepareInsertStatement(ctx context.Context, schema, tableName string, capped bool, docs []*types.Document, hashed ...metadata.IndexInfo) (string, []any, error) {
 	var args []any
 	columns := []string{metadata.DefaultColumn}
 	if capped {
@@ -40,6 +41,9 @@ func prepareInsertStatement(schema, tableName string, capped bool, docs []*types
 	rows := make([]string, len(docs))
 	placeholders := "(" + strings.Repeat("?, ", len(columns)-1) + "?)"
 	for i, doc := range docs {
+		if err := ctx.Err(); err != nil {
+			return "", nil, err
+		}
 		b, err := sjson.Marshal(doc)
 		if err != nil {
 			return "", nil, lazyerrors.Error(err)

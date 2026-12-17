@@ -15,6 +15,7 @@
 package sqlite
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
@@ -27,7 +28,7 @@ import (
 // prepareInsertStatement returns a statement and arguments for inserting the given documents.
 //
 // It includes explicit record IDs when the table stores them.
-func prepareInsertStatement(tableName string, hasRecordIDs, jsonb bool, docs []*types.Document) (string, []any, error) {
+func prepareInsertStatement(ctx context.Context, tableName string, hasRecordIDs, jsonb bool, docs []*types.Document) (string, []any, error) {
 	var args []any
 	rows := make([]string, len(docs))
 
@@ -39,6 +40,9 @@ func prepareInsertStatement(tableName string, hasRecordIDs, jsonb bool, docs []*
 	}
 
 	for i, doc := range docs {
+		if err := ctx.Err(); err != nil {
+			return "", nil, err
+		}
 		b, err := sjson.Marshal(doc)
 		if err != nil {
 			return "", nil, lazyerrors.Error(err)

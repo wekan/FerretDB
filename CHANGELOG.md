@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Wrap SAP HANA DocStore insert, update and delete batches in a SQL
+  transaction. Check cancellation while preparing native SQL batches and
+  processing shared SQL rows. Cover interrupted bulk deletes with TTL
+  rechecks and rollback of earlier deletions.
+
 - Stop canceled insert, update and delete batches before later statements,
   including unordered batches. Skip per-document retries of a failed bulk
   insert after cancellation and check buffered matches before updating.
