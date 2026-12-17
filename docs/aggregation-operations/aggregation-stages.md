@@ -832,15 +832,19 @@ same collection or database watch while its history is retained. Use
 `resumeAfter` with the resume token to continue after a particular event.
 A cursor that has yet to scan an event omits `operationTime`.
 
-SQLite assigns one `clusterTime` to a new write across collection and
+SQLite and PostgreSQL assign one `clusterTime` to a new write across collection and
 database watches in the same database. For example, if both watches were
 recording an insert, you can reopen the collection watch with the database
 event's `clusterTime` as `startAtOperationTime` to replay that insert.
 The clock advances in the write transaction and survives a restart.
 Resume tokens still identify positions in individual journals. Use them
 only with the original watch scope. Entries recorded before the clock
-upgrade and PostgreSQL journals use journal-local timestamps. There is
-no deployment-wide clock.
+upgrade retain journal-local timestamps. There is no deployment-wide clock.
+
+On PostgreSQL, writes to watched collections in one database lock a
+shared clock row before updating journal heads. A long-running write
+transaction can delay writers to other watched collections until it
+commits or rolls back. Keep those transactions short.
 
 For SQLite and PostgreSQL update events, explicit `$set` assignments of
 whole documents or arrays appear as complete values in `updatedFields`,

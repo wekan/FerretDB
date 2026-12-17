@@ -32,7 +32,7 @@ func ensureRetiredJournals(ctx context.Context, tx pgx.Tx, dbName string) error 
 	return err
 }
 
-func retireCollectionJournal(ctx context.Context, tx pgx.Tx, dbName string, c *Collection, change backends.CollectionChange) (bool, error) {
+func retireCollectionJournal(ctx context.Context, tx pgx.Tx, dbName string, c *Collection, change *lifecycleEvent) (bool, error) {
 	id := c.changeJournalID()
 	table := changeJournalName(dbName, id)
 	var exists bool
@@ -45,7 +45,7 @@ func retireCollectionJournal(ctx context.Context, tx pgx.Tx, dbName string, c *C
 	if err := appendLifecycleEvent(ctx, tx, id, dbName, change, false); err != nil {
 		return false, err
 	}
-	if err := appendLifecycleEvent(ctx, tx, id, dbName, backends.CollectionChange{Operation: "invalidate"}, false); err != nil {
+	if err := appendLifecycleEvent(ctx, tx, id, dbName, &lifecycleEvent{CollectionChange: backends.CollectionChange{Operation: "invalidate"}}, false); err != nil {
 		return false, err
 	}
 	next := &changeJournal{dbName: dbName, name: c.Name}

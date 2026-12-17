@@ -134,6 +134,28 @@ func (j *changeJournal) install(ctx context.Context, tx pgx.Tx, source string) e
 	return j.installTriggers(ctx, tx, source)
 }
 
+func changeClockName(dbName string) string {
+	return pgx.Identifier{dbName, backends.ReservedPrefix + "change_clock"}.Sanitize()
+}
+
+// Locking the singleton before journal heads orders writes across collections.
+// The clock rolls back with its transaction. Each second has 2^32 increments.
+func advanceChangeClock(dbName string) string {
+	return "UPDATE " + changeClockName(dbName) + ` SET tick = greatest(tick+1,
+ floor(extract(epoch FROM clock_timestamp())) * 4294967296 + 1)`
+}
+
+const packedChangeTime = `((div(tick,4294967296)::bigint << 32) | mod(tick,4294967296)::bigint)`
+
+func ensureChangeClock(ctx context.Context, tx pgx.Tx, dbName string) error {
+	table := changeClockName(dbName)
+	if _, err := tx.Exec(ctx, "CREATE TABLE IF NOT EXISTS "+table+" (singleton boolean PRIMARY KEY CHECK(singleton), tick numeric(20,0) NOT NULL)"); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, "INSERT INTO "+table+" VALUES (true,0) ON CONFLICT DO NOTHING")
+	return err
+}
+
 func (j *changeJournal) triggerFunctionSQL() string {
 	var namespaceCondition, namespaceValue string
 	if j.databaseWide {
@@ -147,6 +169,7 @@ DECLARE
     after_doc jsonb;
     op text := lower(TG_OP);
     event_seq bigint;
+    shared_time bigint;
     event_bytes bigint;
     cumulative_bytes bigint;
     event_time timestamptz;
@@ -155,6 +178,7 @@ DECLARE
     images_disabled boolean;
 BEGIN
     IF TG_LEVEL = 'STATEMENT' THEN
+     PERFORM tick FROM %[6]s FOR UPDATE;
      PERFORM seq FROM %[1]s WHERE seq = 0 FOR UPDATE;
      RETURN NULL;
     END IF;
@@ -168,8 +192,17 @@ BEGIN
      IF before_doc IS NOT DISTINCT FROM after_doc THEN RETURN NULL; END IF;
      IF current_setting('ferretdb.change_replacement', true) = 'on' THEN op := 'replace'; END IF;
     END IF;
+    -- The database AFTER trigger fires first by name. When both journals
+    -- are active the collection trigger reuses the time for this exact row.
+    IF TG_NAME = '_ferretdb_change_db' OR left(collection_name,7) = 'system.' OR NOT EXISTS (
+        SELECT 1 FROM pg_trigger WHERE tgrelid = TG_RELID AND tgname = '_ferretdb_change_db' AND tgenabled <> 'D'
+    ) THEN
+        %[7]s RETURNING %[8]s INTO STRICT shared_time;
+    ELSE
+        SELECT %[8]s INTO STRICT shared_time FROM %[6]s;
+    END IF;
     IF images_disabled THEN op := '!' || op; END IF;
-    op := coalesce(nullif(collection_uuid, '') || '|', '') || op;
+    op := '@' || shared_time || ':' || coalesce(nullif(collection_uuid, '') || '|', '') || op;
     event_bytes := coalesce(octet_length(before_doc::text), 0) + coalesce(octet_length(after_doc::text), 0);
 
     UPDATE %[1]s SET total = total + 1, bytes = bytes + event_bytes,
@@ -181,7 +214,7 @@ BEGIN
      (seq <= event_seq - 10000 OR bytes <= cumulative_bytes - 67108864);
     RETURN NULL;
 END;
-`, j.table, DefaultColumn, metadata, namespaceCondition, namespaceValue)
+`, j.table, DefaultColumn, metadata, namespaceCondition, namespaceValue, changeClockName(j.dbName), advanceChangeClock(j.dbName), packedChangeTime)
 	return "CREATE OR REPLACE FUNCTION " + j.table + "() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog AS " + quoteString(body)
 }
 
@@ -248,8 +281,15 @@ func (r *Registry) SetChangeStreamImages(ctx context.Context, dbName, name strin
 func (j *changeJournal) refreshJournalTriggerFunction(ctx context.Context, tx pgx.Tx) error {
 	var legacy bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_proc
-		WHERE oid = pg_catalog.to_regprocedure($1) AND strpos(prosrc, 'collection_uuid') = 0)`,
+		WHERE oid = pg_catalog.to_regprocedure($1) AND (strpos(prosrc, 'collection_uuid') = 0 OR strpos(prosrc,'shared_time')=0))`,
 		j.table+"()").Scan(&legacy); err != nil || !legacy {
+		return err
+	}
+	if err := ensureChangeClock(ctx, tx, j.dbName); err != nil {
+		return err
+	}
+	// Advance beyond retained legacy timestamps without changing old tokens.
+	if _, err := tx.Exec(ctx, "UPDATE "+changeClockName(j.dbName)+" SET tick=greatest(tick,(SELECT floor(extract(epoch FROM wall_time))*4294967296+total FROM "+j.table+" WHERE seq=0 AND total>0))"); err != nil {
 		return err
 	}
 	_, err := tx.Exec(ctx, j.triggerFunctionSQL())
@@ -257,6 +297,9 @@ func (j *changeJournal) refreshJournalTriggerFunction(ctx context.Context, tx pg
 }
 
 func (j *changeJournal) create(ctx context.Context, tx pgx.Tx) error {
+	if err := ensureChangeClock(ctx, tx, j.dbName); err != nil {
+		return err
+	}
 	var namespaceColumn string
 	if j.databaseWide {
 		namespaceColumn = ", collection text"

@@ -18,6 +18,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 	"time"
 
@@ -145,6 +146,18 @@ func (p UpdateJournalPaths) JournalOperation() (string, error) {
 
 // DecodeJournalOperation reads the collection identity and update provenance from the journal operation.
 func (r *ChangeRecord) DecodeJournalOperation(operation string) error {
+	// Older journals have no timestamp prefix. Operation suffixes remain
+	// available to the transaction's update classification queries.
+	if raw, ok := strings.CutPrefix(operation, "@"); ok {
+		stamp, op, found := strings.Cut(raw, ":")
+		value, err := strconv.ParseInt(stamp, 10, 64)
+		if !found || err != nil {
+			return errors.New("invalid change journal timestamp")
+		}
+		r.ClusterTime = types.Timestamp(value)
+		operation = op
+	}
+
 	if id, rest, ok := strings.Cut(operation, "|"); ok && len(id) == 36 {
 		if parsed, err := uuid.Parse(id); err == nil {
 			r.CollectionUUID = types.Binary{B: parsed[:], Subtype: types.BinaryUUID}

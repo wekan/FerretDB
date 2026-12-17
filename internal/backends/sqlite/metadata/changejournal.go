@@ -19,7 +19,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
@@ -48,7 +47,6 @@ type ChangeJournal struct {
 
 // ChangeRecord stores the persisted images, in the same format as the collection.
 type ChangeRecord struct {
-	ClusterTime    uint64
 	Sequence       int64
 	WallTimeMillis int64
 	Operation      string
@@ -349,17 +347,6 @@ func (j *ChangeJournal) Read(ctx context.Context, sequence int64, limit int) (Ch
 			return ChangeBatch{}, backends.ErrChangeJournalInvalidated
 		}
 		if record.Sequence != 0 {
-			// Older records have no timestamp prefix. Operation suffixes remain
-			// available to the transaction's update classification queries.
-			if raw, ok := strings.CutPrefix(record.Operation, "@"); ok {
-				stamp, op, found := strings.Cut(raw, ":")
-				value, parseErr := strconv.ParseInt(stamp, 10, 64)
-				if !found || parseErr != nil {
-					return ChangeBatch{}, fmt.Errorf("invalid journal timestamp %q", stamp)
-				}
-				record.ClusterTime = uint64(value)
-				record.Operation = op
-			}
 			batch.Records = append(batch.Records, record)
 		}
 	}

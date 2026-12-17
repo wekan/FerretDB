@@ -109,6 +109,7 @@ func TestChangeJournalTransactions(t *testing.T) {
 	for i, record := range batch.Records {
 		require.EqualValues(t, i+1, record.Sequence)
 		require.False(t, record.WallTime.IsZero())
+		require.NotZero(t, record.ClusterTime)
 
 		id, err := record.After.Get("_id")
 		require.NoError(t, err)
@@ -195,7 +196,7 @@ func TestDatabaseChangeJournalCommitOrder(t *testing.T) {
 	require.Equal(t, "create", created.Records[0].Operation)
 	require.Equal(t, "create", created.Records[1].Operation)
 	head := created.Latest
-	_, err = r.OpenChangeJournal(ctx, dbName, "first")
+	firstJournal, err := r.OpenChangeJournal(ctx, dbName, "first")
 	require.NoError(t, err)
 
 	document := func(id string) []byte {
@@ -252,6 +253,12 @@ func TestDatabaseChangeJournalCommitOrder(t *testing.T) {
 	require.Equal(t, "first", page.Records[0].Collection)
 	require.Equal(t, "second", page.Records[1].Collection)
 
+	firstPage, err := firstJournal.Read(ctx, 0, 10)
+	require.NoError(t, err)
+	require.Len(t, firstPage.Records, 1)
+	require.NotZero(t, page.Records[0].ClusterTime)
+	require.Equal(t, page.Records[0].ClusterTime, firstPage.Records[0].ClusterTime)
+	require.Greater(t, page.Records[1].ClusterTime, page.Records[0].ClusterTime)
 	pending, err := r.OpenChangeJournal(ctx, dbName, "after_restart")
 	require.NoError(t, err)
 	require.Zero(t, pending.Position())
@@ -282,6 +289,32 @@ func TestDatabaseChangeJournalCommitOrder(t *testing.T) {
 	gotID, err := firstEvent.Records[1].After.Get("_id")
 	require.NoError(t, err)
 	require.Equal(t, "after restart", gotID)
+	after, err := journal.Read(ctx, resumed.Latest, 10)
+	require.NoError(t, err)
+	require.Len(t, after.Records, 2)
+	require.Greater(t, after.Records[0].ClusterTime, page.Records[1].ClusterTime)
+	for i, event := range firstEvent.Records {
+		require.Equal(t, event.ClusterTime, after.Records[i].ClusterTime)
+	}
+
+	// Force the last increment of a future second, then cross the boundary
+	// within one statement. Each row has two AFTER triggers.
+	_, err = p.Exec(ctx, "UPDATE "+changeClockName(dbName)+" SET tick=4000000000::numeric*4294967296+4294967294")
+	require.NoError(t, err)
+	_, err = p.Exec(ctx, firstInsert+", ($2)", document("multi1"), document("multi2"))
+	require.NoError(t, err)
+	multi, err := journal.Read(ctx, after.Latest, 10)
+	require.NoError(t, err)
+	require.Len(t, multi.Records, 2)
+	firstJournal, err = r.OpenChangeJournal(ctx, dbName, "first")
+	require.NoError(t, err)
+	local, err := firstJournal.Read(ctx, firstPage.Latest, 10)
+	require.NoError(t, err)
+	require.Len(t, local.Records, 2)
+	for i, event := range multi.Records {
+		require.Equal(t, types.Timestamp(uint64(4000000001)<<32-1+uint64(i)), event.ClusterTime)
+		require.Equal(t, event.ClusterTime, local.Records[i].ClusterTime)
+	}
 
 }
 

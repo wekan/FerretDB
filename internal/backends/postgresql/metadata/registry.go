@@ -332,7 +332,8 @@ func (r *Registry) initCollections(ctx context.Context, dbName string, p *pgxpoo
 			}
 		}
 	}
-	if len(colls) != 0 {
+	// An empty schema can still have a database watch that needs a trigger upgrade.
+	if len(colls) != 0 || r.nativePostgreSQL {
 		if err := pool.InTransaction(ctx, p, func(tx pgx.Tx) error {
 			if err := lockDatabaseJournalDDL(ctx, tx, dbName); err != nil {
 				return err
@@ -746,11 +747,11 @@ func (r *Registry) collectionCreate(ctx context.Context, p *pgxpool.Pool, params
 			if err := installDatabaseJournalTriggers(ctx, tx, dbName, tableName); err != nil {
 				return err
 			}
-			change := backends.CollectionChange{
+			change := &lifecycleEvent{CollectionChange: backends.CollectionChange{
 				Operation: "create", Name: collectionName, UUID: c.UUID,
 				CappedSize: params.CappedSize, CappedDocuments: params.CappedDocuments,
 				ImagesEnabled: params.ChangeStreamImages != nil && *params.ChangeStreamImages,
-			}
+			}}
 			if id != "" {
 				if err := appendLifecycleEvent(ctx, tx, id, dbName, change, false); err != nil {
 					return err
@@ -923,7 +924,7 @@ func (r *Registry) collectionDrop(ctx context.Context, p *pgxpool.Pool, dbName, 
 	return true, nil
 }
 
-func (r *Registry) dropCollectionInTransaction(ctx context.Context, tx pgx.Tx, dbName string, c *Collection, replacement *backends.CollectionChange) error {
+func (r *Registry) dropCollectionInTransaction(ctx context.Context, tx pgx.Tx, dbName string, c *Collection, replacement *lifecycleEvent) error {
 	arg, err := sjson.MarshalSingleValue(c.Name)
 	if err != nil {
 		return err
@@ -951,9 +952,9 @@ func (r *Registry) dropCollectionInTransaction(ctx context.Context, tx pgx.Tx, d
 	if err := dropUniqueSparseKeys(ctx, tx, dbName, c.Indexes); err != nil {
 		return err
 	}
-	change := backends.CollectionChange{Operation: "drop", Name: c.Name, UUID: c.UUID}
+	change := &lifecycleEvent{CollectionChange: backends.CollectionChange{Operation: "drop", Name: c.Name, UUID: c.UUID}}
 	if replacement != nil {
-		change = *replacement
+		change = replacement
 	}
 	retired, err := retireCollectionJournal(ctx, tx, dbName, c, change)
 	if err != nil {
@@ -1045,7 +1046,7 @@ func (r *Registry) CollectionRename(ctx context.Context, dbName string, params *
 			if expected != nil && target == nil {
 				return backends.ErrRenameTargetChanged
 			}
-			change := backends.CollectionChange{Operation: "rename", Name: oldCollectionName, UUID: c.UUID, Target: newCollectionName}
+			change := &lifecycleEvent{CollectionChange: backends.CollectionChange{Operation: "rename", Name: oldCollectionName, UUID: c.UUID, Target: newCollectionName}}
 			if target != nil {
 				if err := readCollectionMetadata(ctx, tx, dbName, target); err != nil {
 					if expected != nil && errors.Is(err, pgx.ErrNoRows) {
@@ -1063,7 +1064,7 @@ func (r *Registry) CollectionRename(ctx context.Context, dbName string, params *
 					}
 				}
 				change.DropTargetUUID = target.UUID
-				if err := r.dropCollectionInTransaction(ctx, tx, dbName, target, &change); err != nil {
+				if err := r.dropCollectionInTransaction(ctx, tx, dbName, target, change); err != nil {
 					return err
 				}
 			}
@@ -1485,7 +1486,8 @@ func recordWatchedCollectionChanges(ctx context.Context, tx pgx.Tx, dbName, jour
 			return err
 		}
 	}
-	for _, change := range changes {
+	for _, entry := range changes {
+		change := &lifecycleEvent{CollectionChange: entry}
 		if recording {
 			if err := appendLifecycleEvent(ctx, tx, journalID, dbName, change, false); err != nil {
 				return err

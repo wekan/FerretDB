@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Share PostgreSQL change timestamps across collection and database
+  watches. Preserve resume token positions and old journal entries.
+  Test cross-watch replay, commit ordering, restart, and BSON timestamp
+  rollover during a multi-row insert on PostgreSQL 16.
 - Share a persistent logical clock between SQLite collection and database
   change streams. A write visible in both journals has one `clusterTime`
   even when the journal positions differ. Keep existing resume tokens and

@@ -33,8 +33,8 @@ import (
 
 func TestAggregateChangeStreamSharedClock(t *testing.T) {
 	t.Parallel()
-	if !setup.IsSQLite(t) {
-		t.Skip("requires the SQLite database clock")
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) {
+		t.Skip("requires a local change journal")
 	}
 	env := setup.SetupWithOpts(t, nil)
 	ctx, cancel := context.WithTimeout(env.Ctx, 15*time.Second)

@@ -134,7 +134,12 @@ func installDatabaseJournalTriggers(ctx context.Context, tx pgx.Tx, dbName, tabl
 }
 
 // recordCollectionChange appends a namespace event to the shared transaction head.
-func recordCollectionChange(ctx context.Context, tx pgx.Tx, dbName string, change backends.CollectionChange) error {
+type lifecycleEvent struct {
+	backends.CollectionChange
+	prefix string
+}
+
+func recordCollectionChange(ctx context.Context, tx pgx.Tx, dbName string, change *lifecycleEvent) error {
 	if !change.Visible() {
 		return nil
 	}
@@ -145,14 +150,22 @@ func recordCollectionChange(ctx context.Context, tx pgx.Tx, dbName string, chang
 	return appendLifecycleEvent(ctx, tx, id, dbName, change, true)
 }
 
-func appendLifecycleEvent(ctx context.Context, tx pgx.Tx, id, dbName string, change backends.CollectionChange, databaseWide bool) error {
+func appendLifecycleEvent(ctx context.Context, tx pgx.Tx, id, dbName string, change *lifecycleEvent, databaseWide bool) error {
 	fields, values := "", ""
 	payload, err := sjson.Marshal(change.EventFields(dbName))
 	if err != nil {
 		return err
 	}
 
-	args := []any{change.Operation, payload}
+	// A rename can touch both namespace journals and the database journal.
+	if change.prefix == "" {
+		var stamp int64
+		if err := tx.QueryRow(ctx, advanceChangeClock(dbName)+" RETURNING "+packedChangeTime).Scan(&stamp); err != nil {
+			return err
+		}
+		change.prefix = fmt.Sprintf("@%d:", stamp)
+	}
+	args := []any{change.prefix + change.Operation, payload}
 	if databaseWide {
 		fields, values = ", collection", ", $3"
 		args = append(args, change.Name)
@@ -201,7 +214,7 @@ func dropDatabaseWithHistory(ctx context.Context, tx pgx.Tx, dbName string) erro
 		if err := dropUniqueSparseKeys(ctx, tx, dbName, c.Indexes); err != nil {
 			return err
 		}
-		change := backends.CollectionChange{Operation: "drop", Name: c.Name, UUID: c.UUID}
+		change := &lifecycleEvent{CollectionChange: backends.CollectionChange{Operation: "drop", Name: c.Name, UUID: c.UUID}}
 		retired, err := retireCollectionJournal(ctx, tx, dbName, c, change)
 		if err != nil {
 			return err
@@ -231,7 +244,7 @@ func retireDatabaseJournal(ctx context.Context, tx pgx.Tx, dbName string) error 
 		return err
 	}
 	for _, operation := range []string{"dropDatabase", "invalidate"} {
-		if err := appendLifecycleEvent(ctx, tx, id, dbName, backends.CollectionChange{Operation: operation}, true); err != nil {
+		if err := appendLifecycleEvent(ctx, tx, id, dbName, &lifecycleEvent{CollectionChange: backends.CollectionChange{Operation: operation}}, true); err != nil {
 			return err
 		}
 	}
