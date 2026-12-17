@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Support `lucene.bulgarian` and `lucene.czech` in search indexes. Remove
+  stopwords and match inflected forms using language-specific light
+  stemming. Add Lucene examples and mixed-case search tests.
+
 - Add `lucene.bengali` and `lucene.hindi` search analyzers with Indic
   character composition, decimal digit conversion, spelling normalization,
   stopword removal and light stemming.

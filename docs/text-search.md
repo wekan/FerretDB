@@ -102,7 +102,8 @@ db.articles.aggregate([{ $search: {
 
 Append one of the following names to `lucene.` in lowercase.
 
-- `arabic`, `armenian`, `basque`, `bengali`, `catalan`, `cjk`, `danish`, `dutch`, `english`, `finnish`, `french`
+- `arabic`, `armenian`, `basque`, `bengali`, `bulgarian`, `catalan`, `cjk`, `czech`
+- `danish`, `dutch`, `english`, `finnish`, `french`
 - `german`, `greek`, `hindi`, `hungarian`, `irish`, `italian`, `lithuanian`, `norwegian`, `portuguese`
 - `romanian`, `russian`, `spanish`, `swedish`, `turkish`
 
@@ -133,6 +134,13 @@ to ASCII and compose Indic character sequences before normalizing spelling,
 removing stopwords and applying light stemming. For example, `বারী 123`
 matches `বাড়ী ১২৩` in Bengali, and `हिंदी 123` matches `हिन्दी १२३` in
 Hindi with `matchCriteria` set to `all`.
+
+The `lucene.bulgarian` analyzer removes common definite articles and
+plural endings, so `град` matches `градовете`. It also handles vowel
+changes such as `компютър` and `компютри`. The `lucene.czech` analyzer
+handles case and possessive endings and consonant changes. A query for
+`český kluk` matches `Čeští kluci` with `matchCriteria` set to `all`.
+Both analyzers lowercase words and remove stopwords before stemming.
 
 The `lucene.catalan` analyzer removes elided articles and pronouns such
 as `l’` and `d'` before checking stopwords. It keeps the middle dot in
@@ -169,8 +177,9 @@ consisting entirely of stopwords produces no hits.
 For control over the order of these steps, use a custom analyzer with
 `tokenFilters: [{ type: "lowercase" }, { type: "snowballStemming", stemmerName: "finnish" }]`.
 The [stemming filter](https://www.mongodb.com/docs/search/indexes/analyzers/token-filters/)
-accepts the names above except `bengali`, `cjk`, `greek` and `hindi`, without
-the `lucene.` prefix, plus `porter`.
+accepts the names above without the `lucene.` prefix, plus `porter`.
+The `bengali`, `bulgarian`, `cjk`, `czech`, `greek` and `hindi` analyzers
+are unavailable as Snowball filters.
 The custom Arabic filter uses Snowball stemming. Use `{ type: "porterStemming" }` for the original English
 Porter algorithm. Both filters preserve stopwords unless another filter
 removes them.
