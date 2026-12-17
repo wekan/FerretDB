@@ -181,6 +181,7 @@ type textClause struct {
 }
 
 type searchState struct {
+	synonymErr  error
 	frequencies searchFrequencies
 	synonyms    map[*textClause]*synonymQuery
 	keys        []string
@@ -328,7 +329,11 @@ func (s *textClause) frequencies(doc *types.Document, path []string, state *sear
 	freq := state.counts
 	clear(freq)
 	if query := state.synonyms[s]; query != nil {
-		return scanSearchValues(doc, path, func(value string) int { return query.count(value, s.analyzer, freq) })
+		length := scanSearchValues(doc, path, func(value string) int { return query.count(value, s.analyzer, freq) })
+		if query.err != nil {
+			state.synonymErr = query.err
+		}
+		return length
 	}
 	if s.fuzzy != nil {
 		if terms := state.cutoffs[s]; terms != nil {
@@ -395,6 +400,9 @@ func (s *textSearch) collectBM25(ctx context.Context, input types.DocumentsItera
 		for clause, fields := range state.fields {
 			for i, path := range clause.paths {
 				length := clause.frequencies(doc, path, state)
+				if state.synonymErr != nil {
+					return nil, state.synonymErr
+				}
 				if length == 0 {
 					continue
 				}
@@ -461,7 +469,12 @@ func (s *textSearch) ProcessWithStats(ctx context.Context, input types.Documents
 	sourceIndex := -1
 	freq := &searchState{counts: map[string]float64{}, matched: map[string]bool{}}
 	defer freq.frequencies.Close()
-	if err := s.prepareSynonyms(ctx, freq); err != nil {
+	defer func() {
+		for _, q := range freq.synonyms {
+			q.alternatives.Close()
+		}
+	}()
+	if err := s.prepareSynonyms(ctx, freq, stats); err != nil {
 		return nil, err
 	}
 	if len(s.fuzzy) > 0 {
@@ -491,6 +504,9 @@ func (s *textSearch) ProcessWithStats(ctx context.Context, input types.Documents
 		}
 		sourceIndex++
 		score, ok := s.match(doc, freq)
+		if freq.synonymErr != nil {
+			return nil, freq.synonymErr
+		}
 		if freq.frequencies.err != nil {
 			return nil, freq.frequencies.err
 		}

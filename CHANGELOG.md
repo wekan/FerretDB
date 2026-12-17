@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Spill relevant synonym rules and sorted alternatives in local search
+  and fusion branches. Validate the entire source, select the longest
+  matching inputs and count duplicate alternatives once.
+
 - Spill fuzzy search expansions and BM25 document frequencies to disk
   in local search and fusion branches. Preserve per-term expansion limits,
   lexical tie breaks, score weighting and `$searchMeta` counts.

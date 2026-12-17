@@ -556,8 +556,8 @@ with `allowDiskUse: true`. The offset table spills with the documents. The score
 sort spills separately when its estimated size exceeds 100 MiB. Equal
 scores retain input order across sorted batches. BM25 document frequencies
 also spill separately at an estimated 100 MiB. FerretDB stores counters
-by field and query term in a temporary file. Field totals, query terms,
-synonym mappings and per-document match counts stay in memory.
+by field and query term in a temporary file. Field totals, query terms
+and per-document match counts stay in memory.
 Exact `$searchMeta` queries skip this buffering and ranking pass.
 
 ### Match synonyms
@@ -604,10 +604,18 @@ Explicit rules replace their inputs. Here `nyc` finds `new york`. Add
   and positions around removed stopwords can differ from Atlas.
 - Use the same analyzer for the mapping, field and query. Gram analyzers
   and the `fuzzy` option cannot be combined with synonym expansion.
-- Each search stage reads the selected source into memory at execution
-  time. Edits take effect on the next query. Malformed rules fail the
-  search. Source rules apply across the collection, including when a
+- Each search stage scans the selected source once at execution time.
+  Edits take effect on the next query. FerretDB validates every rule,
+  including rules that do not match the query. A malformed rule fails
+  the search. Source rules apply across the collection, including when a
   compound filter restricts the result to one tenant.
+- FerretDB buffers rules that can match the query and sorts the selected
+  alternatives by their analyzed tokens. With `allowDiskUse: true`, each
+  buffer can spill separately above an estimated 100 MiB. On disk, the
+  stage looks up alternatives by their first word and skips duplicate
+  mappings. With `allowDiskUse: false`, exceeding a buffer limit returns
+  a memory-limit error. Query positions and the rule currently being
+  analyzed still use memory.
 
 ### Match spelling variants
 

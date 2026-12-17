@@ -547,7 +547,7 @@ act_test() {
   go test -count=1 -run '^Test(IndexUnionStore|RomanianSearchLanguage|ArabicIrishSearchLanguages|GreekSearchLanguage|ArmenianBasqueSearchLanguages|CatalanLithuanianSearchLanguages|IndicSearch|SlavicSearch|LatvianSearch|IndonesianSearch|GalicianSearch|SoraniSearch)' ./internal/handler/common || return 1
   go test -count=1 ./internal/handler/common/aggregations/operators || return 1
   go test -count=1 -run '^TestVectorCandidateStream$' ./internal/backends/postgresql || return 1
-  go test -count=1 -run '^Test((Search|SearchDictionary|Fusion|Branch|VectorSearch)Spill|SearchCJK|SearchBrazilianPersian|SearchThai|SearchASCIIFolding|SearchHTMLStrip)$' ./internal/handler/common/aggregations/stages || return 1
+  go test -count=1 -run '^Test((Search|SearchDictionary|SearchSynonym|Fusion|Branch|VectorSearch)Spill|SearchCJK|SearchBrazilianPersian|SearchThai|SearchASCIIFolding|SearchHTMLStrip)$' ./internal/handler/common/aggregations/stages || return 1
   go test -count=1 -run '^Test(CommandClusterTime|SearchIndexCatalogPersists)$' ./internal/handler || return 1
   if [ -n "${TEST_POSTGRESQL_URL:-}" ]; then
     go test -count=1 -run '^TestDatabaseChangeJournalCommitOrder$' ./internal/backends/postgresql/metadata || return 1

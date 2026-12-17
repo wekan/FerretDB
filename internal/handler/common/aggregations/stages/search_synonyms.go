@@ -15,13 +15,16 @@
 package stages
 
 import (
+	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
 	"github.com/FerretDB/FerretDB/internal/util/must"
@@ -58,26 +61,6 @@ func (s *textSearch) parseSynonyms(def *types.Document, registry analyzerRegistr
 	})
 }
 
-type synonymNode struct {
-	next map[string]*synonymNode
-	// Share each group of alternatives across all its input phrases.
-	alternatives [][][]string
-	terminal     bool
-}
-
-func (n *synonymNode) descend(words []string) *synonymNode {
-	for _, word := range words {
-		if n.next == nil {
-			n.next = map[string]*synonymNode{}
-		}
-		if n.next[word] == nil {
-			n.next[word] = new(synonymNode)
-		}
-		n = n.next[word]
-	}
-	return n
-}
-
 func (src synonymSource) phrases(doc *types.Document, key string) ([][]string, error) {
 	raw, _ := doc.Get(key)
 	list, ok := raw.(*types.Array)
@@ -100,117 +83,223 @@ func (src synonymSource) phrases(doc *types.Document, key string) ([][]string, e
 	return phrases, nil
 }
 
-func (s *textSearch) loadSynonyms(ctx context.Context, src synonymSource) (*synonymNode, error) {
-	if src.analyzer == nil || s.open == nil {
-		return nil, searchError("Unknown synonym mapping")
-	}
-	it, err := s.open(ctx, src.collection)
+func (src synonymSource) rule(doc *types.Document) ([][]string, [][]string, error) {
+	output, err := src.phrases(doc, "synonyms")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	defer it.Close()
-	root := new(synonymNode)
-	for {
-		if err := ctx.Err(); err != nil {
-			return nil, err
+	kind, _ := doc.Get("mappingType")
+	switch kind {
+	case "equivalent":
+		if doc.Has("input") {
+			return nil, nil, searchError("Equivalent synonyms cannot specify input")
 		}
-		_, doc, err := it.Next()
-		if errors.Is(err, iterator.ErrIteratorDone) {
-			return root, nil
-		}
-		if err != nil {
-			return nil, err
-		}
-		output, err := src.phrases(doc, "synonyms")
-		if err != nil {
-			return nil, err
-		}
-		input := output
-		kind, _ := doc.Get("mappingType")
-		switch kind {
-		case "equivalent":
-			if doc.Has("input") {
-				return nil, searchError("Equivalent synonyms cannot specify input")
-			}
-		case "explicit":
-			input, err = src.phrases(doc, "input")
-			if err != nil {
-				return nil, err
-			}
-		default:
-			return nil, searchError("Expected explicit or equivalent synonym mappingType")
-		}
-		for _, phrase := range input {
-			node := root.descend(phrase)
-			node.alternatives = append(node.alternatives, output)
-		}
+		return output, output, nil
+	case "explicit":
+		input, err := src.phrases(doc, "input")
+		return input, output, err
+	default:
+		return nil, nil, searchError("Expected explicit or equivalent synonym mappingType")
 	}
 }
 
-type synonymQuery struct {
-	sequences [][]string
-	groups    int
-	starts    map[string][]synonymMatch
+// Keep one longest input length per position in the query, independent
+// of the size of the source collection.
+type synonymPosition struct {
+	words   []string
+	longest int
 }
+type synonymPlan struct {
+	sequences [][]synonymPosition
+	starts    map[string][]*synonymPosition
+}
+
+func planSynonyms(clause *textClause) *synonymPlan {
+	plan := &synonymPlan{starts: map[string][]*synonymPosition{}}
+	for _, raw := range clause.queries {
+		var words []string
+		clause.analyzer.analyze(raw, func(word string) { words = append(words, word) })
+		positions := make([]synonymPosition, len(words))
+		for i, word := range words {
+			positions[i].words = words[i:]
+			plan.starts[word] = append(plan.starts[word], &positions[i])
+		}
+		plan.sequences = append(plan.sequences, positions)
+	}
+	return plan
+}
+
+func (p *synonymPlan) consider(input [][]string) bool {
+	relevant := false
+	for _, phrase := range input {
+		for _, pos := range p.starts[phrase[0]] {
+			if len(phrase) >= pos.longest && len(phrase) <= len(pos.words) && slices.Equal(pos.words[:len(phrase)], phrase) {
+				pos.longest = len(phrase)
+				relevant = true
+			}
+		}
+	}
+	return relevant
+}
+
 type synonymMatch struct {
 	group string
 	words []string
 }
 
-// Resolve the longest input phrase once. Alternative spellings count
-// toward the same matchCriteria group and the same BM25 term frequency.
-func (root *synonymNode) expand(clause *textClause) *synonymQuery {
-	q := &synonymQuery{starts: map[string][]synonymMatch{}}
-	ids := map[*synonymNode]string{}
-	for _, raw := range clause.queries {
-		var words, sequence []string
-		clause.analyzer.analyze(raw, func(word string) { words = append(words, word) })
-		for len(words) > 0 {
-			node := root
-			var match *synonymNode
-			size := 1
-			for i, word := range words {
-				node = node.next[word]
-				if node == nil {
-					break
-				}
-				if len(node.alternatives) > 0 {
-					match = node
-					size = i + 1
-				}
-			}
-			if match == nil {
-				match = root.descend(words[:1])
-			}
-			if _, seen := ids[match]; !seen {
-				id := strconv.Itoa(q.groups)
-				ids[match] = id
+type synonymQuery struct {
+	starts       map[string][]synonymMatch
+	sequences    [][]string
+	groups       int
+	alternatives fusionSorter
+	ctx          context.Context
+	err          error
+}
+
+// Encoding the token array preserves boundaries even when the analyzer
+// produces punctuation, spaces or embedded separators.
+func synonymKey(words []string) string { return string(must.NotFail(json.Marshal(words))) }
+
+func compareSynonyms(a, b fusionHit) int {
+	return cmp.Or(cmp.Compare(a.id.(string), b.id.(string)), cmp.Compare(a.branch, b.branch))
+}
+
+func (q *synonymQuery) compile(plan *synonymPlan, phrase bool, src synonymSource, rules *fusionPayloads) error {
+	ids := map[string]int{}
+	for _, positions := range plan.sequences {
+		var sequence []string
+		for len(positions) > 0 {
+			pos := positions[0]
+			size := max(1, pos.longest)
+			key := synonymKey(pos.words[:size])
+			id, seen := ids[key]
+			if !seen {
+				id = q.groups
 				q.groups++
-				choices := match.alternatives
-				if len(choices) == 0 {
-					choices = [][][]string{{words[:1]}}
-				}
-				seen := new(synonymNode)
-				for _, group := range choices {
-					for _, phrase := range group {
-						leaf := seen.descend(phrase)
-						if leaf.terminal {
-							continue
-						}
-						leaf.terminal = true
-						first := phrase[0]
-						q.starts[first] = append(q.starts[first], synonymMatch{id, phrase})
+				ids[key] = id
+				if pos.longest == 0 {
+					if err := q.alternatives.add(q.ctx, fusionHit{id: key, branch: id}); err != nil {
+						return err
 					}
 				}
 			}
-			sequence = append(sequence, ids[match])
-			words = words[size:]
+			sequence = append(sequence, strconv.Itoa(id))
+			positions = positions[size:]
 		}
-		if clause.phrase && len(sequence) > 0 {
+		if phrase && len(sequence) > 0 {
 			q.sequences = append(q.sequences, sequence)
 		}
 	}
-	return q
+	for i := range rules.count {
+		doc, err := rules.read(q.ctx, i)
+		if err != nil {
+			return err
+		}
+		input, output, err := src.rule(doc)
+		if err != nil {
+			return err
+		}
+		seen := map[int]bool{}
+		for _, words := range input {
+			id, ok := ids[synonymKey(words)]
+			if !ok || seen[id] {
+				continue
+			}
+			seen[id] = true
+			for _, alternative := range output {
+				if err := q.alternatives.add(q.ctx, fusionHit{id: synonymKey(alternative), branch: id}); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	if err := q.alternatives.finish(q.ctx); err != nil {
+		return err
+	}
+	if q.alternatives.result != nil {
+		return nil
+	}
+	// Keep the usual first-token lookup for small dictionaries. Release
+	// each encoded key as it is converted to the in-memory representation.
+	q.starts = map[string][]synonymMatch{}
+	var prev string
+	group := -1
+	for i, h := range q.alternatives.batch {
+		q.alternatives.batch[i] = fusionHit{}
+		key := h.id.(string)
+		if key == prev && group == h.branch {
+			continue
+		}
+		prev, group = key, h.branch
+		var words []string
+		if err := json.Unmarshal([]byte(key), &words); err != nil {
+			return err
+		}
+		q.starts[words[0]] = append(q.starts[words[0]], synonymMatch{strconv.Itoa(group), words})
+	}
+	q.alternatives.batch = nil
+	return nil
+}
+
+func (q *synonymQuery) at(i int) fusionHit {
+	var h fusionHit
+	h, q.err = q.alternatives.read(q.ctx, q.alternatives.result, i)
+	return h
+}
+
+// Binary-search the sorted alternatives by first word. Identical rules
+// are adjacent, including duplicates from separate spill runs.
+func (q *synonymQuery) matches(words []string, visit func(string, int)) {
+	if q.err != nil {
+		return
+	}
+	if q.starts != nil {
+		for _, match := range q.starts[words[0]] {
+			if len(match.words) <= len(words) && slices.Equal(match.words, words[:len(match.words)]) {
+				visit(match.group, len(match.words))
+			}
+		}
+		return
+	}
+	prefix := synonymKey(words[:1])
+	prefix = prefix[:len(prefix)-1]
+	n := q.alternatives.result.count
+	lo, hi := 0, n
+	for lo < hi {
+		mid := lo + (hi-lo)/2
+		h := q.at(mid)
+		if q.err != nil {
+			return
+		}
+		if h.id.(string) < prefix {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	var prev string
+	group := -1
+	for i := lo; i < n; i++ {
+		h := q.at(i)
+		if q.err != nil {
+			return
+		}
+		key := h.id.(string)
+		if !strings.HasPrefix(key, prefix) {
+			break
+		}
+		if key == prev && h.branch == group {
+			continue
+		}
+		prev, group = key, h.branch
+		var phrase []string
+		if q.err = json.Unmarshal([]byte(key), &phrase); q.err != nil {
+			return
+		}
+		if len(phrase) <= len(words) && slices.Equal(phrase, words[:len(phrase)]) {
+			visit(strconv.Itoa(group), len(phrase))
+		}
+	}
 }
 
 func (q *synonymQuery) count(value string, a *textAnalyzer, freq map[string]float64) int {
@@ -231,11 +320,11 @@ func (q *synonymQuery) count(value string, a *textAnalyzer, freq map[string]floa
 					if pos >= len(words) {
 						continue
 					}
-					for _, match := range q.starts[words[pos]] {
-						if match.group == group && len(match.words) <= len(words)-pos && slices.Equal(words[pos:pos+len(match.words)], match.words) {
-							next[pos+len(match.words)] = true
+					q.matches(words[pos:], func(id string, size int) {
+						if id == group {
+							next[pos+size] = true
 						}
-					}
+					})
 				}
 				ends, next = next, ends
 				if len(ends) == 0 {
@@ -248,44 +337,79 @@ func (q *synonymQuery) count(value string, a *textAnalyzer, freq map[string]floa
 		}
 		return len(words)
 	}
-	for i, word := range words {
-		for _, match := range q.starts[word] {
-			if len(match.words) > len(words)-i {
-				continue
-			}
-			ok := true
-			for j, term := range match.words {
-				if words[i+j] != term {
-					ok = false
-					break
-				}
-			}
-			if ok {
-				freq[match.group]++
-			}
-		}
+	for i := range words {
+		q.matches(words[i:], func(group string, _ int) { freq[group]++ })
 	}
 	return len(words)
 }
 
-func (s *textSearch) prepareSynonyms(ctx context.Context, state *searchState) error {
-	loaded := map[string]*synonymNode{}
+func (s *textSearch) prepareSynonyms(ctx context.Context, state *searchState, stats *aggregations.StageExecutionStats) error {
+	plans := map[string]map[*textClause]*synonymPlan{}
 	for _, clause := range s.clauses {
-		name := clause.synonym
-		if name == "" {
+		if clause.synonym == "" {
 			continue
 		}
-		if state.synonyms == nil {
-			state.synonyms = map[*textClause]*synonymQuery{}
+		if plans[clause.synonym] == nil {
+			plans[clause.synonym] = map[*textClause]*synonymPlan{}
 		}
-		if loaded[name] == nil {
-			root, err := s.loadSynonyms(ctx, s.synonyms[name])
-			if err != nil {
+		plans[clause.synonym][clause] = planSynonyms(clause)
+	}
+	if len(plans) == 0 {
+		return nil
+	}
+	state.synonyms = map[*textClause]*synonymQuery{}
+	for name, group := range plans {
+		if err := s.compileSynonyms(ctx, state, stats, s.synonyms[name], group); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *textSearch) compileSynonyms(ctx context.Context, state *searchState, stats *aggregations.StageExecutionStats, src synonymSource, plans map[*textClause]*synonymPlan) error {
+	if src.analyzer == nil || s.open == nil {
+		return searchError("Unknown synonym mapping")
+	}
+	it, err := s.open(ctx, src.collection)
+	if err != nil {
+		return err
+	}
+	defer it.Close()
+	rules := &fusionPayloads{policy: s.disk, stats: stats}
+	defer rules.Close()
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		_, doc, err := it.Next()
+		if errors.Is(err, iterator.ErrIteratorDone) {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		input, _, err := src.rule(doc)
+		if err != nil {
+			return err
+		}
+		relevant := false
+		for _, plan := range plans {
+			if plan.consider(input) {
+				relevant = true
+			}
+		}
+		if relevant {
+			if _, err := rules.add(ctx, doc); err != nil {
 				return err
 			}
-			loaded[name] = root
 		}
-		state.synonyms[clause] = loaded[name].expand(clause)
+	}
+	for clause, plan := range plans {
+		q := &synonymQuery{ctx: ctx, alternatives: fusionSorter{policy: s.disk, stats: stats, compareKeys: compareSynonyms}}
+		state.synonyms[clause] = q
+		if err := q.compile(plan, clause.phrase, src, rules); err != nil {
+			return err
+		}
 	}
 	return nil
 }
