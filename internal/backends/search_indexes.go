@@ -55,7 +55,8 @@ type VectorCandidateFilter func(*types.Document) (bool, error)
 type VectorIndexCollection interface {
 	CreateVectorIndex(context.Context, VectorIndexSpec) error
 	DropVectorIndex(context.Context, VectorIndexSpec) error
-	VectorCandidates(context.Context, VectorIndexSpec, []float64, int, VectorCandidateFilter) ([]*types.Document, error)
+	// VectorCandidates calls visit synchronously in index order and stops on its first error.
+	VectorCandidates(context.Context, VectorIndexSpec, []float64, int, VectorCandidateFilter, func(*types.Document) error) error
 }
 
 func (cc *collectionContract) CreateVectorIndex(ctx context.Context, spec VectorIndexSpec) error {
@@ -74,10 +75,10 @@ func (cc *collectionContract) DropVectorIndex(ctx context.Context, spec VectorIn
 	return collection.DropVectorIndex(ctx, spec)
 }
 
-func (cc *collectionContract) VectorCandidates(ctx context.Context, spec VectorIndexSpec, query []float64, count int, filter VectorCandidateFilter) ([]*types.Document, error) {
+func (cc *collectionContract) VectorCandidates(ctx context.Context, spec VectorIndexSpec, query []float64, count int, filter VectorCandidateFilter, visit func(*types.Document) error) error {
 	collection, ok := cc.c.(VectorIndexCollection)
 	if !ok {
-		return nil, ErrVectorIndexUnsupported
+		return ErrVectorIndexUnsupported
 	}
-	return collection.VectorCandidates(ctx, spec, query, count, filter)
+	return collection.VectorCandidates(ctx, spec, query, count, filter, visit)
 }

@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Stream PostgreSQL HNSW candidates into the vector ranker for filtered
+  and unfiltered queries. Stop reading on ranking errors and apply the
+  candidate limit after filtering.
+
 - Spill local `$vectorSearch` ranking batches and scores to disk, including
   inside fusion branches. Preserve equal-score input order and apply the
   global limit after merging. Honor `allowDiskUse` and report spills.

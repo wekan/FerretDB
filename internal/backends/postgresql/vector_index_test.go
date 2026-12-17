@@ -15,6 +15,7 @@
 package postgresql
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -66,6 +67,11 @@ func TestNativeVectorIndex(t *testing.T) {
 	owner := create()
 	source := newCollection(r, "native_vectors", "items")
 	indexed := source.(backends.VectorIndexCollection)
+	collect := func(spec backends.VectorIndexSpec, query []float64, count int, filter backends.VectorCandidateFilter) ([]*types.Document, error) {
+		var docs []*types.Document
+		err := indexed.VectorCandidates(ctx, spec, query, count, filter, func(doc *types.Document) error { docs = append(docs, doc); return nil })
+		return docs, err
+	}
 	doc := func(id string, value any) *types.Document {
 		return must.NotFail(types.NewDocument("_id", id, "model", must.NotFail(types.NewDocument("embedding", value))))
 	}
@@ -90,7 +96,18 @@ func TestNativeVectorIndex(t *testing.T) {
 			ID: "test", Owner: owner, Path: "model.embedding", Metric: tc.metric, Dimensions: 2,
 		}
 		require.NoError(t, indexed.CreateVectorIndex(ctx, spec))
-		hits, err := indexed.VectorCandidates(ctx, spec, []float64{1, 0}, 2, nil)
+		// A failed ranker must stop immediately and leave the next query usable.
+		stop := errors.New("stop ranking")
+		for _, filter := range []backends.VectorCandidateFilter{nil, func(*types.Document) (bool, error) { return true, nil }} {
+			calls := 0
+			err := indexed.VectorCandidates(ctx, spec, []float64{1, 0}, 2, filter, func(*types.Document) error {
+				calls++
+				return stop
+			})
+			require.ErrorIs(t, err, stop)
+			require.Equal(t, 1, calls)
+		}
+		hits, err := collect(spec, []float64{1, 0}, 2, nil)
 		require.NoError(t, err)
 		require.Len(t, hits, 2)
 		if tc.metric != "cosine" {
@@ -108,7 +125,7 @@ func TestNativeVectorIndex(t *testing.T) {
 		require.Contains(t, strings.Join(plan, "\n"), "Index Scan using "+physical.name)
 
 		if tc.metric == "dotProduct" {
-			hits, err := indexed.VectorCandidates(ctx, spec, []float64{1, 0}, 1, func(doc *types.Document) (bool, error) {
+			hits, err := collect(spec, []float64{1, 0}, 1, func(doc *types.Document) (bool, error) {
 				return must.NotFail(doc.Get("_id")) == "first", nil
 			})
 			require.NoError(t, err)
@@ -125,7 +142,7 @@ func TestNativeVectorIndex(t *testing.T) {
 		if tc.metric == "euclidean" {
 			_, err = source.UpdateAll(ctx, &backends.UpdateAllParams{Docs: []*types.Document{doc("second", embedding(int32(1), int32(0)))}})
 			require.NoError(t, err)
-			hits, err := indexed.VectorCandidates(ctx, spec, []float64{1, 0}, 1, nil)
+			hits, err := collect(spec, []float64{1, 0}, 1, nil)
 			require.NoError(t, err)
 			require.Len(t, hits, 1)
 			require.Equal(t, "second", must.NotFail(hits[0].Get("_id")))
@@ -133,7 +150,7 @@ func TestNativeVectorIndex(t *testing.T) {
 			require.NoError(t, err)
 		}
 		require.NoError(t, indexed.DropVectorIndex(ctx, spec))
-		_, err = indexed.VectorCandidates(ctx, spec, []float64{1, 0}, 2, nil)
+		_, err = collect(spec, []float64{1, 0}, 2, nil)
 		require.ErrorContains(t, err, "native vector index does not exist")
 	}
 	binarySpec := backends.VectorIndexSpec{
@@ -148,7 +165,7 @@ func TestNativeVectorIndex(t *testing.T) {
 		doc("infinity", types.Binary{Subtype: types.BinaryVector, B: []byte{39, 0, 0, 0, 0x80, 0x7f, 0, 0, 0, 0}}),
 	}})
 	require.NoError(t, err)
-	hits, err := indexed.VectorCandidates(ctx, binarySpec, []float64{-1, 1}, 10, nil)
+	hits, err := collect(binarySpec, []float64{-1, 1}, 10, nil)
 	require.NoError(t, err)
 	var ids []any
 	for _, hit := range hits {
@@ -170,7 +187,7 @@ func TestNativeVectorIndex(t *testing.T) {
 	_, err = sql.Exec(ctx, fmt.Sprintf("CREATE INDEX %s ON %s USING hnsw (%s %s) WHERE %s IS NOT NULL",
 		pgx.Identifier{physical.name}.Sanitize(), physical.table, physical.legacyExpression, physical.opClass, physical.legacyExpression))
 	require.NoError(t, err)
-	hits, err = indexed.VectorCandidates(ctx, binarySpec, []float64{1, 0}, 10, nil)
+	hits, err = collect(binarySpec, []float64{1, 0}, 10, nil)
 	require.NoError(t, err)
 	require.Len(t, hits, 2)
 	require.Equal(t, "second", must.NotFail(hits[0].Get("_id")))
@@ -188,7 +205,7 @@ func TestNativeVectorIndex(t *testing.T) {
 	}
 	require.NoError(t, indexed.CreateVectorIndex(ctx, scanSpec))
 	seen := 0
-	hits, err = indexed.VectorCandidates(ctx, scanSpec, []float64{0, 0}, 1, func(candidate *types.Document) (bool, error) {
+	hits, err = collect(scanSpec, []float64{0, 0}, 1, func(candidate *types.Document) (bool, error) {
 		seen++
 		return must.NotFail(candidate.Get("_id")) == "closer-129", nil
 	})

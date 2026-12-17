@@ -44,6 +44,47 @@ func TestVectorSearchSpill(t *testing.T) {
 	rows[2].SetRecordID(123)
 	rows[2].SetTextScore(1.25)
 	rows[3].Set("tenant", "private")
+	t.Run("NativeBackpressure", func(t *testing.T) {
+		for _, allow := range []bool{false, true} {
+			stage, err := newVectorSearch(doc("$vectorSearch", doc("path", "embedding", "queryVector", arr(1.0, 0.0), "numCandidates", int32(3), "limit", int32(1))))
+			require.NoError(t, err)
+			search := stage.(*VectorSearch)
+			search.metric = "cosine"
+			search.disk = fusionDiskPolicy{memoryLimit: 1, allowDiskUse: allow}
+			calls := 0
+			search.UseNativeCandidates(func(ctx context.Context, query []float64, count int, visit func(*types.Document) error) error {
+				require.Equal(t, 3, count)
+				for _, candidate := range rows[:count] {
+					calls++
+					if err := visit(candidate); err != nil {
+						return err
+					}
+				}
+				return nil
+			})
+			input := iterator.Values(iterator.ForSlice(rows))
+			closer := iterator.NewMultiCloser(input)
+			stats := new(aggregations.StageExecutionStats)
+			out, err := search.ProcessWithStats(ctx, input, closer, stats)
+			if allow {
+				require.NoError(t, err)
+				require.Equal(t, 3, calls)
+				got, err := iterator.ConsumeValues(out)
+				require.NoError(t, err)
+				require.Len(t, got, 1)
+				require.Equal(t, int32(3), must.NotFail(got[0].Get("_id")))
+				require.Positive(t, stats.Spills)
+			} else {
+				var commandError *handlererrors.CommandError
+				require.ErrorAs(t, err, &commandError)
+				require.Equal(t, handlererrors.ErrQueryExceededMemoryLimitNoDiskUseAllowed, commandError.Code())
+				require.Equal(t, 1, calls)
+			}
+			require.EqualValues(t, calls, stats.VectorCandidatesRead)
+			closer.Close()
+			require.Empty(t, must.NotFail(os.ReadDir(temp)))
+		}
+	})
 	run := func(metric string, limit int64, policy fusionDiskPolicy, early bool) ([]*types.Document, int64, error) {
 		stage, err := newVectorSearch(doc("$vectorSearch", doc("path", "embedding", "queryVector", arr(1.0, 0.0), "exact", true, "limit", limit, "filter", doc("tenant", "public"))))
 		require.NoError(t, err)

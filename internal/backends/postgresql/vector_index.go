@@ -142,29 +142,28 @@ func (index nativeVectorIndex) orderedCandidatesSQL() string {
 }
 
 // VectorCandidates uses HNSW to retrieve a bounded set for full-precision reranking.
-func (c *collection) VectorCandidates(ctx context.Context, spec backends.VectorIndexSpec, query []float64, count int, filter backends.VectorCandidateFilter) ([]*types.Document, error) {
+func (c *collection) VectorCandidates(ctx context.Context, spec backends.VectorIndexSpec, query []float64, count int, filter backends.VectorCandidateFilter, visit func(*types.Document) error) error {
 	if count < 1 || count > 1000 || len(query) != spec.Dimensions {
-		return nil, fmt.Errorf("invalid HNSW candidate count or query dimensions")
+		return fmt.Errorf("invalid HNSW candidate count or query dimensions")
 	}
 	parts := make([]string, len(query))
 	nonzero := false
 	for i, value := range query {
 		if math.IsNaN(value) || math.Abs(value) > math.MaxFloat32 {
-			return nil, fmt.Errorf("HNSW query values must be finite float32 values")
+			return fmt.Errorf("HNSW query values must be finite float32 values")
 		}
 		nonzero = nonzero || float32(value) != 0
 		parts[i] = strconv.FormatFloat(value, 'g', -1, 32)
 	}
 	if spec.Metric == "cosine" && !nonzero {
-		return nil, fmt.Errorf("HNSW cosine queries require a nonzero vector")
+		return fmt.Errorf("HNSW cosine queries require a nonzero vector")
 	}
 
 	p, index, err := c.vectorIndex(ctx, spec)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	var docs []*types.Document
-	err = c.withVectorRead(ctx, p, func(tx pgx.Tx) error {
+	return c.withVectorRead(ctx, p, func(tx pgx.Tx) error {
 		var native, legacy bool
 		name := pgx.Identifier{c.dbName, index.name}.Sanitize()
 		if err := tx.QueryRow(ctx, `SELECT to_regclass($1) IS NOT NULL, EXISTS (
@@ -198,17 +197,15 @@ func (c *collection) VectorCandidates(ctx context.Context, spec backends.VectorI
 			return err
 		}
 		if filter != nil {
-			docs, err = filteredVectorCandidates(ctx, tx, index.orderedCandidatesSQL(), query, count, filter)
-			return err
+			return filteredVectorCandidates(ctx, tx, index.orderedCandidatesSQL(), query, count, filter, visit)
 		}
 		rows, err := tx.Query(ctx, index.orderedCandidatesSQL()+" LIMIT $2", query, count)
 		if err != nil {
 			return err
 		}
-		docs, err = pgx.CollectRows(rows, scanVectorCandidate)
+		_, err = visitVectorRows(ctx, rows, &count, nil, visit)
 		return err
 	})
-	return docs, err
 }
 
 // withVectorRead uses the caller's snapshot. Rolling back its read-only
@@ -232,38 +229,60 @@ func (c *collection) withVectorRead(ctx context.Context, p *pgxpool.Pool, read f
 
 // filteredVectorCandidates stops the server-side scan once enough matching
 // documents have been collected. Rejected documents never consume the limit.
-func filteredVectorCandidates(ctx context.Context, tx pgx.Tx, sql, query string, count int, filter backends.VectorCandidateFilter) ([]*types.Document, error) {
+func filteredVectorCandidates(ctx context.Context, tx pgx.Tx, sql, query string, count int, filter backends.VectorCandidateFilter, visit func(*types.Document) error) error {
 	if _, err := tx.Exec(ctx, "DECLARE ferretdb_vector_candidates NO SCROLL CURSOR FOR "+sql, query); err != nil {
-		return nil, err
+		return err
 	}
 	const batch = 64
-	docs := make([]*types.Document, 0, count)
-	for len(docs) < count {
+	for count > 0 {
 		rows, err := tx.Query(ctx, "FETCH FORWARD "+strconv.Itoa(batch)+" FROM ferretdb_vector_candidates")
 		if err != nil {
-			return nil, err
+			return err
 		}
-		candidates, err := pgx.CollectRows(rows, scanVectorCandidate)
+		scanned, err := visitVectorRows(ctx, rows, &count, filter, visit)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		for _, doc := range candidates {
-			match, err := filter(doc)
-			if err != nil {
-				return nil, err
-			}
-			if match {
-				docs = append(docs, doc)
-				if len(docs) == count {
-					return docs, nil
-				}
-			}
-		}
-		if len(candidates) < batch {
+		if scanned < batch {
 			break
 		}
 	}
-	return docs, nil
+	return nil
+}
+
+// visitVectorRows hands each accepted row to the ranker before decoding
+// another. Rejected rows count towards the fetch size only.
+func visitVectorRows(ctx context.Context, rows pgx.Rows, remaining *int, filter backends.VectorCandidateFilter, visit func(*types.Document) error) (int, error) {
+	defer rows.Close()
+	scanned := 0
+	for *remaining > 0 {
+		if err := ctx.Err(); err != nil {
+			return scanned, err
+		}
+		if !rows.Next() {
+			break
+		}
+		scanned++
+		doc, err := scanVectorCandidate(rows)
+		if err != nil {
+			return scanned, err
+		}
+		if filter != nil {
+			match, err := filter(doc)
+			if err != nil {
+				return scanned, err
+			}
+			if !match {
+				continue
+			}
+		}
+		if err := visit(doc); err != nil {
+			return scanned, err
+		}
+		(*remaining)--
+	}
+	rows.Close()
+	return scanned, rows.Err()
 }
 
 func scanVectorCandidate(row pgx.CollectableRow) (*types.Document, error) {

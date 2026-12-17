@@ -30,8 +30,8 @@ can exceed the size of the final results. Set `allowDiskUse: false` on
 the aggregation to return a memory-limit error instead of spilling.
 
 This applies to local ranking, including fusion branches. PostgreSQL
-native candidate retrieval still buffers up to `numCandidates` documents
-before local ranking. Remote proxy queries use the remote server's limits.
+streams native HNSW candidates into the same ranker one document at a
+time. Remote proxy queries use the remote server's limits.
 
 Query and stored embeddings can be
 numeric arrays or BSON binary subtype 9 with float32, int8, or packed-bit
@@ -159,7 +159,10 @@ from PostgreSQL and reranks them using the original vectors. Exact
 requests, requests with more than 1,000 candidates, and non-cosine queries
 with components outside the float32 range use the exact scan.
 For a filtered approximate query, FerretDB checks the full MongoDB filter
-before counting a vector toward `numCandidates`. With pgvector 0.8 or
+before counting a vector toward `numCandidates`. The filtered query uses
+a cursor that fetches up to 64 rows at a time. FerretDB decodes and ranks
+accepted rows as they arrive. Reaching the candidate limit or encountering
+a ranking error stops the scan. With pgvector 0.8 or
 later it uses an iterative HNSW scan. Earlier versions search an initial
 window of up to 1,000 candidates. Highly selective filters can return fewer
 matches when the scan budget is exhausted. Use `exact: true` to rank every

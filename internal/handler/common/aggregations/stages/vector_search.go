@@ -47,7 +47,7 @@ type VectorSearch struct {
 	filter           *types.Document
 	filterPaths      []string
 	candidates       int64
-	nativeCandidates func(context.Context, []float64, int) ([]*types.Document, error)
+	nativeCandidates func(context.Context, []float64, int, func(*types.Document) error) error
 }
 
 func vectorSearchError(message string) error {
@@ -323,7 +323,7 @@ func vectorCandidateScalar(value any, numeric, allNumeric, dates bool) bool {
 
 // UseNativeCandidates enables bounded native search for eligible requests.
 // The opener applies the full prefilter before counting its candidates.
-func (s *VectorSearch) UseNativeCandidates(open func(context.Context, []float64, int) ([]*types.Document, error)) {
+func (s *VectorSearch) UseNativeCandidates(open func(context.Context, []float64, int, func(*types.Document) error) error) {
 	if s.candidates <= 0 || s.candidates > 1000 {
 		return
 	}
@@ -389,15 +389,6 @@ func (s *VectorSearch) ProcessWithStats(ctx context.Context, iter types.Document
 			return nil, vectorSearchError("queryVector must be a non-zero array or BSON vector for cosine similarity")
 		}
 	}
-	if s.nativeCandidates != nil {
-		iter.Close()
-		docs, err := s.nativeCandidates(ctx, query, int(s.candidates))
-		if err != nil {
-			return nil, err
-		}
-		iter = iterator.Values(iterator.ForSlice(docs))
-		closer.Add(iter)
-	}
 	var best vectorHits
 	var retained int64
 	var payloads *fusionPayloads
@@ -429,35 +420,30 @@ func (s *VectorSearch) ProcessWithStats(ctx context.Context, iter types.Document
 		retained = 0
 		return nil
 	}
-	for order := uint64(0); ; order++ {
+	var order uint64
+	rank := func(doc *types.Document) error {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return err
 		}
-		_, doc, err := iter.Next()
-		if errors.Is(err, iterator.ErrIteratorDone) {
-			break
-		}
-		if err != nil {
-			return nil, err
-		}
+		order++
 		if stats != nil {
 			stats.VectorCandidatesRead++
 		}
 		value, err := doc.GetByPath(s.path)
 		if err != nil {
-			continue
+			return nil
 		}
 		vec := vector.Decode(value)
 		if len(vec) != len(query) || (cosine && !vector.Normalize(vec)) {
-			continue
+			return nil
 		}
 		if s.filter != nil {
 			matches, err := common.FilterDocument(doc, s.filter)
 			if err != nil {
-				return nil, err
+				return err
 			}
 			if !matches {
-				continue
+				return nil
 			}
 		}
 
@@ -467,7 +453,7 @@ func (s *VectorSearch) ProcessWithStats(ctx context.Context, iter types.Document
 		} else {
 			score = vector.DotProduct(vec, query)
 			if math.IsNaN(score) {
-				continue
+				return nil
 			}
 		}
 		hit := vectorHit{doc: doc, score: score, order: order}
@@ -478,11 +464,34 @@ func (s *VectorSearch) ProcessWithStats(ctx context.Context, iter types.Document
 			best[0] = hit
 			heap.Fix(&best, 0)
 		} else {
-			continue
+			return nil
 		}
 		retained += retainedDocumentSize(doc)
 		if retained > s.disk.memoryLimit {
 			if err := flush(); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if s.nativeCandidates != nil {
+		iter.Close()
+		if err := s.nativeCandidates(ctx, query, int(s.candidates), rank); err != nil {
+			return nil, err
+		}
+	} else {
+		for {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			_, doc, err := iter.Next()
+			if errors.Is(err, iterator.ErrIteratorDone) {
+				break
+			}
+			if err != nil {
+				return nil, err
+			}
+			if err := rank(doc); err != nil {
 				return nil, err
 			}
 		}

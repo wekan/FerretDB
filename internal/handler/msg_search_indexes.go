@@ -482,8 +482,8 @@ func bindVectorSearch(ctx context.Context, db backends.Database, name string, se
 				return common.FilterDocument(doc, predicate)
 			}
 		}
-		search.UseNativeCandidates(func(ctx context.Context, query []float64, count int) ([]*types.Document, error) {
-			return catalog.native.VectorCandidates(ctx, spec, query, count, filter)
+		search.UseNativeCandidates(func(ctx context.Context, query []float64, count int, visit func(*types.Document) error) error {
+			return catalog.native.VectorCandidates(ctx, spec, query, count, filter, visit)
 		})
 	}
 	return nil
