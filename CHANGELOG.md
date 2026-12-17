@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Align search `htmlStrip` token boundaries with Lucene for inline, block
+  and custom elements. Preserve CDATA and ignored tag spelling. Exclude
+  script and style bodies even when retaining their tags.
+
 - Support all 1,242 Lucene ASCII folding mappings in custom search analyzers.
   Preserve separate combining marks and other characters outside the table.
 

@@ -318,9 +318,13 @@ This matches `<b>Caf&eacute;</b>`. The local implementation supports these
 [tokenizers](https://www.mongodb.com/docs/search/indexes/analyzers/tokenizers/)
 and [token filters](https://www.mongodb.com/docs/search/indexes/analyzers/token-filters/).
 
-- `htmlStrip` decodes entities and skips comments, scripts and styles.
-  List tag names in `ignoredTags` to retain their markup. HTML parsing and
-  word boundaries can differ from Lucene. Stored values remain unchanged.
+- `htmlStrip` joins text across inline tags such as `sea<strong>shell</strong>`
+  and inserts newlines at other tags, so `north<hr>south` yields separate
+  words with the standard tokenizer. It skips comments, decodes entities
+  and preserves literal CDATA. List names in `ignoredTags` to retain their
+  original markup. Script and style bodies are skipped even when their
+  tags are retained. Malformed markup and entity handling may differ from
+  Lucene. Stored values remain unchanged.
 - `asciiFolding` uses the [Lucene folding table](https://github.com/apache/lucene/blob/main/lucene/analysis/common/src/java/org/apache/lucene/analysis/miscellaneous/ASCIIFoldingFilter.java).
   For example, `Café` becomes `Cafe`, `ﬃ` becomes `ffi` and `⑳` becomes
   `20`. Characters outside the table stay unchanged, including separate

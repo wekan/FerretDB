@@ -342,7 +342,7 @@ newest push, and the platforms each test image publishes from its registry.
   collation, pipeline bindings, index write validation, and backend failure
   behavior. Implement destination authorization.
 - **Search:** implement physical inverted indexes,
-  HTML token boundary parity,
+  verify malformed HTML and entity handling against Lucene, and add
   remaining language analyzers beyond the documented set, including
   Ukrainian. Verify overlapping
   synonym rules and position gaps against Atlas.

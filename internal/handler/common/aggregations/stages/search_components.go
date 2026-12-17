@@ -15,6 +15,7 @@
 package stages
 
 import (
+	"bytes"
 	"strings"
 	"unicode/utf8"
 
@@ -99,6 +100,7 @@ func compileHTMLStrip(spec *types.Document) (func(string) string, error) {
 	}
 	return func(value string) string {
 		z := html.NewTokenizer(strings.NewReader(value))
+		z.AllowCDATA(true)
 		var out strings.Builder
 		skip := ""
 		for {
@@ -108,30 +110,52 @@ func compileHTMLStrip(spec *types.Document) (func(string) string, error) {
 				return out.String()
 			case html.TextToken:
 				if skip == "" {
-					out.Write(z.Text())
+					// CDATA is literal, including entity references.
+					if raw, ok := bytes.CutPrefix(z.Raw(), []byte("<![CDATA[")); ok {
+						out.Write(bytes.TrimSuffix(raw, []byte("]]>")))
+					} else {
+						out.Write(z.Text())
+					}
 				}
 			case html.StartTagToken, html.EndTagToken, html.SelfClosingTagToken:
-				raw := z.Raw()
+				// TagName lowercases the token buffer in place.
+				var raw string
+				if len(keep) > 0 {
+					raw = string(z.Raw())
+				}
 				tag, _ := z.TagName()
 				name := string(tag)
 				if skip != "" {
 					if kind == html.EndTagToken && name == skip {
 						skip = ""
+						if keep[name] {
+							out.WriteString(raw)
+						} else {
+							out.WriteByte('\n')
+						}
 					}
 					continue
 				}
+				// Lucene consumes the body even when retaining the surrounding tags.
+				if kind == html.StartTagToken && (name == "script" || name == "style") {
+					skip = name
+					if keep[name] {
+						out.WriteString(raw)
+					}
+					continue
+				}
+				z.NextIsNotRawText()
 				if keep[name] {
-					out.Write(raw)
+					out.WriteString(raw)
 					continue
 				}
+				// HTMLStripCharFilter.jflex joins text across inline elements only.
 				switch name {
-				case "script", "style":
-					if kind == html.StartTagToken {
-						skip = name
-					}
-					out.WriteByte(' ')
-				case "p", "div", "br", "li", "tr", "td", "section", "article", "header", "footer", "h1", "h2", "h3", "h4", "h5", "h6":
-					out.WriteByte(' ')
+				case "a", "b", "i", "q", "s", "u", "abbr", "acronym", "basefont", "bdo", "big",
+					"cite", "code", "dfn", "em", "font", "img", "input", "kbd", "label", "samp",
+					"select", "small", "span", "strike", "strong", "sub", "sup", "textarea", "tt", "var":
+				default:
+					out.WriteByte('\n')
 				}
 			}
 		}
