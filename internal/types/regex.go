@@ -103,11 +103,11 @@ func (r Regex) Compile() (*CompiledRegex, error) {
 		}
 	}
 
-	expr := r.Pattern
+	expr, pcrePattern := r.Pattern, r.Pattern
 	var pcreEscapes bool
 	if extended != regexLiteralWhitespace || strings.ContainsRune(expr, '\\') ||
-		strings.Contains(expr, "(?") {
-		expr, pcreEscapes = rewriteRegexPattern(expr, regexModes{extended: extended})
+		strings.Contains(expr, "(?") || strings.Contains(expr, "[:") {
+		expr, pcrePattern, pcreEscapes = rewriteRegexPattern(expr, regexModes{extended: extended}, strings.Contains(opts, "i"))
 	}
 	if opts != "" {
 		expr = "(?" + opts + ")" + expr
@@ -122,11 +122,11 @@ func (r Regex) Compile() (*CompiledRegex, error) {
 		return &CompiledRegex{linear: re}, nil
 	}
 
-	// Compile the original pattern so PCRE can interpret lookaround,
+	// Use PCRE syntax for lookaround,
 	// backreferences, and PCRE newline semantics.
 	context := pcre2.NewCompileContext()
 	context.SetMaxVarlookbehind(0)
-	if code, _, _ := pcre2.Compile([]byte(r.Pattern), pcreOptions, context); code != nil {
+	if code, _, _ := pcre2.Compile([]byte(pcrePattern), pcreOptions, context); code != nil {
 		return &CompiledRegex{pcre: code}, nil
 	}
 
@@ -167,10 +167,49 @@ func (r Regex) Compile() (*CompiledRegex, error) {
 	return nil, lazyerrors.Error(err)
 }
 
-// rewriteRegexPattern translates PCRE escapes and applies inline modes until
-// the enclosing group ends.
-func rewriteRegexPattern(pattern string, modes regexModes) (string, bool) {
+// MongoDB 8.0 uses the pre-PCRE2 10.43 word definition. For a negative
+// escape inside a class, spell out the non-word categories including all
+// connector punctuation except U+005F.
+const (
+	mongoWord    = `\p{L}\p{N}_`
+	mongoNonWord = `\p{C}\p{M}\p{S}\p{Z}\p{Pd}\p{Ps}\p{Pe}\p{Pi}\p{Pf}\p{Po}\x{203f}\x{2040}\x{2054}\x{fe33}\x{fe34}\x{fe4d}-\x{fe4f}\x{ff3f}`
+)
+
+func wordPattern(negative, inClass bool) string {
+	if !inClass {
+		if negative {
+			return "[^" + mongoWord + "]"
+		}
+		return "[" + mongoWord + "]"
+	}
+	if negative {
+		return mongoNonWord
+	}
+	return mongoWord
+}
+
+// rewriteRegexPattern generates the Go pattern, the PCRE pattern and a
+// flag indicating escapes or classes that require PCRE semantics.
+func rewriteRegexPattern(pattern string, modes regexModes, caseless bool) (string, string, bool) {
 	var pcreEscapes bool
+	var pcre strings.Builder
+	copied := 0
+	ucp := false
+	// Inline options can enable case folding inside any nested group.
+	caseless = caseless || strings.Contains(pattern, "(?")
+	replace := func(start, end int, replacement string) {
+		pcre.WriteString(pattern[copied:start])
+		pcre.WriteString(replacement)
+		copied = end
+		pcreEscapes = true
+	}
+	finish := func(linear string) (string, string, bool) {
+		if copied == 0 {
+			return linear, pattern, pcreEscapes
+		}
+		pcre.WriteString(pattern[copied:])
+		return linear, pcre.String(), true
+	}
 	var result strings.Builder
 	var groupModes []regexModes
 	inClass, classStart, classNegated, quoted := false, false, false, false
@@ -187,6 +226,23 @@ func rewriteRegexPattern(pattern string, modes regexModes) (string, bool) {
 
 		case c == '\\' && i+1 < len(pattern):
 			escape := pattern[i+1]
+			switch {
+			case escape == 'w' || escape == 'W':
+				// Go case folding broadens ASCII word classes to include K and ſ.
+				pcreEscapes = pcreEscapes || caseless
+				if ucp {
+					replace(i, i+2, wordPattern(escape == 'W', inClass))
+				}
+			case ucp && !inClass && (escape == 'b' || escape == 'B'):
+				const word = "[" + mongoWord + "]"
+				boundary := "(?:(?<!" + word + ")(?=" + word + ")|(?<=" + word + ")(?!" + word + "))"
+				if escape == 'B' {
+					boundary = "(?!" + boundary + ")"
+				}
+				replace(i, i+2, boundary)
+			case (escape == 'p' || escape == 'P') && len(pattern) >= i+7 && strings.EqualFold(pattern[i+2:i+7], "{Xwd}"):
+				replace(i, i+7, wordPattern(escape == 'P', inClass))
+			}
 			// PCRE uses script extensions for Unicode properties and resolves
 			// decimal references against the number of preceding captures.
 			if escape == 'p' || escape == 'P' || (!inClass && escape >= '1' && escape <= '9') {
@@ -219,6 +275,11 @@ func rewriteRegexPattern(pattern string, modes regexModes) (string, bool) {
 			if c == '[' && i+1 < len(pattern) && pattern[i+1] == ':' {
 				if end := strings.Index(pattern[i+2:], ":]"); end >= 0 {
 					end += i + 4
+					// POSIX classes also have ASCII semantics without UCP.
+					pcreEscapes = pcreEscapes || caseless
+					if ucp && (pattern[i:end] == "[:word:]" || pattern[i:end] == "[:^word:]") {
+						replace(i, end, wordPattern(pattern[i+2] == '^', true))
+					}
 					result.WriteString(pattern[i:end])
 					i = end - 1
 					classStart = false
@@ -239,11 +300,14 @@ func rewriteRegexPattern(pattern string, modes regexModes) (string, bool) {
 			if end < 0 {
 				// Let the compiler reject an unterminated comment.
 				result.WriteString(pattern[i:])
-				return result.String(), pcreEscapes
+				return finish(result.String())
 			}
 			i += 3 + end
 
 		case c == '(':
+			if strings.HasPrefix(pattern[i:], "(*UCP)") {
+				ucp = true
+			}
 			if remaining, mode, scoped, size := inlineRegexOptions(pattern[i:], modes); size != 0 {
 				if scoped {
 					groupModes = append(groupModes, modes)
@@ -273,7 +337,7 @@ func rewriteRegexPattern(pattern string, modes regexModes) (string, bool) {
 			if end := strings.IndexByte(pattern[i:], '\n'); end >= 0 {
 				i += end
 			} else {
-				return result.String(), pcreEscapes
+				return finish(result.String())
 			}
 
 		case modes.extended != regexLiteralWhitespace && strings.ContainsRune(" \t\r\n\f\v", rune(c)):
@@ -283,7 +347,7 @@ func rewriteRegexPattern(pattern string, modes regexModes) (string, bool) {
 			result.WriteByte(c)
 		}
 	}
-	return result.String(), pcreEscapes
+	return finish(result.String())
 }
 
 // pcreRuneEscape reads a PCRE escape that specifies a single code point.

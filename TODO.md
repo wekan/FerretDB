@@ -132,8 +132,8 @@ newest push, and the platforms each test image publishes from its registry.
   writes across backends. Verify collation defaults against later MongoDB
   releases.
 - **Regex parity:** verify remaining PCRE syntax and cross-version Unicode
-  behavior, including case-insensitive category properties and differences
-  between Unicode database versions.
+  behavior, including differences between Unicode database versions for
+  newly assigned characters and properties.
 - **Geospatial parity:** add native spatial index execution and storage-layer
   enforcement of geospatial index keys. The command handler validates existing
   and written locations for `2d` and `2dsphere` indexes, including the

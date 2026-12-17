@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Match MongoDB 8.0 word boundaries and classes under `(*UCP)` and
+  preserve ASCII word and POSIX classes under case-insensitive matching.
+  Add query and aggregation tests for Unicode categories, combining marks,
+  connector punctuation, quoted directives and `\p{Xwd}`.
 - Match MongoDB 8.0 regex behavior for Unicode script extensions,
   vertical tabs in `\s`, `\S` and extended mode, and numeric escapes
   such as `\10` with and without a tenth capture. Cover query filters,
