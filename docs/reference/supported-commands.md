@@ -2470,8 +2470,8 @@ db.accounts.createIndex(
 Existing conflicts among active accounts fail the build. Inactive accounts
 can share an address. Activating an account checks its key immediately.
 Deactivating it frees that key. The same filter limits conflict reports and
-write checks during staged conversion. Use simple comparison and omit
-`sparse`. Recreate partial unique indexes built by older versions to replace
+write checks during staged conversion. Omit `sparse`. For locale-aware
+comparisons, see [collated uniqueness](#collated-uniqueness-on-sqlite). Recreate partial unique indexes built by older versions to replace
 their collection-wide uniqueness constraint.
 
 #### Partial index reads on SQLite
@@ -2530,13 +2530,32 @@ Many documents can omit `nickname`, but only one can store an explicit
 a document when **any** key field is present. Adding a required tenant ID to
 this example would therefore index accounts without nicknames too.
 
+For a case-insensitive reservation that applies only to active accounts,
+combine a partial filter and collation on the same index.
+
+```javascript
+db.accounts.createIndex(
+  { tenant: 1, alias: 1 },
+  { name: "active_alias", unique: true,
+    partialFilterExpression: { state: "active", alias: { $type: "string" } },
+    collation: { locale: "en", strength: 2 } }
+)
+```
+
+The same locale applies to the filter and the indexed values. Both `ACTIVE`
+and `active` qualify, so `Sam` and `sam` conflict within a tenant. Missing
+and null aliases fail the type check. Changing the state to `inactive`
+releases the alias. This works for direct builds and staged conversion.
+SQLite excludes collated partial indexes from automatic binary query
+planning and explicit `find` hints.
+
 SQLite uses Go's `x/text/collate` data. Locale tailoring and Unicode versions
 can differ from MongoDB's ICU implementation. Test application-specific
 values before migration. This feature covers uniqueness on ordinary B-tree
 indexes, including staged conversion. Query sorting and matching have
 separate collation support. The `@collation=search` locale variant and
 shifted punctuation handling (the Thai default) are supported. Omit
-partial filters, other ICU variants, `caseLevel: true` and the combination
+other ICU variants, `caseLevel: true` and the combination
 of `alternate: "shifted"` with `maxVariable: "space"`.
 Rebuild older unique indexes created with binary enforcement to apply their
 stored locale options. Check for conflicts before replacing an existing index.

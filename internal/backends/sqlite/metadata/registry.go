@@ -453,7 +453,7 @@ func indexKeyExpression(function, column string, keys []IndexKeyPair, collation 
 // PartialBTreePredicate must be identical in CREATE INDEX and INDEXED BY scans.
 // Older databases can still have a full physical index, so always filter reads.
 func PartialBTreePredicate(index IndexInfo) string {
-	if len(index.PartialFilterExpression) == 0 || index.TimeSeriesTTL || index.TextOptions != nil || len(index.Collation) != 0 {
+	if len(index.PartialFilterExpression) == 0 || index.TimeSeriesTTL || index.TextOptions != nil {
 		return ""
 	}
 	for _, key := range index.Key {
@@ -461,7 +461,15 @@ func PartialBTreePredicate(index IndexInfo) string {
 			return ""
 		}
 	}
-	return pool.PartialIndexFilter + "(json(" + DefaultColumn + "), " + LabelLiteral(string(index.PartialFilterExpression)) + ") = 1"
+	return partialIndexExpression(DefaultColumn, index) + " = 1"
+}
+
+func partialIndexExpression(value string, index IndexInfo) string {
+	args := "json(" + value + "), " + LabelLiteral(string(index.PartialFilterExpression))
+	if len(index.Collation) != 0 {
+		return pool.CollatedPartialIndexFilter + "(" + args + ", " + LabelLiteral(string(index.Collation)) + ")"
+	}
+	return pool.PartialIndexFilter + "(" + args + ")"
 }
 
 func indexCreateSQL(table string, index IndexInfo) string {
@@ -1417,6 +1425,11 @@ func (r *Registry) indexesCreate(ctx context.Context, dbName, collectionName str
 				return err
 			}
 			if !index.Unique && PartialBTreePredicate(index) != "" {
+				if len(index.Collation) != 0 {
+					if _, err := pool.IndexCollator(string(index.Collation)); err != nil {
+						return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, err.Error())
+					}
+				}
 				if err := validatePartialBTree(index); err != nil {
 					return err
 				}

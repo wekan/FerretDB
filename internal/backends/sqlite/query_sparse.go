@@ -56,7 +56,8 @@ func preferredPartialIndex(collection *metadata.Collection, filter *types.Docume
 		return "", ""
 	}
 	for _, index := range collection.Settings.Indexes {
-		if index.Hidden || len(index.Key) == 0 || len(index.PartialFilterExpression) == 0 {
+		// Binary implication cannot prove membership under another locale.
+		if index.Hidden || len(index.Collation) != 0 || len(index.Key) == 0 || len(index.PartialFilterExpression) == 0 {
 			continue
 		}
 		if _, err := filter.Get(index.Key[0].Field); err != nil {

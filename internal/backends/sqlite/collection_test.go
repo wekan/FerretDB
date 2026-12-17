@@ -1000,10 +1000,11 @@ func TestDeleteWithStaleTTLIndex(t *testing.T) {
 func TestUniqueConversionRestart(t *testing.T) {
 	collation := must.NotFail(types.NewDocument("locale", "en", "strength", int32(2)))
 	for name, index := range map[string]backends.IndexInfo{
-		"ordinary":        {},
-		"partial":         {PartialFilterExpression: must.NotFail(types.NewDocument("active", true))},
-		"collated":        {Collation: collation},
-		"collated_sparse": {Collation: collation, Sparse: true},
+		"ordinary":         {},
+		"partial":          {PartialFilterExpression: must.NotFail(types.NewDocument("active", true))},
+		"collated":         {Collation: collation},
+		"collated_sparse":  {Collation: collation, Sparse: true},
+		"collated_partial": {Collation: collation, PartialFilterExpression: must.NotFail(types.NewDocument("state", "Active"))},
 	} {
 		t.Run(name, func(t *testing.T) { testUniqueConversionRestart(t, index) })
 	}
@@ -1034,7 +1035,7 @@ func testUniqueConversionRestart(t *testing.T, index backends.IndexInfo) {
 		if index.Collation != nil && id == "second" {
 			value = "SAME"
 		}
-		doc := must.NotFail(types.NewDocument("_id", id, "value", value, "active", true))
+		doc := must.NotFail(types.NewDocument("_id", id, "value", value, "active", true, "state", "ACTIVE"))
 		_, err := c.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{doc}})
 		return err
 	}

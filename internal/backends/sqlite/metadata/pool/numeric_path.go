@@ -78,6 +78,7 @@ var indexKeyFunctions = []struct {
 	call func(...driver.Value) (driver.Value, error)
 }{
 	{PartialIndexFilter, 2, partialIndexFilter},
+	{CollatedPartialIndexFilter, 3, partialIndexFilter},
 	{GeoMultikeyFunction, -1, geoMultikey},
 	{SparseKeysFunction, -1, uniqueKeys(true)},
 	{CollatedKeysFunction, -1, collatedKeys(false)},

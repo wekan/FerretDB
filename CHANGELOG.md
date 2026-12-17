@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Apply the same collation to SQLite partial B-tree membership and unique
+  keys. Check locale-aware comparisons during index creation, staged
+  conversion and updates that enter or leave the filter.
+
 - Support collated sparse B-tree indexes on SQLite during creation and
   staged unique conversion. Exclude documents missing every indexed path
   and check explicit nulls and locale-equivalent strings for conflicts.

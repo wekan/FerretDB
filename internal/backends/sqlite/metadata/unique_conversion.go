@@ -86,7 +86,7 @@ func prepareUniqueKeys(ctx context.Context, tx *fsql.Tx, table string, index Ind
 	id := func(row string) string { return row + "." + col + "->" + LabelLiteral("_id") }
 	fn := pool.UniqueKeysFunction
 	if len(index.Collation) != 0 {
-		if len(index.PartialFilterExpression) != 0 || slices.ContainsFunc(index.Key, func(k IndexKeyPair) bool { return k.Text || k.Plane2D || k.Sphere2D || k.Hashed }) {
+		if slices.ContainsFunc(index.Key, func(k IndexKeyPair) bool { return k.Text || k.Plane2D || k.Sphere2D || k.Hashed }) {
 			return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "collated uniqueness requires a regular B-tree index")
 		}
 		if _, err := pool.IndexCollator(string(index.Collation)); err != nil {
@@ -103,7 +103,7 @@ func prepareUniqueKeys(ctx context.Context, tx *fsql.Tx, table string, index Ind
 		value := row + "." + col
 		expr := indexKeyExpression(fn, value, index.Key, index.Collation)
 		if len(index.PartialFilterExpression) != 0 {
-			filter := pool.PartialIndexFilter + "(json(" + value + "), " + LabelLiteral(string(index.PartialFilterExpression)) + ")"
+			filter := partialIndexExpression(value, index)
 			expr = "CASE WHEN " + filter + " THEN " + expr + " ELSE '[]' END"
 		}
 		return "json_each(" + expr + ") AS k"

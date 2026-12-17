@@ -106,27 +106,7 @@ func collatedKeys(sparse bool) func(...driver.Value) (driver.Value, error) {
 		if err != nil {
 			return nil, err
 		}
-		// Only this private projection is changed. Preserve BSON types and field
-		// names, including those in embedded documents and compound multikey keys.
-		var buf collate.Buffer
-		var transform func(any) any
-		transform = func(value any) any {
-			switch v := value.(type) {
-			case string:
-				buf.Reset()
-				return hex.EncodeToString(c.KeyFromString(&buf, v))
-			case *types.Document:
-				for _, k := range v.Keys() {
-					v.Set(k, transform(must.NotFail(v.Get(k))))
-				}
-			case *types.Array:
-				for i := 0; i < v.Len(); i++ {
-					must.NoError(v.Set(i, transform(must.NotFail(v.Get(i)))))
-				}
-			}
-			return value
-		}
-		transform(doc)
+		collationTransform(c)(doc)
 		keys, err := indexbounds.UniqueKeys(doc, paths, sparse)
 		if err != nil {
 			return nil, err
@@ -134,4 +114,28 @@ func collatedKeys(sparse bool) func(...driver.Value) (driver.Value, error) {
 		encoded, err := json.Marshal(keys)
 		return string(encoded), err
 	}
+}
+
+// collationTransform replaces strings in private BSON values with order-preserving
+// comparison keys. Document field names and all other BSON types stay unchanged.
+func collationTransform(c *collate.Collator) func(any) any {
+	var buf collate.Buffer
+	var transform func(any) any
+	transform = func(value any) any {
+		switch v := value.(type) {
+		case string:
+			buf.Reset()
+			return hex.EncodeToString(c.KeyFromString(&buf, v))
+		case *types.Document:
+			for _, k := range v.Keys() {
+				v.Set(k, transform(must.NotFail(v.Get(k))))
+			}
+		case *types.Array:
+			for i := 0; i < v.Len(); i++ {
+				must.NoError(v.Set(i, transform(must.NotFail(v.Get(i)))))
+			}
+		}
+		return value
+	}
+	return transform
 }

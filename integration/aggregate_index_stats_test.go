@@ -848,3 +848,66 @@ func TestCollModUniqueSparseCollation(t *testing.T) {
 		})
 	}
 }
+
+func TestCollModUniquePartialCollation(t *testing.T) {
+	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires collated partial indexes")
+	}
+	for _, direct := range []bool{false, true} {
+		t.Run("direct_"+strconv.FormatBool(direct), func(t *testing.T) {
+			ctx, c := setup.Setup(t)
+			_, err := c.InsertMany(ctx, []any{
+				bson.M{"_id": 1, "name": "Café", "profile": bson.M{"state": bson.A{"ACTIVE"}}},
+				bson.M{"_id": 2, "name": "cafe", "profile": bson.M{"state": "Áctive"}},
+				bson.M{"_id": 3, "name": "CAFE", "profile": bson.M{"state": "off"}},
+				bson.M{"_id": 4, "name": "CAFE", "tier": "level2"},
+			})
+			require.NoError(t, err)
+			predicate := bson.M{"$and": bson.A{
+				bson.M{"name": bson.M{"$type": "string"}},
+				bson.M{"$or": bson.A{
+					bson.M{"profile.state": bson.M{"$in": bson.A{"active", "Owner's"}}},
+					bson.M{"tier": bson.M{"$gte": "Level10"}},
+				}},
+			}}
+			build := func() error {
+				_, err := c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"name", 1}}, Options: options.Index().SetName("candidate").SetUnique(direct).SetCollation(&options.Collation{Locale: "en", Strength: 1, NumericOrdering: true}).SetPartialFilterExpression(predicate)})
+				return err
+			}
+			mod := func(k string) error {
+				return c.Database().RunCommand(ctx, bson.D{{"collMod", c.Name()}, {"index", bson.M{"name": "candidate", k: true}}}).Err()
+			}
+			set := func(id int, field, v string) error {
+				_, err := c.UpdateByID(ctx, id, bson.M{"$set": bson.M{field: v}})
+				return err
+			}
+			if direct {
+				err = build()
+				require.True(t, mongo.IsDuplicateKeyError(err), "%v", err)
+				require.NoError(t, set(2, "profile.state", "off"))
+				require.NoError(t, build())
+			} else {
+				require.NoError(t, build())
+				require.NoError(t, mod("prepareUnique"))
+				require.Error(t, mod("unique"))
+				err = set(4, "tier", "LEVEL010")
+				require.True(t, mongo.IsDuplicateKeyError(err), "%v", err)
+				require.NoError(t, set(2, "profile.state", "off"))
+				require.NoError(t, mod("unique"))
+			}
+			count, err := c.CountDocuments(ctx, bson.M{"name": "CAFE"})
+			require.NoError(t, err)
+			require.EqualValues(t, 2, count)
+			err = set(3, "profile.state", "OWNER'S")
+			require.True(t, mongo.IsDuplicateKeyError(err), "%v", err)
+			err = set(4, "tier", "level11")
+			require.True(t, mongo.IsDuplicateKeyError(err), "%v", err)
+			require.NoError(t, set(1, "profile.state", "off"))
+			require.NoError(t, set(4, "tier", "level11"))
+			err = set(2, "profile.state", "Active")
+			require.True(t, mongo.IsDuplicateKeyError(err), "%v", err)
+			_, err = c.InsertMany(ctx, []any{bson.M{"name": 1, "tier": "level15"}, bson.M{"name": 1, "tier": "level15"}})
+			require.NoError(t, err)
+		})
+	}
+}
