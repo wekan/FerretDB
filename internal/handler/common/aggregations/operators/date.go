@@ -730,8 +730,11 @@ func normalizeAutomaticISO(s string) (string, error) {
 // parseDateString implements the automatic formats shared by $dateFromString,
 // $toDate and $convert. Parse wall times in UTC first to retain skipped hours.
 func parseDateString(s string, loc *time.Location) (time.Time, error) {
-	var err error
-	s, err = normalizeAutomaticISO(strings.TrimSpace(s))
+	s, loc, err := splitDateZone(strings.TrimSpace(s), loc)
+	if err != nil {
+		return time.Time{}, err
+	}
+	s, err = normalizeAutomaticISO(s)
 	if err != nil {
 		return time.Time{}, err
 	}

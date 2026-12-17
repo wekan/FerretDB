@@ -41,8 +41,6 @@ newest push, and the platforms each test image publishes from its registry.
   date extraction argument forms, timestamp and ObjectId inputs,
   MongoDB 8.0 string conversions to double, and
   `$convert` fallback results and operand ordering.
-  Extend automatic date parsing to embedded time zone abbreviations such
-  as `PST` and verify their interaction with explicit timezone arguments.
   Verify additional accumulator merge and window edge cases and
   compound multikey sort behavior with collations and backend ordering.
   Extend Decimal128 fractional power rounding coverage around the near-one

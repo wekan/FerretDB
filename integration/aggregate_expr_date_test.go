@@ -16,6 +16,7 @@ package integration
 
 import (
 	"math"
+	"strings"
 	"testing"
 	"time"
 
@@ -861,6 +862,13 @@ func TestAggregateDateFromString(t *testing.T) {
 		{"AutomaticZeroWeek", bson.D{{"dateString", "2021W00"}}, nil, 241},
 		{"AutomaticInvalidWeek", bson.D{{"dateString", "2021-W54-1"}}, nil, 241},
 		{"AutomaticInvalidMonth", bson.D{{"dateString", "2024-13"}, {"onError", "fallback"}}, "fallback", 0},
+		{"AbbreviationUTC", zoned("2021-07-01 12:00:00 PST", "UTC"), utc("2021-07-01T20:00:00Z"), 0},
+		{"AbbreviationZero", zoned("2021-07-01 12:00:00 PST", "+00:00"), utc("2021-07-01T20:00:00Z"), 0},
+		{"AbbreviationConflict", zoned("2021-07-01 12:00:00 PST", "America/New_York"), nil, 241},
+		{"AbbreviationFallback", bson.D{{"dateString", "2021-07-01 12:00:00 PST"}, {"timezone", "+02:00"}, {"onError", "fallback"}}, "fallback", 0},
+		{"UnknownAbbreviation", bson.D{{"dateString", "2021-07-01 12:00:00 XYZ"}}, nil, 241},
+		{"InvalidMilitaryZone", bson.D{{"dateString", "2021-07-01 12:00:00 J"}}, nil, 241},
+		{"DoubleZone", bson.D{{"dateString", "2021-07-01 12:00:00Z PST"}}, nil, 241},
 		{"AutomaticWeekZone", zoned("2021W012T12:30", "America/New_York"), utc("2021-01-05T17:30:00Z"), 0},
 		{"AutomaticWeekConflict", bson.D{{"dateString", "2021W012T12:30Z"}, {"timezone", "+02:00"}, {"onError", "fallback"}}, "fallback", 0},
 		{"ZeroWeek", parse("2020-00", "%G-%V"), nil, 241},
@@ -931,6 +939,16 @@ func TestAggregateDateFromStringAutomatic(t *testing.T) {
 		{"2021-01-02T12:34:56+5:30", "2021-01-02T07:04:56Z"},
 		{"2021-1-2T12:34:56+0530", "2021-01-02T07:04:56Z"},
 		{"2021-W01-2 UTC", "2021-01-05T00:00:00Z"},
+		{"2021-07-01 12:00:00 pst", "2021-07-01T20:00:00Z"},
+		{"2021-07-01T12:00:00PDT", "2021-07-01T19:00:00Z"},
+		{"2021-07-01 12:00:00 (PST)", "2021-07-01T20:00:00Z"},
+		{"2021-07-01 12:00:00 NDT", "2021-07-01T14:30:52Z"},
+		{"2021-07-01 12:00:00 IST", "2021-07-01T10:00:00Z"},
+		{"2021-07-01 12:00:00 ACDT", "2021-07-01T01:30:00Z"},
+		{"2021-07-01 12:00:00 WITA", "2021-07-01T04:00:00Z"},
+		{"2021-07-01 12:00:00 K", "2021-07-01T02:00:00Z"},
+		{"2021-07-01 12:00:00 GMT+05:30", "2021-07-01T06:30:00Z"},
+		{"2021-07-01 PST", "2021-07-01T08:00:00Z"},
 		{"2021W01", "2021-01-04T00:00:00Z"},
 		{"2020W537", "2021-01-03T00:00:00Z"},
 		{"2021-W012", "2021-01-05T00:00:00Z"},
@@ -965,4 +983,105 @@ func TestAggregateDateFromStringAutomatic(t *testing.T) {
 			require.Equal(t, []bson.M{{"parsed": want, "cast": want, "converted": want}}, rows)
 		})
 	}
+}
+
+// TestAggregateDateFromStringAbbreviations checks field evaluation against
+// fixed UTC offsets observed on MongoDB 8.0.29, including historical seconds.
+func TestAggregateDateFromStringAbbreviations(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	var docs []any
+	expected := map[string]primitive.DateTime{}
+	wall := time.Date(2022, 1, 3, 17, 23, 41, 0, time.UTC)
+	for _, group := range []struct {
+		seconds int
+		names   string
+	}{
+		{-43200, "Y"},
+		{-39600, "SST X"},
+		{-36000, "AHST BDT HST W"},
+		{-34200, "HDT HPT HWT"},
+		{-32400, "AHDT AKST V YST"},
+		{-28800, "AKDT PST U YDT YPT YWT"},
+		{-26248, "EMT"},
+		{-25200, "MST PDT PPT PWT T YDDT"},
+		{-21600, "CST MDT MPT MWT PDDT S"},
+		{-20173, "SJMT"},
+		{-19776, "HMT"},
+		{-18840, "QMT"},
+		{-18000, "CDT CPT CWT EST MDDT R"},
+		{-17340, "PPMT"},
+		{-16800, "SDMT"},
+		{-15408, "CMT"},
+		{-14660, "FFMT"},
+		{-14400, "AST CDDT EDT EPT EWT Q"},
+		{-14309, "BMT"},
+		{-13884, "SMT"},
+		{-13840, "AMT"},
+		{-13236, "PMT"},
+		{-12600, "NST"},
+		{-10800, "ADT APT AWT EDDT P"},
+		{-9052, "NDT"},
+		{-9000, "NPT NWT"},
+		{-7200, "ADDT O"},
+		{-5400, "NDDT"},
+		{-4056, "FMT"},
+		{-3600, "N"},
+		{-1521, "DMT"},
+		{0, "GMT UCT UTC WET Z"},
+		{3600, "A BST CET MET WAT WEST"},
+		{5040, "WMT"},
+		{5736, "KMT"},
+		{5794, "RMT"},
+		{7200, "B BDST CAT CEST EET IST MEST SAST WAST WEMT"},
+		{8440, "JMT"},
+		{9017, "MMT"},
+		{9394, "LST"},
+		{10751, "TBMT"},
+		{10800, "C CEMT EAT EEST IDT MSK"},
+		{12344, "TMT"},
+		{14400, "D IDDT MSD"},
+		{16279, "MDST"},
+		{18000, "E PKT"},
+		{21600, "F PKST"},
+		{25025, "IMT"},
+		{25200, "G WIB"},
+		{25590, "PLMT"},
+		{28800, "AWST H HKT WITA"},
+		{30600, "KST"},
+		{32400, "AWDT HKST I JST WIT"},
+		{34200, "ACST CAST"},
+		{36000, "AEST CHST GST JDT K KDT"},
+		{37800, "ACDT"},
+		{39600, "AEDT GDT L"},
+		{41400, "NZMT"},
+		{43200, "M NZST"},
+		{46800, "NZDT"},
+	} {
+		for _, name := range strings.Fields(group.names) {
+			docs = append(docs, bson.D{{"_id", name}, {"s", "2022-01-03 17:23:41 " + name}})
+			expected[name] = primitive.NewDateTimeFromTime(wall.Add(-time.Duration(group.seconds) * time.Second))
+		}
+	}
+	_, err := c.InsertMany(ctx, docs)
+	require.NoError(t, err)
+	project := bson.D{
+		{"parsed", bson.D{{"$dateFromString", bson.D{{"dateString", "$s"}}}}},
+		{"cast", bson.D{{"$toDate", "$s"}}},
+		{"converted", bson.D{{"$convert", bson.D{{"input", "$s"}, {"to", "date"}}}}},
+	}
+	cur, err := c.Aggregate(ctx, bson.A{bson.D{{"$project", project}}})
+	require.NoError(t, err)
+	var rows []bson.M
+	require.NoError(t, cur.All(ctx, &rows))
+	require.Len(t, rows, len(expected))
+	for _, row := range rows {
+		name := row["_id"].(string)
+		require.Contains(t, expected, name)
+		for _, field := range []string{"parsed", "cast", "converted"} {
+			require.Equal(t, expected[name], row[field], "%s %s", name, field)
+		}
+		delete(expected, name)
+	}
+	require.Empty(t, expected)
 }

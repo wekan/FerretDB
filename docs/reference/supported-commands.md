@@ -796,6 +796,19 @@ January 5, 2021 at 09:34:05.321 UTC. Offsets such as `+05`, `+530` and
 weeks and offset minutes cause conversion error 241 unless handled by
 `onError` in `$dateFromString` or `$convert`.
 
+Automatic parsing recognizes 144 case-insensitive time zone abbreviations
+at the end of a date or time, including parenthesized forms such as
+`(PST)`. These abbreviations have fixed offsets. For example,
+`2021-07-01 12:00:00 PST` means 20:00 UTC even in July, while `PDT` means
+19:00 UTC. Ambiguous names follow MongoDB 8.0.29. In particular, `IST`
+means UTC+02:00. Use a numeric offset to avoid ambiguity.
+
+For seasonal adjustments, leave the abbreviation out of the input and
+set `timezone` to a region such as `America/Los_Angeles`. Combining an
+embedded abbreviation with a region or nonzero offset causes conversion
+error 241 or returns the configured `onError` value. An explicit `UTC`
+or `+00:00` allows the embedded abbreviation.
+
 In an ISO week format, omitted week and weekday default to week 1 and
 Monday. For example,
 `{ $dateFromString: { dateString: "2020-53-5", format: "%G-%V-%u" } }`

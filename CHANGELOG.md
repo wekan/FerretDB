@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Recognize 144 fixed time zone abbreviations in automatic date parsing
+  for `$dateFromString`, `$toDate` and `$convert`. Match MongoDB 8.0.29
+  offsets, including historical seconds, and reject conflicting zones.
+
 - Extend automatic date parsing in `$dateFromString`, `$toDate` and
   `$convert` to compact timestamps, ISO week dates with times, year-month
   inputs and short numeric offsets. Reject invalid offset minutes and
