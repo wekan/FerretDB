@@ -15,16 +15,13 @@
 package operators
 
 import (
-	"errors"
+	"context"
 	"fmt"
-	"slices"
 	"sort"
 
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
 	"github.com/FerretDB/FerretDB/internal/types"
-	"github.com/FerretDB/FerretDB/internal/util/iterator"
-	"github.com/FerretDB/FerretDB/internal/util/lazyerrors"
 	"github.com/FerretDB/FerretDB/internal/util/must"
 )
 
@@ -40,22 +37,11 @@ func newSetUnion(args ...any) (Operator, error) {
 
 // Process implements Operator interface.
 func (o *setUnion) Process(doc *types.Document) (any, error) {
-	sets, isNull, err := evalSets("$setUnion", o.args, doc)
-	if err != nil {
-		return nil, err
-	}
+	return o.processWithContext(context.Background(), doc)
+}
 
-	if isNull {
-		return types.Null, nil
-	}
-
-	res := make([]any, 0)
-
-	for _, set := range sets {
-		res = appendUnique(res, set...)
-	}
-
-	return sortedArray(res), nil
+func (o *setUnion) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
+	return evalSets(ctx, "$setUnion", o.args, doc)
 }
 
 // setIntersection represents `$setIntersection` operator.
@@ -70,34 +56,11 @@ func newSetIntersection(args ...any) (Operator, error) {
 
 // Process implements Operator interface.
 func (o *setIntersection) Process(doc *types.Document) (any, error) {
-	sets, isNull, err := evalSets("$setIntersection", o.args, doc)
-	if err != nil {
-		return nil, err
-	}
+	return o.processWithContext(context.Background(), doc)
+}
 
-	if isNull {
-		return types.Null, nil
-	}
-
-	if len(sets) == 0 {
-		return sortedArray(nil), nil
-	}
-
-	res := appendUnique(nil, sets[0]...)
-
-	for _, set := range sets[1:] {
-		var kept []any
-
-		for _, v := range res {
-			if containsValue(set, v) {
-				kept = append(kept, v)
-			}
-		}
-
-		res = kept
-	}
-
-	return sortedArray(res), nil
+func (o *setIntersection) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
+	return evalSets(ctx, "$setIntersection", o.args, doc)
 }
 
 // setDifference represents `$setDifference` operator.
@@ -120,26 +83,11 @@ func newSetDifference(args ...any) (Operator, error) {
 
 // Process implements Operator interface.
 func (o *setDifference) Process(doc *types.Document) (any, error) {
-	sets, isNull, err := evalSets("$setDifference", o.args, doc)
-	if err != nil {
-		return nil, err
-	}
+	return o.processWithContext(context.Background(), doc)
+}
 
-	if isNull {
-		return types.Null, nil
-	}
-
-	first := appendUnique(nil, sets[0]...)
-
-	var res []any
-
-	for _, v := range first {
-		if !containsValue(sets[1], v) {
-			res = append(res, v)
-		}
-	}
-
-	return sortedArray(res), nil
+func (o *setDifference) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
+	return evalSets(ctx, "$setDifference", o.args, doc)
 }
 
 // setEquals represents `$setEquals` operator.
@@ -171,10 +119,14 @@ func newSetEquals(args ...any) (Operator, error) {
 
 // Process implements Operator interface.
 func (o *setEquals) Process(doc *types.Document) (any, error) {
+	return o.processWithContext(context.Background(), doc)
+}
+
+func (o *setEquals) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
 	first, firstIndex := o.cached, o.cachedIndex
 	if first == nil {
 		var err error
-		first, err = evaluateSetEqualsOperand(o.args[0], doc, 0)
+		first, err = evaluateSetEqualsOperand(ctx, o.args[0], doc, 0)
 		if err != nil {
 			return nil, err
 		}
@@ -184,7 +136,7 @@ func (o *setEquals) Process(doc *types.Document) (any, error) {
 		if i == firstIndex {
 			continue
 		}
-		other, err := evaluateSetEqualsOperand(arg, doc, i)
+		other, err := evaluateSetEqualsOperand(ctx, arg, doc, i)
 		if err != nil {
 			return nil, err
 		}
@@ -192,6 +144,9 @@ func (o *setEquals) Process(doc *types.Document) (any, error) {
 			return false, nil
 		}
 		for j := 0; j < first.Len(); j++ {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			if types.CompareForAggregation(must.NotFail(first.Get(j)), must.NotFail(other.Get(j))) != types.Equal {
 				return false, nil
 			}
@@ -200,8 +155,8 @@ func (o *setEquals) Process(doc *types.Document) (any, error) {
 	return true, nil
 }
 
-func evaluateSetEqualsOperand(arg any, doc *types.Document, index int) (*types.Array, error) {
-	value, err := EvaluateExpressionPreservingMissing(arg, doc)
+func evaluateSetEqualsOperand(ctx context.Context, arg any, doc *types.Document, index int) (*types.Array, error) {
+	value, err := EvaluateExpressionPreservingMissingContext(ctx, arg, doc)
 	if err != nil {
 		return nil, err
 	}
@@ -209,7 +164,7 @@ func evaluateSetEqualsOperand(arg any, doc *types.Document, index int) (*types.A
 	if !ok {
 		return nil, setEqualsOperandError(17044, index, value)
 	}
-	return sortedSet(array), nil
+	return sortedSetContext(ctx, array)
 }
 
 func setEqualsOperandError(code handlererrors.ErrorCode, index int, value any) error {
@@ -225,19 +180,24 @@ func setOperandType(value any) string {
 }
 
 func sortedSet(array *types.Array) *types.Array {
-	values := make([]any, array.Len())
-	for i := range values {
-		values[i] = must.NotFail(array.Get(i))
+	return must.NotFail(sortedSetContext(context.Background(), array))
+}
+
+func sortedSetContext(ctx context.Context, array *types.Array) (*types.Array, error) {
+	values, err := sortedValues(ctx, array, types.CompareForAggregation)
+	if err != nil {
+		return nil, err
 	}
-	slices.SortFunc(values, func(a, b any) int {
-		return int(types.CompareForAggregation(a, b))
-	})
-	values = slices.CompactFunc(values, func(a, b any) bool {
-		return types.CompareForAggregation(a, b) == types.Equal
-	})
 	result := types.MakeArray(len(values))
-	result.Append(values...)
-	return result
+	for i, value := range values {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if i == 0 || types.CompareForAggregation(values[i-1], value) != types.Equal {
+			result.Append(value)
+		}
+	}
+	return result, nil
 }
 
 // setIsSubset represents `$setIsSubset` operator.
@@ -265,7 +225,11 @@ func newSetIsSubset(args ...any) (Operator, error) {
 
 // Process implements Operator interface.
 func (o *setIsSubset) Process(doc *types.Document) (any, error) {
-	left, err := EvaluateExpressionPreservingMissing(o.left, doc)
+	return o.processWithContext(context.Background(), doc)
+}
+
+func (o *setIsSubset) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
+	left, err := EvaluateExpressionPreservingMissingContext(ctx, o.left, doc)
 	if err != nil {
 		return nil, err
 	}
@@ -275,7 +239,7 @@ func (o *setIsSubset) Process(doc *types.Document) (any, error) {
 	leftError := handlererrors.ErrorCode(17310)
 	if rightSet == nil {
 		// Both operands are evaluated before type validation.
-		right, err = EvaluateExpressionPreservingMissing(o.right, doc)
+		right, err = EvaluateExpressionPreservingMissingContext(ctx, o.right, doc)
 		if err != nil {
 			return nil, err
 		}
@@ -291,10 +255,16 @@ func (o *setIsSubset) Process(doc *types.Document) (any, error) {
 		if !ok {
 			return nil, setIsSubsetOperandError(17042, "Second", right)
 		}
-		rightSet = sortedSet(rightArray)
+		rightSet, err = sortedSetContext(ctx, rightArray)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	for i := 0; i < leftArray.Len(); i++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		value := must.NotFail(leftArray.Get(i))
 		pos := sort.Search(rightSet.Len(), func(j int) bool {
 			return types.CompareForAggregation(must.NotFail(rightSet.Get(j)), value) != types.Less
@@ -311,91 +281,78 @@ func setIsSubsetOperandError(code handlererrors.ErrorCode, position string, valu
 		position, setOperandType(value)))
 }
 
-// evalSets evaluates each argument to an array and returns their elements.
-//
-// The second return value reports whether any argument resolved to Null, which
-// callers translate into the operator-specific null/error behaviour.
-func evalSets(op string, args []any, doc *types.Document) ([][]any, bool, error) {
-	sets := make([][]any, 0, len(args))
-
+// evalSets combines sorted, distinct operands in argument order.
+func evalSets(ctx context.Context, op string, args []any, doc *types.Document) (any, error) {
+	var result *types.Array
 	for _, arg := range args {
-		v, err := evaluateExpression(arg, doc)
+		v, err := EvaluateExpressionContext(ctx, arg, doc)
 		if err != nil {
-			return nil, false, err
+			return nil, err
 		}
-
 		if isNullValue(v) {
-			return nil, true, nil
+			return types.Null, nil
 		}
-
 		arr, ok := v.(*types.Array)
 		if !ok {
-			return nil, false, newOperatorError(
-				ErrArgsInvalidLen,
-				op,
-				fmt.Sprintf("All operands of %s must be arrays. One argument is of type: %s", op, handlerparams.AliasFromType(v)),
-			)
+			return nil, newOperatorError(ErrArgsInvalidLen, op,
+				fmt.Sprintf("All operands of %s must be arrays. One argument is of type: %s", op, handlerparams.AliasFromType(v)))
 		}
+		set, err := sortedSetContext(ctx, arr)
+		if err != nil {
+			return nil, err
+		}
+		if result == nil {
+			result = set
+			continue
+		}
+		result, err = mergeSets(ctx, op, result, set)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if result == nil {
+		return types.MakeArray(0), nil
+	}
+	return result, nil
+}
 
-		elems := make([]any, 0, arr.Len())
-
-		iter := arr.Iterator()
-
-		for {
-			_, elem, err := iter.Next()
-			if errors.Is(err, iterator.ErrIteratorDone) {
-				break
+// mergeSets retains the first operand's BSON representation for equal values.
+func mergeSets(ctx context.Context, op string, left, right *types.Array) (*types.Array, error) {
+	result := types.MakeArray(left.Len())
+	i, j := 0, 0
+	for i < left.Len() || j < right.Len() {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		var order types.CompareResult
+		switch {
+		case i == left.Len():
+			order = types.Greater
+		case j == right.Len():
+			order = types.Less
+		default:
+			order = types.CompareForAggregation(must.NotFail(left.Get(i)), must.NotFail(right.Get(j)))
+		}
+		switch order {
+		case types.Less:
+			if op != "$setIntersection" {
+				result.Append(must.NotFail(left.Get(i)))
 			}
-
-			if err != nil {
-				iter.Close()
-				return nil, false, lazyerrors.Error(err)
+			i++
+		case types.Greater:
+			if op == "$setUnion" {
+				result.Append(must.NotFail(right.Get(j)))
 			}
-
-			elems = append(elems, elem)
-		}
-
-		iter.Close()
-
-		sets = append(sets, elems)
-	}
-
-	return sets, false, nil
-}
-
-// containsValue reports whether set contains a value equal to v (by value equality).
-func containsValue(set []any, v any) bool {
-	for _, e := range set {
-		if types.CompareForAggregation(e, v) == types.Equal {
-			return true
+			j++
+		case types.Equal:
+			if op != "$setDifference" {
+				result.Append(must.NotFail(left.Get(i)))
+			}
+			i++
+			j++
 		}
 	}
-
-	return false
-}
-
-// appendUnique appends every value that is not already present (by value
-// equality) to dst and returns the result.
-func appendUnique(dst []any, values ...any) []any {
-	for _, v := range values {
-		if !containsValue(dst, v) {
-			dst = append(dst, v)
-		}
-	}
-
-	return dst
-}
-
-// sortedArray gives set results a deterministic BSON value order.
-func sortedArray(values []any) *types.Array {
-	sort.SliceStable(values, func(i, j int) bool {
-		return types.CompareForAggregation(values[i], values[j]) == types.Less
-	})
-
-	res := types.MakeArray(len(values))
-	res.Append(values...)
-
-	return res
+	return result, nil
 }
 
 // check interfaces

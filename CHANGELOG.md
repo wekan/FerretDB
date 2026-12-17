@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Allow cancellation during local evaluation of `$sortArray`, `$setUnion`,
+  `$setIntersection`, `$setDifference`, `$setEquals` and `$setIsSubset`.
+  Merge sorted, distinct operands to avoid repeated membership scans.
+
 - Include the caller’s idle multi-document transactions in `$currentOp`
   by default. Report the session ID, transaction number, expiry and time
   spent active and inactive. Set `idleSessions: false` to omit them.

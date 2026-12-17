@@ -15,8 +15,9 @@
 package operators
 
 import (
+	"context"
 	"errors"
-	"sort"
+
 	"strconv"
 	"strings"
 
@@ -135,7 +136,11 @@ func arraySortDirection(value any) (float64, bool) {
 
 // Process implements Operator interface.
 func (o *sortArray) Process(doc *types.Document) (any, error) {
-	input, err := evaluateExpression(o.input, doc)
+	return o.processWithContext(context.Background(), doc)
+}
+
+func (o *sortArray) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
+	input, err := EvaluateExpressionContext(ctx, o.input, doc)
 	if err != nil {
 		return nil, err
 	}
@@ -153,25 +158,10 @@ func (o *sortArray) Process(doc *types.Document) (any, error) {
 		return arr, nil
 	}
 
-	elems := make([]any, 0, arr.Len())
-
-	iter := arr.Iterator()
-	defer iter.Close()
-
-	for {
-		_, elem, err := iter.Next()
-		if errors.Is(err, iterator.ErrIteratorDone) {
-			break
-		}
-
-		if err != nil {
-			return nil, lazyerrors.Error(err)
-		}
-
-		elems = append(elems, elem)
+	elems, err := sortedValues(ctx, arr, o.sort.compare)
+	if err != nil {
+		return nil, err
 	}
-
-	sort.SliceStable(elems, func(i, j int) bool { return o.sort.compare(elems[i], elems[j]) == types.Less })
 
 	res := types.MakeArray(len(elems))
 	res.Append(elems...)
@@ -305,3 +295,48 @@ func lookupArraySortPath(value any, path string) any {
 var (
 	_ Operator = (*sortArray)(nil)
 )
+
+// sortedValues uses a stable merge sort so a canceled operation can stop
+// even during the last merge. The source array may be shared or frozen.
+func sortedValues(ctx context.Context, arr *types.Array, compare func(any, any) types.CompareResult) ([]any, error) {
+	values := make([]any, arr.Len())
+	for i := range values {
+		if i%256 == 0 {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+		}
+		v, err := arr.Get(i)
+		if err != nil {
+			return nil, err
+		}
+		values[i] = v
+	}
+	if len(values) < 2 {
+		return values, ctx.Err()
+	}
+	scratch := make([]any, len(values))
+	for width := 1; width < len(values); width *= 2 {
+		for start := 0; start < len(values); start += 2 * width {
+			mid := min(start+width, len(values))
+			end := min(mid+width, len(values))
+			i, j := start, mid
+			for k := start; k < end; k++ {
+				if k%256 == 0 {
+					if err := ctx.Err(); err != nil {
+						return nil, err
+					}
+				}
+				if i < mid && (j == end || compare(values[i], values[j]) != types.Greater) {
+					scratch[k] = values[i]
+					i++
+				} else {
+					scratch[k] = values[j]
+					j++
+				}
+			}
+		}
+		values, scratch = scratch, values
+	}
+	return values, ctx.Err()
+}
