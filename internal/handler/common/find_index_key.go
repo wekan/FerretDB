@@ -83,30 +83,22 @@ func PlanIndexProjection(ctx context.Context, coll backends.Collection, p *FindP
 		return nil, err
 	}
 	plan, err := singleIndexProjection(p, list.Indexes)
-	if err != nil || plan != nil || p.Hint != nil || p.Sort.Len() != 0 || p.Filter.Len() != 1 {
+	if err != nil || plan != nil || p.Hint != nil {
 		return plan, err
 	}
-	raw, _ := p.Filter.Get("$or")
-	branches, ok := raw.(*types.Array)
-	if !ok || branches.Len() == 0 {
+	branches, _ := indexCondition(p.Filter, "$or").(*types.Array)
+	if branches == nil || branches.Len() == 0 {
 		return nil, nil
 	}
 	union := &IndexProjection{seen: indexUnionStore{limit: indexUnionMemoryLimit}}
-	for i := 0; i < branches.Len(); i++ {
-		branch, ok := must.NotFail(branches.Get(i)).(*types.Document)
-		if !ok || branch.Len() == 0 {
-			return nil, nil
-		}
-		if _, dup := branch.DuplicateKey(); dup {
-			return nil, nil
-		}
-		for _, field := range branch.Keys() {
-			if strings.HasPrefix(field, "$") {
-				return nil, nil
-			}
-		}
+	filters, ok := unionFilters(branches, nil)
+	if !ok {
+		return nil, nil
+	}
+	for _, branch := range filters {
 		child := *p
 		child.Filter = branch
+		child.Sort = nil
 		child.ReturnKey = true
 		scan, err := singleIndexProjection(&child, list.Indexes)
 		if err != nil || scan == nil {
@@ -118,6 +110,38 @@ func PlanIndexProjection(ctx context.Context, coll backends.Collection, p *FindP
 	// Use canonical field order for independent branches. Keep equal paths stable.
 	slices.SortStableFunc(union.branches, func(a, b projectionBranch) int { return strings.Compare(a.field, b.field) })
 	return union, nil
+}
+
+// unionFilters flattens nested disjunctions without distributing $and
+// over $or. The original filter still runs after duplicate removal.
+func unionFilters(branches *types.Array, out []*types.Document) ([]*types.Document, bool) {
+	for i := 0; i < branches.Len(); i++ {
+		branch, ok := must.NotFail(branches.Get(i)).(*types.Document)
+		if !ok || branch.Len() == 0 {
+			return nil, false
+		}
+		if _, dup := branch.DuplicateKey(); dup {
+			return nil, false
+		}
+		if branch.Len() == 1 && branch.Has("$or") {
+			inner, ok := must.NotFail(branch.Get("$or")).(*types.Array)
+			if !ok || inner.Len() == 0 {
+				return nil, false
+			}
+			out, ok = unionFilters(inner, out)
+			if !ok {
+				return nil, false
+			}
+			continue
+		}
+		for _, field := range branch.Keys() {
+			if strings.HasPrefix(field, "$") && field != "$and" {
+				return nil, false
+			}
+		}
+		out = append(out, branch)
+	}
+	return out, true
 }
 
 func singleIndexProjection(p *FindParams, indexes []backends.IndexInfo) (*IndexProjection, error) {
@@ -383,10 +407,12 @@ func projectionIdentity(doc *types.Document) (string, error) {
 
 // QueryIndexProjection opens one ordered scan at a time so a branch
 // never holds a database connection while waiting for the next one.
-func QueryIndexProjection(ctx context.Context, coll backends.Collection, qp *backends.QueryParams, plan *IndexProjection) (*backends.QueryResult, error) {
+func QueryIndexProjection(ctx context.Context, coll backends.Collection, qp *backends.QueryParams, plan *IndexProjection, closer *iterator.MultiCloser) (*backends.QueryResult, error) {
 	if plan == nil || len(plan.branches) == 0 {
 		return coll.Query(ctx, qp)
 	}
+	// Sorting can close its input before the final metadata projection.
+	closer.Add(iterator.CloserFunc(plan.seen.close))
 	var source types.DocumentsIterator
 	var pos int
 	closeSource := func() {
@@ -403,6 +429,7 @@ func QueryIndexProjection(ctx context.Context, coll backends.Collection, qp *bac
 				params.IndexHint = branch.name
 				params.OrderByIndex = true
 				params.Sort = nil
+				params.OrderBy = nil
 				result, err := coll.Query(WithIndexProjection(ctx, branch.plan), &params)
 				if err != nil {
 					return struct{}{}, nil, err
@@ -441,7 +468,7 @@ func QueryIndexProjection(ctx context.Context, coll backends.Collection, qp *bac
 		}
 		return struct{}{}, nil, iterator.ErrIteratorDone
 	})
-	return &backends.QueryResult{Iter: iterator.WithClose(iter, func() { iter.Close(); closeSource(); plan.seen.close() })}, nil
+	return &backends.QueryResult{Iter: iterator.WithClose(iter, func() { iter.Close(); closeSource() })}, nil
 }
 
 // WithIndexProjection attaches the key lookup to the cursor lifetime.

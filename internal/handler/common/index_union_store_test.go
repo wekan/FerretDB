@@ -89,7 +89,9 @@ func TestIndexUnionStoreCursor(t *testing.T) {
 				plan.branches = append(plan.branches, projectionBranch{field: field, name: field, filter: must.NotFail(types.NewDocument(field, int32(1))), plan: &IndexProjection{bounds: bounds}})
 			}
 			ctx := WithIndexProjection(context.Background(), plan)
-			res, err := QueryIndexProjection(ctx, coll, &backends.QueryParams{}, plan)
+			closer := iterator.NewMultiCloser()
+			defer closer.Close()
+			res, err := QueryIndexProjection(ctx, coll, &backends.QueryParams{}, plan, closer)
 			require.NoError(t, err)
 			defer res.Iter.Close()
 			for _, field := range []string{"a", "b"} {
@@ -110,6 +112,12 @@ func TestIndexUnionStoreCursor(t *testing.T) {
 			require.NotEmpty(t, dir)
 			require.DirExists(t, dir)
 			res.Iter.Close()
+			if !early {
+				key, err := projectedIndexKey(ctx, coll.docs[1])
+				require.NoError(t, err)
+				require.Equal(t, []string{"b"}, key.Keys())
+			}
+			closer.Close()
 			require.NoDirExists(t, dir)
 		})
 	}

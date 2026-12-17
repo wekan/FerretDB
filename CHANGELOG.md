@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Preserve find index keys across sorting, pagination and cursor batches
+  for indexed `$or` unions. Support nested `$or` alternatives and `$and`
+  conditions inside and around branches. Keep spilled key metadata
+  available until projection finishes.
+
 - Bound memory for duplicate tracking in indexed `$or` find projections.
   Move BSON identifiers and matching branch numbers to temporary SQLite
   storage above an estimated 32 MiB and remove it when the cursor closes.

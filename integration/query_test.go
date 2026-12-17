@@ -1321,3 +1321,51 @@ func TestQueryIndexKeyCompoundBranches(t *testing.T) {
 		require.Equal(t, []bson.M{{"t": int32(1), "a": first}}, rows)
 	}
 }
+
+func TestQueryIndexKeySortedUnion(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertMany(ctx, []any{
+		bson.D{{"_id", 1}, {"a", 2}, {"b", 5}, {"r", 2}},
+		bson.D{{"_id", 2}, {"a", 2}, {"b", 4}, {"r", 3}},
+		bson.D{{"_id", 3}, {"a", 3}, {"b", 5}, {"r", 1}},
+	})
+	require.NoError(t, err)
+	for _, field := range []string{"a", "b"} {
+		_, err = c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{field, 1}}})
+		require.NoError(t, err)
+	}
+	a, b := bson.D{{"a", 2}}, bson.D{{"b", 5}}
+	union := bson.D{{"$or", bson.A{a, b}}}
+	bound := bson.D{{"r", bson.D{{"$lte", 2}}}}
+	ka, kb := bson.M{"a": int32(2)}, bson.M{"b": int32(5)}
+	meta := bson.D{{"_id", 1}, {"k", bson.D{{"$meta", "indexKey"}}}, {"s", bson.D{{"$meta", "sortKey"}}}}
+	asc := bson.D{{"r", 1}}
+	for _, tc := range []struct {
+		name   string
+		filter bson.D
+		opts   *options.FindOptions
+		want   []bson.M
+	}{
+		{"FullSort", union, options.Find().SetSort(asc).SetReturnKey(true), []bson.M{kb, ka, ka}},
+		{"Descending", union, options.Find().SetSort(bson.D{{"r", -1}}).SetReturnKey(true), []bson.M{ka, ka, kb}},
+		{"Page", union, options.Find().SetSort(asc).SetProjection(meta).SetSkip(1).SetLimit(1), []bson.M{{"_id": int32(1), "k": ka, "s": bson.A{int32(2)}}}},
+		{"Compound", union, options.Find().SetSort(bson.D{{"r", 1}, {"_id", 1}}).SetProjection(meta), []bson.M{
+			{"_id": int32(3), "k": kb, "s": bson.A{int32(1), int32(3)}},
+			{"_id": int32(1), "k": ka, "s": bson.A{int32(2), int32(1)}},
+			{"_id": int32(2), "k": ka, "s": bson.A{int32(3), int32(2)}},
+		}},
+		{"OuterAnd", bson.D{{"$and", bson.A{union, bound}}}, options.Find().SetSort(asc).SetReturnKey(true), []bson.M{kb, ka}},
+		{"BranchAnd", bson.D{{"$or", bson.A{bson.D{{"$and", bson.A{a, bson.D{{"r", 3}}}}}, b}}}, options.Find().SetSort(asc).SetReturnKey(true), []bson.M{kb, kb, ka}},
+		{"NestedOr", bson.D{{"$or", bson.A{a, bson.D{{"$or", bson.A{b, bson.D{{"a", 8}}}}}}}}, options.Find().SetSort(asc).SetReturnKey(true), []bson.M{kb, ka, ka}},
+		{"Unindexed", bson.D{{"$or", bson.A{a, bson.D{{"other", 1}}}}}, options.Find().SetSort(asc).SetReturnKey(true), []bson.M{{}, {}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cur, err := c.Find(ctx, tc.filter, tc.opts.SetBatchSize(1))
+			require.NoError(t, err)
+			var rows []bson.M
+			require.NoError(t, cur.All(ctx, &rows))
+			require.Equal(t, tc.want, rows)
+		})
+	}
+}
