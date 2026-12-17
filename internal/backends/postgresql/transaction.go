@@ -16,11 +16,13 @@ package postgresql
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
@@ -109,10 +111,26 @@ func (tx *transaction) Commit() error {
 	err := tx.tx.Commit(ctx)
 	if err != nil {
 		_ = tx.rollback()
+		if unknownCommitResult(err) {
+			return fmt.Errorf("%w: %w", backends.ErrCommitResultUnknown, err)
+		}
 	} else {
 		tx.catalog.Publish()
 	}
 	return err
+}
+
+// A failed transport cannot tell us whether PostgreSQL committed before
+// disconnecting. A command rejected by the server or never sent is different.
+func unknownCommitResult(err error) bool {
+	if err == nil || errors.Is(err, pgx.ErrTxCommitRollback) || errors.Is(err, pgx.ErrTxClosed) || pgconn.SafeToRetry(err) {
+		return false
+	}
+	var server *pgconn.PgError
+	if errors.As(err, &server) {
+		return server.Code == "40003" || server.Code == "08007" || server.Severity == "FATAL" || server.Severity == "PANIC"
+	}
+	return true
 }
 
 func (tx *transaction) Rollback() error {

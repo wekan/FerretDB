@@ -90,7 +90,16 @@ func TestTransactionLifecycle(t *testing.T) {
 	require.Equal(t, "commit", <-tx.ended)
 	require.NoError(t, r.FinishTransaction(connection(), request, 1, true))
 	require.Empty(t, tx.ended)
-	require.ErrorIs(t, r.FinishTransaction(ctx, request, 1, false), ErrNoSuchTransaction)
+	require.ErrorIs(t, r.FinishTransaction(ctx, request, 1, false), ErrTransactionCommitted)
+	for _, start := range []bool{false, true} {
+		var create func(context.Context) (backends.Transaction, error)
+		if start {
+			create = begin
+		}
+		require.ErrorIs(t, r.RunTransaction(ctx, request, 1, "db", create, run), ErrTransactionCommitted)
+	}
+	require.NoError(t, r.FinishTransaction(ctx, request, 1, true))
+	require.Empty(t, tx.ended)
 
 	require.NoError(t, r.RunTransaction(ctx, request, 2, "db", begin, run))
 	require.ErrorIs(t, r.FinishTransaction(ctx, request, 1, true), ErrTransactionTooOld)
@@ -106,6 +115,17 @@ func TestTransactionLifecycle(t *testing.T) {
 	require.ErrorIs(t, r.FinishTransaction(ctx, request, 3, true), ErrTransactionRolledBack)
 
 	number := int64(4)
+	require.NoError(t, r.RunTransaction(ctx, request, number, "db", begin, run))
+	tx.commitErr = errors.Join(fail, backends.ErrCommitResultUnknown)
+	for range 2 {
+		require.ErrorIs(t, r.FinishTransaction(ctx, request, number, true), backends.ErrCommitResultUnknown)
+	}
+	require.Equal(t, "commit", <-tx.ended)
+	require.Empty(t, tx.ended)
+	require.ErrorIs(t, r.FinishTransaction(ctx, request, number, false), ErrNoSuchTransaction)
+	require.ErrorIs(t, r.FinishTransaction(ctx, request, number, true), backends.ErrCommitResultUnknown)
+	tx.commitErr = nil
+	number++
 	for _, commit := range []bool{true, false} {
 		require.NoError(t, r.RunTransaction(ctx, request, number, "db", begin, run))
 		tx.commitErr, tx.rollbackErr = fail, fail

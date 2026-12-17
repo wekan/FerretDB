@@ -27,15 +27,20 @@ import (
 type CommandError struct {
 	// the order of fields is weird to make the struct smaller due to alignment
 
-	err                  error
-	info                 *ErrInfo
-	code                 ErrorCode
-	transientTransaction bool
+	err              error
+	info             *ErrInfo
+	code             ErrorCode
+	transactionLabel string
 }
 
 // NewRolledBackTransactionError permits a whole-transaction retry after confirmed rollback.
 func NewRolledBackTransactionError(err error) error {
-	return &CommandError{code: ErrNoSuchTransaction, err: err, transientTransaction: true}
+	return &CommandError{code: ErrNoSuchTransaction, err: err, transactionLabel: "TransientTransactionError"}
+}
+
+// NewUnknownCommitError lets drivers retry commit and add UnknownTransactionCommitResult.
+func NewUnknownCommitError(err error) error {
+	return &CommandError{code: ErrHostUnreachable, err: err, transactionLabel: "RetryableWriteError"}
 }
 
 // There should not be NewCommandError function variant that accepts printf-like format specifiers.
@@ -103,8 +108,8 @@ func (e *CommandError) Document() *wirebson.Document {
 		must.NoError(d.Add("codeName", e.code.String()))
 	}
 
-	if e.transientTransaction {
-		labels := must.NotFail(wirebson.NewArray("TransientTransactionError"))
+	if e.transactionLabel != "" {
+		labels := must.NotFail(wirebson.NewArray(e.transactionLabel))
 		must.NoError(d.Add("errorLabels", labels))
 	} else if e.code == ErrChangeStreamFatal || e.code == ErrChangeStreamHistoryLost {
 		labels := must.NotFail(wirebson.NewArray("NonResumableChangeStreamError"))

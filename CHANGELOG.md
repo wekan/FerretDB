@@ -4,6 +4,12 @@
 
 ## Upcoming FerretDB release
 
+- Return TransactionCommitted (256) when a client continues or aborts a
+  committed transaction. Repeating the commit still succeeds.
+- Preserve an uncertain native PostgreSQL commit outcome when the connection
+  fails while awaiting confirmation. Commit retries on the same live session
+  return a retryable error without executing the transaction again.
+
 - Read capped collections in SQLite and native PostgreSQL transactions
   with local or majority read concern. Apply snapshot restrictions to
   foreign collections in nested aggregation pipelines too. SQLite also

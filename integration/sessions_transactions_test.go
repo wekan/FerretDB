@@ -605,6 +605,16 @@ func TestTransactionWriteConcern(t *testing.T) {
 		check(run(name, false, bson.D{{"unknown", true}}), 40415)
 	}
 	require.NoError(t, run("commitTransaction", false, majority))
+	// A committed transaction may only be retried with commitTransaction.
+	for _, name := range []string{"abortTransaction", "insert"} {
+		var ce mongo.CommandError
+		require.ErrorAs(t, run(name, false, nil), &ce)
+		require.EqualValues(t, 256, ce.Code)
+		require.Equal(t, "TransactionCommitted", ce.Name)
+		require.False(t, ce.HasErrorLabel("TransientTransactionError"))
+		require.False(t, ce.HasErrorLabel("UnknownTransactionCommitResult"))
+		require.NoError(t, run("commitTransaction", false, majority))
+	}
 	// A retry cannot retroactively request a stronger guarantee.
 	check(run("commitTransaction", false, bson.D{{"j", true}}), 263)
 	require.NoError(t, run("insert", true, bson.D{}))

@@ -819,6 +819,21 @@ transaction available for an explicit abort or a supported commit.
 
 ### Transaction retries
 
+After a successful commit, repeating `commitTransaction` with the same
+session, transaction number and write concern succeeds. Continuing the
+transaction or calling `abortTransaction` returns `TransactionCommitted`
+(code 256) without a retry label.
+
+If native PostgreSQL loses the connection while waiting for a commit
+reply, FerretDB returns `HostUnreachable` (code 6) with `RetryableWriteError`.
+MongoDB drivers can then report `UnknownTransactionCommitResult`. Retry
+only the commit. Replaying the writes could duplicate committed data.
+FerretDB retains this uncertain result for the latest transaction in the
+live session. It cannot determine the final outcome from a lost reply.
+Use a bounded retry policy and reconcile the write using an application
+identifier if uncertainty persists. Session expiry or a server restart
+discards the in-memory result.
+
 When a statement or finish command refers to a transaction that the session
 records as successfully rolled back, FerretDB returns `NoSuchTransaction`
 (code 251) with the `TransientTransactionError` label. A driver can retry the

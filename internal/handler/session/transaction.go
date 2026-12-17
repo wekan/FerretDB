@@ -29,6 +29,7 @@ import (
 var (
 	ErrTransactionSessionRequired  = errors.New("transactions require a logical session")
 	ErrTransactionTooOld           = errors.New("transaction number is older than the session's last transaction")
+	ErrTransactionCommitted        = errors.New("transaction has already been committed")
 	ErrNoSuchTransaction           = errors.New("no active transaction with that number")
 	ErrTransactionRolledBack       = fmt.Errorf("%w: transaction rolled back", ErrNoSuchTransaction)
 	ErrTransactionDatabaseMismatch = errors.New("transaction operations must use the same database")
@@ -53,16 +54,17 @@ func TransactionSnapshot(ctx context.Context) bool {
 }
 
 type transaction struct {
-	started    time.Time
-	active     time.Duration
-	number     int64
-	database   string
-	ctx        context.Context
-	cancel     context.CancelFunc
-	storage    backends.Transaction
-	committed  bool
-	durable    bool
-	rolledBack bool
+	started       time.Time
+	active        time.Duration
+	number        int64
+	database      string
+	ctx           context.Context
+	cancel        context.CancelFunc
+	storage       backends.Transaction
+	committed     bool
+	commitUnknown bool
+	durable       bool
+	rolledBack    bool
 }
 
 // abort releases the storage transaction while retaining its number.
@@ -113,6 +115,9 @@ func (r *Registry) RunTransaction(ctx context.Context, request *types.Document, 
 	tx := s.txn
 	if tx != nil && number < tx.number {
 		return ErrTransactionTooOld
+	}
+	if tx != nil && number == tx.number && tx.committed {
+		return ErrTransactionCommitted
 	}
 	if begin != nil {
 		if tx != nil && tx.number == number {
@@ -208,6 +213,10 @@ func (r *Registry) FinishTransaction(ctx context.Context, request *types.Documen
 	if number < tx.number {
 		return ErrTransactionTooOld
 	}
+	// Retrying a commit must never re-execute storage or lose an uncertain outcome.
+	if commit && tx.commitUnknown {
+		return backends.ErrCommitResultUnknown
+	}
 	// Missing session state or a failed commit cannot prove rollback.
 	if tx.rolledBack {
 		return ErrTransactionRolledBack
@@ -220,7 +229,10 @@ func (r *Registry) FinishTransaction(ctx context.Context, request *types.Documen
 			durable = journal == true || syncDisk == true
 		}
 	}
-	if commit && tx.committed {
+	if tx.committed {
+		if !commit {
+			return ErrTransactionCommitted
+		}
 		if durable && !tx.durable {
 			return backends.ErrDurableCommitUnsupported
 		}
@@ -251,6 +263,7 @@ func (r *Registry) FinishTransaction(ctx context.Context, request *types.Documen
 	defer tx.cancel()
 	err = storage.Commit()
 	tx.committed = err == nil
+	tx.commitUnknown = errors.Is(err, backends.ErrCommitResultUnknown)
 	return err
 }
 

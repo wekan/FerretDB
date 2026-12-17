@@ -22,6 +22,9 @@ import (
 // ErrTransactionsUnsupported indicates that the database cannot start a transaction.
 var ErrTransactionsUnsupported = errors.New("backend transactions are unsupported")
 
+// ErrCommitResultUnknown means the connection failed after COMMIT may have been sent.
+var ErrCommitResultUnknown = errors.New("connection lost while waiting for the transaction commit result")
+
 // Transaction binds collection operations to a caller-owned storage transaction.
 // The caller must finish the transaction and roll it back if an operation fails.
 type Transaction interface {
