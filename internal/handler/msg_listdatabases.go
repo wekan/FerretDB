@@ -47,7 +47,8 @@ func (h *Handler) MsgListDatabases(connCtx context.Context, msg *wire.OpMsg) (*w
 	if db, _ := document.Get("$db"); db != "admin" {
 		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrUnauthorized, "listDatabases may only be run against the admin database.")
 	}
-	authorized, err := common.GetOptionalNullParam(document, "authorizedDatabases", true)
+	canListAll := common.CanListAllDatabases(connCtx)
+	authorized, err := common.GetOptionalNullParam(document, "authorizedDatabases", !canListAll)
 	if err != nil {
 		return nil, err
 	}
@@ -57,7 +58,7 @@ func (h *Handler) MsgListDatabases(connCtx context.Context, msg *wire.OpMsg) (*w
 			return nil, err
 		}
 	}
-	if !authorized && common.HasLocalRoleRestrictions(connCtx) {
+	if !authorized && !canListAll {
 		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrUnauthorized, "Insufficient permissions to list all databases")
 	}
 
@@ -71,7 +72,7 @@ func (h *Handler) MsgListDatabases(connCtx context.Context, msg *wire.OpMsg) (*w
 	databases := types.MakeArray(len(res.Databases))
 
 	for _, dbInfo := range res.Databases {
-		if !common.HasDatabaseRole(connCtx, dbInfo.Name, false) {
+		if authorized && !common.HasDatabaseRole(connCtx, dbInfo.Name, false) {
 			continue
 		}
 		d := must.NotFail(types.NewDocument("name", dbInfo.Name))

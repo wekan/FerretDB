@@ -841,7 +841,7 @@ embedded documents and interpret `0` as a document field name.
 | `createUser`               |                                  | ✅     |                                                           |
 |                            | `pwd`                            | ⚠️     |                                                           |
 |                            | `customData`                     | ✅     | Local user metadata                                       |
-|                            | `roles`                          | ⚠️     | Local read and readWrite roles |
+|                            | `roles`                          | ⚠️     | Local and cross-database data roles |
 |                            | `digestPassword`                 | ⚠️     |                                                           |
 |                            | `writeConcern`                   | ⚠️     |                                                           |
 |                            | `authenticationRestrictions`     | ⚠️     | Local SCRAM clientSource and serverAddress rules          |
@@ -854,11 +854,11 @@ embedded documents and interpret `0` as a document field name.
 | `dropUser`                 |                                  | ✅     |                                                           |
 |                            | `writeConcern`                   | ⚠️     |                                                           |
 |                            | `comment`                        | ⚠️     |                                                           |
-| `grantRolesToUser`         |                                  | ⚠️     | Local read and readWrite roles |
+| `grantRolesToUser`         |                                  | ⚠️     | Local and cross-database data roles |
 |                            | `writeConcern`                   | ⚠️     |                                                           |
 |                            | `comment`                        | ⚠️     |                                                           |
-| `revokeRolesFromUser`      |                                  | ⚠️     | Local read and readWrite roles |
-|                            | `roles`                          | ⚠️     | Local read and readWrite roles |
+| `revokeRolesFromUser`      |                                  | ⚠️     | Local and cross-database data roles |
+|                            | `roles`                          | ⚠️     | Local and cross-database data roles |
 |                            | `writeConcern`                   | ⚠️     |                                                           |
 |                            | `comment`                        | ⚠️     |                                                           |
 | `updateUser`               |                                  | ✅     |                                                           |
@@ -896,6 +896,24 @@ reports.runCommand({ grantRolesToUser: "analyst", roles: [output] })
 // After the export, remove only the destination grant.
 reports.runCommand({ revokeRolesFromUser: "analyst", roles: [output] })
 ```
+
+For access to ordinary collections across databases, use
+`readAnyDatabase` or `readWriteAnyDatabase`. Both roles are defined on
+`admin`. For example, to give the analyst cross-database read access
+temporarily, run the following commands as the setup user.
+
+```javascript
+const allReports = { role: "readAnyDatabase", db: "admin" }
+reports.runCommand({ grantRolesToUser: "analyst", roles: [allReports] })
+// After the review, remove the cross-database grant.
+reports.runCommand({ revokeRolesFromUser: "analyst", roles: [allReports] })
+```
+
+`readWriteAnyDatabase` inherits `readAnyDatabase` and allows writes on
+supported user databases. Neither role grants data access to `local` or
+`config`. Existing restrictions on `admin`, system collections and account
+management still apply. A role defined on the wrong database returns
+`RoleNotFound` (31).
 
 A role string uses the account database. Use an object for another database.
 `updateUser` replaces the role list when supplied. Repeating a grant or
@@ -941,13 +959,13 @@ The setup account's implicit access is outside the grant list.
 Built-in roles have no inherited authentication restrictions.
 
 Coverage is partial. Administrative operations and system namespaces have
-additional restrictions. Custom roles, inheritance, complete command and
+additional restrictions. Custom roles, general role inheritance, complete command and
 cursor authorization, and collection-specific privileges remain unsupported.
 Do not use these checks as a tenant security boundary.
 
 #### Validation bypass on writes
 
-Local `readWrite` grants do not include `bypassDocumentValidation`.
+Local `readWrite` and `readWriteAnyDatabase` grants do not include `bypassDocumentValidation`.
 Omit the option or set it to `false` on inserts, updates, deletes,
 `findAndModify` and pipelines writing through `$out` or `$merge`.
 A request to bypass validation on these writes returns Unauthorized
@@ -971,9 +989,10 @@ db.getSiblingDB("admin").runCommand({
 })
 ```
 
-Local SCRAM users see only existing databases for which they have a grant.
-Omitting `authorizedDatabases` gives the same result. Only the trusted setup
-account can request `authorizedDatabases: false` in this mode. With
+With `authorizedDatabases: true`, local SCRAM users see databases covered
+by their grants. The setup account and both cross-database roles can list
+all databases by omitting the option or setting it to `false`. Other accounts
+default to authorized databases and cannot request an unrestricted list. With
 `nameOnly: true`, filters see only names. Otherwise, size totals include
 only the databases in the filtered result.
 
@@ -1095,7 +1114,7 @@ restrictions remain unsupported.
 |                            | `roles`                      | ⚠️     |                                                           |
 |                            | `writeConcern`               | ⚠️     |                                                           |
 |                            | `comment`                    | ⚠️     |                                                           |
-| `rolesInfo`                |                              | ⚠️     | Local read and readWrite roles only                       |
+| `rolesInfo`                |                              | ⚠️     | Local and cross-database data roles                       |
 |                            | `showPrivileges`             | ⚠️     | Boolean or asUserFragment for local roles                 |
 |                            | `showAuthenticationRestrictions` | ⚠️  | Empty lists for local roles                               |
 |                            | `showBuiltinRoles`           | ✅     | Lists supported built-ins for rolesInfo: 1                |
@@ -2387,7 +2406,7 @@ Local operations check for cancellation at several points.
 |                      | `maxSize` (result)     | ✅     | Scaled capped collection limit, as BSON int32 or int64 |
 | `connPoolStats`      |                        | ❌     | Unimplemented                    |
 | `connectionStatus`   |                        | ✅     | Basic command is fully supported |
-|                      | `showPrivileges`       | ⚠️     | Local read and readWrite grants   |
+|                      | `showPrivileges`       | ⚠️     | Local and cross-database data grants   |
 | `dataSize`           |                        | ✅     | Basic command is fully supported |
 |                      | `keyPattern`           | ⚠️     | Unimplemented                    |
 |                      | `min`                  | ⚠️     | Unimplemented                    |

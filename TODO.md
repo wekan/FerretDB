@@ -72,8 +72,8 @@ newest push, and the platforms each test image publishes from its registry.
   Check remaining query predicates.
   Check concurrent validator changes across server processes and
   backend-specific write paths outside local insert/update transactions.
-  Extend local read/readWrite grants to other built-ins, custom roles,
-  inheritance, role-based authentication restrictions,
+  Extend local database grants to remaining built-ins, custom roles,
+  general role inheritance, role-based authentication restrictions,
   collection privileges, complete command and cursor
   authorization, and concurrent role changes across server processes.
 

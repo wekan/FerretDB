@@ -24,6 +24,23 @@ import (
 
 type roleKey struct{}
 
+// DatabaseRole describes a supported data grant. Global grants are defined
+// only on admin, even when assigned to a user from another database.
+type DatabaseRole struct {
+	Global, Write bool
+}
+
+// LookupDatabaseRole validates the role's defining database.
+func LookupDatabaseRole(db, name string) (DatabaseRole, bool) {
+	switch name {
+	case "read", "readWrite":
+		return DatabaseRole{Write: name == "readWrite"}, true
+	case "readAnyDatabase", "readWriteAnyDatabase":
+		return DatabaseRole{Global: true, Write: name == "readWriteAnyDatabase"}, db == "admin"
+	}
+	return DatabaseRole{}, false
+}
+
 // ParseUserRoles normalizes local role names and explicit database grants.
 func ParseUserRoles(db string, raw any) (*types.Array, error) {
 	input, ok := raw.(*types.Array)
@@ -38,7 +55,7 @@ func ParseUserRoles(db string, raw any) (*types.Array, error) {
 		if err != nil {
 			return nil, err
 		}
-		if name != "read" && name != "readWrite" {
+		if _, ok := LookupDatabaseRole(scope, name); !ok {
 			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrRoleNotFound, "Could not find role: "+name+"@"+scope)
 		}
 		key := [2]string{scope, name}
@@ -89,11 +106,16 @@ func HasDatabaseRole(ctx context.Context, db string, write bool) bool {
 	}
 	for i := range roles.Len() {
 		role := must.NotFail(roles.Get(i)).(*types.Document)
-		if must.NotFail(role.Get("db")) != db {
+		scope := must.NotFail(role.Get("db")).(string)
+		grant, ok := LookupDatabaseRole(scope, must.NotFail(role.Get("role")).(string))
+		if !ok || write && !grant.Write {
 			continue
 		}
-		name, _ := role.Get("role")
-		if name == "readWrite" || !write && name == "read" {
+		if grant.Global {
+			if db != "local" && db != "config" {
+				return true
+			}
+		} else if db == scope {
 			return true
 		}
 	}
@@ -142,6 +164,24 @@ func ParseRoleReference(db string, v any) (string, string, error) {
 		return "", "", handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "Role name and database must be nonempty strings")
 	}
 	return name, scope, nil
+}
+
+// CanListAllDatabases checks the cluster-level listDatabases action.
+// A global role can list local and config without reading their collections.
+func CanListAllDatabases(ctx context.Context) bool {
+	roles, restricted := ctx.Value(roleKey{}).(*types.Array)
+	if !restricted {
+		return true
+	}
+	for i := range roles.Len() {
+		role := must.NotFail(roles.Get(i)).(*types.Document)
+		scope := must.NotFail(role.Get("db")).(string)
+		name := must.NotFail(role.Get("role")).(string)
+		if grant, ok := LookupDatabaseRole(scope, name); ok && grant.Global {
+			return true
+		}
+	}
+	return false
 }
 
 // CanInspectRole requires an exact grant. Listing all roles requires setup access.

@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Support admin-scoped `readAnyDatabase` and `readWriteAnyDatabase`
+  for local SCRAM accounts. Include inherited database listing privileges
+  in role and user reports and apply revocations to existing connections.
+
 - Stop transactional insert and update batches at the first write error,
   including unordered batches. Preserve the failing operation index and
   avoid retrying a failed insert inside the aborted transaction. Verify

@@ -419,6 +419,9 @@ func (h *Handler) MsgRolesInfo(ctx context.Context, msg *wire.OpMsg) (*wire.OpMs
 		if show {
 			refs.Append("read")
 			refs.Append("readWrite")
+			if db == "admin" {
+				refs.Append("readAnyDatabase", "readWriteAnyDatabase")
+			}
 		}
 	}
 	result := types.MakeArray(refs.Len())
@@ -434,15 +437,31 @@ func (h *Handler) MsgRolesInfo(ctx context.Context, msg *wire.OpMsg) (*wire.OpMs
 			result.Append(must.NotFail(types.NewDocument("role", name, "db", scope)))
 			continue
 		}
-		if name != "read" && name != "readWrite" {
+		grant, ok := common.LookupDatabaseRole(scope, name)
+		if !ok {
 			continue
 		}
 		role := must.NotFail(types.NewDocument("db", scope, "role", name, "roles", types.MakeArray(0), "inheritedRoles", types.MakeArray(0), "isBuiltin", true))
+		if grant.Global && grant.Write {
+			parent := must.NotFail(types.NewArray(must.NotFail(types.NewDocument("role", "readAnyDatabase", "db", "admin"))))
+			role.Set("roles", parent)
+			role.Set("inheritedRoles", parent.DeepCopy())
+		}
 		if privileges {
 			actions := types.MakeArray(2)
-			appendDatabasePrivileges(actions, scope, name == "readWrite")
+			if grant.Global {
+				scope = ""
+			}
+			appendDatabasePrivileges(actions, scope, grant.Write)
+			if grant.Global && !grant.Write {
+				appendListDatabases(actions)
+			}
 			role.Set("privileges", actions)
-			role.Set("inheritedPrivileges", actions.DeepCopy())
+			inherited := actions.DeepCopy()
+			if grant.Global && grant.Write {
+				appendListDatabases(inherited)
+			}
+			role.Set("inheritedPrivileges", inherited)
 		}
 		if restrictions {
 			role.Set("authenticationRestrictions", types.MakeArray(0))
@@ -460,7 +479,15 @@ func (h *Handler) MsgRolesInfo(ctx context.Context, msg *wire.OpMsg) (*wire.OpMs
 
 // addInheritedDetails preserves requested roles but combines overlapping resources.
 func addInheritedDetails(user *types.Document, roles *types.Array, restrictions bool) {
-	inherited := common.ChangeUserRoles(types.MakeArray(0), roles, true)
+	parents := types.MakeArray(1)
+	for i := range roles.Len() {
+		role := must.NotFail(roles.Get(i)).(*types.Document)
+		if must.NotFail(role.Get("role")) == "readWriteAnyDatabase" && must.NotFail(role.Get("db")) == "admin" {
+			parents.Append(must.NotFail(types.NewDocument("role", "readAnyDatabase", "db", "admin")))
+			break
+		}
+	}
+	inherited := common.ChangeUserRoles(parents, roles, true)
 	user.Set("inheritedRoles", inherited)
 	user.Set("inheritedPrivileges", databasePrivileges(inherited))
 	if restrictions {
@@ -475,19 +502,31 @@ func databasePrivileges(roles *types.Array) *types.Array {
 		role := must.NotFail(roles.Get(i)).(*types.Document)
 		db := must.NotFail(role.Get("db")).(string)
 		name := must.NotFail(role.Get("role")).(string)
-		if name != "read" && name != "readWrite" {
+		grant, ok := common.LookupDatabaseRole(db, name)
+		if !ok {
 			continue
+		}
+		if grant.Global {
+			db = ""
 		}
 		if _, ok := write[db]; !ok {
 			databases = append(databases, db)
 		}
-		write[db] = write[db] || name == "readWrite"
+		write[db] = write[db] || grant.Write
 	}
 	result := types.MakeArray(2 * len(databases))
 	for _, db := range databases {
 		appendDatabasePrivileges(result, db, write[db])
+		if db == "" {
+			appendListDatabases(result)
+		}
 	}
 	return result
+}
+
+func appendListDatabases(result *types.Array) {
+	resource := must.NotFail(types.NewDocument("cluster", true))
+	result.Append(must.NotFail(types.NewDocument("resource", resource, "actions", must.NotFail(types.NewArray("listDatabases")))))
 }
 
 // MongoDB 8.0 built-in role metadata. Command authorization is handled separately.

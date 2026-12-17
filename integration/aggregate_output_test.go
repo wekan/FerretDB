@@ -1066,6 +1066,46 @@ func TestAggregateRoleDestinations(t *testing.T) {
 	require.Len(t, docs, 1)
 	require.Equal(t, bson.A{"read"}, docs[0]["names"])
 	require.NoError(t, change("updateUser", bson.A{}))
+	if !setup.IsMongoDB(t) {
+		readAny := bson.M{"db": "admin", "role": "readAnyDatabase"}
+		writeAny := bson.M{"db": "admin", "role": "readWriteAnyDatabase"}
+		var badScope mongo.CommandError
+		require.ErrorAs(t, change("grantRolesToUser", bson.A{"readAnyDatabase"}), &badScope)
+		require.EqualValues(t, 31, badScope.Code)
+		require.NoError(t, change("grantRolesToUser", bson.A{readAny}))
+		other := client.Database(target.Name())
+		require.NoError(t, other.Collection("out_allowed").FindOne(ctx, bson.M{"_id": 1}).Err())
+		require.Contains(t, list(nameOnly, bson.E{Key: "authorizedDatabases", Value: false})["databases"], bson.M{"name": target.Name()})
+		insert := bson.D{{"insert", "role_checks"}, {"documents", bson.A{bson.M{"_id": 1}}}}
+		denied(other.RunCommand(ctx, insert).Err())
+		denied(run("$out", "forbidden", false))
+		require.NoError(t, change("grantRolesToUser", bson.A{writeAny}))
+		require.NoError(t, change("revokeRolesFromUser", bson.A{readAny}))
+		require.NoError(t, other.RunCommand(ctx, insert).Err())
+		require.NoError(t, other.Collection("role_checks").FindOne(ctx, bson.M{}).Err())
+		for _, protected := range []string{"config", "local"} {
+			denied(client.Database(protected).RunCommand(ctx, bson.D{{"find", "private"}}).Err())
+			denied(client.Database(protected).RunCommand(ctx, insert).Err())
+		}
+		denied(admin.RunCommand(ctx, bson.D{{"find", "system.users"}}).Err())
+		denied(reader.RunCommand(ctx, bson.D{{"grantRolesToUser", username}, {"roles", bson.A{"read"}}}).Err())
+		info := details(admin, bson.D{{"rolesInfo", "readWriteAnyDatabase"}, {"showPrivileges", true}})["roles"].(bson.A)
+		require.Len(t, info, 1)
+		require.Equal(t, bson.A{readAny}, info[0].(bson.M)["inheritedRoles"])
+		cluster := bson.M{"resource": bson.M{"cluster": true}, "actions": bson.A{"listDatabases"}}
+		require.Contains(t, info[0].(bson.M)["inheritedPrivileges"], cluster)
+		require.NotContains(t, info[0].(bson.M)["privileges"], cluster)
+		status := details(admin, bson.D{{"connectionStatus", 1}, {"showPrivileges", true}})["authInfo"].(bson.M)
+		require.Contains(t, status["authenticatedUserPrivileges"], cluster)
+		user := details(db, bson.D{{"usersInfo", username}, {"showPrivileges", true}})["users"].(bson.A)[0].(bson.M)
+		require.Equal(t, bson.A{writeAny}, user["roles"])
+		require.ElementsMatch(t, bson.A{readAny, writeAny}, user["inheritedRoles"])
+		require.Contains(t, user["inheritedPrivileges"], cluster)
+		denied(other.RunCommand(ctx, bson.D{{"insert", "role_checks"}, {"documents", bson.A{bson.M{"_id": 2}}}, {"bypassDocumentValidation", true}}).Err())
+		require.NoError(t, change("revokeRolesFromUser", bson.A{writeAny}))
+		denied(other.RunCommand(ctx, insert).Err())
+		denied(admin.RunCommand(ctx, bson.D{{"listDatabases", 1}, {"authorizedDatabases", false}}).Err())
+	}
 	require.Empty(t, list(nameOnly)["databases"])
 	denied(reader.RunCommand(ctx, bson.D{{"find", source.Name()}, {"filter", bson.M{}}}).Err())
 	if !setup.IsMongoDB(t) {
