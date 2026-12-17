@@ -325,8 +325,9 @@ newest push, and the platforms each test image publishes from its registry.
   Verify remaining aggregation stages and foreign namespaces against MongoDB,
   including joins across sharded collections and views.
   Match remaining MongoDB retry labels and transaction errors, including
-  commit and abort after complete session history loss. Resolve uncertain
-  SQLite commits across restarts. Verify PostgreSQL failover and recovery
+  commit and abort after complete session history loss. Coordinate SQLite
+  transaction numbers across concurrent servers and database files. Verify
+  recovery after database drops and backup restores. Verify PostgreSQL failover and recovery
   after commit marker expiry. Extend support to other backends.
   Verify failure recovery and driver-dependent transaction timeout
   responses against MongoDB. Implement backend journal and fsync overrides and

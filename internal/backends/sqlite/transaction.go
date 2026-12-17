@@ -28,6 +28,10 @@ import (
 
 type sqliteTransaction struct {
 	*fsql.Tx
+	lifetime       context.Context
+	key            backends.CommitIdentity
+	initialChanges int64
+	durable        bool
 }
 
 func transactionConflict(err error) error {
@@ -50,7 +54,11 @@ func classifyWriteError(ctx context.Context, err *error) {
 // Both SQLite drivers roll back an outstanding transaction after a failed
 // COMMIT. A busy commit did not publish its writes.
 func (tx *sqliteTransaction) Commit() error {
-	submitted, err := tx.Tx.CommitWithStatus()
+	var prepare func() error
+	if tx.lifetime != nil {
+		prepare = tx.recordCommit
+	}
+	submitted, err := tx.Tx.CommitWithStatus(prepare)
 	return commitError(submitted, err)
 }
 
@@ -80,6 +88,7 @@ func (tx *sqliteTransaction) RequireDurableCommit(ctx context.Context) error {
 		return err
 	}
 	if path != "" && ((mode == "wal" && syncLevel >= 2) || (mode == "delete" && syncLevel == 3)) {
+		tx.durable = true
 		return nil
 	}
 	return backends.ErrDurableCommitUnsupported
@@ -122,7 +131,18 @@ func beginSQLiteTransaction(ctx context.Context, db *fsql.DB) (backends.Transact
 	if err != nil {
 		return nil, transactionConflict(err)
 	}
-	return &sqliteTransaction{Tx: tx}, nil
+	storage := &sqliteTransaction{Tx: tx}
+	if key, ok := backends.TransactionIdentity(ctx); ok {
+		var path string
+		if err := tx.QueryRowContext(ctx, "SELECT file,total_changes() FROM pragma_database_list WHERE name='main'").Scan(&path, &storage.initialChanges); err != nil {
+			_ = tx.Rollback()
+			return nil, transactionConflict(err)
+		}
+		if path != "" {
+			storage.lifetime, storage.key = ctx, key
+		}
+	}
+	return storage, nil
 }
 
 func (tx *sqliteTransaction) Context(ctx context.Context) context.Context {

@@ -77,22 +77,26 @@ func (tx *Tx) Context(ctx context.Context) context.Context {
 
 // Commit calls [*sql.Tx.Commit].
 func (tx *Tx) Commit() error {
-	_, err := tx.CommitWithStatus()
+	_, err := tx.CommitWithStatus(nil)
 	return err
 }
 
 // CommitWithStatus reports whether database/sql Commit was invoked.
 // A false result distinguishes a failed pre-commit hook from a driver
 // error that could have occurred after publishing the transaction.
-func (tx *Tx) CommitWithStatus() (submitted bool, err error) {
+// prepare runs before any database-level pre-commit hook.
+func (tx *Tx) CommitWithStatus(prepare func() error) (submitted bool, err error) {
 	if tx.release != nil {
 		release := tx.release
 		defer func() { release(err) }()
 		tx.release = nil
 	}
 	resource.Untrack(tx, tx.token)
-	if tx.beforeCommit != nil {
-		if err := tx.beforeCommit(); err != nil {
+	for _, hook := range []func() error{prepare, tx.beforeCommit} {
+		if hook == nil {
+			continue
+		}
+		if err := hook(); err != nil {
 			_ = tx.sqlTx.Rollback()
 			return false, err
 		}

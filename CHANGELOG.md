@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Recover file-backed SQLite write commits after a restart or session loss.
+  Store the latest number and durability request in the same transaction
+  as the changes. Check visible databases for stale and duplicate starts,
+  roll back on marker failure and expire inactive session records.
+
 - Recover native PostgreSQL commits after lost replies or loss of the
   in-memory session. Store the latest committed number and durability
   request per user and session in the same transaction as the writes.

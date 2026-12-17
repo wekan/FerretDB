@@ -21,6 +21,7 @@ import (
 	"os"
 	"runtime"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -695,4 +696,91 @@ func TestTransactionDurabilityJournalIO(t *testing.T) {
 			require.Equal(t, 1, count)
 		})
 	}
+}
+
+func TestTransactionDurabilityRecovery(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Ctx(t)
+	root := t.TempDir()
+	open := func() backends.Backend {
+		return must.NotFail(NewBackend(&NewBackendParams{URI: "file:" + root + "/", L: testutil.Logger(t), P: must.NotFail(state.NewProvider("")), BatchSize: 1}))
+	}
+	b := open()
+	defer func() { b.Close() }()
+	key := backends.CommitIdentity{ID: [16]byte{1}, User: [32]byte{2}, Number: 4}
+	begin := func(name string) (backends.Transaction, error) {
+		db := must.NotFail(b.Database(name))
+		return db.(backends.TransactionDatabase).BeginTransaction(backends.WithCommitIdentity(ctx, key))
+	}
+	write := func(name string, commit bool) {
+		t.Helper()
+		tx := must.NotFail(begin(name))
+		if lazy, ok := tx.(backends.WriteTransaction); ok {
+			require.NoError(t, lazy.PrepareWrite(ctx))
+		}
+		coll := must.NotFail(must.NotFail(b.Database(name)).Collection("items"))
+		doc := must.NotFail(types.NewDocument("_id", key.Number))
+		_, err := coll.InsertAll(tx.Context(ctx), &backends.InsertAllParams{Docs: []*types.Document{doc}})
+		require.NoError(t, err)
+		if commit {
+			if key.Number == 4 {
+				require.NoError(t, tx.(backends.DurableTransaction).RequireDurableCommit(ctx))
+			}
+			require.NoError(t, tx.Commit())
+		} else {
+			require.NoError(t, tx.Rollback())
+		}
+		b.Close()
+		b = open()
+	}
+	check := func(want int64, durable bool) {
+		t.Helper()
+		catalog, ok := b.(backends.SessionCatalogBackend).SessionCatalog().(backends.CommitCatalog)
+		require.True(t, ok)
+		n, d, found, err := catalog.LastCommit(ctx, key)
+		require.NoError(t, err)
+		require.Equal(t, want != 0, found)
+		require.Equal(t, want, n)
+		require.Equal(t, durable, d)
+	}
+	write("alpha", true)
+	check(4, true)
+	key.User[0]++
+	check(0, false)
+	key.User[0]--
+	_, err := begin("beta")
+	require.ErrorIs(t, err, backends.ErrAlreadyCommitted)
+	key.Number++
+	write("alpha", false)
+	check(4, true)
+	write("beta", true)
+	check(5, false)
+	key.Number--
+	_, err = begin("alpha")
+	require.ErrorIs(t, err, backends.ErrOlderTransaction)
+	key.Number = 6
+	read := must.NotFail(begin("alpha"))
+	require.NoError(t, read.Commit())
+	check(5, false)
+	catalog := b.(backends.SessionCatalogBackend).SessionCatalog()
+	db := catalog.(*backend).r.DatabaseGetExisting(ctx, "beta")
+	_, err = db.ExecContext(ctx, "CREATE TRIGGER reject_marker BEFORE INSERT ON "+commitTable+" BEGIN SELECT RAISE(ABORT,'reject marker'); END")
+	require.NoError(t, err)
+	tx := must.NotFail(begin("beta"))
+	coll := must.NotFail(must.NotFail(b.Database("beta")).Collection("items"))
+	doc := must.NotFail(types.NewDocument("_id", key.Number))
+	_, err = coll.InsertAll(tx.Context(ctx), &backends.InsertAllParams{Docs: []*types.Document{doc}})
+	require.NoError(t, err)
+	require.ErrorIs(t, tx.Commit(), backends.ErrCommitRejected)
+	count, err := coll.CountAll(ctx, new(backends.CountAllParams))
+	require.NoError(t, err)
+	require.EqualValues(t, 1, count.Count)
+	check(5, false)
+
+	cutoff := time.Now().Add(time.Hour)
+	record := backends.SessionRecord{User: key.User, ID: key.ID, LastUse: cutoff}
+	require.NoError(t, catalog.RefreshSessions(ctx, []backends.SessionRecord{record}, cutoff))
+	check(5, false)
+	require.NoError(t, catalog.RefreshSessions(ctx, nil, cutoff.Add(time.Hour)))
+	check(0, false)
 }

@@ -2155,10 +2155,15 @@ func TestRetryableWriteSupersedesTransaction(t *testing.T) {
 
 func TestTransactionCommitRecovery(t *testing.T) {
 	t.Parallel()
-	if !setup.IsPostgreSQL(t) {
-		t.Skip("requires PostgreSQL commit catalog")
+	if !setup.IsPostgreSQL(t) && !setup.IsSQLite(t) {
+		t.Skip("requires persistent commit catalog")
 	}
-	ctx, coll := setup.Setup(t)
+	opts := &setup.SetupOpts{}
+	if setup.IsSQLite(t) {
+		opts.BackendOptions = &setup.BackendOpts{SQLiteURL: "file:" + filepath.ToSlash(t.TempDir()) + "/"}
+	}
+	result := setup.SetupWithOpts(t, opts)
+	ctx, coll := result.Ctx, result.Collection
 	db := coll.Database()
 	admin := db.Client().Database("admin")
 	require.NoError(t, db.CreateCollection(ctx, coll.Name()))
@@ -2196,7 +2201,7 @@ func TestTransactionCommitRecovery(t *testing.T) {
 	clear()
 	check(finish("commitTransaction", 2, false), 251)
 	require.NoError(t, finish("commitTransaction", 1, false))
-	if os.Getenv("TEST_POSTGRESQL_FSYNC_OFF") != "1" {
+	if setup.IsSQLite(t) || os.Getenv("TEST_POSTGRESQL_FSYNC_OFF") != "1" {
 		require.NoError(t, start(3))
 		require.NoError(t, finish("commitTransaction", 3, true))
 		clear()

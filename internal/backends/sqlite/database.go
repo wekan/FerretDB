@@ -258,6 +258,19 @@ func (db *database) ExpireTimeSeries(ctx context.Context, name string, now time.
 
 // BeginTransaction binds an existing SQLite database or an empty read snapshot.
 func (db *database) BeginTransaction(ctx context.Context) (backends.Transaction, error) {
+	if key, ok := backends.TransactionIdentity(ctx); ok {
+		last, _, found, err := lastCommit(ctx, db.r, key)
+		if err != nil {
+			return nil, transactionConflict(err)
+		}
+		if found && key.Number == last {
+			return nil, backends.ErrAlreadyCommitted
+		}
+		if found && key.Number < last {
+			return nil, backends.ErrOlderTransaction
+		}
+	}
+
 	storage := db.r.DatabaseGetExisting(ctx, db.name)
 	if storage == nil {
 		return &pendingTransaction{Transaction: metadata.EmptyTransaction{}, db: db, lifetime: ctx}, nil

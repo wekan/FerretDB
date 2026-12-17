@@ -1648,19 +1648,32 @@ returns `OutOfDiskSpace` (14031) without a retry label. A pre-commit I/O
 error returns `OperationFailed` (96). Correct the storage problem before
 starting a new transaction.
 
-If SQLite reports `SQLITE_FULL` or `SQLITE_IOERR` from the commit itself,
-FerretDB treats the outcome as uncertain. It uses the same wire response
-as for a lost PostgreSQL commit reply below. In this case
-`HostUnreachable` does not establish a network failure. Check storage
-health and reconcile the affected records before replaying writes.
-Repeating the commit in the same live session returns the recorded outcome.
+### Recovering a SQLite write transaction
 
-For file-backed SQLite databases, FerretDB discards the affected connection
-when transaction cleanup detects a disk-full or I/O error. Once storage is
-available again, SQLite can recover its journal when the database reopens.
-A successful new write does not establish whether an earlier uncertain
-commit took effect. Check application data before replaying that work,
-especially after a server restart.
+File-backed SQLite stores the latest committed write transaction number
+and requested durability for each user and session in a private table
+inside the application database. The marker commits with the data. A
+failure to save it rolls back the transaction. Read-only transactions,
+writes that change no rows and in-memory databases have no persistent
+commit marker.
+
+If SQLite reports `SQLITE_FULL` or `SQLITE_IOERR` during commit, FerretDB
+discards the file connection and checks for a matching marker. Because
+`commitTransaction` is sent to `admin`, FerretDB checks the visible
+database files and uses the highest recorded number for that user and
+session. A matching marker confirms success even after a restart. Retry
+only the commit with the original session and transaction number. A retry
+cannot retroactively request stronger durability.
+
+If the live outcome remains uncertain, FerretDB returns `HostUnreachable`
+(6) with `RetryableWriteError`. This can indicate a local storage problem.
+After restoring storage, retry the commit. If the record is unavailable,
+check application data before replaying any writes. Dropping a database,
+restoring an older backup or expiring an inactive session can remove the
+evidence of a commit. Keep a session on one server at a time. Separate
+SQLite files cannot enforce transaction ordering across concurrent servers.
+
+### PostgreSQL transaction conflicts
 
 Native PostgreSQL can reject a transactional write, collection creation or commit because
 another writer changed a row after the snapshot was taken or because

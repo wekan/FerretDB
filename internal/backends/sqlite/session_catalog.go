@@ -16,11 +16,14 @@ package sqlite
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/backends/sqlite/metadata"
 	"github.com/FerretDB/FerretDB/internal/util/fsql"
 )
 
@@ -35,14 +38,14 @@ func (b *backend) RefreshSessions(ctx context.Context, records []backends.Sessio
 	db := b.r.DatabaseGetExisting(ctx, "config")
 	if db == nil {
 		if len(records) == 0 {
-			return nil
+			return b.expireCommits(ctx, cutoff)
 		}
 		var err error
 		if db, err = b.r.DatabaseGetOrCreate(ctx, "config"); err != nil {
 			return err
 		}
 	}
-	return db.InTransaction(ctx, func(tx *fsql.Tx) error {
+	if err := db.InTransaction(ctx, func(tx *fsql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS `+sessionCatalogTable+` (
 			uid BLOB NOT NULL, id BLOB NOT NULL, last_use INTEGER NOT NULL,
 			ended INTEGER NOT NULL, PRIMARY KEY (uid, id)
@@ -59,7 +62,10 @@ func (b *backend) RefreshSessions(ctx context.Context, records []backends.Sessio
 		}
 		_, err := tx.ExecContext(ctx, "DELETE FROM "+sessionCatalogTable+" WHERE last_use < ?", cutoff.UnixNano())
 		return err
-	})
+	}); err != nil {
+		return err
+	}
+	return b.expireCommits(ctx, cutoff)
 }
 
 // ListSessions returns live refreshed records, optionally limited to user IDs.
@@ -99,4 +105,143 @@ func (b *backend) ListSessions(ctx context.Context, users [][32]byte, cutoff tim
 		}
 	}
 	return records, rows.Err()
+}
+
+const commitTable = "_ferretdb_transaction_commits"
+
+// LastCommit searches the visible database files because commitTransaction
+// is sent to admin and carries no application database name.
+func (b *backend) LastCommit(ctx context.Context, key backends.CommitIdentity) (int64, bool, bool, error) {
+	return lastCommit(ctx, b.r, key)
+}
+
+func lastCommit(ctx context.Context, r *metadata.Registry, key backends.CommitIdentity) (int64, bool, bool, error) {
+	if r.InMemory() {
+		return 0, false, false, nil
+	}
+	var last int64
+	var found, durable bool
+	err := visitCommitTables(ctx, r, func(db *fsql.DB) error {
+		var n int64
+		var d bool
+		err := db.QueryRowContext(ctx, "SELECT number,durable FROM "+commitTable+" WHERE uid=? AND id=?", key.User[:], key.ID[:]).Scan(&n, &d)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if !found || n > last {
+			last, durable, found = n, d, true
+		}
+		return nil
+	})
+	return last, durable, found, err
+}
+
+func visitCommitTables(ctx context.Context, r *metadata.Registry, visit func(*fsql.DB) error) error {
+	for _, name := range r.DatabaseList(ctx) {
+		db := r.DatabaseGetExisting(ctx, name)
+		if db == nil {
+			continue
+		}
+		var exists bool
+		if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name=? AND type='table')", commitTable).Scan(&exists); err != nil {
+			return err
+		}
+		if !exists {
+			continue
+		}
+		if err := visit(db); err != nil {
+			return err
+		}
+	}
+	return ctx.Err()
+}
+
+// Refreshing the config catalog and reaping application files are separate
+// transactions. Recheck the timestamp when deleting a candidate so a newer
+// commit cannot be removed by a concurrent refresh.
+func (b *backend) expireCommits(ctx context.Context, cutoff time.Time) error {
+	if b.r.InMemory() {
+		return nil
+	}
+	records, err := b.ListSessions(ctx, nil, cutoff)
+	if err != nil {
+		return err
+	}
+	type identity struct {
+		user [32]byte
+		id   uuid.UUID
+	}
+	live := make(map[identity]bool, len(records))
+	for _, r := range records {
+		live[identity{r.User, r.ID}] = true
+	}
+	return visitCommitTables(ctx, b.r, func(db *fsql.DB) error {
+		rows, err := db.QueryContext(ctx, "SELECT uid,id FROM "+commitTable+" WHERE recorded < ?", cutoff.UnixNano())
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		var expired []identity
+		for rows.Next() {
+			var uid, id []byte
+			if err := rows.Scan(&uid, &id); err != nil {
+				return err
+			}
+			if len(uid) != 32 || len(id) != 16 {
+				continue
+			}
+			key := identity{[32]byte(uid), uuid.UUID(id)}
+			if !live[key] {
+				expired = append(expired, key)
+			}
+		}
+		if err := rows.Err(); err != nil || len(expired) == 0 {
+			return err
+		}
+		return db.InTransaction(ctx, func(tx *fsql.Tx) error {
+			for _, key := range expired {
+				if _, err := tx.ExecContext(ctx, "DELETE FROM "+commitTable+" WHERE uid=? AND id=? AND recorded < ?", key.user[:], key.id[:], cutoff.UnixNano()); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+	})
+}
+
+// recordCommit runs before COMMIT on the same connection as the writes.
+// A read-only transaction must never upgrade its snapshot to a writer.
+func (tx *sqliteTransaction) recordCommit() error {
+	ctx := tx.lifetime
+	var changes int64
+	if err := tx.QueryRowContext(ctx, "SELECT total_changes()").Scan(&changes); err != nil {
+		return err
+	}
+	if changes == tx.initialChanges {
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS `+commitTable+` (
+ uid BLOB NOT NULL,id BLOB NOT NULL,number INTEGER NOT NULL,durable INTEGER NOT NULL,
+ recorded INTEGER NOT NULL,PRIMARY KEY(uid,id)) STRICT`); err != nil {
+		return err
+	}
+	key := tx.key
+	res, err := tx.ExecContext(ctx, `INSERT INTO `+commitTable+` (uid,id,number,durable,recorded)
+ VALUES(?,?,?,?,?) ON CONFLICT(uid,id) DO UPDATE SET number=excluded.number,
+ durable=excluded.durable,recorded=excluded.recorded WHERE excluded.number>number`,
+		key.User[:], key.ID[:], key.Number, tx.durable, time.Now().UnixNano())
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return backends.ErrOlderTransaction
+	}
+	return nil
 }
