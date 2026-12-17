@@ -18,6 +18,7 @@ import (
 	"context"
 	"log/slog"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -150,12 +151,12 @@ func (c *collection) DeleteAll(ctx context.Context, params *backends.DeleteAllPa
 	return res, nil
 }
 
-func (c *collection) collectionUUID(ctx context.Context) (types.Binary, bool) {
-	db, err := c.origB.Database(c.dbName)
+func collectionUUID(ctx context.Context, b backends.Backend, dbName, name string) (types.Binary, bool) {
+	db, err := b.Database(dbName)
 	if err != nil {
 		return types.Binary{}, false
 	}
-	list, err := db.ListCollections(ctx, &backends.ListCollectionsParams{Name: c.name})
+	list, err := db.ListCollections(ctx, &backends.ListCollectionsParams{Name: name})
 	if err != nil || len(list.Collections) != 1 {
 		return types.Binary{}, false
 	}
@@ -171,7 +172,7 @@ func (c *collection) recordBatch(ctx context.Context, kind string, n int, obj fu
 	// Session transactions combine statements in a separate applyOps envelope.
 	// A backend without stable collection UUIDs also retains individual entries.
 	if n > 1 && ctx.Value(journalKey{}) == nil {
-		if ui, ok := c.collectionUUID(ctx); ok {
+		if ui, ok := collectionUUID(ctx, c.origB, c.dbName, c.name); ok {
 			entries := batchEntries(ns, ui, kind, n, obj)
 			return record(ctx, c.origB, c.l, c.notify, ns, len(entries), func(i int) *document { return entries[i] })
 		}
@@ -189,14 +190,15 @@ func batchEntries(ns string, ui types.Binary, kind string, count int, obj func(i
 			end = min(start+10, end)
 		}
 		ops := types.MakeArray(min(end-start, 10))
-		size := int64(256) // reserve the fixed BSON command envelope
+		size := int64(512) // reserve the fixed BSON command envelope
 		for i := start; i < end; i++ {
 			value := obj(i)
 			op := must.NotFail(types.NewDocument("op", kind, "ns", ns, "ui", ui, "o", value))
 			if kind == "i" {
 				op.Set("o2", must.NotFail(types.NewDocument("_id", must.NotFail(value.Get("_id")))))
 			}
-			size += bson.DocumentSize(op) + int64(2+len(strconv.Itoa(i-start)))
+			// Include room for an optional int32 stmtId in each operation.
+			size += bson.DocumentSize(op) + 12 + int64(2+len(strconv.Itoa(i-start)))
 			if i > start && size > types.MaxDocumentLen {
 				break
 			}
@@ -271,8 +273,18 @@ func record(ctx context.Context, backend backends.Backend, l *slog.Logger, notif
 			return err
 		}
 	}
+	retry, tracked := ctx.Value(retryKey{}).(statementBatch)
+	var last types.Timestamp
+	if tracked {
+		dbName, name, _ := strings.Cut(ns, ".")
+		ui, _ := collectionUUID(ctx, backend, dbName, name)
+		last = retry.annotate(docs, ui)
+	}
 	if _, err = dest.InsertAll(ctx, &backends.InsertAllParams{Docs: docs}); err != nil {
 		return err
+	}
+	if tracked {
+		retry.previous = last
 	}
 	notify()
 	return nil

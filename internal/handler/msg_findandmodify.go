@@ -53,6 +53,10 @@ func (h *Handler) MsgFindAndModify(connCtx context.Context, msg *wire.OpMsg) (*w
 	if err != nil {
 		return nil, err
 	}
+	connCtx, err = h.writeStatements(connCtx, document, 1)
+	if err != nil {
+		return nil, err
+	}
 
 	pipeline, err := h.prepareFindAndModify(connCtx, document, params)
 	if err != nil {
@@ -245,6 +249,18 @@ func (h *Handler) findAndModifyDocument(ctx context.Context, params *common.Find
 		}
 
 		return result, nil
+	}
+
+	// Single-connection stores must release the reader before starting
+	// the write. Buffer at most one match and keep the command deadline.
+	if queryRes.ExclusiveConnection && !explain {
+		docs, readErr := iterator.ConsumeValues(iter)
+		queryRes.Iter.Close()
+		if readErr != nil {
+			return nil, lazyerrors.Error(readErr)
+		}
+		iter = iterator.Values(iterator.ForSlice(docs))
+		defer iter.Close()
 	}
 
 	// handle update and upsert

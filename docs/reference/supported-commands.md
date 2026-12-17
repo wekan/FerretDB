@@ -679,7 +679,25 @@ Inserts preserve input order. Deletes use groups of up to ten documents
 and reverse selection order within each group. Large identifiers or
 documents can cause smaller groups to fit the BSON size limit. A group
 of one uses a direct entry. Collections without UUIDs keep direct entries.
-This format does not provide retryable-write deduplication.
+
+### Retryable write metadata
+
+With the legacy oplog enabled, `insert`, `update`, `delete` and
+`findAndModify` requests carrying `lsid` and `txnNumber` outside a transaction
+record the authenticated session and transaction number. Each successful
+write gets a `stmtId`. Numbering starts at zero or the supplied `stmtId`.
+Alternatively, provide an int32 `stmtIds` array with one ID per input
+statement. Failed statements leave gaps in the sequence. Specifying both
+forms returns error 72. A length mismatch returns 16 and incorrect types
+return 14. Retryable updates with `multi: true` and deletes with `limit: 0`
+return write error 72.
+
+A grouped insert carries `multiOpType: 1` and a statement ID on each
+operation in `o.applyOps`. Separate entries from the same request link
+through `prevOpTime`. The first link has timestamp zero and term -1.
+These links are scoped to one request. FerretDB does not yet deduplicate
+repeated requests or store retry images for `findAndModify`. A retry
+can apply a write again.
 
 ## Session Commands
 

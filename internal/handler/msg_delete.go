@@ -23,6 +23,7 @@ import (
 	"go.mongodb.org/mongo-driver/mongo"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/backends/decorators/oplog"
 	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/stages"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
@@ -44,6 +45,10 @@ func (h *Handler) MsgDelete(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 	params, err := common.GetDeleteParams(document, h.L)
 	if err != nil {
 		return nil, lazyerrors.Error(err)
+	}
+	connCtx, err = h.writeStatements(connCtx, document, len(params.Deletes))
+	if err != nil {
+		return nil, err
 	}
 
 	vars, err := h.writeCommandBindings(connCtx, document, params.Let)
@@ -77,11 +82,14 @@ func (h *Handler) MsgDelete(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 	for i, p := range params.Deletes {
 		var d int32
 		err := requireBinaryCollationValue("delete", p.Collation)
+		if !p.Limited && oplog.IsRetryableWrite(connCtx) {
+			err = handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "Cannot use retryable writes with limit=0")
+		}
 		if err == nil && vars.Len() != 0 {
 			p.Filter, err = stages.BindQueryExpressionsContext(connCtx, p.Filter, vars)
 		}
 		if err == nil {
-			d, err = h.execDelete(connCtx, c, &p)
+			d, err = h.execDelete(oplog.WithStatements(connCtx, i), c, &p)
 		}
 
 		deleted += d

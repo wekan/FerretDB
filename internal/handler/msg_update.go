@@ -23,6 +23,7 @@ import (
 	"go.mongodb.org/mongo-driver/mongo"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/backends/decorators/oplog"
 	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -43,6 +44,10 @@ func (h *Handler) MsgUpdate(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 	params, err := common.GetUpdateParams(document, h.L)
 	if err != nil {
 		return nil, lazyerrors.Error(err)
+	}
+	connCtx, err = h.writeStatements(connCtx, document, len(params.Updates))
+	if err != nil {
+		return nil, err
 	}
 
 	if err = h.validateMultiReplacement(connCtx, params); err != nil {
@@ -188,6 +193,13 @@ func (h *Handler) updateDocument(ctx context.Context, params *common.UpdateParam
 	}
 
 	for i, u := range params.Updates {
+		if u.Multi && oplog.IsRetryableWrite(ctx) {
+			writeErrors.Append(WriteErrorDocument(&mongo.WriteError{Index: i, Code: int(handlererrors.ErrInvalidOptions), Message: "Cannot use retryable writes with multi=true"}))
+			if params.Ordered {
+				break
+			}
+			continue
+		}
 		if err := requireBinaryCollationValue("update", u.Collation); err != nil {
 			var commandErr *handlererrors.CommandError
 			if !errors.As(err, &commandErr) {
@@ -257,7 +269,7 @@ func (h *Handler) updateDocument(ctx context.Context, params *common.UpdateParam
 			defer iter.Close()
 		}
 
-		result, err := common.UpdateDocument(ctx, c, "update", iter, &u, indexChecks)
+		result, err := common.UpdateDocument(oplog.WithStatements(ctx, i), c, "update", iter, &u, indexChecks)
 		if err != nil {
 			var commandErr *handlererrors.CommandError
 			if !errors.As(err, &commandErr) || (commandErr.Code() != 16746 && commandErr.Code() != handlererrors.ErrCannotIndexParallelArrays) {

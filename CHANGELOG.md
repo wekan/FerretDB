@@ -4,6 +4,15 @@
 
 ## Upcoming FerretDB release
 
+- Release the findAndModify reader before updating or upserting on
+  single-connection stores to avoid waiting on the same connection.
+
+- Record authenticated retryable write sessions, transaction numbers and
+  statement IDs in the legacy oplog. Link records within each request and
+  preserve input statement numbers through partial batch failures.
+  Validate statement options and reject retryable multi-updates and
+  unrestricted deletes.
+
 - Group native PostgreSQL transaction writes in applyOps records with
   collection UUIDs, authenticated session IDs and transaction numbers.
   Link large transactions using partialTxn, prevOpTime and a final count.
