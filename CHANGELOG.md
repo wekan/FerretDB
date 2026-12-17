@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Return double NaN for Decimal128 logarithms with a NaN operand and
+  validate the other operand of `$log`. Include invalid values in domain
+  errors and verify nested error 121 details for logarithms, `$sqrt`
+  and `$abs`.
+
 - Bind value-form `$elemMatch` comparisons to the selected array element
   in queries, projections and validators. Preserve nested arrays in error
   121 and explain why an empty `$all` never matches.

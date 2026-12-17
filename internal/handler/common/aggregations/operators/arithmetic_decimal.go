@@ -15,6 +15,8 @@
 package operators
 
 import (
+	"fmt"
+	"math"
 	"math/big"
 
 	"github.com/cockroachdb/apd/v3"
@@ -144,10 +146,13 @@ func decimalRemainder(first, second any) (types.Decimal128, error) {
 	return result, nil
 }
 
-// decimalTranscendental evaluates unary math without converting a decimal
-// operand through binary floating point.
-func decimalTranscendental(name string, value types.Decimal128) (types.Decimal128, error) {
+// Positive logarithm operands retain decimal precision. MongoDB falls back
+// to double for NaN results and for rendering logarithm domain errors.
+func decimalTranscendental(name string, value types.Decimal128) (any, error) {
 	if value.IsNaN() {
+		if name == "$ln" || name == "$log10" {
+			return math.NaN(), nil
+		}
 		return value, nil
 	}
 	operand, err := DecimalOperand(value)
@@ -184,12 +189,14 @@ func decimalTranscendental(name string, value types.Decimal128) (types.Decimal12
 		_, err = decimalContext.Exp(&result, operand)
 	case "$ln":
 		if operand.Sign() <= 0 {
-			return types.Decimal128{}, handlererrors.NewCommandErrorMsg(28766, "$ln's argument must be a positive number")
+			v, _ := operand.Float64()
+			return nil, handlererrors.NewCommandErrorMsg(28766, fmt.Sprintf("$ln's argument must be a positive number, but is %g", v))
 		}
 		_, err = decimalContext.Ln(&result, operand)
 	case "$log10":
 		if operand.Sign() <= 0 {
-			return types.Decimal128{}, handlererrors.NewCommandErrorMsg(28761, "$log10's argument must be a positive number")
+			v, _ := operand.Float64()
+			return nil, handlererrors.NewCommandErrorMsg(28761, fmt.Sprintf("$log10's argument must be a positive number, but is %g", v))
 		}
 		err = decimalLog10(&result, operand)
 	default:
@@ -215,7 +222,7 @@ func decimalLog10(result, operand *apd.Decimal) error {
 	return err
 }
 
-func decimalLog(number, base any) (types.Decimal128, error) {
+func decimalLog(number, base any) (any, error) {
 	x, err := DecimalOperand(number)
 	if err != nil {
 		return types.Decimal128{}, err
@@ -224,14 +231,11 @@ func decimalLog(number, base any) (types.Decimal128, error) {
 	if err != nil {
 		return types.Decimal128{}, err
 	}
-	if x.Form == apd.NaN || b.Form == apd.NaN {
-		return primitive.ParseDecimal128("NaN")
-	}
-	if x.Sign() <= 0 {
-		return types.Decimal128{}, handlererrors.NewCommandErrorMsg(28758, "$log's argument must be a positive number")
-	}
-	if b.Sign() <= 0 || b.Cmp(apd.New(1, 0)) == 0 {
-		return types.Decimal128{}, handlererrors.NewCommandErrorMsg(28759, "$log's base must be a positive number not equal to 1")
+	if x.Form == apd.NaN || b.Form == apd.NaN || x.Sign() <= 0 || b.Sign() <= 0 || b.Cmp(apd.New(1, 0)) == 0 {
+		// Check both operands even if one is NaN. Overflow converts to infinity.
+		arg, _ := x.Float64()
+		baseValue, _ := b.Float64()
+		return doubleLog(arg, baseValue)
 	}
 	if b.Cmp(apd.New(10, 0)) == 0 {
 		var result apd.Decimal

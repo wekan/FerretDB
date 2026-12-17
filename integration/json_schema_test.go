@@ -627,6 +627,11 @@ func TestExpressionValidationDetails(t *testing.T) {
 	r = failure(bson.M{"$and": bson.A{bson.M{"$expr": bson.M{"$divide": bson.A{"$limit", "$qty"}}}, bson.M{"$sampleRate": 0}}})
 	require.Equal(t, "failed to evaluate aggregation expression", r.Lookup("clausesNotSatisfied", "0", "details", "reason").StringValue())
 	require.Zero(t, r.Lookup("clausesNotSatisfied", "1").Type)
+	decimal := func(value string) primitive.Decimal128 {
+		d, err := primitive.ParseDecimal128(value)
+		require.NoError(t, err)
+		return d
+	}
 	decimalZero, err := primitive.ParseDecimal128("0")
 	require.NoError(t, err)
 	for _, tc := range []struct {
@@ -641,6 +646,14 @@ func TestExpressionValidationDetails(t *testing.T) {
 		{bson.M{"$mod": bson.A{"$limit", decimalZero}}, 5733415, "Location5733415", "can't $mod by zero"},
 		{bson.M{"$mod": bson.A{"$limit", "text"}}, 16611, "Location16611", "$mod only supports numeric types, not int and string"},
 		{bson.M{"$toInt": "invalid"}, 241, "ConversionFailure", ""},
+		{bson.M{"$ln": decimalZero}, 28766, "Location28766", "$ln's argument must be a positive number, but is 0"},
+		{bson.M{"$log10": decimal("-1.50")}, 28761, "Location28761", "$log10's argument must be a positive number, but is -1.5"},
+		{bson.M{"$log": bson.A{decimal("-2"), 3}}, 28758, "Location28758", "$log's argument must be a positive number, but is -2"},
+		{bson.M{"$log": bson.A{"$limit", decimal("1.00")}}, 28759, "Location28759", "$log's base must be a positive number not equal to 1, but is 1"},
+		{bson.M{"$log": bson.A{"$qty", decimal("NaN")}}, 28758, "Location28758", "$log's argument must be a positive number, but is 0"},
+		{bson.M{"$log": bson.A{decimal("NaN"), 1}}, 28759, "Location28759", "$log's base must be a positive number not equal to 1, but is 1"},
+		{bson.M{"$sqrt": decimal("-1")}, 28714, "Location28714", "$sqrt's argument must be greater than or equal to 0"},
+		{bson.M{"$abs": int64(math.MinInt64)}, 28680, "Location28680", "can't take $abs of long long min"},
 	} {
 		r = failure(bson.M{"$expr": tc.expr})
 		d := r.Lookup("details").Document()

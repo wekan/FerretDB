@@ -428,7 +428,10 @@ func (o *logOp) processWithContext(ctx context.Context, doc *types.Document) (an
 		return decimalLog(number, base)
 	}
 
-	x, b := toFloat64(number), toFloat64(base)
+	return doubleLog(toFloat64(number), toFloat64(base))
+}
+
+func doubleLog(x, b float64) (any, error) {
 	if x <= 0 {
 		return nil, handlererrors.NewCommandErrorMsg(28758,
 			fmt.Sprintf("$log's argument must be a positive number, but is %g", x))

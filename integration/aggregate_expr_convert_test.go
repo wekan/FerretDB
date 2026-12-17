@@ -1010,6 +1010,27 @@ func TestAggregateDecimalTranscendentals(t *testing.T) {
 	}
 }
 
+func TestDecimalLogNaN(t *testing.T) {
+	ctx, c := setup.Setup(t)
+	nan, err := primitive.ParseDecimal128("NaN")
+	require.NoError(t, err)
+	_, err = c.InsertOne(ctx, bson.M{"v": nan})
+	require.NoError(t, err)
+	cursor, err := c.Aggregate(ctx, bson.A{bson.M{"$project": bson.M{
+		"ln": bson.M{"$ln": "$v"}, "log10": bson.M{"$log10": "$v"},
+		"log": bson.M{"$log": bson.A{"$v", 2}}, "base": bson.M{"$log": bson.A{2, "$v"}},
+	}}})
+	require.NoError(t, err)
+	var rows []bson.Raw
+	require.NoError(t, cursor.All(ctx, &rows))
+	require.Len(t, rows, 1)
+	for _, key := range []string{"ln", "log10", "log", "base"} {
+		value := rows[0].Lookup(key)
+		require.Equal(t, bson.TypeDouble, value.Type, key)
+		require.True(t, math.IsNaN(value.Double()), key)
+	}
+}
+
 // TestAggregateDecimalPower verifies Decimal128 power promotion and special values.
 func TestAggregateDecimalPower(t *testing.T) {
 	t.Parallel()

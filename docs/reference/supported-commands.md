@@ -381,7 +381,9 @@ Read `errInfo.details.details` for the underlying command error's `code`,
 `codeName` and `errmsg`. Division by zero returns `BadValue` (2).
 Modulo by zero returns `Location16610` (16610) for integers and
 `Location5733415` (5733415) for Decimal128. An invalid string passed to
-`$toInt` returns `ConversionFailure` (241).
+`$toInt` returns `ConversionFailure` (241). For `$ln`, `$log10` and `$log`,
+domain errors include the offending value. For example, a base of
+Decimal128 `1.00` produces `Location28759` even if the argument is NaN.
 
 For `$sampleRate`, the result
 is the original sampling decision. Diagnostics reuse these results and
@@ -1916,10 +1918,10 @@ The `input` for `$median` and `$percentile` is evaluated per document.
 | `$let`                    | ✅     | Supported |
 | `$linearFill`             | ✅️     | In `$setWindowFields`. Accepts Decimal128 readings and sort keys. NaN and infinity follow BSON arithmetic during interpolation. |
 | `$literal`                | ✅     | Supported |
-| `$ln`                     | ✅     | Returns the natural logarithm. Zero and negative values raise an error. NaN propagates. Preserves Decimal128 results for decimal inputs. |
+| `$ln`                     | ✅     | Returns the natural logarithm. Zero and negative values raise an error. NaN propagates as a BSON double. Valid positive decimal inputs retain Decimal128 precision. |
 | `$locf`                   | ✅️     | In `$setWindowFields` |
-| `$log`                    | ✅     | Computes a logarithm with a positive argument and a positive base other than one. Null or missing operands return null. NaN propagates when the other operand is valid. Preserves Decimal128 results for decimal inputs. |
-| `$log10`                  | ✅     | Returns the base-10 logarithm. Zero and negative values raise an error. NaN propagates. Preserves Decimal128 results for decimal inputs. |
+| `$log`                    | ✅     | Computes a logarithm with a positive argument and a positive base other than one. Null or missing operands return null. NaN propagates as a BSON double when the other operand is valid. Valid positive decimal inputs retain Decimal128 precision. |
+| `$log10`                  | ✅     | Returns the base-10 logarithm. Zero and negative values raise an error. NaN propagates as a BSON double. Valid positive decimal inputs retain Decimal128 precision. |
 | `$lt`                     | ✅     | Supported |
 | `$lte`                    | ✅     | Supported |
 | `$ltrim`                  | ✅     | Trims the start using the same character and argument rules as `$trim`. |
