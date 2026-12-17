@@ -194,6 +194,11 @@ func compileFunctionBody(body string) (*goja.Program, error) {
 }
 
 func functionExecutionError(err error) error {
+	return JavaScriptError("$function body failed to execute", err)
+}
+
+// JavaScriptError preserves cancellation and BSON constructor error codes across callbacks.
+func JavaScriptError(message string, err error) error {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return err
 	}
@@ -201,7 +206,7 @@ func functionExecutionError(err error) error {
 	if errors.As(err, &bsonErr) {
 		return handlererrors.NewCommandErrorMsg(handlererrors.ErrorCode(bsonErr.code), bsonErr.message)
 	}
-	return handlererrors.NewCommandErrorMsg(139, fmt.Sprintf("$function body failed to execute: %s", err))
+	return handlererrors.NewCommandErrorMsg(139, fmt.Sprintf("%s: %s", message, err))
 }
 
 // ContainsJavaScriptFunction reports whether evaluating an expression could

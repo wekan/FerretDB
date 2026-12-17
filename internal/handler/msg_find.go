@@ -301,6 +301,9 @@ func (h *Handler) parseFindParams(document *types.Document) (*common.FindParams,
 	if err != nil {
 		return nil, err
 	}
+	if err := common.ValidateWhere(params.Filter); err != nil {
+		return nil, err
+	}
 	if err := validateTextIndexHint(params.Filter, params.Hint); err != nil {
 		return nil, err
 	}

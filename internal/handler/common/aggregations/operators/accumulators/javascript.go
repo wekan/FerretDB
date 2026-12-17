@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/dop251/goja"
@@ -29,8 +30,10 @@ import (
 	"github.com/FerretDB/FerretDB/internal/util/must"
 )
 
+type lazyProgram func() (*goja.Program, error)
+
 type javaScriptAccumulator struct {
-	init, accumulateProgram, finalize *goja.Program
+	init, accumulateProgram, finalize lazyProgram
 	initArgs, accumulateArgs          any
 }
 
@@ -91,25 +94,17 @@ func newJavaScriptAccumulator(args ...any) (Accumulator, error) {
 	if acc.accumulateArgs == nil {
 		return nil, handlererrors.NewCommandErrorMsg(4544710, "$accumulator missing required argument 'accumulateArgs'")
 	}
-	for _, name := range []string{"init", "accumulate", "merge", "finalize"} {
-		source, ok := programs[name]
-		if !ok {
-			continue
-		}
-		program, err := goja.Compile("$accumulator "+name, "("+source+"\n)", false)
-		if err != nil {
-			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, err.Error())
-		}
-		switch name {
-		case "init":
-			acc.init = program
-		case "accumulate":
-			acc.accumulateProgram = program
-		case "finalize":
-			acc.finalize = program
-		}
-		// The merge program is required by the syntax. This executor
-		// accumulates a complete group without producing partial states.
+	// A local group never merges partial states. Validate the merge field
+	// above, but compile only callbacks actually used, once across groups.
+	compile := func(name string) lazyProgram {
+		return sync.OnceValues(func() (*goja.Program, error) {
+			return goja.Compile("$accumulator "+name, "("+programs[name]+"\n)", false)
+		})
+	}
+	acc.init = compile("init")
+	acc.accumulateProgram = compile("accumulate")
+	if _, ok := programs["finalize"]; ok {
+		acc.finalize = compile("finalize")
 	}
 	return acc, nil
 }
@@ -202,7 +197,7 @@ func javaScriptArgs(ctx context.Context, input operators.JSInput, expression any
 	return args, nil
 }
 
-func runAccumulatorJS(ctx context.Context, vm *goja.Runtime, program *goja.Program, cached *goja.Callable, args []goja.Value) (resultValue any, resultErr error) {
+func runAccumulatorJS(ctx context.Context, vm *goja.Runtime, compile lazyProgram, cached *goja.Callable, args []goja.Value) (resultValue any, resultErr error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -228,6 +223,10 @@ func runAccumulatorJS(ctx context.Context, vm *goja.Runtime, program *goja.Progr
 		callable = *cached
 	}
 	if callable == nil {
+		program, err := compile()
+		if err != nil {
+			return nil, accumulatorJSError(ctx, err)
+		}
 		value, err := vm.RunProgram(program)
 		if err != nil {
 			return nil, accumulatorJSError(ctx, err)
@@ -265,5 +264,5 @@ func accumulatorJSError(ctx context.Context, err error) error {
 	if errors.Is(err, context.DeadlineExceeded) {
 		err = errors.New("JavaScript execution timed out")
 	}
-	return handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "$accumulator JavaScript execution failed: "+err.Error())
+	return operators.JavaScriptError("$accumulator JavaScript execution failed", err)
 }

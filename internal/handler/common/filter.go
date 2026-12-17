@@ -538,32 +538,62 @@ func filterExprOperator(ctx context.Context, doc, filter *types.Document) (bool,
 	return operators.IsTruthy(v), nil
 }
 
-// filterWhereOperator evaluates a {$where: <js>} filter using the embedded
-// JavaScript engine. The value is a JavaScript expression or function source
-// string that is evaluated with `this` bound to the document; the document
-// matches when the result is truthy.
-func filterWhereOperator(ctx context.Context, doc *types.Document, filterValue any) (bool, error) {
-	code, ok := filterValue.(string)
-	if !ok {
-		return false, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrBadValue,
-			"$where must be a string",
-			"$where",
-		)
+// ValidateWhere checks find predicates even when the scan produces no rows.
+func ValidateWhere(filter *types.Document) error {
+	if filter == nil {
+		return nil
 	}
+	for _, key := range filter.Keys() {
+		switch key {
+		case "$and", "$or", "$nor":
+			branches, ok := must.NotFail(filter.Get(key)).(*types.Array)
+			if !ok {
+				continue
+			}
+			for i := range branches.Len() {
+				branch, _ := must.NotFail(branches.Get(i)).(*types.Document)
+				if err := ValidateWhere(branch); err != nil {
+					return err
+				}
+			}
+		case "$where":
+			code, err := whereSource(must.NotFail(filter.Get(key)))
+			if err != nil {
+				return err
+			}
+			if _, err := operators.CompileWhere(code); err != nil {
+				return operators.JavaScriptError("$where compile failure", err)
+			}
+		}
+	}
+	return nil
+}
 
+func whereSource(value any) (string, error) {
+	var code string
+	switch v := value.(type) {
+	case string:
+		code = v
+	case types.JavaScript:
+		code = string(v)
+	default:
+		return "", handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "$where got bad type")
+	}
+	if code == "" {
+		return "", handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "code for $where cannot be empty")
+	}
+	return code, nil
+}
+
+func filterWhereOperator(ctx context.Context, doc *types.Document, filterValue any) (bool, error) {
+	code, err := whereSource(filterValue)
+	if err != nil {
+		return false, err
+	}
 	matches, err := operators.EvalWhere(ctx, code, doc)
 	if err != nil {
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			return false, err
-		}
-		return false, handlererrors.NewCommandErrorMsgWithArgument(
-			handlererrors.ErrBadValue,
-			err.Error(),
-			"$where",
-		)
+		return false, operators.JavaScriptError("$where execution failure", err)
 	}
-
 	return matches, nil
 }
 

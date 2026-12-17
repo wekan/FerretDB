@@ -604,3 +604,59 @@ func TestAggregateJavaScriptWrappers(t *testing.T) {
 		require.Equal(t, []bson.M{{"_id": nil, "r": long}}, rows)
 	})
 }
+
+func TestAggregateJavaScriptTiming(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertOne(ctx, bson.D{{"a", 1}})
+	require.NoError(t, err)
+	_, err = c.DeleteMany(ctx, bson.D{})
+	require.NoError(t, err)
+	for _, phase := range []string{"Empty", "Populated"} {
+		if phase == "Populated" {
+			_, err = c.InsertOne(ctx, bson.D{{"a", 1}})
+			require.NoError(t, err)
+		}
+		for _, callback := range []string{"where", "init", "accumulate", "merge", "finalize"} {
+			for _, tc := range []struct {
+				name, source string
+				code         int32
+			}{
+				{"Syntax", "function(){", 139},
+				{"Throw", "function(){throw Error(123)}", 139},
+				{"Constructor", "function(){return ObjectId('bad')}", 10448},
+			} {
+				t.Run(phase+"/"+callback+"/"+tc.name, func(t *testing.T) {
+					var cur *mongo.Cursor
+					var err error
+					if callback == "where" {
+						cur, err = c.Find(ctx, bson.D{{"$where", tc.source}})
+					} else {
+						spec := bson.M{"init": "function(){return 1}", "accumulate": "function(s){return s}", "accumulateArgs": bson.A{}, "merge": "function(a){return a}", "lang": "js"}
+						spec[callback] = tc.source
+						cur, err = c.Aggregate(ctx, bson.A{bson.D{{"$group", bson.D{{"_id", nil}, {"r", bson.D{{"$accumulator", spec}}}}}}})
+					}
+					var rows []bson.D
+					if err == nil {
+						err = cur.All(ctx, &rows)
+					}
+					if phase == "Empty" && (callback != "where" || tc.name != "Syntax") || callback == "merge" {
+						require.NoError(t, err)
+						if phase == "Empty" {
+							require.Empty(t, rows)
+						} else {
+							require.Len(t, rows, 1)
+						}
+						return
+					}
+					var ce mongo.CommandError
+					require.ErrorAs(t, err, &ce)
+					require.Equal(t, tc.code, ce.Code, "%v", err)
+				})
+			}
+		}
+	}
+	for _, source := range []any{"return this.a===1", "this.a===1;", primitive.JavaScript("function(){return this.a===1}")} {
+		require.NoError(t, c.FindOne(ctx, bson.D{{"$where", source}}).Err())
+	}
+}

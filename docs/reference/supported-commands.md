@@ -794,6 +794,19 @@ db.events.aggregate([
 ])
 ```
 
+In `find`, `$where` accepts a string or BSON JavaScript. For example,
+`db.events.find({ $where: "return this.duration > 60" })` evaluates
+the predicate with each candidate document as `this`. Syntax errors
+surface even on an empty collection. A thrown exception requires a
+candidate document.
+
+In a local `$group`, FerretDB checks the `$accumulator` specification
+before reading input and compiles each callback when first used.
+An empty input produces no groups, so even a malformed `init` body
+does not run or cause a syntax error. JavaScript syntax errors and
+uncaught exceptions use code 139. BSON constructor errors keep their
+own codes, such as 10448 for `ObjectId("bad")`.
+
 The `$function` specification requires a constant string or BSON code
 in `body`, an `args` expression and `lang: "js"`. For example, with
 `values: [3, 4]`, this projection returns 7.
@@ -942,7 +955,7 @@ The `input` for `$median` and `$percentile` is evaluated per document.
 | Operator                  | Status | Comments                                                  |
 | ------------------------- | ------ | --------------------------------------------------------- |
 | `$abs`                    | ✅     | Returns the absolute value. The minimum int32 input widens to int64. The minimum int64 input raises an overflow error. Supports Decimal128 and preserves its scale. |
-| `$accumulator` | ⚠️ | Supports string JavaScript function bodies in `$group`, `$bucket`, and `$bucketAuto`. `$bucketAuto` requires constant `initArgs`. Each group runs locally in the embedded JavaScript engine. The required `merge` function is parsed, and execution uses one state per complete group. |
+| `$accumulator` | ⚠️ | Supports string JavaScript function bodies in `$group`, `$bucket`, and `$bucketAuto`. `$bucketAuto` requires constant `initArgs`. Each group runs locally in the embedded JavaScript engine. The executor uses one state per complete group. It requires a `merge` field but never compiles or calls that callback locally. |
 | `$acos`                   | ✅     | Computes arccosine for inputs from -1 through 1. Decimal128 inputs return Decimal128. |
 | `$acosh`                  | ✅     | Computes the inverse hyperbolic cosine for inputs of at least 1. Decimal128 inputs return Decimal128. |
 | `$add` (arithmetic)       | ✅     | Adds numeric operands in order, promoting the running total to double when it encounters a double or overflows int64. A Decimal128 operand promotes the running total to Decimal128. |

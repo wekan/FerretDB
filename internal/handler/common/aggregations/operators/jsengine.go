@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/dop251/goja"
@@ -194,12 +195,18 @@ func InterruptJavaScript(ctx context.Context, vm *goja.Runtime) func() {
 	}
 }
 
-// EvalWhere evaluates a `$where` JavaScript predicate against doc.
-//
-// code is either a JavaScript expression (evaluated with `this` bound to the
-// document, e.g. `this.a > 1`) or a JavaScript function source string that is
-// called with `this` bound to the document. The result is reported using
-// JavaScript truthiness.
+// CompileWhere checks syntax without evaluating the predicate. Expressions
+// and statement bodies both run with the candidate document as this.
+func CompileWhere(code string) (*goja.Program, error) {
+	expr := strings.TrimSuffix(strings.TrimSpace(code), ";")
+	program, err := goja.Compile("$where", "(function(){return ("+expr+"\n)})", false)
+	if err == nil {
+		return program, nil
+	}
+	return goja.Compile("$where", "(function(){"+code+"\n})", false)
+}
+
+// EvalWhere evaluates a predicate once for the candidate document.
 func EvalWhere(ctx context.Context, code string, doc *types.Document) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
@@ -212,40 +219,27 @@ func EvalWhere(ctx context.Context, code string, doc *types.Document) (bool, err
 		return false, err
 	}
 
-	// A function source string wrapped in parentheses evaluates to a callable
-	// function; call it with `this` bound to the document.
-	if val, err := vm.RunString("(" + code + ")"); err == nil {
-		if callable, ok := goja.AssertFunction(val); ok {
-			res, cerr := callable(this)
-			if cerr != nil {
-				return false, fmt.Errorf("$where execution failure: %w", cerr)
-			}
-
-			return res.ToBoolean(), nil
-		}
-	}
-
-	if err := ctx.Err(); err != nil {
+	program, err := CompileWhere(code)
+	if err != nil {
 		return false, err
 	}
-
-	// Otherwise treat the code as an expression and evaluate it inside a
-	// function body so that `this` (and field access like `this.a`) is bound to
-	// the document.
-	fn, err := vm.RunString("(function(){ return (" + code + "); })")
+	fn, err := vm.RunProgram(program)
 	if err != nil {
-		return false, fmt.Errorf("$where compile failure: %w", err)
+		return false, err
 	}
-
 	callable, ok := goja.AssertFunction(fn)
 	if !ok {
 		return false, fmt.Errorf("$where compile failure: not a function")
 	}
-
-	res, err := callable(this)
+	result, err := callable(this)
 	if err != nil {
-		return false, fmt.Errorf("$where execution failure: %w", err)
+		return false, err
 	}
-
-	return res.ToBoolean(), nil
+	if predicate, ok := goja.AssertFunction(result); ok {
+		result, err = predicate(this)
+		if err != nil {
+			return false, err
+		}
+	}
+	return result.ToBoolean(), nil
 }

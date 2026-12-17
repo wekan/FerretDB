@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Check `find` predicates for `$where` syntax errors before scanning and
+  accept BSON JavaScript and statement bodies. Compile `$accumulator`
+  callbacks on first use. Report JavaScript failures as error 139 and
+  preserve BSON constructor errors. Test empty and populated collections.
 - Preserve exact integer wrapper values and signed zero in JavaScript
   `NumberDecimal`. Reject unsupported inputs and serialize binary and
   timestamp fields in MongoDB order. Add constructor and JSON tests.
