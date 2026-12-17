@@ -63,8 +63,7 @@ type IndexInfo struct {
 	TextOptions *TextIndexOptions `json:"textOptions,omitempty"`
 	// Hidden excludes the index from query planning while retaining maintenance.
 	Hidden bool `json:"hidden,omitempty"`
-	// Collation, when set, holds the sjson-marshaled collation document. Stored and reported
-	// but not enforced.
+	// Collation holds the SJSON locale options used for unique key extraction.
 	Collation json.RawMessage `json:"collation,omitempty"`
 	// PartialFilterExpression holds the SJSON predicate used for index membership.
 	PartialFilterExpression json.RawMessage `json:"partialFilterExpression,omitempty"`

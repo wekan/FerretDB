@@ -80,6 +80,7 @@ var indexKeyFunctions = []struct {
 	{PartialIndexFilter, 2, partialIndexFilter},
 	{GeoMultikeyFunction, -1, geoMultikey},
 	{SparseKeysFunction, -1, uniqueKeys(true)},
+	{CollatedKeysFunction, -1, collatedKeys},
 	{UniqueKeysFunction, -1, uniqueKeys(false)},
 	{SparseKeyFunction, -1, sparseKey},
 	{ValidateNumericPathFunction, 2, validateNumericPath},

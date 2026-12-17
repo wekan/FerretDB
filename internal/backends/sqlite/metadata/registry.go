@@ -435,11 +435,15 @@ func SparsePredicate(index IndexInfo) string {
 	if !index.Sparse {
 		return ""
 	}
-	return sparseKeyExpression(pool.SparseKeyFunction, DefaultColumn, index.Key)
+	return indexKeyExpression(pool.SparseKeyFunction, DefaultColumn, index.Key, nil)
 }
 
-func sparseKeyExpression(function, column string, keys []IndexKeyPair) string {
-	args := []string{"json(" + column + ")"}
+func indexKeyExpression(function, column string, keys []IndexKeyPair, collation []byte) string {
+	var args []string
+	if len(collation) != 0 {
+		args = append(args, LabelLiteral(string(collation)))
+	}
+	args = append(args, "json("+column+")")
 	for _, key := range keys {
 		args = append(args, "'"+strings.ReplaceAll(key.Field, "'", "''")+"'")
 	}
@@ -1417,10 +1421,7 @@ func (r *Registry) indexesCreate(ctx context.Context, dbName, collectionName str
 					return err
 				}
 			}
-			if index.Unique && len(index.PartialFilterExpression) != 0 && !c.TimeSeries() {
-				if len(index.Collation) != 0 {
-					return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "partial unique indexes require simple comparison")
-				}
+			if index.Unique && (len(index.PartialFilterExpression) != 0 || len(index.Collation) != 0) && !c.TimeSeries() {
 				index.ConvertedUnique = true
 				if err := prepareUniqueKeys(ctx, tx, c.TableName, index); err != nil {
 					return err

@@ -39,7 +39,7 @@ func createUniqueSparseKeys(ctx context.Context, tx *fsql.Tx, table string, inde
 	id := func(row string) string { return row + "." + col + "->" + LabelLiteral("_id") }
 	insert := "INSERT INTO " + side + " (key, id) SELECT DISTINCT value COLLATE " + indexbounds.KeyCollation
 	keys := func(row string) string {
-		return "json_each(" + sparseKeyExpression(pool.SparseKeysFunction, row+"."+col, index.Key) + ")"
+		return "json_each(" + indexKeyExpression(pool.SparseKeysFunction, row+"."+col, index.Key, nil) + ")"
 	}
 	put := insert + ", " + id("NEW") + " FROM " + keys("NEW")
 	remove := "DELETE FROM " + side + " WHERE id = " + id("OLD")

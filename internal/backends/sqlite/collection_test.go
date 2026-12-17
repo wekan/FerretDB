@@ -998,11 +998,12 @@ func TestDeleteWithStaleTTLIndex(t *testing.T) {
 }
 
 func TestUniqueConversionRestart(t *testing.T) {
-	t.Run("ordinary", func(t *testing.T) { testUniqueConversionRestart(t, false) })
-	t.Run("partial", func(t *testing.T) { testUniqueConversionRestart(t, true) })
+	t.Run("ordinary", func(t *testing.T) { testUniqueConversionRestart(t, false, false) })
+	t.Run("partial", func(t *testing.T) { testUniqueConversionRestart(t, true, false) })
+	t.Run("collated", func(t *testing.T) { testUniqueConversionRestart(t, false, true) })
 }
 
-func testUniqueConversionRestart(t *testing.T, partial bool) {
+func testUniqueConversionRestart(t *testing.T, partial, collated bool) {
 	ctx := testutil.Ctx(t)
 	uri := "file:" + t.TempDir() + "/"
 	dbName := testutil.DatabaseName(t)
@@ -1019,13 +1020,20 @@ func testUniqueConversionRestart(t *testing.T, partial bool) {
 	require.NoError(t, err)
 	c := newCollection(r, dbName, "items")
 	index := backends.IndexInfo{Name: "candidate", Key: []backends.IndexKeyPair{{Field: "value"}}}
+	if collated {
+		index.Collation = must.NotFail(types.NewDocument("locale", "en", "strength", int32(2)))
+	}
 	if partial {
 		index.PartialFilterExpression = must.NotFail(types.NewDocument("active", true))
 	}
 	_, err = c.CreateIndexes(ctx, &backends.CreateIndexesParams{Indexes: []backends.IndexInfo{index}})
 	require.NoError(t, err)
 	insert := func(id string) error {
-		doc := must.NotFail(types.NewDocument("_id", id, "value", "same", "active", true))
+		value := "same"
+		if collated && id == "second" {
+			value = "SAME"
+		}
+		doc := must.NotFail(types.NewDocument("_id", id, "value", value, "active", true))
 		_, err := c.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{doc}})
 		return err
 	}

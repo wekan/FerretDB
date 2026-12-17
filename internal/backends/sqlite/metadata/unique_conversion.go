@@ -33,8 +33,8 @@ func modifyUniqueness(ctx context.Context, tx *fsql.Tx, table string, target *In
 	if target.Unique {
 		return nil
 	}
-	if target.Name == backends.DefaultIndexName || len(target.Collation) > 0 || slices.ContainsFunc(target.Key, func(key IndexKeyPair) bool { return key.Hashed || key.Text || key.Plane2D || key.Sphere2D }) {
-		return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "unique conversion requires a B-tree index without collation")
+	if target.Name == backends.DefaultIndexName || slices.ContainsFunc(target.Key, func(key IndexKeyPair) bool { return key.Hashed || key.Text || key.Plane2D || key.Sphere2D }) {
+		return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "unique conversion requires a B-tree index")
 	}
 	if change.Unique {
 		if !target.PrepareUnique {
@@ -85,12 +85,21 @@ func prepareUniqueKeys(ctx context.Context, tx *fsql.Tx, table string, index Ind
 	col := journalIdentifier(DefaultColumn)
 	id := func(row string) string { return row + "." + col + "->" + LabelLiteral("_id") }
 	fn := pool.UniqueKeysFunction
+	if len(index.Collation) != 0 {
+		if index.Sparse || len(index.PartialFilterExpression) != 0 || slices.ContainsFunc(index.Key, func(k IndexKeyPair) bool { return k.Text || k.Plane2D || k.Sphere2D || k.Hashed }) {
+			return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "collated uniqueness requires a regular B-tree index")
+		}
+		if _, err := pool.IndexCollator(string(index.Collation)); err != nil {
+			return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, err.Error())
+		}
+		fn = pool.CollatedKeysFunction
+	}
 	if index.Sparse {
 		fn = pool.SparseKeysFunction
 	}
 	keys := func(row string) string {
 		value := row + "." + col
-		expr := sparseKeyExpression(fn, value, index.Key)
+		expr := indexKeyExpression(fn, value, index.Key, index.Collation)
 		if len(index.PartialFilterExpression) != 0 {
 			filter := pool.PartialIndexFilter + "(json(" + value + "), " + LabelLiteral(string(index.PartialFilterExpression)) + ")"
 			expr = "CASE WHEN " + filter + " THEN " + expr + " ELSE '[]' END"

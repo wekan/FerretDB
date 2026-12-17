@@ -701,3 +701,88 @@ func TestCollModUniquePartial(t *testing.T) {
 		})
 	}
 }
+
+func TestCollModUniqueCollation(t *testing.T) {
+	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires collated unique indexes")
+	}
+	for _, tc := range []struct {
+		name, locale   string
+		strength       int
+		a, b, distinct string
+	}{
+		{"primary", "en", 1, "Café", "CAFE", "cafes"},
+		{"secondary", "en", 2, "Café", "CAFÉ", "Cafe"},
+		{"tertiary", "en", 3, "Café", "Cafe\u0301", "CAFÉ"},
+		{"turkish", "tr", 2, "I", "ı", "i"},
+		{"numeric", "en", 2, "user02", "USER2", "user20"},
+		{"thai", "th", 3, "ab", "a-b", "aBc"},
+		{"search", "en@collation=search", 2, "ab", "AB", "ac"},
+	} {
+		for _, direct := range []bool{false, true} {
+			t.Run(tc.name+"_direct_"+strconv.FormatBool(direct), func(t *testing.T) {
+				ctx, c := setup.Setup(t)
+				insert := func(id, tenant int, key any) error {
+					_, err := c.InsertOne(ctx, bson.M{"_id": id, "tenant": tenant, "key": key})
+					return err
+				}
+				require.NoError(t, insert(1, 1, bson.A{tc.a, tc.b}))
+				require.NoError(t, insert(2, 1, tc.b))
+				build := func() error {
+					_, err := c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"tenant", 1}, {"key", 1}}, Options: options.Index().SetName("candidate").SetUnique(direct).SetCollation(&options.Collation{Locale: tc.locale, Strength: tc.strength, NumericOrdering: tc.name == "numeric"})})
+					return err
+				}
+				mod := func(k string) error {
+					return c.Database().RunCommand(ctx, bson.D{{"collMod", c.Name()}, {"index", bson.M{"name": "candidate", k: true}}}).Err()
+				}
+				if direct {
+					err := build()
+					require.True(t, mongo.IsDuplicateKeyError(err), "%v", err)
+				} else {
+					require.NoError(t, build())
+					require.NoError(t, mod("prepareUnique"))
+					require.Error(t, mod("unique"))
+				}
+				_, err := c.DeleteOne(ctx, bson.M{"_id": 2})
+				require.NoError(t, err)
+				if direct {
+					require.NoError(t, build())
+				} else {
+					require.NoError(t, mod("unique"))
+				}
+				err = insert(3, 1, tc.b)
+				require.True(t, mongo.IsDuplicateKeyError(err), "%v", err)
+				require.NoError(t, insert(4, 1, tc.distinct))
+				require.NoError(t, insert(5, 2, tc.b))
+				_, err = c.UpdateByID(ctx, 4, bson.M{"$set": bson.M{"key": tc.a}})
+				require.True(t, mongo.IsDuplicateKeyError(err), "%v", err)
+				require.NoError(t, insert(6, 1, bson.M{"name": tc.a}))
+				err = insert(7, 1, bson.M{"name": tc.b})
+				require.True(t, mongo.IsDuplicateKeyError(err), "%v", err)
+			})
+		}
+	}
+}
+
+func TestCollModUniqueCollationUnsupported(t *testing.T) {
+	if !setup.IsSQLite(t) {
+		t.Skip("SQLite option validation")
+	}
+	ctx, c := setup.Setup(t)
+	for _, collation := range []*options.Collation{
+		{Locale: "en", Strength: 4},
+		{Locale: "en", Strength: 1, CaseLevel: true},
+		{Locale: "en", Alternate: "shifted", MaxVariable: "space"},
+	} {
+		model := mongo.IndexModel{Keys: bson.D{{"key", 1}}, Options: options.Index().SetName("candidate").SetUnique(true).SetCollation(collation)}
+		_, err := c.Indexes().CreateOne(ctx, model)
+		require.Error(t, err)
+		model.Options.SetUnique(false)
+		_, err = c.Indexes().CreateOne(ctx, model)
+		require.NoError(t, err)
+		err = c.Database().RunCommand(ctx, bson.D{{"collMod", c.Name()}, {"index", bson.M{"name": "candidate", "prepareUnique": true}}}).Err()
+		require.Error(t, err)
+		_, err = c.Indexes().DropOne(ctx, "candidate")
+		require.NoError(t, err)
+	}
+}

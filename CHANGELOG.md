@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Compare SQLite unique B-tree keys by locale during direct creation,
+  staged conversion and writes. Support strengths 1–3 and numeric ordering
+  for compound keys, multikey arrays and embedded string values.
+
 - Build physical partial B-tree indexes on SQLite. Honor `find` hints by
   name and key pattern, including bounded scans. Use partial indexes
   automatically when the query implies the filter and constrains the

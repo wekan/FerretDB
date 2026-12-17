@@ -2495,11 +2495,42 @@ The membership check also applies to older physical indexes that include all
 rows. Use an explicit `active: true` filter when the result must exclude
 inactive accounts regardless of the index selected.
 
+#### Collated uniqueness on SQLite
+
+To make usernames case-insensitive within each tenant while distinguishing
+accents, use an English index with strength 2.
+
+```javascript
+db.accounts.createIndex(
+  { tenant: 1, username: 1 },
+  { name: "tenant_username", unique: true, collation: { locale: "en", strength: 2 } }
+)
+```
+
+For one tenant, `Café` conflicts with `CAFÉ` and remains distinct from `Cafe`.
+Strength 1 also ignores accents in English. Strength 3 (the default) retains
+case distinctions. With `numericOrdering: true`, `user02` conflicts with
+`user2`. The comparison applies to all string values in the key, including
+a string tenant ID and strings inside arrays and embedded documents.
+Field names retain their original spelling.
+
+SQLite uses Go's `x/text/collate` data. Locale tailoring and Unicode versions
+can differ from MongoDB's ICU implementation. Test application-specific
+values before migration. This feature covers uniqueness on ordinary B-tree
+indexes, including staged conversion. Query sorting and matching have
+separate collation support. The `@collation=search` locale variant and
+shifted punctuation handling (the Thai default) are supported. Omit sparse
+and partial filters, other ICU variants, `caseLevel: true` and the combination
+of `alternate: "shifted"` with `maxVariable: "space"`.
+Rebuild older unique indexes created with binary enforcement to apply their
+stored locale options. Check for conflicts before replacing an existing index.
+
 #### Convert an existing SQLite index to unique
 
 For an ordinary collection, start with a non-unique B-tree index. SQLite
 supports compound, multikey, sparse and partial indexes for this operation.
-Collated indexes are unsupported. Use either the name or the complete
+For [collated uniqueness](#collated-uniqueness-on-sqlite), use a regular
+B-tree with supported locale options. Use either the name or the complete
 key pattern to select one index.
 
 ```javascript
@@ -2627,7 +2658,7 @@ table of BSON keys for the lifetime of the constraint.
 |                                   |                                | `min`                     | ❌     | Unimplemented                                             |
 |                                   |                                | `max`                     | ❌     | Unimplemented                                             |
 |                                   |                                | `bucketSize`              | ❌     | Unimplemented                                             |
-|                                   |                                | `collation`               | 🟡     | Validates collation and applies binary comparison for the simple locale. Locale-specific options are stored as metadata and participate in index conflict checks. Text, 2d, and default _id indexes require binary collation.                                             |
+|                                   |                                | `collation`               | 🟡     | Validates collation and applies binary comparison for the simple locale. Locale-specific options participate in index conflict checks. SQLite supports [collated uniqueness](#collated-uniqueness-on-sqlite). Text, 2d, and default _id indexes require binary collation.                                             |
 |                                   |                                | `wildcardProjection`      | ❌     | Unimplemented                                             |
 |                                   | `writeConcern`                 |                           | 🟡     | See [catalog write concern](#catalog-write-concern) |
 |                                   | `commitQuorum`                 |                           | ⚠️     |                                                           |
