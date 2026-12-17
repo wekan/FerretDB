@@ -1878,3 +1878,96 @@ func TestQueryIndexKeyUnionTrial(t *testing.T) {
 		})
 	}
 }
+
+func TestQueryIndexKeyCompetingCompound(t *testing.T) {
+	t.Parallel()
+	for _, reverse := range []bool{false, true} {
+		name := "Forward"
+		if reverse {
+			name = "Reverse"
+		}
+		t.Run(name, func(t *testing.T) {
+			ctx, c := setup.Setup(t)
+			var docs []any
+			for i := 0; i < 30; i++ {
+				docs = append(docs, bson.D{{"_id", i}, {"t", 1}, {"a", i % 5}, {"b", i % 3}, {"r", 30 - i}})
+			}
+			_, err := c.InsertMany(ctx, docs)
+			require.NoError(t, err)
+			patterns := []bson.D{{{"t", 1}, {"a", 1}}, {{"t", 1}, {"b", 1}}, {{"t", 1}, {"b", 1}, {"r", 1}}, {{"t", 1}, {"r", 1}}}
+			for i := range patterns {
+				j := i
+				if reverse {
+					j = len(patterns) - 1 - i
+				}
+				_, err = c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: patterns[j]})
+				require.NoError(t, err)
+			}
+			tenant := bson.D{{"t", 1}}
+			pair := bson.D{{"t", 1}, {"b", 2}}
+			descending := bson.D{{"r", -1}}
+			all := func(int) bool { return true }
+			byB := func(i int) bool { return i%3 == 2 }
+			tie := 0
+			if reverse {
+				tie = 3
+			}
+			for _, tc := range []struct {
+				name         string
+				filter, sort bson.D
+				hint         any
+				winner       int
+				match        func(int) bool
+			}{
+				{"CatalogTie", tenant, nil, nil, tie, all},
+				{"Narrow", pair, nil, nil, 1, byB},
+				{"FullPrefix", bson.D{{"t", 1}, {"b", 2}, {"r", 1}}, nil, nil, 2, func(i int) bool { return i == 29 }},
+				{"SortSuffix", pair, descending, nil, 2, byB},
+				{"TenantSort", tenant, descending, nil, 3, all},
+				{"RangeSort", bson.D{{"t", 1}, {"b", bson.D{{"$gte", 1}}}}, descending, nil, 3, func(i int) bool { return i%3 >= 1 }},
+				{"Hint", pair, nil, patterns[0], 0, byB},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					for _, meta := range []bool{false, true} {
+						opts := options.Find().SetBatchSize(2)
+						if tc.sort != nil {
+							opts.SetSort(tc.sort)
+						}
+						if tc.hint != nil {
+							opts.SetHint(tc.hint)
+						}
+						if meta {
+							opts.SetProjection(bson.D{{"_id", 1}, {"k", bson.D{{"$meta", "indexKey"}}}})
+						} else {
+							opts.SetReturnKey(true)
+						}
+						cur, err := c.Find(ctx, tc.filter, opts)
+						require.NoError(t, err)
+						var rows []bson.M
+						require.NoError(t, cur.All(ctx, &rows))
+						var want []bson.M
+						for i := 0; i < 30; i++ {
+							if !tc.match(i) {
+								continue
+							}
+							values := bson.M{"t": int32(1), "a": int32(i % 5), "b": int32(i % 3), "r": int32(30 - i)}
+							k := bson.M{}
+							for _, part := range patterns[tc.winner] {
+								k[part.Key] = values[part.Key]
+							}
+							if meta {
+								k = bson.M{"_id": int32(i), "k": k}
+							}
+							want = append(want, k)
+						}
+						if tc.sort != nil {
+							require.Equal(t, want, rows)
+						} else {
+							require.ElementsMatch(t, want, rows)
+						}
+					}
+				})
+			}
+		})
+	}
+}

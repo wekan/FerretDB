@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Rank competing compound indexes with the same leading field for
+  `returnKey` and `$meta: "indexKey"` by equality prefix, sort coverage,
+  remaining bounds, width and creation order. Keep explicit hints in
+  control and test both creation orders on SQLite, Turso and DuckDB.
+
 - Use index creation order for overlapping `$or` scans. Break ties between
   indexed groups by field name and count shared matches during planning
   so unrelated documents do not exhaust the first batch. Add coverage

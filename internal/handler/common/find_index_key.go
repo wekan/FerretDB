@@ -196,10 +196,65 @@ func unionFilters(branches *types.Array, out []*types.Document) ([]*types.Docume
 	return out, true
 }
 
+// projectionPrefix describes consecutive bounds usable from the start
+// of an index. Only equality bounds let a scan skip directly to a sort suffix.
+func projectionPrefix(filter *types.Document, keys []backends.IndexKeyPair) (equal, bound int) {
+	for _, key := range keys {
+		v, scope := keyCondition(filter, key.Field)
+		if v == nil {
+			if indexKeyAlternatives(filter, key.Field) != nil {
+				bound++
+			}
+			break
+		}
+		bound++
+		if scope != "" {
+			break
+		}
+		switch value := v.(type) {
+		case *types.Array, types.Regex:
+			return
+		case *types.Document:
+			if value.Len() > 0 && strings.HasPrefix(value.Command(), "$") && !(value.Len() == 1 && value.Has("$eq")) {
+				return
+			}
+		}
+		equal++
+	}
+	return
+}
+
+type projectionRank struct {
+	priority, equal, bound int
+	ordered                bool
+}
+
+func (r projectionRank) betterThan(best projectionRank, idx, selected *backends.IndexInfo) bool {
+	if r.priority != best.priority {
+		return r.priority > best.priority
+	}
+	if selected == nil || r.priority != 2 || idx.Key[0].Field != selected.Key[0].Field {
+		return false
+	}
+	if r.equal != best.equal {
+		return r.equal > best.equal
+	}
+	if r.ordered != best.ordered {
+		return r.ordered
+	}
+	if r.bound != best.bound {
+		return r.bound > best.bound
+	}
+	if len(idx.Key) != len(selected.Key) {
+		return len(idx.Key) < len(selected.Key)
+	}
+	return idx.CatalogOrder < selected.CatalogOrder
+}
+
 func singleIndexProjection(p *FindParams, indexes []backends.IndexInfo) (*IndexProjection, error) {
 	var selected *backends.IndexInfo
 	var reverse bool
-	priority := 0
+	var best projectionRank
 	for i := range indexes {
 		idx := &indexes[i]
 		if idx.Hidden || len(idx.Key) == 0 || slices.ContainsFunc(idx.Key, func(k backends.IndexKeyPair) bool { return k.Text || k.Sphere2D || k.Plane2D }) {
@@ -217,27 +272,13 @@ func singleIndexProjection(p *FindParams, indexes []backends.IndexInfo) (*IndexP
 			}
 		}
 		backwards, ordered := indexSortDirection(idx.Key, p.Sort)
-		// Equality-bound leading fields can be skipped when scanning
-		// in the order of an unrestricted suffix.
+		equal, bound := projectionPrefix(p.Filter, idx.Key)
 		if !ordered && p.Sort.Len() > 0 {
-			for j, k := range idx.Key {
-				if k.Field == p.Sort.Command() {
-					if indexCondition(p.Filter, k.Field) == nil {
-						backwards, ordered = indexSortDirection(idx.Key[j:], p.Sort)
-					}
+			for j := 1; j <= equal && j < len(idx.Key); j++ {
+				if idx.Key[j].Field == p.Sort.Command() {
+					backwards, ordered = indexSortDirection(idx.Key[j:], p.Sort)
 					break
 				}
-				switch v := indexCondition(p.Filter, k.Field).(type) {
-				case nil, *types.Array, types.Regex:
-					break
-				case *types.Document:
-					if v.Len() == 1 && v.Has("$eq") {
-						continue
-					}
-				default:
-					continue
-				}
-				break
 			}
 		}
 		rank := 0
@@ -257,7 +298,7 @@ func singleIndexProjection(p *FindParams, indexes []backends.IndexInfo) (*IndexP
 			if ordered {
 				rank = 1
 			}
-			if value, _ := keyCondition(p.Filter, idx.Key[0].Field); value != nil || indexKeyAlternatives(p.Filter, idx.Key[0].Field) != nil {
+			if bound > 0 {
 				rank = 2
 				if idx.Name == backends.DefaultIndexName {
 					if !p.ReturnKey && p.Filter.Has("_id") && p.Filter.Len() == 1 && p.Sort.Len() == 0 {
@@ -269,8 +310,9 @@ func singleIndexProjection(p *FindParams, indexes []backends.IndexInfo) (*IndexP
 				}
 			}
 		}
-		if rank > priority {
-			priority, selected, reverse = rank, idx, backwards && ordered
+		candidate := projectionRank{priority: rank, equal: equal, bound: bound, ordered: ordered}
+		if candidate.betterThan(best, idx, selected) {
+			best, selected, reverse = candidate, idx, backwards && ordered
 		}
 	}
 	if selected == nil {

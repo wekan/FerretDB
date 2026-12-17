@@ -331,6 +331,24 @@ array such as `groups.items`, put `$elemMatch` on `groups.items` to
 combine bounds for `groups.items.sku` and `groups.items.price`.
 An outer match on `groups` alone leaves the inner elements independent.
 
+For ordinary indexes sharing a leading field, `returnKey` and
+`$meta: "indexKey"` favor the longest consecutive equality prefix.
+For equal prefixes, FerretDB prefers an index that supplies the requested
+sort, then one with another bounded field, then a shorter index. Creation
+order breaks remaining ties when available. Explicit hints take priority.
+
+For example, given indexes on `{ tenant: 1, status: 1 }` and
+`{ tenant: 1, status: 1, updated: 1 }`, the first query returns keys
+with two fields. The second includes `updated` and scans in reverse.
+
+```js
+db.items.find({ tenant: 1, status: "open" }).returnKey()
+db.items.find({ tenant: 1, status: "open" }).sort({ updated: -1 }).returnKey()
+```
+
+This ranking does not measure the relative selectivity of different
+equality predicates. MongoDB can choose another index on skewed data.
+
 With an ascending price index and prices `[2, 4, 6]`, the filter
 `{ $or: [{ price: 6 }, { price: 4 }] }` returns the key `{ price: 4 }`.
 The scan visits matching keys in index order. This also works for a
