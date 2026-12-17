@@ -301,6 +301,27 @@ func TestMySQLSparseMembership(t *testing.T) {
 				_, err = c.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{duplicate}})
 				require.True(t, backends.ErrorCodeIs(err, backends.ErrorCodeInsertDuplicateID), "%v", err)
 			}
+			if field == "key" {
+				makeBatch := func(last int64) []*types.Document {
+					batch := make([]*types.Document, 2049)
+					for j := range batch {
+						batch[j] = must.NotFail(types.NewDocument("_id", fmt.Sprintf("batch-%d", j), field, int32(100+j)))
+					}
+					batch[len(batch)-1].Set(field, last)
+					return batch
+				}
+				for _, conflict := range []int64{7, 42, 100} {
+					batch := makeBatch(conflict)
+					_, err = c.InsertAll(ctx, &backends.InsertAllParams{Docs: batch})
+					require.True(t, backends.ErrorCodeIs(err, backends.ErrorCodeInsertDuplicateID), "%v", err)
+				}
+				batch := makeBatch(2148)
+				_, err = c.InsertAll(ctx, &backends.InsertAllParams{Docs: batch})
+				require.NoError(t, err)
+				var total int
+				require.NoError(t, db.QueryRowContext(ctx, q).Scan(&total))
+				require.Equal(t, len(batch)+2, total)
+			}
 			_, err = c.DropIndexes(ctx, &backends.DropIndexesParams{Indexes: []string{sparse.Name}})
 			require.NoError(t, err)
 			var count int

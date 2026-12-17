@@ -888,3 +888,44 @@ func TestSparseIndexUpgrade(t *testing.T) {
 	require.Equal(t, 1, count)
 	require.NoError(t, r.IndexesDrop(ctx, schema, name, []string{old.Name}))
 }
+
+func TestSparseDigestBatches(t *testing.T) {
+	for _, size := range []int{1, 1024, 1025, 2048, 2049} {
+		t.Run(fmt.Sprint(size), func(t *testing.T) {
+			known := make(map[[32]byte][]string, size)
+			for i := range size {
+				known[[32]byte{byte(i), byte(i >> 8)}] = nil
+			}
+			seen := make(map[[32]byte]bool)
+			calls := 0
+			err := scanSparseDigests("digest", known, func(predicate string, args []any) error {
+				require.Equal(t, min(1024, size-len(seen)), len(args))
+				require.Equal(t, len(args), strings.Count(predicate, "?"))
+				require.Equal(t, calls == 0, strings.Contains(predicate, "digest IS NULL"))
+				for _, arg := range args {
+					key := [32]byte(arg.([]byte))
+					require.Contains(t, known, key)
+					require.False(t, seen[key])
+					seen[key] = true
+				}
+				calls++
+				return nil
+			})
+			require.NoError(t, err)
+			require.Len(t, seen, size)
+			require.Equal(t, (size+1023)/1024, calls)
+			if size > 2048 {
+				calls = 0
+				err = scanSparseDigests("digest", known, func(string, []any) error {
+					calls++
+					if calls == 2 {
+						return context.Canceled
+					}
+					return nil
+				})
+				require.ErrorIs(t, err, context.Canceled)
+				require.Equal(t, 2, calls)
+			}
+		})
+	}
+}

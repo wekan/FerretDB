@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Keep large sparse unique writes on MySQL and MariaDB using indexed
+  lookups by checking up to 1,024 fingerprints per query. Check multikey
+  rows once per write batch.
+
 - Narrow unique sparse index checks on MySQL and MariaDB with indexed
   BSON fingerprints for documents producing one key. Compare candidate
   keys in BSON and include multikey rows in the checks.

@@ -785,12 +785,13 @@ Find can select a visible sparse index automatically when the filter
 guarantees membership. An explicit hint restricts results to members.
 New unique sparse indexes add a 32-byte BSON key fingerprint to the
 membership index. Inserts and updates maintain it in the write transaction.
-For up to 1,024 distinct incoming fingerprints, FerretDB checks matching
-fingerprints and members without a fingerprint under the catalog lock.
+FerretDB looks up as many as 1,024 distinct fingerprints per query under
+the catalog lock. Larger batches use additional queries in the same
+transaction. The first query also reads members without a fingerprint
+and checks them against the entire incoming batch.
 It compares the actual BSON keys to resolve collisions. Documents with
 multiple distinct keys have no single fingerprint, so an array-heavy
-collection may still require many comparisons. Index creation and larger
-batches check all members.
+collection may still require many comparisons. Index creation checks all members.
 
 Upgrade all writers before building these indexes. Older writers and
 direct SQL updates can leave stale fingerprints and miss duplicates.

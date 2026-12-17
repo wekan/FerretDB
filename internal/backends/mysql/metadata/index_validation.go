@@ -183,41 +183,63 @@ func checkUniqueSparseIndex(ctx context.Context, tx *fsql.Tx, schema, table stri
 	if index.SparseColumn != "" {
 		query += " FORCE INDEX (" + QuoteIdent(index.Index) + ") WHERE " + QuoteIdent(index.SparseColumn) + " = 1"
 	}
-	var args []any
-	// Keep full scans for index construction and oversized batches.
-	if index.sparseDigest() && len(known) > 0 && len(known) <= 1024 {
-		col := QuoteIdent(index.HashedColumn())
-		query += " AND (" + col + " IS NULL OR " + col + " IN (" + strings.Repeat("?,", len(known)-1) + "?))"
-		for hash := range known {
-			args = append(args, hash[:])
-		}
-	}
-	rows, err := tx.QueryContext(ctx, query+" LOCK IN SHARE MODE", args...)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var raw []byte
-		if err := rows.Scan(&raw); err != nil {
-			return err
-		}
-		doc, err := sjson.UnmarshalFields(raw, roots)
+	scan := func(predicate string, args []any) error {
+		rows, err := tx.QueryContext(ctx, query+predicate+" LOCK IN SHARE MODE", args...)
 		if err != nil {
 			return err
 		}
-		if len(replaced) != 0 {
-			id, err := sjson.MarshalSingleValue(must.NotFail(doc.Get("_id")))
+		defer rows.Close()
+		for rows.Next() {
+			var raw []byte
+			if err := rows.Scan(&raw); err != nil {
+				return err
+			}
+			doc, err := sjson.UnmarshalFields(raw, roots)
 			if err != nil {
 				return err
 			}
-			if replaced[string(id)] {
-				continue
+			if len(replaced) != 0 {
+				id, err := sjson.MarshalSingleValue(must.NotFail(doc.Get("_id")))
+				if err != nil {
+					return err
+				}
+				if replaced[string(id)] {
+					continue
+				}
+			}
+			if err := check(doc, incoming == nil); err != nil {
+				return err
 			}
 		}
-		if err := check(doc, incoming == nil); err != nil {
-			return err
+		return rows.Err()
+	}
+
+	if !index.sparseDigest() || incoming == nil {
+		return scan("", nil)
+	}
+	return scanSparseDigests(QuoteIdent(index.HashedColumn()), known, scan)
+}
+
+// scanSparseDigests bounds SQL parameter counts without splitting the BSON
+// comparison set. The first query also reads all members without a digest,
+// so multikey rows are compared against every incoming key exactly once.
+func scanSparseDigests(col string, known map[[32]byte][]string, scan func(string, []any) error) error {
+	const limit = 1024
+	args := make([]any, 0, min(limit, len(known)))
+	extra := col + " IS NULL OR "
+	flush := func() error { return scan(" AND ("+extra+col+" IN ("+strings.Repeat("?,", len(args)-1)+"?))", args) }
+	for hash := range known {
+		args = append(args, hash[:])
+		if len(args) == limit {
+			if err := flush(); err != nil {
+				return err
+			}
+			extra = ""
+			args = args[:0]
 		}
 	}
-	return rows.Err()
+	if len(args) == 0 {
+		return nil
+	}
+	return flush()
 }
