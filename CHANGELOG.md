@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Bound complete write replies including upsert IDs, mixed errors and
+  session metadata. Preserve earlier results when an upsert encounters a
+  duplicate key and continue unordered updates outside transactions.
+
 - Count field operators in their enclosing implicit `$and` for error 121.
   Preserve nested logical array indexes and keep `$options` with `$regex`.
 

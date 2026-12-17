@@ -74,6 +74,50 @@ func (b *validationReplyBudget) take(info *types.Document) *types.Document {
 	return info
 }
 
+// fitWriteReply measures the complete reply once. Trim later errors first
+// within each tier, preserving statement indexes, codes and upsert IDs.
+func fitWriteReply(reply *types.Document, limit int) error {
+	if limit <= 0 {
+		limit = types.MaxDocumentLen
+	}
+	excess := bson.DocumentSize(reply) - int64(limit)
+	if excess <= 0 {
+		return nil
+	}
+	raw, _ := reply.Get("writeErrors")
+	entries, _ := raw.(*types.Array)
+	if entries != nil {
+		for _, field := range []string{"details", "errInfo", "errmsg"} {
+			for i := entries.Len() - 1; i >= 0; i-- {
+				entry := must.NotFail(entries.Get(i)).(*types.Document)
+				before := bson.DocumentSize(entry)
+				switch field {
+				case "details":
+					value, _ := entry.Get("errInfo")
+					info, _ := value.(*types.Document)
+					if info == nil || !info.Has(field) {
+						continue
+					}
+					info.Remove(field)
+					if info.Len() == 0 {
+						entry.Remove("errInfo")
+					}
+				case "errInfo":
+					entry.Remove(field)
+				case "errmsg":
+					entry.Set(field, "")
+				}
+				excess -= before - bson.DocumentSize(entry)
+				if excess <= 0 {
+					return nil
+				}
+			}
+		}
+	}
+	return handlererrors.NewCommandErrorMsg(handlererrors.ErrBSONObjectTooLarge,
+		"Write reply exceeds the maximum BSON size. Writes may already have succeeded.")
+}
+
 // WriteErrorDocument returns a document representation of the write error.
 //
 // Find a better place for this function.

@@ -557,6 +557,41 @@ func TestValidationBatchDetails(t *testing.T) {
 	n, err := c.CountDocuments(ctx, bson.M{"qty": 1})
 	require.NoError(t, err)
 	require.EqualValues(t, count+1, n)
+
+	// A mismatched filter forces an upsert with an already present _id.
+	model := func(filter bson.M, qty int) mongo.WriteModel {
+		return mongo.NewUpdateOneModel().SetFilter(filter).SetUpdate(bson.M{"$set": bson.M{"qty": qty}}).SetUpsert(true)
+	}
+	result, err := c.BulkWrite(ctx, []mongo.WriteModel{
+		model(bson.M{"_id": 0}, 0),
+		model(bson.M{"_id": "new"}, 1),
+		model(bson.M{"_id": 1, "other": true}, 1),
+		model(bson.M{"_id": "after"}, 1),
+	}, options.BulkWrite().SetOrdered(false))
+	var mixed mongo.BulkWriteException
+	require.ErrorAs(t, err, &mixed)
+	require.Len(t, mixed.WriteErrors, 2)
+	require.Equal(t, 0, mixed.WriteErrors[0].Index)
+	require.Equal(t, 121, mixed.WriteErrors[0].Code)
+	require.Equal(t, int32(0), mixed.WriteErrors[0].Details.Lookup("failingDocumentId").Int32())
+	require.Equal(t, 2, mixed.WriteErrors[1].Index)
+	require.Equal(t, 11000, mixed.WriteErrors[1].Code)
+	require.Equal(t, "new", result.UpsertedIDs[1])
+	require.Equal(t, "after", result.UpsertedIDs[3])
+
+	result, err = c.BulkWrite(ctx, []mongo.WriteModel{
+		model(bson.M{"_id": "before"}, 1),
+		model(bson.M{"_id": 1, "other": true}, 1),
+		model(bson.M{"_id": "skipped"}, 1),
+	}, options.BulkWrite().SetOrdered(true))
+	require.ErrorAs(t, err, &mixed)
+	require.Len(t, mixed.WriteErrors, 1)
+	require.Equal(t, 1, mixed.WriteErrors[0].Index)
+	require.Equal(t, 11000, mixed.WriteErrors[0].Code)
+	require.Equal(t, "before", result.UpsertedIDs[0])
+	n, err = c.CountDocuments(ctx, bson.M{"_id": "skipped"})
+	require.NoError(t, err)
+	require.Zero(t, n)
 }
 
 func TestJSONSchemaNumeric(t *testing.T) {

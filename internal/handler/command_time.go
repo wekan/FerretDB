@@ -239,6 +239,12 @@ func (h *Handler) operationReply(ctx context.Context, request, reply *types.Docu
 			}
 		}
 	}
+	// Account for retry, write concern and session fields before encoding.
+	if reply.Has("writeErrors") || reply.Has("upserted") {
+		if err := fitWriteReply(reply, h.MaxBsonObjectSizeBytes); err != nil {
+			return nil, err
+		}
+	}
 	return documentOpMsg(reply)
 }
 

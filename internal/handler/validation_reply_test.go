@@ -15,11 +15,13 @@
 package handler
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/bson"
 
+	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/must"
 )
@@ -54,4 +56,61 @@ func TestValidationReplyBudget(t *testing.T) {
 	require.Nil(t, b.take(info()))
 	require.Equal(t, base-1, b.remaining)
 	require.Equal(t, validationReplyBudget{remaining: 1024, details: 256}, newValidationReplyBudget(4096))
+}
+
+func TestMixedWriteReplySize(t *testing.T) {
+	doc := func(args ...any) *types.Document { return must.NotFail(types.NewDocument(args...)) }
+	arr := func(args ...any) *types.Array { return must.NotFail(types.NewArray(args...)) }
+	request := doc("update", "c")
+	const id = "upsert-ä"
+	const msg = "duplicate key"
+	// Compute thresholds independently with the driver's BSON encoder.
+	size := func(info bson.D, message string) int {
+		first := bson.D{{"index", int32(0)}, {"code", int32(121)}, {"errmsg", "invalid"}}
+		if info != nil {
+			first = append(first, bson.E{Key: "errInfo", Value: info})
+		}
+		other := bson.D{{"index", int32(2)}, {"code", int32(11000)}, {"errmsg", message}}
+		data, err := bson.Marshal(bson.D{
+			{"n", int32(1)}, {"upserted", bson.A{bson.D{{"index", int32(1)}, {"_id", id}}}},
+			{"writeErrors", bson.A{first, other}}, {"ok", float64(1)},
+		})
+		require.NoError(t, err)
+		return len(data)
+	}
+	base := bson.D{{"failingDocumentId", int32(3)}}
+	full := size(append(base, bson.E{Key: "details", Value: bson.D{{"reason", "missing"}}}), msg)
+	for _, tc := range []struct {
+		limit                  int
+		details, info, message bool
+	}{
+		{full, true, true, true},
+		{full - 1, false, true, true},
+		{size(base, msg), false, true, true},
+		{size(base, msg) - 1, false, false, true},
+		{size(nil, msg) - 1, false, false, false},
+		{1, false, false, false},
+	} {
+		h := newReplSetTestHandler("")
+		h.MaxBsonObjectSizeBytes = tc.limit
+		info := doc("failingDocumentId", int32(3), "details", doc("reason", "missing"))
+		first := doc("index", int32(0), "code", int32(121), "errmsg", "invalid", "errInfo", info)
+		other := doc("index", int32(2), "code", int32(11000), "errmsg", msg)
+		upsert := doc("index", int32(1), "_id", id)
+		reply := doc("n", int32(1), "upserted", arr(upsert), "writeErrors", arr(first, other), "ok", float64(1))
+		_, err := h.operationReply(context.Background(), request, reply)
+		if tc.limit == 1 {
+			var ce *handlererrors.CommandError
+			require.ErrorAs(t, err, &ce)
+			require.Equal(t, handlererrors.ErrBSONObjectTooLarge, ce.Code())
+			continue
+		}
+		require.NoError(t, err)
+		require.Equal(t, tc.details, info.Has("details"))
+		require.Equal(t, tc.info, first.Has("errInfo"))
+		require.Equal(t, tc.message, must.NotFail(other.Get("errmsg")) != "")
+		require.Equal(t, id, must.NotFail(upsert.Get("_id")))
+		require.Equal(t, int32(2), must.NotFail(other.Get("index")))
+		require.Equal(t, int32(11000), must.NotFail(other.Get("code")))
+	}
 }

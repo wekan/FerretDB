@@ -284,8 +284,19 @@ func (h *Handler) updateDocument(ctx context.Context, params *common.UpdateParam
 
 		result, err := common.UpdateDocument(oplog.WithStatements(ctx, i), c, "update", iter, &u, indexChecks)
 		if err != nil {
+			// A duplicate upsert outside a transaction fails only this statement.
+			var be *backends.Error
+			if !inTransaction(ctx) && errors.As(err, &be) && be.Code() == backends.ErrorCodeInsertDuplicateID {
+				err = handlererrors.NewCommandErrorMsg(handlererrors.ErrDuplicateKeyInsert,
+					fmt.Sprintf("E11000 duplicate key error collection: %s.%s", params.DB, params.Collection))
+			}
 			var commandErr *handlererrors.CommandError
-			if !errors.As(err, &commandErr) || (commandErr.Code() != handlererrors.ErrDocumentValidationFailure && commandErr.Code() != 16746 && commandErr.Code() != handlererrors.ErrCannotIndexParallelArrays) {
+			if !errors.As(err, &commandErr) {
+				return 0, 0, nil, lazyerrors.Error(err)
+			}
+			switch commandErr.Code() {
+			case handlererrors.ErrDocumentValidationFailure, 16746, handlererrors.ErrCannotIndexParallelArrays, handlererrors.ErrDuplicateKeyInsert:
+			default:
 				return 0, 0, nil, lazyerrors.Error(err)
 			}
 			entry := WriteErrorDocument(&mongo.WriteError{

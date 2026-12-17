@@ -373,9 +373,20 @@ Insert and update commands also limit the combined size of validation
 document size, whichever is smaller. At most one quarter of that allowance
 (1 MiB by default) goes to `details`. The limit applies across all internal
 batches of one command. When a detailed explanation no longer fits, the
-reply retains `failingDocumentId` if it fits. Each rejected operation keeps
-its index, code and message even if its entire `errInfo` field is omitted.
-Use the error code to detect rejection even when details are absent.
+reply retains `failingDocumentId` if it fits.
+
+FerretDB also checks the complete reply against the BSON size limit,
+including upsert IDs, other write errors and session metadata. To fit
+the reply it removes `details` first, then `errInfo`, then clears error
+messages, starting with the last error at each step. Use the error code
+and operation index to identify rejections. If the required fields alone
+exceed the limit, the command returns error 10334. Writes may already have
+succeeded, so check their outcome before retrying.
+
+Outside a transaction, a duplicate key during an upsert produces a write
+error with code 11000 at the original operation index. Earlier upsert IDs
+and validation errors remain in the reply. Ordered updates stop at that
+error and unordered updates continue.
 
 ### Random sampling predicate
 

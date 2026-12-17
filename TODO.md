@@ -69,7 +69,6 @@ newest push, and the platforms each test image publishes from its registry.
   positions when the backend exposes a shared deployment clock.
   Verify error 121 exception details across expression operators and
   remaining query predicates.
-  Verify total response size for mixed errors and upsert IDs.
   Check rule changes between validation and commit, transaction snapshots
   and backend-specific write paths.
   Extend local read/readWrite grants to other built-ins, custom roles,
