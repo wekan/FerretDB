@@ -1215,3 +1215,44 @@ func TestQueryIndexKeyCompoundBounds(t *testing.T) {
 		{"_id": int32(2), "k": bson.M{"t": int32(1), "a": int32(5)}},
 	}, rows)
 }
+
+func TestQueryIndexKeyAlternatives(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	pairs := bson.A{bson.D{{"x", 1}, {"y", 2}}, bson.D{{"x", 1}, {"y", 4}}, bson.D{{"x", 2}, {"y", 6}}}
+	_, err := c.InsertOne(ctx, bson.D{{"_id", 1}, {"t", 1}, {"a", bson.A{2, 4, 6}}, {"g", bson.A{bson.D{{"p", pairs}}}}})
+	require.NoError(t, err)
+	single := bson.D{{"a", 1}}
+	compound := bson.D{{"t", 1}, {"a", 1}}
+	nested := bson.D{{"g.p.x", 1}, {"g.p.y", 1}}
+	for _, keys := range []bson.D{single, compound, nested} {
+		_, err = c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: keys})
+		require.NoError(t, err)
+	}
+	choices := bson.A{bson.D{{"a", 6}}, bson.D{{"a", 4}}}
+	elem := func(x, y int) bson.D { return bson.D{{"$elemMatch", bson.D{{"x", x}, {"y", y}}}} }
+	for _, tc := range []struct {
+		name         string
+		hint, filter bson.D
+		want         bson.M
+	}{
+		{"Automatic", nil, bson.D{{"$or", choices}}, bson.M{"a": int32(4)}},
+		{"And", single, bson.D{{"$and", bson.A{bson.D{{"$or", choices}}}}}, bson.M{"a": int32(4)}},
+		{"Range", single, bson.D{{"$or", bson.A{bson.D{{"a", bson.D{{"$gt", 3}}}}, bson.D{{"a", 1}}}}}, bson.M{"a": int32(4)}},
+		{"Unbounded", single, bson.D{{"$or", bson.A{bson.D{{"a", 4}}, bson.D{{"t", 2}}}}}, bson.M{"a": int32(2)}},
+		{"Suffix", compound, bson.D{{"t", 1}, {"$or", choices}}, bson.M{"t": int32(1), "a": int32(4)}},
+		{"Inner", nested, bson.D{{"g.p", elem(1, 4)}}, bson.M{"g.p.x": int32(1), "g.p.y": int32(4)}},
+		{"Outer", nested, bson.D{{"g", bson.D{{"$elemMatch", bson.D{{"p.x", 1}, {"p.y", 4}}}}}}, bson.M{"g.p.x": int32(1), "g.p.y": int32(2)}},
+		{"Both", nested, bson.D{{"g", bson.D{{"$elemMatch", bson.D{{"p", elem(2, 6)}}}}}}, bson.M{"g.p.x": int32(2), "g.p.y": int32(6)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := options.FindOne().SetReturnKey(true)
+			if tc.hint != nil {
+				opts.SetHint(tc.hint)
+			}
+			var row bson.M
+			require.NoError(t, c.FindOne(ctx, tc.filter, opts).Decode(&row))
+			require.Equal(t, tc.want, row)
+		})
+	}
+}

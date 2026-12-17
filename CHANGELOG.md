@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Select find index keys for same-field `$or` branches in index order,
+  including compound suffixes after a bound prefix. Respect the path of
+  `$elemMatch` when combining bounds on nested array fields.
+
 - Use compound index bounds for find `returnKey` and `$meta: "indexKey"`
   projections and their scan order. Handle equality prefixes, ranges,
   `$and`, `$in`, shared array paths with `$elemMatch`, reversed suffix

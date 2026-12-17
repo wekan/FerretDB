@@ -245,7 +245,17 @@ of the document filter.
 
 Use `{ items: { $elemMatch: { sku: 1, price: 4 } } }` to bind both
 parts of an index on `items.sku` and `items.price` to one array element.
-Separate dotted predicates can match different elements.
+Separate dotted predicates can match different elements. For a nested
+array such as `groups.items`, put `$elemMatch` on `groups.items` to
+combine bounds for `groups.items.sku` and `groups.items.price`.
+An outer match on `groups` alone leaves the inner elements independent.
+
+With an ascending price index and prices `[2, 4, 6]`, the filter
+`{ $or: [{ price: 6 }, { price: 4 }] }` returns the key `{ price: 4 }`.
+The scan visits matching keys in index order. This also works for a
+compound price suffix after a tenant equality. If a branch leaves the
+indexed field unrestricted, a hinted scan can return the first key
+even when another element satisfied the filter.
 
 For example, `db.items.find({}, { _id: 1, key: { $meta: "sortKey" } }).sort({ price: 1, _id: -1 })`
 returns `{ _id: 7, key: [2, 7] }` for a document with `_id: 7` and

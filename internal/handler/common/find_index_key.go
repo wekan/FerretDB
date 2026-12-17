@@ -131,7 +131,7 @@ func PlanIndexProjection(ctx context.Context, coll backends.Collection, p *FindP
 			if ordered {
 				rank = 1
 			}
-			if value, _ := keyCondition(p.Filter, idx.Key[0].Field); value != nil {
+			if value, _ := keyCondition(p.Filter, idx.Key[0].Field); value != nil || indexKeyAlternatives(p.Filter, idx.Key[0].Field) != nil {
 				rank = 2
 				if idx.Name == backends.DefaultIndexName {
 					if !p.ReturnKey && p.Filter.Has("_id") && p.Filter.Len() == 1 && p.Sort.Len() == 0 {
@@ -188,40 +188,83 @@ func indexCondition(filter *types.Document, field string) any {
 	return nil
 }
 
-func keyCondition(filter *types.Document, field string) (any, bool) {
+// keyCondition returns a field bound and the path of its outermost
+// $elemMatch. An outer array condition alone cannot correlate inner siblings.
+func keyCondition(filter *types.Document, field string) (any, string) {
 	if v := indexCondition(filter, field); v != nil {
 		if expr, ok := v.(*types.Document); ok {
 			if elem := indexCondition(expr, "$elemMatch"); elem != nil {
-				return elem, true
+				return elem, field
 			}
 		}
-		return v, false
+		return v, ""
 	}
-	root, suffix, dotted := strings.Cut(field, ".")
-	if dotted {
-		outer, _ := indexCondition(filter, root).(*types.Document)
+	for prefix := field; ; {
+		i := strings.LastIndexByte(prefix, '.')
+		if i < 0 {
+			break
+		}
+		prefix = prefix[:i]
+		outer, _ := indexCondition(filter, prefix).(*types.Document)
 		elem, _ := indexCondition(outer, "$elemMatch").(*types.Document)
-		return indexCondition(elem, suffix), true
+		if elem != nil {
+			if v, _ := keyCondition(elem, field[i+1:]); v != nil {
+				return v, prefix
+			}
+		}
 	}
-	return nil, false
+	return nil, ""
+}
+
+// indexKeyAlternatives describes a union of intervals on one field. An unbounded
+// branch or a compound branch needs a different plan, not a union of
+// independently chosen values for each component.
+func indexKeyAlternatives(filter *types.Document, field string) *types.Document {
+	branches, _ := indexCondition(filter, "$or").(*types.Array)
+	if branches == nil || branches.Len() == 0 {
+		return nil
+	}
+	tests := types.MakeArray(branches.Len())
+	for i := 0; i < branches.Len(); i++ {
+		branch, _ := must.NotFail(branches.Get(i)).(*types.Document)
+		if branch.Len() != 1 || !branch.Has(field) {
+			return nil
+		}
+		tests.Append(must.NotFail(types.NewDocument("v", must.NotFail(branch.Get(field)))))
+	}
+	return must.NotFail(types.NewDocument("$or", tests))
+}
+
+func sharesBoundPath(field, other, scope string) bool {
+	parent := func(path string) string {
+		if i := strings.LastIndexByte(path, '.'); i >= 0 {
+			return path[:i]
+		}
+		return ""
+	}
+	return parent(field) == scope && parent(other) == scope
 }
 
 // Compound bounds on siblings of a multikey path require a shared
 // $elemMatch. Otherwise separate array elements may satisfy the filter.
 func indexPredicate(keys []backends.IndexKeyPair, filter *types.Document) func([]any) bool {
 	var tests []*types.Document
-	roots := map[string]bool{}
+	type boundPath struct{ field, scope string }
+	roots := map[string]boundPath{}
 	for _, key := range keys {
-		v, elem := keyCondition(filter, key.Field)
-		if v == nil {
-			break
-		}
+		v, scope := keyCondition(filter, key.Field)
 		root, _, _ := strings.Cut(key.Field, ".")
-		if prior, seen := roots[root]; seen && (!prior || !elem) {
+		if prior, seen := roots[root]; seen && (scope == "" || prior.scope != scope || !sharesBoundPath(key.Field, prior.field, scope)) {
 			break
 		}
-		roots[root] = elem
-		if expr, ok := v.(*types.Document); ok && !elem && expr.Len() > 1 {
+		roots[root] = boundPath{key.Field, scope}
+		if v == nil {
+			if union := indexKeyAlternatives(filter, key.Field); union != nil {
+				tests = append(tests, union)
+			}
+			break
+		}
+		if expr, ok := v.(*types.Document); ok && scope == "" && expr.Len() > 1 {
 			// Without $elemMatch two range conditions may refer to different elements.
 			for _, op := range []string{"$lt", "$lte"} {
 				if upper := indexCondition(expr, op); upper != nil {

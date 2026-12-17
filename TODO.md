@@ -72,7 +72,7 @@ newest push, and the platforms each test image publishes from its registry.
   Populate `$$USER_ROLES` and connection status for nonempty role assignments.
 
 - Extend find key reporting to specialized text and geospatial plans,
-  nested array bounds beyond one shared path, disjunctions and planner
+  separate scans for compound or mixed-field `$or` branches, and planner
   choices among competing indexes.
   Verify key reporting on remote SQL engines.
 
