@@ -370,6 +370,41 @@ func TestQueryValidationDetails(t *testing.T) {
 		require.NoError(t, err)
 		return details.Document()
 	}
+	point := func(x int) bson.M { return bson.M{"type": "Point", "coordinates": bson.A{x, x}} }
+	for _, tc := range []struct {
+		op              string
+		shape           bson.M
+		outside, inside string
+	}{
+		{"$geoWithin", bson.M{"$centerSphere": bson.A{bson.A{0, 0}, 0.01}},
+			"none of the considered geometries were contained within the expression’s geometry",
+			"at least one of considered geometries was contained within the expression’s geometry"},
+		{"$geoIntersects", bson.M{"$geometry": point(0)},
+			"none of the considered geometries intersected the expression’s geometry",
+			"at least one of considered geometries intersected the expression’s geometry"},
+	} {
+		predicate := bson.M{tc.op: tc.shape}
+		filter := bson.M{"loc": predicate}
+		d := failure(filter, bson.M{"loc": point(5)})
+		require.Equal(t, tc.op, d.Lookup("operatorName").StringValue())
+		require.Equal(t, tc.outside, d.Lookup("reason").StringValue())
+		require.Equal(t, "Point", d.Lookup("consideredValue", "type").StringValue())
+		require.Equal(t, bson.TypeEmbeddedDocument, d.Lookup("specifiedAs", "loc", tc.op).Type)
+		d = failure(filter, bson.M{"loc": bson.A{5, 5}})
+		require.Equal(t, tc.outside, d.Lookup("reason").StringValue())
+		require.Equal(t, int32(5), d.Lookup("consideredValues", "1").Int32())
+		d = failure(filter, bson.M{"loc": bson.A{"invalid", point(5)}})
+		require.Equal(t, tc.outside, d.Lookup("reason").StringValue())
+		for _, bad := range []any{2, bson.A{"a", "b"}, bson.M{"type": "Point", "coordinates": bson.A{1}}} {
+			d = failure(filter, bson.M{"loc": bad})
+			require.Equal(t, "could not find a valid geometry at the given path", d.Lookup("reason").StringValue())
+		}
+		d = failure(filter, bson.M{})
+		require.Equal(t, "field was missing", d.Lookup("reason").StringValue())
+		d = failure(bson.M{"loc": bson.M{"$not": predicate}}, bson.M{"loc": point(0)})
+		require.Equal(t, tc.inside, d.Lookup("details", "reason").StringValue())
+	}
+
 	r := failure(bson.M{"qty": bson.M{"$gt": 10}}, bson.M{"qty": 3})
 	require.Equal(t, "$gt", r.Lookup("operatorName").StringValue())
 	require.Equal(t, int32(10), r.Lookup("specifiedAs", "qty", "$gt").Int32())

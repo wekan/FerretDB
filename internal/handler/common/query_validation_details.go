@@ -247,6 +247,32 @@ func validationCandidates(doc *types.Document, path types.Path) []validationCand
 	return current
 }
 
+// A legacy coordinate pair is itself a point even though the diagnostic
+// lists its coordinates separately. Arrays can also hold several geometries.
+func hasValidationGeometry(values []validationCandidate) bool {
+	valid := func(v any) bool {
+		if doc, ok := v.(*types.Document); ok && doc.Has("type") {
+			var shape geoIntersectionShape
+			return shape.addGeoJSON(doc, false)
+		}
+		_, _, ok := geoPosition(v, true)
+		return ok
+	}
+	for _, candidate := range values {
+		if valid(candidate.value) {
+			return true
+		}
+		if array, ok := candidate.value.(*types.Array); ok && !candidate.indexed {
+			for i := range array.Len() {
+				if valid(must.NotFail(array.Get(i))) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 func describeField(doc, filter *types.Document, key, op string, matched bool) *types.Document {
 	path, err := types.NewPathFromString(key)
 	if err != nil {
@@ -291,6 +317,19 @@ func describeField(doc, filter *types.Document, key, op string, matched bool) *t
 			if matched {
 				reason = "array did satisfy the child predicate"
 			}
+		}
+	case "$geoWithin", "$within", "$geoIntersects":
+		switch {
+		case !matched && !hasValidationGeometry(values):
+			reason = "could not find a valid geometry at the given path"
+		case op == "$geoIntersects" && matched:
+			reason = "at least one of considered geometries intersected the expression’s geometry"
+		case op == "$geoIntersects":
+			reason = "none of the considered geometries intersected the expression’s geometry"
+		case matched:
+			reason = "at least one of considered geometries was contained within the expression’s geometry"
+		default:
+			reason = "none of the considered geometries were contained within the expression’s geometry"
 		}
 	case "$mod":
 		expected = []string{"decimal", "double", "int", "long"}

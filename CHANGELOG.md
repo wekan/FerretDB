@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Include `$geoWithin` and `$geoIntersects` diagnostics in validation
+  error 121. Distinguish missing fields, invalid geometry and spatial
+  mismatches, including matches rejected by `$not`.
+
 - Match BSON symbols as text in regular expression queries and validators,
   including array elements. Report the expected BSON types in error 121
   when a regex has no compatible candidate.

@@ -338,6 +338,14 @@ when `{ "v.1": 9 }` rejects `{ v: [{ "1": [1, 2] }, [3], { "1": 4 }] }`,
 inside both documents, and the array at index 1 stays intact. A component
 like `01` only matches a field name.
 
+For `$geoWithin` and `$geoIntersects`, the reason distinguishes a missing
+field from a field with no valid geometry. If any candidate is a valid
+geometry, the reason describes the spatial test that failed. For example,
+a point outside a circle fails containment. A GeoJSON point appears as
+one `consideredValue`, while a legacy coordinate pair such as `[5, 5]`
+appears in `consideredValues`. Under `$not`, the nested details describe
+the geometry match that caused rejection.
+
 For `$size`, `$all` and `$elemMatch`, the reported value preserves the
 whole array. For `$mod`, `$bitsAllSet`, `$bitsAnySet`, `$bitsAllClear`
 and `$bitsAnyClear`, the reported values are the individual candidates.
