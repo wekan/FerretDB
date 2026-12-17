@@ -554,7 +554,8 @@ func validExplainCollationLocale(locale string) bool {
 	base, variant, hasVariant := strings.Cut(locale, "@collation=")
 	if hasVariant && variant != "search" && variant != "eor" {
 		switch locale {
-		case "ar@collation=compat", "bn@collation=traditional", "de@collation=phonebook",
+		case "zh@collation=stroke", "zh_Hant@collation=pinyin",
+			"ar@collation=compat", "bn@collation=traditional", "de@collation=phonebook",
 			"de_AT@collation=phonebook", "es@collation=traditional", "fi@collation=traditional",
 			"ja@collation=unihan", "kn@collation=traditional", "ko@collation=searchjl",
 			"ko@collation=unihan", "ln@collation=phonetic", "si@collation=dictionary",

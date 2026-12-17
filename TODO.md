@@ -273,9 +273,8 @@ newest push, and the platforms each test image publishes from its registry.
   align native SQL counter lifetimes and operation counts with MongoDB, including
   externally reset PostgreSQL counters.
   Verify additional SQLite write shapes. Extend staged uniqueness conversion
-  to other backends. Extend SQLite locale variants to Austrian German
-  phonebook and Chinese stroke-based ordering. Verify additional ICU range
-  comparisons for mixed scripts and combining marks.
+  to other backends. Verify remaining mixed-script range comparisons for
+  Japanese, Arabic, Cyrillic and Greek locale priorities.
   Extend index visibility edits to native HANA DocStore hash indexes.
   Verify the text index visibility lifecycle on a live HANA DocStore server.
   Verify visibility on other MySQL-compatible engines.

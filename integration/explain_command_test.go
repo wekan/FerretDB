@@ -1350,6 +1350,10 @@ func TestExplainMergeCollationLocale(t *testing.T) {
 	}{
 		{name: "Simple", collation: bson.D{{"locale", "simple"}}},
 		{name: "CanonicalRegion", collation: bson.D{{"locale", "en_US_POSIX"}}},
+		{name: "Stroke", collation: bson.D{{"locale", "zh@collation=stroke"}}},
+		{name: "Pinyin", collation: bson.D{{"locale", "zh_Hant@collation=pinyin"}}},
+		{name: "RedundantStroke", collation: bson.D{{"locale", "zh_Hant@collation=stroke"}}, code: 2},
+		{name: "RedundantPinyin", collation: bson.D{{"locale", "zh@collation=pinyin"}}, code: 2},
 		{name: "CanonicalVariant", collation: bson.D{{"locale", "de_AT@collation=phonebook"}}},
 		{name: "SearchVariant", collation: bson.D{{"locale", "en@collation=search"}}},
 		{name: "EmptyDocument", collation: bson.D{}},

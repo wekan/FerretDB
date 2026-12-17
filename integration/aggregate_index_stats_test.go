@@ -733,6 +733,12 @@ func TestCollModUniqueCollation(t *testing.T) {
 		{"finnish", "fi", 1, "käsi", "KÆSI", "kasi"},
 		{"finnishTraditional", "fi@collation=traditional", 1, "v", "W", "x"},
 		{"swedish", "sv", 1, "ö", "ø", "o"},
+		{"austrianUmlaut", "de_AT@collation=phonebook", 1, "Müller", "MU\u0308LLER", "Mueller"},
+		{"austrianSharpS", "de_AT@collation=phonebook", 1, "Straße", "STRAẞE", "Strasse"},
+		{"austrianSecondary", "de_AT@collation=phonebook", 2, "ä", "Ä", "ǟ"},
+		{"strokeShifted", "zh@collation=stroke", 3, "一二", "一-二", "一三"},
+		{"stroke", "zh@collation=stroke", 2, "Ａ", "a", "阿"},
+		{"pinyin", "zh_Hant@collation=pinyin", 2, "Ａ", "a", "阿"},
 		{"phonebook", "de@collation=phonebook", 1, "Müller", "Mueller", "Muller"},
 		{"greek", "el", 2, "Σ", "ς", "α"},
 		{"russian", "ru", 1, "ё", "Е", "й"},
@@ -775,7 +781,7 @@ func TestCollModUniqueCollation(t *testing.T) {
 				case "space", "spaceFourth":
 					collation.Alternate = "shifted"
 					collation.MaxVariable = "space"
-				case "fourth":
+				case "fourth", "strokeShifted":
 					collation.Alternate = "shifted"
 				case "numeric", "identicalNumeric":
 					collation.NumericOrdering = true
@@ -822,7 +828,7 @@ func TestCollModUniqueCollationUnsupported(t *testing.T) {
 	}
 	ctx, c := setup.Setup(t)
 	for _, collation := range []*options.Collation{
-		{Locale: "de_AT@collation=phonebook"},
+		{Locale: "es@collation=traditional"},
 		{Locale: "zh@collation=zhuyin"},
 	} {
 		model := mongo.IndexModel{Keys: bson.D{{"key", 1}}, Options: options.Index().SetName("candidate").SetUnique(true).SetCollation(collation)}
@@ -959,6 +965,39 @@ func TestCollModUniquePartialCollation(t *testing.T) {
 			require.True(t, mongo.IsDuplicateKeyError(err), "%v", err)
 			_, err = c.InsertMany(ctx, []any{bson.M{"name": 1, "tier": "level15"}, bson.M{"name": 1, "tier": "level15"}})
 			require.NoError(t, err)
+		})
+	}
+}
+
+func TestCollModUniqueLocaleRange(t *testing.T) {
+	if !setup.IsSQLite(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires locale-aware partial membership")
+	}
+	for _, tc := range []struct{ name, locale, min, max, inside, outside string }{
+		{"umlaut", "de_AT@collation=phonebook", "az", "b", "A\u0308", "ae"},
+		{"sharpS", "de_AT@collation=phonebook", "ssz", "st", "ß", "ssa"},
+		{"mixed", "zh@collation=stroke", "3", "A", "中", "Z"},
+		{"latinPrefix", "zh@collation=stroke", "A2", "Aa", "A二", "Az"},
+		{"hanPrefix", "zh_Hant@collation=pinyin", "一2", "一A", "一二", "一Z"},
+		{"stroke", "zh@collation=stroke", "一", "三", "二", "阿"},
+		{"traditional", "zh_Hant", "一", "三", "二", "阿"},
+		{"pinyin", "zh_Hant@collation=pinyin", "阿", "八", "安", "二"},
+		{"simplified", "zh", "阿", "八", "安", "二"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, c := setup.Setup(t)
+			filter := bson.M{"label": bson.M{"$gte": tc.min, "$lt": tc.max}}
+			_, err := c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"key", 1}}, Options: options.Index().SetName("candidate").SetUnique(true).SetPartialFilterExpression(filter).SetCollation(&options.Collation{Locale: tc.locale, Strength: 1})})
+			require.NoError(t, err)
+			insert := func(label string) error {
+				_, err := c.InsertOne(ctx, bson.M{"label": label, "key": 1})
+				return err
+			}
+			require.NoError(t, insert(tc.min))
+			require.NoError(t, insert(tc.max))
+			require.NoError(t, insert(tc.outside))
+			err = insert(tc.inside)
+			require.True(t, mongo.IsDuplicateKeyError(err), "%v", err)
 		})
 	}
 }

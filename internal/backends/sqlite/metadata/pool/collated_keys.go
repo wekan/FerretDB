@@ -21,6 +21,7 @@ import (
 	"errors"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/text/cases"
 	"golang.org/x/text/collate"
@@ -35,7 +36,7 @@ import (
 
 // CollationKeyVersion identifies the tables used by every persisted comparison.
 // Bump the encoding revision when key generation changes independently of them.
-const CollationKeyVersion = "3/" + collate.UnicodeVersion + "/" + collate.CLDRVersion + "/" + norm.Version + "/" + cases.UnicodeVersion + "/" + unicode.Version
+const CollationKeyVersion = "4/" + collate.UnicodeVersion + "/" + collate.CLDRVersion + "/" + norm.Version + "/" + cases.UnicodeVersion + "/" + unicode.Version
 
 // CollatedKeysFunction is persisted in triggers alongside the key format version.
 const CollatedKeysFunction = "ferret_collated_index_keys_v1"
@@ -44,6 +45,8 @@ const CollatedKeysFunction = "ferret_collated_index_keys_v1"
 const CollatedSparseKeysFunction = "ferret_collated_sparse_index_keys_v1"
 
 type indexCollator struct {
+	chinesePrimary                              *collate.Collator
+	austrianPrimary                             *collate.Collator
 	phonebook                                   bool
 	arabicPrimary, arabicSecondary, kanaLevel   bool
 	base                                        *collate.Collator
@@ -63,6 +66,11 @@ func IndexCollator(raw string) (*indexCollator, error) {
 	// Translate ICU locale names only when the corresponding tailored
 	// tables are available. Austrian phonebook has different primary weights.
 	switch name {
+	case "zh@collation=stroke", "zh_Hant@collation=pinyin":
+	// These ICU names already match the Unicode locale extension.
+	case "de_AT@collation=phonebook":
+		// Start from the Austrian base. German phonebook expands ä to ae.
+		hasVariant = false
 	case "de@collation=phonebook":
 		variant = "phonebk"
 	case "fi@collation=traditional":
@@ -128,6 +136,12 @@ func IndexCollator(raw string) (*indexCollator, error) {
 			result.spaceWeights = collate.New(shiftTag, options...)
 		}
 	}
+	if base == "zh" || base == "zh_Hant" {
+		result.chinesePrimary = collate.New(tag, append(options, collate.Loose)...)
+	}
+	if name == "de_AT@collation=phonebook" {
+		result.austrianPrimary = collate.New(tag, append(options, collate.Loose)...)
+	}
 	result.base = collate.New(tag, options...)
 	return result, nil
 }
@@ -135,6 +149,88 @@ func IndexCollator(raw string) (*indexCollator, error) {
 // Phonebook contractions expand the umlaut with a lowercase e even
 // when the vowel is uppercase. Apply this only to the case weights.
 var phonebookCases = strings.NewReplacer("A\u0308", "Ae", "a\u0308", "ae", "O\u0308", "Oe", "o\u0308", "oe", "U\u0308", "Ue", "u\u0308", "ue")
+
+// Austrian phonebooks put umlauts after all continuations of a, o and u,
+// and sharp s after continuations of ss. The marker g sorts after every
+// hex digit. The ordinary key breaks ties at the requested strength.
+func (c *indexCollator) austrianKey(buf *collate.Buffer, value string) string {
+	var out strings.Builder
+	write := func(part string) {
+		buf.Reset()
+		out.WriteString(hex.EncodeToString(c.austrianPrimary.KeyFromString(buf, part)))
+	}
+	start := 0
+	for i, r := range value {
+		switch r {
+		case '\u0308':
+			// Input is NFD, so even a further accent follows this pair.
+			if i == 0 || !strings.ContainsRune("aAoOuU", rune(value[i-1])) {
+				continue
+			}
+			write(value[start:i])
+		case 'ß', 'ẞ':
+			write(value[start:i])
+			write("ss")
+		default:
+			continue
+		}
+		out.WriteByte('g')
+		start = i + utf8.RuneLen(r)
+	}
+	write(value[start:])
+	return out.String()
+}
+
+// Chinese puts Han after numbers and punctuation but before other letters.
+// Keep complete runs together for numeric ordering and contractions. At a
+// run boundary, a lower-ranked continuation sorts before another hex digit,
+// a higher-ranked one after it. Both sort after the end marker '!'.
+func (c *indexCollator) chineseKey(buf *collate.Buffer, value string) string {
+	var out strings.Builder
+	var rank, previous byte
+	start := 0
+	flush := func(end int) {
+		buf.Reset()
+		weights := c.chinesePrimary.KeyFromString(buf, value[start:end])
+		if len(weights) == 0 {
+			return
+		}
+		// A fully shifted run (for example a hyphen) can separate
+		// two runs of the same script. Keep their weights adjacent.
+		if rank != previous {
+			if previous != 0 {
+				if rank < previous {
+					out.WriteByte('"')
+				} else {
+					out.WriteByte('g')
+				}
+			}
+			out.WriteByte(rank)
+		}
+		out.WriteString(hex.EncodeToString(weights))
+		previous = rank
+	}
+	for i, r := range value {
+		var next byte
+		switch {
+		case unicode.In(r, unicode.Han):
+			next = '2'
+		case unicode.IsLetter(r):
+			next = '3'
+		case unicode.IsMark(r) || unicode.In(r, unicode.Cf):
+			continue
+		default:
+			next = '1'
+		}
+		if rank != 0 && next != rank {
+			flush(i)
+			start = i
+		}
+		rank = next
+	}
+	flush(len(value))
+	return out.String()
+}
 
 // Additional levels follow the hex key. The separator sorts before every
 // hex digit so a shorter primary key still sorts first.
@@ -176,6 +272,12 @@ func (c *indexCollator) key(buf *collate.Buffer, value string) string {
 	}
 	buf.Reset()
 	key := hex.EncodeToString(c.base.KeyFromString(buf, value))
+	if c.chinesePrimary != nil {
+		key = c.chineseKey(buf, value) + "!" + key
+	}
+	if c.austrianPrimary != nil {
+		key = c.austrianKey(buf, value) + "!" + key
+	}
 	if c.caseLevel {
 		// Tertiary weights would also reintroduce width and accent differences.
 		// Compare the case of cased letters after compatibility decomposition.

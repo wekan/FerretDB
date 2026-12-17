@@ -2572,12 +2572,20 @@ locale rules include the following.
 | --- | --- |
 | `{ locale: "fi@collation=traditional", strength: 1 }` | `v` and `w` conflict. Standard Finnish keeps them distinct. |
 | `{ locale: "de@collation=phonebook", strength: 1 }` | `Müller` conflicts with `Mueller`. With `caseLevel: true`, `Ä` matches `Ae` and differs from `AE`. |
+| `{ locale: "de_AT@collation=phonebook", strength: 1 }` | `Müller` and `Mueller` are distinct. In range filters, `az` precedes `ä`, which precedes `b`. |
+| `{ locale: "zh@collation=stroke", strength: 1 }` | Stroke order puts `二` between `一` and `三`. This is also the default for `zh_Hant`. |
+| `{ locale: "zh_Hant@collation=pinyin", strength: 1 }` | Pinyin order puts `安` between `阿` and `八`. This is also the default for `zh`. |
 | `{ locale: "ar", strength: 1 }` | `أب` matches `اب` and differs from `آب`. At strength 2, short vowel marks are ignored but hamza matters. |
 | `{ locale: "ja", strength: 4 }` | `カナ` and `ｶﾅ` conflict. Hiragana `かな` is distinct at strength 4 and matches at strength 3. |
 
-Other ICU variants, including Austrian German phonebook, are unsupported
-for unique indexes. The revised locale weights trigger a one-time rebuild
-of stored collation keys on upgrade.
+Use the default locale name when its ordering is already the one you need.
+MongoDB and FerretDB reject the redundant spellings `zh@collation=pinyin`
+and `zh_Hant@collation=stroke`. For Chinese partial index ranges, numbers
+precede Han characters, which precede Latin letters, even after a shared
+prefix. For example, `A二` falls between `A2` and `Aa`.
+
+Other ICU variants are unsupported for unique indexes. The revised locale
+weights trigger a one-time rebuild of stored collation keys on upgrade.
 
 Rebuild older unique indexes created with binary enforcement to apply their
 stored locale options. Check for conflicts before replacing an existing index.
