@@ -420,7 +420,7 @@ func (h *Handler) MsgRolesInfo(ctx context.Context, msg *wire.OpMsg) (*wire.OpMs
 			refs.Append("read")
 			refs.Append("readWrite")
 			if db == "admin" {
-				refs.Append("readAnyDatabase", "readWriteAnyDatabase")
+				refs.Append("readAnyDatabase", "readWriteAnyDatabase", "clusterMonitor")
 			}
 		}
 	}
@@ -452,7 +452,11 @@ func (h *Handler) MsgRolesInfo(ctx context.Context, msg *wire.OpMsg) (*wire.OpMs
 			if grant.Global {
 				scope = ""
 			}
-			appendDatabasePrivileges(actions, scope, grant.Write)
+			if grant.Monitor {
+				appendSessionPrivileges(actions)
+			} else {
+				appendDatabasePrivileges(actions, scope, grant.Write)
+			}
 			if grant.Global && !grant.Write {
 				appendListDatabases(actions)
 			}
@@ -497,6 +501,7 @@ func addInheritedDetails(user *types.Document, roles *types.Array, restrictions 
 
 func databasePrivileges(roles *types.Array) *types.Array {
 	var databases []string
+	var monitor bool
 	write := map[string]bool{}
 	for i := range roles.Len() {
 		role := must.NotFail(roles.Get(i)).(*types.Document)
@@ -504,6 +509,10 @@ func databasePrivileges(roles *types.Array) *types.Array {
 		name := must.NotFail(role.Get("role")).(string)
 		grant, ok := common.LookupDatabaseRole(db, name)
 		if !ok {
+			continue
+		}
+		if grant.Monitor {
+			monitor = true
 			continue
 		}
 		if grant.Global {
@@ -515,6 +524,9 @@ func databasePrivileges(roles *types.Array) *types.Array {
 		write[db] = write[db] || grant.Write
 	}
 	result := types.MakeArray(2 * len(databases))
+	if monitor {
+		appendSessionPrivileges(result)
+	}
 	for _, db := range databases {
 		appendDatabasePrivileges(result, db, write[db])
 		if db == "" {
@@ -543,4 +555,9 @@ func appendDatabasePrivileges(result *types.Array, db string, write bool) {
 		}
 		result.Append(must.NotFail(types.NewDocument("resource", resource, "actions", actions)))
 	}
+}
+
+func appendSessionPrivileges(result *types.Array) {
+	resource := must.NotFail(types.NewDocument("cluster", true))
+	result.Append(must.NotFail(types.NewDocument("resource", resource, "actions", must.NotFail(types.NewArray("listSessions")))))
 }

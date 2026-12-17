@@ -121,7 +121,7 @@ func (r *Registry) reapExpired() {
 	}
 }
 
-// LocalSession is a snapshot of a live logical session belonging to the caller.
+// LocalSession is a snapshot of a live logical session.
 type LocalSession struct {
 	ID      uuid.UUID
 	User    UserID
@@ -130,16 +130,28 @@ type LocalSession struct {
 
 // LocalSessions returns active sessions for the current connection's user.
 func (r *Registry) LocalSessions(ctx context.Context) []LocalSession {
-	user := getUserID(ctx)
+	return r.SelectedSessions([][32]byte{getUserID(ctx)})
+}
+
+// SelectedSessions returns live sessions for authorized identities. An
+// empty selection means the caller has requested all users.
+func (r *Registry) SelectedSessions(users [][32]byte) []LocalSession {
+	selected := make(map[UserID]bool, len(users))
+	for _, user := range users {
+		selected[user] = true
+	}
 	now := time.Now()
 	r.rw.RLock()
 	defer r.rw.RUnlock()
-
-	sessions := r.sessions[user]
-	result := make([]LocalSession, 0, len(sessions))
-	for id, info := range sessions {
-		if id != uuid.Nil && !info.ended && (info.activeWrites > 0 || now.Sub(info.lastUsed) <= r.timeout) {
-			result = append(result, LocalSession{ID: id, User: user, LastUse: info.lastUsed})
+	var result []LocalSession
+	for user, sessions := range r.sessions {
+		if len(selected) > 0 && !selected[user] {
+			continue
+		}
+		for id, info := range sessions {
+			if id != uuid.Nil && !info.ended && (info.activeWrites > 0 || now.Sub(info.lastUsed) <= r.timeout) {
+				result = append(result, LocalSession{ID: id, User: user, LastUse: info.lastUsed})
+			}
 		}
 	}
 	return result

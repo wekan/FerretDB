@@ -221,3 +221,94 @@ func TestSessionKillPatterns(t *testing.T) {
 		require.Empty(t, list())
 	}
 }
+
+func TestSessionListingPrivileges(t *testing.T) {
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) {
+		t.Skip("requires local SCRAM and persistent sessions")
+	}
+	s := setup.SetupWithOpts(t, &setup.SetupOpts{BackendOptions: &setup.BackendOpts{SessionRefreshInterval: 100 * time.Millisecond}})
+	ctx, db := s.Ctx, s.Collection.Database()
+	user := "monitor_" + primitive.NewObjectID().Hex()
+	role := bson.M{"db": "admin", "role": "clusterMonitor"}
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"createUser", user}, {"pwd", "test-pass"}, {"roles", bson.A{}}}).Err())
+	defer func() { require.NoError(t, db.RunCommand(ctx, bson.D{{"dropUser", user}}).Err()) }()
+	client, err := mongo.Connect(ctx, options.Client().ApplyURI(s.MongoDBURI).SetAuth(options.Credential{AuthSource: db.Name(), Username: user, Password: "test-pass", AuthMechanism: "SCRAM-SHA-256"}))
+	require.NoError(t, err)
+	defer client.Disconnect(ctx)
+	admin := client.Database("admin")
+	config := client.Database("config").Collection("system.sessions")
+	change := func(name string, r any) error {
+		return db.RunCommand(ctx, bson.D{{name, user}, {"roles", bson.A{r}}}).Err()
+	}
+	denied := func(err error) {
+		t.Helper()
+		var ce mongo.CommandError
+		require.ErrorAs(t, err, &ce)
+		require.EqualValues(t, 13, ce.Code)
+	}
+	var ids bson.A
+	for range 2 {
+		id := make([]byte, 16)
+		_, err = rand.Read(id)
+		require.NoError(t, err)
+		wireID := primitive.Binary{Subtype: 4, Data: id}
+		ids = append(ids, wireID)
+		require.NoError(t, db.Client().Database("admin").RunCommand(ctx, bson.D{{"refreshSessions", bson.A{bson.D{{"id", wireID}}}}}).Err())
+	}
+	list := func(stage string, spec bson.M) (*mongo.Cursor, error) {
+		pipeline := mongo.Pipeline{{{stage, spec}}, {{"$match", bson.M{"_id.id": bson.M{"$in": ids}}}}}
+		opts := options.Aggregate().SetBatchSize(1)
+		if stage == "$listSessions" {
+			return config.Aggregate(ctx, pipeline, opts)
+		}
+		return admin.Aggregate(ctx, pipeline, opts)
+	}
+	all := bson.M{"allUsers": true}
+	selected := bson.M{"users": bson.A{bson.M{"user": "username", "db": "test"}}}
+	for _, stage := range []string{"$listLocalSessions", "$listSessions"} {
+		_, err = list(stage, all)
+		denied(err)
+		_, err = list(stage, selected)
+		denied(err)
+	}
+	var ce mongo.CommandError
+	require.ErrorAs(t, change("grantRolesToUser", "clusterMonitor"), &ce)
+	require.EqualValues(t, 31, ce.Code)
+	require.NoError(t, change("grantRolesToUser", role))
+	denied(config.FindOne(ctx, bson.M{}).Err())
+	denied(client.Database(db.Name()).Collection("items").FindOne(ctx, bson.M{}).Err())
+	_, err = config.Aggregate(ctx, mongo.Pipeline{{{"$listSessions", all}}, {{"$unionWith", "private"}}})
+	denied(err)
+	var info bson.M
+	require.NoError(t, admin.RunCommand(ctx, bson.D{{"rolesInfo", "clusterMonitor"}, {"showPrivileges", true}}).Decode(&info))
+	require.Contains(t, info["roles"].(bson.A)[0].(bson.M)["privileges"], bson.M{"resource": bson.M{"cluster": true}, "actions": bson.A{"listSessions"}})
+	var cursors []*mongo.Cursor
+	for _, stage := range []string{"$listLocalSessions", "$listSessions"} {
+		for _, tc := range []struct {
+			spec bson.M
+			want int
+		}{
+			{all, 2}, {selected, 2}, {bson.M{}, 0},
+			{bson.M{"users": bson.A{bson.M{"user": "username", "db": "other"}}}, 0},
+		} {
+			require.EventuallyWithT(t, func(t *assert.CollectT) {
+				c, err := list(stage, tc.spec)
+				require.NoError(t, err)
+				var rows []bson.Raw
+				require.NoError(t, c.All(ctx, &rows))
+				require.Len(t, rows, tc.want)
+			}, 4*time.Second, 100*time.Millisecond)
+		}
+		c, err := list(stage, all)
+		require.NoError(t, err)
+		require.True(t, c.Next(ctx))
+		require.NotZero(t, c.ID())
+		cursors = append(cursors, c)
+	}
+	require.NoError(t, change("revokeRolesFromUser", role))
+	for _, c := range cursors {
+		require.False(t, c.Next(ctx))
+		denied(c.Err())
+		_ = c.Close(ctx)
+	}
+}

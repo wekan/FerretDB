@@ -60,10 +60,11 @@ func (h *Handler) sessionListUsers(ctx context.Context, stage string, value any)
 	if err != nil {
 		return nil, err
 	}
-	if stage == "$listSessions" && username != "" && authDB == "" {
+	if username != "" && authDB == "" {
 		authDB = "admin"
 	}
-	if allUsers && username != "" {
+	monitor := common.CanListSessions(ctx)
+	if allUsers && !monitor && (username != "" || stage == "$listLocalSessions") {
 		return nil, sessionListUnauthorized(stage)
 	}
 	selected := make([][32]byte, 0, users.Len())
@@ -80,23 +81,24 @@ func (h *Handler) sessionListUsers(ctx context.Context, stage string, value any)
 		if err != nil {
 			return nil, err
 		}
-		if (username != "" || stage == "$listLocalSessions") && (name != username || db != authDB) {
+		if !monitor && (username != "" || stage == "$listLocalSessions") && (name != username || db != authDB) {
 			return nil, sessionListUnauthorized(stage)
 		}
 		selected = append(selected, session.GetUIDFromUsername(db, name))
 	}
-	if len(selected) == 0 && username != "" {
+	if len(selected) == 0 && !allUsers && (username != "" || stage == "$listLocalSessions") {
 		selected = append(selected, session.GetUIDFromUsername(authDB, username))
 	}
 	return selected, nil
 }
 
 func (h *Handler) listLocalSessionDocuments(ctx context.Context, value any) ([]*types.Document, error) {
-	if _, err := h.sessionListUsers(ctx, "$listLocalSessions", value); err != nil {
+	users, err := h.sessionListUsers(ctx, "$listLocalSessions", value)
+	if err != nil {
 		return nil, err
 	}
 
-	sessions := h.sessions.LocalSessions(ctx)
+	sessions := h.sessions.SelectedSessions(users)
 	documents := make([]*types.Document, 0, len(sessions))
 	for _, session := range sessions {
 		documents = append(documents, sessionDocument(session.ID, session.User, session.LastUse))
@@ -169,4 +171,45 @@ func (h *Handler) runSessionCatalogRefresh(catalog backends.SessionCatalog) {
 			}
 		}
 	}
+}
+
+// sessionListCursor retains the selection for authorization on every batch.
+type sessionListCursor struct {
+	stage string
+	spec  any
+}
+
+// sessionPipeline permits a synthetic session source without granting
+// reads of config.system.sessions or other collections through subpipelines.
+func sessionPipeline(doc *types.Document) bool {
+	if doc.Command() != "aggregate" {
+		return false
+	}
+	db, _ := doc.Get("$db")
+	collection, collectionless, err := common.AggregateCollection(doc)
+	if err != nil {
+		return false
+	}
+	raw, _ := doc.Get("pipeline")
+	pipeline, _ := raw.(*types.Array)
+	for i := range pipeline.Len() {
+		item, _ := pipeline.Get(i)
+		stage, ok := item.(*types.Document)
+		if !ok || stage.Len() != 1 {
+			return false
+		}
+		name := stage.Command()
+		if i == 0 {
+			if !(name == "$listLocalSessions" && collectionless && db == "admin" || name == "$listSessions" && db == "config" && collection == "system.sessions") {
+				return false
+			}
+			continue
+		}
+		switch name {
+		case "$match", "$project", "$sort", "$skip", "$limit", "$group", "$count", "$unset", "$set", "$addFields", "$unwind", "$sortByCount", "$replaceWith", "$replaceRoot":
+		default:
+			return false
+		}
+	}
+	return pipeline.Len() > 0
 }

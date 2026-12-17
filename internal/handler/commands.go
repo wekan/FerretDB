@@ -502,6 +502,27 @@ func (h *Handler) localRoleContext(ctx context.Context, name string, msg *wire.O
 	collection, _ := header.Get(name).(string)
 	if name == "getMore" {
 		collection, _ = header.Get("collection").(string)
+		if id, ok := header.Get("getMore").(int64); ok {
+			if c := h.cursors.Get(id); c != nil && c.Owner == cursorOwner(ctx) && c.DB == target && c.Collection == collection {
+				if listing, ok := c.Data.(*sessionListCursor); ok && listing != nil {
+					if _, err := h.sessionListUsers(ctx, listing.stage, listing.spec); err != nil {
+						return nil, err
+					}
+					if target == "admin" || target == "config" {
+						return ctx, nil
+					}
+				}
+			}
+		}
+	}
+	if name == "aggregate" && (target == "admin" || target == "config") {
+		doc, err := opMsgDocument(msg)
+		if err != nil {
+			return nil, err
+		}
+		if sessionPipeline(doc) {
+			return ctx, nil
+		}
 	}
 	if strings.HasPrefix(collection, "system.") || target == "admin" && name != "find" || target == "config" || target == "local" || !common.HasDatabaseRole(ctx, target, write) {
 		return deny()

@@ -286,11 +286,9 @@ newest push, and the platforms each test image publishes from its registry.
   the `inprog` and `killop` privileges.
   Investigate interrupting PCRE2 matches when automatic callouts cannot
   be compiled or an engine optimization runs between callouts.
-- **Session listing parity:** authorize cross-user `$listLocalSessions`
-  through role-based privileges. SQLite, native PostgreSQL, MySQL, HANA DocStore,
-  and the shared SQL backend implement persistent `$listSessions` for the
-  authenticated caller. Verify HANA DocStore and hosted shared SQL dialects
-  and add cross-user listing through cluster privileges.
+- **Session listing parity:** verify HANA DocStore and hosted shared SQL
+  dialects. Extend cluster privileges to custom roles and verify additional
+  pipeline stages for local SCRAM session listings.
   Sessionless cursors use a ten-minute idle timeout and honor `noCursorTimeout`.
 - **Time-series collections:** add physical bucket storage,
   MongoDB-compatible columnar size accounting, and

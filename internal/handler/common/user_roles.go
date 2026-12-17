@@ -27,12 +27,14 @@ type roleKey struct{}
 // DatabaseRole describes a supported data grant. Global grants are defined
 // only on admin, even when assigned to a user from another database.
 type DatabaseRole struct {
-	Global, Write bool
+	Global, Write, Monitor bool
 }
 
 // LookupDatabaseRole validates the role's defining database.
 func LookupDatabaseRole(db, name string) (DatabaseRole, bool) {
 	switch name {
+	case "clusterMonitor":
+		return DatabaseRole{Monitor: true}, db == "admin"
 	case "read", "readWrite":
 		return DatabaseRole{Write: name == "readWrite"}, true
 	case "readAnyDatabase", "readWriteAnyDatabase":
@@ -108,7 +110,7 @@ func HasDatabaseRole(ctx context.Context, db string, write bool) bool {
 		role := must.NotFail(roles.Get(i)).(*types.Document)
 		scope := must.NotFail(role.Get("db")).(string)
 		grant, ok := LookupDatabaseRole(scope, must.NotFail(role.Get("role")).(string))
-		if !ok || write && !grant.Write {
+		if !ok || grant.Monitor || write && !grant.Write {
 			continue
 		}
 		if grant.Global {
@@ -197,4 +199,9 @@ func CanInspectRole(ctx context.Context, db, name string) bool {
 		}
 	}
 	return false
+}
+
+// CanListSessions requires an explicit cluster grant on a local SCRAM user.
+func CanListSessions(ctx context.Context) bool {
+	return HasLocalRoleRestrictions(ctx) && CanInspectRole(ctx, "admin", "clusterMonitor")
 }

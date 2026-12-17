@@ -228,6 +228,7 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 	}
 	// Validate lexical scopes before folding can remove an unreachable branch.
 	scope := aggregateVariableScope(vars)
+	var listingData any
 	var watching, diagnosticSource, persistentSessions bool
 	if len(aggregationStages) != 0 {
 		first, _ := aggregationStages[0].(*types.Document)
@@ -385,6 +386,7 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 			}
 			spec := must.NotFail(d.Get("$listLocalSessions"))
 			sourceStart := time.Now()
+			listingData = &sessionListCursor{stage: "$listLocalSessions", spec: spec}
 			supplied, err = h.listLocalSessionDocuments(connCtx, spec)
 			if len(stageStats) > 0 {
 				stageStats[0].Elapsed += time.Since(sourceStart)
@@ -406,7 +408,9 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 				return nil, handlererrors.NewCommandErrorMsg(263, "$listSessions cannot be used in a transaction")
 			}
 			sourceStart := time.Now()
-			supplied, err = h.listSessionDocuments(connCtx, must.NotFail(d.Get("$listSessions")))
+			spec := must.NotFail(d.Get("$listSessions"))
+			listingData = &sessionListCursor{stage: "$listSessions", spec: spec}
+			supplied, err = h.listSessionDocuments(connCtx, spec)
 			if len(stageStats) > 0 {
 				stageStats[0].Elapsed += time.Since(sourceStart)
 			}
@@ -802,6 +806,7 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 		cancelCursor = retainOperation(ctx)
 	}
 	cursor := h.cursors.NewCursor(ctx, iterator.WithClose(results, closer.Close), &cursor.NewParams{
+		Data:       listingData,
 		Owner:      owner,
 		Origin:     "aggregate",
 		Budget:     budget,

@@ -915,6 +915,9 @@ supported user databases. Neither role grants data access to `local` or
 management still apply. A role defined on the wrong database returns
 `RoleNotFound` (31).
 
+For cross-user session diagnostics, grant the
+[`clusterMonitor` role on admin](#session-listing-privileges).
+
 A role string uses the account database. Use an object for another database.
 `updateUser` replaces the role list when supplied. Repeating a grant or
 revocation is safe. Inspect `connectionStatus.authInfo.authenticatedUserRoles`
@@ -1010,6 +1013,43 @@ Coverage is partial. Administrative operations and system namespaces have
 additional restrictions. Custom roles, general role inheritance, complete command and
 cursor authorization, and collection-specific privileges remain unsupported.
 Do not use these checks as a tenant security boundary.
+
+#### Session listing privileges
+
+The local SCRAM implementation of `clusterMonitor` currently grants the
+`listSessions` cluster action only. It does not grant application data
+access, direct reads of `config.system.sessions`, or session termination.
+As the setup user, grant the role to an existing account in `reports`.
+
+```javascript
+db.getSiblingDB("reports").runCommand({
+  grantRolesToUser: "analyst",
+  roles: [{ role: "clusterMonitor", db: "admin" }]
+})
+```
+
+Sign in as the analyst. To list live sessions for one account, specify
+both the username and its authentication database. To count all refreshed
+sessions, query the persistent catalog.
+
+```javascript
+db.getSiblingDB("admin").aggregate([
+  { $listLocalSessions: { users: [{ user: "editor", db: "reports" }] } },
+  { $project: { _id: 1, lastUse: 1 } }
+])
+db.getSiblingDB("config").getCollection("system.sessions").aggregate([
+  { $listSessions: { allUsers: true } },
+  { $count: "sessions" }
+])
+```
+
+Both stages default to the caller's own sessions, including for monitors.
+Local SCRAM users can list their own sessions without this grant.
+Use either `users` or `allUsers: true`. FerretDB checks the grant again
+on each `getMore`. Session listings on these protected namespaces support
+filtering, projection, sorting, grouping, and counting. Joins, unions and
+write stages are unavailable through this grant.
+
 
 #### Validation bypass on writes
 
@@ -1844,9 +1884,9 @@ starts a new batch, processing stops with the missing match error
 | `$group`             | ⚠️    | Supported; accumulators limited to `$sum` and `$count` |
 | `$indexStats`        | ⚠️     | PostgreSQL reports native scans with `track_counts` enabled. After an index TTL edit, it reports scans relative to the published count at the edit and sets `accesses.since`. Native scan reporting can lag behind query completion. SQLite reports process-local document query-plan counts from collection registration, including queries before the first `$indexStats` call. Indexes created in the current process report their creation time as `accesses.since`. Hinted document counts and indexed write selectors contribute to these counters. Multikey side-table lookups are attributed to the first eligible registered index on the leading field. The internal fetch of the matching document does not count as an `_id_` access. An explicit `_id` index selector still contributes to the `_id_` counter. Explain, TTL cleanup, and unhinted whole-collection fast counts leave them unchanged. MySQL reports Performance Schema `COUNT_FETCH` when table I/O instrumentation is enabled and the backend user can read its statistics. After a TTL edit with statistics available, it reports fetches relative to the count at the edit and returns `accesses.since`. |
 | `$limit`             | ✅    | Supported |
-| `$listLocalSessions` | ⚠️     | First stage of a database-level pipeline. Lists active in-memory sessions for the current identity. Cross-user listing requires role-based authorization, which is pending. |
+| `$listLocalSessions` | ⚠️     | First stage of a database-level pipeline. Lists active in-memory sessions for the current identity. See [session listing privileges](#session-listing-privileges) for cross-user access. |
 | `$listSearchIndexes` | ⚠️ | Lists local [text definitions with field mappings, language analyzers and custom analyzers](../text-search.md) and [vector](../vector-search.md) definitions. |
-| `$listSessions`      | ⚠️     | SQLite, native PostgreSQL, MySQL, HANA DocStore, and the shared SQL backend (verified on DuckDB and Turso). HANA DocStore uses a private row table in the connection's current schema and requires permission to create and maintain it. Run as the first stage on `config.system.sessions`. Sessions become visible after the periodic catalog refresh, survive restart, and expire after the logical session timeout. Authenticated users can list their own sessions. PostgreSQL and MySQL use the configured backend credentials to maintain the private catalog. MySQL stores it in the connection's default SQL database, with a private schema as the fallback. |
+| `$listSessions`      | ⚠️     | SQLite, native PostgreSQL, MySQL, HANA DocStore, and the shared SQL backend (verified on DuckDB and Turso). HANA DocStore uses a private row table in the connection's current schema and requires permission to create and maintain it. Run as the first stage on `config.system.sessions`. Sessions become visible after the periodic catalog refresh, survive restart, and expire after the logical session timeout. See [session listing privileges](#session-listing-privileges) for caller and cross-user access. PostgreSQL and MySQL use the configured backend credentials to maintain the private catalog. MySQL stores it in the connection's default SQL database, with a private schema as the fallback. |
 | `$lookup`            | ✅     | Equality joins and correlated pipelines with `let`, including inline `$documents` sources and lookups inside `$facet` branches. An expression equality match compares whole BSON values, while a field equality query can match an array element. |
 | `$match`             | ✅     | Direct BSON undefined operands in comparisons and membership lists return BadValue. Use the `undefined` type alias to locate stored values. |
 | `$merge`             | 🟡     | Writes to a regular collection using `_id` or an eligible unique index. Supports matched and unmatched modes and matched update pipelines. Reads input before writing. Completes the current batch after a document-level error and skips later batches. Binary collation is supported for execution. |

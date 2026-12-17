@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Support the `listSessions` cluster privilege through the admin
+  `clusterMonitor` role for local SCRAM accounts. Allow selected users
+  or all users in `$listLocalSessions` and `$listSessions`, keep the
+  default caller scope and recheck privileges for each cursor batch.
+
 - Preserve SQLite commit history when dropping a database. Include hidden
   files in recovery and session expiry, and reject transactions when the
   commit history scan fails. Test reopening, recreation and recovery from
