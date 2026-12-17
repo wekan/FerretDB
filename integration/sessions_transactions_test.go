@@ -240,12 +240,14 @@ func TestMultiDocumentTransaction(t *testing.T) {
 	var commandErr mongo.CommandError
 	require.ErrorAs(t, session.CommitTransaction(ctx), &commandErr)
 	require.EqualValues(t, 251, commandErr.Code)
+	require.True(t, commandErr.HasErrorLabel("TransientTransactionError"))
 
 	missing := db.Collection(first.Name() + "_missing")
 	require.NoError(t, session.StartTransaction())
 	_, err = missing.InsertOne(txCtx, doc)
 	require.ErrorAs(t, err, &commandErr)
 	require.EqualValues(t, 263, commandErr.Code)
+	require.False(t, commandErr.HasErrorLabel("TransientTransactionError"))
 	names, err := db.ListCollectionNames(ctx, bson.D{{"name", missing.Name()}})
 	require.NoError(t, err)
 	require.Empty(t, names)

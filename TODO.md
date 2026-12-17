@@ -317,7 +317,8 @@ newest push, and the platforms each test image publishes from its registry.
   creation and cross-database transactions. Extend aggregation parity to
   additional stages and foreign namespaces. Verify cursor
   behavior with cancellation and session expiry.
-  Match MongoDB retry labels and transaction error handling. Extend support to
+  Match remaining MongoDB retry labels and transaction errors, including
+  uncertain commit outcomes and missing session history. Extend support to
   other backends and verify failure recovery and transaction options against
   MongoDB.
 - **Text index parity:** add native inverted-index execution. Verify remaining

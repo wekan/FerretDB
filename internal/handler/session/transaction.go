@@ -17,6 +17,7 @@ package session
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -29,6 +30,7 @@ var (
 	ErrTransactionSessionRequired  = errors.New("transactions require a logical session")
 	ErrTransactionTooOld           = errors.New("transaction number is older than the session's last transaction")
 	ErrNoSuchTransaction           = errors.New("no active transaction with that number")
+	ErrTransactionRolledBack       = fmt.Errorf("%w: transaction rolled back", ErrNoSuchTransaction)
 	ErrTransactionDatabaseMismatch = errors.New("transaction operations must use the same database")
 	ErrTransactionAlreadyStarted   = errors.New("transaction already started")
 )
@@ -43,14 +45,15 @@ func TransactionLifetime(ctx context.Context) context.Context {
 }
 
 type transaction struct {
-	started   time.Time
-	active    time.Duration
-	number    int64
-	database  string
-	ctx       context.Context
-	cancel    context.CancelFunc
-	storage   backends.Transaction
-	committed bool
+	started    time.Time
+	active     time.Duration
+	number     int64
+	database   string
+	ctx        context.Context
+	cancel     context.CancelFunc
+	storage    backends.Transaction
+	committed  bool
+	rolledBack bool
 }
 
 // abort releases the storage transaction while retaining its number.
@@ -58,7 +61,9 @@ func (tx *transaction) abort() error {
 	storage := tx.storage
 	tx.storage = nil
 	defer tx.cancel()
-	return storage.Rollback()
+	err := storage.Rollback()
+	tx.rolledBack = err == nil
+	return err
 }
 
 func (r *Registry) transactionSession(ctx context.Context, request *types.Document) (*sessionInfo, error) {
@@ -124,6 +129,9 @@ func (r *Registry) RunTransaction(ctx context.Context, request *types.Document, 
 			}
 		})
 	}
+	if tx != nil && tx.number == number && tx.rolledBack {
+		return ErrTransactionRolledBack
+	}
 	if tx == nil || tx.number != number || tx.storage == nil || tx.ctx.Err() != nil {
 		return ErrNoSuchTransaction
 	}
@@ -164,6 +172,10 @@ func (r *Registry) FinishTransaction(ctx context.Context, request *types.Documen
 	}
 	if number < tx.number {
 		return ErrTransactionTooOld
+	}
+	// Missing session state or a failed commit cannot prove rollback.
+	if tx.rolledBack {
+		return ErrTransactionRolledBack
 	}
 	if commit && tx.committed {
 		return nil

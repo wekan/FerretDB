@@ -31,7 +31,8 @@ import (
 )
 
 type testStorageTransaction struct {
-	ended chan string
+	ended                  chan string
+	commitErr, rollbackErr error
 }
 
 func (tx *testStorageTransaction) Context(ctx context.Context) context.Context {
@@ -40,12 +41,12 @@ func (tx *testStorageTransaction) Context(ctx context.Context) context.Context {
 
 func (tx *testStorageTransaction) Commit() error {
 	tx.ended <- "commit"
-	return nil
+	return tx.commitErr
 }
 
 func (tx *testStorageTransaction) Rollback() error {
 	tx.ended <- "rollback"
-	return nil
+	return tx.rollbackErr
 }
 
 type testTransactionKey struct{}
@@ -95,13 +96,29 @@ func TestTransactionLifecycle(t *testing.T) {
 	require.ErrorIs(t, r.FinishTransaction(ctx, request, 1, true), ErrTransactionTooOld)
 	require.ErrorIs(t, r.RunTransaction(ctx, request, 2, "other", nil, run), ErrTransactionDatabaseMismatch)
 	require.Equal(t, "rollback", <-tx.ended)
-	require.ErrorIs(t, r.FinishTransaction(ctx, request, 2, true), ErrNoSuchTransaction)
+	require.ErrorIs(t, r.FinishTransaction(ctx, request, 2, true), ErrTransactionRolledBack)
 
 	fail := errors.New("command failed")
 	require.ErrorIs(t, r.RunTransaction(ctx, request, 3, "db", begin, func(context.Context) error { return fail }), fail)
 	require.Equal(t, "rollback", <-tx.ended)
 
-	require.NoError(t, r.RunTransaction(ctx, request, 4, "db", begin, run))
+	require.ErrorIs(t, r.RunTransaction(ctx, request, 3, "db", nil, run), ErrTransactionRolledBack)
+	require.ErrorIs(t, r.FinishTransaction(ctx, request, 3, true), ErrTransactionRolledBack)
+
+	number := int64(4)
+	for _, commit := range []bool{true, false} {
+		require.NoError(t, r.RunTransaction(ctx, request, number, "db", begin, run))
+		tx.commitErr, tx.rollbackErr = fail, fail
+		require.ErrorIs(t, r.FinishTransaction(ctx, request, number, commit), fail)
+		<-tx.ended
+		err := r.FinishTransaction(ctx, request, number, true)
+		require.ErrorIs(t, err, ErrNoSuchTransaction)
+		require.NotErrorIs(t, err, ErrTransactionRolledBack)
+		tx.commitErr, tx.rollbackErr = nil, nil
+		number++
+	}
+
+	require.NoError(t, r.RunTransaction(ctx, request, number, "db", begin, run))
 	r.EndSessions(ctx, []uuid.UUID{id})
 	select {
 	case outcome := <-tx.ended:
@@ -109,5 +126,5 @@ func TestTransactionLifecycle(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("ending the session did not roll back its storage transaction")
 	}
-	require.ErrorIs(t, r.FinishTransaction(ctx, request, 4, true), ErrNoSuchTransaction)
+	require.ErrorIs(t, r.FinishTransaction(ctx, request, number, true), ErrNoSuchTransaction)
 }

@@ -710,6 +710,18 @@ exact search path.
 | `refreshSessions`          |                | ⚠️     | Refreshes local session activity and extends the session idle timeout. |
 | `startSession`             |                | ⚠️     | Creates a local logical session with a 30-minute idle timeout. |
 
+### Transaction retries
+
+When a statement or finish command refers to a transaction that the session
+records as successfully rolled back, FerretDB returns `NoSuchTransaction`
+(code 251) with the `TransientTransactionError` label. A driver can retry the
+whole transaction with a new transaction number. The original statement
+error, such as a duplicate key, keeps its own error semantics.
+
+FerretDB omits this label when it lacks session history or when storage
+reported a failed commit or rollback. In these cases a missing transaction
+alone cannot confirm that writes were discarded.
+
 ## Aggregation pipelines
 
 Related [issue](https://github.com/FerretDB/FerretDB/issues/1917).

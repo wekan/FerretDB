@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Return the `TransientTransactionError` label on `NoSuchTransaction` after
+  a confirmed rollback. Keep ambiguous commit and rollback failures distinct
+  from successful rollbacks.
+
 - Match MongoDB 8.0 `$geoIntersects` handling of GeoJSON `GeometryCollection`
   by validating coordinate reference systems on individual members and
   ignoring the wrapper’s `crs` field in queries and stored values.
