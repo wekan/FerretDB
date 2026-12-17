@@ -166,8 +166,8 @@ func failedSchemaRules(ctx context.Context, schema *types.Document, value any, d
 				if key == "maximum" {
 					exclusive = "exclusiveMaximum"
 				}
-				if v, err := schema.Get(exclusive); err == nil {
-					spec.Set(exclusive, v)
+				if v, _ := schema.Get(exclusive); v == true {
+					spec.Set(exclusive, true)
 				}
 			}
 			if pass, err := matchJSONSchema(ctx, spec, value); pass || err != nil {
@@ -178,7 +178,12 @@ func failedSchemaRules(ctx context.Context, schema *types.Document, value any, d
 			switch key {
 			case "type", "bsonType":
 				reason = "type did not match"
-				detail.Set("consideredType", handlerparams.AliasFromType(value))
+			case "minLength", "maxLength":
+				reason = "specified string length was not satisfied"
+			case "minItems", "maxItems":
+				reason = "array did not match specified length"
+			case "minProperties", "maxProperties":
+				reason = "specified number of properties was not satisfied"
 			case "pattern":
 				reason = "regular expression did not match"
 			case "enum":
@@ -187,7 +192,18 @@ func failedSchemaRules(ctx context.Context, schema *types.Document, value any, d
 				reason = "considered value is not a multiple of the specified value"
 			}
 			detail.Set("reason", reason)
-			detail.Set("consideredValue", value)
+			// Object size errors report only the count, never the object's contents.
+			if key == "minProperties" || key == "maxProperties" {
+				detail.Set("numberOfProperties", int32(obj.Len()))
+			} else {
+				detail.Set("consideredValue", value)
+				switch key {
+				case "type", "bsonType":
+					detail.Set("consideredType", handlerparams.AliasFromType(value))
+				case "minItems", "maxItems":
+					detail.Set("numberOfItems", int32(value.(*types.Array).Len()))
+				}
+			}
 		default:
 			continue
 		}

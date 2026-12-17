@@ -69,8 +69,8 @@ newest push, and the platforms each test image publishes from its registry.
   positions when the backend exposes a shared deployment clock.
   Verify error 121 exception details across expression operators, nested
   negation of evaluation errors and remaining query predicates.
-  Verify positional multikey paths, nested clause ordering, exact reason strings
-  and field ordering for schema keywords. Verify total response size for
+  Verify positional multikey paths, nested clause ordering and ordering
+  of multiple simultaneous schema failures. Verify total response size for
   mixed errors and upsert IDs. Check rule changes between validation
   and commit, transaction snapshots and backend-specific write paths.
   Extend local read/readWrite grants to other built-ins, custom roles,

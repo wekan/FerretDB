@@ -282,6 +282,13 @@ required field appears in `missingProperties` on the failed `required`
 rule. Insert and update commands report errors in `writeErrors` with
 the original operation index. Unordered updates continue after a rejection.
 
+For `minItems` and `maxItems`, the failed rule includes the original array
+and its `numberOfItems`. Each nested array counts as one item. For
+`minProperties` and `maxProperties`, the rule reports `numberOfProperties`
+and omits the object contents. String length failures include the string
+in `consideredValue`. Numeric bounds include `exclusiveMinimum` or
+`exclusiveMaximum` in `specifiedAs` only when the flag is true.
+
 For `allOf`, `anyOf` and `oneOf`, inspect `schemasNotSatisfied` for the
 zero-based indexes and details of failed branches. When several branches
 match `oneOf`, `matchingSchemaIndexes` identifies those matches instead.

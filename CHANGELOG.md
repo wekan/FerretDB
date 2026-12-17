@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Report array and property counts in validation error 121. Omit object
+  contents from property count errors, give string length failures a
+  specific reason and omit disabled exclusivity flags from numeric bounds.
+
 - Include the first repeated array item in `uniqueItems` validation
   failures. Preserve the repeated value's BSON type and field order.
   Verify nested numeric equality and array ordering for `enum` and

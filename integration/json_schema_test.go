@@ -215,6 +215,48 @@ func TestSchemaFailureDetails(t *testing.T) {
 		require.NoError(t, err)
 		return rule.Document()
 	}
+	// Check the complete BSON payload, including integer widths and field order.
+	for _, tc := range []struct {
+		key    string
+		limit  any
+		value  any
+		reason string
+		fields bson.D
+	}{
+		{"pattern", "^a", "b", "regular expression did not match", bson.D{{"consideredValue", "b"}}},
+		{"enum", bson.A{1, 2}, 3, "value was not found in enum", bson.D{{"consideredValue", 3}}},
+		{"multipleOf", 2, 3, "considered value is not a multiple of the specified value", bson.D{{"consideredValue", 3}}},
+		{"minimum", 3, 2, "comparison failed", bson.D{{"consideredValue", 2}}},
+		{"maximum", 3, 4, "comparison failed", bson.D{{"consideredValue", 4}}},
+		{"minLength", 3, "Åβ", "specified string length was not satisfied", bson.D{{"consideredValue", "Åβ"}}},
+		{"maxLength", 1, "Åβ", "specified string length was not satisfied", bson.D{{"consideredValue", "Åβ"}}},
+		{"minItems", 1, bson.A{}, "array did not match specified length", bson.D{{"consideredValue", bson.A{}}, {"numberOfItems", int32(0)}}},
+		{"maxItems", 1, bson.A{1, bson.A{2, 3}}, "array did not match specified length", bson.D{{"consideredValue", bson.A{1, bson.A{2, 3}}}, {"numberOfItems", int32(2)}}},
+		{"minProperties", 1, bson.M{}, "specified number of properties was not satisfied", bson.D{{"numberOfProperties", int32(0)}}},
+		{"maxProperties", 1, bson.M{"a": 1, "b": bson.M{"c": 2}}, "specified number of properties was not satisfied", bson.D{{"numberOfProperties", int32(2)}}},
+		{"type", "string", 2, "type did not match", bson.D{{"consideredValue", 2}, {"consideredType", "int"}}},
+		{"bsonType", "int", "bad", "type did not match", bson.D{{"consideredValue", "bad"}, {"consideredType", "string"}}},
+	} {
+		rule := bson.M{tc.key: tc.limit}
+		got := failure(rule, tc.value)
+		want := bson.D{{"operatorName", tc.key}, {"specifiedAs", rule}, {"reason", tc.reason}}
+		encoded, err := bson.Marshal(append(want, tc.fields...))
+		require.NoError(t, err)
+		require.Equal(t, bson.Raw(encoded), got, tc.key)
+	}
+	// A large property must not crowd its own count diagnostic out of the reply.
+	countRule := failure(bson.M{"maxProperties": 0}, bson.M{"payload": strings.Repeat("x", 70000)})
+	require.Equal(t, int32(1), countRule.Lookup("numberOfProperties").Int32())
+	require.Zero(t, countRule.Lookup("consideredValue").Type)
+	for _, bound := range []struct {
+		key, exclusive string
+		outside        int
+	}{{"minimum", "exclusiveMinimum", 1}, {"maximum", "exclusiveMaximum", 3}} {
+		inclusive := failure(bson.M{bound.key: 2, bound.exclusive: false}, bound.outside)
+		require.Zero(t, inclusive.Lookup("specifiedAs", bound.exclusive).Type)
+		strict := failure(bson.M{bound.key: 2, bound.exclusive: true}, 2)
+		require.True(t, strict.Lookup("specifiedAs", bound.exclusive).Boolean())
+	}
 	branches := bson.A{bson.M{"minimum": 5}, bson.M{"maximum": 2, "title": "small"}}
 	for _, op := range []string{"anyOf", "oneOf", "allOf"} {
 		r := failure(bson.M{op: branches}, 3)
