@@ -14,9 +14,117 @@
 
 package common
 
-import "github.com/FerretDB/FerretDB/internal/types"
+import (
+	"context"
 
-// AuthenticatedUserRoles returns a fresh snapshot of MongoDB roles for
-// connectionStatus and expression binding. Local createUser and updateUser
-// accept only empty role arrays. Backend SQL grants are not MongoDB roles.
-func AuthenticatedUserRoles() *types.Array { return types.MakeArray(0) }
+	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
+	"github.com/FerretDB/FerretDB/internal/types"
+	"github.com/FerretDB/FerretDB/internal/util/must"
+)
+
+type roleKey struct{}
+
+// ParseUserRoles normalizes local role names and explicit database grants.
+func ParseUserRoles(db string, raw any) (*types.Array, error) {
+	input, ok := raw.(*types.Array)
+	if !ok {
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrTypeMismatch, "roles must be an array")
+	}
+	result := types.MakeArray(input.Len())
+	seen := map[[2]string]bool{}
+	for i := range input.Len() {
+		v, _ := input.Get(i)
+		name, scope := "", db
+		switch role := v.(type) {
+		case string:
+			name = role
+		case *types.Document:
+			if role.Len() != 2 || !role.Has("role") || !role.Has("db") {
+				return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "Expected role and db")
+			}
+			n, _ := role.Get("role")
+			d, _ := role.Get("db")
+			name, _ = n.(string)
+			scope, _ = d.(string)
+		}
+		if name == "" || scope == "" {
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "Role name and database must be nonempty strings")
+		}
+		if name != "read" && name != "readWrite" {
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrRoleNotFound, "Could not find role: "+name+"@"+scope)
+		}
+		key := [2]string{scope, name}
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		result.Append(must.NotFail(types.NewDocument("role", name, "db", scope)))
+	}
+	return result, nil
+}
+
+// WithUserRoles sets the authenticated user's grants for one command.
+func WithUserRoles(ctx context.Context, roles *types.Array) context.Context {
+	return context.WithValue(ctx, roleKey{}, roles)
+}
+
+// AuthenticatedUserRoles returns role and db pairs for connectionStatus.
+func AuthenticatedUserRoles(ctx context.Context) *types.Array {
+	if roles, ok := ctx.Value(roleKey{}).(*types.Array); ok {
+		return roles.DeepCopy()
+	}
+	return types.MakeArray(0)
+}
+
+// ExpressionRoles includes the qualified role IDs returned by $$USER_ROLES.
+func ExpressionRoles(ctx context.Context) *types.Array {
+	roles := AuthenticatedUserRoles(ctx)
+	for i := range roles.Len() {
+		role := must.NotFail(roles.Get(i)).(*types.Document)
+		role.Set("_id", must.NotFail(role.Get("db")).(string)+"."+must.NotFail(role.Get("role")).(string))
+	}
+	return roles
+}
+
+// HasDatabaseRole checks the grants attached by local SCRAM dispatch.
+// Setup and backend-authenticated connections have no local role restriction.
+func HasDatabaseRole(ctx context.Context, db string, write bool) bool {
+	roles, restricted := ctx.Value(roleKey{}).(*types.Array)
+	if !restricted {
+		return true
+	}
+	for i := range roles.Len() {
+		role := must.NotFail(roles.Get(i)).(*types.Document)
+		if must.NotFail(role.Get("db")) != db {
+			continue
+		}
+		name, _ := role.Get("role")
+		if name == "readWrite" || !write && name == "read" {
+			return true
+		}
+	}
+	return false
+}
+
+// ChangeUserRoles combines normalized grants by database and role. Repeating
+// a grant or revocation has no further effect.
+func ChangeUserRoles(current, requested *types.Array, grant bool) *types.Array {
+	result := types.MakeArray(current.Len())
+	seen := map[[2]string]bool{}
+	add := func(roles *types.Array, include bool) {
+		for i := range roles.Len() {
+			role := must.NotFail(roles.Get(i)).(*types.Document)
+			key := [2]string{must.NotFail(role.Get("db")).(string), must.NotFail(role.Get("role")).(string)}
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			if include {
+				result.Append(role)
+			}
+		}
+	}
+	add(requested, grant)
+	add(current, true)
+	return result
+}

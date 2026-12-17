@@ -42,6 +42,10 @@ func (h *Handler) MsgCreateUser(connCtx context.Context, msg *wire.OpMsg) (*wire
 	if err != nil {
 		return nil, lazyerrors.Error(err)
 	}
+	connCtx, err = h.prepareWriteConcern(connCtx, document)
+	if err != nil {
+		return nil, err
+	}
 
 	dbName, err := common.GetRequiredParam[string](document, "$db")
 	if err != nil {
@@ -90,11 +94,13 @@ func (h *Handler) MsgCreateUser(connCtx context.Context, msg *wire.OpMsg) (*wire
 		return nil, lazyerrors.Error(err)
 	}
 
-	if err = common.UnimplementedNonDefault(document, "roles", func(v any) bool {
-		r, ok := v.(*types.Array)
-		return ok && r.Len() == 0
-	}); err != nil {
-		return nil, err
+	var roles *types.Array
+	if document.Has("roles") {
+		raw, _ := document.Get("roles")
+		roles, err = common.ParseUserRoles(dbName, raw)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	if err = common.UnimplementedNonDefault(document, "digestPassword", func(v any) bool {
@@ -108,7 +114,7 @@ func (h *Handler) MsgCreateUser(connCtx context.Context, msg *wire.OpMsg) (*wire
 		return nil, err
 	}
 
-	common.Ignored(document, h.L, "writeConcern", "authenticationRestrictions", "comment")
+	common.Ignored(document, h.L, "authenticationRestrictions", "comment")
 
 	defMechanisms := must.NotFail(types.NewArray("SCRAM-SHA-256"))
 
@@ -175,6 +181,7 @@ func (h *Handler) MsgCreateUser(connCtx context.Context, msg *wire.OpMsg) (*wire
 			Username:   username,
 			Password:   password.WrapPassword(userPassword),
 			Mechanisms: mechanisms,
+			Roles:      roles,
 		})
 		if err != nil {
 			if backends.ErrorCodeIs(err, backends.ErrorCodeInsertDuplicateID) {
@@ -195,7 +202,7 @@ func (h *Handler) MsgCreateUser(connCtx context.Context, msg *wire.OpMsg) (*wire
 		}
 	}
 
-	return documentOpMsg(
+	return h.operationReply(connCtx, document,
 		must.NotFail(types.NewDocument(
 			"ok", float64(1),
 		)),

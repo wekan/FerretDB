@@ -33,13 +33,17 @@ import (
 	"github.com/FerretDB/FerretDB/internal/util/password"
 )
 
-// MsgUpdateUser implements `updateUser` command.
+// MsgUpdateUser handles updates and incremental role grants and revocations.
 //
 // The passed context is canceled when the client connection is closed.
 func (h *Handler) MsgUpdateUser(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg, error) {
 	document, err := opMsgDocument(msg)
 	if err != nil {
 		return nil, lazyerrors.Error(err)
+	}
+	connCtx, err = h.prepareWriteConcern(connCtx, document)
+	if err != nil {
+		return nil, err
 	}
 
 	dbName, err := common.GetRequiredParam[string](document, "$db")
@@ -50,6 +54,17 @@ func (h *Handler) MsgUpdateUser(connCtx context.Context, msg *wire.OpMsg) (*wire
 	username, err := common.GetRequiredParam[string](document, document.Command())
 	if err != nil {
 		return nil, err
+	}
+
+	incremental := document.Command() != "updateUser"
+	if incremental {
+		for _, key := range document.Keys() {
+			switch key {
+			case document.Command(), "roles", "$db", "lsid", "$clusterTime", "$readPreference", "comment", "writeConcern", "maxTimeMS", "apiVersion", "apiStrict", "apiDeprecationErrors":
+			default:
+				return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrFailedToParseInput, "Unknown option: "+key)
+			}
+		}
 	}
 
 	if err = common.UnimplementedNonDefault(document, "customData", func(v any) bool {
@@ -75,14 +90,19 @@ func (h *Handler) MsgUpdateUser(connCtx context.Context, msg *wire.OpMsg) (*wire
 		return nil, lazyerrors.Error(err)
 	}
 
-	if err = common.UnimplementedNonDefault(document, "roles", func(v any) bool {
-		r, ok := v.(*types.Array)
-		return ok && r.Len() == 0
-	}); err != nil {
-		return nil, err
+	var roles *types.Array
+	if document.Has("roles") {
+		raw, _ := document.Get("roles")
+		roles, err = common.ParseUserRoles(dbName, raw)
+		if err != nil {
+			return nil, err
+		}
 	}
 
-	common.Ignored(document, h.L, "writeConcern", "authenticationRestrictions", "comment")
+	if incremental && roles.Len() == 0 {
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, document.Command()+" command requires a non-empty roles array")
+	}
+	common.Ignored(document, h.L, "authenticationRestrictions", "comment")
 
 	defMechanisms := must.NotFail(types.NewArray("SCRAM-SHA-256"))
 
@@ -202,7 +222,21 @@ func (h *Handler) MsgUpdateUser(connCtx context.Context, msg *wire.OpMsg) (*wire
 		)
 	}
 
+	// Release the reader before taking a writer on single-connection stores.
+	qr.Iter.Close()
 	var changes bool
+	if roles != nil {
+		if incremental {
+			raw, _ := saved.Get("roles")
+			current, err := common.ParseUserRoles(dbName, raw)
+			if err != nil {
+				return nil, err
+			}
+			roles = common.ChangeUserRoles(current, roles, document.Command() == "grantRolesToUser")
+		}
+		saved.Set("roles", roles)
+		changes = true
+	}
 
 	if credentials != nil {
 		changes = true
@@ -222,7 +256,7 @@ func (h *Handler) MsgUpdateUser(connCtx context.Context, msg *wire.OpMsg) (*wire
 		return nil, lazyerrors.Error(err)
 	}
 
-	return documentOpMsg(
+	return h.operationReply(connCtx, document,
 		must.NotFail(types.NewDocument(
 			"ok", float64(1),
 		)),

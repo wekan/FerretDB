@@ -29,6 +29,13 @@ import (
 //
 // The passed context is canceled when the client connection is closed.
 func (h *Handler) MsgConnectionStatus(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg, error) {
+	if _, _, conv, _ := conninfo.Get(connCtx).Auth(); h.EnableNewAuth && conv != nil && conv.Valid() {
+		var err error
+		connCtx, err = h.localRoleContext(connCtx, "connectionStatus", msg)
+		if err != nil {
+			return nil, err
+		}
+	}
 	users := types.MakeArray(1)
 
 	if username, _, _, db := conninfo.Get(connCtx).Auth(); username != "" {
@@ -42,7 +49,7 @@ func (h *Handler) MsgConnectionStatus(connCtx context.Context, msg *wire.OpMsg) 
 		must.NotFail(types.NewDocument(
 			"authInfo", must.NotFail(types.NewDocument(
 				"authenticatedUsers", users,
-				"authenticatedUserRoles", common.AuthenticatedUserRoles(),
+				"authenticatedUserRoles", common.AuthenticatedUserRoles(connCtx),
 			)),
 			"ok", float64(1),
 		)),

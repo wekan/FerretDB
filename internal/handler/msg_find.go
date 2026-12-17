@@ -321,7 +321,7 @@ func (h *Handler) parseFindParams(ctx context.Context, document *types.Document)
 		if err != nil {
 			return nil, err
 		}
-		h.bindSystemVariables(vars)
+		h.bindSystemVariables(ctx, vars)
 		params.Filter, err = stages.BindQueryExpressionsContext(ctx, params.Filter, vars)
 		if err != nil {
 			return nil, err

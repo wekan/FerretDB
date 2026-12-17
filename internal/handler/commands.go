@@ -18,10 +18,12 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strings"
 
 	"github.com/FerretDB/wire"
 
 	"github.com/FerretDB/FerretDB/internal/clientconn/conninfo"
+	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 )
 
@@ -333,6 +335,8 @@ func (h *Handler) initCommands() {
 			Handler: h.MsgDropUser,
 			Help:    "Drops user.",
 		}
+		h.commands["grantRolesToUser"] = &command{Handler: h.MsgUpdateUser, Help: "Grant local database roles to a user."}
+		h.commands["revokeRolesFromUser"] = &command{Handler: h.MsgUpdateUser, Help: "Revoke local database roles from a user."}
 		h.commands["updateUser"] = &command{
 			Handler: h.MsgUpdateUser,
 			Help:    "Updates user.",
@@ -371,6 +375,10 @@ func (h *Handler) initCommands() {
 					return nil, err
 				}
 
+				ctx, err := h.localRoleContext(ctx, name, msg)
+				if err != nil {
+					return nil, err
+				}
 				return cmdHandler(ctx, msg)
 			}
 		}
@@ -432,4 +440,54 @@ func checkSCRAMConversation(ctx context.Context, command string, l *slog.Logger)
 // Commands returns a map of enabled commands.
 func (h *Handler) Commands() map[string]*command {
 	return h.commands
+}
+
+// localRoleContext reads grants for each authenticated command so revoking
+// a role affects existing connections. Only the configured setup identity
+// administers local users. SQL credentials never become MongoDB grants.
+func (h *Handler) localRoleContext(ctx context.Context, name string, msg *wire.OpMsg) (context.Context, error) {
+	info := conninfo.Get(ctx)
+	username, _, _, db := info.Auth()
+	setup := username != "" && username == h.SetupUsername && db == h.SetupDatabase
+	if setup && !strings.HasSuffix(name, "User") && name != "dropAllUsersFromDatabase" && name != "usersInfo" {
+		return ctx, nil
+	}
+	deny := func() (context.Context, error) {
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrUnauthorized, "Not authorized to execute "+name)
+	}
+	switch name {
+	case "grantRolesToUser", "revokeRolesFromUser", "createUser", "updateUser", "dropUser", "dropAllUsersFromDatabase", "usersInfo", "renameCollection", "dropDatabase", "collMod", "replSetInitiate":
+		if !setup {
+			return deny()
+		}
+	}
+	user, err := h.localUser(ctx, db, username)
+	if err != nil || info.UserID() == "" || localUserID(user) != info.UserID() {
+		return deny()
+	}
+	if setup {
+		return ctx, nil
+	}
+	raw, _ := user.Get("roles")
+	roles, err := common.ParseUserRoles(db, raw)
+	if err != nil {
+		return deny()
+	}
+	ctx = common.WithUserRoles(ctx, roles)
+	switch name {
+	case "getMore", "explain", "find", "aggregate", "count", "distinct", "listCollections", "listIndexes", "insert", "update", "delete", "findAndModify", "findandmodify", "create", "drop", "createIndexes", "dropIndexes":
+		header, err := msg.Section0()
+		if err != nil {
+			return nil, err
+		}
+		target, _ := header.Get("$db").(string)
+		collection, _ := header.Get(name).(string)
+		if name == "getMore" {
+			collection, _ = header.Get("collection").(string)
+		}
+		if strings.HasPrefix(collection, "system.") || target == "admin" && name != "find" || target == "config" || target == "local" || !common.HasDatabaseRole(ctx, target, publishesWriteTime(name)) {
+			return deny()
+		}
+	}
+	return ctx, nil
 }

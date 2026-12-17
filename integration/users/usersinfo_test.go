@@ -118,6 +118,13 @@ func TestUsersinfo(t *testing.T) {
 
 		for _, payload := range inserted.payloads {
 			err := db.RunCommand(ctx, payload).Err()
+			if payload[0].Value == "WithSCRAMSHA1" && !setup.IsMongoDB(t) {
+				// The local catalog only creates SCRAM-SHA-256 credentials.
+				var ce mongo.CommandError
+				require.ErrorAs(t, err, &ce)
+				require.EqualValues(t, 2, ce.Code)
+				continue
+			}
 			require.NoErrorf(t, err, "cannot create user on database %q: %q", dbName, payload)
 		}
 	}
@@ -504,6 +511,9 @@ func TestUsersinfo(t *testing.T) {
 				t = setup.FailsForMongoDB(t, tc.failsForMongoDB)
 			}
 
+			if name == "WithSCRAMSHA1" && !setup.IsMongoDB(t) {
+				tc.expected = bson.D{{"users", bson.A{}}, {"ok", float64(1)}}
+			}
 			var res bson.D
 			dbName := dbPrefix + tc.dbSuffix
 			err := client.Database(dbName).RunCommand(ctx, tc.payload).Decode(&res)

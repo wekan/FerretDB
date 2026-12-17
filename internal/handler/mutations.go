@@ -53,7 +53,7 @@ func (h *Handler) serializeMutationCommands() {
 		"update", "findAndModify", "findandmodify", "insert", "delete",
 		"create", "drop", "dropDatabase", "renameCollection", "collMod",
 		"createIndexes", "dropIndexes", "compact", "replSetInitiate",
-		"createUser", "updateUser", "dropUser", "dropAllUsersFromDatabase",
+		"grantRolesToUser", "revokeRolesFromUser", "createUser", "updateUser", "dropUser", "dropAllUsersFromDatabase",
 	} {
 		cmd := h.commands[name]
 		if cmd == nil {

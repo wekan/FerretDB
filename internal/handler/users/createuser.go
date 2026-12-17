@@ -38,6 +38,7 @@ type CreateUserParams struct {
 	Username   string
 	Password   password.Password
 	Mechanisms *types.Array
+	Roles      *types.Array
 }
 
 // CreateUser stores a new user in the given backend.
@@ -49,13 +50,17 @@ func CreateUser(ctx context.Context, b backends.Backend, params *CreateUserParam
 		return err
 	}
 
+	roles := params.Roles
+	if roles == nil {
+		roles = types.MakeArray(0)
+	}
 	id := uuid.New()
 	saved := must.NotFail(types.NewDocument(
 		"_id", params.Database+"."+params.Username,
 		"credentials", credentials,
 		"user", params.Username,
 		"db", params.Database,
-		"roles", types.MakeArray(0),
+		"roles", roles,
 		"userId", types.Binary{Subtype: types.BinaryUUID, B: must.NotFail(id.MarshalBinary())},
 	))
 

@@ -77,10 +77,10 @@ func (h *Handler) checkClusterTime(target types.Timestamp) error {
 	return nil
 }
 
-func (h *Handler) bindSystemVariables(vars *types.Document) {
+func (h *Handler) bindSystemVariables(ctx context.Context, vars *types.Document) {
 	now := time.Now().UTC().Truncate(time.Millisecond)
 	vars.Set("NOW", now)
-	vars.Set("USER_ROLES", common.AuthenticatedUserRoles())
+	vars.Set("USER_ROLES", common.ExpressionRoles(ctx))
 	if stamp := h.clusterTimestamp(now); stamp != 0 {
 		vars.Set("CLUSTER_TIME", stamp)
 	}
@@ -197,6 +197,7 @@ func (c *localOperationClock) wait(ctx context.Context, target types.Timestamp) 
 func publishesWriteTime(name string) bool {
 	switch name {
 	case "insert", "delete", "update", "findAndModify", "findandmodify",
+		"createUser", "updateUser", "dropUser", "dropAllUsersFromDatabase", "grantRolesToUser", "revokeRolesFromUser",
 		"create", "drop", "dropDatabase", "renameCollection", "collMod", "createIndexes", "dropIndexes":
 		return true
 	default:

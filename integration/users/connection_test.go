@@ -118,10 +118,6 @@ func TestAuthentication(t *testing.T) {
 
 				// root role is only available in admin database, a role with sufficient privilege is used
 				roles := bson.A{"readWrite"}
-				if !setup.IsMongoDB(t) {
-					// TODO https://github.com/FerretDB/FerretDB/issues/3974
-					roles = bson.A{}
-				}
 
 				createPayload := bson.D{
 					{"createUser", tc.username},
@@ -299,10 +295,6 @@ func TestAuthenticationAuthSource(t *testing.T) {
 			t.Parallel()
 
 			roles := bson.A{"readWrite"}
-			if !setup.IsMongoDB(t) {
-				// TODO https://github.com/FerretDB/FerretDB/issues/3974
-				roles = bson.A{}
-			}
 
 			testURI, err := url.Parse(tc.baseURI)
 			require.NoError(t, err)
@@ -365,10 +357,6 @@ func TestAuthenticationDifferentDatabase(t *testing.T) {
 		db2: pass2,
 	} {
 		roles := bson.A{"readWrite"}
-		if !setup.IsMongoDB(t) {
-			// TODO https://github.com/FerretDB/FerretDB/issues/3974
-			roles = bson.A{}
-		}
 
 		err := db.Client().Database(dbName).RunCommand(ctx, bson.D{
 			{"createUser", user},

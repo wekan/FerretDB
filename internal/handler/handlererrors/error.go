@@ -33,6 +33,7 @@ const ErrCannotIndexParallelArrays = ErrorCode(171) // CannotIndexParallelArrays
 const ErrHashedIndexArray = ErrorCode(16766)
 
 const (
+	ErrRoleNotFound                       = ErrorCode(31)  // RoleNotFound
 	ErrNoSuchKey                          = ErrorCode(4)   // NoSuchKey
 	ErrWriteConcernFailed                 = ErrorCode(64)  // WriteConcernFailed
 	ErrUnknownReplWriteConcern            = ErrorCode(79)  // UnknownReplWriteConcern

@@ -4,6 +4,13 @@
 
 ## Upcoming FerretDB release
 
+- Store local SCRAM read and readWrite grants, support grantRolesToUser and
+  revokeRolesFromUser, and expose assignments in connectionStatus and
+  `$$USER_ROLES`. Check database access for ordinary reads and writes and
+  aggregation output destinations. Authorization is partial. Before upgrading
+  with experimental authentication enabled, retain the trusted setup account
+  and assign roles to users whose empty grants would now deny data access.
+
 - Match MongoDB 8.0 local `$merge` batch sizes for replacements, inserts,
   modifier updates and matched pipelines. Count per-document bindings
   once and exclude the match filter and command variables.

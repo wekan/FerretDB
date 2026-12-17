@@ -67,8 +67,9 @@ newest push, and the platforms each test image publishes from its registry.
   Implement locale-specific collection defaults and index comparison semantics.
   Extend the single-member `$$CLUSTER_TIME` clock to durable replication
   positions when the backend exposes a shared deployment clock.
-  Implement the role catalog, authenticated role lookup and enforcement.
-  Populate `$$USER_ROLES` and connection status for nonempty role assignments.
+  Extend local read/readWrite grants to other built-ins, custom roles,
+  rolesInfo, inheritance, collection privileges, complete command and cursor
+  authorization, and concurrent role changes across server processes.
 
 - Improve find key reporting for planner choices among competing indexes,
   including skew beyond the document trial window.
@@ -346,7 +347,7 @@ newest push, and the platforms each test image publishes from its registry.
   Revalidate destination placement and
   indexes against concurrent writers in other server processes. Verify remaining dotted and compound key cases,
   collation, pipeline bindings, index write validation, and backend failure
-  behavior. Implement destination authorization.
+  behavior. Check individual destination privileges including validation bypass.
 - **Search:** implement physical inverted indexes and add
   remaining language analyzers beyond the documented set, including
   Ukrainian. Verify overlapping

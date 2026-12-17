@@ -41,6 +41,7 @@ type ConnInfo struct {
 
 	Peer netip.AddrPort // invalid for Unix domain sockets
 
+	userID   string // protected by rw
 	username string // protected by rw
 	password string // protected by rw
 
@@ -84,6 +85,7 @@ func (connInfo *ConnInfo) SetAuth(username, password string, sc *scram.ServerCon
 	connInfo.rw.Lock()
 	defer connInfo.rw.Unlock()
 
+	connInfo.userID = ""
 	connInfo.username = username
 	connInfo.password = password
 	connInfo.sc = sc
@@ -145,3 +147,9 @@ func Get(ctx context.Context) *ConnInfo {
 
 	return connInfo
 }
+
+// SetUserID pins the catalog identity that supplied SCRAM credentials.
+func (c *ConnInfo) SetUserID(id string) { c.rw.Lock(); defer c.rw.Unlock(); c.userID = id }
+
+// UserID distinguishes a recreated account from an existing connection.
+func (c *ConnInfo) UserID() string { c.rw.RLock(); defer c.rw.RUnlock(); return c.userID }

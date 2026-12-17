@@ -563,7 +563,7 @@ embedded documents and interpret `0` as a document field name.
 | `createUser`               |                                  | ✅     |                                                           |
 |                            | `pwd`                            | ⚠️     |                                                           |
 |                            | `customData`                     | ⚠️     |                                                           |
-|                            | `roles`                          | ⚠️     |                                                           |
+|                            | `roles`                          | ⚠️     | Local read and readWrite roles |
 |                            | `digestPassword`                 | ⚠️     |                                                           |
 |                            | `writeConcern`                   | ⚠️     |                                                           |
 |                            | `authenticationRestrictions`     | ⚠️     |                                                           |
@@ -576,11 +576,11 @@ embedded documents and interpret `0` as a document field name.
 | `dropUser`                 |                                  | ✅     |                                                           |
 |                            | `writeConcern`                   | ⚠️     |                                                           |
 |                            | `comment`                        | ⚠️     |                                                           |
-| `grantRolesToUser`         |                                  | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1494) |
+| `grantRolesToUser`         |                                  | ⚠️     | Local read and readWrite roles |
 |                            | `writeConcern`                   | ⚠️     |                                                           |
 |                            | `comment`                        | ⚠️     |                                                           |
-| `revokeRolesFromUser`      |                                  | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1495) |
-|                            | `roles`                          | ⚠️     |                                                           |
+| `revokeRolesFromUser`      |                                  | ⚠️     | Local read and readWrite roles |
+|                            | `roles`                          | ⚠️     | Local read and readWrite roles |
 |                            | `writeConcern`                   | ⚠️     |                                                           |
 |                            | `comment`                        | ⚠️     |                                                           |
 | `updateUser`               |                                  | ✅     |                                                           |
@@ -600,6 +600,40 @@ embedded documents and interpret `0` as a document field name.
 |                            | `showAuthenticationRestrictions` | ⚠️     |                                                           |
 |                            | `filter`                         | ⚠️     | [Issue](https://github.com/FerretDB/FerretDB/issues/4141) |
 |                            | `comment`                        | ⚠️     |                                                           |
+
+#### Local database roles
+
+With `--test-enable-new-auth`, sign in as the configured setup user to manage
+SCRAM-SHA-256 accounts. The setup account is trusted independently of its
+role list. Keep its database and username reserved. SQL authentication is unchanged.
+
+For example, give an existing user in `reports` permission to read source data
+and write aggregation results into `archive` from mongosh.
+
+```javascript
+const reports = db.getSiblingDB("reports")
+const output = { role: "readWrite", db: "archive" }
+reports.runCommand({ updateUser: "analyst", roles: ["read"] })
+reports.runCommand({ grantRolesToUser: "analyst", roles: [output] })
+// After the export, remove only the destination grant.
+reports.runCommand({ revokeRolesFromUser: "analyst", roles: [output] })
+```
+
+A role string uses the account database. Use an object for another database.
+`updateUser` replaces the role list when supplied. Repeating a grant or
+revocation is safe. Inspect `connectionStatus.authInfo.authenticatedUserRoles`
+on the user's connection or project `$$USER_ROLES.role` in a pipeline.
+
+Local accounts need a read grant or readWrite grant for ordinary queries,
+and readWrite for CRUD writes, collection and index changes, and the target
+of `$out` or `$merge`, including when explaining those stages. Changes apply
+to subsequent commands on existing connections. An empty list denies ordinary
+data access. Review existing users before upgrading.
+
+Coverage is partial. Administrative operations and system namespaces have
+additional restrictions. Custom roles, inheritance, complete command and
+cursor authorization, and collection-specific privileges remain unsupported.
+Do not use these checks as a tenant security boundary.
 
 ### Authentication Commands
 

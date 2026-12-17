@@ -162,8 +162,8 @@ func saslStartPlain(ctx context.Context, dbName string, doc *types.Document) err
 	return nil
 }
 
-// scramCredentialLookup looks up an user's credentials in the database.
-func (h *Handler) scramCredentialLookup(ctx context.Context, dbName, username, mechanism string) (*scram.StoredCredentials, error) { //nolint:lll // for readability
+// localUser looks up both components of the SCRAM identity.
+func (h *Handler) localUser(ctx context.Context, dbName, username string) (*types.Document, error) {
 	adminDB, err := h.b.Database("admin")
 	if err != nil {
 		return nil, lazyerrors.Error(err)
@@ -203,37 +203,13 @@ func (h *Handler) scramCredentialLookup(ctx context.Context, dbName, username, m
 		}
 
 		if matches {
-			credentials := must.NotFail(v.Get("credentials")).(*types.Document)
-
-			if !credentials.Has(mechanism) {
-				return nil, handlererrors.NewCommandErrorMsgWithArgument(
-					handlererrors.ErrMechanismUnavailable,
-					fmt.Sprintf(
-						"Unable to use %s based authentication for user without any %s credentials registered",
-						mechanism,
-						mechanism,
-					),
-					mechanism,
-				)
+			user, _ := v.Get("user")
+			db, _ := v.Get("db")
+			if user == username && db == dbName {
+				return v, nil
 			}
-
-			cred := must.NotFail(credentials.Get(mechanism)).(*types.Document)
-
-			salt := must.NotFail(base64.StdEncoding.DecodeString(must.NotFail(cred.Get("salt")).(string)))
-			storedKey := must.NotFail(base64.StdEncoding.DecodeString(must.NotFail(cred.Get("storedKey")).(string)))
-			serverKey := must.NotFail(base64.StdEncoding.DecodeString(must.NotFail(cred.Get("serverKey")).(string)))
-
-			return &scram.StoredCredentials{
-				KeyFactors: scram.KeyFactors{
-					Salt:  string(salt),
-					Iters: int(must.NotFail(cred.Get("iterationCount")).(int32)),
-				},
-				StoredKey: storedKey,
-				ServerKey: serverKey,
-			}, nil
 		}
 	}
-
 	h.L.WarnContext(ctx, "scramCredentialLookup: failed", slog.String("user", username))
 
 	return nil, handlererrors.NewCommandErrorMsgWithArgument(
@@ -241,6 +217,55 @@ func (h *Handler) scramCredentialLookup(ctx context.Context, dbName, username, m
 		"Authentication failed.",
 		"scramCredentialLookup",
 	)
+}
+
+// scramCredentialLookup looks up an user's credentials in the database.
+func (h *Handler) scramCredentialLookup(ctx context.Context, dbName, username, mechanism string, userID *string) (*scram.StoredCredentials, error) { //nolint:lll // for readability
+	v, err := h.localUser(ctx, dbName, username)
+	if err != nil {
+		return nil, err
+	}
+	*userID = localUserID(v)
+	if *userID == "" {
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrAuthenticationFailed, "Authentication failed.")
+	}
+	credentials := must.NotFail(v.Get("credentials")).(*types.Document)
+
+	if !credentials.Has(mechanism) {
+		return nil, handlererrors.NewCommandErrorMsgWithArgument(
+			handlererrors.ErrMechanismUnavailable,
+			fmt.Sprintf(
+				"Unable to use %s based authentication for user without any %s credentials registered",
+				mechanism,
+				mechanism,
+			),
+			mechanism,
+		)
+	}
+
+	cred := must.NotFail(credentials.Get(mechanism)).(*types.Document)
+
+	salt := must.NotFail(base64.StdEncoding.DecodeString(must.NotFail(cred.Get("salt")).(string)))
+	storedKey := must.NotFail(base64.StdEncoding.DecodeString(must.NotFail(cred.Get("storedKey")).(string)))
+	serverKey := must.NotFail(base64.StdEncoding.DecodeString(must.NotFail(cred.Get("serverKey")).(string)))
+
+	return &scram.StoredCredentials{
+		KeyFactors: scram.KeyFactors{
+			Salt:  string(salt),
+			Iters: int(must.NotFail(cred.Get("iterationCount")).(int32)),
+		},
+		StoredKey: storedKey,
+		ServerKey: serverKey,
+	}, nil
+}
+
+func localUserID(v *types.Document) string {
+	id, _ := v.Get("userId")
+	binary, ok := id.(types.Binary)
+	if !ok || binary.Subtype != types.BinaryUUID || len(binary.B) != 16 {
+		return ""
+	}
+	return string(binary.B)
 }
 
 // saslStartSCRAM extracts the initial challenge and attempts to move the
@@ -267,8 +292,9 @@ func (h *Handler) saslStartSCRAM(ctx context.Context, dbName, mechanism string, 
 		panic("unsupported SCRAM mechanism")
 	}
 
+	var userID string
 	scramServer, err := f.NewServer(func(username string) (scram.StoredCredentials, error) {
-		cred, lookupErr := h.scramCredentialLookup(ctx, dbName, username, mechanism)
+		cred, lookupErr := h.scramCredentialLookup(ctx, dbName, username, mechanism, &userID)
 		if lookupErr != nil {
 			return scram.StoredCredentials{}, lookupErr
 		}
@@ -302,6 +328,7 @@ func (h *Handler) saslStartSCRAM(ctx context.Context, dbName, mechanism string, 
 	h.L.DebugContext(ctx, "saslStartSCRAM: step succeed", attrs...)
 
 	conninfo.Get(ctx).SetAuth(conv.Username(), "", conv, dbName)
+	conninfo.Get(ctx).SetUserID(userID)
 
 	return response, nil
 }

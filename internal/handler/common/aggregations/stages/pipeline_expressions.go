@@ -221,7 +221,7 @@ func BindPipelineNow(ctx context.Context, pipeline []any, now time.Time) error {
 func BindPipelineTimes(ctx context.Context, pipeline []any, now time.Time, stamp types.Timestamp) error {
 	replacements := map[string]any{
 		"$$NOW":        must.NotFail(types.NewDocument("$literal", now)),
-		"$$USER_ROLES": must.NotFail(types.NewDocument("$literal", common.AuthenticatedUserRoles())),
+		"$$USER_ROLES": must.NotFail(types.NewDocument("$literal", common.ExpressionRoles(ctx))),
 	}
 	if stamp != 0 {
 		replacements["$$CLUSTER_TIME"] = must.NotFail(types.NewDocument("$literal", stamp))

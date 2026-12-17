@@ -109,6 +109,11 @@ Server, grant permission to create tables in the user's default schema.
 The storage URL is the SQL service account. To authenticate MongoDB clients,
 enable `--test-enable-new-auth` and configure an initial SCRAM-SHA-256 user with
 the `--setup-database`, `--setup-username`, and `--setup-password` options.
+Keep this trusted account configured to manage local users. Assign
+[`read` and `readWrite` database roles](docs/reference/supported-commands.md#local-database-roles)
+before upgrading users with empty grants. Authorization coverage is partial.
+Do not rely on this experimental mode for tenant isolation.
+
 
 Point the URL at a dedicated test database before running these commands:
 

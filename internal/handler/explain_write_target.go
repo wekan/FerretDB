@@ -24,6 +24,7 @@ import (
 	"github.com/cockroachdb/apd/v3"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/stages"
@@ -73,7 +74,7 @@ func (h *Handler) validateAggregationWriteTarget(ctx context.Context, stage stri
 		return err
 	}
 	db, _ := aggregateWriteNamespace(must.NotFail(command.Get("$db")).(string), target)
-	return validateAggregationWriteDatabase(stage, db)
+	return authorizeAggregationTarget(ctx, stage, db)
 }
 
 // aggregateWriteNamespace resolves a validated string or document target.
@@ -253,12 +254,15 @@ func (h *Handler) validateExplainMerge(ctx context.Context, spec, command, colla
 	}
 	target := must.NotFail(spec.Get("into"))
 	database, collection := aggregateWriteNamespace(must.NotFail(command.Get("$db")).(string), target)
+	if err := authorizeAggregationTarget(ctx, "$merge", database); err != nil {
+		return err
+	}
 	if len(keys) != 0 {
 		if err := h.validateExplainMergeIndex(ctx, database, collection, keys, collation); err != nil {
 			return err
 		}
 	}
-	return validateAggregationWriteDatabase("$merge", database)
+	return nil
 }
 
 // validateExplainMergePipeline parses the matched pipeline without executing
@@ -672,4 +676,15 @@ func explainWriteFieldType(field string, value any, expected string) error {
 func invalidExplainMergeMode(field, value string) error {
 	return handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue,
 		fmt.Sprintf("Enumeration value '%s' for field '%s' is not a valid value.", value, field))
+}
+
+// authorizeAggregationTarget runs before any destination metadata lookup.
+func authorizeAggregationTarget(ctx context.Context, stage, db string) error {
+	if err := validateAggregationWriteDatabase(stage, db); err != nil {
+		return err
+	}
+	if !common.HasDatabaseRole(ctx, db, true) {
+		return handlererrors.NewCommandErrorMsg(handlererrors.ErrUnauthorized, "Not authorized to write "+stage+" destination in "+db)
+	}
+	return nil
 }

@@ -36,8 +36,12 @@ func (h *Handler) MsgDropUser(connCtx context.Context, msg *wire.OpMsg) (*wire.O
 	if err != nil {
 		return nil, lazyerrors.Error(err)
 	}
+	connCtx, err = h.prepareWriteConcern(connCtx, document)
+	if err != nil {
+		return nil, err
+	}
 
-	common.Ignored(document, h.L, "writeConcern", "comment")
+	common.Ignored(document, h.L, "comment")
 
 	dbName, err := common.GetRequiredParam[string](document, "$db")
 	if err != nil {
@@ -73,7 +77,7 @@ func (h *Handler) MsgDropUser(connCtx context.Context, msg *wire.OpMsg) (*wire.O
 		)
 	}
 
-	return documentOpMsg(
+	return h.operationReply(connCtx, document,
 		must.NotFail(types.NewDocument(
 			"ok", float64(1),
 		)),

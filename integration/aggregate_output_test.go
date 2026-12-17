@@ -782,3 +782,102 @@ func TestAggregateMergeByteBoundary(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateRoleDestinations(t *testing.T) {
+	s := setup.SetupWithOpts(t, nil)
+	ctx, source := s.Ctx, s.Collection
+	db := source.Database()
+	if setup.IsMongoDB(t) {
+		var status bson.M
+		require.NoError(t, db.RunCommand(ctx, bson.D{{"connectionStatus", 1}}).Decode(&status))
+		if len(status["authInfo"].(bson.M)["authenticatedUsers"].(bson.A)) == 0 {
+			t.Skip("requires authentication")
+		}
+	}
+	target := db.Client().Database("roles_" + primitive.NewObjectID().Hex())
+	defer func() { require.NoError(t, target.Drop(ctx)) }()
+	_, err := source.InsertOne(ctx, bson.M{"_id": 1})
+	require.NoError(t, err)
+	username := "roles_" + primitive.NewObjectID().Hex()
+	grants := bson.A{"read", "read", bson.M{"role": "readWrite", "db": target.Name()}}
+	create := bson.D{{"createUser", username}, {"roles", grants}, {"pwd", "test-pass"}}
+	require.NoError(t, db.RunCommand(ctx, create).Err())
+	drop := bson.D{{"dropUser", username}}
+	defer func() { require.NoError(t, db.RunCommand(ctx, drop).Err()) }()
+	client, err := mongo.Connect(ctx, options.Client().ApplyURI(s.MongoDBURI).SetMaxPoolSize(1).SetAuth(options.Credential{AuthSource: db.Name(), Username: username, Password: "test-pass", AuthMechanism: "SCRAM-SHA-256"}))
+	require.NoError(t, err)
+	defer func() { require.NoError(t, client.Disconnect(ctx)) }()
+	reader := client.Database(db.Name())
+	denied := func(err error) {
+		t.Helper()
+		var ce mongo.CommandError
+		require.ErrorAs(t, err, &ce)
+		require.EqualValues(t, 13, ce.Code)
+	}
+	var status bson.M
+	require.NoError(t, reader.RunCommand(ctx, bson.D{{"connectionStatus", 1}}).Decode(&status))
+	require.ElementsMatch(t, bson.A{bson.M{"role": "read", "db": db.Name()}, grants[2]}, status["authInfo"].(bson.M)["authenticatedUserRoles"])
+	var row bson.M
+	require.NoError(t, reader.Collection(source.Name()).FindOne(ctx, bson.M{}, options.FindOne().SetProjection(bson.M{"r": "$$USER_ROLES"})).Decode(&row))
+	require.ElementsMatch(t, bson.A{bson.M{"role": "read", "db": db.Name(), "_id": db.Name() + ".read"}, bson.M{"role": "readWrite", "db": target.Name(), "_id": target.Name() + ".readWrite"}}, row["r"])
+	denied(reader.RunCommand(ctx, bson.D{{"updateUser", username}, {"roles", bson.A{"readWrite"}}}).Err())
+	denied(reader.RunCommand(ctx, bson.D{{"insert", source.Name()}, {"documents", bson.A{bson.M{"_id": 2}}}}).Err())
+	run := func(stage string, dest any, explain bool) error {
+		cmd := bson.D{{"aggregate", source.Name()}, {"pipeline", bson.A{bson.M{stage: dest}}}, {"cursor", bson.D{}}}
+		if explain {
+			cmd = bson.D{{"explain", cmd}}
+		}
+		return reader.RunCommand(ctx, cmd).Err()
+	}
+	for _, stage := range []string{"$out", "$merge"} {
+		denied(run(stage, "forbidden", false))
+		denied(run(stage, "forbidden", true))
+		ns := bson.M{"db": target.Name(), "coll": stage[1:] + "_allowed"}
+		dest := ns
+		if stage == "$merge" {
+			dest = bson.M{"into": ns}
+		}
+		require.NoError(t, run(stage, dest, false))
+		require.NoError(t, target.Collection(ns["coll"].(string)).FindOne(ctx, bson.M{"_id": 1}).Err())
+	}
+	names, err := db.ListCollectionNames(ctx, bson.M{"name": "forbidden"})
+	require.NoError(t, err)
+	require.Empty(t, names)
+	require.NoError(t, db.RunCommand(ctx, bson.D{{"updateUser", username}, {"roles", bson.A{"read"}}}).Err())
+	denied(run("$merge", bson.M{"into": bson.M{"db": target.Name(), "coll": "after_revoke"}, "on": "unindexed"}, false))
+	denied(run("$out", bson.M{"db": target.Name(), "coll": "after_revoke"}, false))
+	change := func(command string, roles bson.A) error {
+		return db.RunCommand(ctx, bson.D{{command, username}, {"roles", roles}}).Err()
+	}
+	denied(reader.RunCommand(ctx, bson.D{{"grantRolesToUser", username}, {"roles", bson.A{"readWrite"}}}).Err())
+	for _, name := range []string{"grantRolesToUser", "revokeRolesFromUser"} {
+		var ce mongo.CommandError
+		require.ErrorAs(t, change(name, bson.A{}), &ce)
+		require.EqualValues(t, 2, ce.Code)
+		require.ErrorAs(t, change(name, bson.A{"unknownRole"}), &ce)
+		require.EqualValues(t, 31, ce.Code)
+		require.Equal(t, "RoleNotFound", ce.Name)
+		for range 2 {
+			require.NoError(t, change(name, bson.A{grants[2]}))
+		}
+		dst := bson.M{"db": target.Name(), "coll": "after_grant"}
+		if name == "grantRolesToUser" {
+			require.NoError(t, run("$out", dst, false))
+		} else {
+			denied(run("$out", dst, false))
+		}
+	}
+	cur, err := reader.Collection(source.Name()).Aggregate(ctx, bson.A{bson.M{"$project": bson.M{"names": "$$USER_ROLES.role"}}})
+	require.NoError(t, err)
+	var docs []bson.M
+	require.NoError(t, cur.All(ctx, &docs))
+	require.Len(t, docs, 1)
+	require.Equal(t, bson.A{"read"}, docs[0]["names"])
+	require.NoError(t, change("updateUser", bson.A{}))
+	denied(reader.RunCommand(ctx, bson.D{{"find", source.Name()}, {"filter", bson.M{}}}).Err())
+	if !setup.IsMongoDB(t) {
+		require.NoError(t, db.RunCommand(ctx, drop).Err())
+		require.NoError(t, db.RunCommand(ctx, create).Err())
+		denied(run("$out", bson.M{"db": target.Name(), "coll": "after_recreate"}, false))
+	}
+}

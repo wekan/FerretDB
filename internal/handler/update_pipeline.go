@@ -35,7 +35,7 @@ func (h *Handler) writeCommandBindings(ctx context.Context, command, bindings *t
 		return nil, err
 	}
 	if referencesSystemVariables(command) {
-		h.bindSystemVariables(vars)
+		h.bindSystemVariables(ctx, vars)
 	}
 	return vars, nil
 }
