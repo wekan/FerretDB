@@ -76,7 +76,7 @@ func (r *Registry) TouchCursorSession(ctx context.Context, request *types.Docume
 	if info == nil || info.ctx != s.ctx || info.ended {
 		return handlererrors.NewCommandErrorMsg(handlererrors.ErrCursorNotFound, "Cursor session has ended")
 	}
-	if time.Since(info.lastUsed) > r.timeout {
+	if info.activeWrites == 0 && time.Since(info.lastUsed) > r.timeout {
 		r.deleteSessions(s.user, []uuid.UUID{id}, "expired")
 		return handlererrors.NewCommandErrorMsg(handlererrors.ErrCursorNotFound, "Cursor session has expired")
 	}

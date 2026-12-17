@@ -1399,6 +1399,15 @@ that are still preparing their first batch. Reusing the logical session ID
 starts a new session lifetime. A backend call that ignores cancellation
 can delay the reply.
 
+For writes outside a transaction, FerretDB watches the logical session
+before waiting for the server's write lock. Queued and running writes keep
+their session active until they finish. Explicitly ending the session interrupts
+a queued insert, update, delete or `findAndModify` with code 11601.
+The queued write cannot resume when the lock becomes available, even if
+the client reuses the session ID. Cancellation also signals a running
+write, including an update pipeline evaluating an expression. Changes
+already committed outside a transaction can persist after interruption.
+
 If `killOp` interrupts a transaction’s active `getMore`, the client receives
 `Interrupted` (11601). Ending the session with `killSessions` or `endSessions`
 during the batch returns `CursorNotFound` (43). Both paths close the cursor

@@ -74,7 +74,7 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 	if err != nil {
 		return nil, err
 	}
-	defer watchReadSession(connCtx, cursorSession.Context())()
+	defer watchOperationSession(connCtx, cursorSession.Context())()
 
 	if err := common.Unimplemented(document, "explain"); err != nil {
 		return nil, err

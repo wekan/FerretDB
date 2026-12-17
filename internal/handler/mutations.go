@@ -65,11 +65,28 @@ func (h *Handler) serializeMutationCommands() {
 			if inTransaction(ctx) {
 				return inner(ctx, msg)
 			}
+			// Bind before waiting. A replacement session with the same ID
+			// must never revive a write queued by the previous generation.
+			var sessionCtx context.Context
+			if op, _ := ctx.Value(operationContextKey{}).(*operationLifetime); op != nil && op.lsid != nil {
+				var done func()
+				var err error
+				sessionCtx, done, err = h.sessions.BeginWrite(ctx, op.lsid)
+				if err != nil {
+					return nil, err
+				}
+				defer done()
+				defer watchOperationSession(ctx, sessionCtx)()
+			}
 			release, err := h.lockMutation(ctx)
 			if err != nil {
 				return nil, err
 			}
 			defer release()
+			// The gate can become available before AfterFunc runs.
+			if sessionCtx != nil && sessionCtx.Err() != nil {
+				return nil, sessionCtx.Err()
+			}
 			response, err := inner(ctx, msg)
 			// CRUD and catalog writes publish when constructing their session reply.
 			if err == nil && !publishesWriteTime(name) {

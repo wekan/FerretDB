@@ -44,7 +44,7 @@ func (h *Handler) MsgCount(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMs
 	if err != nil {
 		return nil, err
 	}
-	defer watchReadSession(connCtx, cursorSession.Context())()
+	defer watchOperationSession(connCtx, cursorSession.Context())()
 
 	if err := requireBinaryCollation(document); err != nil {
 		return nil, err

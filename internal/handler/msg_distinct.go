@@ -45,7 +45,7 @@ func (h *Handler) MsgDistinct(connCtx context.Context, msg *wire.OpMsg) (*wire.O
 	if err != nil {
 		return nil, err
 	}
-	defer watchReadSession(connCtx, cursorSession.Context())()
+	defer watchOperationSession(connCtx, cursorSession.Context())()
 
 	if err := requireBinaryCollation(document); err != nil {
 		return nil, err

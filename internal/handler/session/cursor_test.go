@@ -49,3 +49,38 @@ func TestCursorSessionExpiresAndCannotBeRevived(t *testing.T) {
 	require.Error(t, registry.TouchCursorSession(ctx, request, old))
 	require.NoError(t, registry.TouchCursorSession(ctx, request, replacement))
 }
+
+func TestWriteSessionLifetime(t *testing.T) {
+	ctx := conninfo.Ctx(context.Background(), conninfo.New())
+	r := NewRegistry(time.Hour, testutil.Logger(t))
+	t.Cleanup(r.Stop)
+	id := uuid.New()
+	lsid := must.NotFail(types.NewDocument("id", types.Binary{Subtype: types.BinaryUUID, B: id[:]}))
+	age := func() {
+		r.rw.Lock()
+		r.sessions[getUserID(ctx)][id].lastUsed = time.Now().Add(-2 * time.Hour)
+		r.rw.Unlock()
+		r.DeleteExpired()
+	}
+	first, releaseFirst, err := r.BeginWrite(ctx, lsid)
+	require.NoError(t, err)
+	age()
+	require.NoError(t, first.Err())
+	require.Len(t, r.LocalSessions(ctx), 1)
+	second, releaseSecond, err := r.BeginWrite(ctx, lsid)
+	require.NoError(t, err)
+	require.Same(t, first, second)
+	releaseFirst()
+	age()
+	require.NoError(t, second.Err())
+	r.EndSessions(ctx, []uuid.UUID{id})
+	require.ErrorIs(t, second.Err(), context.Canceled)
+	replacement, done, err := r.BeginWrite(ctx, lsid)
+	require.NoError(t, err)
+	releaseSecond()
+	age()
+	require.NoError(t, replacement.Err())
+	done()
+	age()
+	require.ErrorIs(t, replacement.Err(), context.Canceled)
+}

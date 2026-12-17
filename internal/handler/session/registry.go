@@ -138,7 +138,7 @@ func (r *Registry) LocalSessions(ctx context.Context) []LocalSession {
 	sessions := r.sessions[user]
 	result := make([]LocalSession, 0, len(sessions))
 	for id, info := range sessions {
-		if id != uuid.Nil && !info.ended && now.Sub(info.lastUsed) <= r.timeout {
+		if id != uuid.Nil && !info.ended && (info.activeWrites > 0 || now.Sub(info.lastUsed) <= r.timeout) {
 			result = append(result, LocalSession{ID: id, User: user, LastUse: info.lastUsed})
 		}
 	}
@@ -158,7 +158,7 @@ func (r *Registry) CatalogSnapshot() []backends.SessionRecord {
 	var records []backends.SessionRecord
 	for user, sessions := range r.sessions {
 		for id, info := range sessions {
-			if id != uuid.Nil && !info.ended && !info.lastUsed.Before(cutoff) {
+			if id != uuid.Nil && !info.ended && (info.activeWrites > 0 || !info.lastUsed.Before(cutoff)) {
 				records = append(records, backends.SessionRecord{ID: id, User: user, LastUse: info.lastUsed})
 			}
 		}
@@ -194,6 +194,31 @@ func (r *Registry) NewSession(ctx context.Context) uuid.UUID {
 	r.created.WithLabelValues("explicit").Inc()
 
 	return sessionID
+}
+
+// BeginWrite keeps a queued or executing mutation from being treated as
+// idle. Explicit termination still cancels it. Release updates only the
+// original generation, even when the client has already reused the ID.
+func (r *Registry) BeginWrite(ctx context.Context, lsid any) (context.Context, func(), error) {
+	id, err := parseSessionUUID(lsid)
+	if err != nil {
+		return nil, nil, err
+	}
+	if id == uuid.Nil {
+		return context.Background(), func() {}, nil
+	}
+	user := getUserID(ctx)
+	r.rw.Lock()
+	defer r.rw.Unlock()
+	r.createOrUpdateSessions(ctx, user, []uuid.UUID{id})
+	info := r.sessions[user][id]
+	info.activeWrites++
+	return info.ctx, func() {
+		r.rw.Lock()
+		defer r.rw.Unlock()
+		info.activeWrites--
+		info.lastUsed = time.Now()
+	}, nil
 }
 
 // EndSessions marks the given sessions of the current user as ended.
@@ -261,7 +286,7 @@ func (r *Registry) createOrUpdateSessions(ctx context.Context, userID UserID, se
 		if info := r.sessions[userID][sessionID]; info != nil {
 			if info.ended {
 				r.deleteSessions(userID, []uuid.UUID{sessionID}, "ended")
-			} else if time.Since(info.lastUsed) > r.timeout {
+			} else if info.activeWrites == 0 && time.Since(info.lastUsed) > r.timeout {
 				r.deleteSessions(userID, []uuid.UUID{sessionID}, "expired")
 			} else {
 				info.lastUsed = time.Now()
@@ -374,7 +399,7 @@ func (r *Registry) DeleteExpired() {
 				continue
 			}
 
-			if time.Since(s.lastUsed) > r.timeout {
+			if s.activeWrites == 0 && time.Since(s.lastUsed) > r.timeout {
 				toExpire[userID] = append(toExpire[userID], sessionID)
 			}
 		}

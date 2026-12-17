@@ -40,6 +40,7 @@ type operationLifetime struct {
 	cancel             context.CancelCauseFunc
 	retained           bool
 	sessionInterrupted bool
+	lsid               any
 }
 
 type diagnosticConnection struct {
@@ -149,6 +150,9 @@ func (h *Handler) BeginOperation(ctx context.Context, request *types.Document) (
 
 	ctx, cancel := context.WithCancelCause(ctx)
 	lifetime := &operationLifetime{cancel: cancel}
+	// Keep only the session field so queued mutations do not need to
+	// decode the entire write batch again before acquiring the gate.
+	lifetime.lsid, _ = request.Get("lsid")
 	ctx = context.WithValue(ctx, operationContextKey{}, lifetime)
 	op.cancel = cancel
 
@@ -170,9 +174,9 @@ func (h *Handler) BeginOperation(ctx context.Context, request *types.Document) (
 	}
 }
 
-// watchReadSession interrupts the wire operation even before the first
-// cursor batch exists. The cursor manages its own lifetime after handoff.
-func watchReadSession(ctx, sessionCtx context.Context) func() {
+// watchOperationSession interrupts a running wire command or a queued write.
+// A cursor manages its own lifetime after handoff.
+func watchOperationSession(ctx, sessionCtx context.Context) func() {
 	lifetime, ok := ctx.Value(operationContextKey{}).(*operationLifetime)
 	if !ok || sessionCtx.Done() == nil {
 		return func() {}

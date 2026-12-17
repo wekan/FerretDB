@@ -371,3 +371,70 @@ func TestInterruptSessionRead(t *testing.T) {
 		})
 	}
 }
+
+// TestInterruptSessionWrite holds the mutation gate until the queued command
+// has returned, so cancellation cannot be confused with ordinary completion.
+func TestInterruptSessionWrite(t *testing.T) {
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) {
+		t.Skip("requires local transactions")
+	}
+	ctx, coll := setup.Setup(t)
+	db := coll.Database()
+	admin := db.Client().Database("admin")
+	_, err := coll.InsertOne(ctx, bson.M{"_id": 1})
+	require.NoError(t, err)
+	holder, err := db.Client().StartSession()
+	require.NoError(t, err)
+	defer holder.EndSession(ctx)
+	writer, err := db.Client().StartSession()
+	require.NoError(t, err)
+	defer writer.EndSession(ctx)
+	require.NoError(t, holder.StartTransaction())
+	_, err = coll.InsertOne(mongo.NewSessionContext(ctx, holder), bson.M{"_id": 2})
+	require.NoError(t, err)
+	interrupt := func(cmd bson.D, name string) {
+		t.Helper()
+		writeCtx, cancel := context.WithTimeout(mongo.NewSessionContext(ctx, writer), 10*time.Second)
+		defer cancel()
+		result := make(chan error, 1)
+		go func() { result <- db.RunCommand(writeCtx, cmd).Err() }()
+		require.Eventually(t, func() bool {
+			c, err := admin.Aggregate(ctx, bson.A{
+				bson.M{"$currentOp": bson.M{}},
+				bson.M{"$match": bson.M{"active": true, "command." + cmd[0].Key: coll.Name(), "ns": db.Name() + "." + coll.Name()}},
+			})
+			if err != nil {
+				return false
+			}
+			defer c.Close(ctx)
+			return c.Next(ctx)
+		}, 4*time.Second, 25*time.Millisecond)
+		require.NoError(t, admin.RunCommand(ctx, bson.D{{name, bson.A{writer.ID()}}}).Err())
+		select {
+		case err := <-result:
+			var ce mongo.CommandError
+			require.ErrorAs(t, err, &ce)
+			require.EqualValues(t, 11601, ce.Code)
+		case <-time.After(3 * time.Second):
+			t.Fatalf("%s still waiting after %s", cmd[0].Key, name)
+		}
+	}
+	for i, cmd := range []bson.D{
+		{{"insert", coll.Name()}, {"documents", bson.A{bson.M{"_id": 3}}}},
+		{{"update", coll.Name()}, {"updates", bson.A{bson.M{"q": bson.M{}, "u": bson.M{"$set": bson.M{"changed": true}}}}}},
+		{{"delete", coll.Name()}, {"deletes", bson.A{bson.M{"q": bson.M{}, "limit": 1}}}},
+		{{"findAndModify", coll.Name()}, {"query", bson.M{}}, {"remove", true}},
+	} {
+		interrupt(cmd, []string{"killSessions", "endSessions"}[i%2])
+	}
+	require.NoError(t, holder.AbortTransaction(ctx))
+	// Now interrupt an update evaluating an expression with the gate free.
+	fn := bson.M{"body": "function() { var end = Date.now() + 8000; while (Date.now() < end) {} return 1; }", "args": bson.A{}, "lang": "js"}
+	pipeline := bson.A{bson.M{"$set": bson.M{"changed": bson.M{"$function": fn}}}}
+	interrupt(bson.D{{"update", coll.Name()}, {"updates", bson.A{bson.M{"q": bson.M{"_id": 1}, "u": pipeline}}}}, "killSessions")
+	_, err = coll.InsertOne(mongo.NewSessionContext(ctx, writer), bson.M{"_id": 3})
+	require.NoError(t, err)
+	n, err := coll.CountDocuments(ctx, bson.M{"changed": bson.M{"$exists": false}})
+	require.NoError(t, err)
+	require.EqualValues(t, 2, n)
+}

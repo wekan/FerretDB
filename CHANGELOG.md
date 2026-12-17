@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Cancel queued and running serialized writes when their logical session
+  ends. Recheck the session after acquiring the write lock so a terminated
+  request cannot resume when a competing transaction finishes. Keep the
+  waiting session active while an idle transaction expires.
+
 - Interrupt active `find`, `aggregate`, `count` and `distinct` reads when
   their logical session ends. Preserve error 11601 when cursor cleanup
   races with cancellation of the first batch.

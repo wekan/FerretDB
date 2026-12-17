@@ -51,11 +51,12 @@ type sessionInfo struct {
 	txn   *transaction
 	retry *RetryHistory
 
-	created  time.Time
-	lastUsed time.Time
-	ended    bool
-	ctx      context.Context
-	cancel   context.CancelFunc
+	created      time.Time
+	lastUsed     time.Time
+	activeWrites int
+	ended        bool
+	ctx          context.Context
+	cancel       context.CancelFunc
 
 	token *resource.Token
 }
@@ -92,6 +93,10 @@ func getSessionUUID(spec *types.Document) (uuid.UUID, error) {
 	}
 
 	v, _ := spec.Get("lsid")
+	return parseSessionUUID(v)
+}
+
+func parseSessionUUID(v any) (uuid.UUID, error) {
 	if v == nil {
 		return uuid.Nil, nil
 	}
