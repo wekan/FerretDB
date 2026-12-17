@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Support `startOfWeek`, timestamp and ObjectId endpoints in `$dateDiff`.
+  Count sub-day boundaries across UTC offset changes, detect millisecond
+  overflow and validate constant options before scanning documents.
+
 - Match MongoDB 8.0 calendar arithmetic across skipped and repeated
   local times in `$dateAdd` and `$dateSubtract`. Preserve the starting
   offset when possible and advance through gaps by their actual length.

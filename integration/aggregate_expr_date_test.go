@@ -467,3 +467,89 @@ func TestAggregateDateArithmeticErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestAggregateDateDiffBoundaries(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertOne(ctx, bson.D{{"_id", 1}, {"weekday", "mOn"}})
+	require.NoError(t, err)
+	instant := func(s string) time.Time { v, err := time.Parse(time.RFC3339, s); require.NoError(t, err); return v }
+	sunday := instant("2024-03-10T00:00:00Z")
+	monday := instant("2024-03-11T00:00:00Z")
+	for _, tc := range []struct {
+		name, unit, zone  string
+		start, end, first any
+		want              int64
+	}{
+		{"DefaultSunday", "week", "UTC", sunday, monday, nil, 0},
+		{"FieldMonday", "week", "UTC", sunday, monday, "$weekday", 1},
+		{"ReverseMonday", "week", "UTC", monday, sunday, "MONDAY", -1},
+		{"BeforeEpoch", "week", "UTC", time.UnixMilli(-1), time.UnixMilli(0), "thu", 1},
+		{"LocalWeek", "week", "America/New_York", sunday, monday, "sunday", 1},
+		{"SpringHour", "hour", "America/New_York", instant("2024-03-10T06:30:00Z"), instant("2024-03-10T07:30:00Z"), nil, 1},
+		{"FallHour", "hour", "America/New_York", instant("2024-11-03T05:30:00Z"), instant("2024-11-03T06:30:00Z"), nil, 1},
+		{"HalfHour", "minute", "Australia/Lord_Howe", instant("2024-04-06T14:45:00Z"), instant("2024-04-06T15:15:00Z"), nil, 30},
+		{"LocalHour", "hour", "Asia/Kathmandu", instant("2024-01-01T00:10:00Z"), instant("2024-01-01T00:20:00Z"), nil, 1},
+		{"CivilDay", "day", "America/New_York", instant("2024-03-09T17:00:00Z"), instant("2024-03-10T16:00:00Z"), nil, 1},
+		{"IgnoreWeekday", "day", "UTC", sunday, monday, 1, 1},
+		{"BSONDates", "second", "UTC", primitive.Timestamp{T: 10, I: 1}, primitive.ObjectID{0, 0, 0, 20}, nil, 10},
+		{"NegativeMillis", "second", "UTC", time.UnixMilli(-1), time.UnixMilli(0), nil, 1},
+		{"FullRange", "second", "UTC", time.UnixMilli(math.MinInt64), time.UnixMilli(math.MaxInt64), nil, 18446744073709551},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := bson.D{{"startDate", tc.start}, {"endDate", tc.end}, {"unit", tc.unit}, {"timezone", tc.zone}}
+			if tc.first != nil {
+				spec = append(spec, bson.E{"startOfWeek", tc.first})
+			}
+			cur, err := c.Aggregate(ctx, bson.A{bson.D{{"$project", bson.D{{"v", bson.D{{"$dateDiff", spec}}}}}}})
+			require.NoError(t, err)
+			var rows []bson.M
+			require.NoError(t, cur.All(ctx, &rows))
+			require.Len(t, rows, 1)
+			require.Equal(t, tc.want, rows[0]["v"])
+		})
+	}
+}
+
+func TestAggregateDateDiffValidation(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertOne(ctx, bson.D{{"_id", 1}})
+	require.NoError(t, err)
+	epoch := time.UnixMilli(0)
+	for _, tc := range []struct {
+		name string
+		spec any
+		code int32
+	}{
+		{"Array", bson.A{}, 5166301},
+		{"Unknown", bson.D{{"other", 1}}, 5166302},
+		{"MissingStart", bson.D{}, 5166303},
+		{"MissingEnd", bson.D{{"startDate", epoch}}, 5166304},
+		{"MissingUnit", bson.D{{"startDate", epoch}, {"endDate", epoch}}, 5166305},
+		{"UnknownFirst", bson.D{{"unit", bson.D{{"$divide", 1}}}, {"other", 1}}, 5166302},
+		{"MissingFirst", bson.D{{"unit", bson.D{{"$divide", 1}}}}, 5166303},
+		{"StartSyntaxFirst", bson.D{{"unit", bson.D{{"$bad", 1}}}, {"startDate", bson.D{{"$divide", 1}}}, {"endDate", epoch}}, 16020},
+		{"ZoneSyntaxBeforeWeekday", bson.D{{"startOfWeek", bson.D{{"$divide", 1}}}, {"timezone", bson.D{{"$bad", 1}}}, {"startDate", epoch}, {"endDate", epoch}, {"unit", "week"}}, 168},
+		{"StartType", bson.D{{"startDate", 1}, {"endDate", epoch}, {"unit", "year"}}, 5166307},
+		{"EndType", bson.D{{"startDate", epoch}, {"endDate", 1}, {"unit", "day"}}, 5166307},
+		{"Unit", bson.D{{"startDate", "$d"}, {"endDate", epoch}, {"unit", "days"}}, 9},
+		{"UnitType", bson.D{{"startDate", "$d"}, {"endDate", epoch}, {"unit", 1}}, 5439013},
+		{"Zone", bson.D{{"startDate", "$d"}, {"endDate", epoch}, {"unit", "week"}, {"timezone", "bad"}}, 40485},
+		{"Weekday", bson.D{{"startDate", "$d"}, {"endDate", epoch}, {"unit", "week"}, {"startOfWeek", "abc"}}, 5439016},
+		{"WeekdayType", bson.D{{"startDate", "$d"}, {"endDate", epoch}, {"unit", "day"}, {"startOfWeek", 1}}, 5439015},
+		{"Overflow", bson.D{{"startDate", time.UnixMilli(math.MinInt64)}, {"endDate", epoch}, {"unit", "millisecond"}}, 5166308},
+		{"Underflow", bson.D{{"startDate", time.UnixMilli(math.MaxInt64)}, {"endDate", time.UnixMilli(-2)}, {"unit", "millisecond"}}, 5166308},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cur, err := c.Aggregate(ctx, bson.A{bson.D{{"$match", bson.D{{"_id", 0}}}}, bson.D{{"$project", bson.D{{"v", bson.D{{"$dateDiff", tc.spec}}}}}}})
+			if err == nil {
+				var rows []bson.D
+				err = cur.All(ctx, &rows)
+			}
+			var commandErr mongo.CommandError
+			require.ErrorAs(t, err, &commandErr)
+			require.Equal(t, tc.code, commandErr.Code)
+		})
+	}
+}

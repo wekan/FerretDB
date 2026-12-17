@@ -645,65 +645,137 @@ func newDateDiff(args ...any) (Operator, error) {
 		)
 	}
 
-	spec, ok := args[0].(*types.Document)
-	if !ok {
-		return nil, dateParseError("$dateDiff", "$dateDiff only supports an object as its argument")
-	}
+	return parseDateDiff(args[0], nil)
+}
 
-	for _, k := range []string{"startDate", "endDate", "unit"} {
-		if !spec.Has(k) {
-			return nil, dateParseError("$dateDiff", fmt.Sprintf("Missing '%s' parameter to $dateDiff", k))
+func parseDateDiff(expr any, validate func(any) error) (Operator, error) {
+	spec, ok := expr.(*types.Document)
+	if !ok {
+		return nil, handlererrors.NewCommandErrorMsg(5166301, "$dateDiff only supports an object as its argument")
+	}
+	for _, key := range spec.Keys() {
+		switch key {
+		case "startDate", "endDate", "unit", "timezone", "startOfWeek":
+		default:
+			return nil, handlererrors.NewCommandErrorMsg(5166302, "Unrecognized argument to $dateDiff: "+key)
 		}
 	}
-
+	for i, key := range []string{"startDate", "endDate", "unit"} {
+		if !spec.Has(key) {
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrorCode(5166303+i), "Missing '"+key+"' parameter to $dateDiff")
+		}
+	}
+	if validate != nil {
+		for _, key := range []string{"startDate", "endDate", "unit", "timezone", "startOfWeek"} {
+			if arg, err := spec.Get(key); err == nil {
+				if err := validate(arg); err != nil {
+					return nil, err
+				}
+			}
+		}
+	}
 	return &dateDiff{spec: spec}, nil
+}
+
+func dateDiffWeekday(value any) (int, error) {
+	s, ok := value.(string)
+	if !ok {
+		return 0, handlererrors.NewCommandErrorMsg(5439015, "$dateDiff requires 'startOfWeek' to be a string, but got "+handlerparams.AliasFromType(value))
+	}
+	day, err := parseStartOfWeek(s)
+	if err != nil {
+		return 0, handlererrors.NewCommandErrorMsg(5439016, "$dateDiff parameter 'startOfWeek' value cannot be recognized as a day of a week: "+s)
+	}
+	return day, nil
+}
+
+func dateDiffEndpoint(key string, value any) (time.Time, error) {
+	switch value.(type) {
+	case time.Time, types.Timestamp, types.ObjectID:
+		v, err := toDateValueConv(value)
+		if err != nil {
+			return time.Time{}, err
+		}
+		return v.(time.Time), nil
+	default:
+		return time.Time{}, handlererrors.NewCommandErrorMsg(5166307, "$dateDiff requires '"+key+"' to be a date, but got "+handlerparams.AliasFromType(value))
+	}
 }
 
 // Process implements Operator interface.
 func (o *dateDiff) Process(doc *types.Document) (any, error) {
-	loc, tzNull, err := evalTimezone("$dateDiff", o.spec, doc)
+	eval := func(key string) (any, error) { return evaluateExpression(must.NotFail(o.spec.Get(key)), doc) }
+	startVal, err := eval("startDate")
 	if err != nil {
 		return nil, err
 	}
-
-	if tzNull {
+	if isNullValue(startVal) {
 		return types.Null, nil
 	}
-
-	startVal, err := evaluateExpression(must.NotFail(o.spec.Get("startDate")), doc)
+	endVal, err := eval("endDate")
 	if err != nil {
 		return nil, err
 	}
-
-	endVal, err := evaluateExpression(must.NotFail(o.spec.Get("endDate")), doc)
-	if err != nil {
-		return nil, err
-	}
-
-	unit, unitNull, err := evalString("$dateDiff", "unit", must.NotFail(o.spec.Get("unit")), doc)
-	if err != nil {
-		return nil, err
-	}
-
-	if isNullValue(startVal) || isNullValue(endVal) || unitNull {
+	if isNullValue(endVal) {
 		return types.Null, nil
 	}
-
-	start, err := asDate("$dateDiff", startVal)
+	u, err := eval("unit")
 	if err != nil {
 		return nil, err
 	}
-
-	end, err := asDate("$dateDiff", endVal)
+	if isNullValue(u) {
+		return types.Null, nil
+	}
+	unit, err := dateArithmeticUnit("$dateDiff", u)
 	if err != nil {
 		return nil, err
 	}
-
-	return diffTimeUnit("$dateDiff", start.In(loc), end.In(loc), unit)
+	first := 0
+	if unit == "week" && o.spec.Has("startOfWeek") {
+		v, err := eval("startOfWeek")
+		if err != nil {
+			return nil, err
+		}
+		if isNullValue(v) {
+			return types.Null, nil
+		}
+		first, err = dateDiffWeekday(v)
+		if err != nil {
+			return nil, err
+		}
+	}
+	loc := time.UTC
+	if o.spec.Has("timezone") {
+		tz, err := eval("timezone")
+		if err != nil {
+			return nil, err
+		}
+		if isNullValue(tz) {
+			return types.Null, nil
+		}
+		loc, err = dateArithmeticZone(tz)
+		if err != nil {
+			return nil, err
+		}
+	}
+	start, err := dateDiffEndpoint("startDate", startVal)
+	if err != nil {
+		return nil, err
+	}
+	end, err := dateDiffEndpoint("endDate", endVal)
+	if err != nil {
+		return nil, err
+	}
+	return diffTimeUnit("$dateDiff", start.In(loc), end.In(loc), unit, first)
 }
 
-// diffTimeUnit returns the number of unit boundaries crossed from start to end.
-func diffTimeUnit(name string, start, end time.Time, unit string) (int64, error) {
+// diffTimeUnit counts local boundaries, correcting sub-day units for
+// skipped or repeated intervals. Unix seconds leave room for zone offsets
+// even at the limits of signed BSON milliseconds.
+func diffTimeUnit(name string, start, end time.Time, unit string, first int) (int64, error) {
+	_, so := start.Zone()
+	_, eo := end.Zone()
+	s, e := start.Unix()+int64(so), end.Unix()+int64(eo)
 	switch unit {
 	case "year":
 		return int64(end.Year() - start.Year()), nil
@@ -718,21 +790,26 @@ func diffTimeUnit(name string, start, end time.Time, unit string) (int64, error)
 
 		return em - sm, nil
 	case "week":
-		return weekIndex(end) - weekIndex(start), nil
+		// Epoch day zero is Thursday, four days after Sunday.
+		shift := int64(4 - first)
+		return floorDiv(floorDiv(e, 86400)+shift, 7) - floorDiv(floorDiv(s, 86400)+shift, 7), nil
+	case "day":
+		return floorDiv(e, 86400) - floorDiv(s, 86400), nil
+	case "millisecond":
+		a, b := start.UnixMilli(), end.UnixMilli()
+		delta := b - a
+		if b > a && delta < 0 || b < a && delta > 0 {
+			return 0, handlererrors.NewCommandErrorMsg(5166308, "dateDiff overflowed")
+		}
+		return delta, nil
 	default:
 		ms, ok := unitMillis(unit)
 		if !ok {
 			return 0, invalidUnitError(name, unit)
 		}
-
-		return floorDiv(localMillis(end), ms) - floorDiv(localMillis(start), ms), nil
+		scale := ms / 1000
+		return floorDiv(e, scale) - floorDiv(s, scale) - int64(eo-so)/scale, nil
 	}
-}
-
-// weekIndex returns the Sunday-aligned week number of t since the Unix epoch.
-func weekIndex(t time.Time) int64 {
-	// Epoch day 0 (1970-01-01) is a Thursday; +4 aligns week boundaries to Sunday.
-	return floorDiv(floorDiv(localMillis(t), millisPerDay)+4, 7)
 }
 
 // dateTrunc represents `$dateTrunc` operator.

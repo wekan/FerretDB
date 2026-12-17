@@ -121,6 +121,8 @@ func NewOperator(doc *types.Document) (Operator, error) {
 
 	// These operators consume the raw operand, including arrays.
 	switch operator {
+	case "$dateDiff":
+		return parseDateDiff(expr, validateUnfoldedExpression)
 	case "$dateAdd":
 		return newDateArith(operator, 1, validateUnfoldedExpression)(expr)
 	case "$dateSubtract":

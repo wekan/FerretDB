@@ -190,7 +190,7 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 			spec.Set(key, operand)
 		}
 		return must.NotFail(types.NewDocument(name, spec)), false, nil
-	case "$dateAdd", "$dateSubtract", "$convert", "$trim", "$ltrim", "$rtrim", "$regexFind", "$regexFindAll", "$regexMatch":
+	case "$dateDiff", "$dateAdd", "$dateSubtract", "$convert", "$trim", "$ltrim", "$rtrim", "$regexFind", "$regexFindAll", "$regexMatch":
 		// Parse in source order, then optimize in argument order even when
 		// an earlier operand would make a fallback unreachable at runtime.
 		if _, err := NewOperator(value); err != nil {
@@ -200,6 +200,8 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 		ordered := types.MakeDocument(spec.Len())
 		keys := []string{"input", "chars"}
 		switch name {
+		case "$dateDiff":
+			keys = []string{"startDate", "endDate", "unit", "timezone", "startOfWeek"}
 		case "$dateAdd", "$dateSubtract":
 			keys = []string{"startDate", "unit", "amount", "timezone"}
 		case "$regexFind", "$regexFindAll", "$regexMatch":
@@ -293,9 +295,9 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 	case "$regexFind", "$regexFindAll", "$regexMatch":
 		return folded, false, prepareConstantRegex(folded, operand.(*types.Document))
 	}
-	if !constant && (name == "$dateAdd" || name == "$dateSubtract") {
+	if !constant && (name == "$dateDiff" || name == "$dateAdd" || name == "$dateSubtract") {
 		spec := operand.(*types.Document)
-		for _, key := range []string{"unit", "timezone"} {
+		for _, key := range []string{"unit", "startOfWeek", "timezone"} {
 			arg, err := spec.Get(key)
 			if err != nil {
 				continue
@@ -316,6 +318,8 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 			}
 			if key == "unit" {
 				_, err = dateArithmeticUnit(name, v)
+			} else if key == "startOfWeek" {
+				_, err = dateDiffWeekday(v)
 			} else {
 				_, err = dateArithmeticZone(v)
 			}
@@ -527,7 +531,7 @@ func validateUnfoldedExpression(expr any) error {
 			}
 			// These operators validate their operands during construction.
 			switch value.Command() {
-			case "$dateAdd", "$dateSubtract", "$getField", "$setField", "$unsetField", "$convert", "$cond", "$switch", "$literal", "$const", "$sortArray", "$let", "$map", "$filter", "$reduce", "$zip", "$trim", "$ltrim", "$rtrim", "$replaceOne", "$replaceAll",
+			case "$dateDiff", "$dateAdd", "$dateSubtract", "$getField", "$setField", "$unsetField", "$convert", "$cond", "$switch", "$literal", "$const", "$sortArray", "$let", "$map", "$filter", "$reduce", "$zip", "$trim", "$ltrim", "$rtrim", "$replaceOne", "$replaceAll",
 				"$regexFind", "$regexFindAll", "$regexMatch":
 				return nil
 			}

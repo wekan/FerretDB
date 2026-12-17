@@ -34,6 +34,7 @@ newest push, and the platforms each test image publishes from its registry.
   `$getField`, `$setField` and `$unsetField` option order
   and NUL handling, timestamp and numeric conversions to dates,
   `$dateAdd` and `$dateSubtract` operand order and calendar month ends,
+  `$dateDiff` operand validation and time zone boundary counts,
   MongoDB 8.0 string conversions to double, and
   `$convert` fallback results and operand ordering.
   Verify additional accumulator merge and window edge cases and
