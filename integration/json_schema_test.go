@@ -194,3 +194,52 @@ func TestCollectionValidation(t *testing.T) {
 	_, err = c.InsertOne(ctx, bson.M{"qty": 3})
 	require.NoError(t, err)
 }
+
+func TestSchemaFailureDetails(t *testing.T) {
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertOne(ctx, bson.M{"_id": 0})
+	require.NoError(t, err)
+	failure := func(schema bson.M, value any) bson.Raw {
+		t.Helper()
+		validator := bson.M{"$jsonSchema": bson.M{"properties": bson.M{"v": schema}}}
+		require.NoError(t, c.Database().RunCommand(ctx, bson.D{{"collMod", c.Name()}, {"validator", validator}}).Err())
+		_, err := c.InsertOne(ctx, bson.M{"_id": 1, "v": value})
+		var write mongo.WriteException
+		require.ErrorAs(t, err, &write)
+		require.Len(t, write.WriteErrors, 1)
+		require.Equal(t, 121, write.WriteErrors[0].Code)
+		rule, err := write.WriteErrors[0].Details.LookupErr("details", "schemaRulesNotSatisfied", "0", "propertiesNotSatisfied", "0", "details", "0")
+		require.NoError(t, err)
+		return rule.Document()
+	}
+	branches := bson.A{bson.M{"minimum": 5}, bson.M{"maximum": 2, "title": "small"}}
+	for _, op := range []string{"anyOf", "oneOf", "allOf"} {
+		r := failure(bson.M{op: branches}, 3)
+		require.Equal(t, op, r.Lookup("operatorName").StringValue())
+		require.Equal(t, "small", r.Lookup("schemasNotSatisfied", "1", "title").StringValue())
+		require.Equal(t, "maximum", r.Lookup("schemasNotSatisfied", "1", "details", "0", "operatorName").StringValue())
+	}
+	// Only the failing constraint should appear, even if a successful
+	// alternative contains a failed branch.
+	r := failure(bson.M{"anyOf": branches, "oneOf": branches, "maximum": 4}, 7)
+	require.Equal(t, "maximum", r.Lookup("operatorName").StringValue())
+	r = failure(bson.M{"allOf": branches}, 7)
+	require.Equal(t, int32(1), r.Lookup("schemasNotSatisfied", "0", "index").Int32())
+	r = failure(bson.M{"oneOf": bson.A{bson.M{}, bson.M{"minimum": 8}, bson.M{"maximum": 5}}}, 3)
+	require.Equal(t, int32(2), r.Lookup("matchingSchemaIndexes", "1").Int32())
+	require.Zero(t, r.Lookup("schemasNotSatisfied").Type)
+	r = failure(bson.M{"not": bson.M{"minimum": 0}}, 3)
+	require.Equal(t, "child expression matched", r.Lookup("reason").StringValue())
+	r = failure(bson.M{"items": bson.M{"anyOf": branches}}, bson.A{1, 3, 4})
+	require.Equal(t, int32(1), r.Lookup("itemIndex").Int32())
+	require.Equal(t, "anyOf", r.Lookup("details", "0", "operatorName").StringValue())
+	r = failure(bson.M{"items": branches}, bson.A{1, 3})
+	require.Equal(t, int32(1), r.Lookup("details", "1", "itemIndex").Int32())
+	r = failure(bson.M{"items": branches, "additionalItems": false}, bson.A{6, 1, 7, 9})
+	require.False(t, r.Lookup("specifiedAs", "additionalItems").Boolean())
+	require.Equal(t, int32(9), r.Lookup("additionalItems", "1").Int32())
+	r = failure(bson.M{"items": branches, "additionalItems": bson.M{"maximum": 4}}, bson.A{6, 1, 2, 9})
+	require.Contains(t, r.Lookup("reason").StringValue(), "additional item")
+	require.Equal(t, int32(3), r.Lookup("itemIndex").Int32())
+	require.Equal(t, "maximum", r.Lookup("details", "0", "operatorName").StringValue())
+}

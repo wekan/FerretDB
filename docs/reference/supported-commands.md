@@ -224,9 +224,19 @@ required field appears in `missingProperties` on the failed `required`
 rule. Insert and update commands report errors in `writeErrors` with
 the original operation index. Unordered updates continue after a rejection.
 
+For `allOf`, `anyOf` and `oneOf`, inspect `schemasNotSatisfied` for the
+zero-based indexes and details of failed branches. When several branches
+match `oneOf`, `matchingSchemaIndexes` identifies those matches instead.
+A failed `not` reports that its child matched.
+
+A single `items` schema reports the first failing `itemIndex`. A tuple
+schema lists failing positions in `details`. With `additionalItems: false`,
+the error lists the extra values. With a schema for `additionalItems`,
+the first failing index counts from the beginning of the original array.
+
 Diagnostics cover up to 16 schema levels and omit the details object
-when it exceeds 64 KiB. Query predicates, schema combinations and some
-array rules may report only the document ID. Failed rules can include
+when it exceeds 64 KiB. Query predicates, dependencies and some
+property rules may report only the document ID. Failed rules can include
 field values, so treat error logs as potentially sensitive.
 
 ### Random sampling predicate

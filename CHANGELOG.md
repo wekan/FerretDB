@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Report failed schema branches and array positions in error 121 for
+  `allOf`, `anyOf`, `oneOf`, `not`, `items` and `additionalItems`. Include
+  matching branch indexes when several alternatives satisfy `oneOf`.
+
 - Include the rejected document ID and common `$jsonSchema` failures in
   validation error 121. Preserve the failing operation index in update
   batches and continue unordered updates after a validation failure.

@@ -70,6 +70,20 @@ func failedSchemaRules(ctx context.Context, schema *types.Document, value any, d
 		arg := must.NotFail(schema.Get(key))
 		detail := must.NotFail(types.NewDocument("operatorName", key))
 		switch key {
+		case "anyOf", "allOf", "oneOf":
+			if !describeBranches(ctx, detail, key, arg.(*types.Array), value, depth) {
+				continue
+			}
+		case "not":
+			if pass, err := matchJSONSchema(ctx, arg, value); err != nil || !pass {
+				continue
+			}
+			detail.Set("reason", "child expression matched")
+		case "items", "additionalItems":
+			array, ok := value.(*types.Array)
+			if !ok || !describeItems(ctx, detail, schema, key, array, depth) {
+				continue
+			}
 		case "required":
 			if obj == nil {
 				continue
@@ -148,4 +162,118 @@ func failedSchemaRules(ctx context.Context, schema *types.Document, value any, d
 		rules.Append(detail)
 	}
 	return rules
+}
+
+// Determine which branches matched before expanding failures. A matching
+// alternative can make all other branch failures irrelevant.
+func describeBranches(ctx context.Context, detail *types.Document, key string, branches *types.Array, value any, depth int) bool {
+	matches := types.MakeArray(0)
+	var failed []int
+	for i := range branches.Len() {
+		pass, err := matchJSONSchema(ctx, must.NotFail(branches.Get(i)), value)
+		if err != nil || pass && key == "anyOf" {
+			return false
+		}
+		if pass {
+			matches.Append(int32(i))
+		} else {
+			failed = append(failed, i)
+		}
+	}
+	if key == "oneOf" && matches.Len() > 0 {
+		if matches.Len() == 1 {
+			return false
+		}
+		detail.Set("reason", "more than one subschema matched")
+		detail.Set("matchingSchemaIndexes", matches)
+		return true
+	}
+	bad := types.MakeArray(len(failed))
+	for _, i := range failed {
+		if ctx.Err() != nil {
+			return false
+		}
+		sub := must.NotFail(branches.Get(i)).(*types.Document)
+		entry := must.NotFail(types.NewDocument("index", int32(i)))
+		copySchemaAnnotations(sub, entry)
+		if nested := failedSchemaRules(ctx, sub, value, depth+1); nested.Len() > 0 {
+			entry.Set("details", nested)
+		}
+		bad.Append(entry)
+	}
+	if bad.Len() == 0 {
+		return false
+	}
+	detail.Set("schemasNotSatisfied", bad)
+	return true
+}
+
+// Tuple schemas report each failing position. A uniform schema reports
+// the first failing element, retaining its original index in the array.
+func describeItems(ctx context.Context, detail, schema *types.Document, key string, array *types.Array, depth int) bool {
+	items, _ := schema.Get("items")
+	tuple, _ := items.(*types.Array)
+	start := 0
+	if key == "additionalItems" {
+		if tuple == nil || tuple.Len() >= array.Len() {
+			return false
+		}
+		start = tuple.Len()
+		items = must.NotFail(schema.Get(key))
+		if allow, ok := items.(bool); ok {
+			if allow {
+				return false
+			}
+			extra := types.MakeArray(array.Len() - start)
+			for i := start; i < array.Len(); i++ {
+				extra.Append(must.NotFail(array.Get(i)))
+			}
+			detail.Set("specifiedAs", must.NotFail(types.NewDocument(key, false)))
+			detail.Set("reason", "found additional items")
+			detail.Set("additionalItems", extra)
+			return true
+		}
+		tuple = nil
+	}
+	bad := types.MakeArray(0)
+	for i := start; i < array.Len(); i++ {
+		if tuple != nil {
+			if i >= tuple.Len() {
+				break
+			}
+			items = must.NotFail(tuple.Get(i))
+		}
+		sub := items.(*types.Document)
+		child := must.NotFail(array.Get(i))
+		pass, err := matchJSONSchema(ctx, sub, child)
+		if err != nil {
+			return false
+		}
+		if pass {
+			continue
+		}
+		entry := detail
+		if tuple != nil {
+			entry = types.MakeDocument(2)
+		}
+		copySchemaAnnotations(sub, entry)
+		entry.Set("itemIndex", int32(i))
+		if nested := failedSchemaRules(ctx, sub, child, depth+1); nested.Len() > 0 {
+			entry.Set("details", nested)
+		}
+		if tuple == nil {
+			reason := "At least one item did not match the sub-schema"
+			if key == "additionalItems" {
+				reason = "At least one additional item did not match the sub-schema"
+			}
+			detail.Set("reason", reason)
+			return true
+		}
+		bad.Append(entry)
+	}
+	if bad.Len() == 0 {
+		return false
+	}
+	detail.Set("details", bad)
+	return true
 }
