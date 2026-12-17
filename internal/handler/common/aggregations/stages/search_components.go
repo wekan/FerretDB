@@ -15,11 +15,8 @@
 package stages
 
 import (
-	"bytes"
 	"strings"
 	"unicode/utf8"
-
-	"golang.org/x/net/html"
 
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/must"
@@ -99,70 +96,7 @@ func compileHTMLStrip(spec *types.Document) (func(string) string, error) {
 		keep[strings.ToLower(name)] = true
 	}
 	return func(value string) string {
-		z := html.NewTokenizer(strings.NewReader(value))
-		z.AllowCDATA(true)
-		var out strings.Builder
-		skip := ""
-		for {
-			kind := z.Next()
-			// Keep the original text so references follow Lucene's rules
-			// and only the final token can omit its last semicolon.
-			token := value[:len(z.Raw())]
-			value = value[len(token):]
-			switch kind {
-			case html.ErrorToken:
-				return out.String()
-			case html.TextToken:
-				if skip == "" {
-					// CDATA is literal, including entity references.
-					if raw, ok := bytes.CutPrefix(z.Raw(), []byte("<![CDATA[")); ok {
-						out.Write(bytes.TrimSuffix(raw, []byte("]]>")))
-					} else {
-						writeSearchText(&out, token, value == "")
-					}
-				}
-			case html.StartTagToken, html.EndTagToken, html.SelfClosingTagToken:
-				// TagName lowercases the token buffer in place.
-				var raw string
-				if len(keep) > 0 {
-					raw = string(z.Raw())
-				}
-				tag, _ := z.TagName()
-				name := string(tag)
-				if skip != "" {
-					if kind == html.EndTagToken && name == skip {
-						skip = ""
-						if keep[name] {
-							out.WriteString(raw)
-						} else {
-							out.WriteByte('\n')
-						}
-					}
-					continue
-				}
-				// Lucene consumes the body even when retaining the surrounding tags.
-				if kind == html.StartTagToken && (name == "script" || name == "style") {
-					skip = name
-					if keep[name] {
-						out.WriteString(raw)
-					}
-					continue
-				}
-				z.NextIsNotRawText()
-				if keep[name] {
-					out.WriteString(raw)
-					continue
-				}
-				// HTMLStripCharFilter.jflex joins text across inline elements only.
-				switch name {
-				case "a", "b", "i", "q", "s", "u", "abbr", "acronym", "basefont", "bdo", "big",
-					"cite", "code", "dfn", "em", "font", "img", "input", "kbd", "label", "samp",
-					"select", "small", "span", "strike", "strong", "sub", "sup", "textarea", "tt", "var":
-				default:
-					out.WriteByte('\n')
-				}
-			}
-		}
+		return stripSearchHTML(value, keep)
 	}, nil
 }
 

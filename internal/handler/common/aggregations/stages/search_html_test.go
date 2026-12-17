@@ -15,6 +15,8 @@
 package stages
 
 import (
+	"encoding/json"
+	"os"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -54,4 +56,19 @@ func TestSearchHTMLStrip(t *testing.T) {
 	strip, err = compileHTMLStrip(spec)
 	require.NoError(t, err)
 	require.Equal(t, "a\nb\nc", strip("a<script>x</script>b<style>y</style>c"))
+
+	require.Equal(t, "one\ntwo", strip("one<script><!-- f('<!--internal--></script>'); --></script>two"))
+	require.Equal(t, "one\ntwo\nthree", strip("one<𩬅艱>two</𩬅艱>three"))
+	require.Equal(t, "<![endif]", strip("<![endif]"))
+	require.Equal(t, "before", strip("before<!-- unclosed"))
+	require.Equal(t, "before", strip("before<script>hidden"))
+	// Apache Lucene TestHTMLStripCharFilter.testMalformedHTML input/output pairs.
+	raw, err := os.ReadFile("testdata/html_malformed.json")
+	require.NoError(t, err)
+	var pairs [][2]string
+	require.NoError(t, json.Unmarshal(raw, &pairs))
+	require.Len(t, pairs, 54)
+	for _, pair := range pairs {
+		require.Equal(t, pair[1], strip(pair[0]), pair[0])
+	}
 }

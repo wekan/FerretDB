@@ -396,3 +396,9 @@ and related test cases are adapted from Apache Lucene analysis/common
 (HTMLCharacterEntities.jflex, HTMLStripCharFilter.jflex and
 TestHTMLStripCharFilter.java), Copyright The Apache Software Foundation.
 Licensed under the Apache License, Version 2.0. See LICENSE.
+
+The HTML scanner in search_html.go follows Apache Lucene's
+HTMLStripCharFilter.jflex. The testdata/html_malformed.json fixtures
+are converted from TestHTMLStripCharFilter.java (testMalformedHTML).
+Copyright The Apache Software Foundation. Licensed under the Apache
+License, Version 2.0. See LICENSE.

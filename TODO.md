@@ -341,8 +341,7 @@ newest push, and the platforms each test image publishes from its registry.
   indexes against concurrent writers in other server processes. Verify remaining dotted and compound key cases,
   collation, pipeline bindings, index write validation, and backend failure
   behavior. Implement destination authorization.
-- **Search:** implement physical inverted indexes,
-  verify malformed HTML handling against Lucene, and add
+- **Search:** implement physical inverted indexes and add
   remaining language analyzers beyond the documented set, including
   Ukrainian. Verify overlapping
   synonym rules and position gaps against Atlas.

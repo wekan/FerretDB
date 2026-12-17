@@ -297,7 +297,7 @@ func TestAggregateLocalTextSearchIndexes(t *testing.T) {
 		t.Skip("Local scan analyzers use the local search catalog")
 	}
 	ctx, coll := setup.Setup(t)
-	_, err := coll.InsertMany(ctx, []any{bson.M{"_id": 1, "label": "ÄÖ漢字 test", "markup": "<p>&copycat &#x6D;oon north<hr/>south sea<strong>shell</strong> ＯﬃＣＥ Caf&eacute; <b>Straße</b> <i>Crème</i></p><script>hidden</script>", "title": "Red apple", "tenant": "A", "weight": 7, "comments": bson.A{bson.M{"body": "Fresh Apple", "secret": "private"}}}, bson.M{"_id": 2, "title": "APPLE"}, bson.M{"_id": 3, "title": "Apple-42"}})
+	_, err := coll.InsertMany(ctx, []any{bson.M{"_id": 1, "label": "ÄÖ漢字 test", "markup": "<p>&copycat &#x6D;oon north<hr/>south sea<strong>shell</strong> ＯﬃＣＥ Caf&eacute; <b>Straße</b> <i>Crème</i></p><script>hidden</script> <a href=unfinished", "title": "Red apple", "tenant": "A", "weight": 7, "comments": bson.A{bson.M{"body": "Fresh Apple", "secret": "private"}}}, bson.M{"_id": 2, "title": "APPLE"}, bson.M{"_id": 3, "title": "Apple-42"}})
 	require.NoError(t, err)
 	command := func(op string, fields ...bson.E) error {
 		return coll.Database().RunCommand(ctx, append(bson.D{{op, coll.Name()}}, fields...)).Err()
@@ -446,7 +446,7 @@ func TestAggregateLocalTextSearchIndexes(t *testing.T) {
 	fold := bson.M{"type": "asciiFolding", "originalTokens": "include"}
 	custom["tokenFilters"] = bson.A{fold, lower}
 	require.NoError(t, update(index))
-	for _, word := range []string{"copycat", "moon", "north", "south", "seashell", "office", "cafe", "café", "strasse", "straße", "creme", "i"} {
+	for _, word := range []string{"unfinished", "copycat", "moon", "north", "south", "seashell", "office", "cafe", "café", "strasse", "straße", "creme", "i"} {
 		require.Len(t, find("markup", word), 1, word)
 	}
 	for _, word := range []string{"cat", "northsouth", "shell", "b", "p", "hidden", "script", "eacute"} {

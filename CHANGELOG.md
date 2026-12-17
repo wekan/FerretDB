@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Preserve searchable text around incomplete HTML tags in `htmlStrip`.
+  Recognize Unicode tag names, quoted angle brackets and script comments.
+  Check all 54 Lucene malformed HTML examples in the search tests.
+
 - Decode Lucene named and numeric HTML references in search `htmlStrip`,
   including UTF-16 surrogate pairs. Preserve unknown names and references
   missing a semicolon in the middle of a field.
