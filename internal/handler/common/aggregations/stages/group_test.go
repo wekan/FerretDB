@@ -30,7 +30,7 @@ import (
 func runGroup(t *testing.T, stage *types.Document, docs ...*types.Document) []*types.Document {
 	t.Helper()
 
-	s, err := newGroup(stage)
+	s, err := newGroup(context.Background(), stage)
 	require.NoError(t, err)
 
 	closer := iterator.NewMultiCloser()

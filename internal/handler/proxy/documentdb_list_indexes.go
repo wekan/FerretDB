@@ -172,7 +172,7 @@ func compileDocumentDBIndexListingPipeline(ctx context.Context, command mongobso
 		default:
 			return nil, fmt.Errorf("DocumentDB $listSearchIndexes does not support a following %s stage", stage.Command())
 		}
-		if err := stages.ValidateStageVariables(stage, scope); err != nil {
+		if err := stages.ValidateStageVariables(ctx, stage, scope); err != nil {
 			return nil, err
 		}
 		pipeline = append(pipeline, stage)
@@ -185,7 +185,7 @@ func compileDocumentDBIndexListingPipeline(ctx context.Context, command mongobso
 	}
 	compiled := make([]aggregations.Stage, 0, len(pipeline))
 	for _, stage := range pipeline {
-		s, err := stages.NewStage(stage.(*types.Document))
+		s, err := stages.NewStageContext(ctx, stage.(*types.Document))
 		if err != nil {
 			return nil, err
 		}

@@ -231,7 +231,7 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 			if err := stages.ValidateTextMatchPosition(stage, i == 0); err != nil {
 				return nil, err
 			}
-			if err := stages.ValidateStageVariables(stage, scope); err != nil {
+			if err := stages.ValidateStageVariables(connCtx, stage, scope); err != nil {
 				return nil, err
 			}
 		}
@@ -253,7 +253,7 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 			if explainExecution {
 				return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrNotImplemented, "Execution statistics are unavailable for change streams")
 			}
-			opts, err := parseChangeStream(aggregationStages)
+			opts, err := parseChangeStream(connCtx, aggregationStages)
 			if err != nil {
 				return nil, err
 			}
@@ -457,7 +457,7 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 
 		var s aggregations.Stage
 
-		if s, err = stages.NewStage(d); err != nil {
+		if s, err = stages.NewStageContext(connCtx, d); err != nil {
 			return nil, err
 		}
 

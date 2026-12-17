@@ -34,17 +34,20 @@ import (
 // ValidateStageVariables checks expression slots and nested pipeline scopes
 // without executing or substituting values. Validate assignment paths before
 // visiting the expressions attached to them.
-func ValidateStageVariables(stage *types.Document, scope map[string]bool) error {
-	return validateStage(stage, scope, false)
+func ValidateStageVariables(ctx context.Context, stage *types.Document, scope map[string]bool) error {
+	return validateStage(ctx, stage, scope, false)
 }
 
 // ValidateStageForExplain checks lexical scope and parses stage arguments that
 // can be validated without constructing a pipeline.
-func ValidateStageForExplain(stage *types.Document, scope map[string]bool) error {
-	return validateStage(stage, scope, true)
+func ValidateStageForExplain(ctx context.Context, stage *types.Document, scope map[string]bool) error {
+	return validateStage(ctx, stage, scope, true)
 }
 
-func validateStage(stage *types.Document, scope map[string]bool, explain bool) error {
+func validateStage(ctx context.Context, stage *types.Document, scope map[string]bool, explain bool) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := validateStageShape(stage); err != nil {
 		return err
 	}
@@ -68,7 +71,7 @@ func validateStage(stage *types.Document, scope map[string]bool, explain bool) e
 	switch name {
 	case "$search", "$searchMeta", "$count", "$limit", "$sample", "$skip", "$sort", "$unset", "$unwind":
 		if explain {
-			_, err := NewStage(stage)
+			_, err := NewStageContext(ctx, stage)
 			return err
 		}
 		return nil
@@ -77,7 +80,7 @@ func validateStage(stage *types.Document, scope map[string]bool, explain bool) e
 			_, err := parseFacet(stage, func(name string, branch []any) (facetField, error) {
 				scope := maps.Clone(scope)
 				for _, child := range branch {
-					if err := validateStage(child.(*types.Document), scope, true); err != nil {
+					if err := validateStage(ctx, child.(*types.Document), scope, true); err != nil {
 						return facetField{}, err
 					}
 				}
@@ -109,7 +112,7 @@ func validateStage(stage *types.Document, scope map[string]bool, explain bool) e
 		}
 		if name == "$facet" {
 			for _, branch := range spec.Keys() {
-				if err := validateNestedPipelineVariables(spec, branch, maps.Clone(scope), explain); err != nil {
+				if err := validateNestedPipelineVariables(ctx, spec, branch, maps.Clone(scope), explain); err != nil {
 					return err
 				}
 			}
@@ -128,7 +131,7 @@ func validateStage(stage *types.Document, scope map[string]bool, explain bool) e
 		if _, tracked := scope["SEARCH_META"]; tracked {
 			scope["SEARCH_META"] = false
 		}
-		return validateNestedPipelineVariables(spec, "pipeline", scope, explain)
+		return validateNestedPipelineVariables(ctx, spec, "pipeline", scope, explain)
 	default:
 		switch name {
 		case "$set", "$addFields":
@@ -157,7 +160,7 @@ func validateStage(stage *types.Document, scope map[string]bool, explain bool) e
 		}
 		switch name {
 		case "$group":
-			_, err = parseGroup(stage, false)
+			_, err = parseGroup(ctx, stage, false)
 			return err
 		case "$match":
 			_, err = parseMatchFilter(stage)
@@ -169,7 +172,7 @@ func validateStage(stage *types.Document, scope map[string]bool, explain bool) e
 			}
 			return projection.ValidateProjectionShape(fields)
 		case "$addFields", "$replaceRoot", "$set", "$setWindowFields":
-			_, err = NewStage(stage)
+			_, err = NewStageContext(ctx, stage)
 			return err
 		}
 		return nil
@@ -185,7 +188,7 @@ func validateForeignSource(from string, pipeline *types.Array) (foreignPipeline,
 }
 
 // validateNestedPipelineVariables checks stages from a parsed subpipeline.
-func validateNestedPipelineVariables(spec *types.Document, key string, scope map[string]bool, explain bool) error {
+func validateNestedPipelineVariables(ctx context.Context, spec *types.Document, key string, scope map[string]bool, explain bool) error {
 	raw, _ := spec.Get(key)
 	pipeline, ok := raw.(*types.Array)
 	if !ok {
@@ -200,7 +203,7 @@ func validateNestedPipelineVariables(spec *types.Document, key string, scope map
 		if err := ValidateTextMatchPosition(doc, i == 0); err != nil {
 			return err
 		}
-		if err := validateStage(doc, scope, explain); err != nil {
+		if err := validateStage(ctx, doc, scope, explain); err != nil {
 			return err
 		}
 	}

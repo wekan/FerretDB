@@ -62,7 +62,7 @@ type bucket struct {
 }
 
 // newBucket creates a new $bucket stage.
-func newBucket(stage *types.Document) (aggregations.Stage, error) {
+func newBucket(ctx context.Context, stage *types.Document) (aggregations.Stage, error) {
 	fields, err := common.GetRequiredParam[*types.Document](stage, "$bucket")
 	if err != nil {
 		return nil, handlererrors.NewCommandErrorMsg(40201, "Argument to $bucket stage must be an object")
@@ -82,12 +82,12 @@ func newBucket(stage *types.Document) (aggregations.Stage, error) {
 			if !ok {
 				return nil, handlererrors.NewCommandErrorMsg(40200, "$bucket boundaries must be an array")
 			}
-			b.boundaries, err = parseBucketBoundaries(array)
+			b.boundaries, err = parseBucketBoundaries(ctx, array)
 			if err != nil {
 				return nil, err
 			}
 		case "default":
-			b.defaultVal, err = bucketConstant(value, 40195, "$bucket default must be a constant expression")
+			b.defaultVal, err = bucketConstant(ctx, value, 40195, "$bucket default must be a constant expression")
 			if err != nil {
 				return nil, err
 			}
@@ -97,7 +97,7 @@ func newBucket(stage *types.Document) (aggregations.Stage, error) {
 			if !ok {
 				return nil, handlererrors.NewCommandErrorMsg(40196, "$bucket output must be an object")
 			}
-			b.output, err = parseBucketOutput("$bucket", output)
+			b.output, err = parseBucketOutput(ctx, "$bucket", output)
 			if err != nil {
 				return nil, err
 			}
@@ -116,7 +116,7 @@ func newBucket(stage *types.Document) (aggregations.Stage, error) {
 		return nil, handlererrors.NewCommandErrorMsg(40199, "$bucket default must be below the lowest boundary or at least the highest boundary")
 	}
 	if !hasOutput {
-		acc, err := accumulators.NewAccumulator("$bucket", "count", must.NotFail(types.NewDocument("$sum", int32(1))))
+		acc, err := accumulators.NewAccumulatorContext(ctx, "$bucket", "count", must.NotFail(types.NewDocument("$sum", int32(1))))
 		if err != nil {
 			return nil, err
 		}
@@ -136,10 +136,10 @@ func validBucketGroupBy(value any) bool {
 	}
 }
 
-func parseBucketBoundaries(array *types.Array) ([]any, error) {
+func parseBucketBoundaries(ctx context.Context, array *types.Array) ([]any, error) {
 	boundaries := make([]any, array.Len())
 	for i := range boundaries {
-		value, err := bucketConstant(must.NotFail(array.Get(i)), 40191, "$bucket boundaries must be constant expressions")
+		value, err := bucketConstant(ctx, must.NotFail(array.Get(i)), 40191, "$bucket boundaries must be constant expressions")
 		if err != nil {
 			return nil, err
 		}
@@ -164,15 +164,15 @@ func sameBucketType(a, b any) bool {
 	return reflect.TypeOf(a) == reflect.TypeOf(b) || windowStatisticsNumeric(a) && windowStatisticsNumeric(b)
 }
 
-func bucketConstant(value any, code handlererrors.ErrorCode, message string) (any, error) {
-	expr, constant, err := operators.FoldConstantExpression(value)
+func bucketConstant(ctx context.Context, value any, code handlererrors.ErrorCode, message string) (any, error) {
+	expr, constant, err := operators.FoldConstantExpressionContext(ctx, value)
 	if err != nil {
 		return nil, err
 	}
 	if !constant {
 		return nil, handlererrors.NewCommandErrorMsg(code, message)
 	}
-	return operators.EvaluateConstant(expr, nil)
+	return operators.EvaluateConstantContext(ctx, expr, nil)
 }
 
 // Process implements Stage interface.
@@ -274,7 +274,7 @@ type bucketAuto struct {
 }
 
 // newBucketAuto creates a new $bucketAuto stage.
-func newBucketAuto(stage *types.Document) (aggregations.Stage, error) {
+func newBucketAuto(ctx context.Context, stage *types.Document) (aggregations.Stage, error) {
 	fields, err := common.GetRequiredParam[*types.Document](stage, "$bucketAuto")
 	if err != nil {
 		return nil, handlererrors.NewCommandErrorMsg(40240, "The argument to $bucketAuto must be an object")
@@ -300,7 +300,7 @@ func newBucketAuto(stage *types.Document) (aggregations.Stage, error) {
 			if !ok {
 				return nil, handlererrors.NewCommandErrorMsg(40244, "$bucketAuto output must be an object")
 			}
-			ba.output, err = parseBucketOutput("$bucketAuto", output)
+			ba.output, err = parseBucketOutput(ctx, "$bucketAuto", output)
 			if err != nil {
 				return nil, err
 			}
@@ -324,7 +324,7 @@ func newBucketAuto(stage *types.Document) (aggregations.Stage, error) {
 		return nil, handlererrors.NewCommandErrorMsg(40243, "The $bucketAuto 'buckets' field must be greater than 0")
 	}
 	if len(ba.output) == 0 {
-		acc, err := accumulators.NewAccumulator("$bucketAuto", "count", must.NotFail(types.NewDocument("$sum", int32(1))))
+		acc, err := accumulators.NewAccumulatorContext(ctx, "$bucketAuto", "count", must.NotFail(types.NewDocument("$sum", int32(1))))
 		if err != nil {
 			return nil, err
 		}
@@ -470,7 +470,7 @@ func (b *bucketAuto) Process(ctx context.Context, iter types.DocumentsIterator, 
 
 // parseBucketOutput parses the output specification of $bucket / $bucketAuto into
 // a slice of accumulators, reusing the $group accumulator machinery.
-func parseBucketOutput(stage string, output *types.Document) ([]groupBy, error) {
+func parseBucketOutput(ctx context.Context, stage string, output *types.Document) ([]groupBy, error) {
 	res := make([]groupBy, 0, output.Len())
 
 	iter := output.Iterator()
@@ -486,7 +486,7 @@ func parseBucketOutput(stage string, output *types.Document) ([]groupBy, error) 
 			return nil, lazyerrors.Error(err)
 		}
 
-		accumulator, err := accumulators.NewAccumulator(stage, field, v)
+		accumulator, err := accumulators.NewAccumulatorContext(ctx, stage, field, v)
 		if err != nil {
 			return nil, processGroupStageError(err)
 		}

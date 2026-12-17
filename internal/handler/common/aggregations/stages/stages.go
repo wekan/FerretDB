@@ -16,6 +16,7 @@
 package stages
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
@@ -24,38 +25,43 @@ import (
 )
 
 // newStageFunc is a type for a function that creates a new aggregation stage.
-type newStageFunc func(stage *types.Document) (aggregations.Stage, error)
+type newStageFunc func(context.Context, *types.Document) (aggregations.Stage, error)
+
+// simpleStage adapts constructors that only parse their own stage arguments.
+func simpleStage(parse func(*types.Document) (aggregations.Stage, error)) newStageFunc {
+	return func(_ context.Context, stage *types.Document) (aggregations.Stage, error) { return parse(stage) }
+}
 
 // Stages maps all supported aggregation Stages.
 var Stages = map[string]newStageFunc{
 	// sorted alphabetically
-	"$addFields":       newAddFields,
-	"$collStats":       newCollStats,
-	"$count":           newCount,
-	"$densify":         newDensify,
-	"$fill":            newFill,
-	"$geoNear":         newGeoNear,
-	"$graphLookup":     newGraphLookup,
+	"$addFields":       simpleStage(newAddFields),
+	"$collStats":       simpleStage(newCollStats),
+	"$count":           simpleStage(newCount),
+	"$densify":         simpleStage(newDensify),
+	"$fill":            simpleStage(newFill),
+	"$geoNear":         simpleStage(newGeoNear),
+	"$graphLookup":     simpleStage(newGraphLookup),
 	"$group":           newGroup,
-	"$limit":           newLimit,
-	"$lookup":          newLookup,
-	"$match":           newMatch,
-	"$project":         newProject,
-	"$redact":          newRedact,
-	"$replaceRoot":     newReplaceRoot,
-	"$replaceWith":     newReplaceWith,
-	"$sample":          newSample,
-	"$score":           newScore,
-	"$search":          newSearch,
-	"$searchMeta":      newSearch,
-	"$set":             newSet,
-	"$setWindowFields": newSetWindowFields,
-	"$skip":            newSkip,
-	"$sort":            newSort,
+	"$limit":           simpleStage(newLimit),
+	"$lookup":          simpleStage(newLookup),
+	"$match":           simpleStage(newMatch),
+	"$project":         simpleStage(newProject),
+	"$redact":          simpleStage(newRedact),
+	"$replaceRoot":     simpleStage(newReplaceRoot),
+	"$replaceWith":     simpleStage(newReplaceWith),
+	"$sample":          simpleStage(newSample),
+	"$score":           simpleStage(newScore),
+	"$search":          simpleStage(newSearch),
+	"$searchMeta":      simpleStage(newSearch),
+	"$set":             simpleStage(newSet),
+	"$setWindowFields": simpleStage(newSetWindowFields),
+	"$skip":            simpleStage(newSkip),
+	"$sort":            simpleStage(newSort),
 	"$sortByCount":     newSortByCount,
-	"$unset":           newUnset,
-	"$unwind":          newUnwind,
-	"$vectorSearch":    newVectorSearch,
+	"$unset":           simpleStage(newUnset),
+	"$unwind":          simpleStage(newUnwind),
+	"$vectorSearch":    simpleStage(newVectorSearch),
 	// please keep sorted alphabetically
 }
 
@@ -80,6 +86,14 @@ var unsupportedStages = map[string]struct{}{
 
 // NewStage creates a new aggregation stage.
 func NewStage(stage *types.Document) (aggregations.Stage, error) {
+	return NewStageContext(context.Background(), stage)
+}
+
+// NewStageContext passes operation cancellation into nested stage preparation.
+func NewStageContext(ctx context.Context, stage *types.Document) (aggregations.Stage, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if err := validateStageShape(stage); err != nil {
 		return nil, err
 	}
@@ -94,7 +108,7 @@ func NewStage(stage *types.Document) (aggregations.Stage, error) {
 		panic(fmt.Sprintf("stage %q is in both `stages` and `unsupportedStages`", name))
 
 	case supported && !unsupported:
-		return f(stage)
+		return f(ctx, stage)
 
 	case !supported && unsupported:
 		return nil, handlererrors.NewCommandErrorMsgWithArgument(

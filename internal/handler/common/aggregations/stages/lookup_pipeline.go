@@ -523,7 +523,7 @@ func (p *foreignPipeline) process(ctx context.Context, iter types.DocumentsItera
 				return nil, pipelineOptimizationError(err)
 			}
 			spec = folded.(*types.Document)
-			stage, err = NewStage(spec)
+			stage, err = NewStageContext(ctx, spec)
 			if err != nil {
 				return nil, err
 			}

@@ -56,7 +56,7 @@ func fusionError(stage string, code handlererrors.ErrorCode, message string) err
 	return handlererrors.NewCommandErrorMsgWithArgument(code, message, stage+" (stage)")
 }
 
-func newRankFusion(stage *types.Document) (aggregations.Stage, error) {
+func newRankFusion(ctx context.Context, stage *types.Document) (aggregations.Stage, error) {
 	spec, err := common.GetRequiredParam[*types.Document](stage, "$rankFusion")
 	if err != nil {
 		return nil, rankFusionError(handlererrors.ErrFailedToParse, "$rankFusion expects an object")
@@ -116,7 +116,7 @@ func newRankFusion(stage *types.Document) (aggregations.Stage, error) {
 		if err != nil {
 			return nil, err
 		}
-		branch, err := parseFusionBranch("$rankFusion", name, pipeline)
+		branch, err := parseFusionBranch(ctx, "$rankFusion", name, pipeline)
 		if err != nil {
 			return nil, err
 		}
@@ -156,7 +156,7 @@ func fusionWeight(stage string, weights *types.Document, name string) (float64, 
 	return weight, nil
 }
 
-func parseFusionBranch(fusion, name string, pipeline *types.Array) (fusionBranch, error) {
+func parseFusionBranch(ctx context.Context, fusion, name string, pipeline *types.Array) (fusionBranch, error) {
 	branch := fusionBranch{name: name, weight: 1}
 	scoreMode := fusion == "$scoreFusion"
 	emptyCode, orderingCode, selectionCode := handlererrors.ErrorCode(9834300), handlererrors.ErrorCode(9191100), handlererrors.ErrorCode(9191103)
@@ -194,7 +194,7 @@ func parseFusionBranch(fusion, name string, pipeline *types.Array) (fusionBranch
 		default:
 			return branch, fusionError(fusion, selectionCode, fusion+" requires selection pipelines, which cannot contain "+stage)
 		}
-		stage, err := NewStage(doc)
+		stage, err := NewStageContext(ctx, doc)
 		if err != nil {
 			return branch, err
 		}

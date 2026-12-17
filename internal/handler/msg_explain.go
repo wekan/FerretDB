@@ -117,7 +117,7 @@ func (h *Handler) explainCommand(connCtx context.Context, command string, params
 		}
 	}
 	if watching {
-		opts, err := parseChangeStream(params.StagesDocs)
+		opts, err := parseChangeStream(connCtx, params.StagesDocs)
 		if err != nil {
 			return nil, err
 		}
@@ -693,7 +693,7 @@ func (h *Handler) explainAggregatePipeline(ctx context.Context, db backends.Data
 	}
 	scope := aggregateVariableScope(vars)
 	for _, raw := range params.StagesDocs {
-		if err := stages.ValidateStageForExplain(raw.(*types.Document), scope); err != nil {
+		if err := stages.ValidateStageForExplain(ctx, raw.(*types.Document), scope); err != nil {
 			return err
 		}
 	}
@@ -866,7 +866,7 @@ func (s *explainReadStats) addTo(reply *types.Document) {
 
 // explainChangeStreamExecution measures the initial batch without creating a cursor.
 func (h *Handler) explainChangeStreamExecution(ctx context.Context, db backends.Database, reply *types.Document, params *common.ExplainParams, pipeline []any) error {
-	opts, err := parseChangeStream(pipeline)
+	opts, err := parseChangeStream(ctx, pipeline)
 	if err != nil {
 		return err
 	}

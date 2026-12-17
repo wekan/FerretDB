@@ -44,7 +44,7 @@ func TestCancelArrayExpressionsInPipeline(t *testing.T) {
 				// The chosen branch contains an array expression. Exercise context
 				// propagation through both the stage and a nested operator.
 				branches := must.NotFail(types.NewArray(true, doc(name, spec), "$$REMOVE"))
-				stage, err := Stages[stageName](doc(stageName, doc("result", doc("$cond", branches))))
+				stage, err := NewStage(doc(stageName, doc("result", doc("$cond", branches))))
 				require.NoError(t, err)
 				ctx, cancel := context.WithCancel(context.Background())
 				defer cancel()
@@ -75,7 +75,7 @@ func TestCancelMatchExpression(t *testing.T) {
 	size := doc("$size", mapped)
 	condition := doc("$cond", arr(doc("$isArray", "$values"), doc("$eq", arr(size, int32(64))), false))
 	filter := doc("$and", arr(doc("$expr", condition)))
-	stage, err := Stages["$match"](doc("$match", filter))
+	stage, err := NewStage(doc("$match", filter))
 	require.NoError(t, err)
 	source := doc("values", values)
 	run := func(ctx context.Context) (*types.Document, error) {
@@ -96,4 +96,35 @@ func TestCancelMatchExpression(t *testing.T) {
 	result, err = run(&cancelAfterChecks{Context: ctx, cancel: cancel, checks: 30})
 	require.ErrorIs(t, err, context.Canceled)
 	require.Nil(t, result)
+}
+
+func TestStagePreparationCancellation(t *testing.T) {
+	t.Parallel()
+	obj := func(args ...any) *types.Document { return must.NotFail(types.NewDocument(args...)) }
+	arr := func(args ...any) *types.Array { return must.NotFail(types.NewArray(args...)) }
+	size := obj("$size", obj("$range", arr(int32(0), int32(1024))))
+	js := func(init, initArgs any) *types.Document {
+		return obj("$accumulator", obj("init", init, "initArgs", initArgs,
+			"accumulate", "function(s){return s}", "accumulateArgs", arr(), "merge", "function(a,b){return a+b}"))
+	}
+	source := obj("$concat", arr("function(){return ", obj("$toString", size), "}"))
+	group := obj("$group", obj("_id", "$key", "value", js(source, arr())))
+	boundary := obj("$bucket", obj("groupBy", "$key", "boundaries", arr(int32(0), size)))
+	for name, spec := range map[string]*types.Document{
+		"boundary": boundary,
+		"default":  obj("$bucket", obj("groupBy", "$key", "boundaries", arr(int32(0), int32(1)), "default", size)),
+		"group":    group,
+		"auto":     obj("$bucketAuto", obj("groupBy", "$key", "buckets", int32(2), "output", obj("value", js("function(x){return x}", arr(size))))),
+		"facet":    obj("$facet", obj("result", arr(boundary))),
+		"union":    obj("$unionWith", obj("coll", "other", "pipeline", arr(group))),
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			_, err := NewStageContext(&cancelAfterChecks{Context: ctx, cancel: cancel, checks: 64}, spec)
+			require.ErrorIs(t, err, context.Canceled)
+			_, err = NewStageContext(context.Background(), spec)
+			require.NoError(t, err)
+		})
+	}
 }

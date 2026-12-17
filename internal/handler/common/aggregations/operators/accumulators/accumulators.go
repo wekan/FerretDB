@@ -45,6 +45,14 @@ type Accumulator interface {
 
 // NewAccumulator returns accumulator for provided value.
 func NewAccumulator(stage, key string, value any) (Accumulator, error) {
+	return NewAccumulatorContext(context.Background(), stage, key, value)
+}
+
+// NewAccumulatorContext propagates cancellation during operand preparation.
+func NewAccumulatorContext(ctx context.Context, stage, key string, value any) (Accumulator, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	accumulation, ok := value.(*types.Document)
 	if !ok || accumulation.Len() == 0 {
 		return nil, handlererrors.NewCommandErrorMsgWithArgument(
@@ -106,12 +114,15 @@ func NewAccumulator(stage, key string, value any) (Accumulator, error) {
 		)
 	}
 
+	if operator == "$accumulator" {
+		newAccumulator = func(args ...any) (Accumulator, error) { return parseJavaScriptAccumulator(ctx, args...) }
+	}
 	accumulator, err := newAccumulator(args...)
 	if err != nil {
 		return nil, err
 	}
 	if js, ok := accumulator.(*javaScriptAccumulator); ok && stage == "$bucketAuto" {
-		if err := js.validateConstantInitializer(); err != nil {
+		if err := js.validateConstantInitializer(ctx); err != nil {
 			return nil, err
 		}
 	}

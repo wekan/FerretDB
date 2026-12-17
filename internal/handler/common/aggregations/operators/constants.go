@@ -111,7 +111,12 @@ func constantError(message string) error {
 // EvaluateConstant evaluates an expression that may refer to already bound
 // variables. A document field reference is invalid in this context.
 func EvaluateConstant(expr any, variables *types.Document) (any, error) {
-	return evaluateBound(context.Background(), expr, variables, nil)
+	return EvaluateConstantContext(context.Background(), expr, variables)
+}
+
+// EvaluateConstantContext evaluates a constant with operation cancellation.
+func EvaluateConstantContext(ctx context.Context, expr any, variables *types.Document) (any, error) {
+	return evaluateBound(ctx, expr, variables, nil)
 }
 
 // EvaluateWithoutInput evaluates an expression against an empty document with

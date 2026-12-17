@@ -122,7 +122,7 @@ func changeStreamError(code handlererrors.ErrorCode, message string) error {
 	return handlererrors.NewCommandErrorMsgWithArgument(code, message, "$changeStream")
 }
 
-func parseChangeStream(pipeline []any) (changeStreamOptions, error) {
+func parseChangeStream(ctx context.Context, pipeline []any) (changeStreamOptions, error) {
 	var opts changeStreamOptions
 	first := pipeline[0].(*types.Document)
 	if first.Len() != 1 {
@@ -203,7 +203,7 @@ func parseChangeStream(pipeline []any) (changeStreamOptions, error) {
 		case "$changeStreamSplitLargeEvent":
 			opts.splitLargeEvents = true
 		case "$match", "$project", "$redact", "$addFields", "$set", "$unset", "$replaceRoot", "$replaceWith":
-			parsed, err := stages.NewStage(stage)
+			parsed, err := stages.NewStageContext(ctx, stage)
 			if err != nil {
 				return opts, err
 			}

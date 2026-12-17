@@ -42,7 +42,7 @@ type sortByCount struct {
 }
 
 // newSortByCount creates a new $sortByCount stage.
-func newSortByCount(stage *types.Document) (aggregations.Stage, error) {
+func newSortByCount(ctx context.Context, stage *types.Document) (aggregations.Stage, error) {
 	expression, err := stage.Get("$sortByCount")
 	if err != nil {
 		return nil, lazyerrors.Error(err)
@@ -75,7 +75,7 @@ func newSortByCount(stage *types.Document) (aggregations.Stage, error) {
 		)
 	}
 
-	groupStage, err := newGroup(must.NotFail(types.NewDocument(
+	groupStage, err := newGroup(ctx, must.NotFail(types.NewDocument(
 		"$group", must.NotFail(types.NewDocument(
 			"_id", expression,
 			"count", must.NotFail(types.NewDocument("$sum", int32(1))),

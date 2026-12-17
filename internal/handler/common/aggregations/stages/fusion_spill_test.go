@@ -96,7 +96,7 @@ func TestFusionSpill(t *testing.T) {
 			inputDocs[0].SetRecordID(42)
 			inputDocs[0].SetVectorSearchScore(0.75)
 			run := func(policy fusionDiskPolicy, stopEarly bool) ([]*types.Document, int64, error) {
-				stage, err := Stages[name](spec)
+				stage, err := NewStageContext(ctx, spec)
 				require.NoError(t, err)
 				switch stage := stage.(type) {
 				case *rankFusion:

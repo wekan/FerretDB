@@ -247,7 +247,7 @@ func (h *Handler) validateExplainMerge(ctx context.Context, spec, command, colla
 		}
 	}
 	if matchedPipeline != nil {
-		if err := validateExplainMergePipeline(matchedPipeline, let, command, notMatched == "insert"); err != nil {
+		if err := validateExplainMergePipeline(ctx, matchedPipeline, let, command, notMatched == "insert"); err != nil {
 			return err
 		}
 	}
@@ -263,7 +263,7 @@ func (h *Handler) validateExplainMerge(ctx context.Context, spec, command, colla
 
 // validateExplainMergePipeline parses the matched pipeline without executing
 // its stages or substituting values for variables supplied by source documents.
-func validateExplainMergePipeline(pipeline *types.Array, let, command *types.Document, insert bool) error {
+func validateExplainMergePipeline(ctx context.Context, pipeline *types.Array, let, command *types.Document, insert bool) error {
 	outer := map[string]bool{
 		"ROOT": true, "CURRENT": true, "REMOVE": true, "NOW": true,
 		"CLUSTER_TIME": true, "SEARCH_META": true, "USER_ROLES": true,
@@ -292,10 +292,10 @@ func validateExplainMergePipeline(pipeline *types.Array, let, command *types.Doc
 			return handlererrors.NewCommandErrorMsg(handlererrors.ErrTypeMismatch,
 				"Each element of the 'pipeline' array must be an object")
 		}
-		if _, err := stages.NewStage(doc); err != nil {
+		if _, err := stages.NewStageContext(ctx, doc); err != nil {
 			return err
 		}
-		if err := stages.ValidateStageVariables(doc, scope); err != nil {
+		if err := stages.ValidateStageVariables(ctx, doc, scope); err != nil {
 			return err
 		}
 	}

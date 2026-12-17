@@ -55,13 +55,13 @@ type groupBy struct {
 }
 
 // newGroup creates a new $group stage.
-func newGroup(stage *types.Document) (aggregations.Stage, error) {
-	return parseGroup(stage, true)
+func newGroup(ctx context.Context, stage *types.Document) (aggregations.Stage, error) {
+	return parseGroup(ctx, stage, true)
 }
 
 // parseGroup builds the accumulator specifications. Explain has already
 // checked the grouping expression's scope and folds its constants separately.
-func parseGroup(stage *types.Document, validateKey bool) (aggregations.Stage, error) {
+func parseGroup(ctx context.Context, stage *types.Document, validateKey bool) (aggregations.Stage, error) {
 	fields, err := common.GetRequiredParam[*types.Document](stage, "$group")
 	if err != nil {
 		return nil, handlererrors.NewCommandErrorMsgWithArgument(
@@ -99,7 +99,7 @@ func parseGroup(stage *types.Document, validateKey bool) (aggregations.Stage, er
 			continue
 		}
 
-		accumulator, err := accumulators.NewAccumulator("$group", field, v)
+		accumulator, err := accumulators.NewAccumulatorContext(ctx, "$group", field, v)
 		if err != nil {
 			return nil, processGroupStageError(err)
 		}

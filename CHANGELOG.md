@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Honor operation cancellation during stage construction, including nested
+  pipelines. Interrupt constant evaluation of `$bucket` boundaries and
+  defaults, JavaScript `$accumulator` function sources and `$bucketAuto`
+  initializer arguments.
+
 - Interrupt regex matching in local query filters, array predicates and
   aggregation expressions. Check cancellation while reading input in Go's
   linear engine and at PCRE2 callouts during backtracking. Preserve UTF-8

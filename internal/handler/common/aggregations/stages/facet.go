@@ -71,11 +71,11 @@ type facet struct {
 }
 
 // newFacet creates a new $facet stage.
-func newFacet(stage *types.Document) (aggregations.Stage, error) {
+func newFacet(ctx context.Context, stage *types.Document) (aggregations.Stage, error) {
 	return parseFacet(stage, func(name string, pipeline []any) (facetField, error) {
 		field := facetField{name: name, stages: make([]aggregations.Stage, 0, len(pipeline))}
 		for _, raw := range pipeline {
-			subStage, err := NewStage(raw.(*types.Document))
+			subStage, err := NewStageContext(ctx, raw.(*types.Document))
 			if err != nil {
 				return facetField{}, err
 			}

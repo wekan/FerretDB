@@ -46,7 +46,7 @@ func scoreFusionError(code handlererrors.ErrorCode, message string) error {
 	return fusionError("$scoreFusion", code, message)
 }
 
-func newScoreFusion(stage *types.Document) (aggregations.Stage, error) {
+func newScoreFusion(ctx context.Context, stage *types.Document) (aggregations.Stage, error) {
 	spec, err := common.GetRequiredParam[*types.Document](stage, "$scoreFusion")
 	if err != nil {
 		return nil, scoreFusionError(handlererrors.ErrFailedToParse, "$scoreFusion expects an object")
@@ -116,7 +116,7 @@ func newScoreFusion(stage *types.Document) (aggregations.Stage, error) {
 		if err != nil {
 			return nil, err
 		}
-		branch, err := parseFusionBranch("$scoreFusion", name, stages)
+		branch, err := parseFusionBranch(ctx, "$scoreFusion", name, stages)
 		if err != nil {
 			return nil, err
 		}

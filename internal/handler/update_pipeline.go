@@ -80,7 +80,7 @@ func compileUpdatePipeline(ctx context.Context, command string, spec *types.Arra
 				return nil, err
 			}
 		}
-		stage, err := stages.NewStage(doc)
+		stage, err := stages.NewStageContext(ctx, doc)
 		if err != nil {
 			return nil, err
 		}

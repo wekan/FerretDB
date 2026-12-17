@@ -60,7 +60,7 @@ type UnionWith struct {
 }
 
 // newUnionWith creates a new $unionWith stage.
-func newUnionWith(stage *types.Document) (aggregations.Stage, error) {
+func newUnionWith(ctx context.Context, stage *types.Document) (aggregations.Stage, error) {
 	spec, err := stage.Get("$unionWith")
 	if err != nil {
 		return nil, lazyerrors.Error(err)
@@ -106,7 +106,7 @@ func newUnionWith(stage *types.Document) (aggregations.Stage, error) {
 			return nil, vectorSearchError("$vectorSearch must be the first stage in the $unionWith pipeline")
 		}
 
-		subStage, err := NewStage(stageDoc)
+		subStage, err := NewStageContext(ctx, stageDoc)
 		if err != nil {
 			return nil, err
 		}

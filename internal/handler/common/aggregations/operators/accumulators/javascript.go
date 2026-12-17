@@ -38,6 +38,10 @@ type javaScriptAccumulator struct {
 }
 
 func newJavaScriptAccumulator(args ...any) (Accumulator, error) {
+	return parseJavaScriptAccumulator(context.Background(), args...)
+}
+
+func parseJavaScriptAccumulator(ctx context.Context, args ...any) (Accumulator, error) {
 	if len(args) != 1 {
 		return nil, handlererrors.NewCommandErrorMsg(4544703, "$accumulator expects an object as an argument")
 	}
@@ -51,14 +55,14 @@ func newJavaScriptAccumulator(args ...any) (Accumulator, error) {
 		value := must.NotFail(spec.Get(name))
 		switch name {
 		case "init", "accumulate", "merge", "finalize":
-			expression, constant, err := operators.FoldConstantExpression(value)
+			expression, constant, err := operators.FoldConstantExpressionContext(ctx, value)
 			if err != nil {
 				return nil, err
 			}
 			if !constant {
 				return nil, handlererrors.NewCommandErrorMsg(4544701, "$accumulator "+name+" must be a constant expression")
 			}
-			source, err := operators.EvaluateConstant(expression, nil)
+			source, err := operators.EvaluateConstantContext(ctx, expression, nil)
 			if err != nil {
 				return nil, err
 			}
@@ -111,8 +115,8 @@ func newJavaScriptAccumulator(args ...any) (Accumulator, error) {
 
 // validateConstantInitializer applies the $bucketAuto restriction before any
 // input is read. Other grouping stages can initialize from the group key.
-func (a *javaScriptAccumulator) validateConstantInitializer() error {
-	expression, constant, err := operators.FoldConstantExpression(a.initArgs)
+func (a *javaScriptAccumulator) validateConstantInitializer(ctx context.Context) error {
+	expression, constant, err := operators.FoldConstantExpressionContext(ctx, a.initArgs)
 	if err != nil {
 		return err
 	}
