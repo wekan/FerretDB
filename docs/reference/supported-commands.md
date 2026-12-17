@@ -1699,8 +1699,14 @@ records as successfully rolled back, FerretDB returns `NoSuchTransaction`
 whole transaction with a new transaction number. The original statement
 error, such as a duplicate key, keeps its own error semantics.
 
-FerretDB omits this label when it lacks session history or when storage
-reported a failed commit or rollback. In these cases a missing transaction
+A statement sent without `startTransaction` also receives this label if
+the session has no transaction record or the statement names a newer
+transaction number. The statement does not run or replace an active
+transaction. An older number returns `TransactionTooOld` (225).
+
+For `commitTransaction` and `abortTransaction` with missing session history,
+FerretDB omits the label. It also omits it for a continuation after an
+uncertain commit or failed rollback. In these cases a missing transaction
 alone cannot confirm that writes were discarded.
 
 ## Aggregation pipelines

@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Return `NoSuchTransaction` (251) with `TransientTransactionError` on
+  statements that continue an unrecorded transaction. Preserve the active
+  transaction and keep uncertain commit outcomes separate.
+
 - Discard affected file-backed SQLite connections after transaction
   completion reports a disk-full or I/O error. Test database integrity and
   subsequent writes after a journal failure, and preserve in-memory data

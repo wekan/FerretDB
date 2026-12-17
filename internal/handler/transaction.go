@@ -59,8 +59,8 @@ func unsupportedTransaction(message string) error {
 
 func transactionError(err error) error {
 	switch {
-	case errors.Is(err, session.ErrTransactionRolledBack):
-		return handlererrors.NewRolledBackTransactionError(err)
+	case errors.Is(err, session.ErrTransactionRolledBack), errors.Is(err, session.ErrTransactionNotStarted):
+		return handlererrors.NewTransientNoSuchTransactionError(err)
 	case errors.Is(err, backends.ErrCommitResultUnknown):
 		return handlererrors.NewUnknownCommitError(backends.ErrCommitResultUnknown)
 	case errors.Is(err, backends.ErrOutOfDiskSpace):

@@ -31,6 +31,7 @@ var (
 	ErrTransactionTooOld           = errors.New("transaction number is older than the session's last transaction")
 	ErrTransactionCommitted        = errors.New("transaction has already been committed")
 	ErrNoSuchTransaction           = errors.New("no active transaction with that number")
+	ErrTransactionNotStarted       = fmt.Errorf("%w: statement without startTransaction", ErrNoSuchTransaction)
 	ErrTransactionRolledBack       = fmt.Errorf("%w: transaction rolled back", ErrNoSuchTransaction)
 	ErrTransactionDatabaseMismatch = errors.New("transaction operations must use the same database")
 	ErrTransactionAlreadyStarted   = errors.New("transaction already started")
@@ -155,7 +156,10 @@ func (r *Registry) RunTransaction(ctx context.Context, request *types.Document, 
 	if tx != nil && tx.number == number && tx.rolledBack {
 		return ErrTransactionRolledBack
 	}
-	if tx == nil || tx.number != number || tx.storage == nil || tx.ctx.Err() != nil {
+	if tx == nil || tx.number != number {
+		return ErrTransactionNotStarted
+	}
+	if tx.storage == nil || tx.ctx.Err() != nil {
 		return ErrNoSuchTransaction
 	}
 

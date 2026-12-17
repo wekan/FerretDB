@@ -43,8 +43,8 @@ type CommandError struct {
 	transactionLabel  string
 }
 
-// NewRolledBackTransactionError permits a whole-transaction retry after confirmed rollback.
-func NewRolledBackTransactionError(err error) error {
+// NewTransientNoSuchTransactionError permits retry after rollback or a missing statement context.
+func NewTransientNoSuchTransactionError(err error) error {
 	return &CommandError{code: ErrNoSuchTransaction, err: err, transactionLabel: "TransientTransactionError"}
 }
 

@@ -619,6 +619,41 @@ func TestTransactionValidation(t *testing.T) {
 	require.True(t, rejected.HasErrorCode(121))
 }
 
+func TestTransactionMissingHistory(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) {
+		t.Skip("requires local transaction support")
+	}
+	ctx, coll := setup.Setup(t)
+	db := coll.Database()
+	require.NoError(t, db.CreateCollection(ctx, coll.Name()))
+	sess, err := db.Client().StartSession()
+	require.NoError(t, err)
+	defer sess.EndSession(ctx)
+	txCtx := mongo.NewSessionContext(ctx, sess)
+	for _, name := range []string{"find", "insert", "commitTransaction", "abortTransaction"} {
+		target := db
+		cmd := bson.D{{name, coll.Name()}}
+		switch name {
+		case "insert":
+			cmd = append(cmd, bson.E{Key: "documents", Value: bson.A{bson.D{{"_id", 1}}}})
+		case "commitTransaction", "abortTransaction":
+			target = db.Client().Database("admin")
+			cmd = bson.D{{name, 1}}
+		}
+		cmd = append(cmd, bson.E{Key: "txnNumber", Value: int64(1)}, bson.E{Key: "autocommit", Value: false})
+		var ce mongo.CommandError
+		require.ErrorAs(t, target.RunCommand(txCtx, cmd).Err(), &ce, name)
+		require.EqualValues(t, 251, ce.Code, name)
+		require.Equal(t, "NoSuchTransaction", ce.Name, name)
+		require.Equal(t, name == "insert" || name == "find", ce.HasErrorLabel("TransientTransactionError"), name)
+		require.False(t, ce.HasErrorLabel("RetryableWriteError"), name)
+	}
+	n, err := coll.CountDocuments(ctx, bson.D{})
+	require.NoError(t, err)
+	require.Zero(t, n)
+}
+
 func TestTransactionWriteConcern(t *testing.T) {
 	t.Parallel()
 	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) {

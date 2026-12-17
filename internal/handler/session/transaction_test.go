@@ -81,6 +81,8 @@ func TestTransactionLifecycle(t *testing.T) {
 	require.Equal(t, id, idle[0].ID)
 	require.Equal(t, int64(1), idle[0].Number)
 	require.GreaterOrEqual(t, idle[0].Open, idle[0].Active)
+	// A missing continuation cannot replace the active transaction.
+	require.ErrorIs(t, r.RunTransaction(ctx, request, 2, "db", nil, run), ErrTransactionNotStarted)
 	other := connection()
 	conninfo.Get(other).SetAuth("other", "", nil, "admin")
 	require.Empty(t, r.IdleTransactions(other))
@@ -122,6 +124,9 @@ func TestTransactionLifecycle(t *testing.T) {
 	}
 	require.Equal(t, "commit", <-tx.ended)
 	require.Empty(t, tx.ended)
+	continuation := r.RunTransaction(ctx, request, number, "db", nil, run)
+	require.ErrorIs(t, continuation, ErrNoSuchTransaction)
+	require.NotErrorIs(t, continuation, ErrTransactionNotStarted)
 	require.ErrorIs(t, r.FinishTransaction(ctx, request, number, false), ErrNoSuchTransaction)
 	require.ErrorIs(t, r.FinishTransaction(ctx, request, number, true), backends.ErrCommitResultUnknown)
 	number++
