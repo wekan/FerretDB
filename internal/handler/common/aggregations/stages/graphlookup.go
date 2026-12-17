@@ -147,6 +147,8 @@ func BindAggregationSources(stages []aggregations.Stage, allowDiskUse bool, open
 		switch s := stage.(type) {
 		case *sort:
 			s.disk.allowDiskUse = allowDiskUse
+		case *VectorSearch:
+			s.disk.allowDiskUse = allowDiskUse
 		case *sample:
 			s.disk.allowDiskUse = allowDiskUse
 		case *geoNear:

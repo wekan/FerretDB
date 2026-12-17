@@ -21,7 +21,19 @@ db.items.aggregate([
 
 FerretDB ranks matching embeddings in the shared aggregation engine,
 independently of the storage engine or installed extensions. Exact ranking
-retains up to `limit` documents in memory and scans every eligible document. Query and stored embeddings can be
+scans every eligible document and retains up to `limit` matches per batch.
+If the retained matches exceed an estimated 100 MiB, the ranker writes
+the batch winners to temporary storage. The score sort can also spill
+independently. FerretDB merges the batches, preserves input order for
+equal scores and applies `limit` to the combined results. Temporary space
+can exceed the size of the final results. Set `allowDiskUse: false` on
+the aggregation to return a memory-limit error instead of spilling.
+
+This applies to local ranking, including fusion branches. PostgreSQL
+native candidate retrieval still buffers up to `numCandidates` documents
+before local ranking. Remote proxy queries use the remote server's limits.
+
+Query and stored embeddings can be
 numeric arrays or BSON binary subtype 9 with float32, int8, or packed-bit
 elements. Embeddings must have the same size as the query vector, with 1 to
 4,096 dimensions. Missing, invalid, and empty stored vectors are skipped.
@@ -337,7 +349,8 @@ order for matching IDs and ascending `_id` order for equal final scores.
 For `minMaxScaler`, FerretDB applies each branch's final bounds during the
 merge, including to hits written before the bounds were known.
 
-Inside a branch, `$search` can spill its score sort and `$geoNear` can
+Inside a branch, `$vectorSearch` can spill batch winners and scores,
+`$search` can spill its score sort and `$geoNear` can
 spill its matching documents and distance sort. Equal scores or distances
 retain branch input order. Branch [sorts and samples](aggregation-operations/aggregation-stages.md#sorting-and-sampling)
 can also spill their buffers independently.

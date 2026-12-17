@@ -15,6 +15,7 @@
 package stages
 
 import (
+	"cmp"
 	"container/heap"
 	"context"
 	"errors"
@@ -36,6 +37,7 @@ import (
 
 // VectorSearch ranks documents by vector similarity.
 type VectorSearch struct {
+	disk             fusionDiskPolicy
 	index            string
 	metric           string
 	pathName         string
@@ -115,7 +117,7 @@ func newVectorSearch(stage *types.Document) (aggregations.Stage, error) {
 		}
 	}
 
-	return &VectorSearch{index: index, pathName: pathName, path: path, query: query, limit: limit, filter: filter, candidates: candidates}, nil
+	return &VectorSearch{disk: defaultFusionDiskPolicy(), index: index, pathName: pathName, path: path, query: query, limit: limit, filter: filter, candidates: candidates}, nil
 }
 
 // BindSearchIndexes resolves named indexes for a pipeline, its facet branches, and its unions.
@@ -397,6 +399,36 @@ func (s *VectorSearch) ProcessWithStats(ctx context.Context, iter types.Document
 		closer.Add(iter)
 	}
 	var best vectorHits
+	var retained int64
+	var payloads *fusionPayloads
+	var ranking *fusionSorter
+	// A hit discarded from a batch already has limit better hits in
+	// that batch. Only local winners can enter the final result.
+	flush := func() error {
+		if payloads == nil {
+			payloads = &fusionPayloads{policy: s.disk, stats: stats}
+			ranking = &fusionSorter{policy: s.disk, stats: stats, byScore: true}
+			closer.Add(payloads, ranking)
+			if err := payloads.spill(ctx); err != nil {
+				return err
+			}
+		}
+		// Restore scan order before the stable score sort, including ties
+		// that straddle two batches.
+		slices.SortFunc(best, func(a, b vectorHit) int { return cmp.Compare(a.order, b.order) })
+		for _, h := range best {
+			index, err := payloads.add(ctx, h.doc)
+			if err != nil {
+				return err
+			}
+			if err := ranking.add(ctx, fusionHit{payload: index, score: h.score}); err != nil {
+				return err
+			}
+		}
+		best = nil
+		retained = 0
+		return nil
+	}
 	for order := uint64(0); ; order++ {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -442,16 +474,21 @@ func (s *VectorSearch) ProcessWithStats(ctx context.Context, iter types.Document
 		if int64(len(best)) < s.limit {
 			heap.Push(&best, hit)
 		} else if score > best[0].score {
+			retained -= retainedDocumentSize(best[0].doc)
 			best[0] = hit
 			heap.Fix(&best, 0)
+		} else {
+			continue
+		}
+		retained += retainedDocumentSize(doc)
+		if retained > s.disk.memoryLimit {
+			if err := flush(); err != nil {
+				return nil, err
+			}
 		}
 	}
 
-	docs := make([]*types.Document, len(best))
-	for i := len(docs) - 1; i >= 0; i-- {
-		hit := heap.Pop(&best).(vectorHit)
-		docs[i] = hit.doc.DeepCopy()
-		score := hit.score
+	decorate := func(doc *types.Document, score float64) *types.Document {
 		switch {
 		case cosine:
 			score = (1 + min(1, max(-1, score))) / 2
@@ -460,9 +497,49 @@ func (s *VectorSearch) ProcessWithStats(ctx context.Context, iter types.Document
 		default:
 			score = (1 + score) / 2
 		}
-		docs[i].SetVectorSearchScore(score)
+		out := doc.DeepCopy()
+		out.SetVectorSearchScore(score)
+		return out
 	}
-	result := iterator.Values(iterator.ForSlice(docs))
+	if payloads != nil {
+		if len(best) > 0 {
+			if err := flush(); err != nil {
+				return nil, err
+			}
+		}
+		sorted, err := rankedOutput(ctx, closer, ranking, payloads, decorate)
+		if err != nil {
+			return nil, err
+		}
+		// Vector limits are signed 64-bit values, even for small collections.
+		remaining := s.limit
+		result := iterator.ForFunc(func() (struct{}, *types.Document, error) {
+			if remaining == 0 {
+				return struct{}{}, nil, iterator.ErrIteratorDone
+			}
+			remaining--
+			return sorted.Next()
+		})
+		closer.Add(result)
+		return result, nil
+	}
+	// Drain the heap in place, then copy documents only as requested.
+	ordered := best
+	for i := len(ordered) - 1; i >= 0; i-- {
+		ordered[i] = heap.Pop(&best).(vectorHit)
+	}
+	result := iterator.ForFunc(func() (struct{}, *types.Document, error) {
+		if len(ordered) == 0 {
+			return struct{}{}, nil, iterator.ErrIteratorDone
+		}
+		if err := ctx.Err(); err != nil {
+			return struct{}{}, nil, err
+		}
+		hit := ordered[0]
+		ordered[0] = vectorHit{}
+		ordered = ordered[1:]
+		return struct{}{}, decorate(hit.doc, hit.score), nil
+	})
 	closer.Add(result)
 	return result, nil
 }

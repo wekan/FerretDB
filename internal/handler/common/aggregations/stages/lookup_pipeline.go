@@ -535,6 +535,8 @@ func (p *foreignPipeline) process(ctx context.Context, iter types.DocumentsItera
 			}
 		case *sort:
 			s.disk.allowDiskUse = p.allowDiskUse
+		case *VectorSearch:
+			s.disk.allowDiskUse = p.allowDiskUse
 		case *sample:
 			s.disk.allowDiskUse = p.allowDiskUse
 		case *geoNear:
