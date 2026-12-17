@@ -54,7 +54,7 @@ replacement, comparable to FerretDB v2 (PostgreSQL).
 |                 | `readConcern`              | ⚠️     | Ignored                                                   |
 |                 | `max`                      | 🟡     | Exclusive upper bound for a hinted SQLite, native PostgreSQL, MySQL, MariaDB, or shared SQL B-tree index with default collation. Supply all index fields in key-pattern order. These backends check exact BSON bounds on candidate documents. A BSON Symbol can replace either or both string endpoints. Symbols and strings with identical text compare equally, including at the inclusive minimum and exclusive maximum. SQLite, MySQL, and MariaDB can seek when both leading endpoints are strings, ObjectIDs, Booleans, dates, or timestamps of the same type. Shared unescaped string prefixes narrow the seek. Native PostgreSQL can seek on JSONB B-tree keys for finite numeric, Boolean, date, timestamp, string, and ObjectID endpoints. It also narrows compound scans whose two bounds share a leading MinKey or MaxKey. String and ObjectID bounds use the full JSONB string band when the database collation is locale-sensitive. String bounds containing a NUL also use that band. Exact BSON checks retain correct multikey and numeric comparison semantics. Empty arrays generate the BSON undefined index key. Ordinary cursors without an explicit `sort` order matches by each document’s first BSON key inside the range. Large sorts use temporary storage. |
 |                 | `min`                      | 🟡     | Inclusive lower bound for a hinted SQLite, native PostgreSQL, MySQL, MariaDB, or shared SQL B-tree index with default collation. The hint is required even with an `_id` equality filter. Supply all index fields in key-pattern order. A numeric path component selects an existing array position, with literal child-field lookup when that position is absent. Use an explicit `sort` when result order matters. |
-|                 | `returnKey`                | ⚠️     | Collection scans, ordinary and spatial point keys                                             |
+|                 | `returnKey`                | ⚠️     | Collection scans, ordinary and spatial keys                                             |
 |                 | `showRecordId`             | ✅     |                                                           |
 |                 | `tailable`                 | ✅     |                                                           |
 |                 | `oplogReplay`              | ⚠️     | Ignored                                                   |
@@ -212,7 +212,7 @@ The table lists metadata availability by keyword.
 | ------------------- | ------ | --------------------------------------------------------------- |
 | `recordId`          | ✅️    | The storage-level identity of the document                       |
 | `textScore`         | ⚠️     | Text indexes weight distinct positive terms by their frequency within each indexed string and apply a bonus for whole-string matches. Versions 1 and 2 preserve accents in the indexed terms. A `$text` filter is required. |
-| `indexKey`          | ⚠️     | Ordinary and spatial point scans on backends with index bounds |
+| `indexKey`          | ⚠️     | Ordinary and spatial scans on backends with index bounds |
 | `sortKey`           | ✅     | Find projections with an explicit field sort |
 | `searchScore`       | ⚠️     | [Local BM25 text relevance and score overrides](../text-search.md) |
 | `searchHighlights`  | ❌     | Atlas Search                                                     |
@@ -257,8 +257,17 @@ pairs and GeoJSON Points. A version 3 index returns a signed BSON Int64
 S2 cell identifier. Versions 1 and 2 return a level-14 face path string.
 For example, the point `[0, 0]` produces `1152921504606846977` in version 3
 and `"0f20000000000000"` in versions 1 and 2. Use a hint or an eligible
-spherical `$geoWithin` or `$geoIntersects` filter. Key reporting for
-non-point geometries remains unsupported.
+spherical `$geoWithin` or `$geoIntersects` filter.
+
+For LineString, Polygon, MultiPoint, MultiLineString, MultiPolygon and
+GeometryCollection, FerretDB computes a set of S2 cells covering the
+geometry. Components of a multipart geometry share the cell budget.
+A full hinted scan returns the first key in BSON order. A point
+`$geoIntersects` query prefers a cell covering the intersection, so the
+same document can return different keys for different query points.
+This behavior was checked with default version 2 and 3 index settings.
+Custom covering parameters and exact key selection for non-point query
+regions remain unverified.
 
 A compound index such as `{ tenant: 1, start: "2dsphere", end: "2dsphere" }`
 includes a document with either point. A missing location contributes

@@ -71,7 +71,8 @@ newest push, and the platforms each test image publishes from its registry.
   Implement the role catalog, authenticated role lookup and enforcement.
   Populate `$$USER_ROLES` and connection status for nonempty role assignments.
 
-- Extend find key reporting to non-point `2dsphere` geometries,
+- Verify spherical key selection for non-point query regions, custom
+  S2 covering parameters and legacy version 1 geometries. Extend find key reporting to
   intersections of multiple indexed disjunctions and planner choices
   among competing indexes.
   Verify key reporting on remote SQL engines.

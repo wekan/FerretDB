@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Compute `2dsphere` keys for lines, polygons, multipart geometries and
+  geometry collections. Select intersecting S2 cells for point
+  `$geoIntersects` queries and preserve version-specific key formats.
+
 - Report compound `2dsphere` keys with multiple point fields and array
   prefixes or suffixes. Include documents with at least one indexed
   point and use null for missing locations. Select array elements in

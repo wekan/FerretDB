@@ -57,6 +57,7 @@ func spatialProjection(p *FindParams, indexes []backends.IndexInfo) (*IndexProje
 		spherical := false
 		eligible, leading := false, false
 		regions := make([]geoWithinRegion, len(idx.Key))
+		intersections := make([]s2.RegionUnion, len(idx.Key))
 		for i, k := range idx.Key {
 			if !k.Sphere2D && !k.Plane2D {
 				if i == 0 {
@@ -76,7 +77,14 @@ func spatialProjection(p *FindParams, indexes []backends.IndexInfo) (*IndexProje
 					regions[i] = region
 				}
 			}
-			if regions[i].test != nil && regions[i].spherical == spherical || spherical && indexCondition(expr, "$geoIntersects") != nil {
+			if arg := indexCondition(expr, "$geoIntersects"); spherical && arg != nil {
+				shape, err := parseGeoIntersects(arg)
+				if err != nil {
+					return nil, err
+				}
+				intersections[i] = shape.indexRegions()
+			}
+			if regions[i].test != nil && regions[i].spherical == spherical || len(intersections[i]) > 0 {
 				eligible = true
 				if i == 0 {
 					leading = true
@@ -152,7 +160,7 @@ func spatialProjection(p *FindParams, indexes []backends.IndexInfo) (*IndexProje
 				}
 			}
 			if spherical {
-				return sphereCompoundKey(doc, idx, paths, regions, predicates)
+				return sphereCompoundKey(doc, idx, paths, regions, intersections, predicates)
 			}
 			region := regions[position]
 			values, err := commonpath.FindValues(doc, paths[position], &commonpath.FindValuesOpts{FindArrayDocuments: true, FindArrayIndex: true})
@@ -197,10 +205,56 @@ func spatialProjection(p *FindParams, indexes []backends.IndexInfo) (*IndexProje
 	return nil, nil
 }
 
-// spherePointKey encodes legacy coordinate pairs and GeoJSON Points.
-// Versions 1 and 2 use level-14 face paths, version 3 uses signed leaf IDs.
-func spherePointKey(values []any, version int32, region geoWithinRegion) (any, error) {
+func (shape *geoIntersectionShape) indexRegions() s2.RegionUnion {
+	var regions s2.RegionUnion
+	for _, point := range shape.points {
+		regions = append(regions, point)
+	}
+	for _, line := range shape.lines {
+		regions = append(regions, line)
+	}
+	for _, polygon := range shape.polygons {
+		regions = append(regions, polygon)
+	}
+	return regions
+}
+
+// sphereCovering uses MongoDB's default S2 index levels and cell budgets.
+// A multipart geometry shares a single budget across all of its members.
+func sphereCovering(doc *types.Document, version int32) (s2.CellUnion, error) {
+	var shape geoIntersectionShape
+	if !shape.addGeoJSON(doc, false) {
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrCannotExtractGeoKeys, "invalid spherical geometry")
+	}
+	regions := shape.indexRegions()
+	coverer := s2.RegionCoverer{MinLevel: 2, MaxLevel: 16, MaxCells: 20}
+	if version == 1 || version == 2 {
+		coverer = s2.RegionCoverer{MinLevel: 7, MaxLevel: 14, MaxCells: 50}
+	}
+	if len(regions) == 1 {
+		return indexCovering(regions[0], coverer), nil
+	}
+	return indexCovering(regions, coverer), nil
+}
+
+// sphereGeometryKey selects the first key in BSON order. Version 3 uses
+// signed cell IDs, whose order differs from S2's unsigned cell order.
+func sphereGeometryKey(values []any, version int32, region geoWithinRegion, intersection s2.RegionUnion) (any, error) {
 	var best any
+	preferred := false
+	visit := func(cell s2.CellID) {
+		match := len(intersection) > 0 && intersection.IntersectsCell(s2.CellFromCellID(cell))
+		if preferred && !match {
+			return
+		}
+		var key any = int64(cell)
+		if version == 1 || version == 2 {
+			key = strings.Replace(cell.String(), "/", "f", 1)
+		}
+		if best == nil || match && !preferred || types.CompareForAggregation(key, best) < 0 {
+			best, preferred = key, match
+		}
+	}
 	for _, value := range values {
 		switch v := value.(type) {
 		case types.NullType:
@@ -212,30 +266,36 @@ func spherePointKey(values []any, version int32, region geoWithinRegion) (any, e
 		case *types.Document:
 			if kind, _ := v.Get("type"); kind == "Point" {
 				value, _ = v.Get("coordinates")
+			} else if _, ok := kind.(string); ok {
+				cells, err := sphereCovering(v, version)
+				if err != nil {
+					return nil, err
+				}
+				for _, cell := range cells {
+					visit(cell)
+				}
+				continue
 			}
 		}
 		x, y, ok := geoPosition(value, true)
 		if !ok {
-			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrNotImplemented, "2dsphere key projection requires point geometries")
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrCannotExtractGeoKeys, "invalid spherical point")
 		}
 		if region.test != nil && !region.test(x, y) {
 			continue
 		}
 		cell := s2.CellIDFromLatLng(s2.LatLngFromDegrees(y, x))
-		var key any = int64(cell)
 		if version == 1 || version == 2 {
-			key = strings.Replace(cell.Parent(14).String(), "/", "f", 1)
+			cell = cell.Parent(14)
 		}
-		if best == nil || types.CompareForAggregation(key, best) < 0 {
-			best = key
-		}
+		visit(cell)
 	}
 	return best, nil
 }
 
 // A compound spherical index is sparse across the set of locations.
 // Each absent location contributes null if another location supplies a cell.
-func sphereCompoundKey(doc *types.Document, idx backends.IndexInfo, paths []types.Path, regions []geoWithinRegion, predicates []func([]any) bool) ([]any, error) {
+func sphereCompoundKey(doc *types.Document, idx backends.IndexInfo, paths []types.Path, regions []geoWithinRegion, intersections []s2.RegionUnion, predicates []func([]any) bool) ([]any, error) {
 	key := make([]any, len(paths))
 	present := false
 	for i, path := range paths {
@@ -245,7 +305,7 @@ func sphereCompoundKey(doc *types.Document, idx backends.IndexInfo, paths []type
 		}
 		k := idx.Key[i]
 		if k.Sphere2D {
-			cell, err := spherePointKey(values, idx.Sphere2DIndexVersion, regions[i])
+			cell, err := sphereGeometryKey(values, idx.Sphere2DIndexVersion, regions[i], intersections[i])
 			if err != nil {
 				return nil, err
 			}
