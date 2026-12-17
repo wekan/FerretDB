@@ -18,6 +18,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/cockroachdb/apd/v3"
 	"github.com/stretchr/testify/require"
 
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -60,7 +61,7 @@ func TestWindowCancellationWithinFrame(t *testing.T) {
 			for _, frame := range []*windowSpec{nil, {}} {
 				ctx, cancel := context.WithCancel(context.Background())
 				// Let operand collection and the first reduction step complete.
-				checkCtx := &cancelAfterChecks{Context: ctx, cancel: cancel, checks: len(docs) + 2}
+				checkCtx := &cancelAfterChecks{Context: ctx, cancel: cancel, checks: 2*len(docs) + 2}
 				_, err := computeWindowValue(checkCtx, op, "$value", docs, frame)
 				cancel()
 				require.ErrorIs(t, err, context.Canceled)
@@ -96,4 +97,71 @@ func TestWindowCancellationWithinFrame(t *testing.T) {
 		require.ErrorIs(t, err, context.Canceled)
 		require.False(t, outputs[0].Has("merged"))
 	})
+}
+
+func TestWindowCancellationNestedInput(t *testing.T) {
+	t.Parallel()
+	docs := []*types.Document{must.NotFail(types.NewDocument("end", int32(512)))}
+	seq := must.NotFail(types.NewDocument("$range", must.NotFail(types.NewArray(int32(0), "$end"))))
+	input := must.NotFail(types.NewDocument("$size", seq))
+	calc := windowCalculus{input: input}
+	zero, _ := newCalculusValue(int32(0))
+	one, _ := newCalculusValue(int32(1))
+	stage := setWindowFields{partitionBy: input}
+	for _, name := range []string{"partition", "shift", "integral", "derivative", "scaler", "covariance", "movingAverage", "$first", "$last", "$push", "$sum"} {
+		t.Run(name, func(t *testing.T) {
+			run := func(ctx context.Context) error {
+				outputs := []*types.Document{types.MakeDocument(1)}
+				out := windowOutput{field: "result", statistics: &windowStatistics{input: input, alpha: apd.New(5, -1)}}
+				switch name {
+				case "partition":
+					_, err := stage.partition(ctx, docs)
+					return err
+				case "shift":
+					out.shift = &shiftSpec{output: input}
+					return stage.computeShift(ctx, docs, outputs, out)
+				case "integral":
+					_, err := calc.integralPoints(ctx, docs, []calculusValue{zero})
+					return err
+				case "derivative":
+					_, err := calc.derivative(ctx, []*types.Document{docs[0], docs[0]}, []calculusValue{zero, one}, 0, 1)
+					return err
+				case "scaler":
+					out.scaler = &windowScaler{input: input, min: int32(0), max: int32(1)}
+					return computeWindowScaler(ctx, docs, outputs, out)
+				case "covariance":
+					out.statistics.input = must.NotFail(types.NewArray(input, int32(1)))
+					return computeCovariance(ctx, docs, outputs, out)
+				case "movingAverage":
+					return computeExpMovingAvg(ctx, docs, outputs, out)
+				default:
+					_, err := computeWindowValue(ctx, name, input, docs, nil)
+					return err
+				}
+			}
+			require.NoError(t, run(context.Background()))
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			require.ErrorIs(t, run(&cancelAfterChecks{Context: ctx, cancel: cancel, checks: 32}), context.Canceled)
+		})
+	}
+}
+
+func TestWindowOperandResults(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	docs := []*types.Document{types.MakeDocument(0), must.NotFail(types.NewDocument("v", types.Null)), must.NotFail(types.NewDocument("v", int32(8)))}
+	pushed, err := computeWindowValue(ctx, "$push", "$v", docs, nil)
+	require.NoError(t, err)
+	values := pushed.(*types.Array)
+	require.Equal(t, 2, values.Len())
+	require.Equal(t, types.Null, must.NotFail(values.Get(0)))
+	require.Equal(t, int32(8), must.NotFail(values.Get(1)))
+	expr := must.NotFail(types.NewDocument("nested", "$v"))
+	first, err := computeWindowValue(ctx, "$first", expr, docs[2:], nil)
+	require.NoError(t, err)
+	require.Equal(t, int32(8), must.NotFail(first.(*types.Document).Get("nested")))
+	invalid := must.NotFail(types.NewDocument("$size", "$v"))
+	_, err = computeWindowValue(ctx, "$first", invalid, docs[2:], nil)
+	require.Error(t, err)
 }

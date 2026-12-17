@@ -113,7 +113,7 @@ func computeExpMovingAvg(ctx context.Context, part, outputs []*types.Document, o
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		value, err := operators.EvaluateExpression(spec.input, doc)
+		value, err := operators.EvaluateExpressionContext(ctx, spec.input, doc)
 		if err != nil {
 			return err
 		}
@@ -171,7 +171,7 @@ func computeCovariance(ctx context.Context, part, outputs []*types.Document, out
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		value, err := operators.EvaluateExpression(out.statistics.input, doc)
+		value, err := operators.EvaluateExpressionContext(ctx, out.statistics.input, doc)
 		if err != nil {
 			return err
 		}

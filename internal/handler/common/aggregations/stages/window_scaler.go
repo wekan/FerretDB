@@ -104,7 +104,7 @@ func computeWindowScaler(ctx context.Context, part, outputs []*types.Document, o
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		value, err := operators.EvaluateExpression(out.scaler.input, doc)
+		value, err := operators.EvaluateExpressionContext(ctx, out.scaler.input, doc)
 		if err != nil {
 			return err
 		}

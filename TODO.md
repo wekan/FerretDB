@@ -282,7 +282,6 @@ newest push, and the platforms each test image publishes from its registry.
   clauses and common expression comparisons. Extend context propagation
   to remaining operators and expression entry points beyond array scans,
   ranking, sorting, set expressions, and group accumulator operands.
-  Cover nested inputs in window calculus, scaling, and statistics.
 - **Session listing parity:** authorize cross-user `$listLocalSessions`
   through role-based privileges. SQLite, native PostgreSQL, MySQL, HANA DocStore,
   and the shared SQL backend implement persistent `$listSessions` for the

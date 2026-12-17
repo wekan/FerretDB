@@ -635,8 +635,8 @@ func (s *setWindowFields) partition(ctx context.Context, docs []*types.Document)
 	}
 
 	return partitionDocuments(ctx, docs, func(doc *types.Document) (any, error) {
-		key, _ := evaluateOperand(s.partitionBy, doc)
-		return key, nil
+		key, _, err := evaluateOperand(ctx, s.partitionBy, doc)
+		return key, err
 	})
 }
 
@@ -868,14 +868,20 @@ func (s *setWindowFields) computeShift(ctx context.Context, part, outputs []*typ
 		var value any
 
 		if target >= 0 && target < len(part) {
-			v, found := evaluateOperand(spec.output, part[target])
+			v, found, err := evaluateOperand(ctx, spec.output, part[target])
+			if err != nil {
+				return err
+			}
 			if found {
 				value = v
 			} else {
 				value = types.Null
 			}
 		} else if spec.hasDefault {
-			v, found := evaluateOperand(spec.def, doc)
+			v, found, err := evaluateOperand(ctx, spec.def, doc)
+			if err != nil {
+				return err
+			}
 			if found {
 				value = v
 			} else {
@@ -1043,7 +1049,10 @@ func computeWindowValue(ctx context.Context, op string, input any, windowDocs []
 			return types.Null, nil
 		}
 
-		v, found := evaluateOperand(input, windowDocs[0])
+		v, found, err := evaluateOperand(ctx, input, windowDocs[0])
+		if err != nil {
+			return nil, err
+		}
 		if !found {
 			return types.Null, nil
 		}
@@ -1055,7 +1064,10 @@ func computeWindowValue(ctx context.Context, op string, input any, windowDocs []
 			return types.Null, nil
 		}
 
-		v, found := evaluateOperand(input, windowDocs[len(windowDocs)-1])
+		v, found, err := evaluateOperand(ctx, input, windowDocs[len(windowDocs)-1])
+		if err != nil {
+			return nil, err
+		}
 		if !found {
 			return types.Null, nil
 		}
@@ -1069,7 +1081,10 @@ func computeWindowValue(ctx context.Context, op string, input any, windowDocs []
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
-			v, found := evaluateOperand(input, doc)
+			v, found, err := evaluateOperand(ctx, input, doc)
+			if err != nil {
+				return nil, err
+			}
 			if found {
 				arr.Append(v)
 			}
@@ -1122,7 +1137,10 @@ func collectOperandValues(ctx context.Context, input any, windowDocs []*types.Do
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		v, found := evaluateOperand(input, doc)
+		v, found, err := evaluateOperand(ctx, input, doc)
+		if err != nil {
+			return nil, err
+		}
 		if found {
 			values = append(values, v)
 		}
@@ -1183,45 +1201,9 @@ func toFloat64(v any) (float64, bool) {
 
 // evaluateOperand evaluates an operand expression against a document.
 // It returns the evaluated value and whether the value exists.
-func evaluateOperand(expr any, doc *types.Document) (any, bool) {
-	switch expr := expr.(type) {
-	case *types.Document:
-		if operators.IsOperator(expr) {
-			op, err := operators.NewOperator(expr)
-			if err != nil {
-				return nil, false
-			}
-
-			v, err := op.Process(doc)
-			if err != nil {
-				return nil, false
-			}
-
-			return v, true
-		}
-
-		return expr, true
-	case string:
-		expression, err := aggregations.NewExpression(expr, nil)
-		if err != nil {
-			var exprErr *aggregations.ExpressionError
-			if errors.As(err, &exprErr) && exprErr.Code() == aggregations.ErrNotExpression {
-				// plain string literal
-				return expr, true
-			}
-
-			return nil, false
-		}
-
-		v, err := expression.Evaluate(doc)
-		if err != nil {
-			return nil, false
-		}
-
-		return v, true
-	default:
-		return expr, true
-	}
+func evaluateOperand(ctx context.Context, expr any, doc *types.Document) (any, bool, error) {
+	value, err := operators.EvaluateExpressionPreservingMissingContext(ctx, expr, doc)
+	return value, value != nil, err
 }
 
 // check interfaces

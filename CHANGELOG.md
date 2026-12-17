@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Interrupt nested expressions in `$setWindowFields` partition keys, shifts,
+  frame operands, derivatives, integrals, scaling, covariance and exponential
+  moving averages. Propagate operand errors and distinguish missing fields
+  from explicit nulls.
+
 - Carry operation cancellation into nested accumulator operands in groups,
   buckets and windows. Interrupt duplicate checks in `$addToSet` and
   `$setUnion`, field copying in `$mergeObjects`, and percentile sample

@@ -149,7 +149,7 @@ func (s *setWindowFields) computeCalculus(ctx context.Context, part, outputs []*
 					return err
 				}
 			} else {
-				value, err = spec.derivative(part, positions, lo, hi)
+				value, err = spec.derivative(ctx, part, positions, lo, hi)
 				if err != nil {
 					return err
 				}
@@ -173,7 +173,10 @@ func (s *windowCalculus) integralPoints(ctx context.Context, part []*types.Docum
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		value, err := operators.EvaluateExpression(s.input, doc)
+		value, err := operators.EvaluateExpressionContext(ctx, s.input, doc)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		if err == nil && !windowStatisticsNumeric(value) {
 			err = windowRangeError("$integral input must evaluate to a number")
 		}
@@ -260,7 +263,7 @@ func (t *integralTotal) result(ctx context.Context, points []integralPoint, lo, 
 	return windowArithmetic("$divide", value, unit)
 }
 
-func (s *windowCalculus) derivative(part []*types.Document, positions []calculusValue, lo, hi int) (any, error) {
+func (s *windowCalculus) derivative(ctx context.Context, part []*types.Document, positions []calculusValue, lo, hi int) (any, error) {
 	start, end := positions[lo], positions[hi]
 	var width big.Rat
 	if start.exact != nil && end.exact != nil {
@@ -269,11 +272,11 @@ func (s *windowCalculus) derivative(part []*types.Document, positions []calculus
 			return types.Null, nil
 		}
 	}
-	left, err := operators.EvaluateExpression(s.input, part[lo])
+	left, err := operators.EvaluateExpressionContext(ctx, s.input, part[lo])
 	if err != nil {
 		return nil, err
 	}
-	right, err := operators.EvaluateExpression(s.input, part[hi])
+	right, err := operators.EvaluateExpressionContext(ctx, s.input, part[hi])
 	if err != nil {
 		return nil, err
 	}
