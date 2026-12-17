@@ -69,6 +69,10 @@ func init() {
 		}}
 		return sql.OpenDB(shortSQLiteConnector{dsn: dsn, driver: d}), nil
 	}
+	isShortConstraint = func(err error) bool {
+		var e sqlite3.Error
+		return errors.As(err, &e) && e.Code == sqlite3.ErrConstraint
+	}
 	isShortBusy = func(err error) bool {
 		var e sqlite3.Error
 		return errors.As(err, &e) && e.Code == sqlite3.ErrBusy

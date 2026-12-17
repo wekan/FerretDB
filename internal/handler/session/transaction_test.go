@@ -126,6 +126,14 @@ func TestTransactionLifecycle(t *testing.T) {
 	require.ErrorIs(t, r.FinishTransaction(ctx, request, number, true), backends.ErrCommitResultUnknown)
 	number++
 	require.NoError(t, r.RunTransaction(ctx, request, number, "db", begin, run))
+	tx.commitErr = errors.Join(fail, backends.ErrCommitRejected)
+	require.ErrorIs(t, r.FinishTransaction(ctx, request, number, true), backends.ErrCommitRejected)
+	require.Equal(t, "commit", <-tx.ended)
+	require.ErrorIs(t, r.FinishTransaction(ctx, request, number, false), ErrNoSuchTransaction)
+	require.ErrorIs(t, r.FinishTransaction(ctx, request, number, true), backends.ErrCommitRejected)
+	require.Empty(t, tx.ended)
+	number++
+	require.NoError(t, r.RunTransaction(ctx, request, number, "db", begin, run))
 	tx.commitErr = backends.ErrTransactionConflict
 	require.ErrorIs(t, r.FinishTransaction(ctx, request, number, true), backends.ErrTransactionConflict)
 	require.Equal(t, "commit", <-tx.ended)

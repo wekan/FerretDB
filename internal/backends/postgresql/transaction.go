@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -113,6 +114,12 @@ func (tx *transaction) Commit() error {
 		_ = tx.rollback()
 		if unknownCommitResult(err) {
 			return fmt.Errorf("%w: %w", backends.ErrCommitResultUnknown, err)
+		}
+		// Class 23 is a server-reported integrity violation. Classify
+		// transport and fatal errors above before inferring rejection.
+		var server *pgconn.PgError
+		if errors.Is(err, pgx.ErrTxCommitRollback) || (errors.As(err, &server) && strings.HasPrefix(server.Code, "23")) {
+			return fmt.Errorf("%w: %w", backends.ErrCommitRejected, err)
 		}
 		return transactionConflict(err)
 	} else {

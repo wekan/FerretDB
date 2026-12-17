@@ -62,7 +62,7 @@ type transaction struct {
 	cancel        context.CancelFunc
 	storage       backends.Transaction
 	committed     bool
-	commitUnknown bool
+	commitFailure error
 	durable       bool
 	rolledBack    bool
 }
@@ -217,9 +217,9 @@ func (r *Registry) FinishTransaction(ctx context.Context, request *types.Documen
 	if number < tx.number {
 		return ErrTransactionTooOld
 	}
-	// Retrying a commit must never re-execute storage or lose an uncertain outcome.
-	if commit && tx.commitUnknown {
-		return backends.ErrCommitResultUnknown
+	// Retry only the reply. Never retain private driver error details.
+	if commit && tx.commitFailure != nil {
+		return tx.commitFailure
 	}
 	// Missing session state or a failed commit cannot prove rollback.
 	if tx.rolledBack {
@@ -283,8 +283,14 @@ func (r *Registry) FinishTransaction(ctx context.Context, request *types.Documen
 	defer tx.cancel()
 	err = storage.Commit()
 	tx.committed = err == nil
-	tx.commitUnknown = errors.Is(err, backends.ErrCommitResultUnknown)
-	tx.rolledBack = errors.Is(err, backends.ErrTransactionConflict)
+	switch {
+	case errors.Is(err, backends.ErrCommitResultUnknown):
+		tx.commitFailure = backends.ErrCommitResultUnknown
+	case errors.Is(err, backends.ErrCommitRejected):
+		tx.commitFailure = backends.ErrCommitRejected
+	case errors.Is(err, backends.ErrTransactionConflict):
+		tx.rolledBack = true
+	}
 	return err
 }
 

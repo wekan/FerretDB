@@ -36,6 +36,16 @@ import (
 var openShortSQLite func(string) (*sql.DB, error)
 var isShortUniqueConstraint func(error) bool
 var isShortBusy func(error) bool
+var isShortConstraint func(error) bool
+
+// IsConstraint recognizes the primary and extended SQLITE_CONSTRAINT codes.
+func IsConstraint(err error) bool {
+	var e *sqlite.Error
+	if errors.As(err, &e) {
+		return e.Code()&0xff == sqlite3lib.SQLITE_CONSTRAINT
+	}
+	return isShortConstraint != nil && isShortConstraint(err)
+}
 
 // IsBusy includes extended busy codes such as SQLITE_BUSY_SNAPSHOT.
 // SQLITE_LOCKED can signal a conflicting cursor on the same connection.

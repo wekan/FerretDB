@@ -25,6 +25,10 @@ var ErrTransactionsUnsupported = errors.New("backend transactions are unsupporte
 // ErrTransactionConflict indicates a transaction that must restart with a fresh snapshot.
 var ErrTransactionConflict = errors.New("write conflict during transaction")
 
+// ErrCommitRejected identifies a definitive storage rejection at commit.
+// A rejection alone does not justify replaying a transaction.
+var ErrCommitRejected = errors.New("storage rejected the transaction commit")
+
 // ErrCommitResultUnknown means the connection failed after COMMIT may have been sent.
 var ErrCommitResultUnknown = errors.New("connection lost while waiting for the transaction commit result")
 

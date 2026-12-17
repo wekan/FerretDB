@@ -559,3 +559,43 @@ func TestTransactionDurabilityBusy(t *testing.T) {
 		})
 	}
 }
+
+func TestTransactionDurabilityConstraint(t *testing.T) {
+	for _, driver := range sql.Drivers() {
+		if driver != "sqlite" && driver != "sqlite3" {
+			continue
+		}
+		t.Run(driver, func(t *testing.T) {
+			ctx := testutil.Ctx(t)
+			raw, err := sql.Open(driver, t.TempDir()+"/constraint.sqlite")
+			require.NoError(t, err)
+			raw.SetMaxOpenConns(1)
+			db := fsql.WrapDB(raw, "sqlite", testutil.Logger(t))
+			defer db.Close()
+			for _, q := range []string{
+				"PRAGMA foreign_keys=ON",
+				"CREATE TABLE parent (id INTEGER PRIMARY KEY)",
+				"CREATE TABLE child (id INTEGER REFERENCES parent(id) DEFERRABLE INITIALLY DEFERRED)",
+			} {
+				_, err = raw.ExecContext(ctx, q)
+				require.NoError(t, err)
+			}
+			tx, err := beginSQLiteTransaction(ctx, db)
+			require.NoError(t, err)
+			_, err = db.ExecContext(tx.Context(ctx), "INSERT INTO child VALUES (1)")
+			require.NoError(t, err)
+			err = tx.Commit()
+			require.ErrorIs(t, err, backends.ErrCommitRejected)
+			require.NotErrorIs(t, err, backends.ErrTransactionConflict)
+			require.NotErrorIs(t, err, backends.ErrCommitResultUnknown)
+			require.Zero(t, raw.Stats().InUse)
+			var n int
+			require.NoError(t, raw.QueryRowContext(ctx, "SELECT count(*) FROM child").Scan(&n))
+			require.Zero(t, n)
+			_, err = raw.ExecContext(ctx, "INSERT INTO parent VALUES (1)")
+			require.NoError(t, err)
+			_, err = raw.ExecContext(ctx, "INSERT INTO child VALUES (1)")
+			require.NoError(t, err)
+		})
+	}
+}

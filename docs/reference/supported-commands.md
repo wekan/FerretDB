@@ -1654,6 +1654,14 @@ implicitly through `insert` or an upsert with `update` or `findAndModify`.
 If a deadlock interrupts creation, the collection remains absent. Retry
 the original operation as part of the new transaction.
 
+A constraint can reject a commit even after the individual writes succeeded.
+FerretDB maps SQLite commit-time constraint errors, PostgreSQL integrity
+violations (SQLSTATE class `23`) and explicit PostgreSQL rollback responses
+to `OperationFailed` (96) without a retry label. Check the underlying
+constraint before starting another transaction. Repeating the commit for
+the latest transaction in the same live session returns the same rejection
+without sending another commit to storage. The reply omits driver details.
+
 If native PostgreSQL loses the connection while waiting for a commit
 reply, FerretDB returns `HostUnreachable` (code 6) with `RetryableWriteError`.
 MongoDB drivers can then report `UnknownTransactionCommitResult`. Retry

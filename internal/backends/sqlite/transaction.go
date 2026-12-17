@@ -47,7 +47,11 @@ func classifyWriteError(ctx context.Context, err *error) {
 // Both SQLite drivers roll back an outstanding transaction after a failed
 // COMMIT. A busy commit did not publish its writes.
 func (tx *sqliteTransaction) Commit() error {
-	return transactionConflict(tx.Tx.Commit())
+	err := tx.Tx.Commit()
+	if err != nil && pool.IsConstraint(err) {
+		return fmt.Errorf("%w: %w", backends.ErrCommitRejected, err)
+	}
+	return transactionConflict(err)
 }
 
 func (tx *sqliteTransaction) RequireDurableCommit(ctx context.Context) error {

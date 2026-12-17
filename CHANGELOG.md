@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Report SQLite and PostgreSQL commit-time constraint rejections and
+  explicit PostgreSQL commit rollbacks as `OperationFailed` (96) without
+  retry labels. Remember the rejection for repeat commits in the same
+  live session without exposing backend details.
+
 - Cancel pending transaction durability checks when the request, session
   or transaction ends. Recheck cancellation before submitting the commit.
   Preserve the storage outcome for retries after submission. Verify a

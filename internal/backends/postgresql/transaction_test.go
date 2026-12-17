@@ -59,6 +59,7 @@ func TestTransactionCommitOutcome(t *testing.T) {
 		{&pgconn.PgError{Code: "40003"}, true},
 		{&pgconn.PgError{Code: "08007"}, true},
 		{&pgconn.PgError{Severity: "FATAL"}, true},
+		{&pgconn.PgError{Severity: "FATAL", Code: "23505"}, true},
 		{unsentCommit{}, false},
 		{pgx.ErrTxCommitRollback, false},
 		{pgx.ErrTxClosed, false},
@@ -68,6 +69,12 @@ func TestTransactionCommitOutcome(t *testing.T) {
 		tx := transaction{lifetime: context.Background(), tx: failedCommitTx{err: tc.cause}}
 		err := tx.Commit()
 		require.ErrorIs(t, err, tc.cause)
+		server, _ := tc.cause.(*pgconn.PgError)
+		if tc.cause == pgx.ErrTxCommitRollback || (!tc.unknown && server != nil && server.Code == "23505") {
+			require.ErrorIs(t, err, backends.ErrCommitRejected)
+		} else {
+			require.NotErrorIs(t, err, backends.ErrCommitRejected)
+		}
 		if tc.unknown {
 			require.ErrorIs(t, err, backends.ErrCommitResultUnknown)
 		} else {
@@ -143,6 +150,18 @@ func TestLiveTransactionOutcome(t *testing.T) {
 	var n int
 	require.NoError(t, observer.QueryRow(ctx, "SELECT count(*) FROM public.commit_probe").Scan(&n))
 	require.Equal(t, 1, n)
+
+	// The insert succeeds. Only COMMIT checks the deferred reference.
+	_, err = observer.Exec(ctx, "CREATE TABLE public.commit_child(parent int REFERENCES public.commit_probe(id) DEFERRABLE INITIALLY DEFERRED)")
+	require.NoError(t, err)
+	deferred, err := observer.Begin(ctx)
+	require.NoError(t, err)
+	_, err = deferred.Exec(ctx, "INSERT INTO public.commit_child VALUES (99)")
+	require.NoError(t, err)
+	rejected := transaction{tx: deferred, lifetime: ctx}
+	require.ErrorIs(t, rejected.Commit(), backends.ErrCommitRejected)
+	require.NoError(t, observer.QueryRow(ctx, "SELECT count(*) FROM public.commit_child").Scan(&n))
+	require.Zero(t, n)
 
 	// Both serializable transactions observe the same predicate before either
 	// inserts. Committing one forces PostgreSQL to reject the other at commit.
