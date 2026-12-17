@@ -818,9 +818,24 @@ on empty input.
 Ordinary JavaScript numbers return as BSON doubles, including whole
 numbers. An invalid JavaScript date returns the Unix epoch. Top-level
 `undefined` becomes null, while nested `undefined` retains its BSON type.
-ObjectId and binary arguments currently arrive as hexadecimal strings.
-Avoid relying on native MongoDB JavaScript wrappers or exact 64-bit
-integer arithmetic.
+The JavaScript runtime provides the following BSON wrappers for
+`$function`, `$where` and `$accumulator`. Returning a wrapper preserves
+its BSON type, including in an array or nested document.
+
+| Wrapper | Supported operations |
+| --- | --- |
+| `ObjectId` | Read `.str`, call `.equals(otherId)` or obtain a date with `.getTimestamp()`. |
+| `BinData` | Construct from subtype and base64 text. Read `.type`, `.len`, `.hex()` and `.base64()`. |
+| `Timestamp` | Read and update `.t` and `.i` or call `.getTime()` and `.getInc()`. |
+| `NumberLong` | Use `.exactValueString` and `.compare(otherLong)` for signed 64-bit values. |
+| `NumberDecimal` | Construct from decimal text and preserve the Decimal128 value on return. |
+| `NumberInt` | Construct a BSON 32-bit integer explicitly. Ordinary int32 inputs arrive as JavaScript numbers. |
+
+For example, `NumberLong("9007199254740993")` preserves an integer
+that JavaScript number arithmetic rounds. Use strings for exact numeric
+construction. Converting a long with `.toNumber()` can lose precision.
+Code that previously compared an ObjectId or binary argument directly
+to a hexadecimal string should use `.str` or `.hex()` respectively.
 
 **Parsing dates**
 

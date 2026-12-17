@@ -50,8 +50,8 @@ newest push, and the platforms each test image publishes from its registry.
   Verify last-place rounding parity for Decimal128 `$tanh`, `$atanh`,
   `$sinh`, `$cosh`, `$asinh`, `$acosh`, `$atan`, `$atan2`, `$asin`, `$acos`, `$sin`, `$cos`, and `$tan`. Verify intermediate
   rounding for `$asinh` within the binary128 subnormal range.
-  Extend JavaScript BSON conversion to native ObjectId, BinData, Timestamp,
-  Decimal128 and NumberLong wrappers. Verify remaining JavaScript error
+  Verify remaining JavaScript wrapper edge cases, including Decimal128
+  numeric coercion and serialization helpers. Verify JavaScript error
   timing for `$where` and `$accumulator` callbacks.
   Verify MinKey and MaxKey storage on remote SQL backends.
   Array search, range, endpoint selection, set operations, object/array conversions, and minimum and maximum

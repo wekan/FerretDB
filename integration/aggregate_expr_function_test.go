@@ -522,3 +522,77 @@ func TestAggregateFunctionValidation(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateJavaScriptWrappers(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	id, err := primitive.ObjectIDFromHex("64123456abcdef0123456789")
+	require.NoError(t, err)
+	bin := primitive.Binary{Subtype: 128, Data: []byte{0, 255, 1}}
+	ts := primitive.Timestamp{T: 1700000000, I: 7}
+	long := int64(9007199254740993)
+	decimal, err := primitive.ParseDecimal128("12.340")
+	require.NoError(t, err)
+	_, err = c.InsertOne(ctx, bson.D{{"_id", id}, {"b", bin}, {"t", ts}, {"l", long}, {"d", decimal}})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name, expr string
+		want       any
+		code       int32
+	}{
+		{"Identity", "[o,b,t,l,d]", bson.A{id, bin, ts, long, decimal}, 0},
+		{"Constructors", "[ObjectId(o.str),new BinData(b.type,b.base64()),Timestamp(t.t,t.i),new NumberLong(l.exactValueString),NumberDecimal('12.340'),NumberInt(3)]", bson.A{id, bin, ts, long, decimal, int32(3)}, 0},
+		{"Prototypes", "[o instanceof ObjectId,b instanceof BinData,t instanceof Timestamp,l instanceof NumberLong,d instanceof NumberDecimal]", bson.A{true, true, true, true, true}, 0},
+		{"ObjectId", "[o.str,o.valueOf(),o.equals(ObjectId(o.str)),o.equals(o.str),o.getTimestamp()]", bson.A{id.Hex(), id.Hex(), true, false, primitive.NewDateTimeFromTime(id.Timestamp())}, 0},
+		{"Binary", "[b.hex(),b.base64(),b.subtype(),b.length(),b.type,b.len]", bson.A{"00ff01", "AP8B", float64(128), float64(3), float64(128), float64(3)}, 0},
+		{"Timestamp", "[t.getTime(),t.getInc(),String(t)]", bson.A{float64(ts.T), float64(7), "Timestamp(1700000000, 7)"}, 0},
+		{"TimestampUpdate", "(t.i=17,t)", primitive.Timestamp{T: ts.T, I: 17}, 0},
+		{"Long", "[l.top,l.bottom,l.exactValueString,l.compare(NumberLong('9007199254740992')),String(l)]", bson.A{float64(2097152), float64(1), "9007199254740993", float64(1), `NumberLong("9007199254740993")`}, 0},
+		{"Decimal", "String(d)", `NumberDecimal("12.340")`, 0},
+		{"Plain", "({t:1,i:2})", bson.D{{"t", float64(1)}, {"i", float64(2)}}, 0},
+		{"Limits", "[NumberLong('-9223372036854775808'),NumberLong('9223372036854775807'),Timestamp(4294967295,4294967295)]", bson.A{int64(-9223372036854775808), int64(9223372036854775807), primitive.Timestamp{T: 4294967295, I: 4294967295}}, 0},
+		{"InvalidSubtype", "BinData('0','AQ==')", nil, 2},
+		{"InvalidPayload", "BinData(0,123)", nil, 2},
+		{"TimestampString", "Timestamp('1',2)", nil, 2},
+		{"NumberIntArgs", "NumberInt(1,2)", nil, 2},
+		{"NumberDecimalArgs", "NumberDecimal(1,2)", nil, 2},
+		{"ShortId", "ObjectId('bad')", nil, 10448},
+		{"InvalidHex", "ObjectId('zzzzzzzzzzzzzzzzzzzzzzzz')", nil, 10430},
+		{"InvalidBase64", "BinData(0,'???')", nil, 10270},
+		{"InvalidTime", "Timestamp(-1,1)", nil, 2},
+		{"InvalidLong", "NumberLong('bad')", nil, 2},
+		{"InvalidDecimal", "NumberDecimal('bad')", nil, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := bson.D{{"body", "function(o,b,t,l,d){return " + tc.expr + ";}"}, {"args", bson.A{"$_id", "$b", "$t", "$l", "$d"}}, {"lang", "js"}}
+			cur, err := c.Aggregate(ctx, bson.A{bson.D{{"$project", bson.D{{"_id", 0}, {"r", bson.D{{"$function", spec}}}}}}})
+			var rows []bson.D
+			if err == nil {
+				err = cur.All(ctx, &rows)
+			}
+			if tc.code != 0 {
+				var ce mongo.CommandError
+				require.ErrorAs(t, err, &ce)
+				require.Equal(t, tc.code, ce.Code, "%v", err)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, []bson.D{{{"r", tc.want}}}, rows)
+		})
+	}
+
+	t.Run("Where", func(t *testing.T) {
+		var row bson.M
+		err := c.FindOne(ctx, bson.D{{"$where", "function(){return this._id instanceof ObjectId && this.b.hex()==='00ff01' && this.l.exactValueString==='9007199254740993'}"}}).Decode(&row)
+		require.NoError(t, err)
+		require.Equal(t, id, row["_id"])
+	})
+	t.Run("Accumulator", func(t *testing.T) {
+		spec := bson.D{{"init", "function(){return NumberLong('0')}"}, {"accumulate", "function(state,x){return state.compare(x)<0?x:state}"}, {"accumulateArgs", bson.A{"$l"}}, {"merge", "function(a,b){return a.compare(b)<0?b:a}"}, {"finalize", "function(x){return NumberLong(x.exactValueString)}"}, {"lang", "js"}}
+		cur, err := c.Aggregate(ctx, bson.A{bson.D{{"$group", bson.D{{"_id", nil}, {"r", bson.D{{"$accumulator", spec}}}}}}})
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cur.All(ctx, &rows))
+		require.Equal(t, []bson.M{{"_id": nil, "r": long}}, rows)
+	})
+}

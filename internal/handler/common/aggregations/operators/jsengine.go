@@ -16,7 +16,7 @@ package operators
 
 import (
 	"context"
-	"encoding/hex"
+
 	"errors"
 	"fmt"
 	"strconv"
@@ -32,14 +32,17 @@ import (
 // JSInput converts BSON arguments into native values in one runtime.
 // Capture Date before accumulator callbacks can reassign the global.
 type JSInput struct {
-	vm   *goja.Runtime
-	date goja.Constructor
+	vm         *goja.Runtime
+	date       goja.Constructor
+	prototypes map[string]*goja.Object
 }
 
 // NewJSInput binds argument conversion to a fresh runtime.
 func NewJSInput(vm *goja.Runtime) JSInput {
 	date, _ := goja.AssertConstructor(vm.Get("Date"))
-	return JSInput{vm: vm, date: date}
+	in := JSInput{vm: vm, date: date}
+	in.installBSON()
+	return in
 }
 
 // Value preserves field order and treats __proto__ as ordinary BSON data.
@@ -85,11 +88,15 @@ func (in JSInput) Value(v any) (goja.Value, error) {
 	case types.UndefinedType:
 		return goja.Undefined(), nil
 	case types.ObjectID:
-		return in.vm.ToValue(hex.EncodeToString(v[:])), nil
+		return in.wrap("ObjectId", v), nil
 	case types.Binary:
-		return in.vm.ToValue(hex.EncodeToString(v.B)), nil
+		return in.wrap("BinData", v), nil
 	case types.Timestamp:
-		return in.vm.ToValue(uint64(v)), nil
+		return in.wrap("Timestamp", v), nil
+	case int64:
+		return in.wrap("NumberLong", v), nil
+	case types.Decimal128:
+		return in.wrap("NumberDecimal", v), nil
 	default:
 		return in.vm.ToValue(v), nil
 	}
@@ -118,6 +125,9 @@ func jsResult(ctx context.Context, v goja.Value, depth int) (any, error) {
 		return types.Null, nil
 	}
 	if obj, ok := v.(*goja.Object); ok {
+		if wrapped := bsonWrapper(obj); wrapped != nil {
+			return wrapped.value, nil
+		}
 		switch obj.ClassName() {
 		case "Date":
 			if t, valid := obj.Export().(time.Time); valid {

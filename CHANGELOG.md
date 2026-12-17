@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Preserve ObjectId, BinData, Timestamp, NumberLong and NumberDecimal
+  values through JavaScript functions, predicates and accumulator state.
+  Add BSON constructors including NumberInt, binary subtype and timestamp
+  accessors, exact long comparisons and invalid-argument tests.
+
 - Validate `$function` bodies, argument expressions and required language
   before reading input. Accept field references and expressions that
   produce argument arrays. Defer JavaScript compilation and argument

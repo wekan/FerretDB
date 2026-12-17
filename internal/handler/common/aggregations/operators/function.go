@@ -197,6 +197,10 @@ func functionExecutionError(err error) error {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return err
 	}
+	var bsonErr *jsBSONError
+	if errors.As(err, &bsonErr) {
+		return handlererrors.NewCommandErrorMsg(handlererrors.ErrorCode(bsonErr.code), bsonErr.message)
+	}
 	return handlererrors.NewCommandErrorMsg(139, fmt.Sprintf("$function body failed to execute: %s", err))
 }
 
