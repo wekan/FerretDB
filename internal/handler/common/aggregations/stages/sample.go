@@ -36,6 +36,7 @@ import (
 // It selects size documents pseudo-randomly from the input. If size is greater
 // than or equal to the number of input documents, all of them are returned.
 type sample struct {
+	disk fusionDiskPolicy
 	size int64
 }
 
@@ -65,7 +66,7 @@ func newSample(stage *types.Document) (aggregations.Stage, error) {
 		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrorCode(28747), "size argument to $sample must not be negative")
 	}
 
-	return &sample{size: size}, nil
+	return &sample{size: size, disk: defaultFusionDiskPolicy()}, nil
 }
 
 // parseSampleSize truncates fractions and saturates at the signed 64-bit limits.
@@ -93,9 +94,14 @@ func parseSampleSize(value any) (int64, error) {
 
 // Process implements Stage interface.
 func (s *sample) Process(ctx context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser) (types.DocumentsIterator, error) {
+	return s.ProcessWithStats(ctx, iter, closer, nil)
+}
+
+func (s *sample) ProcessWithStats(ctx context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser, stats *aggregations.StageExecutionStats) (types.DocumentsIterator, error) {
 	// Reservoir sampling retains at most size documents without allocating a
 	// buffer based on the requested size before seeing any input.
-	var reservoir []*types.Document
+	reservoir := &fusionPayloads{policy: s.disk, stats: stats}
+	closer.Add(reservoir)
 	if s.size > 0 {
 		for seen := int64(1); ; seen++ {
 			if err := ctx.Err(); err != nil {
@@ -109,20 +115,65 @@ func (s *sample) Process(ctx context.Context, iter types.DocumentsIterator, clos
 				return nil, lazyerrors.Error(err)
 			}
 			if seen <= s.size {
-				reservoir = append(reservoir, doc)
+				if _, err := reservoir.add(ctx, doc); err != nil {
+					return nil, err
+				}
 			} else if position := rand.Int63n(seen); position < s.size {
-				reservoir[position] = doc
+				if err := reservoir.replaceSample(ctx, int(position), doc); err != nil {
+					return nil, err
+				}
 			}
 		}
 	}
 
-	rand.Shuffle(len(reservoir), func(i, j int) {
-		reservoir[i], reservoir[j] = reservoir[j], reservoir[i]
-	})
-
-	iter = iterator.Values(iterator.ForSlice(reservoir))
+	// Fisher-Yates shuffles only the offsets once the reservoir spills.
+	for i := reservoir.count - 1; i > 0; i-- {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		j := rand.Intn(i + 1)
+		if i == j {
+			continue
+		}
+		if reservoir.file == nil {
+			reservoir.records[i], reservoir.records[j] = reservoir.records[j], reservoir.records[i]
+		} else if err := reservoir.swapOffsets(i, j); err != nil {
+			return nil, err
+		}
+	}
+	iter = reservoir.iterator(ctx)
 	closer.Add(iter)
 	return iter, nil
+}
+
+// Replacements can exceed the limit even after the sample is full.
+// On disk append the new variable-length record and redirect its slot.
+func (p *fusionPayloads) replaceSample(ctx context.Context, index int, doc *types.Document) error {
+	if p.file == nil {
+		p.retained += retainedDocumentSize(doc) - retainedDocumentSize(p.records[index])
+		p.records[index] = doc
+		if p.retained > p.policy.memoryLimit {
+			return p.spill(ctx)
+		}
+		return nil
+	}
+	return p.write(doc, index)
+}
+
+func (p *fusionPayloads) swapOffsets(i, j int) error {
+	a, b := int64(i)*8, int64(j)*8
+	var left, right [8]byte
+	if _, err := p.offsets.ReadAt(left[:], a); err != nil {
+		return err
+	}
+	if _, err := p.offsets.ReadAt(right[:], b); err != nil {
+		return err
+	}
+	if _, err := p.offsets.WriteAt(right[:], a); err != nil {
+		return err
+	}
+	_, err := p.offsets.WriteAt(left[:], b)
+	return err
 }
 
 // check interfaces

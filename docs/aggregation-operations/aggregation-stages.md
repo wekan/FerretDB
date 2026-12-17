@@ -20,11 +20,30 @@ Aggregation stages are a series of one or more processes in a pipeline that acts
 | [`$lookup`](#lookup)         | Joins documents from another collection using field equality or a pipeline                            |
 | `$match`                     | Acts as a `find` operation by only returning documents that match a specified query to the next stage |
 | `$project`                   | Specifies the fields in a document to pass to the next stage in the pipeline                          |
+| [`$sample`](#sorting-and-sampling) | Selects a random sample without replacement |
 | `$skip`                      | Skips a specified `n` number of documents and passes the rest to the next stage                       |
 | `$sort`                      | Sorts and returns all the documents based on a specified order                                        |
 | `$unset`                     | Specifies the fields to be removed/excluded from a document                                           |
 | `$unwind`                    | Deconstructs and returns a document for every element in an array field                               |
 
+
+## Sorting and sampling
+
+When FerretDB executes an aggregation `$sort` locally, it buffers documents
+and compound keys separately. With `allowDiskUse: true`, each buffer can
+spill independently after its estimated size exceeds 100 MiB. The merge
+uses the same field directions, array keys and score metadata as the
+in-memory sort. Add a unique final key such as `_id` for deterministic ties
+across query plans. Backend sorts can have different resource limits.
+
+`$sample` retains up to the requested number of documents in a reservoir.
+The reservoir can spill when a new document or a larger replacement takes
+it over 100 MiB. On disk, replacements append data and update the selected
+offset. The final shuffle exchanges offsets. Superseded records occupy
+temporary disk space until the cursor closes.
+
+With `allowDiskUse: false`, exceeding a buffer limit returns a memory-limit
+error. These rules also apply inside fusion branches.
 
 ## Densify
 

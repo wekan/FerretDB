@@ -35,7 +35,7 @@ func SortDocuments(ctx context.Context, docs []*types.Document, sortDoc *types.D
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	spec, err := newContextDocumentSort(ctx, sortDoc)
+	spec, err := NewContextDocumentSort(ctx, sortDoc)
 	if err != nil {
 		return err
 	}
@@ -156,7 +156,8 @@ func WithFindTextSort(ctx context.Context, filter *types.Document) context.Conte
 	return ctx
 }
 
-func newContextDocumentSort(ctx context.Context, sortDoc *types.Document) (*DocumentSort, error) {
+// NewContextDocumentSort compiles a sort with the current text query metadata.
+func NewContextDocumentSort(ctx context.Context, sortDoc *types.Document) (*DocumentSort, error) {
 	text, _ := ctx.Value(findTextSortKey{}).(*types.Document)
 	spec, err := NewDocumentSort(sortDoc)
 	if err != nil {

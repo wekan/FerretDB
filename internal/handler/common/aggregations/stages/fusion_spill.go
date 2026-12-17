@@ -55,17 +55,21 @@ type fusionPayloads struct {
 	end      int64
 }
 
+func retainedDocumentSize(doc *types.Document) int64 {
+	size := bson.DocumentSize(doc) + 128
+	if details := doc.ScoreDetails(); details != nil {
+		size += bson.DocumentSize(details)
+	}
+	return size
+}
+
 func (p *fusionPayloads) add(ctx context.Context, doc *types.Document) (int, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
 
 	if p.file == nil {
-		size := bson.DocumentSize(doc) + 128
-		if details := doc.ScoreDetails(); details != nil {
-			size += bson.DocumentSize(details)
-		}
-		p.retained += size
+		p.retained += retainedDocumentSize(doc)
 		if p.retained > p.policy.memoryLimit {
 			if err := p.spill(ctx); err != nil {
 				return 0, err
@@ -73,7 +77,7 @@ func (p *fusionPayloads) add(ctx context.Context, doc *types.Document) (int, err
 		}
 	}
 	if p.file != nil {
-		if err := p.write(doc); err != nil {
+		if err := p.write(doc, p.count); err != nil {
 			return 0, err
 		}
 	} else {
@@ -87,7 +91,7 @@ func (p *fusionPayloads) add(ctx context.Context, doc *types.Document) (int, err
 func (p *fusionPayloads) spill(ctx context.Context) error {
 	if !p.policy.allowDiskUse {
 		return handlererrors.NewCommandErrorMsg(handlererrors.ErrQueryExceededMemoryLimitNoDiskUseAllowed,
-			"Fusion exceeded its document memory limit and disk use is disabled")
+			"Aggregation exceeded its memory limit and disk use is disabled")
 	}
 	file, err := os.CreateTemp("", "ferretdb-fusion-*.spill")
 	if err != nil {
@@ -101,11 +105,11 @@ func (p *fusionPayloads) spill(ctx context.Context) error {
 	if p.stats != nil {
 		p.stats.Spills++
 	}
-	for _, record := range p.records {
+	for i, record := range p.records {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		err = p.write(record)
+		err = p.write(record, i)
 		if err != nil {
 			return err
 		}
@@ -115,7 +119,7 @@ func (p *fusionPayloads) spill(ctx context.Context) error {
 	return nil
 }
 
-func (p *fusionPayloads) write(doc *types.Document) error {
+func (p *fusionPayloads) write(doc *types.Document, index int) error {
 	envelope := must.NotFail(types.NewDocument("document", doc, "recordID", doc.RecordID()))
 	if score, meta := doc.SearchMetadata(); meta != nil {
 		envelope.Set("searchMeta", meta)
@@ -145,7 +149,7 @@ func (p *fusionPayloads) write(doc *types.Document) error {
 	binary.LittleEndian.PutUint32(size[:], uint32(len(data)))
 	var pos [8]byte
 	binary.LittleEndian.PutUint64(pos[:], uint64(p.end))
-	if _, err := p.offsets.Write(pos[:]); err != nil {
+	if _, err := p.offsets.WriteAt(pos[:], int64(index)*8); err != nil {
 		return err
 	}
 	if _, err := p.file.Write(size[:]); err != nil {

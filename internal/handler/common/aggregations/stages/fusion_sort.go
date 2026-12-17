@@ -18,8 +18,10 @@ import (
 	"cmp"
 	"context"
 	"slices"
+	"strconv"
 
 	"github.com/FerretDB/FerretDB/internal/bson"
+	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
@@ -56,6 +58,7 @@ type fusionSorter struct {
 	policy   fusionDiskPolicy
 	stats    *aggregations.StageExecutionStats
 	byScore  bool
+	spec     *common.DocumentSort
 	batch    []fusionHit
 	retained int64
 	levels   []*fusionPayloads
@@ -67,6 +70,9 @@ func (s *fusionSorter) compare(a, b fusionHit) int {
 	if s.byScore {
 		return cmp.Compare(b.score, a.score)
 	}
+	if s.spec != nil {
+		return s.spec.Compare(a.id.([]any), b.id.([]any))
+	}
 	return int(types.CompareForAggregation(a.id, b.id))
 }
 
@@ -76,7 +82,9 @@ func (s *fusionSorter) add(ctx context.Context, h fusionHit) error {
 	}
 	// Include the hit structure and slice allocation overhead.
 	s.retained += 96
-	if !s.byScore {
+	if s.spec != nil {
+		s.retained += bson.DocumentSize(sortKeyDocument(h.id.([]any))) + int64(16*len(h.id.([]any)))
+	} else if !s.byScore {
 		s.retained += bson.DocumentSize(must.NotFail(types.NewDocument("id", h.id)))
 	}
 	s.batch = append(s.batch, h)
@@ -86,9 +94,24 @@ func (s *fusionSorter) add(ctx context.Context, h fusionHit) error {
 	return nil
 }
 
+// A terminal empty array sorts before BSON null. Omit those nil
+// components and retain the width so even trailing empty keys survive.
+func sortKeyDocument(key []any) *types.Document {
+	d := types.MakeDocument(len(key) + 1)
+	d.Set("width", int32(len(key)))
+	for i, v := range key {
+		if v != nil {
+			d.Set(strconv.Itoa(i), v)
+		}
+	}
+	return d
+}
+
 func (s *fusionSorter) encode(h fusionHit) *types.Document {
 	d := must.NotFail(types.NewDocument("payload", int64(h.payload), "score", h.score))
-	if !s.byScore {
+	if s.spec != nil {
+		d.Set("key", sortKeyDocument(h.id.([]any)))
+	} else if !s.byScore {
 		d.Set("id", h.id)
 		d.Set("branch", int64(h.branch))
 		d.Set("rank", h.rank)
@@ -102,7 +125,14 @@ func (s *fusionSorter) read(ctx context.Context, run *fusionPayloads, index int)
 		return fusionHit{}, err
 	}
 	h := fusionHit{payload: int(must.NotFail(d.Get("payload")).(int64)), score: must.NotFail(d.Get("score")).(float64)}
-	if !s.byScore {
+	if s.spec != nil {
+		key := must.NotFail(d.Get("key")).(*types.Document)
+		values := make([]any, must.NotFail(key.Get("width")).(int32))
+		for i := range values {
+			values[i], _ = key.Get(strconv.Itoa(i))
+		}
+		h.id = values
+	} else if !s.byScore {
 		h.id = must.NotFail(d.Get("id"))
 		h.branch = int(must.NotFail(d.Get("branch")).(int64))
 		h.rank = must.NotFail(d.Get("rank")).(int64)

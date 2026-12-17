@@ -533,6 +533,10 @@ func (p *foreignPipeline) process(ctx context.Context, iter types.DocumentsItera
 					return nil, err
 				}
 			}
+		case *sort:
+			s.disk.allowDiskUse = p.allowDiskUse
+		case *sample:
+			s.disk.allowDiskUse = p.allowDiskUse
 		case *geoNear:
 			s.disk.allowDiskUse = p.allowDiskUse
 			var indexes []backends.IndexInfo

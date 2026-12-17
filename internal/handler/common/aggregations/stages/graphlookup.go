@@ -145,6 +145,10 @@ func graphLookupDepth(value any) (int64, error) {
 func BindAggregationSources(stages []aggregations.Stage, allowDiskUse bool, open func(context.Context, string) (types.DocumentsIterator, error)) {
 	for _, stage := range stages {
 		switch s := stage.(type) {
+		case *sort:
+			s.disk.allowDiskUse = allowDiskUse
+		case *sample:
+			s.disk.allowDiskUse = allowDiskUse
 		case *geoNear:
 			s.disk.allowDiskUse = allowDiskUse
 		case *textSearch:

@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Spill local aggregation `$sort` documents and compound keys, and spill
+  `$sample` reservoirs with disk-backed replacement and shuffling. Honor
+  `allowDiskUse` in fusion branches and report spills in execution statistics.
+
 - Spill `$search` score sorting and `$geoNear` results and distance sorting
   to disk, including in fusion branches. Preserve input order for ties
   and honor `allowDiskUse`.

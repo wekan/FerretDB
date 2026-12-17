@@ -28,6 +28,7 @@ import (
 
 // sort represents $sort stage.
 type sort struct {
+	disk   fusionDiskPolicy
 	fields *types.Document
 }
 
@@ -53,7 +54,7 @@ func newSort(stage *types.Document) (aggregations.Stage, error) {
 	// TODO https://github.com/FerretDB/FerretDB/issues/2090
 
 	return &sort{
-		fields: fields,
+		fields: fields, disk: defaultFusionDiskPolicy(),
 	}, nil
 }
 
@@ -61,7 +62,11 @@ func newSort(stage *types.Document) (aggregations.Stage, error) {
 //
 // If sort path is invalid, it returns a possibly wrapped types.PathError.
 func (s *sort) Process(ctx context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser) (types.DocumentsIterator, error) { //nolint:lll // for readability
-	iter, err := common.SortIterator(ctx, iter, closer, s.fields)
+	return s.ProcessWithStats(ctx, iter, closer, nil)
+}
+
+func (s *sort) ProcessWithStats(ctx context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser, stats *aggregations.StageExecutionStats) (types.DocumentsIterator, error) {
+	spec, err := common.NewContextDocumentSort(ctx, s.fields)
 	if err != nil {
 		// TODO https://github.com/FerretDB/FerretDB/issues/3125
 		var pathErr *types.PathError
@@ -76,7 +81,33 @@ func (s *sort) Process(ctx context.Context, iter types.DocumentsIterator, closer
 		return nil, lazyerrors.Error(err)
 	}
 
-	return iter, nil
+	payloads := &fusionPayloads{policy: s.disk, stats: stats}
+	order := &fusionSorter{policy: s.disk, stats: stats, spec: spec}
+	closer.Add(payloads, order)
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		_, doc, err := iter.Next()
+		if errors.Is(err, iterator.ErrIteratorDone) {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		key, err := spec.Key(doc)
+		if err != nil {
+			return nil, err
+		}
+		index, err := payloads.add(ctx, doc)
+		if err != nil {
+			return nil, err
+		}
+		if err := order.add(ctx, fusionHit{id: key, payload: index}); err != nil {
+			return nil, err
+		}
+	}
+	return rankedOutput(ctx, closer, order, payloads, nil)
 }
 
 // check interfaces

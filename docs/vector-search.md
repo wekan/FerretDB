@@ -339,7 +339,8 @@ merge, including to hits written before the bounds were known.
 
 Inside a branch, `$search` can spill its score sort and `$geoNear` can
 spill its matching documents and distance sort. Equal scores or distances
-retain branch input order.
+retain branch input order. Branch [sorts and samples](aggregation-operations/aggregation-stages.md#sorting-and-sampling)
+can also spill their buffers independently.
 
 These limits apply separately to each buffer and sort. The current group
 of hits for one ID and working data inside a branch can still use memory.

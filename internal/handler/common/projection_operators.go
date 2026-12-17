@@ -535,7 +535,7 @@ func missingProjectionSort() error {
 // WithProjectionSort preserves the requested sort even when a point lookup
 // or backend ordering avoids an in-memory sort.
 func WithProjectionSort(ctx context.Context, sort *types.Document) (context.Context, error) {
-	spec, err := newContextDocumentSort(ctx, sort)
+	spec, err := NewContextDocumentSort(ctx, sort)
 	if err != nil {
 		return ctx, err
 	}
