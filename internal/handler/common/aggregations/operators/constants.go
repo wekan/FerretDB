@@ -298,7 +298,7 @@ func replaceConstantReferences(ctx context.Context, expr any, variables, input *
 		if value.Len() == 1 && value.Has("$let") {
 			expr := must.NotFail(value.Get("$let"))
 			// $let evaluates all declarations in the outer scope before binding them.
-			op, err := parseLet(expr, validateUnfoldedExpression)
+			op, err := parseLet(expr, func(expr any) error { return validateUnfoldedExpression(ctx, expr) })
 			if err != nil {
 				return nil, err
 			}

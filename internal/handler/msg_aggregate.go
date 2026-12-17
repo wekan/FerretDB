@@ -236,7 +236,7 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 			}
 		}
 	}
-	if err := optimizeAggregateConstants(aggregationStages, vars); err != nil {
+	if err := optimizeAggregateConstants(connCtx, aggregationStages, vars); err != nil {
 		return nil, err
 	}
 
@@ -1145,11 +1145,11 @@ func aggregateIndexLister(db backends.Database) func(context.Context, string) (*
 }
 
 // optimizeAggregateConstants binds command variables and folds deterministic expressions.
-func optimizeAggregateConstants(pipeline []any, vars *types.Document) error {
-	if err := stages.BindPipelineConstants(pipeline, vars); err != nil {
+func optimizeAggregateConstants(ctx context.Context, pipeline []any, vars *types.Document) error {
+	if err := stages.BindPipelineConstants(ctx, pipeline, vars); err != nil {
 		return err
 	}
-	return stages.FoldPipelineConstants(pipeline)
+	return stages.FoldPipelineConstants(ctx, pipeline)
 }
 
 // aggregateVariableScope contains system and command variables visible before

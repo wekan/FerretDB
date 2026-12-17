@@ -22,6 +22,7 @@
 package operators
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strconv"
@@ -98,6 +99,12 @@ func IsOperator(doc *types.Document) bool {
 // Before calling NewOperator on document it's recommended to validate
 // document before by using IsOperator on it.
 func NewOperator(doc *types.Document) (Operator, error) {
+	return newOperatorContext(context.Background(), doc)
+}
+
+func newOperatorContext(ctx context.Context, doc *types.Document) (Operator, error) {
+	validate := func(expr any) error { return validateUnfoldedExpression(ctx, expr) }
+
 	if doc.Len() == 0 {
 		return nil, lazyerrors.New(
 			"The operator field is empty",
@@ -129,51 +136,51 @@ func NewOperator(doc *types.Document) (Operator, error) {
 	// These operators consume the raw operand, including arrays.
 	switch operator {
 	case "$function":
-		return parseFunction(validateUnfoldedExpression, expr)
+		return parseFunction(validate, expr)
 	case "$dateFromString":
-		return parseDateFromString(expr, validateUnfoldedExpression)
+		return parseDateFromString(expr, validate)
 	case "$dateToString":
-		return parseDateToString(expr, validateUnfoldedExpression)
+		return parseDateToString(expr, validate)
 	case "$dateToParts":
-		return parseDateToParts(expr, validateUnfoldedExpression)
+		return parseDateToParts(expr, validate)
 	case "$dateFromParts":
-		return parseDateFromParts(expr, validateUnfoldedExpression)
+		return parseDateFromParts(expr, validate)
 	case "$dateTrunc":
-		return parseDateTrunc(expr, validateUnfoldedExpression)
+		return parseDateTrunc(expr, validate)
 	case "$dateDiff":
-		return parseDateDiff(expr, validateUnfoldedExpression)
+		return parseDateDiff(expr, validate)
 	case "$dateAdd":
-		return newDateArith(operator, 1, validateUnfoldedExpression)(expr)
+		return newDateArith(operator, 1, validate)(expr)
 	case "$dateSubtract":
-		return newDateArith(operator, -1, validateUnfoldedExpression)(expr)
+		return newDateArith(operator, -1, validate)(expr)
 	case "$convert":
-		return parseConvert(expr, validateUnfoldedExpression)
+		return parseConvert(expr, validate)
 	case "$cond":
-		return parseCond(expr, validateUnfoldedExpression)
+		return parseCond(expr, validate)
 	case "$sortArray":
-		return parseSortArray(expr, validateUnfoldedExpression)
+		return parseSortArray(expr, validate)
 	case "$let":
-		return parseLet(expr, validateUnfoldedExpression)
+		return parseLet(expr, validate)
 	case "$map":
-		return parseMap(expr, validateUnfoldedExpression)
+		return parseMap(expr, validate)
 	case "$filter":
-		return parseFilter(expr, validateUnfoldedExpression)
+		return parseFilter(expr, validate)
 	case "$reduce":
-		return parseReduce(expr, validateUnfoldedExpression)
+		return parseReduce(expr, validate)
 	case "$zip":
-		return parseZip(expr, validateUnfoldedExpression)
+		return parseZip(expr, validate)
 	case "$regexMatch", "$regexFind", "$regexFindAll":
-		return newRegexExpression(operator, validateUnfoldedExpression)(expr)
+		return newRegexExpression(operator, validate)(expr)
 	case "$trim", "$ltrim", "$rtrim":
-		return newTrimOp(operator, operator != "$rtrim", operator != "$ltrim", validateUnfoldedExpression)(expr)
+		return newTrimOp(operator, operator != "$rtrim", operator != "$ltrim", validate)(expr)
 	case "$replaceOne", "$replaceAll":
-		return newReplaceOp(operator, operator == "$replaceAll", validateUnfoldedExpression)(expr)
+		return newReplaceOp(operator, operator == "$replaceAll", validate)(expr)
 	case "$getField":
-		return parseGetField(expr, validateUnfoldedExpression)
+		return parseGetField(expr, validate)
 	case "$setField", "$unsetField":
-		return parseSetField(operator, expr, validateUnfoldedExpression)
+		return parseSetField(operator, expr, validate)
 	case "$switch":
-		return parseSwitch(expr, validateUnfoldedExpression)
+		return parseSwitch(expr, validate)
 	case "$literal", "$const", "$rand", "$createObjectId", "$sigmoid", "$median", "$percentile", "$serializeEJSON", "$deserializeEJSON", "$hash", "$hexHash", "$top", "$bottom", "$topN", "$bottomN", "$firstN", "$lastN", "$minN", "$maxN":
 		return newOperator(expr)
 	}

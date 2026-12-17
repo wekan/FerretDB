@@ -28,7 +28,7 @@ import (
 //
 // Close method closes the underlying iterator.
 func ProjectionIterator(ctx context.Context, iter types.DocumentsIterator, closer *iterator.MultiCloser, projection, filter *types.Document) (types.DocumentsIterator, error) { //nolint:lll // for readability
-	projectionValidated, inclusion, err := ValidateProjection(projection)
+	projectionValidated, inclusion, err := prepareProjection(ctx, projection, nil)
 	if err != nil {
 		return nil, lazyerrors.Error(err)
 	}

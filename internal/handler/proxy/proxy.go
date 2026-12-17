@@ -104,7 +104,7 @@ func (r *Router) Route(ctx context.Context, header *wire.MsgHeader, body wire.Ms
 	if r.documentDBVersion != 0 && msg != nil && !noReply {
 		translated, names, err := rewriteDocumentDBSearchIndexes(msg, r.documentDBVersion)
 		if err == nil && translated == msg {
-			translated, indexListing, err = rewriteDocumentDBIndexListing(msg)
+			translated, indexListing, err = rewriteDocumentDBIndexListing(ctx, msg)
 			if err == nil && translated == msg {
 				translated, err = rewriteDocumentDBVector(msg, r.documentDBVersion)
 			}

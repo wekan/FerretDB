@@ -29,12 +29,12 @@ import (
 
 // FoldProjectionConstants folds supported deterministic expressions once the
 // projection has passed syntax and scope validation.
-func FoldProjectionConstants(value any) (any, error) {
-	value, _, err := preparePercentileExpressions(value)
+func FoldProjectionConstants(ctx context.Context, value any) (any, error) {
+	value, _, err := preparePercentileExpressions(ctx, value)
 	if err != nil {
 		return nil, err
 	}
-	folded, constant, err := foldConstantValue(value)
+	folded, constant, err := foldConstantValue(ctx, value)
 	if err != nil {
 		return nil, err
 	}
@@ -58,12 +58,17 @@ func FoldProjectionConstants(value any) (any, error) {
 // Leave invalid operand syntax to the stage's own parser so it can report
 // the error with its usual command code and context.
 func FoldPipelineExpression(value any) (any, error) {
+	return FoldPipelineExpressionContext(context.Background(), value)
+}
+
+// FoldPipelineExpressionContext checks cancellation during recursive folding.
+func FoldPipelineExpressionContext(ctx context.Context, value any) (any, error) {
 	var folded any
 	var err error
 	if op, ok := value.(*types.Document); ok && IsOperator(op) {
-		folded, err = FoldProjectionConstants(value)
+		folded, err = FoldProjectionConstants(ctx, value)
 	} else {
-		folded, _, err = FoldConstantExpression(value)
+		folded, _, err = FoldConstantExpressionContext(ctx, value)
 	}
 	var syntaxErr OperatorError
 	if errors.As(err, &syntaxErr) {
@@ -75,14 +80,22 @@ func FoldPipelineExpression(value any) (any, error) {
 // FoldConstantExpression reports whether the folded expression is deterministic
 // and independent of the current document.
 func FoldConstantExpression(expr any) (any, bool, error) {
-	expr, _, err := preparePercentileExpressions(expr)
+	return FoldConstantExpressionContext(context.Background(), expr)
+}
+
+// FoldConstantExpressionContext checks cancellation during recursive folding.
+func FoldConstantExpressionContext(ctx context.Context, expr any) (any, bool, error) {
+	expr, _, err := preparePercentileExpressions(ctx, expr)
 	if err != nil {
 		return nil, false, err
 	}
-	return foldConstantValue(expr)
+	return foldConstantValue(ctx, expr)
 }
 
-func foldConstantValue(value any) (any, bool, error) {
+func foldConstantValue(ctx context.Context, value any) (any, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, false, err
+	}
 	switch value := value.(type) {
 	case string:
 		return value, !strings.HasPrefix(value, "$"), nil
@@ -90,7 +103,7 @@ func foldConstantValue(value any) (any, bool, error) {
 		folded := types.MakeArray(value.Len())
 		constant := true
 		for i := 0; i < value.Len(); i++ {
-			elem, static, err := foldConstantValue(must.NotFail(value.Get(i)))
+			elem, static, err := foldConstantValue(ctx, must.NotFail(value.Get(i)))
 			if err != nil {
 				return nil, false, err
 			}
@@ -100,7 +113,7 @@ func foldConstantValue(value any) (any, bool, error) {
 		return folded, constant, nil
 	case *types.Document:
 		if value.Len() == 1 && IsOperator(value) {
-			return foldConstantOperator(value)
+			return foldConstantOperator(ctx, value)
 		}
 		fields := make([]any, 0, 2*value.Len())
 		constant := true
@@ -114,7 +127,7 @@ func foldConstantValue(value any) (any, bool, error) {
 			if err != nil {
 				return nil, false, err
 			}
-			elem, static, err := foldConstantValue(operand)
+			elem, static, err := foldConstantValue(ctx, operand)
 			if err != nil {
 				return nil, false, err
 			}
@@ -126,7 +139,7 @@ func foldConstantValue(value any) (any, bool, error) {
 	}
 }
 
-func foldConstantOperator(value *types.Document) (any, bool, error) {
+func foldConstantOperator(ctx context.Context, value *types.Document) (any, bool, error) {
 	name := value.Command()
 	if isDateExtraction(name) {
 		spec, err := parseDateExtraction(name, must.NotFail(value.Get(name)))
@@ -145,32 +158,32 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 	case "$function", "$getField", "$setField", "$unsetField", "$toHashedIndexKey":
 		// MongoDB parses these operands without optimizing them, so an
 		// unused value or an expression on an empty input cannot fail at runtime.
-		return value, false, validateUnfoldedExpression(value)
+		return value, false, validateUnfoldedExpression(ctx, value)
 	case "$let":
-		op, err := NewOperator(value)
+		op, err := newOperatorContext(ctx, value)
 		if err != nil {
 			return nil, false, err
 		}
 		binding := op.(*letOp)
 		if binding.vars.Len() == 0 {
-			return foldConstantValue(binding.in)
+			return foldConstantValue(ctx, binding.in)
 		}
 		vars := types.MakeDocument(binding.vars.Len())
 		for _, name := range binding.vars.Keys() {
-			folded, _, err := foldConstantValue(must.NotFail(binding.vars.Get(name)))
+			folded, _, err := foldConstantValue(ctx, must.NotFail(binding.vars.Get(name)))
 			if err != nil {
 				return nil, false, err
 			}
 			vars.Set(name, folded)
 		}
-		body, _, err := foldConstantValue(binding.in)
+		body, _, err := foldConstantValue(ctx, binding.in)
 		if err != nil {
 			return nil, false, err
 		}
 		spec := must.NotFail(types.NewDocument("vars", vars, "in", body))
 		return must.NotFail(types.NewDocument(name, spec)), false, nil
 	case "$map", "$filter", "$reduce", "$zip":
-		if err := validateUnfoldedExpression(value); err != nil {
+		if err := validateUnfoldedExpression(ctx, value); err != nil {
 			return nil, false, err
 		}
 		spec := must.NotFail(value.Get(name)).(*types.Document).DeepCopy()
@@ -179,7 +192,7 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 			if err != nil {
 				continue
 			}
-			folded, _, err := foldConstantValue(option)
+			folded, _, err := foldConstantValue(ctx, option)
 			if err != nil {
 				return nil, false, err
 			}
@@ -190,14 +203,14 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 		// Probability constants are prepared before folding any inputs.
 		return value, false, nil
 	case "$replaceOne", "$replaceAll":
-		if _, err := NewOperator(value); err != nil {
+		if _, err := newOperatorContext(ctx, value); err != nil {
 			return nil, false, err
 		}
 		// MongoDB optimizes the operands in evaluation order and leaves
 		// replacement type checks to execution.
 		spec := must.NotFail(value.Get(name)).(*types.Document).DeepCopy()
 		for _, key := range [...]string{"input", "find", "replacement"} {
-			operand, _, err := foldConstantValue(must.NotFail(spec.Get(key)))
+			operand, _, err := foldConstantValue(ctx, must.NotFail(spec.Get(key)))
 			if err != nil {
 				return nil, false, err
 			}
@@ -207,7 +220,7 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 	case "$dateFromString", "$dateToString", "$dateFromParts", "$dateToParts", "$dateTrunc", "$dateDiff", "$dateAdd", "$dateSubtract", "$convert", "$trim", "$ltrim", "$rtrim", "$regexFind", "$regexFindAll", "$regexMatch":
 		// Parse in source order, then optimize in argument order even when
 		// an earlier operand would make a fallback unreachable at runtime.
-		if _, err := NewOperator(value); err != nil {
+		if _, err := newOperatorContext(ctx, value); err != nil {
 			return nil, false, err
 		}
 		spec := must.NotFail(value.Get(name)).(*types.Document)
@@ -241,83 +254,83 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 		value = must.NotFail(types.NewDocument(name, ordered))
 	case "$sigmoid":
 		// Check option names and shapes before optimizing their expressions.
-		if _, err := NewOperator(value); err != nil {
+		if _, err := newOperatorContext(ctx, value); err != nil {
 			return nil, false, err
 		}
 	case "$literal", "$const":
 		return value, true, nil
 	case "$rand", "$createObjectId":
-		_, err := NewOperator(value)
+		_, err := newOperatorContext(ctx, value)
 		return value, false, err
 	case "$firstN", "$lastN", "$minN", "$maxN":
 		// MongoDB defers evaluation of these operands until a document
 		// reaches the expression, even when both operands are constant.
-		_, err := NewOperator(value)
+		_, err := newOperatorContext(ctx, value)
 		return value, false, err
 	case "$sortArray":
-		op, err := NewOperator(value)
+		op, err := newOperatorContext(ctx, value)
 		if err != nil {
 			return nil, false, err
 		}
 		spec := op.(*sortArray)
-		input, _, err := foldConstantValue(spec.input)
+		input, _, err := foldConstantValue(ctx, spec.input)
 		if err != nil {
 			return nil, false, err
 		}
 		return sortArrayExpression(input, spec.pattern), false, nil
 	case "$top", "$bottom", "$topN", "$bottomN":
-		op, err := NewOperator(value)
+		op, err := newOperatorContext(ctx, value)
 		if err != nil {
 			return nil, false, err
 		}
 		folded, err := op.(*arrayRank).bindExpressions(func(operand any) (any, error) {
-			result, _, err := foldConstantValue(operand)
+			result, _, err := foldConstantValue(ctx, operand)
 			return result, err
 		})
 		return folded, false, err
 	case "$cond":
-		op, err := NewOperator(value)
+		op, err := newOperatorContext(ctx, value)
 		if err != nil {
 			return nil, false, err
 		}
-		return foldCond(op.(*cond))
+		return foldCond(ctx, op.(*cond))
 	case "$ifNull":
-		op, err := NewOperator(value)
+		op, err := newOperatorContext(ctx, value)
 		if err != nil {
 			return nil, false, err
 		}
-		return foldIfNull(op.(*ifNull).args)
+		return foldIfNull(ctx, op.(*ifNull).args)
 	case "$and", "$or":
-		op, err := NewOperator(value)
+		op, err := newOperatorContext(ctx, value)
 		if err != nil {
 			return nil, false, err
 		}
 		if conjunction, ok := op.(*and); ok {
-			return foldLogicalOperands(name, conjunction.args)
+			return foldLogicalOperands(ctx, name, conjunction.args)
 		}
-		return foldLogicalOperands(name, op.(*or).args)
+		return foldLogicalOperands(ctx, name, op.(*or).args)
 	case "$setEquals":
-		op, err := NewOperator(value)
+		op, err := newOperatorContext(ctx, value)
 		if err != nil {
 			return nil, false, err
 		}
-		return foldSetEquals(op.(*setEquals))
+		return foldSetEquals(ctx, op.(*setEquals))
 	case "$switch":
-		op, err := NewOperator(value)
+		op, err := newOperatorContext(ctx, value)
 		if err != nil {
 			return nil, false, err
 		}
-		return foldConstantSwitch(op.(*switchOp))
+		return foldConstantSwitch(ctx, op.(*switchOp))
 	}
 
-	operand, constant, err := foldConstantValue(must.NotFail(value.Get(name)))
+	operand, constant, err := foldConstantValue(ctx, must.NotFail(value.Get(name)))
 	if err != nil {
 		return nil, false, err
 	}
 	folded := must.NotFail(types.NewDocument(name, operand))
 	switch name {
 	case "$regexFind", "$regexFindAll", "$regexMatch":
-		return folded, false, prepareConstantRegex(folded, operand.(*types.Document))
+		return folded, false, prepareConstantRegex(ctx, folded, operand.(*types.Document))
 	}
 	if !constant && (isDateExtraction(name) || name == "$dateFromString" || name == "$dateToString" || name == "$dateToParts" || name == "$dateFromParts" || name == "$dateTrunc" || name == "$dateDiff" || name == "$dateAdd" || name == "$dateSubtract") {
 		spec := operand.(*types.Document)
@@ -326,7 +339,7 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 			if err != nil {
 				continue
 			}
-			_, static, err := foldConstantValue(arg)
+			_, static, err := foldConstantValue(ctx, arg)
 			if err != nil {
 				return nil, false, err
 			}
@@ -357,23 +370,23 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 		}
 	}
 	if !constant && name == "$setIsSubset" {
-		op, err := NewOperator(folded)
+		op, err := newOperatorContext(ctx, folded)
 		if err != nil {
 			return nil, false, err
 		}
-		return folded, false, prepareSetIsSubset(op.(*setIsSubset), operand.(*types.Array))
+		return folded, false, prepareSetIsSubset(ctx, op.(*setIsSubset), operand.(*types.Array))
 	}
 	if !constant && name == "$indexOfArray" {
-		op, err := NewOperator(folded)
+		op, err := newOperatorContext(ctx, folded)
 		if err != nil {
 			return nil, false, err
 		}
-		arg, static, err := foldConstantValue(op.(*indexOfArray).args[0])
+		arg, static, err := foldConstantValue(ctx, op.(*indexOfArray).args[0])
 		if err != nil {
 			return nil, false, err
 		}
 		if static {
-			input, err := EvaluateExpressionPreservingMissing(arg, types.MakeDocument(0))
+			input, err := EvaluateExpressionPreservingMissingContext(ctx, arg, types.MakeDocument(0))
 			if err != nil {
 				return nil, false, err
 			}
@@ -397,11 +410,11 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 	switch name {
 	case "$bitAnd", "$bitOr", "$bitXor":
 		if constant {
-			op, err := NewOperator(folded)
+			op, err := newOperatorContext(ctx, folded)
 			if err != nil {
 				return nil, false, err
 			}
-			result, err := op.(*bitwise).evaluate(context.Background(), types.MakeDocument(0), true)
+			result, err := op.(*bitwise).evaluate(ctx, types.MakeDocument(0), true)
 			if err != nil {
 				return nil, false, err
 			}
@@ -426,7 +439,7 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 		"$millisecond", "$minute", "$month", "$second", "$week", "$year",
 		"$sum", "$avg", "$stdDevPop", "$stdDevSamp", "$tsIncrement", "$tsSecond":
 		if constant {
-			result, err := EvaluateExpressionPreservingMissing(folded, types.MakeDocument(0))
+			result, err := EvaluateExpressionPreservingMissingContext(ctx, folded, types.MakeDocument(0))
 			if err != nil {
 				return nil, false, err
 			}
@@ -439,12 +452,12 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 // foldCond optimizes both branches in semantic order regardless of the
 // order of fields in the object syntax. Only constant conditions select
 // a branch here. Dynamic conditions keep runtime short-circuit evaluation.
-func foldCond(c *cond) (any, bool, error) {
+func foldCond(ctx context.Context, c *cond) (any, bool, error) {
 	args := [...]any{c.ifExpr, c.thenExpr, c.elseExpr}
 	var static [3]bool
 	for i, arg := range args {
 		var err error
-		args[i], static[i], err = foldConstantValue(arg)
+		args[i], static[i], err = foldConstantValue(ctx, arg)
 		if err != nil {
 			return nil, false, err
 		}
@@ -452,7 +465,7 @@ func foldCond(c *cond) (any, bool, error) {
 	if !static[0] {
 		return must.NotFail(types.NewDocument("$cond", must.NotFail(types.NewArray(args[:]...)))), false, nil
 	}
-	v, err := EvaluateExpression(args[0], types.MakeDocument(0))
+	v, err := EvaluateExpressionContext(ctx, args[0], types.MakeDocument(0))
 	if err != nil {
 		return nil, false, err
 	}
@@ -463,7 +476,7 @@ func foldCond(c *cond) (any, bool, error) {
 	if !static[selected] {
 		return args[selected], false, nil
 	}
-	result, err := EvaluateExpressionPreservingMissing(args[selected], types.MakeDocument(0))
+	result, err := EvaluateExpressionPreservingMissingContext(ctx, args[selected], types.MakeDocument(0))
 	if err != nil {
 		return nil, false, err
 	}
@@ -472,16 +485,16 @@ func foldCond(c *cond) (any, bool, error) {
 
 // foldIfNull removes nullish constants and stops retaining operands after
 // the first fixed fallback. Discarded children still have to parse and fold.
-func foldIfNull(args []any) (any, bool, error) {
+func foldIfNull(ctx context.Context, args []any) (any, bool, error) {
 	for _, arg := range args {
-		if err := validateUnfoldedExpression(arg); err != nil {
+		if err := validateUnfoldedExpression(ctx, arg); err != nil {
 			return nil, false, err
 		}
 	}
 	pending := types.MakeArray(len(args))
 	resolved := false
 	for i, arg := range args {
-		folded, static, err := foldConstantValue(arg)
+		folded, static, err := foldConstantValue(ctx, arg)
 		if err != nil {
 			return nil, false, err
 		}
@@ -489,7 +502,7 @@ func foldIfNull(args []any) (any, bool, error) {
 			continue
 		}
 		if static {
-			v, err := EvaluateExpressionPreservingMissing(folded, types.MakeDocument(0))
+			v, err := EvaluateExpressionPreservingMissingContext(ctx, folded, types.MakeDocument(0))
 			if err != nil {
 				return nil, false, err
 			}
@@ -510,12 +523,12 @@ func foldIfNull(args []any) (any, bool, error) {
 // foldLogicalOperands optimizes every child before removing neutral operands
 // or applying a decisive constant. Constant child errors remain visible, even
 // when a decisive constant makes document-dependent evaluation unnecessary.
-func foldLogicalOperands(name string, args []any) (any, bool, error) {
+func foldLogicalOperands(ctx context.Context, name string, args []any) (any, bool, error) {
 	decisive := name == "$or"
 	resolved := !decisive
 	pending := types.MakeArray(len(args))
 	for _, arg := range args {
-		folded, constant, err := foldConstantValue(arg)
+		folded, constant, err := foldConstantValue(ctx, arg)
 		if err != nil {
 			return nil, false, err
 		}
@@ -523,7 +536,7 @@ func foldLogicalOperands(name string, args []any) (any, bool, error) {
 			pending.Append(folded)
 			continue
 		}
-		value, err := EvaluateExpressionPreservingMissing(folded, types.MakeDocument(0))
+		value, err := EvaluateExpressionPreservingMissingContext(ctx, folded, types.MakeDocument(0))
 		if err != nil {
 			return nil, false, err
 		}
@@ -533,7 +546,7 @@ func foldLogicalOperands(name string, args []any) (any, bool, error) {
 	}
 	if pending.Len() == 0 || resolved == decisive {
 		for _, arg := range args {
-			if err := validateUnfoldedExpression(arg); err != nil {
+			if err := validateUnfoldedExpression(ctx, arg); err != nil {
 				return nil, false, err
 			}
 		}
@@ -546,11 +559,14 @@ func foldLogicalOperands(name string, args []any) (any, bool, error) {
 
 // validateUnfoldedExpression checks syntax without evaluating operands.
 // It also preserves syntax errors in branches the optimizer removes.
-func validateUnfoldedExpression(expr any) error {
+func validateUnfoldedExpression(ctx context.Context, expr any) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	switch value := expr.(type) {
 	case *types.Document:
 		if IsOperator(value) {
-			if _, err := NewOperator(value); err != nil {
+			if _, err := newOperatorContext(ctx, value); err != nil {
 				var opErr OperatorError
 				if errors.As(err, &opErr) && opErr.Code() == ErrNotImplemented {
 					return handlererrors.NewCommandErrorMsg(handlererrors.ErrNotImplemented, opErr.Error())
@@ -568,13 +584,13 @@ func validateUnfoldedExpression(expr any) error {
 			}
 		}
 		for _, key := range value.Keys() {
-			if err := validateUnfoldedExpression(must.NotFail(value.Get(key))); err != nil {
+			if err := validateUnfoldedExpression(ctx, must.NotFail(value.Get(key))); err != nil {
 				return err
 			}
 		}
 	case *types.Array:
 		for i := 0; i < value.Len(); i++ {
-			if err := validateUnfoldedExpression(must.NotFail(value.Get(i))); err != nil {
+			if err := validateUnfoldedExpression(ctx, must.NotFail(value.Get(i))); err != nil {
 				return err
 			}
 		}
@@ -584,16 +600,16 @@ func validateUnfoldedExpression(expr any) error {
 
 // foldSetEquals validates every constant operand and prepares the first
 // constant set as the comparison baseline.
-func foldSetEquals(op *setEquals) (any, bool, error) {
+func foldSetEquals(ctx context.Context, op *setEquals) (any, bool, error) {
 	operands := types.MakeArray(len(op.args))
 	prepared := false
 	for i, operand := range op.args {
-		folded, constant, err := foldConstantValue(operand)
+		folded, constant, err := foldConstantValue(ctx, operand)
 		if err != nil {
 			return nil, false, err
 		}
 		if constant {
-			value, err := EvaluateExpressionPreservingMissing(folded, types.MakeDocument(0))
+			value, err := EvaluateExpressionPreservingMissingContext(ctx, folded, types.MakeDocument(0))
 			if err != nil {
 				return nil, false, err
 			}
@@ -603,7 +619,10 @@ func foldSetEquals(op *setEquals) (any, bool, error) {
 			}
 			if !prepared {
 				if op.cachedIndex != i || op.cached == nil {
-					folded = preparedSetLiteral(array)
+					folded, err = preparedSetLiteral(ctx, array)
+					if err != nil {
+						return nil, false, err
+					}
 				}
 				prepared = true
 			}
@@ -613,15 +632,15 @@ func foldSetEquals(op *setEquals) (any, bool, error) {
 	return must.NotFail(types.NewDocument("$setEquals", operands)), false, nil
 }
 
-func prepareSetIsSubset(op *setIsSubset, operands *types.Array) error {
+func prepareSetIsSubset(ctx context.Context, op *setIsSubset, operands *types.Array) error {
 	if op.cachedRight != nil {
 		return nil
 	}
-	right, constant, err := foldConstantValue(op.right)
+	right, constant, err := foldConstantValue(ctx, op.right)
 	if err != nil || !constant {
 		return err
 	}
-	value, err := EvaluateExpressionPreservingMissing(right, types.MakeDocument(0))
+	value, err := EvaluateExpressionPreservingMissingContext(ctx, right, types.MakeDocument(0))
 	if err != nil {
 		return err
 	}
@@ -629,32 +648,39 @@ func prepareSetIsSubset(op *setIsSubset, operands *types.Array) error {
 	if !ok {
 		return setIsSubsetOperandError(17311, "Second", value)
 	}
-	return operands.Set(1, preparedSetLiteral(array))
+	literal, err := preparedSetLiteral(ctx, array)
+	if err != nil {
+		return err
+	}
+	return operands.Set(1, literal)
 }
 
-func preparedSetLiteral(array *types.Array) *types.Document {
-	set := sortedSet(array.DeepCopy())
+func preparedSetLiteral(ctx context.Context, array *types.Array) (*types.Document, error) {
+	set, err := sortedSetContext(ctx, array.DeepCopy())
+	if err != nil {
+		return nil, err
+	}
 	set.Freeze()
 	literal := constantLiteral(array)
 	literal.SetAggregationSet(set)
 	literal.Freeze()
-	return literal
+	return literal, nil
 }
 
-func foldConstantSwitch(op *switchOp) (any, bool, error) {
-	fallback, fallbackConstant, err := foldConstantValue(op.defaultExpr)
+func foldConstantSwitch(ctx context.Context, op *switchOp) (any, bool, error) {
+	fallback, fallbackConstant, err := foldConstantValue(ctx, op.defaultExpr)
 	if err != nil {
 		return nil, false, err
 	}
 	hasFallback := op.hasDefault
 	branches := types.MakeArray(len(op.branches))
 	for _, branch := range op.branches {
-		condition, constant, err := foldConstantValue(branch.caseExpr)
+		condition, constant, err := foldConstantValue(ctx, branch.caseExpr)
 		if err != nil {
 			return nil, false, err
 		}
 		if constant {
-			result, err := EvaluateExpression(condition, types.MakeDocument(0))
+			result, err := EvaluateExpressionContext(ctx, condition, types.MakeDocument(0))
 			if err != nil {
 				return nil, false, err
 			}
@@ -663,7 +689,7 @@ func foldConstantSwitch(op *switchOp) (any, bool, error) {
 			}
 		}
 
-		then, static, err := foldConstantValue(branch.thenExpr)
+		then, static, err := foldConstantValue(ctx, branch.thenExpr)
 		if err != nil {
 			return nil, false, err
 		}

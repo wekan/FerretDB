@@ -103,7 +103,7 @@ func evaluateExpressionValue(ctx context.Context, arg any, doc *types.Document, 
 	switch arg := arg.(type) {
 	case *types.Document:
 		if IsOperator(arg) {
-			op, err := NewOperator(arg)
+			op, err := newOperatorContext(ctx, arg)
 			if err != nil {
 				return nil, err
 			}

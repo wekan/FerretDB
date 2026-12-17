@@ -546,6 +546,6 @@ func TestDocumentDBListVectorIndexesRejectsUnsupportedTail(t *testing.T) {
 	))))
 	aggregate := d("aggregate", "items", "pipeline", pipeline, "cursor", d(), "$db", "test")
 	msg := must.NotFail(wire.NewOpMsg(must.NotFail(bson.FromDocument(aggregate))))
-	_, _, err := rewriteDocumentDBIndexListing(msg)
+	_, _, err := rewriteDocumentDBIndexListing(context.Background(), msg)
 	require.ErrorContains(t, err, "$lookup")
 }

@@ -122,7 +122,7 @@ func parseDateExtraction(name string, arg any) (*types.Document, error) {
 		if key != "date" && key != "timezone" {
 			return nil, handlererrors.NewCommandErrorMsg(40535, fmt.Sprintf("unrecognized option to %s: %q", name, key))
 		}
-		if err := validateUnfoldedExpression(must.NotFail(spec.Get(key))); err != nil {
+		if err := validateUnfoldedExpression(context.Background(), must.NotFail(spec.Get(key))); err != nil {
 			return nil, err
 		}
 	}

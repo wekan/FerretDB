@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Interrupt aggregate pipeline and find projection preparation while
+  substituting command variables, folding deterministic expressions,
+  preparing percentile arguments and sorting cached set operands.
+  Pass cancellation through DocumentDB index listing variable binding.
+
 - Honor operation cancellation while evaluating command `let` variables,
   correlated `$lookup` bindings, `$merge` source variables, `$documents`,
   recursive `$redact` decisions and custom `$scoreFusion` expressions.

@@ -179,10 +179,6 @@ func setOperandType(value any) string {
 	return handlerparams.AliasFromType(value)
 }
 
-func sortedSet(array *types.Array) *types.Array {
-	return must.NotFail(sortedSetContext(context.Background(), array))
-}
-
 func sortedSetContext(ctx context.Context, array *types.Array) (*types.Array, error) {
 	values, err := sortedValues(ctx, array, types.CompareForAggregation)
 	if err != nil {

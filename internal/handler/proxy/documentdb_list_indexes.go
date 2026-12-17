@@ -40,7 +40,7 @@ type documentDBIndexListing struct {
 	pipeline             []aggregations.Stage
 }
 
-func rewriteDocumentDBIndexListing(msg *wire.OpMsg) (*wire.OpMsg, *documentDBIndexListing, error) {
+func rewriteDocumentDBIndexListing(ctx context.Context, msg *wire.OpMsg) (*wire.OpMsg, *documentDBIndexListing, error) {
 	doc := mongobson.Raw(msg.Section0Raw())
 	command, err := doc.IndexErr(0)
 	if err != nil || command.Key() != "aggregate" {
@@ -82,7 +82,7 @@ func rewriteDocumentDBIndexListing(msg *wire.OpMsg) (*wire.OpMsg, *documentDBInd
 		}
 		list.name = name
 	}
-	list.pipeline, err = compileDocumentDBIndexListingPipeline(doc, stages[1:])
+	list.pipeline, err = compileDocumentDBIndexListingPipeline(ctx, doc, stages[1:])
 	if err != nil {
 		return nil, nil, err
 	}
@@ -117,7 +117,7 @@ func rewriteDocumentDBIndexListing(msg *wire.OpMsg) (*wire.OpMsg, *documentDBInd
 
 // compileDocumentDBIndexListingPipeline permits stages that only need the
 // bounded result batch and do not require access to another collection.
-func compileDocumentDBIndexListingPipeline(command mongobson.Raw, tail []mongobson.RawValue) ([]aggregations.Stage, error) {
+func compileDocumentDBIndexListingPipeline(ctx context.Context, command mongobson.Raw, tail []mongobson.RawValue) ([]aggregations.Stage, error) {
 	if len(tail) == 0 {
 		return nil, nil
 	}
@@ -144,7 +144,7 @@ func compileDocumentDBIndexListingPipeline(command mongobson.Raw, tail []mongobs
 			return nil, err
 		}
 	}
-	vars, err := operators.ConstantBindings(bindings)
+	vars, err := operators.ConstantBindingsContext(ctx, bindings)
 	if err != nil {
 		return nil, err
 	}
@@ -180,7 +180,7 @@ func compileDocumentDBIndexListingPipeline(command mongobson.Raw, tail []mongobs
 	if err := stages.BindPipelineNow(pipeline, time.Now().UTC().Truncate(time.Millisecond)); err != nil {
 		return nil, err
 	}
-	if err := stages.BindPipelineConstants(pipeline, vars); err != nil {
+	if err := stages.BindPipelineConstants(ctx, pipeline, vars); err != nil {
 		return nil, err
 	}
 	compiled := make([]aggregations.Stage, 0, len(pipeline))

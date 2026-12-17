@@ -39,7 +39,7 @@ func ParsePercentileSpec(name string, value any) (*PercentileSpec, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := spec.bindProbabilities(); err != nil {
+	if err := spec.bindProbabilities(context.Background()); err != nil {
 		return nil, err
 	}
 	return spec, nil
@@ -75,7 +75,10 @@ func parsePercentileSpec(name string, value any) (*PercentileSpec, error) {
 
 // preparePercentileExpressions resolves probability arguments before the
 // optimizer can discard branches or defer evaluation of their inputs.
-func preparePercentileExpressions(expr any) (any, bool, error) {
+func preparePercentileExpressions(ctx context.Context, expr any) (any, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, false, err
+	}
 	switch value := expr.(type) {
 	case *types.Document:
 		// The enclosing expression parser owns duplicate-key diagnostics.
@@ -87,7 +90,7 @@ func preparePercentileExpressions(expr any) (any, bool, error) {
 			case "$literal", "$const":
 				return value, false, nil
 			case "$median", "$percentile":
-				return preparePercentileExpression(value)
+				return preparePercentileExpression(ctx, value)
 			case "$sortArray":
 				// sortBy is a literal pattern.
 				spec, ok := must.NotFail(value.Get("$sortArray")).(*types.Document)
@@ -101,7 +104,7 @@ func preparePercentileExpressions(expr any) (any, bool, error) {
 				if err != nil {
 					return value, false, nil
 				}
-				input, changed, err := preparePercentileExpressions(raw)
+				input, changed, err := preparePercentileExpressions(ctx, raw)
 				if err != nil || !changed {
 					return value, false, err
 				}
@@ -112,7 +115,7 @@ func preparePercentileExpressions(expr any) (any, bool, error) {
 		}
 		result := value
 		for _, key := range value.Keys() {
-			operand, changed, err := preparePercentileExpressions(must.NotFail(value.Get(key)))
+			operand, changed, err := preparePercentileExpressions(ctx, must.NotFail(value.Get(key)))
 			if err != nil {
 				return nil, false, err
 			}
@@ -127,7 +130,7 @@ func preparePercentileExpressions(expr any) (any, bool, error) {
 	case *types.Array:
 		result := value
 		for i := range value.Len() {
-			operand, changed, err := preparePercentileExpressions(must.NotFail(value.Get(i)))
+			operand, changed, err := preparePercentileExpressions(ctx, must.NotFail(value.Get(i)))
 			if err != nil {
 				return nil, false, err
 			}
@@ -144,17 +147,17 @@ func preparePercentileExpressions(expr any) (any, bool, error) {
 	}
 }
 
-func preparePercentileExpression(value *types.Document) (any, bool, error) {
+func preparePercentileExpression(ctx context.Context, value *types.Document) (any, bool, error) {
 	name := value.Command()
 	op, err := NewOperator(value)
 	if err != nil {
 		return nil, false, err
 	}
 	parsed := op.(*PercentileSpec)
-	if err := validateUnfoldedExpression(parsed.Input); err != nil {
+	if err := validateUnfoldedExpression(ctx, parsed.Input); err != nil {
 		return nil, false, err
 	}
-	input, changed, err := preparePercentileExpressions(parsed.Input)
+	input, changed, err := preparePercentileExpressions(ctx, parsed.Input)
 	if err != nil {
 		return nil, false, err
 	}
@@ -164,10 +167,10 @@ func preparePercentileExpression(value *types.Document) (any, bool, error) {
 	spec := must.NotFail(value.Get(name)).(*types.Document).DeepCopy()
 	spec.Set("input", input)
 	if !parsed.median {
-		if err := validateUnfoldedExpression(parsed.p); err != nil {
+		if err := validateUnfoldedExpression(ctx, parsed.p); err != nil {
 			return nil, false, err
 		}
-		if err := parsed.bindProbabilities(); err != nil {
+		if err := parsed.bindProbabilities(ctx); err != nil {
 			return nil, false, err
 		}
 		p := types.MakeArray(len(parsed.probabilities))
@@ -179,11 +182,11 @@ func preparePercentileExpression(value *types.Document) (any, bool, error) {
 	return must.NotFail(types.NewDocument(name, spec)), true, nil
 }
 
-func (s *PercentileSpec) bindProbabilities() error {
+func (s *PercentileSpec) bindProbabilities(ctx context.Context) error {
 	if s.median || len(s.probabilities) != 0 {
 		return nil
 	}
-	folded, constant, err := FoldConstantExpression(s.p)
+	folded, constant, err := FoldConstantExpressionContext(ctx, s.p)
 	if err != nil {
 		return err
 	}
@@ -191,7 +194,7 @@ func (s *PercentileSpec) bindProbabilities() error {
 		return handlererrors.NewCommandErrorMsg(handlererrors.ErrorCode(7750300),
 			"The $percentile 'p' field must be an array of constant values")
 	}
-	value, err := EvaluateConstant(folded, nil)
+	value, err := evaluateBound(ctx, folded, nil, nil)
 	if err != nil {
 		return err
 	}
@@ -201,6 +204,9 @@ func (s *PercentileSpec) bindProbabilities() error {
 	}
 	result := make([]float64, 0, probabilities.Len())
 	for i := range probabilities.Len() {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		value := must.NotFail(probabilities.Get(i))
 		q, numeric := PercentileNumericValue(value)
 		if !numeric {
@@ -245,7 +251,7 @@ func (s PercentileSpec) Process(doc *types.Document) (any, error) {
 }
 
 func (s PercentileSpec) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
-	if err := s.bindProbabilities(); err != nil {
+	if err := s.bindProbabilities(ctx); err != nil {
 		return nil, err
 	}
 	value, err := EvaluateExpressionContext(ctx, s.Input, doc)

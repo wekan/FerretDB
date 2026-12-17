@@ -327,7 +327,7 @@ func (h *Handler) parseFindParams(ctx context.Context, document *types.Document)
 		if err != nil {
 			return nil, err
 		}
-		params.Projection, err = common.BindFindProjection(params.Projection, vars)
+		params.Projection, err = common.BindFindProjection(ctx, params.Projection, vars)
 		if err != nil {
 			return nil, err
 		}

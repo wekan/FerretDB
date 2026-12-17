@@ -94,18 +94,18 @@ func flattenProjection(fields []projectionField, prefix string, projection *type
 //   - `ErrElementMismatchPositionalProjection` when unexpected array was found on positional projection path;
 //   - `ErrNotImplemented` when there is unimplemented projection operators and expressions.
 func ValidateProjection(projection *types.Document) (*types.Document, bool, error) {
-	return prepareProjection(projection, nil)
+	return prepareProjection(context.Background(), projection, nil)
 }
 
 // BindFindProjection validates a projection with the find command's variables
 // in scope and binds them for use by the query and its cursor.
-func BindFindProjection(projection, variables *types.Document) (*types.Document, error) {
-	bound, _, err := prepareProjection(projection, variables)
+func BindFindProjection(ctx context.Context, projection, variables *types.Document) (*types.Document, error) {
+	bound, _, err := prepareProjection(ctx, projection, variables)
 	return bound, err
 }
 
-func prepareProjection(projection, variables *types.Document) (*types.Document, bool, error) {
-	validated, inclusion, err := validateProjection(projection, variables)
+func prepareProjection(ctx context.Context, projection, variables *types.Document) (*types.Document, bool, error) {
+	validated, inclusion, err := validateProjection(ctx, projection, variables)
 	if err != nil {
 		return nil, false, err
 	}
@@ -123,7 +123,7 @@ func prepareProjection(projection, variables *types.Document) (*types.Document, 
 				continue
 			}
 		}
-		folded, err := operators.FoldProjectionConstants(value)
+		folded, err := operators.FoldProjectionConstants(ctx, value)
 		if err != nil {
 			return nil, false, projectionExpressionError(err)
 		}
@@ -132,7 +132,7 @@ func prepareProjection(projection, variables *types.Document) (*types.Document, 
 	return validated, inclusion, nil
 }
 
-func validateProjection(projection, variables *types.Document) (*types.Document, bool, error) {
+func validateProjection(ctx context.Context, projection, variables *types.Document) (*types.Document, bool, error) {
 	scope := variables.Keys()
 	validated := types.MakeDocument(0)
 
@@ -320,7 +320,7 @@ func validateProjection(projection, variables *types.Document) (*types.Document,
 		}
 
 		if computed && variables.Len() != 0 {
-			bound, err := operators.BindLookupExpression(value, variables)
+			bound, err := operators.BindLookupExpressionContext(ctx, value, variables)
 			if err != nil {
 				return nil, false, err
 			}

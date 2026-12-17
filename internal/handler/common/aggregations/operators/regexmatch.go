@@ -81,8 +81,8 @@ func newRegexExpression(name string, validate func(any) error) newOperatorFunc {
 
 // prepareConstantRegex validates a constant pattern and stores the compiled
 // program on a BSON literal so operators rebuilt during execution can reuse it.
-func prepareConstantRegex(expr, spec *types.Document) error {
-	op, err := NewOperator(expr)
+func prepareConstantRegex(ctx context.Context, expr, spec *types.Document) error {
+	op, err := newOperatorContext(ctx, expr)
 	if err != nil {
 		return err
 	}
@@ -92,12 +92,12 @@ func prepareConstantRegex(expr, spec *types.Document) error {
 	}
 
 	for _, argument := range []any{re.regex, re.options} {
-		_, constant, err := foldConstantValue(argument)
+		_, constant, err := foldConstantValue(ctx, argument)
 		if err != nil || !constant {
 			return err
 		}
 	}
-	pattern, options, isNull, err := re.resolveRegex(context.Background(), types.MakeDocument(0))
+	pattern, options, isNull, err := re.resolveRegex(ctx, types.MakeDocument(0))
 	if err != nil || isNull {
 		return err
 	}

@@ -15,6 +15,7 @@
 package stages
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -229,19 +230,19 @@ func BindPipelineTimes(pipeline []any, now time.Time, stamp types.Timestamp) err
 
 // BindPipelineConstants applies command variables to expression slots.
 // Lookup pipelines bind their own variables when the foreign pipeline is prepared.
-func BindPipelineConstants(pipeline []any, vars *types.Document) error {
+func BindPipelineConstants(ctx context.Context, pipeline []any, vars *types.Document) error {
 	if vars.Len() == 0 {
 		return nil
 	}
 	return bindPipelineExpressions(pipeline, func(value any) (any, error) {
-		return operators.BindLookupExpression(value, vars)
+		return operators.BindLookupExpressionContext(ctx, value, vars)
 	}, pipelineBindOptions{})
 }
 
 // FoldPipelineConstants prepares deterministic expressions in aggregate
 // stages, including in collectionless and nested pipelines.
-func FoldPipelineConstants(pipeline []any) error {
-	return pipelineOptimizationError(bindPipelineExpressions(pipeline, operators.FoldPipelineExpression, pipelineBindOptions{foldConstants: true}))
+func FoldPipelineConstants(ctx context.Context, pipeline []any) error {
+	return pipelineOptimizationError(bindPipelineExpressions(pipeline, func(value any) (any, error) { return operators.FoldPipelineExpressionContext(ctx, value) }, pipelineBindOptions{foldConstants: true}))
 }
 
 type pipelineBindOptions struct {

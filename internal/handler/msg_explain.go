@@ -705,7 +705,7 @@ func (h *Handler) explainAggregatePipeline(ctx context.Context, db backends.Data
 				return err
 			}
 		}
-		if err := optimizeAggregateConstants(pipeline, vars); err != nil {
+		if err := optimizeAggregateConstants(ctx, pipeline, vars); err != nil {
 			return err
 		}
 		if err := stages.ResolveGeoNearConstants(pipeline, vars); err != nil {
