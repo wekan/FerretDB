@@ -814,6 +814,23 @@ func TestAggregateRoleDestinations(t *testing.T) {
 		require.ErrorAs(t, err, &ce)
 		require.EqualValues(t, 13, ce.Code)
 	}
+	roleInfo := func(database *mongo.Database, selector any, show bool) bson.A {
+		t.Helper()
+		var reply bson.M
+		require.NoError(t, database.RunCommand(ctx, bson.D{{"rolesInfo", selector}, {"showBuiltinRoles", show}}).Decode(&reply))
+		return reply["roles"].(bson.A)
+	}
+	read := bson.M{"db": db.Name(), "role": "read", "roles": bson.A{}, "inheritedRoles": bson.A{}, "isBuiltin": true}
+	write := bson.M{"db": target.Name(), "role": "readWrite", "roles": bson.A{}, "inheritedRoles": bson.A{}, "isBuiltin": true}
+	require.Equal(t, bson.A{read, write, read}, roleInfo(db, bson.A{"read", "missing", grants[2], "read"}, false))
+	require.Equal(t, bson.A{read, write}, roleInfo(reader, bson.A{"read", grants[2]}, false))
+	require.Empty(t, roleInfo(db, 1, false))
+	require.Contains(t, roleInfo(db, 1, true), read)
+	denied(reader.RunCommand(ctx, bson.D{{"rolesInfo", 1}}).Err())
+	denied(reader.RunCommand(ctx, bson.D{{"rolesInfo", bson.A{"read", "readWrite"}}}).Err())
+	var invalid mongo.CommandError
+	require.ErrorAs(t, db.RunCommand(ctx, bson.D{{"rolesInfo", 0}}).Err(), &invalid)
+	require.EqualValues(t, 2, invalid.Code)
 	var status bson.M
 	require.NoError(t, reader.RunCommand(ctx, bson.D{{"connectionStatus", 1}}).Decode(&status))
 	require.ElementsMatch(t, bson.A{bson.M{"role": "read", "db": db.Name()}, grants[2]}, status["authInfo"].(bson.M)["authenticatedUserRoles"])

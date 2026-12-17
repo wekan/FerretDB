@@ -341,6 +341,7 @@ func (h *Handler) initCommands() {
 			Handler: h.MsgUpdateUser,
 			Help:    "Updates user.",
 		}
+		h.commands["rolesInfo"] = &command{Handler: h.MsgRolesInfo, Help: "Returns information about local database roles."}
 		h.commands["usersInfo"] = &command{
 			Handler: h.MsgUsersInfo,
 			Help:    "Returns information about users.",

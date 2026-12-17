@@ -630,6 +630,14 @@ of `$out` or `$merge`, including when explaining those stages. Changes apply
 to subsequent commands on existing connections. An empty list denies ordinary
 data access. Review existing users before upgrading.
 
+Use `reports.runCommand({ rolesInfo: "read" })` to inspect a direct grant.
+A selector can also be a `{ role, db }` document or an array mixing both
+forms. If any requested grant is missing from an ordinary account, the
+whole request fails with Unauthorized. The setup user can inspect any
+supported role and list the local built-ins for the current database with
+`reports.runCommand({ rolesInfo: 1, showBuiltinRoles: true })`. Without
+`showBuiltinRoles`, the listing is empty because custom roles are unavailable.
+
 Coverage is partial. Administrative operations and system namespaces have
 additional restrictions. Custom roles, inheritance, complete command and
 cursor authorization, and collection-specific privileges remain unsupported.
@@ -677,9 +685,10 @@ Do not use these checks as a tenant security boundary.
 |                            | `roles`                      | ⚠️     |                                                           |
 |                            | `writeConcern`               | ⚠️     |                                                           |
 |                            | `comment`                    | ⚠️     |                                                           |
-| `rolesInfo`                |                              | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1536) |
-|                            | `showPrivileges`             | ⚠️     |                                                           |
-|                            | `showBuiltinRoles`           | ⚠️     |                                                           |
+| `rolesInfo`                |                              | ⚠️     | Local read and readWrite roles only                       |
+|                            | `showPrivileges`             | ❌     | Only the default false is accepted                        |
+|                            | `showAuthenticationRestrictions` | ❌  | Only the default false is accepted                        |
+|                            | `showBuiltinRoles`           | ✅     | Lists supported built-ins for rolesInfo: 1                |
 |                            | `comment`                    | ⚠️     |                                                           |
 | `updateRole`               |                              | ❌     | [Issue](https://github.com/FerretDB/FerretDB/issues/1537) |
 |                            | `privileges`                 | ⚠️     |                                                           |

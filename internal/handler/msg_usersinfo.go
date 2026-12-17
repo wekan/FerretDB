@@ -288,3 +288,62 @@ func usersInfoFilter(allDBs, singleDB bool, dbName string, pairs []usersInfoPair
 
 	return filter, nil
 }
+
+// MsgRolesInfo reports the local built-in roles visible to this connection.
+func (h *Handler) MsgRolesInfo(ctx context.Context, msg *wire.OpMsg) (*wire.OpMsg, error) {
+	doc, err := opMsgDocument(msg)
+	if err != nil {
+		return nil, err
+	}
+	db, err := common.GetRequiredParam[string](doc, "$db")
+	if err != nil {
+		return nil, err
+	}
+	show, err := common.GetOptionalParam(doc, "showBuiltinRoles", false)
+	if err != nil {
+		return nil, err
+	}
+	for _, key := range []string{"showPrivileges", "showAuthenticationRestrictions"} {
+		if err := common.UnimplementedNonDefault(doc, key, func(v any) bool { return v == false }); err != nil {
+			return nil, err
+		}
+	}
+	deny := func() error {
+		return handlererrors.NewCommandErrorMsg(handlererrors.ErrUnauthorized, "Not authorized to inspect roles")
+	}
+	raw, _ := doc.Get("rolesInfo")
+	var refs *types.Array
+	switch v := raw.(type) {
+	case *types.Array:
+		refs = v
+	case string, *types.Document:
+		refs = must.NotFail(types.NewArray(v))
+	default:
+		if n, exact, ok := types.NumericInt64Ceiling(v); !ok || !exact || n != 1 {
+			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "Expected a role, list of roles or 1")
+		}
+		if !common.CanInspectRole(ctx, db, "") {
+			return nil, deny()
+		}
+		refs = types.MakeArray(2)
+		if show {
+			refs.Append("read")
+			refs.Append("readWrite")
+		}
+	}
+	result := types.MakeArray(refs.Len())
+	for i := range refs.Len() {
+		name, scope, err := common.ParseRoleReference(db, must.NotFail(refs.Get(i)))
+		if err != nil {
+			return nil, err
+		}
+		if !common.CanInspectRole(ctx, scope, name) {
+			return nil, deny()
+		}
+		if name != "read" && name != "readWrite" {
+			continue
+		}
+		result.Append(must.NotFail(types.NewDocument("db", scope, "role", name, "roles", types.MakeArray(0), "inheritedRoles", types.MakeArray(0), "isBuiltin", true)))
+	}
+	return documentOpMsg(must.NotFail(types.NewDocument("roles", result, "ok", float64(1))))
+}

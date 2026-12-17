@@ -34,21 +34,9 @@ func ParseUserRoles(db string, raw any) (*types.Array, error) {
 	seen := map[[2]string]bool{}
 	for i := range input.Len() {
 		v, _ := input.Get(i)
-		name, scope := "", db
-		switch role := v.(type) {
-		case string:
-			name = role
-		case *types.Document:
-			if role.Len() != 2 || !role.Has("role") || !role.Has("db") {
-				return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "Expected role and db")
-			}
-			n, _ := role.Get("role")
-			d, _ := role.Get("db")
-			name, _ = n.(string)
-			scope, _ = d.(string)
-		}
-		if name == "" || scope == "" {
-			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "Role name and database must be nonempty strings")
+		name, scope, err := ParseRoleReference(db, v)
+		if err != nil {
+			return nil, err
 		}
 		if name != "read" && name != "readWrite" {
 			return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrRoleNotFound, "Could not find role: "+name+"@"+scope)
@@ -127,4 +115,40 @@ func ChangeUserRoles(current, requested *types.Array, grant bool) *types.Array {
 	add(requested, grant)
 	add(current, true)
 	return result
+}
+
+// ParseRoleReference accepts either a local name or a qualified role.
+func ParseRoleReference(db string, v any) (string, string, error) {
+	name, scope := "", db
+	switch role := v.(type) {
+	case string:
+		name = role
+	case *types.Document:
+		if role.Len() != 2 || !role.Has("role") || !role.Has("db") {
+			return "", "", handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "Expected role and db")
+		}
+		n, _ := role.Get("role")
+		d, _ := role.Get("db")
+		name, _ = n.(string)
+		scope, _ = d.(string)
+	}
+	if name == "" || scope == "" {
+		return "", "", handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "Role name and database must be nonempty strings")
+	}
+	return name, scope, nil
+}
+
+// CanInspectRole requires an exact grant. Listing all roles requires setup access.
+func CanInspectRole(ctx context.Context, db, name string) bool {
+	roles, restricted := ctx.Value(roleKey{}).(*types.Array)
+	if !restricted {
+		return true
+	}
+	for i := range roles.Len() {
+		r := must.NotFail(roles.Get(i)).(*types.Document)
+		if must.NotFail(r.Get("db")) == db && must.NotFail(r.Get("role")) == name {
+			return true
+		}
+	}
+	return false
 }

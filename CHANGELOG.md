@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Support `rolesInfo` for local read and readWrite roles. Account holders
+  can inspect their own grants. The setup user can list supported built-ins
+  and query roles across databases.
+
 - Store local SCRAM read and readWrite grants, support grantRolesToUser and
   revokeRolesFromUser, and expose assignments in connectionStatus and
   `$$USER_ROLES`. Check database access for ordinary reads and writes and
