@@ -824,6 +824,15 @@ session, transaction number and write concern succeeds. Continuing the
 transaction or calling `abortTransaction` returns `TransactionCommitted`
 (code 256) without a retry label.
 
+SQLite returns `WriteConflict` (112) with `TransientTransactionError`
+when an explicit transaction encounters `SQLITE_BUSY` while starting,
+writing or committing. This includes a deferred transaction whose WAL
+snapshot became stale after another connection wrote to the database.
+A reader in rollback journal mode can also block a commit. If the busy
+timeout expires at commit, the SQLite driver rolls back the transaction.
+Retry the whole transaction on a fresh snapshot. A longer busy timeout
+can help with short lock waits, but cannot refresh a stale snapshot.
+
 Native PostgreSQL can reject a transactional write, collection creation or commit because
 another writer changed a row after the snapshot was taken or because
 PostgreSQL detected a deadlock. FerretDB maps SQLSTATE `40001` and

@@ -191,7 +191,9 @@ func setupListener(tb testtb.TB, ctx context.Context, logger *slog.Logger, opts 
 	// use per-test directory to prevent handler's/backend's metadata registry
 	// read databases owned by concurrent tests
 	sqliteURL := *sqliteURLF
-	if sqliteURL != "" {
+	if sqliteURL != "" && opts != nil && opts.SQLiteURL != "" {
+		sqliteURL = opts.SQLiteURL
+	} else if sqliteURL != "" {
 		sqliteURL = testutil.TestSQLiteURI(tb, sqliteURL)
 	}
 

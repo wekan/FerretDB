@@ -125,7 +125,8 @@ func (db *database) SetChangeStreamImages(ctx context.Context, name string, enab
 }
 
 // CreateCollection implements backends.Database interface.
-func (db *database) CreateCollection(ctx context.Context, params *backends.CreateCollectionParams) error {
+func (db *database) CreateCollection(ctx context.Context, params *backends.CreateCollectionParams) (writeErr error) {
+	defer classifyWriteError(ctx, &writeErr)
 	create := &metadata.CollectionCreateParams{
 		DBName:             db.name,
 		Name:               params.Name,

@@ -22,11 +22,32 @@ import (
 	"time"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/backends/sqlite/metadata/pool"
 	"github.com/FerretDB/FerretDB/internal/util/fsql"
 )
 
 type sqliteTransaction struct {
 	*fsql.Tx
+}
+
+func transactionConflict(err error) error {
+	if err != nil && pool.IsBusy(err) {
+		return fmt.Errorf("%w: %w", backends.ErrTransactionConflict, err)
+	}
+	return err
+}
+
+// Only explicit multi-command transactions can be retried by the client.
+func classifyWriteError(ctx context.Context, err *error) {
+	if *err != nil && fsql.HasTransaction(ctx) {
+		*err = transactionConflict(*err)
+	}
+}
+
+// Both SQLite drivers roll back an outstanding transaction after a failed
+// COMMIT. A busy commit did not publish its writes.
+func (tx *sqliteTransaction) Commit() error {
+	return transactionConflict(tx.Tx.Commit())
 }
 
 func (tx *sqliteTransaction) RequireDurableCommit(ctx context.Context) error {
@@ -70,7 +91,7 @@ func beginSQLiteTransaction(ctx context.Context, db *fsql.DB) (backends.Transact
 		return restore, err
 	})
 	if err != nil {
-		return nil, err
+		return nil, transactionConflict(err)
 	}
 	return &sqliteTransaction{Tx: tx}, nil
 }
@@ -92,7 +113,7 @@ func (tx *pendingTransaction) PrepareWrite(ctx context.Context) error {
 	}
 	storage, err := tx.db.r.PrepareTransactionDatabase(ctx, tx.db.name)
 	if err != nil {
-		return err
+		return transactionConflict(err)
 	}
 	active, err := beginSQLiteTransaction(tx.lifetime, storage)
 	if err != nil {

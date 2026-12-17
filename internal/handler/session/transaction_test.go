@@ -132,6 +132,11 @@ func TestTransactionLifecycle(t *testing.T) {
 	require.ErrorIs(t, r.FinishTransaction(ctx, request, number, true), ErrTransactionRolledBack)
 	tx.commitErr = nil
 	number++
+	conflict := func(context.Context) (backends.Transaction, error) { return nil, backends.ErrTransactionConflict }
+	require.ErrorIs(t, r.RunTransaction(ctx, request, number, "db", conflict, run), backends.ErrTransactionConflict)
+	require.ErrorIs(t, r.FinishTransaction(ctx, request, number, true), ErrTransactionRolledBack)
+	require.Empty(t, tx.ended)
+	number++
 	for _, commit := range []bool{true, false} {
 		require.NoError(t, r.RunTransaction(ctx, request, number, "db", begin, run))
 		tx.commitErr, tx.rollbackErr = fail, fail

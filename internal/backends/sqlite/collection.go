@@ -293,7 +293,8 @@ func queryFieldNames(doc *types.Document) string {
 }
 
 // InsertAll implements backends.Collection interface.
-func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllParams) (*backends.InsertAllResult, error) {
+func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllParams) (result *backends.InsertAllResult, writeErr error) {
+	defer classifyWriteError(ctx, &writeErr)
 	// Only take the registry's GLOBAL write lock when the collection
 	// does not exist yet. CollectionCreate write-locks the whole registry even
 	// when it is a no-op, so previously EVERY insert (sessions, activities, login
@@ -398,7 +399,8 @@ func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllPa
 }
 
 // UpdateAll implements backends.Collection interface.
-func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllParams) (*backends.UpdateAllResult, error) {
+func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllParams) (result *backends.UpdateAllResult, writeErr error) {
+	defer classifyWriteError(ctx, &writeErr)
 	var res backends.UpdateAllResult
 	db := c.r.DatabaseGetExisting(ctx, c.dbName)
 	if db == nil {
@@ -504,7 +506,8 @@ func (c *collection) UpdateAll(ctx context.Context, params *backends.UpdateAllPa
 }
 
 // DeleteAll implements backends.Collection interface.
-func (c *collection) DeleteAll(ctx context.Context, params *backends.DeleteAllParams) (*backends.DeleteAllResult, error) {
+func (c *collection) DeleteAll(ctx context.Context, params *backends.DeleteAllParams) (result *backends.DeleteAllResult, writeErr error) {
+	defer classifyWriteError(ctx, &writeErr)
 	db := c.r.DatabaseGetExisting(ctx, c.dbName)
 	if db == nil {
 		return &backends.DeleteAllResult{Deleted: 0}, nil

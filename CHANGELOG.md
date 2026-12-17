@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Report SQLite lock contention as WriteConflict (112) with
+  TransientTransactionError when starting, writing or committing an
+  explicit transaction. Drivers can restart on a fresh snapshot after
+  a busy commit or a stale WAL snapshot.
+
 - Preserve PostgreSQL write conflicts during transactional collection
   creation. An insert that hits a deadlock now returns the retryable
   error immediately. Live tests verify rollback and retry through

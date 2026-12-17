@@ -515,3 +515,47 @@ func TestTransactionEmptyDatabaseReopen(t *testing.T) {
 	require.NoError(t, err)
 	require.EqualValues(t, 1, count.Count)
 }
+
+// Exercise the actual commit and connection cleanup of each linked driver.
+func TestTransactionDurabilityBusy(t *testing.T) {
+	for _, driver := range sql.Drivers() {
+		if driver != "sqlite" && driver != "sqlite3" {
+			continue
+		}
+		t.Run(driver, func(t *testing.T) {
+			ctx := testutil.Ctx(t)
+			file := t.TempDir() + "/busy.sqlite"
+			raw, err := sql.Open(driver, file)
+			require.NoError(t, err)
+			raw.SetMaxOpenConns(1)
+			db := fsql.WrapDB(raw, "sqlite", testutil.Logger(t))
+			defer db.Close()
+			for _, stmt := range []string{"PRAGMA journal_mode=DELETE", "PRAGMA busy_timeout=10", "CREATE TABLE items (id INTEGER PRIMARY KEY)", "INSERT INTO items VALUES(1)"} {
+				_, err = raw.ExecContext(ctx, stmt)
+				require.NoError(t, err)
+			}
+			_, err = raw.ExecContext(ctx, "INSERT INTO items VALUES(1)")
+			require.Error(t, err)
+			require.NotErrorIs(t, transactionConflict(err), backends.ErrTransactionConflict)
+			other, err := sql.Open(driver, file)
+			require.NoError(t, err)
+			defer other.Close()
+			reader, err := other.BeginTx(ctx, nil)
+			require.NoError(t, err)
+			defer reader.Rollback()
+			var count int
+			require.NoError(t, reader.QueryRowContext(ctx, "SELECT count(*) FROM items").Scan(&count))
+			tx, err := beginSQLiteTransaction(ctx, db)
+			require.NoError(t, err)
+			_, err = db.ExecContext(tx.Context(ctx), "INSERT INTO items VALUES(2)")
+			require.NoError(t, err)
+			require.ErrorIs(t, tx.Commit(), backends.ErrTransactionConflict)
+			require.Zero(t, raw.Stats().InUse)
+			require.NoError(t, reader.Rollback())
+			require.NoError(t, raw.QueryRowContext(ctx, "SELECT count(*) FROM items").Scan(&count))
+			require.Equal(t, 1, count)
+			_, err = raw.ExecContext(ctx, "INSERT INTO items VALUES(2)")
+			require.NoError(t, err)
+		})
+	}
+}

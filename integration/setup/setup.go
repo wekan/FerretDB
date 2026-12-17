@@ -95,6 +95,9 @@ type SetupOpts struct {
 
 // BackendOpts represents backend configuration used for test setup.
 type BackendOpts struct {
+	// SQLiteURL overrides the listener URI for tests supplying an isolated directory.
+	SQLiteURL string
+
 	// ReplSetName enables oplog recording for tests that exercise replication.
 	ReplSetName string
 

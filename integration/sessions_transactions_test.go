@@ -16,9 +16,11 @@ package integration
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"flag"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -1292,4 +1294,114 @@ func checkCreateDeadlock(t *testing.T, parent context.Context, coll *mongo.Colle
 	}
 	require.NoError(t, sess.CommitTransaction(ctx))
 	require.NoError(t, pending.FindOne(ctx, doc).Err())
+}
+
+func TestTransactionSQLiteBusy(t *testing.T) {
+	if !setup.IsSQLite(t) {
+		t.Skip("requires SQLite locking")
+	}
+	for _, phase := range []string{"begin", "insert", "update", "delete", "create", "commit"} {
+		t.Run(phase, func(t *testing.T) {
+			root := t.TempDir()
+			uri := "file:" + filepath.ToSlash(root) + "/?_pragma=busy_timeout(25)"
+			switch phase {
+			case "insert", "update", "delete", "create":
+				uri += "&_txlock=deferred"
+			case "commit":
+				uri += "&_pragma=journal_mode(delete)"
+			}
+			result := setup.SetupWithOpts(t, &setup.SetupOpts{BackendOptions: &setup.BackendOpts{SQLiteURL: uri}})
+			ctx, coll := result.Ctx, result.Collection
+			_, err := coll.InsertOne(ctx, bson.D{{"_id", "original"}})
+			require.NoError(t, err)
+			file := filepath.Join(root, coll.Database().Name()+".sqlite")
+			external, err := sql.Open("sqlite", "file:"+filepath.ToSlash(file)+"?mode=rw")
+			require.NoError(t, err)
+			defer external.Close()
+			_, err = external.ExecContext(ctx, "CREATE TABLE probe (v INTEGER)")
+			require.NoError(t, err)
+			sess, err := coll.Database().Client().StartSession()
+			require.NoError(t, err)
+			defer sess.EndSession(ctx)
+			tx := mongo.NewSessionContext(ctx, sess)
+			pending := bson.D{{"_id", "pending"}}
+			require.NoError(t, sess.StartTransaction())
+			var lock *sql.Tx
+			if phase != "begin" && phase != "commit" {
+				require.NoError(t, coll.FindOne(tx, bson.D{}).Err())
+				_, err = external.ExecContext(ctx, "INSERT INTO probe VALUES (1)")
+				require.NoError(t, err)
+			} else {
+				lock, err = external.BeginTx(ctx, nil)
+				require.NoError(t, err)
+				defer lock.Rollback()
+				if phase == "begin" {
+					_, err = lock.ExecContext(ctx, "INSERT INTO probe VALUES (1)")
+					require.NoError(t, err)
+				} else {
+					var n int
+					require.NoError(t, lock.QueryRowContext(ctx, "SELECT count(*) FROM probe").Scan(&n))
+				}
+			}
+			original := bson.D{{"_id", "original"}}
+			switch phase {
+			case "update":
+				_, err = coll.UpdateOne(tx, original, bson.D{{"$set", bson.D{{"changed", true}}}})
+			case "delete":
+				_, err = coll.DeleteOne(tx, original)
+			case "create":
+				err = coll.Database().CreateCollection(tx, "pending_collection")
+			default:
+				_, err = coll.InsertOne(tx, pending)
+			}
+			if phase == "commit" {
+				require.NoError(t, err)
+				err = sess.CommitTransaction(ctx)
+			}
+			var ce mongo.CommandError
+			require.ErrorAs(t, err, &ce)
+			require.EqualValues(t, 112, ce.Code)
+			require.True(t, ce.HasErrorLabel("TransientTransactionError"))
+			require.False(t, ce.HasErrorLabel("UnknownTransactionCommitResult"))
+			if phase != "commit" {
+				require.NoError(t, sess.AbortTransaction(ctx))
+			}
+			if lock != nil {
+				require.NoError(t, lock.Rollback())
+			}
+			require.NoError(t, coll.FindOne(ctx, bson.D{{"_id", "original"}, {"changed", bson.D{{"$exists", false}}}}).Err())
+			if phase == "create" {
+				names, err := coll.Database().ListCollectionNames(ctx, bson.D{{"name", "pending_collection"}})
+				require.NoError(t, err)
+				require.Empty(t, names)
+			}
+			require.ErrorIs(t, coll.FindOne(ctx, pending).Err(), mongo.ErrNoDocuments)
+			require.NoError(t, sess.StartTransaction())
+			_, err = coll.InsertOne(tx, pending)
+			require.NoError(t, err)
+			require.NoError(t, sess.CommitTransaction(ctx))
+			require.NoError(t, coll.FindOne(ctx, pending).Err())
+			if phase == "commit" {
+				// Keep a reader until the driver restarts the entire transaction.
+				reader, err := external.BeginTx(ctx, nil)
+				require.NoError(t, err)
+				defer reader.Rollback()
+				var n int
+				require.NoError(t, reader.QueryRowContext(ctx, "SELECT count(*) FROM probe").Scan(&n))
+				attempts := 0
+				retryCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+				defer cancel()
+				_, err = sess.WithTransaction(retryCtx, func(tx mongo.SessionContext) (any, error) {
+					attempts++
+					if attempts == 2 {
+						require.NoError(t, reader.Rollback())
+					}
+					return coll.UpdateOne(tx, original, bson.D{{"$inc", bson.D{{"count", 1}}}})
+				})
+				require.NoError(t, err)
+				require.Equal(t, 2, attempts)
+				require.NoError(t, coll.FindOne(ctx, bson.D{{"_id", "original"}, {"count", 1}}).Err())
+			}
+		})
+	}
 }

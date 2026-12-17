@@ -137,6 +137,7 @@ func (r *Registry) RunTransaction(ctx context.Context, request *types.Document, 
 		s.txn = tx
 		tx.storage, err = begin(lifetime)
 		if err != nil {
+			tx.rolledBack = errors.Is(err, backends.ErrTransactionConflict)
 			cancel()
 			return err
 		}
