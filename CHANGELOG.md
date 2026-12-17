@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Run separate index scans for eligible compound and mixed-field
+  `$or` branches in find key projections. Deduplicate matches by BSON
+  `_id` across cursor batches and report the first matching scan's key.
+
 - Select find index keys for same-field `$or` branches in index order,
   including compound suffixes after a bound prefix. Respect the path of
   `$elemMatch` when combining bounds on nested array fields.

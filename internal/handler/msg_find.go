@@ -169,7 +169,7 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 	if lookup != nil {
 		ctx = common.WithIndexProjection(ctx, lookup)
 	}
-	queryRes, err := coll.Query(ctx, qp)
+	queryRes, err := common.QueryIndexProjection(ctx, coll, qp, lookup)
 	if err != nil {
 		closer.Close()
 		return nil, handleMaxTimeMSError(indexHintError(err), params.MaxTimeMS, "find")

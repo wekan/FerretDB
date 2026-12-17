@@ -72,8 +72,8 @@ newest push, and the platforms each test image publishes from its registry.
   Populate `$$USER_ROLES` and connection status for nonempty role assignments.
 
 - Extend find key reporting to specialized text and geospatial plans,
-  separate scans for compound or mixed-field `$or` branches, and planner
-  choices among competing indexes.
+  nested logical branches, sorted unions and planner choices among
+  competing indexes. Bound memory for large index unions.
   Verify key reporting on remote SQL engines.
 
 - **Find planning:** SQLite, native PostgreSQL, MySQL, MariaDB and shared SQL storage

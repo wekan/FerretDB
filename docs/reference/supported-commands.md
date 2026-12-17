@@ -257,6 +257,23 @@ compound price suffix after a tenant equality. If a branch leaves the
 indexed field unrestricted, a hinted scan can return the first key
 even when another element satisfied the filter.
 
+For an unsorted, unhinted find with a top-level `$or`, FerretDB can
+scan different indexes for different branches. For example, with indexes
+on `sku` and `barcode`, the following query returns each matching item
+once, even when both branches match.
+
+```javascript
+db.items.find(
+  { $or: [{ sku: 42 }, { barcode: "A42" }] },
+  { _id: 1, key: { $meta: "indexKey" } }
+)
+```
+
+Each branch must use direct field conditions and have an eligible index.
+Otherwise the query can fall back to a collection scan. The first matching
+scan supplies the key. The cursor retains one BSON identifier per distinct
+match until it closes. Use a hint to request a single index instead.
+
 For example, `db.items.find({}, { _id: 1, key: { $meta: "sortKey" } }).sort({ price: 1, _id: -1 })`
 returns `{ _id: 7, key: [2, 7] }` for a document with `_id: 7` and
 `price: [4, 2]`. The key is always an array in sort field order. Missing

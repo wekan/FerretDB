@@ -1256,3 +1256,68 @@ func TestQueryIndexKeyAlternatives(t *testing.T) {
 		})
 	}
 }
+
+func TestQueryIndexKeyBranchScans(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertMany(ctx, []any{
+		bson.D{{"_id", 1}, {"a", 2}, {"b", 5}},
+		bson.D{{"_id", 2}, {"a", 2}, {"b", 4}},
+		bson.D{{"_id", 3}, {"a", 3}, {"b", 5}},
+	})
+	require.NoError(t, err)
+	for _, field := range []string{"a", "b"} {
+		_, err = c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{field, 1}}})
+		require.NoError(t, err)
+	}
+	a, b := bson.D{{"a", 2}}, bson.D{{"b", 5}}
+	meta := bson.D{{"_id", 1}, {"key", bson.D{{"$meta", "indexKey"}}}}
+	ka, kb := bson.M{"a": int32(2)}, bson.M{"b": int32(5)}
+	for _, tc := range []struct {
+		name     string
+		branches bson.A
+		opts     *options.FindOptions
+		want     []bson.M
+	}{
+		{"Overlap", bson.A{a, b}, options.Find().SetReturnKey(true), []bson.M{ka, ka, kb}},
+		{"Reverse", bson.A{b, a}, options.Find().SetProjection(meta), []bson.M{{"_id": int32(1), "key": ka}, {"_id": int32(2), "key": ka}, {"_id": int32(3), "key": kb}}},
+		{"Skip", bson.A{a, b}, options.Find().SetReturnKey(true).SetSkip(2).SetLimit(1), []bson.M{kb}},
+		{"Unindexed", bson.A{a, bson.D{{"c", 1}}}, options.Find().SetReturnKey(true), []bson.M{{}, {}}},
+		{"Sort", bson.A{a, b}, options.Find().SetReturnKey(true).SetSort(bson.D{{"_id", 1}}), []bson.M{{"_id": int32(1)}, {"_id": int32(2)}, {"_id": int32(3)}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cur, err := c.Find(ctx, bson.D{{"$or", tc.branches}}, tc.opts.SetBatchSize(1))
+			require.NoError(t, err)
+			var rows []bson.M
+			require.NoError(t, cur.All(ctx, &rows))
+			require.Equal(t, tc.want, rows)
+		})
+	}
+
+	t.Run("TypedIDs", func(t *testing.T) {
+		_, err := c.InsertOne(ctx, bson.D{{"_id", "1"}, {"a", 2}, {"b", 5}})
+		require.NoError(t, err)
+		cur, err := c.Find(ctx, bson.D{{"$or", bson.A{a, b}}}, options.Find().SetProjection(meta).SetBatchSize(1))
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cur.All(ctx, &rows))
+		require.ElementsMatch(t, []bson.M{{"_id": int32(1), "key": ka}, {"_id": "1", "key": ka}, {"_id": int32(2), "key": ka}, {"_id": int32(3), "key": kb}}, rows)
+	})
+}
+
+func TestQueryIndexKeyCompoundBranches(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertOne(ctx, bson.D{{"_id", 1}, {"t", 1}, {"a", bson.A{2, 4, 6}}})
+	require.NoError(t, err)
+	_, err = c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"t", 1}, {"a", 1}}})
+	require.NoError(t, err)
+	for _, first := range []int32{4, 6} {
+		filter := bson.D{{"$or", bson.A{bson.D{{"t", 1}, {"a", first}}, bson.D{{"t", 1}, {"a", 10 - first}}}}}
+		cur, err := c.Find(ctx, filter, options.Find().SetReturnKey(true))
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cur.All(ctx, &rows))
+		require.Equal(t, []bson.M{{"t": int32(1), "a": first}}, rows)
+	}
+}

@@ -16,11 +16,13 @@ package common
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/backends/indexbounds"
+	"github.com/FerretDB/FerretDB/internal/bson"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/iterator"
 	"github.com/FerretDB/FerretDB/internal/util/must"
@@ -30,9 +32,18 @@ type indexProjectionKey struct{}
 
 // IndexProjection carries the same key predicate through ordering and projection.
 type IndexProjection struct {
-	bounds  *indexbounds.Bounds
-	reverse bool
-	matches func([]any) bool
+	bounds   *indexbounds.Bounds
+	reverse  bool
+	matches  func([]any) bool
+	branches []projectionBranch
+	// The winning scan also identifies the key for a later projection.
+	seen map[string]int
+}
+
+type projectionBranch struct {
+	field, name string
+	filter      *types.Document
+	plan        *IndexProjection
 }
 
 // PlanIndexProjection chooses a visible ordinary index for key requests.
@@ -71,11 +82,50 @@ func PlanIndexProjection(ctx context.Context, coll backends.Collection, p *FindP
 	if err != nil {
 		return nil, err
 	}
+	plan, err := singleIndexProjection(p, list.Indexes)
+	if err != nil || plan != nil || p.Hint != nil || p.Sort.Len() != 0 || p.Filter.Len() != 1 {
+		return plan, err
+	}
+	raw, _ := p.Filter.Get("$or")
+	branches, ok := raw.(*types.Array)
+	if !ok || branches.Len() == 0 {
+		return nil, nil
+	}
+	union := &IndexProjection{seen: make(map[string]int)}
+	for i := 0; i < branches.Len(); i++ {
+		branch, ok := must.NotFail(branches.Get(i)).(*types.Document)
+		if !ok || branch.Len() == 0 {
+			return nil, nil
+		}
+		if _, dup := branch.DuplicateKey(); dup {
+			return nil, nil
+		}
+		for _, field := range branch.Keys() {
+			if strings.HasPrefix(field, "$") {
+				return nil, nil
+			}
+		}
+		child := *p
+		child.Filter = branch
+		child.ReturnKey = true
+		scan, err := singleIndexProjection(&child, list.Indexes)
+		if err != nil || scan == nil {
+			return nil, err
+		}
+		name := child.Hint.(string)
+		union.branches = append(union.branches, projectionBranch{field: branch.Command(), name: name, filter: branch, plan: scan})
+	}
+	// Use canonical field order for independent branches. Keep equal paths stable.
+	slices.SortStableFunc(union.branches, func(a, b projectionBranch) int { return strings.Compare(a.field, b.field) })
+	return union, nil
+}
+
+func singleIndexProjection(p *FindParams, indexes []backends.IndexInfo) (*IndexProjection, error) {
 	var selected *backends.IndexInfo
 	var reverse bool
 	priority := 0
-	for i := range list.Indexes {
-		idx := &list.Indexes[i]
+	for i := range indexes {
+		idx := &indexes[i]
 		if idx.Hidden || len(idx.Key) == 0 || slices.ContainsFunc(idx.Key, func(k backends.IndexKeyPair) bool { return k.Text || k.Sphere2D || k.Plane2D }) {
 			continue
 		}
@@ -316,6 +366,80 @@ func indexSortDirection(keys []backends.IndexKeyPair, sort *types.Document) (boo
 	return reverse, true
 }
 
+// projectionIdentity preserves BSON types and embedded document order.
+// Ordinary SQL collections need not have distinct storage record IDs.
+func projectionIdentity(doc *types.Document) (string, error) {
+	id, err := doc.Get("_id")
+	if err != nil {
+		return "", err
+	}
+	wire, err := bson.FromDocument(must.NotFail(types.NewDocument("_id", id)))
+	if err != nil {
+		return "", err
+	}
+	raw, err := wire.Encode()
+	return string(raw), err
+}
+
+// QueryIndexProjection opens one ordered scan at a time so a branch
+// never holds a database connection while waiting for the next one.
+func QueryIndexProjection(ctx context.Context, coll backends.Collection, qp *backends.QueryParams, plan *IndexProjection) (*backends.QueryResult, error) {
+	if plan == nil || len(plan.branches) == 0 {
+		return coll.Query(ctx, qp)
+	}
+	var source types.DocumentsIterator
+	var pos int
+	closeSource := func() {
+		if source != nil {
+			source.Close()
+			source = nil
+		}
+	}
+	iter := iterator.ForFunc(func() (struct{}, *types.Document, error) {
+		for pos < len(plan.branches) {
+			branch := plan.branches[pos]
+			if source == nil {
+				params := *qp
+				params.IndexHint = branch.name
+				params.OrderByIndex = true
+				params.Sort = nil
+				result, err := coll.Query(WithIndexProjection(ctx, branch.plan), &params)
+				if err != nil {
+					return struct{}{}, nil, err
+				}
+				source = result.Iter
+			}
+			_, doc, err := source.Next()
+			if errors.Is(err, iterator.ErrIteratorDone) {
+				closeSource()
+				pos++
+				continue
+			}
+			if err != nil {
+				return struct{}{}, nil, err
+			}
+			id, err := projectionIdentity(doc)
+			if err != nil {
+				return struct{}{}, nil, err
+			}
+			if _, seen := plan.seen[id]; seen {
+				continue
+			}
+			match, err := FilterDocumentContext(ctx, doc, branch.filter)
+			if err != nil {
+				return struct{}{}, nil, err
+			}
+			if !match {
+				continue
+			}
+			plan.seen[id] = pos
+			return struct{}{}, doc, nil
+		}
+		return struct{}{}, nil, iterator.ErrIteratorDone
+	})
+	return &backends.QueryResult{Iter: iterator.WithClose(iter, func() { iter.Close(); closeSource() })}, nil
+}
+
 // WithIndexProjection attaches the key lookup to the cursor lifetime.
 func WithIndexProjection(ctx context.Context, lookup *IndexProjection) context.Context {
 	if lookup.matches != nil {
@@ -328,6 +452,17 @@ func projectedIndexKey(ctx context.Context, doc *types.Document) (*types.Documen
 	lookup, _ := ctx.Value(indexProjectionKey{}).(*IndexProjection)
 	if lookup == nil {
 		return nil, nil
+	}
+	if len(lookup.branches) > 0 {
+		id, err := projectionIdentity(doc)
+		if err != nil {
+			return nil, err
+		}
+		pos, ok := lookup.seen[id]
+		if !ok {
+			return nil, nil
+		}
+		lookup = lookup.branches[pos].plan
 	}
 	return lookup.bounds.ProjectionKey(doc, lookup.reverse, lookup.matches)
 }
