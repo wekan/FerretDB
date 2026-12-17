@@ -27,6 +27,10 @@ import (
 // writeStatements validates the whole batch before the first storage call.
 // Statement numbering belongs to the wire request, including skipped rows.
 func (h *Handler) writeStatements(ctx context.Context, doc *types.Document, count int) (context.Context, error) {
+	ctx, err := h.prepareWriteConcern(ctx, doc)
+	if err != nil {
+		return nil, err
+	}
 	var base int32
 	var ids []int32
 	if value, _ := doc.Get("stmtId"); value != nil && value != types.Null {

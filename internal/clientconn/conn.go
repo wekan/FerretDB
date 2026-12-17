@@ -321,6 +321,12 @@ func (c *conn) run(ctx context.Context) (err error) {
 			}
 		}
 
+		// OP_MSG moreToCome requests have no response frame. Sending one
+		// would leave a stale reply for the next command on this socket.
+		if msg, ok := reqBody.(*wire.OpMsg); ok && msg.Flags.FlagSet(wire.OpMsgMoreToCome) && !resCloseConn {
+			continue
+		}
+
 		// log proxy response after the normal response to make it less confusing
 		if c.mode != NormalMode {
 			if level := c.logResponse(ctx, "Proxy response", proxyHeader, proxyBody, false); level > diffLogLevel {

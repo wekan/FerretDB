@@ -218,6 +218,13 @@ func (h *Handler) operationReply(ctx context.Context, request, reply *types.Docu
 		if publishesWriteTime(request.Command()) && (r == nil || r.retried.Len() != len(r.ids)) {
 			h.applied.publish(time.Now())
 		}
+		if ack, ok := ctx.Value(writeConcernKey{}).(writeAcknowledgment); ok {
+			if ack.silent {
+				reply = must.NotFail(types.NewDocument("ok", float64(1)))
+			} else if ack.failure != nil {
+				reply.Set("writeConcernError", ack.failure)
+			}
+		}
 		if request.Has("lsid") {
 			if stamp := h.applied.current(); stamp != 0 {
 				reply.Set("operationTime", stamp)

@@ -35,7 +35,7 @@ replacement, comparable to FerretDB v2 (PostgreSQL).
 |                 | `comment`                  | ⚠️     |                                                           |
 |                 | `let`                      | ⚠️     | Unimplemented                                             |
 |                 | `ordered`                  | ✅     |                                                           |
-|                 | `writeConcern`             | ⚠️     | Ignored                                                   |
+|                 | `writeConcern`             | 🟡     | See [CRUD write concern](#crud-write-concern) |
 |                 | `q`                        | ✅     |                                                           |
 |                 | `limit`                    | ✅     |                                                           |
 |                 | `collation`                | 🟡     | Supports binary collation with `locale: "simple"`.         |
@@ -72,7 +72,7 @@ replacement, comparable to FerretDB v2 (PostgreSQL).
 |                 | `new`                      | ✅     |                                                           |
 |                 | `upsert`                   | ✅     |                                                           |
 |                 | `bypassDocumentValidation` | ⚠️     | Ignored                                                   |
-|                 | `writeConcern`             | ⚠️     | Ignored                                                   |
+|                 | `writeConcern`             | 🟡     | See [CRUD write concern](#crud-write-concern) |
 |                 | `maxTimeMS`                | ✅     |                                                           |
 |                 | `collation`                | 🟡     | Supports binary collation with `locale: "simple"`.         |
 |                 | `arrayFilters`             | ❌     | Unimplemented                                             |
@@ -88,10 +88,11 @@ replacement, comparable to FerretDB v2 (PostgreSQL).
 |                 | `ordered`                  | ✅     |                                                           |
 |                 | `bypassDocumentValidation` | ⚠️     | Ignored                                                   |
 |                 | `comment`                  | ⚠️     | Ignored                                                   |
+|                 | `writeConcern`             | 🟡     | See [CRUD write concern](#crud-write-concern) |
 | `update`        |                            | ✅     | Basic command is fully supported                          |
 |                 | `updates`                  | ✅     |                                                           |
 |                 | `ordered`                  | ⚠️     | Ignored                                                   |
-|                 | `writeConcern`             | ⚠️     | Ignored                                                   |
+|                 | `writeConcern`             | 🟡     | See [CRUD write concern](#crud-write-concern) |
 |                 | `bypassDocumentValidation` | ⚠️     | Ignored                                                   |
 |                 | `comment`                  | ⚠️     |                                                           |
 |                 | `let`                      | ⚠️     | Unimplemented                                             |
@@ -679,6 +680,32 @@ Inserts preserve input order. Deletes use groups of up to ten documents
 and reverse selection order within each group. Large identifiers or
 documents can cause smaller groups to fit the BSON size limit. A group
 of one uses a direct entry. Collections without UUIDs keep direct entries.
+
+### CRUD write concern
+
+Outside transactions, `insert`, `update`, `delete` and `findAndModify` validate
+`writeConcern` before writing. Use `{w: 1}` for local acknowledgment.
+`{w: "majority"}` also acknowledges locally on a single member.
+With `{w: 0}`, drivers can send an OP_MSG with `moreToCome`. FerretDB
+executes the command without sending a reply on that connection.
+
+A standalone server rejects `w: 2` and unknown named modes with error 2
+before the write. In single-member replica set mode, the write can succeed
+while the reply contains a `writeConcernError`. Check the result before
+retrying an increment or another operation that could apply twice.
+
+| Requested acknowledgment | Single-member error |
+| --- | --- |
+| 2 to 50 members | 100, UnsatisfiableWriteConcern |
+| Unknown named mode | 79, UnknownReplWriteConcern |
+| Unknown replica tag | 4, NoSuchKey |
+| Expired negative timeout for an acknowledged local write | 64, WriteConcernFailed |
+
+Numeric `w` values truncate toward zero and must then fall between 0 and
+50. Unknown fields, malformed tags and simultaneous `j: true` and
+`fsync: true` fail before execution. Durability follows the configured
+backend. The flags do not change its flush policy. FerretDB does not
+replicate writes or wait for remote members during a positive `wtimeout`.
 
 ### Retryable writes
 

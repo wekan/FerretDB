@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Validate CRUD write concerns before mutation and report unsatisfied
+  single-member acknowledgments in writeConcernError after execution.
+  Suppress OP_MSG replies to unacknowledged writes so the next command
+  on the same connection receives its own response.
+
 - Replay successful retryable writes in active sessions with the legacy
   oplog enabled. Preserve findAndModify results, report retried statement
   IDs, link oplog entries across batches and return error 225 for stale
