@@ -32,7 +32,7 @@ type indexProjectionKey struct{}
 
 // IndexProjection carries the same key predicate through ordering and projection.
 type IndexProjection struct {
-	planar   bool
+	spatial  bool
 	bounds   *indexbounds.Bounds
 	reverse  bool
 	matches  func([]any) bool
@@ -83,7 +83,7 @@ func PlanIndexProjection(ctx context.Context, coll backends.Collection, p *FindP
 	if err != nil {
 		return nil, err
 	}
-	if plan, err := planarProjection(p, list.Indexes); err != nil || plan != nil {
+	if plan, err := spatialProjection(p, list.Indexes); err != nil || plan != nil {
 		return plan, err
 	}
 	plan, err := singleIndexProjection(p, list.Indexes)
@@ -412,7 +412,7 @@ func projectionIdentity(doc *types.Document) (string, error) {
 // QueryIndexProjection opens one ordered scan at a time so a branch
 // never holds a database connection while waiting for the next one.
 func QueryIndexProjection(ctx context.Context, coll backends.Collection, qp *backends.QueryParams, plan *IndexProjection, closer *iterator.MultiCloser) (*backends.QueryResult, error) {
-	if plan != nil && plan.planar {
+	if plan != nil && plan.spatial {
 		params := *qp
 		params.IndexHint = nil
 		params.OrderByIndex = false

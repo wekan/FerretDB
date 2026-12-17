@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Report `2dsphere` point keys for legacy coordinates and GeoJSON Points,
+  including version 1 and 2 face paths and signed version 3 S2 cell IDs.
+  Check partial spatial index membership before extracting coordinates
+  and require filter implication for automatic selection.
+
 - Report planar `2d` keys for hinted find scans and planar `$geoWithin`
   queries. Encode coordinate bounds and precision in BSON binary geohashes,
   preserve compound suffixes and skip documents without points. Verify that

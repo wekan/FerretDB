@@ -1444,3 +1444,103 @@ func TestQueryIndexKeySpecialScans(t *testing.T) {
 		})
 	}
 }
+
+func TestQueryIndexKeySphere(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name          string
+		version       int32
+		first, second any
+	}{
+		{"V1", 1, "0f20000000000000", "0f20000123130023"},
+		{"V2", 2, "0f20000000000000", "0f20000123130023"},
+		{"V3", 3, int64(1152921504606846977), int64(1153886977999746825)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, c := setup.Setup(t)
+			point := bson.D{{"type", "Point"}, {"coordinates", bson.A{1, 2}}}
+			_, err := c.InsertMany(ctx, []any{bson.D{{"_id", 1}, {"p", bson.A{0, 0}}}, bson.D{{"_id", 2}, {"p", point}}})
+			require.NoError(t, err)
+			keys := bson.D{{"p", "2dsphere"}}
+			name, err := c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: keys, Options: options.Index().SetSphereVersion(tc.version)})
+			require.NoError(t, err)
+			for _, hint := range []any{name, keys} {
+				cur, err := c.Find(ctx, bson.D{}, options.Find().SetHint(hint).SetReturnKey(true))
+				require.NoError(t, err)
+				var rows []bson.M
+				require.NoError(t, cur.All(ctx, &rows))
+				require.Equal(t, []bson.M{{"p": tc.first}, {"p": tc.second}}, rows)
+			}
+			if tc.version != 3 {
+				return
+			}
+			for _, expr := range []bson.D{
+				{{"$geoWithin", bson.D{{"$centerSphere", bson.A{bson.A{1, 2}, 0.01}}}}},
+				{{"$geoIntersects", bson.D{{"$geometry", point}}}},
+			} {
+				var row bson.M
+				err := c.FindOne(ctx, bson.D{{"p", expr}}, options.FindOne().SetProjection(bson.D{{"_id", 1}, {"k", bson.D{{"$meta", "indexKey"}}}})).Decode(&row)
+				require.NoError(t, err)
+				require.Equal(t, bson.M{"_id": int32(2), "k": bson.M{"p": tc.second}}, row)
+			}
+		})
+	}
+}
+
+func TestQueryIndexKeyPartialPlanar(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertMany(ctx, []any{bson.D{{"_id", 1}, {"p", bson.A{0, 0}}, {"active", true}}, bson.D{{"_id", 2}, {"p", bson.A{2, 2}}, {"active", false}}})
+	require.NoError(t, err)
+	keys := bson.D{{"p", "2d"}}
+	name, err := c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: keys, Options: options.Index().SetPartialFilterExpression(bson.D{{"active", true}})})
+	require.NoError(t, err)
+	box := bson.D{{"p", bson.D{{"$geoWithin", bson.D{{"$box", bson.A{bson.A{-1, -1}, bson.A{3, 3}}}}}}}}
+	key := bson.M{"p": primitive.Binary{Subtype: 128, Data: []byte{192, 0, 0, 0, 0, 0, 0, 0}}}
+	for _, tc := range []struct {
+		name   string
+		filter bson.D
+		hint   any
+		want   []bson.M
+	}{
+		{"Hint", bson.D{}, name, []bson.M{key}},
+		{"Pattern", box, keys, []bson.M{key}},
+		{"Ineligible", box, nil, []bson.M{{}, {}}},
+		{"Eligible", append(box, bson.E{"active", true}), nil, []bson.M{key}},
+		{"Excluded", bson.D{{"active", false}}, name, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := options.Find().SetReturnKey(true)
+			if tc.hint != nil {
+				opts.SetHint(tc.hint)
+			}
+			cur, err := c.Find(ctx, tc.filter, opts)
+			require.NoError(t, err)
+			var rows []bson.M
+			require.NoError(t, cur.All(ctx, &rows))
+			require.Equal(t, tc.want, rows)
+		})
+	}
+}
+
+func TestQueryIndexKeySphereCompound(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertMany(ctx, []any{
+		bson.D{{"t", 1}, {"p", bson.A{1, 2}}},
+		bson.D{{"t", 1}, {"p", bson.A{0, -80}}},
+		bson.D{{"t", 1}},
+	})
+	require.NoError(t, err)
+	keys := bson.D{{"t", 1}, {"p", "2dsphere"}}
+	_, err = c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: keys})
+	require.NoError(t, err)
+	cur, err := c.Find(ctx, bson.D{}, options.Find().SetHint(keys).SetReturnKey(true).SetBatchSize(1))
+	require.NoError(t, err)
+	var rows []bson.M
+	require.NoError(t, cur.All(ctx, &rows))
+	require.Equal(t, []bson.M{
+		{"t": int32(1), "p": int64(-5728711389669580829)},
+		{"t": int32(1), "p": int64(1153886977999746825)},
+	}, rows)
+}
