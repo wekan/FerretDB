@@ -524,6 +524,8 @@ func TestAggregateLocalTextSearchLanguages(t *testing.T) {
 		{"cjk", "東京都 ＢＯＯＫＳ ｶﾞｲﾄﾞ 한국어 中文搜索", "東京 books ガイド 한국 搜索"},
 		{"arabic", "في وَالْكِتَابَات ١٢٣", "كتاب 123"},
 		{"irish", "agus d’athair nÉireann", "athair Éireann"},
+		{"catalan", "L’ESCOLA i històries col·legi", "escoles història"},
+		{"lithuanian", "KNYGOSE ir medžiai", "knyga medis"},
 		{"armenian", "ԱՅՍ աշխատանքները դպրոցում", "աշխատանք դպրոց"},
 		{"basque", "ETXEETAN eta liburuak", "etxe liburu"},
 		{"greek", "Οι ΑΝΘΡΩΠΟΙ και το φως", "άνθρωπος ΦΩΣ"},
@@ -577,6 +579,14 @@ func TestAggregateLocalTextSearchLanguages(t *testing.T) {
 	check(t, "arabic", "في", 0)
 	check(t, "arabic", "من كتاب", 1)
 	check(t, "arabic", "124", 0)
+	check(t, "catalan", "ELS I LES", 0)
+	check(t, "catalan", "l'escola", 1)
+	check(t, "catalan", "col", 0)
+	check(t, "catalan", "col·legi", 1)
+	check(t, "catalan", "escola amic", 0)
+	check(t, "lithuanian", "IR", 0)
+	check(t, "lithuanian", "apie medžių", 1)
+	check(t, "lithuanian", "knygos namai", 0)
 	check(t, "armenian", "ԱՅՍ", 0)
 	check(t, "armenian", "այս աշխատանքի", 1)
 	check(t, "armenian", "դպրոց տուն", 0)
@@ -606,6 +616,8 @@ func TestAggregateLocalTextSearchLanguages(t *testing.T) {
 	for _, tc := range []struct{ name, word, query, stop string }{
 		{"armenian", "աշխատանքները", "աշխատանք", "այս"},
 		{"basque", "liburuetan", "liburu", "eta"},
+		{"catalan", "escoles", "escola", "amb"},
+		{"lithuanian", "knygose", "knyga", "apie"},
 	} {
 		snow["stemmerName"] = tc.name
 		require.NoError(t, coll.Database().RunCommand(ctx, bson.D{{"updateSearchIndex", coll.Name()}, {"name", "words"}, {"definition", definition}}).Err())

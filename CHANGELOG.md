@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Support `lucene.catalan` and `lucene.lithuanian` search analyzers and
+  custom Snowball filters for both languages. Handle Catalan elisions,
+  middle dots and Lithuanian consonant changes.
+
 - Enable `lucene.armenian` and `lucene.basque` in search indexes and
   support both languages in custom `snowballStemming` filters. Test
   case folding, stopword handling and inflected forms.

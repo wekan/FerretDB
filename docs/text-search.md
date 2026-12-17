@@ -102,8 +102,8 @@ db.articles.aggregate([{ $search: {
 
 Append one of the following names to `lucene.` in lowercase.
 
-- `arabic`, `armenian`, `basque`, `cjk`, `danish`, `dutch`, `english`, `finnish`, `french`
-- `german`, `greek`, `hungarian`, `irish`, `italian`, `norwegian`, `portuguese`
+- `arabic`, `armenian`, `basque`, `catalan`, `cjk`, `danish`, `dutch`, `english`, `finnish`, `french`
+- `german`, `greek`, `hungarian`, `irish`, `italian`, `lithuanian`, `norwegian`, `portuguese`
 - `romanian`, `russian`, `spanish`, `swedish`, `turkish`
 
 These analyzers lowercase words and remove stopwords. Most use the
@@ -127,6 +127,16 @@ matches `աշխատանքները` and the Basque query `baina liburuetan` match
 `liburuak`. For stemming alone use `snowballStemming` with `stemmerName`
 set to `armenian` or `basque`. Add a `lowercase` filter before it for
 mixed-case input.
+
+The `lucene.catalan` analyzer removes elided articles and pronouns such
+as `l’` and `d'` before checking stopwords. It keeps the middle dot in
+`col·legi` inside the word during tokenization. A query for `escoles`
+matches `L’ESCOLA`.
+
+The `lucene.lithuanian` analyzer removes stopwords and handles changes
+to consonants across inflections. For example, `medžių` matches `medžiai`
+and `knyga` matches `knygose`. For stemming alone use `catalan` or
+`lithuanian` as the `stemmerName` in a `snowballStemming` filter.
 
 The `lucene.cjk` analyzer groups adjacent Han, Hiragana, Katakana and
 Hangul characters into overlapping pairs, including across script changes.

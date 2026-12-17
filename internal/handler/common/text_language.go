@@ -244,6 +244,10 @@ func SearchStemmer(name string) func(string) string {
 		return stemArmenian
 	case "basque":
 		return stemBasque
+	case "catalan":
+		return stemCatalan
+	case "lithuanian":
+		return stemLithuanian
 	case "arabic":
 		stem = arabic.Stem
 	case "irish":
@@ -298,10 +302,13 @@ func SearchLanguageFilters() map[string]func(string) string {
 	filters["arabic"] = arabicSearchFilter()
 	filters["irish"] = irishSearchFilter()
 	filters["greek"] = greekSearchFilter()
-	for _, name := range []string{"armenian", "basque"} {
+	for _, name := range []string{"armenian", "basque", "catalan", "lithuanian"} {
 		stops := loadStopWords(name)
 		stem := SearchStemmer(name)
 		filters[name] = func(token string) string {
+			if name == "catalan" {
+				token = stripElision(strings.Trim(token, "'’·"), "dDlLmMnNsStT")
+			}
 			token = strings.ToLower(token)
 			if stops[token] {
 				return ""

@@ -263,12 +263,14 @@ from Apache Lucene. The Greek stopword list comes from analysis/el/stopwords.txt
 Copyright The Apache Software Foundation. Licensed under the Apache
 License, Version 2.0. See LICENSE.
 
-The Armenian and Basque stopword lists come from Apache Lucene
-(analysis/hy/stopwords.txt and analysis/eu/stopwords.txt).
+The Armenian, Basque, Catalan and Lithuanian stopword lists come from
+Apache Lucene (analysis/{hy,eu,ca,lt}/stopwords.txt). The Catalan list
+originated in vcl/cue.language.
 Copyright The Apache Software Foundation. Licensed under the Apache
 License, Version 2.0. See LICENSE.
 
-The Armenian and Basque stemming rules in internal/handler/common/search_suffix.go
+The Armenian, Basque, Catalan and Lithuanian stemming rules in
+internal/handler/common/search_suffix.go and search_catalan_lithuanian.go
 are adapted from Snowball (https://github.com/snowballstem/snowball).
 
 Copyright (c) 2001, Dr Martin Porter

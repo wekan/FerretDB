@@ -75,3 +75,20 @@ func TestArmenianBasqueSearchLanguages(t *testing.T) {
 		}
 	}
 }
+
+func TestCatalanLithuanianSearchLanguages(t *testing.T) {
+	t.Parallel()
+	filters := SearchLanguageFilters()
+	for name, cases := range map[string]map[string]string{
+		"catalan":    {"L’ESCOLA": "esc", "d'escoles": "esc", "històries": "histor", "camió": "cam", "universitats": "univer", "ELS": "", "i": ""},
+		"lithuanian": {"KNYGOSE": "knyg", "medžiai": "med", "advokatės": "advokat", "lietuvaitės": "lietuvait", "lietuviškas": "lietuv", "IR": ""},
+	} {
+		require.Nil(t, lookupTextLanguage(name))
+		require.Empty(t, SearchStemmer(name)(""))
+		for word, want := range cases {
+			require.Equal(t, want, filters[name](word), word)
+		}
+	}
+	require.NotEqual(t, filters["catalan"]("l'escola"), stemCatalan("l'escola"))
+	require.NotEmpty(t, stemLithuanian("ir"))
+}

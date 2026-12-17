@@ -89,11 +89,7 @@ func irishSearchFilter() func(string) string {
 		case "h", "H", "n", "N", "t", "T":
 			return ""
 		}
-		if len(word) > 1 && strings.ContainsAny(word[:1], "dDmMbB") {
-			if sep, size := utf8.DecodeRuneInString(word[1:]); sep == '\'' || sep == '’' {
-				word = word[1+size:]
-			}
-		}
+		word = stripElision(word, "dDmMbB")
 		// Mark a mutation before lowercasing so Snowball can remove it.
 		if len(word) > 1 && (word[0] == 'n' || word[0] == 't') {
 			if vowel, _ := utf8.DecodeRuneInString(word[1:]); strings.ContainsRune("AEIOUÁÉÍÓÚ", vowel) {
@@ -106,4 +102,14 @@ func irishSearchFilter() func(string) string {
 		}
 		return stem(word)
 	}
+}
+
+// stripElision recognizes a single ASCII article and either apostrophe.
+func stripElision(word, articles string) string {
+	if len(word) > 1 && strings.IndexByte(articles, word[0]) >= 0 {
+		if sep, size := utf8.DecodeRuneInString(word[1:]); sep == '\'' || sep == '’' {
+			return word[1+size:]
+		}
+	}
+	return word
 }
