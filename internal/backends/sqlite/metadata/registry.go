@@ -201,28 +201,9 @@ func (r *Registry) initCollections(ctx context.Context, dbName string, db *fsql.
 // SQLite connection. Existing cached metadata continues to be owned by the
 // registry. The caller holds the write lock.
 func (r *Registry) discoverCollections(ctx context.Context, dbName string, db *fsql.DB, name string) error {
-	query := fmt.Sprintf(`SELECT m.name, m.table_name, m.settings FROM %q m
-		JOIN sqlite_schema s ON s.type = 'table' AND s.name = m.table_name`, metadataTableName)
-	var args []any
-	if name != "" {
-		query += " WHERE m.name = ?"
-		args = append(args, name)
-	}
-	rows, err := db.QueryContext(ctx, query, args...)
+	discovered, err := readCollectionCatalog(ctx, db, name)
 	if err != nil {
-		return lazyerrors.Error(err)
-	}
-	defer rows.Close()
-	discovered := map[string]*Collection{}
-	for rows.Next() {
-		c := new(Collection)
-		if err = rows.Scan(&c.Name, &c.TableName, &c.Settings); err != nil {
-			return lazyerrors.Error(err)
-		}
-		discovered[c.Name] = c
-	}
-	if err = rows.Err(); err != nil {
-		return lazyerrors.Error(err)
+		return err
 	}
 	if r.colls[dbName] == nil {
 		r.colls[dbName] = map[string]*Collection{}
@@ -234,6 +215,35 @@ func (r *Registry) discoverCollections(ctx context.Context, dbName string, db *f
 		}
 	}
 	return nil
+}
+
+// readCollectionCatalog also serves transaction-local DDL. Never publish
+// uncommitted registrations in the shared collection cache.
+func readCollectionCatalog(ctx context.Context, db *fsql.DB, name string) (map[string]*Collection, error) {
+	query := fmt.Sprintf(`SELECT m.name, m.table_name, m.settings FROM %q m
+		JOIN sqlite_schema s ON s.type = 'table' AND s.name = m.table_name`, metadataTableName)
+	var args []any
+	if name != "" {
+		query += " WHERE m.name = ?"
+		args = append(args, name)
+	}
+	rows, err := db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, lazyerrors.Error(err)
+	}
+	defer rows.Close()
+	discovered := map[string]*Collection{}
+	for rows.Next() {
+		c := new(Collection)
+		if err = rows.Scan(&c.Name, &c.TableName, &c.Settings); err != nil {
+			return nil, lazyerrors.Error(err)
+		}
+		discovered[c.Name] = c
+	}
+	if err = rows.Err(); err != nil {
+		return nil, lazyerrors.Error(err)
+	}
+	return discovered, nil
 }
 
 type indexUpgradeProgress struct {
@@ -617,12 +627,21 @@ func (r *Registry) CollectionList(ctx context.Context, dbName string) ([]*Collec
 		return nil, nil
 	}
 
-	if err := r.discoverCollections(ctx, dbName, db, ""); err != nil {
-		return nil, err
+	var colls map[string]*Collection
+	if fsql.HasTransaction(ctx) {
+		var err error
+		colls, err = readCollectionCatalog(ctx, db, "")
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		if err := r.discoverCollections(ctx, dbName, db, ""); err != nil {
+			return nil, err
+		}
+		colls = r.colls[dbName]
 	}
-
-	res := make([]*Collection, 0, len(r.colls[dbName]))
-	for _, c := range r.colls[dbName] {
+	res := make([]*Collection, 0, len(colls))
+	for _, c := range colls {
 		res = append(res, c.deepCopy())
 	}
 
@@ -668,18 +687,35 @@ func (r *Registry) CollectionCreate(ctx context.Context, params *CollectionCreat
 func (r *Registry) collectionCreate(ctx context.Context, params *CollectionCreateParams) (bool, error) {
 	dbName, collectionName := params.DBName, params.Name
 
-	db, err := r.databaseGetOrCreate(ctx, dbName)
-	if err != nil {
-		return false, lazyerrors.Error(err)
+	transactional := fsql.HasTransaction(ctx)
+	var db *fsql.DB
+	var err error
+	if transactional {
+		db = r.DatabaseGetExisting(ctx, dbName)
+		if db == nil || !db.OwnsTransaction(ctx) || params.Capped() || params.TimeSeries != (backends.TimeSeriesOptions{}) {
+			return false, backends.ErrTransactionsUnsupported
+		}
+	} else {
+		db, err = r.databaseGetOrCreate(ctx, dbName)
+		if err != nil {
+			return false, lazyerrors.Error(err)
+		}
 	}
-
-	if r.colls[dbName][collectionName] != nil {
-		return false, nil
+	var colls map[string]*Collection
+	if transactional {
+		colls, err = readCollectionCatalog(ctx, db, "")
+		if err != nil {
+			return false, err
+		}
+	} else {
+		if r.colls[dbName][collectionName] != nil {
+			return false, nil
+		}
+		if err = r.discoverCollections(ctx, dbName, db, ""); err != nil {
+			return false, err
+		}
+		colls = r.colls[dbName]
 	}
-	if err = r.discoverCollections(ctx, dbName, db, ""); err != nil {
-		return false, err
-	}
-	colls := r.colls[dbName]
 	if colls[collectionName] != nil {
 		return false, nil
 	}
@@ -728,7 +764,7 @@ func (r *Registry) collectionCreate(ctx context.Context, params *CollectionCreat
 	// re-registers it, so startup self-heals instead of crashing.
 	timeSeries := params.TimeSeries != (backends.TimeSeriesOptions{})
 	createTable := "CREATE TABLE "
-	if !timeSeries {
+	if !timeSeries && !transactional {
 		createTable += "IF NOT EXISTS "
 	}
 	createTable += journalIdentifier(tableName) + " ("
@@ -828,6 +864,9 @@ func (r *Registry) collectionCreate(ctx context.Context, params *CollectionCreat
 		}
 		return recordCollectionChange(ctx, tx, dbName, change)
 	}); err != nil {
+		if transactional {
+			return false, lazyerrors.Error(err)
+		}
 		// The conflicting registration may have committed after discovery.
 		// Never drop a physical table that another connection may now own.
 		if discoverErr := r.discoverCollections(ctx, dbName, db, collectionName); discoverErr == nil &&
@@ -837,6 +876,9 @@ func (r *Registry) collectionCreate(ctx context.Context, params *CollectionCreat
 		return false, lazyerrors.Error(err)
 	}
 
+	if transactional {
+		return true, nil
+	}
 	if r.colls[dbName] == nil {
 		r.colls[dbName] = map[string]*Collection{}
 	}
@@ -872,6 +914,15 @@ func (r *Registry) collectionCreate(ctx context.Context, params *CollectionCreat
 // database or collection. Discovery errors are returned separately.
 func (r *Registry) CollectionGet(ctx context.Context, dbName, collectionName string) (*Collection, error) {
 	r.rw.RLock()
+	if fsql.HasTransaction(ctx) {
+		defer r.rw.RUnlock()
+		db := r.DatabaseGetExisting(ctx, dbName)
+		if db == nil {
+			return nil, nil
+		}
+		colls, err := readCollectionCatalog(ctx, db, collectionName)
+		return colls[collectionName], err
+	}
 	c := r.collectionGet(dbName, collectionName)
 	r.rw.RUnlock()
 	if c != nil {

@@ -150,7 +150,7 @@ func (h *Handler) updateDocument(ctx context.Context, params *common.UpdateParam
 	if inTransaction(ctx) {
 		for _, u := range params.Updates {
 			if u.Upsert {
-				if err := checkTransactionCollection(ctx, db, params.Collection, false); err != nil {
+				if err := checkTransactionCollection(ctx, db, params.Collection, backends.HasTransactionalDDL(ctx)); err != nil {
 					return 0, 0, nil, err
 				}
 				break

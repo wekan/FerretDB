@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Create ordinary SQLite collections within an existing database transaction
+  through `create`, insert or upsert. Keep new tables, metadata, indexes and
+  change events private until commit and discard them on rollback.
+
 - Support transactional reads, deletes and non-upserting updates against
   missing collections in an existing SQLite or PostgreSQL database. Avoid
   creating a collection on a no-match update. Accept transaction fields on

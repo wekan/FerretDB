@@ -74,3 +74,7 @@ func beginSQLiteTransaction(ctx context.Context, db *fsql.DB) (backends.Transact
 	}
 	return &sqliteTransaction{Tx: tx}, nil
 }
+
+func (tx *sqliteTransaction) Context(ctx context.Context) context.Context {
+	return backends.WithTransactionalDDL(tx.Tx.Context(ctx))
+}

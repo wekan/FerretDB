@@ -63,6 +63,12 @@ func HasTransaction(ctx context.Context) bool {
 	return ok
 }
 
+// OwnsTransaction checks the database binding before issuing transactional DDL.
+func (db *DB) OwnsTransaction(ctx context.Context) bool {
+	tx, ok := ctx.Value(transactionContextKey{}).(*Tx)
+	return ok && tx.db == db
+}
+
 // Context routes operations on the owning DB through this transaction. The
 // caller owns commit or rollback and must not use the context afterwards.
 func (tx *Tx) Context(ctx context.Context) context.Context {

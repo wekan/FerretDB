@@ -305,9 +305,6 @@ func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllPa
 		return nil, lazyerrors.Error(err)
 	}
 	if meta == nil {
-		if fsql.HasTransaction(ctx) {
-			return nil, backends.ErrTransactionsUnsupported
-		}
 		if _, err := c.r.CollectionCreate(ctx, &metadata.CollectionCreateParams{DBName: c.dbName, Name: c.name}); err != nil {
 			return nil, lazyerrors.Error(err)
 		}

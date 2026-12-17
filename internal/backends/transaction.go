@@ -38,10 +38,9 @@ type DurableTransaction interface {
 
 var ErrDurableCommitUnsupported = errors.New("backend cannot guarantee a durable transaction commit")
 
-// TransactionDatabase is an optional storage capability for ordinary collections
-// that already exist in a single database. The begin context owns the transaction
-// lifetime. Callers must keep it live between commands and restrict operations to
-// existing ordinary collections in this database.
+// TransactionDatabase supports ordinary collections in one existing database.
+// The begin context owns the lifetime and must stay live between commands.
+// Creation requires a storage binding marked with WithTransactionalDDL.
 type TransactionDatabase interface {
 	BeginTransaction(context.Context) (Transaction, error)
 }
@@ -53,4 +52,16 @@ func (dc *databaseContract) BeginTransaction(ctx context.Context) (Transaction, 
 		return nil, ErrTransactionsUnsupported
 	}
 	return db.BeginTransaction(ctx)
+}
+
+type transactionalDDLKey struct{}
+
+// WithTransactionalDDL marks a storage binding that can roll back collection creation.
+func WithTransactionalDDL(ctx context.Context) context.Context {
+	return context.WithValue(ctx, transactionalDDLKey{}, true)
+}
+
+// HasTransactionalDDL reports whether collection creation participates in the transaction.
+func HasTransactionalDDL(ctx context.Context) bool {
+	return ctx.Value(transactionalDDLKey{}) == true
 }

@@ -62,7 +62,7 @@ func transactionError(err error) error {
 
 func transactionTarget(doc *types.Document) (dbName, collection string, err error) {
 	switch doc.Command() {
-	case "aggregate", "delete", "distinct", "find", "findAndModify", "findandmodify", "getMore", "insert", "killCursors", "update":
+	case "aggregate", "create", "delete", "distinct", "find", "findAndModify", "findandmodify", "getMore", "insert", "killCursors", "update":
 	default:
 		return "", "", unsupportedTransaction("Command is unsupported in a transaction")
 	}
@@ -377,7 +377,7 @@ func (h *Handler) dispatchTransaction(ctx context.Context, msg *wire.OpMsg, name
 				return nil, err
 			}
 
-			if err = checkTransactionCollection(waitCtx, db, collection, allowMissing); err != nil {
+			if err = checkTransactionCollection(waitCtx, db, collection, allowMissing || name == "create" || name == "insert"); err != nil {
 				release()
 				return nil, err
 			}
@@ -407,7 +407,10 @@ func (h *Handler) dispatchTransaction(ctx context.Context, msg *wire.OpMsg, name
 				return err
 			}
 		}
-		if err := checkTransactionCollection(txCtx, db, collection, allowMissing); err != nil {
+		if name == "create" && !backends.HasTransactionalDDL(txCtx) {
+			return unsupportedTransaction("Transactional collection creation is unavailable")
+		}
+		if err := checkTransactionCollection(txCtx, db, collection, allowMissing || backends.HasTransactionalDDL(txCtx)); err != nil {
 			return err
 		}
 		txCtx = context.WithValue(txCtx, transactionCommandKey{}, true)

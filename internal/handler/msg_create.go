@@ -142,6 +142,9 @@ func (h *Handler) MsgCreate(connCtx context.Context, msg *wire.OpMsg) (*wire.OpM
 		}
 	}
 
+	if inTransaction(connCtx) && (ts != nil || capped) {
+		return nil, unsupportedTransaction("Transactions require an ordinary collection")
+	}
 	if ts != nil && capped {
 		msg := fmt.Sprintf("%s.%s: 'timeseries' is not allowed with 'capped'", dbName, collectionName)
 		return nil, timeSeriesError("create", handlererrors.ErrInvalidOptions, msg)

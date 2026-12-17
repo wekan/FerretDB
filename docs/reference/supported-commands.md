@@ -675,8 +675,15 @@ SQLite and native PostgreSQL support transactions on ordinary collections
 in one existing database when the legacy oplog is disabled. Within that
 database a missing collection acts like an empty input for reads, including
 `distinct`, `countDocuments()` and `$lookup`. Deletes and updates without
-upsert match nothing and leave the collection absent. Create the collection
-before starting a transaction that inserts or upserts into it. Start a
+upsert match nothing and leave the collection absent. On SQLite, use
+`create` inside the transaction or let an insert or upsert create an ordinary
+collection. The transaction can immediately query the new collection.
+Other sessions see the collection, its unique `_id` index and change events
+after commit. Aborting discards them together. Capped and time-series
+collections remain unsupported in transactions. On native PostgreSQL, create
+the collection before the transaction that inserts or upserts into it.
+
+Start a
 transaction with the MongoDB driver's session API and use that session for
 each operation.
 Supported operations include `insert`, `update`, `delete`, `findAndModify`,
