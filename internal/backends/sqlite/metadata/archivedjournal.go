@@ -32,7 +32,7 @@ func ensureRetiredJournals(ctx context.Context, tx *fsql.Tx) error {
 	return err
 }
 
-func retireCollectionJournal(ctx context.Context, tx *fsql.Tx, dbName string, c *Collection, change backends.CollectionChange) (bool, error) {
+func retireCollectionJournal(ctx context.Context, tx *fsql.Tx, dbName string, c *Collection, change *lifecycleEvent) (bool, error) {
 	id := c.Settings.changeJournalID()
 	var exists bool
 	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name = ? AND type = 'table')",
@@ -45,7 +45,7 @@ func retireCollectionJournal(ctx context.Context, tx *fsql.Tx, dbName string, c 
 	if err := appendLifecycleEvent(ctx, tx, id, dbName, change, false); err != nil {
 		return false, err
 	}
-	if err := appendLifecycleEvent(ctx, tx, id, dbName, backends.CollectionChange{Operation: "invalidate"}, false); err != nil {
+	if err := appendLifecycleEvent(ctx, tx, id, dbName, &lifecycleEvent{CollectionChange: backends.CollectionChange{Operation: "invalidate"}}, false); err != nil {
 		return false, err
 	}
 	next, err := reserveCollectionJournal(ctx, tx, c.Name)

@@ -751,6 +751,9 @@ func (c *changeStreamCursor) fragmentToken(position int64, fragment int, layout 
 }
 
 func changeClusterTime(record backends.ChangeRecord) types.Timestamp {
+	if record.ClusterTime != 0 {
+		return record.ClusterTime
+	}
 	// Carry the high sequence bits into the seconds component so the encoded
 	// timestamp continues to increase if the journal wraps the BSON increment.
 	carry := time.Duration(record.Sequence>>32) * time.Second

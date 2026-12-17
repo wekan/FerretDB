@@ -81,6 +81,7 @@ func TestChangeJournalCommittedMutations(t *testing.T) {
 	require.Nil(t, insert.Before)
 	require.Equal(t, int32(1), must.NotFail(insert.After.Get("value")))
 	require.NotZero(t, insert.WallTime)
+	require.NotZero(t, insert.ClusterTime)
 	require.Equal(t, insert.Sequence, page.Earliest)
 	require.Greater(t, page.Latest, page.Earliest)
 
@@ -97,6 +98,8 @@ func TestChangeJournalCommittedMutations(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, batch.Records, 2, "missing documents and no-op updates must leave no events")
 	update, deleteEvent := batch.Records[0], batch.Records[1]
+	require.Greater(t, update.ClusterTime, insert.ClusterTime)
+	require.Greater(t, deleteEvent.ClusterTime, update.ClusterTime)
 	require.Equal(t, "update", update.Operation)
 	require.Equal(t, int32(1), must.NotFail(update.Before.Get("value")))
 	require.Equal(t, int32(2), must.NotFail(update.After.Get("value")))
@@ -105,8 +108,15 @@ func TestChangeJournalCommittedMutations(t *testing.T) {
 	require.Nil(t, deleteEvent.After)
 	require.Equal(t, page.Latest, deleteEvent.Sequence)
 
+	_, err = collection.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{d("after-reopen", 3)}})
+	require.NoError(t, err)
+	reopened, err := journal.Read(ctx, deleteEvent.Sequence, 1)
+	require.NoError(t, err)
+	require.Len(t, reopened.Records, 1)
+	require.Greater(t, reopened.Records[0].ClusterTime, deleteEvent.ClusterTime)
+
 	require.NoError(t, db.DropCollection(ctx, &backends.DropCollectionParams{Name: "items"}))
-	terminal, err := journal.Read(ctx, deleteEvent.Sequence, 100)
+	terminal, err := journal.Read(ctx, reopened.Latest, 100)
 	require.NoError(t, err)
 	require.True(t, terminal.Retired)
 	require.Len(t, terminal.Records, 2)
@@ -119,7 +129,7 @@ func TestChangeJournalCommittedMutations(t *testing.T) {
 	archive, successor, err := collection.(backends.ChangeJournalArchive).OpenArchivedChangeJournal(ctx, id)
 	require.NoError(t, err)
 	require.NotEmpty(t, successor)
-	replayed, err := archive.Read(ctx, deleteEvent.Sequence, 100)
+	replayed, err := archive.Read(ctx, reopened.Latest, 100)
 	require.NoError(t, err)
 	require.Equal(t, terminal, replayed)
 	_, err = collection.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{d("new-incarnation", 0)}})

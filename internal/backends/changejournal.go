@@ -108,6 +108,7 @@ type ChangeBatch struct {
 
 // ChangeRecord holds the images committed by one mutation.
 type ChangeRecord struct {
+	ClusterTime    types.Timestamp // Shared logical time, zero for legacy journal entries.
 	Sequence       int64
 	WallTime       time.Time
 	Operation      string

@@ -19,6 +19,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
@@ -47,6 +48,7 @@ type ChangeJournal struct {
 
 // ChangeRecord stores the persisted images, in the same format as the collection.
 type ChangeRecord struct {
+	ClusterTime    uint64
 	Sequence       int64
 	WallTimeMillis int64
 	Operation      string
@@ -152,8 +154,33 @@ func createChangeJournal(ctx context.Context, tx *fsql.Tx, id string, databaseWi
 	return err
 }
 
+// A single BEFORE trigger advances the database clock once per source row.
+// Both AFTER triggers see the same value, regardless of installation order.
+// Keep journal sequence numbers unchanged so existing resume tokens still work.
+const changeClock = backends.ReservedPrefix + "change_clock"
+const advanceClock = `UPDATE ` + changeClock + ` SET
+ seconds = max(unixepoch(), seconds + (inc >> 32) + ((inc & 4294967295) = 4294967295)),
+ inc = CASE WHEN unixepoch() > seconds THEN 1 ELSE (inc+1) & 4294967295 END`
+const clockPrefix = `(SELECT '@' || ((seconds << 32) | inc) || ':' FROM ` + changeClock + `)`
+
+func ensureChangeClock(ctx context.Context, tx *fsql.Tx) error {
+	if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS `+changeClock+` (
+ singleton INTEGER PRIMARY KEY CHECK(singleton=1), seconds INTEGER NOT NULL, inc INTEGER NOT NULL
+ ) STRICT`); err != nil {
+		return err
+	}
+	// Seed from historical journal positions when upgrading a database.
+	_, err := tx.ExecContext(ctx, `INSERT INTO `+changeClock+`
+ SELECT 1, unixepoch(), COALESCE((SELECT max(seq) FROM sqlite_sequence WHERE name GLOB '_ferretdb_changes_*'),0)
+ WHERE NOT EXISTS (SELECT 1 FROM `+changeClock+`)`)
+	return err
+}
+
 func installChangeTriggers(ctx context.Context, tx *fsql.Tx, source, id string, maxEvents, maxBytes int, databaseWide bool) error {
 	table := journalTable(id)
+	if err := ensureChangeClock(ctx, tx); err != nil {
+		return err
+	}
 	triggerID := id
 	var collectionColumn, collectionValue, namespaceCondition string
 	metadata := fmt.Sprintf("FROM %s WHERE table_name = '%s'", journalIdentifier(metadataTableName), strings.ReplaceAll(source, "'", "''"))
@@ -177,6 +204,10 @@ func installChangeTriggers(ctx context.Context, tx *fsql.Tx, source, id string, 
 		{"UPDATE", "update", oldDoc, newDoc, "WHEN " + oldDoc + " IS NOT " + newDoc},
 		{"DELETE", "delete", oldDoc, "NULL", ""},
 	} {
+		clockTrigger := journalIdentifier(changeClock + "_" + mutation.operation + "_" + source)
+		if _, err := tx.ExecContext(ctx, fmt.Sprintf("CREATE TRIGGER IF NOT EXISTS %s BEFORE %s ON %s %s BEGIN %s; END", clockTrigger, mutation.event, journalIdentifier(source), mutation.condition, advanceClock)); err != nil {
+			return err
+		}
 		trigger := journalIdentifier(backends.ReservedPrefix + "change_" + mutation.operation + "_" + triggerID)
 		condition := mutation.condition
 		if databaseWide {
@@ -190,7 +221,7 @@ func installChangeTriggers(ctx context.Context, tx *fsql.Tx, source, id string, 
 				INSERT INTO %[5]s (wall_time, operation, before_doc, after_doc, total_bytes%[11]s)
 				VALUES (MAX(CAST(unixepoch('subsec') * 1000 AS INTEGER),
 				            COALESCE((SELECT wall_time FROM %[5]s ORDER BY seq DESC LIMIT 1), 0)),
-				        %[14]s || %[13]s || '%[6]s', %[7]s, %[8]s,
+				        %[15]s || %[14]s || %[13]s || '%[6]s', %[7]s, %[8]s,
 				        COALESCE((SELECT total_bytes FROM %[5]s ORDER BY seq DESC LIMIT 1), 0)
 				        + COALESCE(length(CAST(%[7]s AS BLOB)), 0)
 				        + COALESCE(length(CAST(%[8]s AS BLOB)), 0) + 32%[12]s);
@@ -198,7 +229,7 @@ func installChangeTriggers(ctx context.Context, tx *fsql.Tx, source, id string, 
 				DELETE FROM %[5]s WHERE total_bytes <=
 				    (SELECT total_bytes FROM %[5]s WHERE seq = last_insert_rowid()) - %[10]d;
 			END`, trigger, mutation.event, journalIdentifier(source), condition,
-			table, mutation.operation, mutation.before, mutation.after, maxEvents, maxBytes, collectionColumn, collectionValue, imagePrefix, collectionPrefix)
+			table, mutation.operation, mutation.before, mutation.after, maxEvents, maxBytes, collectionColumn, collectionValue, imagePrefix, collectionPrefix, clockPrefix)
 		if _, err := tx.ExecContext(ctx, q); err != nil {
 			return err
 		}
@@ -234,7 +265,7 @@ func (r *Registry) SetChangeStreamImages(ctx context.Context, dbName, name strin
 	})
 }
 
-// refreshLegacyChangeTriggers upgrades active triggers to apply the current image policy.
+// refreshLegacyChangeTriggers upgrades active triggers to apply the current image policy and logical clock.
 func refreshLegacyChangeTriggers(ctx context.Context, tx *fsql.Tx, source, id string, databaseWide bool) error {
 	triggerID := id
 	if databaseWide {
@@ -243,8 +274,8 @@ func refreshLegacyChangeTriggers(ctx context.Context, tx *fsql.Tx, source, id st
 	prefix := backends.ReservedPrefix + "change_"
 	var legacy bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_schema
-		WHERE type = 'trigger' AND name = ? AND instr(sql, ?) = 0)`,
-		prefix+"insert_"+triggerID, "settings->>'uuid'").Scan(&legacy); err != nil || !legacy {
+		WHERE type = 'trigger' AND name = ? AND (instr(sql, ?) = 0 OR instr(sql, ?) = 0))`,
+		prefix+"insert_"+triggerID, changeClock, "settings->>'uuid'").Scan(&legacy); err != nil || !legacy {
 		return err
 	}
 	for _, operation := range []string{"insert", "update", "delete"} {
@@ -318,6 +349,17 @@ func (j *ChangeJournal) Read(ctx context.Context, sequence int64, limit int) (Ch
 			return ChangeBatch{}, backends.ErrChangeJournalInvalidated
 		}
 		if record.Sequence != 0 {
+			// Older records have no timestamp prefix. Operation suffixes remain
+			// available to the transaction's update classification queries.
+			if raw, ok := strings.CutPrefix(record.Operation, "@"); ok {
+				stamp, op, found := strings.Cut(raw, ":")
+				value, parseErr := strconv.ParseInt(stamp, 10, 64)
+				if !found || parseErr != nil {
+					return ChangeBatch{}, fmt.Errorf("invalid journal timestamp %q", stamp)
+				}
+				record.ClusterTime = uint64(value)
+				record.Operation = op
+			}
 			batch.Records = append(batch.Records, record)
 		}
 	}

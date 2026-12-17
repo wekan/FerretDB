@@ -806,11 +806,11 @@ func (r *Registry) collectionCreate(ctx context.Context, params *CollectionCreat
 		if err := installDatabaseJournalTriggers(ctx, tx, tableName); err != nil {
 			return err
 		}
-		change := backends.CollectionChange{
+		change := &lifecycleEvent{CollectionChange: backends.CollectionChange{
 			Operation: "create", Name: collectionName, UUID: settings.UUID,
 			CappedSize: params.CappedSize, CappedDocuments: params.CappedDocuments,
 			ImagesEnabled: params.ChangeStreamImages != nil && *params.ChangeStreamImages,
-		}
+		}}
 		if id != "" {
 			if err := appendLifecycleEvent(ctx, tx, id, dbName, change, false); err != nil {
 				return err
@@ -960,7 +960,7 @@ func (r *Registry) collectionDrop(ctx context.Context, dbName, collectionName st
 	return true, nil
 }
 
-func dropCollectionInTransaction(ctx context.Context, tx *fsql.Tx, dbName string, c, catalog *Collection, replacement *backends.CollectionChange) error {
+func dropCollectionInTransaction(ctx context.Context, tx *fsql.Tx, dbName string, c, catalog *Collection, replacement *lifecycleEvent) error {
 	if err := readIndexSettings(ctx, tx, c); err != nil {
 		return err
 	}
@@ -991,9 +991,9 @@ func dropCollectionInTransaction(ctx context.Context, tx *fsql.Tx, dbName string
 			return err
 		}
 	}
-	change := backends.CollectionChange{Operation: "drop", Name: c.Name, UUID: c.Settings.UUID}
+	change := &lifecycleEvent{CollectionChange: backends.CollectionChange{Operation: "drop", Name: c.Name, UUID: c.Settings.UUID}}
 	if replacement != nil {
-		change = *replacement
+		change = replacement
 	}
 	if _, err := retireCollectionJournal(ctx, tx, dbName, c, change); err != nil {
 		return err
@@ -1126,10 +1126,10 @@ func (r *Registry) CollectionRename(ctx context.Context, dbName string, params *
 				c.Settings.TimeSeries = staged
 			}
 		}
-		change := backends.CollectionChange{Operation: "rename", Name: oldCollectionName, UUID: c.Settings.UUID, Target: newCollectionName}
+		change := &lifecycleEvent{CollectionChange: backends.CollectionChange{Operation: "rename", Name: oldCollectionName, UUID: c.Settings.UUID, Target: newCollectionName}}
 		if target != nil {
 			change.DropTargetUUID = target.Settings.UUID
-			if err := dropCollectionInTransaction(ctx, tx, dbName, target, catalog, &change); err != nil {
+			if err := dropCollectionInTransaction(ctx, tx, dbName, target, catalog, change); err != nil {
 				return err
 			}
 		}
@@ -1438,7 +1438,8 @@ func recordWatchedCollectionChanges(ctx context.Context, tx *fsql.Tx, dbName, jo
 			return err
 		}
 	}
-	for _, change := range changes {
+	for _, entry := range changes {
+		change := &lifecycleEvent{CollectionChange: entry}
 		if recording {
 			if err := appendLifecycleEvent(ctx, tx, journalID, dbName, change, false); err != nil {
 				return err

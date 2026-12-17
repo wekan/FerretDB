@@ -31,6 +31,58 @@ import (
 	"github.com/FerretDB/FerretDB/integration/setup"
 )
 
+func TestAggregateChangeStreamSharedClock(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) {
+		t.Skip("requires the SQLite database clock")
+	}
+	env := setup.SetupWithOpts(t, nil)
+	ctx, cancel := context.WithTimeout(env.Ctx, 15*time.Second)
+	defer cancel()
+	items := env.Collection
+	db := items.Database()
+	watch, err := db.Watch(ctx, mongo.Pipeline{}, options.ChangeStream().SetMaxAwaitTime(50*time.Millisecond))
+	require.NoError(t, err)
+	defer watch.Close(ctx)
+	other := db.Collection(items.Name() + "_other")
+	_, err = other.InsertOne(ctx, bson.M{"_id": "unrelated"})
+	require.NoError(t, err)
+	stream, err := items.Watch(ctx, mongo.Pipeline{}, options.ChangeStream().SetMaxAwaitTime(50*time.Millisecond))
+	require.NoError(t, err)
+	defer stream.Close(ctx)
+	next := func(c *mongo.ChangeStream, id string) primitive.Timestamp {
+		t.Helper()
+		require.True(t, c.Next(ctx), "%v", c.Err())
+		var event bson.M
+		require.NoError(t, c.Decode(&event))
+		require.Equal(t, bson.M{"_id": id}, event["documentKey"])
+		return event["clusterTime"].(primitive.Timestamp)
+	}
+	prev := next(watch, "unrelated")
+	for _, id := range []string{"first", "second"} {
+		_, err = items.InsertOne(ctx, bson.M{"_id": id})
+		require.NoError(t, err)
+		stamp := next(watch, id)
+		require.Equal(t, stamp, next(stream, id))
+		require.True(t, stamp.T > prev.T || stamp.T == prev.T && stamp.I > prev.I)
+		prev = stamp
+	}
+	replay, err := items.Watch(ctx, mongo.Pipeline{}, options.ChangeStream().SetStartAtOperationTime(&prev).SetMaxAwaitTime(50*time.Millisecond))
+	require.NoError(t, err)
+	defer replay.Close(ctx)
+	require.Equal(t, prev, next(replay, "second"))
+	require.NoError(t, items.Drop(ctx))
+	drop := func(c *mongo.ChangeStream) primitive.Timestamp {
+		t.Helper()
+		require.True(t, c.Next(ctx), "%v", c.Err())
+		var event bson.M
+		require.NoError(t, c.Decode(&event))
+		require.Equal(t, "drop", event["operationType"])
+		return event["clusterTime"].(primitive.Timestamp)
+	}
+	require.Equal(t, drop(watch), drop(stream))
+}
+
 func TestAggregateChangeStreamOperationTime(t *testing.T) {
 	t.Parallel()
 	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) {

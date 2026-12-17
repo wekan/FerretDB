@@ -830,9 +830,17 @@ includes `operationTime` at the top level, even when the pipeline filters out
 that event. Use that timestamp as an inclusive `startAtOperationTime` on the
 same collection or database watch while its history is retained. Use
 `resumeAfter` with the resume token to continue after a particular event.
-The timestamp follows the cursor's journal and does not provide a
-deployment-wide causal clock. A cursor that has yet to scan an event omits
-`operationTime`.
+A cursor that has yet to scan an event omits `operationTime`.
+
+SQLite assigns one `clusterTime` to a new write across collection and
+database watches in the same database. For example, if both watches were
+recording an insert, you can reopen the collection watch with the database
+event's `clusterTime` as `startAtOperationTime` to replay that insert.
+The clock advances in the write transaction and survives a restart.
+Resume tokens still identify positions in individual journals. Use them
+only with the original watch scope. Entries recorded before the clock
+upgrade and PostgreSQL journals use journal-local timestamps. There is
+no deployment-wide clock.
 
 For SQLite and PostgreSQL update events, explicit `$set` assignments of
 whole documents or arrays appear as complete values in `updatedFields`,

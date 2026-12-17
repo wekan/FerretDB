@@ -127,8 +127,15 @@ func MarkDatabaseJournalUpdates(ctx context.Context, tx *fsql.Tx, id, collection
 	return err
 }
 
+// A DDL operation may be visible in several journals. Allocate its time
+// on the first append and reuse it even across intervening invalidations.
+type lifecycleEvent struct {
+	backends.CollectionChange
+	prefix string
+}
+
 // recordCollectionChange appends lifecycle metadata in the collection DDL transaction.
-func recordCollectionChange(ctx context.Context, tx *fsql.Tx, dbName string, change backends.CollectionChange) error {
+func recordCollectionChange(ctx context.Context, tx *fsql.Tx, dbName string, change *lifecycleEvent) error {
 	if !change.Visible() {
 		return nil
 	}
@@ -140,10 +147,18 @@ func recordCollectionChange(ctx context.Context, tx *fsql.Tx, dbName string, cha
 	return appendLifecycleEvent(ctx, tx, id, dbName, change, true)
 }
 
-func appendLifecycleEvent(ctx context.Context, tx *fsql.Tx, id, dbName string, change backends.CollectionChange, databaseWide bool) error {
+func appendLifecycleEvent(ctx context.Context, tx *fsql.Tx, id, dbName string, change *lifecycleEvent, databaseWide bool) error {
+	if change.prefix == "" {
+		if err := ensureChangeClock(ctx, tx); err != nil {
+			return err
+		}
+		if err := tx.QueryRowContext(ctx, advanceClock+" RETURNING '@' || ((seconds << 32) | inc) || ':'").Scan(&change.prefix); err != nil {
+			return err
+		}
+	}
 	table := journalTable(id)
 	fields, values := "", ""
-	args := []any{change.Operation}
+	args := []any{change.prefix + change.Operation}
 	if databaseWide {
 		fields, values = ", collection", ", ?"
 		args = append(args, change.Name)
@@ -203,7 +218,7 @@ func dropDatabaseWithHistory(ctx context.Context, tx *fsql.Tx, dbName string) er
 		if err := dropUnusedMultikey(ctx, tx, c.TableName, c.Settings.Indexes, nil); err != nil {
 			return err
 		}
-		change := backends.CollectionChange{Operation: "drop", Name: c.Name, UUID: c.Settings.UUID}
+		change := &lifecycleEvent{CollectionChange: backends.CollectionChange{Operation: "drop", Name: c.Name, UUID: c.Settings.UUID}}
 		if _, err := retireCollectionJournal(ctx, tx, dbName, c, change); err != nil {
 			return err
 		}
@@ -227,7 +242,7 @@ func retireDatabaseJournal(ctx context.Context, tx *fsql.Tx, dbName string) erro
 		return err
 	}
 	for _, operation := range []string{"dropDatabase", "invalidate"} {
-		if err := appendLifecycleEvent(ctx, tx, id, dbName, backends.CollectionChange{Operation: operation}, true); err != nil {
+		if err := appendLifecycleEvent(ctx, tx, id, dbName, &lifecycleEvent{CollectionChange: backends.CollectionChange{Operation: operation}}, true); err != nil {
 			return err
 		}
 	}

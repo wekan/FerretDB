@@ -4,6 +4,12 @@
 
 ## Upcoming FerretDB release
 
+- Share a persistent logical clock between SQLite collection and database
+  change streams. A write visible in both journals has one `clusterTime`
+  even when the journal positions differ. Keep existing resume tokens and
+  upgrade legacy triggers. Test inclusive cross-watch replay, drop events,
+  rollback, restart and archived history in the default test suite.
+
 - Match MongoDB 8.0 word boundaries and classes under `(*UCP)` and
   preserve ASCII word and POSIX classes under case-insensitive matching.
   Add query and aggregation tests for Unicode categories, combining marks,
