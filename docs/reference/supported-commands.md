@@ -787,6 +787,15 @@ Numeric dates depend on the separator. `01/02/2021` means January 2,
 while `01-02-2021` means February 1. Use an explicit format when the
 source uses a different convention.
 
+Automatic parsing accepts compact timestamps such as `20210102T123456Z`,
+lowercase `t` and `z`, and year-month dates such as `2024-02` (February 1).
+ISO week dates accept optional separators and default to Monday when the
+weekday is omitted. For example, `2021W012T15:04:05.321+0530` means
+January 5, 2021 at 09:34:05.321 UTC. Offsets such as `+05`, `+530` and
+`+5:30` are supported. Use a period for fractional seconds. Invalid
+weeks and offset minutes cause conversion error 241 unless handled by
+`onError` in `$dateFromString` or `$convert`.
+
 In an ISO week format, omitted week and weekday default to week 1 and
 Monday. For example,
 `{ $dateFromString: { dateString: "2020-53-5", format: "%G-%V-%u" } }`

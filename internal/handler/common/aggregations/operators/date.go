@@ -16,6 +16,7 @@ package operators
 
 import (
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -658,16 +659,81 @@ func (o *dateFromString) errorResult(doc *types.Document, err error) (any, error
 	return nil, err
 }
 
+// Normalize ISO calendar and week notation before resolving the wall
+// clock. Week dates must first be mapped to a calendar day in UTC so a
+// local offset cannot move them into the previous day.
+var automaticISO = regexp.MustCompile(
+	`^([0-9]{4})(?:-?W([0-9]{2})(?:-?([0-7]))?|-([0-9]{1,2})-([0-9]{1,2})|([0-9]{2})([0-9]{2}))` +
+		`(?:[Tt ]([0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:[.,][0-9]+)?)?|[0-9]{6}))?` +
+		`([Zz]|[+-][0-9]{1,2}(?::?[0-9]{2})?| UTC| GMT)?$`)
+var automaticMonth = regexp.MustCompile(`^([0-9]{4})-([0-9]{1,2})([Zz]?)$`)
+
+func normalizeAutomaticISO(s string) (string, error) {
+	if month := automaticMonth.FindStringSubmatch(s); month != nil {
+		s = month[1] + "-" + month[2] + "-01" + month[3]
+	}
+	m := automaticISO.FindStringSubmatch(s)
+	if m == nil {
+		return s, nil
+	}
+	var date string
+	switch {
+	case m[2] != "":
+		year, _ := strconv.Atoi(m[1])
+		week, _ := strconv.Atoi(m[2])
+		if week < 1 || week > 53 {
+			return "", fmt.Errorf("invalid ISO week in %q", s)
+		}
+		day := 1
+		if m[3] != "" {
+			day, _ = strconv.Atoi(m[3])
+		}
+		date = isoPartsToTime(year, week, day, 0, 0, 0, 0, time.UTC).Format("2006-01-02")
+	case m[4] != "":
+		date = fmt.Sprintf("%s-%02s-%02s", m[1], m[4], m[5])
+	default:
+		date = m[1] + "-" + m[6] + "-" + m[7]
+	}
+	clock, zone := m[8], m[9]
+	if strings.Contains(clock, ",") {
+		return "", fmt.Errorf("invalid fractional seconds in %q", s)
+	}
+	if len(clock) == 6 {
+		clock = clock[:2] + ":" + clock[2:4] + ":" + clock[4:]
+	}
+	if clock == "" && zone != "" {
+		clock = "00:00"
+	}
+	if clock != "" {
+		date += "T" + clock
+	}
+	switch zone {
+	case "z", " UTC", " GMT":
+		zone = "Z"
+	case "", "Z":
+	default:
+		digits := strings.ReplaceAll(zone[1:], ":", "")
+		if len(digits) <= 2 {
+			digits += "00"
+		}
+		if len(digits) == 3 {
+			digits = "0" + digits
+		}
+		if digits[2:] > "59" {
+			return "", fmt.Errorf("invalid time zone minutes in %q", s)
+		}
+		zone = zone[:1] + digits[:2] + ":" + digits[2:]
+	}
+	return date + zone, nil
+}
+
 // parseDateString implements the automatic formats shared by $dateFromString,
 // $toDate and $convert. Parse wall times in UTC first to retain skipped hours.
 func parseDateString(s string, loc *time.Location) (time.Time, error) {
-	s = strings.TrimSpace(s)
-	if len(s) >= 8 && s[4:6] == "-W" {
-		format := "%G-W%V"
-		if len(s) > 8 {
-			format += "-%u"
-		}
-		return parseFormattedDate(s, format, loc)
+	var err error
+	s, err = normalizeAutomaticISO(strings.TrimSpace(s))
+	if err != nil {
+		return time.Time{}, err
 	}
 	for _, layout := range []string{
 		time.RFC3339Nano, "2006-01-02T15:04:05Z0700", "2006-01-02T15:04Z07:00",

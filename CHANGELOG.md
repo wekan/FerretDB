@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Extend automatic date parsing in `$dateFromString`, `$toDate` and
+  `$convert` to compact timestamps, ISO week dates with times, year-month
+  inputs and short numeric offsets. Reject invalid offset minutes and
+  comma-separated fractional seconds in ISO timestamps.
+
 - Count matching multikey entries across entire arrays during index
   selection, including distinct values after the first 4,096 entries.
   Deduplicate batches using BSON comparisons and spill large key sets
