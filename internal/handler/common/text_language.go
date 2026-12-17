@@ -300,6 +300,8 @@ func SearchLanguageFilters() map[string]func(string) string {
 		}
 	}
 	filters["arabic"] = arabicSearchFilter()
+	filters["persian"] = persianSearchFilter()
+	filters["brazilian"] = lightSearchFilter("brazilian", stemBrazilian)
 	filters["irish"] = irishSearchFilter()
 	filters["greek"] = greekSearchFilter()
 	filters["latvian"] = lightSearchFilter("latvian", stemLatvian)

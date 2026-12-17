@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Add `lucene.brazilian` and `lucene.persian` search analyzers. Support
+  Brazilian Portuguese accent folding and stemming, Persian spelling
+  variants, decimal digits, stopwords and suffix removal.
+
 - Support `lucene.latvian` and `lucene.indonesian` search analyzers.
   Remove stopwords, restore Latvian consonants after stripping endings
   and handle Indonesian combinations of prefixes, suffixes and particles.

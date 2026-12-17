@@ -42,22 +42,7 @@ func arabicSearchFilter() func(string) string {
 		if stops[word] {
 			return ""
 		}
-		word = strings.Map(func(r rune) rune {
-			switch r {
-			case 'آ', 'أ', 'إ':
-				return 'ا'
-			case 'ى':
-				return 'ي'
-			case 'ة':
-				return 'ه'
-			case 'ـ':
-				return -1
-			}
-			if r >= '\u064b' && r <= '\u0652' {
-				return -1
-			}
-			return r
-		}, word)
+		word = strings.Map(normalizeArabic, word)
 		for _, prefix := range []string{"ال", "وال", "بال", "كال", "فال", "لل", "و"} {
 			if rest, ok := strings.CutPrefix(word, prefix); ok {
 				minLen := 2
@@ -112,4 +97,21 @@ func stripElision(word, articles string) string {
 		}
 	}
 	return word
+}
+
+func normalizeArabic(r rune) rune {
+	switch r {
+	case 'آ', 'أ', 'إ':
+		return 'ا'
+	case 'ى':
+		return 'ي'
+	case 'ة':
+		return 'ه'
+	case 'ـ':
+		return -1
+	}
+	if r >= '\u064b' && r <= '\u0652' {
+		return -1
+	}
+	return r
 }

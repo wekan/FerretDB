@@ -102,10 +102,10 @@ db.articles.aggregate([{ $search: {
 
 Append one of the following names to `lucene.` in lowercase.
 
-- `arabic`, `armenian`, `basque`, `bengali`, `bulgarian`, `catalan`, `cjk`, `czech`
+- `arabic`, `armenian`, `basque`, `bengali`, `brazilian`, `bulgarian`, `catalan`, `cjk`, `czech`
 - `danish`, `dutch`, `english`, `finnish`, `french`
 - `german`, `greek`, `hindi`, `hungarian`, `indonesian`, `irish`, `italian`
-- `latvian`, `lithuanian`, `norwegian`, `portuguese`
+- `latvian`, `lithuanian`, `norwegian`, `persian`, `portuguese`
 - `romanian`, `russian`, `spanish`, `swedish`, `turkish`
 
 These analyzers lowercase words and remove stopwords. Most use the
@@ -135,6 +135,13 @@ to ASCII and compose Indic character sequences before normalizing spelling,
 removing stopwords and applying light stemming. For example, `বারী 123`
 matches `বাড়ী ১২৩` in Bengali, and `हिंदी 123` matches `हिन्दी १२३` in
 Hindi with `matchCriteria` set to `all`.
+
+The `lucene.brazilian` analyzer removes Portuguese stopwords before
+folding common accents and applying Brazilian Portuguese stemming.
+For example, `brasil boate` matches `Brasília e boates` with
+`matchCriteria` set to `all`. Tokens shorter than three characters or
+longer than 29 keep their accents. The `lucene.portuguese` analyzer
+continues to use Snowball.
 
 The `lucene.bulgarian` analyzer removes common definite articles and
 plural endings, so `град` matches `градовете`. It also handles vowel
@@ -182,6 +189,12 @@ elisions such as `d’athair`, discards standalone mutation prefixes and
 handles initial mutations such as `nÉireann` before Snowball stemming.
 A query for `athair` matches `d’athair`.
 
+The `lucene.persian` analyzer splits words at zero-width non-joiners,
+converts decimal digits to ASCII and normalizes Arabic and Persian letter
+variants before stopword filtering and suffix removal. For example,
+`خورد كتاب 123` matches `می‌خورد و کتابها ۱۲۳` with `matchCriteria` set
+to `all`.
+
 Token boundaries, stopwords and stems can differ from Lucene. A query
 consisting entirely of stopwords produces no hits.
 
@@ -189,8 +202,8 @@ For control over the order of these steps, use a custom analyzer with
 `tokenFilters: [{ type: "lowercase" }, { type: "snowballStemming", stemmerName: "finnish" }]`.
 The [stemming filter](https://www.mongodb.com/docs/search/indexes/analyzers/token-filters/)
 accepts the names above without the `lucene.` prefix, plus `porter`.
-The `bengali`, `bulgarian`, `cjk`, `czech`, `greek`, `hindi`,
-`indonesian` and `latvian` analyzers are unavailable as Snowball filters.
+The `bengali`, `brazilian`, `bulgarian`, `cjk`, `czech`, `greek`, `hindi`,
+`indonesian`, `latvian` and `persian` analyzers are unavailable as Snowball filters.
 The custom Arabic filter uses Snowball stemming. Use `{ type: "porterStemming" }` for the original English
 Porter algorithm. Both filters preserve stopwords unless another filter
 removes them.
