@@ -457,7 +457,11 @@ func (h *Handler) localRoleContext(ctx context.Context, name string, msg *wire.O
 		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrUnauthorized, "Not authorized to execute "+name)
 	}
 	switch name {
-	case "grantRolesToUser", "revokeRolesFromUser", "createUser", "updateUser", "dropUser", "dropAllUsersFromDatabase", "dropDatabase", "collMod", "compact", "validate", "replSetInitiate":
+	case "grantRolesToUser", "revokeRolesFromUser", "createUser", "updateUser", "dropUser", "dropAllUsersFromDatabase",
+		"dropDatabase", "collMod", "compact", "validate", "replSetInitiate",
+		"killAllSessions", "killAllSessionsByPattern",
+		"getCmdLineOpts", "getDefaultRWConcern", "getLog", "getParameter", "hostInfo", "serverStatus",
+		"replSetGetConfig", "replSetGetStatus", "getFreeMonitoringStatus", "setFreeMonitoring":
 		if !setup {
 			return deny()
 		}

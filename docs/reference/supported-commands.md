@@ -937,6 +937,18 @@ requires read access to `reports` even if issued from another database.
 The local data roles do not grant `compact` or `validate`. Use the setup
 account for those commands.
 
+With local SCRAM, even `readWriteAnyDatabase` grants no server administration
+rights. Use the setup account for the following commands.
+
+- Session administration includes `killAllSessions` and `killAllSessionsByPattern`.
+  To close only your own sessions, run
+  `db.getSiblingDB("admin").runCommand({ killSessions: [] })`.
+  An empty list in `killAllSessions` instead selects every user's sessions.
+- Server diagnostics include `serverStatus`, `hostInfo`, `getLog`,
+  `getCmdLineOpts`, `getParameter` and `getDefaultRWConcern`.
+- Replica set inspection and monitoring include `replSetGetConfig`,
+  `replSetGetStatus`, `getFreeMonitoringStatus` and `setFreeMonitoring`.
+
 Run `renameCollection` on `admin` with both collection names qualified.
 For example, a user with `readWrite` on `reports` can run
 `db.getSiblingDB("admin").runCommand({ renameCollection: "reports.draft", to: "reports.final" })`.
@@ -1400,7 +1412,7 @@ exact search path.
 |                            | `comment`      | ⚠️     |                                                           |
 | `endSessions`              |                | ⚠️     | Ends the selected sessions and closes their cursors. |
 | `killAllSessions`          |                | ⚠️     | Closes cursors for the sessions selected for termination. |
-| `killAllSessionsByPattern` |                | ⚠️     | Closes cursors for matching sessions selected for termination. |
+| `killAllSessionsByPattern` |                | ⚠️     | A pattern containing `users` currently selects all sessions. Use `killAllSessions` to target named users. |
 | `killSessions`             |                | ⚠️     | Terminates the selected sessions and closes their cursors. |
 | `refreshSessions`          |                | ⚠️     | Refreshes local session activity and extends the session idle timeout. |
 | `startSession`             |                | ⚠️     | Creates a local logical session with a 30-minute idle timeout. |

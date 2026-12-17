@@ -113,7 +113,7 @@ func (h *Handler) MsgKillSessions(connCtx context.Context, msg *wire.OpMsg) (*wi
 	}
 
 	if len(ids) == 0 {
-		// With access control enabled, sessions of other users would also be killed.
+		// An empty list still targets only the authenticated user.
 		h.sessions.DeleteSessionsByUserIDs([]session.UserID{userID})
 
 		return sessionOKResponse()

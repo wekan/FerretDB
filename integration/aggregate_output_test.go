@@ -1055,6 +1055,23 @@ func TestAggregateRoleDestinations(t *testing.T) {
 		require.NoError(t, target.Collection(ns["coll"].(string)).FindOne(ctx, bson.M{"_id": 1}).Err())
 	}
 	admin := client.Database("admin")
+	if !setup.IsMongoDB(t) {
+		for _, cmd := range []bson.D{
+			{{"killAllSessions", bson.A{bson.M{"user": restricted, "db": db.Name()}}}},
+			{{"killAllSessions", bson.A{}}},
+			{{"killAllSessionsByPattern", bson.A{}}},
+			{{"killAllSessionsByPattern", bson.A{bson.M{"users": bson.A{bson.M{"user": username, "db": db.Name()}}}}}},
+			{{"getLog", "global"}}, {{"getParameter", "*"}}, {{"getCmdLineOpts", 1}},
+			{{"getDefaultRWConcern", 1}}, {{"hostInfo", 1}}, {{"serverStatus", 1}},
+			{{"replSetGetConfig", 1}}, {{"replSetGetStatus", 1}},
+			{{"getFreeMonitoringStatus", 1}}, {{"setFreeMonitoring", 1}, {"action", "disable"}},
+		} {
+			denied(admin.RunCommand(ctx, cmd).Err())
+		}
+		require.NoError(t, admin.RunCommand(ctx, bson.D{{"killSessions", bson.A{}}}).Err())
+		require.NoError(t, admin.RunCommand(ctx, bson.D{{"ping", 1}}).Err())
+		require.NoError(t, db.Client().Database("admin").RunCommand(ctx, bson.D{{"serverStatus", 1}}).Err())
+	}
 	list := func(opts ...bson.E) bson.M {
 		t.Helper()
 		return details(admin, append(bson.D{{"listDatabases", 1}}, opts...))
@@ -1147,6 +1164,11 @@ func TestAggregateRoleDestinations(t *testing.T) {
 			denied(client.Database(protected).RunCommand(ctx, insert).Err())
 		}
 		denied(admin.RunCommand(ctx, bson.D{{"find", "system.users"}}).Err())
+		denied(admin.RunCommand(ctx, bson.D{{"serverStatus", 1}}).Err())
+		denied(admin.RunCommand(ctx, bson.D{{"killAllSessions", bson.A{}}}).Err())
+		require.NoError(t, db.Client().Database("admin").RunCommand(ctx, bson.D{
+			{"killAllSessions", bson.A{bson.M{"user": restricted, "db": db.Name()}}},
+		}).Err())
 		denied(reader.RunCommand(ctx, bson.D{{"grantRolesToUser", username}, {"roles", bson.A{"read"}}}).Err())
 		info := details(admin, bson.D{{"rolesInfo", "readWriteAnyDatabase"}, {"showPrivileges", true}})["roles"].(bson.A)
 		require.Len(t, info, 1)

@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Restrict `killAllSessions`, `killAllSessionsByPattern`, server diagnostics,
+  replica set inspection and monitoring controls to the local SCRAM setup
+  account. Data users retain `killSessions` for their own sessions.
+
 - Require local SCRAM write grants for search index creation, updates and
   removal. Check read access to the namespace named by `dataSize`. Reserve
   `compact` and `validate` for the setup user under local authentication.
