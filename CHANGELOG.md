@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Parse transaction write concerns with the CRUD and catalog parser.
+  Report single-member acknowledgment errors after commit or abort and
+  preserve the local outcome on retry. Honor numeric commit durability
+  flags and accept unacknowledged finish commands on the wire.
+
 - Validate write concerns on collection, database and index changes.
   Report unsatisfied acknowledgments after local changes, including
   command errors for database drops. Accept driver read preferences

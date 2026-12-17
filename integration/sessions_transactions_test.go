@@ -595,19 +595,21 @@ func TestTransactionWriteConcern(t *testing.T) {
 	}
 	majority := bson.D{{"w", "majority"}, {"wtimeout", 1000}}
 	check(run("insert", true, majority), 72)
+	check(run("insert", true, bson.M{"w": 51}), 9)
+	check(run("insert", true, bson.M{"w": true}), 9)
+	check(run("insert", true, bson.M{"j": 0}), 72)
+	check(run("insert", true, bson.M{"wtimeout": -1}), 72)
 	require.NoError(t, run("insert", true, nil))
+	committedID := attempt
 	check(run("insert", false, bson.D{{"w", 1}}), 72)
 	for _, name := range []string{"commitTransaction", "abortTransaction"} {
 		check(run(name, false, "majority"), 14)
 		check(run(name, false, bson.D{{"j", true}, {"fsync", true}}), 9)
-		check(run(name, false, bson.D{{"w", 0}}), 72)
+		check(run(name, false, bson.D{{"w", 51}}), 9)
 		check(run(name, false, bson.D{{"w", 2}}), 263)
 		check(run(name, false, bson.D{{"w", "region"}}), 263)
-		if name == "abortTransaction" {
-			check(run(name, false, bson.D{{"j", true}}), 263)
-		}
-		check(run(name, false, bson.D{{"wtimeout", -1}}), 2)
-		check(run(name, false, bson.D{{"w", false}}), 2)
+		check(run(name, false, bson.D{{"provenance", "bad"}}), 2)
+		check(run(name, false, bson.D{{"w", false}}), 9)
 		check(run(name, false, bson.D{{"fsync", "yes"}}), 14)
 		check(run(name, false, bson.D{{"unknown", true}}), 40415)
 	}
@@ -624,12 +626,15 @@ func TestTransactionWriteConcern(t *testing.T) {
 	}
 	// A retry cannot retroactively request a stronger guarantee.
 	check(run("commitTransaction", false, bson.D{{"j", true}}), 263)
+	check(run("commitTransaction", false, bson.M{"j": 1}), 263)
+	require.NoError(t, run("insert", true, bson.M{"provenance": "clientSupplied", "wtimeout": "ignored"}))
+	require.NoError(t, run("abortTransaction", false, bson.M{"j": true}))
 	require.NoError(t, run("insert", true, bson.D{}))
 	require.NoError(t, run("abortTransaction", false, bson.D{{"w", 1}}))
 	n, err := coll.CountDocuments(ctx, bson.D{})
 	require.NoError(t, err)
 	require.EqualValues(t, 1, n)
-	require.NoError(t, coll.FindOne(ctx, bson.D{{"_id", int64(2)}}).Err())
+	require.NoError(t, coll.FindOne(ctx, bson.D{{"_id", committedID}}).Err())
 	for _, key := range []string{"j", "fsync"} {
 		require.NoError(t, run("insert", true, nil))
 		wc := bson.D{{key, true}}
@@ -1916,4 +1921,81 @@ func TestSessionReplicaAtomicWrites(t *testing.T) {
 	_ = session.AbortTransaction(tx)
 	require.Len(t, entries(), 1)
 	require.ErrorIs(t, coll.FindOne(ctx, bson.D{{"_id", 3}}).Err(), mongo.ErrNoDocuments)
+}
+
+func TestTransactionReplicaWriteConcern(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires transactions")
+	}
+	s := setup.SetupWithOpts(t, &setup.SetupOpts{BackendOptions: &setup.BackendOpts{ReplSetName: "integration"}})
+	ctx, c := s.Ctx, s.Collection
+	db := c.Database()
+	admin := db.Client().Database("admin")
+	if setup.IsMongoDB(t) {
+		var hello bson.M
+		require.NoError(t, admin.RunCommand(ctx, bson.D{{"hello", 1}}).Decode(&hello))
+		hosts, _ := hello["hosts"].(bson.A)
+		if hello["setName"] == nil || len(hosts) != 1 {
+			t.Skip("requires a single-member replica set")
+		}
+	}
+	require.NoError(t, db.CreateCollection(ctx, c.Name()))
+	sess, err := db.Client().StartSession(options.Session().SetCausalConsistency(false))
+	require.NoError(t, err)
+	defer sess.EndSession(ctx)
+	tx := mongo.NewSessionContext(ctx, sess)
+	var number int64
+	for _, finish := range []string{"commitTransaction", "abortTransaction"} {
+		for _, tc := range []struct {
+			wc   bson.M
+			code int
+		}{
+			{bson.M{"w": 2}, 100},
+			{bson.M{"w": "region"}, 79},
+			{bson.M{"w": bson.M{"dc": 1}}, 4},
+			{bson.M{"wtimeout": -1}, 64},
+			{bson.M{"w": 0}, 0},
+			{bson.M{"w": 1.9, "wtimeout": "ignored"}, 0},
+		} {
+			number++
+			id := bson.M{"_id": number}
+			// SQLite's legacy oplog currently allows only read-only transactions.
+			first := bson.D{{"insert", c.Name()}, {"documents", bson.A{id}}}
+			if setup.IsSQLite(t) {
+				first = bson.D{{"find", c.Name()}, {"filter", id}}
+			}
+			first = append(first, bson.E{"startTransaction", true}, bson.E{"txnNumber", number}, bson.E{"autocommit", false})
+			require.NoError(t, db.RunCommand(tx, first).Err())
+			run := func(command string, wc bson.M) error {
+				return admin.RunCommand(tx, bson.D{{command, 1}, {"txnNumber", number}, {"autocommit", false}, {"writeConcern", wc}}).Err()
+			}
+			var ce mongo.CommandError
+			require.ErrorAs(t, run(finish, bson.M{"w": false}), &ce)
+			require.EqualValues(t, 9, ce.Code)
+			err := run(finish, tc.wc)
+			if tc.code == 0 {
+				require.NoError(t, err, tc.wc)
+			} else {
+				var we mongo.WriteException
+				require.ErrorAs(t, err, &we, tc.wc)
+				require.NotNil(t, we.WriteConcernError)
+				require.Equal(t, tc.code, we.WriteConcernError.Code)
+			}
+			if !setup.IsSQLite(t) {
+				err = c.FindOne(ctx, id).Err()
+				if finish == "commitTransaction" {
+					require.NoError(t, err)
+				} else {
+					require.ErrorIs(t, err, mongo.ErrNoDocuments)
+				}
+			}
+			if finish == "commitTransaction" {
+				require.NoError(t, run(finish, bson.M{"w": 1}))
+			} else {
+				require.ErrorAs(t, run(finish, bson.M{"w": 1}), &ce)
+				require.EqualValues(t, 251, ce.Code)
+			}
+		}
+	}
 }

@@ -871,12 +871,12 @@ exact search path.
 | -------------------------- | -------------- | ------ | --------------------------------------------------------- |
 | `abortTransaction`         |                | ⚠️     | Supported on SQLite and native PostgreSQL                  |
 |                            | `txnNumber`    | ✅     |                                                           |
-|                            | `writeConcern` | ⚠️     |                                                           |
+|                            | `writeConcern` | 🟡     | See [transaction write concern](#transaction-write-concern). |
 |                            | `autocommit`   | ✅     | Must be `false`.                                           |
 |                            | `comment`      | ⚠️     |                                                           |
 | `commitTransaction`        |                | ⚠️     | Supported on SQLite and native PostgreSQL                  |
 |                            | `txnNumber`    | ✅     |                                                           |
-|                            | `writeConcern` | ⚠️     | Uses the configured backend durability settings.          |
+|                            | `writeConcern` | 🟡     | See [transaction write concern](#transaction-write-concern). |
 |                            | `autocommit`   | ✅     | Must be `false`.                                           |
 |                            | `comment`      | ⚠️     |                                                           |
 | `endSessions`              |                | ⚠️     | Ends the selected sessions and closes their cursors. |
@@ -1005,12 +1005,26 @@ visibility on another server. Change stream resume tokens remain separate.
 Set write concern through the driver's transaction options. On the wire,
 send it with `commitTransaction` or `abortTransaction`. A statement with
 an explicit write concern such as `{w: 1}` fails with `InvalidOptions` (72).
-An empty document or `{wtimeout: 0}` uses the default.
+An empty document, a recognized provenance alone or a zero timeout uses
+the default. FerretDB parses the fields before checking whether the
+statement may specify them. For example, `{w: false}` fails with code 9.
+Malformed finish options leave the transaction open for another attempt.
 
-SQLite and native PostgreSQL accept `w: 1` and `w: "majority"` as a single
-local acknowledgment using the backend's configured durability. A nonnegative
-integer `wtimeout` adds no replication wait. FerretDB rejects `w: 0`,
-multiple acknowledgments and custom replica set modes.
+On the wire, `commitTransaction` and `abortTransaction` accept `w: 0`,
+although drivers may require acknowledged transactions. A local
+acknowledgment accepts `w: 1` or `w: "majority"`. Numeric `j` and `fsync`
+flags have the same effect as booleans. Aborting discards pending changes
+without requesting a durable commit.
+
+In single-member replica set mode, an unsatisfied acknowledgment follows
+the local commit or abort. For example, a commit with `w: 2` returns
+`writeConcernError` 100 even though the data is visible. Retry the commit
+with the same session and transaction number to check the outcome. Replaying
+the transaction body could apply its changes twice. Unknown modes return
+79 and unknown tags return 4. FerretDB reports an expired negative timeout
+as error 64 on acknowledged finishes. Positive timeouts add no remote
+replication wait. Without replica set mode, remote acknowledgment requests
+fail with code 263 before finishing the transaction.
 
 On native PostgreSQL with `fsync=on`, use `{writeConcern: {j: true}}` or
 `{writeConcern: {fsync: true}}` on `commitTransaction` to require local
@@ -1027,8 +1041,8 @@ client omits write concern at commit. This can increase commit latency.
 The connection returns to its configured setting afterward. Ordinary
 single-command writes keep their existing settings.
 
-In-memory SQLite, other SQLite journal modes, PostgreSQL with `fsync=off`,
-and abort commands reject these durability requests with code 263. A rejected option leaves an open
+In-memory SQLite, other SQLite journal modes, and PostgreSQL with `fsync=off`
+reject these commit durability requests with code 263. A rejected option leaves an open
 transaction available for an explicit abort or a supported commit.
 
 ### Transaction retries

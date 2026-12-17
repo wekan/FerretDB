@@ -221,7 +221,7 @@ func (h *Handler) operationReply(ctx context.Context, request, reply *types.Docu
 		}
 		if ack, ok := ctx.Value(writeConcernKey{}).(writeAcknowledgment); ok {
 			if ack.silent {
-				reply = must.NotFail(types.NewDocument("ok", float64(1)))
+				return documentOpMsg(must.NotFail(types.NewDocument("ok", float64(1))))
 			} else if ack.failure != nil {
 				// A database drop waits for its collection drops before completing.
 				if request.Command() == "dropDatabase" && reply.Has("dropped") {

@@ -63,7 +63,9 @@ func (h *Handler) prepareWriteConcern(ctx context.Context, doc *types.Document) 
 	if key, dup := wc.FindDuplicateKey(); dup {
 		return fail(40413, "Duplicate writeConcern field: "+key)
 	}
-	var journal, syncDisk bool
+	transaction := doc.Has("autocommit")
+	finish := doc.Command() == "commitTransaction" || doc.Command() == "abortTransaction"
+	var journal, syncDisk, explicitSync bool
 	var timeout int64
 	var w any = "majority"
 	var code handlererrors.ErrorCode
@@ -81,7 +83,7 @@ func (h *Handler) prepareWriteConcern(ctx context.Context, doc *types.Document) 
 			case string:
 				w = mode
 				if mode != "majority" {
-					if h.ReplSetName == "" {
+					if h.ReplSetName == "" && !transaction {
 						return fail(handlererrors.ErrBadValue, "Standalone servers cannot use custom write concern modes")
 					}
 					code, message = handlererrors.ErrUnknownReplWriteConcern, "No write concern mode named '"+mode+"' found in replica set configuration"
@@ -97,7 +99,7 @@ func (h *Handler) prepareWriteConcern(ctx context.Context, doc *types.Document) 
 					}
 				}
 				w = mode
-				if h.ReplSetName != "" {
+				if h.ReplSetName != "" || transaction {
 					code, message = handlererrors.ErrNoSuchKey, "No replica set tag key "+mode.Keys()[0]+" in config"
 				}
 			default:
@@ -108,7 +110,7 @@ func (h *Handler) prepareWriteConcern(ctx context.Context, doc *types.Document) 
 				}
 				w = int32(n)
 				if n > 1 {
-					if h.ReplSetName == "" {
+					if h.ReplSetName == "" && !transaction {
 						return fail(handlererrors.ErrBadValue, "cannot use 'w' > 1 when a host is not replicated")
 					}
 					code, message = handlererrors.ErrUnsatisfiableWriteConcern, "Not enough data-bearing nodes"
@@ -118,6 +120,7 @@ func (h *Handler) prepareWriteConcern(ctx context.Context, doc *types.Document) 
 			if v == types.Null {
 				continue
 			}
+			explicitSync = true
 			enabled, ok := v.(bool)
 			if !ok {
 				n, numeric := concernNumber(v)
@@ -154,6 +157,25 @@ func (h *Handler) prepareWriteConcern(ctx context.Context, doc *types.Document) 
 	}
 	if journal && syncDisk {
 		return fail(handlererrors.ErrFailedToParse, "fsync and j options cannot be used together")
+	}
+	if transaction {
+		if !finish {
+			if wc.Has("w") || explicitSync || timeout != 0 {
+				return fail(handlererrors.ErrInvalidOptions, "writeConcern is not allowed within a multi-statement transaction")
+			}
+			return ctx, nil
+		}
+		if h.ReplSetName == "" && code != 0 {
+			return nil, unsupportedTransaction("Requested write concern requires a replica set")
+		}
+		// The session checks these flags before committing storage. Numeric
+		// journal and fsync options must enforce the same durability as true.
+		if journal {
+			wc.Set("j", true)
+		}
+		if syncDisk {
+			wc.Set("fsync", true)
+		}
 	}
 	ack := writeAcknowledgment{silent: w == int32(0)}
 	if timeout < 0 && h.ReplSetName != "" && code == 0 && !ack.silent {
