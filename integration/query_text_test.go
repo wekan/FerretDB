@@ -1199,7 +1199,7 @@ func TestQueryTextAggregationPosition(t *testing.T) {
 
 func TestQueryTextHiddenIndex(t *testing.T) {
 	t.Parallel()
-	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMySQL(t) && !setup.IsMongoDB(t) {
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMySQL(t) && !setup.IsMongoDB(t) && !setup.IsSQLStore(t) && !setup.IsHANA(t) {
 		t.Skip("requires text index metadata")
 	}
 	ctx, collection := setup.Setup(t)
@@ -1220,6 +1220,21 @@ func TestQueryTextHiddenIndex(t *testing.T) {
 		Keys: bson.D{{"body", "text"}}, Options: options.Index().SetHidden(true),
 	})
 	require.NoError(t, err)
+	check()
+	modify := func(hidden bool) bson.M {
+		t.Helper()
+		var result bson.M
+		require.NoError(t, collection.Database().RunCommand(ctx, bson.D{{"collMod", collection.Name()}, {"index", bson.M{"name": name, "hidden": hidden}}}).Decode(&result))
+		return result
+	}
+	reply := modify(false)
+	require.Equal(t, true, reply["hidden_old"])
+	require.Equal(t, false, reply["hidden_new"])
+	require.Equal(t, []string{"sample"}, findTextIDs(t, ctx, collection, filter))
+	require.NotContains(t, modify(false), "hidden_old")
+	reply = modify(true)
+	require.Equal(t, false, reply["hidden_old"])
+	require.Equal(t, true, reply["hidden_new"])
 	check()
 	_, err = collection.Indexes().DropOne(ctx, name)
 	require.NoError(t, err)

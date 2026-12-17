@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Add `collMod` visibility edits for SAP HANA DocStore text indexes by
+  name or key pattern. Preserve text weights and language settings.
+  Added local catalog tests and extended the optional live lifecycle test.
+  Live HANA verification is pending.
+
 - Support `collMod` index visibility on ordinary MySQL collections,
   including combined TTL edits. Exclude hidden indexes from query and
   explain plans while keeping other indexes usable. Reset the Performance

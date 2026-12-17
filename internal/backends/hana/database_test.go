@@ -198,6 +198,23 @@ func TestHANATextIndexLifecycle(t *testing.T) {
 	check("original", true)
 	require.NoError(t, db.RenameCollection(ctx, &backends.RenameCollectionParams{OldName: "original", NewName: "renamed"}))
 	c = check("renamed", true)
+	hidden := false
+	change := backends.IndexModification{IndexExpiration: backends.IndexExpiration{Name: index.Name}, Hidden: &hidden}
+	old, err := backends.ModifyIndex(ctx, c, change)
+	require.NoError(t, err)
+	require.True(t, *old.Hidden)
+	index.Hidden = false
+	check("renamed", true)
+	old, err = backends.ModifyIndex(ctx, c, change)
+	require.NoError(t, err)
+	require.Nil(t, old.Hidden)
+	hidden = true
+	change.IndexExpiration = backends.IndexExpiration{Key: index.Key}
+	old, err = backends.ModifyIndex(ctx, c, change)
+	require.NoError(t, err)
+	require.False(t, *old.Hidden)
+	index.Hidden = true
+	check("renamed", true)
 	_, err = c.DropIndexes(ctx, &backends.DropIndexesParams{Indexes: []string{index.Name}})
 	require.NoError(t, err)
 	check("renamed", false)

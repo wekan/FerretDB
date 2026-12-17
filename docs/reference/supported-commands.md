@@ -742,6 +742,21 @@ has no text index.
 A hidden text index cannot serve a text query. If the only text index is
 hidden, the query returns `NoQueryExecutionPlans` (291).
 
+To temporarily disable text search without dropping the index, run these
+commands separately. Use the index name from `db.articles.getIndexes()`.
+
+```javascript
+db.runCommand({ collMod: "articles", index: { name: "body_text", hidden: true } })
+db.runCommand({ collMod: "articles", index: { name: "body_text", hidden: false } })
+```
+
+On SAP HANA DocStore this edits the text definition associated with the
+collection UUID. Native hash indexes do not support visibility edits.
+Send the visibility change alone. Combining it with TTL, validation or
+change stream image options returns an error. Live HANA verification is
+pending. With a dedicated `FERRETDB_HANA_URL`, run `./build.sh unit`
+to exercise the text index lifecycle across a collection rename.
+
 Text index versions are 1, 2, and 3, and field weights range from 1 to 99,999.
 Versions 2 and 3 require a recognized default language and adjacent text keys
 in a compound index. Paths listed only in `weights` are searchable and appear
@@ -2453,7 +2468,7 @@ The local suite exercises these plans on Turso and DuckDB.
 |                                   |                                | `keyPattern`              | ⚠️     |                                                           |
 |                                   |                                | `name`                    | ⚠️     |                                                           |
 |                                   |                                | `expireAfterSeconds`      | ⚠️     |                                                           |
-|                                   |                                | `hidden`                  | ⚠️     | Ordinary collections on SQLite, native PostgreSQL, MySQL (tested on MySQL 8.4.13 and MariaDB 13.1.2) and shared SQL (tested on Turso and DuckDB). For example, `db.runCommand({collMod: "items", index: {name: "sku_1", hidden: true}})`. Use `hidden: false` to restore visibility. A change returns `hidden_old` and `hidden_new` and resets that index’s `$indexStats` on SQLite, native PostgreSQL and instrumented MySQL. PostgreSQL uses the last published scan count as its baseline. MySQL uses Performance Schema fetch counts, which can increase more than once per query. Shared SQL does not expose usage counters. Repeating the same visibility alone preserves existing counters and omits both fields. The `_id` index cannot be hidden. |
+|                                   |                                | `hidden`                  | ⚠️     | SAP HANA DocStore supports text catalog edits only (live verification pending). Ordinary collections on SQLite, native PostgreSQL, MySQL (tested on MySQL 8.4.13 and MariaDB 13.1.2) and shared SQL (tested on Turso and DuckDB). For example, `db.runCommand({collMod: "items", index: {name: "sku_1", hidden: true}})`. Use `hidden: false` to restore visibility. A change returns `hidden_old` and `hidden_new` and resets that index’s `$indexStats` on SQLite, native PostgreSQL and instrumented MySQL. PostgreSQL uses the last published scan count as its baseline. MySQL uses Performance Schema fetch counts, which can increase more than once per query. Shared SQL does not expose usage counters. Repeating the same visibility alone preserves existing counters and omits both fields. The `_id` index cannot be hidden. |
 |                                   |                                | `prepareUnique`           | ⚠️     |                                                           |
 |                                   |                                | `unique`                  | ⚠️     |                                                           |
 |                                   | `validator`                    |                           | ⚠️     | Supported query predicates on ordinary collections        |
