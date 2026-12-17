@@ -36,7 +36,7 @@ import (
 
 // CollationKeyVersion identifies the tables used by every persisted comparison.
 // Bump the encoding revision when key generation changes independently of them.
-const CollationKeyVersion = "4/" + collate.UnicodeVersion + "/" + collate.CLDRVersion + "/" + norm.Version + "/" + cases.UnicodeVersion + "/" + unicode.Version
+const CollationKeyVersion = "5/" + collate.UnicodeVersion + "/" + collate.CLDRVersion + "/" + norm.Version + "/" + cases.UnicodeVersion + "/" + unicode.Version
 
 // CollatedKeysFunction is persisted in triggers alongside the key format version.
 const CollatedKeysFunction = "ferret_collated_index_keys_v1"
@@ -45,7 +45,8 @@ const CollatedKeysFunction = "ferret_collated_index_keys_v1"
 const CollatedSparseKeysFunction = "ferret_collated_sparse_index_keys_v1"
 
 type indexCollator struct {
-	chinesePrimary                              *collate.Collator
+	scriptOrder                                 [][]*unicode.RangeTable
+	scriptPrimary                               *collate.Collator
 	austrianPrimary                             *collate.Collator
 	phonebook                                   bool
 	arabicPrimary, arabicSecondary, kanaLevel   bool
@@ -136,8 +137,9 @@ func IndexCollator(raw string) (*indexCollator, error) {
 			result.spaceWeights = collate.New(shiftTag, options...)
 		}
 	}
-	if base == "zh" || base == "zh_Hant" {
-		result.chinesePrimary = collate.New(tag, append(options, collate.Loose)...)
+	result.scriptOrder = localeScriptOrder(name)
+	if len(result.scriptOrder) > 0 {
+		result.scriptPrimary = collate.New(tag, append(options, collate.Loose)...)
 	}
 	if name == "de_AT@collation=phonebook" {
 		result.austrianPrimary = collate.New(tag, append(options, collate.Loose)...)
@@ -181,17 +183,77 @@ func (c *indexCollator) austrianKey(buf *collate.Buffer, value string) string {
 	return out.String()
 }
 
-// Chinese puts Han after numbers and punctuation but before other letters.
+// localeScriptOrder lists the scripts moved ahead of the default letter
+// order. Use the complete locale ID because search collations can have
+// different priorities. Numbers and punctuation precede these groups.
+func localeScriptOrder(name string) [][]*unicode.RangeTable {
+	var first *unicode.RangeTable
+	switch name {
+	case "zh", "zh_Hant", "zh@collation=stroke", "zh_Hant@collation=pinyin":
+		first = unicode.Han
+	case "ja":
+		return [][]*unicode.RangeTable{{unicode.Latin}, {unicode.Hiragana, unicode.Katakana}, {unicode.Han}}
+	case "ko":
+		return [][]*unicode.RangeTable{{unicode.Hangul}, {unicode.Han}}
+	case "sr_Latn":
+		return [][]*unicode.RangeTable{{unicode.Latin}, {unicode.Cyrillic}}
+	case "be", "bg", "bs_Cyrl", "kk", "ky", "mk", "mn", "ru", "sr", "uk":
+		first = unicode.Cyrillic
+	case "ar", "fa", "fa_AF", "ps", "ug", "ur":
+		first = unicode.Arabic
+	case "el":
+		first = unicode.Greek
+	case "he", "yi":
+		first = unicode.Hebrew
+	case "ka":
+		first = unicode.Georgian
+	case "hy":
+		first = unicode.Armenian
+	case "th":
+		first = unicode.Thai
+	case "km":
+		first = unicode.Khmer
+	case "lo":
+		first = unicode.Lao
+	case "my":
+		first = unicode.Myanmar
+	case "ne":
+		first = unicode.Devanagari
+	default:
+		return nil
+	}
+	return [][]*unicode.RangeTable{{first}}
+}
+
+func (c *indexCollator) scriptRank(r rune) byte {
+	// Assign enclosed letters and other compatibility symbols the script
+	// of their base. Keep the original text for the actual collation weights.
+	if unicode.IsSymbol(r) || unicode.Is(unicode.Nl, r) {
+		if d := norm.NFKD.PropertiesString(string(r)).Decomposition(); len(d) != 0 {
+			r, _ = utf8.DecodeRune(d)
+		}
+	}
+	if !unicode.IsLetter(r) {
+		return '1'
+	}
+	for i, group := range c.scriptOrder {
+		if unicode.In(r, group...) {
+			return '2' + byte(i)
+		}
+	}
+	return '2' + byte(len(c.scriptOrder))
+}
+
 // Keep complete runs together for numeric ordering and contractions. At a
 // run boundary, a lower-ranked continuation sorts before another hex digit,
 // a higher-ranked one after it. Both sort after the end marker '!'.
-func (c *indexCollator) chineseKey(buf *collate.Buffer, value string) string {
+func (c *indexCollator) scriptKey(buf *collate.Buffer, value string) string {
 	var out strings.Builder
 	var rank, previous byte
 	start := 0
 	flush := func(end int) {
 		buf.Reset()
-		weights := c.chinesePrimary.KeyFromString(buf, value[start:end])
+		weights := c.scriptPrimary.KeyFromString(buf, value[start:end])
 		if len(weights) == 0 {
 			return
 		}
@@ -211,17 +273,12 @@ func (c *indexCollator) chineseKey(buf *collate.Buffer, value string) string {
 		previous = rank
 	}
 	for i, r := range value {
-		var next byte
-		switch {
-		case unicode.In(r, unicode.Han):
-			next = '2'
-		case unicode.IsLetter(r):
-			next = '3'
-		case unicode.IsMark(r) || unicode.In(r, unicode.Cf):
+		// Combining marks follow their base. Formatting characters must
+		// not split a run of letters or a numeric comparison.
+		if unicode.IsMark(r) || unicode.In(r, unicode.Cf) {
 			continue
-		default:
-			next = '1'
 		}
+		next := c.scriptRank(r)
 		if rank != 0 && next != rank {
 			flush(i)
 			start = i
@@ -272,8 +329,8 @@ func (c *indexCollator) key(buf *collate.Buffer, value string) string {
 	}
 	buf.Reset()
 	key := hex.EncodeToString(c.base.KeyFromString(buf, value))
-	if c.chinesePrimary != nil {
-		key = c.chineseKey(buf, value) + "!" + key
+	if c.scriptPrimary != nil {
+		key = c.scriptKey(buf, value) + "!" + key
 	}
 	if c.austrianPrimary != nil {
 		key = c.austrianKey(buf, value) + "!" + key

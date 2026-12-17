@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Compare mixed-script SQLite index ranges using locale-specific script
+  priorities, including Japanese, Korean, Arabic, Cyrillic and Greek.
+  Preserve shared prefixes, combining marks and equivalent enclosed letters.
+  Rebuild persisted collation keys once on upgrade.
+
 - Support Austrian German phonebook, Chinese stroke and Traditional Chinese
   pinyin comparisons for SQLite unique indexes and partial filters. Compare
   Han before Latin letters in Chinese ranges, including after shared prefixes.

@@ -2584,6 +2584,26 @@ and `zh_Hant@collation=stroke`. For Chinese partial index ranges, numbers
 precede Han characters, which precede Latin letters, even after a shared
 prefix. For example, `A二` falls between `A2` and `Aa`.
 
+For mixed-script partial filters, the locale determines which letters fall
+inside the range. With `{ locale: "ru", strength: 1 }`, the filter
+`{ label: { $gte: "A3", $lt: "AA" } }` includes `AЯ`. The Cyrillic letter
+sorts after the number and before the Latin letter at the second position.
+The search variant `ru@collation=search` uses a different order.
+
+| Locale examples | Letter groups in comparison order |
+| --- | --- |
+| `ja` | Latin, kana, Han, other letters |
+| `ko` | Hangul, Han, other letters |
+| `ru`, `uk`, `sr` | Cyrillic, other letters |
+| `sr_Latn` | Latin, Cyrillic, other letters |
+| `ar`, `fa`, `ur` | Arabic, other letters |
+| `el` | Greek, other letters |
+
+Combining marks stay with their base letters. For example, primary-strength
+Greek comparisons treat a decomposed accented alpha as Greek even after a
+Latin prefix. These rules apply to index comparisons. They do not enable
+locale-aware sorting in `find`.
+
 Other ICU variants are unsupported for unique indexes. The revised locale
 weights trigger a one-time rebuild of stored collation keys on upgrade.
 
