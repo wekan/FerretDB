@@ -50,12 +50,23 @@ func newReduce(args ...any) (Operator, error) {
 		)
 	}
 
-	spec, ok := args[0].(*types.Document)
+	return parseReduce(args[0], nil)
+}
+
+func parseReduce(expr any, validate func(any) error) (Operator, error) {
+	spec, ok := expr.(*types.Document)
 	if !ok {
-		return nil, handlererrors.NewCommandErrorMsg(40075, "$reduce only supports an object as its argument")
+		return nil, handlererrors.NewCommandErrorMsg(40075, "$reduce requires an object as an argument, found: "+handlerparams.AliasFromType(expr))
 	}
 
-	if err := validateArrayOptions("$reduce", spec); err != nil {
+	// Extended aliases must be checked before interpreting their scoped
+	// expressions. The original three-option syntax parses in BSON order.
+	withAliases := spec.Has("as") || spec.Has("valueAs") || spec.Has("arrayIndexAs")
+	parseOperand := validate
+	if withAliases {
+		parseOperand = nil
+	}
+	if err := validateArrayOperands("$reduce", spec, parseOperand); err != nil {
 		return nil, err
 	}
 
@@ -79,6 +90,11 @@ func newReduce(args ...any) (Operator, error) {
 		return nil, err
 	}
 
+	if withAliases && validate != nil {
+		if err := validateArrayOperands("$reduce", spec, validate); err != nil {
+			return nil, err
+		}
+	}
 	return &reduce{
 		input:        input,
 		initialValue: initialValue,

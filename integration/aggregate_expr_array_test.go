@@ -1290,3 +1290,42 @@ func TestHigherOrderArrayExpressionTiming(t *testing.T) {
 		})
 	}
 }
+
+// TestAggregateExprReduceValidation separates BSON option order during parsing
+// from semantic operand order during optimization, even with no matching rows.
+func TestAggregateExprReduceValidation(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertOne(ctx, bson.D{{"_id", "present"}})
+	require.NoError(t, err)
+	invalid := bson.D{{"$divide", bson.A{1}}}
+	divide := bson.D{{"$divide", bson.A{1, 0}}}
+	power := bson.D{{"$pow", bson.A{0, -1}}}
+	for _, stage := range []string{"$project", "$set"} {
+		for _, tc := range []struct {
+			name string
+			spec any
+			code int32
+		}{
+			{"Array", bson.A{}, 40075},
+			{"InputBeforeUnknown", bson.D{{"input", invalid}, {"other", true}}, 16020},
+			{"UnknownBeforeInput", bson.D{{"other", true}, {"input", invalid}}, 40076},
+			{"BodyBeforeMissingInput", bson.D{{"in", invalid}}, 16020},
+			{"InitialBeforeMissingBody", bson.D{{"input", bson.A{}}, {"initialValue", invalid}}, 16020},
+			{"UnknownBeforeFolding", bson.D{{"input", divide}, {"other", true}}, 40076},
+			{"InitialBeforeBodyFolding", bson.D{{"in", divide}, {"initialValue", power}, {"input", bson.A{}}}, 28764},
+			{"InputBeforeInitialFolding", bson.D{{"initialValue", power}, {"input", divide}, {"in", 1}}, 2},
+		} {
+			t.Run(stage+"/"+tc.name, func(t *testing.T) {
+				cursor, err := c.Aggregate(ctx, bson.A{bson.D{{"$match", bson.D{{"_id", "absent"}}}}, bson.D{{stage, bson.D{{"v", bson.D{{"$reduce", tc.spec}}}}}}})
+				if err == nil {
+					var rows []bson.D
+					err = cursor.All(ctx, &rows)
+				}
+				var commandErr mongo.CommandError
+				require.ErrorAs(t, err, &commandErr)
+				require.Equal(t, tc.code, commandErr.Code)
+			})
+		}
+	}
+}

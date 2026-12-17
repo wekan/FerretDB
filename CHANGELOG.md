@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Validate `$reduce` operand syntax in BSON field order before reporting
+  missing options. Preserve input, initial value and body order for
+  constant evaluation in `$project` and `$set`.
+
 - Keep large sparse unique writes on MySQL and MariaDB using indexed
   lookups by checking up to 1,024 fingerprints per query. Check multikey
   rows once per write batch.

@@ -127,6 +127,8 @@ func NewOperator(doc *types.Document) (Operator, error) {
 		return parseCond(expr, validateUnfoldedExpression)
 	case "$sortArray":
 		return parseSortArray(expr, validateUnfoldedExpression)
+	case "$reduce":
+		return parseReduce(expr, validateUnfoldedExpression)
 	case "$zip":
 		return parseZip(expr, validateUnfoldedExpression)
 	case "$replaceOne", "$replaceAll":
@@ -137,7 +139,7 @@ func NewOperator(doc *types.Document) (Operator, error) {
 		return parseSetField(operator, expr, validateUnfoldedExpression)
 	case "$switch":
 		return parseSwitch(expr, validateUnfoldedExpression)
-	case "$literal", "$const", "$rand", "$createObjectId", "$map", "$filter", "$reduce", "$let", "$sigmoid", "$median", "$percentile", "$serializeEJSON", "$deserializeEJSON", "$hash", "$hexHash", "$trim", "$ltrim", "$rtrim", "$top", "$bottom", "$topN", "$bottomN", "$firstN", "$lastN", "$minN", "$maxN":
+	case "$literal", "$const", "$rand", "$createObjectId", "$map", "$filter", "$let", "$sigmoid", "$median", "$percentile", "$serializeEJSON", "$deserializeEJSON", "$hash", "$hexHash", "$trim", "$ltrim", "$rtrim", "$top", "$bottom", "$topN", "$bottomN", "$firstN", "$lastN", "$minN", "$maxN":
 		return newOperator(expr)
 	}
 

@@ -48,9 +48,24 @@ func arrayOperatorOperands(operator string) []string {
 // MongoDB reports unknown options before missing operands and validates
 // variable names only after all required operands are present.
 func validateArrayOptions(operator string, spec *types.Document) error {
+	return validateArrayOperands(operator, spec, nil)
+}
+
+func validateArrayOperands(operator string, spec *types.Document, validate func(any) error) error {
 	operands := arrayOperatorOperands(operator)
 	for _, key := range spec.Keys() {
-		if slices.Contains(operands, key) || key == "as" || key == "arrayIndexAs" || (key == "valueAs" && operator == "$reduce") {
+		if slices.Contains(operands, key) {
+			// $reduce parses expressions in BSON order before checking for
+			// missing options. $map and $filter collect their options first.
+			if validate != nil {
+				operand, _ := spec.Get(key)
+				if err := validate(operand); err != nil {
+					return err
+				}
+			}
+			continue
+		}
+		if key == "as" || key == "arrayIndexAs" || (key == "valueAs" && operator == "$reduce") {
 			continue
 		}
 		switch operator {
