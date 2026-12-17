@@ -897,6 +897,12 @@ func (c *collection) SupportsPlanarIndexes() bool { return true }
 
 // SetIndexExpiration persists a change to an ordinary index's TTL.
 func (c *collection) SetIndexExpiration(ctx context.Context, expiration backends.IndexExpiration) (*int32, error) {
+	if expiration.Images != nil {
+		return nil, backends.ErrChangeJournalUnsupported
+	}
+	if expiration.Validation != (backends.ValidationOptions{}) {
+		return nil, backends.ErrValidationUnsupported
+	}
 	return c.r.SetIndexExpiration(ctx, c.dbName, c.name, expiration)
 }
 

@@ -31,6 +31,9 @@ import (
 // SetIndexExpiration updates the existing catalog entry while holding the same
 // collection lock used by document writes and TTL cleanup.
 func (c *collection) SetIndexExpiration(ctx context.Context, expiration backends.IndexExpiration) (*int32, error) {
+	if expiration.Images != nil {
+		return nil, backends.ErrChangeJournalUnsupported
+	}
 	var found bool
 	var old *int32
 	err := c.writeDocuments(ctx, false, func(tx *sql.Tx, id int64) error {
@@ -77,6 +80,16 @@ func (c *collection) SetIndexExpiration(ctx context.Context, expiration backends
 			return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "TTL requires a single-field non-_id B-tree index")
 		}
 
+		if expiration.Validation != (backends.ValidationOptions{}) {
+			options.Validation.Apply(expiration.Validation)
+			encoded, err := json.Marshal(options)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, "UPDATE ferret_collections SET options = "+p(1)+" WHERE collection_id = "+p(2), encoded, id); err != nil {
+				return err
+			}
+		}
 		old = target.ExpireAfterSeconds
 		target.ExpireAfterSeconds = &expiration.Seconds
 		definition, err := marshalIndex(*target)

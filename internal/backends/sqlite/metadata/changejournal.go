@@ -243,17 +243,8 @@ func (r *Registry) SetChangeStreamImages(ctx context.Context, dbName, name strin
 		if c.TimeSeries() {
 			return backends.ErrTimeSeriesUnsupported
 		}
-		if err := refreshLegacyChangeTriggers(ctx, tx, c.TableName, c.Settings.changeJournalID(), false); err != nil {
+		if err := refreshImageTriggers(ctx, tx, c); err != nil {
 			return err
-		}
-		id, err := databaseJournalID(ctx, tx)
-		if err != nil {
-			return err
-		}
-		if id != "" {
-			if err := refreshLegacyChangeTriggers(ctx, tx, c.TableName, id, true); err != nil {
-				return err
-			}
 		}
 		previous := c.Settings.Validation
 		change := backends.CollectionChange{Operation: "modify", Name: c.Name, UUID: c.Settings.UUID,
@@ -419,4 +410,20 @@ func (r *Registry) SetValidation(ctx context.Context, dbName, name string, optio
 		return recordWatchedCollectionChanges(ctx, tx, dbName, c.Settings.changeJournalID(), change)
 
 	})
+}
+
+func refreshImageTriggers(ctx context.Context, tx *fsql.Tx, c *Collection) error {
+	if err := refreshLegacyChangeTriggers(ctx, tx, c.TableName, c.Settings.changeJournalID(), false); err != nil {
+		return err
+	}
+	id, err := databaseJournalID(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if id != "" {
+		if err := refreshLegacyChangeTriggers(ctx, tx, c.TableName, id, true); err != nil {
+			return err
+		}
+	}
+	return nil
 }

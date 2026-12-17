@@ -15,6 +15,7 @@
 package integration
 
 import (
+	"context"
 	"math"
 	"testing"
 	"time"
@@ -1270,4 +1271,83 @@ func TestGeoIntersectsCollectionCRS(t *testing.T) {
 		require.ErrorAs(t, err, &commandErr)
 		require.EqualValues(t, 2, commandErr.Code)
 	}
+}
+
+func TestCollModIndexOptions(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		t.Skip("requires native change streams")
+	}
+	ctx, c := setup.Setup(t)
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	db := c.Database()
+	requireChangeStreamTopology(t, ctx, db)
+	name, err := c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"expires", 1}}, Options: options.Index().SetExpireAfterSeconds(120)})
+	require.NoError(t, err)
+	stream, err := c.Watch(ctx, mongo.Pipeline{}, options.ChangeStream().SetShowExpandedEvents(true))
+	require.NoError(t, err)
+	defer stream.Close(ctx)
+	modify := func(index, level string, seconds int32, enabled bool) (bson.M, error) {
+		var result bson.M
+		err := db.RunCommand(ctx, bson.D{{"collMod", c.Name()}, {"index", bson.M{"name": index, "expireAfterSeconds": seconds}},
+			{"validator", bson.M{"qty": bson.M{"$gt": 0}}}, {"validationLevel", level}, {"changeStreamPreAndPostImages", bson.M{"enabled": enabled}}}).Decode(&result)
+		return result, err
+	}
+	_, err = modify("missing", "strict", 30, true)
+	require.Error(t, err)
+	_, err = modify(name, "invalid", 30, true)
+	require.Error(t, err)
+	reply, err := modify(name, "strict", 60, true)
+	require.NoError(t, err)
+	require.EqualValues(t, 120, reply["expireAfterSeconds_old"])
+	require.EqualValues(t, 60, reply["expireAfterSeconds_new"])
+	require.True(t, stream.Next(ctx), "%v", stream.Err())
+	var event bson.M
+	require.NoError(t, stream.Decode(&event))
+	require.Equal(t, "modify", event["operationType"])
+	d := event["operationDescription"].(bson.M)
+	require.Equal(t, name, d["index"].(bson.M)["name"])
+	require.EqualValues(t, 60, d["index"].(bson.M)["expireAfterSeconds"])
+	require.Equal(t, "strict", d["validationLevel"])
+	require.Equal(t, bson.M{"enabled": true}, d["changeStreamPreAndPostImages"])
+	before := event["stateBeforeChange"].(bson.M)["collectionOptions"].(bson.M)
+	require.NotContains(t, before, "validator")
+	require.NotContains(t, before, "changeStreamPreAndPostImages")
+	_, err = c.InsertOne(ctx, bson.M{"qty": 0})
+	var rejected mongo.ServerError
+	require.ErrorAs(t, err, &rejected)
+	require.True(t, rejected.HasErrorCode(121))
+	reply, err = modify(name, "off", 90, false)
+	require.NoError(t, err)
+	require.EqualValues(t, 60, reply["expireAfterSeconds_old"])
+	_, err = c.InsertOne(ctx, bson.M{"qty": 0})
+	require.NoError(t, err)
+}
+
+func TestCollModIndexValidation(t *testing.T) {
+	ctx, c := setup.Setup(t)
+	key := bson.D{{"expires", 1}}
+	_, err := c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: key})
+	require.NoError(t, err)
+	cmd := bson.D{{"collMod", c.Name()}, {"index", bson.M{"keyPattern": key, "expireAfterSeconds": 90}}, {"validator", bson.M{"qty": bson.M{"$gt": 0}}}}
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+		// A backend without image journals must reject all parts together.
+		require.Error(t, c.Database().RunCommand(ctx, append(cmd, bson.E{Key: "changeStreamPreAndPostImages", Value: bson.M{"enabled": true}})).Err())
+		_, err = c.InsertOne(ctx, bson.M{"qty": 0})
+		require.NoError(t, err)
+	}
+	var reply bson.M
+	err = c.Database().RunCommand(ctx, cmd).Decode(&reply)
+	if setup.IsMySQL(t) {
+		require.Error(t, err)
+		return
+	}
+	require.NoError(t, err)
+	require.NotContains(t, reply, "expireAfterSeconds_old")
+	require.EqualValues(t, 90, reply["expireAfterSeconds_new"])
+	_, err = c.InsertOne(ctx, bson.M{"qty": 0})
+	var rejected mongo.ServerError
+	require.ErrorAs(t, err, &rejected)
+	require.True(t, rejected.HasErrorCode(121))
 }

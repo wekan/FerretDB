@@ -145,13 +145,30 @@ func (r *Registry) SetIndexExpiration(ctx context.Context, dbName, name string, 
 		target.StatsSince = time.Now().UTC()
 		old = target.ExpireAfterSeconds
 		target.ExpireAfterSeconds = &expiration.Seconds
+		index := must.NotFail(types.NewDocument("name", target.Name, "expireAfterSeconds", expiration.Seconds))
+		change := backends.CollectionChange{Operation: "modify", Name: name, UUID: c.UUID, ModifiedIndex: index}
+		if expiration.Images != nil || expiration.Validation != (backends.ValidationOptions{}) {
+			table := pgx.Identifier{dbName, c.TableName}.Sanitize()
+			if _, err := tx.Exec(ctx, "LOCK TABLE "+table+" IN SHARE ROW EXCLUSIVE MODE"); err != nil {
+				return err
+			}
+			previous := c.Validation
+			change.PreviousValidation = &previous
+			change.ImagesEnabled = c.ChangeStreamImages != nil && *c.ChangeStreamImages
+			change.Validation = expiration.Validation
+			c.Validation.Apply(expiration.Validation)
+			if expiration.Images != nil {
+				if err := refreshImageTriggers(ctx, tx, dbName, c); err != nil {
+					return err
+				}
+				change.ModifiedImages = expiration.Images
+				c.ChangeStreamImages = expiration.Images
+			}
+		}
 		if err := writeCollectionIndexMetadata(ctx, tx, dbName, c); err != nil {
 			return err
 		}
-		index := must.NotFail(types.NewDocument("name", target.Name, "expireAfterSeconds", expiration.Seconds))
-		return recordWatchedCollectionChanges(ctx, tx, dbName, c.changeJournalID(), backends.CollectionChange{
-			Operation: "modify", Name: name, UUID: c.UUID, ModifiedIndex: index,
-		})
+		return recordWatchedCollectionChanges(ctx, tx, dbName, c.changeJournalID(), change)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, backends.NewError(backends.ErrorCodeCollectionDoesNotExist, nil)

@@ -27,6 +27,9 @@ type IndexExpiration struct {
 	Name    string
 	Key     []IndexKeyPair
 	Seconds int32
+	// Companion options must commit in the same transaction as the TTL.
+	Validation ValidationOptions
+	Images     *bool
 }
 
 // SetIndexExpiration changes an index TTL and returns its previous value, if set.

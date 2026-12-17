@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Combine index TTL changes and collection validation in one atomic
+  `collMod` on SQLite, native PostgreSQL and the shared SQL store. SQLite
+  and native PostgreSQL can also change the image policy and report all
+  requested options in one expanded change-stream event.
+
 - Change collection validation and change-stream image settings atomically
   in one `collMod` on SQLite and native PostgreSQL. Expanded streams report
   one `modify` event with the previous collection settings, including on resume.

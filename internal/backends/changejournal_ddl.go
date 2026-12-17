@@ -69,6 +69,9 @@ func (c CollectionChange) EventFields(database string) (*types.Document, error) 
 			if err := c.Validation.AppendTo(description); err != nil {
 				return nil, err
 			}
+			if c.ModifiedIndex != nil {
+				description.Set("index", c.ModifiedIndex)
+			}
 			if c.ModifiedImages != nil {
 				description.Set("changeStreamPreAndPostImages", must.NotFail(types.NewDocument("enabled", *c.ModifiedImages)))
 			}

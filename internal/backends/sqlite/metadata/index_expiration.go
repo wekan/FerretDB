@@ -80,14 +80,28 @@ func (r *Registry) SetIndexExpiration(ctx context.Context, dbName, name string, 
 		old = target.ExpireAfterSeconds
 		target.ExpireAfterSeconds = &expiration.Seconds
 		changedName = target.Name
+		index := must.NotFail(types.NewDocument("name", target.Name, "expireAfterSeconds", expiration.Seconds))
+		change := backends.CollectionChange{Operation: "modify", Name: name, UUID: c.Settings.UUID, ModifiedIndex: index}
+		if expiration.Images != nil || expiration.Validation != (backends.ValidationOptions{}) {
+
+			previous := c.Settings.Validation
+			change.PreviousValidation = &previous
+			change.ImagesEnabled = c.Settings.ChangeStreamImages != nil && *c.Settings.ChangeStreamImages
+			change.Validation = expiration.Validation
+			c.Settings.Validation.Apply(expiration.Validation)
+			if expiration.Images != nil {
+				if err := refreshImageTriggers(ctx, tx, c); err != nil {
+					return err
+				}
+				change.ModifiedImages = expiration.Images
+				c.Settings.ChangeStreamImages = expiration.Images
+			}
+		}
 		q = fmt.Sprintf("UPDATE %q SET settings = ? WHERE name = ? AND table_name = ?", metadataTableName)
 		if _, err := tx.ExecContext(ctx, q, &c.Settings, c.Name, c.TableName); err != nil {
 			return err
 		}
-		index := must.NotFail(types.NewDocument("name", target.Name, "expireAfterSeconds", expiration.Seconds))
-		return recordWatchedCollectionChanges(ctx, tx, dbName, c.Settings.changeJournalID(), backends.CollectionChange{
-			Operation: "modify", Name: name, UUID: c.Settings.UUID, ModifiedIndex: index,
-		})
+		return recordWatchedCollectionChanges(ctx, tx, dbName, c.Settings.changeJournalID(), change)
 	})
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, backends.NewError(backends.ErrorCodeCollectionDoesNotExist, nil)

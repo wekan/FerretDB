@@ -48,7 +48,10 @@ func testTTL(t *testing.T, ctx context.Context, c *collection) {
 		index, {Name: "token", Key: []backends.IndexKeyPair{{Field: "token"}}, Unique: true},
 	}})
 	require.NoError(t, err)
-	old, err := c.SetIndexExpiration(ctx, backends.IndexExpiration{Name: "dates", Seconds: 3600})
+	enabled := true
+	_, err = c.SetIndexExpiration(ctx, backends.IndexExpiration{Name: "dates", Seconds: 1, Images: &enabled})
+	require.ErrorIs(t, err, backends.ErrChangeJournalUnsupported)
+	old, err := c.SetIndexExpiration(ctx, backends.IndexExpiration{Name: "dates", Seconds: 3600, Validation: backends.ValidationOptions{Level: "moderate"}})
 	require.NoError(t, err)
 	require.Nil(t, old)
 	old, err = c.SetIndexExpiration(ctx, backends.IndexExpiration{Key: index.Key})
@@ -58,6 +61,7 @@ func testTTL(t *testing.T, ctx context.Context, c *collection) {
 	list, err := c.ListIndexes(ctx, &backends.ListIndexesParams{})
 	require.NoError(t, err)
 	require.Len(t, list.Indexes, 3)
+	require.Equal(t, "moderate", list.Validation.Level)
 	index = list.Indexes[1]
 	require.Equal(t, "dates", index.Name)
 	require.NotNil(t, index.ExpireAfterSeconds)

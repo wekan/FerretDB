@@ -253,19 +253,8 @@ func (r *Registry) SetChangeStreamImages(ctx context.Context, dbName, name strin
 		if _, err := tx.Exec(ctx, "LOCK TABLE "+table+" IN SHARE ROW EXCLUSIVE MODE"); err != nil {
 			return err
 		}
-		collectionJournal := &changeJournal{dbName: dbName, table: changeJournalName(dbName, c.changeJournalID())}
-		if err := collectionJournal.refreshJournalTriggerFunction(ctx, tx); err != nil {
+		if err := refreshImageTriggers(ctx, tx, dbName, c); err != nil {
 			return err
-		}
-		id, err := databaseJournalID(ctx, tx, dbName)
-		if err != nil {
-			return err
-		}
-		if id != "" {
-			journal := &changeJournal{dbName: dbName, table: changeJournalName(dbName, id), databaseWide: true}
-			if err := journal.refreshJournalTriggerFunction(ctx, tx); err != nil {
-				return err
-			}
 		}
 		previous := c.Validation
 		change := backends.CollectionChange{Operation: "modify", Name: c.Name, UUID: c.UUID,
@@ -562,5 +551,23 @@ func (r *Registry) SetValidation(ctx context.Context, dbName, name string, optio
 		return err
 	}
 	r.colls[dbName][name] = c
+	return nil
+}
+
+func refreshImageTriggers(ctx context.Context, tx pgx.Tx, dbName string, c *Collection) error {
+	collectionJournal := &changeJournal{dbName: dbName, table: changeJournalName(dbName, c.changeJournalID())}
+	if err := collectionJournal.refreshJournalTriggerFunction(ctx, tx); err != nil {
+		return err
+	}
+	id, err := databaseJournalID(ctx, tx, dbName)
+	if err != nil {
+		return err
+	}
+	if id != "" {
+		journal := &changeJournal{dbName: dbName, table: changeJournalName(dbName, id), databaseWide: true}
+		if err := journal.refreshJournalTriggerFunction(ctx, tx); err != nil {
+			return err
+		}
+	}
 	return nil
 }

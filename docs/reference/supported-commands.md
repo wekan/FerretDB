@@ -211,8 +211,28 @@ db.runCommand({
 ```
 
 This example replaces the existing validator. Omit `validator` to keep
-the current predicate while changing its enforcement. Issue index TTL
-changes separately.
+the current predicate while changing its enforcement.
+
+SQLite and native PostgreSQL also accept an index TTL change in the same
+command. The shared SQL store supports combining TTL and validation. If
+the backend lacks a requested feature, the command fails before applying
+any part of the change. On the dedicated MySQL backend, use the index
+option alone.
+
+For example, given an existing single-field B-tree index on `expires`,
+the following command sets its TTL to one hour and enables strict checks.
+
+```javascript
+db.runCommand({
+  collMod: "orders",
+  index: { keyPattern: { expires: 1 }, expireAfterSeconds: 3600 },
+  validationLevel: "strict"
+})
+```
+
+The reply includes `expireAfterSeconds_new` and, for an existing TTL
+index, `expireAfterSeconds_old`. An invalid validator or missing index
+leaves both the original expiration and collection settings intact.
 
 By default, `strict` checks inserts and modified documents. The default
 `error` action rejects failures with code 121. Use `moderate` to keep

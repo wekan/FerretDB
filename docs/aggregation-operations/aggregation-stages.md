@@ -858,7 +858,9 @@ collection and database watches receive a `modify` event containing
 command repeats the current setting. On SQLite and native PostgreSQL,
 a [combined validation and image change](../reference/supported-commands.md#collection-validation)
 produces one `modify` event. Its `operationDescription` includes the
-requested validation options and image setting. Inspect
+requested validation options and image setting. When the same command
+changes an index TTL, the event also includes `operationDescription.index`
+with the index name and new `expireAfterSeconds`. Inspect
 `stateBeforeChange.collectionOptions` for the previous settings.
 Upgrading the server applies the default
 to future writes. Previously recorded events keep their image eligibility.

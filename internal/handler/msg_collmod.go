@@ -158,7 +158,7 @@ func (h *Handler) MsgCollMod(connCtx context.Context, msg *wire.OpMsg) (*wire.Op
 func (h *Handler) modifyIndexExpiration(ctx context.Context, doc *types.Document) (*wire.OpMsg, error) {
 	for _, key := range doc.Keys() {
 		switch key {
-		case "collMod", "index", "$db", "$clusterTime", "$readPreference", "lsid", "writeConcern", "comment",
+		case "collMod", "index", "validator", "validationLevel", "validationAction", "changeStreamPreAndPostImages", "$db", "$clusterTime", "$readPreference", "lsid", "writeConcern", "comment",
 			"apiVersion", "apiStrict", "apiDeprecationErrors":
 		default:
 			return nil, common.Unimplemented(doc, key)
@@ -211,6 +211,15 @@ func (h *Handler) modifyIndexExpiration(ctx context.Context, doc *types.Document
 		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, "expireAfterSeconds must be between 0 and 2147483647")
 	}
 	expiration.Seconds = int32(seconds)
+	expiration.Validation, err = common.ParseValidation(doc)
+	if err != nil {
+		return nil, err
+	}
+	images, _ := doc.Get("changeStreamPreAndPostImages")
+	expiration.Images, err = parseChangeStreamImages("collMod", images)
+	if err != nil {
+		return nil, err
+	}
 
 	dbName, err := common.GetRequiredParam[string](doc, "$db")
 	if err != nil {
@@ -232,7 +241,7 @@ func (h *Handler) modifyIndexExpiration(ctx context.Context, doc *types.Document
 	switch {
 	case backends.ErrorCodeIs(err, backends.ErrorCodeCollectionDoesNotExist):
 		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrNamespaceNotFound, "ns does not exist")
-	case errors.Is(err, backends.ErrIndexExpirationUnsupported):
+	case errors.Is(err, backends.ErrIndexExpirationUnsupported), errors.Is(err, backends.ErrValidationUnsupported), errors.Is(err, backends.ErrChangeJournalUnsupported):
 		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrNotImplemented, err.Error())
 	case err != nil:
 		return nil, err
