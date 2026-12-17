@@ -114,8 +114,18 @@ func (tx *transaction) Commit() error {
 		if unknownCommitResult(err) {
 			return fmt.Errorf("%w: %w", backends.ErrCommitResultUnknown, err)
 		}
+		return transactionConflict(err)
 	} else {
 		tx.catalog.Publish()
+	}
+	return err
+}
+
+// Only explicit serialization failures and deadlock victims warrant replay.
+func transactionConflict(err error) error {
+	var server *pgconn.PgError
+	if errors.As(err, &server) && (server.Code == "40001" || server.Code == "40P01") {
+		return fmt.Errorf("%w: %w", backends.ErrTransactionConflict, err)
 	}
 	return err
 }
@@ -164,7 +174,7 @@ func (c *collection) withTransaction(ctx context.Context, p *pgxpool.Pool, optio
 	defer tx.mu.Unlock()
 	// Keep operation-level rollback so the insert handler can recover the
 	// original write error index by replaying failed batches one row at a time.
-	return pgx.BeginFunc(ctx, tx.tx, work)
+	return transactionConflict(pgx.BeginFunc(ctx, tx.tx, work))
 }
 
 // query opens a PostgreSQL cursor and reads its results in bounded batches.

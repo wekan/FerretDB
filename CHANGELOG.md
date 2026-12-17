@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Return WriteConflict (112) with TransientTransactionError for native
+  PostgreSQL serialization failures and deadlocks during transactional
+  data writes and commit. Test automatic driver retries and lost commit
+  replies against a live PostgreSQL server.
+
 - Return TransactionCommitted (256) when a client continues or aborts a
   committed transaction. Repeating the commit still succeeds.
 - Preserve an uncertain native PostgreSQL commit outcome when the connection

@@ -38,6 +38,11 @@ func NewRolledBackTransactionError(err error) error {
 	return &CommandError{code: ErrNoSuchTransaction, err: err, transactionLabel: "TransientTransactionError"}
 }
 
+// NewWriteConflictError permits a retry from the beginning of a transaction.
+func NewWriteConflictError(err error) error {
+	return &CommandError{code: ErrWriteConflict, err: err, transactionLabel: "TransientTransactionError"}
+}
+
 // NewUnknownCommitError lets drivers retry commit and add UnknownTransactionCommitResult.
 func NewUnknownCommitError(err error) error {
 	return &CommandError{code: ErrHostUnreachable, err: err, transactionLabel: "RetryableWriteError"}

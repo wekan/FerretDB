@@ -49,6 +49,8 @@ func transactionError(err error) error {
 		return handlererrors.NewRolledBackTransactionError(err)
 	case errors.Is(err, backends.ErrCommitResultUnknown):
 		return handlererrors.NewUnknownCommitError(backends.ErrCommitResultUnknown)
+	case errors.Is(err, backends.ErrTransactionConflict):
+		return handlererrors.NewWriteConflictError(backends.ErrTransactionConflict)
 	case errors.Is(err, session.ErrTransactionCommitted):
 		return handlererrors.NewCommandErrorMsg(handlererrors.ErrTransactionCommitted, err.Error())
 	case errors.Is(err, session.ErrNoSuchTransaction):

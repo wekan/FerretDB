@@ -17,10 +17,12 @@ package integration
 import (
 	"context"
 	"errors"
+	"flag"
 	"os"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/bson"
@@ -30,6 +32,7 @@ import (
 	"go.mongodb.org/mongo-driver/mongo/readconcern"
 
 	"github.com/FerretDB/FerretDB/integration/setup"
+	"github.com/FerretDB/FerretDB/internal/util/testutil"
 )
 
 // TestSessionsTransactions checks wire session commands, missing transactions,
@@ -1130,4 +1133,71 @@ func TestTransactionTimeSeriesReads(t *testing.T) {
 	n, err = series.CountDocuments(ctx, filter)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, n)
+}
+
+// TestTransactionWriteConflict uses a second PostgreSQL connection to
+// modify a row outside the in-process mutation lock after a snapshot read.
+func TestTransactionWriteConflict(t *testing.T) {
+	if !setup.IsPostgreSQL(t) {
+		t.Skip("requires native PostgreSQL")
+	}
+	ctx, coll := setup.Setup(t)
+	cfg, err := pgx.ParseConfig(flag.Lookup("postgresql-url").Value.String())
+	require.NoError(t, err)
+	cfg.Database = testutil.DirectoryName(t)
+	conn, err := pgx.ConnectConfig(ctx, cfg)
+	require.NoError(t, err)
+	defer conn.Close(ctx)
+	doc := bson.D{{"_id", "original"}}
+	_, err = coll.InsertOne(ctx, doc)
+	require.NoError(t, err)
+	var table string
+	require.NoError(t, conn.QueryRow(ctx, "SELECT table_name FROM information_schema.columns WHERE table_schema=$1 AND column_name='_jsonb' AND starts_with(table_name,lower($2))", coll.Database().Name(), coll.Name()).Scan(&table))
+	target := pgx.Identifier{coll.Database().Name(), table}.Sanitize()
+	interfere := func() {
+		t.Helper()
+		tag, err := conn.Exec(ctx, "UPDATE "+target+" SET _jsonb=_jsonb WHERE _jsonb->>'_id'='original'")
+		require.NoError(t, err)
+		require.EqualValues(t, 1, tag.RowsAffected())
+
+	}
+	sess, err := coll.Database().Client().StartSession()
+	require.NoError(t, err)
+	defer sess.EndSession(ctx)
+	tx := mongo.NewSessionContext(ctx, sess)
+	for _, op := range []string{"update", "delete"} {
+		require.NoError(t, sess.StartTransaction())
+		require.NoError(t, coll.FindOne(tx, doc).Err())
+		interfere()
+		if op == "update" {
+			_, err = coll.UpdateOne(tx, doc, bson.D{{"$set", bson.D{{"changed", true}}}})
+		} else {
+			_, err = coll.DeleteOne(tx, doc)
+		}
+		var ce mongo.CommandError
+		require.ErrorAs(t, err, &ce, op)
+		require.EqualValues(t, 112, ce.Code, op)
+		require.Equal(t, "WriteConflict", ce.Name)
+		require.True(t, ce.HasErrorLabel("TransientTransactionError"))
+		require.False(t, ce.HasErrorLabel("UnknownTransactionCommitResult"))
+		require.NoError(t, sess.AbortTransaction(ctx))
+		require.NoError(t, coll.FindOne(ctx, bson.D{{"_id", "original"}, {"changed", bson.D{{"$exists", false}}}}).Err())
+	}
+
+	attempts := 0
+	retryCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	_, err = sess.WithTransaction(retryCtx, func(tx mongo.SessionContext) (any, error) {
+		attempts++
+		if err := coll.FindOne(tx, doc).Err(); err != nil {
+			return nil, err
+		}
+		if attempts == 1 {
+			interfere()
+		}
+		return coll.UpdateOne(tx, doc, bson.D{{"$inc", bson.D{{"count", 1}}}})
+	})
+	require.NoError(t, err)
+	require.Equal(t, 2, attempts)
+	require.NoError(t, coll.FindOne(ctx, bson.D{{"_id", "original"}, {"count", 1}}).Err())
 }

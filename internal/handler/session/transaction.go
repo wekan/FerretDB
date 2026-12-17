@@ -264,6 +264,7 @@ func (r *Registry) FinishTransaction(ctx context.Context, request *types.Documen
 	err = storage.Commit()
 	tx.committed = err == nil
 	tx.commitUnknown = errors.Is(err, backends.ErrCommitResultUnknown)
+	tx.rolledBack = errors.Is(err, backends.ErrTransactionConflict)
 	return err
 }
 

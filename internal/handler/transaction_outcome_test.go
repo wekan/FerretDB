@@ -37,4 +37,13 @@ func TestTransactionCommitOutcome(t *testing.T) {
 	labels := doc.Get("errorLabels").(*wirebson.Array)
 	require.Equal(t, 1, labels.Len())
 	require.Equal(t, "RetryableWriteError", labels.Get(0))
+	err = transactionError(fmt.Errorf("private backend details: %w", backends.ErrTransactionConflict))
+	require.ErrorAs(t, err, &ce)
+	doc = ce.Document()
+	require.Equal(t, int32(112), doc.Get("code"))
+	require.Equal(t, "WriteConflict", doc.Get("codeName"))
+	require.NotContains(t, doc.Get("errmsg"), "private")
+	labels = doc.Get("errorLabels").(*wirebson.Array)
+	require.Equal(t, 1, labels.Len())
+	require.Equal(t, "TransientTransactionError", labels.Get(0))
 }

@@ -18,6 +18,9 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net"
+	"os"
+	"sync/atomic"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -25,6 +28,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/util/testutil"
 )
 
 type failedCommitTx struct {
@@ -42,6 +46,10 @@ func (unsentCommit) SafeToRetry() bool { return true }
 
 func TestTransactionCommitOutcome(t *testing.T) {
 	t.Parallel()
+	for _, code := range []string{"40001", "40P01"} {
+		require.ErrorIs(t, transactionConflict(&pgconn.PgError{Code: code}), backends.ErrTransactionConflict)
+	}
+	require.NotErrorIs(t, transactionConflict(&pgconn.PgError{Code: "23505"}), backends.ErrTransactionConflict)
 	for _, tc := range []struct {
 		cause   error
 		unknown bool
@@ -66,4 +74,83 @@ func TestTransactionCommitOutcome(t *testing.T) {
 			require.NotErrorIs(t, err, backends.ErrCommitResultUnknown)
 		}
 	}
+}
+
+// lostReplyConn discards the next reply after the server sends it.
+type lostReplyConn struct {
+	net.Conn
+	armed atomic.Bool
+}
+
+func (c *lostReplyConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	if n > 0 && c.armed.Swap(false) {
+		_ = c.Conn.Close()
+		return 0, io.ErrUnexpectedEOF
+	}
+	return n, err
+}
+
+func TestLiveTransactionOutcome(t *testing.T) {
+	base := os.Getenv("TEST_POSTGRESQL_URL")
+	if base == "" {
+		t.Skip("requires a PostgreSQL test server")
+	}
+	ctx := testutil.Ctx(t)
+	uri := testutil.TestPostgreSQLURI(t, ctx, base)
+	observer, err := pgx.Connect(ctx, uri)
+	require.NoError(t, err)
+	defer observer.Close(ctx)
+	_, err = observer.Exec(ctx, "CREATE TABLE public.commit_probe(id int PRIMARY KEY)")
+	require.NoError(t, err)
+
+	cfg, err := pgx.ParseConfig(uri)
+	require.NoError(t, err)
+	dial := cfg.DialFunc
+	var stream *lostReplyConn
+	cfg.DialFunc = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		conn, err := dial(ctx, network, addr)
+		if err != nil {
+			return nil, err
+		}
+		stream = &lostReplyConn{Conn: conn}
+		return stream, nil
+	}
+	writer, err := pgx.ConnectConfig(ctx, cfg)
+	require.NoError(t, err)
+	defer writer.Close(ctx)
+	raw, err := writer.Begin(ctx)
+	require.NoError(t, err)
+	_, err = raw.Exec(ctx, "INSERT INTO public.commit_probe VALUES (1)")
+	require.NoError(t, err)
+	tx := transaction{tx: raw, lifetime: ctx}
+	stream.armed.Store(true)
+	require.ErrorIs(t, tx.Commit(), backends.ErrCommitResultUnknown)
+	require.False(t, stream.armed.Load())
+	var n int
+	require.NoError(t, observer.QueryRow(ctx, "SELECT count(*) FROM public.commit_probe").Scan(&n))
+	require.Equal(t, 1, n)
+
+	// Both serializable transactions observe the same predicate before either
+	// inserts. Committing one forces PostgreSQL to reject the other at commit.
+	other, err := pgx.Connect(ctx, uri)
+	require.NoError(t, err)
+	defer other.Close(ctx)
+	start := func(conn *pgx.Conn) pgx.Tx {
+		raw, err := conn.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
+		require.NoError(t, err)
+		require.NoError(t, raw.QueryRow(ctx, "SELECT count(*) FROM public.commit_probe").Scan(&n))
+		require.Equal(t, 1, n)
+		return raw
+	}
+	first, second := start(observer), start(other)
+	_, err = first.Exec(ctx, "INSERT INTO public.commit_probe VALUES (2)")
+	require.NoError(t, err)
+	_, err = second.Exec(ctx, "INSERT INTO public.commit_probe VALUES (3)")
+	require.NoError(t, err)
+	require.NoError(t, first.Commit(ctx))
+	victim := transaction{tx: second, lifetime: ctx}
+	require.ErrorIs(t, victim.Commit(), backends.ErrTransactionConflict)
+	require.NoError(t, observer.QueryRow(ctx, "SELECT count(*) FROM public.commit_probe WHERE id=3").Scan(&n))
+	require.Zero(t, n)
 }

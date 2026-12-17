@@ -33,6 +33,7 @@ const ErrCannotIndexParallelArrays = ErrorCode(171) // CannotIndexParallelArrays
 const ErrHashedIndexArray = ErrorCode(16766)
 
 const (
+	ErrWriteConflict                      = ErrorCode(112)   // WriteConflict
 	ErrHostUnreachable                    = ErrorCode(6)     // HostUnreachable
 	ErrTransactionCommitted               = ErrorCode(256)   // TransactionCommitted
 	ErrNoSuchTransaction                  = ErrorCode(251)   // NoSuchTransaction

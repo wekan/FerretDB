@@ -504,6 +504,9 @@ func (c *collection) DeleteAll(ctx context.Context, params *backends.DeleteAllPa
 	}
 	res, err := exec(ctx, q, args...)
 	if err != nil {
+		if boundTransaction(ctx) != nil {
+			err = transactionConflict(err)
+		}
 		return nil, lazyerrors.Error(err)
 	}
 
