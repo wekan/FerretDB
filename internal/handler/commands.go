@@ -480,7 +480,7 @@ func (h *Handler) localRoleContext(ctx context.Context, name string, msg *wire.O
 	}
 	ctx = common.WithUserRoles(ctx, roles)
 	switch name {
-	case "getMore", "explain", "find", "aggregate", "count", "distinct", "listCollections", "listIndexes", "insert", "update", "delete", "findAndModify", "findandmodify", "create", "drop", "createIndexes", "dropIndexes":
+	case "getMore", "explain", "find", "aggregate", "count", "distinct", "listCollections", "listIndexes", "collStats", "dbStats", "dbstats", "insert", "update", "delete", "findAndModify", "findandmodify", "create", "drop", "createIndexes", "dropIndexes":
 		header, err := msg.Section0()
 		if err != nil {
 			return nil, err

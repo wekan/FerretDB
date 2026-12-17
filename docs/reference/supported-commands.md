@@ -667,6 +667,30 @@ additional restrictions. Custom roles, inheritance, complete command and
 cursor authorization, and collection-specific privileges remain unsupported.
 Do not use these checks as a tenant security boundary.
 
+#### List accessible databases
+
+Run `listDatabases` on `admin`. For example, an account with a local
+`read` grant on `reports` can check whether that database exists.
+
+```javascript
+db.getSiblingDB("admin").runCommand({
+  listDatabases: 1,
+  authorizedDatabases: true,
+  nameOnly: true,
+  filter: { name: "reports" }
+})
+```
+
+Local SCRAM users see only existing databases for which they have a grant.
+Omitting `authorizedDatabases` gives the same result. Only the trusted setup
+account can request `authorizedDatabases: false` in this mode. With
+`nameOnly: true`, filters see only names. Otherwise, size totals include
+only the databases in the filtered result.
+
+`dbStats`, `collStats` and `listCollections` require a grant on the target
+database. Since local grants cover a whole database, `authorizedCollections`
+does not narrow a granted database to individual collections.
+
 #### Inspect your own account
 
 A local SCRAM user can request their own account by name in the authentication
@@ -1977,12 +2001,12 @@ The local suite exercises these plans on Turso and DuckDB.
 | `listCollections`                 |                                |                           | ✅     |                                                           |
 |                                   | `filter`                       |                           | ✅     |                                                           |
 |                                   | `nameOnly`                     |                           | ✅     |                                                           |
-|                                   | `authorizedCollections`        |                           | ⚠️     | [Issue](https://github.com/FerretDB/FerretDB/issues/3770) |
+|                                   | `authorizedCollections`        |                           | ⚠️     | Database-wide grants only |
 |                                   | `comment`                      |                           | ⚠️     |                                                           |
 | `listDatabases`                   |                                |                           | ✅     |                                                           |
 |                                   | `filter`                       |                           | ✅     |                                                           |
 |                                   | `nameOnly`                     |                           | ✅     |                                                           |
-|                                   | `authorizedDatabases`          |                           | ⚠️     | [Issue](https://github.com/FerretDB/FerretDB/issues/3769) |
+|                                   | `authorizedDatabases`          |                           | ⚠️     | Uses local database grants |
 |                                   | `comment`                      |                           | ⚠️     | Ignored                                                   |
 | `listIndexes`                     |                                |                           | ✅     | Reports effective locale options and omits binary collation. |
 |                                   | `cursor.batchSize`             |                           | ⚠️     | Ignored                                                   |

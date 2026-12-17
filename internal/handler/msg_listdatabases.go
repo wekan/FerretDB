@@ -20,6 +20,7 @@ import (
 	"github.com/FerretDB/wire"
 
 	"github.com/FerretDB/FerretDB/internal/handler/common"
+	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/lazyerrors"
@@ -43,15 +44,21 @@ func (h *Handler) MsgListDatabases(connCtx context.Context, msg *wire.OpMsg) (*w
 
 	common.Ignored(document, h.L, "comment")
 
-	// TODO https://github.com/FerretDB/FerretDB/issues/3769
-	common.Ignored(document, h.L, "authorizedDatabases")
-
+	if db, _ := document.Get("$db"); db != "admin" {
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrUnauthorized, "listDatabases may only be run against the admin database.")
+	}
+	authorized, err := common.GetOptionalNullParam(document, "authorizedDatabases", true)
+	if err != nil {
+		return nil, err
+	}
 	var nameOnly bool
-
 	if v, _ := document.Get("nameOnly"); v != nil {
 		if nameOnly, err = handlerparams.GetBoolOptionalParam("nameOnly", v); err != nil {
 			return nil, err
 		}
+	}
+	if !authorized && !common.CanListAllDatabases(connCtx) {
+		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrUnauthorized, "Insufficient permissions to list all databases")
 	}
 
 	res, err := h.b.ListDatabases(connCtx, nil)
@@ -64,23 +71,28 @@ func (h *Handler) MsgListDatabases(connCtx context.Context, msg *wire.OpMsg) (*w
 	databases := types.MakeArray(len(res.Databases))
 
 	for _, dbInfo := range res.Databases {
-		db, err := h.b.Database(dbInfo.Name)
-		if err != nil {
-			h.L.WarnContext(connCtx, "Failed to get database", logging.Error(err))
+		if !common.HasDatabaseRole(connCtx, dbInfo.Name, false) {
 			continue
 		}
+		d := must.NotFail(types.NewDocument("name", dbInfo.Name))
+		var size int64
+		if !nameOnly {
+			db, err := h.b.Database(dbInfo.Name)
+			if err != nil {
+				h.L.WarnContext(connCtx, "Failed to get database", logging.Error(err))
+				continue
+			}
 
-		stats, err := db.Stats(connCtx, nil)
-		if err != nil {
-			h.L.WarnContext(connCtx, "Failed to get database stats", logging.Error(err))
-			continue
+			stats, err := db.Stats(connCtx, nil)
+			if err != nil {
+				h.L.WarnContext(connCtx, "Failed to get database stats", logging.Error(err))
+				continue
+			}
+
+			size = stats.SizeTotal
+			d.Set("sizeOnDisk", size)
+			d.Set("empty", size == 0)
 		}
-
-		d := must.NotFail(types.NewDocument(
-			"name", dbInfo.Name,
-			"sizeOnDisk", stats.SizeTotal,
-			"empty", stats.SizeTotal == 0,
-		))
 
 		matches, err := common.FilterDocument(d, filter)
 		if err != nil {
@@ -88,14 +100,7 @@ func (h *Handler) MsgListDatabases(connCtx context.Context, msg *wire.OpMsg) (*w
 		}
 
 		if matches {
-			if nameOnly {
-				d = must.NotFail(types.NewDocument(
-					"name", dbInfo.Name,
-				))
-			} else {
-				totalSize += stats.SizeTotal
-			}
-
+			totalSize += size
 			databases.Append(d)
 		}
 	}

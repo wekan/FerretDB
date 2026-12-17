@@ -965,10 +965,47 @@ func TestAggregateRoleDestinations(t *testing.T) {
 		require.NoError(t, run(stage, dest, false))
 		require.NoError(t, target.Collection(ns["coll"].(string)).FindOne(ctx, bson.M{"_id": 1}).Err())
 	}
+	admin := client.Database("admin")
+	list := func(opts ...bson.E) bson.M {
+		t.Helper()
+		return details(admin, append(bson.D{{"listDatabases", 1}}, opts...))
+	}
+	nameOnly := bson.E{Key: "nameOnly", Value: true}
+	authorized := bson.E{Key: "authorizedDatabases", Value: true}
+	both := bson.A{bson.M{"name": db.Name()}, bson.M{"name": target.Name()}}
+	require.ElementsMatch(t, both, list(nameOnly)["databases"])
+	require.ElementsMatch(t, both, list(bson.E{Key: "nameOnly", Value: 1}, bson.E{Key: "authorizedDatabases", Value: nil})["databases"])
+	denied(reader.RunCommand(ctx, bson.D{{"listDatabases", 1}}).Err())
+	require.NoError(t, db.Client().Database("admin").RunCommand(ctx, bson.D{{"listDatabases", 1}, {"authorizedDatabases", false}, {"nameOnly", true}}).Err())
+	require.ElementsMatch(t, both, list(nameOnly, authorized)["databases"])
+	require.Empty(t, list(nameOnly, bson.E{Key: "filter", Value: bson.M{"sizeOnDisk": bson.M{"$exists": true}}})["databases"])
+	require.Empty(t, list(bson.E{Key: "filter", Value: bson.M{"name": "admin"}})["databases"])
+	summary := list()
+	require.Len(t, summary["databases"], 2)
+	var total int64
+	for _, entry := range summary["databases"].(bson.A) {
+		total += entry.(bson.M)["sizeOnDisk"].(int64)
+	}
+	require.EqualValues(t, total, summary["totalSize"])
+	denied(admin.RunCommand(ctx, bson.D{{"listDatabases", 1}, {"authorizedDatabases", false}}).Err())
+	for _, cmd := range []bson.D{{{"dbStats", 1}}, {{"collStats", source.Name()}}, {{"listCollections", 1}, {"nameOnly", true}, {"authorizedCollections", true}}} {
+		require.NoError(t, reader.RunCommand(ctx, cmd).Err())
+		denied(client.Database("ungranted").RunCommand(ctx, cmd).Err())
+	}
+	for _, cmd := range []bson.D{{{"listDatabases", 1}, {"authorizedDatabases", 1}}, {{"listCollections", 1}, {"authorizedCollections", "yes"}}, {{"listCollections", 1}, {"nameOnly", 1}}} {
+		var ce mongo.CommandError
+		database := reader
+		if cmd[0].Key == "listDatabases" {
+			database = admin
+		}
+		require.ErrorAs(t, database.RunCommand(ctx, cmd).Err(), &ce)
+		require.EqualValues(t, 14, ce.Code)
+	}
 	names, err := db.ListCollectionNames(ctx, bson.M{"name": "forbidden"})
 	require.NoError(t, err)
 	require.Empty(t, names)
 	require.NoError(t, db.RunCommand(ctx, bson.D{{"updateUser", username}, {"roles", bson.A{"read"}}}).Err())
+	require.Equal(t, bson.A{bson.M{"name": db.Name()}}, list(nameOnly)["databases"])
 	denied(run("$merge", bson.M{"into": bson.M{"db": target.Name(), "coll": "after_revoke"}, "on": "unindexed"}, false))
 	denied(run("$out", bson.M{"db": target.Name(), "coll": "after_revoke"}, false))
 	change := func(command string, roles bson.A) error {
@@ -999,6 +1036,7 @@ func TestAggregateRoleDestinations(t *testing.T) {
 	require.Len(t, docs, 1)
 	require.Equal(t, bson.A{"read"}, docs[0]["names"])
 	require.NoError(t, change("updateUser", bson.A{}))
+	require.Empty(t, list(nameOnly)["databases"])
 	denied(reader.RunCommand(ctx, bson.D{{"find", source.Name()}, {"filter", bson.M{}}}).Err())
 	if !setup.IsMongoDB(t) {
 		require.NoError(t, db.RunCommand(ctx, drop).Err())

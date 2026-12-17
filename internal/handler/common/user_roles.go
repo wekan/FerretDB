@@ -74,6 +74,12 @@ func ExpressionRoles(ctx context.Context) *types.Array {
 	return roles
 }
 
+// CanListAllDatabases reports whether the connection has unrestricted catalog access.
+func CanListAllDatabases(ctx context.Context) bool {
+	_, restricted := ctx.Value(roleKey{}).(*types.Array)
+	return !restricted
+}
+
 // HasDatabaseRole checks the grants attached by local SCRAM dispatch.
 // Setup and backend-authenticated connections have no local role restriction.
 func HasDatabaseRole(ctx context.Context, db string, write bool) bool {

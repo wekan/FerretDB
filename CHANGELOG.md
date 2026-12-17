@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Restrict local SCRAM database listings, size totals and statistics to
+  granted databases. Require `admin` for `listDatabases` and skip statistics
+  when filtering name-only results. Validate database and collection
+  authorization options.
+
 - Allow local SCRAM users to inspect their own account with `usersInfo`.
   Check every selector against the authenticated identity before filtering.
   Keep account listings and other users' records restricted to the setup user.

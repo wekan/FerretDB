@@ -24,7 +24,7 @@ import (
 	"github.com/FerretDB/FerretDB/internal/backends"
 	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
-	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
+
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/lazyerrors"
 	"github.com/FerretDB/FerretDB/internal/util/must"
@@ -46,20 +46,20 @@ func (h *Handler) MsgListCollections(connCtx context.Context, msg *wire.OpMsg) (
 
 	common.Ignored(document, h.L, "comment")
 
-	// TODO https://github.com/FerretDB/FerretDB/issues/3770
-	common.Ignored(document, h.L, "authorizedCollections")
+	// Local read and readWrite grants cover the entire database. Dispatch
+	// already rejected callers without a grant for this database.
+	if _, err := common.GetOptionalNullParam(document, "authorizedCollections", false); err != nil {
+		return nil, err
+	}
 
 	dbName, err := common.GetRequiredParam[string](document, "$db")
 	if err != nil {
 		return nil, err
 	}
 
-	var nameOnly bool
-
-	if v, _ := document.Get("nameOnly"); v != nil {
-		if nameOnly, err = handlerparams.GetBoolOptionalParam("nameOnly", v); err != nil {
-			return nil, err
-		}
+	nameOnly, err := common.GetOptionalParam(document, "nameOnly", false)
+	if err != nil {
+		return nil, err
 	}
 
 	db, err := h.b.Database(dbName)
