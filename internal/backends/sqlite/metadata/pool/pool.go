@@ -52,6 +52,7 @@ const (
 //
 //nolint:vet // for readability
 type Pool struct {
+	configure  func(string, *fsql.DB)
 	uri        url.URL
 	ext        string
 	shortNames bool
@@ -278,6 +279,9 @@ func (p *Pool) Discover(ctx context.Context, name string, registered func(*fsql.
 		p.l.DebugContext(ctx, "Failed to open external database", logging.Error(err))
 		return nil
 	}
+	if p.configure != nil {
+		p.configure(name, db)
+	}
 	if !registered(db) {
 		_ = db.Close()
 		return nil
@@ -338,6 +342,9 @@ func (p *Pool) GetOrCreate(ctx context.Context, name string, initialize func(*fs
 	db, err := openDB(name, uri, p.memory(), false, p.shortNames, p.l, p.sp)
 	if err != nil {
 		return nil, false, lazyerrors.Errorf("%s: %w", uri, err)
+	}
+	if p.configure != nil {
+		p.configure(name, db)
 	}
 	if initialize != nil {
 		if err = initialize(db); err != nil {
@@ -419,3 +426,27 @@ func (p *Pool) Collect(ch chan<- prometheus.Metric) {
 var (
 	_ prometheus.Collector = (*Pool)(nil)
 )
+
+// ConfigureDatabases installs transaction hooks before the pool is published.
+func (p *Pool) ConfigureDatabases(configure func(string, *fsql.DB)) {
+	p.configure = configure
+	for name, db := range p.dbs {
+		configure(name, db)
+	}
+}
+
+// DeploymentFile is outside the .db and .sqlite database name spaces.
+func (p *Pool) DeploymentFile() string {
+	if p.memory() {
+		return ""
+	}
+	return filepath.Join(p.uri.Path, "fdeploy.fdb")
+}
+
+// OpenDeployment opens the journal separately so it never appears in listDatabases.
+func (p *Pool) OpenDeployment() (*fsql.DB, error) {
+	u := p.uri
+	u.Path = p.DeploymentFile()
+	u.Opaque = u.Path
+	return openDB("deployment", u.String(), false, false, p.shortNames, p.l, p.sp)
+}

@@ -284,3 +284,80 @@ func TestTransactionCollectionMutations(t *testing.T) {
 		}
 	}
 }
+
+func TestChangeJournalDeployment(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Ctx(t)
+	uri := "file:" + t.TempDir() + "/"
+	open := func() backends.Backend {
+		return must.NotFail(NewBackend(&NewBackendParams{URI: uri, L: testutil.Logger(t), P: must.NotFail(state.NewProvider("")), BatchSize: 1}))
+	}
+	owner := open()
+	t.Cleanup(func() { owner.Close() })
+	watch := func() backends.ChangeJournal {
+		admin := must.NotFail(owner.Database("admin"))
+		return must.NotFail(admin.(backends.DeploymentChangeJournal).OpenDeploymentChangeJournal(ctx))
+	}
+	db := must.NotFail(owner.Database("first"))
+	items := must.NotFail(db.Collection("items"))
+	insert := func(ctx context.Context, c backends.Collection, id string) error {
+		_, err := c.InsertAll(ctx, &backends.InsertAllParams{Docs: []*types.Document{must.NotFail(types.NewDocument("_id", id))}})
+		return err
+	}
+	require.NoError(t, insert(ctx, items, "before"))
+	second := open()
+	defer second.Close()
+	other := must.NotFail(must.NotFail(second.Database("second")).Collection("items"))
+	require.NoError(t, insert(ctx, other, "before"))
+	deployment := watch()
+	require.Zero(t, deployment.Position())
+	identity := deployment.CollectionID()
+	for _, system := range []string{"admin", "config", "local"} {
+		c := must.NotFail(must.NotFail(owner.Database(system)).Collection("internal"))
+		require.NoError(t, insert(ctx, c, "ignored"))
+	}
+	tx, err := db.(backends.TransactionDatabase).BeginTransaction(ctx)
+	require.NoError(t, err)
+	defer tx.Rollback()
+	require.NoError(t, insert(tx.Context(ctx), items, "rollback"))
+	require.Empty(t, must.NotFail(deployment.Read(ctx, 0, 10)).Records)
+	require.NoError(t, tx.Rollback())
+	local := must.NotFail(items.(backends.ChangeJournalCollection).OpenChangeJournal(ctx))
+	require.NoError(t, insert(ctx, items, "one"))
+	page := must.NotFail(deployment.Read(ctx, 0, 10))
+	require.Len(t, page.Records, 1)
+	require.Equal(t, "first", page.Records[0].Database)
+	require.Equal(t, must.NotFail(local.Read(ctx, 0, 1)).Records[0].ClusterTime, page.Records[0].ClusterTime)
+	owner.Close()
+	require.NoError(t, insert(ctx, other, "offline"))
+	owner = open()
+	deployment = watch()
+	require.Equal(t, identity, deployment.CollectionID())
+	replay := must.NotFail(deployment.Read(ctx, page.Latest, 10))
+	require.Len(t, replay.Records, 1)
+	require.Equal(t, "second", replay.Records[0].Database)
+	require.Greater(t, replay.Records[0].ClusterTime, page.Records[0].ClusterTime)
+	items = must.NotFail(must.NotFail(owner.Database("first")).Collection("items"))
+	errors := make(chan error, 2)
+	for _, c := range []backends.Collection{items, other} {
+		go func() {
+			for _, id := range []string{"a", "b", "c", "d"} {
+				if err := insert(ctx, c, id); err != nil {
+					errors <- err
+					return
+				}
+			}
+			errors <- nil
+		}()
+	}
+	firstErr, secondErr := <-errors, <-errors
+	require.NoError(t, firstErr)
+	require.NoError(t, secondErr)
+	concurrent := must.NotFail(deployment.Read(ctx, replay.Latest, 10))
+	require.Len(t, concurrent.Records, 8)
+	prev := replay.Records[0].ClusterTime
+	for _, record := range concurrent.Records {
+		require.Greater(t, record.ClusterTime, prev)
+		prev = record.ClusterTime
+	}
+}

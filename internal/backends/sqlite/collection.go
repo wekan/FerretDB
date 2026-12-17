@@ -16,6 +16,7 @@ package sqlite
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -574,7 +575,12 @@ func (c *collection) DeleteAll(ctx context.Context, params *backends.DeleteAllPa
 
 	q := fmt.Sprintf("DELETE FROM %q WHERE %s", meta.TableName, where)
 
-	res, err := db.ExecContext(ctx, q, args...)
+	var res sql.Result
+	err = db.InTransaction(ctx, func(tx *fsql.Tx) error {
+		var execErr error
+		res, execErr = tx.ExecContext(ctx, q, args...)
+		return execErr
+	})
 	if err != nil {
 		return nil, lazyerrors.Error(err)
 	}

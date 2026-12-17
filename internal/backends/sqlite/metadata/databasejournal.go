@@ -39,56 +39,60 @@ func (r *Registry) OpenDatabaseJournal(ctx context.Context, dbName string) (*Cha
 	}
 	journal := &ChangeJournal{db: db, databaseWide: true, collectionName: backends.DatabaseChangeJournalNamespace}
 	err = db.InTransaction(ctx, func(tx *fsql.Tx) error {
-		if err := ensureRetiredJournals(ctx, tx); err != nil {
-			return err
-		}
-		q := fmt.Sprintf("CREATE TABLE IF NOT EXISTS %q (slot INTEGER PRIMARY KEY CHECK (slot = 1), id TEXT NOT NULL) STRICT", databaseJournalState)
-		if _, err := tx.ExecContext(ctx, q); err != nil {
-			return err
-		}
-		q = fmt.Sprintf("INSERT OR IGNORE INTO %q (slot, id) VALUES (1, ?)", databaseJournalState)
-		if _, err := tx.ExecContext(ctx, q, uuid.NewString()); err != nil {
-			return err
-		}
-		var err error
-		journal.CollectionID, err = databaseJournalID(ctx, tx)
-		if err != nil {
-			return err
-		}
-		if err := createChangeJournal(ctx, tx, journal.CollectionID, true); err != nil {
-			return err
-		}
-		q = fmt.Sprintf(`SELECT m.table_name FROM %q AS m
-			JOIN sqlite_schema AS s ON s.name = m.table_name AND s.type = 'table'`, metadataTableName)
-		rows, err := tx.QueryContext(ctx, q)
-		if err != nil {
-			return err
-		}
-		var sources []string
-		for rows.Next() {
-			var source string
-			if err := rows.Scan(&source); err != nil {
-				rows.Close()
-				return err
-			}
-			sources = append(sources, source)
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			return err
-		}
-		rows.Close()
-		for _, source := range sources {
-			if err := installChangeTriggers(ctx, tx, source, journal.CollectionID, changeJournalMaxEvents, changeJournalMaxBytes, true); err != nil {
-				return err
-			}
-		}
-		return tx.QueryRowContext(ctx, "SELECT COALESCE(MAX(seq), 0) FROM "+journalTable(journal.CollectionID)).Scan(&journal.Position)
+		return installDatabaseJournal(ctx, tx, journal)
 	})
 	if err != nil {
 		return nil, err
 	}
 	return journal, nil
+}
+
+func installDatabaseJournal(ctx context.Context, tx *fsql.Tx, journal *ChangeJournal) error {
+	if err := ensureRetiredJournals(ctx, tx); err != nil {
+		return err
+	}
+	q := fmt.Sprintf("CREATE TABLE IF NOT EXISTS %q (slot INTEGER PRIMARY KEY CHECK (slot = 1), id TEXT NOT NULL) STRICT", databaseJournalState)
+	if _, err := tx.ExecContext(ctx, q); err != nil {
+		return err
+	}
+	q = fmt.Sprintf("INSERT OR IGNORE INTO %q (slot, id) VALUES (1, ?)", databaseJournalState)
+	if _, err := tx.ExecContext(ctx, q, uuid.NewString()); err != nil {
+		return err
+	}
+	var err error
+	journal.CollectionID, err = databaseJournalID(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if err := createChangeJournal(ctx, tx, journal.CollectionID, true); err != nil {
+		return err
+	}
+	q = fmt.Sprintf(`SELECT m.table_name FROM %q AS m
+			JOIN sqlite_schema AS s ON s.name = m.table_name AND s.type = 'table'`, metadataTableName)
+	rows, err := tx.QueryContext(ctx, q)
+	if err != nil {
+		return err
+	}
+	var sources []string
+	for rows.Next() {
+		var source string
+		if err := rows.Scan(&source); err != nil {
+			rows.Close()
+			return err
+		}
+		sources = append(sources, source)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	for _, source := range sources {
+		if err := installChangeTriggers(ctx, tx, source, journal.CollectionID, changeJournalMaxEvents, changeJournalMaxBytes, true); err != nil {
+			return err
+		}
+	}
+	return tx.QueryRowContext(ctx, "SELECT COALESCE(MAX(seq), 0) FROM "+journalTable(journal.CollectionID)).Scan(&journal.Position)
 }
 
 func databaseJournalID(ctx context.Context, tx *fsql.Tx) (string, error) {

@@ -74,3 +74,42 @@ func TestChangeJournalRetention(t *testing.T) {
 		})
 	}
 }
+
+func TestChangeJournalDeploymentGap(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Ctx(t)
+	provider, err := state.NewProvider("")
+	require.NoError(t, err)
+	registry, err := NewRegistry("file:"+t.TempDir()+"/", 100, testutil.Logger(t), provider)
+	require.NoError(t, err)
+	t.Cleanup(registry.Close)
+	db, err := registry.DatabaseGetOrCreate(ctx, "gap")
+	require.NoError(t, err)
+	deployment, err := registry.OpenDeploymentJournal(ctx)
+	require.NoError(t, err)
+	appendRows := func(count int, prune bool) error {
+		return db.InTransaction(ctx, func(tx *fsql.Tx) error {
+			id, position, err := DatabaseJournalPosition(ctx, tx)
+			if err != nil {
+				return err
+			}
+			table := journalTable(id)
+			for i := 0; i < count; i++ {
+				if _, err = tx.ExecContext(ctx, "INSERT INTO "+table+"(wall_time,operation,collection,total_bytes) VALUES(1,'drop','items',32)"); err != nil {
+					return err
+				}
+			}
+			if prune {
+				_, err = tx.ExecContext(ctx, "DELETE FROM "+table+" WHERE seq<=?", position+1)
+			}
+			return err
+		})
+	}
+	require.NoError(t, appendRows(1, false))
+	require.NoError(t, appendRows(3, true))
+	page, err := deployment.Read(ctx, 1, 10)
+	require.NoError(t, err)
+	require.EqualValues(t, 3, page.Earliest)
+	require.EqualValues(t, 4, page.Latest)
+	require.Len(t, page.Records, 2)
+}

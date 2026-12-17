@@ -652,7 +652,8 @@ const stream = db.watch([
 ```
 
 Collection and database watches accept `allChangesForCluster: false` explicitly.
-On native PostgreSQL, `allChangesForCluster: true` requires a collectionless
+On file-backed SQLite and native PostgreSQL, `allChangesForCluster: true`
+requires a collectionless
 aggregate on `admin`. The MongoDB Node.js driver's `MongoClient.watch()`
 sets these options automatically. For example, to follow writes to orders
 in two databases, use a connected client.
@@ -671,13 +672,23 @@ const resumed = client.watch(pipeline, { ...options, resumeAfter: token })
 ```
 
 The first deployment watch starts recording across existing and future
-FerretDB databases in the same PostgreSQL database. The journal excludes
+FerretDB databases in one SQLite directory or one physical PostgreSQL
+database. The journal excludes
 `admin`, `config`, `local` and `system.*` collections. It does not backfill
 older database journals. An unfiltered stream receives `dropDatabase`
 and continues through database recreation. Use the deployment token
 with the same watch scope. Recording continues while clients disconnect.
 The journal retains up to 10,000 events or approximately 64 MiB of
 images, always keeping the latest event.
+
+On SQLite, reserve one directory per deployment. The first deployment
+watch creates `fdeploy.fdb` and serializes subsequent writes across files
+through a shared clock. Protect the journal like the source data because
+it contains documents from multiple databases. Stop writers and back up
+the whole directory together, including WAL files. In WAL mode a power
+failure can leave the journal and source files out of sync. Reconcile
+against the source data before resuming after such a failure. In-memory
+SQLite supports only collection and database watches.
 
 Use a trusted PostgreSQL service role with access to all participating
 schemas and permission to install journal tables and triggers. The
@@ -870,11 +881,11 @@ Resume tokens still identify positions in individual journals. Use them
 only with the original watch scope. Entries recorded before the clock
 upgrade retain their original timestamps.
 
-SQLite clocks are local to a database file. PostgreSQL uses a single
+SQLite clocks are local to each file until the first deployment watch.
+PostgreSQL uses a single
 clock across FerretDB databases in the same physical PostgreSQL database.
 New writes to watched collections in different schemas receive ordered
 timestamps. Older entries keep their original ordering within each journal.
-SQLite does not yet support `allChangesForCluster: true`.
 
 The PostgreSQL role that enables change recording needs permission to
 create the reserved schema `"_ferretdb.deployment"`. Keep its `change_clock`

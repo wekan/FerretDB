@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Support deployment change streams on file-backed SQLite. Share a clock
+  across databases after the first deployment watch and retain resume
+  tokens across reconnects and restarts. Test concurrent writers, rollback,
+  database recreation and lost history after journal pruning.
+
 - Add PostgreSQL deployment change streams with `allChangesForCluster`
   on `admin`. Persist changes across database creation, drop, recreation
   and reconnect. Test rollback, restart, system database exclusions,

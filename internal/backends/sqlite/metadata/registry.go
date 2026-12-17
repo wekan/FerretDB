@@ -62,9 +62,10 @@ const (
 //
 // Exported methods are safe for concurrent use. Unexported methods are not.
 type Registry struct {
-	p         *pool.Pool
-	l         *slog.Logger
-	BatchSize int
+	deployment *fsql.DB
+	p          *pool.Pool
+	l          *slog.Logger
+	BatchSize  int
 
 	// rw protects colls but also acts like a global lock for the whole registry.
 	// The latter effectively replaces transactions (see the sqlite backend package description for more info).
@@ -103,6 +104,7 @@ func NewRegistry(u string, batchSize int, l *slog.Logger, sp *state.Provider) (*
 		usage:     make(map[string]*indexUsage),
 	}
 
+	p.ConfigureDatabases(r.configureDeployment)
 	for name, db := range initDBs {
 		if err = r.initCollections(context.Background(), name, db); err != nil {
 			r.Close()
@@ -125,6 +127,9 @@ func NewRegistry(u string, batchSize int, l *slog.Logger, sp *state.Provider) (*
 // Close closes the registry.
 func (r *Registry) Close() {
 	r.p.Close()
+	if r.deployment != nil {
+		_ = r.deployment.Close()
+	}
 }
 
 // Logger returns the backend logger for bounded operational diagnostics.

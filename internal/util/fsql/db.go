@@ -35,6 +35,10 @@ import (
 // It exposes the subset of *sql.DB methods we use except that it returns *Rows instead of *sql.Rows.
 // It also exposes additional methods.
 type DB struct {
+	// OnBegin optionally enlists related storage in a write transaction.
+	// Configure it before publishing the DB to other goroutines.
+	OnBegin func(context.Context, *Tx) (beforeCommit func() error, err error)
+
 	*metricsCollector
 
 	sqlDB     *sql.DB
@@ -172,7 +176,15 @@ func (db *DB) BeginTransaction(ctx context.Context) (*Tx, error) {
 	if err != nil {
 		return nil, lazyerrors.Error(err)
 	}
-	return wrapTx(sqlTx, db), nil
+	tx := wrapTx(sqlTx, db)
+	if db.OnBegin != nil {
+		tx.beforeCommit, err = db.OnBegin(ctx, tx)
+		if err != nil {
+			_ = tx.Rollback()
+			return nil, err
+		}
+	}
+	return tx, nil
 }
 
 // InTransaction wraps the given function f in a transaction.

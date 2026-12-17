@@ -29,10 +29,11 @@ import (
 //
 // It exposes the subset of *sql.Tx methods we use.
 type Tx struct {
-	db    *DB
-	sqlTx *sql.Tx
-	l     *slog.Logger
-	token *resource.Token
+	beforeCommit func() error
+	db           *DB
+	sqlTx        *sql.Tx
+	l            *slog.Logger
+	token        *resource.Token
 }
 
 // wrapTx creates new Tx.
@@ -70,6 +71,12 @@ func (tx *Tx) Context(ctx context.Context) context.Context {
 // Commit calls [*sql.Tx.Commit].
 func (tx *Tx) Commit() error {
 	resource.Untrack(tx, tx.token)
+	if tx.beforeCommit != nil {
+		if err := tx.beforeCommit(); err != nil {
+			_ = tx.sqlTx.Rollback()
+			return err
+		}
+	}
 	return tx.sqlTx.Commit()
 }
 

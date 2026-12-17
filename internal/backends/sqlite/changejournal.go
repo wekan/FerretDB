@@ -84,7 +84,7 @@ func (j *changeJournal) Read(ctx context.Context, sequence int64, limit int) (ba
 		}
 		record := backends.ChangeRecord{
 			Sequence: event.Sequence, WallTime: time.UnixMilli(event.WallTimeMillis).UTC(),
-			Collection: event.Collection, Before: before, After: after,
+			Database: event.Database, Collection: event.Collection, Before: before, After: after,
 		}
 		if err := record.DecodeJournalOperation(event.Operation); err != nil {
 			return backends.ChangeBatch{}, err
@@ -110,3 +110,15 @@ var (
 	_ backends.ChangeJournalCollection = (*collection)(nil)
 	_ backends.ChangeJournalDatabase   = (*database)(nil)
 )
+
+// OpenDeploymentChangeJournal opens a deployment watch through admin.
+func (db *database) OpenDeploymentChangeJournal(ctx context.Context) (backends.ChangeJournal, error) {
+	if db.name != "admin" {
+		return nil, backends.ErrChangeJournalUnsupported
+	}
+	j, err := db.r.OpenDeploymentJournal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &changeJournal{j}, nil
+}

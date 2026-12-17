@@ -35,6 +35,7 @@ const (
 // ChangeJournal records mutations to a SQLite namespace. Its triggers run
 // inside the same transaction as the corresponding data change.
 type ChangeJournal struct {
+	deployment     bool
 	db             *fsql.DB
 	collectionName string
 	databaseWide   bool
@@ -47,6 +48,7 @@ type ChangeJournal struct {
 
 // ChangeRecord stores the persisted images, in the same format as the collection.
 type ChangeRecord struct {
+	Database       string
 	Sequence       int64
 	WallTimeMillis int64
 	Operation      string
@@ -315,6 +317,11 @@ func (j *ChangeJournal) Read(ctx context.Context, sequence int64, limit int) (Ch
 		return batch, fmt.Errorf("invalid change journal read position or limit")
 	}
 	table := journalTable(j.CollectionID)
+	database := "''"
+	if j.deployment {
+		table = "deployment_events"
+		database = "db_name"
+	}
 	namespace := "''"
 	if j.databaseWide {
 		namespace = "collection"
@@ -325,12 +332,12 @@ func (j *ChangeJournal) Read(ctx context.Context, sequence int64, limit int) (Ch
 		SELECT COALESCE((SELECT MIN(seq) FROM %[1]s), 0) AS earliest,
 		       COALESCE((SELECT MAX(seq) FROM %[1]s), 0) AS latest
 	), page AS (
-		SELECT seq, wall_time, operation, before_doc, after_doc, %[3]s AS collection
+		SELECT seq, wall_time, operation, before_doc, after_doc, %[3]s AS collection,%[5]s AS db_name
 		FROM %[1]s WHERE seq > ?1 ORDER BY seq LIMIT ?2
 	)
-	SELECT earliest, latest, COALESCE(seq, 0), COALESCE(wall_time, 0), COALESCE(operation, ''), before_doc, after_doc, COALESCE(collection, ''),
+	SELECT earliest, latest, COALESCE(seq, 0), COALESCE(wall_time, 0), COALESCE(operation, ''), before_doc, after_doc, COALESCE(collection, ''),COALESCE(db_name,''),
 	       (%[2]s), %[4]s
-	FROM bounds LEFT JOIN page ON TRUE ORDER BY seq`, table, valid, namespace, retired)
+	FROM bounds LEFT JOIN page ON TRUE ORDER BY seq`, table, valid, namespace, retired, database)
 	rows, err := j.db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return batch, j.checkReadError(ctx, err)
@@ -340,7 +347,7 @@ func (j *ChangeJournal) Read(ctx context.Context, sequence int64, limit int) (Ch
 		var record ChangeRecord
 		var sameCollection bool
 		if err = rows.Scan(&batch.Earliest, &batch.Latest, &record.Sequence, &record.WallTimeMillis, &record.Operation,
-			&record.Before, &record.After, &record.Collection, &sameCollection, &batch.Retired); err != nil {
+			&record.Before, &record.After, &record.Collection, &record.Database, &sameCollection, &batch.Retired); err != nil {
 			return ChangeBatch{}, err
 		}
 		if !sameCollection {

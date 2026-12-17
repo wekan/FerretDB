@@ -3017,7 +3017,7 @@ func TestAggregateChangeStreamEquivalentReplacementID(t *testing.T) {
 }
 
 func TestAggregateDeploymentChangeStream(t *testing.T) {
-	if !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) && !setup.IsMongoDB(t) {
 		t.Skip("requires deployment change streams")
 	}
 	env := setup.SetupWithOpts(t, nil)
