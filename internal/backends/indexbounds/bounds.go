@@ -31,8 +31,15 @@ import (
 	"github.com/FerretDB/FerretDB/internal/util/must"
 )
 
+// NewComputed orders sparse, handler-generated tuples with the same
+// comparison and spill machinery as ordinary index keys.
+func NewComputed(keys []backends.IndexKeyPair, extract func(*types.Document) ([]any, error)) *Bounds {
+	return &Bounds{keys: keys, extract: extract}
+}
+
 // Bounds is an inclusive lower and exclusive upper interval in BSON index-key order.
 type Bounds struct {
+	extract  func(*types.Document) ([]any, error)
 	keys     []backends.IndexKeyPair
 	paths    [][]string
 	min, max []any
@@ -336,6 +343,9 @@ func (b *Bounds) Wrap(ctx context.Context, source types.DocumentsIterator, order
 // documentKey selects a concrete key in the interval. Hashed indexes
 // reject array paths, so each document contributes exactly one tuple.
 func (b *Bounds) documentKey(doc *types.Document, firstInOrder bool) ([]any, error) {
+	if b.extract != nil {
+		return b.extract(doc)
+	}
 	if !b.hashed {
 		return b.matchingKey(indexPaths(doc, b.paths), firstInOrder, false)
 	}

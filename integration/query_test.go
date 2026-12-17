@@ -1369,3 +1369,78 @@ func TestQueryIndexKeySortedUnion(t *testing.T) {
 		})
 	}
 }
+
+func TestQueryIndexKeyPlanar(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertMany(ctx, []any{
+		bson.D{{"_id", 1}, {"p", bson.A{1, 2}}, {"a", 4}},
+		bson.D{{"_id", 2}, {"p", bson.A{2, 1}}},
+		bson.D{{"_id", 3}, {"p", bson.A{0, 0}}, {"a", bson.A{1, 2}}},
+		bson.D{{"_id", 4}, {"p", bson.A{-180, 180}}},
+		bson.D{{"_id", 5}},
+		bson.D{{"_id", 6}, {"p", bson.A{bson.A{3, 3}, bson.A{1, 1}}}},
+	})
+	require.NoError(t, err)
+	keys := bson.D{{"p", "2d"}, {"a", 1}}
+	name, err := c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: keys})
+	require.NoError(t, err)
+	hash := func(b ...byte) primitive.Binary { return primitive.Binary{Subtype: 128, Data: b} }
+	expected := []bson.M{
+		{"p": hash(85, 85, 85, 85, 85, 85, 80, 0), "a": nil},
+		{"p": hash(192, 0, 0, 0, 0, 0, 0, 0), "a": bson.A{int32(1), int32(2)}},
+		{"p": hash(192, 0, 207, 60, 0, 207, 48, 0), "a": nil},
+		{"p": hash(192, 1, 158, 120, 1, 158, 112, 0), "a": int32(4)},
+		{"p": hash(192, 2, 109, 180, 2, 109, 176, 0), "a": nil},
+	}
+	for _, hint := range []any{name, keys} {
+		cur, err := c.Find(ctx, bson.D{}, options.Find().SetHint(hint).SetReturnKey(true).SetBatchSize(1))
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cur.All(ctx, &rows))
+		require.Equal(t, expected, rows)
+	}
+	filter := bson.D{{"p", bson.D{{"$geoWithin", bson.D{{"$box", bson.A{bson.A{0, 0}, bson.A{4, 4}}}}}}}}
+	cur, err := c.Find(ctx, filter, options.Find().SetProjection(bson.D{{"_id", 1}, {"key", bson.D{{"$meta", "indexKey"}}}}))
+	require.NoError(t, err)
+	var rows []bson.M
+	require.NoError(t, cur.All(ctx, &rows))
+	require.Equal(t, []bson.M{{"_id": int32(3), "key": expected[1]}, {"_id": int32(6), "key": expected[2]}, {"_id": int32(1), "key": expected[3]}, {"_id": int32(2), "key": expected[4]}}, rows)
+}
+
+func TestQueryIndexKeyPlanarPrecision(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertOne(ctx, bson.D{{"p", bson.A{1, 2}}})
+	require.NoError(t, err)
+	name, err := c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"p", "2d"}}, Options: options.Index().SetMin(0).SetMax(16).SetBits(4)})
+	require.NoError(t, err)
+	var row bson.M
+	require.NoError(t, c.FindOne(ctx, bson.D{}, options.FindOne().SetHint(name).SetReturnKey(true)).Decode(&row))
+	require.Equal(t, bson.M{"p": primitive.Binary{Subtype: 128, Data: []byte{6, 0, 0, 0, 0, 0, 0, 0}}}, row)
+}
+
+func TestQueryIndexKeySpecialScans(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name         string
+		keys, filter bson.D
+	}{
+		{"Text", bson.D{{"title", "text"}}, bson.D{{"$text", bson.D{{"$search", "apple"}}}}},
+		{"Near", bson.D{{"p", "2d"}}, bson.D{{"p", bson.D{{"$near", bson.A{0, 0}}}}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, c := setup.Setup(t)
+			_, err := c.InsertOne(ctx, bson.D{{"_id", 1}, {"title", "apple"}, {"p", bson.A{1, 1}}})
+			require.NoError(t, err)
+			_, err = c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: tc.keys})
+			require.NoError(t, err)
+			var row bson.M
+			require.NoError(t, c.FindOne(ctx, tc.filter, options.FindOne().SetReturnKey(true)).Decode(&row))
+			require.Empty(t, row)
+			projection := bson.D{{"_id", 1}, {"k", bson.D{{"$meta", "indexKey"}}}}
+			require.NoError(t, c.FindOne(ctx, tc.filter, options.FindOne().SetProjection(projection)).Decode(&row))
+			require.Equal(t, bson.M{"_id": int32(1)}, row)
+		})
+	}
+}

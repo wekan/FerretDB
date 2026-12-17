@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Report planar `2d` keys for hinted find scans and planar `$geoWithin`
+  queries. Encode coordinate bounds and precision in BSON binary geohashes,
+  preserve compound suffixes and skip documents without points. Verify that
+  text and `$near` queries omit index key metadata.
+
 - Preserve find index keys across sorting, pagination and cursor batches
   for indexed `$or` unions. Support nested `$or` alternatives and `$and`
   conditions inside and around branches. Keep spilled key metadata

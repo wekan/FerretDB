@@ -32,6 +32,7 @@ type indexProjectionKey struct{}
 
 // IndexProjection carries the same key predicate through ordering and projection.
 type IndexProjection struct {
+	planar   bool
 	bounds   *indexbounds.Bounds
 	reverse  bool
 	matches  func([]any) bool
@@ -81,6 +82,9 @@ func PlanIndexProjection(ctx context.Context, coll backends.Collection, p *FindP
 	list, err := coll.ListIndexes(ctx, nil)
 	if err != nil {
 		return nil, err
+	}
+	if plan, err := planarProjection(p, list.Indexes); err != nil || plan != nil {
+		return plan, err
 	}
 	plan, err := singleIndexProjection(p, list.Indexes)
 	if err != nil || plan != nil || p.Hint != nil {
@@ -408,6 +412,20 @@ func projectionIdentity(doc *types.Document) (string, error) {
 // QueryIndexProjection opens one ordered scan at a time so a branch
 // never holds a database connection while waiting for the next one.
 func QueryIndexProjection(ctx context.Context, coll backends.Collection, qp *backends.QueryParams, plan *IndexProjection, closer *iterator.MultiCloser) (*backends.QueryResult, error) {
+	if plan != nil && plan.planar {
+		params := *qp
+		params.IndexHint = nil
+		params.OrderByIndex = false
+		params.OrderBy = nil
+		params.Limit = 0
+		res, err := coll.Query(ctx, &params)
+		if err != nil {
+			return nil, err
+		}
+		res.Iter = plan.bounds.Wrap(ctx, res.Iter, true)
+		res.Ordered = false
+		return res, nil
+	}
 	if plan == nil || len(plan.branches) == 0 {
 		return coll.Query(ctx, qp)
 	}
