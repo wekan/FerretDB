@@ -55,7 +55,8 @@ func (h *Handler) sessionListUsers(ctx context.Context, stage string, value any)
 			stage+" may not specify {allUsers:true} and {users:[...]} at the same time")
 	}
 
-	username, authDB, err := h.diagnosticIdentity(ctx)
+	owner, err := h.diagnosticIdentity(ctx)
+	username, authDB := owner.Username, owner.AuthDB
 	if err != nil {
 		return nil, err
 	}

@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Bind cursors, operation diagnostics and interruption to the local SCRAM
+  account ID. Recreating a user with the same name and authentication
+  database no longer transfers ownership of existing cursors or operations.
+
 - Support admin-scoped `readAnyDatabase` and `readWriteAnyDatabase`
   for local SCRAM accounts. Include inherited database listing privileges
   in role and user reports and apply revocations to existing connections.

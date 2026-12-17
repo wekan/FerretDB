@@ -130,7 +130,7 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 
 	}
 
-	username, authDB := cursorOwner(connCtx)
+	owner := cursorOwner(connCtx)
 
 	v, _ := document.Get("maxTimeMS")
 	if v == nil {
@@ -294,7 +294,7 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 				readCtx, cancel = context.WithTimeout(connCtx, time.Duration(maxTimeMS)*time.Millisecond)
 				defer cancel()
 			}
-			result, err := h.openChangeStream(connCtx, readCtx, dbName, cName, username, authDB, db, c, opts, batchSize, cursorSession)
+			result, err := h.openChangeStream(connCtx, readCtx, dbName, cName, owner, db, c, opts, batchSize, cursorSession)
 			return result, handleMaxTimeMSError(err, maxTimeMS, "aggregate")
 		}
 	}
@@ -798,13 +798,13 @@ func (h *Handler) runAggregate(connCtx context.Context, document *types.Document
 		cancelCursor = retainOperation(ctx)
 	}
 	cursor := h.cursors.NewCursor(ctx, iterator.WithClose(results, closer.Close), &cursor.NewParams{
-		AuthDB:      authDB,
-		Origin:      "aggregate",
-		Budget:      budget,
-		Cancel:      cancelCursor,
-		DB:          dbName,
-		Collection:  cName,
-		Username:    username,
+		Owner:      owner,
+		Origin:     "aggregate",
+		Budget:     budget,
+		Cancel:     cancelCursor,
+		DB:         dbName,
+		Collection: cName,
+
 		Type:        cursor.Normal,
 		Session:     cursorSession,
 		Transaction: lifetime,

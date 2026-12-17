@@ -73,6 +73,22 @@ func (connInfo *ConnInfo) Username() string {
 	return connInfo.username
 }
 
+// Principal identifies an account without carrying its credentials.
+// Local SCRAM users receive a new UserID when their account is recreated.
+type Principal struct {
+	Username, AuthDB, UserID string
+}
+
+// Principal snapshots the identity and authentication state under one lock.
+func (c *ConnInfo) Principal() (Principal, *scram.ServerConversation) {
+	c.rw.RLock()
+	defer c.rw.RUnlock()
+	if c.username == "" {
+		return Principal{}, c.sc
+	}
+	return Principal{Username: c.username, AuthDB: c.db, UserID: c.userID}, c.sc
+}
+
 // Auth returns stored username, password (for PLAIN mechanism), SCRAM server conversation (if any) and user's authentication db.
 func (connInfo *ConnInfo) Auth() (username, password string, sc *scram.ServerConversation, db string) {
 	connInfo.rw.RLock()

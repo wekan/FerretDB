@@ -64,7 +64,7 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 		return nil, err
 	}
 
-	username, authDB := cursorOwner(connCtx)
+	owner := cursorOwner(connCtx)
 
 	db, err := h.b.Database(params.DB)
 	if err != nil {
@@ -197,7 +197,7 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 		cancelCursor = retainOperation(ctx)
 	}
 	c := h.cursors.NewCursor(ctx, iter, &cursor.NewParams{
-		AuthDB: authDB,
+		Owner:  owner,
 		Origin: "find",
 		Budget: cursorBudget,
 		Cancel: cancelCursor,
@@ -209,9 +209,9 @@ func (h *Handler) MsgFind(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg
 			notifier:     notifier,
 			notification: notification,
 		},
-		DB:              params.DB,
-		Collection:      params.Collection,
-		Username:        username,
+		DB:         params.DB,
+		Collection: params.Collection,
+
 		Type:            t,
 		ShowRecordID:    params.ShowRecordId,
 		NoCursorTimeout: params.NoCursorTimeout,

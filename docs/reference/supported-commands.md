@@ -1328,8 +1328,14 @@ as `countDocuments()`. Transactions reject stages such as `$changeStream`,
 `$out`, `$merge`, and `$unionWith`, including in nested pipelines.
 Use the same transaction to continue or close a cursor with `getMore` or
 `killCursors`.
-Cursor ownership includes both the username and authentication database.
-A same-named user authenticated against a different database receives
+Cursor ownership includes the username, authentication database and,
+for local SCRAM accounts, the account ID. Dropping and recreating a user
+creates a new identity even with the same password. The new account cannot
+inspect or interrupt the old account's operations through `currentOp` or
+`killOp`. Revoking a database read grant blocks subsequent `getMore`
+requests on the existing connection.
+
+A replacement account or a same-named user from another database receives
 `CursorNotFound` from `getMore` and a `cursorsNotFound` entry from
 `killCursors`. This also applies to sessionless cursors and change streams.
 

@@ -37,23 +37,26 @@ func TestCurrentOperationsIsolation(t *testing.T) {
 		"find", "items", "$db", "one", "filter", must.NotFail(types.NewDocument("secret", "value")),
 	)))
 
-	require.Empty(t, h.currentOperations("reader", "two", currentOpOptions{}))
-	require.Empty(t, h.currentOperations("someoneElse", "one", currentOpOptions{}))
-	own := h.currentOperations("reader", "one", currentOpOptions{})
+	require.Empty(t, h.currentOperations(conninfo.Principal{Username: "reader", AuthDB: "two"}, currentOpOptions{}))
+	require.Empty(t, h.currentOperations(conninfo.Principal{Username: "someoneElse", AuthDB: "one"}, currentOpOptions{}))
+	own := h.currentOperations(conninfo.Principal{Username: "reader", AuthDB: "one"}, currentOpOptions{})
 	require.Len(t, own, 1)
 	require.Equal(t, "one.items", must.NotFail(own[0].Get("ns")))
 	command := must.NotFail(own[0].Get("command")).(*types.Document)
 	require.Equal(t, []string{"find", "$db"}, command.Keys())
 
 	id := must.NotFail(own[0].Get("opid")).(int64)
-	require.Error(t, h.interruptOperation("reader", "two", id))
+	require.Error(t, h.interruptOperation(conninfo.Principal{Username: "reader", AuthDB: "two"}, id))
+	replacement := conninfo.Principal{Username: "reader", AuthDB: "one", UserID: "replacement"}
+	require.Empty(t, h.currentOperations(replacement, currentOpOptions{}))
+	require.Error(t, h.interruptOperation(replacement, id))
 	require.NoError(t, operationCtx.Err())
-	require.NoError(t, h.interruptOperation("reader", "one", id))
+	require.NoError(t, h.interruptOperation(conninfo.Principal{Username: "reader", AuthDB: "one"}, id))
 	require.ErrorIs(t, operationCtx.Err(), context.Canceled)
 	require.Error(t, InterruptedOperation(operationCtx))
 
 	finish()
-	require.Empty(t, h.currentOperations("reader", "one", currentOpOptions{}))
+	require.Empty(t, h.currentOperations(conninfo.Principal{Username: "reader", AuthDB: "one"}, currentOpOptions{}))
 }
 
 func TestDiagnosticConnectionLifecycle(t *testing.T) {
@@ -65,16 +68,16 @@ func TestDiagnosticConnectionLifecycle(t *testing.T) {
 	info.SetAuth("reader", "password", nil, "one")
 	end()
 
-	require.Empty(t, h.currentOperations("reader", "two", currentOpOptions{idleConnections: true}))
-	require.Empty(t, h.currentOperations("reader", "one", currentOpOptions{}))
-	idle := h.currentOperations("reader", "one", currentOpOptions{idleConnections: true})
+	require.Empty(t, h.currentOperations(conninfo.Principal{Username: "reader", AuthDB: "two"}, currentOpOptions{idleConnections: true}))
+	require.Empty(t, h.currentOperations(conninfo.Principal{Username: "reader", AuthDB: "one"}, currentOpOptions{}))
+	idle := h.currentOperations(conninfo.Principal{Username: "reader", AuthDB: "one"}, currentOpOptions{idleConnections: true})
 	require.Len(t, idle, 1)
 	require.Equal(t, "idleConnection", must.NotFail(idle[0].Get("type")))
 	require.Equal(t, info.ID, must.NotFail(idle[0].Get("connectionId")))
 
 	end = h.BeginDiagnosticRequest(ctx)
 	_, finish := h.BeginOperation(ctx, must.NotFail(types.NewDocument("find", "items", "$db", "one")))
-	active := h.currentOperations("reader", "one", currentOpOptions{idleConnections: true})
+	active := h.currentOperations(conninfo.Principal{Username: "reader", AuthDB: "one"}, currentOpOptions{idleConnections: true})
 	require.Len(t, active, 1)
 	require.Equal(t, true, must.NotFail(active[0].Get("active")))
 	require.Equal(t, info.ID, must.NotFail(active[0].Get("connectionId")))
@@ -82,7 +85,7 @@ func TestDiagnosticConnectionLifecycle(t *testing.T) {
 	end()
 
 	closeConnection()
-	require.Empty(t, h.currentOperations("reader", "one", currentOpOptions{idleConnections: true}))
+	require.Empty(t, h.currentOperations(conninfo.Principal{Username: "reader", AuthDB: "one"}, currentOpOptions{idleConnections: true}))
 }
 
 func TestCursorAuthenticationDatabase(t *testing.T) {
@@ -94,7 +97,7 @@ func TestCursorAuthenticationDatabase(t *testing.T) {
 	h := &Handler{cursors: cursor.NewRegistry(testutil.Logger(t))}
 	defer h.cursors.Close()
 	iter := iterator.Values(iterator.ForSlice([]*types.Document{}))
-	c := h.cursors.NewCursor(owner, iter, &cursor.NewParams{Username: "reader", AuthDB: "one", DB: "shared", Collection: "items", Type: cursor.Normal})
+	c := h.cursors.NewCursor(owner, iter, &cursor.NewParams{Owner: cursorOwner(owner), DB: "shared", Collection: "items", Type: cursor.Normal})
 	defer c.Close()
 	get := must.NotFail(documentOpMsg(must.NotFail(types.NewDocument("getMore", c.ID, "collection", "items", "$db", "shared", "maxTimeMS", int32(1)))))
 	_, err := h.MsgGetMore(other, get)
@@ -106,6 +109,15 @@ func TestCursorAuthenticationDatabase(t *testing.T) {
 	require.NoError(t, err)
 	result := must.NotFail(opMsgDocument(reply))
 	require.Equal(t, 1, must.NotFail(result.Get("cursorsNotFound")).(*types.Array).Len())
+	require.Same(t, c, h.cursors.Get(c.ID))
+	conninfo.Get(other).SetAuth("reader", "", nil, "one")
+	conninfo.Get(other).SetUserID("replacement")
+	_, err = h.MsgGetMore(other, get)
+	require.ErrorAs(t, err, &ce)
+	require.Equal(t, handlererrors.ErrCursorNotFound, ce.Code())
+	require.Empty(t, h.currentOperations(cursorOwner(other), currentOpOptions{idleCursors: true}))
+	_, err = h.MsgKillCursors(other, kill)
+	require.NoError(t, err)
 	require.Same(t, c, h.cursors.Get(c.ID))
 	_, err = h.MsgKillCursors(owner, kill)
 	require.NoError(t, err)

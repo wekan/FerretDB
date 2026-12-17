@@ -25,6 +25,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"golang.org/x/exp/maps"
 
+	"github.com/FerretDB/FerretDB/internal/clientconn/conninfo"
 	"github.com/FerretDB/FerretDB/internal/handler/session"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/debugbuild"
@@ -126,8 +127,7 @@ type NewParams struct {
 	// before we implement proper authz and/or sessions
 	DB         string
 	Collection string
-	Username   string
-	AuthDB     string
+	Owner      conninfo.Principal
 	Origin     string
 
 	Type            Type
@@ -160,10 +160,10 @@ func (r *Registry) NewCursor(ctx context.Context, iter types.DocumentsIterator, 
 		slog.String("type", params.Type.String()),
 		slog.String("db", params.DB),
 		slog.String("collection", params.Collection),
-		slog.String("username", params.Username),
+		slog.String("username", params.Owner.Username),
 	)
 
-	r.created.WithLabelValues(params.Type.String(), params.DB, params.Collection, params.Username).Inc()
+	r.created.WithLabelValues(params.Type.String(), params.DB, params.Collection, params.Owner.Username).Inc()
 
 	c := newCursor(id, iter, params, r)
 	r.m[id] = c
@@ -229,7 +229,7 @@ func (r *Registry) CloseAndRemove(c *Cursor) {
 		slog.Duration("duration", d),
 	)
 
-	r.duration.WithLabelValues(c.Type.String(), c.DB, c.Collection, c.Username).Observe(d.Seconds())
+	r.duration.WithLabelValues(c.Type.String(), c.DB, c.Collection, c.Owner.Username).Observe(d.Seconds())
 
 	delete(r.m, c.ID)
 	close(c.removed)

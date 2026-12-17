@@ -27,6 +27,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/clientconn/conninfo"
 	"github.com/FerretDB/FerretDB/internal/clientconn/cursor"
 	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
@@ -547,7 +548,7 @@ func changeMetadataScalar(value any) bool {
 	}
 }
 
-func (h *Handler) openChangeStream(connCtx, readCtx context.Context, db, name, username, authDB string,
+func (h *Handler) openChangeStream(connCtx, readCtx context.Context, db, name string, owner conninfo.Principal,
 	database backends.Database, collection backends.Collection, opts changeStreamOptions, batchSize int64, cursorSession *session.CursorSession,
 ) (*wire.OpMsg, error) {
 	stream, err := h.prepareChangeStream(readCtx, db, name, database, collection, opts)
@@ -567,11 +568,11 @@ func (h *Handler) openChangeStream(connCtx, readCtx context.Context, db, name, u
 	}
 	empty := iterator.Values(iterator.ForSlice([]*types.Document(nil)))
 	c := h.cursors.NewCursor(ctx, iterator.WithClose(empty, func() { empty.Close(); cancel() }), &cursor.NewParams{
-		AuthDB:  authDB,
+		Owner:   owner,
 		Origin:  "aggregate",
 		Cancel:  retainOperation(ctx),
 		Session: cursorSession,
-		DB:      db, Collection: name, Username: username, Type: cursor.Normal, Data: stream,
+		DB:      db, Collection: name, Type: cursor.Normal, Data: stream,
 	})
 	response, err := h.changeStreamReply(c.ID, db+"."+name, "firstBatch", batch)
 	if err != nil {

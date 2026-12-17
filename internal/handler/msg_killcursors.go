@@ -52,7 +52,7 @@ func (h *Handler) MsgKillCursors(connCtx context.Context, msg *wire.OpMsg) (*wir
 		return nil, err
 	}
 
-	username, authDB := cursorOwner(connCtx)
+	owner := cursorOwner(connCtx)
 
 	cursors, err := common.GetRequiredParam[*types.Array](document, "cursors")
 	if err != nil {
@@ -97,7 +97,7 @@ func (h *Handler) MsgKillCursors(connCtx context.Context, msg *wire.OpMsg) (*wir
 	lifetime := session.TransactionLifetime(connCtx)
 	for _, id := range ids {
 		cursor := h.cursors.Get(id)
-		if cursor == nil || cursor.DB != db || cursor.Collection != collection || cursor.Username != username || cursor.AuthDB != authDB || cursor.Transaction != lifetime {
+		if cursor == nil || cursor.DB != db || cursor.Collection != collection || cursor.Owner != owner || cursor.Transaction != lifetime {
 			cursorsNotFound.Append(id)
 			continue
 		}

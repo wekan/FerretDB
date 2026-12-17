@@ -1109,8 +1109,28 @@ func TestAggregateRoleDestinations(t *testing.T) {
 	require.Empty(t, list(nameOnly)["databases"])
 	denied(reader.RunCommand(ctx, bson.D{{"find", source.Name()}, {"filter", bson.M{}}}).Err())
 	if !setup.IsMongoDB(t) {
+		require.NoError(t, change("grantRolesToUser", bson.A{"read"}))
+		first := details(reader, bson.D{{"find", source.Name()}, {"batchSize", 0}})
+		id := first["cursor"].(bson.M)["id"].(int64)
+		require.NotZero(t, id)
+		require.NoError(t, change("revokeRolesFromUser", bson.A{"read"}))
+		more := bson.D{{"getMore", id}, {"collection", source.Name()}}
+		denied(reader.RunCommand(ctx, more).Err())
 		require.NoError(t, db.RunCommand(ctx, drop).Err())
 		require.NoError(t, db.RunCommand(ctx, create).Err())
+		replacement, err := mongo.Connect(ctx, options.Client().ApplyURI(s.MongoDBURI).SetAuth(options.Credential{
+			AuthSource: db.Name(), Username: username, Password: "test-pass", AuthMechanism: "SCRAM-SHA-256",
+		}))
+		require.NoError(t, err)
+		defer func() { require.NoError(t, replacement.Disconnect(ctx)) }()
+		newReader := replacement.Database(db.Name())
+		require.NoError(t, newReader.Collection(source.Name()).FindOne(ctx, bson.M{}).Err())
+		killed := details(newReader, bson.D{{"killCursors", source.Name()}, {"cursors", bson.A{id}}})
+		require.Equal(t, bson.A{id}, killed["cursorsNotFound"])
+		require.Empty(t, killed["cursorsKilled"])
+		var missing mongo.CommandError
+		require.ErrorAs(t, newReader.RunCommand(ctx, more).Err(), &missing)
+		require.EqualValues(t, 43, missing.Code)
 		denied(reader.RunCommand(ctx, bson.D{{"usersInfo", username}}).Err())
 		denied(run("$out", bson.M{"db": target.Name(), "coll": "after_recreate"}, false))
 	}

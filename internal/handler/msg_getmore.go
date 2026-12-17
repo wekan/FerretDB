@@ -150,12 +150,12 @@ func (h *Handler) MsgGetMore(connCtx context.Context, msg *wire.OpMsg) (response
 	// Handle comment.
 	// TODO https://github.com/FerretDB/FerretDB/issues/2986
 
-	username, authDB := cursorOwner(connCtx)
+	owner := cursorOwner(connCtx)
 
 	// Use ExtractParam.
 	// TODO https://github.com/FerretDB/FerretDB/issues/2859
 	c := h.cursors.Get(cursorID)
-	if c == nil || c.Username != username || c.AuthDB != authDB {
+	if c == nil || c.Owner != owner {
 		return nil, handlererrors.NewCommandErrorMsgWithArgument(
 			handlererrors.ErrCursorNotFound,
 			fmt.Sprintf("cursor id %d not found", cursorID),

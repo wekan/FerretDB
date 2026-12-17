@@ -42,8 +42,7 @@ type operationLifetime struct {
 }
 
 type diagnosticConnection struct {
-	user   string
-	authDB string
+	owner  conninfo.Principal
 	client string
 	idle   bool
 }
@@ -52,8 +51,7 @@ type activeOperation struct {
 	connectionID int32
 	client       string
 	cancel       context.CancelCauseFunc
-	user         string
-	authDB       string
+	owner        conninfo.Principal
 	database     string
 	name         string
 	namespace    string
@@ -91,14 +89,11 @@ func (h *Handler) BeginDiagnosticRequest(ctx context.Context) func() {
 	h.connections[info.ID] = connection
 	h.operationsMu.Unlock()
 	return func() {
-		user, _, conversation, db := info.Auth()
-		if user == "" {
-			db = ""
-		}
+		owner, conversation := info.Principal()
 
 		h.operationsMu.Lock()
 		connection := h.connections[info.ID]
-		connection.user, connection.authDB = user, db
+		connection.owner = owner
 		connection.idle = conversation == nil || conversation.Valid()
 		h.connections[info.ID] = connection
 		h.operationsMu.Unlock()
@@ -118,13 +113,11 @@ func (h *Handler) BeginOperation(ctx context.Context, request *types.Document) (
 	}
 
 	info := conninfo.Get(ctx)
-	user, _, conversation, authDB := info.Auth()
+	owner, conversation := info.Principal()
 	if conversation != nil && !conversation.Valid() {
 		return ctx, func() {}
 	}
-	if user == "" {
-		authDB = ""
-	}
+
 	if h.sessions != nil && request.Has("lsid") {
 		switch name {
 		case "find", "aggregate", "getMore":
@@ -134,7 +127,7 @@ func (h *Handler) BeginOperation(ctx context.Context, request *types.Document) (
 		}
 	}
 	db, _ := common.GetOptionalParam(request, "$db", "")
-	op := activeOperation{connectionID: info.ID, user: user, authDB: authDB, database: db, name: name,
+	op := activeOperation{connectionID: info.ID, owner: owner, database: db, name: name,
 		namespace: db + ".$cmd", target: int32(1), start: time.Now(),
 	}
 	if info.Peer.IsValid() {
@@ -195,29 +188,22 @@ func retainOperation(ctx context.Context) context.CancelCauseFunc {
 }
 
 // diagnosticIdentity verifies the caller before exposing identity-scoped data.
-func (h *Handler) diagnosticIdentity(ctx context.Context) (string, string, error) {
-	username, _, conversation, authDB := conninfo.Get(ctx).Auth()
+func (h *Handler) diagnosticIdentity(ctx context.Context) (conninfo.Principal, error) {
+	owner, conversation := conninfo.Get(ctx).Principal()
 	if conversation != nil && !conversation.Valid() {
-		return "", "", handlererrors.NewCommandErrorMsg(handlererrors.ErrUnauthorized, "authentication is required for diagnostics")
+		return conninfo.Principal{}, handlererrors.NewCommandErrorMsg(handlererrors.ErrUnauthorized, "authentication is required for diagnostics")
 	}
-	if username != "" && conversation == nil {
+	if owner.Username != "" && conversation == nil {
 		if _, err := h.b.Status(ctx, new(backends.StatusParams)); err != nil {
-			return "", "", err
+			return conninfo.Principal{}, err
 		}
 	}
-	if username == "" {
-		authDB = ""
-	}
-	return username, authDB, nil
+	return owner, nil
 }
 
-// cursorOwner reads both identity components under the same connection lock.
-func cursorOwner(ctx context.Context) (string, string) {
-	username, _, _, db := conninfo.Get(ctx).Auth()
-	if username == "" {
-		db = ""
-	}
-	return username, db
+func cursorOwner(ctx context.Context) conninfo.Principal {
+	owner, _ := conninfo.Get(ctx).Principal()
+	return owner
 }
 
 type currentOpOptions struct {
@@ -240,7 +226,7 @@ func currentOpCursor(c *cursor.Cursor) *types.Document {
 	return details
 }
 
-func (h *Handler) currentOperations(user, authDB string, options currentOpOptions) []*types.Document {
+func (h *Handler) currentOperations(owner conninfo.Principal, options currentOpOptions) []*types.Document {
 	h.operationsMu.Lock()
 	defer h.operationsMu.Unlock()
 
@@ -248,7 +234,7 @@ func (h *Handler) currentOperations(user, authDB string, options currentOpOption
 	docs := make([]*types.Document, 0)
 	busyCursors := make(map[int64]bool)
 	for id, op := range h.operations {
-		if op.user != user || op.authDB != authDB {
+		if op.owner != owner {
 			continue
 		}
 		elapsed := now.Sub(op.start)
@@ -265,7 +251,7 @@ func (h *Handler) currentOperations(user, authDB string, options currentOpOption
 			cursorID := op.target.(int64)
 			busyCursors[cursorID] = true
 			if h.cursors != nil {
-				if c := h.cursors.Get(cursorID); c != nil && c.Username == user && c.AuthDB == authDB {
+				if c := h.cursors.Get(cursorID); c != nil && c.Owner == owner {
 					if detail := currentOpCursor(c); detail != nil {
 						doc.Set("cursor", detail)
 					}
@@ -276,7 +262,7 @@ func (h *Handler) currentOperations(user, authDB string, options currentOpOption
 	}
 	if options.idleCursors && h.cursors != nil {
 		for _, c := range h.cursors.All() {
-			if c.Username != user || c.AuthDB != authDB || busyCursors[c.ID] {
+			if c.Owner != owner || busyCursors[c.ID] {
 				continue
 			}
 			if detail := currentOpCursor(c); detail != nil {
@@ -288,7 +274,7 @@ func (h *Handler) currentOperations(user, authDB string, options currentOpOption
 	}
 	if options.idleConnections {
 		for id, connection := range h.connections {
-			if !connection.idle || connection.user != user || connection.authDB != authDB {
+			if !connection.idle || connection.owner != owner {
 				continue
 			}
 			doc := must.NotFail(types.NewDocument("type", "idleConnection", "active", false, "connectionId", id))
@@ -306,7 +292,7 @@ func (h *Handler) currentOpDocuments(ctx context.Context, value any) ([]*types.D
 	if !ok {
 		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrTypeMismatch, "$currentOp options must be an object")
 	}
-	user, authDB, err := h.diagnosticIdentity(ctx)
+	owner, err := h.diagnosticIdentity(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -321,7 +307,7 @@ func (h *Handler) currentOpDocuments(ctx context.Context, value any) ([]*types.D
 				return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrTypeMismatch,
 					fmt.Sprintf("BSON field '$currentOp.%s' is the wrong type '%s', expected type 'bool'", key, handlerparams.AliasFromType(val)))
 			}
-			if enabled && key == "allUsers" && user != "" {
+			if enabled && key == "allUsers" && owner.Username != "" {
 				return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrUnauthorized, "$currentOp can only list operations belonging to the current user")
 			}
 			if key == "idleConnections" {
@@ -338,7 +324,7 @@ func (h *Handler) currentOpDocuments(ctx context.Context, value any) ([]*types.D
 				fmt.Sprintf("BSON field '$currentOp.%s' is an unknown field.", key))
 		}
 	}
-	docs := h.currentOperations(user, authDB, options)
+	docs := h.currentOperations(owner, options)
 	if idleSessions && h.sessions != nil {
 		for _, tx := range h.sessions.IdleTransactions(ctx) {
 			open, active := tx.Open.Microseconds(), tx.Active.Microseconds()
@@ -355,11 +341,11 @@ func (h *Handler) currentOpDocuments(ctx context.Context, value any) ([]*types.D
 
 // MsgCurrentOp implements the legacy currentOp command.
 func (h *Handler) MsgCurrentOp(connCtx context.Context, msg *wire.OpMsg) (*wire.OpMsg, error) {
-	user, authDB, err := h.diagnosticIdentity(connCtx)
+	owner, err := h.diagnosticIdentity(connCtx)
 	if err != nil {
 		return nil, err
 	}
-	docs := h.currentOperations(user, authDB, currentOpOptions{})
+	docs := h.currentOperations(owner, currentOpOptions{})
 	operations := types.MakeArray(len(docs))
 	for _, doc := range docs {
 		operations.Append(doc)

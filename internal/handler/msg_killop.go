@@ -19,6 +19,7 @@ import (
 
 	"github.com/FerretDB/wire"
 
+	"github.com/FerretDB/FerretDB/internal/clientconn/conninfo"
 	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
@@ -45,24 +46,24 @@ func (h *Handler) MsgKillOp(ctx context.Context, msg *wire.OpMsg) (*wire.OpMsg, 
 	if err != nil {
 		return nil, handlererrors.NewCommandErrorMsg(handlererrors.ErrBadValue, "killOp requires a numeric op field")
 	}
-	user, authDB, err := h.diagnosticIdentity(ctx)
+	owner, err := h.diagnosticIdentity(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if err = h.interruptOperation(user, authDB, id); err != nil {
+	if err = h.interruptOperation(owner, id); err != nil {
 		return nil, err
 	}
 	return documentOpMsg(must.NotFail(types.NewDocument("info", "attempting to kill op", "ok", float64(1))))
 }
 
-func (h *Handler) interruptOperation(user, authDB string, id int64) error {
+func (h *Handler) interruptOperation(owner conninfo.Principal, id int64) error {
 	h.operationsMu.Lock()
 	defer h.operationsMu.Unlock()
 	op, ok := h.operations[id]
 	if !ok {
 		return nil
 	}
-	if op.user != user || op.authDB != authDB {
+	if op.owner != owner {
 		return handlererrors.NewCommandErrorMsg(handlererrors.ErrUnauthorized, "killOp can only interrupt operations belonging to the current user")
 	}
 	op.cancel(errOperationKilled)
