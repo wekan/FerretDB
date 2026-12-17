@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Refresh collection validation rules shared by SQLite or native PostgreSQL
+  instances. After one instance commits a `collMod` change, another can
+  enforce and list the updated settings without restarting.
+
 - Include validator settings in expanded SQLite and PostgreSQL change
   streams. Report the changed options and previous collection settings
   for validation changes made with `collMod`, including on resume.

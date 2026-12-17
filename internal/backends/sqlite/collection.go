@@ -900,7 +900,7 @@ func (c *collection) ListIndexes(ctx context.Context, params *backends.ListIndex
 		)
 	}
 
-	coll, err := c.r.CollectionGet(ctx, c.dbName, c.name)
+	coll, err := c.r.ReadIndexCatalog(ctx, c.dbName, c.name)
 	if err != nil {
 		return nil, lazyerrors.Error(err)
 	}

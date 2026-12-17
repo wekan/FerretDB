@@ -1,0 +1,108 @@
+// Copyright 2021 FerretDB Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package backends_test
+
+import (
+	"os"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/backends/postgresql"
+	"github.com/FerretDB/FerretDB/internal/backends/sqlite"
+	"github.com/FerretDB/FerretDB/internal/clientconn/conninfo"
+	"github.com/FerretDB/FerretDB/internal/handler/common"
+	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
+	"github.com/FerretDB/FerretDB/internal/types"
+	"github.com/FerretDB/FerretDB/internal/util/must"
+	"github.com/FerretDB/FerretDB/internal/util/state"
+	"github.com/FerretDB/FerretDB/internal/util/testutil"
+)
+
+func TestSharedValidationCatalog(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgresql"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := conninfo.Ctx(testutil.Ctx(t), conninfo.New())
+			var uri string
+			if backend == "postgresql" {
+				base := os.Getenv("TEST_POSTGRESQL_URL")
+				if base == "" {
+					t.Skip("requires a PostgreSQL test server")
+				}
+				uri = testutil.TestPostgreSQLURI(t, ctx, base)
+			} else {
+				uri = testutil.TestSQLiteURI(t, "")
+			}
+			name := testutil.DatabaseName(t)
+			open := func() backends.Database {
+				t.Helper()
+				sp, err := state.NewProvider("")
+				require.NoError(t, err)
+				var b backends.Backend
+				if backend == "postgresql" {
+					b, err = postgresql.NewBackend(&postgresql.NewBackendParams{URI: uri, L: testutil.Logger(t), P: sp, BatchSize: 100})
+				} else {
+					b, err = sqlite.NewBackend(&sqlite.NewBackendParams{URI: uri, L: testutil.Logger(t), P: sp, BatchSize: 100})
+				}
+				require.NoError(t, err)
+				t.Cleanup(b.Close)
+				db, err := b.Database(name)
+				require.NoError(t, err)
+				return db
+			}
+			writer := open()
+			require.NoError(t, writer.CreateCollection(ctx, &backends.CreateCollectionParams{Name: "orders"}))
+			reader := open()
+			orders, err := reader.Collection("orders")
+			require.NoError(t, err)
+			check := func(want backends.ValidationOptions, reject bool) {
+				t.Helper()
+				checks, err := common.LoadIndexChecks(ctx, orders)
+				require.NoError(t, err)
+				code, err := checks.ValidateWrite(ctx, must.NotFail(types.NewDocument("_id", int32(1))), nil)
+				if reject {
+					require.Error(t, err)
+					require.Equal(t, handlererrors.ErrDocumentValidationFailure, code)
+				} else {
+					require.NoError(t, err)
+				}
+				list, err := reader.ListCollections(ctx, &backends.ListCollectionsParams{Name: "orders"})
+				require.NoError(t, err)
+				require.Len(t, list.Collections, 1)
+				require.Equal(t, want, list.Collections[0].Validation)
+			}
+			check(backends.ValidationOptions{}, false)
+			predicate := must.NotFail(types.NewDocument("qty", must.NotFail(types.NewDocument("$gt", int32(0)))))
+			rule, err := common.ParseValidation(must.NotFail(types.NewDocument("validator", predicate, "validationLevel", "strict", "validationAction", "error")))
+			require.NoError(t, err)
+			set := func(db backends.Database, patch backends.ValidationOptions) {
+				t.Helper()
+				require.NoError(t, db.(backends.ValidationDatabase).SetValidation(ctx, "orders", patch))
+			}
+			set(writer, rule)
+			check(rule, true)
+			set(reader, backends.ValidationOptions{Action: "warn"})
+			rule.Action = "warn"
+			check(rule, false)
+			set(writer, backends.ValidationOptions{Level: "off"})
+			rule.Level = "off"
+			check(rule, false)
+			set(writer, backends.ValidationOptions{Level: "strict", Action: "error"})
+			rule.Level, rule.Action = "strict", "error"
+			check(rule, true)
+		})
+	}
+}

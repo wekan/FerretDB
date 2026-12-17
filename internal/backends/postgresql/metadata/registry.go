@@ -585,21 +585,23 @@ func (r *Registry) databaseDrop(ctx context.Context, p *pgxpool.Pool, dbName str
 //
 // If the user is not authenticated, it returns error.
 func (r *Registry) CollectionList(ctx context.Context, dbName string) ([]*Collection, error) {
-	if _, err := r.getPool(ctx); err != nil {
+	p, err := r.getPool(ctx)
+	if err != nil {
 		return nil, lazyerrors.Error(err)
 	}
 
 	r.rw.RLock()
-	defer r.rw.RUnlock()
+	pending := r.pendingCatalog(ctx, dbName)
 
 	db := r.colls[dbName]
-	if pending := r.pendingCatalog(ctx, dbName); pending != nil && len(pending.created) > 0 {
+	if pending != nil && len(pending.created) > 0 {
 		merged := make(map[string]*Collection, len(db)+len(pending.created))
 		maps.Copy(merged, db)
 		maps.Copy(merged, pending.created)
 		db = merged
 	}
 	if db == nil {
+		r.rw.RUnlock()
 		return nil, nil
 	}
 	res := make([]*Collection, 0, len(db))
@@ -607,6 +609,39 @@ func (r *Registry) CollectionList(ctx context.Context, dbName string) ([]*Collec
 		res = append(res, c.deepCopy())
 	}
 
+	refresh := r.nativePostgreSQL && len(res) > 0 && pending == nil
+	r.rw.RUnlock()
+
+	// Refresh validation options for all listed collections in one query.
+	// Match by UUID so a replacement never contributes its rules to a stale
+	// collection identity. Transaction-local DDL stays in its own snapshot.
+	if refresh {
+		q := fmt.Sprintf(`SELECT %[1]s->>'uuid', COALESCE(%[1]s->>'validator',''),
+ COALESCE(%[1]s->>'validationLevel',''), COALESCE(%[1]s->>'validationAction','')
+ FROM %[2]s WHERE %[1]s->>'uuid' IS NOT NULL`, DefaultColumn, pgx.Identifier{dbName, metadataTableName}.Sanitize())
+		rows, err := p.Query(ctx, q)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		current := make(map[string]backends.ValidationOptions, len(res))
+		for rows.Next() {
+			var id string
+			var options backends.ValidationOptions
+			if err := rows.Scan(&id, &options.Validator, &options.Level, &options.Action); err != nil {
+				return nil, err
+			}
+			current[id] = options
+		}
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+		for _, c := range res {
+			if options, ok := current[c.UUID]; ok {
+				c.Validation = options
+			}
+		}
+	}
 	sort.Slice(res, func(i, j int) bool { return res[i].Name < res[j].Name })
 
 	return res, nil

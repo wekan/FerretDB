@@ -209,7 +209,8 @@ func (r *Registry) discoverCollections(ctx context.Context, dbName string, db *f
 		r.colls[dbName] = map[string]*Collection{}
 	}
 	for name, c := range discovered {
-		if r.colls[dbName][name] == nil || c.TimeSeries() || r.colls[dbName][name].TimeSeries() {
+		cached := r.colls[dbName][name]
+		if cached == nil || c.TimeSeries() || cached.TimeSeries() || cached.Settings.Validation != c.Settings.Validation {
 			r.registerIndexUsage(c.Settings.UUID)
 			r.colls[dbName][name] = c
 		}
@@ -950,22 +951,34 @@ func (r *Registry) collectionCreate(ctx context.Context, params *CollectionCreat
 	return true, nil
 }
 
+// ReadIndexCatalog reads indexes and validation rules from the same
+// catalog row. A different process may have changed either since discovery.
+// The query uses a bound transaction when present and never publishes
+// transaction-private settings to the shared cache.
+func (r *Registry) ReadIndexCatalog(ctx context.Context, dbName, name string) (*Collection, error) {
+	if ctx.Value(emptyTransactionKey{}) == true {
+		return nil, nil
+	}
+	r.rw.RLock()
+	defer r.rw.RUnlock()
+	db := r.DatabaseGetExisting(ctx, dbName)
+	if db == nil {
+		return nil, nil
+	}
+	colls, err := readCollectionCatalog(ctx, db, name)
+	return colls[name], err
+}
+
 // CollectionGet returns a copy of collection metadata, or nil for an absent
 // database or collection. Discovery errors are returned separately.
 func (r *Registry) CollectionGet(ctx context.Context, dbName, collectionName string) (*Collection, error) {
 	if ctx.Value(emptyTransactionKey{}) == true {
 		return nil, nil
 	}
-	r.rw.RLock()
 	if fsql.HasTransaction(ctx) {
-		defer r.rw.RUnlock()
-		db := r.DatabaseGetExisting(ctx, dbName)
-		if db == nil {
-			return nil, nil
-		}
-		colls, err := readCollectionCatalog(ctx, db, collectionName)
-		return colls[collectionName], err
+		return r.ReadIndexCatalog(ctx, dbName, collectionName)
 	}
+	r.rw.RLock()
 	c := r.collectionGet(dbName, collectionName)
 	r.rw.RUnlock()
 	if c != nil {

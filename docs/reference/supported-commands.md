@@ -209,9 +209,12 @@ An authorized bypass applies to the current operation only. SQLite,
 native PostgreSQL and the shared SQL store persist validation settings.
 Time-series collections do not support these options. SQLite and native
 PostgreSQL also report validation changes on [expanded change streams](../aggregation-operations/aggregation-stages.md#change-streams).
-Detailed MongoDB
-validation failure reports and concurrent rule changes across server
-processes remain incomplete.
+When two SQLite or native PostgreSQL instances share a database, a
+committed `collMod` change to an existing validator or its settings is
+visible to the next write check and `listCollections` outside a transaction.
+This also applies when adding a validator to an existing collection.
+A write already in progress may still use the previous rule. Detailed
+MongoDB validation failure reports remain incomplete.
 
 ### Random sampling predicate
 
