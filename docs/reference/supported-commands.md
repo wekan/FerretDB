@@ -665,6 +665,22 @@ mode), not real multi-node replication or elections. See the CHANGELOG for detai
 | `replSetGetStatus`  |          | ✅     | Single-member primary status for `rs.status()`               |
 | `replSetGetConfig`  |          | ✅     | Single-member config for `rs.conf()`                         |
 
+### Reading grouped oplog entries
+
+For collections with a stable UUID, a successful batch of inserts or deletes
+outside a transaction can produce a command record in `local.oplog.rs`.
+Tailers should read both direct entries for their namespace and entries
+with `op: "c"`, `ns: "admin.$cmd"` and a matching `o.applyOps.ns`.
+Process each matching element of `o.applyOps` in array order. Each element
+includes the operation, source namespace, collection UUID (`ui`) and
+document (`o`). Inserts also include the identifier in `o2`.
+
+Inserts preserve input order. Deletes use groups of up to ten documents
+and reverse selection order within each group. Large identifiers or
+documents can cause smaller groups to fit the BSON size limit. A group
+of one uses a direct entry. Collections without UUIDs keep direct entries.
+This format does not provide retryable-write deduplication.
+
 ## Session Commands
 
 Related [issue](https://github.com/FerretDB/FerretDB/issues/8).

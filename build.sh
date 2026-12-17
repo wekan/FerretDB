@@ -548,7 +548,7 @@ act_test() {
   go test -count=1 -run '^Test(RegexFilterCancellation|IndexUnionStore|RomanianSearchLanguage|ArabicIrishSearchLanguages|GreekSearchLanguage|ArmenianBasqueSearchLanguages|CatalanLithuanianSearchLanguages|IndicSearch|SlavicSearch|LatvianSearch|IndonesianSearch|GalicianSearch|SoraniSearch)' ./internal/handler/common || return 1
   (cd "$ROOT/integration" && go test -count=1 -timeout=90s ./oplog -target-tls -target-backend=ferretdb-sqlite \
     -sqlite-url="file:../../tmp/?mode=memory") || return 1
-  go test -count=1 -run '^TestJournalTransaction$' ./internal/backends/decorators/oplog || return 1
+  go test -count=1 -run '^Test(JournalTransaction|OplogBatchSize)$' ./internal/backends/decorators/oplog || return 1
   go test -count=1 -run '^TestTransactionLifecycle$' ./internal/handler/session || return 1
   go test -count=1 ./internal/handler/common/aggregations/operators/... || return 1
   go test -count=1 -run '^Test(VectorCandidateStream|TransactionCommitOutcome)$' ./internal/backends/postgresql || return 1
@@ -556,6 +556,8 @@ act_test() {
   go test -count=1 -run '^Test((Search|SearchDictionary|SearchMatch|SearchSynonym|Fusion|Branch|VectorSearch)Spill|SearchCJK|SearchBrazilianPersian|SearchThai|SearchASCIIFolding|SearchHTMLStrip|WindowCancellationWithinFrame|WindowCancellationNestedInput|WindowOperandResults)$' ./internal/handler/common/aggregations/stages || return 1
   go test -count=1 -run '^Test(ReplicaCausalBarrier|SessionCausalCursorBudget|SessionCausalRead|TransactionCausalWait|TransactionCommitOutcome|CommandClusterTime|CursorAuthenticationDatabase|ExplainReportCancellation|SearchIndexCatalogPersists)$' ./internal/handler || return 1
   if [ -n "${TEST_POSTGRESQL_URL:-}" ]; then
+    (cd "$ROOT/integration" && go test -count=1 -timeout=90s ./oplog -target-tls -target-backend=ferretdb-postgresql \
+      -postgresql-url="$TEST_POSTGRESQL_URL") || return 1
     go test -count=1 -run '^TestLiveTransactionOutcome$' ./internal/backends/postgresql || return 1
     go test -count=1 -run '^TestDatabaseChangeJournalCommitOrder$' ./internal/backends/postgresql/metadata || return 1
   fi
@@ -857,7 +859,9 @@ act_test_sqlstore_local() (
   work="$(cd "$work" && pwd -P)" || return
   cd integration || return
   go test -c -tags "$tags" -o "$work/integration.test" . || return
+  go test -c -tags "$tags" -o "$work/oplog.test" ./oplog || return
   for backend in ferretdb-turso ferretdb-duckdb; do
+    "$work/oplog.test" -test.run '^TestOplog(Basic|DeleteBatches)$' -test.timeout=90s -target-backend="$backend" -target-tls || return
     "$work/integration.test" -test.run '^Test(SessionReplicaClusterTime|SessionReadConcernExplain|SessionReadConcernLevels|SessionReadConcernValidation|RegexPCREMatching|AggregateFunctionValidation|AggregateJavaScript(BSON|Wrappers|Timing)|AggregateDateFromString(Automatic|Abbreviations)?|QueryIndexKey(ConjoinedUnions|UnionTrial|CompetingCompound|CompoundSelectivity|MultikeyTrial)|AggregateList(Local)?Sessions|AggregateGeoNearMultikeyHistory|BSONUndefinedAggregation|BSONSymbolConversion|QueryMissingConditionalResult|SystemClusterTime(Standalone)?|SystemUserRoles|AggregateSwitchValidation|Aggregate(Get|Set)Field|AggregateArrayIterationIndexes|AggregateLocalTextSearch(Indexes|Languages|Synonyms)?|FindIndexBounds(Composite|Mixed|SymbolOrder|CorrelatedArray|Order|NumericPaths|PhysicalRange|Undefined|MinMaxKey)?|FindCompoundIndexBoundsMinMaxKey|FindIndexHintOrder|UniqueIndexSymbolAndString|FindSparseIndex(Unique|Order|DottedPositions|DottedNull)?|SparseUniqueIndexUndefined|IndexTTLMultikey|CommandsHashedIndex(Decimal|Undefined|Bounds|Hint)|CommandsCompoundHashedDecimalPrefix|AggregateVectorSearchIndexedPrefilter)$' -test.timeout=10m \
       -target-backend="$backend" -target-tls || return
   done

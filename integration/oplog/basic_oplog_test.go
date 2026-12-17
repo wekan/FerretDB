@@ -75,30 +75,28 @@ func TestOplogBasic(t *testing.T) {
 
 		tt.Run("MultipleDocuments", func(t *testing.T) {
 
-			_, err := coll.InsertMany(ctx, []any{
-				bson.D{{"_id", int64(2)}, {"foo2", "bar2"}},
-				bson.D{{"_id", int64(3)}, {"foo3", "bar3"}},
-			})
+			// Use a raw insert to check the command shape without retry metadata.
+			docs := bson.A{bson.M{"_id": int64(2), "foo2": "bar2"}, bson.M{"_id": int64(3), "foo3": "bar3"}}
+			var response struct {
+				N int32 `bson:"n"`
+			}
+			err := coll.Database().RunCommand(ctx, bson.D{{"insert", coll.Name()}, {"documents", docs}}).Decode(&response)
 			require.NoError(t, err)
-
-			var lastOplogEntry bson.D
-			err = local.Collection("oplog.rs").FindOne(ctx, bson.D{{"ns", ns}}, opts).Decode(&lastOplogEntry)
-			require.NoError(t, err)
-
-			actual := integration.ConvertDocument(t, lastOplogEntry)
-			unsetUnusedOplogFields(actual)
-			actualKeys := actual.Keys()
-			assert.ElementsMatch(t, expectedKeys, actualKeys)
-
-			expected, err := types.NewDocument(
-				"op", "i",
-				"ns", ns,
-				"o", must.NotFail(types.NewDocument("_id", int64(3), "foo3", "bar3")),
-				"ts", must.NotFail(actual.Get("ts")).(types.Timestamp),
-				"v", expectedV,
-			)
-			require.NoError(t, err)
-			assert.Equal(t, expected, actual) // The last oplog entry for multiple inserts only contains the last insert (unlike delete).
+			require.EqualValues(t, 2, response.N)
+			var entry bson.M
+			require.NoError(t, local.Collection("oplog.rs").FindOne(ctx, bson.D{{"o.applyOps.ns", ns}}, opts).Decode(&entry))
+			require.Equal(t, "admin.$cmd", entry["ns"])
+			require.Equal(t, "c", entry["op"])
+			ops := entry["o"].(bson.M)["applyOps"].(bson.A)
+			require.Len(t, ops, len(docs))
+			for i, op := range ops {
+				row := op.(bson.M)
+				require.Equal(t, "i", row["op"])
+				require.Equal(t, ns, row["ns"])
+				require.NotNil(t, row["ui"])
+				require.Equal(t, docs[i], row["o"])
+				require.Equal(t, bson.M{"_id": int64(i + 2)}, row["o2"])
+			}
 		})
 	})
 
@@ -136,17 +134,9 @@ func TestOplogBasic(t *testing.T) {
 			assert.Equal(t, lastOplogEntry, newOplogEntry) // If an entry to delete is not found, expect oplog not to be written.
 		})
 
-		tt.Run("MultipleDocuments", func(tt *testing.T) {
+		tt.Run("MultipleDocuments", func(t *testing.T) {
 			_, err := coll.DeleteMany(ctx, bson.D{{"_id", bson.D{{"$gte", int64(2)}}}})
-			require.NoError(tt, err)
-			if !setup.IsMongoDB(tt) {
-				// The legacy oplog currently emits one entry per deleted document.
-				for _, id := range []int64{2, 3} {
-					require.NoError(tt, local.Collection("oplog.rs").FindOne(ctx, bson.D{{"op", "d"}, {"ns", ns}, {"o._id", id}}).Err())
-				}
-			}
-			t := setup.FailsForFerretDB(tt, "https://github.com/FerretDB/FerretDB/issues/3556")
-
+			require.NoError(t, err)
 			var lastOplogEntry bson.D
 			err = local.Collection("oplog.rs").FindOne(ctx, bson.D{{"o.applyOps.ns", ns}}, opts).Decode(&lastOplogEntry)
 			require.NoError(t, err)
@@ -167,13 +157,13 @@ func TestOplogBasic(t *testing.T) {
 							"op", "d",
 							"ns", ns,
 							"ui", ui,
-							"o", must.NotFail(types.NewDocument("_id", int64(2))),
+							"o", must.NotFail(types.NewDocument("_id", int64(3))),
 						)),
 						must.NotFail(types.NewDocument(
 							"op", "d",
 							"ns", ns,
 							"ui", ui,
-							"o", must.NotFail(types.NewDocument("_id", int64(3))),
+							"o", must.NotFail(types.NewDocument("_id", int64(2))),
 						)),
 					)),
 				)),
@@ -197,4 +187,50 @@ func unsetUnusedOplogFields(d *types.Document) {
 	d.Remove("wall")
 	d.Remove("prevOpTime")
 	d.Remove("_id")
+}
+
+func TestOplogDeleteBatches(t *testing.T) {
+	t.Parallel()
+	s := setup.SetupWithOpts(t, &setup.SetupOpts{BackendOptions: &setup.BackendOpts{ReplSetName: "integration"}})
+	ctx, coll := s.Ctx, s.Collection
+	db := coll.Database()
+	ns := db.Name() + "." + coll.Name()
+	docs := make([]any, 21)
+	for i := range docs {
+		docs[i] = bson.D{{"_id", int32(i)}}
+	}
+	_, err := coll.InsertMany(ctx, docs)
+	require.NoError(t, err)
+	cur, err := db.ListCollections(ctx, bson.D{{"name", coll.Name()}})
+	require.NoError(t, err)
+	var metadata []bson.M
+	require.NoError(t, cur.All(ctx, &metadata))
+	require.Len(t, metadata, 1)
+	ui := metadata[0]["info"].(bson.M)["uuid"]
+	require.NotNil(t, ui)
+	res, err := coll.DeleteMany(ctx, bson.D{})
+	require.NoError(t, err)
+	require.EqualValues(t, len(docs), res.DeletedCount)
+	log := db.Client().Database("local").Collection("oplog.rs")
+	filter := bson.D{{"$or", bson.A{
+		bson.D{{"ns", ns}, {"op", "d"}},
+		bson.D{{"o.applyOps", bson.D{{"$elemMatch", bson.D{{"ns", ns}, {"op", "d"}}}}}},
+	}}}
+	records, err := log.Find(ctx, filter, options.Find().SetSort(bson.D{{"ts", 1}}))
+	require.NoError(t, err)
+	var rows []bson.M
+	require.NoError(t, records.All(ctx, &rows))
+	require.Len(t, rows, 3)
+	for i, row := range rows[:2] {
+		require.Equal(t, "admin.$cmd", row["ns"])
+		require.Equal(t, "c", row["op"])
+		ops := row["o"].(bson.M)["applyOps"].(bson.A)
+		require.Len(t, ops, 10)
+		for j, op := range ops {
+			require.Equal(t, bson.M{"op": "d", "ns": ns, "ui": ui, "o": bson.M{"_id": int32(10*i + 9 - j)}}, op)
+		}
+	}
+	require.Equal(t, "d", rows[2]["op"])
+	require.Equal(t, ns, rows[2]["ns"])
+	require.Equal(t, bson.M{"_id": int32(20)}, rows[2]["o"])
 }

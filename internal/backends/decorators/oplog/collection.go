@@ -17,9 +17,13 @@ package oplog
 import (
 	"context"
 	"log/slog"
+	"strconv"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/bson"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/logging"
 	"github.com/FerretDB/FerretDB/internal/util/must"
@@ -107,9 +111,7 @@ func (c *collection) InsertAll(ctx context.Context, params *backends.InsertAllPa
 		return nil, err
 	}
 
-	err = record(ctx, c.origB, c.l, c.notify, c.dbName+"."+c.name, len(params.Docs), func(i int) *document {
-		return &document{op: "i", o: params.Docs[i]}
-	})
+	err = c.recordBatch(ctx, "i", len(params.Docs), func(i int) *types.Document { return params.Docs[i] })
 	if err != nil {
 		return nil, err
 	}
@@ -141,13 +143,81 @@ func (c *collection) DeleteAll(ctx context.Context, params *backends.DeleteAllPa
 	if res.DeletedIDs != nil {
 		ids = res.DeletedIDs
 	}
-	err = record(ctx, c.origB, c.l, c.notify, c.dbName+"."+c.name, len(ids), func(i int) *document {
-		return &document{op: "d", o: must.NotFail(types.NewDocument("_id", ids[i]))}
-	})
+	err = c.recordBatch(ctx, "d", len(ids), func(i int) *types.Document { return must.NotFail(types.NewDocument("_id", ids[i])) })
 	if err != nil {
 		return nil, err
 	}
 	return res, nil
+}
+
+func (c *collection) collectionUUID(ctx context.Context) (types.Binary, bool) {
+	db, err := c.origB.Database(c.dbName)
+	if err != nil {
+		return types.Binary{}, false
+	}
+	list, err := db.ListCollections(ctx, &backends.ListCollectionsParams{Name: c.name})
+	if err != nil || len(list.Collections) != 1 {
+		return types.Binary{}, false
+	}
+	id, err := uuid.Parse(list.Collections[0].UUID)
+	if err != nil {
+		return types.Binary{}, false
+	}
+	return types.Binary{Subtype: types.BinaryUUID, B: id[:]}, true
+}
+
+func (c *collection) recordBatch(ctx context.Context, kind string, n int, obj func(int) *types.Document) error {
+	ns := c.dbName + "." + c.name
+	// Session transactions log individual operations through their own binding.
+	// A backend without stable collection UUIDs also retains individual entries.
+	if n > 1 && ctx.Value(journalKey{}) == nil {
+		if ui, ok := c.collectionUUID(ctx); ok {
+			entries := batchEntries(ns, ui, kind, n, obj)
+			return record(ctx, c.origB, c.l, c.notify, ns, len(entries), func(i int) *document { return entries[i] })
+		}
+	}
+	return record(ctx, c.origB, c.l, c.notify, ns, n, func(i int) *document { return &document{op: kind, o: obj(i)} })
+}
+
+// batchEntries preserves insert order. MongoDB 8 batched deletes consume
+// up to ten selected documents in reverse order within each batch.
+func batchEntries(ns string, ui types.Binary, kind string, count int, obj func(int) *types.Document) []*document {
+	var result []*document
+	for start := 0; start < count; {
+		end := count
+		if kind == "d" {
+			end = min(start+10, end)
+		}
+		ops := types.MakeArray(min(end-start, 10))
+		size := int64(256) // reserve the fixed BSON command envelope
+		for i := start; i < end; i++ {
+			value := obj(i)
+			op := must.NotFail(types.NewDocument("op", kind, "ns", ns, "ui", ui, "o", value))
+			if kind == "i" {
+				op.Set("o2", must.NotFail(types.NewDocument("_id", must.NotFail(value.Get("_id")))))
+			}
+			size += bson.DocumentSize(op) + int64(2+len(strconv.Itoa(i-start)))
+			if i > start && size > types.MaxDocumentLen {
+				break
+			}
+			ops.Append(op)
+		}
+		n := ops.Len()
+		if n == 1 {
+			result = append(result, &document{ns: ns, op: kind, o: obj(start)})
+		} else {
+			if kind == "d" {
+				reversed := types.MakeArray(n)
+				for i := n - 1; i >= 0; i-- {
+					reversed.Append(must.NotFail(ops.Get(i)))
+				}
+				ops = reversed
+			}
+			result = append(result, &document{ns: "admin.$cmd", op: "c", o: must.NotFail(types.NewDocument("applyOps", ops))})
+		}
+		start += n
+	}
+	return result
 }
 
 // record retains best-effort logging outside a session transaction. Inside
@@ -199,7 +269,9 @@ func record(ctx context.Context, backend backends.Backend, l *slog.Logger, notif
 	docs := make([]*types.Document, n)
 	for i := range docs {
 		d := entry(i)
-		d.ns = ns
+		if d.ns == "" {
+			d.ns = ns
+		}
 		docs[i], err = d.marshal(now)
 		if err != nil {
 			return err

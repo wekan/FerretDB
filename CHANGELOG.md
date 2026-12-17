@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Group nontransactional batch inserts and deletes in admin.$cmd applyOps
+  records for collections with UUIDs. Include insert identifiers, split
+  oversized batches and keep single operations as direct records.
+
 - Commit native PostgreSQL transaction writes and legacy oplog records
   atomically across databases. Roll back on append errors and notify
   tailing clients after commit. SQLite keeps read-only transactions
