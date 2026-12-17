@@ -315,3 +315,9 @@ Apache Lucene analysis/common (analysis/bg and cz). The Czech stopword
 list comes from analysis/cz/stopwords.txt.
 Copyright The Apache Software Foundation. Licensed under the Apache
 License, Version 2.0. See LICENSE.
+
+The Latvian and Indonesian stemmers and tests in internal/handler/common
+are Go adaptations of Apache Lucene analysis/common (analysis/lv and id).
+The stopword lists come from analysis/lv/stopwords.txt and analysis/id/stopwords.txt.
+Copyright The Apache Software Foundation. Licensed under the Apache
+License, Version 2.0. See LICENSE.

@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Support `lucene.latvian` and `lucene.indonesian` search analyzers.
+  Remove stopwords, restore Latvian consonants after stripping endings
+  and handle Indonesian combinations of prefixes, suffixes and particles.
+
 - Support `lucene.bulgarian` and `lucene.czech` in search indexes. Remove
   stopwords and match inflected forms using language-specific light
   stemming. Add Lucene examples and mixed-case search tests.

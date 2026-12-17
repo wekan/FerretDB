@@ -104,7 +104,8 @@ Append one of the following names to `lucene.` in lowercase.
 
 - `arabic`, `armenian`, `basque`, `bengali`, `bulgarian`, `catalan`, `cjk`, `czech`
 - `danish`, `dutch`, `english`, `finnish`, `french`
-- `german`, `greek`, `hindi`, `hungarian`, `irish`, `italian`, `lithuanian`, `norwegian`, `portuguese`
+- `german`, `greek`, `hindi`, `hungarian`, `indonesian`, `irish`, `italian`
+- `latvian`, `lithuanian`, `norwegian`, `portuguese`
 - `romanian`, `russian`, `spanish`, `swedish`, `turkish`
 
 These analyzers lowercase words and remove stopwords. Most use the
@@ -166,6 +167,16 @@ modern Greek vowels with tonos or dialytika before removing stopwords.
 It applies the Ntais stemming rules from Apache Lucene. For example,
 `άνθρωπος` and `των ανθρώπων` both match `Οι ΑΝΘΡΩΠΟΙ`.
 
+The `lucene.indonesian` analyzer removes particles and possessive
+pronouns, then uses the remaining syllable count to decide whether to
+remove prefixes and suffixes. A query for `melaksanakan buku` matches
+`pelaksanaan dan bukunya` with `matchCriteria` set to `all`.
+
+The `lucene.latvian` analyzer strips inflectional endings and restores
+consonants changed by certain endings. For example, `vilnis` matches
+`viļņu` and `tirgus` matches `tirgiem`. Both analyzers lowercase tokens
+and remove stopwords before stemming.
+
 The `lucene.irish` analyzer recognizes straight and curly apostrophes in
 elisions such as `d’athair`, discards standalone mutation prefixes and
 handles initial mutations such as `nÉireann` before Snowball stemming.
@@ -178,8 +189,8 @@ For control over the order of these steps, use a custom analyzer with
 `tokenFilters: [{ type: "lowercase" }, { type: "snowballStemming", stemmerName: "finnish" }]`.
 The [stemming filter](https://www.mongodb.com/docs/search/indexes/analyzers/token-filters/)
 accepts the names above without the `lucene.` prefix, plus `porter`.
-The `bengali`, `bulgarian`, `cjk`, `czech`, `greek` and `hindi` analyzers
-are unavailable as Snowball filters.
+The `bengali`, `bulgarian`, `cjk`, `czech`, `greek`, `hindi`,
+`indonesian` and `latvian` analyzers are unavailable as Snowball filters.
 The custom Arabic filter uses Snowball stemming. Use `{ type: "porterStemming" }` for the original English
 Porter algorithm. Both filters preserve stopwords unless another filter
 removes them.

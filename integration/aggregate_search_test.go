@@ -526,6 +526,8 @@ func TestAggregateLocalTextSearchLanguages(t *testing.T) {
 		{"irish", "agus d’athair nÉireann", "athair Éireann"},
 		{"catalan", "L’ESCOLA i històries col·legi", "escoles història"},
 		{"lithuanian", "KNYGOSE ir medžiai", "knyga medis"},
+		{"latvian", "TIRGIEM un viļņu govi ", "tirgus vilnis"},
+		{"indonesian", "PELAKSANAAN dan bukunya", "melaksanakan buku"},
 		{"bulgarian", "ГРАДОВЕТЕ и компютър", "град компютри"},
 		{"czech", "Čeští kluci a knize", "český kluk kniha"},
 		{"bengali", "এই বাড়ী ১২৩ করেছিলাম", "বারী 123"},
@@ -591,6 +593,12 @@ func TestAggregateLocalTextSearchLanguages(t *testing.T) {
 	check(t, "lithuanian", "IR", 0)
 	check(t, "lithuanian", "apie medžių", 1)
 	check(t, "lithuanian", "knygos namai", 0)
+	check(t, "latvian", "UN AR", 0)
+	check(t, "latvian", "govi ", 1)
+	check(t, "latvian", "tirgus tēvs", 0)
+	check(t, "indonesian", "DAN BAHWA", 0)
+	check(t, "indonesian", "dan dilaksanakan", 1)
+	check(t, "indonesian", "buku ledak", 0)
 	check(t, "bulgarian", "КАК СЕ И", 0)
 	check(t, "bulgarian", "и градът", 1)
 	check(t, "bulgarian", "град документ", 0)
