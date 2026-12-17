@@ -15,6 +15,7 @@
 package operators
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
@@ -66,17 +67,17 @@ func newEJSONExpression(name string) newOperatorFunc {
 }
 
 func (o *ejsonExpression) Process(doc *types.Document) (any, error) {
-	return missingAsNull(o.processPreservingMissing(doc))
+	return missingAsNull(o.processWithContext(context.Background(), doc))
 }
 
-func (o *ejsonExpression) processPreservingMissing(doc *types.Document) (any, error) {
-	input, err := evaluateExpression(o.input, doc)
+func (o *ejsonExpression) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
+	input, err := EvaluateExpressionContext(ctx, o.input, doc)
 	if err != nil {
 		return nil, err
 	}
 	relaxed := true
 	if o.relaxed != nil {
-		value, err := evaluateExpression(o.relaxed, doc)
+		value, err := EvaluateExpressionContext(ctx, o.relaxed, doc)
 		if err != nil {
 			return nil, err
 		}
@@ -95,7 +96,7 @@ func (o *ejsonExpression) processPreservingMissing(doc *types.Document) (any, er
 	}
 	if err != nil {
 		if o.onError != nil {
-			return EvaluateExpressionPreservingMissing(o.onError, doc)
+			return EvaluateExpressionPreservingMissingContext(ctx, o.onError, doc)
 		}
 		return nil, handlererrors.NewCommandErrorMsg(conversionFailure, err.Error())
 	}

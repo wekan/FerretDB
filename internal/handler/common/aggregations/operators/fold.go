@@ -15,6 +15,7 @@
 package operators
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -400,7 +401,7 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 			if err != nil {
 				return nil, false, err
 			}
-			result, err := op.(*bitwise).evaluate(types.MakeDocument(0), true)
+			result, err := op.(*bitwise).evaluate(context.Background(), types.MakeDocument(0), true)
 			if err != nil {
 				return nil, false, err
 			}

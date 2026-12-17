@@ -15,6 +15,7 @@
 package operators
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"math/big"
@@ -112,7 +113,11 @@ func newLn(args ...any) (Operator, error) {
 
 // Process implements Operator interface.
 func (o *mathOp) Process(doc *types.Document) (any, error) {
-	v, err := evaluateExpression(o.arg, doc)
+	return o.processWithContext(context.Background(), doc)
+}
+
+func (o *mathOp) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
+	v, err := EvaluateExpressionContext(ctx, o.arg, doc)
 	if err != nil {
 		return nil, err
 	}
@@ -229,7 +234,11 @@ func newRound(args ...any) (Operator, error) {
 
 // Process implements Operator interface.
 func (o *rounding) Process(doc *types.Document) (any, error) {
-	v, err := evaluateExpression(o.number, doc)
+	return o.processWithContext(context.Background(), doc)
+}
+
+func (o *rounding) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
+	v, err := EvaluateExpressionContext(ctx, o.number, doc)
 	if err != nil {
 		return nil, err
 	}
@@ -244,7 +253,7 @@ func (o *rounding) Process(doc *types.Document) (any, error) {
 
 	place := int64(0)
 	if o.place != nil {
-		p, err := evaluateExpression(o.place, doc)
+		p, err := EvaluateExpressionContext(ctx, o.place, doc)
 		if err != nil {
 			return nil, err
 		}
@@ -386,12 +395,16 @@ func newLog(args ...any) (Operator, error) {
 
 // Process implements Operator interface.
 func (o *logOp) Process(doc *types.Document) (any, error) {
-	number, err := evaluateExpression(o.number, doc)
+	return o.processWithContext(context.Background(), doc)
+}
+
+func (o *logOp) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
+	number, err := EvaluateExpressionContext(ctx, o.number, doc)
 	if err != nil {
 		return nil, err
 	}
 
-	base, err := evaluateExpression(o.base, doc)
+	base, err := EvaluateExpressionContext(ctx, o.base, doc)
 	if err != nil {
 		return nil, err
 	}
@@ -448,12 +461,16 @@ func newPow(args ...any) (Operator, error) {
 
 // Process implements Operator interface.
 func (o *powOp) Process(doc *types.Document) (any, error) {
-	number, err := evaluateExpression(o.number, doc)
+	return o.processWithContext(context.Background(), doc)
+}
+
+func (o *powOp) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
+	number, err := EvaluateExpressionContext(ctx, o.number, doc)
 	if err != nil {
 		return nil, err
 	}
 
-	exponent, err := evaluateExpression(o.exponent, doc)
+	exponent, err := EvaluateExpressionContext(ctx, o.exponent, doc)
 	if err != nil {
 		return nil, err
 	}

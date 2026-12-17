@@ -279,9 +279,9 @@ newest push, and the platforms each test image publishes from its registry.
   `$map`, `$filter`, and `$reduce` work through array and object expressions
   and conditional or variable bindings. Local command filter scans and
   `$match` pass cancellation through `$expr`, including query logical
-  clauses and common expression comparisons. Extend context propagation
-  to remaining operators and expression entry points beyond array scans,
-  ranking, sorting, set expressions, and group accumulator operands.
+  clauses and common expression comparisons. Extend cancellation
+  to constant folding, variable binding and long-running work inside
+  individual string and regex operations.
 - **Session listing parity:** authorize cross-user `$listLocalSessions`
   through role-based privileges. SQLite, native PostgreSQL, MySQL, HANA DocStore,
   and the shared SQL backend implement persistent `$listSessions` for the

@@ -22,6 +22,7 @@
 package operators
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
@@ -43,16 +44,20 @@ func newBitwise(name string, initial int64, combine func(int64, int64) int64) ne
 }
 
 func (o *bitwise) Process(doc *types.Document) (any, error) {
-	return o.evaluate(doc, false)
+	return o.processWithContext(context.Background(), doc)
+}
+
+func (o *bitwise) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
+	return o.evaluate(ctx, doc, false)
 }
 
 // Constant evaluation stops at the first null operand. Runtime evaluation
 // still checks the remaining operand types, as MongoDB's slot-based path does.
-func (o *bitwise) evaluate(doc *types.Document, folding bool) (any, error) {
+func (o *bitwise) evaluate(ctx context.Context, doc *types.Document, folding bool) (any, error) {
 	result := o.initial
 	var long, null bool
 	for _, operand := range o.args {
-		value, err := evaluateExpression(operand, doc)
+		value, err := EvaluateExpressionContext(ctx, operand, doc)
 		if err != nil {
 			return nil, err
 		}
@@ -97,7 +102,11 @@ func newBitNot(args ...any) (Operator, error) {
 }
 
 func (o *bitNot) Process(doc *types.Document) (any, error) {
-	value, err := evaluateExpression(o.arg, doc)
+	return o.processWithContext(context.Background(), doc)
+}
+
+func (o *bitNot) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
+	value, err := EvaluateExpressionContext(ctx, o.arg, doc)
 	if err != nil {
 		return nil, err
 	}

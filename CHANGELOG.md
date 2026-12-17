@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Preserve operation cancellation through nested arithmetic, math, bitwise,
+  date, string, regex, field, BSON, hash and vector similarity operands.
+  Check cancellation during numeric reductions, boolean array scans and
+  regex result construction.
+
 - Interrupt nested expressions in `$setWindowFields` partition keys, shifts,
   frame operands, derivatives, integrals, scaling, covariance and exponential
   moving averages. Propagate operand errors and distinguish missing fields

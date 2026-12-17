@@ -15,6 +15,7 @@
 package operators
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"unicode/utf8"
@@ -96,7 +97,7 @@ func prepareConstantRegex(expr, spec *types.Document) error {
 			return err
 		}
 	}
-	pattern, options, isNull, err := re.resolveRegex(types.MakeDocument(0))
+	pattern, options, isNull, err := re.resolveRegex(context.Background(), types.MakeDocument(0))
 	if err != nil || isNull {
 		return err
 	}
@@ -116,7 +117,11 @@ func prepareConstantRegex(expr, spec *types.Document) error {
 
 // Process implements Operator interface.
 func (o *regexExpression) Process(doc *types.Document) (any, error) {
-	inputVal, err := evaluateExpression(o.input, doc)
+	return o.processWithContext(context.Background(), doc)
+}
+
+func (o *regexExpression) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
+	inputVal, err := EvaluateExpressionContext(ctx, o.input, doc)
 	if err != nil {
 		return nil, err
 	}
@@ -132,7 +137,7 @@ func (o *regexExpression) Process(doc *types.Document) (any, error) {
 
 	compiled := o.compiled
 	if compiled == nil {
-		compiled, err = o.compileRegex(doc)
+		compiled, err = o.compileRegex(ctx, doc)
 		if err != nil {
 			return nil, err
 		}
@@ -162,6 +167,9 @@ func (o *regexExpression) Process(doc *types.Document) (any, error) {
 		matches := types.MakeArray(len(indexes))
 		var offset, index int
 		for _, match := range indexes {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			index += utf8.RuneCountInString(input[offset:match[0]])
 			offset = match[0]
 			matches.Append(regexMatchDocument(input, match, index))
@@ -171,8 +179,8 @@ func (o *regexExpression) Process(doc *types.Document) (any, error) {
 }
 
 // compileRegex resolves and compiles a pattern against the input document.
-func (o *regexExpression) compileRegex(doc *types.Document) (*types.CompiledRegex, error) {
-	pattern, options, isNull, err := o.resolveRegex(doc)
+func (o *regexExpression) compileRegex(ctx context.Context, doc *types.Document) (*types.CompiledRegex, error) {
+	pattern, options, isNull, err := o.resolveRegex(ctx, doc)
 	if err != nil {
 		return nil, err
 	}
@@ -242,8 +250,8 @@ func regexMatchDocument(input string, indexes []int, index int) *types.Document 
 
 // resolveRegex evaluates the regex and options operands and returns the pattern
 // and combined option letters. isNull is true when the regex resolves to null.
-func (o *regexExpression) resolveRegex(doc *types.Document) (pattern, options string, isNull bool, err error) {
-	regexVal, err := evaluateExpression(o.regex, doc)
+func (o *regexExpression) resolveRegex(ctx context.Context, doc *types.Document) (pattern, options string, isNull bool, err error) {
+	regexVal, err := EvaluateExpressionContext(ctx, o.regex, doc)
 	if err != nil {
 		return "", "", false, err
 	}
@@ -266,7 +274,7 @@ func (o *regexExpression) resolveRegex(doc *types.Document) (pattern, options st
 
 	var optionsVal any = types.Null
 	if o.options != nil {
-		optionsVal, err = evaluateExpression(o.options, doc)
+		optionsVal, err = EvaluateExpressionContext(ctx, o.options, doc)
 		if err != nil {
 			return "", "", false, err
 		}

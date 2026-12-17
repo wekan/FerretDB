@@ -15,6 +15,7 @@
 package operators
 
 import (
+	"context"
 	"fmt"
 	"math"
 
@@ -562,7 +563,11 @@ func newAtan2(args ...any) (Operator, error) {
 
 // Process implements Operator interface.
 func (o *atan2Op) Process(doc *types.Document) (any, error) {
-	y, err := evaluateExpression(o.y, doc)
+	return o.processWithContext(context.Background(), doc)
+}
+
+func (o *atan2Op) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
+	y, err := EvaluateExpressionContext(ctx, o.y, doc)
 	if err != nil {
 		return nil, err
 	}
@@ -575,7 +580,7 @@ func (o *atan2Op) Process(doc *types.Document) (any, error) {
 		return nil, handlererrors.NewCommandErrorMsg(51044,
 			fmt.Sprintf("$atan2 only supports numeric types, not %s", handlerparams.AliasFromType(y)))
 	}
-	x, err := evaluateExpression(o.x, doc)
+	x, err := EvaluateExpressionContext(ctx, o.x, doc)
 	if err != nil {
 		return nil, err
 	}

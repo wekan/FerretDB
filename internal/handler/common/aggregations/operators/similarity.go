@@ -22,6 +22,7 @@
 package operators
 
 import (
+	"context"
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
 	"github.com/FerretDB/FerretDB/internal/util/must"
@@ -73,14 +74,18 @@ func newSimilarity(name string, calculate func([]float64, []float64) float64, no
 }
 
 func (o *similarity) Process(doc *types.Document) (any, error) {
-	a, err := evaluateExpression(o.first, doc)
+	return o.processWithContext(context.Background(), doc)
+}
+
+func (o *similarity) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
+	a, err := EvaluateExpressionContext(ctx, o.first, doc)
 	if err != nil {
 		return nil, err
 	}
 	if isNullValue(a) {
 		return types.Null, nil
 	}
-	b, err := evaluateExpression(o.second, doc)
+	b, err := EvaluateExpressionContext(ctx, o.second, doc)
 	if err != nil {
 		return nil, err
 	}

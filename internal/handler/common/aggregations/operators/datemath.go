@@ -15,6 +15,7 @@
 package operators
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"slices"
@@ -163,10 +164,14 @@ func parseDateToParts(expr any, validate func(any) error) (Operator, error) {
 
 // Process implements Operator interface.
 func (o *dateToParts) Process(doc *types.Document) (any, error) {
+	return o.processWithContext(context.Background(), doc)
+}
+
+func (o *dateToParts) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
 	loc := time.UTC
 
 	if o.timezone != nil {
-		tz, err := evaluateExpression(o.timezone, doc)
+		tz, err := EvaluateExpressionContext(ctx, o.timezone, doc)
 		if err != nil {
 			return nil, err
 		}
@@ -181,7 +186,7 @@ func (o *dateToParts) Process(doc *types.Document) (any, error) {
 	iso := false
 
 	if o.iso8601 != nil {
-		v, err := evaluateExpression(o.iso8601, doc)
+		v, err := EvaluateExpressionContext(ctx, o.iso8601, doc)
 		if err != nil {
 			return nil, err
 		}
@@ -198,7 +203,7 @@ func (o *dateToParts) Process(doc *types.Document) (any, error) {
 		iso = b
 	}
 
-	dv, err := evaluateExpression(o.date, doc)
+	dv, err := EvaluateExpressionContext(ctx, o.date, doc)
 	if err != nil {
 		return nil, err
 	}
@@ -290,12 +295,12 @@ func parseDateFromParts(expr any, validate func(any) error) (Operator, error) {
 
 // partValue evaluates the numeric part with the given key, returning def when
 // absent and reporting whether it resolved to null.
-func (o *dateFromParts) partValue(key string, def int64, doc *types.Document) (int64, bool, error) {
+func (o *dateFromParts) partValue(ctx context.Context, key string, def int64, doc *types.Document) (int64, bool, error) {
 	if !o.spec.Has(key) {
 		return def, false, nil
 	}
 
-	v, err := evaluateExpression(must.NotFail(o.spec.Get(key)), doc)
+	v, err := EvaluateExpressionContext(ctx, must.NotFail(o.spec.Get(key)), doc)
 	if err != nil {
 		return 0, false, err
 	}
@@ -328,9 +333,13 @@ func (o *dateFromParts) partValue(key string, def int64, doc *types.Document) (i
 
 // Process implements Operator interface.
 func (o *dateFromParts) Process(doc *types.Document) (any, error) {
+	return o.processWithContext(context.Background(), doc)
+}
+
+func (o *dateFromParts) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
 	var clock [4]int64
 	for i, key := range []string{"hour", "minute", "second", "millisecond"} {
-		n, null, err := o.partValue(key, 0, doc)
+		n, null, err := o.partValue(ctx, key, 0, doc)
 		if err != nil {
 			return nil, err
 		}
@@ -341,7 +350,7 @@ func (o *dateFromParts) Process(doc *types.Document) (any, error) {
 	}
 	loc := time.UTC
 	if zone, err := o.spec.Get("timezone"); err == nil {
-		v, err := evaluateExpression(zone, doc)
+		v, err := EvaluateExpressionContext(ctx, zone, doc)
 		if err != nil {
 			return nil, err
 		}
@@ -360,7 +369,7 @@ func (o *dateFromParts) Process(doc *types.Document) (any, error) {
 	}
 	var date [3]int
 	for i, key := range keys {
-		n, null, err := o.partValue(key, 1, doc)
+		n, null, err := o.partValue(ctx, key, 1, doc)
 		if err != nil {
 			return nil, err
 		}
@@ -471,7 +480,13 @@ func newDateArith(name string, sign int64, validate func(any) error) newOperator
 
 // Process implements Operator interface.
 func (o *dateArith) Process(doc *types.Document) (any, error) {
-	eval := func(key string) (any, error) { return evaluateExpression(must.NotFail(o.spec.Get(key)), doc) }
+	return o.processWithContext(context.Background(), doc)
+}
+
+func (o *dateArith) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
+	eval := func(key string) (any, error) {
+		return EvaluateExpressionContext(ctx, must.NotFail(o.spec.Get(key)), doc)
+	}
 	start, err := eval("startDate")
 	if err != nil {
 		return nil, err
@@ -723,7 +738,13 @@ func dateDiffEndpoint(key string, value any) (time.Time, error) {
 
 // Process implements Operator interface.
 func (o *dateDiff) Process(doc *types.Document) (any, error) {
-	eval := func(key string) (any, error) { return evaluateExpression(must.NotFail(o.spec.Get(key)), doc) }
+	return o.processWithContext(context.Background(), doc)
+}
+
+func (o *dateDiff) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
+	eval := func(key string) (any, error) {
+		return EvaluateExpressionContext(ctx, must.NotFail(o.spec.Get(key)), doc)
+	}
 	startVal, err := eval("startDate")
 	if err != nil {
 		return nil, err
@@ -894,6 +915,10 @@ func dateBinSize(v any) (int64, error) {
 
 // Process implements Operator interface.
 func (o *dateTrunc) Process(doc *types.Document) (any, error) {
+	return o.processWithContext(context.Background(), doc)
+}
+
+func (o *dateTrunc) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
 	var date any
 	var unit string
 	size := int64(1)
@@ -907,7 +932,7 @@ func (o *dateTrunc) Process(doc *types.Document) (any, error) {
 		if err != nil {
 			continue
 		}
-		v, err := evaluateExpression(expr, doc)
+		v, err := EvaluateExpressionContext(ctx, expr, doc)
 		if err != nil {
 			return nil, err
 		}

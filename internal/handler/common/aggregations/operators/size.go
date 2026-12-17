@@ -15,6 +15,7 @@
 package operators
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
@@ -43,7 +44,11 @@ func newBinarySize(args ...any) (Operator, error) {
 
 // Process implements Operator interface.
 func (o *binarySize) Process(doc *types.Document) (any, error) {
-	v, err := evaluateExpression(o.arg, doc)
+	return o.processWithContext(context.Background(), doc)
+}
+
+func (o *binarySize) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
+	v, err := EvaluateExpressionContext(ctx, o.arg, doc)
 	if err != nil {
 		return nil, err
 	}
@@ -78,7 +83,11 @@ func newSubtype(args ...any) (Operator, error) {
 }
 
 func (o *subtype) Process(doc *types.Document) (any, error) {
-	value, err := evaluateExpression(o.arg, doc)
+	return o.processWithContext(context.Background(), doc)
+}
+
+func (o *subtype) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
+	value, err := EvaluateExpressionContext(ctx, o.arg, doc)
 	if err != nil {
 		return nil, err
 	}

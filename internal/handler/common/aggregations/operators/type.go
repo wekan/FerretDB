@@ -16,6 +16,7 @@
 package operators
 
 import (
+	"context"
 	"errors"
 	"fmt"
 
@@ -45,7 +46,11 @@ func newType(args ...any) (Operator, error) {
 
 // Process implements Operator interface.
 func (t *typeOp) Process(doc *types.Document) (any, error) {
-	value, err := EvaluateExpressionPreservingMissing(t.param, doc)
+	return t.processWithContext(context.Background(), doc)
+}
+
+func (t *typeOp) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
+	value, err := EvaluateExpressionPreservingMissingContext(ctx, t.param, doc)
 	if err != nil {
 		var opErr OperatorError
 		if errors.As(err, &opErr) && opErr.Code() == ErrInvalidExpression {

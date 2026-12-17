@@ -15,6 +15,7 @@
 package operators
 
 import (
+	"context"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -138,14 +139,14 @@ func extractionZone(name string, v any) (*time.Location, error) {
 	return dateArithmeticZone(v)
 }
 
-func resolveDate(name string, arg any, doc *types.Document) (t time.Time, isNull bool, err error) {
+func resolveDate(ctx context.Context, name string, arg any, doc *types.Document) (t time.Time, isNull bool, err error) {
 	dateExpr := arg
 	var tzExpr any
 	if d, ok := arg.(*types.Document); ok && !IsOperator(d) && d.Has("date") {
 		dateExpr = must.NotFail(d.Get("date"))
 		tzExpr, _ = d.Get("timezone")
 	}
-	dv, err := evaluateExpression(dateExpr, doc)
+	dv, err := EvaluateExpressionContext(ctx, dateExpr, doc)
 	if err != nil {
 		return t, false, err
 	}
@@ -163,7 +164,7 @@ func resolveDate(name string, arg any, doc *types.Document) (t time.Time, isNull
 	}
 	loc := time.UTC
 	if tzExpr != nil {
-		tz, err := evaluateExpression(tzExpr, doc)
+		tz, err := EvaluateExpressionContext(ctx, tzExpr, doc)
 		if err != nil {
 			return t, false, err
 		}
@@ -219,7 +220,11 @@ func newDateExtract(name string, extract func(time.Time) int) newOperatorFunc {
 
 // Process implements Operator interface.
 func (o *dateExtract) Process(doc *types.Document) (any, error) {
-	t, isNull, err := resolveDate(o.name, o.arg, doc)
+	return o.processWithContext(context.Background(), doc)
+}
+
+func (o *dateExtract) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
+	t, isNull, err := resolveDate(ctx, o.name, o.arg, doc)
 	if err != nil {
 		return nil, err
 	}
@@ -364,14 +369,18 @@ func parseDateToString(expr any, validate func(any) error) (Operator, error) {
 
 // Process implements Operator interface.
 func (o *dateToString) Process(doc *types.Document) (any, error) {
-	dv, err := evaluateExpression(o.date, doc)
+	return o.processWithContext(context.Background(), doc)
+}
+
+func (o *dateToString) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
+	dv, err := EvaluateExpressionContext(ctx, o.date, doc)
 	if err != nil {
 		return nil, err
 	}
 	format := defaultDateFormat
 	nullOption := false
 	if o.format != nil {
-		v, err := evaluateExpression(o.format, doc)
+		v, err := EvaluateExpressionContext(ctx, o.format, doc)
 		if err != nil {
 			return nil, err
 		}
@@ -390,7 +399,7 @@ func (o *dateToString) Process(doc *types.Document) (any, error) {
 	}
 	loc := time.UTC
 	if o.timezone != nil {
-		tz, err := evaluateExpression(o.timezone, doc)
+		tz, err := EvaluateExpressionContext(ctx, o.timezone, doc)
 		if err != nil {
 			return nil, err
 		}
@@ -411,7 +420,7 @@ func (o *dateToString) Process(doc *types.Document) (any, error) {
 		}
 	}
 	if isNullValue(dv) {
-		return o.nullResult(doc)
+		return o.nullResult(ctx, doc)
 	}
 	if nullOption {
 		return types.Null, nil
@@ -428,9 +437,9 @@ func (o *dateToString) Process(doc *types.Document) (any, error) {
 	return formatMongoDate(converted.(time.Time).In(loc), format), nil
 }
 
-func (o *dateToString) nullResult(doc *types.Document) (any, error) {
+func (o *dateToString) nullResult(ctx context.Context, doc *types.Document) (any, error) {
 	if o.hasNull {
-		return evaluateExpression(o.onNull, doc)
+		return EvaluateExpressionContext(ctx, o.onNull, doc)
 	}
 
 	return types.Null, nil
@@ -580,7 +589,11 @@ func parseDateFromString(expr any, validate func(any) error) (Operator, error) {
 
 // Process implements Operator interface.
 func (o *dateFromString) Process(doc *types.Document) (any, error) {
-	sv, err := evaluateExpression(o.dateString, doc)
+	return o.processWithContext(context.Background(), doc)
+}
+
+func (o *dateFromString) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
+	sv, err := EvaluateExpressionContext(ctx, o.dateString, doc)
 	if err != nil {
 		return nil, err
 	}
@@ -588,7 +601,7 @@ func (o *dateFromString) Process(doc *types.Document) (any, error) {
 	var format string
 	nullOption := false
 	if o.format != nil {
-		v, err := evaluateExpression(o.format, doc)
+		v, err := EvaluateExpressionContext(ctx, o.format, doc)
 		if err != nil {
 			return nil, err
 		}
@@ -607,7 +620,7 @@ func (o *dateFromString) Process(doc *types.Document) (any, error) {
 	}
 	loc := time.UTC
 	if o.timezone != nil {
-		v, err := evaluateExpression(o.timezone, doc)
+		v, err := EvaluateExpressionContext(ctx, o.timezone, doc)
 		if err != nil {
 			return nil, err
 		}
@@ -627,13 +640,13 @@ func (o *dateFromString) Process(doc *types.Document) (any, error) {
 	}
 	if isNullValue(sv) {
 		if o.hasNull {
-			return evaluateExpression(o.onNull, doc)
+			return EvaluateExpressionContext(ctx, o.onNull, doc)
 		}
 		return types.Null, nil
 	}
 	s, ok := sv.(string)
 	if !ok {
-		return o.errorResult(doc, handlererrors.NewCommandErrorMsg(conversionFailure, fmt.Sprintf("$dateFromString requires that 'dateString' be a string, found: %s with value %s", handlerparams.AliasFromType(sv), types.FormatAnyValue(sv))))
+		return o.errorResult(ctx, doc, handlererrors.NewCommandErrorMsg(conversionFailure, fmt.Sprintf("$dateFromString requires that 'dateString' be a string, found: %s with value %s", handlerparams.AliasFromType(sv), types.FormatAnyValue(sv))))
 	}
 	if nullOption {
 		return types.Null, nil
@@ -645,15 +658,15 @@ func (o *dateFromString) Process(doc *types.Document) (any, error) {
 		t, err = parseDateString(s, loc)
 	}
 	if err != nil {
-		return o.errorResult(doc, handlererrors.NewCommandErrorMsg(conversionFailure, err.Error()))
+		return o.errorResult(ctx, doc, handlererrors.NewCommandErrorMsg(conversionFailure, err.Error()))
 	}
 	return t.UTC(), nil
 }
 
 // errorResult returns the configured onError value, or the given error.
-func (o *dateFromString) errorResult(doc *types.Document, err error) (any, error) {
+func (o *dateFromString) errorResult(ctx context.Context, doc *types.Document, err error) (any, error) {
 	if o.hasError {
-		return evaluateExpression(o.onError, doc)
+		return EvaluateExpressionContext(ctx, o.onError, doc)
 	}
 
 	return nil, err

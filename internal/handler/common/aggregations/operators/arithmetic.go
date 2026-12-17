@@ -15,6 +15,7 @@
 package operators
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"time"
@@ -74,12 +75,16 @@ func newAdd(args ...any) (Operator, error) {
 
 // Process implements Operator interface.
 func (o *add) Process(doc *types.Document) (any, error) {
+	return o.processWithContext(context.Background(), doc)
+}
+
+func (o *add) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
 	var integerTotal int64
 	var doubleTotal float64
 	var decimalTotal types.Decimal128
 	var hasDate, hasLong, useDouble, useDecimal bool
 	for _, arg := range o.args {
-		v, err := evaluateExpression(arg, doc)
+		v, err := EvaluateExpressionContext(ctx, arg, doc)
 		if err != nil {
 			return nil, err
 		}
@@ -200,12 +205,16 @@ func newSubtract(args ...any) (Operator, error) {
 
 // Process implements Operator interface.
 func (o *subtract) Process(doc *types.Document) (any, error) {
-	first, err := evaluateExpression(o.args[0], doc)
+	return o.processWithContext(context.Background(), doc)
+}
+
+func (o *subtract) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
+	first, err := EvaluateExpressionContext(ctx, o.args[0], doc)
 	if err != nil {
 		return nil, err
 	}
 
-	second, err := evaluateExpression(o.args[1], doc)
+	second, err := EvaluateExpressionContext(ctx, o.args[1], doc)
 	if err != nil {
 		return nil, err
 	}
@@ -289,12 +298,16 @@ func newMultiply(args ...any) (Operator, error) {
 
 // Process implements Operator interface.
 func (o *multiply) Process(doc *types.Document) (any, error) {
+	return o.processWithContext(context.Background(), doc)
+}
+
+func (o *multiply) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
 	integerProduct := int64(1)
 	doubleProduct := 1.0
 	var decimalProduct types.Decimal128
 	var useDouble, hasLong, useDecimal bool
 	for _, arg := range o.args {
-		v, err := evaluateExpression(arg, doc)
+		v, err := EvaluateExpressionContext(ctx, arg, doc)
 		if err != nil {
 			return nil, err
 		}
@@ -376,12 +389,16 @@ func newDivide(args ...any) (Operator, error) {
 
 // Process implements Operator interface.
 func (o *divide) Process(doc *types.Document) (any, error) {
-	first, err := evaluateExpression(o.args[0], doc)
+	return o.processWithContext(context.Background(), doc)
+}
+
+func (o *divide) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
+	first, err := EvaluateExpressionContext(ctx, o.args[0], doc)
 	if err != nil {
 		return nil, err
 	}
 
-	second, err := evaluateExpression(o.args[1], doc)
+	second, err := EvaluateExpressionContext(ctx, o.args[1], doc)
 	if err != nil {
 		return nil, err
 	}
@@ -435,12 +452,16 @@ func newMod(args ...any) (Operator, error) {
 
 // Process implements Operator interface.
 func (o *mod) Process(doc *types.Document) (any, error) {
-	first, err := evaluateExpression(o.args[0], doc)
+	return o.processWithContext(context.Background(), doc)
+}
+
+func (o *mod) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
+	first, err := EvaluateExpressionContext(ctx, o.args[0], doc)
 	if err != nil {
 		return nil, err
 	}
 
-	second, err := evaluateExpression(o.args[1], doc)
+	second, err := EvaluateExpressionContext(ctx, o.args[1], doc)
 	if err != nil {
 		return nil, err
 	}

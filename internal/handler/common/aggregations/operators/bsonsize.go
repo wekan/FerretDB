@@ -15,6 +15,7 @@
 package operators
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/FerretDB/FerretDB/internal/bson"
@@ -45,7 +46,11 @@ func newBsonSize(args ...any) (Operator, error) {
 
 // Process implements Operator interface.
 func (o *bsonSize) Process(doc *types.Document) (any, error) {
-	v, err := evaluateExpression(o.arg, doc)
+	return o.processWithContext(context.Background(), doc)
+}
+
+func (o *bsonSize) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
+	v, err := EvaluateExpressionContext(ctx, o.arg, doc)
 	if err != nil {
 		return nil, err
 	}

@@ -58,12 +58,6 @@ type contextualOperator interface {
 	processWithContext(context.Context, *types.Document) (any, error)
 }
 
-// missingResultOperator preserves the absence of a value for consumers such
-// as projections and $type. Its normal Process method still returns BSON null.
-type missingResultOperator interface {
-	processPreservingMissing(*types.Document) (any, error)
-}
-
 // ProcessPreservingMissing evaluates an operator in a context that can omit
 // its result.
 func ProcessPreservingMissing(op Operator, doc *types.Document) (any, error) {
@@ -85,9 +79,6 @@ func processOperatorContext(ctx context.Context, op Operator, doc *types.Documen
 			return missingAsNull(value, err)
 		}
 		return value, err
-	}
-	if missing, ok := op.(missingResultOperator); preserveMissing && ok {
-		return missing.processPreservingMissing(doc)
 	}
 	return op.Process(doc)
 }

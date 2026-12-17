@@ -15,6 +15,7 @@
 package operators
 
 import (
+	"context"
 	"errors"
 	"fmt"
 
@@ -48,7 +49,11 @@ func newAnyElementTrue(args ...any) (Operator, error) {
 
 // Process implements Operator interface.
 func (o *anyElementTrue) Process(doc *types.Document) (any, error) {
-	v, err := EvaluateExpressionPreservingMissing(o.arg, doc)
+	return o.processWithContext(context.Background(), doc)
+}
+
+func (o *anyElementTrue) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
+	v, err := EvaluateExpressionPreservingMissingContext(ctx, o.arg, doc)
 	if err != nil {
 		return nil, err
 	}
@@ -66,6 +71,9 @@ func (o *anyElementTrue) Process(doc *types.Document) (any, error) {
 	defer iter.Close()
 
 	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		_, elem, err := iter.Next()
 		if errors.Is(err, iterator.ErrIteratorDone) {
 			break

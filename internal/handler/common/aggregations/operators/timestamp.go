@@ -15,6 +15,7 @@
 package operators
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
@@ -44,7 +45,11 @@ func newTimestampPart(name string) newOperatorFunc {
 
 // Process implements Operator.
 func (o *timestampPart) Process(doc *types.Document) (any, error) {
-	value, err := evaluateExpression(o.arg, doc)
+	return o.processWithContext(context.Background(), doc)
+}
+
+func (o *timestampPart) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
+	value, err := EvaluateExpressionContext(ctx, o.arg, doc)
 	if err != nil {
 		return nil, err
 	}

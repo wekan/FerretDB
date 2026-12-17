@@ -68,10 +68,14 @@ func newConcat(args ...any) (Operator, error) {
 
 // Process implements Operator interface.
 func (o *concat) Process(doc *types.Document) (any, error) {
+	return o.processWithContext(context.Background(), doc)
+}
+
+func (o *concat) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
 	var sb strings.Builder
 
 	for _, arg := range o.args {
-		v, err := evaluateExpression(arg, doc)
+		v, err := EvaluateExpressionContext(ctx, arg, doc)
 		if err != nil {
 			return nil, err
 		}
@@ -129,7 +133,11 @@ func newToLower(args ...any) (Operator, error) {
 
 // Process implements Operator interface.
 func (o *caseConv) Process(doc *types.Document) (any, error) {
-	v, err := evaluateExpression(o.arg, doc)
+	return o.processWithContext(context.Background(), doc)
+}
+
+func (o *caseConv) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
+	v, err := EvaluateExpressionContext(ctx, o.arg, doc)
 	if err != nil {
 		return nil, err
 	}
@@ -231,7 +239,11 @@ func newStrLenBytes(args ...any) (Operator, error) {
 
 // Process implements Operator interface.
 func (o *strLen) Process(doc *types.Document) (any, error) {
-	v, err := EvaluateExpressionPreservingMissing(o.arg, doc)
+	return o.processWithContext(context.Background(), doc)
+}
+
+func (o *strLen) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
+	v, err := EvaluateExpressionPreservingMissingContext(ctx, o.arg, doc)
 	if err != nil {
 		return nil, err
 	}
@@ -284,12 +296,16 @@ func newStrcasecmp(args ...any) (Operator, error) {
 
 // Process implements Operator interface.
 func (o *strcasecmp) Process(doc *types.Document) (any, error) {
-	first, err := evaluateExpression(o.args[0], doc)
+	return o.processWithContext(context.Background(), doc)
+}
+
+func (o *strcasecmp) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
+	first, err := EvaluateExpressionContext(ctx, o.args[0], doc)
 	if err != nil {
 		return nil, err
 	}
 
-	second, err := evaluateExpression(o.args[1], doc)
+	second, err := EvaluateExpressionContext(ctx, o.args[1], doc)
 	if err != nil {
 		return nil, err
 	}
@@ -370,9 +386,13 @@ func newSubstrCP(args ...any) (Operator, error) {
 
 // Process implements Operator interface.
 func (o *substr) Process(doc *types.Document) (any, error) {
+	return o.processWithContext(context.Background(), doc)
+}
+
+func (o *substr) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
 	values := [3]any{}
 	for i, arg := range o.args {
-		value, err := EvaluateExpressionPreservingMissing(arg, doc)
+		value, err := EvaluateExpressionPreservingMissingContext(ctx, arg, doc)
 		if err != nil {
 			return nil, err
 		}
@@ -536,12 +556,16 @@ func newSplit(args ...any) (Operator, error) {
 
 // Process implements Operator interface.
 func (o *split) Process(doc *types.Document) (any, error) {
-	strVal, err := evaluateExpression(o.args[0], doc)
+	return o.processWithContext(context.Background(), doc)
+}
+
+func (o *split) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
+	strVal, err := EvaluateExpressionContext(ctx, o.args[0], doc)
 	if err != nil {
 		return nil, err
 	}
 
-	delimVal, err := evaluateExpression(o.args[1], doc)
+	delimVal, err := EvaluateExpressionContext(ctx, o.args[1], doc)
 	if err != nil {
 		return nil, err
 	}
@@ -582,6 +606,9 @@ func (o *split) Process(doc *types.Document) (any, error) {
 
 	res := types.MakeArray(len(parts))
 	for _, p := range parts {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		res.Append(p)
 	}
 
@@ -662,7 +689,11 @@ const defaultTrimChars = "\x00 \t\n\v\f\r\u00a0\u1680\u2000\u2001\u2002\u2003\u2
 
 // Process implements Operator interface.
 func (o *trim) Process(doc *types.Document) (any, error) {
-	input, err := evaluateExpression(o.input, doc)
+	return o.processWithContext(context.Background(), doc)
+}
+
+func (o *trim) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
+	input, err := EvaluateExpressionContext(ctx, o.input, doc)
 	if err != nil {
 		return nil, err
 	}
@@ -686,7 +717,7 @@ func (o *trim) Process(doc *types.Document) (any, error) {
 		return s, nil
 	}
 
-	chars, err := evaluateExpression(o.chars, doc)
+	chars, err := EvaluateExpressionContext(ctx, o.chars, doc)
 	if err != nil {
 		return nil, err
 	}
@@ -972,6 +1003,10 @@ func newReplaceAll(args ...any) (Operator, error) {
 
 // Process implements Operator interface.
 func (o *replace) Process(doc *types.Document) (any, error) {
+	return o.processWithContext(context.Background(), doc)
+}
+
+func (o *replace) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
 	fields := [...]struct {
 		key  string
 		expr any
@@ -983,7 +1018,7 @@ func (o *replace) Process(doc *types.Document) (any, error) {
 	}
 	var values [len(fields)]any
 	for i, field := range fields {
-		value, err := evaluateExpression(field.expr, doc)
+		value, err := EvaluateExpressionContext(ctx, field.expr, doc)
 		if err != nil {
 			return nil, err
 		}

@@ -16,6 +16,7 @@
 package operators
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/FerretDB/FerretDB/internal/bson"
@@ -35,7 +36,11 @@ func newToHashedIndexKey(args ...any) (Operator, error) {
 }
 
 func (o *toHashedIndexKey) Process(doc *types.Document) (any, error) {
-	value, err := evaluateExpression(o.arg, doc)
+	return o.processWithContext(context.Background(), doc)
+}
+
+func (o *toHashedIndexKey) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
+	value, err := EvaluateExpressionContext(ctx, o.arg, doc)
 	if err != nil {
 		return nil, err
 	}

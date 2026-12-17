@@ -15,6 +15,7 @@
 package operators
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
@@ -75,12 +76,11 @@ func parseGetField(arg any, validate func(any) error) (Operator, error) {
 
 // Process implements Operator interface.
 func (o *getField) Process(doc *types.Document) (any, error) {
-	return missingAsNull(o.processPreservingMissing(doc))
+	return missingAsNull(o.processWithContext(context.Background(), doc))
 }
 
-// processPreservingMissing implements missingResultOperator.
-func (o *getField) processPreservingMissing(doc *types.Document) (any, error) {
-	field, err := EvaluateExpressionPreservingMissing(o.field, doc)
+func (o *getField) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
+	field, err := EvaluateExpressionPreservingMissingContext(ctx, o.field, doc)
 	if err != nil {
 		return nil, err
 	}
@@ -90,7 +90,7 @@ func (o *getField) processPreservingMissing(doc *types.Document) (any, error) {
 			"$getField requires 'field' to evaluate to type String")
 	}
 
-	value, err := EvaluateExpressionPreservingMissing(o.input, doc)
+	value, err := EvaluateExpressionPreservingMissingContext(ctx, o.input, doc)
 	if err != nil || value == nil {
 		return nil, err
 	}
@@ -195,7 +195,11 @@ func parseSetField(name string, arg any, validate func(any) error) (Operator, er
 
 // Process implements Operator interface.
 func (o *setField) Process(doc *types.Document) (any, error) {
-	inputVal, err := evaluateExpression(o.input, doc)
+	return o.processWithContext(context.Background(), doc)
+}
+
+func (o *setField) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
+	inputVal, err := EvaluateExpressionContext(ctx, o.input, doc)
 	if err != nil {
 		return nil, err
 	}
@@ -208,7 +212,7 @@ func (o *setField) Process(doc *types.Document) (any, error) {
 			"$setField requires 'input' to evaluate to type Object")
 	}
 
-	value, err := EvaluateExpressionPreservingMissing(o.value, doc)
+	value, err := EvaluateExpressionPreservingMissingContext(ctx, o.value, doc)
 	if err != nil {
 		return nil, err
 	}

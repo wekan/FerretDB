@@ -22,6 +22,7 @@
 package operators
 
 import (
+	"context"
 	"crypto/fips140"
 	"crypto/md5"
 	"crypto/sha256"
@@ -70,7 +71,11 @@ func newHashExpression(name string) newOperatorFunc {
 
 // Process implements Operator.
 func (o *hashExpression) Process(doc *types.Document) (any, error) {
-	input, err := evaluateExpression(o.input, doc)
+	return o.processWithContext(context.Background(), doc)
+}
+
+func (o *hashExpression) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
+	input, err := EvaluateExpressionContext(ctx, o.input, doc)
 	if err != nil {
 		return nil, err
 	}
@@ -94,7 +99,7 @@ func (o *hashExpression) Process(doc *types.Document) (any, error) {
 			"$hash requires that 'input' be a valid UTF-8 string or binData, found: "+handlerparams.AliasFromType(input))
 	}
 
-	value, err := evaluateExpression(o.algorithm, doc)
+	value, err := EvaluateExpressionContext(ctx, o.algorithm, doc)
 	if err != nil {
 		return nil, err
 	}

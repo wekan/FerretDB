@@ -15,6 +15,7 @@
 package operators
 
 import (
+	"context"
 	"errors"
 
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations"
@@ -59,11 +60,11 @@ func newAvg(args ...any) (Operator, error) {
 // values evaluates the operator arguments and flattens them into a list of
 // values. When called with a single argument that resolves to an array, the
 // array elements are used; otherwise the evaluated arguments are used directly.
-func (o *numericSummary) values(doc *types.Document) ([]any, error) {
+func (o *numericSummary) values(ctx context.Context, doc *types.Document) ([]any, error) {
 	evaluated := make([]any, 0, len(o.args))
 
 	for _, arg := range o.args {
-		v, err := evaluateExpression(arg, doc)
+		v, err := EvaluateExpressionContext(ctx, arg, doc)
 		if err != nil {
 			return nil, err
 		}
@@ -83,6 +84,9 @@ func (o *numericSummary) values(doc *types.Document) ([]any, error) {
 		defer iter.Close()
 
 		for {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			_, v, err := iter.Next()
 			if errors.Is(err, iterator.ErrIteratorDone) {
 				break
@@ -103,35 +107,53 @@ func (o *numericSummary) values(doc *types.Document) ([]any, error) {
 
 // Process implements Operator interface.
 func (o *numericSummary) Process(doc *types.Document) (any, error) {
-	values, err := o.values(doc)
+	return o.processWithContext(context.Background(), doc)
+}
+
+func (o *numericSummary) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
+	values, err := o.values(ctx, doc)
 	if err != nil {
 		return nil, err
 	}
 
 	switch o.name {
-	case "$avg":
-		return aggregations.AverageNumbers(values), nil
-	case "$sum":
-		return aggregations.SumNumbers(values...), nil
+	case "$avg", "$sum":
+		var total aggregations.NumericTotal
+		for _, value := range values {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			total.Add(value)
+		}
+		if o.name == "$avg" {
+			return total.Average(), nil
+		}
+		return total.Sum(), nil
 	case "$stdDevPop", "$stdDevSamp":
 		var deviation aggregations.StandardDeviation
 		for _, value := range values {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			deviation.Add(value)
 		}
 		return deviation.Result(o.name == "$stdDevSamp"), nil
 	default:
-		return minMax(o.name, values), nil
+		return minMax(ctx, o.name, values)
 	}
 }
 
 // minMax returns the minimum (for `$min`) or maximum (for `$max`) of values,
 // ignoring null and missing values. It returns Null for an empty result.
-func minMax(name string, values []any) any {
+func minMax(ctx context.Context, name string, values []any) (any, error) {
 	var best any
 
 	found := false
 
 	for _, v := range values {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if isNullValue(v) {
 			continue
 		}
@@ -155,10 +177,10 @@ func minMax(name string, values []any) any {
 	}
 
 	if !found {
-		return types.Null
+		return types.Null, nil
 	}
 
-	return best
+	return best, nil
 }
 
 // check interfaces
