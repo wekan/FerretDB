@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Support case levels, shifted spaces and strengths 4 and 5 for SQLite
+  unique indexes and partial filter comparisons. Preserve numeric run
+  boundaries across shifted spaces and canonical equivalence at strength 5.
+
 - Apply the same collation to SQLite partial B-tree membership and unique
   keys. Check locale-aware comparisons during index creation, staged
   conversion and updates that enter or leave the filter.

@@ -2509,10 +2509,21 @@ db.accounts.createIndex(
 
 For one tenant, `Café` conflicts with `CAFÉ` and remains distinct from `Cafe`.
 Strength 1 also ignores accents in English. Strength 3 (the default) retains
-case distinctions. With `numericOrdering: true`, `user02` conflicts with
-`user2`. The comparison applies to all string values in the key, including
+case distinctions. With `numericOrdering: true` at strengths 1–4, `user02`
+conflicts with `user2`. The comparison applies to all string values in the key, including
 a string tenant ID and strings inside arrays and embedded documents.
 Field names retain their original spelling.
+
+| English collation options | Effect on uniqueness |
+| --- | --- |
+| `strength: 1, caseLevel: true` | `Cafe` conflicts with `Café`. `CAFE` is distinct. |
+| `strength: 3, alternate: "shifted", maxVariable: "space"` | `ab` conflicts with `a b`. `a-b` is distinct. |
+| `strength: 4, alternate: "shifted"` | Shifted spaces and punctuation break ties. `ab`, `a b` and `a-b` are distinct. |
+| `strength: 5` | Canonically equivalent strings still conflict. A final comparison of decomposed Unicode code points distinguishes `user02` from `user2` even with numeric ordering. |
+
+At strengths 1 and 2, `caseLevel: true` adds a case comparison. For shifted
+spaces with numeric ordering, a space separates numeric runs. At strength 3,
+`v1 2` conflicts with `v1 02` and remains distinct from `v12`.
 
 To enforce uniqueness only for accounts with a nickname, use a single-field
 sparse index.
@@ -2555,8 +2566,7 @@ values before migration. This feature covers uniqueness on ordinary B-tree
 indexes, including staged conversion. Query sorting and matching have
 separate collation support. The `@collation=search` locale variant and
 shifted punctuation handling (the Thai default) are supported. Omit
-other ICU variants, `caseLevel: true` and the combination
-of `alternate: "shifted"` with `maxVariable: "space"`.
+other ICU variants.
 Rebuild older unique indexes created with binary enforcement to apply their
 stored locale options. Check for conflicts before replacing an existing index.
 

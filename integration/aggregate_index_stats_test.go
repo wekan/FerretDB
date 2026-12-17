@@ -711,6 +711,16 @@ func TestCollModUniqueCollation(t *testing.T) {
 		strength       int
 		a, b, distinct string
 	}{
+		{"casePrimary", "en", 1, "Cafe", "Café", "CAFE"},
+		{"caseExpansion", "en", 1, "ß", "ss", "SS"},
+		{"spaceNumeric", "en", 3, "v1 2", "v1 02", "v12"},
+		{"spaceNumericFourth", "en", 4, "v1 2", "v1 02", "v1  2"},
+		{"caseSecondary", "en", 2, "Cafe", "Ｃafe", "CAFE"},
+		{"space", "en", 3, "ab", "a b", "a-b"},
+		{"spaceFourth", "en", 4, "a b", "a\u00a0b", "ab"},
+		{"fourth", "en", 4, "ab", "a\u200bb", "a-b"},
+		{"identical", "en", 5, "Café", "Cafe\u0301", "Ca\u200bfé"},
+		{"identicalNumeric", "en", 5, "Café2", "Cafe\u03012", "Café02"},
 		{"primary", "en", 1, "Café", "CAFE", "cafes"},
 		{"secondary", "en", 2, "Café", "CAFÉ", "Cafe"},
 		{"tertiary", "en", 3, "Café", "Cafe\u0301", "CAFÉ"},
@@ -728,8 +738,23 @@ func TestCollModUniqueCollation(t *testing.T) {
 				}
 				require.NoError(t, insert(1, 1, bson.A{tc.a, tc.b}))
 				require.NoError(t, insert(2, 1, tc.b))
+				collation := &options.Collation{Locale: tc.locale, Strength: tc.strength}
+				switch tc.name {
+				case "casePrimary", "caseSecondary", "caseExpansion":
+					collation.CaseLevel = true
+				case "spaceNumeric", "spaceNumericFourth":
+					collation.NumericOrdering = true
+					fallthrough
+				case "space", "spaceFourth":
+					collation.Alternate = "shifted"
+					collation.MaxVariable = "space"
+				case "fourth":
+					collation.Alternate = "shifted"
+				case "numeric", "identicalNumeric":
+					collation.NumericOrdering = true
+				}
 				build := func() error {
-					_, err := c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"tenant", 1}, {"key", 1}}, Options: options.Index().SetName("candidate").SetUnique(direct).SetCollation(&options.Collation{Locale: tc.locale, Strength: tc.strength, NumericOrdering: tc.name == "numeric"})})
+					_, err := c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{"tenant", 1}, {"key", 1}}, Options: options.Index().SetName("candidate").SetUnique(direct).SetCollation(collation)})
 					return err
 				}
 				mod := func(k string) error {
@@ -770,9 +795,8 @@ func TestCollModUniqueCollationUnsupported(t *testing.T) {
 	}
 	ctx, c := setup.Setup(t)
 	for _, collation := range []*options.Collation{
-		{Locale: "en", Strength: 4},
-		{Locale: "en", Strength: 1, CaseLevel: true},
-		{Locale: "en", Alternate: "shifted", MaxVariable: "space"},
+		{Locale: "de@collation=phonebook"},
+		{Locale: "zh@collation=zhuyin"},
 	} {
 		model := mongo.IndexModel{Keys: bson.D{{"key", 1}}, Options: options.Index().SetName("candidate").SetUnique(true).SetCollation(collation)}
 		_, err := c.Indexes().CreateOne(ctx, model)

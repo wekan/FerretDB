@@ -20,9 +20,12 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"unicode"
 
+	"golang.org/x/text/cases"
 	"golang.org/x/text/collate"
 	"golang.org/x/text/language"
+	"golang.org/x/text/unicode/norm"
 
 	"github.com/FerretDB/FerretDB/internal/backends/indexbounds"
 	"github.com/FerretDB/FerretDB/internal/handler/sjson"
@@ -36,8 +39,14 @@ const CollatedKeysFunction = "ferret_collated_index_keys_v1"
 // CollatedSparseKeysFunction omits documents missing every indexed path.
 const CollatedSparseKeysFunction = "ferret_collated_sparse_index_keys_v1"
 
+type indexCollator struct {
+	base                                        *collate.Collator
+	caseLevel, upperFirst, spaceOnly, identical bool
+	spaceWeights                                *collate.Collator
+}
+
 // IndexCollator validates the options even when the collection is empty.
-func IndexCollator(raw string) (*collate.Collator, error) {
+func IndexCollator(raw string) (*indexCollator, error) {
 	spec, err := sjson.Unmarshal([]byte(raw))
 	if err != nil {
 		return nil, err
@@ -54,39 +63,112 @@ func IndexCollator(raw string) (*collate.Collator, error) {
 	}
 	level, _ := spec.Get("caseLevel")
 	alternate, _ := spec.Get("alternate")
-	if level == true {
-		return nil, errors.New("unique indexes do not support caseLevel")
-	}
+	first, _ := spec.Get("caseFirst")
+	result := &indexCollator{upperFirst: first == "upper"}
 	if hasVariant {
 		tag, err = tag.SetTypeForKey("co", variant)
 		if err != nil {
 			return nil, err
 		}
 	}
-	if alternate == "shifted" || (alternate == nil && base == "th") {
-		if variable, _ := spec.Get("maxVariable"); variable == "space" {
-			return nil, errors.New("shifted unique indexes require maxVariable punct")
-		}
-		tag, err = tag.SetTypeForKey("ka", "shifted")
-		if err != nil {
-			return nil, err
-		}
-	}
+	shifted := alternate == "shifted" || (alternate == nil && base == "th")
+	variable, _ := spec.Get("maxVariable")
+	result.spaceOnly = shifted && variable == "space"
 	var options []collate.Option
 	strength, _ := spec.Get("strength")
 	switch strength {
 	case int32(1), int64(1), float64(1):
+		result.caseLevel = level == true
 		options = append(options, collate.Loose)
 	case int32(2), int64(2), float64(2):
+		result.caseLevel = level == true
 		options = append(options, collate.IgnoreCase)
 	case nil, int32(3), int64(3), float64(3):
+	case int32(5), int64(5), float64(5):
+		result.identical = true
+		fallthrough
+	case int32(4), int64(4), float64(4):
+		tag, err = tag.SetTypeForKey("ks", "level4")
+		if err != nil {
+			return nil, err
+		}
+
 	default:
-		return nil, errors.New("unique index collation requires strength 1, 2 or 3")
+		return nil, errors.New("unique index collation requires strength 1 through 5")
 	}
 	if numeric, _ := spec.Get("numericOrdering"); numeric == true {
 		options = append(options, collate.Numeric)
 	}
-	return collate.New(tag, options...), nil
+	if shifted {
+		shiftTag, err := tag.SetTypeForKey("ka", "shifted")
+		if err != nil {
+			return nil, err
+		}
+		if !result.spaceOnly {
+			tag = shiftTag
+		} else if tag.TypeForKey("ks") == "level4" {
+			result.spaceWeights = collate.New(shiftTag, options...)
+		}
+	}
+	result.base = collate.New(tag, options...)
+	return result, nil
+}
+
+// Additional levels follow the hex key. The separator sorts before every
+// hex digit so a shorter primary key still sorts first.
+func (c *indexCollator) key(buf *collate.Buffer, value string) string {
+	original := value
+	if c.spaceOnly {
+		value = strings.Map(func(r rune) rune {
+			if unicode.IsSpace(r) {
+				// An ignorable separator preserves numeric run boundaries:
+				// "1 2" has two numeric weights, while "12" has one.
+				return '\u200b'
+			}
+			return r
+		}, value)
+	}
+	buf.Reset()
+	key := hex.EncodeToString(c.base.KeyFromString(buf, value))
+	if c.caseLevel {
+		// Tertiary weights would also reintroduce width and accent differences.
+		// Compare the case of cased letters after compatibility decomposition.
+		lower, upper := byte('1'), byte('2')
+		if c.upperFirst {
+			lower, upper = upper, lower
+		}
+		fold := cases.Fold()
+		var weights strings.Builder
+		for _, r := range norm.NFKD.String(value) {
+			weight := lower
+			if unicode.IsUpper(r) || unicode.IsTitle(r) {
+				weight = upper
+			} else if !unicode.IsLower(r) {
+				continue
+			}
+			// An expansion such as ß contributes a case weight for each letter.
+			if r < unicode.MaxASCII {
+				weights.WriteByte(weight)
+				continue
+			}
+			for _, letter := range fold.String(string(r)) {
+				if unicode.IsLetter(letter) {
+					weights.WriteByte(weight)
+				}
+			}
+		}
+		key += "!" + weights.String()
+	}
+	if c.spaceWeights != nil {
+		buf.Reset()
+		key += "!" + hex.EncodeToString(c.spaceWeights.KeyFromString(buf, original))
+	}
+	if c.identical {
+		// KeyFromString ends at quaternary. Canonical equivalents must still
+		// compare equal when the final tie-breaker uses Unicode code points.
+		key += "!" + hex.EncodeToString(norm.NFD.Bytes([]byte(original)))
+	}
+	return key
 }
 
 func collatedKeys(sparse bool) func(...driver.Value) (driver.Value, error) {
@@ -118,14 +200,13 @@ func collatedKeys(sparse bool) func(...driver.Value) (driver.Value, error) {
 
 // collationTransform replaces strings in private BSON values with order-preserving
 // comparison keys. Document field names and all other BSON types stay unchanged.
-func collationTransform(c *collate.Collator) func(any) any {
+func collationTransform(c *indexCollator) func(any) any {
 	var buf collate.Buffer
 	var transform func(any) any
 	transform = func(value any) any {
 		switch v := value.(type) {
 		case string:
-			buf.Reset()
-			return hex.EncodeToString(c.KeyFromString(&buf, v))
+			return c.key(&buf, v)
 		case *types.Document:
 			for _, k := range v.Keys() {
 				v.Set(k, transform(must.NotFail(v.Get(k))))
