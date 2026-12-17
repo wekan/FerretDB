@@ -286,6 +286,8 @@ func (r *Registry) FinishTransaction(ctx context.Context, request *types.Documen
 	switch {
 	case errors.Is(err, backends.ErrCommitResultUnknown):
 		tx.commitFailure = backends.ErrCommitResultUnknown
+	case errors.Is(err, backends.ErrOutOfDiskSpace):
+		tx.commitFailure = backends.ErrOutOfDiskSpace
 	case errors.Is(err, backends.ErrCommitRejected):
 		tx.commitFailure = backends.ErrCommitRejected
 	case errors.Is(err, backends.ErrTransactionConflict):

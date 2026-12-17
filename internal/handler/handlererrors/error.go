@@ -50,6 +50,9 @@ const (
 // ErrCannotIndexParallelArrays indicates that a compound index would expand independent arrays.
 const ErrCannotIndexParallelArrays = ErrorCode(171) // CannotIndexParallelArrays
 
+// ErrOutOfDiskSpace indicates insufficient storage capacity.
+const ErrOutOfDiskSpace = ErrorCode(14031) // OutOfDiskSpace
+
 // ErrHashedIndexArray indicates that an indexed path reaches an array.
 const ErrHashedIndexArray = ErrorCode(16766) // Location16766
 

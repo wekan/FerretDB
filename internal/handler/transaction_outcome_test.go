@@ -54,4 +54,12 @@ func TestTransactionCommitOutcome(t *testing.T) {
 	require.Equal(t, "OperationFailed", doc.Get("codeName"))
 	require.NotContains(t, doc.Get("errmsg"), "private")
 	require.Nil(t, doc.Get("errorLabels"))
+
+	err = transactionError(fmt.Errorf("private backend details: %w", backends.ErrOutOfDiskSpace))
+	require.ErrorAs(t, err, &ce)
+	doc = ce.Document()
+	require.Equal(t, int32(14031), doc.Get("code"))
+	require.Equal(t, "OutOfDiskSpace", doc.Get("codeName"))
+	require.NotContains(t, doc.Get("errmsg"), "private")
+	require.Nil(t, doc.Get("errorLabels"))
 }

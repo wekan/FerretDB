@@ -63,6 +63,8 @@ func transactionError(err error) error {
 		return handlererrors.NewRolledBackTransactionError(err)
 	case errors.Is(err, backends.ErrCommitResultUnknown):
 		return handlererrors.NewUnknownCommitError(backends.ErrCommitResultUnknown)
+	case errors.Is(err, backends.ErrOutOfDiskSpace):
+		return handlererrors.NewCommandError(handlererrors.ErrOutOfDiskSpace, backends.ErrOutOfDiskSpace)
 	case errors.Is(err, backends.ErrCommitRejected):
 		return handlererrors.NewCommandError(handlererrors.ErrOperationFailed, backends.ErrCommitRejected)
 	case errors.Is(err, backends.ErrTransactionConflict):

@@ -31,6 +31,9 @@ type sqliteTransaction struct {
 }
 
 func transactionConflict(err error) error {
+	if err != nil && pool.IsFull(err) {
+		return fmt.Errorf("%w: %w", backends.ErrOutOfDiskSpace, err)
+	}
 	if err != nil && pool.IsBusy(err) {
 		return fmt.Errorf("%w: %w", backends.ErrTransactionConflict, err)
 	}
@@ -47,8 +50,18 @@ func classifyWriteError(ctx context.Context, err *error) {
 // Both SQLite drivers roll back an outstanding transaction after a failed
 // COMMIT. A busy commit did not publish its writes.
 func (tx *sqliteTransaction) Commit() error {
-	err := tx.Tx.Commit()
-	if err != nil && pool.IsConstraint(err) {
+	submitted, err := tx.Tx.CommitWithStatus()
+	return commitError(submitted, err)
+}
+
+func commitError(submitted bool, err error) error {
+	if err == nil {
+		return nil
+	}
+	if submitted && (pool.IsIOError(err) || pool.IsFull(err)) {
+		return fmt.Errorf("%w: %w", backends.ErrCommitResultUnknown, err)
+	}
+	if pool.IsConstraint(err) || pool.IsIOError(err) {
 		return fmt.Errorf("%w: %w", backends.ErrCommitRejected, err)
 	}
 	return transactionConflict(err)

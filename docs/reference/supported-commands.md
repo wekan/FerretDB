@@ -1641,6 +1641,20 @@ timeout expires at commit, the SQLite driver rolls back the transaction.
 Retry the whole transaction on a fresh snapshot. A longer busy timeout
 can help with short lock waits, but cannot refresh a stale snapshot.
 
+A SQLite capacity failure (`SQLITE_FULL`) during transaction preparation
+can mean that a database page limit or available disk space was exhausted.
+If a pre-commit hook fails with this error, FerretDB requests rollback and
+returns `OutOfDiskSpace` (14031) without a retry label. A pre-commit I/O
+error returns `OperationFailed` (96). Correct the storage problem before
+starting a new transaction.
+
+If SQLite reports `SQLITE_FULL` or `SQLITE_IOERR` from the commit itself,
+FerretDB treats the outcome as uncertain. It uses the same wire response
+as for a lost PostgreSQL commit reply below. In this case
+`HostUnreachable` does not establish a network failure. Check storage
+health and reconcile the affected records before replaying writes.
+Repeating the commit in the same live session returns the recorded outcome.
+
 Native PostgreSQL can reject a transactional write, collection creation or commit because
 another writer changed a row after the snapshot was taken or because
 PostgreSQL detected a deadlock. FerretDB maps SQLSTATE `40001` and

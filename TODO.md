@@ -325,7 +325,7 @@ newest push, and the platforms each test image publishes from its registry.
   Verify remaining aggregation stages and foreign namespaces against MongoDB,
   including joins across sharded collections and views.
   Match remaining MongoDB retry labels and transaction errors, including
-  SQLite I/O and disk-full commit failures and missing session history.
+  missing session history and recovery after a SQLite storage failure.
   Resolve uncertain PostgreSQL
   commits across restarts. Extend support to other backends.
   Verify failure recovery and driver-dependent transaction timeout

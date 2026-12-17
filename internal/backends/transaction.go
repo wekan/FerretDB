@@ -29,8 +29,11 @@ var ErrTransactionConflict = errors.New("write conflict during transaction")
 // A rejection alone does not justify replaying a transaction.
 var ErrCommitRejected = errors.New("storage rejected the transaction commit")
 
-// ErrCommitResultUnknown means the connection failed after COMMIT may have been sent.
-var ErrCommitResultUnknown = errors.New("connection lost while waiting for the transaction commit result")
+// ErrOutOfDiskSpace identifies a failed write before commit submission.
+var ErrOutOfDiskSpace = errors.New("not enough space to complete the write")
+
+// ErrCommitResultUnknown means storage could not confirm the outcome of COMMIT.
+var ErrCommitResultUnknown = errors.New("transaction commit outcome is unknown")
 
 // Transaction binds collection operations to a caller-owned storage transaction.
 // The caller must finish the transaction and roll it back if an operation fails.

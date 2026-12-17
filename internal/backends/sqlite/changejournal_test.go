@@ -19,6 +19,7 @@ import (
 	"database/sql"
 	"errors"
 	"os"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -596,6 +597,80 @@ func TestTransactionDurabilityConstraint(t *testing.T) {
 			require.NoError(t, err)
 			_, err = raw.ExecContext(ctx, "INSERT INTO child VALUES (1)")
 			require.NoError(t, err)
+		})
+	}
+}
+
+// Bound capacity inside a scratch database. Never exhaust the host disk.
+func TestTransactionDurabilityFull(t *testing.T) {
+	for _, driver := range sql.Drivers() {
+		if driver != "sqlite" && driver != "sqlite3" {
+			continue
+		}
+		t.Run(driver, func(t *testing.T) {
+			ctx := testutil.Ctx(t)
+			raw, err := sql.Open(driver, t.TempDir()+"/full.sqlite")
+			require.NoError(t, err)
+			raw.SetMaxOpenConns(1)
+			db := fsql.WrapDB(raw, "sqlite", testutil.Logger(t))
+			defer db.Close()
+			_, err = raw.ExecContext(ctx, "CREATE TABLE items (data BLOB)")
+			require.NoError(t, err)
+			_, err = raw.ExecContext(ctx, "PRAGMA max_page_count=2")
+			require.NoError(t, err)
+			var full error
+			db.OnBegin = func(ctx context.Context, tx *fsql.Tx) (func() error, error) {
+				return func() error {
+					_, full = tx.ExecContext(ctx, "INSERT INTO items VALUES (zeroblob(1048576))")
+					return full
+				}, nil
+			}
+			tx, err := beginSQLiteTransaction(ctx, db)
+			require.NoError(t, err)
+			_, err = db.ExecContext(tx.Context(ctx), "INSERT INTO items VALUES (1)")
+			require.NoError(t, err)
+			err = tx.Commit()
+			require.ErrorIs(t, err, backends.ErrOutOfDiskSpace)
+			require.NotErrorIs(t, err, backends.ErrCommitResultUnknown)
+			require.ErrorIs(t, commitError(true, full), backends.ErrCommitResultUnknown)
+			var count int
+			require.NoError(t, raw.QueryRowContext(ctx, "SELECT count(*) FROM items").Scan(&count))
+			require.Zero(t, count)
+		})
+	}
+}
+
+func TestTransactionDurabilityJournalIO(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires renaming an open rollback journal")
+	}
+	for _, driver := range sql.Drivers() {
+		if driver != "sqlite" && driver != "sqlite3" {
+			continue
+		}
+		t.Run(driver, func(t *testing.T) {
+			ctx := testutil.Ctx(t)
+			path := t.TempDir() + "/journal.sqlite"
+			raw, err := sql.Open(driver, path)
+			require.NoError(t, err)
+			raw.SetMaxOpenConns(1)
+			db := fsql.WrapDB(raw, "sqlite", testutil.Logger(t))
+			defer db.Close()
+			_, err = raw.ExecContext(ctx, "PRAGMA journal_mode=DELETE")
+			require.NoError(t, err)
+			_, err = raw.ExecContext(ctx, "CREATE TABLE items (id INTEGER PRIMARY KEY)")
+			require.NoError(t, err)
+			tx, err := beginSQLiteTransaction(ctx, db)
+			require.NoError(t, err)
+			_, err = db.ExecContext(tx.Context(ctx), "INSERT INTO items VALUES (1)")
+			require.NoError(t, err)
+			// Prevent unlinking the journal during COMMIT in this disposable database.
+			journal := path + "-journal"
+			require.NoError(t, os.Rename(journal, journal+".saved"))
+			require.NoError(t, os.Mkdir(journal, 0700))
+			err = tx.Commit()
+			require.ErrorIs(t, err, backends.ErrCommitResultUnknown)
+			require.NotErrorIs(t, err, backends.ErrTransactionConflict)
 		})
 	}
 }

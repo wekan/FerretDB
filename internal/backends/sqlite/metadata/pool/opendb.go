@@ -35,27 +35,31 @@ import (
 
 var openShortSQLite func(string) (*sql.DB, error)
 var isShortUniqueConstraint func(error) bool
-var isShortBusy func(error) bool
-var isShortConstraint func(error) bool
+var shortPrimaryCode func(error) int
 
-// IsConstraint recognizes the primary and extended SQLITE_CONSTRAINT codes.
-func IsConstraint(err error) bool {
+func primaryCode(err error) int {
 	var e *sqlite.Error
 	if errors.As(err, &e) {
-		return e.Code()&0xff == sqlite3lib.SQLITE_CONSTRAINT
+		return e.Code() & 0xff
 	}
-	return isShortConstraint != nil && isShortConstraint(err)
+	if shortPrimaryCode != nil {
+		return shortPrimaryCode(err)
+	}
+	return 0
 }
+
+// IsFull reports a full database or filesystem.
+func IsFull(err error) bool { return primaryCode(err) == sqlite3lib.SQLITE_FULL }
+
+// IsIOError includes extended read, write, sync and journal errors.
+func IsIOError(err error) bool { return primaryCode(err) == sqlite3lib.SQLITE_IOERR }
+
+// IsConstraint recognizes the primary and extended SQLITE_CONSTRAINT codes.
+func IsConstraint(err error) bool { return primaryCode(err) == sqlite3lib.SQLITE_CONSTRAINT }
 
 // IsBusy includes extended busy codes such as SQLITE_BUSY_SNAPSHOT.
 // SQLITE_LOCKED can signal a conflicting cursor on the same connection.
-func IsBusy(err error) bool {
-	var e *sqlite.Error
-	if errors.As(err, &e) {
-		return e.Code()&0xff == sqlite3lib.SQLITE_BUSY
-	}
-	return isShortBusy != nil && isShortBusy(err)
-}
+func IsBusy(err error) bool { return primaryCode(err) == sqlite3lib.SQLITE_BUSY }
 
 func openSQLite(uri string, shortNames bool) (*sql.DB, error) {
 	if shortNames && openShortSQLite != nil {

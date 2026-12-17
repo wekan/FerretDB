@@ -77,6 +77,14 @@ func (tx *Tx) Context(ctx context.Context) context.Context {
 
 // Commit calls [*sql.Tx.Commit].
 func (tx *Tx) Commit() error {
+	_, err := tx.CommitWithStatus()
+	return err
+}
+
+// CommitWithStatus reports whether database/sql Commit was invoked.
+// A false result distinguishes a failed pre-commit hook from a driver
+// error that could have occurred after publishing the transaction.
+func (tx *Tx) CommitWithStatus() (bool, error) {
 	if tx.release != nil {
 		defer tx.release()
 		tx.release = nil
@@ -85,10 +93,10 @@ func (tx *Tx) Commit() error {
 	if tx.beforeCommit != nil {
 		if err := tx.beforeCommit(); err != nil {
 			_ = tx.sqlTx.Rollback()
-			return err
+			return false, err
 		}
 	}
-	return tx.sqlTx.Commit()
+	return true, tx.sqlTx.Commit()
 }
 
 // Rollback calls [*sql.Tx.Rollback].

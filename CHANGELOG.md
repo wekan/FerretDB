@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Distinguish SQLite disk-full failures before commit from uncertain
+  storage errors during commit. Return `OutOfDiskSpace` (14031) for a
+  pre-commit capacity failure and preserve the result on a commit retry.
+  Cover both SQLite drivers with page-limit and journal deletion failures.
+
 - Report SQLite and PostgreSQL commit-time constraint rejections and
   explicit PostgreSQL commit rollbacks as `OperationFailed` (96) without
   retry labels. Remember the rejection for repeat commits in the same
