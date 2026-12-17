@@ -293,6 +293,7 @@ func SearchLanguageFilters() map[string]func(string) string {
 	}
 	filters["arabic"] = arabicSearchFilter()
 	filters["irish"] = irishSearchFilter()
+	filters["greek"] = greekSearchFilter()
 	return filters
 }
 

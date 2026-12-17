@@ -256,3 +256,9 @@ The CJK stopword list in internal/handler/common/text_stopwords/cjk.stop
 comes from Apache Lucene (analysis/common, analysis/cjk/stopwords.txt).
 Copyright The Apache Software Foundation. Licensed under the Apache
 License, Version 2.0. See LICENSE.
+
+Greek analysis in internal/handler/common/search_greek.go and its tests
+are Go adaptations of GreekStemmer, GreekLowerCaseFilter and TestGreekStemmer
+from Apache Lucene. The Greek stopword list comes from analysis/el/stopwords.txt.
+Copyright The Apache Software Foundation. Licensed under the Apache
+License, Version 2.0. See LICENSE.

@@ -4,6 +4,10 @@
 
 ## Upcoming FerretDB release
 
+- Add `lucene.greek` search with final sigma and vowel normalization,
+  stopword removal and Greek stemming. Test noun, adjective and verb
+  inflections and exceptions against Lucene examples.
+
 - Add `lucene.cjk` for Chinese, Japanese and Korean search. Index overlapping
   character pairs and isolated characters, normalize width variants and
   remove common English stopwords. Cover ordered synonym phrases and

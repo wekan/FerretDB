@@ -103,7 +103,7 @@ db.articles.aggregate([{ $search: {
 Append one of the following names to `lucene.` in lowercase.
 
 - `arabic`, `cjk`, `danish`, `dutch`, `english`, `finnish`, `french`
-- `german`, `hungarian`, `irish`, `italian`, `norwegian`, `portuguese`
+- `german`, `greek`, `hungarian`, `irish`, `italian`, `norwegian`, `portuguese`
 - `romanian`, `russian`, `spanish`, `swedish`, `turkish`
 
 These analyzers lowercase words and remove stopwords. Most use the
@@ -129,6 +129,11 @@ katakana are normalized, so `ｶﾞｲﾄﾞ` matches `ガイド`. Mixed English
 are lowercased and common English stopwords are removed. Use this analyzer
 for character pairs without dictionary-based word segmentation.
 
+The `lucene.greek` analyzer folds final sigma to sigma and normalizes
+modern Greek vowels with tonos or dialytika before removing stopwords.
+It applies the Ntais stemming rules from Apache Lucene. For example,
+`άνθρωπος` and `των ανθρώπων` both match `Οι ΑΝΘΡΩΠΟΙ`.
+
 The `lucene.irish` analyzer recognizes straight and curly apostrophes in
 elisions such as `d’athair`, discards standalone mutation prefixes and
 handles initial mutations such as `nÉireann` before Snowball stemming.
@@ -140,7 +145,7 @@ consisting entirely of stopwords produces no hits.
 For control over the order of these steps, use a custom analyzer with
 `tokenFilters: [{ type: "lowercase" }, { type: "snowballStemming", stemmerName: "finnish" }]`.
 The [stemming filter](https://www.mongodb.com/docs/search/indexes/analyzers/token-filters/)
-accepts the names above except `cjk`, without the `lucene.` prefix, plus `porter`.
+accepts the names above except `cjk` and `greek`, without the `lucene.` prefix, plus `porter`.
 The custom Arabic filter uses Snowball stemming. Use `{ type: "porterStemming" }` for the original English
 Porter algorithm. Both filters preserve stopwords unless another filter
 removes them.
