@@ -16,9 +16,9 @@ package operators
 
 import (
 	"container/heap"
+	"context"
 	"fmt"
 	"math"
-	"slices"
 
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/types"
@@ -130,11 +130,15 @@ func BoundedArrayCount(n int64, available int) int {
 }
 
 func (o *arraySelection) Process(doc *types.Document) (any, error) {
+	return o.processWithContext(context.Background(), doc)
+}
+
+func (o *arraySelection) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
 	if doc == nil {
 		return types.Null, nil // The group and $expr validators pass no input document.
 	}
 
-	rawN, err := evaluateExpression(o.n, doc)
+	rawN, err := EvaluateExpressionContext(ctx, o.n, doc)
 	if err != nil {
 		return nil, err
 	}
@@ -143,7 +147,7 @@ func (o *arraySelection) Process(doc *types.Document) (any, error) {
 		return nil, err
 	}
 
-	value, err := evaluateExpression(o.input, doc)
+	value, err := EvaluateExpressionContext(ctx, o.input, doc)
 	if err != nil {
 		return nil, err
 	}
@@ -161,26 +165,40 @@ func (o *arraySelection) Process(doc *types.Document) (any, error) {
 		}
 		res := types.MakeArray(count)
 		for i := start; i < start+count; i++ {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			res.Append(must.NotFail(input.Get(i)))
 		}
 		return res, nil
 	default:
 		values := make([]any, 0, input.Len())
 		for i := range input.Len() {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			value := must.NotFail(input.Get(i))
 			if !isNullValue(value) {
 				values = append(values, value)
 			}
 		}
-		return RankArrayValues(values, n, o.name == "$maxN"), nil
+		return RankArrayValuesContext(ctx, values, n, o.name == "$maxN")
 	}
 }
 
 // RankArrayValues returns up to n non-null values in BSON order.
 func RankArrayValues(values []any, n int64, largest bool) *types.Array {
+	return must.NotFail(RankArrayValuesContext(context.Background(), values, n, largest))
+}
+
+// RankArrayValuesContext checks cancellation during selection and ordering.
+func RankArrayValuesContext(ctx context.Context, values []any, n int64, largest bool) (*types.Array, error) {
 	count := BoundedArrayCount(n, len(values))
 	ranked := make(rankedArrayValues, 0, count)
 	for index, value := range values {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		candidate := rankedArrayValue{value: value, index: index, largest: largest}
 		if len(ranked) < count {
 			heap.Push(&ranked, candidate)
@@ -192,12 +210,18 @@ func RankArrayValues(values []any, n int64, largest bool) *types.Array {
 			}
 		}
 	}
-	slices.SortFunc(ranked, func(a, b rankedArrayValue) int { return b.compare(a) })
+	ordered, err := StableSortContext(ctx, ranked, func(a, b rankedArrayValue) int { return b.compare(a) })
+	if err != nil {
+		return nil, err
+	}
 	res := types.MakeArray(count)
-	for _, entry := range ranked {
+	for _, entry := range ordered {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		res.Append(entry.value)
 	}
-	return res
+	return res, nil
 }
 
 type rankedArrayValue struct {

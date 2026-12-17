@@ -17,8 +17,8 @@ package accumulators
 import (
 	"cmp"
 	"container/heap"
+	"context"
 	"errors"
-	"slices"
 
 	"github.com/FerretDB/FerretDB/internal/handler/common"
 	"github.com/FerretDB/FerretDB/internal/handler/common/aggregations/operators"
@@ -100,17 +100,17 @@ func NewWindowRankSelection(name string, value any) (Accumulator, error) {
 }
 
 func (r *rankSelection) Accumulate(iter types.DocumentsIterator) (any, error) {
-	return r.accumulate(iter, nil)
+	return r.accumulateContext(context.Background(), iter, nil)
 }
 
-func (r *rankSelection) accumulate(iter types.DocumentsIterator, group *types.Document) (any, error) {
+func (r *rankSelection) accumulateContext(ctx context.Context, iter types.DocumentsIterator, group *types.Document) (any, error) {
 	defer iter.Close()
 	n := int64(1)
 	if r.multiple {
 		if group == nil {
 			group = types.MakeDocument(0)
 		}
-		raw, err := operators.EvaluateExpression(r.n, group)
+		raw, err := operators.EvaluateExpressionContext(ctx, r.n, group)
 		if err != nil {
 			return nil, err
 		}
@@ -130,7 +130,7 @@ func (r *rankSelection) accumulate(iter types.DocumentsIterator, group *types.Do
 			return nil, err
 		}
 
-		value, err := operators.EvaluateExpression(r.output, doc)
+		value, err := operators.EvaluateExpressionContext(ctx, r.output, doc)
 		if err != nil {
 			return nil, err
 		}
@@ -149,7 +149,10 @@ func (r *rankSelection) accumulate(iter types.DocumentsIterator, group *types.Do
 			heap.Fix(&h, 0)
 		}
 	}
-	slices.SortFunc(h.values, h.compareValues)
+	ordered, err := operators.StableSortContext(ctx, h.values, h.compareValues)
+	if err != nil {
+		return nil, err
+	}
 	if !r.multiple {
 		if h.Len() == 0 {
 			return types.Null, nil
@@ -157,7 +160,10 @@ func (r *rankSelection) accumulate(iter types.DocumentsIterator, group *types.Do
 		return h.values[0].value, nil
 	}
 	result := types.MakeArray(h.Len())
-	for _, entry := range h.values {
+	for _, entry := range ordered {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		result.Append(entry.value)
 	}
 	return result, nil

@@ -15,9 +15,9 @@
 package operators
 
 import (
+	"context"
 	"fmt"
 	"math"
-	"slices"
 
 	"github.com/FerretDB/FerretDB/internal/handler/handlererrors"
 	"github.com/FerretDB/FerretDB/internal/handler/handlerparams"
@@ -121,6 +121,10 @@ func (o *arrayRank) bindExpressions(bind func(any) (any, error)) (*types.Documen
 
 // Process implements Operator interface.
 func (o *arrayRank) Process(doc *types.Document) (any, error) {
+	return o.processWithContext(context.Background(), doc)
+}
+
+func (o *arrayRank) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
 	if doc == nil {
 		return types.Null, nil // The group and $expr validators pass no input document.
 	}
@@ -128,12 +132,12 @@ func (o *arrayRank) Process(doc *types.Document) (any, error) {
 	var nValue any
 	if o.multiple {
 		var err error
-		nValue, err = evaluateExpression(o.n, doc)
+		nValue, err = EvaluateExpressionContext(ctx, o.n, doc)
 		if err != nil {
 			return nil, err
 		}
 	}
-	input, err := evaluateExpression(o.input, doc)
+	input, err := EvaluateExpressionContext(ctx, o.input, doc)
 	if err != nil {
 		return nil, err
 	}
@@ -167,6 +171,9 @@ func (o *arrayRank) Process(doc *types.Document) (any, error) {
 	if !o.multiple {
 		best := must.NotFail(arr.Get(0))
 		for i := 1; i < arr.Len(); i++ {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			value := must.NotFail(arr.Get(i))
 			order := o.sort.compare(value, best)
 			if (!o.bottom && order == types.Less) || (o.bottom && order == types.Greater) {
@@ -176,11 +183,10 @@ func (o *arrayRank) Process(doc *types.Document) (any, error) {
 		return best, nil
 	}
 
-	values := make([]any, arr.Len())
-	for i := range values {
-		values[i] = must.NotFail(arr.Get(i))
+	values, err := sortedValues(ctx, arr, o.sort.compare)
+	if err != nil {
+		return nil, err
 	}
-	slices.SortStableFunc(values, func(a, b any) int { return int(o.sort.compare(a, b)) })
 	count := BoundedArrayCount(n, len(values))
 	if o.bottom {
 		values = values[len(values)-count:]

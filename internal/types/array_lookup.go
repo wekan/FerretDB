@@ -15,6 +15,7 @@
 package types
 
 import (
+	"context"
 	"slices"
 	"sort"
 )
@@ -40,13 +41,25 @@ func (a *Array) PrepareAggregationLookup() *Array {
 // FindEqualForAggregation finds the first matching position in [start, end).
 // Callers provide nonnegative bounds and an end no greater than the array length.
 func (a *Array) FindEqualForAggregation(value any, start, end int) int {
+	index, _ := a.FindEqualForAggregationContext(context.Background(), value, start, end)
+	return index
+}
+
+// FindEqualForAggregationContext also allows canceling a linear lookup.
+func (a *Array) FindEqualForAggregationContext(ctx context.Context, value any, start, end int) (int, error) {
+	if err := ctx.Err(); err != nil {
+		return -1, err
+	}
 	if a.aggregationOrder == nil {
 		for i := start; i < end; i++ {
+			if err := ctx.Err(); err != nil {
+				return -1, err
+			}
 			if CompareForAggregation(a.s[i], value) == Equal {
-				return i
+				return i, nil
 			}
 		}
-		return -1
+		return -1, nil
 	}
 
 	order := a.aggregationOrder
@@ -58,8 +71,8 @@ func (a *Array) FindEqualForAggregation(value any, start, end int) int {
 	if pos < len(order) {
 		index := order[pos]
 		if index < end && CompareForAggregation(a.s[index], value) == Equal {
-			return index
+			return index, nil
 		}
 	}
-	return -1
+	return -1, nil
 }

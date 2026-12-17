@@ -15,6 +15,7 @@
 package operators
 
 import (
+	"context"
 	"errors"
 	"fmt"
 
@@ -49,7 +50,11 @@ func newObjectToArray(args ...any) (Operator, error) {
 
 // Process implements Operator interface.
 func (o *objectToArray) Process(doc *types.Document) (any, error) {
-	v, err := evaluateExpression(o.arg, doc)
+	return o.processWithContext(context.Background(), doc)
+}
+
+func (o *objectToArray) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
+	v, err := EvaluateExpressionContext(ctx, o.arg, doc)
 	if err != nil {
 		return nil, err
 	}
@@ -69,6 +74,9 @@ func (o *objectToArray) Process(doc *types.Document) (any, error) {
 	defer iter.Close()
 
 	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		k, val, err := iter.Next()
 		if errors.Is(err, iterator.ErrIteratorDone) {
 			break

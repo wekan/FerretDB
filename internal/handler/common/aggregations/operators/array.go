@@ -101,16 +101,16 @@ func newArrayElemAt(args ...any) (Operator, error) {
 
 // Process implements Operator interface.
 func (o *arrayElemAt) Process(doc *types.Document) (any, error) {
-	return missingAsNull(o.processPreservingMissing(doc))
+	return missingAsNull(o.processWithContext(context.Background(), doc))
 }
 
-func (o *arrayElemAt) processPreservingMissing(doc *types.Document) (any, error) {
-	arrValue, err := evaluateExpression(o.args[0], doc)
+func (o *arrayElemAt) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
+	arrValue, err := EvaluateExpressionContext(ctx, o.args[0], doc)
 	if err != nil {
 		return nil, err
 	}
 
-	idxValue, err := evaluateExpression(o.args[1], doc)
+	idxValue, err := EvaluateExpressionContext(ctx, o.args[1], doc)
 	if err != nil {
 		return nil, err
 	}
@@ -172,11 +172,11 @@ func newArrayEndpoint(name string) func(...any) (Operator, error) {
 
 // Process implements Operator.
 func (o *arrayEndpoint) Process(doc *types.Document) (any, error) {
-	return missingAsNull(o.processPreservingMissing(doc))
+	return missingAsNull(o.processWithContext(context.Background(), doc))
 }
 
-func (o *arrayEndpoint) processPreservingMissing(doc *types.Document) (any, error) {
-	value, err := evaluateExpression(o.arg, doc)
+func (o *arrayEndpoint) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
+	value, err := EvaluateExpressionContext(ctx, o.arg, doc)
 	if err != nil {
 		return nil, err
 	}
@@ -213,10 +213,17 @@ func newConcatArrays(args ...any) (Operator, error) {
 
 // Process implements Operator interface.
 func (o *concatArrays) Process(doc *types.Document) (any, error) {
+	return o.processWithContext(context.Background(), doc)
+}
+
+func (o *concatArrays) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
 	res := types.MakeArray(0)
 
 	for _, arg := range o.args {
-		v, err := evaluateExpression(arg, doc)
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		v, err := EvaluateExpressionContext(ctx, arg, doc)
 		if err != nil {
 			return nil, err
 		}
@@ -234,7 +241,7 @@ func (o *concatArrays) Process(doc *types.Document) (any, error) {
 			)
 		}
 
-		if err = appendAll(res, arr); err != nil {
+		if err = appendAll(ctx, res, arr); err != nil {
 			return nil, err
 		}
 	}
@@ -265,7 +272,11 @@ func newIsArray(args ...any) (Operator, error) {
 
 // Process implements Operator interface.
 func (o *isArray) Process(doc *types.Document) (any, error) {
-	v, err := evaluateExpression(o.arg, doc)
+	return o.processWithContext(context.Background(), doc)
+}
+
+func (o *isArray) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
+	v, err := EvaluateExpressionContext(ctx, o.arg, doc)
 	if err != nil {
 		return nil, err
 	}
@@ -298,12 +309,16 @@ func newIn(args ...any) (Operator, error) {
 
 // Process implements Operator interface.
 func (o *inArray) Process(doc *types.Document) (any, error) {
-	value, err := evaluateExpression(o.args[0], doc)
+	return o.processWithContext(context.Background(), doc)
+}
+
+func (o *inArray) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
+	value, err := EvaluateExpressionContext(ctx, o.args[0], doc)
 	if err != nil {
 		return nil, err
 	}
 
-	arrValue, err := evaluateExpression(o.args[1], doc)
+	arrValue, err := EvaluateExpressionContext(ctx, o.args[1], doc)
 	if err != nil {
 		return nil, err
 	}
@@ -326,6 +341,9 @@ func (o *inArray) Process(doc *types.Document) (any, error) {
 	defer iter.Close()
 
 	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		_, elem, err := iter.Next()
 		if errors.Is(err, iterator.ErrIteratorDone) {
 			break
@@ -363,7 +381,11 @@ func newReverseArray(args ...any) (Operator, error) {
 
 // Process implements Operator interface.
 func (o *reverseArray) Process(doc *types.Document) (any, error) {
-	v, err := evaluateExpression(o.arg, doc)
+	return o.processWithContext(context.Background(), doc)
+}
+
+func (o *reverseArray) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
+	v, err := EvaluateExpressionContext(ctx, o.arg, doc)
 	if err != nil {
 		return nil, err
 	}
@@ -384,6 +406,9 @@ func (o *reverseArray) Process(doc *types.Document) (any, error) {
 	res := types.MakeArray(arr.Len())
 
 	for i := arr.Len() - 1; i >= 0; i-- {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		res.Append(must.NotFail(arr.Get(i)))
 	}
 
@@ -412,7 +437,11 @@ func newSlice(args ...any) (Operator, error) {
 
 // Process implements Operator interface.
 func (o *sliceArray) Process(doc *types.Document) (any, error) {
-	arrValue, err := evaluateExpression(o.args[0], doc)
+	return o.processWithContext(context.Background(), doc)
+}
+
+func (o *sliceArray) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
+	arrValue, err := EvaluateExpressionContext(ctx, o.args[0], doc)
 	if err != nil {
 		return nil, err
 	}
@@ -435,7 +464,7 @@ func (o *sliceArray) Process(doc *types.Document) (any, error) {
 	var start, count int64
 
 	if len(o.args) == 2 {
-		n, err := o.wholeArg(o.args[1], doc)
+		n, err := o.wholeArg(ctx, o.args[1], doc)
 		if err != nil {
 			return nil, err
 		}
@@ -454,12 +483,12 @@ func (o *sliceArray) Process(doc *types.Document) (any, error) {
 			}
 		}
 	} else {
-		position, err := o.wholeArg(o.args[1], doc)
+		position, err := o.wholeArg(ctx, o.args[1], doc)
 		if err != nil {
 			return nil, err
 		}
 
-		n, err := o.wholeArg(o.args[2], doc)
+		n, err := o.wholeArg(ctx, o.args[2], doc)
 		if err != nil {
 			return nil, err
 		}
@@ -506,6 +535,9 @@ func (o *sliceArray) Process(doc *types.Document) (any, error) {
 	res := types.MakeArray(0)
 
 	for i := startInt; i < endInt; i++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		res.Append(must.NotFail(arr.Get(i)))
 	}
 
@@ -514,8 +546,8 @@ func (o *sliceArray) Process(doc *types.Document) (any, error) {
 
 // wholeArg evaluates arg and converts it to an int64, erroring when it is not a
 // whole number.
-func (o *sliceArray) wholeArg(arg any, doc *types.Document) (int64, error) {
-	v, err := evaluateExpression(arg, doc)
+func (o *sliceArray) wholeArg(ctx context.Context, arg any, doc *types.Document) (int64, error) {
+	v, err := EvaluateExpressionContext(ctx, arg, doc)
 	if err != nil {
 		return 0, err
 	}
@@ -555,12 +587,16 @@ func newRange(args ...any) (Operator, error) {
 
 // Process implements Operator interface.
 func (o *rangeOp) Process(doc *types.Document) (any, error) {
-	start, err := o.intArg(o.args[0], doc)
+	return o.processWithContext(context.Background(), doc)
+}
+
+func (o *rangeOp) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
+	start, err := o.intArg(ctx, o.args[0], doc)
 	if err != nil {
 		return nil, err
 	}
 
-	end, err := o.intArg(o.args[1], doc)
+	end, err := o.intArg(ctx, o.args[1], doc)
 	if err != nil {
 		return nil, err
 	}
@@ -568,7 +604,7 @@ func (o *rangeOp) Process(doc *types.Document) (any, error) {
 	step := int64(1)
 
 	if len(o.args) == 3 {
-		step, err = o.intArg(o.args[2], doc)
+		step, err = o.intArg(ctx, o.args[2], doc)
 		if err != nil {
 			return nil, err
 		}
@@ -607,6 +643,9 @@ func (o *rangeOp) Process(doc *types.Document) (any, error) {
 	}
 	res := types.MakeArray(int(count))
 	for i := int64(0); i < count; i++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		v, err := checkedInt32(start + i*step)
 		if err != nil {
 			return nil, err
@@ -630,8 +669,8 @@ func checkedInt32(v int64) (int32, error) {
 
 // intArg evaluates arg and converts it to an int64, erroring when it is not a
 // whole number.
-func (o *rangeOp) intArg(arg any, doc *types.Document) (int64, error) {
-	v, err := evaluateExpression(arg, doc)
+func (o *rangeOp) intArg(ctx context.Context, arg any, doc *types.Document) (int64, error) {
+	v, err := EvaluateExpressionContext(ctx, arg, doc)
 	if err != nil {
 		return 0, err
 	}
@@ -671,7 +710,11 @@ func newIndexOfArray(args ...any) (Operator, error) {
 
 // Process implements Operator interface.
 func (o *indexOfArray) Process(doc *types.Document) (any, error) {
-	arrValue, err := evaluateExpression(o.args[0], doc)
+	return o.processWithContext(context.Background(), doc)
+}
+
+func (o *indexOfArray) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
+	arrValue, err := EvaluateExpressionContext(ctx, o.args[0], doc)
 	if err != nil {
 		return nil, err
 	}
@@ -689,20 +732,20 @@ func (o *indexOfArray) Process(doc *types.Document) (any, error) {
 
 	start, end := 0, arr.Len()
 	if len(o.args) >= 3 {
-		start, err = indexOfBound(o.args[2], doc, "$indexOfArray", "starting index")
+		start, err = indexOfBound(ctx, o.args[2], doc, "$indexOfArray", "starting index")
 		if err != nil {
 			return nil, err
 		}
 	}
 	if len(o.args) == 4 {
-		end, err = indexOfBound(o.args[3], doc, "$indexOfArray", "ending index")
+		end, err = indexOfBound(ctx, o.args[3], doc, "$indexOfArray", "ending index")
 		if err != nil {
 			return nil, err
 		}
 		end = min(end, arr.Len())
 	}
 
-	search, err := EvaluateExpressionPreservingMissing(o.args[1], doc)
+	search, err := EvaluateExpressionPreservingMissingContext(ctx, o.args[1], doc)
 	if err != nil {
 		return nil, err
 	}
@@ -710,11 +753,15 @@ func (o *indexOfArray) Process(doc *types.Document) (any, error) {
 		return int32(-1), nil
 	}
 
-	return aggregationIndex(arr.FindEqualForAggregation(search, start, end)), nil
+	index, err := arr.FindEqualForAggregationContext(ctx, search, start, end)
+	if err != nil {
+		return nil, err
+	}
+	return aggregationIndex(index), nil
 }
 
-func indexOfBound(arg any, doc *types.Document, operator, name string) (int, error) {
-	v, err := EvaluateExpressionPreservingMissing(arg, doc)
+func indexOfBound(ctx context.Context, arg any, doc *types.Document, operator, name string) (int, error) {
+	v, err := EvaluateExpressionPreservingMissingContext(ctx, arg, doc)
 	if err != nil {
 		return 0, err
 	}
@@ -760,7 +807,11 @@ func newArrayToObject(args ...any) (Operator, error) {
 
 // Process implements Operator interface.
 func (o *arrayToObject) Process(doc *types.Document) (any, error) {
-	v, err := evaluateExpression(o.arg, doc)
+	return o.processWithContext(context.Background(), doc)
+}
+
+func (o *arrayToObject) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
+	v, err := EvaluateExpressionContext(ctx, o.arg, doc)
 	if err != nil {
 		return nil, err
 	}
@@ -784,6 +835,9 @@ func (o *arrayToObject) Process(doc *types.Document) (any, error) {
 	defer iter.Close()
 
 	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		_, elem, err := iter.Next()
 		if errors.Is(err, iterator.ErrIteratorDone) {
 			break
@@ -926,10 +980,17 @@ func parseZip(arg any, validateOperand func(any) error) (Operator, error) {
 
 // Process implements Operator interface.
 func (o *zip) Process(doc *types.Document) (any, error) {
+	return o.processWithContext(context.Background(), doc)
+}
+
+func (o *zip) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
 	arrays := make([]*types.Array, o.inputs.Len())
 	minLen, maxLen := 0, 0
 	for i := range arrays {
-		elem, err := evaluateExpression(must.NotFail(o.inputs.Get(i)), doc)
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		elem, err := EvaluateExpressionContext(ctx, must.NotFail(o.inputs.Get(i)), doc)
 		if err != nil {
 			return nil, err
 		}
@@ -958,7 +1019,10 @@ func (o *zip) Process(doc *types.Document) (any, error) {
 	if outLen > minLen && o.defaults != nil && o.defaults.Len() != 0 {
 		defaults = make([]any, len(arrays))
 		for i := range defaults {
-			value, err := evaluateExpression(must.NotFail(o.defaults.Get(i)), doc)
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			value, err := EvaluateExpressionContext(ctx, must.NotFail(o.defaults.Get(i)), doc)
 			if err != nil {
 				return nil, err
 			}
@@ -968,8 +1032,14 @@ func (o *zip) Process(doc *types.Document) (any, error) {
 
 	res := types.MakeArray(outLen)
 	for i := 0; i < outLen; i++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		row := types.MakeArray(len(arrays))
 		for j, arr := range arrays {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			switch {
 			case i < arr.Len():
 				row.Append(must.NotFail(arr.Get(i)))
@@ -986,11 +1056,14 @@ func (o *zip) Process(doc *types.Document) (any, error) {
 }
 
 // appendAll appends every element of src to dst.
-func appendAll(dst, src *types.Array) error {
+func appendAll(ctx context.Context, dst, src *types.Array) error {
 	iter := src.Iterator()
 	defer iter.Close()
 
 	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		_, elem, err := iter.Next()
 		if errors.Is(err, iterator.ErrIteratorDone) {
 			break

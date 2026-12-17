@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Propagate cancellation through local array construction, slicing, lookup,
+  conversion, ranking and selection expressions. Check for interruption while
+  scanning UTF-8 code points and while evaluating and ordering grouped
+  `$firstN`, `$lastN`, `$minN`, `$maxN`, `$top`, `$bottom`, `$topN` and `$bottomN` results.
+
 - Allow cancellation during local evaluation of `$sortArray`, `$setUnion`,
   `$setIntersection`, `$setDifference`, `$setEquals` and `$setIsSubset`.
   Merge sorted, distinct operands to avoid repeated membership scans.

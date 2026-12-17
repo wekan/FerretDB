@@ -60,27 +60,24 @@ func NewWindowArraySelection(name string, spec any) (Accumulator, error) {
 func AccumulateGroup(ctx context.Context, acc Accumulator, iter types.DocumentsIterator, key any) (any, error) {
 	iter = iterator.WithContext(ctx, iter)
 	group, _ := key.(*types.Document)
-	if js, ok := acc.(*javaScriptAccumulator); ok {
-		return js.accumulateContext(ctx, iter, group)
-	}
-	if selection, ok := acc.(interface {
-		accumulate(types.DocumentsIterator, *types.Document) (any, error)
+	if contextual, ok := acc.(interface {
+		accumulateContext(context.Context, types.DocumentsIterator, *types.Document) (any, error)
 	}); ok {
-		return selection.accumulate(iter, group)
+		return contextual.accumulateContext(ctx, iter, group)
 	}
 	return acc.Accumulate(iter)
 }
 
 func (a *arraySelection) Accumulate(iter types.DocumentsIterator) (any, error) {
-	return a.accumulate(iter, nil)
+	return a.accumulateContext(context.Background(), iter, nil)
 }
 
-func (a *arraySelection) accumulate(iter types.DocumentsIterator, group *types.Document) (any, error) {
+func (a *arraySelection) accumulateContext(ctx context.Context, iter types.DocumentsIterator, group *types.Document) (any, error) {
 	defer iter.Close()
 	if group == nil {
 		group = types.MakeDocument(0)
 	}
-	rawN, err := operators.EvaluateExpression(a.n, group)
+	rawN, err := operators.EvaluateExpressionContext(ctx, a.n, group)
 	if err != nil {
 		return nil, err
 	}
@@ -98,7 +95,7 @@ func (a *arraySelection) accumulate(iter types.DocumentsIterator, group *types.D
 		if err != nil {
 			return nil, err
 		}
-		value, err := operators.EvaluateExpression(a.input, doc)
+		value, err := operators.EvaluateExpressionContext(ctx, a.input, doc)
 		if err != nil {
 			return nil, err
 		}
@@ -110,7 +107,7 @@ func (a *arraySelection) accumulate(iter types.DocumentsIterator, group *types.D
 		}
 	}
 	if ranked {
-		return operators.RankArrayValues(values, n, a.name == "$maxN"), nil
+		return operators.RankArrayValuesContext(ctx, values, n, a.name == "$maxN")
 	}
 	count := operators.BoundedArrayCount(n, len(values))
 	if a.name == "$lastN" {

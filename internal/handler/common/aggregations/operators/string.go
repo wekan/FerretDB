@@ -15,6 +15,7 @@
 package operators
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"math/bits"
@@ -783,7 +784,11 @@ func newIndexOf(name string, codePoints bool) newOperatorFunc {
 
 // Process implements Operator interface.
 func (o *indexOf) Process(doc *types.Document) (any, error) {
-	inputVal, err := EvaluateExpressionPreservingMissing(o.args[0], doc)
+	return o.processWithContext(context.Background(), doc)
+}
+
+func (o *indexOf) processWithContext(ctx context.Context, doc *types.Document) (any, error) {
+	inputVal, err := EvaluateExpressionPreservingMissingContext(ctx, o.args[0], doc)
 	if err != nil {
 		return nil, err
 	}
@@ -796,7 +801,7 @@ func (o *indexOf) Process(doc *types.Document) (any, error) {
 		return nil, o.operandTypeError(inputVal, false)
 	}
 
-	tokenVal, err := EvaluateExpressionPreservingMissing(o.args[1], doc)
+	tokenVal, err := EvaluateExpressionPreservingMissingContext(ctx, o.args[1], doc)
 	if err != nil {
 		return nil, err
 	}
@@ -807,15 +812,15 @@ func (o *indexOf) Process(doc *types.Document) (any, error) {
 
 	start, end := 0, len(input)
 	if len(o.args) > 2 {
-		start, err = indexOfBound(o.args[2], doc, o.name, "starting index")
+		start, err = indexOfBound(ctx, o.args[2], doc, o.name, "starting index")
 		if err != nil {
 			return nil, err
 		}
 	}
 	if o.codePoints {
-		return o.indexCodePoints(doc, input, token, start)
+		return o.indexCodePoints(ctx, doc, input, token, start)
 	}
-	end, err = o.searchEnd(doc, end)
+	end, err = o.searchEnd(ctx, doc, end)
 	if err != nil {
 		return nil, err
 	}
@@ -827,17 +832,20 @@ func (o *indexOf) Process(doc *types.Document) (any, error) {
 	return int32(-1), nil
 }
 
-func (o *indexOf) searchEnd(doc *types.Document, limit int) (int, error) {
+func (o *indexOf) searchEnd(ctx context.Context, doc *types.Document, limit int) (int, error) {
 	if len(o.args) == 4 {
-		end, err := indexOfBound(o.args[3], doc, o.name, "ending index")
+		end, err := indexOfBound(ctx, o.args[3], doc, o.name, "ending index")
 		return min(end, limit), err
 	}
 	return limit, nil
 }
 
-func (o *indexOf) indexCodePoints(doc *types.Document, input, token string, start int) (any, error) {
+func (o *indexOf) indexCodePoints(ctx context.Context, doc *types.Document, input, token string, start int) (any, error) {
 	count, startByte := 0, 0
 	for offset := 0; offset < len(input); offset += utf8ByteWidth(input[offset]) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if isUTF8Continuation(input[offset]) {
 			return nil, handlererrors.NewCommandErrorMsg(40095, "$indexOfCP found bad UTF-8 in the input")
 		}
@@ -846,7 +854,7 @@ func (o *indexOf) indexCodePoints(doc *types.Document, input, token string, star
 		}
 		count++
 	}
-	end, err := o.searchEnd(doc, count)
+	end, err := o.searchEnd(ctx, doc, count)
 	if err != nil {
 		return nil, err
 	}
@@ -856,6 +864,9 @@ func (o *indexOf) indexCodePoints(doc *types.Document, input, token string, star
 	// The bound applies to where the match starts, even if the token extends past it.
 	offset := startByte
 	for index := start; index < end; index++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if strings.HasPrefix(input[offset:], token) {
 			return aggregationIndex(index), nil
 		}
