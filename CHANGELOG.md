@@ -4,6 +4,12 @@
 
 ## Upcoming FerretDB release
 
+- Recover native PostgreSQL commits after lost replies or loss of the
+  in-memory session. Store the latest committed number and durability
+  request per user and session in the same transaction as the writes.
+  Reject stale or duplicate transaction starts and expire inactive
+  records during session catalog refresh.
+
 - Label commit and abort requests for a transaction number above the live
   session history with `TransientTransactionError`. Let a newer retryable
   write roll back an unfinished transaction on the same session before

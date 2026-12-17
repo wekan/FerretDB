@@ -69,11 +69,11 @@ func transactionError(err error) error {
 		return handlererrors.NewCommandError(handlererrors.ErrOperationFailed, backends.ErrCommitRejected)
 	case errors.Is(err, backends.ErrTransactionConflict):
 		return handlererrors.NewWriteConflictError(backends.ErrTransactionConflict)
-	case errors.Is(err, session.ErrTransactionCommitted):
+	case errors.Is(err, session.ErrTransactionCommitted), errors.Is(err, backends.ErrAlreadyCommitted):
 		return handlererrors.NewCommandErrorMsg(handlererrors.ErrTransactionCommitted, err.Error())
 	case errors.Is(err, session.ErrNoSuchTransaction):
 		return handlererrors.NewCommandErrorMsg(handlererrors.ErrNoSuchTransaction, err.Error())
-	case errors.Is(err, session.ErrTransactionTooOld):
+	case errors.Is(err, session.ErrTransactionTooOld), errors.Is(err, backends.ErrOlderTransaction):
 		return handlererrors.NewCommandErrorMsg(handlererrors.ErrTransactionTooOld, err.Error())
 	case errors.Is(err, session.ErrTransactionSessionRequired), errors.Is(err, session.ErrTransactionAlreadyStarted):
 		return handlererrors.NewCommandErrorMsg(handlererrors.ErrInvalidOptions, err.Error())
@@ -401,7 +401,9 @@ func (h *Handler) dispatchTransaction(ctx context.Context, msg *wire.OpMsg, name
 	}
 	if finish {
 		if err = h.sessions.FinishTransaction(ctx, doc, number, name == "commitTransaction"); err != nil {
-			return nil, transactionError(err)
+			if err = h.recoverCommit(ctx, doc, number, err); err != nil {
+				return nil, transactionError(err)
+			}
 		}
 		reply, err := types.NewDocument("ok", float64(1))
 		if err != nil {
@@ -482,7 +484,13 @@ func (h *Handler) dispatchTransaction(ctx context.Context, msg *wire.OpMsg, name
 				release()
 				return nil, err
 			}
+			id, user, identityErr := session.TransactionIdentity(ctx, doc)
+			if identityErr != nil {
+				release()
+				return nil, identityErr
+			}
 			storageCtx := conninfo.Ctx(lifetime, conninfo.Get(ctx))
+			storageCtx = backends.WithCommitIdentity(storageCtx, backends.CommitIdentity{ID: id, User: user, Number: number})
 			var tx backends.Transaction
 			var restricted bool
 			if h.ReplSetName != "" {
@@ -492,11 +500,6 @@ func (h *Handler) dispatchTransaction(ctx context.Context, msg *wire.OpMsg, name
 				if !ok {
 					release()
 					return nil, backends.ErrTransactionsUnsupported
-				}
-				id, user, identityErr := session.TransactionIdentity(ctx, doc)
-				if identityErr != nil {
-					release()
-					return nil, identityErr
 				}
 				tx, restricted, err = decorator.BeginSessionTransaction(storageCtx, sessionKeyDocument(id, user), number)
 			} else {
@@ -590,6 +593,45 @@ func (tx *gatedTransaction) PrepareWrite(ctx context.Context) error {
 	}
 	if lazy, ok := tx.Transaction.(backends.WriteTransaction); ok {
 		return lazy.PrepareWrite(ctx)
+	}
+	return nil
+}
+
+// recoverCommit accepts only positive evidence from the same authenticated
+// session. An absent marker cannot rule out a commit still in flight.
+func (h *Handler) recoverCommit(ctx context.Context, doc *types.Document, number int64, original error) error {
+	if original != session.ErrNoSuchTransaction && original != session.ErrTransactionNotStarted && !errors.Is(original, backends.ErrCommitResultUnknown) {
+		return original
+	}
+	catalog, ok := h.sessionCatalog().(backends.CommitCatalog)
+	if !ok {
+		return original
+	}
+	id, user, err := session.TransactionIdentity(ctx, doc)
+	if err != nil {
+		return err
+	}
+	last, durable, found, err := catalog.LastCommit(ctx, backends.CommitIdentity{ID: id, User: user, Number: number})
+	if err != nil {
+		return backends.ErrCommitResultUnknown
+	}
+	if !found || last < number {
+		return original
+	}
+	if last > number {
+		return session.ErrTransactionTooOld
+	}
+	if doc.Command() != "commitTransaction" {
+		return session.ErrTransactionCommitted
+	}
+	if value, _ := doc.Get("writeConcern"); value != nil && !durable {
+		if wc, ok := value.(*types.Document); ok {
+			j, _ := wc.Get("j")
+			fsync, _ := wc.Get("fsync")
+			if j == true || fsync == true {
+				return backends.ErrDurableCommitUnsupported
+			}
+		}
 	}
 	return nil
 }

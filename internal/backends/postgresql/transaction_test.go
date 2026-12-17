@@ -22,12 +22,17 @@ import (
 	"os"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 
 	"github.com/FerretDB/FerretDB/internal/backends"
+	"github.com/FerretDB/FerretDB/internal/backends/postgresql/metadata"
+	"github.com/FerretDB/FerretDB/internal/clientconn/conninfo"
+	"github.com/FerretDB/FerretDB/internal/util/state"
 	"github.com/FerretDB/FerretDB/internal/util/testutil"
 )
 
@@ -130,7 +135,13 @@ func TestLiveTransactionOutcome(t *testing.T) {
 	require.NoError(t, err)
 	_, err = raw.Exec(ctx, "INSERT INTO public.commit_probe VALUES (1)")
 	require.NoError(t, err)
-	tx := transaction{tx: raw, lifetime: ctx}
+	key := backends.CommitIdentity{ID: [16]byte{1}, User: [32]byte{2}, Number: 17}
+	pool, err := pgxpool.New(ctx, uri)
+	require.NoError(t, err)
+	require.NoError(t, metadata.EnsureCommitTable(ctx, pool))
+	pool.Close()
+	require.NoError(t, metadata.ReserveCommit(ctx, raw, key))
+	tx := transaction{tx: raw, lifetime: backends.WithCommitIdentity(ctx, key)}
 	// Lose the reply only after requesting a durable commit. Keep the
 	// original lost-reply coverage on servers configured without fsync.
 	var fsync string
@@ -150,6 +161,28 @@ func TestLiveTransactionOutcome(t *testing.T) {
 	var n int
 	require.NoError(t, observer.QueryRow(ctx, "SELECT count(*) FROM public.commit_probe").Scan(&n))
 	require.Equal(t, 1, n)
+
+	// Resolve the outcome through a fresh registry with no writer state.
+	sp, err := state.NewProvider("")
+	require.NoError(t, err)
+	registry, err := metadata.NewRegistry(uri, 100, testutil.Logger(t), sp)
+	require.NoError(t, err)
+	defer registry.Close()
+	readCtx := conninfo.Ctx(ctx, conninfo.New())
+	number, durable, found, err := registry.LastCommit(readCtx, key)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, key.Number, number)
+	require.Equal(t, fsync == "on", durable)
+	otherKey := key
+	otherKey.User[0]++
+	_, _, found, err = registry.LastCommit(readCtx, otherKey)
+	require.NoError(t, err)
+	require.False(t, found)
+	require.NoError(t, registry.RefreshSessions(readCtx, nil, time.Now().Add(time.Hour)))
+	_, _, found, err = registry.LastCommit(readCtx, key)
+	require.NoError(t, err)
+	require.False(t, found)
 
 	// The insert succeeds. Only COMMIT checks the deferred reference.
 	_, err = observer.Exec(ctx, "CREATE TABLE public.commit_child(parent int REFERENCES public.commit_probe(id) DEFERRABLE INITIALLY DEFERRED)")

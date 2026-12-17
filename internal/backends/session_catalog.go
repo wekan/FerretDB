@@ -16,6 +16,7 @@ package backends
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/google/uuid"
@@ -46,3 +47,34 @@ func (bc *backendContract) SessionCatalog() SessionCatalog {
 	}
 	return nil
 }
+
+// CommitIdentity scopes a transaction number to the authenticated session.
+type CommitIdentity struct {
+	ID     uuid.UUID
+	User   [32]byte
+	Number int64
+}
+
+type commitIdentityKey struct{}
+
+// WithCommitIdentity identifies explicit client transactions to storage.
+func WithCommitIdentity(ctx context.Context, key CommitIdentity) context.Context {
+	return context.WithValue(ctx, commitIdentityKey{}, key)
+}
+
+// TransactionIdentity returns false for internal backend transactions.
+func TransactionIdentity(ctx context.Context) (CommitIdentity, bool) {
+	key, ok := ctx.Value(commitIdentityKey{}).(CommitIdentity)
+	return key, ok
+}
+
+// CommitCatalog returns the latest committed number and its durability request.
+// A missing record cannot establish that a transaction rolled back.
+type CommitCatalog interface {
+	LastCommit(context.Context, CommitIdentity) (number int64, durable, found bool, err error)
+}
+
+var (
+	ErrAlreadyCommitted = errors.New("transaction already committed in storage")
+	ErrOlderTransaction = errors.New("transaction predates a stored commit")
+)

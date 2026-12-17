@@ -57,11 +57,23 @@ func (db *database) BeginTransaction(ctx context.Context) (backends.Transaction,
 	if !db.r.NativePostgreSQL() {
 		return nil, backends.ErrTransactionsUnsupported
 	}
+	key, tracked := backends.TransactionIdentity(ctx)
+	if tracked {
+		if err = metadata.EnsureCommitTable(ctx, p); err != nil {
+			return nil, err
+		}
+	}
 	tx, err := p.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead})
 	if err != nil {
 		return nil, err
 	}
 	storage := &transaction{lifetime: ctx, db: db.name, pool: p, tx: tx}
+	if tracked {
+		if err = metadata.ReserveCommit(ctx, tx, key); err != nil {
+			_ = storage.rollback()
+			return nil, transactionConflict(err)
+		}
+	}
 	storage.catalog = db.r.NewTransactionCatalog(db.name, p, tx, &storage.mu)
 	return storage, nil
 }
@@ -97,8 +109,12 @@ func (tx *transaction) RequireDurableCommit(ctx context.Context) error {
 		return backends.ErrDurableCommitUnsupported
 	}
 	if mode == "off" {
-		_, err := tx.tx.Exec(ctx, "SET LOCAL synchronous_commit = 'local'")
-		return err
+		if _, err := tx.tx.Exec(ctx, "SET LOCAL synchronous_commit = 'local'"); err != nil {
+			return err
+		}
+	}
+	if key, ok := backends.TransactionIdentity(tx.lifetime); ok {
+		return metadata.MarkDurable(ctx, tx.tx, key)
 	}
 	return nil
 }

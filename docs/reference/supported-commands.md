@@ -1683,15 +1683,32 @@ constraint before starting another transaction. Repeating the commit for
 the latest transaction in the same live session returns the same rejection
 without sending another commit to storage. The reply omits driver details.
 
-If native PostgreSQL loses the connection while waiting for a commit
-reply, FerretDB returns `HostUnreachable` (code 6) with `RetryableWriteError`.
-MongoDB drivers can then report `UnknownTransactionCommitResult`. Retry
-only the commit. Replaying the writes could duplicate committed data.
-FerretDB retains this uncertain result for the latest transaction in the
-live session. It cannot determine the final outcome from a lost reply.
+### Recovering a PostgreSQL commit
+
+Native PostgreSQL records the latest committed transaction number for
+each authenticated user and logical session in `"ferretdb.sessions".commits`.
+The marker and the application changes commit together. An abort leaves
+the previous marker intact. The backend role needs permission to create
+the private schema and table on first use and to read and update them.
+Even a read-only client transaction writes a marker.
+
+If the commit reply is lost, FerretDB checks the marker. A matching
+number confirms success, including after a FerretDB restart using the
+same PostgreSQL database. Retry only `commitTransaction` with the original
+session, user and transaction number. A retry cannot add a durability
+guarantee that the original commit did not request. Aborting a recorded
+commit returns `TransactionCommitted` (256). Starting another transaction
+with its number also returns 256. Older numbers return `TransactionTooOld`
+(225) when checked against the stored commit.
+
+If a live commit remains uncertain, FerretDB returns `HostUnreachable`
+(6) with `RetryableWriteError`. MongoDB drivers can then report
+`UnknownTransactionCommitResult`. An absent record cannot prove rollback.
+Session catalog refresh can remove old markers once the session is
+inactive and the retention period has elapsed. After loss of both the
+live history and the marker, a retry can return `NoSuchTransaction`.
 Use a bounded retry policy and reconcile the write using an application
-identifier if uncertainty persists. Session expiry or a server restart
-discards the in-memory result.
+identifier if uncertainty persists. Replaying writes can duplicate data.
 
 When a statement or finish command refers to a transaction that the session
 records as successfully rolled back, FerretDB returns `NoSuchTransaction`
@@ -1712,7 +1729,7 @@ a higher number rolls back an unfinished transaction on the same session
 before acquiring write access. A subsequent commit or abort at or below
 the retryable write number returns `TransactionTooOld`.
 
-If the entire session history is missing, FerretDB omits the label on
+If both live and stored session history are missing, FerretDB omits the label on
 commit and abort. It also omits it for a continuation after an
 uncertain commit or failed rollback. In these cases a missing transaction
 alone cannot confirm that writes were discarded.

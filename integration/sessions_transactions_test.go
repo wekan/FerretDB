@@ -2152,3 +2152,58 @@ func TestRetryableWriteSupersedesTransaction(t *testing.T) {
 	require.ErrorIs(t, coll.FindOne(ctx, bson.D{{"_id", 10}}).Err(), mongo.ErrNoDocuments)
 	require.NoError(t, coll.FindOne(ctx, bson.D{{"_id", 11}}).Err())
 }
+
+func TestTransactionCommitRecovery(t *testing.T) {
+	t.Parallel()
+	if !setup.IsPostgreSQL(t) {
+		t.Skip("requires PostgreSQL commit catalog")
+	}
+	ctx, coll := setup.Setup(t)
+	db := coll.Database()
+	admin := db.Client().Database("admin")
+	require.NoError(t, db.CreateCollection(ctx, coll.Name()))
+	sess, err := db.Client().StartSession()
+	require.NoError(t, err)
+	defer sess.EndSession(ctx)
+	tx := mongo.NewSessionContext(ctx, sess)
+	var id bson.M
+	require.NoError(t, bson.Unmarshal(sess.ID(), &id))
+	clear := func() {
+		t.Helper()
+		require.NoError(t, admin.RunCommand(ctx, bson.D{{"endSessions", bson.A{id}}}).Err())
+	}
+	start := func(n int64) error {
+		return db.RunCommand(tx, bson.D{{"insert", coll.Name()}, {"documents", bson.A{bson.D{{"_id", n}}}}, {"txnNumber", n}, {"startTransaction", true}, {"autocommit", false}}).Err()
+	}
+	finish := func(name string, n int64, durable bool) error {
+		return admin.RunCommand(tx, bson.D{{name, 1}, {"txnNumber", n}, {"autocommit", false}, {"writeConcern", bson.D{{"w", 1}, {"j", durable}}}}).Err()
+	}
+	check := func(err error, code int32) {
+		t.Helper()
+		var ce mongo.CommandError
+		require.ErrorAs(t, err, &ce)
+		require.Equal(t, code, ce.Code)
+	}
+	require.NoError(t, start(1))
+	require.NoError(t, finish("commitTransaction", 1, false))
+	clear()
+	require.NoError(t, finish("commitTransaction", 1, false))
+	check(finish("commitTransaction", 1, true), 263)
+	check(finish("abortTransaction", 1, false), 256)
+	check(start(1), 256)
+	require.NoError(t, start(2))
+	require.NoError(t, finish("abortTransaction", 2, false))
+	clear()
+	check(finish("commitTransaction", 2, false), 251)
+	require.NoError(t, finish("commitTransaction", 1, false))
+	if os.Getenv("TEST_POSTGRESQL_FSYNC_OFF") != "1" {
+		require.NoError(t, start(3))
+		require.NoError(t, finish("commitTransaction", 3, true))
+		clear()
+		require.NoError(t, finish("commitTransaction", 3, true))
+		check(finish("commitTransaction", 1, false), 225)
+		check(start(1), 225)
+	}
+	require.NoError(t, coll.FindOne(ctx, bson.D{{"_id", 1}}).Err())
+	require.ErrorIs(t, coll.FindOne(ctx, bson.D{{"_id", 2}}).Err(), mongo.ErrNoDocuments)
+}
