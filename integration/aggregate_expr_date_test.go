@@ -635,3 +635,88 @@ func TestAggregateDateTruncValidation(t *testing.T) {
 		})
 	}
 }
+
+func TestAggregateDateParts(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertOne(ctx, bson.D{{"_id", 1}, {"y", 2024}})
+	require.NoError(t, err)
+	decimal, err := primitive.ParseDecimal128("2.0")
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name string
+		spec bson.D
+		want string
+	}{
+		{"LeapDay", bson.D{{"year", "$y"}, {"month", decimal}, {"day", 29}}, "2024-02-29T00:00:00Z"},
+		{"ISOYear", bson.D{{"isoWeekYear", 2020}, {"isoWeek", 1}, {"isoDayOfWeek", 1}}, "2019-12-30T00:00:00Z"},
+		{"ISOOverflow", bson.D{{"isoWeekYear", 2020}, {"isoWeek", 53}, {"isoDayOfWeek", 8}}, "2021-01-04T00:00:00Z"},
+		{"Millis", bson.D{{"year", 1970}, {"millisecond", int64(10000000000000)}}, "2286-11-20T17:46:40Z"},
+		{"NegativeMillis", bson.D{{"year", 1970}, {"millisecond", -1}}, "1969-12-31T23:59:59.999Z"},
+		{"Gap", bson.D{{"year", 2024}, {"month", 3}, {"day", 10}, {"hour", 2}, {"minute", 30}, {"timezone", "America/New_York"}}, "2024-03-10T07:30:00Z"},
+		{"Overlap", bson.D{{"year", 2024}, {"month", 11}, {"day", 3}, {"hour", 1}, {"minute", 30}, {"timezone", "America/New_York"}}, "2024-11-03T06:30:00Z"},
+		{"Offset", bson.D{{"year", 2024}, {"timezone", "+05:30"}}, "2023-12-31T18:30:00Z"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cur, err := c.Aggregate(ctx, bson.A{bson.D{{"$project", bson.D{{"v", bson.D{{"$dateFromParts", tc.spec}}}}}}})
+			require.NoError(t, err)
+			var rows []struct{ V time.Time }
+			require.NoError(t, cur.All(ctx, &rows))
+			require.Len(t, rows, 1)
+			require.Equal(t, tc.want, rows[0].V.UTC().Format(time.RFC3339Nano))
+		})
+	}
+	for _, v := range []any{primitive.Timestamp{T: 10, I: 2}, primitive.ObjectID{0, 0, 0, 10}} {
+		cur, err := c.Aggregate(ctx, bson.A{bson.D{{"$project", bson.D{{"v", bson.D{{"$dateToParts", bson.D{{"date", v}, {"iso8601", true}, {"timezone", "-01:00"}}}}}}}}})
+		require.NoError(t, err)
+		var rows []bson.M
+		require.NoError(t, cur.All(ctx, &rows))
+		require.Len(t, rows, 1)
+		require.Equal(t, bson.M{"isoWeekYear": int32(1970), "isoWeek": int32(1), "isoDayOfWeek": int32(3), "hour": int32(23), "minute": int32(0), "second": int32(10), "millisecond": int32(0)}, rows[0]["v"])
+	}
+}
+
+func TestAggregateDatePartsValidation(t *testing.T) {
+	t.Parallel()
+	ctx, c := setup.Setup(t)
+	_, err := c.InsertOne(ctx, bson.D{{"_id", 1}})
+	require.NoError(t, err)
+	const from = "$dateFromParts"
+	const to = "$dateToParts"
+	for _, tc := range []struct {
+		name, op string
+		spec     any
+		code     int32
+	}{
+		{"FromArray", from, bson.A{}, 40519},
+		{"Unknown", from, bson.D{{"other", 1}}, 40518},
+		{"MissingYear", from, bson.D{{"month", 2}}, 40516},
+		{"Mixed", from, bson.D{{"year", 2024}, {"isoWeek", 1}}, 40489},
+		{"MixedISO", from, bson.D{{"isoWeekYear", 2024}, {"day", 1}}, 40525},
+		{"YearLow", from, bson.D{{"year", 0}}, 40523},
+		{"ISOHigh", from, bson.D{{"isoWeekYear", 10000}}, 31095},
+		{"MonthHigh", from, bson.D{{"year", 1}, {"month", 32768}}, 31034},
+		{"HourLow", from, bson.D{{"year", 1}, {"hour", -32769}}, 31034},
+		{"Fraction", from, bson.D{{"year", 1}, {"day", 1.5}}, 40515},
+		{"ClockFirst", from, bson.D{{"year", 0}, {"hour", 1.5}, {"timezone", "bad"}}, 40515},
+		{"FromZone", from, bson.D{{"year", "$y"}, {"timezone", "bad"}}, 40485},
+		{"Overflow", from, bson.D{{"year", 1970}, {"millisecond", int64(math.MaxInt64)}}, 159},
+		{"ToArray", to, bson.A{}, 40524},
+		{"UnknownTo", to, bson.D{{"other", 1}}, 40520},
+		{"MissingDate", to, bson.D{}, 40522},
+		{"ToZone", to, bson.D{{"date", "$d"}, {"timezone", "bad"}}, 40485},
+		{"ISOType", to, bson.D{{"date", nil}, {"iso8601", 1}}, 40521},
+		{"DateType", to, bson.D{{"date", 1}}, 16006},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cur, err := c.Aggregate(ctx, bson.A{bson.D{{"$match", bson.D{{"_id", 0}}}}, bson.D{{"$project", bson.D{{"v", bson.D{{tc.op, tc.spec}}}}}}})
+			if err == nil {
+				var rows []bson.D
+				err = cur.All(ctx, &rows)
+			}
+			var commandErr mongo.CommandError
+			require.ErrorAs(t, err, &commandErr)
+			require.Equal(t, tc.code, commandErr.Code)
+		})
+	}
+}

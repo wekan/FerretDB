@@ -190,7 +190,7 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 			spec.Set(key, operand)
 		}
 		return must.NotFail(types.NewDocument(name, spec)), false, nil
-	case "$dateTrunc", "$dateDiff", "$dateAdd", "$dateSubtract", "$convert", "$trim", "$ltrim", "$rtrim", "$regexFind", "$regexFindAll", "$regexMatch":
+	case "$dateFromParts", "$dateToParts", "$dateTrunc", "$dateDiff", "$dateAdd", "$dateSubtract", "$convert", "$trim", "$ltrim", "$rtrim", "$regexFind", "$regexFindAll", "$regexMatch":
 		// Parse in source order, then optimize in argument order even when
 		// an earlier operand would make a fallback unreachable at runtime.
 		if _, err := NewOperator(value); err != nil {
@@ -200,6 +200,10 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 		ordered := types.MakeDocument(spec.Len())
 		keys := []string{"input", "chars"}
 		switch name {
+		case "$dateToParts":
+			keys = dateToPartsKeys
+		case "$dateFromParts":
+			keys = dateFromPartsKeys
 		case "$dateTrunc":
 			keys = dateTruncKeys
 		case "$dateDiff":
@@ -297,7 +301,7 @@ func foldConstantOperator(value *types.Document) (any, bool, error) {
 	case "$regexFind", "$regexFindAll", "$regexMatch":
 		return folded, false, prepareConstantRegex(folded, operand.(*types.Document))
 	}
-	if !constant && (name == "$dateTrunc" || name == "$dateDiff" || name == "$dateAdd" || name == "$dateSubtract") {
+	if !constant && (name == "$dateToParts" || name == "$dateFromParts" || name == "$dateTrunc" || name == "$dateDiff" || name == "$dateAdd" || name == "$dateSubtract") {
 		spec := operand.(*types.Document)
 		for _, key := range []string{"unit", "startOfWeek", "timezone", "binSize"} {
 			arg, err := spec.Get(key)
@@ -535,7 +539,7 @@ func validateUnfoldedExpression(expr any) error {
 			}
 			// These operators validate their operands during construction.
 			switch value.Command() {
-			case "$dateTrunc", "$dateDiff", "$dateAdd", "$dateSubtract", "$getField", "$setField", "$unsetField", "$convert", "$cond", "$switch", "$literal", "$const", "$sortArray", "$let", "$map", "$filter", "$reduce", "$zip", "$trim", "$ltrim", "$rtrim", "$replaceOne", "$replaceAll",
+			case "$dateFromParts", "$dateToParts", "$dateTrunc", "$dateDiff", "$dateAdd", "$dateSubtract", "$getField", "$setField", "$unsetField", "$convert", "$cond", "$switch", "$literal", "$const", "$sortArray", "$let", "$map", "$filter", "$reduce", "$zip", "$trim", "$ltrim", "$rtrim", "$replaceOne", "$replaceAll",
 				"$regexFind", "$regexFindAll", "$regexMatch":
 				return nil
 			}

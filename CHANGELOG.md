@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Validate calendar and ISO week fields in `$dateFromParts`. Accept
+  integral Decimal128 parts, normalize large millisecond values and
+  resolve skipped and repeated local times. Extract calendar and ISO
+  fields from timestamps and ObjectIds with `$dateToParts`.
+
 - Align `$dateTrunc` weekly bins to the first requested weekday on or
   after January 1, 2000. Keep repeated hours distinct across daylight-saving
   changes. Support timestamp and ObjectId inputs and integral Decimal128

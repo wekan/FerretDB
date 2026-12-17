@@ -91,28 +91,21 @@ func nativeInt(name, field string, v int64) (int, error) {
 	return n, nil
 }
 
-// evalTimezone evaluates an optional timezone expression on a spec document,
-// returning the location and whether it resolved to null.
-func evalTimezone(name string, spec *types.Document, doc *types.Document) (*time.Location, bool, error) {
-	if !spec.Has("timezone") {
-		return time.UTC, false, nil
-	}
+var dateToPartsKeys = []string{"date", "timezone", "iso8601"}
+var dateFromPartsKeys = []string{"year", "month", "day", "hour", "minute", "second", "millisecond", "isoWeekYear", "isoWeek", "isoDayOfWeek", "timezone"}
 
-	tz, tzNull, err := evalString(name, "timezone", must.NotFail(spec.Get("timezone")), doc)
-	if err != nil {
-		return nil, false, err
+func validateDateParts(spec *types.Document, keys []string, validate func(any) error) error {
+	if validate == nil {
+		return nil
 	}
-
-	if tzNull {
-		return time.UTC, true, nil
+	for _, key := range keys {
+		if arg, err := spec.Get(key); err == nil {
+			if err := validate(arg); err != nil {
+				return err
+			}
+		}
 	}
-
-	loc, err := loadLocation(tz)
-	if err != nil {
-		return nil, false, dateError(name, err.Error())
-	}
-
-	return loc, false, nil
+	return nil
 }
 
 // dateToParts represents `$dateToParts` operator.
@@ -135,16 +128,26 @@ func newDateToParts(args ...any) (Operator, error) {
 		)
 	}
 
-	spec, ok := args[0].(*types.Document)
-	if !ok {
-		return nil, dateParseError("$dateToParts", "$dateToParts only supports an object as its argument")
-	}
+	return parseDateToParts(args[0], nil)
+}
 
+func parseDateToParts(expr any, validate func(any) error) (Operator, error) {
+	spec, ok := expr.(*types.Document)
+	if !ok {
+		return nil, handlererrors.NewCommandErrorMsg(40524, "$dateToParts only supports an object as its argument")
+	}
+	for _, key := range spec.Keys() {
+		if !slices.Contains(dateToPartsKeys, key) {
+			return nil, handlererrors.NewCommandErrorMsg(40520, "Unrecognized argument to $dateToParts: "+key)
+		}
+	}
 	date, err := spec.Get("date")
 	if err != nil {
-		return nil, dateParseError("$dateToParts", "Missing 'date' parameter to $dateToParts")
+		return nil, handlererrors.NewCommandErrorMsg(40522, "Missing 'date' parameter to $dateToParts")
 	}
-
+	if err := validateDateParts(spec, dateToPartsKeys, validate); err != nil {
+		return nil, err
+	}
 	op := &dateToParts{date: date}
 
 	if spec.Has("timezone") {
@@ -163,20 +166,18 @@ func (o *dateToParts) Process(doc *types.Document) (any, error) {
 	loc := time.UTC
 
 	if o.timezone != nil {
-		tz, tzNull, err := evalString("$dateToParts", "timezone", o.timezone, doc)
+		tz, err := evaluateExpression(o.timezone, doc)
 		if err != nil {
 			return nil, err
 		}
-
-		if tzNull {
+		if isNullValue(tz) {
 			return types.Null, nil
 		}
-
-		if loc, err = loadLocation(tz); err != nil {
-			return nil, dateError("$dateToParts", err.Error())
+		loc, err = dateArithmeticZone(tz)
+		if err != nil {
+			return nil, err
 		}
 	}
-
 	iso := false
 
 	if o.iso8601 != nil {
@@ -191,7 +192,7 @@ func (o *dateToParts) Process(doc *types.Document) (any, error) {
 
 		b, ok := v.(bool)
 		if !ok {
-			return nil, dateError("$dateToParts", "$dateToParts requires 'iso8601' to be a boolean")
+			return nil, handlererrors.NewCommandErrorMsg(40521, "iso8601 must evaluate to a bool, found "+handlerparams.AliasFromType(v))
 		}
 
 		iso = b
@@ -206,13 +207,16 @@ func (o *dateToParts) Process(doc *types.Document) (any, error) {
 		return types.Null, nil
 	}
 
-	t, err := asDate("$dateToParts", dv)
+	switch dv.(type) {
+	case time.Time, types.Timestamp, types.ObjectID:
+	default:
+		return nil, handlererrors.NewCommandErrorMsg(16006, "can't convert from BSON type "+handlerparams.AliasFromType(dv)+" to Date")
+	}
+	converted, err := toDateValueConv(dv)
 	if err != nil {
 		return nil, err
 	}
-
-	t = t.In(loc)
-
+	t := converted.(time.Time).In(loc)
 	if iso {
 		isoYear, isoWeek := t.ISOWeek()
 
@@ -257,11 +261,30 @@ func newDateFromParts(args ...any) (Operator, error) {
 		)
 	}
 
-	spec, ok := args[0].(*types.Document)
-	if !ok {
-		return nil, dateParseError("$dateFromParts", "$dateFromParts only supports an object as its argument")
-	}
+	return parseDateFromParts(args[0], nil)
+}
 
+func parseDateFromParts(expr any, validate func(any) error) (Operator, error) {
+	spec, ok := expr.(*types.Document)
+	if !ok {
+		return nil, handlererrors.NewCommandErrorMsg(40519, "$dateFromParts only supports an object as its argument")
+	}
+	for _, key := range spec.Keys() {
+		if !slices.Contains(dateFromPartsKeys, key) {
+			return nil, handlererrors.NewCommandErrorMsg(40518, "Unrecognized argument to $dateFromParts: "+key)
+		}
+	}
+	switch {
+	case !spec.Has("year") && !spec.Has("isoWeekYear"):
+		return nil, handlererrors.NewCommandErrorMsg(40516, "$dateFromParts requires either 'year' or 'isoWeekYear' to be present")
+	case spec.Has("year") && (spec.Has("isoWeekYear") || spec.Has("isoWeek") || spec.Has("isoDayOfWeek")):
+		return nil, handlererrors.NewCommandErrorMsg(40489, "$dateFromParts does not allow mixing natural dates with ISO dates")
+	case spec.Has("isoWeekYear") && (spec.Has("month") || spec.Has("day")):
+		return nil, handlererrors.NewCommandErrorMsg(40525, "$dateFromParts does not allow mixing ISO dates with natural dates")
+	}
+	if err := validateDateParts(spec, dateFromPartsKeys, validate); err != nil {
+		return nil, err
+	}
 	return &dateFromParts{spec: spec}, nil
 }
 
@@ -281,84 +304,95 @@ func (o *dateFromParts) partValue(key string, def int64, doc *types.Document) (i
 		return 0, true, nil
 	}
 
-	n, err := asInt("$dateFromParts", key, v)
+	n, err := exactIntegerOperand(v)
 	if err != nil {
-		return 0, false, err
+		return 0, false, handlererrors.NewCommandErrorMsg(40515, fmt.Sprintf("'%s' must evaluate to an integer, found %s with value %s", key, handlerparams.AliasFromType(v), types.FormatAnyValue(v)))
 	}
-
+	switch key {
+	case "year", "isoWeekYear":
+		if n < 1 || n > 9999 {
+			code := handlererrors.ErrorCode(40523)
+			if key == "isoWeekYear" {
+				code = 31095
+			}
+			return 0, false, handlererrors.NewCommandErrorMsg(code, fmt.Sprintf("'%s' must evaluate to an integer in the range 1 to 9999, found %d", key, n))
+		}
+	case "second", "millisecond":
+	default:
+		if n < math.MinInt16 || n > math.MaxInt16 {
+			return 0, false, handlererrors.NewCommandErrorMsg(31034, fmt.Sprintf("'%s' must evaluate to a value in the range [-32768, 32767]; value %d is not in range", key, n))
+		}
+	}
 	return n, false, nil
 }
 
 // Process implements Operator interface.
 func (o *dateFromParts) Process(doc *types.Document) (any, error) {
-	loc, tzNull, err := evalTimezone("$dateFromParts", o.spec, doc)
-	if err != nil {
-		return nil, err
-	}
-
-	if tzNull {
-		return types.Null, nil
-	}
-
-	parts := []struct {
-		key string
-		def int64
-	}{}
-
-	iso := o.spec.Has("isoWeekYear")
-
-	if iso {
-		parts = []struct {
-			key string
-			def int64
-		}{
-			{"isoWeekYear", 1970}, {"isoWeek", 1}, {"isoDayOfWeek", 1},
-			{"hour", 0}, {"minute", 0}, {"second", 0}, {"millisecond", 0},
-		}
-	} else {
-		parts = []struct {
-			key string
-			def int64
-		}{
-			{"year", 1970}, {"month", 1}, {"day", 1},
-			{"hour", 0}, {"minute", 0}, {"second", 0}, {"millisecond", 0},
-		}
-	}
-
-	vals := make(map[string]int, len(parts))
-
-	for _, p := range parts {
-		v, null, err := o.partValue(p.key, p.def, doc)
+	var clock [4]int64
+	for i, key := range []string{"hour", "minute", "second", "millisecond"} {
+		n, null, err := o.partValue(key, 0, doc)
 		if err != nil {
 			return nil, err
 		}
-
 		if null {
 			return types.Null, nil
 		}
-
-		vals[p.key], err = nativeInt("$dateFromParts", p.key, v)
+		clock[i] = n
+	}
+	loc := time.UTC
+	if zone, err := o.spec.Get("timezone"); err == nil {
+		v, err := evaluateExpression(zone, doc)
+		if err != nil {
+			return nil, err
+		}
+		if isNullValue(v) {
+			return types.Null, nil
+		}
+		loc, err = dateArithmeticZone(v)
 		if err != nil {
 			return nil, err
 		}
 	}
-
-	var t time.Time
-
+	iso := o.spec.Has("isoWeekYear")
+	keys := []string{"year", "month", "day"}
 	if iso {
-		t = isoPartsToTime(
-			vals["isoWeekYear"], vals["isoWeek"], vals["isoDayOfWeek"],
-			vals["hour"], vals["minute"], vals["second"], vals["millisecond"], loc,
-		)
-	} else {
-		t = time.Date(
-			vals["year"], time.Month(vals["month"]), vals["day"],
-			vals["hour"], vals["minute"], vals["second"],
-			vals["millisecond"]*int(time.Millisecond), loc,
-		)
+		keys = []string{"isoWeekYear", "isoWeek", "isoDayOfWeek"}
 	}
-
-	return t.UTC(), nil
+	var date [3]int
+	for i, key := range keys {
+		n, null, err := o.partValue(key, 1, doc)
+		if err != nil {
+			return nil, err
+		}
+		if null {
+			return types.Null, nil
+		}
+		date[i], err = nativeInt("$dateFromParts", key, n)
+		if err != nil {
+			return nil, err
+		}
+	}
+	// Normalize calendar fields before resolving the requested local time.
+	var wall time.Time
+	if iso {
+		wall = isoPartsToTime(date[0], date[1], date[2], int(clock[0]), int(clock[1]), 0, 0, time.UTC)
+	} else {
+		wall = time.Date(date[0], time.Month(date[1]), date[2], int(clock[0]), int(clock[1]), 0, 0, time.UTC)
+	}
+	// Split milliseconds before conversion to avoid overflowing nanoseconds.
+	overflow := func() error {
+		return handlererrors.NewCommandErrorMsg(159, "Overflow casting from a lower-precision duration to a higher-precision duration")
+	}
+	if clock[2] > math.MaxInt64/1000 || clock[2] < math.MinInt64/1000 || clock[3] > math.MaxInt64/1000 || clock[3] < math.MinInt64/1000 {
+		return nil, overflow()
+	}
+	wall = time.Unix(wall.Unix()+clock[2]+clock[3]/1000, clock[3]%1000*int64(time.Millisecond)).UTC()
+	// The post-transition offset selects the later occurrence in an overlap.
+	result := resolveCalendarTime(wall.Add(24*time.Hour).In(loc), wall)
+	if !time.UnixMilli(result.UnixMilli()).Equal(result) {
+		return nil, overflow()
+	}
+	return result.UTC(), nil
 }
 
 // isoPartsToTime builds a time.Time from ISO week-date parts in loc.
