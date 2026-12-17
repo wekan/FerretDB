@@ -72,7 +72,8 @@ newest push, and the platforms each test image publishes from its registry.
   Populate `$$USER_ROLES` and connection status for nonempty role assignments.
 
 - Improve find key reporting for planner choices among competing indexes,
-  including skew beyond the trial window and multikey fanout.
+  including skew beyond the trial window and very large arrays beyond
+  the per-document sampling limit.
   Verify key reporting on remote SQL engines.
 
 - **Find planning:** SQLite, native PostgreSQL, MySQL, MariaDB and shared SQL storage

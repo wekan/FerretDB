@@ -521,6 +521,54 @@ func WithKeyPredicate(ctx context.Context, matches func([]any) bool) context.Con
 	return context.WithValue(ctx, predicateContextKey{}, matches)
 }
 
+func predicateValues(key []any) []any {
+	values := key
+	copied := false
+	for i, v := range key {
+		if _, empty := v.(emptyArrayIndexKey); empty {
+			if !copied {
+				copied = true
+				values = slices.Clone(key)
+			}
+			values[i] = types.UndefinedType{}
+		}
+	}
+	return values
+}
+
+// TrialKeyCount estimates distinct entries visited for a matching document.
+// Limit expansion per document so a single long array cannot dominate memory.
+// The actual scan always expands the complete array.
+func (b *Bounds) TrialKeyCount(ctx context.Context, doc *types.Document, matches func([]any) bool) (int, error) {
+	if b.hashed || b.extract != nil {
+		return 1, nil
+	}
+	const limit = 4096
+	var keys [][]any
+	visited := 0
+	_, err := b.walkKeys(indexPaths(doc, b.paths), false, false, func(key []any) error {
+		if visited == limit {
+			return iterator.ErrIteratorDone
+		}
+		visited++
+		if visited%128 == 0 && ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if matches == nil || matches(predicateValues(key)) {
+			keys = append(keys, key)
+		}
+		return nil
+	})
+	if err != nil && !errors.Is(err, iterator.ErrIteratorDone) {
+		return 0, err
+	}
+	if len(keys) < 2 {
+		return 1, nil
+	}
+	slices.SortFunc(keys, func(a, c []any) int { return int(b.compare(a, c)) })
+	return len(slices.CompactFunc(keys, func(a, c []any) bool { return b.compare(a, c) == types.Equal })), nil
+}
+
 func (b *Bounds) preferredKey(doc *types.Document, reverse bool, matches func([]any) bool) ([]any, error) {
 	if b.hashed || matches == nil && !reverse {
 		return b.documentKey(doc, true)
@@ -533,18 +581,8 @@ func (b *Bounds) preferredKey(doc *types.Document, reverse bool, matches func([]
 		}
 		match := false
 		if matches != nil {
-			values := key
-			copied := false
-			for i, v := range key {
-				if _, empty := v.(emptyArrayIndexKey); empty {
-					if !copied {
-						copied = true
-						values = slices.Clone(key)
-					}
-					values[i] = types.UndefinedType{}
-				}
-			}
-			match = matches(values)
+			match = matches(predicateValues(key))
+
 		}
 		if best != nil && match == preferred {
 			cmp := b.compare(key, best)

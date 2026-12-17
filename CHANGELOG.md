@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Count distinct matching multikey entries when comparing index scans
+  for `returnKey` and `$meta: "indexKey"`. Consider array suffixes even
+  with identical equality prefixes. Deduplicate BSON-equivalent values
+  and keep the planning limit separate from cursor results.
+
 - Estimate selectivity for equally ranked compound equality prefixes in
   `returnKey` and `$meta: "indexKey"` queries. Prefer the smaller match
   count, skip trials for identical prefixes and honor explicit hints.

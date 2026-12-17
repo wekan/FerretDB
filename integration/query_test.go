@@ -2033,3 +2033,51 @@ func TestQueryIndexKeyCompoundSelectivity(t *testing.T) {
 		})
 	}
 }
+
+func TestQueryIndexKeyMultikeyTrial(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		values bson.A
+		scalar bool
+	}{
+		{"Distinct", bson.A{1, 2, 3, 4}, true},
+		{"Duplicates", bson.A{1, 1, 1, 1}, false},
+		{"NumericEquivalence", bson.A{int32(1), int64(1), float64(1)}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, c := setup.Setup(t)
+			var docs []any
+			for i := 0; i < 18; i++ {
+				docs = append(docs, bson.D{{"_id", i}, {"t", 1}, {"a", 1}, {"b", 1}, {"x", tc.values}, {"y", 5}})
+			}
+			_, err := c.InsertMany(ctx, docs)
+			require.NoError(t, err)
+			arrayIndex := bson.D{{"t", 1}, {"a", 1}, {"x", 1}}
+			scalarIndex := bson.D{{"t", 1}, {"b", 1}, {"y", 1}}
+			for _, pattern := range []bson.D{arrayIndex, scalarIndex} {
+				_, err = c.Indexes().CreateOne(ctx, mongo.IndexModel{Keys: pattern})
+				require.NoError(t, err)
+			}
+			for _, filter := range []bson.D{{{"t", 1}}, {{"t", 1}, {"a", 1}, {"b", 1}}, {{"t", 1}, {"a", 1}, {"b", 1}, {"x", 1}, {"y", 5}}} {
+				for _, hint := range []bool{false, true} {
+					opts := options.Find().SetReturnKey(true).SetBatchSize(2)
+					want := bson.M{"t": int32(1), "a": int32(1), "x": int32(1)}
+					if hint {
+						opts.SetHint(arrayIndex)
+					} else if tc.scalar && filter.Map()["x"] == nil {
+						want = bson.M{"t": int32(1), "b": int32(1), "y": int32(5)}
+					}
+					cur, err := c.Find(ctx, filter, opts)
+					require.NoError(t, err)
+					var got []bson.M
+					require.NoError(t, cur.All(ctx, &got))
+					require.Len(t, got, len(docs))
+					for _, key := range got {
+						require.Equal(t, want, key)
+					}
+				}
+			}
+		})
+	}
+}

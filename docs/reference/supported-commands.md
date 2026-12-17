@@ -335,7 +335,7 @@ For ordinary indexes sharing a leading field, `returnKey` and
 `$meta: "indexKey"` favor the longest consecutive equality prefix.
 For equal prefixes, FerretDB prefers an index that supplies the requested
 sort, then one with another bounded field. If equally ranked compound
-prefixes constrain different fields, FerretDB estimates their selectivity.
+indexes have different fields, FerretDB estimates their scan costs.
 A shorter index wins equal estimates, followed by the earlier catalog
 entry when available. Explicit hints bypass estimation.
 
@@ -350,11 +350,17 @@ db.items.find({ tenant: 1, status: "open" }).sort({ updated: -1 }).returnKey()
 
 For example, consider indexes on `{ tenant: 1, status: 1 }` and
 `{ tenant: 1, owner: 1 }`. When a query specifies all three fields by
-equality, FerretDB counts matches for each prefix in one trial and favors
-the smaller count. The trial stops at 101 shared matches or 10,000
-candidates. Identical prefixes need no trial. The actual scan checks
-the entire filter. MongoDB can choose another index if the sample
-does not represent the collection or if array fields generate many keys.
+equality, FerretDB estimates how many keys each scan would visit and
+favors the smaller count. The trial stops at 101 shared matches or
+10,000 candidates. The actual scan checks the entire filter.
+
+An unbounded array suffix can add work even when two indexes share the
+same equality prefix. For example, `tags: [1, 2, 2]` contributes two
+distinct keys to `{ tenant: 1, tags: 1 }` for a tenant-only scan. Adding
+`tags: 2` restricts the scan to one key. The estimate samples at most
+4,096 expanded tuples per document and index. These limits apply only
+to planning. MongoDB can choose another index if the sample misses
+distinct keys or does not represent the collection.
 
 With an ascending price index and prices `[2, 4, 6]`, the filter
 `{ $or: [{ price: 6 }, { price: 4 }] }` returns the key `{ price: 4 }`.
@@ -397,7 +403,7 @@ db.items.find({
 ```
 
 If several groups qualify for separate branch scans, FerretDB favors the
-group with the fewest branch hits. One trial reads up to 10,000 candidates
+group with the lowest estimated key count. One trial reads up to 10,000 candidates
 or stops after 101 documents match every candidate group. A document
 matching two branches counts twice for the work estimate. A tie favors
 the group with the alphabetically first field. Estimates can differ from

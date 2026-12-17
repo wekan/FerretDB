@@ -318,7 +318,7 @@ func singleIndexProjection(p *FindParams, indexes []backends.IndexInfo) (*IndexP
 		}
 		candidate := projectionRank{priority: rank, equal: equal, bound: bound, ordered: ordered}
 		better := candidate.betterThan(best, idx, selected)
-		if candidate == best && rank == 2 && equal >= 2 && idx.Key[0].Field == selected.Key[0].Field {
+		if candidate == best && rank == 2 && equal >= 1 && idx.Key[0].Field == selected.Key[0].Field {
 			if better {
 				peers = append(peers, choice{selected, reverse})
 			} else {
@@ -341,8 +341,8 @@ func singleIndexProjection(p *FindParams, indexes []backends.IndexInfo) (*IndexP
 		return projectionScan(selected, p, reverse)
 	}
 	var competing []projectionBranch
-	// A longer index with the same equality fields needs no separate
-	// trial. Retain the shortest index and catalog order for tied scores.
+	// Even identical equality prefixes may expand different array suffixes.
+	// Prefer the shortest index and catalog order for tied scores.
 	peers = append(peers, choice{selected, reverse})
 	slices.SortStableFunc(peers, func(a, b choice) int {
 		if d := cmp.Compare(len(a.idx.Key), len(b.idx.Key)); d != 0 {
@@ -350,13 +350,13 @@ func singleIndexProjection(p *FindParams, indexes []backends.IndexInfo) (*IndexP
 		}
 		return cmp.Compare(a.idx.CatalogOrder, b.idx.CatalogOrder)
 	})
-	for _, peer := range peers {
+	for i, peer := range peers {
+		if slices.ContainsFunc(peers[:i], func(other choice) bool { return slices.Equal(other.idx.Key, peer.idx.Key[:len(other.idx.Key)]) }) {
+			continue
+		}
 		prefix := types.MakeDocument(best.equal)
 		for _, k := range peer.idx.Key[:best.equal] {
 			prefix.Set(k.Field, indexCondition(p.Filter, k.Field))
-		}
-		if slices.ContainsFunc(competing, func(other projectionBranch) bool { return slices.Equal(other.filter.Keys(), prefix.Keys()) }) {
-			continue
 		}
 		scan, err := projectionScan(peer.idx, p, peer.reverse)
 		if err != nil {
@@ -588,7 +588,14 @@ func trialScores(ctx context.Context, coll backends.Collection, qp *backends.Que
 					return make([]int, len(groups)), ctx.Err()
 				}
 				if match {
-					scores[i]++
+					cost := 1
+					if scan := branch.plan; scan != nil && scan.bounds != nil {
+						cost, err = scan.bounds.TrialKeyCount(ctx, doc, scan.matches)
+						if err != nil {
+							return nil, err
+						}
+					}
+					scores[i] += cost
 				}
 			}
 			all = all && before != scores[i]

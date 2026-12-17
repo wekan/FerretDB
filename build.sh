@@ -540,6 +540,7 @@ act_test_proxy() {
 
 act_test() {
   act_test_proxy || return 1
+  go test -count=1 -run '^TestTrialKeyCount$' ./internal/backends/indexbounds || return 1
   go test -count=1 -run '^TestIndexUnionStore' ./internal/handler/common || return 1
   go test -count=1 ./internal/handler/common/aggregations/operators || return 1
   go test -count=1 -run '^Test(Search|Fusion)Spill$' ./internal/handler/common/aggregations/stages || return 1
@@ -843,7 +844,7 @@ act_test_sqlstore_local() (
   cd integration || return
   go test -c -tags "$tags" -o "$work/integration.test" . || return
   for backend in ferretdb-turso ferretdb-duckdb; do
-    "$work/integration.test" -test.run '^Test(QueryIndexKey(ConjoinedUnions|UnionTrial|CompetingCompound|CompoundSelectivity)|AggregateList(Local)?Sessions|AggregateGeoNearMultikeyHistory|BSONUndefinedAggregation|BSONSymbolConversion|QueryMissingConditionalResult|SystemClusterTime(Standalone)?|SystemUserRoles|AggregateSwitchValidation|Aggregate(Get|Set)Field|AggregateArrayIterationIndexes|AggregateLocalTextSearch(Indexes|Languages|Synonyms)?|FindIndexBounds(Composite|Mixed|SymbolOrder|CorrelatedArray|Order|NumericPaths|PhysicalRange|Undefined|MinMaxKey)?|FindCompoundIndexBoundsMinMaxKey|FindIndexHintOrder|UniqueIndexSymbolAndString|FindSparseIndex(Unique|Order|DottedPositions|DottedNull)?|SparseUniqueIndexUndefined|IndexTTLMultikey|CommandsHashedIndex(Decimal|Undefined|Bounds|Hint)|CommandsCompoundHashedDecimalPrefix|AggregateVectorSearchIndexedPrefilter)$' -test.timeout=10m \
+    "$work/integration.test" -test.run '^Test(QueryIndexKey(ConjoinedUnions|UnionTrial|CompetingCompound|CompoundSelectivity|MultikeyTrial)|AggregateList(Local)?Sessions|AggregateGeoNearMultikeyHistory|BSONUndefinedAggregation|BSONSymbolConversion|QueryMissingConditionalResult|SystemClusterTime(Standalone)?|SystemUserRoles|AggregateSwitchValidation|Aggregate(Get|Set)Field|AggregateArrayIterationIndexes|AggregateLocalTextSearch(Indexes|Languages|Synonyms)?|FindIndexBounds(Composite|Mixed|SymbolOrder|CorrelatedArray|Order|NumericPaths|PhysicalRange|Undefined|MinMaxKey)?|FindCompoundIndexBoundsMinMaxKey|FindIndexHintOrder|UniqueIndexSymbolAndString|FindSparseIndex(Unique|Order|DottedPositions|DottedNull)?|SparseUniqueIndexUndefined|IndexTTLMultikey|CommandsHashedIndex(Decimal|Undefined|Bounds|Hint)|CommandsCompoundHashedDecimalPrefix|AggregateVectorSearchIndexedPrefilter)$' -test.timeout=10m \
       -target-backend="$backend" -target-tls || return
   done
 )
