@@ -410,7 +410,10 @@ func (h *Handler) dispatchTransaction(ctx context.Context, msg *wire.OpMsg, name
 	if err == writeFailed {
 		return response, nil
 	}
-	return response, transactionError(err)
+	if err != nil {
+		return nil, transactionError(err)
+	}
+	return response, nil
 }
 
 // validateTransactionPipeline checks stage names in pipeline positions only.

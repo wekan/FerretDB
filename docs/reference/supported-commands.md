@@ -691,6 +691,12 @@ Transaction cursors close when the transaction ends. Expiring a session
 cancels its cursors and rolls back an open transaction. Reusing the logical
 session ID does not restore those cursors. FerretDB rolls back
 pending writes on abort, on an operation error, or when the session ends.
+If `killOp` interrupts a transaction’s active `getMore`, the client receives
+`Interrupted` (11601). Ending the session with `killSessions` or `endSessions`
+during the batch returns `CursorNotFound` (43). Both paths close the cursor
+and discard pending writes. A canceled statement also triggers rollback
+when its result was already buffered.
+
 The transaction lifetime is one minute. Other mutation commands wait for the
 active transaction to finish. Changes, including native
 change-stream journal entries, become visible to other sessions on commit.

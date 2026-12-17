@@ -4,6 +4,11 @@
 
 ## Upcoming FerretDB release
 
+- Recheck cancellation before accepting a buffered transaction result and
+  roll back interrupted statements. Test active `getMore` interruption by
+  `killOp`, `killSessions` and `endSessions`, including cursor cleanup,
+  commit retry labels and release of the write lock.
+
 - Check the authentication database alongside the username on `getMore`
   and `killCursors` for find, aggregation and change stream cursors.
   Verify session expiry cancels the cursor session and rolls back storage

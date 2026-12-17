@@ -147,6 +147,14 @@ func (r *Registry) RunTransaction(ctx context.Context, request *types.Document, 
 	stop := context.AfterFunc(tx.ctx, cancel)
 	defer stop()
 	err = run(tx.storage.Context(context.WithValue(opCtx, transactionLifetimeKey{}, tx.ctx)))
+	// A buffered result may be ready without another storage call. Recheck
+	// both lifetimes before accepting it, while we still hold the transaction lock.
+	if err == nil {
+		err = context.Cause(ctx)
+	}
+	if err == nil && tx.ctx.Err() != nil {
+		err = ErrNoSuchTransaction
+	}
 	if err != nil {
 		_ = tx.abort()
 	}

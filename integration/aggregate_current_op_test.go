@@ -66,7 +66,6 @@ func TestKillActiveGetMore(t *testing.T) {
 	_, err := collection.InsertOne(ctx, bson.M{"_id": 1})
 	require.NoError(t, err)
 	client := collection.Database().Client()
-	admin := client.Database("admin")
 
 	session, err := client.StartSession()
 	require.NoError(t, err)
@@ -87,46 +86,7 @@ func TestKillActiveGetMore(t *testing.T) {
 		}).Err()
 	}()
 
-	var opID int64
-	require.Eventually(t, func() bool {
-		cursor, err := admin.Aggregate(ctx, bson.A{
-			bson.M{"$currentOp": bson.M{}},
-			bson.M{"$match": bson.M{
-				"active": true, "command.getMore": bson.M{"$exists": true},
-				"ns": collection.Database().Name() + "." + collection.Name(),
-			}},
-		})
-		if err != nil {
-			return false
-		}
-		var ops []struct {
-			ID int64 `bson:"opid"`
-		}
-		if err = cursor.All(ctx, &ops); err != nil || len(ops) == 0 {
-			return false
-		}
-		opID = ops[0].ID
-		return opID != 0
-	}, 5*time.Second, 25*time.Millisecond)
-
-	idle, err := admin.Aggregate(ctx, bson.A{
-		bson.M{"$currentOp": bson.M{"idleCursors": true}},
-		bson.M{"$match": bson.M{"type": "idleCursor", "cursor.cursorId": cursorID}},
-	})
-	require.NoError(t, err)
-	require.False(t, idle.Next(ctx))
-	require.NoError(t, idle.Err())
-	require.NoError(t, idle.Close(ctx))
-
-	require.NoError(t, admin.RunCommand(ctx, bson.D{{"killOp", 1}, {"op", opID}}).Err())
-	select {
-	case err := <-result:
-		var commandErr mongo.CommandError
-		require.ErrorAs(t, err, &commandErr)
-		require.Equal(t, int32(11601), commandErr.Code)
-	case <-waitCtx.Done():
-		t.Fatal("getMore did not return after killOp")
-	}
+	interruptGetMore(t, ctx, waitCtx, collection, cursorID, result, nil)
 	require.NoError(t, client.Ping(ctx, nil))
 }
 
@@ -264,5 +224,105 @@ func TestAggregateCurrentOpIdleSessions(t *testing.T) {
 			require.NoError(t, sess.AbortTransaction(ctx))
 		}
 		check(bson.M{}, 0)
+	}
+}
+
+func interruptGetMore(t *testing.T, ctx, waitCtx context.Context, collection *mongo.Collection, cursorID int64, result <-chan error, interrupt bson.D) {
+	t.Helper()
+	admin := collection.Database().Client().Database("admin")
+	var opID int64
+	require.Eventually(t, func() bool {
+		cursor, err := admin.Aggregate(ctx, bson.A{
+			bson.M{"$currentOp": bson.M{}},
+			bson.M{"$match": bson.M{
+				"active": true, "command.getMore": cursorID,
+				"ns": collection.Database().Name() + "." + collection.Name(),
+			}},
+		})
+		if err != nil {
+			return false
+		}
+		var ops []struct {
+			ID int64 `bson:"opid"`
+		}
+		if err = cursor.All(ctx, &ops); err != nil || len(ops) == 0 {
+			return false
+		}
+		opID = ops[0].ID
+		return opID != 0
+	}, 5*time.Second, 25*time.Millisecond)
+
+	idle, err := admin.Aggregate(ctx, bson.A{
+		bson.M{"$currentOp": bson.M{"idleCursors": true}},
+		bson.M{"$match": bson.M{"type": "idleCursor", "cursor.cursorId": cursorID}},
+	})
+	require.NoError(t, err)
+	require.False(t, idle.Next(ctx))
+	require.NoError(t, idle.Err())
+	require.NoError(t, idle.Close(ctx))
+
+	want := int32(43)
+	if interrupt == nil {
+		interrupt = bson.D{{"killOp", 1}, {"op", opID}}
+		want = 11601
+	}
+	require.NoError(t, admin.RunCommand(ctx, interrupt).Err())
+	select {
+	case err := <-result:
+		var commandErr mongo.CommandError
+		require.ErrorAs(t, err, &commandErr)
+		require.Equal(t, want, commandErr.Code)
+	case <-waitCtx.Done():
+		t.Fatal("getMore did not return after interruption")
+	}
+}
+
+func TestInterruptTransactionGetMore(t *testing.T) {
+	t.Parallel()
+	if !setup.IsSQLite(t) && !setup.IsPostgreSQL(t) {
+		t.Skip("requires local transaction support")
+	}
+	for _, command := range []string{"killOp", "killSessions", "endSessions"} {
+		t.Run(command, func(t *testing.T) {
+			ctx, collection := setup.Setup(t)
+			db := collection.Database()
+			require.NoError(t, db.CreateCollection(ctx, collection.Name()))
+			session, err := db.Client().StartSession()
+			require.NoError(t, err)
+			defer session.EndSession(ctx)
+			txCtx := mongo.NewSessionContext(ctx, session)
+			require.NoError(t, session.StartTransaction())
+			doc := bson.D{{"_id", "pending"}}
+			_, err = collection.InsertOne(txCtx, doc)
+			require.NoError(t, err)
+			// A zero-size first batch defers evaluation until getMore.
+			fn := bson.D{{"body", "function() { var end = Date.now() + 8000; while (Date.now() < end) {} return 1; }"}, {"args", bson.A{}}, {"lang", "js"}}
+			pipeline := mongo.Pipeline{{{"$project", bson.D{{"slow", bson.D{{"$function", fn}}}}}}}
+			var reply struct{ Cursor struct{ ID int64 } }
+			require.NoError(t, db.RunCommand(txCtx, bson.D{{"aggregate", collection.Name()}, {"pipeline", pipeline}, {"cursor", bson.D{{"batchSize", 0}}}}).Decode(&reply))
+			id := reply.Cursor.ID
+			require.NotZero(t, id)
+			get := bson.D{{"getMore", id}, {"collection", collection.Name()}}
+			waitCtx, cancel := context.WithTimeout(txCtx, 12*time.Second)
+			defer cancel()
+			result := make(chan error, 1)
+			var interrupt bson.D
+			if command != "killOp" {
+				interrupt = bson.D{{command, bson.A{session.ID()}}}
+			}
+			go func() { result <- db.RunCommand(waitCtx, get).Err() }()
+			interruptGetMore(t, ctx, waitCtx, collection, id, result, interrupt)
+			var ce mongo.CommandError
+			require.ErrorAs(t, session.CommitTransaction(ctx), &ce)
+			require.EqualValues(t, 251, ce.Code)
+			require.Equal(t, command == "killOp", ce.HasErrorLabel("TransientTransactionError"))
+			require.ErrorAs(t, db.RunCommand(txCtx, get).Err(), &ce)
+			require.EqualValues(t, 43, ce.Code)
+			// The same key is writable once rollback releases the mutation lock.
+			writeCtx, stop := context.WithTimeout(ctx, 3*time.Second)
+			defer stop()
+			_, err = collection.InsertOne(writeCtx, doc)
+			require.NoError(t, err)
+		})
 	}
 }

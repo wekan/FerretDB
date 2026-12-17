@@ -119,6 +119,18 @@ func TestTransactionLifecycle(t *testing.T) {
 	}
 
 	require.NoError(t, r.RunTransaction(ctx, request, number, "db", begin, run))
+	// A buffered batch can finish without observing cancellation itself.
+	requestCtx, interrupt := context.WithCancelCause(ctx)
+	killed := errors.New("operation interrupted")
+	err := r.RunTransaction(requestCtx, request, number, "db", nil, func(context.Context) error {
+		interrupt(killed)
+		return nil
+	})
+	require.ErrorIs(t, err, killed)
+	require.Equal(t, "rollback", <-tx.ended)
+	require.ErrorIs(t, r.FinishTransaction(ctx, request, number, true), ErrTransactionRolledBack)
+	number++
+	require.NoError(t, r.RunTransaction(ctx, request, number, "db", begin, run))
 	cursorSession, err := r.OpenCursorSession(ctx, request)
 	require.NoError(t, err)
 	r.rw.Lock()
